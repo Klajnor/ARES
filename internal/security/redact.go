@@ -1,0 +1,102 @@
+// Package security маскирует секреты (API-ключи) в выводе тулов, событиях и сохраняемых сообщениях.
+package security
+
+import (
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+var secretEnvRe = regexp.MustCompile(`^(?:DEEPSEEK_API_KEY|ARES_API_KEY|ARES_[A-Z0-9_]+_API_KEY)$`)
+
+const (
+	minSecretLength = 4
+	mask            = "***"
+)
+
+// SecretValues возвращает значения ключей из окружения процесса: DEEPSEEK_API_KEY, ARES_API_KEY, ARES_*_API_KEY.
+func SecretValues() []string {
+	return SecretValuesFrom(os.Environ())
+}
+
+// SecretValuesFrom — то же по срезу вида "KEY=VALUE" (для тестов).
+// Длинные значения идут раньше коротких, чтобы не оставить хвост вложенного секрета.
+func SecretValuesFrom(environ []string) []string {
+	seen := map[string]struct{}{}
+	for _, kv := range environ {
+		name, value, ok := strings.Cut(kv, "=")
+		if !ok || !secretEnvRe.MatchString(name) {
+			continue
+		}
+		secret := strings.TrimSpace(value)
+		if len(secret) >= minSecretLength {
+			seen[secret] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for v := range seen {
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if len(out[i]) != len(out[j]) {
+			return len(out[i]) > len(out[j])
+		}
+		return out[i] < out[j]
+	})
+	return out
+}
+
+// RedactWith маскирует переданные секреты в тексте.
+func RedactWith(text string, secrets []string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, mask)
+		}
+	}
+	return text
+}
+
+// Redact маскирует секреты из текущего окружения.
+func Redact(text string) string {
+	return RedactWith(text, SecretValues())
+}
+
+var urlUserInfoRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/@\s]+)@`)
+
+// MaskURL маскирует userinfo в URL (https://user:token@host/... → https://***@host/...).
+func MaskURL(raw string) string {
+	return urlUserInfoRe.ReplaceAllString(raw, "${1}***@")
+}
+
+// MaskURLs маскирует userinfo во всех URL внутри текста (вывод git и т.п.).
+func MaskURLs(text string) string {
+	return urlUserInfoRe.ReplaceAllString(text, "${1}***@")
+}
+
+// RedactAny рекурсивно маскирует секреты в строках внутри JSON-подобных значений.
+func RedactAny(value any) any {
+	return RedactAnyWith(value, SecretValues())
+}
+
+// RedactAnyWith — то же с явным списком секретов.
+func RedactAnyWith(value any, secrets []string) any {
+	switch v := value.(type) {
+	case string:
+		return RedactWith(v, secrets)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = RedactAnyWith(item, secrets)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[key] = RedactAnyWith(item, secrets)
+		}
+		return out
+	default:
+		return value
+	}
+}

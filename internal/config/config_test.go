@@ -1,0 +1,214 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func unsetEnv(t *testing.T, key string) {
+	t.Helper()
+	old, existed := os.LookupEnv(key)
+	t.Cleanup(func() {
+		if existed {
+			_ = os.Setenv(key, old)
+		} else {
+			_ = os.Unsetenv(key)
+		}
+	})
+	_ = os.Unsetenv(key)
+}
+
+func TestLoadDotEnv(t *testing.T) {
+	dir := t.TempDir()
+	content := "\ufeff# comment\n" +
+		"ARES_DOTENV_NEW=from-file\n" +
+		"export ARES_DOTENV_EXPORTED=\"quoted value\"\n" +
+		"ARES_DOTENV_SINGLE='single'\n" +
+		"ARES_DOTENV_EXISTING=from-file\n" +
+		"INVALID LINE WITHOUT EQUALS\n" +
+		"\n" +
+		"ARES_DOTENV_EMPTY=\n"
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unsetEnv(t, "ARES_DOTENV_NEW")
+	unsetEnv(t, "ARES_DOTENV_EXPORTED")
+	unsetEnv(t, "ARES_DOTENV_SINGLE")
+	unsetEnv(t, "ARES_DOTENV_EMPTY")
+	t.Setenv("ARES_DOTENV_EXISTING", "from-env")
+
+	if err := LoadDotEnv(dir); err != nil {
+		t.Fatalf("LoadDotEnv: %v", err)
+	}
+	checks := map[string]string{
+		"ARES_DOTENV_NEW":      "from-file",
+		"ARES_DOTENV_EXPORTED": "quoted value",
+		"ARES_DOTENV_SINGLE":   "single",
+		"ARES_DOTENV_EXISTING": "from-env",
+		"ARES_DOTENV_EMPTY":    "",
+	}
+	for key, want := range checks {
+		if got := os.Getenv(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestLoadDotEnvMissingFile(t *testing.T) {
+	if err := LoadDotEnv(t.TempDir()); err != nil {
+		t.Fatalf("отсутствующий .env не должен быть ошибкой: %v", err)
+	}
+}
+
+func TestParseDotEnv(t *testing.T) {
+	got := ParseDotEnv("export A=1\r\n# x\r\nB=\"line\\nnext\"\r\nC='a b'\r\n")
+	if got["A"] != "1" || got["B"] != "line\nnext" || got["C"] != "a b" {
+		t.Fatalf("ParseDotEnv = %#v", got)
+	}
+}
+
+func TestLoadConfigDefaults(t *testing.T) {
+	dir := t.TempDir()
+	cfg := LoadConfig(map[string]string{}, dir)
+	base, _ := filepath.Abs(dir)
+	if cfg.Model != "deepseek-chat" || cfg.BaseURL != "https://api.deepseek.com" {
+		t.Fatalf("defaults model/baseURL: %+v", cfg)
+	}
+	if cfg.DataDir != filepath.Join(base, "data") {
+		t.Errorf("DataDir = %q", cfg.DataDir)
+	}
+	if cfg.KnowledgeDir != filepath.Join(base, "data", "knowledge") {
+		t.Errorf("KnowledgeDir = %q", cfg.KnowledgeDir)
+	}
+	if cfg.MaxSteps != 25 || cfg.Port != 5887 || cfg.Host != "127.0.0.1" {
+		t.Errorf("defaults steps/port/host: %+v", cfg)
+	}
+	if len(cfg.Roles) != 4 {
+		t.Fatalf("roles = %d", len(cfg.Roles))
+	}
+	for _, role := range RoleNames {
+		r := cfg.Roles[role]
+		if r.Model != "deepseek-chat" || r.BaseURL != "https://api.deepseek.com" || r.APIKey != "" {
+			t.Errorf("role %s defaults = %+v", role, r)
+		}
+	}
+}
+
+func TestLoadConfigOverrides(t *testing.T) {
+	dir := t.TempDir()
+	env := map[string]string{
+		"ARES_API_KEY":                "sk-ares",
+		"DEEPSEEK_API_KEY":            "sk-deepseek",
+		"ARES_MODEL":                  "orch-model",
+		"ARES_BASE_URL":               "https://orchestrator.example///",
+		"ARES_WORKER_MODEL":           "worker-model",
+		"ARES_WORKER_BASE_URL":        "https://worker.example/v1/",
+		"ARES_REVIEWER_MODEL":         "reviewer-model",
+		"ARES_REVIEWER_API_KEY":       "sk-reviewer",
+		"ARES_VERY_SMART_MODEL":       "smart-model",
+		"ARES_VERY_SMART_API_KEY":     "sk-smart",
+		"ARES_DATA_DIR":               "./mydata",
+		"ARES_KNOWLEDGE_DIR":          "../shared-knowledge",
+		"ARES_MAX_STEPS":              "7",
+		"ARES_PORT":                   "6000",
+		"ARES_HOST":                   "0.0.0.0",
+		"ARES_ORCHESTRATOR_BASE_URL":  "https://orch2.example/",
+		"ARES_ORCHESTRATOR_API_KEY":   "sk-orch",
+		"ARES_UNRELATED_SOMETHING_XX": "x",
+	}
+	cfg := LoadConfig(env, dir)
+	base, _ := filepath.Abs(dir)
+	if cfg.APIKey != "sk-deepseek" {
+		t.Errorf("APIKey = %q", cfg.APIKey)
+	}
+	if cfg.BaseURL != "https://orchestrator.example" {
+		t.Errorf("BaseURL = %q", cfg.BaseURL)
+	}
+	if cfg.DataDir != filepath.Join(base, "mydata") {
+		t.Errorf("DataDir = %q", cfg.DataDir)
+	}
+	if cfg.KnowledgeDir != filepath.Join(base, "..", "shared-knowledge") {
+		t.Errorf("KnowledgeDir = %q", cfg.KnowledgeDir)
+	}
+	if cfg.MaxSteps != 7 || cfg.Port != 6000 || cfg.Host != "0.0.0.0" {
+		t.Errorf("steps/port/host = %d/%d/%q", cfg.MaxSteps, cfg.Port, cfg.Host)
+	}
+	orch := cfg.Roles[RoleOrchestrator]
+	if orch.Model != "orch-model" || orch.BaseURL != "https://orch2.example" || orch.APIKey != "sk-orch" {
+		t.Errorf("orchestrator = %+v", orch)
+	}
+	worker := cfg.Roles[RoleWorker]
+	if worker.Model != "worker-model" || worker.BaseURL != "https://worker.example/v1" || worker.APIKey != "sk-deepseek" {
+		t.Errorf("worker = %+v", worker)
+	}
+	reviewer := cfg.Roles[RoleReviewer]
+	if reviewer.Model != "reviewer-model" || reviewer.BaseURL != "https://orchestrator.example" || reviewer.APIKey != "sk-reviewer" {
+		t.Errorf("reviewer = %+v", reviewer)
+	}
+	smart := cfg.Roles[RoleWorkerVerySmart]
+	if smart.Model != "smart-model" || smart.BaseURL != "https://orchestrator.example" || smart.APIKey != "sk-smart" {
+		t.Errorf("very-smart = %+v", smart)
+	}
+}
+
+func TestLoadConfigARESAPIKeyFallbackAndInvalidInts(t *testing.T) {
+	cfg := LoadConfig(map[string]string{
+		"ARES_API_KEY":       "sk-only-ares",
+		"ARES_MAX_STEPS":     "-5",
+		"ARES_PORT":          "not-a-number",
+		"ARES_KNOWLEDGE_DIR": "",
+	}, t.TempDir())
+	if cfg.APIKey != "sk-only-ares" || cfg.Roles[RoleWorker].APIKey != "sk-only-ares" {
+		t.Errorf("fallback ARES_API_KEY не сработал: %+v", cfg)
+	}
+	if cfg.MaxSteps != 25 || cfg.Port != 5887 {
+		t.Errorf("невалидные числа должны давать дефолт: steps=%d port=%d", cfg.MaxSteps, cfg.Port)
+	}
+}
+
+func TestFindRootUp(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(root, "cmd", "ares")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := FindRootUp(nested)
+	if !ok || got != root {
+		t.Fatalf("FindRootUp = %q, %v; want %q", got, ok, root)
+	}
+}
+
+func TestFindRootUpIgnoresOtherModules(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(root, "sub")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := FindRootUp(nested); ok {
+		t.Fatalf("чужой go.mod не должен считаться корнем ARES: %q", got)
+	}
+}
+
+func TestFindRootDirInRepo(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(root, "internal")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(nested)
+	got := FindRootDir()
+	if !strings.EqualFold(got, root) {
+		t.Fatalf("FindRootDir = %q, want %q", got, root)
+	}
+}

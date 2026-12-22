@@ -1,0 +1,62 @@
+// Package fsutil — общие файловые помощники: атомарная запись, случайные id, усечение текста.
+package fsutil
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"unicode/utf8"
+)
+
+// RandomHex возвращает n случайных байт в hex (2n символов).
+func RandomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		// crypto/rand на практике не падает; иначе это фатальная проблема среды.
+		panic("crypto/rand: " + err.Error())
+	}
+	return hex.EncodeToString(b)
+}
+
+// WriteFileAtomic пишет файл через временный файл в том же каталоге и rename.
+// Каталог назначения должен существовать (или создаётся? нет — вызывающий создаёт явно).
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp := fmt.Sprintf("%s.tmp-%s", path, RandomHex(4))
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// Truncate оставляет начало и конец текста, вырезая середину.
+func Truncate(text string, max int) string {
+	runes := []rune(text)
+	if max <= 0 || len(runes) <= max {
+		return text
+	}
+	head := max * 25 / 100
+	tail := max - head
+	cut := len(runes) - max
+	return string(runes[:head]) + fmt.Sprintf("\n… (усечено %d симв.) …\n", cut) + string(runes[len(runes)-tail:])
+}
+
+// CutRunes обрезает строку до max рун без многоточия.
+func CutRunes(text string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(text) <= max {
+		return text
+	}
+	return string([]rune(text)[:max])
+}
+
+// HeadRunes возвращает первые max рун строки.
+func HeadRunes(text string, max int) string {
+	return CutRunes(text, max)
+}

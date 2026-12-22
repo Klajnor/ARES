@@ -1,0 +1,347 @@
+package builtin
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSelfBranchTool(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	tctx.Role = "worker"
+	branchTool := findTool(t, SelfTools(), "self_branch")
+	ctx := context.Background()
+
+	out, err := branchTool.Execute(ctx, map[string]any{"action": "current"}, tctx)
+	if err != nil || !strings.Contains(out, "main") {
+		t.Fatalf("current = %q, %v", out, err)
+	}
+	out, err = branchTool.Execute(ctx, map[string]any{"action": "list"}, tctx)
+	if err != nil || !strings.Contains(out, "main") {
+		t.Fatalf("list = %q, %v", out, err)
+	}
+
+	// create с явным именем
+	if out, err = branchTool.Execute(ctx, map[string]any{"action": "create", "name": "evolution/test-1"}, tctx); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "evolution/test-1" {
+		t.Errorf("после create ветка = %q", cur)
+	}
+	// create с дефолтным именем evolution/<timestamp>-<hex>
+	out, err = branchTool.Execute(ctx, map[string]any{"action": "create"}, tctx)
+	if err != nil {
+		t.Fatalf("create default: %v", err)
+	}
+	cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD")
+	if !strings.HasPrefix(cur, "evolution/") || len(cur) < len("evolution/20261223-000000-ab") {
+		t.Errorf("дефолтное имя ветки = %q (%s)", cur, out)
+	}
+	// switch обратно
+	if _, err = branchTool.Execute(ctx, map[string]any{"action": "switch", "name": "main"}, tctx); err != nil {
+		t.Fatalf("switch: %v", err)
+	}
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "main" {
+		t.Errorf("после switch ветка = %q", cur)
+	}
+	// ошибки
+	if _, err = branchTool.Execute(ctx, map[string]any{"action": "switch", "name": "nope"}, tctx); err == nil {
+		t.Error("switch в несуществующую должен быть ошибкой")
+	}
+	if _, err = branchTool.Execute(ctx, map[string]any{"action": "switch"}, tctx); err == nil {
+		t.Error("switch без name должен быть ошибкой")
+	}
+	for _, bad := range []string{"bad name", "a..b", "-lead", "a/b c", "../x"} {
+		if _, err = branchTool.Execute(ctx, map[string]any{"action": "create", "name": bad}, tctx); err == nil {
+			t.Errorf("create с именем %q должен быть ошибкой", bad)
+		}
+	}
+	if _, err = branchTool.Execute(ctx, map[string]any{"action": "create", "name": "main"}, tctx); err == nil {
+		t.Error("create существующей ветки должен быть ошибкой")
+	}
+	if _, err = branchTool.Execute(ctx, map[string]any{"action": "explode"}, tctx); err == nil {
+		t.Error("неизвестное действие должно быть ошибкой")
+	}
+	// грязное дерево: switch запрещён
+	writeTestFile(t, filepath.Join(dir, "dirty.txt"), "x")
+	if _, err = branchTool.Execute(ctx, map[string]any{"action": "switch", "name": "evolution/test-1"}, tctx); err == nil || !strings.Contains(err.Error(), "грязн") {
+		t.Errorf("switch с грязным деревом: %v", err)
+	}
+
+	// ограничения ролей: orchestrator/reviewer — только current/list
+	for _, role := range []string{"orchestrator", "reviewer"} {
+		ro := tctx
+		ro.Role = role
+		if _, err := branchTool.Execute(ctx, map[string]any{"action": "current"}, ro); err != nil {
+			t.Errorf("%s current: %v", role, err)
+		}
+		if _, err := branchTool.Execute(ctx, map[string]any{"action": "list"}, ro); err != nil {
+			t.Errorf("%s list: %v", role, err)
+		}
+		if _, err := branchTool.Execute(ctx, map[string]any{"action": "create", "name": "evolution/denied"}, ro); err == nil || !strings.Contains(err.Error(), "недоступно") {
+			t.Errorf("%s create должен быть запрещён: %v", role, err)
+		}
+		if _, err := branchTool.Execute(ctx, map[string]any{"action": "switch", "name": "main"}, ro); err == nil || !strings.Contains(err.Error(), "недоступно") {
+			t.Errorf("%s switch должен быть запрещён: %v", role, err)
+		}
+	}
+}
+
+func TestSelfPushTool(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	bare := newBareRepo(t)
+	tctx := defaultCtx(dir)
+	tctx.Role = "worker"
+	ctx := context.Background()
+	pushTool := findTool(t, SelfTools(), "self_push")
+
+	runGitCmd(t, dir, "checkout", "-b", "evolution/push-1")
+	writeTestFile(t, filepath.Join(dir, "new.txt"), "new\n")
+	commitAll(t, dir, "feature commit")
+	featureHead := runGitCmd(t, dir, "rev-parse", "HEAD")
+
+	out, err := pushTool.Execute(ctx, map[string]any{"target": bare, "branch": "evolution/push-1"}, tctx)
+	if err != nil {
+		t.Fatalf("self_push: %v", err)
+	}
+	if !strings.Contains(out, "Запушено: evolution/push-1") {
+		t.Errorf("вывод = %q", out)
+	}
+	cmdOut := runGitCmd(t, dir, "--git-dir", bare, "rev-parse", "refs/heads/evolution/push-1")
+	if cmdOut != featureHead {
+		t.Errorf("ветка в bare = %s, want %s", cmdOut, featureHead)
+	}
+
+	// грязное дерево — отказ
+	writeTestFile(t, filepath.Join(dir, "dirty.txt"), "x")
+	if _, err := pushTool.Execute(ctx, map[string]any{"target": bare}, tctx); err == nil || !strings.Contains(err.Error(), "грязн") {
+		t.Errorf("push с грязным деревом: %v", err)
+	}
+	// неизвестный target
+	if _, err := pushTool.Execute(ctx, map[string]any{"target": "unknown-target"}, tctx); err == nil {
+		t.Error("неизвестный target должен быть ошибкой")
+	}
+}
+
+func TestSelfMergeGreenNoPush(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	tctx.Role = "orchestrator"
+	ctx := context.Background()
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+
+	runGitCmd(t, dir, "checkout", "-b", "evolution/green")
+	writeTestFile(t, filepath.Join(dir, "feature.go"), "package main\n\nfunc Feature() int { return 42 }\n")
+	commitAll(t, dir, "add feature")
+	featureHead := runGitCmd(t, dir, "rev-parse", "HEAD")
+
+	out, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/green"}, tctx)
+	if err != nil {
+		t.Fatalf("self_merge: %v", err)
+	}
+	if !strings.Contains(out, "Смерджено: evolution/green → main") || !strings.Contains(out, "Push не выполнялся") {
+		t.Errorf("вывод = %q", out)
+	}
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "main" {
+		t.Errorf("текущая ветка после мерджа = %q", cur)
+	}
+	// --no-ff: merge-коммит с двумя родителями
+	parents := strings.Fields(runGitCmd(t, dir, "rev-list", "--parents", "-n", "1", "HEAD"))
+	if len(parents) != 3 {
+		t.Errorf("ожидался merge-коммит с двумя родителями: %v", parents)
+	}
+	if msg := runGitCmd(t, dir, "log", "-1", "--pretty=%s"); msg != "merge: evolution branch evolution/green" {
+		t.Errorf("сообщение merge-коммита = %q", msg)
+	}
+	// изменения из ветки попали в main, родитель — вершина ветки
+	if _, err := os.Stat(filepath.Join(dir, "feature.go")); err != nil {
+		t.Errorf("файл из ветки не попал в main: %v", err)
+	}
+	base := runGitCmd(t, dir, "rev-parse", "HEAD^2")
+	if base != featureHead {
+		t.Errorf("второй родитель = %s, want %s", base, featureHead)
+	}
+	if status := runGitCmd(t, dir, "status", "--porcelain"); status != "" {
+		t.Errorf("дерево не чистое после мерджа: %q", status)
+	}
+	_ = mergeTool
+}
+
+func TestSelfMergeAutoDetectMaster(t *testing.T) {
+	dir := newGoRepo(t, "master")
+	tctx := defaultCtx(dir)
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+	runGitCmd(t, dir, "checkout", "-b", "evolution/master-merge")
+	writeTestFile(t, filepath.Join(dir, "m.txt"), "m\n")
+	commitAll(t, dir, "m")
+	out, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/master-merge"}, tctx)
+	if err != nil {
+		t.Fatalf("self_merge master: %v", err)
+	}
+	if !strings.Contains(out, "→ master") {
+		t.Errorf("вывод = %q", out)
+	}
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "master" {
+		t.Errorf("ветка = %q", cur)
+	}
+}
+
+func TestSelfMergeDirtyTreeRefused(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+	runGitCmd(t, dir, "checkout", "-b", "evolution/dirty")
+	writeTestFile(t, filepath.Join(dir, "x.txt"), "x\n")
+	commitAll(t, dir, "x")
+	runGitCmd(t, dir, "checkout", "main")
+	mainBefore := runGitCmd(t, dir, "rev-parse", "HEAD")
+	writeTestFile(t, filepath.Join(dir, "dirty.txt"), "dirty\n")
+
+	if _, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/dirty"}, tctx); err == nil || !strings.Contains(err.Error(), "грязн") {
+		t.Fatalf("мердж с грязным деревом должен быть отклонён: %v", err)
+	}
+	if head := runGitCmd(t, dir, "rev-parse", "HEAD"); head != mainBefore {
+		t.Errorf("main изменился: %s -> %s", mainBefore, head)
+	}
+}
+
+func TestSelfMergeRedChecksRefuseAndKeepMain(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	tctx.Role = "worker"
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+	mainBefore := runGitCmd(t, dir, "rev-parse", "HEAD")
+
+	runGitCmd(t, dir, "checkout", "-b", "evolution/broken")
+	writeTestFile(t, filepath.Join(dir, "main_test.go"), "package main\n\nimport \"testing\"\n\nfunc TestBad(t *testing.T) { t.Fatal(\"boom-red\") }\n")
+	commitAll(t, dir, "broken test")
+
+	_, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/broken"}, tctx)
+	if err == nil {
+		t.Fatal("мердж с красными тестами должен быть отклонён")
+	}
+	if !strings.Contains(err.Error(), "не пройдены") || !strings.Contains(err.Error(), "ПРОВЕРКИ НЕ ПРОЙДЕНЫ") || !strings.Contains(err.Error(), "boom-red") {
+		t.Errorf("ошибка без вывода проверок: %v", err)
+	}
+	if head := runGitCmd(t, dir, "rev-parse", "main"); head != mainBefore {
+		t.Errorf("main изменился при красных проверках: %s -> %s", mainBefore, head)
+	}
+}
+
+func TestSelfMergeConflictAborts(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+	writeTestFile(t, filepath.Join(dir, "conflict.txt"), "base\n")
+	commitAll(t, dir, "base conflict file")
+
+	runGitCmd(t, dir, "checkout", "-b", "evolution/conflict")
+	writeTestFile(t, filepath.Join(dir, "conflict.txt"), "feature\n")
+	commitAll(t, dir, "feature side")
+
+	runGitCmd(t, dir, "checkout", "main")
+	writeTestFile(t, filepath.Join(dir, "conflict.txt"), "main\n")
+	commitAll(t, dir, "main side")
+	mainBefore := runGitCmd(t, dir, "rev-parse", "HEAD")
+
+	_, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/conflict"}, tctx)
+	if err == nil {
+		t.Fatal("конфликтный мердж должен вернуть ошибку")
+	}
+	if !strings.Contains(err.Error(), "отменён") {
+		t.Errorf("ошибка без факта отмены: %v", err)
+	}
+	if head := runGitCmd(t, dir, "rev-parse", "HEAD"); head != mainBefore {
+		t.Errorf("main изменился после конфликта: %s -> %s", mainBefore, head)
+	}
+	if status := runGitCmd(t, dir, "status", "--porcelain"); status != "" {
+		t.Errorf("дерево осталось грязным после abort: %q", status)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".git", "MERGE_HEAD")); statErr == nil {
+		t.Error("остался MERGE_HEAD после abort")
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "conflict.txt")); strings.TrimSpace(string(data)) != "main" {
+		t.Errorf("содержимое main не восстановлено: %q", data)
+	}
+}
+
+func TestSelfMergeWithPushTarget(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	bare := newBareRepo(t)
+	tctx := defaultCtx(dir)
+	tctx.Role = "orchestrator"
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+
+	runGitCmd(t, dir, "checkout", "-b", "evolution/pushed")
+	writeTestFile(t, filepath.Join(dir, "p.txt"), "p\n")
+	commitAll(t, dir, "p")
+
+	out, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/pushed", "push_target": bare}, tctx)
+	if err != nil {
+		t.Fatalf("self_merge с push_target: %v", err)
+	}
+	if !strings.Contains(out, "Смерджено: evolution/pushed → main") || !strings.Contains(out, "Запушено: main") {
+		t.Errorf("вывод = %q", out)
+	}
+	localMain := runGitCmd(t, dir, "rev-parse", "main")
+	if got := runGitCmd(t, dir, "--git-dir", bare, "rev-parse", "refs/heads/main"); got != localMain {
+		t.Errorf("main в bare = %s, want %s", got, localMain)
+	}
+}
+
+func TestSelfMergePushFailureReportsLocalMerge(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+	runGitCmd(t, dir, "checkout", "-b", "evolution/nopush")
+	writeTestFile(t, filepath.Join(dir, "n.txt"), "n\n")
+	commitAll(t, dir, "n")
+	mainBefore := runGitCmd(t, dir, "rev-parse", "main")
+
+	notRepo := t.TempDir()
+	_, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/nopush", "push_target": notRepo}, tctx)
+	if err == nil {
+		t.Fatal("ожидалась ошибка push")
+	}
+	if !strings.Contains(err.Error(), "выполнен локально") || !strings.Contains(err.Error(), "push") {
+		t.Errorf("ошибка должна сообщать о локальном мердже и неудачном push: %v", err)
+	}
+	mainAfter := runGitCmd(t, dir, "rev-parse", "main")
+	if mainAfter == mainBefore {
+		t.Error("мердж должен был остаться локально в main")
+	}
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "main" {
+		t.Errorf("текущая ветка = %q", cur)
+	}
+}
+
+func TestSelfMergeValidation(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+	if _, err := mergeTool.Execute(ctx, map[string]any{}, tctx); err == nil {
+		t.Error("без branch — ошибка")
+	}
+	if _, err := mergeTool.Execute(ctx, map[string]any{"branch": "main"}, tctx); err == nil {
+		t.Error("branch == into — ошибка")
+	}
+	if _, err := mergeTool.Execute(ctx, map[string]any{"branch": "missing"}, tctx); err == nil {
+		t.Error("несуществующая ветка — ошибка")
+	}
+	if _, err := mergeTool.Execute(ctx, map[string]any{"branch": "../bad"}, tctx); err == nil {
+		t.Error("опасное имя ветки — ошибка")
+	}
+	if _, err := mergeTool.Execute(ctx, map[string]any{"branch": "main", "into": "missing"}, tctx); err == nil {
+		t.Error("несуществующая целевая ветка — ошибка")
+	}
+}

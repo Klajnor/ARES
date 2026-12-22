@@ -1,0 +1,353 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+
+	"ares/internal/buildinfo"
+	"ares/internal/config"
+	"ares/internal/fsutil"
+	"ares/internal/llm"
+	"ares/internal/roles"
+	"ares/internal/security"
+	"ares/internal/storage"
+	"ares/internal/tools"
+)
+
+// AgentSystemOptions — параметры сборки оркестратора.
+type AgentSystemOptions struct {
+	Config  *config.Config
+	Ctx     tools.ToolContext
+	Storage *storage.Store
+	// Tools — базовые тулы: встроенные + интеграционные (delegate добавляется системой по can_delegate).
+	Tools []tools.Tool
+	// Roles — конфигурация ролей; если nil, загружается из roles.json/env (Env) со встроенными дефолтами.
+	Roles *roles.Config
+	// Env — окружение для загрузки ролей (если Roles == nil) и env-переопределений моделей.
+	Env map[string]string
+	// ExtraPrompts — дополнительные системные промпты (например, от интеграций).
+	ExtraPrompts []string
+	OnEvent      func(AgentEvent)
+	// HTTPClient — инъекция http-клиента для LLM (тесты).
+	HTTPClient *http.Client
+	// LLMFactory — переопределение LLM по ролям (тесты); вызывается один раз на роль.
+	LLMFactory func(role RoleName, model string) LlmLike
+}
+
+// RunOptions — параметры запуска роли.
+type RunOptions struct {
+	// SessionID — существующая сессия (история подхватывается из хранилища); иначе создаётся новая.
+	SessionID string
+	// Title — заголовок новой сессии.
+	Title string
+	// Depth — глубина делегирования: 0 — корневой агент, >0 — субагент.
+	Depth   int
+	OnEvent func(AgentEvent)
+}
+
+// RunOutcome — результат запуска роли.
+type RunOutcome struct {
+	SessionID  string
+	StopReason StopReason
+	Steps      int
+	// Text — последний непустой текстовый ответ ассистента роли.
+	Text string
+}
+
+// AgentSystem — оркестрация ARES по ролям: роли и их тулы/делегирование задаются конфигурацией ролей
+// (встроенные дефолты + roles.json), delegate доступен роли с can_delegate на глубине < max_delegation_depth.
+type AgentSystem struct {
+	Config  *config.Config
+	Ctx     tools.ToolContext
+	Storage *storage.Store
+	Tools   []tools.Tool
+	Roles   *roles.Config
+
+	env          map[string]string
+	extraPrompts []string
+	onEvent      func(AgentEvent)
+	httpClient   *http.Client
+	llmFactory   func(role RoleName, model string) LlmLike
+	mu           sync.Mutex
+	llms         map[RoleName]LlmLike
+	repoOnce     sync.Once
+	repoInfo     string
+}
+
+// NewAgentSystem создаёт оркестратор ролей. Если Roles не переданы, они загружаются из roles.json
+// (ARES_ROLES_FILE → <root>/roles.json → <dataDir>/roles.json) со встроенными дефолтами.
+func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
+	if opts.Config == nil {
+		return nil, errors.New("AgentSystem: не передан Config")
+	}
+	rolesCfg := opts.Roles
+	if rolesCfg == nil {
+		loaded, err := roles.Load(opts.Config, opts.Ctx.RootDir, opts.Env, roles.ToolNames(opts.Tools))
+		if err != nil {
+			return nil, err
+		}
+		rolesCfg = loaded
+	}
+	return &AgentSystem{
+		Config:       opts.Config,
+		Ctx:          opts.Ctx,
+		Storage:      opts.Storage,
+		Tools:        opts.Tools,
+		Roles:        rolesCfg,
+		env:          opts.Env,
+		extraPrompts: opts.ExtraPrompts,
+		onEvent:      opts.OnEvent,
+		httpClient:   opts.HTTPClient,
+		llmFactory:   opts.LLMFactory,
+		llms:         map[RoleName]LlmLike{},
+	}, nil
+}
+
+// repoPromptLine — строка о происхождении сборки для системного промпта (резолвится один раз).
+func (s *AgentSystem) repoPromptLine(ctx context.Context) string {
+	s.repoOnce.Do(func() {
+		s.repoInfo = buildinfo.Resolve(ctx, s.Ctx.RootDir).PromptLine()
+	})
+	return s.repoInfo
+}
+
+func (s *AgentSystem) llmFor(role RoleName) LlmLike {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cached, ok := s.llms[role]; ok {
+		return cached
+	}
+	roleConfig := s.Roles.Role(string(role))
+	var client LlmLike
+	if s.llmFactory != nil {
+		model := ""
+		if roleConfig != nil {
+			model = roleConfig.Model
+		}
+		client = s.llmFactory(role, model)
+	} else {
+		c := llm.NewClient(roleConfig.APIKey, roleConfig.BaseURL, roleConfig.Model)
+		if s.httpClient != nil {
+			c.HTTPClient = s.httpClient
+		}
+		client = c
+	}
+	s.llms[role] = client
+	return client
+}
+
+func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller RoleName) tools.Tool {
+	callerCfg := s.Roles.Role(string(caller))
+	delegateTo := []string{}
+	if callerCfg != nil {
+		delegateTo = append(delegateTo, callerCfg.DelegateTo...)
+	}
+	enumJSON, err := json.Marshal(delegateTo)
+	if err != nil {
+		enumJSON = []byte("[]")
+	}
+	parameters := fmt.Sprintf(`{"type":"object","properties":{"agent":{"type":"string","enum":%s,"description":"Роль субагента"},"description":{"type":"string","description":"Краткое описание поручения (заголовок сессии субагента)"},"prompt":{"type":"string","description":"Полное поручение субагенту"}},"required":["agent","description","prompt"]}`, enumJSON)
+	allowedText := strings.Join(delegateTo, ", ")
+	if allowedText == "" {
+		allowedText = "нет"
+	}
+	return tools.Tool{
+		Name: roles.DelegateToolName,
+		Description: fmt.Sprintf("Запустить субагента с чистым контекстом и вернуть его финальный отчёт. Доступные роли: %s. "+
+			"В prompt передай полное самодостаточное поручение: цель, файлы, ограничения, ожидаемый результат.", allowedText),
+		Parameters: []byte(parameters),
+		Execute: func(ctx context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+			agentArg, _ := tools.StringArg(args, "agent")
+			description, _ := tools.StringArg(args, "description")
+			prompt, _ := tools.StringArg(args, "prompt")
+			description = strings.TrimSpace(description)
+			prompt = strings.TrimSpace(prompt)
+			agentArg = strings.TrimSpace(agentArg)
+
+			if callerCfg == nil || !callerCfg.CanDelegate {
+				return "", fmt.Errorf("delegate: роль %q не может делегировать", caller)
+			}
+			targetCfg := s.Roles.Role(agentArg)
+			if targetCfg == nil {
+				return "", fmt.Errorf("delegate: недопустимая роль %q (доступны: %s)", agentArg, allowedText)
+			}
+			allowed := false
+			for _, name := range delegateTo {
+				if name == agentArg {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				return "", fmt.Errorf("delegate: роль %q недоступна для делегирования из %q (доступны: %s)", agentArg, caller, allowedText)
+			}
+			if description == "" || prompt == "" {
+				return "", errors.New("delegate: требуются непустые description и prompt")
+			}
+			if depth >= s.Roles.MaxDelegationDepth {
+				return "", fmt.Errorf("delegate: превышена максимальная глубина делегирования (%d)", s.Roles.MaxDelegationDepth)
+			}
+
+			childRole := RoleName(agentArg)
+			safeDescription := security.Redact(description)
+			child, err := s.Storage.CreateSession(fsutil.CutRunes(safeDescription, 80), agentArg, parentSessionID)
+			if err != nil {
+				return "", err
+			}
+			base := AgentEvent{
+				Role:            caller,
+				Agent:           childRole,
+				Description:     safeDescription,
+				SessionID:       child.ID,
+				ParentSessionID: parentSessionID,
+			}
+			emitStart := base
+			emitStart.Type = EventSubagentStart
+			if s.onEvent != nil {
+				s.onEvent(emitStart)
+			}
+
+			outcome, runErr := s.Run(ctx, childRole, prompt, RunOptions{SessionID: child.ID, Depth: depth + 1})
+			if runErr != nil {
+				message := security.Redact(runErr.Error())
+				emitEnd := base
+				emitEnd.Type = EventSubagentEnd
+				emitEnd.OK = false
+				emitEnd.Error = message
+				if s.onEvent != nil {
+					s.onEvent(emitEnd)
+				}
+				return fmt.Sprintf("Error: субагент %s завершился с ошибкой: %s", childRole, message), nil
+			}
+			emitEnd := base
+			emitEnd.Type = EventSubagentEnd
+			emitEnd.OK = true
+			emitEnd.StopReason = outcome.StopReason
+			if s.onEvent != nil {
+				s.onEvent(emitEnd)
+			}
+			if outcome.StopReason == StopMaxSteps {
+				note := fmt.Sprintf("[субагент %s: достигнут лимит шагов (%d)]", childRole, targetCfg.MaxSteps)
+				if outcome.Text != "" {
+					return note + "\n" + outcome.Text, nil
+				}
+				return note, nil
+			}
+			if outcome.Text == "" {
+				return fmt.Sprintf("(субагент %s не вернул текстовый ответ)", childRole), nil
+			}
+			return outcome.Text, nil
+		},
+	}
+}
+
+// Run запускает роль в сессии (существующей или новой) до финального ответа или лимита шагов.
+func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts RunOptions) (*RunOutcome, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.Config == nil || s.Storage == nil || s.Roles == nil {
+		return nil, errors.New("AgentSystem не инициализирован (нужны Config, Roles и Storage)")
+	}
+	roleCfg := s.Roles.Role(string(role))
+	if roleCfg == nil {
+		return nil, fmt.Errorf("неизвестная роль %q (доступны: %s)", role, strings.Join(s.Roles.Order, ", "))
+	}
+	depth := opts.Depth
+
+	// Секреты не должны попасть в хранилище ни через заголовок, ни через текст поручения/пользователя.
+	safeInput := security.Redact(input)
+
+	var session *storage.Session
+	if opts.SessionID != "" {
+		found, err := s.Storage.GetSession(opts.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		if found == nil {
+			return nil, fmt.Errorf("Сессия %q не найдена", opts.SessionID)
+		}
+		if found.Role != string(role) {
+			return nil, fmt.Errorf("Сессия %q принадлежит роли %q, её нельзя запустить как %q", found.ID, found.Role, role)
+		}
+		session = found
+	} else {
+		title := opts.Title
+		if strings.TrimSpace(title) == "" {
+			title = MakeSessionTitle(safeInput, 60)
+		}
+		title = security.Redact(title)
+		created, err := s.Storage.CreateSession(title, string(role), "")
+		if err != nil {
+			return nil, err
+		}
+		session = &created
+	}
+
+	emit := func(event AgentEvent) {
+		if s.onEvent != nil {
+			s.onEvent(event)
+		}
+		if opts.OnEvent != nil {
+			opts.OnEvent(event)
+		}
+	}
+
+	registry := tools.NewRegistry()
+	for _, tool := range s.Roles.ToolsForRole(string(role), s.Tools) {
+		_ = registry.Register(tool) // дубликаты имён не должны ронять запуск
+	}
+	// delegate — только роли с can_delegate и только на глубине < max_delegation_depth.
+	if roleCfg.CanDelegate && depth < s.Roles.MaxDelegationDepth {
+		_ = registry.Register(s.delegateTool(session.ID, depth, role))
+	}
+
+	systemPrompt := roles.BuildSystemPrompt(s.Roles, string(role), roles.PromptOptions{
+		RootDir:      s.Ctx.RootDir,
+		KnowledgeDir: s.Ctx.KnowledgeDir,
+		RepoInfo:     s.repoPromptLine(ctx),
+		ExtraPrompts: s.extraPrompts,
+	})
+
+	history, err := s.Storage.GetMessages(session.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	runCtx := s.Ctx
+	runCtx.Role = string(role)
+	result, err := RunAgent(ctx, RunAgentOptions{
+		Role:         role,
+		LLM:          s.llmFor(role),
+		Registry:     registry,
+		Ctx:          runCtx,
+		SystemPrompt: systemPrompt,
+		MaxSteps:     roleCfg.MaxSteps,
+		History:      history,
+		OnEvent:      emit,
+		OnMessage: func(message llm.Message) error {
+			return s.Storage.AddMessage(session.ID, message)
+		},
+	}, safeInput)
+	if err != nil {
+		return nil, err
+	}
+
+	text := ""
+	for _, message := range result.Messages {
+		if message.Role == "assistant" && strings.TrimSpace(message.Content) != "" {
+			text = message.Content
+		}
+	}
+	return &RunOutcome{
+		SessionID:  session.ID,
+		StopReason: result.StopReason,
+		Steps:      result.Steps,
+		Text:       text,
+	}, nil
+}

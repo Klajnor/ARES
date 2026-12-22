@@ -1,0 +1,526 @@
+// Package builtin — встроенные инструменты ARES: self_*, knowledge_*, shell_exec.
+package builtin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+
+	"ares/internal/fsutil"
+	"ares/internal/selfupdate"
+	"ares/internal/tools"
+)
+
+const (
+	maxOutput      = 6000
+	maxReadChars   = 30000
+	readLinesLimit = 1000
+	checksTimeout  = 5 * time.Minute
+)
+
+// ResolvedPath — результат проверки пути относительно корня ARES.
+type ResolvedPath struct {
+	// Abs — лексический путь внутри корня (для операций ФС).
+	Abs string
+	// Real — реальный путь с раскрытыми symlink/junction (для проверки границ и guard'ов).
+	Real string
+	// Rel — путь относительно корня с прямыми слэшами ("" для самого корня).
+	Rel string
+	// RealRel — реальный путь относительно реального корня (раскрывает junction/symlink внутри корня).
+	RealRel string
+}
+
+// RealpathOfNearestExisting резолвит symlink/junction в существующих компонентах пути,
+// а несуществующий остаток приклеивает лексически.
+// Своя реализация вместо filepath.EvalSymlinks: на Windows EvalSymlinks не раскрывает junction.
+func RealpathOfNearestExisting(abs string) (string, error) {
+	return resolvePathLinks(filepath.Clean(abs), 0)
+}
+
+func resolvePathLinks(abs string, depth int) (string, error) {
+	if depth > 40 {
+		return "", fmt.Errorf("слишком много вложенных символических ссылок: %s", abs)
+	}
+	abs = filepath.Clean(abs)
+	volume := filepath.VolumeName(abs)
+	rest := strings.TrimLeft(strings.TrimPrefix(abs, volume), `\/`)
+	sep := string(filepath.Separator)
+	current := volume + sep
+	if volume == "" {
+		current = sep
+	}
+	if rest == "" {
+		return current, nil
+	}
+	for _, part := range strings.Split(rest, sep) {
+		if part == "" || part == "." {
+			continue
+		}
+		next := filepath.Join(current, part)
+		if target, err := os.Readlink(next); err == nil {
+			target = strings.TrimPrefix(target, `\\?\`)
+			target = strings.TrimPrefix(target, `\??\`)
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(current, target)
+			}
+			resolved, err := resolvePathLinks(target, depth+1)
+			if err != nil {
+				return "", err
+			}
+			current = resolved
+			continue
+		}
+		current = next
+	}
+	return current, nil
+}
+
+// IsOutside сообщает, что target вне base (с учётом регистра на Windows).
+func IsOutside(base, target string) bool {
+	if runtime.GOOS == "windows" {
+		base = strings.ToLower(base)
+		target = strings.ToLower(target)
+	}
+	rel, err := filepath.Rel(base, target)
+	if err != nil {
+		return true
+	}
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel)
+}
+
+// ResolveInsideRoot разрешает путь относительно корня ARES и запрещает выход за его пределы —
+// и лексически, и по реальному пути (symlink/junction наружу).
+func ResolveInsideRoot(rootDir, relPath string) (ResolvedPath, error) {
+	if strings.TrimSpace(relPath) == "" {
+		return ResolvedPath{}, errors.New("требуется path")
+	}
+	rootAbs, err := filepath.Abs(rootDir)
+	if err != nil {
+		return ResolvedPath{}, err
+	}
+	rootAbs = filepath.Clean(rootAbs)
+
+	var abs string
+	switch {
+	case filepath.IsAbs(relPath):
+		abs = filepath.Clean(relPath)
+	case strings.HasPrefix(relPath, "/") || strings.HasPrefix(relPath, `\`):
+		// Корневой путь без буквы диска: считаем от диска корня, как path.resolve.
+		abs = filepath.Clean(filepath.VolumeName(rootAbs) + relPath)
+	default:
+		abs = filepath.Join(rootAbs, relPath)
+	}
+	if IsOutside(rootAbs, abs) {
+		return ResolvedPath{}, fmt.Errorf("Путь выходит за пределы ARES: %s", relPath)
+	}
+	realRoot, err := RealpathOfNearestExisting(rootAbs)
+	if err != nil {
+		return ResolvedPath{}, err
+	}
+	realTarget, err := RealpathOfNearestExisting(abs)
+	if err != nil {
+		return ResolvedPath{}, err
+	}
+	if IsOutside(realRoot, realTarget) {
+		return ResolvedPath{}, fmt.Errorf("Путь выходит за пределы ARES: %s", relPath)
+	}
+	rel, err := filepath.Rel(rootAbs, abs)
+	if err != nil {
+		return ResolvedPath{}, err
+	}
+	realRel, err := filepath.Rel(realRoot, realTarget)
+	if err != nil {
+		return ResolvedPath{}, err
+	}
+	if rel == "." {
+		rel = ""
+	}
+	if realRel == "." {
+		realRel = ""
+	}
+	return ResolvedPath{
+		Abs:     abs,
+		Real:    realTarget,
+		Rel:     filepath.ToSlash(rel),
+		RealRel: filepath.ToSlash(realRel),
+	}, nil
+}
+
+// IsWriteForbidden: запись запрещена в .git, node_modules, data/ (первый сегмент), .env/.env.*
+// — регистронезависимо, в любом месте дерева.
+func IsWriteForbidden(rel string) bool {
+	parts := strings.FieldsFunc(rel, func(r rune) bool { return r == '/' || r == '\\' })
+	if len(parts) == 0 {
+		return true
+	}
+	for i := range parts {
+		parts[i] = strings.ToLower(parts[i])
+	}
+	for _, part := range parts {
+		if part == ".git" || part == "node_modules" {
+			return true
+		}
+	}
+	if parts[0] == "data" {
+		return true
+	}
+	base := parts[len(parts)-1]
+	return base == ".env" || strings.HasPrefix(base, ".env.")
+}
+
+// IsInsideDir сообщает, что реальный путь targetReal находится внутри каталога dir
+// (или совпадает с ним), с учётом ещё не существующих вложенных путей и symlink/junction.
+func IsInsideDir(targetReal, dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	dirAbs, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	realDir, err := RealpathOfNearestExisting(dirAbs)
+	if err != nil {
+		return false
+	}
+	return !IsOutside(realDir, targetReal)
+}
+
+func dirsFirstEntries(dir string) ([]os.DirEntry, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]os.DirEntry, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == ".git" || name == "node_modules" {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	sort.SliceStable(filtered, func(i, j int) bool {
+		di, dj := filtered[i].IsDir(), filtered[j].IsDir()
+		if di != dj {
+			return di
+		}
+		ni, nj := strings.ToLower(filtered[i].Name()), strings.ToLower(filtered[j].Name())
+		if ni != nj {
+			return ni < nj
+		}
+		return filtered[i].Name() < filtered[j].Name()
+	})
+	return filtered, nil
+}
+
+func findGoBinary() string {
+	if p, err := exec.LookPath("go"); err == nil {
+		return p
+	}
+	candidates := []string{}
+	if goroot := os.Getenv("GOROOT"); goroot != "" {
+		candidates = append(candidates, filepath.Join(goroot, "bin", "go.exe"), filepath.Join(goroot, "bin", "go"))
+	}
+	if runtime.GOOS == "windows" {
+		candidates = append(candidates, `C:\Program Files\Go\bin\go.exe`, `C:\Go\bin\go.exe`)
+	} else {
+		candidates = append(candidates, "/usr/local/go/bin/go", "/usr/bin/go")
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
+
+type checkOutcome struct {
+	ok      bool
+	summary string
+	output  string
+}
+
+func runGoCheck(ctx context.Context, goBin string, label string, args []string, rootDir string) checkOutcome {
+	res, err := selfupdate.RunProcess(ctx, goBin, append([]string{label}, args...), rootDir, checksTimeout)
+	output := strings.TrimSpace(res.Stdout + res.Stderr)
+	if err == nil {
+		return checkOutcome{ok: true, summary: label + ": OK", output: output}
+	}
+	if output == "" {
+		output = err.Error()
+	}
+	if errors.Is(err, selfupdate.ErrTimeout) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return checkOutcome{ok: false, summary: label + ": TIMEOUT", output: output}
+	}
+	var exitErr *selfupdate.ExitError
+	if errors.As(err, &exitErr) {
+		return checkOutcome{ok: false, summary: fmt.Sprintf("%s: FAIL (код %d)", label, exitErr.Code), output: output}
+	}
+	return checkOutcome{ok: false, summary: label + ": FAIL (ошибка запуска)", output: output}
+}
+
+// runProjectChecks запускает go build/vet/test в rootDir и возвращает ok и готовый отчёт.
+// При отсутствии Go возвращает ошибку с подсказкой.
+func runProjectChecks(ctx context.Context, rootDir string) (bool, string, error) {
+	goBin := findGoBinary()
+	if goBin == "" {
+		return false, "", errors.New("не найден Go (go build/vet/test невозможны). Установите Go (на этой машине: C:\\Program Files\\Go\\bin) или запустите ares setup-go (тул go_sdk появится на этапе 2)")
+	}
+	checksCtx, cancel := context.WithTimeout(ctx, checksTimeout)
+	defer cancel()
+	checks := []checkOutcome{
+		runGoCheck(checksCtx, goBin, "build", []string{"./..."}, rootDir),
+		runGoCheck(checksCtx, goBin, "vet", []string{"./..."}, rootDir),
+		runGoCheck(checksCtx, goBin, "test", []string{"./..."}, rootDir),
+	}
+	failed := false
+	for _, check := range checks {
+		if !check.ok {
+			failed = true
+			break
+		}
+	}
+	var b strings.Builder
+	if failed {
+		b.WriteString("РЕЗУЛЬТАТ: ПРОВЕРКИ НЕ ПРОЙДЕНЫ")
+	} else {
+		b.WriteString("РЕЗУЛЬТАТ: ВСЁ ЗЕЛЁНОЕ")
+	}
+	for _, check := range checks {
+		b.WriteString(fmt.Sprintf("\n\n[%s]", check.summary))
+		if check.output != "" {
+			b.WriteString("\n")
+			b.WriteString(fsutil.Truncate(check.output, 4000))
+		}
+	}
+	return !failed, fsutil.Truncate(b.String(), 12000), nil
+}
+
+// SelfTools возвращает инструменты self_* (self_list, self_read, self_write, self_checks, self_commit,
+// self_reset, self_log, self_diff, self_branch, self_push, self_merge).
+func SelfTools() []tools.Tool {
+	base := []tools.Tool{
+		{
+			Name:        "self_list",
+			Description: `Показать содержимое каталога внутри корня ARES (каталоги с "/").`,
+			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES (по умолчанию \".\")"}}}`),
+			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+				rel := "."
+				if v, ok := tools.StringArg(args, "path"); ok && strings.TrimSpace(v) != "" {
+					rel = v
+				}
+				resolved, err := ResolveInsideRoot(tctx.RootDir, rel)
+				if err != nil {
+					return "", err
+				}
+				info, err := os.Stat(resolved.Abs)
+				if err != nil {
+					return "", fmt.Errorf("Путь не найден: %s", rel)
+				}
+				if !info.IsDir() {
+					return "", fmt.Errorf("Не каталог: %s", rel)
+				}
+				entries, err := dirsFirstEntries(resolved.Abs)
+				if err != nil {
+					return "", err
+				}
+				if len(entries) == 0 {
+					shown := resolved.Rel
+					if shown == "" {
+						shown = "."
+					}
+					return fmt.Sprintf("(пусто) %s", shown), nil
+				}
+				lines := make([]string, 0, len(entries))
+				for _, entry := range entries {
+					name := entry.Name()
+					if entry.IsDir() {
+						name += "/"
+					}
+					lines = append(lines, name)
+				}
+				return strings.Join(lines, "\n"), nil
+			},
+		},
+		{
+			Name:        "self_read",
+			Description: `Прочитать файл внутри корня ARES (с нумерацией строк). Можно указать диапазон строк.`,
+			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES"},"start_line":{"type":"integer","description":"Первая строка (с 1)"},"end_line":{"type":"integer","description":"Последняя строка (включительно)"}},"required":["path"]}`),
+			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+				relPath, _ := tools.StringArg(args, "path")
+				resolved, err := ResolveInsideRoot(tctx.RootDir, relPath)
+				if err != nil {
+					return "", err
+				}
+				info, err := os.Stat(resolved.Abs)
+				if err != nil {
+					return "", fmt.Errorf("Файл не найден: %s", resolved.Rel)
+				}
+				if info.IsDir() {
+					return "", fmt.Errorf("Это каталог: %s", resolved.Rel)
+				}
+				raw, err := os.ReadFile(resolved.Abs)
+				if err != nil {
+					return "", err
+				}
+				text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+				lines := strings.Split(text, "\n")
+				start := 1
+				if v, ok := tools.IntArg(args, "start_line"); ok && v > 1 {
+					start = v
+				}
+				end := len(lines)
+				if v, ok := tools.IntArg(args, "end_line"); ok && v < end {
+					end = v
+				}
+				if start > end {
+					return fmt.Sprintf("(пусто) %s: строки %d-%d вне файла (всего %d)", resolved.Rel, start, end, len(lines)), nil
+				}
+				if end-start+1 > readLinesLimit {
+					return "", fmt.Errorf("Диапазон слишком большой (%d строк, максимум %d). Укажите start_line/end_line.", end-start+1, readLinesLimit)
+				}
+				body := make([]string, 0, end-start+1)
+				for i := start; i <= end; i++ {
+					body = append(body, fmt.Sprintf("%d: %s", i, lines[i-1]))
+				}
+				header := fmt.Sprintf("%s (строки %d-%d из %d)\n", resolved.Rel, start, end, len(lines))
+				return fsutil.Truncate(header+strings.Join(body, "\n"), maxReadChars), nil
+			},
+		},
+		{
+			Name:        "self_write",
+			Description: `Записать файл внутри корня ARES (создаёт каталоги). Запрещено: .git, node_modules, data/ (и фактические dataDir/knowledgeDir), .env*, symlink-цели, выход за корень. Можно писать в cmd/, internal/, integrations/ и т.д.`,
+			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES"},"content":{"type":"string","description":"Полное новое содержимое файла"}},"required":["path","content"]}`),
+			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+				relPath, _ := tools.StringArg(args, "path")
+				resolved, err := ResolveInsideRoot(tctx.RootDir, relPath)
+				if err != nil {
+					return "", err
+				}
+				if resolved.Rel == "" {
+					return "", errors.New("Нельзя записать в корень ARES")
+				}
+				// Проверяем и лексический путь, и реальный: junction/symlink внутри корня
+				// (например innocent → .git) не должен открывать запись в защищённый каталог.
+				if IsWriteForbidden(resolved.Rel) {
+					return "", fmt.Errorf("Запись запрещена: %s", resolved.Rel)
+				}
+				if IsWriteForbidden(resolved.RealRel) {
+					if resolved.RealRel == resolved.Rel {
+						return "", fmt.Errorf("Запись запрещена: %s", resolved.Rel)
+					}
+					return "", fmt.Errorf("Запись запрещена: %s (реальный путь: %s)", resolved.Rel, resolved.RealRel)
+				}
+				for _, dir := range []string{tctx.DataDir, tctx.KnowledgeDir} {
+					if IsInsideDir(resolved.Real, dir) {
+						return "", fmt.Errorf("Запись запрещена (каталог данных): %s", resolved.Rel)
+					}
+				}
+				content, ok := tools.StringArg(args, "content")
+				if !ok {
+					return "", errors.New("self_write: требуется content (строка)")
+				}
+				if existing, err := os.Lstat(resolved.Abs); err == nil {
+					if existing.Mode()&os.ModeSymlink != 0 {
+						return "", fmt.Errorf("Запись в символическую ссылку запрещена: %s", resolved.Rel)
+					}
+					if existing.IsDir() {
+						return "", fmt.Errorf("Это каталог: %s", resolved.Rel)
+					}
+				}
+				if err := os.MkdirAll(filepath.Dir(resolved.Abs), 0o755); err != nil {
+					return "", err
+				}
+				if err := fsutil.WriteFileAtomic(resolved.Abs, []byte(content), 0o644); err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Записано: %s (%d байт)", resolved.Rel, len(content)), nil
+			},
+		},
+		{
+			Name:        "self_checks",
+			Description: `Проверить проект ARES: go build ./... + go vet ./... + go test ./... в корне. Возвращает статус и (усечённый) вывод. Запускайте перед self_commit.`,
+			Parameters:  []byte(`{"type":"object","properties":{}}`),
+			Execute: func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+				_, report, err := runProjectChecks(ctx, tctx.RootDir)
+				if err != nil {
+					return "", err
+				}
+				return report, nil
+			},
+		},
+		{
+			Name:        "self_commit",
+			Description: `Закоммитить все текущие изменения в git-репозитории ARES (git add -A + git commit). Вызывайте только после зелёных self_checks.`,
+			Parameters:  []byte(`{"type":"object","properties":{"message":{"type":"string","description":"Сообщение коммита"}},"required":["message"]}`),
+			Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+				message, _ := tools.StringArg(args, "message")
+				out, err := selfupdate.New(tctx.RootDir).Commit(ctx, message)
+				if err != nil {
+					return "", err
+				}
+				if strings.TrimSpace(out) == "" {
+					return "Коммит создан", nil
+				}
+				return out, nil
+			},
+		},
+		{
+			Name:        "self_reset",
+			Description: `Откатить все незакоммиченные изменения (git reset --hard HEAD + git clean -fd) — например, если правки не прошли проверки.`,
+			Parameters:  []byte(`{"type":"object","properties":{}}`),
+			Execute: func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+				return selfupdate.New(tctx.RootDir).Reset(ctx)
+			},
+		},
+		{
+			Name:        "self_log",
+			Description: `Показать последние коммиты ARES (git log --oneline).`,
+			Parameters:  []byte(`{"type":"object","properties":{"limit":{"type":"integer","description":"Сколько коммитов (по умолчанию 10)"}}}`),
+			Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+				limit := 10
+				if v, ok := tools.IntArg(args, "limit"); ok {
+					limit = v
+				}
+				if limit < 1 {
+					limit = 1
+				}
+				if limit > 100 {
+					limit = 100
+				}
+				return selfupdate.New(tctx.RootDir).Log(ctx, limit)
+			},
+		},
+		{
+			Name:        "self_diff",
+			Description: `Показать текущие изменения ARES: git status --short и git diff HEAD.`,
+			Parameters:  []byte(`{"type":"object","properties":{}}`),
+			Execute: func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+				manager := selfupdate.New(tctx.RootDir)
+				status, err := manager.Status(ctx)
+				if err != nil {
+					return "", err
+				}
+				diff, err := manager.Diff(ctx)
+				if err != nil {
+					return "", err
+				}
+				if diff == "" {
+					diff = "(нет изменений)"
+				}
+				return fsutil.Truncate(fmt.Sprintf("status:\n%s\n\ndiff:\n%s", status, diff), maxOutput), nil
+			},
+		},
+	}
+	return append(base,
+		selfBranchTool(),
+		selfPushTool(),
+		selfMergeTool(),
+	)
+}

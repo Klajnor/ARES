@@ -1,0 +1,37 @@
+{
+  "primary": "orchestrator",
+  "max_delegation_depth": 1,
+  "replace_defaults": false,
+  "roles": {
+    "orchestrator": {
+      "description": "Главный агент: планирует и делегирует (дефолтные тулы и промпт сохранены)",
+      "model": "deepseek-chat",
+      "can_delegate": true,
+      "delegate_to": ["worker", "reviewer", "worker-very-smart", "researcher"],
+      "max_steps": 25
+    },
+    "researcher": {
+      "description": "Исследователь: собирает информацию и пишет отчёт",
+      "model": "deepseek-chat",
+      "base_url": "https://api.deepseek.com",
+      "api_key_env": "ARES_RESEARCHER_API_KEY",
+      "system_prompt": "Ты — researcher, исследователь ARES. Собери факты по задаче, используй знания и инструменты, верни краткий отчёт со ссылками на файлы. Файлы репозитория не меняй.",
+      "tools": [
+        "self_list",
+        "self_read",
+        "self_log",
+        "self_diff",
+        "self_checks",
+        "self_branch",
+        "shell_exec",
+        "knowledge_read",
+        "knowledge_search",
+        "knowledge_list",
+        "knowledge_write",
+        "integrations_list"
+      ],
+      "can_delegate": false,
+      "max_steps": 15
+    }
+  }
+}

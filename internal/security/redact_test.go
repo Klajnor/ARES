@@ -1,0 +1,79 @@
+package security
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestSecretValuesFrom(t *testing.T) {
+	env := []string{
+		"DEEPSEEK_API_KEY=sk-deepseek-1234",
+		"ARES_API_KEY=ares-key",
+		"ARES_WORKER_API_KEY=sk-worker-long-key",
+		"ARES_VERY_SMART_API_KEY=abc", // короче 4 — игнорируется
+		"ARES_DATA_DIR=./data",
+		"ARES_API_KEY_EXTRA=nope",
+		"OTHER=sk-other",
+		"DEEPSEEK_API_KEY_SHORT=x",
+	}
+	got := SecretValuesFrom(env)
+	want := []string{"sk-worker-long-key", "sk-deepseek-1234", "ares-key"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("SecretValuesFrom = %v, want %v", got, want)
+	}
+}
+
+func TestRedactWithLongestFirst(t *testing.T) {
+	secrets := []string{"sk-worker-long-key", "sk-worker"}
+	text := "key=sk-worker-long-key and sk-worker"
+	got := RedactWith(text, secrets)
+	if strings.Contains(got, "sk-worker") {
+		t.Fatalf("секрет остался в тексте: %q", got)
+	}
+	if got != "key=*** and ***" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestMaskURL(t *testing.T) {
+	cases := map[string]string{
+		"https://user:secret@github.com/o/r.git":      "https://***@github.com/o/r.git",
+		"https://token@github.com/o/r":                "https://***@github.com/o/r",
+		"https://github.com/o/r.git":                  "https://github.com/o/r.git",
+		"git@github.com:o/r.git":                      "git@github.com:o/r.git",
+		`C:\repos\ares.git`:                           `C:\repos\ares.git`,
+		"error pushing to https://u:p@host/x then ok": "error pushing to https://***@host/x then ok",
+	}
+	for in, want := range cases {
+		if got := MaskURL(in); got != want {
+			t.Errorf("MaskURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+	text := "fatal: unable to access 'https://user:secret@github.com/o/r.git/': 403"
+	got := MaskURLs(text)
+	if strings.Contains(got, "secret") || !strings.Contains(got, "https://***@github.com/o/r.git/") {
+		t.Errorf("MaskURLs = %q", got)
+	}
+}
+
+func TestRedactAndRedactAny(t *testing.T) {
+	t.Setenv("ARES_REVIEWER_API_KEY", "sk-test-secret-777")
+	if got := Redact("token sk-test-secret-777"); got != "token ***" {
+		t.Fatalf("Redact = %q", got)
+	}
+	input := map[string]any{
+		"a": "sk-test-secret-777",
+		"b": []any{"x sk-test-secret-777", 42.0},
+		"c": map[string]any{"d": "sk-test-secret-777!"},
+	}
+	got := RedactAny(input).(map[string]any)
+	want := map[string]any{
+		"a": "***",
+		"b": []any{"x ***", 42.0},
+		"c": map[string]any{"d": "***!"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("RedactAny = %#v, want %#v", got, want)
+	}
+}

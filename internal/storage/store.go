@@ -1,0 +1,396 @@
+// Package storage хранит сессии и сообщения в файлах: $ARES_DATA_DIR/sessions/<id>.json и <id>.jsonl.
+package storage
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"ares/internal/fsutil"
+	"ares/internal/llm"
+)
+
+// timeLayout — фиксированная ширина, чтобы сортировка по строкам совпадала с хронологией.
+const timeLayout = "2006-01-02T15:04:05.000000000Z"
+
+// maxLineSize — максимальный размер строки JSONL (16 МБ).
+const maxLineSize = 16 * 1024 * 1024
+
+var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// Session — метаданные сессии.
+type Session struct {
+	ID              string `json:"id"`
+	Title           string `json:"title"`
+	Role            string `json:"role"`
+	ParentSessionID string `json:"parent_session_id"`
+	CreatedAt       string `json:"created_at"`
+	UpdatedAt       string `json:"updated_at"`
+}
+
+// Store — файловое хранилище сессий и сообщений. Безопасно для конкурентного использования в процессе.
+type Store struct {
+	mu  sync.Mutex
+	dir string // <dataDir>/sessions
+}
+
+// New создаёт хранилище в <dataDir>/sessions.
+func New(dataDir string) *Store {
+	return &Store{dir: filepath.Join(dataDir, "sessions")}
+}
+
+func nowStamp() string {
+	return time.Now().UTC().Format(timeLayout)
+}
+
+func validID(id string) bool {
+	return idRe.MatchString(id)
+}
+
+func (s *Store) sessionFile(id string) string {
+	return filepath.Join(s.dir, id+".json")
+}
+
+func (s *Store) messagesFile(id string) string {
+	return filepath.Join(s.dir, id+".jsonl")
+}
+
+func (s *Store) ensureDir() error {
+	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+		return fmt.Errorf("не удалось создать каталог сессий %s: %w", s.dir, err)
+	}
+	return nil
+}
+
+func (s *Store) writeSessionLocked(session Session) error {
+	if err := s.ensureDir(); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(session, "", "  ")
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(s.sessionFile(session.ID), append(data, '\n'), 0o644)
+}
+
+func (s *Store) getSessionLocked(id string) (*Session, error) {
+	if !validID(id) {
+		return nil, nil
+	}
+	data, err := os.ReadFile(s.sessionFile(id))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var session Session
+	if err := json.Unmarshal(data, &session); err != nil {
+		return nil, fmt.Errorf("повреждённая мета сессии %s: %w", id, err)
+	}
+	if session.ID == "" {
+		session.ID = id
+	}
+	return &session, nil
+}
+
+// CreateSession создаёт новую сессию со случайным id.
+func (s *Store) CreateSession(title, role, parentSessionID string) (Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureDir(); err != nil {
+		return Session{}, err
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "Новая сессия"
+	}
+	if role == "" {
+		role = "orchestrator"
+	}
+	var id string
+	for {
+		id = fsutil.RandomHex(16)
+		if _, err := os.Stat(s.sessionFile(id)); errors.Is(err, os.ErrNotExist) {
+			break
+		} else if err != nil {
+			return Session{}, err
+		}
+	}
+	now := nowStamp()
+	session := Session{
+		ID:              id,
+		Title:           title,
+		Role:            role,
+		ParentSessionID: parentSessionID,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	if err := s.writeSessionLocked(session); err != nil {
+		return Session{}, err
+	}
+	return session, nil
+}
+
+// GetSession возвращает сессию или nil, если её нет.
+func (s *Store) GetSession(id string) (*Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.getSessionLocked(id)
+}
+
+// RenameSession обновляет заголовок и updated_at.
+func (s *Store) RenameSession(id, title string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.getSessionLocked(id)
+	if err != nil {
+		return err
+	}
+	if session == nil {
+		return fmt.Errorf("сессия %q не найдена", id)
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "Новая сессия"
+	}
+	session.Title = title
+	session.UpdatedAt = nowStamp()
+	return s.writeSessionLocked(*session)
+}
+
+// UpdateSession сохраняет изменённые метаданные сессии.
+func (s *Store) UpdateSession(session Session) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !validID(session.ID) {
+		return fmt.Errorf("некорректный id сессии %q", session.ID)
+	}
+	if _, err := s.getSessionLocked(session.ID); err != nil {
+		return err
+	}
+	return s.writeSessionLocked(session)
+}
+
+func (s *Store) readAllSessionsLocked() ([]Session, error) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	sessions := make([]Session, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".json")
+		if !validID(id) {
+			continue
+		}
+		session, err := s.getSessionLocked(id)
+		if err != nil || session == nil {
+			continue
+		}
+		sessions = append(sessions, *session)
+	}
+	return sessions, nil
+}
+
+// ListSessions возвращает все сессии, новые (по updated_at) первыми.
+func (s *Store) ListSessions() ([]Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sessions, err := s.readAllSessionsLocked()
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(sessions, func(i, j int) bool {
+		if sessions[i].UpdatedAt != sessions[j].UpdatedAt {
+			return sessions[i].UpdatedAt > sessions[j].UpdatedAt
+		}
+		return sessions[i].ID < sessions[j].ID
+	})
+	return sessions, nil
+}
+
+// ListChildSessions возвращает дочерние сессии субагентов указанной сессии (по created_at).
+func (s *Store) ListChildSessions(parentSessionID string) ([]Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sessions, err := s.readAllSessionsLocked()
+	if err != nil {
+		return nil, err
+	}
+	children := make([]Session, 0)
+	for _, session := range sessions {
+		if session.ParentSessionID == parentSessionID {
+			children = append(children, session)
+		}
+	}
+	sort.SliceStable(children, func(i, j int) bool {
+		if children[i].CreatedAt != children[j].CreatedAt {
+			return children[i].CreatedAt < children[j].CreatedAt
+		}
+		return children[i].ID < children[j].ID
+	})
+	return children, nil
+}
+
+// DeleteSession удаляет сессию и рекурсивно все дочерние сессии по parent_session_id.
+// Возвращает true, если сессия существовала.
+func (s *Store) DeleteSession(id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !validID(id) {
+		return false, nil
+	}
+	sessions, err := s.readAllSessionsLocked()
+	if err != nil {
+		return false, err
+	}
+	byID := make(map[string]Session, len(sessions))
+	childrenOf := map[string][]string{}
+	for _, session := range sessions {
+		byID[session.ID] = session
+		if session.ParentSessionID != "" {
+			childrenOf[session.ParentSessionID] = append(childrenOf[session.ParentSessionID], session.ID)
+		}
+	}
+	if _, ok := byID[id]; !ok {
+		return false, nil
+	}
+	toDelete := []string{}
+	seen := map[string]bool{}
+	queue := []string{id}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		if seen[current] {
+			continue
+		}
+		seen[current] = true
+		toDelete = append(toDelete, current)
+		queue = append(queue, childrenOf[current]...)
+	}
+	for _, sessionID := range toDelete {
+		for _, file := range []string{s.sessionFile(sessionID), s.messagesFile(sessionID)} {
+			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return true, err
+			}
+		}
+	}
+	return true, nil
+}
+
+// AddMessage добавляет сообщение в <id>.jsonl (append через O_APPEND) и обновляет updated_at сессии.
+func (s *Store) AddMessage(sessionID string, message llm.Message) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.getSessionLocked(sessionID)
+	if err != nil {
+		return err
+	}
+	if session == nil {
+		return fmt.Errorf("сессия %q не найдена", sessionID)
+	}
+	if strings.TrimSpace(message.Role) == "" {
+		return errors.New("сообщение без роли")
+	}
+	now := nowStamp()
+	if message.CreatedAt == "" {
+		message.CreatedAt = now
+	}
+	line, err := json.Marshal(message)
+	if err != nil {
+		return fmt.Errorf("не удалось сериализовать сообщение: %w", err)
+	}
+	if err := s.ensureDir(); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(s.messagesFile(sessionID), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	// Если прошлая запись оборвалась без перевода строки, не склеиваем её с новой.
+	if info, statErr := file.Stat(); statErr == nil && info.Size() > 0 {
+		if last, readErr := readLastByte(s.messagesFile(sessionID)); readErr == nil && last != '\n' {
+			if _, err := file.Write([]byte("\n")); err != nil {
+				_ = file.Close()
+				return err
+			}
+		}
+	}
+	if _, err := file.Write(append(line, '\n')); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	session.UpdatedAt = now
+	return s.writeSessionLocked(*session)
+}
+
+func readLastByte(path string) (byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return 0, err
+	}
+	buf := make([]byte, 1)
+	if _, err := f.ReadAt(buf, info.Size()-1); err != nil {
+		return 0, err
+	}
+	return buf[0], nil
+}
+
+// GetMessages читает сообщения сессии. Битые строки (в т.ч. оборванная последняя) пропускаются.
+func (s *Store) GetMessages(sessionID string) ([]llm.Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !validID(sessionID) {
+		return nil, nil
+	}
+	f, err := os.Open(s.messagesFile(sessionID))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), maxLineSize)
+	messages := make([]llm.Message, 0)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var message llm.Message
+		if err := json.Unmarshal([]byte(line), &message); err != nil {
+			continue // битая строка не должна ронять чтение истории
+		}
+		messages = append(messages, message)
+	}
+	if err := scanner.Err(); err != nil {
+		return messages, fmt.Errorf("ошибка чтения сообщений сессии %s: %w", sessionID, err)
+	}
+	return messages, nil
+}

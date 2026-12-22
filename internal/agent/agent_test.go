@@ -1,0 +1,1315 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+
+	"ares/integrations"
+	"ares/internal/config"
+	"ares/internal/llm"
+	"ares/internal/roles"
+	"ares/internal/storage"
+	"ares/internal/tools"
+	"ares/internal/tools/builtin"
+)
+
+// ---------- fake LLM ----------
+
+type fakeCall struct {
+	Name string
+	Args map[string]any
+}
+
+type fakeStep struct {
+	Text  string
+	Calls []fakeCall
+	Err   error
+}
+
+type recordedCall struct {
+	Role     RoleName
+	Model    string
+	System   string
+	Messages []llm.Message
+	Tools    []string
+}
+
+type fakeLLM struct {
+	role    RoleName
+	model   string
+	scripts []fakeStep
+	index   *int
+	log     *[]recordedCall
+}
+
+func (f *fakeLLM) Chat(_ context.Context, messages []llm.Message, opts llm.ChatOptions) (*llm.ChatResponse, error) {
+	system := ""
+	if len(messages) > 0 {
+		system = messages[0].Content
+	}
+	toolNames := make([]string, 0, len(opts.Tools))
+	for _, def := range opts.Tools {
+		toolNames = append(toolNames, def.Function.Name)
+	}
+	*f.log = append(*f.log, recordedCall{
+		Role:     f.role,
+		Model:    f.model,
+		System:   system,
+		Messages: append([]llm.Message(nil), messages...),
+		Tools:    toolNames,
+	})
+	if len(f.scripts) == 0 {
+		return nil, fmt.Errorf("нет сценария для роли %s", f.role)
+	}
+	idx := *f.index
+	if idx >= len(f.scripts) {
+		idx = len(f.scripts) - 1
+	}
+	*f.index = *f.index + 1
+	step := f.scripts[idx]
+	if step.Err != nil {
+		return nil, step.Err
+	}
+	msg := llm.Message{Role: "assistant", Content: step.Text}
+	for i, call := range step.Calls {
+		argsBytes, err := json.Marshal(call.Args)
+		if err != nil {
+			return nil, err
+		}
+		msg.ToolCalls = append(msg.ToolCalls, llm.ToolCall{
+			ID:       fmt.Sprintf("%s_%d_%d", f.role, *f.index, i),
+			Type:     "function",
+			Function: llm.FunctionCall{Name: call.Name, Arguments: string(argsBytes)},
+		})
+	}
+	return &llm.ChatResponse{Message: msg, FinishReason: "stop"}, nil
+}
+
+func scriptedFactory(scripts map[RoleName][]fakeStep, log *[]recordedCall) func(role RoleName, model string) LlmLike {
+	return func(role RoleName, model string) LlmLike {
+		index := 0
+		return &fakeLLM{role: role, model: model, scripts: scripts[role], index: &index, log: log}
+	}
+}
+
+func delegateCall(agent, prompt, description string) fakeStep {
+	return fakeStep{Calls: []fakeCall{{Name: "delegate", Args: map[string]any{"agent": agent, "description": description, "prompt": prompt}}}}
+}
+
+func allTools() []tools.Tool {
+	list := []tools.Tool{}
+	list = append(list, builtin.KnowledgeTools()...)
+	list = append(list, builtin.SelfTools()...)
+	list = append(list, builtin.ShellTool())
+	list = append(list, integrations.ListTool())
+	return list
+}
+
+// ---------- harness ----------
+
+type harness struct {
+	dir    string
+	store  *storage.Store
+	cfg    config.Config
+	ctx    tools.ToolContext
+	system *AgentSystem
+	log    *[]recordedCall
+	events *[]AgentEvent
+}
+
+func newHarness(t *testing.T, scripts map[RoleName][]fakeStep, maxSteps int, env map[string]string) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	log := &[]recordedCall{}
+	events := &[]AgentEvent{}
+	envMap := map[string]string{
+		"DEEPSEEK_API_KEY": "sk-test",
+		"ARES_DATA_DIR":    "./data",
+		"ARES_MAX_STEPS":   fmt.Sprintf("%d", maxSteps),
+	}
+	for k, v := range env {
+		envMap[k] = v
+	}
+	cfg := config.LoadConfig(envMap, dir)
+	ctx := tools.ToolContext{RootDir: dir, DataDir: cfg.DataDir, KnowledgeDir: cfg.KnowledgeDir}
+	store := storage.New(cfg.DataDir)
+	system, err := NewAgentSystem(AgentSystemOptions{
+		Config:     &cfg,
+		Ctx:        ctx,
+		Storage:    store,
+		Tools:      allTools(),
+		Env:        envMap,
+		LLMFactory: scriptedFactory(scripts, log),
+		OnEvent:    func(e AgentEvent) { *events = append(*events, e) },
+	})
+	if err != nil {
+		t.Fatalf("NewAgentSystem: %v", err)
+	}
+	return &harness{dir: dir, store: store, cfg: cfg, ctx: ctx, system: system, log: log, events: events}
+}
+
+func defaultRolesConfig(t *testing.T, all []tools.Tool, env map[string]string) *roles.Config {
+	t.Helper()
+	dir := t.TempDir()
+	envMap := map[string]string{"DEEPSEEK_API_KEY": "sk-test", "ARES_DATA_DIR": "./data", "ARES_MAX_STEPS": "25"}
+	for k, v := range env {
+		envMap[k] = v
+	}
+	cfg := config.LoadConfig(envMap, dir)
+	rc, err := roles.Load(&cfg, dir, envMap, roles.ToolNames(all))
+	if err != nil {
+		t.Fatalf("roles.Load: %v", err)
+	}
+	return rc
+}
+
+func names(list []tools.Tool) []string {
+	out := make([]string, 0, len(list))
+	for _, tool := range list {
+		out = append(out, tool.Name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func contains(list []string, item string) bool {
+	for _, v := range list {
+		if v == item {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------- tests ----------
+
+func TestRoleToolMatrix(t *testing.T) {
+	all := allTools()
+	all = append(all,
+		tools.Tool{Name: "redmine_issues", Description: "integration", Parameters: []byte(`{"type":"object"}`), Execute: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil }},
+		tools.Tool{Name: "delegate", Description: "should never leak", Parameters: []byte(`{"type":"object"}`), Execute: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "no", nil }},
+	)
+
+	rc := defaultRolesConfig(t, all, nil)
+	orch := names(rc.ToolsForRole(string(RoleOrchestrator), all))
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
+		if !contains(orch, want) {
+			t.Errorf("orchestrator: нет %s", want)
+		}
+	}
+	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "delegate"} {
+		if contains(orch, forbidden) {
+			t.Errorf("orchestrator: не должно быть %s", forbidden)
+		}
+	}
+
+	for _, role := range []RoleName{RoleWorker, RoleWorkerVerySmart} {
+		list := names(rc.ToolsForRole(string(role), all))
+		for _, want := range []string{"self_read", "self_list", "self_write", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "redmine_issues"} {
+			if !contains(list, want) {
+				t.Errorf("%s: нет %s", role, want)
+			}
+		}
+		if contains(list, "delegate") {
+			t.Errorf("%s не должен иметь delegate", role)
+		}
+	}
+	if fmt.Sprint(names(rc.ToolsForRole(string(RoleWorker), all))) != fmt.Sprint(names(rc.ToolsForRole(string(RoleWorkerVerySmart), all))) {
+		t.Error("наборы тулов worker и worker-very-smart должны совпадать")
+	}
+
+	rev := names(rc.ToolsForRole(string(RoleReviewer), all))
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "redmine_issues"} {
+		if !contains(rev, want) {
+			t.Errorf("reviewer: нет %s", want)
+		}
+	}
+	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "knowledge_write", "self_push", "self_merge", "delegate"} {
+		if contains(rev, forbidden) {
+			t.Errorf("reviewer не должен иметь %s", forbidden)
+		}
+	}
+
+	if !rc.Role("orchestrator").CanDelegate || rc.Role("worker").CanDelegate || rc.Role("reviewer").CanDelegate || rc.Role("worker-very-smart").CanDelegate {
+		t.Error("can_delegate по умолчанию должен быть только у orchestrator")
+	}
+	if rc.Primary != "orchestrator" || rc.MaxDelegationDepth != 1 {
+		t.Errorf("дефолтные primary/max_delegation_depth = %q/%d", rc.Primary, rc.MaxDelegationDepth)
+	}
+}
+
+func TestRolePrompts(t *testing.T) {
+	rc := defaultRolesConfig(t, allTools(), nil)
+	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", RepoInfo: "ARES собран из GitHub-репозитория test/repo; origin: x; upstream: —.", ExtraPrompts: []string{"Интеграция X: делай Y"}}
+	orch := roles.BuildSystemPrompt(rc, "orchestrator", opts)
+	for _, want := range []string{"Ты — orchestrator", "не более 2 раундов", "worker-very-smart", "reviewer", "delegate", "точный файл и строку", "self_push", "self_merge", "self_branch", "ветку эволюции", "Интеграция X: делай Y", "ARES собран из GitHub-репозитория test/repo"} {
+		if !strings.Contains(orch, want) {
+			t.Errorf("orchestrator prompt не содержит %q", want)
+		}
+	}
+	if !strings.Contains(strings.ToLower(orch), "запрещено трогать .env*, .git, data/, node_modules") {
+		t.Error("orchestrator prompt: нет запрета .env/.git/data/node_modules")
+	}
+	if !strings.Contains(orch, "только по явной просьбе/согласию пользователя") {
+		t.Error("orchestrator prompt: нет правила про push/merge по согласию пользователя")
+	}
+
+	worker := roles.BuildSystemPrompt(rc, "worker", opts)
+	for _, want := range []string{"Ты — worker, исполнитель", "self_checks", "self_commit", "self_reset", "integrations/", "self_branch", "ветку эволюции", "self_push", "self_merge"} {
+		if !strings.Contains(worker, want) {
+			t.Errorf("worker prompt не содержит %q", want)
+		}
+	}
+	if strings.Contains(worker, "Ты — orchestrator") {
+		t.Error("worker не должен получать промпт orchestrator")
+	}
+
+	verySmart := roles.BuildSystemPrompt(rc, "worker-very-smart", opts)
+	for _, want := range []string{"Ты — worker-very-smart", "первопричину", "self_branch", "self_push", "self_merge"} {
+		if !strings.Contains(verySmart, want) {
+			t.Errorf("worker-very-smart prompt не содержит %q", want)
+		}
+	}
+	if strings.Contains(verySmart, "Ты — orchestrator") {
+		t.Error("worker-very-smart не должен получать промпт orchestrator")
+	}
+
+	reviewer := roles.BuildSystemPrompt(rc, "reviewer", opts)
+	for _, want := range []string{"Ты — reviewer, критик", "блокирующее замечание", "data", "self_branch"} {
+		if !strings.Contains(reviewer, want) {
+			t.Errorf("reviewer prompt не содержит %q", want)
+		}
+	}
+	if strings.Contains(reviewer, "Ты — orchestrator") {
+		t.Error("reviewer не должен получать промпт orchestrator")
+	}
+}
+
+func TestDelegateWorkerCleanContextAndEvents(t *testing.T) {
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("worker", "Сделай X в файле a.txt", "Задача X"),
+			{Text: "Итог: worker всё сделал."},
+		},
+		RoleWorker: {{Text: "worker: готово, файл a.txt изменён"}},
+	}, 10, nil)
+
+	parent, err := h.store.CreateSession("Родитель", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.store.AddMessage(parent.ID, llm.Message{Role: "user", Content: "старое сообщение родителя"})
+	_ = h.store.AddMessage(parent.ID, llm.Message{Role: "assistant", Content: "старый ответ родителя"})
+
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "Новая задача", RunOptions{SessionID: parent.ID})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if outcome.StopReason != StopFinal || outcome.Steps != 2 || outcome.SessionID != parent.ID || outcome.Text != "Итог: worker всё сделал." {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+
+	gotEvents := []string{}
+	for _, e := range *h.events {
+		gotEvents = append(gotEvents, e.Type+":"+string(e.Role))
+	}
+	wantEvents := []string{
+		"tool_start:orchestrator",
+		"subagent_start:orchestrator",
+		"assistant_text:worker",
+		"done:worker",
+		"subagent_end:orchestrator",
+		"tool_result:orchestrator",
+		"assistant_text:orchestrator",
+		"done:orchestrator",
+	}
+	if strings.Join(gotEvents, ",") != strings.Join(wantEvents, ",") {
+		t.Fatalf("события = %v, want %v", gotEvents, wantEvents)
+	}
+	var startEvent, endEvent, toolResult *AgentEvent
+	for i := range *h.events {
+		e := &(*h.events)[i]
+		switch e.Type {
+		case EventSubagentStart:
+			startEvent = e
+		case EventSubagentEnd:
+			endEvent = e
+		case EventToolResult:
+			if toolResult == nil {
+				toolResult = e
+			}
+		}
+	}
+	if startEvent.Agent != RoleWorker || startEvent.Description != "Задача X" || startEvent.ParentSessionID != parent.ID || startEvent.SessionID == "" {
+		t.Errorf("subagent_start = %+v", *startEvent)
+	}
+	if !endEvent.OK || endEvent.StopReason != StopFinal || endEvent.SessionID != startEvent.SessionID {
+		t.Errorf("subagent_end = %+v", *endEvent)
+	}
+	if toolResult.Result != "worker: готово, файл a.txt изменён" {
+		t.Errorf("tool_result = %+v", *toolResult)
+	}
+
+	var orchCalls, workerCalls []recordedCall
+	for _, call := range *h.log {
+		if call.Role == RoleOrchestrator {
+			orchCalls = append(orchCalls, call)
+		} else {
+			workerCalls = append(workerCalls, call)
+		}
+	}
+	if len(orchCalls) != 2 || len(workerCalls) != 1 {
+		t.Fatalf("LLM-вызовы: orch=%d worker=%d", len(orchCalls), len(workerCalls))
+	}
+	if !contains(orchCalls[0].Tools, "delegate") || contains(orchCalls[0].Tools, "self_write") {
+		t.Errorf("тулы orchestrator = %v", orchCalls[0].Tools)
+	}
+	lastParent := orchCalls[1].Messages
+	lastMsg := lastParent[len(lastParent)-1]
+	if lastMsg.Role != "tool" || lastMsg.ToolCallID != "orchestrator_1_0" || lastMsg.Content != "worker: готово, файл a.txt изменён" {
+		t.Errorf("последнее сообщение родителя = %+v", lastMsg)
+	}
+	if prev := lastParent[len(lastParent)-2]; prev.Role != "assistant" || len(prev.ToolCalls) != 1 || prev.ToolCalls[0].Function.Name != "delegate" {
+		t.Errorf("предпоследнее сообщение = %+v", prev)
+	}
+
+	wc := workerCalls[0]
+	if len(wc.Messages) != 2 || wc.Messages[0].Role != "system" || wc.Messages[1].Role != "user" || wc.Messages[1].Content != "Сделай X в файле a.txt" {
+		t.Fatalf("контекст worker = %+v", wc.Messages)
+	}
+	if !strings.HasPrefix(wc.System, "Ты — worker, исполнитель") {
+		t.Errorf("промпт worker = %q", wc.System[:40])
+	}
+	joined, _ := json.Marshal(wc.Messages)
+	if strings.Contains(string(joined), "старое сообщение родителя") || strings.Contains(string(joined), "старый ответ родителя") || strings.Contains(string(joined), "Новая задача") {
+		t.Errorf("история родителя утекла субагенту: %s", joined)
+	}
+	if !contains(wc.Tools, "self_write") || contains(wc.Tools, "delegate") {
+		t.Errorf("тулы worker = %v", wc.Tools)
+	}
+
+	children, err := h.store.ListChildSessions(parent.ID)
+	if err != nil || len(children) != 1 {
+		t.Fatalf("children = %+v, %v", children, err)
+	}
+	if children[0].ID != startEvent.SessionID || children[0].Role != "worker" || children[0].ParentSessionID != parent.ID || children[0].Title != "Задача X" {
+		t.Errorf("child session = %+v", children[0])
+	}
+	childMsgs, _ := h.store.GetMessages(children[0].ID)
+	if len(childMsgs) != 2 || childMsgs[0].Role != "user" || childMsgs[0].Content != "Сделай X в файле a.txt" || childMsgs[1].Role != "assistant" || childMsgs[1].Content != "worker: готово, файл a.txt изменён" {
+		t.Errorf("сообщения субагента = %+v", childMsgs)
+	}
+}
+
+func TestDelegateInvalidRoleRejected(t *testing.T) {
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("orchestrator", "нельзя", "d"),
+			delegateCall("unknown-role", "нельзя", "d"),
+			{Text: "Продолжаю после ошибок"},
+		},
+		RoleWorker: {{Text: "не должен вызываться"}},
+	}, 10, nil)
+
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "Проверка guard", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.StopReason != StopFinal || outcome.Text != "Продолжаю после ошибок" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	var results []string
+	for _, e := range *h.events {
+		if e.Type == EventToolResult {
+			results = append(results, e.Result)
+		}
+	}
+	if len(results) != 2 {
+		t.Fatalf("tool results = %v", results)
+	}
+	if !strings.HasPrefix(results[0], `Error: delegate: роль "orchestrator" недоступна для делегирования из "orchestrator"`) {
+		t.Errorf("result[0] = %q", results[0])
+	}
+	if !strings.HasPrefix(results[1], `Error: delegate: недопустимая роль "unknown-role"`) {
+		t.Errorf("result[1] = %q", results[1])
+	}
+	for _, e := range *h.events {
+		if e.Type == EventSubagentStart {
+			t.Error("subagent_start не должен испускаться")
+		}
+	}
+	for _, c := range *h.log {
+		if c.Role == RoleWorker {
+			t.Error("worker не должен вызываться")
+		}
+	}
+	sessions, _ := h.store.ListSessions()
+	if len(sessions) != 1 {
+		t.Errorf("сессий = %d, want 1", len(sessions))
+	}
+}
+
+func TestSessionReuseOnlySameRole(t *testing.T) {
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {{Text: "продолжение orchestrator"}},
+		RoleWorker:       {{Text: "продолжение worker"}},
+		RoleReviewer:     {{Text: "reviewer"}},
+	}, 10, nil)
+	workerSession, _ := h.store.CreateSession("Воркерская", "worker", "")
+
+	if _, err := h.system.Run(context.Background(), RoleOrchestrator, "продолжить", RunOptions{SessionID: workerSession.ID}); err == nil || !strings.Contains(err.Error(), `принадлежит роли "worker"`) || !strings.Contains(err.Error(), `"orchestrator"`) {
+		t.Fatalf("несовпадение роли: %v", err)
+	}
+	if len(*h.log) != 0 {
+		t.Fatal("LLM не должен вызываться при несовпадении роли")
+	}
+	if _, err := h.system.Run(context.Background(), RoleReviewer, "продолжить", RunOptions{SessionID: workerSession.ID}); err == nil || !strings.Contains(err.Error(), `принадлежит роли "worker"`) {
+		t.Fatalf("reviewer на worker-сессии: %v", err)
+	}
+	if _, err := h.system.Run(context.Background(), RoleOrchestrator, "продолжить", RunOptions{SessionID: "missing-id"}); err == nil || !strings.Contains(err.Error(), "не найдена") {
+		t.Fatalf("несуществующая сессия: %v", err)
+	}
+
+	orchSession, _ := h.store.CreateSession("Оркестраторская", "orchestrator", "")
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "продолжить", RunOptions{SessionID: orchSession.ID})
+	if err != nil || outcome.SessionID != orchSession.ID || outcome.Text != "продолжение orchestrator" {
+		t.Fatalf("orchestrator session = %+v, %v", outcome, err)
+	}
+	workerOutcome, err := h.system.Run(context.Background(), RoleWorker, "продолжить", RunOptions{SessionID: workerSession.ID})
+	if err != nil || workerOutcome.Text != "продолжение worker" {
+		t.Fatalf("worker session = %+v, %v", workerOutcome, err)
+	}
+	// история сессии подхватывается
+	var workerCalls []recordedCall
+	for _, c := range *h.log {
+		if c.Role == RoleWorker {
+			workerCalls = append(workerCalls, c)
+		}
+	}
+	if len(workerCalls) != 1 || len(workerCalls[0].Messages) < 2 {
+		t.Errorf("worker messages = %+v", workerCalls)
+	}
+}
+
+func TestSecretsRedactedEverywhere(t *testing.T) {
+	t.Setenv("ARES_WORKER_API_KEY", "sk-title-secret-555")
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("worker", "Ключ sk-title-secret-555 используй аккуратно", "Задача с ключом sk-title-secret-555"),
+			{Text: "принял"},
+		},
+		RoleWorker: {{Text: "готово"}},
+	}, 10, nil)
+
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "Проверь ключ sk-title-secret-555 в задаче", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _ := h.store.GetSession(outcome.SessionID)
+	if session == nil || strings.Contains(session.Title, "sk-title-secret-555") || !strings.Contains(session.Title, "***") {
+		t.Fatalf("заголовок сессии = %+v", session)
+	}
+	sessions, _ := h.store.ListSessions()
+	for _, s := range sessions {
+		if strings.Contains(s.Title, "sk-title-secret-555") {
+			t.Errorf("секрет в заголовке сессии %s", s.Role)
+		}
+		msgs, _ := h.store.GetMessages(s.ID)
+		raw, _ := json.Marshal(msgs)
+		if strings.Contains(string(raw), "sk-title-secret-555") {
+			t.Errorf("секрет в сообщениях сессии %s: %s", s.Role, raw)
+		}
+	}
+	for _, c := range *h.log {
+		raw, _ := json.Marshal(c.Messages)
+		if strings.Contains(string(raw), "sk-title-secret-555") || strings.Contains(c.System, "sk-title-secret-555") {
+			t.Errorf("секрет ушёл в LLM (%s)", c.Role)
+		}
+	}
+	eventsRaw, _ := json.Marshal(*h.events)
+	if strings.Contains(string(eventsRaw), "sk-title-secret-555") {
+		t.Errorf("секрет в событиях: %s", eventsRaw)
+	}
+}
+
+func TestSubagentErrorDoesNotCrashParent(t *testing.T) {
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("worker", "Сделай что-нибудь", "d"),
+			{Text: "Субагент упал, сообщаю пользователю."},
+		},
+		RoleWorker: {{Err: fmt.Errorf("worker boom")}},
+	}, 10, nil)
+
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "Задача с падением worker", RunOptions{})
+	if err != nil {
+		t.Fatalf("родитель не должен падать: %v", err)
+	}
+	if outcome.StopReason != StopFinal || outcome.Text != "Субагент упал, сообщаю пользователю." {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	events := *h.events
+	if len(events) == 0 || events[len(events)-1].Type != EventDone {
+		t.Errorf("последнее событие = %+v", events)
+	}
+	var errEvent, endEvent, toolResult *AgentEvent
+	for i := range events {
+		e := &events[i]
+		switch e.Type {
+		case EventError:
+			errEvent = e
+		case EventSubagentEnd:
+			endEvent = e
+		case EventToolResult:
+			if toolResult == nil {
+				toolResult = e
+			}
+		}
+	}
+	if errEvent == nil || errEvent.Role != RoleWorker || !strings.Contains(errEvent.Message, "worker boom") {
+		t.Errorf("error event = %+v", errEvent)
+	}
+	if endEvent == nil || endEvent.OK || endEvent.Agent != RoleWorker || !strings.Contains(endEvent.Error, "worker boom") {
+		t.Errorf("subagent_end = %+v", endEvent)
+	}
+	if toolResult == nil || !strings.HasPrefix(toolResult.Result, "Error: субагент worker завершился с ошибкой: worker boom") {
+		t.Errorf("tool_result = %+v", toolResult)
+	}
+	var orchCalls []recordedCall
+	for _, c := range *h.log {
+		if c.Role == RoleOrchestrator {
+			orchCalls = append(orchCalls, c)
+		}
+	}
+	lastMsg := orchCalls[1].Messages[len(orchCalls[1].Messages)-1]
+	if lastMsg.Role != "tool" || !strings.HasPrefix(lastMsg.Content, "Error: субагент worker") {
+		t.Errorf("сообщение родителю = %+v", lastMsg)
+	}
+	children, _ := h.store.ListChildSessions(outcome.SessionID)
+	if len(children) != 1 || children[0].Role != "worker" {
+		t.Errorf("children = %+v", children)
+	}
+}
+
+func TestSubagentOwnStepLimit(t *testing.T) {
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("worker", "Крутись бесконечно", "d"),
+			{Text: "Принял отчёт с лимитом"},
+		},
+		RoleWorker: {{Calls: []fakeCall{{Name: "self_list", Args: map[string]any{}}}}},
+	}, 2, nil)
+
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "Проверка лимита субагента", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.StopReason != StopFinal || outcome.Steps != 2 || outcome.Text != "Принял отчёт с лимитом" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	workerCalls := 0
+	for _, c := range *h.log {
+		if c.Role == RoleWorker {
+			workerCalls++
+		}
+	}
+	if workerCalls != 2 {
+		t.Errorf("вызовов worker = %d, want 2", workerCalls)
+	}
+	var endEvent, toolResult *AgentEvent
+	for i := range *h.events {
+		e := &(*h.events)[i]
+		if e.Type == EventSubagentEnd {
+			endEvent = e
+		}
+		if e.Type == EventToolResult && e.Name == "delegate" {
+			toolResult = e
+		}
+	}
+	if endEvent == nil || !endEvent.OK || endEvent.StopReason != StopMaxSteps {
+		t.Errorf("subagent_end = %+v", endEvent)
+	}
+	if toolResult == nil || !strings.HasPrefix(toolResult.Result, "[субагент worker: достигнут лимит шагов (2)]") {
+		t.Errorf("tool_result = %+v", toolResult)
+	}
+	children, _ := h.store.ListChildSessions(outcome.SessionID)
+	if len(children) != 1 {
+		t.Fatalf("children = %+v", children)
+	}
+	msgs, _ := h.store.GetMessages(children[0].ID)
+	roles := []string{}
+	for _, m := range msgs {
+		roles = append(roles, m.Role)
+	}
+	if strings.Join(roles, ",") != "user,assistant,tool,assistant,tool" {
+		t.Errorf("роли сообщений субагента = %v", roles)
+	}
+}
+
+func TestScenarioWorkerReviewerVerySmart(t *testing.T) {
+	prompts := map[string]string{
+		"w1": "Раунд 1 worker: реализуй задачу",
+		"r1": "Ревью 1: проверь изменения worker",
+		"w2": "Раунд 2 worker: исправь замечания reviewer",
+		"r2": "Ревью 2: перепроверь изменения",
+		"vs": "Эскалация worker-very-smart: все замечания reviewer",
+	}
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("worker", prompts["w1"], "w1"),
+			delegateCall("reviewer", prompts["r1"], "r1"),
+			delegateCall("worker", prompts["w2"], "w2"),
+			delegateCall("reviewer", prompts["r2"], "r2"),
+			delegateCall("worker-very-smart", prompts["vs"], "vs"),
+			{Text: "Задача выполнена: very-smart исправил, изменения приняты."},
+		},
+		RoleWorker:          {{Text: "worker: раунд 1 — правки внесены"}, {Text: "worker: раунд 2 — замечания исправлены"}},
+		RoleReviewer:        {{Text: "reviewer: отказ, замечание 1"}, {Text: "reviewer: отказ, замечание 2"}},
+		RoleWorkerVerySmart: {{Text: "very-smart: первопричина исправлена"}},
+	}, 10, map[string]string{
+		"ARES_MODEL":            "orch-model",
+		"ARES_WORKER_MODEL":     "worker-model",
+		"ARES_REVIEWER_MODEL":   "reviewer-model",
+		"ARES_VERY_SMART_MODEL": "smart-model",
+	})
+
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "Большая задача", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.StopReason != StopFinal || outcome.Steps != 6 || outcome.Text != "Задача выполнена: very-smart исправил, изменения приняты." {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	var starts, ends []string
+	for _, e := range *h.events {
+		if e.Type == EventSubagentStart {
+			starts = append(starts, string(e.Agent))
+			if e.Role != RoleOrchestrator || e.ParentSessionID != outcome.SessionID {
+				t.Errorf("subagent_start = %+v", e)
+			}
+		}
+		if e.Type == EventSubagentEnd {
+			ends = append(ends, string(e.Agent))
+			if !e.OK {
+				t.Errorf("subagent_end не ok: %+v", e)
+			}
+		}
+	}
+	if strings.Join(starts, ",") != "worker,reviewer,worker,reviewer,worker-very-smart" {
+		t.Errorf("starts = %v", starts)
+	}
+	if strings.Join(ends, ",") != "worker,reviewer,worker,reviewer,worker-very-smart" {
+		t.Errorf("ends = %v", ends)
+	}
+	var assistantRoles, doneRoles []string
+	for _, e := range *h.events {
+		if e.Type == EventAssistantText {
+			assistantRoles = append(assistantRoles, string(e.Role))
+		}
+		if e.Type == EventDone {
+			doneRoles = append(doneRoles, string(e.Role))
+		}
+	}
+	if strings.Join(assistantRoles, ",") != "worker,reviewer,worker,reviewer,worker-very-smart,orchestrator" {
+		t.Errorf("assistantRoles = %v", assistantRoles)
+	}
+	if strings.Join(doneRoles, ",") != "worker,reviewer,worker,reviewer,worker-very-smart,orchestrator" {
+		t.Errorf("doneRoles = %v", doneRoles)
+	}
+
+	markers := map[RoleName]string{
+		RoleOrchestrator:    "Ты — orchestrator",
+		RoleWorker:          "Ты — worker, исполнитель",
+		RoleReviewer:        "Ты — reviewer, критик",
+		RoleWorkerVerySmart: "Ты — worker-very-smart",
+	}
+	counts := map[RoleName]int{}
+	var childPrompts []string
+	for _, c := range *h.log {
+		counts[c.Role]++
+		if !strings.HasPrefix(c.System, markers[c.Role]) {
+			t.Errorf("промпт роли %s неверен: %.40s", c.Role, c.System)
+		}
+		for other, marker := range markers {
+			if other != c.Role && strings.Contains(c.System, marker) {
+				t.Errorf("%s получил промпт %s", c.Role, other)
+			}
+		}
+		if c.Role != RoleOrchestrator {
+			if len(c.Messages) != 2 || c.Messages[0].Role != "system" || c.Messages[1].Role != "user" {
+				t.Errorf("не чистый контекст у %s: %d сообщений", c.Role, len(c.Messages))
+			} else {
+				childPrompts = append(childPrompts, c.Messages[1].Content)
+			}
+		}
+	}
+	if counts[RoleOrchestrator] != 6 || counts[RoleWorker] != 2 || counts[RoleReviewer] != 2 || counts[RoleWorkerVerySmart] != 1 {
+		t.Errorf("counts = %v", counts)
+	}
+	if strings.Join(childPrompts, "|") != strings.Join([]string{prompts["w1"], prompts["r1"], prompts["w2"], prompts["r2"], prompts["vs"]}, "|") {
+		t.Errorf("childPrompts = %v", childPrompts)
+	}
+	// модели по ролям
+	for _, c := range *h.log {
+		wantModel := map[RoleName]string{RoleOrchestrator: "orch-model", RoleWorker: "worker-model", RoleReviewer: "reviewer-model", RoleWorkerVerySmart: "smart-model"}[c.Role]
+		if c.Model != wantModel {
+			t.Errorf("%s model = %q, want %q", c.Role, c.Model, wantModel)
+		}
+	}
+	children, _ := h.store.ListChildSessions(outcome.SessionID)
+	roles := []string{}
+	for _, child := range children {
+		roles = append(roles, child.Role)
+		msgs, _ := h.store.GetMessages(child.ID)
+		if len(msgs) != 2 || msgs[0].Role != "user" || msgs[1].Role != "assistant" {
+			t.Errorf("сообщения child %s = %+v", child.Role, msgs)
+		}
+	}
+	if strings.Join(roles, ",") != "worker,reviewer,worker,reviewer,worker-very-smart" {
+		t.Errorf("children roles = %v", roles)
+	}
+	parentMsgs, _ := h.store.GetMessages(outcome.SessionID)
+	toolCount := 0
+	for _, m := range parentMsgs {
+		if m.Role == "tool" {
+			toolCount++
+		}
+	}
+	if toolCount != 5 {
+		t.Errorf("tool-сообщений в родителе = %d, want 5", toolCount)
+	}
+}
+
+func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
+	type requestInfo struct {
+		URL    string
+		Auth   string
+		Model  string
+		System string
+		Tools  []string
+	}
+	var mu sync.Mutex
+	var requests []requestInfo
+	counters := map[string]int{}
+
+	roleFromSystem := func(system string) string {
+		switch {
+		case strings.HasPrefix(system, "Ты — orchestrator"):
+			return "orchestrator"
+		case strings.HasPrefix(system, "Ты — worker-very-smart"):
+			return "worker-very-smart"
+		case strings.HasPrefix(system, "Ты — worker,"):
+			return "worker"
+		case strings.HasPrefix(system, "Ты — reviewer"):
+			return "reviewer"
+		}
+		return "unknown"
+	}
+
+	makeHandler := func(urlHolder *string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+				Tools []struct {
+					Function struct {
+						Name string `json:"name"`
+					} `json:"function"`
+				} `json:"tools"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			system := ""
+			if len(body.Messages) > 0 {
+				system = body.Messages[0].Content
+			}
+			role := roleFromSystem(system)
+			toolNames := make([]string, 0, len(body.Tools))
+			for _, tl := range body.Tools {
+				toolNames = append(toolNames, tl.Function.Name)
+			}
+			mu.Lock()
+			requests = append(requests, requestInfo{URL: *urlHolder + r.URL.Path, Auth: r.Header.Get("Authorization"), Model: body.Model, System: system, Tools: toolNames})
+			counters[role]++
+			n := counters[role]
+			mu.Unlock()
+
+			w.Header().Set("Content-Type", "application/json")
+			if role == "orchestrator" && n <= 3 {
+				targets := []string{"worker", "reviewer", "worker-very-smart"}
+				target := targets[n-1]
+				args, _ := json.Marshal(map[string]any{"agent": target, "description": "-> " + target, "prompt": "поручение " + target})
+				_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c%d","type":"function","function":{"name":"delegate","arguments":%q}}]},"finish_reason":"tool_calls"}]}`, n, string(args))
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"ответ %s"},"finish_reason":"stop"}]}`, role)
+		}
+	}
+
+	var globalURL, workerURL string
+	globalSrv := httptest.NewServer(makeHandler(&globalURL))
+	defer globalSrv.Close()
+	workerSrv := httptest.NewServer(makeHandler(&workerURL))
+	defer workerSrv.Close()
+	globalURL = globalSrv.URL
+	workerURL = workerSrv.URL
+
+	dir := t.TempDir()
+	envMap := map[string]string{
+		"DEEPSEEK_API_KEY":      "sk-global",
+		"ARES_MODEL":            "orch-model",
+		"ARES_BASE_URL":         globalSrv.URL,
+		"ARES_WORKER_MODEL":     "worker-model",
+		"ARES_WORKER_BASE_URL":  workerSrv.URL + "/v1/",
+		"ARES_REVIEWER_MODEL":   "reviewer-model",
+		"ARES_REVIEWER_API_KEY": "sk-reviewer",
+		"ARES_VERY_SMART_MODEL": "smart-model",
+		"ARES_DATA_DIR":         "./data",
+		"ARES_MAX_STEPS":        "10",
+	}
+	cfg := config.LoadConfig(envMap, dir)
+	ctx := tools.ToolContext{RootDir: dir, DataDir: cfg.DataDir, KnowledgeDir: cfg.KnowledgeDir}
+	store := storage.New(cfg.DataDir)
+	system, err := NewAgentSystem(AgentSystemOptions{Config: &cfg, Ctx: ctx, Storage: store, Tools: allTools(), Env: envMap})
+	if err != nil {
+		t.Fatalf("NewAgentSystem: %v", err)
+	}
+
+	outcome, err := system.Run(context.Background(), RoleOrchestrator, "Задача для проверки моделей", RunOptions{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if outcome.StopReason != StopFinal || outcome.Text != "ответ orchestrator" || outcome.Steps != 4 {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if len(requests) != 7 {
+		t.Fatalf("запросов = %d, want 7", len(requests))
+	}
+	byRole := map[string][]requestInfo{}
+	for _, req := range requests {
+		byRole[roleFromSystem(req.System)] = append(byRole[roleFromSystem(req.System)], req)
+	}
+	if len(byRole["orchestrator"]) != 4 {
+		t.Fatalf("orchestrator запросов = %d", len(byRole["orchestrator"]))
+	}
+	for _, req := range byRole["orchestrator"] {
+		if req.Model != "orch-model" || req.URL != globalSrv.URL+"/chat/completions" || req.Auth != "Bearer sk-global" {
+			t.Errorf("orchestrator request = %+v", req)
+		}
+		if !contains(req.Tools, "delegate") || !contains(req.Tools, "self_push") || !contains(req.Tools, "self_merge") || contains(req.Tools, "self_write") {
+			t.Errorf("orchestrator tools = %v", req.Tools)
+		}
+		if !strings.Contains(req.System, "ARES собран из GitHub-репозитория") {
+			t.Errorf("в системном промпте нет информации о происхождении сборки")
+		}
+	}
+	workerReq := byRole["worker"][0]
+	if workerReq.Model != "worker-model" || workerReq.URL != workerSrv.URL+"/v1/chat/completions" || workerReq.Auth != "Bearer sk-global" || contains(workerReq.Tools, "delegate") {
+		t.Errorf("worker request = %+v", workerReq)
+	}
+	reviewerReq := byRole["reviewer"][0]
+	if reviewerReq.Model != "reviewer-model" || reviewerReq.URL != globalSrv.URL+"/chat/completions" || reviewerReq.Auth != "Bearer sk-reviewer" {
+		t.Errorf("reviewer request = %+v", reviewerReq)
+	}
+	for _, forbidden := range []string{"delegate", "self_write", "self_push", "self_merge"} {
+		if contains(reviewerReq.Tools, forbidden) {
+			t.Errorf("reviewer tools содержит %s", forbidden)
+		}
+	}
+	if !contains(reviewerReq.Tools, "self_branch") {
+		t.Errorf("reviewer tools не содержит self_branch")
+	}
+	smartReq := byRole["worker-very-smart"][0]
+	if smartReq.Model != "smart-model" || smartReq.URL != globalSrv.URL+"/chat/completions" || smartReq.Auth != "Bearer sk-global" || !contains(smartReq.Tools, "self_write") || contains(smartReq.Tools, "delegate") {
+		t.Errorf("very-smart request = %+v", smartReq)
+	}
+}
+
+func TestRepoInfoInSystemPrompt(t *testing.T) {
+	t.Setenv("ARES_GITHUB_REPO", "my-org/ares-fork")
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("worker", "Сделай", "d"),
+			{Text: "готово"},
+		},
+		RoleWorker: {{Text: "worker готово"}},
+	}, 10, nil)
+	if _, err := h.system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range *h.log {
+		if !strings.Contains(c.System, "ARES собран из GitHub-репозитория my-org/ares-fork") {
+			t.Errorf("роль %s: в промпте нет происхождения сборки", c.Role)
+		}
+		if !strings.Contains(c.System, "upstream:") || !strings.Contains(c.System, "origin:") {
+			t.Errorf("роль %s: в промпте нет origin/upstream", c.Role)
+		}
+	}
+}
+
+func TestMakeSessionTitle(t *testing.T) {
+	cases := map[string]string{
+		"2+2=4":           "2+2=4",
+		"-5 градусов":     "-5 градусов",
+		"1. Пункт первый": "Пункт первый",
+		"2) Второй пункт": "Второй пункт",
+		"# Заголовок":     "Заголовок",
+		"> цитата":        "цитата",
+		"\n\n  \n":        "Новая сессия",
+		"\n  вторая строка\nпервая": "вторая строка",
+		"  много   пробелов  ":      "много пробелов",
+		"1.5 — это число":           "1.5 — это число",
+	}
+	for in, want := range cases {
+		if got := MakeSessionTitle(in, 60); got != want {
+			t.Errorf("MakeSessionTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+	long := MakeSessionTitle(strings.Repeat("я", 100), 60)
+	if len([]rune(long)) != 60 || !strings.HasSuffix(long, "…") {
+		t.Errorf("длинный заголовок: %d рун, %q", len([]rune(long)), long)
+	}
+}
+
+func TestIntegrationsRegistryAndListTool(t *testing.T) {
+	integrations.Reset()
+	t.Cleanup(integrations.Reset)
+	integrations.RegisterPrompt("  Интеграция X: правило  ")
+	integrations.RegisterPrompt("   ")
+	integrations.RegisterTool(tools.Tool{
+		Name:        "redmine_issues",
+		Description: "Список задач Redmine",
+		Parameters:  []byte(`{"type":"object"}`),
+		Execute:     func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil },
+	})
+	integrations.RegisterTool(tools.Tool{
+		Name:        "redmine_issues",
+		Description: "дубликат",
+		Parameters:  []byte(`{"type":"object"}`),
+		Execute:     func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "dup", nil },
+	})
+
+	if got := integrations.Tools(); len(got) != 1 || got[0].Description != "Список задач Redmine" {
+		t.Fatalf("Tools = %+v", got)
+	}
+	if got := integrations.Prompts(); len(got) != 1 || got[0] != "Интеграция X: правило" {
+		t.Fatalf("Prompts = %+v", got)
+	}
+	list := integrations.ListTool()
+	out, err := list.Execute(context.Background(), nil, tools.ToolContext{})
+	if err != nil || !strings.Contains(out, "redmine_issues") || !strings.Contains(out, "Список задач Redmine") || !strings.Contains(out, "Системных промптов интеграций: 1") {
+		t.Fatalf("integrations_list = %q, %v", out, err)
+	}
+	all := append(allTools(), integrations.Tools()...)
+	rc := defaultRolesConfig(t, all, nil)
+	for _, role := range []RoleName{RoleOrchestrator, RoleWorker, RoleReviewer, RoleWorkerVerySmart} {
+		if !contains(names(rc.ToolsForRole(string(role), all)), "redmine_issues") {
+			t.Errorf("интеграционный тул недоступен по умолчанию роли %s", role)
+		}
+	}
+}
+
+func writeRolesFile(t *testing.T, dir, content string) string {
+	t.Helper()
+	path := filepath.Join(dir, "roles.json")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestCustomPrimaryRoleAndDelegation(t *testing.T) {
+	dir := t.TempDir()
+	path := writeRolesFile(t, dir, `{
+		"primary": "researcher",
+		"roles": {
+			"researcher": {
+				"description": "Исследователь",
+				"model": "res-model",
+				"system_prompt": "Ты — researcher.",
+				"tools": ["self_read", "knowledge_search"],
+				"can_delegate": true,
+				"delegate_to": ["worker"],
+				"max_steps": 5
+			}
+		}
+	}`)
+	scripts := map[RoleName][]fakeStep{
+		"researcher": {
+			delegateCall("worker", "Собери данные", "Сбор данных"),
+			{Text: "researcher: готово"},
+		},
+		RoleWorker: {{Text: "worker: готово"}},
+	}
+	h := newHarness(t, scripts, 10, map[string]string{"ARES_ROLES_FILE": path})
+	outcome, err := h.system.Run(context.Background(), RoleName("researcher"), "Исследуй задачу", RunOptions{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if outcome.StopReason != StopFinal || outcome.Steps != 2 || outcome.Text != "researcher: готово" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	var researcherCalls, workerCalls []recordedCall
+	for _, c := range *h.log {
+		switch c.Role {
+		case "researcher":
+			researcherCalls = append(researcherCalls, c)
+		case RoleWorker:
+			workerCalls = append(workerCalls, c)
+		}
+	}
+	if len(researcherCalls) != 2 || len(workerCalls) != 1 {
+		t.Fatalf("calls: researcher=%d worker=%d", len(researcherCalls), len(workerCalls))
+	}
+	rc := researcherCalls[0]
+	if rc.Model != "res-model" {
+		t.Errorf("researcher model = %q", rc.Model)
+	}
+	for _, want := range []string{"Ты — researcher.", "Контекст ARES:", "Доступные роли: orchestrator, worker, reviewer, worker-very-smart, researcher", "Делегирование: через delegate можно поручать ролям: worker."} {
+		if !strings.Contains(rc.System, want) {
+			t.Errorf("промпт researcher не содержит %q:\n%s", want, rc.System)
+		}
+	}
+	if !contains(rc.Tools, "delegate") || !contains(rc.Tools, "self_read") || !contains(rc.Tools, "knowledge_search") {
+		t.Errorf("researcher tools = %v", rc.Tools)
+	}
+	for _, forbidden := range []string{"self_write", "self_commit", "shell_exec", "self_checks"} {
+		if contains(rc.Tools, forbidden) {
+			t.Errorf("researcher не должен иметь %s", forbidden)
+		}
+	}
+	if wc := workerCalls[0]; !strings.HasPrefix(wc.System, "Ты — worker, исполнитель") || wc.Messages[len(wc.Messages)-1].Content != "Собери данные" {
+		t.Errorf("worker call = %+v", wc)
+	}
+	// дочерняя сессия создана с role=worker и parent=researcher-сессия
+	children, _ := h.store.ListChildSessions(outcome.SessionID)
+	if len(children) != 1 || children[0].Role != "worker" || children[0].ParentSessionID != outcome.SessionID {
+		t.Errorf("children = %+v", children)
+	}
+	// события: роль родителя в subagent_start — researcher
+	for _, e := range *h.events {
+		if e.Type == EventSubagentStart {
+			if e.Role != "researcher" || e.Agent != RoleWorker {
+				t.Errorf("subagent_start = %+v", e)
+			}
+		}
+	}
+}
+
+func TestDelegateToRestrictsTargets(t *testing.T) {
+	dir := t.TempDir()
+	path := writeRolesFile(t, dir, `{
+		"roles": {
+			"orchestrator": {"delegate_to": ["worker"]}
+		}
+	}`)
+	scripts := map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("reviewer", "нельзя", "d"),
+			delegateCall("worker", "можно", "d"),
+			{Text: "итог"},
+		},
+		RoleWorker:   {{Text: "worker ок"}},
+		RoleReviewer: {{Text: "reviewer не должен вызываться"}},
+	}
+	h := newHarness(t, scripts, 10, map[string]string{"ARES_ROLES_FILE": path})
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Text != "итог" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	var results []string
+	for _, e := range *h.events {
+		if e.Type == EventToolResult && e.Name == "delegate" {
+			results = append(results, e.Result)
+		}
+	}
+	if len(results) != 2 {
+		t.Fatalf("results = %v", results)
+	}
+	if !strings.HasPrefix(results[0], `Error: delegate: роль "reviewer" недоступна для делегирования из "orchestrator" (доступны: worker)`) {
+		t.Errorf("results[0] = %q", results[0])
+	}
+	if results[1] != "worker ок" {
+		t.Errorf("results[1] = %q", results[1])
+	}
+	for _, c := range *h.log {
+		if c.Role == RoleReviewer {
+			t.Error("reviewer не должен вызываться")
+		}
+	}
+}
+
+func TestCanDelegateFalseAtSubagentDepth(t *testing.T) {
+	dir := t.TempDir()
+	path := writeRolesFile(t, dir, `{
+		"roles": {
+			"worker": {"can_delegate": true, "delegate_to": ["reviewer"]}
+		}
+	}`)
+	scripts := map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("worker", "попробуй делегировать", "d"),
+			{Text: "итог родителя"},
+		},
+		RoleWorker: {
+			delegateCall("reviewer", "нельзя на глубине 1", "d"),
+			{Text: "worker закончил"},
+		},
+		RoleReviewer: {{Text: "reviewer не должен вызываться"}},
+	}
+	h := newHarness(t, scripts, 10, map[string]string{"ARES_ROLES_FILE": path})
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Text != "итог родителя" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	var workerCall *recordedCall
+	for i := range *h.log {
+		if (*h.log)[i].Role == RoleWorker && workerCall == nil {
+			workerCall = &(*h.log)[i]
+		}
+		if (*h.log)[i].Role == RoleReviewer {
+			t.Error("reviewer не должен вызываться при max_delegation_depth=1")
+		}
+	}
+	if workerCall == nil || contains(workerCall.Tools, "delegate") {
+		t.Errorf("у worker на глубине 1 не должно быть delegate: %v", workerCall.Tools)
+	}
+	// попытка вызвать delegate → ошибка инструмента, не падение
+	found := false
+	for _, e := range *h.events {
+		if e.Type == EventToolResult && e.Role == RoleWorker && strings.Contains(e.Result, "неизвестный инструмент") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("ожидалась ошибка неизвестного инструмента delegate у worker")
+	}
+}
+
+func TestMaxDelegationDepthTwo(t *testing.T) {
+	dir := t.TempDir()
+	path := writeRolesFile(t, dir, `{
+		"max_delegation_depth": 2,
+		"roles": {
+			"worker": {"can_delegate": true, "delegate_to": ["reviewer"]},
+			"reviewer": {"can_delegate": true, "delegate_to": ["worker"]}
+		}
+	}`)
+	scripts := map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("worker", "сделай и позови ревью", "d"),
+			{Text: "итог родителя"},
+		},
+		RoleWorker: {
+			delegateCall("reviewer", "проверь", "ревью"),
+			{Text: "worker закончил"},
+		},
+		RoleReviewer: {{Text: "reviewer принял"}},
+	}
+	h := newHarness(t, scripts, 10, map[string]string{"ARES_ROLES_FILE": path})
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Text != "итог родителя" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	var workerCall, reviewerCall *recordedCall
+	for i := range *h.log {
+		c := &(*h.log)[i]
+		switch c.Role {
+		case RoleWorker:
+			if workerCall == nil {
+				workerCall = c
+			}
+		case RoleReviewer:
+			if reviewerCall == nil {
+				reviewerCall = c
+			}
+		}
+	}
+	if workerCall == nil || !contains(workerCall.Tools, "delegate") {
+		t.Errorf("worker на глубине 1 должен иметь delegate: %+v", workerCall)
+	}
+	if reviewerCall == nil {
+		t.Fatal("reviewer не вызван")
+	}
+	if contains(reviewerCall.Tools, "delegate") {
+		t.Errorf("reviewer на глубине 2 не должен иметь delegate: %v", reviewerCall.Tools)
+	}
+	if len(reviewerCall.Messages) != 2 || reviewerCall.Messages[1].Content != "проверь" {
+		t.Errorf("reviewer контекст не чистый: %+v", reviewerCall.Messages)
+	}
+	// вложенные сессии: orchestrator → worker → reviewer
+	children, _ := h.store.ListChildSessions(outcome.SessionID)
+	if len(children) != 1 || children[0].Role != "worker" {
+		t.Fatalf("children родителя = %+v", children)
+	}
+	grandchildren, _ := h.store.ListChildSessions(children[0].ID)
+	if len(grandchildren) != 1 || grandchildren[0].Role != "reviewer" || grandchildren[0].ParentSessionID != children[0].ID {
+		t.Fatalf("вложенные children = %+v", grandchildren)
+	}
+	for _, e := range *h.events {
+		if e.Type == EventSubagentStart && e.Agent == RoleReviewer {
+			if e.Role != RoleWorker || e.ParentSessionID != children[0].ID {
+				t.Errorf("вложенный subagent_start = %+v", e)
+			}
+		}
+	}
+}
+
+func TestNewAgentSystemRejectsInvalidRoles(t *testing.T) {
+	dir := t.TempDir()
+	bad := writeRolesFile(t, dir, `{"roles": {"worker": {"tools": ["no_such_tool"]}}}`)
+	cfg := config.LoadConfig(map[string]string{"DEEPSEEK_API_KEY": "sk-test", "ARES_DATA_DIR": "./data"}, dir)
+	ctx := tools.ToolContext{RootDir: dir, DataDir: cfg.DataDir, KnowledgeDir: cfg.KnowledgeDir}
+	_, err := NewAgentSystem(AgentSystemOptions{
+		Config:  &cfg,
+		Ctx:     ctx,
+		Storage: storage.New(cfg.DataDir),
+		Tools:   allTools(),
+		Env:     map[string]string{"ARES_ROLES_FILE": bad},
+	})
+	if err == nil || !strings.Contains(err.Error(), "неизвестный тул") || !strings.Contains(err.Error(), "no_such_tool") {
+		t.Fatalf("ожидалась ошибка неизвестного тула: %v", err)
+	}
+	missing := filepath.Join(dir, "missing-roles.json")
+	_, err = NewAgentSystem(AgentSystemOptions{
+		Config:  &cfg,
+		Ctx:     ctx,
+		Storage: storage.New(cfg.DataDir),
+		Tools:   allTools(),
+		Env:     map[string]string{"ARES_ROLES_FILE": missing},
+	})
+	if err == nil || !strings.Contains(err.Error(), "ARES_ROLES_FILE") {
+		t.Fatalf("ожидалась ошибка ARES_ROLES_FILE: %v", err)
+	}
+}
+
+func TestMissingGoRootStillRunsWhenRootIsNotGit(t *testing.T) {
+	// RepoInfo не должен ломать запуск вне git-репозитория.
+	h := newHarness(t, map[RoleName][]fakeStep{RoleOrchestrator: {{Text: "ok"}}}, 10, nil)
+	if _, err := h.system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(h.dir, "go.mod")); err == nil {
+		t.Fatal("во временном корне не должно быть go.mod")
+	}
+}
