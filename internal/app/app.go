@@ -56,10 +56,19 @@ func SamePath(a, b string) bool {
 	return ca == cb
 }
 
+// envLang выбирает язык локализации: ARES_LANG из переданного env, иначе process env (i18n.Lang).
+func envLang(env map[string]string) string {
+	if raw := strings.TrimSpace(env["ARES_LANG"]); raw != "" {
+		return i18n.Normalize(raw)
+	}
+	return i18n.Lang()
+}
+
 // ResolveWorkspace определяет рабочую папку задания: явный аргумент → ARES_WORKSPACE → cwd.
-// Относительный путь нормализуется от cwd; несуществующий/не-каталог — ошибка (язык ARES_LANG).
+// Относительный путь нормализуется от cwd; несуществующий/не-каталог — ошибка
+// (язык: ARES_LANG из env, иначе process env).
 func ResolveWorkspace(flagValue string, env map[string]string) (string, error) {
-	return resolveWorkspace(flagValue, env, i18n.Lang())
+	return resolveWorkspace(flagValue, env, envLang(env))
 }
 
 func resolveWorkspace(flagValue string, env map[string]string, lang string) (string, error) {
@@ -89,8 +98,12 @@ func resolveWorkspace(flagValue string, env map[string]string, lang string) (str
 }
 
 // ResolveTaskFile находит файл задачи: абсолютный путь или относительный от cwd (затем от workspace).
-func ResolveTaskFile(raw, workspace string) (string, error) {
-	return resolveTaskFile(raw, workspace, i18n.Lang())
+// lang — язык ошибок (пусто = ARES_LANG процесса).
+func ResolveTaskFile(raw, workspace, lang string) (string, error) {
+	if strings.TrimSpace(lang) == "" {
+		lang = i18n.Lang()
+	}
+	return resolveTaskFile(raw, workspace, i18n.Normalize(lang))
 }
 
 func resolveTaskFile(raw, workspace, lang string) (string, error) {

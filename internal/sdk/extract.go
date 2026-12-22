@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -12,6 +13,13 @@ import (
 	"strings"
 
 	"ares/internal/fsutil"
+	"ares/internal/i18n"
+)
+
+// Инъекции для тестов: удаление старых копий и предупреждения.
+var (
+	removeAll   = os.RemoveAll
+	extractWarn = func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
 )
 
 func withinDir(base, target string) bool {
@@ -127,6 +135,7 @@ func extractArchive(archivePath, destDir, filename string) error {
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return sdkErr("sdk.error.extract", filename, err)
 	}
+	cleanupStaleBackups(destDir)
 	tmpDir, err := os.MkdirTemp(destDir, ".ares-go-tmp-")
 	if err != nil {
 		return sdkErr("sdk.error.extract", filename, err)
@@ -147,6 +156,11 @@ func extractArchive(archivePath, destDir, filename string) error {
 	if statErr != nil || !info.IsDir() || isSymlinkOrJunction(tmpGo) {
 		return sdkErr("sdk.error.extract", filename, "go directory not found after extraction")
 	}
+	// До замены рабочей установки убеждаемся, что в новом архиве есть обычный файл go/bin/go(.exe).
+	binInfo, binErr := os.Lstat(BinaryPath(tmpDir))
+	if binErr != nil || !binInfo.Mode().IsRegular() || isSymlinkOrJunction(BinaryPath(tmpDir)) {
+		return sdkErr("sdk.error.extract", filename, "go binary not found after extraction")
+	}
 
 	// Атомарная замена: старая установка остаётся до успешного переименования новой.
 	finalGo := filepath.Join(destDir, "go")
@@ -166,9 +180,29 @@ func extractArchive(archivePath, destDir, filename string) error {
 		return sdkErr("sdk.error.extract", filename, err)
 	}
 	if backup != "" {
-		_ = os.RemoveAll(backup)
+		if err := removeAll(backup); err != nil {
+			// Новая установка уже применена: предупреждаем, старая копия будет удалена при следующей установке.
+			extractWarn("%s", i18n.T(i18n.Lang(), "sdk.warn.backupCleanup", backup, err))
+		}
 	}
 	return nil
+}
+
+// cleanupStaleBackups удаляет оставшиеся от прошлых установок каталоги .ares-go-old-* в destDir.
+func cleanupStaleBackups(destDir string) {
+	entries, err := os.ReadDir(destDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), ".ares-go-old-") {
+			continue
+		}
+		full := filepath.Join(destDir, entry.Name())
+		if err := removeAll(full); err != nil {
+			extractWarn("%s", i18n.T(i18n.Lang(), "sdk.warn.backupCleanup", full, err))
+		}
+	}
 }
 
 func extractZip(archivePath, destDir, filename string) error {
@@ -253,6 +287,10 @@ func extractTarGz(archivePath, destDir, filename string) error {
 		}
 		if err != nil {
 			return sdkErr("sdk.error.extract", filename, err)
+		}
+		// Служебные PAX-заголовки (глобальные/расширенные) не являются файлами архива.
+		if header.Typeflag == tar.TypeXGlobalHeader || header.Typeflag == tar.TypeXHeader {
+			continue
 		}
 		dest, err := safeArchivePath(destDir, header.Name)
 		if err != nil {

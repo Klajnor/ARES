@@ -102,7 +102,7 @@ func errorText(err error) string {
 
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request, name, contentType string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		s.methodNotAllowed(w, "GET")
+		s.methodNotAllowed(w, "GET, HEAD")
 		return
 	}
 	data, err := staticFS.ReadFile("static/" + name)
@@ -308,6 +308,11 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		Title string `json:"title"`
 	}
 	if err := decodeBody(w, r, &body); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			s.writeError(w, http.StatusRequestEntityTooLarge, s.tr("web.error.tooLarge"))
+			return
+		}
 		s.writeError(w, http.StatusBadRequest, s.tr("web.error.badJSON", errorText(err)))
 		return
 	}
@@ -391,6 +396,11 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 		Text string `json:"text"`
 	}
 	if err := decodeBody(w, r, &body); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			s.writeError(w, http.StatusRequestEntityTooLarge, s.tr("web.error.tooLarge"))
+			return
+		}
 		s.writeError(w, http.StatusBadRequest, s.tr("web.error.badJSON", errorText(err)))
 		return
 	}

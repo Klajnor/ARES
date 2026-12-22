@@ -44,8 +44,8 @@ written by the agent itself.
   (`/api/health`, `/api/sessions[...]`, `/api/sessions/:id/messages` SSE, `/api/knowledge[/:id]`,
   `/api/projects`, `/api/task?session_id=`), static only from embed (never from disk; traversal → 404).
   Security headers on all responses (`X-Content-Type-Options`, `X-Frame-Options: DENY`,
-  `Referrer-Policy`, CSP `default-src 'self'`); wrong methods → 405 with `Allow`. Session `title` is
-  redacted and length-limited. Binds only the given host (`rt.Config.Host`; empty → `127.0.0.1`), no
+  `Referrer-Policy`, CSP `default-src 'self'`); wrong methods → 405 with `Allow` (static: `GET, HEAD`);
+  request body over 1 MB → 413. Session `title` is redacted and length-limited. Binds only the given host (`rt.Config.Host`; empty → `127.0.0.1`), no
   authentication (local interface); graceful shutdown on SIGINT/SIGTERM via `signal.NotifyContext`.
   Client disconnect cancels the turn context (turns of one session serialized; terminal `done`/`error`
   counted only for the primary role).
@@ -57,12 +57,15 @@ written by the agent itself.
   `%LOCALAPPDATA%\Programs\Go\bin`, `%USERPROFILE%\go\bin`. `Install`/`Ensure` fetch
   `https://go.dev/dl/?mode=json`, pick latest stable or requested version, download zip/tar.gz with SHA256
   verification, extract safely into a temp dir under `<dir>` and swap `<dir>/go` only on full success
-  (reject any `..` component, only `go/...` entries, no symlink/junction components, actual copied bytes
-  checked against the size limit; old install kept on failure). On Windows adds `<dir>/go/bin` to the user
-  PATH via PowerShell (normalized dedup, other entries preserved); Unix/`--no-path` prints instructions.
-  `Ensure`/`go_sdk install` leave an already installed Go untouched unless `force` (`ares setup-go
-  --force`). Knobs: `ARES_GO_DL_URL` (mirror/test base URL), `ARES_GO_SDK_DIR` (default install dir
-  override, also searched by `Detect`), `ARES_GO_NO_PATH=1` (do not modify PATH — used by tests).
+  (reject any `..` component, only `go/...` entries, PAX headers skipped, no symlink/junction components,
+  actual copied bytes checked against the size limit, regular non-symlink `go/bin/go(.exe)` required in
+  the new tree before the swap; old install kept on failure; stale `.ares-go-old-*` backups cleaned with a
+  warning if removal fails). On Windows adds `<dir>/go/bin` to the user PATH via PowerShell (UTF-8 output,
+  normalized dedup, other entries preserved); if PATH update fails after a valid install, the error states
+  the installed path/bin dir. Unix/`--no-path` prints instructions. `Ensure`/`go_sdk install` leave an
+  already installed Go untouched unless `force` (`ares setup-go --force`). Knobs: `ARES_GO_DL_URL`
+  (mirror/test base URL), `ARES_GO_SDK_DIR` (default install dir override, also searched by `Detect`),
+  `ARES_GO_NO_PATH=1` (do not modify PATH — used by tests).
 - `internal/term/` — real terminal detection (`syscall.GetConsoleMode` on Windows so NUL/pipes are not
   treated as a terminal; char device on Unix).
 - `internal/config/` — env + own `.env` parser (never overrides existing env), global settings
@@ -322,6 +325,7 @@ turn with delegate→worker→answer, task creation, API validation/404/405, pat
 task API, ru localization, real server on ephemeral port with graceful shutdown), SDK (detect, fake index
 install, SHA256 mismatch, zip/tar-slip, version not found, Ensure already installed; default install dir
 layout and `ARES_GO_SDK_DIR` detection, `go/../evil`, pre-existing junction, size limits, old install kept
-on failure, PATH dedup), doctor (JSON critical failures, masked URL), setup-go with fake download server,
-go_sdk tool status/role checks; TUI `FormatEvent` en/ru; web title redaction/limit, `Allow` on 405,
-security headers, default host, serialized parallel turns, canceled requests.
+on failure, missing/dir Go binary, PAX tar headers, PATH dedup/UTF-8 and PATH-failure message), doctor
+(JSON critical failures, masked URL), setup-go with fake download server, go_sdk tool status/role checks;
+TUI `FormatEvent` en/ru; web title redaction/limit, `Allow` on 405, 413, security headers, default host,
+serialized parallel turns, canceled requests; app error localization from `Env["ARES_LANG"]`.

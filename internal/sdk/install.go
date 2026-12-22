@@ -278,7 +278,8 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 	if opts.AddPath {
 		if runtime.GOOS == "windows" {
 			if err := addUserPath(runCtx, binDir); err != nil {
-				return InstallResult{}, err
+				// SDK уже установлен и работоспособен; сообщаем отдельно о проблеме только с PATH.
+				return InstallResult{}, sdkErr("sdk.error.pathAfterInstall", goPath, binDir, err)
 			}
 			result.AddedPath = true
 			result.PathInstruction = binDir
@@ -350,7 +351,7 @@ var runProcessEnv = selfupdate.RunProcessEnv
 // addUserPath добавляет binDir в пользовательский PATH (Windows) через PowerShell:
 // чтение текущего PATH, слияние в Go (MergePathEntries), запись только при изменении.
 func addUserPath(ctx context.Context, binDir string) error {
-	getScript := `$v = [Environment]::GetEnvironmentVariable('Path','User'); if ($null -ne $v) { [Console]::Out.Write($v) }`
+	getScript := `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $v = [Environment]::GetEnvironmentVariable('Path','User'); if ($null -ne $v) { [Console]::Out.Write($v) }`
 	res, err := runProcessEnv(ctx, "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", getScript}, "", 60*time.Second, nil)
 	if err != nil {
 		detail := strings.TrimSpace(res.Stderr + res.Stdout)

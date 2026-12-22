@@ -559,6 +559,32 @@ func TestCreateSessionTitleRedactedAndLimited(t *testing.T) {
 	if runes := []rune(title2); len(runes) != maxTitleLen {
 		t.Errorf("длина title = %d, want %d", len(runes), maxTitleLen)
 	}
+	// не-ASCII заголовок в пределах лимита сохраняется в UTF-8
+	utfTitle := "Задача: проверить АРЭС"
+	_, created3 := doJSON(t, http.MethodPost, srv.URL+"/api/sessions", map[string]any{"title": utfTitle})
+	if got := created3["session"].(map[string]any)["title"]; got != utfTitle {
+		t.Errorf("не-ASCII title = %q, want %q", got, utfTitle)
+	}
+}
+
+func TestRequestBodyTooLarge(t *testing.T) {
+	env := newTestEnv(t, "en", defaultScripts())
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+	big := `{"title":"` + strings.Repeat("a", 2<<20) + `"}`
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/sessions", strings.NewReader(big))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("слишком большое тело: status = %d, want 413", resp.StatusCode)
+	}
 }
 
 func TestMethodNotAllowedAllowAndSecurityHeaders(t *testing.T) {
@@ -592,6 +618,7 @@ func TestMethodNotAllowedAllowAndSecurityHeaders(t *testing.T) {
 		{http.MethodPut, "/api/sessions", "GET, POST"},
 		{http.MethodPut, "/api/sessions/" + session.ID, "GET, DELETE"},
 		{http.MethodPost, "/api/health", "GET"},
+		{http.MethodPost, "/", "GET, HEAD"},
 	}
 	for _, c := range checks {
 		resp, body := doJSON(t, c.method, srv.URL+c.path, nil)

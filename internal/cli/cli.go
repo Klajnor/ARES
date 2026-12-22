@@ -263,7 +263,7 @@ func runHeadless(rest []string) int {
 	source := "manual"
 	sourceRef := ""
 	if taskFileFlag != "" {
-		taskPath, err := app.ResolveTaskFile(taskFileFlag, rt.Workspace)
+		taskPath, err := app.ResolveTaskFile(taskFileFlag, rt.Workspace, rt.Config.Lang)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
 			return 1

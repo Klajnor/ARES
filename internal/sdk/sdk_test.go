@@ -9,6 +9,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -450,7 +452,7 @@ func TestAddUserPathDedupAndPreserve(t *testing.T) {
 		calls = append(calls, args)
 		envs = append(envs, extraEnv)
 		if len(calls) == 1 {
-			return selfupdate.CmdResult{Stdout: `C:\Foo\;;C:\Tools`}, nil
+			return selfupdate.CmdResult{Stdout: `C:\Foo\;;C:\Tools;C:\Кириллица`}, nil
 		}
 		return selfupdate.CmdResult{}, nil
 	}
@@ -461,7 +463,10 @@ func TestAddUserPathDedupAndPreserve(t *testing.T) {
 	if len(calls) != 1 {
 		t.Errorf("при дубликате не должно быть записи PATH: вызовов %d", len(calls))
 	}
-	// новая запись → чтение + запись, чужие записи сохранены
+	if script := strings.Join(calls[0], " "); !strings.Contains(script, "OutputEncoding") || !strings.Contains(script, "UTF8") {
+		t.Errorf("скрипт чтения PATH должен включать UTF-8 OutputEncoding: %s", script)
+	}
+	// новая запись → чтение + запись, чужие записи (включая не-ASCII) сохранены
 	calls, envs = nil, nil
 	if err := addUserPath(context.Background(), `C:\New`); err != nil {
 		t.Fatalf("addUserPath new: %v", err)
@@ -470,8 +475,232 @@ func TestAddUserPathDedupAndPreserve(t *testing.T) {
 		t.Fatalf("ожидались чтение и запись PATH, вызовов %d", len(calls))
 	}
 	joined := strings.Join(envs[1], "\n")
-	if !strings.Contains(joined, `ARES_SDK_NEW_PATH=C:\Foo\;C:\Tools;C:\New`) {
+	if !strings.Contains(joined, `ARES_SDK_NEW_PATH=C:\Foo\;C:\Tools;C:\Кириллица;C:\New`) {
 		t.Errorf("новый PATH не сохранил чужие записи/не добавил новую: %v", envs[1])
+	}
+}
+
+func TestInstallPathFailureReportsInstalled(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("addUserPath вызывается только на Windows")
+	}
+	orig := runProcessEnv
+	defer func() { runProcessEnv = orig }()
+	runProcessEnv = func(_ context.Context, _ string, _ []string, _ string, _ time.Duration, _ []string) (selfupdate.CmdResult, error) {
+		return selfupdate.CmdResult{Stderr: "access denied"}, errors.New("exit status 1")
+	}
+	archive := fakeArchive(t, "go1.99.1")
+	fake := newFakeGoServer(t, "go1.99.1", archive, runtime.GOARCH)
+	dir := filepath.Join(t.TempDir(), "sdk")
+	_, err := Install(context.Background(), InstallOptions{BaseURL: fake.server.URL, Dir: dir, AddPath: true})
+	if err == nil || !strings.Contains(err.Error(), BinaryPath(dir)) || !strings.Contains(err.Error(), "PATH") {
+		t.Fatalf("ожидалась ошибка с указанием установленного SDK и PATH: %v", err)
+	}
+	if _, statErr := os.Stat(BinaryPath(dir)); statErr != nil {
+		t.Errorf("SDK должен остаться установленным после ошибки PATH: %v", statErr)
+	}
+}
+
+func TestExtractRejectsMissingOrInvalidBinary(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		entries [][2]string
+	}{
+		{"no-binary", [][2]string{{"go/VERSION", "go1.99.0\n"}, {"go/src/README", "x"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dest := filepath.Join(t.TempDir(), "sdk")
+			oldBin := BinaryPath(dest)
+			if err := os.MkdirAll(filepath.Dir(oldBin), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(oldBin, []byte("old-working-go"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ext := ".tar.gz"
+			if runtime.GOOS == "windows" {
+				ext = ".zip"
+			}
+			var data []byte
+			if runtime.GOOS == "windows" {
+				data = buildZip(t, tc.entries)
+			} else {
+				data = buildTarGz(t, tc.entries)
+			}
+			arc := filepath.Join(t.TempDir(), "bad"+ext)
+			if err := os.WriteFile(arc, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := extractArchive(arc, dest, filepath.Base(arc)); err == nil || !strings.Contains(err.Error(), "go binary not found") {
+				t.Fatalf("архив без go/bin/go должен быть отклонён: %v", err)
+			}
+			if got, err := os.ReadFile(oldBin); err != nil || string(got) != "old-working-go" {
+				t.Errorf("старая установка потеряна: %q, %v", got, err)
+			}
+			entries, _ := os.ReadDir(dest)
+			for _, e := range entries {
+				if e.Name() != "go" {
+					t.Errorf("остался временный каталог %s", e.Name())
+				}
+			}
+		})
+	}
+
+	// go/bin/go как каталог — тоже ошибка, старая установка цела
+	t.Run("binary-is-dir", func(t *testing.T) {
+		dest := filepath.Join(t.TempDir(), "sdk")
+		oldBin := BinaryPath(dest)
+		if err := os.MkdirAll(filepath.Dir(oldBin), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(oldBin, []byte("old-working-go"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// архив, где go/bin/go — каталог
+		var data []byte
+		if runtime.GOOS == "windows" {
+			var buf bytes.Buffer
+			zw := zip.NewWriter(&buf)
+			if _, err := zw.Create("go/bin/" + goExeName() + "/"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := zw.Create("go/VERSION"); err != nil {
+				t.Fatal(err)
+			}
+			if err := zw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			data = buf.Bytes()
+		} else {
+			var buf bytes.Buffer
+			gz := gzip.NewWriter(&buf)
+			tw := tar.NewWriter(gz)
+			if err := tw.WriteHeader(&tar.Header{Name: "go/bin/go/", Mode: 0o755, Typeflag: tar.TypeDir}); err != nil {
+				t.Fatal(err)
+			}
+			if err := tw.WriteHeader(&tar.Header{Name: "go/VERSION", Mode: 0o644, Size: 2, Typeflag: tar.TypeReg}); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = tw.Write([]byte("x\n"))
+			_ = tw.Close()
+			_ = gz.Close()
+			data = buf.Bytes()
+		}
+		ext := ".tar.gz"
+		if runtime.GOOS == "windows" {
+			ext = ".zip"
+		}
+		arc := filepath.Join(t.TempDir(), "dird"+ext)
+		if err := os.WriteFile(arc, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := extractArchive(arc, dest, filepath.Base(arc)); err == nil || !strings.Contains(err.Error(), "go binary not found") {
+			t.Fatalf("go/bin/go как каталог должен быть отклонён: %v", err)
+		}
+		if got, err := os.ReadFile(oldBin); err != nil || string(got) != "old-working-go" {
+			t.Errorf("старая установка потеряна: %q, %v", got, err)
+		}
+		entries, _ := os.ReadDir(dest)
+		for _, e := range entries {
+			if e.Name() != "go" {
+				t.Errorf("остался временный каталог %s", e.Name())
+			}
+		}
+	})
+}
+
+func TestExtractTarGzSkipsPAXHeaders(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	global := &tar.Header{
+		Typeflag: tar.TypeXGlobalHeader,
+		Name:     "pax_global_header",
+	}
+	if err := tw.WriteHeader(global); err != nil {
+		t.Skipf("tar.Writer не поддерживает TypeXGlobalHeader: %v", err)
+	}
+	content := "fake-go-pax"
+	if err := tw.WriteHeader(&tar.Header{Name: "go/bin/" + goExeName(), Mode: 0o755, Size: int64(len(content)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	arc := filepath.Join(t.TempDir(), "go1.99.0.tar.gz")
+	if err := os.WriteFile(arc, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "sdk")
+	if err := extractArchive(arc, dest, filepath.Base(arc)); err != nil {
+		t.Fatalf("PAX global header не должен ломать распаковку: %v", err)
+	}
+	if data, err := os.ReadFile(BinaryPath(dest)); err != nil || string(data) != content {
+		t.Errorf("бинарник = %q, %v", data, err)
+	}
+}
+
+func TestExtractCleansStaleBackupsAndWarnsOnFailure(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "sdk")
+	if err := os.MkdirAll(filepath.Join(dest, ".ares-go-old-stale"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, ".ares-go-old-stale", "x"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// старая рабочая установка
+	oldBin := BinaryPath(dest)
+	if err := os.MkdirAll(filepath.Dir(oldBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldBin, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ext := ".tar.gz"
+	if runtime.GOOS == "windows" {
+		ext = ".zip"
+	}
+	arc := filepath.Join(t.TempDir(), "go1.99.0"+ext)
+	if err := os.WriteFile(arc, fakeArchive(t, "go1.99.0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origRemove, origWarn := removeAll, extractWarn
+	defer func() { removeAll, extractWarn = origRemove, origWarn }()
+	var warnings []string
+	extractWarn = func(format string, args ...any) { warnings = append(warnings, fmt.Sprintf(format, args...)) }
+	var failedBackup string
+	removeAll = func(path string) error {
+		if strings.Contains(filepath.Base(path), ".ares-go-old-") {
+			failedBackup = path
+			return os.ErrPermission
+		}
+		return origRemove(path)
+	}
+	if err := extractArchive(arc, dest, filepath.Base(arc)); err != nil {
+		t.Fatalf("extractArchive: %v", err)
+	}
+	if len(warnings) == 0 || failedBackup == "" || !strings.Contains(strings.Join(warnings, " "), failedBackup) {
+		t.Errorf("ошибка удаления backup должна давать предупреждение: warnings=%v backup=%q", warnings, failedBackup)
+	}
+	if data, err := os.ReadFile(BinaryPath(dest)); err != nil || string(data) != "fake-go-binary-go1.99.0" {
+		t.Errorf("новая установка не применена: %q %v", data, err)
+	}
+	// при следующей установке (removeAll снова рабочий) старые копии вычищаются
+	removeAll = origRemove
+	if err := extractArchive(arc, dest, filepath.Base(arc)); err != nil {
+		t.Fatalf("повторный extractArchive: %v", err)
+	}
+	entries, _ := os.ReadDir(dest)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".ares-go-old-") || strings.HasPrefix(e.Name(), ".ares-go-tmp-") {
+			t.Errorf("остался временный/старый каталог %s", e.Name())
+		}
 	}
 }
 
@@ -604,7 +833,7 @@ func TestExtractZipSlipAndTarSlip(t *testing.T) {
 
 func TestExtractSafeTarGz(t *testing.T) {
 	tarData := buildTarGz(t, [][2]string{
-		{"go/bin/go", "binary"},
+		{"go/bin/" + goExeName(), "binary"},
 		{"go/doc/readme.txt", "hello"},
 	})
 	tarPath := filepath.Join(t.TempDir(), "go1.99.0.linux-amd64.tar.gz")
@@ -615,7 +844,7 @@ func TestExtractSafeTarGz(t *testing.T) {
 	if err := extractArchive(tarPath, dest, "go1.99.0.linux-amd64.tar.gz"); err != nil {
 		t.Fatalf("extractArchive: %v", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(dest, "go", "bin", "go")); err != nil || string(data) != "binary" {
+	if data, err := os.ReadFile(BinaryPath(dest)); err != nil || string(data) != "binary" {
 		t.Errorf("извлечённый файл = %q, %v", data, err)
 	}
 	if _, err := os.Stat(filepath.Join(dest, "go", "doc", "readme.txt")); err != nil {

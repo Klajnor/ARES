@@ -5,6 +5,41 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-23 — Этап 2, раунд 2: исправления по ревью
+## 2026-12-23 — Stage 2, round 2: review fixes
+
+### Русский
+- **SDK-распаковка**: до замены `<dir>/go` проверяется наличие обычного не-symlink файла
+  `go/bin/go(.exe)` в новом дереве — архив без бинарника или с каталогом вместо него отклоняется,
+  старая установка и временные каталоги не затрагиваются; пропускаются служебные PAX-заголовки tar
+  (`TypeXGlobalHeader`/`TypeXHeader`); старые `.ares-go-old-*` чистятся при следующих установках, ошибка
+  удаления backup даёт предупреждение (не молча).
+- **SDK PATH/Install**: чтение пользовательского PATH через PowerShell в UTF-8 (кириллица не портится);
+  при ошибке обновления PATH после успешной распаковки ошибка сообщает, что SDK установлен, и путь к
+  бинарнику/каталогу для ручного добавления.
+- **Локализация ошибок приложения**: `app.ResolveWorkspace`/`ResolveTaskFile`/`app.New` берут язык из
+  `Env["ARES_LANG"]`/`cfg.Lang`, а не из process env; `ResolveTaskFile` принимает `lang`.
+- **Web**: `Allow: GET, HEAD` для статики; тело запроса больше 1 МБ → 413 (`web.error.tooLarge`);
+  тесты на не-ASCII/длинный title, 413, отсутствие бинарника/каталог вместо него, PAX, не-ASCII PATH,
+  ошибки PATH, очистку/предупреждение backup, локализацию через `Env`.
+
+### English
+- **SDK extraction**: before swapping `<dir>/go`, the new tree must contain a regular non-symlink
+  `go/bin/go(.exe)` — an archive without the binary or with a directory in its place is rejected, the old
+  install and temp dirs are untouched; tar PAX headers (`TypeXGlobalHeader`/`TypeXHeader`) are skipped;
+  stale `.ares-go-old-*` backups are cleaned on later installs, a backup removal failure warns instead of
+  being ignored.
+- **SDK PATH/Install**: user PATH is read from PowerShell in UTF-8 (Cyrillic paths survive); if PATH
+  update fails after a successful extraction, the error states that the SDK is installed and gives the
+  binary/bin dir to add manually.
+- **App error localization**: `app.ResolveWorkspace`/`ResolveTaskFile`/`app.New` take the language from
+  `Env["ARES_LANG"]`/`cfg.Lang`, not process env; `ResolveTaskFile` accepts `lang`.
+- **Web**: `Allow: GET, HEAD` for static files; request body over 1 MB → 413 (`web.error.tooLarge`); tests
+  for non-ASCII/long title, 413, missing/dir Go binary, PAX, non-ASCII PATH, PATH failure, backup
+  cleanup/warning, localization via `Env`.
+
+---
+
 ## 2026-12-23 — Этап 2, раунд 1: исправления по ревью
 ## 2026-12-23 — Stage 2, round 1: review fixes
 
