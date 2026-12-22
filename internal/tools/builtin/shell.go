@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -31,14 +32,34 @@ func ShellTool() tools.Tool {
 			if strings.TrimSpace(command) == "" {
 				return "", errors.New("shell_exec: требуется command")
 			}
-			// ResolveInsideRoot проверяет и реальный путь: cwd через symlink/junction наружу запрещён.
-			cwd := tctx.RootDir
+			// По умолчанию cwd — workspace (рабочая папка задания), иначе корень ARES.
+			// cwd разрешён внутри workspace ИЛИ внутри корня ARES; оба guard'а проверяют и реальный путь
+			// (symlink/junction наружу запрещён).
+			cwd := workspaceDir(tctx)
 			if rawCwd, ok := tools.StringArg(args, "cwd"); ok && strings.TrimSpace(rawCwd) != "" {
-				resolved, err := ResolveInsideRoot(tctx.RootDir, rawCwd)
-				if err != nil {
-					return "", err
+				resolvedWS, errWS := ResolveInsideRoot(workspaceDir(tctx), rawCwd)
+				resolvedRoot, errRoot := ResolveInsideRoot(tctx.RootDir, rawCwd)
+				candidates := make([]ResolvedPath, 0, 2)
+				if errWS == nil {
+					candidates = append(candidates, resolvedWS)
 				}
-				cwd = resolved.Abs
+				if errRoot == nil {
+					candidates = append(candidates, resolvedRoot)
+				}
+				if len(candidates) == 0 {
+					return "", errWS
+				}
+				found := false
+				for _, candidate := range candidates {
+					if info, statErr := os.Stat(candidate.Abs); statErr == nil && info.IsDir() {
+						cwd = candidate.Abs
+						found = true
+						break
+					}
+				}
+				if !found {
+					return "", fmt.Errorf("shell_exec: cwd %q не найден или не является каталогом", rawCwd)
+				}
 			}
 			timeoutMs := defaultShellTimeoutMs
 			if v, ok := tools.IntArg(args, "timeout_ms"); ok {

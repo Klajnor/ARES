@@ -28,7 +28,7 @@ func allToolNames() []string {
 }
 
 func testCfg(dir string, env map[string]string) *config.Config {
-	base := map[string]string{"DEEPSEEK_API_KEY": "sk-global", "ARES_DATA_DIR": "./data", "ARES_MAX_STEPS": "25"}
+	base := map[string]string{"AI_API_KEY": "sk-global", "ARES_DATA_DIR": "./data", "ARES_MAX_STEPS": "25"}
 	for k, v := range env {
 		base[k] = v
 	}
@@ -62,7 +62,7 @@ func TestLoadDefaultsNoFile(t *testing.T) {
 	if !orch.CanDelegate || strings.Join(orch.DelegateTo, ",") != "worker,reviewer,worker-very-smart" {
 		t.Errorf("orchestrator delegate = %+v", orch)
 	}
-	if orch.Model != "deepseek-chat" || orch.BaseURL != "https://api.deepseek.com" || orch.APIKey != "sk-global" || orch.MaxSteps != 25 {
+	if orch.Model != "deepseek-flash" || orch.BaseURL != "https://api.deepseek.com" || orch.APIKey != "sk-global" || orch.MaxSteps != 25 {
 		t.Errorf("orchestrator resolved = %+v", orch)
 	}
 	for _, name := range []string{"worker", "reviewer", "worker-very-smart"} {
@@ -118,13 +118,13 @@ func TestMergePartialOverride(t *testing.T) {
 		t.Errorf("worker fallback base/key = %+v", worker)
 	}
 	// встроенные роли не затронуты
-	if rc.Role("reviewer").Model != "deepseek-chat" || rc.Role("orchestrator").Model != "deepseek-chat" {
+	if rc.Role("reviewer").Model != "deepseek-flash" || rc.Role("orchestrator").Model != "deepseek-flash" {
 		t.Error("другие роли не должны меняться")
 	}
 
 	// кастомный промпт + runtime-блок
-	prompt := BuildSystemPrompt(rc, "worker", PromptOptions{RootDir: "/root", KnowledgeDir: "/kb", RepoInfo: "ARES собран из GitHub-репозитория fork/ares"})
-	for _, want := range []string{"Ты — свой worker.", "Контекст ARES:", "Корень ARES (его собственный код): /root", "Хранилище знаний: /kb", "ARES собран из GitHub-репозитория fork/ares", "Доступные роли: orchestrator, worker, reviewer, worker-very-smart", "Делегирование: недоступно"} {
+	prompt := BuildSystemPrompt(rc, "worker", PromptOptions{RootDir: "/root", KnowledgeDir: "/kb", RepoInfo: "ARES собран из GitHub-репозитория fork/ares", Lang: "ru"})
+	for _, want := range []string{"Ты — свой worker.", "Контекст АРЭС:", "Корень АРЭС (его собственный код): /root", "Хранилище знаний: /kb", "ARES собран из GitHub-репозитория fork/ares", "Доступные роли: orchestrator, worker, reviewer, worker-very-smart", "Делегирование: недоступно"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("промпт не содержит %q:\n%s", want, prompt)
 		}
@@ -192,9 +192,13 @@ func TestNewCustomRolePrimaryAndDelegation(t *testing.T) {
 	if strings.Join(rc.Order, ",") != "orchestrator,worker,reviewer,worker-very-smart,helper,researcher" {
 		t.Errorf("Order = %v", rc.Order)
 	}
-	prompt := BuildSystemPrompt(rc, "researcher", PromptOptions{RootDir: "/r", KnowledgeDir: "/k"})
+	prompt := BuildSystemPrompt(rc, "researcher", PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru"})
 	if !strings.HasPrefix(prompt, "Ты — researcher.") || !strings.Contains(prompt, "Делегирование: через delegate можно поручать ролям: worker.") {
 		t.Errorf("prompt = %s", prompt)
+	}
+	enPrompt := BuildSystemPrompt(rc, "researcher", PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "en"})
+	if !strings.HasPrefix(enPrompt, "Ты — researcher.") || !strings.Contains(enPrompt, "Delegation: via delegate you can assign work to roles: worker.") {
+		t.Errorf("пользовательский промпт не должен переводиться, а runtime-блок — на en: %s", enPrompt)
 	}
 }
 
@@ -270,8 +274,12 @@ func TestWildcardAndToolsValidation(t *testing.T) {
 
 	// неизвестный тул
 	writeRoles(t, dir, `{"roles": {"worker": {"tools": ["self_read", "no_such_tool"]}}}`)
-	if _, err := Load(cfg, dir, nil, allToolNames()); err == nil || !strings.Contains(err.Error(), "неизвестный тул") || !strings.Contains(err.Error(), "no_such_tool") {
+	if _, err := Load(cfg, dir, nil, allToolNames()); err == nil || !strings.Contains(err.Error(), "unknown tool") || !strings.Contains(err.Error(), "no_such_tool") {
 		t.Errorf("ожидалась ошибка неизвестного тула: %v", err)
+	}
+	// русская локализация ошибок при ARES_LANG=ru
+	if _, err := Load(cfg, dir, map[string]string{"ARES_LANG": "ru"}, allToolNames()); err == nil || !strings.Contains(err.Error(), "неизвестный тул") || !strings.Contains(err.Error(), "no_such_tool") {
+		t.Errorf("ожидалась русская ошибка неизвестного тула: %v", err)
 	}
 	// delegate в tools запрещён
 	writeRoles(t, dir, `{"roles": {"worker": {"tools": ["delegate"]}}}`)
@@ -294,7 +302,7 @@ func TestDelegateToValidationAndMaxSteps(t *testing.T) {
 	dir := t.TempDir()
 	cfg := testCfg(dir, map[string]string{})
 	writeRoles(t, dir, `{"roles": {"orchestrator": {"delegate_to": ["ghost"]}}}`)
-	if _, err := Load(cfg, dir, nil, allToolNames()); err == nil || !strings.Contains(err.Error(), "несуществующую роль") || !strings.Contains(err.Error(), "ghost") {
+	if _, err := Load(cfg, dir, nil, allToolNames()); err == nil || !strings.Contains(err.Error(), "unknown role") || !strings.Contains(err.Error(), "ghost") {
 		t.Errorf("delegate_to на несуществующую роль: %v", err)
 	}
 	writeRoles(t, dir, `{"primary": "ghost"}`)
@@ -371,6 +379,151 @@ func TestEnvPriorityAndKeys(t *testing.T) {
 	}
 }
 
+func TestDelegateToExplicitEmptyMeansNobody(t *testing.T) {
+	dir := t.TempDir()
+	writeRoles(t, dir, `{
+		"roles": {
+			"orchestrator": {"delegate_to": []},
+			"worker": {"can_delegate": true, "delegate_to": []},
+			"loner": {"system_prompt": "Ты — loner.", "tools": ["*"], "can_delegate": true, "delegate_to": []}
+		}
+	}`)
+	rc := load(t, dir, map[string]string{})
+	for _, name := range []string{"orchestrator", "worker", "loner"} {
+		r := rc.Role(name)
+		if r == nil || r.DelegateTo == nil || len(r.DelegateTo) != 0 {
+			t.Errorf("%s: явный delegate_to: [] должен остаться пустым (non-nil): %#v", name, r.DelegateTo)
+		}
+	}
+	// без delegate_to: встроенный orchestrator сохраняет свой дефолтный список, новая роль — все остальные
+	writeRoles(t, dir, `{
+		"roles": {
+			"orchestrator": {"max_steps": 5},
+			"helper": {"system_prompt": "Ты — helper.", "tools": ["*"]}
+		}
+	}`)
+	rc = load(t, dir, map[string]string{})
+	if strings.Join(rc.Role("orchestrator").DelegateTo, ",") != "worker,reviewer,worker-very-smart" {
+		t.Errorf("orchestrator delegate_to по умолчанию = %v", rc.Role("orchestrator").DelegateTo)
+	}
+	helper := rc.Role("helper")
+	if len(helper.DelegateTo) != len(rc.Order)-1 {
+		t.Errorf("helper delegate_to по умолчанию = %v", helper.DelegateTo)
+	}
+
+	// replace_defaults: явный [] и дефолт «все остальные» работают так же
+	writeRoles(t, dir, `{
+		"replace_defaults": true,
+		"primary": "a",
+		"roles": {
+			"a": {"system_prompt": "Ты — a.", "tools": ["*"], "can_delegate": true, "delegate_to": []},
+			"b": {"system_prompt": "Ты — b.", "tools": ["*"], "can_delegate": true}
+		}
+	}`)
+	rc = load(t, dir, map[string]string{})
+	if a := rc.Role("a"); a.DelegateTo == nil || len(a.DelegateTo) != 0 {
+		t.Errorf("replace_defaults a.delegate_to = %#v", a.DelegateTo)
+	}
+	if b := rc.Role("b"); strings.Join(b.DelegateTo, ",") != "a" {
+		t.Errorf("replace_defaults b.delegate_to = %v", b.DelegateTo)
+	}
+}
+
+func TestARESRolesFileRelativeToRoot(t *testing.T) {
+	root := t.TempDir()
+	other := t.TempDir() // cwd, отличный от корня ARES
+	if err := os.MkdirAll(filepath.Join(root, "configs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	relFile := filepath.Join("configs", "my-roles.json")
+	if err := os.WriteFile(filepath.Join(root, relFile), []byte(`{"roles": {"worker": {"model": "rel-model"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(other)
+	cfg := testCfg(root, map[string]string{})
+	rc, err := Load(cfg, root, map[string]string{"ARES_ROLES_FILE": relFile}, allToolNames())
+	if err != nil {
+		t.Fatalf("относительный ARES_ROLES_FILE должен резолвиться от корня ARES: %v", err)
+	}
+	wantSource := filepath.Join(root, relFile)
+	if rc.Source != wantSource || rc.Role("worker").Model != "rel-model" {
+		t.Errorf("Source = %q (want %q), model = %q", rc.Source, wantSource, rc.Role("worker").Model)
+	}
+	if _, err := Load(cfg, root, map[string]string{"ARES_ROLES_FILE": filepath.Join("configs", "missing.json")}, allToolNames()); err == nil {
+		t.Error("отсутствующий относительный ARES_ROLES_FILE должен быть ошибкой")
+	}
+}
+
+func TestProviderAndReasoningEffort(t *testing.T) {
+	dir := t.TempDir()
+
+	// anthropic без ARES_MODEL/ARES_BASE_URL → дефолты провайдера
+	rc := load(t, dir, map[string]string{"ARES_PROVIDER": "anthropic"})
+	orch := rc.Role("orchestrator")
+	if orch.Provider != "anthropic" || orch.BaseURL != "https://api.anthropic.com" || orch.Model != "claude-sonnet-4-5" {
+		t.Errorf("anthropic defaults = %+v", orch)
+	}
+	// явный ARES_MODEL/ARES_BASE_URL не перетираются дефолтами провайдера
+	rc = load(t, dir, map[string]string{"ARES_PROVIDER": "anthropic", "ARES_MODEL": "my-claude", "ARES_BASE_URL": "https://proxy.example"})
+	if r := rc.Role("worker"); r.Provider != "anthropic" || r.Model != "my-claude" || r.BaseURL != "https://proxy.example" {
+		t.Errorf("anthropic c явными env = %+v", r)
+	}
+
+	// файл + env-переопределения по роли; reasoning effort
+	writeRoles(t, dir, `{
+		"roles": {
+			"worker": {"provider": "anthropic", "reasoning_effort": "medium", "model": "file-worker"},
+			"reviewer": {"provider": "openai", "reasoning_effort": "low"}
+		}
+	}`)
+	rc = load(t, dir, map[string]string{
+		"ARES_PROVIDER":                  "anthropic",
+		"ARES_WORKER_PROVIDER":           "openai",
+		"ARES_WORKER_MODEL":              "env-worker",
+		"ARES_WORKER_REASONING_EFFORT":   "high",
+		"ARES_REVIEWER_REASONING_EFFORT": "high",
+	})
+	worker := rc.Role("worker")
+	if worker.Provider != "openai" || worker.Model != "env-worker" || worker.ReasoningEffort != "high" {
+		t.Errorf("worker env > file: %+v", worker)
+	}
+	reviewer := rc.Role("reviewer")
+	if reviewer.Provider != "openai" || reviewer.ReasoningEffort != "high" {
+		t.Errorf("reviewer = %+v", reviewer)
+	}
+	// глобальный ARES_REASONING_EFFORT применяется, если роль/файл не задали
+	rc = load(t, dir, map[string]string{"ARES_REASONING_EFFORT": "low"})
+	if w := rc.Role("worker"); w.ReasoningEffort != "medium" {
+		t.Errorf("файл reasoning medium должен важнее глобального low: %q", w.ReasoningEffort)
+	}
+	rc = load(t, dir, map[string]string{"ARES_REASONING_EFFORT": "low"})
+	if o := rc.Role("orchestrator"); o.ReasoningEffort != "low" {
+		t.Errorf("orchestrator reasoning из глобального env = %q", o.ReasoningEffort)
+	}
+
+	// валидация значений
+	cfg := testCfg(dir, map[string]string{})
+	if _, err := Load(cfg, dir, map[string]string{"ARES_PROVIDER": "gemini"}, allToolNames()); err == nil || !strings.Contains(err.Error(), "provider") {
+		t.Errorf("некорректный ARES_PROVIDER: %v", err)
+	}
+	if _, err := Load(cfg, dir, map[string]string{"ARES_REASONING_EFFORT": "extreme"}, allToolNames()); err == nil || !strings.Contains(err.Error(), "reasoning_effort") {
+		t.Errorf("некорректный ARES_REASONING_EFFORT: %v", err)
+	}
+	fresh := filepath.Join(t.TempDir(), "r.json")
+	if err := os.WriteFile(fresh, []byte(`{"roles": {"worker": {"provider": "bad"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(cfg, dir, map[string]string{"ARES_ROLES_FILE": fresh}, allToolNames()); err == nil || !strings.Contains(err.Error(), "provider") {
+		t.Errorf("некорректный provider в файле: %v", err)
+	}
+	if err := os.WriteFile(fresh, []byte(`{"roles": {"worker": {"reasoning_effort": "max"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(cfg, dir, map[string]string{"ARES_ROLES_FILE": fresh}, allToolNames()); err == nil || !strings.Contains(err.Error(), "reasoning_effort") {
+		t.Errorf("некорректный reasoning_effort в файле: %v", err)
+	}
+}
+
 func TestRolesFileLookupAndErrors(t *testing.T) {
 	dir := t.TempDir()
 	cfg := testCfg(dir, map[string]string{})
@@ -385,8 +538,11 @@ func TestRolesFileLookupAndErrors(t *testing.T) {
 	if err := os.WriteFile(bad, []byte("{not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(cfg, dir, map[string]string{"ARES_ROLES_FILE": bad}, allToolNames()); err == nil || !strings.Contains(err.Error(), "некорректный JSON") {
+	if _, err := Load(cfg, dir, map[string]string{"ARES_ROLES_FILE": bad}, allToolNames()); err == nil || !strings.Contains(err.Error(), "invalid JSON") {
 		t.Errorf("невалидный JSON: %v", err)
+	}
+	if _, err := Load(cfg, dir, map[string]string{"ARES_ROLES_FILE": bad, "ARES_LANG": "ru"}, allToolNames()); err == nil || !strings.Contains(err.Error(), "некорректный JSON") {
+		t.Errorf("невалидный JSON (ru): %v", err)
 	}
 
 	// dataDir/roles.json

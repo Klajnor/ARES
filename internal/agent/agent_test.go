@@ -110,6 +110,10 @@ func allTools() []tools.Tool {
 	list = append(list, builtin.KnowledgeTools()...)
 	list = append(list, builtin.SelfTools()...)
 	list = append(list, builtin.ShellTool())
+	list = append(list, builtin.WorkspaceTools()...)
+	list = append(list, builtin.UsageStatsTool())
+	list = append(list, builtin.WebFetchTool())
+	list = append(list, builtin.ProjectsTools()...)
 	list = append(list, integrations.ListTool())
 	return list
 }
@@ -132,9 +136,10 @@ func newHarness(t *testing.T, scripts map[RoleName][]fakeStep, maxSteps int, env
 	log := &[]recordedCall{}
 	events := &[]AgentEvent{}
 	envMap := map[string]string{
-		"DEEPSEEK_API_KEY": "sk-test",
-		"ARES_DATA_DIR":    "./data",
-		"ARES_MAX_STEPS":   fmt.Sprintf("%d", maxSteps),
+		"AI_API_KEY":     "sk-test",
+		"ARES_DATA_DIR":  "./data",
+		"ARES_MAX_STEPS": fmt.Sprintf("%d", maxSteps),
+		"ARES_LANG":      "ru", // большинство тестов проверяют русские дефолтные промпты; en — отдельным тестом
 	}
 	for k, v := range env {
 		envMap[k] = v
@@ -160,7 +165,7 @@ func newHarness(t *testing.T, scripts map[RoleName][]fakeStep, maxSteps int, env
 func defaultRolesConfig(t *testing.T, all []tools.Tool, env map[string]string) *roles.Config {
 	t.Helper()
 	dir := t.TempDir()
-	envMap := map[string]string{"DEEPSEEK_API_KEY": "sk-test", "ARES_DATA_DIR": "./data", "ARES_MAX_STEPS": "25"}
+	envMap := map[string]string{"AI_API_KEY": "sk-test", "ARES_DATA_DIR": "./data", "ARES_MAX_STEPS": "25", "ARES_LANG": "ru"}
 	for k, v := range env {
 		envMap[k] = v
 	}
@@ -201,12 +206,12 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	rc := defaultRolesConfig(t, all, nil)
 	orch := names(rc.ToolsForRole(string(RoleOrchestrator), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
 		if !contains(orch, want) {
 			t.Errorf("orchestrator: нет %s", want)
 		}
 	}
-	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "delegate"} {
+	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write", "delegate"} {
 		if contains(orch, forbidden) {
 			t.Errorf("orchestrator: не должно быть %s", forbidden)
 		}
@@ -214,7 +219,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	for _, role := range []RoleName{RoleWorker, RoleWorkerVerySmart} {
 		list := names(rc.ToolsForRole(string(role), all))
-		for _, want := range []string{"self_read", "self_list", "self_write", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "redmine_issues"} {
+		for _, want := range []string{"self_read", "self_list", "self_write", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "workspace_write", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "redmine_issues"} {
 			if !contains(list, want) {
 				t.Errorf("%s: нет %s", role, want)
 			}
@@ -228,12 +233,12 @@ func TestRoleToolMatrix(t *testing.T) {
 	}
 
 	rev := names(rc.ToolsForRole(string(RoleReviewer), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "redmine_issues"} {
 		if !contains(rev, want) {
 			t.Errorf("reviewer: нет %s", want)
 		}
 	}
-	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "knowledge_write", "self_push", "self_merge", "delegate"} {
+	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write", "task_set_projects", "knowledge_write", "self_push", "self_merge", "delegate"} {
 		if contains(rev, forbidden) {
 			t.Errorf("reviewer не должен иметь %s", forbidden)
 		}
@@ -248,8 +253,8 @@ func TestRoleToolMatrix(t *testing.T) {
 }
 
 func TestRolePrompts(t *testing.T) {
-	rc := defaultRolesConfig(t, allTools(), nil)
-	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", RepoInfo: "ARES собран из GitHub-репозитория test/repo; origin: x; upstream: —.", ExtraPrompts: []string{"Интеграция X: делай Y"}}
+	rc := defaultRolesConfig(t, allTools(), map[string]string{"ARES_LANG": "ru"})
+	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru", RepoInfo: "ARES собран из GitHub-репозитория test/repo; origin: x; upstream: —.", ExtraPrompts: []string{"Интеграция X: делай Y"}}
 	orch := roles.BuildSystemPrompt(rc, "orchestrator", opts)
 	for _, want := range []string{"Ты — orchestrator", "не более 2 раундов", "worker-very-smart", "reviewer", "delegate", "точный файл и строку", "self_push", "self_merge", "self_branch", "ветку эволюции", "Интеграция X: делай Y", "ARES собран из GitHub-репозитория test/repo"} {
 		if !strings.Contains(orch, want) {
@@ -291,6 +296,52 @@ func TestRolePrompts(t *testing.T) {
 	}
 	if strings.Contains(reviewer, "Ты — orchestrator") {
 		t.Error("reviewer не должен получать промпт orchestrator")
+	}
+}
+
+func TestRolePromptsEnglishDefault(t *testing.T) {
+	rc := defaultRolesConfig(t, allTools(), map[string]string{"ARES_LANG": "en"})
+	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", RepoInfo: "ARES was built from GitHub repository test/repo.", ExtraPrompts: []string{"Integration X: do Y"}}
+
+	orch := roles.BuildSystemPrompt(rc, "orchestrator", opts)
+	for _, want := range []string{"You are orchestrator", "at most 2 rounds", "worker-very-smart", "reviewer", "delegate", "exact file and line", "self_push", "self_merge", "self_branch", "evolution branch", "Additional instructions (integrations):", "Integration X: do Y"} {
+		if !strings.Contains(orch, want) {
+			t.Errorf("orchestrator EN prompt не содержит %q", want)
+		}
+	}
+	for _, bad := range []string{"Ты — orchestrator", "Дополнительные инструкции"} {
+		if strings.Contains(orch, bad) {
+			t.Errorf("orchestrator EN prompt содержит русское %q", bad)
+		}
+	}
+
+	worker := roles.BuildSystemPrompt(rc, "worker", opts)
+	for _, want := range []string{"You are worker, the executor", "self_checks", "self_commit", "self_reset", "integrations/", "workspace_write", "changelog.md", "readme.md"} {
+		if !strings.Contains(worker, want) {
+			t.Errorf("worker EN prompt не содержит %q", want)
+		}
+	}
+	if strings.Contains(worker, "Ты — worker") {
+		t.Error("worker EN prompt содержит русскую маркер-строку")
+	}
+
+	reviewer := roles.BuildSystemPrompt(rc, "reviewer", opts)
+	for _, want := range []string{"You are reviewer, the critic", "blocking finding", "Accepted", "changelog.md"} {
+		if !strings.Contains(reviewer, want) {
+			t.Errorf("reviewer EN prompt не содержит %q", want)
+		}
+	}
+	verySmart := roles.BuildSystemPrompt(rc, "worker-very-smart", opts)
+	for _, want := range []string{"You are worker-very-smart", "root cause", "self_merge"} {
+		if !strings.Contains(verySmart, want) {
+			t.Errorf("worker-very-smart EN prompt не содержит %q", want)
+		}
+	}
+
+	// русская локаль даёт русские дефолтные промпты без английских маркеров
+	ruOrch := roles.BuildSystemPrompt(rc, "orchestrator", roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru"})
+	if !strings.Contains(ruOrch, "Ты — orchestrator") || strings.Contains(ruOrch, "You are orchestrator") {
+		t.Error("orchestrator RU prompt должен быть на русском")
 	}
 }
 
@@ -867,7 +918,7 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 
 	dir := t.TempDir()
 	envMap := map[string]string{
-		"DEEPSEEK_API_KEY":      "sk-global",
+		"AI_API_KEY":            "sk-global",
 		"ARES_MODEL":            "orch-model",
 		"ARES_BASE_URL":         globalSrv.URL,
 		"ARES_WORKER_MODEL":     "worker-model",
@@ -877,6 +928,7 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 		"ARES_VERY_SMART_MODEL": "smart-model",
 		"ARES_DATA_DIR":         "./data",
 		"ARES_MAX_STEPS":        "10",
+		"ARES_LANG":             "ru",
 	}
 	cfg := config.LoadConfig(envMap, dir)
 	ctx := tools.ToolContext{RootDir: dir, DataDir: cfg.DataDir, KnowledgeDir: cfg.KnowledgeDir}
@@ -910,7 +962,7 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 		if !contains(req.Tools, "delegate") || !contains(req.Tools, "self_push") || !contains(req.Tools, "self_merge") || contains(req.Tools, "self_write") {
 			t.Errorf("orchestrator tools = %v", req.Tools)
 		}
-		if !strings.Contains(req.System, "ARES собран из GitHub-репозитория") {
+		if !strings.Contains(req.System, "АРЭС собран из GitHub-репозитория") {
 			t.Errorf("в системном промпте нет информации о происхождении сборки")
 		}
 	}
@@ -949,7 +1001,7 @@ func TestRepoInfoInSystemPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range *h.log {
-		if !strings.Contains(c.System, "ARES собран из GitHub-репозитория my-org/ares-fork") {
+		if !strings.Contains(c.System, "АРЭС собран из GitHub-репозитория my-org/ares-fork") {
 			t.Errorf("роль %s: в промпте нет происхождения сборки", c.Role)
 		}
 		if !strings.Contains(c.System, "upstream:") || !strings.Contains(c.System, "origin:") {
@@ -1076,7 +1128,7 @@ func TestCustomPrimaryRoleAndDelegation(t *testing.T) {
 	if rc.Model != "res-model" {
 		t.Errorf("researcher model = %q", rc.Model)
 	}
-	for _, want := range []string{"Ты — researcher.", "Контекст ARES:", "Доступные роли: orchestrator, worker, reviewer, worker-very-smart, researcher", "Делегирование: через delegate можно поручать ролям: worker."} {
+	for _, want := range []string{"Ты — researcher.", "Контекст АРЭС:", "Доступные роли: orchestrator, worker, reviewer, worker-very-smart, researcher", "Делегирование: через delegate можно поручать ролям: worker."} {
 		if !strings.Contains(rc.System, want) {
 			t.Errorf("промпт researcher не содержит %q:\n%s", want, rc.System)
 		}
@@ -1278,7 +1330,7 @@ func TestMaxDelegationDepthTwo(t *testing.T) {
 func TestNewAgentSystemRejectsInvalidRoles(t *testing.T) {
 	dir := t.TempDir()
 	bad := writeRolesFile(t, dir, `{"roles": {"worker": {"tools": ["no_such_tool"]}}}`)
-	cfg := config.LoadConfig(map[string]string{"DEEPSEEK_API_KEY": "sk-test", "ARES_DATA_DIR": "./data"}, dir)
+	cfg := config.LoadConfig(map[string]string{"AI_API_KEY": "sk-test", "ARES_DATA_DIR": "./data"}, dir)
 	ctx := tools.ToolContext{RootDir: dir, DataDir: cfg.DataDir, KnowledgeDir: cfg.KnowledgeDir}
 	_, err := NewAgentSystem(AgentSystemOptions{
 		Config:  &cfg,
@@ -1287,7 +1339,7 @@ func TestNewAgentSystemRejectsInvalidRoles(t *testing.T) {
 		Tools:   allTools(),
 		Env:     map[string]string{"ARES_ROLES_FILE": bad},
 	})
-	if err == nil || !strings.Contains(err.Error(), "неизвестный тул") || !strings.Contains(err.Error(), "no_such_tool") {
+	if err == nil || !strings.Contains(err.Error(), "unknown tool") || !strings.Contains(err.Error(), "no_such_tool") {
 		t.Fatalf("ожидалась ошибка неизвестного тула: %v", err)
 	}
 	missing := filepath.Join(dir, "missing-roles.json")
@@ -1300,6 +1352,273 @@ func TestNewAgentSystemRejectsInvalidRoles(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "ARES_ROLES_FILE") {
 		t.Fatalf("ожидалась ошибка ARES_ROLES_FILE: %v", err)
+	}
+}
+
+func newHTTPAgentSystem(t *testing.T, dir string, env map[string]string) (*AgentSystem, *storage.Store) {
+	t.Helper()
+	base := map[string]string{"AI_API_KEY": "sk-http", "ARES_DATA_DIR": "./data", "ARES_MAX_STEPS": "10", "ARES_LANG": "en"}
+	for k, v := range env {
+		base[k] = v
+	}
+	cfg := config.LoadConfig(base, dir)
+	ctx := tools.ToolContext{RootDir: dir, DataDir: cfg.DataDir, KnowledgeDir: cfg.KnowledgeDir, WorkspaceDir: dir}
+	store := storage.New(cfg.DataDir)
+	system, err := NewAgentSystem(AgentSystemOptions{Config: &cfg, Ctx: ctx, Storage: store, Tools: allTools(), Env: base})
+	if err != nil {
+		t.Fatalf("NewAgentSystem: %v", err)
+	}
+	return system, store
+}
+
+func TestUsageRecordedForOpenAIAndAnthropic(t *testing.T) {
+	// OpenAI-совместимый ответ с reasoning tokens
+	openaiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18,"completion_tokens_details":{"reasoning_tokens":3}}}`))
+	}))
+	defer openaiSrv.Close()
+	dir1 := t.TempDir()
+	sys1, store1 := newHTTPAgentSystem(t, dir1, map[string]string{
+		"ARES_PROVIDER":         "openai",
+		"ARES_MODEL":            "deepseek-flash",
+		"ARES_BASE_URL":         openaiSrv.URL,
+		"ARES_REASONING_EFFORT": "high",
+	})
+	out1, err := sys1.Run(context.Background(), RoleOrchestrator, "hi", RunOptions{})
+	if err != nil {
+		t.Fatalf("openai run: %v", err)
+	}
+	recs, err := store1.GetUsage(out1.SessionID)
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("openai usage records = %+v, %v", recs, err)
+	}
+	r1 := recs[0]
+	if r1.SessionID != out1.SessionID || r1.Role != "orchestrator" || r1.Provider != "openai" || r1.Model != "deepseek-flash" || r1.ReasoningEffort != "high" {
+		t.Errorf("openai record meta = %+v", r1)
+	}
+	if r1.PromptTokens != 11 || r1.CompletionTokens != 7 || r1.ReasoningTokens != 3 || r1.TotalTokens != 18 {
+		t.Errorf("openai record tokens = %+v", r1)
+	}
+	if r1.Timestamp == "" || r1.DurationMs < 0 {
+		t.Errorf("openai record time = %+v", r1)
+	}
+
+	// Anthropic-ответ с cache-полями
+	anthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/messages" {
+			t.Errorf("anthropic path = %q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":2}}`))
+	}))
+	defer anthSrv.Close()
+	dir2 := t.TempDir()
+	sys2, store2 := newHTTPAgentSystem(t, dir2, map[string]string{
+		"ARES_PROVIDER":         "anthropic",
+		"ARES_MODEL":            "claude-sonnet-4-5",
+		"ARES_BASE_URL":         anthSrv.URL,
+		"ARES_REASONING_EFFORT": "low",
+	})
+	out2, err := sys2.Run(context.Background(), RoleOrchestrator, "hi", RunOptions{})
+	if err != nil {
+		t.Fatalf("anthropic run: %v", err)
+	}
+	recs2, err := store2.GetUsage(out2.SessionID)
+	if err != nil || len(recs2) != 1 {
+		t.Fatalf("anthropic usage records = %+v, %v", recs2, err)
+	}
+	r2 := recs2[0]
+	if r2.Provider != "anthropic" || r2.Model != "claude-sonnet-4-5" || r2.ReasoningEffort != "low" {
+		t.Errorf("anthropic record meta = %+v", r2)
+	}
+	if r2.PromptTokens != 12 || r2.CompletionTokens != 5 || r2.TotalTokens != 17 || r2.CacheReadInputTokens != 2 {
+		t.Errorf("anthropic record tokens = %+v", r2)
+	}
+}
+
+func TestAnthropicToolLoopThroughAgentSystem(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []map[string]any
+	var paths []string
+	anthropicSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		bodies = append(bodies, body)
+		n := len(bodies)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if n == 1 {
+			_, _ = w.Write([]byte(`{
+				"content": [
+					{"type":"thinking","thinking":"надо посмотреть файлы","signature":"sig-loop-1"},
+					{"type":"tool_use","id":"toolu_loop_1","name":"self_list","input":{"path":"."}}
+				],
+				"stop_reason": "tool_use",
+				"usage": {"input_tokens": 20, "output_tokens": 8}
+			}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"готово: файлов нет"}],"stop_reason":"end_turn","usage":{"input_tokens": 30,"output_tokens": 6}}`))
+	}))
+	defer anthropicSrv.Close()
+
+	dir := t.TempDir()
+	writePath := filepath.Join(dir, "hello.txt")
+	if err := os.WriteFile(writePath, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sys, store := newHTTPAgentSystem(t, dir, map[string]string{
+		"ARES_PROVIDER": "anthropic",
+		"ARES_MODEL":    "claude-sonnet-4-5",
+		"ARES_BASE_URL": anthropicSrv.URL,
+	})
+	outcome, err := sys.Run(context.Background(), RoleOrchestrator, "посмотри файлы", RunOptions{})
+	if err != nil {
+		t.Fatalf("anthropic loop run: %v", err)
+	}
+	if outcome.StopReason != StopFinal || outcome.Steps != 2 || outcome.Text != "готово: файлов нет" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if len(bodies) != 2 || paths[0] != "/v1/messages" || paths[1] != "/v1/messages" {
+		t.Fatalf("requests = %d, paths = %v", len(bodies), paths)
+	}
+
+	// первый запрос: tools как {name, description, input_schema}, system отдельно
+	tools, _ := bodies[0]["tools"].([]any)
+	if len(tools) == 0 {
+		t.Fatalf("в первом запросе нет tools: %v", bodies[0])
+	}
+	foundList := false
+	for _, rawTool := range tools {
+		tool, _ := rawTool.(map[string]any)
+		if tool["name"] == "self_list" {
+			foundList = true
+			if _, ok := tool["input_schema"].(map[string]any); !ok {
+				t.Errorf("self_list без input_schema: %v", tool)
+			}
+		}
+	}
+	if !foundList {
+		t.Errorf("self_list не найден в tools: %v", tools)
+	}
+	if _, ok := bodies[0]["system"].(string); !ok {
+		t.Errorf("system должен быть отдельным полем: %v", bodies[0]["system"])
+	}
+
+	// второй запрос: assistant с thinking+tool_use, затем user с tool_result
+	msgs, _ := bodies[1]["messages"].([]any)
+	if len(msgs) < 3 {
+		t.Fatalf("история второго запроса = %v", msgs)
+	}
+	foundToolUse, foundToolResult, foundThinking := false, false, false
+	for _, rawMsg := range msgs {
+		msg, _ := rawMsg.(map[string]any)
+		blocks, _ := msg["content"].([]any)
+		for _, rawBlock := range blocks {
+			block, _ := rawBlock.(map[string]any)
+			switch block["type"] {
+			case "thinking":
+				if block["signature"] == "sig-loop-1" {
+					foundThinking = true
+				}
+			case "tool_use":
+				if block["id"] == "toolu_loop_1" && block["name"] == "self_list" {
+					foundToolUse = true
+				}
+			case "tool_result":
+				if block["tool_use_id"] == "toolu_loop_1" && strings.Contains(fmt.Sprint(block["content"]), "hello.txt") {
+					foundToolResult = true
+				}
+			}
+		}
+	}
+	if !foundThinking || !foundToolUse || !foundToolResult {
+		t.Errorf("история второго запроса неполная: thinking=%v tool_use=%v tool_result=%v\nmsgs=%v", foundThinking, foundToolUse, foundToolResult, msgs)
+	}
+
+	// usage: два вызова Anthropic, оба с provider=anthropic
+	recs, err := store.GetUsage(outcome.SessionID)
+	if err != nil || len(recs) != 2 {
+		t.Fatalf("usage records = %+v, %v", recs, err)
+	}
+	if recs[0].Provider != "anthropic" || recs[0].PromptTokens != 20 || recs[0].CompletionTokens != 8 || recs[1].TotalTokens != 36 {
+		t.Errorf("usage records = %+v", recs)
+	}
+	// и usage_stats видит обе записи
+	stats, err := store.UsageStats(outcome.SessionID)
+	if err != nil || stats.Totals.Calls != 2 || stats.Totals.TotalTokens != 64 {
+		t.Errorf("stats = %+v, %v", stats, err)
+	}
+}
+
+func TestTaskContextInPromptsIncludingSubagent(t *testing.T) {
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {delegateCall("worker", "сделай", "d"), {Text: "готово"}},
+		RoleWorker:       {{Text: "worker готово"}},
+	}, 10, nil)
+	projDir := t.TempDir()
+	if _, err := h.store.AddProject(storage.Project{Name: "core", Description: "Core", Paths: []string{projDir}}); err != nil {
+		t.Fatal(err)
+	}
+	task, err := h.store.CreateTask(storage.Task{Title: "Разобрать код", Description: "Детали задачи", Source: "file", SourceRef: "/tmp/x.txt", Projects: []string{"core"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _ := h.store.CreateSessionWithTask("root", "orchestrator", "", task.ID)
+	if _, err := h.system.Run(context.Background(), RoleOrchestrator, "уточнение", RunOptions{SessionID: parent.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*h.log) < 3 {
+		t.Fatalf("вызовов LLM = %d", len(*h.log))
+	}
+	for _, c := range *h.log {
+		for _, want := range []string{"Текущая задача: " + task.ID, "Разобрать код", "Детали задачи", "core", projDir, "/tmp/x.txt", "task_set_projects"} {
+			if !strings.Contains(c.System, want) {
+				t.Errorf("%s: промпт не содержит %q", c.Role, want)
+			}
+		}
+	}
+}
+
+func TestUsageStatsToolInsideLoopAggregatesSubagents(t *testing.T) {
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("worker", "сделай", "d"),
+			{Calls: []fakeCall{{Name: "usage_stats", Args: map[string]any{}}}},
+			{Text: "итог"},
+		},
+		RoleWorker: {{Text: "worker готово"}},
+	}, 10, nil)
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Text != "итог" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	var statsOut string
+	for _, e := range *h.events {
+		if e.Type == EventToolResult && e.Name == "usage_stats" {
+			statsOut = e.Result
+		}
+	}
+	if statsOut == "" {
+		t.Fatal("usage_stats не вызывался")
+	}
+	var stats storage.UsageStats
+	if err := json.Unmarshal([]byte(statsOut), &stats); err != nil {
+		t.Fatalf("usage_stats не JSON: %v\n%s", err, statsOut)
+	}
+	// 2 вызова orchestrator + 1 вызов worker (usage_stats выполняется после записи usage текущего вызова)
+	if stats.Sessions != 2 || stats.Totals.Calls != 3 {
+		t.Errorf("stats totals = %+v (sessions=%d)", stats.Totals, stats.Sessions)
+	}
+	if stats.ByRole["worker"] == nil || stats.ByRole["worker"].Calls != 1 || stats.ByRole["orchestrator"] == nil || stats.ByRole["orchestrator"].Calls != 2 {
+		t.Errorf("by_role = %+v", stats.ByRole)
+	}
+	if len(stats.Providers) != 1 || stats.Providers[0] != "openai" {
+		t.Errorf("providers = %v", stats.Providers)
 	}
 }
 

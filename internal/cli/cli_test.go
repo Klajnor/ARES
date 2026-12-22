@@ -2,14 +2,18 @@ package cli
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"ares/internal/buildinfo"
 	"ares/internal/config"
 	"ares/internal/roles"
+	"ares/internal/storage"
 )
 
 func TestVersionText(t *testing.T) {
@@ -29,6 +33,343 @@ func TestVersionText(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("versionText не содержит %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestVersionTextMasksUserInfo(t *testing.T) {
+	oldRepo, oldUp, oldVersion, oldCommit := buildinfo.Repository, buildinfo.Upstream, buildinfo.Version, buildinfo.Commit
+	t.Cleanup(func() {
+		buildinfo.Repository, buildinfo.Upstream, buildinfo.Version, buildinfo.Commit = oldRepo, oldUp, oldVersion, oldCommit
+	})
+	// GitHub-URL нормализуется до owner/repo (секрет не попадает), а не-GitHub URL маскируется.
+	buildinfo.Repository = "https://ghp_SECRET_TOKEN@github.com/o/r.git"
+	buildinfo.Upstream = "https://user:pass@gitlab.example/u/r.git"
+	buildinfo.Version = "1.0.0"
+	buildinfo.Commit = "abc"
+	t.Setenv("ARES_GITHUB_REPO", "")
+	t.Setenv("ARES_UPSTREAM_REPO", "")
+
+	got := versionText()
+	for _, secret := range []string{"ghp_SECRET_TOKEN", "user:pass"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("versionText содержит секрет %q:\n%s", secret, got)
+		}
+	}
+	if !strings.Contains(got, "Repository: o/r") || !strings.Contains(got, "Upstream: https://***@gitlab.example/u/r.git") {
+		t.Errorf("versionText без ожидаемых Repository/Upstream:\n%s", got)
+	}
+}
+
+func TestApplyPrimaryOverrides(t *testing.T) {
+	rc := &roles.RoleConfig{Provider: "openai", Model: "deepseek-flash", BaseURL: "https://api.deepseek.com"}
+	if err := applyPrimaryOverrides(rc, "my-model", ""); err != nil || rc.Model != "my-model" || rc.Provider != "openai" || rc.BaseURL != "https://api.deepseek.com" {
+		t.Fatalf("--model: %+v, %v", rc, err)
+	}
+	// провайдер и модель одновременно
+	both := &roles.RoleConfig{Provider: "openai", Model: "deepseek-flash", BaseURL: "https://api.deepseek.com"}
+	if err := applyPrimaryOverrides(both, "custom-model", "anthropic"); err != nil || both.Provider != "anthropic" || both.Model != "custom-model" || both.BaseURL != "https://api.anthropic.com" {
+		t.Errorf("--provider + --model: %+v, %v", both, err)
+	}
+	// только --provider: дефолтные base/model старого провайдера переключаются на новые
+	onlyProvider := &roles.RoleConfig{Provider: "openai", Model: "deepseek-flash", BaseURL: "https://api.deepseek.com"}
+	if err := applyPrimaryOverrides(onlyProvider, "", "anthropic"); err != nil {
+		t.Fatalf("--provider: %v", err)
+	}
+	if onlyProvider.Provider != "anthropic" || onlyProvider.BaseURL != "https://api.anthropic.com" || onlyProvider.Model != "claude-sonnet-4-5" {
+		t.Errorf("--provider anthropic должен переключить дефолтные base/model: %+v", onlyProvider)
+	}
+	if err := applyPrimaryOverrides(rc, "custom", "bad"); err == nil {
+		t.Error("некорректный провайдер должен быть ошибкой")
+	}
+	// пользовательский base_url не перетирается при смене провайдера
+	custom := &roles.RoleConfig{Provider: "openai", Model: "m", BaseURL: "https://proxy.example/v1"}
+	if err := applyPrimaryOverrides(custom, "", "anthropic"); err != nil || custom.BaseURL != "https://proxy.example/v1" || custom.Provider != "anthropic" {
+		t.Errorf("кастомный base_url сохранён: %+v, %v", custom, err)
+	}
+}
+
+func TestResolveWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "ws")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// --workspace (абсолютный и относительный от cwd)
+	t.Chdir(dir)
+	if got, err := resolveWorkspace("ws", nil); err != nil || got != sub {
+		t.Errorf("относительный --workspace = %q, %v", got, err)
+	}
+	if got, err := resolveWorkspace(sub, nil); err != nil || got != sub {
+		t.Errorf("абсолютный --workspace = %q, %v", got, err)
+	}
+	// ARES_WORKSPACE
+	if got, err := resolveWorkspace("", map[string]string{"ARES_WORKSPACE": "ws"}); err != nil || got != sub {
+		t.Errorf("ARES_WORKSPACE = %q, %v", got, err)
+	}
+	// по умолчанию cwd
+	if got, err := resolveWorkspace("", nil); err != nil || got != dir {
+		t.Errorf("default cwd = %q, %v", got, err)
+	}
+	// несуществующий каталог и файл — ошибка
+	if _, err := resolveWorkspace("nope", nil); err == nil {
+		t.Error("несуществующий workspace должен быть ошибкой")
+	}
+	file := filepath.Join(dir, "file.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveWorkspace("file.txt", nil); err == nil {
+		t.Error("workspace-файл должен быть ошибкой")
+	}
+}
+
+func TestFormatUsageSummary(t *testing.T) {
+	stats := &storage.UsageStats{
+		SessionID:        "sess1",
+		Sessions:         3,
+		StartedAt:        "2026-01-01T00:00:00.000000000Z",
+		EndedAt:          "2026-01-01T00:00:12.500000000Z",
+		Models:           []string{"claude-sonnet-4-5", "deepseek-flash"},
+		Providers:        []string{"anthropic", "openai"},
+		ReasoningEfforts: []string{"high"},
+		Totals:           storage.UsageAggregate{Calls: 7, PromptTokens: 100, CompletionTokens: 50, ReasoningTokens: 20, TotalTokens: 170, DurationMs: 12500},
+	}
+	t.Setenv("ARES_LANG", "")
+	got := formatUsageSummary(stats)
+	for _, want := range []string{"sess1", "calls: 7", "claude-sonnet-4-5, deepseek-flash", "anthropic, openai", "reasoning_effort: high", "prompt=100", "completion=50", "reasoning=20", "total=170", "12.5 s", "sessions: 3"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("formatUsageSummary (en) не содержит %q:\n%s", want, got)
+		}
+	}
+	if got := formatUsageSummary(nil); !strings.Contains(got, "no usage data") {
+		t.Errorf("nil = %q", got)
+	}
+	t.Setenv("ARES_LANG", "ru")
+	ruGot := formatUsageSummary(stats)
+	for _, want := range []string{"вызовов: 7", "12.5 с", "сессий: 3"} {
+		if !strings.Contains(ruGot, want) {
+			t.Errorf("formatUsageSummary (ru) не содержит %q:\n%s", want, ruGot)
+		}
+	}
+	t.Setenv("ARES_LANG", "")
+}
+
+func TestHelpAndI18nDefaults(t *testing.T) {
+	t.Setenv("ARES_LANG", "")
+	en := helpText()
+	for _, want := range []string{"self-evolving agent assistant", "ares setup", "ares roles", "AI_API_KEY", "ARES_PROVIDER", "ARES_LANG", "workspace"} {
+		if !strings.Contains(en, want) {
+			t.Errorf("helpText (en) не содержит %q", want)
+		}
+	}
+	if strings.Contains(en, "саморазвивающийся") {
+		t.Error("helpText по умолчанию должен быть на английском")
+	}
+	t.Setenv("ARES_LANG", "ru")
+	ru := helpText()
+	for _, want := range []string{"саморазвивающийся", "ares setup", "AI_API_KEY"} {
+		if !strings.Contains(ru, want) {
+			t.Errorf("helpText (ru) не содержит %q", want)
+		}
+	}
+	// неизвестный язык → en
+	t.Setenv("ARES_LANG", "de")
+	if got := helpText(); !strings.Contains(got, "self-evolving agent assistant") {
+		t.Error("неизвестный ARES_LANG должен давать en")
+	}
+}
+
+func TestCLIProjectsAndRunWithTaskFile(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// непустой .env, чтобы не запускался мастер подключения
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("AI_API_KEY=\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(t.TempDir(), "data")
+	projectDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projectDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	taskFile := filepath.Join(t.TempDir(), "test.case.txt")
+	taskText := "Analyze the project sources and write a short report\n"
+	if err := os.WriteFile(taskFile, []byte(taskText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	t.Setenv("ARES_DATA_DIR", dataDir)
+	t.Setenv("ARES_LANG", "")
+	t.Setenv("ARES_ROLES_FILE", "")
+	t.Setenv("ARES_GITHUB_REPO", "")
+	t.Setenv("ARES_UPSTREAM_REPO", "")
+	t.Setenv("ARES_WORKSPACE", "")
+	t.Setenv("AI_API_KEY", "")
+
+	// projects add/list/show/remove и ошибки валидации
+	if code := Run([]string{"projects", "add", "testproj", "--path", projectDir, "--description", "Test project"}); code != 0 {
+		t.Fatalf("projects add exit = %d", code)
+	}
+	if code := Run([]string{"projects", "add", "Bad Name", "--path", projectDir}); code == 0 {
+		t.Error("некорректное имя проекта должно давать ненулевой exit")
+	}
+	if code := Run([]string{"projects", "add", "ghost", "--path", filepath.Join(t.TempDir(), "missing")}); code == 0 {
+		t.Error("несуществующая папка должна давать ненулевой exit")
+	}
+	if code := Run([]string{"projects", "list", "--json"}); code != 0 {
+		t.Fatalf("projects list --json exit = %d", code)
+	}
+	if code := Run([]string{"projects", "show", "testproj"}); code != 0 {
+		t.Fatalf("projects show exit = %d", code)
+	}
+	if code := Run([]string{"projects", "show", "missing"}); code == 0 {
+		t.Error("показ несуществующего проекта должен давать ненулевой exit")
+	}
+	store := storage.New(dataDir)
+	projects, err := store.ListProjects()
+	if err != nil || len(projects) != 1 || projects[0].Name != "testproj" || projects[0].Description != "Test project" || projects[0].VCS != "git" || len(projects[0].Paths) != 1 || projects[0].Paths[0] != projectDir {
+		t.Fatalf("projects после CLI = %+v, %v", projects, err)
+	}
+
+	// Фейковый OpenAI-сервер: запоминаем system-промпты
+	var mu sync.Mutex
+	systems := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if len(body.Messages) > 0 {
+			mu.Lock()
+			systems = append(systems, body.Messages[0].Content)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"task done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("ARES_BASE_URL", srv.URL)
+	t.Setenv("ARES_MODEL", "test-model")
+
+	// run --task-file --project (workspace не задан → первая папка первого проекта)
+	if code := Run([]string{"run", "--task-file", taskFile, "--project", "testproj"}); code != 0 {
+		t.Fatalf("run --task-file exit = %d", code)
+	}
+	tasks, err := store.ListTasks()
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("tasks = %+v, %v", tasks, err)
+	}
+	task := tasks[0]
+	if task.Source != "file" || task.SourceRef != taskFile || task.Title == "" || !strings.Contains(task.Description, "Analyze the project sources") {
+		t.Errorf("task = %+v", task)
+	}
+	if len(task.Projects) != 1 || task.Projects[0] != "testproj" {
+		t.Errorf("task projects = %v", task.Projects)
+	}
+	if len(task.SessionIDs) != 1 {
+		t.Fatalf("task session_ids = %v", task.SessionIDs)
+	}
+	session, err := store.GetSession(task.SessionIDs[0])
+	if err != nil || session == nil || session.Role != "orchestrator" || session.TaskID != task.ID {
+		t.Fatalf("session = %+v, %v", session, err)
+	}
+	if len(systems) != 1 {
+		t.Fatalf("LLM вызовов = %d", len(systems))
+	}
+	for _, want := range []string{"Current task:", task.ID, "Analyze the project sources", "testproj", projectDir, "Workspace (task folder): " + projectDir, "task_set_projects"} {
+		if !strings.Contains(systems[0], want) {
+			t.Errorf("system prompt не содержит %q:\n%s", want, systems[0])
+		}
+	}
+
+	// авто-привязка проекта по workspace (без --project) + продолжение --session
+	if code := Run([]string{"run", "--workspace", projectDir, "second task"}); code != 0 {
+		t.Fatalf("run second exit = %d", code)
+	}
+	tasks, _ = store.ListTasks()
+	if len(tasks) != 2 {
+		t.Fatalf("tasks после второго запуска = %d", len(tasks))
+	}
+	var second *storage.Task
+	for i := range tasks {
+		if strings.Contains(tasks[i].Description, "second task") {
+			second = &tasks[i]
+		}
+	}
+	if second == nil || len(second.Projects) != 1 || second.Projects[0] != "testproj" {
+		t.Errorf("авто-привязка проекта по workspace: %+v", second)
+	}
+	// продолжение сессии: та же задача, новая сессия не создаётся
+	if code := Run([]string{"run", "--session", session.ID, "уточнение"}); code != 0 {
+		t.Fatalf("run --session exit = %d", code)
+	}
+	tasks, _ = store.ListTasks()
+	if len(tasks) != 2 {
+		t.Errorf("--session не должен создавать новую задачу: tasks=%d", len(tasks))
+	}
+	after, _ := store.GetTask(task.ID)
+	if len(after.SessionIDs) != 1 || after.SessionIDs[0] != session.ID {
+		t.Errorf("session_ids после продолжения = %v", after.SessionIDs)
+	}
+
+	// явный --workspace важнее пути проекта
+	otherDir := t.TempDir()
+	if code := Run([]string{"run", "--project", "testproj", "--workspace", otherDir, "third task"}); code != 0 {
+		t.Fatalf("run third exit = %d", code)
+	}
+	mu.Lock()
+	lastSystem := systems[len(systems)-1]
+	mu.Unlock()
+	if !strings.Contains(lastSystem, "Workspace (task folder): "+otherDir) || !strings.Contains(lastSystem, projectDir) {
+		t.Errorf("явный workspace должен быть otherDir, а проект привязан: %s", lastSystem)
+	}
+
+	// remove
+	if code := Run([]string{"projects", "remove", "testproj"}); code != 0 {
+		t.Fatalf("projects remove exit = %d", code)
+	}
+	if code := Run([]string{"projects", "remove", "testproj"}); code == 0 {
+		t.Error("повторное удаление проекта должно давать ненулевой exit")
+	}
+}
+
+func TestCLIRunSetupWithFlags(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	t.Setenv("ARES_ROLES_FILE", "")
+	// неинтерактивный stdin (в тестах не терминал) + --yes + флаги
+	code := Run([]string{"setup", "--provider", "openai", "--base-url", "http://localhost:11434/v1", "--model", "llama3", "--api-key", "sk-setup-key", "--reasoning-effort", "low", "--yes"})
+	if code != 0 {
+		t.Fatalf("ares setup exit = %d", code)
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".env"))
+	if err != nil {
+		t.Fatalf("после ares setup нет .env: %v", err)
+	}
+	parsed := config.ParseDotEnv(string(data))
+	if parsed["ARES_PROVIDER"] != "openai" || parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" || parsed["AI_API_KEY"] != "sk-setup-key" || parsed["ARES_REASONING_EFFORT"] != "low" {
+		t.Errorf("содержимое .env = %v", parsed)
+	}
+	// повторный setup без флагов --yes: сохраняет существующие значения
+	code = Run([]string{"setup", "--yes"})
+	if code != 0 {
+		t.Fatalf("повторный ares setup exit = %d", code)
+	}
+	data, _ = os.ReadFile(filepath.Join(root, ".env"))
+	parsed = config.ParseDotEnv(string(data))
+	if parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" || parsed["AI_API_KEY"] != "sk-setup-key" || parsed["ARES_REASONING_EFFORT"] != "low" {
+		t.Errorf("повторный setup затёр существующие значения: %v", parsed)
+	}
+	// ошибка валидации → ненулевой exit
+	if code := Run([]string{"setup", "--provider", "gemini", "--yes"}); code == 0 {
+		t.Error("некорректный провайдер должен давать ненулевой exit")
 	}
 }
 
@@ -54,10 +395,10 @@ func TestRolesTextAndJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := map[string]string{
-		"DEEPSEEK_API_KEY": "sk-secret-cli-777",
-		"ARES_DATA_DIR":    "./data",
-		"ARES_ROLES_FILE":  rolesFile,
-		"RESEARCHER_KEY":   "sk-researcher-secret-888",
+		"AI_API_KEY":      "sk-secret-cli-777",
+		"ARES_DATA_DIR":   "./data",
+		"ARES_ROLES_FILE": rolesFile,
+		"RESEARCHER_KEY":  "sk-researcher-secret-888",
 	}
 	cfg := config.LoadConfig(env, dir)
 	all := buildTools()
@@ -66,21 +407,31 @@ func TestRolesTextAndJSON(t *testing.T) {
 		t.Fatalf("roles.Load: %v", err)
 	}
 
+	t.Setenv("ARES_LANG", "")
 	text := rolesText(rc, all)
 	for _, want := range []string{
-		"Источник: " + rolesFile,
+		"Source: " + rolesFile,
 		"Primary: researcher",
 		"Max delegation depth: 2",
 		"researcher [primary]",
-		"модель: res-model",
-		"can_delegate: да → worker",
+		"model: res-model",
+		"provider: openai",
+		"can_delegate: yes → worker",
 		"self_read, knowledge_search",
-		"can_delegate: нет",
+		"can_delegate: no",
 	} {
 		if !strings.Contains(text, want) {
-			t.Errorf("rolesText не содержит %q:\n%s", want, text)
+			t.Errorf("rolesText (en) не содержит %q:\n%s", want, text)
 		}
 	}
+	t.Setenv("ARES_LANG", "ru")
+	ruText := rolesText(rc, all)
+	for _, want := range []string{"Источник: " + rolesFile, "модель: res-model", "can_delegate: да → worker", "can_delegate: нет"} {
+		if !strings.Contains(ruText, want) {
+			t.Errorf("rolesText (ru) не содержит %q:\n%s", want, ruText)
+		}
+	}
+	t.Setenv("ARES_LANG", "")
 	if strings.Contains(text, "sk-secret-cli-777") || strings.Contains(text, "sk-researcher-secret-888") {
 		t.Errorf("ключи не должны выводиться:\n%s", text)
 	}

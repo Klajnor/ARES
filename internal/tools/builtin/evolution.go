@@ -135,6 +135,12 @@ func selfMergeTool() tools.Tool {
 			if err != nil {
 				return "", err
 			}
+			originalBranch := current
+			restoreOriginal := func() {
+				if originalBranch != "" && originalBranch != branch {
+					_, _ = manager.Git(ctx, "checkout", originalBranch)
+				}
+			}
 			if current != branch {
 				if err := manager.SwitchBranch(ctx, branch); err != nil {
 					return "", fmt.Errorf("self_merge: не удалось переключиться на ветку %s: %w", branch, err)
@@ -142,15 +148,18 @@ func selfMergeTool() tools.Tool {
 			}
 			ok, report, err := runProjectChecks(ctx, tctx.RootDir)
 			if err != nil {
+				restoreOriginal()
 				return "", fmt.Errorf("self_merge: проверки на ветке %s не выполнены, мердж отменён: %w", branch, err)
 			}
 			if !ok {
+				restoreOriginal()
 				return "", fmt.Errorf("self_merge: проверки на ветке %s не пройдены, мердж отменён:\n%s", branch, report)
 			}
 
 			// Дерево было чистым до проверок; go build мог создать артефакты (например, *.exe),
 			// поэтому переключаемся напрямую, не требуя повторной чистоты.
 			if _, err := manager.Git(ctx, "checkout", into); err != nil {
+				restoreOriginal()
 				return "", fmt.Errorf("self_merge: проверки пройдены, но не удалось переключиться на %s: %v", into, err)
 			}
 			mergeMsg := "merge: evolution branch " + branch

@@ -8,14 +8,14 @@ import (
 	"strings"
 )
 
-var secretEnvRe = regexp.MustCompile(`^(?:DEEPSEEK_API_KEY|ARES_API_KEY|ARES_[A-Z0-9_]+_API_KEY)$`)
+var secretEnvRe = regexp.MustCompile(`^(?:AI_API_KEY|ARES_API_KEY|ARES_[A-Z0-9_]+_API_KEY)$`)
 
 const (
 	minSecretLength = 4
 	mask            = "***"
 )
 
-// SecretValues возвращает значения ключей из окружения процесса: DEEPSEEK_API_KEY, ARES_API_KEY, ARES_*_API_KEY.
+// SecretValues возвращает значения ключей из окружения процесса: AI_API_KEY, ARES_API_KEY, ARES_*_API_KEY.
 func SecretValues() []string {
 	return SecretValuesFrom(os.Environ())
 }

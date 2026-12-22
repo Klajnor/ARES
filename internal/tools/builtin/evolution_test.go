@@ -221,6 +221,8 @@ func TestSelfMergeRedChecksRefuseAndKeepMain(t *testing.T) {
 	runGitCmd(t, dir, "checkout", "-b", "evolution/broken")
 	writeTestFile(t, filepath.Join(dir, "main_test.go"), "package main\n\nimport \"testing\"\n\nfunc TestBad(t *testing.T) { t.Fatal(\"boom-red\") }\n")
 	commitAll(t, dir, "broken test")
+	// стартуем с main: при красных проверках self_merge должен вернуть на исходную ветку
+	runGitCmd(t, dir, "checkout", "main")
 
 	_, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/broken"}, tctx)
 	if err == nil {
@@ -231,6 +233,9 @@ func TestSelfMergeRedChecksRefuseAndKeepMain(t *testing.T) {
 	}
 	if head := runGitCmd(t, dir, "rev-parse", "main"); head != mainBefore {
 		t.Errorf("main изменился при красных проверках: %s -> %s", mainBefore, head)
+	}
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "main" {
+		t.Errorf("после красных проверок должны вернуться на исходную ветку main, а не %q", cur)
 	}
 }
 

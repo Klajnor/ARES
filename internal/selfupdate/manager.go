@@ -8,7 +8,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
+
+// gitTimeout — таймаут одной git-команды (если у контекста нет своего дедлайна).
+const gitTimeout = 60 * time.Second
 
 // Manager выполняет git-команды в корне репозитория ARES.
 type Manager struct {
@@ -22,7 +26,7 @@ func New(rootDir string) *Manager {
 
 // Git запускает git с аргументами в RootDir и возвращает stdout (или stderr, если stdout пуст).
 func (m *Manager) Git(ctx context.Context, args ...string) (string, error) {
-	res, err := RunProcess(ctx, "git", args, m.RootDir, 0)
+	res, err := RunProcess(ctx, "git", args, m.RootDir, gitTimeout)
 	if err != nil {
 		detail := strings.TrimSpace(res.Stderr)
 		if detail == "" {

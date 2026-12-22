@@ -208,11 +208,81 @@ func TestChatTimeoutIncludesBodyRead(t *testing.T) {
 	}
 }
 
-func TestChatNoAPIKey(t *testing.T) {
-	client := NewClient("  ", "http://127.0.0.1:1", "m")
+func TestChatEmptyKeyOmitsAuthorization(t *testing.T) {
+	var gotAuth string
+	var sawAuthHeader bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, sawAuthHeader = r.Header["Authorization"]
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+	client := NewClient("  ", srv.URL, "m")
+	client.HTTPClient = srv.Client()
+	resp, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "hi"}}, ChatOptions{})
+	if err != nil {
+		t.Fatalf("пустой ключ должен быть допустим: %v", err)
+	}
+	if resp.Message.Content != "ok" {
+		t.Errorf("content = %q", resp.Message.Content)
+	}
+	if sawAuthHeader || gotAuth != "" {
+		t.Errorf("при пустом ключе Authorization не должен отправляться: %q", gotAuth)
+	}
+}
+
+func TestChatUnauthorizedHintsAIAPIKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"invalid api key"}}`))
+	}))
+	defer srv.Close()
+	client := NewClient("sk-bad", srv.URL, "m")
+	client.HTTPClient = srv.Client()
 	_, err := client.Chat(context.Background(), nil, ChatOptions{})
-	if err == nil || !strings.Contains(err.Error(), "DEEPSEEK_API_KEY") {
+	if err == nil || !strings.Contains(err.Error(), "AI_API_KEY") || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestChatReasoningEffortOnlyWhenSet(t *testing.T) {
+	bodies := []map[string]any{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+	client := NewClient("", srv.URL, "m")
+	client.HTTPClient = srv.Client()
+	if _, err := client.Chat(context.Background(), nil, ChatOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := bodies[0]["reasoning_effort"]; exists {
+		t.Errorf("reasoning_effort не должен отправляться, если не задан: %v", bodies[0])
+	}
+	client.ReasoningEffort = "high"
+	if _, err := client.Chat(context.Background(), nil, ChatOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if bodies[1]["reasoning_effort"] != "high" {
+		t.Errorf("reasoning_effort = %v", bodies[1]["reasoning_effort"])
+	}
+}
+
+func TestParseOpenAIUsageReasoningAndCache(t *testing.T) {
+	usage := parseOpenAIUsage(json.RawMessage(`{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30,"completion_tokens_details":{"reasoning_tokens":7},"prompt_tokens_details":{"cached_tokens":4}}`))
+	if usage == nil || usage.PromptTokens != 10 || usage.CompletionTokens != 20 || usage.ReasoningTokens != 7 || usage.TotalTokens != 30 || usage.CacheReadInputTokens != 4 {
+		t.Fatalf("usage = %+v", usage)
+	}
+	// total_tokens отсутствует → считается как сумма
+	usage = parseOpenAIUsage(json.RawMessage(`{"prompt_tokens":3,"completion_tokens":4}`))
+	if usage == nil || usage.TotalTokens != 7 {
+		t.Fatalf("usage total fallback = %+v", usage)
+	}
+	if parseOpenAIUsage(nil) != nil || parseOpenAIUsage(json.RawMessage("null")) != nil {
+		t.Error("пустой usage должен давать nil")
 	}
 }
 

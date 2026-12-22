@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"ares/internal/llm"
 	"ares/internal/security"
@@ -74,10 +75,20 @@ type RunAgentOptions struct {
 	MaxSteps     int
 	// History — прошлые сообщения сессии (без system).
 	History []llm.Message
-	OnEvent func(AgentEvent)
+	// SessionID/Provider/Model/ReasoningEffort — метаданные для usage-записи вызовов LLM.
+	SessionID       string
+	Provider        string
+	Model           string
+	ReasoningEffort string
+	OnEvent         func(AgentEvent)
 	// OnMessage — хук персистентности: вызывается для каждого нового сообщения (user/assistant/tool).
 	OnMessage func(llm.Message) error
+	// OnUsage — хук учёта usage: вызывается после каждого успешного вызова LLM.
+	OnUsage func(llm.UsageRecord)
 }
+
+// usageTimeLayout — фиксированная ширина для лексикографической сортировки timestamp.
+const usageTimeLayout = "2006-01-02T15:04:05.000000000Z"
 
 // RunAgentResult — результат запуска цикла.
 type RunAgentResult struct {
@@ -199,17 +210,40 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		if opts.Registry != nil {
 			definitions = opts.Registry.Definitions()
 		}
+		llmStart := time.Now()
 		response, err := opts.LLM.Chat(ctx, messages, llm.ChatOptions{Tools: definitions})
+		durationMs := time.Since(llmStart).Milliseconds()
 		if err != nil {
 			emit(AgentEvent{Type: EventError, Role: role, Message: security.Redact(err.Error())})
 			return nil, err
+		}
+		if opts.OnUsage != nil {
+			rec := llm.UsageRecord{
+				SessionID:       opts.SessionID,
+				Role:            string(role),
+				Provider:        opts.Provider,
+				Model:           opts.Model,
+				ReasoningEffort: opts.ReasoningEffort,
+				DurationMs:      durationMs,
+				Timestamp:       time.Now().UTC().Format(usageTimeLayout),
+			}
+			if response.Usage != nil {
+				rec.PromptTokens = response.Usage.PromptTokens
+				rec.CompletionTokens = response.Usage.CompletionTokens
+				rec.ReasoningTokens = response.Usage.ReasoningTokens
+				rec.TotalTokens = response.Usage.TotalTokens
+				rec.CacheCreationInputTokens = response.Usage.CacheCreationInputTokens
+				rec.CacheReadInputTokens = response.Usage.CacheReadInputTokens
+			}
+			opts.OnUsage(rec)
 		}
 		assistant := response.Message
 		text := assistant.Content
 		toolCalls := assistant.ToolCalls
 
 		// В события и историю секреты не попадают: маскируем текст, аргументы и результаты.
-		assistantMessage := llm.Message{Role: "assistant", Content: security.Redact(text)}
+		// RawContent (thinking-блоки Anthropic с signature) сохраняем как есть для истории.
+		assistantMessage := llm.Message{Role: "assistant", Content: security.Redact(text), RawContent: assistant.RawContent}
 		if len(toolCalls) > 0 {
 			assistantMessage.ToolCalls = redactToolCalls(toolCalls)
 		}

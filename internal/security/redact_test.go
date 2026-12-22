@@ -8,17 +8,18 @@ import (
 
 func TestSecretValuesFrom(t *testing.T) {
 	env := []string{
-		"DEEPSEEK_API_KEY=sk-deepseek-1234",
+		"AI_API_KEY=sk-ai-1234",
 		"ARES_API_KEY=ares-key",
 		"ARES_WORKER_API_KEY=sk-worker-long-key",
 		"ARES_VERY_SMART_API_KEY=abc", // короче 4 — игнорируется
 		"ARES_DATA_DIR=./data",
 		"ARES_API_KEY_EXTRA=nope",
 		"OTHER=sk-other",
-		"DEEPSEEK_API_KEY_SHORT=x",
+		"DEEPSEEK_API_KEY=sk-old-name", // старое имя больше не маскируется
+		"AI_API_KEY_SHORT=x",
 	}
 	got := SecretValuesFrom(env)
-	want := []string{"sk-worker-long-key", "sk-deepseek-1234", "ares-key"}
+	want := []string{"sk-worker-long-key", "sk-ai-1234", "ares-key"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("SecretValuesFrom = %v, want %v", got, want)
 	}

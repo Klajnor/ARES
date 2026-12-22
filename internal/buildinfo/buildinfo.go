@@ -15,6 +15,9 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"ares/internal/i18n"
+	"ares/internal/security"
 )
 
 // Переменные задаются через -ldflags "-X ares/internal/buildinfo.<Имя>=<значение>".
@@ -23,8 +26,8 @@ var (
 	Repository = ""
 	// Upstream — исходный дистрибутив (owner/repo), если собирали из форка.
 	Upstream = ""
-	// Version — версия сборки.
-	Version = "0.1.0"
+	// Version — версия сборки; пусто = fallback на git describe → "dev".
+	Version = ""
 	// Commit — короткий хеш коммита сборки.
 	Commit = ""
 )
@@ -187,19 +190,24 @@ func Resolve(ctx context.Context, rootDir string) Info {
 	}
 }
 
-// PromptLine — строка о происхождении сборки для системного промпта агента.
-func (i Info) PromptLine() string {
-	dist := i.Distribution
+// PromptLine — строка о происхождении сборки для системного промпта агента (en/ru по ARES_LANG).
+// URL маскируются от userinfo (токенов/паролей), чтобы секреты не попали в промпт.
+func (i Info) PromptLine(lang string) string {
+	dist := security.MaskURL(i.Distribution)
 	if dist == "" {
-		dist = "не определён"
+		if i18n.Normalize(lang) == i18n.LangRU {
+			dist = "не определён"
+		} else {
+			dist = "not determined"
+		}
 	}
-	origin := i.OriginURL
+	origin := security.MaskURL(i.OriginURL)
 	if origin == "" {
 		origin = "—"
 	}
-	upstream := i.Upstream
+	upstream := security.MaskURL(i.Upstream)
 	if upstream == "" {
-		upstream = i.UpstreamURL
+		upstream = security.MaskURL(i.UpstreamURL)
 	}
 	if upstream == "" {
 		upstream = "—"
@@ -212,5 +220,8 @@ func (i Info) PromptLine() string {
 	if commit == "" {
 		commit = "—"
 	}
-	return fmt.Sprintf("ARES собран из GitHub-репозитория %s; origin: %s; upstream: %s; ветка: %s; версия: %s; коммит: %s.", dist, origin, upstream, branch, i.Version, commit)
+	if i18n.Normalize(lang) == i18n.LangRU {
+		return fmt.Sprintf("АРЭС собран из GitHub-репозитория %s; origin: %s; upstream: %s; ветка: %s; версия: %s; коммит: %s.", dist, origin, upstream, branch, i.Version, commit)
+	}
+	return fmt.Sprintf("ARES was built from GitHub repository %s; origin: %s; upstream: %s; branch: %s; version: %s; commit: %s.", dist, origin, upstream, branch, i.Version, commit)
 }

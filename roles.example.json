@@ -4,18 +4,21 @@
   "replace_defaults": false,
   "roles": {
     "orchestrator": {
-      "description": "Главный агент: планирует и делегирует (дефолтные тулы и промпт сохранены)",
-      "model": "deepseek-chat",
+      "description": "Main agent: plans and delegates (default tools and prompt are kept)",
+      "provider": "openai",
+      "model": "deepseek-flash",
       "can_delegate": true,
       "delegate_to": ["worker", "reviewer", "worker-very-smart", "researcher"],
       "max_steps": 25
     },
     "researcher": {
-      "description": "Исследователь: собирает информацию и пишет отчёт",
-      "model": "deepseek-chat",
+      "description": "Researcher: gathers information and writes a report",
+      "provider": "openai",
+      "model": "deepseek-flash",
       "base_url": "https://api.deepseek.com",
       "api_key_env": "ARES_RESEARCHER_API_KEY",
-      "system_prompt": "Ты — researcher, исследователь ARES. Собери факты по задаче, используй знания и инструменты, верни краткий отчёт со ссылками на файлы. Файлы репозитория не меняй.",
+      "reasoning_effort": "medium",
+      "system_prompt": "You are researcher, the ARES research agent. Collect facts for the task using knowledge and tools and return a short report with file references. Do not modify repository files.",
       "tools": [
         "self_list",
         "self_read",
@@ -23,6 +26,10 @@
         "self_diff",
         "self_checks",
         "self_branch",
+        "workspace_list",
+        "workspace_read",
+        "usage_stats",
+        "web_fetch",
         "shell_exec",
         "knowledge_read",
         "knowledge_search",

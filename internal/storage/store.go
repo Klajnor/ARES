@@ -32,19 +32,22 @@ type Session struct {
 	Title           string `json:"title"`
 	Role            string `json:"role"`
 	ParentSessionID string `json:"parent_session_id"`
+	TaskID          string `json:"task_id,omitempty"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
 }
 
-// Store — файловое хранилище сессий и сообщений. Безопасно для конкурентного использования в процессе.
+// Store — файловое хранилище сессий, сообщений, usage, проектов и задач.
+// Безопасно для конкурентного использования в процессе.
 type Store struct {
-	mu  sync.Mutex
-	dir string // <dataDir>/sessions
+	mu      sync.Mutex
+	dir     string // <dataDir>/sessions
+	dataDir string
 }
 
-// New создаёт хранилище в <dataDir>/sessions.
+// New создаёт хранилище в dataDir (сессии — в <dataDir>/sessions, проекты/задачи — в <dataDir>).
 func New(dataDir string) *Store {
-	return &Store{dir: filepath.Join(dataDir, "sessions")}
+	return &Store{dir: filepath.Join(dataDir, "sessions"), dataDir: dataDir}
 }
 
 func nowStamp() string {
@@ -104,6 +107,11 @@ func (s *Store) getSessionLocked(id string) (*Session, error) {
 
 // CreateSession создаёт новую сессию со случайным id.
 func (s *Store) CreateSession(title, role, parentSessionID string) (Session, error) {
+	return s.CreateSessionWithTask(title, role, parentSessionID, "")
+}
+
+// CreateSessionWithTask создаёт сессию, связанную с задачей taskID (может быть пустым).
+func (s *Store) CreateSessionWithTask(title, role, parentSessionID, taskID string) (Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ensureDir(); err != nil {
@@ -131,6 +139,7 @@ func (s *Store) CreateSession(title, role, parentSessionID string) (Session, err
 		Title:           title,
 		Role:            role,
 		ParentSessionID: parentSessionID,
+		TaskID:          taskID,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
@@ -284,7 +293,7 @@ func (s *Store) DeleteSession(id string) (bool, error) {
 		queue = append(queue, childrenOf[current]...)
 	}
 	for _, sessionID := range toDelete {
-		for _, file := range []string{s.sessionFile(sessionID), s.messagesFile(sessionID)} {
+		for _, file := range []string{s.sessionFile(sessionID), s.messagesFile(sessionID), s.usageFile(sessionID)} {
 			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return true, err
 			}
@@ -315,16 +324,25 @@ func (s *Store) AddMessage(sessionID string, message llm.Message) error {
 	if err != nil {
 		return fmt.Errorf("не удалось сериализовать сообщение: %w", err)
 	}
+	if err := s.appendJSONLine(s.messagesFile(sessionID), line); err != nil {
+		return err
+	}
+	session.UpdatedAt = now
+	return s.writeSessionLocked(*session)
+}
+
+// appendJSONLine дописывает строку JSON в файл (O_APPEND) с переводом строки;
+// если прошлая запись оборвалась без '\n', сначала ставит '\n', чтобы не склеить записи.
+func (s *Store) appendJSONLine(path string, line []byte) error {
 	if err := s.ensureDir(); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(s.messagesFile(sessionID), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	// Если прошлая запись оборвалась без перевода строки, не склеиваем её с новой.
 	if info, statErr := file.Stat(); statErr == nil && info.Size() > 0 {
-		if last, readErr := readLastByte(s.messagesFile(sessionID)); readErr == nil && last != '\n' {
+		if last, readErr := readLastByte(path); readErr == nil && last != '\n' {
 			if _, err := file.Write([]byte("\n")); err != nil {
 				_ = file.Close()
 				return err
@@ -335,11 +353,7 @@ func (s *Store) AddMessage(sessionID string, message llm.Message) error {
 		_ = file.Close()
 		return err
 	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	session.UpdatedAt = now
-	return s.writeSessionLocked(*session)
+	return file.Close()
 }
 
 func readLastByte(path string) (byte, error) {
@@ -363,6 +377,10 @@ func readLastByte(path string) (byte, error) {
 func (s *Store) GetMessages(sessionID string) ([]llm.Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.readMessagesLocked(sessionID)
+}
+
+func (s *Store) readMessagesLocked(sessionID string) ([]llm.Message, error) {
 	if !validID(sessionID) {
 		return nil, nil
 	}

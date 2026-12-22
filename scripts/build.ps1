@@ -40,7 +40,7 @@ $commit = ''
 try { $commit = ((git rev-parse --short HEAD 2>$null) | Select-Object -First 1) } catch {}
 $version = ''
 try { $version = ((git describe --tags --always 2>$null) | Select-Object -First 1) } catch {}
-if (-not $version) { $version = '0.1.0' }
+if (-not $version) { $version = 'dev' }
 
 $ldflags = @('-s', '-w')
 if ($repo) { $ldflags += "-X ares/internal/buildinfo.Repository=$repo" }

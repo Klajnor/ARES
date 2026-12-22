@@ -12,6 +12,7 @@ import (
 	"ares/internal/buildinfo"
 	"ares/internal/config"
 	"ares/internal/fsutil"
+	"ares/internal/i18n"
 	"ares/internal/llm"
 	"ares/internal/roles"
 	"ares/internal/security"
@@ -108,10 +109,74 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 	}, nil
 }
 
+// taskPromptInfo — строки о текущей задаче сессии (или корневой сессии для субагента) и её проектах.
+func (s *AgentSystem) taskPromptInfo(sessionID string) string {
+	task, _, err := s.Storage.TaskForSession(sessionID)
+	if err != nil || task == nil {
+		return ""
+	}
+	projects := make([]storage.Project, 0, len(task.Projects))
+	for _, name := range task.Projects {
+		if project, err := s.Storage.GetProject(name); err == nil && project != nil {
+			projects = append(projects, *project)
+		}
+	}
+	ru := i18n.Normalize(s.Config.Lang) == i18n.LangRU
+	var b strings.Builder
+	if ru {
+		fmt.Fprintf(&b, "- Текущая задача: %s — %s (источник: %s", task.ID, task.Title, task.Source)
+	} else {
+		fmt.Fprintf(&b, "- Current task: %s — %s (source: %s", task.ID, task.Title, task.Source)
+	}
+	if task.SourceRef != "" {
+		fmt.Fprintf(&b, ", ref: %s", task.SourceRef)
+	}
+	b.WriteString(")\n")
+	if desc := strings.TrimSpace(task.Description); desc != "" {
+		if ru {
+			b.WriteString("- Описание задачи:\n")
+		} else {
+			b.WriteString("- Task description:\n")
+		}
+		b.WriteString(fsutil.CutRunes(desc, 2000))
+		b.WriteString("\n")
+	}
+	if len(task.Projects) == 0 {
+		if ru {
+			b.WriteString("- Привязанные проекты: (нет)\n")
+		} else {
+			b.WriteString("- Attached projects: (none)\n")
+		}
+	} else {
+		if ru {
+			b.WriteString("- Привязанные проекты: " + strings.Join(task.Projects, ", ") + "\n")
+		} else {
+			b.WriteString("- Attached projects: " + strings.Join(task.Projects, ", ") + "\n")
+		}
+		for _, project := range projects {
+			desc := ""
+			if strings.TrimSpace(project.Description) != "" {
+				desc = " — " + project.Description
+			}
+			if ru {
+				fmt.Fprintf(&b, "  - %s: пути: %s (vcs: %s)%s\n", project.Name, strings.Join(project.Paths, "; "), project.VCS, desc)
+			} else {
+				fmt.Fprintf(&b, "  - %s: paths: %s (vcs: %s)%s\n", project.Name, strings.Join(project.Paths, "; "), project.VCS, desc)
+			}
+		}
+	}
+	if ru {
+		b.WriteString("- В первую очередь работай в контексте привязанных проектов (их исходники — основной контекст анализа). После анализа при необходимости можешь через task_set_projects привязать несколько проектов или переназначить задачу. Не меняй исходники проектов без явной необходимости/просьбы. Результат задачи — в workspace.\n")
+	} else {
+		b.WriteString("- Work primarily in the context of the attached projects (their sources are the main context for analysis). After analysis you may attach several projects or reassign the task via task_set_projects. Do not modify project sources without explicit need/request. Put the task result in the workspace.\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
 // repoPromptLine — строка о происхождении сборки для системного промпта (резолвится один раз).
 func (s *AgentSystem) repoPromptLine(ctx context.Context) string {
 	s.repoOnce.Do(func() {
-		s.repoInfo = buildinfo.Resolve(ctx, s.Ctx.RootDir).PromptLine()
+		s.repoInfo = buildinfo.Resolve(ctx, s.Ctx.RootDir).PromptLine(s.Config.Lang)
 	})
 	return s.repoInfo
 }
@@ -132,6 +197,11 @@ func (s *AgentSystem) llmFor(role RoleName) LlmLike {
 		client = s.llmFactory(role, model)
 	} else {
 		c := llm.NewClient(roleConfig.APIKey, roleConfig.BaseURL, roleConfig.Model)
+		c.Provider = roleConfig.Provider
+		c.ReasoningEffort = roleConfig.ReasoningEffort
+		if s.Config.MaxTokens > 0 {
+			c.MaxTokens = s.Config.MaxTokens
+		}
 		if s.httpClient != nil {
 			c.HTTPClient = s.httpClient
 		}
@@ -307,10 +377,17 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		_ = registry.Register(s.delegateTool(session.ID, depth, role))
 	}
 
+	effectiveWorkspace := s.Ctx.WorkspaceDir
+	if strings.TrimSpace(effectiveWorkspace) == "" {
+		effectiveWorkspace = s.Ctx.RootDir
+	}
 	systemPrompt := roles.BuildSystemPrompt(s.Roles, string(role), roles.PromptOptions{
 		RootDir:      s.Ctx.RootDir,
+		WorkspaceDir: effectiveWorkspace,
 		KnowledgeDir: s.Ctx.KnowledgeDir,
 		RepoInfo:     s.repoPromptLine(ctx),
+		TaskInfo:     s.taskPromptInfo(session.ID),
+		Lang:         s.Config.Lang,
 		ExtraPrompts: s.extraPrompts,
 	})
 
@@ -321,17 +398,26 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 
 	runCtx := s.Ctx
 	runCtx.Role = string(role)
+	runCtx.SessionID = session.ID
+	runCtx.WorkspaceDir = effectiveWorkspace
 	result, err := RunAgent(ctx, RunAgentOptions{
-		Role:         role,
-		LLM:          s.llmFor(role),
-		Registry:     registry,
-		Ctx:          runCtx,
-		SystemPrompt: systemPrompt,
-		MaxSteps:     roleCfg.MaxSteps,
-		History:      history,
-		OnEvent:      emit,
+		Role:            role,
+		LLM:             s.llmFor(role),
+		Registry:        registry,
+		Ctx:             runCtx,
+		SystemPrompt:    systemPrompt,
+		MaxSteps:        roleCfg.MaxSteps,
+		History:         history,
+		SessionID:       session.ID,
+		Provider:        roleCfg.Provider,
+		Model:           roleCfg.Model,
+		ReasoningEffort: roleCfg.ReasoningEffort,
+		OnEvent:         emit,
 		OnMessage: func(message llm.Message) error {
 			return s.Storage.AddMessage(session.ID, message)
+		},
+		OnUsage: func(rec llm.UsageRecord) {
+			_ = s.Storage.AddUsage(session.ID, rec)
 		},
 	}, safeInput)
 	if err != nil {

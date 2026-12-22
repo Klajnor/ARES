@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"ares/internal/fsutil"
@@ -124,9 +125,11 @@ func serializeNote(note Note) string {
 	}, "\n")
 }
 
-// Store — файловое хранилище заметок.
+// Store — файловое хранилище заметок. Операции сериализуются мьютексом
+// (генерация auto-id и read-modify-write в Write не должны гоняться между собой).
 type Store struct {
 	Dir string
+	mu  sync.Mutex
 }
 
 // New создаёт хранилище в каталоге dir.
@@ -186,6 +189,8 @@ func nowStamp() string {
 // Write создаёт или обновляет заметку.
 // Явный id валидируется как есть (без переслагивания); без id — генерируется из title с уникализацией.
 func (s *Store) Write(input WriteInput) (Note, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	title := oneLine(input.Title)
 	if title == "" {
 		return Note{}, errors.New("knowledge_write: требуется title")
@@ -254,11 +259,15 @@ func (s *Store) Write(input WriteInput) (Note, error) {
 
 // Read читает заметку по id; nil, если её нет.
 func (s *Store) Read(id string) (*Note, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.readFile(id)
 }
 
 // List возвращает метаданные всех заметок, недавно обновлённые первыми.
 func (s *Store) List() ([]Meta, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	ids, err := s.ids()
 	if err != nil {
 		return nil, err
@@ -287,6 +296,8 @@ type scoredNote struct {
 
 // Search ищет без учёта регистра по заголовку, тегам и тексту. Все слова запроса должны найтись.
 func (s *Store) Search(query string, limit int) ([]Note, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	terms := strings.Fields(strings.ToLower(query))
 	if len(terms) == 0 {
 		return nil, nil

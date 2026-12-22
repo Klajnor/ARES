@@ -61,14 +61,14 @@ func TestWriteForbidden(t *testing.T) {
 	forbidden := []string{
 		".git/config", ".GIT/config", "sub/.Git/HEAD", "node_modules/a.js", "sub/node_modules/x",
 		"data/x", "Data/X.txt", "DATA/sub/file", ".env", ".ENV", ".env.local", ".Env.production",
-		"sub/.env", "sub/.env.example", "", "/",
+		"sub/.env", "sub/.env.example", ".envrc", "sub/.envrc", ".environment", "", "/",
 	}
 	for _, rel := range forbidden {
 		if !IsWriteForbidden(rel) {
 			t.Errorf("IsWriteForbidden(%q) = false, want true", rel)
 		}
 	}
-	allowed := []string{"src/a.go", "integrations/x.go", "data2/x", "meta/data/x", ".gitignore", ".github/workflows/ci.yml", ".envrc", "node_modules_backup/x"}
+	allowed := []string{"src/a.go", "integrations/x.go", "data2/x", "meta/data/x", ".gitignore", ".github/workflows/ci.yml", "envrc", "node_modules_backup/x"}
 	for _, rel := range allowed {
 		if IsWriteForbidden(rel) {
 			t.Errorf("IsWriteForbidden(%q) = true, want false", rel)
@@ -111,7 +111,7 @@ func TestSelfWriteGuardAndAtomicity(t *testing.T) {
 
 	forbidden := []string{
 		"data/x.txt", "Data/X.txt", ".GIT/config", ".git/config", "node_modules/a.js", "sub/node_modules/x",
-		".env", ".ENV", ".env.local", "sub/.env.example",
+		".env", ".ENV", ".env.local", "sub/.env.example", ".envrc", "sub/.envrc",
 		"store/x.txt", "store/nested/new.txt", "kb/x.txt", "kb/new/file.txt",
 		"storelink/x.txt", "kblink/x.txt", "datalink/x.txt", "innocent-git/config", "innocent-git/dir/x",
 		"../escape.txt", "sub/../../escape.txt", filepath.Join(outside, "evil.txt"),
@@ -137,7 +137,7 @@ func TestSelfWriteGuardAndAtomicity(t *testing.T) {
 	}
 
 	// разрешённые пути
-	for _, rel := range []string{"src/a.txt", "integrations/new.go", ".github/workflows/ci.yml", "data2/x.txt", "notes/.envrc"} {
+	for _, rel := range []string{"src/a.txt", "integrations/new.go", ".github/workflows/ci.yml", "data2/x.txt", "notes/envrc.txt"} {
 		out, err := write.Execute(context.Background(), map[string]any{"path": rel, "content": "hello " + rel}, ctx)
 		if err != nil {
 			t.Errorf("self_write(%q): %v", rel, err)

@@ -1,0 +1,139 @@
+package builtin
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"ares/internal/storage"
+	"ares/internal/tools"
+)
+
+func TestProjectsAndTaskTools(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	store := storage.New(dataDir)
+	projPath := t.TempDir()
+	proj2Path := t.TempDir()
+	if _, err := store.AddProject(storage.Project{Name: "core", Description: "Core sources", Paths: []string{projPath}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddProject(storage.Project{Name: "docs", Description: "Docs", Paths: []string{proj2Path}}); err != nil {
+		t.Fatal(err)
+	}
+	task, err := store.CreateTask(storage.Task{Title: "Analyze core", Description: "Check the code", Source: "file", SourceRef: "/tmp/case.txt", Projects: []string{"core"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _ := store.CreateSessionWithTask("root", "orchestrator", "", task.ID)
+	child, _ := store.CreateSession("worker child", "worker", parent.ID)
+
+	toolsList := ProjectsTools()
+	list := findTool(t, toolsList, "projects_list")
+	get := findTool(t, toolsList, "project_get")
+	current := findTool(t, toolsList, "task_current")
+	set := findTool(t, toolsList, "task_set_projects")
+	ctx := tools.ToolContext{RootDir: t.TempDir(), DataDir: dataDir, KnowledgeDir: filepath.Join(dataDir, "knowledge"), WorkspaceDir: projPath, SessionID: child.ID, Role: "worker"}
+
+	out, err := list.Execute(context.Background(), map[string]any{}, ctx)
+	if err != nil || !strings.Contains(out, "core") || !strings.Contains(out, projPath) || !strings.Contains(out, "docs") {
+		t.Fatalf("projects_list = %q, %v", out, err)
+	}
+	out, err = get.Execute(context.Background(), map[string]any{"name": "core"}, ctx)
+	if err != nil || !strings.Contains(out, "Core sources") || !strings.Contains(out, projPath) {
+		t.Errorf("project_get = %q, %v", out, err)
+	}
+	if _, err := get.Execute(context.Background(), map[string]any{"name": "missing"}, ctx); err == nil {
+		t.Error("project_get несуществующего должен быть ошибкой")
+	}
+	if _, err := get.Execute(context.Background(), map[string]any{}, ctx); err == nil {
+		t.Error("project_get без name должен быть ошибкой")
+	}
+
+	// субагент видит задачу корневой сессии
+	out, err = current.Execute(context.Background(), map[string]any{}, ctx)
+	if err != nil {
+		t.Fatalf("task_current: %v", err)
+	}
+	for _, want := range []string{task.ID, "Analyze core", "file", "/tmp/case.txt", "core", projPath, "Check the code"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("task_current не содержит %q:\n%s", want, out)
+		}
+	}
+	// сессия без задачи
+	orphan, _ := store.CreateSession("orphan", "orchestrator", "")
+	orphanCtx := ctx
+	orphanCtx.SessionID = orphan.ID
+	out, err = current.Execute(context.Background(), map[string]any{}, orphanCtx)
+	if err != nil || !strings.Contains(out, "No task is attached") {
+		t.Errorf("task_current без задачи = %q, %v", out, err)
+	}
+	t.Setenv("ARES_LANG", "ru")
+	out, err = current.Execute(context.Background(), map[string]any{}, orphanCtx)
+	if err != nil || !strings.Contains(out, "К сессии задача не привязана") {
+		t.Errorf("task_current без задачи (ru) = %q, %v", out, err)
+	}
+	t.Setenv("ARES_LANG", "")
+
+	// task_set_projects: worker может переназначить
+	out, err = set.Execute(context.Background(), map[string]any{"projects": []any{"docs"}, "reason": "docs are more relevant"}, ctx)
+	if err != nil {
+		t.Fatalf("task_set_projects: %v", err)
+	}
+	if !strings.Contains(out, "docs") || !strings.Contains(out, "docs are more relevant") {
+		t.Errorf("task_set_projects вывод = %q", out)
+	}
+	updated, _ := store.GetTask(task.ID)
+	if len(updated.Projects) != 1 || updated.Projects[0] != "docs" {
+		t.Errorf("проекты задачи = %v", updated.Projects)
+	}
+	// отвязка всех
+	if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{}}, ctx); err != nil {
+		t.Fatalf("task_set_projects []: %v", err)
+	}
+	updated, _ = store.GetTask(task.ID)
+	if updated.Projects == nil || len(updated.Projects) != 0 {
+		t.Errorf("после отвязки проекты = %#v", updated.Projects)
+	}
+	// привязка нескольких проектов
+	if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{"core", "docs"}}, ctx); err != nil {
+		t.Fatalf("task_set_projects несколько: %v", err)
+	}
+	updated, _ = store.GetTask(task.ID)
+	if len(updated.Projects) != 2 || updated.Projects[0] != "core" || updated.Projects[1] != "docs" {
+		t.Errorf("проекты = %v", updated.Projects)
+	}
+	// несуществующий проект
+	if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{"ghost"}}, ctx); err == nil {
+		t.Error("несуществующий проект должен быть ошибкой")
+	}
+	// без поля projects
+	if _, err := set.Execute(context.Background(), map[string]any{}, ctx); err == nil {
+		t.Error("отсутствие projects должно быть ошибкой")
+	}
+	// reviewer не может менять задачу (защита в туле)
+	revCtx := ctx
+	revCtx.Role = "reviewer"
+	if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{"core"}}, revCtx); err == nil || !strings.Contains(err.Error(), "reviewer") {
+		t.Errorf("reviewer не должен менять задачу: %v", err)
+	}
+	if updated2, _ := store.GetTask(task.ID); len(updated2.Projects) != 2 {
+		t.Errorf("после отказа reviewer проекты изменились: %v", updated2.Projects)
+	}
+	// сессия без задачи
+	if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{"core"}}, orphanCtx); err == nil {
+		t.Error("task_set_projects без задачи должен быть ошибкой")
+	}
+	// без сессии
+	noSession := ctx
+	noSession.SessionID = ""
+	if _, err := current.Execute(context.Background(), map[string]any{}, noSession); err == nil {
+		t.Error("task_current без сессии должен быть ошибкой")
+	}
+	// orchestrator тоже может (матрица: task_set_projects есть у orchestrator)
+	orchCtx := ctx
+	orchCtx.Role = "orchestrator"
+	if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{"core"}}, orchCtx); err != nil {
+		t.Errorf("orchestrator task_set_projects: %v", err)
+	}
+}

@@ -172,7 +172,8 @@ func IsWriteForbidden(rel string) bool {
 		return true
 	}
 	base := parts[len(parts)-1]
-	return base == ".env" || strings.HasPrefix(base, ".env.")
+	// запрещаем все имена, начинающиеся с .env (.env, .env.local, .envrc, .environment и т.п.)
+	return strings.HasPrefix(base, ".env")
 }
 
 // IsInsideDir сообщает, что реальный путь targetReal находится внутри каталога dir
@@ -302,6 +303,43 @@ func runProjectChecks(ctx context.Context, rootDir string) (bool, string, error)
 	return !failed, fsutil.Truncate(b.String(), 12000), nil
 }
 
+// readFileTool читает файл с нумерацией строк (общая логика self_read и workspace_read).
+func readFileTool(resolved ResolvedPath, args map[string]any) (string, error) {
+	info, err := os.Stat(resolved.Abs)
+	if err != nil {
+		return "", fmt.Errorf("Файл не найден: %s", resolved.Rel)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("Это каталог: %s", resolved.Rel)
+	}
+	raw, err := os.ReadFile(resolved.Abs)
+	if err != nil {
+		return "", err
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	start := 1
+	if v, ok := tools.IntArg(args, "start_line"); ok && v > 1 {
+		start = v
+	}
+	end := len(lines)
+	if v, ok := tools.IntArg(args, "end_line"); ok && v < end {
+		end = v
+	}
+	if start > end {
+		return fmt.Sprintf("(пусто) %s: строки %d-%d вне файла (всего %d)", resolved.Rel, start, end, len(lines)), nil
+	}
+	if end-start+1 > readLinesLimit {
+		return "", fmt.Errorf("Диапазон слишком большой (%d строк, максимум %d). Укажите start_line/end_line.", end-start+1, readLinesLimit)
+	}
+	body := make([]string, 0, end-start+1)
+	for i := start; i <= end; i++ {
+		body = append(body, fmt.Sprintf("%d: %s", i, lines[i-1]))
+	}
+	header := fmt.Sprintf("%s (строки %d-%d из %d)\n", resolved.Rel, start, end, len(lines))
+	return fsutil.Truncate(header+strings.Join(body, "\n"), maxReadChars), nil
+}
+
 // SelfTools возвращает инструменты self_* (self_list, self_read, self_write, self_checks, self_commit,
 // self_reset, self_log, self_diff, self_branch, self_push, self_merge).
 func SelfTools() []tools.Tool {
@@ -358,39 +396,7 @@ func SelfTools() []tools.Tool {
 				if err != nil {
 					return "", err
 				}
-				info, err := os.Stat(resolved.Abs)
-				if err != nil {
-					return "", fmt.Errorf("Файл не найден: %s", resolved.Rel)
-				}
-				if info.IsDir() {
-					return "", fmt.Errorf("Это каталог: %s", resolved.Rel)
-				}
-				raw, err := os.ReadFile(resolved.Abs)
-				if err != nil {
-					return "", err
-				}
-				text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-				lines := strings.Split(text, "\n")
-				start := 1
-				if v, ok := tools.IntArg(args, "start_line"); ok && v > 1 {
-					start = v
-				}
-				end := len(lines)
-				if v, ok := tools.IntArg(args, "end_line"); ok && v < end {
-					end = v
-				}
-				if start > end {
-					return fmt.Sprintf("(пусто) %s: строки %d-%d вне файла (всего %d)", resolved.Rel, start, end, len(lines)), nil
-				}
-				if end-start+1 > readLinesLimit {
-					return "", fmt.Errorf("Диапазон слишком большой (%d строк, максимум %d). Укажите start_line/end_line.", end-start+1, readLinesLimit)
-				}
-				body := make([]string, 0, end-start+1)
-				for i := start; i <= end; i++ {
-					body = append(body, fmt.Sprintf("%d: %s", i, lines[i-1]))
-				}
-				header := fmt.Sprintf("%s (строки %d-%d из %d)\n", resolved.Rel, start, end, len(lines))
-				return fsutil.Truncate(header+strings.Join(body, "\n"), maxReadChars), nil
+				return readFileTool(resolved, args)
 			},
 		},
 		{

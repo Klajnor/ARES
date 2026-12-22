@@ -73,8 +73,11 @@ func TestLoadConfigDefaults(t *testing.T) {
 	dir := t.TempDir()
 	cfg := LoadConfig(map[string]string{}, dir)
 	base, _ := filepath.Abs(dir)
-	if cfg.Model != "deepseek-chat" || cfg.BaseURL != "https://api.deepseek.com" {
+	if cfg.Model != "deepseek-flash" || cfg.BaseURL != "https://api.deepseek.com" {
 		t.Fatalf("defaults model/baseURL: %+v", cfg)
+	}
+	if cfg.Provider != "openai" || cfg.MaxTokens != 8192 || cfg.ReasoningEffort != "" {
+		t.Errorf("defaults provider/maxTokens/reasoning: %+v", cfg)
 	}
 	if cfg.DataDir != filepath.Join(base, "data") {
 		t.Errorf("DataDir = %q", cfg.DataDir)
@@ -90,7 +93,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 	for _, role := range RoleNames {
 		r := cfg.Roles[role]
-		if r.Model != "deepseek-chat" || r.BaseURL != "https://api.deepseek.com" || r.APIKey != "" {
+		if r.Model != "deepseek-flash" || r.BaseURL != "https://api.deepseek.com" || r.APIKey != "" || r.Provider != "openai" || r.ReasoningEffort != "" {
 			t.Errorf("role %s defaults = %+v", role, r)
 		}
 	}
@@ -99,29 +102,37 @@ func TestLoadConfigDefaults(t *testing.T) {
 func TestLoadConfigOverrides(t *testing.T) {
 	dir := t.TempDir()
 	env := map[string]string{
-		"ARES_API_KEY":                "sk-ares",
-		"DEEPSEEK_API_KEY":            "sk-deepseek",
-		"ARES_MODEL":                  "orch-model",
-		"ARES_BASE_URL":               "https://orchestrator.example///",
-		"ARES_WORKER_MODEL":           "worker-model",
-		"ARES_WORKER_BASE_URL":        "https://worker.example/v1/",
-		"ARES_REVIEWER_MODEL":         "reviewer-model",
-		"ARES_REVIEWER_API_KEY":       "sk-reviewer",
-		"ARES_VERY_SMART_MODEL":       "smart-model",
-		"ARES_VERY_SMART_API_KEY":     "sk-smart",
-		"ARES_DATA_DIR":               "./mydata",
-		"ARES_KNOWLEDGE_DIR":          "../shared-knowledge",
-		"ARES_MAX_STEPS":              "7",
-		"ARES_PORT":                   "6000",
-		"ARES_HOST":                   "0.0.0.0",
-		"ARES_ORCHESTRATOR_BASE_URL":  "https://orch2.example/",
-		"ARES_ORCHESTRATOR_API_KEY":   "sk-orch",
-		"ARES_UNRELATED_SOMETHING_XX": "x",
+		"ARES_API_KEY":                 "sk-ares",
+		"AI_API_KEY":                   "sk-ai",
+		"ARES_PROVIDER":                "openai",
+		"ARES_MAX_TOKENS":              "4096",
+		"ARES_REASONING_EFFORT":        "medium",
+		"ARES_WORKER_REASONING_EFFORT": "high",
+		"ARES_REVIEWER_PROVIDER":       "anthropic",
+		"ARES_MODEL":                   "orch-model",
+		"ARES_BASE_URL":                "https://orchestrator.example///",
+		"ARES_WORKER_MODEL":            "worker-model",
+		"ARES_WORKER_BASE_URL":         "https://worker.example/v1/",
+		"ARES_REVIEWER_MODEL":          "reviewer-model",
+		"ARES_REVIEWER_API_KEY":        "sk-reviewer",
+		"ARES_VERY_SMART_MODEL":        "smart-model",
+		"ARES_VERY_SMART_API_KEY":      "sk-smart",
+		"ARES_DATA_DIR":                "./mydata",
+		"ARES_KNOWLEDGE_DIR":           "../shared-knowledge",
+		"ARES_MAX_STEPS":               "7",
+		"ARES_PORT":                    "6000",
+		"ARES_HOST":                    "0.0.0.0",
+		"ARES_ORCHESTRATOR_BASE_URL":   "https://orch2.example/",
+		"ARES_ORCHESTRATOR_API_KEY":    "sk-orch",
+		"ARES_UNRELATED_SOMETHING_XX":  "x",
 	}
 	cfg := LoadConfig(env, dir)
 	base, _ := filepath.Abs(dir)
-	if cfg.APIKey != "sk-deepseek" {
+	if cfg.APIKey != "sk-ai" {
 		t.Errorf("APIKey = %q", cfg.APIKey)
+	}
+	if cfg.MaxTokens != 4096 || cfg.ReasoningEffort != "medium" || cfg.Provider != "openai" {
+		t.Errorf("provider/maxTokens/reasoning = %+v", cfg)
 	}
 	if cfg.BaseURL != "https://orchestrator.example" {
 		t.Errorf("BaseURL = %q", cfg.BaseURL)
@@ -136,19 +147,19 @@ func TestLoadConfigOverrides(t *testing.T) {
 		t.Errorf("steps/port/host = %d/%d/%q", cfg.MaxSteps, cfg.Port, cfg.Host)
 	}
 	orch := cfg.Roles[RoleOrchestrator]
-	if orch.Model != "orch-model" || orch.BaseURL != "https://orch2.example" || orch.APIKey != "sk-orch" {
+	if orch.Model != "orch-model" || orch.BaseURL != "https://orch2.example" || orch.APIKey != "sk-orch" || orch.Provider != "openai" || orch.ReasoningEffort != "medium" {
 		t.Errorf("orchestrator = %+v", orch)
 	}
 	worker := cfg.Roles[RoleWorker]
-	if worker.Model != "worker-model" || worker.BaseURL != "https://worker.example/v1" || worker.APIKey != "sk-deepseek" {
+	if worker.Model != "worker-model" || worker.BaseURL != "https://worker.example/v1" || worker.APIKey != "sk-ai" || worker.Provider != "openai" || worker.ReasoningEffort != "high" {
 		t.Errorf("worker = %+v", worker)
 	}
 	reviewer := cfg.Roles[RoleReviewer]
-	if reviewer.Model != "reviewer-model" || reviewer.BaseURL != "https://orchestrator.example" || reviewer.APIKey != "sk-reviewer" {
+	if reviewer.Model != "reviewer-model" || reviewer.BaseURL != "https://orchestrator.example" || reviewer.APIKey != "sk-reviewer" || reviewer.Provider != "anthropic" || reviewer.ReasoningEffort != "medium" {
 		t.Errorf("reviewer = %+v", reviewer)
 	}
 	smart := cfg.Roles[RoleWorkerVerySmart]
-	if smart.Model != "smart-model" || smart.BaseURL != "https://orchestrator.example" || smart.APIKey != "sk-smart" {
+	if smart.Model != "smart-model" || smart.BaseURL != "https://orchestrator.example" || smart.APIKey != "sk-smart" || smart.Provider != "openai" {
 		t.Errorf("very-smart = %+v", smart)
 	}
 }
@@ -165,6 +176,22 @@ func TestLoadConfigARESAPIKeyFallbackAndInvalidInts(t *testing.T) {
 	}
 	if cfg.MaxSteps != 25 || cfg.Port != 5887 {
 		t.Errorf("невалидные числа должны давать дефолт: steps=%d port=%d", cfg.MaxSteps, cfg.Port)
+	}
+}
+
+func TestLangConfig(t *testing.T) {
+	dir := t.TempDir()
+	if cfg := LoadConfig(map[string]string{}, dir); cfg.Lang != "en" {
+		t.Errorf("Lang default = %q, want en", cfg.Lang)
+	}
+	if cfg := LoadConfig(map[string]string{"ARES_LANG": "ru"}, dir); cfg.Lang != "ru" {
+		t.Errorf("Lang ru = %q", cfg.Lang)
+	}
+	if cfg := LoadConfig(map[string]string{"ARES_LANG": "RU-ru"}, dir); cfg.Lang != "ru" {
+		t.Errorf("Lang RU-ru = %q", cfg.Lang)
+	}
+	if cfg := LoadConfig(map[string]string{"ARES_LANG": "de"}, dir); cfg.Lang != "en" {
+		t.Errorf("неизвестный ARES_LANG должен давать en, получено %q", cfg.Lang)
 	}
 }
 

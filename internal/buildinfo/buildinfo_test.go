@@ -119,10 +119,16 @@ func TestResolveFallbackFromGit(t *testing.T) {
 	if len(info.Commit) < 4 {
 		t.Errorf("Commit fallback из git = %q", info.Commit)
 	}
-	line := info.PromptLine()
-	for _, want := range []string{"ARES собран из GitHub-репозитория fork-owner/ares", "origin: git@github.com:fork-owner/ares.git", "upstream: acme/ares", "ветка: main"} {
+	line := info.PromptLine("ru")
+	for _, want := range []string{"АРЭС собран из GitHub-репозитория fork-owner/ares", "origin: git@github.com:fork-owner/ares.git", "upstream: acme/ares", "ветка: main"} {
 		if !strings.Contains(line, want) {
-			t.Errorf("PromptLine не содержит %q: %s", want, line)
+			t.Errorf("PromptLine(ru) не содержит %q: %s", want, line)
+		}
+	}
+	enLine := info.PromptLine("en")
+	for _, want := range []string{"ARES was built from GitHub repository fork-owner/ares", "origin: git@github.com:fork-owner/ares.git", "upstream: acme/ares", "branch: main"} {
+		if !strings.Contains(enLine, want) {
+			t.Errorf("PromptLine(en) не содержит %q: %s", want, enLine)
 		}
 	}
 }
@@ -153,6 +159,51 @@ func TestResolveEnvOverridesBuildinfo(t *testing.T) {
 	}
 }
 
+func TestPromptLineMasksUserInfo(t *testing.T) {
+	info := Info{
+		Distribution: "https://ghp_TOKEN123@github.com/o/r.git",
+		OriginURL:    "https://user:pass@github.com/o/r.git",
+		UpstreamURL:  "https://tok-xyz@github.com/up/r.git",
+		Upstream:     "https://tok-up@github.com/up/r.git",
+		Branch:       "main",
+		Version:      "dev",
+	}
+	for _, lang := range []string{"en", "ru"} {
+		line := info.PromptLine(lang)
+		for _, secret := range []string{"ghp_TOKEN123", "user:pass", "tok-xyz", "tok-up"} {
+			if strings.Contains(line, secret) {
+				t.Errorf("PromptLine(%s) содержит секрет %q: %s", lang, secret, line)
+			}
+		}
+		for _, want := range []string{"https://***@github.com/o/r.git", "upstream: https://***@github.com/up/r.git", "origin: https://***@github.com/o/r.git"} {
+			if !strings.Contains(line, want) {
+				t.Errorf("PromptLine(%s) не содержит %q: %s", lang, want, line)
+			}
+		}
+	}
+	// Distribution/OriginURL в структуре не портятся (нужны self_push)
+	if info.Distribution != "https://ghp_TOKEN123@github.com/o/r.git" || info.OriginURL != "https://user:pass@github.com/o/r.git" {
+		t.Error("маскирование не должно менять поля Info")
+	}
+}
+
+func TestResolveVersionFallbackFromGitWhenEmpty(t *testing.T) {
+	dir := initRepoWithGithubRemotes(t)
+	t.Setenv("ARES_GITHUB_REPO", "")
+	t.Setenv("ARES_UPSTREAM_REPO", "")
+	oldRepo, oldUp, oldVersion, oldCommit := Repository, Upstream, Version, Commit
+	t.Cleanup(func() { Repository, Upstream, Version, Commit = oldRepo, oldUp, oldVersion, oldCommit })
+	Repository, Upstream, Version, Commit = "", "", "", ""
+
+	info := Resolve(context.Background(), dir)
+	if info.Version == "" || info.Version == "dev" || info.Version == "0.1.0" {
+		t.Errorf("Version без ldflags должен браться из git describe --always, получено %q", info.Version)
+	}
+	if info.Commit == "" {
+		t.Error("Commit без ldflags должен браться из git rev-parse")
+	}
+}
+
 func TestResolveNonGitDirAndDefaults(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("ARES_GITHUB_REPO", "")
@@ -171,8 +222,12 @@ func TestResolveNonGitDirAndDefaults(t *testing.T) {
 	if info.Commit != "" {
 		t.Errorf("Commit = %q", info.Commit)
 	}
-	line := info.PromptLine()
-	if !strings.Contains(line, "не определён") || !strings.Contains(line, "origin: —") {
-		t.Errorf("PromptLine = %s", line)
+	enLine := info.PromptLine("en")
+	if !strings.Contains(enLine, "not determined") || !strings.Contains(enLine, "origin: —") {
+		t.Errorf("PromptLine(en) = %s", enLine)
+	}
+	ruLine := info.PromptLine("ru")
+	if !strings.Contains(ruLine, "АРЭС собран") || !strings.Contains(ruLine, "не определён") || !strings.Contains(ruLine, "origin: —") {
+		t.Errorf("PromptLine(ru) = %s", ruLine)
 	}
 }

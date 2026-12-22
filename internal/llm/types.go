@@ -78,13 +78,16 @@ type ContentPart struct {
 }
 
 // Message — сообщение чата. Content хранится строкой; при разборе принимается и массив частей.
+// RawContent — сырые content-блоки провайдера, которые нужно вернуть в историю как есть
+// (Anthropic extended thinking: блоки thinking/redacted_thinking с signature).
 type Message struct {
-	Role       string     `json:"role"`
-	Content    string     `json:"content"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
-	Name       string     `json:"name,omitempty"`
-	CreatedAt  string     `json:"created_at,omitempty"`
+	Role       string          `json:"role"`
+	Content    string          `json:"content"`
+	ToolCalls  []ToolCall      `json:"tool_calls,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	Name       string          `json:"name,omitempty"`
+	CreatedAt  string          `json:"created_at,omitempty"`
+	RawContent json.RawMessage `json:"raw_content,omitempty"`
 }
 
 // UnmarshalJSON принимает content строкой или массивом частей (текст частей склеивается).
@@ -96,6 +99,7 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 		ToolCallID string          `json:"tool_call_id"`
 		Name       string          `json:"name"`
 		CreatedAt  string          `json:"created_at"`
+		RawContent json.RawMessage `json:"raw_content"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -105,6 +109,7 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 	m.ToolCallID = raw.ToolCallID
 	m.Name = raw.Name
 	m.CreatedAt = raw.CreatedAt
+	m.RawContent = raw.RawContent
 	m.Content = ContentToText(raw.Content)
 	return nil
 }
@@ -139,9 +144,12 @@ func ContentToText(raw json.RawMessage) string {
 
 // Usage — статистика токенов (необязательна).
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens,omitempty"`
-	CompletionTokens int `json:"completion_tokens,omitempty"`
-	TotalTokens      int `json:"total_tokens,omitempty"`
+	PromptTokens             int `json:"prompt_tokens,omitempty"`
+	CompletionTokens         int `json:"completion_tokens,omitempty"`
+	TotalTokens              int `json:"total_tokens,omitempty"`
+	ReasoningTokens          int `json:"reasoning_tokens,omitempty"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 }
 
 // ChatResponse — ответ LLM: сообщение ассистента, причина завершения, usage.
@@ -149,4 +157,21 @@ type ChatResponse struct {
 	Message      Message
 	FinishReason string
 	Usage        *Usage
+}
+
+// UsageRecord — запись usage одного вызова LLM (пишется в <session>.usage.jsonl).
+type UsageRecord struct {
+	SessionID                string `json:"session_id"`
+	Role                     string `json:"role"`
+	Provider                 string `json:"provider"`
+	Model                    string `json:"model"`
+	ReasoningEffort          string `json:"reasoning_effort"`
+	PromptTokens             int    `json:"prompt_tokens"`
+	CompletionTokens         int    `json:"completion_tokens"`
+	ReasoningTokens          int    `json:"reasoning_tokens"`
+	TotalTokens              int    `json:"total_tokens"`
+	CacheCreationInputTokens int    `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     int    `json:"cache_read_input_tokens,omitempty"`
+	DurationMs               int64  `json:"duration_ms"`
+	Timestamp                string `json:"timestamp"`
 }

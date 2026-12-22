@@ -6,26 +6,62 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"ares/internal/i18n"
 )
 
-// RoleModelConfig — модель, endpoint и ключ для роли.
+// Провайдеры LLM.
+const (
+	ProviderOpenAI    = "openai"
+	ProviderAnthropic = "anthropic"
+)
+
+// Допустимые уровни reasoning effort (пусто = не задан).
+const (
+	ReasoningLow    = "low"
+	ReasoningMedium = "medium"
+	ReasoningHigh   = "high"
+)
+
+// ValidProvider сообщает, что провайдер поддерживается.
+func ValidProvider(provider string) bool {
+	return provider == ProviderOpenAI || provider == ProviderAnthropic
+}
+
+// ValidReasoningEffort сообщает, что уровень reasoning effort допустим (пусто — тоже допустимо).
+func ValidReasoningEffort(effort string) bool {
+	switch effort {
+	case "", ReasoningLow, ReasoningMedium, ReasoningHigh:
+		return true
+	}
+	return false
+}
+
+// RoleModelConfig — модель, провайдер, endpoint, ключ и reasoning effort для роли.
 type RoleModelConfig struct {
-	Model   string
-	BaseURL string
-	APIKey  string
+	Provider        string
+	Model           string
+	BaseURL         string
+	APIKey          string
+	ReasoningEffort string
 }
 
 // Config — настройки ARES.
 type Config struct {
-	APIKey       string
-	Model        string
-	BaseURL      string
-	DataDir      string
-	KnowledgeDir string
-	MaxSteps     int
-	Port         int
-	Host         string
-	Roles        map[RoleName]RoleModelConfig
+	APIKey          string
+	Provider        string
+	Model           string
+	BaseURL         string
+	MaxTokens       int
+	ReasoningEffort string
+	DataDir         string
+	KnowledgeDir    string
+	MaxSteps        int
+	Port            int
+	Host            string
+	// Lang — язык интерфейса/дефолтных промптов: "en" (default) | "ru" (ARES_LANG).
+	Lang  string
+	Roles map[RoleName]RoleModelConfig
 }
 
 // OSEnv возвращает текущее окружение процесса как map.
@@ -78,23 +114,28 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		knowledgeDir = resolvePath(base, raw)
 	}
 
-	apiKey := env["DEEPSEEK_API_KEY"]
+	apiKey := env["AI_API_KEY"]
 	if apiKey == "" {
 		apiKey = env["ARES_API_KEY"]
 	}
-	model := env["ARES_MODEL"]
+	provider := strings.ToLower(strings.TrimSpace(env["ARES_PROVIDER"]))
+	if provider == "" {
+		provider = ProviderOpenAI
+	}
+	model := strings.TrimSpace(env["ARES_MODEL"])
 	if model == "" {
-		model = "deepseek-chat"
+		model = "deepseek-flash"
 	}
 	baseURL := stripTrailingSlash(env["ARES_BASE_URL"])
 	if baseURL == "" {
 		baseURL = "https://api.deepseek.com"
 	}
+	reasoningEffort := strings.ToLower(strings.TrimSpace(env["ARES_REASONING_EFFORT"]))
 
 	roles := make(map[RoleName]RoleModelConfig, len(RoleNames))
 	for _, role := range RoleNames {
 		prefix := RoleEnvPrefix(role)
-		roleModel := env["ARES_"+prefix+"_MODEL"]
+		roleModel := strings.TrimSpace(env["ARES_"+prefix+"_MODEL"])
 		if roleModel == "" {
 			roleModel = model
 		}
@@ -106,7 +147,21 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		if roleAPIKey == "" {
 			roleAPIKey = apiKey
 		}
-		roles[role] = RoleModelConfig{Model: roleModel, BaseURL: roleBaseURL, APIKey: roleAPIKey}
+		roleProvider := strings.ToLower(strings.TrimSpace(env["ARES_"+prefix+"_PROVIDER"]))
+		if roleProvider == "" {
+			roleProvider = provider
+		}
+		roleEffort := strings.ToLower(strings.TrimSpace(env["ARES_"+prefix+"_REASONING_EFFORT"]))
+		if roleEffort == "" {
+			roleEffort = reasoningEffort
+		}
+		roles[role] = RoleModelConfig{
+			Provider:        roleProvider,
+			Model:           roleModel,
+			BaseURL:         roleBaseURL,
+			APIKey:          roleAPIKey,
+			ReasoningEffort: roleEffort,
+		}
 	}
 
 	host := env["ARES_HOST"]
@@ -115,14 +170,18 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 	}
 
 	return Config{
-		APIKey:       apiKey,
-		Model:        model,
-		BaseURL:      baseURL,
-		DataDir:      dataDir,
-		KnowledgeDir: knowledgeDir,
-		MaxSteps:     positiveInt(env["ARES_MAX_STEPS"], 25),
-		Port:         positiveInt(env["ARES_PORT"], 5887),
-		Host:         host,
-		Roles:        roles,
+		APIKey:          apiKey,
+		Provider:        provider,
+		Model:           model,
+		BaseURL:         baseURL,
+		MaxTokens:       positiveInt(env["ARES_MAX_TOKENS"], 8192),
+		ReasoningEffort: reasoningEffort,
+		DataDir:         dataDir,
+		KnowledgeDir:    knowledgeDir,
+		MaxSteps:        positiveInt(env["ARES_MAX_STEPS"], 25),
+		Port:            positiveInt(env["ARES_PORT"], 5887),
+		Host:            host,
+		Lang:            i18n.FromEnv(env),
+		Roles:           roles,
 	}
 }

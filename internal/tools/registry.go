@@ -22,6 +22,10 @@ type ToolContext struct {
 	KnowledgeDir string
 	// Role — роль, от имени которой вызван тул (заполняет AgentSystem; пусто при прямом вызове).
 	Role string
+	// WorkspaceDir — рабочая папка задания (--workspace / ARES_WORKSPACE / cwd); пусто = RootDir.
+	WorkspaceDir string
+	// SessionID — текущая сессия (для usage_stats и подобных тулов).
+	SessionID string
 }
 
 // Tool — инструмент, доступный LLM.

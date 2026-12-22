@@ -1,0 +1,244 @@
+package storage
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"ares/internal/llm"
+)
+
+// UsageAggregate — агрегат по группе вызовов LLM.
+type UsageAggregate struct {
+	Calls            int   `json:"calls"`
+	PromptTokens     int   `json:"prompt_tokens"`
+	CompletionTokens int   `json:"completion_tokens"`
+	ReasoningTokens  int   `json:"reasoning_tokens"`
+	TotalTokens      int   `json:"total_tokens"`
+	DurationMs       int64 `json:"duration_ms"`
+}
+
+func (a *UsageAggregate) add(rec llm.UsageRecord) {
+	a.Calls++
+	a.PromptTokens += rec.PromptTokens
+	a.CompletionTokens += rec.CompletionTokens
+	a.ReasoningTokens += rec.ReasoningTokens
+	a.TotalTokens += rec.TotalTokens
+	a.DurationMs += rec.DurationMs
+}
+
+// UsageStats — сводка usage по сессии и всем дочерним сессиям (рекурсивно).
+type UsageStats struct {
+	SessionID         string                     `json:"session_id"`
+	Sessions          int                        `json:"sessions"`
+	StartedAt         string                     `json:"started_at,omitempty"`
+	EndedAt           string                     `json:"ended_at,omitempty"`
+	Models            []string                   `json:"models"`
+	Providers         []string                   `json:"providers"`
+	ReasoningEfforts  []string                   `json:"reasoning_efforts"`
+	Totals            UsageAggregate             `json:"totals"`
+	ByRole            map[string]*UsageAggregate `json:"by_role"`
+	ByModel           map[string]*UsageAggregate `json:"by_model"`
+	ByProvider        map[string]*UsageAggregate `json:"by_provider"`
+	ByReasoningEffort map[string]*UsageAggregate `json:"by_reasoning_effort"`
+}
+
+func (s *Store) usageFile(sessionID string) string {
+	return filepath.Join(s.dir, sessionID+".usage.jsonl")
+}
+
+// AddUsage дописывает usage-запись вызова LLM в <sessionID>.usage.jsonl.
+func (s *Store) AddUsage(sessionID string, rec llm.UsageRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.getSessionLocked(sessionID)
+	if err != nil {
+		return err
+	}
+	if session == nil {
+		return errors.New("сессия " + sessionID + " не найдена")
+	}
+	if rec.SessionID == "" {
+		rec.SessionID = sessionID
+	}
+	if rec.Timestamp == "" {
+		rec.Timestamp = nowStamp()
+	}
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return s.appendJSONLine(s.usageFile(sessionID), line)
+}
+
+func (s *Store) readUsageLocked(sessionID string) ([]llm.UsageRecord, error) {
+	if !validID(sessionID) {
+		return nil, nil
+	}
+	f, err := os.Open(s.usageFile(sessionID))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), maxLineSize)
+	records := make([]llm.UsageRecord, 0)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var rec llm.UsageRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			continue
+		}
+		records = append(records, rec)
+	}
+	if err := scanner.Err(); err != nil {
+		return records, err
+	}
+	return records, nil
+}
+
+// GetUsage читает usage-записи сессии.
+func (s *Store) GetUsage(sessionID string) ([]llm.UsageRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readUsageLocked(sessionID)
+}
+
+func sortedUnique(values map[string]bool) []string {
+	out := make([]string, 0, len(values))
+	for v := range values {
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// UsageStats агрегирует usage текущей сессии и всех дочерних (рекурсивно) по ролям,
+// моделям, провайдерам и reasoning effort; время начала/конца — по usage, иначе по сообщениям.
+func (s *Store) UsageStats(sessionID string) (*UsageStats, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	root, err := s.getSessionLocked(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if root == nil {
+		return nil, errors.New("сессия " + sessionID + " не найдена")
+	}
+	sessions, err := s.readAllSessionsLocked()
+	if err != nil {
+		return nil, err
+	}
+	children := map[string][]string{}
+	for _, session := range sessions {
+		if session.ParentSessionID != "" {
+			children[session.ParentSessionID] = append(children[session.ParentSessionID], session.ID)
+		}
+	}
+	subtree := []string{}
+	seen := map[string]bool{}
+	queue := []string{sessionID}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		if seen[current] {
+			continue
+		}
+		seen[current] = true
+		subtree = append(subtree, current)
+		queue = append(queue, children[current]...)
+	}
+
+	stats := &UsageStats{
+		SessionID:         sessionID,
+		Sessions:          len(subtree),
+		ByRole:            map[string]*UsageAggregate{},
+		ByModel:           map[string]*UsageAggregate{},
+		ByProvider:        map[string]*UsageAggregate{},
+		ByReasoningEffort: map[string]*UsageAggregate{},
+	}
+	models := map[string]bool{}
+	providers := map[string]bool{}
+	efforts := map[string]bool{}
+
+	started, ended := "", ""
+	markTime := func(ts string) {
+		ts = strings.TrimSpace(ts)
+		if ts == "" {
+			return
+		}
+		if started == "" || ts < started {
+			started = ts
+		}
+		if ended == "" || ts > ended {
+			ended = ts
+		}
+	}
+	addGroup := func(groups map[string]*UsageAggregate, key string, rec llm.UsageRecord) {
+		agg := groups[key]
+		if agg == nil {
+			agg = &UsageAggregate{}
+			groups[key] = agg
+		}
+		agg.add(rec)
+	}
+
+	hasUsageTime := false
+	for _, id := range subtree {
+		records, err := s.readUsageLocked(id)
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range records {
+			if rec.Timestamp != "" {
+				hasUsageTime = true
+				markTime(rec.Timestamp)
+			}
+			stats.Totals.add(rec)
+			addGroup(stats.ByRole, rec.Role, rec)
+			addGroup(stats.ByModel, rec.Model, rec)
+			addGroup(stats.ByProvider, rec.Provider, rec)
+			addGroup(stats.ByReasoningEffort, rec.ReasoningEffort, rec)
+			if rec.Model != "" {
+				models[rec.Model] = true
+			}
+			if rec.Provider != "" {
+				providers[rec.Provider] = true
+			}
+			if rec.ReasoningEffort != "" {
+				efforts[rec.ReasoningEffort] = true
+			}
+		}
+	}
+	// Время начала/конца: если usage-записей нет — по сообщениям сессий из поддерева.
+	if !hasUsageTime {
+		for _, id := range subtree {
+			messages, err := s.readMessagesLocked(id)
+			if err != nil {
+				continue
+			}
+			for _, message := range messages {
+				markTime(message.CreatedAt)
+			}
+		}
+	}
+	if !hasUsageTime && started == "" {
+		started, ended = root.CreatedAt, root.UpdatedAt
+	}
+	stats.StartedAt = started
+	stats.EndedAt = ended
+	stats.Models = sortedUnique(models)
+	stats.Providers = sortedUnique(providers)
+	stats.ReasoningEfforts = sortedUnique(efforts)
+	return stats, nil
+}

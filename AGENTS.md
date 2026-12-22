@@ -1,181 +1,252 @@
 # AGENTS.md
 
-## Проект
-ARES (Autonomous Recursive Evolving System) — саморазвивающийся агентский помощник для работы:
-почта, трекеры задач (Redmine и др.), анализ исходников (Git/SVN), TUI/веб-чат (этап 2),
-переносимое хранилище знаний, самообновление (полный автопилот: агент правит свой код, проверяет,
-коммитит, пушит и мерджит эволюционную ветку). LLM — DeepSeek (OpenAI-совместимый `/chat/completions`,
-tools/tool_calls). Интеграции агент пишет сам.
+> This file is maintained in English. `changelog.md` and `readme.md` are bilingual (RU + EN).
 
-## Стек
-- Go 1.27, только стандартная библиотека, без cgo и внешних зависимостей (`go.mod`: `module ares`).
-- На этой машине Go в `C:\Program Files\Go\bin` (не всегда в PATH): в PowerShell
+## Project
+ARES (Autonomous Recursive Evolving System); Russian name — **АРЭС** (Автономная рекурсивная
+эволюционирующая система), used in all Russian texts/prompts. ARES is a self-evolving agent assistant for work tasks:
+email, issue trackers (Redmine etc.), source analysis (Git/SVN), portable knowledge store,
+self-update (full autopilot: the agent edits its own code, runs checks, commits, pushes and merges an
+evolution branch). TUI/web are stage 2. LLM providers: OpenAI-compatible `/chat/completions`
+(DeepSeek/OpenAI/Ollama/other) and Anthropic Messages API. Integrations are written by the agent itself.
+
+## Stack and commands
+- Go 1.27, standard library only, no cgo, no third-party dependencies (`go.mod`: `module ares`).
+- On this machine Go lives in `C:\Program Files\Go\bin` (not always in PATH):
   `$env:Path = "C:\Program Files\Go\bin;$env:Path"`.
-- Команды: `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .`.
-  Один тест: `go test ./internal/... -run TestName`.
-  Запуск: `go run ./cmd/ares run "<задача>" [--session <id>]`, `--help`, `version` (`--version`).
-  Сборка с версией/происхождением: `powershell -File scripts/build.ps1` → `bin/ares.exe`.
-- Без ldflags `go build ./...` работает: buildinfo выводит Repository/Upstream/Version/Commit из git
-  (remote `origin`/`upstream`, `git describe`, `git rev-parse --short HEAD`) и env.
+- `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .`.
+  Single test: `go test ./internal/... -run TestName`.
+  Run: `go run ./cmd/ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]...`.
+  Projects: `ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects remove <name>`.
+  Connection wizard: `go run ./cmd/ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K] [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]`.
+  Roles: `ares roles [--json]`. Version: `ares version` / `--version`. Help: `--help`.
+  Build with provenance: `powershell -File scripts/build.ps1` → `bin/ares.exe`.
+- Plain `go build ./...` works without ldflags: buildinfo derives Repository/Upstream/Version/Commit
+  from git (remotes `origin`/`upstream`, `git describe`, `git rev-parse --short HEAD`) and env.
 
-## Границы каталогов
-- `cmd/ares/main.go` — точка входа; импортирует `_ "ares/integrations"` (все файлы интеграций
-  компилируются в бинарь).
-- `internal/cli/` — CLI: `run`, `web` (заглушка, этап 2), `version`, `--help`.
-- `internal/config/` — env + `.env` (свой парсер, существующие env не перетираются), роли,
-  поиск корня ARES. Корень = вверх от cwd до `go.mod` с `module ares`; если не найден — вверх от
-  каталога исполняемого файла (бинарь в `bin/`); иначе cwd (бинарь вне репозитория).
-- `internal/llm/` — клиент `/chat/completions`: tools/tool_calls, content строкой или частями,
-  таймаут на весь запрос включая чтение тела, инъекция BaseURL/HTTPClient/Model/APIKey (httptest),
-  уникальные fallback-id для tool_calls без id.
-- `internal/storage/` — файловое хранилище без SQLite: `$ARES_DATA_DIR/sessions/<id>.json` (мета,
-  атомарно tmp+rename) и `<id>.jsonl` (append O_APPEND, сканер 16 МБ, битые/оборванные строки
-  пропускаются). Каскадное удаление дочерних сессий по `parent_session_id`.
-- `internal/roles/` — конфигурируемые роли: встроенные дефолты (тулы, промпты, делегирование),
-  загрузка/слияние `roles.json`, валидация, выбор тулов роли и сборка системного промпта.
-- `internal/agent/` — `roles.go` (имена/константы ролей), `loop.go` (цикл LLM↔тулы, события,
-  `MakeSessionTitle`), `system.go` (`AgentSystem`, `delegate`, сессии субагентов).
-- `internal/tools/` — `registry.go` (`Tool`, `ToolContext`, `ToolRegistry`, panic/ошибка тула →
-  `Error: ...`), `builtin/` — knowledge, self, shell.
-- `internal/knowledge/` — markdown-заметки `<knowledgeDir>/<id>.md` с front matter
-  (title/tags/created/updated); id — slug `[a-z0-9_-]`, явный id валидируется без переслагивания;
-  запись атомарная; поиск регистронезависимый (все слова запроса).
-- `internal/selfupdate/` — git-обёртки (status/diff/log/commit/reset, ветки, push) и запуск
-  процессов без shell с таймаутом и убийством дерева процессов.
-- `internal/buildinfo/` — происхождение сборки (см. ниже).
-- `internal/security/` — маскирование секретов (`DEEPSEEK_API_KEY`, `ARES_API_KEY`,
-  `ARES_*_API_KEY`, длина ≥ 4) в результатах тулов, событиях, тексте/аргументах ассистента,
-  заголовках, сообщениях, промптах субагентов, ошибках; `MaskURL` маскирует userinfo в URL.
-- `internal/fsutil/` — атомарная запись, random hex, усечение текста.
-- `integrations/` — Go-пакет интеграций: `registry.go` (`RegisterTool`, `RegisterPrompt`,
-  `Tools`, `Prompts`, `ListTool`) и `README.md`. Новая интеграция = новый `.go` файл в этом каталоге.
-- TUI/веб, `doctor`, `setup-go`, тул `go_sdk` — этап 2 (сейчас только заглушка `ares web`).
+## Layout
+- `cmd/ares/main.go` — entry point; imports `_ "ares/integrations"` (all integration files compile into the binary).
+- `internal/cli/` — CLI: `run`, `setup`, `roles`, `version`, `web` (stub, stage 2), `--help`.
+- `internal/config/` — env + own `.env` parser (never overrides existing env), global settings
+  (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits),
+  ARES root lookup. Root = walk up from cwd for `go.mod` with `module ares`; else walk up from the
+  executable dir (binary in `bin/`); else cwd (binary outside the repository).
+- `internal/i18n/` — English (default) and Russian catalogs; `ARES_LANG` (`en` default | `ru`; unknown → `en`);
+  `T(lang, key, args...)`. CLI/help/events/wizard/roles output/config-role validation/default role prompts
+  are localized; tool descriptions and tool error texts are currently English/Russian only as written.
+- `internal/setup/` — connection wizard and `.env` writer (`.env` is "empty" when missing, size 0, or no
+  KEY=VALUE pairs). Interactive in a terminal, non-interactive otherwise (`ares setup --yes` / flags);
+  `run` triggers the wizard on empty `.env` only in a terminal and otherwise fails with a hint to run `ares setup`.
+  Existing unrelated `.env` lines are preserved.
+- `internal/llm/` — provider-neutral client: OpenAI-compatible `/chat/completions` and Anthropic
+  `/v1/messages` (x-api-key, anthropic-version 2023-06-01, system field, tools `{name, description, input_schema}`,
+  content blocks text/tool_use/thinking, tool results as user `tool_result` blocks, thinking blocks with
+  signature preserved via `Message.RawContent`, usage incl. cache fields; `max_tokens` from `ARES_MAX_TOKENS`).
+  API key is optional (requests go without auth header when empty); 401/403 errors hint about `AI_API_KEY`.
+  Reasoning effort: OpenAI body `reasoning_effort`, Anthropic `thinking {type:"enabled", budget_tokens}`
+  (low 1024 / medium 4096 / high 8192; max_tokens is raised above the budget if needed); omitted when unset.
+- `internal/roles/` — configurable roles: built-in defaults (tools, prompts, delegation), `roles.json`
+  loading/merging/validation, per-role tool selection, default system prompts (EN primary, RU translation;
+  custom `system_prompt` is never translated) + runtime context block.
+- `internal/agent/` — `loop.go` (LLM↔tools loop, events, `MakeSessionTitle`, usage recording),
+  `system.go` (`AgentSystem`, delegate, subagent sessions, dynamic max steps/provider/model per role).
+- `internal/storage/` — file storage, no SQLite: `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename),
+  `<id>.jsonl` (append O_APPEND, 16 MB scanner, broken lines skipped), `<id>.usage.jsonl` (LLM usage records),
+  `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/tasks/<id>.json` (tasks).
+  Cascading delete follows `parent_session_id` (also removes usage files).
+- `internal/tools/` — `registry.go` (`Tool`, `ToolContext{RootDir, DataDir, KnowledgeDir, Role, WorkspaceDir, SessionID}`,
+  panic/error → `Error: ...`), `builtin/`: knowledge, self (`self_*`), shell (`shell_exec`), workspace
+  (`workspace_*`), usage (`usage_stats`), web (`web_fetch`).
+- `internal/knowledge/` — `<knowledgeDir>/<id>.md` with front matter (title/tags/created/updated);
+  id slug `[a-z0-9_-]`, explicit id validated without re-slugifying; atomic write; mutex around store ops;
+  case-insensitive search (all query words must match).
+- `internal/selfupdate/` — git wrappers (60 s timeout), branch ops, push, process runner with timeout and
+  process-tree kill.
+- `internal/buildinfo/` — build provenance (Repository/Upstream/Version/Commit via ldflags `-X`;
+  fallback: `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` → buildinfo → git remotes; version → `git describe` → `dev`;
+  commit → `git rev-parse --short HEAD`). `PromptLine(lang)` masks URL userinfo; `Info` fields stay raw for push.
+- `internal/security/` — secret redaction (`AI_API_KEY`, `ARES_API_KEY`, `ARES_*_API_KEY`, length ≥ 4),
+  `MaskURL`/`MaskURLs` (URL userinfo).
+- `internal/fsutil/` — atomic write, random hex, truncation.
+- `integrations/` — Go package: `registry.go` (`RegisterTool`, `RegisterPrompt`, `Tools`, `Prompts`, `ListTool`)
+  and `README.md`. New integration = new `.go` file in this directory with `func init()`.
+- `scripts/build.ps1`, `roles.example.json`, `changelog.md`, `readme.md`, `.env.example`, `.gitignore`.
+- Stage 2 (not yet): TUI, web, `doctor`, `setup-go`, `go_sdk` tool.
 
-## Хранилище знаний
-Заметки в `$ARES_KNOWLEDGE_DIR` (default `$ARES_DATA_DIR/knowledge`) — обычные `.md` с front matter,
-переносятся между машинами копированием каталога. Меняются только через `knowledge_*`-тулы.
+## Roles and orchestration
+Built-in default roles: `orchestrator`, `worker`, `reviewer`, `worker-very-smart`; role set, tools, prompts,
+models and delegation are configured by `roles.json`. Integration (non-builtin) tools are available to all
+roles; `delegate` is reserved. Default tool matrix:
+- `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge, workspace_list/read,
+  usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects,
+  knowledge_read/search/list/write, integrations_list, shell_exec (read-only use), `delegate`.
+  No self_write/self_commit/self_reset; self_branch only current/list.
+- `worker`, `worker-very-smart`: all read tools above + self_write/commit/reset, workspace_write,
+  task_set_projects, knowledge_write, self_push/self_merge, self_branch (all actions). No delegate by default.
+- `reviewer`: read tools, self_checks, self_branch current/list, workspace_list/read, usage_stats, web_fetch,
+  projects_list, project_get, task_current, shell_exec, knowledge_read/search/list, integrations_list.
+  No write tools, task_set_projects, self_push/self_merge, delegate.
+- `delegate({agent, description, prompt})`: available to a role with `can_delegate: true` only at
+  `depth < max_delegation_depth` (default 1 = only the root primary role delegates; 2+ = nested allowed)
+  and only to roles from `delegate_to` (dynamic enum). Subagent gets a clean context (its system prompt + prompt),
+  its own max steps (`max_steps`, default `ARES_MAX_STEPS`), its own provider/model/endpoint/key, its own session
+  with `role` and `parent_session_id`; subagent errors return `Error: ...` text and never crash the parent.
+- Workflow: plan → worker → reviewer → up to 2 worker revision rounds → escalate to worker-very-smart
+  (up to 2 rounds) → otherwise return to the user with exact file/line, blocking finding and reason.
+- Round limits and escalation live only in the orchestrator prompt (LLM-driven). Enforced in code:
+  path guards and write-protected dirs (not configurable), delegate target/depth/role checks,
+  self_branch create/switch role restriction, self_checks before merge, per-role max_steps.
+- Events with `role`: `assistant_text`, `tool_start`, `tool_result`, `subagent_start`/`subagent_end`,
+  `done`, `error`; `OnEvent` callback. Headless `run` prints `[role]` lines and a final usage summary.
 
-## Роли и оркестрация
-Роли: встроенные дефолты — `orchestrator`, `worker`, `reviewer`, `worker-very-smart`; набор, тулы,
-промпты, модели и делегирование настраиваются `roles.json` (см. ниже). **Дефолтная** матрица тулов
-(переопределяется конфигом; интеграционные тулы доступны всем ролям, имя `delegate` зарезервировано):
-- `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge, knowledge_read/search/list/write,
-  integrations_list, shell_exec (только чтение), `delegate`. НЕТ self_write/self_commit/self_reset.
-  self_branch у orchestrator только `current`/`list`.
-- `worker` и `worker-very-smart`: всё из чтения + self_write/commit/reset, self_branch (все действия),
-  self_push, self_merge, knowledge_*, shell_exec, integrations_list. БЕЗ delegate (по умолчанию).
-- `reviewer`: чтение, self_checks, self_branch (только current/list), shell_exec, knowledge_read/search/list,
-  integrations_list. БЕЗ записи, self_push, self_merge, delegate.
-- `delegate({agent, description, prompt})`: доступен роли с `can_delegate: true` только на глубине
-  `depth < max_delegation_depth` (default 1 — делегирует только корневая роль; 2+ — вложенность
-  разрешена) и только в роли из `delegate_to` (enum параметра `agent` динамический). Субагент получает
-  только свой системный промпт + prompt (чистый контекст), свой лимит шагов роли (`max_steps`,
-  default `ARES_MAX_STEPS`), свою модель/baseUrl/ключ по роли, отдельную сессию с `role` и
-  `parent_session_id`; ошибка субагента возвращается текстом `Error: ...` и не роняет родителя.
-- Сценарий: план → worker → reviewer → до 2 раундов доработки worker → эскалация на worker-very-smart
-  (до 2 раундов) → иначе возврат пользователю с точным файлом/строкой, блокирующим замечанием и причиной.
-- Лимиты раундов и эскалация — только правила в системном промпте (LLM-driven).
-  Жёстко в коде: guard'ы путей и запреты записи в защищённые каталоги (не отключаются конфигом),
-  проверка `delegate_to`/глубины/наличия роли, `self_branch` create/switch только не-orchestrator/
-  не-reviewer, `self_checks` перед merge, `max_steps` роли.
-- События цикла с полем `role`: `assistant_text`, `tool_start`, `tool_result`,
-  `subagent_start`/`subagent_end`, `done`, `error`; callback `OnEvent`. Headless `run` печатает `[роль]`.
+### Configurable roles (`roles.json`)
+- Lookup: `ARES_ROLES_FILE` (must exist; relative paths resolved from the ARES root) → `<root>/roles.json`
+  → `$ARES_DATA_DIR/roles.json`. No file → built-in defaults. `roles.json` is gitignored (personal);
+  example — `roles.example.json`.
+- Schema: `primary` (default `orchestrator`; role for `ares run`, `--session` requires role == primary),
+  `max_delegation_depth` (default 1), `replace_defaults` (default false), `roles.<name>`: `description`,
+  `provider` (`openai` | `anthropic`), `model`, `base_url`, `api_key_env`, `reasoning_effort` (`low|medium|high`),
+  `system_prompt`, `tools`, `can_delegate` (default false), `delegate_to`, `max_steps` (default `ARES_MAX_STEPS`).
+- Merge: by default file roles merge with built-ins by name (only specified fields override); a new role must
+  have `system_prompt` and `tools`; `replace_defaults: true` keeps only file roles and requires `primary`.
+- `tools`: names of registered tools, validated after the tool list (including integrations) is built;
+  unknown name → load error; `"*"` — all registered tools except `delegate`; `delegate` must not be listed
+  (controlled by `can_delegate`). Integration tools remain available to all roles.
+- `delegate_to`: default all other roles (built-in orchestrator: `worker`, `reviewer`, `worker-very-smart`);
+  explicit `[]` means nobody; targets are validated.
+- Model/provider/effort resolution priority: role env (`ARES_<UPPER_NAME>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT`;
+  for `worker-very-smart` also legacy `ARES_VERY_SMART_*`; custom role `code-reviewer` → `CODE_REVIEWER`)
+  > `roles.json` > global env (`ARES_PROVIDER`, `ARES_MODEL`, `ARES_BASE_URL`, `ARES_REASONING_EFFORT`,
+  `AI_API_KEY`/`ARES_API_KEY`) > provider defaults (openai: deepseek-flash / https://api.deepseek.com;
+  anthropic: claude-sonnet-4-5 / https://api.anthropic.com). API key: `api_key_env` env → `ARES_<ROLE>_API_KEY`
+  → global; keys are never stored in `roles.json` or printed.
+- Prompts: custom `system_prompt` is used as-is + a brief runtime block (root, workspace, knowledge, repo
+  provenance, roles, delegation, self-update rules) in `ARES_LANG`; built-in default prompts are EN primary
+  and RU translation; integration prompts are appended in both cases.
+- `ares roles [--json]` — source, primary, roles, model/provider/base URL/reasoning effort (no keys), tools,
+  can_delegate/delegate_to, max_steps; validation errors → clear message and non-zero exit.
 
-### Настраиваемые роли (roles.json)
-- Поиск файла: `ARES_ROLES_FILE` (если задан — обязан существовать, иначе ошибка) → `<корень>/roles.json`
-  → `$ARES_DATA_DIR/roles.json`. Файла нет → встроенные дефолты. `roles.json` в `.gitignore` (личное,
-  не в upstream); пример — `roles.example.json`. `roles` в корне можно загрузить локально.
-- Схема: `primary` (default `orchestrator`; роль для `ares run`/чата, `--session` проверяет роль == primary),
-  `max_delegation_depth` (default 1), `replace_defaults` (default false), `roles.<имя>`:
-  `description`, `model`, `base_url`, `api_key_env`, `system_prompt`, `tools`, `can_delegate` (default false),
-  `delegate_to`, `max_steps` (default `ARES_MAX_STEPS`).
-- Слияние: по умолчанию роли файла мерджатся со встроенными по имени (переопределяются только указанные
-  поля); новая роль обязана иметь `system_prompt` и `tools`; `replace_defaults: true` — только роли из
-  файла, `primary` обязателен.
-- `tools`: список имён тулов (валидируется после сборки списка тулов, включая интеграционные; неизвестное
-  имя → ошибка загрузки); `"*"` — все зарегистрированные тулы кроме `delegate`; `delegate` в `tools` не
-  указывается (управляется `can_delegate`). Интеграционные (не встроенные) тулы по-прежнему доступны
-  всем ролям, кроме `delegate`.
-- `delegate_to`: по умолчанию все остальные роли (у встроенного orchestrator — `worker`, `reviewer`,
-  `worker-very-smart`); валидируется, что цели существуют.
-- Модели/endpoint/ключ: приоритет env-переопределения роли (`ARES_<UPPER_NAME>_MODEL`/`_BASE_URL`/`_API_KEY`,
-  для `worker-very-smart` также legacy `ARES_VERY_SMART_*`; кастомная роль `code-reviewer` → `CODE_REVIEWER`)
-  > `roles.json` > встроенные дефолты > глобальные `ARES_MODEL`/`ARES_BASE_URL`/`DEEPSEEK_API_KEY`/`ARES_API_KEY`.
-  Ключ: env из `api_key_env` → `ARES_<ROLE>_API_KEY` → глобальный; ключи в файл не пишутся.
-- Промпты: пользовательский `system_prompt` используется как есть + краткий runtime-блок (корень, знания,
-  происхождение сборки/форк, список ролей, делегирование, правила самообновления); встроенные дефолтные
-  промпты адаптированы под ARES; промпты интеграций добавляются в обоих случаях.
-- `ares roles [--json]` — источник конфига, primary, роли, модели/endpoint (без ключей), тулы,
-  can_delegate/delegate_to, max_steps; ошибки валидации → понятный текст и ненулевой exit.
+## Workspace, usage, web_fetch
+- `--workspace <dir>` (default cwd; `ARES_WORKSPACE`; must exist; normalized to absolute) = task workspace,
+  separate from the ARES repository. `workspace_list/read` (orchestrator, reviewer, workers) and
+  `workspace_write` (workers only) are restricted to the workspace (lexical + real path; symlink/junction
+  escapes denied; Windows case-insensitive); write forbidden to `.git`, `.env*` (any name starting with
+  `.env`) and the actual dataDir/knowledgeDir (real paths, including junction intersections); atomic writes,
+  parent dirs created. `shell_exec` runs in the workspace by default; explicit `cwd` must exist and be inside
+  the workspace OR the ARES root (guards as above).
+- Usage: every successful LLM call appends a record to `$ARES_DATA_DIR/sessions/<sessionID>.usage.jsonl`
+  (session_id, role, provider, model, reasoning_effort, prompt/completion/reasoning/total tokens, duration_ms,
+  timestamp, cache fields). `usage_stats({})` (all roles, read-only) returns compact JSON aggregated over the
+  current session and all descendant sessions recursively (totals, by_role, by_model, by_provider,
+  by_reasoning_effort, started_at/ended_at). Headless `run` prints a final usage summary.
+- `web_fetch({url, max_chars?})` (all roles, included in `"*"`): HTTP(S) GET via net/http, 20 s timeout,
+  max 10 redirects, response body capped at 2 MB, text truncated to `max_chars` (default 20000); validates
+  http/https; returns status, content-type and text; secrets redacted.
 
-## Самообновление, ветки эволюции, push и merge
-1. Код ARES правят только worker / worker-very-smart: `self_branch` → `self_write` → `self_checks`
-   → `self_commit`. Зелёные проверки → коммит; красные → исправить или `self_reset`.
-2. Эволюция — только через ветку эволюции (`self_branch create`, по умолчанию
-   `evolution/<timestamp>-<hex>`). Прямые коммиты в `main`/`master` для эволюции запрещены.
-3. Без явной приёмки reviewer задача не выполнена; reviewer файлы не меняет.
-4. Финализация после явной приёмки reviewer и зелёных проверок, только по явной просьбе/согласию
-   пользователя: `self_push({target, branch: <ветка эволюции>})` → `self_merge({branch, push_target: <target>})`.
-   `self_merge` сам запускает `go build/vet/test` на ветке `branch`, переключается на `into`
-   (по умолчанию `main`, иначе `master`), делает `git merge --no-ff`, при конфликте `git merge --abort`;
-   с `push_target` после мерджа пушит целевую ветку. Ошибка push после мерджа сообщает, что мердж
-   выполнен локально (не откатывается молча).
-5. `self_push({target, branch?})`: `target` = `distribution` (репозиторий, из которого собран ARES:
-   buildinfo.Repository / `ARES_GITHUB_REPO` → fallback origin), `origin`, `owner/repo` (GitHub),
-   полный git URL, `file://` или существующий локальный путь (bare-репо для тестов). Требует чистого
-   дерева, без force, `GIT_TERMINAL_PROMPT=0`, таймаут; userinfo в URL маскируется в выводе.
-6. Запрещено писать в `.env*`, `.git`, `node_modules`, `data/` первым сегментом, а также в фактические
-   `dataDir`/`knowledgeDir` из конфига (читать можно). data/ меняется только через knowledge-тулы.
-   Guard путей: только внутри корня ARES — лексически и по реальному пути (`EvalSymlinks` ближайшего
-   существующего предка; сравнение без учёта регистра на Windows); symlink/junction наружу запрещён
-   для self_read/self_list/self_write и `shell_exec` cwd; junction внутри корня на защищённый каталог
-   не обходит запрет (проверка по реальному пути относительно реального корня); запись в
-   существующий symlink запрещена; `self_write` атомарен (tmp+rename, создаёт каталоги).
-7. `self_checks`: `go build ./...` + `go vet ./...` + `go test ./...` в корне (ищет `go` в PATH,
-   `GOROOT`, `C:\Program Files\Go\bin\go.exe`), таймаут 5 мин, вывод усечён ~12 КБ; без Go — ошибка-подсказка.
-8. `shell_exec({command, cwd?, timeout_ms?})`: Windows — `powershell -NoProfile -NonInteractive -Command`
-   с UTF-8 output encoding, иначе `sh -c`; cwd через тот же guard; таймаут с убийством дерева процессов;
-   вывод усечён и замаскирован.
+## Projects and tasks
+- **Projects** (`$ARES_DATA_DIR/projects.json`, atomic write, mutex): `name` (slug `[a-z0-9_-]`),
+  `description`, `paths` (1+ existing absolute normalized folders), `vcs` (`git`/`svn`/`unknown`,
+  detected from `.git`/`.svn`), `created_at`/`updated_at`. CLI: `ares projects add <name> --path <dir>
+  [--path <dir>...] [--description ...]`, `list [--json]`, `show <name>`, `remove <name>`.
+  Agents cannot create projects/tasks (users do via CLI/UI; evolution may add this later).
+- **Tasks** (`$ARES_DATA_DIR/tasks/<id>.json`, atomic, mutex): `id`, `title`, `description`, `source`
+  (`manual` | `file` | integration name), `source_ref` (file path/URL/external id), `projects` (0..N names),
+  `status` (`open` | `in_progress` | `done`), `created_at`/`updated_at`, `session_ids`. Sessions carry
+  `task_id` (omitted when empty). `ares run`: `--task-file <path>` reads task text from a file (source
+  `file`, `source_ref` = absolute path; positional `<task>` then optional and appended as clarification);
+  `--project <name>` (repeatable) attaches projects; without `--project`, a registered project whose path
+  equals the workspace is attached automatically. Workspace priority: explicit `--workspace` /
+  `ARES_WORKSPACE` > first path of the first `--project` > cwd. A new run creates a task and links it to
+  the orchestrator session; `--session` continues the session's task (and re-applies explicit `--project`).
+- Agent tools: `projects_list`, `project_get`, `task_current` (current task incl. for a subagent — task of
+  its root session; task + linked projects with paths), `task_set_projects({projects, reason?})` (reassign
+  or detach with `[]`, validates projects exist; orchestrator/worker/very-smart only, reviewer read-only).
+  The runtime prompt block of all roles includes the current task and attached projects plus guidance:
+  work primarily in the context of attached projects, use `task_set_projects` to attach/reassign after
+  analysis, do not modify project sources without explicit need/request, put the task result in the workspace.
+- Task sources are integration-agnostic: source integrations (Redmine/Jira/email/notifications) register
+  their own tools via `integrations/` (`RegisterTool`) and can use knowledge tools; no separate API is required.
 
-## Происхождение сборки (buildinfo) и форки
-- `internal/buildinfo`: переменные `Repository` (GitHub `owner/repo`, откуда собран бинарь),
-  `Upstream` (исходный дистрибутив форка), `Version`, `Commit`; задаются на сборке:
-  `-ldflags "-X ares/internal/buildinfo.Repository=owner/repo ..."` (см. `scripts/build.ps1`).
-- Fallback без ldflags: `Repository` — `ARES_GITHUB_REPO` → buildinfo → git remote `origin`
-  (нормализация `git@github.com:o/r.git`, `https://github.com/o/r(.git)`, `ssh://...` → `o/r`);
-  `Upstream` — `ARES_UPSTREAM_REPO` → buildinfo → remote `upstream`; версия — buildinfo → `git describe` → `dev`;
-  коммит — buildinfo → `git rev-parse --short HEAD`. Env переопределяет buildinfo.
+## Self-update, evolution branches, push and merge
+1. Only worker / worker-very-smart edit ARES code: `self_branch` → `self_write` → `self_checks` → `self_commit`.
+   Green checks → commit; red → fix or `self_reset`. Never commit broken code.
+2. Evolution goes only through an evolution branch (`self_branch create`, default `evolution/<timestamp>-<hex>`).
+   Direct commits to `main`/`master` for evolution are forbidden.
+3. No task is done without explicit reviewer acceptance; reviewer never modifies files.
+4. Finalization after explicit reviewer acceptance and green checks, only on explicit user request/consent:
+   `self_push({target, branch: <evolution branch>})` → `self_merge({branch, push_target: <target>})`.
+   `self_merge` runs `go build/vet/test` on `branch`, switches to `into` (default `main`, else `master`),
+   runs `git merge --no-ff -m "merge: evolution branch <branch>"`; on conflict `git merge --abort` (main
+   unchanged); on failed checks before merge it returns to the original branch (best effort); with
+   `push_target` it pushes the target branch after merging; a push failure reports that the merge happened
+   locally (no silent rollback).
+5. `self_push({target, branch?})`: `target` = `distribution` (repo ARES was built from:
+   buildinfo.Repository / `ARES_GITHUB_REPO` → origin fallback), `origin`, `owner/repo` (GitHub),
+   full git URL / `git@`, `file://`, or existing local path (bare repo for tests). Requires a clean tree,
+   no force, `GIT_TERMINAL_PROMPT=0`, 120 s timeout; URL userinfo is masked in output.
+6. Write-protected: `.env*` (any basename starting with `.env`, e.g. `.env`/`.env.local`/`.envrc`), `.git`,
+   `node_modules` (any segment), `data` as first segment, and the actual `dataDir`/`knowledgeDir`
+   (reading is allowed). Path guards resolve the real path component-wise via `os.Readlink` (Windows
+   `filepath.EvalSymlinks` does not resolve junctions), so symlinks/junctions escaping the root or pointing
+   to protected dirs are denied; writes to existing symlink targets are denied; `self_write` is atomic
+   (tmp+rename, creates parents). Guards cannot be disabled by config.
+7. `self_checks`: `go build ./...` + `go vet ./...` + `go test ./...` in the root (finds `go` in PATH,
+   `GOROOT`, `C:\Program Files\Go\bin\go.exe`), 5 min timeout per run, ~12 KB truncated output; missing Go →
+   error with a hint.
+8. `shell_exec({command, cwd?, timeout_ms?})`: Windows `powershell -NoProfile -NonInteractive -Command` with
+   UTF-8 output encoding, otherwise `sh -c`; timeout kills the process tree; output truncated and redacted.
+
+## Build provenance (buildinfo) and forks
+- `internal/buildinfo`: `Repository` (GitHub `owner/repo` the binary was built from), `Upstream` (original
+  distribution for forks), `Version` (default empty → `git describe` → `dev`), `Commit`; set at build with
+  `-ldflags "-X ares/internal/buildinfo.<Var>=..."` (see `scripts/build.ps1`).
+- Normalization: `git@github.com:o/r.git`, `https://github.com/o/r(.git)`, `ssh://...`, `git://...`,
+  `github.com/o/r` → `o/r`; non-GitHub URLs/local paths are kept as-is (or empty where a GitHub repo is required).
 - `buildinfo.Resolve(ctx, rootDir)` → `Distribution` (Repository → origin), `OriginURL`, `UpstreamURL`,
-  `Branch`; строка о происхождении добавляется в системный промпт всех ролей («ARES собран из
-  GitHub-репозитория …; origin: …; upstream: …»), чтобы агент осознавал форк и цель пуша.
-- `ares version` / `ares --version` печатает Version, Commit, Repository, Upstream.
-- `scripts/build.ps1` собирает `bin/ares.exe` с `-s -w` и `-X` для buildinfo; не-GitHub remote →
-  Repository пустой, сборка не падает.
+  `Branch`; a provenance line (masked URLs) is added to every role's prompt; `ares version` prints
+  Version/Commit/Repository/Upstream (masked).
+- `scripts/build.ps1` builds `bin/ares.exe` with `-s -w` and `-X` for buildinfo; non-GitHub remote →
+  Repository empty, build succeeds.
 
-## Интеграции
-Новый файл `integrations/<name>.go` (package `integrations`) с `func init() { RegisterTool(...) }`
-и/или `RegisterPrompt(...)`; без правок ядра, только stdlib. Контракт и пример — `integrations/README.md`.
-`self_checks` собирает бинарь с новым файлом; тул `integrations_list` показывает зарегистрированные
-интеграционные тулы и число промптов. Имя `delegate` зарезервировано; дубликаты имён игнорируются.
+## Integrations
+A new integration is `integrations/<name>.go` (package `integrations`) with
+`func init() { RegisterTool(...) }` and/or `RegisterPrompt(...)`; no core changes, stdlib only.
+Contract and example — `integrations/README.md`. `RegisterTool` panics on an empty name or missing Execute;
+duplicates are silently ignored (first registered wins; integration tools colliding with built-ins or
+`delegate` are skipped). `self_checks` compiles the binary with new files; `integrations_list` shows
+registered integration tools/prompts.
 
-## Окружение (см. `.env.example`)
-`DEEPSEEK_API_KEY` (или `ARES_API_KEY`), `ARES_MODEL` (`deepseek-chat`, orchestrator),
-`ARES_BASE_URL` (`https://api.deepseek.com`), `ARES_WORKER_MODEL` / `ARES_REVIEWER_MODEL` /
-`ARES_VERY_SMART_MODEL` (fallback на `ARES_MODEL`), `ARES_<ORCHESTRATOR|WORKER|REVIEWER|VERY_SMART>_BASE_URL`
-/ `_API_KEY` (fallback на глобальные), `ARES_DATA_DIR` (`./data` от корня ARES),
-`ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_MAX_STEPS` (25), `ARES_PORT` (5887),
-`ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`.
-`.env` из корня ARES загружается без перетирания существующих env; `.env` в git не попадает.
+## Documentation and i18n rules
+- `changelog.md` (RU + EN): every ARES change must add an entry; describe key changes in detail, minor ones briefly.
+- `readme.md` (RU + EN, lowercase filename): keep it current with capabilities, commands, env vars, providers,
+  roles, workspace, usage, web_fetch, self-update, etc.
+- `AGENTS.md` is English only. Worker/very-smart update changelog.md/readme.md when changing behavior;
+  orchestrator and reviewer verify they are updated.
+- ARES user-facing strings and default prompts follow `ARES_LANG` (en default, ru translation); tool
+  descriptions/JSON schemas may stay English.
 
-## Тесты
-`*_test.go` на `testing`, без сети (httptest/временные каталоги, git и go — локально): config/.env,
-LLM-клиент (tool_calls, ошибки, таймаут с зависшим телом, fallback id), storage (сессии/сообщения/
-каскад/битые строки/большие строки), knowledge, guard путей self (регистр, `..`, абсолютные пути,
-symlink/junction наружу и внутрь на защищённые каталоги, кастомные dataDir/knowledgeDir), shell_exec,
-redact/MaskURL, selfupdate (git-обёртки, ветки, push в bare/file://), self_checks/self_merge на
-маленьком temp go-модуле (зелёный, красные тесты/сборка, конфликт → abort, push_target), buildinfo,
-конфигурируемые роли (дефолты без файла, частичный merge, новая роль и primary, replace_defaults,
-`"*"`, неизвестный тул, delegate_to/can_delegate, max_delegation_depth 1 и 2, приоритет env,
-api_key_env, поиск/ошибки файла, `ares roles`), оркестрация (delegate, чистый контекст, дефолтная
-матрица тулов, роли/модели, ошибки субагента, лимит шагов, сценарий worker→reviewer→very-smart,
-события, сессии, маскирование секретов).
+## Environment (see `.env.example`)
+`AI_API_KEY` (or `ARES_API_KEY`; optional — empty = no auth header), `ARES_PROVIDER` (`openai` default |
+`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
+`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LANG` (`en` default | `ru`),
+`ARES_WORKER_MODEL` / `ARES_REVIEWER_MODEL` / `ARES_VERY_SMART_MODEL`,
+`ARES_<ORCHESTRATOR|WORKER|REVIEWER|VERY_SMART>_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_REASONING_EFFORT`
+(fallback to globals; custom roles use `ARES_<UPPER_NAME>_*`), `ARES_DATA_DIR` (`./data` from ARES root),
+`ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887),
+`ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`. `.env` in the ARES root
+is loaded without overriding existing env; `.env` and `roles.json` are not committed.
+
+## Tests
+`*_test.go` with `testing`, no network (httptest/temp dirs; local git/go): config/.env/lang, i18n en/ru,
+LLM client (OpenAI + Anthropic request/response mapping, tool loop, empty key, 401/403 hints, timeout on
+hung body, fallback ids, usage incl. reasoning/cache), storage (sessions/messages/cascade/broken lines/
+large lines/usage), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
+escapes and protected-dir junctions, custom dataDir/knowledgeDir, `.env*` incl. `.envrc`), shell_exec,
+redact/MaskURL, selfupdate (git wrappers, branches, push to bare/file://, merge with checks/conflict/abort/
+push target), buildinfo (fallback, masking), configurable roles (defaults, merge, custom role/primary,
+replace_defaults, `"*"`, unknown tool, delegate_to incl. `[]`, max_delegation_depth 1/2, env priority,
+api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation), setup wizard (interactive fake
+stdin/out, non-interactive, flags, .env preservation, language), CLI (`roles`, help, version masking,
+`--workspace`, summary formatter), web_fetch, usage_stats, orchestration (delegate, clean context, default
+matrix, models/providers, subagent errors, step limits, worker→reviewer→very-smart scenario, events,
+sessions, secret masking).
