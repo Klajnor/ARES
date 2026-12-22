@@ -7,8 +7,10 @@ ARES (Autonomous Recursive Evolving System); Russian name — **АРЭС** (Ав
 эволюционирующая система), used in all Russian texts/prompts. ARES is a self-evolving agent assistant for work tasks:
 email, issue trackers (Redmine etc.), source analysis (Git/SVN), portable knowledge store,
 self-update (full autopilot: the agent edits its own code, runs checks, commits, pushes and merges an
-evolution branch). TUI/web are stage 2. LLM providers: OpenAI-compatible `/chat/completions`
-(DeepSeek/OpenAI/Ollama/other) and Anthropic Messages API. Integrations are written by the agent itself.
+evolution branch). Interfaces: headless `run`, line-based TUI, local web UI, `doctor`, `setup-go`;
+agents can install the Go SDK themselves via the `go_sdk` tool. LLM providers: OpenAI-compatible
+`/chat/completions` (DeepSeek/OpenAI/Ollama/other) and Anthropic Messages API. Integrations are
+written by the agent itself.
 
 ## Stack and commands
 - Go 1.27, standard library only, no cgo, no third-party dependencies (`go.mod`: `module ares`).
@@ -16,17 +18,43 @@ evolution branch). TUI/web are stage 2. LLM providers: OpenAI-compatible `/chat/
   `$env:Path = "C:\Program Files\Go\bin;$env:Path"`.
 - `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .`.
   Single test: `go test ./internal/... -run TestName`.
+  Interactive TUI: `ares` or `ares tui [--workspace <dir>] [--project <name>]...`.
+  Web UI: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default `http://127.0.0.1:5887`).
+  Diagnostics: `ares doctor [--json]`; Go SDK bootstrap: `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]`.
   Run: `go run ./cmd/ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]...`.
   Projects: `ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects remove <name>`.
   Connection wizard: `go run ./cmd/ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K] [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]`.
   Roles: `ares roles [--json]`. Version: `ares version` / `--version`. Help: `--help`.
+  Agent tools (for self-setup): `go_sdk({action:"status"|"install", version?})`, plus `doctor`/`setup-go` for humans.
   Build with provenance: `powershell -File scripts/build.ps1` → `bin/ares.exe`.
 - Plain `go build ./...` works without ldflags: buildinfo derives Repository/Upstream/Version/Commit
   from git (remotes `origin`/`upstream`, `git describe`, `git rev-parse --short HEAD`) and env.
 
 ## Layout
 - `cmd/ares/main.go` — entry point; imports `_ "ares/integrations"` (all integration files compile into the binary).
-- `internal/cli/` — CLI: `run`, `setup`, `roles`, `version`, `web` (stub, stage 2), `--help`.
+- `internal/cli/` — CLI: no-arg TUI, `tui`, `run`, `web`, `doctor`, `setup-go`, `setup`, `roles`, `projects`, `version`, `--help`.
+- `internal/app/` — shared runtime assembly for CLI/TUI/web: config/roles/tools/store, workspace/projects
+  resolution, `PrepareRun` (task/session linking logic shared by `run`, TUI and web).
+- `internal/interfaces/tui/` — line-based TUI (bufio, ANSI colors only on real TTY and without non-empty
+  `NO_COLOR`; Windows terminal detection via `GetConsoleMode` in `internal/term`). Commands `/help`, `/new`,
+  `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/quit`; events printed per role; usage summary
+  after each turn; pure exported helpers `ParseCommand`, `FormatEvent`, `ColorEnabled`, `FormatUsageSummary`.
+- `internal/interfaces/web/` — local web UI: `//go:embed static/*` (index.html, style.css, app.js; dark
+  theme, responsive, no CDN, both en/ru dictionaries in JS, DOM built with `textContent` only), JSON API
+  (`/api/health`, `/api/sessions[...]`, `/api/sessions/:id/messages` SSE, `/api/knowledge[/:id]`,
+  `/api/projects`, `/api/task?session_id=`), static only from embed (never from disk; traversal → 404).
+  Binds only the given host (default loopback `127.0.0.1`), no authentication (local interface); graceful
+  shutdown on SIGINT/SIGTERM via `signal.NotifyContext`. Client disconnect cancels the turn context.
+- `internal/sdk/` — Go SDK detection and bootstrap: `Detect()` (PATH, then standard locations incl.
+  `C:\Program Files\Go\bin\go.exe`, `%LOCALAPPDATA%\Programs\Go\bin`, `%USERPROFILE%\sdk\go\bin`,
+  `~/.ares/sdk/go/bin`), `Install`/`Ensure` (fetch `https://go.dev/dl/?mode=json`, pick latest stable or
+  requested version, download zip/tar.gz with SHA256 verification, safe extraction protecting against
+  zip-slip/tar-slip and size limits into `<dir>/go/bin/go(.exe)`, add `<dir>/go/bin` to the user PATH on
+  Windows via PowerShell without duplicates, print instructions on Unix/--no-path). Knobs: `ARES_GO_DL_URL`
+  (mirror/test base URL), `ARES_GO_SDK_DIR` (default install dir override), `ARES_GO_NO_PATH=1` (do not
+  modify PATH — used by tests).
+- `internal/term/` — real terminal detection (`syscall.GetConsoleMode` on Windows so NUL/pipes are not
+  treated as a terminal; char device on Unix).
 - `internal/config/` — env + own `.env` parser (never overrides existing env), global settings
   (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits),
   ARES root lookup. Root = walk up from cwd for `go.mod` with `module ares`; else walk up from the
@@ -71,21 +99,26 @@ evolution branch). TUI/web are stage 2. LLM providers: OpenAI-compatible `/chat/
 - `integrations/` — Go package: `registry.go` (`RegisterTool`, `RegisterPrompt`, `Tools`, `Prompts`, `ListTool`)
   and `README.md`. New integration = new `.go` file in this directory with `func init()`.
 - `scripts/build.ps1`, `roles.example.json`, `changelog.md`, `readme.md`, `.env.example`, `.gitignore`.
-- Stage 2 (not yet): TUI, web, `doctor`, `setup-go`, `go_sdk` tool.
+- Go SDK bootstrap for self-evolution: `ares doctor [--json]` (exit 1 on critical problems: missing Go
+  SDK, missing git, invalid roles config), `ares setup-go [--version] [--dir] [--no-path] [--force] [--yes]`,
+  tool `go_sdk({action:"status"|"install", version?})` (status all roles, install orchestrator/worker/
+  worker-very-smart — reviewer only status; get user consent before install). The runtime prompt block of
+  all roles includes the Go SDK status and a hint to suggest `go_sdk` install / `ares setup-go` when missing.
 
 ## Roles and orchestration
 Built-in default roles: `orchestrator`, `worker`, `reviewer`, `worker-very-smart`; role set, tools, prompts,
 models and delegation are configured by `roles.json`. Integration (non-builtin) tools are available to all
 roles; `delegate` is reserved. Default tool matrix:
 - `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge, workspace_list/read,
-  usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects,
+  usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, go_sdk (status+install),
   knowledge_read/search/list/write, integrations_list, shell_exec (read-only use), `delegate`.
   No self_write/self_commit/self_reset; self_branch only current/list.
 - `worker`, `worker-very-smart`: all read tools above + self_write/commit/reset, workspace_write,
   task_set_projects, knowledge_write, self_push/self_merge, self_branch (all actions). No delegate by default.
 - `reviewer`: read tools, self_checks, self_branch current/list, workspace_list/read, usage_stats, web_fetch,
-  projects_list, project_get, task_current, shell_exec, knowledge_read/search/list, integrations_list.
-  No write tools, task_set_projects, self_push/self_merge, delegate.
+  projects_list, project_get, task_current, go_sdk (status only — install rejected in the tool),
+  shell_exec, knowledge_read/search/list, integrations_list. No write tools, task_set_projects,
+  self_push/self_merge, delegate.
 - `delegate({agent, description, prompt})`: available to a role with `can_delegate: true` only at
   `depth < max_delegation_depth` (default 1 = only the root primary role delegates; 2+ = nested allowed)
   and only to roles from `delegate_to` (dynamic enum). Subagent gets a clean context (its system prompt + prompt),
@@ -142,6 +175,27 @@ roles; `delegate` is reserved. Default tool matrix:
 - `web_fetch({url, max_chars?})` (all roles, included in `"*"`): HTTP(S) GET via net/http, 20 s timeout,
   max 10 redirects, response body capped at 2 MB, text truncated to `max_chars` (default 20000); validates
   http/https; returns status, content-type and text; secrets redacted.
+
+## TUI, web, doctor, Go SDK
+- TUI (`ares`, `ares tui`): primary-role chat using the existing file storage and `app.PrepareRun` (first
+  message of a new session creates a manual task, links it, auto-attaches projects by workspace). Commands
+  `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D exit).
+  Events are printed as they happen (assistant/tool/subagent/done/error) with truncation; LLM errors are
+  shown and the TUI continues; usage summary after each turn. Colors only on a real TTY without `NO_COLOR`.
+- Web (`ares web`): static SPA from `embed` (no CDN), dark responsive theme, both en/ru dictionaries;
+  sessions list/new/select, chat with SSE events (Enter sends, Shift+Enter newline, input locked while a
+  turn runs, autoscroll, errors shown), read-only Knowledge panel and Projects panel. API: `GET /api/health`
+  (`{ok, lang}`), `GET/POST /api/sessions`, `GET/DELETE /api/sessions/:id`, `POST /api/sessions/:id/messages`
+  (SSE `data: <json>\n\n`, first message creates/links the manual task), `GET /api/knowledge[/:id]`,
+  `GET /api/projects`, `GET /api/task?session_id=`. Errors are JSON `{error}` with proper statuses, secrets
+  redacted. Turns of one session are serialized; a client disconnect cancels the run context without
+  crashing the server. Only the configured host is bound (default loopback), no auth — local interface.
+- Doctor (`ares doctor [--json]`): Go SDK (path/version/source), git, config (masked base URL, key
+  presence only), roles (source/primary/validation), workspace, data/knowledge dirs, integration tool count,
+  build version/provenance; localized; exit 1 when critical (no Go SDK, no git, invalid roles); hint
+  `ares setup-go`.
+- Empty `.env` handling for TUI/web/run: `setup.EnsureConfigured` starts the wizard only on a real terminal
+  and otherwise fails with a hint to run `ares setup`.
 
 ## Projects and tasks
 - **Projects** (`$ARES_DATA_DIR/projects.json`, atomic write, mutex): `name` (slug `[a-z0-9_-]`),
@@ -222,8 +276,9 @@ registered integration tools/prompts.
   roles, workspace, usage, web_fetch, self-update, etc.
 - `AGENTS.md` is English only. Worker/very-smart update changelog.md/readme.md when changing behavior;
   orchestrator and reviewer verify they are updated.
-- ARES user-facing strings and default prompts follow `ARES_LANG` (en default, ru translation); tool
-  descriptions/JSON schemas may stay English.
+- ARES user-facing strings and default prompts follow `ARES_LANG` (en default, ru translation): CLI,
+  TUI, setup wizard, web UI dictionaries and web API errors, doctor, setup-go and role prompts. Tool
+  descriptions/JSON schemas may stay English; tool error texts are partially localized (stage 3 candidate).
 
 ## Environment (see `.env.example`)
 `AI_API_KEY` (or `ARES_API_KEY`; optional — empty = no auth header), `ARES_PROVIDER` (`openai` default |
@@ -233,8 +288,10 @@ registered integration tools/prompts.
 `ARES_<ORCHESTRATOR|WORKER|REVIEWER|VERY_SMART>_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_REASONING_EFFORT`
 (fallback to globals; custom roles use `ARES_<UPPER_NAME>_*`), `ARES_DATA_DIR` (`./data` from ARES root),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887),
-`ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`. `.env` in the ARES root
-is loaded without overriding existing env; `.env` and `roles.json` are not committed.
+`ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`.
+Go SDK bootstrap knobs: `ARES_GO_DL_URL` (download base, default `https://go.dev/dl`, mirrors/tests),
+`ARES_GO_SDK_DIR` (default install dir override), `ARES_GO_NO_PATH=1` (do not modify PATH, tests).
+`.env` in the ARES root is loaded without overriding existing env; `.env` and `roles.json` are not committed.
 
 ## Tests
 `*_test.go` with `testing`, no network (httptest/temp dirs; local git/go): config/.env/lang, i18n en/ru,
@@ -249,4 +306,9 @@ api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation), setup wiz
 stdin/out, non-interactive, flags, .env preservation, language), CLI (`roles`, help, version masking,
 `--workspace`, summary formatter), web_fetch, usage_stats, orchestration (delegate, clean context, default
 matrix, models/providers, subagent errors, step limits, worker→reviewer→very-smart scenario, events,
-sessions, secret masking).
+sessions, secret masking), TUI (command parsing, event formatting, NO_COLOR, fake stdin/out run with fake
+LLM, /new, /use, error resilience, ru localization), web (embed static, health, sessions CRUD/cascade, SSE
+turn with delegate→worker→answer, task creation, API validation/404/405, path traversal, knowledge/projects/
+task API, ru localization, real server on ephemeral port with graceful shutdown), SDK (detect, fake index
+install, SHA256 mismatch, zip/tar-slip, version not found, Ensure already installed), doctor (JSON critical
+failures, masked URL), setup-go with fake download server, go_sdk tool status/role checks.

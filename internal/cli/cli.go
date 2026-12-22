@@ -8,11 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
-	"ares/integrations"
 	"ares/internal/agent"
+	"ares/internal/app"
 	"ares/internal/buildinfo"
 	"ares/internal/config"
 	"ares/internal/fsutil"
@@ -21,8 +20,8 @@ import (
 	"ares/internal/security"
 	"ares/internal/setup"
 	"ares/internal/storage"
+	"ares/internal/term"
 	"ares/internal/tools"
-	"ares/internal/tools/builtin"
 )
 
 func helpText() string {
@@ -42,7 +41,7 @@ func Run(args []string) int {
 		fmt.Fprintf(os.Stderr, i18n.T(i18n.Lang(), "cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	if len(args) == 0 {
-		return defaultInterface()
+		return runTUI(nil)
 	}
 	switch args[0] {
 	case "--help", "-h", "help":
@@ -51,17 +50,22 @@ func Run(args []string) int {
 	case "--version", "-v", "version":
 		fmt.Println(versionText())
 		return 0
+	case "tui":
+		return runTUI(args[1:])
 	case "run":
 		return runHeadless(args[1:])
+	case "web":
+		return runWeb(args[1:])
+	case "doctor":
+		return runDoctor(args[1:])
+	case "setup-go":
+		return runSetupGo(args[1:])
 	case "roles":
 		return runRoles(args[1:])
 	case "setup":
 		return runSetup(args[1:])
 	case "projects":
 		return runProjects(args[1:])
-	case "web":
-		fmt.Println(t("cli.web.next"))
-		return 0
 	default:
 		fmt.Fprintf(os.Stderr, t("cli.error.unknownCommand")+"\n\n", args[0])
 		fmt.Println(helpText())
@@ -85,37 +89,9 @@ func versionText() string {
 	}, "\n")
 }
 
-func defaultInterface() int {
-	version := buildinfo.Resolve(context.Background(), config.FindRootDir()).Version
-	fmt.Println("ARES " + version)
-	fmt.Println(t("cli.default.tui"))
-	fmt.Println(t("cli.default.runHint"))
-	fmt.Println(t("cli.default.helpHint"))
-	return 0
-}
-
+// buildTools оставлен обёрткой для тестов/roles; сборка живёт в internal/app.
 func buildTools() []tools.Tool {
-	list := make([]tools.Tool, 0, 16)
-	list = append(list, builtin.KnowledgeTools()...)
-	list = append(list, builtin.SelfTools()...)
-	list = append(list, builtin.ShellTool())
-	list = append(list, builtin.WorkspaceTools()...)
-	list = append(list, builtin.UsageStatsTool())
-	list = append(list, builtin.WebFetchTool())
-	list = append(list, builtin.ProjectsTools()...)
-	list = append(list, integrations.ListTool())
-	seen := map[string]bool{"delegate": true}
-	for _, tool := range list {
-		seen[tool.Name] = true
-	}
-	for _, tool := range integrations.Tools() {
-		if seen[tool.Name] {
-			continue
-		}
-		seen[tool.Name] = true
-		list = append(list, tool)
-	}
-	return list
+	return app.BuildTools()
 }
 
 func printEvent(event agent.AgentEvent) {
@@ -269,87 +245,17 @@ func runHeadless(rest []string) int {
 		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	env := config.OSEnv()
-	cfg := config.LoadConfig(env, rootDir)
-	toolList := buildTools()
-	rolesCfg, err := roles.Load(&cfg, rootDir, env, roles.ToolNames(toolList))
+	rt, err := app.New(app.Options{RootDir: rootDir, Workspace: workspaceFlag, Projects: projectFlags, Env: env})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
 		return 1
 	}
-	primary := rolesCfg.Primary
-	primaryRole := rolesCfg.Role(primary)
+	primaryRole := rt.Roles.Role(rt.Primary)
 	if modelFlag != "" || providerFlag != "" {
 		if err := applyPrimaryOverrides(primaryRole, modelFlag, providerFlag); err != nil {
 			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
 			return 1
 		}
-	}
-	store := storage.New(cfg.DataDir)
-
-	// Проекты из --project (валидируются на существование).
-	projectList := make([]storage.Project, 0, len(projectFlags))
-	for _, name := range projectFlags {
-		name = strings.TrimSpace(name)
-		project, err := store.GetProject(name)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
-		if project == nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("projects.notFound", name))
-			return 1
-		}
-		projectList = append(projectList, *project)
-	}
-
-	// Workspace: явный --workspace/ARES_WORKSPACE > первая папка первого проекта > cwd.
-	workspaceRaw := strings.TrimSpace(workspaceFlag)
-	if workspaceRaw == "" {
-		workspaceRaw = strings.TrimSpace(env["ARES_WORKSPACE"])
-	}
-	var workspace string
-	if workspaceRaw != "" {
-		ws, err := resolveWorkspace(workspaceRaw, nil)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
-		workspace = ws
-	} else if len(projectList) > 0 {
-		// Путь проекта проверяется той же resolveWorkspace-логикой (существует и является каталогом).
-		ws, err := resolveWorkspace(projectList[0].Paths[0], nil)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
-		workspace = ws
-	} else {
-		ws, err := resolveWorkspace("", env)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
-		workspace = ws
-	}
-	// Если --project не задан, но workspace совпадает с путём зарегистрированного проекта — привязываем его.
-	if len(projectList) == 0 {
-		allProjects, err := store.ListProjects()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
-		for _, project := range allProjects {
-			for _, path := range project.Paths {
-				if samePath(path, workspace) {
-					projectList = append(projectList, project)
-					break
-				}
-			}
-		}
-	}
-	projectNames := make([]string, 0, len(projectList))
-	for _, project := range projectList {
-		projectNames = append(projectNames, project.Name)
 	}
 
 	// Текст задачи: --task-file (+ позиционный <task> как уточнение) или позиционный <task>.
@@ -357,7 +263,7 @@ func runHeadless(rest []string) int {
 	source := "manual"
 	sourceRef := ""
 	if taskFileFlag != "" {
-		taskPath, err := resolveTaskFile(taskFileFlag, workspace)
+		taskPath, err := app.ResolveTaskFile(taskFileFlag, rt.Workspace)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
 			return 1
@@ -375,108 +281,38 @@ func runHeadless(rest []string) int {
 		sourceRef = taskPath
 	}
 	safeTaskText := security.Redact(taskText)
-	title := agent.MakeSessionTitle(safeTaskText, 60)
-
-	var session *storage.Session
-	if sessionID != "" {
-		found, err := store.GetSession(sessionID)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
-		if found == nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.sessionNotFound", sessionID))
-			return 1
-		}
-		if found.Role != primary {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.sessionRole", found.ID, found.Role, primary))
-			return 1
-		}
-		session = found
+	title := ""
+	if strings.TrimSpace(safeTaskText) != "" {
+		title = agent.MakeSessionTitle(safeTaskText, 60)
 	}
-
-	// Задача: при --session продолжаем задачу сессии; иначе создаём новую и связываем с сессией.
-	var task *storage.Task
-	if session != nil && session.TaskID != "" {
-		existing, err := store.GetTask(session.TaskID)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
-		task = existing
+	var projectOverride []string
+	if len(projectFlags) > 0 {
+		projectOverride = projectFlags
 	}
-	if task == nil {
-		if strings.TrimSpace(safeTaskText) == "" {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.taskRequired"))
-			return 1
-		}
-		createdTask, err := store.CreateTask(storage.Task{Title: title, Description: safeTaskText, Source: source, SourceRef: sourceRef, Projects: projectNames})
-		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
-		task = &createdTask
-	} else if len(projectFlags) > 0 {
-		updated, err := store.SetTaskProjects(task.ID, projectFlags)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
-		task = updated
-	}
-
-	if session == nil {
-		created, err := store.CreateSessionWithTask(title, primary, "", task.ID)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
-		session = &created
-	} else if session.TaskID != task.ID {
-		// Привязываем задачу и при пустом TaskID, и при устаревшем/битом (файл задачи не найден).
-		session.TaskID = task.ID
-		if err := store.UpdateSession(*session); err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
-	}
-	if err := store.AddTaskSession(task.ID, session.ID); err != nil {
+	prep, err := rt.PrepareRun(sessionID, safeTaskText, source, sourceRef, title, projectOverride)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
 		return 1
 	}
+	session := prep.Session
 
-	tctx := tools.ToolContext{RootDir: rootDir, DataDir: cfg.DataDir, KnowledgeDir: cfg.KnowledgeDir, WorkspaceDir: workspace}
-	runInput := safeTaskText
-	if strings.TrimSpace(runInput) == "" {
-		runInput = security.Redact(task.Description)
-	}
-
-	system, err := agent.NewAgentSystem(agent.AgentSystemOptions{
-		Config:       &cfg,
-		Ctx:          tctx,
-		Storage:      store,
-		Tools:        toolList,
-		Roles:        rolesCfg,
-		Env:          env,
-		ExtraPrompts: integrations.Prompts(),
-		OnEvent:      printEvent,
-	})
+	system, err := rt.NewAgentSystem(printEvent)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
 		return 1
 	}
 
-	modelParts := make([]string, 0, len(rolesCfg.Order))
-	for _, name := range rolesCfg.Order {
-		modelParts = append(modelParts, fmt.Sprintf("%s=%s", name, rolesCfg.Role(name).Model))
+	modelParts := make([]string, 0, len(rt.Roles.Order))
+	for _, name := range rt.Roles.Order {
+		modelParts = append(modelParts, fmt.Sprintf("%s=%s", name, rt.Roles.Role(name).Model))
 	}
 	fmt.Printf(t("cli.banner")+"\n",
-		session.ID, session.Title, primary, primaryRole.Provider, primaryRole.Model, workspace, strings.Join(modelParts, ", "),
+		session.ID, session.Title, rt.Primary, primaryRole.Provider, primaryRole.Model, rt.Workspace, strings.Join(modelParts, ", "),
 	)
 
-	outcome, err := system.Run(context.Background(), agent.RoleName(primary), runInput, agent.RunOptions{SessionID: session.ID})
+	outcome, err := system.Run(context.Background(), agent.RoleName(rt.Primary), prep.Input, agent.RunOptions{SessionID: session.ID})
 	if err == nil && outcome != nil {
-		if stats, statsErr := store.UsageStats(session.ID); statsErr == nil {
+		if stats, statsErr := rt.Storage.UsageStats(session.ID); statsErr == nil {
 			fmt.Println(formatUsageSummary(stats))
 		}
 	}
@@ -489,13 +325,8 @@ func runHeadless(rest []string) int {
 	}
 	return 2
 }
-
 func isTerminal(f *os.File) bool {
-	if f == nil {
-		return false
-	}
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(f)
 }
 
 func defaultModelForProvider(provider string) string {
@@ -539,68 +370,10 @@ func applyPrimaryOverrides(rc *roles.RoleConfig, model, provider string) error {
 	return nil
 }
 
-// resolveWorkspace определяет рабочую папку задания: --workspace → ARES_WORKSPACE → cwd.
-// Относительный путь нормализуется от cwd; несуществующий/не-каталог — ошибка.
+// resolveWorkspace — обёртка над app.ResolveWorkspace (оставлена для тестов CLI).
 func resolveWorkspace(flagValue string, env map[string]string) (string, error) {
-	raw := strings.TrimSpace(flagValue)
-	if raw == "" {
-		raw = strings.TrimSpace(env["ARES_WORKSPACE"])
-	}
-	if raw == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return "", errors.New(t("workspace.error.cwd", err))
-		}
-		raw = cwd
-	}
-	abs, err := filepath.Abs(raw)
-	if err != nil {
-		return "", errors.New(t("workspace.error.abs", raw, err))
-	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		return "", errors.New(t("workspace.error.notFound", abs, err))
-	}
-	if !info.IsDir() {
-		return "", errors.New(t("workspace.error.notDir", abs))
-	}
-	return abs, nil
+	return app.ResolveWorkspace(flagValue, env)
 }
-
-func samePath(a, b string) bool {
-	ca, cb := filepath.Clean(a), filepath.Clean(b)
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(ca, cb)
-	}
-	return ca == cb
-}
-
-// resolveTaskFile находит файл задачи: абсолютный путь или относительный от cwd (затем от workspace).
-func resolveTaskFile(raw, workspace string) (string, error) {
-	candidates := []string{}
-	if filepath.IsAbs(raw) {
-		candidates = append(candidates, raw)
-	} else {
-		if abs, err := filepath.Abs(raw); err == nil {
-			candidates = append(candidates, abs)
-		}
-		if workspace != "" {
-			candidates = append(candidates, filepath.Join(workspace, raw))
-		}
-	}
-	for _, candidate := range candidates {
-		info, err := os.Stat(candidate)
-		if err != nil {
-			continue
-		}
-		if info.IsDir() {
-			return "", errors.New(t("taskfile.error.dir", raw))
-		}
-		return filepath.Clean(candidate), nil
-	}
-	return "", errors.New(t("taskfile.error.notFound", raw))
-}
-
 func formatProjectCLI(p storage.Project, full bool) string {
 	ru := i18n.Normalize(i18n.Lang()) == i18n.LangRU
 	desc := strings.TrimSpace(p.Description)

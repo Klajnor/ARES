@@ -1,0 +1,358 @@
+// Package app — общая сборка рантайма ARES (конфиг, роли, тулы, хранилище, workspace, задача/сессия)
+// для CLI, TUI и веб-интерфейса.
+package app
+
+import (
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"ares/integrations"
+	"ares/internal/agent"
+	"ares/internal/config"
+	"ares/internal/i18n"
+	"ares/internal/roles"
+	"ares/internal/security"
+	"ares/internal/storage"
+	"ares/internal/tools"
+	"ares/internal/tools/builtin"
+)
+
+// BuildTools собирает список тулов: встроенные + интеграционные (без дублей, delegate зарезервирован).
+func BuildTools() []tools.Tool {
+	list := make([]tools.Tool, 0, 24)
+	list = append(list, builtin.KnowledgeTools()...)
+	list = append(list, builtin.SelfTools()...)
+	list = append(list, builtin.ShellTool())
+	list = append(list, builtin.WorkspaceTools()...)
+	list = append(list, builtin.UsageStatsTool())
+	list = append(list, builtin.WebFetchTool())
+	list = append(list, builtin.ProjectsTools()...)
+	list = append(list, builtin.GoSDKTool())
+	list = append(list, integrations.ListTool())
+	seen := map[string]bool{"delegate": true}
+	for _, tool := range list {
+		seen[tool.Name] = true
+	}
+	for _, tool := range integrations.Tools() {
+		if seen[tool.Name] {
+			continue
+		}
+		seen[tool.Name] = true
+		list = append(list, tool)
+	}
+	return list
+}
+
+// SamePath сравнивает пути с учётом регистра на Windows.
+func SamePath(a, b string) bool {
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
+}
+
+// ResolveWorkspace определяет рабочую папку задания: явный аргумент → ARES_WORKSPACE → cwd.
+// Относительный путь нормализуется от cwd; несуществующий/не-каталог — ошибка.
+func ResolveWorkspace(flagValue string, env map[string]string) (string, error) {
+	lang := i18n.Lang()
+	raw := strings.TrimSpace(flagValue)
+	if raw == "" {
+		raw = strings.TrimSpace(env["ARES_WORKSPACE"])
+	}
+	if raw == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", errors.New(i18n.T(lang, "workspace.error.cwd", err))
+		}
+		raw = cwd
+	}
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", errors.New(i18n.T(lang, "workspace.error.abs", raw, err))
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", errors.New(i18n.T(lang, "workspace.error.notFound", abs, err))
+	}
+	if !info.IsDir() {
+		return "", errors.New(i18n.T(lang, "workspace.error.notDir", abs))
+	}
+	return abs, nil
+}
+
+// ResolveTaskFile находит файл задачи: абсолютный путь или относительный от cwd (затем от workspace).
+func ResolveTaskFile(raw, workspace string) (string, error) {
+	lang := i18n.Lang()
+	candidates := []string{}
+	if filepath.IsAbs(raw) {
+		candidates = append(candidates, raw)
+	} else {
+		if abs, err := filepath.Abs(raw); err == nil {
+			candidates = append(candidates, abs)
+		}
+		if workspace != "" {
+			candidates = append(candidates, filepath.Join(workspace, raw))
+		}
+	}
+	for _, candidate := range candidates {
+		info, err := os.Stat(candidate)
+		if err != nil {
+			continue
+		}
+		if info.IsDir() {
+			return "", errors.New(i18n.T(lang, "taskfile.error.dir", raw))
+		}
+		return filepath.Clean(candidate), nil
+	}
+	return "", errors.New(i18n.T(lang, "taskfile.error.notFound", raw))
+}
+
+// Options — параметры сборки рантайма.
+type Options struct {
+	RootDir   string
+	Workspace string
+	Projects  []string
+	// Env — окружение для конфига/ролей; nil = config.OSEnv().
+	Env map[string]string
+	// LLMFactory — переопределение LLM по ролям (тесты).
+	LLMFactory func(role agent.RoleName, model string) agent.LlmLike
+	// HTTPClient — инъекция http-клиента для LLM (тесты).
+	HTTPClient *http.Client
+}
+
+// Runtime — собранное ядро для интерфейсов (CLI/TUI/web).
+type Runtime struct {
+	RootDir     string
+	Config      config.Config
+	Env         map[string]string
+	Roles       *roles.Config
+	Storage     *storage.Store
+	Tools       []tools.Tool
+	Workspace   string
+	ProjectList []storage.Project
+	Tctx        tools.ToolContext
+	Primary     string
+
+	llmFactory   func(role agent.RoleName, model string) agent.LlmLike
+	httpClient   *http.Client
+	extraPrompts []string
+}
+
+// New собирает рантайм: конфиг, роли, тулы, хранилище, проекты/workspace.
+// .env должен быть уже загружен вызывающим (LoadDotEnv); мастер настройки запускают интерфейсы.
+func New(opts Options) (*Runtime, error) {
+	rootDir := strings.TrimSpace(opts.RootDir)
+	if rootDir == "" {
+		rootDir = config.FindRootDir()
+	}
+	env := opts.Env
+	if env == nil {
+		env = config.OSEnv()
+	}
+	cfg := config.LoadConfig(env, rootDir)
+	toolList := BuildTools()
+	rolesCfg, err := roles.Load(&cfg, rootDir, env, roles.ToolNames(toolList))
+	if err != nil {
+		return nil, err
+	}
+	store := storage.New(cfg.DataDir)
+
+	projectList := make([]storage.Project, 0, len(opts.Projects))
+	for _, name := range opts.Projects {
+		name = strings.TrimSpace(name)
+		project, err := store.GetProject(name)
+		if err != nil {
+			return nil, err
+		}
+		if project == nil {
+			return nil, errors.New(i18n.T(i18n.Lang(), "projects.notFound", name))
+		}
+		projectList = append(projectList, *project)
+	}
+
+	// Workspace: явный --workspace/ARES_WORKSPACE > первая папка первого проекта > cwd.
+	workspaceRaw := strings.TrimSpace(opts.Workspace)
+	if workspaceRaw == "" {
+		workspaceRaw = strings.TrimSpace(env["ARES_WORKSPACE"])
+	}
+	var workspace string
+	if workspaceRaw != "" {
+		ws, err := ResolveWorkspace(workspaceRaw, nil)
+		if err != nil {
+			return nil, err
+		}
+		workspace = ws
+	} else if len(projectList) > 0 {
+		ws, err := ResolveWorkspace(projectList[0].Paths[0], nil)
+		if err != nil {
+			return nil, err
+		}
+		workspace = ws
+	} else {
+		ws, err := ResolveWorkspace("", env)
+		if err != nil {
+			return nil, err
+		}
+		workspace = ws
+	}
+	// Если --project не задан, но workspace совпадает с путём зарегистрированного проекта — привязываем его.
+	if len(projectList) == 0 {
+		allProjects, err := store.ListProjects()
+		if err != nil {
+			return nil, err
+		}
+		for _, project := range allProjects {
+			for _, path := range project.Paths {
+				if SamePath(path, workspace) {
+					projectList = append(projectList, project)
+					break
+				}
+			}
+		}
+	}
+
+	tctx := tools.ToolContext{
+		RootDir:      rootDir,
+		DataDir:      cfg.DataDir,
+		KnowledgeDir: cfg.KnowledgeDir,
+		WorkspaceDir: workspace,
+	}
+	return &Runtime{
+		RootDir:      rootDir,
+		Config:       cfg,
+		Env:          env,
+		Roles:        rolesCfg,
+		Storage:      store,
+		Tools:        toolList,
+		Workspace:    workspace,
+		ProjectList:  projectList,
+		Tctx:         tctx,
+		Primary:      rolesCfg.Primary,
+		llmFactory:   opts.LLMFactory,
+		httpClient:   opts.HTTPClient,
+		extraPrompts: integrations.Prompts(),
+	}, nil
+}
+
+// ProjectNames возвращает имена привязанных к запуску проектов (--project или авто по workspace).
+func (r *Runtime) ProjectNames() []string {
+	names := make([]string, 0, len(r.ProjectList))
+	for _, project := range r.ProjectList {
+		names = append(names, project.Name)
+	}
+	return names
+}
+
+// NewAgentSystem создаёт AgentSystem с колбэком событий для данного интерфейса.
+func (r *Runtime) NewAgentSystem(onEvent func(agent.AgentEvent)) (*agent.AgentSystem, error) {
+	return agent.NewAgentSystem(agent.AgentSystemOptions{
+		Config:       &r.Config,
+		Ctx:          r.Tctx,
+		Storage:      r.Storage,
+		Tools:        r.Tools,
+		Roles:        r.Roles,
+		Env:          r.Env,
+		ExtraPrompts: r.extraPrompts,
+		OnEvent:      onEvent,
+		HTTPClient:   r.httpClient,
+		LLMFactory:   r.llmFactory,
+	})
+}
+
+// Prepared — результат подготовки хода: сессия, задача и текст для агента.
+type Prepared struct {
+	Session *storage.Session
+	Task    *storage.Task
+	Input   string
+}
+
+// PrepareRun общая логика run/TUI/web: продолжает сессию/задачу или создаёт новую задачу (source,
+// sourceRef, title из текста), привязывает проекты (projectOverride — явные --project), связывает
+// сессию с задачей (session.task_id, task.session_ids) и возвращает текст хода.
+func (r *Runtime) PrepareRun(sessionID, text, source, sourceRef, title string, projectOverride []string) (*Prepared, error) {
+	lang := i18n.Normalize(r.Config.Lang)
+	if lang == "" {
+		lang = i18n.Lang()
+	}
+	primary := r.Primary
+	safeText := security.Redact(text)
+	if strings.TrimSpace(title) == "" && strings.TrimSpace(safeText) != "" {
+		title = agent.MakeSessionTitle(safeText, 60)
+	}
+
+	var session *storage.Session
+	if sessionID != "" {
+		found, err := r.Storage.GetSession(sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if found == nil {
+			return nil, errors.New(i18n.T(lang, "cli.error.sessionNotFound", sessionID))
+		}
+		if found.Role != primary {
+			return nil, errors.New(i18n.T(lang, "cli.error.sessionRole", found.ID, found.Role, primary))
+		}
+		session = found
+	}
+
+	var task *storage.Task
+	if session != nil && session.TaskID != "" {
+		existing, err := r.Storage.GetTask(session.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		task = existing
+	}
+	if task == nil {
+		if strings.TrimSpace(safeText) == "" {
+			return nil, errors.New(i18n.T(lang, "cli.error.taskRequired"))
+		}
+		if source == "" {
+			source = "manual"
+		}
+		created, err := r.Storage.CreateTask(storage.Task{
+			Title:       title,
+			Description: safeText,
+			Source:      source,
+			SourceRef:   sourceRef,
+			Projects:    r.ProjectNames(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		task = &created
+	} else if len(projectOverride) > 0 {
+		updated, err := r.Storage.SetTaskProjects(task.ID, projectOverride)
+		if err != nil {
+			return nil, err
+		}
+		task = updated
+	}
+
+	if session == nil {
+		created, err := r.Storage.CreateSessionWithTask(title, primary, "", task.ID)
+		if err != nil {
+			return nil, err
+		}
+		session = &created
+	} else if session.TaskID != task.ID {
+		session.TaskID = task.ID
+		if err := r.Storage.UpdateSession(*session); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.Storage.AddTaskSession(task.ID, session.ID); err != nil {
+		return nil, err
+	}
+
+	input := safeText
+	if strings.TrimSpace(input) == "" {
+		input = security.Redact(task.Description)
+	}
+	return &Prepared{Session: session, Task: task, Input: input}, nil
+}

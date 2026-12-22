@@ -63,6 +63,89 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-23 — Этап 2: TUI, веб-интерфейс, doctor, setup-go и go_sdk
+## 2026-12-23 — Stage 2: TUI, web UI, doctor, setup-go and go_sdk
+
+### Русский
+- **Общий рантайм** `internal/app`: сборка конфига/ролей/тулов/хранилища, workspace и проектов,
+  общая `PrepareRun` (задача + связь с сессией) для `run`, TUI и веба; `internal/term` — настоящее
+  определение терминала (Windows `GetConsoleMode`, чтобы NUL/пайпы не считались терминалом).
+- **TUI** (`ares` без аргументов или `ares tui [--workspace] [--project]`): line-based чат с primary-ролью,
+  события по ролям (`assistant_text`, `tool_start/result` с усечением, `subagent_start/end`, `done`,
+  `error`), статус во время хода, сводка usage после хода, ошибки LLM не роняют TUI; ANSI-цвета только в
+  реальном терминале и без `NO_COLOR`; команды `/help`, `/new`, `/sessions`, `/use <id>`,
+  `/knowledge [запрос]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D); первое сообщение новой сессии создаёт
+  задачу (`manual`, заголовок из сообщения, авто-привязка проекта по workspace). Чистые функции
+  `ParseCommand`, `FormatEvent`, `ColorEnabled`, `FormatUsageSummary`; пустой `.env` — мастер в терминале
+  или ошибка с подсказкой `ares setup`.
+- **Веб-интерфейс** (`ares web [--port] [--host] [--workspace] [--project]`): SPA встроена через
+  `//go:embed` (index.html/style.css/app.js, тёмная адаптивная тема, без CDN, словари en/ru, DOM только
+  через `textContent` — без XSS), API: `GET /api/health` (`{ok, lang}`), `GET/POST /api/sessions`,
+  `GET/DELETE /api/sessions/:id` (каскад), `POST /api/sessions/:id/messages` (SSE `data: <json>\n\n`,
+  первое сообщение создаёт/связывает задачу), `GET /api/knowledge[/:id]` (read-only), `GET /api/projects`,
+  `GET /api/task?session_id=`; ошибки JSON со статусами и redact; статика только из embed (path traversal →
+  404); ходы одной сессии сериализуются; обрыв клиента отменяет контекст хода; корректная остановка по
+  SIGINT/SIGTERM; по умолчанию только loopback `127.0.0.1:5887`, без авторизации (локальный интерфейс).
+- **Go SDK bootstrap** `internal/sdk`: `Detect()` (PATH и стандартные места, версия/источник),
+  `Install`/`Ensure` — индекс `go.dev/dl/?mode=json`, последний стабильный или заданная версия, скачивание
+  zip/tar.gz с проверкой SHA256, безопасная распаковка (защита от zip-slip/tar-slip, лимиты размера) в
+  `<dir>/go/bin/go(.exe)`, добавление в пользовательский PATH на Windows через PowerShell без дублей
+  (Unix/`--no-path` — инструкция). `ARES_GO_DL_URL`, `ARES_GO_SDK_DIR`, `ARES_GO_NO_PATH=1` — зеркало/каталог/тесты.
+- **CLI**: `ares doctor [--json]` (Go SDK, git, конфиг с маскированием URL и только признаком наличия ключа,
+  роли, workspace, каталоги данных, интеграции, версия; exit 1 при критичном: нет Go SDK/git/валидных
+  ролей; подсказка `ares setup-go`; локализовано); `ares setup-go [--version] [--dir] [--no-path]
+  [--force] [--yes]` (подтверждение в терминале или `--yes`, проверка версии установленного бинарника,
+  вывод пути/инструкции); обновлены `--help` (en/ru) и подсказки.
+- **Тул `go_sdk({action:"status"|"install", version?})`**: `status` — JSON (found/path/version/source/
+  expected_dir/expected_binary), доступен всем ролям; `install` — orchestrator/worker/worker-very-smart
+  (reviewer только status), только после согласия пользователя; в runtime-блок промптов всех ролей
+  добавлен статус Go SDK и подсказка предложить установку через `go_sdk`/`ares setup-go` при отсутствии.
+- **Тесты**: sdk (fake-индекс, установка, SHA256 mismatch, zip/tar-slip, версия не найдена, Ensure),
+  TUI (команды, форматирование, NO_COLOR, fake stdin/out + fake LLM, /new, /use, ошибки, ru), web
+  (embed-статика, health, CRUD/каскад, SSE с delegate→worker→ответ, задача, 400/404/405, traversal,
+  knowledge/projects/task API, ru, реальный сервер на :0 с остановкой), CLI (doctor JSON/критичные
+  случаи/маскирование, setup-go с фейковым сервером, parseWebArgs, пустой `.env`), go_sdk tool.
+
+### English
+- **Shared runtime** `internal/app`: config/roles/tools/store assembly, workspace and project resolution,
+  shared `PrepareRun` (task + session linking) for `run`, TUI and web; `internal/term` — real terminal
+  detection (Windows `GetConsoleMode` so NUL/pipes are not treated as a terminal).
+- **TUI** (`ares` with no args or `ares tui [--workspace] [--project]`): line-based chat with the primary
+  role, per-role events (`assistant_text`, truncated `tool_start/result`, `subagent_start/end`, `done`,
+  `error`), in-turn status, usage summary after each turn, LLM errors do not crash the TUI; ANSI colors only
+  on a real TTY without `NO_COLOR`; commands `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`,
+  `/projects`, `/quit` (Ctrl+C/Ctrl+D); the first message of a new session creates a task (`manual`, title
+  from the message, project auto-attach by workspace). Pure helpers `ParseCommand`, `FormatEvent`,
+  `ColorEnabled`, `FormatUsageSummary`; empty `.env` → wizard in a terminal or an error hinting `ares setup`.
+- **Web UI** (`ares web [--port] [--host] [--workspace] [--project]`): embedded SPA via `//go:embed`
+  (index.html/style.css/app.js, dark responsive theme, no CDN, en/ru dictionaries, DOM via `textContent`
+  only — no XSS), API: `GET /api/health` (`{ok, lang}`), `GET/POST /api/sessions`, `GET/DELETE
+  /api/sessions/:id` (cascade), `POST /api/sessions/:id/messages` (SSE `data: <json>\n\n`, first message
+  creates/links the task), `GET /api/knowledge[/:id]` (read-only), `GET /api/projects`, `GET
+  /api/task?session_id=`; JSON errors with statuses and redaction; static only from embed (path traversal →
+  404); turns of one session are serialized; client disconnect cancels the turn context; graceful shutdown
+  on SIGINT/SIGTERM; default loopback `127.0.0.1:5887`, no auth (local interface).
+- **Go SDK bootstrap** `internal/sdk`: `Detect()` (PATH and standard locations, version/source),
+  `Install`/`Ensure` — `go.dev/dl/?mode=json` index, latest stable or requested version, zip/tar.gz
+  download with SHA256 verification, safe extraction (zip-slip/tar-slip protection, size limits) into
+  `<dir>/go/bin/go(.exe)`, user PATH update on Windows via PowerShell without duplicates (Unix/`--no-path`
+  → instructions). `ARES_GO_DL_URL`, `ARES_GO_SDK_DIR`, `ARES_GO_NO_PATH=1` — mirror/dir/tests.
+- **CLI**: `ares doctor [--json]` (Go SDK, git, config with masked URL and key presence only, roles,
+  workspace, data dirs, integrations, version; exit 1 on critical: no Go SDK/git/valid roles; hint `ares
+  setup-go`; localized); `ares setup-go [--version] [--dir] [--no-path] [--force] [--yes]` (confirmation in
+  a terminal or `--yes`, installed binary version check, prints path/instruction); `--help` updated (en/ru).
+- **Tool `go_sdk({action:"status"|"install", version?})`**: `status` — JSON (found/path/version/source/
+  expected_dir/expected_binary), available to all roles; `install` — orchestrator/worker/worker-very-smart
+  (reviewer status only), only after user consent; every role's runtime prompt block includes the Go SDK
+  status and a hint to offer installation via `go_sdk`/`ares setup-go` when missing.
+- **Tests**: sdk (fake index, install, SHA256 mismatch, zip/tar-slip, version not found, Ensure), TUI
+  (commands, formatting, NO_COLOR, fake stdin/out + fake LLM, /new, /use, errors, ru), web (embedded
+  static, health, CRUD/cascade, SSE with delegate→worker→answer, task creation, 400/404/405, traversal,
+  knowledge/projects/task API, ru, real server on :0 with shutdown), CLI (doctor JSON/critical cases/
+  masking, setup-go with fake server, parseWebArgs, empty `.env`), go_sdk tool.
+
+---
+
 ## 2026-12-23 — Раунд 3: исправления по ревью
 ## 2026-12-23 — Round 3: review fixes
 

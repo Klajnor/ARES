@@ -1,0 +1,217 @@
+package tui
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"ares/internal/agent"
+	"ares/internal/app"
+	"ares/internal/config"
+	"ares/internal/i18n"
+	"ares/internal/knowledge"
+	"ares/internal/security"
+	"ares/internal/setup"
+	"ares/internal/storage"
+)
+
+// Options — параметры запуска TUI.
+type Options struct {
+	RootDir   string
+	Workspace string
+	Projects  []string
+	In        io.Reader
+	Out       io.Writer
+	Err       io.Writer
+	// Env — окружение (nil = config.OSEnv()); для тестов можно передать свой map.
+	Env map[string]string
+	// LLMFactory — переопределение LLM по ролям (тесты).
+	LLMFactory func(role agent.RoleName, model string) agent.LlmLike
+}
+
+// Run запускает line-based TUI-чат. Возвращает код выхода.
+func Run(opts Options) int {
+	in := opts.In
+	if in == nil {
+		in = os.Stdin
+	}
+	out := opts.Out
+	if out == nil {
+		out = os.Stdout
+	}
+	errOut := opts.Err
+	if errOut == nil {
+		errOut = os.Stderr
+	}
+	rootDir := strings.TrimSpace(opts.RootDir)
+	if rootDir == "" {
+		rootDir = config.FindRootDir()
+	}
+	// Пустой .env: в терминале — мастер настройки, в не-терминале — понятная ошибка.
+	if err := setup.EnsureConfigured(rootDir, in, out, isTerminalReader(in)); err != nil {
+		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))
+		return 1
+	}
+	if err := config.LoadDotEnv(rootDir); err != nil {
+		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))
+	}
+
+	env := opts.Env
+	if env == nil {
+		env = config.OSEnv()
+	}
+	rt, err := app.New(app.Options{
+		RootDir:    rootDir,
+		Workspace:  opts.Workspace,
+		Projects:   opts.Projects,
+		Env:        env,
+		LLMFactory: opts.LLMFactory,
+	})
+	if err != nil {
+		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))
+		return 1
+	}
+	lang := i18n.Normalize(rt.Config.Lang)
+	color := ColorEnabled(IsTerminal(out), env)
+	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
+
+	var current *storage.Session
+	printWelcome := func() {
+		sessionLabel := tr("tui.noSession")
+		if current != nil {
+			sessionLabel = current.ID
+		}
+		fmt.Fprintln(out, paint("═══ "+tr("tui.welcome", rt.Primary, rt.Workspace, sessionLabel)+" ═══", ansiBold, color))
+	}
+	printWelcome()
+
+	reader := bufio.NewReader(in)
+	sawError := false
+	emit := func(event agent.AgentEvent) {
+		if event.Type == agent.EventError {
+			sawError = true
+		}
+		if text := FormatEvent(event, lang, color); text != "" {
+			fmt.Fprint(out, text)
+		}
+	}
+
+	for {
+		fmt.Fprint(out, tr("tui.prompt"))
+		line, readErr := reader.ReadString('\n')
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			if cmd, isCmd := ParseCommand(trimmed); isCmd {
+				switch cmd.Name {
+				case "quit", "exit":
+					fmt.Fprintln(out, tr("tui.goodbye"))
+					return 0
+				case "help":
+					fmt.Fprintln(out, tr("tui.help"))
+				case "new":
+					current = nil
+					fmt.Fprintln(out, tr("tui.noSession"))
+				case "sessions":
+					sessions, err := rt.Storage.ListSessions()
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					currentID := ""
+					if current != nil {
+						currentID = current.ID
+					}
+					fmt.Fprintln(out, FormatSessions(sessions, currentID, lang))
+				case "use":
+					if cmd.Arg == "" {
+						fmt.Fprintln(out, tr("tui.sessionUsage"))
+						continue
+					}
+					found, err := rt.Storage.GetSession(cmd.Arg)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					if found == nil || found.Role != rt.Primary {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.sessionNotFound", cmd.Arg, rt.Primary)))
+						continue
+					}
+					current = found
+					fmt.Fprintln(out, tr("tui.sessionLoaded", found.ID, found.Title))
+				case "knowledge":
+					store := knowledge.New(rt.Config.KnowledgeDir)
+					if cmd.Arg == "" {
+						notes, err := store.List()
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						fmt.Fprintln(out, FormatKnowledgeList(notes, lang))
+					} else {
+						found, err := store.Search(cmd.Arg, 10)
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						fmt.Fprintln(out, FormatKnowledgeSearch(found, lang))
+					}
+				case "projects":
+					projects, err := rt.Storage.ListProjects()
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					fmt.Fprintln(out, FormatProjects(projects, lang))
+				default:
+					fmt.Fprintln(out, tr("tui.unknownCommand", cmd.Name))
+				}
+			} else {
+				sessionID := ""
+				if current != nil {
+					sessionID = current.ID
+				}
+				prep, err := rt.PrepareRun(sessionID, trimmed, "manual", "", "", nil)
+				if err != nil {
+					fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+					continue
+				}
+				if sessionID == "" {
+					current = prep.Session
+					fmt.Fprintln(out, paint(tr("tui.sessionCreated", prep.Session.ID, prep.Session.Title, prep.Task.ID), ansiGreen, color))
+				} else {
+					current = prep.Session
+				}
+				fmt.Fprintln(out, paint(tr("tui.thinking"), ansiDim, color))
+				system, err := rt.NewAgentSystem(emit)
+				if err != nil {
+					fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+					continue
+				}
+				sawError = false
+				outcome, runErr := system.Run(context.Background(), agent.RoleName(rt.Primary), prep.Input, agent.RunOptions{SessionID: current.ID})
+				if runErr != nil && !sawError {
+					// Событие error обычно уже напечатано циклом (emit); TUI продолжает работу.
+					fmt.Fprintln(errOut, paint(tr("tui.error", security.Redact(runErr.Error())), ansiRed, color))
+				}
+				if outcome != nil {
+					if stats, statsErr := rt.Storage.UsageStats(current.ID); statsErr == nil {
+						if summary := FormatUsageSummary(stats, lang); summary != "" {
+							fmt.Fprintln(out, paint(summary, ansiDim, color))
+						}
+					}
+				}
+			}
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				fmt.Fprintln(out, tr("tui.goodbye"))
+				return 0
+			}
+			fmt.Fprintln(errOut, tr("tui.error", security.Redact(readErr.Error())))
+			return 1
+		}
+	}
+}

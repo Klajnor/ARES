@@ -7,10 +7,17 @@ var catalogs = map[string]map[string]string{
 		"cli.help": `ARES — self-evolving agent assistant
 
 Usage:
+  ares [tui] [--workspace <dir>] [--project <name>]...
+                                         interactive TUI chat (default when no command is given)
   ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]...
                                          headless run (role orchestration); --task-file reads the task text,
                                          --project attaches registered projects (repeatable)
+  ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...
+                                         local web interface (default http://127.0.0.1:5887)
+  ares doctor [--json]                   diagnostics: Go SDK, git, config, roles, workspace, data dirs
+  ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]
+                                         download and configure the Go SDK for self-evolution
   ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]
   ares projects list [--json] | show <name> | remove <name>
                                          project registry (source folders for tasks; $ARES_DATA_DIR/projects.json)
@@ -18,10 +25,11 @@ Usage:
              [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]
                                          connection wizard: creates/updates .env in the ARES root
   ares roles [--json]                    show roles: primary, models, tools, delegation, source
-  ares web                               web interface (next stage)
   ares version                           version, commit, Repository, Upstream
   ares --help                            this help
   ares --version                         same as version
+
+Agent tools include go_sdk (status/install Go SDK; reviewer can only check status).
 
 --model/--provider of run override the primary role's model/provider for one run.
 --workspace <dir> (or ARES_WORKSPACE, default cwd) — task workspace for workspace_* tools
@@ -161,16 +169,125 @@ Roles are configured by roles.json (ARES_ROLES_FILE → <root>/roles.json →
 		"roles.error.provider":          "roles: role %q: invalid provider %q (available: openai, anthropic)",
 		"roles.error.effort":            "roles: role %q: invalid reasoning_effort %q (available: low, medium, high or empty)",
 		"roles.error.maxSteps":          "roles: role %q: max_steps must be > 0",
+
+		// SDK / setup-go / doctor
+		"sdk.error.index":           "cannot fetch Go download index %s: %v",
+		"sdk.error.indexParse":      "invalid Go download index: %v",
+		"sdk.error.versionNotFound": "Go version %q not found in the download index",
+		"sdk.error.fileNotFound":    "no Go archive for %s/%s in version %s",
+		"sdk.error.download":        "cannot download %s: %v",
+		"sdk.error.sha":             "SHA256 mismatch for %s: expected %s, got %s",
+		"sdk.error.extract":         "cannot extract %s: %v",
+		"sdk.error.unsafePath":      "unsafe path in archive: %q",
+		"sdk.error.tooBig":          "archive exceeds the size limit",
+		"sdk.error.path":            "cannot update user PATH: %s",
+		"setupgo.found":             "Go SDK already installed: %s (%s, source: %s). Use --force to reinstall.",
+		"setupgo.confirm":           "Install Go SDK %s into %s? [y/N]: ",
+		"setupgo.cancelled":         "Cancelled.",
+		"setupgo.needYes":           "confirmation required: run in a terminal or pass --yes",
+		"setupgo.installed":         "Go SDK installed: %s (%s)",
+		"setupgo.verifying":         "Installed binary version: %s",
+		"setupgo.verifyFailed":      "installed binary did not report a version: %s",
+		"setupgo.pathAdded":         "Added to user PATH: %s (restart the terminal to apply)",
+		"setupgo.pathInstruction":   "Add to PATH: %s",
+		"setupgo.pathSkipped":       "PATH was not modified (--no-path).",
+		"setupgo.usage":             "usage: ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]",
+		"doctor.title":              "ARES diagnostics",
+		"doctor.ok":                 "OK",
+		"doctor.problem":            "PROBLEM",
+		"doctor.goSdk":              "Go SDK",
+		"doctor.goFound":            "found: %s (%s, source: %s)",
+		"doctor.goMissing":          "not found (required for self-evolution) — run: ares setup-go",
+		"doctor.gitFound":           "git found: %s (%s)",
+		"doctor.gitMissing":         "git not found in PATH (required for self-update/self-commit)",
+		"doctor.config":             "Config: provider=%s model=%s base_url=%s api_key=%s reasoning_effort=%s lang=%s",
+		"doctor.keySet":             "set",
+		"doctor.keyUnset":           "not set",
+		"doctor.effortUnset":        "not set",
+		"doctor.roles":              "Roles: primary=%s, count=%d, source=%s",
+		"doctor.rolesError":         "Roles config error: %s",
+		"doctor.workspace":          "Workspace: %s",
+		"doctor.dataDir":            "Data dir: %s (%s)",
+		"doctor.knowledgeDir":       "Knowledge dir: %s (%s)",
+		"doctor.exists":             "exists",
+		"doctor.missing":            "missing",
+		"doctor.integrations":       "Integration tools: %d",
+		"doctor.version":            "Version: %s (commit %s, repository %s, upstream %s)",
+		"doctor.issues":             "Issues:",
+		"doctor.hints":              "Hints:",
+		"doctor.hint.setupGo":       "Run `ares setup-go` to download and configure the Go SDK.",
+		"doctor.error.json":         "doctor: %s",
+
+		// go_sdk tool
+		"go_sdk.error.action":   `go_sdk: action must be "status" or "install"`,
+		"go_sdk.error.reviewer": `go_sdk: reviewer role can only use action "status"`,
+		"go_sdk.already":        "Go SDK already available: %s (%s)",
+		"go_sdk.installed":      "Go SDK installed: %s (%s)",
+
+		// TUI
+		"tui.welcome":          "ARES TUI · role: %s · workspace: %s · session: %s",
+		"tui.noSession":        "(new session — created on the first message; /help for commands)",
+		"tui.prompt":           "you> ",
+		"tui.thinking":         "… working, please wait",
+		"tui.goodbye":          "Bye.",
+		"tui.help":             "Commands:\n  /help                 this help\n  /new                  start a new session\n  /sessions             list sessions\n  /use <id>             switch to a session\n  /knowledge [query]    list or search knowledge\n  /projects             list projects\n  /quit                 exit (also Ctrl+C / Ctrl+D)",
+		"tui.unknownCommand":   "Unknown command: /%s (try /help)",
+		"tui.sessionCreated":   "Session %s — %s (task %s)",
+		"tui.sessionLoaded":    "Using session %s — %s",
+		"tui.sessionNotFound":  "Session %q not found or not a %s session",
+		"tui.sessionUsage":     "usage: /use <session-id>",
+		"tui.sessionsHeader":   "Sessions (%d):",
+		"tui.sessionsEmpty":    "No sessions yet.",
+		"tui.knowledgeEmpty":   "Knowledge store is empty.",
+		"tui.knowledgeNothing": "Nothing found.",
+		"tui.knowledgeHeader":  "Knowledge (%d):",
+		"tui.projectsEmpty":    "No projects registered.",
+		"tui.projectsHeader":   "Projects (%d):",
+		"tui.usageSummary":     "Usage: calls=%d prompt=%d completion=%d reasoning=%d total=%d time=%.1fs · models: %s",
+		"tui.error":            "Error: %s",
+		"tui.toolStart":        "%s → %s %s",
+		"tui.toolResult":       "  %s ↳ %s",
+		"tui.subagentStart":    "%s ⇢ delegate → %s: %s (session %s)",
+		"tui.subagentEndDone":  "%s ⇠ %s: done (session %s)",
+		"tui.subagentEndLimit": "%s ⇠ %s: stopped by step limit (session %s)",
+		"tui.subagentEndError": "%s ⇠ %s: error: %s (session %s)",
+		"tui.doneFinal":        "%s [done: final answer, steps: %d]",
+		"tui.doneLimit":        "%s [done: step limit reached, steps: %d]",
+		"tui.eventError":       "%s Error: %s",
+		"tui.notFound":         "Session %q not found",
+
+		// Web
+		"cli.web.url":                 "ARES web interface: %s (Ctrl+C to stop)",
+		"cli.web.stopped":             "Web server stopped.",
+		"cli.error.port":              "invalid port %q",
+		"web.error.notFound":          "not found",
+		"web.error.methodNotAllowed":  "method not allowed",
+		"web.error.badJSON":           "invalid JSON body: %s",
+		"web.error.textRequired":      "text is required",
+		"web.error.sessionNotFound":   "session not found",
+		"web.error.sessionRole":       "session role %q is not the primary role %q",
+		"web.error.sessionIDRequired": "session_id is required",
+		"web.error.noteNotFound":      "note not found",
+		"web.error.internal":          "internal error: %s",
+		"web.error.listen":            "cannot listen on %s: %s",
+		"web.ui.title":                "ARES — web chat",
 	},
 	LangRU: {
 		// CLI
 		"cli.help": `АРЭС — саморазвивающийся агентский помощник
 
 Использование:
+  ares [tui] [--workspace <dir>] [--project <имя>]...
+                                         интерактивный TUI-чат (по умолчанию без команды)
   ares run "<задача>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]...
                                          автономный headless-прогон (оркестрация по ролям); --task-file читает
                                          текст задачи из файла, --project привязывает проекты (можно повторять)
+  ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...
+                                         локальный веб-интерфейс (по умолчанию http://127.0.0.1:5887)
+  ares doctor [--json]                   диагностика: Go SDK, git, конфиг, роли, workspace, каталоги данных
+  ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]
+                                         скачать и настроить Go SDK для самоэволюции
   ares projects add <имя> --path <dir> [--path <dir>...] [--description <текст>]
   ares projects list [--json] | show <имя> | remove <имя>
                                          реестр проектов (папки с исходниками для задач; $ARES_DATA_DIR/projects.json)
@@ -178,10 +295,11 @@ Roles are configured by roles.json (ARES_ROLES_FILE → <root>/roles.json →
              [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]
                                          мастер подключения: создаёт/обновляет .env в корне АРЭС
   ares roles [--json]                    показать роли: primary, модели, тулы, делегирование, источник
-  ares web                               веб-интерфейс (следующий этап)
   ares version                           версия, коммит, Repository, Upstream
   ares --help                            эта справка
   ares --version                         то же, что version
+
+Тулы агента включают go_sdk (status/install Go SDK; reviewer может только проверять статус).
 
 --model/--provider у run переопределяют модель/провайдера primary-роли на один запуск.
 --workspace <dir> (или ARES_WORKSPACE, по умолчанию cwd) — рабочая папка задания для
@@ -321,5 +439,107 @@ ARES_UPSTREAM_REPO. .env из корня АРЭС загружается авт�
 		"roles.error.provider":          "roles: роль %q: некорректный провайдер %q (доступны: openai, anthropic)",
 		"roles.error.effort":            "roles: роль %q: некорректный reasoning_effort %q (доступны: low, medium, high или пусто)",
 		"roles.error.maxSteps":          "roles: роль %q: max_steps должен быть > 0",
+
+		// SDK / setup-go / doctor
+		"sdk.error.index":           "не удалось получить индекс загрузок Go %s: %v",
+		"sdk.error.indexParse":      "некорректный индекс загрузок Go: %v",
+		"sdk.error.versionNotFound": "версия Go %q не найдена в индексе загрузок",
+		"sdk.error.fileNotFound":    "нет архива Go для %s/%s в версии %s",
+		"sdk.error.download":        "не удалось скачать %s: %v",
+		"sdk.error.sha":             "несовпадение SHA256 для %s: ожидалось %s, получено %s",
+		"sdk.error.extract":         "не удалось распаковать %s: %v",
+		"sdk.error.unsafePath":      "небезопасный путь в архиве: %q",
+		"sdk.error.tooBig":          "архив превышает лимит размера",
+		"sdk.error.path":            "не удалось обновить пользовательский PATH: %s",
+		"setupgo.found":             "Go SDK уже установлен: %s (%s, источник: %s). Используйте --force для переустановки.",
+		"setupgo.confirm":           "Установить Go SDK %s в %s? [y/N]: ",
+		"setupgo.cancelled":         "Отменено.",
+		"setupgo.needYes":           "нужно подтверждение: запустите в терминале или укажите --yes",
+		"setupgo.installed":         "Go SDK установлен: %s (%s)",
+		"setupgo.verifying":         "Версия установленного бинарника: %s",
+		"setupgo.verifyFailed":      "установленный бинарник не сообщил версию: %s",
+		"setupgo.pathAdded":         "Добавлено в пользовательский PATH: %s (перезапустите терминал)",
+		"setupgo.pathInstruction":   "Добавьте в PATH: %s",
+		"setupgo.pathSkipped":       "PATH не изменялся (--no-path).",
+		"setupgo.usage":             "использование: ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]",
+		"doctor.title":              "Диагностика АРЭС",
+		"doctor.ok":                 "OK",
+		"doctor.problem":            "ПРОБЛЕМА",
+		"doctor.goSdk":              "Go SDK",
+		"doctor.goFound":            "найден: %s (%s, источник: %s)",
+		"doctor.goMissing":          "не найден (нужен для самоэволюции) — выполните: ares setup-go",
+		"doctor.gitFound":           "git найден: %s (%s)",
+		"doctor.gitMissing":         "git не найден в PATH (нужен для самообновления/self_commit)",
+		"doctor.config":             "Конфиг: провайдер=%s модель=%s base_url=%s API-ключ=%s reasoning_effort=%s язык=%s",
+		"doctor.keySet":             "задан",
+		"doctor.keyUnset":           "не задан",
+		"doctor.effortUnset":        "не задан",
+		"doctor.roles":              "Роли: основная=%s, всего=%d, источник=%s",
+		"doctor.rolesError":         "Ошибка конфигурации ролей: %s",
+		"doctor.workspace":          "Workspace: %s",
+		"doctor.dataDir":            "Каталог данных: %s (%s)",
+		"doctor.knowledgeDir":       "Хранилище знаний: %s (%s)",
+		"doctor.exists":             "есть",
+		"doctor.missing":            "нет",
+		"doctor.integrations":       "Интеграционных тулов: %d",
+		"doctor.version":            "Версия: %s (коммит %s, репозиторий %s, upstream %s)",
+		"doctor.issues":             "Проблемы:",
+		"doctor.hints":              "Подсказки:",
+		"doctor.hint.setupGo":       "Выполните `ares setup-go`, чтобы скачать и настроить Go SDK.",
+		"doctor.error.json":         "doctor: %s",
+
+		// go_sdk tool
+		"go_sdk.error.action":   `go_sdk: action должен быть "status" или "install"`,
+		"go_sdk.error.reviewer": `go_sdk: роль reviewer может использовать только действие "status"`,
+		"go_sdk.already":        "Go SDK уже доступен: %s (%s)",
+		"go_sdk.installed":      "Go SDK установлен: %s (%s)",
+
+		// TUI
+		"tui.welcome":          "АРЭС TUI · роль: %s · workspace: %s · сессия: %s",
+		"tui.noSession":        "(новая сессия — создастся при первом сообщении; /help — команды)",
+		"tui.prompt":           "вы> ",
+		"tui.thinking":         "… выполняется, подождите",
+		"tui.goodbye":          "До встречи.",
+		"tui.help":             "Команды:\n  /help                 эта справка\n  /new                  новая сессия\n  /sessions             список сессий\n  /use <id>             переключиться на сессию\n  /knowledge [запрос]   список или поиск по знаниям\n  /projects             список проектов\n  /quit                 выход (также Ctrl+C / Ctrl+D)",
+		"tui.unknownCommand":   "Неизвестная команда: /%s (см. /help)",
+		"tui.sessionCreated":   "Сессия %s — %s (задача %s)",
+		"tui.sessionLoaded":    "Выбрана сессия %s — %s",
+		"tui.sessionNotFound":  "Сессия %q не найдена или не является сессией роли %s",
+		"tui.sessionUsage":     "использование: /use <id-сессии>",
+		"tui.sessionsHeader":   "Сессии (%d):",
+		"tui.sessionsEmpty":    "Сессий пока нет.",
+		"tui.knowledgeEmpty":   "Хранилище знаний пусто.",
+		"tui.knowledgeNothing": "Ничего не найдено.",
+		"tui.knowledgeHeader":  "Знания (%d):",
+		"tui.projectsEmpty":    "Проекты не зарегистрированы.",
+		"tui.projectsHeader":   "Проекты (%d):",
+		"tui.usageSummary":     "Usage: вызовов=%d prompt=%d completion=%d reasoning=%d total=%d время=%.1fс · модели: %s",
+		"tui.error":            "Ошибка: %s",
+		"tui.toolStart":        "%s → %s %s",
+		"tui.toolResult":       "  %s ↳ %s",
+		"tui.subagentStart":    "%s ⇢ delegate → %s: %s (сессия %s)",
+		"tui.subagentEndDone":  "%s ⇠ %s: готово (сессия %s)",
+		"tui.subagentEndLimit": "%s ⇠ %s: остановлен по лимиту шагов (сессия %s)",
+		"tui.subagentEndError": "%s ⇠ %s: ошибка: %s (сессия %s)",
+		"tui.doneFinal":        "%s [готово: финальный ответ, шагов: %d]",
+		"tui.doneLimit":        "%s [готово: достигнут лимит шагов, шагов: %d]",
+		"tui.eventError":       "%s Ошибка: %s",
+		"tui.notFound":         "Сессия %q не найдена",
+
+		// Web
+		"cli.web.url":                 "Веб-интерфейс АРЭС: %s (Ctrl+C — остановить)",
+		"cli.web.stopped":             "Веб-сервер остановлен.",
+		"cli.error.port":              "некорректный порт %q",
+		"web.error.notFound":          "не найдено",
+		"web.error.methodNotAllowed":  "метод не поддерживается",
+		"web.error.badJSON":           "некорректный JSON: %s",
+		"web.error.textRequired":      "требуется text",
+		"web.error.sessionNotFound":   "сессия не найдена",
+		"web.error.sessionRole":       "роль сессии %q не совпадает с основной ролью %q",
+		"web.error.sessionIDRequired": "требуется session_id",
+		"web.error.noteNotFound":      "заметка не найдена",
+		"web.error.internal":          "внутренняя ошибка: %s",
+		"web.error.listen":            "не удалось занять %s: %s",
+		"web.ui.title":                "АРЭС — веб-чат",
 	},
 }

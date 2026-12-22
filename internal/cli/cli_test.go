@@ -428,10 +428,11 @@ func TestHelpLanguageFromDotEnv(t *testing.T) {
 	if !strings.Contains(rolesHelp, "АРЭС") {
 		t.Errorf("roles --help должен быть на русском из .env:\n%s", rolesHelp)
 	}
-	// запуск без аргументов тоже использует язык из .env
+	// запуск без аргументов запускает TUI на языке из .env (stdin в тестах не терминал → сразу EOF)
+	t.Setenv("ARES_DATA_DIR", filepath.Join(root, "data-tui"))
 	noArgs := captureStdout(t, func() { Run(nil) })
-	if !strings.Contains(noArgs, "Интерактивный интерфейс") {
-		t.Errorf("запуск без аргументов не на русском из .env:\n%s", noArgs)
+	if !strings.Contains(noArgs, "АРЭС TUI") {
+		t.Errorf("TUI без аргументов не на русском из .env:\n%s", noArgs)
 	}
 	var code int
 	projectsOut := captureStdout(t, func() { code = Run([]string{"projects"}) })

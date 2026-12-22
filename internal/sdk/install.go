@@ -1,0 +1,329 @@
+package sdk
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"ares/internal/i18n"
+	"ares/internal/selfupdate"
+)
+
+const (
+	// DefaultDownloadBase — базовый URL индекса загрузок Go (dl/?mode=json и архивы).
+	DefaultDownloadBase = "https://go.dev/dl"
+	defaultTimeout      = 5 * time.Minute
+	maxIndexSize        = 4 << 20
+	maxArchiveSize      = 512 << 20
+	maxExtractSize      = 2 << 30
+)
+
+// InstallOptions — параметры установки Go SDK.
+type InstallOptions struct {
+	// Version — версия ("1.27.5" или "go1.27.5"); пусто = последний стабильный релиз.
+	Version string
+	// Dir — каталог установки (внутри появится go/bin/go); пусто = DefaultInstallDir().
+	Dir string
+	// AddPath — добавить <dir>/go/bin в пользовательский PATH (Windows: PowerShell SetEnvironmentVariable; Unix: только инструкция).
+	AddPath bool
+	// BaseURL — базовый URL загрузок (default https://go.dev/dl); инъекция для тестов/зеркал.
+	BaseURL string
+	// HTTPClient — инъекция HTTP-клиента (тесты).
+	HTTPClient *http.Client
+	// Timeout — таймаут всей операции (default 5 минут).
+	Timeout time.Duration
+}
+
+// InstallResult — результат установки.
+type InstallResult struct {
+	Version          string `json:"version"`
+	Dir              string `json:"dir"`
+	GoPath           string `json:"go_path"`
+	AddedPath        bool   `json:"added_path"`
+	PathInstruction  string `json:"path_instruction,omitempty"`
+	AlreadyInstalled bool   `json:"already_installed,omitempty"`
+}
+
+type downloadFile struct {
+	Filename string `json:"filename"`
+	OS       string `json:"os"`
+	Arch     string `json:"arch"`
+	Version  string `json:"version"`
+	SHA256   string `json:"sha256"`
+	Kind     string `json:"kind"`
+}
+
+type downloadRelease struct {
+	Version string         `json:"version"`
+	Stable  bool           `json:"stable"`
+	Files   []downloadFile `json:"files"`
+}
+
+func sdkErr(key string, args ...any) error {
+	return errors.New(i18n.T(i18n.Lang(), key, args...))
+}
+
+func (o InstallOptions) timeout() time.Duration {
+	if o.Timeout > 0 {
+		return o.Timeout
+	}
+	return defaultTimeout
+}
+
+func (o InstallOptions) client() *http.Client {
+	if o.HTTPClient != nil {
+		return o.HTTPClient
+	}
+	return &http.Client{}
+}
+
+func (o InstallOptions) baseURL() string {
+	base := strings.TrimRight(strings.TrimSpace(o.BaseURL), "/")
+	if base == "" {
+		base = DefaultDownloadBase
+	}
+	return base
+}
+
+func (o InstallOptions) dir() string {
+	if strings.TrimSpace(o.Dir) != "" {
+		if abs, err := filepath.Abs(o.Dir); err == nil {
+			return abs
+		}
+		return o.Dir
+	}
+	return DefaultInstallDir()
+}
+
+// HTTPClientFromEnv — не нужен; BaseURL из env ARES_GO_DL_URL читают CLI/тул.
+
+func fetchIndex(ctx context.Context, opts InstallOptions) ([]downloadRelease, error) {
+	url := opts.baseURL() + "/?mode=json"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, sdkErr("sdk.error.index", url, err)
+	}
+	resp, err := opts.client().Do(req)
+	if err != nil {
+		return nil, sdkErr("sdk.error.index", url, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxIndexSize))
+	if err != nil {
+		return nil, sdkErr("sdk.error.index", url, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, sdkErr("sdk.error.index", url, fmt.Sprintf("HTTP %d", resp.StatusCode))
+	}
+	var releases []downloadRelease
+	if err := json.Unmarshal(data, &releases); err != nil {
+		return nil, sdkErr("sdk.error.indexParse", err)
+	}
+	return releases, nil
+}
+
+func (r downloadRelease) fileFor(osName, arch string) *downloadFile {
+	// Основной критерий — поля os/arch/kind из индекса; fallback — имя файла.
+	for i := range r.Files {
+		f := &r.Files[i]
+		if f.Kind != "archive" {
+			continue
+		}
+		if strings.EqualFold(f.OS, osName) && strings.EqualFold(f.Arch, arch) {
+			return f
+		}
+	}
+	ext := ".tar.gz"
+	if osName == "windows" {
+		ext = ".zip"
+	}
+	want := fmt.Sprintf("%s.%s-%s%s", r.Version, osName, arch, ext)
+	for i := range r.Files {
+		if strings.EqualFold(r.Files[i].Filename, want) {
+			return &r.Files[i]
+		}
+	}
+	return nil
+}
+
+func selectRelease(releases []downloadRelease, wantVersion, osName, arch string) (*downloadRelease, *downloadFile, error) {
+	want := strings.TrimSpace(wantVersion)
+	if want != "" && !strings.HasPrefix(want, "go") {
+		want = "go" + want
+	}
+	if want != "" {
+		for i := range releases {
+			if releases[i].Version == want {
+				file := releases[i].fileFor(osName, arch)
+				if file == nil {
+					return nil, nil, sdkErr("sdk.error.fileNotFound", osName, arch, releases[i].Version)
+				}
+				return &releases[i], file, nil
+			}
+		}
+		return nil, nil, sdkErr("sdk.error.versionNotFound", wantVersion)
+	}
+	// последний стабильный релиз с подходящим архивом; иначе первый подходящий
+	for i := range releases {
+		if !releases[i].Stable {
+			continue
+		}
+		if file := releases[i].fileFor(osName, arch); file != nil {
+			return &releases[i], file, nil
+		}
+	}
+	for i := range releases {
+		if file := releases[i].fileFor(osName, arch); file != nil {
+			return &releases[i], file, nil
+		}
+	}
+	return nil, nil, sdkErr("sdk.error.fileNotFound", osName, arch, "(any)")
+}
+
+func downloadAndVerify(ctx context.Context, opts InstallOptions, file *downloadFile) (string, error) {
+	url := opts.baseURL() + "/" + file.Filename
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", sdkErr("sdk.error.download", url, err)
+	}
+	resp, err := opts.client().Do(req)
+	if err != nil {
+		return "", sdkErr("sdk.error.download", url, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", sdkErr("sdk.error.download", url, fmt.Sprintf("HTTP %d", resp.StatusCode))
+	}
+	tmp, err := os.CreateTemp("", "ares-go-*.archive")
+	if err != nil {
+		return "", sdkErr("sdk.error.download", url, err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}
+	hash := sha256.New()
+	limited := io.LimitReader(resp.Body, maxArchiveSize+1)
+	written, err := io.Copy(io.MultiWriter(tmp, hash), limited)
+	if err != nil {
+		cleanup()
+		return "", sdkErr("sdk.error.download", url, err)
+	}
+	if written > maxArchiveSize {
+		cleanup()
+		return "", sdkErr("sdk.error.tooBig")
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return "", sdkErr("sdk.error.download", url, err)
+	}
+	got := hex.EncodeToString(hash.Sum(nil))
+	expected := strings.ToLower(strings.TrimSpace(file.SHA256))
+	if expected == "" || got != expected {
+		_ = os.Remove(tmpPath)
+		return "", sdkErr("sdk.error.sha", file.Filename, expected, got)
+	}
+	return tmpPath, nil
+}
+
+// Install скачивает и распаковывает Go SDK по индексу загрузок, проверяя SHA256.
+func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runCtx, cancel := context.WithTimeout(ctx, opts.timeout())
+	defer cancel()
+
+	releases, err := fetchIndex(runCtx, opts)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	release, file, err := selectRelease(releases, opts.Version, runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	archive, err := downloadAndVerify(runCtx, opts, file)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	defer os.Remove(archive)
+
+	dir := opts.dir()
+	if err := extractArchive(archive, dir, file.Filename); err != nil {
+		return InstallResult{}, err
+	}
+	goPath := BinaryPath(dir)
+	if info, err := os.Stat(goPath); err != nil || info.IsDir() {
+		return InstallResult{}, sdkErr("sdk.error.extract", file.Filename, "go binary not found after extraction")
+	}
+	result := InstallResult{
+		Version: release.Version,
+		Dir:     dir,
+		GoPath:  goPath,
+	}
+	binDir := filepath.Dir(goPath)
+	if opts.AddPath {
+		if runtime.GOOS == "windows" {
+			if err := addUserPath(runCtx, binDir); err != nil {
+				return InstallResult{}, err
+			}
+			result.AddedPath = true
+			result.PathInstruction = binDir
+		} else {
+			result.PathInstruction = fmt.Sprintf(`export PATH="%s:$PATH"`, binDir)
+		}
+	} else {
+		result.PathInstruction = binDir
+	}
+	return result, nil
+}
+
+// Ensure: если Go SDK уже найден и !force — возвращает его; иначе устанавливает.
+func Ensure(ctx context.Context, opts InstallOptions, force bool) (InstallResult, Detection, error) {
+	if !force {
+		if det := Detect(); det.Found {
+			dir := filepath.Dir(filepath.Dir(filepath.Dir(det.Path)))
+			return InstallResult{
+				Version:          det.Version,
+				Dir:              dir,
+				GoPath:           det.Path,
+				AlreadyInstalled: true,
+				PathInstruction:  filepath.Dir(det.Path),
+			}, det, nil
+		}
+	}
+	res, err := Install(ctx, opts)
+	if err != nil {
+		return InstallResult{}, Detection{}, err
+	}
+	return res, Detection{Found: true, Path: res.GoPath, Version: res.Version, Source: "installed"}, nil
+}
+
+// addUserPath добавляет binDir в пользовательский PATH (Windows) через PowerShell, без дублей.
+func addUserPath(ctx context.Context, binDir string) error {
+	script := `$p = $env:ARES_SDK_BIN; ` +
+		`$cur = [Environment]::GetEnvironmentVariable('Path','User'); ` +
+		`if ($null -eq $cur) { $cur = '' }; ` +
+		`$parts = @($cur -split ';' | Where-Object { $_ -ne '' }); ` +
+		`if (-not ($parts -contains $p)) { [Environment]::SetEnvironmentVariable('Path', (($parts + $p) -join ';'), 'User') }`
+	res, err := selfupdate.RunProcessEnv(ctx, "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", script}, "", 60*time.Second, []string{"ARES_SDK_BIN=" + binDir})
+	if err != nil {
+		detail := strings.TrimSpace(res.Stderr + res.Stdout)
+		if detail == "" {
+			detail = err.Error()
+		}
+		return sdkErr("sdk.error.path", detail)
+	}
+	return nil
+}

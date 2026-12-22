@@ -18,21 +18,21 @@ import (
 
 // Note — заметка хранилища знаний.
 type Note struct {
-	ID      string
-	Title   string
-	Tags    []string
-	Created string
-	Updated string
-	Content string
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Tags    []string `json:"tags"`
+	Created string   `json:"created"`
+	Updated string   `json:"updated"`
+	Content string   `json:"content"`
 }
 
 // Meta — заметка без содержимого (для списка).
 type Meta struct {
-	ID      string
-	Title   string
-	Tags    []string
-	Created string
-	Updated string
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Tags    []string `json:"tags"`
+	Created string   `json:"created"`
+	Updated string   `json:"updated"`
 }
 
 // WriteInput — входные данные для записи заметки.

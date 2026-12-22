@@ -1,0 +1,283 @@
+package tui
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"ares/internal/agent"
+	"ares/internal/llm"
+	"ares/internal/storage"
+)
+
+type fakeLLM struct {
+	reply string
+	err   error
+	calls int
+}
+
+func (f *fakeLLM) Chat(_ context.Context, _ []llm.Message, _ llm.ChatOptions) (*llm.ChatResponse, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &llm.ChatResponse{
+		Message:      llm.Message{Role: "assistant", Content: f.reply},
+		FinishReason: "stop",
+		Usage:        &llm.Usage{PromptTokens: 3, CompletionTokens: 2, TotalTokens: 5},
+	}, nil
+}
+
+func TestParseCommand(t *testing.T) {
+	cases := []struct {
+		line  string
+		want  Command
+		isCmd bool
+	}{
+		{"/quit", Command{Name: "quit"}, true},
+		{"  /help  ", Command{Name: "help"}, true},
+		{"/use abc123", Command{Name: "use", Arg: "abc123"}, true},
+		{"/use   abc123  ", Command{Name: "use", Arg: "abc123"}, true},
+		{"/knowledge go build", Command{Name: "knowledge", Arg: "go build"}, true},
+		{"/NEW", Command{Name: "new"}, true},
+		{"/sessions", Command{Name: "sessions"}, true},
+		{"/projects", Command{Name: "projects"}, true},
+		{"/", Command{Name: ""}, true},
+		{"hello /quit", Command{}, false},
+		{"", Command{}, false},
+		{"   ", Command{}, false},
+	}
+	for _, tc := range cases {
+		got, isCmd := ParseCommand(tc.line)
+		if isCmd != tc.isCmd || got != tc.want {
+			t.Errorf("ParseCommand(%q) = %+v, %v; want %+v, %v", tc.line, got, isCmd, tc.want, tc.isCmd)
+		}
+	}
+}
+
+func TestColorEnabled(t *testing.T) {
+	if ColorEnabled(false, nil) {
+		t.Error("не-TTY должен выключать цвет")
+	}
+	if !ColorEnabled(true, nil) {
+		t.Error("TTY без NO_COLOR — цвет включён")
+	}
+	if ColorEnabled(true, map[string]string{"NO_COLOR": "1"}) {
+		t.Error("NO_COLOR должен выключать цвет")
+	}
+	if !ColorEnabled(true, map[string]string{"NO_COLOR": ""}) {
+		t.Error("пустой NO_COLOR не выключает цвет")
+	}
+}
+
+func TestFormatEvent(t *testing.T) {
+	ev := agent.AgentEvent{Type: agent.EventAssistantText, Role: agent.RoleOrchestrator, Text: "привет"}
+	got := FormatEvent(ev, "en", false)
+	if !strings.Contains(got, "[orchestrator]") || !strings.Contains(got, "привет") {
+		t.Errorf("assistant_text = %q", got)
+	}
+	if strings.Contains(got, "\x1b[") {
+		t.Errorf("без цвета не должно быть ANSI: %q", got)
+	}
+	colored := FormatEvent(ev, "en", true)
+	if !strings.Contains(colored, "\x1b[") {
+		t.Errorf("с цветом ожидались ANSI-коды: %q", colored)
+	}
+
+	start := FormatEvent(agent.AgentEvent{Type: agent.EventToolStart, Role: agent.RoleWorker, Name: "self_read", Arguments: map[string]any{"path": "a.go"}}, "en", false)
+	if !strings.Contains(start, "[worker]") || !strings.Contains(start, "self_read") || !strings.Contains(start, "a.go") {
+		t.Errorf("tool_start = %q", start)
+	}
+	result := FormatEvent(agent.AgentEvent{Type: agent.EventToolResult, Role: agent.RoleWorker, Result: strings.Repeat("x", 1000)}, "en", false)
+	if !strings.Contains(result, "усечено") || len(result) > 700 {
+		t.Errorf("tool_result не усечён: len=%d", len(result))
+	}
+	subStart := FormatEvent(agent.AgentEvent{Type: agent.EventSubagentStart, Role: agent.RoleOrchestrator, Agent: agent.RoleWorker, Description: "task", SessionID: "s1"}, "en", false)
+	if !strings.Contains(subStart, "delegate") || !strings.Contains(subStart, "worker") || !strings.Contains(subStart, "s1") {
+		t.Errorf("subagent_start = %q", subStart)
+	}
+	subEnd := FormatEvent(agent.AgentEvent{Type: agent.EventSubagentEnd, Role: agent.RoleOrchestrator, Agent: agent.RoleReviewer, OK: true, StopReason: agent.StopFinal, SessionID: "s2"}, "en", false)
+	if !strings.Contains(subEnd, "reviewer") || !strings.Contains(subEnd, "done") {
+		t.Errorf("subagent_end = %q", subEnd)
+	}
+	done := FormatEvent(agent.AgentEvent{Type: agent.EventDone, Role: agent.RoleWorker, Steps: 3, StopReason: agent.StopMaxSteps}, "en", false)
+	if !strings.Contains(done, "step limit") || !strings.Contains(done, "3") {
+		t.Errorf("done = %q", done)
+	}
+	errEv := FormatEvent(agent.AgentEvent{Type: agent.EventError, Role: agent.RoleWorker, Message: "boom"}, "en", false)
+	if !strings.Contains(errEv, "boom") || !strings.Contains(errEv, "Error") {
+		t.Errorf("error = %q", errEv)
+	}
+}
+
+func setupTUIEnv(t *testing.T, lang string) (root, dataDir, ws string, env map[string]string) {
+	t.Helper()
+	root = t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("AI_API_KEY=\nARES_LANG="+lang+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dataDir = filepath.Join(t.TempDir(), "data")
+	ws = t.TempDir()
+	env = map[string]string{
+		"AI_API_KEY":    "",
+		"ARES_DATA_DIR": dataDir,
+		"ARES_LANG":     lang,
+		"ARES_MODEL":    "test-model",
+		"ARES_BASE_URL": "http://127.0.0.1:1", // LLM только через LLMFactory
+	}
+	return root, dataDir, ws, env
+}
+
+func TestTUIInputMessageAndQuit(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	var out, errOut bytes.Buffer
+	llmFake := &fakeLLM{reply: "pong from assistant"}
+	input := "hello world\n/projects\n/knowledge\n/knowledge missing\n/sessions\n/help\n/unknown\n/quit\n"
+	code := Run(Options{
+		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
+		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
+	})
+	if code != 0 {
+		t.Fatalf("Run exit = %d, errOut=%s", code, errOut.String())
+	}
+	if llmFake.calls != 1 {
+		t.Errorf("LLM вызовов = %d, want 1", llmFake.calls)
+	}
+	text := out.String()
+	for _, want := range []string{
+		"ARES TUI", "pong from assistant", "No projects registered", "Knowledge store is empty",
+		"Nothing found", "Sessions (", "Commands:", "Unknown command: /unknown", "Usage:", "Bye.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("вывод TUI не содержит %q:\n%s", want, text)
+		}
+	}
+	// сессия и задача созданы и связаны
+	store := storage.New(dataDir)
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 1 || sessions[0].Role != "orchestrator" || sessions[0].Title != "hello world" {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	tasks, _ := store.ListTasks()
+	if len(tasks) != 1 || tasks[0].Source != "manual" || tasks[0].Description != "hello world" || len(tasks[0].Projects) != 0 {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+	if sessions[0].TaskID != tasks[0].ID || len(tasks[0].SessionIDs) != 1 || tasks[0].SessionIDs[0] != sessions[0].ID {
+		t.Errorf("связь задача-сессия не установлена: session=%+v task=%+v", sessions[0], tasks[0])
+	}
+	msgs, _ := store.GetMessages(sessions[0].ID)
+	if len(msgs) != 2 || msgs[0].Role != "user" || msgs[0].Content != "hello world" || msgs[1].Role != "assistant" || msgs[1].Content != "pong from assistant" {
+		t.Errorf("messages = %+v", msgs)
+	}
+	usage, _ := store.GetUsage(sessions[0].ID)
+	if len(usage) != 1 || usage[0].PromptTokens != 3 || usage[0].TotalTokens != 5 {
+		t.Errorf("usage = %+v", usage)
+	}
+}
+
+func TestTUINewSessionAndContinue(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	store := storage.New(dataDir)
+	old, err := store.CreateSession("Old session", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	llmFake := &fakeLLM{reply: "ok"}
+	var out, errOut bytes.Buffer
+	input := "first message\n/new\nsecond message\n/use " + old.ID + "\ncontinued message\n/quit\n"
+	code := Run(Options{
+		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
+		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
+	})
+	if code != 0 {
+		t.Fatalf("Run exit = %d, err=%s", code, errOut.String())
+	}
+	if llmFake.calls != 3 {
+		t.Errorf("LLM вызовов = %d, want 3", llmFake.calls)
+	}
+	if !strings.Contains(out.String(), "Using session "+old.ID) {
+		t.Errorf("вывод без sessionLoaded: %s", out.String())
+	}
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 3 { // old + 2 новые
+		t.Fatalf("sessions = %d: %+v", len(sessions), sessions)
+	}
+	tasks, _ := store.ListTasks()
+	if len(tasks) != 3 {
+		t.Fatalf("tasks = %d", len(tasks))
+	}
+	oldReloaded, _ := store.GetSession(old.ID)
+	if oldReloaded.TaskID == "" {
+		t.Error("старая сессия не связана с задачей после первого сообщения")
+	}
+	oldTask, _ := store.GetTask(oldReloaded.TaskID)
+	if oldTask == nil || oldTask.Description != "continued message" || oldTask.Title != "continued message" {
+		t.Errorf("задача старой сессии = %+v", oldTask)
+	}
+	msgs, _ := store.GetMessages(old.ID)
+	if len(msgs) != 2 || msgs[0].Content != "continued message" {
+		t.Errorf("сообщения старой сессии = %+v", msgs)
+	}
+}
+
+func TestTUILLMErrorDoesNotCrash(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, _, ws, env := setupTUIEnv(t, "en")
+	llmFake := &fakeLLM{err: errors.New("llm boom")}
+	var out, errOut bytes.Buffer
+	code := Run(Options{
+		RootDir: root, Workspace: ws, In: strings.NewReader("hello\n/projects\n/quit\n"), Out: &out, Err: &errOut, Env: env,
+		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
+	})
+	if code != 0 {
+		t.Fatalf("TUI не должен падать при ошибке LLM: exit=%d", code)
+	}
+	combined := out.String() + errOut.String()
+	if !strings.Contains(combined, "llm boom") {
+		t.Errorf("нет понятного сообщения об ошибке LLM:\n%s", combined)
+	}
+	if !strings.Contains(out.String(), "Bye.") {
+		t.Errorf("TUI не дошёл до /quit после ошибки:\n%s", out.String())
+	}
+}
+
+func TestTUIEmptyDotEnvNonInteractive(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	code := Run(Options{RootDir: root, In: strings.NewReader("hi\n"), Out: &out, Err: &errOut, Env: map[string]string{"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data")}})
+	if code == 0 {
+		t.Fatal("пустой .env в не-терминале должен давать ненулевую ошибку с подсказкой ares setup")
+	}
+	if !strings.Contains(errOut.String(), "ares setup") {
+		t.Errorf("нет подсказки ares setup: %q", errOut.String())
+	}
+}
+
+func TestTUILocalizationRussian(t *testing.T) {
+	t.Setenv("ARES_LANG", "ru")
+	root, _, ws, env := setupTUIEnv(t, "ru")
+	var out, errOut bytes.Buffer
+	code := Run(Options{
+		RootDir: root, Workspace: ws, In: strings.NewReader("/help\n/quit\n"), Out: &out, Err: &errOut, Env: env,
+	})
+	if code != 0 {
+		t.Fatalf("exit=%d", code)
+	}
+	text := out.String()
+	if !strings.Contains(text, "АРЭС TUI") || !strings.Contains(text, "Команды:") || !strings.Contains(text, "вы>") {
+		t.Errorf("TUI не на русском:\n%s", text)
+	}
+}

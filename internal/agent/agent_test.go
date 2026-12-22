@@ -114,6 +114,7 @@ func allTools() []tools.Tool {
 	list = append(list, builtin.UsageStatsTool())
 	list = append(list, builtin.WebFetchTool())
 	list = append(list, builtin.ProjectsTools()...)
+	list = append(list, builtin.GoSDKTool())
 	list = append(list, integrations.ListTool())
 	return list
 }
@@ -206,7 +207,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	rc := defaultRolesConfig(t, all, nil)
 	orch := names(rc.ToolsForRole(string(RoleOrchestrator), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "go_sdk", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
 		if !contains(orch, want) {
 			t.Errorf("orchestrator: нет %s", want)
 		}
@@ -219,7 +220,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	for _, role := range []RoleName{RoleWorker, RoleWorkerVerySmart} {
 		list := names(rc.ToolsForRole(string(role), all))
-		for _, want := range []string{"self_read", "self_list", "self_write", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "workspace_write", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "redmine_issues"} {
+		for _, want := range []string{"self_read", "self_list", "self_write", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "workspace_write", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "go_sdk", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "redmine_issues"} {
 			if !contains(list, want) {
 				t.Errorf("%s: нет %s", role, want)
 			}
@@ -233,7 +234,7 @@ func TestRoleToolMatrix(t *testing.T) {
 	}
 
 	rev := names(rc.ToolsForRole(string(RoleReviewer), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "go_sdk", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "redmine_issues"} {
 		if !contains(rev, want) {
 			t.Errorf("reviewer: нет %s", want)
 		}

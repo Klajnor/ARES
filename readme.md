@@ -56,20 +56,39 @@
   исходный дистрибутив или указанный пользователем форк.
 - **Учёт usage**: каждый вызов LLM пишется в `<session>.usage.jsonl`; тул `usage_stats` агрегирует
   токены/время/модели/провайдеров/усилия по сессии и субагентам; headless `run` печатает итоговую сводку.
-- **Инструменты**: `self_*`, `workspace_*`, `knowledge_*`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 с,
-  10 редиректов, до 2 МБ, усечение по `max_chars`), `usage_stats`, `integrations_list`, `delegate`.
+- **TUI**: `ares` без аргументов (или `ares tui [--workspace <dir>] [--project <имя>]...`) — line-based чат
+  с primary-ролью: события по ролям/делегированию/тулам, сводка usage после хода, команды `/help`, `/new`,
+  `/sessions`, `/use <id>`, `/knowledge [запрос]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D); цвета только в
+  реальном терминале и без `NO_COLOR`; первое сообщение новой сессии создаёт задачу (source `manual`).
+- **Веб-интерфейс**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...`
+  (по умолчанию `http://127.0.0.1:5887`, только локальный интерфейс без авторизации). SPA встроена в
+  бинарь (`//go:embed`, без CDN, тёмная адаптивная тема, en/ru), API: `/api/health`, `/api/sessions[...]`,
+  SSE-чат `/api/sessions/:id/messages`, read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`.
+  Корректная остановка по Ctrl+C/SIGTERM; обрыв клиента отменяет ход, но не роняет сервер.
+- **Диагностика и Go SDK**: `ares doctor [--json]` (Go SDK, git, конфиг с маскированием, роли, workspace,
+  каталоги данных, интеграции, версия; exit 1 при критичных проблемах: нет Go SDK/git/валидных ролей).
+  `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]` скачивает Go SDK с go.dev/dl
+  (SHA256, безопасная распаковка zip/tar.gz, добавление в пользовательский PATH на Windows, инструкция на
+  Unix/`--no-path`). Тул `go_sdk({action:"status"|"install", version?})`: `status` — всем ролям, `install` —
+  orchestrator/worker/worker-very-smart (reviewer только status), только после согласия пользователя;
+  в промптах ролей есть статус Go SDK и подсказка предложить установку на новой машине.
+- **Инструменты**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
+  `task_set_projects`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 с, 10 редиректов, до 2 МБ, усечение по
+  `max_chars`), `usage_stats`, `go_sdk`, `integrations_list`, `delegate`.
 - **Интеграции**: новый `.go` файл в `integrations/` с `func init() { RegisterTool(...) }` и/или
   `RegisterPrompt(...)`; компилируется в бинарь, контракт — `integrations/README.md`.
-- **i18n**: `ARES_LANG` (`en` по умолчанию, `ru`); локализованы CLI, мастер, события headless, ошибки
-  валидации конфигурации/ролей и дефолтные системные промпты ролей (английские — основные, русские —
-  перевод). Пользовательский `system_prompt` не переводится.
+- **i18n**: `ARES_LANG` (`en` по умолчанию, `ru`); локализованы CLI, TUI, мастер, веб-интерфейс и его
+  API-ошибки, `doctor`/`setup-go`, события headless, ошибки валидации конфигурации/ролей и дефолтные
+  системные промпты ролей (английские — основные, русские — перевод). Пользовательский `system_prompt`
+  не переводится.
 
 ### Требования
-- Go 1.27 (на текущей машине — `C:\Program Files\Go\bin`, может отсутствовать в PATH).
-  В будущем (этап 2) АРЭС сможет сам предложить скачать/настроить Go (`setup-go`) — сейчас Go нужно
-  установить вручную.
-- Windows PowerShell (основная платформа) или другая ОС с Go; git для самообновления.
-- Сеть нужна только для реальных LLM-запросов и `web_fetch`; тесты работают без сети.
+- Go 1.27 для сборки/разработки (на текущей машине — `C:\Program Files\Go\bin`, может отсутствовать в PATH).
+  На новой машине без Go: `ares setup-go` (или тул `go_sdk`, action `install`) скачает и настроит Go SDK
+  (с проверкой SHA256 и добавлением в пользовательский PATH; может понадобиться перезапуск терминала).
+  Сам АРЭС для своей самоэволюции тоже требует Go SDK — `ares doctor` и промпты ролей об этом сообщают.
+- Windows PowerShell (основная платформа) или другая ОС; git для самообновления.
+- Сеть нужна только для реальных LLM-запросов, `web_fetch` и скачивания Go SDK; тесты работают без сети.
 
 ### Сборка и запуск
 ```powershell
@@ -77,7 +96,11 @@ $env:Path = "C:\Program Files\Go\bin;$env:Path"
 go build ./...                                  # собрать все пакеты
 go vet ./... ; go test ./...                    # проверки
 go run ./cmd/ares setup                         # мастер подключения LLM (.env)
+go run ./cmd/ares                               # TUI-чат (или: ares tui)
 go run ./cmd/ares run "Проверь статус проекта"  # headless-прогон
+go run ./cmd/ares web                           # веб-интерфейс: http://127.0.0.1:5887
+go run ./cmd/ares doctor                        # диагностика (Go SDK, git, конфиг, роли)
+go run ./cmd/ares setup-go                      # скачать/настроить Go SDK
 go run ./cmd/ares roles                         # роли: источник, модели, тулы, делегирование
 go run ./cmd/ares version                       # версия/коммит/Repository/Upstream
 go run ./cmd/ares --help
@@ -86,7 +109,8 @@ powershell -File scripts/build.ps1              # → bin\ares.exe с верси
 ```
 Флаги `run`: `--session <id>`, `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`,
 `--task-file <path>`, `--project <name>` (повторяемый). Проекты: `ares projects add|list|show|remove`.
-TUI и веб-интерфейс (`ares web`, интерактивный запуск по умолчанию) — следующий этап (сейчас заглушки).
+TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]`; веб: `ares web [--port <n>] [--host <h>]`
+(по умолчанию `127.0.0.1:5887`; локальный интерфейс без авторизации).
 
 ### Конфигурация (`.env` и окружение)
 См. `.env.example`. Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
@@ -170,19 +194,38 @@ checks → commit → push → merge). Written in Go with the standard library o
   original distribution or a user-specified fork.
 - **Usage accounting**: every LLM call is recorded in `<session>.usage.jsonl`; `usage_stats` aggregates
   tokens/time/models/providers/effort over the session and all subagents; headless `run` prints a summary.
-- **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 s, 10
-  redirects, up to 2 MB, truncated to `max_chars`), `usage_stats`, `integrations_list`, `delegate`.
+- **TUI**: `ares` (or `ares tui [--workspace <dir>] [--project <name>]...`) — line-based chat with the
+  primary role: events per role/delegation/tool, usage summary after each turn, commands `/help`, `/new`,
+  `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D); colors only on a real
+  TTY without `NO_COLOR`; the first message of a new session creates a manual task.
+- **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default
+  `http://127.0.0.1:5887`; local interface, no authentication). Embedded SPA (`//go:embed`, no CDN, dark
+  responsive theme, en/ru), API: `/api/health`, `/api/sessions[...]`, SSE chat `/api/sessions/:id/messages`,
+  read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`. Graceful shutdown on Ctrl+C/SIGTERM;
+  client disconnect cancels the turn without crashing the server.
+- **Diagnostics and Go SDK**: `ares doctor [--json]` (Go SDK, git, masked config, roles, workspace, data
+  dirs, integrations, version; exit 1 on critical problems: no Go SDK/git/valid roles). `ares setup-go
+  [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]` downloads the Go SDK from go.dev/dl with
+  SHA256 verification, safe zip/tar.gz extraction, user PATH update on Windows and instructions on
+  Unix/`--no-path`. Tool `go_sdk({action:"status"|"install", version?})`: `status` for all roles, `install`
+  for orchestrator/worker/worker-very-smart (reviewer status only), only after user consent; role prompts
+  include the Go SDK status and a hint to offer installation on a new machine.
+- **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
+  `task_set_projects`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
+  `max_chars`), `usage_stats`, `go_sdk`, `integrations_list`, `delegate`.
 - **Integrations**: a new `.go` file in `integrations/` with `func init() { RegisterTool(...) }` and/or
   `RegisterPrompt(...)`; compiled into the binary, contract in `integrations/README.md`.
-- **i18n**: `ARES_LANG` (`en` default, `ru`); CLI, wizard, headless events, config/role validation errors
-  and default role system prompts are localized (English primary, Russian translation). Client-provided
-  `system_prompt` is never translated.
+- **i18n**: `ARES_LANG` (`en` default, `ru`); CLI, TUI, wizard, web UI and web API errors, `doctor`/
+  `setup-go`, headless events, config/role validation errors and default role system prompts are localized
+  (English primary, Russian translation). Client-provided `system_prompt` is never translated.
 
 ### Requirements
-- Go 1.27 (on this machine: `C:\Program Files\Go\bin`, may be missing from PATH). Stage 2 will add
-  `setup-go` so ARES can offer to download/configure Go itself; for now install Go manually.
-- Windows PowerShell (primary platform) or any OS with Go; git for self-update.
-- Network is needed only for real LLM calls and `web_fetch`; tests run offline.
+- Go 1.27 for building/development (on this machine: `C:\Program Files\Go\bin`, may be missing from PATH).
+  On a fresh machine without Go: `ares setup-go` (or the `go_sdk` tool, action `install`) downloads and
+  configures the Go SDK (SHA256 verified, added to the user PATH; a terminal restart may be needed). ARES
+  itself needs the Go SDK for self-evolution — `ares doctor` and role prompts report it.
+- Windows PowerShell (primary platform) or any OS; git for self-update.
+- Network is needed only for real LLM calls, `web_fetch` and downloading the Go SDK; tests run offline.
 
 ### Build and run
 ```powershell
@@ -190,7 +233,11 @@ $env:Path = "C:\Program Files\Go\bin;$env:Path"
 go build ./...                                  # build all packages
 go vet ./... ; go test ./...                    # checks
 go run ./cmd/ares setup                         # LLM connection wizard (.env)
+go run ./cmd/ares                               # TUI chat (or: ares tui)
 go run ./cmd/ares run "Check project status"    # headless run
+go run ./cmd/ares web                           # web UI: http://127.0.0.1:5887
+go run ./cmd/ares doctor                        # diagnostics (Go SDK, git, config, roles)
+go run ./cmd/ares setup-go                      # download/configure the Go SDK
 go run ./cmd/ares roles                         # roles: source, models, tools, delegation
 go run ./cmd/ares version                       # version/commit/Repository/Upstream
 go run ./cmd/ares --help
@@ -199,7 +246,8 @@ powershell -File scripts/build.ps1              # → bin\ares.exe with version/
 ```
 `run` flags: `--session <id>`, `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`,
 `--task-file <path>`, `--project <name>` (repeatable). Projects: `ares projects add|list|show|remove`.
-TUI and the web interface (`ares web`, default interactive start) are the next stage (stubs for now).
+TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]`; web: `ares web [--port <n>] [--host <h>]`
+(default `127.0.0.1:5887`; local interface, no auth).
 
 ### Configuration (`.env` and environment)
 See `.env.example`. Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`

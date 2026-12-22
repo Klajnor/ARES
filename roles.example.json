@@ -30,6 +30,8 @@
         "workspace_read",
         "usage_stats",
         "web_fetch",
+        "projects_list",
+        "go_sdk",
         "shell_exec",
         "knowledge_read",
         "knowledge_search",

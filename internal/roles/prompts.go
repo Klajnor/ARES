@@ -16,6 +16,8 @@ type PromptOptions struct {
 	RepoInfo string
 	// TaskInfo — строки о текущей задаче и привязанных проектах (уже локализованные); пусто — не добавляется.
 	TaskInfo string
+	// ExtraLines — дополнительные локализованные строки runtime-блока (например, статус Go SDK).
+	ExtraLines []string
 	// Lang — язык дефолтного промпта: "en" (default) | "ru". Пользовательский system_prompt не переводится.
 	Lang string
 	// ExtraPrompts — дополнительные системные промпты (например, от интеграций).
@@ -44,6 +46,11 @@ func contextLines(c *Config, role string, opts PromptOptions) []string {
 		if block := strings.TrimSpace(opts.TaskInfo); block != "" {
 			lines = append(lines, strings.Split(block, "\n")...)
 		}
+		for _, extra := range opts.ExtraLines {
+			if trimmed := strings.TrimSpace(extra); trimmed != "" {
+				lines = append(lines, trimmed)
+			}
+		}
 		lines = append(lines, "- Доступные роли: "+strings.Join(c.Order, ", ")+". Твоя роль: "+role+".")
 		if rc := c.Role(role); rc != nil && rc.CanDelegate && len(rc.DelegateTo) > 0 {
 			lines = append(lines, "- Делегирование: через "+DelegateToolName+" можно поручать ролям: "+strings.Join(rc.DelegateTo, ", ")+".")
@@ -65,6 +72,11 @@ func contextLines(c *Config, role string, opts PromptOptions) []string {
 	}
 	if block := strings.TrimSpace(opts.TaskInfo); block != "" {
 		lines = append(lines, strings.Split(block, "\n")...)
+	}
+	for _, extra := range opts.ExtraLines {
+		if trimmed := strings.TrimSpace(extra); trimmed != "" {
+			lines = append(lines, trimmed)
+		}
 	}
 	lines = append(lines, "- Available roles: "+strings.Join(c.Order, ", ")+". Your role: "+role+".")
 	if rc := c.Role(role); rc != nil && rc.CanDelegate && len(rc.DelegateTo) > 0 {
@@ -96,6 +108,7 @@ func aresRules(c *Config, role string, opts PromptOptions) string {
 	lines := contextLines(c, role, opts)
 	if promptLang(opts) == i18n.LangRU {
 		lines = append(lines,
+			"- Если Go SDK не найден, самоэволюция не сможет собрать/проверить АРЭС: предложи пользователю скачать и настроить Go SDK (тул go_sdk, действие \"install\", или `ares setup-go`), и вызывай install только после согласия пользователя.",
 			"- Самообновление: правки через self_write → self_checks (go build ./... + go vet ./... + go test ./...) → если всё зелёное, self_commit с осмысленным сообщением; если проверки падают — исправь или откати правки через self_reset. Никогда не коммить сломанный код.",
 			"- Запрещено писать в .env* (любые имена, начинающиеся с .env), .git, data/, node_modules (читать можно). Фактические dataDir и knowledgeDir из конфига тоже защищены от записи. data/ меняется только через knowledge-тулы.",
 			"- Интеграции пиши в каталог integrations/ как Go-файлы пакета integrations с func init() { RegisterTool(...) } и/или RegisterPrompt(...) (контракт и пример — integrations/README.md), без правок ядра и без сторонних зависимостей (только стандартная библиотека Go). Новый файл собирается в бинарь при self_checks. Тул integrations_list показывает зарегистрированные интеграционные тулы и промпты.",
@@ -110,6 +123,7 @@ func aresRules(c *Config, role string, opts PromptOptions) string {
 		return strings.Join(lines, "\n")
 	}
 	lines = append(lines,
+		"- If the Go SDK is missing, self-evolution cannot build/test ARES: suggest that the user download and configure the Go SDK (go_sdk tool, action \"install\", or `ares setup-go`), and only call install after the user agrees.",
 		"- Self-update: edit via self_write → self_checks (go build ./... + go vet ./... + go test ./...) → if everything is green, self_commit with a meaningful message; if checks fail, fix or roll back via self_reset. Never commit broken code.",
 		"- Writing to .env* (any name starting with .env), .git, data/, node_modules is forbidden (reading is allowed). The actual dataDir and knowledgeDir from config are also write-protected. data/ changes only via knowledge tools.",
 		"- Write integrations to the integrations/ directory as Go files of package integrations with func init() { RegisterTool(...) } and/or RegisterPrompt(...) (contract and example — integrations/README.md), without changing the core and without third-party dependencies (Go standard library only). A new file is compiled into the binary by self_checks. The integrations_list tool shows registered integration tools and prompts.",

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ARES</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="brand" id="brand">ARES</div>
+    <button id="new-session" class="btn primary"></button>
+    <div class="section-title" id="sessions-title"></div>
+    <div id="session-list" class="list"></div>
+    <div class="panel">
+      <button id="toggle-knowledge" class="btn panel-toggle"></button>
+      <div id="knowledge-list" class="list hidden"></div>
+      <div id="knowledge-content" class="note hidden"></div>
+    </div>
+    <div class="panel">
+      <button id="toggle-projects" class="btn panel-toggle"></button>
+      <div id="projects-list" class="list hidden"></div>
+    </div>
+  </aside>
+  <main id="chat">
+    <header id="chat-header"></header>
+    <div id="messages"></div>
+    <div id="error-bar" class="hidden"></div>
+    <div id="composer">
+      <textarea id="input" rows="2"></textarea>
+      <button id="send" class="btn primary"></button>
+    </div>
+  </main>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
