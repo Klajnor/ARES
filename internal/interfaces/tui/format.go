@@ -75,8 +75,10 @@ func roleTag(role agent.RoleName, color bool) string {
 }
 
 // FormatEvent форматирует событие цикла агента для TUI (чистая функция).
+// Все текстовые шаблоны (включая session/done/error/step limit) берутся из i18n по lang.
 func FormatEvent(event agent.AgentEvent, lang string, color bool) string {
 	tag := roleTag(event.Role, color)
+	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
 	switch event.Type {
 	case agent.EventAssistantText:
 		return fmt.Sprintf("\n%s %s\n", tag, event.Text)
@@ -85,33 +87,32 @@ func FormatEvent(event agent.AgentEvent, lang string, color bool) string {
 		if err != nil {
 			argsJSON = []byte(fmt.Sprint(event.Arguments))
 		}
-		// assistant_text-события уже содержат переводы строки; аргументы — в одну строку.
-		args := strings.ReplaceAll(fsutil.Truncate(string(argsJSON), 200), "\n", " ")
-		return fmt.Sprintf("\n%s → %s %s\n", tag, paint(event.Name, ansiYellow, color), args)
+		args := strings.ReplaceAll(fsutil.TruncateLang(string(argsJSON), 200, lang), "\n", " ")
+		return tr("tui.toolStart", tag, paint(event.Name, ansiYellow, color), args) + "\n"
 	case agent.EventToolResult:
-		result := strings.ReplaceAll(fsutil.Truncate(event.Result, 400), "\n", "\n    ")
-		return fmt.Sprintf("  %s ↳ %s\n", tag, paint(result, ansiDim, color))
+		result := strings.ReplaceAll(fsutil.TruncateLang(event.Result, 400, lang), "\n", "\n    ")
+		return tr("tui.toolResult", tag, paint(result, ansiDim, color)) + "\n"
 	case agent.EventSubagentStart:
-		return fmt.Sprintf("\n%s ⇢ delegate → %s: %s (session %s)\n", tag, paint(string(event.Agent), ansiGreen, color), event.Description, event.SessionID)
+		return tr("tui.subagentStart", tag, paint(string(event.Agent), ansiGreen, color), event.Description, event.SessionID) + "\n"
 	case agent.EventSubagentEnd:
 		if event.OK {
 			if event.StopReason == agent.StopMaxSteps {
-				return fmt.Sprintf("%s ⇠ %s: stopped by step limit (session %s)\n", tag, event.Agent, event.SessionID)
+				return tr("tui.subagentEndLimit", tag, event.Agent, event.SessionID) + "\n"
 			}
-			return fmt.Sprintf("%s ⇠ %s: done (session %s)\n", tag, event.Agent, event.SessionID)
+			return tr("tui.subagentEndDone", tag, event.Agent, event.SessionID) + "\n"
 		}
 		msg := event.Error
 		if msg == "" {
-			msg = "unknown"
+			msg = tr("tui.unknownError")
 		}
-		return fmt.Sprintf("%s ⇠ %s: %s (session %s)\n", tag, event.Agent, paint("error: "+msg, ansiRed, color), event.SessionID)
+		return tr("tui.subagentEndError", tag, event.Agent, paint(msg, ansiRed, color), event.SessionID) + "\n"
 	case agent.EventDone:
 		if event.StopReason == agent.StopMaxSteps {
-			return fmt.Sprintf("\n%s [done: step limit reached, steps: %d]\n", tag, event.Steps)
+			return tr("tui.doneLimit", tag, event.Steps) + "\n"
 		}
-		return fmt.Sprintf("\n%s [done: final answer, steps: %d]\n", tag, event.Steps)
+		return tr("tui.doneFinal", tag, event.Steps) + "\n"
 	case agent.EventError:
-		return fmt.Sprintf("\n%s %s\n", tag, paint("Error: "+event.Message, ansiRed, color))
+		return tr("tui.eventError", tag, paint(event.Message, ansiRed, color)) + "\n"
 	default:
 		return ""
 	}

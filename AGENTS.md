@@ -43,16 +43,26 @@ written by the agent itself.
   theme, responsive, no CDN, both en/ru dictionaries in JS, DOM built with `textContent` only), JSON API
   (`/api/health`, `/api/sessions[...]`, `/api/sessions/:id/messages` SSE, `/api/knowledge[/:id]`,
   `/api/projects`, `/api/task?session_id=`), static only from embed (never from disk; traversal → 404).
-  Binds only the given host (default loopback `127.0.0.1`), no authentication (local interface); graceful
-  shutdown on SIGINT/SIGTERM via `signal.NotifyContext`. Client disconnect cancels the turn context.
-- `internal/sdk/` — Go SDK detection and bootstrap: `Detect()` (PATH, then standard locations incl.
-  `C:\Program Files\Go\bin\go.exe`, `%LOCALAPPDATA%\Programs\Go\bin`, `%USERPROFILE%\sdk\go\bin`,
-  `~/.ares/sdk/go/bin`), `Install`/`Ensure` (fetch `https://go.dev/dl/?mode=json`, pick latest stable or
-  requested version, download zip/tar.gz with SHA256 verification, safe extraction protecting against
-  zip-slip/tar-slip and size limits into `<dir>/go/bin/go(.exe)`, add `<dir>/go/bin` to the user PATH on
-  Windows via PowerShell without duplicates, print instructions on Unix/--no-path). Knobs: `ARES_GO_DL_URL`
-  (mirror/test base URL), `ARES_GO_SDK_DIR` (default install dir override), `ARES_GO_NO_PATH=1` (do not
-  modify PATH — used by tests).
+  Security headers on all responses (`X-Content-Type-Options`, `X-Frame-Options: DENY`,
+  `Referrer-Policy`, CSP `default-src 'self'`); wrong methods → 405 with `Allow`. Session `title` is
+  redacted and length-limited. Binds only the given host (`rt.Config.Host`; empty → `127.0.0.1`), no
+  authentication (local interface); graceful shutdown on SIGINT/SIGTERM via `signal.NotifyContext`.
+  Client disconnect cancels the turn context (turns of one session serialized; terminal `done`/`error`
+  counted only for the primary role).
+- `internal/sdk/` — Go SDK detection and bootstrap: `DefaultInstallDir()` is the parent of `go/`
+  (`%USERPROFILE%\sdk` on Windows, `~/.ares/sdk` on Unix; `ARES_GO_SDK_DIR` overrides it);
+  `BinaryPath(dir)` = `<dir>/go/bin/go(.exe)`, so the default binary is `%USERPROFILE%\sdk\go\bin\go.exe` /
+  `~/.ares/sdk/go/bin/go`. `Detect()` checks PATH, then standard candidates incl.
+  `BinaryPath(DefaultInstallDir())` (so `ARES_GO_SDK_DIR` is honored), `C:\Program Files\Go\bin\go.exe`,
+  `%LOCALAPPDATA%\Programs\Go\bin`, `%USERPROFILE%\go\bin`. `Install`/`Ensure` fetch
+  `https://go.dev/dl/?mode=json`, pick latest stable or requested version, download zip/tar.gz with SHA256
+  verification, extract safely into a temp dir under `<dir>` and swap `<dir>/go` only on full success
+  (reject any `..` component, only `go/...` entries, no symlink/junction components, actual copied bytes
+  checked against the size limit; old install kept on failure). On Windows adds `<dir>/go/bin` to the user
+  PATH via PowerShell (normalized dedup, other entries preserved); Unix/`--no-path` prints instructions.
+  `Ensure`/`go_sdk install` leave an already installed Go untouched unless `force` (`ares setup-go
+  --force`). Knobs: `ARES_GO_DL_URL` (mirror/test base URL), `ARES_GO_SDK_DIR` (default install dir
+  override, also searched by `Detect`), `ARES_GO_NO_PATH=1` (do not modify PATH — used by tests).
 - `internal/term/` — real terminal detection (`syscall.GetConsoleMode` on Windows so NUL/pipes are not
   treated as a terminal; char device on Unix).
 - `internal/config/` — env + own `.env` parser (never overrides existing env), global settings
@@ -310,5 +320,8 @@ sessions, secret masking), TUI (command parsing, event formatting, NO_COLOR, fak
 LLM, /new, /use, error resilience, ru localization), web (embed static, health, sessions CRUD/cascade, SSE
 turn with delegate→worker→answer, task creation, API validation/404/405, path traversal, knowledge/projects/
 task API, ru localization, real server on ephemeral port with graceful shutdown), SDK (detect, fake index
-install, SHA256 mismatch, zip/tar-slip, version not found, Ensure already installed), doctor (JSON critical
-failures, masked URL), setup-go with fake download server, go_sdk tool status/role checks.
+install, SHA256 mismatch, zip/tar-slip, version not found, Ensure already installed; default install dir
+layout and `ARES_GO_SDK_DIR` detection, `go/../evil`, pre-existing junction, size limits, old install kept
+on failure, PATH dedup), doctor (JSON critical failures, masked URL), setup-go with fake download server,
+go_sdk tool status/role checks; TUI `FormatEvent` en/ru; web title redaction/limit, `Allow` on 405,
+security headers, default host, serialized parallel turns, canceled requests.

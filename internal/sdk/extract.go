@@ -4,11 +4,14 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"errors"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+
+	"ares/internal/fsutil"
 )
 
 func withinDir(base, target string) bool {
@@ -19,12 +22,32 @@ func withinDir(base, target string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
+// isSymlinkOrJunction проверяет, является ли существующий путь симлинком/junction (Windows).
+func isSymlinkOrJunction(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return true
+	}
+	// junction на Windows: Lstat может не выставлять ModeSymlink, но Readlink его читает.
+	if _, err := os.Readlink(path); err == nil {
+		return true
+	}
+	return false
+}
+
 // safeArchivePath превращает имя записи архива в безопасный путь внутри destDir.
-// Отклоняет абсолютные пути, "..", диски и любые выходы за пределы destDir (zip-slip).
+// Требования: только относительный путь внутри go/ (go, go/...), без компонентов ".."
+// (проверяются до path.Clean), без абсолютных путей/дисков; ни один существующий компонент
+// пути назначения не должен быть симлинком/junction.
 func safeArchivePath(destDir, name string) (string, error) {
 	cleanDest := filepath.Clean(destDir)
 	normalized := strings.ReplaceAll(name, "\\", "/")
-	normalized = strings.TrimPrefix(normalized, "./")
+	for strings.HasPrefix(normalized, "./") {
+		normalized = normalized[2:]
+	}
 	if normalized == "" {
 		return "", sdkErr("sdk.error.unsafePath", name)
 	}
@@ -34,36 +57,118 @@ func safeArchivePath(destDir, name string) (string, error) {
 	if len(normalized) >= 2 && normalized[1] == ':' {
 		return "", sdkErr("sdk.error.unsafePath", name)
 	}
+	// Любой компонент ".." отклоняем до Clean: "go/../evil" не должен проходить.
+	for _, part := range strings.Split(normalized, "/") {
+		if part == ".." {
+			return "", sdkErr("sdk.error.unsafePath", name)
+		}
+	}
 	cleaned := path.Clean(normalized)
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+	if cleaned != "go" && !strings.HasPrefix(cleaned, "go/") {
 		return "", sdkErr("sdk.error.unsafePath", name)
 	}
 	dest := filepath.Join(cleanDest, filepath.FromSlash(cleaned))
 	if !withinDir(cleanDest, dest) {
 		return "", sdkErr("sdk.error.unsafePath", name)
 	}
+	// Проверяем, что ни один существующий компонент пути не является симлинком/junction.
+	rel, err := filepath.Rel(cleanDest, dest)
+	if err != nil {
+		return "", sdkErr("sdk.error.unsafePath", name)
+	}
+	current := cleanDest
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		if _, statErr := os.Lstat(current); statErr == nil {
+			if isSymlinkOrJunction(current) {
+				return "", sdkErr("sdk.error.unsafePath", name)
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return "", sdkErr("sdk.error.extract", name, statErr)
+		}
+	}
 	return dest, nil
 }
 
-// extractArchive распаковывает zip или tar.gz в destDir (ожидается верхний каталог go/).
-// Защита: zip-slip/path traversal, лимит суммарного размера, только обычные файлы и каталоги.
+// copyLimited копирует не больше remaining+1 байт и возвращает фактически записанное;
+// tooBig=true, если источник превысил remaining (заявленный размер в архиве может лгать).
+func copyLimited(dst io.Writer, src io.Reader, remaining int64) (written int64, tooBig bool, err error) {
+	if remaining <= 0 {
+		return 0, true, nil
+	}
+	written, err = io.Copy(dst, io.LimitReader(src, remaining+1))
+	if err != nil {
+		return written, false, err
+	}
+	if written > remaining {
+		return written, true, nil
+	}
+	return written, false, nil
+}
+
+// extractArchive безопасно распаковывает zip/tar.gz в <destDir>/go:
+// распаковка идёт во временный каталог под destDir, старый <destDir>/go заменяется только после
+// полного успеха (при ошибке прежняя установка сохраняется); защита от zip-slip/tar-slip,
+// симлинков/junction и переполнения размера.
 func extractArchive(archivePath, destDir, filename string) error {
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		return sdkErr("sdk.error.extract", filename, err)
-	}
-	goRoot := filepath.Join(destDir, "go")
-	if err := os.RemoveAll(goRoot); err != nil {
-		return sdkErr("sdk.error.extract", filename, err)
-	}
 	lower := strings.ToLower(filename)
+	format := ""
 	switch {
 	case strings.HasSuffix(lower, ".zip"):
-		return extractZip(archivePath, destDir, filename)
+		format = "zip"
 	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
-		return extractTarGz(archivePath, destDir, filename)
+		format = "tar.gz"
 	default:
 		return sdkErr("sdk.error.extract", filename, "unsupported archive format")
 	}
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return sdkErr("sdk.error.extract", filename, err)
+	}
+	tmpDir, err := os.MkdirTemp(destDir, ".ares-go-tmp-")
+	if err != nil {
+		return sdkErr("sdk.error.extract", filename, err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	if format == "zip" {
+		if err := extractZip(archivePath, tmpDir, filename); err != nil {
+			return err
+		}
+	} else {
+		if err := extractTarGz(archivePath, tmpDir, filename); err != nil {
+			return err
+		}
+	}
+	tmpGo := filepath.Join(tmpDir, "go")
+	info, statErr := os.Lstat(tmpGo)
+	if statErr != nil || !info.IsDir() || isSymlinkOrJunction(tmpGo) {
+		return sdkErr("sdk.error.extract", filename, "go directory not found after extraction")
+	}
+
+	// Атомарная замена: старая установка остаётся до успешного переименования новой.
+	finalGo := filepath.Join(destDir, "go")
+	backup := ""
+	if _, lerr := os.Lstat(finalGo); lerr == nil {
+		backup = filepath.Join(destDir, ".ares-go-old-"+fsutil.RandomHex(4))
+		if err := os.Rename(finalGo, backup); err != nil {
+			return sdkErr("sdk.error.extract", filename, err)
+		}
+	} else if !errors.Is(lerr, os.ErrNotExist) {
+		return sdkErr("sdk.error.extract", filename, lerr)
+	}
+	if err := os.Rename(tmpGo, finalGo); err != nil {
+		if backup != "" {
+			_ = os.Rename(backup, finalGo)
+		}
+		return sdkErr("sdk.error.extract", filename, err)
+	}
+	if backup != "" {
+		_ = os.RemoveAll(backup)
+	}
+	return nil
 }
 
 func extractZip(archivePath, destDir, filename string) error {
@@ -87,8 +192,12 @@ func extractZip(archivePath, destDir, filename string) error {
 		if f.Mode()&os.ModeSymlink != 0 {
 			continue // симлинки из архива не создаём
 		}
-		total += int64(f.UncompressedSize64)
-		if total > maxExtractSize {
+		remaining := maxExtractSize - total
+		if remaining <= 0 {
+			return sdkErr("sdk.error.tooBig")
+		}
+		// Заявленный размер проверяем до приведения к int64 (без переполнения).
+		if f.UncompressedSize64 > uint64(remaining) {
 			return sdkErr("sdk.error.tooBig")
 		}
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
@@ -107,15 +216,19 @@ func extractZip(archivePath, destDir, filename string) error {
 			rc.Close()
 			return sdkErr("sdk.error.extract", filename, err)
 		}
-		_, copyErr := io.Copy(out, io.LimitReader(rc, maxExtractSize-total+int64(f.UncompressedSize64)+1))
+		written, tooBig, copyErr := copyLimited(out, rc, remaining)
 		closeErr := out.Close()
 		rc.Close()
+		if tooBig {
+			return sdkErr("sdk.error.tooBig")
+		}
 		if copyErr != nil {
 			return sdkErr("sdk.error.extract", filename, copyErr)
 		}
 		if closeErr != nil {
 			return sdkErr("sdk.error.extract", filename, closeErr)
 		}
+		total += written
 	}
 	return nil
 }
@@ -150,12 +263,15 @@ func extractTarGz(archivePath, destDir, filename string) error {
 			if err := os.MkdirAll(dest, 0o755); err != nil {
 				return sdkErr("sdk.error.extract", filename, err)
 			}
-		case tar.TypeReg:
+		case tar.TypeReg, tar.TypeRegA:
+			remaining := maxExtractSize - total
+			if remaining <= 0 {
+				return sdkErr("sdk.error.tooBig")
+			}
 			if header.Size < 0 {
 				return sdkErr("sdk.error.extract", filename, "negative file size")
 			}
-			total += header.Size
-			if total > maxExtractSize {
+			if header.Size > remaining {
 				return sdkErr("sdk.error.tooBig")
 			}
 			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
@@ -169,14 +285,18 @@ func extractTarGz(archivePath, destDir, filename string) error {
 			if err != nil {
 				return sdkErr("sdk.error.extract", filename, err)
 			}
-			_, copyErr := io.Copy(out, io.LimitReader(tr, header.Size))
+			written, tooBig, copyErr := copyLimited(out, tr, remaining)
 			closeErr := out.Close()
+			if tooBig {
+				return sdkErr("sdk.error.tooBig")
+			}
 			if copyErr != nil {
 				return sdkErr("sdk.error.extract", filename, copyErr)
 			}
 			if closeErr != nil {
 				return sdkErr("sdk.error.extract", filename, closeErr)
 			}
+			total += written
 		default:
 			// симлинки/хардлинки и прочее не распаковываем
 			continue

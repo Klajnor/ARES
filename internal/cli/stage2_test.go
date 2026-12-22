@@ -81,6 +81,21 @@ func TestDoctorJSONAndCriticalFailures(t *testing.T) {
 	if !rep.GoSDK.Found || rep.GoSDK.Path == "" || !rep.Git.Found || !rep.Roles.OK || rep.Roles.Primary != "orchestrator" {
 		t.Errorf("неполный отчёт: %+v", rep)
 	}
+	if rep.GoSDKExpectedDir != sdk.DefaultInstallDir() {
+		t.Errorf("GoSDKExpectedDir = %q, want %q", rep.GoSDKExpectedDir, sdk.DefaultInstallDir())
+	}
+	// без --dir ожидаемый бинарник — BinaryPath(DefaultInstallDir()), а не .../go/go/bin/go
+	t.Setenv("ARES_GO_SDK_DIR", filepath.Join(t.TempDir(), "custom-sdk"))
+	stdout = captureStdout(t, func() { code = Run([]string{"doctor", "--json"}) })
+	var custom doctorReport
+	if err := json.Unmarshal([]byte(stdout), &custom); err != nil {
+		t.Fatalf("doctor JSON: %v", err)
+	}
+	wantDir := filepath.Join(sdk.DefaultInstallDir())
+	if custom.GoSDKExpectedDir != wantDir || sdk.BinaryPath(custom.GoSDKExpectedDir) != filepath.Join(wantDir, "go", "bin", map[bool]string{true: "go.exe", false: "go"}[runtime.GOOS == "windows"]) {
+		t.Errorf("ARES_GO_SDK_DIR: expected_dir=%q binary=%q", custom.GoSDKExpectedDir, sdk.BinaryPath(custom.GoSDKExpectedDir))
+	}
+	t.Setenv("ARES_GO_SDK_DIR", "")
 	if rep.Config.Provider != "openai" || rep.Config.Model != "deepseek-flash" || rep.Config.Lang != "en" || rep.Config.HasAPIKey {
 		t.Errorf("config = %+v", rep.Config)
 	}

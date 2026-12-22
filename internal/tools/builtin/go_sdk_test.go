@@ -28,11 +28,11 @@ func TestGoSDKToolStatusAndRoleChecks(t *testing.T) {
 	if status["found"] != det.Found {
 		t.Errorf("found = %v, want %v", status["found"], det.Found)
 	}
-	if _, ok := status["expected_dir"]; !ok {
-		t.Errorf("нет expected_dir: %v", status)
+	if status["expected_dir"] != sdk.DefaultInstallDir() {
+		t.Errorf("expected_dir = %v, want %v", status["expected_dir"], sdk.DefaultInstallDir())
 	}
-	if _, ok := status["expected_binary"]; !ok {
-		t.Errorf("нет expected_binary: %v", status)
+	if status["expected_binary"] != sdk.BinaryPath(sdk.DefaultInstallDir()) {
+		t.Errorf("expected_binary = %v, want %v", status["expected_binary"], sdk.BinaryPath(sdk.DefaultInstallDir()))
 	}
 
 	// reviewer может status, но не install

@@ -543,6 +543,285 @@ func TestWebLocalizationRussian(t *testing.T) {
 	}
 }
 
+func TestCreateSessionTitleRedactedAndLimited(t *testing.T) {
+	env := newTestEnv(t, "en", defaultScripts())
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+	t.Setenv("AI_API_KEY", "sk-very-secret-123")
+	_, created := doJSON(t, http.MethodPost, srv.URL+"/api/sessions", map[string]any{"title": "key sk-very-secret-123 here"})
+	title := created["session"].(map[string]any)["title"].(string)
+	if strings.Contains(title, "sk-very-secret-123") || !strings.Contains(title, "here") {
+		t.Errorf("title не отредактирован: %q", title)
+	}
+	long := strings.Repeat("я", maxTitleLen+50)
+	_, created2 := doJSON(t, http.MethodPost, srv.URL+"/api/sessions", map[string]any{"title": long})
+	title2 := created2["session"].(map[string]any)["title"].(string)
+	if runes := []rune(title2); len(runes) != maxTitleLen {
+		t.Errorf("длина title = %d, want %d", len(runes), maxTitleLen)
+	}
+}
+
+func TestMethodNotAllowedAllowAndSecurityHeaders(t *testing.T) {
+	env := newTestEnv(t, "en", defaultScripts())
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q", got)
+	}
+	if got := resp.Header.Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("X-Frame-Options = %q", got)
+	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") {
+		t.Errorf("CSP = %q", csp)
+	}
+
+	session, _ := env.store.CreateSession("s", "orchestrator", "")
+	checks := []struct {
+		method string
+		path   string
+		allow  string
+	}{
+		{http.MethodGet, "/api/sessions/" + session.ID + "/messages", "POST"},
+		{http.MethodPut, "/api/sessions/" + session.ID + "/messages", "POST"},
+		{http.MethodDelete, "/api/sessions/" + session.ID + "/messages", "POST"},
+		{http.MethodPut, "/api/sessions", "GET, POST"},
+		{http.MethodPut, "/api/sessions/" + session.ID, "GET, DELETE"},
+		{http.MethodPost, "/api/health", "GET"},
+	}
+	for _, c := range checks {
+		resp, body := doJSON(t, c.method, srv.URL+c.path, nil)
+		if resp.StatusCode != 405 || resp.Header.Get("Allow") != c.allow {
+			t.Errorf("%s %s = %d Allow=%q (want 405/%q) body=%v", c.method, c.path, resp.StatusCode, resp.Header.Get("Allow"), c.allow, body)
+		}
+	}
+}
+
+func TestServeDefaultsHostToLoopback(t *testing.T) {
+	env := newTestEnv(t, "en", defaultScripts())
+	env.rt.Config.Host = ""
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	urlCh := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(ctx, env.rt, ListenOptions{Host: "", Port: 0, OnListen: func(u string) { urlCh <- u }})
+	}()
+	var baseURL string
+	select {
+	case baseURL = <-urlCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("сервер не стартовал вовремя")
+	}
+	if !strings.HasPrefix(baseURL, "http://127.0.0.1:") {
+		t.Errorf("пустой host должен давать 127.0.0.1, получено %q", baseURL)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("сервер не остановился")
+	}
+}
+
+// blockingLLM ждёт освобождения канала или отмены контекста.
+type blockingLLM struct {
+	started  chan struct{}
+	release  chan struct{}
+	mu       sync.Mutex
+	active   int
+	maxActiv int
+}
+
+func (b *blockingLLM) Chat(ctx context.Context, _ []llm.Message, _ llm.ChatOptions) (*llm.ChatResponse, error) {
+	b.mu.Lock()
+	b.active++
+	if b.active > b.maxActiv {
+		b.maxActiv = b.active
+	}
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.active--
+		b.mu.Unlock()
+	}()
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-b.release:
+		return &llm.ChatResponse{Message: llm.Message{Role: "assistant", Content: "ok"}, FinishReason: "stop"}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func newBlockingEnv(t *testing.T, llmClient *blockingLLM) *app.Runtime {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("AI_API_KEY=\nARES_LANG=en\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"AI_API_KEY":     "",
+		"ARES_DATA_DIR":  filepath.Join(t.TempDir(), "data"),
+		"ARES_LANG":      "en",
+		"ARES_MODEL":     "test-model",
+		"ARES_BASE_URL":  "http://127.0.0.1:1",
+		"ARES_MAX_STEPS": "10",
+	}
+	factory := func(role agent.RoleName, model string) agent.LlmLike { return llmClient }
+	rt, err := app.New(app.Options{RootDir: root, Workspace: t.TempDir(), Env: env, LLMFactory: factory})
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	return rt
+}
+
+func TestParallelTurnsOnSameSessionAreSerialized(t *testing.T) {
+	llmClient := &blockingLLM{started: make(chan struct{}, 10), release: make(chan struct{})}
+	rt := newBlockingEnv(t, llmClient)
+	server := NewServer(rt)
+	srv := httptest.NewServer(server.Handler())
+	defer srv.Close()
+	session, err := rt.Storage.CreateSession("s", rt.Primary, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	send := func(text string, resCh chan int) {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/sessions/"+session.ID+"/messages", strings.NewReader(`{"text":"`+text+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			resCh <- -1
+			return
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		resCh <- resp.StatusCode
+	}
+	res1 := make(chan int, 1)
+	go send("one", res1)
+	select {
+	case <-llmClient.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("первый ход не начался")
+	}
+	res2 := make(chan int, 1)
+	go send("two", res2)
+	time.Sleep(150 * time.Millisecond)
+	llmClient.mu.Lock()
+	active := llmClient.active
+	llmClient.mu.Unlock()
+	if active != 1 {
+		t.Errorf("параллельные ходы не сериализованы: active=%d", active)
+	}
+	close(llmClient.release)
+	for i := 0; i < 2; i++ {
+		select {
+		case code := <-res1:
+			if code != 200 {
+				t.Errorf("ход 1: status=%d", code)
+			}
+			res1 = nil
+		case code := <-res2:
+			if code != 200 {
+				t.Errorf("ход 2: status=%d", code)
+			}
+			res2 = nil
+		case <-time.After(8 * time.Second):
+			t.Fatal("ходы не завершились")
+		}
+	}
+	if llmClient.maxActiv > 1 {
+		t.Errorf("максимум одновременных LLM-вызовов = %d, want 1", llmClient.maxActiv)
+	}
+	messages, _ := rt.Storage.GetMessages(session.ID)
+	if len(messages) != 4 {
+		t.Errorf("ожидались 4 сообщения (2 хода), получено %d", len(messages))
+	}
+	server.mu.Lock()
+	_, leaked := server.turnLocks[session.ID]
+	server.mu.Unlock()
+	if leaked {
+		t.Error("turnLocks должен очищаться после ходов")
+	}
+}
+
+func TestCanceledRequestCreatesNothingAndTurnRespectsCancel(t *testing.T) {
+	llmClient := &blockingLLM{started: make(chan struct{}, 10), release: make(chan struct{})}
+	rt := newBlockingEnv(t, llmClient)
+	handler := NewServer(rt).Handler()
+	session, err := rt.Storage.CreateSession("s", rt.Primary, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Контекст отменён ещё до входа в обработчик: ничего не создаётся.
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", strings.NewReader(`{"text":"hello"}`))
+	req = req.WithContext(canceled)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("отменённый до старта запрос: status=%d", rec.Code)
+	}
+	if messages, _ := rt.Storage.GetMessages(session.ID); len(messages) != 0 {
+		t.Errorf("отменённый запрос создал сообщения: %v", messages)
+	}
+	if task, _, _ := rt.Storage.TaskForSession(session.ID); task != nil {
+		t.Errorf("отменённый запрос создал задачу: %+v", task)
+	}
+
+	// Отмена во время хода: LLM-вызов отменяется, сервер жив.
+	ctx, cancelTurn := context.WithCancel(context.Background())
+	req2 := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", strings.NewReader(`{"text":"hello"}`)).WithContext(ctx)
+	rec2 := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		handler.ServeHTTP(rec2, req2)
+		close(done)
+	}()
+	select {
+	case <-llmClient.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ход не начался")
+	}
+	cancelTurn()
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("обработчик не завершился после отмены")
+	}
+	messages, _ := rt.Storage.GetMessages(session.ID)
+	assistant := 0
+	for _, m := range messages {
+		if m.Role == "assistant" {
+			assistant++
+		}
+	}
+	if assistant != 0 {
+		t.Errorf("отменённый ход сохранил ответ ассистента: %d", assistant)
+	}
+	// Сервер обслуживает новые запросы (turnLocks очищен, блокировка отпущена).
+	healthReq := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	healthRec := httptest.NewRecorder()
+	handler.ServeHTTP(healthRec, healthReq)
+	if healthRec.Code != http.StatusOK {
+		t.Errorf("health после отмены: %d", healthRec.Code)
+	}
+}
+
 func TestServeOnEphemeralPortAndShutdown(t *testing.T) {
 	env := newTestEnv(t, "en", defaultScripts())
 	ctx, cancel := context.WithCancel(context.Background())

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"unicode/utf8"
+
+	"ares/internal/i18n"
 )
 
 // RandomHex возвращает n случайных байт в hex (2n символов).
@@ -33,8 +35,14 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// Truncate оставляет начало и конец текста, вырезая середину.
+// Truncate оставляет начало и конец текста, вырезая середину;
+// пометка об усечении локализуется по ARES_LANG (util.truncated: en/ru).
 func Truncate(text string, max int) string {
+	return TruncateLang(text, max, i18n.Lang())
+}
+
+// TruncateLang — как Truncate, но с явным языком пометки (en/ru).
+func TruncateLang(text string, max int, lang string) string {
 	runes := []rune(text)
 	if max <= 0 || len(runes) <= max {
 		return text
@@ -42,7 +50,7 @@ func Truncate(text string, max int) string {
 	head := max * 25 / 100
 	tail := max - head
 	cut := len(runes) - max
-	return string(runes[:head]) + fmt.Sprintf("\n… (усечено %d симв.) …\n", cut) + string(runes[len(runes)-tail:])
+	return string(runes[:head]) + "\n" + i18n.T(lang, "util.truncated", cut) + "\n" + string(runes[len(runes)-tail:])
 }
 
 // CutRunes обрезает строку до max рун без многоточия.

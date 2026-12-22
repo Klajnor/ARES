@@ -57,9 +57,12 @@ func SamePath(a, b string) bool {
 }
 
 // ResolveWorkspace определяет рабочую папку задания: явный аргумент → ARES_WORKSPACE → cwd.
-// Относительный путь нормализуется от cwd; несуществующий/не-каталог — ошибка.
+// Относительный путь нормализуется от cwd; несуществующий/не-каталог — ошибка (язык ARES_LANG).
 func ResolveWorkspace(flagValue string, env map[string]string) (string, error) {
-	lang := i18n.Lang()
+	return resolveWorkspace(flagValue, env, i18n.Lang())
+}
+
+func resolveWorkspace(flagValue string, env map[string]string, lang string) (string, error) {
 	raw := strings.TrimSpace(flagValue)
 	if raw == "" {
 		raw = strings.TrimSpace(env["ARES_WORKSPACE"])
@@ -87,7 +90,10 @@ func ResolveWorkspace(flagValue string, env map[string]string) (string, error) {
 
 // ResolveTaskFile находит файл задачи: абсолютный путь или относительный от cwd (затем от workspace).
 func ResolveTaskFile(raw, workspace string) (string, error) {
-	lang := i18n.Lang()
+	return resolveTaskFile(raw, workspace, i18n.Lang())
+}
+
+func resolveTaskFile(raw, workspace, lang string) (string, error) {
 	candidates := []string{}
 	if filepath.IsAbs(raw) {
 		candidates = append(candidates, raw)
@@ -155,6 +161,10 @@ func New(opts Options) (*Runtime, error) {
 		env = config.OSEnv()
 	}
 	cfg := config.LoadConfig(env, rootDir)
+	lang := cfg.Lang
+	if strings.TrimSpace(lang) == "" {
+		lang = i18n.Lang()
+	}
 	toolList := BuildTools()
 	rolesCfg, err := roles.Load(&cfg, rootDir, env, roles.ToolNames(toolList))
 	if err != nil {
@@ -170,7 +180,7 @@ func New(opts Options) (*Runtime, error) {
 			return nil, err
 		}
 		if project == nil {
-			return nil, errors.New(i18n.T(i18n.Lang(), "projects.notFound", name))
+			return nil, errors.New(i18n.T(lang, "projects.notFound", name))
 		}
 		projectList = append(projectList, *project)
 	}
@@ -182,19 +192,19 @@ func New(opts Options) (*Runtime, error) {
 	}
 	var workspace string
 	if workspaceRaw != "" {
-		ws, err := ResolveWorkspace(workspaceRaw, nil)
+		ws, err := resolveWorkspace(workspaceRaw, nil, lang)
 		if err != nil {
 			return nil, err
 		}
 		workspace = ws
 	} else if len(projectList) > 0 {
-		ws, err := ResolveWorkspace(projectList[0].Paths[0], nil)
+		ws, err := resolveWorkspace(projectList[0].Paths[0], nil, lang)
 		if err != nil {
 			return nil, err
 		}
 		workspace = ws
 	} else {
-		ws, err := ResolveWorkspace("", env)
+		ws, err := resolveWorkspace("", env, lang)
 		if err != nil {
 			return nil, err
 		}

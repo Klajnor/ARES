@@ -64,12 +64,17 @@
   (по умолчанию `http://127.0.0.1:5887`, только локальный интерфейс без авторизации). SPA встроена в
   бинарь (`//go:embed`, без CDN, тёмная адаптивная тема, en/ru), API: `/api/health`, `/api/sessions[...]`,
   SSE-чат `/api/sessions/:id/messages`, read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`.
-  Корректная остановка по Ctrl+C/SIGTERM; обрыв клиента отменяет ход, но не роняет сервер.
+  Security-заголовки (`nosniff`, `X-Frame-Options`, CSP `default-src 'self'`), неверный метод → 405 с
+  `Allow`, заголовок сессии редактируется и ограничивается по длине. Корректная остановка по
+  Ctrl+C/SIGTERM; обрыв клиента отменяет ход, но не роняет сервер.
 - **Диагностика и Go SDK**: `ares doctor [--json]` (Go SDK, git, конфиг с маскированием, роли, workspace,
   каталоги данных, интеграции, версия; exit 1 при критичных проблемах: нет Go SDK/git/валидных ролей).
   `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]` скачивает Go SDK с go.dev/dl
-  (SHA256, безопасная распаковка zip/tar.gz, добавление в пользовательский PATH на Windows, инструкция на
-  Unix/`--no-path`). Тул `go_sdk({action:"status"|"install", version?})`: `status` — всем ролям, `install` —
+  (SHA256, безопасная распаковка zip/tar.gz через временный каталог с сохранением прежней установки при
+  ошибке, добавление в пользовательский PATH на Windows без дублей, инструкция на Unix/`--no-path`).
+  Каталог по умолчанию: `%USERPROFILE%\sdk` (Windows) / `~/.ares/sdk` (Unix), бинарник — `<dir>/go/bin/go(.exe)`
+  (`ARES_GO_SDK_DIR` переопределяет каталог и учитывается в `Detect`/`doctor`/`go_sdk`); при уже
+  установленном Go повторная установка — только с `--force`. Тул `go_sdk({action:"status"|"install", version?})`: `status` — всем ролям, `install` —
   orchestrator/worker/worker-very-smart (reviewer только status), только после согласия пользователя;
   в промптах ролей есть статус Go SDK и подсказка предложить установку на новой машине.
 - **Инструменты**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
@@ -201,13 +206,18 @@ checks → commit → push → merge). Written in Go with the standard library o
 - **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default
   `http://127.0.0.1:5887`; local interface, no authentication). Embedded SPA (`//go:embed`, no CDN, dark
   responsive theme, en/ru), API: `/api/health`, `/api/sessions[...]`, SSE chat `/api/sessions/:id/messages`,
-  read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`. Graceful shutdown on Ctrl+C/SIGTERM;
-  client disconnect cancels the turn without crashing the server.
+  read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`. Security headers (`nosniff`,
+  `X-Frame-Options`, CSP `default-src 'self'`), wrong method → 405 with `Allow`, session title redacted
+  and length-limited. Graceful shutdown on Ctrl+C/SIGTERM; client disconnect cancels the turn without
+  crashing the server.
 - **Diagnostics and Go SDK**: `ares doctor [--json]` (Go SDK, git, masked config, roles, workspace, data
   dirs, integrations, version; exit 1 on critical problems: no Go SDK/git/valid roles). `ares setup-go
   [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]` downloads the Go SDK from go.dev/dl with
-  SHA256 verification, safe zip/tar.gz extraction, user PATH update on Windows and instructions on
-  Unix/`--no-path`. Tool `go_sdk({action:"status"|"install", version?})`: `status` for all roles, `install`
+  SHA256 verification, safe zip/tar.gz extraction via a temp dir (old install kept on failure), user PATH
+  update on Windows without duplicates and instructions on Unix/`--no-path`. Default dir:
+  `%USERPROFILE%\sdk` (Windows) / `~/.ares/sdk` (Unix), binary `<dir>/go/bin/go(.exe)` (`ARES_GO_SDK_DIR`
+  overrides the dir and is honored by `Detect`/`doctor`/`go_sdk`); reinstalling an existing Go requires
+  `--force`. Tool `go_sdk({action:"status"|"install", version?})`: `status` for all roles, `install`
   for orchestrator/worker/worker-very-smart (reviewer status only), only after user consent; role prompts
   include the Go SDK status and a hint to offer installation on a new machine.
 - **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/

@@ -313,8 +313,15 @@ func TestTruncate(t *testing.T) {
 		t.Errorf("short = %q", got)
 	}
 	long := strings.Repeat("я", 100)
-	got := fsutil.Truncate(long, 20)
-	if len([]rune(got)) > 20+40 || !strings.Contains(got, "усечено") {
+	gotRU := fsutil.TruncateLang(long, 20, "ru")
+	if len([]rune(gotRU)) > 20+40 || !strings.Contains(gotRU, "усечено") {
+		t.Errorf("truncate ru = %q", gotRU)
+	}
+	gotEN := fsutil.TruncateLang(long, 20, "en")
+	if len([]rune(gotEN)) > 20+40 || !strings.Contains(gotEN, "truncated") || strings.Contains(gotEN, "усечено") {
+		t.Errorf("truncate en = %q", gotEN)
+	}
+	if got := fsutil.Truncate(long, 20); len([]rune(got)) > 20+40 {
 		t.Errorf("truncate = %q", got)
 	}
 }

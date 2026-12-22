@@ -59,10 +59,7 @@ in non-interactive mode it fails with a hint to run "ares setup".
 
 Roles are configured by roles.json (ARES_ROLES_FILE → <root>/roles.json →
 <dataDir>/roles.json; example — roles.example.json); without the file built-in roles are used.`,
-		"cli.default.tui":           "The interactive interface (TUI) is not implemented yet — that is the next stage.",
-		"cli.default.runHint":       `Headless run: ares run "<task>"`,
-		"cli.default.helpHint":      "Help: ares --help",
-		"cli.web.next":              "The web interface is not implemented yet — that is the next stage.",
+		"util.truncated":            "… (truncated %d chars) …",
 		"cli.error.prefix":          "Error: %s",
 		"cli.warn.prefix":           "Warning: %s",
 		"cli.error.unknownCommand":  "Unknown command: %s",
@@ -254,7 +251,7 @@ Roles are configured by roles.json (ARES_ROLES_FILE → <root>/roles.json →
 		"tui.doneFinal":        "%s [done: final answer, steps: %d]",
 		"tui.doneLimit":        "%s [done: step limit reached, steps: %d]",
 		"tui.eventError":       "%s Error: %s",
-		"tui.notFound":         "Session %q not found",
+		"tui.unknownError":     "unknown",
 
 		// Web
 		"cli.web.url":                 "ARES web interface: %s (Ctrl+C to stop)",
@@ -329,10 +326,7 @@ ARES_UPSTREAM_REPO. .env из корня АРЭС загружается авт�
 
 Роли настраиваются файлом roles.json (ARES_ROLES_FILE → <корень>/roles.json →
 <dataDir>/roles.json; пример — roles.example.json); без файла — встроенные роли.`,
-		"cli.default.tui":           "Интерактивный интерфейс (TUI) ещё не реализован — это следующий этап.",
-		"cli.default.runHint":       `Автономный запуск: ares run "<задача>"`,
-		"cli.default.helpHint":      "Справка: ares --help",
-		"cli.web.next":              "Веб-интерфейс ещё не реализован — это следующий этап.",
+		"util.truncated":            "… (усечено %d симв.) …",
 		"cli.error.prefix":          "Ошибка: %s",
 		"cli.warn.prefix":           "Предупреждение: %s",
 		"cli.error.unknownCommand":  "Неизвестная команда: %s",
@@ -513,7 +507,7 @@ ARES_UPSTREAM_REPO. .env из корня АРЭС загружается авт�
 		"tui.knowledgeHeader":  "Знания (%d):",
 		"tui.projectsEmpty":    "Проекты не зарегистрированы.",
 		"tui.projectsHeader":   "Проекты (%d):",
-		"tui.usageSummary":     "Usage: вызовов=%d prompt=%d completion=%d reasoning=%d total=%d время=%.1fс · модели: %s",
+		"tui.usageSummary":     "Итог: вызовов=%d prompt=%d completion=%d reasoning=%d total=%d время=%.1fс · модели: %s",
 		"tui.error":            "Ошибка: %s",
 		"tui.toolStart":        "%s → %s %s",
 		"tui.toolResult":       "  %s ↳ %s",
@@ -524,7 +518,7 @@ ARES_UPSTREAM_REPO. .env из корня АРЭС загружается авт�
 		"tui.doneFinal":        "%s [готово: финальный ответ, шагов: %d]",
 		"tui.doneLimit":        "%s [готово: достигнут лимит шагов, шагов: %d]",
 		"tui.eventError":       "%s Ошибка: %s",
-		"tui.notFound":         "Сессия %q не найдена",
+		"tui.unknownError":     "неизвестно",
 
 		// Web
 		"cli.web.url":                 "Веб-интерфейс АРЭС: %s (Ctrl+C — остановить)",

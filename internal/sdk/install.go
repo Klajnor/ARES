@@ -25,8 +25,10 @@ const (
 	defaultTimeout      = 5 * time.Minute
 	maxIndexSize        = 4 << 20
 	maxArchiveSize      = 512 << 20
-	maxExtractSize      = 2 << 30
 )
+
+// maxExtractSize — лимит суммарного размера распакованных файлов (переменная для тестов).
+var maxExtractSize int64 = 2 << 30
 
 // InstallOptions — параметры установки Go SDK.
 type InstallOptions struct {
@@ -289,7 +291,9 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 	return result, nil
 }
 
-// Ensure: если Go SDK уже найден и !force — возвращает его; иначе устанавливает.
+// Ensure: если Go SDK уже найден и !force — возвращает его (запрошенная opts.Version при этом
+// игнорируется: уже установленный Go не переустанавливается); переустановка — только с force=true
+// (в CLI: ares setup-go --force; тул go_sdk install при найденном Go возвращает already_installed).
 func Ensure(ctx context.Context, opts InstallOptions, force bool) (InstallResult, Detection, error) {
 	if !force {
 		if det := Detect(); det.Found {
@@ -310,16 +314,59 @@ func Ensure(ctx context.Context, opts InstallOptions, force bool) (InstallResult
 	return res, Detection{Found: true, Path: res.GoPath, Version: res.Version, Source: "installed"}, nil
 }
 
-// addUserPath добавляет binDir в пользовательский PATH (Windows) через PowerShell, без дублей.
+func normalizePathEntry(entry string) string {
+	e := strings.TrimSpace(entry)
+	e = strings.TrimRight(e, `\/`)
+	if runtime.GOOS == "windows" {
+		e = strings.ToLower(e)
+	}
+	return e
+}
+
+// MergePathEntries добавляет binDir в список записей PATH, если его там ещё нет.
+// Сравнение — без учёта регистра и завершающих слэшей на Windows; существующие непустые записи
+// сохраняются как есть (не теряются и не дублируются); added=false — запись уже была.
+func MergePathEntries(existing []string, binDir string) (entries []string, added bool) {
+	target := normalizePathEntry(binDir)
+	entries = make([]string, 0, len(existing)+1)
+	for _, entry := range existing {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		entries = append(entries, trimmed)
+	}
+	for _, entry := range entries {
+		if normalizePathEntry(entry) == target {
+			return entries, false
+		}
+	}
+	return append(entries, strings.TrimSpace(binDir)), true
+}
+
+// runProcessEnv — инъекция для тестов addUserPath.
+var runProcessEnv = selfupdate.RunProcessEnv
+
+// addUserPath добавляет binDir в пользовательский PATH (Windows) через PowerShell:
+// чтение текущего PATH, слияние в Go (MergePathEntries), запись только при изменении.
 func addUserPath(ctx context.Context, binDir string) error {
-	script := `$p = $env:ARES_SDK_BIN; ` +
-		`$cur = [Environment]::GetEnvironmentVariable('Path','User'); ` +
-		`if ($null -eq $cur) { $cur = '' }; ` +
-		`$parts = @($cur -split ';' | Where-Object { $_ -ne '' }); ` +
-		`if (-not ($parts -contains $p)) { [Environment]::SetEnvironmentVariable('Path', (($parts + $p) -join ';'), 'User') }`
-	res, err := selfupdate.RunProcessEnv(ctx, "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", script}, "", 60*time.Second, []string{"ARES_SDK_BIN=" + binDir})
+	getScript := `$v = [Environment]::GetEnvironmentVariable('Path','User'); if ($null -ne $v) { [Console]::Out.Write($v) }`
+	res, err := runProcessEnv(ctx, "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", getScript}, "", 60*time.Second, nil)
 	if err != nil {
 		detail := strings.TrimSpace(res.Stderr + res.Stdout)
+		if detail == "" {
+			detail = err.Error()
+		}
+		return sdkErr("sdk.error.path", detail)
+	}
+	merged, added := MergePathEntries(strings.Split(res.Stdout, ";"), binDir)
+	if !added {
+		return nil
+	}
+	setScript := `[Environment]::SetEnvironmentVariable('Path', $env:ARES_SDK_NEW_PATH, 'User')`
+	setRes, err := runProcessEnv(ctx, "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", setScript}, "", 60*time.Second, []string{"ARES_SDK_NEW_PATH=" + strings.Join(merged, ";")})
+	if err != nil {
+		detail := strings.TrimSpace(setRes.Stderr + setRes.Stdout)
 		if detail == "" {
 			detail = err.Error()
 		}

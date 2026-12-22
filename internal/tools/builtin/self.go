@@ -271,7 +271,7 @@ func runGoCheck(ctx context.Context, goBin string, label string, args []string, 
 func runProjectChecks(ctx context.Context, rootDir string) (bool, string, error) {
 	goBin := findGoBinary()
 	if goBin == "" {
-		return false, "", errors.New("не найден Go (go build/vet/test невозможны). Установите Go (на этой машине: C:\\Program Files\\Go\\bin) или запустите ares setup-go (тул go_sdk появится на этапе 2)")
+		return false, "", errors.New("Go not found (go build/vet/test are impossible). Install Go (on this machine: C:\\Program Files\\Go\\bin) or run `ares setup-go` (or the go_sdk tool, action \"install\")")
 	}
 	checksCtx, cancel := context.WithTimeout(ctx, checksTimeout)
 	defer cancel()

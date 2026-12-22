@@ -91,7 +91,8 @@ func Run(opts Options) int {
 	reader := bufio.NewReader(in)
 	sawError := false
 	emit := func(event agent.AgentEvent) {
-		if event.Type == agent.EventError {
+		// Ошибки субагентов не отменяют отчёт об ошибке собственного прогона.
+		if event.Type == agent.EventError && (event.Role == "" || event.Role == agent.RoleName(rt.Primary)) {
 			sawError = true
 		}
 		if text := FormatEvent(event, lang, color); text != "" {

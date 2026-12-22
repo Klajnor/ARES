@@ -27,33 +27,63 @@ import (
 //go:embed static/*
 var staticFS embed.FS
 
+// maxTitleLen — максимальная длина заголовка сессии (в рунах).
+const maxTitleLen = 200
+
+// sessionTurn — мьютекс хода сессии со счётчиком ссылок (для безопасной очистки turnLocks).
+type sessionTurn struct {
+	mu   sync.Mutex
+	refs int
+}
+
 // Server — HTTP-обработчик API и статики (статика только из embed, не с диска).
 type Server struct {
 	rt        *app.Runtime
 	lang      string
 	mu        sync.Mutex
-	turnLocks map[string]*sync.Mutex
+	turnLocks map[string]*sessionTurn
 }
 
 // NewServer создаёт сервер для готового рантайма.
 func NewServer(rt *app.Runtime) *Server {
 	lang := i18n.Normalize(rt.Config.Lang)
-	return &Server{rt: rt, lang: lang, turnLocks: map[string]*sync.Mutex{}}
+	return &Server{rt: rt, lang: lang, turnLocks: map[string]*sessionTurn{}}
 }
 
 func (s *Server) tr(key string, args ...any) string {
 	return i18n.T(s.lang, key, args...)
 }
 
-func (s *Server) lockFor(sessionID string) *sync.Mutex {
+// acquireTurn сериализует ходы одной сессии; ссылка удерживается до releaseTurn,
+// поэтому запись из turnLocks удаляется только когда ожидающих/активных ходов нет.
+func (s *Server) acquireTurn(sessionID string) *sessionTurn {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	m := s.turnLocks[sessionID]
-	if m == nil {
-		m = &sync.Mutex{}
-		s.turnLocks[sessionID] = m
+	turn := s.turnLocks[sessionID]
+	if turn == nil {
+		turn = &sessionTurn{}
+		s.turnLocks[sessionID] = turn
 	}
-	return m
+	turn.refs++
+	s.mu.Unlock()
+	turn.mu.Lock()
+	return turn
+}
+
+func (s *Server) releaseTurn(sessionID string, turn *sessionTurn) {
+	turn.mu.Unlock()
+	s.mu.Lock()
+	turn.refs--
+	if turn.refs == 0 && s.turnLocks[sessionID] == turn {
+		delete(s.turnLocks, sessionID)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Server) methodNotAllowed(w http.ResponseWriter, allow string) {
+	if allow != "" {
+		w.Header().Set("Allow", allow)
+	}
+	s.writeError(w, http.StatusMethodNotAllowed, s.tr("web.error.methodNotAllowed"))
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -72,7 +102,7 @@ func errorText(err error) string {
 
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request, name, contentType string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		s.writeError(w, http.StatusMethodNotAllowed, s.tr("web.error.methodNotAllowed"))
+		s.methodNotAllowed(w, "GET")
 		return
 	}
 	data, err := staticFS.ReadFile("static/" + name)
@@ -91,6 +121,11 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	// Security-заголовки для всех ответов (статика и API); SPA использует только внешние app.js/style.css.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	// Статика отдаётся только по точным путям из embed; никаких файлов с диска и path traversal.
 	switch r.URL.Path {
 	case "/":
@@ -128,7 +163,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/api/health":
 		if method != http.MethodGet {
-			s.writeError(w, http.StatusMethodNotAllowed, s.tr("web.error.methodNotAllowed"))
+			s.methodNotAllowed(w, "GET")
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "lang": s.lang})
@@ -139,7 +174,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		case http.MethodPost:
 			s.createSession(w, r)
 		default:
-			s.writeError(w, http.StatusMethodNotAllowed, s.tr("web.error.methodNotAllowed"))
+			s.methodNotAllowed(w, "GET, POST")
 		}
 	case strings.HasPrefix(path, "/api/sessions/"):
 		rest := strings.TrimPrefix(path, "/api/sessions/")
@@ -156,18 +191,22 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 			case http.MethodDelete:
 				s.deleteSession(w, id)
 			default:
-				s.writeError(w, http.StatusMethodNotAllowed, s.tr("web.error.methodNotAllowed"))
+				s.methodNotAllowed(w, "GET, DELETE")
 			}
 			return
 		}
-		if len(parts) == 2 && parts[1] == "messages" && method == http.MethodPost {
+		if len(parts) == 2 && parts[1] == "messages" {
+			if method != http.MethodPost {
+				s.methodNotAllowed(w, "POST")
+				return
+			}
 			s.handleMessages(w, r, id)
 			return
 		}
 		s.writeError(w, http.StatusNotFound, s.tr("web.error.notFound"))
 	case path == "/api/knowledge":
 		if method != http.MethodGet {
-			s.writeError(w, http.StatusMethodNotAllowed, s.tr("web.error.methodNotAllowed"))
+			s.methodNotAllowed(w, "GET")
 			return
 		}
 		notes, err := knowledge.New(s.rt.Config.KnowledgeDir).List()
@@ -181,7 +220,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"notes": notes})
 	case strings.HasPrefix(path, "/api/knowledge/"):
 		if method != http.MethodGet {
-			s.writeError(w, http.StatusMethodNotAllowed, s.tr("web.error.methodNotAllowed"))
+			s.methodNotAllowed(w, "GET")
 			return
 		}
 		id := strings.TrimPrefix(path, "/api/knowledge/")
@@ -200,7 +239,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		})
 	case path == "/api/projects":
 		if method != http.MethodGet {
-			s.writeError(w, http.StatusMethodNotAllowed, s.tr("web.error.methodNotAllowed"))
+			s.methodNotAllowed(w, "GET")
 			return
 		}
 		projects, err := s.rt.Storage.ListProjects()
@@ -211,7 +250,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"projects": projects})
 	case path == "/api/task":
 		if method != http.MethodGet {
-			s.writeError(w, http.StatusMethodNotAllowed, s.tr("web.error.methodNotAllowed"))
+			s.methodNotAllowed(w, "GET")
 			return
 		}
 		sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
@@ -279,6 +318,10 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		} else {
 			title = "New session"
 		}
+	}
+	title = security.Redact(title)
+	if runes := []rune(title); len(runes) > maxTitleLen {
+		title = strings.TrimSpace(string(runes[:maxTitleLen]))
 	}
 	session, err := s.rt.Storage.CreateSession(title, s.rt.Primary, "")
 	if err != nil {
@@ -362,11 +405,18 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 		return
 	}
 
+	// Обрыв клиента до получения блокировки не должен создавать сообщений/задач.
+	if r.Context().Err() != nil {
+		return
+	}
 	// Ход одной сессии сериализуется (история и задача не перемешиваются).
-	lock := s.lockFor(sessionID)
-	lock.Lock()
-	defer lock.Unlock()
+	turn := s.acquireTurn(sessionID)
+	defer s.releaseTurn(sessionID, turn)
 
+	// Пока ждали блокировку, клиент мог отключиться.
+	if r.Context().Err() != nil {
+		return
+	}
 	prep, err := s.rt.PrepareRun(sessionID, text, "manual", "", "", nil)
 	if err != nil {
 		s.writeError(w, http.StatusBadRequest, errorText(err))
@@ -381,12 +431,17 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 	flusher.Flush()
 
 	sawDone, sawError := false, false
+	primary := agent.RoleName(s.rt.Primary)
 	emit := func(event agent.AgentEvent) {
-		if event.Type == agent.EventDone {
-			sawDone = true
-		}
-		if event.Type == agent.EventError {
-			sawError = true
+		// Терминальные события учитываем только для собственного (primary) прогона,
+		// а не для субагентов (иначе fallback ошибочно решит, что ход завершён).
+		if event.Role == primary {
+			if event.Type == agent.EventDone {
+				sawDone = true
+			}
+			if event.Type == agent.EventError {
+				sawError = true
+			}
 		}
 		data, err := json.Marshal(event)
 		if err != nil {
@@ -425,12 +480,16 @@ type ListenOptions struct {
 func Serve(ctx context.Context, rt *app.Runtime, opts ListenOptions) error {
 	host := strings.TrimSpace(opts.Host)
 	if host == "" {
-		host = rt.Config.Host
+		host = strings.TrimSpace(rt.Config.Host)
 	}
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	lang := i18n.Normalize(rt.Config.Lang)
 	addr := net.JoinHostPort(host, strconv.Itoa(opts.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return errors.New(i18n.T(i18n.Lang(), "web.error.listen", addr, errorText(err)))
+		return errors.New(i18n.T(lang, "web.error.listen", addr, errorText(err)))
 	}
 	baseURL := "http://" + ln.Addr().String()
 	server := &http.Server{
@@ -441,7 +500,7 @@ func Serve(ctx context.Context, rt *app.Runtime, opts ListenOptions) error {
 		opts.OnListen(baseURL)
 	}
 	if opts.Out != nil {
-		fmt.Fprintln(opts.Out, i18n.T(i18n.Lang(), "cli.web.url", baseURL))
+		fmt.Fprintln(opts.Out, i18n.T(lang, "cli.web.url", baseURL))
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.Serve(ln) }()
@@ -451,7 +510,7 @@ func Serve(ctx context.Context, rt *app.Runtime, opts ListenOptions) error {
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
 		if opts.Out != nil {
-			fmt.Fprintln(opts.Out, i18n.T(i18n.Lang(), "cli.web.stopped"))
+			fmt.Fprintln(opts.Out, i18n.T(lang, "cli.web.stopped"))
 		}
 		return nil
 	case err := <-errCh:

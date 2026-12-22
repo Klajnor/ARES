@@ -28,8 +28,11 @@ func goExeName() string {
 	return "go"
 }
 
-// DefaultInstallDir — каталог установки по умолчанию: %USERPROFILE%\sdk\go (Windows) / ~/.ares/sdk/go (иначе).
-// Env ARES_GO_SDK_DIR переопределяет каталог (удобно для тестов/переносимых установок).
+// DefaultInstallDir — каталог установки по умолчанию (родитель каталога go/):
+// %USERPROFILE%\sdk на Windows → бинарник %USERPROFILE%\sdk\go\bin\go.exe;
+// ~/.ares/sdk на Unix → бинарник ~/.ares/sdk/go/bin/go.
+// Env ARES_GO_SDK_DIR переопределяет этот каталог (BinaryPath(ARES_GO_SDK_DIR) = <dir>/go/bin/go(.exe));
+// он же учитывается в Detect/standardCandidates.
 func DefaultInstallDir() string {
 	if env := strings.TrimSpace(os.Getenv("ARES_GO_SDK_DIR")); env != "" {
 		if abs, err := filepath.Abs(env); err == nil {
@@ -39,15 +42,16 @@ func DefaultInstallDir() string {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
-		return filepath.Join(".ares", "sdk", "go")
+		return filepath.Join(".ares", "sdk")
 	}
 	if runtime.GOOS == "windows" {
-		return filepath.Join(home, "sdk", "go")
+		return filepath.Join(home, "sdk")
 	}
-	return filepath.Join(home, ".ares", "sdk", "go")
+	return filepath.Join(home, ".ares", "sdk")
 }
 
-// BinaryPath возвращает путь к go(.exe) после распаковки архива в dir (архив содержит верхний каталог go/).
+// BinaryPath возвращает путь к go(.exe) после распаковки архива в dir (архив содержит верхний каталог go/):
+// <dir>/go/bin/go(.exe).
 func BinaryPath(dir string) string {
 	return filepath.Join(dir, "go", "bin", goExeName())
 }
@@ -86,13 +90,17 @@ func standardCandidates() []string {
 			return
 		}
 		clean := filepath.Clean(path)
+		key := normalizePathEntry(clean)
 		for _, existing := range candidates {
-			if strings.EqualFold(existing, clean) {
+			if normalizePathEntry(existing) == key {
 				return
 			}
 		}
 		candidates = append(candidates, clean)
 	}
+	// Каталог установки ARES (ARES_GO_SDK_DIR или %USERPROFILE%\sdk / ~/.ares/sdk):
+	// BinaryPath(DefaultInstallDir()) = .../go/bin/go(.exe).
+	add(BinaryPath(DefaultInstallDir()))
 	if runtime.GOOS == "windows" {
 		if pf := os.Getenv("ProgramFiles"); pf != "" {
 			add(filepath.Join(pf, "Go", "bin", "go.exe"))
@@ -102,16 +110,12 @@ func standardCandidates() []string {
 			add(filepath.Join(lad, "Programs", "Go", "bin", "go.exe"))
 		}
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			add(filepath.Join(home, "sdk", "go", "bin", "go.exe"))
 			add(filepath.Join(home, "go", "bin", "go.exe"))
-			add(filepath.Join(home, ".ares", "sdk", "go", "bin", "go.exe"))
 		}
 		return candidates
 	}
 	add("/usr/local/go/bin/go")
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		add(filepath.Join(home, ".ares", "sdk", "go", "bin", "go"))
-		add(filepath.Join(home, "sdk", "go", "bin", "go"))
 		add(filepath.Join(home, "go", "bin", "go"))
 	}
 	return candidates

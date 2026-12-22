@@ -12,10 +12,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"ares/internal/selfupdate"
 )
 
 func buildZip(t *testing.T, entries [][2]string) []byte {
@@ -131,11 +135,343 @@ func TestDetectFindsGo(t *testing.T) {
 	}
 }
 
-func TestDefaultInstallDirEnvOverride(t *testing.T) {
+func TestDefaultInstallDirEnvOverrideAndBinaryPath(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "custom-sdk")
 	t.Setenv("ARES_GO_SDK_DIR", dir)
 	if got := DefaultInstallDir(); got != dir {
 		t.Errorf("DefaultInstallDir = %q, want %q", got, dir)
+	}
+	bin := BinaryPath(DefaultInstallDir())
+	want := filepath.Join(dir, "go", "bin", goExeName())
+	if bin != want {
+		t.Errorf("BinaryPath(DefaultInstallDir()) = %q, want %q", bin, want)
+	}
+	found := false
+	for _, candidate := range standardCandidates() {
+		if normalizePathEntry(candidate) == normalizePathEntry(bin) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("standardCandidates не содержит %q: %v", bin, standardCandidates())
+	}
+}
+
+func TestDefaultInstallDirLayout(t *testing.T) {
+	t.Setenv("ARES_GO_SDK_DIR", "")
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("нет домашнего каталога")
+	}
+	dir := DefaultInstallDir()
+	bin := BinaryPath(dir)
+	var wantDir, wantBin string
+	if runtime.GOOS == "windows" {
+		wantDir = filepath.Join(home, "sdk")
+		wantBin = filepath.Join(home, "sdk", "go", "bin", "go.exe")
+	} else {
+		wantDir = filepath.Join(home, ".ares", "sdk")
+		wantBin = filepath.Join(home, ".ares", "sdk", "go", "bin", "go")
+	}
+	if dir != wantDir || bin != wantBin {
+		t.Errorf("DefaultInstallDir/BinaryPath = %q / %q, want %q / %q", dir, bin, wantDir, wantBin)
+	}
+	found := false
+	for _, candidate := range standardCandidates() {
+		if normalizePathEntry(candidate) == normalizePathEntry(bin) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("standardCandidates не содержит %q: %v", bin, standardCandidates())
+	}
+}
+
+func TestDetectUsesARESGoSDKDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sdk-home")
+	bin := BinaryPath(dir)
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("fake-go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ARES_GO_SDK_DIR", dir)
+	t.Setenv("PATH", t.TempDir()) // убираем настоящий Go из PATH
+	det := Detect()
+	if !det.Found || normalizePathEntry(det.Path) != normalizePathEntry(bin) || det.Source != "standard" {
+		t.Fatalf("Detect с ARES_GO_SDK_DIR = %+v, want path %q (source standard)", det, bin)
+	}
+}
+
+func TestSafeArchivePath(t *testing.T) {
+	dest := t.TempDir()
+	allowed := []string{"go", "go/", "go/bin/go", "go/bin/go.exe", "go/src/runtime/a.go", "./go/bin/go"}
+	for _, name := range allowed {
+		if _, err := safeArchivePath(dest, name); err != nil {
+			t.Errorf("safeArchivePath(%q) не должен падать: %v", name, err)
+		}
+	}
+	rejected := []string{
+		"", "../evil", "go/../evil", "go/../../evil", "go/bin/../../../evil", "/abs/go/bin/go",
+		"C:/evil", "other/file", "go2/file", "go", // проверяем отдельно ниже
+	}
+	for _, name := range rejected {
+		if name == "go" {
+			continue
+		}
+		if _, err := safeArchivePath(dest, name); err == nil {
+			t.Errorf("safeArchivePath(%q) должен быть отклонён", name)
+		}
+	}
+}
+
+func TestExtractRejectsGoParentTraversal(t *testing.T) {
+	// go/../evil и tar-вариант — вне go/ писать нельзя
+	zipData := buildZip(t, [][2]string{
+		{"go/bin/" + goExeName(), "ok"},
+		{"go/../evil.txt", "bad"},
+	})
+	zipPath := filepath.Join(t.TempDir(), "bad.zip")
+	if err := os.WriteFile(zipPath, zipData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	parent := t.TempDir()
+	dest := filepath.Join(parent, "sdk")
+	if err := extractArchive(zipPath, dest, "bad.zip"); err == nil || !strings.Contains(err.Error(), "unsafe path") {
+		t.Fatalf("go/../evil должен быть отклонён: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "evil.txt")); err == nil {
+		t.Error("zip: файл записан вне go/")
+	}
+
+	tarData := buildTarGz(t, [][2]string{
+		{"go/bin/go", "ok"},
+		{"go/../evil2.txt", "bad"},
+	})
+	tarPath := filepath.Join(t.TempDir(), "bad.tar.gz")
+	if err := os.WriteFile(tarPath, tarData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dest2 := filepath.Join(t.TempDir(), "sdk")
+	if err := extractArchive(tarPath, dest2, "bad.tar.gz"); err == nil || !strings.Contains(err.Error(), "unsafe path") {
+		t.Fatalf("tar go/../evil2 должен быть отклонён: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dest2, "evil2.txt")); err == nil {
+		t.Error("tar: файл записан вне go/")
+	}
+}
+
+func makeJunction(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
+		if err != nil {
+			t.Skipf("mklink /J: %v (%s)", err, out)
+		}
+		return
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+}
+
+func TestExtractReplacesPreExistingJunctionSafely(t *testing.T) {
+	archive := fakeArchive(t, "go1.99.0")
+	ext := ".tar.gz"
+	if runtime.GOOS == "windows" {
+		ext = ".zip"
+	}
+	arcPath := filepath.Join(t.TempDir(), "go1.99.0"+ext)
+	if err := os.WriteFile(arcPath, archive, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "sdk")
+	outside := t.TempDir()
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// предсуществующий dest/go — junction наружу: запись туда недопустима
+	makeJunction(t, outside, filepath.Join(dest, "go"))
+	if err := extractArchive(arcPath, dest, filepath.Base(arcPath)); err != nil {
+		t.Fatalf("extractArchive: %v", err)
+	}
+	entries, _ := os.ReadDir(outside)
+	if len(entries) != 0 {
+		t.Errorf("через предсуществующий junction записаны файлы наружу: %v", entries)
+	}
+	info, err := os.Lstat(filepath.Join(dest, "go"))
+	if err != nil || !info.IsDir() || isSymlinkOrJunction(filepath.Join(dest, "go")) {
+		t.Errorf("dest/go должен стать обычным каталогом: %+v, %v", info, err)
+	}
+	if _, err := os.Stat(BinaryPath(dest)); err != nil {
+		t.Errorf("бинарник не установлен: %v", err)
+	}
+}
+
+func TestExtractKeepsOldInstallationOnFailure(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "sdk")
+	oldBin := BinaryPath(dest)
+	if err := os.MkdirAll(filepath.Dir(oldBin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldBin, []byte("old-working-go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	checkOld := func(label string) {
+		t.Helper()
+		data, err := os.ReadFile(oldBin)
+		if err != nil || string(data) != "old-working-go" {
+			t.Fatalf("%s: старая установка потеряна: %q, %v", label, data, err)
+		}
+	}
+
+	// неподдерживаемый формат
+	unsupported := filepath.Join(t.TempDir(), "go.rar")
+	if err := os.WriteFile(unsupported, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractArchive(unsupported, dest, "go.rar"); err == nil {
+		t.Error("неподдерживаемый формат должен быть ошибкой")
+	}
+	checkOld("unsupported")
+
+	// ошибка распаковки (zip-slip)
+	slip := filepath.Join(t.TempDir(), "slip.zip")
+	if err := os.WriteFile(slip, buildZip(t, [][2]string{{"go/../evil.txt", "bad"}}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractArchive(slip, dest, "slip.zip"); err == nil {
+		t.Error("zip-slip должен быть ошибкой")
+	}
+	checkOld("zip-slip")
+
+	// битый архив
+	broken := filepath.Join(t.TempDir(), "broken.zip")
+	if err := os.WriteFile(broken, []byte("not a zip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractArchive(broken, dest, "broken.zip"); err == nil {
+		t.Error("битый zip должен быть ошибкой")
+	}
+	checkOld("broken")
+
+	// временные каталоги вычищены
+	entries, _ := os.ReadDir(dest)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".ares-go-tmp-") || strings.HasPrefix(e.Name(), ".ares-go-old-") {
+			t.Errorf("остался временный каталог %s", e.Name())
+		}
+	}
+
+	// успешная распаковка заменяет старую установку
+	ext := ".tar.gz"
+	if runtime.GOOS == "windows" {
+		ext = ".zip"
+	}
+	good := filepath.Join(t.TempDir(), "go1.99.0"+ext)
+	if err := os.WriteFile(good, fakeArchive(t, "go1.99.0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractArchive(good, dest, filepath.Base(good)); err != nil {
+		t.Fatalf("успешная распаковка: %v", err)
+	}
+	if data, _ := os.ReadFile(oldBin); string(data) != "fake-go-binary-go1.99.0" {
+		t.Errorf("новая установка не применена: %q", data)
+	}
+}
+
+func TestExtractSizeLimitZipAndTar(t *testing.T) {
+	oldLimit := maxExtractSize
+	maxExtractSize = 100
+	defer func() { maxExtractSize = oldLimit }()
+
+	// zip: один файл больше лимита
+	zipPath := filepath.Join(t.TempDir(), "big.zip")
+	if err := os.WriteFile(zipPath, buildZip(t, [][2]string{{"go/bin/go", strings.Repeat("a", 200)}}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractArchive(zipPath, filepath.Join(t.TempDir(), "sdk1"), "big.zip"); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Errorf("zip > лимита: %v", err)
+	}
+	// zip: суммарно больше лимита
+	zipSum := filepath.Join(t.TempDir(), "sum.zip")
+	if err := os.WriteFile(zipSum, buildZip(t, [][2]string{{"go/a", strings.Repeat("a", 60)}, {"go/b", strings.Repeat("b", 60)}}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractArchive(zipSum, filepath.Join(t.TempDir(), "sdk2"), "sum.zip"); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Errorf("zip сумма > лимита: %v", err)
+	}
+
+	// tar.gz: один файл больше лимита
+	tarPath := filepath.Join(t.TempDir(), "big.tar.gz")
+	if err := os.WriteFile(tarPath, buildTarGz(t, [][2]string{{"go/bin/go", strings.Repeat("a", 200)}}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractArchive(tarPath, filepath.Join(t.TempDir(), "sdk3"), "big.tar.gz"); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Errorf("tar > лимита: %v", err)
+	}
+	// tar.gz: суммарно больше лимита
+	tarSum := filepath.Join(t.TempDir(), "sum.tar.gz")
+	if err := os.WriteFile(tarSum, buildTarGz(t, [][2]string{{"go/a", strings.Repeat("a", 60)}, {"go/b", strings.Repeat("b", 60)}}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractArchive(tarSum, filepath.Join(t.TempDir(), "sdk4"), "sum.tar.gz"); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Errorf("tar сумма > лимита: %v", err)
+	}
+}
+
+func TestMergePathEntries(t *testing.T) {
+	existing := []string{`C:\Foo\`, " ", `C:\Bar`, `C:\Foo`}
+	entries, added := MergePathEntries(existing, `C:\Foo`)
+	if added {
+		t.Errorf("дубликат (слэш/повтор) не должен добавляться: %v", entries)
+	}
+	if strings.Join(entries, "|") != `C:\Foo\|C:\Bar|C:\Foo` {
+		t.Errorf("чужие записи потеряны/изменены: %v", entries)
+	}
+	entries, added = MergePathEntries([]string{`C:\Foo`, `C:\Bar`}, `C:\New\`)
+	if !added || strings.Join(entries, "|") != `C:\Foo|C:\Bar|C:\New\` {
+		t.Errorf("добавление новой записи: %v, added=%v", entries, added)
+	}
+	if runtime.GOOS == "windows" {
+		if _, added := MergePathEntries([]string{`c:\foo`}, `C:\FOO\`); added {
+			t.Error("на Windows сравнение должно быть регистронезависимым")
+		}
+	}
+}
+
+func TestAddUserPathDedupAndPreserve(t *testing.T) {
+	orig := runProcessEnv
+	defer func() { runProcessEnv = orig }()
+	var calls [][]string
+	var envs [][]string
+	runProcessEnv = func(_ context.Context, name string, args []string, cwd string, timeout time.Duration, extraEnv []string) (selfupdate.CmdResult, error) {
+		calls = append(calls, args)
+		envs = append(envs, extraEnv)
+		if len(calls) == 1 {
+			return selfupdate.CmdResult{Stdout: `C:\Foo\;;C:\Tools`}, nil
+		}
+		return selfupdate.CmdResult{}, nil
+	}
+	// уже есть (с завершающим слэшем) → только чтение, без записи
+	if err := addUserPath(context.Background(), `C:\Foo`); err != nil {
+		t.Fatalf("addUserPath: %v", err)
+	}
+	if len(calls) != 1 {
+		t.Errorf("при дубликате не должно быть записи PATH: вызовов %d", len(calls))
+	}
+	// новая запись → чтение + запись, чужие записи сохранены
+	calls, envs = nil, nil
+	if err := addUserPath(context.Background(), `C:\New`); err != nil {
+		t.Fatalf("addUserPath new: %v", err)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("ожидались чтение и запись PATH, вызовов %d", len(calls))
+	}
+	joined := strings.Join(envs[1], "\n")
+	if !strings.Contains(joined, `ARES_SDK_NEW_PATH=C:\Foo\;C:\Tools;C:\New`) {
+		t.Errorf("новый PATH не сохранил чужие записи/не добавил новую: %v", envs[1])
 	}
 }
 

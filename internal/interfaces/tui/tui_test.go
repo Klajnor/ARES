@@ -93,8 +93,8 @@ func TestFormatEvent(t *testing.T) {
 		t.Errorf("tool_start = %q", start)
 	}
 	result := FormatEvent(agent.AgentEvent{Type: agent.EventToolResult, Role: agent.RoleWorker, Result: strings.Repeat("x", 1000)}, "en", false)
-	if !strings.Contains(result, "усечено") || len(result) > 700 {
-		t.Errorf("tool_result не усечён: len=%d", len(result))
+	if !strings.Contains(result, "truncated") || len(result) > 700 {
+		t.Errorf("tool_result не усечён: len=%d %q", len(result), result)
 	}
 	subStart := FormatEvent(agent.AgentEvent{Type: agent.EventSubagentStart, Role: agent.RoleOrchestrator, Agent: agent.RoleWorker, Description: "task", SessionID: "s1"}, "en", false)
 	if !strings.Contains(subStart, "delegate") || !strings.Contains(subStart, "worker") || !strings.Contains(subStart, "s1") {
@@ -111,6 +111,39 @@ func TestFormatEvent(t *testing.T) {
 	errEv := FormatEvent(agent.AgentEvent{Type: agent.EventError, Role: agent.RoleWorker, Message: "boom"}, "en", false)
 	if !strings.Contains(errEv, "boom") || !strings.Contains(errEv, "Error") {
 		t.Errorf("error = %q", errEv)
+	}
+}
+
+func TestFormatEventRussian(t *testing.T) {
+	cases := []struct {
+		name string
+		ev   agent.AgentEvent
+		want []string
+	}{
+		{"assistant", agent.AgentEvent{Type: agent.EventAssistantText, Role: agent.RoleOrchestrator, Text: "привет"}, []string{"[orchestrator]", "привет"}},
+		{"tool_start", agent.AgentEvent{Type: agent.EventToolStart, Role: agent.RoleWorker, Name: "self_read", Arguments: map[string]any{"path": "a.go"}}, []string{"[worker]", "self_read", "a.go"}},
+		{"tool_result", agent.AgentEvent{Type: agent.EventToolResult, Role: agent.RoleWorker, Result: strings.Repeat("x", 1000)}, []string{"[worker]", "усечено"}},
+		{"subagent_start", agent.AgentEvent{Type: agent.EventSubagentStart, Role: agent.RoleOrchestrator, Agent: agent.RoleWorker, Description: "task", SessionID: "s1"}, []string{"delegate", "worker", "s1"}},
+		{"subagent_done", agent.AgentEvent{Type: agent.EventSubagentEnd, Role: agent.RoleOrchestrator, Agent: agent.RoleWorker, OK: true, StopReason: agent.StopFinal, SessionID: "s2"}, []string{"готово", "сессия s2"}},
+		{"subagent_limit", agent.AgentEvent{Type: agent.EventSubagentEnd, Role: agent.RoleOrchestrator, Agent: agent.RoleWorker, OK: true, StopReason: agent.StopMaxSteps, SessionID: "s2"}, []string{"лимиту шагов", "сессия s2"}},
+		{"subagent_error", agent.AgentEvent{Type: agent.EventSubagentEnd, Role: agent.RoleOrchestrator, Agent: agent.RoleWorker, OK: false, SessionID: "s2"}, []string{"ошибка", "неизвестно", "сессия s2"}},
+		{"done_final", agent.AgentEvent{Type: agent.EventDone, Role: agent.RoleOrchestrator, Steps: 2, StopReason: agent.StopFinal}, []string{"готово", "финальный ответ", "2"}},
+		{"done_limit", agent.AgentEvent{Type: agent.EventDone, Role: agent.RoleOrchestrator, Steps: 3, StopReason: agent.StopMaxSteps}, []string{"готово", "лимит шагов", "3"}},
+		{"error", agent.AgentEvent{Type: agent.EventError, Role: agent.RoleOrchestrator, Message: "boom"}, []string{"[orchestrator]", "Ошибка", "boom"}},
+	}
+	for _, tc := range cases {
+		got := FormatEvent(tc.ev, "ru", false)
+		for _, w := range tc.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: %q не содержит %q", tc.name, got, w)
+			}
+		}
+		if strings.Contains(got, "\x1b[") {
+			t.Errorf("%s: не ожидались ANSI-коды без цвета: %q", tc.name, got)
+		}
+	}
+	if strings.Contains(FormatEvent(agent.AgentEvent{Type: agent.EventDone, Role: agent.RoleOrchestrator, Steps: 1, StopReason: agent.StopFinal}, "ru", false), "done:") {
+		t.Error("done-событие в ru должно быть локализовано")
 	}
 }
 

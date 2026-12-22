@@ -5,6 +5,53 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-23 — Этап 2, раунд 1: исправления по ревью
+## 2026-12-23 — Stage 2, round 1: review fixes
+
+### Русский
+- **Go SDK**: `DefaultInstallDir()` теперь родитель `go/` (`%USERPROFILE%\sdk` / `~/.ares/sdk`), поэтому
+  `BinaryPath(DefaultInstallDir())` = `.../go/bin/go(.exe)`; `Detect`/`standardCandidates` включают
+  `BinaryPath(DefaultInstallDir())` (учитывает `ARES_GO_SDK_DIR`) с дедупликацией; `doctor` и `go_sdk
+  status` показывают согласованные `expected_dir`/`expected_binary`.
+- **Безопасная распаковка SDK**: отклоняются любые компоненты `..` до `Clean` и всё вне `go/...`,
+  распаковка идёт во временный каталог под `destDir` с проверкой отсутствия симлинков/junction, замена
+  `<destDir>/go` — только после полного успеха (старая установка сохраняется при ошибке/неподдерживаемом
+  архиве); лимит размера проверяется до приведения/сложения и по фактически скопированным байтам (zip и tar).
+- **TUI**: `FormatEvent` использует i18n для всех веток (session, done, step limit, error, tool,
+  subagent), `fsutil.TruncateLang` — язык пометки об усечении; тесты en/ru.
+- **Web**: `title` сессии проходит `security.Redact` и ограничение длины; неверные методы → 405 с
+  `Allow`; security-заголовки (`nosniff`, `X-Frame-Options`, `Referrer-Policy`, CSP `default-src 'self'`);
+  пустой `Host` → `127.0.0.1`; вывод URL/остановки на языке `rt.Config.Lang`; SSE-fallback учитывает
+  `done`/`error` только primary-роли; отмена контекста до/после блокировки не создаёт сообщений/задач;
+  `turnLocks` очищаются после ходов; тесты на параллельные ходы, отмену, заголовки и 405/Allow.
+- **Прочее**: `Ensure`/`go_sdk install` не переустанавливают уже установленный Go без `--force`;
+  `addUserPath` нормализует сравнение записей PATH (регистр/слэш) и сохраняет чужие записи; локализованное
+  усечение (en/ru) вместо русского в EN; `app.New`/`ResolveWorkspace` используют `cfg.Lang`; убраны
+  устаревшие i18n-ключи и упоминание «этапа 2» в ошибке `self_checks`; RU-сводка usage — «Итог:».
+
+### English
+- **Go SDK**: `DefaultInstallDir()` is now the parent of `go/` (`%USERPROFILE%\sdk` / `~/.ares/sdk`), so
+  `BinaryPath(DefaultInstallDir())` = `.../go/bin/go(.exe)`; `Detect`/`standardCandidates` include
+  `BinaryPath(DefaultInstallDir())` (honoring `ARES_GO_SDK_DIR`) with dedup; `doctor` and `go_sdk status`
+  report consistent `expected_dir`/`expected_binary`.
+- **Safe SDK extraction**: any `..` component is rejected before `Clean` and only `go/...` entries are
+  allowed; extraction goes to a temp dir under `destDir` with symlink/junction checks and swaps
+  `<destDir>/go` only on full success (old install kept on failure/unsupported archive); the size limit is
+  checked before casts/additions and against actual copied bytes (zip and tar).
+- **TUI**: `FormatEvent` uses i18n for every branch (session, done, step limit, error, tool, subagent);
+  `fsutil.TruncateLang` localizes the truncation marker; en/ru tests.
+- **Web**: session `title` is passed through `security.Redact` and length-limited; wrong methods → 405
+  with `Allow`; security headers (`nosniff`, `X-Frame-Options`, `Referrer-Policy`, CSP `default-src
+  'self'`); empty `Host` → `127.0.0.1`; URL/stop output uses `rt.Config.Lang`; SSE fallback counts
+  `done`/`error` only for the primary role; canceled context before/after the lock creates no messages or
+  tasks; `turnLocks` are cleaned up; tests for parallel turns, cancel, headers and 405/Allow.
+- **Misc**: `Ensure`/`go_sdk install` do not reinstall an existing Go without `--force`; `addUserPath`
+  normalizes PATH comparison (case/trailing slash) and preserves other entries; localized truncation
+  (en/ru) instead of Russian in EN; `app.New`/`ResolveWorkspace` use `cfg.Lang`; removed stale i18n keys
+  and the "stage 2" mention in the `self_checks` error; RU usage summary now says «Итог:».
+
+---
+
 ## 2026-12-23 — Раунд 5: маскирование username-only токенов при нестандартных слэшах
 ## 2026-12-23 — Round 5: username-only token masking with non-standard slashes
 
