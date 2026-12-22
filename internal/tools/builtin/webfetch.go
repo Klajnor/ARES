@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,9 +22,14 @@ const (
 	webFetchMaxRedirects    = 10
 )
 
+// webFetchQueryRe маскирует значения query-параметров в тексте ошибок (?token=secret → ?token=***).
+var webFetchQueryRe = regexp.MustCompile(`([?&][^=&\s"']+)=([^&\s"']+)`)
+
 // WebFetchTool возвращает тул web_fetch: HTTP(S) GET с таймаутом, лимитом редиректов и размера ответа.
 func webFetchError(format string, args ...any) error {
-	return errors.New(security.Redact(security.MaskURLs(fmt.Sprintf(format, args...))))
+	msg := security.MaskURLs(fmt.Sprintf(format, args...))
+	msg = webFetchQueryRe.ReplaceAllString(msg, "${1}=***")
+	return errors.New(security.Redact(msg))
 }
 
 func WebFetchTool() tools.Tool {

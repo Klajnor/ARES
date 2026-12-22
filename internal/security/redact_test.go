@@ -45,6 +45,16 @@ func TestMaskURL(t *testing.T) {
 		"git@github.com:o/r.git":                      "git@github.com:o/r.git",
 		`C:\repos\ares.git`:                           `C:\repos\ares.git`,
 		"error pushing to https://u:p@host/x then ok": "error pushing to https://***@host/x then ok",
+		// нестандартные формы URL: без схемы, с пустым host, без схемы вовсе
+		"://user:secretpass@host/x":      "://***@host/x",
+		"http:///user:secretpass@host/x": "http:///***@host/x",
+		"user:secretpass@host/x":         "***@host/x",
+		"ftp://user:pass@host/x":         "ftp://***@host/x",
+		"http://token@host/x":            "http://***@host/x",
+		// обычный email и mailto не задеваются
+		"user@example.com":            "user@example.com",
+		"first.last@mail.example.com": "first.last@mail.example.com",
+		"mailto:user@example.com":     "mailto:user@example.com",
 	}
 	for in, want := range cases {
 		if got := MaskURL(in); got != want {
@@ -55,6 +65,14 @@ func TestMaskURL(t *testing.T) {
 	got := MaskURLs(text)
 	if strings.Contains(got, "secret") || !strings.Contains(got, "https://***@github.com/o/r.git/") {
 		t.Errorf("MaskURLs = %q", got)
+	}
+	mixed := `bad ://user:secretpass@host/x and http:///u:p@h/y and u:p@h/z, mail user@example.com`
+	got = MaskURLs(mixed)
+	if strings.Contains(got, "secretpass") || strings.Contains(got, "u:p") {
+		t.Errorf("MaskURLs пропустил credentials: %q", got)
+	}
+	if !strings.Contains(got, "user@example.com") {
+		t.Errorf("MaskURLs задел обычный email: %q", got)
 	}
 }
 

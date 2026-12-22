@@ -346,6 +346,32 @@ func TestChatErrorMasksUserInfo(t *testing.T) {
 	}
 }
 
+func TestChatUsesRawBaseURLWithUserInfo(t *testing.T) {
+	// маскирование — только в выводе: запрос к провайдеру идёт по реальному URL с credentials
+	var gotUser, gotPass string
+	var gotBasicAuth bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUser, gotPass, gotBasicAuth = r.BasicAuth()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+	base := strings.Replace(srv.URL, "http://", "http://user:pass@", 1)
+	client := NewClient("", base, "m")
+	client.HTTPClient = srv.Client()
+	client.Timeout = 5 * time.Second
+	resp, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "hi"}}, ChatOptions{})
+	if err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	if !gotBasicAuth || gotUser != "user" || gotPass != "pass" {
+		t.Errorf("userinfo не дошёл до провайдера: ok=%v user=%q pass=%q", gotBasicAuth, gotUser, gotPass)
+	}
+	if resp.Message.Content != "ok" {
+		t.Errorf("content = %q", resp.Message.Content)
+	}
+}
+
 func TestOpenAIRequestOmitsRawContent(t *testing.T) {
 	var rawBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

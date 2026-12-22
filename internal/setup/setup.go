@@ -14,6 +14,7 @@ import (
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/roles"
+	"ares/internal/security"
 )
 
 const (
@@ -275,7 +276,7 @@ func Run(rootDir string, in io.Reader, out io.Writer, interactive bool, opts Opt
 			break
 		}
 
-		if ans := p.ask(tr("setup.ask.baseURL", answers.BaseURL)); ans != "" {
+		if ans := p.ask(tr("setup.ask.baseURL", security.MaskURL(answers.BaseURL))); ans != "" {
 			answers.BaseURL = ans
 		}
 		if ans := p.ask(tr("setup.ask.model", answers.Model)); ans != "" {
@@ -286,8 +287,14 @@ func Run(rootDir string, in io.Reader, out io.Writer, interactive bool, opts Opt
 			keyKey = "setup.ask.apiKeyKeep"
 		}
 		if ans := p.ask(tr(keyKey)); ans != "" {
-			answers.APIKey = ans
-			answers.ClearAPIKey = false
+			if ans == "-" {
+				// Явная очистка существующего ключа (Enter по-прежнему «оставить»).
+				answers.APIKey = ""
+				answers.ClearAPIKey = true
+			} else {
+				answers.APIKey = ans
+				answers.ClearAPIKey = false
+			}
 		}
 		// Enter на reasoning effort — явно «не задан»: существующее значение очищается.
 		if ans := strings.ToLower(strings.TrimSpace(p.ask(tr("setup.ask.effort")))); ans != "" {
@@ -367,6 +374,11 @@ func writeDotEnv(rootDir string, existing map[string]string, answers Answers) er
 	}
 	if answers.APIKey != "" || answers.ClearAPIKey {
 		updates["AI_API_KEY"] = answers.APIKey
+		// Алиас ARES_API_KEY обновляем/очищаем, только если он есть в файле,
+		// иначе старый ключ «воскресает» через fallback config.LoadConfig.
+		if _, ok := existing["ARES_API_KEY"]; ok {
+			updates["ARES_API_KEY"] = answers.APIKey
+		}
 	}
 	if answers.ReasoningEffort != "" || answers.ClearReasoningEffort {
 		updates["ARES_REASONING_EFFORT"] = answers.ReasoningEffort
@@ -424,12 +436,11 @@ func writeDotEnv(rootDir string, existing map[string]string, answers Answers) er
 			replaced[key] = true
 		}
 	}
-	order := []string{"ARES_PROVIDER", "ARES_BASE_URL", "ARES_MODEL", "ARES_LANG", "AI_API_KEY", "ARES_REASONING_EFFORT"}
+	order := []string{"ARES_PROVIDER", "ARES_BASE_URL", "ARES_MODEL", "ARES_LANG", "AI_API_KEY", "ARES_API_KEY", "ARES_REASONING_EFFORT"}
 	for _, key := range order {
 		if value, wanted := updates[key]; wanted && !replaced[key] {
 			lines = append(lines, key+"="+value)
 		}
 	}
-	_ = existing
 	return fsutil.WriteFileAtomic(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }

@@ -604,6 +604,69 @@ func TestRolesTextAndJSON(t *testing.T) {
 	}
 }
 
+func TestRolesAndSetupOutputMaskBaseURL(t *testing.T) {
+	const rawBase = "https://user:pass@proxy.example/v1"
+	dir := t.TempDir()
+	env := map[string]string{
+		"ARES_BASE_URL":   rawBase,
+		"ARES_DATA_DIR":   "./data",
+		"ARES_ROLES_FILE": "",
+	}
+	cfg := config.LoadConfig(env, dir)
+	all := buildTools()
+	rc, err := roles.Load(&cfg, dir, env, roles.ToolNames(all))
+	if err != nil {
+		t.Fatalf("roles.Load: %v", err)
+	}
+	t.Setenv("ARES_LANG", "")
+	text := rolesText(rc, all)
+	if strings.Contains(text, "user:pass") {
+		t.Errorf("rolesText раскрывает userinfo: %s", text)
+	}
+	if !strings.Contains(text, "https://***@proxy.example/v1") {
+		t.Errorf("rolesText без замаскированного base_url: %s", text)
+	}
+	doc := rolesJSON(rc)
+	if strings.Contains(doc, "user:pass") {
+		t.Errorf("rolesJSON раскрывает userinfo: %s", doc)
+	}
+	if !strings.Contains(doc, "https://***@proxy.example/v1") {
+		t.Errorf("rolesJSON без замаскированного base_url: %s", doc)
+	}
+	// маскируется только вывод: в конфиге URL остаётся сырым для запросов
+	if cfg.BaseURL != rawBase || rc.Role(rc.Primary).BaseURL != rawBase {
+		t.Errorf("конфиг/роли потеряли сырой URL: %q / %q", cfg.BaseURL, rc.Role(rc.Primary).BaseURL)
+	}
+
+	// сводка ares setup: base_url замаскирован, в .env — сырой URL
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	t.Setenv("ARES_ROLES_FILE", "")
+	code := 0
+	out := captureStdout(t, func() {
+		code = Run([]string{"setup", "--base-url", rawBase, "--api-key", "sk-setup-mask", "--yes"})
+	})
+	if code != 0 {
+		t.Fatalf("ares setup exit = %d", code)
+	}
+	if strings.Contains(out, "user:pass") {
+		t.Errorf("сводка setup раскрывает userinfo: %s", out)
+	}
+	if !strings.Contains(out, "https://***@proxy.example/v1") {
+		t.Errorf("сводка setup без замаскированного base_url: %s", out)
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "ARES_BASE_URL="+rawBase) {
+		t.Errorf(".env должен хранить сырой URL:\n%s", data)
+	}
+}
+
 func TestRunRolesErrors(t *testing.T) {
 	t.Setenv("ARES_ROLES_FILE", filepath.Join(t.TempDir(), "missing.json"))
 	if code := Run([]string{"roles"}); code == 0 {

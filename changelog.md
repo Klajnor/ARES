@@ -5,6 +5,43 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-23 — Раунд 4: маскирование credentials и полная очистка API-ключа
+## 2026-12-23 — Round 4: credentials masking and full API key clearing
+
+### Русский
+- **Маскирование URL**: `security.MaskURL`/`MaskURLs` теперь скрывают credentials и в нестандартных
+  формах URL (`://user:pass@host`, `http:///user:pass@host/x`, `user:pass@host/x`), не задевая обычный
+  email, `mailto:`-ссылки и пути Windows. Ошибки `web_fetch` (недопустимый URL, сетевые, чтение тела,
+  таймаут) и LLM-клиента больше не раскрывают секреты в таких формах.
+- **Query-секреты**: значения query-параметров (`?token=...`) маскируются в ошибках `web_fetch`;
+  в самих запросах URL и query остаются сырыми.
+- **Вывод без секретов**: `ares roles` (текст и `--json`) и сводка `ares setup` печатают `base_url`
+  через `MaskURL` (`https://***@proxy.example/v1`); вопрос мастера про base URL тоже показывает
+  замаскированное значение. В `.env`/конфиге/запросах к провайдеру URL остаётся сырым.
+- **Очистка ключа в `ares setup`**: `--api-key ""` очищает обе строки — `AI_API_KEY` и алиас
+  `ARES_API_KEY` (алиас трогается только если присутствует в файле); установка нового ключа также
+  обновляет алиас, поэтому старый ключ не «воскресает» через fallback `config.LoadConfig`, а сводка
+  «not set» соответствует факту. Чужие строки `.env` сохраняются.
+- **Мастер**: ввод `-` на вопросе про API-ключ явно очищает ключ (Enter по-прежнему «оставить текущий»).
+
+### English
+- **URL masking**: `security.MaskURL`/`MaskURLs` now hide credentials in non-standard URL forms too
+  (`://user:pass@host`, `http:///user:pass@host/x`, `user:pass@host/x`) without touching plain email,
+  `mailto:` links or Windows paths. `web_fetch` errors (invalid URL, network, body read, timeout) and
+  LLM client errors no longer leak secrets in those forms.
+- **Query secrets**: query parameter values (`?token=...`) are masked in `web_fetch` errors; requests
+  themselves still use the raw URL and query.
+- **Secret-free output**: `ares roles` (text and `--json`) and the `ares setup` summary print `base_url`
+  via `MaskURL` (`https://***@proxy.example/v1`); the wizard's base URL question also shows the masked
+  value. The URL stays raw in `.env`/config/provider requests.
+- **Key clearing in `ares setup`**: `--api-key ""` clears both lines — `AI_API_KEY` and the
+  `ARES_API_KEY` alias (the alias is touched only if present in the file); setting a new key also
+  updates the alias, so the old key cannot "resurrect" via the `config.LoadConfig` fallback and the
+  "not set" summary matches reality. Unrelated `.env` lines are preserved.
+- **Wizard**: typing `-` at the API key question explicitly clears the key (Enter still keeps the current one).
+
+---
+
 ## 2026-12-23 — Раунд 3: исправления по ревью
 ## 2026-12-23 — Round 3: review fixes
 

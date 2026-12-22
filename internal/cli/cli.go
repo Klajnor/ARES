@@ -862,7 +862,7 @@ func runSetup(args []string) int {
 		effort = i18n.T(lang, "cli.setup.effortUnset")
 	}
 	fmt.Println(i18n.T(lang, "cli.setup.saved", filepath.Join(rootDir, ".env")))
-	fmt.Println(i18n.T(lang, "cli.setup.savedLine", answers.Provider, answers.BaseURL, answers.Model, keyState, effort))
+	fmt.Println(i18n.T(lang, "cli.setup.savedLine", answers.Provider, security.MaskURL(answers.BaseURL), answers.Model, keyState, effort))
 	return 0
 }
 
@@ -946,7 +946,7 @@ func rolesJSON(rc *roles.Config) string {
 			Description:        r.Description,
 			Provider:           r.Provider,
 			Model:              r.Model,
-			BaseURL:            r.BaseURL,
+			BaseURL:            security.MaskURL(r.BaseURL),
 			ReasoningEffort:    r.ReasoningEffort,
 			APIKeyEnv:          r.APIKeyEnv,
 			CustomSystemPrompt: strings.TrimSpace(r.SystemPrompt) != "",
@@ -993,7 +993,7 @@ func rolesText(rc *roles.Config, allTools []tools.Tool) string {
 		if r.Description != "" {
 			lines = append(lines, tr("roles.description", r.Description))
 		}
-		lines = append(lines, tr("roles.modelLine", r.Model, r.BaseURL, r.MaxSteps))
+		lines = append(lines, tr("roles.modelLine", r.Model, security.MaskURL(r.BaseURL), r.MaxSteps))
 		effort := r.ReasoningEffort
 		if effort == "" {
 			effort = tr("roles.none")

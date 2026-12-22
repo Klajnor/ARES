@@ -62,16 +62,27 @@ func Redact(text string) string {
 	return RedactWith(text, SecretValues())
 }
 
-var urlUserInfoRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/@\s]+)@`)
+// urlUserInfoRe маскирует userinfo после "://" — в том числе у URL без схемы ("://user:pass@host").
+var urlUserInfoRe = regexp.MustCompile(`(://)([^/@\s]+)@`)
 
-// MaskURL маскирует userinfo в URL (https://user:token@host/... → https://***@host/...).
+// urlCredRe маскирует пары user:pass@ без "://" ("user:pass@host/x", "http:///user:pass@host/x").
+// Обычный email (без двоеточия перед @), mailto:-ссылки и пути Windows не задеваются.
+var urlCredRe = regexp.MustCompile(`(?i)(mailto:)?[^/@\s:"\\]+:[^/@\s"\\]*@`)
+
+// MaskURL маскирует credentials в URL (https://user:token@host/... → https://***@host/...).
 func MaskURL(raw string) string {
-	return urlUserInfoRe.ReplaceAllString(raw, "${1}***@")
+	raw = urlUserInfoRe.ReplaceAllString(raw, "${1}***@")
+	return urlCredRe.ReplaceAllStringFunc(raw, func(m string) string {
+		if strings.HasPrefix(strings.ToLower(m), "mailto:") {
+			return m
+		}
+		return mask + "@"
+	})
 }
 
-// MaskURLs маскирует userinfo во всех URL внутри текста (вывод git и т.п.).
+// MaskURLs маскирует credentials во всех URL внутри текста (вывод git и т.п.).
 func MaskURLs(text string) string {
-	return urlUserInfoRe.ReplaceAllString(text, "${1}***@")
+	return MaskURL(text)
 }
 
 // RedactAny рекурсивно маскирует секреты в строках внутри JSON-подобных значений.

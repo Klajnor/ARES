@@ -336,6 +336,95 @@ func TestClearExistingKeyAndEffort(t *testing.T) {
 	}
 }
 
+func TestClearAPIKeyAlsoClearsAlias(t *testing.T) {
+	// .env только с ARES_API_KEY и с обоими ключами: очистка убирает оба значения,
+	// иначе config.LoadConfig вернёт старый ключ через fallback.
+	for _, existing := range []string{
+		"FOO=bar\nARES_API_KEY=legacy-secret\n",
+		"FOO=bar\nAI_API_KEY=old-secret\nARES_API_KEY=legacy-secret\n",
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(existing), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		answers, err := Run(dir, nil, &out, false, Options{HasAPIKey: true, APIKey: "", Yes: true})
+		if err != nil {
+			t.Fatalf("Run clear: %v", err)
+		}
+		if answers.APIKey != "" || !answers.ClearAPIKey {
+			t.Fatalf("answers = %+v", answers)
+		}
+		text := string(mustRead(t, filepath.Join(dir, ".env")))
+		for _, forbidden := range []string{"legacy-secret", "old-secret"} {
+			if strings.Contains(text, forbidden) {
+				t.Errorf("старый ключ %q остался в .env:\n%s", forbidden, text)
+			}
+		}
+		if !strings.Contains(text, "FOO=bar") {
+			t.Errorf("чужая строка потеряна:\n%s", text)
+		}
+		parsed := config.ParseDotEnv(text)
+		if cfg := config.LoadConfig(parsed, dir); cfg.APIKey != "" {
+			t.Errorf("LoadConfig.APIKey = %q, want пусто (сводка «not set» должна совпадать с фактом)", cfg.APIKey)
+		}
+	}
+}
+
+func TestSetAPIKeyUpdatesAlias(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("FOO=bar\nARES_API_KEY=legacy-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	answers, err := Run(dir, nil, &out, false, Options{HasAPIKey: true, APIKey: "sk-new-key", Yes: true})
+	if err != nil {
+		t.Fatalf("Run set: %v", err)
+	}
+	if answers.APIKey != "sk-new-key" {
+		t.Fatalf("answers = %+v", answers)
+	}
+	text := string(mustRead(t, filepath.Join(dir, ".env")))
+	if strings.Contains(text, "legacy-secret") {
+		t.Errorf("старый алиас не обновлён:\n%s", text)
+	}
+	if !strings.Contains(text, "FOO=bar") {
+		t.Errorf("чужая строка потеряна:\n%s", text)
+	}
+	parsed := config.ParseDotEnv(text)
+	if cfg := config.LoadConfig(parsed, dir); cfg.APIKey != "sk-new-key" {
+		t.Errorf("LoadConfig.APIKey = %q, want sk-new-key", cfg.APIKey)
+	}
+}
+
+func TestInteractiveDashClearsKey(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("FOO=bar\nAI_API_KEY=keep-me\nARES_API_KEY=alias-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	// язык/провайдер/base/model — Enter, ключ — "-" (явная очистка), effort — Enter
+	answers, err := Run(dir, strings.NewReader("\n\n\n\n-\n\n"), &out, true, Options{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if answers.APIKey != "" || !answers.ClearAPIKey {
+		t.Fatalf("ключ должен очиститься: %+v", answers)
+	}
+	text := string(mustRead(t, filepath.Join(dir, ".env")))
+	for _, forbidden := range []string{"keep-me", "alias-secret"} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("старый ключ %q остался в .env:\n%s", forbidden, text)
+		}
+	}
+	if !strings.Contains(text, "FOO=bar") {
+		t.Errorf("чужая строка потеряна:\n%s", text)
+	}
+	if parsed := config.ParseDotEnv(text); config.LoadConfig(parsed, dir).APIKey != "" {
+		t.Errorf("LoadConfig.APIKey не пуст:\n%s", text)
+	}
+}
+
 func TestInteractiveEnterOnEffortClearsExisting(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("FOO=bar\nAI_API_KEY=keep-me\nARES_REASONING_EFFORT=high\n"), 0o600); err != nil {

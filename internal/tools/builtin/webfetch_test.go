@@ -159,6 +159,20 @@ func TestWebFetchMasksUserInfoInErrors(t *testing.T) {
 	if !strings.Contains(err.Error(), "ftp://***@host/x") {
 		t.Errorf("ожидался замаскированный URL: %v", err)
 	}
+	// нестандартные формы URL: без схемы, с пустым host, без схемы вовсе
+	for _, bad := range []string{
+		"://user:secretpass@host/x",
+		"http:///user:secretpass@host/x",
+		"user:secretpass@host/x",
+	} {
+		_, err := tool.Execute(context.Background(), map[string]any{"url": bad}, tools.ToolContext{})
+		if err == nil {
+			t.Fatalf("url %q должен быть отклонён", bad)
+		}
+		if strings.Contains(err.Error(), "secretpass") || strings.Contains(err.Error(), "user:") {
+			t.Errorf("credentials утекли в ошибку для %q: %v", bad, err)
+		}
+	}
 	// ошибка соединения с токеном в username (Go маскирует только пароль — нужен весь userinfo)
 	_, err = tool.Execute(context.Background(), map[string]any{"url": "http://token123@127.0.0.1:1/x"}, tools.ToolContext{})
 	if err == nil {
@@ -169,5 +183,44 @@ func TestWebFetchMasksUserInfoInErrors(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "http://***@127.0.0.1:1/x") {
 		t.Errorf("ожидался замаскированный URL в ошибке: %v", err)
+	}
+}
+
+func TestWebFetchMasksQueryValuesInErrors(t *testing.T) {
+	tool := WebFetchTool()
+	// сетевая ошибка: значения query-параметров не должны попадать в текст ошибки
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadURL := dead.URL
+	dead.Close()
+	_, err := tool.Execute(context.Background(), map[string]any{"url": deadURL + "/x?token=querysecret123&api_key=querysecret456"}, tools.ToolContext{})
+	if err == nil {
+		t.Fatal("ожидалась ошибка соединения")
+	}
+	if strings.Contains(err.Error(), "querysecret123") || strings.Contains(err.Error(), "querysecret456") {
+		t.Errorf("query-секреты утекли в ошибку: %v", err)
+	}
+	if !strings.Contains(err.Error(), "token=***") {
+		t.Errorf("ожидалось замаскированное значение query: %v", err)
+	}
+	// недопустимая схема с query-секретом
+	_, err = tool.Execute(context.Background(), map[string]any{"url": "ftp://host/x?token=querysecret123"}, tools.ToolContext{})
+	if err == nil {
+		t.Fatal("ftp должен быть отклонён")
+	}
+	if strings.Contains(err.Error(), "querysecret123") {
+		t.Errorf("query-секрет утёк в ошибку схемы: %v", err)
+	}
+	// в самом запросе query остаётся сырым (маскируется только вывод ошибок)
+	var gotToken string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotToken = r.URL.Query().Get("token")
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	if _, err := tool.Execute(context.Background(), map[string]any{"url": srv.URL + "/x?token=querysecret123"}, tools.ToolContext{}); err != nil {
+		t.Fatalf("запрос с query: %v", err)
+	}
+	if gotToken != "querysecret123" {
+		t.Errorf("query-параметр изменён в запросе: %q", gotToken)
 	}
 }

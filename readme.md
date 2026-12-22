@@ -28,7 +28,9 @@
   base URL, модель, ключ (можно пропустить) и reasoning effort и пишет `.env` в корень. В
   неинтерактивном режиме — ошибка с подсказкой `ares setup`. Команда `ares setup` работает интерактивно
   или флагами (`--provider`, `--base-url`, `--model`, `--api-key`, `--reasoning-effort`, `--lang`, `--yes`),
-  сохраняя чужие строки существующего `.env`.
+  сохраняя чужие строки существующего `.env`. Очистка ключа: `--api-key ""` (или `-` в мастере; Enter —
+  оставить текущий) очищает и `AI_API_KEY`, и алиас `ARES_API_KEY`. Credentials в URL маскируются
+  в выводе (`ares roles`, сводка setup, ошибки `web_fetch`/LLM); в `.env` и запросах URL остаётся сырым.
 - **Workspace**: `ares run "<задача>" --workspace <dir>` (или `ARES_WORKSPACE`; по умолчанию cwd) —
   рабочая папка задания, отдельная от репозитория АРЭС. Тулы `workspace_list/read/write` и `shell_exec`
   по умолчанию работают в ней; выход за пределы/через symlink/junction запрещён; запись в `.git`,
@@ -142,7 +144,9 @@ checks → commit → push → merge). Written in Go with the standard library o
   model, API key (may be skipped) and reasoning effort and writes `.env` in the ARES root. Non-interactive
   mode fails with a hint to run `ares setup`. `ares setup` works interactively or with flags (`--provider`,
   `--base-url`, `--model`, `--api-key`, `--reasoning-effort`, `--lang`, `--yes`) and keeps unrelated
-  existing `.env` lines.
+  existing `.env` lines. Key clearing: `--api-key ""` (or `-` in the wizard; Enter keeps the current key)
+  clears both `AI_API_KEY` and the `ARES_API_KEY` alias. URL credentials are masked in output (`ares roles`,
+  setup summary, `web_fetch`/LLM errors); the URL stays raw in `.env` and requests.
 - **Workspace**: `ares run "<task>" --workspace <dir>` (or `ARES_WORKSPACE`; default cwd) is the task
   folder, separate from the ARES repository. `workspace_list/read/write` and `shell_exec` operate there by
   default; escapes and symlink/junction escapes are denied; writes to `.git`, `.env*` and data dirs are
