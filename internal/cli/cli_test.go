@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -328,12 +329,138 @@ func TestCLIProjectsAndRunWithTaskFile(t *testing.T) {
 		t.Errorf("явный workspace должен быть otherDir, а проект привязан: %s", lastSystem)
 	}
 
+	// сессия со «старым»/битым task_id: создаётся новая задача и session.TaskID обновляется
+	stale, err := store.CreateSessionWithTask("stale", "orchestrator", "", "staletaskid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := Run([]string{"run", "--session", stale.ID, "recovered task"}); code != 0 {
+		t.Fatalf("run --session со старым task_id exit = %d", code)
+	}
+	reloaded, _ := store.GetSession(stale.ID)
+	if reloaded == nil || reloaded.TaskID == "" || reloaded.TaskID == "staletaskid" {
+		t.Fatalf("session.TaskID не обновлён: %+v", reloaded)
+	}
+	recovered, _ := store.GetTask(reloaded.TaskID)
+	if recovered == nil || !strings.Contains(recovered.Description, "recovered task") {
+		t.Fatalf("новая задача не создана: %+v", recovered)
+	}
+	foundSession := false
+	for _, sid := range recovered.SessionIDs {
+		if sid == stale.ID {
+			foundSession = true
+		}
+	}
+	if !foundSession {
+		t.Errorf("новая задача не связана с сессией: %v", recovered.SessionIDs)
+	}
+
+	// путь проекта удалён → workspace из --project не проходит проверку существования
+	if err := os.RemoveAll(projectDir); err != nil {
+		t.Fatal(err)
+	}
+	if code := Run([]string{"run", "--project", "testproj", "fourth task"}); code == 0 {
+		t.Error("удалённый путь проекта должен давать ненулевой exit")
+	}
+
 	// remove
 	if code := Run([]string{"projects", "remove", "testproj"}); code != 0 {
 		t.Fatalf("projects remove exit = %d", code)
 	}
 	if code := Run([]string{"projects", "remove", "testproj"}); code == 0 {
 		t.Error("повторное удаление проекта должно давать ненулевой exit")
+	}
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	done := make(chan string, 1)
+	go func() {
+		data, _ := io.ReadAll(r)
+		done <- string(data)
+	}()
+	fn()
+	_ = w.Close()
+	os.Stdout = old
+	out := <-done
+	_ = r.Close()
+	return out
+}
+
+func TestHelpLanguageFromDotEnv(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("ARES_LANG=ru\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old, existed := os.LookupEnv("ARES_LANG")
+	_ = os.Unsetenv("ARES_LANG")
+	t.Cleanup(func() {
+		if existed {
+			_ = os.Setenv("ARES_LANG", old)
+		} else {
+			_ = os.Unsetenv("ARES_LANG")
+		}
+	})
+	t.Chdir(root)
+
+	helpOut := captureStdout(t, func() {
+		if code := Run([]string{"--help"}); code != 0 {
+			t.Errorf("help exit = %d", code)
+		}
+	})
+	if !strings.Contains(helpOut, "АРЭС — саморазвивающийся") || strings.Contains(helpOut, "self-evolving agent assistant") {
+		t.Errorf("help должен быть на русском из .env:\n%s", helpOut)
+	}
+	rolesHelp := captureStdout(t, func() {
+		if code := Run([]string{"roles", "--help"}); code != 0 {
+			t.Errorf("roles --help exit = %d", code)
+		}
+	})
+	if !strings.Contains(rolesHelp, "АРЭС") {
+		t.Errorf("roles --help должен быть на русском из .env:\n%s", rolesHelp)
+	}
+	// запуск без аргументов тоже использует язык из .env
+	noArgs := captureStdout(t, func() { Run(nil) })
+	if !strings.Contains(noArgs, "Интерактивный интерфейс") {
+		t.Errorf("запуск без аргументов не на русском из .env:\n%s", noArgs)
+	}
+	var code int
+	projectsOut := captureStdout(t, func() { code = Run([]string{"projects"}) })
+	if code == 0 || !strings.Contains(projectsOut, "использование") {
+		t.Errorf("projects без аргументов: code=%d out=%q", code, projectsOut)
+	}
+}
+
+func TestCLIEmptyFlagValuesRejected(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("AI_API_KEY=\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	for _, args := range [][]string{
+		{"run", "--workspace=", "task"},
+		{"run", "--provider=", "task"},
+		{"run", "--task-file=", "task"},
+		{"run", "--model=", "task"},
+		{"run", "--session=", "task"},
+	} {
+		code := 0
+		_ = captureStdout(t, func() { code = Run(args) })
+		if code == 0 {
+			t.Errorf("%v: ожидался ненулевой exit", args)
+		}
 	}
 }
 
@@ -367,9 +494,29 @@ func TestCLIRunSetupWithFlags(t *testing.T) {
 	if parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" || parsed["AI_API_KEY"] != "sk-setup-key" || parsed["ARES_REASONING_EFFORT"] != "low" {
 		t.Errorf("повторный setup затёр существующие значения: %v", parsed)
 	}
+	// явная очистка ключа и reasoning effort флагами
+	code = Run([]string{"setup", "--api-key", "", "--reasoning-effort", "", "--yes"})
+	if code != 0 {
+		t.Fatalf("ares setup с очисткой exit = %d", code)
+	}
+	data, _ = os.ReadFile(filepath.Join(root, ".env"))
+	parsed = config.ParseDotEnv(string(data))
+	if parsed["AI_API_KEY"] != "" || parsed["ARES_REASONING_EFFORT"] != "" {
+		t.Errorf("ключ/effort не очищены: %v", parsed)
+	}
+	if strings.Contains(string(data), "sk-setup-key") || strings.Contains(string(data), "ARES_REASONING_EFFORT=low") {
+		t.Errorf("старые значения остались в .env:\n%s", data)
+	}
+	if parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" {
+		t.Errorf("прочие значения затёрты: %v", parsed)
+	}
+
 	// ошибка валидации → ненулевой exit
 	if code := Run([]string{"setup", "--provider", "gemini", "--yes"}); code == 0 {
 		t.Error("некорректный провайдер должен давать ненулевой exit")
+	}
+	if code := Run([]string{"setup", "--lang", "fr", "--yes"}); code == 0 {
+		t.Error("некорректный --lang должен давать ненулевой exit")
 	}
 }
 
@@ -426,7 +573,7 @@ func TestRolesTextAndJSON(t *testing.T) {
 	}
 	t.Setenv("ARES_LANG", "ru")
 	ruText := rolesText(rc, all)
-	for _, want := range []string{"Источник: " + rolesFile, "модель: res-model", "can_delegate: да → worker", "can_delegate: нет"} {
+	for _, want := range []string{"Источник: " + rolesFile, "Основная роль: researcher", "Максимальная глубина делегирования: 2", "модель: res-model", "делегирование: да → worker", "делегирование: нет"} {
 		if !strings.Contains(ruText, want) {
 			t.Errorf("rolesText (ru) не содержит %q:\n%s", want, ruText)
 		}

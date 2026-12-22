@@ -1,9 +1,11 @@
 package storage
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -96,6 +98,89 @@ func TestProjectsCRUDAndValidation(t *testing.T) {
 	projects, _ = store.ListProjects()
 	if len(projects) != 1 || projects[0].Name != "plain" {
 		t.Errorf("после удаления = %+v", projects)
+	}
+}
+
+func TestConcurrentStoresShareMutex(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	const n = 20
+	dirs := make([]string, n)
+	for i := range dirs {
+		dirs[i] = t.TempDir()
+	}
+	var wg sync.WaitGroup
+	errCh := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			// отдельный экземпляр Store на горутину: мьютекс должен быть общим по dataDir
+			if _, err := New(dataDir).AddProject(Project{Name: fmt.Sprintf("proj%02d", i), Paths: []string{dirs[i]}}); err != nil {
+				errCh <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("AddProject: %v", err)
+	}
+	projects, err := New(dataDir).ListProjects()
+	if err != nil || len(projects) != n {
+		t.Fatalf("потеряны проекты при конкурентной записи: %d из %d (%v)", len(projects), n, err)
+	}
+
+	// конкурентное создание задач
+	errCh = make(chan error, 10)
+	var wgTasks sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wgTasks.Add(1)
+		go func(i int) {
+			defer wgTasks.Done()
+			if _, err := New(dataDir).CreateTask(Task{Title: fmt.Sprintf("task %d", i)}); err != nil {
+				errCh <- err
+			}
+		}(i)
+	}
+	wgTasks.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	tasks, _ := New(dataDir).ListTasks()
+	if len(tasks) != 10 {
+		t.Fatalf("потеряны задачи при конкурентной записи: %d", len(tasks))
+	}
+
+	// конкурентный read-modify-write одной задачи (session_ids) из разных экземпляров
+	taskID := tasks[0].ID
+	sessions := make([]Session, 10)
+	for i := range sessions {
+		s, err := New(dataDir).CreateSession(fmt.Sprintf("s%d", i), "orchestrator", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessions[i] = s
+	}
+	errCh = make(chan error, 10)
+	var wgSessions sync.WaitGroup
+	for i := range sessions {
+		wgSessions.Add(1)
+		go func(i int) {
+			defer wgSessions.Done()
+			if err := New(dataDir).AddTaskSession(taskID, sessions[i].ID); err != nil {
+				errCh <- err
+			}
+		}(i)
+	}
+	wgSessions.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("AddTaskSession: %v", err)
+	}
+	got, _ := New(dataDir).GetTask(taskID)
+	if got == nil || len(got.SessionIDs) != 10 {
+		t.Fatalf("потеряны session_ids при конкурентной записи: %+v", got)
 	}
 }
 

@@ -26,7 +26,9 @@ tools.Tool{
 
 - `args` — аргументы, разобранные из JSON (числа приходят как `float64`; есть хелперы
   `tools.StringArg`, `tools.IntArg`, `tools.StringSliceArg`).
-- `tctx` — `{RootDir, DataDir, KnowledgeDir}`.
+- `tctx` — `tools.ToolContext`: `RootDir` (ARES repository root), `DataDir` (`$ARES_DATA_DIR`),
+  `KnowledgeDir` (knowledge store), `Role` (role name the tool runs as, empty on direct calls),
+  `WorkspaceDir` (task workspace; empty = ARES root), `SessionID` (current session id, empty on direct calls).
 - Возвращённая ошибка не роняет цикл: агент получит `Error: <текст>`. `panic` в `Execute` тоже
   перехватывается и превращается в ошибку.
 - `RegisterTool` паникует при пустом имени или отсутствии `Execute` (это уронит запуск — проверяйте

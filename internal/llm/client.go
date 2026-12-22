@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ares/internal/fsutil"
+	"ares/internal/security"
 )
 
 const (
@@ -114,7 +115,8 @@ func (c *Client) postJSON(ctx context.Context, url string, headers map[string]st
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
-		return 0, nil, fmt.Errorf("LLM: некорректный запрос к %s: %w", url, err)
+		// В ошибках URL и текст ошибки не должны раскрывать userinfo (токены/пароли).
+		return 0, nil, fmt.Errorf("LLM: некорректный запрос к %s: %s", security.MaskURL(url), security.MaskURLs(err.Error()))
 	}
 	for key, value := range headers {
 		req.Header.Set(key, value)
@@ -131,7 +133,7 @@ func (c *Client) postJSON(ctx context.Context, url string, headers map[string]st
 		if ctx.Err() != nil {
 			return 0, nil, fmt.Errorf("LLM: запрос отменён: %w", ctx.Err())
 		}
-		return 0, nil, fmt.Errorf("LLM: не удалось выполнить запрос к %s: %w", url, err)
+		return 0, nil, fmt.Errorf("LLM: не удалось выполнить запрос к %s: %s", security.MaskURL(url), security.MaskURLs(err.Error()))
 	}
 	defer resp.Body.Close()
 
@@ -144,13 +146,13 @@ func (c *Client) postJSON(ctx context.Context, url string, headers map[string]st
 		if ctx.Err() != nil {
 			return 0, nil, fmt.Errorf("LLM: запрос отменён: %w", ctx.Err())
 		}
-		return 0, nil, fmt.Errorf("LLM: не удалось прочитать тело ответа: %w", err)
+		return 0, nil, fmt.Errorf("LLM: не удалось прочитать тело ответа: %s", security.MaskURLs(err.Error()))
 	}
 	return resp.StatusCode, text, nil
 }
 
 func apiError(provider string, status int, text []byte) error {
-	detail := extractErrorMessage(string(text))
+	detail := security.MaskURLs(security.Redact(extractErrorMessage(string(text))))
 	if detail == "" {
 		detail = "пустой ответ"
 	}
@@ -175,9 +177,33 @@ func (c *Client) Chat(ctx context.Context, messages []Message, opts ChatOptions)
 
 // ---------- OpenAI-совместимый API ----------
 
+// openAIMessage — сообщение для OpenAI-совместимого запроса: без внутренних полей
+// (RawContent с Anthropic thinking-блоками, CreatedAt) — их нельзя отправлять в OpenAI API.
+type openAIMessage struct {
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Name       string     `json:"name,omitempty"`
+}
+
+func toOpenAIMessages(messages []Message) []openAIMessage {
+	out := make([]openAIMessage, 0, len(messages))
+	for _, msg := range messages {
+		out = append(out, openAIMessage{
+			Role:       msg.Role,
+			Content:    msg.Content,
+			ToolCalls:  msg.ToolCalls,
+			ToolCallID: msg.ToolCallID,
+			Name:       msg.Name,
+		})
+	}
+	return out
+}
+
 type openAIRequest struct {
 	Model           string           `json:"model"`
-	Messages        []Message        `json:"messages"`
+	Messages        []openAIMessage  `json:"messages"`
 	Stream          bool             `json:"stream"`
 	Tools           []ToolDefinition `json:"tools,omitempty"`
 	ToolChoice      string           `json:"tool_choice,omitempty"`
@@ -192,7 +218,7 @@ func (c *Client) chatOpenAI(ctx context.Context, messages []Message, opts ChatOp
 	}
 	reqBody := openAIRequest{
 		Model:           model,
-		Messages:        messages,
+		Messages:        toOpenAIMessages(messages),
 		Stream:          false,
 		Temperature:     opts.Temperature,
 		ReasoningEffort: strings.TrimSpace(c.ReasoningEffort),

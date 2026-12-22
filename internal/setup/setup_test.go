@@ -292,6 +292,100 @@ func TestRunValidationErrors(t *testing.T) {
 	}
 }
 
+func TestClearExistingKeyAndEffort(t *testing.T) {
+	dir := t.TempDir()
+	existing := "FOO=bar\nARES_PROVIDER=openai\nARES_BASE_URL=https://custom.example\nARES_MODEL=custom-model\nAI_API_KEY=old-secret-key\nARES_REASONING_EFFORT=high\n"
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	answers, err := Run(dir, nil, &out, false, Options{
+		HasAPIKey:          true,
+		APIKey:             "",
+		HasReasoningEffort: true,
+		ReasoningEffort:    "",
+		Yes:                true,
+	})
+	if err != nil {
+		t.Fatalf("Run clear: %v", err)
+	}
+	if answers.APIKey != "" || !answers.ClearAPIKey || answers.ReasoningEffort != "" || !answers.ClearReasoningEffort {
+		t.Fatalf("answers = %+v", answers)
+	}
+	text := string(mustRead(t, filepath.Join(dir, ".env")))
+	for _, forbidden := range []string{"old-secret-key", "ARES_REASONING_EFFORT=high"} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("старое значение %q осталось в .env:\n%s", forbidden, text)
+		}
+	}
+	for _, want := range []string{"FOO=bar", "ARES_BASE_URL=https://custom.example", "ARES_MODEL=custom-model", "AI_API_KEY=", "ARES_REASONING_EFFORT="} {
+		if !strings.Contains(text, want) {
+			t.Errorf(".env не содержит %q:\n%s", want, text)
+		}
+	}
+	parsed := config.ParseDotEnv(text)
+	cfg := config.LoadConfig(parsed, dir)
+	if cfg.APIKey != "" {
+		t.Errorf("LoadConfig.APIKey = %q, want пусто", cfg.APIKey)
+	}
+	if cfg.ReasoningEffort != "" {
+		t.Errorf("LoadConfig.ReasoningEffort = %q, want пусто", cfg.ReasoningEffort)
+	}
+	if parsed["ARES_BASE_URL"] != "https://custom.example" || parsed["ARES_MODEL"] != "custom-model" {
+		t.Errorf("прочие значения затёрты: %v", parsed)
+	}
+}
+
+func TestInteractiveEnterOnEffortClearsExisting(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("FOO=bar\nAI_API_KEY=keep-me\nARES_REASONING_EFFORT=high\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	// язык/provider/base/model/key — Enter (ключ остаётся), effort — Enter (очистка)
+	answers, err := Run(dir, strings.NewReader("\n\n\n\n\n\n"), &out, true, Options{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if answers.APIKey != "keep-me" {
+		t.Errorf("ключ должен сохраниться: %+v", answers)
+	}
+	if answers.ReasoningEffort != "" || !answers.ClearReasoningEffort {
+		t.Errorf("effort должен очищаться по Enter: %+v", answers)
+	}
+	text := string(mustRead(t, filepath.Join(dir, ".env")))
+	if !strings.Contains(text, "AI_API_KEY=keep-me") || !strings.Contains(text, "FOO=bar") {
+		t.Errorf("ключ/чужие строки потеряны:\n%s", text)
+	}
+	if strings.Contains(text, "ARES_REASONING_EFFORT=high") || !strings.Contains(text, "ARES_REASONING_EFFORT=") {
+		t.Errorf("effort не очищен:\n%s", text)
+	}
+	if parsed := config.ParseDotEnv(text); parsed["ARES_REASONING_EFFORT"] != "" {
+		t.Errorf("ARES_REASONING_EFFORT = %q, want пусто", parsed["ARES_REASONING_EFFORT"])
+	}
+}
+
+func TestInvalidLangFlagAndUnknownEnvFallback(t *testing.T) {
+	dir := t.TempDir()
+	var out bytes.Buffer
+	if _, err := Run(dir, nil, &out, false, Options{Lang: "fr"}); err == nil || !strings.Contains(err.Error(), "language") {
+		t.Errorf("некорректный --lang fr должен быть ошибкой: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".env")); !os.IsNotExist(err) {
+		t.Error(".env не должен создаваться при ошибке языка")
+	}
+	// неизвестный ARES_LANG из env по-прежнему → en
+	t.Setenv("ARES_LANG", "fr")
+	answers, err := Run(dir, nil, &out, false, Options{Yes: true})
+	if err != nil {
+		t.Fatalf("ARES_LANG=fr из env не должен ломать setup: %v", err)
+	}
+	if answers.Lang != "en" {
+		t.Errorf("неизвестный ARES_LANG из env должен давать en, получено %q", answers.Lang)
+	}
+	t.Setenv("ARES_LANG", "")
+}
+
 func mustRead(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)

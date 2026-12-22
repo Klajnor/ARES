@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -121,13 +122,52 @@ func TestWebFetchRedirects(t *testing.T) {
 		t.Fatalf("редиректы: %q, %v", out, err)
 	}
 
-	// бесконечный редирект → лимит 10
-	var loop *httptest.Server
-	loop = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, loop.URL+"/next", http.StatusFound)
-	}))
-	defer loop.Close()
-	if _, err := WebFetchTool().Execute(context.Background(), map[string]any{"url": loop.URL}, tools.ToolContext{}); err == nil || !strings.Contains(err.Error(), "too many redirects") {
-		t.Errorf("лимит редиректов: %v", err)
+	// ровно 10 редиректов разрешены, 11-й — ошибка
+	chain := func(redirects int) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/r/"))
+			if n < redirects {
+				http.Redirect(w, r, fmt.Sprintf("/r/%d", n+1), http.StatusFound)
+				return
+			}
+			_, _ = w.Write([]byte(fmt.Sprintf("final after %d redirects", redirects)))
+		}))
+	}
+	ten := chain(10)
+	defer ten.Close()
+	out, err = WebFetchTool().Execute(context.Background(), map[string]any{"url": ten.URL + "/r/0"}, tools.ToolContext{})
+	if err != nil || !strings.Contains(out, "final after 10 redirects") {
+		t.Errorf("10 редиректов должны быть разрешены: %q, %v", out, err)
+	}
+	eleven := chain(11)
+	defer eleven.Close()
+	if _, err := WebFetchTool().Execute(context.Background(), map[string]any{"url": eleven.URL + "/r/0"}, tools.ToolContext{}); err == nil || !strings.Contains(err.Error(), "too many redirects") {
+		t.Errorf("11-й редирект должен отклоняться: %v", err)
+	}
+}
+
+func TestWebFetchMasksUserInfoInErrors(t *testing.T) {
+	tool := WebFetchTool()
+	// недопустимая схема с userinfo
+	_, err := tool.Execute(context.Background(), map[string]any{"url": "ftp://user:secretpass@host/x"}, tools.ToolContext{})
+	if err == nil {
+		t.Fatal("ftp должен быть отклонён")
+	}
+	if strings.Contains(err.Error(), "secretpass") || strings.Contains(err.Error(), "user:") {
+		t.Errorf("userinfo утёк в ошибку недопустимой схемы: %v", err)
+	}
+	if !strings.Contains(err.Error(), "ftp://***@host/x") {
+		t.Errorf("ожидался замаскированный URL: %v", err)
+	}
+	// ошибка соединения с токеном в username (Go маскирует только пароль — нужен весь userinfo)
+	_, err = tool.Execute(context.Background(), map[string]any{"url": "http://token123@127.0.0.1:1/x"}, tools.ToolContext{})
+	if err == nil {
+		t.Fatal("ожидалась ошибка соединения")
+	}
+	if strings.Contains(err.Error(), "token123") {
+		t.Errorf("username-токен утёк в ошибку соединения: %v", err)
+	}
+	if !strings.Contains(err.Error(), "http://***@127.0.0.1:1/x") {
+		t.Errorf("ожидался замаскированный URL в ошибке: %v", err)
 	}
 }

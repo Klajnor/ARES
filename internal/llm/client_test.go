@@ -331,6 +331,58 @@ func TestChatRequestCancelled(t *testing.T) {
 	}
 }
 
+func TestChatErrorMasksUserInfo(t *testing.T) {
+	client := NewClient("sk", "http://user:supersecret@127.0.0.1:1", "m")
+	client.Timeout = 5 * time.Second
+	_, err := client.Chat(context.Background(), nil, ChatOptions{})
+	if err == nil {
+		t.Fatal("ожидалась ошибка соединения")
+	}
+	if strings.Contains(err.Error(), "supersecret") || strings.Contains(err.Error(), "user:") {
+		t.Errorf("userinfo утёк в ошибку LLM: %v", err)
+	}
+	if !strings.Contains(err.Error(), "http://***@127.0.0.1:1/chat/completions") {
+		t.Errorf("ожидался замаскированный URL: %v", err)
+	}
+}
+
+func TestOpenAIRequestOmitsRawContent(t *testing.T) {
+	var rawBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		rawBody = string(data)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+	client := NewClient("", srv.URL, "m")
+	client.HTTPClient = srv.Client()
+	messages := []Message{
+		{Role: "system", Content: "sys"},
+		{Role: "user", Content: "hi"},
+		{
+			Role:       "assistant",
+			Content:    "plan",
+			RawContent: json.RawMessage(`[{"type":"thinking","thinking":"secret-thought","signature":"sig-xyz"}]`),
+			ToolCalls:  []ToolCall{{ID: "toolu_1", Type: "function", Function: FunctionCall{Name: "self_list", Arguments: `{"path":"."}`}}},
+			CreatedAt:  "2026-01-01T00:00:00.000000000Z",
+		},
+		{Role: "tool", ToolCallID: "toolu_1", Content: "result"},
+	}
+	if _, err := client.Chat(context.Background(), messages, ChatOptions{}); err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+	for _, forbidden := range []string{"raw_content", "secret-thought", "sig-xyz", "thinking", "created_at"} {
+		if strings.Contains(rawBody, forbidden) {
+			t.Errorf("OpenAI-запрос не должен содержать %q: %s", forbidden, rawBody)
+		}
+	}
+	for _, want := range []string{`"role":"assistant"`, `"content":"plan"`, `"tool_calls"`, `"tool_call_id":"toolu_1"`, `"name":"self_list"`} {
+		if !strings.Contains(rawBody, want) {
+			t.Errorf("OpenAI-запрос не содержит %q: %s", want, rawBody)
+		}
+	}
+}
+
 func TestFunctionCallMarshalRoundTrip(t *testing.T) {
 	call := ToolCall{ID: "1", Type: "function", Function: FunctionCall{Name: "n", Arguments: `{"a":1}`}}
 	data, err := json.Marshal(call)

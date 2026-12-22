@@ -3,7 +3,6 @@ package storage
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +11,7 @@ import (
 	"strings"
 
 	"ares/internal/fsutil"
+	"ares/internal/i18n"
 )
 
 var projectNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -27,9 +27,13 @@ type Project struct {
 }
 
 // ValidateProjectName проверяет имя проекта (id-слаг: a-z, 0-9, -, _).
+func storageErr(key string, args ...any) error {
+	return errors.New(i18n.T(i18n.Lang(), key, args...))
+}
+
 func ValidateProjectName(name string) error {
 	if !projectNameRe.MatchString(name) {
-		return fmt.Errorf("invalid project name %q (allowed: a-z, 0-9, -, _; must start with a letter or digit)", name)
+		return storageErr("storage.project.badName", name)
 	}
 	return nil
 }
@@ -37,19 +41,19 @@ func ValidateProjectName(name string) error {
 func normalizeProjectPath(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", errors.New("empty project path")
+		return "", storageErr("storage.project.pathEmpty")
 	}
 	abs, err := filepath.Abs(raw)
 	if err != nil {
-		return "", fmt.Errorf("invalid path %q: %w", raw, err)
+		return "", storageErr("storage.project.pathAbs", raw, err)
 	}
 	abs = filepath.Clean(abs)
 	info, err := os.Stat(abs)
 	if err != nil {
-		return "", fmt.Errorf("path %q does not exist: %w", abs, err)
+		return "", storageErr("storage.project.pathMissing", abs, err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("path %q is not a directory", abs)
+		return "", storageErr("storage.project.pathNotDir", abs)
 	}
 	return abs, nil
 }
@@ -93,7 +97,7 @@ func (s *Store) loadProjectsLocked() ([]Project, error) {
 	}
 	var projects []Project
 	if err := json.Unmarshal(data, &projects); err != nil {
-		return nil, fmt.Errorf("corrupted projects file: %w", err)
+		return nil, storageErr("storage.project.corrupted", err)
 	}
 	return projects, nil
 }
@@ -162,7 +166,7 @@ func (s *Store) AddProject(project Project) (Project, error) {
 		return Project{}, err
 	}
 	if len(project.Paths) == 0 {
-		return Project{}, errors.New("at least one --path is required")
+		return Project{}, storageErr("storage.project.pathsRequired")
 	}
 	paths := make([]string, 0, len(project.Paths))
 	for _, raw := range project.Paths {
@@ -187,7 +191,7 @@ func (s *Store) AddProject(project Project) (Project, error) {
 	}
 	for _, existing := range projects {
 		if existing.Name == name {
-			return Project{}, fmt.Errorf("project %q already exists", name)
+			return Project{}, storageErr("storage.project.exists", name)
 		}
 	}
 	now := nowStamp()

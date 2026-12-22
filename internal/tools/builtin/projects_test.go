@@ -103,6 +103,16 @@ func TestProjectsAndTaskTools(t *testing.T) {
 	if len(updated.Projects) != 2 || updated.Projects[0] != "core" || updated.Projects[1] != "docs" {
 		t.Errorf("проекты = %v", updated.Projects)
 	}
+	// строгая валидация типа projects: ошибка не меняет задачу
+	badProjects := []any{nil, "core", 42.0, map[string]any{"core": true}, []any{"core", 5.0}, []any{"core", nil}, []any{""}, []any{"  "}, []string{"core", ""}}
+	for _, bad := range badProjects {
+		if _, err := set.Execute(context.Background(), map[string]any{"projects": bad}, ctx); err == nil {
+			t.Errorf("projects=%#v должен быть отклонён", bad)
+		}
+		if updated2, _ := store.GetTask(task.ID); len(updated2.Projects) != 2 || updated2.Projects[0] != "core" || updated2.Projects[1] != "docs" {
+			t.Fatalf("после ошибки projects=%#v проекты изменились: %v", bad, updated2.Projects)
+		}
+	}
 	// несуществующий проект
 	if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{"ghost"}}, ctx); err == nil {
 		t.Error("несуществующий проект должен быть ошибкой")

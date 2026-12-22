@@ -3,13 +3,13 @@ package storage
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"ares/internal/fsutil"
+	"ares/internal/i18n"
 )
 
 // Статусы задачи.
@@ -43,7 +43,7 @@ func (s *Store) tasksDir() string {
 
 func (s *Store) taskFile(id string) (string, error) {
 	if !validID(id) {
-		return "", fmt.Errorf("invalid task id %q", id)
+		return "", errors.New(i18n.T(i18n.Lang(), "storage.task.badID", id))
 	}
 	return filepath.Join(s.tasksDir(), id+".json"), nil
 }
@@ -77,7 +77,7 @@ func (s *Store) getTaskLocked(id string) (*Task, error) {
 	}
 	var task Task
 	if err := json.Unmarshal(data, &task); err != nil {
-		return nil, fmt.Errorf("corrupted task %s: %w", id, err)
+		return nil, errors.New(i18n.T(i18n.Lang(), "storage.task.corrupted", id, err))
 	}
 	if task.ID == "" {
 		task.ID = id
@@ -97,7 +97,7 @@ func (s *Store) CreateTask(task Task) (Task, error) {
 	defer s.mu.Unlock()
 	title := strings.TrimSpace(task.Title)
 	if title == "" {
-		return Task{}, errors.New("task title is required")
+		return Task{}, errors.New(i18n.T(i18n.Lang(), "storage.task.titleRequired"))
 	}
 	source := strings.TrimSpace(task.Source)
 	if source == "" {
@@ -108,7 +108,7 @@ func (s *Store) CreateTask(task Task) (Task, error) {
 		status = TaskStatusOpen
 	}
 	if !validTaskStatus(status) {
-		return Task{}, fmt.Errorf("invalid task status %q", status)
+		return Task{}, errors.New(i18n.T(i18n.Lang(), "storage.task.badStatus", status))
 	}
 	projects, err := s.normalizeTaskProjectsLocked(task.Projects)
 	if err != nil {
@@ -162,7 +162,7 @@ func (s *Store) normalizeTaskProjectsLocked(names []string) ([]string, error) {
 		return nil, err
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("unknown project(s): %s", strings.Join(missing, ", "))
+		return nil, errors.New(i18n.T(i18n.Lang(), "storage.task.unknownProjects", strings.Join(missing, ", ")))
 	}
 	return out, nil
 }
@@ -209,13 +209,13 @@ func (s *Store) UpdateTask(task Task) error {
 		return err
 	}
 	if existing == nil {
-		return fmt.Errorf("task %q not found", task.ID)
+		return errors.New(i18n.T(i18n.Lang(), "storage.task.notFound", task.ID))
 	}
 	if strings.TrimSpace(task.Title) == "" {
-		return errors.New("task title is required")
+		return errors.New(i18n.T(i18n.Lang(), "storage.task.titleRequired"))
 	}
 	if !validTaskStatus(task.Status) {
-		return fmt.Errorf("invalid task status %q", task.Status)
+		return errors.New(i18n.T(i18n.Lang(), "storage.task.badStatus", task.Status))
 	}
 	projects, err := s.normalizeTaskProjectsLocked(task.Projects)
 	if err != nil {
@@ -241,7 +241,7 @@ func (s *Store) SetTaskProjects(taskID string, projects []string) (*Task, error)
 		return nil, err
 	}
 	if task == nil {
-		return nil, fmt.Errorf("task %q not found", taskID)
+		return nil, errors.New(i18n.T(i18n.Lang(), "storage.task.notFound", taskID))
 	}
 	normalized, err := s.normalizeTaskProjectsLocked(projects)
 	if err != nil {
@@ -264,7 +264,7 @@ func (s *Store) AddTaskSession(taskID, sessionID string) error {
 		return err
 	}
 	if task == nil {
-		return fmt.Errorf("task %q not found", taskID)
+		return errors.New(i18n.T(i18n.Lang(), "storage.task.notFound", taskID))
 	}
 	for _, existing := range task.SessionIDs {
 		if existing == sessionID {

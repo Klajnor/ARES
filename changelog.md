@@ -5,6 +5,50 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-23 — Раунд 3: исправления по ревью
+## 2026-12-23 — Round 3: review fixes
+
+### Русский
+- **Маскирование userinfo в ошибках**: `web_fetch` и LLM-клиент (`postJSON`, `apiError`) маскируют URL и
+  текст ошибок через `security.MaskURL`/`MaskURLs` (включая username-токены, которые Go не скрывает).
+- **`task_set_projects`**: строгая валидация — только массив непустых строк (`null`/строка/число/объект/
+  нестроковый элемент → ошибка, задача не меняется; `[]` — отвязать).
+- **Очистка в `ares setup`/мастере**: явная очистка `AI_API_KEY` (`--api-key ""`) и
+  `ARES_REASONING_EFFORT` (`--reasoning-effort ""`, интерактивный Enter на effort) заменяет строку на
+  пустое значение; «не трогать» отличается от «очистить»; сводка CLI совпадает с фактом. Неизвестный
+  непустой `--lang` — ошибка (неизвестный `ARES_LANG` из env по-прежнему → `en`).
+- **i18n**: `.env` загружается до обработки `--help`, запуска без аргументов, `roles --help` и `projects`
+  без аргументов (язык из `.env` работает); локализованы ошибки `resolveWorkspace`/`resolveTaskFile`,
+  ошибки storage проектов/задач и RU-подписи `ares roles`.
+- **Надёжность**: общий мьютекс `storage.Store` по `dataDir` (проекты/задачи/usage/сессии не теряют
+  обновления между экземплярами); при устаревшем/битом `task_id` у сессии создаётся новая задача и
+  `session.task_id` обновляется; путь проекта для workspace проверяется на существование.
+- **Прочее**: `web_fetch` разрешает ровно 10 редиректов; OpenAI-запросы не отправляют `raw_content`
+  (Anthropic thinking-блоки) и `created_at`; пустые значения `--workspace=`/`--provider=`/`--task-file=`
+  у `run` — понятная ошибка; обновлены описание `cwd` в `shell_exec` и `ToolContext` в
+  `integrations/README.md`.
+
+### English
+- **Userinfo masking in errors**: `web_fetch` and the LLM client (`postJSON`, `apiError`) mask URLs and
+  error text via `security.MaskURL`/`MaskURLs` (including username tokens that Go does not hide).
+- **`task_set_projects`**: strict validation — array of non-empty strings only (`null`/string/number/
+  object/non-string element → error, task unchanged; `[]` detaches all).
+- **Clearing in `ares setup`/wizard**: explicit clearing of `AI_API_KEY` (`--api-key ""`) and
+  `ARES_REASONING_EFFORT` (`--reasoning-effort ""`, interactive Enter on effort) overwrites the line with
+  an empty value; "leave untouched" differs from "clear"; CLI summary matches reality. Unknown non-empty
+  `--lang` is an error (unknown `ARES_LANG` from env still falls back to `en`).
+- **i18n**: `.env` is loaded before `--help`, no-args start, `roles --help` and `projects` with no args
+  (`ARES_LANG` from `.env` works); localized `resolveWorkspace`/`resolveTaskFile` errors, storage
+  projects/tasks errors and RU labels of `ares roles`.
+- **Robustness**: shared `storage.Store` mutex per `dataDir` (projects/tasks/usage/sessions do not lose
+  updates across instances); a stale/broken `task_id` on a session creates a new task and updates
+  `session.task_id`; a project path chosen as workspace is checked for existence.
+- **Misc**: `web_fetch` allows exactly 10 redirects; OpenAI requests omit `raw_content` (Anthropic thinking
+  blocks) and `created_at`; empty `--workspace=`/`--provider=`/`--task-file=` values for `run` fail
+  clearly; `shell_exec` cwd description and `ToolContext` in `integrations/README.md` updated.
+
+---
+
 ## 2026-12-23 — Раунд 3: русское название АРЭС, проекты и задачи
 ## 2026-12-23 — Round 3: Russian name АРЭС, projects and tasks
 

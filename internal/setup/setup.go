@@ -39,13 +39,17 @@ type Options struct {
 }
 
 // Answers — итоговые значения, записанные в .env.
+// ClearAPIKey/ClearReasoningEffort означают явную очистку: существующая строка ключа заменяется
+// пустым значением (а не «не трогать»).
 type Answers struct {
-	Provider        string
-	BaseURL         string
-	Model           string
-	APIKey          string
-	ReasoningEffort string
-	Lang            string
+	Provider             string
+	BaseURL              string
+	Model                string
+	APIKey               string
+	ReasoningEffort      string
+	Lang                 string
+	ClearAPIKey          bool
+	ClearReasoningEffort bool
 }
 
 func dotEnvPath(rootDir string) string {
@@ -161,16 +165,18 @@ func Run(rootDir string, in io.Reader, out io.Writer, interactive bool, opts Opt
 	}
 	existingEffort := strings.ToLower(strings.TrimSpace(existing["ARES_REASONING_EFFORT"]))
 
-	// Язык: флаг → существующий .env → ARES_LANG → en.
+	// Язык: флаг (неизвестный непустой флаг — ошибка) → существующий .env → ARES_LANG → en.
 	lang := i18n.LangEN
-	if l, ok := normalizeLanguage(opts.Lang); ok {
-		lang = l
-	} else if opts.Lang == "" {
-		if l, ok := normalizeLanguage(existing["ARES_LANG"]); ok {
-			lang = l
-		} else {
-			lang = i18n.Lang()
+	if rawLang := strings.TrimSpace(opts.Lang); rawLang != "" {
+		l, ok := normalizeLanguage(rawLang)
+		if !ok {
+			return Answers{}, errors.New(i18n.T(baseLang, "setup.error.lang", opts.Lang))
 		}
+		lang = l
+	} else if l, ok := normalizeLanguage(existing["ARES_LANG"]); ok {
+		lang = l
+	} else {
+		lang = i18n.Lang()
 	}
 
 	flagProvider, err := normalizeProvider(opts.Provider)
@@ -214,10 +220,12 @@ func Run(rootDir string, in io.Reader, out io.Writer, interactive bool, opts Opt
 	answers.APIKey = existingKey
 	if opts.HasAPIKey {
 		answers.APIKey = strings.TrimSpace(opts.APIKey)
+		answers.ClearAPIKey = answers.APIKey == ""
 	}
 	answers.ReasoningEffort = existingEffort
 	if opts.HasReasoningEffort {
 		answers.ReasoningEffort = flagEffort
+		answers.ClearReasoningEffort = flagEffort == ""
 	}
 
 	if interactive && !opts.Yes {
@@ -279,16 +287,21 @@ func Run(rootDir string, in io.Reader, out io.Writer, interactive bool, opts Opt
 		}
 		if ans := p.ask(tr(keyKey)); ans != "" {
 			answers.APIKey = ans
+			answers.ClearAPIKey = false
 		}
+		// Enter на reasoning effort — явно «не задан»: существующее значение очищается.
 		if ans := strings.ToLower(strings.TrimSpace(p.ask(tr("setup.ask.effort")))); ans != "" {
 			if !config.ValidReasoningEffort(ans) {
 				_, _ = fmt.Fprint(p.out, tr("setup.ask.effortInvalid", ans))
 				answers.ReasoningEffort = ""
+				answers.ClearReasoningEffort = true
 			} else {
 				answers.ReasoningEffort = ans
+				answers.ClearReasoningEffort = false
 			}
 		} else {
 			answers.ReasoningEffort = ""
+			answers.ClearReasoningEffort = true
 		}
 	}
 
@@ -352,10 +365,10 @@ func writeDotEnv(rootDir string, existing map[string]string, answers Answers) er
 		"ARES_MODEL":    answers.Model,
 		"ARES_LANG":     i18n.Normalize(answers.Lang),
 	}
-	if answers.APIKey != "" {
+	if answers.APIKey != "" || answers.ClearAPIKey {
 		updates["AI_API_KEY"] = answers.APIKey
 	}
-	if answers.ReasoningEffort != "" {
+	if answers.ReasoningEffort != "" || answers.ClearReasoningEffort {
 		updates["ARES_REASONING_EFFORT"] = answers.ReasoningEffort
 	}
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -37,17 +38,33 @@ type Session struct {
 	UpdatedAt       string `json:"updated_at"`
 }
 
+// dataDirLocks — общие мьютексы по dataDir: все экземпляры Store для одного каталога
+// (сессии, projects.json, tasks, usage) сериализуют read-modify-write между собой.
+var dataDirLocks sync.Map // map[string]*sync.Mutex
+
+func mutexForDataDir(dataDir string) *sync.Mutex {
+	key := filepath.Clean(dataDir)
+	if abs, err := filepath.Abs(key); err == nil {
+		key = filepath.Clean(abs)
+	}
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	actual, _ := dataDirLocks.LoadOrStore(key, &sync.Mutex{})
+	return actual.(*sync.Mutex)
+}
+
 // Store — файловое хранилище сессий, сообщений, usage, проектов и задач.
-// Безопасно для конкурентного использования в процессе.
+// Безопасно для конкурентного использования в процессе (общий мьютекс на dataDir).
 type Store struct {
-	mu      sync.Mutex
+	mu      *sync.Mutex
 	dir     string // <dataDir>/sessions
 	dataDir string
 }
 
 // New создаёт хранилище в dataDir (сессии — в <dataDir>/sessions, проекты/задачи — в <dataDir>).
 func New(dataDir string) *Store {
-	return &Store{dir: filepath.Join(dataDir, "sessions"), dataDir: dataDir}
+	return &Store{mu: mutexForDataDir(dataDir), dir: filepath.Join(dataDir, "sessions"), dataDir: dataDir}
 }
 
 func nowStamp() string {

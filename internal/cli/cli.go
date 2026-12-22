@@ -35,6 +35,12 @@ func t(key string, args ...any) string {
 
 // Run выполняет CLI-команду и возвращает код выхода.
 func Run(args []string) int {
+	// .env загружается до обработки команд (включая --help и запуск без аргументов),
+	// чтобы ARES_LANG из .env влиял и на справку/подсказки.
+	rootDir := config.FindRootDir()
+	if err := config.LoadDotEnv(rootDir); err != nil {
+		fmt.Fprintf(os.Stderr, i18n.T(i18n.Lang(), "cli.warn.prefix")+"\n", security.Redact(err.Error()))
+	}
 	if len(args) == 0 {
 		return defaultInterface()
 	}
@@ -198,7 +204,11 @@ func runHeadless(rest []string) int {
 			}
 			providerFlag = v
 		case strings.HasPrefix(arg, "--provider="):
-			providerFlag = strings.TrimPrefix(arg, "--provider=")
+			providerFlag = strings.TrimSpace(strings.TrimPrefix(arg, "--provider="))
+			if providerFlag == "" {
+				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.flagValue", "--provider"))
+				return 1
+			}
 		case arg == "--workspace":
 			v, ok := needValue("--workspace")
 			if !ok {
@@ -206,7 +216,11 @@ func runHeadless(rest []string) int {
 			}
 			workspaceFlag = v
 		case strings.HasPrefix(arg, "--workspace="):
-			workspaceFlag = strings.TrimPrefix(arg, "--workspace=")
+			workspaceFlag = strings.TrimSpace(strings.TrimPrefix(arg, "--workspace="))
+			if workspaceFlag == "" {
+				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.flagValue", "--workspace"))
+				return 1
+			}
 		case arg == "--task-file":
 			v, ok := needValue("--task-file")
 			if !ok {
@@ -214,7 +228,11 @@ func runHeadless(rest []string) int {
 			}
 			taskFileFlag = v
 		case strings.HasPrefix(arg, "--task-file="):
-			taskFileFlag = strings.TrimPrefix(arg, "--task-file=")
+			taskFileFlag = strings.TrimSpace(strings.TrimPrefix(arg, "--task-file="))
+			if taskFileFlag == "" {
+				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.flagValue", "--task-file"))
+				return 1
+			}
 		case arg == "--project":
 			v, ok := needValue("--project")
 			if !ok {
@@ -298,7 +316,13 @@ func runHeadless(rest []string) int {
 		}
 		workspace = ws
 	} else if len(projectList) > 0 {
-		workspace = projectList[0].Paths[0]
+		// Путь проекта проверяется той же resolveWorkspace-логикой (существует и является каталогом).
+		ws, err := resolveWorkspace(projectList[0].Paths[0], nil)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
+			return 1
+		}
+		workspace = ws
 	} else {
 		ws, err := resolveWorkspace("", env)
 		if err != nil {
@@ -408,7 +432,8 @@ func runHeadless(rest []string) int {
 			return 1
 		}
 		session = &created
-	} else if session.TaskID == "" {
+	} else if session.TaskID != task.ID {
+		// Привязываем задачу и при пустом TaskID, и при устаревшем/битом (файл задачи не найден).
 		session.TaskID = task.ID
 		if err := store.UpdateSession(*session); err != nil {
 			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
@@ -524,20 +549,20 @@ func resolveWorkspace(flagValue string, env map[string]string) (string, error) {
 	if raw == "" {
 		cwd, err := os.Getwd()
 		if err != nil {
-			return "", fmt.Errorf("не удалось определить текущий каталог: %w", err)
+			return "", errors.New(t("workspace.error.cwd", err))
 		}
 		raw = cwd
 	}
 	abs, err := filepath.Abs(raw)
 	if err != nil {
-		return "", fmt.Errorf("workspace %q: %w", raw, err)
+		return "", errors.New(t("workspace.error.abs", raw, err))
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
-		return "", fmt.Errorf("workspace %q не найден: %v", abs, err)
+		return "", errors.New(t("workspace.error.notFound", abs, err))
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("workspace %q не является каталогом", abs)
+		return "", errors.New(t("workspace.error.notDir", abs))
 	}
 	return abs, nil
 }
@@ -569,11 +594,11 @@ func resolveTaskFile(raw, workspace string) (string, error) {
 			continue
 		}
 		if info.IsDir() {
-			return "", fmt.Errorf("task file %q is a directory", raw)
+			return "", errors.New(t("taskfile.error.dir", raw))
 		}
 		return filepath.Clean(candidate), nil
 	}
-	return "", fmt.Errorf("task file %q not found", raw)
+	return "", errors.New(t("taskfile.error.notFound", raw))
 }
 
 func formatProjectCLI(p storage.Project, full bool) string {
@@ -617,16 +642,16 @@ func formatProjectCLI(p storage.Project, full bool) string {
 }
 
 func runProjects(args []string) int {
+	rootDir := config.FindRootDir()
+	if err := config.LoadDotEnv(rootDir); err != nil {
+		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
+	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		fmt.Println(t("projects.usage"))
 		if len(args) == 0 {
 			return 1
 		}
 		return 0
-	}
-	rootDir := config.FindRootDir()
-	if err := config.LoadDotEnv(rootDir); err != nil {
-		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	cfg := config.LoadConfig(config.OSEnv(), rootDir)
 	store := storage.New(cfg.DataDir)

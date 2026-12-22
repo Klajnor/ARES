@@ -22,6 +22,10 @@ const (
 )
 
 // WebFetchTool возвращает тул web_fetch: HTTP(S) GET с таймаутом, лимитом редиректов и размера ответа.
+func webFetchError(format string, args ...any) error {
+	return errors.New(security.Redact(security.MaskURLs(fmt.Sprintf(format, args...))))
+}
+
 func WebFetchTool() tools.Tool {
 	return tools.Tool{
 		Name:        "web_fetch",
@@ -35,7 +39,7 @@ func WebFetchTool() tools.Tool {
 			}
 			parsed, err := url.Parse(rawURL)
 			if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-				return "", fmt.Errorf("web_fetch: unsupported URL %q (only http/https are allowed)", rawURL)
+				return "", webFetchError("web_fetch: unsupported URL %q (only http/https are allowed)", security.MaskURL(rawURL))
 			}
 			maxChars := webFetchDefaultMaxChars
 			if v, ok := tools.IntArg(args, "max_chars"); ok && v > 0 {
@@ -50,7 +54,9 @@ func WebFetchTool() tools.Tool {
 			client := &http.Client{
 				Timeout: webFetchTimeout,
 				CheckRedirect: func(req *http.Request, via []*http.Request) error {
-					if len(via) >= webFetchMaxRedirects {
+					// via содержит уже выполненные запросы: для N-го редиректа len(via) == N,
+					// поэтому ровно 10 редиректов разрешены, 11-й отклоняется.
+					if len(via) > webFetchMaxRedirects {
 						return fmt.Errorf("too many redirects (max %d)", webFetchMaxRedirects)
 					}
 					if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
@@ -61,23 +67,23 @@ func WebFetchTool() tools.Tool {
 			}
 			req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, parsed.String(), nil)
 			if err != nil {
-				return "", fmt.Errorf("web_fetch: %w", err)
+				return "", webFetchError("web_fetch: %v", err)
 			}
 			req.Header.Set("User-Agent", "ARES/0.1 (web_fetch)")
 			resp, err := client.Do(req)
 			if err != nil {
 				if errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
-					return "", fmt.Errorf("web_fetch: timeout after %s", webFetchTimeout)
+					return "", webFetchError("web_fetch: timeout after %s", webFetchTimeout)
 				}
-				return "", fmt.Errorf("web_fetch: request failed: %w", err)
+				return "", webFetchError("web_fetch: request failed: %v", err)
 			}
 			defer resp.Body.Close()
 			body, err := io.ReadAll(io.LimitReader(resp.Body, webFetchMaxBytes+1))
 			if err != nil {
 				if errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
-					return "", fmt.Errorf("web_fetch: timeout after %s", webFetchTimeout)
+					return "", webFetchError("web_fetch: timeout after %s", webFetchTimeout)
 				}
-				return "", fmt.Errorf("web_fetch: failed to read response body: %w", err)
+				return "", webFetchError("web_fetch: failed to read response body: %v", err)
 			}
 			bytesTruncated := false
 			if len(body) > webFetchMaxBytes {

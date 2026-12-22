@@ -11,6 +11,35 @@ import (
 	"ares/internal/tools"
 )
 
+// strictStringList принимает только массив непустых строк ([]any из JSON или []string).
+// null/строка/число/объект или нестроковый/пустой элемент — ошибка.
+func strictStringList(raw any) ([]string, error) {
+	var items []string
+	switch v := raw.(type) {
+	case []string:
+		items = v
+	case []any:
+		items = make([]string, 0, len(v))
+		for i, item := range v {
+			s, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("projects[%d] must be a string", i)
+			}
+			items = append(items, s)
+		}
+	default:
+		return nil, errors.New("projects must be an array of strings")
+	}
+	out := make([]string, 0, len(items))
+	for i, s := range items {
+		if strings.TrimSpace(s) == "" {
+			return nil, fmt.Errorf("projects[%d] must be a non-empty string", i)
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
 func dashIfEmpty(value string) string {
 	if strings.TrimSpace(value) == "" {
 		return "—"
@@ -199,10 +228,14 @@ func ProjectsTools() []tools.Tool {
 				if strings.TrimSpace(tctx.SessionID) == "" {
 					return "", errors.New("task_set_projects: no current session")
 				}
-				if _, ok := args["projects"]; !ok {
+				rawProjects, ok := args["projects"]
+				if !ok {
 					return "", errors.New("task_set_projects: projects is required (list of project names, may be empty)")
 				}
-				names := tools.StringSliceArg(args, "projects")
+				names, listErr := strictStringList(rawProjects)
+				if listErr != nil {
+					return "", fmt.Errorf("task_set_projects: %v", listErr)
+				}
 				store := storage.New(tctx.DataDir)
 				task, _, err := store.TaskForSession(tctx.SessionID)
 				if err != nil {

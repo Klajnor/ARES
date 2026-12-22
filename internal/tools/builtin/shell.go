@@ -25,8 +25,8 @@ const (
 func ShellTool() tools.Tool {
 	return tools.Tool{
 		Name:        "shell_exec",
-		Description: `Выполнить команду оболочки в корне ARES (Windows: powershell -NoProfile -NonInteractive -Command; иначе sh -c). Возвращает код выхода и вывод (усечённо, секреты замаскированы).`,
-		Parameters:  []byte(`{"type":"object","properties":{"command":{"type":"string","description":"Команда"},"cwd":{"type":"string","description":"Рабочий каталог относительно корня ARES (по умолчанию корень)"},"timeout_ms":{"type":"integer","description":"Таймаут в мс (по умолчанию 60000, максимум 600000)"}},"required":["command"]}`),
+		Description: `Run a shell command (Windows: powershell -NoProfile -NonInteractive -Command; otherwise sh -c). Default working directory: the task workspace (or the ARES root when no workspace is set); cwd must exist and be inside the workspace or the ARES root. Returns the exit code and output (truncated, secrets redacted).`,
+		Parameters:  []byte(`{"type":"object","properties":{"command":{"type":"string","description":"Command to run"},"cwd":{"type":"string","description":"Working directory relative to the workspace or ARES root (default: workspace, else ARES root); must exist and be inside the workspace or ARES root"},"timeout_ms":{"type":"integer","description":"Timeout in ms (default 60000, max 600000)"}},"required":["command"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			command, _ := tools.StringArg(args, "command")
 			if strings.TrimSpace(command) == "" {
