@@ -62,16 +62,22 @@ func Redact(text string) string {
 	return RedactWith(text, SecretValues())
 }
 
-// urlUserInfoRe маскирует userinfo после "://" — в том числе у URL без схемы ("://user:pass@host").
-var urlUserInfoRe = regexp.MustCompile(`(://)([^/@\s]+)@`)
+// urlUserInfoRe маскирует userinfo после схемы с одним и более слэшами:
+// http://user:pass@, http:/token@, http:///token@. Схема ≥2 символов — буквы дисков (C:/) не задеваются.
+var urlUserInfoRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]+:/+)([^/@\s]+)@`)
 
-// urlCredRe маскирует пары user:pass@ без "://" ("user:pass@host/x", "http:///user:pass@host/x").
+// urlSchemelessRe маскирует userinfo у URL без схемы ("://user:pass@host", ":/token@host").
+// Граница перед ":" (не буква/цифра схемы) сохраняет пути вида C:/foo@bar и середину нормальных URL.
+var urlSchemelessRe = regexp.MustCompile(`(^|[^A-Za-z0-9+.-])(:/+)([^/@\s]+)@`)
+
+// urlCredRe маскирует пары user:pass@ без схемы и слэшей ("user:pass@host/x").
 // Обычный email (без двоеточия перед @), mailto:-ссылки и пути Windows не задеваются.
 var urlCredRe = regexp.MustCompile(`(?i)(mailto:)?[^/@\s:"\\]+:[^/@\s"\\]*@`)
 
 // MaskURL маскирует credentials в URL (https://user:token@host/... → https://***@host/...).
 func MaskURL(raw string) string {
 	raw = urlUserInfoRe.ReplaceAllString(raw, "${1}***@")
+	raw = urlSchemelessRe.ReplaceAllString(raw, "${1}${2}***@")
 	return urlCredRe.ReplaceAllStringFunc(raw, func(m string) string {
 		if strings.HasPrefix(strings.ToLower(m), "mailto:") {
 			return m

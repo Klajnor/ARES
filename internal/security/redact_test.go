@@ -51,10 +51,20 @@ func TestMaskURL(t *testing.T) {
 		"user:secretpass@host/x":         "***@host/x",
 		"ftp://user:pass@host/x":         "ftp://***@host/x",
 		"http://token@host/x":            "http://***@host/x",
+		// username-only токен при лишнем/недостающем слэше после схемы
+		"http:///tokensecret@host/x": "http:///***@host/x",
+		"http:/tokensecret@host/x":   "http:/***@host/x",
+		"ftp:///tokensecret@host/x":  "ftp:///***@host/x",
 		// обычный email и mailto не задеваются
 		"user@example.com":            "user@example.com",
 		"first.last@mail.example.com": "first.last@mail.example.com",
 		"mailto:user@example.com":     "mailto:user@example.com",
+		// пути Windows, file:// и нормальные URL не искажаются
+		"C:/foo@bar":                    "C:/foo@bar",
+		"C:/repos/ares.git":             "C:/repos/ares.git",
+		"file:///etc/passwd":            "file:///etc/passwd",
+		"file:///C:/repos/ares.git":     "file:///C:/repos/ares.git",
+		"https://example.com/path@file": "https://example.com/path@file",
 	}
 	for in, want := range cases {
 		if got := MaskURL(in); got != want {
@@ -73,6 +83,13 @@ func TestMaskURL(t *testing.T) {
 	}
 	if !strings.Contains(got, "user@example.com") {
 		t.Errorf("MaskURLs задел обычный email: %q", got)
+	}
+	slashes := `bad http:///tokensecret@host/x and http:/token2@h/y and ftp:///token3@h/z ok`
+	got = MaskURLs(slashes)
+	for _, secret := range []string{"tokensecret", "token2", "token3"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("MaskURLs пропустил username-only токен %q: %q", secret, got)
+		}
 	}
 }
 

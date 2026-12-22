@@ -159,18 +159,25 @@ func TestWebFetchMasksUserInfoInErrors(t *testing.T) {
 	if !strings.Contains(err.Error(), "ftp://***@host/x") {
 		t.Errorf("ожидался замаскированный URL: %v", err)
 	}
-	// нестандартные формы URL: без схемы, с пустым host, без схемы вовсе
-	for _, bad := range []string{
-		"://user:secretpass@host/x",
-		"http:///user:secretpass@host/x",
-		"user:secretpass@host/x",
+	// нестандартные формы URL: без схемы, с пустым host, без схемы вовсе;
+	// username-only токен при лишнем/недостающем слэше после схемы
+	for bad, want := range map[string]string{
+		"://user:secretpass@host/x":      "://***@host/x",
+		"http:///user:secretpass@host/x": "http:///***@host/x",
+		"user:secretpass@host/x":         "***@host/x",
+		"http:///tokensecret@host/x":     "http:///***@host/x",
+		"http:/tokensecret@host/x":       "http:/***@host/x",
+		"ftp:///tokensecret@host/x":      "ftp:///***@host/x",
 	} {
 		_, err := tool.Execute(context.Background(), map[string]any{"url": bad}, tools.ToolContext{})
 		if err == nil {
 			t.Fatalf("url %q должен быть отклонён", bad)
 		}
-		if strings.Contains(err.Error(), "secretpass") || strings.Contains(err.Error(), "user:") {
+		if strings.Contains(err.Error(), "secretpass") || strings.Contains(err.Error(), "tokensecret") || strings.Contains(err.Error(), "user:") {
 			t.Errorf("credentials утекли в ошибку для %q: %v", bad, err)
+		}
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("для %q ожидался замаскированный URL %q: %v", bad, want, err)
 		}
 	}
 	// ошибка соединения с токеном в username (Go маскирует только пароль — нужен весь userinfo)

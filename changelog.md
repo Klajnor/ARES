@@ -5,6 +5,27 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-23 — Раунд 5: маскирование username-only токенов при нестандартных слэшах
+## 2026-12-23 — Round 5: username-only token masking with non-standard slashes
+
+### Русский
+- **Маскирование URL**: `security.MaskURL`/`MaskURLs` теперь скрывают и username-only токены (без
+  пароля) при одном и более слэшах после схемы (`http:///token@host/x`, `http:/token@host/x`,
+  `ftp:///token@host/x`) и у URL без схемы (`://token@host`, `:/token@host`). Пути Windows (`C:/…`,
+  `C:\…`), `file:///…`, `git@github.com:o/r.git`, обычный email/`mailto:` и нормальные URL
+  (включая `@` в пути, например `https://host/path@file`) не искажаются. Ошибки `web_fetch` и
+  LLM-клиента не раскрывают секреты ни в одной из этих форм.
+
+### English
+- **URL masking**: `security.MaskURL`/`MaskURLs` now also hide username-only tokens (no password)
+  with one or more slashes after the scheme (`http:///token@host/x`, `http:/token@host/x`,
+  `ftp:///token@host/x`) and in scheme-less URLs (`://token@host`, `:/token@host`). Windows paths
+  (`C:/…`, `C:\…`), `file:///…`, `git@github.com:o/r.git`, plain email/`mailto:` and normal URLs
+  (including `@` in a path, e.g. `https://host/path@file`) are not distorted. `web_fetch` and LLM
+  client errors no longer leak secrets in any of these forms.
+
+---
+
 ## 2026-12-23 — Раунд 4: маскирование credentials и полная очистка API-ключа
 ## 2026-12-23 — Round 4: credentials masking and full API key clearing
 
