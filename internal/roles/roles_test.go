@@ -524,6 +524,73 @@ func TestProviderAndReasoningEffort(t *testing.T) {
 	}
 }
 
+func TestLLMTimeoutResolutionAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	// default 120
+	rc := load(t, dir, map[string]string{})
+	for _, name := range rc.Order {
+		if got := rc.Role(name).LLMTimeout; got != config.DefaultLLMTimeoutSeconds {
+			t.Errorf("default %s timeout = %d, want %d", name, got, config.DefaultLLMTimeoutSeconds)
+		}
+	}
+	// global env
+	rc = load(t, dir, map[string]string{"ARES_LLM_TIMEOUT": "300"})
+	for _, name := range rc.Order {
+		if got := rc.Role(name).LLMTimeout; got != 300 {
+			t.Errorf("global %s timeout = %d, want 300", name, got)
+		}
+	}
+	// per-role env > global
+	rc = load(t, dir, map[string]string{"ARES_LLM_TIMEOUT": "300", "ARES_WORKER_LLM_TIMEOUT": "45"})
+	if w, o := rc.Role("worker").LLMTimeout, rc.Role("orchestrator").LLMTimeout; w != 45 || o != 300 {
+		t.Errorf("per-role env: worker=%d orchestrator=%d", w, o)
+	}
+
+	// roles.json > global, env > roles.json
+	fileDir := t.TempDir()
+	writeRoles(t, fileDir, `{"roles": {"reviewer": {"llm_timeout": 90}}}`)
+	rc = load(t, fileDir, map[string]string{"ARES_LLM_TIMEOUT": "300"})
+	if r, w := rc.Role("reviewer").LLMTimeout, rc.Role("worker").LLMTimeout; r != 90 || w != 300 {
+		t.Errorf("roles.json: reviewer=%d worker=%d", r, w)
+	}
+	rc = load(t, fileDir, map[string]string{"ARES_LLM_TIMEOUT": "300", "ARES_REVIEWER_LLM_TIMEOUT": "10"})
+	if got := rc.Role("reviewer").LLMTimeout; got != 10 {
+		t.Errorf("role env > roles.json: reviewer=%d, want 10", got)
+	}
+
+	// custom role: generic env prefix
+	customDir := t.TempDir()
+	writeRoles(t, customDir, `{"roles": {"code-reviewer": {"system_prompt": "x", "tools": ["self_read"], "llm_timeout": 77}}}`)
+	rc = load(t, customDir, map[string]string{"ARES_CODE_REVIEWER_LLM_TIMEOUT": "55"})
+	if got := rc.Role("code-reviewer").LLMTimeout; got != 55 {
+		t.Errorf("custom role env timeout = %d, want 55", got)
+	}
+	rc = load(t, customDir, map[string]string{})
+	if got := rc.Role("code-reviewer").LLMTimeout; got != 77 {
+		t.Errorf("custom role file timeout = %d, want 77", got)
+	}
+
+	// validation: roles.json llm_timeout <= 0
+	for _, bad := range []string{`{"roles": {"worker": {"llm_timeout": 0}}}`, `{"roles": {"worker": {"llm_timeout": -5}}}`} {
+		badDir := t.TempDir()
+		writeRoles(t, badDir, bad)
+		cfg := testCfg(badDir, map[string]string{})
+		if _, err := Load(cfg, badDir, map[string]string{}, allToolNames()); err == nil || !strings.Contains(err.Error(), "llm_timeout") {
+			t.Errorf("%s: ожидалась ошибка llm_timeout: %v", bad, err)
+		}
+	}
+	// validation: env
+	cfg := testCfg(dir, map[string]string{})
+	for _, bad := range []string{"abc", "0", "-1", "1.5"} {
+		if _, err := Load(cfg, dir, map[string]string{"ARES_LLM_TIMEOUT": bad}, allToolNames()); err == nil || !strings.Contains(err.Error(), "ARES_LLM_TIMEOUT") {
+			t.Errorf("ARES_LLM_TIMEOUT=%q: ожидалась ошибка: %v", bad, err)
+		}
+		if _, err := Load(cfg, dir, map[string]string{"ARES_WORKER_LLM_TIMEOUT": bad}, allToolNames()); err == nil || !strings.Contains(err.Error(), "ARES_<ROLE>_LLM_TIMEOUT") {
+			t.Errorf("ARES_WORKER_LLM_TIMEOUT=%q: ожидалась ошибка: %v", bad, err)
+		}
+	}
+}
+
 func TestRolesFileLookupAndErrors(t *testing.T) {
 	dir := t.TempDir()
 	cfg := testCfg(dir, map[string]string{})

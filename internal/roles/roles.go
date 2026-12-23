@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"ares/internal/config"
@@ -50,6 +51,7 @@ var BuiltinToolNames = map[string]bool{
 	"project_get":       true,
 	"task_current":      true,
 	"task_set_projects": true,
+	"task_set_status":   true,
 	"go_sdk":            true,
 	"shell_exec":        true,
 	"knowledge_write":   true,
@@ -70,6 +72,7 @@ type RoleConfig struct {
 	APIKey          string
 	APIKeyEnv       string // имя env-переменной с ключом из roles.json (если задано)
 	ReasoningEffort string // low|medium|high|"" (не задан)
+	LLMTimeout      int    // таймаут LLM-запроса, секунды (роль → global → 120)
 	SystemPrompt    string // пользовательский промпт; "" = встроенный дефолт
 	Tools           []string
 	ToolsWildcard   bool
@@ -160,9 +163,9 @@ func concat(parts ...[]string) []string {
 }
 
 var (
-	workerTools       = concat(readTools, knowReadTools, pushTools, []string{"self_write", "self_commit", "self_reset", "knowledge_write", "workspace_write", "task_set_projects"})
+	workerTools       = concat(readTools, knowReadTools, pushTools, []string{"self_write", "self_commit", "self_reset", "knowledge_write", "workspace_write", "task_set_projects", "task_set_status"})
 	reviewerTools     = concat(readTools, knowReadTools)
-	orchestratorTools = concat(readTools, knowReadTools, pushTools, []string{"knowledge_write", "task_set_projects"})
+	orchestratorTools = concat(readTools, knowReadTools, pushTools, []string{"knowledge_write", "task_set_projects", "task_set_status"})
 )
 
 type builtinDef struct {
@@ -221,6 +224,7 @@ type fileRole struct {
 	BaseURL         *string   `json:"base_url"`
 	APIKeyEnv       *string   `json:"api_key_env"`
 	ReasoningEffort *string   `json:"reasoning_effort"`
+	LLMTimeout      *int      `json:"llm_timeout"`
 	SystemPrompt    *string   `json:"system_prompt"`
 	Tools           *[]string `json:"tools"`
 	CanDelegate     *bool     `json:"can_delegate"`
@@ -304,6 +308,16 @@ func Load(cfg *config.Config, rootDir string, env map[string]string, availableTo
 
 func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, available map[string]bool, hasFile bool) (*Config, error) {
 	lang := i18n.FromEnv(env)
+	if rawEnv := strings.TrimSpace(env["ARES_LLM_TIMEOUT"]); rawEnv != "" {
+		n, err := strconv.Atoi(rawEnv)
+		if err != nil || n <= 0 {
+			return nil, errors.New(i18n.T(lang, "roles.error.llmTimeoutGlobal", rawEnv))
+		}
+	}
+	defaultLLMTimeout := cfg.LLMTimeout
+	if defaultLLMTimeout <= 0 {
+		defaultLLMTimeout = config.DefaultLLMTimeoutSeconds
+	}
 	defs := builtinDefs()
 	out := &Config{
 		Primary:            string(config.RoleOrchestrator),
@@ -339,6 +353,7 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, ava
 				CanDelegate: def.canDelegate,
 				DelegateTo:  append([]string(nil), def.delegateTo...),
 				MaxSteps:    cfg.MaxSteps,
+				LLMTimeout:  defaultLLMTimeout,
 				Builtin:     true,
 			}
 			order = append(order, name)
@@ -369,7 +384,7 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, ava
 				if fr.Tools == nil {
 					return nil, errors.New(i18n.T(lang, "roles.error.newTools", name))
 				}
-				rc = &RoleConfig{Name: name, MaxSteps: cfg.MaxSteps}
+				rc = &RoleConfig{Name: name, MaxSteps: cfg.MaxSteps, LLMTimeout: defaultLLMTimeout}
 				out.Roles[name] = rc
 				order = append(order, name)
 			}
@@ -390,6 +405,12 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, ava
 			}
 			if fr.ReasoningEffort != nil {
 				rc.ReasoningEffort = *fr.ReasoningEffort
+			}
+			if fr.LLMTimeout != nil {
+				if *fr.LLMTimeout <= 0 {
+					return nil, errors.New(i18n.T(lang, "roles.error.llmTimeout", name))
+				}
+				rc.LLMTimeout = *fr.LLMTimeout
 			}
 			if fr.SystemPrompt != nil {
 				rc.SystemPrompt = *fr.SystemPrompt
@@ -556,6 +577,21 @@ func resolveRole(cfg *config.Config, env map[string]string, rc *RoleConfig, lang
 		return errors.New(i18n.T(lang, "roles.error.effort", rc.Name, effort))
 	}
 	rc.ReasoningEffort = effort
+
+	// llm timeout (секунды): role env > roles.json > global env/cfg > 120
+	if raw := roleEnvLookup(env, rc.Name, "LLM_TIMEOUT"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			return errors.New(i18n.T(lang, "roles.error.llmTimeoutEnv", rc.Name, raw))
+		}
+		rc.LLMTimeout = n
+	}
+	if rc.LLMTimeout <= 0 {
+		rc.LLMTimeout = cfg.LLMTimeout
+	}
+	if rc.LLMTimeout <= 0 {
+		rc.LLMTimeout = config.DefaultLLMTimeoutSeconds
+	}
 
 	// model
 	model := roleEnvLookup(env, rc.Name, "MODEL")

@@ -214,6 +214,59 @@ func ProjectsTools() []tools.Tool {
 			},
 		},
 		{
+			Name:        "task_set_status",
+			Description: `Set the status of the current task (or the root session task for subagents): "open", "in_progress" or "done". Changes only task metadata.`,
+			Parameters:  []byte(`{"type":"object","properties":{"status":{"type":"string","enum":["open","in_progress","done"],"description":"New task status"}},"required":["status"]}`),
+			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+				ru := isRu()
+				if tctx.Role == "reviewer" {
+					if ru {
+						return "", errors.New("task_set_status: роль reviewer не может менять задачу (только чтение)")
+					}
+					return "", errors.New("task_set_status: reviewer role cannot change the task (read-only)")
+				}
+				rawStatus, _ := tools.StringArg(args, "status")
+				status := strings.TrimSpace(rawStatus)
+				if status == "" {
+					if ru {
+						return "", errors.New("task_set_status: требуется status (open | in_progress | done)")
+					}
+					return "", errors.New("task_set_status: status is required (open | in_progress | done)")
+				}
+				if status != storage.TaskStatusOpen && status != storage.TaskStatusInProgress && status != storage.TaskStatusDone {
+					if ru {
+						return "", fmt.Errorf("task_set_status: недопустимый статус %q (ожидается open | in_progress | done)", status)
+					}
+					return "", fmt.Errorf("task_set_status: invalid status %q (expected open | in_progress | done)", status)
+				}
+				if strings.TrimSpace(tctx.SessionID) == "" {
+					return "", errors.New("task_set_status: no current session")
+				}
+				store := storage.New(tctx.DataDir)
+				task, _, err := store.TaskForSession(tctx.SessionID)
+				if err != nil {
+					return "", err
+				}
+				if task == nil {
+					if ru {
+						return "", errors.New("task_set_status: к сессии не привязана задача")
+					}
+					return "", errors.New("task_set_status: no task is attached to the session")
+				}
+				updated, err := store.SetTaskStatus(task.ID, status)
+				if err != nil {
+					return "", err
+				}
+				projects := make([]storage.Project, 0, len(updated.Projects))
+				for _, name := range updated.Projects {
+					if project, err := store.GetProject(name); err == nil && project != nil {
+						projects = append(projects, *project)
+					}
+				}
+				return formatTaskSummary(updated, projects, i18n.Lang()), nil
+			},
+		},
+		{
 			Name:        "task_set_projects",
 			Description: `Attach one or more registered projects to the current task (or pass an empty list to detach all). Validates that projects exist; changes only task metadata, not project files.`,
 			Parameters:  []byte(`{"type":"object","properties":{"projects":{"type":"array","items":{"type":"string"},"description":"Project names to attach (empty list detaches all)"},"reason":{"type":"string","description":"Optional reason for the change"}},"required":["projects"]}`),

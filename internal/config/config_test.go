@@ -85,15 +85,15 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.KnowledgeDir != filepath.Join(base, "data", "knowledge") {
 		t.Errorf("KnowledgeDir = %q", cfg.KnowledgeDir)
 	}
-	if cfg.MaxSteps != 25 || cfg.Port != 5887 || cfg.Host != "127.0.0.1" {
-		t.Errorf("defaults steps/port/host: %+v", cfg)
+	if cfg.MaxSteps != 25 || cfg.Port != 5887 || cfg.Host != "127.0.0.1" || cfg.LLMTimeout != DefaultLLMTimeoutSeconds {
+		t.Errorf("defaults steps/port/host/timeout: %+v", cfg)
 	}
 	if len(cfg.Roles) != 4 {
 		t.Fatalf("roles = %d", len(cfg.Roles))
 	}
 	for _, role := range RoleNames {
 		r := cfg.Roles[role]
-		if r.Model != "deepseek-flash" || r.BaseURL != "https://api.deepseek.com" || r.APIKey != "" || r.Provider != "openai" || r.ReasoningEffort != "" {
+		if r.Model != "deepseek-flash" || r.BaseURL != "https://api.deepseek.com" || r.APIKey != "" || r.Provider != "openai" || r.ReasoningEffort != "" || r.LLMTimeout != DefaultLLMTimeoutSeconds {
 			t.Errorf("role %s defaults = %+v", role, r)
 		}
 	}
@@ -106,6 +106,8 @@ func TestLoadConfigOverrides(t *testing.T) {
 		"AI_API_KEY":                   "sk-ai",
 		"ARES_PROVIDER":                "openai",
 		"ARES_MAX_TOKENS":              "4096",
+		"ARES_LLM_TIMEOUT":             "300",
+		"ARES_WORKER_LLM_TIMEOUT":      "45",
 		"ARES_REASONING_EFFORT":        "medium",
 		"ARES_WORKER_REASONING_EFFORT": "high",
 		"ARES_REVIEWER_PROVIDER":       "anthropic",
@@ -131,8 +133,8 @@ func TestLoadConfigOverrides(t *testing.T) {
 	if cfg.APIKey != "sk-ai" {
 		t.Errorf("APIKey = %q", cfg.APIKey)
 	}
-	if cfg.MaxTokens != 4096 || cfg.ReasoningEffort != "medium" || cfg.Provider != "openai" {
-		t.Errorf("provider/maxTokens/reasoning = %+v", cfg)
+	if cfg.MaxTokens != 4096 || cfg.ReasoningEffort != "medium" || cfg.Provider != "openai" || cfg.LLMTimeout != 300 {
+		t.Errorf("provider/maxTokens/reasoning/timeout = %+v", cfg)
 	}
 	if cfg.BaseURL != "https://orchestrator.example" {
 		t.Errorf("BaseURL = %q", cfg.BaseURL)
@@ -151,7 +153,7 @@ func TestLoadConfigOverrides(t *testing.T) {
 		t.Errorf("orchestrator = %+v", orch)
 	}
 	worker := cfg.Roles[RoleWorker]
-	if worker.Model != "worker-model" || worker.BaseURL != "https://worker.example/v1" || worker.APIKey != "sk-ai" || worker.Provider != "openai" || worker.ReasoningEffort != "high" {
+	if worker.Model != "worker-model" || worker.BaseURL != "https://worker.example/v1" || worker.APIKey != "sk-ai" || worker.Provider != "openai" || worker.ReasoningEffort != "high" || worker.LLMTimeout != 45 {
 		t.Errorf("worker = %+v", worker)
 	}
 	reviewer := cfg.Roles[RoleReviewer]
@@ -162,6 +164,9 @@ func TestLoadConfigOverrides(t *testing.T) {
 	if smart.Model != "smart-model" || smart.BaseURL != "https://orchestrator.example" || smart.APIKey != "sk-smart" || smart.Provider != "openai" {
 		t.Errorf("very-smart = %+v", smart)
 	}
+	if orch.LLMTimeout != 300 || reviewer.LLMTimeout != 300 || smart.LLMTimeout != 300 {
+		t.Errorf("inherited llm timeout: orch=%d reviewer=%d smart=%d", orch.LLMTimeout, reviewer.LLMTimeout, smart.LLMTimeout)
+	}
 }
 
 func TestLoadConfigARESAPIKeyFallbackAndInvalidInts(t *testing.T) {
@@ -169,13 +174,14 @@ func TestLoadConfigARESAPIKeyFallbackAndInvalidInts(t *testing.T) {
 		"ARES_API_KEY":       "sk-only-ares",
 		"ARES_MAX_STEPS":     "-5",
 		"ARES_PORT":          "not-a-number",
+		"ARES_LLM_TIMEOUT":   "bad",
 		"ARES_KNOWLEDGE_DIR": "",
 	}, t.TempDir())
 	if cfg.APIKey != "sk-only-ares" || cfg.Roles[RoleWorker].APIKey != "sk-only-ares" {
 		t.Errorf("fallback ARES_API_KEY не сработал: %+v", cfg)
 	}
-	if cfg.MaxSteps != 25 || cfg.Port != 5887 {
-		t.Errorf("невалидные числа должны давать дефолт: steps=%d port=%d", cfg.MaxSteps, cfg.Port)
+	if cfg.MaxSteps != 25 || cfg.Port != 5887 || cfg.LLMTimeout != DefaultLLMTimeoutSeconds {
+		t.Errorf("невалидные числа должны давать дефолт: steps=%d port=%d timeout=%d", cfg.MaxSteps, cfg.Port, cfg.LLMTimeout)
 	}
 }
 

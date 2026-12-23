@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"ares/internal/buildinfo"
 	"ares/internal/config"
@@ -146,9 +147,9 @@ func (s *AgentSystem) taskPromptInfo(sessionID string) string {
 	ru := i18n.Normalize(s.Config.Lang) == i18n.LangRU
 	var b strings.Builder
 	if ru {
-		fmt.Fprintf(&b, "- Текущая задача: %s — %s (источник: %s", task.ID, task.Title, task.Source)
+		fmt.Fprintf(&b, "- Текущая задача: %s — %s (источник: %s, статус: %s", task.ID, task.Title, task.Source, task.Status)
 	} else {
-		fmt.Fprintf(&b, "- Current task: %s — %s (source: %s", task.ID, task.Title, task.Source)
+		fmt.Fprintf(&b, "- Current task: %s — %s (source: %s, status: %s", task.ID, task.Title, task.Source, task.Status)
 	}
 	if task.SourceRef != "" {
 		fmt.Fprintf(&b, ", ref: %s", task.SourceRef)
@@ -221,6 +222,9 @@ func (s *AgentSystem) llmFor(role RoleName) LlmLike {
 		c := llm.NewClient(roleConfig.APIKey, roleConfig.BaseURL, roleConfig.Model)
 		c.Provider = roleConfig.Provider
 		c.ReasoningEffort = roleConfig.ReasoningEffort
+		if roleConfig.LLMTimeout > 0 {
+			c.Timeout = time.Duration(roleConfig.LLMTimeout) * time.Second
+		}
 		if s.Config.MaxTokens > 0 {
 			c.MaxTokens = s.Config.MaxTokens
 		}

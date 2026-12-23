@@ -37,13 +37,17 @@ func ValidReasoningEffort(effort string) bool {
 	return false
 }
 
-// RoleModelConfig — модель, провайдер, endpoint, ключ и reasoning effort для роли.
+// DefaultLLMTimeoutSeconds — таймаут LLM-запроса по умолчанию (секунды, ARES_LLM_TIMEOUT).
+const DefaultLLMTimeoutSeconds = 120
+
+// RoleModelConfig — модель, провайдер, endpoint, ключ, reasoning effort и таймаут LLM для роли.
 type RoleModelConfig struct {
 	Provider        string
 	Model           string
 	BaseURL         string
 	APIKey          string
 	ReasoningEffort string
+	LLMTimeout      int // секунды (ARES_<ROLE>_LLM_TIMEOUT → global ARES_LLM_TIMEOUT → 120)
 }
 
 // Config — настройки ARES.
@@ -53,6 +57,7 @@ type Config struct {
 	Model           string
 	BaseURL         string
 	MaxTokens       int
+	LLMTimeout      int // секунды (ARES_LLM_TIMEOUT, default 120)
 	ReasoningEffort string
 	DataDir         string
 	KnowledgeDir    string
@@ -131,6 +136,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		baseURL = "https://api.deepseek.com"
 	}
 	reasoningEffort := strings.ToLower(strings.TrimSpace(env["ARES_REASONING_EFFORT"]))
+	llmTimeout := positiveInt(env["ARES_LLM_TIMEOUT"], DefaultLLMTimeoutSeconds)
 
 	roles := make(map[RoleName]RoleModelConfig, len(RoleNames))
 	for _, role := range RoleNames {
@@ -161,6 +167,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 			BaseURL:         roleBaseURL,
 			APIKey:          roleAPIKey,
 			ReasoningEffort: roleEffort,
+			LLMTimeout:      positiveInt(env["ARES_"+prefix+"_LLM_TIMEOUT"], llmTimeout),
 		}
 	}
 
@@ -175,6 +182,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		Model:           model,
 		BaseURL:         baseURL,
 		MaxTokens:       positiveInt(env["ARES_MAX_TOKENS"], 8192),
+		LLMTimeout:      llmTimeout,
 		ReasoningEffort: reasoningEffort,
 		DataDir:         dataDir,
 		KnowledgeDir:    knowledgeDir,

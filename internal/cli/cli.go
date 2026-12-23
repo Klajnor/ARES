@@ -680,6 +680,7 @@ type rolesView struct {
 	Model              string   `json:"model"`
 	BaseURL            string   `json:"base_url"`
 	ReasoningEffort    string   `json:"reasoning_effort,omitempty"`
+	LLMTimeout         int      `json:"llm_timeout"`
 	APIKeyEnv          string   `json:"api_key_env,omitempty"`
 	CustomSystemPrompt bool     `json:"custom_system_prompt"`
 	Tools              []string `json:"tools"`
@@ -721,6 +722,7 @@ func rolesJSON(rc *roles.Config) string {
 			Model:              r.Model,
 			BaseURL:            security.MaskURL(r.BaseURL),
 			ReasoningEffort:    r.ReasoningEffort,
+			LLMTimeout:         r.LLMTimeout,
 			APIKeyEnv:          r.APIKeyEnv,
 			CustomSystemPrompt: strings.TrimSpace(r.SystemPrompt) != "",
 			Tools:              toolList,
@@ -766,7 +768,7 @@ func rolesText(rc *roles.Config, allTools []tools.Tool) string {
 		if r.Description != "" {
 			lines = append(lines, tr("roles.description", r.Description))
 		}
-		lines = append(lines, tr("roles.modelLine", r.Model, security.MaskURL(r.BaseURL), r.MaxSteps))
+		lines = append(lines, tr("roles.modelLine", r.Model, security.MaskURL(r.BaseURL), r.MaxSteps, r.LLMTimeout))
 		effort := r.ReasoningEffort
 		if effort == "" {
 			effort = tr("roles.none")

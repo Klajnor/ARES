@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"ares/integrations"
 	"ares/internal/config"
@@ -207,7 +208,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	rc := defaultRolesConfig(t, all, nil)
 	orch := names(rc.ToolsForRole(string(RoleOrchestrator), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "go_sdk", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
 		if !contains(orch, want) {
 			t.Errorf("orchestrator: нет %s", want)
 		}
@@ -220,7 +221,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	for _, role := range []RoleName{RoleWorker, RoleWorkerVerySmart} {
 		list := names(rc.ToolsForRole(string(role), all))
-		for _, want := range []string{"self_read", "self_list", "self_write", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "workspace_write", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "go_sdk", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "redmine_issues"} {
+		for _, want := range []string{"self_read", "self_list", "self_write", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "workspace_write", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "redmine_issues"} {
 			if !contains(list, want) {
 				t.Errorf("%s: нет %s", role, want)
 			}
@@ -239,7 +240,7 @@ func TestRoleToolMatrix(t *testing.T) {
 			t.Errorf("reviewer: нет %s", want)
 		}
 	}
-	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write", "task_set_projects", "knowledge_write", "self_push", "self_merge", "delegate"} {
+	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write", "task_set_projects", "task_set_status", "knowledge_write", "self_push", "self_merge", "delegate"} {
 		if contains(rev, forbidden) {
 			t.Errorf("reviewer не должен иметь %s", forbidden)
 		}
@@ -257,7 +258,7 @@ func TestRolePrompts(t *testing.T) {
 	rc := defaultRolesConfig(t, allTools(), map[string]string{"ARES_LANG": "ru"})
 	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru", RepoInfo: "ARES собран из GitHub-репозитория test/repo; origin: x; upstream: —.", ExtraPrompts: []string{"Интеграция X: делай Y"}}
 	orch := roles.BuildSystemPrompt(rc, "orchestrator", opts)
-	for _, want := range []string{"Ты — orchestrator", "не более 2 раундов", "worker-very-smart", "reviewer", "delegate", "точный файл и строку", "self_push", "self_merge", "self_branch", "ветку эволюции", "Интеграция X: делай Y", "ARES собран из GitHub-репозитория test/repo"} {
+	for _, want := range []string{"Ты — orchestrator", "не более 2 раундов", "worker-very-smart", "reviewer", "delegate", "точный файл и строку", "self_push", "self_merge", "self_branch", "ветку эволюции", "Интеграция X: делай Y", "ARES собран из GitHub-репозитория test/repo", "task_set_status", "время снимка"} {
 		if !strings.Contains(orch, want) {
 			t.Errorf("orchestrator prompt не содержит %q", want)
 		}
@@ -270,7 +271,7 @@ func TestRolePrompts(t *testing.T) {
 	}
 
 	worker := roles.BuildSystemPrompt(rc, "worker", opts)
-	for _, want := range []string{"Ты — worker, исполнитель", "self_checks", "self_commit", "self_reset", "integrations/", "self_branch", "ветку эволюции", "self_push", "self_merge"} {
+	for _, want := range []string{"Ты — worker, исполнитель", "self_checks", "self_commit", "self_reset", "integrations/", "self_branch", "ветку эволюции", "self_push", "self_merge", "task_set_status", "headless-браузере", "время снимка"} {
 		if !strings.Contains(worker, want) {
 			t.Errorf("worker prompt не содержит %q", want)
 		}
@@ -280,7 +281,7 @@ func TestRolePrompts(t *testing.T) {
 	}
 
 	verySmart := roles.BuildSystemPrompt(rc, "worker-very-smart", opts)
-	for _, want := range []string{"Ты — worker-very-smart", "первопричину", "self_branch", "self_push", "self_merge"} {
+	for _, want := range []string{"Ты — worker-very-smart", "первопричину", "self_branch", "self_push", "self_merge", "task_set_status", "headless-браузере"} {
 		if !strings.Contains(verySmart, want) {
 			t.Errorf("worker-very-smart prompt не содержит %q", want)
 		}
@@ -290,7 +291,7 @@ func TestRolePrompts(t *testing.T) {
 	}
 
 	reviewer := roles.BuildSystemPrompt(rc, "reviewer", opts)
-	for _, want := range []string{"Ты — reviewer, критик", "блокирующее замечание", "data", "self_branch"} {
+	for _, want := range []string{"Ты — reviewer, критик", "блокирующее замечание", "data", "self_branch", "headless-браузере", "время снимка"} {
 		if !strings.Contains(reviewer, want) {
 			t.Errorf("reviewer prompt не содержит %q", want)
 		}
@@ -305,7 +306,7 @@ func TestRolePromptsEnglishDefault(t *testing.T) {
 	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", RepoInfo: "ARES was built from GitHub repository test/repo.", ExtraPrompts: []string{"Integration X: do Y"}}
 
 	orch := roles.BuildSystemPrompt(rc, "orchestrator", opts)
-	for _, want := range []string{"You are orchestrator", "at most 2 rounds", "worker-very-smart", "reviewer", "delegate", "exact file and line", "self_push", "self_merge", "self_branch", "evolution branch", "Additional instructions (integrations):", "Integration X: do Y"} {
+	for _, want := range []string{"You are orchestrator", "at most 2 rounds", "worker-very-smart", "reviewer", "delegate", "exact file and line", "self_push", "self_merge", "self_branch", "evolution branch", "Additional instructions (integrations):", "Integration X: do Y", "task_set_status", "snapshot time"} {
 		if !strings.Contains(orch, want) {
 			t.Errorf("orchestrator EN prompt не содержит %q", want)
 		}
@@ -317,7 +318,7 @@ func TestRolePromptsEnglishDefault(t *testing.T) {
 	}
 
 	worker := roles.BuildSystemPrompt(rc, "worker", opts)
-	for _, want := range []string{"You are worker, the executor", "self_checks", "self_commit", "self_reset", "integrations/", "workspace_write", "changelog.md", "readme.md"} {
+	for _, want := range []string{"You are worker, the executor", "self_checks", "self_commit", "self_reset", "integrations/", "workspace_write", "changelog.md", "readme.md", "task_set_status", "headless browser", "snapshot time"} {
 		if !strings.Contains(worker, want) {
 			t.Errorf("worker EN prompt не содержит %q", want)
 		}
@@ -327,13 +328,13 @@ func TestRolePromptsEnglishDefault(t *testing.T) {
 	}
 
 	reviewer := roles.BuildSystemPrompt(rc, "reviewer", opts)
-	for _, want := range []string{"You are reviewer, the critic", "blocking finding", "Accepted", "changelog.md"} {
+	for _, want := range []string{"You are reviewer, the critic", "blocking finding", "Accepted", "changelog.md", "headless browser", "snapshot time"} {
 		if !strings.Contains(reviewer, want) {
 			t.Errorf("reviewer EN prompt не содержит %q", want)
 		}
 	}
 	verySmart := roles.BuildSystemPrompt(rc, "worker-very-smart", opts)
-	for _, want := range []string{"You are worker-very-smart", "root cause", "self_merge"} {
+	for _, want := range []string{"You are worker-very-smart", "root cause", "self_merge", "task_set_status", "headless browser"} {
 		if !strings.Contains(verySmart, want) {
 			t.Errorf("worker-very-smart EN prompt не содержит %q", want)
 		}
@@ -1579,6 +1580,67 @@ func TestTaskContextInPromptsIncludingSubagent(t *testing.T) {
 				t.Errorf("%s: промпт не содержит %q", c.Role, want)
 			}
 		}
+	}
+}
+
+func TestLLMTimeoutFromRoleConfig(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	sys, _ := newHTTPAgentSystem(t, t.TempDir(), map[string]string{
+		"ARES_BASE_URL":                 srv.URL,
+		"ARES_LLM_TIMEOUT":              "120",
+		"ARES_ORCHESTRATOR_LLM_TIMEOUT": "1",
+	})
+	if got := sys.Roles.Role("orchestrator").LLMTimeout; got != 1 {
+		t.Fatalf("orchestrator LLMTimeout = %d, want 1", got)
+	}
+	if got := sys.Roles.Role("worker").LLMTimeout; got != 120 {
+		t.Fatalf("worker LLMTimeout = %d, want 120 (global fallback)", got)
+	}
+	start := time.Now()
+	_, err := sys.Run(context.Background(), RoleOrchestrator, "hi", RunOptions{})
+	elapsed := time.Since(start)
+	if err == nil || !strings.Contains(err.Error(), "таймаут запроса (1000 мс)") {
+		t.Fatalf("ожидалась ошибка таймаута 1000 мс: %v", err)
+	}
+	if elapsed > 4*time.Second {
+		t.Errorf("таймаут не применён: elapsed=%v", elapsed)
+	}
+}
+
+func TestTaskSetStatusThroughSubagent(t *testing.T) {
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {delegateCall("worker", "отметь статус", "d"), {Text: "готово"}},
+		RoleWorker: {
+			{Calls: []fakeCall{{Name: "task_set_status", Args: map[string]any{"status": "done"}}}},
+			{Text: "статус обновлён"},
+		},
+	}, 10, nil)
+	task, err := h.store.CreateTask(storage.Task{Title: "Задача", Description: "d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _ := h.store.CreateSessionWithTask("root", "orchestrator", "", task.ID)
+	if _, err := h.system.Run(context.Background(), RoleOrchestrator, "go", RunOptions{SessionID: parent.ID}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := h.store.GetTask(task.ID)
+	if err != nil || updated == nil || updated.Status != storage.TaskStatusDone {
+		t.Fatalf("статус задачи после субагента = %+v, %v", updated, err)
+	}
+	// персистентность: новый Store видит статус на диске
+	reloaded, err := storage.New(h.cfg.DataDir).GetTask(task.ID)
+	if err != nil || reloaded == nil || reloaded.Status != storage.TaskStatusDone {
+		t.Errorf("статус не сохранён на диск: %+v, %v", reloaded, err)
 	}
 }
 

@@ -147,3 +147,79 @@ func TestProjectsAndTaskTools(t *testing.T) {
 		t.Errorf("orchestrator task_set_projects: %v", err)
 	}
 }
+
+func TestTaskSetStatusTool(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	store := storage.New(dataDir)
+	task, err := store.CreateTask(storage.Task{Title: "Do work", Description: "d", Source: "file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _ := store.CreateSessionWithTask("root", "orchestrator", "", task.ID)
+	child, _ := store.CreateSession("worker child", "worker", parent.ID)
+	orphan, _ := store.CreateSession("orphan", "orchestrator", "")
+
+	toolsList := ProjectsTools()
+	statusTool := findTool(t, toolsList, "task_set_status")
+	ctx := tools.ToolContext{RootDir: t.TempDir(), DataDir: dataDir, KnowledgeDir: filepath.Join(dataDir, "knowledge"), SessionID: child.ID, Role: "worker"}
+
+	// субагент меняет статус задачи корневой сессии
+	out, err := statusTool.Execute(context.Background(), map[string]any{"status": "in_progress"}, ctx)
+	if err != nil {
+		t.Fatalf("task_set_status in_progress: %v", err)
+	}
+	if !strings.Contains(out, "in_progress") || !strings.Contains(out, task.ID) {
+		t.Errorf("вывод task_set_status = %q", out)
+	}
+	got, _ := storage.New(dataDir).GetTask(task.ID)
+	if got == nil || got.Status != storage.TaskStatusInProgress {
+		t.Fatalf("статус на диске = %+v", got)
+	}
+
+	// done и open; orchestrator тоже может
+	for _, status := range []string{"done", "open", "done"} {
+		orchCtx := ctx
+		orchCtx.Role = "orchestrator"
+		if _, err := statusTool.Execute(context.Background(), map[string]any{"status": status}, orchCtx); err != nil {
+			t.Fatalf("task_set_status %s: %v", status, err)
+		}
+		if got, _ := store.GetTask(task.ID); got.Status != status {
+			t.Errorf("статус = %q, want %q", got.Status, status)
+		}
+	}
+
+	// валидация значения
+	for _, bad := range []any{"", "closed", "DONE", nil, 42.0} {
+		if _, err := statusTool.Execute(context.Background(), map[string]any{"status": bad}, ctx); err == nil {
+			t.Errorf("недопустимый status=%#v должен быть ошибкой", bad)
+		}
+		if got, _ := store.GetTask(task.ID); got.Status != "done" {
+			t.Fatalf("после ошибки status=%#v статус изменился: %q", bad, got.Status)
+		}
+	}
+	if _, err := statusTool.Execute(context.Background(), map[string]any{}, ctx); err == nil {
+		t.Error("отсутствие status должно быть ошибкой")
+	}
+
+	// reviewer не может (защита в туле)
+	revCtx := ctx
+	revCtx.Role = "reviewer"
+	if _, err := statusTool.Execute(context.Background(), map[string]any{"status": "open"}, revCtx); err == nil || !strings.Contains(err.Error(), "reviewer") {
+		t.Errorf("reviewer не должен менять статус: %v", err)
+	}
+	if got, _ := store.GetTask(task.ID); got.Status != "done" {
+		t.Errorf("после отказа reviewer статус изменился: %q", got.Status)
+	}
+
+	// сессия без задачи и без сессии
+	orphanCtx := ctx
+	orphanCtx.SessionID = orphan.ID
+	if _, err := statusTool.Execute(context.Background(), map[string]any{"status": "done"}, orphanCtx); err == nil {
+		t.Error("task_set_status без задачи должен быть ошибкой")
+	}
+	noSession := ctx
+	noSession.SessionID = ""
+	if _, err := statusTool.Execute(context.Background(), map[string]any{"status": "done"}, noSession); err == nil {
+		t.Error("task_set_status без сессии должен быть ошибкой")
+	}
+}

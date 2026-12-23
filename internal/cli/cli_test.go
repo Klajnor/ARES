@@ -543,10 +543,11 @@ func TestRolesTextAndJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := map[string]string{
-		"AI_API_KEY":      "sk-secret-cli-777",
-		"ARES_DATA_DIR":   "./data",
-		"ARES_ROLES_FILE": rolesFile,
-		"RESEARCHER_KEY":  "sk-researcher-secret-888",
+		"AI_API_KEY":       "sk-secret-cli-777",
+		"ARES_DATA_DIR":    "./data",
+		"ARES_ROLES_FILE":  rolesFile,
+		"ARES_LLM_TIMEOUT": "240",
+		"RESEARCHER_KEY":   "sk-researcher-secret-888",
 	}
 	cfg := config.LoadConfig(env, dir)
 	all := buildTools()
@@ -563,6 +564,7 @@ func TestRolesTextAndJSON(t *testing.T) {
 		"Max delegation depth: 2",
 		"researcher [primary]",
 		"model: res-model",
+		"llm_timeout: 240s",
 		"provider: openai",
 		"can_delegate: yes → worker",
 		"self_read, knowledge_search",
@@ -574,7 +576,7 @@ func TestRolesTextAndJSON(t *testing.T) {
 	}
 	t.Setenv("ARES_LANG", "ru")
 	ruText := rolesText(rc, all)
-	for _, want := range []string{"Источник: " + rolesFile, "Основная роль: researcher", "Максимальная глубина делегирования: 2", "модель: res-model", "делегирование: да → worker", "делегирование: нет"} {
+	for _, want := range []string{"Источник: " + rolesFile, "Основная роль: researcher", "Максимальная глубина делегирования: 2", "модель: res-model", "llm_timeout: 240с", "делегирование: да → worker", "делегирование: нет"} {
 		if !strings.Contains(ruText, want) {
 			t.Errorf("rolesText (ru) не содержит %q:\n%s", want, ruText)
 		}
@@ -597,7 +599,7 @@ func TestRolesTextAndJSON(t *testing.T) {
 	}
 	rolesMap := parsed["roles"].(map[string]any)
 	researcher := rolesMap["researcher"].(map[string]any)
-	if researcher["model"] != "res-model" || researcher["can_delegate"] != true || researcher["custom_system_prompt"] != true {
+	if researcher["model"] != "res-model" || researcher["can_delegate"] != true || researcher["custom_system_prompt"] != true || researcher["llm_timeout"] != float64(240) {
 		t.Errorf("researcher в JSON = %#v", researcher)
 	}
 	if _, hasKey := researcher["api_key"]; hasKey {

@@ -86,6 +86,8 @@ written by the agent itself.
   API key is optional (requests go without auth header when empty); 401/403 errors hint about `AI_API_KEY`.
   Reasoning effort: OpenAI body `reasoning_effort`, Anthropic `thinking {type:"enabled", budget_tokens}`
   (low 1024 / medium 4096 / high 8192; max_tokens is raised above the budget if needed); omitted when unset.
+  Timeout: per-request timeout (including body read) comes from the resolved role (`llm_timeout`, seconds,
+  default 120; `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `roles.json`).
 - `internal/roles/` — configurable roles: built-in defaults (tools, prompts, delegation), `roles.json`
   loading/merging/validation, per-role tool selection, default system prompts (EN primary, RU translation;
   custom `system_prompt` is never translated) + runtime context block.
@@ -123,15 +125,16 @@ Built-in default roles: `orchestrator`, `worker`, `reviewer`, `worker-very-smart
 models and delegation are configured by `roles.json`. Integration (non-builtin) tools are available to all
 roles; `delegate` is reserved. Default tool matrix:
 - `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge, workspace_list/read,
-  usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, go_sdk (status+install),
-  knowledge_read/search/list/write, integrations_list, shell_exec (read-only use), `delegate`.
-  No self_write/self_commit/self_reset; self_branch only current/list.
+  usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, task_set_status,
+  go_sdk (status+install), knowledge_read/search/list/write, integrations_list, shell_exec (read-only use),
+  `delegate`. No self_write/self_commit/self_reset; self_branch only current/list.
 - `worker`, `worker-very-smart`: all read tools above + self_write/commit/reset, workspace_write,
-  task_set_projects, knowledge_write, self_push/self_merge, self_branch (all actions). No delegate by default.
+  task_set_projects, task_set_status, knowledge_write, self_push/self_merge, self_branch (all actions).
+  No delegate by default.
 - `reviewer`: read tools, self_checks, self_branch current/list, workspace_list/read, usage_stats, web_fetch,
   projects_list, project_get, task_current, go_sdk (status only — install rejected in the tool),
   shell_exec, knowledge_read/search/list, integrations_list. No write tools, task_set_projects,
-  self_push/self_merge, delegate.
+  task_set_status, self_push/self_merge, delegate.
 - `delegate({agent, description, prompt})`: available to a role with `can_delegate: true` only at
   `depth < max_delegation_depth` (default 1 = only the root primary role delegates; 2+ = nested allowed)
   and only to roles from `delegate_to` (dynamic enum). Subagent gets a clean context (its system prompt + prompt),
@@ -152,7 +155,8 @@ roles; `delegate` is reserved. Default tool matrix:
 - Schema: `primary` (default `orchestrator`; role for `ares run`, `--session` requires role == primary),
   `max_delegation_depth` (default 1), `replace_defaults` (default false), `roles.<name>`: `description`,
   `provider` (`openai` | `anthropic`), `model`, `base_url`, `api_key_env`, `reasoning_effort` (`low|medium|high`),
-  `system_prompt`, `tools`, `can_delegate` (default false), `delegate_to`, `max_steps` (default `ARES_MAX_STEPS`).
+  `llm_timeout` (positive integer seconds; invalid in env/file → load error), `system_prompt`, `tools`,
+  `can_delegate` (default false), `delegate_to`, `max_steps` (default `ARES_MAX_STEPS`).
 - Merge: by default file roles merge with built-ins by name (only specified fields override); a new role must
   have `system_prompt` and `tools`; `replace_defaults: true` keeps only file roles and requires `primary`.
 - `tools`: names of registered tools, validated after the tool list (including integrations) is built;
@@ -160,12 +164,13 @@ roles; `delegate` is reserved. Default tool matrix:
   (controlled by `can_delegate`). Integration tools remain available to all roles.
 - `delegate_to`: default all other roles (built-in orchestrator: `worker`, `reviewer`, `worker-very-smart`);
   explicit `[]` means nobody; targets are validated.
-- Model/provider/effort resolution priority: role env (`ARES_<UPPER_NAME>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT`;
+- Model/provider/effort/timeout resolution priority: role env (`ARES_<UPPER_NAME>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`;
   for `worker-very-smart` also legacy `ARES_VERY_SMART_*`; custom role `code-reviewer` → `CODE_REVIEWER`)
   > `roles.json` > global env (`ARES_PROVIDER`, `ARES_MODEL`, `ARES_BASE_URL`, `ARES_REASONING_EFFORT`,
-  `AI_API_KEY`/`ARES_API_KEY`) > provider defaults (openai: deepseek-flash / https://api.deepseek.com;
-  anthropic: claude-sonnet-4-5 / https://api.anthropic.com). API key: `api_key_env` env → `ARES_<ROLE>_API_KEY`
-  → global; keys are never stored in `roles.json` or printed.
+  `ARES_LLM_TIMEOUT`, `AI_API_KEY`/`ARES_API_KEY`) > defaults (openai: deepseek-flash / https://api.deepseek.com;
+  anthropic: claude-sonnet-4-5 / https://api.anthropic.com; timeout 120 s). API key: `api_key_env` env →
+  `ARES_<ROLE>_API_KEY` → global; keys are never stored in `roles.json` or printed.
+- `ares roles [--json]` shows each role's resolved `llm_timeout` (seconds).
 - Prompts: custom `system_prompt` is used as-is + a brief runtime block (root, workspace, knowledge, repo
   provenance, roles, delegation, self-update rules) in `ARES_LANG`; built-in default prompts are EN primary
   and RU translation; integration prompts are appended in both cases.
@@ -227,10 +232,14 @@ roles; `delegate` is reserved. Default tool matrix:
   the orchestrator session; `--session` continues the session's task (and re-applies explicit `--project`).
 - Agent tools: `projects_list`, `project_get`, `task_current` (current task incl. for a subagent — task of
   its root session; task + linked projects with paths), `task_set_projects({projects, reason?})` (reassign
-  or detach with `[]`, validates projects exist; orchestrator/worker/very-smart only, reviewer read-only).
-  The runtime prompt block of all roles includes the current task and attached projects plus guidance:
-  work primarily in the context of attached projects, use `task_set_projects` to attach/reassign after
-  analysis, do not modify project sources without explicit need/request, put the task result in the workspace.
+  or detach with `[]`, validates projects exist; orchestrator/worker/very-smart only, reviewer read-only),
+  `task_set_status({status: "open"|"in_progress"|"done"})` (changes the current/root task status; validates
+  the value; orchestrator/worker/very-smart only, reviewer has no such tool and it is rejected in the tool).
+  The runtime prompt block of all roles includes the current task (with status) and attached projects plus
+  guidance: work primarily in the context of attached projects, use `task_set_projects` to attach/reassign
+  after analysis, do not modify project sources without explicit need/request, put the task result in the
+  workspace. Prompts tell orchestrator/worker/very-smart to set `in_progress` at the start and `done` after
+  reviewer acceptance/successful completion (leave open/in_progress when unfinished).
 - Task sources are integration-agnostic: source integrations (Redmine/Jira/email/notifications) register
   their own tools via `integrations/` (`RegisterTool`) and can use knowledge tools; no separate API is required.
 
@@ -296,9 +305,10 @@ registered integration tools/prompts.
 ## Environment (see `.env.example`)
 `AI_API_KEY` (or `ARES_API_KEY`; optional — empty = no auth header), `ARES_PROVIDER` (`openai` default |
 `anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
-`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LANG` (`en` default | `ru`),
+`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, default 120),
+`ARES_LANG` (`en` default | `ru`),
 `ARES_WORKER_MODEL` / `ARES_REVIEWER_MODEL` / `ARES_VERY_SMART_MODEL`,
-`ARES_<ORCHESTRATOR|WORKER|REVIEWER|VERY_SMART>_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_REASONING_EFFORT`
+`ARES_<ORCHESTRATOR|WORKER|REVIEWER|VERY_SMART>_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_REASONING_EFFORT` / `_LLM_TIMEOUT`
 (fallback to globals; custom roles use `ARES_<UPPER_NAME>_*`), `ARES_DATA_DIR` (`./data` from ARES root),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887),
 `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`.
@@ -315,7 +325,8 @@ escapes and protected-dir junctions, custom dataDir/knowledgeDir, `.env*` incl. 
 redact/MaskURL, selfupdate (git wrappers, branches, push to bare/file://, merge with checks/conflict/abort/
 push target), buildinfo (fallback, masking), configurable roles (defaults, merge, custom role/primary,
 replace_defaults, `"*"`, unknown tool, delegate_to incl. `[]`, max_delegation_depth 1/2, env priority,
-api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation), setup wizard (interactive fake
+api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation, llm_timeout resolution/validation),
+setup wizard (interactive fake
 stdin/out, non-interactive, flags, .env preservation, language), CLI (`roles`, help, version masking,
 `--workspace`, summary formatter), web_fetch, usage_stats, orchestration (delegate, clean context, default
 matrix, models/providers, subagent errors, step limits, worker→reviewer→very-smart scenario, events,
@@ -328,4 +339,7 @@ layout and `ARES_GO_SDK_DIR` detection, `go/../evil`, pre-existing junction, siz
 on failure, missing/dir Go binary, PAX tar headers, PATH dedup/UTF-8 and PATH-failure message), doctor
 (JSON critical failures, masked URL), setup-go with fake download server, go_sdk tool status/role checks;
 TUI `FormatEvent` en/ru; web title redaction/limit, `Allow` on 405, 413, security headers, default host,
-serialized parallel turns, canceled requests; app error localization from `Env["ARES_LANG"]`.
+serialized parallel turns, canceled requests; app error localization from `Env["ARES_LANG"]`; task status
+tool (subagent/root task, validation, reviewer rejection, persistence, agent loop), configurable LLM timeout
+resolved per role and applied by the client; prompt rules for headless UI checks, usage snapshot timing and
+task status.

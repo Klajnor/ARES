@@ -101,7 +101,7 @@ Roles are configured by roles.json (ARES_ROLES_FILE → <root>/roles.json →
 		"roles.list.header":    "Roles (%d):",
 		"roles.primary.mark":   " [primary]",
 		"roles.description":    "  description: %s",
-		"roles.modelLine":      "  model: %s | base_url: %s | max_steps: %d",
+		"roles.modelLine":      "  model: %s | base_url: %s | max_steps: %d | llm_timeout: %ds",
 		"roles.providerLine":   "  provider: %s | reasoning_effort: %s",
 		"roles.tools":          "  tools: %s",
 		"roles.delegateYes":    "  can_delegate: yes → %s",
@@ -166,6 +166,9 @@ Roles are configured by roles.json (ARES_ROLES_FILE → <root>/roles.json →
 		"roles.error.provider":          "roles: role %q: invalid provider %q (available: openai, anthropic)",
 		"roles.error.effort":            "roles: role %q: invalid reasoning_effort %q (available: low, medium, high or empty)",
 		"roles.error.maxSteps":          "roles: role %q: max_steps must be > 0",
+		"roles.error.llmTimeout":        "roles: role %q: llm_timeout must be a positive integer (seconds)",
+		"roles.error.llmTimeoutEnv":     "roles: role %q: invalid ARES_<ROLE>_LLM_TIMEOUT %q (expected positive integer seconds)",
+		"roles.error.llmTimeoutGlobal":  "roles: invalid ARES_LLM_TIMEOUT %q (expected positive integer seconds)",
 
 		// SDK / setup-go / doctor
 		"sdk.error.index":            "cannot fetch Go download index %s: %v",
@@ -371,7 +374,7 @@ ARES_UPSTREAM_REPO. .env из корня АРЭС загружается авт�
 		"roles.list.header":    "Роли (%d):",
 		"roles.primary.mark":   " [primary]",
 		"roles.description":    "  описание: %s",
-		"roles.modelLine":      "  модель: %s | base_url: %s | max_steps: %d",
+		"roles.modelLine":      "  модель: %s | base_url: %s | max_steps: %d | llm_timeout: %dс",
 		"roles.providerLine":   "  провайдер: %s | reasoning_effort: %s",
 		"roles.tools":          "  тулы: %s",
 		"roles.delegateYes":    "  делегирование: да → %s",
@@ -436,6 +439,9 @@ ARES_UPSTREAM_REPO. .env из корня АРЭС загружается авт�
 		"roles.error.provider":          "roles: роль %q: некорректный провайдер %q (доступны: openai, anthropic)",
 		"roles.error.effort":            "roles: роль %q: некорректный reasoning_effort %q (доступны: low, medium, high или пусто)",
 		"roles.error.maxSteps":          "roles: роль %q: max_steps должен быть > 0",
+		"roles.error.llmTimeout":        "roles: роль %q: llm_timeout должен быть положительным целым числом (секунды)",
+		"roles.error.llmTimeoutEnv":     "roles: роль %q: некорректный ARES_<ROLE>_LLM_TIMEOUT %q (ожидается положительное целое число секунд)",
+		"roles.error.llmTimeoutGlobal":  "roles: некорректный ARES_LLM_TIMEOUT %q (ожидается положительное целое число секунд)",
 
 		// SDK / setup-go / doctor
 		"sdk.error.index":            "не удалось получить индекс загрузок Go %s: %v",

@@ -16,14 +16,16 @@
   `worker-very-smart` правят код/файлы и запускают проверки, `reviewer` проверяет и принимает работу.
   У субагентов чистый контекст, своя сессия, своя модель/провайдер и свой лимит шагов.
 - **Настраиваемые роли**: `roles.json` (пример — `roles.example.json`) переопределяет тулы, промпты,
-  модели, провайдеров, reasoning effort, `can_delegate`/`delegate_to`, `max_delegation_depth`,
-  `max_steps`, `primary`; поддерживаются новые роли и `replace_defaults`.
+  модели, провайдеров, reasoning effort, `llm_timeout`, `can_delegate`/`delegate_to`, `max_delegation_depth`,
+  `max_steps`, `primary`; поддерживаются новые роли и `replace_defaults`. `ares roles [--json]` показывает
+  итоговый `llm_timeout` роли.
 - **Провайдеры LLM**: OpenAI-совместимый API (`openai`: DeepSeek, OpenAI, Ollama, другой URL) и
   Anthropic Messages API (`anthropic`). Ключ опционален: без ключа запросы идут без заголовка
   авторизации (удобно для Ollama и локальных endpoint'ов). Выбор модели — `ARES_MODEL` (default
   `deepseek-flash`), per-role env, `roles.json`, флаги `run --model/--provider`. Reasoning effort:
   `low|medium|high` (`ARES_REASONING_EFFORT` / per-role): для OpenAI — поле `reasoning_effort`, для
-  Anthropic — `thinking {type:"enabled", budget_tokens}`.
+  Anthropic — `thinking {type:"enabled", budget_tokens}`. Таймаут LLM-запроса (включая чтение тела ответа):
+  `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `llm_timeout` в `roles.json` (секунды, default 120).
 - **Мастер подключения**: если `.env` отсутствует/пуст, АРЭС в терминале спрашивает язык, провайдера,
   base URL, модель, ключ (можно пропустить) и reasoning effort и пишет `.env` в корень. В
   неинтерактивном режиме — ошибка с подсказкой `ares setup`. Команда `ares setup` работает интерактивно
@@ -42,8 +44,12 @@
   файла, `--project <имя>` (можно повторять) привязывает проекты, без `--project` проект с путём,
   равным workspace, привязывается автоматически; приоритет workspace: `--workspace`/`ARES_WORKSPACE` >
   первая папка первого проекта > cwd. Задача и её проекты (с путями) попадают в промпт всех ролей; тулы
-  `projects_list`, `project_get`, `task_current`, `task_set_projects` (переназначить/отвязать проекты;
-  reviewer — только чтение).
+  `projects_list`, `project_get`, `task_current`, `task_set_projects` (переназначить/отвязать проекты),
+  `task_set_status({status:"open"|"in_progress"|"done"})` (статус текущей задачи, для субагента — задачи
+  корневой сессии; reviewer — только чтение, тула нет). Промпты orchestrator/worker/very-smart требуют
+  помечать задачу `in_progress` в начале и `done` после приёмки reviewer/успешного завершения; для
+  HTML/JS/UI/3D-задач worker/very-smart/reviewer обязаны проверять реальное поведение в headless-браузере
+  через `shell_exec` (Edge/Chrome `--headless`: консоль, DOM, рендер/скриншот), если браузер доступен.
 - **Хранилище знаний**: markdown-заметки с front matter в `ARES_KNOWLEDGE_DIR` (переносятся копированием
   каталога), тулы `knowledge_write/read/search/list`.
 - **Самообновление**: `self_list/read/write/checks/commit/reset/log/diff`, ветки эволюции
@@ -55,7 +61,9 @@
   fallback на git remotes и env), `scripts/build.ps1`, `self_push({target:"distribution"})` пушит в
   исходный дистрибутив или указанный пользователем форк.
 - **Учёт usage**: каждый вызов LLM пишется в `<session>.usage.jsonl`; тул `usage_stats` агрегирует
-  токены/время/модели/провайдеров/усилия по сессии и субагентам; headless `run` печатает итоговую сводку.
+  токены/время/модели/провайдеров/усилия по сессии и субагентам (снимок на момент вызова; для итогового
+  отчёта промпты требуют запрашивать его в конце и указывать время снимка); headless `run` печатает
+  итоговую сводку.
 - **TUI**: `ares` без аргументов (или `ares tui [--workspace <dir>] [--project <имя>]...`) — line-based чат
   с primary-ролью: события по ролям/делегированию/тулам, сводка usage после хода, команды `/help`, `/new`,
   `/sessions`, `/use <id>`, `/knowledge [запрос]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D); цвета только в
@@ -78,7 +86,7 @@
   orchestrator/worker/worker-very-smart (reviewer только status), только после согласия пользователя;
   в промптах ролей есть статус Go SDK и подсказка предложить установку на новой машине.
 - **Инструменты**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
-  `task_set_projects`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 с, 10 редиректов, до 2 МБ, усечение по
+  `task_set_projects`/`task_set_status`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 с, 10 редиректов, до 2 МБ, усечение по
   `max_chars`), `usage_stats`, `go_sdk`, `integrations_list`, `delegate`.
 - **Интеграции**: новый `.go` файл в `integrations/` с `func init() { RegisterTool(...) }` и/или
   `RegisterPrompt(...)`; компилируется в бинарь, контракт — `integrations/README.md`.
@@ -120,8 +128,9 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]`; веб: `ares
 ### Конфигурация (`.env` и окружение)
 См. `.env.example`. Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
 `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`,
-`ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LANG` (`en`|`ru`),
-`ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT`,
+`ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (секунды, 120),
+`ARES_LANG` (`en`|`ru`),
+`ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
 `ARES_DATA_DIR` (`./data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`,
 `ARES_MAX_STEPS` (25), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`,
 `ARES_HOST`. `.env` из корня АРЭС загружается, не перетирая уже заданные переменные окружения.
@@ -129,8 +138,8 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]`; веб: `ares
 ### Роли (`roles.json`)
 Ищется `ARES_ROLES_FILE` (обязан существовать; относительный путь — от корня АРЭС), затем
 `<корень>/roles.json`, затем `<ARES_DATA_DIR>/roles.json`. Без файла — встроенные роли. Поля роли:
-`description`, `provider`, `model`, `base_url`, `api_key_env`, `reasoning_effort`, `system_prompt`,
-`tools` (список имён или `"*"`), `can_delegate`, `delegate_to` (`[]` = никому), `max_steps`;
+`description`, `provider`, `model`, `base_url`, `api_key_env`, `reasoning_effort`, `llm_timeout` (секунды,
+положительное целое), `system_prompt`, `tools` (список имён или `"*"`), `can_delegate`, `delegate_to` (`[]` = никому), `max_steps`;
 верхний уровень: `primary`, `max_delegation_depth` (default 1), `replace_defaults`. Роли из файла
 мерджатся со встроенными; новая роль требует `system_prompt` и `tools`. Пример — `roles.example.json`.
 
@@ -162,13 +171,16 @@ checks → commit → push → merge). Written in Go with the standard library o
   `worker-very-smart` edit code/files and run checks; `reviewer` reviews and accepts work. Subagents get
   a clean context, their own session, model/provider and step limit.
 - **Configurable roles**: `roles.json` (example — `roles.example.json`) overrides tools, prompts, models,
-  providers, reasoning effort, `can_delegate`/`delegate_to`, `max_delegation_depth`, `max_steps`,
-  `primary`; supports new roles and `replace_defaults`.
+  providers, reasoning effort, `llm_timeout`, `can_delegate`/`delegate_to`, `max_delegation_depth`, `max_steps`,
+  `primary`; supports new roles and `replace_defaults`. `ares roles [--json]` shows each role's resolved
+  `llm_timeout`.
 - **LLM providers**: OpenAI-compatible API (`openai`: DeepSeek, OpenAI, Ollama, any URL) and Anthropic
   Messages API (`anthropic`). The API key is optional: without it requests go with no auth header (Ollama
   and local endpoints). Model selection: `ARES_MODEL` (default `deepseek-flash`), per-role env,
   `roles.json`, `run --model/--provider`. Reasoning effort `low|medium|high` (`ARES_REASONING_EFFORT` /
-  per-role): OpenAI `reasoning_effort`, Anthropic `thinking {type:"enabled", budget_tokens}`.
+  per-role): OpenAI `reasoning_effort`, Anthropic `thinking {type:"enabled", budget_tokens}`. LLM request
+  timeout (including body read): `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `llm_timeout` in
+  `roles.json` (seconds, default 120).
 - **Setup wizard**: when `.env` is missing/empty, ARES in a terminal asks for language, provider, base URL,
   model, API key (may be skipped) and reasoning effort and writes `.env` in the ARES root. Non-interactive
   mode fails with a hint to run `ares setup`. `ares setup` works interactively or with flags (`--provider`,
@@ -187,7 +199,12 @@ checks → commit → push → merge). Written in Go with the standard library o
   (repeatable) attaches projects; without `--project`, a project whose path equals the workspace is attached
   automatically. Workspace priority: `--workspace`/`ARES_WORKSPACE` > first path of the first project > cwd.
   The task and its projects (with paths) are injected into every role's prompt; tools `projects_list`,
-  `project_get`, `task_current`, `task_set_projects` (reassign/detach projects; reviewer is read-only).
+  `project_get`, `task_current`, `task_set_projects` (reassign/detach projects), `task_set_status({status:
+  "open"|"in_progress"|"done"})` (current task; for subagents the root session task; reviewer has no such
+  tool and is read-only). Prompts tell orchestrator/worker/very-smart to mark the task `in_progress` at the
+  start and `done` after reviewer acceptance/successful completion; for HTML/JS/UI/3D tasks worker/very-smart/
+  reviewer must verify real behavior in a headless browser via `shell_exec` (Edge/Chrome `--headless`:
+  console errors, DOM, rendering/screenshot) when a browser is available.
 - **Knowledge store**: markdown notes with front matter in `ARES_KNOWLEDGE_DIR` (portable by copying the
   directory), tools `knowledge_write/read/search/list`.
 - **Self-update**: `self_list/read/write/checks/commit/reset/log/diff`, evolution branches `self_branch`
@@ -198,7 +215,9 @@ checks → commit → push → merge). Written in Go with the standard library o
   fallback to git remotes and env), `scripts/build.ps1`, `self_push({target:"distribution"})` pushes to the
   original distribution or a user-specified fork.
 - **Usage accounting**: every LLM call is recorded in `<session>.usage.jsonl`; `usage_stats` aggregates
-  tokens/time/models/providers/effort over the session and all subagents; headless `run` prints a summary.
+  tokens/time/models/providers/effort over the session and all subagents (a snapshot at call time; prompts
+  require calling it at the very end for a final report and stating the snapshot time); headless `run`
+  prints a summary.
 - **TUI**: `ares` (or `ares tui [--workspace <dir>] [--project <name>]...`) — line-based chat with the
   primary role: events per role/delegation/tool, usage summary after each turn, commands `/help`, `/new`,
   `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D); colors only on a real
@@ -221,7 +240,7 @@ checks → commit → push → merge). Written in Go with the standard library o
   for orchestrator/worker/worker-very-smart (reviewer status only), only after user consent; role prompts
   include the Go SDK status and a hint to offer installation on a new machine.
 - **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
-  `task_set_projects`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
+  `task_set_projects`/`task_set_status`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
   `max_chars`), `usage_stats`, `go_sdk`, `integrations_list`, `delegate`.
 - **Integrations**: a new `.go` file in `integrations/` with `func init() { RegisterTool(...) }` and/or
   `RegisterPrompt(...)`; compiled into the binary, contract in `integrations/README.md`.
@@ -262,8 +281,8 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]`; web: `ares web 
 ### Configuration (`.env` and environment)
 See `.env.example`. Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
-`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LANG` (`en`|`ru`),
-`ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT`, `ARES_DATA_DIR` (`./data`),
+`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LANG` (`en`|`ru`),
+`ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_DATA_DIR` (`./data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
 `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`. The `.env` in the
 ARES root is loaded without overriding existing process env.
@@ -271,8 +290,8 @@ ARES root is loaded without overriding existing process env.
 ### Roles (`roles.json`)
 Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the ARES root) → `<root>/roles.json` →
 `<ARES_DATA_DIR>/roles.json`; no file → built-in defaults. Role fields: `description`, `provider`, `model`,
-`base_url`, `api_key_env`, `reasoning_effort`, `system_prompt`, `tools` (list of names or `"*"`),
-`can_delegate`, `delegate_to` (`[]` = nobody), `max_steps`; top level: `primary`, `max_delegation_depth`
+`base_url`, `api_key_env`, `reasoning_effort`, `llm_timeout` (positive integer seconds), `system_prompt`,
+`tools` (list of names or `"*"`), `can_delegate`, `delegate_to` (`[]` = nobody), `max_steps`; top level: `primary`, `max_delegation_depth`
 (default 1), `replace_defaults`. File roles merge with built-ins; a new role requires `system_prompt` and
 `tools`. Example — `roles.example.json`.
 

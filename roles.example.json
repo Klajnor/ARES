@@ -9,7 +9,8 @@
       "model": "deepseek-flash",
       "can_delegate": true,
       "delegate_to": ["worker", "reviewer", "worker-very-smart", "researcher"],
-      "max_steps": 25
+      "max_steps": 25,
+      "llm_timeout": 180
     },
     "researcher": {
       "description": "Researcher: gathers information and writes a report",
@@ -40,7 +41,8 @@
         "integrations_list"
       ],
       "can_delegate": false,
-      "max_steps": 15
+      "max_steps": 15,
+      "llm_timeout": 180
     }
   }
 }

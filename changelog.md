@@ -5,6 +5,47 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-23 — Настраиваемый таймаут LLM, статус задачи, проверки UI и usage-снимок
+## 2026-12-23 — Configurable LLM timeout, task status, UI runtime checks and usage snapshot
+
+### Русский
+- **Таймаут LLM**: `ARES_LLM_TIMEOUT` (секунды, целое > 0; default 120), per-role
+  `ARES_<UPPER_NAME>_LLM_TIMEOUT` и `llm_timeout` в `roles.json`; приоритет роль → `roles.json` → global
+  → 120; некорректные значения env/файла — ошибка загрузки ролей. `RoleConfig.LLMTimeout` применяется
+  LLM-клиентом; `ares roles [--json]` показывает `llm_timeout`; обновлены `.env.example`, `roles.example.json`.
+- **Тул `task_set_status({status:"open"|"in_progress"|"done"})`**: меняет статус текущей задачи (для
+  субагента — задачи корневой сессии), валидирует значение и наличие задачи; доступен
+  orchestrator/worker/worker-very-smart, у reviewer тула нет (и защита в туле). `storage.SetTaskStatus`;
+  в промпт добавлен статус текущей задачи. Промпты orchestrator/worker/very-smart требуют ставить
+  `in_progress` в начале и `done` после приёмки reviewer/успешного завершения.
+- **Промпты**: worker/worker-very-smart/reviewer обязаны для HTML/JS/UI/3D-задач проверять реальное
+  поведение в headless-браузере через `shell_exec` (Edge/Chrome `--headless`: консоль, DOM,
+  рендер/скриншот), если браузер доступен; `usage_stats` — снимок на момент вызова, для итогового отчёта
+  запрашивать в самом конце и указывать время снимка (или пересчитывать/помечать).
+- **Тесты**: env/роль/`roles.json`/валидация таймаута; реальный короткий таймаут в клиенте через
+  `AgentSystem`; смена статуса задачи (субагент/корневая сессия, персистентность, валидация, reviewer),
+  матрица ролей/промпты/CLI-вывод `llm_timeout`.
+
+### English
+- **LLM timeout**: `ARES_LLM_TIMEOUT` (seconds, positive integer; default 120), per-role
+  `ARES_<UPPER_NAME>_LLM_TIMEOUT` and `llm_timeout` in `roles.json`; priority role → `roles.json` → global
+  → 120; invalid env/file values fail role loading. `RoleConfig.LLMTimeout` is applied by the LLM client;
+  `ares roles [--json]` shows `llm_timeout`; `.env.example` and `roles.example.json` updated.
+- **Tool `task_set_status({status:"open"|"in_progress"|"done"})`**: changes the current task status (root
+  session task for subagents), validates the value and task presence; available to
+  orchestrator/worker/worker-very-smart, reviewer has no such tool (also rejected inside the tool).
+  `storage.SetTaskStatus`; the task status is shown in the prompt block. Prompts of orchestrator/worker/
+  very-smart require setting `in_progress` at the start and `done` after reviewer acceptance/success.
+- **Prompts**: worker/worker-very-smart/reviewer must verify real behavior of HTML/JS/UI/3D tasks in a
+  headless browser via `shell_exec` (Edge/Chrome `--headless`: console errors, DOM, rendering/screenshot)
+  when available; `usage_stats` is a snapshot at call time — for a final report call it at the very end and
+  state the snapshot time (or recompute/mark it).
+- **Tests**: timeout env/role/`roles.json`/validation; a real short timeout applied by the client through
+  `AgentSystem`; task status changes (subagent/root session, persistence, validation, reviewer), role
+  matrix/prompts/CLI `llm_timeout` output.
+
+---
+
 ## 2026-12-23 — Этап 2, раунд 2: исправления по ревью
 ## 2026-12-23 — Stage 2, round 2: review fixes
 

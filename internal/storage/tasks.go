@@ -255,6 +255,29 @@ func (s *Store) SetTaskProjects(taskID string, projects []string) (*Task, error)
 	return task, nil
 }
 
+// SetTaskStatus меняет статус задачи (open | in_progress | done) и сохраняет задачу.
+func (s *Store) SetTaskStatus(taskID, status string) (*Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	status = strings.TrimSpace(status)
+	if !validTaskStatus(status) {
+		return nil, errors.New(i18n.T(i18n.Lang(), "storage.task.badStatus", status))
+	}
+	task, err := s.getTaskLocked(taskID)
+	if err != nil {
+		return nil, err
+	}
+	if task == nil {
+		return nil, errors.New(i18n.T(i18n.Lang(), "storage.task.notFound", taskID))
+	}
+	task.Status = status
+	task.UpdatedAt = nowStamp()
+	if err := s.writeTaskLocked(*task); err != nil {
+		return nil, err
+	}
+	return task, nil
+}
+
 // AddTaskSession связывает сессию с задачей (идемпотентно).
 func (s *Store) AddTaskSession(taskID, sessionID string) error {
 	s.mu.Lock()
