@@ -108,6 +108,36 @@ func TestRenderAssistantMarkdown(t *testing.T) {
 	}
 }
 
+// TestRenderAssistantFirstLineWidth: первая строка ответа ассистента несёт метку
+// роли, поэтому её текст переносится на ширину метки уже остальных строк. Все
+// строки остаются в пределах окна, а текст абзаца не теряется (раньше первая
+// строка вылезала за окно и кадр резал её с «…»).
+func TestRenderAssistantFirstLineWidth(t *testing.T) {
+	const words = 30
+	text := strings.Repeat("word ", words)
+	for _, width := range []int{80, 60, 40, 20, 12} {
+		for _, th := range []*Theme{NewTheme("mono", nil), NewTheme("dark", map[string]string{})} {
+			r := newRenderer(th, "en", width)
+			lines := r.BlockLines(block{kind: blockAssistant, role: agent.RoleOrchestrator, text: text})
+			assertWidth(t, lines, width)
+			joined := stripSGR(strings.Join(lines, "\n"))
+			if n := strings.Count(joined, "word"); n != words {
+				t.Errorf("ширина %d (%s): текст ответа потерян, слов %d, want %d:\n%s",
+					width, th.Name, n, words, joined)
+			}
+			if width < 20 {
+				continue // слишком узко для метки: она выносится отдельной строкой
+			}
+			if !strings.Contains(lines[0], "[orchestrator]") {
+				t.Errorf("ширина %d (%s): первая строка без метки роли: %q", width, th.Name, lines[0])
+			}
+			if strings.Contains(joined, "…") {
+				t.Errorf("ширина %d (%s): строка не влезла в кадр и усечена:\n%s", width, th.Name, joined)
+			}
+		}
+	}
+}
+
 // TestRenderToolBlocks: «● name args» и «  ↳ result».
 func TestRenderToolBlocks(t *testing.T) {
 	r := newRenderer(NewTheme("dark", map[string]string{}), "en", 60)
@@ -166,6 +196,26 @@ func TestRenderEvents(t *testing.T) {
 				t.Errorf("%s: mono без SGR ожидался: %q", tc.name, joined)
 			}
 		}
+	}
+}
+
+// TestRenderEventSanitized: собранный текст события чистится от чужих
+// escape-последовательностей (защита в глубину: eventText подмешивает поля и
+// аргументы события, пришедшие извне).
+func TestRenderEventSanitized(t *testing.T) {
+	for _, th := range []*Theme{NewTheme("mono", nil), NewTheme("dark", map[string]string{})} {
+		r := newRenderer(th, "en", 80)
+		ev := agent.AgentEvent{Type: agent.EventError, Role: agent.RoleWorker, Message: "boom\x1b[2J\x1b[H!"}
+		lines := r.eventLines(ev)
+		joined := strings.Join(lines, "")
+		if strings.Contains(joined, "\x1b[2J") || strings.Contains(joined, "\x1b[H") {
+			t.Errorf("%s: escape-последовательность события осталась в кадре: %q", th.Name, joined)
+		}
+		text := stripSGR(joined)
+		if !strings.Contains(text, "boom") || !strings.Contains(text, "!") {
+			t.Errorf("%s: текст события потерян: %q", th.Name, text)
+		}
+		assertWidth(t, lines, 80)
 	}
 }
 

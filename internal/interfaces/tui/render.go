@@ -137,13 +137,32 @@ func (r *renderer) userLines(text string) []string {
 	return append(out, "")
 }
 
-// assistantLines — ответ ассистента: метка роли и markdown-минимум.
+// assistantLines — ответ ассистента: метка роли и markdown-минимум. Первая
+// строка блока несёт метку роли, поэтому её текст переносится на ширину метки
+// уже остальных: иначе строка выходит за окно и хвост абзаца теряется при
+// сборке кадра. Если метка не оставляет места тексту, она выносится отдельной
+// строкой.
 func (r *renderer) assistantLines(role agent.RoleName, text string) []string {
-	md := r.mdLines(text, r.width-2)
 	label := r.th.Style("["+string(role)+"]", RoleAccent)
-	out := make([]string, 0, len(md)+1)
+	labelW := StringWidth(label) + 1 // метка и пробел после неё
+	standalone := r.width-labelW < 4
+	var md []string
+	if standalone {
+		md = r.mdLines(text, func(int) int { return r.width - 2 })
+	} else {
+		md = r.mdLines(text, func(row int) int {
+			if row == 0 {
+				return r.width - labelW
+			}
+			return r.width - 2
+		})
+	}
+	out := make([]string, 0, len(md)+2)
+	if standalone {
+		out = append(out, Truncate(label, r.width))
+	}
 	for i, ln := range md {
-		if i == 0 {
+		if i == 0 && !standalone {
 			out = append(out, label+" "+ln)
 		} else {
 			out = append(out, "  "+ln)
@@ -153,15 +172,13 @@ func (r *renderer) assistantLines(role agent.RoleName, text string) []string {
 }
 
 // mdLines — минимальный markdown: заголовки, блоки кода, списки, инлайн-код и **жирный**.
-func (r *renderer) mdLines(text string, width int) []string {
-	if width < 8 {
-		width = 8
-	}
+// widthAt(row) возвращает ширину текста очередной строки блока (0 — первая).
+func (r *renderer) mdLines(text string, widthAt func(row int) int) []string {
 	var out []string
 	var code []string
 	inCode := false
 	flushCode := func() {
-		out = append(out, r.codeLines(code, width)...)
+		out = append(out, r.codeLines(code, len(out), widthAt)...)
 		code = nil
 	}
 	for _, ln := range strings.Split(text, "\n") {
@@ -179,7 +196,7 @@ func (r *renderer) mdLines(text string, width int) []string {
 			code = append(code, ln)
 			continue
 		}
-		out = append(out, r.mdLine(ln, width)...)
+		out = append(out, r.mdLine(ln, len(out), widthAt)...)
 	}
 	if inCode {
 		flushCode()
@@ -190,14 +207,15 @@ func (r *renderer) mdLines(text string, width int) []string {
 	return out
 }
 
-// mdLine разворачивает одну строку markdown.
-func (r *renderer) mdLine(ln string, width int) []string {
+// mdLine разворачивает одну строку markdown; base — номер строки блока, с
+// которой начинается вывод этой логической строки.
+func (r *renderer) mdLine(ln string, base int, widthAt func(row int) int) []string {
 	trimmed := strings.TrimLeft(ln, " ")
 	indent := ln[:len(ln)-len(trimmed)]
 	indentW := StringWidth(indent)
 	if heading, ok := headingText(trimmed); ok {
 		var out []string
-		for _, w := range WordWrap(heading, maxInt(4, width-indentW)) {
+		for _, w := range wrapAt(heading, base, indentW, 0, widthAt) {
 			out = append(out, indent+r.th.Bold(r.th.Style(w, RoleAccent)))
 		}
 		return out
@@ -205,20 +223,28 @@ func (r *renderer) mdLine(ln string, width int) []string {
 	if item, ok := bulletText(trimmed); ok {
 		var out []string
 		marker := r.th.Style("• ", RoleAccent)
-		for _, w := range WordWrap(r.inline(item), maxInt(4, width-indentW-2)) {
+		for _, w := range wrapAt(r.inline(item), base, indentW, 2, widthAt) {
 			out = append(out, indent+marker+w)
 		}
 		return out
 	}
-	return WordWrap(r.inline(ln), width)
+	return wrapAt(r.inline(ln), base, 0, 0, widthAt)
+}
+
+// wrapAt переносит текст блока по словам: к ширине очередной строки блока
+// добавляются отступ indent и резерв reserve (рамка блока кода, метка списка).
+func wrapAt(text string, base, indent, reserve int, widthAt func(row int) int) []string {
+	return WordWrapFunc(text, func(row int) int {
+		return maxInt(4, widthAt(base+row)-indent-reserve)
+	})
 }
 
 // codeLines — блок кода: рамка borderMuted, текст toolOutput.
-func (r *renderer) codeLines(lines []string, width int) []string {
+func (r *renderer) codeLines(lines []string, base int, widthAt func(row int) int) []string {
 	bar := r.th.Style("│", RoleBorderMuted)
 	out := make([]string, 0, len(lines))
 	for _, ln := range lines {
-		for _, w := range WordWrap(ln, maxInt(4, width-2)) {
+		for _, w := range wrapAt(ln, base+len(out), 0, 2, widthAt) {
 			out = append(out, bar+" "+r.th.Style(w, RoleToolOutput))
 		}
 	}
@@ -308,9 +334,11 @@ func (r *renderer) toolResultLines(text string) []string {
 }
 
 // eventLines — событие цикла агента (subagent/done/error) с цветами темы.
+// Собранный текст (в него подмешиваются аргументы события) чистится ещё раз:
+// SGR темы сохраняются, чужие escape-последовательности отбрасываются.
 func (r *renderer) eventLines(ev agent.AgentEvent) []string {
 	text := eventText(ev, r.lang, themeStyler{th: r.th})
-	text = strings.Trim(text, "\n")
+	text = strings.Trim(sanitizeText(text), "\n")
 	if text == "" {
 		return nil
 	}

@@ -5,6 +5,53 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Полноэкранный TUI (этап 2a/2b): правки по ревью, раунд 1 — перенос первой строки ответа ассистента, входная кодовая страница Windows, санитизация событий
+## 2026-12-24 — Fullscreen TUI (stage 2a/2b): review fixes, round 1 — assistant block first line wrapping, Windows console input code page, event sanitization
+
+### Русский
+- **Первая строка ответа ассистента** (`render.go`, `width.go`): первая строка блока ассистента несёт метку
+  роли, поэтому её текст переносится на ширину метки уже (`ширина − ширина метки − 1`), а последующие строки —
+  `ширина − 2`; для этого у переноса появился вариант с шириной по номеру строки (`WordWrapFunc`,
+  `wrapLineFunc`), а markdown (`mdLines`, `mdLine`, `codeLines`) считает доступную ширину каждой строки блока.
+  Раньше первая строка абзаца выходила шире окна, `Screen.buildFrame` резал её с «…» и терялось около 14
+  символов текста. Если метка не оставляет места тексту (очень узкое окно), она выносится отдельной строкой;
+  строки блока всегда не шире окна.
+- **Консоль Windows** (`console_windows.go`): `enableUTF8Console` переключает не только выходную, но и входную
+  кодовую страницу (`GetConsoleCP`/`SetConsoleCP`, 65001) и восстанавливает обе в возвращаемой функции
+  очистки — в conhost с CP 866 в raw-режиме ломался ввод кириллицы.
+- **События** (`render.go`, `eventLines`): собранный текст события дополнительно чистится `sanitizeText` (SGR
+  темы сохраняются) — защита в глубину: `eventText` подмешивает поля и аргументы события.
+- **Документация** (`readme.md`, RU+EN): уточнено, что кадр помещается в высоту окна при высоте 6 строк и
+  больше (самый компактный кадр — 6 строк: шапка, строка транскрипта, рамка редактора и футер), а в окне ниже
+  6 строк кадр обрезается по высоте.
+- **Тесты** (`render_test.go`): `TestRenderAssistantFirstLineWidth` — длинный первый абзац ответа ассистента
+  (`strings.Repeat("word ", 30)`): все строки не шире окна, метка роли в первой строке, обрезки «…» нет, ни одно
+  слово не потеряно (ширины 80/60/40/20/12, темы mono и dark); `TestRenderEventSanitized` —
+  escape-последовательности из текста события в кадр не попадают.
+
+### English
+- **Assistant block first line** (`render.go`, `width.go`): the first line of the assistant block carries the
+  role label, so its text is wrapped at the label-aware width (`width − label width − 1`) while the following
+  lines use `width − 2`; wrapping gained a per-row width variant (`WordWrapFunc`, `wrapLineFunc`) and the
+  markdown code (`mdLines`, `mdLine`, `codeLines`) asks for the width of every block row. Previously the first
+  paragraph line was wider than the window, `Screen.buildFrame` truncated it with "…" and about 14 characters of
+  the reply were lost. When the label leaves no room for text (a very narrow window) it moves to its own line;
+  block lines never exceed the window width.
+- **Windows console** (`console_windows.go`): `enableUTF8Console` now also switches the input code page
+  (`GetConsoleCP`/`SetConsoleCP`, 65001) and restores both in the returned cleanup function — in conhost with
+  CP 866 Cyrillic input broke in raw mode.
+- **Events** (`render.go`, `eventLines`): the assembled event text is sanitized again (`sanitizeText`, theme SGR
+  kept) — defense in depth, since `eventText` mixes in event fields and arguments.
+- **Docs** (`readme.md`, RU+EN): clarified that the frame fits the window height at 6 rows and above (the most
+  compact frame is 6 rows: header, a transcript row, the editor frame and the footer), while a window lower than
+  6 rows clips the frame.
+- **Tests** (`render_test.go`): `TestRenderAssistantFirstLineWidth` — a long first paragraph of the assistant
+  reply (`strings.Repeat("word ", 30)`): every line fits the window, the role label is on the first line, there
+  is no "…" truncation and no word is lost (widths 80/60/40/20/12, mono and dark themes);
+  `TestRenderEventSanitized` — escape sequences from the event text never reach the frame.
+
+---
+
 ## 2026-12-24 — Полноэкранный TUI (этап 2a/2b): правки по ревью — широкие руны в оверлее, гигиена вывода, лимиты высоты
 ## 2026-12-24 — Fullscreen TUI (stage 2a/2b): review fixes — wide runes in the overlay, output hygiene, height limits
 

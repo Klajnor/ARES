@@ -129,12 +129,17 @@ func applySGR(active, esc string) string {
 // строк исходного текста, широкие символы и уже вставленные SGR-последовательности
 // (они не разрываются и не занимают колонок; разорванный стиль продолжается).
 func WordWrap(text string, width int) []string {
-	if width < 1 {
-		width = 1
-	}
+	return WordWrapFunc(text, func(int) int { return width })
+}
+
+// WordWrapFunc — то же, что WordWrap, но ширину каждой строки результата
+// (0 — первая) спрашивает у widthAt: блоку с префиксом (метка роли) первая
+// строка нужна уже остальных, иначе префикс выводит её за пределы окна.
+func WordWrapFunc(text string, widthAt func(row int) int) []string {
 	out := make([]string, 0, 4)
 	for _, line := range strings.Split(text, "\n") {
-		out = append(out, wrapLine(line, width)...)
+		base := len(out)
+		out = append(out, wrapLineFunc(line, func(row int) int { return widthAt(base + row) })...)
 	}
 	if len(out) == 0 {
 		out = append(out, "")
@@ -142,8 +147,9 @@ func WordWrap(text string, width int) []string {
 	return out
 }
 
-// wrapLine переносит одну строку (без переводов строки).
-func wrapLine(line string, width int) []string {
+// wrapLineFunc переносит одну строку (без переводов строки), спрашивая ширину
+// очередной строки результата (0 — первая) у widthAt.
+func wrapLineFunc(line string, widthAt func(row int) int) []string {
 	atoms := splitAtoms(line)
 	if len(atoms) == 0 {
 		return []string{""}
@@ -186,6 +192,14 @@ func wrapLine(line string, width int) []string {
 	}
 
 	var rows [][]int
+	// rowWidth — ширина строки результата, которую сейчас заполняем.
+	rowWidth := func() int {
+		w := widthAt(len(rows))
+		if w < 1 {
+			w = 1
+		}
+		return w
+	}
 	cur := []int{}
 	curW := 0
 	curStart := -1
@@ -209,7 +223,7 @@ func wrapLine(line string, width int) []string {
 		if curStart >= 0 {
 			need += ch.spaces
 		}
-		if curW+need <= width {
+		if curW+need <= rowWidth() {
 			if curStart >= 0 && ch.spaces > 0 {
 				for k := ch.lo - ch.spaces; k < ch.lo; k++ {
 					cur = append(cur, k)
@@ -223,13 +237,13 @@ func wrapLine(line string, width int) []string {
 		if curStart >= 0 {
 			flush()
 		}
-		if ch.width <= width {
+		if ch.width <= rowWidth() {
 			addRange(ch.lo, ch.hi)
 			continue
 		}
 		// Слово шире строки — рвём посимвольно.
 		for k := ch.lo; k < ch.hi; k++ {
-			if atoms[k].width > 0 && curW+atoms[k].width > width && curStart >= 0 {
+			if atoms[k].width > 0 && curW+atoms[k].width > rowWidth() && curStart >= 0 {
 				flush()
 			}
 			addRange(k, k+1)

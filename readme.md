@@ -142,7 +142,9 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   статусом последнего действия; кадр выводится синхронно (`ESC[?2026h/l`), перерисовываются только
   изменившиеся строки, полная перерисовка — при изменении размера окна и по Ctrl+L. Размер окна
   опрашивается не чаще раза в 400 мс (на Unix это fork+exec `stty`), а на низком терминале редактор и
-  попап подсказок сжимаются, чтобы кадр целиком помещался в высоту окна.
+  попап подсказок сжимаются, чтобы кадр помещался в высоту окна. Самый компактный кадр занимает 6 строк
+  (шапка, строка транскрипта, рамка редактора в 3 строки и футер): при высоте окна 6 строк и больше кадр
+  помещается целиком, а в окне ниже 6 строк он обрезается по высоте.
 - **Подсказки слеш-команд**: ввод `/` открывает попап (фильтр по префиксу и fuzzy-подпоследовательности,
   до 8 строк); Up/Down — выбор, Tab или Enter — подставить (Enter при открытом попапе не отправляет
   сообщение), Esc — закрыть; для `/use` подсказываются id сессий, для `/knowledge` — id заметок; в футере
@@ -349,7 +351,9 @@ and tests keep the line-based mode.
   action status; frames are written as a synchronized update (`ESC[?2026h/l`), only changed rows are redrawn,
   a full redraw happens on resize and on Ctrl+L. The window size is polled at most every 400 ms (on Unix
   that is a fork+exec of `stty`), and on a short terminal the editor and the suggestion popup shrink so the
-  frame always fits the window height.
+  frame fits the window height: the most compact frame is 6 rows (header, a transcript row, the editor frame
+  with its two borders and an input row, and the footer), so a window of 6 rows or more always fits, while a
+  lower window clips the frame.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
   Up/Down select, Tab or Enter accept (Enter with an open popup does not send the message), Esc closes; `/use`
   suggests session ids, `/knowledge` suggests note ids; the footer shows the selected command description.
