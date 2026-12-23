@@ -86,7 +86,8 @@ func runTrialIn(rootDir string, args []string, out io.Writer) int {
 			fmt.Fprintln(out, t("trial.usage"))
 			return 1
 		}
-		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n%s\n", t("trial.usage"))
+		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.unknownArg", strings.Join(args, " "), "ares trial status|build|start|rollback"))
+		fmt.Fprintln(os.Stderr, t("trial.usage"))
 		return 1
 	}
 	if action == "help" {

@@ -25,6 +25,9 @@ Newest entries first. Every entry is bilingual RU + EN.
   `--workspace <рабочая папка>` (явно переданные args не меняются); при провале `go build` устаревший
   тестовый бинарник удаляется; отчёт `build` всегда содержит обе проверки (`--version` и `doctor --json`),
   а без go — фазу `failed` и пути; `ares trial` использует общий `printErr`.
+- **Вывод `ares trial` при неверной подкоманде**: текст использования печатается отдельной строкой, а сообщение
+  об ошибке формируется через `cli.error.unknownArg` — без `%!s(MISSING)` (раньше в формат `cli.error.prefix`
+  передавался один аргумент вместо двух).
 - **Тесты**: `internal/trial` (15 функций), `internal/gobin`, `internal/tools/builtin` (`self_trial`),
   `internal/cli` (`ares trial`), матрица ролей.
 
@@ -45,6 +48,9 @@ Newest entries first. Every entry is bilingual RU + EN.
   `--workspace <workspace dir>` (explicit args are left untouched); a failed `go build` removes the stale
   trial binary; the `build` report always contains both checks (`--version` and `doctor --json`), and with no
   Go SDK reports phase `failed` with paths; `ares trial` now uses the shared `printErr`.
+- **`ares trial` usage on a wrong subcommand**: the usage text is printed on its own line and the error message
+  is built via `cli.error.unknownArg` — no `%!s(MISSING)` any more (the `cli.error.prefix` format used to
+  receive one argument instead of two).
 - **Tests**: `internal/trial` (15 functions), `internal/gobin`, `internal/tools/builtin` (`self_trial`),
   `internal/cli` (`ares trial`), role matrix.
 
