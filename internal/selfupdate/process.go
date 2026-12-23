@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -37,6 +39,29 @@ func (e *ExitError) Error() string {
 
 // ErrTimeout — процесс не уложился в таймаут и был убит.
 var ErrTimeout = errors.New("таймаут выполнения команды")
+
+// FindGoBinary ищет бинарник go: PATH → GOROOT/bin → стандартные каталоги установки.
+// Пустая строка означает, что Go не найден.
+func FindGoBinary() string {
+	if p, err := exec.LookPath("go"); err == nil {
+		return p
+	}
+	candidates := []string{}
+	if goroot := os.Getenv("GOROOT"); goroot != "" {
+		candidates = append(candidates, filepath.Join(goroot, "bin", "go.exe"), filepath.Join(goroot, "bin", "go"))
+	}
+	if runtime.GOOS == "windows" {
+		candidates = append(candidates, `C:\Program Files\Go\bin\go.exe`, `C:\Go\bin\go.exe`)
+	} else {
+		candidates = append(candidates, "/usr/local/go/bin/go", "/usr/bin/go")
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
 
 // RunProcess запускает процесс без shell в каталоге cwd с таймаутом на всё выполнение.
 // По таймауту процесс (и его дерево) убивается; stdout/stderr остаются доступны в CmdResult.
