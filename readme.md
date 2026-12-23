@@ -159,6 +159,10 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]`; веб: `ares
 `distribution` (откуда собран АРЭС), `origin`, `owner/repo`, git URL, `file://` или локальный путь.
 Сборка с происхождением: `scripts/build.ps1` (`-ldflags -X ares/internal/buildinfo.*`); без ldflags
 Repository/Upstream/Version/Commit выводятся из git и `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO`.
+Пробный запуск новой сборки: `ares trial status|build|start|rollback` (или тул `self_trial`) — `build` собирает
+тестовый бинарник `bin/ares-trial(.exe)` с провенансом и проверяет его (`--version`, `doctor --json`), `start`
+запускает его отдельным процессом в новом окне консоли, `rollback` останавливает процесс и удаляет тестовый
+бинарник. Рабочая сборка `bin/ares(.exe)` не затрагивается; состояние — `bin/ares-trial.json`.
 
 ### Документация и тесты
 - `AGENTS.md` — правила для агентов (на английском).
@@ -319,6 +323,10 @@ Evolution goes through a branch: `self_branch(create)` → edits (`self_write`) 
 `distribution` (where ARES was built from), `origin`, `owner/repo`, git URL, `file://` or local path.
 Provenance build: `scripts/build.ps1` (`-ldflags -X ares/internal/buildinfo.*`); without ldflags
 Repository/Upstream/Version/Commit are derived from git and `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO`.
+Trial run of a new build: `ares trial status|build|start|rollback` (or the `self_trial` tool) — `build` compiles
+the trial binary `bin/ares-trial(.exe)` with provenance and health-checks it (`--version`, `doctor --json`),
+`start` launches it as a separate process in a new console window, `rollback` stops the process and removes the
+trial binary. The production binary `bin/ares(.exe)` is never touched; state lives in `bin/ares-trial.json`.
 
 ### Documentation and tests
 - `AGENTS.md` — agent rules (English).
