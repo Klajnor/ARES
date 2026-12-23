@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -49,6 +50,24 @@ func makeLegacyRepo(t *testing.T) string {
 		}
 	}
 	return root
+}
+
+// assertNoAdoptResidue проверяет, что в dir не осталось временных путей переноса
+// (.adopt-….tmp), которые могли бы выглядеть как перенесённый элемент.
+func assertNoAdoptResidue(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return
+		}
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".adopt-") {
+			t.Errorf("остался временный путь переноса: %s", filepath.Join(dir, entry.Name()))
+		}
+	}
 }
 
 func TestDefaultSettingsDirAresHome(t *testing.T) {
@@ -207,6 +226,9 @@ func TestAdoptLegacySettingsCopiesMissingItems(t *testing.T) {
 		}
 	}
 
+	// Временных путей переноса в каталоге настроек не осталось.
+	assertNoAdoptResidue(t, settingsDir)
+
 	// Повторный вызов ничего не делает.
 	again, err := AdoptLegacySettings(settingsDir, root)
 	if err != nil {
@@ -326,6 +348,102 @@ func TestApplySettingsAresHomeEnv(t *testing.T) {
 	if got := os.Getenv("ARES_TEST_SETTING_ENV"); got != "from-root" {
 		t.Errorf("ARES_TEST_SETTING_ENV = %q, want %q", got, "from-root")
 	}
+}
+
+// TestApplySettingsAdoptErrorFallsBackToRoot: если перенос старых настроек невозможен
+// (каталог настроек — обычный файл, поэтому mkdir/копирование падают на любой ОС),
+// ApplySettings фолбэчится на корень репозитория, ничего не оставляет в каталоге настроек,
+// а после устранения причины следующий запуск переносит настройки целиком.
+func TestApplySettingsAdoptErrorFallsBackToRoot(t *testing.T) {
+	root := makeLegacyRepo(t)
+	unsetEnv(t, "ARES_TEST_SETTING_ENV")
+
+	base := t.TempDir()
+	settingsPath := filepath.Join(base, "settings")
+	if err := os.WriteFile(settingsPath, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res := ApplySettings(root, map[string]string{"ARES_HOME": settingsPath}, "")
+	if res.AdoptErr == nil {
+		t.Fatal("ожидалась ошибка переноса: каталог настроек — обычный файл")
+	}
+	if res.Target != settingsPath {
+		t.Errorf("Target = %q, want %q", res.Target, settingsPath)
+	}
+	if res.SettingsDir != root {
+		t.Errorf("SettingsDir = %q, want фолбэк на rootDir %q", res.SettingsDir, root)
+	}
+	if len(res.Adopted) != 0 {
+		t.Errorf("Adopted = %v, want пусто", res.Adopted)
+	}
+	// Каталог настроек не тронут, временных путей переноса рядом нет.
+	got, err := os.ReadFile(settingsPath)
+	if err != nil || string(got) != "not a directory" {
+		t.Errorf("файл на месте каталога настроек изменён: %q, err=%v", got, err)
+	}
+	assertNoAdoptResidue(t, base)
+	// Фолбэк по-старому: .env из корня репозитория всё равно загружен.
+	if got := os.Getenv("ARES_TEST_SETTING_ENV"); got != "from-root" {
+		t.Errorf("ARES_TEST_SETTING_ENV = %q, want %q", got, "from-root")
+	}
+
+	// Причина ошибки устранена → следующий запуск переносит все элементы целиком.
+	if err := os.Remove(settingsPath); err != nil {
+		t.Fatal(err)
+	}
+	second := ApplySettings(root, map[string]string{"ARES_HOME": settingsPath}, "")
+	if second.AdoptErr != nil {
+		t.Fatalf("повторный перенос: %v", second.AdoptErr)
+	}
+	if want := []string{".env", "roles.json", "data"}; !reflect.DeepEqual(second.Adopted, want) {
+		t.Errorf("повторный Adopted = %v, want %v", second.Adopted, want)
+	}
+	if second.SettingsDir != settingsPath {
+		t.Errorf("SettingsDir = %q, want %q", second.SettingsDir, settingsPath)
+	}
+	for _, rel := range []string{".env", "roles.json", filepath.Join("data", "nested", "deeper", "leaf.md")} {
+		if _, err := os.Stat(filepath.Join(settingsPath, rel)); err != nil {
+			t.Errorf("после повтора не перенесён %s: %v", rel, err)
+		}
+	}
+	assertNoAdoptResidue(t, settingsPath)
+}
+
+// TestAdoptLegacySettingsPartialCopyLeavesNoDestination: ошибка копирования в середине data
+// не оставляет в каталоге настроек частично скопированный data — иначе следующий запуск счёл бы
+// его уже перенесённым и работал бы с обрезанными данными.
+func TestAdoptLegacySettingsPartialCopyLeavesNoDestination(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("на Windows права на каталог не запрещают чтение")
+	}
+	root := makeLegacyRepo(t)
+	// Недоступный вложенный каталог источника: data скопируется частично.
+	nested := filepath.Join(root, "data", "nested")
+	if err := os.Chmod(nested, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(nested, 0o755) })
+	if _, err := os.ReadDir(nested); err == nil {
+		t.Skip("каталог остаётся читаемым (root?) — принудительная ошибка невозможна")
+	}
+
+	settingsDir := filepath.Join(t.TempDir(), "settings")
+	adopted, err := AdoptLegacySettings(settingsDir, root)
+	if err == nil {
+		t.Fatal("ожидалась ошибка копирования data")
+	}
+	if want := []string{".env", "roles.json"}; !reflect.DeepEqual(adopted, want) {
+		t.Errorf("adopted = %v, want %v", adopted, want)
+	}
+	// .env и roles.json перенесены целиком, data отсутствует — как и временные пути.
+	if _, err := os.Stat(filepath.Join(settingsDir, ".env")); err != nil {
+		t.Errorf(".env должен быть перенесён: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(settingsDir, "data")); !os.IsNotExist(err) {
+		t.Errorf("частично скопированный data не должен оставаться: err=%v", err)
+	}
+	assertNoAdoptResidue(t, settingsDir)
 }
 
 func TestLoadSettingsDotEnvPrecedence(t *testing.T) {

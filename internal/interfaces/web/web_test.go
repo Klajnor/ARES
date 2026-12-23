@@ -91,8 +91,10 @@ func newTestEnv(t *testing.T, lang string, scripts map[agent.RoleName][]fakeStep
 	dataDir := filepath.Join(t.TempDir(), "data")
 	ws := t.TempDir()
 	env := map[string]string{
-		"AI_API_KEY":     "",
-		"ARES_DATA_DIR":  dataDir,
+		"AI_API_KEY":    "",
+		"ARES_DATA_DIR": dataDir,
+		// ARES_HOME изолирует каталог настроек от реального ~/.ares: тест не зависит от машины.
+		"ARES_HOME":      filepath.Join(t.TempDir(), "ares-home"),
 		"ARES_LANG":      lang,
 		"ARES_MODEL":     "test-model",
 		"ARES_BASE_URL":  "http://127.0.0.1:1",
@@ -698,8 +700,10 @@ func newBlockingEnv(t *testing.T, llmClient *blockingLLM) *app.Runtime {
 		t.Fatal(err)
 	}
 	env := map[string]string{
-		"AI_API_KEY":     "",
-		"ARES_DATA_DIR":  filepath.Join(t.TempDir(), "data"),
+		"AI_API_KEY":    "",
+		"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data"),
+		// ARES_HOME изолирует каталог настроек от реального ~/.ares: тест не зависит от машины.
+		"ARES_HOME":      filepath.Join(t.TempDir(), "ares-home"),
 		"ARES_LANG":      "en",
 		"ARES_MODEL":     "test-model",
 		"ARES_BASE_URL":  "http://127.0.0.1:1",

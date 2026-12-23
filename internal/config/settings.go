@@ -1,10 +1,12 @@
 package config
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // SettingsDirName — имя каталога настроек пользователя (~/.ares).
@@ -56,7 +58,9 @@ func IsRepoDir(dir string) bool {
 //
 // Правила: копируются только отсутствующие в приёмнике элементы; источник не изменяется
 // и не удаляется; повторный вызов ничего не делает. Возвращает имена скопированных элементов.
-// No-op, если каталоги совпадают или rootDir не является репозиторием ARES.
+// Каждый элемент переносится атомарно: при ошибке в каталоге настроек не остаётся его частной
+// копии, поэтому следующий запуск повторит перенос. No-op, если каталоги совпадают или rootDir
+// не является репозиторием ARES.
 func AdoptLegacySettings(settingsDir, rootDir string) ([]string, error) {
 	if strings.TrimSpace(settingsDir) == "" || strings.TrimSpace(rootDir) == "" {
 		return nil, nil
@@ -75,24 +79,54 @@ func AdoptLegacySettings(settingsDir, rootDir string) ([]string, error) {
 		if err != nil {
 			continue // в корне репозитория такого элемента нет
 		}
-		if _, err := os.Stat(dst); err == nil {
+		// Lstat, а не Stat: битая симлинк-ссылка в приёмнике — это тоже «уже есть»,
+		// иначе перенос каждый раз падал бы на занятом пути.
+		if _, err := os.Lstat(dst); err == nil {
 			continue // в каталоге настроек уже есть — не перезаписываем
 		}
-		if info.IsDir() {
-			err = copyDir(src, dst)
-		} else {
-			mode := os.FileMode(0o644)
-			if name == ".env" {
-				mode = 0o600 // .env содержит секреты
-			}
-			err = copyFile(src, dst, mode)
-		}
-		if err != nil {
+		if err := adoptLegacyElement(src, dst, name, info.IsDir()); err != nil {
 			return adopted, err
 		}
 		adopted = append(adopted, name)
 	}
 	return adopted, nil
+}
+
+// adoptLegacyElement переносит один элемент настроек атомарно: копирует его во временный путь
+// рядом с dst и переименовывает в dst только после успешного копирования. При ошибке временный
+// путь удаляется, поэтому частично скопированный элемент никогда не появляется в каталоге
+// настроек (иначе следующий запуск счёл бы его уже перенесённым и работал бы с обрезанными
+// данными). dst должен отсутствовать — это проверяет вызывающая сторона.
+func adoptLegacyElement(src, dst, name string, isDir bool) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return fmt.Errorf("adopt %s: %w", name, err)
+	}
+	staging := stagingPath(dst)
+	var err error
+	if isDir {
+		err = copyDir(src, staging)
+	} else {
+		mode := os.FileMode(0o644)
+		if name == ".env" {
+			mode = 0o600 // .env содержит секреты
+		}
+		err = copyFile(src, staging, mode)
+	}
+	if err == nil {
+		// staging лежит в том же каталоге, что и dst, поэтому Rename атомарен.
+		err = os.Rename(staging, dst)
+	}
+	if err != nil {
+		_ = os.RemoveAll(staging) // best-effort: не оставляем мусор в каталоге настроек
+		return fmt.Errorf("adopt %s: %w", name, err)
+	}
+	return nil
+}
+
+// stagingPath — уникальный временный путь рядом с dst (в том же каталоге, чтобы os.Rename
+// не выходил за пределы файловой системы).
+func stagingPath(dst string) string {
+	return fmt.Sprintf("%s.adopt-%d-%d.tmp", dst, os.Getpid(), time.Now().UnixNano())
 }
 
 // copyFile копирует файл src в dst с правами mode, создавая родительские каталоги.

@@ -111,7 +111,13 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 	}
 	rolesCfg := opts.Roles
 	if rolesCfg == nil {
-		loaded, err := roles.Load(opts.Config, opts.Ctx.RootDir, opts.Env, roles.ToolNames(opts.Tools))
+		// roles.json ищется в каталоге настроек (<settingsDir>/roles.json); если он не задан,
+		// поведение прежнее — поиск от корня репозитория ARES.
+		settingsDir := strings.TrimSpace(opts.Config.SettingsDir)
+		if settingsDir == "" {
+			settingsDir = opts.Ctx.RootDir
+		}
+		loaded, err := roles.Load(opts.Config, settingsDir, opts.Env, roles.ToolNames(opts.Tools))
 		if err != nil {
 			return nil, err
 		}
