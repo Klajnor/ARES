@@ -67,8 +67,35 @@ func parseWorkspaceProjectFlags(args []string, usage string) (workspace string, 
 }
 
 func runTUI(args []string, rootDir, settingsDir string) int {
-	usage := "ares [tui] [--workspace <dir>] [--project <name>]..."
-	workspace, projects, help, err := parseWorkspaceProjectFlags(args, usage)
+	usage := t("cli.tui.usage")
+	// Режим и тема TUI: --line (построчный), --theme dark|light|mono;
+	// остальные аргументы разбираются как --workspace/--project.
+	opts := tui.Options{RootDir: rootDir, SettingsDir: settingsDir}
+	rest := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--line":
+			opts.TUI = "line"
+		case arg == "--theme" || strings.HasPrefix(arg, "--theme="):
+			val, ok := flagInlineOrNext(arg, args, &i)
+			if !ok || val == "" {
+				printErr(fmt.Errorf("%s", t("cli.error.flagValue", "--theme")))
+				return 1
+			}
+			theme := strings.ToLower(strings.TrimSpace(val))
+			switch theme {
+			case "dark", "light", "mono":
+				opts.Theme = theme
+			default:
+				printErr(fmt.Errorf("%s", t("cli.error.theme", val)))
+				return 1
+			}
+		default:
+			rest = append(rest, arg)
+		}
+	}
+	workspace, projects, help, err := parseWorkspaceProjectFlags(rest, usage)
 	if err != nil {
 		printErr(err)
 		return 1
@@ -78,7 +105,9 @@ func runTUI(args []string, rootDir, settingsDir string) int {
 		return 0
 	}
 	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
-	return tui.Run(tui.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: workspace, Projects: projects})
+	opts.RootDir, opts.SettingsDir = rootDir, settingsDir
+	opts.Workspace, opts.Projects = workspace, projects
+	return tui.Run(opts)
 }
 
 type webArgs struct {

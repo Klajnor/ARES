@@ -32,9 +32,36 @@ type Options struct {
 	LLMFactory func(role agent.RoleName, model string) agent.LlmLike
 	// SettingsDir — каталог настроек (обычно ~/.ares); пусто = config.SettingsDir(rootDir, env).
 	SettingsDir string
+	// TUI — режим интерфейса: "" | "auto" (полноэкранный на настоящем терминале),
+	// "line" (построчный) или "full" (полноэкранный; на не-TTY остаётся line).
+	TUI string
+	// Theme — тема полноэкранного TUI: "" (ARES_THEME или dark) | dark | light | mono.
+	Theme string
+	// Terminal — инъекция терминала (тесты). Не nil — включает полноэкранный режим.
+	Terminal Terminal
 }
 
-// Run запускает line-based TUI-чат. Возвращает код выхода.
+// fullscreenEnabled выбирает полноэкранный режим: явный Terminal (тесты) или
+// настоящий терминал на вводе и выводе при разрешающем режиме.
+// На не-TTY (пайпы, файлы, NUL) полноэкранный режим не включается никогда.
+func fullscreenEnabled(opts Options, in io.Reader, out io.Writer, env map[string]string) bool {
+	if opts.Terminal != nil {
+		return true
+	}
+	mode := strings.ToLower(strings.TrimSpace(opts.TUI))
+	if mode == "" && env != nil {
+		mode = strings.ToLower(strings.TrimSpace(env["ARES_TUI"]))
+	}
+	if mode == "line" {
+		return false
+	}
+	// Режим "auto"/"full"/"fullscreen" и неизвестное значение ведут себя
+	// одинаково: полноэкранный режим только на настоящем терминале.
+	return isTerminalReader(in) && IsTerminal(out)
+}
+
+// Run запускает TUI-чат (полноэкранный на терминале, line-based иначе).
+// Возвращает код выхода.
 func Run(opts Options) int {
 	in := opts.In
 	if in == nil {
@@ -86,6 +113,14 @@ func Run(opts Options) int {
 		return 1
 	}
 	lang := i18n.Normalize(rt.Config.Lang)
+	if fullscreenEnabled(opts, in, out, env) {
+		return runFullscreen(opts, rt, lang, env, errOut)
+	}
+	return runLine(rt, lang, env, in, out, errOut)
+}
+
+// runLine — построчный (line-based) TUI-чат.
+func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, out, errOut io.Writer) int {
 	color := ColorEnabled(IsTerminal(out), env)
 	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
 

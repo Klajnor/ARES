@@ -204,8 +204,11 @@ func (d *Decoder) decodeByte(b byte) Key {
 	switch {
 	case b == 0x1b:
 		return d.decodeEsc()
-	case b == '\r' || b == '\n':
+	case b == '\r':
 		return Key{Kind: KeyEnter}
+	case b == '\n':
+		// В raw-режиме Enter приходит как CR; LF — это Ctrl+J (перенос строки).
+		return Key{Kind: KeyEnter, Ctrl: true, Rune: 'j'}
 	case b == '\t':
 		return Key{Kind: KeyTab}
 	case b == 0x7f || b == 0x08:

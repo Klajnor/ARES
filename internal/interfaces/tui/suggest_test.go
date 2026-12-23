@@ -1,0 +1,282 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func commandNames(specs []CommandSpec) []string {
+	out := make([]string, 0, len(specs))
+	for _, s := range specs {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
+// TestFilterCommands: пустой запрос — весь реестр, префикс выше подпоследовательности.
+func TestFilterCommands(t *testing.T) {
+	cases := []struct {
+		query string
+		want  []string
+	}{
+		{"", []string{"help", "new", "sessions", "use", "knowledge", "projects", "quit"}},
+		{"he", []string{"help"}},
+		{"HE", []string{"help"}},
+		{"us", []string{"use"}},
+		{"s", []string{"sessions", "use", "projects"}},
+		{"se", []string{"sessions", "use"}},
+		{"kn", []string{"knowledge"}},
+		{"pro", []string{"projects"}},
+		{"zzz", nil},
+	}
+	for _, tc := range cases {
+		got := commandNames(FilterCommands(tc.query))
+		if len(got) != len(tc.want) {
+			t.Errorf("FilterCommands(%q) = %v, want %v", tc.query, got, tc.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Errorf("FilterCommands(%q)[%d] = %q, want %q", tc.query, i, got[i], tc.want[i])
+			}
+		}
+	}
+}
+
+// TestCommandHelpLines: справка строится из реестра и локализуется.
+func TestCommandHelpLines(t *testing.T) {
+	en := strings.Join(CommandHelpLines("en"), "\n")
+	ru := strings.Join(CommandHelpLines("ru"), "\n")
+	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/knowledge [query]", "/projects", "/quit", "show this help"} {
+		if !strings.Contains(en, want) {
+			t.Errorf("справка (en) без %q:\n%s", want, en)
+		}
+	}
+	for _, want := range []string{"/use <id>", "эта справка", "новая сессия", "выход"} {
+		if !strings.Contains(ru, want) {
+			t.Errorf("справка (ru) без %q:\n%s", want, ru)
+		}
+	}
+	if _, ok := FindCommand("USE"); !ok {
+		t.Error("FindCommand должен игнорировать регистр")
+	}
+	if _, ok := FindCommand("nope"); ok {
+		t.Error("неизвестная команда не должна находиться")
+	}
+}
+
+// TestSuggestCommands: попап по префиксу, выбор и применение.
+func TestSuggestCommands(t *testing.T) {
+	s := NewSuggest()
+	noArgs := func(string) []string { return nil }
+
+	s.Update("/", noArgs)
+	if !s.Visible() || s.Mode() != suggestCommands {
+		t.Fatalf("«/» должен открывать попап команд: mode=%d visible=%v", s.Mode(), s.Visible())
+	}
+	if len(s.Items()) != len(CommandSpecs()) {
+		t.Errorf("пунктов = %d, want %d", len(s.Items()), len(CommandSpecs()))
+	}
+	s.Update("/hel", noArgs)
+	if !s.Visible() || len(s.Items()) != 1 {
+		t.Fatalf("«/hel»: %+v", s.Items())
+	}
+	apply, ok := s.Accept()
+	if !ok || apply != "/help " {
+		t.Errorf("Accept = %q, %v; want «/help »", apply, ok)
+	}
+	// Полностью набранная команда — попап закрыт.
+	s.Update("/help", noArgs)
+	if s.Visible() {
+		t.Errorf("точное совпадение не должно показывать попап: %+v", s.Items())
+	}
+	if s.UsageHint() != "/help" {
+		t.Errorf("UsageHint = %q", s.UsageHint())
+	}
+	// Неизвестная команда — попап по фильтру.
+	s.Update("/us", noArgs)
+	if !s.Visible() || s.Items()[0].Apply != "/use " {
+		t.Errorf("«/us» = %+v", s.Items())
+	}
+	// Пробел после имени — попап команд закрывается, usage остаётся в подсказке.
+	s.Update("/use ", noArgs)
+	if s.Visible() {
+		t.Errorf("после пробела попап команд не нужен: %+v", s.Items())
+	}
+	if s.UsageHint() != "/use <id>" {
+		t.Errorf("UsageHint после пробела = %q", s.UsageHint())
+	}
+	// Move по кругу.
+	s.Update("/", noArgs)
+	s.Move(-1)
+	if s.SelectedIndex() != len(s.Items())-1 {
+		t.Errorf("Move(-1) = %d", s.SelectedIndex())
+	}
+	s.Move(1)
+	if s.SelectedIndex() != 0 {
+		t.Errorf("Move(1) = %d", s.SelectedIndex())
+	}
+	s.Reset()
+	if s.Visible() || s.UsageHint() != "" {
+		t.Error("Reset должен закрывать попап")
+	}
+}
+
+// TestSuggestArgs: подсказка аргумента /use (id сессий) с фильтром по префиксу.
+func TestSuggestArgs(t *testing.T) {
+	cands := []string{"s-abc123", "s-def456", "s-abc999"}
+	argFn := func(cmd string) []string {
+		if cmd != "use" {
+			return nil
+		}
+		return cands
+	}
+	s := NewSuggest()
+	s.Update("/use ", argFn)
+	if !s.Visible() || s.Mode() != suggestArgs {
+		t.Fatalf("«/use » должен показывать кандидатов: mode=%d items=%+v", s.Mode(), s.Items())
+	}
+	if len(s.Items()) != 3 {
+		t.Errorf("кандидатов = %d, want 3", len(s.Items()))
+	}
+	if apply, _ := s.Accept(); apply != "/use s-abc123" {
+		t.Errorf("Accept = %q", apply)
+	}
+	s.Update("/use s-abc", argFn)
+	if len(s.Items()) != 2 {
+		t.Errorf("фильтр по префиксу: %+v", s.Items())
+	}
+	s.Move(1)
+	if apply, _ := s.Accept(); apply != "/use s-abc999" {
+		t.Errorf("Accept после Move = %q", apply)
+	}
+	// Нет совпадений — попап закрыт, но usage остаётся в подсказке.
+	s.Update("/use zzz", argFn)
+	if s.Visible() {
+		t.Errorf("нет совпадений — попап не нужен: %+v", s.Items())
+	}
+	if s.UsageHint() != "/use <id>" {
+		t.Errorf("UsageHint = %q", s.UsageHint())
+	}
+	// Не-команда и многострочный ввод отключают попап.
+	s.Update("привет", argFn)
+	if s.Visible() {
+		t.Error("обычный текст не должен открывать попап")
+	}
+	s.Update("/use \n", argFn)
+	if s.Visible() {
+		t.Error("многострочный ввод не должен открывать попап")
+	}
+}
+
+// TestSuggestLines: рендер попапа, подсветка выбранного, прокрутка.
+func TestSuggestLines(t *testing.T) {
+	th := NewTheme("mono", nil)
+	s := NewSuggest()
+	cands := make([]string, 0, 20)
+	for i := 0; i < 20; i++ {
+		cands = append(cands, fmt.Sprintf("sess-%02d", i))
+	}
+	s.Update("/use ", func(string) []string { return cands })
+	lines := s.Lines(40, th, "en")
+	if len(lines) != suggestRows {
+		t.Fatalf("строк попапа = %d, want %d", len(lines), suggestRows)
+	}
+	for _, ln := range lines {
+		if w := StringWidth(ln); w != 40 {
+			t.Errorf("строка попапа шириной %d: %q", w, ln)
+		}
+	}
+	if !strings.Contains(strings.Join(lines, "\n"), "sess-00") {
+		t.Error("первый кандидат не отрисован")
+	}
+	if !strings.Contains(lines[len(lines)-1], "↓") {
+		t.Errorf("нет индикатора прокрутки вниз: %q", lines[len(lines)-1])
+	}
+	// Уходим в конец списка — окно прокручивается.
+	for i := 0; i < len(cands)-1; i++ {
+		s.Move(1)
+	}
+	lines = s.Lines(40, th, "en")
+	if !strings.Contains(lines[0], "↑") {
+		t.Errorf("нет индикатора прокрутки вверх: %q", lines[0])
+	}
+	if !strings.Contains(strings.Join(lines, "\n"), "sess-19") {
+		t.Errorf("последний кандидат не виден: %q", lines)
+	}
+	// Описание выбранной команды — в подсказке футера.
+	s2 := NewSuggest()
+	s2.Update("/hel", func(string) []string { return nil })
+	if got := s2.FooterHint("en"); got != "show this help" {
+		t.Errorf("FooterHint = %q", got)
+	}
+	if got := s2.FooterHint("ru"); got != "эта справка" {
+		t.Errorf("FooterHint (ru) = %q", got)
+	}
+	// Попап команд с цветом содержит SGR.
+	dark := NewTheme("dark", map[string]string{})
+	colored := s2.Lines(40, dark, "en")
+	if len(colored) != 1 || !strings.Contains(colored[0], "\x1b[") {
+		t.Errorf("цветной попап: %q", colored)
+	}
+}
+
+// TestOverlayMarkerWideAtom: маркер прокрутки занимает одну колонку и не меняет
+// ширину строки, даже если попадает на широкий символ (две колонки).
+func TestOverlayMarkerWideAtom(t *testing.T) {
+	line := "abc😀defg" // 😀 занимает колонки 3 и 4, всего 9 колонок
+	if w := StringWidth(line); w != 9 {
+		t.Fatalf("ширина строки = %d, ожидалось 9", w)
+	}
+	cases := []struct {
+		name string
+		col  int
+		want string
+	}{
+		{"начало широкого атома", 3, "abc↓ defg"},
+		{"середина широкого атома", 4, "abc ↓defg"},
+		{"первая колонка", 0, "↓bc😀defg"},
+		{"последняя колонка", 8, "abc😀def↓"},
+	}
+	for _, tc := range cases {
+		got := overlayMarker(line, "↓", tc.col)
+		if got != tc.want {
+			t.Errorf("%s: overlayMarker = %q, ожидалось %q", tc.name, got, tc.want)
+		}
+		if w := StringWidth(got); w != StringWidth(line) {
+			t.Errorf("%s: ширина строки = %d, ожидалось %d (%q)", tc.name, w, StringWidth(line), got)
+		}
+	}
+}
+
+// TestSuggestLinesWideLabels: строки попапа с широкими символами сохраняют
+// ширину и при индикаторах прокрутки ↑/↓.
+func TestSuggestLinesWideLabels(t *testing.T) {
+	th := NewTheme("mono", nil)
+	for _, width := range []int{20, 21, 40} {
+		s := NewSuggest()
+		s.mode = suggestCommands
+		for i := 0; i < 12; i++ {
+			s.items = append(s.items, SuggestItem{
+				Label: strings.Repeat("😀", 3) + fmt.Sprintf("%02d", i),
+				Desc:  "описание 😀",
+			})
+		}
+		s.rows = 3
+		s.sel = 6
+		s.clampOffset()
+		lines := s.Lines(width, th, "en")
+		if len(lines) != 3 {
+			t.Fatalf("width=%d: строк попапа %d, ожидалось 3: %q", width, len(lines), lines)
+		}
+		if !strings.Contains(lines[0], "↑") || !strings.Contains(lines[len(lines)-1], "↓") {
+			t.Fatalf("width=%d: нет индикаторов прокрутки: %q", width, lines)
+		}
+		for i, ln := range lines {
+			if w := StringWidth(ln); w != width {
+				t.Errorf("width=%d: строка %d шириной %d: %q", width, i, w, ln)
+			}
+		}
+	}
+}

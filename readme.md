@@ -65,10 +65,13 @@
   токены/время/модели/провайдеров/усилия по сессии и субагентам (снимок на момент вызова; для итогового
   отчёта промпты требуют запрашивать его в конце и указывать время снимка); headless `run` печатает
   итоговую сводку.
-- **TUI**: `ares` без аргументов (или `ares tui [--workspace <dir>] [--project <имя>]...`) — line-based чат
-  с primary-ролью: события по ролям/делегированию/тулам, сводка usage после хода, команды `/help`, `/new`,
-  `/sessions`, `/use <id>`, `/knowledge [запрос]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D); цвета только в
-  реальном терминале и без `NO_COLOR`; первое сообщение новой сессии создаёт задачу (source `manual`).
+- **TUI**: `ares` без аргументов (или `ares tui [--workspace <dir>] [--project <имя>]... [--line]
+  [--theme dark|light|mono]`) — два режима: полноэкранный в стиле pi на настоящем терминале и построчный
+  (line) как фолбэк для пайпов/файлов и по `--line`/`ARES_TUI=line`; primary-роль, события
+  по ролям/делегированию/тулам, сводка usage после хода, команды `/help`, `/new`, `/sessions`, `/use <id>`,
+  `/knowledge [запрос]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D); цвета только в реальном терминале и без
+  `NO_COLOR`; первое сообщение новой сессии создаёт задачу (source `manual`). Клавиши, флаги и переменные
+  полноэкранного режима — в разделе «Полноэкранный TUI (в стиле pi)» ниже.
 - **Веб-интерфейс**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...`
   (по умолчанию `http://127.0.0.1:5887`, только локальный интерфейс без авторизации). SPA встроена в
   бинарь (`//go:embed`, без CDN, тёмная адаптивная тема, en/ru), API: `/api/health`, `/api/sessions[...]`,
@@ -124,8 +127,49 @@ powershell -File scripts/build.ps1              # → bin\ares.exe с верси
 ```
 Флаги `run`: `--session <id>`, `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`,
 `--task-file <path>`, `--project <name>` (повторяемый). Проекты: `ares projects add|list|show|remove`.
-TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]`; веб: `ares web [--port <n>] [--host <h>]`
-(по умолчанию `127.0.0.1:5887`; локальный интерфейс без авторизации).
+TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--theme dark|light|mono]`; веб:
+`ares web [--port <n>] [--host <h>]` (по умолчанию `127.0.0.1:5887`; локальный интерфейс без авторизации).
+
+### Полноэкранный TUI (в стиле pi)
+Включается сам на настоящем терминале (alt-screen, raw-режим, скрытый курсор, bracketed paste); на
+пайпах/файлах и в тестах остаётся построчный режим.
+- **Режим и тема**: `--line` или `ARES_TUI=line` — построчный режим, `ARES_TUI=full|auto` — разрешить
+  полноэкранный (неизвестное значение трактуется как `auto`); `--theme dark|light|mono` или `ARES_THEME`
+  (`dark` по умолчанию), непустой `NO_COLOR` принудительно включает `mono`; truecolor при `COLORTERM`
+  с `truecolor`/`24bit`, иначе 256-цветная палитра.
+- **Экран**: шапка (`АРЭС v<версия> · провайдер/модель · workspace · сессия`), транскрипт с прокруткой,
+  попап подсказок, рамка редактора с приглашением `› `, футер с подсказкой по клавишам/описанием команды и
+  статусом последнего действия; кадр выводится синхронно (`ESC[?2026h/l`), перерисовываются только
+  изменившиеся строки, полная перерисовка — при изменении размера окна и по Ctrl+L. Размер окна
+  опрашивается не чаще раза в 400 мс (на Unix это fork+exec `stty`), а на низком терминале редактор и
+  попап подсказок сжимаются, чтобы кадр помещался в высоту окна. Самый компактный кадр занимает 6 строк
+  (шапка, строка транскрипта, рамка редактора в 3 строки и футер): при высоте окна 6 строк и больше кадр
+  помещается целиком, а в окне ниже 6 строк он обрезается по высоте.
+- **Подсказки слеш-команд**: ввод `/` открывает попап (фильтр по префиксу и fuzzy-подпоследовательности,
+  до 8 строк); Up/Down — выбор, Tab или Enter — подставить (Enter при открытом попапе не отправляет
+  сообщение), Esc — закрыть; для `/use` подсказываются id сессий, для `/knowledge` — id заметок; в футере
+  показывается описание выбранной команды.
+- **Клавиши**: Enter — отправить · Alt+Enter или Ctrl+J — перенос строки · Tab — дополнить · Esc — закрыть
+  попап / отменить ход · PgUp/PgDn — прокрутка · стрелки, Home/End — курсор (Up/Down на первой/последней
+  строке — история ввода) · Ctrl+A/Ctrl+E — начало/конец текста · Ctrl+U — очистить · Ctrl+K — удалить до
+  конца строки · Ctrl+W — удалить слово · Ctrl+L — перерисовать · Ctrl+C — отменить ход, иначе очистить
+  непустой ввод, иначе подтвердить выход · Ctrl+D — выход (в том числе из открытого диалога).
+- **Диалоги**: модальные окна поверх кадра (по центру, ширина `min(терминал − 4, 72)`, не выше
+  `терминал − 2` строк; остальной кадр остаётся видимым); пока диалог открыт, он забирает всё управление.
+  Список с фильтром: печать — в фильтр (fuzzy по названию и описанию), Backspace, Up/Down, PgUp/PgDn,
+  Home/End, Enter — выбрать, Esc — отмена, счётчик «N/M» и строка «ничего не найдено» при пустом
+  результате. Подтверждение: две кнопки (`Нет` слева и выбрана по умолчанию), Left/Right/Tab — переключить,
+  Enter — подтвердить, Esc — отмена, y/n — быстрый ответ. Справка/заметка/проект: прокрутка
+  PgUp/PgDn/стрелки/Home/End, Enter или Esc — закрыть. На диалоги переведены `/help`, `/sessions`, `/use` без
+  аргумента, `/knowledge` (список и поиск → заметка), `/projects` (список → детали), `/new` при активной
+  сессии и Ctrl+C при пустом вводе («Выйти из АРЭС?»; в открытом диалоге Ctrl+C = Esc).
+- **Ход агента**: спиннер и подсказка «выполняется» в футере; Esc/Ctrl+C отменяют ход, приложение остаётся
+  живым; ответы ассистента показываются с минимальным markdown (заголовки, списки, блоки кода, инлайн-код,
+  `**жирный**`); usage-сводка печатается после хода; вывод слеш-команд и ошибок идёт в транскрипт.
+- **Гигиена вывода**: текст модели, результатов инструментов, событий, заметок и проектов очищается перед
+  выводом — в кадр проходят только SGR-последовательности (цвета темы), остальные escape-последовательности
+  (очистка экрана, перемещение курсора, OSC) удаляются, управляющие символы заменяются пробелом; вставка в
+  редактор чистится так же, поэтому чужой вывод не может очистить экран или сдвинуть курсор.
 
 ### Конфигурация (`.env` и окружение)
 См. `.env.example`. Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
@@ -135,7 +179,7 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]`; веб: `ares
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
 `ARES_HOME`, `ARES_DATA_DIR` (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),
 `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
-`ARES_PORT`, `ARES_HOST`.
+`ARES_PORT`, `ARES_HOST`, `ARES_TUI` (`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`).
 
 Каталог настроек — `~/.ares` (`%USERPROFILE%\.ares` на Windows), переопределяется `ARES_HOME` (читается
 только из окружения процесса, не из `.env`); относительные пути (`data`, `.env`, `roles.json`) считаются
@@ -232,10 +276,13 @@ checks → commit → push → merge). Written in Go with the standard library o
   tokens/time/models/providers/effort over the session and all subagents (a snapshot at call time; prompts
   require calling it at the very end for a final report and stating the snapshot time); headless `run`
   prints a summary.
-- **TUI**: `ares` (or `ares tui [--workspace <dir>] [--project <name>]...`) — line-based chat with the
-  primary role: events per role/delegation/tool, usage summary after each turn, commands `/help`, `/new`,
-  `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D); colors only on a real
-  TTY without `NO_COLOR`; the first message of a new session creates a manual task.
+- **TUI**: `ares` (or `ares tui [--workspace <dir>] [--project <name>]... [--line]
+  [--theme dark|light|mono]`) — two modes: a pi-style fullscreen UI on a real terminal and the line-based
+  chat as a fallback for pipes/files and with `--line`/`ARES_TUI=line`; primary role, events per
+  role/delegation/tool, usage summary after each turn, commands `/help`, `/new`, `/sessions`, `/use <id>`,
+  `/knowledge [query]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D); colors only on a real TTY without `NO_COLOR`;
+  the first message of a new session creates a manual task. Keys, flags and environment variables of the
+  fullscreen mode are described in the "Fullscreen TUI (pi-style)" section below.
 - **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default
   `http://127.0.0.1:5887`; local interface, no authentication). Embedded SPA (`//go:embed`, no CDN, dark
   responsive theme, en/ru), API: `/api/health`, `/api/sessions[...]`, SSE chat `/api/sessions/:id/messages`,
@@ -289,8 +336,49 @@ powershell -File scripts/build.ps1              # → bin\ares.exe with version/
 ```
 `run` flags: `--session <id>`, `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`,
 `--task-file <path>`, `--project <name>` (repeatable). Projects: `ares projects add|list|show|remove`.
-TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]`; web: `ares web [--port <n>] [--host <h>]`
-(default `127.0.0.1:5887`; local interface, no auth).
+TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>] [--line] [--theme dark|light|mono]`; web:
+`ares web [--port <n>] [--host <h>]` (default `127.0.0.1:5887`; local interface, no auth).
+
+### Fullscreen TUI (pi-style)
+Enabled automatically on a real terminal (alt-screen, raw mode, hidden cursor, bracketed paste); pipes, files
+and tests keep the line-based mode.
+- **Mode and theme**: `--line` or `ARES_TUI=line` selects the line-based mode, `ARES_TUI=full|auto` allows the
+  fullscreen one (unknown values are treated as `auto`); `--theme dark|light|mono` or `ARES_THEME` (`dark` by
+  default), a non-empty `NO_COLOR` forces `mono`; truecolor when `COLORTERM` contains `truecolor`/`24bit`,
+  otherwise the 256-color palette.
+- **Screen**: header (`ARES v<version> · provider/model · workspace · session`), scrollable transcript,
+  suggestion popup, editor frame with the `› ` prompt, footer with key hints/command description and the last
+  action status; frames are written as a synchronized update (`ESC[?2026h/l`), only changed rows are redrawn,
+  a full redraw happens on resize and on Ctrl+L. The window size is polled at most every 400 ms (on Unix
+  that is a fork+exec of `stty`), and on a short terminal the editor and the suggestion popup shrink so the
+  frame fits the window height: the most compact frame is 6 rows (header, a transcript row, the editor frame
+  with its two borders and an input row, and the footer), so a window of 6 rows or more always fits, while a
+  lower window clips the frame.
+- **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
+  Up/Down select, Tab or Enter accept (Enter with an open popup does not send the message), Esc closes; `/use`
+  suggests session ids, `/knowledge` suggests note ids; the footer shows the selected command description.
+- **Keys**: Enter send · Alt+Enter or Ctrl+J newline · Tab complete · Esc close popup / cancel turn ·
+  PgUp/PgDn scroll · arrows, Home/End move the cursor (Up/Down on the first/last row walk the input history) ·
+  Ctrl+A/Ctrl+E start/end of text · Ctrl+U clear · Ctrl+K delete to line end · Ctrl+W delete word ·
+  Ctrl+L redraw · Ctrl+C cancels a turn, else clears non-empty input, else asks to confirm the exit ·
+  Ctrl+D exit (also from an open dialog).
+- **Dialogs**: modal windows over the frame (centered, `min(terminal − 4, 72)` wide, at most
+  `terminal − 2` rows; the rest of the frame stays visible); an open dialog captures all input. Filterable
+  list: typing filters (fuzzy over label and description), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter
+  selects, Esc cancels, an "N/M" counter and a "nothing found" row for an empty result. Confirmation: two
+  buttons (`No` on the left, selected by default), Left/Right/Tab toggle, Enter confirms, Esc cancels, y/n
+  answers instantly. Help/note/project: PgUp/PgDn/arrows/Home/End scroll, Enter or Esc closes. Dialogs are
+  used by `/help`, `/sessions`, `/use` without an argument, `/knowledge` (list and search → note), `/projects`
+  (list → details), `/new` with an active session and Ctrl+C on an empty editor ("Exit ARES?"; inside a
+  dialog Ctrl+C behaves as Esc).
+- **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the turn while the app stays
+  alive; assistant replies are rendered with minimal markdown (headings, lists, code blocks, inline code,
+  `**bold**`); the usage summary is printed after the turn; slash commands and errors write into the
+  transcript.
+- **Output hygiene**: model text, tool results, events, notes and projects are sanitized before rendering —
+  only SGR sequences (theme colors) reach the frame; other escape sequences (screen clear, cursor movement,
+  OSC) are dropped and control characters become spaces; editor paste is cleaned the same way, so foreign
+  output can neither clear the screen nor move the cursor.
 
 ### Configuration (`.env` and environment)
 See `.env.example`. Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
@@ -299,7 +387,8 @@ See `.env.example`. Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
 `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
-`ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`.
+`ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_TUI`
+(`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`).
 
 Settings dir — `~/.ares` (`%USERPROFILE%\.ares` on Windows), overridden by `ARES_HOME` (read from the process
 env only, not from `.env`); relative paths (`data`, `.env`, `roles.json`) resolve against it. On startup

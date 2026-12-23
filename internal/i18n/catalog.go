@@ -7,8 +7,9 @@ var catalogs = map[string]map[string]string{
 		"cli.help": `ARES — self-evolving agent assistant
 
 Usage:
-  ares [tui] [--workspace <dir>] [--project <name>]...
-                                         interactive TUI chat (default when no command is given)
+  ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
+                                         interactive TUI chat (default when no command is given);
+                                         --line forces the line-based mode, --theme sets the fullscreen theme
   ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]...
                                          headless run (role orchestration); --task-file reads the task text,
@@ -75,6 +76,8 @@ settings dir on first run (only items missing there).`,
 		"cli.error.taskRequired":     `no task given. Example: ares run "Check project status"`,
 		"cli.error.sessionMissing":   "the session id is required after --session",
 		"cli.error.flagValue":        "a value is required after %s",
+		"cli.error.theme":             "unknown theme %q (dark|light|mono)",
+		"cli.tui.usage":               "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]",
 		"cli.error.emptyModel":       "empty value for --model",
 		"cli.error.sessionNotFound":  "session %q not found",
 		"cli.error.sessionRole":      "session %q belongs to role %q; run can only continue sessions of role %q",
@@ -267,6 +270,44 @@ settings dir on first run (only items missing there).`,
 		"tui.doneLimit":        "%s [done: step limit reached, steps: %d]",
 		"tui.eventError":       "%s Error: %s",
 		"tui.unknownError":     "unknown",
+		// Полноэкранный TUI (этап 2a)
+		"tui.fs.header":             "ARES v%s · %s · workspace: %s · session: %s",
+		"tui.fs.noSession":          "new",
+		"tui.fs.hint":               "Enter send · Tab complete · Alt+Enter newline · PgUp/PgDn scroll · Ctrl+C cancel/clear/exit · Ctrl+D exit",
+		"tui.fs.hintRunning":        "working… · Esc/Ctrl+C cancel · PgUp/PgDn scroll",
+		"tui.fs.busy":               "a turn is running — Esc/Ctrl+C to cancel",
+		"tui.help.title":            "Commands:",
+		"tui.help.keys":             "Keys: Enter send · Alt+Enter/Ctrl+J newline · Tab complete · Esc close/cancel · PgUp/PgDn scroll · Ctrl+A/E text start/end · Ctrl+U/K/W clear/delete · Ctrl+L redraw · Ctrl+C cancel/clear/exit · Ctrl+D exit",
+		"tui.cmd.help.desc":         "show this help",
+		"tui.cmd.new.desc":          "start a new session",
+		"tui.cmd.sessions.desc":     "list sessions",
+		"tui.cmd.use.desc":          "switch to a session",
+		"tui.cmd.knowledge.desc":    "list or search knowledge",
+		"tui.cmd.projects.desc":     "list projects",
+		"tui.cmd.quit.desc":         "exit",
+		"tui.status.sessionCreated": "session created",
+		"tui.status.sessionLoaded":  "session loaded",
+		"tui.status.newSession":     "new session",
+		"tui.status.turnCancelled":  "turn cancelled",
+		// Модальные диалоги полноэкранного TUI (этап 2b)
+		"tui.dlg.help.title":          "Help",
+		"tui.dlg.sessions.title":      "Sessions",
+		"tui.dlg.use.title":           "Switch session",
+		"tui.dlg.knowledge.title":     "Knowledge",
+		"tui.dlg.note.title":          "Note",
+		"tui.dlg.projects.title":      "Projects",
+		"tui.dlg.project.title":       "Project",
+		"tui.dlg.confirm.title":       "Confirm",
+		"tui.dlg.confirm.quit.title":  "Exit",
+		"tui.dlg.filter":              "Filter: ",
+		"tui.dlg.empty":               "nothing found",
+		"tui.dlg.yes":                 "Yes",
+		"tui.dlg.no":                  "No",
+		"tui.dlg.hint.select":         "↑↓ select · Enter confirm · Esc cancel",
+		"tui.dlg.hint.confirm":        "←/→ or Tab · Enter confirm · y/n · Esc cancel",
+		"tui.dlg.hint.info":           "↑↓ PgUp/PgDn scroll · Enter/Esc close",
+		"tui.dlg.question.newSession": "Start a new session?",
+		"tui.dlg.question.quit":       "Exit ARES?",
 
 		// Web
 		"cli.web.url":                 "ARES web interface: %s (Ctrl+C to stop)",
@@ -359,8 +400,9 @@ Examples:
 		"cli.help": `АРЭС — саморазвивающийся агентский помощник
 
 Использование:
-  ares [tui] [--workspace <dir>] [--project <имя>]...
-                                         интерактивный TUI-чат (по умолчанию без команды)
+  ares [tui] [--workspace <dir>] [--project <имя>]... [--line] [--theme dark|light|mono]
+                                         интерактивный TUI-чат (по умолчанию без команды);
+                                         --line — построчный режим, --theme — тема полноэкранного TUI
   ares run "<задача>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]...
                                          автономный headless-прогон (оркестрация по ролям); --task-file читает
@@ -427,6 +469,8 @@ ARES_UPSTREAM_REPO. .env загружается из каталога настр
 		"cli.error.taskRequired":     `не указана задача. Пример: ares run "Проверь статус проекта"`,
 		"cli.error.sessionMissing":   "после --session нужен id сессии",
 		"cli.error.flagValue":        "после %s нужно значение",
+		"cli.error.theme":             "неизвестная тема %q (dark|light|mono)",
+		"cli.tui.usage":               "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]",
 		"cli.error.emptyModel":       "пустое значение --model",
 		"cli.error.sessionNotFound":  "сессия %q не найдена",
 		"cli.error.sessionRole":      "сессия %q принадлежит роли %q; продолжать через run можно только сессии роли %q",
@@ -619,6 +663,44 @@ ARES_UPSTREAM_REPO. .env загружается из каталога настр
 		"tui.doneLimit":        "%s [готово: достигнут лимит шагов, шагов: %d]",
 		"tui.eventError":       "%s Ошибка: %s",
 		"tui.unknownError":     "неизвестно",
+		// Полноэкранный TUI (этап 2a)
+		"tui.fs.header":             "АРЭС v%s · %s · workspace: %s · сессия: %s",
+		"tui.fs.noSession":          "новая",
+		"tui.fs.hint":               "Enter — отправить · Tab — дополнить · Alt+Enter — перенос · PgUp/PgDn — скролл · Ctrl+C — отмена/очистка/выход · Ctrl+D — выход",
+		"tui.fs.hintRunning":        "… выполняется · Esc/Ctrl+C — отменить · PgUp/PgDn — скролл",
+		"tui.fs.busy":               "идёт ход — Esc/Ctrl+C для отмены",
+		"tui.help.title":            "Команды:",
+		"tui.help.keys":             "Клавиши: Enter — отправить · Alt+Enter/Ctrl+J — перенос · Tab — дополнить · Esc — закрыть/отменить · PgUp/PgDn — скролл · Ctrl+A/E — начало/конец текста · Ctrl+U/K/W — очистить/удалить · Ctrl+L — перерисовать · Ctrl+C — отмена/очистка/выход · Ctrl+D — выход",
+		"tui.cmd.help.desc":         "эта справка",
+		"tui.cmd.new.desc":          "новая сессия",
+		"tui.cmd.sessions.desc":     "список сессий",
+		"tui.cmd.use.desc":          "переключиться на сессию",
+		"tui.cmd.knowledge.desc":    "список или поиск по знаниям",
+		"tui.cmd.projects.desc":     "список проектов",
+		"tui.cmd.quit.desc":         "выход",
+		"tui.status.sessionCreated": "сессия создана",
+		"tui.status.sessionLoaded":  "сессия загружена",
+		"tui.status.newSession":     "новая сессия",
+		"tui.status.turnCancelled":  "ход отменён",
+		// Модальные диалоги полноэкранного TUI (этап 2b)
+		"tui.dlg.help.title":          "Справка",
+		"tui.dlg.sessions.title":      "Сессии",
+		"tui.dlg.use.title":           "Выбор сессии",
+		"tui.dlg.knowledge.title":     "Знания",
+		"tui.dlg.note.title":          "Заметка",
+		"tui.dlg.projects.title":      "Проекты",
+		"tui.dlg.project.title":       "Проект",
+		"tui.dlg.confirm.title":       "Подтверждение",
+		"tui.dlg.confirm.quit.title":  "Выход",
+		"tui.dlg.filter":              "Фильтр: ",
+		"tui.dlg.empty":               "ничего не найдено",
+		"tui.dlg.yes":                 "Да",
+		"tui.dlg.no":                  "Нет",
+		"tui.dlg.hint.select":         "↑↓ выбрать · Enter подтвердить · Esc отмена",
+		"tui.dlg.hint.confirm":        "←/→ или Tab · Enter подтвердить · y/n · Esc отмена",
+		"tui.dlg.hint.info":           "↑↓ PgUp/PgDn прокрутка · Enter/Esc закрыть",
+		"tui.dlg.question.newSession": "Начать новую сессию?",
+		"tui.dlg.question.quit":       "Выйти из АРЭС?",
 
 		// Web
 		"cli.web.url":                 "Веб-интерфейс АРЭС: %s (Ctrl+C — остановить)",

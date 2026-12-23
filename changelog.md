@@ -5,6 +5,304 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Полноэкранный TUI (этап 2a/2b): правки по ревью, раунд 1 — перенос первой строки ответа ассистента, входная кодовая страница Windows, санитизация событий
+## 2026-12-24 — Fullscreen TUI (stage 2a/2b): review fixes, round 1 — assistant block first line wrapping, Windows console input code page, event sanitization
+
+### Русский
+- **Первая строка ответа ассистента** (`render.go`, `width.go`): первая строка блока ассистента несёт метку
+  роли, поэтому её текст переносится на ширину метки уже (`ширина − ширина метки − 1`), а последующие строки —
+  `ширина − 2`; для этого у переноса появился вариант с шириной по номеру строки (`WordWrapFunc`,
+  `wrapLineFunc`), а markdown (`mdLines`, `mdLine`, `codeLines`) считает доступную ширину каждой строки блока.
+  Раньше первая строка абзаца выходила шире окна, `Screen.buildFrame` резал её с «…» и терялось около 14
+  символов текста. Если метка не оставляет места тексту (очень узкое окно), она выносится отдельной строкой;
+  строки блока всегда не шире окна.
+- **Консоль Windows** (`console_windows.go`): `enableUTF8Console` переключает не только выходную, но и входную
+  кодовую страницу (`GetConsoleCP`/`SetConsoleCP`, 65001) и восстанавливает обе в возвращаемой функции
+  очистки — в conhost с CP 866 в raw-режиме ломался ввод кириллицы.
+- **События** (`render.go`, `eventLines`): собранный текст события дополнительно чистится `sanitizeText` (SGR
+  темы сохраняются) — защита в глубину: `eventText` подмешивает поля и аргументы события.
+- **Документация** (`readme.md`, RU+EN): уточнено, что кадр помещается в высоту окна при высоте 6 строк и
+  больше (самый компактный кадр — 6 строк: шапка, строка транскрипта, рамка редактора и футер), а в окне ниже
+  6 строк кадр обрезается по высоте.
+- **Тесты** (`render_test.go`): `TestRenderAssistantFirstLineWidth` — длинный первый абзац ответа ассистента
+  (`strings.Repeat("word ", 30)`): все строки не шире окна, метка роли в первой строке, обрезки «…» нет, ни одно
+  слово не потеряно (ширины 80/60/40/20/12, темы mono и dark); `TestRenderEventSanitized` —
+  escape-последовательности из текста события в кадр не попадают.
+
+### English
+- **Assistant block first line** (`render.go`, `width.go`): the first line of the assistant block carries the
+  role label, so its text is wrapped at the label-aware width (`width − label width − 1`) while the following
+  lines use `width − 2`; wrapping gained a per-row width variant (`WordWrapFunc`, `wrapLineFunc`) and the
+  markdown code (`mdLines`, `mdLine`, `codeLines`) asks for the width of every block row. Previously the first
+  paragraph line was wider than the window, `Screen.buildFrame` truncated it with "…" and about 14 characters of
+  the reply were lost. When the label leaves no room for text (a very narrow window) it moves to its own line;
+  block lines never exceed the window width.
+- **Windows console** (`console_windows.go`): `enableUTF8Console` now also switches the input code page
+  (`GetConsoleCP`/`SetConsoleCP`, 65001) and restores both in the returned cleanup function — in conhost with
+  CP 866 Cyrillic input broke in raw mode.
+- **Events** (`render.go`, `eventLines`): the assembled event text is sanitized again (`sanitizeText`, theme SGR
+  kept) — defense in depth, since `eventText` mixes in event fields and arguments.
+- **Docs** (`readme.md`, RU+EN): clarified that the frame fits the window height at 6 rows and above (the most
+  compact frame is 6 rows: header, a transcript row, the editor frame and the footer), while a window lower than
+  6 rows clips the frame.
+- **Tests** (`render_test.go`): `TestRenderAssistantFirstLineWidth` — a long first paragraph of the assistant
+  reply (`strings.Repeat("word ", 30)`): every line fits the window, the role label is on the first line, there
+  is no "…" truncation and no word is lost (widths 80/60/40/20/12, mono and dark themes);
+  `TestRenderEventSanitized` — escape sequences from the event text never reach the frame.
+
+---
+
+## 2026-12-24 — Полноэкранный TUI (этап 2a/2b): правки по ревью — широкие руны в оверлее, гигиена вывода, лимиты высоты
+## 2026-12-24 — Fullscreen TUI (stage 2a/2b): review fixes — wide runes in the overlay, output hygiene, height limits
+
+### Русский
+- **Оверлей диалога** (`dialog.go`): `cutAtoms` больше не включает широкий символ в префикс, если он не
+  влезает в колонку `x` (раньше префикс получался на 2 колонки шире: рамка диалога сдвигалась, а строка
+  кадра вылезала за ширину терминала и обрезалась «…»); правая часть строки кадра ограничена бюджетом
+  `ширина base − (x + ширина patch)`, поэтому ширина строки кадра не меняется даже при широкой руне
+  ровно на границе разреза.
+- **Маркер прокрутки попапа** (`suggest.go`, `overlayMarker`): маркер ↑/↓ занимает одну колонку, поэтому
+  заменяемый широкий символ (две колонки) компенсируется целиком — «маркер + пробел», а если колонка
+  маркера приходится на середину широкого символа — «пробел + маркер»; ширина строк попапа больше не
+  меняется.
+- **Лимиты высоты и ширины**: редактор ограничивается высотой терминала (`SetMaxRows(clamp(h−6, 1, 6))`),
+  попап подсказок не вытесняет кадр на низком терминале (скрывается, если места нет), `confirmDialog`
+  никогда не отдаёт больше `maxRows` строк (на высоте 6 убирается пустая строка-разделитель), строка
+  кнопок уплотняется (снимаются внутренние пробелы и отступ) и усекается по доступной ширине, поэтому
+  `fitDialogLines` не срезает правую рамку диалога шириной 20.
+- **Размер терминала**: TUI кэширует размер и опрашивает его не чаще раза в 400 мс (на Unix `term.Size` —
+  это fork+exec `stty`, а кадр рисуется на каждое нажатие и 10 раз/с во время хода); в простое тикер
+  проверяет размер и перерисовывает кадр только при реальном изменении размера окна.
+- **Гигиена терминала** (`sanitize.go`): текст, попадающий в кадр (ответы модели, результаты инструментов,
+  события, заметки, проекты, заголовки списков, шапка), очищается — сохраняются только
+  SGR-последовательности (`\x1b[…m`), остальные escape-последовательности (очистка экрана, перемещение
+  курсора, OSC) удаляются, C0/C1-управляющие символы (кроме `\n` и `\t`) заменяются пробелом; вставка в
+  редактор чистится целиком (escape-последовательности в текст не попадают), фильтр списков не принимает
+  управляющие руны.
+- **Клавиши и статусы**: Ctrl+D выходит из приложения и при открытом диалоге (диалог закрывается без
+  применения результата); попытка отправить сообщение во время хода показывает в футере подсказку
+  `tui.fs.busy` («идёт ход — Esc/Ctrl+C для отмены»), она снимается при завершении хода.
+- **i18n**: в `cli.help` (en и ru) для `ares [tui]` дописаны флаги `--line` и `--theme dark|light|mono`.
+- **Чистка**: убраны мёртвый пустой `switch` в `fullscreenEnabled` (`tui.go`) и неиспользуемая функция
+  `fsVersion()` (`app.go`).
+- **Тесты**: новый `sanitize_test.go` (escape-последовательности и управляющие символы не попадают в кадр
+  и в редактор, оформление темы сохраняется); в `dialog_test.go` — широкая руна на границе разреза
+  (`overlayFrameLine` и оверлей целиком: ширина строк не меняется, обрезки «…» нет), лимит высоты
+  подтверждения на высоте 6, ширина кнопок на диалоге шириной 20 (en и ru) и кадр целиком на высотах
+  6/8/10/12/24; в `suggest_test.go` — маркер прокрутки на широком символе и строки попапа с широкими
+  метками; в `fullscreen_test.go` шаг «Esc закрывает попап» теперь действительно проверяется (Esc
+  отправляется с паузой, Enter после Esc отправляет `/he` как неизвестную команду), тест выхода по Ctrl+D
+  из открытого диалога и подсказка `tui.fs.busy` при отправке сообщения во время хода.
+
+### English
+- **Dialog overlay** (`dialog.go`): `cutAtoms` no longer pulls a wide rune into the prefix when it does
+  not fit into column `x` (the prefix used to be 2 columns wider: the dialog frame shifted and the frame
+  line overflowed the terminal width and got truncated with "…"); the right part of the frame line is now
+  limited by the `base width − (x + patch width)` budget, so the frame line width stays the same even with
+  a wide rune exactly on the cut boundary.
+- **Popup scroll marker** (`suggest.go`, `overlayMarker`): the ↑/↓ marker takes one column, so the replaced
+  wide atom (two columns) is compensated as a whole — "marker + space", and when the marker column lands in
+  the middle of a wide rune — "space + marker"; popup line widths no longer change.
+- **Height and width limits**: the editor is capped by the terminal height (`SetMaxRows(clamp(h−6, 1, 6))`),
+  the suggestion popup never pushes the frame out on a short terminal (it is hidden when there is no room),
+  `confirmDialog` never returns more than `maxRows` rows (the empty separator row is dropped at height 6) and
+  the buttons row is compacted (inner spaces and the leading indent are removed) and truncated to the
+  available width, so `fitDialogLines` no longer cuts the right dialog border at width 20.
+- **Terminal size**: the TUI caches the size and polls it at most every 400 ms (on Unix `term.Size` is a
+  fork+exec of `stty`, while a frame is drawn on every key press and 10 times/s during a turn); when idle
+  the ticker checks the size and redraws the frame only on a real window size change.
+- **Terminal hygiene** (`sanitize.go`): any text that reaches the frame (model replies, tool results,
+  events, notes, projects, list labels, the header) is sanitized — only SGR sequences (`\x1b[…m`) survive,
+  other escape sequences (screen clear, cursor movement, OSC) are dropped and C0/C1 control characters
+  (except `\n` and `\t`) become a space; editor paste is cleaned entirely (escape sequences never reach the
+  text) and list filters reject control runes.
+- **Keys and statuses**: Ctrl+D exits the app even from an open dialog (the dialog is closed without
+  applying its result); trying to send a message while a turn is running shows the `tui.fs.busy` hint in the
+  footer ("a turn is running — Esc/Ctrl+C to cancel"), which is cleared when the turn ends.
+- **i18n**: `cli.help` (en and ru) now lists `--line` and `--theme dark|light|mono` for `ares [tui]`.
+- **Cleanup**: removed the dead empty `switch` in `fullscreenEnabled` (`tui.go`) and the unused `fsVersion()`
+  (`app.go`).
+- **Tests**: new `sanitize_test.go` (escape sequences and control characters never reach the frame or the
+  editor, theme styling stays); in `dialog_test.go` — a wide rune on the cut boundary (`overlayFrameLine`
+  and the whole overlay: line widths unchanged, no "…" truncation), the confirmation height limit at height
+  6, the buttons width in a 20-wide dialog (en and ru) and the whole frame at heights 6/8/10/12/24; in
+  `suggest_test.go` — the scroll marker over a wide rune and popup lines with wide labels; in
+  `fullscreen_test.go` the "Esc closes the popup" step is now really verified (Esc is sent with a pause,
+  Enter after Esc sends `/he` as an unknown command), plus a test for exiting with Ctrl+D from an open
+  dialog and for the `tui.fs.busy` hint when sending a message during a turn.
+## 2026-12-24 — Полноэкранный TUI в стиле pi (этап 2b): модальные диалоги (Select с фильтром, Confirm, Info)
+## 2026-12-24 — Fullscreen pi-style TUI (stage 2b): modal dialogs (filterable Select, Confirm, Info)
+
+### Русский
+- **Модальные диалоги** (`internal/interfaces/tui/dialog.go`): отдельный слой оверлеев поверх кадра.
+  Интерфейс `Dialog` — `Title()`, `Render(width)` и `HandleKey(k) DialogResult` (закрыт/принят/значение).
+  Диалог рисуется после обычного кадра, по центру, шириной `min(терминал − 4, 72)` (не меньше 20) и высотой
+  не больше `терминал − 2` строк; за его пределами кадр остаётся видимым, все строки — ровно в ширину кадра.
+  Пока диалог открыт, он захватывает всё клавиатурное управление (редактор, попап подсказок и скролл
+  транскрипта недоступны); одновременно открыт только один диалог.
+- **`selectDialog`**: список с заголовком, строкой фильтра (fuzzy-фильтр по label/description без учёта
+  регистра — общая функция `fuzzyMatch` из `suggest.go`), счётчиком «N/M», окном прокрутки и подсветкой
+  выбранного фоном `selectedBg`; рамка `╭─ Заголовок ─╮ … ╰─ подсказка клавиш ─╯` цветом `borderAccent`.
+  Клавиши: печать — в фильтр, Backspace, Ctrl+U — очистить фильтр, Up/Down, PgUp/PgDn, Home/End, Enter —
+  выбрать, Esc — отмена; пустой результат — строка «ничего не найдено», Enter ничего не делает.
+- **`confirmDialog`**: вопрос и две кнопки (`[ Нет ]` слева и выбрана по умолчанию, `[ Да ]` справа; подписи
+  из i18n), Left/Right/Tab — переключение, Enter — подтвердить выбранную, Esc — отмена, горячие клавиши y/n
+  (работают и в русской раскладке: н/т).
+- **`infoDialog`**: заголовок и прокручиваемый текст (PgUp/PgDn/Up/Down/Home/End), Enter/Esc — закрыть.
+- **Команды на диалогах**: `/help` → info-диалог со списком команд из реестра и подсказкой клавиш;
+  `/sessions` → select-диалог сессий (Enter переключает сессию так же, как `/use`: та же проверка роли
+  `rt.Primary` и тот же текст `tui.sessionLoaded`); `/use` без аргумента → тот же список, только сессии
+  основной роли; `/knowledge` без аргумента → список заметок, `/knowledge <запрос>` → результаты поиска
+  (`Search(query, 10)`), Enter → info-диалог с заметкой (id, заголовок, теги, текст), пустой результат —
+  уведомление в транскрипте, как раньше; `/projects` → select-диалог проектов, Enter → info-диалог с
+  деталями (имя, пути, vcs, описание); `/new` при активной сессии → подтверждение «Начать новую сессию?».
+- **Ctrl+C**: при пустом вводе и без активного хода — подтверждение «Выйти из АРЭС?» («Да» — корректный
+  выход с `Leave()` и кодом 0, «Нет» — возврат в обычный режим); в открытом диалоге Ctrl+C ведёт себя как
+  Esc; во время хода агента по-прежнему отменяет ход. Ctrl+D — мгновенный выход, как и раньше.
+- **i18n**: новые ключи `tui.dlg.*` (заголовки диалогов, «Да»/«Нет», «ничего не найдено», подсказки клавиш,
+  вопросы подтверждений) в обоих словарях (en + ru).
+- **Тесты**: `dialog_test.go` — навигация/скролл и fuzzy-фильтр `selectDialog`, выбор/отмена, пустой
+  список, `confirmDialog` (переключение кнопок, y/n, Esc), `infoDialog` (скролл, закрытие), раскладка
+  оверлея (центрирование, рамка с заголовком, ширина/высота в пределах терминала, включая 30×10, все строки
+  ровно в ширину кадра); прикладные тесты на `memTerminal` + fake LLM: `/sessions` → выбор переключает
+  сессию, `/use` → только сессии основной роли, `/help` → Esc закрывает и печать не попадает в редактор,
+  `/projects` → info-диалог, `/knowledge` → заметка и пустой поиск, `/new` → подтверждение, Ctrl+C →
+  подтверждение выхода («n» — обычный режим, «y» — выход с кодом 0). В `fullscreen_test.go` обновлены два
+  теста под новое поведение: `/help` теперь модальный диалог (закрывается Esc перед следующим вводом) и
+  Ctrl+C с пустым вводом спрашивает подтверждение вместо немедленного выхода.
+
+### English
+- **Modal dialogs** (`internal/interfaces/tui/dialog.go`): a separate overlay layer above the frame. The
+  `Dialog` interface — `Title()`, `Render(width)` and `HandleKey(k) DialogResult` (closed/accepted/value).
+  A dialog is drawn after the regular frame, centered, `min(terminal − 4, 72)` wide (never less than 20) and
+  at most `terminal − 2` rows high; the frame stays visible around it and every line is exactly frame-wide.
+  While a dialog is open it captures all keyboard input (the editor, the suggestion popup and transcript
+  scrolling are unavailable); only one dialog can be open at a time.
+- **`selectDialog`**: title, filter line (case-insensitive fuzzy filter over label/description — the shared
+  `fuzzyMatch` from `suggest.go`), an "N/M" counter, a scroll window and the selected item highlighted with
+  `selectedBg`; border `╭─ Title ─╮ … ╰─ key hints ─╯` in `borderAccent`. Keys: printable runes feed the
+  filter, Backspace, Ctrl+U clears the filter, Up/Down, PgUp/PgDn, Home/End, Enter selects, Esc cancels; an
+  empty result shows "nothing found" and Enter does nothing.
+- **`confirmDialog`**: question plus two buttons (`[ No ]` on the left and selected by default, `[ Yes ]` on
+  the right; labels from i18n), Left/Right/Tab toggle, Enter confirms the selected button, Esc cancels, y/n
+  hotkeys (the Russian layout н/т works too).
+- **`infoDialog`**: title and scrollable text (PgUp/PgDn/Up/Down/Home/End), Enter/Esc closes.
+- **Commands moved to dialogs**: `/help` → info dialog with the registry command list and key hints;
+  `/sessions` → session select dialog (Enter switches the session exactly like `/use`: the same `rt.Primary`
+  role check and the same `tui.sessionLoaded` text); `/use` without an argument → the same list limited to
+  primary-role sessions; `/knowledge` without an argument → note list, `/knowledge <query>` → search results
+  (`Search(query, 10)`), Enter → info dialog with the note (id, title, tags, content), an empty result → a
+  transcript notice as before; `/projects` → project select dialog, Enter → info dialog with details (name,
+  paths, vcs, description); `/new` with an active session → "Start a new session?" confirmation.
+- **Ctrl+C**: with an empty editor and no running turn — an "Exit ARES?" confirmation ("Yes" leaves cleanly
+  with `Leave()` and exit code 0, "No" returns to the normal mode); inside an open dialog Ctrl+C behaves as
+  Esc; during a turn it still cancels the turn. Ctrl+D still exits immediately.
+- **i18n**: new `tui.dlg.*` keys (dialog titles, Yes/No, "nothing found", key hints, confirmation questions)
+  in both dictionaries (en + ru).
+- **Tests**: `dialog_test.go` — `selectDialog` navigation/scrolling and fuzzy filter, accept/cancel, empty
+  list, `confirmDialog` (button toggle, y/n, Esc), `infoDialog` (scroll, close), overlay layout (centering,
+  bordered title, width/height within the terminal, including 30×10, every line exactly frame-wide); app-level
+  tests on `memTerminal` + fake LLM: `/sessions` → picking switches the session, `/use` → only primary-role
+  sessions, `/help` → Esc closes and typing never reaches the editor, `/projects` → info dialog, `/knowledge` →
+  note and empty search, `/new` → confirmation, Ctrl+C → exit confirmation ("n" returns to the normal mode,
+  "y" exits with code 0). Two tests in `fullscreen_test.go` were updated for the new behaviour: `/help` is now
+  a modal dialog (closed with Esc before the next input) and Ctrl+C with an empty editor asks for confirmation
+  instead of exiting immediately.
+
+## 2026-12-24 — Полноэкранный TUI в стиле pi (этап 2a): внешний вид, тема, редактор, подсказки слеш-команд
+## 2026-12-24 — Fullscreen pi-style TUI (stage 2a): look and feel, theme, editor, slash-command suggestions
+
+### Русский
+- **Полноэкранный режим** (`internal/interfaces/tui/`: `terminal.go`, `console_windows.go`,
+  `console_other.go`, `theme.go`, `width.go`, `screen.go`, `editor.go`, `suggest.go`, `render.go`,
+  `app.go`): alt-screen, raw-режим, скрытый курсор, bracketed paste (на Windows — кодовая страница UTF-8);
+  выход из режима гарантирован (`Leave` через `defer`, в том числе по Ctrl+C/Ctrl+D/EOF и при ошибке
+  входа); на не-TTY (пайпы, файлы, NUL, тесты) полноэкранный режим не включается никогда. Кадр собирается
+  слоями: шапка / транскрипт (viewport) / попап подсказок / рамка редактора / футер.
+- **Внешний вид**: шапка `АРЭС v<версия> · провайдер/модель · workspace · сессия`, транскрипт с прокруткой
+  PgUp/PgDn и прижатием к низу, рамка редактора `╭─╮ │ ╰─╯` с приглашением `› ` и инверсным курсором,
+  футер с подсказкой по клавишам (или описанием выбранной команды) и статусом последнего действия; ответы
+  ассистента — с минимальным markdown (заголовки, списки, блоки кода, инлайн-код, `**жирный**`); вывод
+  слеш-команд и ошибок идёт в транскрипт. Кадр обёрнут в синхронный вывод (`ESC[?2026h/l`), пишутся
+  только изменившиеся строки, полная перерисовка — при смене размера окна и по Ctrl+L.
+- **Палитра-тема**: `dark` (по умолчанию), `light`, `mono`; выбор — `--theme dark|light|mono` или
+  `ARES_THEME`, непустой `NO_COLOR` принудительно включает `mono`; truecolor SGR (`38;2;R;G;B`) при
+  `COLORTERM` с `truecolor`/`24bit`, иначе 256-цветные индексы; 18 ролей палитры (accent, border,
+  borderAccent, borderMuted, text, muted, dim, success, error, warning, userBg/userText, selectedBg,
+  toolTitle, toolOutput, thinking, headerTitle, footerHint).
+- **Многострочный редактор**: текст как `[]rune`, курсор по строкам/символам (стрелки, Home/End,
+  Ctrl+A/Ctrl+E), Backspace/Delete, Ctrl+K — до конца строки, Ctrl+W — слово, Ctrl+U — очистить; высота
+  1..6 строк с внутренним скроллом и горизонтальным сдвигом длинной строки; история ввода (до 100 записей,
+  Up/Down на первой/последней строке); перенос строки — Alt+Enter или Ctrl+J; вставка — bracketed paste.
+- **Подсказки слеш-команд**: единый реестр команд (`/help`, `/new`, `/sessions`, `/use <id>`,
+  `/knowledge [query]`, `/projects`, `/quit`) питает попап, справку `/help` и подсказку аргумента; фильтр
+  по префиксу и fuzzy-подпоследовательности, до 8 видимых строк со скроллом; Up/Down — выбор, Tab/Enter —
+  применить (Enter при открытом попапе подставляет подсказку, а не отправляет сообщение), Esc — закрыть;
+  для `/use` кандидатами идут id сессий основной роли, для `/knowledge` — id заметок, иначе показывается
+  строка использования команды; описание выбранной команды выводится в футере.
+- **Ход агента**: спиннер (`| / - \`, тик 100 мс) и подсказка «выполняется» в футере; Esc или Ctrl+C во
+  время хода отменяют ход без выхода из приложения; Ctrl+C с непустым вводом очищает ввод, с пустым —
+  выходит; Ctrl+D — выход; события агента (assistant/tool/subagent/done/error) и текст usage-сводки общие
+  с line-режимом (i18n-шаблоны через `eventText` + `eventStyler`).
+- **Выбор режима**: `ARES_TUI=line|full|auto` (неизвестное значение — как `auto`) и флаг `--line`;
+  полноэкранный режим включается только при настоящем терминале на вводе и выводе; line-режим не изменился.
+- **`internal/term`**: LF (0x0A) больше не считается Enter — это Ctrl+J (перенос строки), Enter в
+  raw-режиме приходит как CR; тест декодера обновлён.
+- **i18n**: новые ключи `tui.fs.*`, `tui.help.*`, `tui.cmd.*.desc`, `tui.status.*`, `cli.tui.usage`,
+  `cli.error.theme` (en + ru).
+- **Тесты**: `internal/interfaces/tui` — `theme_test.go`, `width_test.go`, `screen_test.go`,
+  `editor_test.go`, `suggest_test.go`, `render_test.go`, `fullscreen_test.go` (smoke на `memTerminal` 100×30
+  с fakeLLM, Enter применяет подсказку вместо отправки, Ctrl+C отменяет ход и приложение живо, Ctrl+C
+  очищает ввод/выходит, line-режим на не-TTY, выбор режима); `internal/cli` — `tuiflags_test.go`
+  (`--line`, `--theme`); `internal/term` — LF как Ctrl+J.
+- **Осталось на этап 2b**: модальные диалоги (Select/Confirm/Help) — отдельный слой кадра в `app.go`.
+
+### English
+- **Fullscreen mode** (`internal/interfaces/tui/`: `terminal.go`, `console_windows.go`, `console_other.go`,
+  `theme.go`, `width.go`, `screen.go`, `editor.go`, `suggest.go`, `render.go`, `app.go`): alt-screen, raw
+  mode, hidden cursor, bracketed paste (UTF-8 console code page on Windows); leaving the mode is guaranteed
+  (`Leave` via `defer`, including Ctrl+C/Ctrl+D/EOF and a failed Enter); the fullscreen mode is never
+  enabled on a non-TTY (pipes, files, NUL, tests). The frame is assembled from layers: header / transcript
+  viewport / suggestion popup / editor frame / footer.
+- **Look and feel**: header `ARES v<version> · provider/model · workspace · session`, scrollable transcript
+  pinned to the bottom, editor frame `╭─╮ │ ╰─╯` with the `› ` prompt and an inverse cursor, footer with key
+  hints (or the selected command description) and the last action status; assistant replies use minimal
+  markdown (headings, lists, code blocks, inline code, `**bold**`); slash-command output and errors go into
+  the transcript. Frames are wrapped into a synchronized update (`ESC[?2026h/l`), only changed rows are
+  written, a full redraw happens on resize and on Ctrl+L.
+- **Theme palette**: `dark` (default), `light`, `mono`; chosen by `--theme dark|light|mono` or `ARES_THEME`,
+  a non-empty `NO_COLOR` forces `mono`; truecolor SGR (`38;2;R;G;B`) when `COLORTERM` contains
+  `truecolor`/`24bit`, otherwise 256-color indices; 18 palette roles (accent, border, borderAccent,
+  borderMuted, text, muted, dim, success, error, warning, userBg/userText, selectedBg, toolTitle,
+  toolOutput, thinking, headerTitle, footerHint).
+- **Multiline editor**: text as `[]rune`, cursor across rows/characters (arrows, Home/End, Ctrl+A/Ctrl+E),
+  Backspace/Delete, Ctrl+K to line end, Ctrl+W a word, Ctrl+U clear; 1..6 rows high with inner scroll and a
+  horizontal shift for long lines; input history (up to 100 entries, Up/Down on the first/last row); newline
+  via Alt+Enter or Ctrl+J; insertion via bracketed paste.
+- **Slash-command suggestions**: one command registry (`/help`, `/new`, `/sessions`, `/use <id>`,
+  `/knowledge [query]`, `/projects`, `/quit`) feeds the popup, the `/help` output and the argument hints;
+  prefix filter plus fuzzy subsequence, up to 8 visible rows with scrolling; Up/Down select, Tab/Enter accept
+  (Enter with an open popup applies the suggestion instead of sending the message), Esc closes; `/use`
+  suggests primary-role session ids, `/knowledge` suggests note ids, otherwise the command usage line is
+  shown; the selected command description is displayed in the footer.
+- **Agent turn**: spinner (`| / - \`, 100 ms tick) and a "working" hint in the footer; Esc or Ctrl+C cancels
+  the turn without leaving the app; Ctrl+C with non-empty input clears it, with empty input exits; Ctrl+D
+  exits; agent events (assistant/tool/subagent/done/error) and the usage summary text are shared with the
+  line mode (i18n templates through `eventText` + `eventStyler`).
+- **Mode selection**: `ARES_TUI=line|full|auto` (an unknown value behaves as `auto`) and the `--line` flag;
+  the fullscreen mode is enabled only when both stdin and stdout are a real terminal; the line mode is
+  unchanged.
+- **`internal/term`**: LF (0x0A) is no longer an Enter — it is Ctrl+J (newline), Enter arrives as CR in raw
+  mode; the decoder test is updated.
+- **i18n**: new keys `tui.fs.*`, `tui.help.*`, `tui.cmd.*.desc`, `tui.status.*`, `cli.tui.usage`,
+  `cli.error.theme` (en + ru).
+- **Tests**: `internal/interfaces/tui` — `theme_test.go`, `width_test.go`, `screen_test.go`,
+  `editor_test.go`, `suggest_test.go`, `render_test.go`, `fullscreen_test.go` (smoke on a 100×30
+  `memTerminal` with a fake LLM, Enter applies a suggestion instead of sending, Ctrl+C cancels a turn and
+  the app stays alive, Ctrl+C clears input/exits, line mode on a non-TTY, mode selection); `internal/cli` —
+  `tuiflags_test.go` (`--line`, `--theme`); `internal/term` — LF as Ctrl+J.
+- **Left for stage 2b**: modal dialogs (Select/Confirm/Help) — another frame layer in `app.go`.
+
 ## 2026-12-24 — Пробный запуск новой сборки (trial) и единый поиск Go
 ## 2026-12-24 — Trial run of a new build (trial) and unified Go lookup
 

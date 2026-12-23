@@ -1,0 +1,1021 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"ares/internal/agent"
+	"ares/internal/app"
+	"ares/internal/buildinfo"
+	"ares/internal/i18n"
+	"ares/internal/knowledge"
+	"ares/internal/security"
+	"ares/internal/storage"
+	"ares/internal/term"
+)
+
+// keyMsg — событие ввода: клавиша или конец потока.
+type keyMsg struct {
+	key term.Key
+	err error
+}
+
+// turnResult — итог хода агента.
+type turnResult struct {
+	outcome *agent.RunOutcome
+	err     error
+	sawErr  bool
+}
+
+// fsApp — полноэкранное TUI-приложение в стиле pi.
+// Кадр собирается слоями: шапка / транскрипт (viewport) / попап подсказок /
+// редактор / футер; модальный диалог (этап 2b) рисуется поверх готового кадра
+// (см. overlayDialog) и захватывает всё клавиатурное управление.
+type fsApp struct {
+	rt     *app.Runtime
+	term   Terminal
+	th     *Theme
+	lang   string
+	errOut io.Writer
+	tr     func(key string, args ...any) string
+
+	scr *Screen
+	ed  *Editor
+	sg  *Suggest
+
+	blocks    []block
+	lines     []string
+	linesW    int
+	linesN    int
+	linesInit bool
+
+	dlg     Dialog             // открытый модальный диалог (nil — обычный режим)
+	dlgDone func(DialogResult) // обработчик результата закрытого диалога
+
+	// Кэш размера терминала: на Unix term.Size — это fork+exec stty, а кадр
+	// рисуется на каждое нажатие и на каждый тик спиннера (см. sizePollInterval).
+	sizeW, sizeH int
+	sizeAt       time.Time
+	sizeInit     bool
+
+	current   *storage.Session
+	status    string
+	scroll    int
+	bodyH     int
+	running   bool
+	cancel    context.CancelFunc
+	cancelled bool
+	spin      int
+	quit      bool
+
+	keys   chan keyMsg
+	events chan agent.AgentEvent
+	done   chan turnResult
+	quitCh chan struct{}
+}
+
+// runFullscreen запускает полноэкранный TUI-чат. Возвращает код выхода.
+// Leave() вызывается гарантированно (defer), код возврата — 0.
+func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]string, errOut io.Writer) int {
+	t := opts.Terminal
+	if t == nil {
+		t = newRealTerminal()
+	}
+	th := NewTheme(opts.Theme, env)
+	a := &fsApp{
+		rt:     rt,
+		term:   t,
+		th:     th,
+		lang:   lang,
+		errOut: errOut,
+		tr:     func(key string, args ...any) string { return i18n.T(lang, key, args...) },
+		sg:     NewSuggest(),
+		keys:   make(chan keyMsg, 64),
+		events: make(chan agent.AgentEvent, 1024),
+		done:   make(chan turnResult, 4),
+		quitCh: make(chan struct{}),
+	}
+	a.ed = NewEditor(th)
+	w, h := t.Size()
+	a.scr = NewScreen(w, h)
+	if err := t.Enter(); err != nil {
+		fmt.Fprintf(errOut, "%s\n", a.tr("tui.error", security.Redact(err.Error())))
+		return 1
+	}
+	defer t.Leave()
+
+	go a.readKeys()
+
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+
+	a.draw()
+	for !a.quit {
+		select {
+		case km := <-a.keys:
+			a.handleKeyMsg(km)
+		case ev := <-a.events:
+			a.handleEvent(ev)
+		case res := <-a.done:
+			a.flushEvents()
+			a.finishTurn(res)
+		case <-ticker.C:
+			if a.running {
+				a.spin++
+				break // ход идёт — обновляем спиннер и перерисовываем кадр
+			}
+			// В простое кадр не меняется, но размер окна мог измениться:
+			// опрашиваем его не чаще sizePollInterval и перерисовываем только
+			// при реальном изменении.
+			if !a.pollSize() {
+				continue
+			}
+		}
+		a.drain()
+		if a.quit {
+			break
+		}
+		a.draw()
+	}
+	close(a.quitCh)
+	if a.cancel != nil {
+		a.cancel()
+	}
+	return 0
+}
+
+// readKeys читает клавиши декодером терминала и отправляет их в канал событий.
+func (a *fsApp) readKeys() {
+	dec := term.NewDecoder(a.term.In())
+	for {
+		k, err := dec.Next()
+		msg := keyMsg{key: k, err: err}
+		select {
+		case a.keys <- msg:
+		case <-a.quitCh:
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// drain забирает готовые события без блокировки (coalesce) — один рендер на пачку.
+func (a *fsApp) drain() {
+	for i := 0; i < 512; i++ {
+		select {
+		case km := <-a.keys:
+			a.handleKeyMsg(km)
+		case ev := <-a.events:
+			a.handleEvent(ev)
+		case res := <-a.done:
+			a.flushEvents()
+			a.finishTurn(res)
+		default:
+			return
+		}
+		if a.quit {
+			return
+		}
+	}
+}
+
+// flushEvents дописывает уже пришедшие события агента перед завершением хода.
+func (a *fsApp) flushEvents() {
+	for {
+		select {
+		case ev := <-a.events:
+			a.handleEvent(ev)
+		default:
+			return
+		}
+	}
+}
+
+// ---------------- отрисовка ----------------
+
+// draw собирает кадр слоями и выводит его в терминал.
+func (a *fsApp) draw() {
+	w, h := a.termSize()
+	a.scr.Resize(w, h)
+	r := newRenderer(a.th, a.lang, w)
+
+	// Высота редактора ограничена терминалом: шапка (1) + рамка редактора (2)
+	// + футер (1) + строки ввода + запас под транскрипт и попап подсказок.
+	a.ed.SetMaxRows(clampInt(h-6, 1, editorMaxRows))
+
+	edLines := a.ed.Render(w)
+	popup := a.popupLines(w, h, len(edLines))
+	bodyH := h - 1 - len(popup) - len(edLines) - 1
+	if bodyH < 1 {
+		bodyH = 1
+	}
+	a.bodyH = bodyH
+
+	frame := make([]string, 0, h)
+	frame = append(frame, a.headerLine(r))
+	frame = append(frame, a.viewportLines(r, bodyH)...)
+	frame = append(frame, popup...)
+	frame = append(frame, edLines...)
+	frame = append(frame, a.footerLine(r, w))
+	if a.dlg != nil {
+		frame = a.overlayDialog(frame, w, h)
+	}
+	if out := a.scr.Render(frame); out != "" {
+		_, _ = io.WriteString(a.term.Out(), out)
+	}
+}
+
+// sizePollInterval — как часто полноэкранный TUI опрашивает размер терминала.
+// На Unix term.Size — это fork+exec stty, поэтому опрос идёт не чаще, чем раз
+// в интервал (кадр рисуется на каждое нажатие и 10 раз/с во время хода).
+const sizePollInterval = 400 * time.Millisecond
+
+// pollSize опрашивает терминал (с учётом sizePollInterval) и сообщает, что
+// размер изменился с прошлого раза.
+func (a *fsApp) pollSize() bool {
+	now := time.Now()
+	if a.sizeInit && now.Sub(a.sizeAt) < sizePollInterval {
+		return false
+	}
+	w, h := a.term.Size()
+	a.sizeAt = now
+	changed := !a.sizeInit || w != a.sizeW || h != a.sizeH
+	a.sizeInit = true
+	a.sizeW, a.sizeH = w, h
+	return changed
+}
+
+// termSize возвращает размер терминала из кэша, обновляя его не чаще
+// sizePollInterval (см. pollSize).
+func (a *fsApp) termSize() (int, int) {
+	a.pollSize()
+	if !a.sizeInit {
+		return defaultTermW, defaultTermH
+	}
+	return a.sizeW, a.sizeH
+}
+
+// clampInt ограничивает значение диапазоном [lo, hi].
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// overlayDialog рисует открытый диалог поверх кадра: по центру, максимум h−2
+// строк; остальная часть кадра остаётся видимой.
+func (a *fsApp) overlayDialog(frame []string, w, h int) []string {
+	maxRows := h - 2
+	if maxRows < 3 {
+		maxRows = 3
+	}
+	if rs, ok := a.dlg.(interface{ SetMaxRows(int) }); ok {
+		rs.SetMaxRows(maxRows)
+	}
+	lines := a.dlg.Render(dialogWidth(w))
+	if len(lines) > maxRows {
+		lines = lines[:maxRows]
+	}
+	return overlayDialog(frame, lines, w, h, a.th)
+}
+
+// headerLine — шапка: версия, провайдер/модель, workspace, сессия.
+func (a *fsApp) headerLine(r *renderer) string {
+	session := a.tr("tui.fs.noSession")
+	if a.current != nil {
+		session = a.current.ID
+	}
+	version := strings.TrimSpace(buildinfo.Version)
+	if version == "" {
+		version = "dev"
+	}
+	return r.headerLine(version, a.rt.Config.Provider, a.rt.Config.Model, a.rt.Workspace, session)
+}
+
+// viewportLines — видимая часть транскрипта (прижата к низу) и, во время хода,
+// строка-спиннер.
+func (a *fsApp) viewportLines(r *renderer, height int) []string {
+	lines := a.transcriptLines(r)
+	rows := height
+	spinner := ""
+	if a.running {
+		rows = height - 1
+		spinner = r.spinnerLine(a.spin)
+	}
+	if rows < 1 {
+		rows = 1
+	}
+	end := len(lines) - a.scroll
+	if end > len(lines) {
+		end = len(lines)
+	}
+	if end < 0 {
+		end = 0
+	}
+	start := end - rows
+	if start < 0 {
+		start = 0
+	}
+	out := make([]string, 0, height)
+	for i := end - start; i < rows; i++ {
+		out = append(out, "")
+	}
+	out = append(out, lines[start:end]...)
+	if spinner != "" {
+		out = append(out, spinner)
+	}
+	return out
+}
+
+// popupLines — слой попапа подсказок (между транскриптом и редактором).
+func (a *fsApp) popupLines(w, h, edHeight int) []string {
+	if !a.sg.Visible() {
+		a.sg.SetRows(suggestRows)
+		return nil
+	}
+	// Шапка (1) + футер (1) + хотя бы одна строка транскрипта (1).
+	avail := h - 1 - edHeight - 1 - 1
+	if avail < 1 {
+		// Кадр не помещается — попап скрываем: приоритет у рамок и транскрипта.
+		a.sg.SetRows(suggestRows)
+		return nil
+	}
+	rows := suggestRows
+	if rows > avail {
+		rows = avail
+	}
+	a.sg.SetRows(rows)
+	return a.sg.Lines(w, a.th, a.lang)
+}
+
+// footerLine — подсказка по клавишам (или описание выбранной команды) и статус.
+func (a *fsApp) footerLine(r *renderer, w int) string {
+	hint := a.tr("tui.fs.hint")
+	if a.running {
+		hint = a.tr("tui.fs.hintRunning")
+	}
+	if pop := a.sg.FooterHint(a.lang); pop != "" {
+		hint = pop
+	}
+	line := hint
+	if a.status != "" {
+		line = line + " · " + a.status
+	}
+	return a.th.Style(Truncate(line, w), RoleFooterHint)
+}
+
+// transcriptLines разворачивает блоки транскрипта в строки текущей ширины
+// (кэш: переразворачиваются только новые блоки, при смене ширины — всё).
+func (a *fsApp) transcriptLines(r *renderer) []string {
+	if !a.linesInit || a.linesW != r.width || a.linesN > len(a.blocks) {
+		a.lines = nil
+		a.linesN = 0
+		a.linesInit = true
+		a.linesW = r.width
+	}
+	for i := a.linesN; i < len(a.blocks); i++ {
+		a.lines = append(a.lines, r.BlockLines(a.blocks[i])...)
+	}
+	a.linesN = len(a.blocks)
+	return a.lines
+}
+
+// ---------------- модальные диалоги ----------------
+
+// openDialog открывает модальный диалог: пока он открыт, он забирает всё
+// клавиатурное управление; done вызывается при закрытии (может быть nil).
+func (a *fsApp) openDialog(d Dialog, done func(DialogResult)) {
+	a.dlg = d
+	a.dlgDone = done
+	a.sg.Reset()
+}
+
+// openConfirm открывает подтверждение «Да/Нет».
+func (a *fsApp) openConfirm(title, question string, done func(DialogResult)) {
+	a.openDialog(newConfirmDialog(title, question, a.th, a.lang), done)
+}
+
+// openInfo открывает info-диалог с прокручиваемым текстом.
+func (a *fsApp) openInfo(title, content string) {
+	a.openDialog(newInfoDialog(title, content, a.th, a.lang), nil)
+}
+
+// openSelect открывает список с фильтром; done получает выбранное значение.
+func (a *fsApp) openSelect(title string, items []selectItem, done func(DialogResult)) {
+	a.openDialog(newSelectDialog(title, items, a.th, a.lang), done)
+}
+
+// handleDialogKey отдаёт нажатие открытому диалогу. Ctrl+C в диалоге ведёт
+// себя как Esc (закрыть диалог), Ctrl+D — выход из приложения (диалог
+// закрывается без применения результата), как и в обычном режиме.
+func (a *fsApp) handleDialogKey(k term.Key) {
+	if k.Kind == term.KeyCtrlD {
+		a.dlg = nil
+		a.dlgDone = nil
+		a.quit = true
+		return
+	}
+	if k.Kind == term.KeyCtrlC {
+		k = term.Key{Kind: term.KeyEsc}
+	}
+	res := a.dlg.HandleKey(k)
+	if !res.Closed {
+		return
+	}
+	done := a.dlgDone
+	a.dlg = nil
+	a.dlgDone = nil
+	if done != nil {
+		done(res)
+	}
+}
+
+// ---------------- ввод ----------------
+
+// handleKeyMsg обрабатывает событие ввода (клавишу или конец потока).
+func (a *fsApp) handleKeyMsg(km keyMsg) {
+	if km.err != nil {
+		// Конец ввода (EOF) — штатный выход.
+		a.quit = true
+		return
+	}
+	a.handleKey(km.key)
+}
+
+// handleKey распределяет нажатие между диалогом, попапом, редактором и приложением.
+func (a *fsApp) handleKey(k term.Key) {
+	if a.dlg != nil {
+		a.handleDialogKey(k)
+		return
+	}
+	switch k.Kind {
+	case term.KeyCtrlC:
+		if a.running {
+			a.cancelTurn()
+			return
+		}
+		if !a.ed.Empty() {
+			a.ed.ClearAll()
+			a.sg.Reset()
+			return
+		}
+		// Пустой ввод и нет активного хода — подтверждение выхода.
+		a.openConfirm(a.tr("tui.dlg.confirm.quit.title"), a.tr("tui.dlg.question.quit"), func(res DialogResult) {
+			if res.Value == "yes" {
+				a.quit = true
+			}
+		})
+		return
+	case term.KeyCtrlD:
+		a.quit = true
+		return
+	case term.KeyCtrlL:
+		a.scr.Invalidate()
+		return
+	case term.KeyEsc:
+		if a.sg.Visible() {
+			a.sg.Reset()
+			return
+		}
+		if a.running {
+			a.cancelTurn()
+		}
+		return
+	case term.KeyTab:
+		if a.sg.Visible() {
+			a.applySuggest()
+		}
+		return
+	case term.KeyEnter:
+		if k.Alt || k.Ctrl {
+			// Alt+Enter / Ctrl+J — перенос строки.
+			a.ed.InsertString("\n")
+			a.updateSuggest()
+			return
+		}
+		if a.sg.Visible() {
+			a.applySuggest()
+			return
+		}
+		a.submit()
+		return
+	case term.KeyPgUp:
+		a.scrollBy(a.pageSize())
+		return
+	case term.KeyPgDn:
+		a.scrollBy(-a.pageSize())
+		return
+	case term.KeyUp:
+		if a.sg.Visible() {
+			a.sg.Move(-1)
+			return
+		}
+		if _, row := a.ed.Cursor(); row > 0 {
+			a.ed.MoveUp()
+			a.updateSuggest()
+			return
+		}
+		a.ed.HistoryPrev()
+		a.updateSuggest()
+		return
+	case term.KeyDown:
+		if a.sg.Visible() {
+			a.sg.Move(1)
+			return
+		}
+		if _, row := a.ed.Cursor(); row < a.ed.RowCount()-1 {
+			a.ed.MoveDown()
+			a.updateSuggest()
+			return
+		}
+		a.ed.HistoryNext()
+		a.updateSuggest()
+		return
+	case term.KeyPaste:
+		a.ed.InsertString(k.Paste)
+		a.updateSuggest()
+		return
+	}
+	if k.Ctrl {
+		switch k.Kind {
+		case term.KeyCtrlA:
+			a.ed.DocHome()
+		case term.KeyCtrlE:
+			a.ed.DocEnd()
+		case term.KeyCtrlU:
+			a.ed.ClearAll()
+		case term.KeyCtrlK:
+			a.ed.DeleteToLineEnd()
+		case term.KeyCtrlW:
+			a.ed.DeleteWord()
+		}
+		a.updateSuggest()
+		return
+	}
+	switch k.Kind {
+	case term.KeyRune:
+		a.ed.InsertRune(k.Rune)
+	case term.KeyBackspace:
+		a.ed.Backspace()
+	case term.KeyDelete:
+		a.ed.Delete()
+	case term.KeyLeft:
+		a.ed.MoveLeft()
+	case term.KeyRight:
+		a.ed.MoveRight()
+	case term.KeyHome:
+		a.ed.Home()
+	case term.KeyEnd:
+		a.ed.End()
+	default:
+		return
+	}
+	a.updateSuggest()
+}
+
+// pageSize — размер страницы прокрутки транскрипта.
+func (a *fsApp) pageSize() int {
+	if a.bodyH > 1 {
+		return a.bodyH - 1
+	}
+	return 1
+}
+
+// scrollBy прокручивает транскрипт (delta > 0 — вверх); 0 = follow-tail.
+func (a *fsApp) scrollBy(delta int) {
+	maxScroll := len(a.lines)
+	a.scroll += delta
+	if a.scroll > maxScroll {
+		a.scroll = maxScroll
+	}
+	if a.scroll < 0 {
+		a.scroll = 0
+	}
+}
+
+// updateSuggest пересчитывает попап подсказок по тексту редактора.
+func (a *fsApp) updateSuggest() {
+	a.sg.Update(a.ed.Text(), a.argCandidates)
+}
+
+// argCandidates — провайдер аргументов команд: id сессий для /use.
+func (a *fsApp) argCandidates(cmd string) []string {
+	switch cmd {
+	case "use":
+		sessions, err := a.rt.Storage.ListSessions()
+		if err != nil {
+			return nil
+		}
+		out := make([]string, 0, len(sessions))
+		for _, s := range sessions {
+			if s.Role == a.rt.Primary {
+				out = append(out, s.ID)
+			}
+		}
+		return out
+	case "knowledge":
+		store := knowledge.New(a.rt.Config.KnowledgeDir)
+		notes, err := store.List()
+		if err != nil {
+			return nil
+		}
+		out := make([]string, 0, len(notes))
+		for _, n := range notes {
+			out = append(out, n.ID)
+		}
+		return out
+	}
+	return nil
+}
+
+// applySuggest подставляет выбранную подсказку в редактор.
+func (a *fsApp) applySuggest() {
+	text, ok := a.sg.Accept()
+	if !ok {
+		return
+	}
+	a.ed.SetText(text)
+	a.updateSuggest()
+}
+
+// submit отправляет сообщение или выполняет слеш-команду.
+func (a *fsApp) submit() {
+	text := strings.TrimSpace(a.ed.Text())
+	if text == "" {
+		return
+	}
+	if a.running {
+		// Ход уже идёт: отправлять нечего, но пользователь должен видеть, почему.
+		a.status = a.tr("tui.fs.busy")
+		return
+	}
+	a.ed.PushHistory(text)
+	a.ed.Clear()
+	a.sg.Reset()
+	if cmd, isCmd := ParseCommand(text); isCmd {
+		a.runCommand(cmd)
+		return
+	}
+	a.startTurn(text)
+}
+
+// ---------------- команды и ход агента ----------------
+
+// sessionID — id текущей сессии ("" — новой).
+func (a *fsApp) sessionID() string {
+	if a.current == nil {
+		return ""
+	}
+	return a.current.ID
+}
+
+// addBlock добавляет блок в транскрипт.
+func (a *fsApp) addBlock(b block) {
+	a.blocks = append(a.blocks, b)
+}
+
+// addError добавляет блок ошибки (приложение продолжает работу).
+func (a *fsApp) addError(err error) {
+	a.addBlock(block{kind: blockError, text: a.tr("tui.error", security.Redact(err.Error()))})
+}
+
+// runCommand выполняет слеш-команду. Команды-диалоги (/help, /sessions, /use
+// без аргумента, /knowledge, /projects, /new при активной сессии) открывают
+// модальные диалоги; ошибки и уведомления идут в транскрипт, как раньше.
+func (a *fsApp) runCommand(cmd Command) {
+	switch cmd.Name {
+	case "quit", "exit":
+		a.quit = true
+	case "help":
+		a.cmdHelp()
+	case "new":
+		a.cmdNew()
+	case "sessions":
+		a.cmdSessions()
+	case "use":
+		if cmd.Arg != "" {
+			a.useSession(cmd.Arg)
+			return
+		}
+		a.cmdSelectSession()
+	case "knowledge":
+		a.cmdKnowledge(cmd.Arg)
+	case "projects":
+		a.cmdProjects()
+	default:
+		a.addBlock(block{kind: blockError, text: a.tr("tui.unknownCommand", cmd.Name)})
+	}
+}
+
+// cmdHelp открывает справку по командам в info-диалоге.
+func (a *fsApp) cmdHelp() {
+	lines := []string{a.tr("tui.help.title")}
+	lines = append(lines, CommandHelpLines(a.lang)...)
+	lines = append(lines, "", a.tr("tui.help.keys"))
+	a.openInfo(a.tr("tui.dlg.help.title"), strings.Join(lines, "\n"))
+}
+
+// cmdNew начинает новую сессию; при активной сессии спрашивает подтверждение.
+func (a *fsApp) cmdNew() {
+	if a.current == nil {
+		a.resetSession()
+		return
+	}
+	a.openConfirm(a.tr("tui.dlg.confirm.title"), a.tr("tui.dlg.question.newSession"), func(res DialogResult) {
+		if res.Value != "yes" {
+			return
+		}
+		a.resetSession()
+	})
+}
+
+// resetSession сбрасывает текущую сессию (как /new без подтверждения).
+func (a *fsApp) resetSession() {
+	a.current = nil
+	a.status = a.tr("tui.status.newSession")
+	a.addBlock(block{kind: blockPlain, text: a.tr("tui.noSession")})
+}
+
+// cmdSessions открывает список сессий в select-диалоге.
+func (a *fsApp) cmdSessions() {
+	sessions, err := a.rt.Storage.ListSessions()
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	items := make([]selectItem, 0, len(sessions))
+	for _, s := range sessions {
+		items = append(items, sessionItem(s))
+	}
+	a.openSelect(a.tr("tui.dlg.sessions.title"), items, a.onSessionPicked)
+}
+
+// cmdSelectSession открывает выбор сессии основной роли (/use без аргумента).
+func (a *fsApp) cmdSelectSession() {
+	sessions, err := a.rt.Storage.ListSessions()
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	items := make([]selectItem, 0, len(sessions))
+	for _, s := range sessions {
+		if s.Role != a.rt.Primary {
+			continue
+		}
+		items = append(items, sessionItem(s))
+	}
+	a.openSelect(a.tr("tui.dlg.use.title"), items, a.onSessionPicked)
+}
+
+// sessionItem — элемент списка сессий: id + заголовок, роль и дата.
+func sessionItem(s storage.Session) selectItem {
+	return selectItem{
+		Label: s.ID + " — " + s.Title,
+		Desc:  fmt.Sprintf("%s · %s", s.Role, s.UpdatedAt),
+		Value: s.ID,
+	}
+}
+
+// onSessionPicked переключает сессию на выбранную в диалоге.
+func (a *fsApp) onSessionPicked(res DialogResult) {
+	if res.Value == "" {
+		return
+	}
+	a.useSession(res.Value)
+}
+
+// useSession переключает текущую сессию по id: та же проверка роли, что и у
+// /use, и тот же текст в транскрипт/статус.
+func (a *fsApp) useSession(id string) {
+	found, err := a.rt.Storage.GetSession(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if found == nil || found.Role != a.rt.Primary {
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		return
+	}
+	a.current = found
+	a.status = a.tr("tui.status.sessionLoaded")
+	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionLoaded", found.ID, found.Title)})
+}
+
+// cmdKnowledge открывает список заметок или результаты поиска в select-диалоге.
+func (a *fsApp) cmdKnowledge(arg string) {
+	store := knowledge.New(a.rt.Config.KnowledgeDir)
+	if arg == "" {
+		notes, err := store.List()
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if len(notes) == 0 {
+			a.addBlock(block{kind: blockPlain, text: a.tr("tui.knowledgeEmpty")})
+			return
+		}
+		items := make([]selectItem, 0, len(notes))
+		for _, n := range notes {
+			items = append(items, selectItem{
+				Label: n.ID + " — " + n.Title,
+				Desc:  strings.Join(n.Tags, ", ") + " · " + n.Updated,
+				Value: n.ID,
+			})
+		}
+		a.openSelect(a.tr("tui.dlg.knowledge.title"), items, a.onNotePicked)
+		return
+	}
+	found, err := store.Search(arg, 10)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if len(found) == 0 {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.knowledgeNothing")})
+		return
+	}
+	items := make([]selectItem, 0, len(found))
+	for _, n := range found {
+		items = append(items, selectItem{
+			Label: n.ID + " — " + n.Title,
+			Desc:  strings.Join(n.Tags, ", "),
+			Value: n.ID,
+		})
+	}
+	a.openSelect(a.tr("tui.dlg.knowledge.title"), items, a.onNotePicked)
+}
+
+// onNotePicked открывает выбранную заметку в info-диалоге.
+func (a *fsApp) onNotePicked(res DialogResult) {
+	if res.Value == "" {
+		return
+	}
+	store := knowledge.New(a.rt.Config.KnowledgeDir)
+	note, err := store.Read(res.Value)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if note == nil {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.knowledgeNothing")})
+		return
+	}
+	a.openInfo(a.tr("tui.dlg.note.title"), FormatNoteDetails(*note))
+}
+
+// cmdProjects открывает список проектов в select-диалоге.
+func (a *fsApp) cmdProjects() {
+	projects, err := a.rt.Storage.ListProjects()
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if len(projects) == 0 {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.projectsEmpty")})
+		return
+	}
+	items := make([]selectItem, 0, len(projects))
+	for _, p := range projects {
+		items = append(items, selectItem{
+			Label: p.Name,
+			Desc:  strings.TrimSpace(p.VCS + " · " + strings.Join(p.Paths, "; ")),
+			Value: p.Name,
+		})
+	}
+	list := projects
+	a.openSelect(a.tr("tui.dlg.projects.title"), items, func(res DialogResult) {
+		if res.Value == "" {
+			return
+		}
+		for _, p := range list {
+			if p.Name == res.Value {
+				a.openInfo(a.tr("tui.dlg.project.title"), FormatProjectDetails(p))
+				return
+			}
+		}
+	})
+}
+
+// startTurn запускает ход агента в отдельной горутине; события идут в канал.
+func (a *fsApp) startTurn(text string) {
+	a.addBlock(block{kind: blockUser, text: text})
+	sessionID := a.sessionID()
+	prep, err := a.rt.PrepareRun(sessionID, text, "manual", "", "", nil)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if sessionID == "" {
+		a.current = prep.Session
+		a.status = a.tr("tui.status.sessionCreated")
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionCreated", prep.Session.ID, prep.Session.Title, prep.Task.ID)})
+	} else {
+		a.current = prep.Session
+	}
+	sawErr := false
+	emit := func(ev agent.AgentEvent) {
+		if ev.Type == agent.EventError && (ev.Role == "" || ev.Role == agent.RoleName(a.rt.Primary)) {
+			sawErr = true
+		}
+		select {
+		case a.events <- ev:
+		case <-a.quitCh:
+		}
+	}
+	system, err := a.rt.NewAgentSystem(emit)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancel = cancel
+	a.running = true
+	a.cancelled = false
+	a.scroll = 0
+	role := agent.RoleName(a.rt.Primary)
+	sid := a.current.ID
+	input := prep.Input
+	go func() {
+		outcome, runErr := system.Run(ctx, role, input, agent.RunOptions{SessionID: sid})
+		res := turnResult{outcome: outcome, err: runErr, sawErr: sawErr}
+		select {
+		case a.done <- res:
+		case <-a.quitCh:
+		}
+	}()
+}
+
+// handleEvent добавляет событие агента в транскрипт.
+func (a *fsApp) handleEvent(ev agent.AgentEvent) {
+	switch ev.Type {
+	case agent.EventAssistantText:
+		a.addBlock(block{kind: blockAssistant, role: ev.Role, text: ev.Text})
+	case agent.EventToolStart:
+		a.addBlock(block{kind: blockToolStart, name: ev.Name, args: toolArgsText(ev.Arguments, a.lang)})
+	case agent.EventToolResult:
+		a.addBlock(block{kind: blockToolResult, text: toolResultText(ev.Result, a.lang)})
+	case agent.EventError:
+		// Ошибку отменённого хода не показываем: вместо неё — сообщение об отмене.
+		if a.cancelled && isCancelMessage(ev.Message) {
+			return
+		}
+		a.addBlock(block{kind: blockEvent, ev: ev})
+	default:
+		a.addBlock(block{kind: blockEvent, ev: ev})
+	}
+}
+
+// isCancelMessage сообщает, что текст ошибки — отмена контекста.
+func isCancelMessage(msg string) bool {
+	m := strings.ToLower(msg)
+	return strings.Contains(m, "context canceled") ||
+		strings.Contains(m, "context cancelled") ||
+		strings.Contains(m, "context deadline exceeded")
+}
+
+// finishTurn завершает ход: ошибки — в транскрипт, usage summary — туда же.
+func (a *fsApp) finishTurn(res turnResult) {
+	if a.cancel != nil {
+		a.cancel()
+		a.cancel = nil
+	}
+	a.running = false
+	switch {
+	case a.cancelled && (res.err == nil || errors.Is(res.err, context.Canceled)):
+		// Отмена по Esc/Ctrl+C — штатная ситуация, а не ошибка.
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.status.turnCancelled")})
+	case res.err != nil && !res.sawErr:
+		a.addError(res.err)
+	}
+	if res.outcome != nil && a.current != nil {
+		if stats, err := a.rt.Storage.UsageStats(a.current.ID); err == nil {
+			if summary := FormatUsageSummary(stats, a.lang); summary != "" {
+				a.addBlock(block{kind: blockUsage, text: summary})
+			}
+		}
+	}
+	if a.status != "" && (a.status == a.tr("tui.status.turnCancelled") || a.status == a.tr("tui.fs.busy")) {
+		// статус отмены уже показан в транскрипте; «идёт ход» после завершения не нужен
+		a.status = ""
+	}
+}
+
+// cancelTurn отменяет текущий ход агента (Esc/Ctrl+C во время хода).
+func (a *fsApp) cancelTurn() {
+	if !a.running || a.cancel == nil {
+		return
+	}
+	a.cancelled = true
+	a.cancel()
+	a.status = a.tr("tui.status.turnCancelled")
+}
