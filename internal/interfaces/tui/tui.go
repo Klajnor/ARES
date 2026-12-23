@@ -55,11 +55,8 @@ func fullscreenEnabled(opts Options, in io.Reader, out io.Writer, env map[string
 	if mode == "line" {
 		return false
 	}
-	switch mode {
-	case "", "auto", "full", "fullscreen":
-	default:
-		// Неизвестное значение — как auto.
-	}
+	// Режим "auto"/"full"/"fullscreen" и неизвестное значение ведут себя
+	// одинаково: полноэкранный режим только на настоящем терминале.
 	return isTerminalReader(in) && IsTerminal(out)
 }
 

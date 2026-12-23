@@ -7,8 +7,9 @@ var catalogs = map[string]map[string]string{
 		"cli.help": `ARES — self-evolving agent assistant
 
 Usage:
-  ares [tui] [--workspace <dir>] [--project <name>]...
-                                         interactive TUI chat (default when no command is given)
+  ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
+                                         interactive TUI chat (default when no command is given);
+                                         --line forces the line-based mode, --theme sets the fullscreen theme
   ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]...
                                          headless run (role orchestration); --task-file reads the task text,
@@ -399,8 +400,9 @@ Examples:
 		"cli.help": `АРЭС — саморазвивающийся агентский помощник
 
 Использование:
-  ares [tui] [--workspace <dir>] [--project <имя>]...
-                                         интерактивный TUI-чат (по умолчанию без команды)
+  ares [tui] [--workspace <dir>] [--project <имя>]... [--line] [--theme dark|light|mono]
+                                         интерактивный TUI-чат (по умолчанию без команды);
+                                         --line — построчный режим, --theme — тема полноэкранного TUI
   ares run "<задача>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]...
                                          автономный headless-прогон (оркестрация по ролям); --task-file читает

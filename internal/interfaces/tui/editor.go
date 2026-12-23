@@ -86,8 +86,12 @@ func (e *Editor) RowCount() int { return len(e.lines) }
 // Cursor возвращает позицию курсора (строка, колонка).
 func (e *Editor) Cursor() (int, int) { return e.row, e.col }
 
-// InsertRune вставляет руну в позицию курсора.
+// InsertRune вставляет руну в позицию курсора. Управляющие символы (C0/C1)
+// заменяются пробелом: редактор выводит руны в кадр как есть.
 func (e *Editor) InsertRune(r rune) {
+	if isControlRune(r) {
+		r = ' '
+	}
 	line := e.lines[e.row]
 	line = append(line, 0)
 	copy(line[e.col+1:], line[e.col:])
@@ -97,11 +101,13 @@ func (e *Editor) InsertRune(r rune) {
 	e.wantCol = e.col
 }
 
-// InsertString вставляет многострочный текст (paste) как есть.
+// InsertString вставляет многострочный текст (paste) как есть. Escape-последовательности
+// из буфера обмена удаляются, управляющие символы заменяются пробелами.
 func (e *Editor) InsertString(s string) {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	s = strings.ReplaceAll(s, "\t", "    ")
+	s = sanitizeInput(s)
 	for i, r := range strings.Split(s, "\n") {
 		if i > 0 {
 			e.newline()

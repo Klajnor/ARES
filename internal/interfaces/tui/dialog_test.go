@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"ares/internal/agent"
+	"ares/internal/app"
+	"ares/internal/config"
+	"ares/internal/i18n"
 	"ares/internal/knowledge"
 	"ares/internal/storage"
 	"ares/internal/term"
@@ -494,6 +497,186 @@ func TestOverlayFrameLine(t *testing.T) {
 	}
 	if out2 != "ab   [X]" {
 		t.Errorf("короткая строка = %q, ожидалось %q", out2, "ab   [X]")
+	}
+}
+
+// colSlice возвращает часть строки между колонками from и to по видимой ширине
+// (без SGR); широкий символ, попавший на границу, не разрезается и не входит.
+func colSlice(s string, from, to int) string {
+	var b strings.Builder
+	w := 0
+	for _, a := range splitAtoms(stripSGR(s)) {
+		if a.kind == atomEsc {
+			continue
+		}
+		if w >= from && w+a.width <= to {
+			b.WriteString(a.text)
+		}
+		w += a.width
+	}
+	return b.String()
+}
+
+// TestOverlayFrameLineWideRune: широкая руна, начинающаяся на колонке x−1, не
+// попадает в префикс и не раздвигает строку кадра: префикс ровно x колонок,
+// patch начинается в колонке x, ширина строки равна ширине base.
+func TestOverlayFrameLineWideRune(t *testing.T) {
+	const termW = 80
+	x := (termW - dialogWidth(termW)) / 2 // 72-колоночный диалог по центру терминала 80
+	if x != 4 {
+		t.Fatalf("ожидалось x = 4 при терминале %d, получено %d", termW, x)
+	}
+	// Широкая руна 😀 начинается в колонке x−1 = 3 и занимает колонки 3 и 4.
+	base := "▌ a😀" + strings.Repeat("b", termW-5)
+	if w := StringWidth(base); w != termW {
+		t.Fatalf("ширина base = %d, ожидалось %d", w, termW)
+	}
+	patch := PadRight("PATCH", dialogWidth(termW))
+	out := overlayFrameLine(base, patch, x, "\x1b[0m")
+
+	if got := StringWidth(out); got != StringWidth(base) {
+		t.Errorf("ширина строки кадра = %d, ожидалось %d (%q)", got, StringWidth(base), stripSGR(out))
+	}
+	if got := StringWidth(out); got > termW {
+		t.Errorf("строка кадра шире терминала: %d > %d", got, termW)
+	}
+	if got, want := colSlice(out, 0, x-1), colSlice(base, 0, x-1); got != want {
+		t.Errorf("префикс до колонки %d изменился: %q, ожидалось %q", x-1, got, want)
+	}
+	if got := colSlice(out, x-1, x); got != " " {
+		t.Errorf("колонка %d = %q, ожидался пробел (широкий символ исключён из префикса)", x-1, got)
+	}
+	if got := colSlice(out, x, x+StringWidth(patch)); got != patch {
+		t.Errorf("patch не в колонке %d: %q", x, got)
+	}
+	if got, want := colSlice(out, x+StringWidth(patch), termW), colSlice(base, x+StringWidth(patch), termW); got != want {
+		t.Errorf("правая часть кадра изменилась: %q, ожидалось %q", got, want)
+	}
+}
+
+// TestDialogOverlayWideRuneInFrame: широкие руны в строках кадра не ломают
+// рамку диалога — строки кадра остаются ровно в ширину терминала, диалог
+// рисуется без сдвига и ничего не обрезается «…».
+func TestDialogOverlayWideRuneInFrame(t *testing.T) {
+	const termW, termH = 80, 24
+	base := "▌ a😀" + strings.Repeat("b", termW-5)
+	frame := make([]string, termH)
+	for i := range frame {
+		frame[i] = base
+	}
+	th := NewTheme("mono", nil)
+	a := &fsApp{th: th, dlg: newSelectDialog("Title", selectItems(3), th, "en")}
+	out := a.overlayDialog(frame, termW, termH)
+
+	dw := dialogWidth(termW)
+	x := (termW - dw) / 2
+	for i, ln := range out {
+		if w := StringWidth(ln); w != termW {
+			t.Errorf("строка %d кадра шириной %d, ожидалось %d: %q", i, w, termW, stripSGR(ln))
+		}
+		if strings.Contains(stripSGR(ln), "…") {
+			t.Errorf("строка %d обрезана: %q", i, stripSGR(ln))
+		}
+	}
+	y := -1
+	for i, ln := range out {
+		if strings.Contains(stripSGR(ln), "╭─ Title") {
+			y = i
+			break
+		}
+	}
+	if y < 0 {
+		t.Fatalf("в кадре нет рамки диалога:\n%s", strings.Join(stripAll(out), "\n"))
+	}
+	for i, dl := range a.dlg.Render(dw) {
+		if got, want := colSlice(out[y+i], x, x+dw), stripSGR(dl); got != want {
+			t.Errorf("строка %d диалога не совпала:\n получено: %q\n ожидалось: %q", i, got, want)
+		}
+	}
+}
+
+// TestConfirmDialogSmallHeightAndWidth: на низком терминале подтверждение не
+// выше maxRows, а на узком (ширина диалога 20) строка кнопок усечена по
+// доступной ширине — правая рамка диалога цела.
+func TestConfirmDialogSmallHeightAndWidth(t *testing.T) {
+	th := NewTheme("mono", nil)
+	d := newConfirmDialog("Confirm", "Start a new session?", th, "en")
+	d.SetMaxRows(4) // терминал высотой 6 → maxRows = h−2
+	lines := d.Render(dialogWidth(20))
+	if len(lines) > 4 {
+		t.Errorf("высота подтверждения = %d строк, ожидалось ≤ 4 (%d = maxRows+1)", len(lines), len(lines))
+	}
+	if len(lines) < 3 {
+		t.Errorf("подтверждение схлопнулось до %d строк", len(lines))
+	}
+	// Строка кнопок ровно в доступную ширину (cw = ширина − 4 = 16).
+	for _, lang := range []string{"en", "ru"} {
+		d := newConfirmDialog("Confirm", "Start a new session?", th, lang)
+		if got := StringWidth(d.buttonsCell(16)); got != 16 {
+			t.Errorf("%s: ширина строки кнопок = %d, ожидалось 16 (%q)", lang, got, stripSGR(d.buttonsCell(16)))
+		}
+		for i, ln := range d.Render(20) {
+			if w := StringWidth(ln); w != 20 {
+				t.Errorf("%s: строка %d шириной %d, ожидалось 20: %q", lang, i, w, stripSGR(ln))
+			}
+			plain := stripSGR(ln)
+			rs := []rune(plain)
+			switch last := rs[len(rs)-1]; last {
+			case '│', '╮', '╯':
+			default:
+				t.Errorf("%s: строка %d без правой рамки диалога: %q", lang, i, plain)
+			}
+		}
+	}
+}
+
+// TestFrameFitsSmallTerminal: на низком терминале редактор ограничивается по
+// высоте, а кадр целиком (шапка, транскрипт, попап, редактор, футер) помещается
+// в высоту терминала.
+func TestFrameFitsSmallTerminal(t *testing.T) {
+	const w = 40
+	for _, h := range []int{6, 8, 10, 12, 24} {
+		th := NewTheme("mono", nil)
+		tr := &memTerminal{w: w, h: h}
+		a := &fsApp{
+			rt:   &app.Runtime{Config: config.Config{Provider: "openai", Model: "m"}, Workspace: "/ws"},
+			term: tr, th: th, lang: "en",
+			tr:  func(key string, args ...any) string { return i18n.T("en", key, args...) },
+			sg:  NewSuggest(),
+			scr: NewScreen(w, h),
+		}
+		a.ed = NewEditor(th)
+		a.ed.InsertString(strings.Repeat("длинный ввод\n", 8))
+		a.sg.Update("/", nil) // попап подсказок команд открыт
+		a.draw()
+
+		if rows := a.ed.maxRows; rows < 1 || rows > editorMaxRows {
+			t.Errorf("h=%d: maxRows редактора = %d", h, rows)
+		}
+		if rows := a.ed.maxRows; rows > h-6 && h-6 >= 1 {
+			t.Errorf("h=%d: редактор не ограничен высотой терминала: maxRows=%d", h, rows)
+		}
+		frame := a.scr.prev
+		if len(frame) != h {
+			t.Fatalf("h=%d: строк кадра %d", h, len(frame))
+		}
+		for i, ln := range frame {
+			if sw := StringWidth(ln); sw != w {
+				t.Errorf("h=%d: строка %d шириной %d, ожидалось %d", h, i, sw, w)
+			}
+		}
+		joined := strings.Join(stripAll(frame), "\n")
+		if !strings.Contains(joined, "ARES v") {
+			t.Errorf("h=%d: кадр без шапки:\n%s", h, joined)
+		}
+		// Футер — последняя строка кадра: он не обрезан по высоте.
+		wantFooter := strings.TrimRight(stripSGR(a.footerLine(newRenderer(th, "en", w), w)), " ")
+		if got := strings.TrimRight(stripSGR(frame[h-1]), " "); got != wantFooter || got == "" {
+			t.Errorf("h=%d: футер не поместился в кадр: %q, ожидалось %q", h, got, wantFooter)
+		}
+		if strings.Count(joined, "╰") == 0 {
+			t.Errorf("h=%d: нижняя рамка редактора не поместилась в кадр:\n%s", h, joined)
+		}
 	}
 }
 

@@ -379,8 +379,10 @@ func (s *Suggest) Lines(width int, th *Theme, lang string) []string {
 		if item.DescKey != "" {
 			desc = i18n.T(lang, item.DescKey)
 		}
-		line := " " + PadRight(item.Label, labelW)
-		if desc != "" {
+		// Текст попапа — из реестра команд и хранилища (id сессий/заметок):
+		// в кадр он попадает только очищенным от управляющих последовательностей.
+		line := " " + PadRight(sanitizeText(item.Label), labelW)
+		if desc = sanitizeText(desc); desc != "" {
 			line += "  " + desc
 		}
 		if i == s.sel {
@@ -403,28 +405,64 @@ func (s *Suggest) Lines(width int, th *Theme, lang string) []string {
 }
 
 // overlayMarker накладывает однократный маркер в указанную колонку строки,
-// сохраняя её ширину (используется для ↑/↓ прокрутки попапа).
+// сохраняя её ширину (используется для ↑/↓ прокрутки попапа). Маркер занимает
+// одну колонку, поэтому заменяемый атом компенсируется им целиком: широкий
+// символ (две колонки) становится «маркер + пробел», а если колонка маркера
+// приходится на его середину — «пробел + маркер».
 func overlayMarker(line, marker string, col int) string {
 	if col < 0 {
 		col = 0
 	}
+	mw := StringWidth(marker)
 	atoms := splitAtoms(line)
 	var b strings.Builder
-	w := 0
+	b.Grow(len(line) + len(marker))
+	w := 0    // колонка, с которой начинается очередной атом
+	skip := 0 // сколько колонок ещё нужно погасить (маркер шире атома)
 	placed := false
 	for _, a := range atoms {
 		if a.kind == atomEsc {
 			b.WriteString(a.text)
 			continue
 		}
-		if !placed && w >= col {
-			b.WriteString(marker)
+		switch {
+		case skip > 0:
+			// Маркер шире заменяемого атома — недостающие колонки гасим
+			// следующими атомами, остаток добираем пробелами.
+			if a.width > skip {
+				b.WriteString(strings.Repeat(" ", a.width-skip))
+				skip = 0
+			} else {
+				skip -= a.width
+			}
+			w += a.width
+		case !placed && w == col:
+			// Атом начинается ровно в колонке маркера — заменяем его целиком.
 			placed = true
-			w += a.width // маркер занимает колонку — руну не выводим
-			continue
+			b.WriteString(marker)
+			if a.width >= mw {
+				b.WriteString(strings.Repeat(" ", a.width-mw))
+			} else {
+				skip = mw - a.width
+			}
+			w += a.width
+		case !placed && w < col && w+a.width > col:
+			// Колонка маркера приходится на середину широкого атома: маркер
+			// сдвигается внутрь его колонок, вторая половина — пробел.
+			placed = true
+			lead := col - w
+			b.WriteString(strings.Repeat(" ", lead))
+			b.WriteString(marker)
+			if rest := a.width - lead - mw; rest > 0 {
+				b.WriteString(strings.Repeat(" ", rest))
+			} else if rest < 0 {
+				skip = -rest
+			}
+			w += a.width
+		default:
+			b.WriteString(a.text)
+			w += a.width
 		}
-		b.WriteString(a.text)
-		w += a.width
 	}
 	if !placed {
 		b.WriteString(marker)

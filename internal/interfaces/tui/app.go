@@ -56,6 +56,12 @@ type fsApp struct {
 	dlg     Dialog             // открытый модальный диалог (nil — обычный режим)
 	dlgDone func(DialogResult) // обработчик результата закрытого диалога
 
+	// Кэш размера терминала: на Unix term.Size — это fork+exec stty, а кадр
+	// рисуется на каждое нажатие и на каждый тик спиннера (см. sizePollInterval).
+	sizeW, sizeH int
+	sizeAt       time.Time
+	sizeInit     bool
+
 	current   *storage.Session
 	status    string
 	scroll    int
@@ -118,10 +124,16 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 			a.flushEvents()
 			a.finishTurn(res)
 		case <-ticker.C:
-			if !a.running {
+			if a.running {
+				a.spin++
+				break // ход идёт — обновляем спиннер и перерисовываем кадр
+			}
+			// В простое кадр не меняется, но размер окна мог измениться:
+			// опрашиваем его не чаще sizePollInterval и перерисовываем только
+			// при реальном изменении.
+			if !a.pollSize() {
 				continue
 			}
-			a.spin++
 		}
 		a.drain()
 		if a.quit {
@@ -189,9 +201,13 @@ func (a *fsApp) flushEvents() {
 
 // draw собирает кадр слоями и выводит его в терминал.
 func (a *fsApp) draw() {
-	w, h := a.term.Size()
+	w, h := a.termSize()
 	a.scr.Resize(w, h)
 	r := newRenderer(a.th, a.lang, w)
+
+	// Высота редактора ограничена терминалом: шапка (1) + рамка редактора (2)
+	// + футер (1) + строки ввода + запас под транскрипт и попап подсказок.
+	a.ed.SetMaxRows(clampInt(h-6, 1, editorMaxRows))
 
 	edLines := a.ed.Render(w)
 	popup := a.popupLines(w, h, len(edLines))
@@ -213,6 +229,47 @@ func (a *fsApp) draw() {
 	if out := a.scr.Render(frame); out != "" {
 		_, _ = io.WriteString(a.term.Out(), out)
 	}
+}
+
+// sizePollInterval — как часто полноэкранный TUI опрашивает размер терминала.
+// На Unix term.Size — это fork+exec stty, поэтому опрос идёт не чаще, чем раз
+// в интервал (кадр рисуется на каждое нажатие и 10 раз/с во время хода).
+const sizePollInterval = 400 * time.Millisecond
+
+// pollSize опрашивает терминал (с учётом sizePollInterval) и сообщает, что
+// размер изменился с прошлого раза.
+func (a *fsApp) pollSize() bool {
+	now := time.Now()
+	if a.sizeInit && now.Sub(a.sizeAt) < sizePollInterval {
+		return false
+	}
+	w, h := a.term.Size()
+	a.sizeAt = now
+	changed := !a.sizeInit || w != a.sizeW || h != a.sizeH
+	a.sizeInit = true
+	a.sizeW, a.sizeH = w, h
+	return changed
+}
+
+// termSize возвращает размер терминала из кэша, обновляя его не чаще
+// sizePollInterval (см. pollSize).
+func (a *fsApp) termSize() (int, int) {
+	a.pollSize()
+	if !a.sizeInit {
+		return defaultTermW, defaultTermH
+	}
+	return a.sizeW, a.sizeH
+}
+
+// clampInt ограничивает значение диапазоном [lo, hi].
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 // overlayDialog рисует открытый диалог поверх кадра: по центру, максимум h−2
@@ -286,9 +343,12 @@ func (a *fsApp) popupLines(w, h, edHeight int) []string {
 		a.sg.SetRows(suggestRows)
 		return nil
 	}
-	avail := h - 1 - edHeight - 1 - 3
+	// Шапка (1) + футер (1) + хотя бы одна строка транскрипта (1).
+	avail := h - 1 - edHeight - 1 - 1
 	if avail < 1 {
-		avail = 1
+		// Кадр не помещается — попап скрываем: приоритет у рамок и транскрипта.
+		a.sg.SetRows(suggestRows)
+		return nil
 	}
 	rows := suggestRows
 	if rows > avail {
@@ -356,8 +416,15 @@ func (a *fsApp) openSelect(title string, items []selectItem, done func(DialogRes
 }
 
 // handleDialogKey отдаёт нажатие открытому диалогу. Ctrl+C в диалоге ведёт
-// себя как Esc (закрыть диалог).
+// себя как Esc (закрыть диалог), Ctrl+D — выход из приложения (диалог
+// закрывается без применения результата), как и в обычном режиме.
 func (a *fsApp) handleDialogKey(k term.Key) {
+	if k.Kind == term.KeyCtrlD {
+		a.dlg = nil
+		a.dlgDone = nil
+		a.quit = true
+		return
+	}
 	if k.Kind == term.KeyCtrlC {
 		k = term.Key{Kind: term.KeyEsc}
 	}
@@ -588,6 +655,8 @@ func (a *fsApp) submit() {
 		return
 	}
 	if a.running {
+		// Ход уже идёт: отправлять нечего, но пользователь должен видеть, почему.
+		a.status = a.tr("tui.fs.busy")
 		return
 	}
 	a.ed.PushHistory(text)
@@ -935,8 +1004,8 @@ func (a *fsApp) finishTurn(res turnResult) {
 			}
 		}
 	}
-	if a.status != "" && a.status == a.tr("tui.status.turnCancelled") {
-		// статус отмены уже показан в транскрипте
+	if a.status != "" && (a.status == a.tr("tui.status.turnCancelled") || a.status == a.tr("tui.fs.busy")) {
+		// статус отмены уже показан в транскрипте; «идёт ход» после завершения не нужен
 		a.status = ""
 	}
 }
@@ -949,13 +1018,4 @@ func (a *fsApp) cancelTurn() {
 	a.cancelled = true
 	a.cancel()
 	a.status = a.tr("tui.status.turnCancelled")
-}
-
-// fsVersion — версия сборки для шапки (buildinfo.Version, иначе "dev").
-func fsVersion() string {
-	v := strings.TrimSpace(buildinfo.Version)
-	if v == "" {
-		return "dev"
-	}
-	return v
 }

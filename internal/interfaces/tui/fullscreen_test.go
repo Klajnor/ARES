@@ -146,11 +146,15 @@ func TestFullscreenEnterAppliesSuggestion(t *testing.T) {
 	}() == false {
 		t.Error("Enter при открытом попапе не должен отправлять сообщение")
 	}
-	// Esc закрывает попап подсказок аргумента, /quit завершает работу.
-	feed(t, pw, "x")
-	waitOutput(t, tr, "› /use x", 3*time.Second)
-	feed(t, pw, "\x1b")    // Esc — закрыть попап
-	feed(t, pw, "\x15")    // Ctrl+U — очистить ввод
+	// Esc действительно закрывает попап: с открытым попапом Enter подставил бы
+	// подсказку («/help »), а после Esc Enter отправляет набранный текст как
+	// команду — «/he» неизвестна и попадает в транскрипт.
+	feed(t, pw, "\x15") // Ctrl+U — очистить ввод
+	feed(t, pw, "/he")
+	waitOutput(t, tr, "show this help", 3*time.Second)
+	feedEsc(t, pw) // Esc — закрыть попап (пауза против склейки с Alt)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "Unknown command: /he", 3*time.Second)
 	feed(t, pw, "/quit\r") // выход командой
 	select {
 	case code := <-codeCh:
@@ -206,6 +210,11 @@ func TestFullscreenCtrlCCancelsTurn(t *testing.T) {
 	}
 	// Спиннер во время хода.
 	waitOutput(t, tr, "working", 3*time.Second)
+	// Отправка сообщения во время хода не запускает второй ход: в футере
+	// появляется подсказка tui.fs.busy, а ввод остаётся в редакторе.
+	feed(t, pw, "ещё\r")
+	waitOutput(t, tr, "a turn is running", 3*time.Second)
+	feed(t, pw, "\x15") // Ctrl+U — очистить ввод
 	// Ctrl+C во время хода — отмена, не выход.
 	feed(t, pw, "\x03")
 	waitOutput(t, tr, "turn cancelled", 5*time.Second)
@@ -271,6 +280,21 @@ func TestFullscreenCtrlCClearsAndExits(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Ctrl+C с пустым вводом не завершил приложение")
+	}
+}
+
+// TestFullscreenCtrlDInDialog: Ctrl+D выходит из приложения и при открытом
+// диалоге (диалог закрывается без применения результата).
+func TestFullscreenCtrlDInDialog(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, _, ws, env := setupTUIEnv(t, "en")
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
+	feed(t, pw, "/help\r")
+	waitOutput(t, tr, "╭─ Help", 3*time.Second)
+	feed(t, pw, "\x04") // Ctrl+D
+	waitExit(t, codeCh, errOut)
+	if !tr.left {
+		t.Error("Leave не вызван при выходе по Ctrl+D из диалога")
 	}
 }
 

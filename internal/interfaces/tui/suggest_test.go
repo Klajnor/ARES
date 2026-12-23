@@ -221,3 +221,62 @@ func TestSuggestLines(t *testing.T) {
 		t.Errorf("цветной попап: %q", colored)
 	}
 }
+
+// TestOverlayMarkerWideAtom: маркер прокрутки занимает одну колонку и не меняет
+// ширину строки, даже если попадает на широкий символ (две колонки).
+func TestOverlayMarkerWideAtom(t *testing.T) {
+	line := "abc😀defg" // 😀 занимает колонки 3 и 4, всего 9 колонок
+	if w := StringWidth(line); w != 9 {
+		t.Fatalf("ширина строки = %d, ожидалось 9", w)
+	}
+	cases := []struct {
+		name string
+		col  int
+		want string
+	}{
+		{"начало широкого атома", 3, "abc↓ defg"},
+		{"середина широкого атома", 4, "abc ↓defg"},
+		{"первая колонка", 0, "↓bc😀defg"},
+		{"последняя колонка", 8, "abc😀def↓"},
+	}
+	for _, tc := range cases {
+		got := overlayMarker(line, "↓", tc.col)
+		if got != tc.want {
+			t.Errorf("%s: overlayMarker = %q, ожидалось %q", tc.name, got, tc.want)
+		}
+		if w := StringWidth(got); w != StringWidth(line) {
+			t.Errorf("%s: ширина строки = %d, ожидалось %d (%q)", tc.name, w, StringWidth(line), got)
+		}
+	}
+}
+
+// TestSuggestLinesWideLabels: строки попапа с широкими символами сохраняют
+// ширину и при индикаторах прокрутки ↑/↓.
+func TestSuggestLinesWideLabels(t *testing.T) {
+	th := NewTheme("mono", nil)
+	for _, width := range []int{20, 21, 40} {
+		s := NewSuggest()
+		s.mode = suggestCommands
+		for i := 0; i < 12; i++ {
+			s.items = append(s.items, SuggestItem{
+				Label: strings.Repeat("😀", 3) + fmt.Sprintf("%02d", i),
+				Desc:  "описание 😀",
+			})
+		}
+		s.rows = 3
+		s.sel = 6
+		s.clampOffset()
+		lines := s.Lines(width, th, "en")
+		if len(lines) != 3 {
+			t.Fatalf("width=%d: строк попапа %d, ожидалось 3: %q", width, len(lines), lines)
+		}
+		if !strings.Contains(lines[0], "↑") || !strings.Contains(lines[len(lines)-1], "↓") {
+			t.Fatalf("width=%d: нет индикаторов прокрутки: %q", width, lines)
+		}
+		for i, ln := range lines {
+			if w := StringWidth(ln); w != width {
+				t.Errorf("width=%d: строка %d шириной %d: %q", width, i, w, ln)
+			}
+		}
+	}
+}

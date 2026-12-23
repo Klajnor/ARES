@@ -5,6 +5,84 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Полноэкранный TUI (этап 2a/2b): правки по ревью — широкие руны в оверлее, гигиена вывода, лимиты высоты
+## 2026-12-24 — Fullscreen TUI (stage 2a/2b): review fixes — wide runes in the overlay, output hygiene, height limits
+
+### Русский
+- **Оверлей диалога** (`dialog.go`): `cutAtoms` больше не включает широкий символ в префикс, если он не
+  влезает в колонку `x` (раньше префикс получался на 2 колонки шире: рамка диалога сдвигалась, а строка
+  кадра вылезала за ширину терминала и обрезалась «…»); правая часть строки кадра ограничена бюджетом
+  `ширина base − (x + ширина patch)`, поэтому ширина строки кадра не меняется даже при широкой руне
+  ровно на границе разреза.
+- **Маркер прокрутки попапа** (`suggest.go`, `overlayMarker`): маркер ↑/↓ занимает одну колонку, поэтому
+  заменяемый широкий символ (две колонки) компенсируется целиком — «маркер + пробел», а если колонка
+  маркера приходится на середину широкого символа — «пробел + маркер»; ширина строк попапа больше не
+  меняется.
+- **Лимиты высоты и ширины**: редактор ограничивается высотой терминала (`SetMaxRows(clamp(h−6, 1, 6))`),
+  попап подсказок не вытесняет кадр на низком терминале (скрывается, если места нет), `confirmDialog`
+  никогда не отдаёт больше `maxRows` строк (на высоте 6 убирается пустая строка-разделитель), строка
+  кнопок уплотняется (снимаются внутренние пробелы и отступ) и усекается по доступной ширине, поэтому
+  `fitDialogLines` не срезает правую рамку диалога шириной 20.
+- **Размер терминала**: TUI кэширует размер и опрашивает его не чаще раза в 400 мс (на Unix `term.Size` —
+  это fork+exec `stty`, а кадр рисуется на каждое нажатие и 10 раз/с во время хода); в простое тикер
+  проверяет размер и перерисовывает кадр только при реальном изменении размера окна.
+- **Гигиена терминала** (`sanitize.go`): текст, попадающий в кадр (ответы модели, результаты инструментов,
+  события, заметки, проекты, заголовки списков, шапка), очищается — сохраняются только
+  SGR-последовательности (`\x1b[…m`), остальные escape-последовательности (очистка экрана, перемещение
+  курсора, OSC) удаляются, C0/C1-управляющие символы (кроме `\n` и `\t`) заменяются пробелом; вставка в
+  редактор чистится целиком (escape-последовательности в текст не попадают), фильтр списков не принимает
+  управляющие руны.
+- **Клавиши и статусы**: Ctrl+D выходит из приложения и при открытом диалоге (диалог закрывается без
+  применения результата); попытка отправить сообщение во время хода показывает в футере подсказку
+  `tui.fs.busy` («идёт ход — Esc/Ctrl+C для отмены»), она снимается при завершении хода.
+- **i18n**: в `cli.help` (en и ru) для `ares [tui]` дописаны флаги `--line` и `--theme dark|light|mono`.
+- **Чистка**: убраны мёртвый пустой `switch` в `fullscreenEnabled` (`tui.go`) и неиспользуемая функция
+  `fsVersion()` (`app.go`).
+- **Тесты**: новый `sanitize_test.go` (escape-последовательности и управляющие символы не попадают в кадр
+  и в редактор, оформление темы сохраняется); в `dialog_test.go` — широкая руна на границе разреза
+  (`overlayFrameLine` и оверлей целиком: ширина строк не меняется, обрезки «…» нет), лимит высоты
+  подтверждения на высоте 6, ширина кнопок на диалоге шириной 20 (en и ru) и кадр целиком на высотах
+  6/8/10/12/24; в `suggest_test.go` — маркер прокрутки на широком символе и строки попапа с широкими
+  метками; в `fullscreen_test.go` шаг «Esc закрывает попап» теперь действительно проверяется (Esc
+  отправляется с паузой, Enter после Esc отправляет `/he` как неизвестную команду), тест выхода по Ctrl+D
+  из открытого диалога и подсказка `tui.fs.busy` при отправке сообщения во время хода.
+
+### English
+- **Dialog overlay** (`dialog.go`): `cutAtoms` no longer pulls a wide rune into the prefix when it does
+  not fit into column `x` (the prefix used to be 2 columns wider: the dialog frame shifted and the frame
+  line overflowed the terminal width and got truncated with "…"); the right part of the frame line is now
+  limited by the `base width − (x + patch width)` budget, so the frame line width stays the same even with
+  a wide rune exactly on the cut boundary.
+- **Popup scroll marker** (`suggest.go`, `overlayMarker`): the ↑/↓ marker takes one column, so the replaced
+  wide atom (two columns) is compensated as a whole — "marker + space", and when the marker column lands in
+  the middle of a wide rune — "space + marker"; popup line widths no longer change.
+- **Height and width limits**: the editor is capped by the terminal height (`SetMaxRows(clamp(h−6, 1, 6))`),
+  the suggestion popup never pushes the frame out on a short terminal (it is hidden when there is no room),
+  `confirmDialog` never returns more than `maxRows` rows (the empty separator row is dropped at height 6) and
+  the buttons row is compacted (inner spaces and the leading indent are removed) and truncated to the
+  available width, so `fitDialogLines` no longer cuts the right dialog border at width 20.
+- **Terminal size**: the TUI caches the size and polls it at most every 400 ms (on Unix `term.Size` is a
+  fork+exec of `stty`, while a frame is drawn on every key press and 10 times/s during a turn); when idle
+  the ticker checks the size and redraws the frame only on a real window size change.
+- **Terminal hygiene** (`sanitize.go`): any text that reaches the frame (model replies, tool results,
+  events, notes, projects, list labels, the header) is sanitized — only SGR sequences (`\x1b[…m`) survive,
+  other escape sequences (screen clear, cursor movement, OSC) are dropped and C0/C1 control characters
+  (except `\n` and `\t`) become a space; editor paste is cleaned entirely (escape sequences never reach the
+  text) and list filters reject control runes.
+- **Keys and statuses**: Ctrl+D exits the app even from an open dialog (the dialog is closed without
+  applying its result); trying to send a message while a turn is running shows the `tui.fs.busy` hint in the
+  footer ("a turn is running — Esc/Ctrl+C to cancel"), which is cleared when the turn ends.
+- **i18n**: `cli.help` (en and ru) now lists `--line` and `--theme dark|light|mono` for `ares [tui]`.
+- **Cleanup**: removed the dead empty `switch` in `fullscreenEnabled` (`tui.go`) and the unused `fsVersion()`
+  (`app.go`).
+- **Tests**: new `sanitize_test.go` (escape sequences and control characters never reach the frame or the
+  editor, theme styling stays); in `dialog_test.go` — a wide rune on the cut boundary (`overlayFrameLine`
+  and the whole overlay: line widths unchanged, no "…" truncation), the confirmation height limit at height
+  6, the buttons width in a 20-wide dialog (en and ru) and the whole frame at heights 6/8/10/12/24; in
+  `suggest_test.go` — the scroll marker over a wide rune and popup lines with wide labels; in
+  `fullscreen_test.go` the "Esc closes the popup" step is now really verified (Esc is sent with a pause,
+  Enter after Esc sends `/he` as an unknown command), plus a test for exiting with Ctrl+D from an open
+  dialog and for the `tui.fs.busy` hint when sending a message during a turn.
 ## 2026-12-24 — Полноэкранный TUI в стиле pi (этап 2b): модальные диалоги (Select с фильтром, Confirm, Info)
 ## 2026-12-24 — Fullscreen pi-style TUI (stage 2b): modal dialogs (filterable Select, Confirm, Info)
 

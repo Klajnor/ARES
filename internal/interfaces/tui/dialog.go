@@ -172,9 +172,19 @@ func newSelectDialog(title string, items []selectItem, th *Theme, lang string) *
 	if th == nil {
 		th = NewTheme("mono", nil)
 	}
+	// Текст элементов приходит из внешних источников (заголовки сессий,
+	// заметки, проекты) — в кадр он попадает только очищенным.
+	clean := make([]selectItem, len(items))
+	for i, it := range items {
+		clean[i] = selectItem{
+			Label: sanitizeText(it.Label),
+			Desc:  sanitizeText(it.Desc),
+			Value: it.Value,
+		}
+	}
 	d := &selectDialog{
-		title:     title,
-		items:     items,
+		title:     sanitizeText(title),
+		items:     clean,
 		th:        th,
 		prompt:    i18n.T(lang, "tui.dlg.filter"),
 		emptyText: i18n.T(lang, "tui.dlg.empty"),
@@ -310,7 +320,7 @@ func (d *selectDialog) HandleKey(k term.Key) DialogResult {
 		d.popFilter(1)
 	case term.KeyPaste:
 		for _, r := range k.Paste {
-			if r == '\n' || r == '\r' || r == '\t' {
+			if !printableRune(r) {
 				continue
 			}
 			d.filter = append(d.filter, r)
@@ -322,7 +332,7 @@ func (d *selectDialog) HandleKey(k term.Key) DialogResult {
 			d.refilter()
 		}
 	case term.KeyRune:
-		if k.Ctrl || k.Alt || k.Rune < ' ' {
+		if k.Ctrl || k.Alt || !printableRune(k.Rune) {
 			return DialogResult{}
 		}
 		d.filter = append(d.filter, k.Rune)
@@ -444,8 +454,8 @@ func newConfirmDialog(title, question string, th *Theme, lang string) *confirmDi
 		th = NewTheme("mono", nil)
 	}
 	return &confirmDialog{
-		title:    title,
-		question: question,
+		title:    sanitizeText(title),
+		question: sanitizeText(question),
 		yes:      i18n.T(lang, "tui.dlg.yes"),
 		no:       i18n.T(lang, "tui.dlg.no"),
 		th:       th,
@@ -498,20 +508,39 @@ func (d *confirmDialog) result(value string) DialogResult {
 	return DialogResult{Closed: true, Accepted: value == "yes", Value: value}
 }
 
-// buttonsCell — строка кнопок «[ Нет ]  [ Да ]» ровно cw колонок.
+// buttonsCell — строка кнопок «[ Нет ]  [ Да ]» ровно cw колонок. На узком
+// терминале (ширина диалога 20 → cw 16) кнопки уплотняются: сначала убираются
+// внутренние пробелы, потом отступ слева, чтобы fitDialogLines не срезал
+// правую рамку диалога.
 func (d *confirmDialog) buttonsCell(cw int) string {
 	button := func(text string, selected bool) string {
-		cell := "[ " + text + " ]"
+		cell := "[" + text + "]"
 		if selected {
 			return d.th.OpenBg(RoleSelectedBg) + d.th.Open(RoleText) + cell + d.th.Close()
 		}
 		return d.th.Style(cell, RoleMuted)
 	}
-	row := "  " + button(d.no, d.sel == 0) + "  " + button(d.yes, d.sel == 1)
-	if w := StringWidth(row); w < cw {
-		row += strings.Repeat(" ", cw-w)
+	variants := []struct {
+		lead, inner, sep string
+	}{
+		{"  ", " ", "  "}, // «  [ Нет ]  [ Да ]»
+		{"  ", "", " "},   // «  [Нет] [Да]»
+		{"", "", " "},     // «[Нет] [Да]»
 	}
-	return row
+	var row string
+	for _, v := range variants {
+		row = v.lead + button(v.inner+d.no+v.inner, d.sel == 0) + v.sep +
+			button(v.inner+d.yes+v.inner, d.sel == 1)
+		if StringWidth(row) <= cw {
+			break
+		}
+	}
+	w := StringWidth(row)
+	if w > cw {
+		// Места нет даже на уплотнённые кнопки — обрезаем по доступной ширине.
+		return fitCell(row, cw)
+	}
+	return row + strings.Repeat(" ", cw-w)
 }
 
 // Render рисует вопрос и кнопки в рамке; все строки — ровно width колонок.
@@ -521,10 +550,18 @@ func (d *confirmDialog) Render(width int) []string {
 	}
 	cw := width - 4
 	q := WordWrap(d.question, cw)
+	// Высота: рамка (2) + строки вопроса + пустая строка + кнопки. На очень
+	// низком терминале (maxRows ≤ 4) разделитель не помещается — убираем его,
+	// но строк вопроса всё равно не больше maxRows.
+	spacer := true
 	if d.maxRows > 0 {
-		avail := d.maxRows - 4 // рамка (2) + пустая строка + кнопки
+		avail := d.maxRows - 4
 		if avail < 1 {
-			avail = 1
+			spacer = false
+			avail = d.maxRows - 3
+		}
+		if avail < 0 {
+			avail = 0
 		}
 		if len(q) > avail {
 			q = q[:avail]
@@ -535,7 +572,9 @@ func (d *confirmDialog) Render(width int) []string {
 	for _, ln := range q {
 		out = append(out, dialogRow(d.th.Style(fitCell(ln, cw), RoleText), d.th))
 	}
-	out = append(out, dialogRow(fitCell("", cw), d.th))
+	if spacer {
+		out = append(out, dialogRow(fitCell("", cw), d.th))
+	}
 	out = append(out, dialogRow(d.buttonsCell(cw), d.th))
 	out = append(out, dialogBorder("╰", "╯", d.hint, width, d.th))
 	return fitDialogLines(out, width)
@@ -561,8 +600,8 @@ func newInfoDialog(title, content string, th *Theme, lang string) *infoDialog {
 		th = NewTheme("mono", nil)
 	}
 	return &infoDialog{
-		title:   title,
-		content: content,
+		title:   sanitizeText(title),
+		content: sanitizeText(content),
 		width:   dialogMaxWidth,
 		th:      th,
 		hint:    i18n.T(lang, "tui.dlg.hint.info"),
@@ -720,8 +759,10 @@ func cutAtoms(atoms []atom, x int) (idx, pad int) {
 		}
 		if w+a.width > x {
 			if w < x {
-				// Широкий символ не влез в префикс — пропускаем его.
-				return i + 1, x - w
+				// Широкий символ не влез в префикс — исключаем его из префикса:
+				// пробелы добирают префикс ровно до колонки x (включать широкий
+				// атом и добавлять пробелы нельзя — префикс стал бы шире на 2).
+				return i, x - w
 			}
 			return i, 0
 		}
@@ -751,6 +792,7 @@ func overlayFrameLine(base, patch string, x int, reset string) string {
 	atoms := splitAtoms(base)
 	preIdx, pad := cutAtoms(atoms, x)
 	restIdx, _ := cutAtoms(atoms, x+patchW)
+	baseW := StringWidth(base)
 	var b strings.Builder
 	for i := 0; i < preIdx; i++ {
 		b.WriteString(atoms[i].text)
@@ -765,12 +807,30 @@ func overlayFrameLine(base, patch string, x int, reset string) string {
 	if reset != "" {
 		b.WriteString(reset)
 	}
+	// Правая часть кадра: ровно столько колонок, сколько осталось у base.
+	// Широкий атом на границе разреза не влезает целиком — его колонки
+	// добираются пробелами, иначе строка кадра вылезет за ширину терминала.
+	budget := baseW - (x + patchW)
+	if budget < 0 {
+		budget = 0
+	}
 	if restIdx < len(atoms) {
 		if st := activeSGR(atoms, restIdx); st != "" {
 			b.WriteString(st)
 		}
+		w := 0
 		for i := restIdx; i < len(atoms); i++ {
-			b.WriteString(atoms[i].text)
+			a := atoms[i]
+			if a.kind != atomEsc {
+				if w+a.width > budget {
+					break
+				}
+				w += a.width
+			}
+			b.WriteString(a.text)
+		}
+		if w < budget {
+			b.WriteString(strings.Repeat(" ", budget-w))
 		}
 	}
 	return b.String()

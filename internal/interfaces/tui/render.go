@@ -73,7 +73,7 @@ func (s themeStyler) errText(text string) string { return s.th.Style(text, RoleE
 // headerLine — шапка кадра:
 // «АРЭС v<version> · <provider>/<model> · workspace: <путь> · сессия: <id|новая>».
 func (r *renderer) headerLine(version, provider, model, workspace, session string) string {
-	text := r.tr("tui.fs.header", version, provider+"/"+model, workspace, session)
+	text := sanitizeText(r.tr("tui.fs.header", version, provider+"/"+model, workspace, session))
 	line := PadRight(Truncate(text, r.width), r.width)
 	return r.th.OpenBg(RoleSelectedBg) + r.th.Open(RoleHeaderTitle) + line + r.th.Close()
 }
@@ -85,8 +85,26 @@ func (r *renderer) spinnerLine(frame int) string {
 	return r.th.Style(Truncate(text, r.width), RoleThinking)
 }
 
-// BlockLines разворачивает блок транскрипта в строки кадра.
+// sanitizeEvent вычищает текстовые поля события: они приходят из недоверенных
+// источников (ответ модели, результаты инструментов, ошибки) и попадают в кадр.
+func sanitizeEvent(ev agent.AgentEvent) agent.AgentEvent {
+	ev.Text = sanitizeText(ev.Text)
+	ev.Name = sanitizeText(ev.Name)
+	ev.Result = sanitizeText(ev.Result)
+	ev.Description = sanitizeText(ev.Description)
+	ev.Message = sanitizeText(ev.Message)
+	ev.Error = sanitizeText(ev.Error)
+	return ev
+}
+
+// BlockLines разворачивает блок транскрипта в строки кадра. Текст блока
+// очищается от управляющих последовательностей (кроме SGR): чужой вывод не
+// должен очищать экран или двигать курсор в полноэкранном режиме.
 func (r *renderer) BlockLines(b block) []string {
+	b.text = sanitizeText(b.text)
+	b.name = sanitizeText(b.name)
+	b.args = sanitizeText(b.args)
+	b.ev = sanitizeEvent(b.ev)
 	switch b.kind {
 	case blockUser:
 		return r.userLines(b.text)

@@ -247,13 +247,15 @@ roles; `delegate` is reserved. Default tool matrix:
     slash-command suggestion popup above the editor (prefix + fuzzy subsequence, up to 8 rows with scroll,
     Enter/Tab accept — Enter with an open popup applies the suggestion instead of sending), argument hints
     (session ids for `/use` from storage, otherwise the command usage line), 6-line-max multiline editor
-    (1..6 rows, inner scroll, horizontal shift, inverse cursor), footer with key hints/command description and
-    the last action status, spinner line while a turn runs.
+    (1..6 rows, inner scroll, horizontal shift, inverse cursor, visible height additionally capped by the
+    terminal: `SetMaxRows(clamp(h−6, 1, 6))`), footer with key hints/command description and the last action
+    status, spinner line while a turn runs. The terminal size is cached and polled at most every 400 ms
+    (`term.Size` is a fork+exec of `stty` on Unix); when idle the ticker redraws only on a real resize.
   - Fullscreen keys: Enter send · Alt+Enter/Ctrl+J newline · Tab complete · Esc close popup / cancel turn ·
     PgUp/PgDn scroll · Home/End, Left/Right/Up/Down (history when the cursor is on the first/last row and no
     popup is open), Ctrl+A/Ctrl+E start/end of text, Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete
     word · Ctrl+L full redraw · Ctrl+C cancel the turn, else clear non-empty input, else confirm the exit ·
-    Ctrl+D exit.
+    Ctrl+D exit (also from an open dialog: the dialog is closed without applying its result).
   - Dialog keys: select — printable runes filter (fuzzy over label/description, case-insensitive), Backspace,
     Ctrl+U clear filter, Up/Down, PgUp/PgDn, Home/End, Enter select (empty list → nothing), Esc cancel;
     confirm — Left/Right/Tab toggle, Enter confirm the selected button, Esc cancel, y/n (the Russian-layout
@@ -263,6 +265,12 @@ roles; `delegate` is reserved. Default tool matrix:
     (`38;2;R;G;B`) when `COLORTERM` contains `truecolor`/`24bit`, otherwise 256-color indices.
   - Every frame line ends with an SGR reset; frames are wrapped into a synchronized update (`ESC[?2026h/l`)
     and only changed rows are written (full redraw after a resize or Ctrl+L).
+  - Terminal hygiene (`sanitize.go`): anything the user does not type themselves (model replies, tool
+    results, events, notes, projects, list labels, the header) is sanitized before it reaches the frame —
+    only SGR sequences (`ESC[…m`) survive, other escape sequences are dropped and C0/C1 controls become
+    spaces; editor paste is cleaned entirely and list filters reject control runes. Overlay/render maths
+    account for wide (2-column) runes: `cutAtoms`/`overlayFrameLine` keep the frame line width, the popup
+    scroll marker replaces a wide atom with "marker + space".
 - Web (`ares web`): static SPA from `embed` (no CDN), dark responsive theme, both en/ru dictionaries;
   sessions list/new/select, chat with SSE events (Enter sends, Shift+Enter newline, input locked while a
   turn runs, autoscroll, errors shown), read-only Knowledge panel and Projects panel. API: `GET /api/health`

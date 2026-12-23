@@ -140,7 +140,9 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
 - **Экран**: шапка (`АРЭС v<версия> · провайдер/модель · workspace · сессия`), транскрипт с прокруткой,
   попап подсказок, рамка редактора с приглашением `› `, футер с подсказкой по клавишам/описанием команды и
   статусом последнего действия; кадр выводится синхронно (`ESC[?2026h/l`), перерисовываются только
-  изменившиеся строки, полная перерисовка — при изменении размера окна и по Ctrl+L.
+  изменившиеся строки, полная перерисовка — при изменении размера окна и по Ctrl+L. Размер окна
+  опрашивается не чаще раза в 400 мс (на Unix это fork+exec `stty`), а на низком терминале редактор и
+  попап подсказок сжимаются, чтобы кадр целиком помещался в высоту окна.
 - **Подсказки слеш-команд**: ввод `/` открывает попап (фильтр по префиксу и fuzzy-подпоследовательности,
   до 8 строк); Up/Down — выбор, Tab или Enter — подставить (Enter при открытом попапе не отправляет
   сообщение), Esc — закрыть; для `/use` подсказываются id сессий, для `/knowledge` — id заметок; в футере
@@ -149,7 +151,7 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   попап / отменить ход · PgUp/PgDn — прокрутка · стрелки, Home/End — курсор (Up/Down на первой/последней
   строке — история ввода) · Ctrl+A/Ctrl+E — начало/конец текста · Ctrl+U — очистить · Ctrl+K — удалить до
   конца строки · Ctrl+W — удалить слово · Ctrl+L — перерисовать · Ctrl+C — отменить ход, иначе очистить
-  непустой ввод, иначе подтвердить выход · Ctrl+D — выход.
+  непустой ввод, иначе подтвердить выход · Ctrl+D — выход (в том числе из открытого диалога).
 - **Диалоги**: модальные окна поверх кадра (по центру, ширина `min(терминал − 4, 72)`, не выше
   `терминал − 2` строк; остальной кадр остаётся видимым); пока диалог открыт, он забирает всё управление.
   Список с фильтром: печать — в фильтр (fuzzy по названию и описанию), Backspace, Up/Down, PgUp/PgDn,
@@ -162,6 +164,10 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
 - **Ход агента**: спиннер и подсказка «выполняется» в футере; Esc/Ctrl+C отменяют ход, приложение остаётся
   живым; ответы ассистента показываются с минимальным markdown (заголовки, списки, блоки кода, инлайн-код,
   `**жирный**`); usage-сводка печатается после хода; вывод слеш-команд и ошибок идёт в транскрипт.
+- **Гигиена вывода**: текст модели, результатов инструментов, событий, заметок и проектов очищается перед
+  выводом — в кадр проходят только SGR-последовательности (цвета темы), остальные escape-последовательности
+  (очистка экрана, перемещение курсора, OSC) удаляются, управляющие символы заменяются пробелом; вставка в
+  редактор чистится так же, поэтому чужой вывод не может очистить экран или сдвинуть курсор.
 
 ### Конфигурация (`.env` и окружение)
 См. `.env.example`. Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
@@ -341,7 +347,9 @@ and tests keep the line-based mode.
 - **Screen**: header (`ARES v<version> · provider/model · workspace · session`), scrollable transcript,
   suggestion popup, editor frame with the `› ` prompt, footer with key hints/command description and the last
   action status; frames are written as a synchronized update (`ESC[?2026h/l`), only changed rows are redrawn,
-  a full redraw happens on resize and on Ctrl+L.
+  a full redraw happens on resize and on Ctrl+L. The window size is polled at most every 400 ms (on Unix
+  that is a fork+exec of `stty`), and on a short terminal the editor and the suggestion popup shrink so the
+  frame always fits the window height.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
   Up/Down select, Tab or Enter accept (Enter with an open popup does not send the message), Esc closes; `/use`
   suggests session ids, `/knowledge` suggests note ids; the footer shows the selected command description.
@@ -349,7 +357,7 @@ and tests keep the line-based mode.
   PgUp/PgDn scroll · arrows, Home/End move the cursor (Up/Down on the first/last row walk the input history) ·
   Ctrl+A/Ctrl+E start/end of text · Ctrl+U clear · Ctrl+K delete to line end · Ctrl+W delete word ·
   Ctrl+L redraw · Ctrl+C cancels a turn, else clears non-empty input, else asks to confirm the exit ·
-  Ctrl+D exit.
+  Ctrl+D exit (also from an open dialog).
 - **Dialogs**: modal windows over the frame (centered, `min(terminal − 4, 72)` wide, at most
   `terminal − 2` rows; the rest of the frame stays visible); an open dialog captures all input. Filterable
   list: typing filters (fuzzy over label and description), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter
@@ -363,6 +371,10 @@ and tests keep the line-based mode.
   alive; assistant replies are rendered with minimal markdown (headings, lists, code blocks, inline code,
   `**bold**`); the usage summary is printed after the turn; slash commands and errors write into the
   transcript.
+- **Output hygiene**: model text, tool results, events, notes and projects are sanitized before rendering —
+  only SGR sequences (theme colors) reach the frame; other escape sequences (screen clear, cursor movement,
+  OSC) are dropped and control characters become spaces; editor paste is cleaned the same way, so foreign
+  output can neither clear the screen nor move the cursor.
 
 ### Configuration (`.env` and environment)
 See `.env.example`. Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
