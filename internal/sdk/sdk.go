@@ -5,11 +5,10 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
+	"ares/internal/gobin"
 	"ares/internal/selfupdate"
 )
 
@@ -21,11 +20,9 @@ type Detection struct {
 	Source  string `json:"source,omitempty"`
 }
 
+// goExeName — имя бинарника go для текущей ОС (тонкая обёртка над gobin.ExeName).
 func goExeName() string {
-	if runtime.GOOS == "windows" {
-		return "go.exe"
-	}
-	return "go"
+	return gobin.ExeName()
 }
 
 // DefaultInstallDir — каталог установки по умолчанию (родитель каталога go/):
@@ -34,26 +31,13 @@ func goExeName() string {
 // Env ARES_GO_SDK_DIR переопределяет этот каталог (BinaryPath(ARES_GO_SDK_DIR) = <dir>/go/bin/go(.exe));
 // он же учитывается в Detect/standardCandidates.
 func DefaultInstallDir() string {
-	if env := strings.TrimSpace(os.Getenv("ARES_GO_SDK_DIR")); env != "" {
-		if abs, err := filepath.Abs(env); err == nil {
-			return abs
-		}
-		return env
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return filepath.Join(".ares", "sdk")
-	}
-	if runtime.GOOS == "windows" {
-		return filepath.Join(home, "sdk")
-	}
-	return filepath.Join(home, ".ares", "sdk")
+	return gobin.InstallDir()
 }
 
 // BinaryPath возвращает путь к go(.exe) после распаковки архива в dir (архив содержит верхний каталог go/):
 // <dir>/go/bin/go(.exe).
 func BinaryPath(dir string) string {
-	return filepath.Join(dir, "go", "bin", goExeName())
+	return gobin.BinaryIn(dir)
 }
 
 // BinaryVersion запускает `go version` и возвращает токен вида "go1.27.5".
@@ -83,42 +67,10 @@ func versionOf(goPath string) string {
 	return version
 }
 
+// standardCandidates — стандартные места установки go (тонкая обёртка над gobin.Candidates):
+// первым идёт каталог установки ARES — BinaryPath(DefaultInstallDir()).
 func standardCandidates() []string {
-	candidates := []string{}
-	add := func(path string) {
-		if strings.TrimSpace(path) == "" {
-			return
-		}
-		clean := filepath.Clean(path)
-		key := normalizePathEntry(clean)
-		for _, existing := range candidates {
-			if normalizePathEntry(existing) == key {
-				return
-			}
-		}
-		candidates = append(candidates, clean)
-	}
-	// Каталог установки ARES (ARES_GO_SDK_DIR или %USERPROFILE%\sdk / ~/.ares/sdk):
-	// BinaryPath(DefaultInstallDir()) = .../go/bin/go(.exe).
-	add(BinaryPath(DefaultInstallDir()))
-	if runtime.GOOS == "windows" {
-		if pf := os.Getenv("ProgramFiles"); pf != "" {
-			add(filepath.Join(pf, "Go", "bin", "go.exe"))
-		}
-		add(`C:\Program Files\Go\bin\go.exe`)
-		if lad := os.Getenv("LOCALAPPDATA"); lad != "" {
-			add(filepath.Join(lad, "Programs", "Go", "bin", "go.exe"))
-		}
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			add(filepath.Join(home, "go", "bin", "go.exe"))
-		}
-		return candidates
-	}
-	add("/usr/local/go/bin/go")
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		add(filepath.Join(home, "go", "bin", "go"))
-	}
-	return candidates
+	return gobin.Candidates()
 }
 
 // Detect ищет go в PATH, затем в стандартных местах установки.
