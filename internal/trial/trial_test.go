@@ -397,6 +397,14 @@ func TestBuildGoBuildFailure(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
+			// Устаревший тестовый бинарник от предыдущей успешной сборки.
+			stale := trialPath(root)
+			if merr := os.MkdirAll(filepath.Dir(stale), 0o755); merr != nil {
+				t.Fatalf("mkdir: %v", merr)
+			}
+			if werr := os.WriteFile(stale, []byte("stale trial binary"), 0o755); werr != nil {
+				t.Fatalf("write stale: %v", werr)
+			}
 			setupBuildEnv(t, fakeGoOpts{buildRes: tc.res, buildErr: tc.err})
 
 			rep, err := Build(context.Background(), root)
@@ -447,14 +455,21 @@ func TestBuildVersionFailureRollsBackBinary(t *testing.T) {
 	if fileExists(trialPath(root)) {
 		t.Errorf("авто-откат не удалил тестовый бинарник: %s", trialPath(root))
 	}
-	// Проверка версии провалилась → doctor не вызывался, есть build+version.
+	// Обе проверки выполняются всегда: в отчёте build, version (провал) и doctor.
 	names := checkNames(rep.State.Checks)
-	if !reflect.DeepEqual(names, []string{"build", "version"}) {
-		t.Errorf("Checks = %v, ожидалось [build version]", names)
+	if !reflect.DeepEqual(names, []string{"build", "version", "doctor"}) {
+		t.Errorf("Checks = %v, ожидалось [build version doctor]", names)
 	}
 	c, ok := findCheck(rep.State.Checks, "version")
 	if !ok || c.OK {
 		t.Errorf("проверка version должна быть провальной: %+v", rep.State.Checks)
+	}
+	dc, dok := findCheck(rep.State.Checks, "doctor")
+	if !dok {
+		t.Fatalf("проверка doctor не выполнена при провале version: %v", rep.State.Checks)
+	}
+	if !dc.OK {
+		t.Errorf("проверка doctor должна быть успешной в этом сценарии: %+v", dc)
 	}
 	foundAutoRollback := false
 	for _, n := range rep.Notes {
@@ -516,8 +531,14 @@ func TestBuildGoMissing(t *testing.T) {
 	if !strings.Contains(err.Error(), "setup-go") {
 		t.Errorf("в ошибке нет подсказки setup-go: %v", err)
 	}
-	if rep.Phase != "" && rep.Phase != phaseNone {
-		t.Errorf("Phase = %q, ожидалось пусто/none", rep.Phase)
+	if rep.Phase != phaseFailed {
+		t.Errorf("Phase = %q, ожидалось %q", rep.Phase, phaseFailed)
+	}
+	if rep.State.TrialPath != trialPath(root) || rep.State.ProductionPath != productionPath(root) {
+		t.Errorf("пути в State не заполнены: trial=%q prod=%q", rep.State.TrialPath, rep.State.ProductionPath)
+	}
+	if rep.State.Phase != phaseFailed || rep.State.Error == "" || rep.State.PID != 0 {
+		t.Errorf("State не отражает провал: %+v", rep.State)
 	}
 	if called {
 		t.Error("runProcess вызван, хотя go не найден")

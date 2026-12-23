@@ -10,7 +10,6 @@ import (
 
 	"ares/internal/config"
 	"ares/internal/i18n"
-	"ares/internal/security"
 	"ares/internal/trial"
 )
 
@@ -80,10 +79,7 @@ func runTrialIn(rootDir string, args []string, out io.Writer) int {
 	if strings.TrimSpace(rootDir) == "" {
 		rootDir = trialRootDir()
 	}
-	fail := func(err error) int {
-		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-		return 1
-	}
+	fail := func(err error) int { printErr(err); return 1 }
 	action, jsonOut, launchArgs, ok := parseTrialArgs(args)
 	if !ok {
 		if len(args) == 0 {

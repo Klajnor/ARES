@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -89,14 +90,26 @@ func TestSelfTrialToolStatus(t *testing.T) {
 }
 
 func TestTrialStartArgs(t *testing.T) {
-	if got := trialStartArgs(nil); len(got) != 1 || got[0] != "tui" {
-		t.Errorf("без args: %v, want [tui]", got)
+	cases := []struct {
+		name string
+		args []string
+		ws   string
+		want []string
+	}{
+		{name: "nil_без_workspace", args: nil, ws: "", want: []string{"tui"}},
+		{name: "nil_с_workspace", args: nil, ws: `C:\ws`, want: []string{"tui", "--workspace", `C:\ws`}},
+		{name: "явные_args_не_меняются", args: []string{"doctor", "--json"}, ws: `C:\ws`,
+			want: []string{"doctor", "--json"}},
+		{name: "пустые_args_и_workspace", args: []string{"", "  "}, ws: `C:\ws`,
+			want: []string{"tui", "--workspace", `C:\ws`}},
+		{name: "пробельный_workspace", args: nil, ws: "   ", want: []string{"tui"}},
 	}
-	if got := trialStartArgs([]string{"", "  "}); len(got) != 1 || got[0] != "tui" {
-		t.Errorf("пустые args: %v, want [tui]", got)
-	}
-	got := trialStartArgs([]string{"doctor", "--json"})
-	if len(got) != 2 || got[0] != "doctor" || got[1] != "--json" {
-		t.Errorf("args = %v, want [doctor --json]", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := trialStartArgs(tc.args, tc.ws)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("trialStartArgs(%v, %q) = %v, want %v", tc.args, tc.ws, got, tc.want)
+			}
+		})
 	}
 }
