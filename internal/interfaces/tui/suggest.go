@@ -69,20 +69,25 @@ func CommandHelpLines(lang string) []string {
 	return lines
 }
 
-// matchCommand оценивает совпадение имени команды с запросом: 2 — префикс,
-// 1 — подпоследовательность (fuzzy), 0 — не подходит.
-func matchCommand(name, query string) int {
+// fuzzyMatch оценивает совпадение текста с запросом: 2 — префикс, 1 —
+// подпоследовательность (fuzzy), 0 — не подходит. Общая логика для подсказок
+// команд (suggest.go) и фильтра списков в диалогах (dialog.go); обе строки
+// должны быть в нижнем регистре.
+func fuzzyMatch(text, query string) int {
 	if query == "" {
 		return 2
 	}
-	if strings.HasPrefix(name, query) {
+	if strings.HasPrefix(text, query) {
 		return 2
 	}
-	if isSubsequence(name, query) {
+	if isSubsequence(text, query) {
 		return 1
 	}
 	return 0
 }
+
+// matchCommand оценивает совпадение имени команды с запросом (см. fuzzyMatch).
+func matchCommand(name, query string) int { return fuzzyMatch(name, query) }
 
 // isSubsequence проверяет, что символы query встречаются в name по порядку.
 func isSubsequence(name, query string) bool {

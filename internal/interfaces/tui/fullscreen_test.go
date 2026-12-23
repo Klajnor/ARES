@@ -63,9 +63,13 @@ func TestFullscreenSmoke(t *testing.T) {
 	// Tab применяет подсказку в редактор.
 	feed(t, pw, "\t")
 	waitOutput(t, tr, "› /help ", 3*time.Second)
-	// 2) Enter выполняет команду /help.
+	// 2) Enter выполняет команду /help — открывается модальный info-диалог.
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Commands:", 3*time.Second)
+	// Диалог закрывается Esc (этап 2b: /help — модальный диалог, а не печать
+	// в транскрипт); пауза после Esc — иначе декодер склеит его со следующим
+	// вводом в Alt+клавишу.
+	feedEsc(t, pw)
 	// 3) обычное сообщение + Enter → ответ модели.
 	feed(t, pw, "hello world")
 	feed(t, pw, "\r")
@@ -229,7 +233,7 @@ func TestFullscreenCtrlCCancelsTurn(t *testing.T) {
 }
 
 // TestFullscreenCtrlCClearsAndExits: Ctrl+C с непустым вводом очищает его,
-// с пустым — выходит.
+// с пустым — спрашивает подтверждение выхода (этап 2b).
 func TestFullscreenCtrlCClearsAndExits(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, _, ws, env := setupTUIEnv(t, "en")
@@ -257,7 +261,9 @@ func TestFullscreenCtrlCClearsAndExits(t *testing.T) {
 	}
 	feed(t, pw, "/projects\r")
 	waitOutput(t, tr, "No projects registered", 3*time.Second)
-	feed(t, pw, "\x03") // пустой ввод — выход
+	feed(t, pw, "\x03") // пустой ввод — подтверждение выхода
+	waitOutput(t, tr, "Exit ARES?", 3*time.Second)
+	feed(t, pw, "y") // «Да» — выход
 	select {
 	case code := <-codeCh:
 		if code != 0 {

@@ -33,8 +33,8 @@ type turnResult struct {
 
 // fsApp — полноэкранное TUI-приложение в стиле pi.
 // Кадр собирается слоями: шапка / транскрипт (viewport) / попап подсказок /
-// редактор / футер. Модальные диалоги этапа 2b добавляются как отдельный слой
-// между транскриптом и редактором (см. popupLines).
+// редактор / футер; модальный диалог (этап 2b) рисуется поверх готового кадра
+// (см. overlayDialog) и захватывает всё клавиатурное управление.
 type fsApp struct {
 	rt     *app.Runtime
 	term   Terminal
@@ -52,6 +52,9 @@ type fsApp struct {
 	linesW    int
 	linesN    int
 	linesInit bool
+
+	dlg     Dialog             // открытый модальный диалог (nil — обычный режим)
+	dlgDone func(DialogResult) // обработчик результата закрытого диалога
 
 	current   *storage.Session
 	status    string
@@ -204,9 +207,29 @@ func (a *fsApp) draw() {
 	frame = append(frame, popup...)
 	frame = append(frame, edLines...)
 	frame = append(frame, a.footerLine(r, w))
+	if a.dlg != nil {
+		frame = a.overlayDialog(frame, w, h)
+	}
 	if out := a.scr.Render(frame); out != "" {
 		_, _ = io.WriteString(a.term.Out(), out)
 	}
+}
+
+// overlayDialog рисует открытый диалог поверх кадра: по центру, максимум h−2
+// строк; остальная часть кадра остаётся видимой.
+func (a *fsApp) overlayDialog(frame []string, w, h int) []string {
+	maxRows := h - 2
+	if maxRows < 3 {
+		maxRows = 3
+	}
+	if rs, ok := a.dlg.(interface{ SetMaxRows(int) }); ok {
+		rs.SetMaxRows(maxRows)
+	}
+	lines := a.dlg.Render(dialogWidth(w))
+	if len(lines) > maxRows {
+		lines = lines[:maxRows]
+	}
+	return overlayDialog(frame, lines, w, h, a.th)
 }
 
 // headerLine — шапка: версия, провайдер/модель, workspace, сессия.
@@ -307,6 +330,49 @@ func (a *fsApp) transcriptLines(r *renderer) []string {
 	return a.lines
 }
 
+// ---------------- модальные диалоги ----------------
+
+// openDialog открывает модальный диалог: пока он открыт, он забирает всё
+// клавиатурное управление; done вызывается при закрытии (может быть nil).
+func (a *fsApp) openDialog(d Dialog, done func(DialogResult)) {
+	a.dlg = d
+	a.dlgDone = done
+	a.sg.Reset()
+}
+
+// openConfirm открывает подтверждение «Да/Нет».
+func (a *fsApp) openConfirm(title, question string, done func(DialogResult)) {
+	a.openDialog(newConfirmDialog(title, question, a.th, a.lang), done)
+}
+
+// openInfo открывает info-диалог с прокручиваемым текстом.
+func (a *fsApp) openInfo(title, content string) {
+	a.openDialog(newInfoDialog(title, content, a.th, a.lang), nil)
+}
+
+// openSelect открывает список с фильтром; done получает выбранное значение.
+func (a *fsApp) openSelect(title string, items []selectItem, done func(DialogResult)) {
+	a.openDialog(newSelectDialog(title, items, a.th, a.lang), done)
+}
+
+// handleDialogKey отдаёт нажатие открытому диалогу. Ctrl+C в диалоге ведёт
+// себя как Esc (закрыть диалог).
+func (a *fsApp) handleDialogKey(k term.Key) {
+	if k.Kind == term.KeyCtrlC {
+		k = term.Key{Kind: term.KeyEsc}
+	}
+	res := a.dlg.HandleKey(k)
+	if !res.Closed {
+		return
+	}
+	done := a.dlgDone
+	a.dlg = nil
+	a.dlgDone = nil
+	if done != nil {
+		done(res)
+	}
+}
+
 // ---------------- ввод ----------------
 
 // handleKeyMsg обрабатывает событие ввода (клавишу или конец потока).
@@ -319,8 +385,12 @@ func (a *fsApp) handleKeyMsg(km keyMsg) {
 	a.handleKey(km.key)
 }
 
-// handleKey распределяет нажатие между попапом, редактором и приложением.
+// handleKey распределяет нажатие между диалогом, попапом, редактором и приложением.
 func (a *fsApp) handleKey(k term.Key) {
+	if a.dlg != nil {
+		a.handleDialogKey(k)
+		return
+	}
 	switch k.Kind {
 	case term.KeyCtrlC:
 		if a.running {
@@ -332,7 +402,12 @@ func (a *fsApp) handleKey(k term.Key) {
 			a.sg.Reset()
 			return
 		}
-		a.quit = true
+		// Пустой ввод и нет активного хода — подтверждение выхода.
+		a.openConfirm(a.tr("tui.dlg.confirm.quit.title"), a.tr("tui.dlg.question.quit"), func(res DialogResult) {
+			if res.Value == "yes" {
+				a.quit = true
+			}
+		})
 		return
 	case term.KeyCtrlD:
 		a.quit = true
@@ -545,72 +620,221 @@ func (a *fsApp) addError(err error) {
 	a.addBlock(block{kind: blockError, text: a.tr("tui.error", security.Redact(err.Error()))})
 }
 
-// runCommand выполняет слеш-команду; вывод идёт в транскрипт, а не в stdout.
+// runCommand выполняет слеш-команду. Команды-диалоги (/help, /sessions, /use
+// без аргумента, /knowledge, /projects, /new при активной сессии) открывают
+// модальные диалоги; ошибки и уведомления идут в транскрипт, как раньше.
 func (a *fsApp) runCommand(cmd Command) {
 	switch cmd.Name {
 	case "quit", "exit":
 		a.quit = true
 	case "help":
-		a.addBlock(block{kind: blockPlain, text: a.th.Bold(a.tr("tui.help.title"))})
-		for _, ln := range CommandHelpLines(a.lang) {
-			a.addBlock(block{kind: blockPlain, text: ln})
-		}
-		a.addBlock(block{kind: blockPlain, text: a.th.Style(a.tr("tui.help.keys"), RoleDim)})
+		a.cmdHelp()
 	case "new":
-		a.current = nil
-		a.status = a.tr("tui.status.newSession")
-		a.addBlock(block{kind: blockPlain, text: a.tr("tui.noSession")})
+		a.cmdNew()
 	case "sessions":
-		sessions, err := a.rt.Storage.ListSessions()
-		if err != nil {
-			a.addError(err)
-			return
-		}
-		a.addBlock(block{kind: blockPlain, text: FormatSessions(sessions, a.sessionID(), a.lang)})
+		a.cmdSessions()
 	case "use":
-		if cmd.Arg == "" {
-			a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionUsage")})
+		if cmd.Arg != "" {
+			a.useSession(cmd.Arg)
 			return
 		}
-		found, err := a.rt.Storage.GetSession(cmd.Arg)
-		if err != nil {
-			a.addError(err)
-			return
-		}
-		if found == nil || found.Role != a.rt.Primary {
-			a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", cmd.Arg, a.rt.Primary)))
-			return
-		}
-		a.current = found
-		a.status = a.tr("tui.status.sessionLoaded")
-		a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionLoaded", found.ID, found.Title)})
+		a.cmdSelectSession()
 	case "knowledge":
-		store := knowledge.New(a.rt.Config.KnowledgeDir)
-		if cmd.Arg == "" {
-			notes, err := store.List()
-			if err != nil {
-				a.addError(err)
-				return
-			}
-			a.addBlock(block{kind: blockPlain, text: FormatKnowledgeList(notes, a.lang)})
-			return
-		}
-		found, err := store.Search(cmd.Arg, 10)
-		if err != nil {
-			a.addError(err)
-			return
-		}
-		a.addBlock(block{kind: blockPlain, text: FormatKnowledgeSearch(found, a.lang)})
+		a.cmdKnowledge(cmd.Arg)
 	case "projects":
-		projects, err := a.rt.Storage.ListProjects()
-		if err != nil {
-			a.addError(err)
-			return
-		}
-		a.addBlock(block{kind: blockPlain, text: FormatProjects(projects, a.lang)})
+		a.cmdProjects()
 	default:
 		a.addBlock(block{kind: blockError, text: a.tr("tui.unknownCommand", cmd.Name)})
 	}
+}
+
+// cmdHelp открывает справку по командам в info-диалоге.
+func (a *fsApp) cmdHelp() {
+	lines := []string{a.tr("tui.help.title")}
+	lines = append(lines, CommandHelpLines(a.lang)...)
+	lines = append(lines, "", a.tr("tui.help.keys"))
+	a.openInfo(a.tr("tui.dlg.help.title"), strings.Join(lines, "\n"))
+}
+
+// cmdNew начинает новую сессию; при активной сессии спрашивает подтверждение.
+func (a *fsApp) cmdNew() {
+	if a.current == nil {
+		a.resetSession()
+		return
+	}
+	a.openConfirm(a.tr("tui.dlg.confirm.title"), a.tr("tui.dlg.question.newSession"), func(res DialogResult) {
+		if res.Value != "yes" {
+			return
+		}
+		a.resetSession()
+	})
+}
+
+// resetSession сбрасывает текущую сессию (как /new без подтверждения).
+func (a *fsApp) resetSession() {
+	a.current = nil
+	a.status = a.tr("tui.status.newSession")
+	a.addBlock(block{kind: blockPlain, text: a.tr("tui.noSession")})
+}
+
+// cmdSessions открывает список сессий в select-диалоге.
+func (a *fsApp) cmdSessions() {
+	sessions, err := a.rt.Storage.ListSessions()
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	items := make([]selectItem, 0, len(sessions))
+	for _, s := range sessions {
+		items = append(items, sessionItem(s))
+	}
+	a.openSelect(a.tr("tui.dlg.sessions.title"), items, a.onSessionPicked)
+}
+
+// cmdSelectSession открывает выбор сессии основной роли (/use без аргумента).
+func (a *fsApp) cmdSelectSession() {
+	sessions, err := a.rt.Storage.ListSessions()
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	items := make([]selectItem, 0, len(sessions))
+	for _, s := range sessions {
+		if s.Role != a.rt.Primary {
+			continue
+		}
+		items = append(items, sessionItem(s))
+	}
+	a.openSelect(a.tr("tui.dlg.use.title"), items, a.onSessionPicked)
+}
+
+// sessionItem — элемент списка сессий: id + заголовок, роль и дата.
+func sessionItem(s storage.Session) selectItem {
+	return selectItem{
+		Label: s.ID + " — " + s.Title,
+		Desc:  fmt.Sprintf("%s · %s", s.Role, s.UpdatedAt),
+		Value: s.ID,
+	}
+}
+
+// onSessionPicked переключает сессию на выбранную в диалоге.
+func (a *fsApp) onSessionPicked(res DialogResult) {
+	if res.Value == "" {
+		return
+	}
+	a.useSession(res.Value)
+}
+
+// useSession переключает текущую сессию по id: та же проверка роли, что и у
+// /use, и тот же текст в транскрипт/статус.
+func (a *fsApp) useSession(id string) {
+	found, err := a.rt.Storage.GetSession(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if found == nil || found.Role != a.rt.Primary {
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		return
+	}
+	a.current = found
+	a.status = a.tr("tui.status.sessionLoaded")
+	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionLoaded", found.ID, found.Title)})
+}
+
+// cmdKnowledge открывает список заметок или результаты поиска в select-диалоге.
+func (a *fsApp) cmdKnowledge(arg string) {
+	store := knowledge.New(a.rt.Config.KnowledgeDir)
+	if arg == "" {
+		notes, err := store.List()
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if len(notes) == 0 {
+			a.addBlock(block{kind: blockPlain, text: a.tr("tui.knowledgeEmpty")})
+			return
+		}
+		items := make([]selectItem, 0, len(notes))
+		for _, n := range notes {
+			items = append(items, selectItem{
+				Label: n.ID + " — " + n.Title,
+				Desc:  strings.Join(n.Tags, ", ") + " · " + n.Updated,
+				Value: n.ID,
+			})
+		}
+		a.openSelect(a.tr("tui.dlg.knowledge.title"), items, a.onNotePicked)
+		return
+	}
+	found, err := store.Search(arg, 10)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if len(found) == 0 {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.knowledgeNothing")})
+		return
+	}
+	items := make([]selectItem, 0, len(found))
+	for _, n := range found {
+		items = append(items, selectItem{
+			Label: n.ID + " — " + n.Title,
+			Desc:  strings.Join(n.Tags, ", "),
+			Value: n.ID,
+		})
+	}
+	a.openSelect(a.tr("tui.dlg.knowledge.title"), items, a.onNotePicked)
+}
+
+// onNotePicked открывает выбранную заметку в info-диалоге.
+func (a *fsApp) onNotePicked(res DialogResult) {
+	if res.Value == "" {
+		return
+	}
+	store := knowledge.New(a.rt.Config.KnowledgeDir)
+	note, err := store.Read(res.Value)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if note == nil {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.knowledgeNothing")})
+		return
+	}
+	a.openInfo(a.tr("tui.dlg.note.title"), FormatNoteDetails(*note))
+}
+
+// cmdProjects открывает список проектов в select-диалоге.
+func (a *fsApp) cmdProjects() {
+	projects, err := a.rt.Storage.ListProjects()
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if len(projects) == 0 {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.projectsEmpty")})
+		return
+	}
+	items := make([]selectItem, 0, len(projects))
+	for _, p := range projects {
+		items = append(items, selectItem{
+			Label: p.Name,
+			Desc:  strings.TrimSpace(p.VCS + " · " + strings.Join(p.Paths, "; ")),
+			Value: p.Name,
+		})
+	}
+	list := projects
+	a.openSelect(a.tr("tui.dlg.projects.title"), items, func(res DialogResult) {
+		if res.Value == "" {
+			return
+		}
+		for _, p := range list {
+			if p.Name == res.Value {
+				a.openInfo(a.tr("tui.dlg.project.title"), FormatProjectDetails(p))
+				return
+			}
+		}
+	})
 }
 
 // startTurn запускает ход агента в отдельной горутине; события идут в канал.

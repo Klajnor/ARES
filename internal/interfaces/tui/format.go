@@ -198,6 +198,20 @@ func FormatProjects(projects []storage.Project, lang string) string {
 	return strings.Join(lines, "\n")
 }
 
+// FormatProjectDetails — детали проекта для info-диалога /projects
+// (имя, пути, vcs, описание).
+func FormatProjectDetails(p storage.Project) string {
+	lines := []string{p.Name}
+	for _, path := range p.Paths {
+		lines = append(lines, "  "+path)
+	}
+	lines = append(lines, "vcs: "+p.VCS)
+	if desc := strings.TrimSpace(p.Description); desc != "" {
+		lines = append(lines, "", desc)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // FormatKnowledgeList — список заметок знаний.
 func FormatKnowledgeList(notes []knowledge.Meta, lang string) string {
 	if len(notes) == 0 {
@@ -220,4 +234,15 @@ func FormatKnowledgeSearch(notes []knowledge.Note, lang string) string {
 		parts = append(parts, fmt.Sprintf("- %s: %s [%s]\n%s", n.ID, n.Title, strings.Join(n.Tags, ", "), fsutil.CutRunes(n.Content, 300)))
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// FormatNoteDetails — содержимое заметки для info-диалога /knowledge
+// (id, заголовок, теги, текст).
+func FormatNoteDetails(note knowledge.Note) string {
+	lines := []string{note.ID + " — " + note.Title}
+	if len(note.Tags) > 0 {
+		lines = append(lines, "["+strings.Join(note.Tags, ", ")+"]")
+	}
+	lines = append(lines, "", note.Content)
+	return strings.Join(lines, "\n")
 }

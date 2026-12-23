@@ -149,7 +149,16 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   попап / отменить ход · PgUp/PgDn — прокрутка · стрелки, Home/End — курсор (Up/Down на первой/последней
   строке — история ввода) · Ctrl+A/Ctrl+E — начало/конец текста · Ctrl+U — очистить · Ctrl+K — удалить до
   конца строки · Ctrl+W — удалить слово · Ctrl+L — перерисовать · Ctrl+C — отменить ход, иначе очистить
-  непустой ввод, иначе выход · Ctrl+D — выход.
+  непустой ввод, иначе подтвердить выход · Ctrl+D — выход.
+- **Диалоги**: модальные окна поверх кадра (по центру, ширина `min(терминал − 4, 72)`, не выше
+  `терминал − 2` строк; остальной кадр остаётся видимым); пока диалог открыт, он забирает всё управление.
+  Список с фильтром: печать — в фильтр (fuzzy по названию и описанию), Backspace, Up/Down, PgUp/PgDn,
+  Home/End, Enter — выбрать, Esc — отмена, счётчик «N/M» и строка «ничего не найдено» при пустом
+  результате. Подтверждение: две кнопки (`Нет` слева и выбрана по умолчанию), Left/Right/Tab — переключить,
+  Enter — подтвердить, Esc — отмена, y/n — быстрый ответ. Справка/заметка/проект: прокрутка
+  PgUp/PgDn/стрелки/Home/End, Enter или Esc — закрыть. На диалоги переведены `/help`, `/sessions`, `/use` без
+  аргумента, `/knowledge` (список и поиск → заметка), `/projects` (список → детали), `/new` при активной
+  сессии и Ctrl+C при пустом вводе («Выйти из АРЭС?»; в открытом диалоге Ctrl+C = Esc).
 - **Ход агента**: спиннер и подсказка «выполняется» в футере; Esc/Ctrl+C отменяют ход, приложение остаётся
   живым; ответы ассистента показываются с минимальным markdown (заголовки, списки, блоки кода, инлайн-код,
   `**жирный**`); usage-сводка печатается после хода; вывод слеш-команд и ошибок идёт в транскрипт.
@@ -339,7 +348,17 @@ and tests keep the line-based mode.
 - **Keys**: Enter send · Alt+Enter or Ctrl+J newline · Tab complete · Esc close popup / cancel turn ·
   PgUp/PgDn scroll · arrows, Home/End move the cursor (Up/Down on the first/last row walk the input history) ·
   Ctrl+A/Ctrl+E start/end of text · Ctrl+U clear · Ctrl+K delete to line end · Ctrl+W delete word ·
-  Ctrl+L redraw · Ctrl+C cancels a turn, else clears non-empty input, else exits · Ctrl+D exit.
+  Ctrl+L redraw · Ctrl+C cancels a turn, else clears non-empty input, else asks to confirm the exit ·
+  Ctrl+D exit.
+- **Dialogs**: modal windows over the frame (centered, `min(terminal − 4, 72)` wide, at most
+  `terminal − 2` rows; the rest of the frame stays visible); an open dialog captures all input. Filterable
+  list: typing filters (fuzzy over label and description), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter
+  selects, Esc cancels, an "N/M" counter and a "nothing found" row for an empty result. Confirmation: two
+  buttons (`No` on the left, selected by default), Left/Right/Tab toggle, Enter confirms, Esc cancels, y/n
+  answers instantly. Help/note/project: PgUp/PgDn/arrows/Home/End scroll, Enter or Esc closes. Dialogs are
+  used by `/help`, `/sessions`, `/use` without an argument, `/knowledge` (list and search → note), `/projects`
+  (list → details), `/new` with an active session and Ctrl+C on an empty editor ("Exit ARES?"; inside a
+  dialog Ctrl+C behaves as Esc).
 - **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the turn while the app stays
   alive; assistant replies are rendered with minimal markdown (headings, lists, code blocks, inline code,
   `**bold**`); the usage summary is printed after the turn; slash commands and errors write into the

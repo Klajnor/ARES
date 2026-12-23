@@ -48,11 +48,21 @@ written by the agent itself.
     (rune widths, SGR-aware `WordWrap`/`Truncate`/`PadRight`/`PadLeft`), `screen.go` (frame buffer +
     differential render, DEC 2026 sync output, full redraw on resize/Ctrl+L), `editor.go` (multiline editor,
     cursor, history, wrapped frame), `suggest.go` (slash-command registry + popup + `/use` argument hints),
-    `render.go` (header, user/assistant/tool/event blocks, markdown minimum, spinner), `app.go` (layer layout:
-    header / transcript viewport / popup / editor / footer; key handling, agent turn in a goroutine with
-    context cancel, coalesced redraw, commands writing into the transcript).
-  - stage 2b (planned): modal dialogs (Select/Confirm/Help overlays) are added as another frame layer in
-    `app.go` (`popupLines`), no rework of the existing layers needed.
+    `render.go` (header, user/assistant/tool/event blocks, markdown minimum, spinner), `dialog.go` (modal
+    dialogs: the `Dialog` interface — `Title()`, `Render(width)`, `HandleKey(k) DialogResult` — plus
+    `selectDialog` (fuzzy filter, N/M counter, scroll window, `selectedBg` highlight), `confirmDialog`
+    (safe `No` button first) and `infoDialog` (scrollable text); overlay composition over the frame),
+    `app.go` (layer layout: header / transcript viewport / popup / editor / footer, the dialog overlay is drawn
+    on top of the ready frame; key handling, agent turn in a goroutine with context cancel, coalesced redraw,
+    commands opening dialogs or writing into the transcript).
+  - stage 2b (done): modal dialogs are a separate overlay layer — centered, `min(terminal − 4, 72)` wide (min
+    20), at most `terminal − 2` rows, drawn after the frame so the frame stays visible around them; all dialog
+    lines are exactly frame-wide. While a dialog is open it captures all keyboard input (editor, suggestion
+    popup and transcript scrolling are unavailable) and only one dialog can be open; Ctrl+C inside a dialog
+    behaves as Esc. Commands on dialogs: `/help` (info), `/sessions` and `/use` without an argument (select;
+    Enter switches the session like `/use`), `/knowledge [query]` (select → info with the note), `/projects`
+    (select → info with details), `/new` with an active session (confirm), Ctrl+C on an empty editor (confirm
+    exit; `Yes` leaves with `Leave()` and code 0).
   - commands `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/quit`; events per
     role; usage summary after each turn; pure exported helpers `ParseCommand`, `FormatEvent`, `ColorEnabled`,
     `FormatUsageSummary`. Event texts are shared by both modes through `eventText` + `eventStyler`.
@@ -242,7 +252,13 @@ roles; `delegate` is reserved. Default tool matrix:
   - Fullscreen keys: Enter send · Alt+Enter/Ctrl+J newline · Tab complete · Esc close popup / cancel turn ·
     PgUp/PgDn scroll · Home/End, Left/Right/Up/Down (history when the cursor is on the first/last row and no
     popup is open), Ctrl+A/Ctrl+E start/end of text, Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete
-    word · Ctrl+L full redraw · Ctrl+C cancel the turn, else clear non-empty input, else exit · Ctrl+D exit.
+    word · Ctrl+L full redraw · Ctrl+C cancel the turn, else clear non-empty input, else confirm the exit ·
+    Ctrl+D exit.
+  - Dialog keys: select — printable runes filter (fuzzy over label/description, case-insensitive), Backspace,
+    Ctrl+U clear filter, Up/Down, PgUp/PgDn, Home/End, Enter select (empty list → nothing), Esc cancel;
+    confirm — Left/Right/Tab toggle, Enter confirm the selected button, Esc cancel, y/n (the Russian-layout
+    keys for y/n work too); info — PgUp/PgDn/Up/Down/Home/End scroll, Enter/Esc close. Key hints are printed
+    in the bottom border row of the dialog.
   - Theme: `ARES_THEME=dark|light|mono` (default `dark`), non-empty `NO_COLOR` forces `mono`; truecolor SGR
     (`38;2;R;G;B`) when `COLORTERM` contains `truecolor`/`24bit`, otherwise 256-color indices.
   - Every frame line ends with an SGR reset; frames are wrapped into a synchronized update (`ESC[?2026h/l`)
@@ -390,7 +406,11 @@ LLM, /new, /use, error resilience, ru localization; fullscreen stage 2a: width/w
 theme palette mono/dark/light + truecolor, screen diff render/resize/invalidate, editor ops/history/render,
 suggest filter/accept/usage hints, render blocks/markdown/spinner, app smoke on 100x30 memTerminal with
 fakeLLM, Enter accepts a suggestion instead of sending, Ctrl+C cancels a turn and the app stays alive,
-line mode on non-TTY), web (embed static, health, sessions CRUD/cascade, SSE
+line mode on non-TTY; stage 2b: dialog select navigation/filter/scroll/accept/cancel/empty list, confirm
+button toggle + y/n + Esc, info scroll/close, overlay centering/border/width/height incl. 30x10 with every
+line exactly frame-wide, app-level /sessions pick, /use primary-only list, /help + Esc (typing never reaches
+the editor), /projects info dialog, /knowledge note + empty search, /new confirm, Ctrl+C exit confirm n/y),
+web (embed static, health, sessions CRUD/cascade, SSE
 turn with delegate→worker→answer, task creation, API validation/404/405, path traversal, knowledge/projects/
 task API, ru localization, real server on ephemeral port with graceful shutdown), SDK (detect, fake index
 install, SHA256 mismatch, zip/tar-slip, version not found, Ensure already installed; default install dir

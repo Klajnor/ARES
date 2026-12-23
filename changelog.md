@@ -5,6 +5,85 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Полноэкранный TUI в стиле pi (этап 2b): модальные диалоги (Select с фильтром, Confirm, Info)
+## 2026-12-24 — Fullscreen pi-style TUI (stage 2b): modal dialogs (filterable Select, Confirm, Info)
+
+### Русский
+- **Модальные диалоги** (`internal/interfaces/tui/dialog.go`): отдельный слой оверлеев поверх кадра.
+  Интерфейс `Dialog` — `Title()`, `Render(width)` и `HandleKey(k) DialogResult` (закрыт/принят/значение).
+  Диалог рисуется после обычного кадра, по центру, шириной `min(терминал − 4, 72)` (не меньше 20) и высотой
+  не больше `терминал − 2` строк; за его пределами кадр остаётся видимым, все строки — ровно в ширину кадра.
+  Пока диалог открыт, он захватывает всё клавиатурное управление (редактор, попап подсказок и скролл
+  транскрипта недоступны); одновременно открыт только один диалог.
+- **`selectDialog`**: список с заголовком, строкой фильтра (fuzzy-фильтр по label/description без учёта
+  регистра — общая функция `fuzzyMatch` из `suggest.go`), счётчиком «N/M», окном прокрутки и подсветкой
+  выбранного фоном `selectedBg`; рамка `╭─ Заголовок ─╮ … ╰─ подсказка клавиш ─╯` цветом `borderAccent`.
+  Клавиши: печать — в фильтр, Backspace, Ctrl+U — очистить фильтр, Up/Down, PgUp/PgDn, Home/End, Enter —
+  выбрать, Esc — отмена; пустой результат — строка «ничего не найдено», Enter ничего не делает.
+- **`confirmDialog`**: вопрос и две кнопки (`[ Нет ]` слева и выбрана по умолчанию, `[ Да ]` справа; подписи
+  из i18n), Left/Right/Tab — переключение, Enter — подтвердить выбранную, Esc — отмена, горячие клавиши y/n
+  (работают и в русской раскладке: н/т).
+- **`infoDialog`**: заголовок и прокручиваемый текст (PgUp/PgDn/Up/Down/Home/End), Enter/Esc — закрыть.
+- **Команды на диалогах**: `/help` → info-диалог со списком команд из реестра и подсказкой клавиш;
+  `/sessions` → select-диалог сессий (Enter переключает сессию так же, как `/use`: та же проверка роли
+  `rt.Primary` и тот же текст `tui.sessionLoaded`); `/use` без аргумента → тот же список, только сессии
+  основной роли; `/knowledge` без аргумента → список заметок, `/knowledge <запрос>` → результаты поиска
+  (`Search(query, 10)`), Enter → info-диалог с заметкой (id, заголовок, теги, текст), пустой результат —
+  уведомление в транскрипте, как раньше; `/projects` → select-диалог проектов, Enter → info-диалог с
+  деталями (имя, пути, vcs, описание); `/new` при активной сессии → подтверждение «Начать новую сессию?».
+- **Ctrl+C**: при пустом вводе и без активного хода — подтверждение «Выйти из АРЭС?» («Да» — корректный
+  выход с `Leave()` и кодом 0, «Нет» — возврат в обычный режим); в открытом диалоге Ctrl+C ведёт себя как
+  Esc; во время хода агента по-прежнему отменяет ход. Ctrl+D — мгновенный выход, как и раньше.
+- **i18n**: новые ключи `tui.dlg.*` (заголовки диалогов, «Да»/«Нет», «ничего не найдено», подсказки клавиш,
+  вопросы подтверждений) в обоих словарях (en + ru).
+- **Тесты**: `dialog_test.go` — навигация/скролл и fuzzy-фильтр `selectDialog`, выбор/отмена, пустой
+  список, `confirmDialog` (переключение кнопок, y/n, Esc), `infoDialog` (скролл, закрытие), раскладка
+  оверлея (центрирование, рамка с заголовком, ширина/высота в пределах терминала, включая 30×10, все строки
+  ровно в ширину кадра); прикладные тесты на `memTerminal` + fake LLM: `/sessions` → выбор переключает
+  сессию, `/use` → только сессии основной роли, `/help` → Esc закрывает и печать не попадает в редактор,
+  `/projects` → info-диалог, `/knowledge` → заметка и пустой поиск, `/new` → подтверждение, Ctrl+C →
+  подтверждение выхода («n» — обычный режим, «y» — выход с кодом 0). В `fullscreen_test.go` обновлены два
+  теста под новое поведение: `/help` теперь модальный диалог (закрывается Esc перед следующим вводом) и
+  Ctrl+C с пустым вводом спрашивает подтверждение вместо немедленного выхода.
+
+### English
+- **Modal dialogs** (`internal/interfaces/tui/dialog.go`): a separate overlay layer above the frame. The
+  `Dialog` interface — `Title()`, `Render(width)` and `HandleKey(k) DialogResult` (closed/accepted/value).
+  A dialog is drawn after the regular frame, centered, `min(terminal − 4, 72)` wide (never less than 20) and
+  at most `terminal − 2` rows high; the frame stays visible around it and every line is exactly frame-wide.
+  While a dialog is open it captures all keyboard input (the editor, the suggestion popup and transcript
+  scrolling are unavailable); only one dialog can be open at a time.
+- **`selectDialog`**: title, filter line (case-insensitive fuzzy filter over label/description — the shared
+  `fuzzyMatch` from `suggest.go`), an "N/M" counter, a scroll window and the selected item highlighted with
+  `selectedBg`; border `╭─ Title ─╮ … ╰─ key hints ─╯` in `borderAccent`. Keys: printable runes feed the
+  filter, Backspace, Ctrl+U clears the filter, Up/Down, PgUp/PgDn, Home/End, Enter selects, Esc cancels; an
+  empty result shows "nothing found" and Enter does nothing.
+- **`confirmDialog`**: question plus two buttons (`[ No ]` on the left and selected by default, `[ Yes ]` on
+  the right; labels from i18n), Left/Right/Tab toggle, Enter confirms the selected button, Esc cancels, y/n
+  hotkeys (the Russian layout н/т works too).
+- **`infoDialog`**: title and scrollable text (PgUp/PgDn/Up/Down/Home/End), Enter/Esc closes.
+- **Commands moved to dialogs**: `/help` → info dialog with the registry command list and key hints;
+  `/sessions` → session select dialog (Enter switches the session exactly like `/use`: the same `rt.Primary`
+  role check and the same `tui.sessionLoaded` text); `/use` without an argument → the same list limited to
+  primary-role sessions; `/knowledge` without an argument → note list, `/knowledge <query>` → search results
+  (`Search(query, 10)`), Enter → info dialog with the note (id, title, tags, content), an empty result → a
+  transcript notice as before; `/projects` → project select dialog, Enter → info dialog with details (name,
+  paths, vcs, description); `/new` with an active session → "Start a new session?" confirmation.
+- **Ctrl+C**: with an empty editor and no running turn — an "Exit ARES?" confirmation ("Yes" leaves cleanly
+  with `Leave()` and exit code 0, "No" returns to the normal mode); inside an open dialog Ctrl+C behaves as
+  Esc; during a turn it still cancels the turn. Ctrl+D still exits immediately.
+- **i18n**: new `tui.dlg.*` keys (dialog titles, Yes/No, "nothing found", key hints, confirmation questions)
+  in both dictionaries (en + ru).
+- **Tests**: `dialog_test.go` — `selectDialog` navigation/scrolling and fuzzy filter, accept/cancel, empty
+  list, `confirmDialog` (button toggle, y/n, Esc), `infoDialog` (scroll, close), overlay layout (centering,
+  bordered title, width/height within the terminal, including 30×10, every line exactly frame-wide); app-level
+  tests on `memTerminal` + fake LLM: `/sessions` → picking switches the session, `/use` → only primary-role
+  sessions, `/help` → Esc closes and typing never reaches the editor, `/projects` → info dialog, `/knowledge` →
+  note and empty search, `/new` → confirmation, Ctrl+C → exit confirmation ("n" returns to the normal mode,
+  "y" exits with code 0). Two tests in `fullscreen_test.go` were updated for the new behaviour: `/help` is now
+  a modal dialog (closed with Esc before the next input) and Ctrl+C with an empty editor asks for confirmation
+  instead of exiting immediately.
+
 ## 2026-12-24 — Полноэкранный TUI в стиле pi (этап 2a): внешний вид, тема, редактор, подсказки слеш-команд
 ## 2026-12-24 — Fullscreen pi-style TUI (stage 2a): look and feel, theme, editor, slash-command suggestions
 

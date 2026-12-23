@@ -1,0 +1,753 @@
+package tui
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"ares/internal/agent"
+	"ares/internal/knowledge"
+	"ares/internal/storage"
+	"ares/internal/term"
+)
+
+// ---------------- вспомогательные конструкторы ----------------
+
+func kRune(r rune) term.Key         { return term.Key{Kind: term.KeyRune, Rune: r} }
+func kKind(k term.KeyKind) term.Key { return term.Key{Kind: k} }
+
+// typeKeys прогоняет строку через HandleKey как последовательность печатных рун.
+func typeKeys(d Dialog, s string) DialogResult {
+	var res DialogResult
+	for _, r := range s {
+		res = d.HandleKey(kRune(r))
+	}
+	return res
+}
+
+// matchedValues — значения элементов, прошедших фильтр (для тестов).
+func matchedValues(d *selectDialog) []string {
+	out := make([]string, 0, len(d.matched))
+	for _, i := range d.matched {
+		out = append(out, d.items[i].Value)
+	}
+	return out
+}
+
+// ---------------- selectDialog ----------------
+
+func selectItems(n int) []selectItem {
+	items := make([]selectItem, n)
+	for i := 0; i < n; i++ {
+		items[i] = selectItem{
+			Label: fmt.Sprintf("item-%02d", i),
+			Desc:  "desc",
+			Value: fmt.Sprintf("v%02d", i),
+		}
+	}
+	return items
+}
+
+// TestSelectDialogNavigation: стрелки, PgUp/PgDn, Home/End и прокрутка окна.
+func TestSelectDialogNavigation(t *testing.T) {
+	down := kKind(term.KeyDown)
+	up := kKind(term.KeyUp)
+	repeat := func(k term.Key, n int) []term.Key {
+		out := make([]term.Key, n)
+		for i := range out {
+			out[i] = k
+		}
+		return out
+	}
+	cases := []struct {
+		name   string
+		keys   []term.Key
+		sel    int
+		offset int
+	}{
+		{"старт", nil, 0, 0},
+		{"вверх в начале", []term.Key{up}, 0, 0},
+		{"вниз", []term.Key{down}, 1, 0},
+		{"вниз x3", repeat(down, 3), 3, 1}, // окно списка — 3 строки
+		{"вниз x20 — кламп в конец", repeat(down, 20), 9, 7},
+		{"End", []term.Key{kKind(term.KeyEnd)}, 9, 7},
+		{"End + Up", []term.Key{kKind(term.KeyEnd), up}, 8, 7},
+		{"End + Home", []term.Key{kKind(term.KeyEnd), kKind(term.KeyHome)}, 0, 0},
+		{"PgDn", []term.Key{kKind(term.KeyPgDn)}, 3, 1},
+		{"PgDn x2", []term.Key{kKind(term.KeyPgDn), kKind(term.KeyPgDn)}, 6, 4},
+		{"Home + PgDn", []term.Key{kKind(term.KeyHome), kKind(term.KeyPgDn)}, 3, 1},
+	}
+	for _, tc := range cases {
+		d := newSelectDialog("Pick", selectItems(10), nil, "en")
+		d.SetMaxRows(6) // рамка (2) + фильтр (1) + 3 строки списка
+		for _, k := range tc.keys {
+			if res := d.HandleKey(k); res.Closed {
+				t.Fatalf("%s: диалог закрылся на %v", tc.name, k)
+			}
+		}
+		if d.SelectedIndex() != tc.sel || d.Offset() != tc.offset {
+			t.Errorf("%s: sel/offset = %d/%d, ожидалось %d/%d",
+				tc.name, d.SelectedIndex(), d.Offset(), tc.sel, tc.offset)
+		}
+	}
+}
+
+// TestSelectDialogFilter: fuzzy-фильтр по label и description без учёта регистра.
+func TestSelectDialogFilter(t *testing.T) {
+	items := []selectItem{
+		{Label: "go_build", Desc: "сборка проекта", Value: "1"},
+		{Label: "redmine", Desc: "tracker api", Value: "2"},
+		{Label: "deploy", Desc: "ops", Value: "3"},
+	}
+	cases := []struct {
+		name       string
+		typed      string
+		backspaces int
+		want       []string
+	}{
+		{"пустой запрос — все", "", 0, []string{"1", "2", "3"}},
+		{"префикс label", "go", 0, []string{"1"}},
+		{"регистр не важен", "GO", 0, []string{"1"}},
+		{"fuzzy-подпоследовательность", "rm", 0, []string{"2"}},
+		{"совпадение по описанию", "ops", 0, []string{"3"}},
+		{"ничего не найдено", "zzz", 0, nil},
+		{"Backspace возвращает список", "zzz", 3, []string{"1", "2", "3"}},
+	}
+	for _, tc := range cases {
+		d := newSelectDialog("Pick", items, nil, "en")
+		typeKeys(d, tc.typed)
+		for i := 0; i < tc.backspaces; i++ {
+			d.HandleKey(kKind(term.KeyBackspace))
+		}
+		got := matchedValues(d)
+		if len(got) != len(tc.want) {
+			t.Fatalf("%s: получено %v, ожидалось %v", tc.name, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("%s: получено %v, ожидалось %v", tc.name, got, tc.want)
+			}
+		}
+		if d.ItemCount() != len(tc.want) {
+			t.Errorf("%s: ItemCount = %d, ожидалось %d", tc.name, d.ItemCount(), len(tc.want))
+		}
+	}
+}
+
+// TestSelectDialogEmpty: пустой результат — Enter ничего не делает, в кадре
+// строка «ничего не найдено».
+func TestSelectDialogEmpty(t *testing.T) {
+	d := newSelectDialog("Pick", selectItems(3), nil, "en")
+	typeKeys(d, "zzz")
+	if d.ItemCount() != 0 {
+		t.Fatalf("ItemCount = %d, ожидалось 0", d.ItemCount())
+	}
+	res := d.HandleKey(kKind(term.KeyEnter))
+	if res.Closed || res.Accepted || res.Value != "" {
+		t.Errorf("Enter на пустом списке: %+v, ожидалось ничего", res)
+	}
+	lines := d.Render(40)
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "nothing found") {
+		t.Errorf("нет строки «ничего не найдено»:\n%s", joined)
+	}
+	if !strings.Contains(joined, "0/0") {
+		t.Errorf("нет счётчика 0/0:\n%s", joined)
+	}
+	// Esc по-прежнему закрывает диалог.
+	if res := d.HandleKey(kKind(term.KeyEsc)); !res.Closed || res.Accepted {
+		t.Errorf("Esc: %+v, ожидалось Closed без Accepted", res)
+	}
+}
+
+// TestSelectDialogAcceptAndCancel: Enter возвращает значение, Esc — отмену.
+func TestSelectDialogAcceptAndCancel(t *testing.T) {
+	d := newSelectDialog("Pick", selectItems(3), nil, "en")
+	d.HandleKey(kKind(term.KeyDown))
+	res := d.HandleKey(kKind(term.KeyEnter))
+	if !res.Closed || !res.Accepted || res.Value != "v01" {
+		t.Errorf("Enter: %+v, ожидалось Closed+Accepted v01", res)
+	}
+	d2 := newSelectDialog("Pick", selectItems(3), nil, "en")
+	res2 := d2.HandleKey(kKind(term.KeyEsc))
+	if !res2.Closed || res2.Accepted || res2.Value != "" {
+		t.Errorf("Esc: %+v, ожидалось Closed без Accepted и без значения", res2)
+	}
+}
+
+// TestSelectDialogRender: рамка с заголовком, счётчик N/M, подсветка выбранного
+// фоном selectedBg, подсказка клавиш в нижней строке рамки.
+func TestSelectDialogRender(t *testing.T) {
+	th := NewTheme("dark", nil)
+	d := newSelectDialog("Sessions", selectItems(3), th, "en")
+	d.HandleKey(kKind(term.KeyDown))
+	lines := d.Render(60)
+	if len(lines) == 0 {
+		t.Fatal("Render вернул пусто")
+	}
+	flat := make([]string, len(lines))
+	for i, ln := range lines {
+		if w := StringWidth(ln); w != 60 {
+			t.Errorf("строка %d шириной %d, ожидалось 60", i, w)
+		}
+		flat[i] = stripSGR(ln)
+	}
+	if !strings.Contains(flat[0], "╭─ Sessions") || !strings.HasSuffix(flat[0], "╮") {
+		t.Errorf("верхняя строка рамки: %q", flat[0])
+	}
+	last := flat[len(flat)-1]
+	if !strings.HasPrefix(last, "╰") || !strings.HasSuffix(last, "╯") {
+		t.Errorf("нижняя строка рамки: %q", last)
+	}
+	if !strings.Contains(last, "↑↓ select") || !strings.Contains(last, "Esc cancel") {
+		t.Errorf("в нижней строке рамки нет подсказки клавиш: %q", last)
+	}
+	if !strings.Contains(flat[1], "Filter: ") || !strings.Contains(flat[1], "2/3") {
+		t.Errorf("строка фильтра: %q", flat[1])
+	}
+	// Строка выбранного элемента (второй в списке) подсвечена фоном selectedBg.
+	selRow := lines[3]
+	if !strings.Contains(selRow, th.OpenBg(RoleSelectedBg)) {
+		t.Errorf("выбранная строка без фона selectedBg: %q", selRow)
+	}
+	if strings.Contains(lines[2], th.OpenBg(RoleSelectedBg)) {
+		t.Errorf("невыбранная строка подсвечена фоном: %q", lines[2])
+	}
+	if !strings.Contains(flat[3], "item-01") {
+		t.Errorf("в выбранной строке нет item-01: %q", flat[3])
+	}
+}
+
+// ---------------- confirmDialog ----------------
+
+// TestConfirmDialog: безопасная кнопка по умолчанию, переключение, y/n, Esc.
+func TestConfirmDialog(t *testing.T) {
+	cases := []struct {
+		name     string
+		keys     []term.Key
+		closed   bool
+		accepted bool
+		value    string
+	}{
+		{"Enter по умолчанию — Нет", []term.Key{kKind(term.KeyEnter)}, true, false, "no"},
+		{"вправо + Enter — Да", []term.Key{kKind(term.KeyRight), kKind(term.KeyEnter)}, true, true, "yes"},
+		{"Tab + Enter — Да", []term.Key{kKind(term.KeyTab), kKind(term.KeyEnter)}, true, true, "yes"},
+		{"Tab x2 + Enter — Нет", []term.Key{kKind(term.KeyTab), kKind(term.KeyTab), kKind(term.KeyEnter)}, true, false, "no"},
+		{"влево по кругу — Да", []term.Key{kKind(term.KeyLeft), kKind(term.KeyEnter)}, true, true, "yes"},
+		{"y", []term.Key{kRune('y')}, true, true, "yes"},
+		{"n", []term.Key{kRune('n')}, true, false, "no"},
+		{"Y", []term.Key{kRune('Y')}, true, true, "yes"},
+		{"н (русская раскладка)", []term.Key{kRune('н')}, true, true, "yes"},
+		{"т (русская раскладка)", []term.Key{kRune('т')}, true, false, "no"},
+		{"Esc — отмена", []term.Key{kKind(term.KeyEsc)}, true, false, ""},
+		{"посторонняя руна игнорируется", []term.Key{kRune('q')}, false, false, ""},
+	}
+	for _, tc := range cases {
+		d := newConfirmDialog("Confirm", "Start a new session?", nil, "en")
+		if d.Selected() != "no" {
+			t.Fatalf("%s: по умолчанию выбрано %q, ожидалось no", tc.name, d.Selected())
+		}
+		var res DialogResult
+		for _, k := range tc.keys {
+			res = d.HandleKey(k)
+		}
+		if res.Closed != tc.closed || res.Accepted != tc.accepted || res.Value != tc.value {
+			t.Errorf("%s: %+v, ожидалось closed=%v accepted=%v value=%q",
+				tc.name, res, tc.closed, tc.accepted, tc.value)
+		}
+	}
+}
+
+// TestConfirmDialogRender: вопрос и кнопки «Нет» слева, «Да» справа.
+func TestConfirmDialogRender(t *testing.T) {
+	d := newConfirmDialog("Confirm", "Start a new session?", nil, "en")
+	lines := d.Render(50)
+	for i, ln := range lines {
+		if w := StringWidth(ln); w != 50 {
+			t.Errorf("строка %d шириной %d, ожидалось 50", i, w)
+		}
+	}
+	flat := strings.Join(stripAll(lines), "\n")
+	if !strings.Contains(flat, "Start a new session?") {
+		t.Errorf("нет текста вопроса:\n%s", flat)
+	}
+	no := strings.Index(flat, "[ No ]")
+	yes := strings.Index(flat, "[ Yes ]")
+	if no < 0 || yes < 0 || no > yes {
+		t.Errorf("кнопки: No=%d Yes=%d, ожидалось «Нет» слева от «Да»:\n%s", no, yes, flat)
+	}
+	if !strings.Contains(flat, "╭─ Confirm") {
+		t.Errorf("нет заголовка в рамке:\n%s", flat)
+	}
+}
+
+// stripAll убирает SGR-последовательности из всех строк.
+func stripAll(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, ln := range lines {
+		out[i] = stripSGR(ln)
+	}
+	return out
+}
+
+// ---------------- infoDialog ----------------
+
+// TestInfoDialogScroll: прокрутка PgUp/PgDn/Up/Down/Home/End и закрытие.
+func TestInfoDialogScroll(t *testing.T) {
+	textLines := make([]string, 0, 30)
+	for i := 0; i < 30; i++ {
+		textLines = append(textLines, fmt.Sprintf("line-%02d", i))
+	}
+	text := strings.Join(textLines, "\n")
+	d := newInfoDialog("Info", text, nil, "en")
+	d.SetMaxRows(8) // рамка (2) + 6 строк текста
+	if got := len(d.Render(40)); got != 8 {
+		t.Fatalf("высота диалога = %d, ожидалось 8", got)
+	}
+	cases := []struct {
+		name string
+		keys []term.Key
+		want int
+	}{
+		{"старт", nil, 0},
+		{"PgDn", []term.Key{kKind(term.KeyPgDn)}, 6},
+		{"PgDn x2", []term.Key{kKind(term.KeyPgDn), kKind(term.KeyPgDn)}, 12},
+		{"PgDn много — кламп", []term.Key{kKind(term.KeyPgDn), kKind(term.KeyPgDn), kKind(term.KeyPgDn), kKind(term.KeyPgDn), kKind(term.KeyPgDn), kKind(term.KeyPgDn)}, 24},
+		{"End + Up", []term.Key{kKind(term.KeyEnd), kKind(term.KeyUp)}, 23},
+		{"PgDn + Home", []term.Key{kKind(term.KeyPgDn), kKind(term.KeyHome)}, 0},
+		{"PgDn + PgUp", []term.Key{kKind(term.KeyPgDn), kKind(term.KeyPgUp)}, 0},
+		{"End + PgUp", []term.Key{kKind(term.KeyEnd), kKind(term.KeyPgUp)}, 18},
+	}
+	for _, tc := range cases {
+		d := newInfoDialog("Info", text, nil, "en")
+		d.SetMaxRows(8)
+		d.Render(40)
+		for _, k := range tc.keys {
+			if res := d.HandleKey(k); res.Closed {
+				t.Fatalf("%s: диалог закрылся на %v", tc.name, k)
+			}
+		}
+		if d.Offset() != tc.want {
+			t.Errorf("%s: offset = %d, ожидалось %d", tc.name, d.Offset(), tc.want)
+		}
+	}
+	// Enter и Esc закрывают.
+	for _, k := range []term.Key{kKind(term.KeyEnter), kKind(term.KeyEsc)} {
+		d := newInfoDialog("Info", "text", nil, "en")
+		if res := d.HandleKey(k); !res.Closed || res.Accepted {
+			t.Errorf("закрытие по %v: %+v", k, res)
+		}
+	}
+	// Видимое окно соответствует прокрутке.
+	d2 := newInfoDialog("Info", text, nil, "en")
+	d2.SetMaxRows(8)
+	d2.Render(40)
+	d2.HandleKey(kKind(term.KeyPgDn))
+	flat := strings.Join(stripAll(d2.Render(40)), "\n")
+	if !strings.Contains(flat, "line-06") || strings.Contains(flat, "line-00") {
+		t.Errorf("после PgDn видно не то окно:\n%s", flat)
+	}
+}
+
+// ---------------- оверлей ----------------
+
+// patternFrame — кадр, в котором каждая строка заполнена своей цифрой:
+// по нему видно, что вне диалога кадр не изменился.
+func patternFrame(w, h int) []string {
+	frame := make([]string, h)
+	for i := 0; i < h; i++ {
+		frame[i] = strings.Repeat(fmt.Sprintf("%d", i%10), w)
+	}
+	return frame
+}
+
+// rowText достаёт срез строки по колонкам (для mono-кадров без SGR).
+func rowText(s string, from, to int) string {
+	rs := []rune(s)
+	if from < 0 {
+		from = 0
+	}
+	if to > len(rs) {
+		to = len(rs)
+	}
+	if from > len(rs) || from >= to {
+		return ""
+	}
+	return string(rs[from:to])
+}
+
+// TestDialogOverlayLayout: диалог рисуется поверх кадра по центру, не выше
+// h−2 строк, шириной min(w−4, 72) (не меньше 20); все строки — в ширину кадра.
+func TestDialogOverlayLayout(t *testing.T) {
+	cases := []struct {
+		name             string
+		w, h             int
+		wantDialogWidth  int
+		wantDialogHeight int // точная высота списка из 12 элементов
+	}{
+		{"широкий 100x30", 100, 30, 72, 15},
+		{"обычный 80x24", 80, 24, 72, 15},
+		{"средний 60x18", 60, 18, 56, 15},
+		{"узкий 30x10", 30, 10, 26, 8},
+		{"очень узкий 24x8", 24, 8, 20, 6},
+		{"минимальный 20x6", 20, 6, 20, 4},
+	}
+	for _, tc := range cases {
+		th := NewTheme("mono", nil)
+		a := &fsApp{th: th, dlg: newSelectDialog("Title", selectItems(12), th, "en")}
+		frame := patternFrame(tc.w, tc.h)
+		out := a.overlayDialog(frame, tc.w, tc.h)
+
+		if got := dialogWidth(tc.w); got != tc.wantDialogWidth {
+			t.Fatalf("%s: dialogWidth = %d, ожидалось %d", tc.name, got, tc.wantDialogWidth)
+		}
+		if len(out) < tc.h {
+			t.Fatalf("%s: кадр высотой %d, ожидалось ≥ %d", tc.name, len(out), tc.h)
+		}
+		for i, ln := range out {
+			if w := StringWidth(ln); w != tc.w {
+				t.Errorf("%s: строка %d шириной %d, ожидалось %d", tc.name, i, w, tc.w)
+			}
+		}
+		// Находим верхнюю строку диалога и проверяем центрирование.
+		y := -1
+		for i, ln := range out {
+			if strings.Contains(stripSGR(ln), "╭─ Title") {
+				y = i
+				break
+			}
+		}
+		if y < 0 {
+			t.Fatalf("%s: в кадре нет рамки с заголовком:\n%s", tc.name, strings.Join(stripAll(out), "\n"))
+		}
+		dw := tc.wantDialogWidth
+		rows := tc.wantDialogHeight
+		if rows > tc.h-2 {
+			rows = tc.h - 2
+		}
+		if want := (tc.h - rows) / 2; y != want {
+			t.Errorf("%s: верх диалога на строке %d, ожидалось %d", tc.name, y, want)
+		}
+		x := (tc.w - dw) / 2
+		// Строки вне диалога не изменились.
+		for i, ln := range out {
+			if i >= y && i < y+rows {
+				continue
+			}
+			if ln != frame[i] {
+				t.Errorf("%s: строка %d вне диалога изменилась: %q", tc.name, i, ln)
+			}
+		}
+		// В строках диалога кадр виден слева и справа от рамки.
+		dlgLines := a.dlg.Render(dw)
+		if len(dlgLines) > rows {
+			dlgLines = dlgLines[:rows]
+		}
+		for i, dl := range dlgLines {
+			row := out[y+i]
+			if got := rowText(row, 0, x); got != rowText(frame[y+i], 0, x) {
+				t.Errorf("%s: строка %d — левая часть кадра изменилась: %q", tc.name, y+i, got)
+			}
+			if got := rowText(row, x, x+dw); got != stripSGR(dl) {
+				t.Errorf("%s: строка %d — диалог не совпал: %q", tc.name, y+i, got)
+			}
+			if got := rowText(row, x+dw, tc.w); got != rowText(frame[y+i], x+dw, tc.w) {
+				t.Errorf("%s: строка %d — правая часть кадра изменилась: %q", tc.name, y+i, got)
+			}
+		}
+		// Нижняя строка рамки — последняя строка диалога.
+		last := stripSGR(out[y+len(dlgLines)-1])
+		if !strings.Contains(last, "╰") || !strings.Contains(last, "╯") {
+			t.Errorf("%s: последняя строка диалога без нижней рамки: %q", tc.name, last)
+		}
+	}
+}
+
+// TestOverlayFrameLine: оверлей сохраняет стиль кадра до и после диалога и
+// общую ширину строки.
+func TestOverlayFrameLine(t *testing.T) {
+	const w = 40
+	var base strings.Builder
+	for i := 0; i < w; i++ {
+		base.WriteByte(byte('a' + i%26))
+	}
+	patch := "[DIALOG]"
+	out := overlayFrameLine(base.String(), patch, 5, "\x1b[0m")
+	if got := StringWidth(out); got != w {
+		t.Errorf("ширина строки = %d, ожидалось %d", got, w)
+	}
+	plain := stripSGR(out)
+	if plain[5:13] != patch {
+		t.Errorf("диалог не в колонке 5: %q", plain)
+	}
+	if plain[:5] != base.String()[:5] || plain[13:] != base.String()[13:] {
+		t.Errorf("кадр вокруг диалога изменился: %q", plain)
+	}
+	// Строка кадра короче колонки вставки — префикс добирается пробелами.
+	out2 := overlayFrameLine("ab", "[X]", 5, "")
+	if got := StringWidth(out2); got != 8 {
+		t.Errorf("ширина короткой строки = %d, ожидалось 8 (%q)", got, out2)
+	}
+	if out2 != "ab   [X]" {
+		t.Errorf("короткая строка = %q, ожидалось %q", out2, "ab   [X]")
+	}
+}
+
+// ---------------- приложение: команды на диалогах ----------------
+
+// startFullscreen запускает полноэкранный TUI на memTerminal (mono, фиксированный
+// размер) и возвращает терминал, pipe ввода, канал кода выхода и stderr.
+func startFullscreen(t *testing.T, root, ws string, env map[string]string, w, h int, llm agent.LlmLike) (*memTerminal, *io.PipeWriter, chan int, *bytes.Buffer) {
+	t.Helper()
+	pr, pw := io.Pipe()
+	tr := &memTerminal{in: pr, w: w, h: h}
+	codeCh := make(chan int, 1)
+	errOut := &bytes.Buffer{}
+	go func() {
+		codeCh <- Run(Options{
+			RootDir: root, Workspace: ws, Out: io.Discard, Err: errOut, Env: env,
+			LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llm },
+			Terminal:   tr, Theme: "mono", TUI: "full",
+		})
+	}()
+	waitOutput(t, tr, "ARES v", 3*time.Second)
+	return tr, pw, codeCh, errOut
+}
+
+// waitExit ждёт завершения приложения с кодом 0.
+func waitExit(t *testing.T, codeCh chan int, errOut *bytes.Buffer) {
+	t.Helper()
+	select {
+	case code := <-codeCh:
+		if code != 0 {
+			t.Fatalf("код выхода = %d, errOut=%s", code, errOut.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("приложение не завершилось")
+	}
+}
+
+// feedEsc отправляет одиночный Esc и выдерживает паузу: иначе декодер склеит
+// его со следующим вводом в Alt+клавишу (pendingTimeout = 40 мс).
+func feedEsc(t *testing.T, pw *io.PipeWriter) {
+	t.Helper()
+	feed(t, pw, "\x1b")
+	time.Sleep(60 * time.Millisecond)
+}
+
+// TestFullscreenSessionsDialog: /sessions открывает select-диалог, выбор
+// переключает сессию (как /use).
+func TestFullscreenSessionsDialog(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	store := storage.New(dataDir)
+	older, err := store.CreateSession("alpha", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	newer, err := store.CreateSession("beta", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
+	feed(t, pw, "/sessions\r")
+	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
+	waitOutput(t, tr, newer.ID, 3*time.Second)
+	waitOutput(t, tr, older.ID, 3*time.Second)
+	// Вниз — вторая сессия списка (список отсортирован по updated_at по убыванию).
+	feed(t, pw, "\x1b[B")
+	waitOutput(t, tr, "2/2", 3*time.Second)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "Using session "+older.ID+" — alpha", 3*time.Second)
+	// После выбора диалог закрыт: /quit выполняется.
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+	if !tr.left {
+		t.Error("Leave не вызван")
+	}
+}
+
+// TestFullscreenUseDialog: /use без аргумента показывает только сессии основной роли.
+func TestFullscreenUseDialog(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	store := storage.New(dataDir)
+	main, err := store.CreateSession("main-one", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateSession("child-task", "worker", ""); err != nil {
+		t.Fatal(err)
+	}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
+	feed(t, pw, "/use\r")
+	waitOutput(t, tr, "╭─ Switch session", 3*time.Second)
+	waitOutput(t, tr, main.ID, 3*time.Second)
+	out := tr.out.String()
+	if strings.Contains(out, "child-task") {
+		t.Error("в списке /use оказалась сессия не основной роли")
+	}
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "Using session "+main.ID+" — main-one", 3*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+}
+
+// TestFullscreenHelpDialog: /help открывает info-диалог, Esc его закрывает,
+// а печать при открытом диалоге не попадает в редактор.
+func TestFullscreenHelpDialog(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, _, ws, env := setupTUIEnv(t, "en")
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
+	feed(t, pw, "/help\r")
+	waitOutput(t, tr, "╭─ Help", 3*time.Second)
+	waitOutput(t, tr, "Commands:", 3*time.Second)
+	// Пока диалог открыт, печать в редактор не попадает.
+	feed(t, pw, "zz")
+	time.Sleep(50 * time.Millisecond)
+	if strings.Contains(tr.out.String(), "› zz") {
+		t.Error("печать при открытом диалоге попала в редактор")
+	}
+	// Esc закрывает диалог.
+	feedEsc(t, pw)
+	feed(t, pw, "q")
+	waitOutput(t, tr, "› q", 3*time.Second)
+	feed(t, pw, "\x15") // Ctrl+U — очистить ввод
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+}
+
+// TestFullscreenCtrlCQuitConfirm: Ctrl+C при пустом вводе спрашивает
+// подтверждение выхода: «n» возвращает в обычный режим, «y» завершает работу.
+func TestFullscreenCtrlCQuitConfirm(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, _, ws, env := setupTUIEnv(t, "en")
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
+	feed(t, pw, "\x03")
+	waitOutput(t, tr, "╭─ Exit", 3*time.Second)
+	waitOutput(t, tr, "Exit ARES?", 3*time.Second)
+	feed(t, pw, "n")
+	time.Sleep(80 * time.Millisecond)
+	select {
+	case code := <-codeCh:
+		t.Fatalf("Ctrl+C + «n» завершил приложение (код %d)", code)
+	default:
+	}
+	// Приложение в обычном режиме: команда выполняется.
+	feed(t, pw, "/projects\r")
+	waitOutput(t, tr, "No projects registered", 3*time.Second)
+	feed(t, pw, "\x03")
+	waitOutput(t, tr, "Exit ARES?", 3*time.Second)
+	feed(t, pw, "y")
+	waitExit(t, codeCh, errOut)
+	if !tr.left {
+		t.Error("Leave не вызван при выходе по подтверждению")
+	}
+}
+
+// TestFullscreenDialogCapturesKeys: пока диалог открыт, команды и скролл
+// транскрипта недоступны; Esc/Ctrl+C закрывают диалог.
+func TestFullscreenDialogCapturesKeys(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, _, ws, env := setupTUIEnv(t, "en")
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
+	feed(t, pw, "/help\r")
+	waitOutput(t, tr, "╭─ Help", 3*time.Second)
+	// Ввод команды при открытом диалоге не попадает в редактор.
+	feed(t, pw, "/projects")
+	time.Sleep(80 * time.Millisecond)
+	if strings.Contains(tr.out.String(), "› /projects") {
+		t.Error("ввод попал в редактор при открытом диалоге")
+	}
+	// Ctrl+C в диалоге ведёт себя как Esc — диалог закрывается, приложение живо.
+	feed(t, pw, "\x03")
+	time.Sleep(80 * time.Millisecond)
+	select {
+	case code := <-codeCh:
+		t.Fatalf("Ctrl+C в диалоге завершил приложение (код %d)", code)
+	default:
+	}
+	// После закрытия диалога редактор снова работает.
+	feed(t, pw, "q")
+	waitOutput(t, tr, "› q", 3*time.Second)
+	feed(t, pw, "\x15") // Ctrl+U — очистить ввод
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+}
+
+// TestFullscreenNewSessionConfirm: /new при активной сессии спрашивает
+// подтверждение и по «y» сбрасывает сессию.
+func TestFullscreenNewSessionConfirm(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, _, ws, env := setupTUIEnv(t, "en")
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "pong"})
+	feed(t, pw, "hello\r")
+	waitOutput(t, tr, "pong", 5*time.Second)
+	feed(t, pw, "/new\r")
+	waitOutput(t, tr, "Start a new session?", 3*time.Second)
+	feed(t, pw, "y")
+	waitOutput(t, tr, "(new session", 3*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+}
+
+// TestFullscreenProjectsDialog: /projects → выбор → info-диалог с деталями.
+func TestFullscreenProjectsDialog(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	store := storage.New(dataDir)
+	project, err := store.AddProject(storage.Project{
+		Name:        "demo",
+		Description: "demo project",
+		Paths:       []string{ws},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
+	feed(t, pw, "/projects\r")
+	waitOutput(t, tr, "╭─ Projects", 3*time.Second)
+	waitOutput(t, tr, project.Name, 3*time.Second)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "╭─ Project", 3*time.Second)
+	waitOutput(t, tr, "vcs: "+project.VCS, 3*time.Second)
+	waitOutput(t, tr, "demo project", 3*time.Second)
+	feedEsc(t, pw)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+}
+
+// TestFullscreenKnowledgeDialog: /knowledge → выбор заметки → info-диалог с
+// содержимым; пустой поиск — уведомление в транскрипте.
+func TestFullscreenKnowledgeDialog(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	store := knowledge.New(filepath.Join(dataDir, "knowledge"))
+	note, err := store.Write(knowledge.WriteInput{
+		ID:      "go_build",
+		Title:   "Go build",
+		Content: "go build ./... and go vet ./...",
+		Tags:    []string{"go"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
+	feed(t, pw, "/knowledge\r")
+	waitOutput(t, tr, "╭─ Knowledge", 3*time.Second)
+	waitOutput(t, tr, note.ID, 3*time.Second)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "╭─ Note", 3*time.Second)
+	waitOutput(t, tr, "and go vet", 3*time.Second)
+	feedEsc(t, pw)
+	// Поиск без совпадений — уведомление в транскрипте, как раньше.
+	feed(t, pw, "/knowledge zzzz\r")
+	waitOutput(t, tr, "Nothing found.", 3*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+}
