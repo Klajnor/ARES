@@ -511,5 +511,6 @@ func SelfTools() []tools.Tool {
 		selfBranchTool(),
 		selfPushTool(),
 		selfMergeTool(),
+		selfTrialTool(),
 	)
 }

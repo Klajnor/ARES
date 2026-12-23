@@ -42,6 +42,7 @@ var BuiltinToolNames = map[string]bool{
 	"self_branch":       true,
 	"self_push":         true,
 	"self_merge":        true,
+	"self_trial":       true,
 	"workspace_list":    true,
 	"workspace_read":    true,
 	"workspace_write":   true,
@@ -153,6 +154,7 @@ func (c *Config) ToolsForRole(role string, all []tools.Tool) []tools.Tool {
 var readTools = []string{"self_list", "self_read", "self_log", "self_diff", "self_checks", "self_branch", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "go_sdk", "shell_exec", "integrations_list"}
 var knowReadTools = []string{"knowledge_read", "knowledge_search", "knowledge_list"}
 var pushTools = []string{"self_push", "self_merge"}
+var trialTools = []string{"self_trial"}
 
 func concat(parts ...[]string) []string {
 	out := []string{}
@@ -163,9 +165,9 @@ func concat(parts ...[]string) []string {
 }
 
 var (
-	workerTools       = concat(readTools, knowReadTools, pushTools, []string{"self_write", "self_commit", "self_reset", "knowledge_write", "workspace_write", "task_set_projects", "task_set_status"})
+	workerTools       = concat(readTools, knowReadTools, pushTools, trialTools, []string{"self_write", "self_commit", "self_reset", "knowledge_write", "workspace_write", "task_set_projects", "task_set_status"})
 	reviewerTools     = concat(readTools, knowReadTools)
-	orchestratorTools = concat(readTools, knowReadTools, pushTools, []string{"knowledge_write", "task_set_projects", "task_set_status"})
+	orchestratorTools = concat(readTools, knowReadTools, pushTools, trialTools, []string{"knowledge_write", "task_set_projects", "task_set_status"})
 )
 
 type builtinDef struct {

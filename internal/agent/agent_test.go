@@ -208,7 +208,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	rc := defaultRolesConfig(t, all, nil)
 	orch := names(rc.ToolsForRole(string(RoleOrchestrator), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
 		if !contains(orch, want) {
 			t.Errorf("orchestrator: нет %s", want)
 		}
@@ -221,7 +221,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	for _, role := range []RoleName{RoleWorker, RoleWorkerVerySmart} {
 		list := names(rc.ToolsForRole(string(role), all))
-		for _, want := range []string{"self_read", "self_list", "self_write", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "workspace_list", "workspace_read", "workspace_write", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "redmine_issues"} {
+		for _, want := range []string{"self_read", "self_list", "self_write", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "workspace_write", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "redmine_issues"} {
 			if !contains(list, want) {
 				t.Errorf("%s: нет %s", role, want)
 			}
@@ -240,7 +240,7 @@ func TestRoleToolMatrix(t *testing.T) {
 			t.Errorf("reviewer: нет %s", want)
 		}
 	}
-	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write", "task_set_projects", "task_set_status", "knowledge_write", "self_push", "self_merge", "delegate"} {
+	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write", "task_set_projects", "task_set_status", "knowledge_write", "self_push", "self_merge", "self_trial", "delegate"} {
 		if contains(rev, forbidden) {
 			t.Errorf("reviewer не должен иметь %s", forbidden)
 		}
@@ -961,7 +961,7 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 		if req.Model != "orch-model" || req.URL != globalSrv.URL+"/chat/completions" || req.Auth != "Bearer sk-global" {
 			t.Errorf("orchestrator request = %+v", req)
 		}
-		if !contains(req.Tools, "delegate") || !contains(req.Tools, "self_push") || !contains(req.Tools, "self_merge") || contains(req.Tools, "self_write") {
+		if !contains(req.Tools, "delegate") || !contains(req.Tools, "self_push") || !contains(req.Tools, "self_merge") || !contains(req.Tools, "self_trial") || contains(req.Tools, "self_write") {
 			t.Errorf("orchestrator tools = %v", req.Tools)
 		}
 		if !strings.Contains(req.System, "АРЭС собран из GitHub-репозитория") {
@@ -976,7 +976,7 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 	if reviewerReq.Model != "reviewer-model" || reviewerReq.URL != globalSrv.URL+"/chat/completions" || reviewerReq.Auth != "Bearer sk-reviewer" {
 		t.Errorf("reviewer request = %+v", reviewerReq)
 	}
-	for _, forbidden := range []string{"delegate", "self_write", "self_push", "self_merge"} {
+	for _, forbidden := range []string{"delegate", "self_write", "self_push", "self_merge", "self_trial"} {
 		if contains(reviewerReq.Tools, forbidden) {
 			t.Errorf("reviewer tools содержит %s", forbidden)
 		}
