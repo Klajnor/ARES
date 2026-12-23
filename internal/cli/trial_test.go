@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -203,5 +205,57 @@ func TestTrialI18nUsage(t *testing.T) {
 		if !strings.Contains(trialT(lang, "cli.help"), "ares trial") {
 			t.Errorf("cli.help (%s): нет строки про ares trial", lang)
 		}
+	}
+}
+// captureStderr перехватывает вывод в os.Stderr на время fn.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	old := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	defer func() { os.Stderr = old }()
+	done := make(chan string, 1)
+	go func() {
+		data, _ := io.ReadAll(r)
+		done <- string(data)
+	}()
+	fn()
+	_ = w.Close()
+	out := <-done
+	_ = r.Close()
+	return out
+}
+
+// TestTrialUnknownSubcommandStderr проверяет, что при неверной подкоманде ares trial
+// сообщение об ошибке выводится без ошибок форматирования (без %!s(MISSING)),
+// а текст использования печатается отдельной строкой.
+func TestTrialUnknownSubcommandStderr(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	t.Setenv("ARES_HOME", filepath.Join(t.TempDir(), "ares-home"))
+	root := t.TempDir()
+
+	var out bytes.Buffer
+	var code int
+	stderr := captureStderr(t, func() {
+		code = runTrialIn(root, []string{"bogus"}, &out)
+	})
+	if code != 1 {
+		t.Fatalf("trial bogus exit = %d, want 1", code)
+	}
+	if strings.TrimSpace(stderr) == "" {
+		t.Fatal("trial bogus должен печатать сообщение об ошибке в stderr")
+	}
+	if strings.Contains(stderr, "%!") {
+		t.Errorf("stderr содержит ошибку форматирования: %q", stderr)
+	}
+	if !strings.Contains(stderr, "bogus") {
+		t.Errorf("stderr должен упоминать неверный аргумент, получено: %q", stderr)
+	}
+	usage := i18n.T(i18n.Lang(), "trial.usage")
+	if !strings.Contains(stderr, "\n"+usage) {
+		t.Errorf("trial.usage должен выводиться отдельной строкой, stderr: %q", stderr)
 	}
 }
