@@ -36,7 +36,7 @@ var keyCases = []struct {
 	{"utf8 я", "я", []Key{{Kind: KeyRune, Rune: 'я'}}},
 	{"utf8 3 байта", "★", []Key{{Kind: KeyRune, Rune: '★'}}},
 	{"ввод CR", "\r", []Key{{Kind: KeyEnter}}},
-	{"ввод LF", "\n", []Key{{Kind: KeyEnter}}},
+	{"ввод LF (Ctrl+J)", "\n", []Key{{Kind: KeyEnter, Ctrl: true, Rune: 'j'}}},
 	{"таб", "\t", []Key{{Kind: KeyTab}}},
 	{"backspace 0x7f", "\x7f", []Key{{Kind: KeyBackspace}}},
 	{"backspace 0x08", "\x08", []Key{{Kind: KeyBackspace}}},

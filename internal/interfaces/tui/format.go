@@ -1,4 +1,5 @@
-// Package tui — интерактивный line-based TUI-чат ARES (ANSI-цвета, без внешних библиотек).
+// Package tui — интерактивный TUI-чат ARES: line-режим и полноэкранный режим в стиле pi
+// (ANSI-цвета, без внешних библиотек).
 package tui
 
 import (
@@ -74,26 +75,57 @@ func roleTag(role agent.RoleName, color bool) string {
 	return paint("["+string(role)+"]", ansiCyan+ansiBold, color)
 }
 
-// FormatEvent форматирует событие цикла агента для TUI (чистая функция).
+// eventStyler — оформление фрагментов события. Line-режим использует ANSI-коды
+// (ansiStyler), полноэкранный — палитру темы (themeStyler), поэтому тексты
+// событий (i18n-шаблоны, усечение) у обоих режимов общие.
+type eventStyler interface {
+	tag(role agent.RoleName) string
+	tool(name string) string
+	muted(text string) string
+	agent(role agent.RoleName) string
+	errText(text string) string
+}
+
+// ansiStyler — оформление событий ANSI-кодами (line-режим).
+type ansiStyler struct{ color bool }
+
+func (s ansiStyler) tag(role agent.RoleName) string   { return roleTag(role, s.color) }
+func (s ansiStyler) tool(name string) string          { return paint(name, ansiYellow, s.color) }
+func (s ansiStyler) muted(text string) string         { return paint(text, ansiDim, s.color) }
+func (s ansiStyler) agent(role agent.RoleName) string { return paint(string(role), ansiGreen, s.color) }
+func (s ansiStyler) errText(text string) string       { return paint(text, ansiRed, s.color) }
+
+// jsonArgs сериализует аргументы вызова инструмента для показа.
+func jsonArgs(args any) string {
+	data, err := json.Marshal(args)
+	if err != nil {
+		return fmt.Sprint(args)
+	}
+	return string(data)
+}
+
+// FormatEvent форматирует событие цикла агента для line-режима TUI (чистая функция).
 // Все текстовые шаблоны (включая session/done/error/step limit) берутся из i18n по lang.
 func FormatEvent(event agent.AgentEvent, lang string, color bool) string {
-	tag := roleTag(event.Role, color)
+	return eventText(event, lang, ansiStyler{color: color})
+}
+
+// eventText формирует текст события через i18n-шаблоны и переданное оформление.
+// Возвращает строку с завершающим переводом строки ("" — событие не отображается).
+func eventText(event agent.AgentEvent, lang string, st eventStyler) string {
+	tag := st.tag(event.Role)
 	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
 	switch event.Type {
 	case agent.EventAssistantText:
 		return fmt.Sprintf("\n%s %s\n", tag, event.Text)
 	case agent.EventToolStart:
-		argsJSON, err := json.Marshal(event.Arguments)
-		if err != nil {
-			argsJSON = []byte(fmt.Sprint(event.Arguments))
-		}
-		args := strings.ReplaceAll(fsutil.TruncateLang(string(argsJSON), 200, lang), "\n", " ")
-		return tr("tui.toolStart", tag, paint(event.Name, ansiYellow, color), args) + "\n"
+		args := strings.ReplaceAll(fsutil.TruncateLang(jsonArgs(event.Arguments), 200, lang), "\n", " ")
+		return tr("tui.toolStart", tag, st.tool(event.Name), args) + "\n"
 	case agent.EventToolResult:
 		result := strings.ReplaceAll(fsutil.TruncateLang(event.Result, 400, lang), "\n", "\n    ")
-		return tr("tui.toolResult", tag, paint(result, ansiDim, color)) + "\n"
+		return tr("tui.toolResult", tag, st.muted(result)) + "\n"
 	case agent.EventSubagentStart:
-		return tr("tui.subagentStart", tag, paint(string(event.Agent), ansiGreen, color), event.Description, event.SessionID) + "\n"
+		return tr("tui.subagentStart", tag, st.agent(event.Agent), event.Description, event.SessionID) + "\n"
 	case agent.EventSubagentEnd:
 		if event.OK {
 			if event.StopReason == agent.StopMaxSteps {
@@ -105,14 +137,14 @@ func FormatEvent(event agent.AgentEvent, lang string, color bool) string {
 		if msg == "" {
 			msg = tr("tui.unknownError")
 		}
-		return tr("tui.subagentEndError", tag, event.Agent, paint(msg, ansiRed, color), event.SessionID) + "\n"
+		return tr("tui.subagentEndError", tag, event.Agent, st.errText(msg), event.SessionID) + "\n"
 	case agent.EventDone:
 		if event.StopReason == agent.StopMaxSteps {
 			return tr("tui.doneLimit", tag, event.Steps) + "\n"
 		}
 		return tr("tui.doneFinal", tag, event.Steps) + "\n"
 	case agent.EventError:
-		return tr("tui.eventError", tag, paint(event.Message, ansiRed, color)) + "\n"
+		return tr("tui.eventError", tag, st.errText(event.Message)) + "\n"
 	default:
 		return ""
 	}

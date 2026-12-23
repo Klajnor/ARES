@@ -5,6 +5,100 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Полноэкранный TUI в стиле pi (этап 2a): внешний вид, тема, редактор, подсказки слеш-команд
+## 2026-12-24 — Fullscreen pi-style TUI (stage 2a): look and feel, theme, editor, slash-command suggestions
+
+### Русский
+- **Полноэкранный режим** (`internal/interfaces/tui/`: `terminal.go`, `console_windows.go`,
+  `console_other.go`, `theme.go`, `width.go`, `screen.go`, `editor.go`, `suggest.go`, `render.go`,
+  `app.go`): alt-screen, raw-режим, скрытый курсор, bracketed paste (на Windows — кодовая страница UTF-8);
+  выход из режима гарантирован (`Leave` через `defer`, в том числе по Ctrl+C/Ctrl+D/EOF и при ошибке
+  входа); на не-TTY (пайпы, файлы, NUL, тесты) полноэкранный режим не включается никогда. Кадр собирается
+  слоями: шапка / транскрипт (viewport) / попап подсказок / рамка редактора / футер.
+- **Внешний вид**: шапка `АРЭС v<версия> · провайдер/модель · workspace · сессия`, транскрипт с прокруткой
+  PgUp/PgDn и прижатием к низу, рамка редактора `╭─╮ │ ╰─╯` с приглашением `› ` и инверсным курсором,
+  футер с подсказкой по клавишам (или описанием выбранной команды) и статусом последнего действия; ответы
+  ассистента — с минимальным markdown (заголовки, списки, блоки кода, инлайн-код, `**жирный**`); вывод
+  слеш-команд и ошибок идёт в транскрипт. Кадр обёрнут в синхронный вывод (`ESC[?2026h/l`), пишутся
+  только изменившиеся строки, полная перерисовка — при смене размера окна и по Ctrl+L.
+- **Палитра-тема**: `dark` (по умолчанию), `light`, `mono`; выбор — `--theme dark|light|mono` или
+  `ARES_THEME`, непустой `NO_COLOR` принудительно включает `mono`; truecolor SGR (`38;2;R;G;B`) при
+  `COLORTERM` с `truecolor`/`24bit`, иначе 256-цветные индексы; 18 ролей палитры (accent, border,
+  borderAccent, borderMuted, text, muted, dim, success, error, warning, userBg/userText, selectedBg,
+  toolTitle, toolOutput, thinking, headerTitle, footerHint).
+- **Многострочный редактор**: текст как `[]rune`, курсор по строкам/символам (стрелки, Home/End,
+  Ctrl+A/Ctrl+E), Backspace/Delete, Ctrl+K — до конца строки, Ctrl+W — слово, Ctrl+U — очистить; высота
+  1..6 строк с внутренним скроллом и горизонтальным сдвигом длинной строки; история ввода (до 100 записей,
+  Up/Down на первой/последней строке); перенос строки — Alt+Enter или Ctrl+J; вставка — bracketed paste.
+- **Подсказки слеш-команд**: единый реестр команд (`/help`, `/new`, `/sessions`, `/use <id>`,
+  `/knowledge [query]`, `/projects`, `/quit`) питает попап, справку `/help` и подсказку аргумента; фильтр
+  по префиксу и fuzzy-подпоследовательности, до 8 видимых строк со скроллом; Up/Down — выбор, Tab/Enter —
+  применить (Enter при открытом попапе подставляет подсказку, а не отправляет сообщение), Esc — закрыть;
+  для `/use` кандидатами идут id сессий основной роли, для `/knowledge` — id заметок, иначе показывается
+  строка использования команды; описание выбранной команды выводится в футере.
+- **Ход агента**: спиннер (`| / - \`, тик 100 мс) и подсказка «выполняется» в футере; Esc или Ctrl+C во
+  время хода отменяют ход без выхода из приложения; Ctrl+C с непустым вводом очищает ввод, с пустым —
+  выходит; Ctrl+D — выход; события агента (assistant/tool/subagent/done/error) и текст usage-сводки общие
+  с line-режимом (i18n-шаблоны через `eventText` + `eventStyler`).
+- **Выбор режима**: `ARES_TUI=line|full|auto` (неизвестное значение — как `auto`) и флаг `--line`;
+  полноэкранный режим включается только при настоящем терминале на вводе и выводе; line-режим не изменился.
+- **`internal/term`**: LF (0x0A) больше не считается Enter — это Ctrl+J (перенос строки), Enter в
+  raw-режиме приходит как CR; тест декодера обновлён.
+- **i18n**: новые ключи `tui.fs.*`, `tui.help.*`, `tui.cmd.*.desc`, `tui.status.*`, `cli.tui.usage`,
+  `cli.error.theme` (en + ru).
+- **Тесты**: `internal/interfaces/tui` — `theme_test.go`, `width_test.go`, `screen_test.go`,
+  `editor_test.go`, `suggest_test.go`, `render_test.go`, `fullscreen_test.go` (smoke на `memTerminal` 100×30
+  с fakeLLM, Enter применяет подсказку вместо отправки, Ctrl+C отменяет ход и приложение живо, Ctrl+C
+  очищает ввод/выходит, line-режим на не-TTY, выбор режима); `internal/cli` — `tuiflags_test.go`
+  (`--line`, `--theme`); `internal/term` — LF как Ctrl+J.
+- **Осталось на этап 2b**: модальные диалоги (Select/Confirm/Help) — отдельный слой кадра в `app.go`.
+
+### English
+- **Fullscreen mode** (`internal/interfaces/tui/`: `terminal.go`, `console_windows.go`, `console_other.go`,
+  `theme.go`, `width.go`, `screen.go`, `editor.go`, `suggest.go`, `render.go`, `app.go`): alt-screen, raw
+  mode, hidden cursor, bracketed paste (UTF-8 console code page on Windows); leaving the mode is guaranteed
+  (`Leave` via `defer`, including Ctrl+C/Ctrl+D/EOF and a failed Enter); the fullscreen mode is never
+  enabled on a non-TTY (pipes, files, NUL, tests). The frame is assembled from layers: header / transcript
+  viewport / suggestion popup / editor frame / footer.
+- **Look and feel**: header `ARES v<version> · provider/model · workspace · session`, scrollable transcript
+  pinned to the bottom, editor frame `╭─╮ │ ╰─╯` with the `› ` prompt and an inverse cursor, footer with key
+  hints (or the selected command description) and the last action status; assistant replies use minimal
+  markdown (headings, lists, code blocks, inline code, `**bold**`); slash-command output and errors go into
+  the transcript. Frames are wrapped into a synchronized update (`ESC[?2026h/l`), only changed rows are
+  written, a full redraw happens on resize and on Ctrl+L.
+- **Theme palette**: `dark` (default), `light`, `mono`; chosen by `--theme dark|light|mono` or `ARES_THEME`,
+  a non-empty `NO_COLOR` forces `mono`; truecolor SGR (`38;2;R;G;B`) when `COLORTERM` contains
+  `truecolor`/`24bit`, otherwise 256-color indices; 18 palette roles (accent, border, borderAccent,
+  borderMuted, text, muted, dim, success, error, warning, userBg/userText, selectedBg, toolTitle,
+  toolOutput, thinking, headerTitle, footerHint).
+- **Multiline editor**: text as `[]rune`, cursor across rows/characters (arrows, Home/End, Ctrl+A/Ctrl+E),
+  Backspace/Delete, Ctrl+K to line end, Ctrl+W a word, Ctrl+U clear; 1..6 rows high with inner scroll and a
+  horizontal shift for long lines; input history (up to 100 entries, Up/Down on the first/last row); newline
+  via Alt+Enter or Ctrl+J; insertion via bracketed paste.
+- **Slash-command suggestions**: one command registry (`/help`, `/new`, `/sessions`, `/use <id>`,
+  `/knowledge [query]`, `/projects`, `/quit`) feeds the popup, the `/help` output and the argument hints;
+  prefix filter plus fuzzy subsequence, up to 8 visible rows with scrolling; Up/Down select, Tab/Enter accept
+  (Enter with an open popup applies the suggestion instead of sending the message), Esc closes; `/use`
+  suggests primary-role session ids, `/knowledge` suggests note ids, otherwise the command usage line is
+  shown; the selected command description is displayed in the footer.
+- **Agent turn**: spinner (`| / - \`, 100 ms tick) and a "working" hint in the footer; Esc or Ctrl+C cancels
+  the turn without leaving the app; Ctrl+C with non-empty input clears it, with empty input exits; Ctrl+D
+  exits; agent events (assistant/tool/subagent/done/error) and the usage summary text are shared with the
+  line mode (i18n templates through `eventText` + `eventStyler`).
+- **Mode selection**: `ARES_TUI=line|full|auto` (an unknown value behaves as `auto`) and the `--line` flag;
+  the fullscreen mode is enabled only when both stdin and stdout are a real terminal; the line mode is
+  unchanged.
+- **`internal/term`**: LF (0x0A) is no longer an Enter — it is Ctrl+J (newline), Enter arrives as CR in raw
+  mode; the decoder test is updated.
+- **i18n**: new keys `tui.fs.*`, `tui.help.*`, `tui.cmd.*.desc`, `tui.status.*`, `cli.tui.usage`,
+  `cli.error.theme` (en + ru).
+- **Tests**: `internal/interfaces/tui` — `theme_test.go`, `width_test.go`, `screen_test.go`,
+  `editor_test.go`, `suggest_test.go`, `render_test.go`, `fullscreen_test.go` (smoke on a 100×30
+  `memTerminal` with a fake LLM, Enter applies a suggestion instead of sending, Ctrl+C cancels a turn and
+  the app stays alive, Ctrl+C clears input/exits, line mode on a non-TTY, mode selection); `internal/cli` —
+  `tuiflags_test.go` (`--line`, `--theme`); `internal/term` — LF as Ctrl+J.
+- **Left for stage 2b**: modal dialogs (Select/Confirm/Help) — another frame layer in `app.go`.
+
 ## 2026-12-24 — Пробный запуск новой сборки (trial) и единый поиск Go
 ## 2026-12-24 — Trial run of a new build (trial) and unified Go lookup
 

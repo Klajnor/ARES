@@ -18,7 +18,8 @@ written by the agent itself.
   `$env:Path = "C:\Program Files\Go\bin;$env:Path"`.
 - `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .`.
   Single test: `go test ./internal/... -run TestName`.
-  Interactive TUI: `ares` or `ares tui [--workspace <dir>] [--project <name>]...`.
+  Interactive TUI: `ares` or `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]`
+  (fullscreen on a real terminal, line-based otherwise; `--line` / `ARES_TUI=line` force the line mode).
   Web UI: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default `http://127.0.0.1:5887`).
   Diagnostics: `ares doctor [--json]`; Go SDK bootstrap: `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]`.
   Run: `go run ./cmd/ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]...`.
@@ -35,10 +36,26 @@ written by the agent itself.
 - `internal/cli/` — CLI: no-arg TUI, `tui`, `run`, `web`, `doctor`, `setup-go`, `setup`, `roles`, `projects`, `version`, `--help`.
 - `internal/app/` — shared runtime assembly for CLI/TUI/web: config/roles/tools/store, workspace/projects
   resolution, `PrepareRun` (task/session linking logic shared by `run`, TUI and web).
-- `internal/interfaces/tui/` — line-based TUI (bufio, ANSI colors only on real TTY and without non-empty
-  `NO_COLOR`; Windows terminal detection via `GetConsoleMode` in `internal/term`). Commands `/help`, `/new`,
-  `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/quit`; events printed per role; usage summary
-  after each turn; pure exported helpers `ParseCommand`, `FormatEvent`, `ColorEnabled`, `FormatUsageSummary`.
+- `internal/interfaces/tui/` — TUI with two modes sharing one runtime:
+  - `tui.go` — `Run` chooses the mode (`fullscreenEnabled`): explicit `Options.Terminal` (tests) or a real
+    terminal on both stdin and stdout without `--line`/`ARES_TUI=line`; never fullscreen on a non-TTY.
+    `runLine` is the original line-based chat (bufio, ANSI colors only on a real TTY without non-empty
+    `NO_COLOR`; Windows detection via `GetConsoleMode` in `internal/term`).
+  - fullscreen (pi-style): `terminal.go` (`Terminal` interface: `realTerminal` — raw mode, alt-screen, hidden
+    cursor, bracketed paste; `memTerminal` for tests), `console_windows.go` (UTF-8 console code page on
+    Windows) / `console_other.go` (no-op elsewhere), `theme.go`
+    (role palette, `dark`/`light`/`mono`, `ARES_THEME`, `NO_COLOR`, truecolor via `COLORTERM`), `width.go`
+    (rune widths, SGR-aware `WordWrap`/`Truncate`/`PadRight`/`PadLeft`), `screen.go` (frame buffer +
+    differential render, DEC 2026 sync output, full redraw on resize/Ctrl+L), `editor.go` (multiline editor,
+    cursor, history, wrapped frame), `suggest.go` (slash-command registry + popup + `/use` argument hints),
+    `render.go` (header, user/assistant/tool/event blocks, markdown minimum, spinner), `app.go` (layer layout:
+    header / transcript viewport / popup / editor / footer; key handling, agent turn in a goroutine with
+    context cancel, coalesced redraw, commands writing into the transcript).
+  - stage 2b (planned): modal dialogs (Select/Confirm/Help overlays) are added as another frame layer in
+    `app.go` (`popupLines`), no rework of the existing layers needed.
+  - commands `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/quit`; events per
+    role; usage summary after each turn; pure exported helpers `ParseCommand`, `FormatEvent`, `ColorEnabled`,
+    `FormatUsageSummary`. Event texts are shared by both modes through `eventText` + `eventStyler`.
 - `internal/interfaces/web/` — local web UI: `//go:embed static/*` (index.html, style.css, app.js; dark
   theme, responsive, no CDN, both en/ru dictionaries in JS, DOM built with `textContent` only), JSON API
   (`/api/health`, `/api/sessions[...]`, `/api/sessions/:id/messages` SSE, `/api/knowledge[/:id]`,
@@ -76,7 +93,9 @@ written by the agent itself.
   (mirror/test base URL), `ARES_GO_SDK_DIR` (default install dir override, also searched by `Detect`),
   `ARES_GO_NO_PATH=1` (do not modify PATH — used by tests).
 - `internal/term/` — real terminal detection (`syscall.GetConsoleMode` on Windows so NUL/pipes are not
-  treated as a terminal; char device on Unix).
+  treated as a terminal; char device on Unix), raw mode (`MakeRaw`/`Restore`), `Size`, and the key decoder
+  (`Decoder`: runes/UTF-8, Ctrl bytes, CSI/SS3 arrows and Home/End/PgUp/PgDn/Delete, xterm modifiers,
+  kitty `CSI u`, bracketed paste; Enter arrives as CR, LF is Ctrl+J).
 - `internal/config/` — env + own `.env` parser (never overrides existing env), global settings
   (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits),
   ARES root lookup. Root = walk up from cwd for `go.mod` with `module ares`; else walk up from the
@@ -205,11 +224,29 @@ roles; `delegate` is reserved. Default tool matrix:
   http/https; returns status, content-type and text; secrets redacted.
 
 ## TUI, web, doctor, Go SDK
-- TUI (`ares`, `ares tui`): primary-role chat using the existing file storage and `app.PrepareRun` (first
-  message of a new session creates a manual task, links it, auto-attaches projects by workspace). Commands
-  `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D exit).
-  Events are printed as they happen (assistant/tool/subagent/done/error) with truncation; LLM errors are
-  shown and the TUI continues; usage summary after each turn. Colors only on a real TTY without `NO_COLOR`.
+- TUI (`ares`, `ares tui [--line] [--theme dark|light|mono]`): primary-role chat using the existing file
+  storage and `app.PrepareRun` (first message of a new session creates a manual task, links it, auto-attaches
+  projects by workspace). Commands `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`,
+  `/projects`, `/quit`. Events are shown as they happen (assistant/tool/subagent/done/error) with truncation;
+  LLM errors are shown and the TUI continues; usage summary after each turn.
+  - Mode selection: fullscreen when stdin and stdout are a real terminal and neither `--line` nor
+    `ARES_TUI=line` is set (`ARES_TUI=full|auto` accepted); otherwise the line-based mode (pipes, files, NUL,
+    tests). Line mode colors only on a real TTY without `NO_COLOR`.
+  - Fullscreen mode: alt-screen + raw mode + bracketed paste, header (`АРЭС v<version> · provider/model ·
+    workspace · session`), transcript viewport (PgUp/PgDn, follow-tail, prompt panel sticky to the bottom),
+    slash-command suggestion popup above the editor (prefix + fuzzy subsequence, up to 8 rows with scroll,
+    Enter/Tab accept — Enter with an open popup applies the suggestion instead of sending), argument hints
+    (session ids for `/use` from storage, otherwise the command usage line), 6-line-max multiline editor
+    (1..6 rows, inner scroll, horizontal shift, inverse cursor), footer with key hints/command description and
+    the last action status, spinner line while a turn runs.
+  - Fullscreen keys: Enter send · Alt+Enter/Ctrl+J newline · Tab complete · Esc close popup / cancel turn ·
+    PgUp/PgDn scroll · Home/End, Left/Right/Up/Down (history when the cursor is on the first/last row and no
+    popup is open), Ctrl+A/Ctrl+E start/end of text, Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete
+    word · Ctrl+L full redraw · Ctrl+C cancel the turn, else clear non-empty input, else exit · Ctrl+D exit.
+  - Theme: `ARES_THEME=dark|light|mono` (default `dark`), non-empty `NO_COLOR` forces `mono`; truecolor SGR
+    (`38;2;R;G;B`) when `COLORTERM` contains `truecolor`/`24bit`, otherwise 256-color indices.
+  - Every frame line ends with an SGR reset; frames are wrapped into a synchronized update (`ESC[?2026h/l`)
+    and only changed rows are written (full redraw after a resize or Ctrl+L).
 - Web (`ares web`): static SPA from `embed` (no CDN), dark responsive theme, both en/ru dictionaries;
   sessions list/new/select, chat with SSE events (Enter sends, Shift+Enter newline, input locked while a
   turn runs, autoscroll, errors shown), read-only Knowledge panel and Projects panel. API: `GET /api/health`
@@ -349,7 +386,11 @@ stdin/out, non-interactive, flags, .env preservation, language), CLI (`roles`, h
 `--workspace`, summary formatter), web_fetch, usage_stats, orchestration (delegate, clean context, default
 matrix, models/providers, subagent errors, step limits, worker→reviewer→very-smart scenario, events,
 sessions, secret masking), TUI (command parsing, event formatting, NO_COLOR, fake stdin/out run with fake
-LLM, /new, /use, error resilience, ru localization), web (embed static, health, sessions CRUD/cascade, SSE
+LLM, /new, /use, error resilience, ru localization; fullscreen stage 2a: width/wrap/truncate/pad with SGR,
+theme palette mono/dark/light + truecolor, screen diff render/resize/invalidate, editor ops/history/render,
+suggest filter/accept/usage hints, render blocks/markdown/spinner, app smoke on 100x30 memTerminal with
+fakeLLM, Enter accepts a suggestion instead of sending, Ctrl+C cancels a turn and the app stays alive,
+line mode on non-TTY), web (embed static, health, sessions CRUD/cascade, SSE
 turn with delegate→worker→answer, task creation, API validation/404/405, path traversal, knowledge/projects/
 task API, ru localization, real server on ephemeral port with graceful shutdown), SDK (detect, fake index
 install, SHA256 mismatch, zip/tar-slip, version not found, Ensure already installed; default install dir
