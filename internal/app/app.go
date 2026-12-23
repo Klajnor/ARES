@@ -142,11 +142,14 @@ type Options struct {
 	LLMFactory func(role agent.RoleName, model string) agent.LlmLike
 	// HTTPClient — инъекция http-клиента для LLM (тесты).
 	HTTPClient *http.Client
+	// SettingsDir — каталог настроек (обычно ~/.ares); пусто = config.SettingsDir(rootDir, env).
+	SettingsDir string
 }
 
 // Runtime — собранное ядро для интерфейсов (CLI/TUI/web).
 type Runtime struct {
 	RootDir     string
+	SettingsDir string
 	Config      config.Config
 	Env         map[string]string
 	Roles       *roles.Config
@@ -163,7 +166,7 @@ type Runtime struct {
 }
 
 // New собирает рантайм: конфиг, роли, тулы, хранилище, проекты/workspace.
-// .env должен быть уже загружен вызывающим (LoadDotEnv); мастер настройки запускают интерфейсы.
+// .env должен быть уже загружен вызывающим из каталога настроек (config.LoadSettingsDotEnv); мастер настройки запускают интерфейсы.
 func New(opts Options) (*Runtime, error) {
 	rootDir := strings.TrimSpace(opts.RootDir)
 	if rootDir == "" {
@@ -173,13 +176,17 @@ func New(opts Options) (*Runtime, error) {
 	if env == nil {
 		env = config.OSEnv()
 	}
-	cfg := config.LoadConfig(env, rootDir)
+	settingsDir := strings.TrimSpace(opts.SettingsDir)
+	if settingsDir == "" {
+		settingsDir = config.SettingsDir(rootDir, env)
+	}
+	cfg := config.LoadConfig(env, settingsDir)
 	lang := cfg.Lang
 	if strings.TrimSpace(lang) == "" {
 		lang = i18n.Lang()
 	}
 	toolList := BuildTools()
-	rolesCfg, err := roles.Load(&cfg, rootDir, env, roles.ToolNames(toolList))
+	rolesCfg, err := roles.Load(&cfg, settingsDir, env, roles.ToolNames(toolList))
 	if err != nil {
 		return nil, err
 	}
@@ -247,6 +254,7 @@ func New(opts Options) (*Runtime, error) {
 	}
 	return &Runtime{
 		RootDir:      rootDir,
+		SettingsDir:  settingsDir,
 		Config:       cfg,
 		Env:          env,
 		Roles:        rolesCfg,

@@ -21,6 +21,9 @@ import (
 
 func stage2Root(t *testing.T, dotEnv string) string {
 	t.Helper()
+	// ARES_HOME изолирует каталог настроек от реального ~/.ares (иначе тест зависит от машины
+	// и может писать в пользовательский профиль через ApplySettings).
+	t.Setenv("ARES_HOME", filepath.Join(t.TempDir(), "ares-home"))
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -274,6 +277,8 @@ func TestWebAndTUIEmptyDotEnvNonInteractive(t *testing.T) {
 	root := stage2Root(t, "") // .env отсутствует
 	t.Chdir(root)
 	t.Setenv("ARES_LANG", "en")
+	// ARES_HOME изолирует каталог настроек от реального ~/.ares (иначе тест зависит от машины).
+	t.Setenv("ARES_HOME", filepath.Join(t.TempDir(), "ares-home"))
 	t.Setenv("ARES_DATA_DIR", filepath.Join(t.TempDir(), "data"))
 	var out string
 	code := 0

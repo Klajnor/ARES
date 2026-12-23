@@ -30,6 +30,8 @@ type Options struct {
 	Env map[string]string
 	// LLMFactory — переопределение LLM по ролям (тесты).
 	LLMFactory func(role agent.RoleName, model string) agent.LlmLike
+	// SettingsDir — каталог настроек (обычно ~/.ares); пусто = config.SettingsDir(rootDir, env).
+	SettingsDir string
 }
 
 // Run запускает line-based TUI-чат. Возвращает код выхода.
@@ -50,25 +52,34 @@ func Run(opts Options) int {
 	if rootDir == "" {
 		rootDir = config.FindRootDir()
 	}
-	// Пустой .env: в терминале — мастер настройки, в не-терминале — понятная ошибка.
-	if err := setup.EnsureConfigured(rootDir, in, out, isTerminalReader(in)); err != nil {
-		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))
-		return 1
-	}
-	if err := config.LoadDotEnv(rootDir); err != nil {
-		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))
-	}
-
 	env := opts.Env
 	if env == nil {
 		env = config.OSEnv()
 	}
+	// Каталог настроек (обычно ~/.ares): перенос старых настроек из корня ARES и загрузка .env.
+	// ARES_HOME читается только из окружения процесса (не из .env).
+	res := config.ApplySettings(rootDir, env, opts.SettingsDir)
+	settingsDir := res.SettingsDir
+	if res.AdoptErr != nil {
+		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "cli.warn.settingsAdopt", security.Redact(res.Target), security.Redact(res.AdoptErr.Error())))
+	} else if len(res.Adopted) > 0 {
+		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "cli.notice.settingsAdopted", security.Redact(settingsDir), security.Redact(rootDir), strings.Join(res.Adopted, ", ")))
+	}
+	if res.DotEnvErr != nil {
+		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(res.DotEnvErr.Error())))
+	}
+	// Пустой .env: в терминале — мастер настройки, в не-терминале — понятная ошибка.
+	if err := setup.EnsureConfigured(settingsDir, in, out, isTerminalReader(in)); err != nil {
+		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))
+		return 1
+	}
 	rt, err := app.New(app.Options{
-		RootDir:    rootDir,
-		Workspace:  opts.Workspace,
-		Projects:   opts.Projects,
-		Env:        env,
-		LLMFactory: opts.LLMFactory,
+		RootDir:     rootDir,
+		SettingsDir: settingsDir,
+		Workspace:   opts.Workspace,
+		Projects:    opts.Projects,
+		Env:         env,
+		LLMFactory:  opts.LLMFactory,
 	})
 	if err != nil {
 		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))

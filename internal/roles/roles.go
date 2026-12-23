@@ -239,13 +239,13 @@ type fileConfig struct {
 	Roles              map[string]fileRole `json:"roles"`
 }
 
-// findRolesFile ищет файл ролей: ARES_ROLES_FILE (обязан существовать; относительный путь — от корня ARES)
-// → <root>/roles.json → <dataDir>/roles.json. Возвращает "" если файла нет.
-func findRolesFile(cfg *config.Config, rootDir string, env map[string]string) (string, error) {
+// findRolesFile ищет файл ролей: ARES_ROLES_FILE (обязан существовать; относительный путь — от каталога настроек)
+// → <settingsDir>/roles.json → <dataDir>/roles.json. Возвращает "" если файла нет.
+func findRolesFile(cfg *config.Config, settingsDir string, env map[string]string) (string, error) {
 	if raw := strings.TrimSpace(env["ARES_ROLES_FILE"]); raw != "" {
 		path := raw
-		if !filepath.IsAbs(path) && strings.TrimSpace(rootDir) != "" {
-			path = filepath.Join(rootDir, path)
+		if !filepath.IsAbs(path) && strings.TrimSpace(settingsDir) != "" {
+			path = filepath.Join(settingsDir, path)
 		}
 		info, err := os.Stat(path)
 		if err != nil || info.IsDir() {
@@ -254,8 +254,8 @@ func findRolesFile(cfg *config.Config, rootDir string, env map[string]string) (s
 		return path, nil
 	}
 	candidates := []string{}
-	if strings.TrimSpace(rootDir) != "" {
-		candidates = append(candidates, filepath.Join(rootDir, "roles.json"))
+	if strings.TrimSpace(settingsDir) != "" {
+		candidates = append(candidates, filepath.Join(settingsDir, "roles.json"))
 	}
 	if cfg != nil && strings.TrimSpace(cfg.DataDir) != "" {
 		candidates = append(candidates, filepath.Join(cfg.DataDir, "roles.json"))
@@ -269,8 +269,9 @@ func findRolesFile(cfg *config.Config, rootDir string, env map[string]string) (s
 }
 
 // Load загружает конфигурацию ролей: встроенные дефолты + (если есть) roles.json + env-переопределения.
+// settingsDir — каталог настроек (обычно ~/.ares), от него ищется roles.json.
 // availableTools — имена всех зарегистрированных тулов (встроенные + интеграционные) для валидации tools.
-func Load(cfg *config.Config, rootDir string, env map[string]string, availableTools []string) (*Config, error) {
+func Load(cfg *config.Config, settingsDir string, env map[string]string, availableTools []string) (*Config, error) {
 	if env == nil {
 		env = map[string]string{}
 	}
@@ -278,7 +279,7 @@ func Load(cfg *config.Config, rootDir string, env map[string]string, availableTo
 	if cfg == nil {
 		return nil, errors.New(i18n.T(lang, "roles.error.noConfig"))
 	}
-	path, err := findRolesFile(cfg, rootDir, env)
+	path, err := findRolesFile(cfg, settingsDir, env)
 	if err != nil {
 		return nil, err
 	}

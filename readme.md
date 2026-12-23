@@ -27,7 +27,8 @@
   Anthropic — `thinking {type:"enabled", budget_tokens}`. Таймаут LLM-запроса (включая чтение тела ответа):
   `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `llm_timeout` в `roles.json` (секунды, default 120).
 - **Мастер подключения**: если `.env` отсутствует/пуст, АРЭС в терминале спрашивает язык, провайдера,
-  base URL, модель, ключ (можно пропустить) и reasoning effort и пишет `.env` в корень. В
+  base URL, модель, ключ (можно пропустить) и reasoning effort и пишет `.env` в каталог настроек
+  (`~/.ares` / `%USERPROFILE%\.ares`, переопределяется `ARES_HOME`). В
   неинтерактивном режиме — ошибка с подсказкой `ares setup`. Команда `ares setup` работает интерактивно
   или флагами (`--provider`, `--base-url`, `--model`, `--api-key`, `--reasoning-effort`, `--lang`, `--yes`),
   сохраняя чужие строки существующего `.env`. Очистка ключа: `--api-key ""` (или `-` в мастере; Enter —
@@ -76,7 +77,8 @@
   `Allow`, заголовок сессии редактируется и ограничивается по длине. Корректная остановка по
   Ctrl+C/SIGTERM; обрыв клиента отменяет ход, но не роняет сервер.
 - **Диагностика и Go SDK**: `ares doctor [--json]` (Go SDK, git, конфиг с маскированием, роли, workspace,
-  каталоги данных, интеграции, версия; exit 1 при критичных проблемах: нет Go SDK/git/валидных ролей).
+  каталоги данных, каталог настроек, интеграции, версия; exit 1 при критичных проблемах: нет
+  Go SDK/git/валидных ролей).
   `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]` скачивает Go SDK с go.dev/dl
   (SHA256, безопасная распаковка zip/tar.gz через временный каталог с сохранением прежней установки при
   ошибке, добавление в пользовательский PATH на Windows без дублей, инструкция на Unix/`--no-path`).
@@ -131,13 +133,20 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]`; веб: `ares
 `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (секунды, 120),
 `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
-`ARES_DATA_DIR` (`./data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`,
-`ARES_MAX_STEPS` (25), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`,
-`ARES_HOST`. `.env` из корня АРЭС загружается, не перетирая уже заданные переменные окружения.
+`ARES_HOME`, `ARES_DATA_DIR` (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),
+`ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
+`ARES_PORT`, `ARES_HOST`.
+
+Каталог настроек — `~/.ares` (`%USERPROFILE%\.ares` на Windows), переопределяется `ARES_HOME` (читается
+только из окружения процесса, не из `.env`); относительные пути (`data`, `.env`, `roles.json`) считаются
+от него. При запуске (CLI/TUI/web) отсутствующие в каталоге настроек `.env`, `roles.json` и `data/`
+копируются туда из корня репозитория АРЭС; оригиналы не изменяются, при ошибке переноса работа
+продолжается в корне репозитория. `.env` загружается сначала из каталога настроек, затем из корня АРЭС —
+фолбэк для незаданных ключей; переменные окружения процесса не перетираются.
 
 ### Роли (`roles.json`)
-Ищется `ARES_ROLES_FILE` (обязан существовать; относительный путь — от корня АРЭС), затем
-`<корень>/roles.json`, затем `<ARES_DATA_DIR>/roles.json`. Без файла — встроенные роли. Поля роли:
+Ищется `ARES_ROLES_FILE` (обязан существовать; относительный путь — от каталога настроек), затем
+`<каталог настроек>/roles.json`, затем `<ARES_DATA_DIR>/roles.json`. Без файла — встроенные роли. Поля роли:
 `description`, `provider`, `model`, `base_url`, `api_key_env`, `reasoning_effort`, `llm_timeout` (секунды,
 положительное целое), `system_prompt`, `tools` (список имён или `"*"`), `can_delegate`, `delegate_to` (`[]` = никому), `max_steps`;
 верхний уровень: `primary`, `max_delegation_depth` (default 1), `replace_defaults`. Роли из файла
@@ -182,7 +191,8 @@ checks → commit → push → merge). Written in Go with the standard library o
   timeout (including body read): `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `llm_timeout` in
   `roles.json` (seconds, default 120).
 - **Setup wizard**: when `.env` is missing/empty, ARES in a terminal asks for language, provider, base URL,
-  model, API key (may be skipped) and reasoning effort and writes `.env` in the ARES root. Non-interactive
+  model, API key (may be skipped) and reasoning effort and writes `.env` in the settings dir (`~/.ares` /
+  `%USERPROFILE%\.ares`, overridden by `ARES_HOME`). Non-interactive
   mode fails with a hint to run `ares setup`. `ares setup` works interactively or with flags (`--provider`,
   `--base-url`, `--model`, `--api-key`, `--reasoning-effort`, `--lang`, `--yes`) and keeps unrelated
   existing `.env` lines. Key clearing: `--api-key ""` (or `-` in the wizard; Enter keeps the current key)
@@ -230,7 +240,7 @@ checks → commit → push → merge). Written in Go with the standard library o
   and length-limited. Graceful shutdown on Ctrl+C/SIGTERM; client disconnect cancels the turn without
   crashing the server.
 - **Diagnostics and Go SDK**: `ares doctor [--json]` (Go SDK, git, masked config, roles, workspace, data
-  dirs, integrations, version; exit 1 on critical problems: no Go SDK/git/valid roles). `ares setup-go
+  dirs, settings dir, integrations, version; exit 1 on critical problems: no Go SDK/git/valid roles). `ares setup-go
   [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]` downloads the Go SDK from go.dev/dl with
   SHA256 verification, safe zip/tar.gz extraction via a temp dir (old install kept on failure), user PATH
   update on Windows without duplicates and instructions on Unix/`--no-path`. Default dir:
@@ -282,14 +292,21 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]`; web: `ares web 
 See `.env.example`. Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
 `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LANG` (`en`|`ru`),
-`ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_DATA_DIR` (`./data`),
+`ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
+`ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
-`ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`. The `.env` in the
-ARES root is loaded without overriding existing process env.
+`ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`.
+
+Settings dir — `~/.ares` (`%USERPROFILE%\.ares` on Windows), overridden by `ARES_HOME` (read from the process
+env only, not from `.env`); relative paths (`data`, `.env`, `roles.json`) resolve against it. On startup
+(CLI/TUI/web) `.env`, `roles.json` and `data/` missing in the settings dir are copied there from the ARES
+repo root; the originals are left untouched, and on an adopt error ARES keeps working in the repo root.
+`.env` is loaded from the settings dir first and then from the ARES repo root as a fallback for missing keys;
+existing process env is never overridden.
 
 ### Roles (`roles.json`)
-Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the ARES root) → `<root>/roles.json` →
-`<ARES_DATA_DIR>/roles.json`; no file → built-in defaults. Role fields: `description`, `provider`, `model`,
+Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) → `<settings dir>/roles.json`
+→ `<ARES_DATA_DIR>/roles.json`; no file → built-in defaults. Role fields: `description`, `provider`, `model`,
 `base_url`, `api_key_env`, `reasoning_effort`, `llm_timeout` (positive integer seconds), `system_prompt`,
 `tools` (list of names or `"*"`), `can_delegate`, `delegate_to` (`[]` = nobody), `max_steps`; top level: `primary`, `max_delegation_depth`
 (default 1), `replace_defaults`. File roles merge with built-ins; a new role requires `system_prompt` and
