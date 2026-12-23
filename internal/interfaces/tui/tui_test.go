@@ -161,6 +161,9 @@ func setupTUIEnv(t *testing.T, lang string) (root, dataDir, ws string, env map[s
 	env = map[string]string{
 		"AI_API_KEY":    "",
 		"ARES_DATA_DIR": dataDir,
+		// ARES_HOME изолирует каталог настроек от реального ~/.ares: иначе перенос старых
+		// настроек читал бы .env разработчика и писал в его домашний каталог.
+		"ARES_HOME":     filepath.Join(t.TempDir(), "ares-home"),
 		"ARES_LANG":     lang,
 		"ARES_MODEL":    "test-model",
 		"ARES_BASE_URL": "http://127.0.0.1:1", // LLM только через LLMFactory
@@ -192,6 +195,10 @@ func TestTUIInputMessageAndQuit(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("вывод TUI не содержит %q:\n%s", want, text)
 		}
+	}
+	// Перенос старых настроек идёт в изолированный ARES_HOME, а не в реальный ~/.ares.
+	if _, err := os.Stat(filepath.Join(env["ARES_HOME"], ".env")); err != nil {
+		t.Errorf(".env должен переноситься в ARES_HOME: %v", err)
 	}
 	// сессия и задача созданы и связаны
 	store := storage.New(dataDir)
@@ -290,7 +297,11 @@ func TestTUIEmptyDotEnvNonInteractive(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	code := Run(Options{RootDir: root, In: strings.NewReader("hi\n"), Out: &out, Err: &errOut, Env: map[string]string{"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data")}})
+	// ARES_HOME изолирует каталог настроек от реального ~/.ares (иначе тест зависит от машины).
+	code := Run(Options{RootDir: root, In: strings.NewReader("hi\n"), Out: &out, Err: &errOut, Env: map[string]string{
+		"ARES_HOME":     filepath.Join(t.TempDir(), "ares-home"),
+		"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data"),
+	}})
 	if code == 0 {
 		t.Fatal("пустой .env в не-терминале должен давать ненулевую ошибку с подсказкой ares setup")
 	}

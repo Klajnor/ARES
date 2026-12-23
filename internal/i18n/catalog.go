@@ -23,7 +23,8 @@ Usage:
                                          project registry (source folders for tasks; $ARES_DATA_DIR/projects.json)
   ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K]
              [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]
-                                         connection wizard: creates/updates .env in the ARES root
+                                         connection wizard: creates/updates .env in the settings dir
+                                         (~/.ares; ARES_HOME overrides)
   ares roles [--json]                    show roles: primary, models, tools, delegation, source
   ares version                           version, commit, Repository, Upstream
   ares --help                            this help
@@ -51,38 +52,43 @@ ARES_BASE_URL, ARES_MAX_TOKENS (8192), ARES_REASONING_EFFORT (low|medium|high),
 ARES_LANG (en|ru, default en), ARES_WORKER_MODEL, ARES_REVIEWER_MODEL, ARES_VERY_SMART_MODEL,
 ARES_<ROLE>_PROVIDER / ARES_<ROLE>_MODEL / ARES_<ROLE>_BASE_URL / ARES_<ROLE>_API_KEY /
 ARES_<ROLE>_REASONING_EFFORT, ARES_DATA_DIR, ARES_KNOWLEDGE_DIR, ARES_WORKSPACE,
-ARES_MAX_STEPS, ARES_PORT, ARES_HOST, ARES_ROLES_FILE, ARES_GITHUB_REPO,
-ARES_UPSTREAM_REPO. The .env file in the ARES root is loaded automatically.
+ARES_MAX_STEPS, ARES_PORT, ARES_HOST, ARES_HOME, ARES_ROLES_FILE, ARES_GITHUB_REPO,
+ARES_UPSTREAM_REPO. .env is loaded from the settings dir (~/.ares; ARES_HOME overrides), with the
+ARES repository root .env as a fallback for keys still missing there.
 
 If .env is missing or empty (no KEY=VALUE pairs), the connection wizard starts in a terminal;
 in non-interactive mode it fails with a hint to run "ares setup".
 
-Roles are configured by roles.json (ARES_ROLES_FILE → <root>/roles.json →
-<dataDir>/roles.json; example — roles.example.json); without the file built-in roles are used.`,
-		"util.truncated":            "… (truncated %d chars) …",
-		"cli.error.prefix":          "Error: %s",
-		"cli.warn.prefix":           "Warning: %s",
-		"cli.error.unknownCommand":  "Unknown command: %s",
-		"cli.error.unknownArg":      "Unknown argument %q (usage: %s)",
-		"cli.error.taskRequired":    `no task given. Example: ares run "Check project status"`,
-		"cli.error.sessionMissing":  "the session id is required after --session",
-		"cli.error.flagValue":       "a value is required after %s",
-		"cli.error.emptyModel":      "empty value for --model",
-		"cli.error.sessionNotFound": "session %q not found",
-		"cli.error.sessionRole":     "session %q belongs to role %q; run can only continue sessions of role %q",
-		"cli.banner":                "ARES · session %s · «%s» · role %s (%s/%s) · workspace: %s · models: %s",
-		"cli.summary":               "Usage summary: session %s · calls: %d · models: %s · providers: %s · reasoning_effort: %s · tokens: prompt=%d completion=%d reasoning=%d total=%d · time: %.1f s (%s — %s) · sessions: %d",
-		"cli.summary.none":          "Usage summary: no usage data",
-		"cli.setup.saved":           "Saved: %s",
-		"cli.setup.savedLine":       "  provider: %s · base_url: %s · model: %s · API key: %s · reasoning_effort: %s",
-		"cli.setup.keySet":          "set",
-		"cli.setup.keyUnset":        "not set",
-		"cli.setup.effortUnset":     "not set",
-		"projects.added":            "Project added: %s",
-		"projects.removed":          "Project removed: %s",
-		"projects.notFound":         "project %q not found",
-		"projects.empty":            "No projects registered.",
-		"projects.usage":            "usage: ares projects add <name> --path <dir> [--path <dir>...] [--description <text>] | list [--json] | show <name> | remove <name>",
+Roles are configured by roles.json (ARES_ROLES_FILE → <settingsDir>/roles.json →
+<dataDir>/roles.json; example — roles.example.json); without the file built-in roles are used.
+Legacy settings (.env, roles.json, data) found in the ARES repository root are copied into the
+settings dir on first run (only items missing there).`,
+		"util.truncated":             "… (truncated %d chars) …",
+		"cli.error.prefix":           "Error: %s",
+		"cli.warn.prefix":            "Warning: %s",
+		"cli.notice.settingsAdopted": "Settings copied to %s from %s: %s",
+		"cli.warn.settingsAdopt":     "Warning: could not copy legacy settings to %s: %s",
+		"cli.error.unknownCommand":   "Unknown command: %s",
+		"cli.error.unknownArg":       "Unknown argument %q (usage: %s)",
+		"cli.error.taskRequired":     `no task given. Example: ares run "Check project status"`,
+		"cli.error.sessionMissing":   "the session id is required after --session",
+		"cli.error.flagValue":        "a value is required after %s",
+		"cli.error.emptyModel":       "empty value for --model",
+		"cli.error.sessionNotFound":  "session %q not found",
+		"cli.error.sessionRole":      "session %q belongs to role %q; run can only continue sessions of role %q",
+		"cli.banner":                 "ARES · session %s · «%s» · role %s (%s/%s) · workspace: %s · models: %s",
+		"cli.summary":                "Usage summary: session %s · calls: %d · models: %s · providers: %s · reasoning_effort: %s · tokens: prompt=%d completion=%d reasoning=%d total=%d · time: %.1f s (%s — %s) · sessions: %d",
+		"cli.summary.none":           "Usage summary: no usage data",
+		"cli.setup.saved":            "Saved: %s",
+		"cli.setup.savedLine":        "  provider: %s · base_url: %s · model: %s · API key: %s · reasoning_effort: %s",
+		"cli.setup.keySet":           "set",
+		"cli.setup.keyUnset":         "not set",
+		"cli.setup.effortUnset":      "not set",
+		"projects.added":             "Project added: %s",
+		"projects.removed":           "Project removed: %s",
+		"projects.notFound":          "project %q not found",
+		"projects.empty":             "No projects registered.",
+		"projects.usage":             "usage: ares projects add <name> --path <dir> [--path <dir>...] [--description <text>] | list [--json] | show <name> | remove <name>",
 
 		// Events (headless)
 		"event.subagentStart":    "\n[%s] ⇢ delegate → %s: %s (session %s)",
@@ -211,6 +217,7 @@ Roles are configured by roles.json (ARES_ROLES_FILE → <root>/roles.json →
 		"doctor.rolesError":          "Roles config error: %s",
 		"doctor.workspace":           "Workspace: %s",
 		"doctor.dataDir":             "Data dir: %s (%s)",
+		"doctor.settingsDir":         "Settings dir: %s",
 		"doctor.knowledgeDir":        "Knowledge dir: %s (%s)",
 		"doctor.exists":              "exists",
 		"doctor.missing":             "missing",
@@ -296,7 +303,8 @@ Roles are configured by roles.json (ARES_ROLES_FILE → <root>/roles.json →
                                          реестр проектов (папки с исходниками для задач; $ARES_DATA_DIR/projects.json)
   ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K]
              [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]
-                                         мастер подключения: создаёт/обновляет .env в корне АРЭС
+                                         мастер подключения: создаёт/обновляет .env в каталоге настроек
+                                         (~/.ares; переопределяется ARES_HOME)
   ares roles [--json]                    показать роли: primary, модели, тулы, делегирование, источник
   ares version                           версия, коммит, Repository, Upstream
   ares --help                            эта справка
@@ -324,38 +332,43 @@ ARES_BASE_URL, ARES_MAX_TOKENS (8192), ARES_REASONING_EFFORT (low|medium|high),
 ARES_LANG (en|ru, по умолчанию en), ARES_WORKER_MODEL, ARES_REVIEWER_MODEL, ARES_VERY_SMART_MODEL,
 ARES_<ROLE>_PROVIDER / ARES_<ROLE>_MODEL / ARES_<ROLE>_BASE_URL / ARES_<ROLE>_API_KEY /
 ARES_<ROLE>_REASONING_EFFORT, ARES_DATA_DIR, ARES_KNOWLEDGE_DIR, ARES_WORKSPACE,
-ARES_MAX_STEPS, ARES_PORT, ARES_HOST, ARES_ROLES_FILE, ARES_GITHUB_REPO,
-ARES_UPSTREAM_REPO. .env из корня АРЭС загружается автоматически.
+ARES_MAX_STEPS, ARES_PORT, ARES_HOST, ARES_HOME, ARES_ROLES_FILE, ARES_GITHUB_REPO,
+ARES_UPSTREAM_REPO. .env загружается из каталога настроек (~/.ares; переопределяется ARES_HOME), а
+.env из корня репозитория АРЭС — фолбэк для ещё не заданных ключей.
 
 Если .env отсутствует или пуст (нет ни одной пары KEY=VALUE), в терминале запускается мастер
 подключения; в неинтерактивном режиме — ошибка с подсказкой выполнить «ares setup».
 
-Роли настраиваются файлом roles.json (ARES_ROLES_FILE → <корень>/roles.json →
-<dataDir>/roles.json; пример — roles.example.json); без файла — встроенные роли.`,
-		"util.truncated":            "… (усечено %d симв.) …",
-		"cli.error.prefix":          "Ошибка: %s",
-		"cli.warn.prefix":           "Предупреждение: %s",
-		"cli.error.unknownCommand":  "Неизвестная команда: %s",
-		"cli.error.unknownArg":      "Неизвестный аргумент %q (использование: %s)",
-		"cli.error.taskRequired":    `не указана задача. Пример: ares run "Проверь статус проекта"`,
-		"cli.error.sessionMissing":  "после --session нужен id сессии",
-		"cli.error.flagValue":       "после %s нужно значение",
-		"cli.error.emptyModel":      "пустое значение --model",
-		"cli.error.sessionNotFound": "сессия %q не найдена",
-		"cli.error.sessionRole":     "сессия %q принадлежит роли %q; продолжать через run можно только сессии роли %q",
-		"cli.banner":                "АРЭС · сессия %s · «%s» · роль %s (%s/%s) · workspace: %s · модели: %s",
-		"cli.summary":               "Итог: сессия %s · вызовов: %d · модели: %s · провайдеры: %s · reasoning_effort: %s · токены: prompt=%d completion=%d reasoning=%d total=%d · время: %.1f с (%s — %s) · сессий: %d",
-		"cli.summary.none":          "Итог: нет данных usage",
-		"cli.setup.saved":           "Настройки сохранены: %s",
-		"cli.setup.savedLine":       "  провайдер: %s · base_url: %s · модель: %s · API-ключ: %s · reasoning_effort: %s",
-		"cli.setup.keySet":          "задан",
-		"cli.setup.keyUnset":        "не задан",
-		"cli.setup.effortUnset":     "не задан",
-		"projects.added":            "Проект добавлен: %s",
-		"projects.removed":          "Проект удалён: %s",
-		"projects.notFound":         "проект %q не найден",
-		"projects.empty":            "Проекты не зарегистрированы.",
-		"projects.usage":            "использование: ares projects add <имя> --path <dir> [--path <dir>...] [--description <текст>] | list [--json] | show <имя> | remove <имя>",
+Роли настраиваются файлом roles.json (ARES_ROLES_FILE → <settingsDir>/roles.json →
+<dataDir>/roles.json; пример — roles.example.json); без файла — встроенные роли. Старые настройки
+(.env, roles.json, data), найденные в корне репозитория АРЭС, копируются в каталог настроек при
+первом запуске (только отсутствующие там элементы).`,
+		"util.truncated":             "… (усечено %d симв.) …",
+		"cli.error.prefix":           "Ошибка: %s",
+		"cli.warn.prefix":            "Предупреждение: %s",
+		"cli.notice.settingsAdopted": "Настройки скопированы в %s из %s: %s",
+		"cli.warn.settingsAdopt":     "Предупреждение: не удалось скопировать старые настройки в %s: %s",
+		"cli.error.unknownCommand":   "Неизвестная команда: %s",
+		"cli.error.unknownArg":       "Неизвестный аргумент %q (использование: %s)",
+		"cli.error.taskRequired":     `не указана задача. Пример: ares run "Проверь статус проекта"`,
+		"cli.error.sessionMissing":   "после --session нужен id сессии",
+		"cli.error.flagValue":        "после %s нужно значение",
+		"cli.error.emptyModel":       "пустое значение --model",
+		"cli.error.sessionNotFound":  "сессия %q не найдена",
+		"cli.error.sessionRole":      "сессия %q принадлежит роли %q; продолжать через run можно только сессии роли %q",
+		"cli.banner":                 "АРЭС · сессия %s · «%s» · роль %s (%s/%s) · workspace: %s · модели: %s",
+		"cli.summary":                "Итог: сессия %s · вызовов: %d · модели: %s · провайдеры: %s · reasoning_effort: %s · токены: prompt=%d completion=%d reasoning=%d total=%d · время: %.1f с (%s — %s) · сессий: %d",
+		"cli.summary.none":           "Итог: нет данных usage",
+		"cli.setup.saved":            "Настройки сохранены: %s",
+		"cli.setup.savedLine":        "  провайдер: %s · base_url: %s · модель: %s · API-ключ: %s · reasoning_effort: %s",
+		"cli.setup.keySet":           "задан",
+		"cli.setup.keyUnset":         "не задан",
+		"cli.setup.effortUnset":      "не задан",
+		"projects.added":             "Проект добавлен: %s",
+		"projects.removed":           "Проект удалён: %s",
+		"projects.notFound":          "проект %q не найден",
+		"projects.empty":             "Проекты не зарегистрированы.",
+		"projects.usage":             "использование: ares projects add <имя> --path <dir> [--path <dir>...] [--description <текст>] | list [--json] | show <имя> | remove <имя>",
 
 		// Events (headless)
 		"event.subagentStart":    "\n[%s] ⇢ delegate → %s: %s (сессия %s)",
@@ -484,6 +497,7 @@ ARES_UPSTREAM_REPO. .env из корня АРЭС загружается авт�
 		"doctor.rolesError":          "Ошибка конфигурации ролей: %s",
 		"doctor.workspace":           "Workspace: %s",
 		"doctor.dataDir":             "Каталог данных: %s (%s)",
+		"doctor.settingsDir":         "Каталог настроек: %s",
 		"doctor.knowledgeDir":        "Хранилище знаний: %s (%s)",
 		"doctor.exists":              "есть",
 		"doctor.missing":             "нет",

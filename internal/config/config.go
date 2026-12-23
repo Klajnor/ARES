@@ -65,8 +65,10 @@ type Config struct {
 	Port            int
 	Host            string
 	// Lang — язык интерфейса/дефолтных промптов: "en" (default) | "ru" (ARES_LANG).
-	Lang  string
-	Roles map[RoleName]RoleModelConfig
+	Lang string
+	// SettingsDir — каталог настроек пользователя (обычно ~/.ares): .env, data, roles.json.
+	SettingsDir string
+	Roles       map[RoleName]RoleModelConfig
 }
 
 // OSEnv возвращает текущее окружение процесса как map.
@@ -103,7 +105,8 @@ func resolvePath(baseDir, p string) string {
 	return filepath.Join(baseDir, p)
 }
 
-// LoadConfig собирает конфиг из env. Относительные пути считаются от baseDir (корня ARES).
+// LoadConfig собирает конфиг из env. baseDir — каталог настроек (обычно ~/.ares):
+// от него считаются относительные пути, по умолчанию data и knowledge лежат в <baseDir>/data.
 func LoadConfig(env map[string]string, baseDir string) Config {
 	base, err := filepath.Abs(baseDir)
 	if err != nil {
@@ -190,6 +193,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		Port:            positiveInt(env["ARES_PORT"], 5887),
 		Host:            host,
 		Lang:            i18n.FromEnv(env),
+		SettingsDir:     base,
 		Roles:           roles,
 	}
 }
