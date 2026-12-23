@@ -1,0 +1,212 @@
+package term
+
+import (
+	"io"
+	"strings"
+	"testing"
+	"time"
+)
+
+// oneByteReader отдаёт данные строго по одному байту за Read.
+type oneByteReader struct {
+	data []byte
+	i    int
+}
+
+func (r *oneByteReader) Read(p []byte) (int, error) {
+	if r.i >= len(r.data) {
+		return 0, io.EOF
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	p[0] = r.data[r.i]
+	r.i++
+	return 1, nil
+}
+
+// keyCases — таблица «ввод → ожидаемые клавиши».
+var keyCases = []struct {
+	name string
+	in   string
+	want []Key
+}{
+	{"руна", "a", []Key{{Kind: KeyRune, Rune: 'a'}}},
+	{"пробел", " ", []Key{{Kind: KeyRune, Rune: ' '}}},
+	{"utf8 я", "я", []Key{{Kind: KeyRune, Rune: 'я'}}},
+	{"utf8 3 байта", "★", []Key{{Kind: KeyRune, Rune: '★'}}},
+	{"ввод CR", "\r", []Key{{Kind: KeyEnter}}},
+	{"ввод LF", "\n", []Key{{Kind: KeyEnter}}},
+	{"таб", "\t", []Key{{Kind: KeyTab}}},
+	{"backspace 0x7f", "\x7f", []Key{{Kind: KeyBackspace}}},
+	{"backspace 0x08", "\x08", []Key{{Kind: KeyBackspace}}},
+
+	// Ctrl-байты.
+	{"ctrl-a", "\x01", []Key{{Kind: KeyCtrlA, Rune: 'a', Ctrl: true}}},
+	{"ctrl-c", "\x03", []Key{{Kind: KeyCtrlC, Rune: 'c', Ctrl: true}}},
+	{"ctrl-d", "\x04", []Key{{Kind: KeyCtrlD, Rune: 'd', Ctrl: true}}},
+	{"ctrl-e", "\x05", []Key{{Kind: KeyCtrlE, Rune: 'e', Ctrl: true}}},
+	{"ctrl-k", "\x0b", []Key{{Kind: KeyCtrlK, Rune: 'k', Ctrl: true}}},
+	{"ctrl-l", "\x0c", []Key{{Kind: KeyCtrlL, Rune: 'l', Ctrl: true}}},
+	{"ctrl-o", "\x0f", []Key{{Kind: KeyCtrlO, Rune: 'o', Ctrl: true}}},
+	{"ctrl-t", "\x14", []Key{{Kind: KeyCtrlT, Rune: 't', Ctrl: true}}},
+	{"ctrl-u", "\x15", []Key{{Kind: KeyCtrlU, Rune: 'u', Ctrl: true}}},
+	{"ctrl-w", "\x17", []Key{{Kind: KeyCtrlW, Rune: 'w', Ctrl: true}}},
+	{"неизвестный ctrl", "\x02", []Key{{Kind: KeyOther, Rune: 'b', Ctrl: true}}},
+	{"ctrl-@", "\x00", []Key{{Kind: KeyOther, Ctrl: true}}},
+
+	// Стрелки: CSI и SS3.
+	{"up CSI", "\x1b[A", []Key{{Kind: KeyUp}}},
+	{"down CSI", "\x1b[B", []Key{{Kind: KeyDown}}},
+	{"right CSI", "\x1b[C", []Key{{Kind: KeyRight}}},
+	{"left CSI", "\x1b[D", []Key{{Kind: KeyLeft}}},
+	{"up SS3", "\x1bOA", []Key{{Kind: KeyUp}}},
+	{"down SS3", "\x1bOB", []Key{{Kind: KeyDown}}},
+	{"right SS3", "\x1bOC", []Key{{Kind: KeyRight}}},
+	{"left SS3", "\x1bOD", []Key{{Kind: KeyLeft}}},
+
+	// Home/End/PgUp/PgDn/Delete.
+	{"home CSI H", "\x1b[H", []Key{{Kind: KeyHome}}},
+	{"end CSI F", "\x1b[F", []Key{{Kind: KeyEnd}}},
+	{"home CSI 1~", "\x1b[1~", []Key{{Kind: KeyHome}}},
+	{"end CSI 4~", "\x1b[4~", []Key{{Kind: KeyEnd}}},
+	{"home CSI 7~", "\x1b[7~", []Key{{Kind: KeyHome}}},
+	{"end CSI 8~", "\x1b[8~", []Key{{Kind: KeyEnd}}},
+	{"home SS3 H", "\x1bOH", []Key{{Kind: KeyHome}}},
+	{"end SS3 F", "\x1bOF", []Key{{Kind: KeyEnd}}},
+	{"pgup", "\x1b[5~", []Key{{Kind: KeyPgUp}}},
+	{"pgdn", "\x1b[6~", []Key{{Kind: KeyPgDn}}},
+	{"delete", "\x1b[3~", []Key{{Kind: KeyDelete}}},
+
+	// Модификаторы.
+	{"shift+enter CSI u", "\x1b[13;2u", []Key{{Kind: KeyEnter, Shift: true}}},
+	{"alt+enter CSI u", "\x1b[13;3u", []Key{{Kind: KeyEnter, Alt: true}}},
+	{"alt+enter ESC CR", "\x1b\r", []Key{{Kind: KeyEnter, Alt: true}}},
+	{"alt+up", "\x1b[1;3A", []Key{{Kind: KeyUp, Alt: true}}},
+	{"ctrl+delete", "\x1b[3;5~", []Key{{Kind: KeyDelete, Ctrl: true}}},
+	{"alt+x", "\x1bx", []Key{{Kind: KeyRune, Rune: 'x', Alt: true}}},
+
+	// Bracketed paste с переводом строки внутри.
+	{"paste", "\x1b[200~привет\nмир\x1b[201~",
+		[]Key{{Kind: KeyPaste, Paste: "привет\nмир"}}},
+	{"paste с ESC внутри", "\x1b[200~a\x1b[Zb\x1b[201~",
+		[]Key{{Kind: KeyPaste, Paste: "a\x1b[Zb"}}},
+
+	// Одиночный Esc и неизвестные последовательности.
+	{"одиночный esc", "\x1b", []Key{{Kind: KeyEsc}}},
+	{"esc esc", "\x1b\x1b", []Key{{Kind: KeyEsc}, {Kind: KeyEsc}}},
+	{"неизвестная CSI", "\x1b[99~", []Key{{Kind: KeyOther}}},
+	{"CSI ?25l", "\x1b[?25l", []Key{{Kind: KeyOther}}},
+
+	// Несколько клавиш в одном потоке.
+	{"поток клавиш", "a\x1b[Ab\x1b[13;2u\x03",
+		[]Key{
+			{Kind: KeyRune, Rune: 'a'},
+			{Kind: KeyUp},
+			{Kind: KeyRune, Rune: 'b'},
+			{Kind: KeyEnter, Shift: true},
+			{Kind: KeyCtrlC, Rune: 'c', Ctrl: true},
+		}},
+}
+
+// TestDecoderKeys проверяет разбор последовательностей целиком и по одному байту.
+func TestDecoderKeys(t *testing.T) {
+	modes := []struct {
+		name string
+		mk   func(string) io.Reader
+	}{
+		{"целиком", func(s string) io.Reader { return strings.NewReader(s) }},
+		{"по байту", func(s string) io.Reader { return &oneByteReader{data: []byte(s)} }},
+	}
+	for _, tc := range keyCases {
+		for _, mode := range modes {
+			t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
+				d := NewDecoder(mode.mk(tc.in))
+				for i, want := range tc.want {
+					got, err := d.Next()
+					if err != nil {
+						t.Fatalf("клавиша %d: ошибка %v", i, err)
+					}
+					if got != want {
+						t.Fatalf("клавиша %d: получили %+v, ожидали %+v", i, got, want)
+					}
+				}
+				if _, err := d.Next(); err != io.EOF {
+					t.Fatalf("после ввода ожидался io.EOF, получили %v", err)
+				}
+			})
+		}
+	}
+}
+
+// TestDecoderEOF проверяет пустой ввод.
+func TestDecoderEOF(t *testing.T) {
+	d := NewDecoder(strings.NewReader(""))
+	if _, err := d.Next(); err != io.EOF {
+		t.Fatalf("ожидался io.EOF, получили %v", err)
+	}
+}
+
+// TestDecoderPending проверяет признак наличия буферизованных байт.
+func TestDecoderPending(t *testing.T) {
+	d := NewDecoder(strings.NewReader("a"))
+	if !d.Pending() {
+		t.Fatal("Pending: ожидалось true, байт уже в буфере")
+	}
+	k, err := d.Next()
+	if err != nil || k != (Key{Kind: KeyRune, Rune: 'a'}) {
+		t.Fatalf("Next: %+v, %v", k, err)
+	}
+	if d.Pending() {
+		t.Fatal("Pending: ожидалось false после исчерпания ввода")
+	}
+}
+
+// TestDecoderSplitEscape проверяет, что Esc и продолжение CSI, пришедшие
+// с паузой, склеиваются в одну клавишу.
+func TestDecoderSplitEscape(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	d := NewDecoder(pr)
+	go func() {
+		pw.Write([]byte("\x1b"))
+		time.Sleep(5 * time.Millisecond)
+		pw.Write([]byte("[A"))
+	}()
+	k, err := d.Next()
+	if err != nil {
+		t.Fatalf("ошибка %v", err)
+	}
+	if k != (Key{Kind: KeyUp}) {
+		t.Fatalf("получили %+v, ожидали KeyUp", k)
+	}
+}
+
+// TestDecoderLoneEscThenInput проверяет, что одиночный Esc и последующий
+// ввод разбираются раздельно.
+func TestDecoderLoneEscThenInput(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	d := NewDecoder(pr)
+	if _, err := pw.Write([]byte("\x1b")); err != nil {
+		t.Fatal(err)
+	}
+	k, err := d.Next()
+	if err != nil {
+		t.Fatalf("ошибка %v", err)
+	}
+	if k != (Key{Kind: KeyEsc}) {
+		t.Fatalf("получили %+v, ожидали KeyEsc", k)
+	}
+	go pw.Write([]byte("x"))
+	if !d.Pending() {
+		t.Fatal("Pending: ожидалось true после появления новых байт")
+	}
+	k, err = d.Next()
+	if err != nil {
+		t.Fatalf("ошибка %v", err)
+	}
+	if k != (Key{Kind: KeyRune, Rune: 'x'}) {
+		t.Fatalf("получили %+v, ожидали руну x", k)
+	}
+}

@@ -1,0 +1,477 @@
+package term
+
+import (
+	"io"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// KeyKind — вид нажатия клавиши или события ввода.
+type KeyKind int
+
+// Виды клавиш.
+const (
+	KeyRune KeyKind = iota
+	KeyEnter
+	KeyTab
+	KeyBackspace
+	KeyDelete
+	KeyEsc
+	KeyUp
+	KeyDown
+	KeyLeft
+	KeyRight
+	KeyHome
+	KeyEnd
+	KeyPgUp
+	KeyPgDn
+	KeyCtrlC
+	KeyCtrlD
+	KeyCtrlL
+	KeyCtrlO
+	KeyCtrlT
+	KeyCtrlU
+	KeyCtrlK
+	KeyCtrlW
+	KeyCtrlA
+	KeyCtrlE
+	KeyPaste
+	KeyOther
+)
+
+// Key — разобранное нажатие. Для Ctrl-клавиш Kind = KeyCtrlX, Ctrl = true
+// и Rune = строчная буква; для вставки текст лежит в Paste.
+type Key struct {
+	Kind  KeyKind
+	Rune  rune
+	Alt   bool
+	Ctrl  bool
+	Shift bool
+	Paste string
+}
+
+const (
+	// pendingTimeout — сколько ждать продолжение после ESC, чтобы отличить
+	// одиночный Esc от начала escape-последовательности.
+	pendingTimeout = 40 * time.Millisecond
+	// pasteTimeout — сколько ждать очередной байт внутри bracketed paste.
+	pasteTimeout = 200 * time.Millisecond
+)
+
+// Decoder разбирает поток байт терминала в клавиши.
+// Байты читаются фоновой горутиной, поэтому таймауты и Pending работают
+// для любого io.Reader, в том числе без дедлайнов и отдающего по байту.
+type Decoder struct {
+	ch   chan byte
+	done chan struct{}
+	mu   sync.Mutex
+	err  error
+
+	push    byte // подсмотренный, но ещё не потреблённый байт
+	hasPush bool
+}
+
+// NewDecoder создаёт декодер, читающий ввод из r.
+func NewDecoder(r io.Reader) *Decoder {
+	if r == nil {
+		r = strings.NewReader("")
+	}
+	d := &Decoder{
+		ch:   make(chan byte, 4096),
+		done: make(chan struct{}),
+	}
+	go d.pump(r)
+	return d
+}
+
+// pump перекачивает байты из r в канал.
+func (d *Decoder) pump(r io.Reader) {
+	defer close(d.done)
+	buf := make([]byte, 256)
+	for {
+		n, err := r.Read(buf)
+		for i := 0; i < n; i++ {
+			d.ch <- buf[i]
+		}
+		if err != nil {
+			d.mu.Lock()
+			d.err = err
+			d.mu.Unlock()
+			return
+		}
+	}
+}
+
+// Next читает и разбирает очередное нажатие; по концу потока возвращает io.EOF.
+func (d *Decoder) Next() (Key, error) {
+	b, err := d.readByte()
+	if err != nil {
+		return Key{}, err
+	}
+	return d.decodeByte(b), nil
+}
+
+// Pending сообщает, что в буфере уже есть непрочитанные байты — например,
+// продолжение escape-последовательности после одиночного Esc.
+func (d *Decoder) Pending() bool {
+	if d.hasPush || len(d.ch) > 0 {
+		return true
+	}
+	_, ok := d.peekByte(pendingTimeout)
+	return ok
+}
+
+// readByte читает байт, ожидая сколько угодно.
+func (d *Decoder) readByte() (byte, error) {
+	if d.hasPush {
+		d.hasPush = false
+		return d.push, nil
+	}
+	b, ok, err := d.nextByte(0)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, io.EOF
+	}
+	return b, nil
+}
+
+// peekByte ждёт байт не дольше timeout и запоминает его, не потребляя.
+func (d *Decoder) peekByte(timeout time.Duration) (byte, bool) {
+	if d.hasPush {
+		return d.push, true
+	}
+	b, ok, err := d.nextByte(timeout)
+	if err != nil || !ok {
+		return 0, false
+	}
+	d.push, d.hasPush = b, true
+	return b, true
+}
+
+// popByte снимает ранее подсмотренный байт.
+func (d *Decoder) popByte() { d.hasPush = false }
+
+// nextByte ждёт байт не дольше timeout (timeout <= 0 — до конца потока).
+// ok = false означает «за отведённое время байта нет» или конец потока.
+func (d *Decoder) nextByte(timeout time.Duration) (byte, bool, error) {
+	if timeout <= 0 {
+		select {
+		case b := <-d.ch:
+			return b, true, nil
+		case <-d.done:
+			select {
+			case b := <-d.ch:
+				return b, true, nil
+			default:
+				return 0, false, d.readErr()
+			}
+		}
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case b := <-d.ch:
+		return b, true, nil
+	case <-t.C:
+		return 0, false, nil
+	case <-d.done:
+		select {
+		case b := <-d.ch:
+			return b, true, nil
+		default:
+			return 0, false, d.readErr()
+		}
+	}
+}
+
+// readErr — ошибка чтения, сохранённая фоновой горутиной.
+func (d *Decoder) readErr() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.err != nil {
+		return d.err
+	}
+	return io.EOF
+}
+
+// decodeByte разбирает одиночный байт (без escape-префикса).
+func (d *Decoder) decodeByte(b byte) Key {
+	switch {
+	case b == 0x1b:
+		return d.decodeEsc()
+	case b == '\r' || b == '\n':
+		return Key{Kind: KeyEnter}
+	case b == '\t':
+		return Key{Kind: KeyTab}
+	case b == 0x7f || b == 0x08:
+		return Key{Kind: KeyBackspace}
+	case b < 0x20:
+		return ctrlKey(b)
+	case b < 0x80:
+		return Key{Kind: KeyRune, Rune: rune(b)}
+	default:
+		return d.decodeUTF8(b)
+	}
+}
+
+// decodeUTF8 дочитывает многобайтовую UTF-8 руну.
+func (d *Decoder) decodeUTF8(b byte) Key {
+	n := utf8Len(b)
+	if n < 2 {
+		return Key{Kind: KeyOther}
+	}
+	var buf [4]byte
+	buf[0] = b
+	for i := 1; i < n; i++ {
+		nb, err := d.readByte()
+		if err != nil {
+			return Key{Kind: KeyOther}
+		}
+		buf[i] = nb
+	}
+	r, size := utf8.DecodeRune(buf[:n])
+	if r == utf8.RuneError && size <= 1 {
+		return Key{Kind: KeyOther}
+	}
+	return Key{Kind: KeyRune, Rune: r}
+}
+
+// utf8Len — длина UTF-8 последовательности по ведущему байту (0 — не ведущий).
+func utf8Len(b byte) int {
+	switch {
+	case b&0xe0 == 0xc0:
+		return 2
+	case b&0xf0 == 0xe0:
+		return 3
+	case b&0xf8 == 0xf0:
+		return 4
+	}
+	return 0
+}
+
+// ctrlKey разбирает управляющий байт 0x00..0x1f.
+func ctrlKey(b byte) Key {
+	k := Key{Kind: ctrlKind(b), Ctrl: true}
+	if b >= 0x01 && b <= 0x1a {
+		k.Rune = rune('a' + b - 0x01)
+	}
+	return k
+}
+
+// ctrlKind сопоставляет Ctrl-байт (0x01..0x1a) виду клавиши.
+func ctrlKind(b byte) KeyKind {
+	switch b {
+	case 0x01:
+		return KeyCtrlA
+	case 0x03:
+		return KeyCtrlC
+	case 0x04:
+		return KeyCtrlD
+	case 0x05:
+		return KeyCtrlE
+	case 0x0b:
+		return KeyCtrlK
+	case 0x0c:
+		return KeyCtrlL
+	case 0x0f:
+		return KeyCtrlO
+	case 0x14:
+		return KeyCtrlT
+	case 0x15:
+		return KeyCtrlU
+	case 0x17:
+		return KeyCtrlW
+	}
+	return KeyOther
+}
+
+// decodeEsc разбирает то, что начинается с ESC: одиночный Esc, Alt+клавишу
+// или CSI/SS3-последовательность.
+func (d *Decoder) decodeEsc() Key {
+	b, ok := d.peekByte(pendingTimeout)
+	if !ok {
+		return Key{Kind: KeyEsc}
+	}
+	switch b {
+	case '[', 'O':
+		d.popByte()
+		return d.decodeSeq()
+	case 0x1b:
+		// Второй ESC не потребляем: одиночный Esc разберётся следующим вызовом.
+		return Key{Kind: KeyEsc}
+	}
+	d.popByte()
+	k := d.decodeByte(b)
+	k.Alt = true
+	return k
+}
+
+// decodeSeq собирает параметры CSI/SS3 до финального байта 0x40..0x7E.
+func (d *Decoder) decodeSeq() Key {
+	var params []byte
+	for i := 0; i < 64; i++ {
+		b, ok := d.peekByte(pendingTimeout)
+		if !ok {
+			return Key{Kind: KeyOther}
+		}
+		d.popByte()
+		if b >= 0x40 && b <= 0x7e {
+			return d.dispatchSeq(b, string(params))
+		}
+		if b < 0x20 || b > 0x3f {
+			// Посторонний байт — последовательность не распознана.
+			return Key{Kind: KeyOther}
+		}
+		params = append(params, b)
+	}
+	return Key{Kind: KeyOther}
+}
+
+// dispatchSeq разбирает финальный байт последовательности и её параметры.
+func (d *Decoder) dispatchSeq(final byte, params string) Key {
+	ps := parseParams(params)
+	switch final {
+	case 'A', 'B', 'C', 'D', 'H', 'F':
+		// Например ESC [ A или ESC [ 1 ; 3 A (Alt+Up).
+		return withMods(Key{Kind: seqCursorKind(final)}, paramAt(ps, 1))
+	case '~':
+		switch paramAt(ps, 0) {
+		case 200:
+			return Key{Kind: KeyPaste, Paste: d.readPaste()}
+		case 1, 7:
+			return withMods(Key{Kind: KeyHome}, paramAt(ps, 1))
+		case 4, 8:
+			return withMods(Key{Kind: KeyEnd}, paramAt(ps, 1))
+		case 3:
+			return withMods(Key{Kind: KeyDelete}, paramAt(ps, 1))
+		case 5:
+			return withMods(Key{Kind: KeyPgUp}, paramAt(ps, 1))
+		case 6:
+			return withMods(Key{Kind: KeyPgDn}, paramAt(ps, 1))
+		}
+		return Key{Kind: KeyOther}
+	case 'u':
+		return csiKeyCode(ps)
+	}
+	return Key{Kind: KeyOther}
+}
+
+// seqCursorKind — стрелки и Home/End по финальному байту.
+func seqCursorKind(final byte) KeyKind {
+	switch final {
+	case 'A':
+		return KeyUp
+	case 'B':
+		return KeyDown
+	case 'C':
+		return KeyRight
+	case 'D':
+		return KeyLeft
+	case 'H':
+		return KeyHome
+	case 'F':
+		return KeyEnd
+	}
+	return KeyOther
+}
+
+// csiKeyCode разбирает CSI u (kitty keyboard protocol): код клавиши и модификатор.
+func csiKeyCode(ps []int) Key {
+	code := paramAt(ps, 0)
+	if code <= 0 {
+		return Key{Kind: KeyOther}
+	}
+	var k Key
+	switch code {
+	case 13:
+		k.Kind = KeyEnter
+	case 9:
+		k.Kind = KeyTab
+	case 27:
+		k.Kind = KeyEsc
+	case 127:
+		k.Kind = KeyBackspace
+	default:
+		if code < 32 || !utf8.ValidRune(rune(code)) {
+			return Key{Kind: KeyOther}
+		}
+		k.Kind = KeyRune
+		k.Rune = rune(code)
+	}
+	return withMods(k, paramAt(ps, 1))
+}
+
+// readPaste читает текст до закрывающей последовательности ESC [ 201 ~.
+// Если поток оборвался, возвращает то, что успел получить.
+func (d *Decoder) readPaste() string {
+	const end = "\x1b[201~"
+	var buf []byte
+	matched := 0
+	for {
+		b, ok := d.peekByte(pasteTimeout)
+		if !ok {
+			break
+		}
+		d.popByte()
+		if b == end[matched] {
+			matched++
+			if matched == len(end) {
+				// Уже записанные байты терминатора в текст не входят.
+				buf = buf[:len(buf)-(len(end)-1)]
+				break
+			}
+		} else {
+			matched = 0
+			if b == end[0] {
+				matched = 1
+			}
+		}
+		buf = append(buf, b)
+	}
+	return string(buf)
+}
+
+// withMods выставляет модификаторы по коду xterm.
+func withMods(k Key, mod int) Key {
+	k.Alt, k.Ctrl, k.Shift = modifiers(mod)
+	return k
+}
+
+// modifiers разбирает код модификатора xterm (1 + маска Shift/Alt/Ctrl).
+func modifiers(v int) (alt, ctrl, shift bool) {
+	if v <= 1 {
+		return false, false, false
+	}
+	m := v - 1
+	return m&2 != 0, m&4 != 0, m&1 != 0
+}
+
+// parseParams разбирает параметры последовательности ("1;3" → [1, 3]).
+func parseParams(s string) []int {
+	if s == "" {
+		return nil
+	}
+	parts := strings.Split(s, ";")
+	out := make([]int, len(parts))
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			n = 0
+		}
+		out[i] = n
+	}
+	return out
+}
+
+// paramAt возвращает i-й параметр последовательности или 0.
+func paramAt(ps []int, i int) int {
+	if i < len(ps) {
+		return ps[i]
+	}
+	return 0
+}
