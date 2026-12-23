@@ -5,6 +5,41 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Пробный запуск новой сборки (trial) и единый поиск Go
+## 2026-12-24 — Trial run of a new build (trial) and unified Go lookup
+
+### Русский
+- **Пробный запуск (`internal/trial`, тул `self_trial`, CLI `ares trial`)**: сборка тестового бинарника
+  `bin/ares-trial(.exe)` с провенансом (`-ldflags` как в `scripts/build.ps1`) и health-check (`--version` и
+  `doctor --json`); `start` запускает его отдельным процессом (новое окно консоли на Windows, `setsid` на
+  Unix) с проверкой живучести; идемпотентный `rollback` останавливает процесс и удаляет тестовый бинарник.
+  Состояние — `bin/ares-trial.json`, фазы `built|running|failed|rolled_back`; при провале проверки —
+  авто-откат. Production-бинарник `bin/ares(.exe)` никогда не перезаписывается. `self_trial` доступен
+  `orchestrator`/`worker`/`worker-very-smart`, у `reviewer` отсутствует. i18n-ключи `trial.*` (en+ru),
+  строка в `--help`.
+- **Единый поиск Go (`internal/gobin`)**: `gobin.Find` — PATH → `GOROOT/bin` → стандартные места, первым —
+  каталог SDK АРЭС (`ARES_GO_SDK_DIR` / `%USERPROFILE%\sdk` / `~/.ares/sdk`); `selfupdate.FindGoBinary` и
+  `builtin.findGoBinary` — обёртки, `internal/sdk` переведён на `gobin`. Исправляет «Go not found» в
+  `self_checks`, когда Go установлен в каталог SDK АРЭС.
+- **Тесты**: `internal/trial` (15 функций), `internal/gobin`, `internal/tools/builtin` (`self_trial`),
+  `internal/cli` (`ares trial`), матрица ролей.
+
+### English
+- **Trial run (`internal/trial`, `self_trial` tool, `ares trial` CLI)**: builds the trial binary
+  `bin/ares-trial(.exe)` with provenance (`-ldflags` as in `scripts/build.ps1`) and health-checks it
+  (`--version` and `doctor --json`); `start` launches it as a separate process (new console window on Windows,
+  `setsid` on Unix) and verifies liveness; idempotent `rollback` stops the process and removes the trial
+  binary. State lives in `bin/ares-trial.json`, phases `built|running|failed|rolled_back`; a failed health
+  check triggers auto-rollback. The production binary `bin/ares(.exe)` is never overwritten. `self_trial` is
+  available to `orchestrator`/`worker`/`worker-very-smart` and absent for `reviewer`. i18n keys `trial.*`
+  (en+ru), a line in `--help`.
+- **Unified Go lookup (`internal/gobin`)**: `gobin.Find` — PATH → `GOROOT/bin` → standard locations, the ARES
+  Go SDK dir first (`ARES_GO_SDK_DIR` / `%USERPROFILE%\sdk` / `~/.ares/sdk`); `selfupdate.FindGoBinary` and
+  `builtin.findGoBinary` are wrappers; `internal/sdk` now uses `gobin`. Fixes "Go not found" in `self_checks`
+  when Go lives in the ARES SDK dir.
+- **Tests**: `internal/trial` (15 functions), `internal/gobin`, `internal/tools/builtin` (`self_trial`),
+  `internal/cli` (`ares trial`), role matrix.
+
 ## 2026-12-23 — Каталог настроек пользователя (~/.ares)
 ## 2026-12-23 — User settings dir (~/.ares)
 

@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"time"
+
+	"ares/internal/gobin"
 )
 
 // CmdResult — результат запуска процесса.
@@ -37,6 +39,13 @@ func (e *ExitError) Error() string {
 
 // ErrTimeout — процесс не уложился в таймаут и был убит.
 var ErrTimeout = errors.New("таймаут выполнения команды")
+
+// FindGoBinary ищет бинарник go (PATH → GOROOT/bin → стандартные каталоги установки SDK).
+// Тонкая обёртка над gobin.Find: единственная реализация поиска — в пакете internal/gobin.
+// Пустая строка означает, что Go не найден.
+func FindGoBinary() string {
+	return gobin.Find()
+}
 
 // RunProcess запускает процесс без shell в каталоге cwd с таймаутом на всё выполнение.
 // По таймауту процесс (и его дерево) убивается; stdout/stderr остаются доступны в CmdResult.

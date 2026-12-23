@@ -643,3 +643,26 @@ func TestRolesFileLookupAndErrors(t *testing.T) {
 		t.Errorf("ARES_ROLES_FILE: source=%q model=%q", rc.Source, rc.Role("worker").Model)
 	}
 }
+
+func TestTrialToolInRoleMatrix(t *testing.T) {
+	if !BuiltinToolNames["self_trial"] {
+		t.Error("self_trial должен быть в BuiltinToolNames (иначе считается интеграционным тулом и попадёт всем ролям)")
+	}
+	rc := load(t, t.TempDir(), map[string]string{})
+	has := func(role, tool string) bool {
+		for _, name := range rc.Role(role).Tools {
+			if name == tool {
+				return true
+			}
+		}
+		return false
+	}
+	for _, role := range []string{"orchestrator", "worker", "worker-very-smart"} {
+		if !has(role, "self_trial") {
+			t.Errorf("%s: нет self_trial (tools=%v)", role, rc.Role(role).Tools)
+		}
+	}
+	if has("reviewer", "self_trial") {
+		t.Errorf("reviewer не должен иметь self_trial (tools=%v)", rc.Role("reviewer").Tools)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"ares/internal/gobin"
 	"ares/internal/i18n"
 	"ares/internal/selfupdate"
 )
@@ -315,13 +316,9 @@ func Ensure(ctx context.Context, opts InstallOptions, force bool) (InstallResult
 	return res, Detection{Found: true, Path: res.GoPath, Version: res.Version, Source: "installed"}, nil
 }
 
+// normalizePathEntry приводит запись пути к ключу сравнения (тонкая обёртка над gobin.NormalizePathEntry).
 func normalizePathEntry(entry string) string {
-	e := strings.TrimSpace(entry)
-	e = strings.TrimRight(e, `\/`)
-	if runtime.GOOS == "windows" {
-		e = strings.ToLower(e)
-	}
-	return e
+	return gobin.NormalizePathEntry(entry)
 }
 
 // MergePathEntries добавляет binDir в список записей PATH, если его там ещё нет.

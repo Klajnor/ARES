@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -220,25 +219,9 @@ func dirsFirstEntries(dir string) ([]os.DirEntry, error) {
 	return filtered, nil
 }
 
+// findGoBinary ищет бинарник go (делегирует в selfupdate → internal/gobin).
 func findGoBinary() string {
-	if p, err := exec.LookPath("go"); err == nil {
-		return p
-	}
-	candidates := []string{}
-	if goroot := os.Getenv("GOROOT"); goroot != "" {
-		candidates = append(candidates, filepath.Join(goroot, "bin", "go.exe"), filepath.Join(goroot, "bin", "go"))
-	}
-	if runtime.GOOS == "windows" {
-		candidates = append(candidates, `C:\Program Files\Go\bin\go.exe`, `C:\Go\bin\go.exe`)
-	} else {
-		candidates = append(candidates, "/usr/local/go/bin/go", "/usr/bin/go")
-	}
-	for _, candidate := range candidates {
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate
-		}
-	}
-	return ""
+	return selfupdate.FindGoBinary()
 }
 
 type checkOutcome struct {
@@ -528,5 +511,6 @@ func SelfTools() []tools.Tool {
 		selfBranchTool(),
 		selfPushTool(),
 		selfMergeTool(),
+		selfTrialTool(),
 	)
 }

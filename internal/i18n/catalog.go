@@ -16,6 +16,8 @@ Usage:
   ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...
                                          local web interface (default http://127.0.0.1:5887)
   ares doctor [--json]                   diagnostics: Go SDK, git, config, roles, workspace, data dirs
+  ares trial status|build|start|rollback  trial build, launch and rollback of a new ARES build
+                                          (the production binary is never modified)
   ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]
                                          download and configure the Go SDK for self-evolution
   ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]
@@ -281,6 +283,76 @@ settings dir on first run (only items missing there).`,
 		"web.error.internal":          "internal error: %s",
 		"web.error.listen":            "cannot listen on %s: %s",
 		"web.ui.title":                "ARES — web chat",
+		"trial.usage": `usage: ares trial <command> [--json]
+
+Commands:
+  status [--json]                        trial run state (phase, PID, checks)
+  build [--json]                         build bin/ares-trial and verify it (--version, doctor --json)
+  start [-- <args...>] [--json]          launch bin/ares-trial as a separate process (default args: tui)
+  rollback [--json]                      stop the trial process and remove the trial binary
+
+Flags:
+  --json                                 machine-readable output (JSON)
+  --help, -h                             this help
+
+The production binary is never modified; only the trial build bin/ares-trial is created and removed.
+
+Examples:
+  ares trial status
+  ares trial build --json
+  ares trial start -- tui
+  ares trial rollback`,
+		"trial.title.status":              "Trial run of ARES: status",
+		"trial.title.build":               "Trial run of ARES: build",
+		"trial.title.start":               "Trial run of ARES: start",
+		"trial.title.rollback":            "Trial run of ARES: rollback",
+		"trial.result.ok":                 "Result: OK",
+		"trial.result.fail":               "Result: FAILED",
+		"trial.phase.none":                "none",
+		"trial.phase.built":               "built",
+		"trial.phase.running":             "running",
+		"trial.phase.failed":              "failed",
+		"trial.phase.rolled_back":         "rolled back",
+		"trial.field.phase":               "Phase: %s",
+		"trial.field.trial_path":          "Trial binary: %s",
+		"trial.field.production_path":     "Production binary: %s",
+		"trial.field.trial_exists":        "Trial binary on disk: %s",
+		"trial.field.production_exists":   "Production binary on disk: %s",
+		"trial.field.running_from":        "Current process runs from: %s",
+		"trial.field.version":             "Version: %s",
+		"trial.field.commit":              "Commit: %s",
+		"trial.field.branch":              "Branch: %s",
+		"trial.field.args":                "Arguments: %s",
+		"trial.field.pid":                 "PID: %d (%s)",
+		"trial.field.built_at":            "Built at: %s",
+		"trial.field.started_at":          "Started at: %s",
+		"trial.field.verified_at":         "Verified at: %s",
+		"trial.field.rolled_back_at":      "Rolled back at: %s",
+		"trial.field.error":               "Error: %s",
+		"trial.pid.alive":                 "alive",
+		"trial.pid.dead":                  "not running",
+		"trial.running_from.trial":        "trial binary",
+		"trial.running_from.production":   "production binary",
+		"trial.running_from.other":        "other binary",
+		"trial.bool.yes":                  "yes",
+		"trial.bool.no":                   "no",
+		"trial.checks.header":             "Checks:",
+		"trial.check.ok":                  "[OK] %s",
+		"trial.check.fail":                "[FAIL] %s",
+		"trial.check.build":               "build",
+		"trial.check.version":             "version check (--version)",
+		"trial.check.doctor":              "doctor check (doctor --json)",
+		"trial.check.launch":              "launch",
+		"trial.notes.header":              "Notes:",
+		"trial.note.stopped_running":      "The running trial process was stopped before rebuilding.",
+		"trial.note.stop_failed":          "Could not stop the running trial process; rebuilding may fail because the binary is in use.",
+		"trial.note.kill_ignored":         "The trial process was already not running.",
+		"trial.note.trial_removed":        "Trial binary removed.",
+		"trial.note.trial_absent":         "No trial binary to remove.",
+		"trial.note.auto_rollback":        "Auto-rollback: the trial binary was removed.",
+		"trial.note.production_untouched": "The production binary was not touched.",
+		"trial.note.start_verify":         "Check the new console window: the trial ARES is running there.",
+		"trial.note.start_rollback":       "To stop it and remove the trial build, run: ares trial rollback",
 	},
 	LangRU: {
 		// CLI
@@ -296,6 +368,8 @@ settings dir on first run (only items missing there).`,
   ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...
                                          локальный веб-интерфейс (по умолчанию http://127.0.0.1:5887)
   ares doctor [--json]                   диагностика: Go SDK, git, конфиг, роли, workspace, каталоги данных
+  ares trial status|build|start|rollback  пробная сборка, запуск и откат новой сборки ARES
+                                          (рабочий бинарник при этом не меняется)
   ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]
                                          скачать и настроить Go SDK для самоэволюции
   ares projects add <имя> --path <dir> [--path <dir>...] [--description <текст>]
@@ -561,5 +635,75 @@ ARES_UPSTREAM_REPO. .env загружается из каталога настр
 		"web.error.internal":          "внутренняя ошибка: %s",
 		"web.error.listen":            "не удалось занять %s: %s",
 		"web.ui.title":                "АРЭС — веб-чат",
+		"trial.usage": `использование: ares trial <команда> [--json]
+
+Команды:
+  status [--json]                        состояние пробного запуска (фаза, PID, проверки)
+  build [--json]                         собрать bin/ares-trial и проверить его (--version, doctor --json)
+  start [-- <аргументы...>] [--json]     запустить bin/ares-trial отдельным процессом (по умолчанию tui)
+  rollback [--json]                      остановить тестовый процесс и удалить тестовый бинарник
+
+Флаги:
+  --json                                 машиночитаемый вывод (JSON)
+  --help, -h                             эта справка
+
+Рабочий бинарник не изменяется; создаётся и удаляется только тестовая сборка bin/ares-trial.
+
+Примеры:
+  ares trial status
+  ares trial build --json
+  ares trial start -- tui
+  ares trial rollback`,
+		"trial.title.status":              "Пробный запуск ARES: состояние",
+		"trial.title.build":               "Пробный запуск ARES: сборка",
+		"trial.title.start":               "Пробный запуск ARES: запуск",
+		"trial.title.rollback":            "Пробный запуск ARES: откат",
+		"trial.result.ok":                 "Результат: OK",
+		"trial.result.fail":               "Результат: ОШИБКА",
+		"trial.phase.none":                "нет",
+		"trial.phase.built":               "собрана",
+		"trial.phase.running":             "запущена",
+		"trial.phase.failed":              "ошибка",
+		"trial.phase.rolled_back":         "откачена",
+		"trial.field.phase":               "Фаза: %s",
+		"trial.field.trial_path":          "Тестовый бинарник: %s",
+		"trial.field.production_path":     "Рабочий бинарник: %s",
+		"trial.field.trial_exists":        "Тестовый бинарник на диске: %s",
+		"trial.field.production_exists":   "Рабочий бинарник на диске: %s",
+		"trial.field.running_from":        "Текущий процесс запущен из: %s",
+		"trial.field.version":             "Версия: %s",
+		"trial.field.commit":              "Коммит: %s",
+		"trial.field.branch":              "Ветка: %s",
+		"trial.field.args":                "Аргументы: %s",
+		"trial.field.pid":                 "PID: %d (%s)",
+		"trial.field.built_at":            "Собрано: %s",
+		"trial.field.started_at":          "Запущено: %s",
+		"trial.field.verified_at":         "Проверено: %s",
+		"trial.field.rolled_back_at":      "Откат выполнен: %s",
+		"trial.field.error":               "Ошибка: %s",
+		"trial.pid.alive":                 "жив",
+		"trial.pid.dead":                  "не запущен",
+		"trial.running_from.trial":        "тестовый бинарник",
+		"trial.running_from.production":   "рабочий бинарник",
+		"trial.running_from.other":        "другой бинарник",
+		"trial.bool.yes":                  "да",
+		"trial.bool.no":                   "нет",
+		"trial.checks.header":             "Проверки:",
+		"trial.check.ok":                  "[OK] %s",
+		"trial.check.fail":                "[FAIL] %s",
+		"trial.check.build":               "сборка",
+		"trial.check.version":             "проверка версии (--version)",
+		"trial.check.doctor":              "проверка doctor --json",
+		"trial.check.launch":              "запуск процесса",
+		"trial.notes.header":              "Заметки:",
+		"trial.note.stopped_running":      "Запущенный тестовый процесс остановлен перед пересборкой.",
+		"trial.note.stop_failed":          "Не удалось остановить запущенный тестовый процесс; пересборка может не удаться, так как бинарник занят.",
+		"trial.note.kill_ignored":         "Тестовый процесс уже не был запущен.",
+		"trial.note.trial_removed":        "Тестовый бинарник удалён.",
+		"trial.note.trial_absent":         "Тестового бинарника для удаления нет.",
+		"trial.note.auto_rollback":        "Автооткат: тестовый бинарник удалён.",
+		"trial.note.production_untouched": "Рабочий бинарник не затронут.",
+		"trial.note.start_verify":         "Проверьте новое окно консоли: там работает тестовая версия ARES.",
+		"trial.note.start_rollback":       "Чтобы остановить её и удалить тестовую сборку, выполните: ares trial rollback",
 	},
 }

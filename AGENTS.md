@@ -49,6 +49,15 @@ written by the agent itself.
   authentication (local interface); graceful shutdown on SIGINT/SIGTERM via `signal.NotifyContext`.
   Client disconnect cancels the turn context (turns of one session serialized; terminal `done`/`error`
   counted only for the primary role).
+- `internal/gobin/` — single Go binary lookup: `gobin.Find` checks PATH → `GOROOT/bin` → standard locations,
+  the ARES Go SDK dir first (`ARES_GO_SDK_DIR` / `%USERPROFILE%\sdk` / `~/.ares/sdk`); `selfupdate.FindGoBinary`
+  and `builtin.findGoBinary` are thin wrappers; `internal/sdk` uses `gobin`.
+- `internal/trial/` — trial run of a new build: `build` → `bin/ares-trial(.exe)` with provenance ldflags (as in
+  `scripts/build.ps1`) and health check (`--version`, `doctor --json`); `start` launches it as a separate
+  process (new console window on Windows, `setsid` on Unix) and checks liveness; `rollback` stops the process
+  and removes the trial binary (idempotent). State: `bin/ares-trial.json` (in `bin/`, gitignored), phases
+  `built|running|failed|rolled_back`; a failed health check auto-rolls back; the production binary
+  `bin/ares(.exe)` is never overwritten. CLI `ares trial status|build|start|rollback`, tool `self_trial`.
 - `internal/sdk/` — Go SDK detection and bootstrap: `DefaultInstallDir()` is the parent of `go/`
   (`%USERPROFILE%\sdk` on Windows, `~/.ares/sdk` on Unix; `ARES_GO_SDK_DIR` overrides it);
   `BinaryPath(dir)` = `<dir>/go/bin/go(.exe)`, so the default binary is `%USERPROFILE%\sdk\go\bin\go.exe` /
@@ -135,6 +144,7 @@ roles; `delegate` is reserved. Default tool matrix:
   projects_list, project_get, task_current, go_sdk (status only — install rejected in the tool),
   shell_exec, knowledge_read/search/list, integrations_list. No write tools, task_set_projects,
   task_set_status, self_push/self_merge, delegate.
+- `self_trial`: available to `orchestrator`, `worker`, `worker-very-smart`; not available to `reviewer`.
 - `delegate({agent, description, prompt})`: available to a role with `can_delegate: true` only at
   `depth < max_delegation_depth` (default 1 = only the root primary role delegates; 2+ = nested allowed)
   and only to roles from `delegate_to` (dynamic enum). Subagent gets a clean context (its system prompt + prompt),
@@ -271,6 +281,14 @@ roles; `delegate` is reserved. Default tool matrix:
    error with a hint.
 8. `shell_exec({command, cwd?, timeout_ms?})`: Windows `powershell -NoProfile -NonInteractive -Command` with
    UTF-8 output encoding, otherwise `sh -c`; timeout kills the process tree; output truncated and redacted.
+9. Trial run and rollback (`internal/trial`, `self_trial`, `ares trial status|build|start|rollback`): `build`
+   compiles the trial binary `bin/ares-trial(.exe)` with provenance ldflags (as in `scripts/build.ps1`) and
+   health-checks it (`--version`, `doctor --json`); `start` launches it as a separate process (new console
+   window on Windows, `setsid` on Unix) and verifies liveness; `rollback` stops the process and removes the
+   trial binary (idempotent). State lives in `bin/ares-trial.json` (in `bin/`, gitignored), phases
+   `built|running|failed|rolled_back`; a failed health check auto-rolls back. The production binary
+   `bin/ares(.exe)` is never overwritten. Tool `self_trial` (orchestrator/worker/worker-very-smart only, no
+   `reviewer`).
 
 ## Build provenance (buildinfo) and forks
 - `internal/buildinfo`: `Repository` (GitHub `owner/repo` the binary was built from), `Upstream` (original
