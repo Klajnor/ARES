@@ -104,7 +104,7 @@ func (s *AgentSystem) sdkPromptLine() string {
 }
 
 // NewAgentSystem создаёт оркестратор ролей. Если Roles не переданы, они загружаются из roles.json
-// (ARES_ROLES_FILE → <root>/roles.json → <dataDir>/roles.json) со встроенными дефолтами.
+// (ARES_ROLES_FILE → <settingsDir>/roles.json → <dataDir>/roles.json) со встроенными дефолтами.
 func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 	if opts.Config == nil {
 		return nil, errors.New("AgentSystem: не передан Config")

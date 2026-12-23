@@ -290,7 +290,11 @@ func TestTUIEmptyDotEnvNonInteractive(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer
-	code := Run(Options{RootDir: root, In: strings.NewReader("hi\n"), Out: &out, Err: &errOut, Env: map[string]string{"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data")}})
+	// ARES_HOME изолирует каталог настроек от реального ~/.ares (иначе тест зависит от машины).
+	code := Run(Options{RootDir: root, In: strings.NewReader("hi\n"), Out: &out, Err: &errOut, Env: map[string]string{
+		"ARES_HOME":     filepath.Join(t.TempDir(), "ares-home"),
+		"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data"),
+	}})
 	if code == 0 {
 		t.Fatal("пустой .env в не-терминале должен давать ненулевую ошибку с подсказкой ares setup")
 	}

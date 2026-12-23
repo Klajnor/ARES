@@ -1,4 +1,4 @@
-// Package setup — мастер подключения LLM: интерактивные вопросы и запись/обновление .env в корне ARES.
+// Package setup — мастер подключения LLM: интерактивные вопросы и запись/обновление .env в каталоге настроек (обычно ~/.ares).
 package setup
 
 import (
@@ -146,7 +146,7 @@ func normalizeLanguage(value string) (string, bool) {
 	return "", false
 }
 
-// Run проводит мастер (если interactive и не Yes) и записывает/обновляет .env в rootDir.
+// Run проводит мастер (если interactive и не Yes) и записывает/обновляет .env в dir — каталоге настроек (обычно ~/.ares).
 // Существующие строки .env, не относящиеся к настраиваемым ключам, сохраняются.
 func Run(rootDir string, in io.Reader, out io.Writer, interactive bool, opts Options) (Answers, error) {
 	baseLang := i18n.Lang()
@@ -341,6 +341,7 @@ func parseProviderChoice(ans string) (string, bool) {
 
 // EnsureConfigured: если .env пуст/отсутствует — запускает интерактивный мастер (interactive=true)
 // или возвращает понятную ошибку с подсказкой `ares setup` (неинтерактивный stdin).
+// dir — каталог настроек (обычно ~/.ares): .env создаётся в нём (writeDotEnv делает MkdirAll).
 func EnsureConfigured(rootDir string, in io.Reader, out io.Writer, interactive bool) error {
 	empty, err := IsEmptyDotEnv(rootDir)
 	if err != nil {

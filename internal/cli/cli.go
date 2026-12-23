@@ -32,16 +32,42 @@ func t(key string, args ...any) string {
 	return i18n.T(i18n.Lang(), key, args...)
 }
 
+// resolveSettings определяет каталог настроек (обычно ~/.ares), переносит туда старые настройки
+// из корня репозитория ARES и загружает .env. ARES_HOME читается только из окружения процесса.
+// При ошибке переноса возвращает rootDir (фолбэк по-старому, чтобы не потерять данные).
+func resolveSettings(rootDir string, env map[string]string) string {
+	res := config.ApplySettings(rootDir, env, "")
+	if res.AdoptErr != nil {
+		fmt.Fprintf(os.Stderr, t("cli.warn.settingsAdopt")+"\n", security.Redact(res.Target), security.Redact(res.AdoptErr.Error()))
+	} else if len(res.Adopted) > 0 {
+		fmt.Fprintf(os.Stderr, t("cli.notice.settingsAdopted")+"\n", security.Redact(res.SettingsDir), security.Redact(rootDir), strings.Join(res.Adopted, ", "))
+	}
+	if res.DotEnvErr != nil {
+		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(res.DotEnvErr.Error()))
+	}
+	return res.SettingsDir
+}
+
+// ensureSettings возвращает rootDir и каталог настроек, вычисляя их, если они не переданы.
+func ensureSettings(rootDir, settingsDir string) (string, string) {
+	if strings.TrimSpace(rootDir) == "" {
+		rootDir = config.FindRootDir()
+	}
+	if strings.TrimSpace(settingsDir) == "" {
+		settingsDir = resolveSettings(rootDir, config.OSEnv())
+	}
+	return rootDir, settingsDir
+}
+
 // Run выполняет CLI-команду и возвращает код выхода.
 func Run(args []string) int {
-	// .env загружается до обработки команд (включая --help и запуск без аргументов),
-	// чтобы ARES_LANG из .env влиял и на справку/подсказки.
+	// Настройки (.env, data, roles.json) живут в каталоге настроек (обычно ~/.ares), поэтому
+	// бинарник можно запускать из любой папки. .env загружается до обработки команд
+	// (включая --help и запуск без аргументов), чтобы ARES_LANG из .env влиял на справку.
 	rootDir := config.FindRootDir()
-	if err := config.LoadDotEnv(rootDir); err != nil {
-		fmt.Fprintf(os.Stderr, i18n.T(i18n.Lang(), "cli.warn.prefix")+"\n", security.Redact(err.Error()))
-	}
+	settingsDir := resolveSettings(rootDir, config.OSEnv())
 	if len(args) == 0 {
-		return runTUI(nil)
+		return runTUI(nil, rootDir, settingsDir)
 	}
 	switch args[0] {
 	case "--help", "-h", "help":
@@ -51,21 +77,21 @@ func Run(args []string) int {
 		fmt.Println(versionText())
 		return 0
 	case "tui":
-		return runTUI(args[1:])
+		return runTUI(args[1:], rootDir, settingsDir)
 	case "run":
-		return runHeadless(args[1:])
+		return runHeadless(args[1:], rootDir, settingsDir)
 	case "web":
-		return runWeb(args[1:])
+		return runWeb(args[1:], rootDir, settingsDir)
 	case "doctor":
-		return runDoctor(args[1:])
+		return runDoctor(args[1:], rootDir, settingsDir)
 	case "setup-go":
 		return runSetupGo(args[1:])
 	case "roles":
-		return runRoles(args[1:])
+		return runRoles(args[1:], rootDir, settingsDir)
 	case "setup":
-		return runSetup(args[1:])
+		return runSetup(args[1:], rootDir, settingsDir)
 	case "projects":
-		return runProjects(args[1:])
+		return runProjects(args[1:], rootDir, settingsDir)
 	default:
 		fmt.Fprintf(os.Stderr, t("cli.error.unknownCommand")+"\n\n", args[0])
 		fmt.Println(helpText())
@@ -134,7 +160,7 @@ func printEvent(event agent.AgentEvent) {
 	}
 }
 
-func runHeadless(rest []string) int {
+func runHeadless(rest []string, rootDir, settingsDir string) int {
 	var sessionID, modelFlag, providerFlag, workspaceFlag, taskFileFlag string
 	projectFlags := []string{}
 	taskParts := []string{}
@@ -235,17 +261,17 @@ func runHeadless(rest []string) int {
 		return 1
 	}
 
-	rootDir := config.FindRootDir()
+	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
 	// Если .env отсутствует/пуст — мастер подключения (в терминале) или ошибка с подсказкой ares setup.
-	if err := setup.EnsureConfigured(rootDir, os.Stdin, os.Stdout, isTerminal(os.Stdin)); err != nil {
+	if err := setup.EnsureConfigured(settingsDir, os.Stdin, os.Stdout, isTerminal(os.Stdin)); err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
 		return 1
 	}
-	if err := config.LoadDotEnv(rootDir); err != nil {
+	if err := config.LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	env := config.OSEnv()
-	rt, err := app.New(app.Options{RootDir: rootDir, Workspace: workspaceFlag, Projects: projectFlags, Env: env})
+	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: workspaceFlag, Projects: projectFlags, Env: env})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
 		return 1
@@ -414,9 +440,9 @@ func formatProjectCLI(p storage.Project, full bool) string {
 	return b.String()
 }
 
-func runProjects(args []string) int {
-	rootDir := config.FindRootDir()
-	if err := config.LoadDotEnv(rootDir); err != nil {
+func runProjects(args []string, rootDir, settingsDir string) int {
+	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
+	if err := config.LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
@@ -426,7 +452,7 @@ func runProjects(args []string) int {
 		}
 		return 0
 	}
-	cfg := config.LoadConfig(config.OSEnv(), rootDir)
+	cfg := config.LoadConfig(config.OSEnv(), settingsDir)
 	store := storage.New(cfg.DataDir)
 	sub := args[0]
 	rest := args[1:]
@@ -571,7 +597,7 @@ func formatUsageSummary(stats *storage.UsageStats) string {
 		seconds, orDash(stats.StartedAt), orDash(stats.EndedAt), stats.Sessions)
 }
 
-func runSetup(args []string) int {
+func runSetup(args []string, rootDir, settingsDir string) int {
 	opts := setup.Options{}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -618,9 +644,9 @@ func runSetup(args []string) int {
 			return 1
 		}
 	}
-	rootDir := config.FindRootDir()
+	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
 	interactive := isTerminal(os.Stdin) && !opts.Yes
-	answers, err := setup.Run(rootDir, os.Stdin, os.Stdout, interactive, opts)
+	answers, err := setup.Run(settingsDir, os.Stdin, os.Stdout, interactive, opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
 		return 1
@@ -634,12 +660,12 @@ func runSetup(args []string) int {
 	if effort == "" {
 		effort = i18n.T(lang, "cli.setup.effortUnset")
 	}
-	fmt.Println(i18n.T(lang, "cli.setup.saved", filepath.Join(rootDir, ".env")))
+	fmt.Println(i18n.T(lang, "cli.setup.saved", filepath.Join(settingsDir, ".env")))
 	fmt.Println(i18n.T(lang, "cli.setup.savedLine", answers.Provider, security.MaskURL(answers.BaseURL), answers.Model, keyState, effort))
 	return 0
 }
 
-func runRoles(args []string) int {
+func runRoles(args []string, rootDir, settingsDir string) int {
 	asJSON := false
 	for _, arg := range args {
 		switch arg {
@@ -653,14 +679,14 @@ func runRoles(args []string) int {
 			return 1
 		}
 	}
-	rootDir := config.FindRootDir()
-	if err := config.LoadDotEnv(rootDir); err != nil {
+	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
+	if err := config.LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	env := config.OSEnv()
-	cfg := config.LoadConfig(env, rootDir)
+	cfg := config.LoadConfig(env, settingsDir)
 	toolList := buildTools()
-	rolesCfg, err := roles.Load(&cfg, rootDir, env, roles.ToolNames(toolList))
+	rolesCfg, err := roles.Load(&cfg, settingsDir, env, roles.ToolNames(toolList))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
 		return 1

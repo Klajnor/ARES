@@ -66,7 +66,7 @@ func parseWorkspaceProjectFlags(args []string, usage string) (workspace string, 
 	return workspace, projects, false, nil
 }
 
-func runTUI(args []string) int {
+func runTUI(args []string, rootDir, settingsDir string) int {
 	usage := "ares [tui] [--workspace <dir>] [--project <name>]..."
 	workspace, projects, help, err := parseWorkspaceProjectFlags(args, usage)
 	if err != nil {
@@ -77,8 +77,8 @@ func runTUI(args []string) int {
 		fmt.Println(helpText())
 		return 0
 	}
-	rootDir := config.FindRootDir()
-	return tui.Run(tui.Options{RootDir: rootDir, Workspace: workspace, Projects: projects})
+	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
+	return tui.Run(tui.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: workspace, Projects: projects})
 }
 
 type webArgs struct {
@@ -160,7 +160,7 @@ func flagInlineOrNext(arg string, args []string, i *int) (string, bool) {
 	return strings.TrimSpace(args[*i]), true
 }
 
-func runWeb(args []string) int {
+func runWeb(args []string, rootDir, settingsDir string) int {
 	parsed, err := parseWebArgs(args)
 	if err != nil {
 		printErr(err)
@@ -170,15 +170,15 @@ func runWeb(args []string) int {
 		fmt.Println(helpText())
 		return 0
 	}
-	rootDir := config.FindRootDir()
-	if err := setup.EnsureConfigured(rootDir, os.Stdin, os.Stdout, isTerminal(os.Stdin)); err != nil {
+	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
+	if err := setup.EnsureConfigured(settingsDir, os.Stdin, os.Stdout, isTerminal(os.Stdin)); err != nil {
 		printErr(err)
 		return 1
 	}
-	if err := config.LoadDotEnv(rootDir); err != nil {
+	if err := config.LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
-	rt, err := app.New(app.Options{RootDir: rootDir, Workspace: parsed.workspace, Projects: parsed.projects, Env: config.OSEnv()})
+	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: parsed.workspace, Projects: parsed.projects, Env: config.OSEnv()})
 	if err != nil {
 		printErr(err)
 		return 1
@@ -238,6 +238,7 @@ type doctorReport struct {
 	Config            doctorConfigInfo `json:"config"`
 	Roles             doctorRolesInfo  `json:"roles"`
 	Workspace         string           `json:"workspace"`
+	SettingsDir       string           `json:"settings_dir"`
 	DataDir           string           `json:"data_dir"`
 	DataDirExists     bool             `json:"data_dir_exists"`
 	KnowledgeDir      string           `json:"knowledge_dir"`
@@ -268,7 +269,7 @@ func detectGit() doctorGitInfo {
 	return doctorGitInfo{Found: true, Path: path, Version: version}
 }
 
-func buildDoctorReport(rootDir string, env map[string]string, cfg config.Config) doctorReport {
+func buildDoctorReport(rootDir, settingsDir string, env map[string]string, cfg config.Config) doctorReport {
 	lang := i18n.Normalize(cfg.Lang)
 	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
 	info := buildinfo.Resolve(context.Background(), rootDir)
@@ -289,6 +290,7 @@ func buildDoctorReport(rootDir string, env map[string]string, cfg config.Config)
 			ReasoningEffort: cfg.ReasoningEffort,
 			Lang:            lang,
 		},
+		SettingsDir:  cfg.SettingsDir,
 		DataDir:      cfg.DataDir,
 		KnowledgeDir: cfg.KnowledgeDir,
 		Issues:       []string{},
@@ -309,7 +311,7 @@ func buildDoctorReport(rootDir string, env map[string]string, cfg config.Config)
 	}
 
 	toolList := buildTools()
-	rolesCfg, rolesErr := roles.Load(&cfg, rootDir, env, roles.ToolNames(toolList))
+	rolesCfg, rolesErr := roles.Load(&cfg, settingsDir, env, roles.ToolNames(toolList))
 	if rolesErr != nil {
 		rep.Roles = doctorRolesInfo{OK: false, Error: security.Redact(rolesErr.Error())}
 		rep.Critical = true
@@ -372,6 +374,7 @@ func formatDoctorText(rep doctorReport, lang string) string {
 	} else {
 		lines = append(lines, fmt.Sprintf("%s %s", mark(false), tr("doctor.rolesError", rep.Roles.Error)))
 	}
+	lines = append(lines, "  "+tr("doctor.settingsDir", rep.SettingsDir))
 	lines = append(lines, "  "+tr("doctor.workspace", rep.Workspace))
 	existsLabel := func(ok bool) string {
 		if ok {
@@ -398,7 +401,7 @@ func formatDoctorText(rep doctorReport, lang string) string {
 	return strings.Join(lines, "\n")
 }
 
-func runDoctor(args []string) int {
+func runDoctor(args []string, rootDir, settingsDir string) int {
 	asJSON := false
 	for _, arg := range args {
 		switch arg {
@@ -412,13 +415,13 @@ func runDoctor(args []string) int {
 			return 1
 		}
 	}
-	rootDir := config.FindRootDir()
-	if err := config.LoadDotEnv(rootDir); err != nil {
+	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
+	if err := config.LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	env := config.OSEnv()
-	cfg := config.LoadConfig(env, rootDir)
-	rep := buildDoctorReport(rootDir, env, cfg)
+	cfg := config.LoadConfig(env, settingsDir)
+	rep := buildDoctorReport(rootDir, settingsDir, env, cfg)
 	if asJSON {
 		data, err := json.MarshalIndent(rep, "", "  ")
 		if err != nil {

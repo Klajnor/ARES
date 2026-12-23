@@ -5,6 +5,43 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-23 — Каталог настроек пользователя (~/.ares)
+## 2026-12-23 — User settings dir (~/.ares)
+
+### Русский
+- **Каталог настроек**: `.env`, `roles.json` и `data/` теперь живут в `~/.ares` (`%USERPROFILE%\.ares`
+  на Windows), а не в корне репозитория АРЭС; каталог переопределяется `ARES_HOME` (читается только из
+  окружения процесса, не из `.env`). Если домашний каталог не определяется — фолбэк на корень репозитория.
+- **Перенос старых настроек**: на старте CLI/TUI/web `config.ApplySettings` копирует из корня репозитория
+  АРЭС в каталог настроек отсутствующие там `.env` (режим 0600), `roles.json` и `data/` (рекурсивно);
+  оригиналы не удаляются и не изменяются, совпадающие каталоги и не-репозиторий — no-op. Ошибка переноса
+  выводится предупреждением, работа продолжается по-старому — в корне репозитория.
+- **Загрузка `.env`**: сначала `<каталог настроек>/.env`, затем `.env` в корне репозитория АРЭС — фолбэк
+  для ещё не заданных ключей; переменные окружения процесса не перетираются, отсутствие файла — не ошибка.
+- **`ares setup` и `ares doctor`**: мастер пишет/обновляет `.env` в каталоге настроек; `data` и
+  `roles.json` (`ARES_ROLES_FILE` → `<каталог настроек>/roles.json` → `<dataDir>/roles.json`) ищутся от
+  него; `ares doctor [--json]` показывает каталог настроек (поле `settings_dir`).
+- **Тесты**: `internal/config` — выбор каталога, `ARES_HOME`, перенос/идемпотентность/фолбэк, приоритет
+  `.env`; CLI-тесты изолированы через `ARES_HOME` во временном каталоге.
+
+### English
+- **Settings dir**: `.env`, `roles.json` and `data/` now live in `~/.ares` (`%USERPROFILE%\.ares` on
+  Windows) instead of the ARES repository root; the dir is overridden by `ARES_HOME` (read from the process
+  environment only, not from `.env`). If the home dir cannot be determined, it falls back to the repo root.
+- **Legacy settings adoption**: on startup CLI/TUI/web call `config.ApplySettings`, which copies `.env`
+  (mode 0600), `roles.json` and `data/` (recursively) from the ARES repo root into the settings dir only
+  when missing there; the originals are left untouched, identical dirs or a non-repo root are a no-op.
+  An adopt error is reported and the run falls back to the old repo-root layout.
+- **`.env` loading**: `<settings dir>/.env` first, then the ARES repo root `.env` as a fallback for keys
+  still missing; process env vars are never overwritten, a missing file is not an error.
+- **`ares setup` and `ares doctor`**: the wizard writes/updates `.env` in the settings dir; `data` and
+  `roles.json` (`ARES_ROLES_FILE` → `<settings dir>/roles.json` → `<dataDir>/roles.json`) are resolved from
+  it; `ares doctor [--json]` shows the settings dir (the `settings_dir` field).
+- **Tests**: `internal/config` — dir resolution, `ARES_HOME`, adoption/idempotency/fallback, `.env`
+  precedence; CLI tests are isolated via `ARES_HOME` in a temp dir.
+
+---
+
 ## 2026-12-23 — Настраиваемый таймаут LLM, статус задачи, проверки UI и usage-снимок
 ## 2026-12-23 — Configurable LLM timeout, task status, UI runtime checks and usage snapshot
 

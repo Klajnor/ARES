@@ -207,6 +207,8 @@ func TestCLIProjectsAndRunWithTaskFile(t *testing.T) {
 	t.Setenv("ARES_UPSTREAM_REPO", "")
 	t.Setenv("ARES_WORKSPACE", "")
 	t.Setenv("AI_API_KEY", "")
+	// каталог настроек — во временном ARES_HOME, а не в реальном ~/.ares
+	isolateSettings(t)
 
 	// projects add/list/show/remove и ошибки валидации
 	if code := Run([]string{"projects", "add", "testproj", "--path", projectDir, "--description", "Test project"}); code != 0 {
@@ -393,6 +395,16 @@ func captureStdout(t *testing.T, fn func()) string {
 	return out
 }
 
+// isolateSettings изолирует каталог настроек (ARES_HOME) от реального ~/.ares:
+// без этого Run/ApplySettings читают и пишут пользовательский профиль машины.
+// Возвращает путь каталога настроек (внутри t.TempDir()).
+func isolateSettings(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "ares-home")
+	t.Setenv("ARES_HOME", dir)
+	return dir
+}
+
 func TestHelpLanguageFromDotEnv(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
@@ -411,6 +423,9 @@ func TestHelpLanguageFromDotEnv(t *testing.T) {
 		}
 	})
 	t.Chdir(root)
+	// .env из корня репозитория усыновляется в пустой каталог настроек (ARES_HOME),
+	// поэтому язык по-прежнему берётся из репозиторного .env, но ~/.ares не трогается.
+	isolateSettings(t)
 
 	helpOut := captureStdout(t, func() {
 		if code := Run([]string{"--help"}); code != 0 {
@@ -450,6 +465,7 @@ func TestCLIEmptyFlagValuesRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
+	isolateSettings(t)
 	for _, args := range [][]string{
 		{"run", "--workspace=", "task"},
 		{"run", "--provider=", "task"},
@@ -472,14 +488,17 @@ func TestCLIRunSetupWithFlags(t *testing.T) {
 	}
 	t.Chdir(root)
 	t.Setenv("ARES_ROLES_FILE", "")
+	// ares setup пишет .env в каталог настроек (ARES_HOME), а не в корень репозитория и не в ~/.ares
+	settingsDir := isolateSettings(t)
+	dotEnv := filepath.Join(settingsDir, ".env")
 	// неинтерактивный stdin (в тестах не терминал) + --yes + флаги
 	code := Run([]string{"setup", "--provider", "openai", "--base-url", "http://localhost:11434/v1", "--model", "llama3", "--api-key", "sk-setup-key", "--reasoning-effort", "low", "--yes"})
 	if code != 0 {
 		t.Fatalf("ares setup exit = %d", code)
 	}
-	data, err := os.ReadFile(filepath.Join(root, ".env"))
+	data, err := os.ReadFile(dotEnv)
 	if err != nil {
-		t.Fatalf("после ares setup нет .env: %v", err)
+		t.Fatalf("после ares setup нет %s: %v", dotEnv, err)
 	}
 	parsed := config.ParseDotEnv(string(data))
 	if parsed["ARES_PROVIDER"] != "openai" || parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" || parsed["AI_API_KEY"] != "sk-setup-key" || parsed["ARES_REASONING_EFFORT"] != "low" {
@@ -490,7 +509,7 @@ func TestCLIRunSetupWithFlags(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("повторный ares setup exit = %d", code)
 	}
-	data, _ = os.ReadFile(filepath.Join(root, ".env"))
+	data, _ = os.ReadFile(dotEnv)
 	parsed = config.ParseDotEnv(string(data))
 	if parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" || parsed["AI_API_KEY"] != "sk-setup-key" || parsed["ARES_REASONING_EFFORT"] != "low" {
 		t.Errorf("повторный setup затёр существующие значения: %v", parsed)
@@ -500,7 +519,7 @@ func TestCLIRunSetupWithFlags(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("ares setup с очисткой exit = %d", code)
 	}
-	data, _ = os.ReadFile(filepath.Join(root, ".env"))
+	data, _ = os.ReadFile(dotEnv)
 	parsed = config.ParseDotEnv(string(data))
 	if parsed["AI_API_KEY"] != "" || parsed["ARES_REASONING_EFFORT"] != "" {
 		t.Errorf("ключ/effort не очищены: %v", parsed)
@@ -641,13 +660,14 @@ func TestRolesAndSetupOutputMaskBaseURL(t *testing.T) {
 		t.Errorf("конфиг/роли потеряли сырой URL: %q / %q", cfg.BaseURL, rc.Role(rc.Primary).BaseURL)
 	}
 
-	// сводка ares setup: base_url замаскирован, в .env — сырой URL
+	// сводка ares setup: base_url замаскирован, в .env каталога настроек — сырой URL
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
 	t.Setenv("ARES_ROLES_FILE", "")
+	settingsDir := isolateSettings(t)
 	code := 0
 	out := captureStdout(t, func() {
 		code = Run([]string{"setup", "--base-url", rawBase, "--api-key", "sk-setup-mask", "--yes"})
@@ -661,7 +681,7 @@ func TestRolesAndSetupOutputMaskBaseURL(t *testing.T) {
 	if !strings.Contains(out, "https://***@proxy.example/v1") {
 		t.Errorf("сводка setup без замаскированного base_url: %s", out)
 	}
-	data, err := os.ReadFile(filepath.Join(root, ".env"))
+	data, err := os.ReadFile(filepath.Join(settingsDir, ".env"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,6 +691,11 @@ func TestRolesAndSetupOutputMaskBaseURL(t *testing.T) {
 }
 
 func TestRunRolesErrors(t *testing.T) {
+	// временный корень репозитория ARES + временный каталог настроек:
+	// иначе rootDir = реальный репозиторий, а ~/.ares читается/записывается.
+	root := stage2Root(t, "")
+	t.Chdir(root)
+	isolateSettings(t)
 	t.Setenv("ARES_ROLES_FILE", filepath.Join(t.TempDir(), "missing.json"))
 	if code := Run([]string{"roles"}); code == 0 {
 		t.Fatal("отсутствующий ARES_ROLES_FILE должен давать ненулевой exit")

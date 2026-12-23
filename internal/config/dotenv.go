@@ -61,3 +61,21 @@ func LoadDotEnv(dir string) error {
 	}
 	return nil
 }
+
+// LoadSettingsDotEnv загружает .env из каталога настроек, а затем (если каталоги различаются)
+// .env из корня репозитория ARES — только для ключей, которых ещё нет в окружении процесса.
+// Значения из settingsDir/.env приоритетнее; существующие переменные окружения не перетираются.
+// Отсутствие файла ошибкой не считается.
+func LoadSettingsDotEnv(settingsDir, rootDir string) error {
+	if strings.TrimSpace(settingsDir) != "" {
+		if err := LoadDotEnv(settingsDir); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(rootDir) != "" && filepath.Clean(rootDir) != filepath.Clean(settingsDir) {
+		if err := LoadDotEnv(rootDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
