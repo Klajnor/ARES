@@ -10,9 +10,9 @@ import (
 	"ares/internal/trial"
 )
 
-const trialToolDescription = `Пробный запуск тестовой сборки ARES: action=status (состояние: фаза, пути, PID, из какого бинарника работает текущий процесс), build (собрать тестовый бинарник bin/ares-trial(.exe) из текущего дерева и проверить его: --version и doctor --json), start (собрать, проверить и запустить отдельным процессом в новом окне консоли; args? — аргументы, по умолчанию tui), rollback (остановить тестовый процесс и удалить тестовый бинарник; рабочая сборка bin/ares(.exe) не затрагивается). Тестовый бинарник и состояние (bin/ares-trial.json) лежат в bin/ (gitignored).`
+const trialToolDescription = `Пробный запуск тестовой сборки ARES: action=status (состояние: фаза, пути, PID, из какого бинарника работает текущий процесс), build (собрать тестовый бинарник bin/ares-trial(.exe) из текущего дерева и проверить его: --version и doctor --json), start (собрать, проверить и запустить отдельным процессом в новом окне консоли; args? — аргументы, по умолчанию tui --workspace <рабочая папка>, если рабочая папка известна), rollback (остановить тестовый процесс и удалить тестовый бинарник; рабочая сборка bin/ares(.exe) не затрагивается). Тестовый бинарник и состояние (bin/ares-trial.json) лежат в bin/ (gitignored).`
 
-const trialToolParameters = `{"type":"object","properties":{"action":{"type":"string","enum":["status","build","start","rollback"],"description":"Действие"},"args":{"type":"array","items":{"type":"string"},"description":"Аргументы запуска для start (по умолчанию tui)"}},"required":["action"]}`
+const trialToolParameters = `{"type":"object","properties":{"action":{"type":"string","enum":["status","build","start","rollback"],"description":"Действие"},"args":{"type":"array","items":{"type":"string"},"description":"Аргументы запуска для start (по умолчанию tui --workspace <рабочая папка>)"}},"required":["action"]}`
 
 func selfTrialTool() tools.Tool {
 	return tools.Tool{
@@ -33,7 +33,7 @@ func selfTrialTool() tools.Tool {
 				rep, err := trial.Build(ctx, tctx.RootDir)
 				return trialOutput(rep, err)
 			case "start":
-				launchArgs := trialStartArgs(tools.StringSliceArg(args, "args"))
+				launchArgs := trialStartArgs(tools.StringSliceArg(args, "args"), tctx.WorkspaceDir)
 				rep, err := trial.Start(ctx, tctx.RootDir, trial.StartOptions{Args: launchArgs, Dir: tctx.RootDir})
 				return trialOutput(rep, err)
 			case "rollback":
@@ -46,8 +46,10 @@ func selfTrialTool() tools.Tool {
 	}
 }
 
-// trialStartArgs — аргументы запуска тестового ARES: без args — ["tui"].
-func trialStartArgs(args []string) []string {
+// trialStartArgs — аргументы запуска тестового ARES: без args — ["tui"], и если
+// рабочая папка известна, добавляется "--workspace <рабочая папка>". Явно
+// переданные аргументы не изменяются.
+func trialStartArgs(args []string, workspaceDir string) []string {
 	out := make([]string, 0, len(args))
 	for _, a := range args {
 		if s := strings.TrimSpace(a); s != "" {
@@ -55,7 +57,10 @@ func trialStartArgs(args []string) []string {
 		}
 	}
 	if len(out) == 0 {
-		return []string{"tui"}
+		out = []string{"tui"}
+		if ws := strings.TrimSpace(workspaceDir); ws != "" {
+			out = append(out, "--workspace", workspaceDir)
+		}
 	}
 	return out
 }

@@ -21,6 +21,10 @@ Newest entries first. Every entry is bilingual RU + EN.
   каталог SDK АРЭС (`ARES_GO_SDK_DIR` / `%USERPROFILE%\sdk` / `~/.ares/sdk`); `selfupdate.FindGoBinary` и
   `builtin.findGoBinary` — обёртки, `internal/sdk` переведён на `gobin`. Исправляет «Go not found» в
   `self_checks`, когда Go установлен в каталог SDK АРЭС.
+- **Доводка trial по замечаниям ревью**: `self_trial` с `action=start` без явных `args` добавляет
+  `--workspace <рабочая папка>` (явно переданные args не меняются); при провале `go build` устаревший
+  тестовый бинарник удаляется; отчёт `build` всегда содержит обе проверки (`--version` и `doctor --json`),
+  а без go — фазу `failed` и пути; `ares trial` использует общий `printErr`.
 - **Тесты**: `internal/trial` (15 функций), `internal/gobin`, `internal/tools/builtin` (`self_trial`),
   `internal/cli` (`ares trial`), матрица ролей.
 
@@ -37,6 +41,10 @@ Newest entries first. Every entry is bilingual RU + EN.
   Go SDK dir first (`ARES_GO_SDK_DIR` / `%USERPROFILE%\sdk` / `~/.ares/sdk`); `selfupdate.FindGoBinary` and
   `builtin.findGoBinary` are wrappers; `internal/sdk` now uses `gobin`. Fixes "Go not found" in `self_checks`
   when Go lives in the ARES SDK dir.
+- **Trial refinements from review**: `self_trial` with `action=start` and no explicit `args` appends
+  `--workspace <workspace dir>` (explicit args are left untouched); a failed `go build` removes the stale
+  trial binary; the `build` report always contains both checks (`--version` and `doctor --json`), and with no
+  Go SDK reports phase `failed` with paths; `ares trial` now uses the shared `printErr`.
 - **Tests**: `internal/trial` (15 functions), `internal/gobin`, `internal/tools/builtin` (`self_trial`),
   `internal/cli` (`ares trial`), role matrix.
 

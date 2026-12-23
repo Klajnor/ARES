@@ -253,6 +253,18 @@ func Build(ctx context.Context, rootDir string) (Report, error) {
 	goBin := goBinary()
 	if goBin == "" {
 		err := errors.New(goNotFoundMessage)
+		// Отчёт должен быть информативным и без go: фаза failed, пути и наличие
+		// бинарников. Файл состояния при этом не сохраняется.
+		st := LoadState(rootDir)
+		st.TrialPath = trial
+		st.ProductionPath = prod
+		st.Phase = phaseFailed
+		st.PID = 0
+		st.Error = goNotFoundMessage
+		rep.Phase = st.Phase
+		rep.State = st
+		rep.TrialExists = fileExists(trial)
+		rep.ProductionExists = fileExists(prod)
 		rep.ErrorDetail = err.Error()
 		return rep, err
 	}
@@ -301,6 +313,9 @@ func Build(ctx context.Context, rootDir string) (Report, error) {
 		}
 		checks = append(checks, Check{Name: "build", OK: false, Detail: detail})
 		st.Checks = checks
+		// Устаревший тестовый бинарник от предыдущей успешной сборки удаляем,
+		// чтобы он не выглядел результатом этой (неуспешной) сборки.
+		removeTrialBinary(trial)
 		st.Phase = phaseFailed
 		st.PID = 0
 		st.Error = detail
@@ -331,14 +346,13 @@ func Build(ctx context.Context, rootDir string) (Report, error) {
 	}
 
 	// Health-check 2: doctor --json (код 0 или 1 допустим; stdout — JSON с непустым version).
-	if vOK {
-		dres, derr := runProcess(ctx, trial, []string{"doctor", "--json"}, rootDir, doctorTimeout)
-		dOK, dDetail := verifyDoctorJSON(dres, derr)
-		if dOK {
-			checks = append(checks, Check{Name: "doctor", OK: true})
-		} else {
-			checks = append(checks, Check{Name: "doctor", OK: false, Detail: dDetail})
-		}
+	// Выполняется всегда: отчёт содержит обе проверки даже при провале --version.
+	dres, derr := runProcess(ctx, trial, []string{"doctor", "--json"}, rootDir, doctorTimeout)
+	dOK, dDetail := verifyDoctorJSON(dres, derr)
+	if dOK {
+		checks = append(checks, Check{Name: "doctor", OK: true})
+	} else {
+		checks = append(checks, Check{Name: "doctor", OK: false, Detail: dDetail})
 	}
 
 	st.Checks = checks
@@ -567,13 +581,14 @@ func startFailed(_ context.Context, rootDir string, st State, notes []string, ar
 	st.Error = fsutil.Truncate(reason, maxErrorDetail)
 	notes = append(notes, "trial.note.auto_rollback")
 	err := errors.New(st.Error)
+	// Сначала удаляем тестовый бинарник, затем сохраняем состояние.
+	removeTrialBinary(trial)
 	if serr := saveState(rootDir, st); serr != nil {
 		return Report{
 			Action: "start", OK: false, Phase: st.Phase, State: st,
 			Notes: notes, ErrorDetail: serr.Error(),
 		}, serr
 	}
-	removeTrialBinary(trial)
 	return Report{
 		Action:           "start",
 		OK:               false,
