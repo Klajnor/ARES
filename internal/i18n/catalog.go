@@ -16,6 +16,8 @@ Usage:
   ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...
                                          local web interface (default http://127.0.0.1:5887)
   ares doctor [--json]                   diagnostics: Go SDK, git, config, roles, workspace, data dirs
+  ares trial status|build|start|rollback  trial build, launch and rollback of a new ARES build
+                                          (the production binary is never modified)
   ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]
                                          download and configure the Go SDK for self-evolution
   ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]
@@ -281,6 +283,25 @@ settings dir on first run (only items missing there).`,
 		"web.error.internal":          "internal error: %s",
 		"web.error.listen":            "cannot listen on %s: %s",
 		"web.ui.title":                "ARES — web chat",
+		"trial.usage": `usage: ares trial <command> [--json]
+
+Commands:
+  status [--json]                        trial run state (phase, PID, checks)
+  build [--json]                         build bin/ares-trial and verify it (--version, doctor --json)
+  start [-- <args...>] [--json]          launch bin/ares-trial as a separate process (default args: tui)
+  rollback [--json]                      stop the trial process and remove the trial binary
+
+Flags:
+  --json                                 machine-readable output (JSON)
+  --help, -h                             this help
+
+The production binary is never modified; only the trial build bin/ares-trial is created and removed.
+
+Examples:
+  ares trial status
+  ares trial build --json
+  ares trial start -- tui
+  ares trial rollback`,
 		"trial.title.status":              "Trial run of ARES: status",
 		"trial.title.build":               "Trial run of ARES: build",
 		"trial.title.start":               "Trial run of ARES: start",
@@ -347,6 +368,8 @@ settings dir on first run (only items missing there).`,
   ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...
                                          локальный веб-интерфейс (по умолчанию http://127.0.0.1:5887)
   ares doctor [--json]                   диагностика: Go SDK, git, конфиг, роли, workspace, каталоги данных
+  ares trial status|build|start|rollback  пробная сборка, запуск и откат новой сборки ARES
+                                          (рабочий бинарник при этом не меняется)
   ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]
                                          скачать и настроить Go SDK для самоэволюции
   ares projects add <имя> --path <dir> [--path <dir>...] [--description <текст>]
@@ -612,6 +635,25 @@ ARES_UPSTREAM_REPO. .env загружается из каталога настр
 		"web.error.internal":          "внутренняя ошибка: %s",
 		"web.error.listen":            "не удалось занять %s: %s",
 		"web.ui.title":                "АРЭС — веб-чат",
+		"trial.usage": `использование: ares trial <команда> [--json]
+
+Команды:
+  status [--json]                        состояние пробного запуска (фаза, PID, проверки)
+  build [--json]                         собрать bin/ares-trial и проверить его (--version, doctor --json)
+  start [-- <аргументы...>] [--json]     запустить bin/ares-trial отдельным процессом (по умолчанию tui)
+  rollback [--json]                      остановить тестовый процесс и удалить тестовый бинарник
+
+Флаги:
+  --json                                 машиночитаемый вывод (JSON)
+  --help, -h                             эта справка
+
+Рабочий бинарник не изменяется; создаётся и удаляется только тестовая сборка bin/ares-trial.
+
+Примеры:
+  ares trial status
+  ares trial build --json
+  ares trial start -- tui
+  ares trial rollback`,
 		"trial.title.status":              "Пробный запуск ARES: состояние",
 		"trial.title.build":               "Пробный запуск ARES: сборка",
 		"trial.title.start":               "Пробный запуск ARES: запуск",

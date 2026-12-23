@@ -92,6 +92,8 @@ func Run(args []string) int {
 		return runSetup(args[1:], rootDir, settingsDir)
 	case "projects":
 		return runProjects(args[1:], rootDir, settingsDir)
+	case "trial":
+		return runTrial(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, t("cli.error.unknownCommand")+"\n\n", args[0])
 		fmt.Println(helpText())
