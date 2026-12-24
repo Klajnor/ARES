@@ -8,37 +8,108 @@ import (
 	"testing"
 
 	"ares/internal/config"
+	"ares/internal/settings"
 )
 
-func TestIsEmptyDotEnv(t *testing.T) {
-	dir := t.TempDir()
-	empty, err := IsEmptyDotEnv(dir)
-	if err != nil || !empty {
-		t.Fatalf("нет файла: empty=%v err=%v", empty, err)
+// dbValues читает все строки таблицы settings из тестовой базы настроек.
+func dbValues(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatalf("открыть базу настроек: %v", err)
 	}
-	path := filepath.Join(dir, ".env")
+	defer db.Close()
+	all, err := db.All()
+	if err != nil {
+		t.Fatalf("прочитать базу настроек: %v", err)
+	}
+	return all
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("чтение %s: %v", path, err)
+	}
+	return data
+}
+
+func assertNoDotEnv(t *testing.T, dir string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, ".env")); !os.IsNotExist(err) {
+		t.Errorf("setup не должен создавать .env: err=%v", err)
+	}
+}
+
+func TestCorruptSettingsDB(t *testing.T) {
+	dir := t.TempDir()
+	garbage := []byte("not a sqlite database")
+	if err := os.WriteFile(config.SettingsDBPath(dir), garbage, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if empty, err := IsEmptySettings(dir); err == nil {
+		t.Errorf("IsEmptySettings: ожидалась ошибка, получено empty=%v", empty)
+	}
+	if _, err := readExisting(dir); err == nil {
+		t.Error("readExisting: ожидалась ошибка")
+	}
+	if err := EnsureConfigured(dir, strings.NewReader(""), &bytes.Buffer{}, false); err == nil {
+		t.Error("EnsureConfigured: ожидалась ошибка")
+	}
+	if _, err := Run(dir, nil, &bytes.Buffer{}, false, Options{Yes: true}); err == nil {
+		t.Error("Run: ожидалась ошибка (битая база не должна перезаписываться)")
+	}
+	// Битый файл не затёрт и не пересоздан.
+	if data := mustRead(t, config.SettingsDBPath(dir)); string(data) != string(garbage) {
+		t.Errorf("битая база изменена: %q", data)
+	}
+}
+
+func TestIsEmptySettings(t *testing.T) {
+	dir := t.TempDir()
+	empty, err := IsEmptySettings(dir)
+	if err != nil || !empty {
+		t.Fatalf("нет базы и .env: empty=%v err=%v", empty, err)
+	}
+	// Строки в базе → настройки не пусты, даже если .env пуст/отсутствует.
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Set("ARES_MODEL", "m"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if empty, _ := IsEmptySettings(dir); empty {
+		t.Error("непустая база настроек должна считаться настроенной")
+	}
+
+	// Пустая база + legacy .env.
+	legacyDir := t.TempDir()
+	path := filepath.Join(legacyDir, ".env")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if empty, _ := IsEmptyDotEnv(dir); !empty {
+	if empty, _ := IsEmptySettings(legacyDir); !empty {
 		t.Error("файл размера 0 должен считаться пустым")
 	}
 	if err := os.WriteFile(path, []byte("# только комментарий\n   \n# ещё\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if empty, _ := IsEmptyDotEnv(dir); !empty {
+	if empty, _ := IsEmptySettings(legacyDir); !empty {
 		t.Error("файл только с комментариями/пробелами должен считаться пустым")
 	}
 	if err := os.WriteFile(path, []byte("# c\nARES_MODEL=deepseek-flash\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if empty, _ := IsEmptyDotEnv(dir); empty {
-		t.Error("файл с KEY=VALUE не пуст")
+	if empty, _ := IsEmptySettings(legacyDir); empty {
+		t.Error("legacy .env с KEY=VALUE не пуст")
 	}
 	if err := os.WriteFile(path, []byte("FOO=\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if empty, _ := IsEmptyDotEnv(dir); empty {
+	if empty, _ := IsEmptySettings(legacyDir); empty {
 		t.Error("пара KEY= (пустое значение) — уже не пустой файл")
 	}
 }
@@ -55,34 +126,26 @@ func TestWizardInteractiveAnthropicRussian(t *testing.T) {
 	if answers.Lang != "ru" || answers.Provider != "anthropic" || answers.BaseURL != "https://api.anthropic.com" || answers.Model != "claude-sonnet-4-5" || answers.APIKey != "sk-ant-secret" || answers.ReasoningEffort != "high" {
 		t.Fatalf("answers = %+v", answers)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, ".env"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(data)
-	for _, want := range []string{
-		"ARES_PROVIDER=anthropic",
-		"ARES_BASE_URL=https://api.anthropic.com",
-		"ARES_MODEL=claude-sonnet-4-5",
-		"ARES_LANG=ru",
-		"AI_API_KEY=sk-ant-secret",
-		"ARES_REASONING_EFFORT=high",
-		"# API key",
+	values := dbValues(t, dir)
+	for key, want := range map[string]string{
+		"ARES_PROVIDER":         "anthropic",
+		"ARES_BASE_URL":         "https://api.anthropic.com",
+		"ARES_MODEL":            "claude-sonnet-4-5",
+		"ARES_LANG":             "ru",
+		"AI_API_KEY":            "sk-ant-secret",
+		"ARES_REASONING_EFFORT": "high",
 	} {
-		if !strings.Contains(text, want) {
-			t.Errorf(".env не содержит %q:\n%s", want, text)
+		if values[key] != want {
+			t.Errorf("база[%s] = %q, want %q", key, values[key], want)
 		}
-	}
-	parsed := config.ParseDotEnv(text)
-	if parsed["ARES_PROVIDER"] != "anthropic" || parsed["ARES_LANG"] != "ru" || parsed["AI_API_KEY"] != "sk-ant-secret" || parsed["ARES_REASONING_EFFORT"] != "high" {
-		t.Errorf("ParseDotEnv = %v", parsed)
 	}
 	if !strings.Contains(out.String(), "Провайдер LLM") || !strings.Contains(out.String(), "Reasoning effort") {
 		t.Errorf("вопросы мастера не напечатаны по-русски: %q", out.String())
 	}
-	// .env больше не пуст
-	if empty, _ := IsEmptyDotEnv(dir); empty {
-		t.Error(".env после мастера должен быть не пуст")
+	assertNoDotEnv(t, dir)
+	// база больше не пуста
+	if empty, _ := IsEmptySettings(dir); empty {
+		t.Error("база настроек после мастера должна быть не пуста")
 	}
 }
 
@@ -101,9 +164,8 @@ func TestWizardInteractiveAnthropicEnglishDefault(t *testing.T) {
 	if !strings.Contains(out.String(), "LLM provider") || !strings.Contains(out.String(), "Model (") {
 		t.Errorf("вопросы мастера не на английском (default en): %q", out.String())
 	}
-	text := string(mustRead(t, filepath.Join(dir, ".env")))
-	if !strings.Contains(text, "ARES_LANG=en") {
-		t.Errorf(".env без ARES_LANG=en:\n%s", text)
+	if values := dbValues(t, dir); values["ARES_LANG"] != "en" {
+		t.Errorf("ARES_LANG в базе = %q, want en", values["ARES_LANG"])
 	}
 }
 
@@ -119,50 +181,63 @@ func TestWizardInteractiveOpenAIDefaultsNoKey(t *testing.T) {
 	if answers.Lang != "en" || answers.Provider != "openai" || answers.BaseURL != "https://api.deepseek.com" || answers.Model != "deepseek-flash" || answers.APIKey != "" || answers.ReasoningEffort != "" {
 		t.Fatalf("answers = %+v", answers)
 	}
-	text := string(mustRead(t, filepath.Join(dir, ".env")))
-	for _, want := range []string{"ARES_PROVIDER=openai", "ARES_BASE_URL=https://api.deepseek.com", "ARES_MODEL=deepseek-flash", "ARES_LANG=en", "# AI_API_KEY=", "# ARES_REASONING_EFFORT="} {
-		if !strings.Contains(text, want) {
-			t.Errorf(".env не содержит %q:\n%s", want, text)
+	values := dbValues(t, dir)
+	for key, want := range map[string]string{
+		"ARES_PROVIDER": "openai",
+		"ARES_BASE_URL": "https://api.deepseek.com",
+		"ARES_MODEL":    "deepseek-flash",
+		"ARES_LANG":     "en",
+	} {
+		if values[key] != want {
+			t.Errorf("база[%s] = %q, want %q", key, values[key], want)
 		}
 	}
-	parsed := config.ParseDotEnv(text)
-	if _, hasKey := parsed["AI_API_KEY"]; hasKey {
-		t.Error("пустой ключ не должен писаться как пара")
+	if _, hasKey := values["AI_API_KEY"]; hasKey {
+		t.Error("пустой ключ не должен писаться в базу")
 	}
-	if len(parsed) != 4 {
-		t.Errorf("пар в .env = %d: %v", len(parsed), parsed)
+	if values["ARES_REASONING_EFFORT"] != "" {
+		t.Errorf("незаданный effort должен быть пустым: %q", values["ARES_REASONING_EFFORT"])
 	}
+	if len(values) != 4 && len(values) != 5 {
+		t.Errorf("строк в базе = %d: %v", len(values), values)
+	}
+	assertNoDotEnv(t, dir)
 }
 
 func TestEnsureConfigured(t *testing.T) {
-	// неинтерактивно и .env отсутствует → ошибка с подсказкой ares setup
+	// неинтерактивно и настроек нет → ошибка с подсказкой ares setup
 	dir := t.TempDir()
 	var out bytes.Buffer
 	err := EnsureConfigured(dir, strings.NewReader(""), &out, false)
 	if err == nil || !strings.Contains(err.Error(), "ares setup") {
 		t.Fatalf("ожидалась ошибка с подсказкой ares setup: %v", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(dir, ".env")); !os.IsNotExist(statErr) {
-		t.Error(".env не должен создаваться в неинтерактивном режиме")
+	assertNoDotEnv(t, dir)
+	if _, statErr := os.Stat(config.SettingsDBPath(dir)); !os.IsNotExist(statErr) {
+		t.Error("база настроек не должна создаваться в неинтерактивном режиме")
 	}
-	// комментарии-only .env тоже считается пустым
+	// комментарии-only legacy .env тоже считается пустым
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("# пусто\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := EnsureConfigured(dir, strings.NewReader(""), &out, false); err == nil {
 		t.Fatal("комментарии-only .env в неинтерактивном режиме должен давать ошибку")
 	}
-	// интерактивно → мастер пишет .env
+	// интерактивно → мастер пишет в базу
 	var buf bytes.Buffer
 	// язык Enter (en), провайдер 1, base, model, ключ, effort
 	if err := EnsureConfigured(dir, strings.NewReader("\n1\n\n\n\n\n"), &buf, true); err != nil {
 		t.Fatalf("интерактивный мастер: %v", err)
 	}
-	if empty, _ := IsEmptyDotEnv(dir); empty {
-		t.Error(".env должен быть заполнен мастером")
+	if empty, _ := IsEmptySettings(dir); empty {
+		t.Error("база настроек должна быть заполнена мастером")
+	}
+	if values := dbValues(t, dir); values["ARES_PROVIDER"] != "openai" {
+		t.Errorf("база после мастера = %v", values)
 	}
 
-	// существующий непустой .env мастер не триггерит
+	// существующий непустой legacy .env: мастер не триггерится (оба режима), .env не меняется,
+	// пары импортируются в пустую базу.
 	dir2 := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir2, ".env"), []byte("ARES_MODEL=m\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -176,6 +251,21 @@ func TestEnsureConfigured(t *testing.T) {
 	}
 	if string(mustRead(t, filepath.Join(dir2, ".env"))) != "ARES_MODEL=m\n" {
 		t.Error("существующий .env не должен изменяться")
+	}
+	if values := dbValues(t, dir2); values["ARES_MODEL"] != "m" {
+		t.Errorf("legacy .env не импортирован в базу: %v", values)
+	}
+
+	// legacy .env с парами проходит и в неинтерактивном режиме (импорт в базу).
+	dir3 := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir3, ".env"), []byte("FOO=bar\nARES_MODEL=m2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureConfigured(dir3, strings.NewReader(""), &out, false); err != nil {
+		t.Fatalf("legacy .env в неинтерактивном режиме: %v", err)
+	}
+	if values := dbValues(t, dir3); values["FOO"] != "bar" || values["ARES_MODEL"] != "m2" {
+		t.Errorf("импорт legacy .env = %v", values)
 	}
 }
 
@@ -202,20 +292,27 @@ func TestRunNonInteractiveFlagsAndPreserveExisting(t *testing.T) {
 	if answers.Provider != "openai" || answers.BaseURL != "http://localhost:11434/v1" || answers.Model != "llama3" || answers.ReasoningEffort != "low" {
 		t.Fatalf("answers = %+v", answers)
 	}
-	text := string(mustRead(t, filepath.Join(dir, ".env")))
-	for _, want := range []string{"# мой комментарий", "FOO=bar", "OTHER_VAR=1", "ARES_PROVIDER=openai", "ARES_BASE_URL=http://localhost:11434/v1", "ARES_MODEL=llama3", "ARES_REASONING_EFFORT=low"} {
-		if !strings.Contains(text, want) {
-			t.Errorf(".env не содержит %q:\n%s", want, text)
+	values := dbValues(t, dir)
+	for key, want := range map[string]string{
+		"FOO":                   "bar",
+		"OTHER_VAR":             "1",
+		"ARES_PROVIDER":         "openai",
+		"ARES_BASE_URL":         "http://localhost:11434/v1",
+		"ARES_MODEL":            "llama3",
+		"ARES_REASONING_EFFORT": "low",
+	} {
+		if values[key] != want {
+			t.Errorf("база[%s] = %q, want %q (%v)", key, values[key], want, values)
 		}
 	}
-	if strings.Contains(text, "old-model") {
-		t.Errorf("старое значение ARES_MODEL не обновлено:\n%s", text)
-	}
-	if strings.Count(text, "ARES_MODEL=") != 1 {
-		t.Errorf("ARES_MODEL продублирован:\n%s", text)
+	if strings.Contains(values["ARES_MODEL"], "old-model") {
+		t.Errorf("старое значение ARES_MODEL не обновлено: %v", values)
 	}
 	if len(out.String()) != 0 {
 		t.Errorf("неинтерактивный setup не должен ничего спрашивать: %q", out.String())
+	}
+	if string(mustRead(t, filepath.Join(dir, ".env"))) != existing {
+		t.Error("legacy .env не должен изменяться")
 	}
 }
 
@@ -228,6 +325,9 @@ func TestRunNonInteractiveDefaults(t *testing.T) {
 	}
 	if answers.Provider != "openai" || answers.BaseURL != "https://api.deepseek.com" || answers.Model != "deepseek-flash" {
 		t.Fatalf("defaults = %+v", answers)
+	}
+	if values := dbValues(t, dir); values["ARES_PROVIDER"] != "openai" || values["ARES_MODEL"] != "deepseek-flash" {
+		t.Errorf("база = %v", values)
 	}
 	// anthropic флагом без base/model → дефолты anthropic
 	dir2 := t.TempDir()
@@ -247,9 +347,9 @@ func TestRunNonInteractiveDefaults(t *testing.T) {
 	if answers.APIKey != "sk-flag-key" || answers.ReasoningEffort != "medium" {
 		t.Errorf("answers = %+v", answers)
 	}
-	text := string(mustRead(t, filepath.Join(dir3, ".env")))
-	if !strings.Contains(text, "AI_API_KEY=sk-flag-key") || !strings.Contains(text, "ARES_REASONING_EFFORT=medium") {
-		t.Errorf(".env = %s", text)
+	values := dbValues(t, dir3)
+	if values["AI_API_KEY"] != "sk-flag-key" || values["ARES_REASONING_EFFORT"] != "medium" {
+		t.Errorf("база = %v", values)
 	}
 }
 
@@ -267,9 +367,60 @@ func TestRunInteractiveExistingKeepsKey(t *testing.T) {
 	if answers.APIKey != "keep-me" {
 		t.Errorf("существующий ключ потерян: %+v", answers)
 	}
-	text := string(mustRead(t, filepath.Join(dir, ".env")))
-	if !strings.Contains(text, "FOO=bar") || !strings.Contains(text, "AI_API_KEY=keep-me") {
-		t.Errorf(".env = %s", text)
+	values := dbValues(t, dir)
+	if values["FOO"] != "bar" || values["AI_API_KEY"] != "keep-me" {
+		t.Errorf("база = %v", values)
+	}
+}
+
+// TestRunWritesDBPreservesUnrelatedRows: обновление и очистка ключей в уже существующей базе
+// не трогают чужие строки; очистка ключа удаляет оба алиаса AI_API_KEY/ARES_API_KEY.
+func TestRunWritesDBPreservesUnrelatedRows(t *testing.T) {
+	dir := t.TempDir()
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMany(map[string]string{
+		"FOO":           "bar",
+		"AI_API_KEY":    "old-secret",
+		"ARES_API_KEY":  "legacy-secret",
+		"ARES_MODEL":    "old-model",
+		"ARES_BASE_URL": "https://custom.example",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	var out bytes.Buffer
+	answers, err := Run(dir, nil, &out, false, Options{HasAPIKey: true, APIKey: "sk-new", HasReasoningEffort: true, ReasoningEffort: "high", Yes: true})
+	if err != nil {
+		t.Fatalf("Run set: %v", err)
+	}
+	if answers.APIKey != "sk-new" {
+		t.Fatalf("answers = %+v", answers)
+	}
+	values := dbValues(t, dir)
+	if values["FOO"] != "bar" || values["AI_API_KEY"] != "sk-new" || values["ARES_API_KEY"] != "sk-new" || values["ARES_MODEL"] != "old-model" || values["ARES_BASE_URL"] != "https://custom.example" || values["ARES_REASONING_EFFORT"] != "high" {
+		t.Errorf("база после установки ключа = %v", values)
+	}
+
+	// Очистка ключа удаляет оба алиаса, чужие строки остаются.
+	if _, err := Run(dir, nil, &out, false, Options{HasAPIKey: true, APIKey: "", Yes: true}); err != nil {
+		t.Fatalf("Run clear: %v", err)
+	}
+	values = dbValues(t, dir)
+	if _, ok := values["AI_API_KEY"]; ok {
+		t.Errorf("AI_API_KEY не удалён: %v", values)
+	}
+	if _, ok := values["ARES_API_KEY"]; ok {
+		t.Errorf("ARES_API_KEY не удалён: %v", values)
+	}
+	if values["FOO"] != "bar" || values["ARES_MODEL"] != "old-model" {
+		t.Errorf("чужие строки потеряны: %v", values)
+	}
+	if cfg := config.LoadConfig(values, dir); cfg.APIKey != "" {
+		t.Errorf("LoadConfig.APIKey = %q, want пусто", cfg.APIKey)
 	}
 }
 
@@ -287,8 +438,9 @@ func TestRunValidationErrors(t *testing.T) {
 	if _, err := Run(dir, nil, &out, false, Options{HasReasoningEffort: true, ReasoningEffort: "extreme"}); err == nil || !strings.Contains(err.Error(), "reasoning") {
 		t.Errorf("некорректный reasoning: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".env")); !os.IsNotExist(err) {
-		t.Error(".env не должен создаваться при ошибке валидации")
+	assertNoDotEnv(t, dir)
+	if _, err := os.Stat(config.SettingsDBPath(dir)); !os.IsNotExist(err) {
+		t.Error("база настроек не должна создаваться при ошибке валидации")
 	}
 }
 
@@ -312,32 +464,36 @@ func TestClearExistingKeyAndEffort(t *testing.T) {
 	if answers.APIKey != "" || !answers.ClearAPIKey || answers.ReasoningEffort != "" || !answers.ClearReasoningEffort {
 		t.Fatalf("answers = %+v", answers)
 	}
-	text := string(mustRead(t, filepath.Join(dir, ".env")))
-	for _, forbidden := range []string{"old-secret-key", "ARES_REASONING_EFFORT=high"} {
-		if strings.Contains(text, forbidden) {
-			t.Errorf("старое значение %q осталось в .env:\n%s", forbidden, text)
+	values := dbValues(t, dir)
+	for _, key := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+		if _, ok := values[key]; ok {
+			t.Errorf("ключ %s не удалён из базы: %v", key, values)
 		}
 	}
-	for _, want := range []string{"FOO=bar", "ARES_BASE_URL=https://custom.example", "ARES_MODEL=custom-model", "AI_API_KEY=", "ARES_REASONING_EFFORT="} {
-		if !strings.Contains(text, want) {
-			t.Errorf(".env не содержит %q:\n%s", want, text)
+	if strings.Contains(values["ARES_REASONING_EFFORT"], "high") {
+		t.Errorf("старый effort остался: %v", values)
+	}
+	for key, want := range map[string]string{
+		"FOO":                   "bar",
+		"ARES_BASE_URL":         "https://custom.example",
+		"ARES_MODEL":            "custom-model",
+		"ARES_REASONING_EFFORT": "",
+	} {
+		if values[key] != want {
+			t.Errorf("база[%s] = %q, want %q (%v)", key, values[key], want, values)
 		}
 	}
-	parsed := config.ParseDotEnv(text)
-	cfg := config.LoadConfig(parsed, dir)
+	cfg := config.LoadConfig(values, dir)
 	if cfg.APIKey != "" {
 		t.Errorf("LoadConfig.APIKey = %q, want пусто", cfg.APIKey)
 	}
 	if cfg.ReasoningEffort != "" {
 		t.Errorf("LoadConfig.ReasoningEffort = %q, want пусто", cfg.ReasoningEffort)
 	}
-	if parsed["ARES_BASE_URL"] != "https://custom.example" || parsed["ARES_MODEL"] != "custom-model" {
-		t.Errorf("прочие значения затёрты: %v", parsed)
-	}
 }
 
 func TestClearAPIKeyAlsoClearsAlias(t *testing.T) {
-	// .env только с ARES_API_KEY и с обоими ключами: очистка убирает оба значения,
+	// legacy .env только с ARES_API_KEY и с обоими ключами: очистка убирает оба значения,
 	// иначе config.LoadConfig вернёт старый ключ через fallback.
 	for _, existing := range []string{
 		"FOO=bar\nARES_API_KEY=legacy-secret\n",
@@ -355,17 +511,16 @@ func TestClearAPIKeyAlsoClearsAlias(t *testing.T) {
 		if answers.APIKey != "" || !answers.ClearAPIKey {
 			t.Fatalf("answers = %+v", answers)
 		}
-		text := string(mustRead(t, filepath.Join(dir, ".env")))
-		for _, forbidden := range []string{"legacy-secret", "old-secret"} {
-			if strings.Contains(text, forbidden) {
-				t.Errorf("старый ключ %q остался в .env:\n%s", forbidden, text)
+		values := dbValues(t, dir)
+		for _, key := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+			if _, ok := values[key]; ok {
+				t.Errorf("старый ключ %s остался в базе: %v", key, values)
 			}
 		}
-		if !strings.Contains(text, "FOO=bar") {
-			t.Errorf("чужая строка потеряна:\n%s", text)
+		if values["FOO"] != "bar" {
+			t.Errorf("чужая строка потеряна: %v", values)
 		}
-		parsed := config.ParseDotEnv(text)
-		if cfg := config.LoadConfig(parsed, dir); cfg.APIKey != "" {
+		if cfg := config.LoadConfig(values, dir); cfg.APIKey != "" {
 			t.Errorf("LoadConfig.APIKey = %q, want пусто (сводка «not set» должна совпадать с фактом)", cfg.APIKey)
 		}
 	}
@@ -384,15 +539,17 @@ func TestSetAPIKeyUpdatesAlias(t *testing.T) {
 	if answers.APIKey != "sk-new-key" {
 		t.Fatalf("answers = %+v", answers)
 	}
-	text := string(mustRead(t, filepath.Join(dir, ".env")))
-	if strings.Contains(text, "legacy-secret") {
-		t.Errorf("старый алиас не обновлён:\n%s", text)
+	values := dbValues(t, dir)
+	if strings.Contains(values["ARES_API_KEY"], "legacy-secret") {
+		t.Errorf("старый алиас не обновлён: %v", values)
 	}
-	if !strings.Contains(text, "FOO=bar") {
-		t.Errorf("чужая строка потеряна:\n%s", text)
+	if values["AI_API_KEY"] != "sk-new-key" || values["ARES_API_KEY"] != "sk-new-key" {
+		t.Errorf("ключи в базе = %v", values)
 	}
-	parsed := config.ParseDotEnv(text)
-	if cfg := config.LoadConfig(parsed, dir); cfg.APIKey != "sk-new-key" {
+	if values["FOO"] != "bar" {
+		t.Errorf("чужая строка потеряна: %v", values)
+	}
+	if cfg := config.LoadConfig(values, dir); cfg.APIKey != "sk-new-key" {
 		t.Errorf("LoadConfig.APIKey = %q, want sk-new-key", cfg.APIKey)
 	}
 }
@@ -411,17 +568,17 @@ func TestInteractiveDashClearsKey(t *testing.T) {
 	if answers.APIKey != "" || !answers.ClearAPIKey {
 		t.Fatalf("ключ должен очиститься: %+v", answers)
 	}
-	text := string(mustRead(t, filepath.Join(dir, ".env")))
-	for _, forbidden := range []string{"keep-me", "alias-secret"} {
-		if strings.Contains(text, forbidden) {
-			t.Errorf("старый ключ %q остался в .env:\n%s", forbidden, text)
+	values := dbValues(t, dir)
+	for _, key := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+		if _, ok := values[key]; ok {
+			t.Errorf("старый ключ %s остался в базе: %v", key, values)
 		}
 	}
-	if !strings.Contains(text, "FOO=bar") {
-		t.Errorf("чужая строка потеряна:\n%s", text)
+	if values["FOO"] != "bar" {
+		t.Errorf("чужая строка потеряна: %v", values)
 	}
-	if parsed := config.ParseDotEnv(text); config.LoadConfig(parsed, dir).APIKey != "" {
-		t.Errorf("LoadConfig.APIKey не пуст:\n%s", text)
+	if cfg := config.LoadConfig(values, dir); cfg.APIKey != "" {
+		t.Errorf("LoadConfig.APIKey не пуст: %q", cfg.APIKey)
 	}
 }
 
@@ -442,15 +599,12 @@ func TestInteractiveEnterOnEffortClearsExisting(t *testing.T) {
 	if answers.ReasoningEffort != "" || !answers.ClearReasoningEffort {
 		t.Errorf("effort должен очищаться по Enter: %+v", answers)
 	}
-	text := string(mustRead(t, filepath.Join(dir, ".env")))
-	if !strings.Contains(text, "AI_API_KEY=keep-me") || !strings.Contains(text, "FOO=bar") {
-		t.Errorf("ключ/чужие строки потеряны:\n%s", text)
+	values := dbValues(t, dir)
+	if values["AI_API_KEY"] != "keep-me" || values["FOO"] != "bar" {
+		t.Errorf("ключ/чужие строки потеряны: %v", values)
 	}
-	if strings.Contains(text, "ARES_REASONING_EFFORT=high") || !strings.Contains(text, "ARES_REASONING_EFFORT=") {
-		t.Errorf("effort не очищен:\n%s", text)
-	}
-	if parsed := config.ParseDotEnv(text); parsed["ARES_REASONING_EFFORT"] != "" {
-		t.Errorf("ARES_REASONING_EFFORT = %q, want пусто", parsed["ARES_REASONING_EFFORT"])
+	if values["ARES_REASONING_EFFORT"] != "" {
+		t.Errorf("ARES_REASONING_EFFORT = %q, want пусто", values["ARES_REASONING_EFFORT"])
 	}
 }
 
@@ -460,8 +614,9 @@ func TestInvalidLangFlagAndUnknownEnvFallback(t *testing.T) {
 	if _, err := Run(dir, nil, &out, false, Options{Lang: "fr"}); err == nil || !strings.Contains(err.Error(), "language") {
 		t.Errorf("некорректный --lang fr должен быть ошибкой: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".env")); !os.IsNotExist(err) {
-		t.Error(".env не должен создаваться при ошибке языка")
+	assertNoDotEnv(t, dir)
+	if _, err := os.Stat(config.SettingsDBPath(dir)); !os.IsNotExist(err) {
+		t.Error("база настроек не должна создаваться при ошибке языка")
 	}
 	// неизвестный ARES_LANG из env по-прежнему → en
 	t.Setenv("ARES_LANG", "fr")
@@ -473,13 +628,4 @@ func TestInvalidLangFlagAndUnknownEnvFallback(t *testing.T) {
 		t.Errorf("неизвестный ARES_LANG из env должен давать en, получено %q", answers.Lang)
 	}
 	t.Setenv("ARES_LANG", "")
-}
-
-func mustRead(t *testing.T, path string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("чтение %s: %v", path, err)
-	}
-	return data
 }

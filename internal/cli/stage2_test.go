@@ -104,6 +104,9 @@ func TestDoctorJSONAndCriticalFailures(t *testing.T) {
 	if rep.Config.Provider != "openai" || rep.Config.Model != "deepseek-flash" || rep.Config.Lang != "en" || rep.Config.HasAPIKey {
 		t.Errorf("config = %+v", rep.Config)
 	}
+	if rep.Config.SettingsDB != config.SettingsDBPath(rep.SettingsDir) || filepath.Base(rep.Config.SettingsDB) != config.SettingsDBName {
+		t.Errorf("settings_db = %q (settings_dir = %q)", rep.Config.SettingsDB, rep.SettingsDir)
+	}
 	if !strings.Contains(rep.Config.BaseURL, "***@example.com") {
 		t.Errorf("base_url должен быть замаскирован: %q", rep.Config.BaseURL)
 	}
@@ -337,6 +340,9 @@ func TestDoctorSourcesAndGoSDKFields(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "Sources:") || !strings.Contains(stdout, "Go >= 1.27") {
 		t.Errorf("текстовый отчёт без строки об исходниках/требовании Go:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "Settings DB:") || !strings.Contains(stdout, config.SettingsDBName) {
+		t.Errorf("текстовый отчёт без строки о базе настроек:\n%s", stdout)
 	}
 }
 

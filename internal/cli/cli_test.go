@@ -14,6 +14,7 @@ import (
 	"ares/internal/buildinfo"
 	"ares/internal/config"
 	"ares/internal/roles"
+	"ares/internal/settings"
 	"ares/internal/storage"
 )
 
@@ -481,6 +482,21 @@ func TestCLIEmptyFlagValuesRejected(t *testing.T) {
 	}
 }
 
+// settingsDBValues читает строки базы настроек из settingsDir (открывает её, если есть).
+func settingsDBValues(t *testing.T, settingsDir string) map[string]string {
+	t.Helper()
+	db, err := settings.Open(config.SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatalf("открыть базу настроек: %v", err)
+	}
+	defer db.Close()
+	all, err := db.All()
+	if err != nil {
+		t.Fatalf("прочитать базу настроек: %v", err)
+	}
+	return all
+}
+
 func TestCLIRunSetupWithFlags(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
@@ -488,44 +504,56 @@ func TestCLIRunSetupWithFlags(t *testing.T) {
 	}
 	t.Chdir(root)
 	t.Setenv("ARES_ROLES_FILE", "")
-	// ares setup пишет .env в каталог настроек (ARES_HOME), а не в корень репозитория и не в ~/.ares
+	// Изолируем окружение: иначе LoadSettings разнесёт значения базы из этого теста по другим тестам.
+	for _, key := range []string{"AI_API_KEY", "ARES_API_KEY", "ARES_PROVIDER", "ARES_BASE_URL", "ARES_MODEL", "ARES_REASONING_EFFORT", "ARES_LANG"} {
+		t.Setenv(key, "")
+	}
+	// ares setup пишет в SQLite-базу настроек в ARES_HOME, а не в корень репозитория и не в ~/.ares
 	settingsDir := isolateSettings(t)
-	dotEnv := filepath.Join(settingsDir, ".env")
 	// неинтерактивный stdin (в тестах не терминал) + --yes + флаги
 	code := Run([]string{"setup", "--provider", "openai", "--base-url", "http://localhost:11434/v1", "--model", "llama3", "--api-key", "sk-setup-key", "--reasoning-effort", "low", "--yes"})
 	if code != 0 {
 		t.Fatalf("ares setup exit = %d", code)
 	}
-	data, err := os.ReadFile(dotEnv)
-	if err != nil {
-		t.Fatalf("после ares setup нет %s: %v", dotEnv, err)
+	if _, err := os.Stat(filepath.Join(settingsDir, ".env")); !os.IsNotExist(err) {
+		t.Errorf("ares setup не должен писать .env: err=%v", err)
 	}
-	parsed := config.ParseDotEnv(string(data))
+	parsed := settingsDBValues(t, settingsDir)
 	if parsed["ARES_PROVIDER"] != "openai" || parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" || parsed["AI_API_KEY"] != "sk-setup-key" || parsed["ARES_REASONING_EFFORT"] != "low" {
-		t.Errorf("содержимое .env = %v", parsed)
+		t.Errorf("содержимое базы = %v", parsed)
 	}
 	// повторный setup без флагов --yes: сохраняет существующие значения
 	code = Run([]string{"setup", "--yes"})
 	if code != 0 {
 		t.Fatalf("повторный ares setup exit = %d", code)
 	}
-	data, _ = os.ReadFile(dotEnv)
-	parsed = config.ParseDotEnv(string(data))
+	parsed = settingsDBValues(t, settingsDir)
 	if parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" || parsed["AI_API_KEY"] != "sk-setup-key" || parsed["ARES_REASONING_EFFORT"] != "low" {
 		t.Errorf("повторный setup затёр существующие значения: %v", parsed)
 	}
+	// алиас ARES_API_KEY в базе: очистка ключа должна удалить оба алиаса
+	db, err := settings.Open(config.SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Set("ARES_API_KEY", "sk-setup-key"); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
 	// явная очистка ключа и reasoning effort флагами
 	code = Run([]string{"setup", "--api-key", "", "--reasoning-effort", "", "--yes"})
 	if code != 0 {
 		t.Fatalf("ares setup с очисткой exit = %d", code)
 	}
-	data, _ = os.ReadFile(dotEnv)
-	parsed = config.ParseDotEnv(string(data))
-	if parsed["AI_API_KEY"] != "" || parsed["ARES_REASONING_EFFORT"] != "" {
-		t.Errorf("ключ/effort не очищены: %v", parsed)
+	parsed = settingsDBValues(t, settingsDir)
+	if _, ok := parsed["AI_API_KEY"]; ok {
+		t.Errorf("AI_API_KEY не удалён: %v", parsed)
 	}
-	if strings.Contains(string(data), "sk-setup-key") || strings.Contains(string(data), "ARES_REASONING_EFFORT=low") {
-		t.Errorf("старые значения остались в .env:\n%s", data)
+	if _, ok := parsed["ARES_API_KEY"]; ok {
+		t.Errorf("ARES_API_KEY не удалён: %v", parsed)
+	}
+	if parsed["ARES_REASONING_EFFORT"] != "" {
+		t.Errorf("effort не очищен: %v", parsed)
 	}
 	if parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" {
 		t.Errorf("прочие значения затёрты: %v", parsed)
@@ -660,13 +688,16 @@ func TestRolesAndSetupOutputMaskBaseURL(t *testing.T) {
 		t.Errorf("конфиг/роли потеряли сырой URL: %q / %q", cfg.BaseURL, rc.Role(rc.Primary).BaseURL)
 	}
 
-	// сводка ares setup: base_url замаскирован, в .env каталога настроек — сырой URL
+	// сводка ares setup: base_url замаскирован, в базе настроек — сырой URL
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(root)
 	t.Setenv("ARES_ROLES_FILE", "")
+	for _, key := range []string{"AI_API_KEY", "ARES_API_KEY", "ARES_PROVIDER", "ARES_BASE_URL", "ARES_MODEL", "ARES_REASONING_EFFORT", "ARES_LANG"} {
+		t.Setenv(key, "")
+	}
 	settingsDir := isolateSettings(t)
 	code := 0
 	out := captureStdout(t, func() {
@@ -681,12 +712,11 @@ func TestRolesAndSetupOutputMaskBaseURL(t *testing.T) {
 	if !strings.Contains(out, "https://***@proxy.example/v1") {
 		t.Errorf("сводка setup без замаскированного base_url: %s", out)
 	}
-	data, err := os.ReadFile(filepath.Join(settingsDir, ".env"))
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(settingsDir, ".env")); !os.IsNotExist(err) {
+		t.Errorf("ares setup не должен писать .env: err=%v", err)
 	}
-	if !strings.Contains(string(data), "ARES_BASE_URL="+rawBase) {
-		t.Errorf(".env должен хранить сырой URL:\n%s", data)
+	if got := settingsDBValues(t, settingsDir)["ARES_BASE_URL"]; got != rawBase {
+		t.Errorf("база настроек должна хранить сырой URL: %q", got)
 	}
 }
 

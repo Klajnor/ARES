@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"ares/internal/agent"
@@ -33,7 +32,8 @@ func t(key string, args ...any) string {
 }
 
 // resolveSettings определяет каталог настроек (обычно ~/.ares), переносит туда старые настройки
-// из корня репозитория ARES и загружает .env. ARES_HOME читается только из окружения процесса.
+// из корня репозитория ARES и загружает базу настроек ares.db (legacy .env импортируется при
+// пустой базе). ARES_HOME читается только из окружения процесса.
 // При ошибке переноса возвращает rootDir (фолбэк по-старому, чтобы не потерять данные).
 func resolveSettings(rootDir string, env map[string]string) string {
 	res := config.ApplySettings(rootDir, env, "")
@@ -42,8 +42,8 @@ func resolveSettings(rootDir string, env map[string]string) string {
 	} else if len(res.Adopted) > 0 {
 		fmt.Fprintf(os.Stderr, t("cli.notice.settingsAdopted")+"\n", security.Redact(res.SettingsDir), security.Redact(rootDir), strings.Join(res.Adopted, ", "))
 	}
-	if res.DotEnvErr != nil {
-		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(res.DotEnvErr.Error()))
+	if res.SettingsErr != nil {
+		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(res.SettingsErr.Error()))
 	}
 	return res.SettingsDir
 }
@@ -61,9 +61,9 @@ func ensureSettings(rootDir, settingsDir string) (string, string) {
 
 // Run выполняет CLI-команду и возвращает код выхода.
 func Run(args []string) int {
-	// Настройки (.env, data, roles.json) живут в каталоге настроек (обычно ~/.ares), поэтому
-	// бинарник можно запускать из любой папки. .env загружается до обработки команд
-	// (включая --help и запуск без аргументов), чтобы ARES_LANG из .env влиял на справку.
+	// Настройки (ares.db, data, roles.json) живут в каталоге настроек (обычно ~/.ares), поэтому
+	// бинарник можно запускать из любой папки. База настроек загружается до обработки команд
+	// (включая --help и запуск без аргументов), чтобы ARES_LANG из неё влиял на справку.
 	env := config.OSEnv()
 	rootDir := config.ResolveRootDir(env)
 	settingsDir := resolveSettings(rootDir, env)
@@ -301,7 +301,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		return fail(t("cli.error.taskRequired"))
 	}
 
-	// Если .env отсутствует/пуст — мастер подключения (в терминале) или ошибка с подсказкой ares setup.
+	// Если база настроек пуста (и нет legacy .env) — мастер подключения (в терминале) или ошибка с подсказкой ares setup.
 	// В JSON-режиме stdout зарезервирован под JSONL, поэтому мастер пишет в stderr.
 	wizardOut := os.Stdout
 	if jsonMode {
@@ -497,7 +497,7 @@ func formatProjectCLI(p storage.Project, full bool) string {
 
 func runProjects(args []string, rootDir, settingsDir string) int {
 	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
-	if err := config.LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
+	if err := config.LoadSettings(settingsDir, rootDir); err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
@@ -715,7 +715,7 @@ func runSetup(args []string, rootDir, settingsDir string) int {
 	if effort == "" {
 		effort = i18n.T(lang, "cli.setup.effortUnset")
 	}
-	fmt.Println(i18n.T(lang, "cli.setup.saved", filepath.Join(settingsDir, ".env")))
+	fmt.Println(i18n.T(lang, "cli.setup.saved", config.SettingsDBPath(settingsDir)))
 	fmt.Println(i18n.T(lang, "cli.setup.savedLine", answers.Provider, security.MaskURL(answers.BaseURL), answers.Model, keyState, effort))
 	return 0
 }
@@ -735,7 +735,7 @@ func runRoles(args []string, rootDir, settingsDir string) int {
 		}
 	}
 	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
-	if err := config.LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
+	if err := config.LoadSettings(settingsDir, rootDir); err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	env := config.OSEnv()

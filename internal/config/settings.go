@@ -12,6 +12,14 @@ import (
 // SettingsDirName — имя каталога настроек пользователя (~/.ares).
 const SettingsDirName = ".ares"
 
+// SettingsDBName — имя SQLite-файла настроек в каталоге настроек.
+const SettingsDBName = "ares.db"
+
+// SettingsDBPath возвращает путь к SQLite-базе настроек в settingsDir.
+func SettingsDBPath(settingsDir string) string {
+	return filepath.Join(settingsDir, SettingsDBName)
+}
+
 // legacySettings — элементы старых настроек, которые лежали в корне репозитория ARES.
 // Порядок важен: .env, roles.json, data.
 var legacySettings = []string{".env", "roles.json", "data"}
@@ -189,13 +197,14 @@ type SettingsResult struct {
 	Adopted []string
 	// AdoptErr — ошибка переноса старых настроек.
 	AdoptErr error
-	// DotEnvErr — ошибка чтения/загрузки .env.
-	DotEnvErr error
+	// SettingsErr — ошибка чтения/загрузки базы настроек (ares.db).
+	SettingsErr error
 }
 
 // ApplySettings — единый порядок инициализации настроек для всех интерфейсов (CLI/TUI/web):
 // определить каталог настроек (preferred → ARES_HOME → ~/.ares), перенести старые настройки
-// из корня репозитория ARES и загрузить .env. ARES_HOME читается только из окружения процесса.
+// из корня репозитория ARES и загрузить базу настроек (с разовым импортом legacy .env).
+// ARES_HOME читается только из окружения процесса.
 func ApplySettings(rootDir string, env map[string]string, preferred string) SettingsResult {
 	target := strings.TrimSpace(preferred)
 	if target == "" {
@@ -210,6 +219,6 @@ func ApplySettings(rootDir string, env map[string]string, preferred string) Sett
 	} else {
 		res.Adopted = adopted
 	}
-	res.DotEnvErr = LoadSettingsDotEnv(res.SettingsDir, rootDir)
+	res.SettingsErr = LoadSettings(res.SettingsDir, rootDir)
 	return res
 }

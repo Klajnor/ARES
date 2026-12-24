@@ -54,8 +54,8 @@ Usage:
                                          project registry (source folders for tasks; $ARES_DATA_DIR/projects.json)
   ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K]
              [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]
-                                         connection wizard: creates/updates .env in the settings dir
-                                         (~/.ares; ARES_HOME overrides)
+                                         connection wizard: writes settings to the SQLite DB
+                                         (~/.ares/ares.db; ARES_HOME overrides)
   ares roles [--json]                    show roles: primary, models, tools, delegation, source
   ares version                           version, commit, Repository, Upstream
   ares --help                            this help
@@ -86,16 +86,18 @@ ARES_LANG (en|ru, default en), ARES_WORKER_MODEL, ARES_REVIEWER_MODEL, ARES_VERY
 ARES_<ROLE>_PROVIDER / ARES_<ROLE>_MODEL / ARES_<ROLE>_BASE_URL / ARES_<ROLE>_API_KEY /
 ARES_<ROLE>_REASONING_EFFORT, ARES_DATA_DIR, ARES_KNOWLEDGE_DIR, ARES_WORKSPACE,
 ARES_MAX_STEPS, ARES_PORT, ARES_HOST, ARES_HOME, ARES_ROLES_FILE, ARES_GITHUB_REPO,
-ARES_UPSTREAM_REPO. .env is loaded from the settings dir (~/.ares; ARES_HOME overrides), with the
-ARES repository root .env as a fallback for keys still missing there.
+ARES_UPSTREAM_REPO. Settings are stored in the SQLite DB <settingsDir>/ares.db (~/.ares/ares.db;
+ARES_HOME overrides); process environment variables override stored settings, and stored settings
+override a legacy .env imported once into an empty DB (legacy .env files are then ignored).
 
-If .env is missing or empty (no KEY=VALUE pairs), the connection wizard starts in a terminal;
-in non-interactive mode it fails with a hint to run "ares setup".
+If the settings DB is empty (and there is no non-empty legacy .env), the connection wizard starts
+in a terminal; in non-interactive mode it fails with a hint to run "ares setup".
 
 Roles are configured by roles.json (ARES_ROLES_FILE → <settingsDir>/roles.json →
 <dataDir>/roles.json; example — roles.example.json); without the file built-in roles are used.
 Legacy settings (.env, roles.json, data) found in the ARES repository root are copied into the
-settings dir on first run (only items missing there).`,
+settings dir on first run (only items missing there); a legacy .env is imported into the DB once
+when the DB has no rows (settings dir values win over the repository root).`,
 		"util.truncated":             "… (truncated %d chars) …",
 		"cli.error.prefix":           "Error: %s",
 		"cli.warn.prefix":            "Warning: %s",
@@ -176,8 +178,8 @@ settings dir on first run (only items missing there).`,
 		"storage.task.corrupted":        "corrupted task %s: %v",
 		"setup.error.provider":          "invalid provider %q (available: openai, anthropic)",
 		"setup.error.effort":            "invalid reasoning effort %q (available: low, medium, high or empty)",
-		"setup.error.dir":               "%s is a directory, not a .env file",
-		"setup.error.dotEnvEmpty":       ".env is missing or empty (no KEY=VALUE pairs). Run ARES in a terminal or run: ares setup",
+		"setup.error.dir":               "%s is a directory",
+		"setup.error.dotEnvEmpty":       "Settings are not configured (empty settings DB and no legacy .env). Run ARES in a terminal or run: ares setup",
 		"setup.ask.language":            "Language / Язык [en/ru] (%s): ",
 		"setup.ask.languageInvalid":     "Invalid language %q: enter en or ru.\n",
 		"setup.ask.provider":            "LLM provider [1 — OpenAI-compatible (DeepSeek/OpenAI/Ollama/other URL), 2 — Anthropic] (%s): ",
@@ -263,6 +265,7 @@ settings dir on first run (only items missing there).`,
 		"doctor.workspace":           "Workspace: %s",
 		"doctor.dataDir":             "Data dir: %s (%s)",
 		"doctor.settingsDir":         "Settings dir: %s",
+		"doctor.settingsDB":          "Settings DB: %s",
 		"doctor.knowledgeDir":        "Knowledge dir: %s (%s)",
 		"doctor.exists":              "exists",
 		"doctor.missing":             "missing",
@@ -503,8 +506,8 @@ Examples:
                                          реестр проектов (папки с исходниками для задач; $ARES_DATA_DIR/projects.json)
   ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K]
              [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]
-                                         мастер подключения: создаёт/обновляет .env в каталоге настроек
-                                         (~/.ares; переопределяется ARES_HOME)
+                                         мастер подключения: пишет настройки в SQLite-базу
+                                         (~/.ares/ares.db; переопределяется ARES_HOME)
   ares roles [--json]                    показать роли: primary, модели, тулы, делегирование, источник
   ares version                           версия, коммит, Repository, Upstream
   ares --help                            эта справка
@@ -535,16 +538,19 @@ ARES_LANG (en|ru, по умолчанию en), ARES_WORKER_MODEL, ARES_REVIEWER_
 ARES_<ROLE>_PROVIDER / ARES_<ROLE>_MODEL / ARES_<ROLE>_BASE_URL / ARES_<ROLE>_API_KEY /
 ARES_<ROLE>_REASONING_EFFORT, ARES_DATA_DIR, ARES_KNOWLEDGE_DIR, ARES_WORKSPACE,
 ARES_MAX_STEPS, ARES_PORT, ARES_HOST, ARES_HOME, ARES_ROLES_FILE, ARES_GITHUB_REPO,
-ARES_UPSTREAM_REPO. .env загружается из каталога настроек (~/.ares; переопределяется ARES_HOME), а
-.env из корня репозитория АРЭС — фолбэк для ещё не заданных ключей.
+ARES_UPSTREAM_REPO. Настройки хранятся в SQLite-базе <settingsDir>/ares.db (~/.ares/ares.db;
+переопределяется ARES_HOME); переменные окружения процесса важнее сохранённых настроек, а
+сохранённые настройки важнее legacy .env, импортируемого один раз в пустую базу (далее .env
+игнорируется).
 
-Если .env отсутствует или пуст (нет ни одной пары KEY=VALUE), в терминале запускается мастер
+Если база настроек пуста (и нет непустого legacy .env), в терминале запускается мастер
 подключения; в неинтерактивном режиме — ошибка с подсказкой выполнить «ares setup».
 
 Роли настраиваются файлом roles.json (ARES_ROLES_FILE → <settingsDir>/roles.json →
 <dataDir>/roles.json; пример — roles.example.json); без файла — встроенные роли. Старые настройки
 (.env, roles.json, data), найденные в корне репозитория АРЭС, копируются в каталог настроек при
-первом запуске (только отсутствующие там элементы).`,
+первом запуске (только отсутствующие там элементы); legacy .env один раз импортируется в базу
+настроек, пока в ней нет строк (значения из каталога настроек важнее корня репозитория).`,
 		"util.truncated":             "… (усечено %d симв.) …",
 		"cli.error.prefix":           "Ошибка: %s",
 		"cli.warn.prefix":            "Предупреждение: %s",
@@ -625,8 +631,8 @@ ARES_UPSTREAM_REPO. .env загружается из каталога настр
 		"storage.task.corrupted":        "повреждённая задача %s: %v",
 		"setup.error.provider":          "некорректный провайдер %q (доступны: openai, anthropic)",
 		"setup.error.effort":            "некорректный reasoning effort %q (доступны: low, medium, high или пусто)",
-		"setup.error.dir":               "%s — это каталог, а не файл .env",
-		"setup.error.dotEnvEmpty":       ".env пуст или не настроен (нет ни одной пары KEY=VALUE). Запустите АРЭС в терминале или выполните: ares setup",
+		"setup.error.dir":               "%s — это каталог",
+		"setup.error.dotEnvEmpty":       "Настройки не заданы (пустая база настроек и нет legacy .env). Запустите АРЭС в терминале или выполните: ares setup",
 		"setup.ask.language":            "Language / Язык [en/ru] (%s): ",
 		"setup.ask.languageInvalid":     "Некорректный язык %q: введите en или ru.\n",
 		"setup.ask.provider":            "Провайдер LLM [1 — OpenAI-совместимый (DeepSeek/OpenAI/Ollama/другой URL), 2 — Anthropic] (%s): ",
@@ -712,6 +718,7 @@ ARES_UPSTREAM_REPO. .env загружается из каталога настр
 		"doctor.workspace":           "Workspace: %s",
 		"doctor.dataDir":             "Каталог данных: %s (%s)",
 		"doctor.settingsDir":         "Каталог настроек: %s",
+		"doctor.settingsDB":          "База настроек: %s",
 		"doctor.knowledgeDir":        "Хранилище знаний: %s (%s)",
 		"doctor.exists":              "есть",
 		"doctor.missing":             "нет",

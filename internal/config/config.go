@@ -1,4 +1,4 @@
-// Package config загружает настройки ARES из окружения и .env.
+// Package config загружает настройки ARES из окружения и базы настроек (ares.db; legacy .env импортируется).
 package config
 
 import (
@@ -80,7 +80,7 @@ type Config struct {
 	CompactKeepTokens int
 	// Lang — язык интерфейса/дефолтных промптов: "en" (default) | "ru" (ARES_LANG).
 	Lang string
-	// SettingsDir — каталог настроек пользователя (обычно ~/.ares): .env, data, roles.json.
+	// SettingsDir — каталог настроек пользователя (обычно ~/.ares): ares.db, data, roles.json.
 	SettingsDir string
 	Roles       map[RoleName]RoleModelConfig
 }

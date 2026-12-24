@@ -16,11 +16,16 @@ written by the agent itself.
 
 ## Basis and license
 ARES is based on Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.): Pi's base mechanisms
-are reimplemented from scratch in Go (standard library only; no Pi code is used). ARES is MIT-licensed
+are reimplemented from scratch in Go (no cgo; the only third-party Go module is the pure-Go SQLite driver
+`modernc.org/sqlite`; no Pi code is used). ARES is MIT-licensed
 (`LICENSE`); `readme.md` must honestly attribute Pi in both languages (what was ported, what was not).
 
 ## Stack and commands
-- Go 1.27, standard library only, no cgo, no third-party dependencies (`go.mod`: `module ares`).
+- Go 1.27, `go.mod`: `module ares`. Invariant: a portable single Go binary — no cgo, no runtime dependencies
+  on the user machine (standard library plus the pure-Go SQLite driver; no external DLLs/services). The only
+  third-party Go module is `modernc.org/sqlite` (pure Go, no cgo) plus its indirect deps in
+  `go.mod`/`go.sum`; Go modules are downloaded into the module cache at build time (a first build needs the
+  network or a populated cache), never at runtime.
 - On this machine Go lives in `C:\Program Files\Go\bin` (not always in PATH):
   `$env:Path = "C:\Program Files\Go\bin;$env:Path"`.
 - `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .`.
@@ -33,7 +38,7 @@ are reimplemented from scratch in Go (standard library only; no Pi code is used)
   Run: `go run ./cmd/ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--mode text|json]` (`--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
   RPC: `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]` — long-lived JSONL on stdin/stdout: requests `{id?, type, message?, title?}` with `type` = `prompt` | `abort` | `get_state` | `new_session` | `shutdown`; replies `{id?, type:"response", command, success, data?, error?}` plus agent events as separate JSON lines; `prompt` while busy replays `busy`, `shutdown` ends the process.
   Projects: `ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects remove <name>`.
-  Connection wizard: `go run ./cmd/ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K] [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]`.
+  Connection wizard: `go run ./cmd/ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K] [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]` (writes settings to the SQLite DB `~/.ares/ares.db`, prints its path; `.env` is no longer created/updated).
   Roles: `ares roles [--json]`. Version: `ares version` / `--version`. Help: `--help`.
   Agent tools (for self-setup): `evolution_setup({action:"status"|"install", component?})` (ARES sources + Go SDK),
   `go_sdk({action:"status"|"install", version?})` (Go SDK only), plus `doctor`/`setup-go`/`setup-src` for humans.
@@ -157,7 +162,19 @@ are reimplemented from scratch in Go (standard library only; no Pi code is used)
   treated as a terminal; char device on Unix), raw mode (`MakeRaw`/`Restore`), `Size`, and the key decoder
   (`Decoder`: runes/UTF-8, Ctrl bytes, CSI/SS3 arrows and Home/End/PgUp/PgDn/Delete, xterm modifiers,
   kitty `CSI u`, bracketed paste; Enter arrives as CR, LF is Ctrl+J).
-- `internal/config/` — env + own `.env` parser (never overrides existing env), global settings
+- `internal/settings/` — SQLite settings store (`modernc.org/sqlite`, pure Go, no cgo): `Open(path)` creates/opens
+  `<settings dir>/ares.db` (`config.SettingsDBPath(settingsDir) = <settingsDir>/ares.db`, `SettingsDBName =
+  "ares.db"`; `ARES_HOME` overrides the settings dir; file created 0600, table
+  `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)`, `busy_timeout(5000)`), `Close`, `Path`,
+  `Get`/`Set`/`SetMany` (transactional upsert)/`Delete`/`All`; empty keys rejected. Process env (`AI_API_KEY`,
+  `ARES_*`) overrides stored settings; `ares.db` is the settings file to back up (`roles.json` stays a file,
+  `data`/`knowledge` dirs unchanged).
+- `internal/config/` — env + own `.env` parser (used for the one-time legacy import; never overrides existing
+  env), settings DB loading `LoadSettings(settingsDir, rootDir)`: opens `<settingsDir>/ares.db`; while the DB
+  has no rows, imports a legacy `.env` from rootDir then settingsDir once (settingsDir values win) and ignores
+  `.env` afterwards; exports stored values into the process env without overriding it (process env > DB >
+  imported legacy `.env`), files `.env` are left untouched. `ApplySettings` adopts legacy `.env`, `roles.json`,
+  `data` from the repo root into the settings dir, then calls `LoadSettings` (`SettingsErr`). Global settings
   (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits,
   context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000),
   ARES root and sources dir lookup. `SrcDir(env)` = `ARES_SRC_DIR` → `<settings dir>/src`
@@ -169,10 +186,15 @@ are reimplemented from scratch in Go (standard library only; no Pi code is used)
 - `internal/i18n/` — English (default) and Russian catalogs; `ARES_LANG` (`en` default | `ru`; unknown → `en`);
   `T(lang, key, args...)`. CLI/help/events/wizard/roles output/config-role validation/default role prompts
   are localized; tool descriptions and tool error texts are currently English/Russian only as written.
-- `internal/setup/` — connection wizard and `.env` writer (`.env` is "empty" when missing, size 0, or no
-  KEY=VALUE pairs). Interactive in a terminal, non-interactive otherwise (`ares setup --yes` / flags);
-  `run` triggers the wizard on empty `.env` only in a terminal and otherwise fails with a hint to run `ares setup`.
-  Existing unrelated `.env` lines are preserved.
+- `internal/setup/` — connection wizard and settings DB writer: reads existing values from the DB (fallback
+  to legacy `.env` when the DB is empty) and writes `ARES_PROVIDER`, `ARES_BASE_URL`, `ARES_MODEL`,
+  `ARES_LANG`, `AI_API_KEY` (and the `ARES_API_KEY` alias when present), `ARES_REASONING_EFFORT` into the DB,
+  preserving unrelated stored keys; `.env` is no longer written/updated. Clearing the key (`--api-key ""` or
+  `-` in the wizard) deletes both `AI_API_KEY` and `ARES_API_KEY` from the DB. `IsEmptySettings` is true when
+  the DB has no rows and the legacy `.env` is missing/empty (size 0 or no KEY=VALUE pairs); `EnsureConfigured`
+  imports a non-empty legacy `.env` into the empty DB. Interactive in a terminal, non-interactive otherwise
+  (`ares setup --yes` / flags); `run` triggers the wizard on empty settings only in a terminal and otherwise
+  fails with a hint to run `ares setup`.
 - `internal/llm/` — provider-neutral client: OpenAI-compatible `/chat/completions` and Anthropic
   `/v1/messages` (x-api-key, anthropic-version 2023-06-01, system field, tools `{name, description, input_schema}`,
   content blocks text/tool_use/thinking, tool results as user `tool_result` blocks, thinking blocks with
@@ -199,7 +221,7 @@ are reimplemented from scratch in Go (standard library only; no Pi code is used)
   appends a compaction entry via `Storage.AddCompaction`; `maybeAutoCompact` triggers when estimated system
   prompt + history exceed `ContextWindow - CompactReserve` and at least two non-summary messages exist,
   compaction errors are ignored; `CompactionResult`).
-- `internal/storage/` — file storage, no SQLite: `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename,
+- `internal/storage/` — file storage for sessions/projects/tasks (JSON/JSONL; settings use SQLite via `internal/settings`): `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename,
   carries `leaf_id` = active branch tip), `<id>.jsonl` (`tree.go`: append O_APPEND, 16 MB scanner, broken lines
   skipped; each line is an envelope `{type:"message", id, parent_id, timestamp, message}` or
   `{type:"compaction", id, parent_id, timestamp, summary, first_kept_id, tokens_before}`; `AddMessage` sets
@@ -388,7 +410,8 @@ roles; `delegate` is reserved. Default tool matrix:
   crashing the server. Only the configured host is bound (default loopback), no auth — local interface.
 - Doctor (`ares doctor [--json]`): `go_sdk` (`SDKStatus`: found/suitable/path/version/source/required/
   install_dir/sdk_dir/expected_binary), `sources` (dir/present/is_repo), git, config (masked base URL, key
-  presence only), roles (source/primary/validation), workspace, data/knowledge dirs, integration tool count,
+  presence only, `settings_db` = path of the settings DB), roles (source/primary/validation), workspace,
+  data/knowledge dirs, settings dir, settings DB path, integration tool count,
   build version/provenance; localized; exit 1 when critical (no suitable Go SDK, no git, invalid roles);
   missing sources are not critical (hint `ares setup-src`), a missing/unsuitable Go SDK hints `ares setup-go`.
   Go is detected via `sdk.DetectFor(rootDir)` (`doctorDetectGo` test hook) — the same first SUITABLE Go as
@@ -396,8 +419,9 @@ roles; `delegate` is reserved. Default tool matrix:
   green after `ares setup-go` even when PATH still has an older Go; the required version comes from
   `sdk.RequiredVersionFor(rootDir)` and messages have separate RU/EN variants for an unknown requirement
   (`doctor.goMissingNoReq`/`doctor.goUnsuitableNoReq`/`doctor.goRequiredNoReq`, no «Go >= not determined»).
-- Empty `.env` handling for TUI/web/run: `setup.EnsureConfigured` starts the wizard only on a real terminal
-  and otherwise fails with a hint to run `ares setup`.
+- Empty settings handling for TUI/web/run: `setup.EnsureConfigured` starts the wizard when the settings DB is
+  empty (and there is no non-empty legacy `.env`) only on a real terminal and otherwise fails with a hint to
+  run `ares setup`; a non-empty legacy `.env` is imported into the empty DB instead.
 
 ## Projects and tasks
 - **Projects** (`$ARES_DATA_DIR/projects.json`, atomic write, mutex): `name` (slug `[a-z0-9_-]`),
@@ -502,7 +526,12 @@ registered integration tools/prompts.
   TUI, setup wizard, web UI dictionaries and web API errors, doctor, setup-go and role prompts. Tool
   descriptions/JSON schemas may stay English; tool error texts are partially localized (stage 3 candidate).
 
-## Environment (see `.env.example`)
+## Settings DB and environment (see `.env.example`)
+Settings are stored in the SQLite DB `<settings dir>/ares.db` (`~/.ares/ares.db`; `ARES_HOME` overrides the
+settings dir; `config.SettingsDBPath`), table `settings(key, value)`; `ares setup`/the wizard writes there;
+`ares.db` is the settings file to back up. Process environment variables listed below override stored
+settings; a legacy `.env` (settings dir, then repo root; settings dir wins) is imported once when the DB has
+no rows and ignored afterwards; `roles.json` remains a file, `data`/`knowledge` dirs are unchanged.
 `AI_API_KEY` (or `ARES_API_KEY`; optional — empty = no auth header), `ARES_PROVIDER` (`openai` default |
 `anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
 `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, default 120),
@@ -521,10 +550,14 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 Go SDK bootstrap knobs: `ARES_GO_DL_URL` (download base, default `https://go.dev/dl`, mirrors/tests),
 `ARES_GO_SDK_DIR` (parent of `go/` override; default `ARES_HOME`/`~/.ares` → `~/.ares/go`),
 `ARES_GO_NO_PATH=1` (do not modify PATH, tests).
-`.env` in the ARES root is loaded without overriding existing env; `.env` and `roles.json` are not committed.
+Settings live in `~/.ares/ares.db`; a legacy `.env` is only imported once into an empty DB and is never
+written by `ares setup`; `.env` and `roles.json` are not committed.
 
 ## Tests
-`*_test.go` with `testing`, no network (httptest/temp dirs; local git/go): config/.env/lang, i18n en/ru,
+`*_test.go` with `testing`, no network (httptest/temp dirs; local git/go): settings DB (`internal/settings`:
+SQLite file/table creation, round-trip, empty-key rejection, persistence across reopen, concurrent access),
+config/settings DB loading (legacy `.env` import once with settings-dir precedence, non-empty DB ignores
+`.env`, process env overrides DB, missing files), language, i18n en/ru,
 LLM client (OpenAI + Anthropic request/response mapping, tool loop, empty key, 401/403 hints, timeout on
 hung body, fallback ids, usage incl. reasoning/cache; streaming OpenAI/Anthropic SSE text/tool-call/thinking/
 usage deltas, plain-JSON fallback, HTTP error, timeout), storage (sessions/messages/cascade/broken lines/
@@ -536,7 +569,8 @@ push target), buildinfo (fallback, masking), configurable roles (defaults, merge
 replace_defaults, `"*"`, unknown tool, delegate_to incl. `[]`, max_delegation_depth 1/2, env priority,
 api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation, llm_timeout resolution/validation),
 setup wizard (interactive fake
-stdin/out, non-interactive, flags, .env preservation, language), CLI (`roles`, help, version masking,
+stdin/out, non-interactive, flags, DB write, unrelated stored keys preserved, key clearing of
+`AI_API_KEY`/`ARES_API_KEY`, legacy `.env` import, language), CLI (`roles`, help, version masking,
 `--workspace`, summary formatter), web_fetch, usage_stats, orchestration (delegate, clean context, default
 matrix, models/providers, subagent errors, step limits, worker→reviewer→very-smart scenario, events,
 sessions, secret masking), TUI (command parsing, event formatting, NO_COLOR, fake stdin/out run with fake
@@ -557,8 +591,9 @@ on failure, missing/dir Go binary, PAX tar headers, PATH dedup/UTF-8 and PATH-fa
 requirement: `RequiredVersion` from go.mod, `RequiredVersionFor` falling back to the sources `go.mod`,
 `VersionAtLeast`, prefix release selection, `DetectFor` with an old Go and with no Go, `DetectFor` preferring
 a suitable standard candidate over an unsuitable Go in PATH, `Ensure` installing the required version when the
-found Go is old), doctor (JSON critical failures incl. `go_sdk.suitable`/`required`/`sdk_dir` and `sources`,
-masked URL, `DetectFor(rootDir)` wiring and suitable/unsuitable Go logic, text without a Go requirement),
+found Go is old), doctor (JSON critical failures incl. `go_sdk.suitable`/`required`/`sdk_dir`, `sources` and
+`config.settings_db`, masked URL, `DetectFor(rootDir)` wiring and suitable/unsuitable Go logic, text without a
+Go requirement and the Settings DB line),
 setup-go and setup-src with a fake download server / local git repository, go_sdk and evolution_setup tool
 status/role checks; config root (`SrcDir`, `ResolveRootDir` order incl. `~/.ares/src`), srcfetch (clone of a
 local repository and idempotency, non-empty foreign dir, bad URL cleanup, existing empty dir, no leftovers

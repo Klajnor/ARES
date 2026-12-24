@@ -168,7 +168,7 @@ type Runtime struct {
 }
 
 // New собирает рантайм: конфиг, роли, тулы, хранилище, проекты/workspace.
-// .env должен быть уже загружен вызывающим из каталога настроек (config.LoadSettingsDotEnv); мастер настройки запускают интерфейсы.
+// Настройки должны быть уже загружены вызывающим из каталога настроек (config.LoadSettings); мастер настройки запускают интерфейсы.
 func New(opts Options) (*Runtime, error) {
 	env := opts.Env
 	if env == nil {

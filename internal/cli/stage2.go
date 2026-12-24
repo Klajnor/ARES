@@ -206,7 +206,7 @@ func runWeb(args []string, rootDir, settingsDir string) int {
 		printErr(err)
 		return 1
 	}
-	if err := config.LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
+	if err := config.LoadSettings(settingsDir, rootDir); err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: parsed.workspace, Projects: parsed.projects, Env: config.OSEnv()})
@@ -246,6 +246,7 @@ type doctorConfigInfo struct {
 	HasAPIKey       bool   `json:"has_api_key"`
 	ReasoningEffort string `json:"reasoning_effort"`
 	Lang            string `json:"lang"`
+	SettingsDB      string `json:"settings_db"`
 }
 
 type doctorRolesInfo struct {
@@ -389,6 +390,7 @@ func buildDoctorReport(rootDir, settingsDir string, env map[string]string, cfg c
 			HasAPIKey:       cfg.APIKey != "",
 			ReasoningEffort: cfg.ReasoningEffort,
 			Lang:            lang,
+			SettingsDB:      config.SettingsDBPath(cfg.SettingsDir),
 		},
 		SettingsDir:  cfg.SettingsDir,
 		DataDir:      cfg.DataDir,
@@ -492,6 +494,7 @@ func formatDoctorText(rep doctorReport, lang string) string {
 		lines = append(lines, fmt.Sprintf("%s %s", mark(false), tr("doctor.rolesError", rep.Roles.Error)))
 	}
 	lines = append(lines, "  "+tr("doctor.settingsDir", rep.SettingsDir))
+	lines = append(lines, "  "+tr("doctor.settingsDB", rep.Config.SettingsDB))
 	lines = append(lines, "  "+tr("doctor.workspace", rep.Workspace))
 	existsLabel := func(ok bool) string {
 		if ok {
@@ -533,7 +536,7 @@ func runDoctor(args []string, rootDir, settingsDir string) int {
 		}
 	}
 	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
-	if err := config.LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
+	if err := config.LoadSettings(settingsDir, rootDir); err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	env := config.OSEnv()

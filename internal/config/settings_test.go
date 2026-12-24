@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"ares/internal/settings"
 )
 
 // writeGoMod создаёт go.mod с указанным модулем в dir.
@@ -312,8 +314,8 @@ func TestApplySettingsPreferred(t *testing.T) {
 	if res.AdoptErr != nil {
 		t.Errorf("AdoptErr = %v", res.AdoptErr)
 	}
-	if res.DotEnvErr != nil {
-		t.Errorf("DotEnvErr = %v", res.DotEnvErr)
+	if res.SettingsErr != nil {
+		t.Errorf("SettingsErr = %v", res.SettingsErr)
 	}
 	if want := []string{".env", "roles.json", "data"}; !reflect.DeepEqual(res.Adopted, want) {
 		t.Errorf("Adopted = %v, want %v", res.Adopted, want)
@@ -335,8 +337,8 @@ func TestApplySettingsAresHomeEnv(t *testing.T) {
 	if res.SettingsDir != home {
 		t.Errorf("SettingsDir = %q, want %q", res.SettingsDir, home)
 	}
-	if res.AdoptErr != nil || res.DotEnvErr != nil {
-		t.Errorf("AdoptErr=%v DotEnvErr=%v", res.AdoptErr, res.DotEnvErr)
+	if res.AdoptErr != nil || res.SettingsErr != nil {
+		t.Errorf("AdoptErr=%v SettingsErr=%v", res.AdoptErr, res.SettingsErr)
 	}
 	if want := []string{".env", "roles.json", "data"}; !reflect.DeepEqual(res.Adopted, want) {
 		t.Errorf("Adopted = %v, want %v", res.Adopted, want)
@@ -446,7 +448,7 @@ func TestAdoptLegacySettingsPartialCopyLeavesNoDestination(t *testing.T) {
 	assertNoAdoptResidue(t, settingsDir)
 }
 
-func TestLoadSettingsDotEnvPrecedence(t *testing.T) {
+func TestLoadSettingsLegacyImportPrecedence(t *testing.T) {
 	base := t.TempDir()
 	settingsDir := filepath.Join(base, "settings")
 	rootDir := filepath.Join(base, "repo")
@@ -471,8 +473,8 @@ func TestLoadSettingsDotEnvPrecedence(t *testing.T) {
 	unsetEnv(t, "ARES_TEST_SETTING_B")
 	t.Setenv("ARES_TEST_SETTING_BLOCKED", "from-env")
 
-	if err := LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
-		t.Fatalf("LoadSettingsDotEnv: %v", err)
+	if err := LoadSettings(settingsDir, rootDir); err != nil {
+		t.Fatalf("LoadSettings: %v", err)
 	}
 	checks := map[string]string{
 		"ARES_TEST_SETTING_A":       "from-settings",
@@ -485,9 +487,29 @@ func TestLoadSettingsDotEnvPrecedence(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
 	}
+	// Legacy .env импортирован в базу (включая ключ, перекрытый окружением) и не изменён.
+	if _, err := os.Stat(SettingsDBPath(settingsDir)); err != nil {
+		t.Fatalf("база настроек должна быть создана импортом legacy .env: %v", err)
+	}
+	db, err := settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	all, err := db.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all["ARES_TEST_SETTING_A"] != "from-settings" || all["ARES_TEST_SETTING_WIN"] != "from-settings" ||
+		all["ARES_TEST_SETTING_B"] != "from-root" || all["ARES_TEST_SETTING_BLOCKED"] != "from-root" {
+		t.Errorf("импорт в базу = %v", all)
+	}
+	if data, err := os.ReadFile(filepath.Join(settingsDir, ".env")); err != nil || string(data) != settingsEnv {
+		t.Errorf("legacy .env изменён: %q, %v", data, err)
+	}
 }
 
-func TestLoadSettingsDotEnvMissingFiles(t *testing.T) {
+func TestLoadSettingsDBAndPrecedence(t *testing.T) {
 	base := t.TempDir()
 	settingsDir := filepath.Join(base, "settings")
 	rootDir := filepath.Join(base, "repo")
@@ -496,15 +518,142 @@ func TestLoadSettingsDotEnvMissingFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
-		t.Errorf("отсутствующие .env не ошибка: %v", err)
+	// Непустая база: legacy .env игнорируется целиком.
+	if err := os.WriteFile(filepath.Join(settingsDir, ".env"), []byte("ARES_TEST_DB_FROM_FILE=from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootDir, ".env"), []byte("ARES_TEST_DB_ROOT_FILE=from-root-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMany(map[string]string{
+		"ARES_TEST_DB_VALUE":   "from-db",
+		"ARES_TEST_DB_BLOCKED": "from-db",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	unsetEnv(t, "ARES_TEST_DB_VALUE")
+	unsetEnv(t, "ARES_TEST_DB_FROM_FILE")
+	unsetEnv(t, "ARES_TEST_DB_ROOT_FILE")
+	t.Setenv("ARES_TEST_DB_BLOCKED", "from-env")
+
+	if err := LoadSettings(settingsDir, rootDir); err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	if got := os.Getenv("ARES_TEST_DB_VALUE"); got != "from-db" {
+		t.Errorf("ARES_TEST_DB_VALUE = %q, want from-db", got)
+	}
+	if got := os.Getenv("ARES_TEST_DB_BLOCKED"); got != "from-env" {
+		t.Errorf("окружение процесса должно быть важнее базы: %q", got)
+	}
+	if _, ok := os.LookupEnv("ARES_TEST_DB_FROM_FILE"); ok {
+		t.Error("непустая база должна игнорировать legacy .env settingsDir")
+	}
+	if _, ok := os.LookupEnv("ARES_TEST_DB_ROOT_FILE"); ok {
+		t.Error("непустая база должна игнорировать legacy .env rootDir")
+	}
+}
+
+func TestLoadSettingsMissing(t *testing.T) {
+	base := t.TempDir()
+	settingsDir := filepath.Join(base, "settings")
+	rootDir := filepath.Join(base, "repo")
+	for _, dir := range []string{settingsDir, rootDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := LoadSettings(settingsDir, rootDir); err != nil {
+		t.Errorf("отсутствующие база и .env не ошибка: %v", err)
+	}
+	// Read-only команды не должны создавать базу (и каталоги) при пустых настройках.
+	for _, dir := range []string{settingsDir, rootDir} {
+		if _, err := os.Stat(SettingsDBPath(dir)); !os.IsNotExist(err) {
+			t.Errorf("LoadSettings не должна создавать %s: err=%v", SettingsDBPath(dir), err)
+		}
+	}
+	// Отсутствующий каталог настроек тоже не создаётся.
+	missingDir := filepath.Join(base, "missing", "settings")
+	if err := LoadSettings(missingDir, rootDir); err != nil {
+		t.Errorf("отсутствующий каталог настроек: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "missing")); !os.IsNotExist(err) {
+		t.Errorf("LoadSettings не должна создавать каталог настроек: err=%v", err)
 	}
 	// Один и тот же каталог (rootDir == settingsDir) — тоже без ошибки.
-	if err := LoadSettingsDotEnv(settingsDir, settingsDir); err != nil {
+	if err := LoadSettings(settingsDir, settingsDir); err != nil {
 		t.Errorf("совпадающие каталоги: %v", err)
 	}
 	// Пустые каталоги.
-	if err := LoadSettingsDotEnv("", ""); err != nil {
+	if err := LoadSettings("", ""); err != nil {
 		t.Errorf("пустые пути: %v", err)
+	}
+	// Испорченная база (не SQLite) — ошибка открытия/чтения.
+	corruptDir := filepath.Join(base, "corrupt")
+	if err := os.MkdirAll(corruptDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(SettingsDBPath(corruptDir), []byte("not a sqlite database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadSettings(corruptDir, ""); err == nil {
+		t.Error("испорченная база должна давать ошибку")
+	}
+	// .env — это каталог: ошибка чтения legacy .env возвращается.
+	envDirSettings := filepath.Join(base, "envdir-settings")
+	envDirRoot := filepath.Join(base, "envdir-root")
+	for _, dir := range []string{envDirSettings, envDirRoot} {
+		if err := os.MkdirAll(filepath.Join(dir, ".env"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := LoadSettings(envDirSettings, ""); err == nil {
+		t.Error(".env-каталог в settingsDir должен давать ошибку")
+	}
+	if _, err := os.Stat(SettingsDBPath(envDirSettings)); !os.IsNotExist(err) {
+		t.Error("при ошибке чтения .env база не должна создаваться")
+	}
+	if err := LoadSettings(envDirSettings, envDirRoot); err == nil {
+		t.Error(".env-каталог в rootDir должен давать ошибку")
+	}
+}
+
+func TestLoadSettingsEmptyDBWithLegacyEnvImports(t *testing.T) {
+	base := t.TempDir()
+	settingsDir := filepath.Join(base, "settings")
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Пустая (0 строк) существующая база + legacy .env → импорт при загрузке.
+	db, err := settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if err := os.WriteFile(filepath.Join(settingsDir, ".env"), []byte("ARES_TEST_EMPTYDB_KEY=from-legacy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unsetEnv(t, "ARES_TEST_EMPTYDB_KEY")
+	if err := LoadSettings(settingsDir, ""); err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	if got := os.Getenv("ARES_TEST_EMPTYDB_KEY"); got != "from-legacy" {
+		t.Errorf("ARES_TEST_EMPTYDB_KEY = %q, want from-legacy", got)
+	}
+	db, err = settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	all, err := db.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all["ARES_TEST_EMPTYDB_KEY"] != "from-legacy" {
+		t.Errorf("импорт в пустую базу = %v", all)
 	}
 }
