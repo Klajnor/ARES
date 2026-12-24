@@ -856,7 +856,7 @@ func (a *fsApp) addBlock(b block) {
 
 // addError добавляет блок ошибки (приложение продолжает работу).
 func (a *fsApp) addError(err error) {
-	a.addBlock(block{kind: blockError, text: a.tr("tui.error", security.Redact(err.Error()))})
+	a.addBlock(block{kind: blockError, text: a.tr("tui.error", security.MaskURLs(security.Redact(err.Error())))})
 }
 
 // runCommand выполняет слеш-команду. Команды-диалоги (/help, /sessions, /use
@@ -890,6 +890,24 @@ func (a *fsApp) runCommand(cmd Command) {
 		a.cmdFavorite(cmd.Arg)
 	case "task":
 		a.cmdTask(cmd.Arg)
+	case "settings":
+		a.cmdSettings()
+	case "model":
+		a.cmdModel(cmd.Arg)
+	case "thinking":
+		a.cmdThinking(cmd.Arg)
+	case "login":
+		a.cmdLogin(cmd.Arg)
+	case "logout":
+		a.cmdLogout()
+	case "session":
+		a.cmdSession()
+	case "name":
+		a.cmdName(cmd.Arg)
+	case "export":
+		a.cmdExport(cmd.Arg)
+	case "hotkeys":
+		a.cmdHotkeys()
 	case "fork":
 		a.cmdFork()
 	case "clone":

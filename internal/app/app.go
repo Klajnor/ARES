@@ -16,6 +16,7 @@ import (
 	"ares/internal/i18n"
 	"ares/internal/roles"
 	"ares/internal/security"
+	"ares/internal/settings"
 	"ares/internal/storage"
 	"ares/internal/tools"
 	"ares/internal/tools/builtin"
@@ -274,6 +275,117 @@ func New(opts Options) (*Runtime, error) {
 		httpClient:   opts.HTTPClient,
 		extraPrompts: integrations.Prompts(),
 	}, nil
+}
+
+// PersistSettings записывает изменения настроек в SQLite-базу настроек (config.SettingsDBPath(r.SettingsDir))
+// одной транзакцией (updates/delete), применяет их к окружению процесса (os.Setenv/os.Unsetenv и r.Env),
+// затем перечитывает Config и Roles (roles.json + env) — новые настройки действуют со следующего хода.
+// Config/Roles сначала валидируются на объединённом env (процесс env важнее r.Env; r.Env заполняет
+// пробелы); БД и env меняются только после успешной валидации, ошибка откатывает env и не оставляет
+// частичных изменений.
+func (r *Runtime) PersistSettings(updates map[string]string, deletes []string) error {
+	if strings.TrimSpace(r.SettingsDir) == "" {
+		return errors.New("app: пустой каталог настроек")
+	}
+	env := config.OSEnv()
+	for k, v := range r.Env {
+		if _, exists := os.LookupEnv(k); !exists {
+			env[k] = v
+		}
+	}
+	// Как и в settings.DB.Apply: сначала deletes, затем updates (при совпадении ключа побеждает update).
+	for _, k := range deletes {
+		delete(env, k)
+	}
+	for k, v := range updates {
+		env[k] = v
+	}
+	cfg := config.LoadConfig(env, r.SettingsDir)
+	rolesCfg, err := roles.Load(&cfg, r.SettingsDir, env, roles.ToolNames(r.Tools))
+	if err != nil {
+		return err
+	}
+
+	type oldVal struct {
+		value   string
+		existed bool
+	}
+	affected := make([]string, 0, len(deletes)+len(updates))
+	seen := make(map[string]bool, len(deletes)+len(updates))
+	for _, k := range deletes {
+		if !seen[k] {
+			seen[k] = true
+			affected = append(affected, k)
+		}
+	}
+	for k := range updates {
+		if !seen[k] {
+			seen[k] = true
+			affected = append(affected, k)
+		}
+	}
+	oldProc := make(map[string]oldVal, len(affected))
+	oldRuntime := make(map[string]oldVal, len(affected))
+	for _, k := range affected {
+		v, ok := os.LookupEnv(k)
+		oldProc[k] = oldVal{v, ok}
+		if r.Env != nil {
+			v, ok := r.Env[k]
+			oldRuntime[k] = oldVal{v, ok}
+		}
+	}
+	restore := func() {
+		for _, k := range affected {
+			if o := oldProc[k]; o.existed {
+				_ = os.Setenv(k, o.value)
+			} else {
+				_ = os.Unsetenv(k)
+			}
+			if r.Env == nil {
+				continue
+			}
+			if o := oldRuntime[k]; o.existed {
+				r.Env[k] = o.value
+			} else {
+				delete(r.Env, k)
+			}
+		}
+	}
+
+	for _, k := range deletes {
+		if err := os.Unsetenv(k); err != nil {
+			restore()
+			return err
+		}
+		if r.Env != nil {
+			delete(r.Env, k)
+		}
+	}
+	for k, v := range updates {
+		if err := os.Setenv(k, v); err != nil {
+			restore()
+			return err
+		}
+		if r.Env != nil {
+			r.Env[k] = v
+		}
+	}
+	db, err := settings.Open(config.SettingsDBPath(r.SettingsDir))
+	if err != nil {
+		restore()
+		return err
+	}
+	if err := db.Apply(updates, deletes); err != nil {
+		_ = db.Close()
+		restore()
+		return err
+	}
+	_ = db.Close()
+
+	r.Config = cfg
+	r.Roles = rolesCfg
+	r.Primary = rolesCfg.Primary
+	return nil
 }
 
 // ProjectNames возвращает имена привязанных к запуску проектов (--project или авто по workspace).

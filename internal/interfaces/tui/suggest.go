@@ -31,6 +31,15 @@ var commandSpecs = []CommandSpec{
 	{Name: "workspace", Usage: "/workspace [add|rm <dir>]", DescKey: "tui.cmd.workspace.desc"},
 	{Name: "favorite", Usage: "/favorite [add|rm <dir>]", DescKey: "tui.cmd.favorite.desc"},
 	{Name: "task", Usage: "/task <source> <ref> [title...]", DescKey: "tui.cmd.task.desc"},
+	{Name: "settings", Usage: "/settings", DescKey: "tui.cmd.settings.desc"},
+	{Name: "model", Usage: "/model [provider/model]", DescKey: "tui.cmd.model.desc"},
+	{Name: "thinking", Usage: "/thinking [low|medium|high|off]", DescKey: "tui.cmd.thinking.desc"},
+	{Name: "login", Usage: "/login [provider]", DescKey: "tui.cmd.login.desc"},
+	{Name: "logout", Usage: "/logout", DescKey: "tui.cmd.logout.desc"},
+	{Name: "session", Usage: "/session", DescKey: "tui.cmd.session.desc"},
+	{Name: "name", Usage: "/name [title]", DescKey: "tui.cmd.name.desc"},
+	{Name: "export", Usage: "/export [path]", DescKey: "tui.cmd.export.desc"},
+	{Name: "hotkeys", Usage: "/hotkeys", DescKey: "tui.cmd.hotkeys.desc"},
 	{Name: "quit", Usage: "/quit", DescKey: "tui.cmd.quit.desc"},
 }
 
