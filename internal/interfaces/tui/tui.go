@@ -406,6 +406,81 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						current = updated
 					}
 					fmt.Fprintln(out, tr("tui.task.linked", task.Source, task.SourceRef, task.Title))
+				case "settings", "login", "logout":
+					fmt.Fprintln(out, tr("tui.fullscreenOnly", cmd.Name))
+				case "model":
+					arg := strings.TrimSpace(cmd.Arg)
+					if arg == "" {
+						fmt.Fprintln(out, tr("tui.model.currentLine", providerDisplayName(rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model))
+						continue
+					}
+					provider, model, err := persistModelArg(rt, arg, lang)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.MaskURLs(security.Redact(err.Error()))))
+						continue
+					}
+					fmt.Fprintln(out, withRoleWarningText(rt, lang, tr("tui.model.selected", provider, model), "model", "provider", "base_url"))
+				case "thinking":
+					arg := strings.TrimSpace(cmd.Arg)
+					if arg == "" {
+						fmt.Fprintln(out, tr("tui.thinking.status", thinkingLabel(rt.Config.ReasoningEffort, lang)))
+						continue
+					}
+					value, set, ok := normalizeThinkingArg(arg)
+					if !ok {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.thinking.invalid", arg)))
+						continue
+					}
+					if err := persistThinking(rt, value, set); err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					fmt.Fprintln(out, withRoleWarningText(rt, lang, tr("tui.thinking.status", thinkingLabel(value, lang)), "reasoning_effort"))
+				case "session":
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.session.noSession"))
+						continue
+					}
+					fmt.Fprintln(out, FormatSessionDetails(rt.Storage, *current, lang))
+				case "name":
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.session.noSession"))
+						continue
+					}
+					arg := cmd.Arg
+					if arg == "" {
+						fmt.Fprintln(out, tr("tui.name.current", current.Title))
+						continue
+					}
+					title := sanitizeSessionTitle(arg)
+					if title == "" {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.name.empty")))
+						continue
+					}
+					if err := rt.Storage.RenameSession(current.ID, title); err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					if updated, err := rt.Storage.GetSession(current.ID); err == nil && updated != nil {
+						current = updated
+					} else {
+						current.Title = title
+					}
+					fmt.Fprintln(out, tr("tui.name.renamed", current.Title))
+				case "export":
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.session.noSession"))
+						continue
+					}
+					path, err := ExportSession(rt.Storage, *current, rt.Workspace, rt.Tctx.WorkspaceExplicit,
+						rt.RootDir, rt.Config.DataDir, rt.Config.KnowledgeDir, strings.TrimSpace(cmd.Arg), lang)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.MaskURLs(security.Redact(err.Error()))))
+						continue
+					}
+					fmt.Fprintln(out, tr("tui.export.done", path))
+				case "hotkeys":
+					fmt.Fprintln(out, tr("tui.help.keys"))
 				case "fork":
 					fmt.Fprintln(out, tr("tui.fork.fullscreenOnly"))
 				case "clone":

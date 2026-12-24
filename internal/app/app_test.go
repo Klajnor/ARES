@@ -3,8 +3,13 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"ares/internal/agent"
+	"ares/internal/config"
+	"ares/internal/settings"
 )
 
 func TestResolveWorkspaceAndTaskFileUseEnvLang(t *testing.T) {
@@ -149,6 +154,374 @@ func TestNewWorkspaceExplicitFlag(t *testing.T) {
 	}
 	if rt.Tctx.WorkspaceExplicit {
 		t.Error("Tctx.WorkspaceExplicit должен быть false без --workspace/ARES_WORKSPACE")
+	}
+}
+
+func isolateProcessEnv(t *testing.T, keys ...string) {
+	t.Helper()
+	for _, k := range keys {
+		t.Setenv(k, "")
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatalf("Unsetenv(%s): %v", k, err)
+		}
+	}
+}
+
+func TestPersistSettingsUpdatesDBEnvAndRoles(t *testing.T) {
+	isolateProcessEnv(t,
+		"AI_API_KEY", "ARES_API_KEY", "ARES_PROVIDER", "ARES_MODEL",
+		"ARES_BASE_URL", "ARES_REASONING_EFFORT", "ARES_LANG", "ARES_DATA_DIR",
+	)
+	root := t.TempDir()
+	ws := t.TempDir()
+	settingsDir := t.TempDir()
+	dataDir := filepath.Join(t.TempDir(), "data")
+	t.Setenv("ARES_DATA_DIR", dataDir)
+	rt, err := New(Options{
+		RootDir:     root,
+		Workspace:   ws,
+		SettingsDir: settingsDir,
+		Env:         map[string]string{"ARES_LANG": "en", "ARES_DATA_DIR": dataDir},
+		LLMFactory:  func(agent.RoleName, string) agent.LlmLike { return nil },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	origDataDir := rt.Tctx.DataDir
+	updates := map[string]string{
+		"ARES_MODEL":            "gpt-4o-mini",
+		"ARES_PROVIDER":         "openai",
+		"ARES_BASE_URL":         "https://api.openai.com/v1",
+		"AI_API_KEY":            "sk-test",
+		"ARES_REASONING_EFFORT": "high",
+	}
+	if err := rt.PersistSettings(updates, nil); err != nil {
+		t.Fatalf("PersistSettings(updates): %v", err)
+	}
+	db, err := settings.Open(config.SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatalf("settings.Open: %v", err)
+	}
+	defer db.Close()
+	for k, want := range updates {
+		got, ok, err := db.Get(k)
+		if err != nil || !ok || got != want {
+			t.Errorf("DB[%s] = %q, ok=%v, err=%v; want %q", k, got, ok, err, want)
+		}
+		if got := os.Getenv(k); got != want {
+			t.Errorf("os.Getenv(%s) = %q, want %q", k, got, want)
+		}
+		if got := config.OSEnv()[k]; got != want {
+			t.Errorf("config.OSEnv()[%s] = %q, want %q", k, got, want)
+		}
+		if got := rt.Env[k]; got != want {
+			t.Errorf("rt.Env[%s] = %q, want %q", k, got, want)
+		}
+	}
+	if rt.Config.Model != "gpt-4o-mini" || rt.Config.Provider != "openai" ||
+		rt.Config.BaseURL != "https://api.openai.com/v1" || rt.Config.APIKey != "sk-test" ||
+		rt.Config.ReasoningEffort != "high" {
+		t.Errorf("rt.Config = %+v", rt.Config)
+	}
+	primary := rt.Roles.PrimaryRole()
+	if primary == nil {
+		t.Fatal("PrimaryRole() = nil")
+	}
+	if primary.Provider != "openai" || primary.Model != "gpt-4o-mini" ||
+		primary.BaseURL != "https://api.openai.com/v1" || primary.APIKey != "sk-test" ||
+		primary.ReasoningEffort != "high" {
+		t.Errorf("primary = %+v", primary)
+	}
+	if rt.Primary != rt.Roles.Primary {
+		t.Errorf("rt.Primary = %q, want %q", rt.Primary, rt.Roles.Primary)
+	}
+	if rt.Tctx.DataDir != origDataDir {
+		t.Errorf("Tctx.DataDir изменился: %q -> %q", origDataDir, rt.Tctx.DataDir)
+	}
+	if rt.llmFactory == nil {
+		t.Error("llmFactory сброшен PersistSettings")
+	}
+
+	// Удаление: строки БД, env и значения ролей очищаются.
+	if err := rt.PersistSettings(nil, []string{"ARES_REASONING_EFFORT", "ARES_MODEL"}); err != nil {
+		t.Fatalf("PersistSettings(deletes): %v", err)
+	}
+	for _, k := range []string{"ARES_REASONING_EFFORT", "ARES_MODEL"} {
+		if _, ok, err := db.Get(k); err != nil || ok {
+			t.Errorf("DB[%s] после удаления: ok=%v err=%v", k, ok, err)
+		}
+		if _, exists := os.LookupEnv(k); exists {
+			t.Errorf("env %s должен быть удалён", k)
+		}
+		if _, exists := rt.Env[k]; exists {
+			t.Errorf("rt.Env[%s] должен быть удалён", k)
+		}
+	}
+	if rt.Config.ReasoningEffort != "" || rt.Config.Model != "deepseek-flash" {
+		t.Errorf("Config после удаления: effort=%q model=%q", rt.Config.ReasoningEffort, rt.Config.Model)
+	}
+	primary = rt.Roles.PrimaryRole()
+	if primary.Model != "deepseek-flash" || primary.ReasoningEffort != "" {
+		t.Errorf("primary после удаления: model=%q effort=%q", primary.Model, primary.ReasoningEffort)
+	}
+	// API-ключ остался в базе и роли.
+	if rt.Config.APIKey != "sk-test" || primary.APIKey != "sk-test" {
+		t.Errorf("APIKey после удаления других ключей: cfg=%q role=%q", rt.Config.APIKey, primary.APIKey)
+	}
+}
+
+func TestPersistSettingsNilEnv(t *testing.T) {
+	isolateProcessEnv(t, "ARES_MODEL")
+	rt := &Runtime{SettingsDir: t.TempDir(), Tools: BuildTools()}
+	if err := rt.PersistSettings(map[string]string{"ARES_MODEL": "m1"}, nil); err != nil {
+		t.Fatalf("PersistSettings(update): %v", err)
+	}
+	if rt.Config.Model != "m1" {
+		t.Errorf("Config.Model = %q, want m1", rt.Config.Model)
+	}
+	if rt.Env != nil {
+		t.Errorf("Env должен остаться nil: %v", rt.Env)
+	}
+	if err := rt.PersistSettings(nil, []string{"ARES_MODEL"}); err != nil {
+		t.Fatalf("PersistSettings(delete): %v", err)
+	}
+	if _, exists := os.LookupEnv("ARES_MODEL"); exists {
+		t.Error("ARES_MODEL должен быть удалён из env")
+	}
+}
+
+func TestPersistSettingsMergesCustomEnv(t *testing.T) {
+	isolateProcessEnv(t,
+		"ARES_LANG", "ARES_DATA_DIR", "ARES_MODEL", "ARES_PROVIDER",
+		"ARES_BASE_URL", "AI_API_KEY", "ARES_REASONING_EFFORT",
+	)
+	root := t.TempDir()
+	ws := t.TempDir()
+	settingsDir := t.TempDir()
+	dataDir := filepath.Join(t.TempDir(), "data")
+	rt, err := New(Options{
+		RootDir:     root,
+		Workspace:   ws,
+		SettingsDir: settingsDir,
+		Env:         map[string]string{"ARES_LANG": "ru", "ARES_DATA_DIR": dataDir},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if rt.Config.Lang != "ru" || rt.Config.DataDir != filepath.Clean(dataDir) {
+		t.Fatalf("New: Lang=%q DataDir=%q", rt.Config.Lang, rt.Config.DataDir)
+	}
+	if err := rt.PersistSettings(map[string]string{"ARES_MODEL": "m-env"}, nil); err != nil {
+		t.Fatalf("PersistSettings: %v", err)
+	}
+	if rt.Config.Lang != "ru" {
+		t.Errorf("Lang после reload = %q, want ru (из r.Env)", rt.Config.Lang)
+	}
+	if rt.Config.DataDir != filepath.Clean(dataDir) {
+		t.Errorf("DataDir после reload = %q, want %q", rt.Config.DataDir, filepath.Clean(dataDir))
+	}
+	if rt.Config.Model != "m-env" || rt.Roles.PrimaryRole().Model != "m-env" {
+		t.Errorf("Model: cfg=%q primary=%q, want m-env", rt.Config.Model, rt.Roles.PrimaryRole().Model)
+	}
+	if _, exists := os.LookupEnv("ARES_LANG"); exists {
+		t.Error("ARES_LANG из r.Env не должен экспортироваться в process env")
+	}
+
+	// process env важнее r.Env
+	t.Setenv("ARES_LANG", "en")
+	if err := rt.PersistSettings(map[string]string{"ARES_MODEL": "m2"}, nil); err != nil {
+		t.Fatalf("PersistSettings(process wins): %v", err)
+	}
+	if rt.Config.Lang != "en" {
+		t.Errorf("Lang = %q, want en (process env важнее r.Env)", rt.Config.Lang)
+	}
+}
+
+func TestPersistSettingsEmptySettingsDir(t *testing.T) {
+	isolateProcessEnv(t, "ARES_MODEL")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, settingsDir := range []string{"", "   "} {
+		rt := &Runtime{SettingsDir: settingsDir, Tools: BuildTools()}
+		if err := rt.PersistSettings(map[string]string{"ARES_MODEL": "m1"}, nil); err == nil {
+			t.Fatalf("PersistSettings(SettingsDir=%q) должен вернуть ошибку", settingsDir)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "ares.db")); !os.IsNotExist(err) {
+			t.Fatalf("ares.db не должен создаваться в cwd: %v", err)
+		}
+		if _, exists := os.LookupEnv("ARES_MODEL"); exists {
+			t.Error("ARES_MODEL не должен меняться при ошибке")
+		}
+	}
+}
+
+func TestPersistSettingsInvalidRolesLeavesNoPartialState(t *testing.T) {
+	isolateProcessEnv(t,
+		"ARES_MODEL", "ARES_PROVIDER", "ARES_BASE_URL", "AI_API_KEY", "ARES_REASONING_EFFORT",
+		"ARES_LANG", "ARES_DATA_DIR", "ARES_LLM_TIMEOUT", "ARES_ROLES_FILE",
+	)
+	root := t.TempDir()
+	ws := t.TempDir()
+	settingsDir := t.TempDir()
+	dataDir := filepath.Join(t.TempDir(), "data")
+	rt, err := New(Options{
+		RootDir:     root,
+		Workspace:   ws,
+		SettingsDir: settingsDir,
+		Env:         map[string]string{"ARES_LANG": "en", "ARES_DATA_DIR": dataDir},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	cfgBefore := rt.Config
+	rolesBefore := rt.Roles
+	primaryBefore := rt.Primary
+	envBefore := map[string]string{}
+	for k, v := range rt.Env {
+		envBefore[k] = v
+	}
+
+	// Невалидное значение из updates отсеивается до записи в БД/env.
+	if err := rt.PersistSettings(map[string]string{"ARES_LLM_TIMEOUT": "bad"}, nil); err == nil {
+		t.Fatal("PersistSettings с невалидным ARES_LLM_TIMEOUT должен вернуть ошибку")
+	}
+	if _, err := os.Stat(config.SettingsDBPath(settingsDir)); !os.IsNotExist(err) {
+		t.Errorf("БД не должна создаваться при ошибке валидации: %v", err)
+	}
+	if _, exists := os.LookupEnv("ARES_LLM_TIMEOUT"); exists {
+		t.Error("ARES_LLM_TIMEOUT не должен попасть в process env")
+	}
+
+	// Битый roles.json через ARES_ROLES_FILE в r.Env.
+	broken := filepath.Join(t.TempDir(), "roles.json")
+	if err := os.WriteFile(broken, []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt.Env["ARES_ROLES_FILE"] = broken
+	secret := "sk-secret-value"
+	err = rt.PersistSettings(map[string]string{"ARES_MODEL": "new-model", "AI_API_KEY": secret}, nil)
+	if err == nil {
+		t.Fatal("PersistSettings с битым roles.json должен вернуть ошибку")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Errorf("ошибка содержит API-ключ: %v", err)
+	}
+	if _, err := os.Stat(config.SettingsDBPath(settingsDir)); !os.IsNotExist(err) {
+		t.Errorf("БД не должна создаваться при ошибке roles.Load: %v", err)
+	}
+	for _, k := range []string{"ARES_MODEL", "AI_API_KEY"} {
+		if _, exists := os.LookupEnv(k); exists {
+			t.Errorf("%s не должен попасть в process env при ошибке", k)
+		}
+	}
+	if !reflect.DeepEqual(rt.Config, cfgBefore) {
+		t.Errorf("Config изменился при ошибке: %+v -> %+v", cfgBefore, rt.Config)
+	}
+	if rt.Roles != rolesBefore || rt.Primary != primaryBefore {
+		t.Errorf("Roles/Primary изменились при ошибке: %q -> %q", primaryBefore, rt.Primary)
+	}
+	for k, v := range envBefore {
+		if got, ok := rt.Env[k]; !ok || got != v {
+			t.Errorf("rt.Env[%s] изменился: %q -> %q (ok=%v)", k, v, got, ok)
+		}
+	}
+	if _, exists := rt.Env["ARES_MODEL"]; exists {
+		t.Error("rt.Env[ARES_MODEL] не должен меняться при ошибке")
+	}
+	if _, exists := rt.Env["AI_API_KEY"]; exists {
+		t.Error("rt.Env[AI_API_KEY] не должен меняться при ошибке")
+	}
+}
+
+func TestPersistSettingsRollsBackEnvOnDBError(t *testing.T) {
+	isolateProcessEnv(t,
+		"ARES_LANG", "ARES_DATA_DIR", "ARES_MODEL", "ARES_PROVIDER",
+		"ARES_BASE_URL", "AI_API_KEY", "ARES_REASONING_EFFORT",
+	)
+	t.Setenv("ARES_MODEL", "old-model")
+	root := t.TempDir()
+	ws := t.TempDir()
+	settingsDir := t.TempDir()
+	dataDir := filepath.Join(t.TempDir(), "data")
+	rt, err := New(Options{
+		RootDir:     root,
+		Workspace:   ws,
+		SettingsDir: settingsDir,
+		Env: map[string]string{
+			"ARES_LANG":     "en",
+			"ARES_DATA_DIR": dataDir,
+			"ARES_MODEL":    "old-model",
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	cfgBefore := rt.Config
+	rolesBefore := rt.Roles
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt.SettingsDir = filepath.Join(blocker, "nested")
+	if err := rt.PersistSettings(map[string]string{"ARES_MODEL": "new-model", "AI_API_KEY": "sk-new"}, nil); err == nil {
+		t.Fatal("PersistSettings должен вернуть ошибку открытия БД")
+	}
+	if got := os.Getenv("ARES_MODEL"); got != "old-model" {
+		t.Errorf("ARES_MODEL в process env = %q, want old-model (откат)", got)
+	}
+	if _, exists := os.LookupEnv("AI_API_KEY"); exists {
+		t.Error("AI_API_KEY должен быть убран из process env при откате")
+	}
+	if got := rt.Env["ARES_MODEL"]; got != "old-model" {
+		t.Errorf("rt.Env[ARES_MODEL] = %q, want old-model", got)
+	}
+	if _, exists := rt.Env["AI_API_KEY"]; exists {
+		t.Error("rt.Env[AI_API_KEY] должен быть убран при откате")
+	}
+	if !reflect.DeepEqual(rt.Config, cfgBefore) {
+		t.Errorf("Config изменился при ошибке БД: %+v -> %+v", cfgBefore, rt.Config)
+	}
+	if rt.Roles != rolesBefore {
+		t.Error("Roles изменились при ошибке БД")
+	}
+}
+
+func TestPersistSettingsUpdateWinsOverDelete(t *testing.T) {
+	isolateProcessEnv(t, "ARES_LANG", "ARES_DATA_DIR", "ARES_MODEL")
+	root := t.TempDir()
+	ws := t.TempDir()
+	settingsDir := t.TempDir()
+	rt, err := New(Options{
+		RootDir:     root,
+		Workspace:   ws,
+		SettingsDir: settingsDir,
+		Env: map[string]string{
+			"ARES_LANG":     "en",
+			"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := rt.PersistSettings(map[string]string{"ARES_MODEL": "m-update"}, []string{"ARES_MODEL"}); err != nil {
+		t.Fatalf("PersistSettings: %v", err)
+	}
+	db, err := settings.Open(config.SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if got, ok, err := db.Get("ARES_MODEL"); err != nil || !ok || got != "m-update" {
+		t.Errorf("DB[ARES_MODEL] = %q, ok=%v, err=%v; want m-update", got, ok, err)
+	}
+	if got := os.Getenv("ARES_MODEL"); got != "m-update" {
+		t.Errorf("os.Getenv(ARES_MODEL) = %q, want m-update", got)
+	}
+	if got := rt.Env["ARES_MODEL"]; got != "m-update" {
+		t.Errorf("rt.Env[ARES_MODEL] = %q, want m-update", got)
+	}
+	if rt.Config.Model != "m-update" || rt.Roles.PrimaryRole().Model != "m-update" {
+		t.Errorf("Model: cfg=%q primary=%q, want m-update", rt.Config.Model, rt.Roles.PrimaryRole().Model)
 	}
 }
 

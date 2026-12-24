@@ -19,6 +19,10 @@ ARES is based on Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil
 are reimplemented from scratch in Go (no cgo; the only third-party Go module is the pure-Go SQLite driver
 `modernc.org/sqlite`; no Pi code is used). ARES is MIT-licensed
 (`LICENSE`); `readme.md` must honestly attribute Pi in both languages (what was ported, what was not).
+Pi-inspired pieces include the TUI settings/model/provider menus (presets are lookup data only), the
+`AGENTS.md` workspace context files, skills, prompt templates, compaction and session branching; not ported:
+extensions/packages, MCP, subscription OAuth login (API-key presets only), a live multi-provider model
+catalog, `/tree`.
 
 ## Stack and commands
 - Go 1.27, `go.mod`: `module ares`. Invariant: a portable single Go binary — no cgo, no runtime dependencies
@@ -52,12 +56,22 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
 - `internal/app/` — shared runtime assembly for CLI/TUI/web: config/roles/tools/store, workspace/projects
   resolution, `PrepareRun` (task/session linking logic shared by `run`, TUI and web; a new session persists
   its initial workspace into `session.workspaces` via `SetSessionWorkspaces`, existing sessions keep links;
-  web `POST /api/sessions` and RPC `new_session` likewise persist the initial runtime workspace).
+  web `POST /api/sessions` and RPC `new_session` likewise persist the initial runtime workspace),
+  `Runtime.PersistSettings(updates, deletes)` — used by the TUI menu: rejects an empty `SettingsDir`; builds
+  the merged env (`config.OSEnv()` plus `r.Env` gaps, process env wins), applies deletes then updates in it
+  and validates `config.LoadConfig` + `roles.Load` on it BEFORE any change; then mutates the real process env
+  (and `r.Env`) key by key with rollback of the affected keys on any error; then writes the SQLite settings
+  DB in one transaction (`settings.DB.Apply`; rolls the env back and returns the error if open/Apply fails);
+  only after that reassigns `Config`/`Roles`/`Primary` so the new settings apply live (header and next
+  turns; roles without per-role overrides).
 - `internal/interfaces/tui/` — TUI with two modes sharing one runtime:
   - `tui.go` — `Run` chooses the mode (`fullscreenEnabled`): explicit `Options.Terminal` (tests) or a real
     terminal on both stdin and stdout without `--line`/`ARES_TUI=line`; never fullscreen on a non-TTY.
     `runLine` is the original line-based chat (bufio, ANSI colors only on a real TTY without non-empty
-    `NO_COLOR`; Windows detection via `GetConsoleMode` in `internal/term`).
+    `NO_COLOR`; Windows detection via `GetConsoleMode` in `internal/term`). Line-mode equivalents of the
+    menu commands: `/model <arg>` and `/thinking <arg>` apply settings the same way (without an argument they
+    print the current model/level), `/session`, `/name [title]`, `/export [path]`, `/hotkeys` print text;
+    `/settings`, `/login`, `/logout` (like `/fork`) only print the `tui.fullscreenOnly` hint.
   - fullscreen (pi-style): `terminal.go` (`Terminal` interface: `realTerminal` — raw mode, alt-screen, hidden
     cursor, bracketed paste, enhanced key reporting (kitty keyboard protocol disambiguate + xterm
     modifyOtherKeys) enabled on Enter and disabled on Leave; `memTerminal` for tests), `console_windows.go` (UTF-8 console code page on
@@ -69,7 +83,48 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
     `render.go` (header, user/assistant/tool/event blocks, markdown minimum, spinner), `dialog.go` (modal
     dialogs: the `Dialog` interface — `Title()`, `Render(width)`, `HandleKey(k) DialogResult` — plus
     `selectDialog` (fuzzy filter, N/M counter, scroll window, `selectedBg` highlight), `confirmDialog`
-    (safe `No` button first) and `infoDialog` (scrollable text); overlay composition over the frame),
+    (safe `No` button first), `infoDialog` (scrollable text) and `inputDialog` (`input.go`: single-line
+    input with cursor, editing keys, paste cleaned via `cleanSingleLine`, masked mode showing `*` per rune),
+    overlay composition over the frame),
+    `menu.go` (menu commands, all persisting through `app.Runtime.PersistSettings`: `/settings` chain —
+    provider connection → `/login`, model → `/model`, thinking → `/thinking`, base URL (masked display, empty
+    deletes `ARES_BASE_URL`, else `validHTTPURL`: `url.Parse`, scheme `http`/`https` + non-empty host, trailing
+    `/` stripped; an unchanged masked value restores the raw URL via `promptURLSetting`), masked API key
+    (empty keeps, `-` deletes both `AI_API_KEY`/`ARES_API_KEY`, value → `AI_API_KEY` + delete alias),
+    language, LLM timeout, context window, compaction reserve/keep tokens, queue mode → `ARES_QUEUE_MODE`;
+    `/model [provider/model]` — `resolveModelArg`: (a) the whole arg equals a model of the current provider's
+    preset (`providers.ModelsFor(provider, baseURL)`, e.g. `openai/gpt-4o-mini` under OpenRouter) → only
+    `ARES_MODEL`; (b) `presetID/rest` with `providers.Find(left)`, preset != `custom` and non-empty base URL
+    → `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (empty rest → `tui.model.emptyAfterPreset` error, nothing
+    written); (c) otherwise the whole arg is `ARES_MODEL` for the current provider (so `custom/foo` cannot
+    write an empty base URL); picker: all preset models (current/default markers via `modelItemDesc`) +
+    current row if unlisted + "custom…" (`persistModelOnly`: only `ARES_MODEL`, prefilled with the preset
+    default or the current model); `/thinking [low|medium|high|off]` — picker unset/low/medium/high,
+    `off`/`none`/`unset` deletes `ARES_REASONING_EFFORT`; `/login [provider]` — preset wizard provider → API
+    key (only when `NeedsKey`, skipped for ollama/lmstudio/custom; warning `tui.login.noKeyWarning` when a
+    key is required, the input was empty and no key is configured) → base URL (masked initial, unchanged
+    masked value restores the raw URL, empty keeps the preset URL, `custom` requires a value, `validHTTPURL`)
+    → model list (default marker) + custom input (prefilled with the preset default; `custom` requires an
+    id), one `PersistSettings` transaction at the end; `/logout` — confirm, deletes both key aliases;
+    `/session` — `FormatSessionDetails` info; `/name [title]` — `sanitizeSessionTitle` (`security.Redact` +
+    `fsutil.CutRunes(…, 200)`; empty → `tui.name.empty` error) then `Storage.RenameSession`; `/export [path]`
+    — `ExportSession(store, s, workspace, workspaceExplicit, rootDir, dataDir, knowledgeDir, arg, lang)`:
+    default directory = session's first effective workspace unless the runtime workspace was explicit
+    (`Tctx.WorkspaceExplicit`), else the runtime workspace; default file `<dir>/<sessionID>.html`; `.jsonl` =
+    session header line (`type:"session"`, id, title, role, project, workspaces, created_at) +
+    `GetMessages` (visible active branch), else escaped HTML; real-path guard: target and each root resolved
+    via `builtin.RealpathOfNearestExisting`, target must be inside the deepest matched real root (effective
+    workspaces + runtime workspace + ARES root; `builtin.IsOutside`), not inside real `dataDir`/`knowledgeDir`
+    (`builtin.IsInsideDir`), and `.git`/`.env*` segments (`protectedExportTarget`) are checked only relative
+    to that matched root (real and lexical) so ancestors like `.env-backups` are allowed; atomic write with
+    parent dirs; `/hotkeys` — `tui.help.keys` info; URL masking in display/errors: `displayURL`
+    (`security.MaskURL`), fullscreen `addError` applies `security.MaskURLs`, and line-mode `/model`/`/export`
+    errors use `security.MaskURLs(security.Redact(...))`),
+    `roleOverrideWarning`/`withRoleWarning` — after `/model`, `/thinking`, `/login`, base URL and timeout in
+    `/settings` (also line-mode `/model`/`/thinking` via `withRoleWarningText`) a warning with the primary
+    role's effective value is appended to the status when the role still differs from the global config
+    (precedence: per-role env `ARES_<ROLE>_*` > `roles.json` > global `ARES_*`; fields model, provider,
+    base_url masked, reasoning_effort, llm_timeout),
     `app.go` (layer layout: header / transcript viewport / popup / editor / footer, the dialog overlay is drawn
     on top of the ready frame; key handling, agent turn in a goroutine with context cancel, coalesced redraw,
     commands opening dialogs or writing into the transcript; queue/steer submission while a turn runs — see
@@ -82,12 +137,15 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
     Enter switches the session like `/use`), `/knowledge [query]` (select → info with the note), `/projects`
     (select → info with details), `/new` with an active session (confirm), Ctrl+C on an empty editor (confirm
     exit; `Yes` leaves with `Leave()` and code 0).
-  - commands `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/use <id>`,
+  - commands (registry `commandSpecs` in `suggest.go`, 23 builtins: the list feeds the popup, `/help` and
+    argument hints): `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/use <id>`,
     `/knowledge [query]`, `/projects`, `/project [name|none]`, `/workspace [add|rm <dir>]`,
     `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none` detaches),
     `/compact [instructions]`, `/clone`, `/fork` (fullscreen only: select dialog over the session's user messages,
     copies the branch up to the chosen entry into a new session via `storage.ForkSession`; `/clone` uses
-    `CloneSession`, both TUI modes), `/quit`; events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
+    `CloneSession`, both TUI modes), `/settings`, `/model [provider/model]`,
+    `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
+    `/export [path]`, `/hotkeys`, `/quit` (`exit` is an alias); events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
     final `assistant_text` replaces it); usage summary after each turn; pure exported helpers `ParseCommand`,
     `FormatEvent`, `ColorEnabled`, `FormatUsageSummary`. Event texts are shared by both modes through `eventText`
     + `eventStyler`.
@@ -219,6 +277,11 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
   (low 1024 / medium 4096 / high 8192; max_tokens is raised above the budget if needed); omitted when unset.
   Timeout: per-request timeout (including body read) comes from the resolved role (`llm_timeout`, seconds,
   default 120; `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `roles.json`).
+- `internal/providers/` — pure preset data for the TUI menu/pickers: DeepSeek, OpenAI, Anthropic, OpenRouter,
+  Ollama, LM Studio and `custom` (`ID`, display `Name`, ARES `API` = `openai`|`anthropic`, `BaseURL`,
+  `DefaultModel`, `Models` (`ModelInfo{ID, Desc}`), `NeedsKey`, `KeyHint`); `Presets()` returns a copy in
+  order, `Find(id)` (case-insensitive), `Match(api, baseURL)` (case-insensitive, trailing `/` ignored, empty
+  URL and `custom` never match), `ModelsFor(api, baseURL)`. Lookup data only, not a live model catalog.
 - `internal/roles/` — configurable roles: built-in defaults (tools, prompts, delegation), `roles.json`
   loading/merging/validation, per-role tool selection, default system prompts (EN primary, RU translation;
   custom `system_prompt` is never translated) + runtime context block.
@@ -235,7 +298,16 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
   `[runtime] + EffectiveWorkspaces(session)` deduped → else stored `EffectiveWorkspaces(session)` → fallback
   `Ctx.WorkspaceDir`/`RootDir`, first entry = `WorkspaceDir`/default; sets `ToolContext.WorkspaceDirs` for all
   tools, adds the "additional session workspaces" prompt line when more than one, and passes the parent's
-  workspaces to delegated subagents),
+  workspaces to delegated subagents; context files: `contextFilePromptBlocks(workspaces, lang)` reads
+  `<workspace>/AGENTS.md` from every effective workspace (only regular non-symlink files via `os.Lstat`,
+  empty/zero-size skipped, paths deduped case-insensitively on Windows, workspace order), trims it, truncates
+  one file to 32 KiB, and enforces a 96 KiB total quota that counts each added block whole — the localized
+  header, the newline and the `\n…(truncated)` marker included (`cutUTF8` never splits a rune); the budget
+  is checked before reading a file (if the remaining quota cannot hold header + 1 byte the file is not read)
+  and a file that cannot fit is skipped without blocking later smaller files; the block
+  `# Workspace instructions: <path>` or `# Инструкции из workspace: <path>` (per `Config.Lang`) is appended
+  to `ExtraPrompts` after the integration prompts; delegated subagents get the same blocks for their
+  inherited workspaces),
   `queue.go` (`MessageQueue`: thread-safe active-turn steering/follow-up
   queues — `Steer`, `FollowUp`, `Clear`, `Pending`, `Drain` (steering then follow-up, FIFO) and internal
   `takeSteering`/`takeFollowUp`; empty/whitespace text ignored; `RunAgentOptions.Queue` passes it to the
@@ -275,6 +347,8 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
   skills (`skill_read`: reads `SKILL.md` and lists bundled files, max ~64K runes). `WorkspaceDirs` are all
   allowed roots of the session: `workspace_*` and `shell_exec` guards accept relative paths from the default
   workspace and absolute paths inside any root (same `.git`/`.env*`/data-dir/symlink/junction protections).
+  Shared path helpers in `builtin/self.go` (`RealpathOfNearestExisting` — component-wise symlink/junction
+  resolution, `IsOutside`, `IsInsideDir`) are also used by the TUI `/export` guard.
 - `internal/skills/` — Pi-style skills: recursive `SKILL.md` discovery in `<settingsDir>/skills` (user) and
   `<workspace>/.ares/skills` + `<workspace>/.agents/skills` (project; project overrides user by name,
   case-insensitive); symlinks/junctions and `.git`/`node_modules` skipped; frontmatter `name`/`description`
@@ -396,14 +470,39 @@ roles; `delegate` is reserved. Default tool matrix:
   storage and `app.PrepareRun` (first message of a new session creates a manual task, links it, auto-attaches
   projects by workspace). Commands `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>]
   [--task <query>]`, `/use <id>`, `/knowledge [query]`, `/projects`, `/project`, `/workspace`, `/favorite`,
-  `/task`, `/compact [instructions]`, `/clone`, `/fork` (fullscreen only), `/quit`, plus prompt-template
+  `/task`, `/compact [instructions]`, `/clone`, `/fork` (fullscreen only), `/settings`, `/model [provider/model]`,
+  `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
+  `/export [path]`, `/hotkeys`, `/quit` (`exit` alias), plus prompt-template
   slash commands (`internal/prompttpl`: `<settingsDir>/prompts/*.md`
   and `<workspace>/.ares/prompts/*.md`, builtin commands win, shown in the suggestion popup and `/help`,
   available in both fullscreen and line modes; the template body is expanded with `$1`/`$@`/`${1:-default}`
   and sent as the turn prompt). Events are shown as they happen (assistant deltas in the fullscreen mode,
   final assistant text in both; tool/subagent/done/error) with truncation; LLM errors are shown and the TUI
   continues; usage summary after each turn. Line mode supports `/clone` and `/compact` (and answers `/fork`
-  with a fullscreen-only notice); `/fork` needs the fullscreen message-selection dialog.
+  with a fullscreen-only notice); `/fork` needs the fullscreen message-selection dialog. Line-mode menu
+  equivalents: `/model <arg>` / `/thinking <arg>` apply and persist via the same helpers (without an
+  argument they print the current model/level; the role override warning is appended via
+  `withRoleWarningText`), `/session`, `/name [title]` (same `sanitizeSessionTitle`), `/export [path]`
+  (same real-path guard), `/hotkeys` print text; `/settings`, `/login`, `/logout` print the
+  `tui.fullscreenOnly` hint (`/%s ...`).
+  - Settings/models/providers menu (fullscreen, `menu.go`; details in the Layout bullet above): all mutations
+    go through `app.Runtime.PersistSettings` — validated config/roles, env updated with rollback, SQLite DB
+    written in one transaction, then `Config`/`Roles`/`Primary` reassigned (NewAgentSystem is built per turn
+    from `rt`, the header reads `rt.Config`; TUI labels use the startup `lang`, so the language item says
+    "restart to apply"). `/settings` list: provider connection, model, thinking, base URL, API key, language,
+    LLM timeout, context window, compaction reserve/keep tokens (positive ints), queue mode. URL input in
+    `/settings` and `/login` uses `validHTTPURL` (http/https scheme + non-empty host) and is shown masked;
+    `a.addError` masks URLs (`security.MaskURLs`). `/model` args follow `resolveModelArg` (current-preset
+    model → `ARES_MODEL` only; `presetID/model` for a non-`custom` preset with a base URL → provider + base
+    URL + model; empty rest → error; else `ARES_MODEL`; picker "custom…" uses `persistModelOnly`), preset
+    default model is marked "default" and prefills custom/free-form inputs. `/login`: API key step skipped when
+    `NeedsKey=false`, warning `tui.login.noKeyWarning` in the status when a required key is missing. `/name`:
+    `sanitizeSessionTitle` (redact + 200 runes, empty rejected). `/export`: real-path guard as described in
+    the Layout bullet, default directory = first effective workspace unless the runtime workspace is explicit.
+    `/hotkeys`: info dialog with `tui.help.keys` (now also lists dialog/input keys; the static `tui.help`
+    catalog is checked against the command registry by `TestStaticHelpListsAllCommands`). Role override
+    warnings (`roleOverrideWarning`) are appended to the statuses of `/model`, `/thinking`, `/login`, base URL
+    and timeout in `/settings`, and to line-mode `/model`/`/thinking` output.
   - Mode selection: fullscreen when stdin and stdout are a real terminal and neither `--line` nor
     `ARES_TUI=line` is set (`ARES_TUI=full|auto` accepted); otherwise the line-based mode (pipes, files, NUL,
     tests). Line mode colors only on a real TTY without `NO_COLOR`.
@@ -441,8 +540,11 @@ roles; `delegate` is reserved. Default tool matrix:
   - Dialog keys: select — printable runes filter (fuzzy over label/description, case-insensitive), Backspace,
     Ctrl+U clear filter, Up/Down, PgUp/PgDn, Home/End, Enter select (empty list → nothing), Esc cancel;
     confirm — Left/Right/Tab toggle, Enter confirm the selected button, Esc cancel, y/n (the Russian-layout
-    keys for y/n work too); info — PgUp/PgDn/Up/Down/Home/End scroll, Enter/Esc close. Key hints are printed
-    in the bottom border row of the dialog.
+    keys for y/n work too); info — PgUp/PgDn/Up/Down/Home/End scroll, Enter/Esc close; input (`inputDialog`,
+    used by `/settings` fields, `/login`, custom model id) — printable runes, bracketed paste cleaned by
+    `cleanSingleLine`, Backspace/Delete, Left/Right, Home/End, Ctrl+A/E/U/K/W, Enter accept (Value), Esc or
+    Ctrl+C cancel; masked mode displays `*` per rune, horizontal scroll window around the cursor. Key hints
+    are printed in the bottom border row of the dialog.
   - Theme: `ARES_THEME=dark|light|mono` (default `dark`), non-empty `NO_COLOR` forces `mono`; truecolor SGR
     (`38;2;R;G;B`) when `COLORTERM` contains `truecolor`/`24bit`, otherwise 256-color indices.
   - Every frame line ends with an SGR reset; frames are wrapped into a synchronized update (`ESC[?2026h/l`)
@@ -628,7 +730,11 @@ registered integration tools/prompts.
 ## Settings DB and environment (see `.env.example`)
 Settings are stored in the SQLite DB `<settings dir>/ares.db` (`~/.ares/ares.db`; `ARES_HOME` overrides the
 settings dir; `config.SettingsDBPath`), table `settings(key, value)`; `ares setup`/the wizard writes there;
-`ares.db` is the settings file to back up. Process environment variables listed below override stored
+the fullscreen TUI menu (`/settings`, `/login`, `/logout`, `/model`, `/thinking`) writes the same keys via
+`app.Runtime.PersistSettings` (validated before any change; env rolled back on DB error) and applies them
+live for roles without overrides (language after restart; the menu warns when the primary role keeps its own
+`roles.json`/per-role env value); `ares.db` is the settings file
+to back up. Process environment variables listed below override stored
 settings; a legacy `.env` (settings dir, then repo root; settings dir wins) is imported once when the DB has
 no rows and ignored afterwards; `roles.json` remains a file, `data`/`knowledge` dirs are unchanged.
 `AI_API_KEY` (or `ARES_API_KEY`; optional — empty = no auth header), `ARES_PROVIDER` (`openai` default |
@@ -727,4 +833,23 @@ touching existing sessions), multi-root
 tool guards (`workspace_*`/`shell_exec` with `WorkspaceDirs`, absolute path in another root, empty fallback),
 agent effective workspaces (explicit override first + stored roots; stored win without override)/prompt
 line/subagent inheritance, CLI `sessions`/`favorites`, TUI `/project`/
-`/workspace`/`/favorite`/`/task`/filtered `/sessions`, web search/detail fields.
+`/workspace`/`/favorite`/`/task`/filtered `/sessions`, web search/detail fields;
+providers package (`Presets` order/uniqueness/completeness, `Find`, `Match` normalization and rejection of
+unknown/empty/`custom`, `ModelsFor`, defaults matching ARES defaults), `app.Runtime.PersistSettings` (DB +
+env update/delete, Config/Roles reload, LLM factory kept, nil `Env`, merged custom `r.Env`, empty
+`SettingsDir` rejected, invalid roles leave no partial state, env rollback on DB error, update wins over
+delete in the same call), TUI `inputDialog` (typing/editing/cursor, Enter/Esc/Ctrl+C, masked display, paste
+cleaning, narrow width), TUI menu flows (`menu_test.go`: `/model` picker/args/custom/cancel,
+`TestModelArgResolution` — current-preset model with a slash vs `presetID/model` vs `custom/foo` vs
+`deepseek/` error vs picker "custom…", `TestDefaultModelMarkersAndPrefill`, `/thinking` picker and args
+incl. invalid, `/login` wizard deepseek + custom + key clear + unknown provider + base URL cancel,
+`TestLoginOllamaSkipsKeyAndNoKeyWarning` incl. host-less `https://` rejection,
+`TestURLValidationMaskingAndAddError`, `TestLoginBaseURLMaskedDisplayAndRestore`, `/logout` confirm,
+`/settings` queue/timeout and language/context/base URL/API key items with DB persistence,
+`TestNameRedactionAndLimit`, `/session`, `/export` HTML/JSONL/path guards + effective default workspace +
+ancestor `.env-backups` allowed + dataDir protected + symlink/junction escapes (`TestExportSymlinkGuards`),
+`TestRoleOverrideWarning`, `/hotkeys`, line-mode menu commands, fullscreen `/model` end-to-end), agent
+context files (`context_test.go`: single/multiple workspaces order and headers, missing/empty/dir/symlink
+skipped, per-file truncation and total cap, total cap counts headers and markers, a small later file still
+fits after an unfit large one, integration prompts preserved), static `tui.help` lists every registry
+command (`TestStaticHelpListsAllCommands`).

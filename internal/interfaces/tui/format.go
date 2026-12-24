@@ -331,3 +331,57 @@ func FormatNoteDetails(note knowledge.Note) string {
 	lines = append(lines, "", note.Content)
 	return strings.Join(lines, "\n")
 }
+
+// FormatSessionDetails — сведения о сессии для /session: id, заголовок, роль,
+// проект, задача, workspaces, число сообщений и сводка usage.
+func FormatSessionDetails(store *storage.Store, s storage.Session, lang string) string {
+	none := i18n.T(lang, "tui.field.none")
+	project := s.Project
+	if project == "" {
+		project = none
+	}
+	taskText := none
+	if store != nil {
+		if task, _, err := store.TaskForSession(s.ID); err == nil && task != nil {
+			ref := task.Source
+			if task.SourceRef != "" {
+				ref += ":" + task.SourceRef
+			}
+			title := task.Title
+			if title == "" {
+				title = task.ID
+			}
+			taskText = strings.TrimSpace(ref + " — " + title)
+		}
+	}
+	lines := []string{
+		i18n.T(lang, "tui.session.field.id", s.ID),
+		i18n.T(lang, "tui.session.field.title", s.Title),
+		i18n.T(lang, "tui.session.field.role", s.Role),
+		i18n.T(lang, "tui.session.field.project", project),
+		i18n.T(lang, "tui.session.field.task", taskText),
+		i18n.T(lang, "tui.session.field.explicitWs", len(s.Workspaces)),
+	}
+	lines = appendWorkspaceLines(lines, s.Workspaces, lang)
+	var effective []string
+	if store != nil {
+		if ws, err := store.EffectiveWorkspaces(s.ID); err == nil {
+			effective = ws
+		}
+	}
+	lines = append(lines, i18n.T(lang, "tui.session.field.effectiveWs", len(effective)))
+	lines = appendWorkspaceLines(lines, effective, lang)
+	if store != nil {
+		if msgs, err := store.GetMessages(s.ID); err == nil {
+			lines = append(lines, i18n.T(lang, "tui.session.field.messages", len(msgs)))
+		}
+		if stats, err := store.UsageStats(s.ID); err == nil && stats != nil {
+			seconds := float64(stats.Totals.DurationMs) / 1000.0
+			lines = append(lines,
+				i18n.T(lang, "tui.session.usage.calls", stats.Totals.Calls),
+				i18n.T(lang, "tui.session.usage.tokens", stats.Totals.PromptTokens, stats.Totals.CompletionTokens, stats.Totals.TotalTokens),
+				i18n.T(lang, "tui.session.usage.duration", seconds))
+		}
+	}
+	return strings.Join(lines, "\n")
+}

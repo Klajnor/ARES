@@ -34,14 +34,19 @@
   команды `prompt`/`abort`/`get_state`/`new_session`/`shutdown`), навыки (skills: поиск `SKILL.md` в
   пользовательском каталоге `<каталог настроек>/skills` и проектных `<workspace>/.ares/skills`,
   `<workspace>/.agents/skills`, объявление в системном промпте, загрузка по запросу тулом `skill_read`,
-  доступным всем ролям) и шаблоны промптов (`.md`-файлы из `<каталог настроек>/prompts` и
+  доступным всем ролям), шаблоны промптов (`.md`-файлы из `<каталог настроек>/prompts` и
   `<workspace>/.ares/prompts` доступны как слеш-команды TUI с подстановкой `$1`..`$N`, `$@`/`$ARGUMENTS`,
-  `${1:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}`).
+  `${1:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}`), меню выбора провайдера/модели и настроек
+  (пресеты провайдеров, `/login`/`/logout`, `/model`, `/thinking`, `/settings` с сохранением в SQLite и
+  применением на лету, `/session`, `/name`, `/export`, `/hotkeys`) и контекстные файлы `AGENTS.md` из
+  workspace в системном промпте.
 - Всё остальное в АРЭС — собственное: роли и делегирование (`roles.json`), задачи и проекты, хранилище
   знаний, самообновление/ветки эволюции, интеграции, веб-интерфейс, настройка Go SDK/проверка готовности
   пересборки, пробные сборки.
-- Честно о не портированном из Pi: расширения/пакеты, MCP, OAuth-вход, мультипровайдерский каталог
-  моделей и навигация по ветвям `/tree` внутри сессии (ветвление сделано через `/fork` и `/clone`).
+- Честно о не портированном из Pi: расширения/пакеты, MCP, OAuth-вход по подписке (вход в АРЭС — только по
+  API-ключу; пресеты провайдеров — справочные данные, без OAuth-потоков), живой мультипровайдерский каталог
+  моделей (списки моделей в пресетах статичны, свободный id можно ввести вручную) и навигация по ветвям
+  `/tree` внутри сессии (ветвление сделано через `/fork` и `/clone`).
 
 ### Возможности
 - **Роли и оркестрация**: `orchestrator` планирует и делегирует через `delegate`, `worker` и
@@ -153,7 +158,14 @@
   `/use <id>`, `/knowledge [запрос]`, `/projects`, `/project [имя|none]`, `/workspace [add|rm <dir>]`,
   `/favorite [add|rm <dir>]`, `/task <source> <ref> [заголовок...]` (`none` — отвязать),
   `/sessions [--workspace <dir>] [--project <имя>] [--task <запрос>]`, `/compact [инструкции]`, `/clone`,
-  `/fork` (только полноэкранный режим), `/quit` (Ctrl+C/Ctrl+D); `/fork` и `/clone` переключают на новую сессию; во время
+  `/fork` (только полноэкранный режим), `/settings` (меню настроек), `/model [provider/model]`,
+  `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
+  `/export [path]`, `/hotkeys` — подробности в разделе «Меню настроек, моделей и подключение провайдеров»
+  ниже; `/quit` (Ctrl+C/Ctrl+D); `/fork` и `/clone` переключают на новую сессию;
+  `/settings`, `/login` и `/logout` работают только в полноэкранном режиме (в построчном печатают
+  подсказку); `/model` и `/thinking` с аргументом, `/session`, `/name`, `/export` и `/hotkeys` работают в
+  обоих режимах (в построчном — текстом), а `/model` и `/thinking` без аргумента в построчном режиме
+  показывают текущее значение; во время
   хода ввод доступен в режиме `queue` (сообщения в очередь, следующие ходы запускаются автоматически) или
   `steer` (дополнение агенту в текущий ход), режим переключается Ctrl+Enter; цвета
   только в реальном терминале и без `NO_COLOR`; первое сообщение новой сессии создаёт задачу (source
@@ -221,6 +233,14 @@
   пропускаются) доступны в TUI (и в полноэкранном, и в построчном режиме; видны в попапе подсказок и
   `/help`; встроенные команды имеют приоритет) как слеш-команды с подстановкой аргументов `$1`..`$N`,
   `$@`/`$ARGUMENTS`, `${1:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}`.
+- **Контекстные файлы `AGENTS.md`**: из корня каждого эффективного workspace сессии читается `AGENTS.md`
+  и добавляется в системный промпт (заголовок `# Инструкции из workspace: <путь>` /
+  `# Workspace instructions: <path>` по `ARES_LANG`, порядок — порядок workspace'ов); берётся только
+  обычный файл (symlink/junction и каталог пропускаются), отсутствующий или пустой не добавляется; один
+  файл усекается до 32 КиБ, а общая квота 96 КиБ считается на все добавленные блоки целиком, включая
+  заголовки и маркеры усечения `…(truncated)` (UTF-8-руны не рвутся). Бюджет проверяется до чтения файла;
+  файл, который не влезает в остаток квоты, пропускается, не мешая следующим (меньшим) файлам. Субагенты
+  наследуют контекстные файлы через свои эффективные workspace'ы.
 - **Интеграции**: новый `.go` файл в `integrations/` с `func init() { RegisterTool(...) }` и/или
   `RegisterPrompt(...)`; компилируется в бинарь, контракт — `integrations/README.md`.
 - **i18n**: `ARES_LANG` (`en` по умолчанию, `ru`); локализованы CLI, TUI, мастер, веб-интерфейс и его
@@ -325,11 +345,16 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   `терминал − 2` строк; остальной кадр остаётся видимым); пока диалог открыт, он забирает всё управление.
   Список с фильтром: печать — в фильтр (fuzzy по названию и описанию), Backspace, Up/Down, PgUp/PgDn,
   Home/End, Enter — выбрать, Esc — отмена, счётчик «N/M» и строка «ничего не найдено» при пустом
-  результате. Подтверждение: две кнопки (`Нет` слева и выбрана по умолчанию), Left/Right/Tab — переключить,
-  Enter — подтвердить, Esc — отмена, y/n — быстрый ответ. Справка/заметка/проект: прокрутка
+  результате. Ввод: однострочное поле, печать/вставка (вставка чистится), Backspace/Delete, стрелки,
+  Home/End, Ctrl+A/E — начало/конец, Ctrl+U — очистить, Ctrl+K — удалить до конца, Ctrl+W — удалить слово,
+  Enter — принять, Esc/Ctrl+C — отмена; в маскированном режиме (API-ключ) показываются только `*`.
+  Подтверждение: две кнопки (`Нет` слева и выбрана по умолчанию), Left/Right/Tab — переключить,
+  Enter — подтвердить, Esc — отмена, y/n — быстрый ответ. Справка/заметка/проект/сессия: прокрутка
   PgUp/PgDn/стрелки/Home/End, Enter или Esc — закрыть. На диалоги переведены `/help`, `/sessions`, `/use` без
   аргумента, `/knowledge` (список и поиск → заметка), `/projects` (список → детали), `/new` при активной
-  сессии, `/fork` (выбор сообщения пользователя для копии ветки) и Ctrl+C при пустом вводе («Выйти из
+  сессии, `/fork` (выбор сообщения пользователя для копии ветки), `/settings` (список настроек → вложенные
+  списки и поля ввода), `/model` и `/thinking` (пикеры), `/login` (мастер подключения провайдера),
+  `/logout` (подтверждение), `/session` и `/hotkeys` (info-диалог) и Ctrl+C при пустом вводе («Выйти из
   АРЭС?»; в открытом диалоге Ctrl+C = Esc).
 - **Ход агента**: спиннер и подсказка «выполняется» в футере; Esc/Ctrl+C отменяют ход, приложение остаётся
   живым; ответ ассистента выводится вживую по `assistant_delta` и по завершении показывается с минимальным
@@ -341,6 +366,110 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   (очистка экрана, перемещение курсора, OSC) удаляются, управляющие символы заменяются пробелом; вставка в
   редактор чистится так же, поэтому чужой вывод не может очистить экран или сдвинуть курсор.
 
+### Меню настроек, моделей и подключение провайдеров
+Команды меню пишут изменения в SQLite-базу настроек `~/.ares/ares.db` и применяют их на лету:
+`Runtime.PersistSettings` сначала проверяет новый конфиг и роли на объединённом окружении (env процесса
+приоритетнее `r.Env`, `r.Env` заполняет пробелы), затем меняет окружение процесса (при ошибке откатывает
+его) и пишет базу одной транзакцией, после чего перечитывает `Config`/`Roles`/`Primary` — шапка и
+следующие ходы сразу используют нового провайдера/модель/base URL/таймаут/лимиты. Исключение — язык
+интерфейса: подписи TUI меняются после перезапуска.
+Предупреждение о переопределении роли: меню пишет глобальные ключи `ARES_*`, а при разрешении роли
+действует приоритет env роли (`ARES_<ROLE>_*`) > `roles.json` > глобальные настройки. Если основная роль
+(`primary`) продолжает использовать своё значение (модель, провайдер, base URL, reasoning effort,
+`llm_timeout`), к статусу команды (`/model`, `/thinking`, `/login`, base URL и таймаут в `/settings`)
+добавляется локализованное предупреждение «переопределение роли: …» с эффективным значением роли
+(учётные данные URL маскируются). URL и учётные данные в меню и подсказках показываются маскированными
+(`MaskURL`), а ошибки полноэкранного TUI (и `/model`/`/export` в построчном режиме) дополнительно
+маскируют URL (`MaskURLs`).
+- **`/settings`** (полноэкранный режим): меню настроек; Esc закрывает меню, после каждого пункта — возврат в
+  меню. Пункты и что они сохраняют:
+  - «Подключение провайдера» — мастер `/login` (см. ниже);
+  - «Модель» — пикер `/model`;
+  - «Размышления (reasoning effort)» — пикер `/thinking`;
+  - «Base URL» — ввод URL: пустое значение удаляет `ARES_BASE_URL` (сброс к значению по умолчанию); иначе
+    проверяется разбором URL (схема `http`/`https` и непустой хост; `https://` без хоста отклоняется —
+    ошибка в транскрипт, настройка не меняется, меню переоткрывается), концевой `/` убирается; текущий URL
+    в списке и в поле ввода показывается маскированным, и неизменный маскированный ввод сохраняет исходный
+    URL;
+  - «API-ключ» — маскированный ввод (`*`): пустое значение (Enter) оставляет текущий ключ, `-` удаляет оба
+    ключа `AI_API_KEY`/`ARES_API_KEY`, иначе значение пишется в `AI_API_KEY` и удаляет алиас `ARES_API_KEY`;
+  - «Язык» — English/Русский → `ARES_LANG` (подписи меняются после перезапуска);
+  - «Таймаут LLM» — положительное целое, секунды → `ARES_LLM_TIMEOUT`;
+  - «Окно контекста» → `ARES_CONTEXT_WINDOW`, «Резерв сжатия» → `ARES_COMPACT_RESERVE`,
+    «Хранить токенов при сжатии» → `ARES_COMPACT_KEEP_TOKENS` (положительные целые; неверный ввод — ошибка
+    в транскрипт и возврат в меню);
+  - «Режим очереди» — queue/steer → `ARES_QUEUE_MODE` (режим меняется сразу).
+- **`/model [provider/model]`**: без аргумента (полноэкранный режим) — пикер: модели всех пресетов (у
+  текущей модели пометка «текущая», у модели по умолчанию пресета — «по умолчанию»), строка текущей модели,
+  если её нет в списках, и «своя модель…» (свободный ввод id, поле предзаполнено моделью по умолчанию
+  пресета текущего провайдера, иначе текущей моделью; сохраняется только `ARES_MODEL`, пресеты не
+  разбираются). С аргументом — применяется сразу:
+  - если весь аргумент совпадает с моделью пресета текущего провайдера (например, `openai/gpt-4o-mini` у
+    OpenRouter), меняется только `ARES_MODEL` (провайдер и base URL остаются);
+  - иначе `пресет/модель`, где `пресет` — id пресета (`Find`, без учёта регистра) с непустым base URL и не
+    `custom`, переключает `ARES_PROVIDER` (API пресета), `ARES_BASE_URL` и `ARES_MODEL`; пустая модель после
+    `пресет/` — ошибка, настройки не меняются;
+  - во всех остальных случаях весь аргумент — id модели для текущего провайдера (`ARES_MODEL`); поэтому
+    `/model custom/foo` пишет только `ARES_MODEL` и никогда не записывает пустой base URL.
+
+  API-ключ `/model` не меняет. В построчном режиме `/model <arg>` применяется так же (с тем же
+  предупреждением о переопределении роли), а `/model` без аргумента печатает текущую модель.
+- **`/thinking [low|medium|high|off]`**: без аргумента (полноэкранный режим) — пикер «(не задано) / low /
+  medium / high»; `low`/`medium`/`high` пишут `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (и пункт «(не
+  задано)») удаляют ключ; неизвестный уровень — ошибка. В построчном режиме `/thinking <arg>` применяется
+  так же, без аргумента печатается текущий уровень.
+- **`/login [provider]`** (полноэкранный режим): быстрое подключение провайдера по пресетам
+  (`internal/providers`; пресеты — только справочные данные: endpoint, подсказка, где взять ключ, список
+  моделей, а не живой каталог):
+
+  | id | API | Base URL | Модели в списке | Шаг ключа |
+  |----|-----|----------|-----------------|-----------|
+  | `deepseek` | openai | `https://api.deepseek.com` | deepseek-flash, deepseek-chat, deepseek-reasoner | нужен (https://platform.deepseek.com/api_keys) |
+  | `openai` | openai | `https://api.openai.com/v1` | gpt-4o-mini (fast), gpt-4o, gpt-4.1-mini, gpt-4.1, o4-mini (reasoning), o3 (reasoning) | нужен (https://platform.openai.com/api-keys) |
+  | `anthropic` | anthropic | `https://api.anthropic.com` | claude-sonnet-4-5, claude-haiku-4-5, claude-opus-4-1 | нужен (https://console.anthropic.com/settings/keys) |
+  | `openrouter` | openai | `https://openrouter.ai/api/v1` | openai/gpt-4o-mini, anthropic/claude-sonnet-4.5, deepseek/deepseek-chat, google/gemini-2.5-flash | нужен (https://openrouter.ai/keys) |
+  | `ollama` | openai | `http://localhost:11434/v1` | llama3.2, qwen2.5-coder, mistral | пропускается (ключ не нужен) |
+  | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | пропускается (ключ не нужен) |
+  | `custom` | openai | вводится вручную | вводится вручную | пропускается (ключ не нужен) |
+
+  Шаги мастера: провайдер (список с base URL и подсказкой о ключе; или сразу пресет из аргумента
+  `/login deepseek`, неизвестный id — ошибка) → API-ключ (только для пресетов с `NeedsKey=true`: deepseek,
+  openai, anthropic, openrouter; у `ollama`/`lmstudio`/`custom` шаг пропускается; маскированный ввод: Enter —
+  оставить текущий, `-` — удалить сохранённый, значение — новый ключ; если ключ обязателен, введён пусто и
+  сохранённого ключа нет — к статусу «Подключено» добавляется предупреждение «API-ключ не задан — запросы
+  могут не работать») → Base URL (в поле — маскированный текущий/пресетный URL; неизменный ввод сохраняет
+  исходный URL; пусто — URL пресета, для `custom` обязательно; проверка разбором URL: схема `http`/`https` и
+  непустой хост, `https://` без хоста отклоняется, иначе ошибка и повторный ввод; концевой `/` убирается) →
+  модель (список моделей пресета с пометкой «по умолчанию» + «своя модель…» с вводом id, предзаполненным
+  моделью по умолчанию; для `custom` — обязательный ввод id). В конце всё пишется одной транзакцией:
+  `ARES_PROVIDER` = API пресета, `ARES_BASE_URL`, `ARES_MODEL`; ключ — значение → `AI_API_KEY` и удаление
+  `ARES_API_KEY`, `-` → удаление обоих ключей, Enter → без изменений. К статусу «Подключено» добавляется и
+  предупреждение о переопределении роли, если оно есть. Esc на любом шаге отменяет мастер целиком. В
+  построчном режиме `/login` печатает подсказку о полноэкранном TUI.
+- **`/logout`** (полноэкранный режим): подтверждение (`Нет` по умолчанию) и удаление обоих ключей
+  `AI_API_KEY` и `ARES_API_KEY`; провайдер, модель и base URL не меняются. В построчном режиме — подсказка.
+- **`/session`**: сведения о текущей сессии — id, название, роль, проект, задача, явные и эффективные
+  workspace (со списками), число сообщений, usage (вызовов LLM, токены prompt/completion/total,
+  длительность). В полноэкранном режиме — info-диалог, в построчном — текст; без активной сессии —
+  сообщение.
+- **`/name [title]`**: без аргумента показывает название текущей сессии; с аргументом маскирует в нём
+  секреты (`security.Redact`) и обрезает до 200 рун, после чего переименовывает (сохраняется в метаданные
+  сессии); пустое после очистки имя — ошибка без переименования. Работает в обоих режимах TUI.
+- **`/export [path]`**: экспорт текущей сессии. Каталог по умолчанию — первый эффективный workspace сессии,
+  если runtime workspace не задан явно (`--workspace`/`ARES_WORKSPACE`), иначе runtime workspace; файл по
+  умолчанию — `<каталог>/<id сессии>.html`. Если расширение пути `.jsonl` (без учёта регистра) — JSONL:
+  первая строка — заголовок сессии (`type: "session"`, id, title, role, project, workspaces, created_at),
+  далее видимые сообщения активной ветки (как их видит модель, включая сводку сжатия); иначе — автономный
+  HTML (тёмная тема, все данные экранируются). Относительный путь считается от каталога по умолчанию,
+  абсолютный разрешён только внутри эффективных workspace сессии, runtime workspace или корня АРЭС. Guard
+  идёт по реальным путям: symlink/junction разрешаются по компонентам (`RealpathOfNearestExisting`), цель
+  должна остаться внутри реального корня и не попасть в реальные каталоги данных/знаний (`dataDir`/
+  `knowledgeDir`); сегменты `.git` и `.env*` проверяются относительно самого глубокого совпавшего корня
+  (поэтому workspace с предками вроде `.env-backups`/`.gitlab-tools` экспортировать можно). Каталоги
+  создаются, запись атомарная; ошибки — в транскрипт (URL маскируются). Работает в обоих режимах TUI.
+- **`/hotkeys`**: справка по горячим клавишам (в полноэкранном режиме — info-диалог, в построчном — текст),
+  включая клавиши диалогов и поля ввода.
+
 ### Конфигурация (база настроек и окружение)
 Настройки хранятся в SQLite-базе `~/.ares/ares.db` (`<каталог настроек>/ares.db`, на Windows
 `%USERPROFILE%\.ares\ares.db`; функция `config.SettingsDBPath`), таблица `settings(key TEXT PRIMARY KEY,
@@ -349,7 +478,10 @@ value TEXT NOT NULL)`; пакет `internal/settings`, драйвер `modernc.o
 переменные окружения процесса (`AI_API_KEY`, `ARES_*`) важнее значений из базы. Старый `.env` (сначала
 `<каталог настроек>/.env`, затем `.env` корня АРЭС; значения каталога настроек приоритетнее) один раз
 импортируется в базу, пока в таблице `settings` нет строк; дальше `.env` игнорируется, а `ares setup` его
-не создаёт и не обновляет. `roles.json` по-прежнему обычный файл, каталоги `data`/`knowledge` не изменились.
+не создаёт и не обновляет. Те же ключи пишет меню TUI (`/settings`, `/login`/`/logout`, `/model`,
+`/thinking`) и сразу применяет их для ролей без переопределений (кроме языка — после перезапуска; если
+`roles.json` или env роли задаёт своё значение, меню показывает предупреждение с эффективным значением).
+`roles.json` по-прежнему обычный файл, каталоги `data`/`knowledge` не изменились.
 
 См. `.env.example` (справочник имён переменных окружения). Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
 `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`,
@@ -442,12 +574,16 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   advertised in the system prompt, loaded on demand via the `skill_read` tool available to all roles) and
   prompt templates (`.md` files from `<settings dir>/prompts` and `<workspace>/.ares/prompts` available as
   TUI slash commands with `$1`..`$N`, `$@`/`$ARGUMENTS`, `${1:-default}`, `${@:-default}`, `${@:N}`,
-  `${@:N:L}` substitution).
+  `${@:N:L}` substitution), the provider/model and settings menus (provider presets, `/login`/`/logout`,
+  `/model`, `/thinking`, `/settings` saved to SQLite and applied live, `/session`, `/name`, `/export`,
+  `/hotkeys`) and workspace context files (`AGENTS.md` in the system prompt).
 - Everything else in ARES is ARES's own: roles and delegation (`roles.json`), tasks and projects, the
   knowledge store, self-update/evolution branches, integrations, the web UI, Go SDK setup/rebuild
   readiness, trial builds.
-- Honestly, what is NOT ported from Pi yet: extensions/packages, MCP, OAuth login, the multi-provider
-  model catalog and in-session `/tree` branch navigation (branching is done via `/fork` and `/clone`).
+- Honestly, what is NOT ported from Pi yet: extensions/packages, MCP, subscription OAuth login (ARES signs
+  in with an API key only; provider presets are lookup data, no OAuth flows), a live multi-provider model
+  catalog (preset model lists are static, a free-form id can be typed) and in-session `/tree` branch
+  navigation (branching is done via `/fork` and `/clone`).
 
 ### Features
 - **Roles and orchestration**: `orchestrator` plans and delegates via `delegate`; `worker` and
@@ -558,8 +694,14 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   `/knowledge [query]`, `/projects`, `/project [name|none]`, `/workspace [add|rm <dir>]`,
   `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none` detaches),
   `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/compact [instructions]`, `/clone`,
-  `/fork` (fullscreen only), `/quit`
-  (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session; while a turn runs, input stays available
+  `/fork` (fullscreen only), `/settings` (settings menu), `/model [provider/model]`,
+  `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
+  `/export [path]`, `/hotkeys` — details in the "Settings, models and provider connect" section below;
+  `/quit` (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session;
+  `/settings`, `/login` and `/logout` work in the fullscreen mode only (line mode prints a hint);
+  `/model` and `/thinking` with an argument, `/session`, `/name`, `/export` and `/hotkeys` work in both
+  modes (in line mode as text), and `/model`/`/thinking` without an argument print the current value in
+  line mode; while a turn runs, input stays available
   in `queue` mode (messages are queued and started automatically as the next turns) or `steer` mode (sent to
   the running agent turn), Ctrl+Enter toggles the mode; colors only on a real TTY without
   `NO_COLOR`; the first message of a new session creates a manual task. Keys, flags and environment
@@ -623,6 +765,14 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   skipped) are available in the TUI (both fullscreen and line modes; shown in the suggestion popup and
   `/help`; builtin commands take priority) as slash commands with `$1`..`$N`, `$@`/`$ARGUMENTS`,
   `${1:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}` argument substitution.
+- **Context files `AGENTS.md`**: `AGENTS.md` from the root of each effective workspace of the session is
+  read and appended to the system prompt (header `# Workspace instructions: <path>` /
+  `# Инструкции из workspace: <path>` per `ARES_LANG`, order = workspace order); only a regular file is
+  used (symlinks/junctions and directories are skipped), a missing or empty file is ignored; one file is
+  truncated to 32 KiB, and the 96 KiB total quota counts every added block whole, including the headers and
+  the `…(truncated)` markers (UTF-8 runes are never split). The budget is checked before a file is read; a
+  file that cannot fit the remaining quota is skipped without blocking later (smaller) files. Subagents
+  inherit the context files through their effective workspaces.
 - **Integrations**: a new `.go` file in `integrations/` with `func init() { RegisterTool(...) }` and/or
   `RegisterPrompt(...)`; compiled into the binary, contract in `integrations/README.md`.
 - **i18n**: `ARES_LANG` (`en` default, `ru`); CLI, TUI, wizard, web UI and web API errors, `doctor`/
@@ -722,12 +872,17 @@ and tests keep the line-based mode.
 - **Dialogs**: modal windows over the frame (centered, `min(terminal − 4, 72)` wide, at most
   `terminal − 2` rows; the rest of the frame stays visible); an open dialog captures all input. Filterable
   list: typing filters (fuzzy over label and description), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter
-  selects, Esc cancels, an "N/M" counter and a "nothing found" row for an empty result. Confirmation: two
+  selects, Esc cancels, an "N/M" counter and a "nothing found" row for an empty result. Input: a single-line
+  field, typing/pasting (paste is cleaned), Backspace/Delete, arrows, Home/End, Ctrl+A/E start/end,
+  Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete word, Enter accepts, Esc/Ctrl+C cancels; the masked
+  mode (API key) shows only `*`. Confirmation: two
   buttons (`No` on the left, selected by default), Left/Right/Tab toggle, Enter confirms, Esc cancels, y/n
-  answers instantly. Help/note/project: PgUp/PgDn/arrows/Home/End scroll, Enter or Esc closes. Dialogs are
+  answers instantly. Help/note/project/session: PgUp/PgDn/arrows/Home/End scroll, Enter or Esc closes. Dialogs are
   used by `/help`, `/sessions`, `/use` without an argument, `/knowledge` (list and search → note), `/projects`
-  (list → details), `/new` with an active session, `/fork` (pick a user message to copy the branch up to)
-  and Ctrl+C on an empty editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
+  (list → details), `/new` with an active session, `/fork` (pick a user message to copy the branch up to),
+  `/settings` (list → nested lists and input fields), `/model` and `/thinking` (pickers), `/login` (provider
+  connect wizard), `/logout` (confirmation), `/session` and `/hotkeys` (info dialog), and Ctrl+C on an empty
+  editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
 - **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the turn while the app stays
   alive; the assistant reply streams live from `assistant_delta` and is rendered with minimal markdown on
   completion (headings, lists, code blocks, inline code, `**bold**`); the usage summary is printed after the
@@ -738,6 +893,109 @@ and tests keep the line-based mode.
   OSC) are dropped and control characters become spaces; editor paste is cleaned the same way, so foreign
   output can neither clear the screen nor move the cursor.
 
+### Settings, models and provider connect
+Menu commands write changes to the SQLite settings DB `~/.ares/ares.db` and apply them live:
+`Runtime.PersistSettings` first validates the new config and roles on the merged environment (process env
+wins over `r.Env`; `r.Env` fills the gaps), then updates the process environment (rolling it back on error)
+and writes the DB in one transaction, and only then reassigns `Config`/`Roles`/`Primary` — the header and
+the following turns immediately use the new provider/model/base URL/timeout/limits. The exception is the UI
+language: TUI labels change after a restart.
+Primary role override warning: the menu writes global `ARES_*` keys, while a role resolves with the
+precedence per-role env (`ARES_<ROLE>_*`) > `roles.json` > global settings. If the primary role still
+resolves a different value (model, provider, base URL, reasoning effort, `llm_timeout`), a localized
+"primary role override active: …" warning with the role's effective value is appended to the command status
+(`/model`, `/thinking`, `/login`, base URL and timeout in `/settings`; URL credentials are masked). URLs and
+credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TUI errors (plus `/model` and
+`/export` errors in line mode) additionally mask URLs (`MaskURLs`).
+- **`/settings`** (fullscreen mode): settings menu; Esc closes the menu, every item returns to the menu.
+  Items and what they persist:
+  - "Provider connection" — the `/login` wizard (see below);
+  - "Model" — the `/model` picker;
+  - "Thinking (reasoning effort)" — the `/thinking` picker;
+  - "Base URL" — URL input: an empty value deletes `ARES_BASE_URL` (reset to the default); otherwise the
+    value is parsed as a URL (`http`/`https` scheme and a non-empty host; `https://` without a host is
+    rejected — an error in the transcript, the setting stays unchanged and the menu reopens), a trailing `/`
+    is stripped; the current URL is shown masked in the list and in the input field, and an unchanged masked
+    value keeps the original raw URL;
+  - "API key" — masked input (`*`): an empty value (Enter) keeps the current key, `-` deletes both
+    `AI_API_KEY`/`ARES_API_KEY`, any other value goes to `AI_API_KEY` and deletes the `ARES_API_KEY` alias;
+  - "Language" — English/Русский → `ARES_LANG` (labels change after a restart);
+  - "LLM timeout" — a positive integer, seconds → `ARES_LLM_TIMEOUT`;
+  - "Context window" → `ARES_CONTEXT_WINDOW`, "Compaction reserve" → `ARES_COMPACT_RESERVE`,
+    "Compaction keep tokens" → `ARES_COMPACT_KEEP_TOKENS` (positive integers; an invalid value shows an error
+    in the transcript and returns to the menu);
+  - "Queue mode" — queue/steer → `ARES_QUEUE_MODE` (the mode changes immediately).
+- **`/model [provider/model]`**: without an argument (fullscreen mode) — a picker: models of all presets
+  (the current model is marked "current", the preset default model is marked "default"), a row for the
+  current model when it is not in those lists, and "custom…" (free-form id, prefilled with the current
+  provider's preset default model, else with the current model; only `ARES_MODEL` is saved, presets are not
+  parsed). With an argument it applies immediately:
+  - if the whole argument matches a model of the current provider's preset (e.g. `openai/gpt-4o-mini` under
+    OpenRouter), only `ARES_MODEL` changes (provider and base URL stay);
+  - otherwise `preset/model`, where `preset` is a preset id (`Find`, case-insensitive) with a non-empty base
+    URL and not `custom`, switches `ARES_PROVIDER` (the preset API), `ARES_BASE_URL` and `ARES_MODEL`; an
+    empty model after `preset/` is an error and nothing changes;
+  - in all other cases the whole argument is a model id for the current provider (`ARES_MODEL`); so
+    `/model custom/foo` writes only `ARES_MODEL` and never an empty base URL.
+
+  `/model` never touches the API key. In line mode `/model <arg>` applies the same way (with the same role
+  override warning), and `/model` without an argument prints the current model.
+- **`/thinking [low|medium|high|off]`**: without an argument (fullscreen mode) — a picker "(unset) / low /
+  medium / high"; `low`/`medium`/`high` write `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (and the
+  "(unset)" item) delete the key; an unknown level is an error. In line mode `/thinking <arg>` applies the
+  same way and without an argument prints the current level.
+- **`/login [provider]`** (fullscreen mode): quick provider connect using the presets in
+  `internal/providers` (presets are lookup data only — endpoint, key hint, model list — not a live catalog):
+
+  | id | API | Base URL | Models in the list | Key step |
+  |----|-----|----------|--------------------|----------|
+  | `deepseek` | openai | `https://api.deepseek.com` | deepseek-flash, deepseek-chat, deepseek-reasoner | required (https://platform.deepseek.com/api_keys) |
+  | `openai` | openai | `https://api.openai.com/v1` | gpt-4o-mini (fast), gpt-4o, gpt-4.1-mini, gpt-4.1, o4-mini (reasoning), o3 (reasoning) | required (https://platform.openai.com/api-keys) |
+  | `anthropic` | anthropic | `https://api.anthropic.com` | claude-sonnet-4-5, claude-haiku-4-5, claude-opus-4-1 | required (https://console.anthropic.com/settings/keys) |
+  | `openrouter` | openai | `https://openrouter.ai/api/v1` | openai/gpt-4o-mini, anthropic/claude-sonnet-4.5, deepseek/deepseek-chat, google/gemini-2.5-flash | required (https://openrouter.ai/keys) |
+  | `ollama` | openai | `http://localhost:11434/v1` | llama3.2, qwen2.5-coder, mistral | skipped (no key needed) |
+  | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | skipped (no key needed) |
+  | `custom` | openai | typed in by hand | typed in by hand | skipped (no key needed) |
+
+  Wizard steps: provider (a list with the base URL and the key hint; or the preset straight from the
+  argument `/login deepseek`, an unknown id is an error) → API key (only for presets with `NeedsKey=true`:
+  deepseek, openai, anthropic, openrouter; skipped for `ollama`/`lmstudio`/`custom`; masked input: Enter
+  keeps the current key, `-` clears the stored one, a value is a new key; if a key is required, the input is
+  empty and no key is configured — the "Connected" status gets the warning "API key not set — requests may
+  fail") → Base URL (the field shows the masked current/preset URL; an unchanged value keeps the original
+  URL; empty keeps the preset URL, required for `custom`; validated by URL parsing: `http`/`https` scheme
+  and a non-empty host, `https://` without a host is rejected, otherwise an error and the step repeats; a
+  trailing `/` is stripped) → model (the preset model list with the default marked "default" + "custom…"
+  with an id input prefilled with the default model; for `custom` an id is required). At the end everything
+  is written in one transaction: `ARES_PROVIDER` = the preset API, `ARES_BASE_URL`, `ARES_MODEL`; the key — a
+  value → `AI_API_KEY` and `ARES_API_KEY` deleted, `-` → both keys deleted, Enter → unchanged. The "Connected"
+  status also gets the role override warning when there is one. Esc on any step cancels the whole wizard. In
+  line mode `/login` prints a hint that the command needs the fullscreen TUI.
+- **`/logout`** (fullscreen mode): confirmation (`No` by default) and deletion of both `AI_API_KEY` and
+  `ARES_API_KEY`; provider, model and base URL stay. In line mode — a hint.
+- **`/session`**: current session details — id, title, role, project, task, explicit and effective
+  workspaces (with lists), message count, usage (LLM calls, prompt/completion/total tokens, duration). An
+  info dialog in fullscreen mode, text in line mode; without an active session — a message.
+- **`/name [title]`**: without an argument shows the current session title; with an argument it redacts
+  secrets (`security.Redact`) and truncates the title to 200 runes, then renames the session (persisted in
+  the session metadata); a name that is empty after cleaning is an error without renaming. Works in both TUI
+  modes.
+- **`/export [path]`**: exports the current session. The default directory is the session's first effective
+  workspace when the runtime workspace was not given explicitly (`--workspace`/`ARES_WORKSPACE`), otherwise
+  the runtime workspace; the default file is `<dir>/<session id>.html`. When the path extension is `.jsonl`
+  (case-insensitive) — JSONL: the first line is the session header (`type: "session"`, id, title, role,
+  project, workspaces, created_at), followed by the visible messages of the active branch (as the model sees
+  them, incl. the compaction summary); otherwise a standalone HTML file (dark theme, all data escaped). A
+  relative path resolves against the default directory, an absolute path is allowed only inside the
+  session's effective workspaces, the runtime workspace or the ARES root. The guard works on real paths:
+  symlinks/junctions are resolved component-wise (`RealpathOfNearestExisting`), the target must stay inside
+  a real root and must not land in the real data/knowledge dirs (`dataDir`/`knowledgeDir`); `.git` and
+  `.env*` segments are checked relative to the deepest matched root (so a workspace under ancestors like
+  `.env-backups`/`.gitlab-tools` can be exported). Parent dirs are created, the write is atomic; errors go to
+  the transcript (URLs masked). Works in both TUI modes.
+- **`/hotkeys`**: keyboard shortcuts help (an info dialog in fullscreen mode, text in line mode), including
+  dialog and input-field keys.
+
 ### Configuration (settings DB and environment)
 Settings live in the SQLite DB `~/.ares/ares.db` (`<settings dir>/ares.db`, on Windows
 `%USERPROFILE%\.ares\ares.db`; `config.SettingsDBPath`), table `settings(key TEXT PRIMARY KEY, value TEXT
@@ -745,8 +1003,10 @@ NOT NULL)`; package `internal/settings`, driver `modernc.org/sqlite` (pure Go, n
 the API key) is the settings file to back up. Process environment variables (`AI_API_KEY`, `ARES_*`) override
 stored settings. A legacy `.env` (first `<settings dir>/.env`, then the ARES repo root `.env`; settings dir
 values win) is imported once into the DB while the `settings` table has no rows; afterwards `.env` is ignored
-and `ares setup` neither creates nor updates it. `roles.json` stays a regular file; the `data`/`knowledge`
-dirs are unchanged.
+and `ares setup` neither creates nor updates it. The same keys are written by the TUI menu (`/settings`,
+`/login`/`/logout`, `/model`, `/thinking`) and applied immediately for roles without overrides (except the
+language — after a restart; when `roles.json` or a per-role env sets its own value, the menu shows a warning
+with the effective value). `roles.json` stays a regular file; the `data`/`knowledge` dirs are unchanged.
 
 See `.env.example` (a reference of environment variable names). Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),

@@ -5,6 +5,248 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Меню TUI в стиле Pi: настройки, модели, провайдеры, контекстные файлы `AGENTS.md`
+## 2026-12-25 — Pi-style TUI menu: settings, models, providers, `AGENTS.md` context files
+
+### Русский
+- **Новые команды TUI** (реестр `commandSpecs` в `suggest.go`, 23 встроенные команды: попап, `/help` и
+  подсказки аргументов): `/settings` (меню настроек), `/model [provider/model]`, `/thinking
+  [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`, `/export [path]`,
+  `/hotkeys`; обновлена статическая справка `tui.help`. В построчном режиме `/model <arg>` и
+  `/thinking <arg>` применяются так же (без аргумента печатают текущее значение), `/session`, `/name`,
+  `/export`, `/hotkeys` выводят текст, а `/settings`, `/login`, `/logout` печатают подсказку, что команда
+  только для полноэкранного TUI (`tui.fullscreenOnly`).
+- **Пресеты провайдеров** (`internal/providers/providers.go`): DeepSeek, OpenAI, Anthropic, OpenRouter,
+  Ollama, LM Studio и `custom` (id, имя, API `openai`/`anthropic`, base URL, модели с пометками, нужен ли
+  ключ, ссылка на ключ); хелперы `Presets`, `Find` (без учёта регистра), `Match` (по API и base URL без
+  учёта регистра и концевых `/`; пустой URL и `custom` не матчатся), `ModelsFor`. Пресеты — справочные
+  данные (endpoint, подсказка, список моделей), не живой каталог; OAuth-вход по подписке не добавлен.
+- **`/login [provider]` / `/logout`** (полноэкранный режим): мастер быстрого подключения — провайдер
+  (список или сразу пресет из аргумента) → API-ключ (только для пресетов с `NeedsKey=true`; маскированный
+  ввод: Enter — оставить текущий, `-` — удалить сохранённый, значение — новый ключ) → base URL (в поле
+  маскированный URL, неизменный ввод сохраняет исходный; пусто — URL пресета, для `custom` обязательно;
+  `http`/`https` с непустым хостом, иначе ошибка и повтор; концевой `/` убирается) → модель (список
+  моделей пресета с пометкой «по умолчанию» + «своя модель…», для `custom` обязательный ввод; поле
+  предзаполнено моделью по умолчанию). В конце одной транзакцией пишутся `ARES_PROVIDER` (= API пресета),
+  `ARES_BASE_URL`, `ARES_MODEL` и ключ (значение → `AI_API_KEY` с удалением `ARES_API_KEY`, `-` → удаление
+  обоих, Enter → без изменений); при обязательном ключе без сохранённого ключа в статус добавляется
+  предупреждение; Esc отменяет мастер. `/logout` с подтверждением удаляет оба ключа
+  `AI_API_KEY`/`ARES_API_KEY`, не меняя провайдера, модель и URL. Неизвестный пресет — ошибка.
+- **`/model` и `/thinking`**: `/model` без аргумента — пикер моделей всех пресетов (текущая помечена,
+  модель по умолчанию пресета помечена «по умолчанию»), строка текущей модели вне списков и «своя
+  модель…» (свободный id, сохраняется только `ARES_MODEL`); с аргументом — сразу: модель пресета
+  текущего провайдера (напр. `openai/gpt-4o-mini` у OpenRouter) меняет только `ARES_MODEL`,
+  `пресет/модель` (известный пресет с непустым base URL, не `custom`) переключает
+  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`, иначе весь аргумент — id модели для текущего провайдера
+  (`ARES_MODEL`), API-ключ не меняется. `/thinking` без аргумента — пикер «(не задано)/low/medium/high»;
+  `low`/`medium`/`high` пишут `ARES_REASONING_EFFORT`, `off`/`none`/`unset` удаляют ключ, неизвестный
+  уровень — ошибка.
+- **`/settings`** (полноэкранный режим): меню с возвратом после каждого пункта — подключение провайдера
+  (`/login`), модель (`/model`), размышления (`/thinking`), base URL (маскированный показ и ввод, пусто —
+  удалить `ARES_BASE_URL`, иначе проверка `http`/`https` с непустым хостом), API-ключ (маскированный ввод:
+  пусто — оставить, `-` — удалить оба ключа, значение → `AI_API_KEY` + удаление алиаса), язык (`ARES_LANG`,
+  подписи меняются после перезапуска), таймаут LLM (`ARES_LLM_TIMEOUT`), окно контекста
+  (`ARES_CONTEXT_WINDOW`), резерв сжатия (`ARES_COMPACT_RESERVE`), хранить токенов при сжатии
+  (`ARES_COMPACT_KEEP_TOKENS`, положительные целые), режим очереди (`ARES_QUEUE_MODE`, применяется сразу).
+  Все изменения идут через новый `app.Runtime.PersistSettings`: валидация конфига и ролей, обновление
+  окружения процесса (с откатом при ошибке) и запись в SQLite-базу `ares.db` одной транзакцией, затем
+  `Config`/`Roles`/`Primary` — новые настройки действуют в шапке и со следующего хода (для ролей без
+  переопределений; иначе в статус добавляется предупреждение о переопределении роли).
+- **`/session`, `/name`, `/export`, `/hotkeys`**: `/session` — сведения о сессии (id, название, роль,
+  проект, задача, явные и эффективные workspace, число сообщений, usage: вызовы LLM, токены, длительность;
+  info-диалог в полноэкранном режиме, текст в построчном); `/name [title]` — показать или переименовать
+  сессию: секреты маскируются (`security.Redact`), длина ограничена 200 рунами, пустое имя — ошибка без
+  переименования (`Storage.RenameSession`); `/export [path]` — экспорт сессии: по умолчанию каталог —
+  первый эффективный workspace сессии (если runtime workspace не задан явно `Tctx.WorkspaceExplicit`),
+  иначе runtime workspace, файл `<каталог>/<id>.html`, для расширения `.jsonl` — JSONL (заголовок
+  `type:"session"` с id, title, role, project, workspaces, created_at + видимые сообщения активной ветки),
+  иначе автономный HTML с экранированием; guard по реальным путям (`RealpathOfNearestExisting`: symlink/
+  junction разрешаются по компонентам), цель — внутри реального корня (эффективные workspace, runtime
+  workspace или корень АРЭС) и не в реальных `dataDir`/`knowledgeDir` (`IsInsideDir`), сегменты `.git`/
+  `.env*` проверяются относительно самого глубокого совпавшего корня (предки вроде `.env-backups`
+  разрешены), каталоги создаются, запись атомарная; `/hotkeys` — справка по клавишам (`tui.help.keys`,
+  теперь и клавиши диалогов/поля ввода); ошибки в транскрипте маскируют URL (`MaskURLs`).
+- **Диалог ввода** (`internal/interfaces/tui/input.go`, `inputDialog`): однострочное поле с курсором,
+  печать/вставка (чистится `cleanSingleLine`), Backspace/Delete, стрелки, Home/End, Ctrl+A/E/U/K/W, Enter —
+  принять, Esc/Ctrl+C — отмена; маскированный режим показывает `*` на руну; используется полями `/settings`,
+  мастером `/login` и вводом своей модели. В подсказках диалогов/описаниях команд — новые строки en/ru.
+- **Контекстные файлы `AGENTS.md`** (`internal/agent/system.go`): `<workspace>/AGENTS.md` из каждого
+  эффективного workspace сессии добавляется в системный промпт (в `ExtraPrompts` после промптов
+  интеграций) с заголовком `# Инструкции из workspace: <путь>` / `# Workspace instructions: <path>` по
+  языку; берутся только обычные файлы (не symlink/junction и не каталог; `os.Lstat`), пустые/отсутствующие
+  пропускаются, пути дедуплицируются (без учёта регистра на Windows), порядок — порядок workspace'ов;
+  один файл усекается до 32 КиБ, общая квота 96 КиБ считается на каждый добавленный блок целиком, включая
+  локализованный заголовок, перевод строки и маркер усечения `…(truncated)` (UTF-8-руны не рвутся);
+  бюджет проверяется до чтения файла, файл, который не влезает, пропускается, не мешая следующим
+  (меньшим); субагенты наследуют контекстные файлы через свои workspace'ы.
+- **Уточнения после ревью**:
+  - `/model <arg>`: если весь аргумент — модель пресета текущего провайдера (`providers.ModelsFor`, напр.
+    `openai/gpt-4o-mini` у OpenRouter) → только `ARES_MODEL`; иначе `пресет/модель` для пресета `Find` с
+    непустым base URL и не `custom` → провайдер + base URL + модель (пустая модель после `пресет/` —
+    ошибка); иначе весь аргумент — `ARES_MODEL`; `/model custom/foo` больше не пишет пустой base URL;
+    «custom…» в пикере (`persistModelOnly`) сохраняет только `ARES_MODEL`; модель по умолчанию пресета
+    помечена «по умолчанию» в списках `/model` и `/login`, а поля своей модели предзаполняются ею.
+  - `/login`: шаг API-ключа пропускается для пресетов с `NeedsKey=false` (`ollama`, `lmstudio`, `custom`);
+    если ключ обязателен, введён пусто и сохранённого ключа нет — предупреждение `tui.login.noKeyWarning`
+    в статусе «Подключено». Base URL проверяется разбором URL (`validHTTPURL`: `http`/`https` и непустой
+    хост, `https://` без хоста отклоняется) и в `/settings`, и в `/login`; URL в меню и подсказках
+    показываются маскированными (`displayURL`), неизменный маскированный ввод сохраняет исходный URL;
+    `addError` маскирует URL (`MaskURLs`).
+  - `/name`: маскирование секретов и лимит 200 рун; `/export`: guard по реальным путям (см. выше),
+    каталог по умолчанию — первый эффективный workspace без явного runtime workspace.
+  - Предупреждение о переопределении роли (`roleOverrideWarning`): меню пишет глобальные `ARES_*`, а
+    приоритет у роли — env роли (`ARES_<ROLE>_*`) > `roles.json` > глобальные настройки; если primary-роль
+    всё ещё использует своё значение, к статусу `/model`, `/thinking`, `/login`, base URL и таймаута в
+    `/settings` (и к выводу `/model`/`/thinking` в построчном режиме) добавляется предупреждение с
+    эффективным значением роли (`tui.menu.roleOverride`).
+  - `Runtime.PersistSettings`: пустой `SettingsDir` отклоняется; новые `Config`/`Roles` валидируются на
+    объединённом env (env процесса + пробелы из `r.Env`) до любых изменений; затем env процесса меняется с
+    откатом при ошибке; база пишется одной транзакцией (ошибка БД откатывает env); `Config`/`Roles`/
+    `Primary` присваиваются только после успеха; update побеждает delete в том же вызове.
+  - Статический `tui.help` проверяется тестом против реестра команд (`TestStaticHelpListsAllCommands`).
+- **Документация и i18n**: `readme.md` (RU+EN, раздел «Меню настроек, моделей и подключение
+  провайдеров» / «Settings, models and provider connect», списки команд, контекстные файлы, «Основа —
+  Pi»), `AGENTS.md`; новые ключи `tui.*` (en/ru) для команд, меню, мастера, экспорта и диалога ввода.
+- **Тесты**: `internal/providers/providers_test.go` (`Presets` — порядок/уникальность/полнота, `Find`,
+  `Match`, `ModelsFor`, совпадение дефолтов с АРЭС), `app_test.go` (`PersistSettings`: БД + окружение +
+  перечитывание ролей, удаление ключей, nil `Env`, `TestPersistSettingsMergesCustomEnv`,
+  `TestPersistSettingsEmptySettingsDir`, `TestPersistSettingsInvalidRolesLeavesNoPartialState`,
+  `TestPersistSettingsRollsBackEnvOnDBError`, `TestPersistSettingsUpdateWinsOverDelete`),
+  `tui/input_test.go` (редактирование/курсор, Enter/Esc/Ctrl+C, маска, вставка, узкая ширина),
+  `tui/menu_test.go` (пикер/аргументы `/model`, `TestModelArgResolution`, `TestDefaultModelMarkersAndPrefill`,
+  `/thinking`, мастер `/login` deepseek/custom/очистка ключа/неизвестный провайдер/отмена base URL,
+  `TestLoginOllamaSkipsKeyAndNoKeyWarning`, `TestURLValidationMaskingAndAddError`,
+  `TestLoginBaseURLMaskedDisplayAndRestore`, `/logout`, `/settings` очередь/таймаут/язык/контекст/base
+  URL/API-ключ с записью в БД, `TestNameRedactionAndLimit`, `/session`, `/export`
+  HTML/JSONL/защита путей/`TestExportEffectiveWorkspaceAndGuards`/`TestExportSymlinkGuards`,
+  `TestRoleOverrideWarning`, `/hotkeys`, команды меню в построчном режиме, `/model` end-to-end в
+  полноэкранном TUI), `agent/context_test.go` (`AGENTS.md`: один/несколько workspace и порядок,
+  пропуск отсутствующего/пустого/каталога/symlink, усечение файла и общий лимит,
+  `TestContextFilesTotalCapCountsHeaders`, `TestContextFilesSmallLaterFileAfterUnfitLarge`, сохранение
+  промптов интеграций), `suggest_test.go` (`TestStaticHelpListsAllCommands`).
+
+### English
+- **New TUI commands** (`commandSpecs` registry in `suggest.go`, 23 builtin commands: popup, `/help` and
+  argument hints): `/settings` (settings menu), `/model [provider/model]`, `/thinking
+  [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`, `/export [path]`,
+  `/hotkeys`; the static `tui.help` text is updated. In line mode `/model <arg>` and `/thinking <arg>` apply
+  the same way (without an argument they print the current value), `/session`, `/name`, `/export`,
+  `/hotkeys` print text, and `/settings`, `/login`, `/logout` print a hint that the command needs the
+  fullscreen TUI (`tui.fullscreenOnly`).
+- **Provider presets** (`internal/providers/providers.go`): DeepSeek, OpenAI, Anthropic, OpenRouter, Ollama,
+  LM Studio and `custom` (id, display name, API `openai`/`anthropic`, base URL, models with short notes,
+  whether a key is needed, key hint URL); helpers `Presets`, `Find` (case-insensitive), `Match` (by API and
+  base URL, case-insensitive, trailing `/` ignored; an empty URL and `custom` never match), `ModelsFor`.
+  Presets are lookup data (endpoint, hint, model list), not a live catalog; subscription OAuth login was not
+  added.
+- **`/login [provider]` / `/logout`** (fullscreen mode): quick connect wizard — provider (a list or the
+  preset straight from the argument) → API key (only for presets with `NeedsKey=true`; masked input: Enter
+  keeps the current key, `-` clears the stored one, a value is a new key) → base URL (the field shows the
+  masked URL, an unchanged value keeps the original; empty keeps the preset URL, required for `custom`;
+  `http`/`https` with a non-empty host, otherwise an error and the step repeats; a trailing `/` is stripped) →
+  model (the preset model list with the default marked "default" + "custom…", an id is required for `custom`;
+  the input is prefilled with the default model). At the end one transaction writes `ARES_PROVIDER` (= the
+  preset API), `ARES_BASE_URL`, `ARES_MODEL` and the key (a value → `AI_API_KEY` with `ARES_API_KEY` deleted,
+  `-` → both deleted, Enter → unchanged); when a key is required but none is stored, a warning is added to
+  the status; Esc cancels the wizard. `/logout` with confirmation deletes both `AI_API_KEY`/`ARES_API_KEY`
+  without changing the provider, model or URL. An unknown preset is an error.
+- **`/model` and `/thinking`**: `/model` without an argument — a picker of all preset models (the current
+  one is marked, the preset default model is marked "default"), a row for the current model when not listed
+  and "custom…" (free-form id, only `ARES_MODEL` is saved); with an argument it applies immediately: a model
+  of the current provider's preset (e.g. `openai/gpt-4o-mini` under OpenRouter) changes only `ARES_MODEL`,
+  `preset/model` (a known preset with a non-empty base URL, not `custom`) switches
+  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`, otherwise the whole argument is the model id for the current
+  provider (`ARES_MODEL`); the API key is untouched. `/thinking` without an argument — a picker
+  "(unset)/low/medium/high"; `low`/`medium`/`high` write `ARES_REASONING_EFFORT`, `off`/`none`/`unset`
+  delete the key, an unknown level is an error.
+- **`/settings`** (fullscreen mode): a menu returning to itself after every item — provider connection
+  (`/login`), model (`/model`), thinking (`/thinking`), base URL (masked display and input, empty deletes
+  `ARES_BASE_URL`, otherwise `http`/`https` with a non-empty host), API key (masked input: empty keeps, `-`
+  deletes both keys, a value → `AI_API_KEY` + alias deleted), language (`ARES_LANG`, labels change after a
+  restart), LLM timeout (`ARES_LLM_TIMEOUT`), context window (`ARES_CONTEXT_WINDOW`), compaction reserve
+  (`ARES_COMPACT_RESERVE`), compaction keep tokens (`ARES_COMPACT_KEEP_TOKENS`, positive integers), queue mode
+  (`ARES_QUEUE_MODE`, applied immediately). All changes go through the new `app.Runtime.PersistSettings`:
+  config and roles are validated, the process env is updated (rolled back on error) and the `ares.db` SQLite
+  DB is written in one transaction, then `Config`/`Roles`/`Primary` are reassigned — the header and the next
+  turns use the new settings (for roles without overrides; otherwise the status gets a role override warning).
+- **`/session`, `/name`, `/export`, `/hotkeys`**: `/session` — session details (id, title, role, project,
+  task, explicit and effective workspaces, message count, usage: LLM calls, tokens, duration; an info dialog
+  in fullscreen mode, text in line mode); `/name [title]` — show or rename the session: secrets are redacted
+  (`security.Redact`), the title is capped at 200 runes, an empty name is an error without renaming
+  (`Storage.RenameSession`); `/export [path]` — session export: the default directory is the session's first
+  effective workspace unless the runtime workspace is explicit (`Tctx.WorkspaceExplicit`), else the runtime
+  workspace, the default file is `<dir>/<id>.html`, for a `.jsonl` extension JSONL (a `type:"session"` header
+  with id, title, role, project, workspaces, created_at + the visible messages of the active branch),
+  otherwise standalone HTML with escaping; the guard works on real paths (`RealpathOfNearestExisting`:
+  symlinks/junctions resolved component-wise), the target must stay inside a real root (effective
+  workspaces, runtime workspace or the ARES root) and outside the real `dataDir`/`knowledgeDir`
+  (`IsInsideDir`), `.git`/`.env*` segments are checked relative to the deepest matched root (ancestors like
+  `.env-backups` are allowed), parent dirs are created and the write is atomic; `/hotkeys` — keyboard
+  shortcuts help (`tui.help.keys`, now also dialog/input keys); transcript errors mask URLs (`MaskURLs`).
+- **Input dialog** (`internal/interfaces/tui/input.go`, `inputDialog`): a single-line field with a cursor,
+  typing/paste (cleaned by `cleanSingleLine`), Backspace/Delete, arrows, Home/End, Ctrl+A/E/U/K/W, Enter
+  accepts, Esc/Ctrl+C cancels; the masked mode shows `*` per rune; used by `/settings` fields, the `/login`
+  wizard and the custom model input. Dialog/command hints and descriptions got new en/ru strings.
+- **`AGENTS.md` context files** (`internal/agent/system.go`): `<workspace>/AGENTS.md` from every effective
+  workspace of the session is appended to the system prompt (in `ExtraPrompts` after the integration
+  prompts) with the header `# Workspace instructions: <path>` / `# Инструкции из workspace: <path>` per
+  language; only regular files are used (not symlinks/junctions or directories; `os.Lstat`), empty/missing
+  ones are skipped, paths are deduped (case-insensitively on Windows), order = workspace order; one file is
+  truncated to 32 KiB, and the 96 KiB total quota counts every added block whole, including the localized
+  header, the newline and the `…(truncated)` marker (UTF-8 runes are never split); the budget is checked
+  before reading a file, and a file that does not fit is skipped without blocking later (smaller) files;
+  subagents inherit the context files through their workspaces.
+- **Review-round refinements**:
+  - `/model <arg>`: if the whole argument is a model of the current provider's preset
+    (`providers.ModelsFor`, e.g. `openai/gpt-4o-mini` under OpenRouter) → only `ARES_MODEL`; otherwise
+    `preset/model` for a `Find` preset with a non-empty base URL and not `custom` → provider + base URL +
+    model (an empty model after `preset/` is an error); otherwise the whole argument is `ARES_MODEL`;
+    `/model custom/foo` no longer writes an empty base URL; the picker "custom…" (`persistModelOnly`) saves
+    only `ARES_MODEL`; the preset default model is marked "default" in the `/model` and `/login` lists and
+    prefills the custom model inputs.
+  - `/login`: the API key step is skipped for presets with `NeedsKey=false` (`ollama`, `lmstudio`, `custom`);
+    when a key is required, the input is empty and no key is stored — the `tui.login.noKeyWarning` warning is
+    added to the "Connected" status. The base URL is validated by URL parsing (`validHTTPURL`: `http`/`https`
+    and a non-empty host, `https://` without a host is rejected) in both `/settings` and `/login`; URLs in
+    menus and prompts are shown masked (`displayURL`), and an unchanged masked value keeps the original raw
+    URL; `addError` masks URLs (`MaskURLs`).
+  - `/name`: secret redaction and the 200-rune limit; `/export`: real-path guard (see above), default
+    directory = first effective workspace without an explicit runtime workspace.
+  - Primary role override warning (`roleOverrideWarning`): the menu writes global `ARES_*`, while a role
+    resolves with the precedence per-role env (`ARES_<ROLE>_*`) > `roles.json` > global settings; if the
+    primary role still resolves its own value, a warning with the role's effective value
+    (`tui.menu.roleOverride`) is appended to the statuses of `/model`, `/thinking`, `/login`, base URL and
+    timeout in `/settings` (and to line-mode `/model`/`/thinking` output).
+  - `Runtime.PersistSettings`: an empty `SettingsDir` is rejected; new `Config`/`Roles` are validated on the
+    merged env (process env + gaps filled from `r.Env`) before any change; then the process env is mutated
+    with rollback on error; the DB is written in one transaction (a DB error rolls the env back);
+    `Config`/`Roles`/`Primary` are assigned only after success; an update wins over a delete in the same
+    call.
+  - The static `tui.help` catalog is checked against the command registry by a test
+    (`TestStaticHelpListsAllCommands`).
+- **Docs and i18n**: `readme.md` (RU+EN, the "Settings, models and provider connect" / «Меню настроек,
+  моделей и подключение провайдеров» section, command lists, context files, "Based on Pi"), `AGENTS.md`;
+  new `tui.*` keys (en/ru) for commands, menu, wizard, export and the input dialog.
+- **Tests**: `internal/providers/providers_test.go` (`Presets` order/uniqueness/completeness, `Find`,
+  `Match`, `ModelsFor`, defaults matching ARES defaults), `app_test.go` (`PersistSettings`: DB + env + roles
+  reload, key deletion, nil `Env`, `TestPersistSettingsMergesCustomEnv`,
+  `TestPersistSettingsEmptySettingsDir`, `TestPersistSettingsInvalidRolesLeavesNoPartialState`,
+  `TestPersistSettingsRollsBackEnvOnDBError`, `TestPersistSettingsUpdateWinsOverDelete`),
+  `tui/input_test.go` (editing/cursor, Enter/Esc/Ctrl+C, masking, paste, narrow width), `tui/menu_test.go`
+  (`/model` picker/args, `TestModelArgResolution`, `TestDefaultModelMarkersAndPrefill`, `/thinking`,
+  `/login` wizard deepseek/custom/key clear/unknown provider/base URL cancel,
+  `TestLoginOllamaSkipsKeyAndNoKeyWarning`, `TestURLValidationMaskingAndAddError`,
+  `TestLoginBaseURLMaskedDisplayAndRestore`, `/logout`, `/settings` queue/timeout/language/context/base
+  URL/API key with DB persistence, `TestNameRedactionAndLimit`, `/session`, `/export`
+  HTML/JSONL/path guards/`TestExportEffectiveWorkspaceAndGuards`/`TestExportSymlinkGuards`,
+  `TestRoleOverrideWarning`, `/hotkeys`, line-mode menu commands, fullscreen `/model` end-to-end),
+  `agent/context_test.go` (`AGENTS.md`: single/multiple workspaces and order, missing/empty/dir/symlink
+  skipped, per-file truncation and total cap, `TestContextFilesTotalCapCountsHeaders`,
+  `TestContextFilesSmallLaterFileAfterUnfitLarge`, integration prompts preserved), `suggest_test.go`
+  (`TestStaticHelpListsAllCommands`).
+
+---
+
 ## 2026-12-24 — Сессии: несколько рабочих каталогов, проекты, избранное, задача трекера и поиск
 ## 2026-12-24 — Sessions: multiple workspaces, projects, favorites, tracker task link and search
 

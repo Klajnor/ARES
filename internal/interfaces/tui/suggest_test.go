@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"ares/internal/i18n"
 )
 
 func commandNames(specs []CommandSpec) []string {
@@ -20,15 +22,15 @@ func TestFilterCommands(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{"", []string{"help", "new", "sessions", "use", "fork", "clone", "compact", "knowledge", "projects", "project", "workspace", "favorite", "task", "quit"}},
-		{"he", []string{"help"}},
-		{"HE", []string{"help"}},
+		{"", []string{"help", "new", "sessions", "use", "fork", "clone", "compact", "knowledge", "projects", "project", "workspace", "favorite", "task", "settings", "model", "thinking", "login", "logout", "session", "name", "export", "hotkeys", "quit"}},
+		{"he", []string{"help", "hotkeys"}},
+		{"HE", []string{"help", "hotkeys"}},
 		{"us", []string{"use"}},
 		{"cl", []string{"clone"}},
 		{"co", []string{"compact", "clone"}},
-		{"s", []string{"sessions", "use", "task", "projects", "workspace"}},
-		{"se", []string{"sessions", "use", "workspace"}},
-		{"kn", []string{"knowledge"}},
+		{"s", []string{"session", "sessions", "settings", "use", "task", "hotkeys", "projects", "workspace"}},
+		{"se", []string{"session", "sessions", "settings", "use", "workspace"}},
+		{"kn", []string{"knowledge", "thinking"}},
 		{"pro", []string{"project", "projects"}},
 		{"zzz", nil},
 	}
@@ -50,7 +52,7 @@ func TestFilterCommands(t *testing.T) {
 func TestCommandHelpLines(t *testing.T) {
 	en := strings.Join(CommandHelpLines("en"), "\n")
 	ru := strings.Join(CommandHelpLines("ru"), "\n")
-	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/fork", "/clone", "/compact [instructions]", "/knowledge [query]", "/projects", "/project [name|none]", "/workspace [add|rm <dir>]", "/favorite [add|rm <dir>]", "/task <source> <ref> [title...]", "/quit", "show this help"} {
+	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/fork", "/clone", "/compact [instructions]", "/knowledge [query]", "/projects", "/project [name|none]", "/workspace [add|rm <dir>]", "/favorite [add|rm <dir>]", "/task <source> <ref> [title...]", "/settings", "/model [provider/model]", "/thinking [low|medium|high|off]", "/login [provider]", "/logout", "/session", "/name [title]", "/export [path]", "/hotkeys", "/quit", "show this help"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("справка (en) без %q:\n%s", want, en)
 		}
@@ -65,6 +67,19 @@ func TestCommandHelpLines(t *testing.T) {
 	}
 	if _, ok := FindCommand("nope"); ok {
 		t.Error("неизвестная команда не должна находиться")
+	}
+}
+
+// TestStaticHelpListsAllCommands: статический текст /help (line-режим) в обоих
+// языках перечисляет каждый встроенный commandSpecs (защита от дрейфа).
+func TestStaticHelpListsAllCommands(t *testing.T) {
+	for _, lang := range []string{"en", "ru"} {
+		help := i18n.T(lang, "tui.help")
+		for _, spec := range CommandSpecs() {
+			if !strings.Contains(help, "/"+spec.Name) {
+				t.Errorf("tui.help (%s) не содержит команду /%s", lang, spec.Name)
+			}
+		}
 	}
 }
 
@@ -155,7 +170,7 @@ func TestSuggestTemplateCommands(t *testing.T) {
 	if s.UsageHint() != "/review <paths>" {
 		t.Errorf("UsageHint = %q", s.UsageHint())
 	}
-	if len(CommandSpecs()) != 14 {
+	if len(CommandSpecs()) != 23 {
 		t.Errorf("встроенный реестр изменился: %d", len(CommandSpecs()))
 	}
 }

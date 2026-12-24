@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"ares/internal/buildinfo"
 	"ares/internal/config"
@@ -456,6 +459,119 @@ func extraWorkspacesPromptLine(workspaces []string, lang string) string {
 	return "- Additional session workspaces: " + extra
 }
 
+const (
+	contextFileName        = "AGENTS.md"
+	contextFileMaxBytes    = 32 * 1024
+	contextTotalMaxBytes   = 96 * 1024
+	contextTruncatedMarker = "\n…(truncated)"
+)
+
+// cutUTF8 обрезает s до maxBytes, не разрывая UTF-8 руну.
+func cutUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// readContextFile читает не более maxBytes+1 байт обычного (не symlink) файла; иначе пустая строка.
+func readContextFile(path string, maxBytes int) string {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// contextFilePromptBlocks собирает секции системного промпта из <workspace>/AGENTS.md
+// (в порядке workspaces, с общей квотой contextTotalMaxBytes).
+func contextFilePromptBlocks(workspaces []string, lang string) []string {
+	if len(workspaces) == 0 {
+		return nil
+	}
+	ru := i18n.Normalize(lang) == i18n.LangRU
+	remaining := contextTotalMaxBytes
+	seen := map[string]bool{}
+	var blocks []string
+	for _, ws := range workspaces {
+		ws = strings.TrimSpace(ws)
+		if ws == "" {
+			continue
+		}
+		path := filepath.Join(ws, contextFileName)
+		key := filepath.Clean(path)
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		header := "# Workspace instructions: " + path
+		if ru {
+			header = "# Инструкции из workspace: " + path
+		}
+		// Минимум для блока — заголовок, перевод строки и хотя бы один байт контента; иначе не читаем файл.
+		if remaining <= len(header)+2 {
+			continue
+		}
+		content := strings.TrimSpace(readContextFile(path, contextFileMaxBytes))
+		if content == "" {
+			continue
+		}
+		truncated := false
+		if len(content) > contextFileMaxBytes {
+			content = cutUTF8(content, contextFileMaxBytes)
+			truncated = true
+		}
+		budgetContent := remaining - len(header) - 1
+		if len(content) > budgetContent {
+			if budgetContent <= len(contextTruncatedMarker) {
+				continue // этот файл не влезает даже с маркером — пробуем следующие
+			}
+			content = cutUTF8(content, budgetContent-len(contextTruncatedMarker))
+			if content == "" {
+				continue
+			}
+			truncated = true
+		} else if truncated && len(content)+len(contextTruncatedMarker) > budgetContent {
+			if budgetContent <= len(contextTruncatedMarker) {
+				continue
+			}
+			content = cutUTF8(content, budgetContent-len(contextTruncatedMarker))
+			if content == "" {
+				continue
+			}
+		}
+		block := header + "\n" + content
+		if truncated {
+			block += contextTruncatedMarker
+		}
+		if len(block) > remaining {
+			continue
+		}
+		remaining -= len(block)
+		blocks = append(blocks, block)
+	}
+	return blocks
+}
+
 // Run запускает роль в сессии (существующей или новой) до финального ответа или лимита шагов.
 func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts RunOptions) (*RunOutcome, error) {
 	if ctx == nil {
@@ -531,6 +647,8 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	if line := s.skillsPromptLine(effectiveWorkspace); line != "" {
 		extraLines = append(extraLines, line)
 	}
+	extraPrompts := append([]string(nil), s.extraPrompts...)
+	extraPrompts = append(extraPrompts, contextFilePromptBlocks(workspaces, s.Config.Lang)...)
 	systemPrompt := roles.BuildSystemPrompt(s.Roles, string(role), roles.PromptOptions{
 		RootDir:      s.Ctx.RootDir,
 		WorkspaceDir: effectiveWorkspace,
@@ -539,7 +657,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		TaskInfo:     s.taskPromptInfo(session.ID),
 		ExtraLines:   extraLines,
 		Lang:         s.Config.Lang,
-		ExtraPrompts: s.extraPrompts,
+		ExtraPrompts: extraPrompts,
 	})
 
 	history, err := s.Storage.GetMessages(session.ID)
