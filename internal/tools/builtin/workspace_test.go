@@ -135,6 +135,110 @@ func TestWorkspaceWriteProtectsDataDirs(t *testing.T) {
 	}
 }
 
+func TestWorkspaceToolsMultiRoot(t *testing.T) {
+	root := t.TempDir()
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	outside := t.TempDir()
+	ctx := tools.ToolContext{
+		RootDir:       root,
+		WorkspaceDir:  dirA,
+		WorkspaceDirs: []string{dirA, dirB},
+		DataDir:       filepath.Join(dirB, "store"),
+		KnowledgeDir:  filepath.Join(dirB, "kb"),
+	}
+	wsTools := WorkspaceTools()
+	write := findTool(t, wsTools, "workspace_write")
+	read := findTool(t, wsTools, "workspace_read")
+	list := findTool(t, wsTools, "workspace_list")
+
+	// относительный путь — от корня по умолчанию (dirA)
+	if _, err := write.Execute(context.Background(), map[string]any{"path": "src/a.txt", "content": "alpha"}, ctx); err != nil {
+		t.Fatalf("write relative: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dirA, "src", "a.txt")); err != nil || string(got) != "alpha" {
+		t.Fatalf("dirA файл = %q, %v", got, err)
+	}
+	// абсолютный путь внутри dirB разрешён
+	bFile := filepath.Join(dirB, "src", "b.txt")
+	if _, err := write.Execute(context.Background(), map[string]any{"path": bFile, "content": "beta"}, ctx); err != nil {
+		t.Fatalf("write dirB: %v", err)
+	}
+	if got, err := os.ReadFile(bFile); err != nil || string(got) != "beta" {
+		t.Fatalf("dirB файл = %q, %v", got, err)
+	}
+	if out, err := read.Execute(context.Background(), map[string]any{"path": bFile}, ctx); err != nil || !strings.Contains(out, "1: beta") {
+		t.Errorf("read dirB = %q, %v", out, err)
+	}
+	if out, err := list.Execute(context.Background(), map[string]any{"path": dirB}, ctx); err != nil || !strings.Contains(out, "src/") {
+		t.Errorf("list dirB = %q, %v", out, err)
+	}
+	if out, err := list.Execute(context.Background(), map[string]any{}, ctx); err != nil || !strings.Contains(out, "src/") {
+		t.Errorf("list default = %q, %v", out, err)
+	}
+
+	// вне разрешённых корней — запрещено
+	for _, p := range []string{filepath.Join(outside, "evil.txt"), "../escape.txt", filepath.Join(root, "evil.txt")} {
+		if _, err := write.Execute(context.Background(), map[string]any{"path": p, "content": "x"}, ctx); err == nil {
+			t.Errorf("write(%q) вне корней должен быть запрещён", p)
+		}
+		if _, err := read.Execute(context.Background(), map[string]any{"path": p}, ctx); err == nil {
+			t.Errorf("read(%q) вне корней должен быть запрещён", p)
+		}
+	}
+
+	// запреты записи действуют и в dirB
+	for _, p := range []string{
+		filepath.Join(dirB, ".git", "config"),
+		filepath.Join(dirB, ".env"),
+		filepath.Join(dirB, "sub", ".env.local"),
+		filepath.Join(dirB, "store", "x.txt"),
+		filepath.Join(dirB, "kb", "note.md"),
+	} {
+		if _, err := write.Execute(context.Background(), map[string]any{"path": p, "content": "x"}, ctx); err == nil {
+			t.Errorf("write(%q) в dirB должен быть запрещён", p)
+		}
+	}
+
+	// junction в dirB наружу запрещён
+	if err := os.MkdirAll(filepath.Join(dirB, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	makeJunction(t, outside, filepath.Join(dirB, "escape"))
+	if _, err := write.Execute(context.Background(), map[string]any{"path": filepath.Join(dirB, "escape", "x.txt"), "content": "x"}, ctx); err == nil {
+		t.Error("write через junction в dirB должен быть запрещён")
+	}
+	if _, err := read.Execute(context.Background(), map[string]any{"path": filepath.Join(dirB, "escape", "x.txt")}, ctx); err == nil {
+		t.Error("read через junction в dirB должен быть запрещён")
+	}
+	if _, err := list.Execute(context.Background(), map[string]any{"path": filepath.Join(dirB, "escape")}, ctx); err == nil {
+		t.Error("list через junction в dirB должен быть запрещён")
+	}
+}
+
+func TestWorkspaceToolsDirsFallback(t *testing.T) {
+	root := t.TempDir()
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	write := findTool(t, WorkspaceTools(), "workspace_write")
+	// WorkspaceDirs пуст → используется WorkspaceDir
+	ctx := workspaceCtx(root, dirA)
+	if _, err := write.Execute(context.Background(), map[string]any{"path": "fallback.txt", "content": "ok"}, ctx); err != nil {
+		t.Fatalf("write при пустом WorkspaceDirs: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dirA, "fallback.txt")); err != nil {
+		t.Errorf("файл не в WorkspaceDir: %v", err)
+	}
+	// WorkspaceDir пуст → первый элемент WorkspaceDirs
+	ctx2 := tools.ToolContext{RootDir: root, WorkspaceDirs: []string{dirB}, DataDir: filepath.Join(root, "data"), KnowledgeDir: filepath.Join(root, "data", "knowledge")}
+	if _, err := write.Execute(context.Background(), map[string]any{"path": "only.txt", "content": "ok"}, ctx2); err != nil {
+		t.Fatalf("write при пустом WorkspaceDir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dirB, "only.txt")); err != nil {
+		t.Errorf("файл не в первом WorkspaceDirs: %v", err)
+	}
+}
+
 func TestShellExecCwdWorkspace(t *testing.T) {
 	root := t.TempDir()
 	ws := t.TempDir()
@@ -177,6 +281,57 @@ func TestShellExecCwdWorkspace(t *testing.T) {
 	}
 	if _, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": "../.."}, ctx); err == nil {
 		t.Error("cwd ../.. должен быть запрещён")
+	}
+}
+
+func TestShellExecCwdMultiRoot(t *testing.T) {
+	root := t.TempDir()
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dirA, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	makeJunction(t, outside, filepath.Join(dirB, "link"))
+	ctx := tools.ToolContext{
+		RootDir:       root,
+		WorkspaceDir:  dirA,
+		WorkspaceDirs: []string{dirA, dirB},
+		DataDir:       filepath.Join(root, "data"),
+		KnowledgeDir:  filepath.Join(root, "data", "knowledge"),
+	}
+	shell := ShellTool()
+	printCwd := shellTestCommand(`(Get-Location).Path`, `pwd`)
+
+	// по умолчанию cwd — первый/основной workspace (dirA)
+	out, err := shell.Execute(context.Background(), map[string]any{"command": printCwd}, ctx)
+	if err != nil || !strings.Contains(strings.ToLower(out), strings.ToLower(dirA)) {
+		t.Errorf("cwd по умолчанию не dirA: %q, %v", out, err)
+	}
+	// relative from default root
+	if out, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": "sub"}, ctx); err != nil || !strings.Contains(strings.ToLower(out), strings.ToLower(filepath.Join(dirA, "sub"))) {
+		t.Errorf("cwd=sub: %q, %v", out, err)
+	}
+	// абсолютный cwd внутри dirB разрешён
+	if out, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": dirB}, ctx); err != nil || !strings.Contains(strings.ToLower(out), strings.ToLower(dirB)) {
+		t.Errorf("cwd=dirB: %q, %v", out, err)
+	}
+	// cwd внутри корня ARES разрешён
+	if out, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": filepath.Join(root, "tmp")}, ctx); err != nil || !strings.Contains(strings.ToLower(out), strings.ToLower(filepath.Join(root, "tmp"))) {
+		t.Errorf("cwd в корне ARES: %q, %v", out, err)
+	}
+	// вне всех корней и junction наружу — запрещены
+	if _, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": outside}, ctx); err == nil {
+		t.Error("cwd вне всех корней должен быть запрещён")
+	}
+	if _, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": "../.."}, ctx); err == nil {
+		t.Error("cwd ../.. должен быть запрещён")
+	}
+	if _, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": filepath.Join(dirB, "link")}, ctx); err == nil {
+		t.Error("cwd через junction наружу в dirB должен быть запрещён")
 	}
 }
 

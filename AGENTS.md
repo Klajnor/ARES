@@ -48,9 +48,11 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
 
 ## Layout
 - `cmd/ares/main.go` — entry point; imports `_ "ares/integrations"` (all integration files compile into the binary).
-- `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`), `rpc` (JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`shutdown` via `rpc.go`), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `version`, `--help`.
+- `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`), `rpc` (JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`shutdown` via `rpc.go`), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `sessions` (`list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`, `show <id> [--json]`, `attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`, `detach <id> [--workspace <dir>]... [--project] [--task]`), `favorites` (`add|remove|list [--json]`), `version`, `--help`.
 - `internal/app/` — shared runtime assembly for CLI/TUI/web: config/roles/tools/store, workspace/projects
-  resolution, `PrepareRun` (task/session linking logic shared by `run`, TUI and web).
+  resolution, `PrepareRun` (task/session linking logic shared by `run`, TUI and web; a new session persists
+  its initial workspace into `session.workspaces` via `SetSessionWorkspaces`, existing sessions keep links;
+  web `POST /api/sessions` and RPC `new_session` likewise persist the initial runtime workspace).
 - `internal/interfaces/tui/` — TUI with two modes sharing one runtime:
   - `tui.go` — `Run` chooses the mode (`fullscreenEnabled`): explicit `Options.Terminal` (tests) or a real
     terminal on both stdin and stdout without `--line`/`ARES_TUI=line`; never fullscreen on a non-TTY.
@@ -80,18 +82,22 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
     Enter switches the session like `/use`), `/knowledge [query]` (select → info with the note), `/projects`
     (select → info with details), `/new` with an active session (confirm), Ctrl+C on an empty editor (confirm
     exit; `Yes` leaves with `Leave()` and code 0).
-  - commands `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/compact [instructions]`,
-    `/clone`, `/fork` (fullscreen only: select dialog over the session's user messages, copies the branch up to
-    the chosen entry into a new session via `storage.ForkSession`; `/clone` uses `CloneSession`, both TUI modes),
-    `/quit`; events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
+  - commands `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/use <id>`,
+    `/knowledge [query]`, `/projects`, `/project [name|none]`, `/workspace [add|rm <dir>]`,
+    `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none` detaches),
+    `/compact [instructions]`, `/clone`, `/fork` (fullscreen only: select dialog over the session's user messages,
+    copies the branch up to the chosen entry into a new session via `storage.ForkSession`; `/clone` uses
+    `CloneSession`, both TUI modes), `/quit`; events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
     final `assistant_text` replaces it); usage summary after each turn; pure exported helpers `ParseCommand`,
     `FormatEvent`, `ColorEnabled`, `FormatUsageSummary`. Event texts are shared by both modes through `eventText`
     + `eventStyler`.
 - `internal/interfaces/web/` — local web UI: `//go:embed static/*` (index.html, style.css, app.js; dark
   theme, responsive, no CDN, both en/ru dictionaries in JS, live assistant text appended from
   `assistant_delta` and replaced by the final `assistant_text`, DOM built with `textContent` only), JSON API
-  (`/api/health`, `/api/sessions[...]`, `/api/sessions/:id/messages` SSE, `/api/knowledge[/:id]`,
-  `/api/projects`, `/api/task?session_id=`), static only from embed (never from disk; traversal → 404).
+  (`/api/health`, `/api/sessions[...]` incl. search `GET /api/sessions?workspace=&project=&task=` and session
+  fields `workspaces`/`project`; session detail returns `effective_workspaces`/`effective_projects` and
+  `task`; `/api/sessions/:id/messages` SSE, `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`),
+  static only from embed (never from disk; traversal → 404).
   Security headers on all responses (`X-Content-Type-Options`, `X-Frame-Options: DENY`,
   `Referrer-Policy`, CSP `default-src 'self'`); wrong methods → 405 with `Allow` (static: `GET, HEAD`);
   request body over 1 MB → 413. Session `title` is redacted and length-limited. Binds only the given host (`rt.Config.Host`; empty → `127.0.0.1`), no
@@ -224,7 +230,13 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
   injected only when the agent is ready to finish and steering is empty; both are FIFO and count as steps
   toward `MaxSteps`),
   `system.go` (`AgentSystem`, delegate, subagent sessions, dynamic max steps/provider/model per role; runs
-  `maybeAutoCompact` before a turn), `queue.go` (`MessageQueue`: thread-safe active-turn steering/follow-up
+  `maybeAutoCompact` before a turn; effective workspaces (`effectiveWorkspaces`): `RunOptions.WorkspaceDirs`
+  (delegation) → explicit runtime workspace (`Ctx.WorkspaceExplicit`, from `--workspace`/`ARES_WORKSPACE`):
+  `[runtime] + EffectiveWorkspaces(session)` deduped → else stored `EffectiveWorkspaces(session)` → fallback
+  `Ctx.WorkspaceDir`/`RootDir`, first entry = `WorkspaceDir`/default; sets `ToolContext.WorkspaceDirs` for all
+  tools, adds the "additional session workspaces" prompt line when more than one, and passes the parent's
+  workspaces to delegated subagents),
+  `queue.go` (`MessageQueue`: thread-safe active-turn steering/follow-up
   queues — `Steer`, `FollowUp`, `Clear`, `Pending`, `Drain` (steering then follow-up, FIFO) and internal
   `takeSteering`/`takeFollowUp`; empty/whitespace text ignored; `RunAgentOptions.Queue` passes it to the
   loop), `compaction.go` (`CompactSession`: manual/auto compaction — token
@@ -246,12 +258,23 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
   self); `ForkSession(id, fromEntryID, title)` copies the active branch up to that entry into a new session
   (`ParentSessionID`/`TaskID` empty, title ` (fork)` suffix), `CloneSession` copies the whole active branch
   (` (clone)` suffix), source unchanged), `<id>.usage.jsonl` (LLM usage records),
-  `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/tasks/<id>.json` (tasks).
-  Cascading delete follows `parent_session_id` (also removes usage files).
-- `internal/tools/` — `registry.go` (`Tool`, `ToolContext{RootDir, DataDir, KnowledgeDir, Role, WorkspaceDir, SessionID, SettingsDir}`,
-  panic/error → `Error: ...`), `builtin/`: knowledge, self (`self_*`), shell (`shell_exec`), workspace
-  (`workspace_*`), usage (`usage_stats`), web (`web_fetch`), skills (`skill_read`: reads `SKILL.md` and lists
-  bundled files, max ~64K runes).
+  `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/tasks/<id>.json` (tasks),
+  `$ARES_DATA_DIR/favorites.json` (favorite dirs). `links.go`: session meta `workspaces`/`project`/`task_id`,
+  `SetSessionWorkspaces`/`AddSessionWorkspace`/`RemoveSessionWorkspace` (returns
+  `(*Session, removed bool, error)`), `SetSessionProject`,
+  `SetSessionTask` and `SetSessionTrackerTask` (find-or-create task by `source` case-insensitive +
+  `source_ref`; detach/relink removes the session from the previous task's `session_ids`, task stays),
+  `EffectiveProjects`/`EffectiveWorkspaces` (explicit workspaces + linked project paths + task project paths,
+  deduped), `SearchSessions(SessionFilter{Workspace, Project, Task})` (AND; workspace path match/containment,
+  case-insensitive substrings for project names and task id/title/source/source_ref/description; sorted like
+  the session list), and favorites `ListFavorites`/`AddFavorite`/`RemoveFavorite`. Cascading delete follows
+  `parent_session_id` (also removes usage files).
+- `internal/tools/` — `registry.go` (`Tool`, `ToolContext{RootDir, DataDir, KnowledgeDir, Role,
+  WorkspaceDir, WorkspaceDirs, WorkspaceExplicit, SessionID, SettingsDir}`, panic/error → `Error: ...`), `builtin/`: knowledge,
+  self (`self_*`), shell (`shell_exec`), workspace (`workspace_*`), usage (`usage_stats`), web (`web_fetch`),
+  skills (`skill_read`: reads `SKILL.md` and lists bundled files, max ~64K runes). `WorkspaceDirs` are all
+  allowed roots of the session: `workspace_*` and `shell_exec` guards accept relative paths from the default
+  workspace and absolute paths inside any root (same `.git`/`.env*`/data-dir/symlink/junction protections).
 - `internal/skills/` — Pi-style skills: recursive `SKILL.md` discovery in `<settingsDir>/skills` (user) and
   `<workspace>/.ares/skills` + `<workspace>/.agents/skills` (project; project overrides user by name,
   case-insensitive); symlinks/junctions and `.git`/`node_modules` skipped; frontmatter `name`/`description`
@@ -371,8 +394,9 @@ roles; `delegate` is reserved. Default tool matrix:
 ## TUI, web, doctor, Go SDK
 - TUI (`ares`, `ares tui [--line] [--theme dark|light|mono]`): primary-role chat using the existing file
   storage and `app.PrepareRun` (first message of a new session creates a manual task, links it, auto-attaches
-  projects by workspace). Commands `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`,
-  `/projects`, `/compact [instructions]`, `/clone`, `/fork` (fullscreen only), `/quit`, plus prompt-template
+  projects by workspace). Commands `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>]
+  [--task <query>]`, `/use <id>`, `/knowledge [query]`, `/projects`, `/project`, `/workspace`, `/favorite`,
+  `/task`, `/compact [instructions]`, `/clone`, `/fork` (fullscreen only), `/quit`, plus prompt-template
   slash commands (`internal/prompttpl`: `<settingsDir>/prompts/*.md`
   and `<workspace>/.ares/prompts/*.md`, builtin commands win, shown in the suggestion popup and `/help`,
   available in both fullscreen and line modes; the template body is expanded with `$1`/`$@`/`${1:-default}`
@@ -432,7 +456,9 @@ roles; `delegate` is reserved. Default tool matrix:
 - Web (`ares web`): static SPA from `embed` (no CDN), dark responsive theme, both en/ru dictionaries;
   sessions list/new/select, chat with SSE events (Enter sends, Shift+Enter newline, input locked while a
   turn runs, autoscroll, errors shown), read-only Knowledge panel and Projects panel. API: `GET /api/health`
-  (`{ok, lang}`), `GET/POST /api/sessions`, `GET/DELETE /api/sessions/:id`, `POST /api/sessions/:id/messages`
+  (`{ok, lang}`), `GET/POST /api/sessions` (`GET` supports `?workspace=&project=&task=`; session objects carry
+  `workspaces`/`project`), `GET/DELETE /api/sessions/:id` (detail includes effective workspaces/projects and
+  the task), `POST /api/sessions/:id/messages`
   (SSE `data: <json>\n\n`, first message creates/links the manual task), `GET /api/knowledge[/:id]`,
   `GET /api/projects`, `GET /api/task?session_id=`. Errors are JSON `{error}` with proper statuses, secrets
   redacted. Turns of one session are serialized; a client disconnect cancels the run context without
@@ -465,7 +491,8 @@ roles; `delegate` is reserved. Default tool matrix:
   `file`, `source_ref` = absolute path; positional `<task>` then optional and appended as clarification);
   `--project <name>` (repeatable) attaches projects; without `--project`, a registered project whose path
   equals the workspace is attached automatically. Workspace priority: explicit `--workspace` /
-  `ARES_WORKSPACE` > first path of the first `--project` > cwd. A new run creates a task and links it to
+  `ARES_WORKSPACE` > stored effective workspaces of the session (explicit session workspaces + linked
+  project/task paths) > first path of the first `--project` > cwd. A new run creates a task and links it to
   the orchestrator session; `--session` continues the session's task (and re-applies explicit `--project`).
 - Agent tools: `projects_list`, `project_get`, `task_current` (current task incl. for a subagent — task of
   its root session; task + linked projects with paths), `task_set_projects({projects, reason?})` (reassign
@@ -479,6 +506,49 @@ roles; `delegate` is reserved. Default tool matrix:
   reviewer acceptance/successful completion (leave open/in_progress when unfinished).
 - Task sources are integration-agnostic: source integrations (Redmine/Jira/email/notifications) register
   their own tools via `integrations/` (`RegisterTool`) and can use knowledge tools; no separate API is required.
+
+### Sessions: workspaces, projects, favorites, tracker tasks, search
+- **Session workspaces**: session metadata (`sessions/<id>.json`) has `workspaces` (list of absolute dirs,
+  several allowed, possibly from different VCS/repos) and `project` (linked project name). A new session
+  created by `PrepareRun` (run/TUI), web `POST /api/sessions` or RPC `new_session` persists its initial
+  runtime workspace in `workspaces`; existing sessions keep their links. Effective workspaces = explicit
+  session workspaces + paths of the linked project + paths of the linked task's projects (deduped, order
+  preserved; `storage.EffectiveWorkspaces`). Effective projects = linked session project + task projects
+  (deduped; `storage.EffectiveProjects`).
+- **Runtime and tools**: `AgentSystem.Run` resolves the turn's workspaces. If an explicit
+  `--workspace`/`ARES_WORKSPACE` override is present, it is the default workspace (`ToolContext.WorkspaceDir`
+  and `WorkspaceDirs[0]`) and the session's stored `EffectiveWorkspaces` (explicit + project/task paths)
+  follow as additional roots (deduped); without the override the stored `EffectiveWorkspaces` win and the
+  runtime workspace is only a fallback when the session has none. All roots go into
+  `ToolContext.WorkspaceDirs`; delegated subagents inherit the parent's workspaces via
+  `RunOptions.WorkspaceDirs`. When there is more than one workspace the system prompt gets an
+  "additional session workspaces" / «Дополнительные workspaces сессии» line. `workspace_list/read/write`
+  accept relative paths from the default workspace and absolute paths inside any root; `shell_exec` allows
+  `cwd` inside any workspace root or the ARES root; protections are unchanged (`.git`, `.env*`, data dirs,
+  symlink/junction escapes denied).
+- **Favorites**: `$ARES_DATA_DIR/favorites.json` (JSON array of absolute normalized existing dirs, sorted
+  case-insensitively; `ListFavorites`/`AddFavorite` (idempotent)/`RemoveFavorite`). CLI
+  `ares favorites add|remove|list [--json]`; a favorite dir can be attached to a session directly
+  (`sessions attach --favorite <dir>`), resolving to a session workspace.
+- **Tracker task link**: `SetSessionTrackerTask(sessionID, source, ref, title, description)` finds a task
+  with the same `source` (case-insensitive) + `source_ref` or creates one (`title` defaults to `ref`), links
+  the session (`task_id`, `session_ids`) and returns the task; empty source/ref are rejected. Detaching
+  (`SetSessionTask(id, "")` / `sessions detach --task` / TUI `/task none`) or relinking to another task
+  removes the session from the old task's `session_ids`; the task itself stays.
+- **Session search**: `SearchSessions(SessionFilter{Workspace, Project, Task})` — all non-empty fields AND:
+  workspace matches an effective workspace equal to or inside the given directory (lexical path containment);
+  project is a case-insensitive substring of any effective project name; task is a case-insensitive
+  substring of the linked task's id/title/source/source_ref/description; results sorted by `updated_at`
+  desc, then id (like `ListSessions`). Surfaces: CLI `ares sessions list|show|attach|detach`
+  (`sessions.go`; `--favorite <dir>` must already be in favorites; attach without flags is an error),
+  TUI `/sessions [--workspace ...] [--project ...] [--task ...]`, `/project [name|none]`,
+  `/workspace [add|rm <dir>]` (no arg/list shows explicit + effective; `rm` reports "removed" only when the
+  path was actually attached), `/favorite [add|rm <dir>]`,
+  `/task <source> <ref> [title...]` (`none` detaches) in both TUI modes (filter parser rejects missing values
+  such as `--workspace --project`; session rows/dialog descriptions show project, task and effective
+  workspaces), web
+  `GET /api/sessions?workspace=&project=&task=` (plus `role`) with session fields `workspaces`/`project`
+  and session detail adding `effective_projects`/`effective_workspaces` + `task`.
 
 ## Self-update, evolution branches, push and merge
 1. Only worker / worker-very-smart edit ARES code: `self_branch` → `self_write` → `self_checks` → `self_commit`.
@@ -648,4 +718,13 @@ active-turn queue injection (steering without tool calls, steer after tool calls
 finishing, redaction, whitespace/nil ignored, `MaxSteps` honored); fullscreen TUI newline keys
 (Shift+Enter/Ctrl+J, Alt+Enter ignored), Ctrl+Enter mode toggle + persistence to `ares.db`, queue mode
 auto-start of the next turn, steer mode injection into the running turn, queued user block shown once,
-leftover drain on turn end.
+leftover drain on turn end; session links/workspaces (`storage` links: favorites add/remove/list/idempotency/
+corruption, session workspaces add/remove/set incl. removed flag, project/task/tracker links incl. reuse,
+detach/relink removing the session from the old task's `session_ids` while keeping the task,
+`EffectiveProjects`/`EffectiveWorkspaces`, `SearchSessions` workspace containment/project/task/AND/
+sorting), `PrepareRun`/web `POST /api/sessions`/RPC `new_session` persisting the initial workspace (and not
+touching existing sessions), multi-root
+tool guards (`workspace_*`/`shell_exec` with `WorkspaceDirs`, absolute path in another root, empty fallback),
+agent effective workspaces (explicit override first + stored roots; stored win without override)/prompt
+line/subagent inheritance, CLI `sessions`/`favorites`, TUI `/project`/
+`/workspace`/`/favorite`/`/task`/filtered `/sessions`, web search/detail fields.

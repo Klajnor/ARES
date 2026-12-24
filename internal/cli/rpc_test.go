@@ -264,6 +264,12 @@ func TestRPCStateNewSessionAndShutdown(t *testing.T) {
 	if err != nil || stored == nil || stored.Role != "orchestrator" || stored.Title != "My session" {
 		t.Errorf("сессия не сохранена: %+v, %v", stored, err)
 	}
+	if stored != nil && (len(stored.Workspaces) != 1 || stored.Workspaces[0] != ws) {
+		t.Errorf("new_session workspaces = %v, want [%s]", stored.Workspaces, ws)
+	}
+	if wss, ok := data["workspaces"].([]any); !ok || len(wss) != 1 || wss[0] != ws {
+		t.Errorf("new_session response workspaces = %#v, want [%s]", data["workspaces"], ws)
+	}
 
 	h.in.send(`{"id":"g2","type":"get_state"}`)
 	recs = h.waitID("g2")

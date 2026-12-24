@@ -284,6 +284,9 @@ func TestSessionsCRUDAndCascade(t *testing.T) {
 	if session["title"] != "My chat" || session["role"] != "orchestrator" {
 		t.Errorf("created session = %v", session)
 	}
+	if wss, ok := session["workspaces"].([]any); !ok || len(wss) != 1 || wss[0] != env.ws {
+		t.Errorf("created session workspaces = %v, want [%s]", session["workspaces"], env.ws)
+	}
 	// тело без title → дефолтный заголовок
 	resp, created2 := doJSON(t, http.MethodPost, srv.URL+"/api/sessions", nil)
 	if resp.StatusCode != 201 || created2["session"].(map[string]any)["title"] == "" {
@@ -314,6 +317,20 @@ func TestSessionsCRUDAndCascade(t *testing.T) {
 	}
 	if _, ok := detail["usage"]; !ok {
 		t.Errorf("в детали сессии нет usage: %v", detail)
+	}
+	if effWs, ok := detail["effective_workspaces"].([]any); !ok || len(effWs) != 1 || effWs[0] != env.ws {
+		t.Errorf("effective_workspaces = %v, want [%s]", detail["effective_workspaces"], env.ws)
+	}
+	// созданная сессия находится поиском по workspace
+	_, searched := doJSON(t, http.MethodGet, srv.URL+"/api/sessions?workspace="+env.ws, nil)
+	found := false
+	for _, item := range searched["sessions"].([]any) {
+		if m, _ := item.(map[string]any); m["id"] == id {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("search by workspace does not find created session: %v", searched)
 	}
 
 	// фильтр ?role=
@@ -699,6 +716,101 @@ func TestKnowledgeProjectsTaskAPI(t *testing.T) {
 	}
 	if resp, _ := doJSON(t, http.MethodGet, srv.URL+"/api/task?session_id=nope", nil); resp.StatusCode != 404 {
 		t.Errorf("task неизвестной сессии = %d", resp.StatusCode)
+	}
+}
+
+func TestSessionsSearchAndDetail(t *testing.T) {
+	env := newTestEnv(t, "en", defaultScripts())
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+	store := env.store
+	d1, d2, projectDir := t.TempDir(), t.TempDir(), t.TempDir()
+	if _, err := store.AddProject(storage.Project{Name: "demo", Paths: []string{projectDir}}); err != nil {
+		t.Fatal(err)
+	}
+	s1, err := store.CreateSession("alpha", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := store.CreateSession("beta", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddSessionWorkspace(s1.ID, d1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionProject(s1.ID, "demo"); err != nil {
+		t.Fatal(err)
+	}
+	task, err := store.SetSessionTrackerTask(s1.ID, "redmine", "#7", "Fix bug", "details")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddSessionWorkspace(s2.ID, d2); err != nil {
+		t.Fatal(err)
+	}
+
+	ids := func(query string) []string {
+		t.Helper()
+		resp, body := doJSON(t, http.MethodGet, srv.URL+"/api/sessions"+query, nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("GET %s: status %d body=%v", query, resp.StatusCode, body)
+		}
+		list, _ := body["sessions"].([]any)
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			id, _ := m["id"].(string)
+			out = append(out, id)
+		}
+		return out
+	}
+	if got := ids(""); len(got) != 2 {
+		t.Fatalf("all sessions = %v", got)
+	}
+	checkOnly := func(query, want string) {
+		t.Helper()
+		got := ids(query)
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("query %q = %v, want [%s]", query, got, want)
+		}
+	}
+	checkOnly("?workspace="+d1, s1.ID)
+	checkOnly("?project=demo", s1.ID)
+	checkOnly("?task=redmine", s1.ID)
+	checkOnly("?task=%237", s1.ID)
+	checkOnly("?workspace="+d1+"&project=demo&task=redmine", s1.ID)
+	if got := ids("?unknown=value"); len(got) != 2 {
+		t.Errorf("unknown param should be ignored: %v", got)
+	}
+	if got := ids("?project=demo&workspace=" + d2); len(got) != 0 {
+		t.Errorf("AND mismatch = %v", got)
+	}
+
+	// Detail includes effective fields and linked task; session JSON has workspaces/project.
+	resp, detail := doJSON(t, http.MethodGet, srv.URL+"/api/sessions/"+s1.ID, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("detail status = %d", resp.StatusCode)
+	}
+	session, _ := detail["session"].(map[string]any)
+	if session["project"] != "demo" {
+		t.Errorf("session.project = %v", session["project"])
+	}
+	ws, _ := session["workspaces"].([]any)
+	if len(ws) != 1 {
+		t.Errorf("session.workspaces = %v", ws)
+	}
+	effProjects, _ := detail["effective_projects"].([]any)
+	if len(effProjects) != 1 || effProjects[0] != "demo" {
+		t.Errorf("effective_projects = %v", detail["effective_projects"])
+	}
+	effWs, _ := detail["effective_workspaces"].([]any)
+	if len(effWs) != 2 {
+		t.Errorf("effective_workspaces = %v", detail["effective_workspaces"])
+	}
+	taskBody, _ := detail["task"].(map[string]any)
+	if taskBody == nil || taskBody["id"] != task.ID {
+		t.Errorf("task = %v", detail["task"])
 	}
 }
 

@@ -5,6 +5,114 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Сессии: несколько рабочих каталогов, проекты, избранное, задача трекера и поиск
+## 2026-12-24 — Sessions: multiple workspaces, projects, favorites, tracker task link and search
+
+### Русский
+- **Рабочие каталоги сессии** (`internal/storage/links.go`, `Session.workspaces`): у сессии появился список
+  явных рабочих каталогов (абсолютные нормализованные пути, без дублей; их может быть несколько, в том
+  числе из разных VCS/репозиториев). Новые сессии (`PrepareRun` в `internal/app`, веб-API
+  `POST /api/sessions`, RPC `new_session`) запоминают начальный runtime workspace; у существующих сессий
+  ссылки не меняются. Операции хранилища: `SetSessionWorkspaces`, `AddSessionWorkspace`,
+  `RemoveSessionWorkspace` (возвращает признак `removed`), `SetSessionProject`, `SetSessionTask`,
+  `EffectiveProjects` и `EffectiveWorkspaces` (эффективные workspace = явные workspace сессии + пути
+  привязанного проекта + пути проектов её задачи, дедупликация с сохранением порядка).
+- **Проекты и избранное**: проект — заранее настроенный именованный набор каталогов (`projects.json`);
+  сессия привязывается к проекту (`Session.project`) и/или к произвольным каталогам. Избранные каталоги
+  хранятся в `$ARES_DATA_DIR/favorites.json` (сортировка без учёта регистра; `ListFavorites`,
+  `AddFavorite` — идемпотентно, `RemoveFavorite`); избранный каталог быстро привязывается к сессии.
+- **Задача трекера**: `SetSessionTrackerTask(sessionID, source, ref, title, description)` находит задачу с
+  тем же `source` (без учёта регистра) и `source_ref` или создаёт новую (`title` по умолчанию = `ref`),
+  связывает её с сессией; отвязка или перепривязка сессии (`SetSessionTask(id, "")`) убирает её из
+  `session_ids` старой задачи, а сама задача остаётся.
+- **Поиск сессий** (`SearchSessions(SessionFilter{Workspace, Project, Task})`): по workspace (точный путь
+  или сессии, чей эффективный workspace лежит внутри указанного каталога), по проекту (подстрока без учёта
+  регистра в именах эффективных проектов), по задаче (подстрока без учёта регистра в id/заголовке/
+  `source`/`source_ref`/описании связанной задачи); сочетание фильтров — И; сортировка как у списка
+  сессий (`updated_at` по убыванию, затем id).
+- **Runtime и тулы**: `AgentSystem.Run` определяет эффективные workspace хода: явный
+  `--workspace`/`ARES_WORKSPACE` (`Ctx.WorkspaceExplicit`) становится workspace по умолчанию и первым
+  элементом эффективного списка, а сохранённые workspace сессии (`EffectiveWorkspaces`: явные + пути
+  проекта/задачи) идут после него как дополнительные корни (дедупликация); без явного override побеждают
+  сохранённые `EffectiveWorkspaces`, а workspace рантайма — фолбэк, если у сессии их нет; при
+  делегировании используется `RunOptions.WorkspaceDirs`. Заполняются `ToolContext.WorkspaceDirs`/первый
+  `WorkspaceDir`, в системный промпт добавляется строка «Дополнительные workspaces сессии» (при
+  нескольких), субагенты наследуют workspace родителя. `workspace_list/read/write` и `shell_exec` работают
+  во всех разрешённых корнях сессии (относительные пути — от workspace по умолчанию, абсолютные — из
+  любого корня; те же защиты: `.git`, `.env*`, каталоги данных, выход через symlink/junction запрещён).
+- **CLI, TUI, веб**: `ares sessions list [--workspace <dir>] [--project <имя>] [--task <запрос>] [--json]`,
+  `ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
+  [--project <имя>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`,
+  `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`, `ares favorites add|remove|list
+  [--json]`; в TUI — `/project`, `/workspace`, `/favorite`, `/task` и `/sessions [--workspace <dir>]
+  [--project <имя>] [--task <запрос>]` (`/workspace rm` сообщает об удалении только реально привязанного
+  пути; парсер фильтра отвергает пропущенные значения вроде `--workspace --project`; описания сессий в
+  списках/диалогах показывают проект, задачу и эффективные workspace); в веб-API — поиск
+  `GET /api/sessions?workspace=&project=&task=` и поля сессии `workspaces`/`project` (детали сессии
+  отдают `effective_workspaces`/`effective_projects` и задачу).
+- **i18n и документация**: новые строки для команд/ошибок (en/ru); `readme.md` (RU+EN), `AGENTS.md` —
+  описание рабочих каталогов сессии, проектов/избранного, связи с задачей трекера и поиска.
+- **Тесты**: хранилище (`links_test.go`: избранное — добавление/удаление/сортировка/идемпотентность/
+  повреждённый файл, workspaces сессии, проект/задача/трекер, переиспользование задачи и отвязка,
+  `EffectiveProjects`/`EffectiveWorkspaces`, поиск по workspace/проекту/задаче и И), `PrepareRun`/веб
+  `POST /api/sessions`/RPC `new_session` сохраняют начальный workspace новой сессии и не трогают
+  существующую, явный override workspace первым в эффективном списке, многокорневые
+  `workspace_*`/`shell_exec`, наследование и строка промпта в агенте, парсер фильтра TUI и подписи связей
+  сессии.
+
+### English
+- **Session workspaces** (`internal/storage/links.go`, `Session.workspaces`): a session now has a list of
+  explicit working directories (absolute normalized paths, deduped; several are allowed, possibly from
+  different VCS/repositories). New sessions (`PrepareRun` in `internal/app`, web API `POST /api/sessions`,
+  RPC `new_session`) persist their initial runtime workspace; existing sessions keep their links. Storage
+  API: `SetSessionWorkspaces`, `AddSessionWorkspace`, `RemoveSessionWorkspace` (returns a `removed` flag),
+  `SetSessionProject`, `SetSessionTask`, `EffectiveProjects` and `EffectiveWorkspaces` (effective workspaces
+  = explicit session workspaces + linked project paths + linked task project paths, deduped preserving
+  order).
+- **Projects and favorites**: a project is a preconfigured named set of directories (`projects.json`); a
+  session links to a project (`Session.project`) and/or arbitrary directories. Favorite directories live in
+  `$ARES_DATA_DIR/favorites.json` (case-insensitive sort; `ListFavorites`, `AddFavorite` — idempotent,
+  `RemoveFavorite`); a favorite directory can be attached to a session quickly.
+- **Tracker task**: `SetSessionTrackerTask(sessionID, source, ref, title, description)` finds a task with
+  the same `source` (case-insensitive) and `source_ref` or creates one (`title` defaults to `ref`), links it
+  to the session; detaching or relinking the session (`SetSessionTask(id, "")`) removes it from the old
+  task's `session_ids`, while the task itself stays.
+- **Session search** (`SearchSessions(SessionFilter{Workspace, Project, Task})`): by workspace (exact path
+  or sessions whose effective workspace is inside the given directory), by project (case-insensitive
+  substring of effective project names), by task (case-insensitive substring of linked task id/title/
+  `source`/`source_ref`/description); filters combine with AND; sorted like the session list (`updated_at`
+  desc, then id).
+- **Runtime and tools**: `AgentSystem.Run` resolves the turn's effective workspaces: an explicit
+  `--workspace`/`ARES_WORKSPACE` (`Ctx.WorkspaceExplicit`) is the default workspace and the first entry of
+  the effective list, with the session's stored workspaces (`EffectiveWorkspaces`: explicit + project/task
+  paths) following as additional roots (deduped); without the explicit override the stored
+  `EffectiveWorkspaces` win, and the runtime workspace is only a fallback when the session has none;
+  `RunOptions.WorkspaceDirs` is used for delegation. It fills `ToolContext.WorkspaceDirs`/first
+  `WorkspaceDir`, adds the "Additional session workspaces" prompt line (when several), and passes the
+  parent's workspaces to delegated subagents. `workspace_list/read/write` and `shell_exec` work across
+  all allowed session roots (relative paths from the default workspace, absolute paths inside any root; same
+  protections: `.git`, `.env*`, data dirs, symlink/junction escapes denied).
+- **CLI, TUI, web**: `ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`,
+  `ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
+  [--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`,
+  `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`, `ares favorites add|remove|list
+  [--json]`; TUI commands `/project`, `/workspace`, `/favorite`, `/task` and `/sessions [--workspace <dir>]
+  [--project <name>] [--task <query>]` (`/workspace rm` reports "removed" only for a path actually attached;
+  the filter parser rejects missing values such as `--workspace --project`; session rows/dialog descriptions
+  show project, task and effective workspaces); web API search `GET /api/sessions?workspace=&project=&task=`
+  and session fields `workspaces`/`project` (session detail returns
+  `effective_workspaces`/`effective_projects` and the task).
+- **i18n and docs**: new keys for commands/errors (en/ru); `readme.md` (RU+EN), `AGENTS.md` — session
+  workspaces, projects/favorites, tracker task link and search.
+- **Tests**: storage (`links_test.go`: favorites add/remove/sort/idempotency/corrupted file, session
+  workspaces, project/task/tracker links, task reuse and detach/relink, `EffectiveProjects`/`EffectiveWorkspaces`,
+  search by workspace/project/task and AND), `PrepareRun`/web `POST /api/sessions`/RPC `new_session`
+  persisting a new session's initial workspace and leaving existing ones untouched, explicit workspace
+  override first in the effective list, multi-root `workspace_*`/`shell_exec`, agent inheritance and prompt
+  line, TUI filter parser and session link descriptions.
+
+---
+
 ## 2026-12-24 — Ввод во время хода (queue/steer), Shift+Enter и Ctrl+Enter
 ## 2026-12-24 — Input while a turn runs (queue/steer), Shift+Enter and Ctrl+Enter
 

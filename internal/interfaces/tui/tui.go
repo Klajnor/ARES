@@ -186,16 +186,32 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					current = nil
 					fmt.Fprintln(out, tr("tui.noSession"))
 				case "sessions":
-					sessions, err := rt.Storage.ListSessions()
+					var sessions []storage.Session
+					var err error
+					filtered := strings.TrimSpace(cmd.Arg) != ""
+					if filtered {
+						filter, perr := parseSessionFilter(cmd.Arg)
+						if perr != nil {
+							fmt.Fprintln(out, tr("tui.error", formatSessionFilterError(perr, lang)))
+							continue
+						}
+						sessions, err = rt.Storage.SearchSessions(filter)
+					} else {
+						sessions, err = rt.Storage.ListSessions()
+					}
 					if err != nil {
 						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					if filtered && len(sessions) == 0 {
+						fmt.Fprintln(out, tr("tui.sessionsNotFound"))
 						continue
 					}
 					currentID := ""
 					if current != nil {
 						currentID = current.ID
 					}
-					fmt.Fprintln(out, FormatSessions(sessions, currentID, lang))
+					fmt.Fprintln(out, FormatSessions(sessions, currentID, lang, rt.Storage))
 				case "use":
 					if cmd.Arg == "" {
 						fmt.Fprintln(out, tr("tui.sessionUsage"))
@@ -236,6 +252,160 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						continue
 					}
 					fmt.Fprintln(out, FormatProjects(projects, lang))
+				case "project":
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.project.noSession")))
+						continue
+					}
+					arg := strings.TrimSpace(cmd.Arg)
+					if arg == "" {
+						fmt.Fprintln(out, tr("tui.project.usage"))
+						continue
+					}
+					if strings.EqualFold(arg, "none") || arg == "-" {
+						arg = ""
+					}
+					updated, err := rt.Storage.SetSessionProject(current.ID, arg)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					current = updated
+					if arg == "" {
+						fmt.Fprintln(out, tr("tui.project.detached"))
+					} else {
+						fmt.Fprintln(out, tr("tui.project.selected", updated.Project))
+					}
+				case "workspace":
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.workspace.noSession")))
+						continue
+					}
+					arg := strings.TrimSpace(cmd.Arg)
+					if arg == "" || strings.EqualFold(arg, "list") {
+						effective, err := rt.Storage.EffectiveWorkspaces(current.ID)
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						fmt.Fprintln(out, FormatWorkspaces(current.Workspaces, effective, lang))
+						continue
+					}
+					sub, rest, _ := strings.Cut(arg, " ")
+					rest = strings.TrimSpace(rest)
+					switch strings.ToLower(sub) {
+					case "add":
+						if rest == "" {
+							fmt.Fprintln(out, tr("tui.error", tr("tui.workspace.usage")))
+							continue
+						}
+						updated, err := rt.Storage.AddSessionWorkspace(current.ID, rest)
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						if updated != nil {
+							current = updated
+						}
+						fmt.Fprintln(out, tr("tui.workspace.added", normalizeWorkspaceDisplay(rest)))
+					case "rm":
+						if rest == "" {
+							fmt.Fprintln(out, tr("tui.error", tr("tui.workspace.usage")))
+							continue
+						}
+						updated, removed, err := rt.Storage.RemoveSessionWorkspace(current.ID, rest)
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						if updated != nil {
+							current = updated
+						}
+						if !removed {
+							fmt.Fprintln(out, tr("tui.error", tr("tui.workspace.notAttached", rest)))
+							continue
+						}
+						fmt.Fprintln(out, tr("tui.workspace.removed", rest))
+					default:
+						fmt.Fprintln(out, tr("tui.error", tr("tui.workspace.usage")))
+					}
+				case "favorite":
+					arg := strings.TrimSpace(cmd.Arg)
+					if arg == "" || strings.EqualFold(arg, "list") {
+						favs, err := rt.Storage.ListFavorites()
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						fmt.Fprintln(out, FormatFavorites(favs, lang))
+						continue
+					}
+					sub, rest, _ := strings.Cut(arg, " ")
+					rest = strings.TrimSpace(rest)
+					switch strings.ToLower(sub) {
+					case "add":
+						if rest == "" {
+							fmt.Fprintln(out, tr("tui.error", tr("tui.favorite.usage")))
+							continue
+						}
+						added, err := rt.Storage.AddFavorite(rest)
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						fmt.Fprintln(out, tr("tui.favorite.added", added))
+					case "rm":
+						if rest == "" {
+							fmt.Fprintln(out, tr("tui.error", tr("tui.favorite.usage")))
+							continue
+						}
+						removed, err := rt.Storage.RemoveFavorite(rest)
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						if !removed {
+							fmt.Fprintln(out, tr("tui.error", tr("tui.favorite.notFound", rest)))
+							continue
+						}
+						fmt.Fprintln(out, tr("tui.favorite.removed", rest))
+					default:
+						fmt.Fprintln(out, tr("tui.error", tr("tui.favorite.usage")))
+					}
+				case "task":
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.task.noSession")))
+						continue
+					}
+					arg := strings.TrimSpace(cmd.Arg)
+					if arg == "" {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.task.usage")))
+						continue
+					}
+					if strings.EqualFold(arg, "none") {
+						updated, err := rt.Storage.SetSessionTask(current.ID, "")
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						current = updated
+						fmt.Fprintln(out, tr("tui.task.detached"))
+						continue
+					}
+					fields := strings.Fields(arg)
+					if len(fields) < 2 {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.task.usage")))
+						continue
+					}
+					task, err := rt.Storage.SetSessionTrackerTask(current.ID, fields[0], fields[1], strings.Join(fields[2:], " "), "")
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					if updated, getErr := rt.Storage.GetSession(current.ID); getErr == nil && updated != nil {
+						current = updated
+					}
+					fmt.Fprintln(out, tr("tui.task.linked", task.Source, task.SourceRef, task.Title))
 				case "fork":
 					fmt.Fprintln(out, tr("tui.fork.fullscreenOnly"))
 				case "clone":

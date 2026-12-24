@@ -209,8 +209,10 @@ func New(opts Options) (*Runtime, error) {
 
 	// Workspace: явный --workspace/ARES_WORKSPACE > первая папка первого проекта > cwd.
 	workspaceRaw := strings.TrimSpace(opts.Workspace)
+	explicitWorkspace := workspaceRaw != ""
 	if workspaceRaw == "" {
 		workspaceRaw = strings.TrimSpace(env["ARES_WORKSPACE"])
+		explicitWorkspace = workspaceRaw != ""
 	}
 	var workspace string
 	if workspaceRaw != "" {
@@ -249,11 +251,12 @@ func New(opts Options) (*Runtime, error) {
 	}
 
 	tctx := tools.ToolContext{
-		RootDir:      rootDir,
-		DataDir:      cfg.DataDir,
-		KnowledgeDir: cfg.KnowledgeDir,
-		WorkspaceDir: workspace,
-		SettingsDir:  settingsDir,
+		RootDir:           rootDir,
+		DataDir:           cfg.DataDir,
+		KnowledgeDir:      cfg.KnowledgeDir,
+		WorkspaceDir:      workspace,
+		WorkspaceExplicit: explicitWorkspace,
+		SettingsDir:       settingsDir,
 	}
 	return &Runtime{
 		RootDir:      rootDir,
@@ -372,6 +375,14 @@ func (r *Runtime) PrepareRun(sessionID, text, source, sourceRef, title string, p
 		created, err := r.Storage.CreateSessionWithTask(title, primary, "", task.ID)
 		if err != nil {
 			return nil, err
+		}
+		// Новая сессия запоминает рабочую папку запуска; у существующих сессий её ссылки не трогаем.
+		if strings.TrimSpace(r.Workspace) != "" {
+			linked, linkErr := r.Storage.SetSessionWorkspaces(created.ID, []string{r.Workspace})
+			if linkErr != nil {
+				return nil, linkErr
+			}
+			created = *linked
 		}
 		session = &created
 	} else if session.TaskID != task.ID {

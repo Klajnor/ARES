@@ -25,29 +25,33 @@ const (
 func ShellTool() tools.Tool {
 	return tools.Tool{
 		Name:        "shell_exec",
-		Description: `Run a shell command (Windows: powershell -NoProfile -NonInteractive -Command; otherwise sh -c). Default working directory: the task workspace (or the ARES root when no workspace is set); cwd must exist and be inside the workspace or the ARES root. Returns the exit code and output (truncated, secrets redacted).`,
-		Parameters:  []byte(`{"type":"object","properties":{"command":{"type":"string","description":"Command to run"},"cwd":{"type":"string","description":"Working directory relative to the workspace or ARES root (default: workspace, else ARES root); must exist and be inside the workspace or ARES root"},"timeout_ms":{"type":"integer","description":"Timeout in ms (default 60000, max 600000)"}},"required":["command"]}`),
+		Description: `Run a shell command (Windows: powershell -NoProfile -NonInteractive -Command; otherwise sh -c). Default working directory: the task workspace (or the ARES root when no workspace is set); cwd must exist and be inside any session workspace or the ARES root. Returns the exit code and output (truncated, secrets redacted).`,
+		Parameters:  []byte(`{"type":"object","properties":{"command":{"type":"string","description":"Command to run"},"cwd":{"type":"string","description":"Working directory relative to a session workspace or ARES root (default: default workspace, else ARES root); must exist and be inside a session workspace or ARES root"},"timeout_ms":{"type":"integer","description":"Timeout in ms (default 60000, max 600000)"}},"required":["command"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			command, _ := tools.StringArg(args, "command")
 			if strings.TrimSpace(command) == "" {
 				return "", errors.New("shell_exec: требуется command")
 			}
-			// По умолчанию cwd — workspace (рабочая папка задания), иначе корень ARES.
-			// cwd разрешён внутри workspace ИЛИ внутри корня ARES; оба guard'а проверяют и реальный путь
-			// (symlink/junction наружу запрещён).
+			// По умолчанию cwd — workspace по умолчанию, иначе корень ARES.
+			// cwd разрешён внутри любого workspace-корня (WorkspaceDirs/WorkspaceDir) ИЛИ внутри корня ARES;
+			// guard'ы проверяют и реальный путь (symlink/junction наружу запрещён).
 			cwd := workspaceDir(tctx)
 			if rawCwd, ok := tools.StringArg(args, "cwd"); ok && strings.TrimSpace(rawCwd) != "" {
-				resolvedWS, errWS := ResolveInsideRoot(workspaceDir(tctx), rawCwd)
-				resolvedRoot, errRoot := ResolveInsideRoot(tctx.RootDir, rawCwd)
-				candidates := make([]ResolvedPath, 0, 2)
-				if errWS == nil {
-					candidates = append(candidates, resolvedWS)
-				}
-				if errRoot == nil {
-					candidates = append(candidates, resolvedRoot)
+				roots := append(workspaceAllowedRoots(tctx), tctx.RootDir)
+				candidates := make([]ResolvedPath, 0, len(roots))
+				var firstErr error
+				for _, root := range roots {
+					resolved, err := ResolveInsideRoot(root, rawCwd)
+					if err != nil {
+						if firstErr == nil {
+							firstErr = err
+						}
+						continue
+					}
+					candidates = append(candidates, resolved)
 				}
 				if len(candidates) == 0 {
-					return "", errWS
+					return "", firstErr
 				}
 				found := false
 				for _, candidate := range candidates {

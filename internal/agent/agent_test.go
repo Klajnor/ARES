@@ -1906,6 +1906,258 @@ func TestRunAgentStreamingToolCallsStillExecute(t *testing.T) {
 	}
 }
 
+func newMultiWorkspaceSystem(t *testing.T, lang string, scripts map[RoleName][]fakeStep) (*AgentSystem, *storage.Store, string, string, *[]tools.ToolContext, *[]recordedCall) {
+	t.Helper()
+	root := t.TempDir()
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	log := &[]recordedCall{}
+	envMap := map[string]string{
+		"AI_API_KEY":     "sk-test",
+		"ARES_DATA_DIR":  "./data",
+		"ARES_MAX_STEPS": "10",
+		"ARES_LANG":      lang,
+	}
+	cfg := config.LoadConfig(envMap, root)
+	var captured []tools.ToolContext
+	capture := tools.Tool{
+		Name:        "capture_ctx",
+		Description: "capture tool context",
+		Parameters:  []byte(`{"type":"object","properties":{}}`),
+		Execute: func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+			captured = append(captured, tctx)
+			return strings.Join(tctx.WorkspaceDirs, ";"), nil
+		},
+	}
+	toolList := append(allTools(), capture)
+	store := storage.New(cfg.DataDir)
+	ctx := tools.ToolContext{RootDir: root, WorkspaceDir: dirA, DataDir: cfg.DataDir, KnowledgeDir: cfg.KnowledgeDir}
+	system, err := NewAgentSystem(AgentSystemOptions{
+		Config:     &cfg,
+		Ctx:        ctx,
+		Storage:    store,
+		Tools:      toolList,
+		Env:        envMap,
+		LLMFactory: scriptedFactory(scripts, log),
+	})
+	if err != nil {
+		t.Fatalf("NewAgentSystem: %v", err)
+	}
+	return system, store, dirA, dirB, &captured, log
+}
+
+func sameDirList(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if !strings.EqualFold(filepath.Clean(got[i]), filepath.Clean(want[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestAgentSessionWorkspacesPromptAndToolContext(t *testing.T) {
+	scripts := map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			{Calls: []fakeCall{{Name: "capture_ctx", Args: map[string]any{}}}},
+			{Text: "ok"},
+		},
+	}
+	// RU
+	system, store, dirA, dirB, captured, log := newMultiWorkspaceSystem(t, "ru", scripts)
+	session, err := store.CreateSession("multi", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionWorkspaces(session.ID, []string{dirA, dirB}); err != nil {
+		t.Fatalf("SetSessionWorkspaces: %v", err)
+	}
+	if _, err := system.Run(context.Background(), RoleOrchestrator, "go", RunOptions{SessionID: session.ID}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(*captured) != 1 {
+		t.Fatalf("captured = %d", len(*captured))
+	}
+	tctx := (*captured)[0]
+	if !strings.EqualFold(filepath.Clean(tctx.WorkspaceDir), filepath.Clean(dirA)) {
+		t.Errorf("WorkspaceDir = %q, want %q", tctx.WorkspaceDir, dirA)
+	}
+	if !sameDirList(tctx.WorkspaceDirs, []string{dirA, dirB}) {
+		t.Errorf("WorkspaceDirs = %v, want [%s %s]", tctx.WorkspaceDirs, dirA, dirB)
+	}
+	sysPrompt := (*log)[0].System
+	for _, want := range []string{"- Workspace (рабочая папка задания): " + dirA, "- Дополнительные workspaces сессии: " + dirB} {
+		if !strings.Contains(sysPrompt, want) {
+			t.Errorf("RU промпт не содержит %q\n%s", want, sysPrompt)
+		}
+	}
+	if strings.Contains(sysPrompt, "Additional session workspaces") {
+		t.Error("RU промпт не должен содержать английскую строку")
+	}
+
+	// EN
+	systemEN, storeEN, dirAEN, dirBEN, _, logEN := newMultiWorkspaceSystem(t, "en", scripts)
+	sessionEN, err := storeEN.CreateSession("multi", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storeEN.SetSessionWorkspaces(sessionEN.ID, []string{dirAEN, dirBEN}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := systemEN.Run(context.Background(), RoleOrchestrator, "go", RunOptions{SessionID: sessionEN.ID}); err != nil {
+		t.Fatalf("Run EN: %v", err)
+	}
+	sysPromptEN := (*logEN)[0].System
+	for _, want := range []string{"- Workspace (task folder): " + dirAEN, "- Additional session workspaces: " + dirBEN} {
+		if !strings.Contains(sysPromptEN, want) {
+			t.Errorf("EN промпт не содержит %q\n%s", want, sysPromptEN)
+		}
+	}
+	if strings.Contains(sysPromptEN, "Дополнительные workspaces") {
+		t.Error("EN промпт не должен содержать русскую строку")
+	}
+}
+
+func TestAgentSessionWorkspacesFallback(t *testing.T) {
+	scripts := map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			{Calls: []fakeCall{{Name: "capture_ctx", Args: map[string]any{}}}},
+			{Text: "ok"},
+		},
+	}
+	system, store, dirA, _, captured, log := newMultiWorkspaceSystem(t, "ru", scripts)
+	session, err := store.CreateSession("plain", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := system.Run(context.Background(), RoleOrchestrator, "go", RunOptions{SessionID: session.ID}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(*captured) != 1 {
+		t.Fatalf("captured = %d", len(*captured))
+	}
+	tctx := (*captured)[0]
+	if !strings.EqualFold(filepath.Clean(tctx.WorkspaceDir), filepath.Clean(dirA)) {
+		t.Errorf("WorkspaceDir = %q, want %q", tctx.WorkspaceDir, dirA)
+	}
+	if !sameDirList(tctx.WorkspaceDirs, []string{dirA}) {
+		t.Errorf("WorkspaceDirs = %v, want [%s]", tctx.WorkspaceDirs, dirA)
+	}
+	if strings.Contains((*log)[0].System, "Дополнительные workspaces сессии") {
+		t.Error("для одного workspace не должно быть строки о дополнительных workspaces")
+	}
+}
+
+func TestAgentExplicitRuntimeWorkspacePrecedence(t *testing.T) {
+	scripts := map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			{Calls: []fakeCall{{Name: "capture_ctx", Args: map[string]any{}}}},
+			{Text: "ok"},
+		},
+	}
+	// явный workspace (--workspace/ARES_WORKSPACE): он первый, сохранённые workspace'ы — дополнительные (дедуп)
+	system, store, dirA, dirB, captured, log := newMultiWorkspaceSystem(t, "ru", scripts)
+	system.Ctx.WorkspaceExplicit = true
+	session, err := store.CreateSession("multi", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionWorkspaces(session.ID, []string{dirB, dirA}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := system.Run(context.Background(), RoleOrchestrator, "go", RunOptions{SessionID: session.ID}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(*captured) != 1 {
+		t.Fatalf("captured = %d", len(*captured))
+	}
+	tctx := (*captured)[0]
+	if !strings.EqualFold(filepath.Clean(tctx.WorkspaceDir), filepath.Clean(dirA)) {
+		t.Errorf("WorkspaceDir = %q, want explicit %q", tctx.WorkspaceDir, dirA)
+	}
+	if !sameDirList(tctx.WorkspaceDirs, []string{dirA, dirB}) {
+		t.Errorf("WorkspaceDirs = %v, want [%s %s]", tctx.WorkspaceDirs, dirA, dirB)
+	}
+	sysPrompt := (*log)[0].System
+	for _, want := range []string{"- Workspace (рабочая папка задания): " + dirA, "- Дополнительные workspaces сессии: " + dirB} {
+		if !strings.Contains(sysPrompt, want) {
+			t.Errorf("промпт не содержит %q\n%s", want, sysPrompt)
+		}
+	}
+
+	// неявный workspace: сохранённые workspace'ы сессии побеждают, runtime не добавляется первым
+	system2, store2, dirA2, dirB2, captured2, _ := newMultiWorkspaceSystem(t, "ru", scripts)
+	session2, err := store2.CreateSession("multi", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store2.SetSessionWorkspaces(session2.ID, []string{dirB2, dirA2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := system2.Run(context.Background(), RoleOrchestrator, "go", RunOptions{SessionID: session2.ID}); err != nil {
+		t.Fatalf("Run non-explicit: %v", err)
+	}
+	if len(*captured2) != 1 {
+		t.Fatalf("captured2 = %d", len(*captured2))
+	}
+	tctx2 := (*captured2)[0]
+	if !strings.EqualFold(filepath.Clean(tctx2.WorkspaceDir), filepath.Clean(dirB2)) {
+		t.Errorf("non-explicit WorkspaceDir = %q, want stored first %q", tctx2.WorkspaceDir, dirB2)
+	}
+	if !sameDirList(tctx2.WorkspaceDirs, []string{dirB2, dirA2}) {
+		t.Errorf("non-explicit WorkspaceDirs = %v, want [%s %s]", tctx2.WorkspaceDirs, dirB2, dirA2)
+	}
+}
+
+func TestAgentDelegateInheritsWorkspaces(t *testing.T) {
+	scripts := map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			delegateCall("worker", "сделай", "d"),
+			{Text: "итог"},
+		},
+		RoleWorker: {
+			{Calls: []fakeCall{{Name: "capture_ctx", Args: map[string]any{}}}},
+			{Text: "готово"},
+		},
+	}
+	system, store, dirA, dirB, captured, log := newMultiWorkspaceSystem(t, "ru", scripts)
+	parent, err := store.CreateSession("parent", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionWorkspaces(parent.ID, []string{dirA, dirB}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := system.Run(context.Background(), RoleOrchestrator, "go", RunOptions{SessionID: parent.ID}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(*captured) != 1 {
+		t.Fatalf("captured = %d (субагент должен вызвать capture_ctx)", len(*captured))
+	}
+	tctx := (*captured)[0]
+	if !strings.EqualFold(filepath.Clean(tctx.WorkspaceDir), filepath.Clean(dirA)) {
+		t.Errorf("child WorkspaceDir = %q, want %q", tctx.WorkspaceDir, dirA)
+	}
+	if !sameDirList(tctx.WorkspaceDirs, []string{dirA, dirB}) {
+		t.Errorf("child WorkspaceDirs = %v, want [%s %s]", tctx.WorkspaceDirs, dirA, dirB)
+	}
+	var workerCall *recordedCall
+	for i := range *log {
+		if (*log)[i].Role == RoleWorker {
+			workerCall = &(*log)[i]
+			break
+		}
+	}
+	if workerCall == nil {
+		t.Fatal("нет вызова worker LLM")
+	}
+	if !strings.Contains(workerCall.System, "- Дополнительные workspaces сессии: "+dirB) {
+		t.Errorf("промпт субагента не содержит доп. workspaces:\n%s", workerCall.System)
+	}
+}
+
 func TestRunAgentChatOnlyLLMEmitsNoDeltas(t *testing.T) {
 	fake := &fakeLLM{role: RoleWorker, scripts: []fakeStep{{Text: "обычный"}}, index: new(int), log: &[]recordedCall{}}
 	var events []AgentEvent
