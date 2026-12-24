@@ -13,6 +13,7 @@ type CommandSpec struct {
 	Name    string
 	Usage   string
 	DescKey string
+	Desc    string // готовое описание (если DescKey пуст)
 }
 
 // commandSpecs — реестр слеш-команд в порядке показа.
@@ -33,10 +34,15 @@ func CommandSpecs() []CommandSpec {
 	return out
 }
 
-// FindCommand ищет команду по имени (без учёта регистра).
+// FindCommand ищет встроенную команду по имени (без учёта регистра).
 func FindCommand(name string) (CommandSpec, bool) {
+	return findSpec(commandSpecs, name)
+}
+
+// findSpec ищет команду по имени (без учёта регистра) в списке specs.
+func findSpec(specs []CommandSpec, name string) (CommandSpec, bool) {
 	name = strings.ToLower(strings.TrimSpace(name))
-	for _, c := range commandSpecs {
+	for _, c := range specs {
 		if c.Name == name {
 			return c, true
 		}
@@ -47,14 +53,18 @@ func FindCommand(name string) (CommandSpec, bool) {
 // CommandDescription — локализованное описание команды.
 func CommandDescription(spec CommandSpec, lang string) string {
 	if spec.DescKey == "" {
-		return ""
+		return spec.Desc
 	}
 	return i18n.T(lang, spec.DescKey)
 }
 
 // CommandHelpLines — строки справки по командам из реестра (для /help).
 func CommandHelpLines(lang string) []string {
-	specs := CommandSpecs()
+	return helpLines(commandSpecs, lang)
+}
+
+// helpLines строит строки справки по заданному списку команд.
+func helpLines(specs []CommandSpec, lang string) []string {
 	width := 0
 	for _, c := range specs {
 		if w := StringWidth(c.Usage); w > width {
@@ -113,18 +123,25 @@ func isSubsequence(name, query string) bool {
 // FilterCommands фильтрует реестр по набранному префиксу: совпадения по
 // префиксу выше подпоследовательности, внутри группы — более короткие имена.
 func FilterCommands(query string) []CommandSpec {
+	return filterCommands(query, commandSpecs)
+}
+
+// filterCommands фильтрует заданный список команд по префиксу.
+func filterCommands(query string, specs []CommandSpec) []CommandSpec {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
-		// Пустой запрос — весь реестр в порядке объявления.
-		return CommandSpecs()
+		// Пустой запрос — весь список в порядке объявления.
+		out := make([]CommandSpec, len(specs))
+		copy(out, specs)
+		return out
 	}
 	type scored struct {
 		spec  CommandSpec
 		score int
 		order int
 	}
-	matches := make([]scored, 0, len(commandSpecs))
-	for i, c := range commandSpecs {
+	matches := make([]scored, 0, len(specs))
+	for i, c := range specs {
 		if sc := matchCommand(c.Name, q); sc > 0 {
 			matches = append(matches, scored{spec: c, score: sc, order: i})
 		}
@@ -171,7 +188,22 @@ type Suggest struct {
 	sel    int
 	offset int
 	rows   int
-	usage  string // строка usage набранной команды (подсказка в футере)
+	usage  string        // строка usage набранной команды (подсказка в футере)
+	extra  []CommandSpec // дополнительные команды (шаблоны промптов)
+}
+
+// SetExtraCommands задаёт дополнительные команды (шаблоны промптов):
+// показываются в попапе и подсказке вместе со встроенными.
+func (s *Suggest) SetExtraCommands(cmds []CommandSpec) {
+	s.extra = append([]CommandSpec(nil), cmds...)
+}
+
+// specs возвращает встроенные команды вместе с дополнительными.
+func (s *Suggest) specs() []CommandSpec {
+	out := make([]CommandSpec, 0, len(commandSpecs)+len(s.extra))
+	out = append(out, commandSpecs...)
+	out = append(out, s.extra...)
+	return out
 }
 
 // NewSuggest создаёт попап подсказок.
@@ -286,25 +318,26 @@ func (s *Suggest) Update(text string, argFn func(cmd string) []string) {
 	name, arg, hasArg := strings.Cut(text[1:], " ")
 	name = strings.ToLower(strings.TrimSpace(name))
 
-	spec, known := FindCommand(name)
+	specs := s.specs()
+	spec, known := findSpec(specs, name)
 	if known {
 		s.usage = spec.Usage
 	}
 	if !hasArg {
 		if name == "" {
 			// Только «/» — показываем все команды.
-			s.buildCommandItems(CommandSpecs())
+			s.buildCommandItems(specs)
 			return
 		}
 		if !known {
-			s.buildCommandItems(FilterCommands(name))
+			s.buildCommandItems(filterCommands(name, specs))
 			return
 		}
 		if name == spec.Name {
 			// Команда набрана полностью — попап не нужен, подсказка аргумента идёт в футер.
 			return
 		}
-		s.buildCommandItems(FilterCommands(name))
+		s.buildCommandItems(filterCommands(name, specs))
 		return
 	}
 	if !known || argFn == nil {
@@ -344,6 +377,7 @@ func (s *Suggest) buildCommandItems(cmds []CommandSpec) {
 			Apply:   "/" + c.Name + " ",
 			Label:   "/" + c.Name,
 			DescKey: c.DescKey,
+			Desc:    c.Desc,
 			Usage:   c.Usage,
 		})
 	}

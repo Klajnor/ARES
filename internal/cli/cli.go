@@ -81,6 +81,8 @@ func Run(args []string) int {
 		return runTUI(args[1:], rootDir, settingsDir)
 	case "run":
 		return runHeadless(args[1:], rootDir, settingsDir)
+	case "rpc":
+		return runRPC(args[1:], rootDir, settingsDir)
 	case "web":
 		return runWeb(args[1:], rootDir, settingsDir)
 	case "doctor":
@@ -167,13 +169,38 @@ func printEvent(event agent.AgentEvent) {
 
 func runHeadless(rest []string, rootDir, settingsDir string) int {
 	var sessionID, modelFlag, providerFlag, workspaceFlag, taskFileFlag string
+	mode := "text"
 	projectFlags := []string{}
 	taskParts := []string{}
+	// Режим определяем заранее по последнему --mode (как и основной цикл разбора):
+	// в JSON-режиме любая ранняя ошибка тоже даёт одну JSON-запись в stdout (плюс
+	// диагностика в stderr), stdout остаётся строгим JSONL; неизвестный режим — stderr-only.
+	lastMode := ""
+	for i := 0; i < len(rest); i++ {
+		switch {
+		case rest[i] == "--mode" && i+1 < len(rest):
+			i++
+			lastMode = strings.ToLower(strings.TrimSpace(rest[i]))
+		case strings.HasPrefix(rest[i], "--mode="):
+			lastMode = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(rest[i], "--mode=")))
+		}
+	}
+	jsonMode := lastMode == "json"
+	emitJSONError := func(role agent.RoleName, msg string) {
+		if jsonMode {
+			writeJSONLine(nil, os.Stdout, agent.AgentEvent{Type: agent.EventError, Role: role, Message: security.Redact(msg)})
+		}
+	}
+	fail := func(msg string) int {
+		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", msg)
+		emitJSONError("", msg)
+		return 1
+	}
 	for i := 0; i < len(rest); i++ {
 		arg := rest[i]
 		needValue := func(name string) (string, bool) {
 			if i+1 >= len(rest) || rest[i+1] == "" {
-				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.flagValue", name))
+				fail(t("cli.error.flagValue", name))
 				return "", false
 			}
 			i++
@@ -189,8 +216,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		case strings.HasPrefix(arg, "--session="):
 			sessionID = strings.TrimPrefix(arg, "--session=")
 			if sessionID == "" {
-				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.sessionMissing"))
-				return 1
+				return fail(t("cli.error.sessionMissing"))
 			}
 		case arg == "--model":
 			v, ok := needValue("--model")
@@ -201,8 +227,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		case strings.HasPrefix(arg, "--model="):
 			modelFlag = strings.TrimPrefix(arg, "--model=")
 			if strings.TrimSpace(modelFlag) == "" {
-				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.emptyModel"))
-				return 1
+				return fail(t("cli.error.emptyModel"))
 			}
 		case arg == "--provider":
 			v, ok := needValue("--provider")
@@ -213,8 +238,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		case strings.HasPrefix(arg, "--provider="):
 			providerFlag = strings.TrimSpace(strings.TrimPrefix(arg, "--provider="))
 			if providerFlag == "" {
-				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.flagValue", "--provider"))
-				return 1
+				return fail(t("cli.error.flagValue", "--provider"))
 			}
 		case arg == "--workspace":
 			v, ok := needValue("--workspace")
@@ -225,8 +249,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		case strings.HasPrefix(arg, "--workspace="):
 			workspaceFlag = strings.TrimSpace(strings.TrimPrefix(arg, "--workspace="))
 			if workspaceFlag == "" {
-				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.flagValue", "--workspace"))
-				return 1
+				return fail(t("cli.error.flagValue", "--workspace"))
 			}
 		case arg == "--task-file":
 			v, ok := needValue("--task-file")
@@ -237,8 +260,22 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		case strings.HasPrefix(arg, "--task-file="):
 			taskFileFlag = strings.TrimSpace(strings.TrimPrefix(arg, "--task-file="))
 			if taskFileFlag == "" {
-				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.flagValue", "--task-file"))
-				return 1
+				return fail(t("cli.error.flagValue", "--task-file"))
+			}
+		case arg == "--mode" || strings.HasPrefix(arg, "--mode="):
+			var v string
+			if strings.HasPrefix(arg, "--mode=") {
+				v = strings.TrimPrefix(arg, "--mode=")
+			} else {
+				var ok bool
+				v, ok = needValue("--mode")
+				if !ok {
+					return 1
+				}
+			}
+			mode = strings.ToLower(strings.TrimSpace(v))
+			if mode != "text" && mode != "json" {
+				return fail(t("cli.error.mode", v))
 			}
 		case arg == "--project":
 			v, ok := needValue("--project")
@@ -249,8 +286,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		case strings.HasPrefix(arg, "--project="):
 			v := strings.TrimPrefix(arg, "--project=")
 			if strings.TrimSpace(v) == "" {
-				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.flagValue", "--project"))
-				return 1
+				return fail(t("cli.error.flagValue", "--project"))
 			}
 			projectFlags = append(projectFlags, v)
 		case arg == "--help" || arg == "-h":
@@ -262,31 +298,27 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 	}
 	positionalTask := strings.TrimSpace(strings.Join(taskParts, " "))
 	if positionalTask == "" && taskFileFlag == "" {
-		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.taskRequired"))
-		return 1
+		return fail(t("cli.error.taskRequired"))
 	}
 
-	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
 	// Если .env отсутствует/пуст — мастер подключения (в терминале) или ошибка с подсказкой ares setup.
-	if err := setup.EnsureConfigured(settingsDir, os.Stdin, os.Stdout, isTerminal(os.Stdin)); err != nil {
-		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-		return 1
+	// В JSON-режиме stdout зарезервирован под JSONL, поэтому мастер пишет в stderr.
+	wizardOut := os.Stdout
+	if jsonMode {
+		wizardOut = os.Stderr
 	}
-	if err := config.LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
-		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
-	}
-	env := config.OSEnv()
-	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: workspaceFlag, Projects: projectFlags, Env: env})
+	rt, primaryRole, err := buildRuntime(rootDir, settingsDir, runtimeParams{
+		Workspace: workspaceFlag, Projects: projectFlags, Model: modelFlag, Provider: providerFlag,
+		Stdin: os.Stdin, Stdout: wizardOut, Stderr: os.Stderr, Interactive: isTerminal(os.Stdin),
+	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-		return 1
+		return fail(security.Redact(err.Error()))
 	}
-	primaryRole := rt.Roles.Role(rt.Primary)
-	if modelFlag != "" || providerFlag != "" {
-		if err := applyPrimaryOverrides(primaryRole, modelFlag, providerFlag); err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
-		}
+	primaryRoleName := agent.RoleName(rt.Primary)
+	failRole := func(msg string) int {
+		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", msg)
+		emitJSONError(primaryRoleName, msg)
+		return 1
 	}
 
 	// Текст задачи: --task-file (+ позиционный <task> как уточнение) или позиционный <task>.
@@ -296,13 +328,11 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 	if taskFileFlag != "" {
 		taskPath, err := app.ResolveTaskFile(taskFileFlag, rt.Workspace, rt.Config.Lang)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
+			return failRole(security.Redact(err.Error()))
 		}
 		data, err := os.ReadFile(taskPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-			return 1
+			return failRole(security.Redact(err.Error()))
 		}
 		taskText = string(data)
 		if positionalTask != "" {
@@ -322,33 +352,53 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 	}
 	prep, err := rt.PrepareRun(sessionID, safeTaskText, source, sourceRef, title, projectOverride)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-		return 1
+		return failRole(security.Redact(err.Error()))
 	}
 	session := prep.Session
 
-	system, err := rt.NewAgentSystem(printEvent)
+	eventHandler := printEvent
+	sawPrimaryError := false
+	if jsonMode {
+		eventHandler = func(event agent.AgentEvent) {
+			if event.Type == agent.EventError && event.Role == primaryRoleName {
+				sawPrimaryError = true
+			}
+			writeJSONLine(nil, os.Stdout, event)
+		}
+	}
+	system, err := rt.NewAgentSystem(eventHandler)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
-		return 1
+		return failRole(security.Redact(err.Error()))
 	}
 
-	modelParts := make([]string, 0, len(rt.Roles.Order))
-	for _, name := range rt.Roles.Order {
-		modelParts = append(modelParts, fmt.Sprintf("%s=%s", name, rt.Roles.Role(name).Model))
+	if jsonMode {
+		writeJSONLine(nil, os.Stdout, sessionHeader{
+			Type: "session", ID: session.ID, Title: session.Title, Role: session.Role, Timestamp: session.CreatedAt,
+		})
+	} else {
+		modelParts := make([]string, 0, len(rt.Roles.Order))
+		for _, name := range rt.Roles.Order {
+			modelParts = append(modelParts, fmt.Sprintf("%s=%s", name, rt.Roles.Role(name).Model))
+		}
+		fmt.Printf(t("cli.banner")+"\n",
+			session.ID, session.Title, rt.Primary, primaryRole.Provider, primaryRole.Model, rt.Workspace, strings.Join(modelParts, ", "),
+		)
 	}
-	fmt.Printf(t("cli.banner")+"\n",
-		session.ID, session.Title, rt.Primary, primaryRole.Provider, primaryRole.Model, rt.Workspace, strings.Join(modelParts, ", "),
-	)
 
-	outcome, err := system.Run(context.Background(), agent.RoleName(rt.Primary), prep.Input, agent.RunOptions{SessionID: session.ID})
-	if err == nil && outcome != nil {
+	outcome, err := system.Run(context.Background(), primaryRoleName, prep.Input, agent.RunOptions{SessionID: session.ID})
+	if !jsonMode && err == nil && outcome != nil {
 		if stats, statsErr := rt.Storage.UsageStats(session.ID); statsErr == nil {
 			fmt.Println(formatUsageSummary(stats))
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", security.Redact(err.Error()))
+		msg := security.Redact(err.Error())
+		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", msg)
+		if jsonMode && !sawPrimaryError {
+			// Единая схема ошибки — как у agent.AgentEvent; если цикл уже испустил
+			// ошибку primary-роли, дубликат не пишем.
+			emitJSONError(primaryRoleName, msg)
+		}
 		return 1
 	}
 	if outcome.StopReason == agent.StopFinal {

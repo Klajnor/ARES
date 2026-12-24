@@ -10,6 +10,32 @@
 почта, трекеры задач (Redmine и др.), анализ исходников (Git/SVN), работа с файлами задания вне
 репозитория АРЭС, переносимое хранилище знаний, интеграции, которые агент пишет сам, и полный автопилот
 самообновления (ветка эволюции → проверки → коммит → push → merge). Написан на Go без внешних зависимостей.
+За базис взяты базовые механизмы Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.),
+переписанные на Go.
+
+### Основа — Pi
+- Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.) — базис АРЭС: его базовые механизмы
+  переписаны с нуля на Go (только стандартная библиотека). Код Pi (он на TypeScript/Node.js) в АРЭС не
+  используется — механизмы реализованы заново.
+- Из Pi взяты и переписаны на Go: единый API для LLM (провайдеры `openai` OpenAI-совместимый и `anthropic`
+  Anthropic Messages, reasoning effort, таймаут запроса, учёт usage), агентный цикл с вызовом
+  инструментов/событиями/лимитом шагов/субагентами, механизмы терминального интерфейса (дифференциальная
+  отрисовка экрана с синхронизированными обновлениями, alt-screen/raw-режим/bracketed paste, темы
+  dark/light/mono с `NO_COLOR` и truecolor, ширины рун и перенос по словам, многострочный редактор,
+  подсказки слеш-команд, модальные диалоги, минимальный markdown, очистка недоверенного вывода), JSONL-
+  хранилище сессий, режим потока событий в JSON (`ares run --mode json`) и RPC-режим (`ares rpc`, JSONL-
+  команды `prompt`/`abort`/`get_state`/`new_session`/`shutdown`), навыки (skills: поиск `SKILL.md` в
+  пользовательском каталоге `<каталог настроек>/skills` и проектных `<workspace>/.ares/skills`,
+  `<workspace>/.agents/skills`, объявление в системном промпте, загрузка по запросу тулом `skill_read`,
+  доступным всем ролям) и шаблоны промптов (`.md`-файлы из `<каталог настроек>/prompts` и
+  `<workspace>/.ares/prompts` доступны как слеш-команды TUI с подстановкой `$1`..`$N`, `$@`/`$ARGUMENTS`,
+  `${1:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}`).
+- Всё остальное в АРЭС — собственное: роли и делегирование (`roles.json`), задачи и проекты, хранилище
+  знаний, самообновление/ветки эволюции, интеграции, веб-интерфейс, настройка Go SDK/проверка готовности
+  пересборки, пробные сборки.
+- Честно о не портированном из Pi: потоковый вывод ответов модели (сейчас АРЭС получает один полный ответ
+  на запрос), ветвление/форк/клон дерева сессий, сжатие контекста (compaction), расширения/пакеты, MCP,
+  OAuth-вход и мультипровайдерский каталог моделей.
 
 ### Возможности
 - **Роли и оркестрация**: `orchestrator` планирует и делегирует через `delegate`, `worker` и
@@ -111,6 +137,24 @@
 - **Инструменты**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
   `task_set_projects`/`task_set_status`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 с, 10 редиректов, до 2 МБ, усечение по
   `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`.
+- **JSON-поток событий и RPC**: `ares run --mode text|json` (`text` по умолчанию; `json` печатает события
+  хода в stdout как строгий JSONL: строку сессии `session`, события и при сбое одну терминальную запись
+  `{"type":"error","role":...,"message":...}` — в том числе для ранних ошибок, до/без какого-либо события;
+  диагностика и мастер идут в stderr). `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>]
+  [--model <m>] [--provider openai|anthropic]` — RPC-режим с JSONL-командами `prompt`, `abort`, `get_state`,
+  `new_session`, `shutdown` (события — также JSONL; `abort` отвечает после фактической остановки текущего
+  хода; `new_session` редактирует секреты и ограничивает заголовок по длине, как веб-интерфейс;
+  `get_state` возвращает `{session_id, title, model, provider, workspace, is_streaming}`). Потокового вывода
+  ответа модели пока нет: АРЭС получает один полный ответ на запрос.
+- **Навыки (skills)**: `SKILL.md` рекурсивно ищутся в `<каталог настроек>/skills` (пользовательские) и
+  `<workspace>/.ares/skills`, `<workspace>/.agents/skills` (проектные; проектный навык перекрывает
+  пользовательский с тем же именем), симлинки/junction пропускаются; навыки объявляются в системном
+  промпте и загружаются по запросу тулом `skill_read` (доступен всем ролям).
+- **Шаблоны промптов**: прямые `.md`-файлы из `<каталог настроек>/prompts` и `<workspace>/.ares/prompts`
+  (проектный перекрывает пользовательский с тем же именем; симлинки/junction и файлы больше 256 КБ
+  пропускаются) доступны в TUI (и в полноэкранном, и в построчном режиме; видны в попапе подсказок и
+  `/help`; встроенные команды имеют приоритет) как слеш-команды с подстановкой аргументов `$1`..`$N`,
+  `$@`/`$ARGUMENTS`, `${1:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}`.
 - **Интеграции**: новый `.go` файл в `integrations/` с `func init() { RegisterTool(...) }` и/или
   `RegisterPrompt(...)`; компилируется в бинарь, контракт — `integrations/README.md`.
 - **i18n**: `ARES_LANG` (`en` по умолчанию, `ru`); локализованы CLI, TUI, мастер, веб-интерфейс и его
@@ -148,7 +192,10 @@ go run ./cmd/ares --help
 powershell -File scripts/build.ps1              # → bin\ares.exe с версией/происхождением
 ```
 Флаги `run`: `--session <id>`, `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`,
-`--task-file <path>`, `--project <name>` (повторяемый). Проекты: `ares projects add|list|show|remove`.
+`--task-file <path>`, `--project <name>` (повторяемый), `--mode text|json` (`text` по умолчанию, `json` —
+события в JSONL-потоке); `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>]
+[--provider openai|anthropic]` — JSONL RPC-режим (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`).
+Проекты: `ares projects add|list|show|remove`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--theme dark|light|mono]`; веб:
 `ares web [--port <n>] [--host <h>]` (по умолчанию `127.0.0.1:5887`; локальный интерфейс без авторизации).
 
@@ -244,6 +291,10 @@ Repository/Upstream/Version/Commit выводятся из git и `ARES_GITHUB_R
 - `changelog.md` — история изменений (RU + EN), `readme.md` — этот файл (RU + EN).
 - Тесты: `go test ./...` (без сети: httptest, временные каталоги, локальные git/go).
 
+### Лицензия
+MIT — см. файл `LICENSE`. АРЭС основан на Pi (https://github.com/earendil-works/pi), также MIT,
+© 2026 Earendil Inc.
+
 ---
 
 ## ARES (English)
@@ -252,7 +303,32 @@ ARES (Autonomous Recursive Evolving System) — in Russian: **АРЭС** (Авт
 эволюционирующая система) — is a self-evolving agent assistant for work tasks: email,
 issue trackers (Redmine etc.), source analysis (Git/SVN), editing task files outside the ARES repository,
 a portable knowledge store, agent-written integrations, and full self-update autopilot (evolution branch →
-checks → commit → push → merge). Written in Go with the standard library only.
+checks → commit → push → merge). Written in Go with the standard library only. It is built on the base
+mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.), rewritten in Go.
+
+### Based on Pi
+- Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.) is the basis of ARES: its base
+  mechanisms were reimplemented from scratch in Go (standard library only). No Pi code (Pi is
+  TypeScript/Node.js) is used in ARES — the mechanisms are new Go implementations.
+- Mechanisms taken from Pi and rewritten in Go: unified LLM API (OpenAI-compatible `openai` and Anthropic
+  Messages `anthropic` providers, reasoning effort, request timeout, usage accounting), the agent loop with
+  tool calling/events/step limit/subagents, terminal UI mechanisms (differential screen rendering with
+  synchronized updates, alternate screen/raw mode/bracketed paste, dark/light/mono themes with `NO_COLOR`
+  and truecolor, rune width and word wrap, multiline editor, slash-command suggestions, modal dialogs,
+  minimal markdown rendering, untrusted-output sanitization), JSONL session storage, the JSON event-stream
+  mode (`ares run --mode json`) and the RPC mode (`ares rpc`, JSONL commands
+  `prompt`/`abort`/`get_state`/`new_session`/`shutdown`), skills (`SKILL.md` discovery in
+  `<settings dir>/skills` and the project dirs `<workspace>/.ares/skills`, `<workspace>/.agents/skills`,
+  advertised in the system prompt, loaded on demand via the `skill_read` tool available to all roles) and
+  prompt templates (`.md` files from `<settings dir>/prompts` and `<workspace>/.ares/prompts` available as
+  TUI slash commands with `$1`..`$N`, `$@`/`$ARGUMENTS`, `${1:-default}`, `${@:-default}`, `${@:N}`,
+  `${@:N:L}` substitution).
+- Everything else in ARES is ARES's own: roles and delegation (`roles.json`), tasks and projects, the
+  knowledge store, self-update/evolution branches, integrations, the web UI, Go SDK setup/rebuild
+  readiness, trial builds.
+- Honestly, what is NOT ported from Pi yet: streaming model responses (ARES currently gets one complete
+  response per request), session tree branching/fork/clone, context compaction, extensions/packages, MCP,
+  OAuth login and the multi-provider model catalog.
 
 ### Features
 - **Roles and orchestration**: `orchestrator` plans and delegates via `delegate`; `worker` and
@@ -351,6 +427,24 @@ checks → commit → push → merge). Written in Go with the standard library o
 - **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
   `task_set_projects`/`task_set_status`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
   `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`.
+- **JSON event stream and RPC**: `ares run --mode text|json` (`text` is the default; `json` writes turn
+  events to stdout as strict JSONL: a `session` line, events and, on failure, one terminal
+  `{"type":"error","role":...,"message":...}` record — including for early errors before/without any event;
+  diagnostics and the wizard go to stderr). `ares rpc [--workspace <dir>] [--project <name>]...
+  [--session <id>] [--model <m>] [--provider openai|anthropic]` is an RPC mode with JSONL commands
+  `prompt`, `abort`, `get_state`, `new_session`, `shutdown` (events are JSONL too; `abort` responds after
+  the current turn has actually stopped; `new_session` redacts secrets and length-limits the title like the
+  web UI; `get_state` returns `{session_id, title, model, provider, workspace, is_streaming}`). Streaming
+  model responses are not implemented yet: ARES gets one complete response per request.
+- **Skills**: `SKILL.md` files are discovered recursively in `<settings dir>/skills` (user) and
+  `<workspace>/.ares/skills`, `<workspace>/.agents/skills` (project; a project skill overrides a user skill
+  with the same name), symlinks/junctions are skipped; skills are advertised in the system prompt and loaded
+  on demand via the `skill_read` tool (available to all roles).
+- **Prompt templates**: direct `.md` files from `<settings dir>/prompts` and `<workspace>/.ares/prompts`
+  (a project template overrides a user one with the same name; symlinks/junctions and files over 256 KB are
+  skipped) are available in the TUI (both fullscreen and line modes; shown in the suggestion popup and
+  `/help`; builtin commands take priority) as slash commands with `$1`..`$N`, `$@`/`$ARGUMENTS`,
+  `${1:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}` argument substitution.
 - **Integrations**: a new `.go` file in `integrations/` with `func init() { RegisterTool(...) }` and/or
   `RegisterPrompt(...)`; compiled into the binary, contract in `integrations/README.md`.
 - **i18n**: `ARES_LANG` (`en` default, `ru`); CLI, TUI, wizard, web UI and web API errors, `doctor`/
@@ -387,7 +481,10 @@ go run ./cmd/ares --help
 powershell -File scripts/build.ps1              # → bin\ares.exe with version/provenance
 ```
 `run` flags: `--session <id>`, `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`,
-`--task-file <path>`, `--project <name>` (repeatable). Projects: `ares projects add|list|show|remove`.
+`--task-file <path>`, `--project <name>` (repeatable), `--mode text|json` (`text` is the default, `json` —
+events as a JSONL stream); `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
+[--provider openai|anthropic]` is the JSONL RPC mode (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`).
+Projects: `ares projects add|list|show|remove`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>] [--line] [--theme dark|light|mono]`; web:
 `ares web [--port <n>] [--host <h>]` (default `127.0.0.1:5887`; local interface, no auth).
 
@@ -482,3 +579,7 @@ new session started) — the new root is picked up on the next launch.
 - `AGENTS.md` — agent rules (English).
 - `changelog.md` — change history (RU + EN), `readme.md` — this file (RU + EN).
 - Tests: `go test ./...` (offline: httptest, temp dirs, local git/go).
+
+### License
+MIT — see the `LICENSE` file. ARES is based on Pi (https://github.com/earendil-works/pi), also MIT,
+© 2026 Earendil Inc.

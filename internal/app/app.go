@@ -33,6 +33,7 @@ func BuildTools() []tools.Tool {
 	list = append(list, builtin.ProjectsTools()...)
 	list = append(list, builtin.GoSDKTool())
 	list = append(list, builtin.EvolutionSetupTool())
+	list = append(list, builtin.SkillsTools()...)
 	list = append(list, integrations.ListTool())
 	seen := map[string]bool{"delegate": true}
 	for _, tool := range list {
@@ -252,6 +253,7 @@ func New(opts Options) (*Runtime, error) {
 		DataDir:      cfg.DataDir,
 		KnowledgeDir: cfg.KnowledgeDir,
 		WorkspaceDir: workspace,
+		SettingsDir:  settingsDir,
 	}
 	return &Runtime{
 		RootDir:      rootDir,

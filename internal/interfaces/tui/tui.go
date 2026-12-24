@@ -13,6 +13,7 @@ import (
 	"ares/internal/config"
 	"ares/internal/i18n"
 	"ares/internal/knowledge"
+	"ares/internal/prompttpl"
 	"ares/internal/security"
 	"ares/internal/setup"
 	"ares/internal/storage"
@@ -123,6 +124,7 @@ func Run(opts Options) int {
 func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, out, errOut io.Writer) int {
 	color := ColorEnabled(IsTerminal(out), env)
 	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
+	templates := loadTemplates(rt)
 
 	var current *storage.Session
 	printWelcome := func() {
@@ -151,13 +153,30 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 		line, readErr := reader.ReadString('\n')
 		trimmed := strings.TrimSpace(line)
 		if trimmed != "" {
-			if cmd, isCmd := ParseCommand(trimmed); isCmd {
+			cmd, isCmd := ParseCommand(trimmed)
+			if isCmd {
+				if _, builtin := FindCommand(cmd.Name); !builtin {
+					if tpl, ok := findTemplate(templates, cmd.Name); ok {
+						expanded := prompttpl.Expand(tpl.Body, prompttpl.ParseArgs(cmd.Arg))
+						if strings.TrimSpace(expanded) == "" {
+							fmt.Fprintln(out, tr("tui.error", tr("tui.template.empty", tpl.Name)))
+							continue
+						}
+						trimmed = expanded
+						isCmd = false
+					}
+				}
+			}
+			if isCmd {
 				switch cmd.Name {
 				case "quit", "exit":
 					fmt.Fprintln(out, tr("tui.goodbye"))
 					return 0
 				case "help":
 					fmt.Fprintln(out, tr("tui.help"))
+					if tplLines := helpLines(templateSpecs(templates), lang); len(tplLines) > 0 {
+						fmt.Fprintln(out, strings.Join(tplLines, "\n"))
+					}
 				case "new":
 					current = nil
 					fmt.Fprintln(out, tr("tui.noSession"))

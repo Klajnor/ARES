@@ -26,6 +26,8 @@ type ToolContext struct {
 	WorkspaceDir string
 	// SessionID — текущая сессия (для usage_stats и подобных тулов).
 	SessionID string
+	// SettingsDir — каталог настроек пользователя (обычно ~/.ares; тут лежат пользовательские навыки).
+	SettingsDir string
 }
 
 // Tool — инструмент, доступный LLM.

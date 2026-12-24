@@ -310,6 +310,82 @@ func TestTUIEmptyDotEnvNonInteractive(t *testing.T) {
 	}
 }
 
+func TestTUIPromptTemplatesLine(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	promptsDir := filepath.Join(env["ARES_HOME"], "prompts")
+	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"review.md": "---\ndescription: Review changes\nargument-hint: [scope]\n---\nReview: $1 (${2:-general})\n",
+		"empty.md":  "   \n",
+		"exit.md":   "EXIT_TEMPLATE_BODY\n",
+	} {
+		if err := os.WriteFile(filepath.Join(promptsDir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	llmFake := &fakeLLM{reply: "pong from assistant"}
+	var out, errOut bytes.Buffer
+	input := "/help\n/review \"API compatibility\"\n/empty\n/exit\n"
+	code := Run(Options{
+		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
+		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
+	})
+	if code != 0 {
+		t.Fatalf("Run exit = %d, err=%s", code, errOut.String())
+	}
+	if llmFake.calls != 1 {
+		t.Errorf("LLM вызовов = %d, want 1", llmFake.calls)
+	}
+	text := out.String()
+	for _, want := range []string{"/review", "Review changes", "empty message", "pong from assistant", "Bye."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("вывод line-TUI не содержит %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "EXIT_TEMPLATE_BODY") {
+		t.Error("шаблон exit.md не должен перекрывать /exit")
+	}
+	store := storage.New(dataDir)
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 1 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	msgs, _ := store.GetMessages(sessions[0].ID)
+	if len(msgs) != 2 || msgs[0].Content != "Review: API compatibility (general)" {
+		t.Errorf("messages = %+v", msgs)
+	}
+}
+
+func TestTUIPromptTemplateEmptyRussian(t *testing.T) {
+	t.Setenv("ARES_LANG", "ru")
+	root, _, ws, env := setupTUIEnv(t, "ru")
+	promptsDir := filepath.Join(env["ARES_HOME"], "prompts")
+	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(promptsDir, "empty.md"), []byte("   \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	llmFake := &fakeLLM{reply: "ok"}
+	var out, errOut bytes.Buffer
+	code := Run(Options{
+		RootDir: root, Workspace: ws, In: strings.NewReader("/empty\n/quit\n"), Out: &out, Err: &errOut, Env: env,
+		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
+	})
+	if code != 0 {
+		t.Fatalf("exit=%d", code)
+	}
+	if llmFake.calls != 0 {
+		t.Errorf("LLM вызовов = %d, want 0", llmFake.calls)
+	}
+	if !strings.Contains(out.String(), "шаблон раскрылся в пустое сообщение") {
+		t.Errorf("нет локализованной ошибки пустого шаблона:\n%s", out.String())
+	}
+}
+
 func TestTUILocalizationRussian(t *testing.T) {
 	t.Setenv("ARES_LANG", "ru")
 	root, _, ws, env := setupTUIEnv(t, "ru")

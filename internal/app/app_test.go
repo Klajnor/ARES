@@ -25,6 +25,38 @@ func TestResolveWorkspaceAndTaskFileUseEnvLang(t *testing.T) {
 	}
 }
 
+func TestBuildToolsIncludesSkillReadAndTctxSettingsDir(t *testing.T) {
+	found := false
+	for _, tool := range BuildTools() {
+		if tool.Name == "skill_read" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("BuildTools должен включать skill_read")
+	}
+	root := t.TempDir()
+	settings := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := New(Options{
+		RootDir:     root,
+		Workspace:   root,
+		SettingsDir: settings,
+		Env: map[string]string{
+			"ARES_LANG":     "en",
+			"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if rt.Tctx.SettingsDir != settings {
+		t.Errorf("Tctx.SettingsDir = %q, want %q", rt.Tctx.SettingsDir, settings)
+	}
+}
+
 func TestNewLocalizedErrorsUseConfigLang(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
