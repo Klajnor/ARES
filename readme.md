@@ -9,13 +9,15 @@
 АРЭС (Autonomous Recursive Evolving System) — саморазвивающийся агентский помощник для рабочих задач:
 почта, трекеры задач (Redmine и др.), анализ исходников (Git/SVN), работа с файлами задания вне
 репозитория АРЭС, переносимое хранилище знаний, интеграции, которые агент пишет сам, и полный автопилот
-самообновления (ветка эволюции → проверки → коммит → push → merge). Написан на Go без внешних зависимостей.
+самообновления (ветка эволюции → проверки → коммит → push → merge). Написан на Go: переносимый одиночный
+бинарник без cgo и без зависимостей на машине пользователя (SQLite — чистый Go, `modernc.org/sqlite`).
 За базис взяты базовые механизмы Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.),
 переписанные на Go.
 
 ### Основа — Pi
 - Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.) — базис АРЭС: его базовые механизмы
-  переписаны с нуля на Go (только стандартная библиотека). Код Pi (он на TypeScript/Node.js) в АРЭС не
+  переписаны с нуля на Go (без cgo; единственная сторонняя Go-зависимость проекта — pure-Go драйвер SQLite
+  `modernc.org/sqlite`). Код Pi (он на TypeScript/Node.js) в АРЭС не
   используется — механизмы реализованы заново.
 - Из Pi взяты и переписаны на Go: единый API для LLM (провайдеры `openai` OpenAI-совместимый и `anthropic`
   Anthropic Messages, потоковый вывод ответа через SSE (`stream: true` + событие `assistant_delta` до
@@ -73,14 +75,18 @@
   файле. Последние `CompactKeepTokens` токенов истории сохраняются. Настройки: `ARES_CONTEXT_WINDOW`
   (default 128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000). Ошибка
   автосжатия не роняет ход.
-- **Мастер подключения**: если `.env` отсутствует/пуст, АРЭС в терминале спрашивает язык, провайдера,
-  base URL, модель, ключ (можно пропустить) и reasoning effort и пишет `.env` в каталог настроек
-  (`~/.ares` / `%USERPROFILE%\.ares`, переопределяется `ARES_HOME`). В
-  неинтерактивном режиме — ошибка с подсказкой `ares setup`. Команда `ares setup` работает интерактивно
-  или флагами (`--provider`, `--base-url`, `--model`, `--api-key`, `--reasoning-effort`, `--lang`, `--yes`),
-  сохраняя чужие строки существующего `.env`. Очистка ключа: `--api-key ""` (или `-` в мастере; Enter —
-  оставить текущий) очищает и `AI_API_KEY`, и алиас `ARES_API_KEY`. Credentials в URL маскируются
-  в выводе (`ares roles`, сводка setup, ошибки `web_fetch`/LLM); в `.env` и запросах URL остаётся сырым.
+- **Мастер подключения**: если база настроек пуста (и нет непустого legacy `.env`), АРЭС в терминале
+  спрашивает язык, провайдера, base URL, модель, ключ (можно пропустить) и reasoning effort и пишет
+  настройки в SQLite-базу `~/.ares/ares.db` (`%USERPROFILE%\.ares\ares.db` на Windows; каталог настроек
+  переопределяется `ARES_HOME`). В неинтерактивном режиме — ошибка с подсказкой `ares setup`. Команда
+  `ares setup` работает интерактивно или флагами (`--provider`, `--base-url`, `--model`, `--api-key`,
+  `--reasoning-effort`, `--lang`, `--yes`), пишет в ту же базу и показывает её путь; `.env` команда больше
+  не создаёт и не обновляет. Старый `.env` из каталога настроек (затем из корня АРЭС) один раз
+  импортируется в пустую базу, после чего `.env` игнорируется; переменные окружения процесса (`AI_API_KEY`,
+  `ARES_*`) по-прежнему приоритетнее сохранённых в базе значений. Очистка ключа: `--api-key ""` (или `-`
+  в мастере; Enter — оставить текущий) удаляет из базы и `AI_API_KEY`, и алиас `ARES_API_KEY`; прочие
+  сохранённые настройки не затрагиваются. Credentials в URL маскируются в выводе (`ares roles`, сводка
+  setup, ошибки `web_fetch`/LLM); в запросах URL остаётся сырым.
 - **Workspace**: `ares run "<задача>" --workspace <dir>` (или `ARES_WORKSPACE`; по умолчанию cwd) —
   рабочая папка задания, отдельная от репозитория АРЭС. Тулы `workspace_list/read/write` и `shell_exec`
   по умолчанию работают в ней; выход за пределы/через symlink/junction запрещён; запись в `.git`,
@@ -132,8 +138,9 @@
   `Allow`, заголовок сессии редактируется и ограничивается по длине. Корректная остановка по
   Ctrl+C/SIGTERM; обрыв клиента отменяет ход, но не роняет сервер.
 - **Диагностика, пересборка и Go SDK**: `ares doctor [--json]` (Go SDK с полями `found`/`suitable`/`required`,
-  git, конфиг с маскированием, роли, исходники АРЭС, workspace, каталоги данных, каталог настроек,
-  интеграции, версия; exit 1 при критичных проблемах: нет подходящего Go SDK/git/валидных ролей;
+  git, конфиг с маскированием (в JSON — путь к базе настроек `settings_db`), роли, исходники АРЭС, workspace,
+  каталоги данных, каталог настроек, путь к базе настроек, интеграции, версия; exit 1 при критичных
+  проблемах: нет подходящего Go SDK/git/валидных ролей;
   отсутствие исходников не критично — только подсказка `ares setup-src`).
   `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]` скачивает Go SDK с go.dev/dl
   (SHA256, безопасная распаковка zip/tar.gz через временный каталог с сохранением прежней установки при
@@ -190,13 +197,18 @@
 
 ### Требования
 - Go 1.27 для сборки/разработки (на текущей машине — `C:\Program Files\Go\bin`, может отсутствовать в PATH).
+  Первая сборка скачивает Go-модули из `go.mod` (включая `modernc.org/sqlite` и его косвенные зависимости)
+  в кэш модулей; на машине пользователя сторонние зависимости не нужны — готовый бинарник переносим,
+  без cgo и без внешних зависимостей (SQLite-драйвер на чистом Go).
   На новой машине без Go: `ares setup-go` (или тул `go_sdk`/`evolution_setup`, action `install`) скачает и
   настроит Go SDK в `~/.ares/go` — версию из `go.mod` (с проверкой SHA256 и добавлением в пользовательский
   PATH; может понадобиться перезапуск терминала). Сам АРЭС для своей самоэволюции требует ещё и исходники
   в `~/.ares/src` (`ares setup-src` или тул `evolution_setup`); `ares doctor` и промпты ролей сообщают о
   готовности к пересборке, а скачивание выполняется только после согласия пользователя.
-- Windows PowerShell (основная платформа) или другая ОС; git для самообновления.
-- Сеть нужна только для реальных LLM-запросов, `web_fetch`, скачивания Go SDK (`ares setup-go` / `go_sdk`) и
+- Windows PowerShell (основная платформа) или другая ОС; готовый `ares.exe` — переносимый одиночный
+  бинарник; git для самообновления.
+- Сеть нужна только для реальных LLM-запросов, `web_fetch`, скачивания Go-модулей при первой сборке,
+  скачивания Go SDK (`ares setup-go` / `go_sdk`) и
   скачивания исходников АРЭС (`ares setup-src` / `evolution_setup`); тесты работают без сети.
 
 ### Сборка и запуск
@@ -204,7 +216,7 @@
 $env:Path = "C:\Program Files\Go\bin;$env:Path"
 go build ./...                                  # собрать все пакеты
 go vet ./... ; go test ./...                    # проверки
-go run ./cmd/ares setup                         # мастер подключения LLM (.env)
+go run ./cmd/ares setup                         # мастер подключения LLM (база настроек ~/.ares/ares.db)
 go run ./cmd/ares                               # TUI-чат (или: ares tui)
 go run ./cmd/ares run "Проверь статус проекта"  # headless-прогон
 go run ./cmd/ares web                           # веб-интерфейс: http://127.0.0.1:5887
@@ -269,8 +281,17 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   (очистка экрана, перемещение курсора, OSC) удаляются, управляющие символы заменяются пробелом; вставка в
   редактор чистится так же, поэтому чужой вывод не может очистить экран или сдвинуть курсор.
 
-### Конфигурация (`.env` и окружение)
-См. `.env.example`. Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
+### Конфигурация (база настроек и окружение)
+Настройки хранятся в SQLite-базе `~/.ares/ares.db` (`<каталог настроек>/ares.db`, на Windows
+`%USERPROFILE%\.ares\ares.db`; функция `config.SettingsDBPath`), таблица `settings(key TEXT PRIMARY KEY,
+value TEXT NOT NULL)`; пакет `internal/settings`, драйвер `modernc.org/sqlite` (чистый Go, без cgo).
+Файл `ares.db` (в нём ключ API) — то, что стоит сохранять/копировать при бэкапе настроек. При загрузке
+переменные окружения процесса (`AI_API_KEY`, `ARES_*`) важнее значений из базы. Старый `.env` (сначала
+`<каталог настроек>/.env`, затем `.env` корня АРЭС; значения каталога настроек приоритетнее) один раз
+импортируется в базу, пока в таблице `settings` нет строк; дальше `.env` игнорируется, а `ares setup` его
+не создаёт и не обновляет. `roles.json` по-прежнему обычный файл, каталоги `data`/`knowledge` не изменились.
+
+См. `.env.example` (справочник имён переменных окружения). Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
 `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`,
 `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (секунды, 120),
 `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000),
@@ -284,11 +305,12 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
 каталог настроек, т.е. SDK ставится в `~/.ares/go`), `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`.
 
 Каталог настроек — `~/.ares` (`%USERPROFILE%\.ares` на Windows), переопределяется `ARES_HOME` (читается
-только из окружения процесса, не из `.env`); относительные пути (`data`, `.env`, `roles.json`) считаются
-от него. При запуске (CLI/TUI/web) отсутствующие в каталоге настроек `.env`, `roles.json` и `data/`
-копируются туда из корня репозитория АРЭС; оригиналы не изменяются, при ошибке переноса работа
-продолжается в корне репозитория. `.env` загружается сначала из каталога настроек, затем из корня АРЭС —
-фолбэк для незаданных ключей; переменные окружения процесса не перетираются.
+только из окружения процесса, не из базы настроек и не из `.env`); относительные пути (`data`, `roles.json`,
+устаревший `.env`) считаются от него. При запуске (CLI/TUI/web) отсутствующие в каталоге настроек `.env`,
+`roles.json` и `data/` копируются туда из корня репозитория АРЭС; оригиналы не изменяются, при ошибке
+переноса работа продолжается в корне репозитория. База настроек `ares.db` загружается при старте в
+CLI/TUI/web (включая `--help`, чтобы `ARES_LANG` из неё влиял на справку); переменные окружения процесса
+не перетираются.
 
 ### Роли (`roles.json`)
 Ищется `ARES_ROLES_FILE` (обязан существовать; относительный путь — от каталога настроек), затем
@@ -333,12 +355,14 @@ ARES (Autonomous Recursive Evolving System) — in Russian: **АРЭС** (Авт
 эволюционирующая система) — is a self-evolving agent assistant for work tasks: email,
 issue trackers (Redmine etc.), source analysis (Git/SVN), editing task files outside the ARES repository,
 a portable knowledge store, agent-written integrations, and full self-update autopilot (evolution branch →
-checks → commit → push → merge). Written in Go with the standard library only. It is built on the base
+checks → commit → push → merge). Written in Go as a portable single binary: no cgo, no runtime dependencies
+on the user machine (SQLite is pure Go, `modernc.org/sqlite`). It is built on the base
 mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.), rewritten in Go.
 
 ### Based on Pi
 - Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.) is the basis of ARES: its base
-  mechanisms were reimplemented from scratch in Go (standard library only). No Pi code (Pi is
+  mechanisms were reimplemented from scratch in Go (without cgo; the only third-party Go module is the
+  pure-Go SQLite driver `modernc.org/sqlite`). No Pi code (Pi is
   TypeScript/Node.js) is used in ARES — the mechanisms are new Go implementations.
 - Mechanisms taken from Pi and rewritten in Go: unified LLM API (OpenAI-compatible `openai` and Anthropic
   Messages `anthropic` providers, streaming responses via SSE (`stream: true` + `assistant_delta` events
@@ -397,14 +421,18 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   stay in the file. The last `CompactKeepTokens` tokens of history are kept. Knobs: `ARES_CONTEXT_WINDOW`
   (default 128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000). An auto-compaction
   error never fails the turn.
-- **Setup wizard**: when `.env` is missing/empty, ARES in a terminal asks for language, provider, base URL,
-  model, API key (may be skipped) and reasoning effort and writes `.env` in the settings dir (`~/.ares` /
-  `%USERPROFILE%\.ares`, overridden by `ARES_HOME`). Non-interactive
-  mode fails with a hint to run `ares setup`. `ares setup` works interactively or with flags (`--provider`,
-  `--base-url`, `--model`, `--api-key`, `--reasoning-effort`, `--lang`, `--yes`) and keeps unrelated
-  existing `.env` lines. Key clearing: `--api-key ""` (or `-` in the wizard; Enter keeps the current key)
-  clears both `AI_API_KEY` and the `ARES_API_KEY` alias. URL credentials are masked in output (`ares roles`,
-  setup summary, `web_fetch`/LLM errors); the URL stays raw in `.env` and requests.
+- **Setup wizard**: when the settings DB is empty (and there is no non-empty legacy `.env`), ARES in a
+  terminal asks for language, provider, base URL, model, API key (may be skipped) and reasoning effort and
+  writes settings to the SQLite DB `~/.ares/ares.db` (`%USERPROFILE%\.ares\ares.db` on Windows; the settings
+  dir is overridden by `ARES_HOME`). Non-interactive mode fails with a hint to run `ares setup`. `ares setup`
+  works interactively or with flags (`--provider`, `--base-url`, `--model`, `--api-key`,
+  `--reasoning-effort`, `--lang`, `--yes`), writes to the same DB and prints its path; it no longer creates
+  or updates `.env`. A legacy `.env` from the settings dir (then from the ARES repo root) is imported once
+  into an empty DB and ignored afterwards; process environment variables (`AI_API_KEY`, `ARES_*`) still
+  override stored settings. Key clearing: `--api-key ""` (or `-` in the wizard; Enter keeps the current key)
+  deletes both `AI_API_KEY` and the `ARES_API_KEY` alias from the DB; other stored settings are preserved.
+  URL credentials are masked in output (`ares roles`, setup summary, `web_fetch`/LLM errors); the URL stays
+  raw in requests.
 - **Workspace**: `ares run "<task>" --workspace <dir>` (or `ARES_WORKSPACE`; default cwd) is the task
   folder, separate from the ARES repository. `workspace_list/read/write` and `shell_exec` operate there by
   default; escapes and symlink/junction escapes are denied; writes to `.git`, `.env*` and data dirs are
@@ -453,7 +481,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   and length-limited. Graceful shutdown on Ctrl+C/SIGTERM; client disconnect cancels the turn without
   crashing the server.
 - **Diagnostics, rebuild and Go SDK**: `ares doctor [--json]` (Go SDK with `found`/`suitable`/`required`,
-  git, masked config, roles, ARES sources, workspace, data dirs, settings dir, integrations, version; exit 1
+  git, masked config (JSON includes the settings DB path `settings_db`), roles, ARES sources, workspace,
+  data dirs, settings dir, settings DB path, integrations, version; exit 1
   on critical problems: no suitable Go SDK/git/valid roles; missing sources are not critical — only a hint to
   run `ares setup-src`). `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]`
   downloads the Go SDK from go.dev/dl with SHA256 verification, safe zip/tar.gz extraction via a temp dir
@@ -508,21 +537,26 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
 
 ### Requirements
 - Go 1.27 for building/development (on this machine: `C:\Program Files\Go\bin`, may be missing from PATH).
+  The first build downloads the Go modules from `go.mod` (including `modernc.org/sqlite` and its indirect
+  dependencies) into the module cache; the user machine needs no third-party dependencies — the resulting
+  binary is portable, cgo-free and self-contained (the SQLite driver is pure Go).
   On a fresh machine without Go: `ares setup-go` (or the `go_sdk`/`evolution_setup` tool, action `install`)
   downloads and configures the Go SDK into `~/.ares/go` — the version from `go.mod` (SHA256 verified, added
   to the user PATH; a terminal restart may be needed). ARES itself also needs the sources in `~/.ares/src`
   for self-evolution (`ares setup-src` or the `evolution_setup` tool); `ares doctor` and role prompts report
   rebuild readiness, and downloads happen only after user consent.
-- Windows PowerShell (primary platform) or any OS; git for self-update.
-- Network is needed only for real LLM calls, `web_fetch`, downloading the Go SDK (`ares setup-go` /
-  `go_sdk`) and downloading the ARES sources (`ares setup-src` / `evolution_setup`); tests run offline.
+- Windows PowerShell (primary platform) or any OS; the resulting `ares.exe` is a portable single binary; git
+  for self-update.
+- Network is needed only for real LLM calls, `web_fetch`, downloading the Go modules on the first build,
+  downloading the Go SDK (`ares setup-go` / `go_sdk`) and downloading the ARES sources (`ares setup-src` /
+  `evolution_setup`); tests run offline.
 
 ### Build and run
 ```powershell
 $env:Path = "C:\Program Files\Go\bin;$env:Path"
 go build ./...                                  # build all packages
 go vet ./... ; go test ./...                    # checks
-go run ./cmd/ares setup                         # LLM connection wizard (.env)
+go run ./cmd/ares setup                         # LLM connection wizard (settings DB ~/.ares/ares.db)
 go run ./cmd/ares                               # TUI chat (or: ares tui)
 go run ./cmd/ares run "Check project status"    # headless run
 go run ./cmd/ares web                           # web UI: http://127.0.0.1:5887
@@ -585,8 +619,17 @@ and tests keep the line-based mode.
   OSC) are dropped and control characters become spaces; editor paste is cleaned the same way, so foreign
   output can neither clear the screen nor move the cursor.
 
-### Configuration (`.env` and environment)
-See `.env.example`. Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
+### Configuration (settings DB and environment)
+Settings live in the SQLite DB `~/.ares/ares.db` (`<settings dir>/ares.db`, on Windows
+`%USERPROFILE%\.ares\ares.db`; `config.SettingsDBPath`), table `settings(key TEXT PRIMARY KEY, value TEXT
+NOT NULL)`; package `internal/settings`, driver `modernc.org/sqlite` (pure Go, no cgo). `ares.db` (it holds
+the API key) is the settings file to back up. Process environment variables (`AI_API_KEY`, `ARES_*`) override
+stored settings. A legacy `.env` (first `<settings dir>/.env`, then the ARES repo root `.env`; settings dir
+values win) is imported once into the DB while the `settings` table has no rows; afterwards `.env` is ignored
+and `ares setup` neither creates nor updates it. `roles.json` stays a regular file; the `data`/`knowledge`
+dirs are unchanged.
+
+See `.env.example` (a reference of environment variable names). Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
 `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_CONTEXT_WINDOW`
 (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`),
@@ -600,11 +643,11 @@ of `go/` for the Go SDK; defaults to the settings dir, i.e. the SDK goes into `~
 `ARES_GO_NO_PATH`.
 
 Settings dir — `~/.ares` (`%USERPROFILE%\.ares` on Windows), overridden by `ARES_HOME` (read from the process
-env only, not from `.env`); relative paths (`data`, `.env`, `roles.json`) resolve against it. On startup
-(CLI/TUI/web) `.env`, `roles.json` and `data/` missing in the settings dir are copied there from the ARES
-repo root; the originals are left untouched, and on an adopt error ARES keeps working in the repo root.
-`.env` is loaded from the settings dir first and then from the ARES repo root as a fallback for missing keys;
-existing process env is never overridden.
+env only, not from the settings DB or `.env`); relative paths (`data`, `roles.json`, legacy `.env`) resolve
+against it. On startup (CLI/TUI/web) `.env`, `roles.json` and `data/` missing in the settings dir are copied
+there from the ARES repo root; the originals are left untouched, and on an adopt error ARES keeps working in
+the repo root. The settings DB `ares.db` is loaded at startup in CLI/TUI/web (including `--help`, so
+`ARES_LANG` from it affects the help); existing process env is never overridden.
 
 ### Roles (`roles.json`)
 Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) → `<settings dir>/roles.json`

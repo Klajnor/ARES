@@ -55,14 +55,14 @@ type runtimeParams struct {
 	Interactive bool
 }
 
-// buildRuntime повторяет поток runHeadless: EnsureConfigured → .env → app.New → --model/--provider.
+// buildRuntime повторяет поток runHeadless: EnsureConfigured → ares.db → app.New → --model/--provider.
 // Мастеру подключения передаются stdin/stdout из p (для JSON/RPC — stderr, чтобы не портить stdout).
 func buildRuntime(rootDir, settingsDir string, p runtimeParams) (*app.Runtime, *roles.RoleConfig, error) {
 	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
 	if err := setup.EnsureConfigured(settingsDir, p.Stdin, p.Stdout, p.Interactive); err != nil {
 		return nil, nil, err
 	}
-	if err := config.LoadSettingsDotEnv(settingsDir, rootDir); err != nil {
+	if err := config.LoadSettings(settingsDir, rootDir); err != nil {
 		fmt.Fprintf(p.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	env := config.OSEnv()

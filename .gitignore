@@ -1,6 +1,8 @@
 bin/
 data/
 .env
+ares.db
+ares.db-journal
 roles.json
 .tools/
 *.exe

@@ -84,7 +84,7 @@ func Run(opts Options) int {
 	if rootDir == "" {
 		rootDir = config.ResolveRootDir(env)
 	}
-	// Каталог настроек (обычно ~/.ares): перенос старых настроек из корня ARES и загрузка .env.
+	// Каталог настроек (обычно ~/.ares): перенос старых настроек из корня ARES и загрузка ares.db.
 	// ARES_HOME читается только из окружения процесса (не из .env).
 	res := config.ApplySettings(rootDir, env, opts.SettingsDir)
 	settingsDir := res.SettingsDir
@@ -93,10 +93,10 @@ func Run(opts Options) int {
 	} else if len(res.Adopted) > 0 {
 		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "cli.notice.settingsAdopted", security.Redact(settingsDir), security.Redact(rootDir), strings.Join(res.Adopted, ", ")))
 	}
-	if res.DotEnvErr != nil {
-		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(res.DotEnvErr.Error())))
+	if res.SettingsErr != nil {
+		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(res.SettingsErr.Error())))
 	}
-	// Пустой .env: в терминале — мастер настройки, в не-терминале — понятная ошибка.
+	// Пустая база настроек: в терминале — мастер настройки, в не-терминале — понятная ошибка.
 	if err := setup.EnsureConfigured(settingsDir, in, out, isTerminalReader(in)); err != nil {
 		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))
 		return 1

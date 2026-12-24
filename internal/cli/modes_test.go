@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"ares/internal/config"
 	"ares/internal/storage"
 )
 
@@ -297,7 +298,10 @@ func TestRunJSONModeEarlyErrorsEmitErrorRecord(t *testing.T) {
 		t.Errorf("--task-file missing: ожидалась одна error-запись: %#v", recs)
 	}
 
-	// Пустой .env → ошибка EnsureConfigured.
+	// Пустые настройки (нет строк в базе и пустой legacy .env) → ошибка EnsureConfigured.
+	if err := os.Remove(config.SettingsDBPath(settingsDir)); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(settingsDir, ".env"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

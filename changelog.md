@@ -5,6 +5,75 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Настройки в SQLite (`~/.ares/ares.db`) вместо `.env`
+## 2026-12-24 — Settings moved from `.env` to SQLite (`~/.ares/ares.db`)
+
+### Русский
+- **Хранилище настроек** (новый `internal/settings`): настройки хранятся в SQLite-базе
+  `<каталог настроек>/ares.db` (`~/.ares/ares.db`, `config.SettingsDBPath`; каталог переопределяется
+  `ARES_HOME`), таблица `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)`. Драйвер
+  `modernc.org/sqlite` — чистый Go, без cgo; проект остаётся переносимым одиночным бинарником без
+  зависимостей на машине пользователя (единственная сторонняя Go-зависимость — `modernc.org/sqlite` и её
+  косвенные зависимости в `go.mod`/`go.sum`, скачиваются при сборке). API пакета: `Open`/`Close`/`Path`,
+  `Get`/`Set`/`SetMany`/`Delete`/`All`; файл создаётся с правами 0600, `busy_timeout(5000)`, пустой ключ
+  отклоняется.
+- **Загрузка и приоритет** (`internal/config`): `config.LoadSettings(settingsDir, rootDir)` открывает базу и
+  выставляет сохранённые значения в окружение процесса, не перетирая уже заданные переменные окружения
+  (окружение процесса `AI_API_KEY`/`ARES_*` важнее базы). Пока в базе нет строк, legacy `.env` из каталога
+  настроек, затем (как фолбэк) из корня репозитория АРЭС один раз импортируется в базу (значения каталога
+  настроек приоритетнее); после этого `.env` игнорируется и сам файл не изменяется. `ApplySettings`/
+  `resolveSettings` переведены на `LoadSettings`/`SettingsErr`.
+- **Мастер и `ares setup`** (`internal/setup`, `internal/cli`): мастер пишет настройки в базу (`ARES_PROVIDER`,
+  `ARES_BASE_URL`, `ARES_MODEL`, `ARES_LANG`, `AI_API_KEY`/алиас `ARES_API_KEY`, `ARES_REASONING_EFFORT`),
+  сохраняя прочие ключи базы; `.env` больше не создаётся и не обновляется. Очистка ключа (`--api-key ""` или
+  `-` в мастере) удаляет из базы и `AI_API_KEY`, и `ARES_API_KEY`. `IsEmptySettings` считает настройки
+  пустыми, когда в базе нет строк и нет непустого legacy `.env`; `EnsureConfigured` при непустом legacy
+  `.env` и пустой базе импортирует его. `ares setup` печатает путь к базе (`~/.ares/ares.db`).
+- **`doctor`, help и i18n**: в JSON `ares doctor --json` в `config` добавлено поле `settings_db`, в тексте —
+  строка «База настроек»/«Settings DB»; справка и сообщения мастера/ошибок говорят о базе настроек вместо
+  `.env` (en/ru). `roles.json` остаётся файлом, `data`/`knowledge` не изменились.
+- **Документация**: `readme.md` (RU+EN), `AGENTS.md`, `.env.example` — новый инвариант зависимостей
+  (переносимый одиночный бинарник без cgo и без runtime-зависимостей; единственная сторонняя Go-зависимость —
+  pure-Go `modernc.org/sqlite`; модули качаются при сборке), раздел конфигурации про базу настроек, приоритет
+  окружения и разовый импорт legacy `.env`.
+- **Тесты**: `internal/settings` (создание SQLite-файла и таблицы, round-trip, пустой ключ, персистентность
+  после переоткрытия, конкурентный доступ), импорт legacy `.env` в базу и приоритет окружения, мастер/CLI
+  пишут в базу и не трогают `.env`, очистка ключа, `doctor` с `settings_db`.
+
+### English
+- **Settings store** (new `internal/settings`): settings are stored in the SQLite DB
+  `<settings dir>/ares.db` (`~/.ares/ares.db`, `config.SettingsDBPath`; the dir is overridden by `ARES_HOME`),
+  table `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)`. The driver is `modernc.org/sqlite` — pure Go,
+  no cgo; the project stays a portable single binary with no runtime dependencies on the user machine (the
+  only third-party Go module is `modernc.org/sqlite` plus its indirect deps in `go.mod`/`go.sum`, downloaded
+  at build time). Package API: `Open`/`Close`/`Path`, `Get`/`Set`/`SetMany`/`Delete`/`All`; the file is
+  created 0600 with `busy_timeout(5000)`, empty keys are rejected.
+- **Loading and precedence** (`internal/config`): `config.LoadSettings(settingsDir, rootDir)` opens the DB and
+  exports stored values into the process environment without overriding existing variables (process env
+  `AI_API_KEY`/`ARES_*` beats the DB). While the DB has no rows, a legacy `.env` from the settings dir, then
+  (as a fallback) from the ARES repo root is imported once into the DB (settings dir values win); afterwards
+  `.env` is ignored and the file itself is left untouched. `ApplySettings`/`resolveSettings` now use
+  `LoadSettings`/`SettingsErr`.
+- **Wizard and `ares setup`** (`internal/setup`, `internal/cli`): the wizard writes settings to the DB
+  (`ARES_PROVIDER`, `ARES_BASE_URL`, `ARES_MODEL`, `ARES_LANG`, `AI_API_KEY`/`ARES_API_KEY` alias,
+  `ARES_REASONING_EFFORT`) while preserving other stored keys; `.env` is no longer created or updated. Key
+  clearing (`--api-key ""` or `-` in the wizard) deletes both `AI_API_KEY` and `ARES_API_KEY` from the DB.
+  `IsEmptySettings` treats settings as empty when the DB has no rows and there is no non-empty legacy `.env`;
+  `EnsureConfigured` imports a non-empty legacy `.env` into an empty DB. `ares setup` prints the DB path
+  (`~/.ares/ares.db`).
+- **`doctor`, help and i18n**: `ares doctor --json` gained `config.settings_db` and the text output a
+  "Settings DB"/«База настроек» line; CLI help and wizard/error messages talk about the settings DB instead
+  of `.env` (en/ru). `roles.json` stays a file; `data`/`knowledge` dirs are unchanged.
+- **Docs**: `readme.md` (RU+EN), `AGENTS.md`, `.env.example` — new dependency invariant (portable single
+  binary, no cgo, no runtime deps; the only third-party Go module is pure-Go `modernc.org/sqlite`; modules
+  are fetched at build time), configuration section for the settings DB, env precedence and the one-time
+  legacy `.env` import.
+- **Tests**: `internal/settings` (SQLite file and table creation, round-trip, empty key, persistence across
+  reopen, concurrent access), legacy `.env` import into the DB and env precedence, wizard/CLI write to the DB
+  and leave `.env` alone, key clearing, `doctor` `settings_db`.
+
+---
+
 ## 2026-12-24 — Механизмы Pi (раунд 2): потоковые ответы, дерево сессий и ветвление, сжатие контекста
 ## 2026-12-24 — Pi mechanisms (round 2): streaming responses, session tree and branching, context compaction
 

@@ -1,4 +1,5 @@
-// Package setup — мастер подключения LLM: интерактивные вопросы и запись/обновление .env в каталоге настроек (обычно ~/.ares).
+// Package setup — мастер подключения LLM: интерактивные вопросы и запись/обновление настроек
+// в SQLite-базе ares.db в каталоге настроек (обычно ~/.ares).
 package setup
 
 import (
@@ -11,10 +12,10 @@ import (
 	"strings"
 
 	"ares/internal/config"
-	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/roles"
 	"ares/internal/security"
+	"ares/internal/settings"
 )
 
 const (
@@ -33,13 +34,13 @@ type Options struct {
 	HasAPIKey          bool
 	ReasoningEffort    string
 	HasReasoningEffort bool
-	// Lang — язык ARES (en|ru); пусто = спросить (интерактивно) / из существующего .env / ARES_LANG / en.
+	// Lang — язык ARES (en|ru); пусто = спросить (интерактивно) / из базы настроек / ARES_LANG / en.
 	Lang string
-	// Yes — не задавать вопросов: недостающее берётся из существующего .env или по умолчанию.
+	// Yes — не задавать вопросов: недостающее берётся из базы настроек или по умолчанию.
 	Yes bool
 }
 
-// Answers — итоговые значения, записанные в .env.
+// Answers — итоговые значения, записанные в базу настроек.
 // ClearAPIKey/ClearReasoningEffort означают явную очистку: существующая строка ключа заменяется
 // пустым значением (а не «не трогать»).
 type Answers struct {
@@ -57,9 +58,26 @@ func dotEnvPath(rootDir string) string {
 	return filepath.Join(rootDir, ".env")
 }
 
-// IsEmptyDotEnv: .env отсутствует, пуст (size 0) или не содержит ни одной пары KEY=VALUE
-// (только комментарии/пробелы).
-func IsEmptyDotEnv(rootDir string) (bool, error) {
+// IsEmptySettings: в базе настроек нет ни одной строки, а legacy .env отсутствует, пуст
+// (size 0) или не содержит ни одной пары KEY=VALUE (только комментарии/пробелы).
+func IsEmptySettings(rootDir string) (bool, error) {
+	dbPath := config.SettingsDBPath(rootDir)
+	if _, err := os.Stat(dbPath); err == nil {
+		db, err := settings.Open(dbPath)
+		if err != nil {
+			return false, err
+		}
+		all, allErr := db.All()
+		_ = db.Close()
+		if allErr != nil {
+			return false, allErr
+		}
+		if len(all) > 0 {
+			return false, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
 	path := dotEnvPath(rootDir)
 	info, err := os.Stat(path)
 	if err != nil {
@@ -95,12 +113,34 @@ func defaultModelFor(provider string) string {
 	return DefaultOpenAIModel
 }
 
-func readExisting(rootDir string) map[string]string {
+// readExisting читает сохранённые настройки из базы; если база пуста/отсутствует —
+// фолбэк на legacy .env в каталоге настроек (он будет перенесён в базу при записи).
+func readExisting(rootDir string) (map[string]string, error) {
+	dbPath := config.SettingsDBPath(rootDir)
+	if _, err := os.Stat(dbPath); err == nil {
+		db, err := settings.Open(dbPath)
+		if err != nil {
+			return nil, err
+		}
+		all, allErr := db.All()
+		_ = db.Close()
+		if allErr != nil {
+			return nil, allErr
+		}
+		if len(all) > 0 {
+			return all, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	data, err := os.ReadFile(dotEnvPath(rootDir))
 	if err != nil {
-		return map[string]string{}
+		if errors.Is(err, os.ErrNotExist) {
+			return map[string]string{}, nil
+		}
+		return nil, err
 	}
-	return config.ParseDotEnv(string(data))
+	return config.ParseDotEnv(string(data)), nil
 }
 
 type prompter struct {
@@ -146,14 +186,18 @@ func normalizeLanguage(value string) (string, bool) {
 	return "", false
 }
 
-// Run проводит мастер (если interactive и не Yes) и записывает/обновляет .env в dir — каталоге настроек (обычно ~/.ares).
-// Существующие строки .env, не относящиеся к настраиваемым ключам, сохраняются.
+// Run проводит мастер (если interactive и не Yes) и записывает/обновляет настройки в базе ares.db
+// в dir — каталоге настроек (обычно ~/.ares). Существующие ключи базы, не относящиеся к
+// настраиваемым, сохраняются; legacy .env в dir при пустой базе переносится в неё.
 func Run(rootDir string, in io.Reader, out io.Writer, interactive bool, opts Options) (Answers, error) {
 	baseLang := i18n.Lang()
 	if strings.TrimSpace(rootDir) == "" {
 		return Answers{}, errors.New(i18n.T(baseLang, "setup.error.root"))
 	}
-	existing := readExisting(rootDir)
+	existing, err := readExisting(rootDir)
+	if err != nil {
+		return Answers{}, err
+	}
 	existingProvider, err := normalizeProvider(existing["ARES_PROVIDER"])
 	if err != nil || existingProvider == "" {
 		existingProvider = config.ProviderOpenAI
@@ -166,7 +210,7 @@ func Run(rootDir string, in io.Reader, out io.Writer, interactive bool, opts Opt
 	}
 	existingEffort := strings.ToLower(strings.TrimSpace(existing["ARES_REASONING_EFFORT"]))
 
-	// Язык: флаг (неизвестный непустой флаг — ошибка) → существующий .env → ARES_LANG → en.
+	// Язык: флаг (неизвестный непустой флаг — ошибка) → сохранённые настройки (база/legacy .env) → ARES_LANG → en.
 	lang := i18n.LangEN
 	if rawLang := strings.TrimSpace(opts.Lang); rawLang != "" {
 		l, ok := normalizeLanguage(rawLang)
@@ -322,7 +366,7 @@ func Run(rootDir string, in io.Reader, out io.Writer, interactive bool, opts Opt
 	answers.BaseURL = strings.TrimRight(strings.TrimSpace(answers.BaseURL), "/")
 	answers.Model = strings.TrimSpace(answers.Model)
 
-	if err := writeDotEnv(rootDir, existing, answers); err != nil {
+	if err := writeSettingsDB(rootDir, existing, answers); err != nil {
 		return Answers{}, err
 	}
 	return answers, nil
@@ -339,16 +383,17 @@ func parseProviderChoice(ans string) (string, bool) {
 	return "", false
 }
 
-// EnsureConfigured: если .env пуст/отсутствует — запускает интерактивный мастер (interactive=true)
-// или возвращает понятную ошибку с подсказкой `ares setup` (неинтерактивный stdin).
-// dir — каталог настроек (обычно ~/.ares): .env создаётся в нём (writeDotEnv делает MkdirAll).
+// EnsureConfigured: если база настроек пуста и legacy .env отсутствует/пуст — запускает
+// интерактивный мастер (interactive=true) или возвращает понятную ошибку с подсказкой `ares setup`
+// (неинтерактивный stdin). Legacy .env с парами при пустой базе импортируется в неё.
+// dir — каталог настроек (обычно ~/.ares).
 func EnsureConfigured(rootDir string, in io.Reader, out io.Writer, interactive bool) error {
-	empty, err := IsEmptyDotEnv(rootDir)
+	empty, err := IsEmptySettings(rootDir)
 	if err != nil {
 		return err
 	}
 	if !empty {
-		return nil
+		return importLegacyDotEnv(rootDir)
 	}
 	if !interactive {
 		return errors.New(i18n.T(i18n.Lang(), "setup.error.dotEnvEmpty"))
@@ -357,91 +402,75 @@ func EnsureConfigured(rootDir string, in io.Reader, out io.Writer, interactive b
 	return err
 }
 
-// writeDotEnv создаёт .env с комментариями или обновляет нужные ключи в существующем файле,
-// сохраняя остальные строки (включая чужие переменные и комментарии).
-func writeDotEnv(rootDir string, existing map[string]string, answers Answers) error {
-	path := dotEnvPath(rootDir)
-	data, err := os.ReadFile(path)
-	existed := err == nil
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+// importLegacyDotEnv переносит пары legacy .env в пустую базу настроек (если база уже не пуста — no-op).
+func importLegacyDotEnv(dir string) error {
+	data, err := os.ReadFile(dotEnvPath(dir))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		return err
 	}
+	legacy := config.ParseDotEnv(string(data))
+	if len(legacy) == 0 {
+		return nil
+	}
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	all, err := db.All()
+	if err != nil {
+		return err
+	}
+	if len(all) > 0 {
+		return nil
+	}
+	return db.SetMany(legacy)
+}
 
-	updates := map[string]string{
+// writeSettingsDB обновляет настраиваемые ключи в базе настроек одной транзакцией (DB.Apply),
+// сохраняя остальные строки. Если existing — legacy .env (база была пуста), его пары тоже
+// попадают в базу. Очистка API-ключа удаляет и AI_API_KEY, и алиас ARES_API_KEY.
+func writeSettingsDB(rootDir string, existing map[string]string, answers Answers) error {
+	db, err := settings.Open(config.SettingsDBPath(rootDir))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	managed := map[string]string{
 		"ARES_PROVIDER": answers.Provider,
 		"ARES_BASE_URL": answers.BaseURL,
 		"ARES_MODEL":    answers.Model,
 		"ARES_LANG":     i18n.Normalize(answers.Lang),
 	}
+	var deletes []string
 	if answers.APIKey != "" || answers.ClearAPIKey {
-		updates["AI_API_KEY"] = answers.APIKey
-		// Алиас ARES_API_KEY обновляем/очищаем, только если он есть в файле,
-		// иначе старый ключ «воскресает» через fallback config.LoadConfig.
-		if _, ok := existing["ARES_API_KEY"]; ok {
-			updates["ARES_API_KEY"] = answers.APIKey
+		if answers.APIKey == "" {
+			deletes = append(deletes, "AI_API_KEY", "ARES_API_KEY")
+		} else {
+			managed["AI_API_KEY"] = answers.APIKey
+			// Алиас ARES_API_KEY обновляем, только если он есть, иначе старый ключ
+			// «воскресает» через fallback config.LoadConfig.
+			if _, ok := existing["ARES_API_KEY"]; ok {
+				managed["ARES_API_KEY"] = answers.APIKey
+			}
 		}
 	}
 	if answers.ReasoningEffort != "" || answers.ClearReasoningEffort {
-		updates["ARES_REASONING_EFFORT"] = answers.ReasoningEffort
+		managed["ARES_REASONING_EFFORT"] = answers.ReasoningEffort
 	}
-
-	if !existed || len(strings.TrimSpace(string(data))) == 0 {
-		lines := []string{
-			"# ARES — local configuration (created by the ares setup wizard). Not tracked by git.",
-			"# LLM provider: openai — OpenAI-compatible (DeepSeek/OpenAI/Ollama/other URL), anthropic — Anthropic Messages API",
-			"ARES_PROVIDER=" + answers.Provider,
-			"# LLM endpoint base URL",
-			"ARES_BASE_URL=" + answers.BaseURL,
-			"# Default model (for the primary role)",
-			"ARES_MODEL=" + answers.Model,
-			"# Interface/default prompt language: en | ru",
-			"ARES_LANG=" + i18n.Normalize(answers.Lang),
-			"# API key (optional: when empty requests go without authentication, e.g. to Ollama)",
-		}
-		if answers.APIKey != "" {
-			lines = append(lines, "AI_API_KEY="+answers.APIKey)
-		} else {
-			lines = append(lines, "# AI_API_KEY=")
-		}
-		lines = append(lines, "# Reasoning effort: low | medium | high (optional)")
-		if answers.ReasoningEffort != "" {
-			lines = append(lines, "ARES_REASONING_EFFORT="+answers.ReasoningEffort)
-		} else {
-			lines = append(lines, "# ARES_REASONING_EFFORT=")
-		}
-		if err := os.MkdirAll(rootDir, 0o755); err != nil {
-			return err
-		}
-		return fsutil.WriteFileAtomic(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	updates := map[string]string{}
+	for key, value := range existing {
+		updates[key] = value
 	}
-
-	// Обновляем существующий файл: заменяем строки нужных ключей, остальные сохраняем.
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	lines := strings.Split(text, "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
+	for key, value := range managed {
+		updates[key] = value
 	}
-	replaced := map[string]bool{}
-	for i, raw := range lines {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		key, _, ok := strings.Cut(trimmed, "=")
-		if !ok {
-			continue
-		}
-		key = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(key), "export "))
-		if value, wanted := updates[key]; wanted {
-			lines[i] = key + "=" + value
-			replaced[key] = true
-		}
+	for _, key := range deletes {
+		delete(updates, key)
 	}
-	order := []string{"ARES_PROVIDER", "ARES_BASE_URL", "ARES_MODEL", "ARES_LANG", "AI_API_KEY", "ARES_API_KEY", "ARES_REASONING_EFFORT"}
-	for _, key := range order {
-		if value, wanted := updates[key]; wanted && !replaced[key] {
-			lines = append(lines, key+"="+value)
-		}
-	}
-	return fsutil.WriteFileAtomic(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	return db.Apply(updates, deletes)
 }
