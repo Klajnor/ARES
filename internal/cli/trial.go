@@ -15,7 +15,7 @@ import (
 
 // Точки инъекции для тестов CLI: корень ARES (обычно cwd) и писатель вывода отчёта.
 var (
-	trialRootDir           = config.FindRootDir
+	trialRootDir           = func() string { return config.ResolveRootDir(config.OSEnv()) }
 	trialOut     io.Writer = os.Stdout
 )
 

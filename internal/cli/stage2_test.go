@@ -11,11 +11,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"ares/internal/config"
 	"ares/internal/sdk"
 )
 
@@ -39,14 +41,14 @@ func stage2Root(t *testing.T, dotEnv string) string {
 func TestHelpContainsStage2Commands(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	text := helpText()
-	for _, want := range []string{"ares [tui]", "ares web", "ares doctor", "ares setup-go", "go_sdk", "ares run", "ares roles"} {
+	for _, want := range []string{"ares [tui]", "ares web", "ares doctor", "ares setup-go", "ares setup-src", "go_sdk", "evolution_setup", "~/.ares/src", "~/.ares/go", "ares run", "ares roles"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("help (en) не содержит %q", want)
 		}
 	}
 	t.Setenv("ARES_LANG", "ru")
 	ru := helpText()
-	for _, want := range []string{"ares web", "ares doctor", "ares setup-go", "АРЭС"} {
+	for _, want := range []string{"ares web", "ares doctor", "ares setup-go", "ares setup-src", "evolution_setup", "~/.ares/src", "~/.ares/go", "АРЭС"} {
 		if !strings.Contains(ru, want) {
 			t.Errorf("help (ru) не содержит %q", want)
 		}
@@ -187,7 +189,8 @@ func TestSetupGoInstallWithFakeServer(t *testing.T) {
 		}
 	}
 
-	version := "go1.99.0"
+	// Версия архива — go1.27.5: без явного --version setup-go ставит версию из go.mod (go 1.27).
+	version := "go1.27.5"
 	filename, archive := buildStage2Archive(t, version)
 	sum := sha256.Sum256(archive)
 	sha := hex.EncodeToString(sum[:])
@@ -290,5 +293,143 @@ func TestWebAndTUIEmptyDotEnvNonInteractive(t *testing.T) {
 	out = captureStdout(t, func() { code = Run([]string{"tui"}) })
 	if code == 0 {
 		t.Errorf("tui с пустым .env в не-терминале должен вернуть ошибку:\n%s", out)
+	}
+}
+
+func TestDoctorSourcesAndGoSDKFields(t *testing.T) {
+	root := stage2Root(t, "AI_API_KEY=\nARES_LANG=en\n")
+	t.Chdir(root)
+	t.Setenv("ARES_LANG", "en")
+	t.Setenv("ARES_DATA_DIR", filepath.Join(t.TempDir(), "data"))
+	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
+	var stdout string
+	code := 0
+	stdout = captureStdout(t, func() { code = Run([]string{"doctor", "--json"}) })
+	if code != 0 {
+		t.Fatalf("doctor --json exit = %d\n%s", code, stdout)
+	}
+	var rep doctorReport
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatalf("doctor JSON невалиден: %v\n%s", err, stdout)
+	}
+	wantSrc := config.SrcDir(config.OSEnv())
+	if rep.Sources.Dir != wantSrc || !rep.Sources.Present {
+		t.Errorf("sources = %+v, want dir %q present=true (корень — репозиторий ARES)", rep.Sources, wantSrc)
+	}
+	// go_sdk расширен: required/suitable/sdk_dir/expected_binary; старые ключи сохранены
+	if rep.GoSDK.Required != "1.27" {
+		t.Errorf("go_sdk.required = %q, want 1.27 (из go.mod)", rep.GoSDK.Required)
+	}
+	if rep.GoSDK.Suitable != (rep.GoSDK.Found && sdk.VersionAtLeast(rep.GoSDK.Version, "1.27")) {
+		t.Errorf("go_sdk.suitable = %v (found=%v version=%q)", rep.GoSDK.Suitable, rep.GoSDK.Found, rep.GoSDK.Version)
+	}
+	if rep.GoSDK.InstallDir != sdk.DefaultInstallDir() || rep.GoSDK.SDKDir != sdk.DefaultSDKDir() {
+		t.Errorf("go_sdk install_dir/sdk_dir = %q/%q, want %q/%q", rep.GoSDK.InstallDir, rep.GoSDK.SDKDir, sdk.DefaultInstallDir(), sdk.DefaultSDKDir())
+	}
+	if rep.GoSDK.ExpectedBinary != sdk.BinaryPath(sdk.DefaultInstallDir()) {
+		t.Errorf("go_sdk.expected_binary = %q", rep.GoSDK.ExpectedBinary)
+	}
+	// текстовая версия: строка об исходниках и требование версии Go
+	stdout = captureStdout(t, func() { code = Run([]string{"doctor"}) })
+	if code != 0 {
+		t.Fatalf("doctor exit = %d\n%s", code, stdout)
+	}
+	if !strings.Contains(stdout, "Sources:") || !strings.Contains(stdout, "Go >= 1.27") {
+		t.Errorf("текстовый отчёт без строки об исходниках/требовании Go:\n%s", stdout)
+	}
+}
+
+func TestDoctorWithoutSourcesIsNotCritical(t *testing.T) {
+	t.Setenv("ARES_HOME", filepath.Join(t.TempDir(), "ares-home"))
+	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_LANG", "en")
+	t.Setenv("ARES_DATA_DIR", filepath.Join(t.TempDir(), "data"))
+	t.Setenv("AI_API_KEY", "")
+	t.Chdir(t.TempDir()) // вне репозитория ARES, исходников нет
+	var stdout string
+	code := 0
+	stdout = captureStdout(t, func() { code = Run([]string{"doctor", "--json"}) })
+	var rep doctorReport
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatalf("doctor JSON невалиден: %v\n%s", err, stdout)
+	}
+	if rep.Sources.Present {
+		t.Errorf("sources должны отсутствовать: %+v", rep.Sources)
+	}
+	if !strings.Contains(strings.Join(rep.Hints, " "), "ares setup-src") {
+		t.Errorf("нет подсказки ares setup-src: %v", rep.Hints)
+	}
+	for _, issue := range rep.Issues {
+		if strings.Contains(issue, "setup-src") || strings.Contains(issue, "Sources") {
+			t.Errorf("отсутствие исходников не должно попадать в issues: %v", rep.Issues)
+		}
+	}
+	if rep.GoSDK.Suitable && (code != 0 || rep.Critical || !rep.OK) {
+		t.Errorf("отсутствие исходников не должно быть критичным: code=%d critical=%v ok=%v", code, rep.Critical, rep.OK)
+	}
+}
+
+func TestSetupSrcClonesFixtureRepo(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git недоступен в окружении теста")
+	}
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"add", "-A"}, {"commit", "-m", "fixture"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=ARES Test", "GIT_AUTHOR_EMAIL=ares@example.invalid",
+			"GIT_COMMITTER_NAME=ARES Test", "GIT_COMMITTER_EMAIL=ares@example.invalid",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("git %v: %v (%s)", args, err, out)
+		}
+	}
+	t.Setenv("ARES_LANG", "en")
+	t.Setenv("ARES_HOME", filepath.Join(t.TempDir(), "ares-home"))
+	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_SRC_URL", repo)
+	t.Setenv("ARES_DATA_DIR", filepath.Join(t.TempDir(), "data"))
+	t.Chdir(t.TempDir())
+
+	dir := filepath.Join(t.TempDir(), "src")
+	var out string
+	code := 0
+	out = captureStdout(t, func() { code = Run([]string{"setup-src", "--dir", dir}) })
+	if code != 0 {
+		t.Fatalf("setup-src exit = %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "ARES sources cloned") || !strings.Contains(out, dir) {
+		t.Errorf("вывод setup-src:\n%s", out)
+	}
+	if !config.IsRepoDir(dir) {
+		t.Errorf("исходники не склонированы в %s", dir)
+	}
+	// повторный запуск — already present
+	code = 0
+	out = captureStdout(t, func() { code = Run([]string{"setup-src", "--dir", dir}) })
+	if code != 0 || !strings.Contains(out, "already present") {
+		t.Errorf("повторный setup-src exit=%d:\n%s", code, out)
+	}
+	// плохой URL — код 1 и каталог не остаётся
+	t.Setenv("ARES_SRC_URL", filepath.Join(t.TempDir(), "no-such-repo"))
+	badDir := filepath.Join(t.TempDir(), "src2")
+	code = 0
+	_ = captureStdout(t, func() { code = Run([]string{"setup-src", "--dir", badDir}) })
+	if code != 1 {
+		t.Errorf("setup-src с плохим URL: exit = %d, want 1", code)
+	}
+	if _, err := os.Stat(badDir); err == nil {
+		t.Errorf("каталог %s не должен оставаться после ошибки", badDir)
+	}
+	// неизвестный аргумент — код 1
+	code = 0
+	_ = captureStdout(t, func() { code = Run([]string{"setup-src", "--what"}) })
+	if code != 1 {
+		t.Errorf("неизвестный аргумент setup-src: exit = %d, want 1", code)
 	}
 }

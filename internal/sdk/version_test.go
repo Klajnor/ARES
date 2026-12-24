@@ -1,0 +1,244 @@
+package sdk
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func TestRequiredVersionFromGoMod(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\r\n\r\ngo 1.27\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := RequiredVersion(root); got != "1.27" {
+		t.Errorf("RequiredVersion = %q, want 1.27", got)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27.5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := RequiredVersion(root); got != "1.27.5" {
+		t.Errorf("RequiredVersion = %q, want 1.27.5", got)
+	}
+	// без директивы go
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := RequiredVersion(root); got != "" {
+		t.Errorf("RequiredVersion без директивы go = %q, want \"\"", got)
+	}
+	// нет go.mod — пусто, не паника
+	if got := RequiredVersion(t.TempDir()); got != "" {
+		t.Errorf("RequiredVersion без go.mod = %q, want \"\"", got)
+	}
+	if got := RequiredVersion(""); got != "" {
+		t.Errorf("RequiredVersion(\"\") = %q, want \"\"", got)
+	}
+}
+
+func TestVersionAtLeast(t *testing.T) {
+	cases := []struct {
+		have, want string
+		ok         bool
+	}{
+		{"go1.27.5", "1.27", true},
+		{"go1.27.5", "1.27.5", true},
+		{"go1.27.5", "1.27.6", false},
+		{"go1.27.5", "1.28", false},
+		{"go1.28", "1.27", true},
+		{"go1.27", "1.27", true},
+		{"go1.27rc1", "1.27", true},
+		{"go1.26.9", "1.27", false},
+		{"go1.27.5", "", true},        // требования нет
+		{"", "1.27", false},           // версия не определена
+		{"devel +abc", "1.27", false}, // нечисловая версия
+		{"go1.100.0", "1.27", true},   // числовое, а не строковое сравнение
+		{"go1.9.9", "1.27", false},    // 9 < 27 (строковое сравнение ошиблось бы)
+		{"1.27.5", "1.27.5", true},
+		{"go1.27.5", "go1.27", true},
+		{"go1.27.5", "1.27.5.1", false},
+	}
+	for _, tc := range cases {
+		if got := VersionAtLeast(tc.have, tc.want); got != tc.ok {
+			t.Errorf("VersionAtLeast(%q, %q) = %v, want %v", tc.have, tc.want, got, tc.ok)
+		}
+	}
+}
+
+func releaseFixture(version string, stable bool, osName, arch string) downloadRelease {
+	ext := ".tar.gz"
+	if osName == "windows" {
+		ext = ".zip"
+	}
+	filename := version + "." + osName + "-" + arch + ext
+	return downloadRelease{
+		Version: version,
+		Stable:  stable,
+		Files: []downloadFile{{
+			Filename: filename, OS: osName, Arch: arch, Version: version, SHA256: "x", Kind: "archive",
+		}},
+	}
+}
+
+func TestSelectReleasePrefixVersion(t *testing.T) {
+	osName, arch := runtime.GOOS, runtime.GOARCH
+	releases := []downloadRelease{
+		releaseFixture("go1.28.0", true, osName, arch),
+		releaseFixture("go1.270.1", true, osName, arch), // не должен матчиться префиксом go1.27
+		releaseFixture("go1.27.4", true, osName, arch),
+		releaseFixture("go1.27.5", true, osName, arch),
+		releaseFixture("go1.27rc1", false, osName, arch),
+		releaseFixture("go1.26.9", true, osName, arch),
+	}
+	// префикс "1.27" / "go1.27" → самый старший стабильный go1.27.x
+	for _, want := range []string{"1.27", "go1.27"} {
+		rel, file, err := selectRelease(releases, want, osName, arch)
+		if err != nil {
+			t.Fatalf("selectRelease(%q): %v", want, err)
+		}
+		if rel.Version != "go1.27.5" || file == nil || file.Version != "go1.27.5" {
+			t.Errorf("selectRelease(%q) = %s, want go1.27.5", want, rel.Version)
+		}
+	}
+	// точное совпадение версии — как раньше
+	if rel, _, err := selectRelease(releases, "1.27.4", osName, arch); err != nil || rel.Version != "go1.27.4" {
+		t.Errorf("точная версия: %v, %v", rel, err)
+	}
+	// пустая версия — первый стабильный релиз
+	if rel, _, err := selectRelease(releases, "", osName, arch); err != nil || rel.Version != "go1.28.0" {
+		t.Errorf("последний стабильный: %v, %v", rel, err)
+	}
+	// несуществующая ветка — ошибка
+	if _, _, err := selectRelease(releases, "1.99", osName, arch); err == nil {
+		t.Error("несуществующая ветка должна быть ошибкой")
+	}
+}
+
+// isolateGoEnv изолирует поиск Go SDK от реального HOME, PATH и системных мест установки:
+// candidates — подменённый список стандартных мест (обычно один фейковый путь).
+func isolateGoEnv(t *testing.T, home string, candidates ...string) string {
+	t.Helper()
+	t.Setenv("ARES_HOME", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
+	t.Setenv("GOROOT", "")
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir()) // убираем настоящий go из PATH
+	if resolved, err := os.UserHomeDir(); err != nil || resolved == "" {
+		t.Skip("нет домашнего каталога")
+	}
+	orig := standardCandidatesFn
+	standardCandidatesFn = func() []string { return candidates }
+	t.Cleanup(func() { standardCandidatesFn = orig })
+	return home
+}
+
+// legacyGoPath — прежнее место установки Go SDK (там лежит «старый» Go в тестах).
+func legacyGoPath(home string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(home, "sdk", "go", "bin", "go.exe")
+	}
+	return filepath.Join(home, ".ares", "sdk", "go", "bin", "go")
+}
+
+func writeFakeGo(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("fake-old-go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDetectForOldGoIsUnsuitable(t *testing.T) {
+	home := t.TempDir()
+	legacy := legacyGoPath(home)
+	writeFakeGo(t, legacy)
+	isolateGoEnv(t, home, legacy)
+
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	det := DetectFor(root)
+	if !det.Found || det.Suitable || det.Required != "1.27" {
+		t.Fatalf("DetectFor = %+v, want found=true suitable=false required=1.27", det)
+	}
+	if normalizePathEntry(det.Path) != normalizePathEntry(legacy) {
+		t.Errorf("DetectFor path = %q, want %q", det.Path, legacy)
+	}
+	st := Status(root)
+	if st.Found != det.Found || st.Suitable || st.Required != "1.27" {
+		t.Errorf("Status = %+v", st)
+	}
+	wantInstallDir := DefaultInstallDir()
+	wantSDKDir := filepath.Join(wantInstallDir, "go")
+	if normalizePathEntry(st.SDKDir) != normalizePathEntry(wantSDKDir) {
+		t.Errorf("Status.SDKDir = %q, want %q", st.SDKDir, wantSDKDir)
+	}
+	if normalizePathEntry(st.InstallDir) != normalizePathEntry(wantInstallDir) {
+		t.Errorf("Status.InstallDir = %q, want %q", st.InstallDir, wantInstallDir)
+	}
+	if normalizePathEntry(st.ExpectedBinary) != normalizePathEntry(BinaryPath(wantInstallDir)) {
+		t.Errorf("Status.ExpectedBinary = %q, want %q", st.ExpectedBinary, BinaryPath(wantInstallDir))
+	}
+	// без go.mod требование не определено — найденный Go считается подходящим
+	if det := DetectFor(t.TempDir()); !det.Found || !det.Suitable || det.Required != "" {
+		t.Errorf("DetectFor без go.mod = %+v, want found=true suitable=true required=\"\"", det)
+	}
+}
+
+func TestDetectForNoGoAtAll(t *testing.T) {
+	isolateGoEnv(t, t.TempDir())
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	det := DetectFor(root)
+	if det.Found || det.Suitable {
+		t.Errorf("DetectFor без Go = %+v, want found=false", det)
+	}
+	if det.Required != "1.27" {
+		t.Errorf("DetectFor без Go: Required = %q, want 1.27", det.Required)
+	}
+}
+
+func TestEnsureInstallsRequiredVersionWhenFoundGoIsOld(t *testing.T) {
+	home := t.TempDir()
+	legacy := legacyGoPath(home)
+	writeFakeGo(t, legacy)
+	isolateGoEnv(t, home, legacy)
+
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	archive := fakeArchive(t, "go1.27.5")
+	fake := newFakeGoServer(t, "go1.27.5", archive, runtime.GOARCH)
+	res, det, err := Ensure(context.Background(), InstallOptions{BaseURL: fake.server.URL, RootDir: root}, false)
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	if res.AlreadyInstalled {
+		t.Errorf("неподходящий Go не должен считаться already_installed: %+v", res)
+	}
+	if res.Version != "go1.27.5" {
+		t.Errorf("установлена версия %q, want go1.27.5 (из go 1.27)", res.Version)
+	}
+	wantDir := filepath.Join(home, ".ares")
+	if normalizePathEntry(DefaultInstallDir()) != normalizePathEntry(wantDir) {
+		t.Fatalf("DefaultInstallDir = %q, want %q", DefaultInstallDir(), wantDir)
+	}
+	if normalizePathEntry(res.Dir) != normalizePathEntry(wantDir) {
+		t.Errorf("Res.Dir = %q, want %q (по умолчанию ~/.ares → ~/.ares/go)", res.Dir, wantDir)
+	}
+	if _, statErr := os.Stat(BinaryPath(wantDir)); statErr != nil {
+		t.Errorf("go не установлен в ~/.ares/go: %v", statErr)
+	}
+	if !det.Found || !det.Suitable || det.Required != "1.27" {
+		t.Errorf("Detection = %+v", det)
+	}
+}

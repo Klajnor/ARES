@@ -79,20 +79,32 @@
   Security-заголовки (`nosniff`, `X-Frame-Options`, CSP `default-src 'self'`), неверный метод → 405 с
   `Allow`, заголовок сессии редактируется и ограничивается по длине. Корректная остановка по
   Ctrl+C/SIGTERM; обрыв клиента отменяет ход, но не роняет сервер.
-- **Диагностика и Go SDK**: `ares doctor [--json]` (Go SDK, git, конфиг с маскированием, роли, workspace,
-  каталоги данных, каталог настроек, интеграции, версия; exit 1 при критичных проблемах: нет
-  Go SDK/git/валидных ролей).
+- **Диагностика, пересборка и Go SDK**: `ares doctor [--json]` (Go SDK с полями `found`/`suitable`/`required`,
+  git, конфиг с маскированием, роли, исходники АРЭС, workspace, каталоги данных, каталог настроек,
+  интеграции, версия; exit 1 при критичных проблемах: нет подходящего Go SDK/git/валидных ролей;
+  отсутствие исходников не критично — только подсказка `ares setup-src`).
   `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]` скачивает Go SDK с go.dev/dl
   (SHA256, безопасная распаковка zip/tar.gz через временный каталог с сохранением прежней установки при
   ошибке, добавление в пользовательский PATH на Windows без дублей, инструкция на Unix/`--no-path`).
-  Каталог по умолчанию: `%USERPROFILE%\sdk` (Windows) / `~/.ares/sdk` (Unix), бинарник — `<dir>/go/bin/go(.exe)`
-  (`ARES_GO_SDK_DIR` переопределяет каталог и учитывается в `Detect`/`doctor`/`go_sdk`); при уже
-  установленном Go повторная установка — только с `--force`. Тул `go_sdk({action:"status"|"install", version?})`: `status` — всем ролям, `install` —
-  orchestrator/worker/worker-very-smart (reviewer только status), только после согласия пользователя;
-  в промптах ролей есть статус Go SDK и подсказка предложить установку на новой машине.
+  Исходники АРЭС для самоэволюции хранятся в `~/.ares/src` (`ARES_SRC_DIR`; URL репозитория — `ARES_SRC_URL`
+  → `ARES_GITHUB_REPO` → remote origin): `ares setup-src [--dir <dir>]` клонирует их туда через `git clone`
+  (идемпотентно: уже склонированный репозиторий АРЭС не трогается, непустой чужой каталог — ошибка).
+  Go SDK по умолчанию ставится в `~/.ares/go` (каталог установки — `ARES_GO_SDK_DIR` → `ARES_HOME` → `~/.ares`,
+  бинарник — `<каталог>/go/bin/go(.exe)`; прежние `%USERPROFILE%\sdk` и `~/.ares/sdk` только обнаруживаются
+  как legacy-установки), а требуемая версия Go берётся из `go.mod` (директива `go X.Y`, например `1.27`):
+  подходящий Go не переустанавливается, найденный неподходящий — заменяется установкой нужной ветки
+  (повторная установка поверх — только с `--force`). Тул `evolution_setup({action:"status"|"install",
+  component?})` проверяет готовность пересборки (`{ready, missing, sources{...}, sdk{...}}`) и скачивает
+  недостающее (`component`: `sources` | `sdk` | `all`, по умолчанию `all`): `status` — всем ролям,
+  `install` — orchestrator/worker/worker-very-smart (reviewer только `status`) и только после явного
+  согласия пользователя. Тул `go_sdk({action:"status"|"install", version?})` управляет только Go SDK
+  (`status` — всем ролям, `install` — тем же ролям, тоже после согласия). В runtime-блоке промптов всех
+  ролей есть строка о готовности пересборки (исходники, Go SDK, требуемая версия), а при неготовности —
+  правило проверить готовность при первом запросе на эволюцию и спросить у пользователя разрешение скачать
+  недостающее.
 - **Инструменты**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
   `task_set_projects`/`task_set_status`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 с, 10 редиректов, до 2 МБ, усечение по
-  `max_chars`), `usage_stats`, `go_sdk`, `integrations_list`, `delegate`.
+  `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`.
 - **Интеграции**: новый `.go` файл в `integrations/` с `func init() { RegisterTool(...) }` и/или
   `RegisterPrompt(...)`; компилируется в бинарь, контракт — `integrations/README.md`.
 - **i18n**: `ARES_LANG` (`en` по умолчанию, `ru`); локализованы CLI, TUI, мастер, веб-интерфейс и его
@@ -102,9 +114,11 @@
 
 ### Требования
 - Go 1.27 для сборки/разработки (на текущей машине — `C:\Program Files\Go\bin`, может отсутствовать в PATH).
-  На новой машине без Go: `ares setup-go` (или тул `go_sdk`, action `install`) скачает и настроит Go SDK
-  (с проверкой SHA256 и добавлением в пользовательский PATH; может понадобиться перезапуск терминала).
-  Сам АРЭС для своей самоэволюции тоже требует Go SDK — `ares doctor` и промпты ролей об этом сообщают.
+  На новой машине без Go: `ares setup-go` (или тул `go_sdk`/`evolution_setup`, action `install`) скачает и
+  настроит Go SDK в `~/.ares/go` — версию из `go.mod` (с проверкой SHA256 и добавлением в пользовательский
+  PATH; может понадобиться перезапуск терминала). Сам АРЭС для своей самоэволюции требует ещё и исходники
+  в `~/.ares/src` (`ares setup-src` или тул `evolution_setup`); `ares doctor` и промпты ролей сообщают о
+  готовности к пересборке, а скачивание выполняется только после согласия пользователя.
 - Windows PowerShell (основная платформа) или другая ОС; git для самообновления.
 - Сеть нужна только для реальных LLM-запросов, `web_fetch` и скачивания Go SDK; тесты работают без сети.
 
@@ -118,7 +132,8 @@ go run ./cmd/ares                               # TUI-чат (или: ares tui)
 go run ./cmd/ares run "Проверь статус проекта"  # headless-прогон
 go run ./cmd/ares web                           # веб-интерфейс: http://127.0.0.1:5887
 go run ./cmd/ares doctor                        # диагностика (Go SDK, git, конфиг, роли)
-go run ./cmd/ares setup-go                      # скачать/настроить Go SDK
+go run ./cmd/ares setup-go                      # скачать/настроить Go SDK (~/.ares/go, версия из go.mod)
+go run ./cmd/ares setup-src                     # скачать исходники АРЭС в ~/.ares/src
 go run ./cmd/ares roles                         # роли: источник, модели, тулы, делегирование
 go run ./cmd/ares version                       # версия/коммит/Repository/Upstream
 go run ./cmd/ares --help
@@ -179,7 +194,10 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
 `ARES_HOME`, `ARES_DATA_DIR` (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),
 `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
-`ARES_PORT`, `ARES_HOST`, `ARES_TUI` (`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`).
+`ARES_PORT`, `ARES_HOST`, `ARES_TUI` (`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`),
+`ARES_SRC_DIR` (`<каталог настроек>/src`, т.е. `~/.ares/src`), `ARES_SRC_URL` (git URL/локальный путь
+репозитория исходников АРЭС), `ARES_GO_SDK_DIR` (родитель каталога `go/` для Go SDK; по умолчанию —
+каталог настроек, т.е. SDK ставится в `~/.ares/go`), `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`.
 
 Каталог настроек — `~/.ares` (`%USERPROFILE%\.ares` на Windows), переопределяется `ARES_HOME` (читается
 только из окружения процесса, не из `.env`); относительные пути (`data`, `.env`, `roles.json`) считаются
@@ -207,6 +225,12 @@ Repository/Upstream/Version/Commit выводятся из git и `ARES_GITHUB_R
 тестовый бинарник `bin/ares-trial(.exe)` с провенансом и проверяет его (`--version`, `doctor --json`), `start`
 запускает его отдельным процессом в новом окне консоли, `rollback` останавливает процесс и удаляет тестовый
 бинарник. Рабочая сборка `bin/ares(.exe)` не затрагивается; состояние — `bin/ares-trial.json`.
+Готовность к пересборке: исходники АРЭС — `~/.ares/src` (`ARES_SRC_DIR`), Go SDK — `~/.ares/go` (версия не
+ниже директивы `go` из `go.mod`). Проверка и подготовка: тул `evolution_setup` (`status` / `install`),
+`ares setup-src`, `ares setup-go`, `ares doctor`. При первом запросе на эволюцию агент проверяет готовность
+и, если исходников или Go SDK нет, спрашивает у пользователя разрешение скачать их; скачивание — только
+после явного согласия. После скачивания исходников АРЭС нужно перезапустить (или начать новую сессию) —
+новый корень исходников подхватывается при следующем запуске.
 
 ### Документация и тесты
 - `AGENTS.md` — правила для агентов (на английском).
@@ -290,19 +314,31 @@ checks → commit → push → merge). Written in Go with the standard library o
   `X-Frame-Options`, CSP `default-src 'self'`), wrong method → 405 with `Allow`, session title redacted
   and length-limited. Graceful shutdown on Ctrl+C/SIGTERM; client disconnect cancels the turn without
   crashing the server.
-- **Diagnostics and Go SDK**: `ares doctor [--json]` (Go SDK, git, masked config, roles, workspace, data
-  dirs, settings dir, integrations, version; exit 1 on critical problems: no Go SDK/git/valid roles). `ares setup-go
-  [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]` downloads the Go SDK from go.dev/dl with
-  SHA256 verification, safe zip/tar.gz extraction via a temp dir (old install kept on failure), user PATH
-  update on Windows without duplicates and instructions on Unix/`--no-path`. Default dir:
-  `%USERPROFILE%\sdk` (Windows) / `~/.ares/sdk` (Unix), binary `<dir>/go/bin/go(.exe)` (`ARES_GO_SDK_DIR`
-  overrides the dir and is honored by `Detect`/`doctor`/`go_sdk`); reinstalling an existing Go requires
-  `--force`. Tool `go_sdk({action:"status"|"install", version?})`: `status` for all roles, `install`
-  for orchestrator/worker/worker-very-smart (reviewer status only), only after user consent; role prompts
-  include the Go SDK status and a hint to offer installation on a new machine.
+- **Diagnostics, rebuild and Go SDK**: `ares doctor [--json]` (Go SDK with `found`/`suitable`/`required`,
+  git, masked config, roles, ARES sources, workspace, data dirs, settings dir, integrations, version; exit 1
+  on critical problems: no suitable Go SDK/git/valid roles; missing sources are not critical — only a hint to
+  run `ares setup-src`). `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]`
+  downloads the Go SDK from go.dev/dl with SHA256 verification, safe zip/tar.gz extraction via a temp dir
+  (old install kept on failure), user PATH update on Windows without duplicates and instructions on
+  Unix/`--no-path`. The ARES sources for self-evolution live in `~/.ares/src` (`ARES_SRC_DIR`; repository URL
+  — `ARES_SRC_URL` → `ARES_GITHUB_REPO` → origin remote): `ares setup-src [--dir <dir>]` clones them there
+  via `git clone` (idempotent: an existing ARES repository is left alone, a non-empty foreign dir is an
+  error). The Go SDK is installed into `~/.ares/go` by default (install dir — `ARES_GO_SDK_DIR` →
+  `ARES_HOME` → `~/.ares`, binary `<dir>/go/bin/go(.exe)`; the previous `%USERPROFILE%\sdk` and
+  `~/.ares/sdk` are only detected as legacy installations), and the required Go version comes from `go.mod`
+  (the `go X.Y` directive, e.g. `1.27`): a suitable Go is never reinstalled, a found unsuitable one is
+  replaced by installing the required branch (reinstalling over an existing one requires `--force`). Tool
+  `evolution_setup({action:"status"|"install", component?})` checks rebuild readiness (`{ready, missing,
+  sources{...}, sdk{...}}`) and downloads what is missing (`component`: `sources` | `sdk` | `all`, default
+  `all`): `status` for all roles, `install` for orchestrator/worker/worker-very-smart (reviewer `status`
+  only) and only after explicit user consent. Tool `go_sdk({action:"status"|"install", version?})` manages
+  the Go SDK alone (`status` for all roles, `install` for the same roles, also after consent). The runtime
+  prompt block of all roles carries a rebuild readiness line (sources, Go SDK, required version) and, when
+  not ready, a rule to check readiness on the first evolution request and ask the user for permission to
+  download what is missing.
 - **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
   `task_set_projects`/`task_set_status`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
-  `max_chars`), `usage_stats`, `go_sdk`, `integrations_list`, `delegate`.
+  `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`.
 - **Integrations**: a new `.go` file in `integrations/` with `func init() { RegisterTool(...) }` and/or
   `RegisterPrompt(...)`; compiled into the binary, contract in `integrations/README.md`.
 - **i18n**: `ARES_LANG` (`en` default, `ru`); CLI, TUI, wizard, web UI and web API errors, `doctor`/
@@ -311,9 +347,11 @@ checks → commit → push → merge). Written in Go with the standard library o
 
 ### Requirements
 - Go 1.27 for building/development (on this machine: `C:\Program Files\Go\bin`, may be missing from PATH).
-  On a fresh machine without Go: `ares setup-go` (or the `go_sdk` tool, action `install`) downloads and
-  configures the Go SDK (SHA256 verified, added to the user PATH; a terminal restart may be needed). ARES
-  itself needs the Go SDK for self-evolution — `ares doctor` and role prompts report it.
+  On a fresh machine without Go: `ares setup-go` (or the `go_sdk`/`evolution_setup` tool, action `install`)
+  downloads and configures the Go SDK into `~/.ares/go` — the version from `go.mod` (SHA256 verified, added
+  to the user PATH; a terminal restart may be needed). ARES itself also needs the sources in `~/.ares/src`
+  for self-evolution (`ares setup-src` or the `evolution_setup` tool); `ares doctor` and role prompts report
+  rebuild readiness, and downloads happen only after user consent.
 - Windows PowerShell (primary platform) or any OS; git for self-update.
 - Network is needed only for real LLM calls, `web_fetch` and downloading the Go SDK; tests run offline.
 
@@ -327,7 +365,8 @@ go run ./cmd/ares                               # TUI chat (or: ares tui)
 go run ./cmd/ares run "Check project status"    # headless run
 go run ./cmd/ares web                           # web UI: http://127.0.0.1:5887
 go run ./cmd/ares doctor                        # diagnostics (Go SDK, git, config, roles)
-go run ./cmd/ares setup-go                      # download/configure the Go SDK
+go run ./cmd/ares setup-go                      # download/configure the Go SDK (~/.ares/go, version from go.mod)
+go run ./cmd/ares setup-src                     # clone the ARES sources into ~/.ares/src
 go run ./cmd/ares roles                         # roles: source, models, tools, delegation
 go run ./cmd/ares version                       # version/commit/Repository/Upstream
 go run ./cmd/ares --help
@@ -388,7 +427,10 @@ See `.env.example`. Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `
 `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
 `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_TUI`
-(`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`).
+(`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`), `ARES_SRC_DIR` (`<settings dir>/src`, i.e.
+`~/.ares/src`), `ARES_SRC_URL` (git URL/local path of the ARES sources repository), `ARES_GO_SDK_DIR` (parent
+of `go/` for the Go SDK; defaults to the settings dir, i.e. the SDK goes into `~/.ares/go`), `ARES_GO_DL_URL`,
+`ARES_GO_NO_PATH`.
 
 Settings dir — `~/.ares` (`%USERPROFILE%\.ares` on Windows), overridden by `ARES_HOME` (read from the process
 env only, not from `.env`); relative paths (`data`, `.env`, `roles.json`) resolve against it. On startup
@@ -416,6 +458,12 @@ Trial run of a new build: `ares trial status|build|start|rollback` (or the `self
 the trial binary `bin/ares-trial(.exe)` with provenance and health-checks it (`--version`, `doctor --json`),
 `start` launches it as a separate process in a new console window, `rollback` stops the process and removes the
 trial binary. The production binary `bin/ares(.exe)` is never touched; state lives in `bin/ares-trial.json`.
+Rebuild readiness: ARES sources — `~/.ares/src` (`ARES_SRC_DIR`), Go SDK — `~/.ares/go` (version not lower
+than the `go` directive in `go.mod`). Checking and preparing: the `evolution_setup` tool (`status` /
+`install`), `ares setup-src`, `ares setup-go`, `ares doctor`. On the first evolution request the agent checks
+readiness and, if the sources or the Go SDK are missing, asks the user for permission to download them;
+downloads happen only after explicit consent. After the sources are cloned ARES has to be restarted (or a
+new session started) — the new root is picked up on the next launch.
 
 ### Documentation and tests
 - `AGENTS.md` — agent rules (English).

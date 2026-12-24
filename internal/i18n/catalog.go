@@ -3,6 +3,25 @@ package i18n
 // catalogs — сообщения en (основной) и ru (перевод).
 var catalogs = map[string]map[string]string{
 	LangEN: {
+		// Rebuild (evolution): ARES sources, Go SDK, setup-src, evolution_setup
+		"evolution_setup.error.action":   `evolution_setup: action must be "status" or "install"`,
+		"evolution_setup.error.reviewer": `evolution_setup: reviewer role can only use action "status"`,
+		"evolve.error.component":         "unknown component %q: expected sources, sdk or all",
+		"evolve.note.restart":            "Sources were cloned into %s. The current process keeps using the previous root (%s); the new root is picked up on the next launch or a new session.",
+		"srcfetch.error.url":             "cannot determine the ARES sources repository URL: set ARES_GITHUB_REPO or ARES_SRC_URL (or a git origin remote)",
+		"srcfetch.error.dir":             "sources directory is not defined",
+		"srcfetch.error.notDir":          "sources path %s exists and is not a directory",
+		"srcfetch.error.dirRead":         "cannot read sources directory %s: %v",
+		"srcfetch.error.dirNotEmpty":     "directory %s is not empty and is not an ARES repository (module ares not found)",
+		"srcfetch.error.gitMissing":      "git not found in PATH (required to clone the ARES sources)",
+		"srcfetch.error.mkdir":           "cannot create directory %s: %v",
+		"srcfetch.error.clone":           "git clone %s failed: %s",
+		"srcfetch.error.notRepo":         "the cloned sources in %s are not an ARES repository (no go.mod with module ares)",
+		"setupsrc.usage":                 "usage: ares setup-src [--dir <dir>]",
+		"setupsrc.installed":             "ARES sources cloned: %s (%s)",
+		"setupsrc.alreadyPresent":        "ARES sources already present: %s",
+		"setupsrc.noteRestart":           "Restart ARES (or start a new session) to work with the new sources root: %s",
+
 		// CLI
 		"cli.help": `ARES — self-evolving agent assistant
 
@@ -21,6 +40,9 @@ Usage:
                                           (the production binary is never modified)
   ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]
                                          download and configure the Go SDK for self-evolution
+                                         (installed into ~/.ares/go; the required version comes
+                                         from go.mod; --dir overrides the install dir)
+  ares setup-src [--dir <dir>]           clone the ARES sources for self-evolution into ~/.ares/src
   ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]
   ares projects list [--json] | show <name> | remove <name>
                                          project registry (source folders for tasks; $ARES_DATA_DIR/projects.json)
@@ -33,7 +55,9 @@ Usage:
   ares --help                            this help
   ares --version                         same as version
 
-Agent tools include go_sdk (status/install Go SDK; reviewer can only check status).
+Agent tools include go_sdk (status/install Go SDK; reviewer can only check status) and
+evolution_setup (status/install ARES sources in ~/.ares/src and the Go SDK in ~/.ares/go;
+always ask the user for permission before installing anything).
 
 --model/--provider of run override the primary role's model/provider for one run.
 --workspace <dir> (or ARES_WORKSPACE, default cwd) — task workspace for workspace_* tools
@@ -206,12 +230,19 @@ settings dir on first run (only items missing there).`,
 		"setupgo.pathInstruction":    "Add to PATH: %s",
 		"setupgo.pathSkipped":        "PATH was not modified (--no-path).",
 		"setupgo.usage":              "usage: ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]",
+		"setupgo.unsuitable":         "Go SDK %s is older than the required Go >= %s; installing the required version into %s",
 		"doctor.title":               "ARES diagnostics",
 		"doctor.ok":                  "OK",
 		"doctor.problem":             "PROBLEM",
 		"doctor.goSdk":               "Go SDK",
 		"doctor.goFound":             "found: %s (%s, source: %s)",
-		"doctor.goMissing":           "not found (required for self-evolution) — run: ares setup-go",
+		"doctor.goMissing":           "not found (Go >= %s is required for self-evolution) — run: ares setup-go",
+		"doctor.goUnsuitable":        "found %s, but Go >= %s is required (the SDK is installed into ~/.ares/go) — run: ares setup-go",
+		"doctor.goRequired":          "Go >= %s required; the SDK is installed into %s",
+		"doctor.requiredUnset":       "not determined",
+		"doctor.sources":             "Sources: %s — %s",
+		"doctor.sourcesFound":        "found (ready for evolution)",
+		"doctor.sourcesMissing":      "not found — run: ares setup-src",
 		"doctor.gitFound":            "git found: %s (%s)",
 		"doctor.gitMissing":          "git not found in PATH (required for self-update/self-commit)",
 		"doctor.config":              "Config: provider=%s model=%s base_url=%s api_key=%s reasoning_effort=%s lang=%s",
@@ -230,7 +261,8 @@ settings dir on first run (only items missing there).`,
 		"doctor.version":             "Version: %s (commit %s, repository %s, upstream %s)",
 		"doctor.issues":              "Issues:",
 		"doctor.hints":               "Hints:",
-		"doctor.hint.setupGo":        "Run `ares setup-go` to download and configure the Go SDK.",
+		"doctor.hint.setupGo":        "Run `ares setup-go` to download the required Go SDK into ~/.ares/go.",
+		"doctor.hint.setupSrc":       "Run `ares setup-src` to clone the ARES sources into ~/.ares/src.",
 		"doctor.error.json":          "doctor: %s",
 
 		// go_sdk tool
@@ -396,6 +428,25 @@ Examples:
 		"trial.note.start_rollback":       "To stop it and remove the trial build, run: ares trial rollback",
 	},
 	LangRU: {
+		// Пересборка (эволюция): исходники АРЭС, Go SDK, setup-src, evolution_setup
+		"evolution_setup.error.action":   `evolution_setup: action должен быть "status" или "install"`,
+		"evolution_setup.error.reviewer": `evolution_setup: роль reviewer может использовать только действие "status"`,
+		"evolve.error.component":         "неизвестный компонент %q: ожидается sources, sdk или all",
+		"evolve.note.restart":            "Исходники скачаны в %s. Текущий процесс продолжает работать с прежним корнем (%s); новый корень подхватится при следующем запуске или новой сессии.",
+		"srcfetch.error.url":             "не удалось определить URL репозитория исходников АРЭС: задайте ARES_GITHUB_REPO или ARES_SRC_URL (либо remote origin)",
+		"srcfetch.error.dir":             "каталог исходников не задан",
+		"srcfetch.error.notDir":          "путь исходников %s существует и не является каталогом",
+		"srcfetch.error.dirRead":         "не удалось прочитать каталог исходников %s: %v",
+		"srcfetch.error.dirNotEmpty":     "каталог %s не пуст и не является репозиторием АРЭС (module ares не найден)",
+		"srcfetch.error.gitMissing":      "git не найден в PATH (нужен для клонирования исходников АРЭС)",
+		"srcfetch.error.mkdir":           "не удалось создать каталог %s: %v",
+		"srcfetch.error.clone":           "git clone %s завершился ошибкой: %s",
+		"srcfetch.error.notRepo":         "скачанные исходники в %s не являются репозиторием АРЭС (нет go.mod с module ares)",
+		"setupsrc.usage":                 "использование: ares setup-src [--dir <dir>]",
+		"setupsrc.installed":             "Исходники АРЭС скопированы: %s (%s)",
+		"setupsrc.alreadyPresent":        "Исходники АРЭС уже на месте: %s",
+		"setupsrc.noteRestart":           "Перезапустите АРЭС (или начните новую сессию), чтобы работать с новым корнем исходников: %s",
+
 		// CLI
 		"cli.help": `АРЭС — саморазвивающийся агентский помощник
 
@@ -414,6 +465,9 @@ Examples:
                                           (рабочий бинарник при этом не меняется)
   ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]
                                          скачать и настроить Go SDK для самоэволюции
+                                         (ставится в ~/.ares/go; нужная версия берётся из go.mod;
+                                         --dir переопределяет каталог установки)
+  ares setup-src [--dir <dir>]           скачать исходники АРЭС для самоэволюции в ~/.ares/src
   ares projects add <имя> --path <dir> [--path <dir>...] [--description <текст>]
   ares projects list [--json] | show <имя> | remove <имя>
                                          реестр проектов (папки с исходниками для задач; $ARES_DATA_DIR/projects.json)
@@ -426,7 +480,9 @@ Examples:
   ares --help                            эта справка
   ares --version                         то же, что version
 
-Тулы агента включают go_sdk (status/install Go SDK; reviewer может только проверять статус).
+Тулы агента включают go_sdk (status/install Go SDK; reviewer может только проверять статус) и
+evolution_setup (status/install исходников АРЭС в ~/.ares/src и Go SDK в ~/.ares/go;
+скачивание — только после явного согласия пользователя).
 
 --model/--provider у run переопределяют модель/провайдера primary-роли на один запуск.
 --workspace <dir> (или ARES_WORKSPACE, по умолчанию cwd) — рабочая папка задания для
@@ -599,12 +655,19 @@ ARES_UPSTREAM_REPO. .env загружается из каталога настр
 		"setupgo.pathInstruction":    "Добавьте в PATH: %s",
 		"setupgo.pathSkipped":        "PATH не изменялся (--no-path).",
 		"setupgo.usage":              "использование: ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]",
+		"setupgo.unsuitable":         "Go SDK %s старше требуемого Go >= %s; устанавливается нужная версия в %s",
 		"doctor.title":               "Диагностика АРЭС",
 		"doctor.ok":                  "OK",
 		"doctor.problem":             "ПРОБЛЕМА",
 		"doctor.goSdk":               "Go SDK",
 		"doctor.goFound":             "найден: %s (%s, источник: %s)",
-		"doctor.goMissing":           "не найден (нужен для самоэволюции) — выполните: ares setup-go",
+		"doctor.goMissing":           "не найден (для самоэволюции нужен Go >= %s) — выполните: ares setup-go",
+		"doctor.goUnsuitable":        "найден %s, но требуется Go >= %s (SDK ставится в ~/.ares/go) — выполните: ares setup-go",
+		"doctor.goRequired":          "требуется Go >= %s; SDK ставится в %s",
+		"doctor.requiredUnset":       "не определено",
+		"doctor.sources":             "Исходники: %s — %s",
+		"doctor.sourcesFound":        "найдены (готовы к эволюции)",
+		"doctor.sourcesMissing":      "не найдены — выполните: ares setup-src",
 		"doctor.gitFound":            "git найден: %s (%s)",
 		"doctor.gitMissing":          "git не найден в PATH (нужен для самообновления/self_commit)",
 		"doctor.config":              "Конфиг: провайдер=%s модель=%s base_url=%s API-ключ=%s reasoning_effort=%s язык=%s",
@@ -623,7 +686,8 @@ ARES_UPSTREAM_REPO. .env загружается из каталога настр
 		"doctor.version":             "Версия: %s (коммит %s, репозиторий %s, upstream %s)",
 		"doctor.issues":              "Проблемы:",
 		"doctor.hints":               "Подсказки:",
-		"doctor.hint.setupGo":        "Выполните `ares setup-go`, чтобы скачать и настроить Go SDK.",
+		"doctor.hint.setupGo":        "Выполните `ares setup-go`, чтобы скачать нужный Go SDK в ~/.ares/go.",
+		"doctor.hint.setupSrc":       "Выполните `ares setup-src`, чтобы скачать исходники АРЭС в ~/.ares/src.",
 		"doctor.error.json":          "doctor: %s",
 
 		// go_sdk tool

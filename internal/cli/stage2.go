@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,6 +25,7 @@ import (
 	"ares/internal/security"
 	"ares/internal/selfupdate"
 	"ares/internal/setup"
+	"ares/internal/srcfetch"
 )
 
 func printErr(err error) {
@@ -254,28 +256,35 @@ type doctorRolesInfo struct {
 	Error   string `json:"error,omitempty"`
 }
 
+type doctorSourcesInfo struct {
+	Dir     string `json:"dir"`
+	Present bool   `json:"present"`
+	IsRepo  bool   `json:"is_repo"`
+}
+
 type doctorReport struct {
-	OK                bool             `json:"ok"`
-	Version           string           `json:"version"`
-	Commit            string           `json:"commit"`
-	Repository        string           `json:"repository"`
-	Upstream          string           `json:"upstream"`
-	Lang              string           `json:"lang"`
-	GoSDK             sdk.Detection    `json:"go_sdk"`
-	GoSDKExpectedDir  string           `json:"go_sdk_expected_dir"`
-	Git               doctorGitInfo    `json:"git"`
-	Config            doctorConfigInfo `json:"config"`
-	Roles             doctorRolesInfo  `json:"roles"`
-	Workspace         string           `json:"workspace"`
-	SettingsDir       string           `json:"settings_dir"`
-	DataDir           string           `json:"data_dir"`
-	DataDirExists     bool             `json:"data_dir_exists"`
-	KnowledgeDir      string           `json:"knowledge_dir"`
-	KnowledgeDirExist bool             `json:"knowledge_dir_exists"`
-	IntegrationTools  int              `json:"integration_tools"`
-	Issues            []string         `json:"issues"`
-	Hints             []string         `json:"hints"`
-	Critical          bool             `json:"critical"`
+	OK                bool              `json:"ok"`
+	Version           string            `json:"version"`
+	Commit            string            `json:"commit"`
+	Repository        string            `json:"repository"`
+	Upstream          string            `json:"upstream"`
+	Lang              string            `json:"lang"`
+	GoSDK             sdk.SDKStatus     `json:"go_sdk"`
+	GoSDKExpectedDir  string            `json:"go_sdk_expected_dir"`
+	Sources           doctorSourcesInfo `json:"sources"`
+	Git               doctorGitInfo     `json:"git"`
+	Config            doctorConfigInfo  `json:"config"`
+	Roles             doctorRolesInfo   `json:"roles"`
+	Workspace         string            `json:"workspace"`
+	SettingsDir       string            `json:"settings_dir"`
+	DataDir           string            `json:"data_dir"`
+	DataDirExists     bool              `json:"data_dir_exists"`
+	KnowledgeDir      string            `json:"knowledge_dir"`
+	KnowledgeDirExist bool              `json:"knowledge_dir_exists"`
+	IntegrationTools  int               `json:"integration_tools"`
+	Issues            []string          `json:"issues"`
+	Hints             []string          `json:"hints"`
+	Critical          bool              `json:"critical"`
 }
 
 // Инъекция для тестов (симуляция отсутствия Go/git).
@@ -298,6 +307,47 @@ func detectGit() doctorGitInfo {
 	return doctorGitInfo{Found: true, Path: path, Version: version}
 }
 
+// requiredLabel — требуемая версия Go или локализованная пометка «не определено».
+func requiredLabel(lang, required string) string {
+	if strings.TrimSpace(required) == "" {
+		return i18n.T(lang, "doctor.requiredUnset")
+	}
+	return required
+}
+
+// doctorSDKStatus дополняет найденный Go SDK требованием из go.mod корня ARES, каталогом
+// установки по умолчанию (~/.ares) и ожидаемым бинарником (~/.ares/go/bin/go(.exe)).
+func doctorSDKStatus(det sdk.Detection, rootDir string) sdk.SDKStatus {
+	installDir := sdk.DefaultInstallDir()
+	required := sdk.RequiredVersion(rootDir)
+	if required == "" {
+		required = det.Required
+	}
+	st := sdk.SDKStatus{
+		Found:          det.Found,
+		Path:           det.Path,
+		Version:        det.Version,
+		Source:         det.Source,
+		Required:       required,
+		InstallDir:     installDir,
+		SDKDir:         filepath.Join(installDir, "go"),
+		ExpectedBinary: sdk.BinaryPath(installDir),
+	}
+	st.Suitable = st.Found && sdk.VersionAtLeast(st.Version, required)
+	return st
+}
+
+// doctorSourcesStatus — состояние исходников ARES (каталог исходников и текущий корень).
+func doctorSourcesStatus(ctx context.Context, rootDir string) doctorSourcesInfo {
+	srcDir := config.SrcDir(config.OSEnv())
+	info := srcfetch.Status(ctx, srcDir)
+	return doctorSourcesInfo{
+		Dir:     srcDir,
+		Present: config.IsRepoDir(rootDir) || info.ModuleOK,
+		IsRepo:  info.IsRepo,
+	}
+}
+
 func buildDoctorReport(rootDir, settingsDir string, env map[string]string, cfg config.Config) doctorReport {
 	lang := i18n.Normalize(cfg.Lang)
 	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
@@ -308,8 +358,9 @@ func buildDoctorReport(rootDir, settingsDir string, env map[string]string, cfg c
 		Repository:       security.MaskURL(info.Repository),
 		Upstream:         security.MaskURL(info.Upstream),
 		Lang:             lang,
-		GoSDK:            doctorDetectGo(),
+		GoSDK:            doctorSDKStatus(doctorDetectGo(), rootDir),
 		GoSDKExpectedDir: sdk.DefaultInstallDir(),
+		Sources:          doctorSourcesStatus(context.Background(), rootDir),
 		Git:              doctorDetectGit(),
 		Config: doctorConfigInfo{
 			Provider:        cfg.Provider,
@@ -353,10 +404,18 @@ func buildDoctorReport(rootDir, settingsDir string, env map[string]string, cfg c
 			rep.IntegrationTools++
 		}
 	}
-	if !rep.GoSDK.Found {
+	if !rep.GoSDK.Suitable {
 		rep.Critical = true
-		rep.Issues = append(rep.Issues, tr("doctor.goMissing"))
+		if rep.GoSDK.Found {
+			rep.Issues = append(rep.Issues, tr("doctor.goUnsuitable", rep.GoSDK.Version, requiredLabel(lang, rep.GoSDK.Required)))
+		} else {
+			rep.Issues = append(rep.Issues, tr("doctor.goMissing", requiredLabel(lang, rep.GoSDK.Required)))
+		}
 		rep.Hints = append(rep.Hints, tr("doctor.hint.setupGo"))
+	}
+	if !rep.Sources.Present {
+		// Отсутствие исходников не критично: АРЭС может работать из бинарника вне репозитория.
+		rep.Hints = append(rep.Hints, tr("doctor.hint.setupSrc"))
 	}
 	if !rep.Git.Found {
 		rep.Critical = true
@@ -375,11 +434,20 @@ func formatDoctorText(rep doctorReport, lang string) string {
 		return "[" + tr("doctor.problem") + "]"
 	}
 	lines := []string{tr("doctor.title")}
-	if rep.GoSDK.Found {
+	switch {
+	case rep.GoSDK.Found && rep.GoSDK.Suitable:
 		lines = append(lines, fmt.Sprintf("%s %s: %s", mark(true), tr("doctor.goSdk"), tr("doctor.goFound", rep.GoSDK.Path, rep.GoSDK.Version, rep.GoSDK.Source)))
-	} else {
-		lines = append(lines, fmt.Sprintf("%s %s: %s", mark(false), tr("doctor.goSdk"), tr("doctor.goMissing")))
+	case rep.GoSDK.Found:
+		lines = append(lines, fmt.Sprintf("%s %s: %s", mark(false), tr("doctor.goSdk"), tr("doctor.goUnsuitable", rep.GoSDK.Version, requiredLabel(lang, rep.GoSDK.Required))))
+	default:
+		lines = append(lines, fmt.Sprintf("%s %s: %s", mark(false), tr("doctor.goSdk"), tr("doctor.goMissing", requiredLabel(lang, rep.GoSDK.Required))))
 	}
+	lines = append(lines, "  "+tr("doctor.goRequired", requiredLabel(lang, rep.GoSDK.Required), rep.GoSDK.SDKDir))
+	sourcesLabel := tr("doctor.sourcesMissing")
+	if rep.Sources.Present {
+		sourcesLabel = tr("doctor.sourcesFound")
+	}
+	lines = append(lines, "  "+tr("doctor.sources", rep.Sources.Dir, sourcesLabel))
 	if rep.Git.Found {
 		lines = append(lines, fmt.Sprintf("%s git: %s", mark(true), tr("doctor.gitFound", rep.Git.Path, rep.Git.Version)))
 	} else {
@@ -467,9 +535,57 @@ func runDoctor(args []string, rootDir, settingsDir string) int {
 	return 0
 }
 
+// ---------- setup-src ----------
+
+// runSetupSrc скачивает исходники ARES в каталог исходников (~/.ares/src или --dir).
+func runSetupSrc(args []string, rootDir string) int {
+	var dir string
+	help := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--help" || arg == "-h":
+			help = true
+		case arg == "--dir" || strings.HasPrefix(arg, "--dir="):
+			val, ok := flagInlineOrNext(arg, args, &i)
+			if !ok || val == "" {
+				printErr(fmt.Errorf("%s", t("cli.error.flagValue", "--dir")))
+				return 1
+			}
+			dir = val
+		default:
+			printErr(fmt.Errorf("%s", t("setupsrc.usage")))
+			return 1
+		}
+	}
+	if help {
+		fmt.Println(helpText())
+		return 0
+	}
+	installDir := strings.TrimSpace(dir)
+	if installDir == "" {
+		installDir = config.SrcDir(config.OSEnv())
+	}
+	res, err := srcfetch.Install(context.Background(), srcfetch.InstallOptions{
+		Dir:     installDir,
+		RootDir: rootDir,
+	})
+	if err != nil {
+		printErr(err)
+		return 1
+	}
+	if res.Status == srcfetch.StatusAlreadyPresent {
+		fmt.Println(t("setupsrc.alreadyPresent", res.Dir))
+		return 0
+	}
+	fmt.Println(t("setupsrc.installed", res.Dir, res.URL))
+	fmt.Println(t("setupsrc.noteRestart", res.Dir))
+	return 0
+}
+
 // ---------- setup-go ----------
 
-func runSetupGo(args []string) int {
+func runSetupGo(args []string, rootDir string) int {
 	var version, dir string
 	noPath, yes, force, help := false, false, false, false
 	for i := 0; i < len(args); i++ {
@@ -506,16 +622,23 @@ func runSetupGo(args []string) int {
 		fmt.Println(helpText())
 		return 0
 	}
-	det := sdk.Detect()
-	if det.Found && !force {
+	det := sdk.DetectFor(rootDir)
+	if det.Found && det.Suitable && !force {
 		fmt.Println(t("setupgo.found", det.Path, det.Version, det.Source))
 		return 0
+	}
+	if det.Found && !det.Suitable && !force {
+		fmt.Println(t("setupgo.unsuitable", det.Version, det.Required, sdk.DefaultSDKDir()))
 	}
 	installDir := strings.TrimSpace(dir)
 	if installDir == "" {
 		installDir = sdk.DefaultInstallDir()
 	}
-	versionLabel := strings.TrimSpace(version)
+	installVersion := strings.TrimSpace(version)
+	if installVersion == "" {
+		installVersion = sdk.RequiredVersion(rootDir)
+	}
+	versionLabel := installVersion
 	if versionLabel == "" {
 		versionLabel = "latest"
 	}
@@ -534,8 +657,9 @@ func runSetupGo(args []string) int {
 		}
 	}
 	res, err := sdk.Install(context.Background(), sdk.InstallOptions{
-		Version: version,
+		Version: installVersion,
 		Dir:     installDir,
+		RootDir: rootDir,
 		AddPath: !noPath,
 		BaseURL: os.Getenv("ARES_GO_DL_URL"),
 	})

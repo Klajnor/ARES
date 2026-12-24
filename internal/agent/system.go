@@ -12,11 +12,11 @@ import (
 
 	"ares/internal/buildinfo"
 	"ares/internal/config"
+	"ares/internal/evolve"
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/llm"
 	"ares/internal/roles"
-	"ares/internal/sdk"
 	"ares/internal/security"
 	"ares/internal/storage"
 	"ares/internal/tools"
@@ -80,27 +80,17 @@ type AgentSystem struct {
 	llms         map[RoleName]LlmLike
 	repoOnce     sync.Once
 	repoInfo     string
-	sdkOnce      sync.Once
-	sdkLine      string
+	evolveOnce   sync.Once
+	evolveLine   string
 }
 
-// sdkPromptLine — строка о статусе Go SDK для runtime-блока промптов (резолвится один раз).
-func (s *AgentSystem) sdkPromptLine() string {
-	s.sdkOnce.Do(func() {
-		det := sdk.Detect()
-		ru := i18n.Normalize(s.Config.Lang) == i18n.LangRU
-		switch {
-		case det.Found && ru:
-			s.sdkLine = fmt.Sprintf("- Go SDK: найден (%s) в %s.", det.Version, det.Path)
-		case det.Found:
-			s.sdkLine = fmt.Sprintf("- Go SDK: found (%s) at %s.", det.Version, det.Path)
-		case ru:
-			s.sdkLine = "- Go SDK не найден. Для самоэволюции предложи пользователю скачать и настроить Go SDK через тул `go_sdk` (install) или `ares setup-go`."
-		default:
-			s.sdkLine = "- Go SDK: not found. For self-evolution ask the user to download and configure the Go SDK via the go_sdk tool (action \"install\") or `ares setup-go`."
-		}
+// evolutionPromptLine — строка о готовности к пересборке (исходники ARES в ~/.ares/src и Go SDK
+// в ~/.ares/go с версией из go.mod) для runtime-блока промптов (резолвится один раз).
+func (s *AgentSystem) evolutionPromptLine() string {
+	s.evolveOnce.Do(func() {
+		s.evolveLine = evolve.Check(context.Background(), s.Ctx.RootDir).PromptLine(s.Config.Lang)
 	})
-	return s.sdkLine
+	return s.evolveLine
 }
 
 // NewAgentSystem создаёт оркестратор ролей. Если Roles не переданы, они загружаются из roles.json
@@ -419,7 +409,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		KnowledgeDir: s.Ctx.KnowledgeDir,
 		RepoInfo:     s.repoPromptLine(ctx),
 		TaskInfo:     s.taskPromptInfo(session.ID),
-		ExtraLines:   []string{s.sdkPromptLine()},
+		ExtraLines:   []string{s.evolutionPromptLine()},
 		Lang:         s.Config.Lang,
 		ExtraPrompts: s.extraPrompts,
 	})

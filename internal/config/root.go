@@ -8,10 +8,31 @@ import (
 
 const moduleName = "ares"
 
-// FindRootDir находит корень репозитория ARES: поднимается от текущего каталога до go.mod
-// с module ares; если не нашёл — от каталога исполняемого файла (собранный бинарь в bin/);
-// если и там нет — возвращает текущий каталог (бинарь вне репозитория).
-func FindRootDir() string {
+// SrcDir — каталог исходников ARES:
+//   - ARES_SRC_DIR из env (приводится к абсолютному пути);
+//   - иначе <каталог настроек>/src, т.е. ~/.ares/src (ARES_HOME учитывается через DefaultSettingsDir);
+//   - если каталог настроек не определить — .ares/src.
+//
+// Каталог не создаётся: функция чистая.
+func SrcDir(env map[string]string) string {
+	if raw := strings.TrimSpace(env["ARES_SRC_DIR"]); raw != "" {
+		if abs, err := filepath.Abs(raw); err == nil {
+			return abs
+		}
+		return filepath.Clean(raw)
+	}
+	if settings := DefaultSettingsDir(env); strings.TrimSpace(settings) != "" {
+		return filepath.Join(settings, "src")
+	}
+	return filepath.Join(".ares", "src")
+}
+
+// ResolveRootDir находит корень репозитория ARES:
+//  1. поднимается от текущего каталога до go.mod с module ares;
+//  2. поднимается от каталога исполняемого файла (собранный бинарь в bin/);
+//  3. каталог исходников ARES (SrcDir: ARES_SRC_DIR → ~/.ares/src), если там репозиторий ARES;
+//  4. иначе — абсолютный путь текущего каталога (бинарь вне репозитория, исходников нет).
+func ResolveRootDir(env map[string]string) string {
 	cwd, err := os.Getwd()
 	if err != nil {
 		cwd = "."
@@ -24,10 +45,18 @@ func FindRootDir() string {
 			return root
 		}
 	}
+	if src := SrcDir(env); strings.TrimSpace(src) != "" && IsRepoDir(src) {
+		return src
+	}
 	if abs, err := filepath.Abs(cwd); err == nil {
 		return abs
 	}
 	return cwd
+}
+
+// FindRootDir — ResolveRootDir с окружением процесса (ARES_HOME, ARES_SRC_DIR).
+func FindRootDir() string {
+	return ResolveRootDir(OSEnv())
 }
 
 // FindRootUp ищет вверх от start каталог с go.mod, в котором module ares.
