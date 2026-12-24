@@ -6,18 +6,76 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"ares/internal/fsutil"
 	"ares/internal/tools"
 )
 
-// workspaceDir возвращает рабочую папку задания (ToolContext.WorkspaceDir), иначе корень ARES.
+// workspaceDir возвращает рабочую папку задания по умолчанию (ToolContext.WorkspaceDir),
+// иначе первый WorkspaceDirs, иначе корень ARES.
 func workspaceDir(tctx tools.ToolContext) string {
 	if strings.TrimSpace(tctx.WorkspaceDir) != "" {
 		return tctx.WorkspaceDir
 	}
+	for _, raw := range tctx.WorkspaceDirs {
+		if strings.TrimSpace(raw) != "" {
+			return raw
+		}
+	}
 	return tctx.RootDir
+}
+
+// workspaceAllowedRoots возвращает разрешённые рабочие корни: WorkspaceDirs, иначе []string{WorkspaceDir},
+// иначе RootDir (без пустых и дублей).
+func workspaceAllowedRoots(tctx tools.ToolContext) []string {
+	roots := make([]string, 0, len(tctx.WorkspaceDirs)+1)
+	seen := map[string]bool{}
+	add := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return
+		}
+		key := filepath.Clean(raw)
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		roots = append(roots, raw)
+	}
+	for _, root := range tctx.WorkspaceDirs {
+		add(root)
+	}
+	if len(roots) == 0 {
+		add(workspaceDir(tctx))
+	}
+	return roots
+}
+
+// resolveWorkspacePath разрешает путь внутри любого разрешённого workspace-корня:
+// относительные пути — от корня по умолчанию (workspaceDir), абсолютные — из любого корня.
+func resolveWorkspacePath(tctx tools.ToolContext, rawPath string) (ResolvedPath, error) {
+	defaultRoot := workspaceDir(tctx)
+	resolved, err := ResolveInsideRoot(defaultRoot, rawPath)
+	if err == nil {
+		return resolved, nil
+	}
+	if strings.TrimSpace(rawPath) == "" || !filepath.IsAbs(rawPath) {
+		return ResolvedPath{}, err
+	}
+	for _, root := range workspaceAllowedRoots(tctx) {
+		if root == defaultRoot {
+			continue
+		}
+		if candidate, rootErr := ResolveInsideRoot(root, rawPath); rootErr == nil {
+			return candidate, nil
+		}
+	}
+	return ResolvedPath{}, err
 }
 
 // isWorkspaceWriteForbidden: в workspace запрещена запись в .git (любой сегмент) и .env* (любое имя,
@@ -39,19 +97,19 @@ func isWorkspaceWriteForbidden(rel string) bool {
 }
 
 // WorkspaceTools возвращает инструменты для папки задания: workspace_list/workspace_read/workspace_write.
-// Все пути — только внутри workspace (лексически и по реальному пути: symlink/junction наружу запрещены).
+// Все пути — только внутри разрешённых workspace-корней (WorkspaceDirs, иначе WorkspaceDir; лексически и по реальному пути: symlink/junction наружу запрещены).
 func WorkspaceTools() []tools.Tool {
 	return []tools.Tool{
 		{
 			Name:        "workspace_list",
-			Description: `Показать содержимое каталога внутри workspace (рабочей папки задания; каталоги с "/").`,
-			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно workspace (по умолчанию \".\")"}}}`),
+			Description: `Показать содержимое каталога внутри workspace (рабочей папки задания; каталоги с "/"). Относительный путь — от workspace по умолчанию; абсолютный путь внутри любого разрешённого workspace-корня сессии тоже принимается.`,
+			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно workspace по умолчанию (по умолчанию \".\") или абсолютный путь внутри любого разрешённого workspace-корня сессии"}}}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				rel := "."
 				if v, ok := tools.StringArg(args, "path"); ok && strings.TrimSpace(v) != "" {
 					rel = v
 				}
-				resolved, err := ResolveInsideRoot(workspaceDir(tctx), rel)
+				resolved, err := resolveWorkspacePath(tctx, rel)
 				if err != nil {
 					return "", err
 				}
@@ -86,11 +144,11 @@ func WorkspaceTools() []tools.Tool {
 		},
 		{
 			Name:        "workspace_read",
-			Description: `Прочитать файл внутри workspace (с нумерацией строк). Можно указать диапазон строк.`,
-			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно workspace"},"start_line":{"type":"integer","description":"Первая строка (с 1)"},"end_line":{"type":"integer","description":"Последняя строка (включительно)"}},"required":["path"]}`),
+			Description: `Прочитать файл внутри workspace (с нумерацией строк). Можно указать диапазон строк. Относительный путь — от workspace по умолчанию; абсолютный путь внутри любого разрешённого workspace-корня сессии тоже принимается.`,
+			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно workspace по умолчанию или абсолютный путь внутри любого разрешённого workspace-корня сессии"},"start_line":{"type":"integer","description":"Первая строка (с 1)"},"end_line":{"type":"integer","description":"Последняя строка (включительно)"}},"required":["path"]}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				relPath, _ := tools.StringArg(args, "path")
-				resolved, err := ResolveInsideRoot(workspaceDir(tctx), relPath)
+				resolved, err := resolveWorkspacePath(tctx, relPath)
 				if err != nil {
 					return "", err
 				}
@@ -99,11 +157,11 @@ func WorkspaceTools() []tools.Tool {
 		},
 		{
 			Name:        "workspace_write",
-			Description: `Записать файл внутри workspace (создаёт каталоги, атомарно tmp+rename). Запрещено: .git, .env*, фактические dataDir/knowledgeDir, symlink-цели, выход за пределы workspace.`,
-			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно workspace"},"content":{"type":"string","description":"Полное новое содержимое файла"}},"required":["path","content"]}`),
+			Description: `Записать файл внутри workspace (создаёт каталоги, атомарно tmp+rename). Относительный путь — от workspace по умолчанию; абсолютный путь внутри любого разрешённого workspace-корня сессии тоже принимается. Запрещено: .git, .env*, фактические dataDir/knowledgeDir, symlink-цели, выход за пределы разрешённых workspace-корней.`,
+			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно workspace по умолчанию или абсолютный путь внутри любого разрешённого workspace-корня сессии"},"content":{"type":"string","description":"Полное новое содержимое файла"}},"required":["path","content"]}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				relPath, _ := tools.StringArg(args, "path")
-				resolved, err := ResolveInsideRoot(workspaceDir(tctx), relPath)
+				resolved, err := resolveWorkspacePath(tctx, relPath)
 				if err != nil {
 					return "", err
 				}

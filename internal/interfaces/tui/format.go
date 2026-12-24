@@ -169,9 +169,14 @@ func FormatUsageSummary(stats *storage.UsageStats, lang string) string {
 }
 
 // FormatSessions — список сессий для /sessions (текущая помечена "*").
-func FormatSessions(sessions []storage.Session, currentID, lang string) string {
+// Если передан store, показываются заголовок задачи и эффективные workspaces.
+func FormatSessions(sessions []storage.Session, currentID, lang string, stores ...*storage.Store) string {
 	if len(sessions) == 0 {
 		return i18n.T(lang, "tui.sessionsEmpty")
+	}
+	var store *storage.Store
+	if len(stores) > 0 {
+		store = stores[0]
 	}
 	var b strings.Builder
 	b.WriteString(i18n.T(lang, "tui.sessionsHeader", len(sessions)))
@@ -181,8 +186,54 @@ func FormatSessions(sessions []storage.Session, currentID, lang string) string {
 			mark = "*"
 		}
 		fmt.Fprintf(&b, "\n%s %s — %s [%s] (%s)", mark, s.ID, s.Title, s.Role, s.UpdatedAt)
+		if links := sessionLinksText(store, s); links != "" {
+			b.WriteString(" · " + links)
+		}
 	}
 	return b.String()
+}
+
+// sessionLinksText собирает подписи связей сессии для списков и диалогов:
+// проект, задача (источник/ссылка/заголовок) и workspaces (эффективные, если есть store).
+func sessionLinksText(store *storage.Store, s storage.Session) string {
+	parts := make([]string, 0, 3)
+	if s.Project != "" {
+		parts = append(parts, "project: "+s.Project)
+	}
+	var linkedTask *storage.Task
+	if store != nil {
+		if task, _, err := store.TaskForSession(s.ID); err == nil {
+			linkedTask = task
+		}
+	}
+	if s.TaskID != "" || linkedTask != nil {
+		label := s.TaskID
+		if linkedTask != nil {
+			if linkedTask.Title != "" {
+				label = linkedTask.Title
+			} else {
+				label = linkedTask.ID
+			}
+			if linkedTask.Source != "" {
+				ref := linkedTask.Source
+				if linkedTask.SourceRef != "" {
+					ref += ":" + linkedTask.SourceRef
+				}
+				label = ref + " " + label
+			}
+		}
+		parts = append(parts, "task: "+label)
+	}
+	ws := s.Workspaces
+	if store != nil {
+		if effective, err := store.EffectiveWorkspaces(s.ID); err == nil && len(effective) > 0 {
+			ws = effective
+		}
+	}
+	if len(ws) > 0 {
+		parts = append(parts, "ws: "+strings.Join(ws, "; "))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // FormatProjects — список проектов для /projects.
@@ -211,6 +262,37 @@ func FormatProjectDetails(p storage.Project) string {
 	lines = append(lines, "vcs: "+p.VCS)
 	if desc := strings.TrimSpace(p.Description); desc != "" {
 		lines = append(lines, "", desc)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// FormatWorkspaces — явные и эффективные workspaces сессии для /workspace.
+func FormatWorkspaces(explicit, effective []string, lang string) string {
+	lines := []string{i18n.T(lang, "tui.workspace.explicitHeader", len(explicit))}
+	lines = appendWorkspaceLines(lines, explicit, lang)
+	lines = append(lines, i18n.T(lang, "tui.workspace.effectiveHeader", len(effective)))
+	lines = appendWorkspaceLines(lines, effective, lang)
+	return strings.Join(lines, "\n")
+}
+
+func appendWorkspaceLines(lines []string, paths []string, lang string) []string {
+	if len(paths) == 0 {
+		return append(lines, "  "+i18n.T(lang, "tui.field.none"))
+	}
+	for _, p := range paths {
+		lines = append(lines, "  "+p)
+	}
+	return lines
+}
+
+// FormatFavorites — список избранных каталогов для /favorite.
+func FormatFavorites(favorites []string, lang string) string {
+	if len(favorites) == 0 {
+		return i18n.T(lang, "tui.favorite.empty")
+	}
+	lines := []string{i18n.T(lang, "tui.favorite.header", len(favorites))}
+	for _, f := range favorites {
+		lines = append(lines, "  "+f)
 	}
 	return strings.Join(lines, "\n")
 }

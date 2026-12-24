@@ -89,22 +89,48 @@
   сохранённые настройки не затрагиваются. Credentials в URL маскируются в выводе (`ares roles`, сводка
   setup, ошибки `web_fetch`/LLM); в запросах URL остаётся сырым.
 - **Workspace**: `ares run "<задача>" --workspace <dir>` (или `ARES_WORKSPACE`; по умолчанию cwd) —
-  рабочая папка задания, отдельная от репозитория АРЭС. Тулы `workspace_list/read/write` и `shell_exec`
-  по умолчанию работают в ней; выход за пределы/через symlink/junction запрещён; запись в `.git`,
-  `.env*` и каталоги данных запрещена.
+  рабочая папка задания по умолчанию, отдельная от репозитория АРЭС. Тулы `workspace_list/read/write` и
+  `shell_exec` работают в ней и в остальных разрешённых workspace сессии; выход за пределы/через
+  symlink/junction запрещён; запись в `.git`, `.env*` и каталоги данных запрещена.
 - **Проекты и задачи**: реестр проектов (`ares projects add <имя> --path <dir> [--path <dir>...]
   [--description ...]`, `list [--json]`, `show`, `remove`; `$ARES_DATA_DIR/projects.json`), задачи
   (`$ARES_DATA_DIR/tasks/<id>.json`, `source` = `manual`/`file`/интеграция, `source_ref`,
   привязанные проекты, статус, связанные сессии). `ares run --task-file <path>` читает текст задачи из
   файла, `--project <имя>` (можно повторять) привязывает проекты, без `--project` проект с путём,
   равным workspace, привязывается автоматически; приоритет workspace: `--workspace`/`ARES_WORKSPACE` >
-  первая папка первого проекта > cwd. Задача и её проекты (с путями) попадают в промпт всех ролей; тулы
+  сохранённые эффективные workspace сессии (явные workspace + пути проекта/задачи) > первая папка первого
+  проекта > cwd. Задача и её проекты (с путями) попадают в промпт всех ролей; тулы
   `projects_list`, `project_get`, `task_current`, `task_set_projects` (переназначить/отвязать проекты),
   `task_set_status({status:"open"|"in_progress"|"done"})` (статус текущей задачи, для субагента — задачи
   корневой сессии; reviewer — только чтение, тула нет). Промпты orchestrator/worker/very-smart требуют
   помечать задачу `in_progress` в начале и `done` после приёмки reviewer/успешного завершения; для
   HTML/JS/UI/3D-задач worker/very-smart/reviewer обязаны проверять реальное поведение в headless-браузере
   через `shell_exec` (Edge/Chrome `--headless`: консоль, DOM, рендер/скриншот), если браузер доступен.
+- **Рабочие каталоги сессии, проекты и избранное**: у сессии есть явные `workspaces` (список
+  абсолютных каталогов; их может быть несколько, в том числе из разных VCS/репозиториев). Новая сессия
+  (`run`, TUI, веб-API `POST /api/sessions`, RPC `new_session`) запоминает начальный workspace. Тулы
+  `workspace_list/read/write` и `shell_exec` работают во всех
+  эффективных workspace сессии (те же защиты: `.git`, `.env*`, каталоги данных, выход через
+  symlink/junction запрещён); субагенты наследуют workspace родителя; дополнительные workspace
+  перечислены в системном промпте. Эффективные workspace = явные `workspaces` сессии + пути
+  привязанного проекта (`project`) + пути проектов её задачи (дедупликация). Для существующей сессии
+  явный `--workspace` или непустой `ARES_WORKSPACE` становится workspace по умолчанию хода и первым
+  элементом эффективного списка, а сохранённые workspace сессии (явные + пути проекта/задачи)
+  добавляются после него как дополнительные корни (дедупликация); без явного флага/env побеждают
+  сохранённые эффективные workspace сессии, а workspace рантайма — только фолбэк, если у сессии их
+  нет. Проект — заранее
+  настроенный именованный набор каталогов (`projects.json`); избранные каталоги
+  (`$ARES_DATA_DIR/favorites.json`) добавляются в избранное и быстро привязываются к сессии
+  (`--favorite <dir>` — каталог из уже добавленных в избранное).
+  В метаданных сессии (`sessions/<id>.json`) хранятся `workspaces` и `project`.
+- **Связь с задачей трекера и поиск сессий**: сессию можно привязать к задаче трекера — она хранится
+  как задача с `source` (имя трекера/интеграции) и `source_ref` (внешний id/URL) через
+  `SetSessionTrackerTask`; задача с тем же `source`+`source_ref` переиспользуется; отвязка или
+  перепривязка сессии убирает её из `session_ids` старой задачи, сама задача остаётся. Поиск сессий:
+  по workspace (точный путь или сессии, чей эффективный workspace лежит внутри
+  указанного каталога), по проекту (подстрока без учёта регистра в именах эффективных проектов), по
+  задаче (подстрока без учёта регистра в id/заголовке/`source`/`source_ref`/описании связанной задачи);
+  комбинация фильтров — И, сортировка как у списка сессий.
 - **Хранилище знаний**: markdown-заметки с front matter в `ARES_KNOWLEDGE_DIR` (переносятся копированием
   каталога), тулы `knowledge_write/read/search/list`.
 - **Самообновление**: `self_list/read/write/checks/commit/reset/log/diff`, ветки эволюции
@@ -124,8 +150,10 @@
   (line) как фолбэк для пайпов/файлов и по `--line`/`ARES_TUI=line`; primary-роль, события
   по ролям/делегированию/тулам, живой вывод ответа ассистента по `assistant_delta` в полноэкранном режиме
   (line-режим печатает итоговый ответ), сводка usage после хода, команды `/help`, `/new`, `/sessions`,
-  `/use <id>`, `/knowledge [запрос]`, `/projects`, `/compact [инструкции]`, `/clone`, `/fork` (только
-  полноэкранный режим), `/quit` (Ctrl+C/Ctrl+D); `/fork` и `/clone` переключают на новую сессию; во время
+  `/use <id>`, `/knowledge [запрос]`, `/projects`, `/project [имя|none]`, `/workspace [add|rm <dir>]`,
+  `/favorite [add|rm <dir>]`, `/task <source> <ref> [заголовок...]` (`none` — отвязать),
+  `/sessions [--workspace <dir>] [--project <имя>] [--task <запрос>]`, `/compact [инструкции]`, `/clone`,
+  `/fork` (только полноэкранный режим), `/quit` (Ctrl+C/Ctrl+D); `/fork` и `/clone` переключают на новую сессию; во время
   хода ввод доступен в режиме `queue` (сообщения в очередь, следующие ходы запускаются автоматически) или
   `steer` (дополнение агенту в текущий ход), режим переключается Ctrl+Enter; цвета
   только в реальном терминале и без `NO_COLOR`; первое сообщение новой сессии создаёт задачу (source
@@ -134,7 +162,9 @@
 - **Веб-интерфейс**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...`
   (по умолчанию `http://127.0.0.1:5887`, только локальный интерфейс без авторизации). SPA встроена в
   бинарь (`//go:embed`, без CDN, тёмная адаптивная тема, en/ru), API: `/api/health`, `/api/sessions[...]`,
-  SSE-чат `/api/sessions/:id/messages`, read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`.
+  SSE-чат `/api/sessions/:id/messages`, поиск `GET /api/sessions?workspace=&project=&task=` (поля
+  сессии `workspaces`/`project`; детали сессии отдают `effective_workspaces`/`effective_projects` и
+  `task`), read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`.
   Ответ ассистента выводится вживую по событиям `assistant_delta`, финальный `assistant_text` заменяет
   накопленный текст.
   Security-заголовки (`nosniff`, `X-Frame-Options`, CSP `default-src 'self'`), неверный метод → 405 с
@@ -227,6 +257,8 @@ go run ./cmd/ares doctor                        # диагностика (Go SDK
 go run ./cmd/ares setup-go                      # скачать/настроить Go SDK (~/.ares/go, версия из go.mod)
 go run ./cmd/ares setup-src                     # скачать исходники АРЭС в ~/.ares/src
 go run ./cmd/ares roles                         # роли: источник, модели, тулы, делегирование
+go run ./cmd/ares sessions list                 # поиск сессий по workspace/проекту/задаче
+go run ./cmd/ares favorites add C:\work\repo    # добавить каталог в избранное
 go run ./cmd/ares version                       # версия/коммит/Repository/Upstream
 go run ./cmd/ares --help
 
@@ -237,6 +269,11 @@ powershell -File scripts/build.ps1              # → bin\ares.exe с верси
 события в JSONL-потоке); `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>]
 [--provider openai|anthropic]` — JSONL RPC-режим (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`).
 Проекты: `ares projects add|list|show|remove`.
+Сессии и избранное: `ares sessions list [--workspace <dir>] [--project <имя>] [--task <запрос>] [--json]`,
+`ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
+[--project <имя>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`,
+`ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
+`ares favorites add|remove|list [--json]`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--theme dark|light|mono]`; веб:
 `ares web [--port <n>] [--host <h>]` (по умолчанию `127.0.0.1:5887`; локальный интерфейс без авторизации).
 
@@ -458,16 +495,17 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   deletes both `AI_API_KEY` and the `ARES_API_KEY` alias from the DB; other stored settings are preserved.
   URL credentials are masked in output (`ares roles`, setup summary, `web_fetch`/LLM errors); the URL stays
   raw in requests.
-- **Workspace**: `ares run "<task>" --workspace <dir>` (or `ARES_WORKSPACE`; default cwd) is the task
-  folder, separate from the ARES repository. `workspace_list/read/write` and `shell_exec` operate there by
-  default; escapes and symlink/junction escapes are denied; writes to `.git`, `.env*` and data dirs are
-  forbidden.
+- **Workspace**: `ares run "<task>" --workspace <dir>` (or `ARES_WORKSPACE`; default cwd) is the default task
+  folder, separate from the ARES repository. `workspace_list/read/write` and `shell_exec` operate there and
+  in the session's other allowed workspaces; escapes and symlink/junction escapes are denied; writes to
+  `.git`, `.env*` and data dirs are forbidden.
 - **Projects and tasks**: project registry (`ares projects add <name> --path <dir> [--path <dir>...]
   [--description ...]`, `list [--json]`, `show`, `remove`; `$ARES_DATA_DIR/projects.json`) and tasks
   (`$ARES_DATA_DIR/tasks/<id>.json`: `source` = `manual`/`file`/integration, `source_ref`, linked projects,
   status, linked sessions). `ares run --task-file <path>` reads the task text from a file; `--project <name>`
   (repeatable) attaches projects; without `--project`, a project whose path equals the workspace is attached
-  automatically. Workspace priority: `--workspace`/`ARES_WORKSPACE` > first path of the first project > cwd.
+  automatically. Workspace priority: `--workspace`/`ARES_WORKSPACE` > stored effective workspaces of the
+  session (explicit workspaces + project/task paths) > first path of the first project > cwd.
   The task and its projects (with paths) are injected into every role's prompt; tools `projects_list`,
   `project_get`, `task_current`, `task_set_projects` (reassign/detach projects), `task_set_status({status:
   "open"|"in_progress"|"done"})` (current task; for subagents the root session task; reviewer has no such
@@ -475,6 +513,30 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   start and `done` after reviewer acceptance/successful completion; for HTML/JS/UI/3D tasks worker/very-smart/
   reviewer must verify real behavior in a headless browser via `shell_exec` (Edge/Chrome `--headless`:
   console errors, DOM, rendering/screenshot) when a browser is available.
+- **Session workspaces, projects and favorites**: a session has explicit `workspaces` (a list of absolute
+  directories; several are allowed, possibly from different VCS/repositories). A new session (`run`, TUI,
+  web API `POST /api/sessions`, RPC `new_session`) persists its initial workspace. `workspace_list/read/write`
+  and `shell_exec` operate inside all effective
+  workspaces of the session (same protections: `.git`, `.env*`, data dirs, symlink/junction escapes
+  denied); subagents inherit the parent's workspaces; additional workspaces are listed in the system
+  prompt. Effective workspaces = explicit session `workspaces` + paths of the linked project (`project`)
+  + paths of the linked task's projects (deduped). For an existing session, an explicit `--workspace` or
+  non-empty `ARES_WORKSPACE` becomes the run's default workspace and the first entry of the effective
+  list, with the session's stored workspaces (explicit + project/task paths) added after it as additional
+  roots (deduped); without the explicit flag/env the stored effective workspaces win, and the runtime
+  workspace is only a fallback when the session has none. A project is a preconfigured named set of
+  directories
+  (`projects.json`); favorite directories (`$ARES_DATA_DIR/favorites.json`) can be favorited and quickly
+  attached to a session (`--favorite <dir>` — a directory already in favorites). Session metadata
+  (`sessions/<id>.json`) carries `workspaces` and `project`.
+- **Tracker task link and session search**: a session can be linked to a task tracker task — stored as a
+  task with `source` (tracker/integration name) and `source_ref` (external id/URL) via
+  `SetSessionTrackerTask`; an existing task with the same `source`+`source_ref` is reused; detaching or
+  relinking the session removes it from the old task's `session_ids` while the task itself stays. Session
+  search: by workspace (exact path, or sessions whose effective workspace is inside the
+  given directory), by project (case-insensitive substring of effective project names), by task
+  (case-insensitive substring of linked task id/title/`source`/`source_ref`/description); filters combine
+  with AND and results are sorted like the session list.
 - **Knowledge store**: markdown notes with front matter in `ARES_KNOWLEDGE_DIR` (portable by copying the
   directory), tools `knowledge_write/read/search/list`.
 - **Self-update**: `self_list/read/write/checks/commit/reset/log/diff`, evolution branches `self_branch`
@@ -493,7 +555,10 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   chat as a fallback for pipes/files and with `--line`/`ARES_TUI=line`; primary role, events per
   role/delegation/tool, live assistant output from `assistant_delta` in the fullscreen mode (line mode
   prints the final reply), usage summary after each turn, commands `/help`, `/new`, `/sessions`, `/use <id>`,
-  `/knowledge [query]`, `/projects`, `/compact [instructions]`, `/clone`, `/fork` (fullscreen only), `/quit`
+  `/knowledge [query]`, `/projects`, `/project [name|none]`, `/workspace [add|rm <dir>]`,
+  `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none` detaches),
+  `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/compact [instructions]`, `/clone`,
+  `/fork` (fullscreen only), `/quit`
   (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session; while a turn runs, input stays available
   in `queue` mode (messages are queued and started automatically as the next turns) or `steer` mode (sent to
   the running agent turn), Ctrl+Enter toggles the mode; colors only on a real TTY without
@@ -502,7 +567,9 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
 - **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default
   `http://127.0.0.1:5887`; local interface, no authentication). Embedded SPA (`//go:embed`, no CDN, dark
   responsive theme, en/ru), API: `/api/health`, `/api/sessions[...]`, SSE chat `/api/sessions/:id/messages`,
-  read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`. The assistant reply is rendered live
+  search `GET /api/sessions?workspace=&project=&task=` (session fields `workspaces`/`project`; session
+  detail returns `effective_workspaces`/`effective_projects` and `task`), read-only `/api/knowledge[/:id]`,
+  `/api/projects`, `/api/task`. The assistant reply is rendered live
   from `assistant_delta` events and the final `assistant_text` replaces the accumulated text. Security headers (`nosniff`,
   `X-Frame-Options`, CSP `default-src 'self'`), wrong method → 405 with `Allow`, session title redacted
   and length-limited. Graceful shutdown on Ctrl+C/SIGTERM; client disconnect cancels the turn without
@@ -591,6 +658,8 @@ go run ./cmd/ares doctor                        # diagnostics (Go SDK, git, conf
 go run ./cmd/ares setup-go                      # download/configure the Go SDK (~/.ares/go, version from go.mod)
 go run ./cmd/ares setup-src                     # clone the ARES sources into ~/.ares/src
 go run ./cmd/ares roles                         # roles: source, models, tools, delegation
+go run ./cmd/ares sessions list                 # search sessions by workspace/project/task
+go run ./cmd/ares favorites add C:\work\repo    # add a directory to favorites
 go run ./cmd/ares version                       # version/commit/Repository/Upstream
 go run ./cmd/ares --help
 
@@ -601,6 +670,11 @@ powershell -File scripts/build.ps1              # → bin\ares.exe with version/
 events as a JSONL stream); `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
 [--provider openai|anthropic]` is the JSONL RPC mode (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`).
 Projects: `ares projects add|list|show|remove`.
+Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`,
+`ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
+[--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`,
+`ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
+`ares favorites add|remove|list [--json]`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>] [--line] [--theme dark|light|mono]`; web:
 `ares web [--port <n>] [--host <h>]` (default `127.0.0.1:5887`; local interface, no auth).
 

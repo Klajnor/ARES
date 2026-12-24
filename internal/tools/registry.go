@@ -22,8 +22,12 @@ type ToolContext struct {
 	KnowledgeDir string
 	// Role — роль, от имени которой вызван тул (заполняет AgentSystem; пусто при прямом вызове).
 	Role string
-	// WorkspaceDir — рабочая папка задания (--workspace / ARES_WORKSPACE / cwd); пусто = RootDir.
+	// WorkspaceDir — рабочая папка задания по умолчанию (--workspace / ARES_WORKSPACE / cwd); пусто = RootDir.
 	WorkspaceDir string
+	// WorkspaceDirs — все разрешённые рабочие корни сессии; пусто = []string{WorkspaceDir} (или RootDir).
+	WorkspaceDirs []string
+	// WorkspaceExplicit — WorkspaceDir задан явно (--workspace / ARES_WORKSPACE) и становится первым корнем хода.
+	WorkspaceExplicit bool
 	// SessionID — текущая сессия (для usage_stats и подобных тулов).
 	SessionID string
 	// SettingsDir — каталог настроек пользователя (обычно ~/.ares; тут лежат пользовательские навыки).

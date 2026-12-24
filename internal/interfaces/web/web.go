@@ -287,12 +287,24 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
-	sessions, err := s.rt.Storage.ListSessions()
+	q := r.URL.Query()
+	filter := storage.SessionFilter{
+		Workspace: strings.TrimSpace(q.Get("workspace")),
+		Project:   strings.TrimSpace(q.Get("project")),
+		Task:      strings.TrimSpace(q.Get("task")),
+	}
+	var sessions []storage.Session
+	var err error
+	if filter.Workspace != "" || filter.Project != "" || filter.Task != "" {
+		sessions, err = s.rt.Storage.SearchSessions(filter)
+	} else {
+		sessions, err = s.rt.Storage.ListSessions()
+	}
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
 		return
 	}
-	role := strings.TrimSpace(r.URL.Query().Get("role"))
+	role := strings.TrimSpace(q.Get("role"))
 	filtered := make([]storage.Session, 0, len(sessions))
 	for _, session := range sessions {
 		if role != "" && session.Role != role {
@@ -333,6 +345,11 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
 		return
 	}
+	if ws := strings.TrimSpace(s.rt.Workspace); ws != "" {
+		if updated, wsErr := s.rt.Storage.SetSessionWorkspaces(session.ID, []string{ws}); wsErr == nil && updated != nil {
+			session = *updated
+		}
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"session": session})
 }
 
@@ -356,11 +373,21 @@ func (s *Server) getSession(w http.ResponseWriter, id string) {
 	}
 	task, _, _ := s.rt.Storage.TaskForSession(id)
 	usage, _ := s.rt.Storage.UsageStats(id)
+	effectiveProjects, _ := s.rt.Storage.EffectiveProjects(id)
+	if effectiveProjects == nil {
+		effectiveProjects = []string{}
+	}
+	effectiveWorkspaces, _ := s.rt.Storage.EffectiveWorkspaces(id)
+	if effectiveWorkspaces == nil {
+		effectiveWorkspaces = []string{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"session":  session,
-		"messages": messages,
-		"task":     task,
-		"usage":    usage,
+		"session":              session,
+		"messages":             messages,
+		"task":                 task,
+		"usage":                usage,
+		"effective_projects":   effectiveProjects,
+		"effective_workspaces": effectiveWorkspaces,
 	})
 }
 

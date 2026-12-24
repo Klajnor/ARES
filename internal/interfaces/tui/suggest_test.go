@@ -20,16 +20,16 @@ func TestFilterCommands(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{"", []string{"help", "new", "sessions", "use", "fork", "clone", "compact", "knowledge", "projects", "quit"}},
+		{"", []string{"help", "new", "sessions", "use", "fork", "clone", "compact", "knowledge", "projects", "project", "workspace", "favorite", "task", "quit"}},
 		{"he", []string{"help"}},
 		{"HE", []string{"help"}},
 		{"us", []string{"use"}},
 		{"cl", []string{"clone"}},
 		{"co", []string{"compact", "clone"}},
-		{"s", []string{"sessions", "use", "projects"}},
-		{"se", []string{"sessions", "use"}},
+		{"s", []string{"sessions", "use", "task", "projects", "workspace"}},
+		{"se", []string{"sessions", "use", "workspace"}},
 		{"kn", []string{"knowledge"}},
-		{"pro", []string{"projects"}},
+		{"pro", []string{"project", "projects"}},
 		{"zzz", nil},
 	}
 	for _, tc := range cases {
@@ -50,12 +50,12 @@ func TestFilterCommands(t *testing.T) {
 func TestCommandHelpLines(t *testing.T) {
 	en := strings.Join(CommandHelpLines("en"), "\n")
 	ru := strings.Join(CommandHelpLines("ru"), "\n")
-	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/fork", "/clone", "/compact [instructions]", "/knowledge [query]", "/projects", "/quit", "show this help"} {
+	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/fork", "/clone", "/compact [instructions]", "/knowledge [query]", "/projects", "/project [name|none]", "/workspace [add|rm <dir>]", "/favorite [add|rm <dir>]", "/task <source> <ref> [title...]", "/quit", "show this help"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("справка (en) без %q:\n%s", want, en)
 		}
 	}
-	for _, want := range []string{"/use <id>", "эта справка", "новая сессия", "выход"} {
+	for _, want := range []string{"/use <id>", "эта справка", "новая сессия", "выход", "/project", "/favorite", "/task"} {
 		if !strings.Contains(ru, want) {
 			t.Errorf("справка (ru) без %q:\n%s", want, ru)
 		}
@@ -155,7 +155,7 @@ func TestSuggestTemplateCommands(t *testing.T) {
 	if s.UsageHint() != "/review <paths>" {
 		t.Errorf("UsageHint = %q", s.UsageHint())
 	}
-	if len(CommandSpecs()) != 10 {
+	if len(CommandSpecs()) != 14 {
 		t.Errorf("встроенный реестр изменился: %d", len(CommandSpecs()))
 	}
 }

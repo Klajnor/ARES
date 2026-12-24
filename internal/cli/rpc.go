@@ -123,10 +123,19 @@ func (s *rpcServer) handleNewSession(req rpcRequest) {
 		s.respond(req, false, nil, security.Redact(err.Error()))
 		return
 	}
+	if ws := strings.TrimSpace(s.rt.Workspace); ws != "" {
+		if updated, wsErr := s.rt.Storage.SetSessionWorkspaces(sess.ID, []string{ws}); wsErr == nil && updated != nil {
+			sess = *updated
+		}
+	}
 	s.mu.Lock()
 	s.sessionID = sess.ID
 	s.mu.Unlock()
-	s.respond(req, true, map[string]any{"session_id": sess.ID, "title": sess.Title}, "")
+	workspaces := sess.Workspaces
+	if workspaces == nil {
+		workspaces = []string{}
+	}
+	s.respond(req, true, map[string]any{"session_id": sess.ID, "title": sess.Title, "workspaces": workspaces}, "")
 }
 
 // stopTurn отменяет текущий ход (если есть) и ждёт его завершения.

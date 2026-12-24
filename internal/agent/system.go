@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -50,8 +52,10 @@ type RunOptions struct {
 	// Title — заголовок новой сессии.
 	Title string
 	// Depth — глубина делегирования: 0 — корневой агент, >0 — субагент.
-	Depth   int
-	OnEvent func(AgentEvent)
+	Depth int
+	// WorkspaceDirs — рабочие корни родителя (делегирование); пусто = эффективные workspace'ы сессии из хранилища.
+	WorkspaceDirs []string
+	OnEvent       func(AgentEvent)
 	// Queue — необязательная очередь steering/follow-up сообщений активного хода.
 	Queue *MessageQueue
 }
@@ -281,7 +285,7 @@ func (s *AgentSystem) llmFor(role RoleName) LlmLike {
 	return client
 }
 
-func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller RoleName) tools.Tool {
+func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller RoleName, workspaces []string) tools.Tool {
 	callerCfg := s.Roles.Role(string(caller))
 	delegateTo := []string{}
 	if callerCfg != nil {
@@ -352,7 +356,11 @@ func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller Rol
 				s.onEvent(emitStart)
 			}
 
-			outcome, runErr := s.Run(ctx, childRole, prompt, RunOptions{SessionID: child.ID, Depth: depth + 1})
+			outcome, runErr := s.Run(ctx, childRole, prompt, RunOptions{
+				SessionID:     child.ID,
+				Depth:         depth + 1,
+				WorkspaceDirs: append([]string(nil), workspaces...),
+			})
 			if runErr != nil {
 				message := security.Redact(runErr.Error())
 				emitEnd := base
@@ -384,6 +392,68 @@ func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller Rol
 			return outcome.Text, nil
 		},
 	}
+}
+
+// dedupeWorkspaces очищает и дедуплицирует пути рабочих корней.
+func dedupeWorkspaces(list []string) []string {
+	out := make([]string, 0, len(list))
+	seen := map[string]bool{}
+	for _, raw := range list {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		key := filepath.Clean(raw)
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, raw)
+	}
+	return out
+}
+
+// effectiveWorkspaces определяет рабочие корни хода: RunOptions.WorkspaceDirs (список родителя при
+// делегировании) → иначе EffectiveWorkspaces сессии, причём явный workspace (--workspace/ARES_WORKSPACE)
+// ставится первым и хранилище дополняет его → fallback (WorkspaceDir/RootDir).
+func (s *AgentSystem) effectiveWorkspaces(optsDirs []string, sessionID, fallback string) []string {
+	if list := dedupeWorkspaces(optsDirs); len(list) > 0 {
+		return list
+	}
+	stored := []string{}
+	if s.Storage != nil && sessionID != "" {
+		if effective, err := s.Storage.EffectiveWorkspaces(sessionID); err == nil {
+			stored = dedupeWorkspaces(effective)
+		}
+	}
+	var list []string
+	switch {
+	case s.Ctx.WorkspaceExplicit:
+		list = dedupeWorkspaces(append([]string{fallback}, stored...))
+	case len(stored) > 0:
+		list = stored
+	default:
+		list = dedupeWorkspaces([]string{fallback})
+	}
+	if len(list) == 0 {
+		list = []string{fallback}
+	}
+	return list
+}
+
+// extraWorkspacesPromptLine — локализованная строка о дополнительных workspace'ах сессии.
+func extraWorkspacesPromptLine(workspaces []string, lang string) string {
+	if len(workspaces) <= 1 {
+		return ""
+	}
+	extra := strings.Join(workspaces[1:], "; ")
+	if i18n.Normalize(lang) == i18n.LangRU {
+		return "- Дополнительные workspaces сессии: " + extra
+	}
+	return "- Additional session workspaces: " + extra
 }
 
 // Run запускает роль в сессии (существующей или новой) до финального ответа или лимита шагов.
@@ -438,20 +508,26 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		}
 	}
 
+	fallbackWorkspace := s.Ctx.WorkspaceDir
+	if strings.TrimSpace(fallbackWorkspace) == "" {
+		fallbackWorkspace = s.Ctx.RootDir
+	}
+	workspaces := s.effectiveWorkspaces(opts.WorkspaceDirs, session.ID, fallbackWorkspace)
+	effectiveWorkspace := workspaces[0]
+
 	registry := tools.NewRegistry()
 	for _, tool := range s.Roles.ToolsForRole(string(role), s.Tools) {
 		_ = registry.Register(tool) // дубликаты имён не должны ронять запуск
 	}
 	// delegate — только роли с can_delegate и только на глубине < max_delegation_depth.
 	if roleCfg.CanDelegate && depth < s.Roles.MaxDelegationDepth {
-		_ = registry.Register(s.delegateTool(session.ID, depth, role))
+		_ = registry.Register(s.delegateTool(session.ID, depth, role, workspaces))
 	}
 
-	effectiveWorkspace := s.Ctx.WorkspaceDir
-	if strings.TrimSpace(effectiveWorkspace) == "" {
-		effectiveWorkspace = s.Ctx.RootDir
-	}
 	extraLines := []string{s.evolutionPromptLine()}
+	if line := extraWorkspacesPromptLine(workspaces, s.Config.Lang); line != "" {
+		extraLines = append(extraLines, line)
+	}
 	if line := s.skillsPromptLine(effectiveWorkspace); line != "" {
 		extraLines = append(extraLines, line)
 	}
@@ -479,6 +555,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	runCtx.Role = string(role)
 	runCtx.SessionID = session.ID
 	runCtx.WorkspaceDir = effectiveWorkspace
+	runCtx.WorkspaceDirs = append([]string(nil), workspaces...)
 	result, err := RunAgent(ctx, RunAgentOptions{
 		Role:            role,
 		LLM:             s.llmFor(role),

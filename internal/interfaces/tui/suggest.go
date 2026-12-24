@@ -20,13 +20,17 @@ type CommandSpec struct {
 var commandSpecs = []CommandSpec{
 	{Name: "help", Usage: "/help", DescKey: "tui.cmd.help.desc"},
 	{Name: "new", Usage: "/new", DescKey: "tui.cmd.new.desc"},
-	{Name: "sessions", Usage: "/sessions", DescKey: "tui.cmd.sessions.desc"},
+	{Name: "sessions", Usage: "/sessions [--workspace <dir>] [--project <name>] [--task <query>]", DescKey: "tui.cmd.sessions.desc"},
 	{Name: "use", Usage: "/use <id>", DescKey: "tui.cmd.use.desc"},
 	{Name: "fork", Usage: "/fork", DescKey: "tui.cmd.fork.desc"},
 	{Name: "clone", Usage: "/clone", DescKey: "tui.cmd.clone.desc"},
 	{Name: "compact", Usage: "/compact [instructions]", DescKey: "tui.cmd.compact.desc"},
 	{Name: "knowledge", Usage: "/knowledge [query]", DescKey: "tui.cmd.knowledge.desc"},
 	{Name: "projects", Usage: "/projects", DescKey: "tui.cmd.projects.desc"},
+	{Name: "project", Usage: "/project [name|none]", DescKey: "tui.cmd.project.desc"},
+	{Name: "workspace", Usage: "/workspace [add|rm <dir>]", DescKey: "tui.cmd.workspace.desc"},
+	{Name: "favorite", Usage: "/favorite [add|rm <dir>]", DescKey: "tui.cmd.favorite.desc"},
+	{Name: "task", Usage: "/task <source> <ref> [title...]", DescKey: "tui.cmd.task.desc"},
 	{Name: "quit", Usage: "/quit", DescKey: "tui.cmd.quit.desc"},
 }
 

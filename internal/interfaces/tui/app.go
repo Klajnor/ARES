@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -870,7 +871,7 @@ func (a *fsApp) runCommand(cmd Command) {
 	case "new":
 		a.cmdNew()
 	case "sessions":
-		a.cmdSessions()
+		a.cmdSessions(cmd.Arg)
 	case "use":
 		if cmd.Arg != "" {
 			a.useSession(cmd.Arg)
@@ -881,6 +882,14 @@ func (a *fsApp) runCommand(cmd Command) {
 		a.cmdKnowledge(cmd.Arg)
 	case "projects":
 		a.cmdProjects()
+	case "project":
+		a.cmdProject(cmd.Arg)
+	case "workspace":
+		a.cmdWorkspace(cmd.Arg)
+	case "favorite":
+		a.cmdFavorite(cmd.Arg)
+	case "task":
+		a.cmdTask(cmd.Arg)
 	case "fork":
 		a.cmdFork()
 	case "clone":
@@ -1018,16 +1027,89 @@ func (a *fsApp) cmdCompact(instructions string) {
 	}()
 }
 
-// cmdSessions открывает список сессий в select-диалоге.
-func (a *fsApp) cmdSessions() {
-	sessions, err := a.rt.Storage.ListSessions()
+// sessionFilterError — ошибка разбора фильтра /sessions (токен и признак пропущенного значения).
+type sessionFilterError struct {
+	token        string
+	missingValue bool
+}
+
+func (e *sessionFilterError) Error() string { return e.token }
+
+// formatSessionFilterError — локализованный текст ошибки фильтра /sessions.
+func formatSessionFilterError(err error, lang string) string {
+	usage := i18n.T(lang, "tui.sessions.usage")
+	var fe *sessionFilterError
+	if errors.As(err, &fe) && fe.missingValue {
+		return i18n.T(lang, "tui.sessions.error.value", fe.token, usage)
+	}
+	return i18n.T(lang, "tui.sessions.error.flag", err.Error(), usage)
+}
+
+// parseSessionFilter разбирает аргументы фильтра /sessions:
+// пары --workspace/--project/--task (через пробел или «=»).
+func parseSessionFilter(arg string) (storage.SessionFilter, error) {
+	var f storage.SessionFilter
+	fields := strings.Fields(arg)
+	for i := 0; i < len(fields); i++ {
+		tok := fields[i]
+		name, value, has := strings.Cut(tok, "=")
+		switch name {
+		case "--workspace", "--project", "--task":
+			if !has {
+				if i+1 >= len(fields) {
+					return f, &sessionFilterError{token: tok, missingValue: true}
+				}
+				next := fields[i+1]
+				if strings.TrimSpace(next) == "" || strings.HasPrefix(next, "--") {
+					return f, &sessionFilterError{token: tok, missingValue: true}
+				}
+				i++
+				value = next
+			}
+			if strings.TrimSpace(value) == "" {
+				return f, &sessionFilterError{token: tok, missingValue: true}
+			}
+			switch name {
+			case "--workspace":
+				f.Workspace = value
+			case "--project":
+				f.Project = value
+			case "--task":
+				f.Task = value
+			}
+		default:
+			return f, &sessionFilterError{token: tok}
+		}
+	}
+	return f, nil
+}
+
+// cmdSessions открывает список сессий в select-диалоге; с аргументами — поиск по фильтру.
+func (a *fsApp) cmdSessions(arg string) {
+	var sessions []storage.Session
+	var err error
+	filtered := strings.TrimSpace(arg) != ""
+	if filtered {
+		filter, perr := parseSessionFilter(arg)
+		if perr != nil {
+			a.addBlock(block{kind: blockError, text: formatSessionFilterError(perr, a.lang)})
+			return
+		}
+		sessions, err = a.rt.Storage.SearchSessions(filter)
+	} else {
+		sessions, err = a.rt.Storage.ListSessions()
+	}
 	if err != nil {
 		a.addError(err)
 		return
 	}
+	if filtered && len(sessions) == 0 {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionsNotFound")})
+		return
+	}
 	items := make([]selectItem, 0, len(sessions))
 	for _, s := range sessions {
-		items = append(items, sessionItem(s))
+		items = append(items, sessionItem(a.rt.Storage, s))
 	}
 	a.openSelect(a.tr("tui.dlg.sessions.title"), items, a.onSessionPicked)
 }
@@ -1044,18 +1126,275 @@ func (a *fsApp) cmdSelectSession() {
 		if s.Role != a.rt.Primary {
 			continue
 		}
-		items = append(items, sessionItem(s))
+		items = append(items, sessionItem(a.rt.Storage, s))
 	}
 	a.openSelect(a.tr("tui.dlg.use.title"), items, a.onSessionPicked)
 }
 
-// sessionItem — элемент списка сессий: id + заголовок, роль и дата.
-func sessionItem(s storage.Session) selectItem {
+// sessionItem — элемент списка сессий: id + заголовок, роль, дата и связи
+// (проект, задача с заголовком/источником, эффективные workspaces).
+func sessionItem(store *storage.Store, s storage.Session) selectItem {
+	desc := fmt.Sprintf("%s · %s", s.Role, s.UpdatedAt)
+	if links := sessionLinksText(store, s); links != "" {
+		desc += " · " + links
+	}
 	return selectItem{
 		Label: s.ID + " — " + s.Title,
-		Desc:  fmt.Sprintf("%s · %s", s.Role, s.UpdatedAt),
+		Desc:  desc,
 		Value: s.ID,
 	}
+}
+
+// requireSession возвращает id активной сессии или добавляет ошибку об отсутствии сессии.
+func (a *fsApp) requireSession(key string) (string, bool) {
+	if a.current == nil {
+		a.addBlock(block{kind: blockError, text: a.tr(key)})
+		return "", false
+	}
+	return a.current.ID, true
+}
+
+// cmdProject привязывает проект (имя или диалог выбора) либо отвязывает его.
+func (a *fsApp) cmdProject(arg string) {
+	id, ok := a.requireSession("tui.project.noSession")
+	if !ok {
+		return
+	}
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		projects, err := a.rt.Storage.ListProjects()
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		items := make([]selectItem, 0, len(projects)+1)
+		for _, p := range projects {
+			items = append(items, selectItem{
+				Label: p.Name,
+				Desc:  strings.TrimSpace(p.VCS + " · " + strings.Join(p.Paths, "; ")),
+				Value: p.Name,
+			})
+		}
+		items = append(items, selectItem{
+			Label: a.tr("tui.project.none"),
+			Desc:  a.tr("tui.project.detachDesc"),
+			Value: "",
+		})
+		a.openSelect(a.tr("tui.dlg.project.select.title"), items, func(res DialogResult) {
+			if !res.Accepted {
+				return
+			}
+			a.applySessionProject(id, res.Value)
+		})
+		return
+	}
+	if strings.EqualFold(arg, "none") || arg == "-" {
+		arg = ""
+	}
+	a.applySessionProject(id, arg)
+}
+
+func (a *fsApp) applySessionProject(id, name string) {
+	updated, err := a.rt.Storage.SetSessionProject(id, name)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if updated == nil {
+		return
+	}
+	a.current = updated
+	if strings.TrimSpace(name) == "" {
+		text := a.tr("tui.project.detached")
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+		return
+	}
+	text := a.tr("tui.project.selected", updated.Project)
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
+}
+
+// normalizeWorkspaceDisplay возвращает абсолютный очищенный путь для показа в статусе.
+func normalizeWorkspaceDisplay(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if abs, err := filepath.Abs(raw); err == nil {
+		return filepath.Clean(abs)
+	}
+	return raw
+}
+
+// cmdWorkspace показывает явные и эффективные workspaces, добавляет или удаляет каталог.
+func (a *fsApp) cmdWorkspace(arg string) {
+	id, ok := a.requireSession("tui.workspace.noSession")
+	if !ok {
+		return
+	}
+	arg = strings.TrimSpace(arg)
+	if arg == "" || strings.EqualFold(arg, "list") {
+		a.showWorkspaceInfo(id)
+		return
+	}
+	sub, rest, _ := strings.Cut(arg, " ")
+	rest = strings.TrimSpace(rest)
+	switch strings.ToLower(sub) {
+	case "add":
+		if rest == "" {
+			a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
+			return
+		}
+		updated, err := a.rt.Storage.AddSessionWorkspace(id, rest)
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if updated != nil {
+			a.current = updated
+		}
+		text := a.tr("tui.workspace.added", normalizeWorkspaceDisplay(rest))
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+	case "rm":
+		if rest == "" {
+			a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
+			return
+		}
+		updated, removed, err := a.rt.Storage.RemoveSessionWorkspace(id, rest)
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if updated != nil {
+			a.current = updated
+		}
+		if !removed {
+			text := a.tr("tui.workspace.notAttached", rest)
+			a.status = text
+			a.addBlock(block{kind: blockError, text: text})
+			return
+		}
+		text := a.tr("tui.workspace.removed", rest)
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+	default:
+		a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
+	}
+}
+
+func (a *fsApp) showWorkspaceInfo(id string) {
+	session, err := a.rt.Storage.GetSession(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if session != nil {
+		a.current = session
+	}
+	explicit := []string{}
+	if a.current != nil {
+		explicit = a.current.Workspaces
+	}
+	effective, err := a.rt.Storage.EffectiveWorkspaces(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	a.openInfo(a.tr("tui.dlg.workspace.title"), FormatWorkspaces(explicit, effective, a.lang))
+}
+
+// cmdFavorite показывает избранные каталоги, добавляет или удаляет их (сессия не нужна).
+func (a *fsApp) cmdFavorite(arg string) {
+	arg = strings.TrimSpace(arg)
+	if arg == "" || strings.EqualFold(arg, "list") {
+		favs, err := a.rt.Storage.ListFavorites()
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		a.openInfo(a.tr("tui.dlg.favorite.title"), FormatFavorites(favs, a.lang))
+		return
+	}
+	sub, rest, _ := strings.Cut(arg, " ")
+	rest = strings.TrimSpace(rest)
+	switch strings.ToLower(sub) {
+	case "add":
+		if rest == "" {
+			a.addBlock(block{kind: blockError, text: a.tr("tui.favorite.usage")})
+			return
+		}
+		added, err := a.rt.Storage.AddFavorite(rest)
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		text := a.tr("tui.favorite.added", added)
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+	case "rm":
+		if rest == "" {
+			a.addBlock(block{kind: blockError, text: a.tr("tui.favorite.usage")})
+			return
+		}
+		removed, err := a.rt.Storage.RemoveFavorite(rest)
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if !removed {
+			a.addBlock(block{kind: blockError, text: a.tr("tui.favorite.notFound", rest)})
+			return
+		}
+		text := a.tr("tui.favorite.removed", rest)
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+	default:
+		a.addBlock(block{kind: blockError, text: a.tr("tui.favorite.usage")})
+	}
+}
+
+// cmdTask привязывает задачу трекера (/task <source> <ref> [title...]) или отвязывает (/task none).
+func (a *fsApp) cmdTask(arg string) {
+	id, ok := a.requireSession("tui.task.noSession")
+	if !ok {
+		return
+	}
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.task.usage")})
+		return
+	}
+	if strings.EqualFold(arg, "none") {
+		updated, err := a.rt.Storage.SetSessionTask(id, "")
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if updated != nil {
+			a.current = updated
+		}
+		text := a.tr("tui.task.detached")
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+		return
+	}
+	fields := strings.Fields(arg)
+	if len(fields) < 2 {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.task.usage")})
+		return
+	}
+	source, ref := fields[0], fields[1]
+	title := strings.Join(fields[2:], " ")
+	task, err := a.rt.Storage.SetSessionTrackerTask(id, source, ref, title, "")
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if updated, err := a.rt.Storage.GetSession(id); err == nil && updated != nil {
+		a.current = updated
+	}
+	text := a.tr("tui.task.linked", task.Source, task.SourceRef, task.Title)
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
 }
 
 // onSessionPicked переключает сессию на выбранную в диалоге.

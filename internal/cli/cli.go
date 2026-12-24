@@ -97,6 +97,10 @@ func Run(args []string) int {
 		return runSetup(args[1:], rootDir, settingsDir)
 	case "projects":
 		return runProjects(args[1:], rootDir, settingsDir)
+	case "sessions":
+		return runSessions(args[1:], rootDir, settingsDir)
+	case "favorites":
+		return runFavorites(args[1:], rootDir, settingsDir)
 	case "trial":
 		return runTrial(args[1:])
 	default:
