@@ -32,6 +32,7 @@ func BuildTools() []tools.Tool {
 	list = append(list, builtin.WebFetchTool())
 	list = append(list, builtin.ProjectsTools()...)
 	list = append(list, builtin.GoSDKTool())
+	list = append(list, builtin.EvolutionSetupTool())
 	list = append(list, integrations.ListTool())
 	seen := map[string]bool{"delegate": true}
 	for _, tool := range list {
@@ -168,13 +169,13 @@ type Runtime struct {
 // New собирает рантайм: конфиг, роли, тулы, хранилище, проекты/workspace.
 // .env должен быть уже загружен вызывающим из каталога настроек (config.LoadSettingsDotEnv); мастер настройки запускают интерфейсы.
 func New(opts Options) (*Runtime, error) {
-	rootDir := strings.TrimSpace(opts.RootDir)
-	if rootDir == "" {
-		rootDir = config.FindRootDir()
-	}
 	env := opts.Env
 	if env == nil {
 		env = config.OSEnv()
+	}
+	rootDir := strings.TrimSpace(opts.RootDir)
+	if rootDir == "" {
+		rootDir = config.ResolveRootDir(env)
 	}
 	settingsDir := strings.TrimSpace(opts.SettingsDir)
 	if settingsDir == "" {

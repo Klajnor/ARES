@@ -33,6 +33,7 @@
         "web_fetch",
         "projects_list",
         "go_sdk",
+        "evolution_setup",
         "shell_exec",
         "knowledge_read",
         "knowledge_search",

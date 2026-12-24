@@ -34,6 +34,15 @@ func TestGoSDKToolStatusAndRoleChecks(t *testing.T) {
 	if status["expected_binary"] != sdk.BinaryPath(sdk.DefaultInstallDir()) {
 		t.Errorf("expected_binary = %v, want %v", status["expected_binary"], sdk.BinaryPath(sdk.DefaultInstallDir()))
 	}
+	if status["expected_sdk_dir"] != sdk.DefaultSDKDir() {
+		t.Errorf("expected_sdk_dir = %v, want %v", status["expected_sdk_dir"], sdk.DefaultSDKDir())
+	}
+	if _, ok := status["suitable"]; !ok {
+		t.Errorf("status без поля suitable: %v", status)
+	}
+	if _, ok := status["required"]; !ok {
+		t.Errorf("status без поля required: %v", status)
+	}
 
 	// reviewer может status, но не install
 	revCtx := tctx
@@ -52,8 +61,8 @@ func TestGoSDKToolStatusAndRoleChecks(t *testing.T) {
 		t.Error("пустое действие должно быть ошибкой")
 	}
 
-	// install при уже установленном Go → already_installed без сети
-	if det.Found {
+	// install при подходящем уже установленном Go → already_installed без сети
+	if det.Found && det.Suitable {
 		out, err := tool.Execute(ctx, map[string]any{"action": "install"}, tctx)
 		if err != nil {
 			t.Fatalf("install (already installed): %v", err)
@@ -62,7 +71,7 @@ func TestGoSDKToolStatusAndRoleChecks(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &res); err != nil {
 			t.Fatalf("install ответ не JSON: %v", err)
 		}
-		if res["status"] != "already_installed" || res["found"] != true {
+		if res["status"] != "already_installed" || res["found"] != true || res["suitable"] != true {
 			t.Errorf("install при наличии Go = %v", res)
 		}
 	}

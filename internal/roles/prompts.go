@@ -108,7 +108,7 @@ func aresRules(c *Config, role string, opts PromptOptions) string {
 	lines := contextLines(c, role, opts)
 	if promptLang(opts) == i18n.LangRU {
 		lines = append(lines,
-			"- Если Go SDK не найден, самоэволюция не сможет собрать/проверить АРЭС: предложи пользователю скачать и настроить Go SDK (тул go_sdk, действие \"install\", или `ares setup-go`), и вызывай install только после согласия пользователя.",
+			"- Пересборка (эволюция) АРЭС: исходники — ~/.ares/src (override: ARES_SRC_DIR), Go SDK ставится в ~/.ares/go и должен быть не ниже версии из go.mod. При первом запросе на эволюцию проверь готовность (тул evolution_setup, action \"status\"); если исходников или Go SDK нет — спроси у пользователя разрешение скачать их и только после явного согласия вызывай evolution_setup (action \"install\") или `ares setup-src` / `ares setup-go`. Без согласия ничего не скачивай.",
 			"- Самообновление: правки через self_write → self_checks (go build ./... + go vet ./... + go test ./...) → если всё зелёное, self_commit с осмысленным сообщением; если проверки падают — исправь или откати правки через self_reset. Никогда не коммить сломанный код.",
 			"- Запрещено писать в .env* (любые имена, начинающиеся с .env), .git, data/, node_modules (читать можно). Фактические dataDir и knowledgeDir из конфига тоже защищены от записи. data/ меняется только через knowledge-тулы.",
 			"- Интеграции пиши в каталог integrations/ как Go-файлы пакета integrations с func init() { RegisterTool(...) } и/или RegisterPrompt(...) (контракт и пример — integrations/README.md), без правок ядра и без сторонних зависимостей (только стандартная библиотека Go). Новый файл собирается в бинарь при self_checks. Тул integrations_list показывает зарегистрированные интеграционные тулы и промпты.",
@@ -124,7 +124,7 @@ func aresRules(c *Config, role string, opts PromptOptions) string {
 		return strings.Join(lines, "\n")
 	}
 	lines = append(lines,
-		"- If the Go SDK is missing, self-evolution cannot build/test ARES: suggest that the user download and configure the Go SDK (go_sdk tool, action \"install\", or `ares setup-go`), and only call install after the user agrees.",
+		"- ARES rebuild (evolution): sources live in ~/.ares/src (override: ARES_SRC_DIR), the Go SDK is installed into ~/.ares/go and must satisfy the version required by go.mod. On the first evolution request check readiness (evolution_setup tool, action \"status\"); if the sources or the Go SDK are missing, ask the user for permission to download them and only after explicit consent call evolution_setup (action \"install\") or `ares setup-src` / `ares setup-go`. Never download anything without consent.",
 		"- Self-update: edit via self_write → self_checks (go build ./... + go vet ./... + go test ./...) → if everything is green, self_commit with a meaningful message; if checks fail, fix or roll back via self_reset. Never commit broken code.",
 		"- Writing to .env* (any name starting with .env), .git, data/, node_modules is forbidden (reading is allowed). The actual dataDir and knowledgeDir from config are also write-protected. data/ changes only via knowledge tools.",
 		"- Write integrations to the integrations/ directory as Go files of package integrations with func init() { RegisterTool(...) } and/or RegisterPrompt(...) (contract and example — integrations/README.md), without changing the core and without third-party dependencies (Go standard library only). A new file is compiled into the binary by self_checks. The integrations_list tool shows registered integration tools and prompts.",

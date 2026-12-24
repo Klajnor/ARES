@@ -33,10 +33,13 @@ var maxExtractSize int64 = 2 << 30
 
 // InstallOptions — параметры установки Go SDK.
 type InstallOptions struct {
-	// Version — версия ("1.27.5" или "go1.27.5"); пусто = последний стабильный релиз.
+	// Version — версия ("1.27.5", "go1.27.5" или префикс "1.27"/"go1.27" — самый старший
+	// стабильный релиз ветки); пусто = последний стабильный релиз.
 	Version string
 	// Dir — каталог установки (внутри появится go/bin/go); пусто = DefaultInstallDir().
 	Dir string
+	// RootDir — корень ARES для определения требуемой версии из go.mod (Ensure/подстановка Version).
+	RootDir string
 	// AddPath — добавить <dir>/go/bin в пользовательский PATH (Windows: PowerShell SetEnvironmentVariable; Unix: только инструкция).
 	AddPath bool
 	// BaseURL — базовый URL загрузок (default https://go.dev/dl); инъекция для тестов/зеркал.
@@ -159,12 +162,67 @@ func (r downloadRelease) fileFor(osName, arch string) *downloadFile {
 	return nil
 }
 
+// compareVersions сравнивает версии по числовым компонентам: >0 — a старше b.
+func compareVersions(a, b string) int {
+	an, bn := versionNumbers(a), versionNumbers(b)
+	for i := 0; i < len(an) || i < len(bn); i++ {
+		var av, bv int
+		if i < len(an) {
+			av = an[i]
+		}
+		if i < len(bn) {
+			bv = bn[i]
+		}
+		if av != bv {
+			if av > bv {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
+}
+
+// bestPrefixRelease выбирает самый старший релиз ветки prefix ("go1.27" → go1.27.5, go1.27.4, ...)
+// с архивом для os/arch; стабильные релизы предпочтительнее нестабильных.
+func bestPrefixRelease(releases []downloadRelease, prefix, osName, arch string) (*downloadRelease, *downloadFile) {
+	lower := strings.ToLower(prefix)
+	var best *downloadRelease
+	var bestFile *downloadFile
+	for i := range releases {
+		r := &releases[i]
+		v := strings.ToLower(strings.TrimSpace(r.Version))
+		if v != lower && !strings.HasPrefix(v, lower+".") {
+			continue
+		}
+		file := r.fileFor(osName, arch)
+		if file == nil {
+			continue
+		}
+		if best == nil {
+			best, bestFile = r, file
+			continue
+		}
+		if r.Stable != best.Stable {
+			if r.Stable {
+				best, bestFile = r, file
+			}
+			continue
+		}
+		if compareVersions(r.Version, best.Version) > 0 {
+			best, bestFile = r, file
+		}
+	}
+	return best, bestFile
+}
+
 func selectRelease(releases []downloadRelease, wantVersion, osName, arch string) (*downloadRelease, *downloadFile, error) {
 	want := strings.TrimSpace(wantVersion)
-	if want != "" && !strings.HasPrefix(want, "go") {
+	if want != "" && !strings.HasPrefix(strings.ToLower(want), "go") {
 		want = "go" + want
 	}
 	if want != "" {
+		// точное совпадение версии
 		for i := range releases {
 			if releases[i].Version == want {
 				file := releases[i].fileFor(osName, arch)
@@ -173,6 +231,10 @@ func selectRelease(releases []downloadRelease, wantVersion, osName, arch string)
 				}
 				return &releases[i], file, nil
 			}
+		}
+		// префиксная версия ("1.27" / "go1.27"): самый старший стабильный релиз этой ветки
+		if rel, file := bestPrefixRelease(releases, want, osName, arch); rel != nil {
+			return rel, file, nil
 		}
 		return nil, nil, sdkErr("sdk.error.versionNotFound", wantVersion)
 	}
@@ -293,12 +355,15 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 	return result, nil
 }
 
-// Ensure: если Go SDK уже найден и !force — возвращает его (запрошенная opts.Version при этом
-// игнорируется: уже установленный Go не переустанавливается); переустановка — только с force=true
-// (в CLI: ares setup-go --force; тул go_sdk install при найденном Go возвращает already_installed).
+// Ensure: без force — если найден ПОДХОДЯЩИЙ Go (версия >= требования из go.mod корня opts.RootDir),
+// возвращает его (AlreadyInstalled=true); если найден неподходящий Go или Go нет — устанавливает
+// подходящую версию в opts.Dir (по умолчанию DefaultInstallDir() = ~/.ares → ~/.ares/go).
+// Если opts.Version не задана, а требование из go.mod известно, ставится версия ветки требования
+// (например "1.27" → самый старший стабильный go1.27.x). force=true — установка как раньше.
 func Ensure(ctx context.Context, opts InstallOptions, force bool) (InstallResult, Detection, error) {
+	required := RequiredVersionFor(opts.RootDir)
 	if !force {
-		if det := Detect(); det.Found {
+		if det := DetectFor(opts.RootDir); det.Found && det.Suitable {
 			dir := filepath.Dir(filepath.Dir(filepath.Dir(det.Path)))
 			return InstallResult{
 				Version:          det.Version,
@@ -309,11 +374,16 @@ func Ensure(ctx context.Context, opts InstallOptions, force bool) (InstallResult
 			}, det, nil
 		}
 	}
+	if strings.TrimSpace(opts.Version) == "" && required != "" {
+		opts.Version = required
+	}
 	res, err := Install(ctx, opts)
 	if err != nil {
 		return InstallResult{}, Detection{}, err
 	}
-	return res, Detection{Found: true, Path: res.GoPath, Version: res.Version, Source: "installed"}, nil
+	det := Detection{Found: true, Path: res.GoPath, Version: res.Version, Source: "installed"}
+	det.fillRequirement(required)
+	return res, det, nil
 }
 
 // normalizePathEntry приводит запись пути к ключу сравнения (тонкая обёртка над gobin.NormalizePathEntry).

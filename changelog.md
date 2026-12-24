@@ -5,6 +5,163 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Концепция пересборки: исходники в ~/.ares/src, Go SDK в ~/.ares/go, проверка и согласие при первом запросе эволюции
+## 2026-12-24 — Rebuild concept: sources in ~/.ares/src, Go SDK in ~/.ares/go, readiness check and user consent on the first evolution request
+
+### Русский
+- **Исходники АРЭС** (новый `internal/srcfetch`): `Status` (каталог, наличие, git-репозиторий, `go.mod`
+  `module ares`), `DistributionURL` (`ARES_SRC_URL` → `buildinfo.Resolve(...).Distribution` из
+  `ARES_GITHUB_REPO`/remote origin; `owner/repo` → `https://github.com/owner/repo.git`, git URL/`file://`/
+  локальный путь — как есть) и `Install` (`git clone` в каталог исходников, 600 с, `GIT_TERMINAL_PROMPT=0`).
+  Каталог по умолчанию — `~/.ares/src` (`config.SrcDir`: `ARES_SRC_DIR` → `<каталог настроек>/src`, т.е.
+  `ARES_HOME`/`~/.ares` + `/src`). Уже существующий репозиторий АРЭС — `already_present` (идемпотентно),
+  непустой чужой каталог — ошибка. Клон идёт через `selfupdate.RunProcessEnv` с `GIT_TERMINAL_PROMPT=0`
+  (приватный/недоступный URL не зависает на запросе логина) во временный каталог-сосед
+  `<dir>.tmp-<pid>-<nano>` и переименовывается в `<dir>` только после проверки `module ares`; при ошибке удаляется
+  только этот временный каталог, так что чужой/параллельно созданный `<dir>` не теряется;
+  URL в выводе и ошибках маскируется.
+- **Go SDK в ~/.ares/go** (`internal/gobin`, `internal/sdk`): каталог установки по умолчанию стал одинаковым
+  на всех ОС — `~/.ares` (бинарник `~/.ares/go/bin/go(.exe)`); переопределяется `ARES_GO_SDK_DIR` (родитель
+  каталога `go/`) и `ARES_HOME`. Прежние места установки (`%USERPROFILE%sdk\go\bin\go.exe` на Windows,
+  `~/.ares/sdk/go/bin/go`) остались в `Candidates()` как legacy и по-прежнему обнаруживаются, но по
+  умолчанию SDK теперь ставится в `~/.ares/go`.
+- **Требование версии Go из go.mod** (`internal/sdk`): `RequiredVersion(rootDir)` читает директиву
+  `go X.Y[.Z]` из `go.mod`; `VersionAtLeast(have, want)` сравнивает по числовым компонентам (суффиксы
+  `rc1`/`beta`/`devel` отбрасываются); `Detection` получил поля `Suitable`/`Required`, появились
+  `DetectFor(rootDir)` (первый ПОДХОДЯЩИЙ Go: PATH → стандартные места; если подходящего нет, возвращается
+  найденный неподходящий с `Suitable=false`) и `Status(rootDir)` (`SDKStatus`: `found`, `suitable`, `path`,
+  `version`, `source`, `required`, `install_dir`, `sdk_dir`, `expected_binary`). `selectRelease` понимает
+  версию-префикс (`1.27`/`go1.27` → самый старший стабильный релиз ветки), `Ensure`/`ares setup-go`/
+  тул `go_sdk` при найденном неподходящем Go ставят нужную версию в `~/.ares/go` (подходящий Go не
+  переустанавливается, `--force` работает как раньше). `RequiredVersionFor(rootDir)` берёт требование из
+  `go.mod` корня АРЭС, а если его нет (запуск бинарником вне репозитория) — из `go.mod` каталога
+  исходников (`~/.ares/src`); её используют `Detect`/`DetectFor`/`Status`/`Ensure`.
+- **Единая проверка пересборки** (новый `internal/evolve`): `Check(ctx, rootDir)` →
+  `{ready, missing, sources{dir,present,is_repo,url,url_known}, sdk{...}}`; исходники считаются на месте,
+  если АРЭС уже работает из репозитория АРЭС или `~/.ares/src` содержит `module ares`; готовность =
+  исходники + подходящий Go SDK. `PromptLine(lang)` — компактная RU/EN-строка о готовности для
+  runtime-блока промптов, `Install(ctx, rootDir, component)` — `sources` | `sdk` | `all` (с примечанием о
+  перезапуске после клонирования исходников).
+- **Тул `evolution_setup`** (`internal/tools/builtin/evolution_setup.go`): `action "status"` — JSON
+  готовности (всем ролям), `action "install"` с `component` (`sources`/`sdk`/`all`, по умолчанию `all`) —
+  только после явного согласия пользователя; `reviewer` может только `status` (install отклоняется в
+  туле). Тул зарегистрирован в `app.BuildTools`, `roles.BuiltinToolNames` и в списке read-тулов, поэтому
+  доступен всем ролям.
+- **CLI**: `ares setup-src [--dir <dir>]` клонирует исходники АРЭС в `~/.ares/src` (или `--dir`) и печатает
+  напоминание перезапустить АРЭС/начать новую сессию; `ares setup-go` и `go_sdk install` учитывают
+  требование `go.mod` (при найденном неподходящем Go выводят сообщение и ставят нужную версию).
+  Справка `--help` и usage обновлены (RU+EN).
+- **`ares doctor`**: блок `go_sdk` стал `SDKStatus` (`suitable`, `required`, `install_dir`, `sdk_dir`,
+  `expected_binary`), добавлен блок `sources` (`dir`, `present`, `is_repo`); в текстовом выводе — строки
+  «требуется Go >= X; SDK ставится в ~/.ares/go» и «Исходники: <dir> — найдены/не найдены». Отсутствие
+  исходников НЕ критично (только подсказка `ares setup-src`); критичны отсутствие/неподходящесть Go SDK,
+  отсутствие git и невалидные роли. Go ищется через `sdk.DetectFor(rootDir)` (инъекция `doctorDetectGo`) — тот же
+  первый ПОДХОДЯЩИЙ Go, что у `evolve.Check`/`go_sdk`/`evolution_setup`, поэтому после `ares setup-go` doctor не остаётся
+  красным из-за старого Go в PATH; требуемая версия — из `sdk.RequiredVersionFor(rootDir)`. Для неопределённого
+  требования есть отдельные сообщения `doctor.goMissingNoReq`/`doctor.goUnsuitableNoReq`/`doctor.goRequiredNoReq`
+  (без «Go >= не определено»). Все новые сообщения локализованы (RU+EN).
+- **Корень АРЭС** (`internal/config/root.go`): `SrcDir(env)` и `ResolveRootDir(env)`; порядок поиска корня:
+  вверх от cwd до `go.mod` `module ares` → вверх от каталога бинарника → `~/.ares/src` (если это репозиторий
+  АРЭС) → cwd. `FindRootDir()` = `ResolveRootDir(OSEnv())`; вызовы в `app`, `cli`, `tui`, `trial`
+  обновлены — собранный бинарь вне репозитория подхватывает скачанные исходники.
+- **Промпты ролей**: runtime-блок всех ролей вместо строки о Go SDK содержит строку о готовности пересборки
+  (каталог исходников, найденный Go SDK с версией и требованием из go.mod, каталог установки SDK), а при
+  неготовности — требование при первом запросе на эволюцию проверить готовность (`evolution_setup`,
+  `status`) и спросить у пользователя разрешение скачать недостающее; без явного согласия ничего не
+  скачивать. Инструкции в `internal/roles/prompts.go` (RU+EN) переписаны под новую концепцию.
+- **Окружение**: новые `ARES_SRC_DIR` (каталог исходников, по умолчанию `~/.ares/src`) и `ARES_SRC_URL`
+  (git URL/`file://`/локальный путь репозитория исходников); `ARES_HOME` теперь влияет и на каталог
+  установки Go SDK, `ARES_GO_SDK_DIR` — по-прежнему родитель каталога `go/`.
+- **Документация**: `readme.md` (RU+EN), `AGENTS.md` и справка `--help` — пути `~/.ares/src` и
+  `~/.ares/go`, требуемая версия Go, порядок `setup-src`/`setup-go`/`evolution_setup`, проверка готовности
+  и согласие пользователя при первом запросе эволюции, обновлённые поля `doctor`; устаревшие утверждения о
+  дефолте `%USERPROFILE%\sdk`/`~/.ares/sdk` заменены на «только обнаружение legacy-установок».
+- **Тесты**: `internal/config/root_test.go` (`SrcDir`, порядок `ResolveRootDir`), `internal/srcfetch/srcfetch_test.go`
+  (клонирование локального репозитория и идемпотентность, непустой чужой каталог, плохой URL с уборкой
+  каталога, репозиторий без `module ares`, `DistributionURL` из env/buildinfo, статус отсутствующего
+  каталога), `internal/evolve/evolve_test.go` (`Check` в репозитории/вне его/без исходников/с
+  недостижимым требованием Go, `PromptLine` в готовом и неготовом состоянии, `Install` исходников,
+  неизвестный компонент), `internal/sdk/version_test.go` (`RequiredVersion`, `VersionAtLeast`, префиксный
+  выбор релиза, `DetectFor` со старым Go и без Go, `Ensure` ставит требуемую версию при старом Go),
+  `internal/tools/builtin/evolution_setup_test.go` (JSON статуса, установка исходников), обновлены тесты
+  `gobin`, `cli`, `sdk`, `go_sdk`, `agent` (матрица ролей с `evolution_setup`).
+
+### English
+- **ARES sources** (new `internal/srcfetch`): `Status` (dir, presence, git repository, `go.mod` with
+  `module ares`), `DistributionURL` (`ARES_SRC_URL` → `buildinfo.Resolve(...).Distribution` from
+  `ARES_GITHUB_REPO`/origin remote; `owner/repo` → `https://github.com/owner/repo.git`, git URL/`file://`/
+  local path used as-is) and `Install` (`git clone` into the sources dir, 600 s, `GIT_TERMINAL_PROMPT=0`).
+  The default dir is `~/.ares/src` (`config.SrcDir`: `ARES_SRC_DIR` → `<settings dir>/src`, i.e.
+  `ARES_HOME`/`~/.ares` + `/src`). An existing ARES repository → `already_present` (idempotent), a non-empty
+  foreign dir → error. The clone runs via `selfupdate.RunProcessEnv` with `GIT_TERMINAL_PROMPT=0` (a
+  private/unreachable URL never waits for console credentials) into a unique sibling temp dir
+  `<dir>.tmp-<pid>-<nano>` and is renamed to `<dir>` only after the `module ares` check; on failure only that
+  temp dir is removed, so a foreign or concurrently created `<dir>` is never deleted; URLs are masked in
+  output and errors.
+- **Go SDK in ~/.ares/go** (`internal/gobin`, `internal/sdk`): the default install dir is now the same on all
+  OSes — `~/.ares` (binary `~/.ares/go/bin/go(.exe)`); overridden by `ARES_GO_SDK_DIR` (parent of `go/`) and
+  `ARES_HOME`. The previous locations (`%USERPROFILE%\sdk\go\bin\go.exe` on Windows, `~/.ares/sdk/go/bin/go`)
+  stay in `Candidates()` as legacy and are still detected, but by default the SDK is installed into
+  `~/.ares/go`.
+- **Go version requirement from go.mod** (`internal/sdk`): `RequiredVersion(rootDir)` reads the `go X.Y[.Z]`
+  directive from `go.mod`; `VersionAtLeast(have, want)` compares numeric components (`rc1`/`beta`/`devel`
+  suffixes are dropped); `Detection` gained `Suitable`/`Required`, plus new `DetectFor(rootDir)` (the first
+  SUITABLE Go: PATH → standard locations; when none is suitable the found one is returned with
+  `Suitable=false`) and `Status(rootDir)` (`SDKStatus`: `found`, `suitable`, `path`, `version`, `source`,
+  `required`, `install_dir`, `sdk_dir`, `expected_binary`). `RequiredVersionFor(rootDir)` resolves the
+  requirement from the `go.mod` of the ARES root and falls back to the `go.mod` of the sources dir
+  (`~/.ares/src`) when the root has none (a binary running outside the repository); `Detect`/`DetectFor`/
+  `Status`/`Ensure` use it. `selectRelease` accepts a prefix version
+  (`1.27`/`go1.27` → the newest stable release of that branch); `Ensure`/`ares setup-go`/the `go_sdk` tool
+  install the required version into `~/.ares/go` when the found Go is unsuitable (a suitable Go is never
+  reinstalled, `--force` works as before).
+- **Single rebuild readiness check** (new `internal/evolve`): `Check(ctx, rootDir)` →
+  `{ready, missing, sources{dir,present,is_repo,url,url_known}, sdk{...}}`; sources count as present when ARES
+  already runs from the ARES repository or `~/.ares/src` contains `module ares`; readiness = sources + a
+  suitable Go SDK. `PromptLine(lang)` is the compact RU/EN readiness line for the prompt runtime block,
+  `Install(ctx, rootDir, component)` takes `sources` | `sdk` | `all` (with a restart note after cloning the
+  sources).
+- **`evolution_setup` tool** (`internal/tools/builtin/evolution_setup.go`): `action "status"` returns the
+  readiness JSON (all roles), `action "install"` with `component` (`sources`/`sdk`/`all`, default `all`) only
+  after explicit user consent; `reviewer` may only use `status` (install is rejected in the tool). The tool is
+  registered in `app.BuildTools`, `roles.BuiltinToolNames` and the read-tools list, so every role has it.
+- **CLI**: `ares setup-src [--dir <dir>]` clones the ARES sources into `~/.ares/src` (or `--dir`) and prints a
+  note to restart ARES / start a new session; `ares setup-go` and `go_sdk install` honor the `go.mod`
+  requirement (an unsuitable found Go is reported and the required version is installed). `--help` and usage
+  updated (RU+EN).
+- **`ares doctor`**: the `go_sdk` block is now `SDKStatus` (`suitable`, `required`, `install_dir`, `sdk_dir`,
+  `expected_binary`) and a `sources` block (`dir`, `present`, `is_repo`) was added; the text output shows
+  "Go >= X required; the SDK is installed into ~/.ares/go" and "Sources: <dir> — found/not found". Missing
+  sources are NOT critical (only a hint to run `ares setup-src`); critical are a missing/unsuitable Go SDK,
+  missing git and an invalid roles config. All new messages are localized (RU+EN).
+- **ARES root** (`internal/config/root.go`): `SrcDir(env)` and `ResolveRootDir(env)`; root lookup order: up
+  from cwd for `go.mod` with `module ares` → up from the executable dir → `~/.ares/src` (if it is an ARES
+  repository) → cwd. `FindRootDir()` = `ResolveRootDir(OSEnv())`; calls in `app`, `cli`, `tui`, `trial` were
+  updated, so a binary outside the repository picks up the downloaded sources.
+- **Role prompts**: the runtime block of every role now carries a rebuild readiness line (sources dir, the
+  found Go SDK with its version and the go.mod requirement, the SDK install dir) and, when not ready, a rule
+  to check readiness on the first evolution request (`evolution_setup`, `status`) and ask the user for
+  permission to download what is missing; never download anything without explicit consent. The instructions
+  in `internal/roles/prompts.go` (RU+EN) were rewritten for the new concept.
+- **Environment**: new `ARES_SRC_DIR` (sources dir, default `~/.ares/src`) and `ARES_SRC_URL` (git URL/
+  `file://`/local path of the sources repository); `ARES_HOME` now also drives the Go SDK install dir, while
+  `ARES_GO_SDK_DIR` remains the parent of `go/`.
+- **Docs**: `readme.md` (RU+EN), `AGENTS.md` and `--help` — `~/.ares/src` and `~/.ares/go` paths, the required
+  Go version, the `setup-src`/`setup-go`/`evolution_setup` flow, the readiness check and user consent on the
+  first evolution request, updated `doctor` fields; stale claims about the `%USERPROFILE%\sdk`/`~/.ares/sdk`
+  default were replaced with "legacy installations are only detected".
+- **Tests**: `internal/config/root_test.go` (`SrcDir`, `ResolveRootDir` order),
+  `internal/srcfetch/srcfetch_test.go` (cloning a local repository and idempotency, non-empty foreign dir, bad
+  URL with dir cleanup, repository without `module ares`, `DistributionURL` from env/buildinfo, status of a
+  missing dir), `internal/evolve/evolve_test.go` (`Check` inside/outside the repository/without sources/with
+  an unreachable Go requirement, `PromptLine` ready and not ready, `Install` of sources, unknown component),
+  `internal/sdk/version_test.go` (`RequiredVersion`, `VersionAtLeast`, prefix release selection, `DetectFor`
+  with an old Go and with no Go, `Ensure` installing the required version when the found Go is old),
+  `internal/tools/builtin/evolution_setup_test.go` (status JSON, sources install); updated tests: `gobin`,
+  `cli`, `sdk`, `go_sdk`, `agent` (role matrix with `evolution_setup`).
+
+---
+
 ## 2026-12-24 — Полноэкранный TUI (этап 2a/2b): правки по ревью, раунд 1 — перенос первой строки ответа ассистента, входная кодовая страница Windows, санитизация событий
 ## 2026-12-24 — Fullscreen TUI (stage 2a/2b): review fixes, round 1 — assistant block first line wrapping, Windows console input code page, event sanitization
 

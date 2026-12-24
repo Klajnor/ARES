@@ -160,23 +160,25 @@ func TestDefaultInstallDirEnvOverrideAndBinaryPath(t *testing.T) {
 }
 
 func TestDefaultInstallDirLayout(t *testing.T) {
+	// Изоляция от реального домашнего каталога: по умолчанию Go SDK ставится в ~/.ares/go
+	// (GOROOT=~/.ares/go, бинарник ~/.ares/go/bin/go(.exe)) на всех ОС.
+	home := t.TempDir()
 	t.Setenv("ARES_GO_SDK_DIR", "")
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	t.Setenv("ARES_HOME", "")
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	if resolved, err := os.UserHomeDir(); err != nil || resolved == "" {
 		t.Skip("нет домашнего каталога")
 	}
 	dir := DefaultInstallDir()
 	bin := BinaryPath(dir)
-	var wantDir, wantBin string
-	if runtime.GOOS == "windows" {
-		wantDir = filepath.Join(home, "sdk")
-		wantBin = filepath.Join(home, "sdk", "go", "bin", "go.exe")
-	} else {
-		wantDir = filepath.Join(home, ".ares", "sdk")
-		wantBin = filepath.Join(home, ".ares", "sdk", "go", "bin", "go")
-	}
+	wantDir := filepath.Join(home, ".ares")
+	wantBin := filepath.Join(wantDir, "go", "bin", goExeName())
 	if dir != wantDir || bin != wantBin {
 		t.Errorf("DefaultInstallDir/BinaryPath = %q / %q, want %q / %q", dir, bin, wantDir, wantBin)
+	}
+	if got := DefaultSDKDir(); got != filepath.Join(wantDir, "go") {
+		t.Errorf("DefaultSDKDir = %q, want %q", got, filepath.Join(wantDir, "go"))
 	}
 	found := false
 	for _, candidate := range standardCandidates() {

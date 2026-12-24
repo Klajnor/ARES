@@ -51,7 +51,7 @@ func resolveSettings(rootDir string, env map[string]string) string {
 // ensureSettings возвращает rootDir и каталог настроек, вычисляя их, если они не переданы.
 func ensureSettings(rootDir, settingsDir string) (string, string) {
 	if strings.TrimSpace(rootDir) == "" {
-		rootDir = config.FindRootDir()
+		rootDir = config.ResolveRootDir(config.OSEnv())
 	}
 	if strings.TrimSpace(settingsDir) == "" {
 		settingsDir = resolveSettings(rootDir, config.OSEnv())
@@ -64,8 +64,9 @@ func Run(args []string) int {
 	// Настройки (.env, data, roles.json) живут в каталоге настроек (обычно ~/.ares), поэтому
 	// бинарник можно запускать из любой папки. .env загружается до обработки команд
 	// (включая --help и запуск без аргументов), чтобы ARES_LANG из .env влиял на справку.
-	rootDir := config.FindRootDir()
-	settingsDir := resolveSettings(rootDir, config.OSEnv())
+	env := config.OSEnv()
+	rootDir := config.ResolveRootDir(env)
+	settingsDir := resolveSettings(rootDir, env)
 	if len(args) == 0 {
 		return runTUI(nil, rootDir, settingsDir)
 	}
@@ -85,7 +86,9 @@ func Run(args []string) int {
 	case "doctor":
 		return runDoctor(args[1:], rootDir, settingsDir)
 	case "setup-go":
-		return runSetupGo(args[1:])
+		return runSetupGo(args[1:], rootDir)
+	case "setup-src":
+		return runSetupSrc(args[1:], rootDir)
 	case "roles":
 		return runRoles(args[1:], rootDir, settingsDir)
 	case "setup":

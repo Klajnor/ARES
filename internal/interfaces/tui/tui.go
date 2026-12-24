@@ -75,13 +75,13 @@ func Run(opts Options) int {
 	if errOut == nil {
 		errOut = os.Stderr
 	}
-	rootDir := strings.TrimSpace(opts.RootDir)
-	if rootDir == "" {
-		rootDir = config.FindRootDir()
-	}
 	env := opts.Env
 	if env == nil {
 		env = config.OSEnv()
+	}
+	rootDir := strings.TrimSpace(opts.RootDir)
+	if rootDir == "" {
+		rootDir = config.ResolveRootDir(env)
 	}
 	// Каталог настроек (обычно ~/.ares): перенос старых настроек из корня ARES и загрузка .env.
 	// ARES_HOME читается только из окружения процесса (не из .env).

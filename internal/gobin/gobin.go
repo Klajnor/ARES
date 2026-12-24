@@ -19,11 +19,14 @@ func ExeName() string {
 	return "go"
 }
 
-// InstallDir — каталог установки по умолчанию (родитель каталога go/):
-//   - ARES_GO_SDK_DIR (если задан; приводится к абсолютному пути);
-//   - %USERPROFILE%\sdk на Windows → бинарник %USERPROFILE%\sdk\go\bin\go.exe;
-//   - ~/.ares/sdk на Unix → бинарник ~/.ares/sdk/go/bin/go;
-//   - при отсутствии домашнего каталога — .ares/sdk.
+// InstallDir — каталог установки по умолчанию (родитель каталога go/), одинаковый на всех ОС:
+//   - ARES_GO_SDK_DIR (если задан; приводится к абсолютному пути) — «родитель go/»;
+//   - ARES_HOME (если задан; приводится к абсолютному пути) — каталог настроек;
+//   - <домашний каталог>/.ares → бинарник ~/.ares/go/bin/go(.exe);
+//   - при отсутствии домашнего каталога — .ares (бинарник .ares/go/bin/go(.exe)).
+//
+// Старые расположения (%USERPROFILE%\sdk\go\bin\go.exe на Windows, ~/.ares/sdk/go/bin/go)
+// по-прежнему обнаруживаются в Candidates(), но по умолчанию SDK ставится в ~/.ares/go.
 func InstallDir() string {
 	if env := strings.TrimSpace(os.Getenv("ARES_GO_SDK_DIR")); env != "" {
 		if abs, err := filepath.Abs(env); err == nil {
@@ -31,18 +34,21 @@ func InstallDir() string {
 		}
 		return env
 	}
+	if env := strings.TrimSpace(os.Getenv("ARES_HOME")); env != "" {
+		if abs, err := filepath.Abs(env); err == nil {
+			return abs
+		}
+		return env
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
-		return filepath.Join(".ares", "sdk")
+		return ".ares"
 	}
-	if runtime.GOOS == "windows" {
-		return filepath.Join(home, "sdk")
-	}
-	return filepath.Join(home, ".ares", "sdk")
+	return filepath.Join(home, ".ares")
 }
 
 // BinaryIn возвращает путь к go(.exe) внутри каталога установки dir (архив содержит верхний каталог go/):
-// <dir>/go/bin/go(.exe).
+// <dir>/go/bin/go(.exe). Для InstallDir() это ~/.ares/go/bin/go(.exe).
 func BinaryIn(dir string) string {
 	return filepath.Join(dir, "go", "bin", ExeName())
 }
@@ -59,11 +65,11 @@ func NormalizePathEntry(entry string) string {
 }
 
 // Candidates — стандартные места установки go (без дублей).
-// Первым всегда идёт BinaryIn(InstallDir()) — каталог установки ARES (ARES_GO_SDK_DIR или
-// %USERPROFILE%\sdk / ~/.ares/sdk), затем общесистемные места.
+// Первым всегда идёт BinaryIn(InstallDir()) — каталог установки ARES (ARES_GO_SDK_DIR, ARES_HOME
+// или ~/.ares), затем прежние (legacy) места установки ARES и общесистемные места.
 func Candidates() []string {
-	candidates := make([]string, 0, 8)
-	seen := make(map[string]bool, 8)
+	candidates := make([]string, 0, 10)
+	seen := make(map[string]bool, 10)
 	add := func(path string) {
 		if strings.TrimSpace(path) == "" {
 			return
@@ -77,7 +83,12 @@ func Candidates() []string {
 		candidates = append(candidates, clean)
 	}
 	add(BinaryIn(InstallDir()))
+	home, homeErr := os.UserHomeDir()
 	if runtime.GOOS == "windows" {
+		// legacy-расположение ARES до перехода на ~/.ares/go
+		if homeErr == nil && home != "" {
+			add(filepath.Join(home, "sdk", "go", "bin", "go.exe"))
+		}
 		if pf := os.Getenv("ProgramFiles"); pf != "" {
 			add(filepath.Join(pf, "Go", "bin", "go.exe"))
 		}
@@ -85,15 +96,20 @@ func Candidates() []string {
 		if lad := os.Getenv("LOCALAPPDATA"); lad != "" {
 			add(filepath.Join(lad, "Programs", "Go", "bin", "go.exe"))
 		}
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if homeErr == nil && home != "" {
 			add(filepath.Join(home, "go", "bin", "go.exe"))
+			add(filepath.Join(home, ".ares", "sdk", "go", "bin", "go.exe"))
 		}
 		// исторический путь установки Go
 		add(`C:\Go\bin\go.exe`)
 		return candidates
 	}
+	// legacy-расположение ARES до перехода на ~/.ares/go
+	if homeErr == nil && home != "" {
+		add(filepath.Join(home, ".ares", "sdk", "go", "bin", "go"))
+	}
 	add("/usr/local/go/bin/go")
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if homeErr == nil && home != "" {
 		add(filepath.Join(home, "go", "bin", "go"))
 	}
 	// исторический путь пакетной установки
