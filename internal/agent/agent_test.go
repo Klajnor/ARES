@@ -117,6 +117,7 @@ func allTools() []tools.Tool {
 	list = append(list, builtin.ProjectsTools()...)
 	list = append(list, builtin.GoSDKTool())
 	list = append(list, builtin.EvolutionSetupTool())
+	list = append(list, builtin.SkillsTools()...)
 	list = append(list, integrations.ListTool())
 	return list
 }
@@ -209,7 +210,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	rc := defaultRolesConfig(t, all, nil)
 	orch := names(rc.ToolsForRole(string(RoleOrchestrator), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "integrations_list", "skill_read", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
 		if !contains(orch, want) {
 			t.Errorf("orchestrator: нет %s", want)
 		}
@@ -222,7 +223,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	for _, role := range []RoleName{RoleWorker, RoleWorkerVerySmart} {
 		list := names(rc.ToolsForRole(string(role), all))
-		for _, want := range []string{"self_read", "self_list", "self_write", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "workspace_write", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "redmine_issues"} {
+		for _, want := range []string{"self_read", "self_list", "self_write", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "workspace_write", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "skill_read", "redmine_issues"} {
 			if !contains(list, want) {
 				t.Errorf("%s: нет %s", role, want)
 			}
@@ -236,7 +237,7 @@ func TestRoleToolMatrix(t *testing.T) {
 	}
 
 	rev := names(rc.ToolsForRole(string(RoleReviewer), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "go_sdk", "evolution_setup", "shell_exec", "integrations_list", "knowledge_read", "knowledge_search", "knowledge_list", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "go_sdk", "evolution_setup", "shell_exec", "integrations_list", "skill_read", "knowledge_read", "knowledge_search", "knowledge_list", "redmine_issues"} {
 		if !contains(rev, want) {
 			t.Errorf("reviewer: нет %s", want)
 		}
@@ -1010,6 +1011,62 @@ func TestRepoInfoInSystemPrompt(t *testing.T) {
 		if !strings.Contains(c.System, "upstream:") || !strings.Contains(c.System, "origin:") {
 			t.Errorf("роль %s: в промпте нет origin/upstream", c.Role)
 		}
+	}
+}
+
+func TestSkillsPromptListing(t *testing.T) {
+	// RU: навык в каталоге настроек (cfg.SettingsDir = dir) попадает в промпт
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {{Text: "готово"}},
+	}, 5, nil)
+	skillPath := filepath.Join(h.dir, "skills", "deploy", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skillPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skillPath, []byte("---\nname: deploy\ndescription: \"Выкладка на прод\"\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	system := (*h.log)[0].System
+	for _, want := range []string{"Доступные навыки (skills):", "- deploy: Выкладка на прод (файл: " + skillPath + ")", "skill_read(name)"} {
+		if !strings.Contains(system, want) {
+			t.Errorf("в системном промпте нет %q:\n%s", want, system)
+		}
+	}
+
+	// EN: проектный навык в workspace
+	hEn := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {{Text: "ok"}},
+	}, 5, map[string]string{"ARES_LANG": "en"})
+	wsSkill := filepath.Join(hEn.dir, ".ares", "skills", "lint", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(wsSkill), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wsSkill, []byte("---\nname: lint\ndescription: Lint rules\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hEn.system.Run(context.Background(), RoleOrchestrator, "task", RunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	systemEn := (*hEn.log)[0].System
+	for _, want := range []string{"Available skills:", "- lint: Lint rules (file: " + wsSkill + ")", "When a task matches a skill, load its instructions with skill_read(name)."} {
+		if !strings.Contains(systemEn, want) {
+			t.Errorf("в EN-промпте нет %q:\n%s", want, systemEn)
+		}
+	}
+
+	// без навыков строки нет
+	hEmpty := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {{Text: "ok"}},
+	}, 5, nil)
+	if _, err := hEmpty.system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	emptySystem := (*hEmpty.log)[0].System
+	if strings.Contains(emptySystem, "Доступные навыки") || strings.Contains(emptySystem, "Available skills") {
+		t.Errorf("без навыков не должно быть строки о навыках:\n%s", emptySystem)
 	}
 }
 

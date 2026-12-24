@@ -14,6 +14,11 @@ providers: OpenAI-compatible
 `/chat/completions` (DeepSeek/OpenAI/Ollama/other) and Anthropic Messages API. Integrations are
 written by the agent itself.
 
+## Basis and license
+ARES is based on Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.): Pi's base mechanisms
+are reimplemented from scratch in Go (standard library only; no Pi code is used). ARES is MIT-licensed
+(`LICENSE`); `readme.md` must honestly attribute Pi in both languages (what was ported, what was not).
+
 ## Stack and commands
 - Go 1.27, standard library only, no cgo, no third-party dependencies (`go.mod`: `module ares`).
 - On this machine Go lives in `C:\Program Files\Go\bin` (not always in PATH):
@@ -25,7 +30,8 @@ written by the agent itself.
   Web UI: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default `http://127.0.0.1:5887`).
   Diagnostics: `ares doctor [--json]`; rebuild prep: `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]`
   (Go SDK into `~/.ares/go`, version from `go.mod`) and `ares setup-src [--dir <dir>]` (ARES sources into `~/.ares/src`).
-  Run: `go run ./cmd/ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]...`.
+  Run: `go run ./cmd/ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--mode text|json]` (`--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
+  RPC: `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]` — long-lived JSONL on stdin/stdout: requests `{id?, type, message?, title?}` with `type` = `prompt` | `abort` | `get_state` | `new_session` | `shutdown`; replies `{id?, type:"response", command, success, data?, error?}` plus agent events as separate JSON lines; `prompt` while busy replays `busy`, `shutdown` ends the process.
   Projects: `ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects remove <name>`.
   Connection wizard: `go run ./cmd/ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K] [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]`.
   Roles: `ares roles [--json]`. Version: `ares version` / `--version`. Help: `--help`.
@@ -37,7 +43,7 @@ written by the agent itself.
 
 ## Layout
 - `cmd/ares/main.go` — entry point; imports `_ "ares/integrations"` (all integration files compile into the binary).
-- `internal/cli/` — CLI: no-arg TUI, `tui`, `run`, `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `version`, `--help`.
+- `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`), `rpc` (JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`shutdown` via `rpc.go`), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `version`, `--help`.
 - `internal/app/` — shared runtime assembly for CLI/TUI/web: config/roles/tools/store, workspace/projects
   resolution, `PrepareRun` (task/session linking logic shared by `run`, TUI and web).
 - `internal/interfaces/tui/` — TUI with two modes sharing one runtime:
@@ -179,9 +185,20 @@ written by the agent itself.
   `<id>.jsonl` (append O_APPEND, 16 MB scanner, broken lines skipped), `<id>.usage.jsonl` (LLM usage records),
   `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/tasks/<id>.json` (tasks).
   Cascading delete follows `parent_session_id` (also removes usage files).
-- `internal/tools/` — `registry.go` (`Tool`, `ToolContext{RootDir, DataDir, KnowledgeDir, Role, WorkspaceDir, SessionID}`,
+- `internal/tools/` — `registry.go` (`Tool`, `ToolContext{RootDir, DataDir, KnowledgeDir, Role, WorkspaceDir, SessionID, SettingsDir}`,
   panic/error → `Error: ...`), `builtin/`: knowledge, self (`self_*`), shell (`shell_exec`), workspace
-  (`workspace_*`), usage (`usage_stats`), web (`web_fetch`).
+  (`workspace_*`), usage (`usage_stats`), web (`web_fetch`), skills (`skill_read`: reads `SKILL.md` and lists
+  bundled files, max ~64K runes).
+- `internal/skills/` — Pi-style skills: recursive `SKILL.md` discovery in `<settingsDir>/skills` (user) and
+  `<workspace>/.ares/skills` + `<workspace>/.agents/skills` (project; project overrides user by name,
+  case-insensitive); symlinks/junctions and `.git`/`node_modules` skipped; frontmatter `name`/`description`
+  (fallback: dir name and first body line); skills are advertised in the system prompt and loaded on demand
+  via the `skill_read` built-in tool (all roles).
+- `internal/prompttpl/` — prompt templates: direct `.md` files from `<settingsDir>/prompts` (user) and
+  `<workspace>/.ares/prompts` (project; project overrides user by command name); file name must be
+  `[a-z0-9_-]+`; optional frontmatter `description`/`argument-hint`; body available as a TUI slash command
+  (builtins win) with `$1`.., `$@`, `$ARGUMENTS`, `${N:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}`
+  substitution (`ParseArgs` quoting rules copied from pi semantics).
 - `internal/knowledge/` — `<knowledgeDir>/<id>.md` with front matter (title/tags/created/updated);
   id slug `[a-z0-9_-]`, explicit id validated without re-slugifying; atomic write; mutex around store ops;
   case-insensitive search (all query words must match).
@@ -214,16 +231,16 @@ models and delegation are configured by `roles.json`. Integration (non-builtin) 
 roles; `delegate` is reserved. Default tool matrix:
 - `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge, workspace_list/read,
   usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, task_set_status,
-  go_sdk (status+install), evolution_setup (status+install), knowledge_read/search/list/write,
+  go_sdk (status+install), evolution_setup (status+install), skill_read, knowledge_read/search/list/write,
   integrations_list, shell_exec (read-only use), `delegate`. No self_write/self_commit/self_reset;
   self_branch only current/list.
-- `worker`, `worker-very-smart`: all read tools above (incl. `go_sdk` and `evolution_setup` with install) +
-  self_write/commit/reset, workspace_write, task_set_projects, task_set_status, knowledge_write,
-  self_push/self_merge, self_branch (all actions). No delegate by default.
-- `reviewer`: read tools, self_checks, self_branch current/list, workspace_list/read, usage_stats, web_fetch,
-  projects_list, project_get, task_current, go_sdk and evolution_setup (status only — install rejected in the
-  tools), shell_exec, knowledge_read/search/list, integrations_list. No write tools, task_set_projects,
-  task_set_status, self_push/self_merge, delegate.
+- `worker`, `worker-very-smart`: all read tools above (incl. `go_sdk` and `evolution_setup` with install,
+  `skill_read`) + self_write/commit/reset, workspace_write, task_set_projects, task_set_status,
+  knowledge_write, self_push/self_merge, self_branch (all actions). No delegate by default.
+- `reviewer`: read tools (incl. `skill_read`), self_checks, self_branch current/list, workspace_list/read,
+  usage_stats, web_fetch, projects_list, project_get, task_current, go_sdk and evolution_setup (status only —
+  install rejected in the tools), shell_exec, knowledge_read/search/list, integrations_list. No write tools,
+  task_set_projects, task_set_status, self_push/self_merge, delegate.
 - `self_trial`: available to `orchestrator`, `worker`, `worker-very-smart`; not available to `reviewer`.
 - `delegate({agent, description, prompt})`: available to a role with `can_delegate: true` only at
   `depth < max_delegation_depth` (default 1 = only the root primary role delegates; 2+ = nested allowed)
@@ -288,7 +305,10 @@ roles; `delegate` is reserved. Default tool matrix:
 - TUI (`ares`, `ares tui [--line] [--theme dark|light|mono]`): primary-role chat using the existing file
   storage and `app.PrepareRun` (first message of a new session creates a manual task, links it, auto-attaches
   projects by workspace). Commands `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`,
-  `/projects`, `/quit`. Events are shown as they happen (assistant/tool/subagent/done/error) with truncation;
+  `/projects`, `/quit`, plus prompt-template slash commands (`internal/prompttpl`: `<settingsDir>/prompts/*.md`
+  and `<workspace>/.ares/prompts/*.md`, builtin commands win, shown in the suggestion popup and `/help`,
+  available in both fullscreen and line modes; the template body is expanded with `$1`/`$@`/`${1:-default}`
+  and sent as the turn prompt). Events are shown as they happen (assistant/tool/subagent/done/error) with truncation;
   LLM errors are shown and the TUI continues; usage summary after each turn.
   - Mode selection: fullscreen when stdin and stdout are a real terminal and neither `--line` nor
     `ARES_TUI=line` is set (`ARES_TUI=full|auto` accepted); otherwise the line-based mode (pipes, files, NUL,
@@ -508,4 +528,5 @@ TUI `FormatEvent` en/ru; web title redaction/limit, `Allow` on 405, 413, securit
 serialized parallel turns, canceled requests; app error localization from `Env["ARES_LANG"]`; task status
 tool (subagent/root task, validation, reviewer rejection, persistence, agent loop), configurable LLM timeout
 resolved per role and applied by the client; prompt rules for headless UI checks, usage snapshot timing and
-task status.
+task status; skills discovery/`skill_read`, prompt template argument substitution, JSON event-stream mode
+(`run --mode json`) and RPC mode (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`).

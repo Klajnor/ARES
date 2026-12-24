@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +116,86 @@ func TestFullscreenSmoke(t *testing.T) {
 	}
 	msgs, _ := store.GetMessages(sessions[0].ID)
 	if len(msgs) != 2 || msgs[0].Content != "hello world" || msgs[1].Content != "pong from assistant" {
+		t.Errorf("messages = %+v", msgs)
+	}
+}
+
+// TestFullscreenPromptTemplate: шаблон из settingsDir/prompts становится
+// слеш-командой — попап, /help, подстановка аргументов и отправка агенту.
+func TestFullscreenPromptTemplate(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	promptsDir := filepath.Join(env["ARES_HOME"], "prompts")
+	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(promptsDir, "review.md"),
+		[]byte("---\ndescription: Review changes\nargument-hint: [scope]\n---\nReview: $1 (${2:-general})\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Встроенная команда имеет приоритет над шаблоном с тем же именем.
+	if err := os.WriteFile(filepath.Join(promptsDir, "help.md"), []byte("TEMPLATE_HELP_BODY\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Алиас /exit тоже зарезервирован.
+	if err := os.WriteFile(filepath.Join(promptsDir, "exit.md"), []byte("EXIT_TEMPLATE_BODY\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Пустой шаблон не должен отправлять ход.
+	if err := os.WriteFile(filepath.Join(promptsDir, "empty.md"), []byte("   \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pr, pw := io.Pipe()
+	tr := &memTerminal{in: pr, w: 100, h: 30}
+	llmFake := &fakeLLM{reply: "pong from assistant"}
+	codeCh := make(chan int, 1)
+	errOut := &bytes.Buffer{}
+	go func() {
+		codeCh <- Run(Options{
+			RootDir: root, Workspace: ws, Out: io.Discard, Err: errOut, Env: env,
+			LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
+			Terminal:   tr, Theme: "mono", TUI: "full",
+		})
+	}()
+	waitOutput(t, tr, "ARES v", 3*time.Second)
+	// Попап подсказок показывает шаблон с его описанием.
+	feed(t, pw, "/rev")
+	waitOutput(t, tr, "Review changes", 3*time.Second)
+	feed(t, pw, "\x15") // Ctrl+U — очистить ввод
+	// Пустой шаблон: ошибка в транскрипте, ход не запускается.
+	feed(t, pw, "/empty\r")
+	waitOutput(t, tr, "empty message", 3*time.Second)
+	// Аргументы шаблона подставляются и уходят агенту как обычное сообщение.
+	feed(t, pw, "/review \"API compatibility\"")
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "pong from assistant", 5*time.Second)
+	// /help открывает встроенную справку (шаблон help.md проигнорирован) и
+	// упоминает шаблон /review.
+	feed(t, pw, "/help\r")
+	waitOutput(t, tr, "Commands:", 3*time.Second)
+	waitOutput(t, tr, "/review", 3*time.Second)
+	feedEsc(t, pw)
+	feed(t, pw, "/exit\r")
+	select {
+	case code := <-codeCh:
+		if code != 0 {
+			t.Fatalf("код выхода = %d, errOut=%s", code, errOut.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("приложение не завершилось по /exit")
+	}
+	for _, unwanted := range []string{"TEMPLATE_HELP_BODY", "EXIT_TEMPLATE_BODY"} {
+		if strings.Contains(tr.out.String(), unwanted) {
+			t.Errorf("шаблон %q не должен перекрывать встроенную команду", unwanted)
+		}
+	}
+	store := storage.New(dataDir)
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 1 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	msgs, _ := store.GetMessages(sessions[0].ID)
+	if len(msgs) != 2 || msgs[0].Content != "Review: API compatibility (general)" {
 		t.Errorf("messages = %+v", msgs)
 	}
 }

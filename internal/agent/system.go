@@ -18,6 +18,7 @@ import (
 	"ares/internal/llm"
 	"ares/internal/roles"
 	"ares/internal/security"
+	"ares/internal/skills"
 	"ares/internal/storage"
 	"ares/internal/tools"
 )
@@ -190,6 +191,51 @@ func (s *AgentSystem) taskPromptInfo(sessionID string) string {
 		b.WriteString("- Work primarily in the context of the attached projects (their sources are the main context for analysis). After analysis you may attach several projects or reassign the task via task_set_projects. Do not modify project sources without explicit need/request. Put the task result in the workspace.\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// skillsPromptLine — строка о доступных навыках (skills) для runtime-блока промпта.
+// Поиск выполняется на каждый запуск (навыки зависят от workspace).
+func (s *AgentSystem) skillsPromptLine(workspace string) string {
+	settingsDir := strings.TrimSpace(s.Ctx.SettingsDir)
+	if settingsDir == "" {
+		settingsDir = strings.TrimSpace(s.Config.SettingsDir)
+	}
+	if settingsDir == "" {
+		settingsDir = s.Ctx.RootDir
+	}
+	found := skills.Discover(settingsDir, workspace)
+	if len(found) == 0 {
+		return ""
+	}
+	ru := i18n.Normalize(s.Config.Lang) == i18n.LangRU
+	var b strings.Builder
+	if ru {
+		b.WriteString("- Доступные навыки (skills):")
+	} else {
+		b.WriteString("- Available skills:")
+	}
+	for _, skill := range found {
+		desc := fsutil.CutRunes(skill.Description, 300)
+		if ru {
+			if desc != "" {
+				fmt.Fprintf(&b, "\n  - %s: %s (файл: %s)", skill.Name, desc, skill.Path)
+			} else {
+				fmt.Fprintf(&b, "\n  - %s (файл: %s)", skill.Name, skill.Path)
+			}
+		} else {
+			if desc != "" {
+				fmt.Fprintf(&b, "\n  - %s: %s (file: %s)", skill.Name, desc, skill.Path)
+			} else {
+				fmt.Fprintf(&b, "\n  - %s (file: %s)", skill.Name, skill.Path)
+			}
+		}
+	}
+	if ru {
+		b.WriteString("\n  При необходимости загрузи инструкции навыка тулом skill_read(name).")
+	} else {
+		b.WriteString("\n  When a task matches a skill, load its instructions with skill_read(name).")
+	}
+	return b.String()
 }
 
 // repoPromptLine — строка о происхождении сборки для системного промпта (резолвится один раз).
@@ -403,13 +449,17 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	if strings.TrimSpace(effectiveWorkspace) == "" {
 		effectiveWorkspace = s.Ctx.RootDir
 	}
+	extraLines := []string{s.evolutionPromptLine()}
+	if line := s.skillsPromptLine(effectiveWorkspace); line != "" {
+		extraLines = append(extraLines, line)
+	}
 	systemPrompt := roles.BuildSystemPrompt(s.Roles, string(role), roles.PromptOptions{
 		RootDir:      s.Ctx.RootDir,
 		WorkspaceDir: effectiveWorkspace,
 		KnowledgeDir: s.Ctx.KnowledgeDir,
 		RepoInfo:     s.repoPromptLine(ctx),
 		TaskInfo:     s.taskPromptInfo(session.ID),
-		ExtraLines:   []string{s.evolutionPromptLine()},
+		ExtraLines:   extraLines,
 		Lang:         s.Config.Lang,
 		ExtraPrompts: s.extraPrompts,
 	})

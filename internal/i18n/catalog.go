@@ -31,9 +31,14 @@ Usage:
                                          interactive TUI chat (default when no command is given);
                                          --line forces the line-based mode, --theme sets the fullscreen theme
   ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
-             [--task-file <path>] [--project <name>]...
+             [--task-file <path>] [--project <name>]... [--mode text|json]
                                          headless run (role orchestration); --task-file reads the task text,
-                                         --project attaches registered projects (repeatable)
+                                         --project attaches registered projects (repeatable);
+                                         --mode json writes a JSONL event stream to stdout
+  ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
+           [--provider openai|anthropic]
+                                         long-lived JSONL protocol on stdin/stdout (commands:
+                                         prompt, abort, get_state, new_session, shutdown)
   ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...
                                          local web interface (default http://127.0.0.1:5887)
   ares doctor [--json]                   diagnostics: Go SDK, git, config, roles, workspace, data dirs
@@ -101,9 +106,10 @@ settings dir on first run (only items missing there).`,
 		"cli.error.taskRequired":     `no task given. Example: ares run "Check project status"`,
 		"cli.error.sessionMissing":   "the session id is required after --session",
 		"cli.error.flagValue":        "a value is required after %s",
-		"cli.error.theme":             "unknown theme %q (dark|light|mono)",
-		"cli.tui.usage":               "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]",
+		"cli.error.theme":            "unknown theme %q (dark|light|mono)",
+		"cli.tui.usage":              "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]",
 		"cli.error.emptyModel":       "empty value for --model",
+		"cli.error.mode":             "unknown mode %q (text|json)",
 		"cli.error.sessionNotFound":  "session %q not found",
 		"cli.error.sessionRole":      "session %q belongs to role %q; run can only continue sessions of role %q",
 		"cli.banner":                 "ARES · session %s · «%s» · role %s (%s/%s) · workspace: %s · models: %s",
@@ -282,6 +288,7 @@ settings dir on first run (only items missing there).`,
 		"tui.goodbye":          "Bye.",
 		"tui.help":             "Commands:\n  /help                 this help\n  /new                  start a new session\n  /sessions             list sessions\n  /use <id>             switch to a session\n  /knowledge [query]    list or search knowledge\n  /projects             list projects\n  /quit                 exit (also Ctrl+C / Ctrl+D)",
 		"tui.unknownCommand":   "Unknown command: /%s (try /help)",
+		"tui.template.empty":   "/%s: template expanded to an empty message",
 		"tui.sessionCreated":   "Session %s — %s (task %s)",
 		"tui.sessionLoaded":    "Using session %s — %s",
 		"tui.sessionNotFound":  "Session %q not found or not a %s session",
@@ -459,9 +466,14 @@ Examples:
                                          интерактивный TUI-чат (по умолчанию без команды);
                                          --line — построчный режим, --theme — тема полноэкранного TUI
   ares run "<задача>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
-             [--task-file <path>] [--project <name>]...
+             [--task-file <path>] [--project <name>]... [--mode text|json]
                                          автономный headless-прогон (оркестрация по ролям); --task-file читает
-                                         текст задачи из файла, --project привязывает проекты (можно повторять)
+                                         текст задачи из файла, --project привязывает проекты (можно повторять);
+                                         --mode json пишет поток событий JSONL в stdout
+  ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
+           [--provider openai|anthropic]
+                                         долгоживущий JSONL-протокол на stdin/stdout (команды:
+                                         prompt, abort, get_state, new_session, shutdown)
   ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...
                                          локальный веб-интерфейс (по умолчанию http://127.0.0.1:5887)
   ares doctor [--json]                   диагностика: Go SDK, git, конфиг, роли, workspace, каталоги данных
@@ -529,9 +541,10 @@ ARES_UPSTREAM_REPO. .env загружается из каталога настр
 		"cli.error.taskRequired":     `не указана задача. Пример: ares run "Проверь статус проекта"`,
 		"cli.error.sessionMissing":   "после --session нужен id сессии",
 		"cli.error.flagValue":        "после %s нужно значение",
-		"cli.error.theme":             "неизвестная тема %q (dark|light|mono)",
-		"cli.tui.usage":               "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]",
+		"cli.error.theme":            "неизвестная тема %q (dark|light|mono)",
+		"cli.tui.usage":              "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]",
 		"cli.error.emptyModel":       "пустое значение --model",
+		"cli.error.mode":             "неизвестный режим %q (text|json)",
 		"cli.error.sessionNotFound":  "сессия %q не найдена",
 		"cli.error.sessionRole":      "сессия %q принадлежит роли %q; продолжать через run можно только сессии роли %q",
 		"cli.banner":                 "АРЭС · сессия %s · «%s» · роль %s (%s/%s) · workspace: %s · модели: %s",
@@ -710,6 +723,7 @@ ARES_UPSTREAM_REPO. .env загружается из каталога настр
 		"tui.goodbye":          "До встречи.",
 		"tui.help":             "Команды:\n  /help                 эта справка\n  /new                  новая сессия\n  /sessions             список сессий\n  /use <id>             переключиться на сессию\n  /knowledge [запрос]   список или поиск по знаниям\n  /projects             список проектов\n  /quit                 выход (также Ctrl+C / Ctrl+D)",
 		"tui.unknownCommand":   "Неизвестная команда: /%s (см. /help)",
+		"tui.template.empty":   "/%s: шаблон раскрылся в пустое сообщение",
 		"tui.sessionCreated":   "Сессия %s — %s (задача %s)",
 		"tui.sessionLoaded":    "Выбрана сессия %s — %s",
 		"tui.sessionNotFound":  "Сессия %q не найдена или не является сессией роли %s",

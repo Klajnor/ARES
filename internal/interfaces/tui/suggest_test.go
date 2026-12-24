@@ -123,6 +123,41 @@ func TestSuggestCommands(t *testing.T) {
 	}
 }
 
+// TestSuggestTemplateCommands: дополнительные команды (шаблоны промптов)
+// показываются в попапе с описанием и usage, не меняя встроенный реестр.
+func TestSuggestTemplateCommands(t *testing.T) {
+	s := NewSuggest()
+	noArgs := func(string) []string { return nil }
+	s.SetExtraCommands([]CommandSpec{
+		{Name: "review", Usage: "/review <paths>", Desc: "Review changes"},
+	})
+	s.Update("/", noArgs)
+	if len(s.Items()) != len(CommandSpecs())+1 {
+		t.Fatalf("пунктов = %d, want %d", len(s.Items()), len(CommandSpecs())+1)
+	}
+	s.Update("/rev", noArgs)
+	if !s.Visible() || len(s.Items()) != 1 {
+		t.Fatalf("«/rev»: %+v", s.Items())
+	}
+	item := s.Items()[0]
+	if item.Label != "/review" || item.Desc != "Review changes" || item.Apply != "/review " {
+		t.Errorf("пункт шаблона = %+v", item)
+	}
+	if got := s.FooterHint("en"); got != "Review changes" {
+		t.Errorf("FooterHint = %q", got)
+	}
+	s.Update("/review", noArgs)
+	if s.Visible() {
+		t.Errorf("точное совпадение не должно показывать попап: %+v", s.Items())
+	}
+	if s.UsageHint() != "/review <paths>" {
+		t.Errorf("UsageHint = %q", s.UsageHint())
+	}
+	if len(CommandSpecs()) != 7 {
+		t.Errorf("встроенный реестр изменился: %d", len(CommandSpecs()))
+	}
+}
+
 // TestSuggestArgs: подсказка аргумента /use (id сессий) с фильтром по префиксу.
 func TestSuggestArgs(t *testing.T) {
 	cands := []string{"s-abc123", "s-def456", "s-abc999"}

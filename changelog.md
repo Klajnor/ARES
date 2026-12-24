@@ -5,6 +5,49 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Базис Pi, лицензия MIT и портированные на Go механизмы Pi: JSON-режим, RPC, навыки, шаблоны промптов
+## 2026-12-24 — Pi as the basis, MIT license and Pi mechanisms ported to Go: JSON mode, RPC, skills, prompt templates
+
+### Русский
+- **Лицензия и честное указание базиса**: новый `LICENSE` (MIT, `Copyright (c) 2026 ARES authors`, с
+  указанием Pi — https://github.com/earendil-works/pi, Copyright (c) 2026 Earendil Inc., MIT). В
+  `readme.md` (RU+EN) добавлены честное заявление о том, что АРЭС построен на базовых механизмах Pi,
+  переписанных на Go (код Pi не используется), раздел «Основа — Pi» (что взято, что в АРЭС своё, что из Pi
+  ещё не портировано: потоковый вывод, дерево/форк сессий, сжатие контекста, расширения/пакеты, MCP,
+  OAuth, каталог моделей), раздел «Лицензия» и пункты в «Возможностях»; в `AGENTS.md` — раздел
+  «Basis and license».
+- **JSON-режим потока событий**: `ares run --mode json` выводит события хода в виде JSON-потока.
+- **RPC-режим**: `ares rpc` принимает JSONL-команды `prompt`, `abort`, `get_state`, `new_session`,
+  `shutdown`, события отдаёт тоже строками JSONL.
+- **Навыки (skills)** (новый `internal/skills`): поиск `SKILL.md` в каталогах навыков пользователя и
+  проекта (`<каталог настроек>/skills`, `<workspace>/.ares/skills`, `.agents/skills`), объявление в
+  системном промпте и загрузка по запросу встроенным тулом `skill_read` (доступен всем ролям).
+- **Шаблоны промптов** (новый `internal/prompttpl`): `.md`-файлы из `<каталог настроек>/prompts` и
+  `<workspace>/.ares/prompts` доступны в TUI как слеш-команды с подстановкой аргументов `$1`, `$@`,
+  `${1:-default}`.
+- **Документация**: `readme.md` (RU+EN) и `AGENTS.md` описывают базис Pi, лицензию MIT и новые механизмы.
+
+### English
+- **License and honest attribution**: new `LICENSE` (MIT, `Copyright (c) 2026 ARES authors`, with Pi
+  attribution — https://github.com/earendil-works/pi, Copyright (c) 2026 Earendil Inc., MIT). `readme.md`
+  (RU+EN) gained an honest statement that ARES is built on the base mechanisms of Pi, reimplemented in Go
+  (no Pi code is used), a "Based on Pi" section (what was taken, what is ARES's own, what is not ported
+  from Pi yet: streaming, session tree/fork, context compaction, extensions/packages, MCP, OAuth, model
+  catalog), a "License" section and Features bullets; `AGENTS.md` gained a "Basis and license" section.
+- **JSON event-stream mode**: `ares run --mode json` emits turn events as a JSON stream.
+- **RPC mode**: `ares rpc` accepts JSONL commands `prompt`, `abort`, `get_state`, `new_session`,
+  `shutdown` and emits events as JSONL lines too.
+- **Skills** (new `internal/skills`): `SKILL.md` discovery in the user and project skill dirs
+  (`<settings dir>/skills`, `<workspace>/.ares/skills`, `.agents/skills`), advertised in the system prompt
+  and loaded on demand via the built-in `skill_read` tool (available to all roles).
+- **Prompt templates** (new `internal/prompttpl`): `.md` files from `<settings dir>/prompts` and
+  `<workspace>/.ares/prompts` are available in the TUI as slash commands with `$1`, `$@`, `${1:-default}`
+  argument substitution.
+- **Docs**: `readme.md` (RU+EN) and `AGENTS.md` describe the Pi basis, the MIT license and the new
+  mechanisms.
+
+---
+
 ## 2026-12-24 — Концепция пересборки: исходники в ~/.ares/src, Go SDK в ~/.ares/go, проверка и согласие при первом запросе эволюции
 ## 2026-12-24 — Rebuild concept: sources in ~/.ares/src, Go SDK in ~/.ares/go, readiness check and user consent on the first evolution request
 

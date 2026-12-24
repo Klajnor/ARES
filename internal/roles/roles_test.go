@@ -666,3 +666,22 @@ func TestTrialToolInRoleMatrix(t *testing.T) {
 		t.Errorf("reviewer не должен иметь self_trial (tools=%v)", rc.Role("reviewer").Tools)
 	}
 }
+
+func TestSkillReadToolInRoleMatrix(t *testing.T) {
+	if !BuiltinToolNames["skill_read"] {
+		t.Error("skill_read должен быть в BuiltinToolNames (иначе считается интеграционным тулом и попадёт всем ролям)")
+	}
+	rc := load(t, t.TempDir(), map[string]string{})
+	for _, role := range []string{"orchestrator", "worker", "reviewer", "worker-very-smart"} {
+		found := false
+		for _, name := range rc.Role(role).Tools {
+			if name == "skill_read" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s: нет skill_read (tools=%v)", role, rc.Role(role).Tools)
+		}
+	}
+}

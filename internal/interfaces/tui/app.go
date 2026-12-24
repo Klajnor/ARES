@@ -13,6 +13,7 @@ import (
 	"ares/internal/buildinfo"
 	"ares/internal/i18n"
 	"ares/internal/knowledge"
+	"ares/internal/prompttpl"
 	"ares/internal/security"
 	"ares/internal/storage"
 	"ares/internal/term"
@@ -46,6 +47,8 @@ type fsApp struct {
 	scr *Screen
 	ed  *Editor
 	sg  *Suggest
+
+	templates []prompttpl.Template
 
 	blocks    []block
 	lines     []string
@@ -100,6 +103,8 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		quitCh: make(chan struct{}),
 	}
 	a.ed = NewEditor(th)
+	a.templates = loadTemplates(rt)
+	a.sg.SetExtraCommands(templateSpecs(a.templates))
 	w, h := t.Size()
 	a.scr = NewScreen(w, h)
 	if err := t.Enter(); err != nil {
@@ -663,10 +668,68 @@ func (a *fsApp) submit() {
 	a.ed.Clear()
 	a.sg.Reset()
 	if cmd, isCmd := ParseCommand(text); isCmd {
+		if _, builtin := FindCommand(cmd.Name); builtin {
+			a.runCommand(cmd)
+			return
+		}
+		if tpl, ok := findTemplate(a.templates, cmd.Name); ok {
+			expanded := prompttpl.Expand(tpl.Body, prompttpl.ParseArgs(cmd.Arg))
+			if strings.TrimSpace(expanded) == "" {
+				a.addBlock(block{kind: blockError, text: a.tr("tui.template.empty", tpl.Name)})
+				return
+			}
+			a.startTurn(expanded)
+			return
+		}
 		a.runCommand(cmd)
 		return
 	}
 	a.startTurn(text)
+}
+
+// reservedTemplateName: имена, занятые встроенными командами и их алиасами.
+func reservedTemplateName(name string) bool {
+	if _, builtin := FindCommand(name); builtin {
+		return true
+	}
+	return name == "exit"
+}
+
+// loadTemplates загружает шаблоны промптов; встроенные команды имеют приоритет.
+func loadTemplates(rt *app.Runtime) []prompttpl.Template {
+	all := prompttpl.Discover(rt.SettingsDir, rt.Workspace)
+	out := make([]prompttpl.Template, 0, len(all))
+	for _, tpl := range all {
+		if reservedTemplateName(tpl.Name) {
+			continue
+		}
+		out = append(out, tpl)
+	}
+	return out
+}
+
+// findTemplate ищет шаблон по имени команды (без учёта регистра).
+func findTemplate(tpls []prompttpl.Template, name string) (prompttpl.Template, bool) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	for _, tpl := range tpls {
+		if tpl.Name == name {
+			return tpl, true
+		}
+	}
+	return prompttpl.Template{}, false
+}
+
+// templateSpecs превращает шаблоны в описания слеш-команд для попапа и /help.
+func templateSpecs(tpls []prompttpl.Template) []CommandSpec {
+	out := make([]CommandSpec, 0, len(tpls))
+	for _, tpl := range tpls {
+		usage := "/" + tpl.Name
+		if tpl.ArgumentHint != "" {
+			usage += " <" + tpl.ArgumentHint + ">"
+		}
+		out = append(out, CommandSpec{Name: tpl.Name, Usage: usage, Desc: tpl.Description})
+	}
+	return out
 }
 
 // ---------------- команды и ход агента ----------------
@@ -719,8 +782,9 @@ func (a *fsApp) runCommand(cmd Command) {
 
 // cmdHelp открывает справку по командам в info-диалоге.
 func (a *fsApp) cmdHelp() {
+	specs := append(CommandSpecs(), templateSpecs(a.templates)...)
 	lines := []string{a.tr("tui.help.title")}
-	lines = append(lines, CommandHelpLines(a.lang)...)
+	lines = append(lines, helpLines(specs, a.lang)...)
 	lines = append(lines, "", a.tr("tui.help.keys"))
 	a.openInfo(a.tr("tui.dlg.help.title"), strings.Join(lines, "\n"))
 }
