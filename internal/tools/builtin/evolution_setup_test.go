@@ -45,6 +45,7 @@ func TestEvolutionSetupToolStatusJSON(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "ares-home")
 	t.Setenv("ARES_HOME", home)
 	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
 	t.Setenv("ARES_SRC_URL", "https://example.invalid/ares.git")
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
@@ -135,6 +136,7 @@ func TestEvolutionSetupToolInstallSources(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "ares-home")
 	t.Setenv("ARES_HOME", home)
 	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
 	t.Setenv("ARES_SRC_URL", repo)
 	root := t.TempDir() // вне репозитория ARES: исходников нет
 	tool := EvolutionSetupTool()

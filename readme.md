@@ -86,12 +86,18 @@
   `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]` скачивает Go SDK с go.dev/dl
   (SHA256, безопасная распаковка zip/tar.gz через временный каталог с сохранением прежней установки при
   ошибке, добавление в пользовательский PATH на Windows без дублей, инструкция на Unix/`--no-path`).
+  Go SDK ищется так же, как в `evolve.Check`/`go_sdk`/`evolution_setup`: первый ПОДХОДЯЩИЙ Go (сначала PATH,
+  затем стандартные места, включая `~/.ares/go`), поэтому после `ares setup-go` doctor не остаётся
+  красным из-за старого Go в PATH.
   Исходники АРЭС для самоэволюции хранятся в `~/.ares/src` (`ARES_SRC_DIR`; URL репозитория — `ARES_SRC_URL`
   → `ARES_GITHUB_REPO` → remote origin): `ares setup-src [--dir <dir>]` клонирует их туда через `git clone`
-  (идемпотентно: уже склонированный репозиторий АРЭС не трогается, непустой чужой каталог — ошибка).
+  (идемпотентно: уже склонированный репозиторий АРЭС не трогается, непустой чужой каталог — ошибка;
+  клон идёт с `GIT_TERMINAL_PROMPT=0` во временный каталог-сосед и переименовывается в целевой только после
+  проверки `module ares`).
   Go SDK по умолчанию ставится в `~/.ares/go` (каталог установки — `ARES_GO_SDK_DIR` → `ARES_HOME` → `~/.ares`,
   бинарник — `<каталог>/go/bin/go(.exe)`; прежние `%USERPROFILE%\sdk` и `~/.ares/sdk` только обнаруживаются
-  как legacy-установки), а требуемая версия Go берётся из `go.mod` (директива `go X.Y`, например `1.27`):
+  как legacy-установки), а требуемая версия Go берётся из `go.mod` (директива `go X.Y`, например `1.27`;
+  если АРЭС запущен бинарником вне репозитория — из `go.mod` каталога исходников `~/.ares/src`):
   подходящий Go не переустанавливается, найденный неподходящий — заменяется установкой нужной ветки
   (повторная установка поверх — только с `--force`). Тул `evolution_setup({action:"status"|"install",
   component?})` проверяет готовность пересборки (`{ready, missing, sources{...}, sdk{...}}`) и скачивает
@@ -120,7 +126,8 @@
   в `~/.ares/src` (`ares setup-src` или тул `evolution_setup`); `ares doctor` и промпты ролей сообщают о
   готовности к пересборке, а скачивание выполняется только после согласия пользователя.
 - Windows PowerShell (основная платформа) или другая ОС; git для самообновления.
-- Сеть нужна только для реальных LLM-запросов, `web_fetch` и скачивания Go SDK; тесты работают без сети.
+- Сеть нужна только для реальных LLM-запросов, `web_fetch`, скачивания Go SDK (`ares setup-go` / `go_sdk`) и
+  скачивания исходников АРЭС (`ares setup-src` / `evolution_setup`); тесты работают без сети.
 
 ### Сборка и запуск
 ```powershell
@@ -320,13 +327,18 @@ checks → commit → push → merge). Written in Go with the standard library o
   run `ares setup-src`). `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]`
   downloads the Go SDK from go.dev/dl with SHA256 verification, safe zip/tar.gz extraction via a temp dir
   (old install kept on failure), user PATH update on Windows without duplicates and instructions on
-  Unix/`--no-path`. The ARES sources for self-evolution live in `~/.ares/src` (`ARES_SRC_DIR`; repository URL
-  — `ARES_SRC_URL` → `ARES_GITHUB_REPO` → origin remote): `ares setup-src [--dir <dir>]` clones them there
-  via `git clone` (idempotent: an existing ARES repository is left alone, a non-empty foreign dir is an
-  error). The Go SDK is installed into `~/.ares/go` by default (install dir — `ARES_GO_SDK_DIR` →
-  `ARES_HOME` → `~/.ares`, binary `<dir>/go/bin/go(.exe)`; the previous `%USERPROFILE%\sdk` and
-  `~/.ares/sdk` are only detected as legacy installations), and the required Go version comes from `go.mod`
-  (the `go X.Y` directive, e.g. `1.27`): a suitable Go is never reinstalled, a found unsuitable one is
+  Unix/`--no-path`. Go is detected exactly as in `evolve.Check`/`go_sdk`/`evolution_setup`: the first
+  SUITABLE Go (PATH first, then standard locations incl. `~/.ares/go`), so after `ares setup-go` doctor no
+  longer stays red because of an older Go in PATH. The ARES sources for self-evolution live in
+  `~/.ares/src` (`ARES_SRC_DIR`; repository URL — `ARES_SRC_URL` → `ARES_GITHUB_REPO` → origin remote):
+  `ares setup-src [--dir <dir>]` clones them there via `git clone` (idempotent: an existing ARES
+  repository is left alone, a non-empty foreign dir is an error; the clone runs with `GIT_TERMINAL_PROMPT=0`
+  into a temp sibling dir and is renamed to the target only after the `module ares` check). The Go SDK is
+  installed into `~/.ares/go` by default (install dir — `ARES_GO_SDK_DIR` → `ARES_HOME` → `~/.ares`,
+  binary `<dir>/go/bin/go(.exe)`; the previous `%USERPROFILE%\sdk` and `~/.ares/sdk` are only detected as
+  legacy installations), and the required Go version comes from `go.mod`
+  (the `go X.Y` directive, e.g. `1.27`; when ARES runs from a binary outside the repository — from the
+  `go.mod` of the sources dir `~/.ares/src`): a suitable Go is never reinstalled, a found unsuitable one is
   replaced by installing the required branch (reinstalling over an existing one requires `--force`). Tool
   `evolution_setup({action:"status"|"install", component?})` checks rebuild readiness (`{ready, missing,
   sources{...}, sdk{...}}`) and downloads what is missing (`component`: `sources` | `sdk` | `all`, default
@@ -353,7 +365,8 @@ checks → commit → push → merge). Written in Go with the standard library o
   for self-evolution (`ares setup-src` or the `evolution_setup` tool); `ares doctor` and role prompts report
   rebuild readiness, and downloads happen only after user consent.
 - Windows PowerShell (primary platform) or any OS; git for self-update.
-- Network is needed only for real LLM calls, `web_fetch` and downloading the Go SDK; tests run offline.
+- Network is needed only for real LLM calls, `web_fetch`, downloading the Go SDK (`ares setup-go` /
+  `go_sdk`) and downloading the ARES sources (`ares setup-src` / `evolution_setup`); tests run offline.
 
 ### Build and run
 ```powershell

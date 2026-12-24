@@ -182,8 +182,9 @@ type InstallResult struct {
 // (пусто = all). Вызывать только после явного согласия пользователя.
 //
 // Исходники клонируются в config.SrcDir (~/.ares/src); Go SDK ставится в sdk.DefaultInstallDir()
-// (~/.ares → ~/.ares/go) версией из go.mod (sdk.RequiredVersion) или последней стабильной, если
-// требование не определено. Уже подходящий Go SDK не переустанавливается.
+// (~/.ares → ~/.ares/go) версией из go.mod (sdk.RequiredVersionFor: go.mod корня ARES → go.mod
+// каталога исходников) или последней стабильной, если требование не
+// определено. Уже подходящий Go SDK не переустанавливается.
 func Install(ctx context.Context, rootDir string, component string) (InstallResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -210,7 +211,7 @@ func Install(ctx context.Context, rootDir string, component string) (InstallResu
 	}
 	if comp == ComponentSDK || comp == ComponentAll {
 		sdkRes, _, err := sdk.Ensure(ctx, sdk.InstallOptions{
-			Version: sdk.RequiredVersion(rootDir),
+			Version: sdk.RequiredVersionFor(rootDir),
 			Dir:     sdk.DefaultInstallDir(),
 			RootDir: rootDir,
 			AddPath: !envFlagSet("ARES_GO_NO_PATH"),

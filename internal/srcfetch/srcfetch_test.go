@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"ares/internal/buildinfo"
+	"ares/internal/config"
 )
 
 // fixtureRepo создаёт локальный git-репозиторий с go.mod (module ares) для клонирования.
@@ -147,6 +150,10 @@ func TestDistributionURLFromEnvAndBuildinfo(t *testing.T) {
 	}
 	// без источника — ошибка с подсказкой
 	t.Setenv("ARES_GITHUB_REPO", "")
+	if buildinfo.Repository != "" {
+		// сборка с -ldflags "-X ares/internal/buildinfo.Repository=…": источник URL задан сборкой
+		t.Skipf("buildinfo.Repository задан сборкой (%s) — тест на отсутствие источника URL неприменим", buildinfo.Repository)
+	}
 	root := t.TempDir() // не git-репозиторий: remote origin определить нельзя
 	if _, err := DistributionURL(context.Background(), root); err == nil {
 		t.Error("без ARES_SRC_URL/ARES_GITHUB_REPO/origin ожидалась ошибка")
@@ -162,5 +169,48 @@ func TestStatusOfMissingDir(t *testing.T) {
 	}
 	if info.Dir == "" {
 		t.Error("Dir должен быть заполнен")
+	}
+}
+
+// TestInstallReplacesExistingEmptyDir — клон идёт во временный каталог-сосед и переименовывается в dir
+// только после проверки module ares: существующий пустой dir заменяется, временных каталогов не остаётся.
+func TestInstallReplacesExistingEmptyDir(t *testing.T) {
+	repo := fixtureRepo(t)
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "src")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Install(context.Background(), InstallOptions{Dir: dir, URL: repo})
+	if err != nil {
+		t.Fatalf("Install в существующий пустой каталог: %v", err)
+	}
+	if res.Status != StatusInstalled || !config.IsRepoDir(dir) {
+		t.Errorf("Result = %+v, IsRepoDir(%s) = %v", res, dir, config.IsRepoDir(dir))
+	}
+	entries, _ := os.ReadDir(parent)
+	for _, e := range entries {
+		if e.Name() != "src" {
+			t.Errorf("остался временный каталог %s", e.Name())
+		}
+	}
+}
+
+// TestInstallDoesNotTouchForeignDirOnFailedClone — каталог-сосед с чужими данными
+// не удаляется при ошибке клона (убирается только созданный нами временный каталог).
+func TestInstallDoesNotTouchForeignDirOnFailedClone(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git недоступен в окружении теста")
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "src")
+	bad := filepath.Join(t.TempDir(), "no-such-repo")
+	if _, err := Install(context.Background(), InstallOptions{Dir: dir, URL: bad, Timeout: 60000000000}); err == nil {
+		t.Fatal("клон несуществующего репозитория должен быть ошибкой")
+	}
+	// ни dir, ни временных каталогов-соседов не должно остаться
+	entries, _ := os.ReadDir(parent)
+	for _, e := range entries {
+		t.Errorf("после ошибки клона остался каталог %s", e.Name())
 	}
 }

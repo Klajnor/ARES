@@ -361,7 +361,7 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 // Если opts.Version не задана, а требование из go.mod известно, ставится версия ветки требования
 // (например "1.27" → самый старший стабильный go1.27.x). force=true — установка как раньше.
 func Ensure(ctx context.Context, opts InstallOptions, force bool) (InstallResult, Detection, error) {
-	required := RequiredVersion(opts.RootDir)
+	required := RequiredVersionFor(opts.RootDir)
 	if !force {
 		if det := DetectFor(opts.RootDir); det.Found && det.Suitable {
 			dir := filepath.Dir(filepath.Dir(filepath.Dir(det.Path)))

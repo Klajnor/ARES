@@ -287,9 +287,11 @@ type doctorReport struct {
 	Critical          bool              `json:"critical"`
 }
 
-// Инъекция для тестов (симуляция отсутствия Go/git).
+// Инъекции для тестов (симуляция отсутствия/неподходящей версии Go и git).
+// doctorDetectGo — та же логика, что у evolve.Check/go_sdk/evolution_setup: sdk.DetectFor(rootDir)
+// ищет ПЕРВЫЙ ПОДХОДЯЩИЙ Go (PATH → стандартные места, включая ~/.ares/go), а не первый из PATH.
 var (
-	doctorDetectGo  = sdk.Detect
+	doctorDetectGo  = func(rootDir string) sdk.Detection { return sdk.DetectFor(rootDir) }
 	doctorDetectGit = detectGit
 )
 
@@ -307,19 +309,37 @@ func detectGit() doctorGitInfo {
 	return doctorGitInfo{Found: true, Path: path, Version: version}
 }
 
-// requiredLabel — требуемая версия Go или локализованная пометка «не определено».
-func requiredLabel(lang, required string) string {
+// doctorGoMissingText — сообщение «Go SDK не найден»: при неизвестном требовании (Required == "")
+// используется отдельная формулировка без «Go >= not determined».
+func doctorGoMissingText(lang, required string) string {
 	if strings.TrimSpace(required) == "" {
-		return i18n.T(lang, "doctor.requiredUnset")
+		return i18n.T(lang, "doctor.goMissingNoReq")
 	}
-	return required
+	return i18n.T(lang, "doctor.goMissing", required)
 }
 
-// doctorSDKStatus дополняет найденный Go SDK требованием из go.mod корня ARES, каталогом
-// установки по умолчанию (~/.ares) и ожидаемым бинарником (~/.ares/go/bin/go(.exe)).
+// doctorGoUnsuitableText — сообщение «найденный Go не подходит» с учётом пустого требования.
+func doctorGoUnsuitableText(lang, version, required string) string {
+	if strings.TrimSpace(required) == "" {
+		return i18n.T(lang, "doctor.goUnsuitableNoReq", version)
+	}
+	return i18n.T(lang, "doctor.goUnsuitable", version, required)
+}
+
+// doctorGoRequiredText — строка о требуемой версии Go и каталоге установки SDK.
+func doctorGoRequiredText(lang, required, sdkDir string) string {
+	if strings.TrimSpace(required) == "" {
+		return i18n.T(lang, "doctor.goRequiredNoReq", sdkDir)
+	}
+	return i18n.T(lang, "doctor.goRequired", required, sdkDir)
+}
+
+// doctorSDKStatus дополняет найденный Go SDK требованием из go.mod корня ARES (или каталога
+// исходников ARES, если АРЭС запущен вне репозитория), каталогом установки по умолчанию (~/.ares)
+// и ожидаемым бинарником (~/.ares/go/bin/go(.exe)).
 func doctorSDKStatus(det sdk.Detection, rootDir string) sdk.SDKStatus {
 	installDir := sdk.DefaultInstallDir()
-	required := sdk.RequiredVersion(rootDir)
+	required := sdk.RequiredVersionFor(rootDir)
 	if required == "" {
 		required = det.Required
 	}
@@ -358,7 +378,7 @@ func buildDoctorReport(rootDir, settingsDir string, env map[string]string, cfg c
 		Repository:       security.MaskURL(info.Repository),
 		Upstream:         security.MaskURL(info.Upstream),
 		Lang:             lang,
-		GoSDK:            doctorSDKStatus(doctorDetectGo(), rootDir),
+		GoSDK:            doctorSDKStatus(doctorDetectGo(rootDir), rootDir),
 		GoSDKExpectedDir: sdk.DefaultInstallDir(),
 		Sources:          doctorSourcesStatus(context.Background(), rootDir),
 		Git:              doctorDetectGit(),
@@ -407,9 +427,9 @@ func buildDoctorReport(rootDir, settingsDir string, env map[string]string, cfg c
 	if !rep.GoSDK.Suitable {
 		rep.Critical = true
 		if rep.GoSDK.Found {
-			rep.Issues = append(rep.Issues, tr("doctor.goUnsuitable", rep.GoSDK.Version, requiredLabel(lang, rep.GoSDK.Required)))
+			rep.Issues = append(rep.Issues, doctorGoUnsuitableText(lang, rep.GoSDK.Version, rep.GoSDK.Required))
 		} else {
-			rep.Issues = append(rep.Issues, tr("doctor.goMissing", requiredLabel(lang, rep.GoSDK.Required)))
+			rep.Issues = append(rep.Issues, doctorGoMissingText(lang, rep.GoSDK.Required))
 		}
 		rep.Hints = append(rep.Hints, tr("doctor.hint.setupGo"))
 	}
@@ -438,11 +458,11 @@ func formatDoctorText(rep doctorReport, lang string) string {
 	case rep.GoSDK.Found && rep.GoSDK.Suitable:
 		lines = append(lines, fmt.Sprintf("%s %s: %s", mark(true), tr("doctor.goSdk"), tr("doctor.goFound", rep.GoSDK.Path, rep.GoSDK.Version, rep.GoSDK.Source)))
 	case rep.GoSDK.Found:
-		lines = append(lines, fmt.Sprintf("%s %s: %s", mark(false), tr("doctor.goSdk"), tr("doctor.goUnsuitable", rep.GoSDK.Version, requiredLabel(lang, rep.GoSDK.Required))))
+		lines = append(lines, fmt.Sprintf("%s %s: %s", mark(false), tr("doctor.goSdk"), doctorGoUnsuitableText(lang, rep.GoSDK.Version, rep.GoSDK.Required)))
 	default:
-		lines = append(lines, fmt.Sprintf("%s %s: %s", mark(false), tr("doctor.goSdk"), tr("doctor.goMissing", requiredLabel(lang, rep.GoSDK.Required))))
+		lines = append(lines, fmt.Sprintf("%s %s: %s", mark(false), tr("doctor.goSdk"), doctorGoMissingText(lang, rep.GoSDK.Required)))
 	}
-	lines = append(lines, "  "+tr("doctor.goRequired", requiredLabel(lang, rep.GoSDK.Required), rep.GoSDK.SDKDir))
+	lines = append(lines, "  "+doctorGoRequiredText(lang, rep.GoSDK.Required, rep.GoSDK.SDKDir))
 	sourcesLabel := tr("doctor.sourcesMissing")
 	if rep.Sources.Present {
 		sourcesLabel = tr("doctor.sourcesFound")

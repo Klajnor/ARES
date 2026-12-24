@@ -6,6 +6,7 @@ package srcfetch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,10 @@ const (
 
 // cloneTimeout — таймаут git clone (исходники ARES + история).
 const cloneTimeout = 600 * time.Second
+
+// cloneEnv — окружение git clone: GIT_TERMINAL_PROMPT=0 запрещает git спрашивать логин/пароль
+// с консоли, иначе приватный или недоступный URL подвесил бы клон до таймаута.
+var cloneEnv = []string{"GIT_TERMINAL_PROMPT=0"}
 
 func srcErr(key string, args ...any) error {
 	return errors.New(i18n.T(i18n.Lang(), key, args...))
@@ -108,8 +113,10 @@ type Result struct {
 // Install скачивает исходники ARES в каталог opts.Dir (по умолчанию ~/.ares/src) через git clone.
 //
 // Если каталог уже содержит исходники ARES (go.mod с module ares) — ничего не делает
-// (status already_present). Непустой чужой каталог — ошибка. При ошибке клонирования (или если
-// скачанное не является репозиторием ARES) каталог удаляется, чтобы не оставлять мусор.
+// (status already_present). Непустой чужой каталог — ошибка. Клон идёт во временный каталог-сосед
+// <dir>.tmp-<pid>-<nano> и переименовывается в dir только после проверки module ares: при ошибке
+// удаляется только этот временный каталог, поэтому чужой/параллельно созданный dir не задевается.
+// git clone запускается с GIT_TERMINAL_PROMPT=0, чтобы не ждать ввода учётных данных с консоли.
 func Install(ctx context.Context, opts InstallOptions) (Result, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -161,10 +168,10 @@ func Install(ctx context.Context, opts InstallOptions) (Result, error) {
 	if timeout <= 0 {
 		timeout = cloneTimeout
 	}
-	// cleanup удаляет частично созданный каталог: к этому моменту он либо не существовал,
-	// либо был пустым, поэтому данные пользователя не теряются.
-	cleanup := func() { _ = os.RemoveAll(dir) }
-	res, err := selfupdate.RunProcess(ctx, "git", []string{"clone", "--", url, dir}, parent, timeout)
+	// Клонируем во временный каталог-сосед: он точно наш, его и убираем при ошибке.
+	tmpDir := fmt.Sprintf("%s.tmp-%d-%d", dir, os.Getpid(), time.Now().UnixNano())
+	cleanup := func() { _ = os.RemoveAll(tmpDir) }
+	res, err := selfupdate.RunProcessEnv(ctx, "git", []string{"clone", "--", url, tmpDir}, parent, timeout, cloneEnv)
 	if err != nil {
 		detail := strings.TrimSpace(res.Stderr)
 		if detail == "" {
@@ -176,9 +183,25 @@ func Install(ctx context.Context, opts InstallOptions) (Result, error) {
 		cleanup()
 		return Result{}, srcErr("srcfetch.error.clone", masked, security.Redact(security.MaskURLs(detail)))
 	}
-	if !config.IsRepoDir(dir) {
+	if !config.IsRepoDir(tmpDir) {
 		cleanup()
 		return Result{}, srcErr("srcfetch.error.notRepo", dir)
+	}
+	// dir к этому моменту либо не существует, либо пуст (проверено выше); если он всё же появился
+	// и не пуст — это чужой/параллельный каталог, его не трогаем.
+	if info, statErr := os.Stat(dir); statErr == nil {
+		if !info.IsDir() {
+			cleanup()
+			return Result{}, srcErr("srcfetch.error.notDir", dir)
+		}
+		if removeErr := os.Remove(dir); removeErr != nil {
+			cleanup()
+			return Result{}, srcErr("srcfetch.error.dirNotEmpty", dir)
+		}
+	}
+	if err := os.Rename(tmpDir, dir); err != nil {
+		cleanup()
+		return Result{}, srcErr("srcfetch.error.move", dir, security.Redact(err.Error()))
 	}
 	return Result{Status: StatusInstalled, Dir: dir, URL: masked}, nil
 }

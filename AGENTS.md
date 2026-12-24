@@ -102,6 +102,9 @@ written by the agent itself.
   honored, `C:\Program Files\Go\bin\go.exe`, `%LOCALAPPDATA%\Programs\Go\bin`, `%USERPROFILE%\go\bin`), or
   the found unsuitable one with `Suitable=false`, or `Found=false`. `Detect()` keeps the old behaviour (first
   hit, no version preference; `Required`/`Suitable` come from the `go.mod` of `config.FindRootDir()`).
+  `RequiredVersionFor(rootDir)` resolves the requirement like `RequiredVersion(rootDir)` and, when the
+  root has no `go.mod` (a binary running outside the repository), falls back to `go.mod` of the sources dir
+  (`config.SrcDir` = `~/.ares/src`); `DetectFor`/`Detect`/`Status`/`Ensure` use it.
   `Status(rootDir)` returns `SDKStatus{found, suitable, path, version, source, required, install_dir,
   sdk_dir, expected_binary}`. `Install`/`Ensure` fetch
   `https://go.dev/dl/?mode=json`, pick latest stable or requested version, download zip/tar.gz with SHA256
@@ -122,10 +125,14 @@ written by the agent itself.
   (`Info{dir, present, is_repo, module_ok}`), `DistributionURL(ctx, rootDir)` (`ARES_SRC_URL` →
   `buildinfo.Resolve(...).Distribution` from `ARES_GITHUB_REPO`/origin remote → `buildinfo.GitHubURL`; a git
   URL/`file://`/local path is used as-is; empty → localized error suggesting `ARES_GITHUB_REPO`/`ARES_SRC_URL`)
-  and `Install(ctx, InstallOptions{Dir, URL, RootDir, Timeout})` (`git clone -- <url> <dir>`, 600 s default;
-  default dir `config.SrcDir` = `~/.ares/src`; an existing ARES repository (`go.mod` with `module ares`) →
+  and `Install(ctx, InstallOptions{Dir, URL, RootDir, Timeout})` (`git clone -- <url> <dir>.tmp-<pid>-<nano>`
+  via `selfupdate.RunProcessEnv` with `GIT_TERMINAL_PROMPT=0`, so git never prompts for credentials on the
+  console — a private/unreachable URL fails fast instead of hanging until the 600 s timeout; default dir
+  `config.SrcDir` = `~/.ares/src`; an existing ARES repository (`go.mod` with `module ares`) →
   `already_present`; a non-empty foreign dir, missing git, a failed clone or cloned code without `module ares`
-  → localized error and the partially created dir is removed; URLs are masked via `security.MaskURL`).
+  → localized error; the clone goes into a unique sibling temp dir and is renamed to `<dir>` only after the
+  `module ares` check, and only that temp dir is removed on failure, so a foreign or concurrently created
+  `<dir>` is never deleted; URLs are masked via `security.MaskURL`).
 - `internal/evolve/` — one rebuild readiness check: `Check(ctx, rootDir)` →
   `Status{ready, missing, sources{dir, present, is_repo, url, url_known}, sdk{...}}` (sources are present when
   ARES already runs from the ARES repository or `~/.ares/src` contains `module ares`; ready = sources +
@@ -328,6 +335,11 @@ roles; `delegate` is reserved. Default tool matrix:
   presence only), roles (source/primary/validation), workspace, data/knowledge dirs, integration tool count,
   build version/provenance; localized; exit 1 when critical (no suitable Go SDK, no git, invalid roles);
   missing sources are not critical (hint `ares setup-src`), a missing/unsuitable Go SDK hints `ares setup-go`.
+  Go is detected via `sdk.DetectFor(rootDir)` (`doctorDetectGo` test hook) — the same first SUITABLE Go as
+  `evolve.Check`/`go_sdk`/`evolution_setup` (PATH → standard candidates incl. `~/.ares/go`), so doctor stays
+  green after `ares setup-go` even when PATH still has an older Go; the required version comes from
+  `sdk.RequiredVersionFor(rootDir)` and messages have separate RU/EN variants for an unknown requirement
+  (`doctor.goMissingNoReq`/`doctor.goUnsuitableNoReq`/`doctor.goRequiredNoReq`, no «Go >= not determined»).
 - Empty `.env` handling for TUI/web/run: `setup.EnsureConfigured` starts the wizard only on a real terminal
   and otherwise fails with a hint to run `ares setup`.
 
@@ -481,14 +493,17 @@ task API, ru localization, real server on ephemeral port with graceful shutdown)
 install, SHA256 mismatch, zip/tar-slip, version not found, Ensure already installed; default install dir
 layout and `ARES_GO_SDK_DIR` detection, `go/../evil`, pre-existing junction, size limits, old install kept
 on failure, missing/dir Go binary, PAX tar headers, PATH dedup/UTF-8 and PATH-failure message; Go version
-requirement: `RequiredVersion` from go.mod, `VersionAtLeast`, prefix release selection, `DetectFor` with an
-old Go and with no Go, `Ensure` installing the required version when the found Go is old), doctor
-(JSON critical failures incl. `go_sdk.suitable`/`required`/`sdk_dir` and `sources`, masked URL), setup-go and
-setup-src with a fake download server / local git repository, go_sdk and evolution_setup tool status/role
-checks; config root (`SrcDir`, `ResolveRootDir` order incl. `~/.ares/src`), srcfetch (clone of a local
-repository and idempotency, non-empty foreign dir, bad URL cleanup, repository without `module ares`,
-`DistributionURL`, status of a missing dir), evolve (`Check` inside/outside the repository, missing
-sources/SDK, `PromptLine`, `Install` of sources, unknown component);
+requirement: `RequiredVersion` from go.mod, `RequiredVersionFor` falling back to the sources `go.mod`,
+`VersionAtLeast`, prefix release selection, `DetectFor` with an old Go and with no Go, `DetectFor` preferring
+a suitable standard candidate over an unsuitable Go in PATH, `Ensure` installing the required version when the
+found Go is old), doctor (JSON critical failures incl. `go_sdk.suitable`/`required`/`sdk_dir` and `sources`,
+masked URL, `DetectFor(rootDir)` wiring and suitable/unsuitable Go logic, text without a Go requirement),
+setup-go and setup-src with a fake download server / local git repository, go_sdk and evolution_setup tool
+status/role checks; config root (`SrcDir`, `ResolveRootDir` order incl. `~/.ares/src`), srcfetch (clone of a
+local repository and idempotency, non-empty foreign dir, bad URL cleanup, existing empty dir, no leftovers
+from the temp sibling dir, repository without `module ares`, `DistributionURL`, status of a missing dir),
+evolve (`Check` inside/outside the repository, missing sources/SDK, requirement from the sources `go.mod`,
+`PromptLine`, `Install` of sources, unknown component);
 TUI `FormatEvent` en/ru; web title redaction/limit, `Allow` on 405, 413, security headers, default host,
 serialized parallel turns, canceled requests; app error localization from `Env["ARES_LANG"]`; task status
 tool (subagent/root task, validation, reviewer rejection, persistence, agent loop), configurable LLM timeout

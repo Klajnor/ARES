@@ -103,6 +103,9 @@ func standardCandidates() []string {
 // standardCandidatesFn — инъекция для тестов (подмена списка стандартных мест установки Go).
 var standardCandidatesFn = standardCandidates
 
+// versionOfFn — инъекция для тестов (подмена определения версии go по пути бинарника).
+var versionOfFn = versionOf
+
 // rootDirDetect — корень ARES для Detect() (инъекция для тестов).
 var rootDirDetect = config.FindRootDir
 
@@ -124,6 +127,19 @@ func RequiredVersion(rootDir string) string {
 				return v
 			}
 		}
+	}
+	return ""
+}
+
+// RequiredVersionFor — требуемая версия Go для пересборки: из go.mod rootDir, а если там
+// требования нет (АРЭС запущен бинарником вне репозитория) — из go.mod каталога
+// исходников ARES (config.SrcDir: ARES_SRC_DIR → ~/.ares/src). "" — требование неизвестно.
+func RequiredVersionFor(rootDir string) string {
+	if v := RequiredVersion(rootDir); v != "" {
+		return v
+	}
+	if srcDir := strings.TrimSpace(config.SrcDir(config.OSEnv())); srcDir != "" {
+		return RequiredVersion(srcDir)
 	}
 	return ""
 }
@@ -210,7 +226,7 @@ func VersionAtLeast(have, want string) bool {
 // Для новой логики пересборки используйте DetectFor(rootDir).
 func Detect() Detection {
 	det := detectFirst()
-	det.fillRequirement(RequiredVersion(rootDirDetect()))
+	det.fillRequirement(RequiredVersionFor(rootDirDetect()))
 	return det
 }
 
@@ -218,7 +234,7 @@ func Detect() Detection {
 // места установки; выбирается ПЕРВЫЙ ПОДХОДЯЩИЙ (версия >= требуемой). Если подходящего нет,
 // но какой-то Go найден — возвращается он с Suitable=false; если Go нет вовсе — Found=false.
 func DetectFor(rootDir string) Detection {
-	required := RequiredVersion(rootDir)
+	required := RequiredVersionFor(rootDir)
 	var first Detection
 	consider := func(det Detection) (Detection, bool) {
 		det.fillRequirement(required)
@@ -231,13 +247,13 @@ func DetectFor(rootDir string) Detection {
 		return det, det.Suitable
 	}
 	if path, err := exec.LookPath(goExeName()); err == nil && strings.TrimSpace(path) != "" {
-		if det, ok := consider(Detection{Found: true, Path: path, Version: versionOf(path), Source: "PATH"}); ok {
+		if det, ok := consider(Detection{Found: true, Path: path, Version: versionOfFn(path), Source: "PATH"}); ok {
 			return det
 		}
 	}
 	for _, candidate := range standardCandidatesFn() {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			if det, ok := consider(Detection{Found: true, Path: candidate, Version: versionOf(candidate), Source: "standard"}); ok {
+			if det, ok := consider(Detection{Found: true, Path: candidate, Version: versionOfFn(candidate), Source: "standard"}); ok {
 				return det
 			}
 		}
@@ -253,11 +269,11 @@ func DetectFor(rootDir string) Detection {
 // detectFirst — первый найденный Go (PATH → стандартные места), без учёта версии.
 func detectFirst() Detection {
 	if path, err := exec.LookPath(goExeName()); err == nil && strings.TrimSpace(path) != "" {
-		return Detection{Found: true, Path: path, Version: versionOf(path), Source: "PATH"}
+		return Detection{Found: true, Path: path, Version: versionOfFn(path), Source: "PATH"}
 	}
 	for _, candidate := range standardCandidatesFn() {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return Detection{Found: true, Path: candidate, Version: versionOf(candidate), Source: "standard"}
+			return Detection{Found: true, Path: candidate, Version: versionOfFn(candidate), Source: "standard"}
 		}
 	}
 	return Detection{}

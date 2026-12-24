@@ -242,3 +242,80 @@ func TestEnsureInstallsRequiredVersionWhenFoundGoIsOld(t *testing.T) {
 		t.Errorf("Detection = %+v", det)
 	}
 }
+
+// TestDetectForPrefersSuitableStandardCandidateOverPath — сценарий из ревью:
+// в PATH лежит неподходящий Go (1.26), а в ~/.ares/go — подходящий (1.27.5).
+// DetectFor должен вернуть подходящий (иначе setup-go говорит «already installed», а проверки — «нет Go»).
+func TestDetectForPrefersSuitableStandardCandidateOverPath(t *testing.T) {
+	home := t.TempDir()
+	pathGo := filepath.Join(t.TempDir(), "old-go", "bin", goExeName())
+	writeFakeGo(t, pathGo)
+	// кандидат из ~/.ares/go (первый в списке стандартных мест)
+	sdkGo := filepath.Join(home, ".ares", "go", "bin", goExeName())
+	writeFakeGo(t, sdkGo)
+	isolateGoEnv(t, home, sdkGo)
+	t.Setenv("PATH", filepath.Dir(pathGo)) // уже после isolateGoEnv: в PATH только «старый» Go
+
+	// фейковые go-бинарники не запускаются — подменяем определение версии
+	origVersion := versionOfFn
+	versionOfFn = func(path string) string {
+		switch normalizePathEntry(path) {
+		case normalizePathEntry(pathGo):
+			return "go1.26.9"
+		case normalizePathEntry(sdkGo):
+			return "go1.27.5"
+		}
+		return ""
+	}
+	t.Cleanup(func() { versionOfFn = origVersion })
+
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	det := DetectFor(root)
+	if !det.Found || !det.Suitable || det.Required != "1.27" {
+		t.Fatalf("DetectFor = %+v, want found+suitable (required 1.27)", det)
+	}
+	if normalizePathEntry(det.Path) != normalizePathEntry(sdkGo) {
+		t.Errorf("DetectFor выбрал %q, ожидался подходящий %q", det.Path, sdkGo)
+	}
+	if det.Source != "standard" || det.Version != "go1.27.5" {
+		t.Errorf("DetectFor = %+v, want source=standard version=go1.27.5", det)
+	}
+	// Status (используется evolve.Check/go_sdk/evolution_setup) согласован с DetectFor
+	st := Status(root)
+	if !st.Found || !st.Suitable || normalizePathEntry(st.Path) != normalizePathEntry(sdkGo) {
+		t.Errorf("Status = %+v, want тот же подходящий Go", st)
+	}
+}
+
+// TestRequiredVersionForFallsBackToSrcDir — если в rootDir нет go.mod (АРЭС запущен
+// бинарником вне репозитория), требование берётся из go.mod каталога исходников (~/.ares/src).
+func TestRequiredVersionForFallsBackToSrcDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("ARES_HOME", home)
+	t.Setenv("ARES_SRC_DIR", "")
+	root := t.TempDir() // без go.mod
+
+	if got := RequiredVersionFor(root); got != "" {
+		t.Errorf("RequiredVersionFor без go.mod в корне и без исходников = %q, want \"\"", got)
+	}
+	srcDir := filepath.Join(home, "src")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := RequiredVersionFor(root); got != "1.27" {
+		t.Errorf("RequiredVersionFor = %q, want 1.27 из go.mod каталога исходников", got)
+	}
+	// собственный go.mod корня приоритетнее
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.26\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := RequiredVersionFor(root); got != "1.26" {
+		t.Errorf("RequiredVersionFor = %q, want 1.26 (из go.mod rootDir)", got)
+	}
+}

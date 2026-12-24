@@ -124,7 +124,7 @@ func TestDoctorJSONAndCriticalFailures(t *testing.T) {
 	// симуляция отсутствия Go и git → критично, exit 1, подсказка setup-go
 	origGo, origGit := doctorDetectGo, doctorDetectGit
 	defer func() { doctorDetectGo, doctorDetectGit = origGo, origGit }()
-	doctorDetectGo = func() sdk.Detection { return sdk.Detection{} }
+	doctorDetectGo = func(string) sdk.Detection { return sdk.Detection{} }
 	doctorDetectGit = func() doctorGitInfo { return doctorGitInfo{} }
 	stdout = captureStdout(t, func() { code = Run([]string{"doctor", "--json"}) })
 	if code != 1 {
@@ -431,5 +431,107 @@ func TestSetupSrcClonesFixtureRepo(t *testing.T) {
 	_ = captureStdout(t, func() { code = Run([]string{"setup-src", "--what"}) })
 	if code != 1 {
 		t.Errorf("неизвестный аргумент setup-src: exit = %d, want 1", code)
+	}
+}
+
+// TestDoctorGoDetectionUsesDetectFor — doctor берёт Go через DetectFor(rootDir) (та же логика, что
+// evolve.Check/go_sdk/evolution_setup) и критичен только когда подходящего Go нет:
+// подходящий Go (выбранный DetectFor из ~/.ares/go, а не старый из PATH) → OK и exit 0.
+func TestDoctorGoDetectionUsesDetectFor(t *testing.T) {
+	root := stage2Root(t, "AI_API_KEY=\nARES_LANG=en\n")
+	t.Chdir(root)
+	t.Setenv("ARES_LANG", "en")
+	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_DATA_DIR", filepath.Join(t.TempDir(), "data"))
+
+	origGo, origGit := doctorDetectGo, doctorDetectGit
+	defer func() { doctorDetectGo, doctorDetectGit = origGo, origGit }()
+	doctorDetectGit = func() doctorGitInfo { return doctorGitInfo{Found: true, Path: "git", Version: "git version 2"} }
+
+	// подходящий Go найден (например, в ~/.ares/go) при старом Go в PATH
+	var gotRoot string
+	doctorDetectGo = func(rootDir string) sdk.Detection {
+		gotRoot = rootDir
+		return sdk.Detection{
+			Found: true, Suitable: true, Source: "standard", Version: "go1.27.5", Required: "1.27",
+			Path: filepath.Join(sdk.DefaultSDKDir(), "bin", "go"),
+		}
+	}
+	var stdout string
+	code := 0
+	stdout = captureStdout(t, func() { code = Run([]string{"doctor", "--json"}) })
+	if code != 0 {
+		t.Fatalf("doctor с подходящим Go должен вернуть 0, получено %d:\n%s", code, stdout)
+	}
+	var good doctorReport
+	if err := json.Unmarshal([]byte(stdout), &good); err != nil {
+		t.Fatalf("doctor JSON невалиден: %v\n%s", err, stdout)
+	}
+	if gotRoot != root {
+		t.Errorf("doctorDetectGo вызван с rootDir=%q, ожидался %q (нужен DetectFor(rootDir))", gotRoot, root)
+	}
+	if !good.OK || good.Critical || !good.GoSDK.Found || !good.GoSDK.Suitable {
+		t.Errorf("ожидался OK с подходящим Go: %+v", good)
+	}
+	if good.GoSDK.Version != "go1.27.5" || good.GoSDK.Path == "" {
+		t.Errorf("doctor должен показывать подходящий Go: %+v", good.GoSDK)
+	}
+
+	// есть только неподходящий Go → critical и exit 1
+	doctorDetectGo = func(string) sdk.Detection {
+		return sdk.Detection{Found: true, Suitable: false, Source: "PATH", Version: "go1.26.9", Required: "1.27", Path: "/usr/local/go/bin/go"}
+	}
+	stdout = captureStdout(t, func() { code = Run([]string{"doctor", "--json"}) })
+	if code != 1 {
+		t.Fatalf("doctor с неподходящим Go должен вернуть 1, получено %d:\n%s", code, stdout)
+	}
+	var bad doctorReport
+	if err := json.Unmarshal([]byte(stdout), &bad); err != nil {
+		t.Fatalf("doctor JSON: %v", err)
+	}
+	if !bad.Critical || bad.OK || bad.GoSDK.Suitable || !bad.GoSDK.Found {
+		t.Errorf("ожидался критичный отчёт: %+v", bad)
+	}
+	if !strings.Contains(strings.Join(bad.Issues, " "), "Go >= 1.27") {
+		t.Errorf("в issues нет требуемой версии Go: %v", bad.Issues)
+	}
+	stdout = captureStdout(t, func() { code = Run([]string{"doctor"}) })
+	if code != 1 || !strings.Contains(stdout, "go1.26.9") || !strings.Contains(stdout, "Go >= 1.27") {
+		t.Errorf("текстовый doctor exit=%d:\n%s", code, stdout)
+	}
+}
+
+// TestDoctorTextWithoutGoRequirement — когда требование Go неопределено (нет go.mod ни в корне, ни
+// в каталоге исходников), текст не должен содержать «Go >= not determined» / «Go >= не определено».
+func TestDoctorTextWithoutGoRequirement(t *testing.T) {
+	t.Setenv("ARES_HOME", filepath.Join(t.TempDir(), "ares-home"))
+	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
+	t.Setenv("ARES_DATA_DIR", filepath.Join(t.TempDir(), "data"))
+	t.Setenv("AI_API_KEY", "")
+	t.Chdir(t.TempDir()) // вне репозитория ARES и без скачанных исходников
+
+	origGo, origGit := doctorDetectGo, doctorDetectGit
+	defer func() { doctorDetectGo, doctorDetectGit = origGo, origGit }()
+	doctorDetectGo = func(string) sdk.Detection { return sdk.Detection{} } // Go не найден
+	doctorDetectGit = func() doctorGitInfo { return doctorGitInfo{Found: true, Path: "git", Version: "git version 2"} }
+
+	for lang, unwanted := range map[string]string{"en": "not determined", "ru": "не определено"} {
+		t.Setenv("ARES_LANG", lang)
+		var stdout string
+		code := 0
+		stdout = captureStdout(t, func() { code = Run([]string{"doctor"}) })
+		if code != 1 {
+			t.Errorf("doctor (lang=%s) без подходящего Go должен вернуть 1, получено %d:\n%s", lang, code, stdout)
+		}
+		if strings.Contains(stdout, unwanted) {
+			t.Errorf("doctor (%s) не должен содержать %q:\n%s", lang, unwanted, stdout)
+		}
+		if strings.Contains(stdout, "Go >= ") {
+			t.Errorf("doctor (%s) не должен ссылаться на Go >= без требования:\n%s", lang, stdout)
+		}
+		if !strings.Contains(stdout, "ares setup-go") {
+			t.Errorf("doctor (%s) должен подсказывать ares setup-go:\n%s", lang, stdout)
+		}
 	}
 }

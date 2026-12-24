@@ -15,8 +15,11 @@ Newest entries first. Every entry is bilingual RU + EN.
   локальный путь — как есть) и `Install` (`git clone` в каталог исходников, 600 с, `GIT_TERMINAL_PROMPT=0`).
   Каталог по умолчанию — `~/.ares/src` (`config.SrcDir`: `ARES_SRC_DIR` → `<каталог настроек>/src`, т.е.
   `ARES_HOME`/`~/.ares` + `/src`). Уже существующий репозиторий АРЭС — `already_present` (идемпотентно),
-  непустой чужой каталог — ошибка, неудачное клонирование или скачанное не с `module ares` — каталог
-  удаляется, URL в выводе и ошибках маскируется.
+  непустой чужой каталог — ошибка. Клон идёт через `selfupdate.RunProcessEnv` с `GIT_TERMINAL_PROMPT=0`
+  (приватный/недоступный URL не зависает на запросе логина) во временный каталог-сосед
+  `<dir>.tmp-<pid>-<nano>` и переименовывается в `<dir>` только после проверки `module ares`; при ошибке удаляется
+  только этот временный каталог, так что чужой/параллельно созданный `<dir>` не теряется;
+  URL в выводе и ошибках маскируется.
 - **Go SDK в ~/.ares/go** (`internal/gobin`, `internal/sdk`): каталог установки по умолчанию стал одинаковым
   на всех ОС — `~/.ares` (бинарник `~/.ares/go/bin/go(.exe)`); переопределяется `ARES_GO_SDK_DIR` (родитель
   каталога `go/`) и `ARES_HOME`. Прежние места установки (`%USERPROFILE%sdk\go\bin\go.exe` на Windows,
@@ -30,7 +33,9 @@ Newest entries first. Every entry is bilingual RU + EN.
   `version`, `source`, `required`, `install_dir`, `sdk_dir`, `expected_binary`). `selectRelease` понимает
   версию-префикс (`1.27`/`go1.27` → самый старший стабильный релиз ветки), `Ensure`/`ares setup-go`/
   тул `go_sdk` при найденном неподходящем Go ставят нужную версию в `~/.ares/go` (подходящий Go не
-  переустанавливается, `--force` работает как раньше).
+  переустанавливается, `--force` работает как раньше). `RequiredVersionFor(rootDir)` берёт требование из
+  `go.mod` корня АРЭС, а если его нет (запуск бинарником вне репозитория) — из `go.mod` каталога
+  исходников (`~/.ares/src`); её используют `Detect`/`DetectFor`/`Status`/`Ensure`.
 - **Единая проверка пересборки** (новый `internal/evolve`): `Check(ctx, rootDir)` →
   `{ready, missing, sources{dir,present,is_repo,url,url_known}, sdk{...}}`; исходники считаются на месте,
   если АРЭС уже работает из репозитория АРЭС или `~/.ares/src` содержит `module ares`; готовность =
@@ -50,7 +55,11 @@ Newest entries first. Every entry is bilingual RU + EN.
   `expected_binary`), добавлен блок `sources` (`dir`, `present`, `is_repo`); в текстовом выводе — строки
   «требуется Go >= X; SDK ставится в ~/.ares/go» и «Исходники: <dir> — найдены/не найдены». Отсутствие
   исходников НЕ критично (только подсказка `ares setup-src`); критичны отсутствие/неподходящесть Go SDK,
-  отсутствие git и невалидные роли. Все новые сообщения локализованы (RU+EN).
+  отсутствие git и невалидные роли. Go ищется через `sdk.DetectFor(rootDir)` (инъекция `doctorDetectGo`) — тот же
+  первый ПОДХОДЯЩИЙ Go, что у `evolve.Check`/`go_sdk`/`evolution_setup`, поэтому после `ares setup-go` doctor не остаётся
+  красным из-за старого Go в PATH; требуемая версия — из `sdk.RequiredVersionFor(rootDir)`. Для неопределённого
+  требования есть отдельные сообщения `doctor.goMissingNoReq`/`doctor.goUnsuitableNoReq`/`doctor.goRequiredNoReq`
+  (без «Go >= не определено»). Все новые сообщения локализованы (RU+EN).
 - **Корень АРЭС** (`internal/config/root.go`): `SrcDir(env)` и `ResolveRootDir(env)`; порядок поиска корня:
   вверх от cwd до `go.mod` `module ares` → вверх от каталога бинарника → `~/.ares/src` (если это репозиторий
   АРЭС) → cwd. `FindRootDir()` = `ResolveRootDir(OSEnv())`; вызовы в `app`, `cli`, `tui`, `trial`
@@ -84,7 +93,10 @@ Newest entries first. Every entry is bilingual RU + EN.
   local path used as-is) and `Install` (`git clone` into the sources dir, 600 s, `GIT_TERMINAL_PROMPT=0`).
   The default dir is `~/.ares/src` (`config.SrcDir`: `ARES_SRC_DIR` → `<settings dir>/src`, i.e.
   `ARES_HOME`/`~/.ares` + `/src`). An existing ARES repository → `already_present` (idempotent), a non-empty
-  foreign dir → error, a failed clone or cloned code without `module ares` removes the dir; URLs are masked in
+  foreign dir → error. The clone runs via `selfupdate.RunProcessEnv` with `GIT_TERMINAL_PROMPT=0` (a
+  private/unreachable URL never waits for console credentials) into a unique sibling temp dir
+  `<dir>.tmp-<pid>-<nano>` and is renamed to `<dir>` only after the `module ares` check; on failure only that
+  temp dir is removed, so a foreign or concurrently created `<dir>` is never deleted; URLs are masked in
   output and errors.
 - **Go SDK in ~/.ares/go** (`internal/gobin`, `internal/sdk`): the default install dir is now the same on all
   OSes — `~/.ares` (binary `~/.ares/go/bin/go(.exe)`); overridden by `ARES_GO_SDK_DIR` (parent of `go/`) and
@@ -96,7 +108,10 @@ Newest entries first. Every entry is bilingual RU + EN.
   suffixes are dropped); `Detection` gained `Suitable`/`Required`, plus new `DetectFor(rootDir)` (the first
   SUITABLE Go: PATH → standard locations; when none is suitable the found one is returned with
   `Suitable=false`) and `Status(rootDir)` (`SDKStatus`: `found`, `suitable`, `path`, `version`, `source`,
-  `required`, `install_dir`, `sdk_dir`, `expected_binary`). `selectRelease` accepts a prefix version
+  `required`, `install_dir`, `sdk_dir`, `expected_binary`). `RequiredVersionFor(rootDir)` resolves the
+  requirement from the `go.mod` of the ARES root and falls back to the `go.mod` of the sources dir
+  (`~/.ares/src`) when the root has none (a binary running outside the repository); `Detect`/`DetectFor`/
+  `Status`/`Ensure` use it. `selectRelease` accepts a prefix version
   (`1.27`/`go1.27` → the newest stable release of that branch); `Ensure`/`ares setup-go`/the `go_sdk` tool
   install the required version into `~/.ares/go` when the found Go is unsuitable (a suitable Go is never
   reinstalled, `--force` works as before).

@@ -52,6 +52,7 @@ func TestCheckSourcesPresentInRepoRoot(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "ares-home")
 	t.Setenv("ARES_HOME", home)
 	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
 	root := t.TempDir()
 	writeGoMod(t, root, "module ares\n\ngo 1.27\n")
 
@@ -79,6 +80,7 @@ func TestCheckMissingSDKForImpossibleRequirement(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "ares-home")
 	t.Setenv("ARES_HOME", home)
 	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
 	root := t.TempDir()
 	// требуем заведомо несуществующую версию Go — найденный SDK не подходит
 	writeGoMod(t, root, "module ares\n\ngo 1.99\n")
@@ -105,6 +107,7 @@ func TestCheckSourcesFromSrcDirOutsideRepo(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "ares-home")
 	t.Setenv("ARES_HOME", home)
 	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
 	writeGoMod(t, filepath.Join(home, "src"), "module ares\n\ngo 1.27\n")
 	root := t.TempDir() // вне репозитория ARES
 
@@ -117,12 +120,12 @@ func TestCheckSourcesFromSrcDirOutsideRepo(t *testing.T) {
 			t.Errorf("sources не должны попадать в Missing: %v", st.Missing)
 		}
 	}
-	// без go.mod в rootDir требование не определено → любой найденный Go подходит
-	if st.SDK.Required != "" {
-		t.Errorf("SDK.Required = %q, want \"\"", st.SDK.Required)
+	// без go.mod в rootDir требование берётся из go.mod каталога исходников (~/.ares/src)
+	if st.SDK.Required != "1.27" {
+		t.Errorf("SDK.Required = %q, want 1.27 (из go.mod каталога исходников)", st.SDK.Required)
 	}
-	if st.SDK.Found && !st.SDK.Suitable {
-		t.Errorf("при отсутствии требования найденный Go должен быть suitable: %+v", st.SDK)
+	if st.SDK.Suitable != (st.SDK.Found && sdk.VersionAtLeast(st.SDK.Version, "1.27")) {
+		t.Errorf("SDK.Suitable = %v не согласован с требованием 1.27: %+v", st.SDK.Suitable, st.SDK)
 	}
 }
 
@@ -130,6 +133,7 @@ func TestCheckNothingAvailable(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "ares-home")
 	t.Setenv("ARES_HOME", home)
 	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
 	st := Check(context.Background(), t.TempDir())
 	if st.Sources.Present {
 		t.Errorf("Sources.Present = true без исходников: %+v", st.Sources)
@@ -203,6 +207,7 @@ func TestInstallSourcesAndCheck(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "ares-home")
 	t.Setenv("ARES_HOME", home)
 	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
 	t.Setenv("ARES_SRC_URL", repo)
 	root := t.TempDir() // АРЭС запущен вне репозитория
 
@@ -241,7 +246,32 @@ func TestInstallSourcesAndCheck(t *testing.T) {
 
 func TestInstallUnknownComponent(t *testing.T) {
 	t.Setenv("ARES_HOME", filepath.Join(t.TempDir(), "ares-home"))
+	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
 	if _, err := Install(context.Background(), t.TempDir(), "bogus"); err == nil {
 		t.Error("неизвестный компонент должен быть ошибкой")
+	}
+}
+
+// TestCheckOutsideRepoUsesSourcesRequirement — вне репозитория (rootDir без go.mod), но с уже
+// скачанными исходниками в ~/.ares/src, требование Go берётся из go.mod исходников:
+// недостижимое требование → SDK не считается подходящим, Ready=false.
+func TestCheckOutsideRepoUsesSourcesRequirement(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "ares-home")
+	t.Setenv("ARES_HOME", home)
+	t.Setenv("ARES_SRC_DIR", "")
+	t.Setenv("ARES_GO_SDK_DIR", "")
+	writeGoMod(t, filepath.Join(home, "src"), "module ares\n\ngo 1.99\n")
+	root := t.TempDir() // вне репозитория АРЭС
+
+	st := Check(context.Background(), root)
+	if st.SDK.Required != "1.99" {
+		t.Errorf("SDK.Required = %q, want 1.99 (из go.mod каталога исходников)", st.SDK.Required)
+	}
+	if st.SDK.Suitable {
+		t.Errorf("при требовании 1.99 SDK не может быть suitable: %+v", st.SDK)
+	}
+	if st.Ready || len(st.Missing) != 1 || st.Missing[0] != MissingSDK {
+		t.Errorf("Missing = %v, Ready = %v, want [sdk] и false", st.Missing, st.Ready)
 	}
 }
