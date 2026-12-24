@@ -91,6 +91,8 @@ type RunAgentOptions struct {
 	OnMessage func(llm.Message) error
 	// OnUsage — хук учёта usage: вызывается после каждого успешного вызова LLM.
 	OnUsage func(llm.UsageRecord)
+	// Queue — необязательная очередь steering/follow-up сообщений активного хода (nil — без очереди).
+	Queue *MessageQueue
 }
 
 // usageTimeLayout — фиксированная ширина для лексикографической сортировки timestamp.
@@ -172,6 +174,22 @@ func redactToolCalls(calls []llm.ToolCall) []llm.ToolCall {
 		})
 	}
 	return out
+}
+
+// injectQueued добавляет непустые сообщения очереди как user-сообщения (с маскировкой секретов).
+// Возвращает true, если было добавлено хотя бы одно сообщение.
+func injectQueued(texts []string, push func(llm.Message) error) (bool, error) {
+	injected := false
+	for _, text := range texts {
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		if err := push(llm.Message{Role: "user", Content: security.Redact(text)}); err != nil {
+			return false, err
+		}
+		injected = true
+	}
+	return injected, nil
 }
 
 // RunAgent — цикл агента: сообщения → LLM → tool_calls → выполнение тулов → повтор,
@@ -274,11 +292,6 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			emit(AgentEvent{Type: EventAssistantText, Role: role, Text: security.Redact(text)})
 		}
 
-		if len(toolCalls) == 0 {
-			emit(AgentEvent{Type: EventDone, Role: role, Steps: steps, StopReason: StopFinal})
-			return &RunAgentResult{Messages: added, StopReason: StopFinal, Steps: steps}, nil
-		}
-
 		for _, call := range toolCalls {
 			name := call.Function.Name
 			rawArgs := call.Function.Arguments
@@ -319,6 +332,26 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 				return nil, err
 			}
 		}
+
+		// Steering вставляется после текущего ответа/инструментов, даже если tool_calls не было:
+		// агент не должен завершать ход, пока пришло steering.
+		injected, err := injectQueued(opts.Queue.takeSteering(), push)
+		if err != nil {
+			return nil, err
+		}
+		if injected || len(toolCalls) > 0 {
+			continue
+		}
+		// Follow-up — только когда агент уже готов завершить ход и steering пуст.
+		injected, err = injectQueued(opts.Queue.takeFollowUp(), push)
+		if err != nil {
+			return nil, err
+		}
+		if injected {
+			continue
+		}
+		emit(AgentEvent{Type: EventDone, Role: role, Steps: steps, StopReason: StopFinal})
+		return &RunAgentResult{Messages: added, StopReason: StopFinal, Steps: steps}, nil
 	}
 
 	emit(AgentEvent{Type: EventDone, Role: role, Steps: steps, StopReason: StopMaxSteps})

@@ -3,16 +3,21 @@ package tui
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"ares/internal/agent"
+	"ares/internal/app"
+	"ares/internal/config"
 	"ares/internal/i18n"
 	"ares/internal/llm"
+	"ares/internal/settings"
 	"ares/internal/storage"
 )
 
@@ -293,10 +298,9 @@ func TestFullscreenCtrlCCancelsTurn(t *testing.T) {
 	}
 	// Спиннер во время хода.
 	waitOutput(t, tr, "working", 3*time.Second)
-	// Отправка сообщения во время хода не запускает второй ход: в футере
-	// появляется подсказка tui.fs.busy, а ввод остаётся в редакторе.
-	feed(t, pw, "ещё\r")
-	waitOutput(t, tr, "a turn is running", 3*time.Second)
+	// Набор текста во время хода не мешает агенту и не отправляется без Enter.
+	feed(t, pw, "ещё")
+	waitOutput(t, tr, "› ещё", 3*time.Second)
 	feed(t, pw, "\x15") // Ctrl+U — очистить ввод
 	// Ctrl+C во время хода — отмена, не выход.
 	feed(t, pw, "\x03")
@@ -767,6 +771,611 @@ func TestFullscreenCompactErrors(t *testing.T) {
 	waitOutput(t, tr, "Error:", 3*time.Second)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
+}
+
+// scriptLLM — управляемый fake LLM: первый вызов может блокироваться до release,
+// ответ содержит номер вызова (reply-N), сохраняются все входные сообщения.
+type scriptLLM struct {
+	mu      sync.Mutex
+	calls   int
+	seen    [][]llm.Message
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *scriptLLM) Chat(ctx context.Context, messages []llm.Message, _ llm.ChatOptions) (*llm.ChatResponse, error) {
+	s.mu.Lock()
+	s.calls++
+	call := s.calls
+	cp := make([]llm.Message, len(messages))
+	copy(cp, messages)
+	s.seen = append(s.seen, cp)
+	s.mu.Unlock()
+	if call == 1 && s.release != nil {
+		if s.started != nil {
+			select {
+			case s.started <- struct{}{}:
+			default:
+			}
+		}
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return &llm.ChatResponse{
+		Message:      llm.Message{Role: "assistant", Content: fmt.Sprintf("reply-%d", call)},
+		FinishReason: "stop",
+		Usage:        &llm.Usage{PromptTokens: 3, CompletionTokens: 2, TotalTokens: 5},
+	}, nil
+}
+
+func (s *scriptLLM) callCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
+}
+
+func (s *scriptLLM) messagesAt(i int) []llm.Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i < 0 || i >= len(s.seen) {
+		return nil
+	}
+	return s.seen[i]
+}
+
+func waitUntil(t *testing.T, what string, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if cond() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("не дождались за %v: %s", timeout, what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func waitOutputCount(t *testing.T, tr *memTerminal, want string, n int, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if strings.Count(tr.out.String(), want) >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("вывод терминала содержит %q меньше %d раз за %v\n--- вывод ---\n%s", want, n, timeout, tr.out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func readQueueModeSetting(t *testing.T, settingsDir string) (string, bool) {
+	t.Helper()
+	db, err := settings.Open(config.SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatalf("открыть ares.db: %v", err)
+	}
+	defer db.Close()
+	v, ok, err := db.Get("ARES_QUEUE_MODE")
+	if err != nil {
+		t.Fatalf("чтение ARES_QUEUE_MODE: %v", err)
+	}
+	return v, ok
+}
+
+func messagesContain(msgs []llm.Message, role, content string) bool {
+	for _, m := range msgs {
+		if m.Role == role && m.Content == content {
+			return true
+		}
+	}
+	return false
+}
+
+func countUserBlocks(a *fsApp, text string) int {
+	n := 0
+	for _, b := range a.blocks {
+		if b.kind == blockUser && b.text == text {
+			n++
+		}
+	}
+	return n
+}
+
+func newTestFSApp(t *testing.T, root, ws string, env map[string]string, llmFake agent.LlmLike) *fsApp {
+	t.Helper()
+	rt, err := app.New(app.Options{
+		RootDir: root, Workspace: ws, Env: env, SettingsDir: env["ARES_HOME"],
+		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
+	})
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	th := NewTheme("mono", nil)
+	a := &fsApp{
+		rt: rt, term: &memTerminal{w: 100, h: 30}, th: th, lang: "en",
+		tr:        func(key string, args ...any) string { return i18n.T("en", key, args...) },
+		sg:        NewSuggest(),
+		queueMode: config.NormalizeQueueMode(rt.Config.QueueMode),
+		keys:      make(chan keyMsg, 64),
+		events:    make(chan agent.AgentEvent, 1024),
+		done:      make(chan turnResult, 4),
+		quitCh:    make(chan struct{}),
+	}
+	a.ed = NewEditor(th)
+	a.scr = NewScreen(100, 30)
+	return a
+}
+
+func awaitTurnDone(t *testing.T, a *fsApp) turnResult {
+	t.Helper()
+	select {
+	case res := <-a.done:
+		a.flushEvents()
+		return res
+	case <-time.After(5 * time.Second):
+		t.Fatal("ход не завершился")
+		return turnResult{}
+	}
+}
+
+func TestFullscreenNewlineKeys(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	llmFake := &scriptLLM{}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, llmFake)
+
+	// Shift+Enter — перенос строки, Enter отправляет многострочное сообщение.
+	feed(t, pw, "line1")
+	feed(t, pw, "\x1b[13;2u") // kitty Shift+Enter
+	feed(t, pw, "line2")
+	time.Sleep(40 * time.Millisecond)
+	if llmFake.callCount() != 0 {
+		t.Fatal("Shift+Enter не должен отправлять сообщение")
+	}
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "reply-1", 5*time.Second)
+	waitOutputCount(t, tr, "Usage:", 1, 5*time.Second)
+
+	// Alt+Enter игнорируется: ни переноса, ни отправки.
+	feed(t, pw, "alt-a")
+	feed(t, pw, "\x1b[13;3u") // kitty Alt+Enter
+	time.Sleep(40 * time.Millisecond)
+	if llmFake.callCount() != 1 {
+		t.Fatal("Alt+Enter не должен отправлять сообщение")
+	}
+	feed(t, pw, "alt-b\r")
+	waitOutput(t, tr, "reply-2", 5*time.Second)
+	waitOutputCount(t, tr, "Usage:", 2, 5*time.Second)
+
+	// Legacy Ctrl+J (LF) — перенос строки.
+	feed(t, pw, "j1")
+	feed(t, pw, "\n")
+	feed(t, pw, "j2\r")
+	waitOutput(t, tr, "reply-3", 5*time.Second)
+	waitOutputCount(t, tr, "Usage:", 3, 5*time.Second)
+
+	// Kitty Ctrl+J (KeyRune 'j' с Ctrl) — тоже перенос строки.
+	feed(t, pw, "k1")
+	feed(t, pw, "\x1b[106;5u")
+	feed(t, pw, "k2\r")
+	waitOutput(t, tr, "reply-4", 5*time.Second)
+	waitOutputCount(t, tr, "Usage:", 4, 5*time.Second)
+
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+	if strings.Contains(tr.out.String(), "Alt+Enter") {
+		t.Error("в выводе не должно быть упоминания Alt+Enter")
+	}
+	store := storage.New(dataDir)
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 1 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	msgs, _ := store.GetMessages(sessions[0].ID)
+	want := []string{"line1\nline2", "reply-1", "alt-aalt-b", "reply-2", "j1\nj2", "reply-3", "k1\nk2", "reply-4"}
+	if len(msgs) != len(want) {
+		t.Fatalf("messages = %d: %+v", len(msgs), msgs)
+	}
+	for i, w := range want {
+		if msgs[i].Content != w {
+			t.Errorf("messages[%d].Content = %q, want %q", i, msgs[i].Content, w)
+		}
+	}
+}
+
+func TestFullscreenCtrlEnterTogglesQueueMode(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, _, ws, env := setupTUIEnv(t, "en")
+	settingsDir := env["ARES_HOME"]
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
+	// Исходный режим виден в футере.
+	waitOutput(t, tr, "mode: queue", 3*time.Second)
+
+	// Ctrl+Enter переключает в steer и сохраняет ARES_QUEUE_MODE в ares.db.
+	feed(t, pw, "\x1b[13;5u")
+	waitOutput(t, tr, "mode: steer", 3*time.Second)
+	if strings.Contains(tr.out.String(), "mode: steer · mode: steer") {
+		t.Error("метка режима не должна дублироваться в футере")
+	}
+	if v, ok := readQueueModeSetting(t, settingsDir); !ok || v != config.QueueModeSteer {
+		t.Fatalf("ARES_QUEUE_MODE в БД = %q (ok=%v), want steer", v, ok)
+	}
+
+	// Повторный Ctrl+Enter возвращает queue и снова сохраняет настройку.
+	before := len(tr.out.String())
+	feed(t, pw, "\x1b[13;5u")
+	waitUntil(t, "футер снова показывает mode: queue", 3*time.Second, func() bool {
+		out := tr.out.String()
+		return len(out) > before && strings.Contains(out[before:], "mode: queue")
+	})
+	if strings.Contains(tr.out.String()[before:], "mode: queue · mode: queue") {
+		t.Error("метка режима не должна дублироваться в футере")
+	}
+	if v, ok := readQueueModeSetting(t, settingsDir); !ok || v != config.QueueModeQueue {
+		t.Fatalf("ARES_QUEUE_MODE в БД = %q (ok=%v), want queue", v, ok)
+	}
+
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+}
+
+func TestFullscreenQueueMode(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en") // без ARES_QUEUE_MODE = queue
+	llmFake := &scriptLLM{started: make(chan struct{}, 1), release: make(chan struct{})}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, llmFake)
+	waitOutput(t, tr, "mode: queue", 3*time.Second)
+
+	feed(t, pw, "first\r")
+	select {
+	case <-llmFake.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("первый ход не дошёл до LLM")
+	}
+	waitOutput(t, tr, "working", 3*time.Second)
+
+	// Второе сообщение во время хода в queue-режиме ставится в очередь, а не отклоняется.
+	feed(t, pw, "second\r")
+	waitOutput(t, tr, "queued: 1", 3*time.Second)
+	if llmFake.callCount() != 1 {
+		t.Fatalf("LLM вызовов = %d, want 1 (второй ход ещё не начат)", llmFake.callCount())
+	}
+	if strings.Contains(tr.out.String(), "a turn is running") {
+		t.Error("в queue-режиме сообщение не должно отклоняться как busy")
+	}
+
+	// Завершаем первый ход: второй запускается автоматически.
+	close(llmFake.release)
+	waitOutput(t, tr, "reply-1", 5*time.Second)
+	waitOutput(t, tr, "reply-2", 5*time.Second)
+	waitOutputCount(t, tr, "Usage:", 2, 5*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+
+	store := storage.New(dataDir)
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 1 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	msgs, _ := store.GetMessages(sessions[0].ID)
+	want := []string{"first", "reply-1", "second", "reply-2"}
+	if len(msgs) != len(want) {
+		t.Fatalf("messages = %+v", msgs)
+	}
+	for i, w := range want {
+		if msgs[i].Content != w {
+			t.Errorf("messages[%d].Content = %q, want %q", i, msgs[i].Content, w)
+		}
+	}
+}
+
+func TestFullscreenSteerMode(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	env["ARES_QUEUE_MODE"] = "steer"
+	llmFake := &scriptLLM{started: make(chan struct{}, 1), release: make(chan struct{})}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, llmFake)
+	// Начальный режим берётся из ARES_QUEUE_MODE=steer.
+	waitOutput(t, tr, "mode: steer", 3*time.Second)
+
+	feed(t, pw, "first\r")
+	select {
+	case <-llmFake.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("первый ход не дошёл до LLM")
+	}
+	waitOutput(t, tr, "working", 3*time.Second)
+
+	feed(t, pw, "addition\r")
+	waitOutput(t, tr, "sent to agent", 3*time.Second)
+	if llmFake.callCount() != 1 {
+		t.Fatalf("LLM вызовов = %d, want 1", llmFake.callCount())
+	}
+
+	close(llmFake.release)
+	waitOutput(t, tr, "reply-1", 5*time.Second)
+	waitOutput(t, tr, "reply-2", 5*time.Second)
+	waitOutputCount(t, tr, "Usage:", 1, 5*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+
+	if !messagesContain(llmFake.messagesAt(1), "user", "addition") {
+		t.Error("второй вызов LLM не содержит steering-сообщение")
+	}
+	store := storage.New(dataDir)
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 1 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	msgs, _ := store.GetMessages(sessions[0].ID)
+	want := []string{"first", "reply-1", "addition", "reply-2"}
+	if len(msgs) != len(want) {
+		t.Fatalf("messages = %+v", msgs)
+	}
+	for i, w := range want {
+		if msgs[i].Content != w {
+			t.Errorf("messages[%d].Content = %q, want %q", i, msgs[i].Content, w)
+		}
+	}
+}
+
+// TestFSQueueBlocksOnce: в queue-режиме блок пользователя показывается один раз,
+// а второй ход стартует с тем же текстом без второго блока.
+func TestFSQueueBlocksOnce(t *testing.T) {
+	root, _, ws, env := setupTUIEnv(t, "en")
+	llmFake := &scriptLLM{started: make(chan struct{}, 1), release: make(chan struct{})}
+	a := newTestFSApp(t, root, ws, env, llmFake)
+	a.ed.SetText("first")
+	a.submit()
+	select {
+	case <-llmFake.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("первый ход не дошёл до LLM")
+	}
+	a.ed.SetText("second")
+	a.submit()
+	if len(a.pendingQueue) != 1 || a.pendingQueue[0] != "second" {
+		t.Fatalf("pendingQueue = %+v", a.pendingQueue)
+	}
+	if countUserBlocks(a, "first") != 1 || countUserBlocks(a, "second") != 1 {
+		t.Fatalf("блоки до завершения: %+v", a.blocks)
+	}
+	close(llmFake.release)
+	a.finishTurn(awaitTurnDone(t, a))
+	a.finishTurn(awaitTurnDone(t, a))
+	if a.running {
+		t.Error("после очереди ход не должен оставаться активным")
+	}
+	if countUserBlocks(a, "first") != 1 || countUserBlocks(a, "second") != 1 {
+		t.Fatalf("блоки после завершения: %+v", a.blocks)
+	}
+	msgs, _ := a.rt.Storage.GetMessages(a.current.ID)
+	if len(msgs) != 4 || msgs[0].Content != "first" || msgs[2].Content != "second" {
+		t.Errorf("messages = %+v", msgs)
+	}
+}
+
+// TestFSQueueRecoverLeftover: сообщения, оставшиеся в очереди агента к концу хода,
+// не теряются — drain делает их следующими ходами без дублей блоков.
+func TestFSQueueRecoverLeftover(t *testing.T) {
+	root, _, ws, env := setupTUIEnv(t, "en")
+	llmFake := &scriptLLM{}
+	a := newTestFSApp(t, root, ws, env, llmFake)
+	s, err := a.rt.Storage.CreateSession("s", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.current = &s
+	a.blocks = append(a.blocks, block{kind: blockUser, text: "late"})
+	a.running = true
+	a.runQueue = agent.NewMessageQueue()
+	a.runQueue.Steer("late")
+	a.runQueue.FollowUp("extra") // без блока — блок должен добавиться при drain
+
+	a.finishTurn(turnResult{})
+	a.finishTurn(awaitTurnDone(t, a))
+	a.finishTurn(awaitTurnDone(t, a))
+
+	if a.running || len(a.pendingQueue) != 0 || a.runQueue != nil {
+		t.Fatalf("состояние после очереди: running=%v pending=%+v", a.running, a.pendingQueue)
+	}
+	if countUserBlocks(a, "late") != 1 || countUserBlocks(a, "extra") != 1 {
+		t.Fatalf("блоки: %+v", a.blocks)
+	}
+	msgs, _ := a.rt.Storage.GetMessages(s.ID)
+	want := []string{"late", "reply-1", "extra", "reply-2"}
+	if len(msgs) != len(want) {
+		t.Fatalf("messages = %+v", msgs)
+	}
+	for i, w := range want {
+		if msgs[i].Content != w {
+			t.Errorf("messages[%d].Content = %q, want %q", i, msgs[i].Content, w)
+		}
+	}
+}
+
+// TestFullscreenEnhancedKeyCtrlCAndD: в режиме расширенного ввода (kitty CSI u /
+// xterm modifyOtherKeys) Ctrl+C отменяет ход и закрывает диалог как Esc, Ctrl+D выходит.
+func TestFullscreenEnhancedKeyCtrlCAndD(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, _, ws, env := setupTUIEnv(t, "en")
+	llmBlock := &blockingLLM{started: make(chan struct{}, 1)}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, llmBlock)
+	feed(t, pw, "hello\r")
+	select {
+	case <-llmBlock.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ход не начался")
+	}
+	waitOutput(t, tr, "working", 3*time.Second)
+	// kitty CSI u Ctrl+C (99;5u) отменяет идущий ход.
+	feed(t, pw, "\x1b[99;5u")
+	// Статус отмены + блок отмены в транскрипте (finishTurn завершён).
+	waitOutputCount(t, tr, "turn cancelled", 2, 5*time.Second)
+	select {
+	case code := <-codeCh:
+		t.Fatalf("приложение завершилось при отмене хода: код %d", code)
+	default:
+	}
+	// Ctrl+C в диалоге ведёт себя как Esc: закрывает /help.
+	feed(t, pw, "/help\r")
+	waitOutput(t, tr, "╭─ Help", 3*time.Second)
+	feed(t, pw, "\x1b[27;5;99~") // xterm modifyOtherKeys Ctrl+C
+	feed(t, pw, "/projects\r")
+	waitOutput(t, tr, "No projects registered", 5*time.Second)
+	// kitty CSI u Ctrl+D (100;5u) — выход.
+	feed(t, pw, "\x1b[100;5u")
+	waitExit(t, codeCh, errOut)
+	if !tr.left {
+		t.Error("Leave не вызван при выходе по Ctrl+D")
+	}
+}
+
+// TestFullscreenQueueModeFromSettingsDB: при Env==nil tui.Run обновляет снимок
+// окружения после загрузки ares.db — начальный режим берётся из БД.
+func TestFullscreenQueueModeFromSettingsDB(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(t.TempDir(), "ares-home")
+	db, err := settings.Open(config.SettingsDBPath(home))
+	if err != nil {
+		t.Fatalf("создать ares.db: %v", err)
+	}
+	if err := db.Set("ARES_QUEUE_MODE", config.QueueModeSteer); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ws := t.TempDir()
+	t.Setenv("ARES_HOME", home)
+	t.Setenv("ARES_DATA_DIR", filepath.Join(t.TempDir(), "data"))
+	t.Setenv("ARES_LANG", "en")
+	t.Setenv("ARES_MODEL", "test-model")
+	t.Setenv("ARES_BASE_URL", "http://127.0.0.1:1")
+	t.Setenv("AI_API_KEY", "")
+	// ARES_QUEUE_MODE не должен быть в окружении процесса: значение приходит из БД.
+	old, existed := os.LookupEnv("ARES_QUEUE_MODE")
+	t.Cleanup(func() {
+		if existed {
+			_ = os.Setenv("ARES_QUEUE_MODE", old)
+		} else {
+			_ = os.Unsetenv("ARES_QUEUE_MODE")
+		}
+	})
+	_ = os.Unsetenv("ARES_QUEUE_MODE")
+
+	pr, pw := io.Pipe()
+	tr := &memTerminal{in: pr, w: 100, h: 30}
+	codeCh := make(chan int, 1)
+	errOut := &bytes.Buffer{}
+	go func() {
+		codeCh <- Run(Options{
+			RootDir: root, Workspace: ws, Out: io.Discard, Err: errOut,
+			LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return &fakeLLM{reply: "x"} },
+			Terminal:   tr, Theme: "mono", TUI: "full",
+		})
+	}()
+	waitOutput(t, tr, "mode: steer", 3*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+}
+
+// TestFSBuiltinCommandWhileRunning: встроенные команды во время хода не уходят
+// агенту как текст (ввод остаётся в редакторе), а шаблоны/обычный текст — уходят.
+func TestFSBuiltinCommandWhileRunning(t *testing.T) {
+	root, _, ws, env := setupTUIEnv(t, "en")
+	llmFake := &scriptLLM{started: make(chan struct{}, 1), release: make(chan struct{})}
+	a := newTestFSApp(t, root, ws, env, llmFake)
+	a.ed.SetText("first")
+	a.submit()
+	select {
+	case <-llmFake.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("первый ход не дошёл до LLM")
+	}
+	for _, builtin := range []string{"/quit", "/exit"} {
+		a.ed.SetText(builtin)
+		a.submit()
+		if len(a.pendingQueue) != 0 {
+			t.Fatalf("%s: встроенная команда не должна ставиться в очередь: %+v", builtin, a.pendingQueue)
+		}
+		if got := a.ed.Text(); got != builtin {
+			t.Errorf("%s: ввод встроенной команды должен остаться в редакторе: %q", builtin, got)
+		}
+		if a.status != i18n.T("en", "tui.fs.busy") {
+			t.Errorf("%s: статус = %q, want busy", builtin, a.status)
+		}
+		if steering, followUp := a.runQueue.Pending(); steering != 0 || followUp != 0 {
+			t.Errorf("%s: встроенная команда попала в очередь агента: steering=%d followUp=%d", builtin, steering, followUp)
+		}
+		if countUserBlocks(a, builtin) != 0 {
+			t.Errorf("%s: блок встроенной команды не должен попадать в транскрипт", builtin)
+		}
+	}
+	// Не-встроенная /команда (шаблон или обычный текст) по-прежнему ставится в очередь.
+	a.ed.SetText("/note hi")
+	a.submit()
+	if len(a.pendingQueue) != 1 || a.pendingQueue[0] != "/note hi" {
+		t.Fatalf("не-встроенная команда должна встать в очередь: %+v", a.pendingQueue)
+	}
+	if !a.ed.Empty() {
+		t.Errorf("редактор должен очиститься после постановки в очередь: %q", a.ed.Text())
+	}
+	if countUserBlocks(a, "/note hi") != 1 {
+		t.Errorf("блок очередного сообщения не показан: %+v", a.blocks)
+	}
+	close(llmFake.release)
+	a.finishTurn(awaitTurnDone(t, a))
+	a.finishTurn(awaitTurnDone(t, a))
+	msgs, _ := a.rt.Storage.GetMessages(a.current.ID)
+	want := []string{"first", "reply-1", "/note hi", "reply-2"}
+	if len(msgs) != len(want) {
+		t.Fatalf("messages = %+v", msgs)
+	}
+	for i, w := range want {
+		if msgs[i].Content != w {
+			t.Errorf("messages[%d].Content = %q, want %q", i, msgs[i].Content, w)
+		}
+	}
+}
+
+// TestFSQueuedTurnStartFailureNoLoss: если очередной ход не удалось запустить
+// (ошибка PrepareRun), ошибка видна, очередь дренируется до конца без зависания.
+func TestFSQueuedTurnStartFailureNoLoss(t *testing.T) {
+	root, _, ws, env := setupTUIEnv(t, "en")
+	llmFake := &scriptLLM{}
+	a := newTestFSApp(t, root, ws, env, llmFake)
+	a.current = &storage.Session{ID: "missing-session", Role: "orchestrator"}
+	a.blocks = append(a.blocks, block{kind: blockUser, text: "m1"}, block{kind: blockUser, text: "m2"})
+	a.pendingQueue = []string{"m1", "m2"}
+	a.finishTurn(turnResult{})
+	if a.running || len(a.pendingQueue) != 0 || a.runQueue != nil {
+		t.Fatalf("очередь должна быть обработана до конца: running=%v pending=%+v", a.running, a.pendingQueue)
+	}
+	errBlocks := 0
+	for _, b := range a.blocks {
+		if b.kind == blockError {
+			errBlocks++
+		}
+	}
+	if errBlocks != 2 {
+		t.Errorf("ошибок запуска = %d, want 2", errBlocks)
+	}
+	if countUserBlocks(a, "m1") != 1 || countUserBlocks(a, "m2") != 1 {
+		t.Errorf("блоки сообщений потеряны/задвоены: %+v", a.blocks)
+	}
+	if llmFake.callCount() != 0 {
+		t.Errorf("LLM не должен вызываться при ошибке запуска: %d", llmFake.callCount())
+	}
 }
 
 // TestFullscreenEnabled проверяет выбор режима.

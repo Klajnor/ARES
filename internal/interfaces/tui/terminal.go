@@ -33,8 +33,14 @@ const (
 	seqCursorShow   = "\x1b[?25h"
 	seqBracketedOn  = "\x1b[?2004h"
 	seqBracketedOff = "\x1b[?2004l"
-	defaultTermW    = 80
-	defaultTermH    = 24
+	// Расширенный ввод: kitty keyboard protocol (disambiguate) и xterm modifyOtherKeys.
+	// Терминалы без поддержки молча игнорируют эти последовательности.
+	seqKeyProtoOn    = "\x1b[>1u"
+	seqKeyProtoOff   = "\x1b[<u"
+	seqModifyKeysOn  = "\x1b[>4;1m"
+	seqModifyKeysOff = "\x1b[>4;0m"
+	defaultTermW     = 80
+	defaultTermH     = 24
 )
 
 // realTerminal — настоящий терминал: raw-режим через internal/term,
@@ -90,7 +96,7 @@ func (t *realTerminal) Enter() error {
 		// Windows: кодовая страница UTF-8 на время работы полноэкранного режима.
 		t.restore = enableUTF8Console()
 	}
-	if _, err := io.WriteString(t.out, seqAltScreenOn+seqCursorHide+seqBracketedOn); err != nil {
+	if _, err := io.WriteString(t.out, seqAltScreenOn+seqCursorHide+seqBracketedOn+seqKeyProtoOn+seqModifyKeysOn); err != nil {
 		t.restoreModes()
 		return err
 	}
@@ -136,7 +142,7 @@ func (t *realTerminal) Leave() {
 	t.left = true
 	if t.out != nil {
 		// Ошибка записи (поток уже закрыт) не мешает восстановлению режимов.
-		_, _ = io.WriteString(t.out, seqCursorShow+seqBracketedOff+seqAltScreenOff)
+		_, _ = io.WriteString(t.out, seqCursorShow+seqBracketedOff+seqModifyKeysOff+seqKeyProtoOff+seqAltScreenOff)
 	}
 	t.restoreModes()
 	t.entered = false

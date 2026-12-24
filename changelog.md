@@ -5,6 +5,79 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Ввод во время хода (queue/steer), Shift+Enter и Ctrl+Enter
+## 2026-12-24 — Input while a turn runs (queue/steer), Shift+Enter and Ctrl+Enter
+
+### Русский
+- **Клавиши полноэкранного TUI**: `Alt+Enter` больше не используется (на Windows он открывает полноэкранный
+  терминал и игнорируется), перенос строки — `Shift+Enter` (фолбэк `Ctrl+J` в терминалах без расширенного
+  ввода). `Ctrl+Enter` переключает режим отправки сообщений во время хода: «в очередь» (`queue`) /
+  «дополнение агенту» (`steer`); режим и число сообщений в очереди показывает футер.
+- **Расширенный ввод терминала**: при старте полноэкранный TUI включает kitty keyboard protocol
+  (disambiguate) и xterm modifyOtherKeys и выключает их на выходе, чтобы различать Shift+Enter и
+  Ctrl+Enter; декодер клавиш (`internal/term`) разбирает `CSI u` и `CSI 27;mod;code~`. Терминалы без
+  поддержки молча игнорируют последовательности и остаются на Enter/Ctrl+J.
+- **Ввод во время хода агента**: в полноэкранном TUI ввод больше не блокируется. В режиме `queue`
+  (по умолчанию) отправленные сообщения встают в очередь как пользовательские и автоматически запускаются
+  следующими ходами после завершения текущего (в том числе после отмены); в режиме `steer` сообщение
+  вставляется в идущий ход. Не успевшие попасть в завершившийся ход сообщения не теряются — при
+  завершении хода остаток очереди (`Drain`) возвращается в очередь следующих ходов, блок пользователя не
+  дублируется. Во время `/compact` ввод по-прежнему занят.
+- **Очереди агента** (новый `internal/agent/queue.go`, по механизму Pi): `MessageQueue` с потоками
+  steering/follow-up (`Steer`, `FollowUp`, `Clear`, `Pending`, `Drain`, FIFO). Цикл агента
+  (`RunAgentOptions.Queue`) после каждого ответа и его инструментов вставляет ожидающие steering-сообщения
+  как пользовательские (секреты маскируются) и продолжает ход даже без tool_calls; follow-up вставляются,
+  только когда агент готов завершить ход и steering пуст; сообщения учитываются в лимите шагов.
+- **Настройка `ARES_QUEUE_MODE`**: `queue` (по умолчанию) | `steer`; `Ctrl+Enter` переключает режим и
+  сохраняет его в SQLite-базу настроек (`~/.ares/ares.db`, ключ `ARES_QUEUE_MODE`, через `internal/settings`);
+  переменная окружения процесса важнее сохранённого значения; неизвестное значение нормализуется в `queue`
+  (`config.NormalizeQueueMode`).
+- **i18n и документация**: новые строки `tui.queue.modeQueue`/`modeSteer`/`queued`/`sentSteer` и обновлённые
+  подсказки футера/`/help` (en/ru); `readme.md` (RU+EN), `AGENTS.md`, `.env.example` — клавиши, ввод во время
+  хода, настройка и терминальные заметки.
+- **Тесты**: декодирование `CSI u` и modifyOtherKeys (Shift+Enter/Ctrl+Enter/Ctrl+J, модификаторы, битые
+  последовательности), `MessageQueue` и инъекция очереди в цикле агента (steering без tool_calls, steer после
+  инструментов, follow-up при завершении, маскировка секретов, пустой текст/nil, лимит шагов),
+  полноэкранный TUI (новые клавиши переноса, переключение режима Ctrl+Enter с сохранением в `ares.db`,
+  очередь и автостарт следующего хода, steer в идущий ход, однократный блок пользователя, возврат остатка
+  очереди), `ARES_QUEUE_MODE` в конфиге.
+
+### English
+- **Fullscreen TUI keys**: `Alt+Enter` is no longer used (on Windows it opens the fullscreen terminal and is
+  ignored); newline is `Shift+Enter` (fallback `Ctrl+J` in terminals without enhanced input). `Ctrl+Enter`
+  toggles the message-submission mode while a turn runs: "queue" (`queue`) / "steer" (`steer`); the footer
+  shows the mode and the number of queued messages.
+- **Enhanced terminal input**: on startup the fullscreen TUI enables kitty keyboard protocol (disambiguate)
+  and xterm modifyOtherKeys and disables them on exit so Shift+Enter and Ctrl+Enter are distinguishable; the
+  key decoder (`internal/term`) parses `CSI u` and `CSI 27;mod;code~`. Terminals without support silently
+  ignore the sequences and keep Enter/Ctrl+J.
+- **Input while an agent turn runs**: the fullscreen TUI no longer blocks input. In `queue` mode (default)
+  submitted messages are queued as user messages and started automatically as the next turns after the
+  current one finishes (also after cancel); in `steer` mode the message is injected into the running turn.
+  Messages that did not make it into the finished turn are not lost — on turn end the leftover queue
+  (`Drain`) is returned to the next-turn queue and the user block is not duplicated. During `/compact` input
+  stays busy.
+- **Agent queues** (new `internal/agent/queue.go`, a Pi mechanism): `MessageQueue` with thread-safe
+  steering/follow-up queues (`Steer`, `FollowUp`, `Clear`, `Pending`, `Drain`, FIFO). The agent loop
+  (`RunAgentOptions.Queue`) injects pending steering messages as user messages after every response and its
+  tool calls (secrets redacted) and continues the turn even without tool_calls; follow-up messages are
+  injected only when the agent is ready to finish and steering is empty; injected messages count toward the
+  step limit.
+- **`ARES_QUEUE_MODE` setting**: `queue` (default) | `steer`; `Ctrl+Enter` toggles the mode and persists it in
+  the SQLite settings DB (`~/.ares/ares.db`, key `ARES_QUEUE_MODE`, via `internal/settings`); the process
+  environment variable overrides the stored value; an unknown value is normalized to `queue`
+  (`config.NormalizeQueueMode`).
+- **i18n and docs**: new keys `tui.queue.modeQueue`/`modeSteer`/`queued`/`sentSteer` and updated
+  footer/`/help` hints (en/ru); `readme.md` (RU+EN), `AGENTS.md`, `.env.example` — keys, input while a turn
+  runs, the setting and terminal notes.
+- **Tests**: decoding of `CSI u` and modifyOtherKeys (Shift+Enter/Ctrl+Enter/Ctrl+J, modifiers, malformed
+  sequences), `MessageQueue` and queue injection in the agent loop (steering without tool_calls, steer after
+  tools, follow-up on finish, secret redaction, empty text/nil, step limit), fullscreen TUI (new newline keys,
+  Ctrl+Enter mode toggle with persistence to `ares.db`, queue and auto-start of the next turn, steer into the
+  running turn, user block shown once, leftover queue recovery), `ARES_QUEUE_MODE` config.
+
+---
+
 ## 2026-12-24 — Настройки в SQLite (`~/.ares/ares.db`) вместо `.env`
 ## 2026-12-24 — Settings moved from `.env` to SQLite (`~/.ares/ares.db`)
 

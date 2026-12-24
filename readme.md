@@ -22,7 +22,8 @@
 - Из Pi взяты и переписаны на Go: единый API для LLM (провайдеры `openai` OpenAI-совместимый и `anthropic`
   Anthropic Messages, потоковый вывод ответа через SSE (`stream: true` + событие `assistant_delta` до
   финального `assistant_text`), reasoning effort, таймаут запроса, учёт usage), агентный цикл с вызовом
-  инструментов/событиями/лимитом шагов/субагентами, механизмы терминального интерфейса (дифференциальная
+  инструментов/событиями/лимитом шагов/субагентами и очередями steering/follow-up активного хода
+  (дополнение в текущий ход и отложенные следующие сообщения), механизмы терминального интерфейса (дифференциальная
   отрисовка экрана с синхронизированными обновлениями, alt-screen/raw-режим/bracketed paste, темы
   dark/light/mono с `NO_COLOR` и truecolor, ширины рун и перенос по словам, многострочный редактор,
   подсказки слеш-команд, модальные диалоги, минимальный markdown, очистка недоверенного вывода), JSONL-
@@ -124,7 +125,9 @@
   по ролям/делегированию/тулам, живой вывод ответа ассистента по `assistant_delta` в полноэкранном режиме
   (line-режим печатает итоговый ответ), сводка usage после хода, команды `/help`, `/new`, `/sessions`,
   `/use <id>`, `/knowledge [запрос]`, `/projects`, `/compact [инструкции]`, `/clone`, `/fork` (только
-  полноэкранный режим), `/quit` (Ctrl+C/Ctrl+D); `/fork` и `/clone` переключают на новую сессию; цвета
+  полноэкранный режим), `/quit` (Ctrl+C/Ctrl+D); `/fork` и `/clone` переключают на новую сессию; во время
+  хода ввод доступен в режиме `queue` (сообщения в очередь, следующие ходы запускаются автоматически) или
+  `steer` (дополнение агенту в текущий ход), режим переключается Ctrl+Enter; цвета
   только в реальном терминале и без `NO_COLOR`; первое сообщение новой сессии создаёт задачу (source
   `manual`).
   Клавиши, флаги и переменные полноэкранного режима — в разделе «Полноэкранный TUI (в стиле pi)» ниже.
@@ -256,11 +259,31 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   до 8 строк); Up/Down — выбор, Tab или Enter — подставить (Enter при открытом попапе не отправляет
   сообщение), Esc — закрыть; для `/use` подсказываются id сессий, для `/knowledge` — id заметок; в футере
   показывается описание выбранной команды.
-- **Клавиши**: Enter — отправить · Alt+Enter или Ctrl+J — перенос строки · Tab — дополнить · Esc — закрыть
+- **Клавиши**: Enter — отправить · Shift+Enter — перенос строки (в терминалах без расширенного ввода —
+  Ctrl+J) · Ctrl+Enter — переключить режим отправки во время хода («в очередь» / «дополнение агенту»;
+  текущий режим и статус показаны в футере) · Tab — дополнить · Esc — закрыть
   попап / отменить ход · PgUp/PgDn — прокрутка · стрелки, Home/End — курсор (Up/Down на первой/последней
   строке — история ввода) · Ctrl+A/Ctrl+E — начало/конец текста · Ctrl+U — очистить · Ctrl+K — удалить до
   конца строки · Ctrl+W — удалить слово · Ctrl+L — перерисовать · Ctrl+C — отменить ход, иначе очистить
   непустой ввод, иначе подтвердить выход · Ctrl+D — выход (в том числе из открытого диалога).
+  Alt+Enter не используется (на Windows он открывает полноэкранный терминал).
+- **Ввод во время хода (queue/steer)**: пока агент работает, ввод не блокируется. В режиме `queue`
+  («в очередь», по умолчанию) отправленное сообщение встаёт в очередь как пользовательское и
+  автоматически запускается следующим ходом после завершения текущего (в том числе после отмены;
+  сообщения, не успевшие попасть в завершившийся ход, не теряются и становятся следующими ходами).
+  В режиме `steer` («дополнение агенту») сообщение вставляется в идущий ход: после текущего
+  ответа/инструментов агент видит его и продолжает работу (семантика steering/follow-up). Встроенные
+  слеш-команды (`/quit`, `/new`, `/compact` и т.п.), набранные во время хода, не ставятся в очередь и не
+  отправляются агенту как текст: показывается статус «идёт ход», а ввод остаётся в редакторе; шаблоны
+  промптов и обычный текст ставятся в очередь (`queue`) или отправляются агенту (`steer`). Во время
+  `/compact` ввод по-прежнему занят: отправка показывает статус «идёт ход». Текущий режим и число
+  сообщений в очереди показывает футер.
+- **Настройка режима**: `ARES_QUEUE_MODE` = `queue` (по умолчанию) | `steer`; хранится в базе настроек
+  SQLite (`~/.ares/ares.db`), переменная окружения важнее сохранённого значения; Ctrl+Enter переключает
+  режим и сохраняет его в базу; неизвестное значение → `queue`.
+- **Терминал и ввод**: при старте полноэкранный TUI включает расширенный ввод (kitty keyboard protocol
+  disambiguate + xterm modifyOtherKeys), чтобы различать Shift+Enter и Ctrl+Enter; терминалы без
+  поддержки молча игнорируют эти последовательности, и остаётся Enter/Ctrl+J.
 - **Диалоги**: модальные окна поверх кадра (по центру, ширина `min(терминал − 4, 72)`, не выше
   `терминал − 2` строк; остальной кадр остаётся видимым); пока диалог открыт, он забирает всё управление.
   Список с фильтром: печать — в фильтр (fuzzy по названию и описанию), Backspace, Up/Down, PgUp/PgDn,
@@ -300,6 +323,7 @@ value TEXT NOT NULL)`; пакет `internal/settings`, драйвер `modernc.o
 `ARES_HOME`, `ARES_DATA_DIR` (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),
 `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
 `ARES_PORT`, `ARES_HOST`, `ARES_TUI` (`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`),
+`ARES_QUEUE_MODE` (`queue`|`steer`, по умолчанию `queue`; хранится в `ares.db`, переключается Ctrl+Enter в TUI),
 `ARES_SRC_DIR` (`<каталог настроек>/src`, т.е. `~/.ares/src`), `ARES_SRC_URL` (git URL/локальный путь
 репозитория исходников АРЭС), `ARES_GO_SDK_DIR` (родитель каталога `go/` для Go SDK; по умолчанию —
 каталог настроек, т.е. SDK ставится в `~/.ares/go`), `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`.
@@ -367,7 +391,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
 - Mechanisms taken from Pi and rewritten in Go: unified LLM API (OpenAI-compatible `openai` and Anthropic
   Messages `anthropic` providers, streaming responses via SSE (`stream: true` + `assistant_delta` events
   before the final `assistant_text`), reasoning effort, request timeout, usage accounting), the agent loop
-  with tool calling/events/step limit/subagents, terminal UI mechanisms (differential screen rendering with
+  with tool calling/events/step limit/subagents and active-turn steering/follow-up queues (an addition to
+  the current turn and deferred next messages), terminal UI mechanisms (differential screen rendering with
   synchronized updates, alternate screen/raw mode/bracketed paste, dark/light/mono themes with `NO_COLOR`
   and truecolor, rune width and word wrap, multiline editor, slash-command suggestions, modal dialogs,
   minimal markdown rendering, untrusted-output sanitization), JSONL session storage as an entry tree
@@ -469,7 +494,9 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   role/delegation/tool, live assistant output from `assistant_delta` in the fullscreen mode (line mode
   prints the final reply), usage summary after each turn, commands `/help`, `/new`, `/sessions`, `/use <id>`,
   `/knowledge [query]`, `/projects`, `/compact [instructions]`, `/clone`, `/fork` (fullscreen only), `/quit`
-  (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session; colors only on a real TTY without
+  (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session; while a turn runs, input stays available
+  in `queue` mode (messages are queued and started automatically as the next turns) or `steer` mode (sent to
+  the running agent turn), Ctrl+Enter toggles the mode; colors only on a real TTY without
   `NO_COLOR`; the first message of a new session creates a manual task. Keys, flags and environment
   variables of the fullscreen mode are described in the "Fullscreen TUI (pi-style)" section below.
 - **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default
@@ -595,11 +622,29 @@ and tests keep the line-based mode.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
   Up/Down select, Tab or Enter accept (Enter with an open popup does not send the message), Esc closes; `/use`
   suggests session ids, `/knowledge` suggests note ids; the footer shows the selected command description.
-- **Keys**: Enter send · Alt+Enter or Ctrl+J newline · Tab complete · Esc close popup / cancel turn ·
+- **Keys**: Enter send · Shift+Enter newline (Ctrl+J in terminals without enhanced input) ·
+  Ctrl+Enter toggles the message-submission mode while a turn runs ("queue" / "steer"; the current mode
+  and status are shown in the footer) · Tab complete · Esc close popup / cancel turn ·
   PgUp/PgDn scroll · arrows, Home/End move the cursor (Up/Down on the first/last row walk the input history) ·
   Ctrl+A/Ctrl+E start/end of text · Ctrl+U clear · Ctrl+K delete to line end · Ctrl+W delete word ·
   Ctrl+L redraw · Ctrl+C cancels a turn, else clears non-empty input, else asks to confirm the exit ·
-  Ctrl+D exit (also from an open dialog).
+  Ctrl+D exit (also from an open dialog). Alt+Enter is not used (on Windows it opens the fullscreen terminal).
+- **Input while a turn runs (queue/steer)**: input is not blocked while the agent is working. In `queue`
+  mode ("queue", the default) a submitted message is queued as a user message and starts automatically as
+  the next turn after the current one finishes (also after cancel; messages that did not make it into the
+  finished turn are not lost and become the next turns). In `steer` mode ("steer") the message is injected
+  into the running agent turn: after the current assistant turn/tools the agent sees it and continues
+  (steering/follow-up semantics). Built-in slash commands (`/quit`, `/new`, `/compact`, etc.) typed while a
+  turn is running are not queued or steered as text: they show the "a turn is running" status and the input
+  stays in the editor; prompt templates and ordinary text are queued (`queue`) or steered (`steer`). During
+  `/compact` input stays busy: submitting shows the "a turn is running" status. The footer shows the current
+  mode and the number of queued messages.
+- **Mode setting**: `ARES_QUEUE_MODE` = `queue` (default) | `steer`; stored in the SQLite settings DB
+  (`~/.ares/ares.db`), the environment variable overrides the stored value; Ctrl+Enter toggles the mode
+  and persists it to the DB; an unknown value → `queue`.
+- **Terminal input**: on startup the fullscreen TUI enables enhanced key reporting (kitty keyboard protocol
+  disambiguate + xterm modifyOtherKeys) so Shift+Enter and Ctrl+Enter are distinguishable; terminals
+  without support silently ignore these sequences, and Enter/Ctrl+J remain.
 - **Dialogs**: modal windows over the frame (centered, `min(terminal − 4, 72)` wide, at most
   `terminal − 2` rows; the rest of the frame stays visible); an open dialog captures all input. Filterable
   list: typing filters (fuzzy over label and description), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter
@@ -637,7 +682,8 @@ See `.env.example` (a reference of environment variable names). Key variables: `
 `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
 `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_TUI`
-(`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`), `ARES_SRC_DIR` (`<settings dir>/src`, i.e.
+(`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`), `ARES_QUEUE_MODE` (`queue`|`steer`, default
+`queue`; stored in `ares.db`, toggled by Ctrl+Enter in the TUI), `ARES_SRC_DIR` (`<settings dir>/src`, i.e.
 `~/.ares/src`), `ARES_SRC_URL` (git URL/local path of the ARES sources repository), `ARES_GO_SDK_DIR` (parent
 of `go/` for the Go SDK; defaults to the settings dir, i.e. the SDK goes into `~/.ares/go`), `ARES_GO_DL_URL`,
 `ARES_GO_NO_PATH`.

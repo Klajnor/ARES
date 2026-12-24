@@ -216,6 +216,34 @@ func TestLangConfig(t *testing.T) {
 	}
 }
 
+func TestQueueModeConfig(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"", QueueModeQueue},
+		{"steer", QueueModeSteer},
+		{"  STEER  ", QueueModeSteer},
+		{"Steer", QueueModeSteer},
+		{"queue", QueueModeQueue},
+		{" QUEUE ", QueueModeQueue},
+		{"bogus", QueueModeQueue},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.raw != "" {
+			env["ARES_QUEUE_MODE"] = tc.raw
+		}
+		if got := LoadConfig(env, dir).QueueMode; got != tc.want {
+			t.Errorf("ARES_QUEUE_MODE=%q: QueueMode = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+	if cfg := LoadConfig(map[string]string{}, dir); cfg.QueueMode != QueueModeQueue {
+		t.Errorf("default QueueMode = %q, want %q", cfg.QueueMode, QueueModeQueue)
+	}
+}
+
 func TestFindRootUp(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {

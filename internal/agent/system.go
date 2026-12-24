@@ -52,6 +52,8 @@ type RunOptions struct {
 	// Depth — глубина делегирования: 0 — корневой агент, >0 — субагент.
 	Depth   int
 	OnEvent func(AgentEvent)
+	// Queue — необязательная очередь steering/follow-up сообщений активного хода.
+	Queue *MessageQueue
 }
 
 // RunOutcome — результат запуска роли.
@@ -496,6 +498,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		OnUsage: func(rec llm.UsageRecord) {
 			_ = s.Storage.AddUsage(session.ID, rec)
 		},
+		Queue: opts.Queue,
 	}, safeInput)
 	if err != nil {
 		return nil, err
