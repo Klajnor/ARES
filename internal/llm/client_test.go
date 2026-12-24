@@ -426,3 +426,192 @@ func TestFunctionCallMarshalRoundTrip(t *testing.T) {
 		t.Fatal("id потерян")
 	}
 }
+
+func TestChatStreamOpenAITextDeltasUsageAndCRLF(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"При\"}}]}\r\n\r\n" +
+			": keepalive\r\n" +
+			"data: {\"choices\":[{\"delta\":{\"content\":\"вет\"}}]}\n\n" +
+			"event: ignored\n" +
+			"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2,\"total_tokens\":12,\"completion_tokens_details\":{\"reasoning_tokens\":1}}}\n\n" +
+			"data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+	client := NewClient("sk", srv.URL, "m")
+	client.HTTPClient = srv.Client()
+
+	var deltas []StreamDelta
+	resp, err := client.ChatStream(context.Background(), []Message{{Role: "user", Content: "hi"}}, ChatOptions{}, func(d StreamDelta) {
+		deltas = append(deltas, d)
+	})
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	if gotBody["stream"] != true {
+		t.Errorf("stream = %v", gotBody["stream"])
+	}
+	opts, _ := gotBody["stream_options"].(map[string]any)
+	if opts == nil || opts["include_usage"] != true {
+		t.Errorf("stream_options = %v", gotBody["stream_options"])
+	}
+	if len(deltas) != 2 || deltas[0] != (StreamDelta{Type: "text_delta", Text: "При"}) || deltas[1] != (StreamDelta{Type: "text_delta", Text: "вет"}) {
+		t.Errorf("deltas = %+v", deltas)
+	}
+	if resp.Message.Content != "Привет" || resp.FinishReason != "stop" {
+		t.Errorf("content/finish = %q/%q", resp.Message.Content, resp.FinishReason)
+	}
+	if resp.Usage == nil || resp.Usage.PromptTokens != 10 || resp.Usage.CompletionTokens != 2 || resp.Usage.TotalTokens != 12 || resp.Usage.ReasoningTokens != 1 {
+		t.Errorf("usage = %+v", resp.Usage)
+	}
+}
+
+func TestChatStreamOpenAIToolCallDeltas(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_a\",\"type\":\"function\",\"function\":{\"name\":\"self_\",\"arguments\":\"{\\\"pa\"}}]}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"list\",\"arguments\":\"th\\\":\\\".\\\"}\"}}]}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"type\":\"function\",\"function\":{\"name\":\"self_read\",\"arguments\":\"{}\"}}]}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+			"data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+	client := NewClient("sk", srv.URL, "m")
+	client.HTTPClient = srv.Client()
+
+	var deltas int
+	resp, err := client.ChatStream(context.Background(), nil, ChatOptions{}, func(StreamDelta) { deltas++ })
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	if deltas != 0 {
+		t.Errorf("для tool_calls не должно быть текстовых дельт: %d", deltas)
+	}
+	if len(resp.Message.ToolCalls) != 2 {
+		t.Fatalf("tool_calls = %+v", resp.Message.ToolCalls)
+	}
+	c0 := resp.Message.ToolCalls[0]
+	if c0.ID != "call_a" || c0.Type != "function" || c0.Function.Name != "self_list" || c0.Function.Arguments != `{"path":"."}` {
+		t.Errorf("call0 = %+v", c0)
+	}
+	c1 := resp.Message.ToolCalls[1]
+	if !strings.HasPrefix(c1.ID, "call_") || c1.Type != "function" || c1.Function.Name != "self_read" || c1.Function.Arguments != "{}" {
+		t.Errorf("call1 = %+v", c1)
+	}
+	if resp.FinishReason != "tool_calls" {
+		t.Errorf("finish = %q", resp.FinishReason)
+	}
+}
+
+func TestChatStreamOpenAIPlainJSONFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// многострочный JSON: провайдер проигнорировал stream
+		_, _ = w.Write([]byte("{\n  \"choices\": [{\"message\":{\"role\":\"assistant\",\"content\":\"обычный\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"self_list\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}],\n  \"usage\": {\"prompt_tokens\":1,\"completion_tokens\":2,\"total_tokens\":3}\n}\n"))
+	}))
+	defer srv.Close()
+	client := NewClient("sk", srv.URL, "m")
+	client.HTTPClient = srv.Client()
+
+	var deltas int
+	resp, err := client.ChatStream(context.Background(), nil, ChatOptions{}, func(StreamDelta) { deltas++ })
+	if err != nil {
+		t.Fatalf("ChatStream fallback: %v", err)
+	}
+	if deltas != 0 {
+		t.Errorf("при plain JSON дельт быть не должно: %d", deltas)
+	}
+	if resp.Message.Content != "обычный" || len(resp.Message.ToolCalls) != 1 || resp.Message.ToolCalls[0].ID != "c1" {
+		t.Errorf("resp = %+v", resp.Message)
+	}
+	if resp.FinishReason != "tool_calls" || resp.Usage == nil || resp.Usage.TotalTokens != 3 {
+		t.Errorf("finish/usage = %q/%+v", resp.FinishReason, resp.Usage)
+	}
+}
+
+func TestChatStreamOpenAIHTTPError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"bad stream key"}}`))
+	}))
+	defer srv.Close()
+	client := NewClient("sk", srv.URL, "m")
+	client.HTTPClient = srv.Client()
+	_, err := client.ChatStream(context.Background(), nil, ChatOptions{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "HTTP 401") || !strings.Contains(err.Error(), "bad stream key") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestChatStreamTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n"))
+			f.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(1 * time.Second):
+		}
+	}))
+	defer srv.Close()
+	client := NewClient("sk", srv.URL, "m")
+	client.HTTPClient = srv.Client()
+	client.Timeout = 150 * time.Millisecond
+	_, err := client.ChatStream(context.Background(), nil, ChatOptions{}, nil)
+	if err == nil {
+		t.Fatal("ожидался таймаут")
+	}
+	if !strings.Contains(err.Error(), "таймаут") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestChatStreamOpenAISSEErrorChunk(t *testing.T) {
+	t.Setenv("AI_API_KEY", "sk-stream-error-secret-999")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"нач\"}}]}\n\n" +
+			"data: {\"error\":{\"message\":\"upstream overloaded sk-stream-error-secret-999\"}}\n\n"))
+	}))
+	defer srv.Close()
+	client := NewClient("sk", srv.URL, "m")
+	client.HTTPClient = srv.Client()
+	_, err := client.ChatStream(context.Background(), nil, ChatOptions{}, nil)
+	if err == nil {
+		t.Fatal("ожидалась ошибка из SSE-чанка")
+	}
+	if !strings.Contains(err.Error(), "upstream overloaded") || !strings.Contains(err.Error(), "ошибка потока") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(err.Error(), "sk-stream-error-secret-999") {
+		t.Fatalf("секрет утёк в ошибку: %v", err)
+	}
+}
+
+func TestChatStreamOpenAIEmptyStreamError(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty":    "",
+		"comments": ": keepalive\n\n: ping\n",
+		"done":     "data: [DONE]\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			client := NewClient("sk", srv.URL, "m")
+			client.HTTPClient = srv.Client()
+			_, err := client.ChatStream(context.Background(), nil, ChatOptions{}, nil)
+			if err == nil || !strings.Contains(err.Error(), "пустой поток") {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}

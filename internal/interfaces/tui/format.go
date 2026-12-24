@@ -116,6 +116,9 @@ func eventText(event agent.AgentEvent, lang string, st eventStyler) string {
 	tag := st.tag(event.Role)
 	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
 	switch event.Type {
+	case agent.EventAssistantDelta:
+		// Потоковые дельты не печатаем: в line-режиме итог выводит assistant_text.
+		return ""
 	case agent.EventAssistantText:
 		return fmt.Sprintf("\n%s %s\n", tag, event.Text)
 	case agent.EventToolStart:

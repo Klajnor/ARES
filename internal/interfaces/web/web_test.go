@@ -81,6 +81,23 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T, lang string, scripts map[agent.RoleName][]fakeStep) *testEnv {
 	t.Helper()
+	calls := 0
+	var mu sync.Mutex
+	idx := map[agent.RoleName]*int{}
+	factory := func(role agent.RoleName, model string) agent.LlmLike {
+		if idx[role] == nil {
+			i := 0
+			idx[role] = &i
+		}
+		return &scriptedLLM{role: role, steps: scripts[role], idx: idx[role], mu: &mu, called: &calls}
+	}
+	env := newTestEnvWithFactory(t, lang, factory)
+	env.calls = &calls
+	return env
+}
+
+func newTestEnvWithFactory(t *testing.T, lang string, factory func(agent.RoleName, string) agent.LlmLike) *testEnv {
+	t.Helper()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -100,21 +117,11 @@ func newTestEnv(t *testing.T, lang string, scripts map[agent.RoleName][]fakeStep
 		"ARES_BASE_URL":  "http://127.0.0.1:1",
 		"ARES_MAX_STEPS": "10",
 	}
-	calls := 0
-	var mu sync.Mutex
-	idx := map[agent.RoleName]*int{}
-	factory := func(role agent.RoleName, model string) agent.LlmLike {
-		if idx[role] == nil {
-			i := 0
-			idx[role] = &i
-		}
-		return &scriptedLLM{role: role, steps: scripts[role], idx: idx[role], mu: &mu, called: &calls}
-	}
 	rt, err := app.New(app.Options{RootDir: root, Workspace: ws, Env: env, LLMFactory: factory})
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
 	}
-	return &testEnv{rt: rt, root: root, dataDir: dataDir, ws: ws, store: rt.Storage, calls: &calls}
+	return &testEnv{rt: rt, root: root, dataDir: dataDir, ws: ws, store: rt.Storage}
 }
 
 func defaultScripts() map[agent.RoleName][]fakeStep {
@@ -208,6 +215,12 @@ func TestStaticHealthAndTraversal(t *testing.T) {
 		}
 		if path == "/app.js" && (!strings.Contains(string(data), "DICT") || !strings.Contains(string(data), "АРЭС")) {
 			t.Error("app.js должен содержать встроенные локали en/ru")
+		}
+		if path == "/app.js" && !strings.Contains(string(data), `ev.type === "assistant_delta"`) {
+			t.Error("app.js должен обрабатывать потоковые события assistant_delta")
+		}
+		if path == "/app.js" && strings.Count(string(data), "endStreaming(role)") < 3 {
+			t.Error("app.js должен сбрасывать streaming на tool_start/tool_result/error")
 		}
 		if strings.Contains(string(data), ".innerHTML") {
 			t.Error("app.js не должен использовать innerHTML (XSS)")
@@ -464,6 +477,171 @@ func TestSSETurnDelegateAndTask(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 400 {
 		t.Errorf("плохой JSON в messages: %d", resp.StatusCode)
+	}
+}
+
+type streamingStep struct {
+	deltas []string
+	text   string
+	calls  []fakeCall
+}
+
+type streamingLLM struct {
+	mu    sync.Mutex
+	steps []streamingStep
+	idx   int
+}
+
+func (s *streamingLLM) next() (int, streamingStep) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	step := streamingStep{}
+	if s.idx < len(s.steps) {
+		step = s.steps[s.idx]
+	}
+	s.idx++
+	return s.idx, step
+}
+
+func (s *streamingLLM) response(n int, step streamingStep) *llm.ChatResponse {
+	msg := llm.Message{Role: "assistant", Content: step.text}
+	for i, call := range step.calls {
+		args, _ := json.Marshal(call.args)
+		msg.ToolCalls = append(msg.ToolCalls, llm.ToolCall{
+			ID:       fmt.Sprintf("call_%d_%d", n, i),
+			Type:     "function",
+			Function: llm.FunctionCall{Name: call.name, Arguments: string(args)},
+		})
+	}
+	return &llm.ChatResponse{
+		Message:      msg,
+		FinishReason: "stop",
+		Usage:        &llm.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+	}
+}
+
+func (s *streamingLLM) Chat(_ context.Context, _ []llm.Message, _ llm.ChatOptions) (*llm.ChatResponse, error) {
+	n, step := s.next()
+	return s.response(n, step), nil
+}
+
+func (s *streamingLLM) ChatStream(_ context.Context, _ []llm.Message, _ llm.ChatOptions, onDelta func(llm.StreamDelta)) (*llm.ChatResponse, error) {
+	n, step := s.next()
+	for _, chunk := range step.deltas {
+		onDelta(llm.StreamDelta{Type: "text_delta", Text: chunk})
+	}
+	return s.response(n, step), nil
+}
+
+func TestSSETurnStreamsAssistantDeltas(t *testing.T) {
+	client := &streamingLLM{steps: []streamingStep{{deltas: []string{"Hel", "lo"}, text: "Hello"}}}
+	env := newTestEnvWithFactory(t, "en", func(agent.RoleName, string) agent.LlmLike { return client })
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+
+	_, created := doJSON(t, http.MethodPost, srv.URL+"/api/sessions", map[string]any{"title": "Stream chat"})
+	id := created["session"].(map[string]any)["id"].(string)
+	resp, err := http.Post(srv.URL+"/api/sessions/"+id+"/messages", "application/json", strings.NewReader(`{"text":"hi"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("POST messages = %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	events := parseSSE(t, string(body))
+
+	var deltas []string
+	lastDeltaIdx, textIdx, doneIdx := -1, -1, -1
+	for i, ev := range events {
+		switch ev["type"] {
+		case "assistant_delta":
+			if ev["role"] != "orchestrator" {
+				t.Errorf("роль assistant_delta = %v", ev["role"])
+			}
+			deltas = append(deltas, fmt.Sprint(ev["text"]))
+			lastDeltaIdx = i
+		case "assistant_text":
+			if ev["role"] == "orchestrator" && ev["text"] == "Hello" {
+				textIdx = i
+			}
+		case "done":
+			if ev["role"] == "orchestrator" {
+				doneIdx = i
+			}
+		}
+	}
+	if len(deltas) != 2 || deltas[0] != "Hel" || deltas[1] != "lo" {
+		t.Errorf("assistant_delta = %v, want [Hel lo]\n%s", deltas, body)
+	}
+	if lastDeltaIdx < 0 || textIdx < 0 || doneIdx < 0 || !(lastDeltaIdx < textIdx && textIdx < doneIdx) {
+		t.Errorf("порядок событий: delta=%d text=%d done=%d\n%s", lastDeltaIdx, textIdx, doneIdx, body)
+	}
+	msgs, _ := env.store.GetMessages(id)
+	if len(msgs) == 0 || msgs[len(msgs)-1].Role != "assistant" || msgs[len(msgs)-1].Content != "Hello" {
+		t.Errorf("сохранённые сообщения = %+v", msgs)
+	}
+}
+
+func TestSSETurnStreamsSeparateStepsAroundTool(t *testing.T) {
+	client := &streamingLLM{steps: []streamingStep{
+		// Шаг 1: только пробельные дельты + вызов тула (assistant_text не испускается).
+		{deltas: []string{"   "}, calls: []fakeCall{{name: "workspace_list", args: map[string]any{}}}},
+		// Шаг 2: обычный потоковый ответ.
+		{deltas: []string{"Hel", "lo"}, text: "Hello"},
+	}}
+	env := newTestEnvWithFactory(t, "en", func(agent.RoleName, string) agent.LlmLike { return client })
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+
+	_, created := doJSON(t, http.MethodPost, srv.URL+"/api/sessions", map[string]any{"title": "Stream steps"})
+	id := created["session"].(map[string]any)["id"].(string)
+	resp, err := http.Post(srv.URL+"/api/sessions/"+id+"/messages", "application/json", strings.NewReader(`{"text":"work"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	events := parseSSE(t, string(body))
+
+	firstDelta, toolStart, toolResult, realDelta, textIdx, doneIdx := -1, -1, -1, -1, -1, -1
+	textCount := 0
+	for i, ev := range events {
+		switch ev["type"] {
+		case "assistant_delta":
+			if firstDelta < 0 {
+				firstDelta = i
+			}
+			if ev["text"] == "Hel" && realDelta < 0 {
+				realDelta = i
+			}
+		case "assistant_text":
+			textCount++
+			if ev["text"] == "Hello" {
+				textIdx = i
+			}
+		case "tool_start":
+			if ev["role"] == "orchestrator" && ev["name"] == "workspace_list" && toolStart < 0 {
+				toolStart = i
+			}
+		case "tool_result":
+			if ev["role"] == "orchestrator" && ev["name"] == "workspace_list" && toolResult < 0 {
+				toolResult = i
+			}
+		case "done":
+			if ev["role"] == "orchestrator" {
+				doneIdx = i
+			}
+		}
+	}
+	if textCount != 1 {
+		t.Errorf("assistant_text событий = %d, want 1\n%s", textCount, body)
+	}
+	if firstDelta < 0 || toolStart < 0 || toolResult < 0 || realDelta < 0 || textIdx < 0 || doneIdx < 0 ||
+		!(firstDelta < toolStart && toolStart < toolResult && toolResult < realDelta && realDelta < textIdx && textIdx < doneIdx) {
+		t.Errorf("порядок событий: firstDelta=%d toolStart=%d toolResult=%d realDelta=%d text=%d done=%d\n%s",
+			firstDelta, toolStart, toolResult, realDelta, textIdx, doneIdx, body)
 	}
 }
 

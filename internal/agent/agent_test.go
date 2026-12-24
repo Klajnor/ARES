@@ -1753,3 +1753,178 @@ func TestMissingGoRootStillRunsWhenRootIsNotGit(t *testing.T) {
 		t.Fatal("во временном корне не должно быть go.mod")
 	}
 }
+
+// ---------- streaming ----------
+
+type streamScriptStep struct {
+	deltas []string
+	resp   *llm.ChatResponse
+}
+
+type streamingTestLLM struct {
+	steps       []streamScriptStep
+	index       int
+	streamCalls int
+	chatCalls   int
+}
+
+func (f *streamingTestLLM) current() streamScriptStep {
+	idx := f.index
+	if idx >= len(f.steps) {
+		idx = len(f.steps) - 1
+	}
+	return f.steps[idx]
+}
+
+func (f *streamingTestLLM) Chat(_ context.Context, _ []llm.Message, _ llm.ChatOptions) (*llm.ChatResponse, error) {
+	f.chatCalls++
+	step := f.current()
+	f.index++
+	return step.resp, nil
+}
+
+func (f *streamingTestLLM) ChatStream(_ context.Context, _ []llm.Message, _ llm.ChatOptions, onDelta func(llm.StreamDelta)) (*llm.ChatResponse, error) {
+	f.streamCalls++
+	step := f.current()
+	for _, d := range step.deltas {
+		onDelta(llm.StreamDelta{Type: "text_delta", Text: d})
+	}
+	f.index++
+	return step.resp, nil
+}
+
+func TestRunAgentStreamingDeltasUsageAndRedaction(t *testing.T) {
+	t.Setenv("AI_API_KEY", "sk-stream-secret-777")
+	fake := &streamingTestLLM{steps: []streamScriptStep{{
+		deltas: []string{"При", "вет", " sk-stream-secret-777"},
+		resp: &llm.ChatResponse{
+			Message:      llm.Message{Role: "assistant", Content: "Привет sk-stream-secret-777"},
+			FinishReason: "stop",
+			Usage:        &llm.Usage{PromptTokens: 30, CompletionTokens: 12, TotalTokens: 42},
+		},
+	}}}
+	var events []AgentEvent
+	var usages []llm.UsageRecord
+	result, err := RunAgent(context.Background(), RunAgentOptions{
+		Role:         RoleWorker,
+		LLM:          fake,
+		SystemPrompt: "sys",
+		MaxSteps:     3,
+		OnEvent:      func(e AgentEvent) { events = append(events, e) },
+		OnUsage:      func(r llm.UsageRecord) { usages = append(usages, r) },
+	}, "hi")
+	if err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	if fake.streamCalls != 1 || fake.chatCalls != 0 {
+		t.Errorf("streamCalls=%d chatCalls=%d", fake.streamCalls, fake.chatCalls)
+	}
+	if result.Steps != 1 || result.StopReason != StopFinal {
+		t.Errorf("result = %+v", result)
+	}
+	if len(usages) != 1 || usages[0].TotalTokens != 42 || usages[0].PromptTokens != 30 || usages[0].CompletionTokens != 12 {
+		t.Errorf("usages = %+v", usages)
+	}
+	wantTypes := []string{EventAssistantDelta, EventAssistantDelta, EventAssistantDelta, EventAssistantText, EventDone}
+	if len(events) != len(wantTypes) {
+		t.Fatalf("events = %+v", events)
+	}
+	for i, want := range wantTypes {
+		if events[i].Type != want || events[i].Role != RoleWorker {
+			t.Errorf("event[%d] = %+v, want type %q", i, events[i], want)
+		}
+	}
+	if events[0].Text != "При" || events[1].Text != "вет" || events[2].Text != " ***" {
+		t.Errorf("deltas = %q, %q, %q", events[0].Text, events[1].Text, events[2].Text)
+	}
+	for _, e := range events {
+		if strings.Contains(e.Text, "sk-stream-secret-777") {
+			t.Errorf("секрет утёк в событие %+v", e)
+		}
+	}
+	if !strings.Contains(events[3].Text, "Привет ") {
+		t.Errorf("assistant_text = %q", events[3].Text)
+	}
+	if events[4].Steps != 1 || events[4].StopReason != StopFinal {
+		t.Errorf("done = %+v", events[4])
+	}
+}
+
+func TestRunAgentStreamingToolCallsStillExecute(t *testing.T) {
+	registry := tools.NewRegistry()
+	_ = registry.Register(tools.Tool{
+		Name:       "echo_tool",
+		Parameters: json.RawMessage(`{"type":"object","properties":{}}`),
+		Execute: func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+			return "echo-ok", nil
+		},
+	})
+	fake := &streamingTestLLM{steps: []streamScriptStep{
+		{
+			deltas: []string{"зову "},
+			resp: &llm.ChatResponse{
+				Message: llm.Message{Role: "assistant", Content: "зову ", ToolCalls: []llm.ToolCall{
+					{ID: "c1", Type: "function", Function: llm.FunctionCall{Name: "echo_tool", Arguments: `{}`}},
+				}},
+				FinishReason: "tool_calls",
+			},
+		},
+		{
+			deltas: []string{"готово"},
+			resp:   &llm.ChatResponse{Message: llm.Message{Role: "assistant", Content: "готово"}, FinishReason: "stop"},
+		},
+	}}
+	var events []AgentEvent
+	result, err := RunAgent(context.Background(), RunAgentOptions{
+		Role:         RoleWorker,
+		LLM:          fake,
+		Registry:     registry,
+		SystemPrompt: "sys",
+		MaxSteps:     3,
+		OnEvent:      func(e AgentEvent) { events = append(events, e) },
+	}, "hi")
+	if err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	if result.Steps != 2 || result.StopReason != StopFinal {
+		t.Errorf("result = %+v", result)
+	}
+	if fake.streamCalls != 2 || fake.chatCalls != 0 {
+		t.Errorf("streamCalls=%d chatCalls=%d", fake.streamCalls, fake.chatCalls)
+	}
+	wantTypes := []string{EventAssistantDelta, EventAssistantText, EventToolStart, EventToolResult, EventAssistantDelta, EventAssistantText, EventDone}
+	if len(events) != len(wantTypes) {
+		t.Fatalf("events = %+v", events)
+	}
+	for i, want := range wantTypes {
+		if events[i].Type != want {
+			t.Errorf("event[%d] type = %q, want %q", i, events[i].Type, want)
+		}
+	}
+	if events[3].Result != "echo-ok" || events[3].Name != "echo_tool" {
+		t.Errorf("tool_result = %+v", events[3])
+	}
+}
+
+func TestRunAgentChatOnlyLLMEmitsNoDeltas(t *testing.T) {
+	fake := &fakeLLM{role: RoleWorker, scripts: []fakeStep{{Text: "обычный"}}, index: new(int), log: &[]recordedCall{}}
+	var events []AgentEvent
+	if _, err := RunAgent(context.Background(), RunAgentOptions{
+		Role:         RoleWorker,
+		LLM:          fake,
+		SystemPrompt: "sys",
+		MaxSteps:     3,
+		OnEvent:      func(e AgentEvent) { events = append(events, e) },
+	}, "hi"); err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	wantTypes := []string{EventAssistantText, EventDone}
+	if len(events) != len(wantTypes) {
+		t.Fatalf("events = %+v", events)
+	}
+	for i, want := range wantTypes {
+		if events[i].Type != want {
+			t.Errorf("event[%d] type = %q, want %q", i, events[i].Type, want)
+		}
+	}
+}

@@ -5,6 +5,87 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-24 — Механизмы Pi (раунд 2): потоковые ответы, дерево сессий и ветвление, сжатие контекста
+## 2026-12-24 — Pi mechanisms (round 2): streaming responses, session tree and branching, context compaction
+
+### Русский
+- **Потоковые ответы модели** (`internal/llm/client.go`): SSE-чтение ответа (`text/event-stream`, строки
+  `data:`, `[DONE]`) в OpenAI-совместимом клиенте (`stream: true`, текст и tool-call дельты, финальный
+  чанк с usage) и в Anthropic Messages (`message_start`/`content_block_delta`/`message_stop`, текст,
+  thinking с подписью, usage). Новый `ChatStream` (+ `StreamLike`/`StreamDelta`); если провайдер
+  проигнорировал `stream` и вернул обычный JSON, ответ разбирается как в `Chat`. Агентный цикл использует
+  `ChatStream`, когда клиент его поддерживает, и шлёт событие `assistant_delta` (секреты маскируются) до
+  финального `assistant_text`; LLM только с `Chat` работает как раньше. Headless `run --mode text` не
+  изменился, `--mode json` и RPC-события включают `assistant_delta`.
+- **Живой вывод в TUI и вебе**: полноэкранный TUI дописывает дельты в блок ассистента (финальный
+  `assistant_text` заменяет текст), веб-интерфейс (`app.js`) так же показывает ответ вживую по SSE.
+- **Дерево сессий и ветвление** (`internal/storage/tree.go`, `store.go`): записи JSONL хранятся
+  конвертами `{type:"message", id, parent_id, timestamp, message}` и `{type:"compaction", id, parent_id,
+  timestamp, summary, first_kept_id, tokens_before}`; у сессии появилось поле `leaf_id` (активная ветка —
+  цепочка от листа к корню по `parent_id`, с защитой от циклов), `AddMessage` привязывает новую запись к
+  текущему листу и обновляет `leaf_id`. Старые JSONL из голых `llm.Message` читаются без миграции
+  (записи `legacy-<n>`, связанные цепочкой). Новые методы `GetEntries`, `GetBranchEntries`,
+  `AddCompaction`, `ForkSession` (копия активной ветки до указанной записи в новую сессию), `CloneSession`
+  (копия всей активной ветки); исходные записи не изменяются. TUI: команды `/fork` (выбор сообщения
+  пользователя в полноэкранном диалоге) и `/clone` (оба режима).
+- **Сжатие контекста** (`internal/agent/compaction.go`): `CompactSession` — ручное `/compact [инструкции]`
+  в TUI и автоматическое перед ходом агента (`maybeAutoCompact`), когда оценка «system prompt + история»
+  (≈1 токен на 4 руни) превышает `ContextWindow − CompactReserve` и в истории есть хотя бы два
+  не-сводных сообщения. Сводка генерируется LLM роли (RU/EN промпт, инструкции пользователя, усечение
+  старого контекста), usage пишется best effort, результат — compaction-запись в дереве; последние
+  `CompactKeepTokens` токенов сохраняются. В последующих запросах старые сообщения заменяются
+  user-сообщением `[Summary of earlier conversation]\n<сводка>` (после `first_kept_id` — исходные
+  сообщения); оригиналы остаются в файле. Ошибка автосжатия игнорируется; ручное возвращает ошибку.
+- **Конфигурация**: `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384),
+  `ARES_COMPACT_KEEP_TOKENS` (20000) — положительные целые, при некорректном значении берётся default.
+- **Документация**: `readme.md` (RU+EN) — потоковые ответы, дерево/ветвление, сжатие контекста перенесены
+  в портированное из Pi (не портированы расширения/пакеты, MCP, OAuth, каталог моделей и `/tree`);
+  `.env.example` и `AGENTS.md` обновлены.
+- **Тесты**: SSE-потоки OpenAI/Anthropic (текст, tool calls, thinking, usage, fallback на обычный JSON,
+  ошибки, таймаут), `assistant_delta` в агентном цикле (редактирование секретов, tool calls, LLM без
+  потока), дерево хранения (конверты, legacy-совместимость, обход ветки, проекция compaction, форк),
+  `CompactSession`/автосжатие и конфиг-параметры, SSE-стриминг веба и `app.js`, TUI-команды.
+
+### English
+- **Streaming model responses** (`internal/llm/client.go`): SSE response parsing (`text/event-stream`,
+  `data:` lines, `[DONE]`) in the OpenAI-compatible client (`stream: true`, text and tool-call deltas,
+  final usage chunk) and in Anthropic Messages (`message_start`/`content_block_delta`/`message_stop`, text,
+  signed thinking, usage). New `ChatStream` (+ `StreamLike`/`StreamDelta`); if a provider ignores `stream`
+  and returns plain JSON, the response is parsed like `Chat`. The agent loop uses `ChatStream` when the
+  client supports it and emits `assistant_delta` (secrets redacted) before the final `assistant_text`;
+  chat-only LLMs behave as before. Headless `run --mode text` is unchanged; `--mode json` and RPC events
+  include `assistant_delta`.
+- **Live output in TUI and web**: the fullscreen TUI appends deltas to the assistant block (the final
+  `assistant_text` replaces the text); the web UI (`app.js`) renders the reply live from SSE the same way.
+- **Session tree and branching** (`internal/storage/tree.go`, `store.go`): JSONL entries are stored as
+  envelopes `{type:"message", id, parent_id, timestamp, message}` and `{type:"compaction", id, parent_id,
+  timestamp, summary, first_kept_id, tokens_before}`; sessions gained `leaf_id` (the active branch is the
+  chain from the leaf to the root via `parent_id`, with a cycle guard), `AddMessage` links a new entry to
+  the current leaf and updates `leaf_id`. Old JSONL files with bare `llm.Message` lines are read without
+  migration (`legacy-<n>` entries chained through `parent_id`). New methods `GetEntries`,
+  `GetBranchEntries`, `AddCompaction`, `ForkSession` (copy of the active branch up to an entry into a new
+  session), `CloneSession` (copy of the whole active branch); original entries are never modified. TUI:
+  `/fork` (user-message selection dialog in the fullscreen mode) and `/clone` (both modes).
+- **Context compaction** (`internal/agent/compaction.go`): `CompactSession` — manual `/compact [instructions]`
+  in the TUI and automatic before an agent turn (`maybeAutoCompact`) when the estimate of "system prompt +
+  history" (≈1 token per 4 runes) exceeds `ContextWindow − CompactReserve` and the history has at least two
+  non-summary messages. The summary is generated by the role's LLM (RU/EN prompt, user instructions, old
+  context truncation), usage is recorded best effort, and the result is a compaction entry in the tree;
+  the last `CompactKeepTokens` tokens are kept. In subsequent requests older messages are replaced by a
+  `user` message `[Summary of earlier conversation]\n<summary>` (entries from `first_kept_id` on are kept);
+  the originals stay in the file. Auto-compaction errors are ignored; a manual call returns the error.
+- **Configuration**: `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384),
+  `ARES_COMPACT_KEEP_TOKENS` (20000) — positive integers, invalid values fall back to the default.
+- **Docs**: `readme.md` (RU+EN) — streaming responses, tree/branching and compaction moved to the ported
+  from Pi list (not ported: extensions/packages, MCP, OAuth, model catalog and `/tree`); `.env.example` and
+  `AGENTS.md` updated.
+- **Tests**: OpenAI/Anthropic SSE streams (text, tool calls, thinking, usage, plain-JSON fallback, errors,
+  timeout), `assistant_delta` in the agent loop (secret redaction, tool calls, chat-only LLM), storage tree
+  (envelopes, legacy compatibility, branch walk, compaction projection, fork), `CompactSession`/auto-compaction
+  and config knobs, web SSE streaming and `app.js`, TUI commands.
+
+---
+
 ## 2026-12-24 — Базис Pi, лицензия MIT и портированные на Go механизмы Pi: JSON-режим, RPC, навыки, шаблоны промптов
 ## 2026-12-24 — Pi as the basis, MIT license and Pi mechanisms ported to Go: JSON mode, RPC, skills, prompt templates
 

@@ -73,11 +73,16 @@ are reimplemented from scratch in Go (standard library only; no Pi code is used)
     Enter switches the session like `/use`), `/knowledge [query]` (select → info with the note), `/projects`
     (select → info with details), `/new` with an active session (confirm), Ctrl+C on an empty editor (confirm
     exit; `Yes` leaves with `Leave()` and code 0).
-  - commands `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/quit`; events per
-    role; usage summary after each turn; pure exported helpers `ParseCommand`, `FormatEvent`, `ColorEnabled`,
-    `FormatUsageSummary`. Event texts are shared by both modes through `eventText` + `eventStyler`.
+  - commands `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`, `/projects`, `/compact [instructions]`,
+    `/clone`, `/fork` (fullscreen only: select dialog over the session's user messages, copies the branch up to
+    the chosen entry into a new session via `storage.ForkSession`; `/clone` uses `CloneSession`, both TUI modes),
+    `/quit`; events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
+    final `assistant_text` replaces it); usage summary after each turn; pure exported helpers `ParseCommand`,
+    `FormatEvent`, `ColorEnabled`, `FormatUsageSummary`. Event texts are shared by both modes through `eventText`
+    + `eventStyler`.
 - `internal/interfaces/web/` — local web UI: `//go:embed static/*` (index.html, style.css, app.js; dark
-  theme, responsive, no CDN, both en/ru dictionaries in JS, DOM built with `textContent` only), JSON API
+  theme, responsive, no CDN, both en/ru dictionaries in JS, live assistant text appended from
+  `assistant_delta` and replaced by the final `assistant_text`, DOM built with `textContent` only), JSON API
   (`/api/health`, `/api/sessions[...]`, `/api/sessions/:id/messages` SSE, `/api/knowledge[/:id]`,
   `/api/projects`, `/api/task?session_id=`), static only from embed (never from disk; traversal → 404).
   Security headers on all responses (`X-Content-Type-Options`, `X-Frame-Options: DENY`,
@@ -153,7 +158,8 @@ are reimplemented from scratch in Go (standard library only; no Pi code is used)
   (`Decoder`: runes/UTF-8, Ctrl bytes, CSI/SS3 arrows and Home/End/PgUp/PgDn/Delete, xterm modifiers,
   kitty `CSI u`, bracketed paste; Enter arrives as CR, LF is Ctrl+J).
 - `internal/config/` — env + own `.env` parser (never overrides existing env), global settings
-  (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits),
+  (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits,
+  context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000),
   ARES root and sources dir lookup. `SrcDir(env)` = `ARES_SRC_DIR` → `<settings dir>/src`
   (`ARES_HOME`/`~/.ares` + `/src`) → `.ares/src`. `ResolveRootDir(env)` order: walk up from cwd for `go.mod`
   with `module ares`; else walk up from the executable dir (binary in `bin/`); else the sources dir
@@ -171,6 +177,10 @@ are reimplemented from scratch in Go (standard library only; no Pi code is used)
   `/v1/messages` (x-api-key, anthropic-version 2023-06-01, system field, tools `{name, description, input_schema}`,
   content blocks text/tool_use/thinking, tool results as user `tool_result` blocks, thinking blocks with
   signature preserved via `Message.RawContent`, usage incl. cache fields; `max_tokens` from `ARES_MAX_TOKENS`).
+  Streaming: `StreamDelta`/`StreamLike` and `Client.ChatStream` parse SSE (`text/event-stream`, `data:` lines,
+  `[DONE]`; OpenAI `stream: true` text/tool-call deltas and final usage chunk; Anthropic `message_start`/
+  `content_block_delta`/`message_stop` text deltas with thinking/signature and usage); a stream line is capped at
+  8 MB; if a provider ignores `stream` and returns plain JSON it is parsed like `Chat` (nil `onDelta` safe).
   API key is optional (requests go without auth header when empty); 401/403 errors hint about `AI_API_KEY`.
   Reasoning effort: OpenAI body `reasoning_effort`, Anthropic `thinking {type:"enabled", budget_tokens}`
   (low 1024 / medium 4096 / high 8192; max_tokens is raised above the budget if needed); omitted when unset.
@@ -179,10 +189,29 @@ are reimplemented from scratch in Go (standard library only; no Pi code is used)
 - `internal/roles/` — configurable roles: built-in defaults (tools, prompts, delegation), `roles.json`
   loading/merging/validation, per-role tool selection, default system prompts (EN primary, RU translation;
   custom `system_prompt` is never translated) + runtime context block.
-- `internal/agent/` — `loop.go` (LLM↔tools loop, events, `MakeSessionTitle`, usage recording),
-  `system.go` (`AgentSystem`, delegate, subagent sessions, dynamic max steps/provider/model per role).
-- `internal/storage/` — file storage, no SQLite: `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename),
-  `<id>.jsonl` (append O_APPEND, 16 MB scanner, broken lines skipped), `<id>.usage.jsonl` (LLM usage records),
+- `internal/agent/` — `loop.go` (LLM↔tools loop, events, `MakeSessionTitle`, usage recording; uses
+  `ChatStream` when the LLM implements `StreamLike` and emits `assistant_delta` per non-empty text delta with
+  secrets redacted, then the final `assistant_text`; chat-only LLMs emit no deltas),
+  `system.go` (`AgentSystem`, delegate, subagent sessions, dynamic max steps/provider/model per role; runs
+  `maybeAutoCompact` before a turn), `compaction.go` (`CompactSession`: manual/auto compaction — token
+  estimate ≈1 token per 4 runes, keeps the last `CompactKeepTokens` tokens, summarizes older branch entries via
+  the role's LLM (RU/EN prompt, `instructions` supported, old context truncated), records usage best-effort,
+  appends a compaction entry via `Storage.AddCompaction`; `maybeAutoCompact` triggers when estimated system
+  prompt + history exceed `ContextWindow - CompactReserve` and at least two non-summary messages exist,
+  compaction errors are ignored; `CompactionResult`).
+- `internal/storage/` — file storage, no SQLite: `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename,
+  carries `leaf_id` = active branch tip), `<id>.jsonl` (`tree.go`: append O_APPEND, 16 MB scanner, broken lines
+  skipped; each line is an envelope `{type:"message", id, parent_id, timestamp, message}` or
+  `{type:"compaction", id, parent_id, timestamp, summary, first_kept_id, tokens_before}`; `AddMessage` sets
+  `parent_id = currentLeafID` and updates `leaf_id`; bare `llm.Message` lines are read as legacy entries
+  `legacy-<n>` chained by `parent_id`; unknown `type` lines ignored; `GetEntries` = file order, `GetBranchEntries`
+  = active branch (walk from `leaf_id` or last entry up through `parent_id`, cycle guard, chronological),
+  `GetMessages` projects the active branch with compactions: a compaction drops older messages and prepends a
+  `user` message `CompactionSummaryPrefix + summary`, keeping entries from `first_kept_id` on; originals stay in
+  the file. `AddCompaction` validates the summary and that `first_kept_id` is on the active branch (empty →
+  self); `ForkSession(id, fromEntryID, title)` copies the active branch up to that entry into a new session
+  (`ParentSessionID`/`TaskID` empty, title ` (fork)` suffix), `CloneSession` copies the whole active branch
+  (` (clone)` suffix), source unchanged), `<id>.usage.jsonl` (LLM usage records),
   `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/tasks/<id>.json` (tasks).
   Cascading delete follows `parent_session_id` (also removes usage files).
 - `internal/tools/` — `registry.go` (`Tool`, `ToolContext{RootDir, DataDir, KnowledgeDir, Role, WorkspaceDir, SessionID, SettingsDir}`,
@@ -252,8 +281,12 @@ roles; `delegate` is reserved. Default tool matrix:
 - Round limits and escalation live only in the orchestrator prompt (LLM-driven). Enforced in code:
   path guards and write-protected dirs (not configurable), delegate target/depth/role checks,
   self_branch create/switch role restriction, self_checks before merge, per-role max_steps.
-- Events with `role`: `assistant_text`, `tool_start`, `tool_result`, `subagent_start`/`subagent_end`,
-  `done`, `error`; `OnEvent` callback. Headless `run` prints `[role]` lines and a final usage summary.
+- Events with `role`: `assistant_delta` (streaming text chunks before the final answer), `assistant_text`,
+  `tool_start`, `tool_result`, `subagent_start`/`subagent_end`,
+  `done`, `error`; `OnEvent` callback. Headless `run --mode text` prints `[role]` lines for final answers
+  (deltas ignored) and a final usage summary; `--mode json` and RPC emit `assistant_delta` too.
+- Before each turn the agent system may auto-compact the session (code-side, all roles: assistant turns and
+  delegated subagents alike; see `internal/agent/compaction.go`), not driven by prompts.
 
 ### Configurable roles (`roles.json`)
 - Lookup: `ARES_ROLES_FILE` (must exist; relative paths resolved from the ARES root) → `<root>/roles.json`
@@ -305,11 +338,14 @@ roles; `delegate` is reserved. Default tool matrix:
 - TUI (`ares`, `ares tui [--line] [--theme dark|light|mono]`): primary-role chat using the existing file
   storage and `app.PrepareRun` (first message of a new session creates a manual task, links it, auto-attaches
   projects by workspace). Commands `/help`, `/new`, `/sessions`, `/use <id>`, `/knowledge [query]`,
-  `/projects`, `/quit`, plus prompt-template slash commands (`internal/prompttpl`: `<settingsDir>/prompts/*.md`
+  `/projects`, `/compact [instructions]`, `/clone`, `/fork` (fullscreen only), `/quit`, plus prompt-template
+  slash commands (`internal/prompttpl`: `<settingsDir>/prompts/*.md`
   and `<workspace>/.ares/prompts/*.md`, builtin commands win, shown in the suggestion popup and `/help`,
   available in both fullscreen and line modes; the template body is expanded with `$1`/`$@`/`${1:-default}`
-  and sent as the turn prompt). Events are shown as they happen (assistant/tool/subagent/done/error) with truncation;
-  LLM errors are shown and the TUI continues; usage summary after each turn.
+  and sent as the turn prompt). Events are shown as they happen (assistant deltas in the fullscreen mode,
+  final assistant text in both; tool/subagent/done/error) with truncation; LLM errors are shown and the TUI
+  continues; usage summary after each turn. Line mode supports `/clone` and `/compact` (and answers `/fork`
+  with a fullscreen-only notice); `/fork` needs the fullscreen message-selection dialog.
   - Mode selection: fullscreen when stdin and stdout are a real terminal and neither `--line` nor
     `ARES_TUI=line` is set (`ARES_TUI=full|auto` accepted); otherwise the line-based mode (pipes, files, NUL,
     tests). Line mode colors only on a real TTY without `NO_COLOR`.
@@ -470,6 +506,9 @@ registered integration tools/prompts.
 `AI_API_KEY` (or `ARES_API_KEY`; optional — empty = no auth header), `ARES_PROVIDER` (`openai` default |
 `anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
 `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, default 120),
+`ARES_CONTEXT_WINDOW` (model context window, default 128000), `ARES_COMPACT_RESERVE` (tokens reserved
+before auto-compaction, default 16384), `ARES_COMPACT_KEEP_TOKENS` (recent history kept on compaction,
+default 20000; all three positive ints via `positiveInt`, invalid → default),
 `ARES_LANG` (`en` default | `ru`),
 `ARES_WORKER_MODEL` / `ARES_REVIEWER_MODEL` / `ARES_VERY_SMART_MODEL`,
 `ARES_<ORCHESTRATOR|WORKER|REVIEWER|VERY_SMART>_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_REASONING_EFFORT` / `_LLM_TIMEOUT`
@@ -487,8 +526,10 @@ Go SDK bootstrap knobs: `ARES_GO_DL_URL` (download base, default `https://go.dev
 ## Tests
 `*_test.go` with `testing`, no network (httptest/temp dirs; local git/go): config/.env/lang, i18n en/ru,
 LLM client (OpenAI + Anthropic request/response mapping, tool loop, empty key, 401/403 hints, timeout on
-hung body, fallback ids, usage incl. reasoning/cache), storage (sessions/messages/cascade/broken lines/
-large lines/usage), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
+hung body, fallback ids, usage incl. reasoning/cache; streaming OpenAI/Anthropic SSE text/tool-call/thinking/
+usage deltas, plain-JSON fallback, HTTP error, timeout), storage (sessions/messages/cascade/broken lines/
+large lines/usage; entry tree: message envelope round-trip, legacy bare-message compatibility, branch walk via
+`leaf_id`/`parent_id`, compaction projection, fork/clone), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
 escapes and protected-dir junctions, custom dataDir/knowledgeDir, `.env*` incl. `.envrc`), shell_exec,
 redact/MaskURL, selfupdate (git wrappers, branches, push to bare/file://, merge with checks/conflict/abort/
 push target), buildinfo (fallback, masking), configurable roles (defaults, merge, custom role/primary,
@@ -529,4 +570,9 @@ serialized parallel turns, canceled requests; app error localization from `Env["
 tool (subagent/root task, validation, reviewer rejection, persistence, agent loop), configurable LLM timeout
 resolved per role and applied by the client; prompt rules for headless UI checks, usage snapshot timing and
 task status; skills discovery/`skill_read`, prompt template argument substitution, JSON event-stream mode
-(`run --mode json`) and RPC mode (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`).
+(`run --mode json`) and RPC mode (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`);
+streaming agent events (`assistant_delta` then `assistant_text` with redaction for a streaming LLM, tool calls
+still executed, chat-only LLMs emit no deltas); compaction (`CompactSession` manual with instructions/keep
+tokens, nothing-to-compact and LLM error, auto-compaction in `Run` when over the threshold, skipped with a
+large window, config defaults/overrides for the three knobs); web SSE streaming of `assistant_delta` and
+`app.js` handling; TUI `/fork`, `/clone`, `/compact` and live streaming.

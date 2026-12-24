@@ -18,6 +18,11 @@ type LlmLike interface {
 	Chat(ctx context.Context, messages []llm.Message, opts llm.ChatOptions) (*llm.ChatResponse, error)
 }
 
+// streamingLLM — необязательная потоковая часть LLM-клиента.
+type streamingLLM interface {
+	ChatStream(ctx context.Context, messages []llm.Message, opts llm.ChatOptions, onDelta func(llm.StreamDelta)) (*llm.ChatResponse, error)
+}
+
 // StopReason — причина остановки цикла.
 type StopReason string
 
@@ -28,13 +33,14 @@ const (
 
 // Типы событий цикла агента.
 const (
-	EventAssistantText = "assistant_text"
-	EventToolStart     = "tool_start"
-	EventToolResult    = "tool_result"
-	EventSubagentStart = "subagent_start"
-	EventSubagentEnd   = "subagent_end"
-	EventDone          = "done"
-	EventError         = "error"
+	EventAssistantText  = "assistant_text"
+	EventAssistantDelta = "assistant_delta"
+	EventToolStart      = "tool_start"
+	EventToolResult     = "tool_result"
+	EventSubagentStart  = "subagent_start"
+	EventSubagentEnd    = "subagent_end"
+	EventDone           = "done"
+	EventError          = "error"
 )
 
 // AgentEvent — событие цикла агента для CLI/TUI/web.
@@ -211,7 +217,20 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			definitions = opts.Registry.Definitions()
 		}
 		llmStart := time.Now()
-		response, err := opts.LLM.Chat(ctx, messages, llm.ChatOptions{Tools: definitions})
+		var (
+			response *llm.ChatResponse
+			err      error
+		)
+		if streamer, ok := opts.LLM.(streamingLLM); ok {
+			response, err = streamer.ChatStream(ctx, messages, llm.ChatOptions{Tools: definitions}, func(delta llm.StreamDelta) {
+				if delta.Text == "" {
+					return
+				}
+				emit(AgentEvent{Type: EventAssistantDelta, Role: role, Text: security.Redact(delta.Text)})
+			})
+		} else {
+			response, err = opts.LLM.Chat(ctx, messages, llm.ChatOptions{Tools: definitions})
+		}
 		durationMs := time.Since(llmStart).Milliseconds()
 		if err != nil {
 			emit(AgentEvent{Type: EventError, Role: role, Message: security.Redact(err.Error())})

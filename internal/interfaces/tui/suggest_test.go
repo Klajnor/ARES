@@ -20,10 +20,12 @@ func TestFilterCommands(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{"", []string{"help", "new", "sessions", "use", "knowledge", "projects", "quit"}},
+		{"", []string{"help", "new", "sessions", "use", "fork", "clone", "compact", "knowledge", "projects", "quit"}},
 		{"he", []string{"help"}},
 		{"HE", []string{"help"}},
 		{"us", []string{"use"}},
+		{"cl", []string{"clone"}},
+		{"co", []string{"compact", "clone"}},
 		{"s", []string{"sessions", "use", "projects"}},
 		{"se", []string{"sessions", "use"}},
 		{"kn", []string{"knowledge"}},
@@ -48,7 +50,7 @@ func TestFilterCommands(t *testing.T) {
 func TestCommandHelpLines(t *testing.T) {
 	en := strings.Join(CommandHelpLines("en"), "\n")
 	ru := strings.Join(CommandHelpLines("ru"), "\n")
-	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/knowledge [query]", "/projects", "/quit", "show this help"} {
+	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/fork", "/clone", "/compact [instructions]", "/knowledge [query]", "/projects", "/quit", "show this help"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("справка (en) без %q:\n%s", want, en)
 		}
@@ -153,7 +155,7 @@ func TestSuggestTemplateCommands(t *testing.T) {
 	if s.UsageHint() != "/review <paths>" {
 		t.Errorf("UsageHint = %q", s.UsageHint())
 	}
-	if len(CommandSpecs()) != 7 {
+	if len(CommandSpecs()) != 10 {
 		t.Errorf("встроенный реестр изменился: %d", len(CommandSpecs()))
 	}
 }

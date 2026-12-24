@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ares/internal/agent"
+	"ares/internal/i18n"
 	"ares/internal/llm"
 	"ares/internal/storage"
 )
@@ -436,6 +437,336 @@ func TestTUILineModeOnNonTTY(t *testing.T) {
 			}
 		}
 	}
+}
+
+// streamingFakeLLM отдаёт текст дельтами через ChatStream и финальный ответ.
+type streamingFakeLLM struct {
+	deltas []string
+	reply  string
+	calls  int
+}
+
+func (f *streamingFakeLLM) Chat(_ context.Context, _ []llm.Message, _ llm.ChatOptions) (*llm.ChatResponse, error) {
+	f.calls++
+	return &llm.ChatResponse{
+		Message:      llm.Message{Role: "assistant", Content: f.reply},
+		FinishReason: "stop",
+		Usage:        &llm.Usage{PromptTokens: 3, CompletionTokens: 2, TotalTokens: 5},
+	}, nil
+}
+
+func (f *streamingFakeLLM) ChatStream(_ context.Context, _ []llm.Message, _ llm.ChatOptions, onDelta func(llm.StreamDelta)) (*llm.ChatResponse, error) {
+	for _, d := range f.deltas {
+		onDelta(llm.StreamDelta{Type: "text_delta", Text: d})
+	}
+	return f.Chat(context.Background(), nil, llm.ChatOptions{})
+}
+
+// TestFullscreenStreaming: потоковый LLM показывает ответ в транскрипте, но
+// сохраняет одно сообщение (финальный assistant_text, а не дубли).
+func TestFullscreenStreaming(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	stream := &streamingFakeLLM{deltas: []string{"Hel", "lo ", "stream"}, reply: "Hello stream final"}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, stream)
+	feed(t, pw, "stream me\r")
+	waitOutput(t, tr, "Hello stream final", 5*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+	store := storage.New(dataDir)
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 1 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	msgs, _ := store.GetMessages(sessions[0].ID)
+	if len(msgs) != 2 || msgs[0].Content != "stream me" || msgs[1].Role != "assistant" || msgs[1].Content != "Hello stream final" {
+		t.Errorf("messages = %+v", msgs)
+	}
+}
+
+// TestFSAssistantStreamingBlocks: дельты дописываются в один блок, финальный
+// assistant_text заменяет его текст, а не добавляет второй блок.
+func TestFSAssistantStreamingBlocks(t *testing.T) {
+	th := NewTheme("mono", nil)
+	a := &fsApp{
+		th: th, lang: "en",
+		tr: func(key string, args ...any) string { return i18n.T("en", key, args...) },
+	}
+	r := newRenderer(th, "en", 60)
+	a.handleEvent(agent.AgentEvent{Type: agent.EventAssistantDelta, Role: agent.RoleOrchestrator, Text: "Hel"})
+	if len(a.blocks) != 1 || a.blocks[0].kind != blockAssistant || a.blocks[0].text != "Hel" {
+		t.Fatalf("после первой дельты blocks = %+v", a.blocks)
+	}
+	if got := strings.Join(a.transcriptLines(r), "\n"); !strings.Contains(got, "Hel") {
+		t.Fatalf("кэш транскрипта без дельты:\n%s", got)
+	}
+	a.handleEvent(agent.AgentEvent{Type: agent.EventAssistantDelta, Role: agent.RoleOrchestrator, Text: "lo"})
+	if len(a.blocks) != 1 || a.blocks[0].text != "Hello" {
+		t.Fatalf("после второй дельты blocks = %+v", a.blocks)
+	}
+	if got := strings.Join(a.transcriptLines(r), "\n"); !strings.Contains(got, "Hello") {
+		t.Fatalf("кэш транскрипта не обновился:\n%s", got)
+	}
+	a.handleEvent(agent.AgentEvent{Type: agent.EventAssistantText, Role: agent.RoleOrchestrator, Text: "Hello final"})
+	if len(a.blocks) != 1 || a.blocks[0].text != "Hello final" {
+		t.Fatalf("финал должен заменить потоковый блок: %+v", a.blocks)
+	}
+	if got := strings.Join(a.transcriptLines(r), "\n"); !strings.Contains(got, "Hello final") {
+		t.Fatalf("кэш транскрипта после финала:\n%s", got)
+	}
+	// Без активного потока assistant_text по-прежнему добавляет новый блок.
+	a.handleEvent(agent.AgentEvent{Type: agent.EventAssistantText, Role: agent.RoleOrchestrator, Text: "second"})
+	if len(a.blocks) != 2 || a.blocks[1].text != "second" {
+		t.Fatalf("non-streaming assistant_text: %+v", a.blocks)
+	}
+}
+
+// TestFullscreenClone: /clone копирует историю в новую сессию и переключается на неё.
+func TestFullscreenClone(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	store := storage.New(dataDir)
+	orig, err := store.CreateSession("origin", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []llm.Message{{Role: "user", Content: "q1"}, {Role: "assistant", Content: "a1"}} {
+		if err := store.AddMessage(orig.ID, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
+	feed(t, pw, "/use "+orig.ID)
+	feedEsc(t, pw) // закрыть попап подсказки аргумента, иначе Enter применит его
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "Using session "+orig.ID, 3*time.Second)
+	feed(t, pw, "/clone\r")
+	waitOutput(t, tr, "Cloned session", 3*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 2 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	var cloned *storage.Session
+	for i := range sessions {
+		if sessions[i].ID != orig.ID {
+			cloned = &sessions[i]
+		}
+	}
+	if cloned == nil || cloned.Title != "origin (clone)" {
+		t.Fatalf("clone = %+v", cloned)
+	}
+	if !strings.Contains(tr.out.String(), cloned.ID) {
+		t.Errorf("в транскрипте нет id клона %s", cloned.ID)
+	}
+	gotMsgs, _ := store.GetMessages(cloned.ID)
+	if len(gotMsgs) != 2 || gotMsgs[0].Content != "q1" || gotMsgs[1].Content != "a1" {
+		t.Errorf("сообщения клона = %+v", gotMsgs)
+	}
+	origMsgs, _ := store.GetMessages(orig.ID)
+	if len(origMsgs) != 2 {
+		t.Errorf("оригинал изменён: %+v", origMsgs)
+	}
+}
+
+// TestFullscreenFork: /fork открывает выбор сообщения пользователя и ветвит сессию.
+func TestFullscreenFork(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	store := storage.New(dataDir)
+	orig, err := store.CreateSession("origin", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []llm.Message{
+		{Role: "user", Content: "first question"},
+		{Role: "assistant", Content: "first reply"},
+		{Role: "user", Content: "second question"},
+		{Role: "assistant", Content: "second reply"},
+	} {
+		if err := store.AddMessage(orig.ID, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
+	feed(t, pw, "/use "+orig.ID)
+	feedEsc(t, pw)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "Using session "+orig.ID, 3*time.Second)
+	feed(t, pw, "/fork\r")
+	waitOutput(t, tr, "╭─ Fork from message", 3*time.Second)
+	waitOutput(t, tr, "first question", 3*time.Second)
+	waitOutput(t, tr, "second question", 3*time.Second)
+	feed(t, pw, "\r") // выбираем первое сообщение пользователя
+	waitOutput(t, tr, "Forked session", 3*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 2 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	var forked *storage.Session
+	for i := range sessions {
+		if sessions[i].ID != orig.ID {
+			forked = &sessions[i]
+		}
+	}
+	if forked == nil || forked.Title != "origin (fork)" {
+		t.Fatalf("fork = %+v", forked)
+	}
+	gotMsgs, _ := store.GetMessages(forked.ID)
+	if len(gotMsgs) != 1 || gotMsgs[0].Content != "first question" {
+		t.Errorf("сообщения ответвления = %+v", gotMsgs)
+	}
+	origMsgs, _ := store.GetMessages(orig.ID)
+	if len(origMsgs) != 4 {
+		t.Errorf("оригинал изменён: %+v", origMsgs)
+	}
+}
+
+// TestFullscreenCompact: /compact асинхронно сжимает историю и показывает итог.
+func TestFullscreenCompact(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	env["ARES_COMPACT_KEEP_TOKENS"] = "1"
+	store := storage.New(dataDir)
+	s, err := store.CreateSession("long", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []llm.Message{
+		{Role: "user", Content: "u1"},
+		{Role: "assistant", Content: "a1"},
+		{Role: "user", Content: "u2"},
+		{Role: "assistant", Content: "a2"},
+	} {
+		if err := store.AddMessage(s.ID, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	llmFake := &fakeLLM{reply: "summary of chat"}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, llmFake)
+	feed(t, pw, "/use "+s.ID)
+	feedEsc(t, pw)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "Using session "+s.ID, 3*time.Second)
+	feed(t, pw, "/compact\r")
+	waitOutput(t, tr, "Context compacted", 5*time.Second)
+	waitOutput(t, tr, "tokens", 3*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+
+	if llmFake.calls != 1 {
+		t.Errorf("LLM вызовов = %d, want 1", llmFake.calls)
+	}
+	entries, _ := store.GetEntries(s.ID)
+	compactions := 0
+	for _, e := range entries {
+		if e.Kind == "compaction" {
+			compactions++
+		}
+	}
+	if compactions != 1 {
+		t.Errorf("compaction-записей = %d, want 1 (%+v)", compactions, entries)
+	}
+	msgs, _ := store.GetMessages(s.ID)
+	if len(msgs) == 0 || !strings.HasPrefix(msgs[0].Content, storage.CompactionSummaryPrefix+"summary of chat") {
+		t.Errorf("сводка сжатия не проецируется: %+v", msgs)
+	}
+}
+
+// TestFullscreenCompactCancel: Esc во время /compact отменяет сжатие (LLM
+// получает отмену контекста), запись compaction не создаётся, TUI снова готов к вводу.
+func TestFullscreenCompactCancel(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	env["ARES_COMPACT_KEEP_TOKENS"] = "1"
+	store := storage.New(dataDir)
+	s, err := store.CreateSession("long", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []llm.Message{
+		{Role: "user", Content: "u1"},
+		{Role: "assistant", Content: "a1"},
+		{Role: "user", Content: "u2"},
+		{Role: "assistant", Content: "a2"},
+	} {
+		if err := store.AddMessage(s.ID, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	block := &blockingLLM{started: make(chan struct{}, 1)}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, block)
+	feed(t, pw, "/use "+s.ID)
+	feedEsc(t, pw)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "Using session "+s.ID, 3*time.Second)
+	feed(t, pw, "/compact\r")
+	select {
+	case <-block.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("сжатие не дошло до вызова LLM")
+	}
+	// Идёт сжатие: спиннер в кадре, compaction-записи ещё нет.
+	waitOutput(t, tr, "working", 3*time.Second)
+	if entries, _ := store.GetEntries(s.ID); countCompactions(entries) != 0 {
+		t.Fatalf("compaction-запись появилась до завершения LLM: %+v", entries)
+	}
+	// Esc отменяет сжатие как обычный ход.
+	feedEsc(t, pw)
+	waitOutput(t, tr, "turn cancelled", 5*time.Second)
+	if entries, _ := store.GetEntries(s.ID); countCompactions(entries) != 0 {
+		t.Errorf("после отмены появилась compaction-запись: %+v", entries)
+	}
+	// Приложение снова готово к вводу/командам.
+	feed(t, pw, "/projects\r")
+	waitOutput(t, tr, "No projects registered", 5*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+	if !tr.left {
+		t.Error("Leave не вызван после отмены сжатия")
+	}
+}
+
+func countCompactions(entries []storage.Entry) int {
+	n := 0
+	for _, e := range entries {
+		if e.Kind == "compaction" {
+			n++
+		}
+	}
+	return n
+}
+
+// TestFullscreenCompactErrors: /compact без сессии и на слишком короткой истории
+// показывает локализованное сообщение/ошибку и не роняет TUI.
+func TestFullscreenCompactErrors(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	env["ARES_COMPACT_KEEP_TOKENS"] = "1"
+	store := storage.New(dataDir)
+	short, err := store.CreateSession("short", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddMessage(short.ID, llm.Message{Role: "user", Content: "only"}); err != nil {
+		t.Fatal(err)
+	}
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "summary"})
+	feed(t, pw, "/compact\r")
+	waitOutput(t, tr, "No active session to compact", 3*time.Second)
+	feed(t, pw, "/use "+short.ID)
+	feedEsc(t, pw)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "Using session "+short.ID, 3*time.Second)
+	feed(t, pw, "/compact\r")
+	waitOutput(t, tr, "Error:", 3*time.Second)
+	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
 }
 
 // TestFullscreenEnabled проверяет выбор режима.

@@ -11,6 +11,7 @@ import (
 	"ares/internal/agent"
 	"ares/internal/app"
 	"ares/internal/buildinfo"
+	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/knowledge"
 	"ares/internal/prompttpl"
@@ -28,6 +29,7 @@ type keyMsg struct {
 // turnResult — итог хода агента.
 type turnResult struct {
 	outcome *agent.RunOutcome
+	compact *agent.CompactionResult
 	err     error
 	sawErr  bool
 }
@@ -52,9 +54,12 @@ type fsApp struct {
 
 	blocks    []block
 	lines     []string
+	linesOff  []int // начальная строка каждого отрисованного блока в lines
 	linesW    int
 	linesN    int
 	linesInit bool
+
+	streamIdx int // 1-based индекс потокового блока ассистента; 0 — нет
 
 	dlg     Dialog             // открытый модальный диалог (nil — обычный режим)
 	dlgDone func(DialogResult) // обработчик результата закрытого диалога
@@ -384,15 +389,28 @@ func (a *fsApp) footerLine(r *renderer, w int) string {
 func (a *fsApp) transcriptLines(r *renderer) []string {
 	if !a.linesInit || a.linesW != r.width || a.linesN > len(a.blocks) {
 		a.lines = nil
+		a.linesOff = a.linesOff[:0]
 		a.linesN = 0
 		a.linesInit = true
 		a.linesW = r.width
 	}
 	for i := a.linesN; i < len(a.blocks); i++ {
+		a.linesOff = append(a.linesOff, len(a.lines))
 		a.lines = append(a.lines, r.BlockLines(a.blocks[i])...)
 	}
 	a.linesN = len(a.blocks)
 	return a.lines
+}
+
+// invalidateFrom сбрасывает кэш транскрипта начиная с блока idx (например,
+// потоковый блок ассистента обновился и должен переразвернуться).
+func (a *fsApp) invalidateFrom(idx int) {
+	if idx < 0 || idx >= a.linesN || idx >= len(a.linesOff) {
+		return
+	}
+	a.lines = a.lines[:a.linesOff[idx]]
+	a.linesOff = a.linesOff[:idx]
+	a.linesN = idx
 }
 
 // ---------------- модальные диалоги ----------------
@@ -775,6 +793,12 @@ func (a *fsApp) runCommand(cmd Command) {
 		a.cmdKnowledge(cmd.Arg)
 	case "projects":
 		a.cmdProjects()
+	case "fork":
+		a.cmdFork()
+	case "clone":
+		a.cmdClone()
+	case "compact":
+		a.cmdCompact(cmd.Arg)
 	default:
 		a.addBlock(block{kind: blockError, text: a.tr("tui.unknownCommand", cmd.Name)})
 	}
@@ -806,8 +830,103 @@ func (a *fsApp) cmdNew() {
 // resetSession сбрасывает текущую сессию (как /new без подтверждения).
 func (a *fsApp) resetSession() {
 	a.current = nil
+	a.streamIdx = 0
 	a.status = a.tr("tui.status.newSession")
 	a.addBlock(block{kind: blockPlain, text: a.tr("tui.noSession")})
+}
+
+// cmdFork предлагает выбрать сообщение пользователя и ответвляет сессию от него.
+func (a *fsApp) cmdFork() {
+	if a.current == nil {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.fork.noSession")})
+		return
+	}
+	entries, err := a.rt.Storage.GetBranchEntries(a.current.ID)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	items := make([]selectItem, 0)
+	for _, e := range entries {
+		if e.Kind != "message" || e.Message.Role != "user" {
+			continue
+		}
+		text := strings.TrimSpace(e.Message.Content)
+		if text == "" {
+			continue
+		}
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = strings.TrimSpace(text[:i])
+		}
+		items = append(items, selectItem{
+			Label: fsutil.CutRunes(text, 60),
+			Desc:  e.Timestamp,
+			Value: e.ID,
+		})
+	}
+	if len(items) == 0 {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.fork.noMessages")})
+		return
+	}
+	a.openSelect(a.tr("tui.dlg.fork.title"), items, a.onForkPicked)
+}
+
+// onForkPicked создаёт ответвление сессии от выбранной записи.
+func (a *fsApp) onForkPicked(res DialogResult) {
+	if res.Value == "" || a.current == nil {
+		return
+	}
+	forked, err := a.rt.Storage.ForkSession(a.current.ID, res.Value, "")
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	a.current = forked
+	a.status = a.tr("tui.status.sessionForked")
+	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionForked", forked.ID, forked.Title)})
+}
+
+// cmdClone клонирует текущую сессию и переключается на копию.
+func (a *fsApp) cmdClone() {
+	if a.current == nil {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.clone.noSession")})
+		return
+	}
+	cloned, err := a.rt.Storage.CloneSession(a.current.ID, "")
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	a.current = cloned
+	a.status = a.tr("tui.status.sessionCloned")
+	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionCloned", cloned.ID, cloned.Title)})
+}
+
+// cmdCompact запускает сжатие истории сессии в горутине (ход не блокируется).
+func (a *fsApp) cmdCompact(instructions string) {
+	if a.current == nil {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.compact.noSession")})
+		return
+	}
+	system, err := a.rt.NewAgentSystem(nil)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancel = cancel
+	a.running = true
+	a.cancelled = false
+	a.scroll = 0
+	sid := a.current.ID
+	go func() {
+		result, err := system.CompactSession(ctx, sid, instructions)
+		res := turnResult{compact: result, err: err}
+		select {
+		case a.done <- res:
+		case <-a.quitCh:
+		}
+	}()
 }
 
 // cmdSessions открывает список сессий в select-диалоге.
@@ -1021,8 +1140,29 @@ func (a *fsApp) startTurn(text string) {
 
 // handleEvent добавляет событие агента в транскрипт.
 func (a *fsApp) handleEvent(ev agent.AgentEvent) {
+	if ev.Type != agent.EventAssistantDelta && ev.Type != agent.EventAssistantText {
+		// Потоковый блок не должен «залипать» до следующего шага LLM.
+		a.streamIdx = 0
+	}
 	switch ev.Type {
+	case agent.EventAssistantDelta:
+		if a.streamIdx == 0 {
+			a.blocks = append(a.blocks, block{kind: blockAssistant, role: ev.Role})
+			a.streamIdx = len(a.blocks)
+		}
+		idx := a.streamIdx - 1
+		a.blocks[idx].text += ev.Text
+		a.invalidateFrom(idx)
 	case agent.EventAssistantText:
+		if a.streamIdx != 0 {
+			// Финал заменяет накопленные дельты (там уже отредактированные секреты).
+			idx := a.streamIdx - 1
+			a.blocks[idx].role = ev.Role
+			a.blocks[idx].text = ev.Text
+			a.invalidateFrom(idx)
+			a.streamIdx = 0
+			return
+		}
 		a.addBlock(block{kind: blockAssistant, role: ev.Role, text: ev.Text})
 	case agent.EventToolStart:
 		a.addBlock(block{kind: blockToolStart, name: ev.Name, args: toolArgsText(ev.Arguments, a.lang)})
@@ -1054,12 +1194,19 @@ func (a *fsApp) finishTurn(res turnResult) {
 		a.cancel = nil
 	}
 	a.running = false
-	switch {
-	case a.cancelled && (res.err == nil || errors.Is(res.err, context.Canceled)):
-		// Отмена по Esc/Ctrl+C — штатная ситуация, а не ошибка.
-		a.addBlock(block{kind: blockPlain, text: a.tr("tui.status.turnCancelled")})
-	case res.err != nil && !res.sawErr:
-		a.addError(res.err)
+	a.streamIdx = 0
+	if res.compact != nil {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.compact.done",
+			res.compact.TokensBefore, res.compact.TokensAfter,
+			res.compact.KeptMessages, res.compact.RemovedMessages)})
+	} else {
+		switch {
+		case a.cancelled && (res.err == nil || errors.Is(res.err, context.Canceled)):
+			// Отмена по Esc/Ctrl+C — штатная ситуация, а не ошибка.
+			a.addBlock(block{kind: blockPlain, text: a.tr("tui.status.turnCancelled")})
+		case res.err != nil && !res.sawErr:
+			a.addError(res.err)
+		}
 	}
 	if res.outcome != nil && a.current != nil {
 		if stats, err := a.rt.Storage.UsageStats(a.current.ID); err == nil {
