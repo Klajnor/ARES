@@ -343,3 +343,210 @@ func TestChatDispatchesByProvider(t *testing.T) {
 		t.Errorf("calls: openai=%d anthropic=%d", openaiCalls, anthropicCalls)
 	}
 }
+
+func TestAnthropicChatStreamTextToolThinkingAndUsage(t *testing.T) {
+	var gotBody map[string]any
+	payload := `event: message_start
+data: {"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[],"usage":{"input_tokens":100,"output_tokens":1,"cache_creation_input_tokens":5,"cache_read_input_tokens":7}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"размышляю"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-abc"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: content_block_start
+data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Привет, "}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"мир"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":1}
+
+event: content_block_start
+data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_1","name":"self_list","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"\".\"}"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":2}
+
+event: content_block_start
+data: {"type":"content_block_start","index":3,"content_block":{"type":"redacted_thinking","data":"redacted-xyz"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":3}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":20}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer srv.Close()
+
+	client := newAnthropicClient(srv.URL)
+	client.HTTPClient = srv.Client()
+	var deltas []string
+	resp, err := client.ChatStream(context.Background(), []Message{{Role: "user", Content: "hi"}}, ChatOptions{}, func(d StreamDelta) {
+		if d.Type == "text_delta" {
+			deltas = append(deltas, d.Text)
+		}
+	})
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	if gotBody["stream"] != true {
+		t.Errorf("stream = %v", gotBody["stream"])
+	}
+	if len(deltas) != 2 || deltas[0] != "Привет, " || deltas[1] != "мир" {
+		t.Errorf("deltas = %v", deltas)
+	}
+	if resp.Message.Content != "Привет, мир" || resp.FinishReason != "tool_use" {
+		t.Errorf("content/finish = %q/%q", resp.Message.Content, resp.FinishReason)
+	}
+	if len(resp.Message.ToolCalls) != 1 {
+		t.Fatalf("tool_calls = %+v", resp.Message.ToolCalls)
+	}
+	call := resp.Message.ToolCalls[0]
+	if call.ID != "toolu_1" || call.Type != "function" || call.Function.Name != "self_list" || call.Function.Arguments != `{"path":"."}` {
+		t.Errorf("call = %+v", call)
+	}
+	raw := string(resp.Message.RawContent)
+	for _, want := range []string{`"type":"thinking"`, `"thinking":"размышляю"`, `"signature":"sig-abc"`, `"type":"redacted_thinking"`, `"data":"redacted-xyz"`} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("RawContent не содержит %s: %s", want, raw)
+		}
+	}
+	if resp.Usage == nil || resp.Usage.PromptTokens != 112 || resp.Usage.CompletionTokens != 20 || resp.Usage.TotalTokens != 132 || resp.Usage.CacheCreationInputTokens != 5 || resp.Usage.CacheReadInputTokens != 7 {
+		t.Errorf("usage = %+v", resp.Usage)
+	}
+}
+
+func TestAnthropicChatStreamErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"authentication_error","message":"invalid stream key"}}`))
+	}))
+	defer srv.Close()
+	client := newAnthropicClient(srv.URL)
+	client.HTTPClient = srv.Client()
+	_, err := client.ChatStream(context.Background(), nil, ChatOptions{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "invalid stream key") || !strings.Contains(err.Error(), "AI_API_KEY") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAnthropicChatStreamPlainJSONFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"content":[{"type":"text","text":"обычный"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":4}}`))
+	}))
+	defer srv.Close()
+	client := newAnthropicClient(srv.URL)
+	client.HTTPClient = srv.Client()
+	var deltas int
+	resp, err := client.ChatStream(context.Background(), nil, ChatOptions{}, func(StreamDelta) { deltas++ })
+	if err != nil {
+		t.Fatalf("ChatStream fallback: %v", err)
+	}
+	if deltas != 0 {
+		t.Errorf("при plain JSON дельт быть не должно: %d", deltas)
+	}
+	if resp.Message.Content != "обычный" || resp.FinishReason != "end_turn" || resp.Usage == nil || resp.Usage.TotalTokens != 7 {
+		t.Errorf("resp = %+v", resp)
+	}
+}
+
+func TestAnthropicChatStreamErrorEvent(t *testing.T) {
+	payload := `event: message_start
+data: {"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[],"usage":{"input_tokens":10,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"нач"}}
+
+event: error
+data: {"type":"error","error":{"type":"overloaded_error","message":"overloaded mid-stream"}}
+
+`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer srv.Close()
+	client := newAnthropicClient(srv.URL)
+	client.HTTPClient = srv.Client()
+	_, err := client.ChatStream(context.Background(), nil, ChatOptions{}, nil)
+	if err == nil {
+		t.Fatal("ожидалась ошибка event: error")
+	}
+	if !strings.Contains(err.Error(), "overloaded mid-stream") || !strings.Contains(err.Error(), "ошибка потока") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAnthropicChatStreamDeltaWithoutBlockStart(t *testing.T) {
+	payload := `event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"без старта"}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"a\":1}"}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer srv.Close()
+	client := newAnthropicClient(srv.URL)
+	client.HTTPClient = srv.Client()
+	var deltas []string
+	resp, err := client.ChatStream(context.Background(), nil, ChatOptions{}, func(d StreamDelta) {
+		deltas = append(deltas, d.Text)
+	})
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	if len(deltas) != 1 || deltas[0] != "без старта" {
+		t.Errorf("deltas = %v", deltas)
+	}
+	if resp.Message.Content != "без старта" {
+		t.Errorf("content = %q", resp.Message.Content)
+	}
+	if len(resp.Message.ToolCalls) != 1 {
+		t.Fatalf("tool_calls = %+v", resp.Message.ToolCalls)
+	}
+	call := resp.Message.ToolCalls[0]
+	if !strings.HasPrefix(call.ID, "toolu_") || call.Type != "function" || call.Function.Arguments != `{"a":1}` {
+		t.Errorf("call = %+v", call)
+	}
+	if resp.Usage != nil {
+		t.Errorf("usage = %+v", resp.Usage)
+	}
+}

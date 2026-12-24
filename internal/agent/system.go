@@ -468,6 +468,10 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	if err != nil {
 		return nil, err
 	}
+	history, err = s.maybeAutoCompact(ctx, session.ID, systemPrompt, history)
+	if err != nil {
+		return nil, err
+	}
 
 	runCtx := s.Ctx
 	runCtx.Role = string(role)

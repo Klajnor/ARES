@@ -18,12 +18,16 @@
   переписаны с нуля на Go (только стандартная библиотека). Код Pi (он на TypeScript/Node.js) в АРЭС не
   используется — механизмы реализованы заново.
 - Из Pi взяты и переписаны на Go: единый API для LLM (провайдеры `openai` OpenAI-совместимый и `anthropic`
-  Anthropic Messages, reasoning effort, таймаут запроса, учёт usage), агентный цикл с вызовом
+  Anthropic Messages, потоковый вывод ответа через SSE (`stream: true` + событие `assistant_delta` до
+  финального `assistant_text`), reasoning effort, таймаут запроса, учёт usage), агентный цикл с вызовом
   инструментов/событиями/лимитом шагов/субагентами, механизмы терминального интерфейса (дифференциальная
   отрисовка экрана с синхронизированными обновлениями, alt-screen/raw-режим/bracketed paste, темы
   dark/light/mono с `NO_COLOR` и truecolor, ширины рун и перенос по словам, многострочный редактор,
   подсказки слеш-команд, модальные диалоги, минимальный markdown, очистка недоверенного вывода), JSONL-
-  хранилище сессий, режим потока событий в JSON (`ares run --mode json`) и RPC-режим (`ares rpc`, JSONL-
+  хранилище сессий как дерево записей (у записей `id`/`parent_id`, активная ветка через `leaf_id`,
+  совместимость с прежним форматом из голых сообщений, compaction-записи, `/fork` и `/clone`), сжатие
+  контекста (ручное `/compact [инструкции]` и автоматическое при приближении к окну модели), режим потока
+  событий в JSON (`ares run --mode json`) и RPC-режим (`ares rpc`, JSONL-
   команды `prompt`/`abort`/`get_state`/`new_session`/`shutdown`), навыки (skills: поиск `SKILL.md` в
   пользовательском каталоге `<каталог настроек>/skills` и проектных `<workspace>/.ares/skills`,
   `<workspace>/.agents/skills`, объявление в системном промпте, загрузка по запросу тулом `skill_read`,
@@ -33,9 +37,8 @@
 - Всё остальное в АРЭС — собственное: роли и делегирование (`roles.json`), задачи и проекты, хранилище
   знаний, самообновление/ветки эволюции, интеграции, веб-интерфейс, настройка Go SDK/проверка готовности
   пересборки, пробные сборки.
-- Честно о не портированном из Pi: потоковый вывод ответов модели (сейчас АРЭС получает один полный ответ
-  на запрос), ветвление/форк/клон дерева сессий, сжатие контекста (compaction), расширения/пакеты, MCP,
-  OAuth-вход и мультипровайдерский каталог моделей.
+- Честно о не портированном из Pi: расширения/пакеты, MCP, OAuth-вход, мультипровайдерский каталог
+  моделей и навигация по ветвям `/tree` внутри сессии (ветвление сделано через `/fork` и `/clone`).
 
 ### Возможности
 - **Роли и оркестрация**: `orchestrator` планирует и делегирует через `delegate`, `worker` и
@@ -52,6 +55,24 @@
   `low|medium|high` (`ARES_REASONING_EFFORT` / per-role): для OpenAI — поле `reasoning_effort`, для
   Anthropic — `thinking {type:"enabled", budget_tokens}`. Таймаут LLM-запроса (включая чтение тела ответа):
   `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `llm_timeout` в `roles.json` (секунды, default 120).
+- **Потоковые ответы**: и OpenAI-совместимый, и Anthropic-клиенты запрашивают ответ потоком (SSE,
+  `text/event-stream`, `stream: true`) и отдают текст дельтами (`ChatStream`/`StreamLike`, `StreamDelta`);
+  агентный цикл шлёт событие `assistant_delta` (секреты маскируются) до итогового `assistant_text`. Ответ
+  ассистента выводится вживую в полноэкранном TUI и веб-интерфейсе; headless `run --mode text` печатает
+  итоговый ответ как раньше (`--mode json` и RPC-события включают `assistant_delta`). Если провайдер
+  проигнорировал `stream` и вернул обычный JSON, ответ разбирается как обычно.
+- **Дерево сессий и ветвление**: записи JSONL сессии хранят `id`/`parent_id` и тип (`message`/`compaction`);
+  активная ветка определяется `leaf_id` сессии (история для модели — цепочка от листа к корню). Старые JSONL
+  из голых сообщений читаются без миграции (цепочка `legacy-<n>`). `/fork` создаёт новую сессию с копией
+  ветки до выбранного сообщения пользователя (полноэкранный TUI), `/clone` — копию всей активной ветки в
+  новую сессию (оба режима TUI). Исходная сессия и её записи не изменяются.
+- **Сжатие контекста (compaction)**: `/compact [инструкции]` вручную в TUI и автоматически перед ходом
+  агента, когда оценка «system prompt + история» (≈1 токен на 4 руни) превышает
+  `ContextWindow − CompactReserve`. Сводка генерируется LLM и сохраняется compaction-записью в том же
+  дереве; в последующих запросах старые сообщения заменяются этой сводкой, оригиналы записей остаются в
+  файле. Последние `CompactKeepTokens` токенов истории сохраняются. Настройки: `ARES_CONTEXT_WINDOW`
+  (default 128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000). Ошибка
+  автосжатия не роняет ход.
 - **Мастер подключения**: если `.env` отсутствует/пуст, АРЭС в терминале спрашивает язык, провайдера,
   base URL, модель, ключ (можно пропустить) и reasoning effort и пишет `.env` в каталог настроек
   (`~/.ares` / `%USERPROFILE%\.ares`, переопределяется `ARES_HOME`). В
@@ -94,14 +115,19 @@
 - **TUI**: `ares` без аргументов (или `ares tui [--workspace <dir>] [--project <имя>]... [--line]
   [--theme dark|light|mono]`) — два режима: полноэкранный в стиле pi на настоящем терминале и построчный
   (line) как фолбэк для пайпов/файлов и по `--line`/`ARES_TUI=line`; primary-роль, события
-  по ролям/делегированию/тулам, сводка usage после хода, команды `/help`, `/new`, `/sessions`, `/use <id>`,
-  `/knowledge [запрос]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D); цвета только в реальном терминале и без
-  `NO_COLOR`; первое сообщение новой сессии создаёт задачу (source `manual`). Клавиши, флаги и переменные
-  полноэкранного режима — в разделе «Полноэкранный TUI (в стиле pi)» ниже.
+  по ролям/делегированию/тулам, живой вывод ответа ассистента по `assistant_delta` в полноэкранном режиме
+  (line-режим печатает итоговый ответ), сводка usage после хода, команды `/help`, `/new`, `/sessions`,
+  `/use <id>`, `/knowledge [запрос]`, `/projects`, `/compact [инструкции]`, `/clone`, `/fork` (только
+  полноэкранный режим), `/quit` (Ctrl+C/Ctrl+D); `/fork` и `/clone` переключают на новую сессию; цвета
+  только в реальном терминале и без `NO_COLOR`; первое сообщение новой сессии создаёт задачу (source
+  `manual`).
+  Клавиши, флаги и переменные полноэкранного режима — в разделе «Полноэкранный TUI (в стиле pi)» ниже.
 - **Веб-интерфейс**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...`
   (по умолчанию `http://127.0.0.1:5887`, только локальный интерфейс без авторизации). SPA встроена в
   бинарь (`//go:embed`, без CDN, тёмная адаптивная тема, en/ru), API: `/api/health`, `/api/sessions[...]`,
   SSE-чат `/api/sessions/:id/messages`, read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`.
+  Ответ ассистента выводится вживую по событиям `assistant_delta`, финальный `assistant_text` заменяет
+  накопленный текст.
   Security-заголовки (`nosniff`, `X-Frame-Options`, CSP `default-src 'self'`), неверный метод → 405 с
   `Allow`, заголовок сессии редактируется и ограничивается по длине. Корректная остановка по
   Ctrl+C/SIGTERM; обрыв клиента отменяет ход, но не роняет сервер.
@@ -144,8 +170,8 @@
   [--model <m>] [--provider openai|anthropic]` — RPC-режим с JSONL-командами `prompt`, `abort`, `get_state`,
   `new_session`, `shutdown` (события — также JSONL; `abort` отвечает после фактической остановки текущего
   хода; `new_session` редактирует секреты и ограничивает заголовок по длине, как веб-интерфейс;
-  `get_state` возвращает `{session_id, title, model, provider, workspace, is_streaming}`). Потокового вывода
-  ответа модели пока нет: АРЭС получает один полный ответ на запрос.
+  `get_state` возвращает `{session_id, title, model, provider, workspace, is_streaming}`). В поток событий
+  входят и `assistant_delta` (до финального `assistant_text`), остальное без изменений.
 - **Навыки (skills)**: `SKILL.md` рекурсивно ищутся в `<каталог настроек>/skills` (пользовательские) и
   `<workspace>/.ares/skills`, `<workspace>/.agents/skills` (проектные; проектный навык перекрывает
   пользовательский с тем же именем), симлинки/junction пропускаются; навыки объявляются в системном
@@ -231,10 +257,13 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   Enter — подтвердить, Esc — отмена, y/n — быстрый ответ. Справка/заметка/проект: прокрутка
   PgUp/PgDn/стрелки/Home/End, Enter или Esc — закрыть. На диалоги переведены `/help`, `/sessions`, `/use` без
   аргумента, `/knowledge` (список и поиск → заметка), `/projects` (список → детали), `/new` при активной
-  сессии и Ctrl+C при пустом вводе («Выйти из АРЭС?»; в открытом диалоге Ctrl+C = Esc).
+  сессии, `/fork` (выбор сообщения пользователя для копии ветки) и Ctrl+C при пустом вводе («Выйти из
+  АРЭС?»; в открытом диалоге Ctrl+C = Esc).
 - **Ход агента**: спиннер и подсказка «выполняется» в футере; Esc/Ctrl+C отменяют ход, приложение остаётся
-  живым; ответы ассистента показываются с минимальным markdown (заголовки, списки, блоки кода, инлайн-код,
-  `**жирный**`); usage-сводка печатается после хода; вывод слеш-команд и ошибок идёт в транскрипт.
+  живым; ответ ассистента выводится вживую по `assistant_delta` и по завершении показывается с минимальным
+  markdown (заголовки, списки, блоки кода, инлайн-код, `**жирный**`); usage-сводка печатается после хода;
+  вывод слеш-команд и ошибок идёт в транскрипт. `/compact [инструкции]` сжимает историю текущей сессии,
+  `/clone` копирует активную ветку в новую сессию.
 - **Гигиена вывода**: текст модели, результатов инструментов, событий, заметок и проектов очищается перед
   выводом — в кадр проходят только SGR-последовательности (цвета темы), остальные escape-последовательности
   (очистка экрана, перемещение курсора, OSC) удаляются, управляющие символы заменяются пробелом; вставка в
@@ -244,6 +273,7 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
 См. `.env.example`. Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
 `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`,
 `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (секунды, 120),
+`ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000),
 `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
 `ARES_HOME`, `ARES_DATA_DIR` (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),
@@ -311,11 +341,15 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   mechanisms were reimplemented from scratch in Go (standard library only). No Pi code (Pi is
   TypeScript/Node.js) is used in ARES — the mechanisms are new Go implementations.
 - Mechanisms taken from Pi and rewritten in Go: unified LLM API (OpenAI-compatible `openai` and Anthropic
-  Messages `anthropic` providers, reasoning effort, request timeout, usage accounting), the agent loop with
-  tool calling/events/step limit/subagents, terminal UI mechanisms (differential screen rendering with
+  Messages `anthropic` providers, streaming responses via SSE (`stream: true` + `assistant_delta` events
+  before the final `assistant_text`), reasoning effort, request timeout, usage accounting), the agent loop
+  with tool calling/events/step limit/subagents, terminal UI mechanisms (differential screen rendering with
   synchronized updates, alternate screen/raw mode/bracketed paste, dark/light/mono themes with `NO_COLOR`
   and truecolor, rune width and word wrap, multiline editor, slash-command suggestions, modal dialogs,
-  minimal markdown rendering, untrusted-output sanitization), JSONL session storage, the JSON event-stream
+  minimal markdown rendering, untrusted-output sanitization), JSONL session storage as an entry tree
+  (`id`/`parent_id` per entry, active branch via `leaf_id`, compatibility with the old bare-message format,
+  compaction entries, `/fork` and `/clone`), context compaction (manual `/compact [instructions]` and
+  automatic when approaching the model window), the JSON event-stream
   mode (`ares run --mode json`) and the RPC mode (`ares rpc`, JSONL commands
   `prompt`/`abort`/`get_state`/`new_session`/`shutdown`), skills (`SKILL.md` discovery in
   `<settings dir>/skills` and the project dirs `<workspace>/.ares/skills`, `<workspace>/.agents/skills`,
@@ -326,9 +360,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
 - Everything else in ARES is ARES's own: roles and delegation (`roles.json`), tasks and projects, the
   knowledge store, self-update/evolution branches, integrations, the web UI, Go SDK setup/rebuild
   readiness, trial builds.
-- Honestly, what is NOT ported from Pi yet: streaming model responses (ARES currently gets one complete
-  response per request), session tree branching/fork/clone, context compaction, extensions/packages, MCP,
-  OAuth login and the multi-provider model catalog.
+- Honestly, what is NOT ported from Pi yet: extensions/packages, MCP, OAuth login, the multi-provider
+  model catalog and in-session `/tree` branch navigation (branching is done via `/fork` and `/clone`).
 
 ### Features
 - **Roles and orchestration**: `orchestrator` plans and delegates via `delegate`; `worker` and
@@ -345,6 +378,25 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   per-role): OpenAI `reasoning_effort`, Anthropic `thinking {type:"enabled", budget_tokens}`. LLM request
   timeout (including body read): `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `llm_timeout` in
   `roles.json` (seconds, default 120).
+- **Streaming responses**: both the OpenAI-compatible and Anthropic clients request a streaming response
+  (SSE, `text/event-stream`, `stream: true`) and emit text deltas (`ChatStream`/`StreamLike`, `StreamDelta`);
+  the agent loop emits `assistant_delta` events (secrets redacted) before the final `assistant_text`. The
+  assistant reply is shown live in the fullscreen TUI and the web UI; headless `run --mode text` prints the
+  final reply as before (`--mode json` and RPC events include `assistant_delta`). If a provider ignores
+  `stream` and returns plain JSON, the response is parsed as usual.
+- **Session tree and branching**: session JSONL entries carry `id`/`parent_id` and a kind
+  (`message`/`compaction`); the active branch is resolved via the session `leaf_id` (the model history is
+  the chain from the leaf to the root). Old JSONL files with bare messages are read without migration
+  (`legacy-<n>` chain). `/fork` creates a new session with a copy of the branch up to the chosen user
+  message (fullscreen TUI), `/clone` copies the whole active branch into a new session (both TUI modes).
+  The original session and its entries are never modified.
+- **Context compaction**: manual `/compact [instructions]` in the TUI and automatic before an agent turn
+  when the estimate of "system prompt + history" (≈1 token per 4 runes) exceeds
+  `ContextWindow − CompactReserve`. The summary is produced by the LLM and stored as a compaction entry in
+  the same tree; subsequent requests replace older messages with that summary while the original entries
+  stay in the file. The last `CompactKeepTokens` tokens of history are kept. Knobs: `ARES_CONTEXT_WINDOW`
+  (default 128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000). An auto-compaction
+  error never fails the turn.
 - **Setup wizard**: when `.env` is missing/empty, ARES in a terminal asks for language, provider, base URL,
   model, API key (may be skipped) and reasoning effort and writes `.env` in the settings dir (`~/.ares` /
   `%USERPROFILE%\.ares`, overridden by `ARES_HOME`). Non-interactive
@@ -386,14 +438,17 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
 - **TUI**: `ares` (or `ares tui [--workspace <dir>] [--project <name>]... [--line]
   [--theme dark|light|mono]`) — two modes: a pi-style fullscreen UI on a real terminal and the line-based
   chat as a fallback for pipes/files and with `--line`/`ARES_TUI=line`; primary role, events per
-  role/delegation/tool, usage summary after each turn, commands `/help`, `/new`, `/sessions`, `/use <id>`,
-  `/knowledge [query]`, `/projects`, `/quit` (Ctrl+C/Ctrl+D); colors only on a real TTY without `NO_COLOR`;
-  the first message of a new session creates a manual task. Keys, flags and environment variables of the
-  fullscreen mode are described in the "Fullscreen TUI (pi-style)" section below.
+  role/delegation/tool, live assistant output from `assistant_delta` in the fullscreen mode (line mode
+  prints the final reply), usage summary after each turn, commands `/help`, `/new`, `/sessions`, `/use <id>`,
+  `/knowledge [query]`, `/projects`, `/compact [instructions]`, `/clone`, `/fork` (fullscreen only), `/quit`
+  (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session; colors only on a real TTY without
+  `NO_COLOR`; the first message of a new session creates a manual task. Keys, flags and environment
+  variables of the fullscreen mode are described in the "Fullscreen TUI (pi-style)" section below.
 - **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default
   `http://127.0.0.1:5887`; local interface, no authentication). Embedded SPA (`//go:embed`, no CDN, dark
   responsive theme, en/ru), API: `/api/health`, `/api/sessions[...]`, SSE chat `/api/sessions/:id/messages`,
-  read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`. Security headers (`nosniff`,
+  read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`. The assistant reply is rendered live
+  from `assistant_delta` events and the final `assistant_text` replaces the accumulated text. Security headers (`nosniff`,
   `X-Frame-Options`, CSP `default-src 'self'`), wrong method → 405 with `Allow`, session title redacted
   and length-limited. Graceful shutdown on Ctrl+C/SIGTERM; client disconnect cancels the turn without
   crashing the server.
@@ -434,8 +489,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   [--session <id>] [--model <m>] [--provider openai|anthropic]` is an RPC mode with JSONL commands
   `prompt`, `abort`, `get_state`, `new_session`, `shutdown` (events are JSONL too; `abort` responds after
   the current turn has actually stopped; `new_session` redacts secrets and length-limits the title like the
-  web UI; `get_state` returns `{session_id, title, model, provider, workspace, is_streaming}`). Streaming
-  model responses are not implemented yet: ARES gets one complete response per request.
+  web UI; `get_state` returns `{session_id, title, model, provider, workspace, is_streaming}`). The event
+  stream also includes `assistant_delta` (before the final `assistant_text`); everything else is unchanged.
 - **Skills**: `SKILL.md` files are discovered recursively in `<settings dir>/skills` (user) and
   `<workspace>/.ares/skills`, `<workspace>/.agents/skills` (project; a project skill overrides a user skill
   with the same name), symlinks/junctions are skipped; skills are advertised in the system prompt and loaded
@@ -518,12 +573,13 @@ and tests keep the line-based mode.
   buttons (`No` on the left, selected by default), Left/Right/Tab toggle, Enter confirms, Esc cancels, y/n
   answers instantly. Help/note/project: PgUp/PgDn/arrows/Home/End scroll, Enter or Esc closes. Dialogs are
   used by `/help`, `/sessions`, `/use` without an argument, `/knowledge` (list and search → note), `/projects`
-  (list → details), `/new` with an active session and Ctrl+C on an empty editor ("Exit ARES?"; inside a
-  dialog Ctrl+C behaves as Esc).
+  (list → details), `/new` with an active session, `/fork` (pick a user message to copy the branch up to)
+  and Ctrl+C on an empty editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
 - **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the turn while the app stays
-  alive; assistant replies are rendered with minimal markdown (headings, lists, code blocks, inline code,
-  `**bold**`); the usage summary is printed after the turn; slash commands and errors write into the
-  transcript.
+  alive; the assistant reply streams live from `assistant_delta` and is rendered with minimal markdown on
+  completion (headings, lists, code blocks, inline code, `**bold**`); the usage summary is printed after the
+  turn; slash commands and errors write into the transcript. `/compact [instructions]` compacts the current
+  session history; `/clone` copies the active branch into a new session.
 - **Output hygiene**: model text, tool results, events, notes and projects are sanitized before rendering —
   only SGR sequences (theme colors) reach the frame; other escape sequences (screen clear, cursor movement,
   OSC) are dropped and control characters become spaces; editor paste is cleaned the same way, so foreign
@@ -532,7 +588,8 @@ and tests keep the line-based mode.
 ### Configuration (`.env` and environment)
 See `.env.example`. Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
-`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LANG` (`en`|`ru`),
+`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_CONTEXT_WINDOW`
+(128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
 `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),

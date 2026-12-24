@@ -231,6 +231,36 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						continue
 					}
 					fmt.Fprintln(out, FormatProjects(projects, lang))
+				case "fork":
+					fmt.Fprintln(out, tr("tui.fork.fullscreenOnly"))
+				case "clone":
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.clone.noSession"))
+						continue
+					}
+					cloned, err := rt.Storage.CloneSession(current.ID, "")
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					current = cloned
+					fmt.Fprintln(out, tr("tui.sessionCloned", cloned.ID, cloned.Title))
+				case "compact":
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.compact.noSession"))
+						continue
+					}
+					system, err := rt.NewAgentSystem(nil)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					res, err := system.CompactSession(context.Background(), current.ID, cmd.Arg)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					fmt.Fprintln(out, tr("tui.compact.done", res.TokensBefore, res.TokensAfter, res.KeptMessages, res.RemovedMessages))
 				default:
 					fmt.Fprintln(out, tr("tui.unknownCommand", cmd.Name))
 				}

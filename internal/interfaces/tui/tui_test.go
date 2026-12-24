@@ -112,6 +112,10 @@ func TestFormatEvent(t *testing.T) {
 	if !strings.Contains(errEv, "boom") || !strings.Contains(errEv, "Error") {
 		t.Errorf("error = %q", errEv)
 	}
+	// Потоковые дельты в line-режиме не печатаются (итог даёт assistant_text).
+	if delta := FormatEvent(agent.AgentEvent{Type: agent.EventAssistantDelta, Role: agent.RoleOrchestrator, Text: "при"}, "en", false); delta != "" {
+		t.Errorf("assistant_delta = %q, ожидалось пусто", delta)
+	}
 }
 
 func TestFormatEventRussian(t *testing.T) {
@@ -383,6 +387,118 @@ func TestTUIPromptTemplateEmptyRussian(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "шаблон раскрылся в пустое сообщение") {
 		t.Errorf("нет локализованной ошибки пустого шаблона:\n%s", out.String())
+	}
+}
+
+func TestTUILineCloneCompactFork(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	env["ARES_COMPACT_KEEP_TOKENS"] = "1"
+	store := storage.New(dataDir)
+	orig, err := store.CreateSession("origin", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []llm.Message{
+		{Role: "user", Content: "first question"},
+		{Role: "assistant", Content: "first reply"},
+		{Role: "user", Content: "second question"},
+		{Role: "assistant", Content: "second reply"},
+	} {
+		if err := store.AddMessage(orig.ID, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	llmFake := &fakeLLM{reply: "compact summary"}
+	var out, errOut bytes.Buffer
+	input := "/use " + orig.ID + "\n/clone\n/compact\n/fork\n/quit\n"
+	code := Run(Options{
+		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
+		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
+	})
+	if code != 0 {
+		t.Fatalf("exit=%d, err=%s", code, errOut.String())
+	}
+	text := out.String()
+	for _, want := range []string{"Cloned session", "Context compacted", "/fork is available only in the fullscreen TUI", "Bye."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("вывод line-TUI не содержит %q:\n%s", want, text)
+		}
+	}
+	if llmFake.calls != 1 {
+		t.Errorf("LLM вызовов = %d, want 1 (только сжатие)", llmFake.calls)
+	}
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 2 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	var clone *storage.Session
+	for i := range sessions {
+		if sessions[i].ID != orig.ID {
+			clone = &sessions[i]
+		}
+	}
+	if clone == nil || clone.Title != "origin (clone)" {
+		t.Fatalf("clone = %+v", clone)
+	}
+	// Оригинал не тронут: 4 сообщения, без compaction-записей.
+	origEntries, _ := store.GetEntries(orig.ID)
+	if len(origEntries) != 4 {
+		t.Errorf("оригинал изменён: entries = %d", len(origEntries))
+	}
+	for _, e := range origEntries {
+		if e.Kind != "message" {
+			t.Errorf("в оригинале появилась запись %q", e.Kind)
+		}
+	}
+	// В клоне — compaction-запись и спроецированная сводка.
+	cloneEntries, _ := store.GetEntries(clone.ID)
+	compactions := 0
+	for _, e := range cloneEntries {
+		if e.Kind == "compaction" {
+			compactions++
+		}
+	}
+	if compactions != 1 {
+		t.Errorf("compaction-записей в клоне = %d, want 1 (%+v)", compactions, cloneEntries)
+	}
+	cloneMsgs, _ := store.GetMessages(clone.ID)
+	if len(cloneMsgs) == 0 || !strings.HasPrefix(cloneMsgs[0].Content, storage.CompactionSummaryPrefix+"compact summary") {
+		t.Errorf("в клоне нет сводки сжатия: %+v", cloneMsgs)
+	}
+}
+
+func TestTUILineCompactErrors(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	env["ARES_COMPACT_KEEP_TOKENS"] = "1"
+	store := storage.New(dataDir)
+	short, err := store.CreateSession("short", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddMessage(short.ID, llm.Message{Role: "user", Content: "only one"}); err != nil {
+		t.Fatal(err)
+	}
+	llmFake := &fakeLLM{reply: "summary"}
+	var out, errOut bytes.Buffer
+	input := "/compact\n/use " + short.ID + "\n/compact\n/quit\n"
+	code := Run(Options{
+		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
+		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
+	})
+	if code != 0 {
+		t.Fatalf("exit=%d, err=%s", code, errOut.String())
+	}
+	text := out.String()
+	if !strings.Contains(text, "No active session to compact") {
+		t.Errorf("нет сообщения об отсутствии сессии:\n%s", text)
+	}
+	if !strings.Contains(text, "Error:") || !strings.Contains(text, "Bye.") {
+		t.Errorf("ошибка сжатия не показана или TUI упал:\n%s", text)
+	}
+	if llmFake.calls != 0 {
+		t.Errorf("LLM вызовов = %d, want 0", llmFake.calls)
 	}
 }
 

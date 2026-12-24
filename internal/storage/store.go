@@ -2,7 +2,6 @@
 package storage
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +33,7 @@ type Session struct {
 	Role            string `json:"role"`
 	ParentSessionID string `json:"parent_session_id"`
 	TaskID          string `json:"task_id,omitempty"`
+	LeafID          string `json:"leaf_id,omitempty"`
 	CreatedAt       string `json:"created_at"`
 	UpdatedAt       string `json:"updated_at"`
 }
@@ -337,13 +337,25 @@ func (s *Store) AddMessage(sessionID string, message llm.Message) error {
 	if message.CreatedAt == "" {
 		message.CreatedAt = now
 	}
-	line, err := json.Marshal(message)
+	entries, err := s.readEntriesLocked(sessionID)
+	if err != nil {
+		return err
+	}
+	entry := Entry{
+		ID:        newEntryID(entryIDSet(entries)),
+		ParentID:  currentLeafID(session, entries),
+		Kind:      "message",
+		Timestamp: now,
+		Message:   message,
+	}
+	line, err := encodeEntry(entry)
 	if err != nil {
 		return fmt.Errorf("не удалось сериализовать сообщение: %w", err)
 	}
 	if err := s.appendJSONLine(s.messagesFile(sessionID), line); err != nil {
 		return err
 	}
+	session.LeafID = entry.ID
 	session.UpdatedAt = now
 	return s.writeSessionLocked(*session)
 }
@@ -390,42 +402,10 @@ func readLastByte(path string) (byte, error) {
 	return buf[0], nil
 }
 
-// GetMessages читает сообщения сессии. Битые строки (в т.ч. оборванная последняя) пропускаются.
+// GetMessages читает сообщения сессии (проекция активной ветки с учётом compaction).
+// Битые строки (в т.ч. оборванная последняя) пропускаются.
 func (s *Store) GetMessages(sessionID string) ([]llm.Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.readMessagesLocked(sessionID)
-}
-
-func (s *Store) readMessagesLocked(sessionID string) ([]llm.Message, error) {
-	if !validID(sessionID) {
-		return nil, nil
-	}
-	f, err := os.Open(s.messagesFile(sessionID))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), maxLineSize)
-	messages := make([]llm.Message, 0)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var message llm.Message
-		if err := json.Unmarshal([]byte(line), &message); err != nil {
-			continue // битая строка не должна ронять чтение истории
-		}
-		messages = append(messages, message)
-	}
-	if err := scanner.Err(); err != nil {
-		return messages, fmt.Errorf("ошибка чтения сообщений сессии %s: %w", sessionID, err)
-	}
-	return messages, nil
 }

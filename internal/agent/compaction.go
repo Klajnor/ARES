@@ -1,0 +1,338 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"ares/internal/config"
+	"ares/internal/fsutil"
+	"ares/internal/i18n"
+	"ares/internal/llm"
+	"ares/internal/storage"
+)
+
+// CompactionResult — итог сжатия истории сессии.
+type CompactionResult struct {
+	Summary         string
+	TokensBefore    int
+	TokensAfter     int
+	RemovedMessages int
+	KeptMessages    int
+	FirstKeptID     string
+}
+
+// Ограничения сериализации старого контекста для запроса резюме.
+const (
+	compactionMsgRunes     = 4000
+	compactionSummaryRunes = 8000
+	compactionTotalRunes   = 60000
+)
+
+// estimateTextTokens — грубая оценка токенов текста (≈ 1 токен на 4 руны).
+func estimateTextTokens(s string) int {
+	if s == "" {
+		return 0
+	}
+	return (utf8.RuneCountInString(s) + 3) / 4
+}
+
+// estimateMessageTokens — оценка токенов сообщения (4 на служебные поля + текст/вызовы/результаты).
+func estimateMessageTokens(m llm.Message) int {
+	total := 4 + estimateTextTokens(m.Content) + estimateTextTokens(m.Name)
+	for _, call := range m.ToolCalls {
+		total += estimateTextTokens(call.Function.Name) + estimateTextTokens(call.Function.Arguments)
+	}
+	return total
+}
+
+// estimateHistoryTokens — суммарная оценка токенов истории.
+func estimateHistoryTokens(msgs []llm.Message) int {
+	total := 0
+	for _, m := range msgs {
+		total += estimateMessageTokens(m)
+	}
+	return total
+}
+
+func isCompactionSummaryMessage(m llm.Message) bool {
+	return m.Role == "user" && strings.HasPrefix(m.Content, storage.CompactionSummaryPrefix)
+}
+
+// visibleSummaryAndStart — индекс записи ветки, с которой начинается видимая история, индекс и
+// сама последняя видимая compaction-запись: она отбрасывает всё до своего first_kept_id
+// (или после себя при retain-none).
+func visibleSummaryAndStart(branch []storage.Entry) (int, int, *storage.Entry) {
+	for i := len(branch) - 1; i >= 0; i-- {
+		e := branch[i]
+		if e.Kind != "compaction" {
+			continue
+		}
+		summary := &branch[i]
+		if e.FirstKeptID == "" || e.FirstKeptID == e.ID {
+			return i + 1, i, summary
+		}
+		for j := 0; j < i; j++ {
+			if branch[j].ID == e.FirstKeptID {
+				return j, i, summary
+			}
+		}
+		return i + 1, i, summary
+	}
+	return 0, -1, nil
+}
+
+func formatMessageForSummary(m llm.Message, maxRunes int) string {
+	var b strings.Builder
+	b.WriteString("[" + m.Role + "]")
+	if m.ToolCallID != "" {
+		b.WriteString(" tool_call_id=" + m.ToolCallID)
+	}
+	b.WriteString(" ")
+	b.WriteString(strings.TrimSpace(m.Content))
+	for _, call := range m.ToolCalls {
+		fmt.Fprintf(&b, "\n  tool_call %s(%s)", call.Function.Name, call.Function.Arguments)
+	}
+	return fsutil.CutRunes(b.String(), maxRunes)
+}
+
+// buildCompactionPrompt — системный и пользовательский промпт для сжатия старого контекста.
+// Предыдущая видимая сводка резервирует бюджет и всегда попадает в промпт; остаток бюджета
+// расходуется с конца (свежий старый контекст важнее), затем выводится по порядку.
+func buildCompactionPrompt(lang, priorSummary string, entries []storage.Entry, instructions string) (string, string) {
+	ru := i18n.Normalize(lang) == i18n.LangRU
+	system := "You compress an agent conversation history. Preserve key decisions, facts, file paths, current state and open tasks; return only the summary text."
+	if ru {
+		system = "Ты сжимаешь историю диалога агента. Сохрани ключевые решения, факты, пути к файлам, текущее состояние и открытые задачи; верни только текст резюме."
+	}
+	priorChunk := ""
+	if prior := strings.TrimSpace(priorSummary); prior != "" {
+		priorChunk = fsutil.CutRunes("[summary] "+prior, compactionSummaryRunes)
+	}
+	var b strings.Builder
+	remaining := compactionTotalRunes - utf8.RuneCountInString(priorChunk)
+	if inst := strings.TrimSpace(instructions); inst != "" {
+		chunk := fsutil.CutRunes(inst, remaining)
+		remaining -= utf8.RuneCountInString(chunk)
+		if ru {
+			b.WriteString("Инструкции пользователя:\n" + chunk + "\n\n")
+		} else {
+			b.WriteString("User instructions:\n" + chunk + "\n\n")
+		}
+	}
+	if ru {
+		b.WriteString("Контекст для сжатия:\n")
+	} else {
+		b.WriteString("Context to summarize:\n")
+	}
+	if priorChunk != "" {
+		b.WriteString(priorChunk)
+		b.WriteString("\n")
+	}
+	chunks := make([]string, 0, len(entries))
+	for i := len(entries) - 1; i >= 0 && remaining > 0; i-- {
+		e := entries[i]
+		var chunk string
+		switch e.Kind {
+		case "compaction":
+			chunk = fsutil.CutRunes("[summary] "+e.Summary, compactionSummaryRunes)
+		case "message":
+			chunk = formatMessageForSummary(e.Message, compactionMsgRunes)
+		default:
+			continue
+		}
+		chunk = fsutil.CutRunes(chunk, remaining)
+		remaining -= utf8.RuneCountInString(chunk)
+		chunks = append(chunks, chunk)
+	}
+	for i := len(chunks) - 1; i >= 0; i-- {
+		b.WriteString(chunks[i])
+		b.WriteString("\n")
+	}
+	return system, b.String()
+}
+
+// CompactSession сжимает старую часть истории сессии в сводку (compaction-запись),
+// сохраняя последние сообщения в пределах CompactKeepTokens.
+func (s *AgentSystem) CompactSession(ctx context.Context, sessionID string, instructions string) (*CompactionResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.Config == nil || s.Storage == nil || s.Roles == nil {
+		return nil, errors.New("AgentSystem не инициализирован (нужны Config, Roles и Storage)")
+	}
+	session, err := s.Storage.GetSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if session == nil {
+		return nil, fmt.Errorf("сессия %q не найдена", sessionID)
+	}
+	role := RoleName(session.Role)
+	roleCfg := s.Roles.Role(session.Role)
+	if roleCfg == nil {
+		return nil, fmt.Errorf("неизвестная роль %q (доступны: %s)", session.Role, strings.Join(s.Roles.Order, ", "))
+	}
+	history, err := s.Storage.GetMessages(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	branch, err := s.Storage.GetBranchEntries(sessionID)
+	if err != nil {
+		return nil, err
+	}
+
+	keepTokens := s.Config.CompactKeepTokens
+	if keepTokens <= 0 {
+		keepTokens = config.DefaultCompactKeepTokens
+	}
+	start, summaryIdx, priorSummary := visibleSummaryAndStart(branch)
+	// first_kept_id должен быть message-записью после предыдущей compaction-записи: иначе
+	// проекция ветки теряет сохранённые сообщения, а старая сводка выпадает из истории.
+	walkStart := start
+	if summaryIdx >= 0 && summaryIdx+1 > walkStart {
+		walkStart = summaryIdx + 1
+	}
+
+	cutIdx := -1
+	acc := 0
+	keptCount := 0
+	for i := len(branch) - 1; i >= walkStart; i-- {
+		if branch[i].Kind != "message" {
+			continue
+		}
+		if keptCount > 0 && acc >= keepTokens {
+			break
+		}
+		acc += estimateMessageTokens(branch[i].Message)
+		keptCount++
+		cutIdx = i
+	}
+	if cutIdx < 0 {
+		return nil, errors.New("нечего сжимать: история слишком короткая")
+	}
+	olderEntries := make([]storage.Entry, 0, cutIdx)
+	olderMessages := 0
+	for i := start; i < cutIdx; i++ {
+		if branch[i].Kind == "message" {
+			olderMessages++
+		}
+		olderEntries = append(olderEntries, branch[i])
+	}
+	if olderMessages == 0 {
+		return nil, errors.New("нечего сжимать: история слишком короткая")
+	}
+	// Видимая сводка всегда передаётся в новую отдельным зарезервированным блоком;
+	// её compaction-запись убираем из olderEntries, чтобы не дублировать.
+	priorSummaryText := ""
+	if priorSummary != nil {
+		priorSummaryText = priorSummary.Summary
+		filtered := make([]storage.Entry, 0, len(olderEntries))
+		for _, e := range olderEntries {
+			if e.Kind == "compaction" && e.ID == priorSummary.ID {
+				continue
+			}
+			filtered = append(filtered, e)
+		}
+		olderEntries = filtered
+	}
+
+	tokensBefore := estimateHistoryTokens(history)
+	firstKeptID := branch[cutIdx].ID
+
+	sysPrompt, userPrompt := buildCompactionPrompt(s.Config.Lang, priorSummaryText, olderEntries, instructions)
+	startTime := time.Now()
+	resp, err := s.llmFor(role).Chat(ctx, []llm.Message{
+		{Role: "system", Content: sysPrompt},
+		{Role: "user", Content: userPrompt},
+	}, llm.ChatOptions{})
+	durationMs := time.Since(startTime).Milliseconds()
+	if err != nil {
+		return nil, err
+	}
+	if resp == nil {
+		return nil, errors.New("LLM вернул пустое резюме")
+	}
+	summary := strings.TrimSpace(resp.Message.Content)
+	if summary == "" {
+		return nil, errors.New("LLM вернул пустое резюме")
+	}
+
+	rec := llm.UsageRecord{
+		SessionID:       sessionID,
+		Role:            string(role),
+		Provider:        roleCfg.Provider,
+		Model:           roleCfg.Model,
+		ReasoningEffort: roleCfg.ReasoningEffort,
+		DurationMs:      durationMs,
+		Timestamp:       time.Now().UTC().Format(usageTimeLayout),
+	}
+	if resp.Usage != nil {
+		rec.PromptTokens = resp.Usage.PromptTokens
+		rec.CompletionTokens = resp.Usage.CompletionTokens
+		rec.ReasoningTokens = resp.Usage.ReasoningTokens
+		rec.TotalTokens = resp.Usage.TotalTokens
+		rec.CacheCreationInputTokens = resp.Usage.CacheCreationInputTokens
+		rec.CacheReadInputTokens = resp.Usage.CacheReadInputTokens
+	}
+	_ = s.Storage.AddUsage(sessionID, rec) // best effort: сжатие не должно падать из-за usage-файла
+
+	if _, err := s.Storage.AddCompaction(sessionID, summary, firstKeptID, tokensBefore); err != nil {
+		return nil, err
+	}
+	after, err := s.Storage.GetMessages(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	keptMessages := 0
+	for _, m := range after {
+		if !isCompactionSummaryMessage(m) {
+			keptMessages++
+		}
+	}
+	return &CompactionResult{
+		Summary:         summary,
+		TokensBefore:    tokensBefore,
+		TokensAfter:     estimateHistoryTokens(after),
+		RemovedMessages: olderMessages,
+		KeptMessages:    keptMessages,
+		FirstKeptID:     firstKeptID,
+	}, nil
+}
+
+// maybeAutoCompact сжимает историю перед запуском агента, если system prompt + история
+// превышают ContextWindow - CompactReserve. Ошибки сжатия игнорируются (best effort);
+// возвращается только ошибка перечитывания истории после успешного сжатия.
+func (s *AgentSystem) maybeAutoCompact(ctx context.Context, sessionID, systemPrompt string, history []llm.Message) ([]llm.Message, error) {
+	window := s.Config.ContextWindow
+	if window <= 0 {
+		return history, nil
+	}
+	threshold := window - s.Config.CompactReserve
+	if threshold <= 0 {
+		threshold = window / 2
+	}
+	if estimateTextTokens(systemPrompt)+estimateHistoryTokens(history) <= threshold {
+		return history, nil
+	}
+	nonSummary := 0
+	for _, m := range history {
+		if !isCompactionSummaryMessage(m) {
+			nonSummary++
+		}
+	}
+	if nonSummary < 2 {
+		return history, nil
+	}
+	if _, err := s.CompactSession(ctx, sessionID, ""); err != nil {
+		return history, nil
+	}
+	reloaded, err := s.Storage.GetMessages(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return reloaded, nil
+}

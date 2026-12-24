@@ -40,6 +40,14 @@ func ValidReasoningEffort(effort string) bool {
 // DefaultLLMTimeoutSeconds — таймаут LLM-запроса по умолчанию (секунды, ARES_LLM_TIMEOUT).
 const DefaultLLMTimeoutSeconds = 120
 
+// Параметры компактизации контекста (ARES_CONTEXT_WINDOW / ARES_COMPACT_RESERVE /
+// ARES_COMPACT_KEEP_TOKENS).
+const (
+	DefaultContextWindow     = 128000
+	DefaultCompactReserve    = 16384
+	DefaultCompactKeepTokens = 20000
+)
+
 // RoleModelConfig — модель, провайдер, endpoint, ключ, reasoning effort и таймаут LLM для роли.
 type RoleModelConfig struct {
 	Provider        string
@@ -64,6 +72,12 @@ type Config struct {
 	MaxSteps        int
 	Port            int
 	Host            string
+	// ContextWindow — окно контекста модели в токенах (ARES_CONTEXT_WINDOW, default 128000).
+	ContextWindow int
+	// CompactReserve — резерв под ответ/промпт до автосжатия (ARES_COMPACT_RESERVE, default 16384).
+	CompactReserve int
+	// CompactKeepTokens — сколько последних токенов истории сохранять при сжатии (ARES_COMPACT_KEEP_TOKENS, default 20000).
+	CompactKeepTokens int
 	// Lang — язык интерфейса/дефолтных промптов: "en" (default) | "ru" (ARES_LANG).
 	Lang string
 	// SettingsDir — каталог настроек пользователя (обычно ~/.ares): .env, data, roles.json.
@@ -180,20 +194,23 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 	}
 
 	return Config{
-		APIKey:          apiKey,
-		Provider:        provider,
-		Model:           model,
-		BaseURL:         baseURL,
-		MaxTokens:       positiveInt(env["ARES_MAX_TOKENS"], 8192),
-		LLMTimeout:      llmTimeout,
-		ReasoningEffort: reasoningEffort,
-		DataDir:         dataDir,
-		KnowledgeDir:    knowledgeDir,
-		MaxSteps:        positiveInt(env["ARES_MAX_STEPS"], 25),
-		Port:            positiveInt(env["ARES_PORT"], 5887),
-		Host:            host,
-		Lang:            i18n.FromEnv(env),
-		SettingsDir:     base,
-		Roles:           roles,
+		APIKey:            apiKey,
+		Provider:          provider,
+		Model:             model,
+		BaseURL:           baseURL,
+		MaxTokens:         positiveInt(env["ARES_MAX_TOKENS"], 8192),
+		LLMTimeout:        llmTimeout,
+		ReasoningEffort:   reasoningEffort,
+		DataDir:           dataDir,
+		KnowledgeDir:      knowledgeDir,
+		MaxSteps:          positiveInt(env["ARES_MAX_STEPS"], 25),
+		Port:              positiveInt(env["ARES_PORT"], 5887),
+		Host:              host,
+		ContextWindow:     positiveInt(env["ARES_CONTEXT_WINDOW"], DefaultContextWindow),
+		CompactReserve:    positiveInt(env["ARES_COMPACT_RESERVE"], DefaultCompactReserve),
+		CompactKeepTokens: positiveInt(env["ARES_COMPACT_KEEP_TOKENS"], DefaultCompactKeepTokens),
+		Lang:              i18n.FromEnv(env),
+		SettingsDir:       base,
+		Roles:             roles,
 	}
 }

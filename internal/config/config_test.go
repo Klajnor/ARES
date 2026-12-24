@@ -88,6 +88,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.MaxSteps != 25 || cfg.Port != 5887 || cfg.Host != "127.0.0.1" || cfg.LLMTimeout != DefaultLLMTimeoutSeconds {
 		t.Errorf("defaults steps/port/host/timeout: %+v", cfg)
 	}
+	if cfg.ContextWindow != DefaultContextWindow || cfg.CompactReserve != DefaultCompactReserve || cfg.CompactKeepTokens != DefaultCompactKeepTokens {
+		t.Errorf("defaults compaction: contextual=%d reserve=%d keep=%d", cfg.ContextWindow, cfg.CompactReserve, cfg.CompactKeepTokens)
+	}
 	if len(cfg.Roles) != 4 {
 		t.Fatalf("roles = %d", len(cfg.Roles))
 	}
@@ -126,6 +129,9 @@ func TestLoadConfigOverrides(t *testing.T) {
 		"ARES_HOST":                    "0.0.0.0",
 		"ARES_ORCHESTRATOR_BASE_URL":   "https://orch2.example/",
 		"ARES_ORCHESTRATOR_API_KEY":    "sk-orch",
+		"ARES_CONTEXT_WINDOW":          "64000",
+		"ARES_COMPACT_RESERVE":         "8192",
+		"ARES_COMPACT_KEEP_TOKENS":     "9000",
 		"ARES_UNRELATED_SOMETHING_XX":  "x",
 	}
 	cfg := LoadConfig(env, dir)
@@ -147,6 +153,9 @@ func TestLoadConfigOverrides(t *testing.T) {
 	}
 	if cfg.MaxSteps != 7 || cfg.Port != 6000 || cfg.Host != "0.0.0.0" {
 		t.Errorf("steps/port/host = %d/%d/%q", cfg.MaxSteps, cfg.Port, cfg.Host)
+	}
+	if cfg.ContextWindow != 64000 || cfg.CompactReserve != 8192 || cfg.CompactKeepTokens != 9000 {
+		t.Errorf("compaction overrides = %d/%d/%d", cfg.ContextWindow, cfg.CompactReserve, cfg.CompactKeepTokens)
 	}
 	orch := cfg.Roles[RoleOrchestrator]
 	if orch.Model != "orch-model" || orch.BaseURL != "https://orch2.example" || orch.APIKey != "sk-orch" || orch.Provider != "openai" || orch.ReasoningEffort != "medium" {
@@ -171,17 +180,23 @@ func TestLoadConfigOverrides(t *testing.T) {
 
 func TestLoadConfigARESAPIKeyFallbackAndInvalidInts(t *testing.T) {
 	cfg := LoadConfig(map[string]string{
-		"ARES_API_KEY":       "sk-only-ares",
-		"ARES_MAX_STEPS":     "-5",
-		"ARES_PORT":          "not-a-number",
-		"ARES_LLM_TIMEOUT":   "bad",
-		"ARES_KNOWLEDGE_DIR": "",
+		"ARES_API_KEY":             "sk-only-ares",
+		"ARES_MAX_STEPS":           "-5",
+		"ARES_PORT":                "not-a-number",
+		"ARES_LLM_TIMEOUT":         "bad",
+		"ARES_CONTEXT_WINDOW":      "0",
+		"ARES_COMPACT_RESERVE":     "-3",
+		"ARES_COMPACT_KEEP_TOKENS": "abc",
+		"ARES_KNOWLEDGE_DIR":       "",
 	}, t.TempDir())
 	if cfg.APIKey != "sk-only-ares" || cfg.Roles[RoleWorker].APIKey != "sk-only-ares" {
 		t.Errorf("fallback ARES_API_KEY не сработал: %+v", cfg)
 	}
 	if cfg.MaxSteps != 25 || cfg.Port != 5887 || cfg.LLMTimeout != DefaultLLMTimeoutSeconds {
 		t.Errorf("невалидные числа должны давать дефолт: steps=%d port=%d timeout=%d", cfg.MaxSteps, cfg.Port, cfg.LLMTimeout)
+	}
+	if cfg.ContextWindow != DefaultContextWindow || cfg.CompactReserve != DefaultCompactReserve || cfg.CompactKeepTokens != DefaultCompactKeepTokens {
+		t.Errorf("невалидные числа сжатия должны давать дефолт: %d/%d/%d", cfg.ContextWindow, cfg.CompactReserve, cfg.CompactKeepTokens)
 	}
 }
 

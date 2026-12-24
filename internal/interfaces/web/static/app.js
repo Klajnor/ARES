@@ -52,7 +52,8 @@
     t: DICT.en,
     sessions: [],
     currentId: null,
-    running: false
+    running: false,
+    streaming: {}
   };
 
   function $(id) { return document.getElementById(id); }
@@ -147,7 +148,17 @@
     }).catch(function (err) { showError(err.message); });
   }
 
+  function clearStreaming() {
+    state.streaming = {};
+  }
+
+  // Следующий шаг/событие тула начинает новый bubble ассистента; текст старого оставляем как есть.
+  function endStreaming(role) {
+    delete state.streaming[role];
+  }
+
   function renderStoredMessages(messages) {
+    clearStreaming();
     var box = $("messages");
     box.textContent = "";
     (messages || []).forEach(function (m) {
@@ -185,6 +196,7 @@
         state.sessions.unshift(data.session);
         state.currentId = data.session.id;
         $("chat-header").textContent = data.session.title + " · " + data.session.id;
+        clearStreaming();
         $("messages").textContent = "";
         renderSessions();
         return data.session;
@@ -202,11 +214,28 @@
   function handleEvent(ev) {
     if (!ev || !ev.type) { return; }
     var role = ev.role || "";
-    if (ev.type === "assistant_text") {
-      addMessage("assistant", role, ev.text);
+    if (ev.type === "assistant_delta") {
+      var textNode = state.streaming[role];
+      if (!textNode) {
+        textNode = addMessage("assistant", role, "").lastChild;
+        state.streaming[role] = textNode;
+      }
+      textNode.appendData(String(ev.text === undefined || ev.text === null ? "" : ev.text));
+      scrollBottom();
+    } else if (ev.type === "assistant_text") {
+      var streamNode = state.streaming[role];
+      if (streamNode) {
+        streamNode.nodeValue = String(ev.text === undefined || ev.text === null ? "" : ev.text);
+        delete state.streaming[role];
+        scrollBottom();
+      } else {
+        addMessage("assistant", role, ev.text);
+      }
     } else if (ev.type === "tool_start") {
+      endStreaming(role);
       addMessage("tool", state.t.tool + " [" + role + "] → " + ev.name, shortText(JSON.stringify(ev.arguments || {}), 400));
     } else if (ev.type === "tool_result") {
+      endStreaming(role);
       addMessage("tool", state.t.tool + " [" + role + "] ↳ " + ev.name, shortText(ev.result, 600));
     } else if (ev.type === "subagent_start") {
       addMessage("tool delegate", state.t.delegate + " [" + role + "] → " + ev.agent, ev.description + " (session " + ev.session_id + ")");
@@ -214,8 +243,10 @@
       var status = ev.ok ? (ev.stop_reason === "max_steps" ? state.t.stopped : state.t.done) : (state.t.error + ": " + (ev.error || ""));
       addMessage("tool delegate", state.t.delegate + " [" + role + "] ⇠ " + ev.agent, status);
     } else if (ev.type === "error") {
+      endStreaming(role);
       addMessage("error", state.t.error, ev.message);
     } else if (ev.type === "done") {
+      clearStreaming();
       var label = ev.stop_reason === "max_steps" ? state.t.stopped : state.t.done;
       addMessage("tool", "[" + role + "] " + label, "steps: " + ev.steps);
     }
@@ -286,6 +317,7 @@
         if (statusNode && statusNode.parentNode) { statusNode.parentNode.removeChild(statusNode); }
         showError(err.message);
       }).then(function () {
+        clearStreaming();
         setRunning(false);
         input.focus();
         loadSessions();

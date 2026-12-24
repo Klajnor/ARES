@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -106,47 +108,56 @@ func (c *Client) httpClient() *http.Client {
 	return http.DefaultClient
 }
 
-// postJSON отправляет JSON-запрос с таймаутом на весь запрос (включая чтение тела).
-// Возвращает HTTP-статус, текст статуса и тело; сетевые ошибки/таймаут — понятные ошибки по-русски.
-func (c *Client) postJSON(ctx context.Context, url string, headers map[string]string, payload []byte) (int, []byte, error) {
+// doPost открывает запрос с таймаутом на весь запрос (включая чтение тела).
+// Вызывающий обязан вызвать cancel и закрыть resp.Body.
+func (c *Client) doPost(ctx context.Context, url string, headers map[string]string, payload []byte) (*http.Response, context.Context, context.CancelFunc, error) {
 	timeout := c.timeout()
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
+		cancel()
 		// В ошибках URL и текст ошибки не должны раскрывать userinfo (токены/пароли).
-		return 0, nil, fmt.Errorf("LLM: некорректный запрос к %s: %s", security.MaskURL(url), security.MaskURLs(err.Error()))
+		return nil, nil, nil, fmt.Errorf("LLM: некорректный запрос к %s: %s", security.MaskURL(url), security.MaskURLs(err.Error()))
 	}
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
-
-	timeoutErr := func() error {
-		return fmt.Errorf("LLM: таймаут запроса (%d мс)", timeout.Milliseconds())
-	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		if errors.Is(reqCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-			return 0, nil, timeoutErr()
-		}
-		if ctx.Err() != nil {
-			return 0, nil, fmt.Errorf("LLM: запрос отменён: %w", ctx.Err())
-		}
-		return 0, nil, fmt.Errorf("LLM: не удалось выполнить запрос к %s: %s", security.MaskURL(url), security.MaskURLs(err.Error()))
+		cancel()
+		return nil, nil, nil, c.requestError(ctx, reqCtx, url, err, timeout, false)
 	}
+	return resp, reqCtx, cancel, nil
+}
+
+// requestError переводит сетевую ошибку/ошибку чтения тела в понятный текст по-русски.
+func (c *Client) requestError(ctx, reqCtx context.Context, url string, err error, timeout time.Duration, reading bool) error {
+	if errors.Is(reqCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("LLM: таймаут запроса (%d мс)", timeout.Milliseconds())
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("LLM: запрос отменён: %w", ctx.Err())
+	}
+	if reading {
+		return fmt.Errorf("LLM: не удалось прочитать тело ответа: %s", security.MaskURLs(err.Error()))
+	}
+	return fmt.Errorf("LLM: не удалось выполнить запрос к %s: %s", security.MaskURL(url), security.MaskURLs(err.Error()))
+}
+
+// postJSON отправляет JSON-запрос с таймаутом на весь запрос (включая чтение тела).
+// Возвращает HTTP-статус, текст статуса и тело; сетевые ошибки/таймаут — понятные ошибки по-русски.
+func (c *Client) postJSON(ctx context.Context, url string, headers map[string]string, payload []byte) (int, []byte, error) {
+	resp, reqCtx, cancel, err := c.doPost(ctx, url, headers, payload)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer cancel()
 	defer resp.Body.Close()
 
 	// Таймаут действует и на чтение тела, а не только на заголовки.
 	text, err := io.ReadAll(resp.Body)
 	if err != nil {
-		if errors.Is(reqCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-			return 0, nil, timeoutErr()
-		}
-		if ctx.Err() != nil {
-			return 0, nil, fmt.Errorf("LLM: запрос отменён: %w", ctx.Err())
-		}
-		return 0, nil, fmt.Errorf("LLM: не удалось прочитать тело ответа: %s", security.MaskURLs(err.Error()))
+		return 0, nil, c.requestError(ctx, reqCtx, url, err, c.timeout(), true)
 	}
 	return resp.StatusCode, text, nil
 }
@@ -175,6 +186,102 @@ func (c *Client) Chat(ctx context.Context, messages []Message, opts ChatOptions)
 	return c.chatOpenAI(ctx, messages, opts)
 }
 
+// StreamDelta — дельта потокового ответа LLM (сейчас используется только Type "text_delta").
+type StreamDelta struct {
+	Type string
+	Text string
+}
+
+// StreamLike — необязательное расширение LLM-клиента: потоковая передача дельт.
+type StreamLike interface {
+	ChatStream(ctx context.Context, messages []Message, opts ChatOptions, onDelta func(StreamDelta)) (*ChatResponse, error)
+}
+
+// ChatStream — как Chat, но текст ответа передаётся дельтами через onDelta по мере поступления.
+// Если провайдер проигнорировал stream и вернул обычный JSON, ответ разбирается как в Chat.
+func (c *Client) ChatStream(ctx context.Context, messages []Message, opts ChatOptions, onDelta func(StreamDelta)) (*ChatResponse, error) {
+	if c.provider() == "anthropic" {
+		return c.chatAnthropicStream(ctx, messages, opts, onDelta)
+	}
+	return c.chatOpenAIStream(ctx, messages, opts, onDelta)
+}
+
+const maxStreamLineBytes = 8 << 20
+
+// readStreamLine читает строку потокового ответа с ограничением длины.
+func readStreamLine(r *bufio.Reader, max int) (string, error) {
+	var buf []byte
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(buf)+len(frag) > max {
+			return "", fmt.Errorf("LLM: строка ответа превышает %d байт", max)
+		}
+		buf = append(buf, frag...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			if err == io.EOF && len(buf) > 0 {
+				return string(buf), nil
+			}
+			return "", err
+		}
+		return string(buf), nil
+	}
+}
+
+// scanStream читает SSE-ответ построчно (данные — после "data:", [DONE] завершает поток).
+// Если тело оказалось обычным JSON (провайдер проигнорировал stream), возвращает его без вызова onData.
+// onData возвращает stop=true для немедленного завершения (например, Anthropic message_stop).
+func (c *Client) scanStream(ctx, reqCtx context.Context, url string, body io.Reader, onData func(data string) (bool, error)) ([]byte, error) {
+	r := bufio.NewReader(body)
+	var first string
+	for first == "" {
+		line, err := readStreamLine(r, maxStreamLineBytes)
+		if err != nil {
+			if err == io.EOF {
+				return nil, nil
+			}
+			return nil, c.requestError(ctx, reqCtx, url, err, c.timeout(), true)
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, ":") {
+			continue
+		}
+		first = line
+	}
+	if strings.HasPrefix(strings.TrimSpace(first), "{") {
+		rest, err := io.ReadAll(r)
+		if err != nil {
+			return nil, c.requestError(ctx, reqCtx, url, err, c.timeout(), true)
+		}
+		return append([]byte(first), rest...), nil
+	}
+	for line := first; ; {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "data:") {
+			data := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+			if data == "[DONE]" {
+				return nil, nil
+			}
+			if data != "" {
+				stop, err := onData(data)
+				if err != nil || stop {
+					return nil, err
+				}
+			}
+		}
+		next, err := readStreamLine(r, maxStreamLineBytes)
+		if err != nil {
+			if err == io.EOF {
+				return nil, nil
+			}
+			return nil, c.requestError(ctx, reqCtx, url, err, c.timeout(), true)
+		}
+		line = next
+	}
+}
+
 // ---------- OpenAI-совместимый API ----------
 
 // openAIMessage — сообщение для OpenAI-совместимого запроса: без внутренних полей
@@ -201,17 +308,22 @@ func toOpenAIMessages(messages []Message) []openAIMessage {
 	return out
 }
 
-type openAIRequest struct {
-	Model           string           `json:"model"`
-	Messages        []openAIMessage  `json:"messages"`
-	Stream          bool             `json:"stream"`
-	Tools           []ToolDefinition `json:"tools,omitempty"`
-	ToolChoice      string           `json:"tool_choice,omitempty"`
-	Temperature     *float64         `json:"temperature,omitempty"`
-	ReasoningEffort string           `json:"reasoning_effort,omitempty"`
+type openAIStreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }
 
-func (c *Client) chatOpenAI(ctx context.Context, messages []Message, opts ChatOptions) (*ChatResponse, error) {
+type openAIRequest struct {
+	Model           string               `json:"model"`
+	Messages        []openAIMessage      `json:"messages"`
+	Stream          bool                 `json:"stream"`
+	StreamOptions   *openAIStreamOptions `json:"stream_options,omitempty"`
+	Tools           []ToolDefinition     `json:"tools,omitempty"`
+	ToolChoice      string               `json:"tool_choice,omitempty"`
+	Temperature     *float64             `json:"temperature,omitempty"`
+	ReasoningEffort string               `json:"reasoning_effort,omitempty"`
+}
+
+func (c *Client) openAIRequestBody(messages []Message, opts ChatOptions, stream bool) ([]byte, error) {
 	model := opts.Model
 	if model == "" {
 		model = c.Model
@@ -219,9 +331,12 @@ func (c *Client) chatOpenAI(ctx context.Context, messages []Message, opts ChatOp
 	reqBody := openAIRequest{
 		Model:           model,
 		Messages:        toOpenAIMessages(messages),
-		Stream:          false,
+		Stream:          stream,
 		Temperature:     opts.Temperature,
 		ReasoningEffort: strings.TrimSpace(c.ReasoningEffort),
+	}
+	if stream {
+		reqBody.StreamOptions = &openAIStreamOptions{IncludeUsage: true}
 	}
 	if len(opts.Tools) > 0 {
 		reqBody.Tools = opts.Tools
@@ -231,20 +346,33 @@ func (c *Client) chatOpenAI(ctx context.Context, messages []Message, opts ChatOp
 	if err != nil {
 		return nil, fmt.Errorf("LLM: не удалось собрать запрос: %w", err)
 	}
+	return payload, nil
+}
 
-	url := Endpoint(c.BaseURL)
+func (c *Client) openAIHeaders() map[string]string {
 	headers := map[string]string{"Content-Type": "application/json"}
 	if strings.TrimSpace(c.APIKey) != "" {
 		headers["Authorization"] = "Bearer " + c.APIKey
 	}
-	status, text, err := c.postJSON(ctx, url, headers, payload)
+	return headers
+}
+
+func (c *Client) chatOpenAI(ctx context.Context, messages []Message, opts ChatOptions) (*ChatResponse, error) {
+	payload, err := c.openAIRequestBody(messages, opts, false)
+	if err != nil {
+		return nil, err
+	}
+	status, text, err := c.postJSON(ctx, Endpoint(c.BaseURL), c.openAIHeaders(), payload)
 	if err != nil {
 		return nil, err
 	}
 	if status < 200 || status >= 300 {
 		return nil, apiError("openai", status, text)
 	}
+	return parseOpenAIResponse(text)
+}
 
+func parseOpenAIResponse(text []byte) (*ChatResponse, error) {
 	var data struct {
 		Choices []struct {
 			Message      json.RawMessage `json:"message"`
@@ -273,6 +401,139 @@ func (c *Client) chatOpenAI(ctx context.Context, messages []Message, opts ChatOp
 		FinishReason: data.Choices[0].FinishReason,
 		Usage:        parseOpenAIUsage(data.Usage),
 	}, nil
+}
+
+type openAIStreamToolCall struct {
+	id        string
+	typ       string
+	name      strings.Builder
+	arguments strings.Builder
+}
+
+func (c *Client) chatOpenAIStream(ctx context.Context, messages []Message, opts ChatOptions, onDelta func(StreamDelta)) (*ChatResponse, error) {
+	payload, err := c.openAIRequestBody(messages, opts, true)
+	if err != nil {
+		return nil, err
+	}
+	url := Endpoint(c.BaseURL)
+	resp, reqCtx, cancel, err := c.doPost(ctx, url, c.openAIHeaders(), payload)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		text, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			return nil, c.requestError(ctx, reqCtx, url, readErr, c.timeout(), true)
+		}
+		return nil, apiError("openai", resp.StatusCode, text)
+	}
+
+	var (
+		full         strings.Builder
+		toolCalls    = map[int]*openAIStreamToolCall{}
+		finishReason string
+		usage        *Usage
+		chunks       int
+	)
+	plain, err := c.scanStream(ctx, reqCtx, url, resp.Body, func(data string) (bool, error) {
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content   string `json:"content"`
+					ToolCalls []struct {
+						Index    int    `json:"index"`
+						ID       string `json:"id"`
+						Type     string `json:"type"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"delta"`
+				FinishReason string `json:"finish_reason"`
+			} `json:"choices"`
+			Usage json.RawMessage `json:"usage"`
+			Error json.RawMessage `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			return false, fmt.Errorf("LLM: некорректный SSE-чанк: %s", fsutil.HeadRunes(data, 200))
+		}
+		chunks++
+		// Некоторые OpenAI-совместимые шлюзы присылают ошибку чанком при HTTP 200.
+		if trimmed := bytes.TrimSpace(chunk.Error); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			detail := security.MaskURLs(security.Redact(extractErrorMessage(data)))
+			if detail == "" {
+				detail = "пустой ответ"
+			}
+			return false, fmt.Errorf("LLM: ошибка потока: %s", detail)
+		}
+		if len(chunk.Choices) > 0 {
+			choice := chunk.Choices[0]
+			if choice.Delta.Content != "" {
+				full.WriteString(choice.Delta.Content)
+				if onDelta != nil {
+					onDelta(StreamDelta{Type: "text_delta", Text: choice.Delta.Content})
+				}
+			}
+			for _, tc := range choice.Delta.ToolCalls {
+				entry := toolCalls[tc.Index]
+				if entry == nil {
+					entry = &openAIStreamToolCall{}
+					toolCalls[tc.Index] = entry
+				}
+				if tc.ID != "" {
+					entry.id = tc.ID
+				}
+				if tc.Type != "" {
+					entry.typ = tc.Type
+				}
+				entry.name.WriteString(tc.Function.Name)
+				entry.arguments.WriteString(tc.Function.Arguments)
+			}
+			if choice.FinishReason != "" {
+				finishReason = choice.FinishReason
+			}
+		}
+		// usage может прийти в финальном чанке с пустым choices.
+		if u := parseOpenAIUsage(chunk.Usage); u != nil {
+			usage = u
+		}
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if plain != nil {
+		return parseOpenAIResponse(plain)
+	}
+	if chunks == 0 {
+		return nil, errors.New("LLM: пустой поток ответа")
+	}
+
+	var calls []ToolCall
+	if len(toolCalls) > 0 {
+		indices := make([]int, 0, len(toolCalls))
+		for idx := range toolCalls {
+			indices = append(indices, idx)
+		}
+		sort.Ints(indices)
+		for _, idx := range indices {
+			entry := toolCalls[idx]
+			calls = append(calls, ToolCall{
+				ID:       entry.id,
+				Type:     entry.typ,
+				Function: FunctionCall{Name: entry.name.String(), Arguments: entry.arguments.String()},
+			})
+		}
+	}
+	calls = normalizeToolCalls(calls)
+	message := Message{Role: "assistant", Content: full.String()}
+	if len(calls) > 0 {
+		message.ToolCalls = calls
+	}
+	return &ChatResponse{Message: message, FinishReason: finishReason, Usage: usage}, nil
 }
 
 // parseOpenAIUsage разбирает usage OpenAI-совместимых API, включая reasoning tokens и cache-поля.
@@ -458,7 +719,60 @@ func buildAnthropicMessages(messages []Message) ([]map[string]any, string) {
 	return out, strings.Join(systemParts, "\n\n")
 }
 
-func (c *Client) chatAnthropic(ctx context.Context, messages []Message, opts ChatOptions) (*ChatResponse, error) {
+type anthropicUsage struct {
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+}
+
+func (u *anthropicUsage) toUsage() *Usage {
+	if u == nil {
+		return nil
+	}
+	promptTokens := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
+	completionTokens := u.OutputTokens
+	return &Usage{
+		PromptTokens:             promptTokens,
+		CompletionTokens:         completionTokens,
+		TotalTokens:              promptTokens + completionTokens,
+		CacheCreationInputTokens: u.CacheCreationInputTokens,
+		CacheReadInputTokens:     u.CacheReadInputTokens,
+	}
+}
+
+func anthropicToolCall(id, name string, input json.RawMessage, usedIDs map[string]bool) ToolCall {
+	id = strings.TrimSpace(id)
+	if id == "" || usedIDs[id] {
+		for {
+			id = "toolu_" + fsutil.RandomHex(12)
+			if !usedIDs[id] {
+				break
+			}
+		}
+	}
+	usedIDs[id] = true
+	return ToolCall{
+		ID:   id,
+		Type: "function",
+		Function: FunctionCall{
+			Name:      name,
+			Arguments: compactJSONOr(input, "{}"),
+		},
+	}
+}
+
+func setRawThinking(message *Message, thinkingRaw []json.RawMessage) {
+	if len(thinkingRaw) == 0 {
+		return
+	}
+	// Сырые thinking/redacted_thinking блоки (с signature) возвращаем в историю как есть.
+	if rawJoined, err := json.Marshal(thinkingRaw); err == nil {
+		message.RawContent = rawJoined
+	}
+}
+
+func (c *Client) anthropicPayload(messages []Message, opts ChatOptions, stream bool) ([]byte, error) {
 	model := opts.Model
 	if model == "" {
 		model = c.Model
@@ -469,6 +783,9 @@ func (c *Client) chatAnthropic(ctx context.Context, messages []Message, opts Cha
 		"model":      model,
 		"max_tokens": anthropicMaxTokens(c.MaxTokens, budget),
 		"messages":   anthMessages,
+	}
+	if stream {
+		body["stream"] = true
 	}
 	if system != "" {
 		body["system"] = system
@@ -495,8 +812,10 @@ func (c *Client) chatAnthropic(ctx context.Context, messages []Message, opts Cha
 	if err != nil {
 		return nil, fmt.Errorf("LLM: не удалось собрать запрос: %w", err)
 	}
+	return payload, nil
+}
 
-	url := AnthropicEndpoint(c.BaseURL)
+func (c *Client) anthropicHeaders() map[string]string {
 	headers := map[string]string{
 		"Content-Type":      "application/json",
 		"anthropic-version": AnthropicVersion,
@@ -504,23 +823,29 @@ func (c *Client) chatAnthropic(ctx context.Context, messages []Message, opts Cha
 	if strings.TrimSpace(c.APIKey) != "" {
 		headers["x-api-key"] = c.APIKey
 	}
-	status, text, err := c.postJSON(ctx, url, headers, payload)
+	return headers
+}
+
+func (c *Client) chatAnthropic(ctx context.Context, messages []Message, opts ChatOptions) (*ChatResponse, error) {
+	payload, err := c.anthropicPayload(messages, opts, false)
+	if err != nil {
+		return nil, err
+	}
+	status, text, err := c.postJSON(ctx, AnthropicEndpoint(c.BaseURL), c.anthropicHeaders(), payload)
 	if err != nil {
 		return nil, err
 	}
 	if status < 200 || status >= 300 {
 		return nil, apiError("anthropic", status, text)
 	}
+	return parseAnthropicResponse(text)
+}
 
+func parseAnthropicResponse(text []byte) (*ChatResponse, error) {
 	var data struct {
 		Content    []json.RawMessage `json:"content"`
 		StopReason string            `json:"stop_reason"`
-		Usage      *struct {
-			InputTokens              int `json:"input_tokens"`
-			OutputTokens             int `json:"output_tokens"`
-			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-		} `json:"usage"`
+		Usage      *anthropicUsage   `json:"usage"`
 	}
 	if err := json.Unmarshal(text, &data); err != nil {
 		return nil, fmt.Errorf("LLM: ответ не является JSON: %s", fsutil.HeadRunes(string(text), 200))
@@ -550,24 +875,7 @@ func (c *Client) chatAnthropic(ctx context.Context, messages []Message, opts Cha
 		case "text":
 			textBuilder.WriteString(block.Text)
 		case "tool_use":
-			id := strings.TrimSpace(block.ID)
-			if id == "" || usedIDs[id] {
-				for {
-					id = "toolu_" + fsutil.RandomHex(12)
-					if !usedIDs[id] {
-						break
-					}
-				}
-			}
-			usedIDs[id] = true
-			toolCalls = append(toolCalls, ToolCall{
-				ID:   id,
-				Type: "function",
-				Function: FunctionCall{
-					Name:      block.Name,
-					Arguments: compactJSONOr(block.Input, "{}"),
-				},
-			})
+			toolCalls = append(toolCalls, anthropicToolCall(block.ID, block.Name, block.Input, usedIDs))
 		case "thinking", "redacted_thinking":
 			thinkingRaw = append(thinkingRaw, append(json.RawMessage(nil), rawBlock...))
 		}
@@ -577,30 +885,228 @@ func (c *Client) chatAnthropic(ctx context.Context, messages []Message, opts Cha
 	if len(toolCalls) > 0 {
 		message.ToolCalls = toolCalls
 	}
-	if len(thinkingRaw) > 0 {
-		// Сырые thinking/redacted_thinking блоки (с signature) возвращаем в историю как есть.
-		rawJoined, err := json.Marshal(thinkingRaw)
-		if err == nil {
-			message.RawContent = rawJoined
-		}
-	}
-
-	var usage *Usage
-	if data.Usage != nil {
-		promptTokens := data.Usage.InputTokens + data.Usage.CacheCreationInputTokens + data.Usage.CacheReadInputTokens
-		completionTokens := data.Usage.OutputTokens
-		usage = &Usage{
-			PromptTokens:             promptTokens,
-			CompletionTokens:         completionTokens,
-			TotalTokens:              promptTokens + completionTokens,
-			CacheCreationInputTokens: data.Usage.CacheCreationInputTokens,
-			CacheReadInputTokens:     data.Usage.CacheReadInputTokens,
-		}
-	}
+	setRawThinking(&message, thinkingRaw)
 	return &ChatResponse{
 		Message:      message,
 		FinishReason: data.StopReason,
-		Usage:        usage,
+		Usage:        data.Usage.toUsage(),
+	}, nil
+}
+
+type anthropicStreamBlock struct {
+	typ       string
+	text      strings.Builder
+	id        string
+	name      string
+	input     json.RawMessage
+	partial   strings.Builder
+	thinking  strings.Builder
+	signature strings.Builder
+	data      string
+}
+
+func (c *Client) chatAnthropicStream(ctx context.Context, messages []Message, opts ChatOptions, onDelta func(StreamDelta)) (*ChatResponse, error) {
+	payload, err := c.anthropicPayload(messages, opts, true)
+	if err != nil {
+		return nil, err
+	}
+	url := AnthropicEndpoint(c.BaseURL)
+	resp, reqCtx, cancel, err := c.doPost(ctx, url, c.anthropicHeaders(), payload)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		text, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			return nil, c.requestError(ctx, reqCtx, url, readErr, c.timeout(), true)
+		}
+		return nil, apiError("anthropic", resp.StatusCode, text)
+	}
+
+	var (
+		blocks     = map[int]*anthropicStreamBlock{}
+		usage      anthropicUsage
+		hasUsage   bool
+		stopReason string
+		events     int
+	)
+	plain, err := c.scanStream(ctx, reqCtx, url, resp.Body, func(data string) (bool, error) {
+		var event struct {
+			Type    string `json:"type"`
+			Index   int    `json:"index"`
+			Message struct {
+				Usage *anthropicUsage `json:"usage"`
+			} `json:"message"`
+			ContentBlock json.RawMessage `json:"content_block"`
+			Delta        struct {
+				Type        string `json:"type"`
+				Text        string `json:"text"`
+				PartialJSON string `json:"partial_json"`
+				Thinking    string `json:"thinking"`
+				Signature   string `json:"signature"`
+				StopReason  string `json:"stop_reason"`
+			} `json:"delta"`
+			Usage *anthropicUsage `json:"usage"`
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(data), &event); err != nil {
+			return false, fmt.Errorf("LLM: некорректный SSE-чанк: %s", fsutil.HeadRunes(data, 200))
+		}
+		events++
+		switch event.Type {
+		case "message_start":
+			if event.Message.Usage != nil {
+				usage = *event.Message.Usage
+				hasUsage = true
+			}
+		case "content_block_start":
+			var cb struct {
+				Type      string          `json:"type"`
+				Text      string          `json:"text"`
+				ID        string          `json:"id"`
+				Name      string          `json:"name"`
+				Input     json.RawMessage `json:"input"`
+				Thinking  string          `json:"thinking"`
+				Signature string          `json:"signature"`
+				Data      string          `json:"data"`
+			}
+			_ = json.Unmarshal(event.ContentBlock, &cb)
+			block := &anthropicStreamBlock{typ: cb.Type, id: cb.ID, name: cb.Name, input: cb.Input, data: cb.Data}
+			block.text.WriteString(cb.Text)
+			block.thinking.WriteString(cb.Thinking)
+			block.signature.WriteString(cb.Signature)
+			blocks[event.Index] = block
+			if cb.Type == "text" && cb.Text != "" && onDelta != nil {
+				onDelta(StreamDelta{Type: "text_delta", Text: cb.Text})
+			}
+		case "content_block_delta":
+			delta := event.Delta
+			block := blocks[event.Index]
+			if block == nil {
+				block = &anthropicStreamBlock{}
+				blocks[event.Index] = block
+			}
+			if block.typ == "" {
+				switch delta.Type {
+				case "text_delta":
+					block.typ = "text"
+				case "input_json_delta":
+					block.typ = "tool_use"
+				case "thinking_delta", "signature_delta":
+					block.typ = "thinking"
+				}
+			}
+			switch delta.Type {
+			case "text_delta":
+				block.text.WriteString(delta.Text)
+				if delta.Text != "" && onDelta != nil {
+					onDelta(StreamDelta{Type: "text_delta", Text: delta.Text})
+				}
+			case "input_json_delta":
+				block.partial.WriteString(delta.PartialJSON)
+			case "thinking_delta":
+				block.thinking.WriteString(delta.Thinking)
+			case "signature_delta":
+				block.signature.WriteString(delta.Signature)
+			}
+		case "content_block_stop":
+			// блок уже накоплен
+		case "message_delta":
+			if event.Delta.StopReason != "" {
+				stopReason = event.Delta.StopReason
+			}
+			if event.Usage != nil {
+				if event.Usage.OutputTokens > 0 {
+					usage.OutputTokens = event.Usage.OutputTokens
+				}
+				if event.Usage.InputTokens > 0 {
+					usage.InputTokens = event.Usage.InputTokens
+				}
+				if event.Usage.CacheCreationInputTokens > 0 {
+					usage.CacheCreationInputTokens = event.Usage.CacheCreationInputTokens
+				}
+				if event.Usage.CacheReadInputTokens > 0 {
+					usage.CacheReadInputTokens = event.Usage.CacheReadInputTokens
+				}
+				hasUsage = true
+			}
+		case "message_stop":
+			return true, nil
+		case "error":
+			msg := event.Error.Message
+			if msg == "" {
+				msg = extractErrorMessage(data)
+			}
+			return false, fmt.Errorf("LLM: ошибка потока Anthropic: %s", security.Redact(msg))
+		}
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if plain != nil {
+		return parseAnthropicResponse(plain)
+	}
+	if events == 0 {
+		return nil, errors.New("LLM: пустой поток ответа")
+	}
+
+	indices := make([]int, 0, len(blocks))
+	for idx := range blocks {
+		indices = append(indices, idx)
+	}
+	sort.Ints(indices)
+	var (
+		textBuilder strings.Builder
+		toolCalls   []ToolCall
+		thinkingRaw []json.RawMessage
+		usedIDs     = map[string]bool{}
+	)
+	for _, idx := range indices {
+		block := blocks[idx]
+		switch block.typ {
+		case "text":
+			textBuilder.WriteString(block.text.String())
+		case "tool_use":
+			input := json.RawMessage(block.partial.String())
+			if len(bytes.TrimSpace(input)) == 0 || bytes.Equal(bytes.TrimSpace(input), []byte("null")) {
+				input = block.input
+			}
+			toolCalls = append(toolCalls, anthropicToolCall(block.id, block.name, input, usedIDs))
+		case "thinking":
+			if raw, err := json.Marshal(struct {
+				Type      string `json:"type"`
+				Thinking  string `json:"thinking"`
+				Signature string `json:"signature"`
+			}{Type: "thinking", Thinking: block.thinking.String(), Signature: block.signature.String()}); err == nil {
+				thinkingRaw = append(thinkingRaw, raw)
+			}
+		case "redacted_thinking":
+			if raw, err := json.Marshal(struct {
+				Type string `json:"type"`
+				Data string `json:"data"`
+			}{Type: "redacted_thinking", Data: block.data}); err == nil {
+				thinkingRaw = append(thinkingRaw, raw)
+			}
+		}
+	}
+	message := Message{Role: "assistant", Content: textBuilder.String()}
+	if len(toolCalls) > 0 {
+		message.ToolCalls = toolCalls
+	}
+	setRawThinking(&message, thinkingRaw)
+	var finalUsage *Usage
+	if hasUsage {
+		finalUsage = usage.toUsage()
+	}
+	return &ChatResponse{
+		Message:      message,
+		FinishReason: stopReason,
+		Usage:        finalUsage,
 	}, nil
 }
 
