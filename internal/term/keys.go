@@ -344,6 +344,13 @@ func (d *Decoder) dispatchSeq(final byte, params string) Key {
 		return withMods(Key{Kind: seqCursorKind(final)}, paramAt(ps, 1))
 	case '~':
 		switch paramAt(ps, 0) {
+		case 27:
+			// xterm modifyOtherKeys: CSI 27 ; modifier ; code ~.
+			k := keyFromCode(paramAt(ps, 2))
+			if k.Kind == KeyOther {
+				return k
+			}
+			return normalizeModKeys(withMods(k, paramAt(ps, 1)))
 		case 200:
 			return Key{Kind: KeyPaste, Paste: d.readPaste()}
 		case 1, 7:
@@ -385,28 +392,52 @@ func seqCursorKind(final byte) KeyKind {
 
 // csiKeyCode разбирает CSI u (kitty keyboard protocol): код клавиши и модификатор.
 func csiKeyCode(ps []int) Key {
-	code := paramAt(ps, 0)
+	k := keyFromCode(paramAt(ps, 0))
+	if k.Kind == KeyOther {
+		return k
+	}
+	return normalizeModKeys(withMods(k, paramAt(ps, 1)))
+}
+
+// normalizeModKeys приводит Ctrl-буквы и Ctrl+Backspace из расширенных
+// протоколов (kitty CSI u, xterm modifyOtherKeys) к тем же Key, что дают
+// legacy управляющие байты: Ctrl+C → KeyCtrlC (а не KeyRune с Ctrl).
+func normalizeModKeys(k Key) Key {
+	if !k.Ctrl {
+		return k
+	}
+	switch k.Kind {
+	case KeyRune:
+		if k.Rune >= 'a' && k.Rune <= 'z' {
+			if kind := ctrlKind(byte(k.Rune-'a') + 1); kind != KeyOther {
+				k.Kind = kind
+			}
+		}
+	case KeyBackspace:
+		k.Ctrl = false
+	}
+	return k
+}
+
+// keyFromCode сопоставляет код клавиши (kitty CSI u, xterm modifyOtherKeys) виду клавиши.
+func keyFromCode(code int) Key {
 	if code <= 0 {
 		return Key{Kind: KeyOther}
 	}
-	var k Key
 	switch code {
 	case 13:
-		k.Kind = KeyEnter
+		return Key{Kind: KeyEnter}
 	case 9:
-		k.Kind = KeyTab
+		return Key{Kind: KeyTab}
 	case 27:
-		k.Kind = KeyEsc
-	case 127:
-		k.Kind = KeyBackspace
-	default:
-		if code < 32 || !utf8.ValidRune(rune(code)) {
-			return Key{Kind: KeyOther}
-		}
-		k.Kind = KeyRune
-		k.Rune = rune(code)
+		return Key{Kind: KeyEsc}
+	case 8, 127:
+		return Key{Kind: KeyBackspace}
 	}
-	return withMods(k, paramAt(ps, 1))
+	if code < 32 || !utf8.ValidRune(rune(code)) {
+		return Key{Kind: KeyOther}
+	}
+	return Key{Kind: KeyRune, Rune: rune(code)}
 }
 
 // readPaste читает текст до закрывающей последовательности ESC [ 201 ~.

@@ -101,6 +101,11 @@ func Run(opts Options) int {
 		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))
 		return 1
 	}
+	// Настройки из ares.db экспортированы в окружение процесса — обновляем снимок,
+	// чтобы app.New увидел их (например, ARES_QUEUE_MODE). Свой opts.Env (тесты) не трогаем.
+	if opts.Env == nil {
+		env = config.OSEnv()
+	}
 	rt, err := app.New(app.Options{
 		RootDir:     rootDir,
 		SettingsDir: settingsDir,

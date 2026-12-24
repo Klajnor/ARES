@@ -57,7 +57,8 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
     `runLine` is the original line-based chat (bufio, ANSI colors only on a real TTY without non-empty
     `NO_COLOR`; Windows detection via `GetConsoleMode` in `internal/term`).
   - fullscreen (pi-style): `terminal.go` (`Terminal` interface: `realTerminal` — raw mode, alt-screen, hidden
-    cursor, bracketed paste; `memTerminal` for tests), `console_windows.go` (UTF-8 console code page on
+    cursor, bracketed paste, enhanced key reporting (kitty keyboard protocol disambiguate + xterm
+    modifyOtherKeys) enabled on Enter and disabled on Leave; `memTerminal` for tests), `console_windows.go` (UTF-8 console code page on
     Windows) / `console_other.go` (no-op elsewhere), `theme.go`
     (role palette, `dark`/`light`/`mono`, `ARES_THEME`, `NO_COLOR`, truecolor via `COLORTERM`), `width.go`
     (rune widths, SGR-aware `WordWrap`/`Truncate`/`PadRight`/`PadLeft`), `screen.go` (frame buffer +
@@ -69,7 +70,8 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
     (safe `No` button first) and `infoDialog` (scrollable text); overlay composition over the frame),
     `app.go` (layer layout: header / transcript viewport / popup / editor / footer, the dialog overlay is drawn
     on top of the ready frame; key handling, agent turn in a goroutine with context cancel, coalesced redraw,
-    commands opening dialogs or writing into the transcript).
+    commands opening dialogs or writing into the transcript; queue/steer submission while a turn runs — see
+    the keys section below).
   - stage 2b (done): modal dialogs are a separate overlay layer — centered, `min(terminal − 4, 72)` wide (min
     20), at most `terminal − 2` rows, drawn after the frame so the frame stays visible around them; all dialog
     lines are exactly frame-wide. While a dialog is open it captures all keyboard input (editor, suggestion
@@ -161,7 +163,8 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
 - `internal/term/` — real terminal detection (`syscall.GetConsoleMode` on Windows so NUL/pipes are not
   treated as a terminal; char device on Unix), raw mode (`MakeRaw`/`Restore`), `Size`, and the key decoder
   (`Decoder`: runes/UTF-8, Ctrl bytes, CSI/SS3 arrows and Home/End/PgUp/PgDn/Delete, xterm modifiers,
-  kitty `CSI u`, bracketed paste; Enter arrives as CR, LF is Ctrl+J).
+  kitty `CSI u` (key code + modifier, e.g. `13;2u` Shift+Enter, `13;5u` Ctrl+Enter), xterm modifyOtherKeys
+  (`CSI 27;mod;code~`, e.g. `27;2;13~` Shift+Enter), bracketed paste; Enter arrives as CR, LF is Ctrl+J).
 - `internal/settings/` — SQLite settings store (`modernc.org/sqlite`, pure Go, no cgo): `Open(path)` creates/opens
   `<settings dir>/ares.db` (`config.SettingsDBPath(settingsDir) = <settingsDir>/ares.db`, `SettingsDBName =
   "ares.db"`; `ARES_HOME` overrides the settings dir; file created 0600, table
@@ -176,7 +179,9 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
   imported legacy `.env`), files `.env` are left untouched. `ApplySettings` adopts legacy `.env`, `roles.json`,
   `data` from the repo root into the settings dir, then calls `LoadSettings` (`SettingsErr`). Global settings
   (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits,
-  context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000),
+  context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000,
+  `QueueMode` from `ARES_QUEUE_MODE` normalized by `NormalizeQueueMode`: `queue` (default) | `steer`,
+  unknown → `queue`),
   ARES root and sources dir lookup. `SrcDir(env)` = `ARES_SRC_DIR` → `<settings dir>/src`
   (`ARES_HOME`/`~/.ares` + `/src`) → `.ares/src`. `ResolveRootDir(env)` order: walk up from cwd for `go.mod`
   with `module ares`; else walk up from the executable dir (binary in `bin/`); else the sources dir
@@ -213,9 +218,16 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
   custom `system_prompt` is never translated) + runtime context block.
 - `internal/agent/` — `loop.go` (LLM↔tools loop, events, `MakeSessionTitle`, usage recording; uses
   `ChatStream` when the LLM implements `StreamLike` and emits `assistant_delta` per non-empty text delta with
-  secrets redacted, then the final `assistant_text`; chat-only LLMs emit no deltas),
+  secrets redacted, then the final `assistant_text`; chat-only LLMs emit no deltas; queue injection:
+  after every assistant response and its tool calls pending steering messages are injected as user messages
+  (`injectQueued`, secrets redacted) and the loop continues even without tool calls; follow-up messages are
+  injected only when the agent is ready to finish and steering is empty; both are FIFO and count as steps
+  toward `MaxSteps`),
   `system.go` (`AgentSystem`, delegate, subagent sessions, dynamic max steps/provider/model per role; runs
-  `maybeAutoCompact` before a turn), `compaction.go` (`CompactSession`: manual/auto compaction — token
+  `maybeAutoCompact` before a turn), `queue.go` (`MessageQueue`: thread-safe active-turn steering/follow-up
+  queues — `Steer`, `FollowUp`, `Clear`, `Pending`, `Drain` (steering then follow-up, FIFO) and internal
+  `takeSteering`/`takeFollowUp`; empty/whitespace text ignored; `RunAgentOptions.Queue` passes it to the
+  loop), `compaction.go` (`CompactSession`: manual/auto compaction — token
   estimate ≈1 token per 4 runes, keeps the last `CompactKeepTokens` tokens, summarizes older branch entries via
   the role's LLM (RU/EN prompt, `instructions` supported, old context truncated), records usage best-effort,
   appends a compaction entry via `Storage.AddCompaction`; `maybeAutoCompact` triggers when estimated system
@@ -380,11 +392,28 @@ roles; `delegate` is reserved. Default tool matrix:
     terminal: `SetMaxRows(clamp(h−6, 1, 6))`), footer with key hints/command description and the last action
     status, spinner line while a turn runs. The terminal size is cached and polled at most every 400 ms
     (`term.Size` is a fork+exec of `stty` on Unix); when idle the ticker redraws only on a real resize.
-  - Fullscreen keys: Enter send · Alt+Enter/Ctrl+J newline · Tab complete · Esc close popup / cancel turn ·
+  - Fullscreen keys: Enter send · Shift+Enter newline (Ctrl+J newline in terminals without enhanced key
+    reporting, and legacy LF arrives as Ctrl+J; Alt+Enter is ignored — on Windows it opens the fullscreen
+    terminal) · Ctrl+Enter (kitty CSI u `13;5u` or xterm modifyOtherKeys `27;5;13~`) toggles the submission
+    mode `queue`/`steer` (at
+    any time; used while a turn runs) and persists `ARES_QUEUE_MODE` to `ares.db` via `internal/settings` ·
+    Tab complete · Esc close
+    popup / cancel turn ·
     PgUp/PgDn scroll · Home/End, Left/Right/Up/Down (history when the cursor is on the first/last row and no
     popup is open), Ctrl+A/Ctrl+E start/end of text, Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete
     word · Ctrl+L full redraw · Ctrl+C cancel the turn, else clear non-empty input, else confirm the exit ·
     Ctrl+D exit (also from an open dialog: the dialog is closed without applying its result).
+  - Input while a turn runs (fullscreen): input is not blocked once the agent turn starts (`runQueue` — an
+    `agent.MessageQueue` — is non-nil; during `/compact` the turn has no queue and submit shows the busy
+    status). `queue` mode (default) appends the text to `pendingQueue` (user block shown immediately) and
+    `finishTurn` starts the next queued message as the next turn automatically (also after cancel, unless
+    quitting); `steer` mode calls `runQueue.Steer(text)`. Built-in slash commands (`/quit`, `/new`,
+    `/compact`, etc.) typed while a turn is running are not queued/steered as text: submit sets the busy
+    status (`tui.fs.busy`) and leaves the input in the editor; prompt templates and ordinary text are queued
+    or steered. On turn end `runQueue.Drain()` (steering then
+    follow-up, FIFO) returns unprocessed messages into `pendingQueue` (their user blocks are not duplicated —
+    `hasUserBlock`) so nothing is lost. The footer shows the localized mode label (`tui.queue.modeQueue` /
+    `tui.queue.modeSteer`), queued count (`tui.queue.queued`) and the last status (`tui.queue.sentSteer`).
   - Dialog keys: select — printable runes filter (fuzzy over label/description, case-insensitive), Backspace,
     Ctrl+U clear filter, Up/Down, PgUp/PgDn, Home/End, Enter select (empty list → nothing), Esc cancel;
     confirm — Left/Right/Tab toggle, Enter confirm the selected button, Esc cancel, y/n (the Russian-layout
@@ -544,6 +573,8 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 (fallback to globals; custom roles use `ARES_<UPPER_NAME>_*`), `ARES_DATA_DIR` (`./data` from ARES root),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887),
 `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`.
+`ARES_QUEUE_MODE` (`queue` default | `steer` — fullscreen TUI message submission while a turn runs; stored
+in `ares.db`, toggled and persisted by Ctrl+Enter in the TUI; unknown → `queue`),
 `ARES_HOME` (settings dir, default `~/.ares`; it is also the default parent of the SDK `go/` dir),
 `ARES_SRC_DIR` (ARES sources dir, default `<settings dir>/src` = `~/.ares/src`), `ARES_SRC_URL` (git URL/
 `file://`/local path of the ARES sources repository for `ares setup-src` and `evolution_setup`).
@@ -610,4 +641,11 @@ streaming agent events (`assistant_delta` then `assistant_text` with redaction f
 still executed, chat-only LLMs emit no deltas); compaction (`CompactSession` manual with instructions/keep
 tokens, nothing-to-compact and LLM error, auto-compaction in `Run` when over the threshold, skipped with a
 large window, config defaults/overrides for the three knobs); web SSE streaming of `assistant_delta` and
-`app.js` handling; TUI `/fork`, `/clone`, `/compact` and live streaming.
+`app.js` handling; TUI `/fork`, `/clone`, `/compact` and live streaming; key decoding of kitty `CSI u` and
+xterm modifyOtherKeys (Shift+Enter/Ctrl+Enter/Ctrl+J, modifiers, malformed sequences); config queue mode
+(`ARES_QUEUE_MODE` normalization, default `queue`, invalid → `queue`); `agent.MessageQueue` basics and
+active-turn queue injection (steering without tool calls, steer after tool calls, follow-up only when
+finishing, redaction, whitespace/nil ignored, `MaxSteps` honored); fullscreen TUI newline keys
+(Shift+Enter/Ctrl+J, Alt+Enter ignored), Ctrl+Enter mode toggle + persistence to `ares.db`, queue mode
+auto-start of the next turn, steer mode injection into the running turn, queued user block shown once,
+leftover drain on turn end.

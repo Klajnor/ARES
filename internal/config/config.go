@@ -40,6 +40,20 @@ func ValidReasoningEffort(effort string) bool {
 // DefaultLLMTimeoutSeconds — таймаут LLM-запроса по умолчанию (секунды, ARES_LLM_TIMEOUT).
 const DefaultLLMTimeoutSeconds = 120
 
+// Режимы отправки сообщений во время активного хода (ARES_QUEUE_MODE).
+const (
+	QueueModeQueue = "queue"
+	QueueModeSteer = "steer"
+)
+
+// NormalizeQueueMode приводит значение ARES_QUEUE_MODE к queue/steer (неизвестное → queue).
+func NormalizeQueueMode(raw string) string {
+	if strings.ToLower(strings.TrimSpace(raw)) == QueueModeSteer {
+		return QueueModeSteer
+	}
+	return QueueModeQueue
+}
+
 // Параметры компактизации контекста (ARES_CONTEXT_WINDOW / ARES_COMPACT_RESERVE /
 // ARES_COMPACT_KEEP_TOKENS).
 const (
@@ -80,6 +94,8 @@ type Config struct {
 	CompactKeepTokens int
 	// Lang — язык интерфейса/дефолтных промптов: "en" (default) | "ru" (ARES_LANG).
 	Lang string
+	// QueueMode — режим отправки во время хода: "queue" (default) | "steer" (ARES_QUEUE_MODE).
+	QueueMode string
 	// SettingsDir — каталог настроек пользователя (обычно ~/.ares): ares.db, data, roles.json.
 	SettingsDir string
 	Roles       map[RoleName]RoleModelConfig
@@ -210,6 +226,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		CompactReserve:    positiveInt(env["ARES_COMPACT_RESERVE"], DefaultCompactReserve),
 		CompactKeepTokens: positiveInt(env["ARES_COMPACT_KEEP_TOKENS"], DefaultCompactKeepTokens),
 		Lang:              i18n.FromEnv(env),
+		QueueMode:         NormalizeQueueMode(env["ARES_QUEUE_MODE"]),
 		SettingsDir:       base,
 		Roles:             roles,
 	}

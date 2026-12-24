@@ -11,11 +11,13 @@ import (
 	"ares/internal/agent"
 	"ares/internal/app"
 	"ares/internal/buildinfo"
+	"ares/internal/config"
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/knowledge"
 	"ares/internal/prompttpl"
 	"ares/internal/security"
+	"ares/internal/settings"
 	"ares/internal/storage"
 	"ares/internal/term"
 )
@@ -80,6 +82,13 @@ type fsApp struct {
 	spin      int
 	quit      bool
 
+	// queueMode — режим отправки во время хода: queue (в очередь) | steer (дополнение агенту).
+	queueMode string
+	// runQueue — очередь активного хода агента (nil в простое или во время /compact).
+	runQueue *agent.MessageQueue
+	// pendingQueue — сообщения queue-режима, ожидающие следующего хода.
+	pendingQueue []string
+
 	keys   chan keyMsg
 	events chan agent.AgentEvent
 	done   chan turnResult
@@ -95,17 +104,18 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	}
 	th := NewTheme(opts.Theme, env)
 	a := &fsApp{
-		rt:     rt,
-		term:   t,
-		th:     th,
-		lang:   lang,
-		errOut: errOut,
-		tr:     func(key string, args ...any) string { return i18n.T(lang, key, args...) },
-		sg:     NewSuggest(),
-		keys:   make(chan keyMsg, 64),
-		events: make(chan agent.AgentEvent, 1024),
-		done:   make(chan turnResult, 4),
-		quitCh: make(chan struct{}),
+		rt:        rt,
+		term:      t,
+		th:        th,
+		lang:      lang,
+		errOut:    errOut,
+		tr:        func(key string, args ...any) string { return i18n.T(lang, key, args...) },
+		sg:        NewSuggest(),
+		queueMode: config.NormalizeQueueMode(rt.Config.QueueMode),
+		keys:      make(chan keyMsg, 64),
+		events:    make(chan agent.AgentEvent, 1024),
+		done:      make(chan turnResult, 4),
+		quitCh:    make(chan struct{}),
 	}
 	a.ed = NewEditor(th)
 	a.templates = loadTemplates(rt)
@@ -377,11 +387,41 @@ func (a *fsApp) footerLine(r *renderer, w int) string {
 	if pop := a.sg.FooterHint(a.lang); pop != "" {
 		hint = pop
 	}
-	line := hint
+	// Режим и статус идут первыми: длинная подсказка по клавишам может быть обрезана.
+	line := a.queueModeLabel()
 	if a.status != "" {
 		line = line + " · " + a.status
 	}
+	line = line + " · " + hint
 	return a.th.Style(Truncate(line, w), RoleFooterHint)
+}
+
+// queueModeLabel — локализованная метка текущего режима отправки.
+func (a *fsApp) queueModeLabel() string {
+	if a.queueMode == config.QueueModeSteer {
+		return a.tr("tui.queue.modeSteer")
+	}
+	return a.tr("tui.queue.modeQueue")
+}
+
+// toggleQueueMode переключает queue/steer и сохраняет ARES_QUEUE_MODE в ares.db.
+// Метка режима уже всегда есть в футере, поэтому статус очищается (без дубля).
+func (a *fsApp) toggleQueueMode() {
+	if a.queueMode == config.QueueModeSteer {
+		a.queueMode = config.QueueModeQueue
+	} else {
+		a.queueMode = config.QueueModeSteer
+	}
+	a.status = ""
+	if a.rt == nil || strings.TrimSpace(a.rt.SettingsDir) == "" {
+		return
+	}
+	db, err := settings.Open(config.SettingsDBPath(a.rt.SettingsDir))
+	if err != nil {
+		return
+	}
+	_ = db.Set("ARES_QUEUE_MODE", a.queueMode)
+	_ = db.Close()
 }
 
 // transcriptLines разворачивает блоки транскрипта в строки текущей ширины
@@ -520,8 +560,24 @@ func (a *fsApp) handleKey(k term.Key) {
 		}
 		return
 	case term.KeyEnter:
-		if k.Alt || k.Ctrl {
-			// Alt+Enter / Ctrl+J — перенос строки.
+		if k.Alt {
+			// Alt+Enter не используется: на Windows он открывает полноэкранный терминал.
+			return
+		}
+		if k.Ctrl {
+			switch k.Rune {
+			case 0:
+				// kitty CSI u: Ctrl+Enter — переключение режима queue/steer.
+				a.toggleQueueMode()
+			case 'j', 'J':
+				// Legacy LF / Ctrl+J — перенос строки.
+				a.ed.InsertString("\n")
+				a.updateSuggest()
+			}
+			return
+		}
+		if k.Shift {
+			// Shift+Enter — перенос строки.
 			a.ed.InsertString("\n")
 			a.updateSuggest()
 			return
@@ -570,6 +626,12 @@ func (a *fsApp) handleKey(k term.Key) {
 		return
 	}
 	if k.Ctrl {
+		if k.Kind == term.KeyRune && (k.Rune == 'j' || k.Rune == 'J') {
+			// kitty Ctrl+J — перенос строки.
+			a.ed.InsertString("\n")
+			a.updateSuggest()
+			return
+		}
 		switch k.Kind {
 		case term.KeyCtrlA:
 			a.ed.DocHome()
@@ -678,8 +740,29 @@ func (a *fsApp) submit() {
 		return
 	}
 	if a.running {
-		// Ход уже идёт: отправлять нечего, но пользователь должен видеть, почему.
-		a.status = a.tr("tui.fs.busy")
+		if a.runQueue == nil {
+			// Идёт /compact или другой ход без очереди: отправлять нечего.
+			a.status = a.tr("tui.fs.busy")
+			return
+		}
+		if cmd, isCmd := ParseCommand(text); isCmd {
+			if isBuiltinCommandName(cmd.Name) {
+				// Встроенные команды не отправляются агенту как текст; ввод остаётся в редакторе.
+				a.status = a.tr("tui.fs.busy")
+				return
+			}
+		}
+		a.ed.PushHistory(text)
+		a.ed.Clear()
+		a.sg.Reset()
+		a.addBlock(block{kind: blockUser, text: text})
+		if a.queueMode == config.QueueModeSteer {
+			a.runQueue.Steer(text)
+			a.status = a.tr("tui.queue.sentSteer")
+			return
+		}
+		a.pendingQueue = append(a.pendingQueue, text)
+		a.status = a.tr("tui.queue.queued", len(a.pendingQueue))
 		return
 	}
 	a.ed.PushHistory(text)
@@ -705,12 +788,17 @@ func (a *fsApp) submit() {
 	a.startTurn(text)
 }
 
-// reservedTemplateName: имена, занятые встроенными командами и их алиасами.
-func reservedTemplateName(name string) bool {
+// isBuiltinCommandName сообщает, что имя — встроенная команда (включая алиас exit).
+func isBuiltinCommandName(name string) bool {
 	if _, builtin := FindCommand(name); builtin {
 		return true
 	}
-	return name == "exit"
+	return strings.EqualFold(strings.TrimSpace(name), "exit")
+}
+
+// reservedTemplateName: имена, занятые встроенными командами и их алиасами.
+func reservedTemplateName(name string) bool {
+	return isBuiltinCommandName(name)
 }
 
 // loadTemplates загружает шаблоны промптов; встроенные команды имеют приоритет.
@@ -918,6 +1006,7 @@ func (a *fsApp) cmdCompact(instructions string) {
 	a.running = true
 	a.cancelled = false
 	a.scroll = 0
+	a.runQueue = nil
 	sid := a.current.ID
 	go func() {
 		result, err := system.CompactSession(ctx, sid, instructions)
@@ -1089,14 +1178,23 @@ func (a *fsApp) cmdProjects() {
 	})
 }
 
-// startTurn запускает ход агента в отдельной горутине; события идут в канал.
+// startTurn запускает ход агента с блоком пользователя в транскрипте.
 func (a *fsApp) startTurn(text string) {
-	a.addBlock(block{kind: blockUser, text: text})
+	a.startTurnWith(text, true)
+}
+
+// startTurnWith запускает ход агента в отдельной горутине; события идут в канал.
+// showUser=false — для очередного хода: блок пользователя уже добавлен при постановке в очередь.
+// Возвращает false, если ход не удалось запустить (ошибка уже добавлена в транскрипт).
+func (a *fsApp) startTurnWith(text string, showUser bool) bool {
+	if showUser {
+		a.addBlock(block{kind: blockUser, text: text})
+	}
 	sessionID := a.sessionID()
 	prep, err := a.rt.PrepareRun(sessionID, text, "manual", "", "", nil)
 	if err != nil {
 		a.addError(err)
-		return
+		return false
 	}
 	if sessionID == "" {
 		a.current = prep.Session
@@ -1118,24 +1216,27 @@ func (a *fsApp) startTurn(text string) {
 	system, err := a.rt.NewAgentSystem(emit)
 	if err != nil {
 		a.addError(err)
-		return
+		return false
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
 	a.running = true
 	a.cancelled = false
 	a.scroll = 0
+	queue := agent.NewMessageQueue()
+	a.runQueue = queue
 	role := agent.RoleName(a.rt.Primary)
 	sid := a.current.ID
 	input := prep.Input
 	go func() {
-		outcome, runErr := system.Run(ctx, role, input, agent.RunOptions{SessionID: sid})
+		outcome, runErr := system.Run(ctx, role, input, agent.RunOptions{SessionID: sid, Queue: queue})
 		res := turnResult{outcome: outcome, err: runErr, sawErr: sawErr}
 		select {
 		case a.done <- res:
 		case <-a.quitCh:
 		}
 	}()
+	return true
 }
 
 // handleEvent добавляет событие агента в транскрипт.
@@ -1195,6 +1296,8 @@ func (a *fsApp) finishTurn(res turnResult) {
 	}
 	a.running = false
 	a.streamIdx = 0
+	queue := a.runQueue
+	a.runQueue = nil
 	if res.compact != nil {
 		a.addBlock(block{kind: blockPlain, text: a.tr("tui.compact.done",
 			res.compact.TokensBefore, res.compact.TokensAfter,
@@ -1219,6 +1322,48 @@ func (a *fsApp) finishTurn(res turnResult) {
 		// статус отмены уже показан в транскрипте; «идёт ход» после завершения не нужен
 		a.status = ""
 	}
+	// Сообщения, не успевшие попасть в завершившийся ход, не теряются: они становятся
+	// следующими ходами. Блоки пользователя для них уже показаны (добавляем только недостающие).
+	if queue != nil {
+		leftover := make([]string, 0, len(a.pendingQueue))
+		for _, msg := range queue.Drain() {
+			if strings.TrimSpace(msg) == "" {
+				continue
+			}
+			if !a.hasUserBlock(msg) {
+				a.addBlock(block{kind: blockUser, text: msg})
+			}
+			leftover = append(leftover, msg)
+		}
+		if len(leftover) > 0 {
+			a.pendingQueue = append(leftover, a.pendingQueue...)
+		}
+	}
+	// Запускаем очередь по одному: если очередной ход не стартовал (ошибка уже
+	// показана в транскрипте), пробуем следующий — каждый шаг снимает элемент,
+	// поэтому цикл конечен и сообщения не теряются молча.
+	for !a.quit && len(a.pendingQueue) > 0 {
+		next := a.pendingQueue[0]
+		a.pendingQueue = a.pendingQueue[1:]
+		if len(a.pendingQueue) > 0 {
+			a.status = a.tr("tui.queue.queued", len(a.pendingQueue))
+		} else {
+			a.status = ""
+		}
+		if a.startTurnWith(next, false) {
+			break
+		}
+	}
+}
+
+// hasUserBlock сообщает, что в транскрипте уже есть блок пользователя с этим текстом.
+func (a *fsApp) hasUserBlock(text string) bool {
+	for i := len(a.blocks) - 1; i >= 0; i-- {
+		if a.blocks[i].kind == blockUser && a.blocks[i].text == text {
+			return true
+		}
+	}
+	return false
 }
 
 // cancelTurn отменяет текущий ход агента (Esc/Ctrl+C во время хода).
