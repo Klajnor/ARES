@@ -81,7 +81,7 @@ func newGoRepo(t *testing.T, branch string) string {
 	writeTestFile(t, filepath.Join(dir, "go.mod"), "module example\n\ngo 1.27\n")
 	writeTestFile(t, filepath.Join(dir, "main.go"), "package main\n\nfunc main() {}\n")
 	writeTestFile(t, filepath.Join(dir, "main_test.go"), "package main\n\nimport \"testing\"\n\nfunc TestOK(t *testing.T) {}\n")
-	writeTestFile(t, filepath.Join(dir, ".gitignore"), "bin/\ndata/\n*.exe\n")
+	writeTestFile(t, filepath.Join(dir, ".gitignore"), "bin/\ndata/\n*.exe\nexample\n")
 	runGitCmd(t, dir, "add", "-A")
 	runGitCmd(t, dir, "commit", "-m", "init")
 	return dir

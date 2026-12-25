@@ -419,6 +419,11 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						fmt.Fprintln(out, tr("tui.error", security.MaskURLs(security.Redact(err.Error()))))
 						continue
 					}
+					if current != nil {
+						if err := appendModelChangeEntry(rt.Storage, current.ID, rt.Config.Provider, rt.Config.Model, rt.Config.BaseURL); err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.MaskURLs(security.Redact(err.Error()))))
+						}
+					}
 					fmt.Fprintln(out, withRoleWarningText(rt, lang, tr("tui.model.selected", provider, model), "model", "provider", "base_url"))
 				case "thinking":
 					arg := strings.TrimSpace(cmd.Arg)
@@ -434,6 +439,11 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					if err := persistThinking(rt, value, set); err != nil {
 						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
 						continue
+					}
+					if current != nil {
+						if err := appendThinkingChangeEntry(rt.Storage, current.ID, value); err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						}
 					}
 					fmt.Fprintln(out, withRoleWarningText(rt, lang, tr("tui.thinking.status", thinkingLabel(value, lang)), "reasoning_effort"))
 				case "session":
@@ -457,7 +467,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						fmt.Fprintln(out, tr("tui.error", tr("tui.name.empty")))
 						continue
 					}
-					if err := rt.Storage.RenameSession(current.ID, title); err != nil {
+					if _, err := rt.Storage.AddSessionInfo(current.ID, title); err != nil {
 						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
 						continue
 					}

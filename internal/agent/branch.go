@@ -150,9 +150,10 @@ func (s *AgentSystem) SwitchBranch(ctx context.Context, sessionID, targetEntryID
 	if roleCfg == nil {
 		return "", fmt.Errorf(i18n.T(lang, "agent.roleUnknown"), session.Role, strings.Join(s.Roles.Order, ", "))
 	}
+	effCfg := s.effectiveRoleConfig(role, sessionID)
 	sysPrompt, userPrompt := buildBranchSummaryPrompt(lang, toSummarize)
 	startTime := time.Now()
-	resp, err := s.llmFor(role).Chat(ctx, []llm.Message{
+	resp, err := s.llmForSession(role, sessionID).Chat(ctx, []llm.Message{
 		{Role: "system", Content: sysPrompt},
 		{Role: "user", Content: userPrompt},
 	}, llm.ChatOptions{})
@@ -171,9 +172,9 @@ func (s *AgentSystem) SwitchBranch(ctx context.Context, sessionID, targetEntryID
 	rec := llm.UsageRecord{
 		SessionID:       sessionID,
 		Role:            string(role),
-		Provider:        roleCfg.Provider,
-		Model:           roleCfg.Model,
-		ReasoningEffort: roleCfg.ReasoningEffort,
+		Provider:        effCfg.Provider,
+		Model:           effCfg.Model,
+		ReasoningEffort: effCfg.ReasoningEffort,
 		DurationMs:      durationMs,
 		Timestamp:       time.Now().UTC().Format(usageTimeLayout),
 	}

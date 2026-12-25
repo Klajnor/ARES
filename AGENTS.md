@@ -69,11 +69,15 @@ login (API-key presets only), a live multi-provider model catalog.
   - `tui.go` — `Run` chooses the mode (`fullscreenEnabled`): explicit `Options.Terminal` (tests) or a real
     terminal on both stdin and stdout without `--line`/`ARES_TUI=line`; never fullscreen on a non-TTY.
     `runLine` is the original line-based chat (bufio, ANSI colors only on a real TTY without non-empty
-    `NO_COLOR`; Windows detection via `GetConsoleMode` in `internal/term`). Line-mode equivalents of the
+    `NO_COLOR`; terminal detection via `term.IsTerminal` in `internal/term`). Line-mode equivalents of the
     menu commands: `/model <arg>` and `/thinking <arg>` apply settings the same way (without an argument they
-    print the current model/level), `/session`, `/name [title]`, `/export [path]`, `/hotkeys` print text;
-    `/tree` prints the session tree via `FormatSessionTree` (DFS order, active `●` marker, kind/role preview,
-    timestamp, `[label]`, and a hint about the fullscreen TUI);
+    print the current model/level) and, when a session is active, record `model_change`/`thinking_level_change`
+    in its active branch via `appendModelChangeEntry`/`appendThinkingChangeEntry` (a recording error is
+    printed, the global setting is kept), `/session`, `/name [title]` (records `session_info` via
+    `Storage.AddSessionInfo`), `/export [path]`, `/hotkeys` print text;
+    `/tree` prints the session tree via `FormatSessionTree` (DFS order, active `●` marker, kind/role preview
+    incl. `model_change`/`thinking_level_change`/`session_info`, timestamp, `[label]`, and a hint about the
+    fullscreen TUI);
     `/settings`, `/login`, `/logout` (like `/fork`) only print the `tui.fullscreenOnly` hint.
   - fullscreen (pi-style): `terminal.go` (`Terminal` interface: `realTerminal` — raw mode, alt-screen, hidden
     cursor, bracketed paste, enhanced key reporting (kitty keyboard protocol disambiguate + xterm
@@ -108,9 +112,18 @@ login (API-key presets only), a live multi-provider model catalog.
     key is required, the input was empty and no key is configured) → base URL (masked initial, unchanged
     masked value restores the raw URL, empty keeps the preset URL, `custom` requires a value, `validHTTPURL`)
     → model list (default marker) + custom input (prefilled with the preset default; `custom` requires an
-    id), one `PersistSettings` transaction at the end; `/logout` — confirm, deletes both key aliases;
-    `/session` — `FormatSessionDetails` info; `/name [title]` — `sanitizeSessionTitle` (`security.Redact` +
-    `fsutil.CutRunes(…, 200)`; empty → `tui.name.empty` error) then `Storage.RenameSession`; `/export [path]`
+    id), one `PersistSettings` transaction at the end plus a `model_change` entry in the active branch of the
+    current session (when a session is active); `/logout` — confirm, deletes both key aliases;
+    `/session` — `FormatSessionDetails` info (also adds "session model: provider/model · masked base URL" and
+    "session thinking: <level|(unset)>" lines when `ActiveSessionSettings` reports overrides);
+    `/name [title]` — `sanitizeSessionTitle` (`security.Redact` + `fsutil.CutRunes(…, 200)`; empty →
+    `tui.name.empty` error) then `Storage.AddSessionInfo` (appends a `session_info` entry to the active branch
+    and updates the session `Title`);
+    session entry recording helpers: `appendModelChangeEntry`/`appendThinkingChangeEntry` (no-op when store
+    is nil or session id is empty), `fsApp.recordModelChange`/`recordModelChangeValues`/`recordThinkingChange`
+    (write the entry, show the error and keep the global setting on failure, then `reloadCurrent`) — called
+    after a successful `/model` (arg or picker choice), `/thinking` (arg or picker), `/login` (with the
+    applied settings) and `/name` (`AddSessionInfo`); `/export [path]`
     — `ExportSession(store, s, workspace, workspaceExplicit, rootDir, dataDir, knowledgeDir, arg, lang)`:
     default directory = session's first effective workspace unless the runtime workspace was explicit
     (`Tctx.WorkspaceExplicit`), else the runtime workspace; default file `<dir>/<sessionID>.html`; `.jsonl` =
@@ -237,8 +250,13 @@ login (API-key presets only), a live multi-provider model catalog.
   `all` (default `all`; clones the sources, then `sdk.Ensure` for the `go.mod` requirement; `Note` reminds the
   user to restart ARES after cloning). The package never downloads by itself — callers do so only after
   explicit user consent.
-- `internal/term/` — real terminal detection (`syscall.GetConsoleMode` on Windows so NUL/pipes are not
-  treated as a terminal; char device on Unix), raw mode (`MakeRaw`/`Restore`), `Size`, and the key decoder
+- `internal/term/` — real terminal detection: `IsTerminal(*os.File)` per-OS build files — `isatty_windows.go`
+  (`syscall.GetConsoleMode`, so NUL/pipes/files are not a terminal), `isatty_linux.go` (ioctl `TCGETS`),
+  `isatty_bsd.go` (darwin/freebsd/openbsd/netbsd/dragonfly, ioctl `TIOCGETA`) and the `isatty_other.go`
+  char-device fallback for other platforms; on Unix `/dev/null` is a char device but not a terminal (ioctl
+  errno), which fixes non-interactive detection (wizard/CI redirected from `/dev/null`); `IsTerminal(nil)` and
+  a closed file are false (tests in `isatty_test.go`: `/dev/null`, nil, closed). Raw mode
+  (`MakeRaw`/`Restore`), `Size`, and the key decoder
   (`Decoder`: runes/UTF-8, Ctrl bytes, CSI/SS3 arrows and Home/End/PgUp/PgDn/Delete, xterm modifiers,
   kitty `CSI u` (key code + modifier, e.g. `13;2u` Shift+Enter, `13;5u` Ctrl+Enter), xterm modifyOtherKeys
   (`CSI 27;mod;code~`, e.g. `27;2;13~` Shift+Enter), bracketed paste; Enter arrives as CR, LF is Ctrl+J).
@@ -306,7 +324,18 @@ login (API-key presets only), a live multi-provider model catalog.
   injected only when the agent is ready to finish and steering is empty; both are FIFO and count as steps
   toward `MaxSteps`),
   `system.go` (`AgentSystem`, delegate, subagent sessions, dynamic max steps/provider/model per role; runs
-  `maybeAutoCompact` before a turn; effective workspaces (`effectiveWorkspaces`): `RunOptions.WorkspaceDirs`
+  `maybeAutoCompact` before a turn; session-level overrides: `applySessionSettings(rc, sessionID)` reads
+  `Storage.ActiveSessionSettings` (latest `model_change`/`thinking_level_change` on the active branch) and
+  returns a copy of the role config with non-empty `provider`/`model`/`base_url` replaced (an empty field
+  keeps the role's value) and `ReasoningEffort` replaced by the entry level (an empty level from
+  `thinking_level_change` clears the role's reasoning effort); no entries or a storage error leave the config
+  unchanged; `effectiveRoleConfig(role, sessionID)` = role config + overrides (used for usage records in
+  compaction/branch summaries); `buildLLM(role, roleConfig)` builds the LLM client from a role config (factory
+  hook or `llm.NewClient` with provider/effort/timeout/max tokens/http client); `llmFor(role)` cached base
+  client, `llmForSession(role, sessionID)` = cached client when no override else `buildLLM` with the override
+  — `Run` picks `runCfg`/client via `applySessionSettings` and passes the overridden provider/model/reasoning
+  effort into `RunAgent` (usage records and events reflect the session override); subagents have their own
+  sessions and do not inherit the parent's override; effective workspaces (`effectiveWorkspaces`): `RunOptions.WorkspaceDirs`
   (delegation) → explicit runtime workspace (`Ctx.WorkspaceExplicit`, from `--workspace`/`ARES_WORKSPACE`):
   `[runtime] + EffectiveWorkspaces(session)` deduped → else stored `EffectiveWorkspaces(session)` → fallback
   `Ctx.WorkspaceDir`/`RootDir`, first entry = `WorkspaceDir`/default; sets `ToolContext.WorkspaceDirs` for all
@@ -326,7 +355,8 @@ login (API-key presets only), a live multi-provider model catalog.
   `takeSteering`/`takeFollowUp`; empty/whitespace text ignored; `RunAgentOptions.Queue` passes it to the
   loop), `compaction.go` (`CompactSession`: manual/auto compaction — token
   estimate ≈1 token per 4 runes, keeps the last `CompactKeepTokens` tokens, summarizes older branch entries via
-  the role's LLM (RU/EN prompt, `instructions` supported, old context truncated; `compaction` entries as
+  the role's LLM (`llmForSession(role, sessionID)`, i.e. the session override applies; usage recorded with
+  `effectiveRoleConfig`; RU/EN prompt, `instructions` supported, old context truncated; `compaction` entries as
   `[summary] …`, `branch_summary` entries as `[branch summary] …`), records usage best-effort,
   appends a compaction entry via `Storage.AddCompaction`; `maybeAutoCompact` triggers when estimated system
   prompt + history exceed `ContextWindow - CompactReserve` and at least two non-summary messages exist,
@@ -337,7 +367,8 @@ login (API-key presets only), a live multi-provider model catalog.
   last entry as `oldLeaf`; `summarizeOld=false` just `SetSessionLeaf`; otherwise finds the common ancestor
   with the target path and collects message entries after it with content (if none — just switches the
   leaf); builds a RU/EN summary prompt (per-message 4000 runes, total 60000, newest first), calls the role's
-  LLM, records usage best-effort, then `SetSessionLeaf(target)` and `AddBranchSummary(summary, oldLeaf)` with
+  LLM with the session override (`llmForSession`, usage provider/model/effort from `effectiveRoleConfig`),
+  records usage best-effort, then `SetSessionLeaf(target)` and `AddBranchSummary(summary, oldLeaf)` with
   rollback to `oldLeaf` if the summary append fails; LLM/empty summary errors leave the session unchanged;
   returns the summary text).
 - `internal/storage/` — file storage for sessions/projects/tasks (JSON/JSONL; settings use SQLite via `internal/settings`): `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename,
@@ -347,9 +378,14 @@ login (API-key presets only), a live multi-provider model catalog.
   `leaf_id` and no flag still fall back to the last entry) and `Session.Labels` map entryID→label, max 80
   runes, nil when empty; fork/clone copy labels of copied entries only), `<id>.jsonl` (`tree.go`: append O_APPEND, 16 MB scanner,
   broken lines skipped; each line is an envelope `{type:"message", id, parent_id, timestamp, message}`,
-  `{type:"compaction", id, parent_id, timestamp, summary, first_kept_id, tokens_before}` or
-  `{type:"branch_summary", id, parent_id, timestamp, summary, from_id}` (`Entry.FromID`; entry kinds
-  `message`/`compaction`/`branch_summary`); `AddMessage` sets
+  `{type:"compaction", id, parent_id, timestamp, summary, first_kept_id, tokens_before}`,
+  `{type:"branch_summary", id, parent_id, timestamp, summary, from_id}` (`Entry.FromID`),
+  `{type:"model_change", id, parent_id, timestamp, provider, model, base_url}` (`Entry.Provider`/`Model`/`BaseURL`),
+  `{type:"thinking_level_change", id, parent_id, timestamp, level}` (`Entry.Level`) or
+  `{type:"session_info", id, parent_id, timestamp, name}` (`Entry.Name`; entry kinds `message`/`compaction`/
+  `branch_summary`/`model_change`/`thinking_level_change`/`session_info`); the last three are branch nodes
+  (chained by `id`/`parent_id`, copied by fork/clone) ignored by `projectBranch` (no LLM messages);
+  `AddMessage` sets
   `parent_id = currentLeafID` and updates `leaf_id` (clearing `LeafCleared`); `LeafCleared` marks an explicitly
   cleared branch; an empty `leaf_id` on an envelope session is an empty branch (the next message becomes a
   root), while legacy-only sessions fall back to the last entry until cleared; bare `llm.Message` lines are read as legacy entries
@@ -362,7 +398,19 @@ login (API-key presets only), a live multi-provider model catalog.
   `first_kept_id` is on the active branch (empty → self); `SetSessionLeaf(sessionID, entryID)` switches the
   leaf (empty clears the branch; a non-empty entry is validated; unknown entry/session errors);
   `AddBranchSummary(sessionID, summary, fromID)` validates a non-empty summary, appends a `branch_summary`
-  child of the current leaf and makes it the new leaf; `SetEntryLabel(sessionID, entryID, label)` trims,
+  child of the current leaf and makes it the new leaf; `appendLeafEntryLocked(session, entries, entry)` is
+  the shared helper (fresh id, `parent_id = currentLeafID`, timestamp, append JSONL, leaf = new entry,
+  clears `LeafCleared`, updates `UpdatedAt`; the caller writes the session metadata);
+  `AddModelChange(sessionID, provider, model, baseURL)` trims/lowercases the provider and allows only
+  `openai`/`anthropic` (`storage.session.badProvider`), requires a non-empty model (`storage.session.modelRequired`),
+  trims `base_url` (may be empty); `AddThinkingLevelChange(sessionID, level)` lowercases/trims and allows
+  `low`/`medium`/`high` or empty (`storage.session.badThinkingLevel`; empty means unset);
+  `AddSessionInfo(sessionID, name)` trims, requires a non-empty name (`storage.session.nameRequired`) of at
+  most 200 runes (`storage.session.nameTooLong`), appends the `session_info` entry and updates the session
+  `Title`; all three use `appendLeafEntryLocked` and persist the session;
+  `ActiveSessionSettings(sessionID)` returns `SessionSettings{Provider, Model, BaseURL, ReasoningEffort,
+  HasModel, HasThinking}` from the latest `model_change` and `thinking_level_change` on the active branch
+  (missing session/entries → zero value, no error; branch-local); `SetEntryLabel(sessionID, entryID, label)` trims,
   rejects > 80 runes, empty deletes the label, validates the entry;
   `ForkSession(id, fromEntryID, title)` copies the active branch up to that entry into a new session
   (`ParentSessionID`/`TaskID` empty, title ` (fork)` suffix), `CloneSession` copies the whole active branch
@@ -480,7 +528,10 @@ roles; `delegate` is reserved. Default tool matrix:
   > `roles.json` > global env (`ARES_PROVIDER`, `ARES_MODEL`, `ARES_BASE_URL`, `ARES_REASONING_EFFORT`,
   `ARES_LLM_TIMEOUT`, `AI_API_KEY`/`ARES_API_KEY`) > defaults (openai: deepseek-flash / https://api.deepseek.com;
   anthropic: claude-sonnet-4-5 / https://api.anthropic.com; timeout 120 s). API key: `api_key_env` env →
-  `ARES_<ROLE>_API_KEY` → global; keys are never stored in `roles.json` or printed.
+  `ARES_<ROLE>_API_KEY` → global; keys are never stored in `roles.json` or printed. On top of that, for a
+  running session, the latest `model_change`/`thinking_level_change` entries on its active branch override
+  provider/model/base URL/reasoning effort in `AgentSystem` (`applySessionSettings`), including its compaction
+  and branch-summary LLM calls; `ares roles` still shows the config-level resolution only.
 - `ares roles [--json]` shows each role's resolved `llm_timeout` (seconds).
 - Prompts: custom `system_prompt` is used as-is + a brief runtime block (root, workspace, knowledge, repo
   provenance, roles, delegation, self-update rules) in `ARES_LANG`; built-in default prompts are EN primary
@@ -522,7 +573,9 @@ roles; `delegate` is reserved. Default tool matrix:
   with a fullscreen-only notice); `/fork` needs the fullscreen message-selection dialog. Line-mode menu
   equivalents: `/model <arg>` / `/thinking <arg>` apply and persist via the same helpers (without an
   argument they print the current model/level; the role override warning is appended via
-  `withRoleWarningText`), `/session`, `/name [title]` (same `sanitizeSessionTitle`), `/export [path]`
+  `withRoleWarningText`) and record the change entry in the current session's active branch via
+  `appendModelChangeEntry`/`appendThinkingChangeEntry` when a session is active, `/session`, `/name [title]`
+  (same `sanitizeSessionTitle`; records `session_info` via `Storage.AddSessionInfo`), `/export [path]`
   (same real-path guard), `/hotkeys` print text; `/settings`, `/login`, `/logout` print the
   `tui.fullscreenOnly` hint (`/%s ...`).
   - Settings/models/providers menu (fullscreen, `menu.go`; details in the Layout bullet above): all mutations
@@ -537,7 +590,14 @@ roles; `delegate` is reserved. Default tool matrix:
     URL + model; empty rest → error; else `ARES_MODEL`; picker "custom…" uses `persistModelOnly`), preset
     default model is marked "default" and prefills custom/free-form inputs. `/login`: API key step skipped when
     `NeedsKey=false`, warning `tui.login.noKeyWarning` in the status when a required key is missing. `/name`:
-    `sanitizeSessionTitle` (redact + 200 runes, empty rejected). `/export`: real-path guard as described in
+    `sanitizeSessionTitle` (redact + 200 runes, empty rejected) then `AddSessionInfo` (`session_info` entry +
+    session `Title`). `/model`, `/thinking` and `/login` record a session entry after the global persist
+    (`recordModelChange`/`recordModelChangeValues`/`recordThinkingChange`); a recording error is shown and does
+    not roll back the global setting. `/session` shows "session model"/"session thinking" lines when
+    `ActiveSessionSettings` reports overrides (URL masked via `displayURL`); `/tree` previews new entry kinds
+    (`model_change`: `provider/model`, `thinking_level_change`: level or "(unset)", `session_info`: name; i18n
+    keys `tui.tree.kind.modelChange`/`thinkingLevel`/`sessionInfo`, `tui.session.field.sessionModel`/`sessionThinking`).
+    `/export`: real-path guard as described in
     the Layout bullet, default directory = first effective workspace unless the runtime workspace is explicit.
     `/hotkeys`: info dialog with `tui.help.keys` (now also lists dialog/input keys; the static `tui.help`
     catalog is checked against the command registry by `TestStaticHelpListsAllCommands`). Role override
@@ -827,7 +887,8 @@ Settings live in `~/.ares/ares.db`; a legacy `.env` is only imported once into a
 written by `ares setup`; `.env` and `roles.json` are not committed.
 
 ## Tests
-`*_test.go` with `testing`, no network (httptest/temp dirs; local git/go): settings DB (`internal/settings`:
+`*_test.go` with `testing`, no network (httptest/temp dirs; local git/go; the `internal/tools/builtin` helper
+`newGoRepo` creates a test repo whose `.gitignore` ignores `example`): settings DB (`internal/settings`:
 SQLite file/table creation, round-trip, empty-key rejection, persistence across reopen, concurrent access),
 config/settings DB loading (legacy `.env` import once with settings-dir precedence, non-empty DB ignores
 `.env`, process env overrides DB, missing files), language, i18n en/ru,
@@ -840,7 +901,11 @@ sibling, clear + new root, unknown entry/session), `TestSetSessionLeafClearsLega
 fallback, `leaf_cleared` empty history, next message becomes a root, switch back to a legacy entry clears
 the flag), `AddBranchSummary` (envelope/`from_id`, projection,
 subsequent message, raw JSONL, fork/clone), entry labels (`SetEntryLabel`: trim, 80-rune limit, rename/update
-keep labels, fork/clone copy only copied labels, no shared map, remove)), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
+keep labels, fork/clone copy only copied labels, no shared map, remove), `session_entries_test.go`
+(`TestSessionSettingsEntriesRoundTrip`: trims/lowercases, envelopes, branch walk, projection ignores the new
+kinds; `TestActiveSessionSettingsBranchLocalAndLatest`: latest on the active branch, branch-local, empty
+level/empty fields; `TestSessionSettingsValidation`: bad provider/model/level/empty/201-rune name, unknown
+session errors; `TestSessionSettingsForkClone`: clone/fork copy the entries and their labels)), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
 escapes and protected-dir junctions, custom dataDir/knowledgeDir, `.env*` incl. `.envrc`), shell_exec,
 redact/MaskURL, selfupdate (git wrappers, branches, push to bare/file://, merge with checks/conflict/abort/
 push target), `self_branch` (`internal/tools/builtin/evolution_test.go`: `create` requires `name`, any name
@@ -906,7 +971,15 @@ same-leaf no-op, localized errors per `ARES_LANG`, `TestSwitchBranchLegacySessio
 for branch summaries; `tui/tree_test.go`: fullscreen `/tree` no session/empty, DFS order + active markers +
 cancel, switch/edit, `TestFullscreenTreeEditSanitizesEditor` (message text sanitized when loaded into the
 editor), labels set/clear, summarize async + cancel, end-to-end, `FormatSessionTree`, timestamp sanitization
-and 19-rune truncation, line-mode `/tree`); session links/workspaces (`storage` links: favorites add/remove/list/idempotency/
+and 19-rune truncation, line-mode `/tree`); session-level overrides (`agent/system_session_test.go`:
+`TestSessionModelOverrideUsesSessionConfig`, `TestSessionModelOverrideBranchLocal`,
+`TestSessionModelOverrideThinkingUnset`, `TestSessionModelOverrideAnthropic` — the turn uses the session
+provider/model/base URL/effort, branch switch changes the override, empty level clears the role's reasoning
+effort, usage records reflect the override; `tui/session_settings_test.go`: `TestModelChangeEntries`,
+`TestThinkingChangeEntries`, `TestLoginRecordsModelChange`, `TestNameSessionInfoEntry`,
+`TestSessionInfoShowsSessionSettings` incl. masked URL, `TestTreeSessionEntryPreviews`,
+`TestLineModeSessionEntries`); `term/isatty_test.go` (`IsTerminal(/dev/null)`/nil/closed = false);
+session links/workspaces (`storage` links: favorites add/remove/list/idempotency/
 corruption, session workspaces add/remove/set incl. removed flag, project/task/tracker links incl. reuse,
 detach/relink removing the session from the old task's `session_ids` while keeping the task,
 `EffectiveProjects`/`EffectiveWorkspaces`, `SearchSessions` workspace containment/project/task/AND/

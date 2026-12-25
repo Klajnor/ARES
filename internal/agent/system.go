@@ -44,7 +44,11 @@ type AgentSystemOptions struct {
 	OnEvent      func(AgentEvent)
 	// HTTPClient — инъекция http-клиента для LLM (тесты).
 	HTTPClient *http.Client
-	// LLMFactory — переопределение LLM по ролям (тесты); вызывается один раз на роль.
+	// LLMFactory — переопределение LLM по ролям (тесты): вызывается один раз на роль для
+	// кэшируемого базового клиента и ещё раз на каждый ход/LLM-вызов, когда сессия
+	// переопределяет модель (model_change/thinking_level_change в активной ветке).
+	// Фабрика получает имя роли и итоговую модель; переопределения provider/base URL/
+	// reasoning_effort действуют только на путь реального клиента (llm.NewClient).
 	LLMFactory func(role RoleName, model string) LlmLike
 }
 
@@ -255,37 +259,92 @@ func (s *AgentSystem) repoPromptLine(ctx context.Context) string {
 	return s.repoInfo
 }
 
+// applySessionSettings применяет к копии rc session-level переопределения (последние
+// model_change / thinking_level_change активной ветки). Второе значение — были ли они.
+func (s *AgentSystem) applySessionSettings(rc roles.RoleConfig, sessionID string) (roles.RoleConfig, bool) {
+	if s.Storage == nil || sessionID == "" {
+		return rc, false
+	}
+	settings, err := s.Storage.ActiveSessionSettings(sessionID)
+	if err != nil || (!settings.HasModel && !settings.HasThinking) {
+		return rc, false
+	}
+	if settings.HasModel {
+		if settings.Provider != "" {
+			rc.Provider = settings.Provider
+		}
+		if settings.Model != "" {
+			rc.Model = settings.Model
+		}
+		if settings.BaseURL != "" {
+			rc.BaseURL = settings.BaseURL
+		}
+	}
+	if settings.HasThinking {
+		rc.ReasoningEffort = settings.ReasoningEffort
+	}
+	return rc, true
+}
+
+// effectiveRoleConfig returns a copy of the role config with session-level overrides
+// (latest model_change / thinking_level_change on the active branch) applied.
+// An empty session provider/model/base URL keeps the role's value; an empty
+// reasoning effort from thinking_level_change means "unset". Missing settings or
+// errors leave the role config unchanged.
+func (s *AgentSystem) effectiveRoleConfig(role RoleName, sessionID string) roles.RoleConfig {
+	base := roles.RoleConfig{}
+	if rc := s.Roles.Role(string(role)); rc != nil {
+		base = *rc
+	}
+	rc, _ := s.applySessionSettings(base, sessionID)
+	return rc
+}
+
+func (s *AgentSystem) buildLLM(role RoleName, roleConfig roles.RoleConfig) LlmLike {
+	if s.llmFactory != nil {
+		return s.llmFactory(role, roleConfig.Model)
+	}
+	c := llm.NewClient(roleConfig.APIKey, roleConfig.BaseURL, roleConfig.Model)
+	c.Provider = roleConfig.Provider
+	c.ReasoningEffort = roleConfig.ReasoningEffort
+	if roleConfig.LLMTimeout > 0 {
+		c.Timeout = time.Duration(roleConfig.LLMTimeout) * time.Second
+	}
+	if s.Config.MaxTokens > 0 {
+		c.MaxTokens = s.Config.MaxTokens
+	}
+	if s.httpClient != nil {
+		c.HTTPClient = s.httpClient
+	}
+	return c
+}
+
 func (s *AgentSystem) llmFor(role RoleName) LlmLike {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cached, ok := s.llms[role]; ok {
 		return cached
 	}
-	roleConfig := s.Roles.Role(string(role))
-	var client LlmLike
-	if s.llmFactory != nil {
-		model := ""
-		if roleConfig != nil {
-			model = roleConfig.Model
-		}
-		client = s.llmFactory(role, model)
-	} else {
-		c := llm.NewClient(roleConfig.APIKey, roleConfig.BaseURL, roleConfig.Model)
-		c.Provider = roleConfig.Provider
-		c.ReasoningEffort = roleConfig.ReasoningEffort
-		if roleConfig.LLMTimeout > 0 {
-			c.Timeout = time.Duration(roleConfig.LLMTimeout) * time.Second
-		}
-		if s.Config.MaxTokens > 0 {
-			c.MaxTokens = s.Config.MaxTokens
-		}
-		if s.httpClient != nil {
-			c.HTTPClient = s.httpClient
-		}
-		client = c
+	base := roles.RoleConfig{}
+	if rc := s.Roles.Role(string(role)); rc != nil {
+		base = *rc
 	}
+	client := s.buildLLM(role, base)
 	s.llms[role] = client
 	return client
+}
+
+// llmForSession возвращает LLM роли с учётом session-level переопределений активной ветки.
+func (s *AgentSystem) llmForSession(role RoleName, sessionID string) LlmLike {
+	base := roles.RoleConfig{}
+	if rc := s.Roles.Role(string(role)); rc != nil {
+		base = *rc
+	}
+	cfg, overridden := s.applySessionSettings(base, sessionID)
+	if !overridden {
+		return s.llmFor(role)
+	}
+	return s.buildLLM(role, cfg)
 }
 
 func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller RoleName, workspaces []string) tools.Tool {
@@ -669,6 +728,12 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		return nil, err
 	}
 
+	runCfg, overridden := s.applySessionSettings(*roleCfg, session.ID)
+	llmClient := s.llmFor(role)
+	if overridden {
+		llmClient = s.buildLLM(role, runCfg)
+	}
+
 	runCtx := s.Ctx
 	runCtx.Role = string(role)
 	runCtx.SessionID = session.ID
@@ -676,16 +741,16 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	runCtx.WorkspaceDirs = append([]string(nil), workspaces...)
 	result, err := RunAgent(ctx, RunAgentOptions{
 		Role:            role,
-		LLM:             s.llmFor(role),
+		LLM:             llmClient,
 		Registry:        registry,
 		Ctx:             runCtx,
 		SystemPrompt:    systemPrompt,
 		MaxSteps:        roleCfg.MaxSteps,
 		History:         history,
 		SessionID:       session.ID,
-		Provider:        roleCfg.Provider,
-		Model:           roleCfg.Model,
-		ReasoningEffort: roleCfg.ReasoningEffort,
+		Provider:        runCfg.Provider,
+		Model:           runCfg.Model,
+		ReasoningEffort: runCfg.ReasoningEffort,
 		OnEvent:         emit,
 		OnMessage: func(message llm.Message) error {
 			return s.Storage.AddMessage(session.ID, message)
