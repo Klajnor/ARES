@@ -5,6 +5,94 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — TUI: режим оболочки `!<команда>`
+## 2026-12-25 — TUI: `!<command>` shell mode
+
+### Русский
+- **Оболочка `!<команда>`** (`internal/interfaces/tui/shell.go`): команда в начале строки `!` выполняется в
+  workspace по умолчанию (`shellWorkingDir`: runtime workspace, иначе корень АРЭС) той же оболочкой, что и
+  `shell_exec` (Windows — `powershell -NoProfile -NonInteractive -Command` с префиксом UTF-8 вывода, иначе
+  `sh -c`), без хода LLM; таймаут 60 с (`shellBangTimeout`), вывод — trim(stdout+stderr), затем
+  `security.Redact` и усечение `fsutil.TruncateLang(..., 8000, lang)` (`shellBangMaxOutput`).
+  `formatShellResult`: при успехе — вывод или локализованное `tui.shell.empty`; при ошибке — строка
+  `tui.shell.exitCode` с кодом `selfupdate.ExitError` (или `tui.shell.noExitCode`: «нет (таймаут или ошибка
+  запуска)»); для `ExitError` без вывода — только строка кода выхода (без русского `err.Error()`), пустой
+  `context.Canceled` — локализованное `tui.shell.canceled`, прочие ошибки сохраняют `err.Error()`.
+  `Options.ShellRunner`/`fsApp.shellRunner` — подмена запуска в тестах.
+- **Полноэкранный TUI** (`internal/interfaces/tui/app.go`): `submit` до проверки занятости и разбора команд
+  обрабатывает `\!` (снимает обратный слэш и отправляет обычное сообщение) и `!` (`submitShell`): во время
+  хода/команды `!` ввод занят (`tui.fs.busy`, текст остаётся в редакторе); пустая команда — история `!`,
+  очистка и ошибка `tui.shell.usage`; иначе история `!<cmd>`, очистка, блок `$ <cmd>`, `running=true`,
+  `runQueue=nil`, отменяемый контекст; запуск асинхронный (`a.done`, `turnResult.shell`), спиннер, Esc/Ctrl+C
+  отменяет контекст. `finishTurn` → `finishShell`: блок результата (`blockToolResult`, либо `blockError`,
+  если ошибка и вывод пуст) и при активной сессии дописывание пользовательского сообщения
+  `"$ <cmd>\n\n<результат>"` в активную ветку (`Storage.AddMessage`, `reloadCurrent`); новая сессия не
+  создаётся.
+- **Построчный режим** (`internal/interfaces/tui/tui.go`): `\!` — обычное сообщение; `!cmd` выполняется
+  синхронно (`ShellRunner` или `runShellCommand`), печатаются `sanitizeText("$ "+cmd)` и
+  `sanitizeText(formatShellResult(...))`,
+  сообщение дописывается в текущую сессию, если она есть (сессия не создаётся); пустая команда — ошибка
+  `tui.shell.usage`.
+- **i18n, тесты и документация**: новые ключи `tui.shell.empty`, `tui.shell.usage`, `tui.shell.exitCode`,
+  `tui.shell.noExitCode`, `tui.shell.canceled` (en/ru) и обновлённый `tui.help.keys` (`!<cmd>`/`\!`); тесты
+  `internal/interfaces/tui/shell_bang_test.go` (`TestFormatShellResult`, `TestFullscreenShellBang`,
+  `TestFullscreenShellBangNoSession`, `TestFullscreenShellBangErrors`, `TestFullscreenShellBangBusyAndUsage`,
+  `TestFullscreenShellBangEscape`, `TestLineModeShellBang`, `TestLineModeShellBangNoSession`,
+  `TestLineModeShellBangEscapeAndUsage`, `TestFullscreenShellBangExitErrorLocale`,
+  `TestFullscreenShellBangCancel`, `TestLineModeShellBangExitError`); обновлены `readme.md` (RU + EN:
+  полноэкранный TUI, `/hotkeys`, «Основа — Pi» / "Based on Pi") и `AGENTS.md`.
+- **Пост-ревью исправления**: `formatShellResult` усекает через `fsutil.TruncateLang(..., lang)` (сообщение
+  усечения локализовано); `*selfupdate.ExitError` без вывода возвращает только локализованную строку кода
+  выхода (без русского `err.Error()`), `context.Canceled` без вывода — локализованное `tui.shell.canceled`
+  («отменено»/«canceled»), прочие ошибки сохраняют текст; в построчном режиме строка `$ <команда>`
+  выводится через `sanitizeText`; добавлены тесты `TestFullscreenShellBangExitErrorLocale`,
+  `TestFullscreenShellBangCancel`, `TestLineModeShellBangExitError` и обновлён `TestFormatShellResult`.
+
+### English
+- **`!<command>` shell** (`internal/interfaces/tui/shell.go`): a command at the start of the line after `!`
+  runs in the default workspace (`shellWorkingDir`: runtime workspace, else the ARES root) with the same
+  shell convention as `shell_exec` (Windows — `powershell -NoProfile -NonInteractive -Command` with the UTF-8
+  output prefix, otherwise `sh -c`), without an LLM turn; timeout 60 s (`shellBangTimeout`), output =
+  trim(stdout+stderr), then `security.Redact` and truncation `fsutil.TruncateLang(..., 8000, lang)`
+  (`shellBangMaxOutput`).
+  `formatShellResult`: on success — the output or localized `tui.shell.empty`; on failure — a
+  `tui.shell.exitCode` line with the `selfupdate.ExitError` code (or `tui.shell.noExitCode`: "none (timeout
+  or start error)"); an `ExitError` without output returns only the exit-code line (no Russian error text),
+  an empty `context.Canceled` uses localized `tui.shell.canceled`, other errors keep `err.Error()`.
+  `Options.ShellRunner`/`fsApp.shellRunner` override the
+  runner in tests.
+- **Fullscreen TUI** (`internal/interfaces/tui/app.go`): `submit` handles `\!` (strips the backslash and
+  sends a normal message) and `!` (`submitShell`) before the busy check and command parsing: while a turn or
+  shell command runs, `!` is busy (`tui.fs.busy`, the editor text stays); an empty command pushes history
+  `!`, clears the editor and shows the `tui.shell.usage` error; otherwise it pushes history `!<cmd>`, clears,
+  adds a `$ <cmd>` block, sets `running=true`, `runQueue=nil` and a cancelable context; the run is async
+  (`a.done`, `turnResult.shell`) with a spinner, Esc/Ctrl+C cancels the context. `finishTurn` →
+  `finishShell`: a result block (`blockToolResult`, or `blockError` when it failed with an empty output) and,
+  with an active session, appends the user message `"$ <cmd>\n\n<result>"` to the active branch
+  (`Storage.AddMessage`, `reloadCurrent`); no session is created.
+- **Line mode** (`internal/interfaces/tui/tui.go`): `\!` — a normal message; `!cmd` runs synchronously
+  (`ShellRunner` or `runShellCommand`), prints `sanitizeText("$ "+cmd)` and
+  `sanitizeText(formatShellResult(...))`, appends
+  the message to the current session when one exists (never creates one); an empty command shows the
+  `tui.shell.usage` error.
+- **i18n, tests and docs**: new keys `tui.shell.empty`, `tui.shell.usage`, `tui.shell.exitCode`,
+  `tui.shell.noExitCode`, `tui.shell.canceled` (en/ru) and the updated `tui.help.keys` (`!<cmd>`/`\!`); tests
+  `internal/interfaces/tui/shell_bang_test.go` (`TestFormatShellResult`, `TestFullscreenShellBang`,
+  `TestFullscreenShellBangNoSession`, `TestFullscreenShellBangErrors`, `TestFullscreenShellBangBusyAndUsage`,
+  `TestFullscreenShellBangEscape`, `TestLineModeShellBang`, `TestLineModeShellBangNoSession`,
+  `TestLineModeShellBangEscapeAndUsage`, `TestFullscreenShellBangExitErrorLocale`,
+  `TestFullscreenShellBangCancel`, `TestLineModeShellBangExitError`); updated `readme.md` (RU + EN: the
+  fullscreen TUI section,
+  `/hotkeys`, "Based on Pi" / «Основа — Pi») and `AGENTS.md`.
+- **Post-review fixes**: `formatShellResult` truncates via `fsutil.TruncateLang(..., lang)` (localized
+  truncation marker); an `*selfupdate.ExitError` empty output returns only the localized exit-code line (no
+  Russian `err.Error()`), an empty `context.Canceled` uses localized `tui.shell.canceled`
+  ("canceled"/«отменено»), other errors keep their text; line-mode prints the `$ <command>` echo via
+  `sanitizeText`; added `TestFullscreenShellBangExitErrorLocale`, `TestFullscreenShellBangCancel`,
+  `TestLineModeShellBangExitError` and updated `TestFormatShellResult`.
+
+---
+
 ## 2026-12-25 — TUI: автодополнение `@file`-ссылок в полноэкранном редакторе
 ## 2026-12-25 — TUI: `@file` reference autocomplete in the fullscreen editor
 

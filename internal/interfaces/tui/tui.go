@@ -13,6 +13,7 @@ import (
 	"ares/internal/config"
 	"ares/internal/i18n"
 	"ares/internal/knowledge"
+	"ares/internal/llm"
 	"ares/internal/prompttpl"
 	"ares/internal/security"
 	"ares/internal/setup"
@@ -40,6 +41,8 @@ type Options struct {
 	Theme string
 	// Terminal — инъекция терминала (тесты). Не nil — включает полноэкранный режим.
 	Terminal Terminal
+	// ShellRunner — переопределение запуска !команды (тесты).
+	ShellRunner func(ctx context.Context, command, cwd string) (string, error)
 }
 
 // fullscreenEnabled выбирает полноэкранный режим: явный Terminal (тесты) или
@@ -122,11 +125,11 @@ func Run(opts Options) int {
 	if fullscreenEnabled(opts, in, out, env) {
 		return runFullscreen(opts, rt, lang, env, errOut)
 	}
-	return runLine(rt, lang, env, in, out, errOut)
+	return runLine(rt, lang, env, in, out, errOut, opts.ShellRunner)
 }
 
 // runLine — построчный (line-based) TUI-чат.
-func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, out, errOut io.Writer) int {
+func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, out, errOut io.Writer, shellRunner func(ctx context.Context, command, cwd string) (string, error)) int {
 	color := ColorEnabled(IsTerminal(out), env)
 	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
 	templates := loadTemplates(rt)
@@ -158,6 +161,31 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 		line, readErr := reader.ReadString('\n')
 		trimmed := strings.TrimSpace(line)
 		if trimmed != "" {
+			if strings.HasPrefix(trimmed, `\!`) {
+				// Экранированный «!» — обычное сообщение без обратного слэша.
+				trimmed = trimmed[1:]
+			} else if strings.HasPrefix(trimmed, "!") {
+				command := strings.TrimSpace(trimmed[1:])
+				if command == "" {
+					fmt.Fprintln(out, tr("tui.error", tr("tui.shell.usage")))
+					continue
+				}
+				runner := shellRunner
+				if runner == nil {
+					runner = runShellCommand
+				}
+				fmt.Fprintln(out, sanitizeText("$ "+command))
+				raw, runErr := runner(context.Background(), command, shellWorkingDir(rt.Workspace, rt.RootDir))
+				text := formatShellResult(raw, runErr, lang)
+				fmt.Fprintln(out, sanitizeText(text))
+				if current != nil {
+					content := "$ " + command + "\n\n" + text
+					if addErr := rt.Storage.AddMessage(current.ID, llm.Message{Role: "user", Content: content}); addErr != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(addErr.Error())))
+					}
+				}
+				continue
+			}
 			cmd, isCmd := ParseCommand(trimmed)
 			if isCmd {
 				if _, builtin := FindCommand(cmd.Name); !builtin {

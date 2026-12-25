@@ -39,8 +39,16 @@ type turnResult struct {
 	outcome      *agent.RunOutcome
 	compact      *agent.CompactionResult
 	branchSwitch *branchSwitchResult
+	shell        *shellResult
 	err          error
 	sawErr       bool
+}
+
+// shellResult — итог асинхронной !команды в полноэкранном TUI.
+type shellResult struct {
+	command string
+	text    string
+	failed  bool
 }
 
 // branchSwitchResult — итог асинхронного переключения ветки (/tree).
@@ -108,6 +116,9 @@ type fsApp struct {
 	filesCache []string
 	filesAt    time.Time
 
+	// shellRunner — запуск !команды (nil — runShellCommand); подменяется в тестах.
+	shellRunner func(ctx context.Context, command, cwd string) (string, error)
+
 	keys   chan keyMsg
 	events chan agent.AgentEvent
 	done   chan turnResult
@@ -123,18 +134,19 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	}
 	th := NewTheme(opts.Theme, env)
 	a := &fsApp{
-		rt:        rt,
-		term:      t,
-		th:        th,
-		lang:      lang,
-		errOut:    errOut,
-		tr:        func(key string, args ...any) string { return i18n.T(lang, key, args...) },
-		sg:        NewSuggest(),
-		queueMode: config.NormalizeQueueMode(rt.Config.QueueMode),
-		keys:      make(chan keyMsg, 64),
-		events:    make(chan agent.AgentEvent, 1024),
-		done:      make(chan turnResult, 4),
-		quitCh:    make(chan struct{}),
+		rt:          rt,
+		term:        t,
+		th:          th,
+		lang:        lang,
+		errOut:      errOut,
+		tr:          func(key string, args ...any) string { return i18n.T(lang, key, args...) },
+		sg:          NewSuggest(),
+		queueMode:   config.NormalizeQueueMode(rt.Config.QueueMode),
+		shellRunner: opts.ShellRunner,
+		keys:        make(chan keyMsg, 64),
+		events:      make(chan agent.AgentEvent, 1024),
+		done:        make(chan turnResult, 4),
+		quitCh:      make(chan struct{}),
 	}
 	a.ed = NewEditor(th)
 	a.templates = loadTemplates(rt)
@@ -857,6 +869,13 @@ func (a *fsApp) submit() {
 	if text == "" {
 		return
 	}
+	if strings.HasPrefix(text, `\!`) {
+		// Экранированный «!» — обычное сообщение без ведущего обратного слэша.
+		text = text[1:]
+	} else if strings.HasPrefix(text, "!") {
+		a.submitShell(text[1:])
+		return
+	}
 	if a.running {
 		if a.runQueue == nil {
 			// Идёт /compact или другой ход без очереди: отправлять нечего.
@@ -904,6 +923,48 @@ func (a *fsApp) submit() {
 		return
 	}
 	a.startTurn(text)
+}
+
+// submitShell выполняет !команду оболочки в workspace без хода агента.
+// Пока идёт ход, ввод остаётся в редакторе (статус «идёт ход»).
+func (a *fsApp) submitShell(raw string) {
+	if a.running {
+		a.status = a.tr("tui.fs.busy")
+		return
+	}
+	command := strings.TrimSpace(raw)
+	if command == "" {
+		a.ed.PushHistory("!")
+		a.ed.Clear()
+		a.sg.Reset()
+		a.addBlock(block{kind: blockError, text: a.tr("tui.shell.usage")})
+		return
+	}
+	a.ed.PushHistory("!" + command)
+	a.ed.Clear()
+	a.sg.Reset()
+	a.addBlock(block{kind: blockPlain, text: "$ " + command})
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancel = cancel
+	a.running = true
+	a.cancelled = false
+	a.scroll = 0
+	a.runQueue = nil
+	runner := a.shellRunnerFor()
+	cwd := a.shellCwd()
+	lang := a.lang
+	go func() {
+		out, err := runner(ctx, command, cwd)
+		res := turnResult{shell: &shellResult{
+			command: command,
+			text:    formatShellResult(out, err, lang),
+			failed:  err != nil && strings.TrimSpace(out) == "",
+		}}
+		select {
+		case a.done <- res:
+		case <-a.quitCh:
+		}
+	}()
 }
 
 // isBuiltinCommandName сообщает, что имя — встроенная команда (включая алиас exit).
@@ -2250,7 +2311,9 @@ func (a *fsApp) finishTurn(res turnResult) {
 	a.streamIdx = 0
 	queue := a.runQueue
 	a.runQueue = nil
-	if res.branchSwitch != nil {
+	if res.shell != nil {
+		a.finishShell(res.shell)
+	} else if res.branchSwitch != nil {
 		a.finishBranchSwitch(res.branchSwitch)
 	} else if res.compact != nil {
 		a.addBlock(block{kind: blockPlain, text: a.tr("tui.compact.done",
@@ -2308,6 +2371,25 @@ func (a *fsApp) finishTurn(res turnResult) {
 			break
 		}
 	}
+}
+
+// finishShell показывает результат !команды и дописывает его в активную сессию
+// (сессия не создаётся, если её нет).
+func (a *fsApp) finishShell(res *shellResult) {
+	kind := blockToolResult
+	if res.failed {
+		kind = blockError
+	}
+	a.addBlock(block{kind: kind, text: res.text})
+	if a.current == nil || a.rt == nil || a.rt.Storage == nil {
+		return
+	}
+	content := "$ " + res.command + "\n\n" + res.text
+	if err := a.rt.Storage.AddMessage(a.current.ID, llm.Message{Role: "user", Content: content}); err != nil {
+		a.addError(err)
+		return
+	}
+	a.reloadCurrent()
 }
 
 // hasUserBlock сообщает, что в транскрипте уже есть блок пользователя с этим текстом.
