@@ -5,6 +5,115 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Параллельное выполнение инструментов, режимы выполнения и хуки вызова
+## 2026-12-25 — Parallel tool execution, execution modes and tool-call hooks
+
+### Русский
+- **Параллельное выполнение инструментов** (`internal/agent/loop.go`): независимые вызовы инструментов из
+  одного ответа ассистента по умолчанию выполняются параллельно (горутины на вызов). События `tool_result`
+  приходят в порядке завершения, а сообщения истории (`tool`) и вызовы `OnMessage` — всегда в исходном
+  порядке вызовов ассистента. Вызов `OnEvent` сериализуется мьютексом внутри `RunAgent` (на один запуск),
+  а в `AgentSystem` общий мьютекс `eventMu`/`emitEvent` сериализует все вызовы `s.onEvent` (эмит хода,
+  `subagent_start`/`subagent_end` делегирования, дочерние запуски), так что события из параллельных
+  горутин и делегирования не перемешиваются. Префлайт всех вызовов батча (разбор аргументов, `tool_start`,
+  поиск в реестре, хук `BeforeToolCall`) идёт до запуска любого инструмента; неисполняемые вызовы (ошибка
+  разбора JSON, неизвестный инструмент, блокировка хуком) получают результат `Error: ...` (isError=true)
+  сразу и не выполняются, после-хук для них не вызывается; их `tool_start` и
+  `tool_result` всё равно эмитятся. `tool_result` для параллельного батча эмитится из горутины после
+  выполнения и `AfterToolCall`.
+- **Режимы выполнения**: глобальный режим батча — `ARES_TOOL_EXECUTION` (`parallel` по умолчанию |
+  `sequential`; неизвестное/пустое → `parallel`, сравнение без учёта регистра и с обрезкой пробелов;
+  `config.ToolExecution`, `config.NormalizeToolExecution`), передаётся в `RunAgentOptions.ToolExecution`
+  (из `Config` в `internal/agent/system.go`). На уровне инструмента — `tools.Tool.ExecutionMode: "sequential"`
+  (`internal/tools/registry.go`): если в батче есть хотя бы один последовательный инструмент, весь батч
+  выполняется последовательно в исходном порядке. Все `self_*` инструменты (git/самообновление/пробный
+  запуск: `self.go`, `evolution.go`, `trial.go`), а также `go_sdk` и `evolution_setup` (install-побочные
+  эффекты) помечены `ExecutionMode: "sequential"`; тул `delegate` регистрируется последовательным в
+  `internal/agent/system.go`.
+- **Хуки вызова инструмента** (`internal/agent/loop.go`, доступны встраивающим):
+
+  - `ToolCallInfo{ID, Name, Arguments, Parsed}` — сведения о вызове для хуков.
+  - `BeforeToolCallFunc(ctx, call, tctx) (block bool, reason string, terminate bool)` — вызывается в
+    префлайте после валидации аргументов и до запуска любого инструмента батча; `block=true` отменяет
+    выполнение, результатом становится `Error: Blocked: <reason>` (`Error: Blocked` при пустой причине;
+    причина маскируется от секретов; isError=true), `terminate=true` — подсказка завершить ход (даже при
+    `block=false`). Ошибка разбора аргументов/неизвестный инструмент хуки не вызывают.
+  - `AfterToolCallFunc(ctx, call, result, isError) (newResult string, terminate bool)` — вызывается после
+    выполнения; `newResult` заменяет результат (маскируется перед событиями/историей), `terminate` —
+    подсказка завершить ход. В параллельном режиме может вызываться конкурентно (хук должен быть
+    потокобезопасным). `isError` для выполненных вызовов — эвристика `strings.HasPrefix(result, "Error:")`
+    (ошибки инструментов `Registry.Execute` кодирует строками результата с префиксом `Error: `); хук
+    `isError` изменить не может. Panic хуков не перехватывается (panic инструментов ловит
+    `Registry.Execute`).
+  - `terminate` — подсказка на вызов, объединяется по ИЛИ: `terminate=true` из `BeforeToolCall` (даже без
+    блокировки) или из `AfterToolCall`; если все финализированные результаты непустого батча (включая
+    заблокированные/неисполняемые) имеют `terminate=true`, ход заканчивается сразу после батча (`done`
+    со `StopFinal`, следующего вызова LLM нет); смешанный батч продолжается как обычно.
+  - `AgentSystemOptions.BeforeToolCall`/`AfterToolCall` прокидываются в `RunAgent`; `ToolExecution`
+    нормализуется из `Config` при каждом ходе.
+- **Тесты и документация**: `internal/agent/parallel_test.go` (параллельный порядок завершения
+  `tool_result` при исходном порядке истории/`OnMessage`, глобальный `sequential`, per-tool `sequential`
+  на весь батч, `BeforeToolCall` с блокировкой/маскированием/пустой причиной и terminate, `AfterToolCall`
+  с перезаписью/маскированием, эвристикой `isError` по префиксу и terminate-всеми vs смешанным батчем,
+  правило ИЛИ для terminate до/после-хуков, ошибка разбора/неизвестный инструмент без хуков),
+  `internal/agent/system_hooks_test.go` (прохождение хуков и `ToolExecution` из конфига;
+  `TestAgentSystemSequentialToolExecution` — последовательный `ToolExecution` в `AgentSystem.Run`;
+  `TestAgentSystemOnEventSerialized` — не более одного одновременного вызова `OnEvent` при `delegate` +
+  батче инструментов), `internal/config/config_test.go` (`TestToolExecutionConfig`); обновлены `readme.md` (RU + EN:
+  «Выполнение инструментов», `ARES_TOOL_EXECUTION`, раздел «Основа — Pi»), `AGENTS.md` и `.env.example`.
+
+### English
+- **Parallel tool execution** (`internal/agent/loop.go`): independent tool calls from one assistant
+  response run concurrently by default (one goroutine per call). `tool_result` events arrive in completion
+  order, while history (`tool`) messages and `OnMessage` calls always keep the assistant's source order;
+  `OnEvent` is serialized by a mutex inside `RunAgent` (per run), and `AgentSystem` has a shared
+  `eventMu`/`emitEvent` mutex serializing all `s.onEvent` calls (run emit, delegate
+  `subagent_start`/`subagent_end`, child runs), so events from parallel goroutines and delegation never
+  interleave. Preflight of every call in the batch (argument parsing, `tool_start`, registry lookup,
+  `BeforeToolCall` hook) runs before any tool of the batch starts; non-executable calls (JSON parse error,
+  unknown tool, hook block) get an `Error: ...` result (isError=true) right away and do not execute, the
+  after hook is not called for them; their `tool_start` and `tool_result` are still emitted. For a parallel
+  batch `tool_result` is emitted from the goroutine after execution and `AfterToolCall`.
+- **Execution modes**: the global batch mode is `ARES_TOOL_EXECUTION` (`parallel` default | `sequential`;
+  unknown/empty → `parallel`, compared case-insensitively with trimmed spaces; `config.ToolExecution`,
+  `config.NormalizeToolExecution`), passed as `RunAgentOptions.ToolExecution` (from `Config` in
+  `internal/agent/system.go`). Per tool — `tools.Tool.ExecutionMode: "sequential"`
+  (`internal/tools/registry.go`): if at least one sequential tool is in the batch, the whole batch runs
+  sequentially in source order. All `self_*` tools (git/self-update/trial: `self.go`, `evolution.go`,
+  `trial.go`), plus `go_sdk` and `evolution_setup` (install side effects) are marked
+  `ExecutionMode: "sequential"`; the `delegate` tool is registered sequential in `internal/agent/system.go`.
+- **Tool-call hooks** (`internal/agent/loop.go`, available to embedders):
+
+  - `ToolCallInfo{ID, Name, Arguments, Parsed}` — call details for hooks.
+  - `BeforeToolCallFunc(ctx, call, tctx) (block bool, reason string, terminate bool)` — runs in preflight
+    after argument validation and before any tool of the batch starts; `block=true` cancels execution and
+    the result becomes `Error: Blocked: <reason>` (`Error: Blocked` for an empty reason; the reason is
+    redacted; isError=true), `terminate=true` hints terminating the turn (even with `block=false`). Parse
+    errors/unknown tools do not call the hooks.
+  - `AfterToolCallFunc(ctx, call, result, isError) (newResult string, terminate bool)` — runs after
+    execution; `newResult` replaces the result (redacted before events/history), `terminate` hints
+    terminating the turn. In parallel mode it may be called concurrently (the hook must be goroutine-safe).
+    For executed calls `isError` is the heuristic `strings.HasPrefix(result, "Error:")` (tool errors from
+    `Registry.Execute` are result strings prefixed with `Error: `); the hook cannot change `isError`. Hook
+    panics are not recovered (tool panics are recovered by `Registry.Execute`).
+  - `terminate` is a per-call hint OR-ed from `BeforeToolCall` (even without blocking) and `AfterToolCall`:
+    if every finalized result in the non-empty batch (including blocked/non-executable ones) has
+    `terminate=true`, the run ends right after the batch (`done` with `StopFinal`, no next LLM call); a
+    mixed batch continues as usual.
+  - `AgentSystemOptions.BeforeToolCall`/`AfterToolCall` are passed through to `RunAgent`; `ToolExecution`
+    is normalized from `Config` on every run.
+- **Tests and docs**: `internal/agent/parallel_test.go` (parallel completion order of `tool_result` with
+  source-order history/`OnMessage`, global `sequential`, per-tool `sequential` forcing the whole batch,
+  `BeforeToolCall` block/redaction/empty reason + terminate, `AfterToolCall` rewrite/redaction and `isError`
+  prefix heuristic, Before/After terminate OR rule, terminate-all vs mixed batch, parse error/unknown tool
+  skipping hooks), `internal/agent/system_hooks_test.go` (hooks and `ToolExecution` from config pass
+  through; `TestAgentSystemSequentialToolExecution` — sequential `ToolExecution` in `AgentSystem.Run`;
+  `TestAgentSystemOnEventSerialized` — at most one concurrent `OnEvent` callback with a delegate + tool
+  batch), `internal/config/config_test.go` (`TestToolExecutionConfig`); updated `readme.md` (RU + EN:
+  "Tool execution", `ARES_TOOL_EXECUTION`, "Based on Pi"), `AGENTS.md` and `.env.example`.
+
+---
+
 ## 2026-12-25 — Пикер сессий `/resume`, импорт сессии `/import` и копирование ответа `/copy`
 ## 2026-12-25 — Session picker `/resume`, session import `/import` and reply copy `/copy`
 

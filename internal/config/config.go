@@ -54,6 +54,21 @@ func NormalizeQueueMode(raw string) string {
 	return QueueModeQueue
 }
 
+// Режимы выполнения батча вызовов инструментов (ARES_TOOL_EXECUTION).
+const (
+	ToolExecutionParallel   = "parallel"
+	ToolExecutionSequential = "sequential"
+)
+
+// NormalizeToolExecution приводит значение ARES_TOOL_EXECUTION к parallel/sequential
+// (неизвестное/пустое → parallel).
+func NormalizeToolExecution(raw string) string {
+	if strings.ToLower(strings.TrimSpace(raw)) == ToolExecutionSequential {
+		return ToolExecutionSequential
+	}
+	return ToolExecutionParallel
+}
+
 // Параметры компактизации контекста (ARES_CONTEXT_WINDOW / ARES_COMPACT_RESERVE /
 // ARES_COMPACT_KEEP_TOKENS).
 const (
@@ -96,6 +111,8 @@ type Config struct {
 	Lang string
 	// QueueMode — режим отправки во время хода: "queue" (default) | "steer" (ARES_QUEUE_MODE).
 	QueueMode string
+	// ToolExecution — режим выполнения батча тулов: "parallel" (default) | "sequential" (ARES_TOOL_EXECUTION).
+	ToolExecution string
 	// SettingsDir — каталог настроек пользователя (обычно ~/.ares): ares.db, data, roles.json.
 	SettingsDir string
 	Roles       map[RoleName]RoleModelConfig
@@ -227,6 +244,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		CompactKeepTokens: positiveInt(env["ARES_COMPACT_KEEP_TOKENS"], DefaultCompactKeepTokens),
 		Lang:              i18n.FromEnv(env),
 		QueueMode:         NormalizeQueueMode(env["ARES_QUEUE_MODE"]),
+		ToolExecution:     NormalizeToolExecution(env["ARES_TOOL_EXECUTION"]),
 		SettingsDir:       base,
 		Roles:             roles,
 	}

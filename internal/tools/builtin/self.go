@@ -328,9 +328,10 @@ func readFileTool(resolved ResolvedPath, args map[string]any) (string, error) {
 func SelfTools() []tools.Tool {
 	base := []tools.Tool{
 		{
-			Name:        "self_list",
-			Description: `Показать содержимое каталога внутри корня ARES (каталоги с "/").`,
-			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES (по умолчанию \".\")"}}}`),
+			Name:          "self_list",
+			Description:   `Показать содержимое каталога внутри корня ARES (каталоги с "/").`,
+			ExecutionMode: "sequential",
+			Parameters:    []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES (по умолчанию \".\")"}}}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				rel := "."
 				if v, ok := tools.StringArg(args, "path"); ok && strings.TrimSpace(v) != "" {
@@ -370,9 +371,10 @@ func SelfTools() []tools.Tool {
 			},
 		},
 		{
-			Name:        "self_read",
-			Description: `Прочитать файл внутри корня ARES (с нумерацией строк). Можно указать диапазон строк.`,
-			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES"},"start_line":{"type":"integer","description":"Первая строка (с 1)"},"end_line":{"type":"integer","description":"Последняя строка (включительно)"}},"required":["path"]}`),
+			Name:          "self_read",
+			Description:   `Прочитать файл внутри корня ARES (с нумерацией строк). Можно указать диапазон строк.`,
+			ExecutionMode: "sequential",
+			Parameters:    []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES"},"start_line":{"type":"integer","description":"Первая строка (с 1)"},"end_line":{"type":"integer","description":"Последняя строка (включительно)"}},"required":["path"]}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				relPath, _ := tools.StringArg(args, "path")
 				resolved, err := ResolveInsideRoot(tctx.RootDir, relPath)
@@ -383,9 +385,10 @@ func SelfTools() []tools.Tool {
 			},
 		},
 		{
-			Name:        "self_write",
-			Description: `Записать файл внутри корня ARES (создаёт каталоги). Запрещено: .git, node_modules, data/ (и фактические dataDir/knowledgeDir), .env*, symlink-цели, выход за корень. Можно писать в cmd/, internal/, integrations/ и т.д.`,
-			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES"},"content":{"type":"string","description":"Полное новое содержимое файла"}},"required":["path","content"]}`),
+			Name:          "self_write",
+			Description:   `Записать файл внутри корня ARES (создаёт каталоги). Запрещено: .git, node_modules, data/ (и фактические dataDir/knowledgeDir), .env*, symlink-цели, выход за корень. Можно писать в cmd/, internal/, integrations/ и т.д.`,
+			ExecutionMode: "sequential",
+			Parameters:    []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES"},"content":{"type":"string","description":"Полное новое содержимое файла"}},"required":["path","content"]}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				relPath, _ := tools.StringArg(args, "path")
 				resolved, err := ResolveInsideRoot(tctx.RootDir, relPath)
@@ -433,9 +436,10 @@ func SelfTools() []tools.Tool {
 			},
 		},
 		{
-			Name:        "self_checks",
-			Description: `Проверить проект ARES: go build ./... + go vet ./... + go test ./... в корне. Возвращает статус и (усечённый) вывод. Запускайте перед self_commit.`,
-			Parameters:  []byte(`{"type":"object","properties":{}}`),
+			Name:          "self_checks",
+			Description:   `Проверить проект ARES: go build ./... + go vet ./... + go test ./... в корне. Возвращает статус и (усечённый) вывод. Запускайте перед self_commit.`,
+			ExecutionMode: "sequential",
+			Parameters:    []byte(`{"type":"object","properties":{}}`),
 			Execute: func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 				_, report, err := runProjectChecks(ctx, tctx.RootDir)
 				if err != nil {
@@ -445,9 +449,10 @@ func SelfTools() []tools.Tool {
 			},
 		},
 		{
-			Name:        "self_commit",
-			Description: `Закоммитить все текущие изменения в git-репозитории ARES (git add -A + git commit). Вызывайте только после зелёных self_checks.`,
-			Parameters:  []byte(`{"type":"object","properties":{"message":{"type":"string","description":"Сообщение коммита"}},"required":["message"]}`),
+			Name:          "self_commit",
+			Description:   `Закоммитить все текущие изменения в git-репозитории ARES (git add -A + git commit). Вызывайте только после зелёных self_checks.`,
+			ExecutionMode: "sequential",
+			Parameters:    []byte(`{"type":"object","properties":{"message":{"type":"string","description":"Сообщение коммита"}},"required":["message"]}`),
 			Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				message, _ := tools.StringArg(args, "message")
 				out, err := selfupdate.New(tctx.RootDir).Commit(ctx, message)
@@ -461,17 +466,19 @@ func SelfTools() []tools.Tool {
 			},
 		},
 		{
-			Name:        "self_reset",
-			Description: `Откатить все незакоммиченные изменения (git reset --hard HEAD + git clean -fd) — например, если правки не прошли проверки.`,
-			Parameters:  []byte(`{"type":"object","properties":{}}`),
+			Name:          "self_reset",
+			Description:   `Откатить все незакоммиченные изменения (git reset --hard HEAD + git clean -fd) — например, если правки не прошли проверки.`,
+			ExecutionMode: "sequential",
+			Parameters:    []byte(`{"type":"object","properties":{}}`),
 			Execute: func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 				return selfupdate.New(tctx.RootDir).Reset(ctx)
 			},
 		},
 		{
-			Name:        "self_log",
-			Description: `Показать последние коммиты ARES (git log --oneline).`,
-			Parameters:  []byte(`{"type":"object","properties":{"limit":{"type":"integer","description":"Сколько коммитов (по умолчанию 10)"}}}`),
+			Name:          "self_log",
+			Description:   `Показать последние коммиты ARES (git log --oneline).`,
+			ExecutionMode: "sequential",
+			Parameters:    []byte(`{"type":"object","properties":{"limit":{"type":"integer","description":"Сколько коммитов (по умолчанию 10)"}}}`),
 			Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				limit := 10
 				if v, ok := tools.IntArg(args, "limit"); ok {
@@ -487,9 +494,10 @@ func SelfTools() []tools.Tool {
 			},
 		},
 		{
-			Name:        "self_diff",
-			Description: `Показать текущие изменения ARES: git status --short и git diff HEAD.`,
-			Parameters:  []byte(`{"type":"object","properties":{}}`),
+			Name:          "self_diff",
+			Description:   `Показать текущие изменения ARES: git status --short и git diff HEAD.`,
+			ExecutionMode: "sequential",
+			Parameters:    []byte(`{"type":"object","properties":{}}`),
 			Execute: func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 				manager := selfupdate.New(tctx.RootDir)
 				status, err := manager.Status(ctx)
