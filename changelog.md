@@ -5,6 +5,79 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — TUI: автодополнение `@file`-ссылок в полноэкранном редакторе
+## 2026-12-25 — TUI: `@file` reference autocomplete in the fullscreen editor
+
+### Русский
+- **Попап `@file`** (`internal/interfaces/tui/suggest.go`): новый режим `suggestFiles`; `Suggest.Update` делегирует
+  в `UpdateAt(text, cursor, argFn, files)`, где `cursor` — смещение в рунах (`Editor.CursorOffset()` в
+  `editor.go`), а провайдер файлов `files` вызывается лениво — только когда курсор стоит в токене, начинающемся
+  с `@` на границе пробела (начало токена ищется назад до пробела; первый символ — `@`, поэтому `user@host`
+  не срабатывает); запрос — `token[1:cursor]` в нижнем регистре; `tokenEnd` захватывает не-пробельные символы
+  после курсора; пустой запрос сохраняет порядок провайдера и останавливается на 100, непустой сортируется по
+  `fuzzyMatch` (префикс 2 → подпоследовательность 1), затем короче путь, лексикографически (без учёта
+  регистра), исходный путь; `suggestFilesLimit = 100`, пути с пробелами/управляющими символами пропускаются; `Apply` заменяет весь
+  токен: `text[:tokenStart] + "@" + path + " " + text[tokenEnd:]`. Приоритет слеш-команд сохраняется только
+  для однострочного текста, начинающегося с `/` (например, `/use @ma` — аргумент команды); многострочный
+  текст (`/help\n@ma`) обрабатывается как файловый токен.
+- **Источники файлов и кэш** (`internal/interfaces/tui/app.go`): `updateSuggest` передаёт курсор редактора и
+  `fileCandidates`; корни — явный runtime workspace (`--workspace`/`ARES_WORKSPACE`) первым, затем эффективные
+  workspaces сессии (дедупликация, на Windows без учёта регистра); если корней нет — `rt.Workspace`, а если он пуст — `rt.RootDir`;
+  `filepath.WalkDir` пропускает каталоги `.git`/`node_modules`, не-обычные файлы (симлинки/junction и т.п.) и
+  пути с пробелами/управляющими символами; файлы первого корня идут относительным путём с `/`, остальных корней — абсолютным с `/`;
+  собирается не более 2000 файлов; результат отсортирован по пути без учёта регистра и кэшируется по ключу из
+  списка корней на 3 с (`fileCandidateTTL`).
+- **Клавиши**: Up/Down — выбор в попапе, Enter/Tab — вставить `@<путь> ` (Enter при открытом попапе не
+  отправляет ход; заменяется весь токен), Esc — закрыть; в построчном режиме TUI попапа нет. `@path` — обычный
+  текст сообщения, видимый агенту.
+- **Тесты и документация**: `internal/interfaces/tui/suggest_files_test.go` (`TestSuggestFilesTokens`,
+  `TestSuggestFilesControlRunes`, `TestApplySuggestSanitizesControlRunes`, `TestEditorCursorOffset`,
+  `TestSuggestFilesFilter`, `TestSuggestFilesSlashPriority`, `TestFileCandidates`, `TestFullscreenFileRefs`);
+  обновлены `readme.md` (RU + EN: полноэкранный TUI и «Основа — Pi» / "Based on Pi") и `AGENTS.md`.
+- **Пост-ревью исправления**: кандидаты с пробелами или управляющими символами (`hasSpaceOrControlRune`)
+  отфильтровываются и в `updateFiles`, и в `fileCandidates`; корни нормализуются `filepath.Clean` перед
+  дедупликацией/ключом кэша, `.git`/`node_modules` пропускаются без учёта регистра (`EqualFold`);
+  `applySuggest` пропускает принятый текст через `sanitizeInput` (управляющие/escape-последовательности
+  вырезаются), а `SetText` ставит курсор в конец текста; добавлены тесты `TestSuggestFilesControlRunes`,
+  `TestApplySuggestSanitizesControlRunes`, `TestEditorCursorOffset`, вторая строка в
+  `TestFullscreenFileRefs` и файл с управляющими символами (не Windows) в `TestFileCandidates`.
+
+### English
+- **`@file` popup** (`internal/interfaces/tui/suggest.go`): new `suggestFiles` mode; `Suggest.Update` delegates
+  to `UpdateAt(text, cursor, argFn, files)`, where `cursor` is a rune offset (`Editor.CursorOffset()` in
+  `editor.go`) and the `files` provider is called lazily — only when the cursor is inside a token starting
+  with `@` at a whitespace boundary (the token start scans back to whitespace; the first rune must be `@`, so
+  `user@host` does not match); query = `token[1:cursor]` lowercased; `tokenEnd` covers non-space characters
+  after the cursor; an empty query keeps the provider order and stops at 100, a non-empty one is sorted by
+  `fuzzyMatch` (prefix 2 → subsequence 1), then shorter path, lowercased lexical, original path;
+  `suggestFilesLimit = 100`, paths with spaces/control characters are skipped; `Apply` replaces the whole token:
+  `text[:tokenStart] + "@" + path + " " + text[tokenEnd:]`. Slash-command priority applies only to a
+  single-line text starting with `/` (e.g. `/use @ma` is a command argument); multiline text (`/help\n@ma`)
+  is handled as a file token.
+- **File sources and cache** (`internal/interfaces/tui/app.go`): `updateSuggest` passes the editor cursor and
+  `fileCandidates`; roots are the explicit runtime workspace (`--workspace`/`ARES_WORKSPACE`) first, then the
+  session's effective workspaces (deduplicated, case-insensitive on Windows); with no roots —
+  `rt.Workspace`, and if it is empty — `rt.RootDir`; `filepath.WalkDir` skips `.git`/`node_modules` directories, non-regular files
+  (symlinks/junctions etc.) and paths with spaces/control characters; files of the first root use relative forward-slash paths,
+  other roots use absolute forward-slash paths; at most 2000 files are collected; the result is sorted
+  case-insensitively by path and cached per root list for 3 s (`fileCandidateTTL`).
+- **Keys**: Up/Down select in the popup, Enter/Tab insert `@<path> ` (Enter with an open popup does not send
+  the turn; the whole token is replaced), Esc closes; the line-based TUI has no popup. `@path` is plain
+  message text visible to the agent.
+- **Tests and docs**: `internal/interfaces/tui/suggest_files_test.go` (`TestSuggestFilesTokens`,
+  `TestSuggestFilesControlRunes`, `TestApplySuggestSanitizesControlRunes`, `TestEditorCursorOffset`,
+  `TestSuggestFilesFilter`, `TestSuggestFilesSlashPriority`, `TestFileCandidates`, `TestFullscreenFileRefs`);
+  updated `readme.md` (RU + EN: the fullscreen TUI section and "Based on Pi" / «Основа — Pi») and `AGENTS.md`.
+- **Post-review fixes**: candidates with spaces or control characters (`hasSpaceOrControlRune`) are filtered
+  both in `updateFiles` and in `fileCandidates`; roots are normalized with `filepath.Clean` before dedup/cache
+  key, `.git`/`node_modules` are skipped case-insensitively (`EqualFold`); `applySuggest` passes the accepted
+  text through `sanitizeInput` (escape/control sequences stripped), and `SetText` moves the cursor to the end
+  of the text; added `TestSuggestFilesControlRunes`, `TestApplySuggestSanitizesControlRunes`,
+  `TestEditorCursorOffset`, a second-line case in `TestFullscreenFileRefs` and a control-character filename
+  (non-Windows) case in `TestFileCandidates`.
+
+---
+
 ## 2026-12-25 — Веб-интерфейс: настройки провайдера, модели и размышлений
 ## 2026-12-25 — Web UI: provider, model and thinking settings
 
