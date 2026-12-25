@@ -154,6 +154,8 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 	color := ColorEnabled(IsTerminal(out), env)
 	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
 	templates := loadTemplates(rt)
+	startedAt := trialNowFn()
+	lastOfferedTrial := ""
 
 	var current *storage.Session
 	autoTitle := false
@@ -229,6 +231,9 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 			autoTitle = true
 			fmt.Fprintln(out, tr("tui.session.startLine", cleanSingleLine(s.ID), cleanSingleLine(s.Title)))
 		}
+	}
+	if lineTrialStartupChoice(rt, lang, tr, reader, out, errOut, current, trialLineInteractiveFn(in)) {
+		return 0
 	}
 	sawError := false
 	emit := func(event agent.AgentEvent) {
@@ -638,6 +643,27 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						current = &updated
 					}
 					fmt.Fprintln(out, tr("tui.agent.switched", name))
+				case "evolution":
+					rep := trialStatusFn(rt.RootDir)
+					if rep.RunningFrom == "trial" {
+						found := lookupPrimarySession(rt, rep.State.SessionID)
+						if found == nil {
+							fmt.Fprintln(out, tr("tui.error", tr("tui.evolution.noSession")))
+							continue
+						}
+						current = found
+						autoTitle = false
+						fmt.Fprintln(out, tr("tui.evolution.opened", cleanSingleLine(found.ID)))
+						continue
+					}
+					created, err := rt.Storage.CreateSession(tr("tui.evolution.sessionTitle"), rt.Primary, "")
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					current = &created
+					autoTitle = false
+					fmt.Fprintln(out, tr("tui.evolution.created", cleanSingleLine(created.ID)))
 				case "settings":
 					fmt.Fprintln(out, tr("tui.fullscreenOnly", cmd.Name))
 				case "model":
@@ -1044,6 +1070,9 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 							fmt.Fprintln(out, paint(summary, ansiDim, color))
 						}
 					}
+				}
+				if st, ok := takeNewTrialBuild(trialStatusFn(rt.RootDir), startedAt, &lastOfferedTrial); ok {
+					fmt.Fprintln(out, trialLineNotice(lang, st))
 				}
 			}
 		}

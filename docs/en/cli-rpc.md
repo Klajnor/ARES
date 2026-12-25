@@ -270,7 +270,13 @@ startup (`ares` / `ares tui`), the CLI runs `trial.Cleanup` before starting the 
 state files of finished phases (`accepted`/`reworked`/`rolled_back`/`failed`) are removed best-effort; active
 phases (`built`/`running`), a live recorded PID and a process running from the trial binary itself are left
 alone. The core Go APIs `trial.Accept(ctx, rootDir)` and `trial.Rework(ctx, rootDir)` (merge/push/rebuild and
-rework/cleanup) are not yet exposed as `ares trial` subcommands or TUI dialogs.
+rework/cleanup) are not exposed as `ares trial` subcommands; in the TUI they are available through the trial
+startup choice (Accept changes / Test / Send for rework — fullscreen dialog, line-mode `[1]/[2]/[3]` prompt;
+on Accept/Rework success the TUI requests a smooth restart into production with `ARES_OPEN_SESSION`) and the
+`/evolution` command (release: new "ARES evolution" session; trial: opens the recorded evolution session,
+error `tui.evolution.noSession` when missing); see [tui.md](tui.md) and [evolution.md](evolution.md). A new
+trial build is also offered for smooth restart after a production turn (fullscreen confirm dialog; line
+mode one-time notice).
 `ARES_OPEN_SESSION=<session id>`: TUI startup (fullscreen and line modes) opens that session if it exists and
 is primary-capable (`IsPrimaryRole`; transcript loaded, no extra empty session, `autoTitle=false`); an
 unknown/foreign/subagent-only id silently falls back to normal startup. Smooth restart requests recorded by

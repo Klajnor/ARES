@@ -59,8 +59,9 @@ State fields now include `session_id` (recorded by `self_trial` `build`/`start` 
 `accepted_at` and `reworked_at`; phases are `built`, `running`, `failed`, `rolled_back`, `accepted` and
 `reworked` (plus `none` when no file), and `Format`/`status` show them.
 
-Core accept/rework/cleanup actions (`trial.Accept`, `trial.Rework`, `trial.Cleanup`; not yet exposed as
-`ares trial` subcommands or TUI dialogs — the CLI still has `status|build|start|rollback`):
+Core accept/rework/cleanup actions (`trial.Accept`, `trial.Rework`, `trial.Cleanup`; exposed in the TUI
+via the trial startup choice and `/evolution` — see "TUI flow" below; the CLI still has
+`status|build|start|rollback`, with no accept/rework subcommands):
 - `Accept(ctx, rootDir)`: idempotent for phase `accepted`; requires phase `built` or `running` (otherwise
   `trial.error.not_trial`). If no branch is recorded (empty/`main`/`master`), it adds note
   `trial.note.no_branch`, skips all git steps and still rebuilds the production binary. Otherwise it requires
@@ -101,6 +102,50 @@ exits 1, success exits 0. `ARES_OPEN_SESSION=<session id>` (also set by the rest
 transcript loaded, no extra empty session, `autoTitle=false`; in line mode it is opened before the greeting
 and the `--resume` list, so both show it as the current session (then `tui.sessionLoaded` is printed); an
 unknown/foreign/subagent-only id silently falls back to normal startup.
+
+#### TUI flow (end-to-end)
+1. In the production TUI run `/evolution`: a new session "ARES evolution" (RU: «Эволюция АРЭС») with the
+   primary role is created, the transcript is cleared and the TUI switches to it (no confirmation); describe
+   what should change. The agent evolves ARES on an `evolution/<slug>` branch (`self_branch` → edits →
+   `self_checks` → `self_commit`, reviewer acceptance).
+2. The agent runs `self_trial build` (or `start`); the trial state records `session_id` of that evolution
+   session and the trial binary `bin/ares-trial(.exe)` is built.
+3. After the turn the production TUI checks for a new trial build (`phase == built`, `BuiltAt` newer than
+   the TUI start time, not offered before). Fullscreen shows a confirm dialog "Trial build ready ... Restart
+   into trial?": Yes smoothly restarts into the trial binary with `ARES_OPEN_SESSION` = current session;
+   No/Esc remembers that build (no repeat offer for the same `BuiltAt`; a newer `BuiltAt` is offered
+   again). Line mode prints a one-time notice after the turn (no
+   prompt): restart ARES to try the build and use `/evolution` in the trial. Alternatively start it with
+   `ares trial start` (or restart ARES manually).
+4. On startup the trial TUI (`RunningFrom == "trial"`, phase `built`/`running`) asks for the action:
+   fullscreen modal select "Trial build (vX, branch Y)" (plain "Trial build" when neither version nor
+   branch is known) with safe item order: Test first (default selection — Enter/Esc = Test; fuzzy
+   `t`+Enter picks Test), then Accept changes (merge & push, rebuild, restart), then Send for rework. The
+   trial dialog has priority over the update prompt at startup; it is deferred only by an already open
+   dialog (e.g. the `--resume` picker). Line mode prints `[1] Accept changes ... [2] Test [3] Send for
+   rework` and reads one line (empty/2 = Test; 1/accept = Accept; 3/rework = Rework); with
+   non-interactive/piped stdin the prompt is skipped (test hint printed, input not consumed).
+   - **Accept** runs `trial.Accept` (shows "Applying changes…"): success requests a smooth restart into the
+     production binary `bin/ares(.exe)` with `ARES_OPEN_SESSION` = current session; an error is shown in
+     the transcript and the trial stays current.
+   - **Test** (or Esc) stays in the trial and shows the trial-mode hint; use `/evolution` to open the
+     evolution session for fixes, `/agent` to choose an agent; restart ARES to return to production.
+   - **Send for rework** runs `trial.Rework` (shows "Applying changes…"). Because the process runs FROM the
+     trial binary, Rework sets phase `reworked` and keeps the trial binary (note `trial_kept`); the binary
+     and state are removed at the next start of the production TUI by `trial.Cleanup`. On success the TUI
+     requests a smooth restart into production with `ARES_OPEN_SESSION` = the evolution session recorded in
+     the trial state (`session_id`; if empty — the current session); an error is shown and the trial stays
+     current.
+5. `/evolution` in the TUI: in a release/production run it creates a new "ARES evolution" primary session,
+   clears the transcript and switches to it; in a trial build it opens the recorded evolution session from
+   the trial state (transcript loaded, `autoTitle=false`) or shows the localized error
+   `tui.evolution.noSession` when the recorded id is missing/invalid (no new session is created). Both
+   modes; during a running turn the command shows the busy status and does nothing.
+
+Limitations: the post-turn trial build notice in line mode is informational only (no prompt). After an
+Accept/Rework error the dialog (fullscreen) / prompt (line mode) is closed and not re-opened — accept/rework
+retry is only by restarting ARES (in line mode the normal input loop continues after the error).
+
 Rebuild readiness: ARES sources — `~/.ares/src` (`ARES_SRC_DIR`), Go SDK — `~/.ares/go` (version not lower
 than the `go` directive in `go.mod`). Checking and preparing: the `evolution_setup` tool (`status` /
 `install`), `ares setup-src`, `ares setup-go`, `ares doctor`. On the first evolution request the agent checks

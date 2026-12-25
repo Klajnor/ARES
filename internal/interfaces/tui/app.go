@@ -105,6 +105,10 @@ type fsApp struct {
 	lastIdleEsc time.Time        // время последнего одиночного Esc в простое (для двойного Esc)
 	nowFn       func() time.Time // часы; nil — time.Now (подменяются в тестах)
 
+	startedAt          time.Time // время запуска TUI (предложение новой пробной сборки)
+	lastOfferedBuiltAt string    // BuiltAt уже предложенной пробной сборки
+	trialPrompted      bool      // стартовый выбор пробной сборки уже проверен
+
 	current   *storage.Session
 	autoTitle bool // сессия создана автоматически и ещё не названа (первое сообщение задаст имя)
 	status    string
@@ -167,6 +171,7 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		queueMode:   config.NormalizeQueueMode(rt.Config.QueueMode),
 		shellRunner: opts.ShellRunner,
 		nowFn:       time.Now,
+		startedAt:   trialNowFn(),
 		keys:        make(chan keyMsg, 64),
 		events:      make(chan agent.AgentEvent, 1024),
 		done:        make(chan turnResult, 4),
@@ -210,6 +215,7 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	if a.current == nil && a.dlg == nil {
 		a.ensureSession()
 	}
+	a.promptTrialStartupIfNeeded()
 	if a.pendingUpdate != nil && a.dlg == nil {
 		a.promptUpdate()
 	}
@@ -244,6 +250,9 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		if a.current == nil && a.dlg == nil {
 			a.ensureSession()
 		}
+		// Стартовый выбор пробной сборки показываем, как только слой диалога
+		// свободен (например, после закрытия пикера --resume).
+		a.promptTrialStartupIfNeeded()
 		// Отложенное обновление показываем, как только слой диалога свободен
 		// (например, после закрытия пикера --resume).
 		if a.pendingUpdate != nil && a.dlg == nil {
@@ -1320,6 +1329,8 @@ func (a *fsApp) runCommand(cmd Command) {
 		a.cmdThinking(cmd.Arg)
 	case "agent":
 		a.cmdAgent(cmd.Arg)
+	case "evolution":
+		a.cmdEvolution()
 	case "settings":
 		a.cmdSettings()
 	default:
@@ -2973,6 +2984,7 @@ func (a *fsApp) finishTurn(res turnResult) {
 			break
 		}
 	}
+	a.maybeOfferTrialRestart()
 }
 
 // finishShell показывает результат !команды и дописывает его в активную сессию

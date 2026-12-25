@@ -788,10 +788,11 @@ rejection, favorites unchanged), `TestLineModeProjectsWorkspaces` (line `/projec
 args), `TestExportJSONLProjectsWorkspacesHeader` (JSONL export header has `projects` + `workspace_names`
 and the legacy `project`/`workspaces` fields), `TestProjectsWorkspacesRussian` (RU labels/statuses).
 TUI instant commands (`internal/interfaces/tui/instant_commands_test.go`): `TestImmediateCommandFlags`
-(`Immediate: true` exactly on the 11 dialog/menu/info commands — help, sessions, session, tree, project,
-workspace, knowledge, model, thinking, agent, settings; non-immediate: `quit` (side-effect/exit), prompt
-templates and argument candidates/`@file` suggestions; `buildCommandItems` copies the flag; suggest/help
-tests updated for the 12-command registry with `/agent`),
+(`Immediate: true` exactly on the 12 dialog/menu/info commands — help, sessions, session, tree, project,
+workspace, knowledge, model, thinking, agent, evolution, settings; non-immediate: `quit` (side-effect/exit),
+prompt templates and argument candidates/`@file` suggestions; `buildCommandItems` copies the flag;
+suggest/help tests updated for the 13-command registry with `/agent` and `/evolution`; updated
+`TestAllBuiltinCommandsImplemented` in `session_lifecycle_test.go` covers every registry command),
 `TestFullscreenInstantCommandsEnter` (`/` + Enter runs `/help` and opens the info dialog; a full
 `/settings` + Enter opens the settings menu with one Enter; `/sett` + Enter opens the settings menu;
 `/sess` + Enter opens the session management menu), `TestFullscreenMovedOldCommandsHint` (`/task`,
@@ -819,8 +820,44 @@ primary role, the file/created file is rolled back, the previous config is reloa
 `tui.agent.reloadLostRole` error is shown and no success status is set),
 `TestAgentBackupReadErrorAborts` (an unreadable `agents.json`, e.g. a directory, aborts before writing and
 leaves it untouched), `TestAgentRussianAndLineMode` (RU dialog title/status; line `/agent`
-list/switch/errors), updated `suggest_test.go`/`instant_commands_test.go`/help/keys tests (12 commands incl.
-`/agent`, Immediate=true, `tui.help.keys` lists `Shift+Tab`, Shift+Tab encodings).
+list/switch/errors), updated `suggest_test.go`/`instant_commands_test.go`/help/keys tests (13 commands incl.
+`/agent` and `/evolution`, Immediate=true, `tui.help.keys` lists `Shift+Tab`, Shift+Tab encodings).
+TUI trial UI (`internal/interfaces/tui/trial_ui_test.go`; injected `trialStatusFn`/`trialAcceptFn`/
+`trialReworkFn`/`trialNowFn`/`trialLineInteractiveFn`): `TestTrialStartupDialogAndTestChoice` (trial
+state `RunningFrom=trial`, phase `built` → select dialog "Trial build (v0.0.0.7, branch evolution/x)" with
+values in safe order `test,accept,rework` and labels/descriptions; first item Test is default, Enter/Esc =
+Test, fuzzy `t`+Enter picks Test; explicit Test closes it, shows `tui.trial.testHint` status+block, no
+restart), `TestTrialStartupDeferredWhileDialogOpen` (another dialog stays open, `trialPrompted` stays false,
+trial dialog appears only after it closes and only once), `TestFullscreenTrialStartupDeferredAfterResumePicker`
+(`--resume` picker opens first without the trial dialog over it; after Esc closes the picker the trial
+dialog appears, Esc = Test hint), `TestTrialTitlesPartialAndPlain` (dialog title / offer question / line
+notice for plain, version-only, branch-only and both), `TestTrialStartupNotShownInProductionOrNone`
+(production, phase none/accepted do not show it),
+`TestTrialStartupAcceptSuccess` (Accept shows "Applying changes…", calls `trial.Accept`, quits the TUI and
+requests restart into `trial.ProductionBinaryPath` with `ARES_OPEN_SESSION` = current session),
+`TestTrialStartupAcceptFailure` (error block, stays, no restart request),
+`TestTrialStartupReworkSuccess` (calls `trial.Rework`, restart into production with
+`ARES_OPEN_SESSION` = trial state `session_id`), `TestTrialStartupReworkFallbackSessionAndFailure` (empty
+state session id falls back to the current session; rework error block, stays, no restart),
+`TestFullscreenTrialStartupEndToEnd` (fullscreen trial dialog appears with title/items; Test choice shows the
+hint), `TestTrialStartupDialogRussian` (RU title and hint), `TestPostTurnOfferYesRestartsIntoTrial`
+(after a turn in production with phase `built`, `BuiltAt` newer than `startedAt` → confirm "Trial build
+ready"; Yes requests restart into `trial.TrialBinaryPath` with the current session),
+`TestPostTurnOfferNoNoRepeat` (No does not quit/restart; the same `BuiltAt` is not offered again, a new
+`BuiltAt`/version is offered again), `TestPostTurnOfferOldBuildAndTrialNoOffer` (old/equal `BuiltAt`,
+running from trial, phase `running`, invalid timestamp → no offer), `TestEvolutionReleaseCreatesSession` (`/evolution` in release creates a new
+"ARES evolution" session with primary role, clears/switches, autoTitle false, status/block; busy while a turn
+runs), `TestEvolutionTrialOpensRecordedSession` (trial `/evolution` opens the recorded primary session
+without new session; missing/invalid/empty id → error `tui.evolution.noSession`, current session stays),
+`TestEvolutionLineMode` (line `/evolution` release creates, trial opens recorded session, missing id
+prints error, no extra sessions), `TestLineTrialStartupChoice` (options/prompt/empty→Test hint; `1` accept →
+`trial.Accept` + restart into production with current session; `3` rework → `trial.Rework` + restart with
+evolution session; accept error printed and loop continues, no restart; rework error `"line rework boom"`
+printed to stderr, no restart, loop continues), `TestLineTrialStartupNonInteractiveDoesNotConsumeInput`
+(non-tty/piped stdin: prompt is skipped, test hint printed, first input line reaches the agent — 1 LLM
+call and message stored, no restart request), `TestLinePostTurnTrialNotice` (line-mode one-time notice
+after a turn for a new trial build), `TestLinePostTurnOfferNewBuiltAtAgain` (a newer `BuiltAt`/version
+prints a second notice once each).
 TUI image attachments (`internal/interfaces/tui/images_test.go`): `TestFullscreenImageAttachment` (`@img.png`
 in the fullscreen TUI attaches the image — a data URL in the LLM request, a display-only `[image: img.png]`
 marker in the transcript, the stored user message keeps the original text + the image; `@note.txt` stays

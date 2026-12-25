@@ -68,13 +68,14 @@
   `https://opencode.ai/inference/go/openai/v1`, модель по
   умолчанию `kimi-k3`, статичный снимок Go-моделей); АРЭС шлёт `User-Agent: ares/<версия>` и стабильный
   `x-opencode-session: ses_<сессия>`.
-- **TUI**: полноэкранный (pi-style) и построчный режимы, 12 встроенных команд — `/help` (команды и
+- **TUI**: полноэкранный (pi-style) и построчный режимы, 13 встроенных команд — `/help` (команды и
   клавиши), `/sessions` (список/поиск/переключение/`new`/`import`, переименование и удаление),
   `/session` (сведения и управление: `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`,
   `export`, `copy`), `/tree`, `/project` (переключатель нескольких проектов сессии), `/workspace`
   (именованные воркспейсы, каталоги, `favorite`), `/knowledge`, `/model`, `/thinking`,
   `/agent` (выбор агента сессии и правка модели/размышлений агентов в `agents.json`; в полноэкранном
-  режиме также `Shift+Tab`), `/settings` (подключение провайдера, «API-ключи», менеджеры реестров
+  режиме также `Shift+Tab`), `/evolution` (сессия эволюции АРЭС: в release — новая, в пробной сборке —
+  записанная сессия эволюции), `/settings` (подключение провайдера, «API-ключи», менеджеры реестров
   «Проекты»/«Воркспейсы», выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
   `/logout`, `/copy` и др.) дают подсказку с новой формой; `@file`-подсказки, `!<команда>`, двойной Esc,
   Ctrl+G, шаблоны промптов, skills.
@@ -97,7 +98,9 @@
 - **Самообновление**: ветки `evolution/<фича>`, `self_*`-инструменты, пробный запуск `self_trial`
   (состояние помнит `session_id`, `accepted_at`, `reworked_at`; ядро `Accept`/`Rework`/`Cleanup` —
   merge/push/пересборка `bin/ares(.exe)`, доработка и очистка на старте; плавный перезапуск нового
-  процесса с сохранением сессии через `ARES_OPEN_SESSION`), релизы `v0.0.0.N` через теги и GitHub Actions,
+  процесса с сохранением сессии через `ARES_OPEN_SESSION`), TUI-поток пробной сборки (`/evolution`,
+  предложение перезапуска в новую пробную сборку после хода, стартовый выбор Accept/Test/Rework в пробной
+  версии), релизы `v0.0.0.N` через теги и GitHub Actions,
   проверка готовности Go SDK/исходников.
 - **Самоперенастройка**: инструмент `self_config` — агент по запросу пользователя меняет `agents.json`
   и глобальные настройки (13 разрешённых ключей) после валидации схемы и живой проверки моделей, с откатом
@@ -245,12 +248,13 @@ English).
   `https://opencode.ai/inference/go/openai/v1`, default
   model `kimi-k3`, static Go model snapshot); ARES sends `User-Agent: ares/<version>` and a stable
   `x-opencode-session: ses_<session>`.
-- **TUI**: fullscreen (pi-style) and line modes, 12 built-in commands — `/help` (commands and keys),
+- **TUI**: fullscreen (pi-style) and line modes, 13 built-in commands — `/help` (commands and keys),
   `/sessions` (list/search/switch/`new`/`import`, rename and delete), `/session` (details and management:
   `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`, `export`, `copy`), `/tree`, `/project`
   (multi-project toggle for the session), `/workspace` (named workspaces, directories, `favorite`),
   `/knowledge`, `/model`, `/thinking`, `/agent` (session agent picker and per-agent model/effort editing in
-  `agents.json`; also `Shift+Tab` in fullscreen), `/settings` (provider connect, "API keys",
+  `agents.json`; also `Shift+Tab` in fullscreen), `/evolution` (ARES evolution session: new in release,
+  recorded evolution session in a trial build), `/settings` (provider connect, "API keys",
   "Projects"/"Workspaces" registry managers, logout), `/quit`; old commands (`/new`, `/import`, `/login`,
   `/logout`, `/copy` etc.) print a hint with
   the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills.
@@ -272,7 +276,8 @@ English).
 - **Self-update**: `evolution/<feature>` branches, `self_*` tools, `self_trial` (state records `session_id`,
   `accepted_at`, `reworked_at`; core `Accept`/`Rework`/`Cleanup` merge/push/rebuild `bin/ares(.exe)`, rework
   and startup cleanup; smooth restart of the new process keeping the session via `ARES_OPEN_SESSION`),
-  `v0.0.0.N` releases via tags and GitHub Actions, Go SDK/sources readiness check.
+  TUI trial flow (`/evolution`, post-turn restart offer into a new trial build, trial startup choice
+  Accept/Test/Rework), `v0.0.0.N` releases via tags and GitHub Actions, Go SDK/sources readiness check.
 - **Self-reconfiguration**: the `self_config` tool lets an agent change `agents.json` and global settings
   (13 allowed keys) on user request after schema validation and a live model health probe, with rollback on
   failure; `plan`/`reviewer` may only `get`/`validate`; API keys are not managed.

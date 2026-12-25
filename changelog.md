@@ -5,6 +5,148 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-26 — TUI-поток пробной сборки: стартовый выбор Accept/Test/Rework, предложение перезапуска после хода и `/evolution`
+## 2026-12-26 — TUI trial flow: startup Accept/Test/Rework choice, post-turn restart offer and `/evolution`
+
+### Русский
+- **`/evolution` (13-я встроенная команда TUI)** (`internal/interfaces/tui/trial_ui.go`, `app.go`, `tui.go`,
+  `suggest.go`): `Immediate=true`, usage `/evolution`, desc `tui.cmd.evolution.desc`, `tui.help` перечисляет
+  13 команд. В release/рабочем запуске создаёт новую сессию «Эволюция АРЭС» (`ARES evolution`) с основной
+  ролью (`rt.Primary`), очищает транскрипт, переключается на неё без подтверждения и показывает
+  статус/блок-подсказку. В пробной сборке (`trial.Status(rootDir).RunningFrom == "trial"`) открывает
+  записанную в состоянии `session_id` сессию эволюции (primary-capable, транскрипт загружается,
+  `autoTitle=false`, статус/блок); отсутствующий/неверный/пустой id → локализованный блок ошибки
+  `tui.evolution.noSession` без создания новой сессии. Оба режима; во время хода — стандартный busy-статус,
+  ввод сохраняется.
+- **Стартовый выбор в пробной сборке** (фаза `built`/`running`): полноэкранный модальный select «Пробная
+  сборка (vX, ветка Y)» (пустые части версии/ветки опускаются; простой заголовок «Пробная сборка», если
+  нет ни версии, ни ветки) с безопасным порядком пунктов: «Тестировать» первым (по умолчанию;
+  Enter/Esc = Test, fuzzy `t`+Enter тоже Test), затем «Принять изменения (merge и push, пересборка,
+  перезапуск)» и «Отправить на доработку». Стартовый диалог имеет приоритет над предложением обновления;
+  откладывается только уже открытым диалогом (например, `--resume` пикером). Accept показывает «Применяю
+  изменения…» и вызывает `trial.Accept`: успех — плавный перезапуск в рабочий бинарник `bin/ares(.exe)` с
+  `ARES_OPEN_SESSION` = текущая сессия; ошибка — блок ошибки, диалог закрыт, остаёмся в пробной сборке.
+  Rework показывает «Применяю изменения…» и вызывает `trial.Rework`: вызванный из пробного бинарника он
+  ставит фазу `reworked` и оставляет тестовый бинарник (заметка `trial_kept`; бинарник и состояние
+  удаляются при следующем старте рабочего TUI через `trial.Cleanup`), успех — плавный перезапуск в
+  рабочий бинарник с `ARES_OPEN_SESSION` = сессия эволюции из состояния (`session_id`; если пусто —
+  текущая сессия); ошибка — блок, остаёмся. После ошибки Accept/Rework диалог закрыт, повтор только
+  перезапуском ARES. Построчный режим: после приветствия/открытия сессии печатает заголовок и `[1]
+  Accept changes (merge & push, rebuild, restart)  [2] Test  [3] Send for rework`, приглашение
+  `Choice [2]: ` и читает строку (пусто/`2`/иное → Test; `1`/`a`/`accept`; `3`/`r`/`rework`); при
+  неинтерактивном/пайповом stdin приглашение пропускается (печатается подсказка Test, ввод не
+  потребляется); успех Accept/Rework запрашивает перезапуск и завершает цикл ввода (CLI запускает новый
+  процесс); ошибки печатаются в stderr, цикл продолжается; стартовое приглашение при ошибке заново не
+  открывается.
+- **Предложение перезапуска после хода**: в рабочем полноэкранном TUI после завершения хода (нет диалога,
+  ход не идёт, нет выхода, запуск не из тестового бинарника), если `trial.Status(rootDir)` даёт фазу
+  `built` с валидной `BuiltAt` новее старта TUI и ещё не предложенной, показывается confirm «Пробная
+  сборка готова … Перезагрузиться на пробу?» (с версией/веткой, если известны). Yes — плавный перезапуск в
+  `bin/ares-trial(.exe)` с `ARES_OPEN_SESSION` = текущая сессия; No/Esc запоминается (та же сборка не
+  предлагается повторно; новый `BuiltAt` предлагается снова). Старые/равные `BuiltAt`, фаза `running`, невалидные метки и запуск из пробного
+  бинарника предложение не вызывают. В построчном режиме после хода печатается одноразовое уведомление
+  (без запроса).
+- **Реализация**: `internal/trial` экспортирует `TrialBinaryPath`/`ProductionBinaryPath`; `trial_ui.go`
+  содержит инъекции `trialStatusFn`/`trialAcceptFn`/`trialReworkFn`/`trialNowFn`, `trialPending`,
+  `takeNewTrialBuild`, `maybePromptTrialStartup`/`promptTrialStartupIfNeeded` (отложенный старт),
+  `trialAccept`/`trialRework`/`restartInto`, `maybeOfferTrialRestart` (вызывается из `finishTurn`),
+  `cmdEvolution`, `lineTrialStartupChoice`, `trialLineNotice`; поля `app.go` `startedAt`,
+  `lastOfferedBuiltAt`, `trialPrompted`; i18n-ключи `tui.cmd.evolution.desc`, `tui.evolution.*`,
+  `tui.dlg.trial.*`, `tui.trial.*`, `tui.restart.*`; `suggest.go` — 13 команд (`evolution` с
+  `Immediate=true`), `tui.go` — построчная обработка `/evolution` и стартовый выбор/уведомление.
+- **Тесты**: `internal/interfaces/tui/trial_ui_test.go` — `TestTrialStartupDialogAndTestChoice`,
+  `TestTrialStartupNotShownInProductionOrNone`, `TestTrialStartupAcceptSuccess`,
+  `TestTrialStartupAcceptFailure`, `TestTrialStartupReworkSuccess`,
+  `TestTrialStartupReworkFallbackSessionAndFailure`, `TestFullscreenTrialStartupEndToEnd`,
+  `TestTrialStartupDialogRussian`, `TestPostTurnOfferYesRestartsIntoTrial`, `TestPostTurnOfferNoNoRepeat`,
+  `TestPostTurnOfferOldBuildAndTrialNoOffer`, `TestEvolutionReleaseCreatesSession`,
+  `TestEvolutionTrialOpensRecordedSession`, `TestEvolutionLineMode`, `TestLineTrialStartupChoice`,
+  `TestLinePostTurnTrialNotice`, `TestTrialStartupDeferredWhileDialogOpen`,
+  `TestFullscreenTrialStartupDeferredAfterResumePicker`, `TestTrialTitlesPartialAndPlain`,
+  `TestLineTrialStartupNonInteractiveDoesNotConsumeInput`, `TestLinePostTurnOfferNewBuiltAtAgain`; обновлены
+  `suggest_test.go`/`instant_commands_test.go`/help-тесты (13 команд, 12 immediate) и
+  `TestAllBuiltinCommandsImplemented`.
+- **Документация**: `docs/en|ru/tui.md`, `docs/en|ru/evolution.md`, `docs/en|ru/cli-rpc.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md`.
+- **Пост-ревью**: в TUI-потоке Rework вызван из пробного бинарника — ставит фазу `reworked` и оставляет
+  бинарник (`trial_kept`), удаление при следующем старте рабочего TUI через `trial.Cleanup`; стартовый
+  диалог имеет приоритет над предложением обновления и откладывается только уже открытым диалогом
+  (например, `--resume`); после ошибки Accept/Rework в полноэкранном режиме диалог закрыт и повтор только
+  перезапуском ARES (как в line-режиме); порядок пунктов стартового диалога — Test первым (по умолчанию,
+  Enter/Esc/fuzzy `t`+Enter = Test), Accept, Rework; в line-режиме неинтерактивный/пайповый stdin
+  пропускает приглашение (подсказка Test, ввод не потребляется, `trialLineInteractiveFn`); простой/частичный
+  заголовок `trialDialogTitle`; новый `BuiltAt` предлагается снова (fullscreen и line). Тесты добавлены в
+  `trial_ui_test.go` (список — в разделе «Тесты» выше); доки синхронизированы.
+
+### English
+- **`/evolution` (13th built-in TUI command)** (`internal/interfaces/tui/trial_ui.go`, `app.go`, `tui.go`,
+  `suggest.go`): `Immediate=true`, usage `/evolution`, desc `tui.cmd.evolution.desc`, `tui.help` lists 13
+  commands. In a release/production run it creates a new "ARES evolution" session with the primary role
+  (`rt.Primary`), clears the transcript, switches to it without confirmation and shows a status/block hint.
+  In a trial build (`trial.Status(rootDir).RunningFrom == "trial"`) it opens the evolution session recorded
+  in the trial state (`session_id`; must exist and be primary-capable; transcript loaded, `autoTitle=false`,
+  status/block); a missing/invalid/empty id shows the localized error block `tui.evolution.noSession` and
+  creates no new session. Both modes; during a running turn the standard busy status is shown and input is
+  kept.
+- **Trial build startup choice** (phase `built`/`running`): fullscreen modal select "Trial build (vX, branch
+  Y)" (missing version/branch parts omitted; plain "Trial build" when neither is known) with safe item
+  order: Test first (default; Enter/Esc = Test, fuzzy `t`+Enter = Test), then Accept changes (merge & push,
+  rebuild, restart), then Send for rework. The startup dialog has priority over the update prompt and is
+  deferred only by an already open dialog (e.g. the `--resume` picker). Accept shows "Applying changes…"
+  and calls `trial.Accept`: success — smooth restart into the production binary `bin/ares(.exe)` with
+  `ARES_OPEN_SESSION` = current session; error — error block, dialog closed, stays in the trial. Rework
+  shows "Applying changes…" and calls `trial.Rework` (called from the trial binary it sets phase `reworked`
+  and keeps the trial binary — note `trial_kept`; binary/state are removed at the next production TUI
+  start by `trial.Cleanup`): success — smooth restart into production with `ARES_OPEN_SESSION` = the
+  evolution session from the trial state (`session_id`; current session when empty); error — error block,
+  stays. After an Accept/Rework error the dialog is closed and retry is only by restarting ARES. Line mode:
+  after the welcome/session open it prints the title and `[1] Accept changes (merge & push, rebuild,
+  restart)  [2] Test  [3] Send for rework`, prompts `Choice [2]: ` and reads one line (empty/`2`/other →
+  Test; `1`/`a`/`accept`; `3`/`r`/`rework`); with non-interactive/piped stdin the prompt is skipped (test
+  hint printed, input not consumed); Accept/Rework success requests the restart and exits the input loop
+  (the CLI launches the new process); errors go to stderr and the loop continues; the startup prompt is not
+  re-opened on error.
+- **Post-turn restart offer**: in the production fullscreen TUI after a turn finishes (no dialog, not
+  running, not quitting, not running from the trial binary), if `trial.Status(rootDir)` reports phase
+  `built` with a valid `BuiltAt` newer than the TUI start time and not yet offered, a confirm "Trial build
+  ready ... Restart into trial?" is shown (with version/branch when known). Yes — smooth restart into
+  `bin/ares-trial(.exe)` with `ARES_OPEN_SESSION` = current session; No/Esc is remembered (the same build is
+  not offered again; a newer `BuiltAt` is offered again). Old/equal `BuiltAt`, phase `running`, invalid timestamps and running from the trial
+  binary never trigger the offer. Line mode prints a one-time notice after the turn (no prompt).
+- **Implementation**: `internal/trial` exports `TrialBinaryPath`/`ProductionBinaryPath`; `trial_ui.go`
+  contains injections `trialStatusFn`/`trialAcceptFn`/`trialReworkFn`/`trialNowFn`, `trialPending`,
+  `takeNewTrialBuild`, `maybePromptTrialStartup`/`promptTrialStartupIfNeeded` (deferred startup),
+  `trialAccept`/`trialRework`/`restartInto`, `maybeOfferTrialRestart` (called from `finishTurn`),
+  `cmdEvolution`, `lineTrialStartupChoice`, `trialLineNotice`; `app.go` fields `startedAt`,
+  `lastOfferedBuiltAt`, `trialPrompted`; i18n keys `tui.cmd.evolution.desc`, `tui.evolution.*`,
+  `tui.dlg.trial.*`, `tui.trial.*`, `tui.restart.*`; `suggest.go` — 13 commands (`evolution` with
+  `Immediate=true`), `tui.go` — line-mode `/evolution`, startup choice and notice handling.
+- **Tests**: `internal/interfaces/tui/trial_ui_test.go` — `TestTrialStartupDialogAndTestChoice`,
+  `TestTrialStartupNotShownInProductionOrNone`, `TestTrialStartupAcceptSuccess`,
+  `TestTrialStartupAcceptFailure`, `TestTrialStartupReworkSuccess`,
+  `TestTrialStartupReworkFallbackSessionAndFailure`, `TestFullscreenTrialStartupEndToEnd`,
+  `TestTrialStartupDialogRussian`, `TestPostTurnOfferYesRestartsIntoTrial`, `TestPostTurnOfferNoNoRepeat`,
+  `TestPostTurnOfferOldBuildAndTrialNoOffer`, `TestEvolutionReleaseCreatesSession`,
+  `TestEvolutionTrialOpensRecordedSession`, `TestEvolutionLineMode`, `TestLineTrialStartupChoice`,
+  `TestLinePostTurnTrialNotice`, `TestTrialStartupDeferredWhileDialogOpen`,
+  `TestFullscreenTrialStartupDeferredAfterResumePicker`, `TestTrialTitlesPartialAndPlain`,
+  `TestLineTrialStartupNonInteractiveDoesNotConsumeInput`, `TestLinePostTurnOfferNewBuiltAtAgain`; updated
+  `suggest_test.go`/`instant_commands_test.go`/help tests (13 commands, 12 immediate) and
+  `TestAllBuiltinCommandsImplemented`.
+- **Docs**: `docs/en|ru/tui.md`, `docs/en|ru/evolution.md`, `docs/en|ru/cli-rpc.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md`.
+- **Post-review**: in the TUI flow Rework runs from the trial binary — it sets phase `reworked` and keeps
+  the trial binary (note `trial_kept`), removed at the next production TUI start by `trial.Cleanup`; the
+  startup dialog has priority over the update prompt and is deferred only by an already open dialog (e.g.
+  the `--resume` picker); after an Accept/Rework error in fullscreen the dialog is closed and retry is only
+  by restarting ARES (same limitation as line mode); startup dialog item order is Test first (default;
+  Enter/Esc/fuzzy `t`+Enter = Test), Accept, Rework; line-mode non-interactive/piped stdin skips the prompt
+  (test hint printed, input not consumed, `trialLineInteractiveFn`); plain/partial title via
+  `trialDialogTitle`; a newer `BuiltAt` is offered again (fullscreen and line). Tests added in
+  `trial_ui_test.go` (list in the "Tests" section above); docs synced.
+
+---
+
 ## 2026-12-26 — Ядро trial accept/rework/cleanup, плавный перезапуск и `ARES_OPEN_SESSION`
 ## 2026-12-26 — Trial accept/rework/cleanup core, smooth restart and `ARES_OPEN_SESSION`
 
