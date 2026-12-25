@@ -349,13 +349,14 @@
   | `groq` | openai | `https://api.groq.com/openai/v1` | llama-3.3-70b-versatile, llama-3.1-8b-instant (fast), deepseek-r1-distill-llama-70b (reasoning) | нужен (https://console.groq.com/keys) |
   | `mistral` | openai | `https://api.mistral.ai/v1` | mistral-large-latest, mistral-small-latest (fast), codestral-latest (code) | нужен (https://console.mistral.ai/api-keys) |
   | `xai` | openai | `https://api.x.ai/v1` | grok-3, grok-3-mini (fast), grok-4 | нужен (https://console.x.ai) |
+  | `opencode-go` | openai | `https://opencode.ai/inference/go/openai/v1` | kimi-k3 (по умолчанию, 1M ctx, thinking), kimi-k3.1-pro, kimi-k3.2-flash (fast), glm-5.4, glm-5.3, deepseek-v4.1-flash (fast), deepseek-v4-pro, claude-haiku-5-5 (fast), gpt-6-luna, minimax-m4, qwen3.8-max (smart), muse-ember-1.1 | нужен (https://opencode.ai/console; `OPENCODE_API_KEY` — рантайм-fallback через KeyEnv, не сохраняется в базу) |
   | `ollama` | openai | `http://localhost:11434/v1` | llama3.2, qwen2.5-coder, mistral | пропускается (ключ не нужен) |
   | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | пропускается (ключ не нужен) |
   | `custom` | openai | вводится вручную | вводится вручную | пропускается (ключ не нужен) |
 
   Шаги мастера: провайдер (список с base URL и подсказкой о ключе; или сразу провайдер из аргумента
   `/login deepseek`, неизвестный id — ошибка) → API-ключ (только для провайдеров с `NeedsKey=true`:
-  deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, а также провайдеров из `models.json`
+  deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, opencode-go, а также провайдеров из `models.json`
   с `needsKey: true` (по умолчанию true); у `ollama`/`lmstudio`/`custom` и провайдеров `models.json` с
   `needsKey: false` шаг пропускается; маскированный ввод: Enter (пусто) — ключ `apiKey` провайдера из
   `models.json`, если он непустой (тогда в той же транзакции `AI_API_KEY` и удаление `ARES_API_KEY`), иначе
@@ -372,7 +373,10 @@
   `ARES_PROVIDER` = API пресета, `ARES_BASE_URL`, `ARES_MODEL`; ключ — значение → `AI_API_KEY` и удаление
   `ARES_API_KEY`, `-` → удаление обоих ключей, Enter → ключ `apiKey` провайдера из `models.json` (если
   непустой) или без изменений; для провайдера с `needsKey: false` шаг ключа пропускается, но непустой
-  `apiKey` провайдера из `models.json` всё равно применяется в конце. К статусу «Подключено» добавляется и
+  `apiKey` провайдера из `models.json` всё равно применяется в конце.
+  Примечание: пустой ввод ключа оставляет текущий настроенный ключ (`AI_API_KEY`), поэтому при ранее
+  сохранённом ключе от другого провайдера используйте `-`, чтобы очистить его, или введите новый ключ;
+  env-fallback `OPENCODE_API_KEY` (`opencode-go`) используется только когда `AI_API_KEY` пуст. К статусу «Подключено» добавляется и
   предупреждение о переопределении роли, если оно есть. При активной сессии в её активную ветку пишется
   `model_change` с применёнными провайдером, моделью и base URL. Esc на любом шаге отменяет мастер целиком.
   Если `models.json` не удалось загрузить, показывается локализованная ошибка и мастер работает на встроенных

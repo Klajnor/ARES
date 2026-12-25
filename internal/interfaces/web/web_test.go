@@ -1248,6 +1248,61 @@ func TestSettingsGetAPI(t *testing.T) {
 	}
 }
 
+func TestSettingsKeyEnvHasKey(t *testing.T) {
+	settingsHasKey := func(body map[string]any, id string) (bool, bool) {
+		provs, _ := body["providers"].([]any)
+		for _, item := range provs {
+			p, _ := item.(map[string]any)
+			if p["id"] != id {
+				continue
+			}
+			has, _ := p["has_key"].(bool)
+			return has, true
+		}
+		return false, false
+	}
+
+	t.Setenv("OPENCODE_API_KEY", "")
+	env := newTestEnv(t, "en", defaultScripts())
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+	_, body := doJSON(t, http.MethodGet, srv.URL+"/api/settings", nil)
+	if has, ok := settingsHasKey(body, "opencode-go"); !ok || has {
+		t.Errorf("opencode-go has_key = %v (present=%v), want false", has, ok)
+	}
+
+	t.Setenv("OPENCODE_API_KEY", "oc_sk_web_secret")
+	rawResp, err := http.Get(srv.URL + "/api/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(rawResp.Body)
+	rawResp.Body.Close()
+	if rawResp.StatusCode != 200 {
+		t.Fatalf("GET /api/settings = %d %s", rawResp.StatusCode, raw)
+	}
+	if strings.Contains(string(raw), "oc_sk_web_secret") {
+		t.Errorf("secret leaked in settings response: %s", raw)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if has, ok := settingsHasKey(parsed, "opencode-go"); !ok || !has {
+		t.Errorf("opencode-go has_key from process env = %v (present=%v), want true", has, ok)
+	}
+
+	// Ключ в env рантайма (без process env) тоже даёт has_key.
+	t.Setenv("OPENCODE_API_KEY", "")
+	env2 := newTestEnvWithVars(t, "en", defaultScripts(), map[string]string{"OPENCODE_API_KEY": "oc_sk_runtime"})
+	srv2 := httptest.NewServer(NewServer(env2.rt).Handler())
+	defer srv2.Close()
+	_, body2 := doJSON(t, http.MethodGet, srv2.URL+"/api/settings", nil)
+	if has, ok := settingsHasKey(body2, "opencode-go"); !ok || !has {
+		t.Errorf("opencode-go has_key from runtime env = %v (present=%v), want true", has, ok)
+	}
+}
+
 func providerModels(t *testing.T, body map[string]any, id string) ([]string, bool) {
 	t.Helper()
 	provs, _ := body["providers"].([]any)

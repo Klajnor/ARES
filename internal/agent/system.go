@@ -714,6 +714,9 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		session = &created
 	}
 
+	// Стабильный x-opencode-session на весь запуск (включая авто-сжатие и субагентов).
+	ctx = withLLMSession(ctx, session.ID)
+
 	emit := func(event AgentEvent) {
 		s.eventMu.Lock()
 		defer s.eventMu.Unlock()

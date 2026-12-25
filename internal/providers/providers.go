@@ -20,15 +20,16 @@ type ModelInfo struct {
 
 // Provider — пресет LLM-провайдера.
 type Provider struct {
-	ID           string // slug: deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, ollama, lmstudio, custom
+	ID           string // slug: deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, opencode-go, ollama, lmstudio, custom
 	Name         string // отображаемое имя
 	API          string // ARES-провайдер: "openai" (OpenAI-совместимый) | "anthropic"
 	BaseURL      string // базовый URL по умолчанию
-	APIKey       string // разрешённый apiKey из models.json (не показывать в UI); пусто у встроенных
+	APIKey       string // явный apiKey из models.json (не показывать в UI); env-ключи резолвятся в рантайме по KeyEnv
 	DefaultModel string
 	Models       []ModelInfo
 	NeedsKey     bool   // false для локальных/без ключа
 	KeyHint      string // где получить ключ (URL), опционально
+	KeyEnv       string // имя env-переменной с ключом (резолвится в рантайме, не в Load)
 }
 
 var presets = []Provider{
@@ -149,6 +150,30 @@ var presets = []Provider{
 		KeyHint:  "https://console.x.ai",
 	},
 	{
+		ID:           "opencode-go",
+		Name:         "OpenCode Go",
+		API:          "openai",
+		BaseURL:      "https://opencode.ai/inference/go/openai/v1",
+		DefaultModel: "kimi-k3",
+		Models: []ModelInfo{
+			{ID: "kimi-k3", Desc: "1M ctx, thinking"},
+			{ID: "kimi-k3.1-pro"},
+			{ID: "kimi-k3.2-flash", Desc: "fast"},
+			{ID: "glm-5.4"},
+			{ID: "glm-5.3"},
+			{ID: "deepseek-v4.1-flash", Desc: "fast"},
+			{ID: "deepseek-v4-pro"},
+			{ID: "claude-haiku-5-5", Desc: "fast"},
+			{ID: "gpt-6-luna"},
+			{ID: "minimax-m4"},
+			{ID: "qwen3.8-max", Desc: "smart"},
+			{ID: "muse-ember-1.1"},
+		},
+		NeedsKey: true,
+		KeyHint:  "https://opencode.ai/console",
+		KeyEnv:   "OPENCODE_API_KEY",
+	},
+	{
 		ID:           "ollama",
 		Name:         "Ollama",
 		API:          "openai",
@@ -188,7 +213,7 @@ func cloneProvider(p Provider) Provider {
 }
 
 // Presets возвращает упорядоченный список пресетов:
-// deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, ollama, lmstudio, custom.
+// deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, opencode-go, ollama, lmstudio, custom.
 func Presets() []Provider {
 	out := make([]Provider, len(presets))
 	for i, p := range presets {
@@ -326,6 +351,7 @@ type providerFile struct {
 	API          string      `json:"api"`
 	BaseURL      string      `json:"baseUrl"`
 	APIKey       string      `json:"apiKey"`
+	KeyEnv       string      `json:"keyEnv"`
 	NeedsKey     *bool       `json:"needsKey"`
 	KeyHint      string      `json:"keyHint"`
 	DefaultModel string      `json:"defaultModel"`
@@ -390,7 +416,8 @@ func interpolateAPIKey(raw string) string {
 
 // Load читает опциональный <settingsDir>/models.json и накладывает его поверх Presets():
 // тот же id провайдера переопределяет поля встроенного; новые id добавляются перед "custom"
-// (отсортированы по id); "custom" остаётся последним. Нет файла → Presets(), nil.
+// (отсортированы по id); "custom" остаётся последним. Нет файла → копия Presets(), nil.
+// env-ключи по KeyEnv здесь не подставляются: это делает рантайм.
 func Load(settingsDir string) ([]Provider, error) {
 	list := Presets()
 	if strings.TrimSpace(settingsDir) == "" {
@@ -451,6 +478,9 @@ func Load(settingsDir string) ([]Provider, error) {
 			if ov.APIKey != "" {
 				p.APIKey = interpolateAPIKey(ov.APIKey)
 			}
+			if v := strings.TrimSpace(ov.KeyEnv); v != "" {
+				p.KeyEnv = v
+			}
 			if ov.NeedsKey != nil {
 				p.NeedsKey = *ov.NeedsKey
 			}
@@ -490,6 +520,7 @@ func Load(settingsDir string) ([]Provider, error) {
 			Models:       models,
 			NeedsKey:     needsKey,
 			KeyHint:      strings.TrimSpace(ov.KeyHint),
+			KeyEnv:       strings.TrimSpace(ov.KeyEnv),
 		})
 	}
 	if len(added) > 0 {

@@ -112,6 +112,14 @@ both languages (what is ported and what is not).
   `<settingsDir>/update-check.json` (TTL 12h, `skipped_tag`), `ARES_UPDATE_API_URL` overrides the API base;
   asset downloaded only after sha256 verification against `checksums.txt`; restart required after replacing
   the binary; git-based `self_*` evolution is unchanged. Details: [evolution user guide](docs/en/evolution.md).
+- LLM requests: every request sends `User-Agent: ares/<version>` (version without leading `v`, empty →
+  `ares/dev`) and a stable `x-opencode-session: ses_<sessionID>` per conversation (OpenCode Go requirement:
+  same id for compaction/branch summaries; subagents use their own `ses_<childID>`; ephemeral `--no-session`
+  runs use one random `ses_...` per run). Provider preset `opencode-go` (OpenCode Go, base URL
+  `https://opencode.ai/inference/go/openai/v1`, default `kimi-k3`) declares `KeyEnv: OPENCODE_API_KEY`
+  (`models.json` has `keyEnv`); `providers.Load` keeps `Provider.APIKey` explicit-only (no env resolution) —
+  `app.applyKeyEnv` in `New`/`PersistSettings` falls back to the env key at runtime when `Config.APIKey` is
+  empty (never written to `ares.db`/env). Details: [config user guide](docs/en/config.md) "OpenCode Go".
 - MCP: `<settingsDir>/mcp.json` (stdio servers: command/args/env/cwd/timeout); config/server errors are
   localized startup warnings (`Runtime.Warnings` → stderr), ARES continues without MCP or with the other
   servers; tools `mcp_<server>_<tool>` are available to all roles; child processes are closed on exit

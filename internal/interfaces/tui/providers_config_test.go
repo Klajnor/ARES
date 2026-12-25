@@ -107,6 +107,58 @@ func TestModelPickerCustomProviderFromModelsJSON(t *testing.T) {
 	}
 }
 
+// TestOpenCodeGoKeyEnvNotPersistedToDB: ключ opencode-go только из env
+// (OPENCODE_API_KEY) не пишется в БД настроек при /model и /login с пустым
+// вводом ключа; рантайм получает его из env через app.applyKeyEnv.
+func TestOpenCodeGoKeyEnvNotPersistedToDB(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "oc_sk_x")
+	a, env := newMenuApp(t)
+	env["OPENCODE_API_KEY"] = "oc_sk_x"
+	dir := env["ARES_HOME"]
+
+	a.runCommand(Command{Name: "model", Arg: "opencode-go/kimi-k3"})
+	if a.dlg != nil {
+		t.Fatalf("диалог не закрыт: %T", a.dlg)
+	}
+	if v, ok := dbValue(t, dir, "AI_API_KEY"); ok {
+		t.Errorf("AI_API_KEY persisted to DB after /model: %q", v)
+	}
+	for k, w := range map[string]string{
+		"ARES_PROVIDER": "openai",
+		"ARES_BASE_URL": "https://opencode.ai/inference/go/openai/v1",
+		"ARES_MODEL":    "kimi-k3",
+	} {
+		if v, ok := dbValue(t, dir, k); !ok || v != w {
+			t.Errorf("%s = %q, %v; want %q", k, v, ok, w)
+		}
+	}
+	if a.rt.Config.APIKey != "oc_sk_x" {
+		t.Errorf("rt.Config.APIKey = %q, want oc_sk_x", a.rt.Config.APIKey)
+	}
+
+	// /login opencode-go с пустым вводом ключа не копирует env-ключ в БД.
+	a.runCommand(Command{Name: "login", Arg: "opencode-go"})
+	in := openInputDialog(t, a)
+	if !in.masked {
+		t.Error("ввод API-ключа должен быть маскирован")
+	}
+	a.handleKey(kKind(term.KeyEnter)) // пусто → без записи ключа
+	a.handleKey(kKind(term.KeyEnter)) // base URL пресета
+	pickValue(t, a, "kimi-k3")
+	if a.dlg != nil {
+		t.Fatalf("диалог не закрыт: %T", a.dlg)
+	}
+	if v, ok := dbValue(t, dir, "AI_API_KEY"); ok {
+		t.Errorf("AI_API_KEY persisted to DB after /login: %q", v)
+	}
+	if _, ok := dbValue(t, dir, "ARES_API_KEY"); ok {
+		t.Error("ARES_API_KEY must not be written")
+	}
+	if a.rt.Config.APIKey != "oc_sk_x" {
+		t.Errorf("rt.Config.APIKey after /login = %q, want oc_sk_x", a.rt.Config.APIKey)
+	}
+}
+
 // TestLoginCustomProviderAPIKey: /login с провайдером из models.json —
 // пустой ввод ключа берёт provider.APIKey, «-» очищает оба алиаса,
 // непустой ввод перекрывает ключ провайдера.

@@ -11,7 +11,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `llm_timeout`.
 - **LLM providers**: OpenAI-compatible API (`openai`: DeepSeek, OpenAI, Ollama, any URL) and Anthropic
   Messages API (`anthropic`). TUI presets: DeepSeek, OpenAI, Anthropic, OpenRouter,
-  Google Gemini (OpenAI-compatible endpoint), Groq, Mistral, xAI (Grok), Ollama, LM Studio and `custom`;
+  Google Gemini (OpenAI-compatible endpoint), Groq, Mistral, xAI (Grok), OpenCode Go, Ollama, LM Studio and
+  `custom`;
   custom providers and models are added via the optional `<settings dir>/models.json` (see below).
   The API key is optional: without it requests go with no auth header (Ollama
   and local endpoints). Model selection: `ARES_MODEL` (default `deepseek-flash`), per-role env,
@@ -166,7 +167,8 @@ for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARE
 `ARES_SRC_DIR` (`<settings dir>/src`, i.e.
 `~/.ares/src`), `ARES_SRC_URL` (git URL/local path of the ARES sources repository), `ARES_GO_SDK_DIR` (parent
 of `go/` for the Go SDK; defaults to the settings dir, i.e. the SDK goes into `~/.ares/go`), `ARES_GO_DL_URL`,
-`ARES_GO_NO_PATH`, `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists,
+`ARES_GO_NO_PATH`, `OPENCODE_API_KEY` (OpenCode Go key: runtime fallback via the `opencode-go` preset
+`KeyEnv` when `AI_API_KEY`/`ARES_API_KEY` is empty; not copied into `ares.db`/env), `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists,
 see below), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI startup update check; default on),
 `ARES_UPDATE_API_URL` (GitHub API base for update checks; default `https://api.github.com`; see
 [evolution.md](evolution.md), "Self-update from GitHub releases").
@@ -195,6 +197,45 @@ empty). Explicit selection is not restricted: `/model <arg>`, `--model`, role mo
 flag (`run`/`tui`/`web`/`rpc`) overrides the variable for the process and is kept after settings changes; see
 [cli-rpc.md](cli-rpc.md), "Extra flags".
 
+### OpenCode Go
+`opencode-go` is a preset for the OpenCode Go subscription from the OpenCode Console
+(https://opencode.ai/console/go; key hint https://opencode.ai/console): API `openai`, OpenAI-compatible
+Chat Completions base URL `https://opencode.ai/inference/go/openai/v1` (the gateway translates every Go text
+model to the requested API family; an Anthropic-compatible alternative base URL
+`https://opencode.ai/inference/go/anthropic` can be set via a `models.json` override), default model
+`kimi-k3`. The bundled model list is a static snapshot of popular Go models (first `kimi-k3`, then
+`kimi-k3.1-pro`, `kimi-k3.2-flash`, `glm-5.4`, `glm-5.3`, `deepseek-v4.1-flash`, `deepseek-v4-pro`,
+`claude-haiku-5-5`, `gpt-6-luna`, `minimax-m4`, `qwen3.8-max`, `muse-ember-1.1`); the live list at
+https://opencode.ai/inference/go/v1/models changes over time — override or add models via `models.json`.
+The preset declares `KeyEnv: "OPENCODE_API_KEY"` (metadata; `providers.Load` does not copy it into
+`Provider.APIKey`). At runtime the key is resolved by `applyKeyEnv` in `app.New` / `PersistSettings`: when the
+effective `AI_API_KEY`/`ARES_API_KEY` is empty and the provider matched for the current config has `KeyEnv`
+set and that environment variable is non-empty, the env key is used for requests (all interfaces: `run`,
+`rpc`, `tui`, `web`; role fallback uses `AI_API_KEY`) WITHOUT writing it into `ares.db` or the process env.
+Selecting the `opencode-go` preset/model in the TUI (`/model`, `/login` with an empty key input) does not
+persist `OPENCODE_API_KEY` into `AI_API_KEY` — the DB only gets a key when a `models.json` explicit `apiKey`
+exists or the user types one. Rotating `OPENCODE_API_KEY` in the environment takes effect on the next
+start/reload. The key can alternatively be set via `/login` or `AI_API_KEY`.
+Limitation: `applyKeyEnv` matches only the global config provider/base URL (`cfg.Provider`/`cfg.BaseURL`),
+not role-level overrides (`roles.json` / `ARES_<ROLE>_*`); if a role overrides provider/base URL to
+`opencode-go` while the global config points elsewhere, `OPENCODE_API_KEY` is not applied — use `AI_API_KEY`
+or `ARES_<ROLE>_API_KEY` (or `api_key_env` in `roles.json`).
+Subscription plans (Go $10/mo, Go Plus, Go Teams; the shared monthly allowance with 5-hour = 20% and weekly
+= 50% windows — see the Console/docs). Authentication: `Authorization: Bearer <Console API key oc_sk_...>`.
+
+Client requirements ARES follows (required by OpenCode Go for routing/prompt caching):
+- `User-Agent: ares/<version>` on all LLM requests (all providers; version from `buildinfo.Version` without
+  the leading `v`, empty → `ares/dev`);
+- stable `x-opencode-session: ses_<session>` per conversation — the same id for compaction and branch
+  summaries of the session; subagents use their own `ses_<childID>`; ephemeral runs (`--no-session`) get a
+  random `ses_...` that stays stable for the run.
+
+Error notes: 401 — invalid/expired key; 403 `EntitlementError` ("OpenCode Go subscription required") when
+the workspace has no active Go subscription; free-tier chat models return 403 for third-party clients (use
+paid/Go models); workspace privacy/region settings may restrict some models (Global region / training
+opt-in — set in the Console). Usage/limits endpoint: `https://opencode.ai/inference/go/v1/usage` (not used
+by ARES).
+
 ### Roles (`roles.json`)
 Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) → `<settings dir>/roles.json`
 → `<ARES_DATA_DIR>/roles.json`; no file → built-in defaults. Role fields: `description`, `provider`, `model`,
@@ -219,6 +260,7 @@ Schema:
       "api": "openai",
       "baseUrl": "http://127.0.0.1:9999/v1",
       "apiKey": "$MY_PROXY_KEY",
+      "keyEnv": "MY_PROXY_KEY",
       "needsKey": true,
       "keyHint": "https://proxy.example/keys",
       "defaultModel": "m1",
@@ -236,14 +278,17 @@ Schema:
 
 Provider fields: `name` (display name; defaults to the id for a new provider), `api` (`openai` |
 `anthropic`; empty for a new provider → `openai`, empty for a built-in override keeps the built-in value),
-`baseUrl`, `apiKey` (the provider key; never shown in the UI), `needsKey` (defaults to `true` for a new
+`baseUrl`, `apiKey` (the provider key; never shown in the UI), `keyEnv` (optional environment variable name —
+metadata like the built-in `KeyEnv`: the runtime reads that env var as a fallback key when no explicit key is
+configured; it is not copied into `Provider.APIKey` by `providers.Load`, an explicit `apiKey` wins and a
+`keyEnv`-derived key is never written to `ares.db`/env by menu selection), `needsKey` (defaults to `true` for a new
 provider; overrides the built-in value only when present), `keyHint` (where to get the key), `defaultModel`,
 `models` (`[{"id", "desc"}]`; entries with an empty `id` are skipped, `desc` is trimmed).
 
 Merge and validation rules:
 - provider id — `^[a-z0-9][a-z0-9_-]{0,63}$` (lowercase Latin letters, digits, `_`, `-`; up to 64 chars);
 - the same id as a built-in preset overrides only the provided non-empty fields (`name`, `api`, `baseUrl`,
-  `apiKey`, `keyHint`, `defaultModel`); `needsKey` only when present; a non-empty `models` replaces the
+  `apiKey`, `keyEnv`, `keyHint`, `defaultModel`); `needsKey` only when present; a non-empty `models` replaces the
   built-in list, empty/missing keeps it; the remaining built-in fields are preserved;
 - a new id requires a non-empty `baseUrl`; new providers are appended after the built-ins and before
   `custom`, sorted by id; `custom` always stays last; `name` defaults to the id, `api` to `openai`,
@@ -257,6 +302,14 @@ Merge and validation rules:
 `apiKey` interpolation happens when the file is loaded: `$NAME` and `${NAME}` (`NAME` —
 `[A-Za-z_][A-Za-z0-9_]*`) are replaced with the process environment variable value, `$$` becomes a literal
 `$`, a missing variable gives an empty string; malformed `${…}`/`$1` and a lone `$` stay as-is.
+`keyEnv` is metadata: `providers.Load` does not fill `Provider.APIKey` from it (`Provider.APIKey` holds only
+an explicit `models.json` `apiKey`, interpolated at load). The runtime resolves it: `config.LoadConfig` reads
+`AI_API_KEY`/`ARES_API_KEY`; then `app.New` and `PersistSettings` call `applyKeyEnv` — if `Config.APIKey` is
+empty and the provider matched by `providers.MatchIn(providers.Load(settingsDir), cfg.Provider,
+cfg.BaseURL)` has `KeyEnv` set and that env var is non-empty, the key is used at runtime across all interfaces
+(`run`, `rpc`, `tui`, `web`) without writing it to `ares.db` or env. An explicit/interpolated `apiKey`
+always wins; rotating the env variable takes effect on the next start/reload. The web settings `has_key`
+flag is true when the provider has an explicit `apiKey` OR its `keyEnv` env var is non-empty at runtime.
 
 How `apiKey` reaches the settings:
 - `/model`: picking a model/provider in the picker or `/model [preset/]model` where the selected (or current

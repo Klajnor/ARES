@@ -203,12 +203,20 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 (fallback to globals; custom roles use `ARES_<UPPER_NAME>_*`), `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887),
 `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
+`OPENCODE_API_KEY` (OpenCode Go key: runtime fallback for the `opencode-go` preset via `KeyEnv` /
+`app.applyKeyEnv` when `AI_API_KEY`/`ARES_API_KEY` is empty — not copied into `ares.db`/env; see
+[config.md](config.md) "OpenCode Go"; alternatively set the key via `/login` or `AI_API_KEY`),
 `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists — TUI `/model` picker,
 `/login` model step, web settings; the CLI `--models <list>` overrides it for the process and survives
 `PersistSettings`; explicit `/model <arg>`/`--model`/role models are unaffected; matching rules in
 [config.md](config.md) "Scoped model lists"), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI
 startup update check; default on), `ARES_UPDATE_API_URL` (GitHub API base for update checks; default
 `https://api.github.com`; see [evolution.md](evolution.md)).
+LLM request headers: `User-Agent: ares/<version>` on every LLM request (all providers; version from
+`buildinfo.Version` without leading `v`, empty → `ares/dev`) and a stable `x-opencode-session:
+ses_<sessionID>` per conversation (OpenCode Go requirement: the same id covers the run, auto-compaction and
+compaction/branch summaries; subagents use their own `ses_<childID>`; ephemeral `--no-session` runs get a
+random `ses_...` stable for the run).
 `ARES_QUEUE_MODE` (`queue` default | `steer` — fullscreen TUI message submission while a turn runs; stored
 in `ares.db`, toggled and persisted by Ctrl+Enter in the TUI; unknown → `queue`),
 `ARES_TOOL_EXECUTION` (`parallel` default | `sequential` — tool batch execution mode; unknown → `parallel`;

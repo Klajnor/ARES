@@ -86,7 +86,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `Options.ScopedModels` → `config.ParseScopedModels(strings.Join(..., ","))` → overrides
   `cfg.ScopedModels` (env `ARES_SCOPED_MODELS`) when non-empty, stored in `Runtime.ScopedModelsOverride` and
   re-applied in `PersistSettings` after config reload (so the CLI `--models` override survives settings
-  changes); MCP wiring in `New` (`mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)` after
+  changes); `applyKeyEnv` in `New` and `PersistSettings`: `config.LoadConfig` still reads
+  `AI_API_KEY`/`ARES_API_KEY`; if `Config.APIKey` is empty and the provider matched by
+  `providers.MatchIn(providers.Load(settingsDir), cfg.Provider, cfg.BaseURL)` has `KeyEnv` set and that env
+  var is non-empty, the env key is used at runtime for requests (all interfaces: `run`, `rpc`, `tui`, `web`;
+  role fallback uses `Config.APIKey`) without writing it into `ares.db` or the process env; an explicit key
+  (DB/env or `models.json` `apiKey`) wins, rotating the env var takes effect on the next start/reload;
+  selecting the preset/model in the TUI (`/model`, `/login` with an empty key input) does not persist the
+  `KeyEnv` env key into `AI_API_KEY` (the DB gets a key only from a `models.json` explicit `apiKey` or a
+  typed one); MCP wiring in `New` (`mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)` after
   `BuildTools` and before `roles.Load`; a config error adds localized `mcp.warn.config` (redacted +
   `security.MaskURLs`) to `Runtime.Warnings` and continues without MCP; per-server failures become
   `mcp.warn.server` (`MCP: …`) warnings while other servers keep loading; MCP tools are appended to the tool
@@ -438,7 +446,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `snapshotLocked()`), unlocks, then responds with `settingsResponse(s.settingsSnapshot())`.
   `settingsResponse(snap)`: `{provider, model, base_url (security.MaskURL), reasoning_effort, primary,
   preset_id, providers: [{id, name, api, base_url (MaskURL), default_model, needs_key, has_key
-  (Provider.APIKey != ""; keys are never returned), models: [{id, desc}]}], models_error?}` — `preset_id` is
+  (true when the provider has an explicit `APIKey` OR its `KeyEnv` env var is non-empty at runtime; keys
+  are never returned), models: [{id, desc}]}], models_error?}` — `preset_id` is
   `providers.MatchIn(list, snap.roleProvider, snap.roleBaseURL).ID` or `""` when unmatched; the picker list
   comes from `providers.Load(settingsDir)`, skipping `custom` and empty `BaseURL`; each provider's `models` is
   filtered by `providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)` (order preserved; the provider entry
@@ -662,14 +671,34 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   minimal/low/medium/high/xhigh/max); omitted when unset.
   Timeout: per-request timeout (including body read) comes from the resolved role (`llm_timeout`, seconds,
   default 120; `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `roles.json`).
+  Headers: `Client.UserAgent` (optional test override; empty → `defaultUserAgent()` = `ares/<version>` from
+  `buildinfo.Version` with leading `v`/`V` stripped, empty → `ares/dev`); `WithSessionID(ctx, id)` /
+  `SessionIDFromContext(ctx)` attach a stable conversation id; `doPost` (shared by OpenAI and Anthropic,
+  sync and streaming) sets `User-Agent` after all provider headers (always `ares/<version>`) and sets
+  `x-opencode-session` from the context unless the request header already has it (OpenCode Go requirement).
+  Tests: `internal/llm/headers_test.go` (`TestDefaultUserAgent`, `TestWithSessionIDContext` — empty/blank
+  ignored, trimmed value, nested override, empty replacement keeps inner; `TestUserAgentAndSessionHeaderAllRequests`
+  — UA and `x-opencode-session` on OpenAI Chat/ChatStream and Anthropic Chat, session header absent without
+  context; `TestUserAgentOverridesAndDevDefault` — empty version → `ares/dev`, explicit `Client.UserAgent`
+  override, a provider headers-map `User-Agent` cannot override it; `TestSessionHeaderExplicitNotOverwritten`
+  — an explicit `x-opencode-session` in request headers is not replaced by the context id;
+  `TestAnthropicStreamHeaders` — Anthropic `ChatStream` sends UA and session header).
 - `internal/providers/` — pure preset data for the TUI menu/pickers: order `deepseek`, `openai`, `anthropic`,
-  `openrouter`, `google`, `groq`, `mistral`, `xai`, `ollama`, `lmstudio`, `custom` (`ID`, display `Name`, ARES
-  `API` = `openai`|`anthropic`, `BaseURL`, `APIKey` — resolved `apiKey` from `models.json`, empty for
-  built-ins, never shown in UI — `DefaultModel`, `Models` (`ModelInfo{ID, Desc}`), `NeedsKey`, `KeyHint`);
-  `Presets()` returns a copy in order, `Find(id)` (case-insensitive), `Match`/`MatchIn(list, api, baseURL)`
+  `openrouter`, `google`, `groq`, `mistral`, `xai`, `opencode-go`, `ollama`, `lmstudio`, `custom` (`ID`,
+  display `Name`, ARES
+  `API` = `openai`|`anthropic`, `BaseURL`, `APIKey` — only an explicit/interpolated `apiKey` from
+  `models.json` (never filled from env; empty for built-ins, never shown in UI) — `DefaultModel`, `Models`
+  (`ModelInfo{ID, Desc}`), `NeedsKey`, `KeyHint`, `KeyEnv` — env var name as metadata for the runtime
+  `applyKeyEnv` fallback); the `opencode-go` preset:
+  `Name: "OpenCode Go"`, `API: "openai"`, `BaseURL:
+  "https://opencode.ai/inference/go/openai/v1"`, `DefaultModel: "kimi-k3"`, `NeedsKey: true`, `KeyHint:
+  "https://opencode.ai/console"`, `KeyEnv: "OPENCODE_API_KEY"`, static 12-model snapshot (kimi-k3 first, then
+  kimi-k3.1-pro, kimi-k3.2-flash, glm-5.4, glm-5.3, deepseek-v4.1-flash, deepseek-v4-pro, claude-haiku-5-5,
+  gpt-6-luna, minimax-m4, qwen3.8-max, muse-ember-1.1 with brief descs);
+  `Presets()` returns a copy in order (static, no env resolution), `Find(id)` (case-insensitive), `Match`/`MatchIn(list, api, baseURL)`
   (case-insensitive, trailing `/` ignored, empty URL and `custom` never match), `ModelsFor`/
   `ModelsForIn(list, api, baseURL)`. `Load(settingsDir)` reads the optional `<settingsDir>/models.json`
-  (`{"providers": {<id>: {name, api, baseUrl, apiKey, needsKey, keyHint, defaultModel, models: [{id, desc}]}}}`;
+  (`{"providers": {<id>: {name, api, baseUrl, apiKey, keyEnv, needsKey, keyHint, defaultModel, models: [{id, desc}]}}}`;
   empty/whitespace settingsDir or a missing file → `Presets()`; `{}` / empty `providers` / top-level `null`
   → `Presets()` (no error; `json.Unmarshal` of `null` yields the zero struct); invalid JSON syntax or a
   non-object top level, e.g. an array, → error; unknown JSON fields ignored): validation — id regex
@@ -677,17 +706,25 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   only `openai`|`anthropic` (empty allowed: a new provider defaults to `openai`, a built-in override keeps
   its API), a new provider requires a non-empty `baseUrl`; invalid JSON/read error/bad id/bad api/missing
   baseUrl → error (no partial list). Same id as a built-in: only provided non-empty `name`/`api`/`baseUrl`/
-  `apiKey`/`keyHint`/`defaultModel` override (empty keeps the built-in), `needsKey` (`*bool`) only when
+  `apiKey`/`keyEnv`/`keyHint`/`defaultModel` override (empty keeps the built-in), `needsKey` (`*bool`) only when
   present, a non-empty `models` (trimmed ids, empty ids skipped, trimmed desc) replaces the built-in list,
   empty/missing keeps it. New ids are appended after the built-ins and before `custom` (sorted by id;
   `custom` always last; `name` defaults to id, `api` → `openai`, `needsKey` defaults to `true`, fields
   trimmed). `apiKey` is interpolated at load via `interpolateAPIKey`: `$NAME`/`${NAME}`
   (`[A-Za-z_][A-Za-z0-9_]*`) from the process env (`os.Getenv`; missing → empty), `$$` → literal `$`,
-  malformed `${…}`/`$1`/lone `$` kept as-is. Lookup data only, not a live model catalog. Scoped models:
+  malformed `${…}`/`$1`/lone `$` kept as-is. `Load` does NOT resolve `KeyEnv`/`keyEnv` into `Provider.APIKey`
+  (no `os.Getenv` in the providers package; `KeyEnv`/`keyEnv` are metadata; the runtime resolves them in
+  `app.applyKeyEnv`); an explicit or interpolated `apiKey` always wins. Lookup data
+  only, not a live model catalog. Scoped models:
   `matchWild(pattern, s)` (`*` — any runes including `/`, `?` — one rune, case-insensitive),
   `InScope(patterns, providerID, modelID)` (empty/all-empty patterns → true; a pattern with `/` is matched
   against `<providerID>/<modelID>`, without `/` against `modelID` only), `FilterModels(patterns, providerID,
-  models)` (keeps order, returns a fresh slice or nil).
+  models)` (keeps order, returns a fresh slice or nil). Tests: `internal/providers/providers_test.go`
+  (`TestPresetsOrderedUniqueAndComplete`, `TestOpenCodeGoPreset` — fields/base URL/kimi-k3/KeyEnv/KeyHint,
+  `TestFind`, `TestMatchNormalizesAndRejectsUnknown`, `TestModelsFor`, `TestDefaultsMatchARESDefaults`),
+  `internal/providers/load_test.go` (`TestNewPresetsSanity`, `TestLoadMissingFileEqualsPresets`,
+  `TestLoadOverridesBuiltin` incl. `keyEnv` merge, `TestLoadAPIKeyInterpolation`, `TestLoadReturnsFreshCopy`,
+  `keyEnv` tests showing `Load` keeps `Provider.APIKey` unchanged/empty and preserves `KeyEnv` metadata).
 - `internal/roles/` — configurable roles: built-in defaults (tools, prompts, delegation), `roles.json`
   loading/merging/validation, per-role tool selection, default system prompts (EN primary, RU translation;
   custom `system_prompt` is never translated) + runtime context block. `RoleConfig.ToolsRestricted` is an
@@ -764,6 +801,16 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `EventError` and returns the error; skipped on chat error, canceled ctx and terminate-all batches (early
   finish unchanged); `length` recovery `continue`s before `FinishTurn`, so the hook is not called for that
   partial turn,
+  `session_header.go` (`sessionHeaderID(sessionID)` = `ses_<sessionID>`, empty id → `ses_<32 hex random>`
+  generated once; `withLLMSession(ctx, sessionID)` → `llm.WithSessionID(ctx, sessionHeaderID(...))`; `Run`
+  wraps the context once after resolving/creating the session, so `RunAgent`, auto-compaction, the
+  `RecoverOverflow` → `CompactSession` path and ephemeral runs (`--no-session`, empty id → one random
+  `ses_...` stable for the run) share the same `x-opencode-session`; a delegate child `Run` wraps the
+  context again with its own child session id; `CompactSession` and `SwitchBranch` summaries also call
+  `withLLMSession` for a non-empty session id; tests: `internal/agent/session_header_test.go`
+  `TestLLMSessionHeaderNormalSession`, `TestLLMSessionHeaderEphemeralRunStable`,
+  `TestLLMSessionHeaderDelegateChild`, `TestLLMSessionHeaderCompaction`,
+  `TestLLMSessionHeaderBranchSummary`),
   `system.go` (`AgentSystem`, delegate, subagent sessions, dynamic max steps/provider/model per role; runs
   `maybeAutoCompact` before a turn; session-level overrides: `applySessionSettings(rc, sessionID)` reads
   `Storage.ActiveSessionSettings` (latest `model_change`/`thinking_level_change` on the active branch) and

@@ -17,6 +17,7 @@ import (
 	"ares/internal/config"
 	"ares/internal/i18n"
 	"ares/internal/mcp"
+	"ares/internal/providers"
 	"ares/internal/roles"
 	"ares/internal/security"
 	"ares/internal/settings"
@@ -110,6 +111,25 @@ func ResolveTaskFile(raw, workspace, lang string) (string, error) {
 		lang = i18n.Lang()
 	}
 	return resolveTaskFile(raw, workspace, i18n.Normalize(lang))
+}
+
+// applyKeyEnv подставляет cfg.APIKey из env-переменной KeyEnv провайдера, если ключ не задан явно.
+// Ключ живёт только в рантайме и не пишется в БД настроек.
+func applyKeyEnv(cfg *config.Config, env map[string]string, settingsDir string) {
+	if cfg == nil || strings.TrimSpace(cfg.APIKey) != "" {
+		return
+	}
+	list, err := providers.Load(settingsDir)
+	if err != nil {
+		return
+	}
+	p, ok := providers.MatchIn(list, cfg.Provider, cfg.BaseURL)
+	if !ok || p.KeyEnv == "" {
+		return
+	}
+	if key := strings.TrimSpace(env[p.KeyEnv]); key != "" {
+		cfg.APIKey = key
+	}
 }
 
 func resolveTaskFile(raw, workspace, lang string) (string, error) {
@@ -210,6 +230,7 @@ func New(opts Options) (*Runtime, error) {
 		settingsDir = config.SettingsDir(rootDir, env)
 	}
 	cfg := config.LoadConfig(env, settingsDir)
+	applyKeyEnv(&cfg, env, settingsDir)
 	var scopedOverride []string
 	if len(opts.ScopedModels) > 0 {
 		scopedOverride = config.ParseScopedModels(strings.Join(opts.ScopedModels, ","))
@@ -428,6 +449,7 @@ func (r *Runtime) PersistSettings(updates map[string]string, deletes []string) e
 		env[k] = v
 	}
 	cfg := config.LoadConfig(env, r.SettingsDir)
+	applyKeyEnv(&cfg, env, r.SettingsDir)
 	// --models перекрывает ARES_SCOPED_MODELS и после перезагрузки настроек (override живёт в процессе).
 	if len(r.ScopedModelsOverride) > 0 {
 		cfg.ScopedModels = append([]string(nil), r.ScopedModelsOverride...)

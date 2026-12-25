@@ -5,6 +5,105 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Провайдер OpenCode Go и заголовки LLM-запросов
+## 2026-12-25 — OpenCode Go provider and LLM request headers
+
+### Русский
+- **Пресет `opencode-go`** (`internal/providers/providers.go`): подписка OpenCode Go — `Name: "OpenCode Go"`,
+  API `openai`, base URL `https://opencode.ai/inference/go/openai/v1`, модель по умолчанию `kimi-k3`,
+  `NeedsKey: true`, `KeyHint: "https://opencode.ai/console"`, `KeyEnv: "OPENCODE_API_KEY"`, статичный снимок
+  из 12 Go-моделей (kimi-k3 первой, затем kimi-k3.1-pro, kimi-k3.2-flash, glm-5.4, glm-5.3,
+  deepseek-v4.1-flash, deepseek-v4-pro, claude-haiku-5-5, gpt-6-luna, minimax-m4, qwen3.8-max,
+  muse-ember-1.1). Порядок пресетов: после `xai`, перед `ollama`.
+- **`KeyEnv` и `models.json` `keyEnv`**: у `Provider` появилось поле `KeyEnv`, у записей `models.json` —
+  необязательное поле `keyEnv` (те же правила слияния, что у встроенных полей); это метаданные — `Load` не
+  подставляет env-ключ в `Provider.APIKey` (там только явный `apiKey` из `models.json`, интерполированный
+  при загрузке; явный ключ важнее). Ключ разрешается в рантайме: `app.New` и `PersistSettings` вызывают
+  `applyKeyEnv` — если `Config.APIKey` пуст, а у провайдера, сопоставленного через
+  `providers.MatchIn(providers.Load(settingsDir), cfg.Provider, cfg.BaseURL)`, задан `KeyEnv` и переменная
+  окружения непуста, ключ используется для запросов (все интерфейсы) без записи в `ares.db`/env; выбор
+  `opencode-go` в `/model`/`/login` с пустым вводом ключа не сохраняет `OPENCODE_API_KEY` в `AI_API_KEY`;
+  ротация переменной действует со следующего запуска/перезагрузки; `has_key` в веб-`GET /api/settings`
+  истинен при явном `apiKey` или непустой env-переменной `keyEnv`.
+- **Заголовки LLM-запросов** (`internal/llm/client.go`): `Client.UserAgent` (переопределение для тестов) и
+  `defaultUserAgent()` = `ares/<версия>` из `buildinfo.Version` без ведущей `v`/`V` (пусто → `ares/dev`);
+  `WithSessionID`/`SessionIDFromContext`; `doPost` (общий для OpenAI и Anthropic, sync и stream) всегда
+  ставит `User-Agent` после заголовков провайдера и выставляет `x-opencode-session` из контекста, если он
+  ещё не задан (требование OpenCode Go для маршрутизации/кэша промптов).
+- **Привязка сессии к запросам** (`internal/agent/session_header.go`, `system.go`, `compaction.go`,
+  `branch.go`): `sessionHeaderID` = `ses_<sessionID>` (пустой id → случайный `ses_<32 hex>`);
+  `withLLMSession`; `Run` оборачивает контекст один раз после создания/выбора сессии (покрывает `RunAgent`,
+  авто-сжатие, восстановление переполнения и эфемерные прогоны `--no-session` — один случайный
+  `ses_...` на прогон); субагент в своём `Run` получает собственный `ses_<childID>`; `CompactSession` и
+  `SwitchBranch` (сводка ветки) также привязывают id сессии.
+- **i18n/справка и `.env.example`**: закомментированная `OPENCODE_API_KEY=` с пояснением.
+- **Тесты**: `internal/providers/providers_test.go` (`TestOpenCodeGoPreset`,
+  `TestPresetsOrderedUniqueAndComplete`), `internal/providers/load_test.go` (`TestLoadDoesNotResolveKeyEnv`
+  — `Load` не подставляет env-ключ в `APIKey`, `KeyEnv` остаётся метаданными, `TestLoadKeyEnvMergeAndExplicitAPIKey`
+  — слияние `keyEnv` и приоритет явного `apiKey`, `TestLoadCustomProviderKeyEnv`, `TestLoadReturnsFreshCopy`),
+  `internal/app/keyenv_test.go` (`TestKeyEnvResolvesOpenCodeGo`, `TestKeyEnvExplicitAIAPIKeyWins`,
+  `TestKeyEnvProviderMismatchLeavesKeyEmpty`, `TestKeyEnvModelsJSONCustomProvider`,
+  `TestKeyEnvSurvivesPersistSettings`), web `TestSettingsKeyEnvHasKey`, TUI
+  `TestOpenCodeGoKeyEnvNotPersistedToDB`; `internal/llm/headers_test.go` (`TestDefaultUserAgent`,
+  `TestWithSessionIDContext`, `TestUserAgentAndSessionHeaderAllRequests`,
+  `TestUserAgentOverridesAndDevDefault`, `TestSessionHeaderExplicitNotOverwritten`,
+  `TestAnthropicStreamHeaders`), `internal/agent/session_header_test.go` (`TestLLMSessionHeaderNormalSession`,
+  `TestLLMSessionHeaderEphemeralRunStable`, `TestLLMSessionHeaderEphemeralRunsDiffer`,
+  `TestLLMSessionHeaderAutoCompactionInRun`, `TestLLMSessionHeaderDelegateChild`,
+  `TestLLMSessionHeaderCompaction`, `TestLLMSessionHeaderBranchSummary`).
+- **Документация**: `docs/en|ru/config.md` (пресет, раздел «OpenCode Go», `keyEnv`, `OPENCODE_API_KEY`),
+  `docs/en|ru/tui.md` (таблица пресетов/`/login`), `docs/en/architecture.md`, `docs/en/agent.md`,
+  `docs/en/testing.md`, `readme.md`, `AGENTS.md`, `.env.example`.
+
+### English
+- **`opencode-go` preset** (`internal/providers/providers.go`): OpenCode Go subscription — `Name: "OpenCode
+  Go"`, API `openai`, base URL `https://opencode.ai/inference/go/openai/v1`, default model `kimi-k3`,
+  `NeedsKey: true`, `KeyHint: "https://opencode.ai/console"`, `KeyEnv: "OPENCODE_API_KEY"`, a static
+  12-model Go snapshot (kimi-k3 first, then kimi-k3.1-pro, kimi-k3.2-flash, glm-5.4, glm-5.3,
+  deepseek-v4.1-flash, deepseek-v4-pro, claude-haiku-5-5, gpt-6-luna, minimax-m4, qwen3.8-max,
+  muse-ember-1.1). Preset order: after `xai`, before `ollama`.
+- **`KeyEnv` and `models.json` `keyEnv`**: `Provider` gained `KeyEnv` and `models.json` entries gained an
+  optional `keyEnv` field (same merge rules as built-in fields); these are metadata — `Load` does not copy
+  the env key into `Provider.APIKey` (only an explicit `models.json` `apiKey`, interpolated at load; an
+  explicit key wins). The key is resolved at runtime: `app.New` and `PersistSettings` call `applyKeyEnv` —
+  if `Config.APIKey` is empty and the provider matched via
+  `providers.MatchIn(providers.Load(settingsDir), cfg.Provider, cfg.BaseURL)` has `KeyEnv` set and that env
+  var is non-empty, the key is used for requests (all interfaces) without writing it into `ares.db`/env;
+  selecting `opencode-go` in `/model`/`/login` with an empty key input does not persist `OPENCODE_API_KEY`
+  into `AI_API_KEY`; rotating the env var takes effect on the next start/reload; web `GET /api/settings`
+  `has_key` is true for an explicit `apiKey` OR a non-empty `keyEnv` env var.
+- **LLM request headers** (`internal/llm/client.go`): `Client.UserAgent` (test override) and
+  `defaultUserAgent()` = `ares/<version>` from `buildinfo.Version` with leading `v`/`V` stripped (empty →
+  `ares/dev`); `WithSessionID`/`SessionIDFromContext`; `doPost` (shared by OpenAI and Anthropic, sync and
+  streaming) always sets `User-Agent` after provider headers and sets `x-opencode-session` from the context
+  unless already present (OpenCode Go requirement for routing/prompt caching).
+- **Session binding** (`internal/agent/session_header.go`, `system.go`, `compaction.go`, `branch.go`):
+  `sessionHeaderID` = `ses_<sessionID>` (empty id → random `ses_<32 hex>`); `withLLMSession`; `Run` wraps the
+  context once after resolving/creating the session (covers `RunAgent`, auto-compaction, overflow recovery
+  and ephemeral `--no-session` runs — one random `ses_...` per run); a subagent `Run` gets its own
+  `ses_<childID>`; `CompactSession` and `SwitchBranch` summaries also bind the session id.
+- **i18n/help and `.env.example`**: commented `OPENCODE_API_KEY=` with a note.
+- **Tests**: `internal/providers/providers_test.go` (`TestOpenCodeGoPreset`,
+  `TestPresetsOrderedUniqueAndComplete`), `internal/providers/load_test.go` (`TestLoadDoesNotResolveKeyEnv`
+  — `Load` does not copy the env key into `APIKey`, `KeyEnv` stays metadata,
+  `TestLoadKeyEnvMergeAndExplicitAPIKey` — `keyEnv` merge and explicit `apiKey` precedence,
+  `TestLoadCustomProviderKeyEnv`, `TestLoadReturnsFreshCopy`), `internal/app/keyenv_test.go`
+  (`TestKeyEnvResolvesOpenCodeGo`, `TestKeyEnvExplicitAIAPIKeyWins`,
+  `TestKeyEnvProviderMismatchLeavesKeyEmpty`, `TestKeyEnvModelsJSONCustomProvider`,
+  `TestKeyEnvSurvivesPersistSettings`), web `TestSettingsKeyEnvHasKey`, TUI
+  `TestOpenCodeGoKeyEnvNotPersistedToDB`; `internal/llm/headers_test.go` (`TestDefaultUserAgent`,
+  `TestWithSessionIDContext`, `TestUserAgentAndSessionHeaderAllRequests`,
+  `TestUserAgentOverridesAndDevDefault`, `TestSessionHeaderExplicitNotOverwritten`,
+  `TestAnthropicStreamHeaders`), `internal/agent/session_header_test.go` (`TestLLMSessionHeaderNormalSession`,
+  `TestLLMSessionHeaderEphemeralRunStable`, `TestLLMSessionHeaderEphemeralRunsDiffer`,
+  `TestLLMSessionHeaderAutoCompactionInRun`, `TestLLMSessionHeaderDelegateChild`,
+  `TestLLMSessionHeaderCompaction`, `TestLLMSessionHeaderBranchSummary`).
+- **Docs**: `docs/en|ru/config.md` (preset, "OpenCode Go" section, `keyEnv`, `OPENCODE_API_KEY`),
+  `docs/en|ru/tui.md` (presets/`/login` table), `docs/en/architecture.md`, `docs/en/agent.md`,
+  `docs/en/testing.md`, `readme.md`, `AGENTS.md`, `.env.example`.
+
+---
+
 ## 2026-12-25 — TUI: объединение команд сессий (`/sessions`, `/session`)
 ## 2026-12-25 — TUI: session command consolidation (`/sessions`, `/session`)
 
