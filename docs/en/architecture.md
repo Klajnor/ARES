@@ -225,6 +225,56 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     subtests "invalid session falls back" and "subagent session falls back" (worker id ignored, new primary
     session created), `TestFullscreenOpenSessionFromEnv` — transcript loaded, only the existing session
     remains, `TestFullscreenOpenSessionSubagentFallsBack` — worker id ignored, new primary session).
+  - `trial_ui.go` — TUI trial UI and `/evolution` (injections `trialStatusFn = trial.Status`,
+    `trialAcceptFn = trial.Accept`, `trialReworkFn = trial.Rework`, `trialNowFn = time.Now`,
+    `trialLineInteractiveFn = isTerminalReader`):
+    `trialPending(rep)` = running from the trial binary (`RunningFrom == "trial"`) in phase
+    `built`/`running`; dialogue title/offer details (`tui.dlg.trial.*` including `titlePlain` "Trial
+    build"/«Пробная сборка» when neither version nor branch is known, `tui.trial.details.*`,
+    `tui.restart.offer.*`); fullscreen `promptTrialStartupIfNeeded` (once per run via `trialPrompted`,
+    deferred only by an already open dialog (`running`/`dlg != nil`), priority over the update prompt at
+    startup; called at startup and each event-loop iteration once the dialog layer is free) →
+    `maybePromptTrialStartup` select dialog "Trial build (vX, branch Y)" with safe item order Test
+    (first/default: Enter/Esc = Test, fuzzy `t`+Enter picks Test), Accept changes, Send for rework (test →
+    `trialTestHint` status+block; accept → `trialApplying` block + `trialAcceptFn`; rework → `trialApplying`
+    + `trialReworkFn`); success → `restartInto(exe, sessionID)`
+    (`RequestRestart(BuildRestartRequest(exe, sessionID))`, `quit = true`): accept success restarts into
+    `ProductionBinaryPath` with the current session; rework success restarts into production with the
+    evolution session from the rework report state (`SessionID`, falling back to the current session),
+    while Rework called from the trial binary sets phase `reworked` and keeps the trial binary (note
+    `trial_kept`; Cleanup removes binary/state at the next production TUI start); errors become an error
+    block, the dialog is closed and retry is only by restarting ARES (same limitation as line mode).
+    `maybeOfferTrialRestart` (called from `finishTurn` after a turn; skipped when running/dialog/quit) uses
+    `takeNewTrialBuild` (not running from trial, phase `built`, non-empty `BuiltAt` after `startedAt`,
+    different from `lastOfferedBuiltAt`; remembers the offered `BuiltAt`) → confirm dialog "Trial build
+    ready"; Yes restarts into `TrialBinaryPath` with the current session; No/Esc is remembered (same
+    `BuiltAt` not re-offered, a newer `BuiltAt` is offered again). App fields
+    `startedAt`/`lastOfferedBuiltAt`/`trialPrompted`; `runCommand` case `evolution` → `cmdEvolution`
+    (release: `CreateSession("ARES evolution", rt.Primary)`, `clearTranscript`, current/autoTitle=false,
+    status+block; trial: `lookupPrimarySession` of state `SessionID`, transcript loaded, else error block
+    `tui.evolution.noSession`). Line mode: `lineTrialStartupChoice(..., interactive bool)` (called with
+    `trialLineInteractiveFn(reader)`; non-interactive/piped stdin → prints `tui.trial.testHint` and returns
+    false without consuming input); after welcome/session open/restart env: title + `[1] Accept changes
+    [2] Test [3] Send for rework`, `Choice [2]: `, empty/other → test hint; 1/a/accept → `trialAcceptFn` +
+    restart into production with current session + exit loop; 3/r/rework → `trialReworkFn` + restart into
+    production with evolution session (fallback current) + exit; errors → stderr and return false, prompt
+    not re-opened; post-turn `takeNewTrialBuild` → `trialLineNotice` once; `tui.go` line
+    `case "evolution"`. i18n keys: `tui.cmd.evolution.desc`, `tui.evolution.*`, `tui.dlg.trial.*`,
+    `tui.trial.*`, `tui.restart.*`; tests `internal/interfaces/tui/trial_ui_test.go`:
+    `TestTrialStartupDialogAndTestChoice` (Test first/default, Enter/Esc = Test), `TestTrialStartupDeferredWhileDialogOpen`
+    (another dialog stays open; `trialPrompted` stays false; shown once after it closes),
+    `TestFullscreenTrialStartupDeferredAfterResumePicker` (resume picker first; trial dialog after Esc),
+    `TestTrialTitlesPartialAndPlain` (title/question/notice plain/version/branch/both),
+    `TestTrialStartupNotShownInProductionOrNone`,
+    `TestTrialStartupAcceptSuccess`, `TestTrialStartupAcceptFailure`, `TestTrialStartupReworkSuccess`,
+    `TestTrialStartupReworkFallbackSessionAndFailure`, `TestFullscreenTrialStartupEndToEnd`,
+    `TestTrialStartupDialogRussian`, `TestPostTurnOfferYesRestartsIntoTrial`,
+    `TestPostTurnOfferNoNoRepeat` (same `BuiltAt` not repeated, new `BuiltAt` offered again),
+    `TestPostTurnOfferOldBuildAndTrialNoOffer`, `TestEvolutionReleaseCreatesSession`,
+    `TestEvolutionTrialOpensRecordedSession`, `TestEvolutionLineMode`, `TestLineTrialStartupChoice`
+    (includes line rework error), `TestLineTrialStartupNonInteractiveDoesNotConsumeInput`,
+    `TestLinePostTurnTrialNotice`, `TestLinePostTurnOfferNewBuiltAtAgain`; updated suggest/instant/help tests and
+    `TestAllBuiltinCommandsImplemented` (13 commands, 12 immediate incl. `/evolution`).
   - `tui.go` — `Run` chooses the mode (`fullscreenEnabled`): explicit `Options.Terminal` (tests) or a real
     terminal on both stdin and stdout without `--line`/`ARES_TUI=line`; never fullscreen on a non-TTY.
     `runLine` is the original line-based chat (bufio, ANSI colors only on a real TTY without non-empty
@@ -297,13 +347,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (rune widths, SGR-aware `WordWrap`/`Truncate`/`PadRight`/`PadLeft`), `screen.go` (frame buffer +
     differential render, DEC 2026 sync output, full redraw on resize/Ctrl+L), `editor.go` (multiline editor,
     cursor, history, wrapped frame; `CursorOffset()` = rune offset from the text start including `\n` rows),
-    `suggest.go` (slash-command registry + popup + `/sessions`/`/knowledge` argument hints — 12 visible
+    `suggest.go` (slash-command registry + popup + `/sessions`/`/knowledge` argument hints — 13 visible
     commands in `commandSpecs`: help, sessions, session, tree, project, workspace, knowledge, model,
-    thinking, agent, settings, quit (`exit` stays an alias handled in `runCommand`/the line switch but is
-    not registered; `/agent [list | <name>]` has `Immediate: true` and desc key `tui.cmd.agent.desc`);
+    thinking, agent, evolution, settings, quit (`exit` stays an alias handled in `runCommand`/the line
+    switch but is not registered; `/agent [list | <name>]` and `/evolution` have `Immediate: true` and desc
+    keys `tui.cmd.agent.desc`/`tui.cmd.evolution.desc`);
     `CommandSpec.Immediate` / `SuggestItem.Immediate` mark commands whose call without arguments opens a
     dialog/menu/info that Enter executes right away; `Immediate: true` on help, sessions, session, tree,
-    project, workspace, knowledge, model, thinking, agent, settings; `quit` is non-immediate (side-effect/exit) so
+    project, workspace, knowledge, model, thinking, agent, evolution, settings; `quit` is non-immediate (side-effect/exit) so
     an accidental short prefix (`/q`) only inserts `/quit ` and a second Enter exits;
     `buildCommandItems` copies the flag into `SuggestItem`; `templateSpecs` leaves `Immediate=false` (templates
     may need arguments), argument and `@file` items are never immediate;
@@ -316,7 +367,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     returns true for `isBuiltinCommandName(name)` (registry names + `exit`) or `movedCommandUsage(name)`, so
     `loadTemplates` skips prompt templates with any built-in or moved name (templates can never shadow a
     command or the moved hint); `tui.cmdMoved` = `/%s was moved: use %s` / `/%s перенесена: используйте %s`;
-    `tui.help` lists the 12 commands in both languages and `tui.cmd.*.desc` / usage strings are updated
+    `tui.help` lists the 13 commands in both languages and `tui.cmd.*.desc` / usage strings are updated
     (`tui.sessions.usage`, `tui.session.usage`, `tui.project.usage`, `tui.workspace.usage`,
     `tui.favorite.usage`); `applySuggestEnter` in `app.go`: popup Enter → selected item with `Immediate` →
     `ed.SetText(sanitizeInput(strings.TrimSpace(item.Apply)))`, `updateSuggest()`, `submit()` (command runs
@@ -697,7 +748,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     without confirm dialogs),
     "Log out (delete API key)"
     (confirm), Ctrl+C on an empty editor (confirm exit; `Yes` leaves with `Leave()` and code 0).
-  - commands (registry `commandSpecs` in `suggest.go`, 12 builtins: the list feeds the popup, `/help` and
+  - commands (registry `commandSpecs` in `suggest.go`, 13 builtins: the list feeds the popup, `/help` and
     argument hints; static `tui.help` must list all registry commands — `TestStaticHelpListsAllCommands`;
     the 16 moved commands are not registered and are answered by the localized `tui.cmdMoved` hint in
     both modes; prompt templates with built-in names, `exit`, or any moved name are skipped by
@@ -721,7 +772,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     add|rm|list → `cmdFavorite`, no session needed; absorbs the old `/favorite`), `/knowledge [query]`,
     `/model [provider/model]`, `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/agent [list | <name>]`
     (fullscreen no-arg / `Shift+Tab` → `agent.go` flows described below; line mode list/switch),
-    `/settings` (fullscreen
+    `/evolution` (fullscreen `cmdEvolution`/line `case "evolution"`: release → new primary session
+    `tui.evolution.sessionTitle`, clear transcript, switch, autoTitle false, status/block hint; trial
+    (`RunningFrom == "trial"`) → open recorded `session_id` if primary-capable else localized error
+    `tui.evolution.noSession`, no new session; busy while running), `/settings` (fullscreen
     settings menu incl. the connect wizard and the logout item), `/quit` (`exit` is an alias); `agent.go`
     (i18n keys `tui.cmd.agent.desc`, `tui.agent.*` incl. `tui.agent.reloadLostRole`, `tui.dlg.agent.*`;
     `Shift+Tab` is also listed in `tui.help.keys`; tests
@@ -908,7 +962,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `BuildWithOptions`/`StartOptions.SessionID`, passed by `self_trial` from `ToolContext.SessionID`; an empty
   id in a later build does not overwrite it), `accepted_at`, `reworked_at`; `Format`/`status` display them;
   a failed health check auto-rolls back; state for the four existing commands never overwrites the production
-  binary. Core actions (Go API; CLI still has `ares trial status|build|start|rollback`):
+  binary. Exported path accessors `TrialBinaryPath(rootDir)` / `ProductionBinaryPath(rootDir)`. Core actions
+  (Go API; CLI still has `ares trial status|build|start|rollback`; TUI startup choice and `/evolution` use
+  them — see `trial_ui.go`):
   `Accept(ctx, rootDir)` — idempotent for `accepted`, requires `built`/`running` (`trial.error.not_trial`);
   empty/`main`/`master` branch → note `trial.note.no_branch`, git skipped, production still rebuilt; otherwise
   requires git repo/main-or-master (`trial.error.not_git`/`no_main`)/clean worktree (`trial.error.dirty`),
@@ -1724,7 +1780,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   [--models <list>]`):
   primary-role chat using the existing file
   storage and `app.PrepareRun` (first message of a new session creates a manual task, links it, auto-attaches
-  projects by workspace). 12 built-in commands: `/help` (fullscreen info dialog with the command list and
+  projects by workspace). 13 built-in commands: `/help` (fullscreen info dialog with the command list and
   the `tui.help.keys` section, line mode prints `tui.help` + templates + `tui.help.keys`),
   `/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`
   (list/search/new/import/switch), `/session [details|name|project|workspace|task|clone|fork|compact|export|copy]`
@@ -1739,7 +1795,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/agent [list | <name>]` (fullscreen: no arg or
   `Shift+Tab` opens the agent dialog — session agent switch plus "Agent settings…" per-agent model/effort
   editor writing `agents.json`; line mode prints the agent list / switches the session agent),
-  `/settings` (fullscreen menu incl. the provider
+  `/evolution` (release: new "ARES evolution" primary session; trial: opens the recorded evolution session
+  or shows `tui.evolution.noSession`), `/settings` (fullscreen menu incl. the provider
   connect wizard, the "Projects" and "Workspaces" registry managers and "Log out (delete API key)"),
   `/quit` (`exit` alias), plus prompt-template
   slash commands (`internal/prompttpl`: `<settingsDir>/prompts/*.md`

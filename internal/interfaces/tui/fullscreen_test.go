@@ -923,6 +923,7 @@ func newTestFSApp(t *testing.T, root, ws string, env map[string]string, llmFake 
 		sg:        NewSuggest(),
 		queueMode: config.NormalizeQueueMode(rt.Config.QueueMode),
 		nowFn:     time.Now,
+		startedAt: time.Now(),
 		keys:      make(chan keyMsg, 64),
 		events:    make(chan agent.AgentEvent, 1024),
 		done:      make(chan turnResult, 4),

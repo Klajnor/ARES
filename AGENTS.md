@@ -95,7 +95,17 @@ is not).
   `runTUI` runs `startupCleanup` before TUI and launches a pending restart after TUI exits (error →
   `cli.error.restart`, exit 1). `ARES_OPEN_SESSION=<session id>`: TUI startup (fullscreen/line) opens that
   session if it exists and is primary-capable (`IsPrimaryRole`; transcript loaded, no extra empty session,
-  `autoTitle=false`); invalid/foreign/subagent id falls back silently.
+  `autoTitle=false`); invalid/foreign/subagent id falls back silently. TUI trial UI (`trial_ui.go`): in a
+  trial build phase `built`/`running`, startup choice (fullscreen modal select "Trial build (vX, branch Y)"
+  / line prompt `[1] accept [2] test [3] rework`, Esc/empty = Test; deferred while `--resume` picker/update
+  dialog open) — Accept → `trial.Accept` + smooth restart into production with current session; Test stays
+  in trial + hint; Rework → `trial.Rework` + smooth restart into production with evolution session (state
+  `session_id`, fallback current); errors stay and line prompt is not re-opened. In production TUI after a
+  turn, a new trial build (`phase built`, `BuiltAt` after TUI start, not offered yet) offers restart into
+  trial with current session (fullscreen confirm, No/Esc remembered; line one-time notice, no prompt).
+  `/evolution`: release → new "ARES evolution" primary session (clear transcript, switch, autoTitle false);
+  trial → open recorded evolution session (primary-capable only) else error `tui.evolution.noSession`,
+  no new session; busy while a turn runs.
 - Rebuild readiness: sources in `~/.ares/src` (`ARES_SRC_DIR`), Go SDK in `~/.ares/go` (`ARES_GO_SDK_DIR`
   → `ARES_HOME` → `~/.ares`), version ≥ `go` directive in `go.mod`. On the first evolution request check
   `evolution_setup` status; download missing pieces only after explicit user consent, then note that ARES
@@ -211,8 +221,9 @@ is not).
   `branch_summary` project into LLM history; import/export JSONL (multi-project/workspace header), `/sessions`
   (`new`/`import`/`<id>`), `/session` (`name`/`project`/`workspace`/`task`/`clone`/`fork`/`compact`/`export`/
   `copy`), `/copy` was moved to `/session copy`; primary-session checks accept any primary-capable
-  session (`IsPrimaryRole`) which runs under its own saved role. TUI has 12 built-in commands (`/help`, `/sessions`, `/session`, `/tree`,
-  `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/settings`, `/quit`); `/agent`
+  session (`IsPrimaryRole`) which runs under its own saved role. TUI has 13 built-in commands (`/help`, `/sessions`, `/session`, `/tree`,
+  `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/evolution`, `/settings`, `/quit`); `/evolution` starts
+  an ARES evolution session (release) or opens the recorded evolution session in a trial build; `/agent`
   (or fullscreen `Shift+Tab`, CSI Z / kitty `9;2u` / modifyOtherKeys `27;2;9~`) switches the session agent
   (`Session.Role`, primary-capable only, persisted via `UpdateSession`) and `/agent` → Agent settings edits
   per-agent `model`/`thinking` in `agents.json` (`roles.SetAgentModel`/`ResetAgentModel`, reload via

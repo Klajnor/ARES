@@ -812,6 +812,10 @@ func TestAllBuiltinCommandsImplemented(t *testing.T) {
 		}
 		before := len(a.blocks)
 		a.runCommand(Command{Name: spec.Name})
+		// Команда может очистить транскрипт (/evolution) — срез только по новым блокам.
+		if before > len(a.blocks) {
+			before = len(a.blocks)
+		}
 		for _, b := range a.blocks[before:] {
 			if b.kind == blockError && strings.Contains(b.text, "Unknown command") {
 				t.Errorf("fullscreen /%s: %q", spec.Name, b.text)

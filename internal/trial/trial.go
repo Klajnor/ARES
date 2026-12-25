@@ -152,6 +152,12 @@ func productionPath(rootDir string) string {
 	return filepath.Join(rootDir, binDirName, exeName(productionBinary))
 }
 
+// TrialBinaryPath возвращает путь тестового бинарника (bin/ares-trial(.exe)).
+func TrialBinaryPath(rootDir string) string { return trialPath(rootDir) }
+
+// ProductionBinaryPath возвращает путь рабочего бинарника (bin/ares(.exe)).
+func ProductionBinaryPath(rootDir string) string { return productionPath(rootDir) }
+
 // statePath возвращает путь файла состояния (bin/ares-trial.json).
 func statePath(rootDir string) string {
 	return filepath.Join(rootDir, binDirName, stateFileName)

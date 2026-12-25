@@ -7,9 +7,9 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   a pi-style fullscreen UI on a real terminal and the line-based
   chat as a fallback for pipes/files and with `--line`/`ARES_TUI=line`; primary role, events per
   role/delegation/tool, live assistant output from `assistant_delta` in the fullscreen mode (line mode
-  prints the final reply), usage summary after each turn, 12 built-in commands (`/help`, `/sessions`,
-  `/session`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/settings`,
-  `/quit`): `/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`
+  prints the final reply), usage summary after each turn, 13 built-in commands (`/help`, `/sessions`,
+  `/session`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/evolution`,
+  `/settings`, `/quit`): `/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`
   (list/search sessions: fullscreen picker with a first `＋ New session…` row in the unfiltered list →
   action menu Use session / Rename… / Delete / Cancel, Delete asks confirmation with default No and
   cascades subagent sessions; line mode prints the list with filters; `/sessions <id>` switches — only a
@@ -48,7 +48,10 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   favorite directories and needs no active session), `/knowledge [query]`, `/model [provider/model]`,
   `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/agent [list | <name>]` (fullscreen: no argument
   or `Shift+Tab` opens the agent dialog — session agent picker plus per-agent model/effort editor; line
-  mode: prints the agent list / switches the session agent — see the "/agent" section below), `/settings`
+  mode: prints the agent list / switches the session agent — see the "/agent" section below),
+  `/evolution` (start an evolution session for ARES itself: in a release creates a new primary session
+  titled "ARES evolution" and switches to it; in a trial build opens the recorded evolution session — see
+  the "/evolution" section below), `/settings`
   (fullscreen settings menu incl. the
   "Provider connection" wizard, "Projects" and "Workspaces" registry managers, "API keys" manager, and
   "Log out (delete API key)"; line mode prints a hint), `/quit` (`exit`
@@ -112,7 +115,7 @@ and tests keep the line-based mode.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
   Up/Down select, Esc closes. Enter on a highlighted command that has no required argument — `/help`,
   `/sessions`, `/session`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`,
-  `/agent`, `/settings` — executes it immediately (its dialog/menu/info opens with no second Enter; the editor is
+  `/agent`, `/evolution`, `/settings` — executes it immediately (its dialog/menu/info opens with no second Enter; the editor is
   cleared and history gets the command without a trailing space); during a running turn such an immediate
   command shows the busy status and keeps the input (the same as a typed built-in command). Popup Enter
   runs the command with no arguments: many immediate commands accept optional arguments (`/model gpt-4o`,
@@ -482,6 +485,51 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     interactive model/effort editor in line mode — edit `agents.json` directly or use the fullscreen dialog.
   - Terminal decoding: `Shift+Tab` is recognized as CSI Z (`ESC[Z`), kitty CSI u (`ESC[9;2u`) and xterm
     modifyOtherKeys (`ESC[27;2;9~`); plain Tab remains completion.
+- **`/evolution`**: both TUI modes; while a turn is running it shows the standard busy status and does
+  nothing (input kept). In a release/production run it creates a NEW session titled "ARES evolution"
+  (RU: «Эволюция АРЭС») with the primary role (`rt.Primary`), clears the transcript, switches to it (no
+  confirmation) and shows the status/block hint to describe what should change. In a trial build
+  (`trial.Status(rootDir).RunningFrom == "trial"`) it opens the evolution session recorded in the trial
+  state (`session_id`): the id must exist and be primary-capable (same lookup as `ARES_OPEN_SESSION`);
+  the transcript is loaded, the session becomes current with `autoTitle=false`, a status/block
+  `Evolution session <id> opened` is shown. A missing/invalid/empty recorded id shows the localized error
+  block `tui.evolution.noSession` (no new session is created; the current session stays).
+- **Trial build startup choice**: when the TUI starts from the trial binary
+  (`trial.Status(rootDir).RunningFrom == "trial"`) in phase `built` or `running`, the fullscreen TUI opens
+  a modal select dialog titled "Trial build (vX, branch Y)" (missing version/branch parts are omitted; the
+  plain title "Trial build" is used when both are missing) with three items in safe order: "Test" first
+  (default selection — Enter/Esc = Test; fuzzy `t`+Enter also picks Test), then "Accept changes (merge &
+  push, rebuild, restart)" and "Send for rework". Choosing Test (or Esc) closes the dialog and shows the
+  status/block hint (trial mode; use `/evolution` to open the evolution session for fixes, `/agent` to
+  choose an agent; restart ARES to return to production). Accept shows "Applying changes…" and runs
+  `trial.Accept`; on error an error block is shown, the dialog is closed and the trial stays current; on
+  success it requests a smooth restart into the production binary `bin/ares(.exe)` with
+  `ARES_OPEN_SESSION` = the current session. Send for rework shows "Applying changes…" and runs
+  `trial.Rework` (called from the trial binary it sets phase `reworked` and keeps the trial binary — note
+  `trial_kept`; the binary and state are removed at the next start of the production TUI by
+  `trial.Cleanup`); on error an error block is shown and the trial stays current; on success it requests a
+  smooth restart into production with `ARES_OPEN_SESSION` = the evolution session recorded in the trial
+  state (`session_id`, falling back to the current session when empty). After an accept/rework error the
+  dialog is closed and retry is only by restarting ARES (same limitation as line mode). The startup dialog
+  has priority over the update prompt at startup; it is deferred only by an already open dialog (e.g. the
+  `--resume` picker) and shown once the dialog layer is free.
+  Line mode: after the welcome/session open (and `ARES_OPEN_SESSION` handling) it prints the same title and
+  the options `[1] Accept changes (merge & push, rebuild, restart)  [2] Test  [3] Send for rework`, prompts
+  `Choice [2]: ` and reads one line; empty/`2` (and any other input) means Test, `1`/`a`/`accept` accepts,
+  `3`/`r`/`rework` reworks. With non-interactive/piped stdin the prompt is skipped: a test hint is printed
+  and the input is not consumed (normal processing continues). Accept/Rework print "Applying changes…" and
+  on success request the restart and exit the input loop (the CLI then launches the new process); errors
+  are printed to stderr and the normal loop continues. In line mode accept/rework errors do not re-open the
+  prompt — restart ARES to retry.
+- **Post-turn trial restart offer**: after a turn finishes in the fullscreen TUI (no dialog open, not
+  running, not quitting, and NOT running from the trial binary), if `trial.Status(rootDir)` reports phase
+  `built` with a valid `BuiltAt` timestamp newer than the TUI start time and this `BuiltAt` was not offered
+  before, a confirm dialog "Trial build ready" asks whether to restart into the trial build (showing the
+  version/branch when known). Yes requests a smooth restart into the trial binary `bin/ares-trial(.exe)`
+  with `ARES_OPEN_SESSION` = the current session; No/Esc is remembered, so the same build is not offered
+  again (a newer `BuiltAt` is offered again). Old/equal `BuiltAt` timestamps, phase `running`, invalid timestamps and running from the trial
+  binary never trigger the offer. Line mode prints a one-time notice after the turn (no prompt) telling the
+  user to restart ARES to try the build and use `/evolution` in the trial.
 - **Provider connection wizard** (the `/settings` item "Provider connection", fullscreen mode; the old
   `/login`):
   quick provider connect using the presets in `internal/providers` and providers from `models.json` (see
@@ -582,7 +630,7 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     old `/copy`; an empty session gives the localized "no assistant message" error).
 
   Without an active session the command prints a message.
-- **`/help`**: in fullscreen mode an info dialog with the command list (12 built-ins and prompt templates,
+- **`/help`**: in fullscreen mode an info dialog with the command list (13 built-ins and prompt templates,
   the `tui.help` block) and the keys section (`tui.help.keys`, the old `/hotkeys`, including `Shift+Tab` for
   the agent dialog): dialog and input-field
   keys, the `!<command>` shell mode (`\!` sends literal text), double Esc (open the session tree dialog)
