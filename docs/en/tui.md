@@ -7,25 +7,37 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   a pi-style fullscreen UI on a real terminal and the line-based
   chat as a fallback for pipes/files and with `--line`/`ARES_TUI=line`; primary role, events per
   role/delegation/tool, live assistant output from `assistant_delta` in the fullscreen mode (line mode
-  prints the final reply), usage summary after each turn, commands `/help`, `/new`, `/sessions`, `/use <id>`,
-  `/knowledge [query]`, `/projects`, `/project [name|none]`, `/workspace [add|rm <dir>]`,
-  `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none` detaches),
-  `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/resume` (fullscreen: session
-  picker with use/rename/delete actions; line mode: prints the list and a hint), `/compact [instructions]`, `/clone`,
+  prints the final reply), usage summary after each turn, commands `/help`, `/new`,
+  `/sessions [--workspace <dir>] [--project <name>] [--task <query>]` (session list/search: fullscreen
+  picker → action menu Use session / Rename… / Delete / Cancel, Delete asks confirmation with default No
+  and cascades subagent sessions; line mode prints the list with filters) and `/sessions <id>` (only a
+  single bare non-`--` token is a session id — switch to a primary-role session, the fullscreen transcript
+  is reloaded; a multi-word argument without `--` is parsed as a filter and invalid filter syntax is a
+  filter parse error), `/knowledge [query]`, `/projects`,
+  `/project [name|none]`, `/workspace [add|rm <dir>]`, `/favorite [add|rm <dir>]`,
+  `/task <source> <ref> [title...]` (`none` detaches), `/compact [instructions]`, `/clone`,
   `/fork` (fullscreen only), `/tree` (fullscreen: session tree dialog — switch the active branch, edit a
   message, switch with a summary of the abandoned branch, labels; line mode: prints the tree with a
   hint), `/settings` (settings menu), `/model [provider/model]`,
-  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
+  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/login [provider]`, `/logout`,
+  `/session [project <name|none>] [workspace add|rm <dir>]` (no argument: fullscreen management menu —
+  Details, Rename…, Set project…, Add workspace…, Remove workspace…, Close; line mode: session details and
+  usage; with an argument: `project` and `workspace add|rm` subcommands in both modes), `/name [title]`,
   `/export [path]`, `/import <path>` (import a session from a JSONL export), `/copy` (copy the last
   assistant message to the system clipboard), `/hotkeys` — details in the "Settings, models and provider
-  connect" section below (session picker, import and copy are described in [sessions.md](sessions.md));
+  connect" section below (session picker/management, import and copy are described in
+  [sessions.md](sessions.md)); the old `/use` and `/resume` commands were removed and answer with a
+  localized hint pointing to `/sessions` (use `/sessions` or `/sessions <id>`); 25 built-in commands
+  remain; `/project`, `/workspace` and `/name` stay available;
   when a session is active, `/model`, `/thinking` and `/login` also record a model/thinking change entry in
   the session's active branch and `/name` records `session_info` (see "Session-level model and thinking");
   `/quit` (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session;
   `/settings`, `/login` and `/logout` work in the fullscreen mode only (line mode prints a hint);
-  `/resume` is a fullscreen session picker (line mode prints the session list and a hint); `--resume` opens it
-  immediately at startup (fullscreen: the picker dialog before the first draw, with no sessions — the same
-  empty picker as `/resume`; line mode: prints the list and hint before the first prompt); `--tools <list>`
+  `--resume` opens the `/sessions` picker immediately at startup (fullscreen: the picker dialog before the
+  first draw, with no sessions — the same empty picker; choosing a row opens the actions menu and the
+  startup session is created only if "Use session" was not chosen — after cancelling the picker or the
+  actions menu a fresh active session is created; line mode prints the session list and hint before
+  the startup session is created); `--tools <list>`
   restricts the primary role's tools, `--session-dir <dir>` overrides the sessions directory and
   `--models <list>` overrides `ARES_SCOPED_MODELS` (limits the offered model lists, see
   [cli-rpc.md](cli-rpc.md), "Extra flags" and [config.md](config.md), "Scoped model lists");
@@ -67,30 +79,34 @@ and tests keep the line-based mode.
   with its two borders and an input row, and the footer), so a window of 6 rows or more always fits, while a
   lower window clips the frame.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
-  Up/Down select, Tab or Enter accept (Enter with an open popup does not send the message), Esc closes; `/use`
-  suggests session ids as `id — title` with a description (role · updated · links), `/knowledge` suggests notes
+  Up/Down select, Tab or Enter accept (Enter with an open popup does not send the message), Esc closes;
+  `/sessions <id>` suggests primary-role sessions as `id — title` with a description (role · updated ·
+  links), `/knowledge` suggests notes
   as `id — title` with tags/updated (when a note has no tags the description starts with the updated date, no
-  leading separator); the argument popup filters over both value and label, applies
-  `/command value ` (trailing space), and hides once the typed argument exactly matches a candidate (trimmed,
-  case-insensitive) so Enter then runs the command; the footer shows the selected command description.
+  leading separator); suggestions appear only after a non-empty prefix is typed — an empty argument shows no
+  popup (so `/sessions ` + Enter opens the picker); the argument popup filters over both value and label,
+  applies `/command value ` (trailing space), and hides once the typed argument exactly matches a candidate
+  (trimmed, case-insensitive) so Enter then runs the command; the footer shows the selected command description.
 - **Session lifecycle**: an active session is created automatically on TUI start in both modes (localized
   default title "New session"; the initial workspace is linked; the header shows its id), so `/name`,
   `/session`, `/clone`, `/tree`, `/project`, `/workspace`, `/task`, `/export`, `/compact` and `/copy` work
   before the first message. The first message auto-titles this auto-created session from the first task
   title unless `/name` or an explicit session switch happened before (`/name` clears the auto-title flag in
-  both modes). With `--resume` the startup session is deferred: fullscreen creates it only after the resume
-  picker closes without a chosen session (choosing an existing session creates no extra "New session";
-  cancelling the picker creates a fresh active session); in line mode the resume session list is printed
+  both modes). With `--resume` the startup session is deferred: fullscreen creates it only unless "Use
+  session" is chosen (picking a row opens the actions menu; cancelling the picker or the actions menu
+  creates a fresh active session, choosing Use session switches with no extra "New session"); in line mode the `--resume` session list is printed
   before a new active session is created, and the created session is printed right after it (`session: <id>
   - <title>` line). `/new` asks
   confirmation in fullscreen with an active session, clears the transcript and starts a fresh active session
   (`new session: <id> — <title>`); line mode creates a fresh active session and prints it. Empty
   `/clone`/`/fork` checks count MESSAGE entries only (`/name`/`/model`/`/thinking` metadata entries on an
   otherwise empty session do not count) and show the localized "nothing to clone/fork: the session has no
-  messages yet" message (no raw storage error; `/fork` is fullscreen-only). After switching sessions (`/use`,
-  the `/sessions` picker, `/resume` → Use session, `/fork`, `/clone`, `/import`) the fullscreen transcript is
-  rebuilt from the session's stored messages (user/assistant/tool blocks) and the next message goes to that
-  session; `/use` without an argument opens a picker with `id — title` and a role/updated/links description.
+  messages yet" message (no raw storage error; `/fork` is fullscreen-only). After switching sessions
+  (`/sessions <id>`, the `/sessions` picker → Use session, `/fork`, `/clone`, `/import`) the fullscreen
+  transcript is rebuilt from the session's stored messages (user/assistant/tool blocks) and the next message
+  goes to that session; `/sessions` without an argument (or with filters) opens a picker with `id — title`
+  and a role/updated/links description, where choosing a session opens the actions menu (Use session /
+  Rename… / Delete / Cancel).
 - **`@file` references with autocomplete**: typing `@` at the start of a word (anywhere in the text, including
   multiline input) opens a popup with files from the workspaces: the explicit runtime workspace
   (`--workspace`/`ARES_WORKSPACE`) first, then the session's effective workspaces (deduplicated; with no
@@ -102,7 +118,7 @@ and tests keep the line-based mode.
   fuzzy filter (prefix match first, then subsequence, shorter and lexicographically earlier paths first);
   Up/Down select, Enter/Tab inserts `@<path> ` (replacing the whole `@…` token, including the part after the
   cursor; the inserted text passes through input sanitization and the cursor moves to the end of the editor
-  text), Esc closes. A single-line text starting with `/` gives priority to commands (`/use @ma` is a command
+  text), Esc closes. A single-line text starting with `/` gives priority to commands (`/sessions @ma` is a command
   argument, not a file); in multiline input `@` works. Tokens like `user@host` do not open the popup; the
   line-based TUI has no popup. `@path` is plain message text visible to the agent (it opens the file with
   its tools).
@@ -171,12 +187,13 @@ and tests keep the line-based mode.
   mode (API key) shows only `*`. Confirmation: two
   buttons (`No` on the left, selected by default), Left/Right/Tab toggle, Enter confirms, Esc cancels, y/n
   answers instantly. Help/note/project/session: PgUp/PgDn/arrows/Home/End scroll, Enter or Esc closes. Dialogs are
-  used by `/help`, `/sessions`, `/use` without an argument, `/knowledge` (list and search → note), `/projects`
+  used by `/help`, `/sessions` (session list → action menu: Use session, Rename…, Delete, Cancel),
+  `/knowledge` (list and search → note), `/projects`
   (list → details), `/new` with an active session, `/fork` (pick a user message to copy the branch up to),
   `/tree` (session tree: pick an entry → action menu),
-  `/resume` (session list → action menu: use, rename, delete),
   `/settings` (list → nested lists and input fields), `/model` and `/thinking` (pickers), `/login` (provider
-  connect wizard), `/logout` (confirmation), `/session` and `/hotkeys` (info dialog), and Ctrl+C on an empty
+  connect wizard), `/logout` (confirmation), `/session` (management menu without an argument, details info
+  dialog), `/hotkeys` (info dialog), and Ctrl+C on an empty
   editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
 - **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the turn while the app stays
   alive; the assistant reply streams live from `assistant_delta` and is rendered with minimal markdown on
@@ -353,11 +370,17 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   presets. In line mode `/login` prints a hint that the command needs the fullscreen TUI.
 - **`/logout`** (fullscreen mode): confirmation (`No` by default) and deletion of both `AI_API_KEY` and
   `ARES_API_KEY`; provider, model and base URL stay. In line mode — a hint.
-- **`/session`**: current session details — id, title, role, project, task, explicit and effective
-  workspaces (with lists), message count, usage (LLM calls, prompt/completion/total tokens, duration). When
-  the active branch overrides the model or thinking, "session model: provider/model · base URL" (URL masked)
-  and "session thinking: <level>" (or "(unset)") lines are added. An
-  info dialog in fullscreen mode, text in line mode; without an active session — a message.
+- **`/session [project <name|none>] [workspace add|rm <dir>]`**: without an argument in fullscreen mode —
+  the session management menu: Details, Rename…, Set project…, Add workspace…, Remove workspace…, Close;
+  in line mode — the current session details and the usage hint. Details show id, title, role, project, task,
+  explicit and effective workspaces (with lists), message count, usage (LLM calls, prompt/completion/total
+  tokens, duration); when the active branch overrides the model or thinking, "session model:
+  provider/model · base URL" (URL masked) and "session thinking: <level>" (or "(unset)") lines are added.
+  Subcommands work in both modes: `/session project <name|none>` (attach/detach the project) and
+  `/session workspace add <dir>` / `/session workspace rm <dir>` (attach/detach a session directory; a
+  missing directory argument prints the `tui.session.usage` error in both modes);
+  removing a workspace when there are no explicit workspaces reports a message. Without an active session —
+  a message.
 - **`/name [title]`**: without an argument shows the current session title; with an argument it redacts
   secrets (`security.Redact`) and truncates the title to 200 runes, then renames the session (the title in
   the session metadata) and appends a `session_info` entry with that name to the active branch; a name that

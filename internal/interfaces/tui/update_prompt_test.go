@@ -375,7 +375,7 @@ func TestFullscreenUpdateAfterResumeDialog(t *testing.T) {
 	t.Setenv("ARES_UPDATE_API_URL", srv.URL)
 
 	tr, pw, codeCh, errOut := startFullscreenUpdateResume(t, root, ws, env, nil)
-	waitOutput(t, tr, "╭─ Resume session", 3*time.Second)
+	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
 	if strings.Contains(tr.out.String(), "Update available") {
 		t.Fatal("сначала должен открываться пикер --resume, а не диалог обновления")
 	}

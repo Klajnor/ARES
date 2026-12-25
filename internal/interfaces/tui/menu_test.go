@@ -688,6 +688,11 @@ func TestSessionInfoAndName(t *testing.T) {
 	}
 	a.current = &s
 	a.runCommand(Command{Name: "session"})
+	// /session без аргумента открывает меню управления; «Details» — сведения и usage.
+	if _, ok := a.dlg.(*selectDialog); !ok {
+		t.Fatalf("ожидался select-диалог действий, получено %T", a.dlg)
+	}
+	pickValue(t, a, "details")
 	info, ok := a.dlg.(*infoDialog)
 	if !ok {
 		t.Fatalf("ожидался info-диалог, получено %T", a.dlg)

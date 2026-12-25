@@ -92,9 +92,9 @@ func TestResumePickerUseAndCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a.runCommand(Command{Name: "resume"})
+	a.runCommand(Command{Name: "sessions"})
 	d := openSelectDialog(t, a)
-	if d.Title() != "Resume session" {
+	if d.Title() != "Sessions" {
 		t.Errorf("заголовок пикера = %q", d.Title())
 	}
 	if len(d.items) != 2 {
@@ -131,7 +131,7 @@ func TestResumePickerUseAndCancel(t *testing.T) {
 	}
 
 	// Сессию не основной роли нельзя выбрать (как /use).
-	a.runCommand(Command{Name: "resume"})
+	a.runCommand(Command{Name: "sessions"})
 	pickValue(t, a, child.ID)
 	pickValue(t, a, "use")
 	if a.current == nil || a.current.ID != main.ID {
@@ -143,7 +143,7 @@ func TestResumePickerUseAndCancel(t *testing.T) {
 
 	// Cancel в меню действий ничего не меняет.
 	before := len(a.blocks)
-	a.runCommand(Command{Name: "resume"})
+	a.runCommand(Command{Name: "sessions"})
 	pickValue(t, a, main.ID)
 	pickValue(t, a, "cancel")
 	if a.dlg != nil {
@@ -154,7 +154,7 @@ func TestResumePickerUseAndCancel(t *testing.T) {
 	}
 
 	// Esc в пикере — без изменений.
-	a.runCommand(Command{Name: "resume"})
+	a.runCommand(Command{Name: "sessions"})
 	openSelectDialog(t, a)
 	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil || len(a.blocks) != before {
@@ -162,7 +162,7 @@ func TestResumePickerUseAndCancel(t *testing.T) {
 	}
 
 	// Esc в меню действий — без изменений.
-	a.runCommand(Command{Name: "resume"})
+	a.runCommand(Command{Name: "sessions"})
 	pickValue(t, a, main.ID)
 	openSelectDialog(t, a)
 	a.handleKey(kKind(term.KeyEsc))
@@ -190,7 +190,7 @@ func TestResumeRenameAndDelete(t *testing.T) {
 
 	// Переименование текущей сессии: секрет вычищается, a.current обновляется.
 	t.Setenv("AI_API_KEY", "supersecret123")
-	a.runCommand(Command{Name: "resume"})
+	a.runCommand(Command{Name: "sessions"})
 	pickValue(t, a, main.ID)
 	pickValue(t, a, "rename")
 	in := openInputDialog(t, a)
@@ -215,7 +215,7 @@ func TestResumeRenameAndDelete(t *testing.T) {
 	}
 
 	// Пустое название отклоняется.
-	a.runCommand(Command{Name: "resume"})
+	a.runCommand(Command{Name: "sessions"})
 	pickValue(t, a, main.ID)
 	pickValue(t, a, "rename")
 	in = openInputDialog(t, a)
@@ -229,7 +229,7 @@ func TestResumeRenameAndDelete(t *testing.T) {
 	}
 
 	// Переименование не текущей сессии не трогает a.current.
-	a.runCommand(Command{Name: "resume"})
+	a.runCommand(Command{Name: "sessions"})
 	pickValue(t, a, other.ID)
 	pickValue(t, a, "rename")
 	in = openInputDialog(t, a)
@@ -245,7 +245,7 @@ func TestResumeRenameAndDelete(t *testing.T) {
 
 	// Удаление другой сессии: по умолчанию «Нет», 'n' — нет, Esc — нет, 'y' — каскад.
 	for _, key := range []term.Key{kKind(term.KeyEnter), kRune('n'), kKind(term.KeyEsc)} {
-		a.runCommand(Command{Name: "resume"})
+		a.runCommand(Command{Name: "sessions"})
 		pickValue(t, a, other.ID)
 		pickValue(t, a, "delete")
 		cd, ok := a.dlg.(*confirmDialog)
@@ -260,7 +260,7 @@ func TestResumeRenameAndDelete(t *testing.T) {
 			t.Fatalf("клавиша %+v удалила сессию", key)
 		}
 	}
-	a.runCommand(Command{Name: "resume"})
+	a.runCommand(Command{Name: "sessions"})
 	pickValue(t, a, other.ID)
 	pickValue(t, a, "delete")
 	a.handleKey(kRune('y'))
@@ -278,7 +278,7 @@ func TestResumeRenameAndDelete(t *testing.T) {
 	}
 
 	// Удаление текущей сессии заменяет её новой активной.
-	a.runCommand(Command{Name: "resume"})
+	a.runCommand(Command{Name: "sessions"})
 	pickValue(t, a, main.ID)
 	pickValue(t, a, "delete")
 	a.handleKey(kRune('y'))
@@ -306,7 +306,7 @@ func TestResumeDeleteParentResetsChildCurrent(t *testing.T) {
 	}
 	// Текущая сессия — дочерняя; удаление родителя уносит её каскадом.
 	a.current = &child
-	a.runCommand(Command{Name: "resume"})
+	a.runCommand(Command{Name: "sessions"})
 	pickValue(t, a, parent.ID)
 	pickValue(t, a, "delete")
 	a.handleKey(kRune('y'))
@@ -561,7 +561,7 @@ func TestLineModeSanitizesImportedText(t *testing.T) {
 	}
 	evilTitle := "EVIL\x1b[31mRED\x1b[0m\x07\x1b]0;pwn\x07\u009bCTRL end"
 	writeImportFile(t, filepath.Join(ws, "evil.jsonl"), evilTitle, "orchestrator", []llm.Message{{Role: "user", Content: "q"}})
-	input := "/import evil.jsonl\n/resume\n/name\n/session\n/name New\x1b[31mTitle\x07\n/quit\n"
+	input := "/import evil.jsonl\n/sessions\n/name\n/session\n/name New\x1b[31mTitle\x07\n/quit\n"
 	var out, errOut bytes.Buffer
 	code := Run(Options{
 		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
@@ -615,7 +615,7 @@ func TestLineModeResumeImportCopy(t *testing.T) {
 		"/import",
 		"/import missing.jsonl",
 		"/copy",
-		"/resume",
+		"/sessions",
 		"/quit",
 	}, "\n") + "\n"
 	var out, errOut bytes.Buffer
@@ -630,7 +630,6 @@ func TestLineModeResumeImportCopy(t *testing.T) {
 	for _, want := range []string{
 		"pong", "Copied to clipboard", "Imported session: Imported Line (",
 		"usage: /import <path>", "failed to read import file", "Sessions (2):",
-		"Use /resume in the fullscreen TUI",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("вывод line-режима без %q:\n%s", want, text)
@@ -658,8 +657,8 @@ func TestFullscreenResumeDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 40, &fakeLLM{reply: "x"})
-	feed(t, pw, "/resume\r")
-	waitOutput(t, tr, "╭─ Resume session", 3*time.Second)
+	feed(t, pw, "/sessions\r")
+	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
 	waitOutput(t, tr, older.ID, 3*time.Second)
 	waitOutput(t, tr, newer.ID, 3*time.Second)
 	// Список отсортирован по updated_at по убыванию: стартовая сессия, newer, older.
@@ -671,8 +670,8 @@ func TestFullscreenResumeDialog(t *testing.T) {
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+newer.ID, 3*time.Second)
 	// Esc закрывает пикер без изменений; /copy по сессии без сообщений — ошибка.
-	feed(t, pw, "/resume\r")
-	waitOutputCount(t, tr, "╭─ Resume session", 2, 3*time.Second)
+	feed(t, pw, "/sessions\r")
+	waitOutputCount(t, tr, "╭─ Sessions", 2, 3*time.Second)
 	feedEsc(t, pw)
 	feed(t, pw, "/copy\r")
 	waitOutput(t, tr, "no assistant message to copy", 3*time.Second)

@@ -5,6 +5,102 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — TUI: объединение команд сессий (`/sessions`, `/session`)
+## 2026-12-25 — TUI: session command consolidation (`/sessions`, `/session`)
+
+### Русский
+- **`/sessions` поглощает `/use` и `/resume`** (`internal/interfaces/tui/suggest.go`, `app.go`): в реестре
+  команд осталось 25 встроенных (записи `use` и `resume` удалены, `/sessions` и `/session` получили
+  обновлённые usage/описания). `/sessions [--workspace <dir>] [--project <имя>] [--task <запрос>]` — список
+  и поиск сессий: в полноэкранном режиме пикер (фильтр fuzzy по id/названию/описанию) → меню действий
+  «Открыть сессию» / «Переименовать…» / «Удалить» / «Отмена» (`openSessionActions`; удаление спрашивает
+  подтверждение с выбором по умолчанию «Нет» и каскадно удаляет субагент-сессии, после удаления текущая
+  сессия перепроверяется); в построчном — печать списка с фильтрами. Голый аргумент (не `--`)
+  `/sessions <id>` сразу переключает на сессию основной роли (`useSession`: проверка роли, перезагрузка
+  транскрипта, `tui.sessionLoaded`). Старые `/use` и `/resume` в обоих режимах печатают локализованную
+  подсказку `tui.cmdMergedSessions` («/use и /resume объединены в /sessions (используйте /sessions или
+  /sessions <id>)») и ничего не меняют. Флаг `--resume` открывает пикер `/sessions` при старте (в
+  построчном — список и подсказка до создания стартовой сессии). Подсказки аргумента `/sessions <id>`
+  показывают только сессии основной роли (`id — название` + описание роль/обновлено/связи).
+- **`/session` получил управление сессией** (`internal/interfaces/tui/menu.go`, `app.go`): без аргумента в
+  полноэкранном режиме — меню «Управление сессией»: «Сведения», «Переименовать…», «Задать проект…»,
+  «Добавить workspace…», «Убрать workspace…», «Закрыть» (`openSessionActionsMenu`/`runSessionAction`;
+  «Сведения» — info-диалог `FormatSessionDetails`; «Убрать workspace…» при отсутствии явных workspaces
+  сообщает `tui.session.noWorkspaces`); в построчном — сведения и подсказка usage. Подкоманды работают в
+  обоих режимах: `/session project <имя|none>` (привязка/отвязка проекта) и `/session workspace add <dir>` /
+  `/session workspace rm <dir>` (привязка/отвязка каталога).
+- **Общие помощники и удалённый код**: `applyProjectArg`, `addSessionWorkspace`, `removeSessionWorkspace`
+  (используются `/project`, `/workspace`, `/session` и меню `/session`), `renameCurrentSession` (для `/name`
+  и действия «Переименовать…»); удалены `cmdResume`/`onResumePicked`/`cmdSelectSession`; `/project`,
+  `/workspace` и `/name` по-прежнему доступны.
+- **i18n/справка**: `tui.cmdMergedSessions`, `tui.session.usage`,
+  `tui.dlg.session.actions.title`, `tui.session.action.*`, `tui.session.addWs.*`, `tui.session.rmWs.title`,
+  `tui.session.noWorkspaces`, обновлены `tui.help`, `tui.sessions.usage` и `tui.resume.lineHint` (указывает
+  на `/sessions`).
+- **Тесты**: новый `internal/interfaces/tui/session_management_test.go` (`TestFullscreenSessionManagement`,
+  `TestLineModeSessionManagement`, `TestLineModeSessionsSwitch`, `TestOldCommandsMergedHint`,
+  `TestSessionsArgCandidates`, `TestFullscreenSessionsRenameDeleteE2E`); адаптированы
+  `TestAllBuiltinCommandsImplemented` (25 команд, `/use` и `/resume` дают подсказку), существующие тесты
+  пикера/фильтров/ссылок/`resume_flag_test.go`/`session_lifecycle_test.go` переведены на `/sessions`.
+- **Документация**: `docs/en|ru/tui.md`, `docs/en|ru/sessions.md`, `docs/en|ru/cli-rpc.md` (`--resume`),
+  `docs/en|ru/evolution.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `docs/README.md`, `readme.md`,
+  `AGENTS.md`.
+- **Пост-ревью**: `--resume` — выбор строки открывает меню действий, стартовая сессия создаётся только если
+  не выбрано «Открыть сессию» (после отмены пикера или меню действий создаётся свежая активная сессия);
+  пустой аргумент `/sessions`/`/knowledge` не показывает попап подсказок (подсказки появляются после
+  непустого префикса, поэтому `/sessions ` + Enter открывает пикер); на `/sessions` id сессии — только
+  одиночный голый токен без `--`, многословный аргумент без `--` разбирается как фильтр (невалидный
+  синтаксис — ошибка разбора фильтра); неполные `/session workspace add|rm` без каталога печатают
+  `tui.session.usage` в обоих режимах; имена шаблонов `use`/`resume` снова зарезервированы (подсказка об
+  объединении показывается всегда); удалены неиспользуемые i18n-ключи.
+
+### English
+- **`/sessions` absorbs `/use` and `/resume`** (`internal/interfaces/tui/suggest.go`, `app.go`): the
+  command registry now has 25 built-ins (the `use` and `resume` entries are removed; `/sessions` and
+  `/session` got updated usage/descriptions). `/sessions [--workspace <dir>] [--project <name>]
+  [--task <query>]` — session list/search: in fullscreen mode a picker (fuzzy filter over id/title/
+  description) → action menu Use session / Rename… / Delete / Cancel (`openSessionActions`; Delete asks
+  confirmation with default No and cascades subagent sessions, the current session is re-checked after a
+  delete); in line mode it prints the list with filters. A bare argument (not `--`) `/sessions <id>`
+  switches directly to that primary-role session (`useSession`: role check, transcript reload,
+  `tui.sessionLoaded`). The old `/use` and `/resume` in both modes print the localized
+  `tui.cmdMergedSessions` hint ("/use and /resume were merged into /sessions (use /sessions or /sessions
+  <id>)") and change nothing. The `--resume` flag opens the `/sessions` picker at startup (line mode: the
+  list and hint before the startup session is created). `/sessions <id>` argument suggestions show
+  primary-role sessions only (`id — title` + role/updated/links description).
+- **`/session` gained session management** (`internal/interfaces/tui/menu.go`, `app.go`): without an
+  argument in fullscreen mode — the "Session management" menu: Details, Rename…, Set project…, Add
+  workspace…, Remove workspace…, Close (`openSessionActionsMenu`/`runSessionAction`; Details opens the
+  `FormatSessionDetails` info dialog; Remove workspace… reports `tui.session.noWorkspaces` when there are
+  no explicit workspaces); in line mode — details and the usage hint. Subcommands work in both modes:
+  `/session project <name|none>` (attach/detach the project) and `/session workspace add <dir>` /
+  `/session workspace rm <dir>` (attach/detach a directory).
+- **Shared helpers and removed code**: `applyProjectArg`, `addSessionWorkspace`, `removeSessionWorkspace`
+  (used by `/project`, `/workspace`, `/session` and the `/session` menu), `renameCurrentSession` (for `/name`
+  and the Rename action); `cmdResume`/`onResumePicked`/`cmdSelectSession` are removed; `/project`,
+  `/workspace` and `/name` remain available.
+- **i18n/help**: `tui.cmdMergedSessions`, `tui.session.usage`, `tui.dlg.session.actions.title`,
+  `tui.session.action.*`, `tui.session.addWs.*`, `tui.session.rmWs.title`, `tui.session.noWorkspaces`;
+  updated `tui.help`, `tui.sessions.usage` and `tui.resume.lineHint` (points to `/sessions`).
+- **Tests**: new `internal/interfaces/tui/session_management_test.go` (`TestFullscreenSessionManagement`,
+  `TestLineModeSessionManagement`, `TestLineModeSessionsSwitch`, `TestOldCommandsMergedHint`,
+  `TestSessionsArgCandidates`, `TestFullscreenSessionsRenameDeleteE2E`); adapted
+  `TestAllBuiltinCommandsImplemented` (25 commands, `/use` and `/resume` show the hint); existing picker/
+  filter/links tests, `resume_flag_test.go` and `session_lifecycle_test.go` switched to `/sessions`.
+- **Docs**: `docs/en|ru/tui.md`, `docs/en|ru/sessions.md`, `docs/en|ru/cli-rpc.md` (`--resume`),
+  `docs/en|ru/evolution.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `docs/README.md`, `readme.md`,
+  `AGENTS.md`.
+- **Post-review**: `--resume` — picking a row opens the actions menu and the startup session is created
+  only if "Use session" was not chosen (cancelling the picker or the actions menu creates a fresh active
+  session); an empty argument for `/sessions`/`/knowledge` shows no suggestion popup (suggestions appear
+  only after a non-empty prefix, so `/sessions ` + Enter opens the picker); on `/sessions` a session id is
+  only a single bare non-`--` token, a multi-word argument without `--` is parsed as a filter (invalid
+  syntax → filter parse error); incomplete `/session workspace add|rm` without a directory prints
+  `tui.session.usage` in both modes; template names `use`/`resume` are reserved again (the merged hint is
+  always shown); unused i18n keys removed.
+
+---
+
 ## 2026-12-25 — TUI: исправления команд и жизненного цикла сессии
 ## 2026-12-25 — TUI: command and session lifecycle fixes
 

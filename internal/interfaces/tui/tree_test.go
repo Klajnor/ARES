@@ -568,7 +568,7 @@ func TestFullscreenTreeEndToEnd(t *testing.T) {
 	// Стартовая сессия активна, но пуста — дерева ещё нет.
 	feed(t, pw, "/tree\r")
 	waitOutput(t, tr, "Session has no entries", 3*time.Second)
-	feed(t, pw, "/use "+s.ID)
+	feed(t, pw, "/sessions "+s.ID)
 	feedEsc(t, pw)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+s.ID, 3*time.Second)
@@ -708,7 +708,7 @@ func TestLineModeTree(t *testing.T) {
 	fx := buildTreeFixture(t, store)
 	input := strings.Join([]string{
 		"/tree",
-		"/use " + fx.sessionID,
+		"/sessions " + fx.sessionID,
 		"/tree",
 		"/quit",
 	}, "\n") + "\n"

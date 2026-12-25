@@ -102,7 +102,7 @@ both languages (what is ported and what is not).
   status via `task_set_projects`/`task_set_status` (orchestrator/workers only; reviewer read-only).
 - Sessions: JSONL entry tree (`id`/`parent_id`, active branch via `leaf_id`), `model_change`/
   `thinking_level_change`/`session_info` are branch nodes ignored by the model projection; compactions and
-  `branch_summary` project into LLM history; import/export JSONL, `/resume`, `/copy`; details in
+  `branch_summary` project into LLM history; import/export JSONL, `/sessions`, `/copy`; details in
   [sessions user guide](docs/en/sessions.md) and [architecture](docs/en/architecture.md).
 - Web UI is a local loopback interface without auth (default `127.0.0.1:5887`); embed-only static assets,
   security headers, 405 with `Allow`, 1 MB body limit; SSE turns, settings API, session rename/search.

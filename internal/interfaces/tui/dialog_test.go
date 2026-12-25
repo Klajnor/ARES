@@ -704,13 +704,19 @@ func startFullscreen(t *testing.T, root, ws string, env map[string]string, w, h 
 // waitExit ждёт завершения приложения с кодом 0.
 func waitExit(t *testing.T, codeCh chan int, errOut *bytes.Buffer) {
 	t.Helper()
+	waitExitTimeout(t, codeCh, errOut, 5*time.Second)
+}
+
+// waitExitTimeout ждёт завершения приложения с кодом 0 не дольше timeout.
+func waitExitTimeout(t *testing.T, codeCh chan int, errOut *bytes.Buffer, timeout time.Duration) {
+	t.Helper()
 	select {
 	case code := <-codeCh:
 		if code != 0 {
 			t.Fatalf("код выхода = %d, errOut=%s", code, errOut.String())
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("приложение не завершилось")
+	case <-time.After(timeout):
+		t.Fatalf("приложение не завершилось за %v", timeout)
 	}
 }
 
@@ -747,6 +753,10 @@ func TestFullscreenSessionsDialog(t *testing.T) {
 	feed(t, pw, "\x1b[B")
 	waitOutput(t, tr, "3/3", 3*time.Second)
 	feed(t, pw, "\r")
+	// Выбор открывает меню действий; первая — «Use session».
+	waitOutput(t, tr, "Session: alpha ("+older.ID+")", 3*time.Second)
+	waitOutput(t, tr, "Use session", 3*time.Second)
+	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+older.ID+" — alpha", 3*time.Second)
 	// После выбора диалог закрыт: /quit выполняется.
 	feed(t, pw, "/quit\r")
@@ -756,8 +766,10 @@ func TestFullscreenSessionsDialog(t *testing.T) {
 	}
 }
 
-// TestFullscreenUseDialog: /use без аргумента показывает только сессии основной роли.
-func TestFullscreenUseDialog(t *testing.T) {
+// TestFullscreenSessionsPickerUse: /sessions без аргумента показывает все сессии
+// с описаниями; выбор открывает меню действий, «Use session» переключает только
+// на сессию основной роли (иначе — локализованная ошибка).
+func TestFullscreenSessionsPickerUse(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
@@ -765,20 +777,31 @@ func TestFullscreenUseDialog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateSession("child-task", "worker", ""); err != nil {
+	child, err := store.CreateSession("child-task", "worker", "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
-	feed(t, pw, "/use\r")
-	waitOutput(t, tr, "╭─ Switch session", 3*time.Second)
-	waitOutput(t, tr, main.ID, 3*time.Second)
-	out := tr.out.String()
-	if strings.Contains(out, "child-task") {
-		t.Error("в списке /use оказалась сессия не основной роли")
-	}
-	// Первая в списке — стартовая сессия (новее), вторая — main.
-	feed(t, pw, "\x1b[B")
-	waitOutput(t, tr, "2/2", 3*time.Second)
+	// Сессия не основной роли видна в списке, но Use даёт локализованную ошибку.
+	feed(t, pw, "/sessions\r")
+	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
+	waitOutput(t, tr, child.ID+" — child-task", 3*time.Second)
+	waitOutput(t, tr, main.ID+" — main-one", 3*time.Second)
+	waitOutput(t, tr, "worker", 3*time.Second)
+	feed(t, pw, "child-task")
+	waitOutput(t, tr, "1/1", 3*time.Second)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "Session: child-task ("+child.ID+")", 3*time.Second)
+	feed(t, pw, "\r") // Use session
+	waitOutput(t, tr, "not found or not a orchestrator session", 3*time.Second)
+	// Сессия основной роли выбирается и загружается.
+	feed(t, pw, "/sessions\r")
+	waitOutputCount(t, tr, "╭─ Sessions", 2, 3*time.Second)
+	feed(t, pw, "main-one")
+	waitOutput(t, tr, "1/1", 3*time.Second)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "Session: main-one ("+main.ID+")", 3*time.Second)
+	waitOutput(t, tr, "Use session", 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+main.ID+" — main-one", 3*time.Second)
 	feed(t, pw, "/quit\r")

@@ -181,7 +181,7 @@ func TestSuggestFilesFilter(t *testing.T) {
 func TestSuggestFilesSlashPriority(t *testing.T) {
 	files := func() []string { return []string{"main.go"} }
 	argFn := func(cmd string) []string {
-		if cmd == "use" {
+		if cmd == "sessions" {
 			return []string{"s-1"}
 		}
 		return nil
@@ -191,12 +191,12 @@ func TestSuggestFilesSlashPriority(t *testing.T) {
 	if !s.Visible() || s.Mode() != suggestCommands {
 		t.Fatalf("«/hel» должен оставаться командой: mode=%d", s.Mode())
 	}
-	s.UpdateAt("/use ", 5, argFn, files)
+	s.UpdateAt("/sessions ", 5, argFn, files)
 	if !s.Visible() || s.Mode() != suggestArgs {
 		t.Fatalf("«/use » должен оставаться аргументом: mode=%d", s.Mode())
 	}
 	// «/use @ma» — аргумент команды, не файл.
-	s.UpdateAt("/use @ma", 8, argFn, files)
+	s.UpdateAt("/sessions @ma", 8, argFn, files)
 	if s.Mode() == suggestFiles {
 		t.Errorf("«/use @ma» не должен открывать файловый попап")
 	}

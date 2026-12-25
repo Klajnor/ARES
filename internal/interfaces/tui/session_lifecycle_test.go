@@ -307,31 +307,31 @@ func TestSuggestArgItems(t *testing.T) {
 		{Value: "s-1", Label: "s-1 — Alpha task", Desc: "orchestrator · 2026-01-01"},
 		{Value: "s-2", Label: "s-2 — Beta task", Desc: "orchestrator · 2026-01-02"},
 	}
-	argFn := func(cmd string) []ArgItem {
-		if cmd != "use" {
+	argFn := func(cmd, arg string) []ArgItem {
+		if cmd != "sessions" {
 			return nil
 		}
 		return items
 	}
 	s := NewSuggest()
-	s.UpdateArgs("/use ", 5, argFn, nil)
+	s.UpdateArgs("/sessions ", 10, argFn, nil)
 	if !s.Visible() || s.Mode() != suggestArgs || len(s.Items()) != 2 {
-		t.Fatalf("попап /use: mode=%d items=%+v", s.Mode(), s.Items())
+		t.Fatalf("попап /sessions: mode=%d items=%+v", s.Mode(), s.Items())
 	}
 	it := s.Items()[0]
 	if it.Label != "s-1 — Alpha task" || it.Desc != "orchestrator · 2026-01-01" {
 		t.Errorf("пункт попапа = %+v", it)
 	}
-	if apply, _ := s.Accept(); apply != "/use s-1 " {
+	if apply, _ := s.Accept(); apply != "/sessions s-1 " {
 		t.Errorf("Apply = %q", apply)
 	}
 	// Фильтр по названию, а не только по id.
-	s.UpdateArgs("/use alpha", 10, argFn, nil)
+	s.UpdateArgs("/sessions alpha", 15, argFn, nil)
 	if !s.Visible() || len(s.Items()) != 1 || s.Items()[0].Label != "s-1 — Alpha task" {
 		t.Errorf("фильтр по названию: %+v", s.Items())
 	}
 	// Точное значение (без/с хвостовым пробелом) скрывает попап.
-	for _, text := range []string{"/use s-1", "/use s-1 "} {
+	for _, text := range []string{"/sessions s-1", "/sessions s-1 "} {
 		s.UpdateArgs(text, len([]rune(text)), argFn, nil)
 		if s.Visible() {
 			t.Errorf("%q: точное значение не должно показывать попап: %+v", text, s.Items())
@@ -355,14 +355,14 @@ func TestFullscreenUsePopupAndTranscriptReload(t *testing.T) {
 		llm.Message{Role: "assistant", Content: "old answer"},
 	)
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 220, 40, &fakeLLM{reply: "new reply"})
-	// Попап аргументов: метка «id — название» и описание.
-	feed(t, pw, "/use ")
+	// Попап аргументов при непустом префиксе: метка «id — название» и описание.
+	feed(t, pw, "/sessions Alpha")
 	waitOutput(t, tr, target.ID+" — Alpha task", 3*time.Second)
 	waitOutput(t, tr, "orchestrator", 3*time.Second)
 	// Полный id скрывает попап — Enter выполняет /use, а не подставляет подсказку.
 	feed(t, pw, "\x15")
-	feed(t, pw, "/use "+target.ID)
-	waitOutput(t, tr, "› /use "+target.ID, 3*time.Second)
+	feed(t, pw, "/sessions "+target.ID)
+	waitOutput(t, tr, "› /sessions "+target.ID, 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+target.ID, 3*time.Second)
 	// Транскрипт перестроен из сообщений сессии, шапка обновилась.
@@ -475,12 +475,11 @@ func TestFullscreenUseSuggestionAccept(t *testing.T) {
 	}
 	addSessionMessages(t, store, target.ID, llm.Message{Role: "user", Content: "beta question"})
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 200, 40, &fakeLLM{reply: "x"})
-	feed(t, pw, "/use ")
+	feed(t, pw, "/sessions Beta")
 	waitOutput(t, tr, target.ID+" — Beta session", 3*time.Second)
-	// Стартовая сессия новее и идёт первой; вниз — целевая, Tab принимает.
-	feed(t, pw, "\x1b[B")
+	// Префикс оставляет одного кандидата; Tab принимает подстановку.
 	feed(t, pw, "\t")
-	waitOutput(t, tr, "› /use "+target.ID, 3*time.Second)
+	waitOutput(t, tr, "› /sessions "+target.ID, 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+target.ID, 3*time.Second)
 	waitOutput(t, tr, "beta question", 3*time.Second)
@@ -616,7 +615,7 @@ func TestFullscreenResumeFlagDefersStartupSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr, pw, codeCh, errOut := startFullscreenResume(t, root, ws, env, &fakeLLM{reply: "pong"})
-	waitOutput(t, tr, "╭─ Resume session", 3*time.Second)
+	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
 	waitOutput(t, tr, existing.ID, 3*time.Second)
 	if sessions, _ := store.ListSessions(); len(sessions) != 1 {
 		t.Fatalf("стартовая сессия создана при открытом пикере --resume: %+v", sessions)
@@ -639,7 +638,7 @@ func TestFullscreenResumeFlagDefersStartupSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr2, pw2, codeCh2, errOut2 := startFullscreenResume(t, root2, ws2, env2, &fakeLLM{reply: "pong"})
-	waitOutput(t, tr2, "╭─ Resume session", 3*time.Second)
+	waitOutput(t, tr2, "╭─ Sessions", 3*time.Second)
 	waitOutput(t, tr2, existing2.ID, 3*time.Second)
 	feedEsc(t, pw2)
 	waitUntil(t, "стартовая сессия создана после отмены --resume", 3*time.Second, func() bool {
@@ -747,8 +746,11 @@ func TestKnowledgeArgCandidatesDesc(t *testing.T) {
 	if _, err := store.Write(knowledge.WriteInput{ID: "tagged", Title: "Tagged note", Content: "with tags", Tags: []string{"go", "tui"}}); err != nil {
 		t.Fatal(err)
 	}
+	if got := a.argCandidates("knowledge", ""); len(got) != 0 {
+		t.Errorf("пустой аргумент /knowledge не должен давать подсказок: %+v", got)
+	}
 	byValue := map[string]ArgItem{}
-	for _, it := range a.argCandidates("knowledge") {
+	for _, it := range a.argCandidates("knowledge", "note") {
 		byValue[it.Value] = it
 	}
 	plain, ok := byValue["plain"]

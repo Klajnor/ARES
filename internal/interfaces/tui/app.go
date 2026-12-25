@@ -194,7 +194,7 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	if opts.Resume {
 		// При --resume стартовую сессию не создаём до закрытия пикера:
 		// выбранная сессия не должна соседствовать с лишней пустой.
-		a.cmdResume()
+		a.cmdSessions("")
 	} else {
 		// Активная сессия создаётся сразу при старте — до первого сообщения,
 		// чтобы /session, /name, /clone, /tree и другие команды работали сразу.
@@ -924,11 +924,17 @@ func (a *fsApp) fileCandidates() []string {
 	return out
 }
 
-// argCandidates — провайдер аргументов команд: сессии для /use и заметки для
-// /knowledge с меткой (id — название) и описанием.
-func (a *fsApp) argCandidates(cmd string) []ArgItem {
+// argCandidates — провайдер аргументов команд: сессии основной роли для
+// /sessions <id> и заметки для /knowledge с меткой (id — название) и описанием.
+// При пустом аргументе (и для флагов --…) подсказок нет: Enter выполняет саму
+// команду (/sessions открывает пикер, /knowledge — список).
+func (a *fsApp) argCandidates(cmd, arg string) []ArgItem {
+	trimmed := strings.TrimSpace(arg)
 	switch cmd {
-	case "use":
+	case "sessions":
+		if trimmed == "" || strings.HasPrefix(trimmed, "--") {
+			return nil
+		}
 		sessions, err := a.rt.Storage.ListSessions()
 		if err != nil {
 			return nil
@@ -943,6 +949,9 @@ func (a *fsApp) argCandidates(cmd string) []ArgItem {
 		}
 		return out
 	case "knowledge":
+		if trimmed == "" {
+			return nil
+		}
 		store := knowledge.New(a.rt.Config.KnowledgeDir)
 		notes, err := store.List()
 		if err != nil {
@@ -1092,9 +1101,18 @@ func isBuiltinCommandName(name string) bool {
 	return strings.EqualFold(strings.TrimSpace(name), "exit")
 }
 
-// reservedTemplateName: имена, занятые встроенными командами и их алиасами.
+// reservedTemplateName: имена, занятые встроенными командами, их алиасами и
+// удалёнными командами /use и /resume (их подсказка об объединении в /sessions
+// не должна перекрываться пользовательским шаблоном).
 func reservedTemplateName(name string) bool {
-	return isBuiltinCommandName(name)
+	if isBuiltinCommandName(name) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "use", "resume":
+		return true
+	}
+	return false
 }
 
 // loadTemplates загружает шаблоны промптов; встроенные команды имеют приоритет.
@@ -1257,12 +1275,6 @@ func (a *fsApp) runCommand(cmd Command) {
 		a.cmdNew()
 	case "sessions":
 		a.cmdSessions(cmd.Arg)
-	case "use":
-		if cmd.Arg != "" {
-			a.useSession(cmd.Arg)
-			return
-		}
-		a.cmdSelectSession()
 	case "knowledge":
 		a.cmdKnowledge(cmd.Arg)
 	case "projects":
@@ -1286,13 +1298,11 @@ func (a *fsApp) runCommand(cmd Command) {
 	case "logout":
 		a.cmdLogout()
 	case "session":
-		a.cmdSession()
+		a.cmdSession(cmd.Arg)
 	case "name":
 		a.cmdName(cmd.Arg)
 	case "export":
 		a.cmdExport(cmd.Arg)
-	case "resume":
-		a.cmdResume()
 	case "import":
 		a.cmdImport(cmd.Arg)
 	case "copy":
@@ -1307,6 +1317,8 @@ func (a *fsApp) runCommand(cmd Command) {
 		a.cmdCompact(cmd.Arg)
 	case "tree":
 		a.cmdTree()
+	case "use", "resume":
+		a.addBlock(block{kind: blockError, text: a.tr("tui.cmdMergedSessions")})
 	default:
 		a.addBlock(block{kind: blockError, text: a.tr("tui.unknownCommand", cmd.Name)})
 	}
@@ -1720,13 +1732,23 @@ func parseSessionFilter(arg string) (storage.SessionFilter, error) {
 	return f, nil
 }
 
-// cmdSessions открывает список сессий в select-диалоге; с аргументами — поиск по фильтру.
+// cmdSessions: с голым аргументом (не --флагом) — переключиться на сессию по
+// id (как старый /use <id>); без аргумента или с фильтрами — открыть список
+// сессий, выбор в котором открывает меню действий (открыть, переименовать,
+// удалить, отмена).
 func (a *fsApp) cmdSessions(arg string) {
+	trimmed := strings.TrimSpace(arg)
+	// Голый одиночный токен — id сессии для переключения; многословный ввод
+	// (например, «foo bar») уходит в разбор фильтров и даёт usage-ошибку.
+	if trimmed != "" && !strings.HasPrefix(trimmed, "--") && !strings.ContainsAny(trimmed, " \t") {
+		a.useSession(trimmed)
+		return
+	}
 	var sessions []storage.Session
 	var err error
-	filtered := strings.TrimSpace(arg) != ""
+	filtered := trimmed != ""
 	if filtered {
-		filter, perr := parseSessionFilter(arg)
+		filter, perr := parseSessionFilter(trimmed)
 		if perr != nil {
 			a.addBlock(block{kind: blockError, text: formatSessionFilterError(perr, a.lang)})
 			return
@@ -1748,23 +1770,6 @@ func (a *fsApp) cmdSessions(arg string) {
 		items = append(items, sessionItem(a.rt.Storage, s))
 	}
 	a.openSelect(a.tr("tui.dlg.sessions.title"), items, a.onSessionPicked)
-}
-
-// cmdSelectSession открывает выбор сессии основной роли (/use без аргумента).
-func (a *fsApp) cmdSelectSession() {
-	sessions, err := a.rt.Storage.ListSessions()
-	if err != nil {
-		a.addError(err)
-		return
-	}
-	items := make([]selectItem, 0, len(sessions))
-	for _, s := range sessions {
-		if s.Role != a.rt.Primary {
-			continue
-		}
-		items = append(items, sessionItem(a.rt.Storage, s))
-	}
-	a.openSelect(a.tr("tui.dlg.use.title"), items, a.onSessionPicked)
 }
 
 // sessionItem — элемент списка сессий: id + заголовок, роль, дата и связи
@@ -1824,6 +1829,12 @@ func (a *fsApp) cmdProject(arg string) {
 		})
 		return
 	}
+	a.applyProjectArg(id, arg)
+}
+
+// applyProjectArg привязывает проект по имени (none/- — отвязать).
+func (a *fsApp) applyProjectArg(id, arg string) {
+	arg = strings.TrimSpace(arg)
 	if strings.EqualFold(arg, "none") || arg == "-" {
 		arg = ""
 	}
@@ -1875,46 +1886,60 @@ func (a *fsApp) cmdWorkspace(arg string) {
 	rest = strings.TrimSpace(rest)
 	switch strings.ToLower(sub) {
 	case "add":
-		if rest == "" {
-			a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
-			return
-		}
-		updated, err := a.rt.Storage.AddSessionWorkspace(id, rest)
-		if err != nil {
-			a.addError(err)
-			return
-		}
-		if updated != nil {
-			a.current = updated
-		}
-		text := a.tr("tui.workspace.added", normalizeWorkspaceDisplay(rest))
-		a.status = text
-		a.addBlock(block{kind: blockPlain, text: text})
+		a.addSessionWorkspace(id, rest)
 	case "rm":
-		if rest == "" {
-			a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
-			return
-		}
-		updated, removed, err := a.rt.Storage.RemoveSessionWorkspace(id, rest)
-		if err != nil {
-			a.addError(err)
-			return
-		}
-		if updated != nil {
-			a.current = updated
-		}
-		if !removed {
-			text := a.tr("tui.workspace.notAttached", rest)
-			a.status = text
-			a.addBlock(block{kind: blockError, text: text})
-			return
-		}
-		text := a.tr("tui.workspace.removed", rest)
-		a.status = text
-		a.addBlock(block{kind: blockPlain, text: text})
+		a.removeSessionWorkspace(id, rest)
 	default:
 		a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
 	}
+}
+
+// addSessionWorkspace привязывает каталог к сессии (общая логика /workspace add
+// и /session workspace add).
+func (a *fsApp) addSessionWorkspace(id, dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
+		return
+	}
+	updated, err := a.rt.Storage.AddSessionWorkspace(id, dir)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if updated != nil {
+		a.current = updated
+	}
+	text := a.tr("tui.workspace.added", normalizeWorkspaceDisplay(dir))
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
+}
+
+// removeSessionWorkspace отвязывает каталог от сессии (общая логика /workspace
+// rm и /session workspace rm).
+func (a *fsApp) removeSessionWorkspace(id, dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
+		return
+	}
+	updated, removed, err := a.rt.Storage.RemoveSessionWorkspace(id, dir)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if updated != nil {
+		a.current = updated
+	}
+	if !removed {
+		text := a.tr("tui.workspace.notAttached", dir)
+		a.status = text
+		a.addBlock(block{kind: blockError, text: text})
+		return
+	}
+	text := a.tr("tui.workspace.removed", dir)
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
 }
 
 func (a *fsApp) showWorkspaceInfo(id string) {
@@ -2033,16 +2058,16 @@ func (a *fsApp) cmdTask(arg string) {
 	a.addBlock(block{kind: blockPlain, text: text})
 }
 
-// onSessionPicked переключает сессию на выбранную в диалоге.
+// onSessionPicked открывает меню действий выбранной в списке сессии.
 func (a *fsApp) onSessionPicked(res DialogResult) {
-	if res.Value == "" {
+	if !res.Accepted || res.Value == "" {
 		return
 	}
-	a.useSession(res.Value)
+	a.openSessionActions(res.Value)
 }
 
-// useSession переключает текущую сессию по id: та же проверка роли, что и у
-// /use, и тот же текст в транскрипт/статус.
+// useSession переключает текущую сессию по id (проверка роли, перезагрузка
+// транскрипта, текст в транскрипт/статус).
 func (a *fsApp) useSession(id string) {
 	found, err := a.rt.Storage.GetSession(id)
 	if err != nil {
@@ -2060,30 +2085,9 @@ func (a *fsApp) useSession(id string) {
 	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionLoaded", found.ID, found.Title)})
 }
 
-// cmdResume открывает список всех сессий с меню действий (открыть, переименовать, удалить).
-func (a *fsApp) cmdResume() {
-	sessions, err := a.rt.Storage.ListSessions()
-	if err != nil {
-		a.addError(err)
-		return
-	}
-	items := make([]selectItem, 0, len(sessions))
-	for _, s := range sessions {
-		items = append(items, sessionItem(a.rt.Storage, s))
-	}
-	a.openSelect(a.tr("tui.dlg.resume.title"), items, a.onResumePicked)
-}
-
-// onResumePicked открывает меню действий выбранной сессии.
-func (a *fsApp) onResumePicked(res DialogResult) {
-	if !res.Accepted || res.Value == "" {
-		return
-	}
-	a.openResumeActions(res.Value)
-}
-
-// openResumeActions показывает действия для сессии: использовать, переименовать, удалить, отмена.
-func (a *fsApp) openResumeActions(id string) {
+// openSessionActions показывает действия для сессии из списка /sessions:
+// использовать, переименовать, удалить, отмена.
+func (a *fsApp) openSessionActions(id string) {
 	found, err := a.rt.Storage.GetSession(id)
 	if err != nil {
 		a.addError(err)

@@ -21,9 +21,7 @@ type CommandSpec struct {
 var commandSpecs = []CommandSpec{
 	{Name: "help", Usage: "/help", DescKey: "tui.cmd.help.desc"},
 	{Name: "new", Usage: "/new", DescKey: "tui.cmd.new.desc"},
-	{Name: "sessions", Usage: "/sessions [--workspace <dir>] [--project <name>] [--task <query>]", DescKey: "tui.cmd.sessions.desc"},
-	{Name: "use", Usage: "/use <id>", DescKey: "tui.cmd.use.desc"},
-	{Name: "resume", Usage: "/resume", DescKey: "tui.cmd.resume.desc"},
+	{Name: "sessions", Usage: "/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id>", DescKey: "tui.cmd.sessions.desc"},
 	{Name: "fork", Usage: "/fork", DescKey: "tui.cmd.fork.desc"},
 	{Name: "clone", Usage: "/clone", DescKey: "tui.cmd.clone.desc"},
 	{Name: "compact", Usage: "/compact [instructions]", DescKey: "tui.cmd.compact.desc"},
@@ -39,7 +37,7 @@ var commandSpecs = []CommandSpec{
 	{Name: "thinking", Usage: "/thinking [minimal|low|medium|high|xhigh|max|off]", DescKey: "tui.cmd.thinking.desc"},
 	{Name: "login", Usage: "/login [provider]", DescKey: "tui.cmd.login.desc"},
 	{Name: "logout", Usage: "/logout", DescKey: "tui.cmd.logout.desc"},
-	{Name: "session", Usage: "/session", DescKey: "tui.cmd.session.desc"},
+	{Name: "session", Usage: "/session [project <name|none>] [workspace add|rm <dir>]", DescKey: "tui.cmd.session.desc"},
 	{Name: "name", Usage: "/name [title]", DescKey: "tui.cmd.name.desc"},
 	{Name: "export", Usage: "/export [path]", DescKey: "tui.cmd.export.desc"},
 	{Name: "import", Usage: "/import <path>", DescKey: "tui.cmd.import.desc"},
@@ -348,9 +346,9 @@ func (s *Suggest) Update(text string, argFn func(cmd string) []string) {
 // files — провайдер файлов-кандидатов для @-ссылок (вызывается только когда
 // курсор стоит в токене, начинающемся с «@»).
 func (s *Suggest) UpdateAt(text string, cursor int, argFn func(cmd string) []string, files func() []string) {
-	var itemsFn func(cmd string) []ArgItem
+	var itemsFn func(cmd, arg string) []ArgItem
 	if argFn != nil {
-		itemsFn = func(cmd string) []ArgItem {
+		itemsFn = func(cmd, _ string) []ArgItem {
 			values := argFn(cmd)
 			out := make([]ArgItem, 0, len(values))
 			for _, v := range values {
@@ -362,8 +360,10 @@ func (s *Suggest) UpdateAt(text string, cursor int, argFn func(cmd string) []str
 	s.UpdateArgs(text, cursor, itemsFn, files)
 }
 
-// UpdateArgs — как UpdateAt, но кандидаты аргументов несут метку и описание.
-func (s *Suggest) UpdateArgs(text string, cursor int, argFn func(cmd string) []ArgItem, files func() []string) {
+// UpdateArgs — как UpdateAt, но кандидаты аргументов несут метку и описание;
+// провайдер получает также набранный аргумент (может не показывать подсказки
+// при пустом аргументе).
+func (s *Suggest) UpdateArgs(text string, cursor int, argFn func(cmd, arg string) []ArgItem, files func() []string) {
 	s.mode = suggestNone
 	s.items = nil
 	s.sel, s.offset = 0, 0
@@ -462,7 +462,7 @@ func (s *Suggest) updateFiles(text string, cursor int, files func() []string) {
 }
 
 // updateCommand открывает попап команд или их аргументов для текста «/…».
-func (s *Suggest) updateCommand(text string, argFn func(cmd string) []ArgItem) {
+func (s *Suggest) updateCommand(text string, argFn func(cmd, arg string) []ArgItem) {
 	name, arg, hasArg := strings.Cut(text[1:], " ")
 	name = strings.ToLower(strings.TrimSpace(name))
 
@@ -492,7 +492,7 @@ func (s *Suggest) updateCommand(text string, argFn func(cmd string) []ArgItem) {
 		return
 	}
 	prefix := strings.ToLower(strings.TrimSpace(arg))
-	cands := argFn(spec.Name)
+	cands := argFn(spec.Name, arg)
 	items := make([]SuggestItem, 0, len(cands))
 	for _, c := range cands {
 		value := strings.TrimSpace(c.Value)

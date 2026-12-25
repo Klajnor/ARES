@@ -27,7 +27,7 @@
   внешний редактор, диалоги, markdown, санитизация), JSONL-хранилище сессий как дерево записей
   (`/tree`, `/fork`, `/clone`, метки), сжатие контекста, JSON-поток событий (`run --mode json`), RPC-режим
   и флаги `run --continue/--fork/--name/--no-session`, skills, шаблоны промптов, меню провайдеров/моделей
-  и настроек (`/login`, `/model`, `/thinking`, `/settings`, `models.json`), пикер `/resume`, импорт
+  и настроек (`/login`, `/model`, `/thinking`, `/settings`, `models.json`), пикер `/sessions`, импорт
   `/import` и копирование `/copy`, контекстные файлы `AGENTS.md`, MCP-клиент по stdio (`mcp.json`,
   инструменты `mcp_<server>_<tool>`; только tools, без resources/prompts/sampling и HTTP/SSE).
 - Не портировано из Pi: расширения/пакеты, OAuth-вход по подписке (вход только по API-ключу;
@@ -46,8 +46,9 @@
   Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, Ollama, LM Studio, custom) и свои
   провайдеры/модели из `models.json`; уровни размышлений `minimal|low|medium|high|xhigh|max`; ограничение
   предлагаемых списков моделей `ARES_SCOPED_MODELS`/`--models`; ключ API опционален.
-- **TUI**: полноэкранный (pi-style) и построчный режимы, меню настроек/моделей/входа, `/tree`, `/resume`,
-  `/import`, `/copy`, `@file`-подсказки, `!<команда>`, двойной Esc, Ctrl+G, шаблоны промптов, skills.
+- **TUI**: полноэкранный (pi-style) и построчный режимы, меню настроек/моделей/входа, `/tree`, `/sessions`
+  (список/поиск/переключение/переименование/удаление), `/session` (сведения и управление), `/import`,
+  `/copy`, `@file`-подсказки, `!<команда>`, двойной Esc, Ctrl+G, шаблоны промптов, skills.
 - **Веб-интерфейс**: локальный SPA-чат с SSE, поиск/переименование/удаление сессий, панель настроек
   провайдера/модели/размышлений, Knowledge/Projects.
 - **CLI и RPC**: `run` (в т.ч. `--continue`, `--fork`, `--name`, `--no-session`, `--mode json`),
@@ -161,7 +162,7 @@ English).
   Ctrl+G external editor, dialogs, markdown, sanitization), JSONL session storage as an entry tree
   (`/tree`, `/fork`, `/clone`, labels), context compaction, JSON event stream (`run --mode json`), RPC mode
   and `run --continue/--fork/--name/--no-session` flags, skills, prompt templates, provider/model and
-  settings menus (`/login`, `/model`, `/thinking`, `/settings`, `models.json`), session picker `/resume`,
+  settings menus (`/login`, `/model`, `/thinking`, `/settings`, `models.json`), session picker `/sessions`,
   `/import` and `/copy`, workspace context files `AGENTS.md`, MCP client over stdio (`mcp.json`, tools
   `mcp_<server>_<tool>`; tools only — no resources/prompts/sampling, no HTTP/SSE).
 - NOT ported from Pi: extensions/packages, subscription OAuth login (API-key only; presets and
@@ -180,7 +181,8 @@ English).
   Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, Ollama, LM Studio, custom) and custom
   providers/models from `models.json`; thinking levels `minimal|low|medium|high|xhigh|max`; scoped model
   lists via `ARES_SCOPED_MODELS`/`--models`; the API key is optional.
-- **TUI**: fullscreen (pi-style) and line modes, settings/model/login menus, `/tree`, `/resume`, `/import`,
+- **TUI**: fullscreen (pi-style) and line modes, settings/model/login menus, `/tree`, `/sessions`
+  (list/search/switch/rename/delete), `/session` (details and management), `/import`,
   `/copy`, `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills.
 - **Web UI**: local SPA chat with SSE, session search/rename/delete, provider/model/thinking settings
   panel, Knowledge/Projects panels.
