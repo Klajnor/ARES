@@ -130,6 +130,8 @@ var keyCases = []struct {
 	{"numpad insert", "\x1b[57425u", []Key{{Kind: KeyOther}}},
 	{"caps lock kitty", "\x1b[57358u", []Key{{Kind: KeyOther}}},
 	{"unknown PUA kitty", "\x1b[57499u", []Key{{Kind: KeyOther}}},
+	{"shift+tab CSI Z", "\x1b[Z", []Key{{Kind: KeyTab, Shift: true}}},
+	{"shift+tab CSI u", "\x1b[9;2u", []Key{{Kind: KeyTab, Shift: true}}},
 	{"shift+tab modifyOtherKeys", "\x1b[27;2;9~", []Key{{Kind: KeyTab, Shift: true}}},
 	{"esc modifyOtherKeys", "\x1b[27;1;27~", []Key{{Kind: KeyEsc}}},
 	{"backspace modifyOtherKeys", "\x1b[27;1;127~", []Key{{Kind: KeyBackspace}}},

@@ -1,0 +1,448 @@
+package tui
+
+import (
+	"errors"
+	"os"
+	"strings"
+
+	"ares/internal/app"
+	"ares/internal/config"
+	"ares/internal/fsutil"
+	"ares/internal/i18n"
+	"ares/internal/providers"
+	"ares/internal/roles"
+	"ares/internal/storage"
+)
+
+func currentSessionRole(rt *app.Runtime, current *storage.Session) string {
+	if current != nil && strings.TrimSpace(current.Role) != "" {
+		return current.Role
+	}
+	if rt != nil {
+		return rt.Primary
+	}
+	return ""
+}
+
+func resolveAgentRole(rolesCfg *roles.Config, raw string) (name string, rc *roles.RoleConfig, ok bool) {
+	raw = strings.TrimSpace(raw)
+	if rolesCfg == nil || raw == "" {
+		return "", nil, false
+	}
+	if rc := rolesCfg.Role(raw); rc != nil {
+		return raw, rc, true
+	}
+	for _, n := range rolesCfg.Order {
+		if strings.EqualFold(n, raw) {
+			return n, rolesCfg.Role(n), true
+		}
+	}
+	return "", nil, false
+}
+
+func primaryAgentNames(rolesCfg *roles.Config) string {
+	if rolesCfg == nil {
+		return ""
+	}
+	agents := rolesCfg.PrimaryAgents()
+	names := make([]string, 0, len(agents))
+	for _, rc := range agents {
+		names = append(names, rc.Name)
+	}
+	return strings.Join(names, ", ")
+}
+
+func agentModelText(rc *roles.RoleConfig, lang string) string {
+	if rc == nil || strings.TrimSpace(rc.Model) == "" {
+		return i18n.T(lang, "tui.agent.inherit")
+	}
+	provider := strings.TrimSpace(rc.Provider)
+	if provider == "" {
+		return rc.Model
+	}
+	return i18n.T(lang, "tui.agent.modelFormat", provider, rc.Model)
+}
+
+func agentModelEffortText(rc *roles.RoleConfig, lang string) string {
+	model := agentModelText(rc, lang)
+	if rc == nil || strings.TrimSpace(rc.ReasoningEffort) == "" {
+		return model
+	}
+	return i18n.T(lang, "tui.agent.modelEffortFormat", model, thinkingLabel(rc.ReasoningEffort, lang))
+}
+
+func agentDialogDesc(rc *roles.RoleConfig, lang string) string {
+	parts := []string{agentModelEffortText(rc, lang)}
+	if rc != nil && strings.TrimSpace(rc.Description) != "" {
+		parts = append(parts, fsutil.CutRunes(cleanSingleLine(rc.Description), 80))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func agentSettingsRowDesc(rc *roles.RoleConfig, lang string) string {
+	mode := ""
+	if rc != nil {
+		mode = rc.Mode
+	}
+	effort := i18n.T(lang, "tui.agent.effortUnset")
+	if rc != nil && strings.TrimSpace(rc.ReasoningEffort) != "" {
+		effort = thinkingLabel(rc.ReasoningEffort, lang)
+	}
+	parts := []string{mode, agentModelText(rc, lang), effort}
+	if rc != nil && strings.TrimSpace(rc.Description) != "" {
+		parts = append(parts, fsutil.CutRunes(cleanSingleLine(rc.Description), 80))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func agentListTextFor(rt *app.Runtime, current *storage.Session, lang string) string {
+	if rt == nil || rt.Roles == nil {
+		return i18n.T(lang, "tui.agent.none")
+	}
+	agents := rt.Roles.PrimaryAgents()
+	lines := []string{i18n.T(lang, "tui.agent.listHeader", len(agents))}
+	if len(agents) == 0 {
+		lines = append(lines, "  "+i18n.T(lang, "tui.agent.none"))
+		return strings.Join(lines, "\n")
+	}
+	cur := currentSessionRole(rt, current)
+	for _, rc := range agents {
+		mark := "  "
+		if rc.Name == cur {
+			mark = "* "
+		}
+		line := mark + rc.Name + " — " + agentModelEffortText(rc, lang)
+		if strings.TrimSpace(rc.Description) != "" {
+			line += " · " + fsutil.CutRunes(cleanSingleLine(rc.Description), 80)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// cmdAgent — /agent [list | <name>] в полноэкранном TUI.
+func (a *fsApp) cmdAgent(arg string) {
+	if a.running {
+		a.status = a.tr("tui.fs.busy")
+		return
+	}
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		a.openAgentDialog()
+		return
+	}
+	if strings.EqualFold(arg, "list") {
+		a.openInfo(a.tr("tui.dlg.agent.title"), agentListTextFor(a.rt, a.current, a.lang))
+		return
+	}
+	a.switchSessionAgent(arg)
+}
+
+// switchSessionAgent переключает агента текущей сессии (Session.Role).
+func (a *fsApp) switchSessionAgent(raw string) bool {
+	if a.running {
+		a.status = a.tr("tui.fs.busy")
+		return false
+	}
+	if a.rt == nil || a.rt.Roles == nil {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.agent.none")})
+		return false
+	}
+	name, _, ok := resolveAgentRole(a.rt.Roles, raw)
+	if !ok {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.agent.notFound", strings.TrimSpace(raw), primaryAgentNames(a.rt.Roles))})
+		return false
+	}
+	if !a.rt.Roles.IsPrimaryRole(name) {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.agent.notPrimary", name, primaryAgentNames(a.rt.Roles))})
+		return false
+	}
+	if a.current == nil {
+		a.ensureSession()
+	}
+	if a.current == nil {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.session.noSession")})
+		return false
+	}
+	if a.current.Role != name {
+		updated := *a.current
+		updated.Role = name
+		updated.UpdatedAt = stampNow()
+		if err := a.rt.Storage.UpdateSession(updated); err != nil {
+			a.addError(err)
+			return false
+		}
+		a.current = &updated
+	}
+	text := a.tr("tui.agent.switched", name)
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
+	return true
+}
+
+// openAgentDialog — главный диалог выбора агента сессии (/agent, Shift+Tab).
+func (a *fsApp) openAgentDialog() {
+	if a.running {
+		a.status = a.tr("tui.fs.busy")
+		return
+	}
+	if a.rt == nil || a.rt.Roles == nil {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.agent.none")})
+		return
+	}
+	agents := a.rt.Roles.PrimaryAgents()
+	if len(agents) == 0 {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.agent.none")})
+		return
+	}
+	cur := currentSessionRole(a.rt, a.current)
+	items := make([]selectItem, 0, len(agents)+2)
+	for _, rc := range agents {
+		label := rc.Name
+		if rc.Name == cur {
+			label = "✓ " + label
+		}
+		items = append(items, selectItem{
+			Label: label,
+			Desc:  agentDialogDesc(rc, a.lang),
+			Value: "agent:" + rc.Name,
+		})
+	}
+	items = append(items,
+		selectItem{Label: a.tr("tui.agent.settings"), Desc: a.tr("tui.agent.settingsDesc"), Value: "settings"},
+		selectItem{Label: a.tr("tui.session.action.close"), Desc: a.tr("tui.session.action.closeDesc"), Value: ""},
+	)
+	a.openSelect(a.tr("tui.dlg.agent.title"), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" {
+			return
+		}
+		if res.Value == "settings" {
+			a.openAgentSettingsList()
+			return
+		}
+		if name, ok := strings.CutPrefix(res.Value, "agent:"); ok {
+			a.switchSessionAgent(name)
+		}
+	})
+}
+
+// openAgentSettingsList — все настроенные агенты (включая hidden/subagent).
+func (a *fsApp) openAgentSettingsList() {
+	if a.rt == nil || a.rt.Roles == nil {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.agent.none")})
+		return
+	}
+	items := make([]selectItem, 0, len(a.rt.Roles.Order)+1)
+	for _, name := range a.rt.Roles.Order {
+		rc := a.rt.Roles.Role(name)
+		if rc == nil {
+			continue
+		}
+		items = append(items, selectItem{
+			Label: rc.Name,
+			Desc:  agentSettingsRowDesc(rc, a.lang),
+			Value: "agent:" + rc.Name,
+		})
+	}
+	items = append(items, a.backItem())
+	a.openSelect(a.tr("tui.dlg.agent.settings.title"), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" || res.Value == "back" {
+			a.openAgentDialog()
+			return
+		}
+		if name, ok := strings.CutPrefix(res.Value, "agent:"); ok {
+			a.openAgentActions(name)
+		}
+	})
+}
+
+// openAgentActions — действия над агентом в настройках.
+func (a *fsApp) openAgentActions(agentName string) {
+	items := []selectItem{
+		{Label: a.tr("tui.agent.modelEffort"), Desc: a.tr("tui.agent.modelEffortDesc"), Value: "model"},
+		{Label: a.tr("tui.agent.resetModel"), Desc: a.tr("tui.agent.resetModelDesc"), Value: "reset"},
+		a.backItem(),
+	}
+	a.openSelect(a.tr("tui.dlg.agent.actions.title", agentName), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" || res.Value == "back" {
+			a.openAgentSettingsList()
+			return
+		}
+		switch res.Value {
+		case "model":
+			a.openAgentModelPicker(agentName)
+		case "reset":
+			a.saveAgentModel(agentName, "", "")
+		}
+	})
+}
+
+// openAgentModelPicker — список моделей пресетов (как /model) + «Default (inherit)».
+func (a *fsApp) openAgentModelPicker(agentName string) {
+	list := a.providerList()
+	items := []selectItem{{
+		Label: a.tr("tui.agent.modelInherit"),
+		Desc:  a.tr("tui.agent.modelInheritDesc"),
+		Value: "inherit",
+	}}
+	for _, p := range list {
+		if p.ID == "custom" || strings.TrimSpace(p.BaseURL) == "" {
+			continue
+		}
+		for _, m := range providers.FilterModels(a.rt.Config.ScopedModels, p.ID, p.Models) {
+			items = append(items, selectItem{
+				Label: m.ID,
+				Desc:  modelItemDesc(a.lang, p.Name, p, m, false),
+				Value: "preset/" + p.ID + "/" + m.ID,
+			})
+		}
+	}
+	a.openSelect(a.tr("tui.dlg.agent.model.title", agentName), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" {
+			a.openAgentActions(agentName)
+			return
+		}
+		if res.Value == "inherit" {
+			a.saveAgentModel(agentName, "", "")
+			return
+		}
+		rest := strings.TrimPrefix(res.Value, "preset/")
+		pid, modelID, ok := strings.Cut(rest, "/")
+		if !ok || strings.TrimSpace(pid) == "" || strings.TrimSpace(modelID) == "" {
+			a.openAgentActions(agentName)
+			return
+		}
+		a.openAgentEffortPicker(agentName, pid+"/"+modelID)
+	})
+}
+
+// openAgentEffortPicker — выбор reasoning effort для выбранной модели агента.
+// Esc отменяет всё изменение без записи.
+func (a *fsApp) openAgentEffortPicker(agentName, modelSpec string) {
+	cur := ""
+	if rc := a.rt.Roles.Role(agentName); rc != nil {
+		cur = strings.ToLower(strings.TrimSpace(rc.ReasoningEffort))
+	}
+	efforts := []string{"", "minimal", "low", "medium", "high", "xhigh", "max"}
+	items := make([]selectItem, 0, len(efforts))
+	current := a.tr("tui.settings.current")
+	for _, e := range efforts {
+		label := a.tr("tui.agent.effortDefault")
+		desc := a.tr("tui.agent.effortDefaultDesc")
+		value := "default"
+		if e != "" {
+			label = thinkingLabel(e, a.lang)
+			desc = ""
+			value = e
+		}
+		if e == cur {
+			if desc != "" {
+				desc += " · " + current
+			} else {
+				desc = current
+			}
+		}
+		items = append(items, selectItem{Label: label, Desc: desc, Value: value})
+	}
+	a.openSelect(a.tr("tui.dlg.agent.effort.title"), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" {
+			a.openAgentActions(agentName)
+			return
+		}
+		effort := ""
+		if res.Value != "default" {
+			effort = res.Value
+		}
+		a.saveAgentModel(agentName, modelSpec, effort)
+	})
+}
+
+// agentsFilePath — путь agents.json с приоритетом process env как в app.Runtime.
+func (a *fsApp) agentsFilePath() (string, error) {
+	env := config.OSEnv()
+	for k, v := range a.rt.Env {
+		if _, exists := os.LookupEnv(k); !exists {
+			env[k] = v
+		}
+	}
+	path, _, err := roles.AgentsFilePath(a.rt.SettingsDir, a.rt.Config.DataDir, env)
+	return path, err
+}
+
+type agentsFileBackup struct {
+	path    string
+	data    []byte
+	existed bool
+}
+
+func backupAgentsFile(path string) (agentsFileBackup, error) {
+	data, err := os.ReadFile(path)
+	if err == nil {
+		return agentsFileBackup{path: path, data: data, existed: true}, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return agentsFileBackup{path: path}, nil
+	}
+	return agentsFileBackup{}, err
+}
+
+func (b agentsFileBackup) restore() {
+	if b.existed {
+		_ = fsutil.WriteFileAtomic(b.path, b.data, 0o644)
+		return
+	}
+	_ = os.Remove(b.path)
+}
+
+// saveAgentModel сохраняет/сбрасывает model+thinking в agents.json, перезагружает
+// роли (PersistSettings(nil,nil)) и при ошибке перезагрузки откатывает файл.
+func (a *fsApp) saveAgentModel(agentName, modelSpec, effort string) {
+	path, err := a.agentsFilePath()
+	if err != nil {
+		a.addError(err)
+		a.openAgentActions(agentName)
+		return
+	}
+	backup, berr := backupAgentsFile(path)
+	if berr != nil {
+		a.addError(berr)
+		a.openAgentActions(agentName)
+		return
+	}
+	var writeErr error
+	if modelSpec == "" {
+		writeErr = roles.ResetAgentModel(path, agentName)
+	} else {
+		writeErr = roles.SetAgentModel(path, agentName, modelSpec, effort)
+	}
+	if writeErr != nil {
+		a.addError(writeErr)
+		a.openAgentActions(agentName)
+		return
+	}
+	if err := a.rt.PersistSettings(nil, nil); err != nil {
+		backup.restore()
+		a.addError(err)
+		a.openAgentActions(agentName)
+		return
+	}
+	if a.current != nil {
+		role := currentSessionRole(a.rt, a.current)
+		if !a.rt.Roles.IsPrimaryRole(role) {
+			backup.restore()
+			if rerr := a.rt.PersistSettings(nil, nil); rerr != nil {
+				a.addError(rerr)
+			}
+			a.addError(errors.New(a.tr("tui.agent.reloadLostRole", role)))
+			a.openAgentActions(agentName)
+			return
+		}
+	}
+	if modelSpec == "" {
+		a.manageStatusOK(a.tr("tui.agent.reset", agentName))
+	} else {
+		summary := agentModelEffortText(a.rt.Roles.Role(agentName), a.lang)
+		a.manageStatusOK(a.tr("tui.agent.saved", agentName, summary))
+	}
+	a.openAgentActions(agentName)
+}

@@ -7,8 +7,8 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   a pi-style fullscreen UI on a real terminal and the line-based
   chat as a fallback for pipes/files and with `--line`/`ARES_TUI=line`; primary role, events per
   role/delegation/tool, live assistant output from `assistant_delta` in the fullscreen mode (line mode
-  prints the final reply), usage summary after each turn, 11 built-in commands (`/help`, `/sessions`,
-  `/session`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/settings`,
+  prints the final reply), usage summary after each turn, 12 built-in commands (`/help`, `/sessions`,
+  `/session`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/settings`,
   `/quit`): `/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`
   (list/search sessions: fullscreen picker with a first `＋ New session…` row in the unfiltered list →
   action menu Use session / Rename… / Delete / Cancel, Delete asks confirmation with default No and
@@ -46,7 +46,10 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   `add <name|dir>` links a registry workspace by name (if it exists) or attaches a raw directory;
   `rm <name|dir>` detaches a linked named workspace or a raw directory; `favorite add|rm|list` manages
   favorite directories and needs no active session), `/knowledge [query]`, `/model [provider/model]`,
-  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/settings` (fullscreen settings menu incl. the
+  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/agent [list | <name>]` (fullscreen: no argument
+  or `Shift+Tab` opens the agent dialog — session agent picker plus per-agent model/effort editor; line
+  mode: prints the agent list / switches the session agent — see the "/agent" section below), `/settings`
+  (fullscreen settings menu incl. the
   "Provider connection" wizard, "Projects" and "Workspaces" registry managers, "API keys" manager, and
   "Log out (delete API key)"; line mode prints a hint), `/quit` (`exit`
   alias; Ctrl+C/Ctrl+D) — details in the "Settings, models and provider connect" section below (session
@@ -109,7 +112,7 @@ and tests keep the line-based mode.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
   Up/Down select, Esc closes. Enter on a highlighted command that has no required argument — `/help`,
   `/sessions`, `/session`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`,
-  `/settings` — executes it immediately (its dialog/menu/info opens with no second Enter; the editor is
+  `/agent`, `/settings` — executes it immediately (its dialog/menu/info opens with no second Enter; the editor is
   cleared and history gets the command without a trailing space); during a running turn such an immediate
   command shows the busy status and keeps the input (the same as a typed built-in command). Popup Enter
   runs the command with no arguments: many immediate commands accept optional arguments (`/model gpt-4o`,
@@ -197,7 +200,8 @@ and tests keep the line-based mode.
   `\!text` sends a normal message starting with `!`; a bare `!` shows the usage hint.
 - **Keys**: Enter send · Shift+Enter newline (Ctrl+J in terminals without enhanced input) ·
   Ctrl+Enter toggles the message-submission mode while a turn runs ("queue" / "steer"; the current mode
-  and status are shown in the footer) · Tab complete · Esc close popup / cancel turn ·
+  and status are shown in the footer) · Shift+Tab — open the agent dialog (fullscreen; plain Tab stays
+  completion; while a turn runs shows the busy status and does nothing) · Tab complete · Esc close popup / cancel turn ·
   double Esc (two Esc within 500 ms while idle, with an empty editor and no open popup/dialog) — open the
   session tree dialog (same as `/tree`; an Esc that closed a popup or canceled a running turn resets the
   timer, an Esc inside a dialog is handled by the dialog; with a non-empty editor or while a turn runs a
@@ -251,7 +255,9 @@ and tests keep the line-based mode.
   used by `/help` (commands + keys info dialog), `/sessions` (session list → action menu: Use session,
   Rename…, Delete, Cancel; the New row → new-session confirmation), `/knowledge` (list and search → note),
   `/project` (toggle picker `[x]`/`[ ]` → reopens after each toggle), `/workspace` (named workspaces toggle
-  picker + "Add directory…", "Detach all", "Details", "Close"), `/sessions new` with an active session,
+  picker + "Add directory…", "Detach all", "Details", "Close"), `/agent` (agent dialog → session agent
+  switch, or "Agent settings…" → agent list → actions "Model and effort…" / "Reset to default model" /
+  "Back" → model picker → effort picker; see "/agent" below), `/sessions new` with an active session,
   `/session fork` (pick a user message to copy the branch up to), `/tree` (session tree: pick an entry →
   action menu), `/settings` (list → nested lists and input fields; "Provider connection" is the provider
   connect wizard; "Projects" / "Workspaces" open the registry managers: lists, add/edit paths prompts,
@@ -431,6 +437,46 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   "(unset)" item) delete the key; an unknown level is an error. In line mode `/thinking <arg>` applies the
   same way and without an argument prints the current level. When a session is active, the applied level (an
   empty one when unset) is also written to the active branch as a `thinking_level_change`.
+- **`/agent [list | <name>]`**: the session's saved role (`Session.Role`) is its agent. In all modes only
+  primary-capable agents can run a session (`IsPrimaryRole`: the role exists with mode `primary` or `all` —
+  hidden primary agents are allowed, `plan`/`build`/`orchestrator_smart`/`orchestrator` are allowed;
+  subagent-only agents such as `worker`/`reviewer` are rejected with a localized error). Switching writes
+  the new role into the session (`UpdateSession`, `updated_at` bumped); following turns run under the new
+  agent with its prompt, tools, config and model/effort. Session-level `model_change`/`thinking_level_change`
+  entries on the active branch (written by `/model`/`/thinking`) keep priority over the agent's model and
+  effort (see "Session-level model and thinking" in [sessions.md](sessions.md); `/session details`); the new
+  agent's model/effort applies when no session-level override exists. New sessions still start with the default agent (`rt.Primary`,
+  `orchestrator_smart` unless `default_agent` changed). While a turn is running, `/agent` and `Shift+Tab`
+  show the busy status (`tui.fs.busy`) and do nothing.
+  - Fullscreen `/agent` without an argument — or `Shift+Tab` — opens the "Agent" dialog: items are the
+    non-hidden primary-capable agents (`PrimaryAgents()`, the current one marked `✓ `; description = model ·
+    reasoning effort summary + agent description), then "Agent settings…" and "Close". Selecting an agent
+    switches the session agent (status/transcript `Session agent: <name>`); Esc closes the dialog.
+  - "Agent settings…" lists all configured agents in `rt.Roles.Order` (including hidden and subagent
+    agents; disabled agents are absent; description = mode · model · effort · agent description) → agent
+    actions "Model and effort…", "Reset to default model", "Back". The model picker has "Default (inherit)"
+    first, then the same provider presets/`models.json` list as the `/model` picker (`custom` and empty base
+    URL providers excluded; `ARES_SCOPED_MODELS` filtering applied); choosing a model opens the effort
+    picker: "Default (not set)", minimal, low, medium, high, xhigh, max (the current level is marked). Esc in
+    either picker cancels the whole change without writing.
+  - Saving writes `agents.json`: `agents.<id>.model = "preset/model"` and, when not default,
+    `agents.<id>.thinking = <effort>`. "Default (inherit)" in the model picker and "Reset to default model"
+    remove `model` and `thinking` from the agent entry (an agent entry that becomes empty is removed). After
+    the write `PersistSettings(nil, nil)` reloads roles/config, so the next turns and dialog summaries use
+    the new model/effort; if the reload fails, the previous file content is restored (a newly created file is
+    removed), the error is shown and runtime roles stay unchanged. If the active session's agent is no
+    longer primary-capable after the reload, the previous file is restored, the previous config reloaded and
+    the `tui.agent.reloadLostRole` error is shown; a backup-read error aborts before writing. Writing
+    preserves other agents, top-level fields and `default_agent` (readable 2-space JSON without HTML
+    escaping — `&`/`<`/`>` are preserved; map key order and indentation may change). File path: existing `ARES_AGENTS_FILE` → `<settingsDir>/agents.json` →
+    `<dataDir>/agents.json`; if none exists, `<settingsDir>/agents.json` is created — note that creating
+    `agents.json` switches from legacy `roles.json`-only semantics to `agents.json` precedence rules.
+  - Line mode: `/agent` (no argument) prints the agent list (current `*` marker, model/effort summary,
+    description) plus the usage hint; `/agent list` prints the list only; `/agent <name>` switches the active
+    session agent (requires an active session; unknown or not-primary agents print an error). There is no
+    interactive model/effort editor in line mode — edit `agents.json` directly or use the fullscreen dialog.
+  - Terminal decoding: `Shift+Tab` is recognized as CSI Z (`ESC[Z`), kitty CSI u (`ESC[9;2u`) and xterm
+    modifyOtherKeys (`ESC[27;2;9~`); plain Tab remains completion.
 - **Provider connection wizard** (the `/settings` item "Provider connection", fullscreen mode; the old
   `/login`):
   quick provider connect using the presets in `internal/providers` and providers from `models.json` (see
@@ -531,8 +577,9 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     old `/copy`; an empty session gives the localized "no assistant message" error).
 
   Without an active session the command prints a message.
-- **`/help`**: in fullscreen mode an info dialog with the command list (11 built-ins and prompt templates,
-  the `tui.help` block) and the keys section (`tui.help.keys`, the old `/hotkeys`): dialog and input-field
+- **`/help`**: in fullscreen mode an info dialog with the command list (12 built-ins and prompt templates,
+  the `tui.help` block) and the keys section (`tui.help.keys`, the old `/hotkeys`, including `Shift+Tab` for
+  the agent dialog): dialog and input-field
   keys, the `!<command>` shell mode (`\!` sends literal text), double Esc (open the session tree dialog)
   and Ctrl+G (external editor `$VISUAL`/`$EDITOR`); in line mode the command list, templates and the keys
   text are printed.

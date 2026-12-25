@@ -22,7 +22,7 @@ type CommandSpec struct {
 	Immediate bool
 }
 
-// commandSpecs — реестр слеш-команд в порядке показа (11 видимых команд;
+// commandSpecs — реестр слеш-команд в порядке показа (12 видимых команд;
 // остальные функции перенесены в /sessions, /session, /project, /workspace и
 // /settings, их старые имена дают подсказку movedCommandUsage).
 var commandSpecs = []CommandSpec{
@@ -35,6 +35,7 @@ var commandSpecs = []CommandSpec{
 	{Name: "knowledge", Usage: "/knowledge [query]", DescKey: "tui.cmd.knowledge.desc", Immediate: true},
 	{Name: "model", Usage: "/model [provider/model]", DescKey: "tui.cmd.model.desc", Immediate: true},
 	{Name: "thinking", Usage: "/thinking [minimal|low|medium|high|xhigh|max|off]", DescKey: "tui.cmd.thinking.desc", Immediate: true},
+	{Name: "agent", Usage: "/agent [list | <name>]", DescKey: "tui.cmd.agent.desc", Immediate: true},
 	{Name: "settings", Usage: "/settings", DescKey: "tui.cmd.settings.desc", Immediate: true},
 	{Name: "quit", Usage: "/quit", DescKey: "tui.cmd.quit.desc"},
 }

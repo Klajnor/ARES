@@ -267,8 +267,10 @@ Agent set, default agent, per-agent `model`/`thinking`, prompts, tools and deleg
 `worker-very-smart`; per-role env `ARES_<ROLE>_*` (e.g. `ARES_ORCHESTRATOR_SMART_MODEL`) > `agents.json` >
 legacy `roles.json` > built-in defaults. `ares roles [--json]` prints each agent's resolved `mode` (text
 line `mode: … | provider: … | reasoning_effort: …`, plus `hidden` in JSON), source, primary, model/base
-URL/timeout, tools and delegation. Full schema, examples and validation: [config.md](config.md) "Agents
-(`agents.json`)".
+URL/timeout, tools and delegation. A session's saved role is its agent; the TUI `/agent` command (or
+`Shift+Tab` in the fullscreen TUI) switches it to another primary-capable agent and edits per-agent
+`model`/`thinking` in `agents.json` (no CLI/RPC flag changes the agent of an existing session). Full
+schema, examples and validation: [config.md](config.md) "Agents (`agents.json`)".
 
 ### Extra flags: `--tools`, `--session-dir`, `--models`, `--resume`
 

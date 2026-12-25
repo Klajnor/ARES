@@ -170,8 +170,13 @@ is not).
   `branch_summary` project into LLM history; import/export JSONL (multi-project/workspace header), `/sessions`
   (`new`/`import`/`<id>`), `/session` (`name`/`project`/`workspace`/`task`/`clone`/`fork`/`compact`/`export`/
   `copy`), `/copy` was moved to `/session copy`; primary-session checks accept any primary-capable
-  session (`IsPrimaryRole`) which runs under its own saved role. TUI has 11 built-in commands (`/help`, `/sessions`, `/session`, `/tree`,
-  `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/settings`, `/quit`); the 16 moved old
+  session (`IsPrimaryRole`) which runs under its own saved role. TUI has 12 built-in commands (`/help`, `/sessions`, `/session`, `/tree`,
+  `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/settings`, `/quit`); `/agent`
+  (or fullscreen `Shift+Tab`, CSI Z / kitty `9;2u` / modifyOtherKeys `27;2;9~`) switches the session agent
+  (`Session.Role`, primary-capable only, persisted via `UpdateSession`) and `/agent` → Agent settings edits
+  per-agent `model`/`thinking` in `agents.json` (`roles.SetAgentModel`/`ResetAgentModel`, reload via
+  `PersistSettings(nil, nil)` with file rollback; creates `<settingsDir>/agents.json` when absent — switches
+  from legacy `roles.json`-only semantics to `agents.json` precedence); the 16 moved old
   names print `/%s was moved: use %s` and are reserved against prompt templates. Details in
   [sessions user guide](docs/en/sessions.md) and [architecture](docs/en/architecture.md).
 - Web UI is a local loopback interface without auth (default `127.0.0.1:5887`); embed-only static assets,

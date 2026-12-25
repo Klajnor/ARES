@@ -25,7 +25,16 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   Primary-capable sessions are accepted by every primary-session check — `PrepareRun`/`ares run --session`,
   `--continue` (the newest primary-capable session), `--fork`, RPC, TUI `/sessions` list/use/import and web
   `POST /api/sessions/:id/messages` — and a continued/switched session runs under its own saved role
-  (`session.Role`) with that agent's config, model and prompt. Legacy sessions with role `orchestrator`
+  (`session.Role`) with that agent's config, model and prompt. The saved session role is the session's
+  agent: the TUI `/agent` command (and `Shift+Tab` in the fullscreen TUI) switches it to another
+  primary-capable agent (`IsPrimaryRole`: mode `primary` or `all`; e.g. `orchestrator_smart`,
+  `orchestrator`, `build`, `plan`, hidden primary agents; subagent-only `worker`/`reviewer` are rejected),
+  persists the role in the session (`UpdateSession`, `updated_at` bumped) and following turns run under the
+  new agent with its prompt, tools, config and model/effort; session-level `model_change`/
+  `thinking_level_change` entries on the active branch keep priority over the agent's model/effort (see
+  "Session-level model and thinking" below and `/session details`), so the new agent's model applies when no
+  session-level override exists. Switching while a turn is running is refused with the busy status. New
+  sessions still use the default agent (`rt.Primary`). Legacy sessions with role `orchestrator`
   remain usable as the simple orchestrator.
 - **Session-level model and thinking**: when a session is active, `/model`, `/thinking` and the `/settings`
   "Provider connection" wizard still
