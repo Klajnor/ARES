@@ -9,7 +9,17 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   responsive theme, en/ru): session list with search (a sidebar field, 250 ms input debounce, request
   `GET /api/sessions?q=<text>`), session rows show the title, `role · id` and links (project, task id,
   workspaces count), session select/create, chat with SSE events (live `assistant_delta`, the final
-  `assistant_text` replaces the accumulated text), read-only Knowledge and Projects panels. The sidebar also
+  `assistant_text` replaces the accumulated text), read-only Knowledge and Projects panels. The composer has
+  an attach button (`#attach` + a hidden multiple file input accepting `image/png`, `image/jpeg`,
+  `image/gif`, `image/webp`) and attachment chips (`#attachments`: file name, "Remove" button, at most 4
+  images; localized composer errors: invalid type → `imageBadType` ("Unsupported image type
+  (png/jpeg/gif/webp only)"), more than 4 images → `imageTooMany` ("Too many images: max 4"), a read failure
+  → `imageReadFailed` ("Failed to read image"), sending with an empty text and pending images → `textRequired`
+  ("Type a message first"); the attach button is disabled while a turn runs). Sending posts `{text, images:
+  [{media_type, data}]}` (base64 without the `data:` prefix); when a send fails, the pending images are
+  restored into the composer; switching or creating a session clears pending images; the user bubble shows
+  the text plus a display-only `\n[image: <name>]` line per attached image, and stored messages show
+  `\n[image]` per persisted image. The sidebar also
   has a "Settings" panel (toggle button): the current `provider/model · thinking`, a provider select
   (built-in presets + `models.json`, without `custom` and empty base URLs), a model select (provider models
   filtered by `ARES_SCOPED_MODELS`/`--models`, see [config.md](config.md) "Scoped model lists"
@@ -34,7 +44,20 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   metadata are cleared and the list is reloaded), plus the selected session metadata: linked task (title or
   id and status), effective projects and effective workspaces. API: `/api/health`, `GET/POST /api/sessions`,
   `GET/PATCH/DELETE /api/sessions/:id`, SSE chat `POST /api/sessions/:id/messages`, `/api/knowledge[/:id]`,
-  `/api/projects`, `/api/task?session_id=`. `GET /api/sessions` supports
+  `/api/projects`, `/api/task?session_id=`. `POST /api/sessions/:id/messages` accepts `{text, images:
+  [{media_type, data}]}`: `images` is optional, `media_type` is `image/png`|`image/jpeg`|`image/gif`|
+  `image/webp`, `data` is base64 without the `data:` prefix, at most 4 images (`llm.MaxImagesPerMessage`) and
+  at most 5 MiB decoded each (`llm.MaxImageBytes`). The body limit for this route is 32 MiB (other routes stay
+  at 1 MiB); an oversized body (above 32 MiB) → 413 `web.error.tooLarge`. Validation: more than 4 images →
+  400 `web.error.imageTooMany`, `llm.ValidateImages` failure (unsupported `media_type`, empty/invalid base64,
+  over 5 MiB, or decoded bytes not matching `media_type` — the content is sniffed, so zeros labelled PNG or
+  JPEG labelled PNG are rejected) → 400 `web.error.imageInvalid` (localized reason), and `text` is still
+  required after trimming — an empty or image-only message → 400 `web.error.textRequired`. Valid images are
+  sent with the first user message of the turn (`RunOptions.Images`) and persisted with the user message in
+  the session JSONL (`images` field, full base64 data). `GET /api/sessions/:id` returns the messages through
+  `messagesForAPI`: image metadata only — `media_type` is kept and base64 `data` is omitted (`data` is
+  `omitempty`); the full data stays in storage and in the LLM history and is re-sent on later turns, while
+  messages without images are returned unchanged. `GET /api/sessions` supports
   `?workspace=&project=&task=&role=&q=`: `q` is a case-insensitive substring search over the session title,
   id, project and `task_id`, and the linked task's title/`source_ref`/`source` (AND with the other filters;
   an empty/whitespace `q` is ignored; an empty result is `[]`; session fields `workspaces`/`project`, session

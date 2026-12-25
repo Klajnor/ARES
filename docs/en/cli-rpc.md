@@ -69,6 +69,7 @@ go vet ./... ; go test ./...                    # checks
 go run ./cmd/ares setup                         # LLM connection wizard (settings DB ~/.ares/ares.db)
 go run ./cmd/ares                               # TUI chat (or: ares tui)
 go run ./cmd/ares run "Check project status"    # headless run
+go run ./cmd/ares run "What is on this screen?" --image shot.png   # attach images (--image repeatable, max 4)
 go run ./cmd/ares web                           # web UI: http://127.0.0.1:5887
 go run ./cmd/ares doctor                        # diagnostics (Go SDK, git, config, roles)
 go run ./cmd/ares setup-go                      # download/configure the Go SDK (~/.ares/go, version from go.mod)
@@ -84,7 +85,8 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 ```
 `run` flags: `--session <id>`, `--continue`, `--fork <id>`, `--name <title>`, `--no-session`,
 `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`, `--task-file <path>`, `--project <name>`
-(repeatable), `--mode text|json` (`text` is the default, `json` — events as a JSONL stream), `--tools <list>`,
+(repeatable), `--image <path>` (repeatable), `--mode text|json` (`text` is the default, `json` — events as a
+JSONL stream), `--tools <list>`,
 `--session-dir <dir>`, `--models <list>`; flags with a value accept both `--flag value` and `--flag=value`.
 `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
 [--provider openai|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` is the JSONL RPC mode
@@ -187,6 +189,19 @@ error):
   `timestamp` and the primary role. Conflicts with `--session`, `--continue`, `--fork`, `--name`. An
   empty/whitespace task text (including an empty `--task-file`) is `cli.error.taskRequired`.
   `--no-session` creates no task, so `task_current`/task projects do not appear in the prompt.
+
+### Images: `--image <path>`
+`ares run "<task>" --image <path>` attaches images to the user message (repeatable; `--image=<path>` works
+too). Supported types: png, jpeg, gif, webp — detected by content (not by extension), at most 5 MiB per image
+(decoded) and at most 4 images per message. The file is read via `llm.ImageFromFile`; a missing/unreadable
+file, unsupported content or an image over 5 MiB fails the run before any LLM call with the localized
+`cli.error.imageLoad` (the path and the redacted error), and more than 4 `--image` flags fail with
+`cli.error.imageTooMany`. The task text caption is still required (an empty/whitespace task text is
+`cli.error.taskRequired`; there is no image-only mode). Images work with `--no-session` (ephemeral run: they
+are sent to the model but not written to storage) and are persisted with the user message in the session
+JSONL (`images` field) for session runs; the model request puts them on the first user message of the turn
+(OpenAI-compatible `image_url` data URLs or Anthropic base64 image blocks). RPC `prompt` does not accept
+images yet (text only).
 
 ### Extra flags: `--tools`, `--session-dir`, `--models`, `--resume`
 

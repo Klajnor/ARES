@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -234,7 +235,7 @@ func TestStaticHealthAndTraversal(t *testing.T) {
 	if !strings.Contains(string(body), "/app.js") || !strings.Contains(string(body), `id="messages"`) {
 		t.Errorf("index.html неожиданный: %s", body)
 	}
-	for _, marker := range []string{`id="session-search"`, `aria-label="Search sessions"`, `id="chat-actions"`, `id="chat-meta"`, `id="rename-session"`, `id="delete-session"`, `id="chat-header-text"`, `id="toggle-settings"`, `id="settings-panel"`, `id="settings-provider"`, `id="settings-model"`, `id="settings-thinking"`, `id="settings-current"`} {
+	for _, marker := range []string{`id="session-search"`, `aria-label="Search sessions"`, `id="chat-actions"`, `id="chat-meta"`, `id="rename-session"`, `id="delete-session"`, `id="chat-header-text"`, `id="toggle-settings"`, `id="settings-panel"`, `id="settings-provider"`, `id="settings-model"`, `id="settings-thinking"`, `id="settings-current"`, `id="attach"`, `id="image-input"`, `id="attachments"`} {
 		if !strings.Contains(string(body), marker) {
 			t.Errorf("index.html должен содержать %s", marker)
 		}
@@ -273,6 +274,7 @@ func TestStaticHealthAndTraversal(t *testing.T) {
 				"settings-provider", "settings-model",
 				"settings-thinking", "settings-current", "preset_id", "payload.preset = provider.id",
 				"settingsProviderTouched", `state.settings.preset_id === ""`,
+				"image-input", "pendingImages", "media_type", "FileReader", "Прикрепить изображение",
 			} {
 				if !strings.Contains(string(data), marker) {
 					t.Errorf("app.js должен содержать %q", marker)
@@ -720,6 +722,313 @@ func TestSSETurnDelegateAndTask(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 400 {
 		t.Errorf("плохой JSON в messages: %d", resp.StatusCode)
+	}
+}
+
+const webTestPNGBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+// webTestPNGBytes — PNG-сигнатура + нулевое заполнение до size байт (валиден для sniff по media_type).
+func webTestPNGBytes(size int) []byte {
+	data := make([]byte, size)
+	copy(data, []byte("\x89PNG\r\n\x1a\n"))
+	return data
+}
+
+// startWebFakeOpenAI — OpenAI-совместимый httptest-сервер, сохраняющий сырые тела запросов.
+func startWebFakeOpenAI(t *testing.T) (*httptest.Server, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(raw))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), bodies...)
+	}
+}
+
+// firstUserContent возвращает content первого user-сообщения из тела OpenAI-запроса.
+func firstUserContent(t *testing.T, raw string) json.RawMessage {
+	t.Helper()
+	var body struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(raw), &body); err != nil {
+		t.Fatalf("разбор тела запроса LLM: %v", err)
+	}
+	for _, m := range body.Messages {
+		if m.Role == "user" {
+			return m.Content
+		}
+	}
+	t.Fatalf("в запросе LLM нет user-сообщения: %s", raw)
+	return nil
+}
+
+func TestMessagesImagesAcceptedAndForwarded(t *testing.T) {
+	llmSrv, captured := startWebFakeOpenAI(t)
+	env := newTestEnvWithFactoryVars(t, "en", nil, map[string]string{
+		"AI_API_KEY":    "sk-http",
+		"ARES_PROVIDER": "openai",
+		"ARES_MODEL":    "test-model",
+		"ARES_BASE_URL": llmSrv.URL,
+	})
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+
+	_, created := doJSON(t, http.MethodPost, srv.URL+"/api/sessions", map[string]any{"title": "Images"})
+	id := created["session"].(map[string]any)["id"].(string)
+	resp, errBody := doJSON(t, http.MethodPost, srv.URL+"/api/sessions/"+id+"/messages", map[string]any{
+		"text":   "look",
+		"images": []map[string]any{{"media_type": "image/png", "data": webTestPNGBase64}},
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("POST messages с изображением = %d %v", resp.StatusCode, errBody)
+	}
+	bodies := captured()
+	if len(bodies) != 1 {
+		t.Fatalf("запросов к LLM = %d, want 1", len(bodies))
+	}
+	var parts []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		ImageURL struct {
+			URL string `json:"url"`
+		} `json:"image_url"`
+	}
+	content := firstUserContent(t, bodies[0])
+	if err := json.Unmarshal(content, &parts); err != nil {
+		t.Fatalf("user content не массив: %s", content)
+	}
+	if len(parts) != 2 || parts[0].Type != "text" || parts[0].Text != "look" ||
+		parts[1].Type != "image_url" || parts[1].ImageURL.URL != "data:image/png;base64,"+webTestPNGBase64 {
+		t.Errorf("user content parts = %+v", parts)
+	}
+	msgs, _ := env.store.GetMessages(id)
+	if len(msgs) == 0 || msgs[0].Role != "user" || len(msgs[0].Images) != 1 || msgs[0].Images[0].Data != webTestPNGBase64 {
+		t.Errorf("сохранённое user-сообщение = %+v", msgs)
+	}
+
+	// без изображений user content остаётся обычной строкой
+	_, created2 := doJSON(t, http.MethodPost, srv.URL+"/api/sessions", map[string]any{"title": "Plain"})
+	id2 := created2["session"].(map[string]any)["id"].(string)
+	resp, errBody = doJSON(t, http.MethodPost, srv.URL+"/api/sessions/"+id2+"/messages", map[string]any{"text": "plain"})
+	if resp.StatusCode != 200 {
+		t.Fatalf("POST messages без изображений = %d %v", resp.StatusCode, errBody)
+	}
+	bodies = captured()
+	if len(bodies) != 2 {
+		t.Fatalf("запросов к LLM = %d, want 2", len(bodies))
+	}
+	var plain string
+	if err := json.Unmarshal(firstUserContent(t, bodies[1]), &plain); err != nil || plain != "plain" {
+		t.Errorf("user content без изображений = %q, err=%v", plain, err)
+	}
+}
+
+func TestMessagesImageValidationErrors(t *testing.T) {
+	env := newTestEnv(t, "en", defaultScripts())
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+	_, created := doJSON(t, http.MethodPost, srv.URL+"/api/sessions", map[string]any{"title": "v"})
+	id := created["session"].(map[string]any)["id"].(string)
+	post := func(text string, images []map[string]any) (*http.Response, map[string]any) {
+		return doJSON(t, http.MethodPost, srv.URL+"/api/sessions/"+id+"/messages", map[string]any{"text": text, "images": images})
+	}
+	ok := map[string]any{"media_type": "image/png", "data": webTestPNGBase64}
+	five := []map[string]any{ok, ok, ok, ok, ok}
+	resp, body := post("look", five)
+	if resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(body["error"]), "too many images: max 4") {
+		t.Errorf("5 images: %d %v", resp.StatusCode, body)
+	}
+	resp, body = post("look", []map[string]any{{"media_type": "image/png", "data": "!!!not-base64!!!"}})
+	if resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(body["error"]), "invalid image:") {
+		t.Errorf("bad base64: %d %v", resp.StatusCode, body)
+	}
+	resp, body = post("look", []map[string]any{{"media_type": "image/bmp", "data": webTestPNGBase64}})
+	if resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(body["error"]), "invalid image:") {
+		t.Errorf("bad media_type: %d %v", resp.StatusCode, body)
+	}
+	// сообщение только с изображением (без текста) по-прежнему отклоняется
+	resp, body = post("  ", []map[string]any{ok})
+	if resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(body["error"]), "text is required") {
+		t.Errorf("image-only: %d %v", resp.StatusCode, body)
+	}
+	if *env.calls != 0 {
+		t.Errorf("LLM вызван при ошибках валидации: %d", *env.calls)
+	}
+
+	// RU-локализация ошибки количества
+	ruEnv := newTestEnv(t, "ru", defaultScripts())
+	ruSrv := httptest.NewServer(NewServer(ruEnv.rt).Handler())
+	defer ruSrv.Close()
+	_, createdRu := doJSON(t, http.MethodPost, ruSrv.URL+"/api/sessions", map[string]any{"title": "ru"})
+	ruID := createdRu["session"].(map[string]any)["id"].(string)
+	resp, body = doJSON(t, http.MethodPost, ruSrv.URL+"/api/sessions/"+ruID+"/messages", map[string]any{"text": "смотри", "images": five})
+	if resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(body["error"]), "слишком много изображений: максимум 4") {
+		t.Errorf("RU 5 images: %d %v", resp.StatusCode, body)
+	}
+}
+
+func TestMessagesImageBodyAboveDefaultLimitAccepted(t *testing.T) {
+	env := newTestEnv(t, "en", map[agent.RoleName][]fakeStep{
+		agent.RoleOrchestrator: {{text: "ok"}},
+	})
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+	_, created := doJSON(t, http.MethodPost, srv.URL+"/api/sessions", map[string]any{"title": "big"})
+	id := created["session"].(map[string]any)["id"].(string)
+	// ~1.2 MiB сырых байт → ~1.6 MiB base64: больше старого лимита 1 MiB, но в пределах 32 MiB.
+	data := base64.StdEncoding.EncodeToString(webTestPNGBytes(1200 * 1024))
+	resp, errBody := doJSON(t, http.MethodPost, srv.URL+"/api/sessions/"+id+"/messages", map[string]any{
+		"text":   "big image",
+		"images": []map[string]any{{"media_type": "image/png", "data": data}},
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("body > 1 MiB: %d %v", resp.StatusCode, errBody)
+	}
+	if *env.calls != 1 {
+		t.Errorf("LLM-вызовов = %d, want 1", *env.calls)
+	}
+}
+
+func TestMessagesImageBodyTooLarge(t *testing.T) {
+	env := newTestEnv(t, "en", defaultScripts())
+	server := NewServer(env.rt)
+	session, err := env.store.CreateSession("big", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := `{"text":"` + strings.Repeat("a", 33<<20) + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", strings.NewReader(big))
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("body > 32 MiB: status = %d, want 413 (%s)", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if !strings.Contains(fmt.Sprint(body["error"]), "request body is too large") {
+		t.Errorf("error = %v, want web.error.tooLarge", body["error"])
+	}
+}
+
+func TestGetSessionHidesImageData(t *testing.T) {
+	llmSrv, captured := startWebFakeOpenAI(t)
+	env := newTestEnvWithFactoryVars(t, "en", nil, map[string]string{
+		"AI_API_KEY":    "sk-http",
+		"ARES_PROVIDER": "openai",
+		"ARES_MODEL":    "test-model",
+		"ARES_BASE_URL": llmSrv.URL,
+	})
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+
+	_, created := doJSON(t, http.MethodPost, srv.URL+"/api/sessions", map[string]any{"title": "Mask"})
+	id := created["session"].(map[string]any)["id"].(string)
+	resp, errBody := doJSON(t, http.MethodPost, srv.URL+"/api/sessions/"+id+"/messages", map[string]any{
+		"text":   "look",
+		"images": []map[string]any{{"media_type": "image/png", "data": webTestPNGBase64}},
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("POST messages = %d %v", resp.StatusCode, errBody)
+	}
+	resp, detail := doJSON(t, http.MethodGet, srv.URL+"/api/sessions/"+id, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("GET session = %d %v", resp.StatusCode, detail)
+	}
+	raw, _ := json.Marshal(detail)
+	if strings.Contains(string(raw), webTestPNGBase64) {
+		t.Error("GET session вернул base64 изображения")
+	}
+	msgs, _ := detail["messages"].([]any)
+	if len(msgs) == 0 {
+		t.Fatalf("messages пусты: %v", detail)
+	}
+	user := msgs[0].(map[string]any)
+	imgs, _ := user["images"].([]any)
+	if len(imgs) != 1 {
+		t.Fatalf("images = %v, want 1 запись", user["images"])
+	}
+	img := imgs[0].(map[string]any)
+	if img["media_type"] != "image/png" {
+		t.Errorf("media_type = %v", img["media_type"])
+	}
+	if d, ok := img["data"]; ok && d != "" {
+		t.Errorf("data в GET session должен быть пустым, получено %v", d)
+	}
+	// хранилище по-прежнему содержит полные данные, следующий ход работает
+	stored, _ := env.store.GetMessages(id)
+	if len(stored) == 0 || len(stored[0].Images) != 1 || stored[0].Images[0].Data != webTestPNGBase64 {
+		t.Errorf("хранилище потеряло данные изображения: %+v", stored)
+	}
+	resp, errBody = doJSON(t, http.MethodPost, srv.URL+"/api/sessions/"+id+"/messages", map[string]any{"text": "again"})
+	if resp.StatusCode != 200 {
+		t.Fatalf("следующий ход = %d %v", resp.StatusCode, errBody)
+	}
+	if n := len(captured()); n != 2 {
+		t.Errorf("запросов к LLM = %d, want 2", n)
+	}
+}
+
+func TestMessagesLargeImagesRoundTripThroughGetSession(t *testing.T) {
+	env := newTestEnv(t, "en", map[agent.RoleName][]fakeStep{
+		agent.RoleOrchestrator: {{text: "ok"}},
+	})
+	server := NewServer(env.rt)
+	session, err := env.store.CreateSession("large", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bigData := base64.StdEncoding.EncodeToString(webTestPNGBytes(llm.MaxImageBytes))
+	body, err := json.Marshal(map[string]any{
+		"text": "three big",
+		"images": []map[string]any{
+			{"media_type": "image/png", "data": bigData},
+			{"media_type": "image/png", "data": bigData},
+			{"media_type": "image/png", "data": bigData},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("POST 3×5MiB = %d %s", rec.Code, rec.Body.String())
+	}
+	// Повторное чтение сессии (JSONL-строка ~20 MiB) через GET не падает.
+	getReq := httptest.NewRequest(http.MethodGet, "/api/sessions/"+session.ID, nil)
+	getRec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(getRec, getReq)
+	if getRec.Code != 200 {
+		t.Fatalf("GET session = %d %s", getRec.Code, getRec.Body.String())
+	}
+	var detail struct {
+		Messages []llm.Message `json:"messages"`
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("разбор GET session: %v", err)
+	}
+	if len(detail.Messages) == 0 || len(detail.Messages[0].Images) != 3 {
+		t.Fatalf("messages = %+v", detail.Messages)
+	}
+	for i, img := range detail.Messages[0].Images {
+		if img.MediaType != "image/png" || img.Data != "" {
+			t.Errorf("images[%d] в API = %q len=%d", i, img.MediaType, len(img.Data))
+		}
 	}
 }
 
@@ -1873,6 +2182,12 @@ func TestRequestBodyTooLarge(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Errorf("слишком большое тело: status = %d, want 413", resp.StatusCode)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	var parsed map[string]any
+	_ = json.Unmarshal(raw, &parsed)
+	if !strings.Contains(fmt.Sprint(parsed["error"]), "request body is too large") {
+		t.Errorf("error = %v, want web.error.tooLarge", parsed["error"])
 	}
 }
 

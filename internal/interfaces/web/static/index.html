@@ -48,7 +48,12 @@
     <div id="messages"></div>
     <div id="error-bar" class="hidden"></div>
     <div id="composer">
-      <textarea id="input" rows="2"></textarea>
+      <button id="attach" class="btn" type="button"></button>
+      <input id="image-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple class="hidden">
+      <div class="composer-main">
+        <div id="attachments" class="attachments hidden"></div>
+        <textarea id="input" rows="2"></textarea>
+      </div>
       <button id="send" class="btn primary"></button>
     </div>
   </main>

@@ -845,35 +845,7 @@ func (a *fsApp) fileCandidates() []string {
 	if a.rt == nil {
 		return nil
 	}
-	var dirs []string
-	add := func(d string) {
-		d = filepath.Clean(strings.TrimSpace(d))
-		if d == "" || d == "." {
-			return
-		}
-		for _, x := range dirs {
-			if x == d || (runtime.GOOS == "windows" && strings.EqualFold(x, d)) {
-				return
-			}
-		}
-		dirs = append(dirs, d)
-	}
-	if a.rt.Tctx.WorkspaceExplicit {
-		add(a.rt.Workspace)
-	}
-	if a.current != nil && a.rt.Storage != nil {
-		if eff, err := a.rt.Storage.EffectiveWorkspaces(a.current.ID); err == nil {
-			for _, d := range eff {
-				add(d)
-			}
-		}
-	}
-	if len(dirs) == 0 {
-		add(a.rt.Workspace)
-	}
-	if len(dirs) == 0 {
-		add(a.rt.RootDir)
-	}
+	dirs := workspaceRoots(a.rt, a.current)
 	key := strings.Join(dirs, "|")
 	if a.filesKey == key && time.Since(a.filesAt) < fileCandidateTTL {
 		return a.filesCache
@@ -1027,6 +999,7 @@ func (a *fsApp) submit() {
 		return
 	}
 	if a.running {
+		// shortcut: queued messages do not attach images, scan @refs on enqueue if needed
 		if a.runQueue == nil {
 			// Идёт /compact или другой ход без очереди: отправлять нечего.
 			a.status = a.tr("tui.fs.busy")
@@ -1052,27 +1025,45 @@ func (a *fsApp) submit() {
 		a.status = a.tr("tui.queue.queued", len(a.pendingQueue))
 		return
 	}
-	a.ed.PushHistory(text)
-	a.ed.Clear()
-	a.sg.Reset()
+	clearInput := func() {
+		a.ed.PushHistory(text)
+		a.ed.Clear()
+		a.sg.Reset()
+	}
 	if cmd, isCmd := ParseCommand(text); isCmd {
 		if _, builtin := FindCommand(cmd.Name); builtin {
+			clearInput()
 			a.runCommand(cmd)
 			return
 		}
 		if tpl, ok := findTemplate(a.templates, cmd.Name); ok {
 			expanded := prompttpl.Expand(tpl.Body, prompttpl.ParseArgs(cmd.Arg))
 			if strings.TrimSpace(expanded) == "" {
+				clearInput()
 				a.addBlock(block{kind: blockError, text: a.tr("tui.template.empty", tpl.Name)})
 				return
 			}
-			a.startTurn(expanded)
+			// Сканируем @-изображения до очистки ввода: при ошибке текст остаётся в редакторе.
+			images, names, err := scanImages(a.rt, a.current, expanded, a.lang)
+			if err != nil {
+				a.addError(err)
+				return
+			}
+			clearInput()
+			a.startTurn(expanded, images, names)
 			return
 		}
+		clearInput()
 		a.runCommand(cmd)
 		return
 	}
-	a.startTurn(text)
+	images, names, err := scanImages(a.rt, a.current, text, a.lang)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	clearInput()
+	a.startTurn(text, images, names)
 }
 
 // submitShell выполняет !команду оболочки в workspace без хода агента.
@@ -2444,16 +2435,20 @@ func (a *fsApp) onNotePicked(res DialogResult) {
 }
 
 // startTurn запускает ход агента с блоком пользователя в транскрипте.
-func (a *fsApp) startTurn(text string) {
-	a.startTurnWith(text, true)
+func (a *fsApp) startTurn(text string, images []llm.Image, imageNames []string) {
+	a.startTurnWith(text, true, images, imageNames)
 }
 
 // startTurnWith запускает ход агента в отдельной горутине; события идут в канал.
 // showUser=false — для очередного хода: блок пользователя уже добавлен при постановке в очередь.
 // Возвращает false, если ход не удалось запустить (ошибка уже добавлена в транскрипт).
-func (a *fsApp) startTurnWith(text string, showUser bool) bool {
+func (a *fsApp) startTurnWith(text string, showUser bool, images []llm.Image, imageNames []string) bool {
 	if showUser {
-		a.addBlock(block{kind: blockUser, text: text})
+		display := text
+		for _, name := range imageNames {
+			display += "\n" + a.tr("tui.image.block", name)
+		}
+		a.addBlock(block{kind: blockUser, text: display})
 	}
 	a.ensureSession()
 	sessionID := a.sessionID()
@@ -2511,7 +2506,7 @@ func (a *fsApp) startTurnWith(text string, showUser bool) bool {
 	sid := a.current.ID
 	input := prep.Input
 	go func() {
-		outcome, runErr := system.Run(ctx, role, input, agent.RunOptions{SessionID: sid, Queue: queue})
+		outcome, runErr := system.Run(ctx, role, input, agent.RunOptions{SessionID: sid, Queue: queue, Images: images})
 		res := turnResult{outcome: outcome, err: runErr, sawErr: sawErr}
 		select {
 		case a.done <- res:
@@ -2638,7 +2633,7 @@ func (a *fsApp) finishTurn(res turnResult) {
 		} else {
 			a.status = ""
 		}
-		if a.startTurnWith(next, false) {
+		if a.startTurnWith(next, false, nil, nil) {
 			break
 		}
 	}

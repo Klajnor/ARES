@@ -87,6 +87,7 @@ type Message struct {
 	ToolCallID string          `json:"tool_call_id,omitempty"`
 	Name       string          `json:"name,omitempty"`
 	CreatedAt  string          `json:"created_at,omitempty"`
+	Images     []Image         `json:"images,omitempty"`
 	RawContent json.RawMessage `json:"raw_content,omitempty"`
 }
 
@@ -99,6 +100,7 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 		ToolCallID string          `json:"tool_call_id"`
 		Name       string          `json:"name"`
 		CreatedAt  string          `json:"created_at"`
+		Images     []Image         `json:"images"`
 		RawContent json.RawMessage `json:"raw_content"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -109,6 +111,7 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 	m.ToolCallID = raw.ToolCallID
 	m.Name = raw.Name
 	m.CreatedAt = raw.CreatedAt
+	m.Images = raw.Images
 	m.RawContent = raw.RawContent
 	m.Content = ContentToText(raw.Content)
 	return nil

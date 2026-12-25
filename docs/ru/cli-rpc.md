@@ -70,6 +70,7 @@ go vet ./... ; go test ./...                    # проверки
 go run ./cmd/ares setup                         # мастер подключения LLM (база настроек ~/.ares/ares.db)
 go run ./cmd/ares                               # TUI-чат (или: ares tui)
 go run ./cmd/ares run "Проверь статус проекта"  # headless-прогон
+go run ./cmd/ares run "Что на этом скриншоте?" --image shot.png   # прикрепить изображения (--image повторяемый, до 4)
 go run ./cmd/ares web                           # веб-интерфейс: http://127.0.0.1:5887
 go run ./cmd/ares doctor                        # диагностика (Go SDK, git, конфиг, роли)
 go run ./cmd/ares setup-go                      # скачать/настроить Go SDK (~/.ares/go, версия из go.mod)
@@ -85,7 +86,8 @@ powershell -File scripts/release.ps1            # следующий тег ре
 ```
 Флаги `run`: `--session <id>`, `--continue`, `--fork <id>`, `--name <title>`, `--no-session`,
 `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`, `--task-file <path>`, `--project <name>`
-(повторяемый), `--mode text|json` (`text` по умолчанию, `json` — события в JSONL-потоке), `--tools <list>`,
+(повторяемый), `--image <path>` (повторяемый), `--mode text|json` (`text` по умолчанию, `json` — события в
+JSONL-потоке), `--tools <list>`,
 `--session-dir <dir>`, `--models <list>`; значения флагов принимаются и как `--flag value`, и как
 `--flag=value`. `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>]
 [--provider openai|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` — JSONL RPC-режим
@@ -189,6 +191,20 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   Несовместим с `--session`, `--continue`, `--fork`, `--name`. Пустой/пробельный текст задачи (включая
   пустой `--task-file`) — ошибка `cli.error.taskRequired`. `--no-session` не создаёт задачу, поэтому
   `task_current`/проекты задачи в промпт не попадают.
+
+### Изображения: `--image <path>`
+`ares run "<задача>" --image <path>` прикрепляет изображения к сообщению пользователя (флаг повторяемый;
+`--image=<path>` тоже работает). Поддерживаемые типы: png, jpeg, gif, webp — определяются по содержимому (не
+по расширению), не больше 5 МиБ на изображение (decoded) и не больше 4 изображений в сообщении. Файл
+читается через `llm.ImageFromFile`; отсутствующий/нечитаемый файл, неподдерживаемое содержимое или
+изображение больше 5 МиБ завершают прогон до какого-либо LLM-вызова локализованной ошибкой
+`cli.error.imageLoad` (путь и отредактированная ошибка), а больше 4 флагов `--image` — ошибкой
+`cli.error.imageTooMany`. Текст-подпись задачи по-прежнему обязателен (пустой/пробельный текст —
+`cli.error.taskRequired`; режима «только изображения» нет). Изображения работают с `--no-session`
+(эфемерный прогон: отправляются модели, но не пишутся в хранилище) и сохраняются с сообщением пользователя в
+JSONL сессии (поле `images`) для сессионных прогонов; в запросе к модели они идут в первом сообщении
+пользователя хода (OpenAI-совместимые `image_url` data URL или base64-блоки Anthropic). RPC `prompt` пока
+изображения не принимает (только текст).
 
 ### Дополнительные флаги: `--tools`, `--session-dir`, `--models`, `--resume`
 

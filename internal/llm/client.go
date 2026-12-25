@@ -335,7 +335,7 @@ func (c *Client) scanStream(ctx, reqCtx context.Context, url string, body io.Rea
 // (RawContent с Anthropic thinking-блоками, CreatedAt) — их нельзя отправлять в OpenAI API.
 type openAIMessage struct {
 	Role       string     `json:"role"`
-	Content    string     `json:"content"`
+	Content    any        `json:"content"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	Name       string     `json:"name,omitempty"`
@@ -344,9 +344,23 @@ type openAIMessage struct {
 func toOpenAIMessages(messages []Message) []openAIMessage {
 	out := make([]openAIMessage, 0, len(messages))
 	for _, msg := range messages {
+		var content any = msg.Content
+		if len(msg.Images) > 0 {
+			parts := make([]any, 0, len(msg.Images)+1)
+			if msg.Content != "" {
+				parts = append(parts, map[string]any{"type": "text", "text": msg.Content})
+			}
+			for _, img := range msg.Images {
+				parts = append(parts, map[string]any{
+					"type":      "image_url",
+					"image_url": map[string]any{"url": "data:" + img.MediaType + ";base64," + img.Data},
+				})
+			}
+			content = parts
+		}
 		out = append(out, openAIMessage{
 			Role:       msg.Role,
-			Content:    msg.Content,
+			Content:    content,
 			ToolCalls:  msg.ToolCalls,
 			ToolCallID: msg.ToolCallID,
 			Name:       msg.Name,
@@ -766,6 +780,24 @@ func buildAnthropicMessages(messages []Message) ([]map[string]any, string) {
 			lastWasToolResults = true
 		default: // user и неизвестные
 			lastWasToolResults = false
+			if len(msg.Images) > 0 {
+				blocks := make([]any, 0, len(msg.Images)+1)
+				for _, img := range msg.Images {
+					blocks = append(blocks, map[string]any{
+						"type": "image",
+						"source": map[string]any{
+							"type":       "base64",
+							"media_type": img.MediaType,
+							"data":       img.Data,
+						},
+					})
+				}
+				if msg.Content != "" {
+					blocks = append(blocks, map[string]any{"type": "text", "text": msg.Content})
+				}
+				out = append(out, map[string]any{"role": "user", "content": blocks})
+				continue
+			}
 			out = append(out, map[string]any{"role": "user", "content": msg.Content})
 		}
 	}

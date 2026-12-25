@@ -147,3 +147,18 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   a localized error; clipboard utility unavailable or failed — a localized error
   (`tui.copy.noUtility`/`tui.copy.failed`) without the message text. Works in both TUI modes.
 
+### Images in messages
+- **User messages may carry images**: a user `llm.Message` has an optional `images` array in the session
+  JSONL, each item `{"media_type": "image/png|jpeg|gif|webp", "data": "<base64>"}` — standard base64 without
+  the `data:` prefix (`data` is omitted when empty). Limits: at most 4 images per message and at most 5 MiB
+  (decoded) each; the type is detected from the content and must match `media_type`. Images are saved with
+  the user message, re-sent to the model in the history of later turns and survive JSONL import/export
+  (`/session export x.jsonl` → `/sessions import x.jsonl`) and compaction projection. The JSONL reader
+  accepts lines up to 32 MiB (`maxLineSize`: 4 × 5 MiB base64 + envelope/JSON overhead).
+- **Entry points**: CLI `ares run --image <path>` (see [cli-rpc.md](cli-rpc.md), "Images: `--image`"),
+  TUI `@<path>` tokens in fullscreen and line modes (see [tui.md](tui.md), "Image attachments"), and the web
+  composer / `POST /api/sessions/:id/messages` (see [web.md](web.md)). A text caption is required (image-only
+  messages are rejected); RPC `prompt` and tool-result images are not supported yet; neither is attaching
+  images to queued messages of a running turn. `GET /api/sessions/:id` returns image metadata only
+  (`media_type`, base64 `data` omitted); full data stays in storage and LLM history.
+

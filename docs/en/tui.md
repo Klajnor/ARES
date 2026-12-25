@@ -152,6 +152,21 @@ and tests keep the line-based mode.
   argument, not a file); in multiline input `@` works. Tokens like `user@host` do not open the popup; the
   line-based TUI has no popup. `@path` is plain message text visible to the agent (it opens the file with
   its tools).
+- **Image attachments (`@<path>`)**: an `@<path>` token whose extension is `.png`, `.jpg`, `.jpeg`, `.gif`
+  or `.webp` (case-insensitive) attaches that image to the user message in both TUI modes (fullscreen and
+  line). Resolution roots (first match): the explicit runtime workspace (`--workspace`/`ARES_WORKSPACE`, when
+  given) → the session's effective workspaces → the runtime workspace → the ARES root; absolute paths are
+  accepted as given. Tokens with other/no extensions (`@file.go`, `@notes`) and `@` tokens with spaces are
+  left as ordinary text (no attachment, no error); the message text is not modified (the `@<path>` reference
+  and any caption stay as typed and are sent as the message text). Limits: png/jpeg/gif/webp detected by
+  content, at most 5 MiB per image (decoded) and at most 4 images per message. Errors (missing/unreadable
+  file, unsupported content, too large, more than 4) are localized (`tui.image.loadFailed` /
+  `tui.image.tooMany`) and shown as an error block; no turn starts and nothing is sent. The transcript shows
+  a display-only marker line `[image: <ref>]` (`tui.image.block`) under the user message (the stored message
+  keeps the original text). Attached images are saved with the user message in the session JSONL (`images`
+  field) and sent to the model with the first user message of the turn (OpenAI-compatible `image_url` data
+  URLs; Anthropic base64 image blocks); later turns re-send them as part of the history. While a turn is
+  running (queue/steer), queued messages do not attach images — the text-only message is queued.
 - **`!<command>` shell mode**: `!` at the start of the entered line runs a shell command in the default
   workspace (the runtime workspace, else the ARES root) with the same shell convention as `shell_exec`
   (Windows — PowerShell with UTF-8 output, otherwise `sh -c`), without an LLM turn; timeout 60 s, output

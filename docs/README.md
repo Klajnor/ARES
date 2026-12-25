@@ -14,7 +14,7 @@ concise.
 - [Веб-интерфейс и HTTP API](ru/web.md) — панели/поиск/переименование/настройки, `/api/health`, `/api/sessions*`, `/api/settings`, `/api/knowledge*`, `/api/projects`, `/api/task`, SSE, security-заголовки и лимиты.
 - [Конфигурация, роли, провайдеры и расширения](ru/config.md) — база настроек, переменные окружения, пресеты и `models.json`, `roles.json` и приоритеты, промпты/контекст, skills, шаблоны промптов, `AGENTS.md`-контекст, интеграции, i18n.
 - [MCP-клиент (stdio-серверы)](ru/mcp.md) — `mcp.json` в каталоге настроек, поля и загрузка, стартовые предупреждения, инструменты `mcp_<server>_<tool>` для всех ролей, вызовы/таймауты/обрезка, ограничения (только stdio и только tools).
-- [Сессии, workspace, проекты, задачи и usage](ru/sessions.md) — JSON/JSONL-хранилище и дерево записей, ветвление, метки, `model_change`/`thinking_level_change`, compaction/`branch_summary`, импорт/экспорт, `/sessions` (пикер/переключение/`new`/`import`), `/session` (сведения и управление, в т.ч. `copy`), workspace/проекты/задачи/избранное/поиск, usage.
+- [Сессии, workspace, проекты, задачи и usage](ru/sessions.md) — JSON/JSONL-хранилище и дерево записей, ветвление, метки, `model_change`/`thinking_level_change`, compaction/`branch_summary`, импорт/экспорт, `/sessions` (пикер/переключение/`new`/`import`), `/session` (сведения и управление, в т.ч. `copy`), изображения в сообщениях пользователя, workspace/проекты/задачи/избранное/поиск, usage.
 - [Самообновление, релизы и происхождение сборки](ru/evolution.md) — `self_*`, ветки эволюции, `self_trial`, `evolution_setup`/`go_sdk`, `scripts/release.ps1`, `build.ps1`, workflow релиза, `buildinfo`/происхождение, готовность пересборки.
 
 Разработчикам (только английский): см. раздел English ниже — `en/architecture.md`, `en/agent.md`,
@@ -28,7 +28,7 @@ User guides (EN, kept in sync with RU):
 - [Web UI and HTTP API](en/web.md) — panels/search/rename/settings, `/api/health`, `/api/sessions*`, `/api/settings`, `/api/knowledge*`, `/api/projects`, `/api/task`, SSE, security headers and limits.
 - [Configuration, roles, providers and extensions](en/config.md) — settings DB, environment variables, presets and `models.json`, `roles.json` and precedence, prompts/context, skills, prompt templates, `AGENTS.md` context, integrations, i18n.
 - [MCP client (stdio servers)](en/mcp.md) — `mcp.json` in the settings dir, fields and loading, startup warnings, `mcp_<server>_<tool>` tools for all roles, calls/timeouts/truncation, limitations (stdio and tools only).
-- [Sessions, workspaces, projects, tasks and usage](en/sessions.md) — JSON/JSONL storage and entry tree, branching, labels, `model_change`/`thinking_level_change`, compaction/`branch_summary`, import/export, `/sessions` (picker/switch/`new`/`import`), `/session` (details and management, incl. `copy`), workspaces/projects/tasks/favorites/search, usage.
+- [Sessions, workspaces, projects, tasks and usage](en/sessions.md) — JSON/JSONL storage and entry tree, branching, labels, `model_change`/`thinking_level_change`, compaction/`branch_summary`, import/export, `/sessions` (picker/switch/`new`/`import`), `/session` (details and management, incl. `copy`), images in user messages, workspaces/projects/tasks/favorites/search, usage.
 - [Self-update, releases and build provenance](en/evolution.md) — `self_*`, evolution branches, `self_trial`, `evolution_setup`/`go_sdk`, `scripts/release.ps1`, `build.ps1`, release workflow, `buildinfo`/provenance, rebuild readiness.
 
 Developer docs (English only):
