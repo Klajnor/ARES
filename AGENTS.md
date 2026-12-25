@@ -71,7 +71,11 @@ login (API-key presets only), a live multi-provider model catalog.
     `runLine` is the original line-based chat (bufio, ANSI colors only on a real TTY without non-empty
     `NO_COLOR`; terminal detection via `term.IsTerminal` in `internal/term`). Line-mode equivalents of the
     menu commands: `/model <arg>` and `/thinking <arg>` apply settings the same way (without an argument they
-    print the current model/level) and, when a session is active, record `model_change`/`thinking_level_change`
+    print the current model/level; `/model` loads the provider list via `loadProviderList(rt)` — built-in
+    presets + `<settingsDir>/models.json` — prints the localized `tui.providers.loadError` text on a load error
+    and falls back to built-in presets, resolves the arg via `resolveModelArg` on that list, persists
+    `Provider.APIKey` when the matched provider has one via `persistModelArg`, and prints the provider name
+    via `providerDisplayName(list, …)`) and, when a session is active, record `model_change`/`thinking_level_change`
     in its active branch via `appendModelChangeEntry`/`appendThinkingChangeEntry` (a recording error is
     printed, the global setting is kept), `/session`, `/name [title]` (records `session_info` via
     `Storage.AddSessionInfo`), `/export [path]`, `/hotkeys` print text;
@@ -110,21 +114,40 @@ login (API-key presets only), a live multi-provider model catalog.
     `/` stripped; an unchanged masked value restores the raw URL via `promptURLSetting`), masked API key
     (empty keeps, `-` deletes both `AI_API_KEY`/`ARES_API_KEY`, value → `AI_API_KEY` + delete alias),
     language, LLM timeout, context window, compaction reserve/keep tokens, queue mode → `ARES_QUEUE_MODE`;
-    `/model [provider/model]` — `resolveModelArg`: (a) the whole arg equals a model of the current provider's
-    preset (`providers.ModelsFor(provider, baseURL)`, e.g. `openai/gpt-4o-mini` under OpenRouter) → only
-    `ARES_MODEL`; (b) `presetID/rest` with `providers.Find(left)`, preset != `custom` and non-empty base URL
-    → `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (empty rest → `tui.model.emptyAfterPreset` error, nothing
-    written); (c) otherwise the whole arg is `ARES_MODEL` for the current provider (so `custom/foo` cannot
-    write an empty base URL); picker: all preset models (current/default markers via `modelItemDesc`) +
-    current row if unlisted + "custom…" (`persistModelOnly`: only `ARES_MODEL`, prefilled with the preset
-    default or the current model); `/thinking [low|medium|high|off]` — picker unset/low/medium/high,
-    `off`/`none`/`unset` deletes `ARES_REASONING_EFFORT`; `/login [provider]` — preset wizard provider → API
-    key (only when `NeedsKey`, skipped for ollama/lmstudio/custom; warning `tui.login.noKeyWarning` when a
-    key is required, the input was empty and no key is configured) → base URL (masked initial, unchanged
+    provider list for menus: `loadProviderList(rt)` → `providers.Load(rt.SettingsDir)` (on error returns
+    `providers.Presets()` + the error); `fsApp.providerList()` shows a localized
+    `tui.providers.loadError` (error text masked via `security.MaskURLs(security.Redact(...))`) in the
+    transcript via `addError` and returns the built-in presets; `findProvider(list, id)` (case-insensitive);
+    `providerDisplayName(list, provider, baseURL)` = `MatchIn` name else the API;
+    `/model [provider/model]` — `resolveModelArg(cfg, list, arg, lang)` on the loaded list: (a) the whole arg
+    equals a model of the current provider (`providers.MatchIn`/`ModelsForIn(list, …)`, e.g.
+    `openai/gpt-4o-mini` under OpenRouter or a `models.json` provider model) → only `ARES_MODEL` plus the
+    current provider's `Provider.APIKey`; (b) `presetID/rest` with `findProvider(list, left)`, id != `custom`
+    and non-empty base URL → `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` plus the preset's `Provider.APIKey`
+    (empty rest → `tui.model.emptyAfterPreset` error, nothing written); (c) otherwise the whole arg is
+    `ARES_MODEL` for the current provider (so `custom/foo` cannot write an empty base URL; current provider's
+    `APIKey` if matched); `persistModelArg`/`persistModelPreset`: non-empty `apiKey` → in the same
+    `PersistSettings` transaction sets `AI_API_KEY` and deletes `ARES_API_KEY`; picker: models of loaded
+    providers with a non-empty `baseUrl` and id != `custom` only (a `models.json` override of `custom` with
+    `models` creates no picker rows; use `/model <model>`/picker "custom…" for a current-provider model)
+    (current/default markers via `modelItemDesc`) + current row if unlisted + "custom…"
+    (`persistModelOnly`: only `ARES_MODEL`, no key change, prefilled with the preset default or the current
+    model); `persistModelPreset` refuses `p.ID == "custom"` or an empty/whitespace `BaseURL`
+    (`tui.login.baseInvalid` error, nothing written); `/thinking [low|medium|high|off]` — picker
+    unset/low/medium/high, `off`/`none`/`unset` deletes
+    `ARES_REASONING_EFFORT`; `/login [provider]` — wizard over the loaded list (provider picker via
+    `findProvider`, unknown → `tui.login.unknownProvider`): provider → API
+    key (only when `NeedsKey`, skipped for ollama/lmstudio/custom and `models.json` `needsKey: false`;
+    warning `tui.login.noKeyWarning` when a key is required, the input was empty, the provider has no
+    `APIKey` and no key is configured) → base URL (masked initial, unchanged
     masked value restores the raw URL, empty keeps the preset URL, `custom` requires a value, `validHTTPURL`)
     → model list (default marker) + custom input (prefilled with the preset default; `custom` requires an
     id), one `PersistSettings` transaction at the end plus a `model_change` entry in the active branch of the
-    current session (when a session is active); `/logout` — confirm, deletes both key aliases;
+    current session (when a session is active); `finishLogin` API key rules: empty input → provider
+    `APIKey` if non-empty (`AI_API_KEY` + delete `ARES_API_KEY`), else unchanged; `-` → deletes both
+    `AI_API_KEY`/`ARES_API_KEY`; any other value → `AI_API_KEY` + delete alias; a `needsKey: false` provider
+    has no key step but its non-empty `APIKey` is still applied at the end; `/logout` — confirm, deletes both
+    key aliases;
     `/session` — `FormatSessionDetails` info (also adds "session model: provider/model · masked base URL" and
     "session thinking: <level|(unset)>" lines when `ActiveSessionSettings` reports overrides);
     `/name [title]` — `sanitizeSessionTitle` (`security.Redact` + `fsutil.CutRunes(…, 200)`; empty →
@@ -354,11 +377,28 @@ login (API-key presets only), a live multi-provider model catalog.
   (low 1024 / medium 4096 / high 8192; max_tokens is raised above the budget if needed); omitted when unset.
   Timeout: per-request timeout (including body read) comes from the resolved role (`llm_timeout`, seconds,
   default 120; `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `roles.json`).
-- `internal/providers/` — pure preset data for the TUI menu/pickers: DeepSeek, OpenAI, Anthropic, OpenRouter,
-  Ollama, LM Studio and `custom` (`ID`, display `Name`, ARES `API` = `openai`|`anthropic`, `BaseURL`,
-  `DefaultModel`, `Models` (`ModelInfo{ID, Desc}`), `NeedsKey`, `KeyHint`); `Presets()` returns a copy in
-  order, `Find(id)` (case-insensitive), `Match(api, baseURL)` (case-insensitive, trailing `/` ignored, empty
-  URL and `custom` never match), `ModelsFor(api, baseURL)`. Lookup data only, not a live model catalog.
+- `internal/providers/` — pure preset data for the TUI menu/pickers: order `deepseek`, `openai`, `anthropic`,
+  `openrouter`, `google`, `groq`, `mistral`, `xai`, `ollama`, `lmstudio`, `custom` (`ID`, display `Name`, ARES
+  `API` = `openai`|`anthropic`, `BaseURL`, `APIKey` — resolved `apiKey` from `models.json`, empty for
+  built-ins, never shown in UI — `DefaultModel`, `Models` (`ModelInfo{ID, Desc}`), `NeedsKey`, `KeyHint`);
+  `Presets()` returns a copy in order, `Find(id)` (case-insensitive), `Match`/`MatchIn(list, api, baseURL)`
+  (case-insensitive, trailing `/` ignored, empty URL and `custom` never match), `ModelsFor`/
+  `ModelsForIn(list, api, baseURL)`. `Load(settingsDir)` reads the optional `<settingsDir>/models.json`
+  (`{"providers": {<id>: {name, api, baseUrl, apiKey, needsKey, keyHint, defaultModel, models: [{id, desc}]}}}`;
+  empty/whitespace settingsDir or a missing file → `Presets()`; `{}` / empty `providers` / top-level `null`
+  → `Presets()` (no error; `json.Unmarshal` of `null` yields the zero struct); invalid JSON syntax or a
+  non-object top level, e.g. an array, → error; unknown JSON fields ignored): validation — id regex
+  `^[a-z0-9][a-z0-9_-]{0,63}$`, `api` trimmed/lowercased
+  only `openai`|`anthropic` (empty allowed: a new provider defaults to `openai`, a built-in override keeps
+  its API), a new provider requires a non-empty `baseUrl`; invalid JSON/read error/bad id/bad api/missing
+  baseUrl → error (no partial list). Same id as a built-in: only provided non-empty `name`/`api`/`baseUrl`/
+  `apiKey`/`keyHint`/`defaultModel` override (empty keeps the built-in), `needsKey` (`*bool`) only when
+  present, a non-empty `models` (trimmed ids, empty ids skipped, trimmed desc) replaces the built-in list,
+  empty/missing keeps it. New ids are appended after the built-ins and before `custom` (sorted by id;
+  `custom` always last; `name` defaults to id, `api` → `openai`, `needsKey` defaults to `true`, fields
+  trimmed). `apiKey` is interpolated at load via `interpolateAPIKey`: `$NAME`/`${NAME}`
+  (`[A-Za-z_][A-Za-z0-9_]*`) from the process env (`os.Getenv`; missing → empty), `$$` → literal `$`,
+  malformed `${…}`/`$1`/lone `$` kept as-is. Lookup data only, not a live model catalog.
 - `internal/roles/` — configurable roles: built-in defaults (tools, prompts, delegation), `roles.json`
   loading/merging/validation, per-role tool selection, default system prompts (EN primary, RU translation;
   custom `system_prompt` is never translated) + runtime context block.
@@ -724,11 +764,22 @@ roles; `delegate` is reserved. Default tool matrix:
     "restart to apply"). `/settings` list: provider connection, model, thinking, base URL, API key, language,
     LLM timeout, context window, compaction reserve/keep tokens (positive ints), queue mode. URL input in
     `/settings` and `/login` uses `validHTTPURL` (http/https scheme + non-empty host) and is shown masked;
-    `a.addError` masks URLs (`security.MaskURLs`). `/model` args follow `resolveModelArg` (current-preset
-    model → `ARES_MODEL` only; `presetID/model` for a non-`custom` preset with a base URL → provider + base
-    URL + model; empty rest → error; else `ARES_MODEL`; picker "custom…" uses `persistModelOnly`), preset
-    default model is marked "default" and prefills custom/free-form inputs. `/login`: API key step skipped when
-    `NeedsKey=false`, warning `tui.login.noKeyWarning` in the status when a required key is missing. `/name`:
+    `a.addError` masks URLs (`security.MaskURLs`). Provider menus (`/model`, `/login`, settings model item)
+    use `providerList()`/`loadProviderList` over built-in presets + `models.json`; a load error shows the
+    localized `tui.providers.loadError` in the transcript and the menu falls back to built-in presets.
+    `/model` args follow `resolveModelArg` on the loaded list (current provider model → `ARES_MODEL` only;
+    `presetID/model` for a non-`custom` provider with a base URL → provider + base URL + model; empty rest →
+    error; else `ARES_MODEL`; picker "custom…" uses `persistModelOnly`), a non-empty provider `Provider.APIKey`
+    is persisted as `AI_API_KEY` with `ARES_API_KEY` deleted in the same transaction (`persistModelArg`/
+    `persistModelPreset`); the picker generates rows only for providers with a non-empty `baseUrl` and not
+    `custom` (a `models.json` override of `custom` with `models` yields no picker rows), and
+    `persistModelPreset` refuses `custom`/empty `baseUrl` (`tui.login.baseInvalid`, nothing written); provider
+    default model is marked "default" and prefills custom/free-form inputs.
+    `/login` is over the loaded list: API key step skipped when
+    `NeedsKey=false` (a non-empty provider `APIKey` is still applied in `finishLogin`), empty key input uses
+    the provider `APIKey` if any (else unchanged), `-` deletes both aliases, a typed key wins; warning
+    `tui.login.noKeyWarning` in the status when a required key is missing (and the provider has no `APIKey`).
+    `/name`:
     `sanitizeSessionTitle` (redact + 200 runes, empty rejected) then `AddSessionInfo` (`session_info` entry +
     session `Title`). `/model`, `/thinking` and `/login` record a session entry after the global persist
     (`recordModelChange`/`recordModelChangeValues`/`recordThinkingChange`); a recording error is shown and does
@@ -1196,8 +1247,22 @@ tool guards (`workspace_*`/`shell_exec` with `WorkspaceDirs`, absolute path in a
 agent effective workspaces (explicit override first + stored roots; stored win without override)/prompt
 line/subagent inheritance, CLI `sessions`/`favorites`, TUI `/project`/
 `/workspace`/`/favorite`/`/task`/filtered `/sessions`, web search/detail fields;
-providers package (`Presets` order/uniqueness/completeness, `Find`, `Match` normalization and rejection of
-unknown/empty/`custom`, `ModelsFor`, defaults matching ARES defaults), `app.Runtime.PersistSettings` (DB +
+providers package (`Presets` order/uniqueness/completeness incl. `google`/`groq`/`mistral`/`xai` before
+`ollama`/`lmstudio`/`custom`, `Find`, `Match` normalization and rejection of unknown/empty/`custom`,
+`ModelsFor`, defaults matching ARES defaults; `load_test.go`: `TestNewPresetsSanity`,
+`TestLoadMissingFileEqualsPresets`, `TestLoadInvalidJSON`, `TestLoadInvalidProviderID`,
+`TestLoadInvalidAPI`, `TestLoadNewProviderMissingBaseURL`, `TestLoadEmptyProvidersIsBuiltins`,
+`TestLoadOverridesBuiltin` (non-empty overrides/empty keeps built-in, `needsKey` only when present, non-empty
+`models` replaces, override keeps preset count), `TestLoadNewProvidersSortedBeforeCustom` (sorted before
+`custom`, defaults, `MatchIn`/`ModelsForIn` on the loaded list), `TestLoadAPIKeyInterpolation`
+(`$NAME`/`${NAME}`/`$$`/missing env/malformed), `TestLoadReturnsFreshCopy`), TUI
+`providers_config_test.go` (`TestModelPickerCustomProviderFromModelsJSON` — picker items/descriptions,
+`AI_API_KEY` persisted + `ARES_API_KEY` deleted, `model_change` recorded, `/model preset/model` arg too;
+`TestLoginCustomProviderAPIKey` — empty input uses provider key, `-` clears both aliases, typed key wins;
+`TestModelsJSONOverrideBuiltinBaseURL` — overridden built-in base URL in picker, empty key writes no
+`AI_API_KEY`; `TestInvalidModelsJSONShowsErrorAndFallsBack` — localized error in fullscreen and line mode,
+built-in presets still work; `TestResolveModelArgWithLoadedList` — rules (a)/(b), empty rest error, fallback
+after baseUrl error), `app.Runtime.PersistSettings` (DB +
 env update/delete, Config/Roles reload, LLM factory kept, nil `Env`, merged custom `r.Env`, empty
 `SettingsDir` rejected, invalid roles leave no partial state, env rollback on DB error, update wins over
 delete in the same call), TUI `inputDialog` (typing/editing/cursor, Enter/Esc/Ctrl+C, masked display, paste

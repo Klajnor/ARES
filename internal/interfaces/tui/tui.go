@@ -422,11 +422,15 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					fmt.Fprintln(out, tr("tui.fullscreenOnly", cmd.Name))
 				case "model":
 					arg := strings.TrimSpace(cmd.Arg)
+					list, lerr := loadProviderList(rt)
+					if lerr != nil {
+						fmt.Fprintln(out, tr("tui.error", providerLoadErrorText(lang, lerr)))
+					}
 					if arg == "" {
-						fmt.Fprintln(out, tr("tui.model.currentLine", providerDisplayName(rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model))
+						fmt.Fprintln(out, tr("tui.model.currentLine", providerDisplayName(list, rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model))
 						continue
 					}
-					provider, model, err := persistModelArg(rt, arg, lang)
+					provider, model, err := persistModelArg(rt, list, arg, lang)
 					if err != nil {
 						fmt.Fprintln(out, tr("tui.error", security.MaskURLs(security.Redact(err.Error()))))
 						continue

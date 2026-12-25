@@ -44,7 +44,9 @@
   доступным всем ролям), шаблоны промптов (`.md`-файлы из `<каталог настроек>/prompts` и
   `<workspace>/.ares/prompts` доступны как слеш-команды TUI с подстановкой `$1`..`$N`, `$@`/`$ARGUMENTS`,
   `${1:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}`), меню выбора провайдера/модели и настроек
-  (пресеты провайдеров, `/login`/`/logout`, `/model`, `/thinking`, `/settings` с сохранением в SQLite и
+  (пресеты провайдеров — DeepSeek, OpenAI, Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI,
+  Ollama, LM Studio, custom — и свои провайдеры/модели из `models.json`; `/login`/`/logout`, `/model`,
+  `/thinking`, `/settings` с сохранением в SQLite и
   применением на лету, `/session`, `/name`, `/export`, `/hotkeys`), пикер сессий `/resume` (открыть,
   переименовать, удалить), импорт сессии `/import` (в АРЭС — из JSONL-экспорта АРЭС, а не из собственного
   формата сессий Pi) и копирование `/copy` (в АРЭС — последний ответ ассистента в системный буфер обмена)
@@ -53,8 +55,9 @@
   знаний, самообновление/ветки эволюции, интеграции, веб-интерфейс, настройка Go SDK/проверка готовности
   пересборки, пробные сборки.
 - Честно о не портированном из Pi: расширения/пакеты, MCP, OAuth-вход по подписке (вход в АРЭС — только по
-  API-ключу; пресеты провайдеров — справочные данные, без OAuth-потоков), живой мультипровайдерский каталог
-  моделей (списки моделей в пресетах статичны, свободный id можно ввести вручную), синтетические результаты
+  API-ключу; пресеты провайдеров и `models.json` — справочные данные, без OAuth-потоков; `/login` — мастер
+  подключения по API-ключу, а не OAuth-вход), живой мультипровайдерский каталог
+  моделей (списки моделей в пресетах и `models.json` статичны, свободный id можно ввести вручную), синтетические результаты
   неудачных инструментов при `length`/`max_tokens` с вызовами инструментов (такой ответ не восстанавливается),
   произвольные (custom) записи дерева сессий (они относятся к расширениям Pi) и отдельные usage-записи Pi
   (учёт usage АРЭС ведёт в `<session>.usage.jsonl`).
@@ -68,7 +71,10 @@
   `max_steps`, `primary`; поддерживаются новые роли и `replace_defaults`. `ares roles [--json]` показывает
   итоговый `llm_timeout` роли.
 - **Провайдеры LLM**: OpenAI-совместимый API (`openai`: DeepSeek, OpenAI, Ollama, другой URL) и
-  Anthropic Messages API (`anthropic`). Ключ опционален: без ключа запросы идут без заголовка
+  Anthropic Messages API (`anthropic`). Пресеты TUI: DeepSeek, OpenAI, Anthropic, OpenRouter,
+  Google Gemini (OpenAI-совместимый endpoint), Groq, Mistral, xAI (Grok), Ollama, LM Studio и `custom`;
+  свои провайдеры и модели добавляются необязательным `<каталог настроек>/models.json` (см. ниже).
+  Ключ опционален: без ключа запросы идут без заголовка
   авторизации (удобно для Ollama и локальных endpoint'ов). Выбор модели — `ARES_MODEL` (default
   `deepseek-flash`), per-role env, `roles.json`, флаги `run --model/--provider`. Reasoning effort:
   `low|medium|high` (`ARES_REASONING_EFFORT` / per-role): для OpenAI — поле `reasoning_effort`, для
@@ -584,33 +590,44 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
     «Хранить токенов при сжатии» → `ARES_COMPACT_KEEP_TOKENS` (положительные целые; неверный ввод — ошибка
     в транскрипт и возврат в меню);
   - «Режим очереди» — queue/steer → `ARES_QUEUE_MODE` (режим меняется сразу).
-- **`/model [provider/model]`**: без аргумента (полноэкранный режим) — пикер: модели всех пресетов (у
-  текущей модели пометка «текущая», у модели по умолчанию пресета — «по умолчанию»), строка текущей модели,
+- **`/model [provider/model]`**: без аргумента (полноэкранный режим) — пикер: модели всех провайдеров из
+  загруженного списка (встроенные пресеты + `models.json`, см. ниже; у текущей модели пометка «текущая», у
+  модели по умолчанию — «по умолчанию»), строка текущей модели,
   если её нет в списках, и «своя модель…» (свободный ввод id, поле предзаполнено моделью по умолчанию
   пресета текущего провайдера, иначе текущей моделью; сохраняется только `ARES_MODEL`, пресеты не
-  разбираются). С аргументом — применяется сразу:
-  - если весь аргумент совпадает с моделью пресета текущего провайдера (например, `openai/gpt-4o-mini` у
-    OpenRouter), меняется только `ARES_MODEL` (провайдер и base URL остаются);
-  - иначе `пресет/модель`, где `пресет` — id пресета (`Find`, без учёта регистра) с непустым base URL и не
-    `custom`, переключает `ARES_PROVIDER` (API пресета), `ARES_BASE_URL` и `ARES_MODEL`; пустая модель после
-    `пресет/` — ошибка, настройки не меняются;
+  разбираются и API-ключ не меняется). Строки пикера строятся только для провайдеров с непустым `baseUrl`
+  и не `custom`: переопределение `custom` в `models.json` с `models` строк пикера не создаёт — для модели
+  текущего провайдера используйте `/model <модель>` или «своя модель…»; выбор пресета из пикера отказывает
+  `custom`/провайдеру с пустым `baseUrl` (ошибка, настройки не меняются). С аргументом — применяется сразу
+  (правила работают по загруженному списку):
+  - если весь аргумент совпадает с моделью текущего провайдера из списка (например, `openai/gpt-4o-mini` у
+    OpenRouter или модель провайдера из `models.json`), меняется только `ARES_MODEL` (провайдер и base URL
+    остаются);
+  - иначе `пресет/модель`, где `пресет` — id из загруженного списка (без учёта регистра) с непустым base URL
+    и не `custom`, переключает `ARES_PROVIDER` (API провайдера), `ARES_BASE_URL` и `ARES_MODEL`; пустая
+    модель после `пресет/` — ошибка, настройки не меняются;
   - во всех остальных случаях весь аргумент — id модели для текущего провайдера (`ARES_MODEL`); поэтому
     `/model custom/foo` пишет только `ARES_MODEL` и никогда не записывает пустой base URL.
 
-  API-ключ `/model` не меняет. При активной сессии применённая модель (аргумент или выбор в пикере)
-  дополнительно записывается в активную ветку сессии как `model_change` (провайдер, модель, base URL из
-  применённых настроек; ошибка записи показывается, но глобальную настройку не откатывает). В построчном
-  режиме `/model <arg>` применяется так же (с тем же
-  предупреждением о переопределении роли и записью `model_change` при активной сессии), а `/model` без
-  аргумента печатает текущую модель.
+  Если у выбранного провайдера (или текущего провайдера из списка) непустой `apiKey` из `models.json`, в той
+  же транзакции `PersistSettings` пишется `AI_API_KEY` и удаляется алиас `ARES_API_KEY`; у провайдеров без
+  `apiKey` и при вводе «своя модель…» ключ не меняется. При активной сессии применённая модель (аргумент или
+  выбор в пикере) дополнительно записывается в активную ветку сессии как `model_change` (провайдер, модель,
+  base URL из применённых настроек; ошибка записи показывается, но глобальную настройку не откатывает). Если
+  `models.json` не удалось загрузить, показывается локализованная ошибка и меню работают на встроенных
+  пресетах. В построчном
+  режиме `/model <arg>` применяется так же (по загруженному списку, с тем же
+  предупреждением о переопределении роли и записью `model_change` при активной сессии; ошибка загрузки
+  `models.json` печатается, дальше используются встроенные пресеты), а `/model` без аргумента печатает
+  текущую модель.
 - **`/thinking [low|medium|high|off]`**: без аргумента (полноэкранный режим) — пикер «(не задано) / low /
   medium / high»; `low`/`medium`/`high` пишут `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (и пункт «(не
   задано)») удаляют ключ; неизвестный уровень — ошибка. В построчном режиме `/thinking <arg>` применяется
   так же, без аргумента печатается текущий уровень. При активной сессии применённый уровень (пустой — при
   снятии) дополнительно пишется в активную ветку как `thinking_level_change`.
 - **`/login [provider]`** (полноэкранный режим): быстрое подключение провайдера по пресетам
-  (`internal/providers`; пресеты — только справочные данные: endpoint, подсказка, где взять ключ, список
-  моделей, а не живой каталог):
+  (`internal/providers`) и провайдерам из `models.json` (см. ниже; пресеты и `models.json` — только
+  справочные данные: endpoint, подсказка, где взять ключ, список моделей, а не живой каталог):
 
   | id | API | Base URL | Модели в списке | Шаг ключа |
   |----|-----|----------|-----------------|-----------|
@@ -618,14 +635,22 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   | `openai` | openai | `https://api.openai.com/v1` | gpt-4o-mini (fast), gpt-4o, gpt-4.1-mini, gpt-4.1, o4-mini (reasoning), o3 (reasoning) | нужен (https://platform.openai.com/api-keys) |
   | `anthropic` | anthropic | `https://api.anthropic.com` | claude-sonnet-4-5, claude-haiku-4-5, claude-opus-4-1 | нужен (https://console.anthropic.com/settings/keys) |
   | `openrouter` | openai | `https://openrouter.ai/api/v1` | openai/gpt-4o-mini, anthropic/claude-sonnet-4.5, deepseek/deepseek-chat, google/gemini-2.5-flash | нужен (https://openrouter.ai/keys) |
+  | `google` | openai | `https://generativelanguage.googleapis.com/v1beta/openai` | gemini-2.5-flash, gemini-2.5-pro (smart), gemini-2.5-flash-lite (fast) | нужен (https://aistudio.google.com/apikey) |
+  | `groq` | openai | `https://api.groq.com/openai/v1` | llama-3.3-70b-versatile, llama-3.1-8b-instant (fast), deepseek-r1-distill-llama-70b (reasoning) | нужен (https://console.groq.com/keys) |
+  | `mistral` | openai | `https://api.mistral.ai/v1` | mistral-large-latest, mistral-small-latest (fast), codestral-latest (code) | нужен (https://console.mistral.ai/api-keys) |
+  | `xai` | openai | `https://api.x.ai/v1` | grok-3, grok-3-mini (fast), grok-4 | нужен (https://console.x.ai) |
   | `ollama` | openai | `http://localhost:11434/v1` | llama3.2, qwen2.5-coder, mistral | пропускается (ключ не нужен) |
   | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | пропускается (ключ не нужен) |
   | `custom` | openai | вводится вручную | вводится вручную | пропускается (ключ не нужен) |
 
-  Шаги мастера: провайдер (список с base URL и подсказкой о ключе; или сразу пресет из аргумента
-  `/login deepseek`, неизвестный id — ошибка) → API-ключ (только для пресетов с `NeedsKey=true`: deepseek,
-  openai, anthropic, openrouter; у `ollama`/`lmstudio`/`custom` шаг пропускается; маскированный ввод: Enter —
-  оставить текущий, `-` — удалить сохранённый, значение — новый ключ; если ключ обязателен, введён пусто и
+  Шаги мастера: провайдер (список с base URL и подсказкой о ключе; или сразу провайдер из аргумента
+  `/login deepseek`, неизвестный id — ошибка) → API-ключ (только для провайдеров с `NeedsKey=true`:
+  deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, а также провайдеров из `models.json`
+  с `needsKey: true` (по умолчанию true); у `ollama`/`lmstudio`/`custom` и провайдеров `models.json` с
+  `needsKey: false` шаг пропускается; маскированный ввод: Enter (пусто) — ключ `apiKey` провайдера из
+  `models.json`, если он непустой (тогда в той же транзакции `AI_API_KEY` и удаление `ARES_API_KEY`), иначе
+  оставить текущий; `-` — удалить оба сохранённых ключа; значение — новый ключ (`AI_API_KEY` и удаление
+  `ARES_API_KEY`), оно важнее ключа провайдера; если ключ обязателен, введён пусто, ключа провайдера нет и
   сохранённого ключа нет — к статусу «Подключено» добавляется предупреждение «API-ключ не задан — запросы
   могут не работать») → Base URL (в поле — маскированный текущий/пресетный URL; неизменный ввод сохраняет
   исходный URL; пусто — URL пресета, для `custom` обязательно; проверка разбором URL: схема `http`/`https` и
@@ -633,10 +658,13 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   модель (список моделей пресета с пометкой «по умолчанию» + «своя модель…» с вводом id, предзаполненным
   моделью по умолчанию; для `custom` — обязательный ввод id). В конце всё пишется одной транзакцией:
   `ARES_PROVIDER` = API пресета, `ARES_BASE_URL`, `ARES_MODEL`; ключ — значение → `AI_API_KEY` и удаление
-  `ARES_API_KEY`, `-` → удаление обоих ключей, Enter → без изменений. К статусу «Подключено» добавляется и
+  `ARES_API_KEY`, `-` → удаление обоих ключей, Enter → ключ `apiKey` провайдера из `models.json` (если
+  непустой) или без изменений; для провайдера с `needsKey: false` шаг ключа пропускается, но непустой
+  `apiKey` провайдера из `models.json` всё равно применяется в конце. К статусу «Подключено» добавляется и
   предупреждение о переопределении роли, если оно есть. При активной сессии в её активную ветку пишется
   `model_change` с применёнными провайдером, моделью и base URL. Esc на любом шаге отменяет мастер целиком.
-  В построчном режиме `/login` печатает подсказку о полноэкранном TUI.
+  Если `models.json` не удалось загрузить, показывается локализованная ошибка и мастер работает на встроенных
+  пресетах. В построчном режиме `/login` печатает подсказку о полноэкранном TUI.
 - **`/logout`** (полноэкранный режим): подтверждение (`Нет` по умолчанию) и удаление обоих ключей
   `AI_API_KEY` и `ARES_API_KEY`; провайдер, модель и base URL не меняются. В построчном режиме — подсказка.
 - **`/session`**: сведения о текущей сессии — id, название, роль, проект, задача, явные и эффективные
@@ -665,6 +693,79 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
 - **`/hotkeys`**: справка по горячим клавишам (в полноэкранном режиме — info-диалог, в построчном — текст),
   включая клавиши диалогов и поля ввода.
 
+### Свои провайдеры и модели (`models.json`)
+Необязательный файл `<каталог настроек>/models.json` (обычно `~/.ares/models.json`; каталог настроек
+переопределяется `ARES_HOME`) добавляет и переопределяет провайдеров и модели для меню TUI: пикер и
+аргументы `/model`, мастер `/login` (список провайдеров, модели, base URL, подсказка о ключе, `apiKey`).
+Это статичные справочные данные — живой каталог моделей не запрашивается; сам по себе файл не меняет
+`ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (выбор — через `/model`/`/login`, env или базу настроек).
+Схема:
+
+```json
+{
+  "providers": {
+    "myproxy": {
+      "name": "My Proxy",
+      "api": "openai",
+      "baseUrl": "http://127.0.0.1:9999/v1",
+      "apiKey": "$MY_PROXY_KEY",
+      "needsKey": true,
+      "keyHint": "https://proxy.example/keys",
+      "defaultModel": "m1",
+      "models": [
+        {"id": "m1", "desc": "first"},
+        {"id": "m2"}
+      ]
+    },
+    "openai": {
+      "baseUrl": "https://proxy.example/v1"
+    }
+  }
+}
+```
+
+Поля провайдера: `name` (отображаемое имя; у нового по умолчанию — его id), `api` (`openai` |
+`anthropic`; у нового пустое → `openai`, у переопределения встроенного пустое оставляет встроенное),
+`baseUrl`, `apiKey` (ключ провайдера; не показывается в UI), `needsKey` (у нового по умолчанию `true`;
+меняет значение только если поле присутствует), `keyHint` (подсказка, где взять ключ), `defaultModel`,
+`models` (`[{"id", "desc"}]`; записи с пустым `id` пропускаются, `desc` обрезается по пробелам).
+
+Правила слияния и проверки:
+- id провайдера — `^[a-z0-9][a-z0-9_-]{0,63}$` (строчные латинские буквы, цифры, `_`, `-`; до 64 символов);
+- тот же id, что у встроенного пресета, переопределяет только заданные непустые поля (`name`, `api`,
+  `baseUrl`, `apiKey`, `keyHint`, `defaultModel`); `needsKey` — только если поле присутствует; непустой
+  `models` заменяет встроенный список, пустой/отсутствующий оставляет встроенный; остальные поля встроенного
+  пресета сохраняются;
+- новый id требует непустой `baseUrl`; новые провайдеры добавляются после встроенных и перед `custom`,
+  отсортированные по id; `custom` всегда остаётся последним; `name` по умолчанию = id, `api` = `openai`,
+  `needsKey` = `true`;
+- невалидный JSON, недопустимый id, `api` не из `openai`/`anthropic` или новый провайдер без `baseUrl` —
+  ошибка загрузки: TUI показывает локализованную ошибку (`tui.providers.loadError`: «не удалось загрузить
+  models.json провайдеров: … (используются встроенные пресеты)», ошибка маскируется), а меню (`/login` и
+  полноэкранные меню, `/model` и `/model <arg>` в обоих режимах) работают на встроенных пресетах;
+  неизвестные поля JSON игнорируются; отсутствие файла, `{}`, пустой `providers` или верхнеуровневый
+  `null` — встроенные пресеты без ошибки.
+
+Интерполяция `apiKey` выполняется при загрузке файла: `$NAME` и `${NAME}` (`NAME` —
+`[A-Za-z_][A-Za-z0-9_]*`) заменяются значением переменной окружения процесса, `$$` — литеральный `$`,
+отсутствующая переменная даёт пустую строку; некорректные `${…}`/`$1` и одиночный `$` остаются как есть.
+
+Как `apiKey` попадает в настройки:
+- `/model`: выбор модели/провайдера в пикере или `/model [пресет/]модель`, где у выбранного (или текущего
+  из списка) провайдера непустой `apiKey`, в той же транзакции `PersistSettings` пишет `AI_API_KEY` и
+  удаляет `ARES_API_KEY`; «своя модель…» (`persistModelOnly`) пишет только `ARES_MODEL` и ключ не меняет;
+- `/login`: пустой ввод на шаге ключа берёт `apiKey` провайдера (если непустой; `AI_API_KEY` + удаление
+  `ARES_API_KEY`), `-` удаляет оба алиаса `AI_API_KEY`/`ARES_API_KEY`, введённое значение перекрывает ключ
+  провайдера; для `needsKey: false` шаг ключа пропускается, но непустой `apiKey` провайдера всё равно
+  применяется в конце;
+- пикер `/model` показывает модели провайдеров из `models.json` с пометками «текущая»/«по умолчанию»;
+  строки пикера создаются только для провайдеров с непустым `baseUrl` и не `custom` (провайдер без `models`
+  или переопределённый `custom` с `models` в пикер не попадают; для модели текущего провайдера — `/model
+  <модель>` или «своя модель…», для нового провайдера — `/login` или `/model провайдер/модель`), а выбор
+  пресета из пикера для `custom`/пустого `baseUrl` отклоняется ошибкой без изменения настроек;
+  правила `/model <arg>` (совпадение с моделью текущего провайдера, `пресет/модель`, иначе модель для
+  текущего провайдера) работают по загруженному списку, id пресета ищется без учёта регистра.
+
 ### Конфигурация (база настроек и окружение)
 Настройки хранятся в SQLite-базе `~/.ares/ares.db` (`<каталог настроек>/ares.db`, на Windows
 `%USERPROFILE%\.ares\ares.db`; функция `config.SettingsDBPath`), таблица `settings(key TEXT PRIMARY KEY,
@@ -676,7 +777,8 @@ value TEXT NOT NULL)`; пакет `internal/settings`, драйвер `modernc.o
 не создаёт и не обновляет. Те же ключи пишет меню TUI (`/settings`, `/login`/`/logout`, `/model`,
 `/thinking`) и сразу применяет их для ролей без переопределений (кроме языка — после перезапуска; если
 `roles.json` или env роли задаёт своё значение, меню показывает предупреждение с эффективным значением).
-`roles.json` по-прежнему обычный файл, каталоги `data`/`knowledge` не изменились.
+`roles.json` и необязательный `<каталог настроек>/models.json` (свои провайдеры/модели для меню TUI, см.
+выше) по-прежнему обычные файлы, каталоги `data`/`knowledge` не изменились.
 
 См. `.env.example` (справочник имён переменных окружения). Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
 `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`,
@@ -797,7 +899,9 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   advertised in the system prompt, loaded on demand via the `skill_read` tool available to all roles) and
   prompt templates (`.md` files from `<settings dir>/prompts` and `<workspace>/.ares/prompts` available as
   TUI slash commands with `$1`..`$N`, `$@`/`$ARGUMENTS`, `${1:-default}`, `${@:-default}`, `${@:N}`,
-  `${@:N:L}` substitution), the provider/model and settings menus (provider presets, `/login`/`/logout`,
+  `${@:N:L}` substitution), the provider/model and settings menus (provider presets — DeepSeek, OpenAI,
+  Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, Ollama, LM Studio, custom — plus custom
+  providers/models from `models.json`; `/login`/`/logout`,
   `/model`, `/thinking`, `/settings` saved to SQLite and applied live, `/session`, `/name`, `/export`,
   `/hotkeys`), the session picker `/resume` (use, rename, delete), session import `/import` (in ARES — from
   ARES's own JSONL export format, not Pi's own session format) and copy `/copy` (in ARES — the last
@@ -806,8 +910,9 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   knowledge store, self-update/evolution branches, integrations, the web UI, Go SDK setup/rebuild
   readiness, trial builds.
 - Honestly, what is NOT ported from Pi yet: extensions/packages, MCP, subscription OAuth login (ARES signs
-  in with an API key only; provider presets are lookup data, no OAuth flows), a live multi-provider model
-  catalog (preset model lists are static, a free-form id can be typed), synthetic failed tool results for a
+  in with an API key only; provider presets and `models.json` are lookup data, no OAuth flows; `/login` is an
+  API-key connect wizard, not OAuth login), a live multi-provider model
+  catalog (preset and `models.json` model lists are static, a free-form id can be typed), synthetic failed tool results for a
   `length`/`max_tokens` finish with tool calls (such a reply is not recovered), arbitrary (custom) session tree
   entries (in Pi they belong to extensions) and Pi's separate usage entries (ARES keeps usage accounting in
   `<session>.usage.jsonl`).
@@ -821,7 +926,10 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   `primary`; supports new roles and `replace_defaults`. `ares roles [--json]` shows each role's resolved
   `llm_timeout`.
 - **LLM providers**: OpenAI-compatible API (`openai`: DeepSeek, OpenAI, Ollama, any URL) and Anthropic
-  Messages API (`anthropic`). The API key is optional: without it requests go with no auth header (Ollama
+  Messages API (`anthropic`). TUI presets: DeepSeek, OpenAI, Anthropic, OpenRouter,
+  Google Gemini (OpenAI-compatible endpoint), Groq, Mistral, xAI (Grok), Ollama, LM Studio and `custom`;
+  custom providers and models are added via the optional `<settings dir>/models.json` (see below).
+  The API key is optional: without it requests go with no auth header (Ollama
   and local endpoints). Model selection: `ARES_MODEL` (default `deepseek-flash`), per-role env,
   `roles.json`, `run --model/--provider`. Reasoning effort `low|medium|high` (`ARES_REASONING_EFFORT` /
   per-role): OpenAI `reasoning_effort`, Anthropic `thinking {type:"enabled", budget_tokens}`. LLM request
@@ -1326,24 +1434,35 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     "Compaction keep tokens" → `ARES_COMPACT_KEEP_TOKENS` (positive integers; an invalid value shows an error
     in the transcript and returns to the menu);
   - "Queue mode" — queue/steer → `ARES_QUEUE_MODE` (the mode changes immediately).
-- **`/model [provider/model]`**: without an argument (fullscreen mode) — a picker: models of all presets
-  (the current model is marked "current", the preset default model is marked "default"), a row for the
+- **`/model [provider/model]`**: without an argument (fullscreen mode) — a picker: models of all providers
+  in the loaded list (built-in presets + `models.json`, see below; the current model is marked "current",
+  the default model is marked "default"), a row for the
   current model when it is not in those lists, and "custom…" (free-form id, prefilled with the current
   provider's preset default model, else with the current model; only `ARES_MODEL` is saved, presets are not
-  parsed). With an argument it applies immediately:
-  - if the whole argument matches a model of the current provider's preset (e.g. `openai/gpt-4o-mini` under
-    OpenRouter), only `ARES_MODEL` changes (provider and base URL stay);
-  - otherwise `preset/model`, where `preset` is a preset id (`Find`, case-insensitive) with a non-empty base
-    URL and not `custom`, switches `ARES_PROVIDER` (the preset API), `ARES_BASE_URL` and `ARES_MODEL`; an
-    empty model after `preset/` is an error and nothing changes;
+  parsed and the API key stays unchanged). Picker rows are generated only for providers with a non-empty
+  `baseUrl` and not `custom`: a `models.json` override of `custom` with `models` creates no picker rows —
+  use `/model <model>` or "custom…" for a model of the current provider; choosing a preset from the picker
+  refuses `custom`/a provider with an empty `baseUrl` (error, nothing changes). With an argument it applies
+  immediately (the rules work on the loaded list):
+  - if the whole argument matches a model of the current provider from the list (e.g. `openai/gpt-4o-mini`
+    under OpenRouter or a `models.json` provider model), only `ARES_MODEL` changes (provider and base URL
+    stay);
+  - otherwise `preset/model`, where `preset` is an id from the loaded list (case-insensitive) with a
+    non-empty base URL and not `custom`, switches `ARES_PROVIDER` (the provider API), `ARES_BASE_URL` and
+    `ARES_MODEL`; an empty model after `preset/` is an error and nothing changes;
   - in all other cases the whole argument is a model id for the current provider (`ARES_MODEL`); so
     `/model custom/foo` writes only `ARES_MODEL` and never an empty base URL.
 
-  `/model` never touches the API key. When a session is active, the applied model (an argument or a picker
+  If the selected provider (or the current provider from the list) has a non-empty `apiKey` from
+  `models.json`, the same `PersistSettings` transaction writes `AI_API_KEY` and deletes the `ARES_API_KEY`
+  alias; providers without `apiKey` and the "custom…" input leave the key unchanged. When a session is
+  active, the applied model (an argument or a picker
   choice) is also recorded in the session's active branch as a `model_change` (provider, model and base URL
-  from the applied settings; a recording error is shown but does not roll back the global setting). In
-  line mode `/model <arg>` applies the same way (with the same role
-  override warning and the `model_change` recording when a session is active), and `/model` without an
+  from the applied settings; a recording error is shown but does not roll back the global setting). If
+  `models.json` fails to load, a localized error is shown and the menus work on built-in presets. In
+  line mode `/model <arg>` applies the same way (on the loaded list, with the same role
+  override warning and the `model_change` recording when a session is active; a `models.json` load error is
+  printed and built-in presets are used), and `/model` without an
   argument prints the current model.
 - **`/thinking [low|medium|high|off]`**: without an argument (fullscreen mode) — a picker "(unset) / low /
   medium / high"; `low`/`medium`/`high` write `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (and the
@@ -1351,7 +1470,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   same way and without an argument prints the current level. When a session is active, the applied level (an
   empty one when unset) is also written to the active branch as a `thinking_level_change`.
 - **`/login [provider]`** (fullscreen mode): quick provider connect using the presets in
-  `internal/providers` (presets are lookup data only — endpoint, key hint, model list — not a live catalog):
+  `internal/providers` and providers from `models.json` (see below; presets and `models.json` are lookup
+  data only — endpoint, key hint, model list — not a live catalog):
 
   | id | API | Base URL | Models in the list | Key step |
   |----|-----|----------|--------------------|----------|
@@ -1359,25 +1479,37 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   | `openai` | openai | `https://api.openai.com/v1` | gpt-4o-mini (fast), gpt-4o, gpt-4.1-mini, gpt-4.1, o4-mini (reasoning), o3 (reasoning) | required (https://platform.openai.com/api-keys) |
   | `anthropic` | anthropic | `https://api.anthropic.com` | claude-sonnet-4-5, claude-haiku-4-5, claude-opus-4-1 | required (https://console.anthropic.com/settings/keys) |
   | `openrouter` | openai | `https://openrouter.ai/api/v1` | openai/gpt-4o-mini, anthropic/claude-sonnet-4.5, deepseek/deepseek-chat, google/gemini-2.5-flash | required (https://openrouter.ai/keys) |
+  | `google` | openai | `https://generativelanguage.googleapis.com/v1beta/openai` | gemini-2.5-flash, gemini-2.5-pro (smart), gemini-2.5-flash-lite (fast) | required (https://aistudio.google.com/apikey) |
+  | `groq` | openai | `https://api.groq.com/openai/v1` | llama-3.3-70b-versatile, llama-3.1-8b-instant (fast), deepseek-r1-distill-llama-70b (reasoning) | required (https://console.groq.com/keys) |
+  | `mistral` | openai | `https://api.mistral.ai/v1` | mistral-large-latest, mistral-small-latest (fast), codestral-latest (code) | required (https://console.mistral.ai/api-keys) |
+  | `xai` | openai | `https://api.x.ai/v1` | grok-3, grok-3-mini (fast), grok-4 | required (https://console.x.ai) |
   | `ollama` | openai | `http://localhost:11434/v1` | llama3.2, qwen2.5-coder, mistral | skipped (no key needed) |
   | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | skipped (no key needed) |
   | `custom` | openai | typed in by hand | typed in by hand | skipped (no key needed) |
 
-  Wizard steps: provider (a list with the base URL and the key hint; or the preset straight from the
-  argument `/login deepseek`, an unknown id is an error) → API key (only for presets with `NeedsKey=true`:
-  deepseek, openai, anthropic, openrouter; skipped for `ollama`/`lmstudio`/`custom`; masked input: Enter
-  keeps the current key, `-` clears the stored one, a value is a new key; if a key is required, the input is
-  empty and no key is configured — the "Connected" status gets the warning "API key not set — requests may
+  Wizard steps: provider (a list with the base URL and the key hint; or the provider straight from the
+  argument `/login deepseek`, an unknown id is an error) → API key (only for providers with `NeedsKey=true`:
+  deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, and `models.json` providers with
+  `needsKey: true` (the default); skipped for `ollama`/`lmstudio`/`custom` and `models.json` providers with
+  `needsKey: false`; masked input: Enter (empty) — the provider's `apiKey` from `models.json` when non-empty
+  (writes `AI_API_KEY` and deletes `ARES_API_KEY` in the same transaction), otherwise keeps the current key;
+  `-` clears both stored aliases; a value is a new key (`AI_API_KEY` and `ARES_API_KEY` deleted) and wins
+  over the provider key; if a key is required, the input is
+  empty, there is no provider `apiKey` and no key is configured — the "Connected" status gets the warning
+  "API key not set — requests may
   fail") → Base URL (the field shows the masked current/preset URL; an unchanged value keeps the original
   URL; empty keeps the preset URL, required for `custom`; validated by URL parsing: `http`/`https` scheme
   and a non-empty host, `https://` without a host is rejected, otherwise an error and the step repeats; a
   trailing `/` is stripped) → model (the preset model list with the default marked "default" + "custom…"
   with an id input prefilled with the default model; for `custom` an id is required). At the end everything
   is written in one transaction: `ARES_PROVIDER` = the preset API, `ARES_BASE_URL`, `ARES_MODEL`; the key — a
-  value → `AI_API_KEY` and `ARES_API_KEY` deleted, `-` → both keys deleted, Enter → unchanged. The "Connected"
+  value → `AI_API_KEY` and `ARES_API_KEY` deleted, `-` → both keys deleted, Enter → the provider's `apiKey`
+  from `models.json` (if non-empty) or unchanged; for a `needsKey: false` provider the key step is skipped,
+  but a non-empty provider `apiKey` from `models.json` is still applied at the end. The "Connected"
   status also gets the role override warning when there is one. When a session is active, a `model_change`
   with the applied provider, model and base URL is written to its active branch. Esc on any step cancels the
-  whole wizard. In line mode `/login` prints a hint that the command needs the fullscreen TUI.
+  whole wizard. If `models.json` fails to load, a localized error is shown and the wizard works on built-in
+  presets. In line mode `/login` prints a hint that the command needs the fullscreen TUI.
 - **`/logout`** (fullscreen mode): confirmation (`No` by default) and deletion of both `AI_API_KEY` and
   `ARES_API_KEY`; provider, model and base URL stay. In line mode — a hint.
 - **`/session`**: current session details — id, title, role, project, task, explicit and effective
@@ -1406,6 +1538,77 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
 - **`/hotkeys`**: keyboard shortcuts help (an info dialog in fullscreen mode, text in line mode), including
   dialog and input-field keys.
 
+### Custom providers and models (`models.json`)
+The optional `<settings dir>/models.json` file (usually `~/.ares/models.json`; the settings dir is
+overridden by `ARES_HOME`) adds and overrides providers and models for the TUI menus: the `/model` picker
+and arguments, the `/login` wizard (provider list, models, base URL, key hint, `apiKey`). It is static
+lookup data — no live model catalog is fetched; by itself the file does not change
+`ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (choose via `/model`/`/login`, env or the settings DB).
+Schema:
+
+```json
+{
+  "providers": {
+    "myproxy": {
+      "name": "My Proxy",
+      "api": "openai",
+      "baseUrl": "http://127.0.0.1:9999/v1",
+      "apiKey": "$MY_PROXY_KEY",
+      "needsKey": true,
+      "keyHint": "https://proxy.example/keys",
+      "defaultModel": "m1",
+      "models": [
+        {"id": "m1", "desc": "first"},
+        {"id": "m2"}
+      ]
+    },
+    "openai": {
+      "baseUrl": "https://proxy.example/v1"
+    }
+  }
+}
+```
+
+Provider fields: `name` (display name; defaults to the id for a new provider), `api` (`openai` |
+`anthropic`; empty for a new provider → `openai`, empty for a built-in override keeps the built-in value),
+`baseUrl`, `apiKey` (the provider key; never shown in the UI), `needsKey` (defaults to `true` for a new
+provider; overrides the built-in value only when present), `keyHint` (where to get the key), `defaultModel`,
+`models` (`[{"id", "desc"}]`; entries with an empty `id` are skipped, `desc` is trimmed).
+
+Merge and validation rules:
+- provider id — `^[a-z0-9][a-z0-9_-]{0,63}$` (lowercase Latin letters, digits, `_`, `-`; up to 64 chars);
+- the same id as a built-in preset overrides only the provided non-empty fields (`name`, `api`, `baseUrl`,
+  `apiKey`, `keyHint`, `defaultModel`); `needsKey` only when present; a non-empty `models` replaces the
+  built-in list, empty/missing keeps it; the remaining built-in fields are preserved;
+- a new id requires a non-empty `baseUrl`; new providers are appended after the built-ins and before
+  `custom`, sorted by id; `custom` always stays last; `name` defaults to the id, `api` to `openai`,
+  `needsKey` to `true`;
+- invalid JSON, a bad id, an `api` other than `openai`/`anthropic` or a new provider without `baseUrl` —
+  a load error: the TUI shows a localized error (`tui.providers.loadError`: "cannot load provider config
+  models.json: … (using built-in presets)", the error is masked), and the menus (`/login` and the fullscreen
+  menus, `/model` and `/model <arg>` in both modes) work on built-in presets; unknown JSON fields are ignored;
+  a missing file, `{}`, an empty `providers` or a top-level `null` means built-in presets without an error.
+
+`apiKey` interpolation happens when the file is loaded: `$NAME` and `${NAME}` (`NAME` —
+`[A-Za-z_][A-Za-z0-9_]*`) are replaced with the process environment variable value, `$$` becomes a literal
+`$`, a missing variable gives an empty string; malformed `${…}`/`$1` and a lone `$` stay as-is.
+
+How `apiKey` reaches the settings:
+- `/model`: picking a model/provider in the picker or `/model [preset/]model` where the selected (or current
+  from the list) provider has a non-empty `apiKey` writes `AI_API_KEY` and deletes `ARES_API_KEY` in the same
+  `PersistSettings` transaction; "custom…" (`persistModelOnly`) writes only `ARES_MODEL` and leaves the key
+  unchanged;
+- `/login`: an empty key input uses the provider `apiKey` (if non-empty; `AI_API_KEY` plus `ARES_API_KEY`
+  deleted), `-` deletes both `AI_API_KEY`/`ARES_API_KEY` aliases, a typed key wins over the provider key; for
+  `needsKey: false` the key step is skipped, but a non-empty provider `apiKey` is still applied at the end;
+- the `/model` picker shows `models.json` provider models with the "current"/"default" markers; picker rows
+  exist only for providers with a non-empty `baseUrl` and not `custom` (a provider without `models` or an
+  overridden `custom` with `models` creates no picker rows; use `/model <model>` or "custom…" for a model of
+  the current provider, `/login` or `/model provider/model` for a new provider), and choosing a preset from
+  the picker for `custom`/an empty `baseUrl` is rejected with an error and changes nothing; the
+  `/model <arg>` rules (match with a model of the current provider, `preset/model`, else a model for the
+  current provider) work on the loaded list, the preset id is looked up case-insensitively.
+
 ### Configuration (settings DB and environment)
 Settings live in the SQLite DB `~/.ares/ares.db` (`<settings dir>/ares.db`, on Windows
 `%USERPROFILE%\.ares\ares.db`; `config.SettingsDBPath`), table `settings(key TEXT PRIMARY KEY, value TEXT
@@ -1416,7 +1619,8 @@ values win) is imported once into the DB while the `settings` table has no rows;
 and `ares setup` neither creates nor updates it. The same keys are written by the TUI menu (`/settings`,
 `/login`/`/logout`, `/model`, `/thinking`) and applied immediately for roles without overrides (except the
 language — after a restart; when `roles.json` or a per-role env sets its own value, the menu shows a warning
-with the effective value). `roles.json` stays a regular file; the `data`/`knowledge` dirs are unchanged.
+with the effective value). `roles.json` and the optional `<settings dir>/models.json` (custom providers/models
+for the TUI menus, see above) stay regular files; the `data`/`knowledge` dirs are unchanged.
 
 See `.env.example` (a reference of environment variable names). Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),

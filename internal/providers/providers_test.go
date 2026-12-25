@@ -10,7 +10,7 @@ import (
 )
 
 func TestPresetsOrderedUniqueAndComplete(t *testing.T) {
-	wantOrder := []string{"deepseek", "openai", "anthropic", "openrouter", "ollama", "lmstudio", "custom"}
+	wantOrder := []string{"deepseek", "openai", "anthropic", "openrouter", "google", "groq", "mistral", "xai", "ollama", "lmstudio", "custom"}
 	list := providers.Presets()
 	if len(list) != len(wantOrder) {
 		t.Fatalf("Presets() = %d, want %d", len(list), len(wantOrder))
