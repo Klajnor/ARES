@@ -80,6 +80,22 @@ Default tool matrix:
   RPC, TUI `/sessions` list/use/import and web `POST /api/sessions/{id}/messages`. Legacy sessions with
   role `orchestrator` stay usable as the simple orchestrator; the storage/import default role
   `orchestrator` remains a valid primary-capable agent.
+- TUI agent selection and model/effort editing: `Shift+Tab` (fullscreen) and `/agent [list | <name>]`
+  (both modes) switch the session's saved role (`Session.Role`) among primary-capable agents
+  (`IsPrimaryRole`; hidden primary agents allowed, subagent-only roles rejected; `plan` allowed), persisted
+  via `UpdateSession` (`updated_at` bumped); following turns use the new agent's prompt/tools/config model and
+  effort, but session-level `model_change`/`thinking_level_change` entries on the active branch keep priority
+  over the agent's model/effort (the new agent's model applies when no session-level override exists); new
+  sessions still use `rt.Primary`. The fullscreen `/agent` →
+  "Agent settings…" dialog edits per-agent `model`/`thinking` in `agents.json` via
+  `internal/roles/agents_file.go` helpers: `AgentsFilePath(settingsDir, dataDir, env)` (existing
+  `ARES_AGENTS_FILE` → `<settingsDir>/agents.json` → `<dataDir>/agents.json`; absent → returns
+  `<settingsDir>/agents.json` for creation), `SetAgentModel(path, agentID, model, effort)` (`model` =
+  `"preset/model"`, optional `thinking`; preserves other agents/raw fields via `map[string]json.RawMessage`
+  and writes atomically) and `ResetAgentModel(path, agentID)` (removes `model`/`thinking`, no-op when absent).
+  After the write `PersistSettings(nil, nil)` reloads roles/config; on a reload error the previous file is
+  restored (newly created file removed) and runtime roles stay unchanged. Warning: creating `agents.json`
+  switches from legacy `roles.json`-only semantics to `agents.json` precedence rules.
 - Model resolution: `presetID` is looked up via `providers.Load(settingsDir)` (built-in presets +
   `models.json`, case-insensitive) and supplies the preset API, base URL and model; `#effort` sets the
   reasoning effort; explicit `thinking` wins; explicit `provider`/`base_url` override preset values — an

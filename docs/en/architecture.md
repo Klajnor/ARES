@@ -159,7 +159,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     printed, the global setting is kept; for `/model` the `model_change` values are the resolved primary-role
     provider/model/base URL from `rt.Roles.PrimaryRole()`, fallback `rt.Config`, so a provider default base URL
     or role-level base URL from env/`agents.json`/`roles.json` is recorded), `/session` subcommands, `/help` print text (the
-    `/help` output includes the keys block `tui.help.keys`);
+    `/help` output includes the keys block `tui.help.keys`); `/agent [list | <name>]` prints
+    `agentListTextFor` (current `*` marker, model/effort summary, description) + `tui.agent.usage` without
+    an argument, prints only the list for `list`, or switches the active session's role
+    (`resolveAgentRole` case-insensitive, `IsPrimaryRole`, `UpdateSession` with bumped `updated_at`,
+    `tui.agent.switched`; unknown → `tui.agent.notFound`, non-primary → `tui.agent.notPrimary`, no active
+    session → `tui.session.noSession`); no interactive model/effort editor in line mode;
     `/sessions` prints `FormatSessions` (list with current marker, filters `--workspace`/`--project`/`--task`
     applied via `parseSessionFilter`/`SearchSessions`) plus `tui.resume.lineHint`; `/sessions <id>` (a bare
     non-`--` argument) switches to that primary-capable session (`IsPrimaryRole`, `tui.sessionNotFound`
@@ -206,13 +211,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (rune widths, SGR-aware `WordWrap`/`Truncate`/`PadRight`/`PadLeft`), `screen.go` (frame buffer +
     differential render, DEC 2026 sync output, full redraw on resize/Ctrl+L), `editor.go` (multiline editor,
     cursor, history, wrapped frame; `CursorOffset()` = rune offset from the text start including `\n` rows),
-    `suggest.go` (slash-command registry + popup + `/sessions`/`/knowledge` argument hints — 11 visible
+    `suggest.go` (slash-command registry + popup + `/sessions`/`/knowledge` argument hints — 12 visible
     commands in `commandSpecs`: help, sessions, session, tree, project, workspace, knowledge, model,
-    thinking, settings, quit (`exit` stays an alias handled in `runCommand`/the line switch but is not
-    registered);
+    thinking, agent, settings, quit (`exit` stays an alias handled in `runCommand`/the line switch but is
+    not registered; `/agent [list | <name>]` has `Immediate: true` and desc key `tui.cmd.agent.desc`);
     `CommandSpec.Immediate` / `SuggestItem.Immediate` mark commands whose call without arguments opens a
     dialog/menu/info that Enter executes right away; `Immediate: true` on help, sessions, session, tree,
-    project, workspace, knowledge, model, thinking, settings; `quit` is non-immediate (side-effect/exit) so
+    project, workspace, knowledge, model, thinking, agent, settings; `quit` is non-immediate (side-effect/exit) so
     an accidental short prefix (`/q`) only inserts `/quit ` and a second Enter exits;
     `buildCommandItems` copies the flag into `SuggestItem`; `templateSpecs` leaves `Immediate=false` (templates
     may need arguments), argument and `@file` items are never immediate;
@@ -225,7 +230,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     returns true for `isBuiltinCommandName(name)` (registry names + `exit`) or `movedCommandUsage(name)`, so
     `loadTemplates` skips prompt templates with any built-in or moved name (templates can never shadow a
     command or the moved hint); `tui.cmdMoved` = `/%s was moved: use %s` / `/%s перенесена: используйте %s`;
-    `tui.help` lists the 11 commands in both languages and `tui.cmd.*.desc` / usage strings are updated
+    `tui.help` lists the 12 commands in both languages and `tui.cmd.*.desc` / usage strings are updated
     (`tui.sessions.usage`, `tui.session.usage`, `tui.project.usage`, `tui.workspace.usage`,
     `tui.favorite.usage`); `applySuggestEnter` in `app.go`: popup Enter → selected item with `Immediate` →
     `ed.SetText(sanitizeInput(strings.TrimSpace(item.Apply)))`, `updateSuggest()`, `submit()` (command runs
@@ -596,6 +601,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `openSessionActions`: Use session / Rename… / Delete / Cancel; the `＋ New session…` row → new-session
     confirm), `/knowledge [query]` (select → info with the note), `/project` (toggle picker `[x]`/`[ ]`),
     `/workspace` (named workspaces toggle picker + "Add directory…" input, "Detach all", "Details", "Close"),
+    `/agent` (select over `PrimaryAgents()` with `✓ ` current marker + "Agent settings…"/"Close"; settings
+    list over all `rt.Roles.Order` agents → actions → model picker → effort picker; see `agent.go` below),
     `/sessions new` with an active session (confirm), `/session` management menu
     (select → Details / Rename… / Projects… (toggle picker) / Add workspace… / Remove workspace… /
     Link tracker task… / Clone / Fork… / Compact / Export / Copy last answer / Close), `/session fork`
@@ -604,7 +611,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     without confirm dialogs),
     "Log out (delete API key)"
     (confirm), Ctrl+C on an empty editor (confirm exit; `Yes` leaves with `Leave()` and code 0).
-  - commands (registry `commandSpecs` in `suggest.go`, 11 builtins: the list feeds the popup, `/help` and
+  - commands (registry `commandSpecs` in `suggest.go`, 12 builtins: the list feeds the popup, `/help` and
     argument hints; static `tui.help` must list all registry commands — `TestStaticHelpListsAllCommands`;
     the 16 moved commands are not registered and are answered by the localized `tui.cmdMoved` hint in
     both modes; prompt templates with built-in names, `exit`, or any moved name are skipped by
@@ -626,8 +633,31 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     <name|dir> | rm <name|dir>] | favorite add|rm|list` (no arg: fullscreen named-workspaces toggle picker,
     line info; `list`/details → workspaces + linked named + favorites; `favorite`/`favorites`
     add|rm|list → `cmdFavorite`, no session needed; absorbs the old `/favorite`), `/knowledge [query]`,
-    `/model [provider/model]`, `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/settings` (fullscreen
-    settings menu incl. the connect wizard and the logout item), `/quit` (`exit` is an alias); events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
+    `/model [provider/model]`, `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/agent [list | <name>]`
+    (fullscreen no-arg / `Shift+Tab` → `agent.go` flows described below; line mode list/switch),
+    `/settings` (fullscreen
+    settings menu incl. the connect wizard and the logout item), `/quit` (`exit` is an alias); `agent.go`
+    (i18n keys `tui.cmd.agent.desc`, `tui.agent.*` incl. `tui.agent.reloadLostRole`, `tui.dlg.agent.*`;
+    `Shift+Tab` is also listed in `tui.help.keys`; tests
+    `internal/interfaces/tui/agent_command_test.go`: `TestFullscreenAgentDialog`,
+    `TestFullscreenAgentShiftTab`, `TestAgentBusyAndErrors`, `TestAgentSettingsModelEffort`,
+    `TestAgentSettingsResetAndInherit`, `TestAgentSaveRollbackOnReloadFailure`,
+    `TestAgentRussianAndLineMode`; `currentSessionRole` = session role or `rt.Primary`;
+    `resolveAgentRole`; `agentModelEffortText`;
+    `switchSessionAgent` switches `Session.Role` via `UpdateSession` after `IsPrimaryRole` check; fullscreen
+    `/agent`/`Shift+Tab` busy check `tui.fs.busy` and no dialog while a turn runs; `openAgentDialog`
+    (non-hidden `PrimaryAgents()`, `✓ ` current, "Agent settings…", "Close"), `openAgentSettingsList` (all
+    `rt.Roles.Order` incl. hidden/subagent, disabled absent), `openAgentActions` ("Model and effort…",
+    "Reset to default model", "Back"), `openAgentModelPicker` (`providerList()` like `/model`, skips `custom`
+    and empty `BaseURL`, applies `providers.FilterModels`/`ScopedModels`, first item "Default (inherit)"),
+    `openAgentEffortPicker` ("Default (not set)" + minimal..max, current marked; Esc cancels without
+    writing), `agentsFilePath` (process env priority over `rt.Env` → `roles.AgentsFilePath`), backup/restore
+    of the previous file content (a backup-read error aborts before writing), `saveAgentModel`
+    (`roles.SetAgentModel`/`ResetAgentModel` → `PersistSettings(nil, nil)`; a reload failure restores the
+    previous content or removes a newly created file, shows the error and leaves runtime roles unchanged;
+    after a successful reload, if the active session's role is no longer primary-capable, the previous file is
+    restored, the previous config is reloaded and `tui.agent.reloadLostRole` is shown; success status
+    `tui.agent.saved` / `tui.agent.reset`)); events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
     final `assistant_text` replaces it); usage summary after each turn; pure exported helpers `ParseCommand`,
     `FormatEvent`, `ColorEnabled`, `FormatUsageSummary`. Event texts are shared by both modes through `eventText`
     + `eventStyler`.
@@ -850,7 +880,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`MakeRaw`/`Restore`), `Size`, and the key decoder
   (`Decoder`: runes/UTF-8, Ctrl bytes, CSI/SS3 arrows and Home/End/PgUp/PgDn/Delete, xterm modifiers,
   kitty `CSI u` (key code + modifier, e.g. `13;2u` Shift+Enter, `13;5u` Ctrl+Enter), xterm modifyOtherKeys
-  (`CSI 27;mod;code~`, e.g. `27;2;13~` Shift+Enter), bracketed paste; Enter arrives as CR, LF is Ctrl+J).
+  (`CSI 27;mod;code~`, e.g. `27;2;13~` Shift+Enter), CSI Z (`ESC[Z`) → `KeyTab` with `Shift: true`, also
+  kitty `9;2u` and xterm modifyOtherKeys `27;2;9~` — plain Tab stays `KeyTab` without Shift; bracketed
+  paste; Enter arrives as CR, LF is Ctrl+J).
   Functional key codes from kitty `CSI u` and xterm modifyOtherKeys go through `keyFromCode(code)`:
   `13` and `KP_ENTER` `57414` → Enter (modifiers preserved, so numpad Ctrl+Enter toggles queue/steer like
   Ctrl+Enter); KP navigation `57417`–`57424`/`57426` → Left/Right/Up/Down/PgUp/PgDn/Home/End/Delete
@@ -871,7 +903,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestDecoderZeroByteRead`), `keys_test.go` `TestDecoderLoneEscThenInput` (on `blockingReader`: lone Esc,
   then push `x` and check `Pending`/next key), `TestDecoderKeys` numpad cases (KP_ENTER plain/Ctrl/Shift,
   modifyOtherKeys `27;1;57414~`, KP digits/operators/navigation, KP_INSERT → `KeyOther`, caps lock and
-  unknown PUA → `KeyOther`), TUI `internal/interfaces/tui/numpad_test.go` `TestFullscreenNumpadEnter`
+  unknown PUA → `KeyOther`, Shift+Tab `CSI Z`/`9;2u`/`27;2;9~` → `KeyTab` with `Shift: true`), TUI
+  `internal/interfaces/tui/numpad_test.go` `TestFullscreenNumpadEnter`
   (KP_ENTER `CSI 57414u` sends like Enter, no PUA rune in output).
 - `internal/settings/` — SQLite settings store (`modernc.org/sqlite`, pure Go, no cgo): `Open(path)` creates/opens
   `<settings dir>/ares.db` (`config.SettingsDBPath(settingsDir) = <settingsDir>/ares.db`, `SettingsDBName =
@@ -1048,7 +1081,22 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   never translated) + runtime context block. Lookup: `findAgentsFile` — `ARES_AGENTS_FILE` (must exist;
   relative to settings dir) → `<settingsDir>/agents.json` → `<dataDir>/agents.json` (`""` = absent);
   `findRolesFile` — `ARES_ROLES_FILE` → `<settingsDir>/roles.json` → `<dataDir>/roles.json`.
-  `agents.json` is decoded strictly (`decodeStrictJSON`, unknown fields rejected): `default_agent`,
+  Write helpers for the TUI (`internal/roles/agents_file.go`): `AgentsFilePath(settingsDir, dataDir, env)`
+  applies the same lookup (an existing `ARES_AGENTS_FILE` — relative to settings dir — → settingsDir →
+  dataDir; absent → `<settingsDir>/agents.json` with `exists=false`); `SetAgentModel(path, agentID, model,
+  effort)` reads the file as `map[string]json.RawMessage` (preserving other agents, raw top-level fields and
+  `default_agent`), sets `agents.<id>.model = "preset/model"` and optional `thinking` (empty effort removes
+  `thinking`), and writes the file atomically with readable 2-space JSON output via `json.Encoder`
+  (`SetEscapeHTML(false)` — `&`/`<`/`>` are preserved, no HTML escaping; map key order/indentation may
+  change; parent dirs and the file are created when absent; empty path/agent/model or an invalid effort is an
+  error); `ResetAgentModel(path, agentID)` removes `model` and `thinking` of the agent, deletes the agent
+  entry when it becomes empty, and is a no-op when the file/agent/fields are absent. Both are used by the TUI
+  `/agent` settings dialog: write → `PersistSettings(nil, nil)` → on a reload error the previous file bytes
+  are restored (a newly created file is removed) and the error is shown; a backup-read error aborts before
+  writing. After a successful reload the TUI also checks that the active session's agent is still
+  primary-capable: if not, it restores the previous file, reloads the previous config (`PersistSettings(nil,
+  nil)`) and shows `tui.agent.reloadLostRole`. Creating `agents.json` switches from legacy `roles.json`-only
+  semantics to `agents.json` precedence rules. `agents.json` is decoded strictly (`decodeStrictJSON`, unknown fields rejected): `default_agent`,
   `agents.<id>` fields `description`, `mode` (`ModePrimary`/`ModeSubagent`/`ModeAll`, `ValidMode`), `model`
   (string or object via `parseModelString`/`parseAgentModel`: `"presetID/modelID#effort"`, object
   `{preset, model, thinking}`, or null; `applyModelSelection` resolves the preset via
@@ -1100,7 +1148,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestAgentsFileLookup`, `TestAgentsLegacyPrimaryModeValidation`,
   `TestAgentPromptEscalationAndSimpleOrchestrator`, `TestBuildAndPlanAgents`,
   `TestAgentsJSONWithOnlyRolesLegacyReplaceStillWorks`, `TestHiddenSubagentExcludedFromDefaultDelegateTo`,
-  `TestAgentsJSONCustomAgentLegacyRolesOverridePrecedence`, `TestAgentsDefaultPrimaryIsSmart`) and
+  `TestAgentsJSONCustomAgentLegacyRolesOverridePrecedence`, `TestAgentsDefaultPrimaryIsSmart`),
+  `internal/roles/agents_file_test.go` (`TestAgentsFilePathLookup` — existing `ARES_AGENTS_FILE` must exist
+  and resolves relative to settings dir, settingsDir → dataDir fallback and priority, absent →
+  `<settingsDir>/agents.json` for creation; `TestSetAndResetAgentModelPreservingFields` — model/thinking
+  written, empty effort removes `thinking`, reset removes `model`/`thinking` while keeping other fields and
+  agents, reset of an absent agent/file is a no-op; `TestSetAgentModelCreatesFileAndRejectsInvalid` — file
+  and parent dirs created, invalid effort/empty model/agent/path rejected) and
   `internal/app/agents_config_test.go` (`TestPrepareRunAcceptsLegacyOrchestratorSession`,
   `TestRuntimeAppliesAgentsJSONModelAndEffort`); CLI `ares roles`
   text/JSON prints `mode` (and `hidden` in JSON; `roles.providerLine`, `roles.modelLine`,
@@ -1517,7 +1571,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   [--models <list>]`):
   primary-role chat using the existing file
   storage and `app.PrepareRun` (first message of a new session creates a manual task, links it, auto-attaches
-  projects by workspace). 11 built-in commands: `/help` (fullscreen info dialog with the command list and
+  projects by workspace). 12 built-in commands: `/help` (fullscreen info dialog with the command list and
   the `tui.help.keys` section, line mode prints `tui.help` + templates + `tui.help.keys`),
   `/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`
   (list/search/new/import/switch), `/session [details|name|project|workspace|task|clone|fork|compact|export|copy]`
@@ -1529,7 +1583,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   info; `list`/details → explicit dirs + linked named workspaces + effective + favorites; `add`/`rm` take a
   registry workspace name or a raw directory; `favorite` absorbs the old `/favorite`), `/knowledge [query]`,
   `/model [provider/model]`,
-  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/settings` (fullscreen menu incl. the provider
+  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/agent [list | <name>]` (fullscreen: no arg or
+  `Shift+Tab` opens the agent dialog — session agent switch plus "Agent settings…" per-agent model/effort
+  editor writing `agents.json`; line mode prints the agent list / switches the session agent),
+  `/settings` (fullscreen menu incl. the provider
   connect wizard, the "Projects" and "Workspaces" registry managers and "Log out (delete API key)"),
   `/quit` (`exit` alias), plus prompt-template
   slash commands (`internal/prompttpl`: `<settingsDir>/prompts/*.md`
@@ -1660,7 +1717,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     terminal) · Ctrl+Enter (kitty CSI u `13;5u` or xterm modifyOtherKeys `27;5;13~`) toggles the submission
     mode `queue`/`steer` (at
     any time; used while a turn runs) and persists `ARES_QUEUE_MODE` to `ares.db` via `internal/settings` ·
-    Tab complete · Esc close
+    Tab complete · Shift+Tab — open the agent dialog (`openAgentDialog`; CSI Z / kitty CSI u /
+    modifyOtherKeys; while a turn runs shows `tui.fs.busy` and does nothing; plain Tab stays completion) ·
+    Esc close
     popup / cancel turn ·
     PgUp/PgDn scroll · Home/End, Left/Right/Up/Down (history when the cursor is on the first/last row and no
     popup is open), Ctrl+A/Ctrl+E start/end of text, Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete

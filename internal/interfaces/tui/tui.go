@@ -590,6 +590,39 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					default:
 						fmt.Fprintln(out, tr("tui.error", tr("tui.workspace.usage")))
 					}
+				case "agent":
+					arg := strings.TrimSpace(cmd.Arg)
+					if arg == "" || strings.EqualFold(arg, "list") {
+						fmt.Fprintln(out, agentListTextFor(rt, current, lang))
+						if arg == "" {
+							fmt.Fprintln(out, tr("tui.agent.usage"))
+						}
+						continue
+					}
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.session.noSession")))
+						continue
+					}
+					name, _, ok := resolveAgentRole(rt.Roles, arg)
+					if !ok {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.agent.notFound", arg, primaryAgentNames(rt.Roles))))
+						continue
+					}
+					if !rt.Roles.IsPrimaryRole(name) {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.agent.notPrimary", name, primaryAgentNames(rt.Roles))))
+						continue
+					}
+					if current.Role != name {
+						updated := *current
+						updated.Role = name
+						updated.UpdatedAt = stampNow()
+						if err := rt.Storage.UpdateSession(updated); err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						current = &updated
+					}
+					fmt.Fprintln(out, tr("tui.agent.switched", name))
 				case "settings":
 					fmt.Fprintln(out, tr("tui.fullscreenOnly", cmd.Name))
 				case "model":

@@ -396,6 +396,11 @@ func (d *Decoder) dispatchSeq(final byte, params string) Key {
 			return withMods(Key{Kind: KeyPgDn}, paramAt(ps, 1))
 		}
 		return Key{Kind: KeyOther}
+	case 'Z':
+		// CSI Z (backtab) = Shift+Tab; параметры могут нести модификаторы.
+		k := withMods(Key{Kind: KeyTab}, paramAt(ps, 1))
+		k.Shift = true
+		return k
 	case 'u':
 		return csiKeyCode(ps)
 	}

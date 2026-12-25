@@ -16,7 +16,7 @@ func TestImmediateCommandFlags(t *testing.T) {
 	wantImmediate := map[string]bool{
 		"help": true, "sessions": true, "session": true, "tree": true,
 		"project": true, "workspace": true, "knowledge": true, "model": true,
-		"thinking": true, "settings": true, "quit": false,
+		"thinking": true, "agent": true, "settings": true, "quit": false,
 	}
 	specs := CommandSpecs()
 	if len(specs) != len(wantImmediate) {

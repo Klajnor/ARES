@@ -110,7 +110,14 @@ orchestrator session, clone keeps the role, subagent-only roles rejected), TUI
 `internal/interfaces/tui/legacy_session_test.go` `TestLegacyOrchestratorSessionListAndUse` (fullscreen
 `useSession` and `/sessions <id>` candidates accept it; subagent-only roles rejected) and web
 `internal/interfaces/web/legacy_session_test.go` `TestMessagesAcceptsLegacyOrchestratorSession`
-(`POST /api/sessions/:id/messages` accepts it, worker session rejected 400 `web.error.sessionRole`)),
+(`POST /api/sessions/:id/messages` accepts it, worker session rejected 400 `web.error.sessionRole`));
+agents.json write helpers (`internal/roles/agents_file_test.go`): `TestAgentsFilePathLookup` (existing
+`ARES_AGENTS_FILE` must exist and resolves relative to settings dir; settingsDir → dataDir fallback and
+priority; absent → `<settingsDir>/agents.json` for creation), `TestSetAndResetAgentModelPreservingFields`
+(model/thinking saved, empty effort removes `thinking`, reset removes `model`/`thinking` while keeping other
+fields/agents, reset of an agent whose entry becomes empty deletes the entry, reset of an absent agent/file is
+a no-op), `TestSetAgentModelCreatesFileAndRejectsInvalid`
+(file/parent dirs created; empty model/agent/path and invalid effort rejected),
 setup wizard (interactive fake
 stdin/out, non-interactive, flags, DB write, unrelated stored keys preserved, the key stored encrypted in
 `provider_keys` as active `default` for the matched preset (else `custom`), keep/clear rules reading the
@@ -303,7 +310,9 @@ xterm modifyOtherKeys (Shift+Enter/Ctrl+Enter/Ctrl+J, modifiers, malformed seque
 `internal/term/keys_test.go` `TestDecoderKeys`: KP_ENTER `CSI 57414u` plain/Ctrl/Shift → Enter with
 modifiers, `CSI 27;1;57414~` modifyOtherKeys → Enter, KP digit `57400` → `1`, KP `+` `57413` → `+`, KP
 navigation `57417`/`57420`/`57424`/`57426` → Left/Down/End/Delete, KP_INSERT `57425` → `KeyOther`, caps
-lock `57358` → `KeyOther`, unknown PUA `57499` → `KeyOther`; TUI `internal/interfaces/tui/numpad_test.go`
+lock `57358` → `KeyOther`, unknown PUA `57499` → `KeyOther`, Shift+Tab `CSI Z` (`\x1b[Z`), kitty
+`9;2u` and modifyOtherKeys `27;2;9~` → `KeyTab` with `Shift: true` (plain Tab stays without Shift); TUI
+`internal/interfaces/tui/numpad_test.go`
 `TestFullscreenNumpadEnter`: fullscreen KP_ENTER in an empty editor sends nothing, after typing `hello` it
 sends like Enter and no private-use rune U+E046 appears in the output); config queue mode
 (`ARES_QUEUE_MODE` normalization, default `queue`, invalid → `queue`); config tool execution
@@ -704,9 +713,10 @@ rejection, favorites unchanged), `TestLineModeProjectsWorkspaces` (line `/projec
 args), `TestExportJSONLProjectsWorkspacesHeader` (JSONL export header has `projects` + `workspace_names`
 and the legacy `project`/`workspaces` fields), `TestProjectsWorkspacesRussian` (RU labels/statuses).
 TUI instant commands (`internal/interfaces/tui/instant_commands_test.go`): `TestImmediateCommandFlags`
-(`Immediate: true` exactly on the 10 dialog/menu/info commands — help, sessions, session, tree, project,
-workspace, knowledge, model, thinking, settings; non-immediate: `quit` (side-effect/exit), prompt templates
-and argument candidates/`@file` suggestions; `buildCommandItems` copies the flag),
+(`Immediate: true` exactly on the 11 dialog/menu/info commands — help, sessions, session, tree, project,
+workspace, knowledge, model, thinking, agent, settings; non-immediate: `quit` (side-effect/exit), prompt
+templates and argument candidates/`@file` suggestions; `buildCommandItems` copies the flag; suggest/help
+tests updated for the 12-command registry with `/agent`),
 `TestFullscreenInstantCommandsEnter` (`/` + Enter runs `/help` and opens the info dialog; a full
 `/settings` + Enter opens the settings menu with one Enter; `/sett` + Enter opens the settings menu;
 `/sess` + Enter opens the session management menu), `TestFullscreenMovedOldCommandsHint` (`/task`,
@@ -716,6 +726,26 @@ is awaited directly, no sleep — and no Settings dialog opens; a following Ente
 `TestFullscreenInstantCommandBusyWhileRunning` (during a running turn an immediate command shows the busy
 status and keeps the input; after cancel it works), `TestFullscreenQuitSuggestionInsertsOnly` (`/qu` +
 Enter only inserts `/quit `, the app stays alive; the second Enter exits).
+TUI agent command (`internal/interfaces/tui/agent_command_test.go`): `TestFullscreenAgentDialog` (`/agent`
+dialog lists primary agents with the current `✓ ` marker; selecting switches `Session.Role`, persists via
+`UpdateSession` and the next turn uses the new agent's build prompt), `TestFullscreenAgentShiftTab`
+(Shift+Tab opens the same dialog via `ESC[Z` and modifyOtherKeys `27;2;9~`; Esc closes),
+`TestAgentBusyAndErrors` (while a turn runs `/agent` and Shift+Tab only set the busy status and keep the
+editor/role; unknown agent → not-found error, `worker` → not-primary error; `/agent list` info dialog;
+`/agent build` switches), `TestAgentSettingsModelEffort` (`/agent` → Agent settings… lists all agents in
+`rt.Roles.Order` incl. subagent/hidden; actions Model and effort… / Reset to default model / Back; model
+picker has "Default (inherit)" and preset models; effort picker default/minimal..max with current marker;
+Esc in the model or effort picker writes nothing; saving writes `agents.json` `model` = `preset/model` and
+`thinking`, updates runtime roles, status and next dialog summary), `TestAgentSettingsResetAndInherit`
+(Reset and Default (inherit) remove `model`/`thinking` and reset the runtime role), `TestAgentSaveRollbackOnReloadFailure` (a
+reload error after writing restores the previous `agents.json` content and leaves runtime roles unchanged),
+`TestAgentSaveRollbackLostSessionRole` (when creating `agents.json` drops the active session's legacy custom
+primary role, the file/created file is rolled back, the previous config is reloaded, the localized
+`tui.agent.reloadLostRole` error is shown and no success status is set),
+`TestAgentBackupReadErrorAborts` (an unreadable `agents.json`, e.g. a directory, aborts before writing and
+leaves it untouched), `TestAgentRussianAndLineMode` (RU dialog title/status; line `/agent`
+list/switch/errors), updated `suggest_test.go`/`instant_commands_test.go`/help/keys tests (12 commands incl.
+`/agent`, Immediate=true, `tui.help.keys` lists `Shift+Tab`, Shift+Tab encodings).
 TUI image attachments (`internal/interfaces/tui/images_test.go`): `TestFullscreenImageAttachment` (`@img.png`
 in the fullscreen TUI attaches the image — a data URL in the LLM request, a display-only `[image: img.png]`
 marker in the transcript, the stored user message keeps the original text + the image; `@note.txt` stays

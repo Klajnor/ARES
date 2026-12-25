@@ -22,7 +22,7 @@ func TestFilterCommands(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{"", []string{"help", "sessions", "session", "tree", "project", "workspace", "knowledge", "model", "thinking", "settings", "quit"}},
+		{"", []string{"help", "sessions", "session", "tree", "project", "workspace", "knowledge", "model", "thinking", "agent", "settings", "quit"}},
 		{"he", []string{"help"}},
 		{"HE", []string{"help"}},
 		{"us", nil},
@@ -52,7 +52,7 @@ func TestFilterCommands(t *testing.T) {
 func TestCommandHelpLines(t *testing.T) {
 	en := strings.Join(CommandHelpLines("en"), "\n")
 	ru := strings.Join(CommandHelpLines("ru"), "\n")
-	for _, want := range []string{"/help", "/sessions [--workspace <dir>]", "/session [details", "/tree", "/project [list|<name>|rm <name>|none]", "/workspace [list|add <name|dir>|rm <name|dir>]", "/knowledge [query]", "/model [provider/model]", "/thinking [minimal|low|medium|high|xhigh|max|off]", "/settings", "/quit", "show this help"} {
+	for _, want := range []string{"/help", "/sessions [--workspace <dir>]", "/session [details", "/tree", "/project [list|<name>|rm <name>|none]", "/workspace [list|add <name|dir>|rm <name|dir>]", "/knowledge [query]", "/model [provider/model]", "/thinking [minimal|low|medium|high|xhigh|max|off]", "/agent [list | <name>]", "/settings", "/quit", "show this help"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("справка (en) без %q:\n%s", want, en)
 		}
@@ -188,7 +188,7 @@ func TestSuggestTemplateCommands(t *testing.T) {
 	if s.UsageHint() != "/review <paths>" {
 		t.Errorf("UsageHint = %q", s.UsageHint())
 	}
-	if len(CommandSpecs()) != 11 {
+	if len(CommandSpecs()) != 12 {
 		t.Errorf("встроенный реестр изменился: %d", len(CommandSpecs()))
 	}
 }

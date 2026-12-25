@@ -380,6 +380,15 @@ sessions with role `orchestrator` keep running as the simple orchestrator; the s
 `orchestrator` remains a valid primary-capable agent. New sessions use `orchestrator_smart` unless
 `default_agent` (or the legacy `primary`) overrides it.
 
+The fullscreen TUI can edit per-agent model/effort directly (`/agent` → "Agent settings…" → agent →
+"Model and effort…"; see [tui.md](tui.md), "/agent"): saving writes `agents.<id>.model = "preset/model"`
+and optional `agents.<id>.thinking` into `agents.json` (other agents, top-level fields and `default_agent`
+are preserved; map key order/indentation may change) and reloads roles via `PersistSettings(nil, nil)`
+(rollback of the file on a reload error). "Default (inherit)" / "Reset to default model" removes the
+`model` and `thinking` fields of the agent. The file is chosen by the same lookup rules; if no `agents.json`
+exists, `<settings dir>/agents.json` is created — creating it switches from legacy `roles.json`-only
+semantics to `agents.json` precedence rules above.
+
 ### Legacy roles (`roles.json`)
 Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) → `<settings dir>/roles.json`
 → `<ARES_DATA_DIR>/roles.json`; no file → built-in defaults. Role fields: `description`, `provider`, `model`

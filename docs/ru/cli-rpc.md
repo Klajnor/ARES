@@ -276,7 +276,10 @@ legacy-строки `AI_API_KEY`/`ARES_API_KEY` удаляются. Пустой
 `build`, `plan`, `worker`, `reviewer`, `worker-very-smart`; env роли `ARES_<ROLE>_*` (например
 `ARES_ORCHESTRATOR_SMART_MODEL`) > `agents.json` > legacy `roles.json` > встроенные дефолты.
 `ares roles [--json]` печатает итоговый `mode` агента (строка `mode: … | provider: … | reasoning_effort:
-…`, в JSON ещё `hidden`), источник, primary, модель/base URL/таймаут, тулы и делегирование. Полная схема,
+…`, в JSON ещё `hidden`), источник, primary, модель/base URL/таймаут, тулы и делегирование. Сохранённая
+роль сессии — это её агент; команда TUI `/agent` (или `Shift+Tab` в полноэкранном TUI) переключает его на
+другого primary-capable агента и редактирует `model`/`thinking` агентов в `agents.json` (флага CLI/RPC для
+смены агента существующей сессии нет). Полная схема,
 примеры и валидация — в [config.md](config.md) «Агенты (`agents.json`)».
 
 ### Дополнительные флаги: `--tools`, `--session-dir`, `--models`, `--resume`

@@ -677,6 +677,14 @@ func (a *fsApp) handleKey(k term.Key) {
 		a.lastIdleEsc = now
 		return
 	case term.KeyTab:
+		if k.Shift {
+			if a.running {
+				a.status = a.tr("tui.fs.busy")
+				return
+			}
+			a.openAgentDialog()
+			return
+		}
 		if a.sg.Visible() {
 			a.applySuggest()
 		}
@@ -1303,6 +1311,8 @@ func (a *fsApp) runCommand(cmd Command) {
 		a.cmdModel(cmd.Arg)
 	case "thinking":
 		a.cmdThinking(cmd.Arg)
+	case "agent":
+		a.cmdAgent(cmd.Arg)
 	case "settings":
 		a.cmdSettings()
 	default:
@@ -1312,6 +1322,11 @@ func (a *fsApp) runCommand(cmd Command) {
 		}
 		a.addBlock(block{kind: blockError, text: a.tr("tui.unknownCommand", cmd.Name)})
 	}
+}
+
+// stampNow — метка времени сессии в формате storage.nowStamp (UTC).
+func stampNow() string {
+	return time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
 }
 
 // cmdHelp открывает справку по командам в info-диалоге.

@@ -5,6 +5,121 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-26 — TUI `/agent` и `Shift+Tab`: выбор агента сессии и правка модели/размышлений агентов
+## 2026-12-26 — TUI `/agent` and `Shift+Tab`: session agent picker and per-agent model/effort editing
+
+### Русский
+- **`/agent` (12-я встроенная команда TUI) и `Shift+Tab`** (`internal/interfaces/tui/agent.go`, `app.go`,
+  `tui.go`, `suggest.go`, `internal/roles/agents_file.go`, `internal/term/keys.go`): команда видна в попапе
+  (`/agent [list | <имя>]`, `Immediate=true`, `tui.cmd.agent.desc`), `tui.help` перечисляет 12 команд.
+- **Агент сессии = `Session.Role`**: переключение только на primary-capable агента (`IsPrimaryRole`: режим
+  `primary`|`all`; скрытые основные разрешены, `plan` разрешён; `worker`/`reviewer` только с `subagent`
+  отклоняются), роль сохраняется в сессии (`UpdateSession`, `updated_at` обновляется), следующие ходы идут
+  под новым агентом; новые сессии по-прежнему используют `rt.Primary` (`orchestrator_smart`, если не
+  изменён `default_agent`). Во время хода `/agent` и `Shift+Tab` показывают статус занятости и ничего не
+  делают.
+- **Диалог «Агент»** (полноэкранный `/agent` без аргумента или `Shift+Tab`): не-скрытые primary-capable
+  агенты (`PrimaryAgents()`, текущий отмечен `✓ `; описание — сводка модель/размышления + описание
+  агента), пункты «Настройки агентов…» и «Закрыть»; выбор переключает агента, Esc закрывает.
+- **«Настройки агентов…»**: все настроенные агенты (`rt.Roles.Order`, включая hidden/subagent; disabled
+  отсутствуют; описание — режим · модель · размышления · описание) → действия «Модель и размышления…»,
+  «Сбросить модель (по умолчанию)», «Назад». Пикер модели — «По умолчанию (наследовать)» + тот же список
+  пресетов/`models.json`, что у `/model` (`custom` и пустой base URL исключены, scoped-фильтр); затем
+  пикер размышлений: «По умолчанию (не задано)» + minimal/low/medium/high/xhigh/max (текущий отмечен).
+  Esc в любом пикере отменяет всё изменение без записи.
+- **Запись `agents.json`** (`agents_file.go`: `AgentsFilePath`, `SetAgentModel`, `ResetAgentModel`):
+  сохраняется `agents.<id>.model = "пресет/модель"` и `thinking` (опускается при default); остальные
+  агенты, поля верхнего уровня и `default_agent` сохраняются (порядок ключей/отступы могут измениться),
+  запись атомарная. «По умолчанию (наследовать)»/Reset удаляют `model` и `thinking`. Путь: существующий
+  `ARES_AGENTS_FILE` → `<каталог настроек>/agents.json` → `<dataDir>/agents.json`; если файла нет,
+  создаётся `<каталог настроек>/agents.json` (переключает с legacy-семантики только `roles.json` на
+  приоритет `agents.json`). После записи `PersistSettings(nil, nil)` перечитывает роли/конфиг; при ошибке
+  перезагрузки прежнее содержимое файла восстанавливается (новый файл удаляется), ошибка показывается,
+  роли рантайма не меняются.
+- **Построчный режим**: `/agent` печатает список (текущий `*`, модель/размышления, описание) + usage,
+  `/agent list` — только список, `/agent <имя>` переключает агента (нужна активная сессия; неизвестный →
+  notFound, не primary → notPrimary); интерактивного редактора модели/размышлений в line-режиме нет.
+- **Терминал**: `ESC[Z` (CSI Z), kitty CSI u `ESC[9;2u` и xterm modifyOtherKeys `ESC[27;2;9~` дают
+  `Shift+Tab` (`KeyTab`, `Shift=true`); обычный Tab по-прежнему дополняет.
+- **Тесты**: `internal/roles/agents_file_test.go` (`TestAgentsFilePathLookup`,
+  `TestSetAndResetAgentModelPreservingFields`, `TestSetAgentModelCreatesFileAndRejectsInvalid`);
+  `internal/interfaces/tui/agent_command_test.go` (`TestFullscreenAgentDialog`,
+  `TestFullscreenAgentShiftTab`, `TestAgentBusyAndErrors`, `TestAgentSettingsModelEffort`,
+  `TestAgentSettingsResetAndInherit`, `TestAgentSaveRollbackOnReloadFailure`, `TestAgentRussianAndLineMode`);
+  обновлены тесты suggest/instant/help/keys (12 команд, `/agent`, Shift+Tab).
+- **Документация**: `docs/en|ru/tui.md`, `docs/en|ru/config.md`, `docs/en|ru/sessions.md`,
+  `docs/en|ru/cli-rpc.md`, `docs/en/agent.md`, `docs/en/architecture.md`, `docs/en/testing.md`,
+  `readme.md`, `AGENTS.md`.
+- **Пост-ревью**: уточнено, что после смены агента сессии следующие ходы используют промпт/тулы/конфиг и
+  модель/размышления нового агента, но записи уровня сессии `model_change`/`thinking_level_change` в
+  активной ветке сохраняют приоритет над моделью/размышлением агента (новая модель агента применяется,
+  когда переопределения сессии нет). Запись `agents.json` — читаемый 2-пробельный JSON без
+  HTML-экранирования (`&`/`<`/`>` сохраняются, `json.Encoder` с `SetEscapeHTML(false)`);
+  `ResetAgentModel` удаляет запись агента, если после удаления `model`/`thinking` она пуста. Ошибка чтения
+  резервной копии в TUI прерывает сохранение до записи; после успешной перезагрузки проверяется, что агент
+  активной сессии остаётся primary-capable — иначе файл откатывается, прежний конфиг перезагружается
+  (`PersistSettings(nil, nil)`), показывается `tui.agent.reloadLostRole`, статус успеха не ставится.
+  `Shift+Tab` добавлен в раздел клавиш `/help` (`tui.help.keys`). Тесты: расширен
+  `TestSetAndResetAgentModelPreservingFields` (пустая запись агента удаляется), новые
+  `TestAgentSaveRollbackLostSessionRole`, `TestAgentBackupReadErrorAborts`, обновлены help/keys-тесты;
+  доки синхронизированы.
+
+### English
+- **`/agent` (12th built-in TUI command) and `Shift+Tab`** (`internal/interfaces/tui/agent.go`, `app.go`,
+  `tui.go`, `suggest.go`, `internal/roles/agents_file.go`, `internal/term/keys.go`): the command is visible
+  in the popup (`/agent [list | <name>]`, `Immediate=true`, `tui.cmd.agent.desc`) and `tui.help` lists 12
+  commands.
+- **Session agent = `Session.Role`**: switching is allowed only to a primary-capable agent (`IsPrimaryRole`:
+  mode `primary`|`all`; hidden primary agents allowed, `plan` allowed; subagent-only `worker`/`reviewer`
+  rejected); the role is persisted in the session (`UpdateSession`, `updated_at` bumped) and following turns
+  run under the new agent; new sessions still use `rt.Primary` (`orchestrator_smart` unless `default_agent`
+  changed). While a turn runs, `/agent` and `Shift+Tab` show the busy status and do nothing.
+- **"Agent" dialog** (fullscreen `/agent` without an argument or `Shift+Tab`): non-hidden primary-capable
+  agents (`PrimaryAgents()`, the current one marked `✓ `; description = model/effort summary + agent
+  description), items "Agent settings…" and "Close"; selecting switches the agent, Esc closes.
+- **"Agent settings…"**: all configured agents (`rt.Roles.Order`, including hidden/subagent; disabled
+  absent; description = mode · model · effort · description) → actions "Model and effort…", "Reset to
+  default model", "Back". Model picker = "Default (inherit)" + the same provider presets/`models.json` list
+  as `/model` (`custom` and empty base URL excluded, scoped filter applied); then the effort picker:
+  "Default (not set)" + minimal/low/medium/high/xhigh/max (current marked). Esc in either picker cancels the
+  whole change without writing.
+- **`agents.json` writes** (`agents_file.go`: `AgentsFilePath`, `SetAgentModel`, `ResetAgentModel`):
+  `agents.<id>.model = "preset/model"` and `thinking` (omitted when default) are saved; other agents,
+  top-level fields and `default_agent` are preserved (map key order/indentation may change) with atomic
+  writes. "Default (inherit)" / Reset remove `model` and `thinking`. Path: existing `ARES_AGENTS_FILE` →
+  `<settings dir>/agents.json` → `<dataDir>/agents.json`; if no file exists, `<settings dir>/agents.json`
+  is created (switches from legacy `roles.json`-only semantics to `agents.json` precedence). After the
+  write `PersistSettings(nil, nil)` reloads roles/config; on a reload error the previous file content is
+  restored (a newly created file is removed), the error is shown and runtime roles stay unchanged.
+- **Line mode**: `/agent` prints the list (current `*`, model/effort, description) + usage, `/agent list`
+  prints only the list, `/agent <name>` switches the agent (requires an active session; unknown → notFound,
+  not primary → notPrimary); there is no interactive model/effort editor in line mode.
+- **Terminal**: `ESC[Z` (CSI Z), kitty CSI u `ESC[9;2u` and xterm modifyOtherKeys `ESC[27;2;9~` produce
+  `Shift+Tab` (`KeyTab`, `Shift=true`); plain Tab remains completion.
+- **Tests**: `internal/roles/agents_file_test.go` (`TestAgentsFilePathLookup`,
+  `TestSetAndResetAgentModelPreservingFields`, `TestSetAgentModelCreatesFileAndRejectsInvalid`);
+  `internal/interfaces/tui/agent_command_test.go` (`TestFullscreenAgentDialog`,
+  `TestFullscreenAgentShiftTab`, `TestAgentBusyAndErrors`, `TestAgentSettingsModelEffort`,
+  `TestAgentSettingsResetAndInherit`, `TestAgentSaveRollbackOnReloadFailure`, `TestAgentRussianAndLineMode`);
+  updated suggest/instant/help/keys tests (12 commands, `/agent`, Shift+Tab).
+- **Docs**: `docs/en|ru/tui.md`, `docs/en|ru/config.md`, `docs/en|ru/sessions.md`,
+  `docs/en|ru/cli-rpc.md`, `docs/en/agent.md`, `docs/en/architecture.md`, `docs/en/testing.md`,
+  `readme.md`, `AGENTS.md`.
+- **Post-review**: clarified that after switching the session agent, following turns use the new agent's
+  prompt/tools/config and model/effort, but session-level `model_change`/`thinking_level_change` entries on
+  the active branch keep priority over the agent's model/effort (the new agent model applies when no
+  session-level override exists). `agents.json` is rewritten as readable 2-space JSON without HTML escaping
+  (`&`/`<`/`>` preserved, `json.Encoder` with `SetEscapeHTML(false)`); `ResetAgentModel` deletes the agent
+  entry when it becomes empty after removing `model`/`thinking`. A backup-read error in the TUI aborts
+  saving before writing; after a successful reload the TUI checks that the active session's agent is still
+  primary-capable — otherwise the file is rolled back, the previous config is reloaded
+  (`PersistSettings(nil, nil)`), `tui.agent.reloadLostRole` is shown and no success status is set.
+  `Shift+Tab` is listed in `/help` keys (`tui.help.keys`). Tests: `TestSetAndResetAgentModelPreservingFields`
+  extended (empty agent entry removed), new `TestAgentSaveRollbackLostSessionRole`,
+  `TestAgentBackupReadErrorAborts`, help/keys tests updated; docs synced.
+
+---
+
 ## 2026-12-25 — Конфигурация агентов в `agents.json` и встроенные агенты `build`/`plan`/`orchestrator_smart`
 ## 2026-12-25 — Agent configuration in `agents.json` and built-in `build`/`plan`/`orchestrator_smart` agents
 
