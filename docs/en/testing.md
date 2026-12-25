@@ -214,7 +214,13 @@ still executed, chat-only LLMs emit no deltas); compaction (`CompactSession` man
 tokens, nothing-to-compact and LLM error, auto-compaction in `Run` when over the threshold, skipped with a
 large window, config defaults/overrides for the three knobs); web SSE streaming of `assistant_delta` and
 `app.js` handling; TUI `/fork`, `/clone`, `/compact` and live streaming; key decoding of kitty `CSI u` and
-xterm modifyOtherKeys (Shift+Enter/Ctrl+Enter/Ctrl+J, modifiers, malformed sequences); config queue mode
+xterm modifyOtherKeys (Shift+Enter/Ctrl+Enter/Ctrl+J, modifiers, malformed sequences; numpad cases in
+`internal/term/keys_test.go` `TestDecoderKeys`: KP_ENTER `CSI 57414u` plain/Ctrl/Shift → Enter with
+modifiers, `CSI 27;1;57414~` modifyOtherKeys → Enter, KP digit `57400` → `1`, KP `+` `57413` → `+`, KP
+navigation `57417`/`57420`/`57424`/`57426` → Left/Down/End/Delete, KP_INSERT `57425` → `KeyOther`, caps
+lock `57358` → `KeyOther`, unknown PUA `57499` → `KeyOther`; TUI `internal/interfaces/tui/numpad_test.go`
+`TestFullscreenNumpadEnter`: fullscreen KP_ENTER in an empty editor sends nothing, after typing `hello` it
+sends like Enter and no private-use rune U+E046 appears in the output); config queue mode
 (`ARES_QUEUE_MODE` normalization, default `queue`, invalid → `queue`); config tool execution
 (`TestToolExecutionConfig`: `ARES_TOOL_EXECUTION` normalization, default `parallel`, invalid → `parallel`);
 queue polling modes config (`TestQueuePollModesConfig`: `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`

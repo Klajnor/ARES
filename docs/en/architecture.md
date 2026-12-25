@@ -540,6 +540,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`Decoder`: runes/UTF-8, Ctrl bytes, CSI/SS3 arrows and Home/End/PgUp/PgDn/Delete, xterm modifiers,
   kitty `CSI u` (key code + modifier, e.g. `13;2u` Shift+Enter, `13;5u` Ctrl+Enter), xterm modifyOtherKeys
   (`CSI 27;mod;code~`, e.g. `27;2;13~` Shift+Enter), bracketed paste; Enter arrives as CR, LF is Ctrl+J).
+  Functional key codes from kitty `CSI u` and xterm modifyOtherKeys go through `keyFromCode(code)`:
+  `13` and `KP_ENTER` `57414` → Enter (modifiers preserved, so numpad Ctrl+Enter toggles queue/steer like
+  Ctrl+Enter); KP navigation `57417`–`57424`/`57426` → Left/Right/Up/Down/PgUp/PgDn/Home/End/Delete
+  (`57425` KP_INSERT and `57427` KP_BEGIN → `KeyOther`); KP digits/operators `57399`–`57416` → runes
+  `0`–`9` and `.`, `/`, `*`, `-`, `+`, `=`, `,` (57414 is KP_ENTER); lock/F1–F35/media/modifier codes and
+  any other unknown Private Use Area code (`0xE000`–`0xF8FF`, 57344–63743) → `KeyOther` (never emitted as a
+  PUA "tofu" rune; also `code <= 0`, control codes < 32 and invalid runes → `KeyOther`).
   The decoder is demand-driven (public API unchanged: `NewDecoder`/`Next`/`Pending`): no pump goroutine;
   `nextByte` pops buffered bytes, returns the sticky error/EOF after the buffer is drained, or starts one
   `readOnce` goroutine (256-byte chunk, appends bytes, stores the error, clears `reading`, closes `ready` —
@@ -551,7 +558,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   read completed and the key was delivered. Tests: `decoder_demand_test.go` (`TestDecoderNoReadWhileIdle`,
   `TestDecoderStickyEOFAfterBufferedBytes`, `TestDecoderEscPeekPendingReadBelongsToNextKey`,
   `TestDecoderZeroByteRead`), `keys_test.go` `TestDecoderLoneEscThenInput` (on `blockingReader`: lone Esc,
-  then push `x` and check `Pending`/next key).
+  then push `x` and check `Pending`/next key), `TestDecoderKeys` numpad cases (KP_ENTER plain/Ctrl/Shift,
+  modifyOtherKeys `27;1;57414~`, KP digits/operators/navigation, KP_INSERT → `KeyOther`, caps lock and
+  unknown PUA → `KeyOther`), TUI `internal/interfaces/tui/numpad_test.go` `TestFullscreenNumpadEnter`
+  (KP_ENTER `CSI 57414u` sends like Enter, no PUA rune in output).
 - `internal/settings/` — SQLite settings store (`modernc.org/sqlite`, pure Go, no cgo): `Open(path)` creates/opens
   `<settings dir>/ares.db` (`config.SettingsDBPath(settingsDir) = <settingsDir>/ares.db`, `SettingsDBName =
   "ares.db"`; `ARES_HOME` overrides the settings dir; file created 0600, table

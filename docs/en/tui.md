@@ -131,7 +131,9 @@ and tests keep the line-based mode.
   and persists it to the DB; an unknown value → `queue`.
 - **Terminal input**: on startup the fullscreen TUI enables enhanced key reporting (kitty keyboard protocol
   disambiguate + xterm modifyOtherKeys) so Shift+Enter and Ctrl+Enter are distinguishable; terminals
-  without support silently ignore these sequences, and Enter/Ctrl+J remain. The key decoder reads the
+  without support silently ignore these sequences, and Enter/Ctrl+J remain. Numpad Enter (kitty `CSI 57414u`)
+  and numpad navigation keys work like their main-keyboard equivalents (numpad Ctrl+Enter toggles
+  queue/steer like Ctrl+Enter; numpad digits/operators are inserted as regular characters). The key decoder reads the
   terminal on demand (no background reading) and the next key is requested only after the current one is
   handled, so while the external editor runs there is no pending `Read` on stdin and the editor gets stdin
   entirely. Caveat: after a lone Esc the peek read stays in flight and belongs to the next key — safe for
