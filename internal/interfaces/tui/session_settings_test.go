@@ -460,3 +460,83 @@ func TestLineModeSessionEntries(t *testing.T) {
 		}
 	}
 }
+
+// TestRecordModelChangeUsesResolvedRoleBaseURL: без ARES_BASE_URL и при
+// ARES_PROVIDER=anthropic /model пишет в model_change эффективный base URL роли
+// (https://api.anthropic.com), а не дефолт Config.BaseURL (deepseek).
+func TestRecordModelChangeUsesResolvedRoleBaseURL(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, _, ws, env := setupTUIEnv(t, "en")
+	delete(env, "ARES_BASE_URL")
+	env["ARES_PROVIDER"] = "anthropic"
+	for _, k := range menuEnvKeys {
+		t.Setenv(k, env[k])
+	}
+	t.Setenv("ARES_PROVIDER", "anthropic")
+	t.Setenv("ARES_ORCHESTRATOR_PROVIDER", "")
+	t.Setenv("ARES_ORCHESTRATOR_BASE_URL", "")
+	t.Setenv("ARES_ORCHESTRATOR_MODEL", "")
+	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
+
+	if a.rt.Config.BaseURL != "https://api.deepseek.com" {
+		t.Fatalf("Config.BaseURL = %q (ожидался дефолт deepseek)", a.rt.Config.BaseURL)
+	}
+	if pc := a.rt.Roles.PrimaryRole(); pc == nil || pc.Provider != "anthropic" || pc.BaseURL != "https://api.anthropic.com" {
+		t.Fatalf("PrimaryRole = %+v", pc)
+	}
+
+	s, err := a.rt.Storage.CreateSession("sess", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.current = &s
+	a.runCommand(Command{Name: "model", Arg: "my-new-model"})
+	ss, err := a.rt.Storage.ActiveSessionSettings(s.ID)
+	if err != nil || !ss.HasModel || ss.Provider != "anthropic" || ss.Model != "my-new-model" || ss.BaseURL != "https://api.anthropic.com" {
+		t.Errorf("ActiveSessionSettings = %+v, err=%v", ss, err)
+	}
+	if e, ok := lastSessionEntry(t, a.rt.Storage, s.ID, "model_change"); !ok || e.Provider != "anthropic" || e.Model != "my-new-model" || e.BaseURL != "https://api.anthropic.com" {
+		t.Errorf("model_change = %+v, %v", e, ok)
+	}
+}
+
+// TestLineModeModelChangeUsesResolvedRoleBaseURL: line-режим /model при
+// ARES_PROVIDER=anthropic без ARES_BASE_URL пишет в model_change эффективный
+// base URL роли (https://api.anthropic.com), а не дефолт Config.BaseURL.
+func TestLineModeModelChangeUsesResolvedRoleBaseURL(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	delete(env, "ARES_BASE_URL")
+	env["ARES_PROVIDER"] = "anthropic"
+	for _, k := range menuEnvKeys {
+		t.Setenv(k, env[k])
+	}
+	t.Setenv("ARES_PROVIDER", "anthropic")
+	t.Setenv("ARES_ORCHESTRATOR_PROVIDER", "")
+	t.Setenv("ARES_ORCHESTRATOR_BASE_URL", "")
+	t.Setenv("ARES_ORCHESTRATOR_MODEL", "")
+
+	var out, errOut bytes.Buffer
+	code := Run(Options{
+		RootDir: root, Workspace: ws, In: strings.NewReader("hello\n/model my-line-model\n/quit\n"),
+		Out: &out, Err: &errOut, Env: env,
+		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return &fakeLLM{reply: "pong"} },
+	})
+	if code != 0 {
+		t.Fatalf("Run exit = %d, errOut=%s", code, errOut.String())
+	}
+	store := storage.New(dataDir)
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 1 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	sid := sessions[0].ID
+	ss, err := store.ActiveSessionSettings(sid)
+	if err != nil || !ss.HasModel || ss.Provider != "anthropic" || ss.Model != "my-line-model" || ss.BaseURL != "https://api.anthropic.com" {
+		t.Errorf("ActiveSessionSettings = %+v, err=%v", ss, err)
+	}
+	models := sessionEntriesOfKind(t, store, sid, "model_change")
+	if len(models) != 1 || models[0].Provider != "anthropic" || models[0].Model != "my-line-model" || models[0].BaseURL != "https://api.anthropic.com" {
+		t.Errorf("model_change = %+v", models)
+	}
+}

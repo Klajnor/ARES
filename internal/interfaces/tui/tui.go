@@ -436,7 +436,11 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						continue
 					}
 					if current != nil {
-						if err := appendModelChangeEntry(rt.Storage, current.ID, rt.Config.Provider, rt.Config.Model, rt.Config.BaseURL); err != nil {
+						mProvider, mModel, mBaseURL := rt.Config.Provider, rt.Config.Model, rt.Config.BaseURL
+						if pc := rt.Roles.PrimaryRole(); pc != nil {
+							mProvider, mModel, mBaseURL = pc.Provider, pc.Model, pc.BaseURL
+						}
+						if err := appendModelChangeEntry(rt.Storage, current.ID, mProvider, mModel, mBaseURL); err != nil {
 							fmt.Fprintln(out, tr("tui.error", security.MaskURLs(security.Redact(err.Error()))))
 						}
 					}

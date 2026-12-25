@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,8 +11,14 @@ import (
 	"testing"
 
 	"ares/internal/config"
+	"ares/internal/i18n"
 	"ares/internal/storage"
 )
+
+// tr — локализованная строка для проверок в тестах (имя t занято *testing.T).
+func tr(key string, args ...any) string {
+	return i18n.T(i18n.Lang(), key, args...)
+}
 
 // setupAutomationTest изолирует корень, ARES_HOME и окружение для запусков run/rpc.
 func setupAutomationTest(t *testing.T) (root, settingsDir, dataDir string) {
@@ -350,6 +357,447 @@ func TestRunJSONModeSessionReuse(t *testing.T) {
 	tasks, err := storage.New(dataDir).ListTasks()
 	if err != nil || len(tasks) != 1 {
 		t.Errorf("--session не должен создавать новую задачу: tasks=%+v, %v", tasks, err)
+	}
+}
+
+// filesUnder возвращает все обычные файлы под каталогом (отсутствующий каталог — пусто).
+func filesUnder(t *testing.T, dir string) []string {
+	t.Helper()
+	files := []string{}
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if !d.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	return files
+}
+
+func TestRunContinueFlag(t *testing.T) {
+	_, _, dataDir := setupAutomationTest(t)
+	startFakeLLM(t, "continued answer")
+	store := storage.New(dataDir)
+
+	// Нет сессий — ошибка exit 1, stdout пуст.
+	code := 0
+	out := captureStdout(t, func() { code = Run([]string{"run", "--continue", "task"}) })
+	if code != 1 {
+		t.Fatalf("--continue без сессий exit = %d, ожидалось 1", code)
+	}
+	if out != "" {
+		t.Errorf("stdout при ошибке должен быть пуст: %q", out)
+	}
+
+	// Первая сессия основной роли.
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--mode", "json", "first task"})
+	})
+	if code != 0 {
+		t.Fatalf("первый запуск exit = %d", code)
+	}
+	firstHeader := parseJSONLines(t, out)[0]
+	firstID, _ := firstHeader["id"].(string)
+	if firstID == "" {
+		t.Fatalf("нет id первой сессии: %#v", firstHeader)
+	}
+	// Более новая сессия другой роли не должна выбираться для --continue.
+	if _, err := store.CreateSession("Worker session", "worker", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// --continue продолжает сессию основной роли (та же id/заголовок/задача).
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--mode=json", "--continue", "follow-up question"})
+	})
+	if code != 0 {
+		t.Fatalf("--continue exit = %d", code)
+	}
+	recs := parseJSONLines(t, out)
+	h := recs[0]
+	if h["type"] != "session" || h["id"] != firstID || h["timestamp"] != firstHeader["timestamp"] || h["title"] != firstHeader["title"] {
+		t.Errorf("--continue header = %#v, want session %#v", h, firstHeader)
+	}
+	tasks, err := store.ListTasks()
+	if err != nil || len(tasks) != 1 {
+		t.Errorf("--continue не должен создавать новую задачу: tasks=%+v, %v", tasks, err)
+	}
+	sawText := false
+	for _, rec := range recs[1:] {
+		if rec["type"] == "assistant_text" && rec["text"] == "continued answer" {
+			sawText = true
+		}
+	}
+	if !sawText {
+		t.Errorf("--continue не получил ответ LLM:\n%s", out)
+	}
+
+	// Конфликт --continue с --session.
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--continue", "--session", firstID, "task"})
+	})
+	if code != 1 || out != "" {
+		t.Errorf("--continue + --session: exit=%d out=%q", code, out)
+	}
+}
+
+func TestRunNameAndForkFlags(t *testing.T) {
+	_, _, dataDir := setupAutomationTest(t)
+	startFakeLLM(t, "flag answer")
+	store := storage.New(dataDir)
+
+	// --name задаёт заголовок новой сессии и её задачи.
+	code := 0
+	out := captureStdout(t, func() {
+		code = Run([]string{"run", "--mode", "json", "--name", "Named run", "named task"})
+	})
+	if code != 0 {
+		t.Fatalf("--name exit = %d", code)
+	}
+	h1 := parseJSONLines(t, out)[0]
+	srcID, _ := h1["id"].(string)
+	if srcID == "" || h1["title"] != "Named run" {
+		t.Fatalf("--name header = %#v", h1)
+	}
+	stored, err := store.GetSession(srcID)
+	if err != nil || stored == nil || stored.Title != "Named run" {
+		t.Errorf("stored session = %+v, %v", stored, err)
+	}
+	tasks, err := store.ListTasks()
+	if err != nil || len(tasks) != 1 || tasks[0].Title != "Named run" {
+		t.Errorf("task title after --name: tasks=%+v, %v", tasks, err)
+	}
+
+	// --name с --session — конфликт.
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--name", "x", "--session", srcID, "task"})
+	})
+	if code != 1 || out != "" {
+		t.Errorf("--name + --session: exit=%d out=%q", code, out)
+	}
+	// Пустые значения --name.
+	for _, args := range [][]string{
+		{"run", "--name=", "task"},
+		{"run", "--name", "   ", "task"},
+		{"run", "--name"},
+	} {
+		code = 0
+		out = captureStdout(t, func() { code = Run(args) })
+		if code != 1 || out != "" {
+			t.Errorf("%v: exit=%d out=%q", args, code, out)
+		}
+	}
+
+	// --fork <id>: клон становится новой сессией, сообщения исходника скопированы,
+	// новая задача привязана к клону, исходник не изменён.
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--mode", "json", "--fork", srcID, "forked task"})
+	})
+	if code != 0 {
+		t.Fatalf("--fork exit = %d", code)
+	}
+	h2 := parseJSONLines(t, out)[0]
+	forkID, _ := h2["id"].(string)
+	if forkID == "" || forkID == srcID {
+		t.Fatalf("--fork header id = %q (source %s)", forkID, srcID)
+	}
+	if h2["title"] != "Named run (clone)" {
+		t.Errorf("--fork title = %v, want %q", h2["title"], "Named run (clone)")
+	}
+	cloneMsgs, err := store.GetMessages(forkID)
+	if err != nil || len(cloneMsgs) != 4 {
+		t.Errorf("clone messages = %d, %v; want 4", len(cloneMsgs), err)
+	}
+	srcMsgs, err := store.GetMessages(srcID)
+	if err != nil || len(srcMsgs) != 2 {
+		t.Errorf("source messages = %d, %v; want 2 (unchanged)", len(srcMsgs), err)
+	}
+	cloned, err := store.GetSession(forkID)
+	if err != nil || cloned == nil || cloned.TaskID == "" || cloned.ParentSessionID != "" {
+		t.Errorf("forked session = %+v, %v", cloned, err)
+	}
+	tasks, err = store.ListTasks()
+	if err != nil || len(tasks) != 2 {
+		t.Fatalf("tasks after --fork = %+v, %v; want 2", tasks, err)
+	}
+	foundLinked := false
+	for _, task := range tasks {
+		if cloned != nil && task.ID == cloned.TaskID {
+			foundLinked = true
+			if len(task.SessionIDs) != 1 || task.SessionIDs[0] != forkID || task.Description != "forked task" {
+				t.Errorf("fork task = %+v", task)
+			}
+		}
+	}
+	if !foundLinked {
+		t.Errorf("новая задача клона не найдена: session=%+v tasks=%+v", cloned, tasks)
+	}
+
+	// --fork + --name: заголовок клона задан явно.
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--mode", "json", "--fork", srcID, "--name", "Fork named", "third"})
+	})
+	if code != 0 {
+		t.Fatalf("--fork --name exit = %d", code)
+	}
+	h3 := parseJSONLines(t, out)[0]
+	if h3["id"] == srcID || h3["id"] == forkID || h3["title"] != "Fork named" {
+		t.Errorf("fork --name header = %#v", h3)
+	}
+
+	// --fork + --project: проект привязывается к задаче клона.
+	projectDir := t.TempDir()
+	proj, err := store.AddProject(storage.Project{Name: "forkproj", Paths: []string{projectDir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--mode", "json", "--fork", srcID, "--project", proj.Name, "project task"})
+	})
+	if code != 0 {
+		t.Fatalf("--fork --project exit = %d", code)
+	}
+	hp := parseJSONLines(t, out)[0]
+	projForkID, _ := hp["id"].(string)
+	if projForkID == "" || projForkID == srcID {
+		t.Fatalf("--fork --project header = %#v", hp)
+	}
+	projSess, err := store.GetSession(projForkID)
+	if err != nil || projSess == nil || projSess.TaskID == "" {
+		t.Fatalf("project fork session = %+v, %v", projSess, err)
+	}
+	projTask, err := store.GetTask(projSess.TaskID)
+	if err != nil || projTask == nil {
+		t.Fatalf("project fork task = %+v, %v", projTask, err)
+	}
+	hasProj := false
+	for _, name := range projTask.Projects {
+		if name == proj.Name {
+			hasProj = true
+		}
+	}
+	if !hasProj {
+		t.Errorf("--fork --project task projects = %v, want %q", projTask.Projects, proj.Name)
+	}
+
+	// --fork с отсутствующим --task-file: ошибка и НЕ создаётся orphan-клон.
+	sessionsBefore, err := store.ListSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--fork", srcID, "--task-file", filepath.Join(t.TempDir(), "nope.txt")})
+	})
+	if code != 1 || out != "" {
+		t.Errorf("--fork missing task-file: exit=%d out=%q", code, out)
+	}
+	sessionsAfter, err := store.ListSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessionsAfter) != len(sessionsBefore) {
+		t.Errorf("--fork missing task-file создал сессии: %d -> %d", len(sessionsBefore), len(sessionsAfter))
+	}
+
+	// Конфликты --fork.
+	for _, args := range [][]string{
+		{"run", "--fork", srcID, "--session", srcID, "task"},
+		{"run", "--fork", srcID, "--continue", "task"},
+		{"run", "--fork=", "task"},
+	} {
+		code = 0
+		out = captureStdout(t, func() { code = Run(args) })
+		if code != 1 || out != "" {
+			t.Errorf("%v: exit=%d out=%q", args, code, out)
+		}
+	}
+	// --fork несуществующей и чужой роли сессий — ошибки.
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--fork", "missing-session", "task"})
+	})
+	if code != 1 || out != "" {
+		t.Errorf("--fork missing: exit=%d out=%q", code, out)
+	}
+	workerSess, err := store.CreateSession("Worker session", "worker", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--fork", workerSess.ID, "task"})
+	})
+	if code != 1 || out != "" {
+		t.Errorf("--fork other role: exit=%d out=%q", code, out)
+	}
+	// --fork пустой сессии основной роли → локализованная ошибка cli.error.emptySession.
+	emptySess, err := store.CreateSession("Empty primary", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionsBeforeEmpty, err := store.ListSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--mode", "json", "--fork", emptySess.ID, "task"})
+	})
+	if code != 1 {
+		t.Fatalf("--fork empty session exit = %d", code)
+	}
+	recs := parseJSONLines(t, out)
+	if len(recs) != 1 || recs[0]["type"] != "error" || recs[0]["message"] != tr("cli.error.emptySession") {
+		t.Errorf("--fork empty session error = %#v, want %q", recs, tr("cli.error.emptySession"))
+	}
+	sessionsAfterEmpty, err := store.ListSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessionsAfterEmpty) != len(sessionsBeforeEmpty) {
+		t.Errorf("--fork empty session создал сессии: %d -> %d", len(sessionsBeforeEmpty), len(sessionsAfterEmpty))
+	}
+
+	// Пустое --name при конфликте с --session даёт конфликт, а не ошибку значения.
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--mode", "json", "--name", "", "--session", srcID, "task"})
+	})
+	if code != 1 {
+		t.Fatalf("--name '' --session: exit = %d", code)
+	}
+	recs = parseJSONLines(t, out)
+	if len(recs) != 1 || recs[0]["type"] != "error" || recs[0]["message"] != tr("cli.error.conflict", "--name", "--session") {
+		t.Errorf("--name '' --session error = %#v, want %q", recs, tr("cli.error.conflict", "--name", "--session"))
+	}
+}
+
+func TestRunNoSessionEphemeral(t *testing.T) {
+	_, _, dataDir := setupAutomationTest(t)
+	startFakeLLM(t, "ephemeral answer")
+
+	// JSON-режим: пустой заголовок сессии, события и done, exit 0.
+	code := 0
+	out := captureStdout(t, func() {
+		code = Run([]string{"run", "--mode", "json", "--no-session", "ephemeral task"})
+	})
+	if code != 0 {
+		t.Fatalf("--no-session exit = %d", code)
+	}
+	recs := parseJSONLines(t, out)
+	header := recs[0]
+	if header["type"] != "session" || header["id"] != "" || header["title"] != "" || header["role"] != "orchestrator" || header["timestamp"] != "" {
+		t.Errorf("ephemeral header = %#v", header)
+	}
+	sawText, sawDone := false, false
+	for _, rec := range recs[1:] {
+		if rec["type"] == "assistant_text" && rec["text"] == "ephemeral answer" && rec["role"] == "orchestrator" {
+			sawText = true
+		}
+		if rec["type"] == "done" && rec["stop_reason"] == "final" {
+			sawDone = true
+		}
+	}
+	if !sawText || !sawDone {
+		t.Errorf("ephemeral events missing (text=%v done=%v):\n%s", sawText, sawDone, out)
+	}
+
+	// Text-режим: баннер с session "-" и title "-", без сводки usage.
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--no-session", "ephemeral text task"})
+	})
+	if code != 0 {
+		t.Fatalf("text --no-session exit = %d", code)
+	}
+	if !strings.Contains(out, "session -") || !strings.Contains(out, "«-»") {
+		t.Errorf("text --no-session banner не содержит session/title \"-\":\n%s", out)
+	}
+	if strings.Contains(out, "Usage summary") || strings.Contains(out, "Итог:") {
+		t.Errorf("text --no-session не должен выводить сводку usage:\n%s", out)
+	}
+	if !strings.Contains(out, "ephemeral answer") {
+		t.Errorf("text --no-session без ответа агента:\n%s", out)
+	}
+
+	// --no-session с пустым --task-file → taskRequired (exit 1).
+	emptyTask := filepath.Join(t.TempDir(), "empty.txt")
+	if err := os.WriteFile(emptyTask, []byte("  \n\t"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--mode", "json", "--no-session", "--task-file", emptyTask})
+	})
+	if code != 1 {
+		t.Fatalf("--no-session empty task-file: exit = %d", code)
+	}
+	recs = parseJSONLines(t, out)
+	if len(recs) != 1 || recs[0]["type"] != "error" || recs[0]["message"] != tr("cli.error.taskRequired") {
+		t.Errorf("--no-session empty task-file error = %#v, want %q", recs, tr("cli.error.taskRequired"))
+	}
+	// --no-session с непустым --task-file работает и не пишет в data-каталог.
+	taskFile := filepath.Join(t.TempDir(), "task.txt")
+	if err := os.WriteFile(taskFile, []byte("task from file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--mode", "json", "--no-session", "--task-file", taskFile})
+	})
+	if code != 0 {
+		t.Fatalf("--no-session task-file exit = %d", code)
+	}
+	recs = parseJSONLines(t, out)
+	if recs[0]["type"] != "session" || recs[0]["id"] != "" {
+		t.Errorf("--no-session task-file header = %#v", recs[0])
+	}
+
+	// В data-каталоге не создано ни одного файла (ни сессий, ни задач, ни сообщений, ни usage).
+	store := storage.New(dataDir)
+	sessions, err := store.ListSessions()
+	if err != nil || len(sessions) != 0 {
+		t.Errorf("sessions = %+v, %v; want none", sessions, err)
+	}
+	tasks, err := store.ListTasks()
+	if err != nil || len(tasks) != 0 {
+		t.Errorf("tasks = %+v, %v; want none", tasks, err)
+	}
+	if files := filesUnder(t, dataDir); len(files) != 0 {
+		t.Errorf("--no-session записал файлы в data-каталог: %v", files)
+	}
+
+	// Конфликты --no-session.
+	code = 0
+	out = captureStdout(t, func() {
+		code = Run([]string{"run", "--no-session", "--session", "some-session", "task"})
+	})
+	if code != 1 || out != "" {
+		t.Errorf("--no-session + --session: exit=%d out=%q", code, out)
+	}
+	for _, args := range [][]string{
+		{"run", "--no-session", "--continue", "task"},
+		{"run", "--no-session", "--fork", "some-session", "task"},
+		{"run", "--no-session", "--name", "x", "task"},
+	} {
+		code = 0
+		out = captureStdout(t, func() { code = Run(args) })
+		if code != 1 || out != "" {
+			t.Errorf("%v: exit=%d out=%q", args, code, out)
+		}
 	}
 }
 

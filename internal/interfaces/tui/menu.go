@@ -348,10 +348,15 @@ func (a *fsApp) recordModelChangeValues(provider, model, baseURL string) {
 	a.reloadCurrent()
 }
 
-// recordModelChange фиксирует в сессии только что применённые настройки модели.
+// recordModelChange фиксирует в сессии только что применённые настройки модели
+// (эффективные значения основной роли: дефолтный/ролевой base URL).
 func (a *fsApp) recordModelChange() {
 	cfg := a.rt.Config
-	a.recordModelChangeValues(cfg.Provider, cfg.Model, cfg.BaseURL)
+	provider, model, baseURL := cfg.Provider, cfg.Model, cfg.BaseURL
+	if pc := a.rt.Roles.PrimaryRole(); pc != nil {
+		provider, model, baseURL = pc.Provider, pc.Model, pc.BaseURL
+	}
+	a.recordModelChangeValues(provider, model, baseURL)
 }
 
 // recordThinkingChange фиксирует в сессии применённый уровень размышлений.

@@ -30,15 +30,22 @@ Usage:
   ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
                                          interactive TUI chat (default when no command is given);
                                          --line forces the line-based mode, --theme sets the fullscreen theme
-  ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
+  ares run "<task>" [--session <id> | --continue | --fork <id> | --no-session]
+             [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]... [--mode text|json]
                                          headless run (role orchestration); --task-file reads the task text,
                                          --project attaches registered projects (repeatable);
+                                         --continue continues the most recent session of the primary role,
+                                         --fork <id> clones that session and runs in the clone,
+                                         --name sets the title of a new or cloned session,
+                                         --no-session runs without saving a session or task (ephemeral),
                                          --mode json writes a JSONL event stream to stdout
   ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
            [--provider openai|anthropic]
                                          long-lived JSONL protocol on stdin/stdout (commands:
-                                         prompt, abort, get_state, new_session, shutdown)
+                                         prompt, abort, get_state, new_session, shutdown,
+                                         set_model, set_thinking_level, compact, get_messages,
+                                         clone, fork)
   ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...
                                          local web interface (default http://127.0.0.1:5887)
   ares doctor [--json]                   diagnostics: Go SDK, git, config, roles, workspace, data dirs
@@ -122,6 +129,17 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"cli.error.mode":                     "unknown mode %q (text|json)",
 		"cli.error.sessionNotFound":          "session %q not found",
 		"cli.error.sessionRole":              "session %q belongs to role %q; run can only continue sessions of role %q",
+		"cli.error.conflict":                 "conflicting flags: %s cannot be used together with %s",
+		"cli.error.continueNone":             "no previous session to continue for role %q",
+		"cli.error.emptySession":             "session has no entries to fork",
+		"rpc.error.modelRequired":            "model is required",
+		"rpc.error.provider":                 "invalid provider %q (available: openai, anthropic)",
+		"rpc.error.baseURL":                  "invalid base URL (expected http(s) URL with host)",
+		"rpc.error.level":                    "invalid thinking level %q (available: low, medium, high, off or empty)",
+		"rpc.error.noSession":                "no active session",
+		"rpc.error.entryRequired":            "entry_id is required",
+		"rpc.error.emptySession":             "session has no entries to copy",
+		"rpc.error.entryNotFound":            "entry %q not found in the active branch of the session",
 		"cli.banner":                         "ARES · session %s · «%s» · role %s (%s/%s) · workspace: %s · models: %s",
 		"cli.summary":                        "Usage summary: session %s · calls: %d · models: %s · providers: %s · reasoning_effort: %s · tokens: prompt=%d completion=%d reasoning=%d total=%d · time: %.1f s (%s — %s) · sessions: %d",
 		"cli.summary.none":                   "Usage summary: no usage data",
@@ -733,15 +751,22 @@ Examples:
   ares [tui] [--workspace <dir>] [--project <имя>]... [--line] [--theme dark|light|mono]
                                          интерактивный TUI-чат (по умолчанию без команды);
                                          --line — построчный режим, --theme — тема полноэкранного TUI
-  ares run "<задача>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
+  ares run "<задача>" [--session <id> | --continue | --fork <id> | --no-session]
+             [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]... [--mode text|json]
                                          автономный headless-прогон (оркестрация по ролям); --task-file читает
                                          текст задачи из файла, --project привязывает проекты (можно повторять);
+                                         --continue продолжает последнюю сессию основной роли,
+                                         --fork <id> клонирует сессию и работает в клоне,
+                                         --name задаёт заголовок новой/клонированной сессии,
+                                         --no-session — прогон без сохранения сессии и задачи (эфемерный),
                                          --mode json пишет поток событий JSONL в stdout
   ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
            [--provider openai|anthropic]
                                          долгоживущий JSONL-протокол на stdin/stdout (команды:
-                                         prompt, abort, get_state, new_session, shutdown)
+                                         prompt, abort, get_state, new_session, shutdown,
+                                         set_model, set_thinking_level, compact, get_messages,
+                                         clone, fork)
   ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...
                                          локальный веб-интерфейс (по умолчанию http://127.0.0.1:5887)
   ares doctor [--json]                   диагностика: Go SDK, git, конфиг, роли, workspace, каталоги данных
@@ -826,6 +851,17 @@ ARES_UPSTREAM_REPO. Настройки хранятся в SQLite-базе <sett
 		"cli.error.mode":                     "неизвестный режим %q (text|json)",
 		"cli.error.sessionNotFound":          "сессия %q не найдена",
 		"cli.error.sessionRole":              "сессия %q принадлежит роли %q; продолжать через run можно только сессии роли %q",
+		"cli.error.conflict":                 "конфликтующие флаги: %s нельзя сочетать с %s",
+		"cli.error.continueNone":             "нет предыдущей сессии для продолжения роли %q",
+		"cli.error.emptySession":             "в сессии нет записей для ветвления",
+		"rpc.error.modelRequired":            "требуется модель",
+		"rpc.error.provider":                 "некорректный провайдер %q (доступны: openai, anthropic)",
+		"rpc.error.baseURL":                  "некорректный base URL (ожидается http(s)-URL с хостом)",
+		"rpc.error.level":                    "некорректный уровень размышлений %q (доступны: low, medium, high, off или пусто)",
+		"rpc.error.noSession":                "нет активной сессии",
+		"rpc.error.entryRequired":            "требуется entry_id",
+		"rpc.error.emptySession":             "в сессии нет записей для копирования",
+		"rpc.error.entryNotFound":            "запись %q не найдена в активной ветке сессии",
 		"cli.banner":                         "АРЭС · сессия %s · «%s» · роль %s (%s/%s) · workspace: %s · модели: %s",
 		"cli.summary":                        "Итог: сессия %s · вызовов: %d · модели: %s · провайдеры: %s · reasoning_effort: %s · токены: prompt=%d completion=%d reasoning=%d total=%d · время: %.1f с (%s — %s) · сессий: %d",
 		"cli.summary.none":                   "Итог: нет данных usage",

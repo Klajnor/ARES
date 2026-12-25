@@ -37,8 +37,10 @@
   временных ошибок LLM с экспоненциальной задержкой и однократное восстановление после переполнения
   контекста/усечения ответа по лимиту токенов (`length`/`max_tokens` без вызовов инструментов — сжатие и
   продолжение с новой историей), режим потока
-  событий в JSON (`ares run --mode json`) и RPC-режим (`ares rpc`, JSONL-
-  команды `prompt`/`abort`/`get_state`/`new_session`/`shutdown`), навыки (skills: поиск `SKILL.md` в
+  событий в JSON (`ares run --mode json`), RPC-режим (`ares rpc`, JSONL-
+  команды `prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/
+  `get_messages`/`clone`/`fork`/`shutdown`) и флаги запуска `run --continue`/`--fork <id>`/`--name <title>`/
+  `--no-session` (эфемерный прогон без сохранения сессии), навыки (skills: поиск `SKILL.md` в
   пользовательском каталоге `<каталог настроек>/skills` и проектных `<workspace>/.ares/skills`,
   `<workspace>/.agents/skills`, объявление в системном промпте, загрузка по запросу тулом `skill_read`,
   доступным всем ролям), шаблоны промптов (`.md`-файлы из `<каталог настроек>/prompts` и
@@ -164,7 +166,10 @@
 - **Модель и thinking на уровне сессии**: при активной сессии `/model`, `/thinking` и `/login` по-прежнему
   сохраняют глобальную настройку (как раньше), но дополнительно дописывают соответствующую запись
   (`model_change` или `thinking_level_change`) в активную ветку текущей сессии; `/name` записывает
-  `session_info` (заголовок сессии при этом тоже обновляется). Ходы агента этой сессии используют
+  `session_info` (заголовок сессии при этом тоже обновляется). Запись `model_change` от `/model` получает
+  разрешённые значения основной роли (провайдер, модель, base URL `Roles.PrimaryRole()` — с учётом
+  дефолтного base URL провайдера и role-level base URL из env/roles.json); `/login` пишет значения,
+  выбранные в мастере. Ходы агента этой сессии используют
   переопределение сессии — провайдер, модель, base URL и reasoning effort из последних записей активной
   ветки (записи usage отражают именно их; сжатие контекста и сводки покинутых веток тоже идут через модель
   сессии). Переопределение локально для ветки: переключение листа в `/tree` меняет, какая запись
@@ -202,7 +207,10 @@
   (`$ARES_DATA_DIR/tasks/<id>.json`, `source` = `manual`/`file`/интеграция, `source_ref`,
   привязанные проекты, статус, связанные сессии). `ares run --task-file <path>` читает текст задачи из
   файла, `--project <имя>` (можно повторять) привязывает проекты, без `--project` проект с путём,
-  равным workspace, привязывается автоматически; приоритет workspace: `--workspace`/`ARES_WORKSPACE` >
+  равным workspace, привязывается автоматически; `--continue` продолжает задачу последней сессии основной
+  роли, `--fork <id>` создаёт новую задачу в клоне сессии, `--name <title>` задаёт заголовок новой
+  сессии/клона и задачи, `--no-session` задачу не создаёт (см. «Запуск: ...» ниже); приоритет
+  workspace: `--workspace`/`ARES_WORKSPACE` >
   сохранённые эффективные workspace сессии (явные workspace + пути проекта/задачи) > первая папка первого
   проекта > cwd. Задача и её проекты (с путями) попадают в промпт всех ролей; тулы
   `projects_list`, `project_get`, `task_current`, `task_set_projects` (переназначить/отвязать проекты),
@@ -331,10 +339,13 @@
   `{"type":"error","role":...,"message":...}` — в том числе для ранних ошибок, до/без какого-либо события;
   диагностика и мастер идут в stderr). `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>]
   [--model <m>] [--provider openai|anthropic]` — RPC-режим с JSONL-командами `prompt`, `abort`, `get_state`,
-  `new_session`, `shutdown` (события — также JSONL; `abort` отвечает после фактической остановки текущего
-  хода; `new_session` редактирует секреты и ограничивает заголовок по длине, как веб-интерфейс;
-  `get_state` возвращает `{session_id, title, model, provider, workspace, is_streaming}`). В поток событий
-  входят и `assistant_delta` (до финального `assistant_text`), остальное без изменений.
+  `new_session`, `set_model`, `set_thinking_level`, `compact`, `get_messages`, `clone`, `fork`, `shutdown`
+  (подробности — в разделе «RPC-режим (`ares rpc`)» ниже; события — также JSONL; `abort` отвечает после
+  фактической остановки текущего хода; `new_session` редактирует секреты и ограничивает заголовок по длине,
+  как веб-интерфейс; `get_state` возвращает `{session_id, title, model, provider, reasoning_effort,
+  workspace, is_streaming}`). В поток событий входят и `assistant_delta` (до финального `assistant_text`),
+  остальное без изменений. У `ares run` также есть `--continue`, `--name <title>`, `--fork <id>` и
+  `--no-session` (см. «Запуск: `--continue`, `--name`, `--fork`, `--no-session`» ниже).
 - **Навыки (skills)**: `SKILL.md` рекурсивно ищутся в `<каталог настроек>/skills` (пользовательские) и
   `<workspace>/.ares/skills`, `<workspace>/.agents/skills` (проектные; проектный навык перекрывает
   пользовательский с тем же именем), симлинки/junction пропускаются; навыки объявляются в системном
@@ -396,10 +407,13 @@ go run ./cmd/ares --help
 powershell -File scripts/build.ps1              # → bin\ares.exe с версией/происхождением (версия из git describe --tags)
 powershell -File scripts/release.ps1            # следующий тег релиза v0.0.0.N: создать и запушить
 ```
-Флаги `run`: `--session <id>`, `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`,
-`--task-file <path>`, `--project <name>` (повторяемый), `--mode text|json` (`text` по умолчанию, `json` —
-события в JSONL-потоке); `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>]
-[--provider openai|anthropic]` — JSONL RPC-режим (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`).
+Флаги `run`: `--session <id>`, `--continue`, `--fork <id>`, `--name <title>`, `--no-session`,
+`--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`, `--task-file <path>`, `--project <name>`
+(повторяемый), `--mode text|json` (`text` по умолчанию, `json` — события в JSONL-потоке); значения флагов
+принимаются и как `--flag value`, и как `--flag=value`. `ares rpc [--workspace <dir>] [--project <имя>]...
+[--session <id>] [--model <m>] [--provider openai|anthropic]` — JSONL RPC-режим
+(`prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/
+`clone`/`fork`/`shutdown`; см. «RPC-режим (`ares rpc`)» ниже).
 Проекты: `ares projects add|list|show|remove`.
 Сессии и избранное: `ares sessions list [--workspace <dir>] [--project <имя>] [--task <запрос>] [--json]`,
 `ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
@@ -408,6 +422,83 @@ powershell -File scripts/release.ps1            # следующий тег ре
 `ares favorites add|remove|list [--json]`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--theme dark|light|mono]`; веб:
 `ares web [--port <n>] [--host <h>]` (по умолчанию `127.0.0.1:5887`; локальный интерфейс без авторизации).
+
+### RPC-режим (`ares rpc`)
+`ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai|anthropic]`
+держит долгоживущий JSONL-протокол на stdin/stdout: запрос — один JSON-объект на строку
+(`{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}`),
+ответ — `{id?, type:"response", command, success, data?, error?}`; события агента идут отдельными
+JSON-строками. Новый `AgentSystem` создаётся на каждый `prompt`, поэтому `set_model`/`set_thinking_level`
+применяются со следующего хода. Команды:
+- `prompt {message}` — запустить ход (текущая сессия или новая); пока идёт потоковый ход, отвечает `busy`.
+- `abort {}` — отменить текущий ход и ответить после его фактической остановки.
+- `get_state {}` — `{session_id, title, model, provider, reasoning_effort, workspace, is_streaming}`
+  (добавлено поле `reasoning_effort`; без проверки занятости).
+- `get_messages {session_id?}` — сообщения текущей (без `session_id`) или указанной сессии:
+  `{session_id, messages}` (видимая активная ветка, как её видит модель; при отсутствии сообщений — `[]`);
+  без активной сессии и без `session_id` или с неизвестной сессией — ошибка; разрешено во время хода.
+- `new_session {title?}` — новая сессия основной роли с начальным workspace (заголовок редактируется по
+  секретам и ограничивается 200 рунами, пустой → «Новая сессия»/“New session” по `ARES_LANG`).
+- `set_model {provider?, model, base_url?}` — `model` обязателен (trim); `provider`, если указан, — только
+  `openai`|`anthropic` (trim, без учёта регистра; пустая строка — ошибка); `base_url`, если указан:
+  пустая строка удаляет `ARES_BASE_URL`, иначе валидный http(s)-URL с непустым хостом (trim, концевые `/`
+  убираются). Сохраняет через `PersistSettings` (`ARES_MODEL`; при наличии — `ARES_PROVIDER`/
+  `ARES_BASE_URL`), опущенные поля не меняются. Ответ и запись `model_change` (при активной сессии — в её
+  активную ветку) используют разрешённую конфигурацию основной роли (`Roles.PrimaryRole()`): `provider` и
+  `base_url` берутся из неё (поэтому при `provider=anthropic` без `ARES_BASE_URL` это
+  `https://api.anthropic.com`, а role-level base URL из env/roles.json учитывается), `model` — запрошенная
+  модель (trim). Ответ: `{provider, model, base_url, session_entry}` (`base_url` маскируется),
+  `session_entry=true`, если запись в сессию сделана, иначе `false` (нет активной сессии).
+  Если запись в сессию не удалась уже после сохранения настроек, ответ `success:false` с текстом ошибки
+  (секреты маскируются), глобальные настройки при этом сохранены и не откатываются.
+- `set_thinking_level {level}` — `low|medium|high` (trim, без учёта регистра) пишут
+  `ARES_REASONING_EFFORT`; `off`/`none`/`unset`/`""` (и отсутствующий `level`) удаляют ключ; иное —
+  ошибка. Сохраняет через `PersistSettings`; при активной сессии пишет `thinking_level_change` в активную
+  ветку (пустой уровень при снятии). Ответ: `{level, session_entry}` (`level` нормализован, `""` при
+  снятии; `false` без активной сессии; при ошибке записи в сессию — `success:false`, как у `set_model`).
+- `compact {instructions?}` — синхронное сжатие истории текущей сессии (нужна активная сессия;
+  `instructions` необязательны, trim). Ответ: `{summary, tokens_before, tokens_after, removed_messages,
+  kept_messages, first_kept_id}`.
+- `clone {}` — копия текущей сессии (`CloneSession`: вся активная ветка, заголовок `<исходный> (clone)`, без
+  задачи/родителя) становится новой текущей сессией; ответ `{session_id, title}`. Пустая сессия (нет записей
+  в активной ветке) — локализованная ошибка `rpc.error.emptySession` (без сырого текста хранилища).
+- `fork {entry_id}` — ветка текущей сессии до `entry_id` (`ForkSession`: `entry_id` обязателен; заголовок
+  `<исходный> (fork)`) становится новой текущей сессией; ответ `{session_id, title}`. Пустая сессия —
+  `rpc.error.emptySession`, `entry_id` не из активной ветки — `rpc.error.entryNotFound` (локализованные
+  ошибки, без сырого текста хранилища).
+- `shutdown {}` — остановить текущий ход и завершить процесс.
+
+Пока идёт потоковый ход `prompt`, команды `set_model`, `set_thinking_level`, `compact`, `clone`, `fork` и
+`prompt` отвечают `busy` (проверка аргументов и наличия активной сессии выполняется раньше проверки
+занятости, поэтому некорректный запрос может получить ошибку валидации); `get_state`, `get_messages`,
+`abort` и `shutdown` доступны. Ошибки команд редактируются (`security.Redact`), URL в ответах маскируются
+(`security.MaskURL`).
+
+### Запуск: `--continue`, `--name`, `--fork`, `--no-session`
+Дополнительные флаги `ares run` (значения принимаются и как `--flag value`, и как `--flag=value`).
+Конфликты флагов проверяются раньше проверки значения `--name` (например, `--name "" --session x` сообщает
+конфликт, а не ошибку значения):
+- `--continue` — продолжить последнюю обновлённую сессию основной роли (первая подходящая в
+  `ListSessions`); несовместим с `--session`; если сессий основной роли нет — ошибка. Новая задача не
+  создаётся, продолжается задача сессии.
+- `--name <title>` — заголовок новой сессии или клона (и новой задачи): trim, пустое значение — ошибка,
+  секреты редактируются (`security.Redact`), обрезка до 200 рун; несовместим с `--session` и `--continue`,
+  сочетается с `--fork` (задаёт заголовок клона).
+- `--fork <session-id>` — клонировать сессию основной роли (`CloneSession`, вся активная ветка) и выполнить
+  ход в клоне с новой задачей (`--project` привязывается к задаче клона; `--task-file` работает; исходная
+  сессия не меняется); текст задачи и `--task-file` проверяются до клонирования, поэтому неудачный запуск
+  (отсутствующий/нечитаемый `--task-file`; пустой `--task-file` без позиционного уточнения → ошибка) клон не
+  создаёт; пустая сессия основной роли (нет записей) — ошибка `cli.error.emptySession`; несовместим с
+  `--session` и `--continue`; неизвестная сессия или сессия другой роли — ошибка.
+- `--no-session` — эфемерный прогон: ни сессия, ни задача, ни сообщения, ни usage не пишутся в хранилище
+  (в памяти — сессия с пустым id и ролью основной роли, история пуста, автоматическое сжатие не выполняется,
+  запись сообщений/usage отключена, `SessionID` результата пуст; делегированные субагенты, если они
+  вызываются, по-прежнему создают свои дочерние сессии в хранилище с пустым `parent_session_id`). В
+  текстовом режиме баннер показывает `-` вместо id и заголовка сессии и сводка usage не печатается; в
+  `--mode json` строка `session` выходит с пустыми `id`/`title`/`timestamp` и ролью основной роли.
+  Несовместим с `--session`, `--continue`, `--fork`, `--name`. Пустой/пробельный текст задачи (включая
+  пустой `--task-file`) — ошибка `cli.error.taskRequired`. `--no-session` не создаёт задачу, поэтому
+  `task_current`/проекты задачи в промпт не попадают.
 
 ### Полноэкранный TUI (в стиле pi)
 Включается сам на настоящем терминале (alt-screen, raw-режим, скрытый курсор, bracketed paste); на
@@ -612,12 +703,15 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   Если у выбранного провайдера (или текущего провайдера из списка) непустой `apiKey` из `models.json`, в той
   же транзакции `PersistSettings` пишется `AI_API_KEY` и удаляется алиас `ARES_API_KEY`; у провайдеров без
   `apiKey` и при вводе «своя модель…» ключ не меняется. При активной сессии применённая модель (аргумент или
-  выбор в пикере) дополнительно записывается в активную ветку сессии как `model_change` (провайдер, модель,
-  base URL из применённых настроек; ошибка записи показывается, но глобальную настройку не откатывает). Если
+  выбор в пикере) дополнительно записывается в активную ветку сессии как `model_change` с разрешёнными
+  значениями основной роли (`Roles.PrimaryRole()`): провайдер, модель и base URL — с учётом дефолтного base
+  URL провайдера и role-level base URL из env/roles.json (ошибка записи показывается, но глобальную настройку
+  не откатывает). Если
   `models.json` не удалось загрузить, показывается локализованная ошибка и меню работают на встроенных
   пресетах. В построчном
   режиме `/model <arg>` применяется так же (по загруженному списку, с тем же
-  предупреждением о переопределении роли и записью `model_change` при активной сессии; ошибка загрузки
+  предупреждением о переопределении роли и записью `model_change` при активной сессии с теми же
+  разрешёнными значениями основной роли; ошибка загрузки
   `models.json` печатается, дальше используются встроенные пресеты), а `/model` без аргумента печатает
   текущую модель.
 - **`/thinking [low|medium|high|off]`**: без аргумента (полноэкранный режим) — пикер «(не задано) / low /
@@ -893,8 +987,10 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   automatic when approaching the model window), retries of transient LLM errors with exponential backoff and
   one-time overflow/length recovery (compaction and retry on a context-overflow error or a `length`/`max_tokens`
   finish without tool calls), the JSON event-stream
-  mode (`ares run --mode json`) and the RPC mode (`ares rpc`, JSONL commands
-  `prompt`/`abort`/`get_state`/`new_session`/`shutdown`), skills (`SKILL.md` discovery in
+  mode (`ares run --mode json`), the RPC mode (`ares rpc`, JSONL commands
+  `prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/
+  `clone`/`fork`/`shutdown`) and the `run` flags `--continue`/`--fork <id>`/`--name <title>`/`--no-session`
+  (ephemeral run without saving a session), skills (`SKILL.md` discovery in
   `<settings dir>/skills` and the project dirs `<workspace>/.ares/skills`, `<workspace>/.agents/skills`,
   advertised in the system prompt, loaded on demand via the `skill_read` tool available to all roles) and
   prompt templates (`.md` files from `<settings dir>/prompts` and `<workspace>/.ares/prompts` available as
@@ -1016,7 +1112,10 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
 - **Session-level model and thinking**: when a session is active, `/model`, `/thinking` and `/login` still
   persist the global default (as before) and additionally append the corresponding entry (`model_change` or
   `thinking_level_change`) to the current session's active branch; `/name` appends `session_info` (the
-  session title is updated too). Agent turns of that session use the session override — provider, model,
+  session title is updated too). The `model_change` entry written by `/model` gets the resolved primary-role
+  values (provider, model, base URL from `Roles.PrimaryRole()` — including the provider default base URL and a
+  role-level base URL from env/roles.json); `/login` records the values chosen in the wizard. Agent turns of
+  that session use the session override — provider, model,
   base URL and reasoning effort from the latest entries on the active branch (usage records reflect them;
   context compaction and abandoned-branch summaries also go through the session's model). The override is
   branch-local: switching the leaf via `/tree` changes which entry applies; subagents run in their own
@@ -1053,8 +1152,11 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   (`$ARES_DATA_DIR/tasks/<id>.json`: `source` = `manual`/`file`/integration, `source_ref`, linked projects,
   status, linked sessions). `ares run --task-file <path>` reads the task text from a file; `--project <name>`
   (repeatable) attaches projects; without `--project`, a project whose path equals the workspace is attached
-  automatically. Workspace priority: `--workspace`/`ARES_WORKSPACE` > stored effective workspaces of the
-  session (explicit workspaces + project/task paths) > first path of the first project > cwd.
+  automatically; `--continue` continues the task of the latest primary-role session, `--fork <id>` creates a
+  new task in a clone of the session, `--name <title>` sets the new session/clone and task title,
+  `--no-session` creates no task (see "Run flags: ..." below). Workspace priority: `--workspace`/`ARES_WORKSPACE`
+  > stored effective workspaces of the session (explicit workspaces + project/task paths) > first path of the
+  first project > cwd.
   The task and its projects (with paths) are injected into every role's prompt; tools `projects_list`,
   `project_get`, `task_current`, `task_set_projects` (reassign/detach projects), `task_set_status({status:
   "open"|"in_progress"|"done"})` (current task; for subagents the root session task; reviewer has no such
@@ -1180,10 +1282,14 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   `{"type":"error","role":...,"message":...}` record — including for early errors before/without any event;
   diagnostics and the wizard go to stderr). `ares rpc [--workspace <dir>] [--project <name>]...
   [--session <id>] [--model <m>] [--provider openai|anthropic]` is an RPC mode with JSONL commands
-  `prompt`, `abort`, `get_state`, `new_session`, `shutdown` (events are JSONL too; `abort` responds after
-  the current turn has actually stopped; `new_session` redacts secrets and length-limits the title like the
-  web UI; `get_state` returns `{session_id, title, model, provider, workspace, is_streaming}`). The event
+  `prompt`, `abort`, `get_state`, `new_session`, `set_model`, `set_thinking_level`, `compact`, `get_messages`,
+  `clone`, `fork`, `shutdown` (see the "RPC mode (`ares rpc`)" section below; events are JSONL too; `abort`
+  responds after the current turn has actually stopped; `new_session` redacts secrets and length-limits the
+  title like the web UI; `get_state` returns `{session_id, title, model, provider, reasoning_effort,
+  workspace, is_streaming}`). The event
   stream also includes `assistant_delta` (before the final `assistant_text`); everything else is unchanged.
+  `ares run` also has `--continue`, `--name <title>`, `--fork <id>` and `--no-session` (see the "Run flags:
+  `--continue`, `--name`, `--fork`, `--no-session`" section below).
 - **Skills**: `SKILL.md` files are discovered recursively in `<settings dir>/skills` (user) and
   `<workspace>/.ares/skills`, `<workspace>/.agents/skills` (project; a project skill overrides a user skill
   with the same name), symlinks/junctions are skipped; skills are advertised in the system prompt and loaded
@@ -1244,10 +1350,13 @@ go run ./cmd/ares --help
 powershell -File scripts/build.ps1              # → bin\ares.exe with version/provenance (version from git describe --tags)
 powershell -File scripts/release.ps1            # next release tag v0.0.0.N: create and push
 ```
-`run` flags: `--session <id>`, `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`,
-`--task-file <path>`, `--project <name>` (repeatable), `--mode text|json` (`text` is the default, `json` —
-events as a JSONL stream); `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
-[--provider openai|anthropic]` is the JSONL RPC mode (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`).
+`run` flags: `--session <id>`, `--continue`, `--fork <id>`, `--name <title>`, `--no-session`,
+`--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`, `--task-file <path>`, `--project <name>`
+(repeatable), `--mode text|json` (`text` is the default, `json` — events as a JSONL stream); flags with a
+value accept both `--flag value` and `--flag=value`. `ares rpc [--workspace <dir>] [--project <name>]...
+[--session <id>] [--model <m>] [--provider openai|anthropic]` is the JSONL RPC mode
+(`prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/
+`clone`/`fork`/`shutdown`; see the "RPC mode (`ares rpc`)" section below).
 Projects: `ares projects add|list|show|remove`.
 Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`,
 `ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
@@ -1256,6 +1365,84 @@ Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name
 `ares favorites add|remove|list [--json]`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>] [--line] [--theme dark|light|mono]`; web:
 `ares web [--port <n>] [--host <h>]` (default `127.0.0.1:5887`; local interface, no auth).
+
+### RPC mode (`ares rpc`)
+`ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]`
+keeps a long-lived JSONL protocol on stdin/stdout: a request is one JSON object per line
+(`{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}`),
+a reply is `{id?, type:"response", command, success, data?, error?}`; agent events are separate JSON lines.
+A new `AgentSystem` is created for every `prompt`, so `set_model`/`set_thinking_level` apply from the next
+turn. Commands:
+- `prompt {message}` — run a turn (the current session or a new one); while a streaming turn is running it
+  replies `busy`.
+- `abort {}` — cancel the current turn and reply after it has actually stopped.
+- `get_state {}` — `{session_id, title, model, provider, reasoning_effort, workspace, is_streaming}`
+  (the `reasoning_effort` field was added; not busy-checked).
+- `get_messages {session_id?}` — messages of the current (without `session_id`) or the given session:
+  `{session_id, messages}` (the visible active branch as the model sees it; `[]` when there are no messages);
+  no active session and no `session_id`, or an unknown session, is an error; allowed while streaming.
+- `new_session {title?}` — a new primary-role session with the initial workspace (the title is redacted and
+  limited to 200 runes, empty → "Новая сессия"/"New session" per `ARES_LANG`).
+- `set_model {provider?, model, base_url?}` — `model` is required (trimmed); `provider`, when given, must be
+  `openai`|`anthropic` (trimmed, case-insensitive; an empty string is an error); `base_url`, when given:
+  an empty string deletes `ARES_BASE_URL`, otherwise it must be a valid http(s) URL with a non-empty host
+  (trimmed, trailing `/` stripped). Persists via `PersistSettings` (`ARES_MODEL`; `ARES_PROVIDER`/
+  `ARES_BASE_URL` when given), omitted fields stay unchanged. The reply and the `model_change` entry (with an
+  active session — in its active branch) use the resolved primary-role configuration
+  (`Roles.PrimaryRole()`): `provider` and `base_url` come from it (so `provider=anthropic` without
+  `ARES_BASE_URL` gives `https://api.anthropic.com`, and a role-level base URL from env/roles.json is
+  respected), `model` is the requested trimmed model. Reply: `{provider, model, base_url, session_entry}`
+  (`base_url` masked), `session_entry=true` when the session entry was written, otherwise `false` (no active
+  session). If the session entry write fails after the settings were saved, the reply is
+  `success:false` with the error text (secrets masked); the global settings stay saved and are not rolled
+  back.
+- `set_thinking_level {level}` — `low|medium|high` (trimmed, case-insensitive) write `ARES_REASONING_EFFORT`;
+  `off`/`none`/`unset`/`""` (and an omitted `level`) delete the key; anything else is an error. Persists via
+  `PersistSettings`; with an active session it writes a `thinking_level_change` entry to the active branch
+  (an empty level when unset). Reply: `{level, session_entry}` (`level` normalized, `""` when unset; `false`
+  without an active session; on a session entry write failure — `success:false`, like `set_model`).
+- `compact {instructions?}` — synchronous compaction of the current session history (an active session is
+  required; `instructions` is optional, trimmed). Reply: `{summary, tokens_before, tokens_after,
+  removed_messages, kept_messages, first_kept_id}`.
+- `clone {}` — a copy of the current session (`CloneSession`: the whole active branch, title `<source>
+  (clone)`, no task/parent) becomes the new current session; reply `{session_id, title}`. An empty session
+  (no entries on the active branch) is a localized `rpc.error.emptySession` error (no raw storage error).
+- `fork {entry_id}` — the current session's branch up to `entry_id` (`ForkSession`: `entry_id` is required;
+  title `<source> (fork)`) becomes the new current session; reply `{session_id, title}`. An empty session is
+  `rpc.error.emptySession`, an `entry_id` not on the active branch is `rpc.error.entryNotFound` (localized
+  errors, no raw storage error).
+- `shutdown {}` — stop the current turn and terminate the process.
+
+While a streaming `prompt` turn is running, `set_model`, `set_thinking_level`, `compact`, `clone`, `fork` and
+`prompt` reply `busy` (argument and active-session validation runs before the busy check, so a malformed
+request may still get a validation error); `get_state`, `get_messages`, `abort` and `shutdown` are allowed.
+Command errors are redacted (`security.Redact`), URLs in replies are masked (`security.MaskURL`).
+
+### Run flags: `--continue`, `--name`, `--fork`, `--no-session`
+Additional `ares run` flags (flags with a value accept both `--flag value` and `--flag=value`). Flag conflicts
+are checked before `--name` value validation (e.g. `--name "" --session x` reports the conflict, not a value
+error):
+- `--continue` — continue the most recently updated primary-role session (the first matching one in
+  `ListSessions`); conflicts with `--session`; an error when there is no primary-role session. No new task is
+  created; the session's task is continued.
+- `--name <title>` — the title of a new session or clone (and of the new task): trimmed, an empty value is an
+  error, secrets redacted (`security.Redact`), cut to 200 runes; conflicts with `--session` and `--continue`,
+  works with `--fork` (sets the clone's title).
+- `--fork <session-id>` — clone a primary-role session (`CloneSession`, the whole active branch) and run the
+  turn in the clone with a new task (`--project` is attached to the clone's task; `--task-file` works; the
+  source session stays unchanged); the task text and `--task-file` are validated before cloning, so a failed
+  invocation (a missing/unreadable `--task-file`; an empty `--task-file` with no positional clarification →
+  error) creates no clone; an empty primary-role session (no
+  entries) is `cli.error.emptySession`; conflicts with `--session` and `--continue`; an unknown session or a
+  session of another role is an error.
+- `--no-session` — ephemeral run: no session, task, messages or usage are written to storage (an in-memory
+  session with an empty id and the primary role, empty history, no auto-compaction, message/usage writes
+  disabled, outcome `SessionID` empty; delegated subagents, if invoked, still create their child sessions in
+  storage with an empty `parent_session_id`). In text mode the banner shows `-` instead of the session id and
+  title, and no usage summary is printed; in `--mode json` the `session` line has an empty `id`/`title`/
+  `timestamp` and the primary role. Conflicts with `--session`, `--continue`, `--fork`, `--name`. An
+  empty/whitespace task text (including an empty `--task-file`) is `cli.error.taskRequired`.
+  `--no-session` creates no task, so `task_current`/task projects do not appear in the prompt.
 
 ### Fullscreen TUI (pi-style)
 Enabled automatically on a real terminal (alt-screen, raw mode, hidden cursor, bracketed paste); pipes, files
@@ -1457,11 +1644,14 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   `models.json`, the same `PersistSettings` transaction writes `AI_API_KEY` and deletes the `ARES_API_KEY`
   alias; providers without `apiKey` and the "custom…" input leave the key unchanged. When a session is
   active, the applied model (an argument or a picker
-  choice) is also recorded in the session's active branch as a `model_change` (provider, model and base URL
-  from the applied settings; a recording error is shown but does not roll back the global setting). If
+  choice) is also recorded in the session's active branch as a `model_change` with the resolved primary-role
+  values (`Roles.PrimaryRole()`): provider, model and base URL — including the provider default base URL and a
+  role-level base URL from env/roles.json (a recording error is shown but does not roll back the global
+  setting). If
   `models.json` fails to load, a localized error is shown and the menus work on built-in presets. In
   line mode `/model <arg>` applies the same way (on the loaded list, with the same role
-  override warning and the `model_change` recording when a session is active; a `models.json` load error is
+  override warning and the `model_change` recording when a session is active, with the same resolved
+  primary-role values; a `models.json` load error is
   printed and built-in presets are used), and `/model` without an
   argument prints the current model.
 - **`/thinking [low|medium|high|off]`**: without an argument (fullscreen mode) — a picker "(unset) / low /

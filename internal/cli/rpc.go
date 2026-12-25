@@ -4,24 +4,35 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
 
 	"ares/internal/agent"
 	"ares/internal/app"
+	"ares/internal/config"
 	"ares/internal/i18n"
+	"ares/internal/llm"
 	"ares/internal/security"
 )
 
 // rpcRequest — входная запись RPC-протокола (`ares rpc`): один JSON-объект на строку.
 type rpcRequest struct {
-	ID      string `json:"id,omitempty"`
-	Type    string `json:"type"`
-	Message string `json:"message,omitempty"`
-	Title   string `json:"title,omitempty"`
+	ID           string  `json:"id,omitempty"`
+	Type         string  `json:"type"`
+	Message      string  `json:"message,omitempty"`
+	Title        string  `json:"title,omitempty"`
+	Model        string  `json:"model,omitempty"`
+	Provider     *string `json:"provider,omitempty"`
+	BaseURL      *string `json:"base_url,omitempty"`
+	Level        string  `json:"level,omitempty"`
+	Instructions string  `json:"instructions,omitempty"`
+	SessionID    string  `json:"session_id,omitempty"`
+	EntryID      string  `json:"entry_id,omitempty"`
 }
 
 // rpcResponse — ответ RPC-протокола. События агента идут отдельными строками (AgentEvent, без id).
@@ -35,17 +46,17 @@ type rpcResponse struct {
 }
 
 type rpcState struct {
-	SessionID   string `json:"session_id"`
-	Title       string `json:"title"`
-	Model       string `json:"model"`
-	Provider    string `json:"provider"`
-	Workspace   string `json:"workspace"`
-	IsStreaming bool   `json:"is_streaming"`
+	SessionID       string `json:"session_id"`
+	Title           string `json:"title"`
+	Model           string `json:"model"`
+	Provider        string `json:"provider"`
+	ReasoningEffort string `json:"reasoning_effort"`
+	Workspace       string `json:"workspace"`
+	IsStreaming     bool   `json:"is_streaming"`
 }
 
 type rpcServer struct {
 	rt       *app.Runtime
-	system   *agent.AgentSystem
 	projects []string
 	out      io.Writer
 	writeMu  sync.Mutex
@@ -88,13 +99,280 @@ func (s *rpcServer) state() rpcState {
 		}
 	}
 	return rpcState{
-		SessionID:   sessionID,
-		Title:       title,
-		Model:       primaryRole.Model,
-		Provider:    primaryRole.Provider,
-		Workspace:   s.rt.Workspace,
-		IsStreaming: streaming,
+		SessionID:       sessionID,
+		Title:           title,
+		Model:           primaryRole.Model,
+		Provider:        primaryRole.Provider,
+		ReasoningEffort: primaryRole.ReasoningEffort,
+		Workspace:       s.rt.Workspace,
+		IsStreaming:     streaming,
 	}
+}
+
+// currentSessionID возвращает id текущей сессии RPC (под mu).
+func (s *rpcServer) currentSessionID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessionID
+}
+
+// setSessionID переключает текущую сессию RPC (под mu).
+func (s *rpcServer) setSessionID(id string) {
+	s.mu.Lock()
+	s.sessionID = id
+	s.mu.Unlock()
+}
+
+// busy сообщает, идёт ли сейчас потоковый ход prompt.
+func (s *rpcServer) busy() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.streaming
+}
+
+// validBaseURL проверяет http(s)-URL с хостом и убирает завершающие слэши.
+func validBaseURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", errors.New(t("rpc.error.baseURL"))
+	}
+	return strings.TrimRight(raw, "/"), nil
+}
+
+// handleSetModel — set_model {provider?, model, base_url?}: глобальные настройки через
+// PersistSettings; при активной сессии дописывает model_change в её активную ветку.
+// Если запись в сессию не удалась, глобальные настройки уже сохранены — ответ success:false
+// с текстом ошибки записи (клиент может повторить/продолжить работу).
+func (s *rpcServer) handleSetModel(req rpcRequest) {
+	model := strings.TrimSpace(req.Model)
+	if model == "" {
+		s.respond(req, false, nil, t("rpc.error.modelRequired"))
+		return
+	}
+	updates := map[string]string{"ARES_MODEL": model}
+	var deletes []string
+	if req.Provider != nil {
+		provider := strings.ToLower(strings.TrimSpace(*req.Provider))
+		if !config.ValidProvider(provider) {
+			s.respond(req, false, nil, t("rpc.error.provider", *req.Provider))
+			return
+		}
+		updates["ARES_PROVIDER"] = provider
+	}
+	if req.BaseURL != nil {
+		raw := strings.TrimSpace(*req.BaseURL)
+		if raw == "" {
+			deletes = append(deletes, "ARES_BASE_URL")
+		} else {
+			normalized, err := validBaseURL(raw)
+			if err != nil {
+				s.respond(req, false, nil, err.Error())
+				return
+			}
+			updates["ARES_BASE_URL"] = normalized
+		}
+	}
+	if s.busy() {
+		s.respond(req, false, nil, "busy")
+		return
+	}
+	if err := s.rt.PersistSettings(updates, deletes); err != nil {
+		s.respond(req, false, nil, security.Redact(err.Error()))
+		return
+	}
+	// Эффективная конфигурация primary-роли: Config.BaseURL всегда дефолтится в deepseek,
+	// а роль резолвит дефолт провайдера (anthropic) или role-level base URL из env/roles.json.
+	provider, baseURL := s.rt.Config.Provider, s.rt.Config.BaseURL
+	if pc := s.rt.Roles.PrimaryRole(); pc != nil {
+		provider, baseURL = pc.Provider, pc.BaseURL
+	}
+	sessionEntry := false
+	if sid := s.currentSessionID(); sid != "" {
+		if _, err := s.rt.Storage.AddModelChange(sid, provider, model, baseURL); err != nil {
+			s.respond(req, false, nil, security.Redact(err.Error()))
+			return
+		}
+		sessionEntry = true
+	}
+	s.respond(req, true, map[string]any{
+		"provider":      provider,
+		"model":         model,
+		"base_url":      security.MaskURL(baseURL),
+		"session_entry": sessionEntry,
+	}, "")
+}
+
+// handleSetThinkingLevel — set_thinking_level {level}: low/medium/high задают
+// ARES_REASONING_EFFORT, off/none/unset/пусто удаляют ключ (уровень сессии "").
+func (s *rpcServer) handleSetThinkingLevel(req rpcRequest) {
+	raw := strings.ToLower(strings.TrimSpace(req.Level))
+	updates := map[string]string{}
+	var deletes []string
+	normalized := ""
+	switch raw {
+	case "low", "medium", "high":
+		updates["ARES_REASONING_EFFORT"] = raw
+		normalized = raw
+	case "off", "none", "unset", "":
+		deletes = append(deletes, "ARES_REASONING_EFFORT")
+	default:
+		s.respond(req, false, nil, t("rpc.error.level", req.Level))
+		return
+	}
+	if s.busy() {
+		s.respond(req, false, nil, "busy")
+		return
+	}
+	if err := s.rt.PersistSettings(updates, deletes); err != nil {
+		s.respond(req, false, nil, security.Redact(err.Error()))
+		return
+	}
+	sessionEntry := false
+	if sid := s.currentSessionID(); sid != "" {
+		if _, err := s.rt.Storage.AddThinkingLevelChange(sid, normalized); err != nil {
+			s.respond(req, false, nil, security.Redact(err.Error()))
+			return
+		}
+		sessionEntry = true
+	}
+	s.respond(req, true, map[string]any{"level": normalized, "session_entry": sessionEntry}, "")
+}
+
+// handleCompact — compact {instructions?}: сжатие истории текущей сессии (синхронно).
+func (s *rpcServer) handleCompact(req rpcRequest) {
+	sid := s.currentSessionID()
+	if sid == "" {
+		s.respond(req, false, nil, t("rpc.error.noSession"))
+		return
+	}
+	if s.busy() {
+		s.respond(req, false, nil, "busy")
+		return
+	}
+	system, err := s.rt.NewAgentSystem(nil)
+	if err != nil {
+		s.respond(req, false, nil, security.Redact(err.Error()))
+		return
+	}
+	result, err := system.CompactSession(context.Background(), sid, strings.TrimSpace(req.Instructions))
+	if err != nil {
+		s.respond(req, false, nil, security.Redact(err.Error()))
+		return
+	}
+	s.respond(req, true, map[string]any{
+		"summary":          result.Summary,
+		"tokens_before":    result.TokensBefore,
+		"tokens_after":     result.TokensAfter,
+		"removed_messages": result.RemovedMessages,
+		"kept_messages":    result.KeptMessages,
+		"first_kept_id":    result.FirstKeptID,
+	}, "")
+}
+
+// handleGetMessages — get_messages {session_id?}: сообщения текущей или указанной сессии.
+func (s *rpcServer) handleGetMessages(req rpcRequest) {
+	target := strings.TrimSpace(req.SessionID)
+	if target == "" {
+		target = s.currentSessionID()
+	}
+	if target == "" {
+		s.respond(req, false, nil, t("rpc.error.noSession"))
+		return
+	}
+	sess, err := s.rt.Storage.GetSession(target)
+	if err != nil {
+		s.respond(req, false, nil, security.Redact(err.Error()))
+		return
+	}
+	if sess == nil {
+		s.respond(req, false, nil, t("cli.error.sessionNotFound", target))
+		return
+	}
+	messages, err := s.rt.Storage.GetMessages(target)
+	if err != nil {
+		s.respond(req, false, nil, security.Redact(err.Error()))
+		return
+	}
+	if messages == nil {
+		messages = []llm.Message{}
+	}
+	s.respond(req, true, map[string]any{"session_id": target, "messages": messages}, "")
+}
+
+// handleClone — clone {}: копия текущей сессии становится текущей.
+func (s *rpcServer) handleClone(req rpcRequest) {
+	sid := s.currentSessionID()
+	if sid == "" {
+		s.respond(req, false, nil, t("rpc.error.noSession"))
+		return
+	}
+	if s.busy() {
+		s.respond(req, false, nil, "busy")
+		return
+	}
+	// Предпроверка ветки: локальные ошибки хранилища вместо нелокализованного текста.
+	branch, err := s.rt.Storage.GetBranchEntries(sid)
+	if err != nil {
+		s.respond(req, false, nil, security.Redact(err.Error()))
+		return
+	}
+	if len(branch) == 0 {
+		s.respond(req, false, nil, t("rpc.error.emptySession"))
+		return
+	}
+	cloned, err := s.rt.Storage.CloneSession(sid, "")
+	if err != nil {
+		s.respond(req, false, nil, security.Redact(err.Error()))
+		return
+	}
+	s.setSessionID(cloned.ID)
+	s.respond(req, true, map[string]any{"session_id": cloned.ID, "title": cloned.Title}, "")
+}
+
+// handleFork — fork {entry_id}: ветка текущей сессии до entry_id становится новой текущей.
+func (s *rpcServer) handleFork(req rpcRequest) {
+	sid := s.currentSessionID()
+	if sid == "" {
+		s.respond(req, false, nil, t("rpc.error.noSession"))
+		return
+	}
+	entryID := strings.TrimSpace(req.EntryID)
+	if entryID == "" {
+		s.respond(req, false, nil, t("rpc.error.entryRequired"))
+		return
+	}
+	if s.busy() {
+		s.respond(req, false, nil, "busy")
+		return
+	}
+	branch, err := s.rt.Storage.GetBranchEntries(sid)
+	if err != nil {
+		s.respond(req, false, nil, security.Redact(err.Error()))
+		return
+	}
+	if len(branch) == 0 {
+		s.respond(req, false, nil, t("rpc.error.emptySession"))
+		return
+	}
+	found := false
+	for _, e := range branch {
+		if e.ID == entryID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		s.respond(req, false, nil, t("rpc.error.entryNotFound", entryID))
+		return
+	}
+	forked, err := s.rt.Storage.ForkSession(sid, entryID, "")
+	if err != nil {
+		s.respond(req, false, nil, security.Redact(err.Error()))
+		return
+	}
+	s.setSessionID(forked.ID)
+	s.respond(req, true, map[string]any{"session_id": forked.ID, "title": forked.Title}, "")
 }
 
 // sessionTitle нормализует заголовок как web UI: trim, локальный дефолт, редакция секретов, лимит.
@@ -188,8 +466,12 @@ func (s *rpcServer) handlePrompt(req rpcRequest) {
 		if len(s.projects) > 0 {
 			projectOverride = s.projects
 		}
-		prep, err := s.rt.PrepareRun(sessionID, req.Message, "manual", "", title, projectOverride)
-		if err != nil {
+		// Новый AgentSystem на каждый ход: set_model/set_thinking_level применяются со следующего prompt
+		// (PersistSettings пересобирает Roles/Config; старый system держал бы прежние роли и LLM-клиенты).
+		system, sysErr := s.rt.NewAgentSystem(s.emit)
+		if sysErr != nil {
+			resp.Error = security.Redact(sysErr.Error())
+		} else if prep, err := s.rt.PrepareRun(sessionID, req.Message, "manual", "", title, projectOverride); err != nil {
 			resp.Error = security.Redact(err.Error())
 		} else {
 			s.mu.Lock()
@@ -197,7 +479,7 @@ func (s *rpcServer) handlePrompt(req rpcRequest) {
 				s.sessionID = prep.Session.ID
 			}
 			s.mu.Unlock()
-			outcome, runErr := s.system.Run(ctx, agent.RoleName(s.rt.Primary), prep.Input, agent.RunOptions{SessionID: prep.Session.ID})
+			outcome, runErr := system.Run(ctx, agent.RoleName(s.rt.Primary), prep.Input, agent.RunOptions{SessionID: prep.Session.ID})
 			if runErr != nil {
 				resp.Error = security.Redact(runErr.Error())
 			} else {
@@ -241,6 +523,18 @@ func (s *rpcServer) handleLine(line string) bool {
 		s.respond(req, true, s.state(), "")
 	case "new_session":
 		s.handleNewSession(req)
+	case "set_model":
+		s.handleSetModel(req)
+	case "set_thinking_level":
+		s.handleSetThinkingLevel(req)
+	case "compact":
+		s.handleCompact(req)
+	case "get_messages":
+		s.handleGetMessages(req)
+	case "clone":
+		s.handleClone(req)
+	case "fork":
+		s.handleFork(req)
 	case "shutdown":
 		s.stopTurn()
 		s.respond(req, true, map[string]any{}, "")
@@ -359,11 +653,9 @@ func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, std
 	}
 
 	server := &rpcServer{rt: rt, projects: projectFlags, out: stdout, sessionID: sessionID}
-	agentSystem, err := rt.NewAgentSystem(server.emit)
-	if err != nil {
+	if _, err := rt.NewAgentSystem(server.emit); err != nil {
 		return fail(security.Redact(err.Error()))
 	}
-	server.system = agentSystem
 
 	reader := bufio.NewReader(stdin)
 	for {

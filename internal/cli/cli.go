@@ -175,6 +175,8 @@ func printEvent(event agent.AgentEvent) {
 
 func runHeadless(rest []string, rootDir, settingsDir string) int {
 	var sessionID, modelFlag, providerFlag, workspaceFlag, taskFileFlag string
+	var nameFlag, forkID string
+	var continueFlag, noSessionFlag, nameSet bool
 	mode := "text"
 	projectFlags := []string{}
 	taskParts := []string{}
@@ -223,6 +225,35 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 			sessionID = strings.TrimPrefix(arg, "--session=")
 			if sessionID == "" {
 				return fail(t("cli.error.sessionMissing"))
+			}
+		case arg == "--continue":
+			continueFlag = true
+		case arg == "--no-session":
+			noSessionFlag = true
+		case arg == "--name":
+			// Пустое значение проверяется после конфликтных флагов (--name + --session даёт конфликт).
+			if i+1 >= len(rest) {
+				return fail(t("cli.error.flagValue", "--name"))
+			}
+			i++
+			nameFlag = rest[i]
+			nameSet = true
+		case strings.HasPrefix(arg, "--name="):
+			nameFlag = strings.TrimPrefix(arg, "--name=")
+			nameSet = true
+		case arg == "--fork":
+			v, ok := needValue("--fork")
+			if !ok {
+				return 1
+			}
+			forkID = strings.TrimSpace(v)
+			if forkID == "" {
+				return fail(t("cli.error.flagValue", "--fork"))
+			}
+		case strings.HasPrefix(arg, "--fork="):
+			forkID = strings.TrimSpace(strings.TrimPrefix(arg, "--fork="))
+			if forkID == "" {
+				return fail(t("cli.error.flagValue", "--fork"))
 			}
 		case arg == "--model":
 			v, ok := needValue("--model")
@@ -302,6 +333,46 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 			taskParts = append(taskParts, arg)
 		}
 	}
+	conflict := func(a, b string) int {
+		return fail(t("cli.error.conflict", a, b))
+	}
+	if continueFlag && sessionID != "" {
+		return conflict("--continue", "--session")
+	}
+	if forkID != "" && sessionID != "" {
+		return conflict("--fork", "--session")
+	}
+	if forkID != "" && continueFlag {
+		return conflict("--fork", "--continue")
+	}
+	if nameSet {
+		if sessionID != "" {
+			return conflict("--name", "--session")
+		}
+		if continueFlag {
+			return conflict("--name", "--continue")
+		}
+	}
+	if noSessionFlag {
+		switch {
+		case sessionID != "":
+			return conflict("--no-session", "--session")
+		case continueFlag:
+			return conflict("--no-session", "--continue")
+		case forkID != "":
+			return conflict("--no-session", "--fork")
+		case nameSet:
+			return conflict("--no-session", "--name")
+		}
+	}
+	nameTitle := ""
+	if nameSet {
+		nameFlag = strings.TrimSpace(nameFlag)
+		if nameFlag == "" {
+			return fail(t("cli.error.flagValue", "--name"))
+		}
+		nameTitle = fsutil.CutRunes(security.Redact(nameFlag), maxSessionTitleLen)
+	}
 	positionalTask := strings.TrimSpace(strings.Join(taskParts, " "))
 	if positionalTask == "" && taskFileFlag == "" {
 		return fail(t("cli.error.taskRequired"))
@@ -327,6 +398,24 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		return 1
 	}
 
+	// --continue: последняя обновлённая сессия основной роли (ListSessions уже новые первыми).
+	if continueFlag {
+		sessions, err := rt.Storage.ListSessions()
+		if err != nil {
+			return failRole(security.Redact(err.Error()))
+		}
+		found := ""
+		for _, sess := range sessions {
+			if sess.Role == rt.Primary {
+				found = sess.ID
+				break
+			}
+		}
+		if found == "" {
+			return failRole(t("cli.error.continueNone", rt.Primary))
+		}
+		sessionID = found
+	}
 	// Текст задачи: --task-file (+ позиционный <task> как уточнение) или позиционный <task>.
 	taskText := positionalTask
 	source := "manual"
@@ -348,19 +437,61 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		sourceRef = taskPath
 	}
 	safeTaskText := security.Redact(taskText)
+	if noSessionFlag && strings.TrimSpace(safeTaskText) == "" {
+		return fail(t("cli.error.taskRequired"))
+	}
+	// --fork: клон исходной сессии становится новой сессией запуска (своя задача, --project работают).
+	// Клонируем только после чтения задачи, чтобы ошибка чтения/пустая задача не оставила orphan-клон.
+	if forkID != "" {
+		if strings.TrimSpace(safeTaskText) == "" {
+			return failRole(t("cli.error.taskRequired"))
+		}
+		src, err := rt.Storage.GetSession(forkID)
+		if err != nil {
+			return failRole(security.Redact(err.Error()))
+		}
+		if src == nil {
+			return failRole(t("cli.error.sessionNotFound", forkID))
+		}
+		if src.Role != rt.Primary {
+			return failRole(t("cli.error.sessionRole", src.ID, src.Role, rt.Primary))
+		}
+		branch, err := rt.Storage.GetBranchEntries(forkID)
+		if err != nil {
+			return failRole(security.Redact(err.Error()))
+		}
+		if len(branch) == 0 {
+			return failRole(t("cli.error.emptySession"))
+		}
+		cloned, err := rt.Storage.CloneSession(forkID, nameTitle)
+		if err != nil {
+			return failRole(security.Redact(err.Error()))
+		}
+		sessionID = cloned.ID
+	}
 	title := ""
-	if strings.TrimSpace(safeTaskText) != "" {
+	if nameTitle != "" {
+		title = nameTitle
+	} else if strings.TrimSpace(safeTaskText) != "" {
 		title = agent.MakeSessionTitle(safeTaskText, 60)
 	}
 	var projectOverride []string
 	if len(projectFlags) > 0 {
 		projectOverride = projectFlags
 	}
-	prep, err := rt.PrepareRun(sessionID, safeTaskText, source, sourceRef, title, projectOverride)
-	if err != nil {
-		return failRole(security.Redact(err.Error()))
+	var session *storage.Session
+	input := safeTaskText
+	if noSessionFlag {
+		// Эфемерный прогон: ни сессии, ни задачи в хранилище не создаём.
+		session = &storage.Session{Role: rt.Primary}
+	} else {
+		prep, err := rt.PrepareRun(sessionID, safeTaskText, source, sourceRef, title, projectOverride)
+		if err != nil {
+			return failRole(security.Redact(err.Error()))
+		}
+		session = prep.Session
+		input = prep.Input
 	}
-	session := prep.Session
 
 	eventHandler := printEvent
 	sawPrimaryError := false
@@ -382,17 +513,21 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 			Type: "session", ID: session.ID, Title: session.Title, Role: session.Role, Timestamp: session.CreatedAt,
 		})
 	} else {
+		displayID, displayTitle := session.ID, session.Title
+		if noSessionFlag {
+			displayID, displayTitle = "-", "-"
+		}
 		modelParts := make([]string, 0, len(rt.Roles.Order))
 		for _, name := range rt.Roles.Order {
 			modelParts = append(modelParts, fmt.Sprintf("%s=%s", name, rt.Roles.Role(name).Model))
 		}
 		fmt.Printf(t("cli.banner")+"\n",
-			session.ID, session.Title, rt.Primary, primaryRole.Provider, primaryRole.Model, rt.Workspace, strings.Join(modelParts, ", "),
+			displayID, displayTitle, rt.Primary, primaryRole.Provider, primaryRole.Model, rt.Workspace, strings.Join(modelParts, ", "),
 		)
 	}
 
-	outcome, err := system.Run(context.Background(), primaryRoleName, prep.Input, agent.RunOptions{SessionID: session.ID})
-	if !jsonMode && err == nil && outcome != nil {
+	outcome, err := system.Run(context.Background(), primaryRoleName, input, agent.RunOptions{SessionID: session.ID, Ephemeral: noSessionFlag})
+	if !jsonMode && !noSessionFlag && err == nil && outcome != nil {
 		if stats, statsErr := rt.Storage.UsageStats(session.ID); statsErr == nil {
 			fmt.Println(formatUsageSummary(stats))
 		}
