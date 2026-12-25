@@ -206,8 +206,10 @@ func TestFullscreenPromptTemplate(t *testing.T) {
 	}
 }
 
-// TestFullscreenEnterAppliesSuggestion: Enter при открытом попапе применяет
-// подсказку, а не отправляет сообщение.
+// TestFullscreenEnterAppliesSuggestion: Enter при открытом попапе с командой,
+// требующей аргумент (/task, Immediate=false), подставляет текст, а не
+// отправляет сообщение и не выполняет команду; Esc закрывает попап, и Enter
+// отправляет набранный текст как команду.
 func TestFullscreenEnterAppliesSuggestion(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
@@ -223,10 +225,14 @@ func TestFullscreenEnterAppliesSuggestion(t *testing.T) {
 		})
 	}()
 	waitOutput(t, tr, "ARES dev", 3*time.Second)
-	feed(t, pw, "/hel")
-	waitOutput(t, tr, "show this help", 3*time.Second)
-	feed(t, pw, "\r") // Enter применяет подсказку «/help »
-	waitOutput(t, tr, "› /help ", 3*time.Second)
+	feed(t, pw, "/ta")
+	waitOutput(t, tr, "link a tracker task to the session", 3*time.Second)
+	feed(t, pw, "\r") // Enter применяет подсказку «/task » (не Immediate)
+	waitOutput(t, tr, "› /task ", 3*time.Second)
+	time.Sleep(80 * time.Millisecond)
+	if strings.Contains(tr.out.String(), "usage: /task") {
+		t.Error("/task выполнился при выборе из попапа (ожидалась только подстановка)")
+	}
 	// Сообщение не отправлено: сессия только стартовая, сообщений нет.
 	store := storage.New(dataDir)
 	sessions, _ := store.ListSessions()

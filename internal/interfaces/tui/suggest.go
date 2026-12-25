@@ -15,34 +15,39 @@ type CommandSpec struct {
 	Usage   string
 	DescKey string
 	Desc    string // готовое описание (если DescKey пуст)
+	// Immediate — выбор команды в попапе по Enter сразу выполняет её без
+	// аргументов, если её вызов открывает диалог/меню/info. Команды с побочным
+	// эффектом или выходом (clone/compact/export/copy/quit), команды с
+	// обязательным аргументом и шаблоны — false: Enter лишь подставляет текст.
+	Immediate bool
 }
 
 // commandSpecs — реестр слеш-команд в порядке показа.
 var commandSpecs = []CommandSpec{
-	{Name: "help", Usage: "/help", DescKey: "tui.cmd.help.desc"},
-	{Name: "new", Usage: "/new", DescKey: "tui.cmd.new.desc"},
-	{Name: "sessions", Usage: "/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id>", DescKey: "tui.cmd.sessions.desc"},
-	{Name: "fork", Usage: "/fork", DescKey: "tui.cmd.fork.desc"},
+	{Name: "help", Usage: "/help", DescKey: "tui.cmd.help.desc", Immediate: true},
+	{Name: "new", Usage: "/new", DescKey: "tui.cmd.new.desc", Immediate: true},
+	{Name: "sessions", Usage: "/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id>", DescKey: "tui.cmd.sessions.desc", Immediate: true},
+	{Name: "fork", Usage: "/fork", DescKey: "tui.cmd.fork.desc", Immediate: true},
 	{Name: "clone", Usage: "/clone", DescKey: "tui.cmd.clone.desc"},
 	{Name: "compact", Usage: "/compact [instructions]", DescKey: "tui.cmd.compact.desc"},
-	{Name: "tree", Usage: "/tree", DescKey: "tui.cmd.tree.desc"},
-	{Name: "knowledge", Usage: "/knowledge [query]", DescKey: "tui.cmd.knowledge.desc"},
-	{Name: "projects", Usage: "/projects", DescKey: "tui.cmd.projects.desc"},
-	{Name: "project", Usage: "/project [name|none]", DescKey: "tui.cmd.project.desc"},
-	{Name: "workspace", Usage: "/workspace [add|rm <dir>]", DescKey: "tui.cmd.workspace.desc"},
-	{Name: "favorite", Usage: "/favorite [add|rm <dir>]", DescKey: "tui.cmd.favorite.desc"},
+	{Name: "tree", Usage: "/tree", DescKey: "tui.cmd.tree.desc", Immediate: true},
+	{Name: "knowledge", Usage: "/knowledge [query]", DescKey: "tui.cmd.knowledge.desc", Immediate: true},
+	{Name: "projects", Usage: "/projects", DescKey: "tui.cmd.projects.desc", Immediate: true},
+	{Name: "project", Usage: "/project [name|none]", DescKey: "tui.cmd.project.desc", Immediate: true},
+	{Name: "workspace", Usage: "/workspace [add|rm <dir>]", DescKey: "tui.cmd.workspace.desc", Immediate: true},
+	{Name: "favorite", Usage: "/favorite [add|rm <dir>]", DescKey: "tui.cmd.favorite.desc", Immediate: true},
 	{Name: "task", Usage: "/task <source> <ref> [title...]", DescKey: "tui.cmd.task.desc"},
-	{Name: "settings", Usage: "/settings", DescKey: "tui.cmd.settings.desc"},
-	{Name: "model", Usage: "/model [provider/model]", DescKey: "tui.cmd.model.desc"},
-	{Name: "thinking", Usage: "/thinking [minimal|low|medium|high|xhigh|max|off]", DescKey: "tui.cmd.thinking.desc"},
-	{Name: "login", Usage: "/login [provider]", DescKey: "tui.cmd.login.desc"},
-	{Name: "logout", Usage: "/logout", DescKey: "tui.cmd.logout.desc"},
-	{Name: "session", Usage: "/session [project <name|none>] [workspace add|rm <dir>]", DescKey: "tui.cmd.session.desc"},
-	{Name: "name", Usage: "/name [title]", DescKey: "tui.cmd.name.desc"},
+	{Name: "settings", Usage: "/settings", DescKey: "tui.cmd.settings.desc", Immediate: true},
+	{Name: "model", Usage: "/model [provider/model]", DescKey: "tui.cmd.model.desc", Immediate: true},
+	{Name: "thinking", Usage: "/thinking [minimal|low|medium|high|xhigh|max|off]", DescKey: "tui.cmd.thinking.desc", Immediate: true},
+	{Name: "login", Usage: "/login [provider]", DescKey: "tui.cmd.login.desc", Immediate: true},
+	{Name: "logout", Usage: "/logout", DescKey: "tui.cmd.logout.desc", Immediate: true},
+	{Name: "session", Usage: "/session [project <name|none>] [workspace add|rm <dir>]", DescKey: "tui.cmd.session.desc", Immediate: true},
+	{Name: "name", Usage: "/name [title]", DescKey: "tui.cmd.name.desc", Immediate: true},
 	{Name: "export", Usage: "/export [path]", DescKey: "tui.cmd.export.desc"},
 	{Name: "import", Usage: "/import <path>", DescKey: "tui.cmd.import.desc"},
 	{Name: "copy", Usage: "/copy", DescKey: "tui.cmd.copy.desc"},
-	{Name: "hotkeys", Usage: "/hotkeys", DescKey: "tui.cmd.hotkeys.desc"},
+	{Name: "hotkeys", Usage: "/hotkeys", DescKey: "tui.cmd.hotkeys.desc", Immediate: true},
 	{Name: "quit", Usage: "/quit", DescKey: "tui.cmd.quit.desc"},
 }
 
@@ -197,11 +202,12 @@ const suggestRows = 8
 
 // SuggestItem — строка попапа подсказок.
 type SuggestItem struct {
-	Apply   string // текст, подставляемый в редактор при принятии
-	Label   string // левая колонка
-	DescKey string // i18n-ключ описания (для команд)
-	Desc    string // готовая строка описания (для аргументов)
-	Usage   string // usage команды
+	Apply     string // текст, подставляемый в редактор при принятии
+	Label     string // левая колонка
+	DescKey   string // i18n-ключ описания (для команд)
+	Desc      string // готовая строка описания (для аргументов)
+	Usage     string // usage команды
+	Immediate bool   // Enter сразу выполняет команду (не только вставляет текст)
 }
 
 // ArgItem — кандидат аргумента команды: Value подставляется в редактор после
@@ -533,11 +539,12 @@ func (s *Suggest) buildCommandItems(cmds []CommandSpec) {
 	s.mode = suggestCommands
 	for _, c := range cmds {
 		s.items = append(s.items, SuggestItem{
-			Apply:   "/" + c.Name + " ",
-			Label:   "/" + c.Name,
-			DescKey: c.DescKey,
-			Desc:    c.Desc,
-			Usage:   c.Usage,
+			Apply:     "/" + c.Name + " ",
+			Label:     "/" + c.Name,
+			DescKey:   c.DescKey,
+			Desc:      c.Desc,
+			Usage:     c.Usage,
+			Immediate: c.Immediate,
 		})
 	}
 }

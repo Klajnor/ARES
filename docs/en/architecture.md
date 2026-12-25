@@ -160,8 +160,30 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (rune widths, SGR-aware `WordWrap`/`Truncate`/`PadRight`/`PadLeft`), `screen.go` (frame buffer +
     differential render, DEC 2026 sync output, full redraw on resize/Ctrl+L), `editor.go` (multiline editor,
     cursor, history, wrapped frame; `CursorOffset()` = rune offset from the text start including `\n` rows),
-    `suggest.go` (slash-command registry + popup + `/sessions`/`/knowledge` argument hints — argument
-    suggestions appear only after a non-empty prefix is typed; an empty argument shows no popup, so
+    `suggest.go` (slash-command registry + popup + `/sessions`/`/knowledge` argument hints —
+    `CommandSpec.Immediate` / `SuggestItem.Immediate` mark commands whose call without arguments is a
+    finished dialog/menu/info action that Enter executes right away; `Immediate: true` on help, new, sessions,
+    fork, tree, knowledge, projects, project, workspace, favorite, settings, model, thinking, login, logout,
+    session, name, hotkeys. Rationale: side-effect/exit commands (`quit`, `clone`, `compact`, `export`, `copy`)
+    stay non-immediate so an accidental short prefix (`/q`, `/cl`, `/e`, `/com`) cannot quit, clone, export or
+    compact; commands with a required argument (`task`, `import`) are non-immediate too (a command without a
+    *required* argument may still accept optional arguments; popup Enter runs it with no arguments);
+    `buildCommandItems` copies the flag into `SuggestItem`; `templateSpecs` leaves `Immediate=false` (templates
+    may need arguments), argument and `@file` items are never immediate; `applySuggestEnter` in `app.go`: popup Enter → selected item with `Immediate` →
+    `ed.SetText(sanitizeInput(strings.TrimSpace(item.Apply)))`, `updateSuggest()`, `submit()` (command runs
+    via the normal path: history without the trailing space, busy handling while a turn runs, editor/popup
+    cleared, `runCommand`/dialog; non-immediate item → `applySuggest()` text insertion only; Tab still calls
+    `applySuggest()` only). Tests: `internal/interfaces/tui/instant_commands_test.go`
+    (`TestImmediateCommandFlags` — flags table: immediate dialog/menu/info commands vs non-immediate
+    `task`/`import`/`quit`/`clone`/`compact`/`export`/`copy`, propagation through `buildCommandItems`,
+    argument and template items not immediate; `TestFullscreenInstantCommandsEnter` — `/` + Enter runs
+    `/help`, full `/settings` + Enter opens the settings menu, `/sett` + Enter opens the picker, `/ne` +
+    Enter opens the new-session confirm; `TestFullscreenNonImmediateTaskImport` — `/task` and `/import` insert
+    text and a second Enter shows the usage error; `TestFullscreenInstantCommandTab` — Tab
+    inserts text only, Enter then runs the dialog; `TestFullscreenInstantCommandBusyWhileRunning` — during a
+    running turn an immediate command shows the busy status and keeps the input), reworked
+    `TestFullscreenEnterAppliesSuggestion` (around `/task`); argument suggestions appear only after a
+    non-empty prefix is typed; an empty argument shows no popup, so
     `/sessions ` + Enter opens the picker; `suggestFiles` mode: `Update` delegates
     to `UpdateAt(text, cursor, argFn, files)` with a lazily called `files` provider — only when the cursor is
     inside a token starting with `@` at a whitespace boundary (the token start scans back to whitespace; the
@@ -1170,8 +1192,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     from `displayVersion(buildinfo.Version)`: trimmed; empty → `dev`; starts with a digit → `v` + value;
     starts with `v`/`V` → as-is (no double `v`), so a release build shows `ARES v0.0.0.23` and an untagged
     build `ARES dev`; transcript viewport (PgUp/PgDn, follow-tail, prompt panel sticky to the bottom),
-    slash-command suggestion popup above the editor (prefix + fuzzy subsequence, up to 8 rows with scroll,
-    Enter/Tab accept — Enter with an open popup applies the suggestion instead of sending), argument hints
+    slash-command suggestion popup above the editor (prefix + fuzzy subsequence, up to 8 rows with scroll;
+    Tab completes the text; Enter on a no-argument `Immediate` command executes it at once, otherwise Enter
+    inserts the suggestion into the editor), argument hints
     (sessions for `/sessions <id>` and notes for `/knowledge` as `ArgItem` labels/descriptions, otherwise the command
     usage line), 6-line-max multiline editor
     (1..6 rows, inner scroll, horizontal shift, inverse cursor, visible height additionally capped by the

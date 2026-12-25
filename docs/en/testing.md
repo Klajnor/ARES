@@ -115,7 +115,8 @@ Leave → helper editor → Enter round-trip `activeReads()` is 0 and no new rea
 after return; `TestFullscreenExternalEditorBusyAndDialog` — busy status during a turn, open dialog
 ignores Ctrl+G), term decoder demand tests (`decoder_demand_test.go`, `TestDecoderLoneEscThenInput`),
 render blocks/markdown/spinner, app smoke on 100x30 memTerminal with
-fakeLLM, Enter accepts a suggestion instead of sending, Ctrl+C cancels a turn and the app stays alive,
+fakeLLM, `TestFullscreenEnterAppliesSuggestion` (reworked around `/task`: Enter on the popup inserts the
+non-immediate command text instead of sending), Ctrl+C cancels a turn and the app stays alive,
 line mode on non-TTY; stage 2b: dialog select navigation/filter/scroll/accept/cancel/empty list, confirm
 button toggle + y/n + Esc, info scroll/close, overlay centering/border/width/height incl. 30x10 with every
 line exactly frame-wide, app-level /sessions picker → actions menu, /sessions <id> primary-only switch, /help + Esc (typing never reaches
@@ -504,6 +505,22 @@ after a message, `/new` fresh active session with auto-title), `TestLineModeAuto
 `TestLineModeEmptyCloneLocalizedRussian`, `TestAllBuiltinCommandsImplemented` (all 25 built-in commands are
 handled in both fullscreen and line mode — no "Unknown command", no stubs; `/use` and `/resume` answer with
 the merged hint).
+TUI instant commands (`internal/interfaces/tui/instant_commands_test.go`): `TestImmediateCommandFlags`
+(`Immediate: true` exactly on the dialog/menu/info built-ins — help, new, sessions, fork, tree, knowledge,
+projects, project, workspace, favorite, settings, model, thinking, login, logout, session, name, hotkeys;
+non-immediate: `clone`, `compact`, `export`, `copy`, `quit` (side-effect/exit), `task` and `import` (need
+an argument), prompt templates and argument candidates/`@file` suggestions; `buildCommandItems` copies the
+flag), `TestFullscreenInstantCommandsEnter` (`/` + Enter runs `/help` and opens the info dialog; a full
+`/settings` + Enter opens the settings menu with one Enter; `/sett` + Enter opens the settings picker;
+`/ne` + Enter opens the new-session confirm), `TestFullscreenNonImmediateTaskImport` (`/task` and `/import`
+only insert text; the second Enter shows the usage error),
+`TestFullscreenSideEffectCommandsInsertOnly` (Enter on the `/cl`, `/com`, `/e`, `/c`, `/qu` popup
+suggestions only inserts `/clone `, `/compact `, `/export `, `/copy `, `/quit ` and does not run the
+command; the second Enter runs it, `/qu` keeps the app alive until the second Enter),
+`TestFullscreenInstantCommandTab` (Tab inserts `/settings ` into the editor — the `› /settings ` frame text
+is awaited directly, no sleep — and no Settings dialog opens; a following Enter opens it),
+`TestFullscreenInstantCommandBusyWhileRunning` (during a running turn an immediate command shows the busy
+status and keeps the input; after cancel it works).
 TUI session command consolidation (`internal/interfaces/tui/session_management_test.go`):
 `TestFullscreenSessionManagement` (`/session` action menu: Details, Rename (redact+200, empty error), Set
 project… picker, detach `(none)`, Add workspace…, Remove workspace… over explicit workspaces, no-workspaces
