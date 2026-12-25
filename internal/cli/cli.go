@@ -175,8 +175,9 @@ func printEvent(event agent.AgentEvent) {
 
 func runHeadless(rest []string, rootDir, settingsDir string) int {
 	var sessionID, modelFlag, providerFlag, workspaceFlag, taskFileFlag string
-	var nameFlag, forkID string
+	var nameFlag, forkID, sessionDirFlag string
 	var continueFlag, noSessionFlag, nameSet bool
+	var toolsFlag []string
 	mode := "text"
 	projectFlags := []string{}
 	taskParts := []string{}
@@ -288,6 +289,36 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 			if workspaceFlag == "" {
 				return fail(t("cli.error.flagValue", "--workspace"))
 			}
+		case arg == "--tools":
+			v, ok := needValue("--tools")
+			if !ok {
+				return 1
+			}
+			list, err := parseToolsList(v)
+			if err != nil {
+				return fail(err.Error())
+			}
+			toolsFlag = list
+		case strings.HasPrefix(arg, "--tools="):
+			list, err := parseToolsList(strings.TrimPrefix(arg, "--tools="))
+			if err != nil {
+				return fail(err.Error())
+			}
+			toolsFlag = list
+		case arg == "--session-dir":
+			v, ok := needValue("--session-dir")
+			if !ok {
+				return 1
+			}
+			sessionDirFlag = strings.TrimSpace(v)
+			if sessionDirFlag == "" {
+				return fail(t("cli.error.flagValue", "--session-dir"))
+			}
+		case strings.HasPrefix(arg, "--session-dir="):
+			sessionDirFlag = strings.TrimSpace(strings.TrimPrefix(arg, "--session-dir="))
+			if sessionDirFlag == "" {
+				return fail(t("cli.error.flagValue", "--session-dir"))
+			}
 		case arg == "--task-file":
 			v, ok := needValue("--task-file")
 			if !ok {
@@ -386,6 +417,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 	}
 	rt, primaryRole, err := buildRuntime(rootDir, settingsDir, runtimeParams{
 		Workspace: workspaceFlag, Projects: projectFlags, Model: modelFlag, Provider: providerFlag,
+		Tools: toolsFlag, SessionsDir: sessionDirFlag,
 		Stdin: os.Stdin, Stdout: wizardOut, Stderr: os.Stderr, Interactive: isTerminal(os.Stdin),
 	})
 	if err != nil {

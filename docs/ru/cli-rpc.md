@@ -85,9 +85,10 @@ powershell -File scripts/release.ps1            # следующий тег ре
 ```
 Флаги `run`: `--session <id>`, `--continue`, `--fork <id>`, `--name <title>`, `--no-session`,
 `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`, `--task-file <path>`, `--project <name>`
-(повторяемый), `--mode text|json` (`text` по умолчанию, `json` — события в JSONL-потоке); значения флагов
-принимаются и как `--flag value`, и как `--flag=value`. `ares rpc [--workspace <dir>] [--project <имя>]...
-[--session <id>] [--model <m>] [--provider openai|anthropic]` — JSONL RPC-режим
+(повторяемый), `--mode text|json` (`text` по умолчанию, `json` — события в JSONL-потоке), `--tools <list>`,
+`--session-dir <dir>`; значения флагов принимаются и как `--flag value`, и как `--flag=value`. `ares rpc
+[--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai|anthropic]
+[--tools <list>] [--session-dir <dir>]` — JSONL RPC-режим
 (`prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/
 `clone`/`fork`/`shutdown`; см. «RPC-режим (`ares rpc`)» ниже).
 Проекты: `ares projects add|list|show|remove`.
@@ -96,12 +97,15 @@ powershell -File scripts/release.ps1            # следующий тег ре
 [--project <имя>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`,
 `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
 `ares favorites add|remove|list [--json]`.
-TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--theme dark|light|mono]`; веб:
-`ares web [--port <n>] [--host <h>]` (по умолчанию `127.0.0.1:5887`; локальный интерфейс без авторизации).
+TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]... [--line] [--theme dark|light|mono]
+[--resume] [--tools <list>] [--session-dir <dir>]`; веб: `ares web [--port <n>] [--host <h>]
+[--workspace <dir>] [--project <имя>]... [--tools <list>] [--session-dir <dir>]` (по умолчанию
+`127.0.0.1:5887`; локальный интерфейс без авторизации). См. «Дополнительные флаги: `--tools`,
+`--session-dir`, `--resume`» ниже.
 
 ### RPC-режим (`ares rpc`)
-`ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai|anthropic]`
-держит долгоживущий JSONL-протокол на stdin/stdout: запрос — один JSON-объект на строку
+`ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai|anthropic]
+[--tools <list>] [--session-dir <dir>]` держит долгоживущий JSONL-протокол на stdin/stdout: запрос — один JSON-объект на строку
 (`{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}`),
 ответ — `{id?, type:"response", command, success, data?, error?}`; события агента идут отдельными
 JSON-строками. Новый `AgentSystem` создаётся на каждый `prompt`, поэтому `set_model`/`set_thinking_level`
@@ -175,4 +179,38 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   Несовместим с `--session`, `--continue`, `--fork`, `--name`. Пустой/пробельный текст задачи (включая
   пустой `--task-file`) — ошибка `cli.error.taskRequired`. `--no-session` не создаёт задачу, поэтому
   `task_current`/проекты задачи в промпт не попадают.
+
+### Дополнительные флаги: `--tools`, `--session-dir`, `--resume`
+
+Общие флаги `ares run`, `ares rpc`, `ares tui` и `ares web` (значения: `--flag value` или `--flag=value`):
+- `--tools <list>` — список имён зарегистрированных инструментов через запятую (принимаются встроенные,
+  интеграционные и MCP-имена; пробелы вокруг элементов обрезаются, дубли удаляются с сохранением первого
+  вхождения). Пустое значение или пустой элемент (`--tools=`, `shell_exec,`) — ошибка (`cli.error.flagValue`
+  с упоминанием `--tools`). Флаг ограничивает ТОЛЬКО инструменты основной роли: с `ToolsRestricted`
+  (in-memory) основная роль получает РОВНО перечисленные инструменты в ПОРЯДКЕ ИХ ПЕРЕЧИСЛЕНИЯ (не в
+  порядке реестра) с отключённым wildcard (`ToolsWildcard=false`). Не-встроенные инструменты — MCP
+  (`mcp_*`) и инструменты интеграций — включаются ТОЛЬКО если перечислены; автоматического добавления
+  всех не-встроенных инструментов у ограниченной роли нет (в отличие от обычных ролей). Остальные роли и
+  делегированные субагенты не меняются (у них прежнее поведение: встроенные по списку роли,
+  интеграционные/MCP автоматически, wildcard `"*"`). `delegate` допустим только если указан: `delegate` в
+  списке включает делегирование и не попадает в список инструментов (иначе у основной роли
+  `CanDelegate=false` и делегировать она не может). Имена `mcp_<server>_<tool>` принимаются даже при
+  отсутствующем сервере (инструмент просто отсутствует); любое другое неизвестное имя — ошибка при старте
+  «неизвестный инструмент %q в --tools» / `unknown tool %q in --tools` (`app.tools.unknown`). Фильтр
+  хранится в рантайме (`Runtime.ToolFilter`) и применяется заново после перечитывания настроек
+  (`PersistSettings`), поэтому смена настроек в TUI/веб/RPC его не сбрасывает.
+- `--session-dir <dir>` — переопределить каталог сессий: метаданные сессий, сообщения (`<id>.json`,
+  `<id>.jsonl`) и usage (`<id>.usage.jsonl`) пишутся туда; `projects.json`, `tasks/` и `favorites.json`
+  остаются в каталоге данных (`ARES_DATA_DIR`), общий мьютекс хранилища по-прежнему привязан к каталогу
+  данных. Относительный путь превращается в абсолютный от текущего рабочего каталога; пустое значение
+  (`--session-dir=` или пустой аргумент) — ошибка (`cli.error.flagValue`). По умолчанию — `<dataDir>/sessions`.
+  Флаг поддерживают только `run`/`rpc`/`tui`/`web`; у `ares sessions`/`projects`/`favorites` флага
+  `--session-dir` нет, они всегда работают с `<dataDir>/sessions` и НЕ видят пользовательский
+  `--session-dir` (совпадают, только если этот каталог равен `<dataDir>/sessions`). Инструмент `usage_stats`
+  следует за пользовательским каталогом сессий (читает сессии и usage через `ToolContext.SessionsDir`,
+  который всегда равен абсолютному `--session-dir` или `<dataDir>/sessions`).
+- `ares tui --resume` (только TUI) — сразу при старте открыть выбор сессии: в полноэкранном режиме до первой
+  отрисовки открывается пикер `/resume` (без сессий — тот же пустой пикер, что у `/resume`); в построчном
+  режиме до первого приглашения печатаются список сессий и подсказка `/resume`; автоматически никакая
+  сессия не выбирается и ход не запускается.
 

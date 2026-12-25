@@ -28,11 +28,15 @@ var catalogs = map[string]map[string]string{
 
 Usage:
   ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
+           [--resume] [--session-dir <dir>] [--tools <list>]
                                          interactive TUI chat (default when no command is given);
-                                         --line forces the line-based mode, --theme sets the fullscreen theme
+                                         --line forces the line-based mode, --theme sets the fullscreen theme,
+                                         --resume opens the session resume picker at start (line mode:
+                                         prints the session list)
   ares run "<task>" [--session <id> | --continue | --fork <id> | --no-session]
              [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]... [--mode text|json]
+             [--session-dir <dir>] [--tools <list>]
                                          headless run (role orchestration); --task-file reads the task text,
                                          --project attaches registered projects (repeatable);
                                          --continue continues the most recent session of the primary role,
@@ -41,12 +45,13 @@ Usage:
                                          --no-session runs without saving a session or task (ephemeral),
                                          --mode json writes a JSONL event stream to stdout
   ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
-           [--provider openai|anthropic]
+           [--provider openai|anthropic] [--session-dir <dir>] [--tools <list>]
                                          long-lived JSONL protocol on stdin/stdout (commands:
                                          prompt, abort, get_state, new_session, shutdown,
                                          set_model, set_thinking_level, compact, get_messages,
                                          clone, fork)
   ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...
+           [--session-dir <dir>] [--tools <list>]
                                          local web interface (default http://127.0.0.1:5887)
   ares doctor [--json]                   diagnostics: Go SDK, git, config, roles, workspace, data dirs
   ares trial status|build|start|rollback  trial build, launch and rollback of a new ARES build
@@ -78,6 +83,9 @@ evolution_setup (status/install ARES sources in ~/.ares/src and the Go SDK in ~/
 always ask the user for permission before installing anything).
 
 --model/--provider of run override the primary role's model/provider for one run.
+--tools <list> (run/tui/web/rpc) restricts the primary role's tools to the comma-separated names
+("delegate" enables delegation); --session-dir <dir> stores sessions and usage in <dir> instead of
+$ARES_DATA_DIR/sessions.
 --workspace <dir> (or ARES_WORKSPACE, default cwd) — task workspace for workspace_* tools
 and shell_exec; the directory must exist. An explicit --workspace/ARES_WORKSPACE is the default
 workspace of the run and the session's stored workspaces are added after it; without an explicit
@@ -126,7 +134,7 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"cli.error.sessionMissing":           "the session id is required after --session",
 		"cli.error.flagValue":                "a value is required after %s",
 		"cli.error.theme":                    "unknown theme %q (dark|light|mono)",
-		"cli.tui.usage":                      "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]",
+		"cli.tui.usage":                      "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono] [--resume] [--session-dir <dir>] [--tools <list>]",
 		"cli.error.emptyModel":               "empty value for --model",
 		"cli.error.mode":                     "unknown mode %q (text|json)",
 		"cli.error.sessionNotFound":          "session %q not found",
@@ -205,6 +213,7 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		// Setup wizard
 		"setup.error.root":                 "setup: ARES root is not set",
 		"setup.error.lang":                 "invalid language %q (available: en, ru)",
+		"app.tools.unknown":                "unknown tool %q in --tools",
 		"workspace.error.cwd":              "cannot determine current directory: %v",
 		"workspace.error.abs":              "workspace %q: %v",
 		"workspace.error.notFound":         "workspace %q not found: %v",
@@ -771,11 +780,15 @@ Examples:
 
 Использование:
   ares [tui] [--workspace <dir>] [--project <имя>]... [--line] [--theme dark|light|mono]
+           [--resume] [--session-dir <dir>] [--tools <list>]
                                          интерактивный TUI-чат (по умолчанию без команды);
-                                         --line — построчный режим, --theme — тема полноэкранного TUI
+                                         --line — построчный режим, --theme — тема полноэкранного TUI,
+                                         --resume открывает выбор сессии при старте (в построчном режиме —
+                                         выводит список сессий)
   ares run "<задача>" [--session <id> | --continue | --fork <id> | --no-session]
              [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]... [--mode text|json]
+             [--session-dir <dir>] [--tools <list>]
                                          автономный headless-прогон (оркестрация по ролям); --task-file читает
                                          текст задачи из файла, --project привязывает проекты (можно повторять);
                                          --continue продолжает последнюю сессию основной роли,
@@ -784,12 +797,13 @@ Examples:
                                          --no-session — прогон без сохранения сессии и задачи (эфемерный),
                                          --mode json пишет поток событий JSONL в stdout
   ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
-           [--provider openai|anthropic]
+           [--provider openai|anthropic] [--session-dir <dir>] [--tools <list>]
                                          долгоживущий JSONL-протокол на stdin/stdout (команды:
                                          prompt, abort, get_state, new_session, shutdown,
                                          set_model, set_thinking_level, compact, get_messages,
                                          clone, fork)
   ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...
+           [--session-dir <dir>] [--tools <list>]
                                          локальный веб-интерфейс (по умолчанию http://127.0.0.1:5887)
   ares doctor [--json]                   диагностика: Go SDK, git, конфиг, роли, workspace, каталоги данных
   ares trial status|build|start|rollback  пробная сборка, запуск и откат новой сборки ARES
@@ -821,6 +835,9 @@ evolution_setup (status/install исходников АРЭС в ~/.ares/src и 
 скачивание — только после явного согласия пользователя).
 
 --model/--provider у run переопределяют модель/провайдера primary-роли на один запуск.
+--tools <list> (run/tui/web/rpc) ограничивает тулы primary-роли перечисленными через запятую именами
+("delegate" включает делегирование); --session-dir <dir> хранит сессии и usage в <dir> вместо
+$ARES_DATA_DIR/sessions.
 --workspace <dir> (или ARES_WORKSPACE, по умолчанию cwd) — рабочая папка задания для
 workspace_*-тулов и shell_exec; каталог должен существовать. Явный --workspace/ARES_WORKSPACE —
 основной workspace запуска, а сохранённые workspaces сессии добавляются после него; без явного
@@ -870,7 +887,7 @@ ARES_UPSTREAM_REPO. Настройки хранятся в SQLite-базе <sett
 		"cli.error.sessionMissing":           "после --session нужен id сессии",
 		"cli.error.flagValue":                "после %s нужно значение",
 		"cli.error.theme":                    "неизвестная тема %q (dark|light|mono)",
-		"cli.tui.usage":                      "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]",
+		"cli.tui.usage":                      "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono] [--resume] [--session-dir <dir>] [--tools <list>]",
 		"cli.error.emptyModel":               "пустое значение --model",
 		"cli.error.mode":                     "неизвестный режим %q (text|json)",
 		"cli.error.sessionNotFound":          "сессия %q не найдена",
@@ -949,6 +966,7 @@ ARES_UPSTREAM_REPO. Настройки хранятся в SQLite-базе <sett
 		// Setup wizard
 		"setup.error.root":                 "setup: не задан корень АРЭС",
 		"setup.error.lang":                 "некорректный язык %q (доступны: en, ru)",
+		"app.tools.unknown":                "неизвестный инструмент %q в --tools",
 		"workspace.error.cwd":              "не удалось определить текущий каталог: %v",
 		"workspace.error.abs":              "workspace %q: %v",
 		"workspace.error.notFound":         "workspace %q не найден: %v",

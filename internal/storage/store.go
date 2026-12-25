@@ -68,7 +68,16 @@ type Store struct {
 
 // New создаёт хранилище в dataDir (сессии — в <dataDir>/sessions, проекты/задачи — в <dataDir>).
 func New(dataDir string) *Store {
-	return &Store{mu: mutexForDataDir(dataDir), dir: filepath.Join(dataDir, "sessions"), dataDir: dataDir}
+	return NewWithSessionsDir(dataDir, filepath.Join(dataDir, "sessions"))
+}
+
+// NewWithSessionsDir создаёт хранилище с отдельным каталогом сессий и usage
+// (проекты, задачи и избранное остаются в dataDir). Мьютекс общий по dataDir.
+func NewWithSessionsDir(dataDir, sessionsDir string) *Store {
+	if strings.TrimSpace(sessionsDir) == "" {
+		sessionsDir = filepath.Join(dataDir, "sessions")
+	}
+	return &Store{mu: mutexForDataDir(dataDir), dir: sessionsDir, dataDir: dataDir}
 }
 
 func nowStamp() string {

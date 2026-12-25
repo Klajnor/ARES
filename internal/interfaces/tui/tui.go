@@ -43,6 +43,13 @@ type Options struct {
 	Terminal Terminal
 	// ShellRunner — переопределение запуска !команды (тесты).
 	ShellRunner func(ctx context.Context, command, cwd string) (string, error)
+	// Resume — открыть выбор сессии (resume) сразу при старте: в полноэкранном
+	// режиме — диалог /resume, в построчном — список сессий как /resume.
+	Resume bool
+	// Tools — ограничение набора инструментов primary-роли (--tools); пусто = без ограничений.
+	Tools []string
+	// SessionsDir — отдельный каталог сессий (--session-dir); пусто = <dataDir>/sessions.
+	SessionsDir string
 }
 
 // fullscreenEnabled выбирает полноэкранный режим: явный Terminal (тесты) или
@@ -116,6 +123,8 @@ func Run(opts Options) int {
 		Projects:    opts.Projects,
 		Env:         env,
 		LLMFactory:  opts.LLMFactory,
+		Tools:       opts.Tools,
+		SessionsDir: opts.SessionsDir,
 	})
 	if err != nil {
 		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))
@@ -129,11 +138,11 @@ func Run(opts Options) int {
 	if fullscreenEnabled(opts, in, out, env) {
 		return runFullscreen(opts, rt, lang, env, errOut)
 	}
-	return runLine(rt, lang, env, in, out, errOut, opts.ShellRunner)
+	return runLine(rt, lang, env, in, out, errOut, opts.ShellRunner, opts.Resume)
 }
 
 // runLine — построчный (line-based) TUI-чат.
-func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, out, errOut io.Writer, shellRunner func(ctx context.Context, command, cwd string) (string, error)) int {
+func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, out, errOut io.Writer, shellRunner func(ctx context.Context, command, cwd string) (string, error), resume bool) int {
 	color := ColorEnabled(IsTerminal(out), env)
 	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
 	templates := loadTemplates(rt)
@@ -146,7 +155,23 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 		}
 		fmt.Fprintln(out, paint("═══ "+tr("tui.welcome", rt.Primary, rt.Workspace, sessionLabel)+" ═══", ansiBold, color))
 	}
+	printResume := func() {
+		sessions, err := rt.Storage.ListSessions()
+		if err != nil {
+			fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+			return
+		}
+		currentID := ""
+		if current != nil {
+			currentID = current.ID
+		}
+		fmt.Fprintln(out, FormatSessions(sessions, currentID, lang, rt.Storage))
+		fmt.Fprintln(out, tr("tui.resume.lineHint"))
+	}
 	printWelcome()
+	if resume {
+		printResume()
+	}
 
 	reader := bufio.NewReader(in)
 	sawError := false
@@ -261,17 +286,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					current = found
 					fmt.Fprintln(out, tr("tui.sessionLoaded", cleanSingleLine(found.ID), cleanSingleLine(found.Title)))
 				case "resume":
-					sessions, err := rt.Storage.ListSessions()
-					if err != nil {
-						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
-						continue
-					}
-					currentID := ""
-					if current != nil {
-						currentID = current.ID
-					}
-					fmt.Fprintln(out, FormatSessions(sessions, currentID, lang, rt.Storage))
-					fmt.Fprintln(out, tr("tui.resume.lineHint"))
+					printResume()
 				case "knowledge":
 					store := knowledge.New(rt.Config.KnowledgeDir)
 					if cmd.Arg == "" {

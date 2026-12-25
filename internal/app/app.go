@@ -150,6 +150,10 @@ type Options struct {
 	HTTPClient *http.Client
 	// SettingsDir — каталог настроек (обычно ~/.ares); пусто = config.SettingsDir(rootDir, env).
 	SettingsDir string
+	// Tools — ограничение набора инструментов primary-роли (CLI --tools); пусто = без ограничений.
+	Tools []string
+	// SessionsDir — отдельный каталог сессий (CLI --session-dir); пусто = <dataDir>/sessions.
+	SessionsDir string
 }
 
 // Runtime — собранное ядро для интерфейсов (CLI/TUI/web).
@@ -167,6 +171,8 @@ type Runtime struct {
 	Primary     string
 	MCP         *mcp.Manager
 	Warnings    []string
+	// ToolFilter — нормализованный --tools (применяется к primary-роли и после PersistSettings).
+	ToolFilter []string
 
 	llmFactory   func(role agent.RoleName, model string) agent.LlmLike
 	httpClient   *http.Client
@@ -227,7 +233,22 @@ func New(opts Options) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := storage.New(cfg.DataDir)
+	toolFilter := normalizeToolFilter(opts.Tools)
+	if err := applyToolFilter(rolesCfg, toolFilter, roles.ToolNames(toolList), lang); err != nil {
+		return nil, err
+	}
+	sessionsDir := filepath.Join(cfg.DataDir, "sessions")
+	var store *storage.Store
+	if dir := strings.TrimSpace(opts.SessionsDir); dir != "" {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return nil, err
+		}
+		sessionsDir = abs
+		store = storage.NewWithSessionsDir(cfg.DataDir, abs)
+	} else {
+		store = storage.New(cfg.DataDir)
+	}
 
 	projectList := make([]storage.Project, 0, len(opts.Projects))
 	for _, name := range opts.Projects {
@@ -288,6 +309,7 @@ func New(opts Options) (*Runtime, error) {
 	tctx := tools.ToolContext{
 		RootDir:           rootDir,
 		DataDir:           cfg.DataDir,
+		SessionsDir:       sessionsDir,
 		KnowledgeDir:      cfg.KnowledgeDir,
 		WorkspaceDir:      workspace,
 		WorkspaceExplicit: explicitWorkspace,
@@ -308,10 +330,66 @@ func New(opts Options) (*Runtime, error) {
 		Primary:      rolesCfg.Primary,
 		MCP:          mcpMgr,
 		Warnings:     warnings,
+		ToolFilter:   toolFilter,
 		llmFactory:   opts.LLMFactory,
 		httpClient:   opts.HTTPClient,
 		extraPrompts: integrations.Prompts(),
 	}, nil
+}
+
+// normalizeToolFilter обрезает пробелы и убирает пустые элементы и дубли, сохраняя порядок.
+func normalizeToolFilter(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		name := strings.TrimSpace(item)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// applyToolFilter ограничивает набор инструментов primary-роли (--tools): только перечисленные
+// имена в заданном порядке; delegate доступен, только если указан в списке. Имена mcp_*
+// не проверяются (сервер может быть недоступен). Остальные роли не меняются.
+func applyToolFilter(rolesCfg *roles.Config, filter, available []string, lang string) error {
+	if len(filter) == 0 || rolesCfg == nil {
+		return nil
+	}
+	primary := rolesCfg.PrimaryRole()
+	if primary == nil {
+		return errors.New(i18n.T(lang, "app.tools.unknown", filter[0]))
+	}
+	known := map[string]bool{roles.DelegateToolName: true}
+	for _, name := range available {
+		known[name] = true
+	}
+	allowed := make([]string, 0, len(filter))
+	delegate := false
+	for _, name := range filter {
+		if name == roles.DelegateToolName {
+			delegate = true
+			continue
+		}
+		if !known[name] && !strings.HasPrefix(name, "mcp_") {
+			return errors.New(i18n.T(lang, "app.tools.unknown", name))
+		}
+		allowed = append(allowed, name)
+	}
+	primary.ToolsWildcard = false
+	primary.Tools = allowed
+	primary.ToolsRestricted = true
+	primary.CanDelegate = delegate
+	return nil
 }
 
 // PersistSettings записывает изменения настроек в SQLite-базу настроек (config.SettingsDBPath(r.SettingsDir))
@@ -340,6 +418,13 @@ func (r *Runtime) PersistSettings(updates map[string]string, deletes []string) e
 	cfg := config.LoadConfig(env, r.SettingsDir)
 	rolesCfg, err := roles.Load(&cfg, r.SettingsDir, env, roles.ToolNames(r.Tools))
 	if err != nil {
+		return err
+	}
+	lang := cfg.Lang
+	if strings.TrimSpace(lang) == "" {
+		lang = i18n.Lang()
+	}
+	if err := applyToolFilter(rolesCfg, r.ToolFilter, roles.ToolNames(r.Tools), lang); err != nil {
 		return err
 	}
 

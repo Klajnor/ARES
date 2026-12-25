@@ -18,6 +18,8 @@ type ToolContext struct {
 	RootDir string
 	// DataDir — фактический каталог данных ($ARES_DATA_DIR): запись туда запрещена.
 	DataDir string
+	// SessionsDir — фактический каталог сессий и usage (обычно <DataDir>/sessions; --session-dir).
+	SessionsDir string
 	// KnowledgeDir — каталог хранилища знаний.
 	KnowledgeDir string
 	// Role — роль, от имени которой вызван тул (заполняет AgentSystem; пусто при прямом вызове).

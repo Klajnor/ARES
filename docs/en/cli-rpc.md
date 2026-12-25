@@ -84,9 +84,10 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 ```
 `run` flags: `--session <id>`, `--continue`, `--fork <id>`, `--name <title>`, `--no-session`,
 `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`, `--task-file <path>`, `--project <name>`
-(repeatable), `--mode text|json` (`text` is the default, `json` — events as a JSONL stream); flags with a
-value accept both `--flag value` and `--flag=value`. `ares rpc [--workspace <dir>] [--project <name>]...
-[--session <id>] [--model <m>] [--provider openai|anthropic]` is the JSONL RPC mode
+(repeatable), `--mode text|json` (`text` is the default, `json` — events as a JSONL stream), `--tools <list>`,
+`--session-dir <dir>`; flags with a value accept both `--flag value` and `--flag=value`. `ares rpc
+[--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]
+[--tools <list>] [--session-dir <dir>]` is the JSONL RPC mode
 (`prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/
 `clone`/`fork`/`shutdown`; see the "RPC mode (`ares rpc`)" section below).
 Projects: `ares projects add|list|show|remove`.
@@ -95,12 +96,14 @@ Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name
 [--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`,
 `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
 `ares favorites add|remove|list [--json]`.
-TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>] [--line] [--theme dark|light|mono]`; web:
-`ares web [--port <n>] [--host <h>]` (default `127.0.0.1:5887`; local interface, no auth).
+TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
+[--resume] [--tools <list>] [--session-dir <dir>]`; web: `ares web [--port <n>] [--host <h>]
+[--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>]` (default `127.0.0.1:5887`;
+local interface, no auth). See "Extra flags: `--tools`, `--session-dir`, `--resume`" below.
 
 ### RPC mode (`ares rpc`)
-`ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]`
-keeps a long-lived JSONL protocol on stdin/stdout: a request is one JSON object per line
+`ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]
+[--tools <list>] [--session-dir <dir>]` keeps a long-lived JSONL protocol on stdin/stdout: a request is one JSON object per line
 (`{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}`),
 a reply is `{id?, type:"response", command, success, data?, error?}`; agent events are separate JSON lines.
 A new `AgentSystem` is created for every `prompt`, so `set_model`/`set_thinking_level` apply from the next
@@ -175,4 +178,37 @@ error):
   `timestamp` and the primary role. Conflicts with `--session`, `--continue`, `--fork`, `--name`. An
   empty/whitespace task text (including an empty `--task-file`) is `cli.error.taskRequired`.
   `--no-session` creates no task, so `task_current`/task projects do not appear in the prompt.
+
+### Extra flags: `--tools`, `--session-dir`, `--resume`
+
+Shared flags of `ares run`, `ares rpc`, `ares tui` and `ares web` (values: `--flag value` or `--flag=value`):
+- `--tools <list>` — comma-separated list of registered tool names (built-in, integration and MCP names all
+  accepted; whitespace around items is trimmed, duplicates are removed keeping the first occurrence). An empty
+  value or an empty item (`--tools=`, `shell_exec,`) is an error (`cli.error.flagValue`, mentions `--tools`).
+  The flag restricts ONLY the primary role's tools: with `ToolsRestricted` (in-memory) the primary role gets
+  EXACTLY the listed tools in the LISTED order (not the registry order), with the wildcard disabled
+  (`ToolsWildcard=false`). Non-builtin tools — MCP tools (`mcp_*`) and integration tools — are included ONLY
+  if listed; there is no automatic inclusion of all non-builtin tools for the restricted role (unlike
+  normal roles). Other roles and delegated subagents are unaffected (they keep the normal behavior:
+  built-ins from their list, integration/MCP tools automatically, wildcard `"*"`). `delegate` is allowed only
+  if listed: `delegate` in the list keeps delegation enabled and is not placed into the tool list (otherwise
+  the primary role gets `CanDelegate=false` and cannot delegate). `mcp_<server>_<tool>` names are accepted
+  even when the server is absent (the tool is simply absent); any other unknown name is a startup error
+  `unknown tool %q in --tools` / «неизвестный инструмент %q в --tools» (`app.tools.unknown`). The filter
+  is kept in the runtime (`Runtime.ToolFilter`) and re-applied after settings are reloaded
+  (`PersistSettings`), so changing settings in the TUI/web/RPC does not drop it.
+- `--session-dir <dir>` — override the sessions directory: session metadata, messages (`<id>.json`,
+  `<id>.jsonl`) and usage (`<id>.usage.jsonl`) go there; `projects.json`, `tasks/` and `favorites.json` stay in
+  the data dir (`ARES_DATA_DIR`), and the process-wide store mutex stays keyed by the data dir. A relative path
+  is resolved to an absolute path against the current working directory; an empty value (`--session-dir=` or a
+  blank argument) is an error (`cli.error.flagValue`). The default remains `<dataDir>/sessions`. Only
+  `run`/`rpc`/`tui`/`web` accept this flag; `ares sessions`/`projects`/`favorites` have no `--session-dir`
+  and always use `<dataDir>/sessions` — they do NOT see a custom `--session-dir` (they match only when the
+  custom dir equals `<dataDir>/sessions`). The `usage_stats` tool follows the custom sessions dir (it reads
+  sessions and usage files via `ToolContext.SessionsDir`, set to the absolute `--session-dir` or
+  `<dataDir>/sessions`).
+- `ares tui --resume` (TUI only) — open session selection immediately at startup: in the fullscreen mode the
+  `/resume` picker dialog opens before the first draw (with no sessions — the same empty picker as `/resume`);
+  in the line mode the session list and the `/resume` hint are printed before the first prompt; no session is
+  started/selected automatically.
 

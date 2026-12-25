@@ -21,7 +21,11 @@ func UsageStatsTool() tools.Tool {
 			if strings.TrimSpace(tctx.SessionID) == "" {
 				return "", errors.New("usage_stats: не задана текущая сессия")
 			}
-			stats, err := storage.New(tctx.DataDir).UsageStats(tctx.SessionID)
+			store := storage.New(tctx.DataDir)
+			if strings.TrimSpace(tctx.SessionsDir) != "" {
+				store = storage.NewWithSessionsDir(tctx.DataDir, tctx.SessionsDir)
+			}
+			stats, err := store.UsageStats(tctx.SessionID)
 			if err != nil {
 				return "", err
 			}

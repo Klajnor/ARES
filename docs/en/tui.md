@@ -3,7 +3,8 @@
 Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · [Web UI](web.md) · [Configuration](config.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
 
 - **TUI**: `ares` (or `ares tui [--workspace <dir>] [--project <name>]... [--line]
-  [--theme dark|light|mono]`) — two modes: a pi-style fullscreen UI on a real terminal and the line-based
+  [--theme dark|light|mono] [--resume] [--tools <list>] [--session-dir <dir>]`) — two modes: a pi-style
+  fullscreen UI on a real terminal and the line-based
   chat as a fallback for pipes/files and with `--line`/`ARES_TUI=line`; primary role, events per
   role/delegation/tool, live assistant output from `assistant_delta` in the fullscreen mode (line mode
   prints the final reply), usage summary after each turn, commands `/help`, `/new`, `/sessions`, `/use <id>`,
@@ -22,7 +23,11 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   the session's active branch and `/name` records `session_info` (see "Session-level model and thinking");
   `/quit` (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session;
   `/settings`, `/login` and `/logout` work in the fullscreen mode only (line mode prints a hint);
-  `/resume` is a fullscreen session picker (line mode prints the session list and a hint);
+  `/resume` is a fullscreen session picker (line mode prints the session list and a hint); `--resume` opens it
+  immediately at startup (fullscreen: the picker dialog before the first draw, with no sessions — the same
+  empty picker as `/resume`; line mode: prints the list and hint before the first prompt); `--tools <list>`
+  restricts the primary role's tools and `--session-dir <dir>` overrides the sessions directory (see
+  [cli-rpc.md](cli-rpc.md), "Extra flags");
   `/model` and `/thinking` with an argument, `/session`, `/name`, `/export`, `/import`, `/copy`, `/hotkeys` and `/tree` work
   in both modes (in line mode as text; `/tree` prints the tree and a hint about the fullscreen TUI), and
   `/model`/`/thinking` without an argument print the current value in
