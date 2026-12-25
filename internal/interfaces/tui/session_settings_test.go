@@ -163,6 +163,11 @@ func TestThinkingChangeEntries(t *testing.T) {
 	if err != nil || !ss.HasThinking || ss.ReasoningEffort != "low" {
 		t.Errorf("после /thinking low: %+v, %v", ss, err)
 	}
+	a.runCommand(Command{Name: "thinking", Arg: "xhigh"})
+	ss, err = store.ActiveSessionSettings(s.ID)
+	if err != nil || !ss.HasThinking || ss.ReasoningEffort != "xhigh" {
+		t.Errorf("после /thinking xhigh: %+v, %v", ss, err)
+	}
 	a.runCommand(Command{Name: "thinking", Arg: "off"})
 	ss, err = store.ActiveSessionSettings(s.ID)
 	if err != nil || !ss.HasThinking || ss.ReasoningEffort != "" {
@@ -184,7 +189,7 @@ func TestThinkingChangeEntries(t *testing.T) {
 		t.Errorf("после пикера (unset): %+v", ss)
 	}
 	entries := sessionEntriesOfKind(t, store, s.ID, "thinking_level_change")
-	want := []string{"low", "", "medium", ""}
+	want := []string{"low", "xhigh", "", "medium", ""}
 	if len(entries) != len(want) {
 		t.Fatalf("thinking_level_change = %d, want %d", len(entries), len(want))
 	}
@@ -407,6 +412,7 @@ func TestLineModeSessionEntries(t *testing.T) {
 		"hello",
 		"/model deepseek/deepseek-chat",
 		"/thinking high",
+		"/thinking xhigh",
 		"/name Line Title",
 		"/tree",
 		"/thinking off",
@@ -441,7 +447,7 @@ func TestLineModeSessionEntries(t *testing.T) {
 		t.Errorf("model_change = %+v", models)
 	}
 	thinking := sessionEntriesOfKind(t, store, sid, "thinking_level_change")
-	if len(thinking) != 2 || thinking[0].Level != "high" || thinking[1].Level != "" {
+	if len(thinking) != 3 || thinking[0].Level != "high" || thinking[1].Level != "xhigh" || thinking[2].Level != "" {
 		t.Errorf("thinking_level_change = %+v", thinking)
 	}
 	if e, ok := lastSessionEntry(t, store, sid, "session_info"); !ok || e.Name != "Line Title" {
@@ -451,6 +457,7 @@ func TestLineModeSessionEntries(t *testing.T) {
 	for _, want := range []string{
 		"[model change] openai/deepseek-chat",
 		"[thinking level] high",
+		"[thinking level] xhigh",
 		"[session info] Line Title",
 		"session model: openai/my-line-model · https://api.deepseek.com",
 		"session thinking: (unset)",

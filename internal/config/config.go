@@ -18,9 +18,12 @@ const (
 
 // Допустимые уровни reasoning effort (пусто = не задан).
 const (
-	ReasoningLow    = "low"
-	ReasoningMedium = "medium"
-	ReasoningHigh   = "high"
+	ReasoningMinimal = "minimal"
+	ReasoningLow     = "low"
+	ReasoningMedium  = "medium"
+	ReasoningHigh    = "high"
+	ReasoningXHigh   = "xhigh"
+	ReasoningMax     = "max"
 )
 
 // ValidProvider сообщает, что провайдер поддерживается.
@@ -31,7 +34,7 @@ func ValidProvider(provider string) bool {
 // ValidReasoningEffort сообщает, что уровень reasoning effort допустим (пусто — тоже допустимо).
 func ValidReasoningEffort(effort string) bool {
 	switch effort {
-	case "", ReasoningLow, ReasoningMedium, ReasoningHigh:
+	case "", ReasoningMinimal, ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningXHigh, ReasoningMax:
 		return true
 	}
 	return false

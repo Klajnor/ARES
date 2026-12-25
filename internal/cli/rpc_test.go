@@ -824,6 +824,23 @@ func TestRPCSetModelAndThinkingLevel(t *testing.T) {
 		t.Errorf("get_state reasoning_effort = %v, want high", state["reasoning_effort"])
 	}
 
+	// xhigh: новый уровень принимается, пишет ключ и запись.
+	h.in.send(`{"id":"tx","type":"set_thinking_level","level":" XHIGH "}`)
+	resp = findResponse(h.waitID("tx"), "tx")
+	if resp["success"] != true {
+		t.Fatalf("set_thinking_level tx failed: %#v", resp)
+	}
+	if data = resp["data"].(map[string]any); data["level"] != "xhigh" || data["session_entry"] != true {
+		t.Errorf("set_thinking_level tx data = %#v", data)
+	}
+	if v, ok := rpcDBValue(t, settingsDir, "ARES_REASONING_EFFORT"); !ok || v != "xhigh" {
+		t.Errorf("DB ARES_REASONING_EFFORT = %q (%v), want xhigh", v, ok)
+	}
+	entries, _ = store.GetEntries(sessionID)
+	if last := entries[len(entries)-1]; last.Kind != "thinking_level_change" || last.Level != "xhigh" {
+		t.Errorf("thinking_level_change entry = %+v", last)
+	}
+
 	// off/none/unset/пусто удаляют ключ, уровень сессии "".
 	for i, level := range []string{"off", "none", "unset", ""} {
 		id := fmt.Sprintf("t-off-%d", i)

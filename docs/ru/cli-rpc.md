@@ -127,7 +127,7 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   `session_entry=true`, если запись в сессию сделана, иначе `false` (нет активной сессии).
   Если запись в сессию не удалась уже после сохранения настроек, ответ `success:false` с текстом ошибки
   (секреты маскируются), глобальные настройки при этом сохранены и не откатываются.
-- `set_thinking_level {level}` — `low|medium|high` (trim, без учёта регистра) пишут
+- `set_thinking_level {level}` — `minimal|low|medium|high|xhigh|max` (trim, без учёта регистра) пишут
   `ARES_REASONING_EFFORT`; `off`/`none`/`unset`/`""` (и отсутствующий `level`) удаляют ключ; иное —
   ошибка. Сохраняет через `PersistSettings`; при активной сессии пишет `thinking_level_change` в активную
   ветку (пустой уровень при снятии). Ответ: `{level, session_entry}` (`level` нормализован, `""` при

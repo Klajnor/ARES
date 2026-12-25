@@ -74,7 +74,7 @@ type RoleConfig struct {
 	BaseURL         string
 	APIKey          string
 	APIKeyEnv       string // имя env-переменной с ключом из roles.json (если задано)
-	ReasoningEffort string // low|medium|high|"" (не задан)
+	ReasoningEffort string // minimal|low|medium|high|xhigh|max|"" (не задан)
 	LLMTimeout      int    // таймаут LLM-запроса, секунды (роль → global → 120)
 	SystemPrompt    string // пользовательский промпт; "" = встроенный дефолт
 	Tools           []string

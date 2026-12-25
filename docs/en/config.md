@@ -15,8 +15,13 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   custom providers and models are added via the optional `<settings dir>/models.json` (see below).
   The API key is optional: without it requests go with no auth header (Ollama
   and local endpoints). Model selection: `ARES_MODEL` (default `deepseek-flash`), per-role env,
-  `roles.json`, `run --model/--provider`. Reasoning effort `low|medium|high` (`ARES_REASONING_EFFORT` /
-  per-role): OpenAI `reasoning_effort`, Anthropic `thinking {type:"enabled", budget_tokens}`. LLM request
+  `roles.json`, `run --model/--provider`. Reasoning effort `minimal|low|medium|high|xhigh|max` or unset/empty
+  (`ARES_REASONING_EFFORT` / per-role / `ARES_<ROLE>_REASONING_EFFORT` / `roles.json` `reasoning_effort`):
+  OpenAI sends the value as-is in `reasoning_effort` (including `minimal`); Anthropic enables
+  `thinking {type:"enabled", budget_tokens}` with budgets minimal 1024 (= low, because the Anthropic Messages
+  API requires `budget_tokens >= 1024`), low 1024, medium 4096, high 8192, xhigh 16384, max 32768, and raises
+  `max_tokens` above the budget (to `budget + 1024`) when the configured
+  `max_tokens` is ≤ the budget. LLM request
   timeout (including body read): `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `llm_timeout` in
   `roles.json` (seconds, default 120).
 - **Streaming responses**: both the OpenAI-compatible and Anthropic clients request a streaming response
@@ -89,7 +94,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   writes settings to the SQLite DB `~/.ares/ares.db` (`%USERPROFILE%\.ares\ares.db` on Windows; the settings
   dir is overridden by `ARES_HOME`). Non-interactive mode fails with a hint to run `ares setup`. `ares setup`
   works interactively or with flags (`--provider`, `--base-url`, `--model`, `--api-key`,
-  `--reasoning-effort`, `--lang`, `--yes`), writes to the same DB and prints its path; it no longer creates
+  `--reasoning-effort minimal|low|medium|high|xhigh|max` (empty clears), `--lang`, `--yes`), writes to the
+  same DB and prints its path; it no longer creates
   or updates `.env`. A legacy `.env` from the settings dir (then from the ARES repo root) is imported once
   into an empty DB and ignored afterwards; process environment variables (`AI_API_KEY`, `ARES_*`) still
   override stored settings. Key clearing: `--api-key ""` (or `-` in the wizard; Enter keeps the current key)
@@ -144,7 +150,7 @@ for the TUI menus, see above) and the optional `<settings dir>/mcp.json` (MCP st
 
 See `.env.example` (a reference of environment variable names). Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
-`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (retries
+`ARES_REASONING_EFFORT` (`minimal|low|medium|high|xhigh|max`; empty = unset), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (retries
 for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARES_CONTEXT_WINDOW`
 (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
@@ -170,7 +176,7 @@ the repo root. The settings DB `ares.db` is loaded at startup in CLI/TUI/web (in
 ### Roles (`roles.json`)
 Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) → `<settings dir>/roles.json`
 → `<ARES_DATA_DIR>/roles.json`; no file → built-in defaults. Role fields: `description`, `provider`, `model`,
-`base_url`, `api_key_env`, `reasoning_effort`, `llm_timeout` (positive integer seconds), `system_prompt`,
+`base_url`, `api_key_env`, `reasoning_effort` (`minimal|low|medium|high|xhigh|max` or empty), `llm_timeout` (positive integer seconds), `system_prompt`,
 `tools` (list of names or `"*"`), `can_delegate`, `delegate_to` (`[]` = nobody), `max_steps`; top level: `primary`, `max_delegation_depth`
 (default 1), `replace_defaults`. File roles merge with built-ins; a new role requires `system_prompt` and
 `tools`. Example — `roles.example.json`.

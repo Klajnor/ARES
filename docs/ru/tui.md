@@ -14,7 +14,7 @@
   `/fork` (только полноэкранный режим), `/tree` (полноэкранный: диалог дерева сессии — переключение ветки,
   правка сообщения, переключение со сводкой покинутой ветки, метки; построчный: печать дерева с
   подсказкой), `/settings` (меню настроек), `/model [provider/model]`,
-  `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
+  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
   `/export [path]`, `/import <path>` (импорт сессии из JSONL-экспорта), `/copy` (последний ответ
   ассистента в системный буфер обмена), `/hotkeys` — подробности в разделах «Меню настроек, моделей и
   подключение провайдеров» ниже (а пикер сессий, импорт и копирование — в [sessions.md](sessions.md)); при активной сессии `/model`, `/thinking` и `/login` дополнительно пишут запись о смене
@@ -161,7 +161,7 @@
   `model_change` — `{type:"model_change", id, parent_id, timestamp, provider, model, base_url}`
   (`AddModelChange`: провайдер только `openai`/`anthropic`, модель обязана быть непустой, `base_url`
   может быть пустым); `thinking_level_change` — `{type:"thinking_level_change", id, parent_id, timestamp,
-  level}` (`AddThinkingLevelChange`: `low`/`medium`/`high` или пусто — уровень снят);
+  level}` (`AddThinkingLevelChange`: `minimal`/`low`/`medium`/`high`/`xhigh`/`max` или пусто — уровень снят);
   `session_info` — `{type:"session_info", id, parent_id, timestamp, name}` (`AddSessionInfo`: имя непустое
   и не длиннее 200 рун, им же обновляется `title` сессии). Все три записи цепляются к текущему листу и
   становятся новым листом. `ActiveSessionSettings` возвращает последние `model_change` и
@@ -258,8 +258,9 @@
   разрешёнными значениями основной роли; ошибка загрузки
   `models.json` печатается, дальше используются встроенные пресеты), а `/model` без аргумента печатает
   текущую модель.
-- **`/thinking [low|medium|high|off]`**: без аргумента (полноэкранный режим) — пикер «(не задано) / low /
-  medium / high»; `low`/`medium`/`high` пишут `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (и пункт «(не
+- **`/thinking [minimal|low|medium|high|xhigh|max|off]`**: без аргумента (полноэкранный режим) — пикер
+  «(не задано) / minimal / low / medium / high / xhigh / max»;
+  `minimal`/`low`/`medium`/`high`/`xhigh`/`max` пишут `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (и пункт «(не
   задано)») удаляют ключ; неизвестный уровень — ошибка. В построчном режиме `/thinking <arg>` применяется
   так же, без аргумента печатается текущий уровень. При активной сессии применённый уровень (пустой — при
   снятии) дополнительно пишется в активную ветку как `thinking_level_change`.

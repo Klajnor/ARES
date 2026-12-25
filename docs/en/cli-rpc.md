@@ -128,7 +128,7 @@ turn. Commands:
   session). If the session entry write fails after the settings were saved, the reply is
   `success:false` with the error text (secrets masked); the global settings stay saved and are not rolled
   back.
-- `set_thinking_level {level}` — `low|medium|high` (trimmed, case-insensitive) write `ARES_REASONING_EFFORT`;
+- `set_thinking_level {level}` — `minimal|low|medium|high|xhigh|max` (trimmed, case-insensitive) write `ARES_REASONING_EFFORT`;
   `off`/`none`/`unset`/`""` (and an omitted `level`) delete the key; anything else is an error. Persists via
   `PersistSettings`; with an active session it writes a `thinking_level_change` entry to the active branch
   (an empty level when unset). Reply: `{level, session_entry}` (`level` normalized, `""` when unset; `false`

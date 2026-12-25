@@ -223,7 +223,14 @@ func TestThinkingPickerAndArgs(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
 	a.runCommand(Command{Name: "thinking"})
-	openSelectDialog(t, a)
+	d := openSelectDialog(t, a)
+	got := make([]string, 0, len(d.items))
+	for _, it := range d.items {
+		got = append(got, it.Value)
+	}
+	if strings.Join(got, ",") != "none,minimal,low,medium,high,xhigh,max" {
+		t.Errorf("пикер thinking = %v", got)
+	}
 	pickValue(t, a, "high")
 	if v, ok := dbValue(t, dir, "ARES_REASONING_EFFORT"); !ok || v != "high" {
 		t.Errorf("ARES_REASONING_EFFORT = %q, %v", v, ok)
@@ -249,6 +256,13 @@ func TestThinkingPickerAndArgs(t *testing.T) {
 	}
 	if v, _ := dbValue(t, dir, "ARES_REASONING_EFFORT"); v != "medium" {
 		t.Errorf("неверный аргумент не должен менять настройку: %q", v)
+	}
+	a.runCommand(Command{Name: "thinking", Arg: " XHIGH "})
+	if v, ok := dbValue(t, dir, "ARES_REASONING_EFFORT"); !ok || v != "xhigh" {
+		t.Errorf("ARES_REASONING_EFFORT = %q, %v", v, ok)
+	}
+	if a.rt.Config.ReasoningEffort != "xhigh" || !strings.Contains(a.status, "xhigh") {
+		t.Errorf("effort=%q status=%q", a.rt.Config.ReasoningEffort, a.status)
 	}
 	// Пикер: (unset) удаляет ключ.
 	a.runCommand(Command{Name: "thinking"})

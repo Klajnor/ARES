@@ -36,7 +36,7 @@ var commandSpecs = []CommandSpec{
 	{Name: "task", Usage: "/task <source> <ref> [title...]", DescKey: "tui.cmd.task.desc"},
 	{Name: "settings", Usage: "/settings", DescKey: "tui.cmd.settings.desc"},
 	{Name: "model", Usage: "/model [provider/model]", DescKey: "tui.cmd.model.desc"},
-	{Name: "thinking", Usage: "/thinking [low|medium|high|off]", DescKey: "tui.cmd.thinking.desc"},
+	{Name: "thinking", Usage: "/thinking [minimal|low|medium|high|xhigh|max|off]", DescKey: "tui.cmd.thinking.desc"},
 	{Name: "login", Usage: "/login [provider]", DescKey: "tui.cmd.login.desc"},
 	{Name: "logout", Usage: "/logout", DescKey: "tui.cmd.logout.desc"},
 	{Name: "session", Usage: "/session", DescKey: "tui.cmd.session.desc"},

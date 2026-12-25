@@ -221,8 +221,15 @@ func TestSessionSettingsValidation(t *testing.T) {
 	if _, err := store.AddModelChange(s.ID, "openai", "   ", ""); err == nil {
 		t.Fatal("ожидалась ошибка для пустой модели")
 	}
-	if _, err := store.AddThinkingLevelChange(s.ID, "ultra"); err == nil {
-		t.Fatal("ожидалась ошибка для неизвестного уровня")
+	for _, bad := range []string{"ultra", "off", "none", "unset"} {
+		if _, err := store.AddThinkingLevelChange(s.ID, bad); err == nil {
+			t.Fatalf("ожидалась ошибка для недопустимого уровня %q", bad)
+		}
+	}
+	for _, level := range []string{"minimal", "low", "medium", "high", "xhigh", "max"} {
+		if _, err := store.AddThinkingLevelChange(s.ID, level); err != nil {
+			t.Fatalf("уровень %q должен приниматься: %v", level, err)
+		}
 	}
 	if _, err := store.AddSessionInfo(s.ID, "   "); err == nil {
 		t.Fatal("ожидалась ошибка для пустого имени")

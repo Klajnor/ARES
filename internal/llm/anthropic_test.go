@@ -276,11 +276,16 @@ func TestAnthropicThinkingByEffortAndMaxTokens(t *testing.T) {
 		wantMaxTokens int
 	}{
 		{"", 0, 0, 8192},
+		{"minimal", 0, 1024, 8192},
 		{"low", 0, 1024, 8192},
 		{"medium", 0, 4096, 8192},
 		{"high", 0, 8192, 9216}, // max_tokens должен быть больше бюджета
+		{"xhigh", 0, 16384, 17408},
+		{"max", 0, 32768, 33792},
 		{"high", 2000, 8192, 9216},
 		{"low", 500, 1024, 2048}, // 500 <= бюджета → поднимаем max_tokens
+		{"minimal", 400, 1024, 2048},
+		{"xhigh", 20000, 16384, 20000},
 	}
 	for _, tc := range cases {
 		client := newAnthropicClient(srv.URL)

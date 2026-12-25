@@ -44,7 +44,8 @@
   проверяет (read-only); роли настраиваются в `roles.json`.
 - **Провайдеры LLM**: OpenAI-совместимый API и Anthropic Messages API; пресеты (DeepSeek, OpenAI,
   Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, Ollama, LM Studio, custom) и свои
-  провайдеры/модели из `models.json`; ключ API опционален.
+  провайдеры/модели из `models.json`; уровни размышлений `minimal|low|medium|high|xhigh|max`; ключ API
+  опционален.
 - **TUI**: полноэкранный (pi-style) и построчный режимы, меню настроек/моделей/входа, `/tree`, `/resume`,
   `/import`, `/copy`, `@file`-подсказки, `!<команда>`, двойной Esc, Ctrl+G, шаблоны промптов, skills.
 - **Веб-интерфейс**: локальный SPA-чат с SSE, поиск/переименование/удаление сессий, панель настроек
@@ -102,7 +103,7 @@ powershell -File scripts/release.ps1            # следующий тег ре
 ### Ключевые переменные окружения
 `AI_API_KEY` (или `ARES_API_KEY`; опционален), `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL`
 (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT`
-(`low|medium|high`), `ARES_LLM_TIMEOUT` (секунды, 120), `ARES_LLM_RETRIES` (повторы временных ошибок, 2;
+(`minimal|low|medium|high|xhigh|max`), `ARES_LLM_TIMEOUT` (секунды, 120), `ARES_LLM_RETRIES` (повторы временных ошибок, 2;
 `0` отключает), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384),
 `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR`
 (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
@@ -169,7 +170,8 @@ English).
   verifies (read-only); roles are configured in `roles.json`.
 - **LLM providers**: OpenAI-compatible API and Anthropic Messages API; presets (DeepSeek, OpenAI,
   Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, Ollama, LM Studio, custom) and custom
-  providers/models from `models.json`; the API key is optional.
+  providers/models from `models.json`; thinking levels `minimal|low|medium|high|xhigh|max`; the API key is
+  optional.
 - **TUI**: fullscreen (pi-style) and line modes, settings/model/login menus, `/tree`, `/resume`, `/import`,
   `/copy`, `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills.
 - **Web UI**: local SPA chat with SSE, session search/rename/delete, provider/model/thinking settings
@@ -227,7 +229,7 @@ Details: [CLI and RPC](docs/en/cli-rpc.md) · [TUI](docs/en/tui.md) · [Web](doc
 ### Key environment variables
 `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL`
 (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT`
-(`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (transient retries, 2; `0`
+(`minimal|low|medium|high|xhigh|max`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (transient retries, 2; `0`
 disables), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS`
 (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887), `ARES_HOST`

@@ -203,7 +203,7 @@ func (s *rpcServer) handleSetModel(req rpcRequest) {
 	}, "")
 }
 
-// handleSetThinkingLevel — set_thinking_level {level}: low/medium/high задают
+// handleSetThinkingLevel — set_thinking_level {level}: минимальный..max задают
 // ARES_REASONING_EFFORT, off/none/unset/пусто удаляют ключ (уровень сессии "").
 func (s *rpcServer) handleSetThinkingLevel(req rpcRequest) {
 	raw := strings.ToLower(strings.TrimSpace(req.Level))
@@ -211,14 +211,15 @@ func (s *rpcServer) handleSetThinkingLevel(req rpcRequest) {
 	var deletes []string
 	normalized := ""
 	switch raw {
-	case "low", "medium", "high":
-		updates["ARES_REASONING_EFFORT"] = raw
-		normalized = raw
 	case "off", "none", "unset", "":
 		deletes = append(deletes, "ARES_REASONING_EFFORT")
 	default:
-		s.respond(req, false, nil, t("rpc.error.level", req.Level))
-		return
+		if !config.ValidReasoningEffort(raw) {
+			s.respond(req, false, nil, t("rpc.error.level", req.Level))
+			return
+		}
+		updates["ARES_REASONING_EFFORT"] = raw
+		normalized = raw
 	}
 	if s.busy() {
 		s.respond(req, false, nil, "busy")

@@ -50,7 +50,7 @@ Default tool matrix:
   example — `roles.example.json`.
 - Schema: `primary` (default `orchestrator`; role for `ares run`, `--session` requires role == primary),
   `max_delegation_depth` (default 1), `replace_defaults` (default false), `roles.<name>`: `description`,
-  `provider` (`openai` | `anthropic`), `model`, `base_url`, `api_key_env`, `reasoning_effort` (`low|medium|high`),
+  `provider` (`openai` | `anthropic`), `model`, `base_url`, `api_key_env`, `reasoning_effort` (`minimal|low|medium|high|xhigh|max` or empty),
   `llm_timeout` (positive integer seconds; invalid in env/file → load error), `system_prompt`, `tools`,
   `can_delegate` (default false), `delegate_to`, `max_steps` (default `ARES_MAX_STEPS`).
 - Merge: by default file roles merge with built-ins by name (only specified fields override); a new role must
@@ -184,7 +184,7 @@ settings; a legacy `.env` (settings dir, then repo root; settings dir wins) is i
 no rows and ignored afterwards; `roles.json` remains a file, `data`/`knowledge` dirs are unchanged.
 `AI_API_KEY` (or `ARES_API_KEY`; optional — empty = no auth header), `ARES_PROVIDER` (`openai` default |
 `anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
-`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, default 120),
+`ARES_REASONING_EFFORT` (`minimal|low|medium|high|xhigh|max`; empty = unset), `ARES_LLM_TIMEOUT` (seconds, default 120),
 `ARES_LLM_RETRIES` (retries for transient LLM errors, default `DefaultLLMRetries` = 2; `0` disables;
 non-negative int via `nonNegativeInt`, invalid/negative → 2),
 `ARES_CONTEXT_WINDOW` (model context window, default 128000), `ARES_COMPACT_RESERVE` (tokens reserved

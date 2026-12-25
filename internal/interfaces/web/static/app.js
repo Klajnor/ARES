@@ -38,9 +38,12 @@
       settingsModel: "Model",
       settingsThinking: "Thinking",
       thinkingUnset: "not set",
+      thinkingMinimal: "minimal",
       thinkingLow: "low",
       thinkingMedium: "medium",
       thinkingHigh: "high",
+      thinkingXHigh: "xhigh",
+      thinkingMax: "max",
       customModel: "Custom model…"
     },
     ru: {
@@ -78,9 +81,12 @@
       settingsModel: "Модель",
       settingsThinking: "Размышления",
       thinkingUnset: "не задано",
+      thinkingMinimal: "minimal",
       thinkingLow: "low",
       thinkingMedium: "medium",
       thinkingHigh: "high",
+      thinkingXHigh: "xhigh",
+      thinkingMax: "max",
       customModel: "Своя модель…"
     }
   };
@@ -504,9 +510,12 @@
   }
 
   function thinkingLabel(level) {
+    if (level === "minimal") { return state.t.thinkingMinimal; }
     if (level === "low") { return state.t.thinkingLow; }
     if (level === "medium") { return state.t.thinkingMedium; }
     if (level === "high") { return state.t.thinkingHigh; }
+    if (level === "xhigh") { return state.t.thinkingXHigh; }
+    if (level === "max") { return state.t.thinkingMax; }
     return state.t.thinkingUnset;
   }
 
@@ -598,9 +607,12 @@
     var thinkSel = $("settings-thinking");
     thinkSel.textContent = "";
     thinkSel.appendChild(newOption("", t.thinkingUnset));
+    thinkSel.appendChild(newOption("minimal", t.thinkingMinimal));
     thinkSel.appendChild(newOption("low", t.thinkingLow));
     thinkSel.appendChild(newOption("medium", t.thinkingMedium));
     thinkSel.appendChild(newOption("high", t.thinkingHigh));
+    thinkSel.appendChild(newOption("xhigh", t.thinkingXHigh));
+    thinkSel.appendChild(newOption("max", t.thinkingMax));
     thinkSel.value = data.reasoning_effort || "";
   }
 

@@ -276,14 +276,16 @@ func persistModelPreset(rt *app.Runtime, p providers.Provider, model string) (st
 	return p.Name, model, nil
 }
 
-// normalizeThinkingArg разбирает уровень reasoning effort: low/medium/high
+// normalizeThinkingArg разбирает уровень reasoning effort: minimal..max
 // включают, off/none/unset снимают (delete ключа).
 func normalizeThinkingArg(arg string) (value string, set bool, ok bool) {
-	switch strings.ToLower(strings.TrimSpace(arg)) {
-	case "low", "medium", "high":
-		return strings.ToLower(strings.TrimSpace(arg)), true, true
+	arg = strings.ToLower(strings.TrimSpace(arg))
+	switch arg {
 	case "off", "none", "unset", "":
 		return "", false, true
+	}
+	if config.ValidReasoningEffort(arg) {
+		return arg, true, true
 	}
 	return "", false, false
 }
@@ -299,8 +301,7 @@ func persistThinking(rt *app.Runtime, value string, set bool) error {
 // thinkingLabel — локализованная подпись уровня (пусто → «не задано»).
 func thinkingLabel(value, lang string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
-	switch value {
-	case "low", "medium", "high":
+	if value != "" && config.ValidReasoningEffort(value) {
 		return i18n.T(lang, "tui.thinking."+value)
 	}
 	return i18n.T(lang, "tui.thinking.unset")
@@ -717,7 +718,7 @@ func (a *fsApp) openModelPicker(back func()) {
 
 // ---------------- /thinking ----------------
 
-// cmdThinking: с аргументом — применить (low/medium/high/off/none/unset),
+// cmdThinking: с аргументом — применить (minimal..max/off/none/unset),
 // без — пикер уровней.
 func (a *fsApp) cmdThinking(arg string) {
 	arg = strings.TrimSpace(arg)
@@ -748,9 +749,12 @@ func (a *fsApp) openThinkingPicker(back func()) {
 	}
 	choices := []choice{
 		{"", thinkingLabel("", a.lang)},
+		{"minimal", thinkingLabel("minimal", a.lang)},
 		{"low", thinkingLabel("low", a.lang)},
 		{"medium", thinkingLabel("medium", a.lang)},
 		{"high", thinkingLabel("high", a.lang)},
+		{"xhigh", thinkingLabel("xhigh", a.lang)},
+		{"max", thinkingLabel("max", a.lang)},
 	}
 	items := make([]selectItem, 0, len(choices))
 	for _, c := range choices {

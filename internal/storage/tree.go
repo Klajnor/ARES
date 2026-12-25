@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"ares/internal/config"
 	"ares/internal/fsutil"
 	"ares/internal/llm"
 )
@@ -779,7 +780,7 @@ func (s *Store) AddThinkingLevelChange(sessionID, level string) (Entry, error) {
 		return Entry{}, err
 	}
 	level = strings.ToLower(strings.TrimSpace(level))
-	if level != "" && level != "low" && level != "medium" && level != "high" {
+	if level != "" && !config.ValidReasoningEffort(level) {
 		return Entry{}, storageErr("storage.session.badThinkingLevel", level)
 	}
 	entries, err := s.readEntriesLocked(sessionID)
