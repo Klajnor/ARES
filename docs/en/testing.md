@@ -112,12 +112,43 @@ orchestrator session, clone keeps the role, subagent-only roles rejected), TUI
 `internal/interfaces/web/legacy_session_test.go` `TestMessagesAcceptsLegacyOrchestratorSession`
 (`POST /api/sessions/:id/messages` accepts it, worker session rejected 400 `web.error.sessionRole`));
 agents.json write helpers (`internal/roles/agents_file_test.go`): `TestAgentsFilePathLookup` (existing
-`ARES_AGENTS_FILE` must exist and resolves relative to settings dir; settingsDir → dataDir fallback and
-priority; absent → `<settingsDir>/agents.json` for creation), `TestSetAndResetAgentModelPreservingFields`
+`ARES_AGENTS_FILE` must exist — missing → error naming `ARES_AGENTS_FILE` — and resolves relative to
+settings dir; settingsDir → dataDir fallback and priority; absent → `<settingsDir>/agents.json` for
+creation), `TestCanonicalAndWriteAgentsContent` (2-space indent, no HTML escaping — `<coder>` preserved —
+trailing newline, valid JSON; invalid content rejected without creating a file; `WriteAgentsContent` writes
+exact bytes), `TestValidateAgentsContent` (candidate content merged, `Source` = `ARES_AGENTS_FILE` path,
+missing `ARES_AGENTS_FILE` error, unknown field/tool/bad mode/unknown default errors),
+`TestSetAndResetAgentModelPreservingFields`
 (model/thinking saved, empty effort removes `thinking`, reset removes `model`/`thinking` while keeping other
 fields/agents, reset of an agent whose entry becomes empty deletes the entry, reset of an absent agent/file is
 a no-op), `TestSetAgentModelCreatesFileAndRejectsInvalid`
-(file/parent dirs created; empty model/agent/path and invalid effort rejected),
+(file/parent dirs created; empty model/agent/path and invalid effort rejected);
+self-configuration (`internal/app/selfconfig_test.go`): `TestSelfConfigToolRegistrationAndRoleMatrix`
+(`self_config` registered with `ExecutionMode: "sequential"`, actions get/validate/apply, available to all
+7 built-in agents via `readTools`/tool matrix), `TestSelfConfigGetNoSecrets` (agents_file path/exists/content,
+effective default agent/agents/settings, base_url masked, no API keys/secrets), `TestSelfConfigGetMasksUserinfoInFileContent`
+(`agents_file.content` stays valid JSON with userinfo in `base_url` masked, `content_masked: true`, warning,
+password not leaked), `TestSelfConfigGetDoesNotMaskNonURLStrings` (system prompt containing `x:y@` and a
+normal `base_url` without userinfo stay unchanged, `content_masked: false`, empty warnings),
+`TestSelfConfigValidateSchemaErrorsNoNetwork`
+(schema errors for validate/apply return `ok:false` with no probe requests), `TestSelfConfigValidateProbeSuccess`
+(httptest probe server; distinct effective models probed, secrets not leaked), `TestSelfConfigProbeDedupeIncludesAPIKey`
+(same endpoint/model with good/bad API keys probed separately — 2 probes, one ok, one failed, both keys
+sent), `TestSelfConfigAnthropicProbe` (Anthropic agent probed via `x-api-key` on `/v1/messages`, no
+Authorization header; validate + apply), `TestSelfConfigInvalidBaseURLMasksUserinfo` (invalid `ARES_BASE_URL`
+with userinfo: errors/output do not leak the password, no probe), `TestSelfConfigValidateMissingAgentsFileNoProbe`
+(missing `ARES_AGENTS_FILE` → `ok:false` error naming it, zero probes), `TestSelfConfigProbeFailureBlocksApply`
+(probe failure → `ok:false`, no file write, runtime roles unchanged), `TestSelfConfigApplyConfigWritesCanonicalAndReloads`
+(canonical `agents.json` written, `applied.agents_file`, runtime reloaded, note next turn),
+`TestSelfConfigApplySettingsOnly` (settings persisted without creating `agents.json`, single probe),
+`TestSelfConfigApplyBothConfigAndSettings` (2 probes, both applied), `TestSelfConfigSettingsValidationErrorsNoWrite`
+(invalid setting values rejected without writes/probe; unsupported key e.g. `AI_API_KEY` rejected),
+`TestSelfConfigRequiresConfigOrSettings`, `TestSelfConfigApplyRollbackRemovesCreatedFile` (hook failure after
+mutations: created `agents.json` removed, DB/global settings and roles restored),
+`TestSelfConfigApplyRollbackRestoresExistingFileAndSettings` (previous file bytes and DB settings restored),
+`TestSelfConfigFailedApplyBeforePersistCreatesNoDB` (hook error at write before settings persist: created
+`agents.json` removed and no `ares.db` created), `TestSelfConfigReadOnlyRoleDeniesApply` (`plan`/`reviewer`
+get/validate allowed, apply denied with read-only error, nothing written),
 setup wizard (interactive fake
 stdin/out, non-interactive, flags, DB write, unrelated stored keys preserved, the key stored encrypted in
 `provider_keys` as active `default` for the matched preset (else `custom`), keep/clear rules reading the

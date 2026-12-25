@@ -119,6 +119,7 @@ func allTools() []tools.Tool {
 	list = append(list, builtin.EvolutionSetupTool())
 	list = append(list, builtin.SkillsTools()...)
 	list = append(list, integrations.ListTool())
+	list = append(list, tools.Tool{Name: "self_config", Description: "runtime tool", Parameters: []byte(`{"type":"object"}`), ExecutionMode: "sequential", Execute: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil }})
 	return list
 }
 
