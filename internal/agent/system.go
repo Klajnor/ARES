@@ -75,6 +75,8 @@ type RunOptions struct {
 	// не пишутся, SessionID результата пуст. Delegation по-прежнему создаёт дочерние сессии
 	// в хранилище (с пустым parent_session_id).
 	Ephemeral bool
+	// Images — изображения, приложенные к первому сообщению пользователя в этом запуске.
+	Images []llm.Image
 }
 
 // RunOutcome — результат запуска роли.
@@ -806,6 +808,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		SystemPrompt:    systemPrompt,
 		MaxSteps:        roleCfg.MaxSteps,
 		History:         history,
+		Images:          opts.Images,
 		SessionID:       session.ID,
 		Provider:        runCfg.Provider,
 		Model:           runCfg.Model,

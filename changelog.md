@@ -5,6 +5,122 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Мультимодальные изображения в сообщениях пользователя
+## 2026-12-25 — Multimodal images in user messages
+
+### Русский
+- **Изображения в сообщениях пользователя** (`internal/llm/images.go`, `types.go`, `client.go`): `Image{
+  MediaType, Data }` (base64 без префикса `data:`), лимиты `MaxImageBytes = 5 МиБ` (decoded) и
+  `MaxImagesPerMessage = 4`, типы `image/png|jpeg|gif|webp`; `DetectImageMediaType` (сниффинг + магические
+  сигнатуры), `ImageFromBytes`/`ImageFromFile`, `ValidateImages`; `Message.Images` (`images` в JSON/JSONL).
+  Запросы: OpenAI-совместимый user-месседж с изображениями — `content` массивом (`text`-часть только при
+  непустом тексте + `image_url` с `data:<media_type>;base64,<data>`), Anthropic — блоки `image` (base64
+  source) + `text`; сообщения без изображений — прежняя строка.
+- **Поток через агента** (`internal/agent/loop.go`, `system.go`): `RunAgentOptions.Images` /
+  `RunOptions.Images` прикрепляются только к первому user-сообщению хода; сообщения очереди
+  steering/follow-up остаются текстовыми; работает и для эфемерного `--no-session`.
+- **CLI** (`internal/cli/cli.go`): `ares run --image <path>` (повторяемый, `--image=<path>`), загрузка
+  `llm.ImageFromFile` (ошибки `cli.error.imageLoad`, больше 4 — `cli.error.imageTooMany`), usage/help
+  обновлены.
+- **TUI** (`internal/interfaces/tui/images.go`, `app.go`, `tui.go`): токены `@<path>` с расширением
+  png/jpg/jpeg/gif/webp (без учёта регистра; абсолютные пути принимаются) прикрепляют изображение в обоих
+  режимах; корни — явный workspace → эффективные workspace сессии → runtime workspace → корень АРЭС
+  (`workspaceRoots`, общий с `fileCandidates`); текст сообщения не меняется, не-изображения игнорируются;
+  ошибки `tui.image.loadFailed`/`tui.image.tooMany` — error-блок без запуска хода; маркер
+  `[image: <имя>]` (`tui.image.block`) только в транскрипте; шаблоны промптов тоже сканируются;
+  limitation: сообщения в очереди во время хода изображения не прикрепляют.
+- **Веб** (`internal/interfaces/web/web.go`, SPA): `POST /api/sessions/:id/messages` принимает
+  `{text, images:[{media_type,data}]}`; лимит тела 32 МиБ только для этого маршрута (`decodeBodyLimit`,
+  остальные — 1 МиБ; > лимита → 413 `web.error.tooLarge`); > 4 → 400 `web.error.imageTooMany`, ошибка
+  `llm.ValidateImages` → 400 `web.error.imageInvalid`, пустой текст → 400 `web.error.textRequired`
+  (сообщение только с изображением отклоняется); изображения уходят в `RunOptions.Images`. SPA: кнопка
+  `#attach` + скрытый `#image-input` (png/jpeg/gif/webp, multiple), чипы `#attachments` с удалением (до 4,
+  локализованная ошибка), пузырь пользователя показывает `\n[image: <имя>]`, сохранённые сообщения —
+  `\n[image]`; прикрепление отключено во время хода.
+- **Тесты**: `internal/llm/images_test.go`, `internal/llm/images_request_test.go`,
+  `internal/agent/images_test.go`, `internal/storage/images_test.go`, `internal/cli/images_test.go`
+  (`TestRunImageFlagSendsImageURL`, `TestRunImageFlagErrors`), `internal/interfaces/tui/images_test.go`
+  (`TestFullscreenImageAttachment`, `TestLineModeImageAttachment`, `TestScanImagesResolution`), web
+  (`TestMessagesImagesAcceptedAndForwarded`, `TestMessagesImageValidationErrors`,
+  `TestMessagesImageBodyAboveDefaultLimitAccepted`, маркеры композера в `TestStaticHealthAndTraversal`).
+- **Документация**: `docs/en|ru/tui.md`, `docs/en|ru/cli-rpc.md`, `docs/en|ru/web.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`.
+- **Ограничения**: изображения только в сообщениях пользователя из этих точек входа (RPC `prompt` и
+  изображения в результатах инструментов пока не поддержаны); текст-подпись обязателен; сообщения в очереди
+  во время хода без изображений; сжатие контекста/оценка токенов не учитывают payload изображений;
+  `@<path>` матчится только без пробелов/кавычек.
+- **Пост-ревью**: лимит строки JSONL поднят до 32 МиБ (`maxLineSize`, 4 × 5 МиБ base64 + JSON; сканеры
+  `tree.go`/`import.go`/`usage.go`) — `TestMessagesWithFourLargeImagesRoundTrip` (4 × 5 МиБ через
+  `AddMessage`/`GetMessages`, `GetEntries`, проекцию compaction и импорт JSONL); `GET /api/sessions/:id`
+  отдаёт сообщения через `messagesForAPI` — только `media_type` изображений, base64 `data` опускается
+  (`omitempty`), полные данные остаются в хранилище и истории LLM; `ValidateImages` дополнительно сниффит
+  decoded-байты и требует точного совпадения с `media_type` (нули под видом PNG, JPEG под видом PNG
+  отклоняются → 400 `web.error.imageInvalid`); SPA: ошибки `imageBadType`/`imageReadFailed`/`textRequired`,
+  прикреплённые изображения возвращаются в композер при неудачной отправке и очищаются при
+  переключении/создании сессии; TUI: полноэкранный `submit()` сканирует изображения до `PushHistory`/
+  очистки редактора (при ошибке текст и история сохраняются — `TestSubmitPreservesInputOnImageError`),
+  построчный режим печатает маркеры `[image: …]` только после успешных `PrepareRun`/`NewAgentSystem` и
+  маскирует ошибку загрузки (`MaskURLs`/`Redact`); тесты web: `TestMessagesImageBodyTooLarge` (33 МиБ →
+  413), `TestGetSessionHidesImageData`, `TestMessagesLargeImagesRoundTripThroughGetSession`,
+  `TestRequestBodyTooLarge` (1 МиБ для остальных маршрутов).
+
+### English
+- **Images in user messages** (`internal/llm/images.go`, `types.go`, `client.go`): `Image{MediaType,
+  Data}` (base64 without the `data:` prefix), limits `MaxImageBytes = 5 MiB` (decoded) and
+  `MaxImagesPerMessage = 4`, types `image/png|jpeg|gif|webp`; `DetectImageMediaType` (sniffing + magic
+  signatures), `ImageFromBytes`/`ImageFromFile`, `ValidateImages`; `Message.Images` (`images` in
+  JSON/JSONL). Requests: OpenAI-compatible user message with images → `content` parts array (a `text` part
+  only when the text is non-empty + `image_url` with `data:<media_type>;base64,<data>`), Anthropic →
+  `image` blocks (base64 source) + `text`; messages without images keep the plain string.
+- **Agent flow** (`internal/agent/loop.go`, `system.go`): `RunAgentOptions.Images` / `RunOptions.Images`
+  attach only to the first user message of the turn; steering/follow-up queued messages stay text-only;
+  works for ephemeral `--no-session` runs too.
+- **CLI** (`internal/cli/cli.go`): `ares run --image <path>` (repeatable, `--image=<path>`), loading via
+  `llm.ImageFromFile` (errors `cli.error.imageLoad`, more than 4 → `cli.error.imageTooMany`), usage/help
+  updated.
+- **TUI** (`internal/interfaces/tui/images.go`, `app.go`, `tui.go`): `@<path>` tokens with a
+  png/jpg/jpeg/gif/webp extension (case-insensitive; absolute paths accepted) attach the image in both
+  modes; roots — explicit workspace → session effective workspaces → runtime workspace → ARES root
+  (`workspaceRoots`, shared with `fileCandidates`); the message text is unchanged, non-image refs are
+  ignored; errors `tui.image.loadFailed`/`tui.image.tooMany` add an error block and start no turn; the
+  `[image: <name>]` marker (`tui.image.block`) is display-only; prompt templates are scanned too;
+  limitation: queued messages during a running turn do not attach images.
+- **Web** (`internal/interfaces/web/web.go`, SPA): `POST /api/sessions/:id/messages` accepts `{text,
+  images:[{media_type,data}]}`; body limit 32 MiB for this route only (`decodeBodyLimit`; other routes stay
+  1 MiB; over-limit → 413 `web.error.tooLarge`); > 4 → 400 `web.error.imageTooMany`, `llm.ValidateImages`
+  error → 400 `web.error.imageInvalid`, empty text → 400 `web.error.textRequired` (image-only rejected);
+  images are forwarded as `RunOptions.Images`. SPA: `#attach` button + hidden `#image-input`
+  (png/jpeg/gif/webp, multiple), `#attachments` chips with remove (max 4, localized error), the user bubble
+  shows `\n[image: <name>]`, stored messages show `\n[image]`; attaching is disabled while a turn runs.
+- **Tests**: `internal/llm/images_test.go`, `internal/llm/images_request_test.go`,
+  `internal/agent/images_test.go`, `internal/storage/images_test.go`, `internal/cli/images_test.go`
+  (`TestRunImageFlagSendsImageURL`, `TestRunImageFlagErrors`), `internal/interfaces/tui/images_test.go`
+  (`TestFullscreenImageAttachment`, `TestLineModeImageAttachment`, `TestScanImagesResolution`), web
+  (`TestMessagesImagesAcceptedAndForwarded`, `TestMessagesImageValidationErrors`,
+  `TestMessagesImageBodyAboveDefaultLimitAccepted`, composer markers in `TestStaticHealthAndTraversal`).
+- **Docs**: `docs/en|ru/tui.md`, `docs/en|ru/cli-rpc.md`, `docs/en|ru/web.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`.
+- **Limitations**: images only in user messages from these entry points (RPC `prompt` and tool-result
+  images are not supported yet); a text caption is required; queued messages during a running turn do not
+  attach images; compaction/token estimation ignore image payloads; `@<path>` only matches tokens without
+  spaces/quotes.
+- **Post-review**: the JSONL line limit is raised to 32 MiB (`maxLineSize`, 4 × 5 MiB base64 + JSON; the
+  scanners in `tree.go`/`import.go`/`usage.go`) — `TestMessagesWithFourLargeImagesRoundTrip` (4 × 5 MiB
+  through `AddMessage`/`GetMessages`, `GetEntries`, the compaction projection and JSONL import);
+  `GET /api/sessions/:id` returns messages through `messagesForAPI` — only image `media_type`, base64 `data`
+  is omitted (`omitempty`), the full data stays in storage and the LLM history; `ValidateImages` also
+  sniffs the decoded bytes and requires an exact match with `media_type` (zeros as PNG, JPEG as PNG are
+  rejected → 400 `web.error.imageInvalid`); SPA: separate errors `imageBadType`/`imageReadFailed`/
+  `textRequired`, pending images are restored into the composer on a failed send and cleared on session
+  switch/new; TUI: fullscreen `submit()` scans images before `PushHistory`/editor clear (on error the text
+  and history are preserved — `TestSubmitPreservesInputOnImageError`), line mode prints the `[image: …]`
+  markers only after a successful `PrepareRun`/`NewAgentSystem` and masks the load error
+  (`MaskURLs`/`Redact`); web tests: `TestMessagesImageBodyTooLarge` (33 MiB → 413),
+  `TestGetSessionHidesImageData`, `TestMessagesLargeImagesRoundTripThroughGetSession`,
+  `TestRequestBodyTooLarge` (1 MiB stays for other routes).
+
+---
+
 ## 2026-12-25 — TUI: меню сокращено до 11 команд, старые команды перенесены
 ## 2026-12-25 — TUI: menu minimized to 11 commands, old commands moved
 

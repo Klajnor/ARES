@@ -34,6 +34,9 @@ var staticFS embed.FS
 // maxTitleLen — максимальная длина заголовка сессии (в рунах).
 const maxTitleLen = 200
 
+// maxImagesBodyBytes — лимит тела /api/sessions/{id}/messages (4 изображения по 5 MiB в base64 + JSON).
+const maxImagesBodyBytes = 32 << 20
+
 // sessionTurn — мьютекс хода сессии со счётчиком ссылок (для безопасной очистки turnLocks).
 type sessionTurn struct {
 	mu   sync.Mutex
@@ -174,7 +177,11 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	return decodeBodyLimit(w, r, dst, 1<<20)
+}
+
+func decodeBodyLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	data, err := io.ReadAll(r.Body)
 	if err != nil {
 		return err
@@ -472,9 +479,7 @@ func (s *Server) getSession(w http.ResponseWriter, id string) {
 		s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
 		return
 	}
-	if messages == nil {
-		messages = []llm.Message{}
-	}
+	messages = messagesForAPI(messages)
 	task, _, _ := s.rt.Storage.TaskForSession(id)
 	usage, _ := s.rt.Storage.UsageStats(id)
 	effectiveProjects, _ := s.rt.Storage.EffectiveProjects(id)
@@ -493,6 +498,25 @@ func (s *Server) getSession(w http.ResponseWriter, id string) {
 		"effective_projects":   effectiveProjects,
 		"effective_workspaces": effectiveWorkspaces,
 	})
+}
+
+// messagesForAPI копирует сообщения для API без base64-данных изображений
+// (остаются media_type, чтобы SPA мог показать маркер [image]); хранилище не меняется.
+func messagesForAPI(messages []llm.Message) []llm.Message {
+	out := make([]llm.Message, len(messages))
+	copy(out, messages)
+	for i := range out {
+		if len(out[i].Images) == 0 {
+			continue
+		}
+		imgs := make([]llm.Image, len(out[i].Images))
+		copy(imgs, out[i].Images)
+		for j := range imgs {
+			imgs[j].Data = ""
+		}
+		out[i].Images = imgs
+	}
+	return out
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, id string) {
@@ -826,15 +850,24 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 		return
 	}
 	var body struct {
-		Text string `json:"text"`
+		Text   string      `json:"text"`
+		Images []llm.Image `json:"images"`
 	}
-	if err := decodeBody(w, r, &body); err != nil {
+	if err := decodeBodyLimit(w, r, &body, maxImagesBodyBytes); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			s.writeError(w, http.StatusRequestEntityTooLarge, s.tr("web.error.tooLarge"))
 			return
 		}
 		s.writeError(w, http.StatusBadRequest, s.tr("web.error.badJSON", errorText(err)))
+		return
+	}
+	if len(body.Images) > llm.MaxImagesPerMessage {
+		s.writeError(w, http.StatusBadRequest, s.tr("web.error.imageTooMany", llm.MaxImagesPerMessage))
+		return
+	}
+	if err := llm.ValidateImages(body.Images); err != nil {
+		s.writeError(w, http.StatusBadRequest, s.tr("web.error.imageInvalid", errorText(err)))
 		return
 	}
 	text := strings.TrimSpace(body.Text)
@@ -908,7 +941,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 		return
 	}
 	// r.Context() отменяется при обрыве клиента — LLM-запрос и тулы отменяются, сервер продолжает работу.
-	_, runErr := system.Run(r.Context(), agent.RoleName(s.rt.Primary), prep.Input, agent.RunOptions{SessionID: sessionID})
+	_, runErr := system.Run(r.Context(), agent.RoleName(s.rt.Primary), prep.Input, agent.RunOptions{SessionID: sessionID, Images: body.Images})
 	if runErr != nil && !sawError && r.Context().Err() == nil {
 		emit(agent.AgentEvent{Type: agent.EventError, Role: agent.RoleName(s.rt.Primary), Message: errorText(runErr)})
 	}

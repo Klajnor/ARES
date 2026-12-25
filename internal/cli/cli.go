@@ -15,6 +15,7 @@ import (
 	"ares/internal/config"
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
+	"ares/internal/llm"
 	"ares/internal/roles"
 	"ares/internal/security"
 	"ares/internal/setup"
@@ -179,7 +180,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 	var sessionID, modelFlag, providerFlag, workspaceFlag, taskFileFlag string
 	var nameFlag, forkID, sessionDirFlag string
 	var continueFlag, noSessionFlag, nameSet bool
-	var toolsFlag, modelsFlag []string
+	var toolsFlag, modelsFlag, imagesFlag []string
 	mode := "text"
 	projectFlags := []string{}
 	taskParts := []string{}
@@ -348,6 +349,18 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 			if taskFileFlag == "" {
 				return fail(t("cli.error.flagValue", "--task-file"))
 			}
+		case arg == "--image":
+			v, ok := needValue("--image")
+			if !ok {
+				return 1
+			}
+			imagesFlag = append(imagesFlag, v)
+		case strings.HasPrefix(arg, "--image="):
+			v := strings.TrimSpace(strings.TrimPrefix(arg, "--image="))
+			if v == "" {
+				return fail(t("cli.error.flagValue", "--image"))
+			}
+			imagesFlag = append(imagesFlag, v)
 		case arg == "--mode" || strings.HasPrefix(arg, "--mode="):
 			var v string
 			if strings.HasPrefix(arg, "--mode=") {
@@ -425,6 +438,17 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 	positionalTask := strings.TrimSpace(strings.Join(taskParts, " "))
 	if positionalTask == "" && taskFileFlag == "" {
 		return fail(t("cli.error.taskRequired"))
+	}
+	var images []llm.Image
+	for _, path := range imagesFlag {
+		img, err := llm.ImageFromFile(path)
+		if err != nil {
+			return fail(t("cli.error.imageLoad", path, security.Redact(err.Error())))
+		}
+		images = append(images, img)
+	}
+	if len(images) > llm.MaxImagesPerMessage {
+		return fail(t("cli.error.imageTooMany", llm.MaxImagesPerMessage))
 	}
 
 	// Если база настроек пуста (и нет legacy .env) — мастер подключения (в терминале) или ошибка с подсказкой ares setup.
@@ -577,7 +601,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		)
 	}
 
-	outcome, err := system.Run(context.Background(), primaryRoleName, input, agent.RunOptions{SessionID: session.ID, Ephemeral: noSessionFlag})
+	outcome, err := system.Run(context.Background(), primaryRoleName, input, agent.RunOptions{SessionID: session.ID, Ephemeral: noSessionFlag, Images: images})
 	if !jsonMode && !noSessionFlag && err == nil && outcome != nil {
 		if stats, statsErr := rt.Storage.UsageStats(session.ID); statsErr == nil {
 			fmt.Println(formatUsageSummary(stats))

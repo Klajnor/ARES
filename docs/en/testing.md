@@ -32,6 +32,10 @@ level/empty fields; `TestSessionSettingsValidation`: bad provider/model/level (`
 `unset` are rejected as levels)/empty/201-rune name, all six levels `minimal`/`low`/`medium`/`high`/`xhigh`/`max`
 accepted by `AddThinkingLevelChange`, unknown
 session errors; `TestSessionSettingsForkClone`: clone/fork copy the entries and their labels),
+`images_test.go` (`TestMessagesWithImagesRoundTrip` — user message `Images` survive a JSONL write/read and
+`GetMessages`; `TestMessagesWithFourLargeImagesRoundTrip` — 4 × 5 MiB images go through
+`AddMessage`/`GetMessages`, `GetEntries`, the compaction projection and `ImportSessionFromJSONL` (32 MiB
+JSONL line limit); `TestImportExportPreservesImages` — export + import keep the persisted images),
 `import_test.go` (`TestImportSessionFromJSONL`: header + `llm.Message` lines roundtrip, header `id`
 preserved, title/role trimmed, `created_at` kept, workspaces normalized lexically and deduped, registered
 `project` kept, chained entries with leaf = last, no labels; `TestImportSessionFromJSONLMetaRules`: taken id
@@ -153,7 +157,22 @@ static checks — index.html ids `session-search`/`chat-actions`/`chat-meta`/`re
 `settings-thinking`/`settings-current`, app.js `method: "PATCH"`, `?q=`, `window.prompt`/`window.confirm`,
 `/api/settings`, `preset_id`, `payload.preset = provider.id`, `settingsProviderTouched`,
 `state.settings.preset_id === ""`, `loadSettings`/`saveSettings`, en/ru DICT strings incl. `thinkingMinimal`/
-`thinkingXHigh`/`thinkingMax` and select options minimal/low/medium/high/xhigh/max, no `innerHTML`;
+`thinkingXHigh`/`thinkingMax` and select options minimal/low/medium/high/xhigh/max, image composer markers
+(`image-input`, `pendingImages`, `media_type`, `FileReader`, localized «Прикрепить изображение»), no
+`innerHTML`; web image messages (`TestMessagesImagesAcceptedAndForwarded` — `POST
+/api/sessions/:id/messages` with `{text, images:[{media_type, data}]}` forwards the image to the LLM as an
+OpenAI `image_url` data URL part and persists it in the session; a message without images keeps a plain
+string content; `TestMessagesImageValidationErrors` — 5 images → 400 `web.error.imageTooMany`, bad base64 /
+unsupported `media_type` → 400 `web.error.imageInvalid`, image-only (empty text) → 400
+`web.error.textRequired`, no LLM call, RU localization of the count error;
+`TestMessagesImageBodyAboveDefaultLimitAccepted` — a body above the old 1 MiB limit (PNG-signature
+fixtures) is accepted on the messages route and the turn runs; `TestMessagesImageBodyTooLarge` — a 33 MiB
+body on the messages route → 413 `web.error.tooLarge`; `TestRequestBodyTooLarge` — the 1 MiB limit still
+applies to other routes (`POST /api/sessions` over 1 MiB → 413); `TestGetSessionHidesImageData` — a
+message posted with an image, the `GET /api/sessions/:id` response contains no base64 (`media_type` kept,
+`data` empty/omitted) while storage still holds the full image and the next turn works;
+`TestMessagesLargeImagesRoundTripThroughGetSession` — 3 × 5 MiB images posted, the session re-read via
+GET (a ~20 MiB JSONL line) returns all 3 images with `data` stripped);
 `TestMethodNotAllowedAllowAndSecurityHeaders` — `/api/sessions/:id` `Allow: GET, PATCH, DELETE` on PUT/POST,
 `/api/settings` `Allow: GET, POST` on PUT/DELETE),
 SDK (detect, fake index
@@ -274,6 +293,24 @@ a `User-Agent` key in the provider headers map cannot override it;
 headers is not overwritten by the context id (and `User-Agent` is still `ares/...`);
 `TestAnthropicStreamHeaders` — Anthropic `ChatStream` also sends `User-Agent: ares/<version>` and
 `x-opencode-session`.
+LLM images (`internal/llm/images_test.go`, `internal/llm/images_request_test.go`):
+`TestDetectImageMediaType` — png/jpeg/gif/webp detected, empty/other → `""`;
+`TestImageFromBytesAndValidate` — base64 encoding without the `data:` prefix, empty/unsupported/over-5-MiB
+errors; `TestImageFromFile` — reads a file, missing/over-limit/unsupported errors;
+`TestValidateImages` — count > 4, unsupported `media_type`, empty/invalid base64, decoded over 5 MiB, and
+declared `media_type` not matching the sniffed content (zeros as PNG, JPEG as PNG);
+`TestMessageImagesJSONRoundTrip` — `Message.Images` (`images`) survives JSON/JSONL;
+`TestOpenAIRequestWithImages` / `TestOpenAIRequestImagesWithoutText` — OpenAI user `content` parts
+(`text` part only when non-empty, `image_url` data URL `data:<mt>;base64,<data>`);
+`TestAnthropicRequestWithImages` / `TestAnthropicRequestImagesWithoutText` — Anthropic user blocks `image`
+(base64 source `media_type`/`data`) + `text` (text only when non-empty); messages without images keep a
+plain string content.
+Agent images (`internal/agent/images_test.go`): `TestRunAgentImagesPropagated` (images attached to the
+first user message in the LLM request, `OnMessage` and `RunAgent` result; the assistant message carries
+none), `TestRunAgentNoImagesKeepsMessageEmpty`, `TestRunImagesPropagatedAndPersisted` (`RunOptions.Images`
+→ OpenAI `image_url` data URL in the request and persisted in the session JSONL),
+`TestRunEphemeralImagesPropagated` (`RunOptions.Images` on an ephemeral run: sent, not persisted),
+`TestRunNoImagesOpenAIPayloadContentString` (no images → plain string content).
 Agent session header (`internal/agent/session_header_test.go`): `TestLLMSessionHeaderNormalSession`
 (`x-opencode-session: ses_<sessionID>` on all requests of a run),
 `TestLLMSessionHeaderEphemeralRunStable` (ephemeral `--no-session` run: one random `ses_<hex>` stable across
@@ -433,7 +470,12 @@ allowed, session file in the custom dir), `TestRunExtraFlagsToolsErrors` (unknow
 empty `--session-dir` → error naming the flag), `TestParseWebArgsExtraFlags` (both forms; `--tools=`/`--tools`/
 `a,,b`/`a,`/`--session-dir=`/`--session-dir` errors), `TestRPCExtraFlagsToolsAndSessionDir` (`new_session`
 file in `--session-dir`; unknown tool and empty values error before the loop), `TestTUIExtraFlagsErrors`
-(`--tools=`, `a,,b`, `--session-dir=`, unknown tool via `--line`); `internal/interfaces/tui/resume_flag_test.go`
+(`--tools=`, `a,,b`, `--session-dir=`, unknown tool via `--line`); image flags
+(`internal/cli/images_test.go`): `TestRunImageFlagSendsImageURL` (`--image <path>`, `--image=<path>` and
+`--no-session --image <path>`: the request user content carries the `image_url` data URL + `text`, the
+answer is printed), `TestRunImageFlagErrors` (missing file, unsupported content, 5 images and an empty
+`--image` value give localized errors and start no turn);
+`internal/interfaces/tui/resume_flag_test.go`
 `TestFullscreenResumeFlagOpensPicker` (`--resume` opens the `/sessions` picker before the first draw, sessions
 sorted by `updated_at` desc, no agent turn started, selection and input work), `TestFullscreenResumeFlagEscClosesPicker`
 (Esc closes the picker and input reaches the editor/agent), `TestFullscreenResumeFlagNoSessions` (same empty
@@ -553,6 +595,18 @@ is awaited directly, no sleep — and no Settings dialog opens; a following Ente
 `TestFullscreenInstantCommandBusyWhileRunning` (during a running turn an immediate command shows the busy
 status and keeps the input; after cancel it works), `TestFullscreenQuitSuggestionInsertsOnly` (`/qu` +
 Enter only inserts `/quit `, the app stays alive; the second Enter exits).
+TUI image attachments (`internal/interfaces/tui/images_test.go`): `TestFullscreenImageAttachment` (`@img.png`
+in the fullscreen TUI attaches the image — a data URL in the LLM request, a display-only `[image: img.png]`
+marker in the transcript, the stored user message keeps the original text + the image; `@note.txt` stays
+text; `@missing.png` and 5 image refs add an error block and start no turn; a prompt template containing
+`@img.png` also attaches the image), `TestLineModeImageAttachment` (line mode: `@img.png` attaches and
+prints `[image: img.png]`, `@note.txt` stays text, `@missing.png` prints `Error: failed to attach image
+missing.png:` (redacted/masked) and no turn starts; markers are printed only after a successful
+`PrepareRun`/`NewAgentSystem`; the marker is not persisted), `TestScanImagesResolution` (relative refs
+resolve through the workspace roots — explicit workspace + session effective workspaces; absolute paths
+accepted; extensions are case-insensitive; non-image refs ignored), `TestSubmitPreservesInputOnImageError`
+(a failed image load in the fullscreen `submit()` keeps the editor text and input history, shows an error
+block and starts no turn).
 TUI session commands (`internal/interfaces/tui/session_management_test.go`):
 `TestFullscreenSessionManagement` (`/session` action menu: Details, Rename (redact+200, empty error), Set
 project… picker, detach `(none)`, Add workspace…, Remove workspace… over explicit workspaces, no-workspaces

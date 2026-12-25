@@ -21,8 +21,9 @@ import (
 // timeLayout — фиксированная ширина, чтобы сортировка по строкам совпадала с хронологией.
 const timeLayout = "2006-01-02T15:04:05.000000000Z"
 
-// maxLineSize — максимальный размер строки JSONL (16 МБ).
-const maxLineSize = 16 * 1024 * 1024
+// maxLineSize - максимальный размер строки JSONL: 4 * llm.MaxImageBytes (5 MiB)
+// в base64 (~28 МБ) + JSON-обвязка; storage не импортирует llm, константа локальная.
+const maxLineSize = 32 << 20
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 

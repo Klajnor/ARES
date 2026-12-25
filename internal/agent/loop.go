@@ -130,6 +130,8 @@ type RunAgentOptions struct {
 	MaxSteps     int
 	// History — прошлые сообщения сессии (без system).
 	History []llm.Message
+	// Images — изображения первого user-сообщения этого запуска (не наследуются очередью).
+	Images []llm.Image
 	// SessionID/Provider/Model/ReasoningEffort — метаданные для usage-записи вызовов LLM.
 	SessionID       string
 	Provider        string
@@ -468,7 +470,11 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 	}
 
 	// Секреты не должны попасть в историю/события даже если пришли в пользовательском вводе.
-	if err := push(llm.Message{Role: "user", Content: security.Redact(userInput)}); err != nil {
+	var images []llm.Image
+	if len(opts.Images) > 0 {
+		images = append([]llm.Image(nil), opts.Images...)
+	}
+	if err := push(llm.Message{Role: "user", Content: security.Redact(userInput), Images: images}); err != nil {
 		return nil, err
 	}
 

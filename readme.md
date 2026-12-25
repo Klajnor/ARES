@@ -28,13 +28,14 @@
   (`/tree`, `/session fork`, `/session clone`, метки), сжатие контекста, JSON-поток событий (`run --mode json`), RPC-режим
   и флаги `run --continue/--fork/--name/--no-session`, skills, шаблоны промптов, меню провайдеров/моделей
   и настроек (`/settings` с мастером подключения, `/model`, `/thinking`, `models.json`), пикер `/sessions`
-  (`/sessions new`, `/sessions import`), копирование `/session copy`,
+  (`/sessions new`, `/sessions import`), копирование `/session copy`, вложения изображений в сообщениях
+  пользователя (png/jpeg/gif/webp, до 4 × 5 МиБ: `--image`, `@<path>`, веб-композер),
   контекстные файлы `AGENTS.md`, MCP-клиент по stdio (`mcp.json`,
   инструменты `mcp_<server>_<tool>`; только tools, без resources/prompts/sampling и HTTP/SSE), пресет
   провайдера OpenCode Go (`opencode-go`, `OPENCODE_API_KEY`; обязательные заголовки `User-Agent:
   ares/<версия>` и `x-opencode-session: ses_<сессия>`).
 - Не портировано из Pi: расширения/пакеты, OAuth-вход по подписке (вход только по API-ключу;
-  пресеты и `models.json` — справочные данные), вложения-изображения, живой мультипровайдерский каталог
+  пресеты и `models.json` — справочные данные), живой мультипровайдерский каталог
   моделей (списки статичны, свободный id вводится вручную), синтетические результаты неудачных
   инструментов при `length`/`max_tokens` с вызовами инструментов, произвольные (custom) записи дерева
   сессий и отдельные usage-записи Pi (учёт usage — в `<session>.usage.jsonl`).
@@ -66,6 +67,9 @@
   JSONL-протокол `rpc` (prompt/abort/state/messages/model/thinking/compact/clone/fork), `doctor`, `setup*`.
 - **Сессии**: JSONL-дерево записей, ветки и метки, `model_change`/`thinking_level_change`, сжатие
   контекста, импорт/экспорт, поиск по workspace/проекту/задаче.
+- **Изображения в сообщениях пользователя** (png/jpeg/gif/webp, до 4 × 5 МиБ): CLI `run --image <path>`,
+  TUI `@<path>`, веб-кнопка прикрепления; хранятся в JSONL сессии и пересылаются модели (OpenAI-совместимые
+  и Anthropic); текст-подпись обязателен, RPC и изображения в результатах инструментов пока не поддержаны.
 - **Workspace, проекты и задачи**: несколько workspace у сессии, реестр проектов, задачи, избранное,
   поиск сессий; жёсткие path-guards.
 - **Хранилище знаний, skills, шаблоны промптов**, контекстные файлы `AGENTS.md`.
@@ -175,13 +179,14 @@ English).
   (`/tree`, `/session fork`, `/session clone`, labels), context compaction, JSON event stream (`run --mode json`), RPC mode
   and `run --continue/--fork/--name/--no-session` flags, skills, prompt templates, provider/model and
   settings menus (`/settings` with the connect wizard, `/model`, `/thinking`, `models.json`), session
-  picker `/sessions` (`/sessions new`, `/sessions import`), copy via `/session copy`, workspace context
+  picker `/sessions` (`/sessions new`, `/sessions import`), copy via `/session copy`, image attachments in
+  user messages (png/jpeg/gif/webp, up to 4 × 5 MiB: `--image`, `@<path>`, web composer), workspace context
   files `AGENTS.md`, MCP client over stdio (`mcp.json`, tools
   `mcp_<server>_<tool>`; tools only — no resources/prompts/sampling, no HTTP/SSE), OpenCode Go provider
   preset (`opencode-go`, `OPENCODE_API_KEY`; required `User-Agent: ares/<version>` and
   `x-opencode-session: ses_<session>` headers).
 - NOT ported from Pi: extensions/packages, subscription OAuth login (API-key only; presets and
-  `models.json` are lookup data), image attachments, a live multi-provider model catalog (lists are static,
+  `models.json` are lookup data), a live multi-provider model catalog (lists are static,
   a free-form id can be typed), synthetic failed tool results for a `length`/`max_tokens` finish with tool
   calls, arbitrary (custom) session tree entries and Pi's separate usage entries (ARES keeps usage in
   `<session>.usage.jsonl`).
@@ -213,6 +218,9 @@ English).
   `rpc` protocol (prompt/abort/state/messages/model/thinking/compact/clone/fork), `doctor`, `setup*`.
 - **Sessions**: JSONL entry tree, branches and labels, `model_change`/`thinking_level_change`, context
   compaction, import/export, search by workspace/project/task.
+- **Images in user messages** (png/jpeg/gif/webp, up to 4 × 5 MiB): CLI `run --image <path>`, TUI `@<path>`,
+  web attach button; stored in the session JSONL and re-sent to the model (OpenAI-compatible and Anthropic);
+  a text caption is required, RPC and tool-result images are not supported yet.
 - **Workspaces, projects and tasks**: multiple session workspaces, project registry, tasks, favorites,
   session search; strict path guards.
 - **Knowledge store, skills, prompt templates**, workspace context files `AGENTS.md`.

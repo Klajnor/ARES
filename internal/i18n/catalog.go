@@ -36,9 +36,10 @@ Usage:
   ares run "<task>" [--session <id> | --continue | --fork <id> | --no-session]
              [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]... [--mode text|json]
-             [--session-dir <dir>] [--tools <list>] [--models <list>]
+             [--image <path>]... [--session-dir <dir>] [--tools <list>] [--models <list>]
                                          headless run (role orchestration); --task-file reads the task text,
                                          --project attaches registered projects (repeatable);
+                                         --image attaches an image (png/jpeg/gif/webp, up to 4; repeatable),
                                          --continue continues the most recent session of the primary role,
                                          --fork <id> clones that session and runs in the clone,
                                          --name sets the title of a new or cloned session,
@@ -145,6 +146,8 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"cli.error.conflict":                 "conflicting flags: %s cannot be used together with %s",
 		"cli.error.continueNone":             "no previous session to continue for role %q",
 		"cli.error.emptySession":             "session has no entries to fork",
+		"cli.error.imageLoad":                "cannot attach image %s: %s",
+		"cli.error.imageTooMany":             "too many images: max %d",
 		"cli.update.usage":                   "ares update [--check] [--yes]",
 		"update.devVersion":                  "current version %q cannot be checked (dev build)",
 		"update.noRepo":                      "cannot determine the GitHub repository for updates",
@@ -386,6 +389,9 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"tui.help":                      "Commands:\n  /help                 this help\n  /sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>\n                        list, search, switch, create, import, rename or delete sessions\n  /session [details | name [title] | project <name|none> | workspace add|rm <dir> | task <source> <ref> [title...] | none | clone | fork | compact [instructions] | export [path] | copy]\n                        session details and management\n  /tree                 view and navigate the session tree (fullscreen TUI)\n  /project [name|none]  list projects; link or detach the session project\n  /workspace [add|rm <dir>] | favorite add|rm|list\n                        show or change session workspaces, list or edit favorites\n  /knowledge [query]    list or search knowledge\n  /model [provider/model]  choose or set the LLM model\n  /thinking [level]     reasoning effort: minimal|low|medium|high|xhigh|max|off\n  /settings             settings menu: provider, model, thinking, keys, limits, logout (fullscreen TUI)\n  /quit                 exit (also Ctrl+C / Ctrl+D)",
 		"tui.unknownCommand":            "Unknown command: /%s (try /help)",
 		"tui.template.empty":            "/%s: template expanded to an empty message",
+		"tui.image.loadFailed":          "failed to attach image %s: %s",
+		"tui.image.tooMany":             "too many images: max %d",
+		"tui.image.block":               "[image: %s]",
 		"tui.sessionCreated":            "Session %s — %s (task %s)",
 		"tui.session.defaultTitle":      "New session",
 		"tui.session.newInfo":           "new session: %s — %s",
@@ -708,6 +714,8 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"web.error.methodNotAllowed":  "method not allowed",
 		"web.error.badJSON":           "invalid JSON body: %s",
 		"web.error.textRequired":      "text is required",
+		"web.error.imageTooMany":      "too many images: max %d",
+		"web.error.imageInvalid":      "invalid image: %s",
 		"web.error.titleRequired":     "title is required",
 		"web.error.sessionNotFound":   "session not found",
 		"web.error.busy":              "a turn is running",
@@ -829,9 +837,10 @@ Examples:
   ares run "<задача>" [--session <id> | --continue | --fork <id> | --no-session]
              [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
              [--task-file <path>] [--project <name>]... [--mode text|json]
-             [--session-dir <dir>] [--tools <list>] [--models <list>]
+             [--image <path>]... [--session-dir <dir>] [--tools <list>] [--models <list>]
                                          автономный headless-прогон (оркестрация по ролям); --task-file читает
                                          текст задачи из файла, --project привязывает проекты (можно повторять);
+                                         --image прикрепляет изображение (png/jpeg/gif/webp, до 4; можно повторять),
                                          --continue продолжает последнюю сессию основной роли,
                                          --fork <id> клонирует сессию и работает в клоне,
                                          --name задаёт заголовок новой/клонированной сессии,
@@ -939,6 +948,8 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"cli.error.conflict":                 "конфликтующие флаги: %s нельзя сочетать с %s",
 		"cli.error.continueNone":             "нет предыдущей сессии для продолжения роли %q",
 		"cli.error.emptySession":             "в сессии нет записей для ветвления",
+		"cli.error.imageLoad":                "не удалось прикрепить изображение %s: %s",
+		"cli.error.imageTooMany":             "слишком много изображений: максимум %d",
 		"cli.update.usage":                   "ares update [--check] [--yes]",
 		"update.devVersion":                  "текущая версия %q не может быть проверена (dev-сборка)",
 		"update.noRepo":                      "не удалось определить GitHub-репозиторий для обновлений",
@@ -1180,6 +1191,9 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"tui.help":                      "Команды:\n  /help                 эта справка\n  /sessions [--workspace <dir>] [--project <имя>] [--task <запрос>] | <id> | new | import <путь>\n                        список, поиск, переключение, создание, импорт, переименование и удаление сессий\n  /session [details | name [название] | project <имя|none> | workspace add|rm <dir> | task <source> <ref> [заголовок...] | none | clone | fork | compact [инструкции] | export [путь] | copy]\n                        сведения о сессии и управление ею\n  /tree                 дерево сессии и навигация по веткам (полноэкранный TUI)\n  /project [имя|none]   список проектов; привязать или отвязать проект сессии\n  /workspace [add|rm <dir>] | favorite add|rm|list\n                        показать или изменить workspaces сессии, список или правка избранного\n  /knowledge [запрос]   список или поиск по знаниям\n  /model [провайдер/модель]  выбрать или задать модель LLM\n  /thinking [уровень]   reasoning effort: minimal|low|medium|high|xhigh|max|off\n  /settings             меню настроек: провайдер, модель, размышления, ключи, лимиты, выход (полноэкранный TUI)\n  /quit                 выход (также Ctrl+C / Ctrl+D)",
 		"tui.unknownCommand":            "Неизвестная команда: /%s (см. /help)",
 		"tui.template.empty":            "/%s: шаблон раскрылся в пустое сообщение",
+		"tui.image.loadFailed":          "не удалось прикрепить изображение %s: %s",
+		"tui.image.tooMany":             "слишком много изображений: максимум %d",
+		"tui.image.block":               "[изображение: %s]",
 		"tui.sessionCreated":            "Сессия %s — %s (задача %s)",
 		"tui.session.defaultTitle":      "Новая сессия",
 		"tui.session.newInfo":           "новая сессия: %s — %s",
@@ -1502,6 +1516,8 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"web.error.methodNotAllowed":  "метод не поддерживается",
 		"web.error.badJSON":           "некорректный JSON: %s",
 		"web.error.textRequired":      "требуется text",
+		"web.error.imageTooMany":      "слишком много изображений: максимум %d",
+		"web.error.imageInvalid":      "некорректное изображение: %s",
 		"web.error.titleRequired":     "требуется title",
 		"web.error.sessionNotFound":   "сессия не найдена",
 		"web.error.busy":              "выполняется ход",

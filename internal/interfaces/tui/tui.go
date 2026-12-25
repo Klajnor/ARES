@@ -787,6 +787,11 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					fmt.Fprintln(out, tr("tui.unknownCommand", cmd.Name))
 				}
 			} else {
+				images, imageNames, err := scanImages(rt, current, trimmed, lang)
+				if err != nil {
+					fmt.Fprintln(out, tr("tui.error", security.MaskURLs(security.Redact(err.Error()))))
+					continue
+				}
 				sessionID := ""
 				if current != nil {
 					sessionID = current.ID
@@ -822,8 +827,12 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
 					continue
 				}
+				// Маркеры изображений печатаем только после успешной подготовки хода.
+				for _, name := range imageNames {
+					fmt.Fprintln(out, sanitizeText(tr("tui.image.block", name)))
+				}
 				sawError = false
-				outcome, runErr := system.Run(context.Background(), agent.RoleName(rt.Primary), prep.Input, agent.RunOptions{SessionID: current.ID})
+				outcome, runErr := system.Run(context.Background(), agent.RoleName(rt.Primary), prep.Input, agent.RunOptions{SessionID: current.ID, Images: images})
 				if runErr != nil && !sawError {
 					// Событие error обычно уже напечатано циклом (emit); TUI продолжает работу.
 					fmt.Fprintln(errOut, paint(tr("tui.error", security.Redact(runErr.Error())), ansiRed, color))

@@ -19,7 +19,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   Web UI: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default `http://127.0.0.1:5887`).
   Diagnostics: `ares doctor [--json]`; rebuild prep: `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]`
   (Go SDK into `~/.ares/go`, version from `go.mod`) and `ares setup-src [--dir <dir>]` (ARES sources into `~/.ares/src`).
-  Run: `go run ./cmd/ares run "<task>" [--session <id> | --continue | --fork <session-id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--mode text|json]` (value flags accept `--flag value` and `--flag=value`; `--continue` continues the most recently updated primary-role session and errors when none exists; `--fork <session-id>` clones a primary-role session via `CloneSession` and runs in the clone with a new task, unknown/other-role → error; `--name <title>` sets the title of a new session/clone and its task (trim, `security.Redact`, 200 runes); `--no-session` runs ephemerally via `RunOptions.Ephemeral` (no session/task/messages/usage written; text banner shows `-` for id/title and no usage summary; JSON emits a `session` header with empty id/title/timestamp); conflicts: `--continue`/`--fork`/`--name` vs `--session`, `--fork` and `--name` vs `--continue`, `--no-session` vs `--session`/`--continue`/`--fork`/`--name`, `--name` + `--fork` allowed; `--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
+  Run: `go run ./cmd/ares run "<task>" [--session <id> | --continue | --fork <session-id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--image <path>]... [--mode text|json]` (value flags accept `--flag value` and `--flag=value`; `--continue` continues the most recently updated primary-role session and errors when none exists; `--fork <session-id>` clones a primary-role session via `CloneSession` and runs in the clone with a new task, unknown/other-role → error; `--name <title>` sets the title of a new session/clone and its task (trim, `security.Redact`, 200 runes); `--no-session` runs ephemerally via `RunOptions.Ephemeral` (no session/task/messages/usage written; text banner shows `-` for id/title and no usage summary; JSON emits a `session` header with empty id/title/timestamp); conflicts: `--continue`/`--fork`/`--name` vs `--session`, `--fork` and `--name` vs `--continue`, `--no-session` vs `--session`/`--continue`/`--fork`/`--name`, `--name` + `--fork` allowed; `--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
   RPC: `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]` — long-lived JSONL on stdin/stdout: requests `{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}` with `type` = `prompt` | `abort` | `get_state` | `new_session` | `set_model` | `set_thinking_level` | `compact` | `get_messages` | `clone` | `fork` | `shutdown`; replies `{id?, type:"response", command, success, data?, error?}` plus agent events as separate JSON lines; a new `AgentSystem` is built for every `prompt` (so `set_model`/`set_thinking_level` apply from the next turn); `get_state` data includes `reasoning_effort`; while a prompt turn streams, `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` and `get_state`/`get_messages` are allowed; `shutdown` ends the process.
   Projects: `ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects remove <name>`.
   Connection wizard: `go run ./cmd/ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K] [--reasoning-effort minimal|low|medium|high|xhigh|max] [--lang en|ru] [--yes]` (writes settings to the SQLite DB `~/.ares/ares.db`, prints its path; `.env` is no longer created/updated).
@@ -33,7 +33,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 
 ## Layout
 - `cmd/ares/main.go` — entry point; imports `_ "ares/integrations"` (all integration files compile into the binary).
-- `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`; new flags `--continue`, `--name <title>`, `--fork <session-id>`, `--no-session`: value flags parse both `--flag value` and `--flag=value`; conflict checks (in order `cli.error.conflict` — `--continue`+`--session`, `--fork`+`--session`/`--continue`, `--name`+`--session`/`--continue`, `--no-session`+`--session`/`--continue`/`--fork`/`--name`; `--name`+`--fork` allowed) run before `--name` value validation (e.g. `--name "" --session x` reports the conflict); `--name` requires a non-empty trimmed value and sets `fsutil.CutRunes(security.Redact(name), 200)` as the title of a new session/clone and its task; `--continue` picks the first session with role == primary in `ListSessions()` (error `cli.error.continueNone` when none; no new task); `--fork` reads/validates the task text and `--task-file` before cloning (a missing/unreadable task file fails before cloning; an empty resulting task text, e.g. an empty task file without a positional clarification, → `cli.error.taskRequired`; no clone session created either way), validates the source (`GetSession`: missing → `cli.error.sessionNotFound`, role != primary → `cli.error.sessionRole`), rejects an empty primary session (`GetBranchEntries` len 0 → `cli.error.emptySession`), then runs in `CloneSession(forkID, nameTitle)` with a new task (`--project` is attached to the clone's task); `--no-session` rejects empty/whitespace task text (including an empty `--task-file`) with `cli.error.taskRequired`, skips `PrepareRun` (in-memory `&storage.Session{Role: rt.Primary}`, input = task text), passes `RunOptions{Ephemeral: noSessionFlag}`, the text banner prints `-` for the session id and title and the usage summary is skipped (`!noSessionFlag`), and the JSON `session` header has empty id/title/timestamp/role = primary), `rpc` (JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/`clone`/`fork`/`shutdown` via `rpc.go`; request fields `id?`, `type`, `message?`, `title?`, `model?`, `provider?` (`*string`), `base_url?` (`*string`), `level?`, `instructions?`, `session_id?`, `entry_id?`; `rpcServer` keeps `sessionID`/`streaming`/`cancel`/`turnDone` under `mu`; `handlePrompt` builds `rt.NewAgentSystem` per prompt so `set_model`/`set_thinking_level` apply from the next turn; `handleSetModel`: required trimmed `model`, optional `provider` must be `openai`|`anthropic` (trimmed/lowercased; empty present value invalid), optional `base_url` (`*string`) — empty string deletes `ARES_BASE_URL`, otherwise `validBaseURL` (http/https + non-empty host, trimmed, trailing `/` stripped); validates → `busy` check → `PersistSettings(updates, deletes)` → resolves `provider`/`baseURL` from `s.rt.Roles.PrimaryRole()` (fallback `cfg.Provider`/`cfg.BaseURL` when nil; provider default base URL and role-level env/roles.json base URL respected) with `model` = requested trimmed model → optional `AddModelChange(sid, provider, model, baseURL)` on the current session → response `{provider, model, base_url (security.MaskURL), session_entry}`; if `AddModelChange` fails after `PersistSettings`, responds `success:false` with redacted error and the global settings stay saved (no rollback); `handleSetThinkingLevel`: level trimmed/lowercased `minimal|low|medium|high|xhigh|max` sets `ARES_REASONING_EFFORT`, `off|none|unset|""` (or omitted) deletes it, else `rpc.error.level`; same busy/persist/`AddThinkingLevelChange` flow (entry write failure same as `set_model`); response `{level (normalized, "" when unset), session_entry}`; `handleCompact`: requires current session (`rpc.error.noSession`), busy check, fresh AgentSystem, synchronous `CompactSession(ctx, sid, trimmed instructions)`, response `{summary, tokens_before, tokens_after, removed_messages, kept_messages, first_kept_id}`; `handleGetMessages`: current or explicit `session_id` (unknown → `cli.error.sessionNotFound`, nil → `[]`), response `{session_id, messages}` (`Storage.GetMessages`), no busy check; `handleClone`: requires session, busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`), `CloneSession(sid, "")`, sets new current session, response `{session_id, title}`; `handleFork`: requires session, non-empty trimmed `entry_id` (`rpc.error.entryRequired`), busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`; `entry_id` not on the active branch → `rpc.error.entryNotFound`, localized, no raw storage error), `ForkSession(sid, entryID, "")`, sets new current session, response `{session_id, title}`; `state()` includes `reasoning_effort` from the primary role; busy: `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` while `streaming`, `get_state`/`get_messages` are allowed; error texts localized `rpc.error.*`/`cli.error.conflict`/`cli.error.continueNone`/`cli.error.emptySession`, redacted), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `sessions` (`list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`, `show <id> [--json]`, `attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`, `detach <id> [--workspace <dir>]... [--project] [--task]`), `favorites` (`add|remove|list [--json]`), `version`, `--help`.
+- `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`; new flags `--continue`, `--name <title>`, `--fork <session-id>`, `--no-session`: value flags parse both `--flag value` and `--flag=value`; conflict checks (in order `cli.error.conflict` — `--continue`+`--session`, `--fork`+`--session`/`--continue`, `--name`+`--session`/`--continue`, `--no-session`+`--session`/`--continue`/`--fork`/`--name`; `--name`+`--fork` allowed) run before `--name` value validation (e.g. `--name "" --session x` reports the conflict); `--name` requires a non-empty trimmed value and sets `fsutil.CutRunes(security.Redact(name), 200)` as the title of a new session/clone and its task; `--continue` picks the first session with role == primary in `ListSessions()` (error `cli.error.continueNone` when none; no new task); `--fork` reads/validates the task text and `--task-file` before cloning (a missing/unreadable task file fails before cloning; an empty resulting task text, e.g. an empty task file without a positional clarification, → `cli.error.taskRequired`; no clone session created either way), validates the source (`GetSession`: missing → `cli.error.sessionNotFound`, role != primary → `cli.error.sessionRole`), rejects an empty primary session (`GetBranchEntries` len 0 → `cli.error.emptySession`), then runs in `CloneSession(forkID, nameTitle)` with a new task (`--project` is attached to the clone's task); `--no-session` rejects empty/whitespace task text (including an empty `--task-file`) with `cli.error.taskRequired`, skips `PrepareRun` (in-memory `&storage.Session{Role: rt.Primary}`, input = task text), passes `RunOptions{Ephemeral: noSessionFlag}`, the text banner prints `-` for the session id and title and the usage summary is skipped (`!noSessionFlag`), and the JSON `session` header has empty id/title/timestamp/role = primary); `--image <path>` (repeatable, `--image=<path>` too): each file is loaded via `llm.ImageFromFile` (error → `cli.error.imageLoad` with the path and the redacted error; empty value → `cli.error.flagValue` naming `--image`), more than `llm.MaxImagesPerMessage` (4) → `cli.error.imageTooMany`, and the images are passed as `RunOptions{Images: images}` together with `Ephemeral` (works with `--no-session`); `rpc` (JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/`clone`/`fork`/`shutdown` via `rpc.go`; request fields `id?`, `type`, `message?`, `title?`, `model?`, `provider?` (`*string`), `base_url?` (`*string`), `level?`, `instructions?`, `session_id?`, `entry_id?`; `rpcServer` keeps `sessionID`/`streaming`/`cancel`/`turnDone` under `mu`; `handlePrompt` builds `rt.NewAgentSystem` per prompt so `set_model`/`set_thinking_level` apply from the next turn; `handleSetModel`: required trimmed `model`, optional `provider` must be `openai`|`anthropic` (trimmed/lowercased; empty present value invalid), optional `base_url` (`*string`) — empty string deletes `ARES_BASE_URL`, otherwise `validBaseURL` (http/https + non-empty host, trimmed, trailing `/` stripped); validates → `busy` check → `PersistSettings(updates, deletes)` → resolves `provider`/`baseURL` from `s.rt.Roles.PrimaryRole()` (fallback `cfg.Provider`/`cfg.BaseURL` when nil; provider default base URL and role-level env/roles.json base URL respected) with `model` = requested trimmed model → optional `AddModelChange(sid, provider, model, baseURL)` on the current session → response `{provider, model, base_url (security.MaskURL), session_entry}`; if `AddModelChange` fails after `PersistSettings`, responds `success:false` with redacted error and the global settings stay saved (no rollback); `handleSetThinkingLevel`: level trimmed/lowercased `minimal|low|medium|high|xhigh|max` sets `ARES_REASONING_EFFORT`, `off|none|unset|""` (or omitted) deletes it, else `rpc.error.level`; same busy/persist/`AddThinkingLevelChange` flow (entry write failure same as `set_model`); response `{level (normalized, "" when unset), session_entry}`; `handleCompact`: requires current session (`rpc.error.noSession`), busy check, fresh AgentSystem, synchronous `CompactSession(ctx, sid, trimmed instructions)`, response `{summary, tokens_before, tokens_after, removed_messages, kept_messages, first_kept_id}`; `handleGetMessages`: current or explicit `session_id` (unknown → `cli.error.sessionNotFound`, nil → `[]`), response `{session_id, messages}` (`Storage.GetMessages`), no busy check; `handleClone`: requires session, busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`), `CloneSession(sid, "")`, sets new current session, response `{session_id, title}`; `handleFork`: requires session, non-empty trimmed `entry_id` (`rpc.error.entryRequired`), busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`; `entry_id` not on the active branch → `rpc.error.entryNotFound`, localized, no raw storage error), `ForkSession(sid, entryID, "")`, sets new current session, response `{session_id, title}`; `state()` includes `reasoning_effort` from the primary role; busy: `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` while `streaming`, `get_state`/`get_messages` are allowed; error texts localized `rpc.error.*`/`cli.error.conflict`/`cli.error.continueNone`/`cli.error.emptySession`, redacted), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `sessions` (`list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`, `show <id> [--json]`, `attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`, `detach <id> [--workspace <dir>]... [--project] [--task]`), `favorites` (`add|remove|list [--json]`), `version`, `--help`.
 - `internal/cli/` runtime lifecycle: `buildRuntime` (`modes.go`) prints `rt.Warnings` to `p.Stderr` and
   closes `rt` if applying `--model`/`--provider` overrides fails; `run` and `rpc` call `defer rt.Close()`;
   `web` (`stage2.go`) prints `rt.Warnings` to stderr and calls `defer rt.Close()`; TUI
@@ -467,7 +467,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     separator; the argument popup filters over both value
     and label, applies `/cmd value ` (trailing space) and is hidden when the typed argument exactly matches a
     candidate (trimmed, case-insensitive — Enter then executes the command);
-    `fileCandidates` roots: explicit runtime workspace (`Tctx.WorkspaceExplicit`) first, then
+    `fileCandidates` roots = `workspaceRoots(rt, current)` (in `images.go`, shared with image attachments):
+    explicit runtime workspace (`Tctx.WorkspaceExplicit`) first, then
     the session's `EffectiveWorkspaces` (each root `filepath.Clean(strings.TrimSpace(d))`, empty/`"."` dropped,
     dedup exact + `EqualFold` on Windows); if there are no roots —
     `rt.Workspace`, and if that is empty — `rt.RootDir`; `filepath.WalkDir` skips `.git`/`node_modules` dirs
@@ -476,7 +477,30 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     absolute forward-slash path; `fileCandidateCap = 2000` files total; cache keyed by `strings.Join(dirs,
     "|")` with TTL `fileCandidateTTL = 3s`; result sorted case-insensitively by label; `applySuggest` sets
     `a.ed.SetText(sanitizeInput(text))` — an accepted candidate is sanitized (escape/control sequences
-    stripped) and `SetText` moves the editor cursor to the end of the text).
+    stripped) and `SetText` moves the editor cursor to the end of the text);
+    `images.go` (TUI image attachments): `workspaceRoots(rt, current)` (explicit workspace → session
+    `EffectiveWorkspaces` → `rt.Workspace` → `rt.RootDir`, dedup exact/`EqualFold` on Windows);
+    `imageExtensions` = `.png .jpg .jpeg .gif .webp` (case-insensitive); `imageRefName(token)` matches a
+    `@<path>` token whose extension is an image extension; `resolveImageFile(ref, roots)` — absolute path as
+    given (regular file only), otherwise the first existing regular file under `roots`;
+    `scanImages(rt, current, text, lang)` collects `@<path>` image tokens from `strings.Fields(text)` (so
+    tokens with spaces/quotes do not match; non-image `@refs` and missing non-image refs are ignored),
+    errors: more than `llm.MaxImagesPerMessage` → `tui.image.tooMany`, a missing/unreadable/unsupported/too
+    large file → `tui.image.loadFailed` (with the ref and the error text); returns `([]llm.Image, []string
+    names, error)`; the message text is not modified. Fullscreen `app.go` `submit()`: plain text and
+    template-expanded text are scanned (`scanImages`) BEFORE `PushHistory`/editor clear/`sg.Reset`/`startTurn`;
+    an image error adds an error block and leaves the editor text and input history untouched (no turn
+    starts); `startTurnWith` builds the user display block as text + a display-only
+    `\n` + `tui.image.block` (`[image: <name>]`) line per image and passes `agent.RunOptions.Images`;
+    queue/steer branch does not scan images (`shortcut: queued messages do not attach images`); line mode
+    (`tui.go`): the same `scanImages` on the submitted text, a load error is printed via `tui.error` with
+    `security.MaskURLs(security.Redact(err.Error()))` and skips the turn; the same `tui.image.block` markers
+    are printed only after a successful `PrepareRun` and `NewAgentSystem`, right before `system.Run`;
+    `RunOptions.Images` is passed to `system.Run`; tests:
+    `internal/interfaces/tui/images_test.go` (`TestFullscreenImageAttachment`,
+    `TestLineModeImageAttachment`, `TestScanImagesResolution` — root order, absolute paths, non-image and
+    missing refs ignored, too many/load-failed errors; `TestSubmitPreservesInputOnImageError` — a failed
+    image load keeps the editor text and history and shows an error block).
   - stage 2b (done): modal dialogs are a separate overlay layer — centered, `min(terminal − 4, 72)` wide (min
     20), at most `terminal − 2` rows, drawn after the frame so the frame stays visible around them; all dialog
     lines are exactly frame-wide. While a dialog is open it captures all keyboard input (editor, suggestion
@@ -528,7 +552,22 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   session (`web.error.sessionNotFound`), trims + `security.Redact` + `maxTitleLen` 200 runes (trims after
   cutting), `Storage.RenameSession` updates only title/`updated_at` (messages/entries preserved), response
   `{session}`; `DELETE /api/sessions/:id` cascades subagent sessions; any other method on
-  `/api/sessions/:id` → 405 with `Allow: GET, PATCH, DELETE`; `/api/sessions/:id/messages` SSE,
+  `/api/sessions/:id` → 405 with `Allow: GET, PATCH, DELETE`; `GET /api/sessions/:id` (`getSession`) passes
+  its messages through `messagesForAPI` — a copy with `Images[].Data` cleared (only `media_type` kept; `data`
+  is omitted in JSON via `omitempty`), so large base64 payloads are not returned by the API while storage
+  and the LLM history keep the full data; `/api/sessions/:id/messages` SSE (body
+  `{text, images:[{media_type, data}]}`; a body limit of `maxImagesBodyBytes = 32 MiB` via `decodeBodyLimit`
+  for this route only — other routes keep `decodeBody` 1 MiB; over-limit (e.g. 33 MiB) → 413
+  `web.error.tooLarge`;
+  `len(body.Images) > llm.MaxImagesPerMessage` → 400 `web.error.imageTooMany`; `llm.ValidateImages` error →
+  400 `web.error.imageInvalid` (localized reason); trimmed empty `text` → 400 `web.error.textRequired`, so
+  image-only messages are rejected; valid images are forwarded as `RunOptions.Images` and persisted with the
+  user message in the JSONL `images` field; tests: `TestMessagesImagesAcceptedAndForwarded`,
+  `TestMessagesImageValidationErrors`, `TestMessagesImageBodyAboveDefaultLimitAccepted`,
+  `TestMessagesImageBodyTooLarge`, `TestGetSessionHidesImageData`,
+  `TestMessagesLargeImagesRoundTripThroughGetSession`, `TestRequestBodyTooLarge` (1 MiB stays for other
+  routes), static composer
+  markers in `TestStaticHealthAndTraversal`),
   `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`; `/api/settings` (`GET`/`POST`; other
   methods → 405 `Allow: GET, POST`): concurrency scheme — `Server.settingsMu` (mutex) serializes writes and
   protects `activeTurns` plus short snapshots of mutable runtime fields
@@ -585,7 +624,22 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   Delete uses `window.confirm` → `DELETE`, on success clears `currentId`/`currentTitle`, streaming, messages
   and header text (select prompt), hides actions/meta, then reloads sessions; creating a new session hides
   actions/meta; DICT keys en/ru: `searchPlaceholder`, `rename`, `renamePrompt`, `delete`, `deleteConfirm`,
-  `task`, `project`, `workspaces`; `.btn.danger` style for delete.
+  `task`, `project`, `workspaces`; `.btn.danger` style for delete. Composer attachments: `#attach` button
+  opens the hidden multiple `#image-input` (`accept="image/png,image/jpeg,image/gif,image/webp"`);
+  `onImageFiles` keeps only allowed types while `pendingImages.length + accepted < 4`: an invalid type shows
+  the localized `imageBadType` error ("Unsupported image type (png/jpeg/gif/webp only)" / «Неподходящий тип
+  изображения (только png/jpeg/gif/webp)»), more than 4 → `imageTooMany` ("Too many images: max 4" / «Слишком
+  много изображений: максимум 4»), a read failure → `imageReadFailed` ("Failed to read image" / «Не удалось
+  прочитать изображение»), and sending with empty text while images are pending → `textRequired` ("Type a
+  message first" / «Сначала введите сообщение»);
+  `FileReader.readAsDataURL` strips the `data:` prefix into `{name, media_type, data}`;
+  `renderAttachments` draws `#attachments` chips (name + "Remove" button, `removeImage` dict key); the send
+  handler posts `images: [{media_type, data}]`, the user bubble appends `\n[image: <name>]` per image
+  (display only), stored messages show `\n[image]` per persisted image; a failed send restores the pending
+  images into the composer (`pendingImages = images.slice()`), and switching/creating a session clears
+  pending images; `#attach` is disabled while a turn
+  runs (`setRunning`); DICT keys `attach`, `imageBadType`, `imageTooMany`, `imageReadFailed`, `textRequired`,
+  `removeImage`, `image`.
   Settings panel in the sidebar: `#toggle-settings` toggles `#settings-panel` (hidden initially) containing
   `#settings-current` (`provider/model · thinking: <label>`), labelled selects `#settings-provider`
   (`#settings-provider-label`), `#settings-model` (`#settings-model-label`) and `#settings-thinking`
@@ -610,7 +664,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `.panel-body` style.
   Security headers on all responses (`X-Content-Type-Options`, `X-Frame-Options: DENY`,
   `Referrer-Policy`, CSP `default-src 'self'`); wrong methods → 405 with `Allow` (static: `GET, HEAD`;
-  `/api/sessions/:id`: `GET, PATCH, DELETE`; `/api/settings`: `GET, POST`); request body over 1 MB → 413. Session `title` is redacted and
+  `/api/sessions/:id`: `GET, PATCH, DELETE`; `/api/settings`: `GET, POST`); request body over 1 MB → 413
+  (except `POST /api/sessions/:id/messages`, which allows 32 MiB for images). Session `title` is redacted and
   length-limited. Binds only the given host (`rt.Config.Host`; empty → `127.0.0.1`), no
   authentication (local interface); graceful shutdown on SIGINT/SIGTERM via `signal.NotifyContext`.
   Client disconnect cancels the turn context (turns of one session serialized; terminal `done`/`error`
@@ -775,6 +830,24 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `SessionIDFromContext(ctx)` attach a stable conversation id; `doPost` (shared by OpenAI and Anthropic,
   sync and streaming) sets `User-Agent` after all provider headers (always `ares/<version>`) and sets
   `x-opencode-session` from the context unless the request header already has it (OpenCode Go requirement).
+  Images (`images.go`): `Image{MediaType, Data}` (`data` is standard base64 without the `data:` prefix;
+  JSON `media_type`/`data,omitempty` — an empty `data` is omitted), `MaxImageBytes = 5 MiB` (decoded),
+  `MaxImagesPerMessage = 4`, supported
+  `image/png|jpeg|gif|webp`; `DetectImageMediaType(data)` (sniffing + magic signatures; `""` otherwise),
+  `ImageFromBytes` (empty/over 5 MiB/unsupported type errors, base64-encodes), `ImageFromFile` (stat +
+  limited read, the same checks), `ValidateImages` (count ≤ 4, supported media type, non-empty valid
+  base64, decoded ≤ 5 MiB, and the decoded bytes sniffed via `DetectImageMediaType` must exactly match
+  `media_type` — zeros labelled PNG or JPEG labelled PNG are rejected); `Message.Images` (`images,omitempty`
+  in JSON/JSONL). Request shapes:
+  OpenAI-compatible user message with images → `content` parts array `[{type:"text",text}]` (only when the
+  text is non-empty) + `{type:"image_url", image_url:{url:"data:<media_type>;base64,<data>"}}` per image;
+  Anthropic user message with images → content blocks `[{type:"image", source:{type:"base64", media_type,
+  data}}, {type:"text", text}]` (image blocks first, text only if non-empty); messages without images keep
+  a plain string `content` (unchanged). Tests: `internal/llm/images_test.go` (`TestDetectImageMediaType`,
+  `TestImageFromBytesAndValidate`, `TestImageFromFile`, `TestValidateImages` — incl. content that does not
+  match the declared `media_type`, `TestMessageImagesJSONRoundTrip`) and `internal/llm/images_request_test.go`
+  (`TestOpenAIRequestWithImages`, `TestOpenAIRequestImagesWithoutText`, `TestAnthropicRequestWithImages`,
+  `TestAnthropicRequestImagesWithoutText`).
   Tests: `internal/llm/headers_test.go` (`TestDefaultUserAgent`, `TestWithSessionIDContext` — empty/blank
   ignored, trimmed value, nested override, empty replacement keeps inner; `TestUserAgentAndSessionHeaderAllRequests`
   — UA and `x-opencode-session` on OpenAI Chat/ChatStream and Anthropic Chat, session header absent without
@@ -910,6 +983,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestLLMSessionHeaderNormalSession`, `TestLLMSessionHeaderEphemeralRunStable`,
   `TestLLMSessionHeaderDelegateChild`, `TestLLMSessionHeaderCompaction`,
   `TestLLMSessionHeaderBranchSummary`),
+  images flow: `RunAgentOptions.Images` (`[]llm.Image`) are attached only to the first user message of that
+  run (`push(llm.Message{Role:"user", Content: security.Redact(userInput), Images: ...})`); steering and
+  follow-up queued messages (and `injectQueued`) stay text-only; `RunOptions.Images` forwards the list to
+  `RunAgent` (ephemeral `--no-session` runs included — images are sent to the model, not persisted); tests:
+  `internal/agent/images_test.go` (`TestRunAgentImagesPropagated`,
+  `TestRunAgentNoImagesKeepsMessageEmpty`, `TestRunImagesPropagatedAndPersisted`,
+  `TestRunEphemeralImagesPropagated`, `TestRunNoImagesOpenAIPayloadContentString`),
   `system.go` (`AgentSystem`, delegate, subagent sessions, dynamic max steps/provider/model per role; runs
   `maybeAutoCompact` before a turn; session-level overrides: `applySessionSettings(rc, sessionID)` reads
   `Storage.ActiveSessionSettings` (latest `model_change`/`thinking_level_change` on the active branch) and
@@ -937,7 +1017,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   redacted, role set), no session lookup/creation, history stays empty (no `GetMessages`, no
   `maybeAutoCompact`), `OnMessage`/`OnUsage` are no-ops (no message/usage files), `ToolContext.SessionID`
   and `RunOutcome.SessionID` stay empty, `RecoverOverflow` rejects the empty session ID
-  (`agent.recovery.noSession`); delegate child sessions are still created in storage with
+  (`agent.recovery.noSession`); `RunOptions.Images` is still forwarded (`opts.Images` → `RunAgent`), so
+  `run --no-session --image <path>` sends the image without writing it to storage; delegate child sessions
+  are still created in storage with
   `parent_session_id` empty; effective workspaces (`effectiveWorkspaces`): `RunOptions.WorkspaceDirs`
   (delegation) → explicit runtime workspace (`Ctx.WorkspaceExplicit`, from `--workspace`/`ARES_WORKSPACE`):
   `[runtime] + EffectiveWorkspaces(session)` deduped → else stored `EffectiveWorkspaces(session)` → fallback
@@ -980,7 +1062,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `SetSessionLeaf(sessionID, "")` so `currentLeafID`/`branchEntriesLocked` treat the branch as empty and the
   next message becomes a root; cleared by `AddMessage`/`AddBranchSummary`; legacy sessions with an empty
   `leaf_id` and no flag still fall back to the last entry) and `Session.Labels` map entryID→label, max 80
-  runes, nil when empty; fork/clone copy labels of copied entries only), `<id>.jsonl` (`tree.go`: append O_APPEND, 16 MB scanner,
+  runes, nil when empty; fork/clone copy labels of copied entries only), `<id>.jsonl` (`tree.go`: append O_APPEND, `maxLineSize` 32 MiB scanner (4 × `llm.MaxImageBytes` base64 + JSON overhead; the same constant is used by the scanners in `tree.go`/`import.go`/`usage.go`),
   broken lines skipped; each line is an envelope `{type:"message", id, parent_id, timestamp, message}`,
   `{type:"compaction", id, parent_id, timestamp, summary, first_kept_id, tokens_before}`,
   `{type:"branch_summary", id, parent_id, timestamp, summary, from_id}` (`Entry.FromID`),
@@ -990,7 +1072,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `branch_summary`/`model_change`/`thinking_level_change`/`session_info`); the last three are branch nodes
   (chained by `id`/`parent_id`, copied by fork/clone) ignored by `projectBranch` (no LLM messages);
   `AddMessage` sets
-  `parent_id = currentLeafID` and updates `leaf_id` (clearing `LeafCleared`); `LeafCleared` marks an explicitly
+  `parent_id = currentLeafID` and updates `leaf_id` (clearing `LeafCleared`); `llm.Message.Images` are
+  stored with the message (`images` field in the JSONL line; base64 without the `data:` prefix) and survive
+  read/write and JSONL import/export round-trips (`importSessionFile` parses `llm.Message` lines as-is);
+  tests: `internal/storage/images_test.go` (`TestMessagesWithImagesRoundTrip`,
+  `TestMessagesWithFourLargeImagesRoundTrip` — 4 × 5 MiB images survive `AddMessage`/`GetMessages`,
+  `GetEntries`, the compaction projection and `ImportSessionFromJSONL`, exercising the 32 MiB line limit,
+  `TestImportExportPreservesImages`); `LeafCleared` marks an explicitly
   cleared branch; an empty `leaf_id` on an envelope session is an empty branch (the next message becomes a
   root), while legacy-only sessions fall back to the last entry until cleared; bare `llm.Message` lines are read as legacy entries
   `legacy-<n>` chained by `parent_id`; unknown `type` lines ignored; `GetEntries` = file order, `GetBranchEntries`
@@ -1416,15 +1504,25 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   actions, metadata line (linked task title/id + status, effective projects, effective workspaces), sidebar
   settings panel (`#toggle-settings`/`#settings-panel`: current provider/model/thinking, provider/model/
   thinking selects, custom model prompt, disabled while a turn runs, `models_error` shown), read-only
-  Knowledge panel and Projects panel. API: `GET /api/health` (`{ok, lang}`), `GET/POST /api/sessions`
+  Knowledge panel and Projects panel; composer image attachments (`#attach` + hidden multiple `#image-input`
+  for png/jpeg/gif/webp + `#attachments` chips with a remove button, max 4, attach disabled while a turn
+  runs; user bubble `\n[image: <name>]`, stored messages `\n[image]`). API: `GET /api/health` (`{ok, lang}`), `GET/POST /api/sessions`
   (`GET` supports `?workspace=&project=&task=&role=&q=`; `q` is a case-insensitive substring over session
   title/id/project/task_id and linked task title/source_ref/source, ANDed, empty result `[]`; session objects
   carry `workspaces`/`project`), `GET/PATCH/DELETE /api/sessions/:id` (detail includes effective
-  workspaces/projects and the task; PATCH `{title}` → `{session}`, trim, empty → 400
+  workspaces/projects and the task; GET messages go through `messagesForAPI` — image `data` stripped,
+  `media_type` kept; PATCH `{title}` → `{session}`, trim, empty → 400
   `web.error.titleRequired`, bad JSON → 400, unknown → 404, >1 MB → 413, redact + 200 runes, only
   title/`updated_at` change; DELETE cascades subagents; wrong method → 405 `Allow: GET, PATCH, DELETE`),
   `POST /api/sessions/:id/messages`
-  (SSE `data: <json>\n\n`, first message creates/links the manual task), `GET/POST /api/settings`
+  (SSE `data: <json>\n\n`, first message creates/links the manual task; body `{text, images:[{media_type,
+  data}]}` — base64 without the `data:` prefix, png/jpeg/gif/webp, ≤ 4 images, ≤ 5 MiB decoded each, 32 MiB
+  body limit for this route only (> 32 MiB → 413 `web.error.tooLarge`; `ValidateImages` also requires the
+  sniffed bytes to match `media_type`); 400 `web.error.imageTooMany`/`imageInvalid`/`textRequired`
+  (image-only rejected); valid images go with the first user message via `RunOptions.Images` and are stored
+  in the JSONL `images` field; the SPA composer errors are `imageBadType`/`imageTooMany`/`imageReadFailed`/
+  `textRequired`, pending images are restored on a failed send and cleared on session switch/new),
+  `GET/POST /api/settings`
   (`GET`: `{provider, model, base_url (masked), reasoning_effort, primary, preset_id, providers: [{id, name,
   api, base_url (masked), default_model, needs_key, has_key, models}], models_error?}` — `preset_id` from
   `MatchIn` over the resolved primary-role provider/base URL (`""` if none), built-ins + `models.json`

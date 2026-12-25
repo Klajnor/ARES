@@ -11,6 +11,13 @@
       projects: "Projects",
       placeholder: "Type a message… (Enter — send, Shift+Enter — new line)",
       send: "Send",
+      attach: "Attach image",
+      imageTooMany: "Too many images: max 4",
+      imageBadType: "Unsupported image type (png/jpeg/gif/webp only)",
+      imageReadFailed: "Failed to read image",
+      textRequired: "Type a message first",
+      removeImage: "Remove",
+      image: "image",
       you: "you",
       working: "Working…",
       noSessions: "No sessions yet.",
@@ -54,6 +61,13 @@
       projects: "Проекты",
       placeholder: "Введите сообщение… (Enter — отправить, Shift+Enter — перенос)",
       send: "Отправить",
+      attach: "Прикрепить изображение",
+      imageTooMany: "Слишком много изображений: максимум 4",
+      imageBadType: "Неподдерживаемый тип изображения (только png/jpeg/gif/webp)",
+      imageReadFailed: "Не удалось прочитать изображение",
+      textRequired: "Сначала введите сообщение",
+      removeImage: "Удалить",
+      image: "изображение",
       you: "вы",
       working: "Выполняется…",
       noSessions: "Сессий пока нет.",
@@ -101,7 +115,8 @@
     settings: null,
     settingsProviderTouched: false,
     running: false,
-    streaming: {}
+    streaming: {},
+    pendingImages: []
   };
   var searchTimer = null;
 
@@ -130,6 +145,8 @@
     $("toggle-projects").textContent = t.projects;
     $("input").placeholder = t.placeholder;
     $("send").textContent = t.send;
+    $("attach").textContent = t.attach;
+    renderAttachments();
     $("session-search").placeholder = t.searchPlaceholder;
     $("session-search").setAttribute("aria-label", t.searchPlaceholder);
     $("rename-session").textContent = t.rename;
@@ -171,6 +188,66 @@
     box.appendChild(node);
     scrollBottom();
     return node;
+  }
+
+  function renderAttachments() {
+    var box = $("attachments");
+    box.textContent = "";
+    if (!state.pendingImages.length) {
+      box.classList.add("hidden");
+      return;
+    }
+    box.classList.remove("hidden");
+    state.pendingImages.forEach(function (img, idx) {
+      var chip = el("div", "attachment-chip");
+      chip.appendChild(el("span", "", img.name));
+      var remove = el("button", "btn", state.t.removeImage);
+      remove.type = "button";
+      remove.addEventListener("click", function () {
+        state.pendingImages.splice(idx, 1);
+        renderAttachments();
+      });
+      chip.appendChild(remove);
+      box.appendChild(chip);
+    });
+  }
+
+  function readImageFile(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var url = String(reader.result || "");
+        var comma = url.indexOf(",");
+        var media = file.type || "";
+        var semi = url.indexOf(";");
+        if (url.indexOf("data:") === 0 && semi > 5) { media = url.slice(5, semi); }
+        if (comma < 0 || !media) { reject(new Error(state.t.imageReadFailed)); return; }
+        resolve({ name: file.name || "image", media_type: media, data: url.slice(comma + 1) });
+      };
+      reader.onerror = function () { reject(new Error(state.t.imageReadFailed)); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function onImageFiles(e) {
+    var files = e.target.files ? Array.prototype.slice.call(e.target.files) : [];
+    if (!files.length) { return; }
+    var allowed = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+    var accepted = [];
+    var badType = false, tooMany = false;
+    for (var i = 0; i < files.length; i++) {
+      if (allowed.indexOf(files[i].type) < 0) { badType = true; continue; }
+      if (state.pendingImages.length + accepted.length >= 4) { tooMany = true; break; }
+      accepted.push(files[i]);
+    }
+    e.target.value = "";
+    if (badType) { showError(state.t.imageBadType); }
+    if (tooMany) { showError(state.t.imageTooMany); }
+    if (!accepted.length) { return; }
+    Promise.all(accepted.map(readImageFile)).then(function (items) {
+      for (var j = 0; j < items.length; j++) { state.pendingImages.push(items[j]); }
+      renderAttachments();
+    }).catch(function (err) { showError(err.message); });
   }
 
   function api(path, options) {
@@ -231,7 +308,9 @@
     box.textContent = "";
     (messages || []).forEach(function (m) {
       if (m.role === "user") {
-        addMessage("user", state.t.you, m.content);
+        var userText = m.content || "";
+        (m.images || []).forEach(function () { userText += "\n[" + state.t.image + "]"; });
+        addMessage("user", state.t.you, userText);
       } else if (m.role === "assistant") {
         if (m.content) { addMessage("assistant", "assistant", m.content); }
         (m.tool_calls || []).forEach(function (call) {
@@ -270,6 +349,8 @@
       if (!data || !data.session) { return; }
       state.currentId = data.session.id;
       state.currentTitle = data.session.title || "";
+      state.pendingImages = [];
+      renderAttachments();
       $("chat-header-text").textContent = data.session.title + " · " + data.session.id + " · " + data.session.role;
       $("chat-actions").classList.remove("hidden");
       renderMeta(data);
@@ -293,6 +374,8 @@
         $("chat-actions").classList.add("hidden");
         $("chat-meta").classList.add("hidden");
         clearStreaming();
+        state.pendingImages = [];
+        renderAttachments();
         $("messages").textContent = "";
         renderSessions();
         if (state.query) { loadSessions(); }
@@ -345,6 +428,7 @@
     state.running = running;
     $("input").disabled = running;
     $("send").disabled = running;
+    $("attach").disabled = running;
     $("new-session").disabled = running;
     $("rename-session").disabled = running;
     $("delete-session").disabled = running;
@@ -435,19 +519,30 @@
     if (state.running) { return; }
     var input = $("input");
     var text = input.value.trim();
-    if (!text) { return; }
+    if (!text) {
+      if (state.pendingImages.length) { showError(state.t.textRequired); }
+      return;
+    }
     clearError();
+    var images = state.pendingImages.slice();
     var ensureSession = state.currentId ? Promise.resolve({ id: state.currentId }) : createSession();
     ensureSession.then(function (session) {
       if (!session || !session.id) { return; }
       input.value = "";
-      addMessage("user", state.t.you, text);
+      state.pendingImages = [];
+      renderAttachments();
+      var shown = text + images.map(function (p) { return "\n[" + state.t.image + ": " + p.name + "]"; }).join("");
+      addMessage("user", state.t.you, shown);
       setRunning(true);
       var statusNode = addMessage("tool", state.t.working, "");
+      var payload = { text: text };
+      if (images.length) {
+        payload.images = images.map(function (p) { return { media_type: p.media_type, data: p.data }; });
+      }
       return fetch("/api/sessions/" + encodeURIComponent(session.id) + "/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text })
+        body: JSON.stringify(payload)
       }).then(function (resp) {
         if (!resp.ok) {
           return resp.text().then(function (body) {
@@ -461,6 +556,10 @@
         if (statusNode && statusNode.parentNode) { statusNode.parentNode.removeChild(statusNode); }
       }).catch(function (err) {
         if (statusNode && statusNode.parentNode) { statusNode.parentNode.removeChild(statusNode); }
+        if (images.length) {
+          state.pendingImages = images.slice();
+          renderAttachments();
+        }
         showError(err.message);
       }).then(function () {
         clearStreaming();
@@ -698,6 +797,8 @@
       createSession().then(function () { $("input").focus(); });
     });
     $("send").addEventListener("click", sendMessage);
+    $("attach").addEventListener("click", function () { $("image-input").click(); });
+    $("image-input").addEventListener("change", onImageFiles);
     $("rename-session").addEventListener("click", renameCurrentSession);
     $("delete-session").addEventListener("click", deleteCurrentSession);
     $("session-search").addEventListener("input", function (e) {
