@@ -23,7 +23,16 @@
       delegate: "delegate",
       retry: "retry",
       done: "done",
-      stopped: "stopped by step limit"
+      stopped: "stopped by step limit",
+      searchPlaceholder: "Search sessions…",
+      rename: "Rename",
+      renamePrompt: "New session title:",
+      delete: "Delete",
+      deleteConfirm: "Delete this session?",
+      task: "task",
+      project: "project",
+      workspaces: "workspaces",
+      noSearchResults: "No sessions match the search."
     },
     ru: {
       brand: "АРЭС — веб-чат",
@@ -45,7 +54,16 @@
       delegate: "делегат",
       retry: "повтор",
       done: "готово",
-      stopped: "остановлено по лимиту шагов"
+      stopped: "остановлено по лимиту шагов",
+      searchPlaceholder: "Поиск по сессиям…",
+      rename: "Переименовать",
+      renamePrompt: "Новый заголовок сессии:",
+      delete: "Удалить",
+      deleteConfirm: "Удалить эту сессию?",
+      task: "задача",
+      project: "проект",
+      workspaces: "рабочие каталоги",
+      noSearchResults: "Нет сессий по запросу."
     }
   };
 
@@ -54,9 +72,12 @@
     t: DICT.en,
     sessions: [],
     currentId: null,
+    currentTitle: "",
+    query: "",
     running: false,
     streaming: {}
   };
+  var searchTimer = null;
 
   function $(id) { return document.getElementById(id); }
 
@@ -83,7 +104,13 @@
     $("toggle-projects").textContent = t.projects;
     $("input").placeholder = t.placeholder;
     $("send").textContent = t.send;
-    $("chat-header").textContent = t.selectSession;
+    $("session-search").placeholder = t.searchPlaceholder;
+    $("session-search").setAttribute("aria-label", t.searchPlaceholder);
+    $("rename-session").textContent = t.rename;
+    $("delete-session").textContent = t.delete;
+    if (!state.currentId) {
+      $("chat-header-text").textContent = t.selectSession;
+    }
   }
 
   function showError(message) {
@@ -131,20 +158,26 @@
     var list = $("session-list");
     list.textContent = "";
     if (!state.sessions.length) {
-      list.appendChild(el("div", "status", state.t.noSessions));
+      list.appendChild(el("div", "status", state.query ? state.t.noSearchResults : state.t.noSessions));
       return;
     }
     state.sessions.forEach(function (s) {
       var item = el("div", "item" + (s.id === state.currentId ? " active" : ""));
       item.appendChild(el("span", "", s.title || state.t.untitled));
       item.appendChild(el("span", "sub", s.role + " · " + s.id));
+      var links = [];
+      if (s.project) { links.push(state.t.project + ": " + s.project); }
+      if (s.task_id) { links.push(state.t.task + ": " + s.task_id); }
+      if (s.workspaces && s.workspaces.length) { links.push(state.t.workspaces + ": " + s.workspaces.length); }
+      if (links.length) { item.appendChild(el("span", "sub", links.join(" · "))); }
       item.addEventListener("click", function () { selectSession(s.id); });
       list.appendChild(item);
     });
   }
 
   function loadSessions() {
-    return api("/api/sessions").then(function (data) {
+    var url = "/api/sessions" + (state.query ? "?q=" + encodeURIComponent(state.query) : "");
+    return api(url).then(function (data) {
       state.sessions = (data && data.sessions) || [];
       renderSessions();
     }).catch(function (err) { showError(err.message); });
@@ -178,11 +211,35 @@
     scrollBottom();
   }
 
+  function renderMeta(data) {
+    var meta = $("chat-meta");
+    meta.textContent = "";
+    var parts = [];
+    if (data.task) {
+      parts.push(state.t.task + ": " + (data.task.title || data.task.id) + (data.task.status ? " (" + data.task.status + ")" : ""));
+    }
+    if (data.effective_projects && data.effective_projects.length) {
+      parts.push(state.t.project + ": " + data.effective_projects.join(", "));
+    }
+    if (data.effective_workspaces && data.effective_workspaces.length) {
+      parts.push(state.t.workspaces + ": " + data.effective_workspaces.join(", "));
+    }
+    if (!parts.length) {
+      meta.classList.add("hidden");
+      return;
+    }
+    meta.textContent = parts.join(" · ");
+    meta.classList.remove("hidden");
+  }
+
   function selectSession(id) {
     return api("/api/sessions/" + encodeURIComponent(id)).then(function (data) {
       if (!data || !data.session) { return; }
       state.currentId = data.session.id;
-      $("chat-header").textContent = data.session.title + " · " + data.session.id + " · " + data.session.role;
+      state.currentTitle = data.session.title || "";
+      $("chat-header-text").textContent = data.session.title + " · " + data.session.id + " · " + data.session.role;
+      $("chat-actions").classList.remove("hidden");
+      renderMeta(data);
       renderStoredMessages(data.messages);
       renderSessions();
     }).catch(function (err) { showError(err.message); });
@@ -197,12 +254,56 @@
       if (data && data.session) {
         state.sessions.unshift(data.session);
         state.currentId = data.session.id;
-        $("chat-header").textContent = data.session.title + " · " + data.session.id;
+        state.currentTitle = data.session.title || "";
+        $("chat-header-text").textContent = data.session.title + " · " + data.session.id;
+        $("chat-actions").classList.add("hidden");
+        $("chat-meta").classList.add("hidden");
         clearStreaming();
         $("messages").textContent = "";
         renderSessions();
+        if (state.query) { loadSessions(); }
         return data.session;
       }
+    }).catch(function (err) { showError(err.message); });
+  }
+
+  function renameCurrentSession() {
+    if (!state.currentId) { return; }
+    var title = window.prompt(state.t.renamePrompt, state.currentTitle);
+    if (title === null) { return; }
+    title = title.trim();
+    if (!title) { return; }
+    clearError();
+    api("/api/sessions/" + encodeURIComponent(state.currentId), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: title })
+    }).then(function (data) {
+      if (!data || !data.session) { return; }
+      var updated = data.session;
+      state.currentTitle = updated.title || "";
+      for (var i = 0; i < state.sessions.length; i++) {
+        if (state.sessions[i].id === updated.id) { state.sessions[i] = updated; break; }
+      }
+      $("chat-header-text").textContent = updated.title + " · " + updated.id + " · " + updated.role;
+      renderSessions();
+      if (state.query) { loadSessions(); }
+    }).catch(function (err) { showError(err.message); });
+  }
+
+  function deleteCurrentSession() {
+    if (!state.currentId) { return; }
+    if (!window.confirm(state.t.deleteConfirm)) { return; }
+    clearError();
+    api("/api/sessions/" + encodeURIComponent(state.currentId), { method: "DELETE" }).then(function () {
+      state.currentId = null;
+      state.currentTitle = "";
+      clearStreaming();
+      $("messages").textContent = "";
+      $("chat-header-text").textContent = state.t.selectSession;
+      $("chat-actions").classList.add("hidden");
+      $("chat-meta").classList.add("hidden");
+      loadSessions();
     }).catch(function (err) { showError(err.message); });
   }
 
@@ -211,6 +312,8 @@
     $("input").disabled = running;
     $("send").disabled = running;
     $("new-session").disabled = running;
+    $("rename-session").disabled = running;
+    $("delete-session").disabled = running;
   }
 
   function handleEvent(ev) {
@@ -388,6 +491,13 @@
       createSession().then(function () { $("input").focus(); });
     });
     $("send").addEventListener("click", sendMessage);
+    $("rename-session").addEventListener("click", renameCurrentSession);
+    $("delete-session").addEventListener("click", deleteCurrentSession);
+    $("session-search").addEventListener("input", function (e) {
+      state.query = e.target.value.trim();
+      if (searchTimer) { clearTimeout(searchTimer); }
+      searchTimer = setTimeout(function () { clearError(); loadSessions(); }, 250);
+    });
     $("input").addEventListener("keydown", function (e) {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();

@@ -243,7 +243,9 @@
   по workspace (точный путь или сессии, чей эффективный workspace лежит внутри
   указанного каталога), по проекту (подстрока без учёта регистра в именах эффективных проектов), по
   задаче (подстрока без учёта регистра в id/заголовке/`source`/`source_ref`/описании связанной задачи);
-  комбинация фильтров — И, сортировка как у списка сессий.
+  комбинация фильтров — И, сортировка как у списка сессий. В веб-API `GET /api/sessions` есть ещё
+  `q` — регистронезависимая подстрока по заголовку/id/проекту/`task_id` сессии и полям связанной задачи
+  (см. «Веб-интерфейс»).
 - **Хранилище знаний**: markdown-заметки с front matter в `ARES_KNOWLEDGE_DIR` (переносятся копированием
   каталога), тулы `knowledge_write/read/search/list`.
 - **Самообновление**: `self_list/read/write/checks/commit/reset/log/diff`, ветки эволюции
@@ -292,15 +294,29 @@
   Клавиши, флаги и переменные полноэкранного режима — в разделе «Полноэкранный TUI (в стиле pi)» ниже.
 - **Веб-интерфейс**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...`
   (по умолчанию `http://127.0.0.1:5887`, только локальный интерфейс без авторизации). SPA встроена в
-  бинарь (`//go:embed`, без CDN, тёмная адаптивная тема, en/ru), API: `/api/health`, `/api/sessions[...]`,
-  SSE-чат `/api/sessions/:id/messages`, поиск `GET /api/sessions?workspace=&project=&task=` (поля
-  сессии `workspaces`/`project`; детали сессии отдают `effective_workspaces`/`effective_projects` и
-  `task`), read-only `/api/knowledge[/:id]`, `/api/projects`, `/api/task`.
-  Ответ ассистента выводится вживую по событиям `assistant_delta`, финальный `assistant_text` заменяет
-  накопленный текст.
-  Security-заголовки (`nosniff`, `X-Frame-Options`, CSP `default-src 'self'`), неверный метод → 405 с
-  `Allow`, заголовок сессии редактируется и ограничивается по длине. Корректная остановка по
-  Ctrl+C/SIGTERM; обрыв клиента отменяет ход, но не роняет сервер.
+  бинарь (`//go:embed`, без CDN, тёмная адаптивная тема, en/ru): список сессий с поиском (поле в сайдбаре,
+  задержка ввода 250 мс, запрос `GET /api/sessions?q=<текст>`), строки сессии показывают заголовок,
+  `роль · id` и связи (проект, id задачи, число workspaces), выбор/создание сессии, чат с SSE-событиями
+  (живой вывод по `assistant_delta`, финальный `assistant_text` заменяет накопленный текст), read-only
+  панели Knowledge и Projects. Шапка чата показывает `заголовок · id · роль`, кнопки «Переименовать»
+  (окно ввода с текущим заголовком → `PATCH /api/sessions/:id {title}`: меняется только заголовок сессии,
+  сообщения сохраняются; отмена/пустой ввод — без запроса, ошибки — в баре ошибок) и «Удалить»
+  (подтверждение → `DELETE /api/sessions/:id`, каскадно удаляет субагентские сессии; текущий выбор,
+  сообщения, streaming и метаданные очищаются, список перезагружается), а также метаданные выбранной
+  сессии: связанная задача (заголовок или id и статус), эффективные проекты и эффективные workspaces. API:
+  `/api/health`, `GET/POST /api/sessions`, `GET/PATCH/DELETE /api/sessions/:id`, SSE-чат
+  `POST /api/sessions/:id/messages`, `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`.
+  `GET /api/sessions` поддерживает `?workspace=&project=&task=&role=&q=`: `q` — регистронезависимый поиск
+  подстроки по заголовку, id, проекту и `task_id` сессии, а также по заголовку/`source_ref`/`source`
+  связанной задачи (AND с остальными фильтрами; пустой/пробельный `q` игнорируется; пустой результат —
+  `[]`; поля сессии `workspaces`/`project`, детали сессии отдают `task`, `effective_projects`,
+  `effective_workspaces`). `PATCH /api/sessions/:id` принимает `{title}` и возвращает `{session}`: trim,
+  пустой/пробельный заголовок → 400, секреты редактируются
+  (`security.Redact`), обрезка до 200 рун, невалидный JSON → 400, неизвестная сессия → 404, тело больше
+  1 МБ → 413; меняются только заголовок и `updated_at`, сообщения/записи сохраняются. Неверный метод →
+  405 с `Allow` (`GET, PATCH, DELETE` у `/api/sessions/:id`). Security-заголовки (`nosniff`,
+  `X-Frame-Options`, CSP `default-src 'self'`). Корректная остановка по Ctrl+C/SIGTERM; обрыв клиента
+  отменяет ход, но не роняет сервер.
 - **Диагностика, пересборка и Go SDK**: `ares doctor [--json]` (Go SDK с полями `found`/`suitable`/`required`,
   git, конфиг с маскированием (в JSON — путь к базе настроек `settings_db`), роли, исходники АРЭС, workspace,
   каталоги данных, каталог настроек, путь к базе настроек, интеграции, версия; exit 1 при критичных
@@ -1187,7 +1203,9 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   search: by workspace (exact path, or sessions whose effective workspace is inside the
   given directory), by project (case-insensitive substring of effective project names), by task
   (case-insensitive substring of linked task id/title/`source`/`source_ref`/description); filters combine
-  with AND and results are sorted like the session list.
+  with AND and results are sorted like the session list. The web API `GET /api/sessions` also has `q` — a
+  case-insensitive substring over the session title/id/project/`task_id` and linked task fields (see
+  "Web UI").
 - **Knowledge store**: markdown notes with front matter in `ARES_KNOWLEDGE_DIR` (portable by copying the
   directory), tools `knowledge_write/read/search/list`.
 - **Self-update**: `self_list/read/write/checks/commit/reset/log/diff`, evolution branches `self_branch`
@@ -1238,14 +1256,28 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   variables of the fullscreen mode are described in the "Fullscreen TUI (pi-style)" section below.
 - **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default
   `http://127.0.0.1:5887`; local interface, no authentication). Embedded SPA (`//go:embed`, no CDN, dark
-  responsive theme, en/ru), API: `/api/health`, `/api/sessions[...]`, SSE chat `/api/sessions/:id/messages`,
-  search `GET /api/sessions?workspace=&project=&task=` (session fields `workspaces`/`project`; session
-  detail returns `effective_workspaces`/`effective_projects` and `task`), read-only `/api/knowledge[/:id]`,
-  `/api/projects`, `/api/task`. The assistant reply is rendered live
-  from `assistant_delta` events and the final `assistant_text` replaces the accumulated text. Security headers (`nosniff`,
-  `X-Frame-Options`, CSP `default-src 'self'`), wrong method → 405 with `Allow`, session title redacted
-  and length-limited. Graceful shutdown on Ctrl+C/SIGTERM; client disconnect cancels the turn without
-  crashing the server.
+  responsive theme, en/ru): session list with search (a sidebar field, 250 ms input debounce, request
+  `GET /api/sessions?q=<text>`), session rows show the title, `role · id` and links (project, task id,
+  workspaces count), session select/create, chat with SSE events (live `assistant_delta`, the final
+  `assistant_text` replaces the accumulated text), read-only Knowledge and Projects panels. The chat header
+  shows `title · id · role`, the "Rename" button (an input dialog prefilled with the current title →
+  `PATCH /api/sessions/:id {title}`: only the session title changes, messages are preserved; cancel/empty
+  input sends no request, errors go to the error bar) and the "Delete" button (confirmation →
+  `DELETE /api/sessions/:id`, cascades subagent sessions; the current selection, messages, streaming and
+  metadata are cleared and the list is reloaded), plus the selected session metadata: linked task (title or
+  id and status), effective projects and effective workspaces. API: `/api/health`, `GET/POST /api/sessions`,
+  `GET/PATCH/DELETE /api/sessions/:id`, SSE chat `POST /api/sessions/:id/messages`, `/api/knowledge[/:id]`,
+  `/api/projects`, `/api/task?session_id=`. `GET /api/sessions` supports
+  `?workspace=&project=&task=&role=&q=`: `q` is a case-insensitive substring search over the session title,
+  id, project and `task_id`, and the linked task's title/`source_ref`/`source` (AND with the other filters;
+  an empty/whitespace `q` is ignored; an empty result is `[]`; session fields `workspaces`/`project`, session
+  detail returns `task`, `effective_projects`, `effective_workspaces`). `PATCH /api/sessions/:id` accepts
+  `{title}` and returns `{session}`: trim, an empty/whitespace title → 400,
+  secrets redacted (`security.Redact`), cut to 200 runes, bad JSON → 400, unknown session → 404, a body over
+  1 MB → 413; only the title and `updated_at` change, messages/entries are preserved. A wrong method → 405
+  with `Allow` (`GET, PATCH, DELETE` for `/api/sessions/:id`). Security headers (`nosniff`,
+  `X-Frame-Options`, CSP `default-src 'self'`). Graceful shutdown on Ctrl+C/SIGTERM; client disconnect
+  cancels the turn without crashing the server.
 - **Diagnostics, rebuild and Go SDK**: `ares doctor [--json]` (Go SDK with `found`/`suitable`/`required`,
   git, masked config (JSON includes the settings DB path `settings_db`), roles, ARES sources, workspace,
   data dirs, settings dir, settings DB path, integrations, version; exit 1
