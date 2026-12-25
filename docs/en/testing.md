@@ -8,10 +8,17 @@ Full test inventory. Rules: tests run offline (httptest, temp dirs, local git/go
 `newGoRepo` creates a test repo whose `.gitignore` ignores `example`): settings DB (`internal/settings`:
 SQLite file/table creation, round-trip, empty-key rejection, persistence across reopen, concurrent access),
 config/settings DB loading (legacy `.env` import once with settings-dir precedence, non-empty DB ignores
-`.env`, process env overrides DB, missing files), language, i18n en/ru,
+`.env`, process env overrides DB, missing files), `TestValidReasoningEffort` (empty, `minimal`, `low`,
+`medium`, `high`, `xhigh`, `max` valid; `off`, `none`, `unset`, `extreme`, `turbo`, `HIGH`, ` min ` invalid),
+language, i18n en/ru,
 LLM client (OpenAI + Anthropic request/response mapping, tool loop, empty key, 401/403 hints, timeout on
 hung body, fallback ids, usage incl. reasoning/cache; streaming OpenAI/Anthropic SSE text/tool-call/thinking/
-usage deltas, plain-JSON fallback, HTTP error, timeout), storage (sessions/messages/cascade/broken lines/
+usage deltas, plain-JSON fallback, HTTP error, timeout; `anthropic_test.go`
+`TestAnthropicThinkingByEffortAndMaxTokens`: budgets minimal 1024 (= low) / low 1024 / medium 4096 / high 8192 /
+xhigh 16384 / max 32768, no thinking when unset, default `max_tokens` 8192 → 8192/8192/8192/9216/17408/33792,
+configured max_tokens ≤ budget raised to `budget + 1024` (e.g. 400 or 500 → 2048), max_tokens above budget
+kept), storage
+(sessions/messages/cascade/broken lines/
 large lines/usage; entry tree: message envelope round-trip, legacy bare-message compatibility, branch walk via
 `leaf_id`/`parent_id`, compaction projection, fork/clone; `tree_nav_test.go`: `SetSessionLeaf` (prefix,
 sibling, clear + new root, unknown entry/session), `TestSetSessionLeafClearsLegacySession` (legacy last-entry
@@ -21,7 +28,9 @@ subsequent message, raw JSONL, fork/clone), entry labels (`SetEntryLabel`: trim,
 keep labels, fork/clone copy only copied labels, no shared map, remove), `session_entries_test.go`
 (`TestSessionSettingsEntriesRoundTrip`: trims/lowercases, envelopes, branch walk, projection ignores the new
 kinds; `TestActiveSessionSettingsBranchLocalAndLatest`: latest on the active branch, branch-local, empty
-level/empty fields; `TestSessionSettingsValidation`: bad provider/model/level/empty/201-rune name, unknown
+level/empty fields; `TestSessionSettingsValidation`: bad provider/model/level (`ultra`, `off`, `none` and
+`unset` are rejected as levels)/empty/201-rune name, all six levels `minimal`/`low`/`medium`/`high`/`xhigh`/`max`
+accepted by `AddThinkingLevelChange`, unknown
 session errors; `TestSessionSettingsForkClone`: clone/fork copy the entries and their labels),
 `import_test.go` (`TestImportSessionFromJSONL`: header + `llm.Message` lines roundtrip, header `id`
 preserved, title/role trimmed, `created_at` kept, workspaces normalized lexically and deduped, registered
@@ -39,10 +48,13 @@ not starting with `evolution/` gets the `evolution/` prefix, invalid/duplicate n
 switch with exact names),
 buildinfo (fallback, masking), configurable roles (defaults, merge, custom role/primary,
 replace_defaults, `"*"`, unknown tool, delegate_to incl. `[]`, max_delegation_depth 1/2, env priority,
-api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation, llm_timeout resolution/validation),
+api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation incl. global env and `roles.json`
+levels `minimal`/`xhigh`/`max` accepted and invalid `extreme`/`turbo` rejected, llm_timeout
+resolution/validation),
 setup wizard (interactive fake
 stdin/out, non-interactive, flags, DB write, unrelated stored keys preserved, key clearing of
-`AI_API_KEY`/`ARES_API_KEY`, legacy `.env` import, language), CLI (`roles`, help, version masking,
+`AI_API_KEY`/`ARES_API_KEY`, `--reasoning-effort` levels `minimal`/`xhigh`/`max` accepted and `extreme`
+rejected, legacy `.env` import, language), CLI (`roles`, help, version masking,
 `--workspace`, summary formatter), web_fetch, usage_stats, orchestration (delegate, clean context, default
 matrix, models/providers, subagent errors, step limits, worker→reviewer→very-smart scenario, events,
 sessions, secret masking), TUI (command parsing, event formatting, NO_COLOR, fake stdin/out run with fake
@@ -122,14 +134,14 @@ resolved primary-role provider/base URL (deepseek default URL, anthropic default
 `ARES_BASE_URL`, unmatched custom URL → `""`); `TestSettingsPostAPI` —
 model-only persists only `ARES_MODEL`, provider+model+base_url (trim/lowercase, masked in reply, trailing `/`
 stripped, URL credentials kept in DB), empty `base_url` deletes `ARES_BASE_URL` (response shows the default),
-thinking `HIGH`/`off`/`none`/`unset`/`""`/invalid, validation 400 (`no settings fields` incl. `preset`-only
+thinking `HIGH`/`minimal`/`xhigh`/`max`/`off`/`none`/`unset`/`""`/invalid, validation 400 (`no settings fields` incl. `preset`-only
 unknown/invalid checks: empty `preset`, `nope`, `custom` → `unknown provider preset`; `model is required`;
 invalid provider/base URL/level; bad JSON) and 413, invalid requests persist nothing, preset cases (built-in
 `preset: deepseek` sets provider/openai, base URL and `preset_id`, explicit `provider`/`base_url` win,
 `models.json` preset keeps masked URL in reply and raw URL in DB with `apiKey` never persisted or leaked),
 `omittedModelKeepsModel` (preset without `model` does not write `ARES_MODEL`; base_url-only with a session
 and a role-level model writes the `model_change` entry with the resolved primary-role model), session entries
-(`model_change` with resolved primary-role base URL, `thinking_level_change` incl. empty on `off`), unknown
+(`model_change` with resolved primary-role base URL, `thinking_level_change` incl. `xhigh` and empty on `off`), unknown
 `session_id` → 404 without writes; `TestSettingsBusyWhileTurnRuns` — POST during a turn → 409
 `web.error.busy`, validation 400 still wins before busy, GET during a turn → 200, POST works after the turn;
 `TestSettingsGetConcurrentWithPost` — parallel `GET /api/settings`, `POST /api/settings`, `GET
@@ -139,7 +151,8 @@ static checks — index.html ids `session-search`/`chat-actions`/`chat-meta`/`re
 `chat-header-text`/`toggle-settings`/`settings-panel`/`settings-provider`/`settings-model`/
 `settings-thinking`/`settings-current`, app.js `method: "PATCH"`, `?q=`, `window.prompt`/`window.confirm`,
 `/api/settings`, `preset_id`, `payload.preset = provider.id`, `settingsProviderTouched`,
-`state.settings.preset_id === ""`, `loadSettings`/`saveSettings`, en/ru DICT strings, no `innerHTML`;
+`state.settings.preset_id === ""`, `loadSettings`/`saveSettings`, en/ru DICT strings incl. `thinkingMinimal`/
+`thinkingXHigh`/`thinkingMax` and select options minimal/low/medium/high/xhigh/max, no `innerHTML`;
 `TestMethodNotAllowedAllowAndSecurityHeaders` — `/api/sessions/:id` `Allow: GET, PATCH, DELETE` on PUT/POST,
 `/api/settings` `Allow: GET, POST` on PUT/DELETE),
 SDK (detect, fake index
@@ -170,7 +183,8 @@ task status; skills discovery/`skill_read`, prompt template argument substitutio
 (`run --mode json`) and RPC mode (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`; new RPC commands in
 `cli/rpc_test.go`: `TestRPCSetModelAndThinkingLevel` — set_model model-only/provider/base_url (masked in
 reply, trailing `/` stripped), empty `base_url` deletes `ARES_BASE_URL`, invalid model/provider/base_url
-leave settings unchanged, `get_state.reasoning_effort`, set_thinking_level HIGH/off|none|unset|empty/invalid,
+leave settings unchanged, `get_state.reasoning_effort`, set_thinking_level `HIGH`/` XHIGH ` (trimmed, new level
+writes `ARES_REASONING_EFFORT` and the session entry)/off|none|unset|empty/invalid,
 global-only without a session with `session_entry:false`, missing session on entry write → `success:false`
 while the global setting stays persisted; `TestRPCSetModelProviderDefaultBaseURL` — `ARES_PROVIDER=anthropic`
 without `ARES_BASE_URL` resolves `https://api.anthropic.com` in the reply and `model_change` entry, clearing
@@ -306,8 +320,9 @@ env update/delete, Config/Roles reload, LLM factory kept, nil `Env`, merged cust
 delete in the same call), TUI `inputDialog` (typing/editing/cursor, Enter/Esc/Ctrl+C, masked display, paste
 cleaning, narrow width), TUI menu flows (`menu_test.go`: `/model` picker/args/custom/cancel,
 `TestModelArgResolution` — current-preset model with a slash vs `presetID/model` vs `custom/foo` vs
-`deepseek/` error vs picker "custom…", `TestDefaultModelMarkersAndPrefill`, `/thinking` picker and args
-incl. invalid, `/login` wizard deepseek + custom + key clear + unknown provider + base URL cancel,
+`deepseek/` error vs picker "custom…", `TestDefaultModelMarkersAndPrefill`, `/thinking` picker
+(`TestThinkingPickerAndArgs`: item order none, minimal, low, medium, high, xhigh, max) and args incl.
+`" XHIGH "` accepted, invalid arg error leaving the setting unchanged, `/login` wizard deepseek + custom + key clear + unknown provider + base URL cancel,
 `TestLoginOllamaSkipsKeyAndNoKeyWarning` incl. host-less `https://` rejection,
 `TestURLValidationMaskingAndAddError`, `TestLoginBaseURLMaskedDisplayAndRestore`, `/logout` confirm,
 `/settings` queue/timeout and language/context/base URL/API key items with DB persistence,

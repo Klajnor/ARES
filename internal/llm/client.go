@@ -36,7 +36,7 @@ type Client struct {
 	BaseURL         string
 	Model           string
 	MaxTokens       int    // Anthropic max_tokens (0 = 8192)
-	ReasoningEffort string // "" | low | medium | high
+	ReasoningEffort string // "" | minimal | low | medium | high | xhigh | max
 	HTTPClient      *http.Client
 	Timeout         time.Duration
 }
@@ -619,12 +619,18 @@ func normalizeToolCalls(calls []ToolCall) []ToolCall {
 // anthropicThinkingBudget — бюджет thinking-токенов по reasoning effort (0 = thinking не включён).
 func anthropicThinkingBudget(effort string) int {
 	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "minimal":
+		return 1024 // Anthropic Messages API требует budget_tokens >= 1024
 	case "low":
 		return 1024
 	case "medium":
 		return 4096
 	case "high":
 		return 8192
+	case "xhigh":
+		return 16384
+	case "max":
+		return 32768
 	}
 	return 0
 }

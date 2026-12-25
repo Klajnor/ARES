@@ -706,13 +706,14 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		levelSet = true
 		raw := strings.ToLower(strings.TrimSpace(*body.ReasoningEffort))
 		switch raw {
-		case "low", "medium", "high":
-			level = raw
 		case "off", "none", "unset", "":
 			level = ""
 		default:
-			s.writeError(w, http.StatusBadRequest, s.tr("web.error.level", *body.ReasoningEffort))
-			return
+			if !config.ValidReasoningEffort(raw) {
+				s.writeError(w, http.StatusBadRequest, s.tr("web.error.level", *body.ReasoningEffort))
+				return
+			}
+			level = raw
 		}
 	}
 	sessionID := strings.TrimSpace(body.SessionID)

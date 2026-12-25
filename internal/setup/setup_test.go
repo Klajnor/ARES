@@ -438,6 +438,12 @@ func TestRunValidationErrors(t *testing.T) {
 	if _, err := Run(dir, nil, &out, false, Options{HasReasoningEffort: true, ReasoningEffort: "extreme"}); err == nil || !strings.Contains(err.Error(), "reasoning") {
 		t.Errorf("некорректный reasoning: %v", err)
 	}
+	for _, level := range []string{"minimal", "xhigh", "max"} {
+		d := t.TempDir()
+		if _, err := Run(d, nil, &out, false, Options{HasReasoningEffort: true, ReasoningEffort: level, Yes: true}); err != nil {
+			t.Errorf("reasoning %q должен приниматься: %v", level, err)
+		}
+	}
 	assertNoDotEnv(t, dir)
 	if _, err := os.Stat(config.SettingsDBPath(dir)); !os.IsNotExist(err) {
 		t.Error("база настроек не должна создаваться при ошибке валидации")

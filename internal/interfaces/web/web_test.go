@@ -269,7 +269,8 @@ func TestStaticHealthAndTraversal(t *testing.T) {
 				"noSearchResults", "No sessions match the search.", "Нет сессий по запросу.",
 				"aria-label", "rename-session\").disabled", "delete-session\").disabled",
 				"/api/settings", "loadSettings", "saveSettings", "Настройки", "Провайдер", "Модель",
-				"Размышления", "customModel", "thinkingUnset", "settings-provider", "settings-model",
+				"Размышления", "customModel", "thinkingUnset", "thinkingMinimal", "thinkingXHigh", "thinkingMax",
+				"settings-provider", "settings-model",
 				"settings-thinking", "settings-current", "preset_id", "payload.preset = provider.id",
 				"settingsProviderTouched", `state.settings.preset_id === ""`,
 			} {
@@ -1355,6 +1356,15 @@ func TestSettingsPostAPI(t *testing.T) {
 		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_REASONING_EFFORT"); !ok || v != "high" {
 			t.Errorf("ARES_REASONING_EFFORT in DB = %q ok=%v", v, ok)
 		}
+		for _, level := range []string{"minimal", "xhigh", "max"} {
+			resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"reasoning_effort": level})
+			if resp.StatusCode != 200 || body["reasoning_effort"] != level {
+				t.Fatalf("set thinking %s = %d %v", level, resp.StatusCode, body)
+			}
+			if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_REASONING_EFFORT"); !ok || v != level {
+				t.Errorf("ARES_REASONING_EFFORT in DB = %q ok=%v, want %q", v, ok, level)
+			}
+		}
 		for _, clearVal := range []string{"off", "none", "unset", ""} {
 			if resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"reasoning_effort": "low"}); resp.StatusCode != 200 {
 				t.Fatalf("set low = %d %v", resp.StatusCode, body)
@@ -1559,6 +1569,13 @@ func TestSettingsPostAPI(t *testing.T) {
 		}
 		if !st.HasThinking || st.ReasoningEffort != "low" {
 			t.Errorf("session thinking settings = %+v", st)
+		}
+		if resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"reasoning_effort": "xhigh", "session_id": sess.ID}); resp.StatusCode != 200 {
+			t.Fatalf("POST thinking xhigh = %d %v", resp.StatusCode, body)
+		}
+		st, _ = env.store.ActiveSessionSettings(sess.ID)
+		if !st.HasThinking || st.ReasoningEffort != "xhigh" {
+			t.Errorf("session thinking after xhigh = %+v", st)
 		}
 		// off → пустой уровень в ветке сессии
 		if resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"reasoning_effort": "off", "session_id": sess.ID}); resp.StatusCode != 200 {

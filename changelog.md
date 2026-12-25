@@ -5,6 +5,71 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Уровни размышлений: добавлены minimal, xhigh и max
+## 2026-12-25 — Thinking levels: added minimal, xhigh and max
+
+### Русский
+- **Шесть уровней reasoning effort** (`internal/config/config.go`): допустимые значения — `minimal`, `low`,
+  `medium`, `high`, `xhigh`, `max` и пусто/не задан (`ValidReasoningEffort`; `off`/`none`/`unset` остаются
+  способом снять уровень в командах/RPC/веб, а не значениями настройки). Новые уровни поддержаны в
+  `ARES_REASONING_EFFORT`, per-role env, `roles.json` (`reasoning_effort`), `AddThinkingLevelChange`
+  (`internal/storage/tree.go`), RPC `set_thinking_level` (`internal/cli/rpc.go`), веб-настройках
+  (`updateSettings`, селект и словари EN/RU в `static/app.js`/`index.html`) и TUI (`/thinking`, пикер и
+  подсказки `suggest.go`, `menu.go`); тексты ошибок/подсказок и справка обновлены (`internal/i18n`), а также
+  `.env.example`.
+- **Anthropic thinking-бюджеты** (`internal/llm/client.go`): `anthropicThinkingBudget` — minimal 1024
+  (= low, Anthropic Messages API требует `budget_tokens >= 1024`), low 1024, medium 4096, high 8192,
+  xhigh 16384, max 32768; `anthropicMaxTokens` поднимает `max_tokens` до
+  `budget + 1024`, если настроенный `max_tokens` ≤ бюджета (по умолчанию 8192 → 8192/8192/8192/9216/17408/
+  33792 для minimal/low/medium/high/xhigh/max). OpenAI отправляет значение `reasoning_effort` как есть
+  (включая `minimal`).
+- **Тесты**: `TestValidReasoningEffort` (config), `TestAnthropicThinkingByEffortAndMaxTokens` (llm:
+  бюджеты и подъём `max_tokens`), приём `minimal`/`xhigh`/`max` в `roles` и `setup` (и отклонение
+  невалидных), все шесть уровней в `AddThinkingLevelChange` (`TestSessionSettingsValidation`),
+  `set_thinking_level` с `" XHIGH "` в RPC, уровни и селект/словари в web, порядок пикера и аргумент
+  `" XHIGH "` в TUI (`TestThinkingPickerAndArgs`).
+- **Документация**: `docs/en|ru/config.md` (значения, бюджеты Anthropic, подъём `max_tokens`, OpenAI как
+  есть), `docs/en|ru/tui.md` (`/thinking`, пикер), `docs/en|ru/web.md` (значения `POST /api/settings`,
+  селект), `docs/en|ru/cli-rpc.md` (`set_thinking_level`), `docs/en/agent.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`.
+- **Пост-ревью**: бюджет Anthropic для `minimal` теперь 1024 (как `low`), потому что Anthropic Messages API
+  требует `budget_tokens >= 1024`; OpenAI по-прежнему получает `reasoning_effort: "minimal"` как есть.
+  Примеры `max_tokens` при значении по умолчанию 8192 не изменились: minimal/low/medium 8192, high 9216,
+  xhigh 17408, max 33792. Тест `TestSessionSettingsValidation` проверяет отклонение `off`/`none`/`unset` как
+  уровней; документация и тесты обновлены.
+
+### English
+- **Six reasoning effort levels** (`internal/config/config.go`): allowed values are `minimal`, `low`,
+  `medium`, `high`, `xhigh`, `max` and unset/empty (`ValidReasoningEffort`; `off`/`none`/`unset` remain the
+  way to clear a level in commands/RPC/web, not stored values). The new levels are accepted in
+  `ARES_REASONING_EFFORT`, per-role env, `roles.json` (`reasoning_effort`), `AddThinkingLevelChange`
+  (`internal/storage/tree.go`), RPC `set_thinking_level` (`internal/cli/rpc.go`), web settings
+  (`updateSettings`, select and EN/RU dictionaries in `static/app.js`/`index.html`) and the TUI (`/thinking`,
+  picker and suggestions in `suggest.go`, `menu.go`); error/hint texts and help updated (`internal/i18n`),
+  plus `.env.example`.
+- **Anthropic thinking budgets** (`internal/llm/client.go`): `anthropicThinkingBudget` — minimal 1024
+  (= low, because the Anthropic Messages API requires `budget_tokens >= 1024`), low 1024, medium 4096,
+  high 8192, xhigh 16384, max 32768; `anthropicMaxTokens` raises `max_tokens` to
+  `budget + 1024` when the configured `max_tokens` ≤ budget (default 8192 → 8192/8192/8192/9216/17408/33792
+  for minimal/low/medium/high/xhigh/max). OpenAI sends the `reasoning_effort` value as-is (including
+  `minimal`).
+- **Tests**: `TestValidReasoningEffort` (config), `TestAnthropicThinkingByEffortAndMaxTokens` (llm: budgets
+  and `max_tokens` raising), acceptance of `minimal`/`xhigh`/`max` in `roles` and `setup` (and rejection of
+  invalid values), all six levels in `AddThinkingLevelChange` (`TestSessionSettingsValidation`),
+  `set_thinking_level` with `" XHIGH "` in RPC, levels and select/dictionaries in web, picker order and
+  `" XHIGH "` argument in the TUI (`TestThinkingPickerAndArgs`).
+- **Docs**: `docs/en|ru/config.md` (values, Anthropic budgets, `max_tokens` raising, OpenAI as-is),
+  `docs/en|ru/tui.md` (`/thinking`, picker), `docs/en|ru/web.md` (`POST /api/settings` values, select),
+  `docs/en|ru/cli-rpc.md` (`set_thinking_level`), `docs/en/agent.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `readme.md`.
+- **Post-review**: the Anthropic budget for `minimal` is now 1024 (same as `low`) because the Anthropic
+  Messages API requires `budget_tokens >= 1024`; OpenAI still receives `reasoning_effort: "minimal"` as-is.
+  The default `max_tokens` 8192 examples are unchanged: minimal/low/medium 8192, high 9216, xhigh 17408,
+  max 33792. `TestSessionSettingsValidation` now checks that `off`/`none`/`unset` are rejected as levels;
+  docs and tests updated.
+
+---
+
 ## 2026-12-25 — MCP-клиент (stdio-серверы)
 ## 2026-12-25 — MCP client (stdio servers)
 

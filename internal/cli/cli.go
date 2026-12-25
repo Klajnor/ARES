@@ -817,7 +817,7 @@ func runSetup(args []string, rootDir, settingsDir string) int {
 				i++
 				value = args[i]
 			default:
-				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.unknownArg", arg, "ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K] [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]"))
+				fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", t("cli.error.unknownArg", arg, "ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K] [--reasoning-effort minimal|low|medium|high|xhigh|max] [--lang en|ru] [--yes]"))
 				return 1
 			}
 		}

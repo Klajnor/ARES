@@ -14,7 +14,7 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   `/fork` (fullscreen only), `/tree` (fullscreen: session tree dialog — switch the active branch, edit a
   message, switch with a summary of the abandoned branch, labels; line mode: prints the tree with a
   hint), `/settings` (settings menu), `/model [provider/model]`,
-  `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
+  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
   `/export [path]`, `/import <path>` (import a session from a JSONL export), `/copy` (copy the last
   assistant message to the system clipboard), `/hotkeys` — details in the "Settings, models and provider
   connect" section below (session picker, import and copy are described in [sessions.md](sessions.md));
@@ -159,7 +159,7 @@ and tests keep the line-based mode.
   entry: `model_change` — `{type:"model_change", id, parent_id, timestamp, provider, model, base_url}`
   (`AddModelChange`: provider only `openai`/`anthropic`, the model must be non-empty, `base_url` may be
   empty); `thinking_level_change` — `{type:"thinking_level_change", id, parent_id, timestamp, level}`
-  (`AddThinkingLevelChange`: `low`/`medium`/`high` or empty = unset); `session_info` —
+  (`AddThinkingLevelChange`: `minimal`/`low`/`medium`/`high`/`xhigh`/`max` or empty = unset); `session_info` —
   `{type:"session_info", id, parent_id, timestamp, name}` (`AddSessionInfo`: a non-empty name of at most
   200 runes, which also updates the session `title`). All three entries are chained to the current leaf and
   become the new leaf. `ActiveSessionSettings` returns the latest `model_change` and
@@ -255,8 +255,9 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   primary-role values; a `models.json` load error is
   printed and built-in presets are used), and `/model` without an
   argument prints the current model.
-- **`/thinking [low|medium|high|off]`**: without an argument (fullscreen mode) — a picker "(unset) / low /
-  medium / high"; `low`/`medium`/`high` write `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (and the
+- **`/thinking [minimal|low|medium|high|xhigh|max|off]`**: without an argument (fullscreen mode) — a picker
+  "(unset) / minimal / low / medium / high / xhigh / max";
+  `minimal`/`low`/`medium`/`high`/`xhigh`/`max` write `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (and the
   "(unset)" item) delete the key; an unknown level is an error. In line mode `/thinking <arg>` applies the
   same way and without an argument prints the current level. When a session is active, the applied level (an
   empty one when unset) is also written to the active branch as a `thinking_level_change`.

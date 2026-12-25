@@ -10,8 +10,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `assistant_text` replaces the accumulated text), read-only Knowledge and Projects panels. The sidebar also
   has a "Settings" panel (toggle button): the current `provider/model · thinking`, a provider select
   (built-in presets + `models.json`, without `custom` and empty base URLs), a model select (provider models
-  + the current model + "Custom model…" with an id prompt) and a thinking select (not set / low / medium /
-  high); a change is applied immediately via `POST /api/settings` with the current session id, so
+  + the current model + "Custom model…" with an id prompt) and a thinking select (not set / minimal / low /
+  medium / high / xhigh / max); a change is applied immediately via `POST /api/settings` with the current session id, so
   `model_change`/`thinking_level_change` are recorded in its active branch. Choosing a provider only
   refreshes the model list (saving happens when a model is chosen); the current provider is determined by
   `preset_id` (falling back to the API plus the masked `base_url`). If the current endpoint matches no preset
@@ -56,7 +56,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   is never applied or saved by web settings; `model` —
   trimmed, non-empty (otherwise 400); `provider` — `openai`|`anthropic` (trimmed, case-insensitive;
   otherwise 400); `base_url` — a valid http(s) URL with a host (trimmed, trailing `/` stripped) or `""`
-  (deletes `ARES_BASE_URL`; otherwise 400); `reasoning_effort` — `low`|`medium`|`high` (trimmed,
+  (deletes `ARES_BASE_URL`; otherwise 400); `reasoning_effort` — `minimal`|`low`|`medium`|`high`|`xhigh`|`max` (trimmed,
   case-insensitive) or `off`/`none`/`unset`/`""` (deletes `ARES_REASONING_EFFORT`; otherwise 400), bad JSON
   → 400, a body over 1 MB → 413; an unknown `session_id` → 404 (`web.error.sessionNotFound`). Validation
   and the session lookup run before the busy check. While a turn is running, a write is rejected with 409

@@ -52,7 +52,7 @@ func TestFilterCommands(t *testing.T) {
 func TestCommandHelpLines(t *testing.T) {
 	en := strings.Join(CommandHelpLines("en"), "\n")
 	ru := strings.Join(CommandHelpLines("ru"), "\n")
-	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/resume", "/fork", "/clone", "/compact [instructions]", "/tree", "/knowledge [query]", "/projects", "/project [name|none]", "/workspace [add|rm <dir>]", "/favorite [add|rm <dir>]", "/task <source> <ref> [title...]", "/settings", "/model [provider/model]", "/thinking [low|medium|high|off]", "/login [provider]", "/logout", "/session", "/name [title]", "/export [path]", "/import <path>", "/copy", "/hotkeys", "/quit", "show this help"} {
+	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/resume", "/fork", "/clone", "/compact [instructions]", "/tree", "/knowledge [query]", "/projects", "/project [name|none]", "/workspace [add|rm <dir>]", "/favorite [add|rm <dir>]", "/task <source> <ref> [title...]", "/settings", "/model [provider/model]", "/thinking [minimal|low|medium|high|xhigh|max|off]", "/login [provider]", "/logout", "/session", "/name [title]", "/export [path]", "/import <path>", "/copy", "/hotkeys", "/quit", "show this help"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("справка (en) без %q:\n%s", want, en)
 		}

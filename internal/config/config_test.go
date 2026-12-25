@@ -20,6 +20,19 @@ func unsetEnv(t *testing.T, key string) {
 	_ = os.Unsetenv(key)
 }
 
+func TestValidReasoningEffort(t *testing.T) {
+	for _, level := range []string{"", "minimal", "low", "medium", "high", "xhigh", "max"} {
+		if !ValidReasoningEffort(level) {
+			t.Errorf("ValidReasoningEffort(%q) = false, want true", level)
+		}
+	}
+	for _, level := range []string{"off", "none", "unset", "extreme", "turbo", "HIGH", " min "} {
+		if ValidReasoningEffort(level) {
+			t.Errorf("ValidReasoningEffort(%q) = true, want false", level)
+		}
+	}
+}
+
 func TestLoadDotEnv(t *testing.T) {
 	dir := t.TempDir()
 	content := "\ufeff# comment\n" +

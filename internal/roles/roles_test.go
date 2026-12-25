@@ -511,9 +511,11 @@ func TestProviderAndReasoningEffort(t *testing.T) {
 	if w := rc.Role("worker"); w.ReasoningEffort != "medium" {
 		t.Errorf("файл reasoning medium должен важнее глобального low: %q", w.ReasoningEffort)
 	}
-	rc = load(t, dir, map[string]string{"ARES_REASONING_EFFORT": "low"})
-	if o := rc.Role("orchestrator"); o.ReasoningEffort != "low" {
-		t.Errorf("orchestrator reasoning из глобального env = %q", o.ReasoningEffort)
+	for _, level := range []string{"minimal", "xhigh", "max"} {
+		rc = load(t, dir, map[string]string{"ARES_REASONING_EFFORT": level})
+		if o := rc.Role("orchestrator"); o.ReasoningEffort != level {
+			t.Errorf("orchestrator reasoning из глобального env = %q, want %q", o.ReasoningEffort, level)
+		}
 	}
 
 	// валидация значений
@@ -531,11 +533,23 @@ func TestProviderAndReasoningEffort(t *testing.T) {
 	if _, err := Load(cfg, dir, map[string]string{"ARES_ROLES_FILE": fresh}, allToolNames()); err == nil || !strings.Contains(err.Error(), "provider") {
 		t.Errorf("некорректный provider в файле: %v", err)
 	}
-	if err := os.WriteFile(fresh, []byte(`{"roles": {"worker": {"reasoning_effort": "max"}}}`), 0o644); err != nil {
+	if err := os.WriteFile(fresh, []byte(`{"roles": {"worker": {"reasoning_effort": "turbo"}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Load(cfg, dir, map[string]string{"ARES_ROLES_FILE": fresh}, allToolNames()); err == nil || !strings.Contains(err.Error(), "reasoning_effort") {
 		t.Errorf("некорректный reasoning_effort в файле: %v", err)
+	}
+	for _, level := range []string{"minimal", "xhigh", "max"} {
+		if err := os.WriteFile(fresh, []byte(`{"roles": {"worker": {"reasoning_effort": "`+level+`"}}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rc, err := Load(cfg, dir, map[string]string{"ARES_ROLES_FILE": fresh}, allToolNames())
+		if err != nil {
+			t.Fatalf("reasoning_effort %q в файле должен приниматься: %v", level, err)
+		}
+		if w := rc.Role("worker"); w.ReasoningEffort != level {
+			t.Errorf("worker reasoning_effort = %q, want %q", w.ReasoningEffort, level)
+		}
 	}
 }
 

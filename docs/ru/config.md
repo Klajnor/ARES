@@ -16,8 +16,13 @@
   Ключ опционален: без ключа запросы идут без заголовка
   авторизации (удобно для Ollama и локальных endpoint'ов). Выбор модели — `ARES_MODEL` (default
   `deepseek-flash`), per-role env, `roles.json`, флаги `run --model/--provider`. Reasoning effort:
-  `low|medium|high` (`ARES_REASONING_EFFORT` / per-role): для OpenAI — поле `reasoning_effort`, для
-  Anthropic — `thinking {type:"enabled", budget_tokens}`. Таймаут LLM-запроса (включая чтение тела ответа):
+  `minimal|low|medium|high|xhigh|max` или не задан/пусто (`ARES_REASONING_EFFORT` / per-role /
+  `ARES_<ROLE>_REASONING_EFFORT` / `reasoning_effort` в `roles.json`):
+  для OpenAI — поле `reasoning_effort` со значением как есть (включая `minimal`), для
+  Anthropic — `thinking {type:"enabled", budget_tokens}` с бюджетами minimal 1024 (= low, так как Anthropic
+  Messages API требует `budget_tokens >= 1024`), low 1024, medium 4096, high 8192, xhigh 16384, max 32768;
+  при настроенном `max_tokens` ≤ бюджета `max_tokens` поднимается до `budget + 1024`. Таймаут LLM-запроса
+  (включая чтение тела ответа):
   `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `llm_timeout` в `roles.json` (секунды, default 120).
 - **Потоковые ответы**: и OpenAI-совместимый, и Anthropic-клиенты запрашивают ответ потоком (SSE,
   `text/event-stream`, `stream: true`) и отдают текст дельтами (`ChatStream`/`StreamLike`, `StreamDelta`);
@@ -93,7 +98,8 @@
   настройки в SQLite-базу `~/.ares/ares.db` (`%USERPROFILE%\.ares\ares.db` на Windows; каталог настроек
   переопределяется `ARES_HOME`). В неинтерактивном режиме — ошибка с подсказкой `ares setup`. Команда
   `ares setup` работает интерактивно или флагами (`--provider`, `--base-url`, `--model`, `--api-key`,
-  `--reasoning-effort`, `--lang`, `--yes`), пишет в ту же базу и показывает её путь; `.env` команда больше
+  `--reasoning-effort minimal|low|medium|high|xhigh|max` (пусто — сбросить), `--lang`, `--yes`), пишет в ту
+  же базу и показывает её путь; `.env` команда больше
   не создаёт и не обновляет. Старый `.env` из каталога настроек (затем из корня АРЭС) один раз
   импортируется в пустую базу, после чего `.env` игнорируется; переменные окружения процесса (`AI_API_KEY`,
   `ARES_*`) по-прежнему приоритетнее сохранённых в базе значений. Очистка ключа: `--api-key ""` (или `-`
@@ -150,7 +156,7 @@ value TEXT NOT NULL)`; пакет `internal/settings`, драйвер `modernc.o
 
 См. `.env.example` (справочник имён переменных окружения). Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
 `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`,
-`ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (секунды, 120),
+`ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT` (`minimal|low|medium|high|xhigh|max`; пусто = не задан), `ARES_LLM_TIMEOUT` (секунды, 120),
 `ARES_LLM_RETRIES` (повторы временных ошибок LLM, по умолчанию 2; `0` отключает; невалидное/отрицательное → 2),
 `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000),
 `ARES_LANG` (`en`|`ru`),
@@ -177,7 +183,7 @@ CLI/TUI/web (включая `--help`, чтобы `ARES_LANG` из неё вли�
 ### Роли (`roles.json`)
 Ищется `ARES_ROLES_FILE` (обязан существовать; относительный путь — от каталога настроек), затем
 `<каталог настроек>/roles.json`, затем `<ARES_DATA_DIR>/roles.json`. Без файла — встроенные роли. Поля роли:
-`description`, `provider`, `model`, `base_url`, `api_key_env`, `reasoning_effort`, `llm_timeout` (секунды,
+`description`, `provider`, `model`, `base_url`, `api_key_env`, `reasoning_effort` (`minimal|low|medium|high|xhigh|max` или пусто), `llm_timeout` (секунды,
 положительное целое), `system_prompt`, `tools` (список имён или `"*"`), `can_delegate`, `delegate_to` (`[]` = никому), `max_steps`;
 верхний уровень: `primary`, `max_delegation_depth` (default 1), `replace_defaults`. Роли из файла
 мерджатся со встроенными; новая роль требует `system_prompt` и `tools`. Пример — `roles.example.json`.
