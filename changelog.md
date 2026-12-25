@@ -5,6 +5,159 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — RPC-команды управления сессией и флаги `run` (`--continue`, `--name`, `--fork`, `--no-session`)
+## 2026-12-25 — RPC session-control commands and `run` flags (`--continue`, `--name`, `--fork`, `--no-session`)
+
+### Русский
+- **Новые RPC-команды** (`internal/cli/rpc.go`): в `ares rpc` добавлены типы запросов
+  `set_model`, `set_thinking_level`, `compact`, `get_messages`, `clone`, `fork` (поля запроса:
+  `id?`, `type`, `message?`, `title?`, `model?`, `provider?`, `base_url?`, `level?`, `instructions?`,
+  `session_id?`, `entry_id?`). `set_model {provider?, model, base_url?}`: `model` обязателен (trim);
+  `provider`, если указан, — только `openai`|`anthropic` (trim, без учёта регистра); `base_url` — валидный
+  http(s)-URL с хостом (trim, концевые `/` убираются) или пустая строка (удаляет `ARES_BASE_URL`); сохраняет
+  через `PersistSettings` (опущенные поля не меняются), при активной сессии дописывает `model_change` в её
+  активную ветку, ответ `{provider, model, base_url (маскируется), session_entry}`. `set_thinking_level
+  {level}`: `low|medium|high` пишут `ARES_REASONING_EFFORT`, `off|none|unset|""` (и отсутствующий `level`)
+  удаляют ключ, иное — ошибка; при активной сессии пишет `thinking_level_change`, ответ `{level,
+  session_entry}` (`level` — нормализованный, `""` при снятии). Если запись в сессию
+  (`AddModelChange`/`AddThinkingLevelChange`) не удалась уже после успешного `PersistSettings`, ответ
+  `success:false` с отредактированной ошибкой, глобальные настройки остаются сохранены и не откатываются.
+  `compact {instructions?}` — синхронное `CompactSession` текущей сессии (нужна активная сессия), ответ
+  `{summary, tokens_before, tokens_after, removed_messages, kept_messages, first_kept_id}`.
+  `get_messages {session_id?}` — сообщения текущей или указанной сессии (`{session_id, messages}`, пустой
+  список — `[]`; без сессии/неизвестная сессия — ошибка). `clone {}` и `fork {entry_id}` создают копию
+  (`CloneSession`/`ForkSession` текущей сессии) и делают её новой текущей сессией, ответ `{session_id,
+  title}` (`fork` требует непустой `entry_id`; неизвестная запись — ошибка). `get_state` теперь отдаёт также
+  `reasoning_effort`. Пока идёт потоковый ход `prompt`, `set_model`/`set_thinking_level`/`compact`/`clone`/
+  `fork` отвечают `busy`, а `get_state`/`get_messages` разрешены. Новый `AgentSystem` создаётся на каждый
+  `prompt`, поэтому `set_model`/`set_thinking_level` применяются со следующего хода. Ошибки редактируются
+  (`security.Redact`), URL маскируются (`security.MaskURL`).
+- **Новые флаги `ares run`** (`internal/cli/cli.go`): значения флагов принимаются как `--flag value` и
+  `--flag=value`. `--continue` — продолжить последнюю обновлённую сессию основной роли (первая подходящая
+  в `ListSessions`, ошибка `cli.error.continueNone`, если её нет; новая задача не создаётся); конфликт с
+  `--session`. `--name <title>` — заголовок новой сессии/клона и задачи (trim, пустое значение — ошибка,
+  `security.Redact`, обрезка до 200 рун); конфликт с `--session`/`--continue`, сочетается с `--fork`.
+  `--fork <session-id>` — клонировать сессию основной роли (`CloneSession`, вся активная ветка) и работать
+  в клоне с новой задачей; ошибки для неизвестной сессии (`cli.error.sessionNotFound`) и сессии другой роли
+  (`cli.error.sessionRole`); конфликт с `--session`/`--continue`. `--no-session` — эфемерный прогон без
+  сессии/задачи/сообщений/usage в хранилище (конфликты с `--session`/`--continue`/`--fork`/`--name`): в
+  текстовом режиме баннер показывает `-` вместо id и заголовка сессии, сводка usage не печатается; в
+  `--mode json` строка `session` выходит с пустыми `id`/`title`/`timestamp` и ролью основной роли; конфликты
+  флагов сообщаются через `cli.error.conflict`.
+- **Эфемерный режим в агенте** (`internal/agent/system.go`, `RunOptions.Ephemeral`): сессия создаётся
+  только в памяти (пустой `SessionID`, заголовок из `Title`/текста задачи, роль), история пуста,
+  `maybeAutoCompact` не вызывается, запись сообщений и usage отключена (`OnMessage`/`OnUsage` — no-op),
+  `RunOutcome.SessionID` и `ToolContext.SessionID` пусты, восстановление переполнения отклоняет пустой id
+  сессии (`agent.recovery.noSession`); делегированные субагенты по-прежнему создают дочерние сессии в
+  хранилище (с пустым `parent_session_id`).
+- **Пост-ревью исправления**: `set_model` и запись `model_change` в RPC используют разрешённую
+  конфигурацию основной роли (`Roles.PrimaryRole()`): провайдер и base URL — из неё (поэтому при
+  `provider=anthropic` без `ARES_BASE_URL` это `https://api.anthropic.com`, а role-level base URL из
+  env/roles.json учитывается), модель — запрошенная (trim); те же разрешённые значения записывают
+  `model_change` в TUI `/model` (`recordModelChange` в полноэкранном режиме и `/model` в построчном,
+  `internal/interfaces/tui/menu.go`, `tui.go`), тогда как `/login` по-прежнему пишет значения мастера.
+  RPC `clone` на сессии без записей возвращает локализованную `rpc.error.emptySession`, `fork` с
+  `entry_id` не из активной ветки — `rpc.error.entryNotFound` (без сырого текста хранилища). В `ares run`
+  `--fork` проверяет текст задачи и `--task-file` до клонирования (отсутствующий/нечитаемый файл — ошибка до
+  клонирования; пустой итоговый текст задачи, например пустой `--task-file` без позиционного уточнения, —
+  `cli.error.taskRequired`; клон в обоих случаях не создаётся), `--fork` на пустой сессии основной роли — `cli.error.emptySession`,
+  `--no-session` с пустым/пробельным текстом задачи (включая пустой `--task-file`) — `cli.error.taskRequired`,
+  а конфликты флагов проверяются раньше проверки значения `--name` (например, `--name "" --session x`
+  сообщает конфликт).
+- **i18n, тесты и документация**: обновлены `cli.help` (en/ru) — новые флаги `run` и RPC-команды; новые
+  ключи `cli.error.conflict`, `cli.error.continueNone`, `cli.error.emptySession`, `rpc.error.modelRequired`,
+  `rpc.error.provider`, `rpc.error.baseURL`, `rpc.error.level`, `rpc.error.noSession`,
+  `rpc.error.entryRequired`, `rpc.error.emptySession`, `rpc.error.entryNotFound`; тесты
+  `internal/cli/rpc_test.go` (`TestRPCSetModelAndThinkingLevel`, `TestRPCSetModelProviderDefaultBaseURL`,
+  `TestRPCSetModelRoleBaseURL`, `TestRPCSetModelAppliesToNextPrompt`,
+  `TestRPCNewCommandsBusyWhileStreaming`, `TestRPCCompactMessagesCloneFork` — включая сбой записи
+  `model_change` при сохранённой глобальной настройке, пустую сессию для `clone`/`fork` и
+  `entryNotFound`), `internal/cli/modes_test.go` (`TestRunContinueFlag`, `TestRunNameAndForkFlags` —
+  включая `--fork` с отсутствующим `--task-file` без создания клона, `--fork --project`, пустую сессию
+  для `--fork` и конфликт `--name ""` + `--session`, `TestRunNoSessionEphemeral` — включая пустой и
+  непустой `--task-file`), `internal/agent/system_ephemeral_test.go` (`TestRunEphemeralNoStorageWrites`),
+  `internal/interfaces/tui/session_settings_test.go` (`TestRecordModelChangeUsesResolvedRoleBaseURL`,
+  `TestLineModeModelChangeUsesResolvedRoleBaseURL`); обновлены `readme.md` (RU + EN: разделы «RPC-режим
+  (`ares rpc`)» / "RPC mode (`ares rpc`)" и «Запуск: `--continue`, `--name`, `--fork`, `--no-session`» /
+  "Run flags: `--continue`, `--name`, `--fork`, `--no-session`", обзоры команд и «Основа — Pi» /
+  "Based on Pi"), `AGENTS.md`.
+
+### English
+- **New RPC commands** (`internal/cli/rpc.go`): `ares rpc` gained request types `set_model`,
+  `set_thinking_level`, `compact`, `get_messages`, `clone`, `fork` (request fields: `id?`, `type`,
+  `message?`, `title?`, `model?`, `provider?`, `base_url?`, `level?`, `instructions?`, `session_id?`,
+  `entry_id?`). `set_model {provider?, model, base_url?}`: `model` is required (trimmed); `provider`, when
+  given, only `openai`|`anthropic` (trimmed, case-insensitive); `base_url` is a valid http(s) URL with a host
+  (trimmed, trailing `/` stripped) or an empty string (deletes `ARES_BASE_URL`); persists via
+  `PersistSettings` (omitted fields stay unchanged), with an active session appends `model_change` to its
+  active branch, reply `{provider, model, base_url (masked), session_entry}`. `set_thinking_level {level}`:
+  `low|medium|high` write `ARES_REASONING_EFFORT`, `off|none|unset|""` (and an omitted `level`) delete the
+  key, anything else is an error; with an active session writes `thinking_level_change`, reply `{level,
+  session_entry}` (`level` normalized, `""` when unset). If the session entry write
+  (`AddModelChange`/`AddThinkingLevelChange`) fails after a successful `PersistSettings`, the reply is
+  `success:false` with the redacted error; the global settings stay saved and are not rolled back.
+  `compact {instructions?}` — synchronous `CompactSession` of the current session (requires an active
+  session), reply `{summary, tokens_before, tokens_after, removed_messages, kept_messages, first_kept_id}`.
+  `get_messages {session_id?}` — messages of the current or the given session (`{session_id, messages}`,
+  empty list — `[]`; no session/unknown session — error). `clone {}` and `fork {entry_id}` create a copy
+  (`CloneSession`/`ForkSession` of the current session) and make it the new current session, reply
+  `{session_id, title}` (`fork` requires a non-empty `entry_id`; an unknown entry is an error). `get_state`
+  now also returns `reasoning_effort`. While a streaming `prompt` turn is running,
+  `set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy`, while `get_state`/`get_messages`
+  are allowed. A new `AgentSystem` is created for every `prompt`, so `set_model`/`set_thinking_level` apply
+  from the next turn. Errors are redacted (`security.Redact`), URLs are masked (`security.MaskURL`).
+- **New `ares run` flags** (`internal/cli/cli.go`): flag values accept both `--flag value` and
+  `--flag=value`. `--continue` — continue the most recently updated primary-role session (the first match in
+  `ListSessions`, error `cli.error.continueNone` when none; no new task is created); conflicts with
+  `--session`. `--name <title>` — the title of a new session/clone and its task (trimmed, empty value is an
+  error, `security.Redact`, cut to 200 runes); conflicts with `--session`/`--continue`, works with `--fork`.
+  `--fork <session-id>` — clone a primary-role session (`CloneSession`, the whole active branch) and run in
+  the clone with a new task; errors for an unknown session (`cli.error.sessionNotFound`) and a session of
+  another role (`cli.error.sessionRole`); conflicts with `--session`/`--continue`. `--no-session` —
+  ephemeral run with no session/task/messages/usage in storage (conflicts with
+  `--session`/`--continue`/`--fork`/`--name`): in text mode the banner shows `-` instead of the session id
+  and title and no usage summary is printed; in `--mode json` the `session` line has an empty `id`/`title`/
+  `timestamp` and the primary role; flag conflicts are reported via `cli.error.conflict`.
+- **Ephemeral mode in the agent** (`internal/agent/system.go`, `RunOptions.Ephemeral`): the session is
+  in-memory only (empty `SessionID`, title from `Title`/the task text, role set), history stays empty,
+  `maybeAutoCompact` is not called, message and usage writes are disabled (`OnMessage`/`OnUsage` are no-ops),
+  `RunOutcome.SessionID` and `ToolContext.SessionID` stay empty, overflow recovery rejects the empty session
+  id (`agent.recovery.noSession`); delegated subagents still create child sessions in storage (with an empty
+  `parent_session_id`).
+- **Post-review fixes**: `set_model` and the RPC `model_change` entry use the resolved primary-role
+  configuration (`Roles.PrimaryRole()`): provider and base URL come from it (so `provider=anthropic` without
+  `ARES_BASE_URL` gives `https://api.anthropic.com`, and a role-level base URL from env/roles.json is
+  respected), model is the requested trimmed model; the same resolved values are written to `model_change`
+  by the TUI `/model` (`recordModelChange` in fullscreen and line-mode `/model`,
+  `internal/interfaces/tui/menu.go`, `tui.go`), while `/login` still records the wizard's values. RPC
+  `clone` on a session without entries returns the localized `rpc.error.emptySession`, `fork` with an
+  `entry_id` not on the active branch — `rpc.error.entryNotFound` (no raw storage error). In `ares run`
+  `--fork` validates the task text and `--task-file` before cloning (a missing/unreadable file fails before
+  cloning; an empty resulting task text, e.g. an empty `--task-file` without a positional clarification, is
+  `cli.error.taskRequired`; no clone is created in either case), `--fork` on an empty primary-role session — `cli.error.emptySession`,
+  `--no-session` with empty/whitespace task text (including an empty `--task-file`) — `cli.error.taskRequired`,
+  and flag conflicts are checked before `--name` value validation (e.g. `--name "" --session x` reports the
+  conflict).
+- **i18n, tests and docs**: updated `cli.help` (en/ru) — new `run` flags and RPC commands; new keys
+  `cli.error.conflict`, `cli.error.continueNone`, `cli.error.emptySession`, `rpc.error.modelRequired`,
+  `rpc.error.provider`, `rpc.error.baseURL`, `rpc.error.level`, `rpc.error.noSession`,
+  `rpc.error.entryRequired`, `rpc.error.emptySession`, `rpc.error.entryNotFound`; tests
+  `internal/cli/rpc_test.go` (`TestRPCSetModelAndThinkingLevel`, `TestRPCSetModelProviderDefaultBaseURL`,
+  `TestRPCSetModelRoleBaseURL`, `TestRPCSetModelAppliesToNextPrompt`,
+  `TestRPCNewCommandsBusyWhileStreaming`, `TestRPCCompactMessagesCloneFork` — including the
+  `model_change` write failure with the global setting kept, empty-session `clone`/`fork`, and
+  `entryNotFound`), `internal/cli/modes_test.go` (`TestRunContinueFlag`, `TestRunNameAndForkFlags` —
+  including `--fork` with a missing `--task-file` without creating a clone, `--fork --project`, empty-session
+  `--fork`, and the `--name ""` + `--session` conflict, `TestRunNoSessionEphemeral` — including empty and
+  non-empty `--task-file`), `internal/agent/system_ephemeral_test.go` (`TestRunEphemeralNoStorageWrites`),
+  `internal/interfaces/tui/session_settings_test.go` (`TestRecordModelChangeUsesResolvedRoleBaseURL`,
+  `TestLineModeModelChangeUsesResolvedRoleBaseURL`); updated `readme.md` (RU + EN: the "RPC mode (`ares
+  rpc`)" / «RPC-режим (`ares rpc`)» and "Run flags: `--continue`, `--name`, `--fork`, `--no-session`" /
+  «Запуск: `--continue`, `--name`, `--fork`, `--no-session`» sections, command overviews and "Based on Pi" /
+  «Основа — Pi»), `AGENTS.md`.
+
+---
+
 ## 2026-12-25 — Провайдеры из `models.json` и новые пресеты провайдеров
 ## 2026-12-25 — `models.json` providers and new provider presets
 

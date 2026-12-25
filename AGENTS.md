@@ -39,8 +39,8 @@ login (API-key presets only), a live multi-provider model catalog.
   Web UI: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default `http://127.0.0.1:5887`).
   Diagnostics: `ares doctor [--json]`; rebuild prep: `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]`
   (Go SDK into `~/.ares/go`, version from `go.mod`) and `ares setup-src [--dir <dir>]` (ARES sources into `~/.ares/src`).
-  Run: `go run ./cmd/ares run "<task>" [--session <id>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--mode text|json]` (`--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
-  RPC: `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]` — long-lived JSONL on stdin/stdout: requests `{id?, type, message?, title?}` with `type` = `prompt` | `abort` | `get_state` | `new_session` | `shutdown`; replies `{id?, type:"response", command, success, data?, error?}` plus agent events as separate JSON lines; `prompt` while busy replays `busy`, `shutdown` ends the process.
+  Run: `go run ./cmd/ares run "<task>" [--session <id> | --continue | --fork <session-id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--mode text|json]` (value flags accept `--flag value` and `--flag=value`; `--continue` continues the most recently updated primary-role session and errors when none exists; `--fork <session-id>` clones a primary-role session via `CloneSession` and runs in the clone with a new task, unknown/other-role → error; `--name <title>` sets the title of a new session/clone and its task (trim, `security.Redact`, 200 runes); `--no-session` runs ephemerally via `RunOptions.Ephemeral` (no session/task/messages/usage written; text banner shows `-` for id/title and no usage summary; JSON emits a `session` header with empty id/title/timestamp); conflicts: `--continue`/`--fork`/`--name` vs `--session`, `--fork` and `--name` vs `--continue`, `--no-session` vs `--session`/`--continue`/`--fork`/`--name`, `--name` + `--fork` allowed; `--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
+  RPC: `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]` — long-lived JSONL on stdin/stdout: requests `{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}` with `type` = `prompt` | `abort` | `get_state` | `new_session` | `set_model` | `set_thinking_level` | `compact` | `get_messages` | `clone` | `fork` | `shutdown`; replies `{id?, type:"response", command, success, data?, error?}` plus agent events as separate JSON lines; a new `AgentSystem` is built for every `prompt` (so `set_model`/`set_thinking_level` apply from the next turn); `get_state` data includes `reasoning_effort`; while a prompt turn streams, `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` and `get_state`/`get_messages` are allowed; `shutdown` ends the process.
   Projects: `ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects remove <name>`.
   Connection wizard: `go run ./cmd/ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K] [--reasoning-effort low|medium|high] [--lang en|ru] [--yes]` (writes settings to the SQLite DB `~/.ares/ares.db`, prints its path; `.env` is no longer created/updated).
   Roles: `ares roles [--json]`. Version: `ares version` / `--version`. Help: `--help`.
@@ -53,7 +53,7 @@ login (API-key presets only), a live multi-provider model catalog.
 
 ## Layout
 - `cmd/ares/main.go` — entry point; imports `_ "ares/integrations"` (all integration files compile into the binary).
-- `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`), `rpc` (JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`shutdown` via `rpc.go`), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `sessions` (`list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`, `show <id> [--json]`, `attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`, `detach <id> [--workspace <dir>]... [--project] [--task]`), `favorites` (`add|remove|list [--json]`), `version`, `--help`.
+- `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`; new flags `--continue`, `--name <title>`, `--fork <session-id>`, `--no-session`: value flags parse both `--flag value` and `--flag=value`; conflict checks (in order `cli.error.conflict` — `--continue`+`--session`, `--fork`+`--session`/`--continue`, `--name`+`--session`/`--continue`, `--no-session`+`--session`/`--continue`/`--fork`/`--name`; `--name`+`--fork` allowed) run before `--name` value validation (e.g. `--name "" --session x` reports the conflict); `--name` requires a non-empty trimmed value and sets `fsutil.CutRunes(security.Redact(name), 200)` as the title of a new session/clone and its task; `--continue` picks the first session with role == primary in `ListSessions()` (error `cli.error.continueNone` when none; no new task); `--fork` reads/validates the task text and `--task-file` before cloning (a missing/unreadable task file fails before cloning; an empty resulting task text, e.g. an empty task file without a positional clarification, → `cli.error.taskRequired`; no clone session created either way), validates the source (`GetSession`: missing → `cli.error.sessionNotFound`, role != primary → `cli.error.sessionRole`), rejects an empty primary session (`GetBranchEntries` len 0 → `cli.error.emptySession`), then runs in `CloneSession(forkID, nameTitle)` with a new task (`--project` is attached to the clone's task); `--no-session` rejects empty/whitespace task text (including an empty `--task-file`) with `cli.error.taskRequired`, skips `PrepareRun` (in-memory `&storage.Session{Role: rt.Primary}`, input = task text), passes `RunOptions{Ephemeral: noSessionFlag}`, the text banner prints `-` for the session id and title and the usage summary is skipped (`!noSessionFlag`), and the JSON `session` header has empty id/title/timestamp/role = primary), `rpc` (JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/`clone`/`fork`/`shutdown` via `rpc.go`; request fields `id?`, `type`, `message?`, `title?`, `model?`, `provider?` (`*string`), `base_url?` (`*string`), `level?`, `instructions?`, `session_id?`, `entry_id?`; `rpcServer` keeps `sessionID`/`streaming`/`cancel`/`turnDone` under `mu`; `handlePrompt` builds `rt.NewAgentSystem` per prompt so `set_model`/`set_thinking_level` apply from the next turn; `handleSetModel`: required trimmed `model`, optional `provider` must be `openai`|`anthropic` (trimmed/lowercased; empty present value invalid), optional `base_url` (`*string`) — empty string deletes `ARES_BASE_URL`, otherwise `validBaseURL` (http/https + non-empty host, trimmed, trailing `/` stripped); validates → `busy` check → `PersistSettings(updates, deletes)` → resolves `provider`/`baseURL` from `s.rt.Roles.PrimaryRole()` (fallback `cfg.Provider`/`cfg.BaseURL` when nil; provider default base URL and role-level env/roles.json base URL respected) with `model` = requested trimmed model → optional `AddModelChange(sid, provider, model, baseURL)` on the current session → response `{provider, model, base_url (security.MaskURL), session_entry}`; if `AddModelChange` fails after `PersistSettings`, responds `success:false` with redacted error and the global settings stay saved (no rollback); `handleSetThinkingLevel`: level trimmed/lowercased `low|medium|high` sets `ARES_REASONING_EFFORT`, `off|none|unset|""` (or omitted) deletes it, else `rpc.error.level`; same busy/persist/`AddThinkingLevelChange` flow (entry write failure same as `set_model`); response `{level (normalized, "" when unset), session_entry}`; `handleCompact`: requires current session (`rpc.error.noSession`), busy check, fresh AgentSystem, synchronous `CompactSession(ctx, sid, trimmed instructions)`, response `{summary, tokens_before, tokens_after, removed_messages, kept_messages, first_kept_id}`; `handleGetMessages`: current or explicit `session_id` (unknown → `cli.error.sessionNotFound`, nil → `[]`), response `{session_id, messages}` (`Storage.GetMessages`), no busy check; `handleClone`: requires session, busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`), `CloneSession(sid, "")`, sets new current session, response `{session_id, title}`; `handleFork`: requires session, non-empty trimmed `entry_id` (`rpc.error.entryRequired`), busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`; `entry_id` not on the active branch → `rpc.error.entryNotFound`, localized, no raw storage error), `ForkSession(sid, entryID, "")`, sets new current session, response `{session_id, title}`; `state()` includes `reasoning_effort` from the primary role; busy: `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` while `streaming`, `get_state`/`get_messages` are allowed; error texts localized `rpc.error.*`/`cli.error.conflict`/`cli.error.continueNone`/`cli.error.emptySession`, redacted), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `sessions` (`list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`, `show <id> [--json]`, `attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`, `detach <id> [--workspace <dir>]... [--project] [--task]`), `favorites` (`add|remove|list [--json]`), `version`, `--help`.
 - `internal/app/` — shared runtime assembly for CLI/TUI/web: config/roles/tools/store, workspace/projects
   resolution, `PrepareRun` (task/session linking logic shared by `run`, TUI and web; a new session persists
   its initial workspace into `session.workspaces` via `SetSessionWorkspaces`, existing sessions keep links;
@@ -77,7 +77,9 @@ login (API-key presets only), a live multi-provider model catalog.
     `Provider.APIKey` when the matched provider has one via `persistModelArg`, and prints the provider name
     via `providerDisplayName(list, …)`) and, when a session is active, record `model_change`/`thinking_level_change`
     in its active branch via `appendModelChangeEntry`/`appendThinkingChangeEntry` (a recording error is
-    printed, the global setting is kept), `/session`, `/name [title]` (records `session_info` via
+    printed, the global setting is kept; for `/model` the `model_change` values are the resolved primary-role
+    provider/model/base URL from `rt.Roles.PrimaryRole()`, fallback `rt.Config`, so a provider default base URL
+    or role-level base URL from env/roles.json is recorded), `/session`, `/name [title]` (records `session_info` via
     `Storage.AddSessionInfo`), `/export [path]`, `/hotkeys` print text;
     `/resume` prints `FormatSessions` (list with current marker) plus `tui.resume.lineHint`;
     `/import <path>` calls `importSessionFile` (the same path resolution and import as fullscreen, masks
@@ -155,9 +157,11 @@ login (API-key presets only), a live multi-provider model catalog.
     and updates the session `Title`);
     session entry recording helpers: `appendModelChangeEntry`/`appendThinkingChangeEntry` (no-op when store
     is nil or session id is empty), `fsApp.recordModelChange`/`recordModelChangeValues`/`recordThinkingChange`
-    (write the entry, show the error and keep the global setting on failure, then `reloadCurrent`) — called
-    after a successful `/model` (arg or picker choice), `/thinking` (arg or picker), `/login` (with the
-    applied settings) and `/name` (`AddSessionInfo`); `/export [path]`
+    (write the entry, show the error and keep the global setting on failure, then `reloadCurrent`);
+    `recordModelChange` uses the resolved primary-role provider/model/base URL (`Roles.PrimaryRole()`, fallback
+    `rt.Config`), so `/model` (arg or picker choice) records the provider default base URL / role-level base URL
+    from env/roles.json, while `/login` records the wizard's applied values via `recordModelChangeValues` —
+    also called after `/thinking` (arg or picker) and `/name` (`AddSessionInfo`); `/export [path]`
     — `ExportSession(store, s, workspace, workspaceExplicit, rootDir, dataDir, knowledgeDir, arg, lang)`:
     default directory = session's first effective workspace unless the runtime workspace was explicit
     (`Tctx.WorkspaceExplicit`), else the runtime workspace; default file `<dir>/<sessionID>.html`; `.jsonl` =
@@ -492,7 +496,13 @@ login (API-key presets only), a live multi-provider model catalog.
   instruction from `overflowRecoveryInstructions`) and returns `s.Storage.GetMessages(session.ID)`;
   the `delegate` tool is registered with
   `ExecutionMode: "sequential"` (forces its whole batch sequential); subagents have their own
-  sessions and do not inherit the parent's override; effective workspaces (`effectiveWorkspaces`): `RunOptions.WorkspaceDirs`
+  sessions and do not inherit the parent's override; `RunOptions.Ephemeral` (used by `run --no-session`):
+  the session is in-memory with an empty ID (title from `opts.Title` or `MakeSessionTitle(input, 60)`,
+  redacted, role set), no session lookup/creation, history stays empty (no `GetMessages`, no
+  `maybeAutoCompact`), `OnMessage`/`OnUsage` are no-ops (no message/usage files), `ToolContext.SessionID`
+  and `RunOutcome.SessionID` stay empty, `RecoverOverflow` rejects the empty session ID
+  (`agent.recovery.noSession`); delegate child sessions are still created in storage with
+  `parent_session_id` empty; effective workspaces (`effectiveWorkspaces`): `RunOptions.WorkspaceDirs`
   (delegation) → explicit runtime workspace (`Ctx.WorkspaceExplicit`, from `--workspace`/`ARES_WORKSPACE`):
   `[runtime] + EffectiveWorkspaces(session)` deduped → else stored `EffectiveWorkspaces(session)` → fallback
   `Ctx.WorkspaceDir`/`RootDir`, first entry = `WorkspaceDir`/default; sets `ToolContext.WorkspaceDirs` for all
@@ -782,8 +792,9 @@ roles; `delegate` is reserved. Default tool matrix:
     `/name`:
     `sanitizeSessionTitle` (redact + 200 runes, empty rejected) then `AddSessionInfo` (`session_info` entry +
     session `Title`). `/model`, `/thinking` and `/login` record a session entry after the global persist
-    (`recordModelChange`/`recordModelChangeValues`/`recordThinkingChange`); a recording error is shown and does
-    not roll back the global setting. `/session` shows "session model"/"session thinking" lines when
+    (`recordModelChange`/`recordModelChangeValues`/`recordThinkingChange`; `/model` records resolved
+    primary-role provider/model/base URL, `/login` the wizard-applied values); a recording error is shown and
+    does not roll back the global setting. `/session` shows "session model"/"session thinking" lines when
     `ActiveSessionSettings` reports overrides (URL masked via `displayURL`); `/tree` previews new entry kinds
     (`model_change`: `provider/model`, `thinking_level_change`: level or "(unset)", `session_info`: name; i18n
     keys `tui.tree.kind.modelChange`/`thinkingLevel`/`sessionInfo`, `tui.session.field.sessionModel`/`sessionThinking`).
@@ -885,7 +896,10 @@ roles; `delegate` is reserved. Default tool matrix:
   equals the workspace is attached automatically. Workspace priority: explicit `--workspace` /
   `ARES_WORKSPACE` > stored effective workspaces of the session (explicit session workspaces + linked
   project/task paths) > first path of the first `--project` > cwd. A new run creates a task and links it to
-  the orchestrator session; `--session` continues the session's task (and re-applies explicit `--project`).
+  the orchestrator session; `--session` continues the session's task (and re-applies explicit `--project`);
+  `--continue` continues the task of the latest primary-role session; `--fork <id>` clones a primary-role
+  session and creates a new task for the clone (the source stays unchanged); `--name <title>` sets the new
+  session/clone and task title; `--no-session` creates no session/task (ephemeral).
 - Agent tools: `projects_list`, `project_get`, `task_current` (current task incl. for a subagent — task of
   its root session; task + linked projects with paths), `task_set_projects({projects, reason?})` (reassign
   or detach with `[]`, validates projects exist; orchestrator/worker/very-smart only, reviewer read-only),
@@ -1156,7 +1170,34 @@ serialized parallel turns, canceled requests; app error localization from `Env["
 tool (subagent/root task, validation, reviewer rejection, persistence, agent loop), configurable LLM timeout
 resolved per role and applied by the client; prompt rules for headless UI checks, usage snapshot timing and
 task status; skills discovery/`skill_read`, prompt template argument substitution, JSON event-stream mode
-(`run --mode json`) and RPC mode (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`);
+(`run --mode json`) and RPC mode (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`; new RPC commands in
+`cli/rpc_test.go`: `TestRPCSetModelAndThinkingLevel` — set_model model-only/provider/base_url (masked in
+reply, trailing `/` stripped), empty `base_url` deletes `ARES_BASE_URL`, invalid model/provider/base_url
+leave settings unchanged, `get_state.reasoning_effort`, set_thinking_level HIGH/off|none|unset|empty/invalid,
+global-only without a session with `session_entry:false`, missing session on entry write → `success:false`
+while the global setting stays persisted; `TestRPCSetModelProviderDefaultBaseURL` — `ARES_PROVIDER=anthropic`
+without `ARES_BASE_URL` resolves `https://api.anthropic.com` in the reply and `model_change` entry, clearing
+`base_url` keeps that default; `TestRPCSetModelRoleBaseURL` — `ARES_ORCHESTRATOR_BASE_URL` is used for the
+reply and the `model_change` entry; `TestRPCSetModelAppliesToNextPrompt` — a new
+AgentSystem per prompt picks up the new provider/base_url/model; `TestRPCNewCommandsBusyWhileStreaming` —
+set_model/set_thinking_level/compact/clone/fork reply `busy`, get_state/get_messages allowed;
+`TestRPCCompactMessagesCloneFork` — no-session errors, get_messages current/explicit/missing, compact result
+fields + compaction entry, clone (` (clone)` suffix)/fork (` (fork)` suffix, branch up to entry) switch the
+current session, unknown fork entry → localized `rpc.error.entryNotFound`, clone/fork on an empty session →
+`rpc.error.emptySession`); run flags and ephemeral mode (`cli/modes_test.go`:
+`TestRunContinueFlag` — error with no sessions, continues the latest primary-role session ignoring newer
+other-role sessions, no new task, `--continue`+`--session` conflict; `TestRunNameAndForkFlags` — `--name`
+session/task title, empty values errors, conflicts, `--fork` clone + new task + source unchanged,
+`--fork`+`--name`, `--fork`+`--project` attaches the project to the clone task, `--fork` with a missing
+`--task-file` fails without creating a clone, `--fork` on an empty primary session → `cli.error.emptySession`,
+missing/other-role session errors, `--name "" --session` reports the conflict; `TestRunNoSessionEphemeral` —
+JSON header with empty id/title/timestamp + events/done, text banner `-`/`-` without usage summary, no files
+in the data dir, conflicts, empty `--task-file` → `cli.error.taskRequired`, non-empty `--task-file` runs;
+`agent/system_ephemeral_test.go` `TestRunEphemeralNoStorageWrites` — empty outcome SessionID,
+done event, no sessions/tasks/files under data;
+TUI `session_settings_test.go` `TestRecordModelChangeUsesResolvedRoleBaseURL` / `TestLineModeModelChangeUsesResolvedRoleBaseURL` —
+fullscreen and line-mode `/model` with `ARES_PROVIDER=anthropic` and no `ARES_BASE_URL` record
+`https://api.anthropic.com` in `model_change`/`ActiveSessionSettings`);
 streaming agent events (`assistant_delta` then `assistant_text` with redaction for a streaming LLM, tool calls
 still executed, chat-only LLMs emit no deltas); compaction (`CompactSession` manual with instructions/keep
 tokens, nothing-to-compact and LLM error, auto-compaction in `Run` when over the threshold, skipped with a

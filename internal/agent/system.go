@@ -71,6 +71,10 @@ type RunOptions struct {
 	OnEvent       func(AgentEvent)
 	// Queue — необязательная очередь steering/follow-up сообщений активного хода.
 	Queue *MessageQueue
+	// Ephemeral — ход без сессии в хранилище (--no-session): история пуста, сообщения и usage
+	// не пишутся, SessionID результата пуст. Delegation по-прежнему создаёт дочерние сессии
+	// в хранилище (с пустым parent_session_id).
+	Ephemeral bool
 }
 
 // RunOutcome — результат запуска роли.
@@ -678,7 +682,14 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	safeInput := security.Redact(input)
 
 	var session *storage.Session
-	if opts.SessionID != "" {
+	if opts.Ephemeral {
+		title := opts.Title
+		if strings.TrimSpace(title) == "" {
+			title = MakeSessionTitle(safeInput, 60)
+		}
+		// Только в памяти: никаких записей в хранилище (session.ID пуст).
+		session = &storage.Session{Title: security.Redact(title), Role: string(role)}
+	} else if opts.SessionID != "" {
 		found, err := s.Storage.GetSession(opts.SessionID)
 		if err != nil {
 			return nil, err
@@ -750,13 +761,17 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		ExtraPrompts: extraPrompts,
 	})
 
-	history, err := s.Storage.GetMessages(session.ID)
-	if err != nil {
-		return nil, err
-	}
-	history, err = s.maybeAutoCompact(ctx, session.ID, systemPrompt, history)
-	if err != nil {
-		return nil, err
+	var history []llm.Message
+	if !opts.Ephemeral {
+		var err error
+		history, err = s.Storage.GetMessages(session.ID)
+		if err != nil {
+			return nil, err
+		}
+		history, err = s.maybeAutoCompact(ctx, session.ID, systemPrompt, history)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	runCfg, overridden := s.applySessionSettings(*roleCfg, session.ID)
@@ -770,6 +785,16 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	runCtx.SessionID = session.ID
 	runCtx.WorkspaceDir = effectiveWorkspace
 	runCtx.WorkspaceDirs = append([]string(nil), workspaces...)
+	onMessage := func(message llm.Message) error {
+		return s.Storage.AddMessage(session.ID, message)
+	}
+	onUsage := func(rec llm.UsageRecord) {
+		_ = s.Storage.AddUsage(session.ID, rec)
+	}
+	if opts.Ephemeral {
+		onMessage = func(llm.Message) error { return nil }
+		onUsage = func(llm.UsageRecord) {}
+	}
 	result, err := RunAgent(ctx, RunAgentOptions{
 		Role:            role,
 		LLM:             llmClient,
@@ -783,21 +808,17 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		Model:           runCfg.Model,
 		ReasoningEffort: runCfg.ReasoningEffort,
 		OnEvent:         emit,
-		OnMessage: func(message llm.Message) error {
-			return s.Storage.AddMessage(session.ID, message)
-		},
-		OnUsage: func(rec llm.UsageRecord) {
-			_ = s.Storage.AddUsage(session.ID, rec)
-		},
-		Queue:          opts.Queue,
-		SteeringMode:   config.NormalizeQueuePollMode(s.Config.SteeringMode),
-		FollowUpMode:   config.NormalizeQueuePollMode(s.Config.FollowUpMode),
-		ToolExecution:  config.NormalizeToolExecution(s.Config.ToolExecution),
-		BeforeToolCall: s.beforeToolCall,
-		AfterToolCall:  s.afterToolCall,
-		PrepareRequest: s.prepareRequest,
-		FinishTurn:     s.finishTurn,
-		MaxRetries:     s.Config.LLMRetries,
+		OnMessage:       onMessage,
+		OnUsage:         onUsage,
+		Queue:           opts.Queue,
+		SteeringMode:    config.NormalizeQueuePollMode(s.Config.SteeringMode),
+		FollowUpMode:    config.NormalizeQueuePollMode(s.Config.FollowUpMode),
+		ToolExecution:   config.NormalizeToolExecution(s.Config.ToolExecution),
+		BeforeToolCall:  s.beforeToolCall,
+		AfterToolCall:   s.afterToolCall,
+		PrepareRequest:  s.prepareRequest,
+		FinishTurn:      s.finishTurn,
+		MaxRetries:      s.Config.LLMRetries,
 		RecoverOverflow: func(ctx context.Context) ([]llm.Message, error) {
 			if strings.TrimSpace(session.ID) == "" {
 				return nil, errors.New(i18n.T(i18n.Normalize(s.Config.Lang), "agent.recovery.noSession"))
