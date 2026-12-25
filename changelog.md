@@ -5,6 +5,67 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Веб-интерфейс: поиск сессий, ссылки/метаданные, переименование и удаление
+## 2026-12-25 — Web UI: session search, links/metadata, rename and delete
+
+### Русский
+- **Поиск сессий `q`** (`internal/interfaces/web/web.go`): `GET /api/sessions` поддерживает опциональный
+  фильтр `q`: значение trim + lower, регистронезависимый поиск подстроки по заголовку, id, проекту и
+  `task_id` сессии, а также по заголовку/`source_ref`/`source` связанной задачи (`TaskForSession`);
+  применяется после `SearchSessions`/`ListSessions` и фильтра `role`, складывается по И с
+  `workspace`/`project`/`task`/`role`; пустой/пробельный `q` игнорируется, пустой результат — `[]`.
+- **Переименование `PATCH /api/sessions/:id`** (`renameSession`): тело `{title}`; trim, пустой/пробельный
+  заголовок → 400 `web.error.titleRequired`, секреты редактируются (`security.Redact`), обрезка до 200 рун
+  (`maxTitleLen`), невалидный JSON → 400 `web.error.badJSON`, неизвестная сессия → 404
+  `web.error.sessionNotFound`, тело больше 1 МБ → 413; ответ `{session}`; меняются только заголовок и
+  `updated_at` (`Storage.RenameSession`), сообщения/записи сохраняются. Неверный метод для
+  `/api/sessions/:id` → 405 с `Allow: GET, PATCH, DELETE`. Новый ключ i18n `web.error.titleRequired` (en/ru).
+- **UI** (`internal/interfaces/web/static/index.html`, `app.js`, `style.css`): поле поиска в сайдбаре
+  `#session-search` (debounce 250 мс → `GET /api/sessions?q=...`); строки сессий показывают связи
+  (проект, id задачи, число workspaces) с локализованными подписями; шапка чата (`#chat-header-text`,
+  `#chat-actions`, `#chat-meta`) — `заголовок · id · роль`, кнопки «Переименовать» (`window.prompt` →
+  `PATCH`) и «Удалить» (`window.confirm` → `DELETE`, каскадное удаление субагентских сессий, очистка
+  текущего выбора/сообщений/streaming/метаданных и перезагрузка списка) и метаданные выбранной сессии
+  (связанная задача с заголовком/статусом, эффективные проекты и workspaces); ошибки операций — в баре
+  ошибок; стиль `.btn.danger`; новые ключи DICT en/ru: `searchPlaceholder`, `rename`, `renamePrompt`,
+  `delete`, `deleteConfirm`, `task`, `project`, `workspaces`.
+- **Тесты и документация**: `internal/interfaces/web/web_test.go` (`TestRenameSessionAPI` — PATCH/trim/
+  redact/лимит 200 рун/сохранение сообщений/400/404/413/ru-локализация; `TestSessionsSearchQuery` — `q`
+  по всем полям, AND, пробелы, пустой результат; `TestMethodNotAllowedAllowAndSecurityHeaders` —
+  `Allow: GET, PATCH, DELETE` для `/api/sessions/:id`; `TestStaticHealthAndTraversal` — id/элементы
+  index.html и маркеры app.js без `innerHTML`); обновлены `readme.md` (RU + EN: «Веб-интерфейс» /
+  "Web UI", поиск сессий) и `AGENTS.md`.
+
+### English
+- **Session search `q`** (`internal/interfaces/web/web.go`): `GET /api/sessions` supports the optional
+  `q` filter: the value is trimmed + lowercased and matched as a case-insensitive substring over the session
+  title, id, project and `task_id`, and the linked task's title/`source_ref`/`source` (`TaskForSession`);
+  applied after `SearchSessions`/`ListSessions` and the `role` filter, ANDed with
+  `workspace`/`project`/`task`/`role`; an empty/whitespace `q` is ignored, an empty result is `[]`.
+- **Rename `PATCH /api/sessions/:id`** (`renameSession`): body `{title}`; trim, an empty/whitespace title →
+  400 `web.error.titleRequired`, secrets redacted (`security.Redact`), cut to 200 runes (`maxTitleLen`), bad
+  JSON → 400 `web.error.badJSON`, unknown session → 404 `web.error.sessionNotFound`, a body over 1 MB → 413;
+  response `{session}`; only the title and `updated_at` change (`Storage.RenameSession`), messages/entries
+  are preserved. A wrong method on `/api/sessions/:id` → 405 with `Allow: GET, PATCH, DELETE`. New i18n key
+  `web.error.titleRequired` (en/ru).
+- **UI** (`internal/interfaces/web/static/index.html`, `app.js`, `style.css`): sidebar search field
+  `#session-search` (250 ms debounce → `GET /api/sessions?q=...`); session rows show links (project, task
+  id, workspaces count) with localized labels; the chat header (`#chat-header-text`, `#chat-actions`,
+  `#chat-meta`) shows `title · id · role`, the "Rename" (`window.prompt` → `PATCH`) and "Delete"
+  (`window.confirm` → `DELETE`, cascading subagent sessions, clearing the current selection/messages/
+  streaming/metadata and reloading the list) buttons, and the selected session metadata (linked task
+  title/status, effective projects and workspaces); operation errors go to the error bar; `.btn.danger`
+  style; new DICT keys en/ru: `searchPlaceholder`, `rename`, `renamePrompt`, `delete`, `deleteConfirm`,
+  `task`, `project`, `workspaces`.
+- **Tests and docs**: `internal/interfaces/web/web_test.go` (`TestRenameSessionAPI` — PATCH/trim/redact/
+  200-rune limit/messages preserved/400/404/413/ru localization; `TestSessionsSearchQuery` — `q` over all
+  fields, AND, whitespace, empty result; `TestMethodNotAllowedAllowAndSecurityHeaders` — `Allow: GET, PATCH,
+  DELETE` for `/api/sessions/:id`; `TestStaticHealthAndTraversal` — index.html ids/elements and app.js
+  markers without `innerHTML`); updated `readme.md` (RU + EN: "Web UI" / «Веб-интерфейс», session search)
+  and `AGENTS.md`.
+
+---
+
 ## 2026-12-25 — RPC-команды управления сессией и флаги `run` (`--continue`, `--name`, `--fork`, `--no-session`)
 ## 2026-12-25 — RPC session-control commands and `run` flags (`--continue`, `--name`, `--fork`, `--no-session`)
 

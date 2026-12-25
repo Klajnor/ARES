@@ -202,6 +202,11 @@ func TestStaticHealthAndTraversal(t *testing.T) {
 	if !strings.Contains(string(body), "/app.js") || !strings.Contains(string(body), `id="messages"`) {
 		t.Errorf("index.html неожиданный: %s", body)
 	}
+	for _, marker := range []string{`id="session-search"`, `aria-label="Search sessions"`, `id="chat-actions"`, `id="chat-meta"`, `id="rename-session"`, `id="delete-session"`, `id="chat-header-text"`} {
+		if !strings.Contains(string(body), marker) {
+			t.Errorf("index.html должен содержать %s", marker)
+		}
+	}
 
 	for path, wantType := range map[string]string{"/style.css": "text/css", "/app.js": "text/javascript"} {
 		resp, err := http.Get(srv.URL + path)
@@ -224,6 +229,18 @@ func TestStaticHealthAndTraversal(t *testing.T) {
 		}
 		if path == "/app.js" && strings.Count(string(data), "endStreaming(role)") < 3 {
 			t.Error("app.js должен сбрасывать streaming на tool_start/tool_result/error")
+		}
+		if path == "/app.js" {
+			for _, marker := range []string{
+				`method: "PATCH"`, `?q=`, "rename-session", "delete-session",
+				"window.prompt", "window.confirm", "Переименовать", "Поиск по сессиям", "Удалить",
+				"noSearchResults", "No sessions match the search.", "Нет сессий по запросу.",
+				"aria-label", "rename-session\").disabled", "delete-session\").disabled",
+			} {
+				if !strings.Contains(string(data), marker) {
+					t.Errorf("app.js должен содержать %q", marker)
+				}
+			}
 		}
 		if strings.Contains(string(data), ".innerHTML") {
 			t.Error("app.js не должен использовать innerHTML (XSS)")
@@ -265,6 +282,175 @@ func TestStaticHealthAndTraversal(t *testing.T) {
 		if strings.Contains(string(data), "module ares") {
 			t.Errorf("%s: отдан go.mod: %s", rawPath, data)
 		}
+	}
+}
+
+func TestRenameSessionAPI(t *testing.T) {
+	env := newTestEnv(t, "en", defaultScripts())
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+	t.Setenv("AI_API_KEY", "sk-very-secret-123")
+
+	session, err := env.store.CreateSession("old title", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.AddMessage(session.ID, llm.Message{Role: "user", Content: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, body := doJSON(t, http.MethodPatch, srv.URL+"/api/sessions/"+session.ID, map[string]any{"title": "  New title  "})
+	if resp.StatusCode != 200 {
+		t.Fatalf("PATCH = %d %v", resp.StatusCode, body)
+	}
+	got, _ := body["session"].(map[string]any)
+	if got == nil || got["title"] != "New title" || got["id"] != session.ID {
+		t.Errorf("renamed session = %v", body)
+	}
+	disk, err := env.store.GetSession(session.ID)
+	if err != nil || disk == nil || disk.Title != "New title" {
+		t.Errorf("session on disk = %+v err=%v", disk, err)
+	}
+	msgs, _ := env.store.GetMessages(session.ID)
+	if len(msgs) != 1 || msgs[0].Content != "hello" {
+		t.Errorf("messages after rename = %+v", msgs)
+	}
+
+	// redaction + limit
+	long := "key sk-very-secret-123 " + strings.Repeat("я", maxTitleLen+50)
+	resp, body = doJSON(t, http.MethodPatch, srv.URL+"/api/sessions/"+session.ID, map[string]any{"title": long})
+	if resp.StatusCode != 200 {
+		t.Fatalf("PATCH long = %d %v", resp.StatusCode, body)
+	}
+	title, _ := body["session"].(map[string]any)["title"].(string)
+	if strings.Contains(title, "sk-very-secret-123") {
+		t.Errorf("secret not redacted: %q", title)
+	}
+	if runes := []rune(title); len(runes) != maxTitleLen {
+		t.Errorf("title length = %d, want %d", len(runes), maxTitleLen)
+	}
+
+	// bad JSON → 400
+	req, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/sessions/"+session.ID, strings.NewReader("{bad"))
+	req.Header.Set("Content-Type", "application/json")
+	rawResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawResp.Body.Close()
+	if rawResp.StatusCode != 400 {
+		t.Errorf("bad JSON: status = %d", rawResp.StatusCode)
+	}
+
+	// empty / whitespace title → 400
+	if resp, _ := doJSON(t, http.MethodPatch, srv.URL+"/api/sessions/"+session.ID, map[string]any{"title": "   "}); resp.StatusCode != 400 {
+		t.Errorf("empty title: status = %d", resp.StatusCode)
+	}
+	if resp, body := doJSON(t, http.MethodPatch, srv.URL+"/api/sessions/"+session.ID, map[string]any{"title": "  "}); resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(body["error"]), "title is required") {
+		t.Errorf("empty title body = %d %v", resp.StatusCode, body)
+	}
+
+	// unknown session → 404 (localized, not raw storage error)
+	if resp, _ := doJSON(t, http.MethodPatch, srv.URL+"/api/sessions/missing", map[string]any{"title": "x"}); resp.StatusCode != 404 {
+		t.Errorf("missing session rename: status = %d", resp.StatusCode)
+	}
+
+	// too large body → 413
+	big := `{"title":"` + strings.Repeat("a", 2<<20) + `"}`
+	bigReq, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/sessions/"+session.ID, strings.NewReader(big))
+	bigReq.Header.Set("Content-Type", "application/json")
+	bigResp, err := http.DefaultClient.Do(bigReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bigResp.Body.Close()
+	if bigResp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("too large PATCH: status = %d, want 413", bigResp.StatusCode)
+	}
+
+	// ru localization
+	ruEnv := newTestEnv(t, "ru", defaultScripts())
+	ruSrv := httptest.NewServer(NewServer(ruEnv.rt).Handler())
+	defer ruSrv.Close()
+	ruSess, _ := ruEnv.store.CreateSession("s", "orchestrator", "")
+	if resp, body := doJSON(t, http.MethodPatch, ruSrv.URL+"/api/sessions/"+ruSess.ID, map[string]any{"title": ""}); resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(body["error"]), "требуется title") {
+		t.Errorf("ru empty title = %d %v", resp.StatusCode, body)
+	}
+	if resp, body := doJSON(t, http.MethodPatch, ruSrv.URL+"/api/sessions/missing", map[string]any{"title": "x"}); resp.StatusCode != 404 || !strings.Contains(fmt.Sprint(body["error"]), "не найдена") {
+		t.Errorf("ru missing session = %d %v", resp.StatusCode, body)
+	}
+}
+
+func TestSessionsSearchQuery(t *testing.T) {
+	env := newTestEnv(t, "en", defaultScripts())
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+	store := env.store
+	projectDir := t.TempDir()
+	if _, err := store.AddProject(storage.Project{Name: "demo", Paths: []string{projectDir}}); err != nil {
+		t.Fatal(err)
+	}
+	s1, err := store.CreateSession("Alpha Task", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := store.CreateSession("beta", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionProject(s1.ID, "demo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionTrackerTask(s1.ID, "redmine", "#7", "Fix bug", "details"); err != nil {
+		t.Fatal(err)
+	}
+
+	ids := func(query string) []string {
+		t.Helper()
+		resp, body := doJSON(t, http.MethodGet, srv.URL+"/api/sessions"+query, nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("GET %s: %d %v", query, resp.StatusCode, body)
+		}
+		list, ok := body["sessions"].([]any)
+		if !ok {
+			t.Fatalf("GET %s: sessions is not an array (null?): %v", query, body)
+		}
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			id, _ := m["id"].(string)
+			out = append(out, id)
+		}
+		return out
+	}
+	checkOnly := func(query, want string) {
+		t.Helper()
+		got := ids(query)
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("query %q = %v, want [%s]", query, got, want)
+		}
+	}
+	if got := ids(""); len(got) != 2 {
+		t.Errorf("all = %v", got)
+	}
+	checkOnly("?q=alpha", s1.ID)
+	checkOnly("?q=ALPHA", s1.ID)
+	checkOnly("?q="+s2.ID[:10], s2.ID)
+	checkOnly("?q=demo", s1.ID)
+	checkOnly("?q=fix%20bug", s1.ID)
+	checkOnly("?q=redmine", s1.ID)
+	checkOnly("?q=%237", s1.ID)
+	checkOnly("?q=beta", s2.ID)
+	checkOnly("?q=alpha&project=demo", s1.ID)
+	checkOnly("?q=redmine&task=redmine", s1.ID)
+	if got := ids("?q=alpha&project=other"); len(got) != 0 {
+		t.Errorf("AND query = %v, want []", got)
+	}
+	if got := ids("?q=zzz-nomatch"); len(got) != 0 {
+		t.Errorf("unknown q = %v, want []", got)
+	}
+	if got := ids("?q=%20%20"); len(got) != 2 {
+		t.Errorf("whitespace q = %v, want all", got)
 	}
 }
 
@@ -911,7 +1097,8 @@ func TestMethodNotAllowedAllowAndSecurityHeaders(t *testing.T) {
 		{http.MethodPut, "/api/sessions/" + session.ID + "/messages", "POST"},
 		{http.MethodDelete, "/api/sessions/" + session.ID + "/messages", "POST"},
 		{http.MethodPut, "/api/sessions", "GET, POST"},
-		{http.MethodPut, "/api/sessions/" + session.ID, "GET, DELETE"},
+		{http.MethodPut, "/api/sessions/" + session.ID, "GET, PATCH, DELETE"},
+		{http.MethodPost, "/api/sessions/" + session.ID, "GET, PATCH, DELETE"},
 		{http.MethodPost, "/api/health", "GET"},
 		{http.MethodPost, "/", "GET, HEAD"},
 	}

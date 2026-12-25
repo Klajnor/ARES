@@ -11,6 +11,7 @@
   <aside id="sidebar">
     <div class="brand" id="brand">ARES</div>
     <button id="new-session" class="btn primary"></button>
+    <input id="session-search" type="search" autocomplete="off" aria-label="Search sessions">
     <div class="section-title" id="sessions-title"></div>
     <div id="session-list" class="list"></div>
     <div class="panel">
@@ -24,7 +25,14 @@
     </div>
   </aside>
   <main id="chat">
-    <header id="chat-header"></header>
+    <header id="chat-header">
+      <div id="chat-header-text"></div>
+      <div id="chat-actions" class="hidden">
+        <button id="rename-session" class="btn"></button>
+        <button id="delete-session" class="btn danger"></button>
+      </div>
+      <div id="chat-meta" class="meta hidden"></div>
+    </header>
     <div id="messages"></div>
     <div id="error-bar" class="hidden"></div>
     <div id="composer">

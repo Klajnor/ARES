@@ -245,13 +245,37 @@ login (API-key presets only), a live multi-provider model catalog.
 - `internal/interfaces/web/` — local web UI: `//go:embed static/*` (index.html, style.css, app.js; dark
   theme, responsive, no CDN, both en/ru dictionaries in JS, live assistant text appended from
   `assistant_delta` and replaced by the final `assistant_text`, DOM built with `textContent` only), JSON API
-  (`/api/health`, `/api/sessions[...]` incl. search `GET /api/sessions?workspace=&project=&task=` and session
-  fields `workspaces`/`project`; session detail returns `effective_workspaces`/`effective_projects` and
-  `task`; `/api/sessions/:id/messages` SSE, `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`),
-  static only from embed (never from disk; traversal → 404).
+  (`/api/health`, `/api/sessions[...]`: `GET` supports
+  `?workspace=&project=&task=&role=&q=` — `q` is trimmed/lowercased and matched as a case-insensitive
+  substring over the session `title`/`id`/`project`/`task_id` and the linked task's
+  `title`/`source_ref`/`source` (`TaskForSession`), applied after `SearchSessions`/`ListSessions` and the
+  `role` filter, ANDed with the other filters, empty result `[]`; session objects carry `workspaces`/`project`;
+  `POST /api/sessions`; `GET /api/sessions/:id` detail returns `task` plus `effective_workspaces`/
+  `effective_projects`; `PATCH /api/sessions/:id` — `renameSession`: body `{title}`, 413 over 1 MB, 400 bad
+  JSON (`web.error.badJSON`), 400 empty/whitespace title (`web.error.titleRequired`, EN/RU), 404 unknown
+  session (`web.error.sessionNotFound`), trims + `security.Redact` + `maxTitleLen` 200 runes (trims after
+  cutting), `Storage.RenameSession` updates only title/`updated_at` (messages/entries preserved), response
+  `{session}`; `DELETE /api/sessions/:id` cascades subagent sessions; any other method on
+  `/api/sessions/:id` → 405 with `Allow: GET, PATCH, DELETE`; `/api/sessions/:id/messages` SSE,
+  `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`), static only from embed (never from disk;
+  traversal → 404).
+  UI (`index.html`/`app.js`/`style.css`): sidebar search input `#session-search` (`input` event stores the
+  trimmed value in `state.query` and reloads with a 250 ms debounce timer via `loadSessions()` →
+  `/api/sessions?q=<encodeURIComponent>`); session rows add a `.sub` line with localized links when present
+  (project, task id, workspaces count); chat header `#chat-header` holds `#chat-header-text` (`title · id ·
+  role`, or the select-session prompt), `#chat-actions` (hidden until a session is selected; `#rename-session`
+  and `#delete-session` buttons) and `#chat-meta` (linked task title/id + status, effective projects,
+  effective workspaces; hidden when empty); Rename uses `window.prompt` (prefilled current title; cancel or
+  empty trimmed input is a no-op) → `PATCH` JSON `{title}`, on success updates `state.currentTitle`, the
+  matching `state.sessions` entry and the header text, re-renders the session list, errors via `showError`;
+  Delete uses `window.confirm` → `DELETE`, on success clears `currentId`/`currentTitle`, streaming, messages
+  and header text (select prompt), hides actions/meta, then reloads sessions; creating a new session hides
+  actions/meta; DICT keys en/ru: `searchPlaceholder`, `rename`, `renamePrompt`, `delete`, `deleteConfirm`,
+  `task`, `project`, `workspaces`; `.btn.danger` style for delete.
   Security headers on all responses (`X-Content-Type-Options`, `X-Frame-Options: DENY`,
-  `Referrer-Policy`, CSP `default-src 'self'`); wrong methods → 405 with `Allow` (static: `GET, HEAD`);
-  request body over 1 MB → 413. Session `title` is redacted and length-limited. Binds only the given host (`rt.Config.Host`; empty → `127.0.0.1`), no
+  `Referrer-Policy`, CSP `default-src 'self'`); wrong methods → 405 with `Allow` (static: `GET, HEAD`;
+  `/api/sessions/:id`: `GET, PATCH, DELETE`); request body over 1 MB → 413. Session `title` is redacted and
+  length-limited. Binds only the given host (`rt.Config.Host`; empty → `127.0.0.1`), no
   authentication (local interface); graceful shutdown on SIGINT/SIGTERM via `signal.NotifyContext`.
   Client disconnect cancels the turn context (turns of one session serialized; terminal `done`/`error`
   counted only for the primary role).
@@ -857,11 +881,19 @@ roles; `delegate` is reserved. Default tool matrix:
     account for wide (2-column) runes: `cutAtoms`/`overlayFrameLine` keep the frame line width, the popup
     scroll marker replaces a wide atom with "marker + space".
 - Web (`ares web`): static SPA from `embed` (no CDN), dark responsive theme, both en/ru dictionaries;
-  sessions list/new/select, chat with SSE events (Enter sends, Shift+Enter newline, input locked while a
-  turn runs, autoscroll, errors shown), read-only Knowledge panel and Projects panel. API: `GET /api/health`
-  (`{ok, lang}`), `GET/POST /api/sessions` (`GET` supports `?workspace=&project=&task=`; session objects carry
-  `workspaces`/`project`), `GET/DELETE /api/sessions/:id` (detail includes effective workspaces/projects and
-  the task), `POST /api/sessions/:id/messages`
+  sessions list/new/select with sidebar search (`#session-search`, 250 ms debounce → `GET /api/sessions?q=`)
+  and session-row links (project, task id, workspaces count), chat with SSE events (Enter sends, Shift+Enter
+  newline, input locked while a turn runs, autoscroll, errors shown), chat header with title/id/role, Rename
+  (`window.prompt` → `PATCH /api/sessions/:id`) and Delete (`window.confirm` → `DELETE /api/sessions/:id`)
+  actions, metadata line (linked task title/id + status, effective projects, effective workspaces), read-only
+  Knowledge panel and Projects panel. API: `GET /api/health` (`{ok, lang}`), `GET/POST /api/sessions`
+  (`GET` supports `?workspace=&project=&task=&role=&q=`; `q` is a case-insensitive substring over session
+  title/id/project/task_id and linked task title/source_ref/source, ANDed, empty result `[]`; session objects
+  carry `workspaces`/`project`), `GET/PATCH/DELETE /api/sessions/:id` (detail includes effective
+  workspaces/projects and the task; PATCH `{title}` → `{session}`, trim, empty → 400
+  `web.error.titleRequired`, bad JSON → 400, unknown → 404, >1 MB → 413, redact + 200 runes, only
+  title/`updated_at` change; DELETE cascades subagents; wrong method → 405 `Allow: GET, PATCH, DELETE`),
+  `POST /api/sessions/:id/messages`
   (SSE `data: <json>\n\n`, first message creates/links the manual task), `GET /api/knowledge[/:id]`,
   `GET /api/projects`, `GET /api/task?session_id=`. Errors are JSON `{error}` with proper statuses, secrets
   redacted. Turns of one session are serialized; a client disconnect cancels the run context without
@@ -953,8 +985,10 @@ roles; `delegate` is reserved. Default tool matrix:
   `/task <source> <ref> [title...]` (`none` detaches) in both TUI modes (filter parser rejects missing values
   such as `--workspace --project`; session rows/dialog descriptions show project, task and effective
   workspaces), web
-  `GET /api/sessions?workspace=&project=&task=` (plus `role`) with session fields `workspaces`/`project`
-  and session detail adding `effective_projects`/`effective_workspaces` + `task`.
+  `GET /api/sessions?workspace=&project=&task=&role=&q=` (`q` = case-insensitive substring over session
+  title/id/project/`task_id` and linked task title/`source_ref`/`source`, ANDed) with session fields
+  `workspaces`/`project` and session detail adding `effective_projects`/`effective_workspaces` + `task`;
+  `PATCH /api/sessions/:id` renames the session title only (messages preserved).
 
 ## Self-update, evolution branches, push and merge
 1. Only worker / worker-very-smart edit ARES code: `self_branch` → `self_write` → `self_checks` → `self_commit`.
@@ -1149,7 +1183,15 @@ line exactly frame-wide, app-level /sessions pick, /use primary-only list, /help
 the editor), /projects info dialog, /knowledge note + empty search, /new confirm, Ctrl+C exit confirm n/y),
 web (embed static, health, sessions CRUD/cascade, SSE
 turn with delegate→worker→answer, task creation, API validation/404/405, path traversal, knowledge/projects/
-task API, ru localization, real server on ephemeral port with graceful shutdown), SDK (detect, fake index
+task API, ru localization, real server on ephemeral port with graceful shutdown; `TestRenameSessionAPI` —
+PATCH trims title, redacts secrets + 200-rune limit, preserves messages, bad JSON → 400, empty/whitespace
+title → 400 `web.error.titleRequired` (EN/RU), unknown → 404 (localized), >1 MB → 413;
+`TestSessionsSearchQuery` — `q` by title/ID/project/task fields case-insensitively, AND with `project`/`task`,
+whitespace `q` ignored, no match → `[]`; `TestStaticHealthAndTraversal` static checks — index.html ids
+`session-search`/`chat-actions`/`chat-meta`/`rename-session`/`delete-session`/`chat-header-text`, app.js
+`method: "PATCH"`, `?q=`, `window.prompt`/`window.confirm`, en/ru DICT strings, no `innerHTML`;
+`TestMethodNotAllowedAllowAndSecurityHeaders` — `/api/sessions/:id` `Allow: GET, PATCH, DELETE` on PUT/POST),
+SDK (detect, fake index
 install, SHA256 mismatch, zip/tar-slip, version not found, Ensure already installed; default install dir
 layout and `ARES_GO_SDK_DIR` detection, `go/../evil`, pre-existing junction, size limits, old install kept
 on failure, missing/dir Go binary, PAX tar headers, PATH dedup/UTF-8 and PATH-failure message; Go version
@@ -1165,8 +1207,10 @@ local repository and idempotency, non-empty foreign dir, bad URL cleanup, existi
 from the temp sibling dir, repository without `module ares`, `DistributionURL`, status of a missing dir),
 evolve (`Check` inside/outside the repository, missing sources/SDK, requirement from the sources `go.mod`,
 `PromptLine`, `Install` of sources, unknown component);
-TUI `FormatEvent` en/ru; web title redaction/limit, `Allow` on 405, 413, security headers, default host,
-serialized parallel turns, canceled requests; app error localization from `Env["ARES_LANG"]`; task status
+TUI `FormatEvent` en/ru; web title redaction/limit, rename PATCH and `q` search tests (`TestRenameSessionAPI`,
+`TestSessionsSearchQuery`), `Allow` on 405 (incl. `GET, PATCH, DELETE` for `/api/sessions/:id`), 413, security
+headers, default host, serialized parallel turns, canceled requests; app error localization from
+`Env["ARES_LANG"]`; task status
 tool (subagent/root task, validation, reviewer rejection, persistence, agent loop), configurable LLM timeout
 resolved per role and applied by the client; prompt rules for headless UI checks, usage snapshot timing and
 task status; skills discovery/`skill_read`, prompt template argument substitution, JSON event-stream mode

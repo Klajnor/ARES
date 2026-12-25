@@ -188,10 +188,12 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 			switch method {
 			case http.MethodGet:
 				s.getSession(w, id)
+			case http.MethodPatch:
+				s.renameSession(w, r, id)
 			case http.MethodDelete:
 				s.deleteSession(w, id)
 			default:
-				s.methodNotAllowed(w, "GET, DELETE")
+				s.methodNotAllowed(w, "GET, PATCH, DELETE")
 			}
 			return
 		}
@@ -305,14 +307,31 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	role := strings.TrimSpace(q.Get("role"))
+	searchQ := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	filtered := make([]storage.Session, 0, len(sessions))
 	for _, session := range sessions {
 		if role != "" && session.Role != role {
 			continue
 		}
+		if searchQ != "" && !s.sessionMatchesQuery(session, searchQ) {
+			continue
+		}
 		filtered = append(filtered, session)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": filtered})
+}
+
+func (s *Server) sessionMatchesQuery(session storage.Session, lowerQuery string) bool {
+	fields := []string{session.Title, session.ID, session.Project, session.TaskID}
+	if task, _, err := s.rt.Storage.TaskForSession(session.ID); err == nil && task != nil {
+		fields = append(fields, task.Title, task.SourceRef, task.Source)
+	}
+	for _, field := range fields {
+		if strings.Contains(strings.ToLower(field), lowerQuery) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
@@ -351,6 +370,53 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"session": session})
+}
+
+func (s *Server) renameSession(w http.ResponseWriter, r *http.Request, id string) {
+	var body struct {
+		Title string `json:"title"`
+	}
+	if err := decodeBody(w, r, &body); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			s.writeError(w, http.StatusRequestEntityTooLarge, s.tr("web.error.tooLarge"))
+			return
+		}
+		s.writeError(w, http.StatusBadRequest, s.tr("web.error.badJSON", errorText(err)))
+		return
+	}
+	title := strings.TrimSpace(body.Title)
+	if title == "" {
+		s.writeError(w, http.StatusBadRequest, s.tr("web.error.titleRequired"))
+		return
+	}
+	session, err := s.rt.Storage.GetSession(id)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
+		return
+	}
+	if session == nil {
+		s.writeError(w, http.StatusNotFound, s.tr("web.error.sessionNotFound"))
+		return
+	}
+	title = security.Redact(title)
+	if runes := []rune(title); len(runes) > maxTitleLen {
+		title = strings.TrimSpace(string(runes[:maxTitleLen]))
+	}
+	if err := s.rt.Storage.RenameSession(id, title); err != nil {
+		s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
+		return
+	}
+	updated, err := s.rt.Storage.GetSession(id)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
+		return
+	}
+	if updated == nil {
+		s.writeError(w, http.StatusNotFound, s.tr("web.error.sessionNotFound"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session": updated})
 }
 
 func (s *Server) getSession(w http.ResponseWriter, id string) {
