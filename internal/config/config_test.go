@@ -274,6 +274,40 @@ func TestToolExecutionConfig(t *testing.T) {
 	}
 }
 
+func TestQueuePollModesConfig(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"", QueuePollOneAtATime},
+		{"one-at-a-time", QueuePollOneAtATime},
+		{"  ONE-AT-A-TIME  ", QueuePollOneAtATime},
+		{"all", QueuePollAll},
+		{"  ALL  ", QueuePollAll},
+		{"All", QueuePollAll},
+		{"bogus", QueuePollOneAtATime},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.raw != "" {
+			env["ARES_STEERING_MODE"] = tc.raw
+			env["ARES_FOLLOWUP_MODE"] = tc.raw
+		}
+		cfg := LoadConfig(env, dir)
+		if cfg.SteeringMode != tc.want {
+			t.Errorf("ARES_STEERING_MODE=%q: SteeringMode = %q, want %q", tc.raw, cfg.SteeringMode, tc.want)
+		}
+		if cfg.FollowUpMode != tc.want {
+			t.Errorf("ARES_FOLLOWUP_MODE=%q: FollowUpMode = %q, want %q", tc.raw, cfg.FollowUpMode, tc.want)
+		}
+	}
+	cfg := LoadConfig(map[string]string{"ARES_STEERING_MODE": "", "ARES_FOLLOWUP_MODE": ""}, dir)
+	if cfg.SteeringMode != QueuePollOneAtATime || cfg.FollowUpMode != QueuePollOneAtATime {
+		t.Errorf("empty modes = %q/%q, want %q/%q", cfg.SteeringMode, cfg.FollowUpMode, QueuePollOneAtATime, QueuePollOneAtATime)
+	}
+}
+
 func TestLLMRetriesConfig(t *testing.T) {
 	dir := t.TempDir()
 	cases := []struct {

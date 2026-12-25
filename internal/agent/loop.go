@@ -97,6 +97,29 @@ type BeforeToolCallFunc func(ctx context.Context, call ToolCallInfo, tctx tools.
 // тулов строкой "Error: ..."); хук не может изменить isError. Паники хуков не перехватываются.
 type AfterToolCallFunc func(ctx context.Context, call ToolCallInfo, result string, isError bool) (newResult string, terminate bool)
 
+// PrepareRequestFunc вызывается непосредственно перед каждым запросом к LLM текущего шага
+// (после инъекции очередей); может вернуть новую историю сообщений (включая system) или ошибку.
+// nil-слайс при nil-ошибке оставляет текущие сообщения.
+type PrepareRequestFunc func(ctx context.Context, messages []llm.Message) ([]llm.Message, error)
+
+// ToolResultSummary — итог одного тула батча для FinishTurn.
+type ToolResultSummary struct {
+	CallID  string
+	Name    string
+	Result  string
+	IsError bool
+}
+
+// FinishTurnFunc вызывается после финализации ответа ассистента и всех результатов тулов этого хода,
+// до планирования продолжения; action: "" (по умолчанию), "continue" (обеспечить ещё один запрос),
+// "end" (завершить ход). Ход с terminate-all не вызывает FinishTurn (ранний останов прежний).
+type FinishTurnFunc func(ctx context.Context, message llm.Message, toolResults []ToolResultSummary) (action string, err error)
+
+// queueModeAll: режим очереди "all" (case-insensitive, trim); пусто/неизвестно → "one-at-a-time".
+func queueModeAll(mode string) bool {
+	return strings.EqualFold(strings.TrimSpace(mode), "all")
+}
+
 // RunAgentOptions — параметры запуска цикла.
 type RunAgentOptions struct {
 	Role         RoleName
@@ -127,11 +150,19 @@ type RunAgentOptions struct {
 	RecoverOverflow func(ctx context.Context) ([]llm.Message, error)
 	// Queue — необязательная очередь steering/follow-up сообщений активного хода (nil — без очереди).
 	Queue *MessageQueue
+	// SteeringMode/FollowUpMode — режим опроса очередей: "one-at-a-time" (по умолчанию, пусто/неизвестно)
+	// | "all" (забирать все ожидающие сообщения за один опрос).
+	SteeringMode string
+	FollowUpMode string
 	// ToolExecution — режим выполнения батча инструментов: "parallel" (по умолчанию) | "sequential".
 	ToolExecution string
 	// BeforeToolCall/AfterToolCall — хуки вызова инструмента (nil — без хука).
 	BeforeToolCall BeforeToolCallFunc
 	AfterToolCall  AfterToolCallFunc
+	// PrepareRequest — хук перед каждым запросом LLM шага (nil — без хука).
+	PrepareRequest PrepareRequestFunc
+	// FinishTurn — хук после завершённого хода (nil — без хука).
+	FinishTurn FinishTurnFunc
 }
 
 // usageTimeLayout — фиксированная ширина для лексикографической сортировки timestamp.
@@ -237,6 +268,7 @@ type toolCallAttempt struct {
 	info       ToolCallInfo
 	result     string
 	executable bool
+	isError    bool
 	// terminate — OR подсказок BeforeToolCall и AfterToolCall (у parse error/unknown тула — false).
 	terminate bool
 }
@@ -279,6 +311,7 @@ func preflightToolCall(ctx context.Context, call llm.ToolCall, opts RunAgentOpti
 	attempt := toolCallAttempt{call: call, info: ToolCallInfo{ID: call.ID, Name: name, Arguments: rawArgs, Parsed: parsed}}
 	if parseErr != nil {
 		attempt.result = "Error: " + security.Redact(parseErr.Error())
+		attempt.isError = true
 		return attempt
 	}
 	ok := false
@@ -287,6 +320,7 @@ func preflightToolCall(ctx context.Context, call llm.ToolCall, opts RunAgentOpti
 	}
 	if !ok {
 		attempt.result = security.Redact(fmt.Sprintf("Error: неизвестный инструмент %q", name))
+		attempt.isError = true
 		return attempt
 	}
 	if opts.BeforeToolCall != nil {
@@ -298,6 +332,7 @@ func preflightToolCall(ctx context.Context, call llm.ToolCall, opts RunAgentOpti
 			} else {
 				attempt.result = "Error: Blocked: " + security.Redact(reason)
 			}
+			attempt.isError = true
 			attempt.terminate = terminate
 			return attempt
 		}
@@ -317,11 +352,12 @@ func executeToolCall(ctx context.Context, attempt *toolCallAttempt, opts RunAgen
 		raw = fmt.Sprintf("Error: неизвестный инструмент %q", attempt.call.Function.Name)
 	}
 	result := raw
+	// Registry.Execute не возвращает error, а кодирует ошибки тулов строкой "Error: ...".
+	// Эвристика по префиксу: успешный тул с текстом, начинающимся на "Error:", получит isError=true;
+	// isError задаётся до хука и хуком не меняется.
+	isError := strings.HasPrefix(raw, "Error:")
+	attempt.isError = isError
 	if opts.AfterToolCall != nil {
-		// Registry.Execute не возвращает error, а кодирует ошибки тулов строкой "Error: ...".
-		// Эвристика по префиксу: успешный тул с текстом, начинающимся на "Error:", получит isError=true;
-		// isError задаётся до хука и хуком не меняется.
-		isError := strings.HasPrefix(raw, "Error:")
 		var terminate bool
 		result, terminate = opts.AfterToolCall(ctx, attempt.info, raw, isError)
 		if terminate {
@@ -510,8 +546,28 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		return true, false
 	}
 
+	// prepareRequest вызывает PrepareRequest непосредственно перед запросом LLM (после инъекции очередей);
+	// отменённый ctx хук не вызывает.
+	prepareRequest := func() error {
+		if opts.PrepareRequest == nil || ctx.Err() != nil {
+			return nil
+		}
+		next, err := opts.PrepareRequest(ctx, messages)
+		if err != nil {
+			emit(AgentEvent{Type: EventError, Role: role, Message: security.Redact(err.Error())})
+			return err
+		}
+		if next != nil {
+			messages = next
+		}
+		return nil
+	}
+
 	for steps < maxSteps {
 		steps++
+		if err := prepareRequest(); err != nil {
+			return nil, err
+		}
 		var definitions []llm.ToolDefinition
 		if opts.Registry != nil {
 			definitions = opts.Registry.Definitions()
@@ -519,7 +575,13 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		response, durationMs, err := callLLM(definitions)
 		if err != nil && ctx.Err() == nil && isContextOverflowError(err) {
 			// Переполнение контекста: восстановление по новой истории и повтор вызова этого же шага (steps не растёт).
-			if ok, _ := recoverOverflow(err.Error()); ok {
+			if ok, replaced := recoverOverflow(err.Error()); ok {
+				// PrepareRequest повторно — только когда история реально заменена (nil+err=nil её не меняет).
+				if replaced {
+					if err := prepareRequest(); err != nil {
+						return nil, err
+					}
+				}
 				response, durationMs, err = callLLM(definitions)
 			}
 		}
@@ -574,6 +636,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			}
 		}
 
+		var summaries []ToolResultSummary
 		if len(toolCalls) > 0 {
 			allTerminate := true
 			if toolExecutionSequential(opts.Registry, opts.ToolExecution, toolCalls) {
@@ -590,6 +653,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 					if err := push(llm.Message{Role: "tool", ToolCallID: call.ID, Content: attempt.result}); err != nil {
 						return nil, err
 					}
+					summaries = append(summaries, ToolResultSummary{CallID: call.ID, Name: call.Function.Name, Result: attempt.result, IsError: attempt.isError})
 				}
 			} else {
 				attempts := make([]toolCallAttempt, len(toolCalls))
@@ -624,17 +688,41 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 					if err := push(llm.Message{Role: "tool", ToolCallID: attempts[i].call.ID, Content: attempts[i].result}); err != nil {
 						return nil, err
 					}
+					summaries = append(summaries, ToolResultSummary{CallID: attempts[i].call.ID, Name: attempts[i].call.Function.Name, Result: attempts[i].result, IsError: attempts[i].isError})
 				}
 			}
 			if allTerminate {
+				// terminate-all ранний останов прежний: FinishTurn для такого батча не вызывается.
 				emit(AgentEvent{Type: EventDone, Role: role, Steps: steps, StopReason: StopFinal})
 				return &RunAgentResult{Messages: added, StopReason: StopFinal, Steps: steps}, nil
 			}
 		}
 
+		// FinishTurn — после финализации ответа ассистента и результатов тулов хода, до планирования продолжения.
+		action := ""
+		if opts.FinishTurn != nil && ctx.Err() == nil {
+			act, finishErr := opts.FinishTurn(ctx, assistantMessage, summaries)
+			if finishErr != nil {
+				emit(AgentEvent{Type: EventError, Role: role, Message: security.Redact(finishErr.Error())})
+				return nil, finishErr
+			}
+			action = strings.ToLower(strings.TrimSpace(act))
+		}
+		if action == "end" {
+			// Останов без опроса очередей: ожидающие сообщения остаются в MessageQueue.
+			emit(AgentEvent{Type: EventDone, Role: role, Steps: steps, StopReason: StopFinal})
+			return &RunAgentResult{Messages: added, StopReason: StopFinal, Steps: steps}, nil
+		}
+
 		// Steering вставляется после текущего ответа/инструментов, даже если tool_calls не было:
 		// агент не должен завершать ход, пока пришло steering.
-		injected, err := injectQueued(opts.Queue.takeSteering(), push)
+		var steerTexts []string
+		if queueModeAll(opts.SteeringMode) {
+			steerTexts = opts.Queue.takeSteering()
+		} else {
+			steerTexts = opts.Queue.takeSteeringOne()
+		}
+		injected, err := injectQueued(steerTexts, push)
 		if err != nil {
 			return nil, err
 		}
@@ -642,11 +730,21 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			continue
 		}
 		// Follow-up — только когда агент уже готов завершить ход и steering пуст.
-		injected, err = injectQueued(opts.Queue.takeFollowUp(), push)
+		var followTexts []string
+		if queueModeAll(opts.FollowUpMode) {
+			followTexts = opts.Queue.takeFollowUp()
+		} else {
+			followTexts = opts.Queue.takeFollowUpOne()
+		}
+		injected, err = injectQueued(followTexts, push)
 		if err != nil {
 			return nil, err
 		}
 		if injected {
+			continue
+		}
+		// "continue" без тулов и очередей — один контекстный запрос с текущими сообщениями (steps растёт).
+		if action == "continue" {
 			continue
 		}
 		emit(AgentEvent{Type: EventDone, Role: role, Steps: steps, StopReason: StopFinal})

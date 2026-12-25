@@ -53,6 +53,9 @@ type AgentSystemOptions struct {
 	// BeforeToolCall / AfterToolCall — необязательные хуки цикла вокруг вызова тула.
 	BeforeToolCall BeforeToolCallFunc
 	AfterToolCall  AfterToolCallFunc
+	// PrepareRequest / FinishTurn — необязательные хуки цикла вокруг LLM-запроса и завершения хода.
+	PrepareRequest PrepareRequestFunc
+	FinishTurn     FinishTurnFunc
 }
 
 // RunOptions — параметры запуска роли.
@@ -95,6 +98,8 @@ type AgentSystem struct {
 	llmFactory     func(role RoleName, model string) LlmLike
 	beforeToolCall BeforeToolCallFunc
 	afterToolCall  AfterToolCallFunc
+	prepareRequest PrepareRequestFunc
+	finishTurn     FinishTurnFunc
 	// eventMu сериализует все вызовы OnEvent: события цикла, delegate и субагентов идут в одном потоке.
 	eventMu    sync.Mutex
 	mu         sync.Mutex
@@ -147,6 +152,8 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 		llmFactory:     opts.LLMFactory,
 		beforeToolCall: opts.BeforeToolCall,
 		afterToolCall:  opts.AfterToolCall,
+		prepareRequest: opts.PrepareRequest,
+		finishTurn:     opts.FinishTurn,
 		llms:           map[RoleName]LlmLike{},
 	}, nil
 }
@@ -783,9 +790,13 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 			_ = s.Storage.AddUsage(session.ID, rec)
 		},
 		Queue:          opts.Queue,
+		SteeringMode:   config.NormalizeQueuePollMode(s.Config.SteeringMode),
+		FollowUpMode:   config.NormalizeQueuePollMode(s.Config.FollowUpMode),
 		ToolExecution:  config.NormalizeToolExecution(s.Config.ToolExecution),
 		BeforeToolCall: s.beforeToolCall,
 		AfterToolCall:  s.afterToolCall,
+		PrepareRequest: s.prepareRequest,
+		FinishTurn:     s.finishTurn,
 		MaxRetries:     s.Config.LLMRetries,
 		RecoverOverflow: func(ctx context.Context) ([]llm.Message, error) {
 			if strings.TrimSpace(session.ID) == "" {
