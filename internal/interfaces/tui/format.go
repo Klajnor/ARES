@@ -185,9 +185,9 @@ func FormatSessions(sessions []storage.Session, currentID, lang string, stores .
 		if s.ID == currentID {
 			mark = "*"
 		}
-		fmt.Fprintf(&b, "\n%s %s — %s [%s] (%s)", mark, s.ID, s.Title, s.Role, s.UpdatedAt)
+		fmt.Fprintf(&b, "\n%s %s — %s [%s] (%s)", mark, cleanSingleLine(s.ID), cleanSingleLine(s.Title), cleanSingleLine(s.Role), cleanSingleLine(s.UpdatedAt))
 		if links := sessionLinksText(store, s); links != "" {
-			b.WriteString(" · " + links)
+			b.WriteString(" · " + cleanSingleLine(links))
 		}
 	}
 	return b.String()
@@ -399,7 +399,7 @@ func sessionLinksText(store *storage.Store, s storage.Session) string {
 	if len(ws) > 0 {
 		parts = append(parts, "ws: "+strings.Join(ws, "; "))
 	}
-	return strings.Join(parts, " · ")
+	return cleanSingleLine(strings.Join(parts, " · "))
 }
 
 // FormatProjects — список проектов для /projects.
@@ -446,7 +446,7 @@ func appendWorkspaceLines(lines []string, paths []string, lang string) []string 
 		return append(lines, "  "+i18n.T(lang, "tui.field.none"))
 	}
 	for _, p := range paths {
-		lines = append(lines, "  "+p)
+		lines = append(lines, "  "+cleanSingleLine(p))
 	}
 	return lines
 }
@@ -502,7 +502,7 @@ func FormatNoteDetails(note knowledge.Note) string {
 // проект, задача, workspaces, число сообщений и сводка usage.
 func FormatSessionDetails(store *storage.Store, s storage.Session, lang string) string {
 	none := i18n.T(lang, "tui.field.none")
-	project := s.Project
+	project := cleanSingleLine(s.Project)
 	if project == "" {
 		project = none
 	}
@@ -520,10 +520,11 @@ func FormatSessionDetails(store *storage.Store, s storage.Session, lang string) 
 			taskText = strings.TrimSpace(ref + " — " + title)
 		}
 	}
+	taskText = cleanSingleLine(taskText)
 	lines := []string{
-		i18n.T(lang, "tui.session.field.id", s.ID),
-		i18n.T(lang, "tui.session.field.title", s.Title),
-		i18n.T(lang, "tui.session.field.role", s.Role),
+		i18n.T(lang, "tui.session.field.id", cleanSingleLine(s.ID)),
+		i18n.T(lang, "tui.session.field.title", cleanSingleLine(s.Title)),
+		i18n.T(lang, "tui.session.field.role", cleanSingleLine(s.Role)),
 		i18n.T(lang, "tui.session.field.project", project),
 		i18n.T(lang, "tui.session.field.task", taskText),
 		i18n.T(lang, "tui.session.field.explicitWs", len(s.Workspaces)),
@@ -544,7 +545,7 @@ func FormatSessionDetails(store *storage.Store, s storage.Session, lang string) 
 				if base := displayURL(ss.BaseURL); base != "" {
 					modelText += " · " + base
 				}
-				lines = append(lines, i18n.T(lang, "tui.session.field.sessionModel", modelText))
+				lines = append(lines, i18n.T(lang, "tui.session.field.sessionModel", cleanSingleLine(modelText)))
 			}
 			if ss.HasThinking {
 				lines = append(lines, i18n.T(lang, "tui.session.field.sessionThinking", thinkingLabel(ss.ReasoningEffort, lang)))

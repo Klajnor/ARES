@@ -75,6 +75,17 @@ login (API-key presets only), a live multi-provider model catalog.
     in its active branch via `appendModelChangeEntry`/`appendThinkingChangeEntry` (a recording error is
     printed, the global setting is kept), `/session`, `/name [title]` (records `session_info` via
     `Storage.AddSessionInfo`), `/export [path]`, `/hotkeys` print text;
+    `/resume` prints `FormatSessions` (list with current marker) plus `tui.resume.lineHint`;
+    `/import <path>` calls `importSessionFile` (the same path resolution and import as fullscreen, masks
+    URLs in errors, switches `current` only when the imported role is the primary role) and prints the
+    status text; `/copy` resolves the current session (`tui.copy.noSession`), takes
+    `lastAssistantMessage` (`tui.copy.empty` when none) and calls `clipboardWrite`; errors go through
+    `clipboardError` (missing utility `errNoClipboardUtility` → `tui.copy.noUtility`, other failures →
+    `tui.copy.failed` with `security.Redact(err.Error())`), never including the message text;
+    line-mode output sanitization: session titles and link text (`FormatSessions` cells and
+    `sessionLinksText`, `FormatSessionDetails` fields, the `/import` status text in `importSessionFile`,
+    `/use`/`/clone` lines) pass through `cleanSingleLine` (single line, escape/control sequences stripped),
+    so imported JSONL cannot inject terminal sequences into line-mode output;
     `/tree` prints the session tree via `FormatSessionTree` (DFS order, active `●` marker, kind/role preview
     incl. `model_change`/`thinking_level_change`/`session_info`, timestamp, `[label]`, and a hint about the
     fullscreen TUI);
@@ -150,6 +161,31 @@ login (API-key presets only), a live multi-provider model catalog.
     "Switch here" (`SetSessionLeaf`), "Switch and summarize old branch" (`switchBranch` goroutine +
     `finishBranchSwitch` async like `/compact`, cancelable, prints the summary note), "Set label…"
     (`inputDialog`, empty clears, `SetEntryLabel`); no session/empty entries messages),
+    `/resume`, `/import`, `/copy` (`app.go`, handlers `cmdResume`/`cmdImport`/`cmdCopy` defined after
+    `useSession`): `/resume` (`cmdResume`) opens a
+    select dialog over all sessions via `sessionItem` (label id + title, description role · updated_at ·
+    `sessionLinksText`: project, task, effective workspaces; fuzzy filter covers label + description) →
+    `openResumeActions` select ("Use session" → `useSession` with the same primary-role check and
+    `tui.sessionNotFound` error as `/use`; "Rename…" → `inputDialog` + `renameSession`/`sanitizeSessionTitle`
+    (redact + 200 runes, empty → `tui.name.empty` error) + `Storage.RenameSession`, updates `a.current.Title`
+    when it is the current session; "Delete" → `confirmDeleteSession` with default `No` →
+    `Storage.DeleteSession` cascade of subagent sessions; after the delete (also on error/partial delete
+    and cascade) the current session is re-checked via `GetSession` and `a.current` is reset when the
+    current session (or a descendant via cascade) was removed; "Cancel" no-op; Esc cancels);
+    `/import <path>` (`cmdImport`) →
+    `importSessionFile(rt, current, arg, lang)`: `resolveImportPath` (empty arg → `tui.import.usage`;
+    absolute → `filepath.Clean`; relative → joined to `defaultImportDir`: the session's first effective
+    workspace unless `Tctx.WorkspaceExplicit`, else runtime workspace, else `tui.import.noWorkspace`) →
+    `Storage.ImportSessionFromJSONL`, then returns the session to switch to only when its role equals
+    `rt.Primary` (`tui.import.done`), otherwise prints `tui.import.doneOtherRole` with the role and does
+    not switch (`cmdImport` sets `a.current` when non-nil); `/copy` (`cmdCopy`) → `requireSession`
+    (`tui.copy.noSession`) → `GetMessages` → `lastAssistantMessage` (last `assistant` message with
+    non-blank `Content`; none → `tui.copy.empty` error) → `clipboardWrite` (package var defaulting to
+    `writeClipboard`, overridden in tests; `writeClipboard`: Windows `cmd /c clip`, darwin `pbcopy`,
+    otherwise first found of `wl-copy`, `xclip -selection clipboard`, `xsel --clipboard --input`;
+    returns `errNoClipboardUtility` when none; clipboard errors are localized by `clipboardError` —
+    missing utility `tui.copy.noUtility`, utility failure `tui.copy.failed` — and never include the
+    message text)),
     `app.go` (layer layout: header / transcript viewport / popup / editor / footer, the dialog overlay is drawn
     on top of the ready frame; key handling, agent turn in a goroutine with context cancel, coalesced redraw,
     commands opening dialogs or writing into the transcript; queue/steer submission while a turn runs — see
@@ -162,8 +198,10 @@ login (API-key presets only), a live multi-provider model catalog.
     Enter switches the session like `/use`), `/knowledge [query]` (select → info with the note), `/projects`
     (select → info with details), `/new` with an active session (confirm), Ctrl+C on an empty editor (confirm
     exit; `Yes` leaves with `Leave()` and code 0).
-  - commands (registry `commandSpecs` in `suggest.go`, 24 builtins: the list feeds the popup, `/help` and
-    argument hints): `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/use <id>`,
+  - commands (registry `commandSpecs` in `suggest.go`, 27 builtins: the list feeds the popup, `/help` and
+    argument hints; static `tui.help` must list all registry commands — `TestStaticHelpListsAllCommands`):
+    `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/use <id>`,
+    `/resume` (fullscreen: session picker with use/rename/delete actions; line mode: session list + hint),
     `/knowledge [query]`, `/projects`, `/project [name|none]`, `/workspace [add|rm <dir>]`,
     `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none` detaches),
     `/compact [instructions]`, `/clone`, `/fork` (fullscreen only: select dialog over the session's user messages,
@@ -171,7 +209,9 @@ login (API-key presets only), a live multi-provider model catalog.
     `CloneSession`, both TUI modes), `/tree` (fullscreen: session tree dialog — see `/tree` above; line mode:
     prints `FormatSessionTree` + hint), `/settings`, `/model [provider/model]`,
     `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
-    `/export [path]`, `/hotkeys`, `/quit` (`exit` is an alias); events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
+    `/export [path]`, `/import <path>` (import an ARES JSONL export; both TUI modes, switches the current
+    session only for the primary role), `/copy` (last non-empty assistant message of the current session to
+    the system clipboard; both TUI modes), `/hotkeys`, `/quit` (`exit` is an alias); events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
     final `assistant_text` replaces it); usage summary after each turn; pure exported helpers `ParseCommand`,
     `FormatEvent`, `ColorEnabled`, `FormatUsageSummary`. Event texts are shared by both modes through `eventText`
     + `eventStyler`.
@@ -414,7 +454,22 @@ login (API-key presets only), a live multi-provider model catalog.
   rejects > 80 runes, empty deletes the label, validates the entry;
   `ForkSession(id, fromEntryID, title)` copies the active branch up to that entry into a new session
   (`ParentSessionID`/`TaskID` empty, title ` (fork)` suffix), `CloneSession` copies the whole active branch
-  (` (clone)` suffix), source unchanged; both copy only labels of the copied entries), `<id>.usage.jsonl`
+  (` (clone)` suffix), source unchanged; both copy only labels of the copied entries),
+  `import.go`: `ImportSessionFromJSONL(path)` reads an ARES JSONL export — the first non-blank line must be
+  a header with `type:"session"` (`id`, `title`, `role`, `project`, `workspaces`, `created_at`; otherwise
+  `storage.session.importHeader`; read errors `storage.session.importRead`), subsequent lines are parsed as
+  `llm.Message`; broken lines and JSON lines with an empty/missing role (`null`, `{}`) are skipped, zero
+  messages allowed; `id` is preserved when `validID` and no file exists for it — the collision check
+  (`idTaken`) covers the session metadata plus orphan `<id>.jsonl`/`<id>.usage.jsonl` — otherwise a fresh
+  `fsutil.RandomHex(16)` id; title trimmed (empty → `Новая сессия`) and cut to 200 runes; role trimmed,
+  default `orchestrator`; `created_at` kept or now;
+  workspaces trimmed, normalized lexically absolute (`normalizeLexicalPath`, no existence requirement),
+  deduped via `sameProjectPath`; `project` kept only when it exists in `projects.json`
+  (`getProjectLocked`), else cleared; messages become a chain of `message` envelope entries (fresh ids, leaf
+  = last entry, `LeafCleared` false, no labels/usage copied); envelope serialization errors are localized
+  (`storage.session.importEncode`), the JSONL is written atomically
+  (`fsutil.WriteFileAtomic`) and the session metadata is written with `writeSessionLocked` (removing the
+  JSONL if metadata write fails), `<id>.usage.jsonl`
   (LLM usage records),
   `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/tasks/<id>.json` (tasks),
   `$ARES_DATA_DIR/favorites.json` (favorite dirs). `links.go`: session meta `workspaces`/`project`/`task_id`,
@@ -905,7 +960,16 @@ keep labels, fork/clone copy only copied labels, no shared map, remove), `sessio
 (`TestSessionSettingsEntriesRoundTrip`: trims/lowercases, envelopes, branch walk, projection ignores the new
 kinds; `TestActiveSessionSettingsBranchLocalAndLatest`: latest on the active branch, branch-local, empty
 level/empty fields; `TestSessionSettingsValidation`: bad provider/model/level/empty/201-rune name, unknown
-session errors; `TestSessionSettingsForkClone`: clone/fork copy the entries and their labels)), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
+session errors; `TestSessionSettingsForkClone`: clone/fork copy the entries and their labels),
+`import_test.go` (`TestImportSessionFromJSONL`: header + `llm.Message` lines roundtrip, header `id`
+preserved, title/role trimmed, `created_at` kept, workspaces normalized lexically and deduped, registered
+`project` kept, chained entries with leaf = last, no labels; `TestImportSessionFromJSONLMetaRules`: taken id
+→ fresh 32-hex id, 200-rune title cap, unknown project cleared, default role/title, invalid header id
+(`../evil`) → fresh id, orphan `<id>.jsonl` → fresh id and the orphan file is left untouched;
+`TestImportSessionFromJSONLZeroMessagesAndBrokenLine`: zero messages allowed, broken message lines and
+`null`/`{}` lines (empty/missing role) skipped, chain/leaf intact; `TestImportSessionFromJSONLErrorsAndReimport`: missing
+file, empty/invalid/bare-message/wrong-type/null/array headers → error and no sessions created, re-import
+preserves the first id and gives the second a fresh one)), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
 escapes and protected-dir junctions, custom dataDir/knowledgeDir, `.env*` incl. `.envrc`), shell_exec,
 redact/MaskURL, selfupdate (git wrappers, branches, push to bare/file://, merge with checks/conflict/abort/
 push target), `self_branch` (`internal/tools/builtin/evolution_test.go`: `create` requires `name`, any name
@@ -978,7 +1042,19 @@ provider/model/base URL/effort, branch switch changes the override, empty level 
 effort, usage records reflect the override; `tui/session_settings_test.go`: `TestModelChangeEntries`,
 `TestThinkingChangeEntries`, `TestLoginRecordsModelChange`, `TestNameSessionInfoEntry`,
 `TestSessionInfoShowsSessionSettings` incl. masked URL, `TestTreeSessionEntryPreviews`,
-`TestLineModeSessionEntries`); `term/isatty_test.go` (`IsTerminal(/dev/null)`/nil/closed = false);
+`TestLineModeSessionEntries`); `tui/session_cmds_test.go`: `TestResumePickerUseAndCancel` (picker items
+with role descriptions, action menu labels, use switches only primary-role sessions, cancel/Esc no-op),
+`TestResumeRenameAndDelete` (rename redacts secrets + updates `a.current`, empty rejected, non-current
+rename keeps `a.current`, delete confirm default No / `n`/Esc no-op, `y` cascades subagent sessions,
+deleting the current session resets it), `TestImportCommand` (usage error, missing file, relative path
+from workspace, absolute path, non-primary role imported but not switched, effective-workspace default
+path), `TestCopyCommand` (no session, last non-empty assistant message copied, no assistant message error,
+clipboard error without message text), `TestLineModeResumeImportCopy` (line-mode `/copy`, `/import`,
+`/resume` output + clipboard calls), `TestFullscreenResumeDialog` (end-to-end fullscreen picker, sorted
+sessions, use, Esc, `/copy` without messages); new i18n keys `tui.dlg.resume.*`, `tui.resume.action.*`,
+`tui.resume.rename.prompt`/`delete.question`/`deleted`/`lineHint`, `tui.cmd.resume/import/copy.desc`,
+`tui.import.usage`/`noWorkspace`/`done`/`doneOtherRole`, `tui.copy.noSession`/`empty`/`done`/`noUtility`/`failed`,
+`storage.session.importHeader`/`importRead`/`importEncode`; `term/isatty_test.go` (`IsTerminal(/dev/null)`/nil/closed = false);
 session links/workspaces (`storage` links: favorites add/remove/list/idempotency/
 corruption, session workspaces add/remove/set incl. removed flag, project/task/tracker links incl. reuse,
 detach/relink removing the session from the old task's `session_ids` while keeping the task,

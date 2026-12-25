@@ -40,8 +40,10 @@
   `<workspace>/.ares/prompts` доступны как слеш-команды TUI с подстановкой `$1`..`$N`, `$@`/`$ARGUMENTS`,
   `${1:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}`), меню выбора провайдера/модели и настроек
   (пресеты провайдеров, `/login`/`/logout`, `/model`, `/thinking`, `/settings` с сохранением в SQLite и
-  применением на лету, `/session`, `/name`, `/export`, `/hotkeys`) и контекстные файлы `AGENTS.md` из
-  workspace в системном промпте.
+  применением на лету, `/session`, `/name`, `/export`, `/hotkeys`), пикер сессий `/resume` (открыть,
+  переименовать, удалить), импорт сессии `/import` (в АРЭС — из JSONL-экспорта АРЭС, а не из собственного
+  формата сессий Pi) и копирование `/copy` (в АРЭС — последний ответ ассистента в системный буфер обмена)
+  и контекстные файлы `AGENTS.md` из workspace в системном промпте.
 - Всё остальное в АРЭС — собственное: роли и делегирование (`roles.json`), задачи и проекты, хранилище
   знаний, самообновление/ветки эволюции, интеграции, веб-интерфейс, настройка Go SDK/проверка готовности
   пересборки, пробные сборки.
@@ -185,17 +187,20 @@
   (line-режим печатает итоговый ответ), сводка usage после хода, команды `/help`, `/new`, `/sessions`,
   `/use <id>`, `/knowledge [запрос]`, `/projects`, `/project [имя|none]`, `/workspace [add|rm <dir>]`,
   `/favorite [add|rm <dir>]`, `/task <source> <ref> [заголовок...]` (`none` — отвязать),
-  `/sessions [--workspace <dir>] [--project <имя>] [--task <запрос>]`, `/compact [инструкции]`, `/clone`,
+  `/sessions [--workspace <dir>] [--project <имя>] [--task <запрос>]`, `/resume` (полноэкранный: пикер
+  сессий с действиями открыть/переименовать/удалить; построчный: печать списка и подсказка), `/compact [инструкции]`, `/clone`,
   `/fork` (только полноэкранный режим), `/tree` (полноэкранный: диалог дерева сессии — переключение ветки,
   правка сообщения, переключение со сводкой покинутой ветки, метки; построчный: печать дерева с
   подсказкой), `/settings` (меню настроек), `/model [provider/model]`,
   `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
-  `/export [path]`, `/hotkeys` — подробности в разделе «Меню настроек, моделей и подключение провайдеров»
-  ниже; при активной сессии `/model`, `/thinking` и `/login` дополнительно пишут запись о смене
+  `/export [path]`, `/import <path>` (импорт сессии из JSONL-экспорта), `/copy` (последний ответ
+  ассистента в системный буфер обмена), `/hotkeys` — подробности в разделах «Меню настроек, моделей и
+  подключение провайдеров» и «Пикер сессий, импорт и копирование» ниже; при активной сессии `/model`, `/thinking` и `/login` дополнительно пишут запись о смене
   модели/уровня в активную ветку сессии, а `/name` — `session_info` (см. «Модель и thinking на уровне
   сессии»); `/quit` (Ctrl+C/Ctrl+D); `/fork` и `/clone` переключают на новую сессию;
   `/settings`, `/login` и `/logout` работают только в полноэкранном режиме (в построчном печатают
-  подсказку); `/model` и `/thinking` с аргументом, `/session`, `/name`, `/export`, `/hotkeys` и `/tree`
+  подсказку), `/resume` — полноэкранный пикер сессий (в построчном печатает список сессий и подсказку);
+  `/model` и `/thinking` с аргументом, `/session`, `/name`, `/export`, `/import`, `/copy`, `/hotkeys` и `/tree`
   работают в обоих режимах (в построчном — текстом; `/tree` печатает дерево и подсказку о полноэкранном
   TUI), а `/model` и `/thinking` без аргумента в построчном режиме показывают текущее значение; во время
   хода ввод доступен в режиме `queue` (сообщения в очередь, следующие ходы запускаются автоматически) или
@@ -386,7 +391,7 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   PgUp/PgDn/стрелки/Home/End, Enter или Esc — закрыть. На диалоги переведены `/help`, `/sessions`, `/use` без
   аргумента, `/knowledge` (список и поиск → заметка), `/projects` (список → детали), `/new` при активной
   сессии, `/fork` (выбор сообщения пользователя для копии ветки), `/tree` (дерево сессии: выбор записи →
-  меню действий), `/settings` (список настроек → вложенные
+  меню действий), `/resume` (список сессий → меню действий: открыть, переименовать, удалить), `/settings` (список настроек → вложенные
   списки и поля ввода), `/model` и `/thinking` (пикеры), `/login` (мастер подключения провайдера),
   `/logout` (подтверждение), `/session` и `/hotkeys` (info-диалог) и Ctrl+C при пустом вводе («Выйти из
   АРЭС?»; в открытом диалоге Ctrl+C = Esc).
@@ -443,6 +448,40 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   вид/роль с превью (включая `model_change`/`thinking_level_change`/`session_info`), время (очищено и
   обрезано) и метку `[label]`, — и подсказку, что переключение веток,
   правка сообщений и метки доступны в полноэкранном TUI.
+
+### Пикер сессий, импорт и копирование
+- **`/resume`** (полноэкранный режим): пикер всех сессий — список с фильтром (fuzzy по id, заголовку и
+  описанию: роль, время, проект, задача, эффективные workspaces) → меню действий для выбранной сессии:
+  «Открыть сессию» (переключение, только для сессий основной роли — та же проверка, что у `/use`),
+  «Переименовать…» (диалог ввода, заголовок чистится от секретов и обрезается до 200 рун, пустое имя —
+  ошибка без изменения), «Удалить» (подтверждение, по умолчанию «Нет»; каскадное удаление субагент-сессий;
+  после удаления текущая сессия проверяется заново — если её удалили (саму, каскадом или частично с
+  ошибкой), она сбрасывается), «Отмена». Esc в пикере или меню действий — без
+  изменений. В построчном режиме `/resume` печатает список сессий (как `/sessions`) и подсказку о
+  полноэкранном TUI; заголовки и связи сессий в выводе очищаются от управляющих последовательностей.
+- **`/import <path>`**: импорт сессии из JSONL-формата экспорта АРЭС (как у `/export x.jsonl`: первая
+  непустая строка — заголовок `{"type":"session","id","title","role","project","workspaces","created_at"}`, далее
+  строки сообщений `llm.Message` в JSON). Правила: заголовок с `type:"session"` обязателен (иначе ошибка),
+  битые строки сообщений и JSON-строки с пустой/отсутствующей ролью (`null`, `{}`) пропускаются, ноль
+  сообщений допускается; `id` из заголовка сохраняется, если он валиден и свободен (иначе — свежий id;
+  занятыми считаются и метаданные сессии, и осиротевшие `<id>.jsonl`/`<id>.usage.jsonl`); заголовок
+  обрезается по краям (пустой → «Новая сессия») и
+  ограничивается 200 рунами; роль по умолчанию `orchestrator`; `created_at` сохраняется или берётся
+  текущее время; workspaces обрезаются, приводятся к лексически абсолютным путям (существование каталогов
+  не требуется, дубликаты убираются); `project` сохраняется, только если проект есть в `projects.json`;
+  сообщения становятся цепочкой envelope-записей (лист — последняя); usage и метки не копируются.
+  Ошибки сериализации сообщений локализованы (`storage.session.importEncode`); строки статуса и
+  заголовки в выводе очищаются от управляющих последовательностей (ESC/управляющие символы из
+  импортированного JSONL не попадают в терминал). Путь:
+  относительный считается от того же каталога по умолчанию, что и у `/export` (первый эффективный
+  workspace сессии, если runtime workspace не задан явно, иначе runtime workspace), абсолютный — как есть.
+  Если роль импортированной сессии совпадает с основной ролью, она становится текущей; иначе сессия
+  создаётся без переключения (в статусе указывается роль). Работает в обоих режимах TUI.
+- **`/copy`**: копирует последний непустой ответ ассистента текущей сессии в системный буфер обмена
+  (Windows — `cmd /c clip`, macOS — `pbcopy`, Linux — `wl-copy`, `xclip -selection clipboard` или
+  `xsel --clipboard --input` из найденных). Без активной сессии или без ответа ассистента — локализованная
+  ошибка; если утилита буфера недоступна или не сработала — локализованная ошибка
+  (`tui.copy.noUtility`/`tui.copy.failed`) без текста сообщения. Работает в обоих режимах TUI.
 
 ### Меню настроек, моделей и подключение провайдеров
 Команды меню пишут изменения в SQLite-базу настроек `~/.ares/ares.db` и применяют их на лету:
@@ -553,6 +592,8 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   `knowledgeDir`); сегменты `.git` и `.env*` проверяются относительно самого глубокого совпавшего корня
   (поэтому workspace с предками вроде `.env-backups`/`.gitlab-tools` экспортировать можно). Каталоги
   создаются, запись атомарная; ошибки — в транскрипт (URL маскируются). Работает в обоих режимах TUI.
+  `/export x.jsonl` и `/import x.jsonl` образуют обратимый цикл: заголовок и видимые сообщения активной
+  ветки.
 - **`/hotkeys`**: справка по горячим клавишам (в полноэкранном режиме — info-диалог, в построчном — текст),
   включая клавиши диалогов и поля ввода.
 
@@ -682,7 +723,9 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   TUI slash commands with `$1`..`$N`, `$@`/`$ARGUMENTS`, `${1:-default}`, `${@:-default}`, `${@:N}`,
   `${@:N:L}` substitution), the provider/model and settings menus (provider presets, `/login`/`/logout`,
   `/model`, `/thinking`, `/settings` saved to SQLite and applied live, `/session`, `/name`, `/export`,
-  `/hotkeys`) and workspace context files (`AGENTS.md` in the system prompt).
+  `/hotkeys`), the session picker `/resume` (use, rename, delete), session import `/import` (in ARES — from
+  ARES's own JSONL export format, not Pi's own session format) and copy `/copy` (in ARES — the last
+  assistant message to the system clipboard), and workspace context files (`AGENTS.md` in the system prompt).
 - Everything else in ARES is ARES's own: roles and delegation (`roles.json`), tasks and projects, the
   knowledge store, self-update/evolution branches, integrations, the web UI, Go SDK setup/rebuild
   readiness, trial builds.
@@ -826,17 +869,21 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   prints the final reply), usage summary after each turn, commands `/help`, `/new`, `/sessions`, `/use <id>`,
   `/knowledge [query]`, `/projects`, `/project [name|none]`, `/workspace [add|rm <dir>]`,
   `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none` detaches),
-  `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/compact [instructions]`, `/clone`,
+  `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/resume` (fullscreen: session
+  picker with use/rename/delete actions; line mode: prints the list and a hint), `/compact [instructions]`, `/clone`,
   `/fork` (fullscreen only), `/tree` (fullscreen: session tree dialog — switch the active branch, edit a
   message, switch with a summary of the abandoned branch, labels; line mode: prints the tree with a
   hint), `/settings` (settings menu), `/model [provider/model]`,
   `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
-  `/export [path]`, `/hotkeys` — details in the "Settings, models and provider connect" section below;
+  `/export [path]`, `/import <path>` (import a session from a JSONL export), `/copy` (copy the last
+  assistant message to the system clipboard), `/hotkeys` — details in the "Settings, models and provider
+  connect" and "Session picker, import and copy" sections below;
   when a session is active, `/model`, `/thinking` and `/login` also record a model/thinking change entry in
   the session's active branch and `/name` records `session_info` (see "Session-level model and thinking");
   `/quit` (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session;
   `/settings`, `/login` and `/logout` work in the fullscreen mode only (line mode prints a hint);
-  `/model` and `/thinking` with an argument, `/session`, `/name`, `/export`, `/hotkeys` and `/tree` work
+  `/resume` is a fullscreen session picker (line mode prints the session list and a hint);
+  `/model` and `/thinking` with an argument, `/session`, `/name`, `/export`, `/import`, `/copy`, `/hotkeys` and `/tree` work
   in both modes (in line mode as text; `/tree` prints the tree and a hint about the fullscreen TUI), and
   `/model`/`/thinking` without an argument print the current value in
   line mode; while a turn runs, input stays available
@@ -1020,6 +1067,7 @@ and tests keep the line-based mode.
   used by `/help`, `/sessions`, `/use` without an argument, `/knowledge` (list and search → note), `/projects`
   (list → details), `/new` with an active session, `/fork` (pick a user message to copy the branch up to),
   `/tree` (session tree: pick an entry → action menu),
+  `/resume` (session list → action menu: use, rename, delete),
   `/settings` (list → nested lists and input fields), `/model` and `/thinking` (pickers), `/login` (provider
   connect wizard), `/logout` (confirmation), `/session` and `/hotkeys` (info dialog), and Ctrl+C on an empty
   editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
@@ -1076,6 +1124,40 @@ and tests keep the line-based mode.
   kind/role with a preview (including `model_change`/`thinking_level_change`/`session_info`), timestamp
   (sanitized and truncated) and `[label]` — and a hint that switching
   branches, editing messages and labels are available in the fullscreen TUI.
+
+### Session picker, import and copy
+- **`/resume`** (fullscreen mode): a picker over all sessions — a list with a filter (fuzzy over id, title
+  and description: role, timestamp, project, task, effective workspaces) → an action menu for the selected
+  session: "Use session" (switch; only sessions of the primary role, the same check as `/use`), "Rename…"
+  (input dialog, the title is redacted and cut to 200 runes, an empty name is an error without changes),
+  "Delete" (confirmation, default "No"; cascade delete of subagent sessions; after the delete the current
+  session is re-checked — if it was removed (itself, by cascade, or partially with an error), it is reset),
+  "Cancel". Esc in the picker or the action menu leaves everything unchanged.
+  In line mode `/resume` prints the session list (like `/sessions`) and a hint about the fullscreen TUI;
+  session titles and link text in the output are sanitized (no control sequences).
+- **`/import <path>`**: imports a session from ARES's JSONL export format (as written by `/export x.jsonl`:
+  the first non-blank line is the header `{"type":"session","id","title","role","project","workspaces","created_at"}`,
+  followed by `llm.Message` JSON lines). Rules: a header with `type:"session"` is required (otherwise an
+  error), broken message lines and JSON lines with an empty/missing role (`null`, `{}`) are skipped, zero
+  messages are allowed; the header `id` is preserved when
+  it is valid and free (otherwise a fresh id; the session metadata as well as orphaned
+  `<id>.jsonl`/`<id>.usage.jsonl` files count as taken); the title is trimmed (empty → the default `Новая сессия`,
+  as everywhere in storage) and limited to 200 runes; the role defaults to `orchestrator`; `created_at` is kept or set to
+  the current time; workspaces are trimmed, normalized to lexically absolute paths (the directories do not
+  have to exist, duplicates are removed); `project` is kept only when that project exists in
+  `projects.json`; messages become a chain of envelope entries (the leaf is the last one); usage and labels
+  are not copied. Message serialization errors are localized (`storage.session.importEncode`); status lines
+  and titles in the output are sanitized from control sequences (ESC/control characters from the imported
+  JSONL never reach the terminal). Path: a relative path resolves against the same default directory as `/export` (the
+  session's first effective workspace when the runtime workspace was not given explicitly, otherwise the
+  runtime workspace), an absolute path is used as given. When the imported session's role equals the
+  primary role, it becomes the current session; otherwise it is created without switching (the status
+  shows the role). Works in both TUI modes.
+- **`/copy`**: copies the last non-empty assistant message of the current session to the system clipboard
+  (Windows — `cmd /c clip`, macOS — `pbcopy`, Linux — the first found of `wl-copy`,
+  `xclip -selection clipboard`, `xsel --clipboard --input`). No active session or no assistant message —
+  a localized error; clipboard utility unavailable or failed — a localized error
+  (`tui.copy.noUtility`/`tui.copy.failed`) without the message text. Works in both TUI modes.
 
 ### Settings, models and provider connect
 Menu commands write changes to the SQLite settings DB `~/.ares/ares.db` and apply them live:
@@ -1184,7 +1266,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   a real root and must not land in the real data/knowledge dirs (`dataDir`/`knowledgeDir`); `.git` and
   `.env*` segments are checked relative to the deepest matched root (so a workspace under ancestors like
   `.env-backups`/`.gitlab-tools` can be exported). Parent dirs are created, the write is atomic; errors go to
-  the transcript (URLs masked). Works in both TUI modes.
+  the transcript (URLs masked). Works in both TUI modes. `/export x.jsonl` and `/import x.jsonl` round-trip
+  each other: header plus the visible messages of the active branch.
 - **`/hotkeys`**: keyboard shortcuts help (an info dialog in fullscreen mode, text in line mode), including
   dialog and input-field keys.
 
