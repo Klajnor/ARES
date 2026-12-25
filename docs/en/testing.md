@@ -1,0 +1,320 @@
+# Testing reference (developer)
+
+Navigation: [Documentation index](../README.md) · [Architecture](architecture.md) · [Agent core](agent.md)
+
+Full test inventory. Rules: tests run offline (httptest, temp dirs, local git/go; no network), use fake LLMs and deterministic fixtures; no `-race` on Windows (no cgo). Run with `go test ./...`.
+
+`*_test.go` with `testing`, no network (httptest/temp dirs; local git/go; the `internal/tools/builtin` helper
+`newGoRepo` creates a test repo whose `.gitignore` ignores `example`): settings DB (`internal/settings`:
+SQLite file/table creation, round-trip, empty-key rejection, persistence across reopen, concurrent access),
+config/settings DB loading (legacy `.env` import once with settings-dir precedence, non-empty DB ignores
+`.env`, process env overrides DB, missing files), language, i18n en/ru,
+LLM client (OpenAI + Anthropic request/response mapping, tool loop, empty key, 401/403 hints, timeout on
+hung body, fallback ids, usage incl. reasoning/cache; streaming OpenAI/Anthropic SSE text/tool-call/thinking/
+usage deltas, plain-JSON fallback, HTTP error, timeout), storage (sessions/messages/cascade/broken lines/
+large lines/usage; entry tree: message envelope round-trip, legacy bare-message compatibility, branch walk via
+`leaf_id`/`parent_id`, compaction projection, fork/clone; `tree_nav_test.go`: `SetSessionLeaf` (prefix,
+sibling, clear + new root, unknown entry/session), `TestSetSessionLeafClearsLegacySession` (legacy last-entry
+fallback, `leaf_cleared` empty history, next message becomes a root, switch back to a legacy entry clears
+the flag), `AddBranchSummary` (envelope/`from_id`, projection,
+subsequent message, raw JSONL, fork/clone), entry labels (`SetEntryLabel`: trim, 80-rune limit, rename/update
+keep labels, fork/clone copy only copied labels, no shared map, remove), `session_entries_test.go`
+(`TestSessionSettingsEntriesRoundTrip`: trims/lowercases, envelopes, branch walk, projection ignores the new
+kinds; `TestActiveSessionSettingsBranchLocalAndLatest`: latest on the active branch, branch-local, empty
+level/empty fields; `TestSessionSettingsValidation`: bad provider/model/level/empty/201-rune name, unknown
+session errors; `TestSessionSettingsForkClone`: clone/fork copy the entries and their labels),
+`import_test.go` (`TestImportSessionFromJSONL`: header + `llm.Message` lines roundtrip, header `id`
+preserved, title/role trimmed, `created_at` kept, workspaces normalized lexically and deduped, registered
+`project` kept, chained entries with leaf = last, no labels; `TestImportSessionFromJSONLMetaRules`: taken id
+→ fresh 32-hex id, 200-rune title cap, unknown project cleared, default role/title, invalid header id
+(`../evil`) → fresh id, orphan `<id>.jsonl` → fresh id and the orphan file is left untouched;
+`TestImportSessionFromJSONLZeroMessagesAndBrokenLine`: zero messages allowed, broken message lines and
+`null`/`{}` lines (empty/missing role) skipped, chain/leaf intact; `TestImportSessionFromJSONLErrorsAndReimport`: missing
+file, empty/invalid/bare-message/wrong-type/null/array headers → error and no sessions created, re-import
+preserves the first id and gives the second a fresh one)), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
+escapes and protected-dir junctions, custom dataDir/knowledgeDir, `.env*` incl. `.envrc`), shell_exec,
+redact/MaskURL, selfupdate (git wrappers, branches, push to bare/file://, merge with checks/conflict/abort/
+push target), `self_branch` (`internal/tools/builtin/evolution_test.go`: `create` requires `name`, any name
+not starting with `evolution/` gets the `evolution/` prefix, invalid/duplicate names and role restrictions,
+switch with exact names),
+buildinfo (fallback, masking), configurable roles (defaults, merge, custom role/primary,
+replace_defaults, `"*"`, unknown tool, delegate_to incl. `[]`, max_delegation_depth 1/2, env priority,
+api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation, llm_timeout resolution/validation),
+setup wizard (interactive fake
+stdin/out, non-interactive, flags, DB write, unrelated stored keys preserved, key clearing of
+`AI_API_KEY`/`ARES_API_KEY`, legacy `.env` import, language), CLI (`roles`, help, version masking,
+`--workspace`, summary formatter), web_fetch, usage_stats, orchestration (delegate, clean context, default
+matrix, models/providers, subagent errors, step limits, worker→reviewer→very-smart scenario, events,
+sessions, secret masking), TUI (command parsing, event formatting, NO_COLOR, fake stdin/out run with fake
+LLM, /new, /use, error resilience, ru localization; fullscreen stage 2a: width/wrap/truncate/pad with SGR,
+theme palette mono/dark/light + truecolor, screen diff render/resize/invalidate, editor ops/history/render,
+suggest filter/accept/usage hints, `@file` references (`suggest_files_test.go`: `TestSuggestFilesTokens` —
+token start/end/middle/after-space/multiline, cursor out of range clamps, `user@host`/`a@b`/plain/nil
+provider/no match do not open the popup; `TestSuggestFilesControlRunes` — candidates with spaces, tab, ESC/CSI,
+C0/C1 control runes are filtered out; `TestSuggestFilesFilter` — prefix over subsequence, case-insensitive,
+shorter first, middle-token replacement, 100-item limit; `TestSuggestFilesSlashPriority` — single-line `/…`
+and `/use @ma` stay commands/args, multiline `/help\n@ma` opens files; `TestFileCandidates` — relative paths
+from the first root, `.git`/`node_modules` (case-insensitive skip)/space paths skipped, cache + TTL, fallback runtime workspace,
+multiple roots with absolute paths and dedup, a control-rune filename (non-Windows) excluded;
+`TestApplySuggestSanitizesControlRunes` — `applySuggest` runs `sanitizeInput` on the accepted text (ESC
+stripped); `TestEditorCursorOffset` — rune offset with `\n` rows, MoveUp/Home/MoveDown/End/Left in
+multibyte/emoji text; `TestFullscreenFileRefs` — Enter/Tab apply without sending,
+Esc closes, Up/Down move, middle-token replacement, second-line multiline token (Enter and Tab), email-like token ignored), `!command` shell mode
+(`shell_bang_test.go`: `TestFormatShellResult` — trimmed output, empty-output EN/RU texts, `ExitError` code
+line with output and only the exit-code line without output (EN/RU, no Russian err text), generic error →
+`noExitCode` + err text, `context.Canceled` empty output → localized `canceled`/`отменено` (no raw
+`context canceled`), secret redaction, 8000-rune truncation;
+`TestFullscreenShellBang` — `!echo hi` runs the injected runner in the workspace, no LLM call, `$ echo hi`
+and output in the transcript, user message `"$ echo hi\n\nhi"` in the session;
+`TestFullscreenShellBangNoSession` — result block shown, no session created;
+`TestFullscreenShellBangErrors` — non-zero output block, launch/timeout error → error block with localized
+no-exit-code; `TestFullscreenShellBangBusyAndUsage` — `!` during a running turn keeps the editor and shows
+the busy status, bare `!` → usage error without running; `TestFullscreenShellBangEscape` — `\!hello` sends
+the literal `!hello` message to the LLM; `TestLineModeShellBang` — synchronous run, `$ echo hi` + output,
+message stored; `TestLineModeShellBangNoSession` — no session created; `TestLineModeShellBangEscapeAndUsage`
+— `\!hi` as a normal message and bare `!` usage error; `TestLineModeShellBangExitError` — empty-output
+`ExitError` prints/stores only `exit code: 2` (no Russian); `TestFullscreenShellBangExitErrorLocale` —
+`ExitError` with output keeps the EN exit-code line and output without Russian text;
+`TestFullscreenShellBangCancel` — canceling a running `!` command gives an error block with localized
+`canceled`, `exit code: none`, no raw `context canceled`, and the result is still appended to the session), double Esc
+(`double_escape_test.go` with a `fakeClock` via `nowFn`: `TestDoubleEscOpensTreeDialog` — single Esc opens
+nothing, second Esc within the window opens the "Session tree" dialog with the fixture entries, Esc closes
+it and does not reopen, the next Esc only restarts the countdown; `TestDoubleEscOutsideWindow` — an Esc
+after `doubleEscWindow` does not open but becomes the new timestamp, a fast third Esc opens, exactly at
+the `<=` window boundary opens; `TestDoubleEscPopupResetsTimer` — Esc closing the popup clears the timer,
+the next Esc only starts the countdown; `TestDoubleEscRunningTurnCancels` — Esc during a turn cancels it
+and clears the timer, the next Esc starts the countdown; `TestDoubleEscNonEmptyEditorDoesNothing` — Esc
+with a non-empty editor neither opens the tree nor changes the text; `TestDoubleEscNoSessionShowsError` —
+double Esc without a session shows the "No active session" error and opens no dialog), external editor
+(`external_editor_test.go`: `TestEditorCommandFromEnv` — `$VISUAL` wins with args, `$EDITOR` fallback,
+whitespace falls back, both empty/whitespace → `errNoExternalEditor`; `TestEnvLookupCaseInsensitive` —
+exact key then case-insensitive `EqualFold` over the env map (`editor` found for `EDITOR`), empty map falls
+back to `os.Getenv`; `TestDefaultExternalEditorHookNoEditorKeepsTerminal` — with no `$VISUAL`/`$EDITOR` the
+default hook returns `errNoExternalEditor` without `Leave`/`Enter` or an alt-screen-off sequence;
+`TestExternalEditorHelperProcess` (appends to the temp file; optional 500 ms delay for the no-read test) +
+`TestRunExternalEditorFakeEditor` — helper-process editor appends to the temp file and the edited content is
+returned; `TestRunExternalEditorErrors` — missing editor, error includes the editor name and never the
+message text; `TestFullscreenExternalEditor` — hook gets the current text, result replaces the editor text,
+no LLM call, status `tui.editor.done` ("message updated from external editor"); `TestFullscreenExternalEditorMultilineAndSanitize` — multiline
+preserved and ESC/CSI stripped; `TestFullscreenExternalEditorEmptyEditor` — empty editor starts empty and
+is filled; `TestFullscreenExternalEditorErrors` — EN/RU `tui.editor.notConfigured` and `failed` error
+blocks, editor text unchanged; `TestFullscreenExternalEditorNoReadWhileEditing` — during the real
+Leave → helper editor → Enter round-trip `activeReads()` is 0 and no new reads start, the next key works
+after return; `TestFullscreenExternalEditorBusyAndDialog` — busy status during a turn, open dialog
+ignores Ctrl+G), term decoder demand tests (`decoder_demand_test.go`, `TestDecoderLoneEscThenInput`),
+render blocks/markdown/spinner, app smoke on 100x30 memTerminal with
+fakeLLM, Enter accepts a suggestion instead of sending, Ctrl+C cancels a turn and the app stays alive,
+line mode on non-TTY; stage 2b: dialog select navigation/filter/scroll/accept/cancel/empty list, confirm
+button toggle + y/n + Esc, info scroll/close, overlay centering/border/width/height incl. 30x10 with every
+line exactly frame-wide, app-level /sessions pick, /use primary-only list, /help + Esc (typing never reaches
+the editor), /projects info dialog, /knowledge note + empty search, /new confirm, Ctrl+C exit confirm n/y),
+web (embed static, health, sessions CRUD/cascade, SSE
+turn with delegate→worker→answer, task creation, API validation/404/405, path traversal, knowledge/projects/
+task API, ru localization, real server on ephemeral port with graceful shutdown; `TestRenameSessionAPI` —
+PATCH trims title, redacts secrets + 200-rune limit, preserves messages, bad JSON → 400, empty/whitespace
+title → 400 `web.error.titleRequired` (EN/RU), unknown → 404 (localized), >1 MB → 413;
+`TestSessionsSearchQuery` — `q` by title/ID/project/task fields case-insensitively, AND with `project`/`task`,
+whitespace `q` ignored, no match → `[]`; `TestSettingsGetAPI` — provider/model/base_url masked/effort/primary,
+`preset_id` empty for an unmatched base URL, picker list fields, no `custom`/empty base URL, `has_key` +
+masked URL + no API key leak with `models.json`, invalid `models.json` → 200 + built-in presets +
+`models_error` with redacted secret; `TestSettingsPresetID` — `preset_id` resolved via `MatchIn` over the
+resolved primary-role provider/base URL (deepseek default URL, anthropic default URL without
+`ARES_BASE_URL`, unmatched custom URL → `""`); `TestSettingsPostAPI` —
+model-only persists only `ARES_MODEL`, provider+model+base_url (trim/lowercase, masked in reply, trailing `/`
+stripped, URL credentials kept in DB), empty `base_url` deletes `ARES_BASE_URL` (response shows the default),
+thinking `HIGH`/`off`/`none`/`unset`/`""`/invalid, validation 400 (`no settings fields` incl. `preset`-only
+unknown/invalid checks: empty `preset`, `nope`, `custom` → `unknown provider preset`; `model is required`;
+invalid provider/base URL/level; bad JSON) and 413, invalid requests persist nothing, preset cases (built-in
+`preset: deepseek` sets provider/openai, base URL and `preset_id`, explicit `provider`/`base_url` win,
+`models.json` preset keeps masked URL in reply and raw URL in DB with `apiKey` never persisted or leaked),
+`omittedModelKeepsModel` (preset without `model` does not write `ARES_MODEL`; base_url-only with a session
+and a role-level model writes the `model_change` entry with the resolved primary-role model), session entries
+(`model_change` with resolved primary-role base URL, `thinking_level_change` incl. empty on `off`), unknown
+`session_id` → 404 without writes; `TestSettingsBusyWhileTurnRuns` — POST during a turn → 409
+`web.error.busy`, validation 400 still wins before busy, GET during a turn → 200, POST works after the turn;
+`TestSettingsGetConcurrentWithPost` — parallel `GET /api/settings`, `POST /api/settings`, `GET
+/api/knowledge` and `POST /api/sessions` all succeed (200/201, snapshot reads do not race the writer, no
+false 409); `TestStaticHealthAndTraversal`
+static checks — index.html ids `session-search`/`chat-actions`/`chat-meta`/`rename-session`/`delete-session`/
+`chat-header-text`/`toggle-settings`/`settings-panel`/`settings-provider`/`settings-model`/
+`settings-thinking`/`settings-current`, app.js `method: "PATCH"`, `?q=`, `window.prompt`/`window.confirm`,
+`/api/settings`, `preset_id`, `payload.preset = provider.id`, `settingsProviderTouched`,
+`state.settings.preset_id === ""`, `loadSettings`/`saveSettings`, en/ru DICT strings, no `innerHTML`;
+`TestMethodNotAllowedAllowAndSecurityHeaders` — `/api/sessions/:id` `Allow: GET, PATCH, DELETE` on PUT/POST,
+`/api/settings` `Allow: GET, POST` on PUT/DELETE),
+SDK (detect, fake index
+install, SHA256 mismatch, zip/tar-slip, version not found, Ensure already installed; default install dir
+layout and `ARES_GO_SDK_DIR` detection, `go/../evil`, pre-existing junction, size limits, old install kept
+on failure, missing/dir Go binary, PAX tar headers, PATH dedup/UTF-8 and PATH-failure message; Go version
+requirement: `RequiredVersion` from go.mod, `RequiredVersionFor` falling back to the sources `go.mod`,
+`VersionAtLeast`, prefix release selection, `DetectFor` with an old Go and with no Go, `DetectFor` preferring
+a suitable standard candidate over an unsuitable Go in PATH, `Ensure` installing the required version when the
+found Go is old), doctor (JSON critical failures incl. `go_sdk.suitable`/`required`/`sdk_dir`, `sources` and
+`config.settings_db`, masked URL, `DetectFor(rootDir)` wiring and suitable/unsuitable Go logic, text without a
+Go requirement and the Settings DB line),
+setup-go and setup-src with a fake download server / local git repository, go_sdk and evolution_setup tool
+status/role checks; config root (`SrcDir`, `ResolveRootDir` order incl. `~/.ares/src`), srcfetch (clone of a
+local repository and idempotency, non-empty foreign dir, bad URL cleanup, existing empty dir, no leftovers
+from the temp sibling dir, repository without `module ares`, `DistributionURL`, status of a missing dir),
+evolve (`Check` inside/outside the repository, missing sources/SDK, requirement from the sources `go.mod`,
+`PromptLine`, `Install` of sources, unknown component);
+TUI `FormatEvent` en/ru; web title redaction/limit, rename PATCH and `q` search tests (`TestRenameSessionAPI`,
+`TestSessionsSearchQuery`), settings API tests (`TestSettingsGetAPI`, `TestSettingsPresetID`,
+`TestSettingsPostAPI`, `TestSettingsBusyWhileTurnRuns`, `TestSettingsGetConcurrentWithPost`), `Allow` on 405 (incl. `GET, PATCH,
+DELETE` for `/api/sessions/:id` and `GET, POST` for `/api/settings`), 413, security
+headers, default host, serialized parallel turns, canceled requests; app error localization from
+`Env["ARES_LANG"]`; task status
+tool (subagent/root task, validation, reviewer rejection, persistence, agent loop), configurable LLM timeout
+resolved per role and applied by the client; prompt rules for headless UI checks, usage snapshot timing and
+task status; skills discovery/`skill_read`, prompt template argument substitution, JSON event-stream mode
+(`run --mode json`) and RPC mode (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`; new RPC commands in
+`cli/rpc_test.go`: `TestRPCSetModelAndThinkingLevel` — set_model model-only/provider/base_url (masked in
+reply, trailing `/` stripped), empty `base_url` deletes `ARES_BASE_URL`, invalid model/provider/base_url
+leave settings unchanged, `get_state.reasoning_effort`, set_thinking_level HIGH/off|none|unset|empty/invalid,
+global-only without a session with `session_entry:false`, missing session on entry write → `success:false`
+while the global setting stays persisted; `TestRPCSetModelProviderDefaultBaseURL` — `ARES_PROVIDER=anthropic`
+without `ARES_BASE_URL` resolves `https://api.anthropic.com` in the reply and `model_change` entry, clearing
+`base_url` keeps that default; `TestRPCSetModelRoleBaseURL` — `ARES_ORCHESTRATOR_BASE_URL` is used for the
+reply and the `model_change` entry; `TestRPCSetModelAppliesToNextPrompt` — a new
+AgentSystem per prompt picks up the new provider/base_url/model; `TestRPCNewCommandsBusyWhileStreaming` —
+set_model/set_thinking_level/compact/clone/fork reply `busy`, get_state/get_messages allowed;
+`TestRPCCompactMessagesCloneFork` — no-session errors, get_messages current/explicit/missing, compact result
+fields + compaction entry, clone (` (clone)` suffix)/fork (` (fork)` suffix, branch up to entry) switch the
+current session, unknown fork entry → localized `rpc.error.entryNotFound`, clone/fork on an empty session →
+`rpc.error.emptySession`); run flags and ephemeral mode (`cli/modes_test.go`:
+`TestRunContinueFlag` — error with no sessions, continues the latest primary-role session ignoring newer
+other-role sessions, no new task, `--continue`+`--session` conflict; `TestRunNameAndForkFlags` — `--name`
+session/task title, empty values errors, conflicts, `--fork` clone + new task + source unchanged,
+`--fork`+`--name`, `--fork`+`--project` attaches the project to the clone task, `--fork` with a missing
+`--task-file` fails without creating a clone, `--fork` on an empty primary session → `cli.error.emptySession`,
+missing/other-role session errors, `--name "" --session` reports the conflict; `TestRunNoSessionEphemeral` —
+JSON header with empty id/title/timestamp + events/done, text banner `-`/`-` without usage summary, no files
+in the data dir, conflicts, empty `--task-file` → `cli.error.taskRequired`, non-empty `--task-file` runs;
+`agent/system_ephemeral_test.go` `TestRunEphemeralNoStorageWrites` — empty outcome SessionID,
+done event, no sessions/tasks/files under data;
+TUI `session_settings_test.go` `TestRecordModelChangeUsesResolvedRoleBaseURL` / `TestLineModeModelChangeUsesResolvedRoleBaseURL` —
+fullscreen and line-mode `/model` with `ARES_PROVIDER=anthropic` and no `ARES_BASE_URL` record
+`https://api.anthropic.com` in `model_change`/`ActiveSessionSettings`);
+streaming agent events (`assistant_delta` then `assistant_text` with redaction for a streaming LLM, tool calls
+still executed, chat-only LLMs emit no deltas); compaction (`CompactSession` manual with instructions/keep
+tokens, nothing-to-compact and LLM error, auto-compaction in `Run` when over the threshold, skipped with a
+large window, config defaults/overrides for the three knobs); web SSE streaming of `assistant_delta` and
+`app.js` handling; TUI `/fork`, `/clone`, `/compact` and live streaming; key decoding of kitty `CSI u` and
+xterm modifyOtherKeys (Shift+Enter/Ctrl+Enter/Ctrl+J, modifiers, malformed sequences); config queue mode
+(`ARES_QUEUE_MODE` normalization, default `queue`, invalid → `queue`); config tool execution
+(`TestToolExecutionConfig`: `ARES_TOOL_EXECUTION` normalization, default `parallel`, invalid → `parallel`);
+queue polling modes config (`TestQueuePollModesConfig`: `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
+normalization, default/empty/unknown → `one-at-a-time`);
+LLM retries and recovery config (`TestLLMRetriesConfig`: `ARES_LLM_RETRIES` default/0/3/`-1`/`abc`/empty;
+`TestLoadConfigDefaults` checks `DefaultLLMRetries`); transient LLM retries (`agent/retry_test.go`:
+`TestRunAgentRetriesTransientError` — 2 retries, attempt numbering, redacted message, only successful usage,
+`TestRunAgentNoRetryWhenMaxRetriesZero`, `TestRunAgentNonTransientErrorNoRetry` — HTTP 401,
+`TestRunAgentRetriesExhausted` — 1+MaxRetries calls, final error event, `TestRunAgentStreamingNoRetryAfterDelta`,
+`TestRunAgentStreamingRetryBeforeDelta`, `TestRunAgentRetryDelayCanceledByContext`); overflow/length recovery
+(`agent/retry_test.go`: `TestRunAgentOverflowRecoveryReplacesHistory` — `[system]+replacement`, same step,
+retry event redacted, `TestRunAgentOverflowRecoveryOnlyOnce`, `TestRunAgentRecoveryErrorReturnsOriginalError`,
+`TestRunAgentLengthRecovery` — `length` retry event, Steps=2, `TestRunAgentLengthRecoveryOnlyOnce`,
+`TestRunAgentLengthWithToolCallsNoRecovery`; `agent/system_recovery_test.go`:
+`TestAgentSystemOverflowRecovery` — compaction entry, summary in retried request, retry event, usage,
+`TestAgentSystemTransientRetry`, `TestAgentSystemTransientRetryDisabled`; `agent/agent_test.go`
+`TestLLMTimeoutFromRoleConfig` sets `ARES_LLM_RETRIES=0`); retry event presentation
+(`tui/format_retry_test.go`: `TestFormatEventRetry` en/ru `tui.eventRetry`; web
+`TestStaticHealthAndTraversal` checks the `ev.type === "retry"` branch in `app.js`);
+parallel tool execution (`agent/parallel_test.go`: parallel completion-order `tool_result` with source-order
+history/`OnMessage` and serialized events, global sequential mode, per-tool sequential forcing the batch,
+`BeforeToolCall` block with redacted reason/empty reason + terminate, `AfterToolCall` rewrite + redaction and
+isError prefix heuristic, Before/After terminate OR rule, terminate-all early finish / mixed terminate
+continues, parse error and unknown tool skip hooks);
+`agent/system_hooks_test.go` (`TestAgentSystemToolHooksPassThrough`: `AgentSystemOptions` hooks and
+`ToolExecution` from config reach a run; `TestAgentSystemSequentialToolExecution`: `Run` with sequential
+`ToolExecution` through `AgentSystem`; `TestAgentSystemOnEventSerialized`: max one concurrent `OnEvent`
+callback with a delegate + tool batch);
+`agent/queue_modes_test.go` (`TestMessageQueueTakeOne`: `takeSteeringOne`/`takeFollowUpOne` FIFO one by one,
+`Drain` still takes the rest; `TestRunAgentSteeringOneAtATime`, `TestRunAgentSteeringAllMode`,
+`TestRunAgentSteeringUnknownModeIsOneAtATime`, `TestRunAgentFollowUpOneAtATime`, `TestRunAgentFollowUpAllMode`);
+`agent/request_hooks_test.go` (`TestPrepareRequestCalledAndReplacesMessages`,
+`TestPrepareRequestCalledAgainAfterOverflowRecovery`,
+`TestPrepareRequestNotRepeatedAfterNilOverflowRecovery`, `TestPrepareRequestError`,
+`TestPrepareRequestSeesInjectedSteering`, `TestFinishTurnEndOnFinalAnswer`, `TestFinishTurnEndOnToolCallTurn`,
+`TestFinishTurnContinueOnFinalAnswerNoQueues`, `TestFinishTurnContinueWithToolCallsNoExtraRequest`,
+`TestFinishTurnSummariesRedactedAndBlocked`, `TestFinishTurnError`, `TestFinishTurnSkippedOnChatError`,
+`TestFinishTurnSkippedOnTerminatedBatch`);
+`agent/system_hooks_modes_test.go` (`TestAgentSystemPrepareRequestAndFinishTurnHooks`: `PrepareRequest`/
+`FinishTurn` pass-through from `AgentSystemOptions`; `TestAgentSystemQueueModesFromConfig`: steering/follow-up
+`all`/default/invalid from config);
+`agent.MessageQueue` basics and
+active-turn queue injection (steering without tool calls, steer after tool calls, follow-up only when
+finishing, redaction, whitespace/nil ignored, `MaxSteps` honored); fullscreen TUI newline keys
+(Shift+Enter/Ctrl+J, Alt+Enter ignored), Ctrl+Enter mode toggle + persistence to `ares.db`, queue mode
+auto-start of the next turn, steer mode injection into the running turn, queued user block shown once,
+leftover drain on turn end; session tree navigation (`agent/branch_test.go`: `SwitchBranch` without/with
+summarize, only abandoned-branch entries after the common ancestor summarized, RU/EN prompt,
+descendant/nothing-to-summarize, LLM error/empty summary leave the session unchanged, invalid inputs,
+same-leaf no-op, localized errors per `ARES_LANG`, `TestSwitchBranchLegacySessionSummarize` and
+`TestSwitchBranchLegacySameLeafNoop` (legacy sessions take the last entry as the old leaf); `agent/compaction_test.go`: prompt carries `[branch summary]`
+for branch summaries; `tui/tree_test.go`: fullscreen `/tree` no session/empty, DFS order + active markers +
+cancel, switch/edit, `TestFullscreenTreeEditSanitizesEditor` (message text sanitized when loaded into the
+editor), labels set/clear, summarize async + cancel, end-to-end, `FormatSessionTree`, timestamp sanitization
+and 19-rune truncation, line-mode `/tree`); session-level overrides (`agent/system_session_test.go`:
+`TestSessionModelOverrideUsesSessionConfig`, `TestSessionModelOverrideBranchLocal`,
+`TestSessionModelOverrideThinkingUnset`, `TestSessionModelOverrideAnthropic` — the turn uses the session
+provider/model/base URL/effort, branch switch changes the override, empty level clears the role's reasoning
+effort, usage records reflect the override; `tui/session_settings_test.go`: `TestModelChangeEntries`,
+`TestThinkingChangeEntries`, `TestLoginRecordsModelChange`, `TestNameSessionInfoEntry`,
+`TestSessionInfoShowsSessionSettings` incl. masked URL, `TestTreeSessionEntryPreviews`,
+`TestLineModeSessionEntries`); `tui/session_cmds_test.go`: `TestResumePickerUseAndCancel` (picker items
+with role descriptions, action menu labels, use switches only primary-role sessions, cancel/Esc no-op),
+`TestResumeRenameAndDelete` (rename redacts secrets + updates `a.current`, empty rejected, non-current
+rename keeps `a.current`, delete confirm default No / `n`/Esc no-op, `y` cascades subagent sessions,
+deleting the current session resets it), `TestImportCommand` (usage error, missing file, relative path
+from workspace, absolute path, non-primary role imported but not switched, effective-workspace default
+path), `TestCopyCommand` (no session, last non-empty assistant message copied, no assistant message error,
+clipboard error without message text), `TestLineModeResumeImportCopy` (line-mode `/copy`, `/import`,
+`/resume` output + clipboard calls), `TestFullscreenResumeDialog` (end-to-end fullscreen picker, sorted
+sessions, use, Esc, `/copy` without messages); new i18n keys `tui.dlg.resume.*`, `tui.resume.action.*`,
+`tui.resume.rename.prompt`/`delete.question`/`deleted`/`lineHint`, `tui.cmd.resume/import/copy.desc`,
+`tui.import.usage`/`noWorkspace`/`done`/`doneOtherRole`, `tui.copy.noSession`/`empty`/`done`/`noUtility`/`failed`,
+`storage.session.importHeader`/`importRead`/`importEncode`; `term/isatty_test.go` (`IsTerminal(/dev/null)`/nil/closed = false);
+session links/workspaces (`storage` links: favorites add/remove/list/idempotency/
+corruption, session workspaces add/remove/set incl. removed flag, project/task/tracker links incl. reuse,
+detach/relink removing the session from the old task's `session_ids` while keeping the task,
+`EffectiveProjects`/`EffectiveWorkspaces`, `SearchSessions` workspace containment/project/task/AND/
+sorting), `PrepareRun`/web `POST /api/sessions`/RPC `new_session` persisting the initial workspace (and not
+touching existing sessions), multi-root
+tool guards (`workspace_*`/`shell_exec` with `WorkspaceDirs`, absolute path in another root, empty fallback),
+agent effective workspaces (explicit override first + stored roots; stored win without override)/prompt
+line/subagent inheritance, CLI `sessions`/`favorites`, TUI `/project`/
+`/workspace`/`/favorite`/`/task`/filtered `/sessions`, web search/detail fields;
+providers package (`Presets` order/uniqueness/completeness incl. `google`/`groq`/`mistral`/`xai` before
+`ollama`/`lmstudio`/`custom`, `Find`, `Match` normalization and rejection of unknown/empty/`custom`,
+`ModelsFor`, defaults matching ARES defaults; `load_test.go`: `TestNewPresetsSanity`,
+`TestLoadMissingFileEqualsPresets`, `TestLoadInvalidJSON`, `TestLoadInvalidProviderID`,
+`TestLoadInvalidAPI`, `TestLoadNewProviderMissingBaseURL`, `TestLoadEmptyProvidersIsBuiltins`,
+`TestLoadOverridesBuiltin` (non-empty overrides/empty keeps built-in, `needsKey` only when present, non-empty
+`models` replaces, override keeps preset count), `TestLoadNewProvidersSortedBeforeCustom` (sorted before
+`custom`, defaults, `MatchIn`/`ModelsForIn` on the loaded list), `TestLoadAPIKeyInterpolation`
+(`$NAME`/`${NAME}`/`$$`/missing env/malformed), `TestLoadReturnsFreshCopy`), TUI
+`providers_config_test.go` (`TestModelPickerCustomProviderFromModelsJSON` — picker items/descriptions,
+`AI_API_KEY` persisted + `ARES_API_KEY` deleted, `model_change` recorded, `/model preset/model` arg too;
+`TestLoginCustomProviderAPIKey` — empty input uses provider key, `-` clears both aliases, typed key wins;
+`TestModelsJSONOverrideBuiltinBaseURL` — overridden built-in base URL in picker, empty key writes no
+`AI_API_KEY`; `TestInvalidModelsJSONShowsErrorAndFallsBack` — localized error in fullscreen and line mode,
+built-in presets still work; `TestResolveModelArgWithLoadedList` — rules (a)/(b), empty rest error, fallback
+after baseUrl error), `app.Runtime.PersistSettings` (DB +
+env update/delete, Config/Roles reload, LLM factory kept, nil `Env`, merged custom `r.Env`, empty
+`SettingsDir` rejected, invalid roles leave no partial state, env rollback on DB error, update wins over
+delete in the same call), TUI `inputDialog` (typing/editing/cursor, Enter/Esc/Ctrl+C, masked display, paste
+cleaning, narrow width), TUI menu flows (`menu_test.go`: `/model` picker/args/custom/cancel,
+`TestModelArgResolution` — current-preset model with a slash vs `presetID/model` vs `custom/foo` vs
+`deepseek/` error vs picker "custom…", `TestDefaultModelMarkersAndPrefill`, `/thinking` picker and args
+incl. invalid, `/login` wizard deepseek + custom + key clear + unknown provider + base URL cancel,
+`TestLoginOllamaSkipsKeyAndNoKeyWarning` incl. host-less `https://` rejection,
+`TestURLValidationMaskingAndAddError`, `TestLoginBaseURLMaskedDisplayAndRestore`, `/logout` confirm,
+`/settings` queue/timeout and language/context/base URL/API key items with DB persistence,
+`TestNameRedactionAndLimit`, `/session`, `/export` HTML/JSONL/path guards + effective default workspace +
+ancestor `.env-backups` allowed + dataDir protected + symlink/junction escapes (`TestExportSymlinkGuards`),
+`TestRoleOverrideWarning`, `/hotkeys`, line-mode menu commands, fullscreen `/model` end-to-end), agent
+context files (`context_test.go`: single/multiple workspaces order and headers, missing/empty/dir/symlink
+skipped, per-file truncation and total cap, total cap counts headers and markers, a small later file still
+fits after an unfit large one, integration prompts preserved), static `tui.help` lists every registry
+command (`TestStaticHelpListsAllCommands`).
