@@ -5,6 +5,101 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Провайдеры из `models.json` и новые пресеты провайдеров
+## 2026-12-25 — `models.json` providers and new provider presets
+
+### Русский
+- **Новые пресеты провайдеров** (`internal/providers/providers.go`): добавлены `google` (Google Gemini,
+  OpenAI-совместимый endpoint `https://generativelanguage.googleapis.com/v1beta/openai`, модель по умолчанию
+  `gemini-2.5-flash`), `groq` (`https://api.groq.com/openai/v1`, `llama-3.3-70b-versatile`), `mistral`
+  (`https://api.mistral.ai/v1`, `mistral-large-latest`) и `xai` (xAI (Grok), `https://api.x.ai/v1`,
+  `grok-3`) — все с `API: "openai"`, `NeedsKey: true` и подсказкой `KeyHint`; порядок пресетов:
+  deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, ollama, lmstudio, custom.
+  В `Provider` добавлено поле `APIKey` (разрешённый `apiKey` из `models.json`; у встроенных пусто, в UI не
+  показывается), добавлены `MatchIn`/`ModelsForIn` (те же правила, что `Match`/`ModelsFor`, но по переданному
+  списку провайдеров).
+- **`models.json`** (`internal/providers/providers.go`, `providers.Load(settingsDir)`): необязательный файл
+  `<каталог настроек>/models.json` (`{"providers": {<id>: {name, api, baseUrl, apiKey, needsKey, keyHint,
+  defaultModel, models: [{id, desc}]}}}`). Тот же id, что у встроенного пресета, переопределяет только
+  заданные непустые поля (`needsKey` — только если поле присутствует; непустой `models` заменяет встроенный
+  список, пустой id модели пропускаются); новые провайдеры добавляются после встроенных и перед `custom`
+  (отсортированы по id; `custom` всегда последний), требуют непустого `baseUrl`, по умолчанию `api` =
+  `openai`, `name` = id, `needsKey` = `true`. Проверка: id по `^[a-z0-9][a-z0-9_-]{0,63}$`, `api` только
+  `openai`/`anthropic`, иначе (или невалидный JSON / нет `baseUrl` у нового провайдера) — ошибка загрузки;
+  неизвестные поля JSON игнорируются, пустой `providers` или отсутствие файла — встроенные пресеты.
+  `apiKey` интерполируется при загрузке: `$NAME`/`${NAME}` из окружения процесса, `$$` → `$`,
+  отсутствующая переменная → пустая строка, некорректные `$…` остаются как есть. Провайдеры — статичные
+  справочные данные (без живого каталога моделей).
+- **TUI `/model` и `/login` на загруженном списке** (`internal/interfaces/tui/menu.go`,
+  `internal/interfaces/tui/tui.go`): `loadProviderList`/`providerList` загружают встроенные пресеты +
+  `models.json`; при ошибке загрузки полноэкранные меню показывают локализованную `tui.providers.loadError`
+  (текст ошибки маскируется) и работают на встроенных пресетах, а построчный `/model` печатает ошибку и
+  тоже использует встроенные пресеты. `resolveModelArg` работает по загруженному списку (`MatchIn`/
+  `ModelsForIn`, поиск id без учёта регистра), пикер `/model` показывает провайдеров/модели из
+  `models.json` с пометками «текущая»/«по умолчанию». Выбор модели/провайдера с непустым `apiKey` провайдера
+  (пикер, `/model preset/model` или модель текущего провайдера из списка) в той же транзакции
+  `PersistSettings` пишет `AI_API_KEY` и удаляет `ARES_API_KEY`; «своя модель…» пишет только `ARES_MODEL`.
+  `/login` работает по загруженному списку; пустой ввод ключа берёт `apiKey` провайдера (если непустой,
+  `AI_API_KEY` + удаление `ARES_API_KEY`), `-` удаляет оба алиаса, введённый ключ важнее ключа провайдера;
+  при `needsKey: false` шаг ключа пропускается, но непустой `apiKey` провайдера всё равно применяется.
+- **i18n, тесты и документация**: ключ `tui.providers.loadError` (en/ru) в `internal/i18n/catalog.go`;
+  `internal/providers/load_test.go` (`TestNewPresetsSanity`, `TestLoadMissingFileEqualsPresets`,
+  `TestLoadInvalidJSON`, `TestLoadInvalidProviderID`, `TestLoadInvalidAPI`,
+  `TestLoadNewProviderMissingBaseURL`, `TestLoadEmptyProvidersIsBuiltins`, `TestLoadOverridesBuiltin`,
+  `TestLoadNewProvidersSortedBeforeCustom`, `TestLoadAPIKeyInterpolation`, `TestLoadReturnsFreshCopy`),
+  обновлён `internal/providers/providers_test.go` (порядок пресетов), TUI
+  `internal/interfaces/tui/providers_config_test.go` (`TestModelPickerCustomProviderFromModelsJSON`,
+  `TestLoginCustomProviderAPIKey`, `TestModelsJSONOverrideBuiltinBaseURL`,
+  `TestInvalidModelsJSONShowsErrorAndFallsBack`, `TestResolveModelArgWithLoadedList`); обновлены `readme.md`
+  (RU + EN: пресеты провайдеров, раздел «Свои провайдеры и модели (`models.json`)» / «Custom providers and
+  models (`models.json`)», `/model`, `/login`, «Основа — Pi» / "Based on Pi"), `AGENTS.md`.
+
+### English
+- **New provider presets** (`internal/providers/providers.go`): added `google` (Google Gemini, an
+  OpenAI-compatible endpoint `https://generativelanguage.googleapis.com/v1beta/openai`, default model
+  `gemini-2.5-flash`), `groq` (`https://api.groq.com/openai/v1`, `llama-3.3-70b-versatile`), `mistral`
+  (`https://api.mistral.ai/v1`, `mistral-large-latest`) and `xai` (xAI (Grok), `https://api.x.ai/v1`,
+  `grok-3`) — all with `API: "openai"`, `NeedsKey: true` and a `KeyHint`; preset order: deepseek, openai,
+  anthropic, openrouter, google, groq, mistral, xai, ollama, lmstudio, custom. Added the `APIKey` field to
+  `Provider` (the resolved `apiKey` from `models.json`; empty for built-ins, never shown in the UI) and
+  `MatchIn`/`ModelsForIn` (same rules as `Match`/`ModelsFor` but over a given provider list).
+- **`models.json`** (`internal/providers/providers.go`, `providers.Load(settingsDir)`): the optional
+  `<settings dir>/models.json` file (`{"providers": {<id>: {name, api, baseUrl, apiKey, needsKey, keyHint,
+  defaultModel, models: [{id, desc}]}}}`). The same id as a built-in preset overrides only the provided
+  non-empty fields (`needsKey` only when present; a non-empty `models` replaces the built-in list, empty model
+  ids are skipped); new providers are appended after the built-ins and before `custom` (sorted by id; `custom`
+  always last) and require a non-empty `baseUrl`; defaults are `api` = `openai`, `name` = id, `needsKey` =
+  `true`. Validation: id by `^[a-z0-9][a-z0-9_-]{0,63}$`, `api` only `openai`/`anthropic`; otherwise (or
+  invalid JSON / a new provider without `baseUrl`) a load error. Unknown JSON fields are ignored; an empty
+  `providers` or a missing file means built-in presets. `apiKey` is interpolated at load: `$NAME`/`${NAME}`
+  from the process environment, `$$` → `$`, a missing variable → an empty string, malformed `$…` stays
+  as-is. Providers are static lookup data (no live model catalog).
+- **TUI `/model` and `/login` on the loaded list** (`internal/interfaces/tui/menu.go`,
+  `internal/interfaces/tui/tui.go`): `loadProviderList`/`providerList` load built-in presets + `models.json`;
+  on a load error the fullscreen menus show the localized `tui.providers.loadError` (the error text is masked)
+  and work on built-in presets, while line-mode `/model` prints the error and also uses built-in presets.
+  `resolveModelArg` works on the loaded list (`MatchIn`/`ModelsForIn`, case-insensitive id lookup), and the
+  `/model` picker shows `models.json` providers/models with the "current"/"default" markers. Selecting a
+  model/provider with a non-empty provider `apiKey` (picker, `/model preset/model` or a model of the current
+  provider from the list) writes `AI_API_KEY` and deletes `ARES_API_KEY` in the same `PersistSettings`
+  transaction; "custom…" writes only `ARES_MODEL`. `/login` works on the loaded list: an empty key input uses
+  the provider `apiKey` (if non-empty; `AI_API_KEY` + `ARES_API_KEY` deleted), `-` deletes both aliases, a
+  typed key wins over the provider key; for `needsKey: false` the key step is skipped, but a non-empty
+  provider `apiKey` is still applied.
+- **i18n, tests and docs**: the `tui.providers.loadError` key (en/ru) in `internal/i18n/catalog.go`;
+  `internal/providers/load_test.go` (`TestNewPresetsSanity`, `TestLoadMissingFileEqualsPresets`,
+  `TestLoadInvalidJSON`, `TestLoadInvalidProviderID`, `TestLoadInvalidAPI`,
+  `TestLoadNewProviderMissingBaseURL`, `TestLoadEmptyProvidersIsBuiltins`, `TestLoadOverridesBuiltin`,
+  `TestLoadNewProvidersSortedBeforeCustom`, `TestLoadAPIKeyInterpolation`, `TestLoadReturnsFreshCopy`), updated
+  `internal/providers/providers_test.go` (preset order), TUI
+  `internal/interfaces/tui/providers_config_test.go` (`TestModelPickerCustomProviderFromModelsJSON`,
+  `TestLoginCustomProviderAPIKey`, `TestModelsJSONOverrideBuiltinBaseURL`,
+  `TestInvalidModelsJSONShowsErrorAndFallsBack`, `TestResolveModelArgWithLoadedList`); updated `readme.md`
+  (RU + EN: provider presets, the "Custom providers and models (`models.json`)" / «Свои провайдеры и модели
+  (`models.json`)» section, `/model`, `/login`, "Based on Pi" / «Основа — Pi»), `AGENTS.md`.
+
+---
+
 ## 2026-12-25 — Режимы опроса очередей и хуки запроса/завершения хода
 ## 2026-12-25 — Queue polling modes and request/turn-completion hooks
 

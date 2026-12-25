@@ -1,7 +1,16 @@
 // Package providers — пресеты LLM-провайдеров и моделей для меню/пикера ARES (чистые данные и хелперы).
 package providers
 
-import "strings"
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
 
 // ModelInfo — модель пресета с короткой пометкой для пикера.
 type ModelInfo struct {
@@ -11,10 +20,11 @@ type ModelInfo struct {
 
 // Provider — пресет LLM-провайдера.
 type Provider struct {
-	ID           string // slug: deepseek, openai, anthropic, openrouter, ollama, lmstudio, custom
+	ID           string // slug: deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, ollama, lmstudio, custom
 	Name         string // отображаемое имя
 	API          string // ARES-провайдер: "openai" (OpenAI-совместимый) | "anthropic"
 	BaseURL      string // базовый URL по умолчанию
+	APIKey       string // разрешённый apiKey из models.json (не показывать в UI); пусто у встроенных
 	DefaultModel string
 	Models       []ModelInfo
 	NeedsKey     bool   // false для локальных/без ключа
@@ -83,6 +93,62 @@ var presets = []Provider{
 		KeyHint:  "https://openrouter.ai/keys",
 	},
 	{
+		ID:           "google",
+		Name:         "Google (Gemini)",
+		API:          "openai",
+		BaseURL:      "https://generativelanguage.googleapis.com/v1beta/openai",
+		DefaultModel: "gemini-2.5-flash",
+		Models: []ModelInfo{
+			{ID: "gemini-2.5-flash"},
+			{ID: "gemini-2.5-pro", Desc: "smart"},
+			{ID: "gemini-2.5-flash-lite", Desc: "fast"},
+		},
+		NeedsKey: true,
+		KeyHint:  "https://aistudio.google.com/apikey",
+	},
+	{
+		ID:           "groq",
+		Name:         "Groq",
+		API:          "openai",
+		BaseURL:      "https://api.groq.com/openai/v1",
+		DefaultModel: "llama-3.3-70b-versatile",
+		Models: []ModelInfo{
+			{ID: "llama-3.3-70b-versatile"},
+			{ID: "llama-3.1-8b-instant", Desc: "fast"},
+			{ID: "deepseek-r1-distill-llama-70b", Desc: "reasoning"},
+		},
+		NeedsKey: true,
+		KeyHint:  "https://console.groq.com/keys",
+	},
+	{
+		ID:           "mistral",
+		Name:         "Mistral",
+		API:          "openai",
+		BaseURL:      "https://api.mistral.ai/v1",
+		DefaultModel: "mistral-large-latest",
+		Models: []ModelInfo{
+			{ID: "mistral-large-latest"},
+			{ID: "mistral-small-latest", Desc: "fast"},
+			{ID: "codestral-latest", Desc: "code"},
+		},
+		NeedsKey: true,
+		KeyHint:  "https://console.mistral.ai/api-keys",
+	},
+	{
+		ID:           "xai",
+		Name:         "xAI (Grok)",
+		API:          "openai",
+		BaseURL:      "https://api.x.ai/v1",
+		DefaultModel: "grok-3",
+		Models: []ModelInfo{
+			{ID: "grok-3"},
+			{ID: "grok-3-mini", Desc: "fast"},
+			{ID: "grok-4"},
+		},
+		NeedsKey: true,
+		KeyHint:  "https://console.x.ai",
+	},
+	{
 		ID:           "ollama",
 		Name:         "Ollama",
 		API:          "openai",
@@ -122,7 +188,7 @@ func cloneProvider(p Provider) Provider {
 }
 
 // Presets возвращает упорядоченный список пресетов:
-// deepseek, openai, anthropic, openrouter, ollama, lmstudio, custom.
+// deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, ollama, lmstudio, custom.
 func Presets() []Provider {
 	out := make([]Provider, len(presets))
 	for i, p := range presets {
@@ -149,13 +215,18 @@ func normalizeBaseURL(raw string) string {
 // Match ищет пресет по разрешённым API и базовому URL (без учёта регистра и концевых '/').
 // Пустой/неизвестный URL и custom не матчатся.
 func Match(api, baseURL string) (Provider, bool) {
+	return MatchIn(presets, api, baseURL)
+}
+
+// MatchIn — как Match, но по переданному списку провайдеров (например, из Load).
+func MatchIn(list []Provider, api, baseURL string) (Provider, bool) {
 	api = strings.ToLower(strings.TrimSpace(api))
 	base := normalizeBaseURL(baseURL)
 	if base == "" {
 		return Provider{}, false
 	}
-	for _, p := range presets {
-		if p.BaseURL == "" {
+	for _, p := range list {
+		if p.ID == "custom" || p.BaseURL == "" {
 			continue // custom — свободный endpoint, не матчится
 		}
 		if strings.EqualFold(p.API, api) && normalizeBaseURL(p.BaseURL) == base {
@@ -167,9 +238,206 @@ func Match(api, baseURL string) (Provider, bool) {
 
 // ModelsFor возвращает модели пресета для текущей конфигурации; нет совпадения — пустой список.
 func ModelsFor(api, baseURL string) []ModelInfo {
-	p, ok := Match(api, baseURL)
+	return ModelsForIn(presets, api, baseURL)
+}
+
+// ModelsForIn — как ModelsFor, но по переданному списку провайдеров.
+func ModelsForIn(list []Provider, api, baseURL string) []ModelInfo {
+	p, ok := MatchIn(list, api, baseURL)
 	if !ok {
 		return []ModelInfo{}
 	}
 	return append([]ModelInfo(nil), p.Models...)
+}
+
+var validProviderID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var envVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+type modelsFile struct {
+	Providers map[string]providerFile `json:"providers"`
+}
+
+type providerFile struct {
+	Name         string      `json:"name"`
+	API          string      `json:"api"`
+	BaseURL      string      `json:"baseUrl"`
+	APIKey       string      `json:"apiKey"`
+	NeedsKey     *bool       `json:"needsKey"`
+	KeyHint      string      `json:"keyHint"`
+	DefaultModel string      `json:"defaultModel"`
+	Models       []modelFile `json:"models"`
+}
+
+type modelFile struct {
+	ID   string `json:"id"`
+	Desc string `json:"desc"`
+}
+
+func isEnvNameStart(c byte) bool {
+	return c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+func isEnvNameChar(c byte) bool {
+	return isEnvNameStart(c) || (c >= '0' && c <= '9')
+}
+
+// interpolateAPIKey: $$ → '$', ${NAME}/$NAME → os.Getenv(NAME) (нет переменной → ""),
+// остальные '$' остаются как есть.
+func interpolateAPIKey(raw string) string {
+	if !strings.Contains(raw, "$") {
+		return raw
+	}
+	var b strings.Builder
+	for i := 0; i < len(raw); {
+		if raw[i] != '$' {
+			b.WriteByte(raw[i])
+			i++
+			continue
+		}
+		if i+1 < len(raw) && raw[i+1] == '$' {
+			b.WriteByte('$')
+			i += 2
+			continue
+		}
+		if i+1 < len(raw) && raw[i+1] == '{' {
+			if end := strings.IndexByte(raw[i+2:], '}'); end >= 0 {
+				name := raw[i+2 : i+2+end]
+				if envVarName.MatchString(name) {
+					b.WriteString(os.Getenv(name))
+					i += 2 + end + 1
+					continue
+				}
+			}
+		}
+		if i+1 < len(raw) && isEnvNameStart(raw[i+1]) {
+			j := i + 2
+			for j < len(raw) && isEnvNameChar(raw[j]) {
+				j++
+			}
+			b.WriteString(os.Getenv(raw[i+1 : j]))
+			i = j
+			continue
+		}
+		b.WriteByte('$')
+		i++
+	}
+	return b.String()
+}
+
+// Load читает опциональный <settingsDir>/models.json и накладывает его поверх Presets():
+// тот же id провайдера переопределяет поля встроенного; новые id добавляются перед "custom"
+// (отсортированы по id); "custom" остаётся последним. Нет файла → Presets(), nil.
+func Load(settingsDir string) ([]Provider, error) {
+	list := Presets()
+	if strings.TrimSpace(settingsDir) == "" {
+		return list, nil
+	}
+	data, err := os.ReadFile(filepath.Join(settingsDir, "models.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return list, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("providers: read models.json: %w", err)
+	}
+	var file modelsFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		return nil, fmt.Errorf("providers: invalid models.json: %w", err)
+	}
+	ids := make([]string, 0, len(file.Providers))
+	for id := range file.Providers {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var added []Provider
+	for _, id := range ids {
+		if !validProviderID.MatchString(id) {
+			return nil, fmt.Errorf("providers: invalid provider id %q in models.json", id)
+		}
+		ov := file.Providers[id]
+		api := strings.ToLower(strings.TrimSpace(ov.API))
+		if api != "" && api != "openai" && api != "anthropic" {
+			return nil, fmt.Errorf("providers: provider %q: invalid api %q (want openai or anthropic)", id, ov.API)
+		}
+		models := make([]ModelInfo, 0, len(ov.Models))
+		for _, m := range ov.Models {
+			mid := strings.TrimSpace(m.ID)
+			if mid == "" {
+				continue
+			}
+			models = append(models, ModelInfo{ID: mid, Desc: strings.TrimSpace(m.Desc)})
+		}
+		idx := -1
+		for i := range list {
+			if list[i].ID == id {
+				idx = i
+				break
+			}
+		}
+		if idx >= 0 {
+			p := &list[idx]
+			if v := strings.TrimSpace(ov.Name); v != "" {
+				p.Name = v
+			}
+			if api != "" {
+				p.API = api
+			}
+			if v := strings.TrimSpace(ov.BaseURL); v != "" {
+				p.BaseURL = v
+			}
+			if ov.APIKey != "" {
+				p.APIKey = interpolateAPIKey(ov.APIKey)
+			}
+			if ov.NeedsKey != nil {
+				p.NeedsKey = *ov.NeedsKey
+			}
+			if v := strings.TrimSpace(ov.KeyHint); v != "" {
+				p.KeyHint = v
+			}
+			if v := strings.TrimSpace(ov.DefaultModel); v != "" {
+				p.DefaultModel = v
+			}
+			if len(models) > 0 {
+				p.Models = models
+			}
+			continue
+		}
+		base := strings.TrimSpace(ov.BaseURL)
+		if base == "" {
+			return nil, fmt.Errorf("providers: provider %q: baseUrl is required", id)
+		}
+		if api == "" {
+			api = "openai"
+		}
+		name := strings.TrimSpace(ov.Name)
+		if name == "" {
+			name = id
+		}
+		needsKey := true
+		if ov.NeedsKey != nil {
+			needsKey = *ov.NeedsKey
+		}
+		added = append(added, Provider{
+			ID:           id,
+			Name:         name,
+			API:          api,
+			BaseURL:      base,
+			APIKey:       interpolateAPIKey(ov.APIKey),
+			DefaultModel: strings.TrimSpace(ov.DefaultModel),
+			Models:       models,
+			NeedsKey:     needsKey,
+			KeyHint:      strings.TrimSpace(ov.KeyHint),
+		})
+	}
+	if len(added) > 0 {
+		customIdx := len(list) - 1
+		if customIdx < 0 || list[customIdx].ID != "custom" {
+			return nil, fmt.Errorf("providers: internal error: custom preset missing")
+		}
+		out := make([]Provider, 0, len(list)+len(added))
+		out = append(out, list[:customIdx]...)
+		out = append(out, added...)
+		out = append(out, list[customIdx])
+		list = out
+	}
+	return list, nil
 }

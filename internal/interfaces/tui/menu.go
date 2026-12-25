@@ -24,45 +24,88 @@ import (
 
 // ---------------- общие хелперы настроек/моделей ----------------
 
+// loadProviderList загружает список провайдеров (встроенные + models.json);
+// при ошибке возвращает встроенные пресеты и ошибку для показа.
+func loadProviderList(rt *app.Runtime) ([]providers.Provider, error) {
+	list, err := providers.Load(rt.SettingsDir)
+	if err != nil {
+		return providers.Presets(), err
+	}
+	return list, nil
+}
+
+// providerLoadErrorText — локализованный текст ошибки загрузки models.json.
+func providerLoadErrorText(lang string, err error) string {
+	return i18n.T(lang, "tui.providers.loadError", security.MaskURLs(security.Redact(err.Error())))
+}
+
+// providerList — список провайдеров для полноэкранных меню; ошибку показывает
+// в транскрипте и возвращает встроенные пресеты.
+func (a *fsApp) providerList() []providers.Provider {
+	list, err := loadProviderList(a.rt)
+	if err != nil {
+		a.addError(errors.New(providerLoadErrorText(a.lang, err)))
+	}
+	return list
+}
+
+// findProvider ищет провайдера в списке по ID без учёта регистра.
+func findProvider(list []providers.Provider, id string) (providers.Provider, bool) {
+	id = strings.TrimSpace(id)
+	for _, p := range list {
+		if strings.EqualFold(p.ID, id) {
+			return p, true
+		}
+	}
+	return providers.Provider{}, false
+}
+
 // resolvedModelArg — разобранный аргумент /model: либо пресет provider/model,
 // либо свободный id модели для текущего провайдера.
 type resolvedModelArg struct {
 	provider string
 	baseURL  string
 	model    string
+	apiKey   string // ключ провайдера из models.json (пусто — не менять)
 	preset   bool
 }
 
-// resolveModelArg разбирает /model <arg>:
+// resolveModelArg разбирает /model <arg> по загруженному списку провайдеров:
 // (a) arg — модель текущего пресета → только ARES_MODEL (например, id
 // OpenRouter с косой чертой); (b) "presetID/model" известного пресета с
 // непустым BaseURL (кроме custom) → провайдер + base URL + модель; (c) иначе —
 // ARES_MODEL для текущего провайдера. Пустая модель после "presetID/" — ошибка.
-func resolveModelArg(cfg config.Config, arg, lang string) (resolvedModelArg, error) {
+func resolveModelArg(cfg config.Config, list []providers.Provider, arg, lang string) (resolvedModelArg, error) {
 	arg = strings.TrimSpace(arg)
 	if arg == "" {
 		return resolvedModelArg{}, errors.New(i18n.T(lang, "tui.login.modelRequired"))
 	}
-	for _, m := range providers.ModelsFor(cfg.Provider, cfg.BaseURL) {
-		if m.ID == arg {
-			return resolvedModelArg{model: arg}, nil
+	current, hasCurrent := providers.MatchIn(list, cfg.Provider, cfg.BaseURL)
+	if hasCurrent {
+		for _, m := range providers.ModelsForIn(list, cfg.Provider, cfg.BaseURL) {
+			if m.ID == arg {
+				return resolvedModelArg{model: arg, apiKey: current.APIKey}, nil
+			}
 		}
 	}
 	if id, rest, ok := strings.Cut(arg, "/"); ok {
-		if p, found := providers.Find(id); found && p.ID != "custom" && strings.TrimSpace(p.BaseURL) != "" {
+		if p, found := findProvider(list, id); found && p.ID != "custom" && strings.TrimSpace(p.BaseURL) != "" {
 			rest = strings.TrimSpace(rest)
 			if rest == "" {
 				return resolvedModelArg{}, errors.New(i18n.T(lang, "tui.model.emptyAfterPreset", p.ID))
 			}
-			return resolvedModelArg{provider: p.API, baseURL: p.BaseURL, model: rest, preset: true}, nil
+			return resolvedModelArg{provider: p.API, baseURL: p.BaseURL, model: rest, apiKey: p.APIKey, preset: true}, nil
 		}
+	}
+	if hasCurrent {
+		return resolvedModelArg{model: arg, apiKey: current.APIKey}, nil
 	}
 	return resolvedModelArg{model: arg}, nil
 }
 
 // providerDisplayName — имя пресета по текущим provider/baseURL (иначе API).
-func providerDisplayName(provider, baseURL string) string {
-	if p, ok := providers.Match(provider, baseURL); ok {
+func providerDisplayName(list []providers.Provider, provider, baseURL string) string {
+	if p, ok := providers.MatchIn(list, provider, baseURL); ok {
 		return p.Name
 	}
 	return provider
@@ -102,26 +145,32 @@ func modelItemDesc(lang, providerName string, p providers.Provider, m providers.
 }
 
 // persistModelArg применяет /model <arg> к настройкам и возвращает имя
-// провайдера и модель после перезагрузки конфига.
-func persistModelArg(rt *app.Runtime, arg, lang string) (string, string, error) {
-	r, err := resolveModelArg(rt.Config, arg, lang)
+// провайдера и модель после перезагрузки конфига. Непустой ключ провайдера
+// из models.json сохраняется вместе с настройками.
+func persistModelArg(rt *app.Runtime, list []providers.Provider, arg, lang string) (string, string, error) {
+	r, err := resolveModelArg(rt.Config, list, arg, lang)
 	if err != nil {
 		return "", "", err
 	}
 	updates := map[string]string{"ARES_MODEL": r.model}
+	var deletes []string
 	if r.preset {
 		updates["ARES_PROVIDER"] = r.provider
 		updates["ARES_BASE_URL"] = r.baseURL
 	}
-	if err := rt.PersistSettings(updates, nil); err != nil {
+	if r.apiKey != "" {
+		updates["AI_API_KEY"] = r.apiKey
+		deletes = []string{"ARES_API_KEY"}
+	}
+	if err := rt.PersistSettings(updates, deletes); err != nil {
 		return "", "", err
 	}
-	return providerDisplayName(rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model, nil
+	return providerDisplayName(list, rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model, nil
 }
 
 // persistModelOnly сохраняет только ARES_MODEL (ввод «custom…» в пикере:
 // без разбора пресетов, провайдер и base URL не меняются).
-func persistModelOnly(rt *app.Runtime, model string) (string, string, error) {
+func persistModelOnly(rt *app.Runtime, list []providers.Provider, model string) (string, string, error) {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		return "", "", nil
@@ -129,7 +178,7 @@ func persistModelOnly(rt *app.Runtime, model string) (string, string, error) {
 	if err := rt.PersistSettings(map[string]string{"ARES_MODEL": model}, nil); err != nil {
 		return "", "", err
 	}
-	return providerDisplayName(rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model, nil
+	return providerDisplayName(list, rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model, nil
 }
 
 // sanitizeSessionTitle очищает и ограничивает имя сессии (секреты, 200 рун).
@@ -205,14 +254,23 @@ func (a *fsApp) withRoleWarning(status string, fields ...string) string {
 	return withRoleWarningText(a.rt, a.lang, status, fields...)
 }
 
-// persistModelPreset применяет модель выбранного пресета.
+// persistModelPreset применяет модель выбранного пресета; ключ провайдера
+// из models.json (если задан) сохраняется вместе с настройками.
 func persistModelPreset(rt *app.Runtime, p providers.Provider, model string) (string, string, error) {
+	if p.ID == "custom" || strings.TrimSpace(p.BaseURL) == "" {
+		return "", "", errors.New(i18n.T(rt.Config.Lang, "tui.login.baseInvalid"))
+	}
 	updates := map[string]string{
 		"ARES_PROVIDER": p.API,
 		"ARES_BASE_URL": p.BaseURL,
 		"ARES_MODEL":    model,
 	}
-	if err := rt.PersistSettings(updates, nil); err != nil {
+	var deletes []string
+	if p.APIKey != "" {
+		updates["AI_API_KEY"] = p.APIKey
+		deletes = []string{"ARES_API_KEY"}
+	}
+	if err := rt.PersistSettings(updates, deletes); err != nil {
 		return "", "", err
 	}
 	return p.Name, model, nil
@@ -326,9 +384,10 @@ func (a *fsApp) openSettingsMenu() {
 		baseURL = a.tr("tui.field.none")
 	}
 	lang := i18n.Normalize(cfg.Lang)
+	list := a.providerList()
 	items := []selectItem{
 		{Label: a.tr("tui.settings.item.login"), Desc: a.tr("tui.settings.item.loginDesc"), Value: "login"},
-		{Label: a.tr("tui.settings.item.model"), Desc: providerDisplayName(cfg.Provider, cfg.BaseURL) + " · " + cfg.Model, Value: "model"},
+		{Label: a.tr("tui.settings.item.model"), Desc: providerDisplayName(list, cfg.Provider, cfg.BaseURL) + " · " + cfg.Model, Value: "model"},
 		{Label: a.tr("tui.settings.item.thinking"), Desc: effort, Value: "thinking"},
 		{Label: a.tr("tui.settings.item.baseurl"), Desc: baseURL, Value: "baseurl"},
 		{Label: a.tr("tui.settings.item.apikey"), Desc: keyText, Value: "apikey"},
@@ -536,7 +595,8 @@ func (a *fsApp) promptIntSetting(back func(), title, promptText, key string, cur
 func (a *fsApp) cmdModel(arg string) {
 	arg = strings.TrimSpace(arg)
 	if arg != "" {
-		provider, model, err := persistModelArg(a.rt, arg, a.lang)
+		list := a.providerList()
+		provider, model, err := persistModelArg(a.rt, list, arg, a.lang)
 		if err != nil {
 			a.addError(err)
 			return
@@ -559,11 +619,15 @@ func (a *fsApp) modelBack(back func()) {
 // openModelPicker — список моделей всех пресетов + текущая (если не в списке)
 // + «custom…»; back != nil — вернуться в меню настроек после выбора/отмены.
 func (a *fsApp) openModelPicker(back func()) {
+	list := a.providerList()
 	cfg := a.rt.Config
 	items := make([]selectItem, 0, 24)
-	matchPreset, hasMatch := providers.Match(cfg.Provider, cfg.BaseURL)
+	matchPreset, hasMatch := providers.MatchIn(list, cfg.Provider, cfg.BaseURL)
 	currentInList := false
-	for _, p := range providers.Presets() {
+	for _, p := range list {
+		if p.ID == "custom" || strings.TrimSpace(p.BaseURL) == "" {
+			continue
+		}
 		for _, m := range p.Models {
 			current := hasMatch && matchPreset.ID == p.ID && m.ID == cfg.Model
 			if current {
@@ -595,7 +659,7 @@ func (a *fsApp) openModelPicker(back func()) {
 		}
 		switch {
 		case res.Value == "current":
-			text := a.tr("tui.model.selected", providerDisplayName(cfg.Provider, cfg.BaseURL), cfg.Model)
+			text := a.tr("tui.model.selected", providerDisplayName(list, cfg.Provider, cfg.BaseURL), cfg.Model)
 			a.status = text
 			a.modelBack(back)
 		case res.Value == "custom":
@@ -609,7 +673,7 @@ func (a *fsApp) openModelPicker(back func()) {
 					a.modelBack(back)
 					return
 				}
-				provider, model, err := persistModelOnly(a.rt, v)
+				provider, model, err := persistModelOnly(a.rt, list, v)
 				if err != nil {
 					a.addError(err)
 					a.modelBack(back)
@@ -624,7 +688,7 @@ func (a *fsApp) openModelPicker(back func()) {
 		case strings.HasPrefix(res.Value, "preset/"):
 			rest := strings.TrimPrefix(res.Value, "preset/")
 			pid, model, _ := strings.Cut(rest, "/")
-			p, ok := providers.Find(pid)
+			p, ok := findProvider(list, pid)
 			if !ok || model == "" {
 				a.modelBack(back)
 				return
@@ -768,9 +832,10 @@ func (a *fsApp) loginAfterProvider(p providers.Provider, back func()) {
 }
 
 func (a *fsApp) startLogin(arg string, back func()) {
+	list := a.providerList()
 	arg = strings.TrimSpace(arg)
 	if arg != "" {
-		p, ok := providers.Find(arg)
+		p, ok := findProvider(list, arg)
 		if !ok {
 			a.addError(fmt.Errorf("%s", a.tr("tui.login.unknownProvider", arg)))
 			a.loginBack(back)
@@ -779,9 +844,8 @@ func (a *fsApp) startLogin(arg string, back func()) {
 		a.loginAfterProvider(p, back)
 		return
 	}
-	presets := providers.Presets()
-	items := make([]selectItem, 0, len(presets))
-	for _, p := range presets {
+	items := make([]selectItem, 0, len(list))
+	for _, p := range list {
 		items = append(items, selectItem{
 			Label: p.Name,
 			Desc:  loginProviderDesc(p, a.lang),
@@ -793,7 +857,7 @@ func (a *fsApp) startLogin(arg string, back func()) {
 			a.loginBack(back)
 			return
 		}
-		p, ok := providers.Find(res.Value)
+		p, ok := findProvider(list, res.Value)
 		if !ok {
 			a.loginBack(back)
 			return
@@ -898,7 +962,11 @@ func (a *fsApp) finishLogin(st loginState, back func()) {
 	var deletes []string
 	switch st.keyValue {
 	case "":
-		// оставить текущий ключ
+		// ключ не введён: ключ провайдера из models.json или оставить текущий
+		if st.preset.APIKey != "" {
+			updates["AI_API_KEY"] = st.preset.APIKey
+			deletes = []string{"ARES_API_KEY"}
+		}
 	case "-":
 		deletes = []string{"AI_API_KEY", "ARES_API_KEY"}
 	default:
