@@ -5,6 +5,98 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Режимы опроса очередей и хуки запроса/завершения хода
+## 2026-12-25 — Queue polling modes and request/turn-completion hooks
+
+### Русский
+- **Режимы опроса очередей** (`internal/agent/loop.go`, `internal/agent/queue.go`,
+  `internal/config/config.go`): опрос очередей steering и follow-up настраивается раздельно через
+  `ARES_STEERING_MODE` и `ARES_FOLLOWUP_MODE`: `one-at-a-time` (по умолчанию; неизвестное/пустое →
+  `one-at-a-time`) забирает из очереди только одно ожидающее сообщение за опрос/ход (`takeSteeringOne`/
+  `takeFollowUpOne`), остальные остаются в очереди до следующих ходов; `all` забирает все ожидающие
+  сообщения за один опрос (`takeSteering`/`takeFollowUp`, сравнение без учёта регистра и пробелов —
+  `queueModeAll`). Новые константы `QueuePollOneAtATime`/`QueuePollAll`, `NormalizeQueuePollMode` и поля
+  `Config.SteeringMode`/`Config.FollowUpMode`; у встраивающих — `RunAgentOptions.SteeringMode`/`FollowUpMode`.
+  Очереди по-прежнему FIFO, а `MessageQueue.Drain` (и восстановление остатка в TUI `pendingQueue`) не
+  изменился: всё оставшееся забирается при завершении хода. `AgentSystem.Run` передаёт нормализованные
+  режимы из конфига на каждый запуск.
+- **Хуки `PrepareRequest` и `FinishTurn`** (`internal/agent/loop.go`): `PrepareRequestFunc(ctx, messages)
+  ([]llm.Message, error)` (`RunAgentOptions.PrepareRequest`) вызывается непосредственно перед каждым запросом
+  LLM шага — после инъекции очередей — и повторно после восстановления переполнения контекста перед повторным
+  вызовом; может заменить список сообщений (nil-слайс при nil-ошибке оставляет текущие сообщения), ошибка
+  эмитит событие `error` (секреты маскируются) и возвращается из `RunAgent`; при отменённом контексте хук не
+  вызывается. `FinishTurnFunc(ctx, message, toolResults []ToolResultSummary) (action string, err error)`
+  (`RunAgentOptions.FinishTurn`; `ToolResultSummary{CallID, Name, Result, IsError}`, пустой срез без
+  инструментов) вызывается после финализации ответа ассистента и всех результатов инструментов хода, до
+  планирования продолжения. `action` (trim + lower): `""` — обычное планирование; `"end"` — остановиться
+  сразу после хода с `done` (`StopFinal`, без опроса очередей и следующего вызова LLM; ожидающие сообщения
+  остаются в `MessageQueue`); `"continue"` — обеспечить ещё один LLM-запрос (контекстный, если ни инструменты,
+  ни очереди его бы не вызвали; шаг растёт). Ошибка хука эмитит `error` и возвращается. `FinishTurn` не
+  вызывается при ошибке чата, отменённом контексте и для батча с terminate-all (ранний останов прежний), а
+  `continue` после восстановления `length` выполняется до `FinishTurn` — для такого частичного ответа хук не
+  вызывается.
+- **Проброс в `AgentSystem`** (`internal/agent/system.go`): `AgentSystemOptions.PrepareRequest`/
+  `FinishTurn` передаются в `RunAgentOptions`; `SteeringMode`/`FollowUpMode` нормализуются из
+  `Config.SteeringMode`/`Config.FollowUpMode` через `config.NormalizeQueuePollMode` при каждом запуске.
+- **Тесты и документация**: `internal/agent/queue_modes_test.go` (`TestMessageQueueTakeOne`,
+  `TestRunAgentSteeringOneAtATime`, `TestRunAgentSteeringAllMode`,
+  `TestRunAgentSteeringUnknownModeIsOneAtATime`, `TestRunAgentFollowUpOneAtATime`, `TestRunAgentFollowUpAllMode`),
+  `internal/agent/request_hooks_test.go` (`TestPrepareRequestCalledAndReplacesMessages`,
+  `TestPrepareRequestCalledAgainAfterOverflowRecovery`, `TestPrepareRequestError`,
+  `TestPrepareRequestSeesInjectedSteering`, `TestFinishTurnEndOnFinalAnswer`, `TestFinishTurnEndOnToolCallTurn`,
+  `TestFinishTurnContinueOnFinalAnswerNoQueues`, `TestFinishTurnContinueWithToolCallsNoExtraRequest`,
+  `TestFinishTurnSummariesRedactedAndBlocked`, `TestFinishTurnError`, `TestFinishTurnSkippedOnChatError`,
+  `TestFinishTurnSkippedOnTerminatedBatch`),
+  `internal/agent/system_hooks_modes_test.go` (`TestAgentSystemPrepareRequestAndFinishTurnHooks`,
+  `TestAgentSystemQueueModesFromConfig`), `internal/config/config_test.go` (`TestQueuePollModesConfig`);
+  обновлены `readme.md` (RU + EN: «Режимы очередей и хуки запроса/хода» / "Queue modes and request/turn
+  hooks", `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`, «Основа — Pi» / "Based on Pi"), `AGENTS.md` и
+  `.env.example`.
+
+### English
+- **Queue polling modes** (`internal/agent/loop.go`, `internal/agent/queue.go`,
+  `internal/config/config.go`): steering and follow-up queue polling are configured separately via
+  `ARES_STEERING_MODE` and `ARES_FOLLOWUP_MODE`: `one-at-a-time` (default; unknown/empty → `one-at-a-time`)
+  takes only one queued message per poll/turn (`takeSteeringOne`/`takeFollowUpOne`), leaving the rest queued
+  for later turns; `all` takes all pending messages in one poll (`takeSteering`/`takeFollowUp`,
+  case-insensitive and trimmed — `queueModeAll`). New constants `QueuePollOneAtATime`/`QueuePollAll`,
+  `NormalizeQueuePollMode` and `Config.SteeringMode`/`Config.FollowUpMode` fields; for embedders —
+  `RunAgentOptions.SteeringMode`/`FollowUpMode`. Queues stay FIFO, and `MessageQueue.Drain` (and leftover
+  recovery into the TUI `pendingQueue`) is unchanged: everything remaining is taken at turn end.
+  `AgentSystem.Run` passes the normalized modes from config on every run.
+- **`PrepareRequest` and `FinishTurn` hooks** (`internal/agent/loop.go`): `PrepareRequestFunc(ctx, messages)
+  ([]llm.Message, error)` (`RunAgentOptions.PrepareRequest`) is called immediately before each LLM request of
+  a step — after queue injection — and again after context-overflow recovery before the re-call; it may
+  replace the message list (a nil slice with a nil error keeps the current messages), an error emits an
+  `error` event (secrets redacted) and is returned from `RunAgent`; it is not called on a canceled context.
+  `FinishTurnFunc(ctx, message, toolResults []ToolResultSummary) (action string, err error)`
+  (`RunAgentOptions.FinishTurn`; `ToolResultSummary{CallID, Name, Result, IsError}`, empty slice when there
+  were no tools) is called after the assistant message and all tool results of the turn are finalized, before
+  continuation planning. `action` (trim + lower): `""` — default scheduling; `"end"` — stop right after the
+  turn with `done` (`StopFinal`, no queue polling, no next LLM call; pending messages stay in
+  `MessageQueue`); `"continue"` — guarantee one more LLM request (a context-only request when neither tools
+  nor queues would cause one; the step grows). A hook error emits `error` and is returned. `FinishTurn` is not
+  called on a chat error, a canceled context or a terminate-all batch (early finish unchanged), and a `length`
+  recovery `continue` runs before `FinishTurn` — the hook is not called for that partial turn.
+- **`AgentSystem` pass-through** (`internal/agent/system.go`): `AgentSystemOptions.PrepareRequest`/
+  `FinishTurn` are passed to `RunAgentOptions`; `SteeringMode`/`FollowUpMode` are normalized from
+  `Config.SteeringMode`/`Config.FollowUpMode` via `config.NormalizeQueuePollMode` on every run.
+- **Tests and docs**: `internal/agent/queue_modes_test.go` (`TestMessageQueueTakeOne`,
+  `TestRunAgentSteeringOneAtATime`, `TestRunAgentSteeringAllMode`,
+  `TestRunAgentSteeringUnknownModeIsOneAtATime`, `TestRunAgentFollowUpOneAtATime`, `TestRunAgentFollowUpAllMode`),
+  `internal/agent/request_hooks_test.go` (`TestPrepareRequestCalledAndReplacesMessages`,
+  `TestPrepareRequestCalledAgainAfterOverflowRecovery`, `TestPrepareRequestError`,
+  `TestPrepareRequestSeesInjectedSteering`, `TestFinishTurnEndOnFinalAnswer`, `TestFinishTurnEndOnToolCallTurn`,
+  `TestFinishTurnContinueOnFinalAnswerNoQueues`, `TestFinishTurnContinueWithToolCallsNoExtraRequest`,
+  `TestFinishTurnSummariesRedactedAndBlocked`, `TestFinishTurnError`, `TestFinishTurnSkippedOnChatError`,
+  `TestFinishTurnSkippedOnTerminatedBatch`),
+  `internal/agent/system_hooks_modes_test.go` (`TestAgentSystemPrepareRequestAndFinishTurnHooks`,
+  `TestAgentSystemQueueModesFromConfig`), `internal/config/config_test.go` (`TestQueuePollModesConfig`);
+  updated `readme.md` (RU + EN: "Режимы очередей и хуки запроса/хода" / "Queue modes and request/turn hooks",
+  `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`, "Основа — Pi" / "Based on Pi"), `AGENTS.md` and `.env.example`.
+
+---
+
 ## 2026-12-25 — Повторы временных ошибок LLM и восстановление после переполнения контекста
 ## 2026-12-25 — Transient LLM retries and context-overflow recovery
 

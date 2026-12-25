@@ -23,8 +23,9 @@
   Anthropic Messages, потоковый вывод ответа через SSE (`stream: true` + событие `assistant_delta` до
   финального `assistant_text`), reasoning effort, таймаут запроса, учёт usage), агентный цикл с вызовом
   инструментов/событиями/лимитом шагов/субагентами и очередями steering/follow-up активного хода
-  (дополнение в текущий ход и отложенные следующие сообщения), параллельное выполнение инструментов
-  (режим выполнения на инструмент и до/после-хуки вызова с ранним завершением хода), механизмы терминального интерфейса (дифференциальная
+  (дополнение в текущий ход и отложенные следующие сообщения; режимы опроса очередей `one-at-a-time`/`all`),
+  параллельное выполнение инструментов (режим выполнения на инструмент и до/после-хуки вызова с ранним
+  завершением хода, а также `PrepareRequest`/`FinishTurn`-хуки запроса и завершения хода), механизмы терминального интерфейса (дифференциальная
   отрисовка экрана с синхронизированными обновлениями, alt-screen/raw-режим/bracketed paste, темы
   dark/light/mono с `NO_COLOR` и truecolor, ширины рун и перенос по словам, многострочный редактор,
   подсказки слеш-команд, модальные диалоги, минимальный markdown, очистка недоверенного вывода), JSONL-
@@ -53,9 +54,10 @@
   пересборки, пробные сборки.
 - Честно о не портированном из Pi: расширения/пакеты, MCP, OAuth-вход по подписке (вход в АРЭС — только по
   API-ключу; пресеты провайдеров — справочные данные, без OAuth-потоков), живой мультипровайдерский каталог
-  моделей (списки моделей в пресетах статичны, свободный id можно ввести вручную), произвольные (custom)
-  записи дерева сессий (они относятся к расширениям Pi) и отдельные usage-записи Pi (учёт usage АРЭС ведёт
-  в `<session>.usage.jsonl`).
+  моделей (списки моделей в пресетах статичны, свободный id можно ввести вручную), синтетические результаты
+  неудачных инструментов при `length`/`max_tokens` с вызовами инструментов (такой ответ не восстанавливается),
+  произвольные (custom) записи дерева сессий (они относятся к расширениям Pi) и отдельные usage-записи Pi
+  (учёт usage АРЭС ведёт в `<session>.usage.jsonl`).
 
 ### Возможности
 - **Роли и оркестрация**: `orchestrator` планирует и делегирует через `delegate`, `worker` и
@@ -120,6 +122,26 @@
   эвристика по префиксу `Error: ` у результата, изменить его хук не может); `terminate` — подсказка
   (ИЛИ от обоих хуков), и если все финализированные результаты непустого батча подсказывают завершение,
   ход заканчивается сразу после батча (без следующего вызова LLM).
+- **Режимы очередей и хуки запроса/хода**: опрос очередей steering и follow-up настраивается раздельно —
+  `ARES_STEERING_MODE` и `ARES_FOLLOWUP_MODE` (`one-at-a-time` по умолчанию | `all`; неизвестное/пустое →
+  `one-at-a-time`). В режиме `one-at-a-time` за один опрос/ход в историю вставляется только одно ожидающее
+  сообщение очереди, остальные остаются в очереди до следующих ходов; `all` вставляет все ожидающие
+  сообщения сразу. Режим отправки в TUI (`ARES_QUEUE_MODE`: queue/steer) и восстановление остатка очереди
+  через `Drain` (`pendingQueue`) не меняются. Встраивающим доступны хуки цикла через
+  `AgentSystemOptions`: `PrepareRequest` (`PrepareRequestFunc(ctx, messages) ([]llm.Message, error)`)
+  вызывается один раз на шаг — до цикла повторов LLM-вызова и после инъекции очередей; временные повторы
+  внутри шага используют уже подготовленные сообщения и хук повторно не запускают; после восстановления
+  переполнения хук перезапускается только если восстановление реально заменило историю (успех с
+  nil-историей хук не перезапускает); может заменить список сообщений (nil-слайс при nil-ошибке оставляет
+  текущий), ошибка → событие `error` и возврат ошибки, при отменённом контексте не вызывается. `FinishTurn`
+  (`FinishTurnFunc(ctx, message, toolResults []ToolResultSummary) (action string, err error)`) вызывается
+  после финализации ответа ассистента и всех результатов инструментов хода (пустой срез, если инструментов
+  не было); `action`: `""` — обычное планирование, `"end"` — остановиться сразу после хода с `done`
+  (`StopFinal`, без опроса очередей и следующего вызова LLM; ожидающие очереди остаются), `"continue"` —
+  обеспечить ещё один LLM-запрос (контекстный, если ни инструменты, ни очереди его бы не вызвали); ошибка →
+  событие `error`; хук не вызывается при ошибке чата/отмене и для батча с terminate-all (ранний останов
+  прежний), а продолжение после восстановления `length` выполняется до `FinishTurn` (для такого частичного
+  ответа хук не вызывается).
 - **Дерево сессий и ветвление**: записи JSONL сессии хранят `id`/`parent_id` и тип
   (`message`/`compaction`/`branch_summary`/`model_change`/`thinking_level_change`/`session_info`); активная ветка определяется `leaf_id` сессии (история для
   модели — цепочка от листа к корню). Записи `model_change` (провайдер/модель/base URL), `thinking_level_change`
@@ -668,6 +690,8 @@ value TEXT NOT NULL)`; пакет `internal/settings`, драйвер `modernc.o
 `ARES_PORT`, `ARES_HOST`, `ARES_TUI` (`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`),
 `ARES_QUEUE_MODE` (`queue`|`steer`, по умолчанию `queue`; хранится в `ares.db`, переключается Ctrl+Enter в TUI),
 `ARES_TOOL_EXECUTION` (`parallel` по умолчанию | `sequential`; неизвестное → `parallel`),
+`ARES_STEERING_MODE` / `ARES_FOLLOWUP_MODE` (`one-at-a-time` по умолчанию | `all` — режим опроса очередей
+steering/follow-up; неизвестное/пустое → `one-at-a-time`),
 `ARES_SRC_DIR` (`<каталог настроек>/src`, т.е. `~/.ares/src`), `ARES_SRC_URL` (git URL/локальный путь
 репозитория исходников АРЭС), `ARES_GO_SDK_DIR` (родитель каталога `go/` для Go SDK; по умолчанию —
 каталог настроек, т.е. SDK ставится в `~/.ares/go`), `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`.
@@ -754,8 +778,9 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   Messages `anthropic` providers, streaming responses via SSE (`stream: true` + `assistant_delta` events
   before the final `assistant_text`), reasoning effort, request timeout, usage accounting), the agent loop
   with tool calling/events/step limit/subagents and active-turn steering/follow-up queues (an addition to
-  the current turn and deferred next messages), parallel tool execution (per-tool execution mode and
-  before/after tool call hooks with early turn termination), terminal UI mechanisms (differential screen rendering with
+  the current turn and deferred next messages; queue polling modes `one-at-a-time`/`all`), parallel tool
+  execution (per-tool execution mode and before/after tool call hooks with early turn termination, plus
+  `PrepareRequest`/`FinishTurn` request and turn-completion hooks), terminal UI mechanisms (differential screen rendering with
   synchronized updates, alternate screen/raw mode/bracketed paste, dark/light/mono themes with `NO_COLOR`
   and truecolor, rune width and word wrap, multiline editor, slash-command suggestions, modal dialogs,
   minimal markdown rendering, untrusted-output sanitization), JSONL session storage as an entry tree
@@ -782,7 +807,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   readiness, trial builds.
 - Honestly, what is NOT ported from Pi yet: extensions/packages, MCP, subscription OAuth login (ARES signs
   in with an API key only; provider presets are lookup data, no OAuth flows), a live multi-provider model
-  catalog (preset model lists are static, a free-form id can be typed), arbitrary (custom) session tree
+  catalog (preset model lists are static, a free-form id can be typed), synthetic failed tool results for a
+  `length`/`max_tokens` finish with tool calls (such a reply is not recovered), arbitrary (custom) session tree
   entries (in Pi they belong to extensions) and Pi's separate usage entries (ARES keeps usage accounting in
   `<session>.usage.jsonl`).
 
@@ -845,6 +871,26 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   concurrently and must be goroutine-safe; its `isError` is a heuristic from an `Error: ` result prefix and
   the hook cannot change it); `terminate` is a hint OR-ed from both hooks, and if every finalized result in
   a non-empty batch hints termination, the run ends right after the batch (no next LLM call).
+- **Queue modes and request/turn hooks**: steering and follow-up queue polling are configured separately via
+  `ARES_STEERING_MODE` and `ARES_FOLLOWUP_MODE` (`one-at-a-time` default | `all`; unknown/empty →
+  `one-at-a-time`). In `one-at-a-time` mode one poll/turn injects only one queued message into the history,
+  leaving the rest queued for later turns; `all` injects all pending messages at once. TUI submission mode
+  (`ARES_QUEUE_MODE`: queue/steer) and leftover recovery via `Drain` (`pendingQueue`) are unchanged.
+  Embedders get cycle hooks via `AgentSystemOptions`: `PrepareRequest`
+  (`PrepareRequestFunc(ctx, messages) ([]llm.Message, error)`) is called once per step — before the LLM retry
+  loop and after queue injection; transient retries within a step reuse the already-prepared messages and do
+  not re-run the hook; after overflow recovery it re-runs only when the recovery actually replaced the history
+  (a nil-history success does not re-run it); it can replace the message list (a nil
+  slice with a nil error keeps the current one); an error emits an `error` event and is returned; it is not
+  called on a canceled context. `FinishTurn`
+  (`FinishTurnFunc(ctx, message, toolResults []ToolResultSummary) (action string, err error)`) is called
+  after the assistant message and all tool results of the turn are finalized (an empty slice when there were
+  no tools); `action`: `""` — default scheduling, `"end"` — stop right after the turn with `done` (`StopFinal`,
+  no queue polling, no next LLM call; pending queues stay), `"continue"` — guarantee one more LLM request (a
+  context-only request when neither tools nor queues would cause one); an error emits an `error` event. The
+  hook is skipped on a chat error, on abort and for a terminated batch (terminate-all early finish is
+  unchanged), and a `length`-recovery continue runs before `FinishTurn` (so the hook is not called for that
+  partial turn).
 - **Session tree and branching**: session JSONL entries carry `id`/`parent_id` and a kind
   (`message`/`compaction`/`branch_summary`/`model_change`/`thinking_level_change`/`session_info`); the active branch is resolved via the session `leaf_id` (the
   model history is the chain from the leaf to the root). The `model_change` (provider/model/base URL),
@@ -1383,7 +1429,9 @@ for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARE
 `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_TUI`
 (`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`), `ARES_QUEUE_MODE` (`queue`|`steer`, default
 `queue`; stored in `ares.db`, toggled by Ctrl+Enter in the TUI), `ARES_TOOL_EXECUTION` (`parallel` default
-| `sequential`; unknown → `parallel`), `ARES_SRC_DIR` (`<settings dir>/src`, i.e.
+| `sequential`; unknown → `parallel`), `ARES_STEERING_MODE` / `ARES_FOLLOWUP_MODE` (`one-at-a-time` default
+| `all` — steering/follow-up queue polling mode; unknown/empty → `one-at-a-time`),
+`ARES_SRC_DIR` (`<settings dir>/src`, i.e.
 `~/.ares/src`), `ARES_SRC_URL` (git URL/local path of the ARES sources repository), `ARES_GO_SDK_DIR` (parent
 of `go/` for the Go SDK; defaults to the settings dir, i.e. the SDK goes into `~/.ares/go`), `ARES_GO_DL_URL`,
 `ARES_GO_NO_PATH`.

@@ -319,7 +319,10 @@ login (API-key presets only), a live multi-provider model catalog.
   empty/invalid/negative → 2),
   `QueueMode` from `ARES_QUEUE_MODE` normalized by `NormalizeQueueMode`: `queue` (default) | `steer`,
   unknown → `queue`; `ToolExecution` from `ARES_TOOL_EXECUTION` normalized by `NormalizeToolExecution`:
-  `parallel` (default) | `sequential`, unknown/empty → `parallel`),
+  `parallel` (default) | `sequential`, unknown/empty → `parallel`;
+  `SteeringMode`/`FollowUpMode` from `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE` normalized by
+  `NormalizeQueuePollMode`: `one-at-a-time` (default) | `all`, unknown/empty → `one-at-a-time`, constants
+  `QueuePollOneAtATime`/`QueuePollAll`),
   ARES root and sources dir lookup. `SrcDir(env)` = `ARES_SRC_DIR` → `<settings dir>/src`
   (`ARES_HOME`/`~/.ares` + `/src`) → `.ares/src`. `ResolveRootDir(env)` order: walk up from cwd for `go.mod`
   with `module ares`; else walk up from the executable dir (binary in `bin/`); else the sources dir
@@ -364,7 +367,10 @@ login (API-key presets only), a live multi-provider model catalog.
   secrets redacted, then the final `assistant_text`; chat-only LLMs emit no deltas; queue injection:
   after every assistant response and its tool calls pending steering messages are injected as user messages
   (`injectQueued`, secrets redacted) and the loop continues even without tool calls; follow-up messages are
-  injected only when the agent is ready to finish and steering is empty; both are FIFO and count as steps
+  injected only when the agent is ready to finish and steering is empty; queue polling modes:
+  `RunAgentOptions.SteeringMode`/`FollowUpMode` — `queueModeAll` (case-insensitive `all`) takes all pending
+  via `takeSteering`/`takeFollowUp`, otherwise `takeSteeringOne`/`takeFollowUpOne` takes one message per
+  poll/turn and the rest stay queued for later steps; both are FIFO and count as steps
   toward `MaxSteps`; tool batch execution: preflight for all calls before any tool of the batch starts —
   parse args, emit `tool_start`, check the registry, `BeforeToolCall` hook; unparseable/unknown/blocked
   calls get an `Error: ...` result without running (isError=true, hooks skip the after hook); `executable`
@@ -409,6 +415,21 @@ login (API-key presets only), a live multi-provider model catalog.
   original error / normal finish, a nil history with nil error keeps the current messages (overflow re-calls,
   length finishes normally); `RecoverOverflow == nil` means no recovery; `length` with tool calls is NOT
   recovered (no synthetic failed tool results; normal `tool_calls` handling); detection is string-heuristic),
+  request/turn hooks: `RunAgentOptions.PrepareRequest` (`PrepareRequestFunc(ctx, messages) ([]llm.Message, error)`)
+  runs once per step, before the `callLLM` retry loop and after queue injection; transient retries within a
+  step reuse the already-prepared messages and do not re-run the hook; it re-runs after an overflow recovery
+  only when the recovery actually replaced the history (`replaced`; a nil-history success does not re-run
+  it); a non-nil returned slice replaces `messages` (nil with nil error keeps it);
+  an error emits `EventError` and returns the error; not called when ctx is canceled;
+  `RunAgentOptions.FinishTurn` (`FinishTurnFunc(ctx, message, toolResults []ToolResultSummary) (action string,
+  err error)`; `ToolResultSummary{CallID, Name, Result, IsError}`, empty slice when there were no tools)
+  runs after the assistant message and all tool results of the turn are finalized, before continuation
+  planning; action (trimmed, lowercased): `""` default scheduling, `"end"` finishes right after the turn
+  (`done`, `StopFinal`, no queue polling, no next LLM call; pending queues stay), `"continue"` guarantees one
+  more LLM request (a context-only request when no tool calls/queues would cause one); an error emits
+  `EventError` and returns the error; skipped on chat error, canceled ctx and terminate-all batches (early
+  finish unchanged); `length` recovery `continue`s before `FinishTurn`, so the hook is not called for that
+  partial turn,
   `system.go` (`AgentSystem`, delegate, subagent sessions, dynamic max steps/provider/model per role; runs
   `maybeAutoCompact` before a turn; session-level overrides: `applySessionSettings(rc, sessionID)` reads
   `Storage.ActiveSessionSettings` (latest `model_change`/`thinking_level_change` on the active branch) and
@@ -423,8 +444,9 @@ login (API-key presets only), a live multi-provider model catalog.
   effort into `RunAgent` (usage records and events reflect the session override); all `s.onEvent` calls
   (Run emit, delegate `subagent_start`/`subagent_end`, child runs) go through the shared `eventMu` mutex
   (`emitEvent`), so the caller's `OnEvent` is serialized across runs; `AgentSystemOptions.
-  BeforeToolCall`/`AfterToolCall` are passed through to `RunAgent` (`ToolExecution` normalized from
-  `s.Config` via `config.NormalizeToolExecution` on every run); `Run` passes `MaxRetries: s.Config.LLMRetries`
+  BeforeToolCall`/`AfterToolCall`/`PrepareRequest`/`FinishTurn` are passed through to `RunAgent` (`ToolExecution`
+  normalized from `s.Config` via `config.NormalizeToolExecution`; `SteeringMode`/`FollowUpMode` normalized
+  from `s.Config` via `config.NormalizeQueuePollMode` on every run); `Run` passes `MaxRetries: s.Config.LLMRetries`
   and a `RecoverOverflow` callback that rejects an empty session id, runs
   `s.CompactSession(ctx, session.ID, overflowRecoveryInstructions(s.Config.Lang))` (localized RU/EN recovery
   instruction from `overflowRecoveryInstructions`) and returns `s.Storage.GetMessages(session.ID)`;
@@ -446,8 +468,9 @@ login (API-key presets only), a live multi-provider model catalog.
   to `ExtraPrompts` after the integration prompts; delegated subagents get the same blocks for their
   inherited workspaces),
   `queue.go` (`MessageQueue`: thread-safe active-turn steering/follow-up
-  queues — `Steer`, `FollowUp`, `Clear`, `Pending`, `Drain` (steering then follow-up, FIFO) and internal
-  `takeSteering`/`takeFollowUp`; empty/whitespace text ignored; `RunAgentOptions.Queue` passes it to the
+  queues — `Steer`, `FollowUp`, `Clear`, `Pending`, `Drain` (all steering then follow-up, FIFO, unchanged) and
+  internal `takeSteering`/`takeFollowUp` (all pending) plus `takeSteeringOne`/`takeFollowUpOne` (first pending
+  only, the rest stay queued); empty/whitespace text ignored; `RunAgentOptions.Queue` passes it to the
   loop), `compaction.go` (`CompactSession`: manual/auto compaction — token
   estimate ≈1 token per 4 runes, keeps the last `CompactKeepTokens` tokens, summarizes older branch entries via
   the role's LLM (`llmForSession(role, sessionID)`, i.e. the session override applies; usage recorded with
@@ -997,6 +1020,8 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 in `ares.db`, toggled and persisted by Ctrl+Enter in the TUI; unknown → `queue`),
 `ARES_TOOL_EXECUTION` (`parallel` default | `sequential` — tool batch execution mode; unknown → `parallel`;
 a tool with `ExecutionMode: "sequential"` forces its batch sequential),
+`ARES_STEERING_MODE` / `ARES_FOLLOWUP_MODE` (`one-at-a-time` default | `all` — steering/follow-up queue
+polling mode; unknown/empty → `one-at-a-time`),
 `ARES_HOME` (settings dir, default `~/.ares`; it is also the default parent of the SDK `go/` dir),
 `ARES_SRC_DIR` (ARES sources dir, default `<settings dir>/src` = `~/.ares/src`), `ARES_SRC_URL` (git URL/
 `file://`/local path of the ARES sources repository for `ares setup-src` and `evolution_setup`).
@@ -1089,6 +1114,8 @@ large window, config defaults/overrides for the three knobs); web SSE streaming 
 xterm modifyOtherKeys (Shift+Enter/Ctrl+Enter/Ctrl+J, modifiers, malformed sequences); config queue mode
 (`ARES_QUEUE_MODE` normalization, default `queue`, invalid → `queue`); config tool execution
 (`TestToolExecutionConfig`: `ARES_TOOL_EXECUTION` normalization, default `parallel`, invalid → `parallel`);
+queue polling modes config (`TestQueuePollModesConfig`: `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
+normalization, default/empty/unknown → `one-at-a-time`);
 LLM retries and recovery config (`TestLLMRetriesConfig`: `ARES_LLM_RETRIES` default/0/3/`-1`/`abc`/empty;
 `TestLoadConfigDefaults` checks `DefaultLLMRetries`); transient LLM retries (`agent/retry_test.go`:
 `TestRunAgentRetriesTransientError` — 2 retries, attempt numbering, redacted message, only successful usage,
@@ -1113,6 +1140,19 @@ continues, parse error and unknown tool skip hooks);
 `ToolExecution` from config reach a run; `TestAgentSystemSequentialToolExecution`: `Run` with sequential
 `ToolExecution` through `AgentSystem`; `TestAgentSystemOnEventSerialized`: max one concurrent `OnEvent`
 callback with a delegate + tool batch);
+`agent/queue_modes_test.go` (`TestMessageQueueTakeOne`: `takeSteeringOne`/`takeFollowUpOne` FIFO one by one,
+`Drain` still takes the rest; `TestRunAgentSteeringOneAtATime`, `TestRunAgentSteeringAllMode`,
+`TestRunAgentSteeringUnknownModeIsOneAtATime`, `TestRunAgentFollowUpOneAtATime`, `TestRunAgentFollowUpAllMode`);
+`agent/request_hooks_test.go` (`TestPrepareRequestCalledAndReplacesMessages`,
+`TestPrepareRequestCalledAgainAfterOverflowRecovery`,
+`TestPrepareRequestNotRepeatedAfterNilOverflowRecovery`, `TestPrepareRequestError`,
+`TestPrepareRequestSeesInjectedSteering`, `TestFinishTurnEndOnFinalAnswer`, `TestFinishTurnEndOnToolCallTurn`,
+`TestFinishTurnContinueOnFinalAnswerNoQueues`, `TestFinishTurnContinueWithToolCallsNoExtraRequest`,
+`TestFinishTurnSummariesRedactedAndBlocked`, `TestFinishTurnError`, `TestFinishTurnSkippedOnChatError`,
+`TestFinishTurnSkippedOnTerminatedBatch`);
+`agent/system_hooks_modes_test.go` (`TestAgentSystemPrepareRequestAndFinishTurnHooks`: `PrepareRequest`/
+`FinishTurn` pass-through from `AgentSystemOptions`; `TestAgentSystemQueueModesFromConfig`: steering/follow-up
+`all`/default/invalid from config);
 `agent.MessageQueue` basics and
 active-turn queue injection (steering without tool calls, steer after tool calls, follow-up only when
 finishing, redaction, whitespace/nil ignored, `MaxSteps` honored); fullscreen TUI newline keys

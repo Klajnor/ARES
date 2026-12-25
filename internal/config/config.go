@@ -57,6 +57,21 @@ func NormalizeQueueMode(raw string) string {
 	return QueueModeQueue
 }
 
+// Режимы опроса очереди (ARES_STEERING_MODE / ARES_FOLLOWUP_MODE).
+const (
+	QueuePollOneAtATime = "one-at-a-time"
+	QueuePollAll        = "all"
+)
+
+// NormalizeQueuePollMode приводит значение ARES_STEERING_MODE/ARES_FOLLOWUP_MODE
+// к all/one-at-a-time (неизвестное/пустое → one-at-a-time).
+func NormalizeQueuePollMode(raw string) string {
+	if strings.ToLower(strings.TrimSpace(raw)) == QueuePollAll {
+		return QueuePollAll
+	}
+	return QueuePollOneAtATime
+}
+
 // Режимы выполнения батча вызовов инструментов (ARES_TOOL_EXECUTION).
 const (
 	ToolExecutionParallel   = "parallel"
@@ -117,6 +132,10 @@ type Config struct {
 	QueueMode string
 	// ToolExecution — режим выполнения батча тулов: "parallel" (default) | "sequential" (ARES_TOOL_EXECUTION).
 	ToolExecution string
+	// SteeringMode — опрос очереди steering: "one-at-a-time" (default) | "all" (ARES_STEERING_MODE).
+	SteeringMode string
+	// FollowUpMode — опрос очереди follow-up: "one-at-a-time" (default) | "all" (ARES_FOLLOWUP_MODE).
+	FollowUpMode string
 	// SettingsDir — каталог настроек пользователя (обычно ~/.ares): ares.db, data, roles.json.
 	SettingsDir string
 	Roles       map[RoleName]RoleModelConfig
@@ -262,6 +281,8 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		Lang:              i18n.FromEnv(env),
 		QueueMode:         NormalizeQueueMode(env["ARES_QUEUE_MODE"]),
 		ToolExecution:     NormalizeToolExecution(env["ARES_TOOL_EXECUTION"]),
+		SteeringMode:      NormalizeQueuePollMode(env["ARES_STEERING_MODE"]),
+		FollowUpMode:      NormalizeQueuePollMode(env["ARES_FOLLOWUP_MODE"]),
 		SettingsDir:       base,
 		Roles:             roles,
 	}

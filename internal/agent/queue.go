@@ -99,3 +99,41 @@ func (q *MessageQueue) takeFollowUp() []string {
 	q.followUp = nil
 	return out
 }
+
+// takeSteeringOne забирает только первое ожидающее steering-сообщение (FIFO),
+// остальные остаются в очереди до следующих опросов.
+func (q *MessageQueue) takeSteeringOne() []string {
+	if q == nil {
+		return nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.steering) == 0 {
+		return nil
+	}
+	text := q.steering[0]
+	q.steering = q.steering[1:]
+	if len(q.steering) == 0 {
+		q.steering = nil
+	}
+	return []string{text}
+}
+
+// takeFollowUpOne забирает только первое ожидающее follow-up-сообщение (FIFO),
+// остальные остаются в очереди до следующих опросов.
+func (q *MessageQueue) takeFollowUpOne() []string {
+	if q == nil {
+		return nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.followUp) == 0 {
+		return nil
+	}
+	text := q.followUp[0]
+	q.followUp = q.followUp[1:]
+	if len(q.followUp) == 0 {
+		q.followUp = nil
+	}
+	return []string{text}
+}
