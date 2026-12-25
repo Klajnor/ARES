@@ -257,8 +257,47 @@ login (API-key presets only), a live multi-provider model catalog.
   cutting), `Storage.RenameSession` updates only title/`updated_at` (messages/entries preserved), response
   `{session}`; `DELETE /api/sessions/:id` cascades subagent sessions; any other method on
   `/api/sessions/:id` → 405 with `Allow: GET, PATCH, DELETE`; `/api/sessions/:id/messages` SSE,
-  `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`), static only from embed (never from disk;
-  traversal → 404).
+  `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`; `/api/settings` (`GET`/`POST`; other
+  methods → 405 `Allow: GET, POST`): concurrency scheme — `Server.settingsMu` (mutex) serializes writes and
+  protects `activeTurns` plus short snapshots of mutable runtime fields
+  (`runtimeSnapshot{cfg, primary, workspace, roleProvider, roleBaseURL, roleModel}`, where `role*` are
+  resolved from `Roles.PrimaryRole()` with a `Config` fallback) via `settingsSnapshot()`/`snapshotLocked()`;
+  the lock is not held during storage/FS work. Outside a turn, `rt.*` is read only via `settingsSnapshot()`:
+  `GET /api/settings` and the `POST` response (`settingsResponse(snap)`), `/api/knowledge[/:id]`
+  (`cfg.KnowledgeDir`), `createSession` (`snap.primary`/`snap.workspace`) and the `handleMessages` role check
+  (`snap.primary`). `handleMessages` calls `beginTurn()`/`defer endTurn()` right after
+  `acquireTurn(sessionID)` (a global active-turn counter; from then until return `PersistSettings` cannot
+  start, so in-turn `rt.*` reads are safe); `GET` takes only a short snapshot (allowed during turns, no
+  false 409); `POST` validates decode/fields/session first (400/413/404), then under `settingsMu` checks
+  `activeTurns > 0` → 409 `web.error.busy`, runs `PersistSettings`, appends session entries (using
+  `snapshotLocked()`), unlocks, then responds with `settingsResponse(s.settingsSnapshot())`.
+  `settingsResponse(snap)`: `{provider, model, base_url (security.MaskURL), reasoning_effort, primary,
+  preset_id, providers: [{id, name, api, base_url (MaskURL), default_model, needs_key, has_key
+  (Provider.APIKey != ""; keys are never returned), models: [{id, desc}]}], models_error?}` — `preset_id` is
+  `providers.MatchIn(list, snap.roleProvider, snap.roleBaseURL).ID` or `""` when unmatched; the picker list
+  comes from `providers.Load(settingsDir)`, skipping `custom` and empty `BaseURL`; on a `Load` error it
+  falls back to `providers.Presets()` and sets `models_error` (`web.error.modelsLoad` with masked/redacted
+  error text).
+  `updateSettings` (`POST`): body optional pointers `preset`/`provider`/`model`/`base_url`/
+  `reasoning_effort` + `session_id`; at least one settings pointer is required (`web.error.noFields`);
+  `preset` (trimmed) is looked up by `findSettingsPreset` in the `providers.Load` list (fallback `Presets`,
+  case-insensitive `EqualFold`, skipping `custom` and empty `BaseURL`), unknown → 400 `web.error.preset`;
+  `model` trimmed non-empty (`web.error.modelRequired`), `provider` trimmed/lowercased
+  `openai`|`anthropic` (`web.error.provider`), `base_url` trimmed `""` deletes `ARES_BASE_URL` else valid
+  http(s)+host (`validSettingsBaseURL`, trailing `/` stripped; `web.error.baseURL`), `reasoning_effort`
+  trimmed/lowercased `low`|`medium`|`high` sets `ARES_REASONING_EFFORT` while `off`|`none`|`unset`|`""`
+  deletes it (else `web.error.level`); bad JSON → 400 (`web.error.badJSON`), >1 MB → 413
+  (`web.error.tooLarge`); `session_id` trimmed + `GetSession` (unknown → 404 `web.error.sessionNotFound`,
+  checked before busy); `modelChanged` = preset/provider/model/base_url present: under `settingsMu`,
+  `PersistSettings` writes `ARES_MODEL` only when `model` is present (an omitted `model` leaves `ARES_MODEL`
+  untouched), `ARES_PROVIDER` = explicit `provider` else the preset's API, `ARES_BASE_URL` = explicit
+  `base_url` (empty deletes) else the preset's BaseURL; the preset's `models.json` `APIKey` is never applied
+  or persisted; a set level updates/deletes `ARES_REASONING_EFFORT`; with a session it appends
+  `AddModelChange(sessionID, snap.roleProvider, entryModel, snap.roleBaseURL)` where `entryModel` is the
+  requested trimmed model when `model` is present, otherwise the snapshot's resolved `roleModel` (so a
+  base_url/preset change does not pin a role-level model), and `AddThinkingLevelChange` (normalized level,
+  `""` when unset); an entry write failure → 500 `web.error.internal` and the global settings stay saved
+  (no rollback)), static only from embed (never from disk; traversal → 404).
   UI (`index.html`/`app.js`/`style.css`): sidebar search input `#session-search` (`input` event stores the
   trimmed value in `state.query` and reloads with a 250 ms debounce timer via `loadSessions()` →
   `/api/sessions?q=<encodeURIComponent>`); session rows add a `.sub` line with localized links when present
@@ -272,9 +311,31 @@ login (API-key presets only), a live multi-provider model catalog.
   and header text (select prompt), hides actions/meta, then reloads sessions; creating a new session hides
   actions/meta; DICT keys en/ru: `searchPlaceholder`, `rename`, `renamePrompt`, `delete`, `deleteConfirm`,
   `task`, `project`, `workspaces`; `.btn.danger` style for delete.
+  Settings panel in the sidebar: `#toggle-settings` toggles `#settings-panel` (hidden initially) containing
+  `#settings-current` (`provider/model · thinking: <label>`), labelled selects `#settings-provider`
+  (`#settings-provider-label`), `#settings-model` (`#settings-model-label`) and `#settings-thinking`
+  (`#settings-thinking-label`); `loadSettings()` runs on init, `selectSession` and after a successful save
+  and shows `models_error` via `showError`; provider options are `name (api)`, the model select lists the
+  provider's models (`id — desc`), the current model if missing and `__custom` (a `window.prompt` with the
+  current model; cancel/empty restores the selection); `providerIsCurrent(p)` compares `p.id` with
+  `data.preset_id` when present, otherwise `p.api === data.provider` plus equal masked `base_url`;
+  `renderSettings` selects the provider by valid `selectedProviderId`, then `preset_id` if in the list, then
+  `api`+masked `base_url`, then matching `api`, then the first provider; choosing a provider only
+  repopulates the model list; `state.settingsProviderTouched` is set in the `#settings-provider` change
+  listener and reset in `loadSettings` and after a successful `saveSettings`; `onSettingsModelChange`
+  (including the custom prompt) POSTs only `{model}` when `state.settings.preset_id === ""` and the
+  provider was not touched manually (the server keeps the current provider/base_url, so a custom endpoint
+  is not silently switched to a preset), otherwise POSTs `{preset: <provider.id>, model}` (no provider
+  API/base_url or masked URL round-trip — the server resolves the endpoint from the preset), a
+  thinking change POSTs `{reasoning_effort}` (`""` unsets); `saveSettings` merges
+  `session_id: state.currentId || ""`, re-renders
+  on success and on failure calls `showError` + `loadSettings`; `setRunning` disables the three selects and
+  `#toggle-settings` while a turn runs; DICT keys en/ru: `settings`, `settingsProvider`, `settingsModel`,
+  `settingsThinking`, `thinkingUnset`, `thinkingLow`, `thinkingMedium`, `thinkingHigh`, `customModel`;
+  `.panel-body` style.
   Security headers on all responses (`X-Content-Type-Options`, `X-Frame-Options: DENY`,
   `Referrer-Policy`, CSP `default-src 'self'`); wrong methods → 405 with `Allow` (static: `GET, HEAD`;
-  `/api/sessions/:id`: `GET, PATCH, DELETE`); request body over 1 MB → 413. Session `title` is redacted and
+  `/api/sessions/:id`: `GET, PATCH, DELETE`; `/api/settings`: `GET, POST`); request body over 1 MB → 413. Session `title` is redacted and
   length-limited. Binds only the given host (`rt.Config.Host`; empty → `127.0.0.1`), no
   authentication (local interface); graceful shutdown on SIGINT/SIGTERM via `signal.NotifyContext`.
   Client disconnect cancels the turn context (turns of one session serialized; terminal `done`/`error`
@@ -885,7 +946,9 @@ roles; `delegate` is reserved. Default tool matrix:
   and session-row links (project, task id, workspaces count), chat with SSE events (Enter sends, Shift+Enter
   newline, input locked while a turn runs, autoscroll, errors shown), chat header with title/id/role, Rename
   (`window.prompt` → `PATCH /api/sessions/:id`) and Delete (`window.confirm` → `DELETE /api/sessions/:id`)
-  actions, metadata line (linked task title/id + status, effective projects, effective workspaces), read-only
+  actions, metadata line (linked task title/id + status, effective projects, effective workspaces), sidebar
+  settings panel (`#toggle-settings`/`#settings-panel`: current provider/model/thinking, provider/model/
+  thinking selects, custom model prompt, disabled while a turn runs, `models_error` shown), read-only
   Knowledge panel and Projects panel. API: `GET /api/health` (`{ok, lang}`), `GET/POST /api/sessions`
   (`GET` supports `?workspace=&project=&task=&role=&q=`; `q` is a case-insensitive substring over session
   title/id/project/task_id and linked task title/source_ref/source, ANDed, empty result `[]`; session objects
@@ -894,9 +957,23 @@ roles; `delegate` is reserved. Default tool matrix:
   `web.error.titleRequired`, bad JSON → 400, unknown → 404, >1 MB → 413, redact + 200 runes, only
   title/`updated_at` change; DELETE cascades subagents; wrong method → 405 `Allow: GET, PATCH, DELETE`),
   `POST /api/sessions/:id/messages`
-  (SSE `data: <json>\n\n`, first message creates/links the manual task), `GET /api/knowledge[/:id]`,
+  (SSE `data: <json>\n\n`, first message creates/links the manual task), `GET/POST /api/settings`
+  (`GET`: `{provider, model, base_url (masked), reasoning_effort, primary, preset_id, providers: [{id, name,
+  api, base_url (masked), default_model, needs_key, has_key, models}], models_error?}` — `preset_id` from
+  `MatchIn` over the resolved primary-role provider/base URL (`""` if none), built-ins + `models.json`
+  without `custom`/empty base URL, keys never returned, fallback to built-ins with `models_error` on a load
+  error; `POST`: optional `preset`/`provider`/`model`/`base_url`/`reasoning_effort` + `session_id`, at least
+  one settings field (`noFields`), preset lookup in models.json/built-ins without `custom`/empty base URL
+  (unknown → 400 `web.error.preset`; supplies provider/base_url defaults, explicit fields win, preset
+  apiKey never applied), omitted `model` leaves `ARES_MODEL` unwritten and uses the resolved role model for
+  `model_change`, validation 400/413/404 before the busy check, `activeTurns > 0` → 409 `web.error.busy`
+  (`GET` allowed during a turn), `PersistSettings` then session `model_change`/`thinking_level_change`
+  under `settingsMu`, entry failure → 500 with settings kept, response same as `GET`; wrong method → 405
+  `Allow: GET, POST`),
+  `GET /api/knowledge[/:id]`,
   `GET /api/projects`, `GET /api/task?session_id=`. Errors are JSON `{error}` with proper statuses, secrets
-  redacted. Turns of one session are serialized; a client disconnect cancels the run context without
+  redacted. Turns of one session are serialized (a global `activeTurns` counter makes settings writes and
+  turns mutually exclusive); a client disconnect cancels the run context without
   crashing the server. Only the configured host is bound (default loopback), no auth — local interface.
 - Doctor (`ares doctor [--json]`): `go_sdk` (`SDKStatus`: found/suitable/path/version/source/required/
   install_dir/sdk_dir/expected_binary), `sources` (dir/present/is_repo), git, config (masked base URL, key
@@ -1187,10 +1264,34 @@ task API, ru localization, real server on ephemeral port with graceful shutdown;
 PATCH trims title, redacts secrets + 200-rune limit, preserves messages, bad JSON → 400, empty/whitespace
 title → 400 `web.error.titleRequired` (EN/RU), unknown → 404 (localized), >1 MB → 413;
 `TestSessionsSearchQuery` — `q` by title/ID/project/task fields case-insensitively, AND with `project`/`task`,
-whitespace `q` ignored, no match → `[]`; `TestStaticHealthAndTraversal` static checks — index.html ids
-`session-search`/`chat-actions`/`chat-meta`/`rename-session`/`delete-session`/`chat-header-text`, app.js
-`method: "PATCH"`, `?q=`, `window.prompt`/`window.confirm`, en/ru DICT strings, no `innerHTML`;
-`TestMethodNotAllowedAllowAndSecurityHeaders` — `/api/sessions/:id` `Allow: GET, PATCH, DELETE` on PUT/POST),
+whitespace `q` ignored, no match → `[]`; `TestSettingsGetAPI` — provider/model/base_url masked/effort/primary,
+`preset_id` empty for an unmatched base URL, picker list fields, no `custom`/empty base URL, `has_key` +
+masked URL + no API key leak with `models.json`, invalid `models.json` → 200 + built-in presets +
+`models_error` with redacted secret; `TestSettingsPresetID` — `preset_id` resolved via `MatchIn` over the
+resolved primary-role provider/base URL (deepseek default URL, anthropic default URL without
+`ARES_BASE_URL`, unmatched custom URL → `""`); `TestSettingsPostAPI` —
+model-only persists only `ARES_MODEL`, provider+model+base_url (trim/lowercase, masked in reply, trailing `/`
+stripped, URL credentials kept in DB), empty `base_url` deletes `ARES_BASE_URL` (response shows the default),
+thinking `HIGH`/`off`/`none`/`unset`/`""`/invalid, validation 400 (`no settings fields` incl. `preset`-only
+unknown/invalid checks: empty `preset`, `nope`, `custom` → `unknown provider preset`; `model is required`;
+invalid provider/base URL/level; bad JSON) and 413, invalid requests persist nothing, preset cases (built-in
+`preset: deepseek` sets provider/openai, base URL and `preset_id`, explicit `provider`/`base_url` win,
+`models.json` preset keeps masked URL in reply and raw URL in DB with `apiKey` never persisted or leaked),
+`omittedModelKeepsModel` (preset without `model` does not write `ARES_MODEL`; base_url-only with a session
+and a role-level model writes the `model_change` entry with the resolved primary-role model), session entries
+(`model_change` with resolved primary-role base URL, `thinking_level_change` incl. empty on `off`), unknown
+`session_id` → 404 without writes; `TestSettingsBusyWhileTurnRuns` — POST during a turn → 409
+`web.error.busy`, validation 400 still wins before busy, GET during a turn → 200, POST works after the turn;
+`TestSettingsGetConcurrentWithPost` — parallel `GET /api/settings`, `POST /api/settings`, `GET
+/api/knowledge` and `POST /api/sessions` all succeed (200/201, snapshot reads do not race the writer, no
+false 409); `TestStaticHealthAndTraversal`
+static checks — index.html ids `session-search`/`chat-actions`/`chat-meta`/`rename-session`/`delete-session`/
+`chat-header-text`/`toggle-settings`/`settings-panel`/`settings-provider`/`settings-model`/
+`settings-thinking`/`settings-current`, app.js `method: "PATCH"`, `?q=`, `window.prompt`/`window.confirm`,
+`/api/settings`, `preset_id`, `payload.preset = provider.id`, `settingsProviderTouched`,
+`state.settings.preset_id === ""`, `loadSettings`/`saveSettings`, en/ru DICT strings, no `innerHTML`;
+`TestMethodNotAllowedAllowAndSecurityHeaders` — `/api/sessions/:id` `Allow: GET, PATCH, DELETE` on PUT/POST,
+`/api/settings` `Allow: GET, POST` on PUT/DELETE),
 SDK (detect, fake index
 install, SHA256 mismatch, zip/tar-slip, version not found, Ensure already installed; default install dir
 layout and `ARES_GO_SDK_DIR` detection, `go/../evil`, pre-existing junction, size limits, old install kept
@@ -1208,7 +1309,9 @@ from the temp sibling dir, repository without `module ares`, `DistributionURL`, 
 evolve (`Check` inside/outside the repository, missing sources/SDK, requirement from the sources `go.mod`,
 `PromptLine`, `Install` of sources, unknown component);
 TUI `FormatEvent` en/ru; web title redaction/limit, rename PATCH and `q` search tests (`TestRenameSessionAPI`,
-`TestSessionsSearchQuery`), `Allow` on 405 (incl. `GET, PATCH, DELETE` for `/api/sessions/:id`), 413, security
+`TestSessionsSearchQuery`), settings API tests (`TestSettingsGetAPI`, `TestSettingsPresetID`,
+`TestSettingsPostAPI`, `TestSettingsBusyWhileTurnRuns`, `TestSettingsGetConcurrentWithPost`), `Allow` on 405 (incl. `GET, PATCH,
+DELETE` for `/api/sessions/:id` and `GET, POST` for `/api/settings`), 413, security
 headers, default host, serialized parallel turns, canceled requests; app error localization from
 `Env["ARES_LANG"]`; task status
 tool (subagent/root task, validation, reviewer rejection, persistence, agent loop), configurable LLM timeout

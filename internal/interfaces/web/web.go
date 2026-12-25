@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,9 +18,11 @@ import (
 
 	"ares/internal/agent"
 	"ares/internal/app"
+	"ares/internal/config"
 	"ares/internal/i18n"
 	"ares/internal/knowledge"
 	"ares/internal/llm"
+	"ares/internal/providers"
 	"ares/internal/security"
 	"ares/internal/storage"
 )
@@ -42,6 +45,30 @@ type Server struct {
 	lang      string
 	mu        sync.Mutex
 	turnLocks map[string]*sessionTurn
+	// settingsMu сериализует запись настроек (PersistSettings + записи в сессию) и защищает
+	// activeTurns и снимок изменяемых полей рантайма (rt.Config/rt.Roles/rt.Primary/rt.Workspace).
+	// Инвариант: запись настроек и активные ходы взаимоисключающие — при activeTurns > 0
+	// POST /api/settings отвечает 409 busy; код вне хода читает rt.* только через
+	// settingsSnapshot() (короткий снимок под settingsMu, лок не держится во время storage/FS-работы),
+	// а код хода — после beginTurn() (до endTurn() писатель не может стартовать).
+	// GET /api/settings берёт только краткий снимок (разрешён во время хода, ложного 409 нет).
+	settingsMu  sync.Mutex
+	activeTurns int
+}
+
+// beginTurn/endTurn учитывают активные ходы (вызываются из handleMessages).
+func (s *Server) beginTurn() {
+	s.settingsMu.Lock()
+	s.activeTurns++
+	s.settingsMu.Unlock()
+}
+
+func (s *Server) endTurn() {
+	s.settingsMu.Lock()
+	if s.activeTurns > 0 {
+		s.activeTurns--
+	}
+	s.settingsMu.Unlock()
 }
 
 // NewServer создаёт сервер для готового рантайма.
@@ -211,7 +238,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 			s.methodNotAllowed(w, "GET")
 			return
 		}
-		notes, err := knowledge.New(s.rt.Config.KnowledgeDir).List()
+		notes, err := knowledge.New(s.settingsSnapshot().cfg.KnowledgeDir).List()
 		if err != nil {
 			s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
 			return
@@ -230,7 +257,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, http.StatusNotFound, s.tr("web.error.noteNotFound"))
 			return
 		}
-		note, err := knowledge.New(s.rt.Config.KnowledgeDir).Read(id)
+		note, err := knowledge.New(s.settingsSnapshot().cfg.KnowledgeDir).Read(id)
 		if err != nil || note == nil {
 			s.writeError(w, http.StatusNotFound, s.tr("web.error.noteNotFound"))
 			return
@@ -250,6 +277,15 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"projects": projects})
+	case path == "/api/settings":
+		switch method {
+		case http.MethodGet:
+			s.getSettings(w)
+		case http.MethodPost:
+			s.updateSettings(w, r)
+		default:
+			s.methodNotAllowed(w, "GET, POST")
+		}
 	case path == "/api/task":
 		if method != http.MethodGet {
 			s.methodNotAllowed(w, "GET")
@@ -359,12 +395,13 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	if runes := []rune(title); len(runes) > maxTitleLen {
 		title = strings.TrimSpace(string(runes[:maxTitleLen]))
 	}
-	session, err := s.rt.Storage.CreateSession(title, s.rt.Primary, "")
+	snap := s.settingsSnapshot()
+	session, err := s.rt.Storage.CreateSession(title, snap.primary, "")
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
 		return
 	}
-	if ws := strings.TrimSpace(s.rt.Workspace); ws != "" {
+	if ws := strings.TrimSpace(snap.workspace); ws != "" {
 		if updated, wsErr := s.rt.Storage.SetSessionWorkspaces(session.ID, []string{ws}); wsErr == nil && updated != nil {
 			session = *updated
 		}
@@ -470,6 +507,297 @@ func (s *Server) deleteSession(w http.ResponseWriter, id string) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": true})
 }
 
+// runtimeSnapshot — согласованный снимок изменяемых PersistSettings полей рантайма
+// (берётся под settingsMu; сам лок не удерживается во время storage/FS-работы).
+// roleProvider/roleBaseURL/roleModel — резолв primary-роли (дефолт провайдера/roles.json/роль-env),
+// как в RPC set_model; fallback на глобальный Config.
+type runtimeSnapshot struct {
+	cfg          config.Config
+	primary      string
+	workspace    string
+	roleProvider string
+	roleBaseURL  string
+	roleModel    string
+}
+
+func (s *Server) settingsSnapshot() runtimeSnapshot {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	return s.snapshotLocked()
+}
+
+// snapshotLocked — то же, но под уже взятым settingsMu.
+func (s *Server) snapshotLocked() runtimeSnapshot {
+	snap := runtimeSnapshot{
+		cfg:          s.rt.Config,
+		primary:      s.rt.Primary,
+		workspace:    s.rt.Workspace,
+		roleProvider: s.rt.Config.Provider,
+		roleBaseURL:  s.rt.Config.BaseURL,
+		roleModel:    s.rt.Config.Model,
+	}
+	if s.rt.Roles != nil {
+		if pc := s.rt.Roles.PrimaryRole(); pc != nil {
+			snap.roleProvider = pc.Provider
+			snap.roleBaseURL = pc.BaseURL
+			snap.roleModel = pc.Model
+		}
+	}
+	return snap
+}
+
+func (s *Server) getSettings(w http.ResponseWriter) {
+	writeJSON(w, http.StatusOK, s.settingsResponse(s.settingsSnapshot()))
+}
+
+// settingsResponse собирает ответ GET/POST /api/settings по снимку рантайма.
+// Список провайдеров — как в TUI-пикере: без custom и без пустого BaseURL;
+// APIKey никогда не отдаётся (только has_key), URL маскируются.
+// preset_id — совпадение текущего эндпоинта с пресетом (MatchIn по резолвнутому primary-роли
+// провайдеру/base URL; "" если не совпало).
+func (s *Server) settingsResponse(snap runtimeSnapshot) map[string]any {
+	cfg := snap.cfg
+	list, err := providers.Load(s.rt.SettingsDir)
+	modelsError := ""
+	if err != nil {
+		list = providers.Presets()
+		modelsError = s.tr("web.error.modelsLoad", errorText(err))
+	}
+	presetID := ""
+	if p, ok := providers.MatchIn(list, snap.roleProvider, snap.roleBaseURL); ok {
+		presetID = p.ID
+	}
+	outProviders := make([]map[string]any, 0, len(list))
+	for _, p := range list {
+		if p.ID == "custom" || strings.TrimSpace(p.BaseURL) == "" {
+			continue
+		}
+		models := make([]map[string]string, 0, len(p.Models))
+		for _, m := range p.Models {
+			models = append(models, map[string]string{"id": m.ID, "desc": m.Desc})
+		}
+		outProviders = append(outProviders, map[string]any{
+			"id":            p.ID,
+			"name":          p.Name,
+			"api":           p.API,
+			"base_url":      security.MaskURL(p.BaseURL),
+			"default_model": p.DefaultModel,
+			"needs_key":     p.NeedsKey,
+			"has_key":       p.APIKey != "",
+			"models":        models,
+		})
+	}
+	resp := map[string]any{
+		"provider":         cfg.Provider,
+		"model":            cfg.Model,
+		"base_url":         security.MaskURL(cfg.BaseURL),
+		"reasoning_effort": cfg.ReasoningEffort,
+		"primary":          snap.primary,
+		"preset_id":        presetID,
+		"providers":        outProviders,
+	}
+	if modelsError != "" {
+		resp["models_error"] = modelsError
+	}
+	return resp
+}
+
+// findSettingsPreset ищет пресет в списке из models.json (при ошибке Load — встроенные) по
+// правилам TUI-пикера: custom и провайдеры с пустым BaseURL пропускаются.
+func (s *Server) findSettingsPreset(id string) (providers.Provider, bool) {
+	list, err := providers.Load(s.rt.SettingsDir)
+	if err != nil {
+		list = providers.Presets()
+	}
+	for _, p := range list {
+		if p.ID == "custom" || strings.TrimSpace(p.BaseURL) == "" {
+			continue
+		}
+		if strings.EqualFold(p.ID, id) {
+			return p, true
+		}
+	}
+	return providers.Provider{}, false
+}
+
+// validSettingsBaseURL проверяет http(s)-URL с хостом и убирает завершающие слэши.
+func validSettingsBaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// updateSettings — POST /api/settings: глобальные настройки (preset/provider/model/base_url/
+// reasoning_effort) через Runtime.PersistSettings; при session_id дописывает
+// model_change/thinking_level_change в активную ветку сессии (семантика как у RPC
+// set_model/set_thinking_level). Отсутствующие поля не меняются (в т.ч. model: без него
+// ARES_MODEL не пишется и модель сессии не фиксируется).
+// preset задаёт дефолты provider/base_url (его API и BaseURL) — явные provider/base_url
+// побеждают; APIKey из models.json веб-настройками не применяется.
+// Порядок: decode → валидация всех полей (до блокировки) → проверка сессии → settingsMu
+// (если activeTurns > 0 → 409 busy) → PersistSettings → записи в сессию → unlock → ответ.
+// Ошибка записи в сессию после PersistSettings: 500, глобальные настройки уже сохранены (без отката).
+func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Preset          *string `json:"preset"`
+		Provider        *string `json:"provider"`
+		Model           *string `json:"model"`
+		BaseURL         *string `json:"base_url"`
+		ReasoningEffort *string `json:"reasoning_effort"`
+		SessionID       string  `json:"session_id"`
+	}
+	if err := decodeBody(w, r, &body); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			s.writeError(w, http.StatusRequestEntityTooLarge, s.tr("web.error.tooLarge"))
+			return
+		}
+		s.writeError(w, http.StatusBadRequest, s.tr("web.error.badJSON", errorText(err)))
+		return
+	}
+	if body.Preset == nil && body.Provider == nil && body.Model == nil && body.BaseURL == nil && body.ReasoningEffort == nil {
+		s.writeError(w, http.StatusBadRequest, s.tr("web.error.noFields"))
+		return
+	}
+	model := ""
+	if body.Model != nil {
+		model = strings.TrimSpace(*body.Model)
+		if model == "" {
+			s.writeError(w, http.StatusBadRequest, s.tr("web.error.modelRequired"))
+			return
+		}
+	}
+	presetFound := false
+	presetAPI, presetBaseURL := "", ""
+	if body.Preset != nil {
+		p, ok := s.findSettingsPreset(strings.TrimSpace(*body.Preset))
+		if !ok {
+			s.writeError(w, http.StatusBadRequest, s.tr("web.error.preset", *body.Preset))
+			return
+		}
+		presetFound = true
+		presetAPI = strings.ToLower(strings.TrimSpace(p.API))
+		presetBaseURL = strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
+	}
+	provider := ""
+	if body.Provider != nil {
+		provider = strings.ToLower(strings.TrimSpace(*body.Provider))
+		if !config.ValidProvider(provider) {
+			s.writeError(w, http.StatusBadRequest, s.tr("web.error.provider", *body.Provider))
+			return
+		}
+	}
+	baseURL := ""
+	deleteBaseURL := false
+	if body.BaseURL != nil {
+		raw := strings.TrimSpace(*body.BaseURL)
+		if raw == "" {
+			deleteBaseURL = true
+		} else {
+			if !validSettingsBaseURL(raw) {
+				s.writeError(w, http.StatusBadRequest, s.tr("web.error.baseURL"))
+				return
+			}
+			baseURL = strings.TrimRight(raw, "/")
+		}
+	}
+	level := ""
+	levelSet := false
+	if body.ReasoningEffort != nil {
+		levelSet = true
+		raw := strings.ToLower(strings.TrimSpace(*body.ReasoningEffort))
+		switch raw {
+		case "low", "medium", "high":
+			level = raw
+		case "off", "none", "unset", "":
+			level = ""
+		default:
+			s.writeError(w, http.StatusBadRequest, s.tr("web.error.level", *body.ReasoningEffort))
+			return
+		}
+	}
+	sessionID := strings.TrimSpace(body.SessionID)
+	if sessionID != "" {
+		session, err := s.rt.Storage.GetSession(sessionID)
+		if err != nil {
+			s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
+			return
+		}
+		if session == nil {
+			s.writeError(w, http.StatusNotFound, s.tr("web.error.sessionNotFound"))
+			return
+		}
+	}
+	// Критическая секция: запись настроек и активные ходы взаимоисключающие.
+	// Если идёт ход (activeTurns > 0) — 409 busy; валидация была выше.
+	status, errMsg := func() (int, string) {
+		s.settingsMu.Lock()
+		defer s.settingsMu.Unlock()
+		if s.activeTurns > 0 {
+			return http.StatusConflict, s.tr("web.error.busy")
+		}
+		updates := map[string]string{}
+		var deletes []string
+		modelChanged := body.Preset != nil || body.Provider != nil || body.Model != nil || body.BaseURL != nil
+		if modelChanged {
+			// ARES_MODEL пишем только при явном model — иначе модель не меняется.
+			if body.Model != nil {
+				updates["ARES_MODEL"] = model
+			}
+			if body.Provider != nil {
+				updates["ARES_PROVIDER"] = provider
+			} else if presetFound {
+				updates["ARES_PROVIDER"] = presetAPI
+			}
+			if body.BaseURL != nil {
+				if deleteBaseURL {
+					deletes = append(deletes, "ARES_BASE_URL")
+				} else {
+					updates["ARES_BASE_URL"] = baseURL
+				}
+			} else if presetFound {
+				updates["ARES_BASE_URL"] = presetBaseURL
+			}
+		}
+		if levelSet {
+			if level == "" {
+				deletes = append(deletes, "ARES_REASONING_EFFORT")
+			} else {
+				updates["ARES_REASONING_EFFORT"] = level
+			}
+		}
+		if err := s.rt.PersistSettings(updates, deletes); err != nil {
+			return http.StatusInternalServerError, s.tr("web.error.internal", errorText(err))
+		}
+		if sessionID != "" {
+			if modelChanged {
+				snap := s.snapshotLocked()
+				entryModel := model
+				if body.Model == nil {
+					// Без явной модели запись берёт резолвнутую модель primary-роли,
+					// чтобы смена base_url/preset не фиксировала role-level модель в сессии.
+					entryModel = snap.roleModel
+				}
+				if _, err := s.rt.Storage.AddModelChange(sessionID, snap.roleProvider, entryModel, snap.roleBaseURL); err != nil {
+					// Глобальные настройки уже сохранены — не откатываем.
+					return http.StatusInternalServerError, s.tr("web.error.internal", errorText(err))
+				}
+			}
+			if levelSet {
+				if _, err := s.rt.Storage.AddThinkingLevelChange(sessionID, level); err != nil {
+					// Глобальные настройки уже сохранены — не откатываем.
+					return http.StatusInternalServerError, s.tr("web.error.internal", errorText(err))
+				}
+			}
+		}
+		return 0, ""
+	}()
+	if status != 0 {
+		s.writeError(w, status, errMsg)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.settingsResponse(s.settingsSnapshot()))
+}
+
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionID string) {
 	store := s.rt.Storage
 	session, err := store.GetSession(sessionID)
@@ -481,8 +809,9 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 		s.writeError(w, http.StatusNotFound, s.tr("web.error.sessionNotFound"))
 		return
 	}
-	if session.Role != s.rt.Primary {
-		s.writeError(w, http.StatusBadRequest, s.tr("web.error.sessionRole", session.Role, s.rt.Primary))
+	primaryRole := s.settingsSnapshot().primary
+	if session.Role != primaryRole {
+		s.writeError(w, http.StatusBadRequest, s.tr("web.error.sessionRole", session.Role, primaryRole))
 		return
 	}
 	var body struct {
@@ -515,6 +844,12 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 	// Ход одной сессии сериализуется (история и задача не перемешиваются).
 	turn := s.acquireTurn(sessionID)
 	defer s.releaseTurn(sessionID, turn)
+
+	// Учитываем активный ход: с этого момента и до конца обработчика запись настроек
+	// (PersistSettings под settingsMu с проверкой activeTurns) невозможна — rt.Config/Roles/Primary
+	// не перезаписываются во время PrepareRun/NewAgentSystem/Run; чтения rt.* ниже защищены этим.
+	s.beginTurn()
+	defer s.endTurn()
 
 	// Пока ждали блокировку, клиент мог отключиться.
 	if r.Context().Err() != nil {
