@@ -385,8 +385,17 @@ func TestUsageStatsTool(t *testing.T) {
 	if stats.StartedAt != "2026-01-01T00:00:01.000000000Z" || stats.EndedAt != "2026-01-01T00:00:03.000000000Z" {
 		t.Errorf("started/ended = %q / %q", stats.StartedAt, stats.EndedAt)
 	}
-	if strings.Contains(out, "other-model") || strings.Contains(out, "1998") {
-		t.Errorf("usage_stats захватил чужую сессию: %s", out)
+	if strings.Contains(out, "other-model") || stats.ByModel["other-model"] != nil {
+		t.Errorf("usage_stats захватил чужую сессию (модель): %s", out)
+	}
+	// Суммы чужой сессии не должны попасть в итоги/разбивку (без голых цифр в выводе:
+	// они могут случайно встретиться в hex-id сессии).
+	if strings.Contains(out, `"total_tokens":1998`) || strings.Contains(out, `"duration_ms":999`) ||
+		strings.Contains(out, `"duration_ms": 999`) || strings.Contains(out, `"total_tokens": 1998`) {
+		t.Errorf("usage_stats захватил чужие токены/длительность: %s", out)
+	}
+	if stats.ByModel["other-model"] != nil {
+		t.Errorf("by_model содержит чужую модель: %+v", stats.ByModel)
 	}
 
 	// без SessionID — понятная ошибка

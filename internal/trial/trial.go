@@ -19,7 +19,9 @@ import (
 	"ares/internal/buildinfo"
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
+	"ares/internal/security"
 	"ares/internal/selfupdate"
+	"ares/internal/updater"
 )
 
 // Фазы состояния (State.Phase). Пустая строка в файле состояния = PhaseNone в отчёте.
@@ -29,6 +31,8 @@ const (
 	phaseRunning    = "running"
 	phaseFailed     = "failed"
 	phaseRolledBack = "rolled_back"
+	phaseAccepted   = "accepted"
+	phaseReworked   = "reworked"
 )
 
 const (
@@ -41,6 +45,7 @@ const (
 	versionTimeout    = 30 * time.Second
 	doctorTimeout     = 60 * time.Second
 	launchGracePeriod = 1500 * time.Millisecond
+	gitTimeout        = 120 * time.Second
 
 	// maxErrorDetail — сколько символов вывода/ошибки хранить в состоянии и отчёте.
 	maxErrorDetail = 2000
@@ -62,29 +67,32 @@ type Check struct {
 
 // State — состояние пробного запуска (файл bin/ares-trial.json).
 type State struct {
-	Phase          string   `json:"phase"` // "" (нет файла) | "built" | "running" | "failed" | "rolled_back"
+	Phase          string   `json:"phase"` // "" (нет файла) | "built" | "running" | "failed" | "rolled_back" | "accepted" | "reworked"
 	TrialPath      string   `json:"trial_path"`
 	ProductionPath string   `json:"production_path"`
 	Version        string   `json:"version,omitempty"`
 	Commit         string   `json:"commit,omitempty"`
 	Branch         string   `json:"branch,omitempty"`
+	SessionID      string   `json:"session_id,omitempty"`
 	PID            int      `json:"pid,omitempty"`
 	Args           []string `json:"args,omitempty"`
 	BuiltAt        string   `json:"built_at,omitempty"`
 	StartedAt      string   `json:"started_at,omitempty"`
 	VerifiedAt     string   `json:"verified_at,omitempty"`
 	RolledBackAt   string   `json:"rolled_back_at,omitempty"`
+	AcceptedAt     string   `json:"accepted_at,omitempty"`
+	ReworkedAt     string   `json:"reworked_at,omitempty"`
 	Checks         []Check  `json:"checks,omitempty"`
 	Error          string   `json:"error,omitempty"`
 }
 
-// Report — результат вызова Status/Build/Start/Rollback.
+// Report — результат вызова Status/Build/Start/Rollback/Accept/Rework.
 // Notes — список ключей i18n (например "trial.note.production_untouched");
 // строки, не начинающиеся с "trial.", выводятся как есть. Format разворачивает ключи.
 type Report struct {
-	Action           string   `json:"action"` // "status" | "build" | "start" | "rollback"
+	Action           string   `json:"action"` // "status" | "build" | "start" | "rollback" | "accept" | "rework"
 	OK               bool     `json:"ok"`
-	Phase            string   `json:"phase"` // "none" | "built" | "running" | "failed" | "rolled_back"
+	Phase            string   `json:"phase"` // "none" | "built" | "running" | "failed" | "rolled_back" | "accepted" | "reworked"
 	State            State    `json:"state"`
 	RunningFrom      string   `json:"running_from,omitempty"` // "trial" | "production" | "other" (только status)
 	PIDAlive         bool     `json:"pid_alive,omitempty"`
@@ -94,23 +102,36 @@ type Report struct {
 	ErrorDetail      string   `json:"error,omitempty"`
 }
 
+// BuildOptions — параметры BuildWithOptions.
+type BuildOptions struct {
+	SessionID string // сессия ARES, из которой собрана тестовая версия
+}
+
 // StartOptions — параметры Start.
 type StartOptions struct {
-	Args []string // аргументы тестового ARES; пусто → ["tui"]
-	Dir  string   // рабочий каталог запускаемого процесса; пусто → rootDir
+	Args      []string // аргументы тестового ARES; пусто → ["tui"]
+	Dir       string   // рабочий каталог запускаемого процесса; пусто → rootDir
+	SessionID string   // сессия ARES, из которой собрана тестовая версия
 }
 
 // Точки инъекции для тестов (подменяются в trial_test.go).
 var (
-	runProcess    = selfupdate.RunProcess
-	goBinary      = selfupdate.FindGoBinary
-	processAlive  = selfupdate.ProcessAlive
-	killPID       = selfupdate.KillPID
-	spawnDetached = spawnDetachedProcess
-	nowFn         = time.Now
-	executableFn  = os.Executable
-	sleepFn       = time.Sleep
+	runProcess      = selfupdate.RunProcess
+	runGit          = runGitDefault
+	goBinary        = selfupdate.FindGoBinary
+	processAlive    = selfupdate.ProcessAlive
+	killPID         = selfupdate.KillPID
+	spawnDetached   = spawnDetachedProcess
+	nowFn           = time.Now
+	executableFn    = os.Executable
+	sleepFn         = time.Sleep
+	buildProduction = buildProductionBinary
 )
+
+// runGitDefault запускает git без интерактивного ввода пароля/логина.
+func runGitDefault(ctx context.Context, rootDir string, args ...string) (selfupdate.CmdResult, error) {
+	return selfupdate.RunProcessEnv(ctx, "git", args, rootDir, gitTimeout, []string{"GIT_TERMINAL_PROMPT=0"})
+}
 
 // ---------------------------------------------------------------- пути
 
@@ -243,6 +264,11 @@ func Status(rootDir string) Report {
 // проверяет его (--version и doctor --json). Провал health-check запускает
 // авто-откат: тестовый бинарник удаляется, Phase="failed".
 func Build(ctx context.Context, rootDir string) (Report, error) {
+	return BuildWithOptions(ctx, rootDir, BuildOptions{})
+}
+
+// BuildWithOptions — Build с параметрами (SessionID записывается в состояние).
+func BuildWithOptions(ctx context.Context, rootDir string, opts BuildOptions) (Report, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -260,6 +286,7 @@ func Build(ctx context.Context, rootDir string) (Report, error) {
 		st.ProductionPath = prod
 		st.Phase = phaseFailed
 		st.PID = 0
+		clearFinalTimestamps(&st)
 		st.Error = goNotFoundMessage
 		rep.Phase = st.Phase
 		rep.State = st
@@ -272,6 +299,9 @@ func Build(ctx context.Context, rootDir string) (Report, error) {
 	st := LoadState(rootDir)
 	st.TrialPath = trial
 	st.ProductionPath = prod
+	if sid := strings.TrimSpace(opts.SessionID); sid != "" {
+		st.SessionID = sid
+	}
 
 	// Работающий тестовый процесс (на Windows) держит .exe — останавливаем до сборки.
 	if st.Phase == phaseRunning && st.PID > 0 && processAlive(st.PID) {
@@ -309,7 +339,7 @@ func Build(ctx context.Context, rootDir string) (Report, error) {
 		if d := strings.TrimSpace(detail); d != "" {
 			detail = d
 		} else {
-			detail = fsutil.Truncate(berr.Error(), maxErrorDetail)
+			detail = fsutil.Truncate(sanitizeDetail(berr.Error()), maxErrorDetail)
 		}
 		checks = append(checks, Check{Name: "build", OK: false, Detail: detail})
 		st.Checks = checks
@@ -318,6 +348,7 @@ func Build(ctx context.Context, rootDir string) (Report, error) {
 		removeTrialBinary(trial)
 		st.Phase = phaseFailed
 		st.PID = 0
+		clearFinalTimestamps(&st)
 		st.Error = detail
 		if serr := saveState(rootDir, st); serr != nil {
 			rep.ErrorDetail = serr.Error()
@@ -340,7 +371,7 @@ func Build(ctx context.Context, rootDir string) (Report, error) {
 	} else {
 		detail := fsutil.Truncate(vout, maxErrorDetail)
 		if strings.TrimSpace(detail) == "" {
-			detail = fsutil.Truncate(errText(verr), maxErrorDetail)
+			detail = fsutil.Truncate(sanitizeDetail(errText(verr)), maxErrorDetail)
 		}
 		checks = append(checks, Check{Name: "version", OK: false, Detail: detail})
 	}
@@ -371,6 +402,7 @@ func Build(ctx context.Context, rootDir string) (Report, error) {
 		removeTrialBinary(trial)
 		st.Phase = phaseFailed
 		st.PID = 0
+		clearFinalTimestamps(&st)
 		st.Error = failed
 		if serr := saveState(rootDir, st); serr != nil {
 			rep.ErrorDetail = serr.Error()
@@ -385,6 +417,7 @@ func Build(ctx context.Context, rootDir string) (Report, error) {
 	}
 
 	st.Phase = phaseBuilt
+	clearFinalTimestamps(&st)
 	st.BuiltAt = nowStamp()
 	st.VerifiedAt = nowStamp()
 	st.Error = ""
@@ -438,14 +471,14 @@ func verifyDoctorJSON(res selfupdate.CmdResult, err error) (bool, string) {
 	if res.ExitCode != 0 && res.ExitCode != 1 {
 		detail := fsutil.Truncate(combinedOutput(res), maxErrorDetail)
 		if strings.TrimSpace(detail) == "" {
-			detail = fsutil.Truncate(errText(err), maxErrorDetail)
+			detail = fsutil.Truncate(sanitizeDetail(errText(err)), maxErrorDetail)
 		}
 		return false, detail
 	}
 	if err != nil && res.ExitCode != 1 {
 		// Код 1 допустим (есть критичные проблемы окружения), остальные ошибки — нет.
 		if _, isExit := err.(*selfupdate.ExitError); !isExit {
-			return false, fsutil.Truncate(err.Error(), maxErrorDetail)
+			return false, fsutil.Truncate(sanitizeDetail(err.Error()), maxErrorDetail)
 		}
 	}
 	var payload struct {
@@ -456,7 +489,7 @@ func verifyDoctorJSON(res selfupdate.CmdResult, err error) (bool, string) {
 		return false, "doctor --json printed nothing to stdout"
 	}
 	if jerr := json.Unmarshal([]byte(stdout), &payload); jerr != nil {
-		return false, fsutil.Truncate(fmt.Sprintf("doctor --json output is not JSON: %v: %s", jerr, stdout), maxErrorDetail)
+		return false, fsutil.Truncate(sanitizeDetail(fmt.Sprintf("doctor --json output is not JSON: %v: %s", jerr, stdout)), maxErrorDetail)
 	}
 	if strings.TrimSpace(payload.Version) == "" {
 		return false, "doctor --json output has empty version"
@@ -464,7 +497,7 @@ func verifyDoctorJSON(res selfupdate.CmdResult, err error) (bool, string) {
 	return true, ""
 }
 
-// combinedOutput склеивает stdout и stderr результата запуска.
+// combinedOutput склеивает stdout и stderr результата запуска и маскирует секреты.
 func combinedOutput(res selfupdate.CmdResult) string {
 	parts := make([]string, 0, 2)
 	if s := strings.TrimSpace(res.Stdout); s != "" {
@@ -473,7 +506,20 @@ func combinedOutput(res selfupdate.CmdResult) string {
 	if s := strings.TrimSpace(res.Stderr); s != "" {
 		parts = append(parts, s)
 	}
-	return strings.Join(parts, "\n")
+	return sanitizeDetail(strings.Join(parts, "\n"))
+}
+
+// sanitizeDetail маскирует секреты (userinfo URL, известные токены) в выводе команд
+// перед записью в ошибки, состояние и отчёт.
+func sanitizeDetail(s string) string {
+	return security.Redact(security.MaskURLs(s))
+}
+
+// clearFinalTimestamps сбрасывает метки завершения прошлого цикла при новой сборке.
+func clearFinalTimestamps(st *State) {
+	st.AcceptedAt = ""
+	st.ReworkedAt = ""
+	st.RolledBackAt = ""
 }
 
 func errText(err error) string {
@@ -500,7 +546,7 @@ func Start(ctx context.Context, rootDir string, opts StartOptions) (Report, erro
 		ctx = context.Background()
 	}
 
-	buildRep, berr := Build(ctx, rootDir)
+	buildRep, berr := BuildWithOptions(ctx, rootDir, BuildOptions{SessionID: opts.SessionID})
 	buildRep.Action = "start"
 	if berr != nil {
 		buildRep.ErrorDetail = errText(berr)
@@ -682,6 +728,370 @@ func phaseOfState(st State) string {
 	return st.Phase
 }
 
+// ---------------------------------------------------------------- Accept
+
+// Accept принимает изменения пробной сборки: вливает ветку эволюции в главную
+// ветку (main/master), пушит ветки в origin (если remote настроен), пересобирает
+// рабочий бинарник bin/ares(.exe) из главной ветки и проверяет его (--version).
+//
+// Порядок git: проверка чистого дерева → checkout главной ветки → (если ветка ещё
+// не влита) push ветки в origin → merge --no-ff → push главной ветки в origin.
+// Любая ошибка git/build возвращает OK=false без перезапуска; состояние остаётся
+// прежним (кроме уже выполненного локального merge). Рабочий бинарник заменяется
+// только после успешной сборки и проверки. Фаза accepted — идемпотентный успех.
+func Accept(ctx context.Context, rootDir string) (Report, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trial := trialPath(rootDir)
+	prod := productionPath(rootDir)
+	st := LoadState(rootDir)
+	if st.TrialPath == "" {
+		st.TrialPath = trial
+	}
+	if st.ProductionPath == "" {
+		st.ProductionPath = prod
+	}
+	if st.Phase == phaseAccepted {
+		return Report{
+			Action: "accept", OK: true, Phase: st.Phase, State: st,
+			TrialExists: fileExists(trial), ProductionExists: fileExists(prod),
+		}, nil
+	}
+	fail := func(err error, notes []string) (Report, error) {
+		return Report{
+			Action: "accept", OK: false, Phase: phaseOfState(st), State: st,
+			TrialExists: fileExists(trial), ProductionExists: fileExists(prod),
+			Notes: notes, ErrorDetail: err.Error(),
+		}, err
+	}
+	if st.Phase != phaseBuilt && st.Phase != phaseRunning {
+		return fail(trialErr("trial.error.not_trial", phaseOfState(st)), nil)
+	}
+	notes := make([]string, 0, 6)
+
+	branch := strings.TrimSpace(st.Branch)
+	if branch == "" || branch == "main" || branch == "master" {
+		notes = append(notes, "trial.note.no_branch")
+	} else {
+		if !selfupdate.New(rootDir).IsRepo(ctx) {
+			return fail(trialErr("trial.error.not_git", rootDir), notes)
+		}
+		mainBranch := mainBranchName(ctx, rootDir)
+		if mainBranch == "" {
+			return fail(trialErr("trial.error.no_main"), notes)
+		}
+		res, err := runGit(ctx, rootDir, "status", "--porcelain")
+		if err != nil {
+			return fail(gitError("status", res, err), notes)
+		}
+		if strings.TrimSpace(res.Stdout) != "" {
+			return fail(trialErr("trial.error.dirty"), notes)
+		}
+		cur, cerr := currentBranchName(ctx, rootDir)
+		if cerr != nil {
+			return fail(gitError("rev-parse --abbrev-ref HEAD", selfupdate.CmdResult{}, cerr), notes)
+		}
+		if cur != mainBranch {
+			if res, err := runGit(ctx, rootDir, "checkout", mainBranch); err != nil {
+				return fail(gitError("checkout "+mainBranch, res, err), notes)
+			}
+		}
+		hasRemote, herr := hasOriginRemote(ctx, rootDir)
+		if herr != nil {
+			return fail(gitError("remote", selfupdate.CmdResult{}, herr), notes)
+		}
+		merged, ares, merr := isAncestor(ctx, rootDir, branch, mainBranch)
+		if merr != nil {
+			return fail(gitError("merge-base --is-ancestor", ares, merr), notes)
+		}
+		if merged {
+			notes = append(notes, "trial.note.already_merged")
+			if hasRemote {
+				// Повтор после сбоя push главной ветки: досылаем main.
+				if res, err := runGit(ctx, rootDir, "push", "origin", mainBranch); err != nil {
+					return fail(gitError("push origin "+mainBranch, res, err), notes)
+				}
+				notes = append(notes, "trial.note.pushed")
+			} else {
+				notes = append(notes, "trial.note.no_remote")
+			}
+		} else {
+			// Принимаем только проверенный коммит: если ветка ушла вперёд после
+			// сборки пробной версии, её нужно пересобрать и проверить заново.
+			if want := strings.TrimSpace(st.Commit); want != "" {
+				res, verr := runGit(ctx, rootDir, "rev-parse", branch)
+				if verr != nil {
+					return fail(gitError("rev-parse "+branch, res, verr), notes)
+				}
+				if got := strings.TrimSpace(res.Stdout); !commitMatches(got, want) {
+					return fail(trialErr("trial.error.branchMoved", branch, want, got), notes)
+				}
+			}
+			if hasRemote {
+				if res, err := runGit(ctx, rootDir, "push", "origin", branch); err != nil {
+					return fail(gitError("push origin "+branch, res, err), notes)
+				}
+			}
+			if res, err := runGit(ctx, rootDir, "merge", "--no-ff", "-m", "merge: evolution branch "+branch, branch); err != nil {
+				_, _ = runGit(ctx, rootDir, "merge", "--abort")
+				return fail(gitError("merge "+branch, res, err), notes)
+			}
+			notes = append(notes, "trial.note.merged")
+			if hasRemote {
+				if res, err := runGit(ctx, rootDir, "push", "origin", mainBranch); err != nil {
+					notes = append(notes, "trial.note.local_merge_kept")
+					return fail(gitError("push origin "+mainBranch, res, err), notes)
+				}
+				notes = append(notes, "trial.note.pushed")
+			} else {
+				notes = append(notes, "trial.note.no_remote")
+			}
+		}
+	}
+
+	if err := buildProduction(ctx, rootDir); err != nil {
+		return fail(err, notes)
+	}
+	notes = append(notes, "trial.note.accepted")
+
+	st.Phase = phaseAccepted
+	st.PID = 0
+	st.Args = nil
+	st.AcceptedAt = nowStamp()
+	st.Error = ""
+	if serr := saveState(rootDir, st); serr != nil {
+		return fail(serr, notes)
+	}
+	return Report{
+		Action: "accept", OK: true, Phase: st.Phase, State: st,
+		TrialExists: fileExists(trial), ProductionExists: fileExists(prod),
+		Notes: notes,
+	}, nil
+}
+
+// buildProductionBinary собирает рабочий бинарник из текущего дерева (после merge
+// это главная ветка): go build во временный bin/ares.new(.exe), проверка --version,
+// затем замена bin/ares(.exe). Старый рабочий бинарник не трогается до проверки.
+func buildProductionBinary(ctx context.Context, rootDir string) error {
+	goBin := goBinary()
+	if goBin == "" {
+		return errors.New(goNotFoundMessage)
+	}
+	info := buildinfo.Resolve(ctx, rootDir)
+	version := strings.TrimSpace(info.Version)
+	if version == "" {
+		version = "dev"
+	}
+	commit := strings.TrimSpace(info.Commit)
+	newPath := filepath.Join(rootDir, binDirName, exeName(productionBinary+".new"))
+	ldflags := buildLDFlags(info.Repository, info.Upstream, version, commit)
+	args := []string{"build", "-ldflags", strings.Join(ldflags, " "), "-o", newPath, "./cmd/ares"}
+	cleanup := func() { _ = os.Remove(newPath) }
+	res, berr := runProcess(ctx, goBin, args, rootDir, buildTimeout)
+	if berr != nil || res.ExitCode != 0 || res.TimedOut {
+		detail := combinedOutput(res)
+		if strings.TrimSpace(detail) == "" {
+			detail = sanitizeDetail(errText(berr))
+		}
+		cleanup()
+		return trialErr("trial.error.build", fsutil.Truncate(sanitizeDetail(detail), maxErrorDetail))
+	}
+	vres, verr := runProcess(ctx, newPath, []string{"--version"}, rootDir, versionTimeout)
+	vout := combinedOutput(vres)
+	if verr != nil || vres.TimedOut || vres.ExitCode != 0 || !strings.Contains(vout, "Version:") {
+		detail := vout
+		if strings.TrimSpace(detail) == "" {
+			detail = sanitizeDetail(errText(verr))
+		}
+		cleanup()
+		return trialErr("trial.error.build", fsutil.Truncate(sanitizeDetail(detail), maxErrorDetail))
+	}
+	data, rerr := os.ReadFile(newPath)
+	cleanup()
+	if rerr != nil {
+		return trialErr("trial.error.build", sanitizeDetail(rerr.Error()))
+	}
+	prod := productionPath(rootDir)
+	if werr := updater.ReplaceFile(prod, data); werr != nil {
+		return trialErr("trial.error.replace", prod, werr)
+	}
+	return nil
+}
+
+// mainBranchName возвращает главную ветку: main, если есть, иначе master ("" — нет).
+func mainBranchName(ctx context.Context, rootDir string) string {
+	for _, name := range []string{"main", "master"} {
+		if _, err := runGit(ctx, rootDir, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); err == nil {
+			return name
+		}
+	}
+	return ""
+}
+
+// commitMatches сравнивает полный хеш коммита с сохранённым в состоянии (обычно
+// коротким хешем из buildinfo/git describe).
+func commitMatches(full, built string) bool {
+	full = strings.ToLower(strings.TrimSpace(full))
+	built = strings.ToLower(strings.TrimSpace(built))
+	if built == "" || full == "" {
+		return true
+	}
+	return strings.HasPrefix(full, built) || strings.HasPrefix(built, full)
+}
+
+// currentBranchName возвращает текущую ветку ("" — detached HEAD).
+func currentBranchName(ctx context.Context, rootDir string) (string, error) {
+	res, err := runGit(ctx, rootDir, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	out := strings.TrimSpace(res.Stdout)
+	if out == "HEAD" {
+		return "", nil
+	}
+	return out, nil
+}
+
+// hasOriginRemote сообщает, есть ли в репозитории remote с именем origin.
+func hasOriginRemote(ctx context.Context, rootDir string) (bool, error) {
+	res, err := runGit(ctx, rootDir, "remote")
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		if strings.TrimSpace(line) == "origin" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// isAncestor проверяет, влита ли ветка branch в mainBranch (git merge-base --is-ancestor).
+// CmdResult возвращается, чтобы ошибка git включала stderr команды.
+func isAncestor(ctx context.Context, rootDir, branch, mainBranch string) (bool, selfupdate.CmdResult, error) {
+	res, err := runGit(ctx, rootDir, "merge-base", "--is-ancestor", branch, mainBranch)
+	if err == nil {
+		return true, res, nil
+	}
+	var exitErr *selfupdate.ExitError
+	if errors.As(err, &exitErr) && exitErr.Code == 1 {
+		return false, res, nil
+	}
+	return false, res, err
+}
+
+func gitError(action string, res selfupdate.CmdResult, err error) error {
+	detail := combinedOutput(res)
+	if strings.TrimSpace(detail) == "" {
+		detail = sanitizeDetail(errText(err))
+	}
+	return trialErr("trial.error.git", action, fsutil.Truncate(sanitizeDetail(detail), maxErrorDetail))
+}
+
+func trialErr(key string, args ...any) error {
+	return errors.New(i18n.T(i18n.Lang(), key, args...))
+}
+
+// ---------------------------------------------------------------- Rework
+
+// Rework отправляет пробную сборку на доработку: НЕ убивает текущий процесс
+// (Rework может быть вызван из самого тестового ARES), фиксирует фазу reworked
+// (SessionID/Branch сохраняются — по ним открывается сессия эволюции) и пытается
+// удалить тестовый бинарник, только если процесс запущен не из него. Запущенный
+// бинарник (Windows) удалит Cleanup при старте рабочего ARES.
+func Rework(ctx context.Context, rootDir string) (Report, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trial := trialPath(rootDir)
+	prod := productionPath(rootDir)
+	st := LoadState(rootDir)
+	if st.TrialPath == "" {
+		st.TrialPath = trial
+	}
+	if st.ProductionPath == "" {
+		st.ProductionPath = prod
+	}
+	if st.Phase == phaseReworked {
+		return Report{
+			Action: "rework", OK: true, Phase: st.Phase, State: st,
+			TrialExists: fileExists(trial), ProductionExists: fileExists(prod),
+		}, nil
+	}
+	fail := func(err error, notes []string) (Report, error) {
+		return Report{
+			Action: "rework", OK: false, Phase: phaseOfState(st), State: st,
+			TrialExists: fileExists(trial), ProductionExists: fileExists(prod),
+			Notes: notes, ErrorDetail: err.Error(),
+		}, err
+	}
+	if st.Phase != phaseBuilt && st.Phase != phaseRunning {
+		return fail(trialErr("trial.error.not_trial", phaseOfState(st)), nil)
+	}
+	notes := make([]string, 0, 3)
+	exe, _ := executableFn()
+	switch {
+	case !fileExists(trial):
+		notes = append(notes, "trial.note.trial_absent")
+	case samePath(exe, trial), st.PID > 0 && processAlive(st.PID):
+		notes = append(notes, "trial.note.trial_kept")
+	default:
+		if os.Remove(trial) == nil {
+			notes = append(notes, "trial.note.trial_removed")
+		} else {
+			notes = append(notes, "trial.note.trial_kept")
+		}
+	}
+
+	st.Phase = phaseReworked
+	st.PID = 0
+	st.Args = nil
+	st.ReworkedAt = nowStamp()
+	st.Error = ""
+	if serr := saveState(rootDir, st); serr != nil {
+		return fail(serr, notes)
+	}
+	return Report{
+		Action: "rework", OK: true, Phase: st.Phase, State: st,
+		TrialExists: fileExists(trial), ProductionExists: fileExists(prod),
+		Notes: notes,
+	}, nil
+}
+
+// ---------------------------------------------------------------- Cleanup
+
+// Cleanup вызывается на старте рабочего ARES: если текущий процесс запущен НЕ из
+// тестового бинарника и пробный запуск завершён (accepted, reworked, rolled_back,
+// failed), удаляет устаревший тестовый бинарник и файл состояния. Фазы built и
+// running не трогает. Если бинарник ещё занят (окно тестовой версии не закрыто),
+// состояние сохраняется до следующего старта. Возвращает true, если бинарник удалён.
+func Cleanup(rootDir string) bool {
+	trial := trialPath(rootDir)
+	exe, _ := executableFn()
+	if samePath(exe, trial) {
+		return false
+	}
+	st := LoadState(rootDir)
+	switch st.Phase {
+	case phaseAccepted, phaseReworked, phaseRolledBack, phaseFailed:
+	default:
+		return false
+	}
+	if st.PID > 0 && processAlive(st.PID) {
+		return false
+	}
+	removed := false
+	if fileExists(trial) {
+		if os.Remove(trial) != nil {
+			return false
+		}
+		removed = true
+	}
+	_ = os.Remove(statePath(rootDir))
+	return removed
+}
+
 // ---------------------------------------------------------------- Format
 
 // Format возвращает локализованный человекочитаемый текст отчёта.
@@ -726,6 +1136,9 @@ func Format(rep Report, lang string) string {
 	if st.Branch != "" {
 		line(i18n.T(lang, "trial.field.branch", st.Branch))
 	}
+	if st.SessionID != "" {
+		line(i18n.T(lang, "trial.field.session_id", st.SessionID))
+	}
 	if len(st.Args) > 0 {
 		line(i18n.T(lang, "trial.field.args", strings.Join(st.Args, " ")))
 	}
@@ -747,6 +1160,12 @@ func Format(rep Report, lang string) string {
 	}
 	if st.RolledBackAt != "" {
 		line(i18n.T(lang, "trial.field.rolled_back_at", st.RolledBackAt))
+	}
+	if st.AcceptedAt != "" {
+		line(i18n.T(lang, "trial.field.accepted_at", st.AcceptedAt))
+	}
+	if st.ReworkedAt != "" {
+		line(i18n.T(lang, "trial.field.reworked_at", st.ReworkedAt))
 	}
 
 	if len(st.Checks) > 0 {
@@ -802,6 +1221,10 @@ func reportTitleKey(action string) string {
 		return "trial.title.start"
 	case "rollback":
 		return "trial.title.rollback"
+	case "accept":
+		return "trial.title.accept"
+	case "rework":
+		return "trial.title.rework"
 	default:
 		return "trial.title.status"
 	}
@@ -811,7 +1234,7 @@ func phaseLabel(lang, phase string) string {
 	switch phase {
 	case "", phaseNone:
 		return i18n.T(lang, "trial.phase.none")
-	case phaseBuilt, phaseRunning, phaseFailed, phaseRolledBack:
+	case phaseBuilt, phaseRunning, phaseFailed, phaseRolledBack, phaseAccepted, phaseReworked:
 		return i18n.T(lang, "trial.phase."+phase)
 	default:
 		return phase

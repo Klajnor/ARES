@@ -142,7 +142,12 @@ and tests keep the line-based mode.
   session" is chosen (picking a row opens the actions menu; cancelling the picker or the actions menu
   creates a fresh active session, choosing Use session switches with no extra "New session"); in line mode the `--resume` session list is printed
   before a new active session is created, and the created session is printed right after it (`session: <id>
-  - <title>` line). `/sessions new` asks
+  - <title>` line). `ARES_OPEN_SESSION=<id>` at TUI startup (both fullscreen and line modes) opens the given
+  session if it exists and is primary-capable (`IsPrimaryRole`): it becomes the current session, its
+  transcript is loaded in fullscreen, no extra empty session is created, `autoTitle=false`; in line mode the
+  greeting and the `--resume` list show it as the current session. An invalid/foreign/subagent-only id
+  silently falls back to normal startup (fresh active session or `--resume`). This is used by smooth restart
+  to preserve the session (see [evolution.md](evolution.md)). `/sessions new` asks
   confirmation in fullscreen with an active session, clears the transcript and starts a fresh active session
   (`new session: <id> — <title>`); line mode creates a fresh active session and prints it. Empty
   `/session clone`/`/session fork` checks count MESSAGE entries only (`/session name`/`/model`/`/thinking`

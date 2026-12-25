@@ -191,14 +191,21 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 
-	if opts.Resume {
-		// При --resume стартовую сессию не создаём до закрытия пикера:
-		// выбранная сессия не должна соседствовать с лишней пустой.
-		a.cmdSessions("")
-	} else {
-		// Активная сессия создаётся сразу при старте — до первого сообщения,
-		// чтобы /session, /name, /clone, /tree и другие команды работали сразу.
-		a.ensureSession()
+	// ARES_OPEN_SESSION — открыть указанную сессию (плавный перезапуск): как /sessions <id>.
+	opened := false
+	if id := strings.TrimSpace(env[OpenSessionEnv]); id != "" {
+		opened = a.openSessionByID(id)
+	}
+	if !opened {
+		if opts.Resume {
+			// При --resume стартовую сессию не создаём до закрытия пикера:
+			// выбранная сессия не должна соседствовать с лишней пустой.
+			a.cmdSessions("")
+		} else {
+			// Активная сессия создаётся сразу при старте — до первого сообщения,
+			// чтобы /session, /name, /clone, /tree и другие команды работали сразу.
+			a.ensureSession()
+		}
 	}
 	if a.current == nil && a.dlg == nil {
 		a.ensureSession()
@@ -2404,6 +2411,21 @@ func (a *fsApp) onSessionPicked(res DialogResult) {
 		return
 	}
 	a.openSessionActions(res.Value)
+}
+
+// openSessionByID переключает текущую сессию на существующую primary-сессию
+// без сообщения об ошибке; false — сессия не найдена или не primary.
+func (a *fsApp) openSessionByID(id string) bool {
+	found := lookupPrimarySession(a.rt, id)
+	if found == nil {
+		return false
+	}
+	a.current = found
+	a.autoTitle = false
+	a.loadSessionTranscript(found.ID)
+	a.status = a.tr("tui.status.sessionLoaded")
+	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionLoaded", found.ID, found.Title)})
+	return true
 }
 
 // useSession переключает текущую сессию по id (проверка роли, перезагрузка

@@ -236,7 +236,10 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
 `ARES_HOME`, `ARES_DATA_DIR` (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),
 `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_AGENTS_FILE` (путь к `agents.json`; обязан существовать;
 относительный — от каталога настроек), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
-`ARES_PORT`, `ARES_HOST`, `ARES_TUI` (`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`),
+`ARES_PORT`, `ARES_HOST`, `ARES_TUI` (`line`|`full`|`auto`), `ARES_OPEN_SESSION` (id сессии для старта TUI:
+открывает её, если она существует и primary-capable; используется плавным перезапуском; неверный/чужой/
+subagent-id молча откатывает к обычному старту; см. [evolution.md](evolution.md)), `ARES_THEME`
+(`dark`|`light`|`mono`),
 `ARES_QUEUE_MODE` (`queue`|`steer`, по умолчанию `queue`; хранится в `ares.db`, переключается Ctrl+Enter в TUI),
 `ARES_TOOL_EXECUTION` (`parallel` по умолчанию | `sequential`; неизвестное → `parallel`),
 `ARES_STEERING_MODE` / `ARES_FOLLOWUP_MODE` (`one-at-a-time` по умолчанию | `all` — режим опроса очередей

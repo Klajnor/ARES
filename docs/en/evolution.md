@@ -55,6 +55,52 @@ Trial run of a new build: `ares trial status|build|start|rollback` (or the `self
 the trial binary `bin/ares-trial(.exe)` with provenance and health-checks it (`--version`, `doctor --json`),
 `start` launches it as a separate process in a new console window, `rollback` stops the process and removes the
 trial binary. The production binary `bin/ares(.exe)` is never touched; state lives in `bin/ares-trial.json`.
+State fields now include `session_id` (recorded by `self_trial` `build`/`start` from the tool session),
+`accepted_at` and `reworked_at`; phases are `built`, `running`, `failed`, `rolled_back`, `accepted` and
+`reworked` (plus `none` when no file), and `Format`/`status` show them.
+
+Core accept/rework/cleanup actions (`trial.Accept`, `trial.Rework`, `trial.Cleanup`; not yet exposed as
+`ares trial` subcommands or TUI dialogs — the CLI still has `status|build|start|rollback`):
+- `Accept(ctx, rootDir)`: idempotent for phase `accepted`; requires phase `built` or `running` (otherwise
+  `trial.error.not_trial`). If no branch is recorded (empty/`main`/`master`), it adds note
+  `trial.note.no_branch`, skips all git steps and still rebuilds the production binary. Otherwise it requires
+  a git repository, a `main` (or `master`) branch and a clean worktree (`git status --porcelain`), runs
+  `git checkout main`; before merging it verifies that the evolution branch tip still equals the commit
+  recorded at trial build (`state.commit`) — if the branch moved, it fails with the localized
+  `trial.error.branchMoved` ("rebuild the trial") without merging; git remote/`rev-parse` errors propagate
+  as `trial.error.git` (not silently treated as no remote), and `merge-base --is-ancestor` errors include
+  git stderr; if the evolution branch is not an ancestor of main it pushes the branch to `origin`
+  first when the remote exists (a push failure aborts before merge), then `git merge --no-ff -m "merge:
+  evolution branch <branch>" <branch>` (a merge failure runs `git merge --abort` and returns an error), then
+  pushes main when `origin` exists (a push-main failure returns an error with note
+  `trial.note.local_merge_kept` — the local merge is kept, no rebuild). If the branch is already merged it
+  adds note `trial.note.already_merged` and re-pushes main when `origin` exists. Finally it rebuilds the
+  production binary `bin/ares(.exe)` (build to `bin/ares.new`, verify `--version`, then `updater.ReplaceFile`;
+  the old binary stays untouched until the new one is verified), sets phase `accepted`, `accepted_at`,
+  `PID=0`, clears args/error and returns localized notes. Errors: `not_trial`, `not_git`, `no_main`, `dirty`,
+  `git`, `build`, `replace`, `branchMoved`; error details and returned errors are sanitized with
+  `security.Redact` + `security.MaskURLs`. Starting a new build cycle (and a failed build) resets the
+  timestamps `accepted_at`, `reworked_at` and `rolled_back_at`.
+- `Rework(ctx, rootDir)`: never kills its own PID (it may be called from the trial ARES itself); keeps
+  `session_id` and `branch`; removes the trial binary only when the current executable is not the trial binary
+  and the recorded PID is not alive (otherwise note `trial.note.trial_kept`); sets phase `reworked`,
+  `reworked_at`, `PID=0`; idempotent for `reworked`.
+- `Cleanup(rootDir)`: called at startup of the production binary (CLI `runTUI` before the TUI starts); no-op
+  when running from the trial binary, phases `built`/`running`/`none`, or the recorded PID is alive; for
+  phases `accepted`/`reworked`/`rolled_back`/`failed` it removes the trial binary and the state file (the
+  state is kept if the binary is still locked) and returns whether the binary was removed.
+
+Smooth restart (`internal/restart`): `Request{Executable, Args, Env, Dir}`; `Launch` on Windows spawns the new
+process in the same console with inherited stdin/stdout/stderr, directory and env (the caller exits), on Unix
+replaces the current process in-place via `syscall.Exec`. The TUI records a pending restart via
+`tui.RequestRestart`/`ConsumeRestart` (`BuildRestartRequest` builds the request with the same args/cwd/env);
+after the TUI returns (terminal restored) the CLI `runTUI` consumes the pending request and launches it
+(`restartLaunch`, default `restart.Launch`); a launch failure prints the localized `cli.error.restart` and
+exits 1, success exits 0. `ARES_OPEN_SESSION=<session id>` (also set by the restart request): TUI startup
+(fullscreen and line modes) opens that session if it exists and is primary-capable (`IsPrimaryRole`) —
+transcript loaded, no extra empty session, `autoTitle=false`; in line mode it is opened before the greeting
+and the `--resume` list, so both show it as the current session (then `tui.sessionLoaded` is printed); an
+unknown/foreign/subagent-only id silently falls back to normal startup.
 Rebuild readiness: ARES sources — `~/.ares/src` (`ARES_SRC_DIR`), Go SDK — `~/.ares/go` (version not lower
 than the `go` directive in `go.mod`). Checking and preparing: the `evolution_setup` tool (`status` /
 `install`), `ares setup-src`, `ares setup-go`, `ares doctor`. On the first evolution request the agent checks

@@ -5,6 +5,132 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-26 — Ядро trial accept/rework/cleanup, плавный перезапуск и `ARES_OPEN_SESSION`
+## 2026-12-26 — Trial accept/rework/cleanup core, smooth restart and `ARES_OPEN_SESSION`
+
+### Русский
+- **Состояние пробного запуска** (`internal/trial/trial.go`): новые поля `session_id` (записывается
+  `self_trial` `build`/`start` из `ToolContext.SessionID`; пустой id в следующей сборке не затирает
+  сохранённый), `accepted_at`, `reworked_at`; фазы `accepted`, `reworked`; `Format`/`status` показывают их
+  и локализованные заметки. Команды `ares trial` по-прежнему `status|build|start|rollback`.
+- **Основные действия** (Go API; пока не подкоманды CLI и не диалоги TUI):
+  `trial.Accept(ctx, rootDir)` — идемпотентен для `accepted`, требует `built`/`running`
+  (`trial.error.not_trial`); пустая/`main`/`master` ветка → заметка `no_branch`, git пропускается, но
+  рабочий бинарник пересобирается; иначе нужны git-репозиторий, `main`/`master`, чистое дерево
+  (`git status --porcelain`), `git checkout main`; если ветка не предок main — push ветки в `origin` при
+  наличии remote (ошибка push прерывает до merge) → `git merge --no-ff -m "merge: evolution branch
+  <branch>" <branch>` (ошибка → `git merge --abort`) → push main (ошибка push main → ошибка и заметка
+  `local_merge_kept`, локальный merge сохранён, без пересборки); уже влита → заметка `already_merged` и
+  повторный push main при наличии remote; затем пересборка `bin/ares(.exe)` через `bin/ares.new`,
+  проверку `--version` и `updater.ReplaceFile` (старый бинарник не трогается до проверки), фаза
+  `accepted`, `accepted_at`, `PID=0`; ошибки `not_trial`, `not_git`, `no_main`, `dirty`, `git`, `build`,
+  `replace`. `trial.Rework(ctx, rootDir)` — не убивает собственный PID (может вызываться из тестового
+  АРЭС), сохраняет `session_id`/ветку, удаляет тестовый бинарник только если запуск не из него и
+  записанный PID не жив (иначе заметка `trial_kept`), фаза `reworked`, `reworked_at`, `PID=0`.
+  `trial.Cleanup(rootDir)` вызывается на старте рабочего TUI (`runTUI` → `startupCleanup`) и удаляет
+  тестовый бинарник и состояние только для завершённых фаз `accepted`/`reworked`/`rolled_back`/`failed`
+  (не трогает запуск из тестового бинарника, активные `built`/`running` и живой PID; состояние остаётся,
+  если бинарник занят).
+- **Плавный перезапуск** (`internal/restart`): `Request{Executable, Args, Env, Dir}`; `Launch` на Windows
+  запускает дочерний процесс в той же консоли с наследованием stdin/stdout/stderr, каталога и env
+  (вызывающий завершается), на Unix — `syscall.Exec` с заменой процесса на месте. TUI (`restart.go`):
+  `RequestRestart`/`ConsumeRestart` (мьютекс, get-and-clear), `BuildRestartRequest` (текущий exe/args/cwd/env
+  и `ARES_OPEN_SESSION`), `lookupPrimarySession`; CLI `runTUI` после выхода TUI (терминал восстановлен)
+  через `finishTUI` забирает запрос и запускает его (`restartLaunch`, по умолчанию `restart.Launch`);
+  ошибка → локализованная `cli.error.restart`, exit 1; успех → exit 0.
+- **`ARES_OPEN_SESSION`**: новая переменная окружения; старт TUI (полноэкранный и построчный режимы)
+  открывает указанный id сессии, если она существует и primary-capable (`IsPrimaryRole`) — транскрипт
+  загружается, лишняя пустая сессия не создаётся, `autoTitle=false`; неизвестный/чужой/subagent-овый id
+  молча откатывает к обычному старту. Переменная добавлена в `.env.example` и списки env в `readme.md`.
+- **Тесты**: `internal/trial/accept_test.go` (Accept/Rework/Cleanup/SessionID/Format на временных git-репо
+  с bare remote и инъекциями), `internal/restart/restart_test.go`, TUI `restart_test.go`
+  (`TestBuildRestartRequest`, `TestRequestRestartConsume`, `TestLineOpenSessionFromEnv`,
+  `TestFullscreenOpenSessionFromEnv`), CLI `restart_test.go` (`TestFinishTUILaunchesRestart`,
+  `TestStartupCleanupRemovesAcceptedAndKeepsRunning`), `internal/tools/builtin/trial_test.go`
+  `TestSelfTrialToolRecordsSessionID`; стабилизирован флейки `workspace_test.go` `TestUsageStatsTool`
+  (убрана голая проверка `strings.Contains(out, "1998")`, из-за которой падал CI v0.0.0.34; теперь
+  JSON-проверки `ByModel["other-model"] == nil` и точных `"total_tokens":1998`/`"duration_ms":999`).
+- **Документация**: `docs/en|ru/evolution.md`, `docs/en|ru/cli-rpc.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `readme.md`, `AGENTS.md`, `.env.example`.
+- **Пост-ревью**: `Accept` перед merge проверяет, что вершина ветки эволюции всё ещё равна `state.commit`
+  (коммиту сборки пробной версии); если ветка ушла — новая локализованная ошибка
+  `trial.error.branchMoved` («пересоберите пробную сборку») без merge/пересборки (уже влитая ветка
+  проверку коммита не делает, `already_merged`). Детали ошибок (`ErrorDetail`) и возвращаемые ошибки
+  санитизируются `security.Redact` + `security.MaskURLs` (включая stderr git, вывод build/doctor);
+  ошибки `git remote` и `rev-parse` передаются как `trial.error.git` и не трактуются молча как отсутствие
+  remote; ошибки `merge-base --is-ancestor` включают stderr git. Новый цикл сборки (`Build`, включая
+  неудачную сборку) сбрасывает `accepted_at`/`reworked_at`/`rolled_back_at`. В построчном TUI
+  `ARES_OPEN_SESSION` открывается до приветствия и списка `--resume`, поэтому оба показывают сессию
+  текущей (строка `tui.sessionLoaded` печатается после списка); неверный/чужой/subagent id откатывает к
+  обычному старту. Тесты: новые `TestAcceptRejectsMovedBranch`,
+  `TestAcceptAlreadyMergedIgnoresStaleCommit`, `TestAcceptGitErrorMasksURLUserinfo`,
+  `TestAcceptIsAncestorErrorIncludesStderr`, `TestAcceptGitHelperErrorsPropagate`,
+  `TestBuildResetsStaleCompletionTimestamps`; Windows-тесты `launch_windows_test.go`
+  (`TestLaunchReturnsPromptly`, `TestLaunchPassesDirEnvArgs`); subagent-fallback проверки в TUI
+  (`TestFullscreenOpenSessionSubagentFallsBack`, подтест `subagent session falls back` в
+  `TestLineOpenSessionFromEnv`); доки синхронизированы.
+
+### English
+- **Trial state** (`internal/trial/trial.go`): new fields `session_id` (recorded by `self_trial` `build`/
+  `start` from `ToolContext.SessionID`; an empty id in a later build does not overwrite it), `accepted_at`,
+  `reworked_at`; phases `accepted`, `reworked`; `Format`/`status` show them and localized notes. `ares trial`
+  commands remain `status|build|start|rollback`.
+- **Core actions** (Go API; not yet CLI subcommands or TUI dialogs): `trial.Accept(ctx, rootDir)` —
+  idempotent for `accepted`, requires `built`/`running` (`trial.error.not_trial`); empty/`main`/`master`
+  branch → note `no_branch`, git skipped, production still rebuilt; otherwise requires a git repo,
+  `main`/`master`, clean worktree (`git status --porcelain`), `git checkout main`; if the branch is not an
+  ancestor of main: push branch to `origin` when remote exists (push failure aborts before merge) →
+  `git merge --no-ff -m "merge: evolution branch <branch>" <branch>` (failure → `git merge --abort`) → push
+  main (push-main failure → error + note `local_merge_kept`, local merge kept, no rebuild); already merged →
+  note `already_merged` and re-push main when remote exists; then rebuild `bin/ares(.exe)` via
+  `bin/ares.new`, `--version` check and `updater.ReplaceFile` (old binary untouched until verified), phase
+  `accepted`, `accepted_at`, `PID=0`; errors `not_trial`, `not_git`, `no_main`, `dirty`, `git`, `build`,
+  `replace`. `trial.Rework(ctx, rootDir)` — never kills its own PID (may be called from the trial ARES),
+  keeps `session_id`/branch, removes the trial binary only when not running from it and the recorded PID is
+  not alive (else note `trial_kept`), phase `reworked`, `reworked_at`, `PID=0`. `trial.Cleanup(rootDir)` is
+  called at production TUI startup (`runTUI` → `startupCleanup`) and removes the trial binary/state only for
+  finished phases `accepted`/`reworked`/`rolled_back`/`failed` (does not touch running from the trial binary,
+  active `built`/`running`, or a live PID; state is kept if the binary is locked).
+- **Smooth restart** (`internal/restart`): `Request{Executable, Args, Env, Dir}`; `Launch` on Windows spawns
+  the child in the same console with inherited stdin/stdout/stderr, directory and env (caller exits), on
+  Unix `syscall.Exec` replaces the process in-place. TUI (`restart.go`): `RequestRestart`/`ConsumeRestart`
+  (mutex, get-and-clear), `BuildRestartRequest` (current exe/args/cwd/env and `ARES_OPEN_SESSION`),
+  `lookupPrimarySession`; CLI `runTUI` after TUI exits (terminal restored) consumes and launches the request
+  via `finishTUI` (`restartLaunch`, default `restart.Launch`); failure → localized `cli.error.restart`,
+  exit 1; success → exit 0.
+- **`ARES_OPEN_SESSION`**: new environment variable; TUI startup (fullscreen and line modes) opens the given
+  session id if it exists and is primary-capable (`IsPrimaryRole`) — transcript loaded, no extra empty
+  session, `autoTitle=false`; unknown/foreign/subagent-only id silently falls back to normal startup. Added
+  to `.env.example` and the env lists in `readme.md`.
+- **Tests**: `internal/trial/accept_test.go` (Accept/Rework/Cleanup/SessionID/Format on temp git repos with a
+  bare remote and injected hooks), `internal/restart/restart_test.go`, TUI `restart_test.go`
+  (`TestBuildRestartRequest`, `TestRequestRestartConsume`, `TestLineOpenSessionFromEnv`,
+  `TestFullscreenOpenSessionFromEnv`), CLI `restart_test.go` (`TestFinishTUILaunchesRestart`,
+  `TestStartupCleanupRemovesAcceptedAndKeepsRunning`), `internal/tools/builtin/trial_test.go`
+  `TestSelfTrialToolRecordsSessionID`; stabilized flaky `workspace_test.go` `TestUsageStatsTool` (removed the
+  bare `strings.Contains(out, "1998")` check that broke CI v0.0.0.34; now JSON-aware checks
+  `ByModel["other-model"] == nil` and exact `"total_tokens":1998`/`"duration_ms":999` absence).
+- **Docs**: `docs/en|ru/evolution.md`, `docs/en|ru/cli-rpc.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `readme.md`, `AGENTS.md`, `.env.example`.
+- **Post-review**: `Accept` verifies before merging that the evolution branch tip still equals
+  `state.commit` (the commit recorded at trial build); if the branch moved it fails with the new localized
+  `trial.error.branchMoved` ("rebuild the trial") without merging/rebuilding (an already merged branch
+  skips the commit check, `already_merged`). Error details (`ErrorDetail`) and returned errors are sanitized
+  with `security.Redact` + `security.MaskURLs` (including git stderr and build/doctor output); `git remote`
+  and `rev-parse` errors propagate as `trial.error.git` and are not silently treated as no remote;
+  `merge-base --is-ancestor` errors include git stderr. A new build cycle (`Build`, including a failed
+  build) resets `accepted_at`/`reworked_at`/`rolled_back_at`. In the line-mode TUI `ARES_OPEN_SESSION` is
+  opened before the greeting and the `--resume` list, so both show the session as current (`tui.sessionLoaded`
+  is printed after the list); an invalid/foreign/subagent id falls back to normal startup. Tests: new
+  `TestAcceptRejectsMovedBranch`, `TestAcceptAlreadyMergedIgnoresStaleCommit`,
+  `TestAcceptGitErrorMasksURLUserinfo`, `TestAcceptIsAncestorErrorIncludesStderr`,
+  `TestAcceptGitHelperErrorsPropagate`, `TestBuildResetsStaleCompletionTimestamps`; Windows tests
+  `launch_windows_test.go` (`TestLaunchReturnsPromptly`, `TestLaunchPassesDirEnvArgs`); subagent-fallback
+  checks in TUI (`TestFullscreenOpenSessionSubagentFallsBack`, subtest `subagent session falls back` in
+  `TestLineOpenSessionFromEnv`); docs synced.
+
+---
+
 ## 2026-12-26 — Инструмент `self_config`: самоперенастройка АРЭС с валидацией и проверкой моделей
 ## 2026-12-26 — `self_config` tool: ARES self-reconfiguration with validation and model health probe
 

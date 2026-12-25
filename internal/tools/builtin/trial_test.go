@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"ares/internal/tools"
+	"ares/internal/trial"
 )
 
 func TestSelfTrialToolRegistered(t *testing.T) {
@@ -111,5 +112,52 @@ func TestTrialStartArgs(t *testing.T) {
 				t.Errorf("trialStartArgs(%v, %q) = %v, want %v", tc.args, tc.ws, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestSelfTrialToolRecordsSessionID: self_trial build записывает SessionID из
+// ToolContext в состояние пробного запуска (минимальный модуль собирается go).
+func TestSelfTrialToolRecordsSessionID(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"go.mod": "module ares\n\ngo 1.27\n",
+		"cmd/ares/main.go": `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+)
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		fmt.Println("ARES")
+		fmt.Println("Version: test")
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "doctor" {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"version": "test"})
+		return
+	}
+}
+`,
+	}
+	for rel, content := range files {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tool := findTool(t, SelfTools(), "self_trial")
+	ctx := tools.ToolContext{RootDir: root, WorkspaceDir: root, SessionID: "ses_tool"}
+	out, err := tool.Execute(context.Background(), map[string]any{"action": "build"}, ctx)
+	if err != nil {
+		t.Fatalf("self_trial build: %v\nout: %s", err, out)
+	}
+	if loaded := trial.LoadState(root); loaded.SessionID != "ses_tool" {
+		t.Errorf("SessionID в состоянии = %q, ожидалось ses_tool", loaded.SessionID)
 	}
 }

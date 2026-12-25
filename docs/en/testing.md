@@ -630,6 +630,50 @@ picker as `/sessions`, app stays usable), `TestLineResumeFlagPrintsSessionList` 
 list and hint before the startup session, same output as `/sessions`), `TestLineResumeFlagNoSessions`
 (same as `/sessions` with no sessions).
 
+Trial accept/rework/cleanup, smooth restart and open-session env: `internal/trial/accept_test.go` (temp git
+repos + bare remote + injected hooks): `TestBuildWithOptionsRecordsSessionID` (`BuildWithOptions` saves
+`SessionID`, empty id in a later build does not overwrite it, `Start` passes `SessionID`),
+`TestAcceptMergesPushesAndRebuilds` (merge, pushes branch + main, rebuild called, state `accepted` +
+`AcceptedAt` + `PID=0`, idempotent second Accept does not rebuild), `TestAcceptNoRemoteSkipsPush`,
+`TestAcceptAlreadyMergedNoDuplicateMerge` (`already_merged` + `no_remote` notes),
+`TestAcceptDirtyTreeAborts`, `TestAcceptMergeConflictAbortsMerge` (`merge --abort`, phase unchanged),
+`TestAcceptPushBranchFailureAbortsBeforeMerge`, `TestAcceptPushMainFailureKeepsLocalMergeAndRetrySucceeds`
+(`local_merge_kept`, retry sees `already_merged` + `pushed` and completes),
+`TestAcceptNoBranchSkipsGit` (empty/main/master branch notes `no_branch`, still rebuilds),
+`TestAcceptRequiresTrial` (invalid phases error; outside git repo error), `TestAcceptDefaultBuildProduction`,
+`TestAcceptBuildFailureKeepsOldProduction` (failed `--version` keeps old production, phase unchanged),
+`TestReworkFromTrialProcessKeepsBinary` (running from trial exe keeps binary, note `trial_kept`),
+`TestReworkFromOtherProcessRemovesBinary`, `TestReworkRequiresTrial`,
+`TestCleanupRemovesStaleTrialOnlyForProduction` (only finished phases from production, live PID/trial exe/
+active phases kept), `TestFormatAcceptedAndReworked` (localized fields/phases/notes),
+`TestAcceptRejectsMovedBranch` (branch tip moved after trial build → `trial.error.branchMoved` with branch
+and commit details, no merge/build, phase unchanged), `TestAcceptAlreadyMergedIgnoresStaleCommit`
+(already-merged branch skips the commit-tip check and rebuilds),
+`TestAcceptGitErrorMasksURLUserinfo` (URL userinfo in git push stderr masked in both error and
+`ErrorDetail`), `TestAcceptIsAncestorErrorIncludesStderr` (`merge-base --is-ancestor` failure includes git
+stderr), `TestAcceptGitHelperErrorsPropagate` (`rev-parse --abbrev-ref HEAD` and `git remote` errors
+propagate as `trial.error.git` details; a remote error is not treated as `no_remote`),
+`TestBuildResetsStaleCompletionTimestamps` (a new `build` and a failed build clear `accepted_at`,
+`reworked_at`, `rolled_back_at`); `internal/restart/restart_test.go` (`TestLaunchMissingExecutableFails`,
+`TestOpenSessionEnvValue`) and `internal/restart/launch_windows_test.go` (Windows-only:
+`TestLaunchReturnsPromptly` — successful `cmd /c exit 0` Launch returns nil promptly without hanging;
+`TestLaunchPassesDirEnvArgs` — the child receives Dir/Env/Args and writes the marker file); TUI
+`internal/interfaces/tui/restart_test.go` (`TestBuildRestartRequest` — exe/args/env, `ARES_OPEN_SESSION` set
+or removed, `BuildRestartRequest` empty exe fallback; `TestRequestRestartConsume` — set/get-and-clear;
+`TestLineOpenSessionFromEnv` — valid primary session opens, no extra session, greeting shows it current;
+subtests "invalid session falls back" and "subagent session falls back" (worker id ignored, new primary
+session created); `TestFullscreenOpenSessionFromEnv` — transcript loaded, only existing session remains;
+`TestFullscreenOpenSessionSubagentFallsBack` — worker id ignored, new primary session); CLI
+`internal/cli/restart_test.go`
+(`TestFinishTUILaunchesRestart` — no request keeps exit code, pending request launches and returns 0,
+launch error prints localized error and returns 1; `TestStartupCleanupRemovesAcceptedAndKeepsRunning`);
+`internal/tools/builtin/trial_test.go` `TestSelfTrialToolRecordsSessionID` (`self_trial` `build` records
+`ToolContext.SessionID` into the trial state). Flaky test stabilization:
+`internal/tools/builtin/workspace_test.go` `TestUsageStatsTool` no longer uses a bare
+`strings.Contains(out, "1998")` check (random hex session IDs could contain it and broke CI on v0.0.0.34);
+it now checks JSON fields (`ByModel["other-model"] == nil`, precise `"total_tokens":1998`/`"duration_ms":999`
+absence).
+
 Self-update from GitHub releases: `internal/updater/updater_test.go` `TestParseVersion` (v/V prefix, 2–4
 numeric components zero-padded, rejects `dev`/empty/`v1`/non-numeric/more than 4 parts), `TestIsNewer`
 (numeric compare incl. `v0.0.0.9` < `v0.0.0.10`, equal/older false, dev/empty/unparseable false),

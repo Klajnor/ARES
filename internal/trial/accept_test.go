@@ -1,0 +1,1018 @@
+package trial
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"ares/internal/selfupdate"
+)
+
+// ---------------------------------------------------------------- git-помощники
+
+func gitTest(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// initRepoWithEvolution создаёт репозиторий: main с базовым коммитом и ветка
+// evolution/x с изменением file.txt (bin/ в .gitignore). Возвращает root.
+func initRepoWithEvolution(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	gitTest(t, root, "init", "-b", "main")
+	gitTest(t, root, "config", "user.name", "ARES Test")
+	gitTest(t, root, "config", "user.email", "ares-test@localhost")
+	gitTest(t, root, "config", "core.autocrlf", "false")
+	writeTestFile(t, filepath.Join(root, ".gitignore"), "bin/\n")
+	writeTestFile(t, filepath.Join(root, "file.txt"), "base\n")
+	gitTest(t, root, "add", "-A")
+	gitTest(t, root, "commit", "-m", "init")
+	gitTest(t, root, "checkout", "-b", "evolution/x")
+	writeTestFile(t, filepath.Join(root, "file.txt"), "changed\n")
+	gitTest(t, root, "add", "-A")
+	gitTest(t, root, "commit", "-m", "evolution change")
+	return root
+}
+
+func initBareRemote(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	gitTest(t, dir, "init", "--bare")
+	return dir
+}
+
+func seedTrial(t *testing.T, root, branch, phase string, pid int) {
+	t.Helper()
+	seedTrialWithCommit(t, root, branch, phase, pid, "")
+}
+
+// seedTrialWithCommit сеет состояние пробного запуска; пустой commit — взять
+// реальный HEAD ветки из git (если ветка есть), иначе "abc123".
+func seedTrialWithCommit(t *testing.T, root, branch, phase string, pid int, commit string) {
+	t.Helper()
+	if commit == "" {
+		commit = "abc123"
+		if branch != "" {
+			cmd := exec.Command("git", "-C", root, "rev-parse", branch)
+			if out, err := cmd.Output(); err == nil {
+				if got := strings.TrimSpace(string(out)); got != "" {
+					commit = got
+				}
+			}
+		}
+	}
+	trial := trialPath(root)
+	writeTestFile(t, trial, "trial binary")
+	writeTestFile(t, productionPath(root), "PRODUCTION OLD")
+	if err := saveState(root, State{
+		Phase: phase, TrialPath: trial, ProductionPath: productionPath(root),
+		Version: "test", Commit: commit, Branch: branch, SessionID: "ses_1",
+		PID: pid, Args: []string{"tui"},
+	}); err != nil {
+		t.Fatalf("saveState: %v", err)
+	}
+}
+
+func stubBuildProduction(t *testing.T, fn func(ctx context.Context, rootDir string) error) {
+	t.Helper()
+	orig := buildProduction
+	buildProduction = fn
+	t.Cleanup(func() { buildProduction = orig })
+}
+
+func hasNote(rep Report, key string) bool {
+	for _, n := range rep.Notes {
+		if n == key {
+			return true
+		}
+	}
+	return false
+}
+
+func gitStatusClean(t *testing.T, root string) bool {
+	t.Helper()
+	return strings.TrimSpace(gitTest(t, root, "status", "--porcelain")) == ""
+}
+
+func commitCount(t *testing.T, root, ref string) string {
+	t.Helper()
+	return gitTest(t, root, "rev-list", "--count", ref)
+}
+
+// ---------------------------------------------------------------- SessionID
+
+func TestBuildWithOptionsRecordsSessionID(t *testing.T) {
+	root := t.TempDir()
+	setupBuildEnv(t, fakeGoOpts{})
+	stubProcessAlive(t, func(int) bool { return false })
+
+	rep, err := BuildWithOptions(context.Background(), root, BuildOptions{SessionID: "ses_build"})
+	if err != nil {
+		t.Fatalf("BuildWithOptions: %v", err)
+	}
+	if rep.State.SessionID != "ses_build" {
+		t.Errorf("SessionID = %q, ожидалось ses_build", rep.State.SessionID)
+	}
+	if loaded := LoadState(root); loaded.SessionID != "ses_build" {
+		t.Errorf("сохранённый SessionID = %q", loaded.SessionID)
+	}
+	// Пустой SessionID в следующей сборке не затирает сохранённый.
+	if _, err := Build(context.Background(), root); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if loaded := LoadState(root); loaded.SessionID != "ses_build" {
+		t.Errorf("SessionID затёрт: %q", loaded.SessionID)
+	}
+
+	// Start передаёт SessionID в состояние.
+	stubSleep(t)
+	stubSpawnDetached(t, func(string, []string, string) (int, error) { return 777, nil })
+	stubProcessAlive(t, func(pid int) bool { return pid == 777 })
+	stubKillPID(t, func(int) error { t.Error("killPID не должен вызываться"); return nil })
+	srep, serr := Start(context.Background(), root, StartOptions{SessionID: "ses_start"})
+	if serr != nil {
+		t.Fatalf("Start: %v", serr)
+	}
+	if srep.State.SessionID != "ses_start" {
+		t.Errorf("Start SessionID = %q, ожидалось ses_start", srep.State.SessionID)
+	}
+}
+
+// ---------------------------------------------------------------- Accept
+
+func TestAcceptMergesPushesAndRebuilds(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	remote := initBareRemote(t)
+	gitTest(t, root, "remote", "add", "origin", remote)
+	seedTrial(t, root, "evolution/x", phaseRunning, 0)
+	stubExecutable(t, func() (string, error) { return productionPath(root), nil })
+	stubProcessAlive(t, func(int) bool { return false })
+	stubNow(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+	buildCalls := 0
+	stubBuildProduction(t, func(_ context.Context, rootDir string) error {
+		buildCalls++
+		writeTestFile(t, productionPath(rootDir), "PRODUCTION V2")
+		return nil
+	})
+
+	rep, err := Accept(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Accept: %v", err)
+	}
+	if !rep.OK || rep.Action != "accept" || rep.Phase != phaseAccepted {
+		t.Errorf("report: ok=%v action=%q phase=%q", rep.OK, rep.Action, rep.Phase)
+	}
+	if buildCalls != 1 {
+		t.Errorf("buildCalls = %d, ожидался 1", buildCalls)
+	}
+	if rep.State.AcceptedAt == "" || rep.State.PID != 0 || rep.State.SessionID != "ses_1" {
+		t.Errorf("state: %+v", rep.State)
+	}
+	for _, want := range []string{"trial.note.merged", "trial.note.pushed", "trial.note.accepted"} {
+		if !hasNote(rep, want) {
+			t.Errorf("нет заметки %q: %v", want, rep.Notes)
+		}
+	}
+	if hasNote(rep, "trial.note.local_merge_kept") {
+		t.Errorf("неожиданная заметка local_merge_kept: %v", rep.Notes)
+	}
+	// main содержит изменение ветки и merge-коммит, рабочее дерево чистое.
+	if got := gitTest(t, root, "rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
+		t.Errorf("HEAD = %q, ожидалась main", got)
+	}
+	if got, rerr := os.ReadFile(filepath.Join(root, "file.txt")); rerr != nil || strings.TrimSpace(string(got)) != "changed" {
+		t.Errorf("file.txt = %q, err=%v", got, rerr)
+	}
+	if !gitStatusClean(t, root) {
+		t.Error("рабочее дерево грязное после Accept")
+	}
+	localHead := gitTest(t, root, "rev-parse", "HEAD")
+	remoteMain := gitTest(t, remote, "rev-parse", "refs/heads/main")
+	if localHead != remoteMain {
+		t.Errorf("remote main = %s, локальный = %s", remoteMain, localHead)
+	}
+	remoteBranch := gitTest(t, remote, "rev-parse", "refs/heads/evolution/x")
+	if remoteBranch == "" {
+		t.Error("ветка эволюции не запушена в origin")
+	}
+	if got, _ := os.ReadFile(productionPath(root)); string(got) != "PRODUCTION V2" {
+		t.Errorf("рабочий бинарник = %q, ожидался PRODUCTION V2", got)
+	}
+	if loaded := LoadState(root); loaded.Phase != phaseAccepted || loaded.AcceptedAt == "" {
+		t.Errorf("состояние: %+v", loaded)
+	}
+
+	// Идемпотентность: повторный Accept не пересобирает и не мерджит.
+	rep2, err2 := Accept(context.Background(), root)
+	if err2 != nil || !rep2.OK || rep2.Phase != phaseAccepted {
+		t.Fatalf("повторный Accept: ok=%v phase=%q err=%v", rep2.OK, rep2.Phase, err2)
+	}
+	if buildCalls != 1 {
+		t.Errorf("повторный Accept вызвал сборку: buildCalls=%d", buildCalls)
+	}
+}
+
+func TestAcceptNoRemoteSkipsPush(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	stubExecutable(t, func() (string, error) { return productionPath(root), nil })
+	built := false
+	stubBuildProduction(t, func(_ context.Context, rootDir string) error {
+		built = true
+		writeTestFile(t, productionPath(rootDir), "PRODUCTION V2")
+		return nil
+	})
+	stubNow(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+
+	rep, err := Accept(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Accept: %v", err)
+	}
+	if !rep.OK || rep.Phase != phaseAccepted {
+		t.Errorf("report: ok=%v phase=%q", rep.OK, rep.Phase)
+	}
+	if !built {
+		t.Error("buildProduction не вызван")
+	}
+	if !hasNote(rep, "trial.note.merged") || !hasNote(rep, "trial.note.no_remote") {
+		t.Errorf("заметки: %v", rep.Notes)
+	}
+	if hasNote(rep, "trial.note.pushed") {
+		t.Errorf("без remote не должно быть заметки pushed: %v", rep.Notes)
+	}
+	if strings.TrimSpace(gitTest(t, root, "merge-base", "--is-ancestor", "evolution/x", "main")) != "" {
+		t.Error("неожиданный вывод merge-base")
+	}
+}
+
+func TestAcceptAlreadyMergedNoDuplicateMerge(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	gitTest(t, root, "checkout", "main")
+	gitTest(t, root, "merge", "--no-ff", "-m", "merge: evolution branch evolution/x", "evolution/x")
+	before := commitCount(t, root, "HEAD")
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	stubExecutable(t, func() (string, error) { return productionPath(root), nil })
+	built := false
+	stubBuildProduction(t, func(_ context.Context, rootDir string) error {
+		built = true
+		writeTestFile(t, productionPath(rootDir), "PRODUCTION V2")
+		return nil
+	})
+
+	rep, err := Accept(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Accept: %v", err)
+	}
+	if !rep.OK || rep.Phase != phaseAccepted || !built {
+		t.Errorf("report: ok=%v phase=%q built=%v", rep.OK, rep.Phase, built)
+	}
+	if !hasNote(rep, "trial.note.already_merged") || !hasNote(rep, "trial.note.no_remote") {
+		t.Errorf("заметки: %v", rep.Notes)
+	}
+	if hasNote(rep, "trial.note.merged") {
+		t.Errorf("повторный merge не должен выполняться: %v", rep.Notes)
+	}
+	if after := commitCount(t, root, "HEAD"); after != before {
+		t.Errorf("число коммитов main изменилось: %s → %s", before, after)
+	}
+}
+
+func TestAcceptDirtyTreeAborts(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	gitTest(t, root, "checkout", "main")
+	before := gitTest(t, root, "rev-parse", "HEAD")
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	writeTestFile(t, filepath.Join(root, "dirty.txt"), "uncommitted\n")
+	stubBuildProduction(t, func(context.Context, string) error {
+		t.Error("buildProduction не должен вызываться при грязном дереве")
+		return nil
+	})
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil {
+		t.Fatal("Accept вернул nil-ошибку при грязном дереве")
+	}
+	if rep.OK || rep.Phase != phaseBuilt {
+		t.Errorf("report: ok=%v phase=%q", rep.OK, rep.Phase)
+	}
+	if loaded := LoadState(root); loaded.Phase != phaseBuilt || loaded.AcceptedAt != "" {
+		t.Errorf("состояние изменилось: %+v", loaded)
+	}
+	if got := gitTest(t, root, "rev-parse", "HEAD"); got != before {
+		t.Errorf("HEAD изменился: %s → %s", before, got)
+	}
+	if got, _ := os.ReadFile(productionPath(root)); string(got) != "PRODUCTION OLD" {
+		t.Errorf("рабочий бинарник изменён: %q", got)
+	}
+}
+
+func TestAcceptMergeConflictAbortsMerge(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	gitTest(t, root, "checkout", "main")
+	writeTestFile(t, filepath.Join(root, "file.txt"), "main-edit\n")
+	gitTest(t, root, "add", "-A")
+	gitTest(t, root, "commit", "-m", "main edit")
+	before := gitTest(t, root, "rev-parse", "HEAD")
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	stubBuildProduction(t, func(context.Context, string) error {
+		t.Error("buildProduction не должен вызываться при конфликте merge")
+		return nil
+	})
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil {
+		t.Fatal("Accept вернул nil-ошибку при конфликте merge")
+	}
+	if rep.OK || rep.Phase != phaseBuilt || rep.ErrorDetail == "" {
+		t.Errorf("report: ok=%v phase=%q err=%q", rep.OK, rep.Phase, rep.ErrorDetail)
+	}
+	if got := gitTest(t, root, "rev-parse", "HEAD"); got != before {
+		t.Errorf("HEAD изменился после неудачного merge: %s → %s", before, got)
+	}
+	if !gitStatusClean(t, root) {
+		t.Errorf("merge не отменён (грязное дерево):\n%s", gitTest(t, root, "status", "--porcelain"))
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "file.txt")); strings.TrimSpace(string(got)) != "main-edit" {
+		t.Errorf("file.txt = %q, ожидалось main-edit", got)
+	}
+	if loaded := LoadState(root); loaded.Phase != phaseBuilt {
+		t.Errorf("состояние изменилось: %+v", loaded)
+	}
+}
+
+func TestAcceptPushBranchFailureAbortsBeforeMerge(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	gitTest(t, root, "remote", "add", "origin", filepath.Join(t.TempDir(), "missing-remote"))
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	stubBuildProduction(t, func(context.Context, string) error {
+		t.Error("buildProduction не должен вызываться при ошибке push ветки")
+		return nil
+	})
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil {
+		t.Fatal("Accept вернул nil-ошибку при ошибке push ветки")
+	}
+	if rep.OK || rep.Phase != phaseBuilt {
+		t.Errorf("report: ok=%v phase=%q", rep.OK, rep.Phase)
+	}
+	if hasNote(rep, "trial.note.merged") || hasNote(rep, "trial.note.pushed") {
+		t.Errorf("merge/push не должны быть отмечены: %v", rep.Notes)
+	}
+	// Ветка не влита: merge-base --is-ancestor возвращает код 1.
+	cmd := exec.Command("git", "merge-base", "--is-ancestor", "evolution/x", "main")
+	cmd.Dir = root
+	if cerr := cmd.Run(); cerr == nil {
+		t.Error("ветка влита, хотя push ветки упал")
+	}
+	if loaded := LoadState(root); loaded.Phase != phaseBuilt || loaded.AcceptedAt != "" {
+		t.Errorf("состояние изменилось: %+v", loaded)
+	}
+}
+
+func TestAcceptPushMainFailureKeepsLocalMergeAndRetrySucceeds(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	remote := initBareRemote(t)
+	gitTest(t, root, "remote", "add", "origin", remote)
+	seedTrial(t, root, "evolution/x", phaseRunning, 0)
+	stubExecutable(t, func() (string, error) { return productionPath(root), nil })
+	stubNow(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+	built := false
+	stubBuildProduction(t, func(_ context.Context, rootDir string) error {
+		built = true
+		writeTestFile(t, productionPath(rootDir), "PRODUCTION V2")
+		return nil
+	})
+
+	origGit := runGit
+	runGit = func(ctx context.Context, rootDir string, args ...string) (selfupdate.CmdResult, error) {
+		if len(args) == 3 && args[0] == "push" && args[1] == "origin" && args[2] == "main" {
+			return selfupdate.CmdResult{Stderr: "rejected", ExitCode: 1},
+				&selfupdate.ExitError{Code: 1, Stderr: "rejected"}
+		}
+		return origGit(ctx, rootDir, args...)
+	}
+	t.Cleanup(func() { runGit = origGit })
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil {
+		t.Fatal("Accept вернул nil-ошибку при ошибке push main")
+	}
+	if rep.OK || rep.Phase != phaseRunning || built {
+		t.Errorf("report: ok=%v phase=%q built=%v", rep.OK, rep.Phase, built)
+	}
+	if !hasNote(rep, "trial.note.merged") || !hasNote(rep, "trial.note.local_merge_kept") {
+		t.Errorf("заметки: %v", rep.Notes)
+	}
+	if hasNote(rep, "trial.note.pushed") {
+		t.Errorf("не должно быть заметки pushed: %v", rep.Notes)
+	}
+	// Локальный merge остался, состояние не изменилось.
+	if cerr := exec.Command("git", "-C", root, "merge-base", "--is-ancestor", "evolution/x", "main").Run(); cerr != nil {
+		t.Error("локальный merge не сохранился")
+	}
+	if loaded := LoadState(root); loaded.Phase != phaseRunning || loaded.AcceptedAt != "" {
+		t.Errorf("состояние изменилось: %+v", loaded)
+	}
+	if got, _ := os.ReadFile(productionPath(root)); string(got) != "PRODUCTION OLD" {
+		t.Errorf("рабочий бинарник изменён: %q", got)
+	}
+
+	// Повтор после восстановления push: ветка уже влита, main досылается, сборка идёт.
+	runGit = origGit
+	rep2, err2 := Accept(context.Background(), root)
+	if err2 != nil {
+		t.Fatalf("повторный Accept: %v", err2)
+	}
+	if !rep2.OK || rep2.Phase != phaseAccepted || !built {
+		t.Errorf("повторный Accept: ok=%v phase=%q built=%v", rep2.OK, rep2.Phase, built)
+	}
+	if !hasNote(rep2, "trial.note.already_merged") || !hasNote(rep2, "trial.note.pushed") {
+		t.Errorf("заметки повтора: %v", rep2.Notes)
+	}
+	localHead := gitTest(t, root, "rev-parse", "HEAD")
+	if remoteMain := gitTest(t, remote, "rev-parse", "refs/heads/main"); remoteMain != localHead {
+		t.Errorf("remote main = %s, локальный = %s", remoteMain, localHead)
+	}
+}
+
+func TestAcceptNoBranchSkipsGit(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	for _, branch := range []string{"", "main", "master"} {
+		t.Run("branch="+branch, func(t *testing.T) {
+			root := t.TempDir() // не git-репозиторий
+			seedTrial(t, root, branch, phaseBuilt, 0)
+			built := false
+			stubBuildProduction(t, func(_ context.Context, rootDir string) error {
+				built = true
+				writeTestFile(t, productionPath(rootDir), "PRODUCTION V2")
+				return nil
+			})
+			stubNow(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+
+			rep, err := Accept(context.Background(), root)
+			if err != nil {
+				t.Fatalf("Accept: %v", err)
+			}
+			if !rep.OK || rep.Phase != phaseAccepted || !built {
+				t.Errorf("report: ok=%v phase=%q built=%v", rep.OK, rep.Phase, built)
+			}
+			if !hasNote(rep, "trial.note.no_branch") || !hasNote(rep, "trial.note.accepted") {
+				t.Errorf("заметки: %v", rep.Notes)
+			}
+			if loaded := LoadState(root); loaded.Phase != phaseAccepted {
+				t.Errorf("состояние: %+v", loaded)
+			}
+		})
+	}
+}
+
+func TestAcceptRequiresTrial(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	for _, phase := range []string{"", phaseNone, phaseFailed, phaseRolledBack, phaseReworked} {
+		t.Run("phase="+phase, func(t *testing.T) {
+			root := t.TempDir()
+			if phase != "" && phase != phaseNone {
+				seedTrial(t, root, "evolution/x", phase, 0)
+			}
+			rep, err := Accept(context.Background(), root)
+			if err == nil {
+				t.Fatal("Accept вернул nil-ошибку без пробного запуска")
+			}
+			if rep.OK {
+				t.Error("OK = true без пробного запуска")
+			}
+		})
+	}
+	// Не git-репозиторий с веткой эволюции — ошибка.
+	root := t.TempDir()
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	if _, err := Accept(context.Background(), root); err == nil {
+		t.Error("Accept вне git-репозитория должен вернуть ошибку")
+	}
+}
+
+func TestAcceptDefaultBuildProduction(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	stubExecutable(t, func() (string, error) { return productionPath(root), nil })
+	f := setupBuildEnv(t, fakeGoOpts{})
+	stubNow(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+
+	rep, err := Accept(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Accept: %v", err)
+	}
+	if !rep.OK || rep.Phase != phaseAccepted {
+		t.Errorf("report: ok=%v phase=%q", rep.OK, rep.Phase)
+	}
+	if got, _ := os.ReadFile(productionPath(root)); string(got) != "fake trial binary" {
+		t.Errorf("рабочий бинарник = %q", got)
+	}
+	if fileExists(filepath.Join(root, "bin", expectedExeName("ares.new"))) {
+		t.Error("временный bin/ares.new не удалён")
+	}
+	args := f.buildArgs(t)
+	if !strings.Contains(strings.Join(args, " "), buildinfoPkgPath+".Version=") {
+		t.Errorf("в ldflags сборки рабочего бинарника нет Version: %v", args)
+	}
+}
+
+func TestAcceptBuildFailureKeepsOldProduction(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	stubExecutable(t, func() (string, error) { return productionPath(root), nil })
+	setupBuildEnv(t, fakeGoOpts{versionFail: true})
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil {
+		t.Fatal("Accept вернул nil-ошибку при провале --version")
+	}
+	if rep.OK || rep.Phase != phaseBuilt {
+		t.Errorf("report: ok=%v phase=%q", rep.OK, rep.Phase)
+	}
+	if got, _ := os.ReadFile(productionPath(root)); string(got) != "PRODUCTION OLD" {
+		t.Errorf("старый рабочий бинарник изменён: %q", got)
+	}
+	if fileExists(filepath.Join(root, "bin", expectedExeName("ares.new"))) {
+		t.Error("временный bin/ares.new не удалён после провала проверки")
+	}
+	if loaded := LoadState(root); loaded.Phase != phaseBuilt || loaded.AcceptedAt != "" {
+		t.Errorf("состояние изменилось: %+v", loaded)
+	}
+}
+
+// ---------------------------------------------------------------- Rework
+
+func TestReworkFromTrialProcessKeepsBinary(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := t.TempDir()
+	seedTrial(t, root, "evolution/x", phaseRunning, 4242)
+	stubExecutable(t, func() (string, error) { return trialPath(root), nil })
+	stubProcessAlive(t, func(pid int) bool { return pid == 4242 })
+	stubNow(t, time.Date(2026, 7, 8, 9, 10, 11, 0, time.UTC))
+
+	rep, err := Rework(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Rework: %v", err)
+	}
+	if !rep.OK || rep.Action != "rework" || rep.Phase != phaseReworked {
+		t.Errorf("report: ok=%v action=%q phase=%q", rep.OK, rep.Action, rep.Phase)
+	}
+	if rep.State.ReworkedAt == "" || rep.State.PID != 0 {
+		t.Errorf("state: %+v", rep.State)
+	}
+	if rep.State.SessionID != "ses_1" || rep.State.Branch != "evolution/x" {
+		t.Errorf("SessionID/Branch должны сохраниться: %+v", rep.State)
+	}
+	if !hasNote(rep, "trial.note.trial_kept") {
+		t.Errorf("заметки: %v", rep.Notes)
+	}
+	if !fileExists(trialPath(root)) {
+		t.Error("тестовый бинарник удалён, хотя процесс запущен из него")
+	}
+	if got, _ := os.ReadFile(productionPath(root)); string(got) != "PRODUCTION OLD" {
+		t.Errorf("рабочий бинарник изменён: %q", got)
+	}
+	if loaded := LoadState(root); loaded.Phase != phaseReworked || loaded.ReworkedAt == "" || loaded.PID != 0 {
+		t.Errorf("состояние: %+v", loaded)
+	}
+
+	// Идемпотентность.
+	rep2, err2 := Rework(context.Background(), root)
+	if err2 != nil || !rep2.OK || rep2.Phase != phaseReworked {
+		t.Fatalf("повторный Rework: ok=%v phase=%q err=%v", rep2.OK, rep2.Phase, err2)
+	}
+}
+
+func TestReworkFromOtherProcessRemovesBinary(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := t.TempDir()
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	stubExecutable(t, func() (string, error) { return filepath.Join(root, "other", expectedExeName("ares")), nil })
+	stubProcessAlive(t, func(int) bool { return false })
+	stubNow(t, time.Date(2026, 7, 8, 9, 10, 11, 0, time.UTC))
+
+	rep, err := Rework(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Rework: %v", err)
+	}
+	if !rep.OK || !hasNote(rep, "trial.note.trial_removed") {
+		t.Errorf("report: ok=%v notes=%v", rep.OK, rep.Notes)
+	}
+	if fileExists(trialPath(root)) {
+		t.Error("тестовый бинарник не удалён")
+	}
+	if rep.State.SessionID != "ses_1" {
+		t.Errorf("SessionID не сохранён: %+v", rep.State)
+	}
+
+	// Бинарника нет — заметка trial_absent, без ошибки.
+	root2 := t.TempDir()
+	seedTrial(t, root2, "evolution/x", phaseBuilt, 0)
+	if err := os.Remove(trialPath(root2)); err != nil {
+		t.Fatal(err)
+	}
+	rep2, err2 := Rework(context.Background(), root2)
+	if err2 != nil || !hasNote(rep2, "trial.note.trial_absent") {
+		t.Errorf("Rework без бинарника: ok=%v notes=%v err=%v", rep2.OK, rep2.Notes, err2)
+	}
+}
+
+func TestReworkRequiresTrial(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := t.TempDir()
+	if _, err := Rework(context.Background(), root); err == nil {
+		t.Fatal("Rework без пробного запуска должен вернуть ошибку")
+	}
+	seedTrial(t, root, "evolution/x", phaseAccepted, 0)
+	if _, err := Rework(context.Background(), root); err == nil {
+		t.Fatal("Rework принятого запуска должен вернуть ошибку")
+	}
+}
+
+// ---------------------------------------------------------------- Cleanup
+
+func TestCleanupRemovesStaleTrialOnlyForProduction(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	for _, phase := range []string{phaseAccepted, phaseReworked, phaseRolledBack, phaseFailed} {
+		t.Run("removes/"+phase, func(t *testing.T) {
+			root := t.TempDir()
+			seedTrial(t, root, "evolution/x", phase, 0)
+			stubExecutable(t, func() (string, error) { return productionPath(root), nil })
+			stubProcessAlive(t, func(int) bool { return false })
+
+			if !Cleanup(root) {
+				t.Errorf("Cleanup(%s) = false, ожидалось true", phase)
+			}
+			if fileExists(trialPath(root)) {
+				t.Error("тестовый бинарник не удалён")
+			}
+			if fileExists(statePath(root)) {
+				t.Error("файл состояния не удалён")
+			}
+			if got, _ := os.ReadFile(productionPath(root)); string(got) != "PRODUCTION OLD" {
+				t.Errorf("рабочий бинарник изменён: %q", got)
+			}
+			if Cleanup(root) {
+				t.Error("повторный Cleanup должен вернуть false")
+			}
+		})
+	}
+
+	for _, phase := range []string{phaseBuilt, phaseRunning, phaseNone, ""} {
+		t.Run("keeps/"+phase, func(t *testing.T) {
+			root := t.TempDir()
+			if phase == phaseBuilt || phase == phaseRunning {
+				seedTrial(t, root, "evolution/x", phase, 0)
+			} else if err := saveState(root, State{Phase: phase}); err != nil {
+				t.Fatal(err)
+			}
+			stubExecutable(t, func() (string, error) { return productionPath(root), nil })
+			stubProcessAlive(t, func(int) bool { return false })
+
+			if Cleanup(root) {
+				t.Errorf("Cleanup(%s) = true, ожидалось false", phase)
+			}
+			if phase == phaseBuilt || phase == phaseRunning {
+				if !fileExists(trialPath(root)) || !fileExists(statePath(root)) {
+					t.Errorf("Cleanup(%s) тронул активный пробный запуск", phase)
+				}
+			}
+		})
+	}
+
+	// Запуск из тестового бинарника — no-op даже при завершённой фазе.
+	t.Run("trial_exe_noop", func(t *testing.T) {
+		root := t.TempDir()
+		seedTrial(t, root, "evolution/x", phaseAccepted, 0)
+		stubExecutable(t, func() (string, error) { return trialPath(root), nil })
+		stubProcessAlive(t, func(int) bool { return false })
+
+		if Cleanup(root) {
+			t.Error("Cleanup из тестового бинарника не должен ничего удалять")
+		}
+		if !fileExists(trialPath(root)) || !fileExists(statePath(root)) {
+			t.Error("Cleanup из тестового бинарника удалил файлы")
+		}
+	})
+
+	// Живой PID в состоянии — не трогаем.
+	t.Run("alive_pid_kept", func(t *testing.T) {
+		root := t.TempDir()
+		seedTrial(t, root, "evolution/x", phaseAccepted, 555)
+		stubExecutable(t, func() (string, error) { return productionPath(root), nil })
+		stubProcessAlive(t, func(pid int) bool { return pid == 555 })
+
+		if Cleanup(root) {
+			t.Error("Cleanup не должен удалять при живом PID")
+		}
+		if !fileExists(trialPath(root)) || !fileExists(statePath(root)) {
+			t.Error("Cleanup удалил файлы при живом PID")
+		}
+	})
+}
+
+// ---------------------------------------------------------------- Format
+
+func TestFormatAcceptedAndReworked(t *testing.T) {
+	root := t.TempDir()
+	trial := trialPath(root)
+	stubExecutable(t, func() (string, error) { return productionPath(root), nil })
+	rep := Report{
+		Action: "accept", OK: true, Phase: phaseAccepted,
+		State: State{
+			Phase: phaseAccepted, TrialPath: trial, ProductionPath: productionPath(root),
+			SessionID: "ses_abc", Branch: "evolution/x",
+			AcceptedAt: "2026-06-01T12:00:00Z",
+		},
+		Notes: []string{"trial.note.merged", "trial.note.accepted"},
+	}
+	for _, lang := range []string{"en", "ru"} {
+		out := Format(rep, lang)
+		for _, want := range []string{"ses_abc", "evolution/x", "2026-06-01T12:00:00Z"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("Format(%s) не содержит %q:\n%s", lang, want, out)
+			}
+		}
+		for _, raw := range []string{"trial.title.", "trial.phase.", "trial.field.", "trial.note."} {
+			if strings.Contains(out, raw) {
+				t.Errorf("Format(%s) вывел сырой ключ %q:\n%s", lang, raw, out)
+			}
+		}
+	}
+	rrep := Report{
+		Action: "rework", OK: true, Phase: phaseReworked,
+		State: State{
+			Phase: phaseReworked, TrialPath: trial, ProductionPath: productionPath(root),
+			ReworkedAt: "2026-07-08T09:10:11Z", SessionID: "ses_abc",
+		},
+	}
+	for _, lang := range []string{"en", "ru"} {
+		out := Format(rrep, lang)
+		if !strings.Contains(out, "2026-07-08T09:10:11Z") {
+			t.Errorf("Format(%s) rework не содержит ReworkedAt:\n%s", lang, out)
+		}
+		for _, raw := range []string{"trial.title.", "trial.phase.", "trial.field.", "trial.note."} {
+			if strings.Contains(out, raw) {
+				t.Errorf("Format(%s) rework вывел сырой ключ %q:\n%s", lang, raw, out)
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------- пост-ревью фиксы
+
+func TestAcceptRejectsMovedBranch(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	// Ветка ушла вперёд после сборки пробной версии.
+	gitTest(t, root, "checkout", "evolution/x")
+	writeTestFile(t, filepath.Join(root, "file.txt"), "changed again\n")
+	gitTest(t, root, "add", "-A")
+	gitTest(t, root, "commit", "-m", "advance branch")
+	moved := gitTest(t, root, "rev-parse", "HEAD")
+	gitTest(t, root, "checkout", "main")
+	stubBuildProduction(t, func(context.Context, string) error {
+		t.Error("buildProduction не должен вызываться для изменившейся ветки")
+		return nil
+	})
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil {
+		t.Fatal("Accept вернул nil-ошибку при изменившейся ветке")
+	}
+	if rep.OK || rep.Phase != phaseBuilt {
+		t.Errorf("report: ok=%v phase=%q", rep.OK, rep.Phase)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "moved") || !strings.Contains(msg, "evolution/x") || !strings.Contains(msg, moved) {
+		t.Errorf("ошибка не содержит деталей branchMoved: %q", msg)
+	}
+	if rep.ErrorDetail != msg {
+		t.Errorf("ErrorDetail = %q, err = %q", rep.ErrorDetail, msg)
+	}
+	// Ветка не влита в main.
+	if cerr := exec.Command("git", "-C", root, "merge-base", "--is-ancestor", "evolution/x", "main").Run(); cerr == nil {
+		t.Error("ветка влита, хотя должна быть отклонена")
+	}
+	if loaded := LoadState(root); loaded.Phase != phaseBuilt || loaded.AcceptedAt != "" {
+		t.Errorf("состояние изменилось: %+v", loaded)
+	}
+}
+
+func TestAcceptAlreadyMergedIgnoresStaleCommit(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	gitTest(t, root, "checkout", "main")
+	gitTest(t, root, "merge", "--no-ff", "-m", "merge: evolution branch evolution/x", "evolution/x")
+	seedTrialWithCommit(t, root, "evolution/x", phaseBuilt, 0, "deadbeefdeadbeef")
+	stubExecutable(t, func() (string, error) { return productionPath(root), nil })
+	built := false
+	stubBuildProduction(t, func(_ context.Context, rootDir string) error {
+		built = true
+		writeTestFile(t, productionPath(rootDir), "PRODUCTION V2")
+		return nil
+	})
+
+	rep, err := Accept(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Accept уже влитой ветки: %v", err)
+	}
+	if !rep.OK || !built || !hasNote(rep, "trial.note.already_merged") {
+		t.Errorf("report: ok=%v built=%v notes=%v", rep.OK, built, rep.Notes)
+	}
+}
+
+func TestAcceptGitErrorMasksURLUserinfo(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	gitTest(t, root, "remote", "add", "origin", initBareRemote(t))
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	origGit := runGit
+	runGit = func(ctx context.Context, rootDir string, args ...string) (selfupdate.CmdResult, error) {
+		if len(args) == 3 && args[0] == "push" && args[1] == "origin" && args[2] == "evolution/x" {
+			const line = "fatal: unable to access 'https://alice:s3cret@example.com/ares.git/': Could not resolve host"
+			return selfupdate.CmdResult{Stderr: line, ExitCode: 128}, errors.New("exit status 128")
+		}
+		return origGit(ctx, rootDir, args...)
+	}
+	t.Cleanup(func() { runGit = origGit })
+	stubBuildProduction(t, func(context.Context, string) error {
+		t.Error("buildProduction не должен вызываться при ошибке push")
+		return nil
+	})
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil {
+		t.Fatal("Accept вернул nil-ошибку при ошибке push")
+	}
+	for _, text := range []string{err.Error(), rep.ErrorDetail} {
+		if strings.Contains(text, "s3cret") || strings.Contains(text, "alice:") {
+			t.Errorf("секрет не замаскирован: %q", text)
+		}
+		if !strings.Contains(text, "***@") {
+			t.Errorf("нет маскированного URL: %q", text)
+		}
+	}
+}
+
+func TestAcceptIsAncestorErrorIncludesStderr(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	origGit := runGit
+	runGit = func(ctx context.Context, rootDir string, args ...string) (selfupdate.CmdResult, error) {
+		if len(args) > 0 && args[0] == "merge-base" {
+			return selfupdate.CmdResult{Stderr: "fatal: detail-from-stderr", ExitCode: 128}, errors.New("exit status 128")
+		}
+		return origGit(ctx, rootDir, args...)
+	}
+	t.Cleanup(func() { runGit = origGit })
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil {
+		t.Fatal("Accept вернул nil-ошибку при ошибке merge-base")
+	}
+	if !strings.Contains(err.Error(), "git merge-base --is-ancestor failed") || !strings.Contains(err.Error(), "fatal: detail-from-stderr") {
+		t.Errorf("ошибка не содержит stderr merge-base: %q", err.Error())
+	}
+	if rep.OK {
+		t.Error("OK = true при ошибке merge-base")
+	}
+}
+
+func TestAcceptGitHelperErrorsPropagate(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	t.Run("current branch", func(t *testing.T) {
+		root := initRepoWithEvolution(t)
+		seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+		origGit := runGit
+		runGit = func(ctx context.Context, rootDir string, args ...string) (selfupdate.CmdResult, error) {
+			if len(args) == 3 && args[0] == "rev-parse" && args[1] == "--abbrev-ref" && args[2] == "HEAD" {
+				return selfupdate.CmdResult{Stderr: "fatal: head-detail", ExitCode: 128},
+					&selfupdate.ExitError{Code: 128, Stderr: "fatal: head-detail"}
+			}
+			return origGit(ctx, rootDir, args...)
+		}
+		t.Cleanup(func() { runGit = origGit })
+		stubBuildProduction(t, func(context.Context, string) error {
+			t.Error("buildProduction не должен вызываться")
+			return nil
+		})
+
+		rep, err := Accept(context.Background(), root)
+		if err == nil {
+			t.Fatal("Accept вернул nil-ошибку при ошибке rev-parse HEAD")
+		}
+		if !strings.Contains(err.Error(), "rev-parse --abbrev-ref HEAD failed") || !strings.Contains(err.Error(), "fatal: head-detail") {
+			t.Errorf("ошибка не содержит деталей: %q", err.Error())
+		}
+		if rep.OK {
+			t.Error("OK = true")
+		}
+	})
+	t.Run("remote list", func(t *testing.T) {
+		root := initRepoWithEvolution(t)
+		seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+		origGit := runGit
+		runGit = func(ctx context.Context, rootDir string, args ...string) (selfupdate.CmdResult, error) {
+			if len(args) == 1 && args[0] == "remote" {
+				return selfupdate.CmdResult{Stderr: "fatal: remote-detail", ExitCode: 128},
+					&selfupdate.ExitError{Code: 128, Stderr: "fatal: remote-detail"}
+			}
+			return origGit(ctx, rootDir, args...)
+		}
+		t.Cleanup(func() { runGit = origGit })
+		stubBuildProduction(t, func(context.Context, string) error {
+			t.Error("buildProduction не должен вызываться")
+			return nil
+		})
+
+		rep, err := Accept(context.Background(), root)
+		if err == nil {
+			t.Fatal("Accept вернул nil-ошибку при ошибке git remote")
+		}
+		if !strings.Contains(err.Error(), "git remote failed") || !strings.Contains(err.Error(), "fatal: remote-detail") {
+			t.Errorf("ошибка не содержит деталей: %q", err.Error())
+		}
+		if rep.OK || hasNote(rep, "trial.note.no_remote") {
+			t.Errorf("ошибка remote не должна трактоваться как отсутствие remote: ok=%v notes=%v", rep.OK, rep.Notes)
+		}
+	})
+}
+
+func TestBuildResetsStaleCompletionTimestamps(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	stale := State{
+		Phase: phaseAccepted, AcceptedAt: "2026-01-01T00:00:00Z",
+		ReworkedAt: "2026-01-02T00:00:00Z", RolledBackAt: "2026-01-03T00:00:00Z",
+	}
+
+	root := t.TempDir()
+	if err := saveState(root, stale); err != nil {
+		t.Fatal(err)
+	}
+	setupBuildEnv(t, fakeGoOpts{})
+	stubProcessAlive(t, func(int) bool { return false })
+	rep, err := Build(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if rep.Phase != phaseBuilt {
+		t.Fatalf("Phase = %q", rep.Phase)
+	}
+	loaded := LoadState(root)
+	if loaded.AcceptedAt != "" || loaded.ReworkedAt != "" || loaded.RolledBackAt != "" {
+		t.Errorf("старые метки не сброшены при phase=built: %+v", loaded)
+	}
+
+	root2 := t.TempDir()
+	if err := saveState(root2, stale); err != nil {
+		t.Fatal(err)
+	}
+	setupBuildEnv(t, fakeGoOpts{buildRes: selfupdate.CmdResult{Stderr: "boom", ExitCode: 1}, buildErr: errors.New("exit status 1")})
+	if rep2, err2 := Build(context.Background(), root2); err2 == nil || rep2.Phase != phaseFailed {
+		t.Fatalf("ожидался провал Build: phase=%q err=%v", rep2.Phase, err2)
+	}
+	loaded2 := LoadState(root2)
+	if loaded2.Phase != phaseFailed {
+		t.Errorf("Phase = %q", loaded2.Phase)
+	}
+	if loaded2.AcceptedAt != "" || loaded2.ReworkedAt != "" || loaded2.RolledBackAt != "" {
+		t.Errorf("старые метки не сброшены при phase=failed: %+v", loaded2)
+	}
+}
