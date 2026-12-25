@@ -152,6 +152,8 @@ type Options struct {
 	SettingsDir string
 	// Tools — ограничение набора инструментов primary-роли (CLI --tools); пусто = без ограничений.
 	Tools []string
+	// ScopedModels — ограничение списка моделей (CLI --models); пусто = ARES_SCOPED_MODELS из env.
+	ScopedModels []string
 	// SessionsDir — отдельный каталог сессий (CLI --session-dir); пусто = <dataDir>/sessions.
 	SessionsDir string
 }
@@ -173,6 +175,8 @@ type Runtime struct {
 	Warnings    []string
 	// ToolFilter — нормализованный --tools (применяется к primary-роли и после PersistSettings).
 	ToolFilter []string
+	// ScopedModelsOverride — нормализованный --models (перекрывает ARES_SCOPED_MODELS и после PersistSettings).
+	ScopedModelsOverride []string
 
 	llmFactory   func(role agent.RoleName, model string) agent.LlmLike
 	httpClient   *http.Client
@@ -206,6 +210,13 @@ func New(opts Options) (*Runtime, error) {
 		settingsDir = config.SettingsDir(rootDir, env)
 	}
 	cfg := config.LoadConfig(env, settingsDir)
+	var scopedOverride []string
+	if len(opts.ScopedModels) > 0 {
+		scopedOverride = config.ParseScopedModels(strings.Join(opts.ScopedModels, ","))
+		if len(scopedOverride) > 0 {
+			cfg.ScopedModels = scopedOverride
+		}
+	}
 	lang := cfg.Lang
 	if strings.TrimSpace(lang) == "" {
 		lang = i18n.Lang()
@@ -317,23 +328,24 @@ func New(opts Options) (*Runtime, error) {
 	}
 	ok = true
 	return &Runtime{
-		RootDir:      rootDir,
-		SettingsDir:  settingsDir,
-		Config:       cfg,
-		Env:          env,
-		Roles:        rolesCfg,
-		Storage:      store,
-		Tools:        toolList,
-		Workspace:    workspace,
-		ProjectList:  projectList,
-		Tctx:         tctx,
-		Primary:      rolesCfg.Primary,
-		MCP:          mcpMgr,
-		Warnings:     warnings,
-		ToolFilter:   toolFilter,
-		llmFactory:   opts.LLMFactory,
-		httpClient:   opts.HTTPClient,
-		extraPrompts: integrations.Prompts(),
+		RootDir:              rootDir,
+		SettingsDir:          settingsDir,
+		Config:               cfg,
+		Env:                  env,
+		Roles:                rolesCfg,
+		Storage:              store,
+		Tools:                toolList,
+		Workspace:            workspace,
+		ProjectList:          projectList,
+		Tctx:                 tctx,
+		Primary:              rolesCfg.Primary,
+		MCP:                  mcpMgr,
+		Warnings:             warnings,
+		ToolFilter:           toolFilter,
+		ScopedModelsOverride: scopedOverride,
+		llmFactory:           opts.LLMFactory,
+		httpClient:           opts.HTTPClient,
+		extraPrompts:         integrations.Prompts(),
 	}, nil
 }
 
@@ -416,6 +428,10 @@ func (r *Runtime) PersistSettings(updates map[string]string, deletes []string) e
 		env[k] = v
 	}
 	cfg := config.LoadConfig(env, r.SettingsDir)
+	// --models перекрывает ARES_SCOPED_MODELS и после перезагрузки настроек (override живёт в процессе).
+	if len(r.ScopedModelsOverride) > 0 {
+		cfg.ScopedModels = append([]string(nil), r.ScopedModelsOverride...)
+	}
 	rolesCfg, err := roles.Load(&cfg, r.SettingsDir, env, roles.ToolNames(r.Tools))
 	if err != nil {
 		return err

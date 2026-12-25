@@ -46,6 +46,7 @@ func setupAutomationTest(t *testing.T) (root, settingsDir, dataDir string) {
 	t.Setenv("ARES_PROVIDER", "openai")
 	t.Setenv("ARES_REASONING_EFFORT", "")
 	t.Setenv("ARES_MAX_TOKENS", "")
+	t.Setenv("ARES_SCOPED_MODELS", "")
 	return root, settingsDir, dataDir
 }
 

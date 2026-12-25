@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -344,6 +345,35 @@ func TestLLMRetriesConfig(t *testing.T) {
 	}
 	if got := LoadConfig(map[string]string{"ARES_LLM_RETRIES": ""}, dir).LLMRetries; got != DefaultLLMRetries {
 		t.Errorf("empty ARES_LLM_RETRIES = %d, want %d", got, DefaultLLMRetries)
+	}
+}
+
+func TestParseScopedModels(t *testing.T) {
+	if got := ParseScopedModels(""); len(got) != 0 {
+		t.Errorf("ParseScopedModels(\"\") = %v, want empty", got)
+	}
+	if got := ParseScopedModels("  , ,"); len(got) != 0 {
+		t.Errorf("ParseScopedModels(only commas) = %v, want empty", got)
+	}
+	got := ParseScopedModels(" DeepSeek* , openrouter/openai/gpt-4o-mini ,deepseek*, ,GPT-4o?,OpenRouter/*, ")
+	want := []string{"DeepSeek*", "openrouter/openai/gpt-4o-mini", "GPT-4o?", "OpenRouter/*"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ParseScopedModels = %v, want %v", got, want)
+	}
+}
+
+func TestLoadConfigScopedModels(t *testing.T) {
+	dir := t.TempDir()
+	if cfg := LoadConfig(map[string]string{}, dir); len(cfg.ScopedModels) != 0 {
+		t.Errorf("ScopedModels default = %v, want empty", cfg.ScopedModels)
+	}
+	if cfg := LoadConfig(map[string]string{"ARES_SCOPED_MODELS": "  "}, dir); len(cfg.ScopedModels) != 0 {
+		t.Errorf("ScopedModels blank = %v, want empty", cfg.ScopedModels)
+	}
+	cfg := LoadConfig(map[string]string{"ARES_SCOPED_MODELS": "deepseek-chat, openrouter/* , DEEPSEEK-CHAT"}, dir)
+	want := []string{"deepseek-chat", "openrouter/*"}
+	if !reflect.DeepEqual(cfg.ScopedModels, want) {
+		t.Errorf("ScopedModels = %v, want %v", cfg.ScopedModels, want)
 	}
 }
 

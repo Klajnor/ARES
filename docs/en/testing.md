@@ -390,3 +390,30 @@ sorted by `updated_at` desc, no agent turn started, selection and input work), `
 picker as `/resume`, app stays usable), `TestLineResumeFlagPrintsSessionList` (line mode prints the session
 list and `/resume` hint before the first prompt, same output as `/resume`), `TestLineResumeFlagNoSessions`
 (same as `/resume` with no sessions).
+
+Scoped model lists: `internal/providers/scope_test.go` `TestInScope` (empty patterns allow all; exact and
+case-insensitive model/provider matches; `*` suffix/prefix, `?` one rune and length mismatch; model-only
+pattern does not match an OpenRouter path, `openrouter/*` and `openrouter/openai/*` match it, `openai/*` does
+not match `openrouter/openai/gpt-4o-mini`; `deepseek*` matches model id only; one of several patterns; empty
+patterns ignored), `TestFilterModels` (order preserved, fresh slice — mutating the result does not change the
+input, subset, nil when nothing matches, empty patterns return all); `internal/config/config_test.go`
+`TestParseScopedModels` (empty/only commas → empty; trim, empty items dropped, case-insensitive dedupe
+keeping the first spelling, e.g. `DeepSeek*`/`deepseek*`), `TestLoadConfigScopedModels` (default/blank →
+empty; `ARES_SCOPED_MODELS` parsed); `internal/app/scoped_models_test.go`
+`TestRuntimeScopedModelsOverrideAndEnv` (env-only path, no env/options → empty, `Options.ScopedModels`
+overrides env and is normalized: trim, case-insensitive dedupe keeping the first spelling),
+`TestRuntimeScopedModelsPersistSettings` (CLI override survives `PersistSettings` even when
+`ARES_SCOPED_MODELS` is updated in settings; without an override the persisted/env value applies after the
+reload); `internal/cli/scoped_test.go` `TestParseModelsList` (trim, case-insensitive dedupe keeping the first
+spelling; errors for empty/blank/double-or-trailing comma naming `--models`), `TestRunScopedModelsFlag`
+(`--models` and `--models=` run successfully), `TestRunScopedModelsFlagErrors` (`--models ""`, `--models=`,
+`a,,b`, missing value), `TestParseWebArgsScopedModels` (both forms; bad values error), `TestRPCExtraFlagsScopedModels`
+(bad values error before the loop; valid `--models` accepted and exits), `TestTUIExtraFlagsScopedModelsErrors`
+(`--models=`, `a,,b`, missing value); `internal/interfaces/tui/scoped_models_test.go` `TestScopedModelPicker`
+(provider/model pattern keeps only that model; `deepseek/*` provider wildcard; model-only `gpt-4o*`; empty
+scope unchanged; no match keeps `[current, custom]`), `TestScopedLoginModelList` (filtered model list +
+`custom`; zero scoped models go straight to the input prefilled with `gpt-4o-mini`),
+`TestScopedExplicitModelArgStillAllowed` (`/model openai/gpt-4o-mini` out of scope still persists
+provider/base URL/model); web `TestSettingsScopedModels` (`deepseek/deepseek-chat` scope leaves one model for
+deepseek while other providers stay present with empty `models`; empty scope unchanged; `models.json` provider
+id `secure/sec-1` filters that provider).

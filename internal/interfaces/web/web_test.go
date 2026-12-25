@@ -1248,6 +1248,79 @@ func TestSettingsGetAPI(t *testing.T) {
 	}
 }
 
+func providerModels(t *testing.T, body map[string]any, id string) ([]string, bool) {
+	t.Helper()
+	provs, _ := body["providers"].([]any)
+	for _, item := range provs {
+		p, _ := item.(map[string]any)
+		if p["id"] != id {
+			continue
+		}
+		raw, _ := p["models"].([]any)
+		ids := make([]string, 0, len(raw))
+		for _, m := range raw {
+			mm, _ := m.(map[string]any)
+			s, _ := mm["id"].(string)
+			ids = append(ids, s)
+		}
+		return ids, true
+	}
+	return nil, false
+}
+
+func TestSettingsScopedModels(t *testing.T) {
+	t.Run("deepseek model only", func(t *testing.T) {
+		env := newTestEnvWithVars(t, "en", defaultScripts(), map[string]string{"ARES_SCOPED_MODELS": "deepseek/deepseek-chat"})
+		srv := httptest.NewServer(NewServer(env.rt).Handler())
+		defer srv.Close()
+		resp, body := doJSON(t, http.MethodGet, srv.URL+"/api/settings", nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("GET /api/settings = %d %v", resp.StatusCode, body)
+		}
+		got, ok := providerModels(t, body, "deepseek")
+		if !ok || len(got) != 1 || got[0] != "deepseek-chat" {
+			t.Errorf("deepseek.models = %v (present=%v), want [deepseek-chat]", got, ok)
+		}
+		for _, id := range []string{"openai", "anthropic", "ollama", "lmstudio"} {
+			models, present := providerModels(t, body, id)
+			if !present {
+				t.Errorf("provider %q missing from response", id)
+			}
+			if len(models) != 0 {
+				t.Errorf("%s.models = %v, want empty", id, models)
+			}
+		}
+	})
+
+	t.Run("empty scope unchanged", func(t *testing.T) {
+		env := newTestEnv(t, "en", defaultScripts())
+		srv := httptest.NewServer(NewServer(env.rt).Handler())
+		defer srv.Close()
+		_, body := doJSON(t, http.MethodGet, srv.URL+"/api/settings", nil)
+		if got, ok := providerModels(t, body, "deepseek"); !ok || len(got) != 3 {
+			t.Errorf("deepseek.models = %v, want 3 models", got)
+		}
+		if got, ok := providerModels(t, body, "openai"); !ok || len(got) != 6 {
+			t.Errorf("openai.models = %v, want 6 models", got)
+		}
+	})
+
+	t.Run("models.json provider id", func(t *testing.T) {
+		env := newTestEnvWithVars(t, "en", defaultScripts(), map[string]string{"ARES_SCOPED_MODELS": "secure/sec-1"})
+		writeSettingsFile(t, env.rt.SettingsDir, "models.json", `{"providers":{"secure":{"name":"Secure","api":"openai","baseUrl":"https://secure.example/v1","models":[{"id":"sec-1","desc":"fast"},{"id":"sec-2"}]}}}`)
+		srv := httptest.NewServer(NewServer(env.rt).Handler())
+		defer srv.Close()
+		_, body := doJSON(t, http.MethodGet, srv.URL+"/api/settings", nil)
+		got, ok := providerModels(t, body, "secure")
+		if !ok || len(got) != 1 || got[0] != "sec-1" {
+			t.Errorf("secure.models = %v (present=%v), want [sec-1]", got, ok)
+		}
+		if got, _ := providerModels(t, body, "deepseek"); len(got) != 0 {
+			t.Errorf("deepseek.models = %v, want empty", got)
+		}
+	})
+}
+
 func TestSettingsPresetID(t *testing.T) {
 	cases := []struct {
 		name string

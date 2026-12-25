@@ -164,7 +164,8 @@ for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARE
 `ARES_SRC_DIR` (`<settings dir>/src`, i.e.
 `~/.ares/src`), `ARES_SRC_URL` (git URL/local path of the ARES sources repository), `ARES_GO_SDK_DIR` (parent
 of `go/` for the Go SDK; defaults to the settings dir, i.e. the SDK goes into `~/.ares/go`), `ARES_GO_DL_URL`,
-`ARES_GO_NO_PATH`.
+`ARES_GO_NO_PATH`, `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists,
+see below).
 
 Settings dir — `~/.ares` (`%USERPROFILE%\.ares` on Windows), overridden by `ARES_HOME` (read from the process
 env only, not from the settings DB or `.env`); relative paths (`data`, `roles.json`, legacy `.env`) resolve
@@ -172,6 +173,23 @@ against it. On startup (CLI/TUI/web) `.env`, `roles.json` and `data/` missing in
 there from the ARES repo root; the originals are left untouched, and on an adopt error ARES keeps working in
 the repo root. The settings DB `ares.db` is loaded at startup in CLI/TUI/web (including `--help`, so
 `ARES_LANG` from it affects the help); existing process env is never overridden.
+
+### Scoped model lists (`ARES_SCOPED_MODELS`)
+`ARES_SCOPED_MODELS` — comma-separated model patterns limiting which models are offered in the selection
+menus. Parsing (`config.ParseScopedModels`): split by `,`, trim, empty items are dropped, duplicates are
+removed case-insensitively keeping the first spelling; empty/unset = all models. Matching
+(`providers.InScope`): case-insensitive; `*` matches any runes including `/`, `?` matches one rune; a pattern
+with `/` is matched against `providerID/modelID` (preset id or `models.json` provider id; model ids that
+contain `/`, like OpenRouter's, need `openrouter/*` or the full path such as `openrouter/openai/gpt-4o-mini`);
+a pattern without `/` matches only the model id. Scoping limits only the offered lists: the TUI `/model`
+picker (a provider with no in-scope models contributes no preset rows; the current model row is kept and no
+duplicate is added; "custom…" is always present), the `/login` model step (zero in-scope models skip the
+list and go straight to the model id input prefilled with the default model) and the web settings model
+list (`GET /api/settings` `providers[].models` is filtered per provider; provider entries stay even when
+empty). Explicit selection is not restricted: `/model <arg>`, `--model`, role models
+(`roles.json`/per-role env) and the custom model input accept out-of-scope models. The CLI `--models <list>`
+flag (`run`/`tui`/`web`/`rpc`) overrides the variable for the process and is kept after settings changes; see
+[cli-rpc.md](cli-rpc.md), "Extra flags".
 
 ### Roles (`roles.json`)
 Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) → `<settings dir>/roles.json`

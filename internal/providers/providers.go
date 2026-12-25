@@ -236,6 +236,70 @@ func MatchIn(list []Provider, api, baseURL string) (Provider, bool) {
 	return Provider{}, false
 }
 
+// matchWild сопоставляет строку с шаблоном без учёта регистра ('*' — любая последовательность рун,
+// включая '/', '?' — одна руна). Строки уже приведены к нижнему регистру.
+func matchWild(pattern, s string) bool {
+	p, t := []rune(pattern), []rune(s)
+	pi, si := 0, 0
+	star, mark := -1, 0
+	for si < len(t) {
+		switch {
+		case pi < len(p) && (p[pi] == '?' || p[pi] == t[si]):
+			pi++
+			si++
+		case pi < len(p) && p[pi] == '*':
+			star, mark = pi, si
+			pi++
+		case star >= 0:
+			pi = star + 1
+			mark++
+			si = mark
+		default:
+			return false
+		}
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
+}
+
+// InScope сообщает, подходит ли providerID/modelID хотя бы под один шаблон ограничения моделей.
+// Пустой список шаблонов → true. Сравнение без учёта регистра; '*' — любая последовательность рун
+// (включая '/'), '?' — одна руна. Шаблон с '/' сверяется с "<providerID>/<modelID>", без '/' —
+// только с modelID.
+func InScope(patterns []string, providerID, modelID string) bool {
+	model := strings.ToLower(modelID)
+	effective := 0
+	for _, raw := range patterns {
+		pat := strings.ToLower(strings.TrimSpace(raw))
+		if pat == "" {
+			continue
+		}
+		effective++
+		target := model
+		if strings.Contains(pat, "/") {
+			target = strings.ToLower(providerID) + "/" + model
+		}
+		if matchWild(pat, target) {
+			return true
+		}
+	}
+	return effective == 0
+}
+
+// FilterModels фильтрует models по InScope(patterns, providerID, model.ID), сохраняя порядок;
+// возвращает новый срез (nil, если ничего не подошло).
+func FilterModels(patterns []string, providerID string, models []ModelInfo) []ModelInfo {
+	var out []ModelInfo
+	for _, m := range models {
+		if InScope(patterns, providerID, m.ID) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // ModelsFor возвращает модели пресета для текущей конфигурации; нет совпадения — пустой список.
 func ModelsFor(api, baseURL string) []ModelInfo {
 	return ModelsForIn(presets, api, baseURL)

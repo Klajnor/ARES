@@ -28,6 +28,7 @@ var menuEnvKeys = []string{
 	"ARES_REASONING_EFFORT", "ARES_LANG", "ARES_LLM_TIMEOUT", "ARES_CONTEXT_WINDOW",
 	"ARES_COMPACT_RESERVE", "ARES_COMPACT_KEEP_TOKENS", "ARES_QUEUE_MODE",
 	"ARES_DATA_DIR", "ARES_HOME", "ARES_WORKSPACE", "ARES_MAX_STEPS", "ARES_MAX_TOKENS",
+	"ARES_SCOPED_MODELS",
 }
 
 // newMenuApp создаёт тестовое приложение с изолированным окружением процесса.
