@@ -193,6 +193,159 @@ func FormatSessions(sessions []storage.Session, currentID, lang string, stores .
 	return b.String()
 }
 
+// treeRow — запись дерева сессии в порядке DFS с глубиной отступа.
+type treeRow struct {
+	entry storage.Entry
+	depth int
+}
+
+// flattenTreeEntries строит обход дерева записей (DFS, порядок файла среди соседей):
+// корни — записи с пустым или неизвестным родителем; записи из циклов не теряются.
+func flattenTreeEntries(entries []storage.Entry) []treeRow {
+	known := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		known[e.ID] = true
+	}
+	children := make(map[string][]int)
+	roots := make([]int, 0)
+	for i, e := range entries {
+		if e.ParentID != "" && e.ParentID != e.ID && known[e.ParentID] {
+			children[e.ParentID] = append(children[e.ParentID], i)
+		} else {
+			roots = append(roots, i)
+		}
+	}
+	rows := make([]treeRow, 0, len(entries))
+	visited := make([]bool, len(entries))
+	var walk func(i, depth int)
+	walk = func(i, depth int) {
+		if i < 0 || i >= len(entries) || visited[i] {
+			return
+		}
+		visited[i] = true
+		rows = append(rows, treeRow{entry: entries[i], depth: depth})
+		for _, c := range children[entries[i].ID] {
+			walk(c, depth+1)
+		}
+	}
+	for _, r := range roots {
+		walk(r, 0)
+	}
+	for i := range entries {
+		if !visited[i] {
+			walk(i, 0)
+		}
+	}
+	return rows
+}
+
+// singleLinePreview — однострочное превью текста без управляющих символов.
+func singleLinePreview(text string, max int) string {
+	text = sanitizeInput(text)
+	return fsutil.CutRunes(strings.Join(strings.Fields(text), " "), max)
+}
+
+// treeEntryPreview — локализованный вид/роль записи дерева и краткое превью.
+func treeEntryPreview(e storage.Entry, lang string) string {
+	kind := "entry"
+	text := ""
+	switch e.Kind {
+	case "compaction":
+		kind = "compaction"
+		text = singleLinePreview(e.Summary, 80)
+	case "branch_summary":
+		kind = "branchSummary"
+		text = singleLinePreview(e.Summary, 80)
+	case "message":
+		role := e.Message.Role
+		switch role {
+		case "user", "assistant", "tool":
+			kind = role
+		}
+		text = singleLinePreview(e.Message.Content, 80)
+		switch role {
+		case "tool":
+			if name := singleLinePreview(e.Message.Name, 40); name != "" {
+				if text != "" {
+					text = name + ": " + text
+				} else {
+					text = name
+				}
+			}
+		case "assistant":
+			if text == "" && len(e.Message.ToolCalls) > 0 {
+				names := make([]string, 0, len(e.Message.ToolCalls))
+				for _, tc := range e.Message.ToolCalls {
+					if n := strings.TrimSpace(tc.Function.Name); n != "" {
+						names = append(names, n)
+					}
+				}
+				text = singleLinePreview(strings.Join(names, ", "), 80)
+			}
+		}
+	default:
+		text = singleLinePreview(e.Summary, 80)
+	}
+	prefix := "[" + i18n.T(lang, "tui.tree.kind."+kind) + "]"
+	if text == "" {
+		return prefix
+	}
+	return prefix + " " + text
+}
+
+// treeEntryLabel — строка записи в диалоге дерева: отступ, маркер активной ветки и превью.
+func treeEntryLabel(e storage.Entry, depth int, active bool, lang string) string {
+	marker := "  "
+	if active {
+		marker = "● "
+	}
+	return strings.Repeat("  ", depth) + marker + treeEntryPreview(e, lang)
+}
+
+// shortTimestamp — короткая метка времени записи (YYYY-MM-DDTHH:MM:SS):
+// очищена от управляющих последовательностей, валидный UTF-8, обрезка по рунам.
+func shortTimestamp(ts string) string {
+	ts = strings.ToValidUTF8(sanitizeInput(ts), "\uFFFD")
+	ts = strings.Join(strings.Fields(ts), " ")
+	return fsutil.CutRunes(ts, 19)
+}
+
+// treeEntryDesc — вторая колонка записи дерева: время и метка [label].
+func treeEntryDesc(e storage.Entry, labels map[string]string) string {
+	desc := shortTimestamp(e.Timestamp)
+	if label := singleLinePreview(labels[e.ID], 80); label != "" {
+		if desc != "" {
+			desc += " · "
+		}
+		desc += "[" + label + "]"
+	}
+	return desc
+}
+
+// FormatSessionTree — текстовое дерево сессии для line-режима /tree: отступы по
+// глубине, «●» на активной ветке, вид/роль с превью, время и метка [label],
+// в конце — подсказка о полноэкранном TUI.
+func FormatSessionTree(entries []storage.Entry, active map[string]bool, labels map[string]string, lang string) string {
+	rows := flattenTreeEntries(entries)
+	lines := []string{i18n.T(lang, "tui.tree.line.header")}
+	if len(rows) == 0 {
+		lines = append(lines, "  "+i18n.T(lang, "tui.tree.line.empty"))
+	}
+	for _, row := range rows {
+		marker := "  "
+		if active[row.entry.ID] {
+			marker = "● "
+		}
+		line := strings.Repeat("  ", row.depth) + marker + treeEntryPreview(row.entry, lang)
+		if desc := treeEntryDesc(row.entry, labels); desc != "" {
+			line += "  (" + desc + ")"
+		}
+		lines = append(lines, line)
+	}
+	lines = append(lines, "", i18n.T(lang, "tui.tree.line.hint"))
+	return strings.Join(lines, "\n")
+}
+
 // sessionLinksText собирает подписи связей сессии для списков и диалогов:
 // проект, задача (источник/ссылка/заголовок) и workspaces (эффективные, если есть store).
 func sessionLinksText(store *storage.Store, s storage.Session) string {

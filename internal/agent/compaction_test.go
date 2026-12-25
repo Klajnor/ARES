@@ -378,3 +378,47 @@ func TestAutoCompactionSkippedWithLargeWindow(t *testing.T) {
 		t.Errorf("LLM calls = %d, want 1", len(*h.log))
 	}
 }
+
+func TestCompactionPromptIncludesBranchSummary(t *testing.T) {
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {{Text: "NEW-SUMMARY"}},
+	}, 5, map[string]string{"ARES_COMPACT_KEEP_TOKENS": "1"})
+	sess, err := h.store.CreateSession("s", string(RoleOrchestrator), "")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if err := h.store.AddMessage(sess.ID, llm.Message{Role: "user", Content: "old message"}); err != nil {
+		t.Fatalf("AddMessage old: %v", err)
+	}
+	if _, err := h.store.AddBranchSummary(sess.ID, "ABANDONED-DETAILS", ""); err != nil {
+		t.Fatalf("AddBranchSummary: %v", err)
+	}
+	if err := h.store.AddMessage(sess.ID, llm.Message{Role: "user", Content: "latest message"}); err != nil {
+		t.Fatalf("AddMessage latest: %v", err)
+	}
+	res, err := h.system.CompactSession(context.Background(), sess.ID, "")
+	if err != nil {
+		t.Fatalf("CompactSession: %v", err)
+	}
+	if res.Summary != "NEW-SUMMARY" || res.RemovedMessages != 1 || res.KeptMessages != 1 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	log := *h.log
+	if len(log) != 1 {
+		t.Fatalf("LLM calls = %d, want 1", len(log))
+	}
+	prompt := log[0].Messages[1].Content
+	if !strings.Contains(prompt, "[branch summary] ABANDONED-DETAILS") || !strings.Contains(prompt, "old message") {
+		t.Errorf("compaction prompt missing branch summary or old message: %q", prompt)
+	}
+	msgs, err := h.store.GetMessages(sess.ID)
+	if err != nil {
+		t.Fatalf("GetMessages: %v", err)
+	}
+	if len(msgs) != 2 || !strings.HasPrefix(msgs[0].Content, storage.CompactionSummaryPrefix) || !strings.Contains(msgs[0].Content, "NEW-SUMMARY") {
+		t.Fatalf("visible history after compaction = %+v", msgs)
+	}
+	if msgs[1].Content != "latest message" {
+		t.Errorf("kept message = %q", msgs[1].Content)
+	}
+}

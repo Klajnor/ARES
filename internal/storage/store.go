@@ -28,16 +28,18 @@ var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 // Session — метаданные сессии.
 type Session struct {
-	ID              string   `json:"id"`
-	Title           string   `json:"title"`
-	Role            string   `json:"role"`
-	ParentSessionID string   `json:"parent_session_id"`
-	TaskID          string   `json:"task_id,omitempty"`
-	LeafID          string   `json:"leaf_id,omitempty"`
-	Workspaces      []string `json:"workspaces,omitempty"`
-	Project         string   `json:"project,omitempty"`
-	CreatedAt       string   `json:"created_at"`
-	UpdatedAt       string   `json:"updated_at"`
+	ID              string            `json:"id"`
+	Title           string            `json:"title"`
+	Role            string            `json:"role"`
+	ParentSessionID string            `json:"parent_session_id"`
+	TaskID          string            `json:"task_id,omitempty"`
+	LeafID          string            `json:"leaf_id,omitempty"`
+	LeafCleared     bool              `json:"leaf_cleared,omitempty"`
+	Labels          map[string]string `json:"labels,omitempty"`
+	Workspaces      []string          `json:"workspaces,omitempty"`
+	Project         string            `json:"project,omitempty"`
+	CreatedAt       string            `json:"created_at"`
+	UpdatedAt       string            `json:"updated_at"`
 }
 
 // dataDirLocks — общие мьютексы по dataDir: все экземпляры Store для одного каталога
@@ -358,6 +360,7 @@ func (s *Store) AddMessage(sessionID string, message llm.Message) error {
 		return err
 	}
 	session.LeafID = entry.ID
+	session.LeafCleared = false
 	session.UpdatedAt = now
 	return s.writeSessionLocked(*session)
 }

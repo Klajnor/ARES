@@ -25,6 +25,7 @@ var commandSpecs = []CommandSpec{
 	{Name: "fork", Usage: "/fork", DescKey: "tui.cmd.fork.desc"},
 	{Name: "clone", Usage: "/clone", DescKey: "tui.cmd.clone.desc"},
 	{Name: "compact", Usage: "/compact [instructions]", DescKey: "tui.cmd.compact.desc"},
+	{Name: "tree", Usage: "/tree", DescKey: "tui.cmd.tree.desc"},
 	{Name: "knowledge", Usage: "/knowledge [query]", DescKey: "tui.cmd.knowledge.desc"},
 	{Name: "projects", Usage: "/projects", DescKey: "tui.cmd.projects.desc"},
 	{Name: "project", Usage: "/project [name|none]", DescKey: "tui.cmd.project.desc"},

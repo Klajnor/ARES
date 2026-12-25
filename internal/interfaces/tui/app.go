@@ -31,10 +31,18 @@ type keyMsg struct {
 
 // turnResult — итог хода агента.
 type turnResult struct {
-	outcome *agent.RunOutcome
-	compact *agent.CompactionResult
-	err     error
-	sawErr  bool
+	outcome      *agent.RunOutcome
+	compact      *agent.CompactionResult
+	branchSwitch *branchSwitchResult
+	err          error
+	sawErr       bool
+}
+
+// branchSwitchResult — итог асинхронного переключения ветки (/tree).
+type branchSwitchResult struct {
+	sessionID string
+	summary   string
+	err       error
 }
 
 // fsApp — полноэкранное TUI-приложение в стиле pi.
@@ -914,6 +922,8 @@ func (a *fsApp) runCommand(cmd Command) {
 		a.cmdClone()
 	case "compact":
 		a.cmdCompact(cmd.Arg)
+	case "tree":
+		a.cmdTree()
 	default:
 		a.addBlock(block{kind: blockError, text: a.tr("tui.unknownCommand", cmd.Name)})
 	}
@@ -1043,6 +1053,201 @@ func (a *fsApp) cmdCompact(instructions string) {
 		case <-a.quitCh:
 		}
 	}()
+}
+
+// cmdTree открывает дерево сессии в select-диалоге (полноэкранный TUI).
+func (a *fsApp) cmdTree() {
+	id, ok := a.requireSession("tui.tree.noSession")
+	if !ok {
+		return
+	}
+	entries, err := a.rt.Storage.GetEntries(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if len(entries) == 0 {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.tree.empty")})
+		return
+	}
+	branch, err := a.rt.Storage.GetBranchEntries(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	active := make(map[string]bool, len(branch))
+	for _, e := range branch {
+		active[e.ID] = true
+	}
+	var labels map[string]string
+	if a.current != nil {
+		labels = a.current.Labels
+	}
+	rows := flattenTreeEntries(entries)
+	items := make([]selectItem, 0, len(rows))
+	byID := make(map[string]storage.Entry, len(entries))
+	for _, row := range rows {
+		e := row.entry
+		byID[e.ID] = e
+		items = append(items, selectItem{
+			Label: treeEntryLabel(e, row.depth, active[e.ID], a.lang),
+			Desc:  treeEntryDesc(e, labels),
+			Value: e.ID,
+		})
+	}
+	a.openSelect(a.tr("tui.tree.dlg.title"), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" {
+			return
+		}
+		e, found := byID[res.Value]
+		if !found {
+			return
+		}
+		a.openTreeEntryAction(id, e)
+	})
+}
+
+// openTreeEntryAction открывает действия для выбранной записи дерева.
+func (a *fsApp) openTreeEntryAction(sid string, entry storage.Entry) {
+	items := make([]selectItem, 0, 5)
+	if entry.Kind == "message" && entry.Message.Role == "user" {
+		items = append(items, selectItem{Label: a.tr("tui.tree.action.edit"), Value: "edit"})
+	}
+	items = append(items,
+		selectItem{Label: a.tr("tui.tree.action.switch"), Value: "switch"},
+		selectItem{Label: a.tr("tui.tree.action.summarize"), Value: "summarize"},
+		selectItem{Label: a.tr("tui.tree.action.label"), Value: "label"},
+		selectItem{Label: a.tr("tui.tree.action.cancel"), Value: "cancel"},
+	)
+	title := a.tr("tui.tree.dlg.actionTitle", treeEntryPreview(entry, a.lang))
+	a.openSelect(title, items, func(res DialogResult) {
+		if !res.Accepted {
+			return
+		}
+		switch res.Value {
+		case "edit":
+			a.treeEditEntry(sid, entry)
+		case "switch":
+			a.treeSwitchLeaf(sid, entry.ID)
+		case "summarize":
+			a.switchBranch(sid, entry.ID)
+		case "label":
+			a.treeSetLabel(sid, entry.ID)
+		}
+	})
+}
+
+// treeSwitchLeaf делает запись листом активной ветки.
+func (a *fsApp) treeSwitchLeaf(sid, entryID string) {
+	updated, err := a.rt.Storage.SetSessionLeaf(sid, entryID)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if updated != nil {
+		a.current = updated
+	}
+	text := a.tr("tui.tree.switched")
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
+}
+
+// treeEditEntry переключает ветку на родителя user-сообщения и кладёт его текст в редактор.
+func (a *fsApp) treeEditEntry(sid string, entry storage.Entry) {
+	updated, err := a.rt.Storage.SetSessionLeaf(sid, entry.ParentID)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if updated != nil {
+		a.current = updated
+	}
+	// Как вставка из буфера: чистит ESC/управляющие символы и нормализует переводы строк.
+	a.ed.Clear()
+	a.ed.InsertString(entry.Message.Content)
+	a.updateSuggest()
+	text := a.tr("tui.tree.edited")
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
+}
+
+// treeSetLabel открывает ввод метки записи (пустая метка удаляет её).
+func (a *fsApp) treeSetLabel(sid, entryID string) {
+	initial := ""
+	if a.current != nil {
+		initial = a.current.Labels[entryID]
+	}
+	a.openDialog(newInputDialog(
+		a.tr("tui.tree.labelTitle"), a.tr("tui.tree.labelHint"), initial, false, a.th, a.lang,
+	), func(res DialogResult) {
+		if !res.Accepted {
+			return
+		}
+		label := strings.TrimSpace(res.Value)
+		updated, err := a.rt.Storage.SetEntryLabel(sid, entryID, label)
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if updated != nil {
+			a.current = updated
+		}
+		text := a.tr("tui.tree.labelCleared")
+		if label != "" {
+			text = a.tr("tui.tree.labelSet", label)
+		}
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+	})
+}
+
+// switchBranch асинхронно переключает ветку с суммированием покинутой (как /compact).
+func (a *fsApp) switchBranch(sid, entryID string) {
+	system, err := a.rt.NewAgentSystem(nil)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancel = cancel
+	a.running = true
+	a.cancelled = false
+	a.scroll = 0
+	a.runQueue = nil
+	go func() {
+		summary, err := system.SwitchBranch(ctx, sid, entryID, true)
+		res := turnResult{branchSwitch: &branchSwitchResult{sessionID: sid, summary: summary, err: err}}
+		select {
+		case a.done <- res:
+		case <-a.quitCh:
+		}
+	}()
+}
+
+// finishBranchSwitch завершает асинхронное переключение ветки: обновляет сессию
+// и показывает статус/сводку покинутой ветки (отмена — как у /compact).
+func (a *fsApp) finishBranchSwitch(res *branchSwitchResult) {
+	if res.err != nil {
+		if a.cancelled && (errors.Is(res.err, context.Canceled) || isCancelMessage(res.err.Error())) {
+			a.addBlock(block{kind: blockPlain, text: a.tr("tui.status.turnCancelled")})
+			return
+		}
+		a.addError(res.err)
+		return
+	}
+	if updated, err := a.rt.Storage.GetSession(res.sessionID); err == nil && updated != nil {
+		a.current = updated
+	}
+	summary := strings.TrimSpace(res.summary)
+	text := a.tr("tui.tree.switched")
+	if summary != "" {
+		text = a.tr("tui.tree.switchedSummarized")
+	}
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
+	if summary != "" {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.tree.summaryNote", summary)})
+	}
 }
 
 // sessionFilterError — ошибка разбора фильтра /sessions (токен и признак пропущенного значения).
@@ -1655,7 +1860,9 @@ func (a *fsApp) finishTurn(res turnResult) {
 	a.streamIdx = 0
 	queue := a.runQueue
 	a.runQueue = nil
-	if res.compact != nil {
+	if res.branchSwitch != nil {
+		a.finishBranchSwitch(res.branchSwitch)
+	} else if res.compact != nil {
 		a.addBlock(block{kind: blockPlain, text: a.tr("tui.compact.done",
 			res.compact.TokensBefore, res.compact.TokensAfter,
 			res.compact.KeptMessages, res.compact.RemovedMessages)})

@@ -5,6 +5,75 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Навигация по дереву сессии `/tree`, сводки покинутых веток и метки записей
+## 2026-12-25 — Session tree navigation `/tree`, abandoned-branch summaries and entry labels
+
+### Русский
+- **Дерево сессии `/tree`** (полноэкранный TUI, `internal/interfaces/tui/app.go`, `format.go`): новая команда
+  (реестр `suggest.go` — 24 встроенные команды, `tui.help` и i18n-строки en/ru обновлены). `/tree` открывает
+  select-диалог со всеми записями сессии в DFS-порядке (`flattenTreeEntries`: отступы по глубине, `●` на
+  активной ветке, вид/роль с превью до 80 рун, время и метка `[label]`). Для выбранной записи — меню
+  действий (`openTreeEntryAction`): «Переключиться сюда» (`SetSessionLeaf`); «Изменить текст и
+  переключиться» (только сообщения пользователя: лист → родитель записи, текст в редактор, отправка создаёт
+  новую ветку); «Переключиться и суммировать покинутую ветку» (асинхронно, как `/compact`: горутина +
+  отмена, статус и заметка со сводкой); «Задать метку…» (`inputDialog`, пусто — удалить); «Отмена».
+  Без активной сессии/записей — сообщения.
+- **Хранение дерева** (`internal/storage/tree.go`, `store.go`): `Entry.FromID`, новый тип записи
+  `branch_summary` с envelope `{type:"branch_summary", id, parent_id, timestamp, summary, from_id}`;
+  проекция в историю модели — user-сообщение `BranchSummaryPrefix + summary`
+  (`[Summary of abandoned branch]\n…`), прежние сообщения не отбрасываются; `SetSessionLeaf` (пустой id
+  очищает ветку, несуществующая запись/сессия — ошибка); `AddBranchSummary` (непустая сводка, запись
+  цепляется к текущему листу и становится новым листом); `SetEntryLabel` и `Session.Labels`
+  (`labels` в `sessions/<id>.json`, метка до 80 рун, пустая удаляет); `/fork` и `/clone` копируют метки
+  только скопированных записей и сохраняют поля `branch_summary`.
+- **Переключение ветки со сводкой** (`internal/agent/branch.go`): `AgentSystem.SwitchBranch(ctx, sessionID,
+  targetEntryID, summarizeOld)` — валидация сессии/записи, no-op при том же листе; без сводки — просто
+  `SetSessionLeaf`; иначе покидаемая ветка (записи после общего предка старого и нового листа) отбирается
+  по сообщениям с содержимым (если их нет — переключение без сводки), суммируется LLM роли сессии (промпт
+  RU/EN, лимиты 4000 рун на сообщение и 60000 всего, свежие сообщения важнее), usage пишется best-effort в
+  `<session>.usage.jsonl`, затем `SetSessionLeaf(target)` и `AddBranchSummary(summary, oldLeaf)` с откатом
+  листа на `oldLeaf` при ошибке записи сводки; при ошибке LLM/пустой сводке сессия не меняется.
+- **Построчный режим** (`tui.go`): `/tree` печатает дерево (`FormatSessionTree`) с активным маркером,
+  временем, метками и подсказкой, что переключение веток, правка сообщений и метки доступны в полноэкранном
+  TUI.
+- **Тесты и документация**: `storage/tree_nav_test.go` (`SetSessionLeaf`, `AddBranchSummary`, метки,
+  fork/clone), `agent/branch_test.go` (`SwitchBranch`: без/со сводкой, RU/EN промпт, общий предок,
+  ошибки/пустая сводка, no-op), `tui/tree_test.go` (диалог, действия, метки, сводка/отмена, end-to-end,
+  `FormatSessionTree`, line-режим), тесты реестра команд; обновлены `readme.md` (RU + EN) и `AGENTS.md`.
+
+### English
+- **Session tree `/tree`** (fullscreen TUI, `internal/interfaces/tui/app.go`, `format.go`): new command
+  (registry `suggest.go` — 24 builtins, `tui.help` and en/ru i18n strings updated). `/tree` opens a select
+  dialog over all session entries in DFS order (`flattenTreeEntries`: depth indentation, `●` on the active
+  branch, kind/role preview up to 80 runes, timestamp and `[label]`). The selected entry opens an action menu
+  (`openTreeEntryAction`): "Switch here" (`SetSessionLeaf`); "Edit text and switch" (user messages only:
+  leaf → entry parent, text into the editor, sending creates a new branch); "Switch and summarize old branch"
+  (asynchronous like `/compact`: goroutine + cancel, status and summary note); "Set label…" (`inputDialog`,
+  empty clears); "Cancel". No active session/entries — messages.
+- **Tree storage** (`internal/storage/tree.go`, `store.go`): `Entry.FromID`, new `branch_summary` entry kind
+  with envelope `{type:"branch_summary", id, parent_id, timestamp, summary, from_id}`; projected into the
+  model history as a user message `BranchSummaryPrefix + summary` (`[Summary of abandoned branch]\n…`),
+  earlier messages are kept; `SetSessionLeaf` (empty id clears the branch, unknown entry/session errors);
+  `AddBranchSummary` (non-empty summary, appended to the current leaf and becomes the new leaf);
+  `SetEntryLabel` and `Session.Labels` (`labels` in `sessions/<id>.json`, label up to 80 runes, empty
+  removes); `/fork` and `/clone` copy labels of copied entries only and preserve `branch_summary` fields.
+- **Branch switch with summary** (`internal/agent/branch.go`): `AgentSystem.SwitchBranch(ctx, sessionID,
+  targetEntryID, summarizeOld)` — validates session/entry, same-leaf no-op; without summary — just
+  `SetSessionLeaf`; otherwise the abandoned branch (entries after the common ancestor of the old and new
+  leaf) keeps message entries with content (if none — switch without a summary) and is summarized by the
+  session role's LLM (RU/EN prompt, 4000 runes per message / 60000 total, newest first), usage is recorded
+  best-effort in `<session>.usage.jsonl`, then `SetSessionLeaf(target)` and `AddBranchSummary(summary,
+  oldLeaf)` with leaf rollback to `oldLeaf` if appending the summary fails; an LLM error / empty summary
+  leaves the session unchanged.
+- **Line mode** (`tui.go`): `/tree` prints the tree (`FormatSessionTree`) with the active marker, timestamp,
+  labels and a hint that switching branches, editing messages and labels are available in the fullscreen TUI.
+- **Tests and docs**: `storage/tree_nav_test.go` (`SetSessionLeaf`, `AddBranchSummary`, labels,
+  fork/clone), `agent/branch_test.go` (`SwitchBranch`: without/with summary, RU/EN prompt, common ancestor,
+  errors/empty summary, no-op), `tui/tree_test.go` (dialog, actions, labels, summarize/cancel, end-to-end,
+  `FormatSessionTree`, line mode), command registry tests; updated `readme.md` (RU + EN) and `AGENTS.md`.
+
+---
+
 ## 2026-12-25 — Меню TUI в стиле Pi: настройки, модели, провайдеры, контекстные файлы `AGENTS.md`
 ## 2026-12-25 — Pi-style TUI menu: settings, models, providers, `AGENTS.md` context files
 
