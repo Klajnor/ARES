@@ -22,6 +22,7 @@ var commandSpecs = []CommandSpec{
 	{Name: "new", Usage: "/new", DescKey: "tui.cmd.new.desc"},
 	{Name: "sessions", Usage: "/sessions [--workspace <dir>] [--project <name>] [--task <query>]", DescKey: "tui.cmd.sessions.desc"},
 	{Name: "use", Usage: "/use <id>", DescKey: "tui.cmd.use.desc"},
+	{Name: "resume", Usage: "/resume", DescKey: "tui.cmd.resume.desc"},
 	{Name: "fork", Usage: "/fork", DescKey: "tui.cmd.fork.desc"},
 	{Name: "clone", Usage: "/clone", DescKey: "tui.cmd.clone.desc"},
 	{Name: "compact", Usage: "/compact [instructions]", DescKey: "tui.cmd.compact.desc"},
@@ -40,6 +41,8 @@ var commandSpecs = []CommandSpec{
 	{Name: "session", Usage: "/session", DescKey: "tui.cmd.session.desc"},
 	{Name: "name", Usage: "/name [title]", DescKey: "tui.cmd.name.desc"},
 	{Name: "export", Usage: "/export [path]", DescKey: "tui.cmd.export.desc"},
+	{Name: "import", Usage: "/import <path>", DescKey: "tui.cmd.import.desc"},
+	{Name: "copy", Usage: "/copy", DescKey: "tui.cmd.copy.desc"},
 	{Name: "hotkeys", Usage: "/hotkeys", DescKey: "tui.cmd.hotkeys.desc"},
 	{Name: "quit", Usage: "/quit", DescKey: "tui.cmd.quit.desc"},
 }

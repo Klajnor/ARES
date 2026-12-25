@@ -22,14 +22,14 @@ func TestFilterCommands(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{"", []string{"help", "new", "sessions", "use", "fork", "clone", "compact", "tree", "knowledge", "projects", "project", "workspace", "favorite", "task", "settings", "model", "thinking", "login", "logout", "session", "name", "export", "hotkeys", "quit"}},
+		{"", []string{"help", "new", "sessions", "use", "resume", "fork", "clone", "compact", "tree", "knowledge", "projects", "project", "workspace", "favorite", "task", "settings", "model", "thinking", "login", "logout", "session", "name", "export", "import", "copy", "hotkeys", "quit"}},
 		{"he", []string{"help", "hotkeys"}},
 		{"HE", []string{"help", "hotkeys"}},
 		{"us", []string{"use"}},
 		{"cl", []string{"clone"}},
-		{"co", []string{"compact", "clone"}},
-		{"s", []string{"session", "sessions", "settings", "use", "task", "hotkeys", "projects", "workspace"}},
-		{"se", []string{"session", "sessions", "settings", "use", "workspace"}},
+		{"co", []string{"copy", "compact", "clone"}},
+		{"s", []string{"session", "sessions", "settings", "use", "task", "resume", "hotkeys", "projects", "workspace"}},
+		{"se", []string{"session", "sessions", "settings", "use", "resume", "workspace"}},
 		{"kn", []string{"knowledge", "thinking"}},
 		{"pro", []string{"project", "projects"}},
 		{"zzz", nil},
@@ -52,7 +52,7 @@ func TestFilterCommands(t *testing.T) {
 func TestCommandHelpLines(t *testing.T) {
 	en := strings.Join(CommandHelpLines("en"), "\n")
 	ru := strings.Join(CommandHelpLines("ru"), "\n")
-	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/fork", "/clone", "/compact [instructions]", "/tree", "/knowledge [query]", "/projects", "/project [name|none]", "/workspace [add|rm <dir>]", "/favorite [add|rm <dir>]", "/task <source> <ref> [title...]", "/settings", "/model [provider/model]", "/thinking [low|medium|high|off]", "/login [provider]", "/logout", "/session", "/name [title]", "/export [path]", "/hotkeys", "/quit", "show this help"} {
+	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/resume", "/fork", "/clone", "/compact [instructions]", "/tree", "/knowledge [query]", "/projects", "/project [name|none]", "/workspace [add|rm <dir>]", "/favorite [add|rm <dir>]", "/task <source> <ref> [title...]", "/settings", "/model [provider/model]", "/thinking [low|medium|high|off]", "/login [provider]", "/logout", "/session", "/name [title]", "/export [path]", "/import <path>", "/copy", "/hotkeys", "/quit", "show this help"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("справка (en) без %q:\n%s", want, en)
 		}
@@ -170,7 +170,7 @@ func TestSuggestTemplateCommands(t *testing.T) {
 	if s.UsageHint() != "/review <paths>" {
 		t.Errorf("UsageHint = %q", s.UsageHint())
 	}
-	if len(CommandSpecs()) != 24 {
+	if len(CommandSpecs()) != 27 {
 		t.Errorf("встроенный реестр изменился: %d", len(CommandSpecs()))
 	}
 }

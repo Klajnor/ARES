@@ -5,6 +5,102 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Пикер сессий `/resume`, импорт сессии `/import` и копирование ответа `/copy`
+## 2026-12-25 — Session picker `/resume`, session import `/import` and reply copy `/copy`
+
+### Русский
+- **Импорт сессии из JSONL** (`internal/storage/import.go`): `ImportSessionFromJSONL(path)` создаёт
+  сессию из JSONL-формата экспорта АРЭС (`/export x.jsonl`): первая непустая строка — заголовок
+  `{"type":"session","id","title","role","project","workspaces","created_at"}` (иначе ошибка
+  `storage.session.importHeader`, ошибки чтения — `storage.session.importRead`), далее строки
+  `llm.Message`; битые строки и JSON-строки с пустой/отсутствующей ролью (`null`, `{}`) пропускаются,
+  ноль сообщений допускается. `id` заголовка
+  сохраняется, если он валиден и свободен (занятыми считаются метаданные сессии и осиротевшие
+  `<id>.jsonl`/`<id>.usage.jsonl`), иначе генерируется свежий; заголовок обрезается по краям
+  (пустой → «Новая сессия») и ограничивается 200 рунами; роль по умолчанию `orchestrator`; `created_at`
+  сохраняется или берётся текущее время; workspaces обрезаются, приводятся к лексически абсолютным путям
+  (существование не требуется) и дедуплицируются; `project` сохраняется, только если проект есть в
+  `projects.json`; сообщения записываются цепочкой envelope-записей `message` (лист — последняя,
+  метки и usage не копируются), ошибки сериализации локализованы (`storage.session.importEncode`), JSONL
+  пишется атомарно, при ошибке записи метаданных файл удаляется.
+- **TUI `/resume`** (`internal/interfaces/tui/app.go`): полноэкранный пикер всех сессий (список
+  `sessionItem` с fuzzy-фильтром по id, заголовку и описанию: роль, время, проект, задача, эффективные
+  workspaces) → меню действий: «Открыть сессию» (только основная роль, как `/use`),
+  «Переименовать…» (ввод, секреты чистятся, до 200 рун, пустое имя — ошибка), «Удалить» (подтверждение,
+  по умолчанию «Нет»; каскад субагент-сессий; после удаления текущая сессия проверяется заново и
+  сбрасывается, если её удалили — саму, каскадом или частично с ошибкой), «Отмена». В построчном
+  режиме `/resume` печатает список сессий (`FormatSessions`) и подсказку `tui.resume.lineHint`; заголовки
+  и связи сессий в выводе очищаются от управляющих последовательностей.
+- **TUI `/import <path>`**: импорт сессии в обоих режимах; путь: относительный — от каталога по умолчанию,
+  как у `/export` (первый эффективный workspace сессии, если runtime workspace не задан явно, иначе
+  runtime workspace), абсолютный — как есть. Импортированная сессия с основной ролью становится текущей;
+  сессия другой роли создаётся без переключения (в статусе её роль). Ошибки с маскировкой URL; пустой
+  аргумент — `tui.import.usage`. Строки статуса `/import`/`/resume`/`/session` в построчном режиме
+  очищаются санитайзером (ESC/управляющие символы из импортированного JSONL не попадают в терминал).
+- **TUI `/copy`**: копирует последний непустой ответ ассистента текущей сессии в системный буфер обмена
+  (Windows `cmd /c clip`, macOS `pbcopy`, Linux первая найденная из `wl-copy`, `xclip -selection
+  clipboard`, `xsel --clipboard --input`). Нет активной сессии/ответа — локализованная ошибка; нет
+  утилиты буфера или она не сработала — локализованная ошибка (`tui.copy.noUtility`/`tui.copy.failed`)
+  без текста сообщения. `clipboardWrite` подменяется в тестах; работает в обоих
+  режимах.
+- **Реестр, справка, i18n, тесты и документация**: `commandSpecs` — 27 команд (`/resume`, `/import`,
+  `/copy` с описаниями), статическая справка `tui.help` обновлена; новые ключи i18n en/ru
+  (`tui.dlg.resume.*`, `tui.resume.action.*`, `tui.resume.rename.prompt`/`delete.question`/`deleted`/
+  `lineHint`, `tui.cmd.resume/import/copy.desc`, `tui.import.usage`/`noWorkspace`/`done`/`doneOtherRole`,
+  `tui.copy.noSession`/`empty`/`done`/`noUtility`/`failed`, `storage.session.importHeader`/`importRead`/
+  `importEncode`); тесты
+  `storage/import_test.go`, `tui/session_cmds_test.go` (пикер, переименование/удаление, импорт, копирование,
+  построчный режим, полноэкранный `/resume` end-to-end); обновлены `readme.md` (RU + EN: раздел «Пикер
+  сессий, импорт и копирование», цикл `/export x.jsonl` ↔ `/import x.jsonl`) и `AGENTS.md`.
+
+### English
+- **Session import from JSONL** (`internal/storage/import.go`): `ImportSessionFromJSONL(path)` creates a
+  session from ARES's JSONL export format (`/export x.jsonl`): the first non-blank line is the header
+  `{"type":"session","id","title","role","project","workspaces","created_at"}` (otherwise
+  `storage.session.importHeader`; read errors — `storage.session.importRead`), followed by `llm.Message`
+  lines; broken lines and JSON lines with an empty/missing role (`null`, `{}`) are skipped, zero messages
+  are allowed. The header `id` is preserved when it
+  is valid and free (session metadata as well as orphaned `<id>.jsonl`/`<id>.usage.jsonl` count as taken),
+  otherwise a fresh id is generated; the title is trimmed (empty → `Новая сессия`) and
+  limited to 200 runes; the role defaults to `orchestrator`; `created_at` is kept or set to now;
+  workspaces are trimmed, normalized to lexically absolute paths (existence not required) and deduped;
+  `project` is kept only when the project exists in `projects.json`; messages are written as a chain of
+  `message` envelope entries (leaf = last, labels/usage not copied); serialization errors are localized
+  (`storage.session.importEncode`), the JSONL is written atomically and removed if writing the metadata
+  fails.
+- **TUI `/resume`** (`internal/interfaces/tui/app.go`): fullscreen picker over all sessions (a `sessionItem`
+  list with fuzzy filter over id, title and description: role, timestamp, project, task, effective
+  workspaces) → action menu: "Use session" (primary role only, like `/use`), "Rename…" (input, secrets
+  redacted, up to 200 runes, empty name — error), "Delete" (confirmation, default "No"; cascade of subagent
+  sessions; after the delete the current session is re-checked and reset if it was removed — itself, by
+  cascade or partially with an error), "Cancel". In line mode `/resume` prints the session list
+  (`FormatSessions`) and the `tui.resume.lineHint` hint; session titles and links in the output are
+  sanitized (no control sequences).
+- **TUI `/import <path>`**: imports a session in both TUI modes; path: a relative path resolves against the
+  same default directory as `/export` (the session's first effective workspace unless the runtime workspace
+  is explicit, else the runtime workspace), an absolute path is used as given. An imported session with
+  the primary role becomes current; a session of another role is created without switching (the status
+  shows its role). Errors mask URLs; an empty argument → `tui.import.usage`. `/import`/`/resume`/`/session`
+  status lines in line mode pass through the sanitizer (ESC/control characters from the imported JSONL
+  never reach the terminal).
+- **TUI `/copy`**: copies the last non-empty assistant message of the current session to the system
+  clipboard (Windows `cmd /c clip`, macOS `pbcopy`, Linux the first found of `wl-copy`, `xclip -selection
+  clipboard`, `xsel --clipboard --input`). No active session/message — a localized error; clipboard
+  utility missing or failed — a localized error (`tui.copy.noUtility`/`tui.copy.failed`) without the
+  message text. `clipboardWrite` is overridable in tests; works in both TUI
+  modes.
+- **Registry, help, i18n, tests and docs**: `commandSpecs` — 27 commands (`/resume`, `/import`, `/copy`
+  with descriptions), static `tui.help` updated; new en/ru i18n keys (`tui.dlg.resume.*`,
+  `tui.resume.action.*`, `tui.resume.rename.prompt`/`delete.question`/`deleted`/`lineHint`,
+  `tui.cmd.resume/import/copy.desc`, `tui.import.usage`/`noWorkspace`/`done`/`doneOtherRole`,
+  `tui.copy.noSession`/`empty`/`done`/`noUtility`/`failed`, `storage.session.importHeader`/`importRead`/
+  `importEncode`); tests
+  `storage/import_test.go`, `tui/session_cmds_test.go` (picker, rename/delete, import, copy, line mode,
+  fullscreen `/resume` end-to-end); updated `readme.md` (RU + EN: "Session picker, import and copy" section,
+  `/export x.jsonl` ↔ `/import x.jsonl` round-trip) and `AGENTS.md`.
+
+---
+
 ## 2026-12-25 — Записи дерева сессии о модели/размышлениях/имени, переопределения модели и thinking на уровне сессии, исправление определения TTY на Unix
 ## 2026-12-25 — Session tree entries for model/thinking/name, session-level model and thinking overrides, Unix TTY detection fix
 

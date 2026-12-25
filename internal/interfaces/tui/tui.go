@@ -227,7 +227,19 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						continue
 					}
 					current = found
-					fmt.Fprintln(out, tr("tui.sessionLoaded", found.ID, found.Title))
+					fmt.Fprintln(out, tr("tui.sessionLoaded", cleanSingleLine(found.ID), cleanSingleLine(found.Title)))
+				case "resume":
+					sessions, err := rt.Storage.ListSessions()
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					currentID := ""
+					if current != nil {
+						currentID = current.ID
+					}
+					fmt.Fprintln(out, FormatSessions(sessions, currentID, lang, rt.Storage))
+					fmt.Fprintln(out, tr("tui.resume.lineHint"))
 				case "knowledge":
 					store := knowledge.New(rt.Config.KnowledgeDir)
 					if cmd.Arg == "" {
@@ -459,7 +471,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					}
 					arg := cmd.Arg
 					if arg == "" {
-						fmt.Fprintln(out, tr("tui.name.current", current.Title))
+						fmt.Fprintln(out, tr("tui.name.current", cleanSingleLine(current.Title)))
 						continue
 					}
 					title := sanitizeSessionTitle(arg)
@@ -476,7 +488,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					} else {
 						current.Title = title
 					}
-					fmt.Fprintln(out, tr("tui.name.renamed", current.Title))
+					fmt.Fprintln(out, tr("tui.name.renamed", cleanSingleLine(current.Title)))
 				case "export":
 					if current == nil {
 						fmt.Fprintln(out, tr("tui.session.noSession"))
@@ -489,6 +501,36 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						continue
 					}
 					fmt.Fprintln(out, tr("tui.export.done", path))
+				case "import":
+					imported, text, err := importSessionFile(rt, current, cmd.Arg, lang)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.MaskURLs(security.Redact(err.Error()))))
+						continue
+					}
+					if imported != nil {
+						current = imported
+					}
+					fmt.Fprintln(out, text)
+				case "copy":
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.copy.noSession")))
+						continue
+					}
+					msgs, err := rt.Storage.GetMessages(current.ID)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					content := lastAssistantMessage(msgs)
+					if content == "" {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.copy.empty")))
+						continue
+					}
+					if err := clipboardWrite(content); err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.MaskURLs(security.Redact(clipboardError(err, lang).Error()))))
+						continue
+					}
+					fmt.Fprintln(out, tr("tui.copy.done"))
 				case "hotkeys":
 					fmt.Fprintln(out, tr("tui.help.keys"))
 				case "fork":
@@ -504,7 +546,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						continue
 					}
 					current = cloned
-					fmt.Fprintln(out, tr("tui.sessionCloned", cloned.ID, cloned.Title))
+					fmt.Fprintln(out, tr("tui.sessionCloned", cleanSingleLine(cloned.ID), cleanSingleLine(cloned.Title)))
 				case "compact":
 					if current == nil {
 						fmt.Fprintln(out, tr("tui.compact.noSession"))

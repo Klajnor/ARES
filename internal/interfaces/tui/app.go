@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/knowledge"
+	"ares/internal/llm"
 	"ares/internal/prompttpl"
 	"ares/internal/security"
 	"ares/internal/settings"
@@ -914,6 +917,12 @@ func (a *fsApp) runCommand(cmd Command) {
 		a.cmdName(cmd.Arg)
 	case "export":
 		a.cmdExport(cmd.Arg)
+	case "resume":
+		a.cmdResume()
+	case "import":
+		a.cmdImport(cmd.Arg)
+	case "copy":
+		a.cmdCopy()
 	case "hotkeys":
 		a.cmdHotkeys()
 	case "fork":
@@ -1643,6 +1652,281 @@ func (a *fsApp) useSession(id string) {
 	a.current = found
 	a.status = a.tr("tui.status.sessionLoaded")
 	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionLoaded", found.ID, found.Title)})
+}
+
+// cmdResume открывает список всех сессий с меню действий (открыть, переименовать, удалить).
+func (a *fsApp) cmdResume() {
+	sessions, err := a.rt.Storage.ListSessions()
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	items := make([]selectItem, 0, len(sessions))
+	for _, s := range sessions {
+		items = append(items, sessionItem(a.rt.Storage, s))
+	}
+	a.openSelect(a.tr("tui.dlg.resume.title"), items, a.onResumePicked)
+}
+
+// onResumePicked открывает меню действий выбранной сессии.
+func (a *fsApp) onResumePicked(res DialogResult) {
+	if !res.Accepted || res.Value == "" {
+		return
+	}
+	a.openResumeActions(res.Value)
+}
+
+// openResumeActions показывает действия для сессии: использовать, переименовать, удалить, отмена.
+func (a *fsApp) openResumeActions(id string) {
+	found, err := a.rt.Storage.GetSession(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if found == nil {
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		return
+	}
+	title := a.tr("tui.dlg.resume.actions.title", found.Title, found.ID)
+	items := []selectItem{
+		{Label: a.tr("tui.resume.action.use"), Desc: a.tr("tui.resume.action.useDesc"), Value: "use"},
+		{Label: a.tr("tui.resume.action.rename"), Desc: a.tr("tui.resume.action.renameDesc"), Value: "rename"},
+		{Label: a.tr("tui.resume.action.delete"), Desc: a.tr("tui.resume.action.deleteDesc"), Value: "delete"},
+		{Label: a.tr("tui.resume.action.cancel"), Desc: a.tr("tui.resume.action.cancelDesc"), Value: "cancel"},
+	}
+	a.openSelect(title, items, func(res DialogResult) {
+		if !res.Accepted {
+			return
+		}
+		switch res.Value {
+		case "use":
+			a.useSession(id)
+		case "rename":
+			a.promptRenameSession(*found)
+		case "delete":
+			a.confirmDeleteSession(id)
+		}
+	})
+}
+
+// promptRenameSession запрашивает новое название сессии.
+func (a *fsApp) promptRenameSession(s storage.Session) {
+	a.openDialog(newInputDialog(
+		a.tr("tui.dlg.resume.rename.title"), a.tr("tui.resume.rename.prompt"), s.Title, false, a.th, a.lang,
+	), func(res DialogResult) {
+		if !res.Accepted {
+			return
+		}
+		a.renameSession(s.ID, res.Value)
+	})
+}
+
+// renameSession очищает название и сохраняет его в хранилище.
+func (a *fsApp) renameSession(id, raw string) {
+	title := sanitizeSessionTitle(raw)
+	if title == "" {
+		text := a.tr("tui.name.empty")
+		a.status = text
+		a.addBlock(block{kind: blockError, text: text})
+		return
+	}
+	if err := a.rt.Storage.RenameSession(id, title); err != nil {
+		a.addError(err)
+		return
+	}
+	if a.current != nil && a.current.ID == id {
+		a.current.Title = title
+	}
+	text := a.tr("tui.name.renamed", title)
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
+}
+
+// confirmDeleteSession спрашивает подтверждение удаления (по умолчанию «Нет»).
+func (a *fsApp) confirmDeleteSession(id string) {
+	a.openConfirm(a.tr("tui.dlg.resume.delete.title"), a.tr("tui.resume.delete.question", id), func(res DialogResult) {
+		if res.Value != "yes" {
+			return
+		}
+		a.deleteSession(id)
+	})
+}
+
+// deleteSession удаляет сессию с каскадом субагент-сессий; текущая сбрасывается,
+// если удалена она сама или её удалил каскад (текущая больше не существует).
+func (a *fsApp) deleteSession(id string) {
+	deleted, err := a.rt.Storage.DeleteSession(id)
+	if err != nil {
+		a.addError(err)
+		if !deleted {
+			return
+		}
+	}
+	if !deleted {
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		return
+	}
+	if a.current != nil {
+		if a.current.ID == id {
+			a.resetSession()
+		} else if found, getErr := a.rt.Storage.GetSession(a.current.ID); getErr != nil || found == nil {
+			a.resetSession()
+		}
+	}
+	text := a.tr("tui.resume.deleted", id)
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
+}
+
+// defaultImportDir — каталог для относительного пути /import: как у /export,
+// эффективный workspace сессии, если runtime workspace не задан явно, иначе runtime workspace.
+func defaultImportDir(store *storage.Store, s *storage.Session, workspace string, workspaceExplicit bool) string {
+	dir := strings.TrimSpace(workspace)
+	if !workspaceExplicit && s != nil {
+		if effective, err := store.EffectiveWorkspaces(s.ID); err == nil && len(effective) > 0 && strings.TrimSpace(effective[0]) != "" {
+			dir = effective[0]
+		}
+	}
+	if dir == "" && s != nil {
+		if effective, err := store.EffectiveWorkspaces(s.ID); err == nil && len(effective) > 0 {
+			dir = strings.TrimSpace(effective[0])
+		}
+	}
+	if dir == "" {
+		dir = strings.TrimSpace(workspace)
+	}
+	return dir
+}
+
+// resolveImportPath выбирает путь JSONL-импорта: абсолютный — как есть, относительный — от defaultImportDir.
+func resolveImportPath(store *storage.Store, s *storage.Session, workspace string, workspaceExplicit bool, arg, lang string) (string, error) {
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		return "", errors.New(i18n.T(lang, "tui.import.usage"))
+	}
+	if filepath.IsAbs(arg) {
+		return filepath.Clean(arg), nil
+	}
+	dir := defaultImportDir(store, s, workspace, workspaceExplicit)
+	if dir == "" {
+		return "", errors.New(i18n.T(lang, "tui.import.noWorkspace"))
+	}
+	return filepath.Join(dir, arg), nil
+}
+
+// importSessionFile импортирует сессию из JSONL; возвращает импортированную
+// сессию (только для основной роли — для переключения) и текст статуса.
+func importSessionFile(rt *app.Runtime, current *storage.Session, arg, lang string) (*storage.Session, string, error) {
+	path, err := resolveImportPath(rt.Storage, current, rt.Workspace, rt.Tctx.WorkspaceExplicit, arg, lang)
+	if err != nil {
+		return nil, "", err
+	}
+	imported, err := rt.Storage.ImportSessionFromJSONL(path)
+	if err != nil {
+		return nil, "", err
+	}
+	title := cleanSingleLine(imported.Title)
+	importedID := cleanSingleLine(imported.ID)
+	if imported.Role == rt.Primary {
+		return imported, i18n.T(lang, "tui.import.done", title, importedID), nil
+	}
+	return nil, i18n.T(lang, "tui.import.doneOtherRole", title, importedID, cleanSingleLine(imported.Role)), nil
+}
+
+// cmdImport импортирует сессию из JSONL-файла; основная роль становится текущей.
+func (a *fsApp) cmdImport(arg string) {
+	imported, text, err := importSessionFile(a.rt, a.current, arg, a.lang)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if imported != nil {
+		a.current = imported
+	}
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
+}
+
+// clipboardWrite пишет текст в системный буфер обмена (подменяется в тестах).
+var clipboardWrite = writeClipboard
+
+// errNoClipboardUtility — платформенная утилита для буфера обмена не найдена.
+var errNoClipboardUtility = errors.New("no clipboard utility found")
+
+// clipboardError переводит ошибку записи в буфер в локализованный текст
+// (без текста копируемого сообщения).
+func clipboardError(err error, lang string) error {
+	if errors.Is(err, errNoClipboardUtility) {
+		return errors.New(i18n.T(lang, "tui.copy.noUtility"))
+	}
+	return fmt.Errorf("%s", i18n.T(lang, "tui.copy.failed", security.Redact(err.Error())))
+}
+
+// writeClipboard копирует текст в буфер обмена через платформенную утилиту.
+func writeClipboard(text string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("cmd", "/c", "clip")
+	case "darwin":
+		cmd = exec.Command("pbcopy")
+	default:
+		for _, c := range []struct {
+			name string
+			args []string
+		}{
+			{"wl-copy", nil},
+			{"xclip", []string{"-selection", "clipboard"}},
+			{"xsel", []string{"--clipboard", "--input"}},
+		} {
+			if _, err := exec.LookPath(c.name); err == nil {
+				cmd = exec.Command(c.name, c.args...)
+				break
+			}
+		}
+	}
+	if cmd == nil {
+		return errNoClipboardUtility
+	}
+	cmd.Stdin = strings.NewReader(text)
+	return cmd.Run()
+}
+
+// lastAssistantMessage возвращает последний непустой ответ ассистента.
+func lastAssistantMessage(msgs []llm.Message) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "assistant" && strings.TrimSpace(msgs[i].Content) != "" {
+			return msgs[i].Content
+		}
+	}
+	return ""
+}
+
+// cmdCopy копирует последний ответ ассистента текущей сессии в буфер обмена.
+func (a *fsApp) cmdCopy() {
+	id, ok := a.requireSession("tui.copy.noSession")
+	if !ok {
+		return
+	}
+	msgs, err := a.rt.Storage.GetMessages(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	content := lastAssistantMessage(msgs)
+	if content == "" {
+		text := a.tr("tui.copy.empty")
+		a.status = text
+		a.addBlock(block{kind: blockError, text: text})
+		return
+	}
+	if err := clipboardWrite(content); err != nil {
+		a.addError(clipboardError(err, a.lang))
+		return
+	}
+	note := a.tr("tui.copy.done")
+	a.status = note
+	a.addBlock(block{kind: blockPlain, text: note})
 }
 
 // cmdKnowledge открывает список заметок или результаты поиска в select-диалоге.
