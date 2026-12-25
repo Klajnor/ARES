@@ -79,7 +79,21 @@ and tests keep the line-based mode.
   with its two borders and an input row, and the footer), so a window of 6 rows or more always fits, while a
   lower window clips the frame.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
-  Up/Down select, Tab or Enter accept (Enter with an open popup does not send the message), Esc closes;
+  Up/Down select, Esc closes. Enter on a highlighted command that has no required argument —
+  `/help`, `/new`, `/sessions`, `/fork`, `/tree`, `/knowledge`, `/projects`, `/project`, `/workspace`,
+  `/favorite`, `/settings`, `/model`, `/thinking`, `/login`, `/logout`, `/session`, `/name`, `/hotkeys` —
+  executes it immediately (its dialog/menu/info opens with no second Enter; the editor is cleared and history
+  gets the command without a trailing space); during a running turn such an immediate command shows the busy
+  status and keeps the input (the same as a typed built-in command). Popup Enter runs the command with no
+  arguments: many immediate commands accept optional arguments (`/model gpt-4o`, `/thinking high`,
+  `/name <title>`, `/sessions <id>` ...) — type those manually or Tab-complete the command first, then add
+  the argument and press Enter; optional arguments are not applied via popup Enter. Tab only completes the
+  command text into the editor (then Enter runs it). Side-effect/exit commands — `/quit`, `/clone`, `/compact`,
+  `/export`, `/copy` — as well as commands that require an argument (`/task`, `/import`) and prompt templates
+  insert `/cmd ` so you can review/type arguments (a second Enter runs the command); this prevents an
+  accidental short prefix (`/q`, `/cl`, `/e`, `/com`) from quitting, cloning, exporting or compacting.
+  Argument popups (`/sessions <prefix>`, `/knowledge`) and the `@file` popup are unchanged: Enter accepts the
+  suggestion into the editor.
   `/sessions <id>` suggests primary-role sessions as `id — title` with a description (role · updated ·
   links), `/knowledge` suggests notes
   as `id — title` with tags/updated (when a note has no tags the description starts with the updated date, no

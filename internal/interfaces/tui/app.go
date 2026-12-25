@@ -705,7 +705,7 @@ func (a *fsApp) handleKey(k term.Key) {
 			return
 		}
 		if a.sg.Visible() {
-			a.applySuggest()
+			a.applySuggestEnter()
 			return
 		}
 		a.submit()
@@ -989,6 +989,25 @@ func (a *fsApp) applySuggest() {
 	a.updateSuggest()
 }
 
+// applySuggestEnter — Enter при открытом попапе: немедленные команды
+// (SuggestItem.Immediate) выполняются сразу через обычный submit (история,
+// busy-статус во время хода, очистка редактора/попапа, runCommand/диалог);
+// остальные подсказки (аргументы, файлы, шаблоны, команды с обязательным
+// аргументом) лишь подставляются в редактор.
+func (a *fsApp) applySuggestEnter() {
+	item, ok := a.sg.Selected()
+	if !ok {
+		return
+	}
+	if item.Immediate {
+		a.ed.SetText(sanitizeInput(strings.TrimSpace(item.Apply)))
+		a.updateSuggest()
+		a.submit()
+		return
+	}
+	a.applySuggest()
+}
+
 // submit отправляет сообщение или выполняет слеш-команду.
 func (a *fsApp) submit() {
 	text := strings.TrimSpace(a.ed.Text())
@@ -1140,6 +1159,8 @@ func findTemplate(tpls []prompttpl.Template, name string) (prompttpl.Template, b
 }
 
 // templateSpecs превращает шаблоны в описания слеш-команд для попапа и /help.
+// Immediate=false: шаблон может требовать аргументы — выбор из попапа лишь
+// подставляет текст.
 func templateSpecs(tpls []prompttpl.Template) []CommandSpec {
 	out := make([]CommandSpec, 0, len(tpls))
 	for _, tpl := range tpls {

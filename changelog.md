@@ -5,6 +5,75 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — TUI: мгновенное выполнение команд из попапа подсказок
+## 2026-12-25 — TUI: instant execution of commands from the suggestion popup
+
+### Русский
+- **Мгновенные команды** (`internal/interfaces/tui/suggest.go`, `app.go`): у `CommandSpec` и
+  `SuggestItem` появился флаг `Immediate`; Enter на выделенной в попапе команде без обязательного
+  аргумента сразу выполняет её через обычный `submit` (редактор очищается, в историю пишется команда без
+  хвостового пробела, открывается диалог/меню/info — второй Enter не нужен). `Immediate: true` у команд,
+  чей вызов без аргументов — законченное действие диалога/меню/info: `/help`, `/new`, `/sessions`, `/fork`,
+  `/tree`, `/knowledge`, `/projects`, `/project`, `/workspace`, `/favorite`, `/settings`, `/model`,
+  `/thinking`, `/login`, `/logout`, `/session`, `/name`, `/hotkeys`. Не мгновенные: команды с побочным
+  эффектом/выходом `/quit`, `/clone`, `/compact`, `/export`, `/copy` (чтобы случайный короткий префикс
+  `/q`, `/cl`, `/e`, `/com` не завершил работу, не клонировал, не экспортировал и не сжал сессию),
+  команды с обязательным аргументом `/task`, `/import`, шаблоны промптов (`templateSpecs` —
+  `Immediate=false`), а также элементы попапов аргументов и `@file` — для них Enter подставляет `/cmd ` в
+  редактор (второй Enter выполняет); Tab всегда только подставляет текст команды (затем Enter выполняет её).
+  Enter в попапе выполняет команду без аргументов: необязательные аргументы (`/model gpt-4o`,
+  `/thinking high`, `/name <заголовок>`, `/sessions <id>` ...) набираются вручную или после Tab-дополнения
+  команды — через Enter в попапе они не применяются. `buildCommandItems` копирует флаг в `SuggestItem`,
+  `applySuggestEnter` обрабатывает Enter (Immediate → trimmed `Apply` + `updateSuggest()` + `submit()`;
+  иначе → `applySuggest()`). Во время идущего хода немедленная команда показывает статус занятости и
+  сохраняет ввод (как набранная встроенная команда).
+- **Тесты**: новый `internal/interfaces/tui/instant_commands_test.go` (`TestImmediateCommandFlags` — флаги
+  (Immediate только у диалоговых/меню/info; `/quit`/`/clone`/`/compact`/`/export`/`/copy` и
+  `/task`/`/import` — нет) и их проброс, аргументы/шаблоны не Immediate; `TestFullscreenInstantCommandsEnter` —
+  `/`+Enter → `/help`, полный `/settings`+Enter, `/sett`+Enter → пикер, `/ne`+Enter → подтверждение;
+  `TestFullscreenNonImmediateTaskImport` — подстановка и usage-ошибка по второму Enter;
+  `TestFullscreenInstantCommandTab` — Tab только подставляет текст; `TestFullscreenInstantCommandBusyWhileRunning`
+  — busy-статус во время хода); `TestFullscreenEnterAppliesSuggestion` переработан вокруг `/task`.
+- **Документация**: `docs/en|ru/tui.md` (подсказки слеш-команд), `docs/en/architecture.md`,
+  `docs/en/testing.md`.
+- **Пост-ревью**: `Immediate` сужен до диалоговых/меню/info команд; `/quit`, `/clone`, `/compact`,
+  `/export`, `/copy` перенесены в не-мгновенные (защита от случайного короткого префикса); формулировка
+  исправлена на «без обязательного аргумента» с пояснением, что необязательные аргументы через Enter в
+  попапе не применяются.
+
+### English
+- **Instant commands** (`internal/interfaces/tui/suggest.go`, `app.go`): `CommandSpec` and `SuggestItem`
+  gained an `Immediate` flag; Enter on a highlighted popup command without a required argument executes it
+  right away through the normal `submit` path (editor cleared, history gets the command without a trailing
+  space, the dialog/menu/info opens — no second Enter). `Immediate: true` for commands whose call without
+  arguments is a finished dialog/menu/info action: `/help`, `/new`, `/sessions`, `/fork`, `/tree`,
+  `/knowledge`, `/projects`, `/project`, `/workspace`, `/favorite`, `/settings`, `/model`, `/thinking`,
+  `/login`, `/logout`, `/session`, `/name`, `/hotkeys`. Not immediate: side-effect/exit commands `/quit`,
+  `/clone`, `/compact`, `/export`, `/copy` (so an accidental short prefix `/q`, `/cl`, `/e`, `/com` cannot
+  quit, clone, export or compact), commands with a required argument `/task`, `/import`, prompt templates
+  (`templateSpecs` — `Immediate=false`), argument popup items and `@file` items — Enter inserts `/cmd `
+  into the editor (a second Enter runs); Tab always only completes the command text (then Enter runs it).
+  Popup Enter runs the command with no arguments: optional arguments (`/model gpt-4o`, `/thinking high`,
+  `/name <title>`, `/sessions <id>` ...) are typed manually or after Tab-completing the command — they are
+  not applied via popup Enter. `buildCommandItems` copies the flag into `SuggestItem`; `applySuggestEnter`
+  handles Enter (Immediate → trimmed `Apply` + `updateSuggest()` + `submit()`; otherwise →
+  `applySuggest()`). During a running turn an immediate command shows the busy status and keeps the input
+  (same as a typed built-in command).
+- **Tests**: new `internal/interfaces/tui/instant_commands_test.go` (`TestImmediateCommandFlags` — flags
+  (immediate only for dialog/menu/info commands; `/quit`/`/clone`/`/compact`/`/export`/`/copy` and
+  `/task`/`/import` are not) and propagation, arguments/templates not immediate; `TestFullscreenInstantCommandsEnter` —
+  `/`+Enter → `/help`, full `/settings`+Enter, `/sett`+Enter → picker, `/ne`+Enter → confirm;
+  `TestFullscreenNonImmediateTaskImport` — insertion then usage error on the second Enter;
+  `TestFullscreenInstantCommandTab` — Tab only inserts text; `TestFullscreenInstantCommandBusyWhileRunning` —
+  busy status during a turn); `TestFullscreenEnterAppliesSuggestion` reworked around `/task`.
+- **Docs**: `docs/en|ru/tui.md` (slash-command suggestions), `docs/en/architecture.md`,
+  `docs/en/testing.md`.
+- **Post-review**: `Immediate` narrowed to dialog/menu/info commands; `/quit`, `/clone`, `/compact`,
+  `/export`, `/copy` moved to non-immediate (guards against an accidental short prefix); wording fixed to
+  "without a required argument" with a note that optional arguments are not applied via popup Enter.
+
+---
+
 ## 2026-12-25 — Провайдер OpenCode Go и заголовки LLM-запросов
 ## 2026-12-25 — OpenCode Go provider and LLM request headers
 
