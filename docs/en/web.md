@@ -2,8 +2,9 @@
 
 Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC](cli-rpc.md) · [Configuration](config.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
 
-- **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default
-  `http://127.0.0.1:5887`; local interface, no authentication). Embedded SPA (`//go:embed`, no CDN, dark
+- **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...
+  [--tools <list>] [--session-dir <dir>]` (default `http://127.0.0.1:5887`; local interface, no
+  authentication; `--tools`/`--session-dir` behave as in [cli-rpc.md](cli-rpc.md), "Extra flags"). Embedded SPA (`//go:embed`, no CDN, dark
   responsive theme, en/ru): session list with search (a sidebar field, 250 ms input debounce, request
   `GET /api/sessions?q=<text>`), session rows show the title, `role · id` and links (project, task id,
   workspaces count), session select/create, chat with SSE events (live `assistant_delta`, the final

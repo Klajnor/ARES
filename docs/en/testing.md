@@ -363,3 +363,30 @@ four built-in roles, `Close` twice, tool call fails after `Close`), `TestRuntime
 tool is absent from `ToolsForRole`, normal tools stay), `TestRuntimeMCPServerFailureWarning` (`MCP:` warning
 for a missing server executable, no tool). CLI: `TestBuildRuntimePrintsMCPWarningsToStderr` (`modes_test.go`:
 invalid `mcp.json` → warning on separate stderr buffer, stdout stays clean, `rt.MCP == nil`).
+Extra CLI flags, sessions dir and TUI resume: `internal/storage/sessionsdir_test.go` `TestNewWithSessionsDir`
+(session metadata/messages/usage go to the custom sessions dir and not to `dataDir/sessions`; `projects.json`
+and tasks stay in `dataDir` and not in the sessions dir; default `New` uses `dataDir/sessions`; empty
+`sessionsDir` falls back to it); `internal/app/toolfilter_test.go` `TestRuntimeToolFilter` (with a fake
+`mcp_a_b` tool in the registry: `--tools shell_exec` gives the primary role exactly `[shell_exec]` —
+`mcp_a_b` is not auto-included; `--tools workspace_read,shell_exec` returns exactly the LISTED order
+`[workspace_read, shell_exec]` even though the registry order differs; `mcp_a_b` is returned only when listed
+(`--tools shell_exec,mcp_a_b` → `[shell_exec, mcp_a_b]`); `ToolsRestricted=true`, `ToolsWildcard=false`,
+`CanDelegate=false` without `delegate`; `delegate` in the list sets `CanDelegate=true` and is not put into
+`Tools`/`ToolsForRole`; `mcp_x_y` accepted without a server; non-primary `worker` stays unchanged and still
+sees `mcp_a_b`; unknown tool error with the name in EN/RU), `TestRuntimeToolFilterPersistsAfterPersistSettings`
+(filter kept after `PersistSettings` reloads roles), `TestRuntimeSessionsDir` (session written to
+`Options.SessionsDir`, not to `dataDir/sessions`), `TestUsageStatsToolUsesSessionsDir` (`rt.Tctx.SessionsDir`
+is `<dataDir>/sessions` by default and the custom dir with `Options.SessionsDir`; the `usage_stats` tool
+returns the persisted usage for both cases); `internal/cli/extraflags_test.go`
+`TestRunExtraFlagsToolsAndSessionDir` (`--tools`/`--session-dir` plus `--flag=value` forms, duplicate tools
+allowed, session file in the custom dir), `TestRunExtraFlagsToolsErrors` (unknown tool, empty `--tools`/item,
+empty `--session-dir` → error naming the flag), `TestParseWebArgsExtraFlags` (both forms; `--tools=`/`--tools`/
+`a,,b`/`a,`/`--session-dir=`/`--session-dir` errors), `TestRPCExtraFlagsToolsAndSessionDir` (`new_session`
+file in `--session-dir`; unknown tool and empty values error before the loop), `TestTUIExtraFlagsErrors`
+(`--tools=`, `a,,b`, `--session-dir=`, unknown tool via `--line`); `internal/interfaces/tui/resume_flag_test.go`
+`TestFullscreenResumeFlagOpensPicker` (`--resume` opens the `/resume` picker before the first draw, sessions
+sorted by `updated_at` desc, no agent turn started, selection and input work), `TestFullscreenResumeFlagEscClosesPicker`
+(Esc closes the picker and input reaches the editor/agent), `TestFullscreenResumeFlagNoSessions` (same empty
+picker as `/resume`, app stays usable), `TestLineResumeFlagPrintsSessionList` (line mode prints the session
+list and `/resume` hint before the first prompt, same output as `/resume`), `TestLineResumeFlagNoSessions`
+(same as `/resume` with no sessions).

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"ares/internal/agent"
@@ -49,10 +50,32 @@ type runtimeParams struct {
 	Projects    []string
 	Model       string
 	Provider    string
+	Tools       []string
+	SessionsDir string
 	Stdin       io.Reader
 	Stdout      io.Writer
 	Stderr      io.Writer
 	Interactive bool
+}
+
+// parseToolsList разбирает список --tools через запятую: обрезает пробелы, убирает дубли;
+// пустой список или пустой элемент — ошибка.
+func parseToolsList(raw string) ([]string, error) {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	for _, part := range parts {
+		name := strings.TrimSpace(part)
+		if name == "" {
+			return nil, fmt.Errorf("%s", t("cli.error.flagValue", "--tools"))
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out, nil
 }
 
 // buildRuntime повторяет поток runHeadless: EnsureConfigured → ares.db → app.New → --model/--provider.
@@ -66,7 +89,7 @@ func buildRuntime(rootDir, settingsDir string, p runtimeParams) (*app.Runtime, *
 		fmt.Fprintf(p.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	env := config.OSEnv()
-	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: p.Workspace, Projects: p.Projects, Env: env})
+	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: p.Workspace, Projects: p.Projects, Env: env, Tools: p.Tools, SessionsDir: p.SessionsDir})
 	if err != nil {
 		return nil, nil, err
 	}

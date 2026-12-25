@@ -38,10 +38,12 @@ both languages (what is ported and what is not).
 
 ## Commands
 - Checks: `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .` (no network in tests).
-- Main: `ares` or `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]`;
-  `ares web [--port <n>] [--host <h>]`; `ares run "<task>" [--session <id> | --continue | --fork <id> |
+- Main: `ares` or `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
+  [--resume] [--tools <list>] [--session-dir <dir>]`; `ares web [--port <n>] [--host <h>] [--tools <list>]
+  [--session-dir <dir>]`; `ares run "<task>" [--session <id> | --continue | --fork <id> |
   --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
-  [--task-file <path>] [--project <name>]... [--mode text|json]`; `ares rpc`; `ares doctor [--json]`;
+  [--task-file <path>] [--project <name>]... [--mode text|json] [--tools <list>] [--session-dir <dir>]`;
+  `ares rpc [--tools <list>] [--session-dir <dir>]`; `ares doctor [--json]`;
   `ares setup [--provider ...] [--yes]`; `ares setup-go` / `ares setup-src`; `ares roles [--json]`;
   `ares projects add|list|show|remove`; `ares sessions list|show|attach|detach`; `ares favorites
   add|remove|list`; `ares trial status|build|start|rollback`; `ares version` / `--version`.

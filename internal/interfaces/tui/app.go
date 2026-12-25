@@ -174,6 +174,9 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 
+	if opts.Resume {
+		a.cmdResume()
+	}
 	a.draw()
 	for !a.quit {
 		select {

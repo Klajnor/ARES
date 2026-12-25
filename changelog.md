@@ -5,6 +5,99 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — CLI: флаги `--tools`, `--session-dir`, `--resume`
+## 2026-12-25 — CLI: `--tools`, `--session-dir`, `--resume` flags
+
+### Русский
+- **Флаг `--tools <list>`** (`internal/app/app.go`, `internal/cli/modes.go`, `cli.go`/`stage2.go`/`rpc.go`):
+  для `run`/`rpc`/`tui`/`web` — список имён инструментов через запятую (`--flag value` и `--flag=value`;
+  `parseToolsList`: trim, удаление дублей, пустое значение/элемент → ошибка `cli.error.flagValue`).
+  Ограничивает ТОЛЬКО инструменты основной роли перечисленным набором в заданном порядке с отключённым
+  wildcard; `delegate` включается только если указан в списке (`CanDelegate=false` иначе, в `Tools` не
+  попадает); имена встроенных/интеграционных/MCP-инструментов допустимы, `mcp_*` — даже без сервера;
+  неизвестное имя — локализованная ошибка `app.tools.unknown`; остальные роли и субагенты не меняются.
+  Фильтр хранится в `Runtime.ToolFilter` и применяется заново после `PersistSettings`.
+- **Флаг `--session-dir <dir>`** (`internal/storage/store.go` `NewWithSessionsDir`, `internal/app/app.go`):
+  отдельный каталог сессий для `run`/`rpc`/`tui`/`web`: метаданные сессий, сообщения и usage пишутся в него,
+  `projects.json`/`tasks/`/`favorites.json` остаются в каталоге данных, мьютекс общий по dataDir;
+  относительный путь → абсолютный от cwd, пустое значение — ошибка `cli.error.flagValue`; по умолчанию
+  `<dataDir>/sessions`. `ares sessions`/`projects`/`favorites` флаг не принимают.
+- **Флаг `ares tui --resume`** (`internal/interfaces/tui/tui.go`, `app.go`): открыть выбор сессии сразу при
+  старте — в полноэкранном режиме пикер `/resume` до первой отрисовки (без сессий — тот же пустой пикер),
+  в построчном — список сессий и подсказка `/resume` до первого приглашения; автоматически сессия не
+  выбирается.
+- **i18n и справка**: ключ `app.tools.unknown` («неизвестный инструмент %q в --tools» / `unknown tool %q in
+  --tools`), обновлены `cli.help`, `cli.tui.usage`, usage `web`/`rpc`; общие флаги принимаются во всех
+  четырёх командах.
+- **Тесты**: `internal/storage/sessionsdir_test.go` (`TestNewWithSessionsDir`),
+  `internal/app/toolfilter_test.go` (`TestRuntimeToolFilter`, `TestRuntimeToolFilterPersistsAfterPersistSettings`,
+  `TestRuntimeSessionsDir`, `TestUsageStatsToolUsesSessionsDir`), `internal/cli/extraflags_test.go`
+  (`TestRunExtraFlagsToolsAndSessionDir`, `TestRunExtraFlagsToolsErrors`, `TestParseWebArgsExtraFlags`,
+  `TestRPCExtraFlagsToolsAndSessionDir`, `TestTUIExtraFlagsErrors`),
+  `internal/interfaces/tui/resume_flag_test.go` (полноэкранный пикер/Esc/без
+  сессий, построчный список/без сессий).
+- **Документация**: `docs/en|ru/cli-rpc.md` (раздел «Дополнительные флаги»), `docs/en|ru/tui.md`,
+  `docs/en|ru/web.md`, `docs/en/architecture.md`, `docs/en/agent.md`, `docs/en/testing.md`, `readme.md`,
+  `AGENTS.md` (строка команд).
+- **Пост-ревью**: `--tools` действительно ограничивает и MCP/интеграционные инструменты — у основной роли
+  выставляется in-memory `RoleConfig.ToolsRestricted`, и `ToolsForRole` возвращает РОВНО перечисленные
+  инструменты в порядке их перечисления (не в порядке реестра), без автодобавления не-встроенных; `delegate`
+  только если указан; обычные роли по-прежнему получают не-встроенные инструменты автоматически. Инструмент
+  `usage_stats` учитывает `--session-dir`: `ToolContext.SessionsDir` всегда задан (абсолютный
+  `--session-dir` или `<dataDir>/sessions`), и `usage_stats` читает сессии/usage через
+  `storage.NewWithSessionsDir`. Подкоманды `ares sessions`/`projects`/`favorites` пользовательский
+  `--session-dir` не видят (работают с `<dataDir>/sessions`). Тесты: `TestRuntimeToolFilter` с фиктивным
+  `mcp_a_b` (точный список, порядок из `--tools`, `mcp_a_b` только если указан, `worker` его по-прежнему
+  видит), `TestUsageStatsToolUsesSessionsDir`, переименованные `TestRunExtraFlagsToolsAndSessionDir`,
+  `TestRunExtraFlagsToolsErrors`, `TestRPCExtraFlagsToolsAndSessionDir`, `TestTUIExtraFlagsErrors`; обновлены
+  `docs/en|ru/cli-rpc.md`, `docs/en/{agent,architecture,testing}.md`.
+
+### English
+- **`--tools <list>` flag** (`internal/app/app.go`, `internal/cli/modes.go`, `cli.go`/`stage2.go`/`rpc.go`):
+  for `run`/`rpc`/`tui`/`web` — a comma-separated list of tool names (`--flag value` and `--flag=value`;
+  `parseToolsList`: trim, dedupe, an empty value/item → `cli.error.flagValue` error). It restricts ONLY the
+  primary role's tools to the listed set in the given order with the wildcard disabled; `delegate` is enabled
+  only when listed (`CanDelegate=false` otherwise and it is never put into `Tools`); built-in, integration and
+  MCP tool names are accepted, `mcp_*` even without a server; an unknown name is the localized
+  `app.tools.unknown` error; other roles and subagents are unchanged. The filter is kept in
+  `Runtime.ToolFilter` and re-applied after `PersistSettings`.
+- **`--session-dir <dir>` flag** (`internal/storage/store.go` `NewWithSessionsDir`, `internal/app/app.go`): a
+  separate sessions directory for `run`/`rpc`/`tui`/`web`: session metadata, messages and usage go there while
+  `projects.json`/`tasks/`/`favorites.json` stay in the data dir and the mutex stays shared per dataDir; a
+  relative path becomes absolute from cwd; an empty value is a `cli.error.flagValue` error; the default is
+  `<dataDir>/sessions`. `ares sessions`/`projects`/`favorites` do not accept the flag.
+- **`ares tui --resume` flag** (`internal/interfaces/tui/tui.go`, `app.go`): open session selection at startup —
+  in the fullscreen mode the `/resume` picker dialog before the first draw (no sessions → the same empty
+  picker), in line mode the session list and the `/resume` hint before the first prompt; no session is
+  selected/started automatically.
+- **i18n and usage**: `app.tools.unknown` key ("unknown tool %q in --tools" / «неизвестный инструмент %q в
+  --tools»), updated `cli.help`, `cli.tui.usage`, `web`/`rpc` usage; the shared flags are accepted by all four
+  commands.
+- **Tests**: `internal/storage/sessionsdir_test.go` (`TestNewWithSessionsDir`),
+  `internal/app/toolfilter_test.go` (`TestRuntimeToolFilter`, `TestRuntimeToolFilterPersistsAfterPersistSettings`,
+  `TestRuntimeSessionsDir`, `TestUsageStatsToolUsesSessionsDir`), `internal/cli/extraflags_test.go`
+  (`TestRunExtraFlagsToolsAndSessionDir`, `TestRunExtraFlagsToolsErrors`, `TestParseWebArgsExtraFlags`,
+  `TestRPCExtraFlagsToolsAndSessionDir`, `TestTUIExtraFlagsErrors`),
+  `internal/interfaces/tui/resume_flag_test.go` (fullscreen picker/Esc/no sessions,
+  line list/no sessions).
+- **Docs**: `docs/en|ru/cli-rpc.md` ("Extra flags" section), `docs/en|ru/tui.md`, `docs/en|ru/web.md`,
+  `docs/en/architecture.md`, `docs/en/agent.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md` (Commands
+  line).
+- **Post-review**: `--tools` now truly restricts MCP/integration tools too — the primary role gets the
+  in-memory `RoleConfig.ToolsRestricted`, and `ToolsForRole` returns EXACTLY the listed tools in the LISTED
+  order (not registry order) with no automatic inclusion of non-builtin tools; `delegate` only when listed;
+  normal roles still get non-builtin tools automatically. The `usage_stats` tool honors `--session-dir`:
+  `ToolContext.SessionsDir` is always set (absolute `--session-dir` or `<dataDir>/sessions`) and `usage_stats`
+  reads sessions/usage via `storage.NewWithSessionsDir`. The `ares sessions`/`projects`/`favorites`
+  subcommands do not see a custom `--session-dir` (they use `<dataDir>/sessions`). Tests:
+  `TestRuntimeToolFilter` with a fake `mcp_a_b` (exact list, `--tools` order, `mcp_a_b` only when listed,
+  `worker` still sees it), `TestUsageStatsToolUsesSessionsDir`, renamed
+  `TestRunExtraFlagsToolsAndSessionDir`, `TestRunExtraFlagsToolsErrors`,
+  `TestRPCExtraFlagsToolsAndSessionDir`, `TestTUIExtraFlagsErrors`; updated
+  `docs/en|ru/cli-rpc.md`, `docs/en/{agent,architecture,testing}.md`.
+
+---
+
 ## 2026-12-25 — Уровни размышлений: добавлены minimal, xhigh и max
 ## 2026-12-25 — Thinking levels: added minimal, xhigh and max
 

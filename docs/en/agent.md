@@ -58,6 +58,13 @@ Default tool matrix:
 - `tools`: names of registered tools, validated after the tool list (including integrations) is built;
   unknown name → load error; `"*"` — all registered tools except `delegate`; `delegate` must not be listed
   (controlled by `can_delegate`). Integration tools remain available to all roles.
+- Runtime tool filter (`--tools <list>` of `ares run`/`rpc`/`tui`/`web`): an in-memory restriction of the
+  primary role's tools applied after roles are loaded (and re-applied after `PersistSettings` reloads settings
+  and roles). It sets `ToolsRestricted` on the primary role: `ToolsForRole` then returns EXACTLY the listed
+  tools in the LISTED order (the wildcard is off); non-builtin tools — MCP `mcp_*` and integration tools — are
+  included ONLY if listed (normal roles keep the old behavior and get all non-builtin tools automatically).
+  `delegate` is enabled only when listed; `mcp_*` names are tolerated even when the server is absent; other
+  roles and delegated subagents are unchanged. Details: [cli-rpc user guide](cli-rpc.md), "Extra flags".
 - `delegate_to`: default all other roles (built-in orchestrator: `worker`, `reviewer`, `worker-very-smart`);
   explicit `[]` means nobody; targets are validated.
 - Model/provider/effort/timeout resolution priority: role env (`ARES_<UPPER_NAME>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`;

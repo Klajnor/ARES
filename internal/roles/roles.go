@@ -79,6 +79,9 @@ type RoleConfig struct {
 	SystemPrompt    string // пользовательский промпт; "" = встроенный дефолт
 	Tools           []string
 	ToolsWildcard   bool
+	// ToolsRestricted — in-memory признак CLI --tools (не из roles.json): ToolsForRole возвращает
+	// только перечисленные в Tools инструменты в их порядке, без автодобавления не-встроенных.
+	ToolsRestricted bool
 	CanDelegate     bool
 	DelegateTo      []string
 	MaxSteps        int
@@ -134,6 +137,21 @@ func (c *Config) ToolsForRole(role string, all []tools.Tool) []tools.Tool {
 	rc := c.Role(role)
 	if rc == nil {
 		return nil
+	}
+	if rc.ToolsRestricted {
+		byName := make(map[string]tools.Tool, len(all))
+		for _, tool := range all {
+			if tool.Name != DelegateToolName {
+				byName[tool.Name] = tool
+			}
+		}
+		out := make([]tools.Tool, 0, len(rc.Tools))
+		for _, name := range rc.Tools {
+			if tool, ok := byName[name]; ok {
+				out = append(out, tool)
+			}
+		}
+		return out
 	}
 	allowed := make(map[string]bool, len(rc.Tools))
 	for _, name := range rc.Tools {

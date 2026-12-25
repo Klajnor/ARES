@@ -85,10 +85,10 @@ powershell -File scripts/release.ps1            # следующий тег ре
 ### Команды
 | Команда | Назначение |
 |---------|------------|
-| `ares` / `ares tui [--workspace <dir>] [--project <имя>]... [--line] [--theme dark\|light\|mono]` | TUI-чат (полноэкранный или построчный) |
-| `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...` | локальный веб-интерфейс (`127.0.0.1:5887`) |
-| `ares run "<задача>" [флаги]` | headless-прогон: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>`, `--project <имя>` (повторяемый), `--mode text\|json` |
-| `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai\|anthropic]` | JSONL RPC-режим (stdin/stdout) |
+| `ares` / `ares tui [--workspace <dir>] [--project <имя>]... [--line] [--theme dark\|light\|mono] [--resume] [--tools <list>] [--session-dir <dir>]` | TUI-чат (полноэкранный или построчный) |
+| `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]... [--tools <list>] [--session-dir <dir>]` | локальный веб-интерфейс (`127.0.0.1:5887`) |
+| `ares run "<задача>" [флаги]` | headless-прогон: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>`, `--project <имя>` (повторяемый), `--mode text\|json`, `--tools <list>`, `--session-dir <dir>` |
+| `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai\|anthropic] [--tools <list>] [--session-dir <dir>]` | JSONL RPC-режим (stdin/stdout) |
 | `ares sessions list\|show\|attach\|detach` | просмотр/привязка сессий (workspace, проект, задача) |
 | `ares projects add\|list\|show\|remove` | реестр проектов |
 | `ares favorites add\|remove\|list` | избранные каталоги |
@@ -211,10 +211,10 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 ### Commands
 | Command | Purpose |
 |---------|---------|
-| `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark\|light\|mono]` | TUI chat (fullscreen or line mode) |
-| `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` | local web UI (`127.0.0.1:5887`) |
-| `ares run "<task>" [flags]` | headless run: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>`, `--project <name>` (repeatable), `--mode text\|json` |
-| `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai\|anthropic]` | JSONL RPC mode (stdin/stdout) |
+| `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark\|light\|mono] [--resume] [--tools <list>] [--session-dir <dir>]` | TUI chat (fullscreen or line mode) |
+| `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>]` | local web UI (`127.0.0.1:5887`) |
+| `ares run "<task>" [flags]` | headless run: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>`, `--project <name>` (repeatable), `--mode text\|json`, `--tools <list>`, `--session-dir <dir>` |
+| `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai\|anthropic] [--tools <list>] [--session-dir <dir>]` | JSONL RPC mode (stdin/stdout) |
 | `ares sessions list\|show\|attach\|detach` | view/link sessions (workspace, project, task) |
 | `ares projects add\|list\|show\|remove` | project registry |
 | `ares favorites add\|remove\|list` | favorite directories |

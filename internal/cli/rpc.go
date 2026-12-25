@@ -552,7 +552,8 @@ func runRPC(args []string, rootDir, settingsDir string) int {
 
 // runRPCWith — `ares rpc` с инъекцией потоков (тесты). Возвращает код выхода.
 func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, stdout, stderr io.Writer) int {
-	var sessionID, modelFlag, providerFlag, workspaceFlag string
+	var sessionID, modelFlag, providerFlag, workspaceFlag, sessionDirFlag string
+	var toolsFlag []string
 	projectFlags := []string{}
 	fail := func(msg string) int {
 		fmt.Fprintf(stderr, t("cli.error.prefix")+"\n", msg)
@@ -628,13 +629,44 @@ func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, std
 				return fail(t("cli.error.flagValue", "--project"))
 			}
 			projectFlags = append(projectFlags, v)
+		case arg == "--tools":
+			v, ok := needValue("--tools")
+			if !ok {
+				return 1
+			}
+			list, err := parseToolsList(v)
+			if err != nil {
+				return fail(err.Error())
+			}
+			toolsFlag = list
+		case strings.HasPrefix(arg, "--tools="):
+			list, err := parseToolsList(strings.TrimPrefix(arg, "--tools="))
+			if err != nil {
+				return fail(err.Error())
+			}
+			toolsFlag = list
+		case arg == "--session-dir":
+			v, ok := needValue("--session-dir")
+			if !ok {
+				return 1
+			}
+			sessionDirFlag = strings.TrimSpace(v)
+			if sessionDirFlag == "" {
+				return fail(t("cli.error.flagValue", "--session-dir"))
+			}
+		case strings.HasPrefix(arg, "--session-dir="):
+			sessionDirFlag = strings.TrimSpace(strings.TrimPrefix(arg, "--session-dir="))
+			if sessionDirFlag == "" {
+				return fail(t("cli.error.flagValue", "--session-dir"))
+			}
 		default:
-			return fail(t("cli.error.unknownArg", arg, "ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]"))
+			return fail(t("cli.error.unknownArg", arg, "ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic] [--session-dir <dir>] [--tools <list>]"))
 		}
 	}
 
 	rt, _, err := buildRuntime(rootDir, settingsDir, runtimeParams{
 		Workspace: workspaceFlag, Projects: projectFlags, Model: modelFlag, Provider: providerFlag,
+		Tools: toolsFlag, SessionsDir: sessionDirFlag,
 		Stdin: stdin, Stdout: stderr, Stderr: stderr, Interactive: false,
 	})
 	if err != nil {

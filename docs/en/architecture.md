@@ -38,8 +38,29 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   closes `rt` if applying `--model`/`--provider` overrides fails; `run` and `rpc` call `defer rt.Close()`;
   `web` (`stage2.go`) prints `rt.Warnings` to stderr and calls `defer rt.Close()`; TUI
   (`internal/interfaces/tui/tui.go`) prints `rt.Warnings` to `errOut` and calls `defer rt.Close()`.
+- CLI extra flags: `--tools <list>` and `--session-dir <dir>` are parsed for `run`/`rpc`/`tui`/`web`
+  (`parseToolsList` in `modes.go`: split by `,`, trim, drop duplicates, empty value/item → `cli.error.flagValue`;
+  `--flag value` and `--flag=value` both accepted; empty `--session-dir` → `cli.error.flagValue`), plus
+  `--resume` for `tui`; values go to `app.Options.Tools`/`SessionsDir` (TUI `Options.Resume/Tools/SessionsDir`);
+  usage and `cli.help` list the new flags. `ares sessions`/`projects`/`favorites` take no `--session-dir` and
+  keep the default `<dataDir>/sessions`. Tests: `internal/storage/sessionsdir_test.go`
+  (`TestNewWithSessionsDir`), `internal/app/toolfilter_test.go` (`TestRuntimeToolFilter` — exact listed set
+  and listed order with a fake `mcp_a_b` tool, non-builtin only when listed, worker still sees `mcp_a_b`,
+  `TestRuntimeToolFilterPersistsAfterPersistSettings`, `TestRuntimeSessionsDir`,
+  `TestUsageStatsToolUsesSessionsDir`), `internal/cli/extraflags_test.go`
+  (`TestRunExtraFlagsToolsAndSessionDir`, `TestRunExtraFlagsToolsErrors`, `TestParseWebArgsExtraFlags`,
+  `TestRPCExtraFlagsToolsAndSessionDir`, `TestTUIExtraFlagsErrors`),
+  `internal/interfaces/tui/resume_flag_test.go` (fullscreen picker opens/esc/no sessions, line list/no sessions).
 - `internal/app/` — shared runtime assembly for CLI/TUI/web: config/roles/tools/store, workspace/projects
-  resolution, MCP wiring in `New` (`mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)` after
+  resolution, `Options.Tools`/`Options.SessionsDir`: `normalizeToolFilter` (trim, drop empties/duplicates) and
+  `applyToolFilter` after `roles.Load` (and re-applied in `PersistSettings` via `Runtime.ToolFilter`):
+  primary role only, listed names in order with `ToolsWildcard=false`; `delegate` in the list keeps
+  `CanDelegate=true` and is not added to `Tools`, otherwise `CanDelegate=false`; names are checked against
+  registered tools + `delegate`, `mcp_*` names are tolerated, an unknown name returns localized
+  `app.tools.unknown`; `applyToolFilter` sets `primary.ToolsRestricted = true`; other roles are untouched;
+  `SessionsDir` → `filepath.Abs` → `storage.NewWithSessionsDir(cfg.DataDir, abs)`, and
+  `ToolContext.SessionsDir` is always set to the absolute `--session-dir` or `<dataDir>/sessions`; MCP wiring
+  in `New` (`mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)` after
   `BuildTools` and before `roles.Load`; a config error adds localized `mcp.warn.config` (redacted +
   `security.MaskURLs`) to `Runtime.Warnings` and continues without MCP; per-server failures become
   `mcp.warn.server` (`MCP: …`) warnings while other servers keep loading; MCP tools are appended to the tool
@@ -579,7 +600,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   malformed `${…}`/`$1`/lone `$` kept as-is. Lookup data only, not a live model catalog.
 - `internal/roles/` — configurable roles: built-in defaults (tools, prompts, delegation), `roles.json`
   loading/merging/validation, per-role tool selection, default system prompts (EN primary, RU translation;
-  custom `system_prompt` is never translated) + runtime context block.
+  custom `system_prompt` is never translated) + runtime context block. `RoleConfig.ToolsRestricted` is an
+  in-memory flag (never from `roles.json`) set by the CLI `--tools` filter: `ToolsForRole` with
+  `ToolsRestricted` maps the registry by name (skipping `delegate`) and returns only the names from
+  `rc.Tools` in the LISTED order — no wildcard, no automatic inclusion of non-builtin (`mcp_*`/integration)
+  tools; normal roles keep the old branch (built-ins by list or `*` + all non-builtin tools except
+  `delegate`).
 - `internal/agent/` — `loop.go` (LLM↔tools loop, events, `MakeSessionTitle`, usage recording; uses
   `ChatStream` when the LLM implements `StreamLike` and emits `assistant_delta` per non-empty text delta with
   secrets redacted, then the final `assistant_text`; chat-only LLMs emit no deltas; queue injection:
@@ -713,7 +739,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   records usage best-effort, then `SetSessionLeaf(target)` and `AddBranchSummary(summary, oldLeaf)` with
   rollback to `oldLeaf` if the summary append fails; LLM/empty summary errors leave the session unchanged;
   returns the summary text).
-- `internal/storage/` — file storage for sessions/projects/tasks (JSON/JSONL; settings use SQLite via `internal/settings`): `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename,
+- `internal/storage/` — file storage for sessions/projects/tasks (JSON/JSONL; settings use SQLite via `internal/settings`): `NewWithSessionsDir(dataDir, sessionsDir)` keeps sessions, messages and usage in `sessionsDir` while `projects.json`, `tasks/` and `favorites.json` remain in `dataDir` and the mutex is shared per `dataDir` (`New(dataDir)` delegates with `<dataDir>/sessions`; an empty `sessionsDir` falls back to it). Default paths: `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename,
   carries `leaf_id` = active branch tip, `leaf_cleared` (`Session.LeafCleared`: set by
   `SetSessionLeaf(sessionID, "")` so `currentLeafID`/`branchEntriesLocked` treat the branch as empty and the
   next message becomes a root; cleared by `AddMessage`/`AddBranchSummary`; legacy sessions with an empty
@@ -786,11 +812,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `parent_session_id` (also removes usage files).
 - `internal/tools/` — `registry.go` (`Tool` incl. `ExecutionMode` — "parallel" default or "sequential" for
   the whole batch, `ToolContext{RootDir, DataDir, KnowledgeDir, Role,
-  WorkspaceDir, WorkspaceDirs, WorkspaceExplicit, SessionID, SettingsDir}`, panic/error → `Error: ...`), `builtin/`: knowledge,
+  WorkspaceDir, WorkspaceDirs, WorkspaceExplicit, SessionID, SettingsDir, SessionsDir}`, panic/error →
+  `Error: ...`), `builtin/`: knowledge,
   self (`self_*` — all tools with `ExecutionMode: "sequential"`: self.go, evolution.go, trial.go; also
   `go_sdk` and `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `delegate` is
   registered sequential in `agent/system.go`), shell
-  (`shell_exec`), workspace (`workspace_*`), usage (`usage_stats`), web (`web_fetch`),
+  (`shell_exec`), workspace (`workspace_*`), usage (`usage_stats`; `usage.go` reads via
+  `storage.NewWithSessionsDir(tctx.DataDir, tctx.SessionsDir)` when `tctx.SessionsDir` is non-empty, so it
+  follows `--session-dir`), web (`web_fetch`),
   skills (`skill_read`: reads `SKILL.md` and lists bundled files, max ~64K runes). `WorkspaceDirs` are all
   allowed roots of the session: `workspace_*` and `shell_exec` guards accept relative paths from the default
   workspace and absolute paths inside any root (same `.git`/`.env*`/data-dir/symlink/junction protections).
@@ -869,7 +898,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 
 
 ## TUI, web, doctor, Go SDK
-- TUI (`ares`, `ares tui [--line] [--theme dark|light|mono]`): primary-role chat using the existing file
+- TUI (`ares`, `ares tui [--line] [--theme dark|light|mono] [--resume] [--tools <list>] [--session-dir <dir>]`):
+  primary-role chat using the existing file
   storage and `app.PrepareRun` (first message of a new session creates a manual task, links it, auto-attaches
   projects by workspace). Commands `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>]
   [--task <query>]`, `/use <id>`, `/knowledge [query]`, `/projects`, `/project`, `/workspace`, `/favorite`,
@@ -890,6 +920,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (same `sanitizeSessionTitle`; records `session_info` via `Storage.AddSessionInfo`), `/export [path]`
   (same real-path guard), `/hotkeys` print text; `/settings`, `/login`, `/logout` print the
   `tui.fullscreenOnly` hint (`/%s ...`).
+  `--resume` (`Options.Resume`): in fullscreen mode `runFullscreen` calls `cmdResume()` before the first
+  `draw()` (the `/resume` picker dialog; no sessions → the same empty picker, nothing selected/started
+  automatically); in line mode `runLine(..., resume)` prints the session list (`FormatSessions`) and the
+  `tui.resume.lineHint` before the first prompt (same output as `/resume`). `--tools`/`--session-dir` are
+  passed through `Options.Tools`/`Options.SessionsDir` to `app.New`.
   - Settings/models/providers menu (fullscreen, `menu.go`; details in the Layout bullet above): all mutations
     go through `app.Runtime.PersistSettings` — validated config/roles, env updated with rollback, SQLite DB
     written in one transaction, then `Config`/`Roles`/`Primary` reassigned (NewAgentSystem is built per turn
