@@ -62,6 +62,18 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestScopedModelPicker`/`TestScopedLoginModelList`/`TestScopedExplicitModelArgStillAllowed`, web
   `TestSettingsScopedModels`),
   `internal/interfaces/tui/resume_flag_test.go` (fullscreen picker opens/esc/no sessions, line list/no sessions).
+- CLI `ares update [--check] [--yes]`: `internal/cli/update.go` (`runUpdate`; `-h`/`--help` prints the main
+  help, unknown arg → error with `cli.update.usage`; calls `updater.CleanupOldBackups()` first; resolves
+  repo/version with a 15 s context; dev/unparseable version → `update.devVersion` exit 0; empty repo →
+  `update.noRepo` exit 1; `updater.CheckNow` with 15 s timeout — error → `update.failed` exit 1; nil → 
+  `update.upToDate` exit 0; `--check` → `update.availableLine` exit 0; without `--yes` non-terminal stdin →
+  `update.confirmNeeded` exit 1, terminal `[y/N]` prompt (`y`/`yes`/`д`/`да`) else `MarkSkipped` +
+  `update.canceled` exit 0; install with a 5 min timeout through the injectable var `updateInstall`
+  (`updater.Install(ctx, u, nil, nil)`) → `update.done` exit 0 or `update.failed` (redacted/masked) exit 1),
+  dispatched in `cli.go` (`case "update"`). Tests: `internal/cli/update_test.go`
+  (`TestUpdateCheckNewer`, `TestUpdateCheckUpToDate`, `TestUpdateYesInstallsVerified`,
+  `TestUpdateNonTerminalNeedsYes`, `TestUpdateBadChecksumFails`, `TestUpdateDevVersion`,
+  `TestUpdateUnknownFlag`).
 - `internal/app/` — shared runtime assembly for CLI/TUI/web: config/roles/tools/store, workspace/projects
   resolution, `Options.Tools`/`Options.SessionsDir`: `normalizeToolFilter` (trim, drop empties/duplicates) and
   `applyToolFilter` after `roles.Load` (and re-applied in `PersistSettings` via `Runtime.ToolFilter`):
@@ -573,6 +585,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 - `internal/i18n/` — English (default) and Russian catalogs; `ARES_LANG` (`en` default | `ru`; unknown → `en`);
   `T(lang, key, args...)`. CLI/help/events/wizard/roles output/config-role validation/default role prompts
   are localized; tool descriptions and tool error texts are currently English/Russian only as written.
+  Update texts: `update.*` (CLI: `devVersion`, `noRepo`, `upToDate`, `availableLine`, `confirmPrompt`,
+  `confirmNeeded`, `canceled`, `done`, `failed`) and `tui.update.*` (`title`, `available`, `downloading`,
+  `done`, `failed`, `declined`, `notice`), plus `cli.update.usage`.
 - `internal/setup/` — connection wizard and settings DB writer: reads existing values from the DB (fallback
   to legacy `.env` when the DB is empty) and writes `ARES_PROVIDER`, `ARES_BASE_URL`, `ARES_MODEL`,
   `ARES_LANG`, `AI_API_KEY` (and the `ARES_API_KEY` alias when present), `ARES_REASONING_EFFORT` into the DB,
@@ -902,6 +917,38 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 - `internal/buildinfo/` — build provenance (Repository/Upstream/Version/Commit via ldflags `-X`;
   fallback: `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` → buildinfo → git remotes; version → `git describe --tags --always` (release tags `v0.0.0.N`) → `dev`;
   commit → `git rev-parse --short HEAD`). `PromptLine(lang)` masks URL userinfo; `Info` fields stay raw for push.
+- `internal/updater/` — binary self-update from public GitHub releases: `version.go` (`ParseVersion`: optional
+  leading `v`/`V`, 2–4 numeric dot components zero-padded to 4; `IsNewer` numeric compare, false for
+  empty/`dev`/unparseable; `AssetName(tag, goos, goarch)` = `ares-<tag>-<goos>-<goarch>[.exe]` for windows),
+  `cache.go` (`<settingsDir>/update-check.json` 0600 atomic via `fsutil.WriteFileAtomic`, fields `checked_at`,
+  `repo`, `latest_tag`, `asset_name`, `asset_url`, `checksums_url`, `size`, `skipped_tag`; `loadCache` nil on
+  missing/broken; fresh = same repo, non-empty `latest_tag`, age < TTL 12 h), `updater.go` (`CheckEnabled`:
+  `ARES_UPDATE_CHECK` `0`/`false`/`off`/`no` case-insensitive disables; `CurrentRepoAndVersion`:
+  `buildinfo.Version` + `buildinfo.Repository` else `buildinfo.Resolve`; `LatestRelease`:
+  `GET <apiBase>/repos/<repo>/releases/latest` with `User-Agent: ares`, body cap 4 MiB, non-200 → error;
+  API base = explicit option → `ARES_UPDATE_API_URL` → `https://api.github.com`; `validUpdateURL`: `https`
+  required, `http` allowed only for loopback hosts (`localhost`, IP `IsLoopback()` — `127.0.0.0/8`, `::1`);
+  invalid/insecure → error naming only scheme + host (no path/query) and no request is made; applied to the
+  API base in `LatestRelease`, to the asset and `checksums.txt` URLs in `CheckNow`, and to both URLs at the
+  start of `DownloadAndVerify`; `CheckNow`: no cache read, requires newer release + matching platform asset +
+  `checksums.txt`; saves cache (`CheckedAt`, `Repo`, `LatestTag`) for "up to date" AND when a newer release
+  lacks the platform asset/`checksums.txt` (no asset URLs cached, so a fresh cache yields no offer and no
+  repeated network call per start), otherwise saves the full update; returns `*Update` or `nil, nil`;
+  `CheckStartup`: fresh cache for the same repo is used without network — offers nothing when
+  `!IsNewer(latest_tag, current)`, `skipped_tag == latest_tag`, or `asset_url`/`checksums_url` is empty, else
+  stale/missing cache → `CheckNow`; `MarkSkipped` stores `skipped_tag`; `DownloadAndVerify`: checksums.txt
+  cap 1 MiB, line `<hex>  <name>` (extra spaces/CRLF/leading `*` tolerated), asset cap 256 MiB, sha256 must
+  match; `ReplaceFile`/`ReplaceExecutable`: temp `.ares-update-*` in the executable dir, chmod 0755, symlinks
+  resolved — Unix atomic rename, Windows rename old exe to `<exe>.old-<pid>` then temp → target (rollback on
+  error, best-effort removal); `CleanupOldBackups` → `cleanupDir(dir, base, pid)` (all platforms, best-effort):
+  removes stale `.ares-update-*` temp files and `<exe>.old-*` backups except the current pid's backup;
+  `Install`: DownloadAndVerify + replace (nil → ReplaceExecutable)). Tests: `internal/updater/updater_test.go`
+  (`TestParseVersion`, `TestIsNewer`, `TestAssetName`, `TestCheckEnabled`, `TestValidUpdateURL` — https and
+  loopback http valid, empty/malformed/non-loopback http/ftp/file invalid, errors do not leak query,
+  `TestCurrentRepoAndVersion`, `TestLatestRelease`, `TestCheckNow` incl. "matching asset missing returns nil
+  and caches tag", "checksums asset missing returns nil and caches tag", "insecure API base errors without
+  request", "insecure asset URL errors", `TestDownloadAndVerify`, `TestCleanupDir`, `TestReplaceFile`,
+  `TestInstall`, `TestCheckStartupCache`).
 - `internal/security/` — secret redaction (`AI_API_KEY`, `ARES_API_KEY`, `ARES_*_API_KEY`, length ≥ 4),
   `MaskURL`/`MaskURLs` (URL userinfo).
 - `internal/fsutil/` — atomic write, random hex, truncation.
@@ -952,6 +999,32 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   automatically); in line mode `runLine(..., resume)` prints the session list (`FormatSessions`) and the
   `tui.resume.lineHint` before the first prompt (same output as `/resume`). `--tools`/`--session-dir`/`--models`
   are passed through `Options.Tools`/`Options.SessionsDir`/`Options.ScopedModels` to `app.New`.
+  Startup update offer (`update_prompt.go`): `envGetter(env)` (map value else `os.Getenv`),
+  `checkStartupUpdate(rt, env, 2s)` (returns nil on `ARES_UPDATE_CHECK` disabled or any error; passes
+  `ARES_UPDATE_API_URL` as `APIBase`; `updater.CheckStartup`), `updateAccepted` (`y`/`yes`/`д`/`да`,
+  case-insensitive trimmed). Fullscreen: `runFullscreen` calls `checkStartupUpdate` BEFORE `t.Enter()` into
+  `a.pendingUpdate`/`a.updateRepo`; `promptUpdate()` clears `pendingUpdate` first and is called after
+  `Enter`/`--resume` when a dialog is not already open — with `--resume` the `/resume` picker is shown first
+  and the pending update dialog appears after the picker closes (also checked at the end of each main-loop
+  iteration while `pendingUpdate != nil && dlg == nil`); confirm dialog `tui.update.title`/
+  `tui.update.available`, default No → `MarkSkipped` + `tui.update.declined`; Yes → `startUpdate`: sets
+  `running`, `status = tui.update.downloading`, 5 min timeout context stored in `a.cancel`, goroutine
+  `updater.Install(ctx, u, nil, a.updateReplace)` → `done` channel `turnResult{update: ...}`, Esc/Ctrl+C →
+  `cancelTurn()`; `finishTurn` dispatches to `finishUpdate`: when `a.cancelled` and the error is a cancel
+  (`context.Canceled` / cancel text) it adds a plain block `tui.status.turnCancelled` (no error block), real
+  errors → error block `tui.update.failed`, success → plain block + status `tui.update.done`.
+  `Options.UpdateReplace` is the test hook for replacing the binary. Line mode (`runLine(...,
+  updateReplace)`): `checkStartupUpdate` runs after the welcome output and BEFORE the `--resume` session list
+  block; interactive stdin → `tui.update.available` + ` [y/N] ` prompt read from the same bufio reader
+  (accept → synchronous 5 min `updater.Install`, done to out / failed to errOut; decline → `MarkSkipped` +
+  `tui.update.declined`); non-terminal stdin → one-line `tui.update.notice` without reading input. i18n keys
+  `update.*` and `tui.update.*` (EN/RU). Tests:
+  `internal/interfaces/tui/update_prompt_test.go` (`TestFullscreenUpdateDeclineAndCache`,
+  `TestFullscreenUpdateAcceptInstalls`, `TestFullscreenUpdateBadChecksum`,
+  `TestFullscreenUpdateDisabledNoRequests`, `TestFullscreenUpdateDevVersionNoRequests`,
+  `TestFullscreenUpdateStartAndFinishTurn`, `TestFullscreenUpdateAfterResumeDialog`,
+  `TestFullscreenUpdateCancelShowsCanceled`, `TestLineUpdateNoticeDoesNotConsumeInput`,
+  `TestLineUpdateDisabledNoNotice`, `TestLineUpdateNoticeBeforeResumeList`, `TestUpdateAcceptedAnswers`).
   - Settings/models/providers menu (fullscreen, `menu.go`; details in the Layout bullet above): all mutations
     go through `app.Runtime.PersistSettings` — validated config/roles, env updated with rollback, SQLite DB
     written in one transaction, then `Config`/`Roles`/`Primary` reassigned (NewAgentSystem is built per turn

@@ -146,7 +146,9 @@ and `ares setup` neither creates nor updates it. The same keys are written by th
 language — after a restart; when `roles.json` or a per-role env sets its own value, the menu shows a warning
 with the effective value). `roles.json`, the optional `<settings dir>/models.json` (custom providers/models
 for the TUI menus, see above) and the optional `<settings dir>/mcp.json` (MCP stdio servers, see
-[mcp.md](mcp.md); not copied from the repo root) stay regular files; the `data`/`knowledge` dirs are unchanged.
+[mcp.md](mcp.md); not copied from the repo root) stay regular files; `<settings dir>/update-check.json` is the
+self-update check cache (0600, TTL 12 h, fields incl. `latest_tag`/`skipped_tag`; see
+[evolution.md](evolution.md)); the `data`/`knowledge` dirs are unchanged.
 
 See `.env.example` (a reference of environment variable names). Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
@@ -165,7 +167,9 @@ for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARE
 `~/.ares/src`), `ARES_SRC_URL` (git URL/local path of the ARES sources repository), `ARES_GO_SDK_DIR` (parent
 of `go/` for the Go SDK; defaults to the settings dir, i.e. the SDK goes into `~/.ares/go`), `ARES_GO_DL_URL`,
 `ARES_GO_NO_PATH`, `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists,
-see below).
+see below), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI startup update check; default on),
+`ARES_UPDATE_API_URL` (GitHub API base for update checks; default `https://api.github.com`; see
+[evolution.md](evolution.md), "Self-update from GitHub releases").
 
 Settings dir — `~/.ares` (`%USERPROFILE%\.ares` on Windows), overridden by `ARES_HOME` (read from the process
 env only, not from the settings DB or `.env`); relative paths (`data`, `roles.json`, legacy `.env`) resolve

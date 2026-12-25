@@ -206,7 +206,9 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists — TUI `/model` picker,
 `/login` model step, web settings; the CLI `--models <list>` overrides it for the process and survives
 `PersistSettings`; explicit `/model <arg>`/`--model`/role models are unaffected; matching rules in
-[config.md](config.md) "Scoped model lists").
+[config.md](config.md) "Scoped model lists"), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI
+startup update check; default on), `ARES_UPDATE_API_URL` (GitHub API base for update checks; default
+`https://api.github.com`; see [evolution.md](evolution.md)).
 `ARES_QUEUE_MODE` (`queue` default | `steer` — fullscreen TUI message submission while a turn runs; stored
 in `ares.db`, toggled and persisted by Ctrl+Enter in the TUI; unknown → `queue`),
 `ARES_TOOL_EXECUTION` (`parallel` default | `sequential` — tool batch execution mode; unknown → `parallel`;

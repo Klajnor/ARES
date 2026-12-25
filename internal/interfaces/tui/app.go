@@ -26,6 +26,7 @@ import (
 	"ares/internal/settings"
 	"ares/internal/storage"
 	"ares/internal/term"
+	"ares/internal/updater"
 )
 
 // keyMsg — событие ввода: клавиша или конец потока.
@@ -40,8 +41,15 @@ type turnResult struct {
 	compact      *agent.CompactionResult
 	branchSwitch *branchSwitchResult
 	shell        *shellResult
+	update       *updateResult
 	err          error
 	sawErr       bool
+}
+
+// updateResult — итог асинхронного обновления в полноэкранном TUI.
+type updateResult struct {
+	latest string
+	err    error
 }
 
 // shellResult — итог асинхронной !команды в полноэкранном TUI.
@@ -124,6 +132,12 @@ type fsApp struct {
 	// externalEditor — запуск внешнего редактора (nil — runExternalEditor с выходом из терминала); подменяется в тестах.
 	externalEditor func(initial string) (string, error)
 
+	// Обновление, найденное на старте (ожидает ответа в диалоге).
+	pendingUpdate *updater.Update
+	updateRepo    string
+	// updateReplace — замена бинарника при обновлении (nil — updater.ReplaceExecutable); подменяется в тестах.
+	updateReplace func([]byte) error
+
 	keys   chan keyMsg
 	events chan agent.AgentEvent
 	done   chan turnResult
@@ -162,6 +176,8 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	a.sg.SetExtraCommands(templateSpecs(a.templates))
 	w, h := t.Size()
 	a.scr = NewScreen(w, h)
+	a.updateReplace = opts.UpdateReplace
+	a.pendingUpdate, a.updateRepo = checkStartupUpdate(rt, env, 2*time.Second)
 	if err := t.Enter(); err != nil {
 		fmt.Fprintf(errOut, "%s\n", a.tr("tui.error", security.Redact(err.Error())))
 		return 1
@@ -176,6 +192,9 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 
 	if opts.Resume {
 		a.cmdResume()
+	}
+	if a.pendingUpdate != nil && a.dlg == nil {
+		a.promptUpdate()
 	}
 	a.draw()
 	for !a.quit {
@@ -202,6 +221,11 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		a.drain()
 		if a.quit {
 			break
+		}
+		// Отложенное обновление показываем, как только слой диалога свободен
+		// (например, после закрытия пикера --resume).
+		if a.pendingUpdate != nil && a.dlg == nil {
+			a.promptUpdate()
 		}
 		a.draw()
 	}
@@ -2367,6 +2391,8 @@ func (a *fsApp) finishTurn(res turnResult) {
 	a.runQueue = nil
 	if res.shell != nil {
 		a.finishShell(res.shell)
+	} else if res.update != nil {
+		a.finishUpdate(res.update)
 	} else if res.branchSwitch != nil {
 		a.finishBranchSwitch(res.branchSwitch)
 	} else if res.compact != nil {

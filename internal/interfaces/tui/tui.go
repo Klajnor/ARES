@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"ares/internal/agent"
 	"ares/internal/app"
@@ -18,6 +19,7 @@ import (
 	"ares/internal/security"
 	"ares/internal/setup"
 	"ares/internal/storage"
+	"ares/internal/updater"
 )
 
 // Options — параметры запуска TUI.
@@ -52,6 +54,8 @@ type Options struct {
 	ScopedModels []string
 	// SessionsDir — отдельный каталог сессий (--session-dir); пусто = <dataDir>/sessions.
 	SessionsDir string
+	// UpdateReplace — замена бинарника при самообновлении (nil — updater.ReplaceExecutable); тесты.
+	UpdateReplace func([]byte) error
 }
 
 // fullscreenEnabled выбирает полноэкранный режим: явный Terminal (тесты) или
@@ -76,6 +80,7 @@ func fullscreenEnabled(opts Options, in io.Reader, out io.Writer, env map[string
 // Run запускает TUI-чат (полноэкранный на терминале, line-based иначе).
 // Возвращает код выхода.
 func Run(opts Options) int {
+	updater.CleanupOldBackups()
 	in := opts.In
 	if in == nil {
 		in = os.Stdin
@@ -141,11 +146,11 @@ func Run(opts Options) int {
 	if fullscreenEnabled(opts, in, out, env) {
 		return runFullscreen(opts, rt, lang, env, errOut)
 	}
-	return runLine(rt, lang, env, in, out, errOut, opts.ShellRunner, opts.Resume)
+	return runLine(rt, lang, env, in, out, errOut, opts.ShellRunner, opts.Resume, opts.UpdateReplace)
 }
 
 // runLine — построчный (line-based) TUI-чат.
-func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, out, errOut io.Writer, shellRunner func(ctx context.Context, command, cwd string) (string, error), resume bool) int {
+func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, out, errOut io.Writer, shellRunner func(ctx context.Context, command, cwd string) (string, error), resume bool, updateReplace func([]byte) error) int {
 	color := ColorEnabled(IsTerminal(out), env)
 	tr := func(key string, args ...any) string { return i18n.T(lang, key, args...) }
 	templates := loadTemplates(rt)
@@ -172,11 +177,33 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 		fmt.Fprintln(out, tr("tui.resume.lineHint"))
 	}
 	printWelcome()
+	// Предложение обновления — до списка --resume и до цикла ввода: ответ y/N
+	// читается из того же reader и не должен съедать первую введённую строку.
+	reader := bufio.NewReader(in)
+	if u, repo := checkStartupUpdate(rt, env, 2*time.Second); u != nil {
+		if isTerminalReader(in) {
+			fmt.Fprint(out, tr("tui.update.available", u.Latest, u.Current)+" [y/N] ")
+			line, _ := reader.ReadString('\n')
+			if updateAccepted(line) {
+				installCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+				err := updater.Install(installCtx, u, nil, updateReplace)
+				cancel()
+				if err != nil {
+					fmt.Fprintln(errOut, tr("tui.update.failed", security.MaskURLs(security.Redact(err.Error()))))
+				} else {
+					fmt.Fprintln(out, tr("tui.update.done", u.Latest))
+				}
+			} else {
+				_ = updater.MarkSkipped(rt.SettingsDir, repo, u.Latest)
+				fmt.Fprintln(out, tr("tui.update.declined"))
+			}
+		} else {
+			fmt.Fprintln(out, tr("tui.update.notice", u.Latest, u.Current))
+		}
+	}
 	if resume {
 		printResume()
 	}
-
-	reader := bufio.NewReader(in)
 	sawError := false
 	emit := func(event agent.AgentEvent) {
 		// Ошибки субагентов не отменяют отчёт об ошибке собственного прогона.

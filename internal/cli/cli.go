@@ -103,6 +103,8 @@ func Run(args []string) int {
 		return runFavorites(args[1:], rootDir, settingsDir)
 	case "trial":
 		return runTrial(args[1:])
+	case "update":
+		return runUpdate(args[1:], rootDir, settingsDir)
 	default:
 		fmt.Fprintf(os.Stderr, t("cli.error.unknownCommand")+"\n\n", args[0])
 		fmt.Println(helpText())

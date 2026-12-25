@@ -5,6 +5,166 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Обновление бинарника из GitHub-релизов
+## 2026-12-25 — Binary self-update from GitHub releases
+
+### Русский
+- **Пакет `internal/updater`** (`updater.go`, `version.go`, `cache.go`): обновление бинарника из публичных
+  GitHub-релизов (отдельно от git-эволюции `self_*`).
+  - `ParseVersion` (необязательный `v`/`V`, 2–4 числовых компонента, дополнение нулями), `IsNewer`
+    (числовое сравнение, `v0.0.0.9` < `v0.0.0.10`; пустая/`dev`/неразобранная версия → false),
+    `AssetName` — `ares-<tag>-<goos>-<goarch>[.exe]` (для windows — `.exe`).
+  - `CheckEnabled`: `ARES_UPDATE_CHECK` = `0`/`false`/`off`/`no` (без учёта регистра и пробелов) отключает
+    проверку, по умолчанию включена. `CurrentRepoAndVersion`: `buildinfo.Version`, репозиторий —
+    `buildinfo.Repository`, иначе `buildinfo.Resolve`. `LatestRelease`: `GET
+    <apiBase>/repos/<repo>/releases/latest` (User-Agent `ares`, тело до 4 МиБ); базовый адрес API —
+    опция → `ARES_UPDATE_API_URL` → `https://api.github.com`.
+  - `CheckNow` — сетевая проверка без чтения кэша: предлагается только численно более новый релиз, у
+    которого есть подходящий ассет платформы и `checksums.txt`; сохраняет кэш (в т.ч. факт «актуально»).
+    `CheckStartup` — свежий кэш того же репозитория (TTL 12 ч) используется без сети; при
+    `skipped_tag == latest_tag` или не-новее — предложения нет; отсутствующий/просроченный/чужой/битый кэш →
+    `CheckNow`. `MarkSkipped` запоминает `skipped_tag`. `DownloadAndVerify`: `checksums.txt` (лимит 1 МиБ,
+    строка `<hex>  <имя>`, допускает лишние пробелы/CRLF/`*`), ассет (лимит 256 МиБ), sha256 обязателен.
+    `ReplaceFile`/`ReplaceExecutable`: временный `.ares-update-*` в каталоге exe (0755), симлинки
+    разрешаются; Unix — атомарный rename, Windows — старый exe в `<exe>.old-<pid>`, затем новый файл
+    (откат при ошибке); `CleanupOldBackups` best-effort удаляет устаревшие `<exe>.old-*` (кроме текущего pid)
+    и временные `.ares-update-*`.
+  - Кэш `<каталог настроек>/update-check.json` (0600, атомарно): `checked_at`, `repo`, `latest_tag`,
+    `asset_name`, `asset_url`, `checksums_url`, `size`, `skipped_tag`.
+- **Стартовое предложение в TUI** (`internal/interfaces/tui/update_prompt.go`, `app.go`, `tui.go`):
+  полноэкранный режим — проверка до входа в alt-screen; перед первой отрисовкой диалог подтверждения
+  (`tui.update.title`/`tui.update.available`, безопасный выбор по умолчанию Нет): Нет → `MarkSkipped` +
+  статус `tui.update.declined`; Да → асинхронная установка (статус `tui.update.downloading`, ввод
+  заблокирован, таймаут 5 мин, Esc/Ctrl+C отменяет), результат — блок `tui.update.done` или
+  `tui.update.failed`; нужен перезапуск. Построчный режим: на терминале запрос `y/N` (`y`/`yes`/`д`/`да`),
+  синхронная установка; при не-терминальном stdin — однострочное уведомление `tui.update.notice` без чтения
+  ввода. `Options.UpdateReplace` — хук для тестов. Проверка пропускается при `ARES_UPDATE_CHECK` off,
+  dev/неразобранной версии, отсутствии репозитория; сетевые ошибки игнорируются молча.
+- **CLI `ares update [--check] [--yes]`** (`internal/cli/update.go`, диспетчер в `cli.go`): `-h`/`--help` —
+  справка, неизвестный аргумент — ошибка с `cli.update.usage`; сначала `CleanupOldBackups()`; явная свежая
+  проверка (`CheckNow`, таймаут 15 с); dev/неразобранная версия → `update.devVersion` exit 0; нет
+  репозитория → `update.noRepo` exit 1; актуально → `update.upToDate` exit 0; `--check` →
+  `update.availableLine` exit 0; без `--yes` не-терминал → `update.confirmNeeded` exit 1, в терминале
+  запрос `[y/N]` (отказ → `MarkSkipped` + `update.canceled` exit 0); установка через инъектируемую
+  `updateInstall` (таймаут 5 мин) → `update.done` exit 0 или `update.failed` exit 1 (секреты
+  вырезаются, URL маскируются).
+- **i18n/справка и `.env.example`**: ключи `update.*`, `tui.update.*`, `cli.update.usage` (EN/RU);
+  обновлены `cli.help`, `.env.example` (закомментированные `ARES_UPDATE_CHECK`/`ARES_UPDATE_API_URL`).
+- **Тесты**: `internal/updater/updater_test.go` (`TestParseVersion`, `TestIsNewer`, `TestAssetName`,
+  `TestCheckEnabled`, `TestCurrentRepoAndVersion`, `TestLatestRelease`, `TestCheckNow`,
+  `TestDownloadAndVerify`, `TestReplaceFile`, `TestInstall`, `TestCheckStartupCache`),
+  `internal/cli/update_test.go` (`TestUpdateCheckNewer`, `TestUpdateCheckUpToDate`,
+  `TestUpdateYesInstallsVerified`, `TestUpdateNonTerminalNeedsYes`, `TestUpdateBadChecksumFails`,
+  `TestUpdateDevVersion`, `TestUpdateUnknownFlag`), `internal/interfaces/tui/update_prompt_test.go`
+  (`TestFullscreenUpdateDeclineAndCache`, `TestFullscreenUpdateAcceptInstalls`,
+  `TestFullscreenUpdateBadChecksum`, `TestFullscreenUpdateDisabledNoRequests`,
+  `TestFullscreenUpdateDevVersionNoRequests`, `TestFullscreenUpdateStartAndFinishTurn`,
+  `TestLineUpdateNoticeDoesNotConsumeInput`, `TestLineUpdateDisabledNoNotice`,
+  `TestUpdateAcceptedAnswers`).
+- **Ограничения**: только публичные GitHub-релизы (без токена/авторизации; приватные репозитории не
+  поддерживаются, анонимный лимит API); только подходящий ассет платформы + `checksums.txt`; числовое
+  сравнение версий; без автоперезапуска; стартовая проверка — только в TUI и по `ares update`; git-эволюция
+  (`self_*`, `self_trial`, `evolution_setup`) не изменилась.
+- **Документация**: `docs/en|ru/evolution.md` (раздел «Обновление из GitHub-релизов»),
+  `docs/en|ru/config.md` (`ARES_UPDATE_CHECK`, `ARES_UPDATE_API_URL`, `update-check.json`),
+  `docs/en|ru/tui.md` (предложение на старте), `docs/en|ru/cli-rpc.md` (`ares update`),
+  `docs/en/architecture.md`, `docs/en/agent.md`, `docs/en/testing.md`, `AGENTS.md`, `readme.md`.
+- **Пост-ревью**: проверка URL обновлений (`validUpdateURL`): `https` обязателен, `http` разрешён только для
+  loopback-хостов (`localhost`, `127.0.0.0/8`, `::1`) для локальных зеркал/тестов; невалидный/небезопасный
+  URL — ошибка (только схема и хост, без пути/query) без запроса; применяется к базовому адресу API, URL
+  ассета и `checksums.txt` в `CheckNow` и к обоим URL в `DownloadAndVerify`. `CheckNow` сохраняет кэш
+  `{CheckedAt, Repo, LatestTag}` и тогда, когда релиз новее, но ассета/`checksums.txt` для платформы нет —
+  свежий кэш в `CheckStartup` не даёт предложения и не делает повторных сетевых запросов на каждом старте.
+  `CleanupOldBackups`/`cleanupDir` удаляют рядом с бинарником устаревшие `<exe>.old-*` (кроме текущего pid) и
+  оставшиеся `.ares-update-*` временные файлы (best-effort; вызывается при старте TUI и в `ares update`, не в
+  `run`/`rpc`/`web`/`doctor`). В построчном TUI проверка/предложение
+  обновления идут ДО списка сессий `--resume` (ответ `y/N` читается из того же reader); в полноэкранном с
+  `--resume` диалог обновления показывается после закрытия пикера (`promptUpdate` сначала сбрасывает
+  `pendingUpdate`). Отмена загрузки по Esc/Ctrl+C показывает локализованный статус/обычный блок отмены
+  (`tui.status.turnCancelled`), а не ошибку; реальные ошибки по-прежнему `tui.update.failed`. Новые тесты:
+  `TestValidUpdateURL`, кейсы кэширования при отсутствии ассета в `TestCheckNow`/`TestCheckStartupCache`,
+  `TestCleanupDir`, `TestFullscreenUpdateAfterResumeDialog`, `TestFullscreenUpdateCancelShowsCanceled`,
+  `TestLineUpdateNoticeBeforeResumeList`; обновлены `docs/en|ru/evolution.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`.
+
+### English
+- **`internal/updater` package** (`updater.go`, `version.go`, `cache.go`): binary update from public GitHub
+  releases (separate from git-based `self_*` evolution).
+  - `ParseVersion` (optional `v`/`V`, 2–4 numeric components zero-padded), `IsNewer` (numeric compare,
+    `v0.0.0.9` < `v0.0.0.10`; empty/`dev`/unparseable → false), `AssetName` —
+    `ares-<tag>-<goos>-<goarch>[.exe]` (`.exe` for windows).
+  - `CheckEnabled`: `ARES_UPDATE_CHECK` = `0`/`false`/`off`/`no` (case-insensitive, trimmed) disables the
+    check, default on. `CurrentRepoAndVersion`: `buildinfo.Version`; repo = `buildinfo.Repository`, else
+    `buildinfo.Resolve`. `LatestRelease`: `GET <apiBase>/repos/<repo>/releases/latest` (`User-Agent: ares`,
+    body cap 4 MiB); API base = option → `ARES_UPDATE_API_URL` → `https://api.github.com`.
+  - `CheckNow` — network check ignoring cache: only a numerically newer release with a matching platform
+    asset and `checksums.txt` is offered; saves the cache (including an "up to date" record). `CheckStartup` —
+    a fresh cache for the same repo (TTL 12 h) is used without network; no offer when
+    `skipped_tag == latest_tag` or not newer; missing/stale/foreign/broken cache → `CheckNow`. `MarkSkipped`
+    stores `skipped_tag`. `DownloadAndVerify`: `checksums.txt` (cap 1 MiB, line `<hex>  <name>`, extra
+    spaces/CRLF/`*` tolerated), asset (cap 256 MiB), sha256 required. `ReplaceFile`/`ReplaceExecutable`: temp
+    `.ares-update-*` in the exe dir (0755), symlinks resolved; Unix atomic rename, Windows old exe →
+    `<exe>.old-<pid>` then new file (rollback on error); `CleanupOldBackups` best-effort removes stale
+    `<exe>.old-*` (except the current pid) and `.ares-update-*` temp files.
+  - Cache `<settings dir>/update-check.json` (0600, atomic): `checked_at`, `repo`, `latest_tag`,
+    `asset_name`, `asset_url`, `checksums_url`, `size`, `skipped_tag`.
+- **TUI startup offer** (`internal/interfaces/tui/update_prompt.go`, `app.go`, `tui.go`): fullscreen — the
+  check runs before entering the alt-screen; before the first draw a confirm dialog
+  (`tui.update.title`/`tui.update.available`, safe default No): No → `MarkSkipped` + status
+  `tui.update.declined`; Yes → asynchronous install (status `tui.update.downloading`, input locked, 5 min
+  timeout, Esc/Ctrl+C cancels), result block `tui.update.done` or `tui.update.failed`; restart required. Line
+  mode: interactive terminal `y/N` prompt (`y`/`yes`/`д`/`да`), synchronous install; non-terminal stdin →
+  one-line `tui.update.notice` without consuming input. `Options.UpdateReplace` is the test hook. The check
+  is skipped when `ARES_UPDATE_CHECK` is off, for dev/unparseable versions or no repo; network errors are
+  ignored silently.
+- **CLI `ares update [--check] [--yes]`** (`internal/cli/update.go`, dispatch in `cli.go`): `-h`/`--help` —
+  help; unknown arg → error with `cli.update.usage`; `CleanupOldBackups()` first; explicit fresh check
+  (`CheckNow`, 15 s timeout); dev/unparseable version → `update.devVersion` exit 0; no repo → `update.noRepo`
+  exit 1; up to date → `update.upToDate` exit 0; `--check` → `update.availableLine` exit 0; without `--yes`
+  non-terminal → `update.confirmNeeded` exit 1, terminal `[y/N]` prompt (decline → `MarkSkipped` +
+  `update.canceled` exit 0); install via the injectable `updateInstall` (5 min timeout) → `update.done`
+  exit 0 or `update.failed` exit 1 (secrets redacted, URLs masked).
+- **i18n/help and `.env.example`**: keys `update.*`, `tui.update.*`, `cli.update.usage` (EN/RU); updated
+  `cli.help`, `.env.example` (commented `ARES_UPDATE_CHECK`/`ARES_UPDATE_API_URL`).
+- **Tests**: `internal/updater/updater_test.go` (`TestParseVersion`, `TestIsNewer`, `TestAssetName`,
+  `TestCheckEnabled`, `TestCurrentRepoAndVersion`, `TestLatestRelease`, `TestCheckNow`,
+  `TestDownloadAndVerify`, `TestReplaceFile`, `TestInstall`, `TestCheckStartupCache`),
+  `internal/cli/update_test.go` (`TestUpdateCheckNewer`, `TestUpdateCheckUpToDate`,
+  `TestUpdateYesInstallsVerified`, `TestUpdateNonTerminalNeedsYes`, `TestUpdateBadChecksumFails`,
+  `TestUpdateDevVersion`, `TestUpdateUnknownFlag`), `internal/interfaces/tui/update_prompt_test.go`
+  (`TestFullscreenUpdateDeclineAndCache`, `TestFullscreenUpdateAcceptInstalls`,
+  `TestFullscreenUpdateBadChecksum`, `TestFullscreenUpdateDisabledNoRequests`,
+  `TestFullscreenUpdateDevVersionNoRequests`, `TestFullscreenUpdateStartAndFinishTurn`,
+  `TestLineUpdateNoticeDoesNotConsumeInput`, `TestLineUpdateDisabledNoNotice`,
+  `TestUpdateAcceptedAnswers`).
+- **Limits**: public GitHub releases only (no token/auth; private repositories unsupported, anonymous API
+  rate limits); only the matching platform asset + `checksums.txt`; numeric version compare; no auto-restart;
+  the startup check runs only in the TUI and via `ares update`; git-based evolution (`self_*`, `self_trial`,
+  `evolution_setup`) is unchanged.
+- **Docs**: `docs/en|ru/evolution.md` ("Self-update from GitHub releases" section),
+  `docs/en|ru/config.md` (`ARES_UPDATE_CHECK`, `ARES_UPDATE_API_URL`, `update-check.json`),
+  `docs/en|ru/tui.md` (startup offer), `docs/en|ru/cli-rpc.md` (`ares update`),
+  `docs/en/architecture.md`, `docs/en/agent.md`, `docs/en/testing.md`, `AGENTS.md`, `readme.md`.
+- **Post-review**: update URL validation (`validUpdateURL`): `https` is required, `http` is allowed only for
+  loopback hosts (`localhost`, `127.0.0.0/8`, `::1`) for local mirrors/tests; an invalid/insecure URL fails
+  with an error (scheme + host only, no path/query) without making a request; applied to the API base, the
+  asset and `checksums.txt` URLs in `CheckNow`, and to both URLs in `DownloadAndVerify`. `CheckNow` now also
+  saves the cache `{CheckedAt, Repo, LatestTag}` when the release is newer but has no platform
+  asset/`checksums.txt` — a fresh cache in `CheckStartup` yields no offer and no repeated network request per
+  start. `CleanupOldBackups`/`cleanupDir` remove stale `<exe>.old-*` (except the current pid) and leftover
+  `.ares-update-*` temp files next to the binary (best-effort; called at TUI start and in `ares update`, not
+  in `run`/`rpc`/`web`/`doctor`). In line-mode TUI the update notice/prompt runs
+  BEFORE the `--resume` session list (the `y/N` answer is read from the same reader); in fullscreen with
+  `--resume` the update dialog appears after the picker closes (`promptUpdate` clears `pendingUpdate` first).
+  Cancelling a download with Esc/Ctrl+C shows the localized canceled status/plain block
+  (`tui.status.turnCancelled`) instead of an error block; real errors still show `tui.update.failed`. New
+  tests: `TestValidUpdateURL`, cache-on-missing-asset cases in `TestCheckNow`/`TestCheckStartupCache`,
+  `TestCleanupDir`, `TestFullscreenUpdateAfterResumeDialog`, `TestFullscreenUpdateCancelShowsCanceled`,
+  `TestLineUpdateNoticeBeforeResumeList`; updated `docs/en|ru/evolution.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`.
+
+---
+
 ## 2026-12-25 — Ограничение списков моделей (`ARES_SCOPED_MODELS`, `--models`)
 ## 2026-12-25 — Scoped model lists (`ARES_SCOPED_MODELS`, `--models`)
 

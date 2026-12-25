@@ -36,8 +36,8 @@
   инструментов при `length`/`max_tokens` с вызовами инструментов, произвольные (custom) записи дерева
   сессий и отдельные usage-записи Pi (учёт usage — в `<session>.usage.jsonl`).
 - Всё остальное в АРЭС — собственное: роли и делегирование (`roles.json`), задачи и проекты, хранилище
-  знаний, самообновление/ветки эволюции, интеграции, веб-интерфейс, настройка Go SDK/готовность пересборки,
-  пробные сборки.
+  знаний, самообновление/ветки эволюции, обновление бинарника из GitHub-релизов (`ares update`),
+  интеграции, веб-интерфейс, настройка Go SDK/готовность пересборки, пробные сборки.
 
 ### Возможности
 - **Роли и оркестрация**: `orchestrator` делегирует, `worker`/`worker-very-smart` правят код, `reviewer`
@@ -61,6 +61,9 @@
   (без resources/prompts/sampling, HTTP/SSE и OAuth); ошибки конфигурации/серверов — предупреждения при старте.
 - **Самообновление**: ветки `evolution/<фича>`, `self_*`-инструменты, пробный запуск `self_trial`,
   релизы `v0.0.0.N` через теги и GitHub Actions, проверка готовности Go SDK/исходников.
+- **Обновление из GitHub-релизов**: предложение обновления на старте TUI (полноэкранный диалог / запрос или
+  уведомление в построчном; отключается `ARES_UPDATE_CHECK=0`), команда `ares update [--check] [--yes]`,
+  проверка sha256 по `checksums.txt`, замена бинарника (нужен перезапуск); только публичные релизы.
 - **i18n**: `ARES_LANG=en|ru` — локализованы CLI, TUI, мастер, веб, doctor, промпты ролей.
 
 ### Требования и быстрый старт
@@ -77,6 +80,7 @@ go run ./cmd/ares                               # полноэкранный/п�
 go run ./cmd/ares web                           # веб-интерфейс: http://127.0.0.1:5887
 go run ./cmd/ares run "Проверь статус проекта"  # headless-прогон (роли/делегирование)
 go run ./cmd/ares doctor                        # диагностика (Go SDK, git, конфиг, роли, исходники)
+go run ./cmd/ares update --check                # проверить обновление из GitHub-релизов
 go run ./cmd/ares --help
 powershell -File scripts/build.ps1              # → bin/ares.exe с версией/происхождением
 powershell -File scripts/release.ps1            # следующий тег релиза v0.0.0.N: создать и запушить
@@ -96,6 +100,7 @@ powershell -File scripts/release.ps1            # следующий тег ре
 | `ares setup [флаги]` / `ares setup-go` / `ares setup-src` | мастер настроек, Go SDK (`~/.ares/go`), исходники (`~/.ares/src`) |
 | `ares doctor [--json]` | диагностика; exit 1 при критичных проблемах |
 | `ares trial status\|build\|start\|rollback` | пробная сборка/запуск/откат |
+| `ares update [--check] [--yes]` | обновление бинарника из GitHub-релизов (`--check` — только проверить) |
 | `ares version` / `--version` | версия, коммит, Repository/Upstream |
 
 Подробности: [CLI и RPC](docs/ru/cli-rpc.md) · [TUI](docs/ru/tui.md) · [Веб](docs/ru/web.md).
@@ -111,7 +116,9 @@ powershell -File scripts/release.ps1            # следующий тег ре
 `ARES_TOOL_EXECUTION` (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
 (`one-at-a-time`|`all`), `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`,
 `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_SCOPED_MODELS`
-(шаблоны моделей через запятую для ограничения списков выбора).
+(шаблоны моделей через запятую для ограничения списков выбора), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no`
+отключает стартовую проверку обновлений в TUI), `ARES_UPDATE_API_URL` (базовый адрес GitHub API для
+обновлений).
 
 Настройки хранятся в SQLite-базе `~/.ares/ares.db` (переопределяется `ARES_HOME`); переменные окружения
 процесса важнее базы; старый `.env` один раз импортируется в пустую базу. Полный список переменных,
@@ -163,8 +170,8 @@ English).
   calls, arbitrary (custom) session tree entries and Pi's separate usage entries (ARES keeps usage in
   `<session>.usage.jsonl`).
 - Everything else is ARES's own: roles and delegation (`roles.json`), tasks and projects, the knowledge
-  store, self-update/evolution branches, integrations, the web UI, Go SDK setup/rebuild readiness, trial
-  builds.
+  store, self-update/evolution branches, binary self-update from GitHub releases (`ares update`),
+  integrations, the web UI, Go SDK setup/rebuild readiness, trial builds.
 
 ### Features
 - **Roles and orchestration**: `orchestrator` delegates, `worker`/`worker-very-smart` edit code, `reviewer`
@@ -188,6 +195,9 @@ English).
   resources/prompts/sampling, HTTP/SSE or OAuth); config/server errors are startup warnings.
 - **Self-update**: `evolution/<feature>` branches, `self_*` tools, `self_trial`, `v0.0.0.N` releases via
   tags and GitHub Actions, Go SDK/sources readiness check.
+- **Update from GitHub releases**: startup offer in the TUI (fullscreen dialog / line-mode prompt or notice;
+  disable with `ARES_UPDATE_CHECK=0`), `ares update [--check] [--yes]`, sha256 verification against
+  `checksums.txt`, binary replacement (restart required); public releases only.
 - **i18n**: `ARES_LANG=en|ru` localizes CLI, TUI, wizard, web, doctor and role prompts.
 
 ### Requirements and quick start
@@ -204,6 +214,7 @@ go run ./cmd/ares                               # fullscreen/line TUI chat (or: 
 go run ./cmd/ares web                           # web UI: http://127.0.0.1:5887
 go run ./cmd/ares run "Check project status"    # headless run (roles/delegation)
 go run ./cmd/ares doctor                        # diagnostics (Go SDK, git, config, roles, sources)
+go run ./cmd/ares update --check                # check for a GitHub release update
 go run ./cmd/ares --help
 powershell -File scripts/build.ps1              # → bin/ares.exe with version/provenance
 powershell -File scripts/release.ps1            # next release tag v0.0.0.N: create and push
@@ -223,6 +234,7 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 | `ares setup [flags]` / `ares setup-go` / `ares setup-src` | settings wizard, Go SDK (`~/.ares/go`), sources (`~/.ares/src`) |
 | `ares doctor [--json]` | diagnostics; exit 1 on critical problems |
 | `ares trial status\|build\|start\|rollback` | trial build/start/rollback |
+| `ares update [--check] [--yes]` | update the binary from GitHub releases (`--check` — check only) |
 | `ares version` / `--version` | version, commit, Repository/Upstream |
 
 Details: [CLI and RPC](docs/en/cli-rpc.md) · [TUI](docs/en/tui.md) · [Web](docs/en/web.md).
@@ -238,7 +250,8 @@ disables), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES
 (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE` (`one-at-a-time`|`all`),
 `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`, `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`,
 `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the
-offered model lists).
+offered model lists), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI startup update check),
+`ARES_UPDATE_API_URL` (GitHub API base for update checks).
 
 Settings live in the SQLite DB `~/.ares/ares.db` (overridden by `ARES_HOME`); process env overrides the
 DB; a legacy `.env` is imported once into an empty DB. Full variable list, `models.json`, `roles.json`,

@@ -391,6 +391,53 @@ picker as `/resume`, app stays usable), `TestLineResumeFlagPrintsSessionList` (l
 list and `/resume` hint before the first prompt, same output as `/resume`), `TestLineResumeFlagNoSessions`
 (same as `/resume` with no sessions).
 
+Self-update from GitHub releases: `internal/updater/updater_test.go` `TestParseVersion` (v/V prefix, 2–4
+numeric components zero-padded, rejects `dev`/empty/`v1`/non-numeric/more than 4 parts), `TestIsNewer`
+(numeric compare incl. `v0.0.0.9` < `v0.0.0.10`, equal/older false, dev/empty/unparseable false),
+`TestAssetName` (`ares-<tag>-<goos>-<goarch>[.exe]`), `TestCheckEnabled` (`0`/`false`/`off`/`no` case-
+insensitive/trimmed disabled, default/empty/`1` enabled, nil getenv enabled), `TestValidUpdateURL` (valid:
+`https://api.github.com`, `https://example.com/path?x=1`, loopback `http://localhost:8080/x`,
+`http://127.0.0.1:1234`, `http://127.1.2.3/x`, `http://[::1]:8080/x`; invalid: empty, malformed, `https://`,
+`http://example.com`, non-loopback `http://192.168.1.10/x`, `ftp://`, `file:///`; errors say "https required"
+with host and never leak the query), `TestCurrentRepoAndVersion`
+(buildinfo values, fallback via `buildinfo.Resolve`), `TestLatestRelease` (parses release with assets/URLs/
+sizes, non-200 error without body, bad JSON error, empty repo error), `TestCheckNow` (newer release returns
+update and saves cache; older/equal tag → nil; missing matching asset → nil AND caches the tag; missing
+`checksums.txt` → nil AND caches the tag; insecure API base errors without any request; insecure asset URL
+errors; dev/empty current and empty repo make no request; explicit `APIBase` wins over env; linux platform
+asset selected; API error propagates and leaves cache untouched), `TestDownloadAndVerify` (valid checksums and
+binary; binary `*` marker and extra spaces; wrong hash errors without leaking content; missing entry errors;
+checksums 404 errors; binary 500 errors; checksums over 1 MiB cap errors; nil update errors; insecure
+checksums/asset URLs rejected before any request), `TestCleanupDir` (keeps `ares.exe`, `ares.exe.old-<current
+pid>`, unrelated files; removes other `<exe>.old-<pid>` backups and all `.ares-update-*` temp files),
+`TestReplaceFile` (replaces content and leaves no `.ares-update-*` leftovers; creates a target that does not
+exist; missing directory errors), `TestInstall` (download + verify + injected replace), `TestCheckStartupCache`
+(fresh cache avoids network and returns the same update; `MarkSkipped` suppresses the cached update without
+network and creates a cache when absent; stale cache rechecks; custom TTL; cache for a different repo
+ignored; corrupt cache treated as absent; fresh cache with a non-newer tag returns nil; cached newer tag
+without asset URLs (missing platform asset) returns nil without network; network error
+propagates; dev current makes no request). CLI (`internal/cli/update_test.go`): `TestUpdateCheckNewer`
+(`ares update --check`: available line, no checksum/asset downloads, exit 0), `TestUpdateCheckUpToDate`
+(up-to-date line, exit 0), `TestUpdateYesInstallsVerified` (`--yes` downloads checksums + asset and calls the
+injected `updateInstall`, done line, exit 0), `TestUpdateNonTerminalNeedsYes` (non-terminal stdin without
+`--yes` → `confirmNeeded` error, exit 1), `TestUpdateBadChecksumFails` (checksum mismatch → failed, exit 1),
+`TestUpdateDevVersion` (dev version → devVersion message, exit 0), `TestUpdateUnknownFlag` (error naming
+`cli.update.usage`, exit 1). TUI (`internal/interfaces/tui/update_prompt_test.go`):
+`TestFullscreenUpdateDeclineAndCache` (dialog shown, default No: decline writes `skipped_tag`, no downloads;
+second start with the same settings dir shows no dialog and makes no API request),
+`TestFullscreenUpdateAcceptInstalls` (Yes downloads checksums + asset once, `UpdateReplace` gets the new
+bytes, done block), `TestFullscreenUpdateBadChecksum` (failure block, no replace),
+`TestFullscreenUpdateDisabledNoRequests` (`ARES_UPDATE_CHECK=off` → no API calls),
+`TestFullscreenUpdateDevVersionNoRequests` (dev version → no API calls),
+`TestFullscreenUpdateStartAndFinishTurn` (start/finish async update turn result),
+`TestFullscreenUpdateAfterResumeDialog` (`--resume` opens the `/resume` picker first; the pending update
+confirm dialog appears only after the picker closes), `TestFullscreenUpdateCancelShowsCanceled` (Esc/Ctrl+C
+during the download cancels it and shows the canceled status/plain block `tui.status.turnCancelled`, not an
+error block), `TestLineUpdateNoticeDoesNotConsumeInput` (non-terminal line mode prints the notice, one API
+request, the next input line is not consumed), `TestLineUpdateDisabledNoNotice` (disabled → no notice/API
+calls), `TestLineUpdateNoticeBeforeResumeList` (line-mode update notice/prompt comes BEFORE the `--resume`
+session list), `TestUpdateAcceptedAnswers` (`y`/`yes`/`д`/`да` accepted, case/space-insensitive, others
+rejected).
 Scoped model lists: `internal/providers/scope_test.go` `TestInScope` (empty patterns allow all; exact and
 case-insensitive model/provider matches; `*` suffix/prefix, `?` one rune and length mismatch; model-only
 pattern does not match an OpenRouter path, `openrouter/*` and `openrouter/openai/*` match it, `openai/*` does

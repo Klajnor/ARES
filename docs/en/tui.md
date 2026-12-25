@@ -37,6 +37,17 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   the running agent turn), Ctrl+Enter toggles the mode; colors only on a real TTY without
   `NO_COLOR`; the first message of a new session creates a manual task. Keys, flags and environment
   variables of the fullscreen mode are described in the "Fullscreen TUI (pi-style)" section below.
+- **Startup update offer**: both TUI modes check for a newer ARES release from GitHub on startup (disabled
+  with `ARES_UPDATE_CHECK=0`/`false`/`off`/`no`; skipped for dev/unparseable versions, no known repository,
+  no newer matching platform asset, or a fresh skip); details and limits in [evolution.md](evolution.md),
+  "Self-update from GitHub releases". Fullscreen: a confirm dialog "Update available" before the first draw
+  (safe default No): Yes downloads/verifies/replaces the binary asynchronously with the status "downloading
+  update:" and locked input (Esc/Ctrl+C cancels; 5 min timeout), then "ARES updated to <latest>. Restart
+  ARES."; No/decline remembers the tag as skipped and shows "update skipped". Line mode: with an interactive
+  terminal a `y/N` prompt (`y`/`yes`/`д`/`да`); decline → "update skipped", accept → synchronous install
+  and result text; with a non-terminal stdin (pipes) only a one-line notice "ARES <latest> is available
+  (current <current>) - run 'ares update'" is printed, without consuming input. The new version runs after
+  ARES is restarted.
 
 ### Fullscreen TUI (pi-style)
 Enabled automatically on a real terminal (alt-screen, raw mode, hidden cursor, bracketed paste); pipes, files
