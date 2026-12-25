@@ -22,14 +22,14 @@ func TestFilterCommands(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{"", []string{"help", "new", "sessions", "use", "resume", "fork", "clone", "compact", "tree", "knowledge", "projects", "project", "workspace", "favorite", "task", "settings", "model", "thinking", "login", "logout", "session", "name", "export", "import", "copy", "hotkeys", "quit"}},
+		{"", []string{"help", "new", "sessions", "fork", "clone", "compact", "tree", "knowledge", "projects", "project", "workspace", "favorite", "task", "settings", "model", "thinking", "login", "logout", "session", "name", "export", "import", "copy", "hotkeys", "quit"}},
 		{"he", []string{"help", "hotkeys"}},
 		{"HE", []string{"help", "hotkeys"}},
-		{"us", []string{"use"}},
+		{"us", nil},
 		{"cl", []string{"clone"}},
 		{"co", []string{"copy", "compact", "clone"}},
-		{"s", []string{"session", "sessions", "settings", "use", "task", "resume", "hotkeys", "projects", "workspace"}},
-		{"se", []string{"session", "sessions", "settings", "use", "resume", "workspace"}},
+		{"s", []string{"session", "sessions", "settings", "task", "hotkeys", "projects", "workspace"}},
+		{"se", []string{"session", "sessions", "settings", "workspace"}},
 		{"kn", []string{"knowledge", "thinking"}},
 		{"pro", []string{"project", "projects"}},
 		{"zzz", nil},
@@ -52,18 +52,29 @@ func TestFilterCommands(t *testing.T) {
 func TestCommandHelpLines(t *testing.T) {
 	en := strings.Join(CommandHelpLines("en"), "\n")
 	ru := strings.Join(CommandHelpLines("ru"), "\n")
-	for _, want := range []string{"/help", "/new", "/sessions", "/use <id>", "/resume", "/fork", "/clone", "/compact [instructions]", "/tree", "/knowledge [query]", "/projects", "/project [name|none]", "/workspace [add|rm <dir>]", "/favorite [add|rm <dir>]", "/task <source> <ref> [title...]", "/settings", "/model [provider/model]", "/thinking [minimal|low|medium|high|xhigh|max|off]", "/login [provider]", "/logout", "/session", "/name [title]", "/export [path]", "/import <path>", "/copy", "/hotkeys", "/quit", "show this help"} {
+	for _, want := range []string{"/help", "/new", "/sessions [--workspace <dir>]", "/fork", "/clone", "/compact [instructions]", "/tree", "/knowledge [query]", "/projects", "/project [name|none]", "/workspace [add|rm <dir>]", "/favorite [add|rm <dir>]", "/task <source> <ref> [title...]", "/settings", "/model [provider/model]", "/thinking [minimal|low|medium|high|xhigh|max|off]", "/login [provider]", "/logout", "/session [project <name|none>]", "/name [title]", "/export [path]", "/import <path>", "/copy", "/hotkeys", "/quit", "show this help"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("справка (en) без %q:\n%s", want, en)
 		}
 	}
-	for _, want := range []string{"/use <id>", "/tree", "эта справка", "новая сессия", "выход", "/project", "/favorite", "/task"} {
+	for _, want := range []string{"/sessions [--workspace <dir>]", "/tree", "эта справка", "новая сессия", "выход", "/project", "/favorite", "/task", "/session [project"} {
 		if !strings.Contains(ru, want) {
 			t.Errorf("справка (ru) без %q:\n%s", want, ru)
 		}
 	}
-	if _, ok := FindCommand("USE"); !ok {
+	for _, old := range []string{"/use <id>", "/resume"} {
+		if strings.Contains(en, old) || strings.Contains(ru, old) {
+			t.Errorf("справка всё ещё содержит удалённую команду %q", old)
+		}
+	}
+	if _, ok := FindCommand("SESSIONS"); !ok {
 		t.Error("FindCommand должен игнорировать регистр")
+	}
+	if _, ok := FindCommand("use"); ok {
+		t.Error("/use должен быть удалён из реестра")
+	}
+	if _, ok := FindCommand("resume"); ok {
+		t.Error("/resume должен быть удалён из реестра")
 	}
 	if _, ok := FindCommand("nope"); ok {
 		t.Error("неизвестная команда не должна находиться")
@@ -111,17 +122,25 @@ func TestSuggestCommands(t *testing.T) {
 	if s.UsageHint() != "/help" {
 		t.Errorf("UsageHint = %q", s.UsageHint())
 	}
-	// Неизвестная команда — попап по фильтру.
-	s.Update("/us", noArgs)
-	if !s.Visible() || s.Items()[0].Apply != "/use " {
-		t.Errorf("«/us» = %+v", s.Items())
+	// Неизвестная команда — попап по фильтру (первая по короткому имени — /session).
+	s.Update("/se", noArgs)
+	if !s.Visible() || s.Items()[0].Apply != "/session " {
+		t.Errorf("«/se» = %+v", s.Items())
+	}
+	// Точное имя команды — попап закрыт, usage в подсказке.
+	s.Update("/session", noArgs)
+	if s.Visible() {
+		t.Errorf("точное имя не должно показывать попап: %+v", s.Items())
+	}
+	if !strings.HasPrefix(s.UsageHint(), "/session ") {
+		t.Errorf("UsageHint /session = %q", s.UsageHint())
 	}
 	// Пробел после имени — попап команд закрывается, usage остаётся в подсказке.
-	s.Update("/use ", noArgs)
+	s.Update("/sessions ", noArgs)
 	if s.Visible() {
 		t.Errorf("после пробела попап команд не нужен: %+v", s.Items())
 	}
-	if s.UsageHint() != "/use <id>" {
+	if s.UsageHint() != "/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id>" {
 		t.Errorf("UsageHint после пробела = %q", s.UsageHint())
 	}
 	// Move по кругу.
@@ -170,54 +189,54 @@ func TestSuggestTemplateCommands(t *testing.T) {
 	if s.UsageHint() != "/review <paths>" {
 		t.Errorf("UsageHint = %q", s.UsageHint())
 	}
-	if len(CommandSpecs()) != 27 {
+	if len(CommandSpecs()) != 25 {
 		t.Errorf("встроенный реестр изменился: %d", len(CommandSpecs()))
 	}
 }
 
-// TestSuggestArgs: подсказка аргумента /use (id сессий) с фильтром по префиксу.
+// TestSuggestArgs: подсказка аргумента /sessions (id сессий) с фильтром по префиксу.
 func TestSuggestArgs(t *testing.T) {
 	cands := []string{"s-abc123", "s-def456", "s-abc999"}
 	argFn := func(cmd string) []string {
-		if cmd != "use" {
+		if cmd != "sessions" {
 			return nil
 		}
 		return cands
 	}
 	s := NewSuggest()
-	s.Update("/use ", argFn)
+	s.Update("/sessions ", argFn)
 	if !s.Visible() || s.Mode() != suggestArgs {
-		t.Fatalf("«/use » должен показывать кандидатов: mode=%d items=%+v", s.Mode(), s.Items())
+		t.Fatalf("«/sessions » должен показывать кандидатов: mode=%d items=%+v", s.Mode(), s.Items())
 	}
 	if len(s.Items()) != 3 {
 		t.Errorf("кандидатов = %d, want 3", len(s.Items()))
 	}
-	if apply, _ := s.Accept(); apply != "/use s-abc123 " {
+	if apply, _ := s.Accept(); apply != "/sessions s-abc123 " {
 		t.Errorf("Accept = %q", apply)
 	}
-	s.Update("/use s-abc", argFn)
+	s.Update("/sessions s-abc", argFn)
 	if len(s.Items()) != 2 {
 		t.Errorf("фильтр по префиксу: %+v", s.Items())
 	}
 	s.Move(1)
-	if apply, _ := s.Accept(); apply != "/use s-abc999 " {
+	if apply, _ := s.Accept(); apply != "/sessions s-abc999 " {
 		t.Errorf("Accept после Move = %q", apply)
 	}
 	// Точное совпадение с кандидатом скрывает попап — Enter выполнит команду.
-	s.Update("/use s-abc123", argFn)
+	s.Update("/sessions s-abc123", argFn)
 	if s.Visible() {
 		t.Errorf("точный аргумент не должен показывать попап: %+v", s.Items())
 	}
-	s.Update("/use s-abc123 ", argFn)
+	s.Update("/sessions s-abc123 ", argFn)
 	if s.Visible() {
 		t.Errorf("точный аргумент с пробелом не должен показывать попап: %+v", s.Items())
 	}
 	// Нет совпадений — попап закрыт, но usage остаётся в подсказке.
-	s.Update("/use zzz", argFn)
+	s.Update("/sessions zzz", argFn)
 	if s.Visible() {
 		t.Errorf("нет совпадений — попап не нужен: %+v", s.Items())
 	}
-	if s.UsageHint() != "/use <id>" {
+	if s.UsageHint() != "/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id>" {
 		t.Errorf("UsageHint = %q", s.UsageHint())
 	}
 	// Не-команда и многострочный ввод отключают попап.
@@ -225,7 +244,7 @@ func TestSuggestArgs(t *testing.T) {
 	if s.Visible() {
 		t.Error("обычный текст не должен открывать попап")
 	}
-	s.Update("/use \n", argFn)
+	s.Update("/sessions \n", argFn)
 	if s.Visible() {
 		t.Error("многострочный ввод не должен открывать попап")
 	}
@@ -239,7 +258,7 @@ func TestSuggestLines(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		cands = append(cands, fmt.Sprintf("sess-%02d", i))
 	}
-	s.Update("/use ", func(string) []string { return cands })
+	s.Update("/sessions ", func(string) []string { return cands })
 	lines := s.Lines(40, th, "en")
 	if len(lines) != suggestRows {
 		t.Fatalf("строк попапа = %d, want %d", len(lines), suggestRows)

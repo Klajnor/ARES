@@ -263,6 +263,7 @@ func TestSessionInfoShowsSessionSettings(t *testing.T) {
 	openSessionInfo := func() string {
 		t.Helper()
 		a.runCommand(Command{Name: "session"})
+		pickValue(t, a, "details")
 		info, ok := a.dlg.(*infoDialog)
 		if !ok {
 			t.Fatalf("ожидался info-диалог, получено %T", a.dlg)

@@ -99,7 +99,7 @@ func TestFullscreenSessionLinksAndFavorites(t *testing.T) {
 	extraDir := t.TempDir()
 	favDir := t.TempDir()
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 40, &fakeLLM{reply: "x"})
-	feed(t, pw, "/use "+sess.ID)
+	feed(t, pw, "/sessions "+sess.ID)
 	feedEsc(t, pw)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+sess.ID+" — work", 3*time.Second)
@@ -231,10 +231,19 @@ func TestFullscreenSessionsFilter(t *testing.T) {
 	waitOutput(t, tr, alpha.ID, 3*time.Second)
 	time.Sleep(80 * time.Millisecond)
 	out := tr.out.String()
-	if strings.Contains(out, beta.ID) || strings.Contains(out, gamma.ID) {
+	// Смотрим кадры после открытия пикера (до него попап подсказок /sessions
+	// мог мелькнуть со всеми сессиями при наборе пробела).
+	idx := strings.LastIndex(out, "╭─ Sessions")
+	tail := out
+	if idx >= 0 {
+		tail = out[idx:]
+	}
+	if strings.Contains(tail, beta.ID) || strings.Contains(tail, gamma.ID) {
 		t.Error("filtered /sessions shows non-matching sessions")
 	}
-	// Choosing from the filtered list switches the session.
+	// Выбор из отфильтрованного списка открывает меню действий; Use переключает.
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "Session: alpha ("+alpha.ID+")", 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+alpha.ID+" — alpha", 3*time.Second)
 

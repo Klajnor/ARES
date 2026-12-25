@@ -93,15 +93,18 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   prints a summary.
 
 ### Session picker, import and copy
-- **`/resume`** (fullscreen mode): a picker over all sessions — a list with a filter (fuzzy over id, title
+- **`/sessions [--workspace <dir>] [--project <name>] [--task <query>]`** (fullscreen mode): a picker over
+  sessions (with filters; a list with a filter — fuzzy over id, title
   and description: role, timestamp, project, task, effective workspaces) → an action menu for the selected
-  session: "Use session" (switch; only sessions of the primary role, the same check as `/use`), "Rename…"
+  session: "Use session" (switch; only sessions of the primary role), "Rename…"
   (input dialog, the title is redacted and cut to 200 runes, an empty name is an error without changes),
   "Delete" (confirmation, default "No"; cascade delete of subagent sessions; after the delete the current
   session is re-checked — if it was removed (itself, by cascade, or partially with an error), it is reset),
   "Cancel". Esc in the picker or the action menu leaves everything unchanged.
-  In line mode `/resume` prints the session list (like `/sessions`) and a hint about the fullscreen TUI;
-  session titles and link text in the output are sanitized (no control sequences).
+  `/sessions <id>` (a bare non-`--` argument) switches directly to that primary-role session (the fullscreen
+  transcript is reloaded). In line mode `/sessions` prints the session list (filters supported) and
+  `/sessions <id>` switches; the old `/use` and `/resume` commands were removed and print a localized hint
+  pointing to `/sessions`; session titles and link text in the output are sanitized (no control sequences).
 - **`/import <path>`**: imports a session from ARES's JSONL export format (as written by `/export x.jsonl`:
   the first non-blank line is the header `{"type":"session","id","title","role","project","workspaces","created_at"}`,
   followed by `llm.Message` JSON lines). Rules: a header with `type:"session"` is required (otherwise an

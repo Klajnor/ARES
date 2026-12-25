@@ -228,7 +228,9 @@ Shared flags of `ares run`, `ares rpc`, `ares tui` and `ares web` (values: `--fl
   described in [config.md](config.md) ("Scoped model lists"). Explicit selection — `/model <arg>`, `--model`,
   role models (`roles.json`/env) and the custom model input — is not restricted.
 - `ares tui --resume` (TUI only) — open session selection immediately at startup: in the fullscreen mode the
-  `/resume` picker dialog opens before the first draw (with no sessions — the same empty picker as `/resume`);
-  in the line mode the session list and the `/resume` hint are printed before the first prompt; no session is
-  started/selected automatically.
+  `/sessions` picker dialog opens before the first draw (with no sessions — the same empty picker as
+  `/sessions`; choosing a row opens the actions menu, and the startup session is created only unless "Use
+  session" was chosen — after cancelling the picker or the actions menu a fresh active session is created);
+  in the line mode the session list and the hint are printed before the startup session is created; no
+  session is started/selected automatically.
 

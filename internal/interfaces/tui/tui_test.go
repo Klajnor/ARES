@@ -40,8 +40,8 @@ func TestParseCommand(t *testing.T) {
 	}{
 		{"/quit", Command{Name: "quit"}, true},
 		{"  /help  ", Command{Name: "help"}, true},
-		{"/use abc123", Command{Name: "use", Arg: "abc123"}, true},
-		{"/use   abc123  ", Command{Name: "use", Arg: "abc123"}, true},
+		{"/sessions abc123", Command{Name: "sessions", Arg: "abc123"}, true},
+		{"/sessions   abc123  ", Command{Name: "sessions", Arg: "abc123"}, true},
 		{"/knowledge go build", Command{Name: "knowledge", Arg: "go build"}, true},
 		{"/NEW", Command{Name: "new"}, true},
 		{"/sessions", Command{Name: "sessions"}, true},
@@ -237,7 +237,7 @@ func TestTUINewSessionAndContinue(t *testing.T) {
 	}
 	llmFake := &fakeLLM{reply: "ok"}
 	var out, errOut bytes.Buffer
-	input := "first message\n/new\nsecond message\n/use " + old.ID + "\ncontinued message\n/quit\n"
+	input := "first message\n/new\nsecond message\n/sessions " + old.ID + "\ncontinued message\n/quit\n"
 	code := Run(Options{
 		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
@@ -411,7 +411,7 @@ func TestTUILineCloneCompactFork(t *testing.T) {
 	}
 	llmFake := &fakeLLM{reply: "compact summary"}
 	var out, errOut bytes.Buffer
-	input := "/use " + orig.ID + "\n/clone\n/compact\n/fork\n/quit\n"
+	input := "/sessions " + orig.ID + "\n/clone\n/compact\n/fork\n/quit\n"
 	code := Run(Options{
 		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
@@ -482,7 +482,7 @@ func TestTUILineCompactErrors(t *testing.T) {
 	}
 	llmFake := &fakeLLM{reply: "summary"}
 	var out, errOut bytes.Buffer
-	input := "/compact\n/use " + short.ID + "\n/compact\n/quit\n"
+	input := "/compact\n/sessions " + short.ID + "\n/compact\n/quit\n"
 	code := Run(Options{
 		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },

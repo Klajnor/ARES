@@ -1017,26 +1017,165 @@ func (a *fsApp) cmdLogout() {
 
 // ---------------- /session, /name, /export, /hotkeys ----------------
 
-func (a *fsApp) cmdSession() {
+// cmdSession: без аргумента — меню управления текущей сессией (сведения,
+// переименование, проект, workspaces); с аргументом — подкоманды
+// `/session project <name|none>` и `/session workspace add|rm <dir>`.
+func (a *fsApp) cmdSession(arg string) {
 	if a.current == nil {
 		a.addBlock(block{kind: blockPlain, text: a.tr("tui.session.noSession")})
 		return
 	}
-	a.openInfo(a.tr("tui.dlg.session.title"), FormatSessionDetails(a.rt.Storage, *a.current, a.lang))
+	arg = strings.TrimSpace(arg)
+	if arg != "" {
+		a.sessionSubcommand(arg)
+		return
+	}
+	a.openSessionActionsMenu()
 }
 
-func (a *fsApp) cmdName(arg string) {
+// sessionSubcommand разбирает подкоманды /session (project, workspace add/rm).
+func (a *fsApp) sessionSubcommand(arg string) {
+	id := a.current.ID
+	sub, rest, _ := strings.Cut(arg, " ")
+	rest = strings.TrimSpace(rest)
+	switch strings.ToLower(sub) {
+	case "project":
+		if rest == "" {
+			a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
+			return
+		}
+		a.applyProjectArg(id, rest)
+	case "workspace":
+		wsub, warg, _ := strings.Cut(rest, " ")
+		warg = strings.TrimSpace(warg)
+		switch strings.ToLower(wsub) {
+		case "add":
+			if warg == "" {
+				a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
+				return
+			}
+			a.addSessionWorkspace(id, warg)
+		case "rm":
+			if warg == "" {
+				a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
+				return
+			}
+			a.removeSessionWorkspace(id, warg)
+		default:
+			a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
+		}
+	default:
+		a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
+	}
+}
+
+// openSessionActionsMenu открывает меню управления текущей сессией.
+func (a *fsApp) openSessionActionsMenu() {
 	if a.current == nil {
-		a.addBlock(block{kind: blockPlain, text: a.tr("tui.session.noSession")})
 		return
 	}
-	if arg == "" {
-		text := a.tr("tui.name.current", a.current.Title)
-		a.status = text
-		a.addBlock(block{kind: blockPlain, text: text})
+	id := a.current.ID
+	items := []selectItem{
+		{Label: a.tr("tui.session.action.details"), Desc: a.tr("tui.session.action.detailsDesc"), Value: "details"},
+		{Label: a.tr("tui.session.action.rename"), Desc: a.tr("tui.session.action.renameDesc"), Value: "rename"},
+		{Label: a.tr("tui.session.action.project"), Desc: a.tr("tui.session.action.projectDesc"), Value: "project"},
+		{Label: a.tr("tui.session.action.addWs"), Desc: a.tr("tui.session.action.addWsDesc"), Value: "add_ws"},
+		{Label: a.tr("tui.session.action.rmWs"), Desc: a.tr("tui.session.action.rmWsDesc"), Value: "rm_ws"},
+		{Label: a.tr("tui.session.action.close"), Desc: a.tr("tui.session.action.closeDesc"), Value: "close"},
+	}
+	a.openSelect(a.tr("tui.dlg.session.actions.title"), items, func(res DialogResult) {
+		if !res.Accepted {
+			return
+		}
+		a.runSessionAction(id, res.Value)
+	})
+}
+
+// runSessionAction выполняет действие из меню /session.
+func (a *fsApp) runSessionAction(id, action string) {
+	switch action {
+	case "details":
+		s, err := a.rt.Storage.GetSession(id)
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if s == nil {
+			a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+			return
+		}
+		a.openInfo(a.tr("tui.dlg.session.title"), FormatSessionDetails(a.rt.Storage, *s, a.lang))
+	case "rename":
+		s, err := a.rt.Storage.GetSession(id)
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if s == nil {
+			a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+			return
+		}
+		a.openDialog(newInputDialog(
+			a.tr("tui.dlg.resume.rename.title"), a.tr("tui.resume.rename.prompt"), s.Title, false, a.th, a.lang,
+		), func(res DialogResult) {
+			if !res.Accepted {
+				return
+			}
+			if a.current != nil && a.current.ID == id {
+				a.renameCurrentSession(res.Value)
+			} else {
+				a.renameSession(id, res.Value)
+			}
+		})
+	case "project":
+		if a.current == nil || a.current.ID != id {
+			return
+		}
+		a.cmdProject("")
+	case "add_ws":
+		a.openDialog(newInputDialog(
+			a.tr("tui.session.addWs.title"), a.tr("tui.session.addWs.prompt"), "", false, a.th, a.lang,
+		), func(res DialogResult) {
+			if !res.Accepted {
+				return
+			}
+			a.addSessionWorkspace(id, res.Value)
+		})
+	case "rm_ws":
+		s, err := a.rt.Storage.GetSession(id)
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if s == nil {
+			a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+			return
+		}
+		if len(s.Workspaces) == 0 {
+			text := a.tr("tui.session.noWorkspaces")
+			a.status = text
+			a.addBlock(block{kind: blockPlain, text: text})
+			return
+		}
+		items := make([]selectItem, 0, len(s.Workspaces))
+		for _, w := range s.Workspaces {
+			items = append(items, selectItem{Label: w, Value: w})
+		}
+		a.openSelect(a.tr("tui.session.rmWs.title"), items, func(res DialogResult) {
+			if !res.Accepted || res.Value == "" {
+				return
+			}
+			a.removeSessionWorkspace(id, res.Value)
+		})
+	}
+}
+
+// renameCurrentSession переименовывает активную сессию (как /name <title>).
+func (a *fsApp) renameCurrentSession(raw string) {
+	if a.current == nil {
 		return
 	}
-	title := sanitizeSessionTitle(arg)
+	title := sanitizeSessionTitle(raw)
 	if title == "" {
 		text := a.tr("tui.name.empty")
 		a.status = text
@@ -1056,6 +1195,20 @@ func (a *fsApp) cmdName(arg string) {
 	text := a.tr("tui.name.renamed", a.current.Title)
 	a.status = text
 	a.addBlock(block{kind: blockPlain, text: text})
+}
+
+func (a *fsApp) cmdName(arg string) {
+	if a.current == nil {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.session.noSession")})
+		return
+	}
+	if arg == "" {
+		text := a.tr("tui.name.current", a.current.Title)
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+		return
+	}
+	a.renameCurrentSession(arg)
 }
 
 func (a *fsApp) cmdExport(arg string) {

@@ -85,7 +85,7 @@ A separate binary update from published GitHub releases (the git-based `self_*` 
   returns no offer without a repeated network request on every start.
 - **Fullscreen TUI**: the update is checked before entering fullscreen; a confirm dialog "Update available"
   ("ARES <latest> is available (current <current>). Update now?") opens before the first draw with the safe
-  default **No**. With `--resume` the `/resume` picker opens first and the update dialog is shown after the
+  default **No**. With `--resume` the `/sessions` picker opens first and the update dialog is shown after the
   picker closes (the pending update is kept until then). No → the tag is remembered as `skipped_tag` in the
   cache and the status shows "update skipped" (the same tag is not offered again from a fresh cache;
   `ares update` still checks explicitly). Yes → asynchronous install (status "downloading update:", input

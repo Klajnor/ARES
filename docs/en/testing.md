@@ -58,14 +58,14 @@ rejected, legacy `.env` import, language), CLI (`roles`, help, version masking,
 `--workspace`, summary formatter), web_fetch, usage_stats, orchestration (delegate, clean context, default
 matrix, models/providers, subagent errors, step limits, worker→reviewer→very-smart scenario, events,
 sessions, secret masking), TUI (command parsing, event formatting, NO_COLOR, fake stdin/out run with fake
-LLM, /new, /use, error resilience, ru localization; fullscreen stage 2a: width/wrap/truncate/pad with SGR,
+LLM, /new, /sessions, /session, error resilience, ru localization; fullscreen stage 2a: width/wrap/truncate/pad with SGR,
 theme palette mono/dark/light + truecolor, screen diff render/resize/invalidate, editor ops/history/render,
 suggest filter/accept/usage hints, `@file` references (`suggest_files_test.go`: `TestSuggestFilesTokens` —
 token start/end/middle/after-space/multiline, cursor out of range clamps, `user@host`/`a@b`/plain/nil
 provider/no match do not open the popup; `TestSuggestFilesControlRunes` — candidates with spaces, tab, ESC/CSI,
 C0/C1 control runes are filtered out; `TestSuggestFilesFilter` — prefix over subsequence, case-insensitive,
 shorter first, middle-token replacement, 100-item limit; `TestSuggestFilesSlashPriority` — single-line `/…`
-and `/use @ma` stay commands/args, multiline `/help\n@ma` opens files; `TestFileCandidates` — relative paths
+and `/sessions @ma` stay commands/args, multiline `/help\n@ma` opens files; `TestFileCandidates` — relative paths
 from the first root, `.git`/`node_modules` (case-insensitive skip)/space paths skipped, cache + TTL, fallback runtime workspace,
 multiple roots with absolute paths and dedup, a control-rune filename (non-Windows) excluded;
 `TestApplySuggestSanitizesControlRunes` — `applySuggest` runs `sanitizeInput` on the accepted text (ESC
@@ -118,7 +118,7 @@ render blocks/markdown/spinner, app smoke on 100x30 memTerminal with
 fakeLLM, Enter accepts a suggestion instead of sending, Ctrl+C cancels a turn and the app stays alive,
 line mode on non-TTY; stage 2b: dialog select navigation/filter/scroll/accept/cancel/empty list, confirm
 button toggle + y/n + Esc, info scroll/close, overlay centering/border/width/height incl. 30x10 with every
-line exactly frame-wide, app-level /sessions pick, /use primary-only list, /help + Esc (typing never reaches
+line exactly frame-wide, app-level /sessions picker → actions menu, /sessions <id> primary-only switch, /help + Esc (typing never reaches
 the editor), /projects info dialog, /knowledge note + empty search, /new confirm, Ctrl+C exit confirm n/y),
 web (embed static, health, sessions CRUD/cascade, SSE
 turn with delegate→worker→answer, task creation, API validation/404/405, path traversal, knowledge/projects/
@@ -282,17 +282,19 @@ provider/model/base URL/effort, branch switch changes the override, empty level 
 effort, usage records reflect the override; `tui/session_settings_test.go`: `TestModelChangeEntries`,
 `TestThinkingChangeEntries`, `TestLoginRecordsModelChange`, `TestNameSessionInfoEntry`,
 `TestSessionInfoShowsSessionSettings` incl. masked URL, `TestTreeSessionEntryPreviews`,
-`TestLineModeSessionEntries`); `tui/session_cmds_test.go`: `TestResumePickerUseAndCancel` (picker items
-with role descriptions, action menu labels, use switches only primary-role sessions, cancel/Esc no-op),
+`TestLineModeSessionEntries`); `tui/session_cmds_test.go` (test names predate the `/sessions` consolidation;
+the flows now run through `/sessions`): `TestResumePickerUseAndCancel` (`/sessions` picker items
+with role descriptions, action menu labels, Use session switches only primary-role sessions, cancel/Esc no-op),
 `TestResumeRenameAndDelete` (rename redacts secrets + updates `a.current`, empty rejected, non-current
 rename keeps `a.current`, delete confirm default No / `n`/Esc no-op, `y` cascades subagent sessions,
-deleting the current session resets it), `TestImportCommand` (usage error, missing file, relative path
+deleting the current session resets it), `TestResumeDeleteParentResetsChildCurrent`, `TestImportCommand` (usage error, missing file, relative path
 from workspace, absolute path, non-primary role imported but not switched, effective-workspace default
 path), `TestCopyCommand` (no session, last non-empty assistant message copied, no assistant message error,
-clipboard error without message text), `TestLineModeResumeImportCopy` (line-mode `/copy`, `/import`,
-`/resume` output + clipboard calls), `TestFullscreenResumeDialog` (end-to-end fullscreen picker, sorted
-sessions, use, Esc, `/copy` without messages); new i18n keys `tui.dlg.resume.*`, `tui.resume.action.*`,
-`tui.resume.rename.prompt`/`delete.question`/`deleted`/`lineHint`, `tui.cmd.resume/import/copy.desc`,
+clipboard error without message text), `TestLineModeResumeImportCopy` (line-mode `/sessions <id>`, `/copy`,
+`/import` output + clipboard calls), `TestFullscreenResumeDialog` (end-to-end fullscreen `/sessions` picker,
+sorted sessions, Use session, Esc, `/copy` without messages); i18n keys `tui.dlg.resume.*` (action menu
+title/rename/delete texts reused by `/sessions` and `/session`), `tui.resume.action.*`,
+`tui.resume.rename.prompt`/`delete.question`/`deleted`/`lineHint` (now points to `/sessions`), `tui.cmd.import/copy.desc`,
 `tui.import.usage`/`noWorkspace`/`done`/`doneOtherRole`, `tui.copy.noSession`/`empty`/`done`/`noUtility`/`failed`,
 `storage.session.importHeader`/`importRead`/`importEncode`; `term/isatty_test.go` (`IsTerminal(/dev/null)`/nil/closed = false);
 session links/workspaces (`storage` links: favorites add/remove/list/idempotency/
@@ -390,12 +392,12 @@ empty `--session-dir` → error naming the flag), `TestParseWebArgsExtraFlags` (
 `a,,b`/`a,`/`--session-dir=`/`--session-dir` errors), `TestRPCExtraFlagsToolsAndSessionDir` (`new_session`
 file in `--session-dir`; unknown tool and empty values error before the loop), `TestTUIExtraFlagsErrors`
 (`--tools=`, `a,,b`, `--session-dir=`, unknown tool via `--line`); `internal/interfaces/tui/resume_flag_test.go`
-`TestFullscreenResumeFlagOpensPicker` (`--resume` opens the `/resume` picker before the first draw, sessions
+`TestFullscreenResumeFlagOpensPicker` (`--resume` opens the `/sessions` picker before the first draw, sessions
 sorted by `updated_at` desc, no agent turn started, selection and input work), `TestFullscreenResumeFlagEscClosesPicker`
 (Esc closes the picker and input reaches the editor/agent), `TestFullscreenResumeFlagNoSessions` (same empty
-picker as `/resume`, app stays usable), `TestLineResumeFlagPrintsSessionList` (line mode prints the session
-list and `/resume` hint before the first prompt, same output as `/resume`), `TestLineResumeFlagNoSessions`
-(same as `/resume` with no sessions).
+picker as `/sessions`, app stays usable), `TestLineResumeFlagPrintsSessionList` (line mode prints the session
+list and hint before the startup session, same output as `/sessions`), `TestLineResumeFlagNoSessions`
+(same as `/sessions` with no sessions).
 
 Self-update from GitHub releases: `internal/updater/updater_test.go` `TestParseVersion` (v/V prefix, 2–4
 numeric components zero-padded, rejects `dev`/empty/`v1`/non-numeric/more than 4 parts), `TestIsNewer`
@@ -436,7 +438,7 @@ bytes, done block), `TestFullscreenUpdateBadChecksum` (failure block, no replace
 `TestFullscreenUpdateDisabledNoRequests` (`ARES_UPDATE_CHECK=off` → no API calls),
 `TestFullscreenUpdateDevVersionNoRequests` (dev version → no API calls),
 `TestFullscreenUpdateStartAndFinishTurn` (start/finish async update turn result),
-`TestFullscreenUpdateAfterResumeDialog` (`--resume` opens the `/resume` picker first; the pending update
+`TestFullscreenUpdateAfterResumeDialog` (`--resume` opens the `/sessions` picker first; the pending update
 confirm dialog appears only after the picker closes), `TestFullscreenUpdateCancelShowsCanceled` (Esc/Ctrl+C
 during the download cancels it and shows the canceled status/plain block `tui.status.turnCancelled`, not an
 error block), `TestLineUpdateNoticeDoesNotConsumeInput` (non-terminal line mode prints the notice, one API
@@ -456,15 +458,30 @@ message auto-titles the auto-created session; an explicit `/name` before it is n
 next message goes to the new session), `TestFSResetSessionClearsTranscript` (`resetSession` clears old
 blocks and switches), `TestSuggestArgItems` (argument candidates with label/description, filter by title,
 popup hidden on an exact value match with/without trailing space, apply with a trailing space),
-`TestFullscreenUsePopupAndTranscriptReload` (`/use` popup shows `id — title` + description; typing the full
-id hides the popup so Enter runs `/use`; transcript/header/next message switch to the chosen session),
-`TestTranscriptReloadOnUseCloneImport` (transcript rebuilt from stored messages after `/use`, `/clone`,
-`/import`, `/fork`), `TestFullscreenUseSuggestionAccept` (Tab accepts the `/use <id> ` suggestion with a
-trailing space, popup hidden, Enter runs `/use`), `TestLineModeSessionLifecycle` (line mode: active session
-from start, `/name` before a message, empty `/clone` localized error, `/clone` after a message, `/new`
-fresh active session with auto-title), `TestLineModeAutoTitleFirstMessage`, `TestLineModeEmptyCloneLocalizedRussian`,
-`TestAllBuiltinCommandsImplemented` (all 27 built-in commands are handled in both fullscreen and line mode —
-no "Unknown command", no stubs).
+`TestFullscreenUsePopupAndTranscriptReload` (`/sessions <id>` popup shows `id — title` + description; typing the full
+id hides the popup so Enter runs `/sessions <id>`; transcript/header/next message switch to the chosen session),
+`TestTranscriptReloadOnUseCloneImport` (transcript rebuilt from stored messages after `/sessions <id>`, `/clone`,
+`/import`, `/fork`), `TestFullscreenUseSuggestionAccept` (Tab accepts the `/sessions <id> ` suggestion with a
+trailing space, popup hidden, Enter runs `/sessions <id>`), `TestFullscreenResumeFlagDefersStartupSession`
+(`--resume` creates the startup session only after the picker closes without a chosen session),
+`TestLineGreetingShowsSessionID` (line mode prints the created session id/line), `TestLineModeSessionLifecycle`
+(line mode: active session from start, `/name` before a message, empty `/clone` localized error, `/clone`
+after a message, `/new` fresh active session with auto-title), `TestLineModeAutoTitleFirstMessage`,
+`TestLineModeEmptyCloneLocalizedRussian`, `TestAllBuiltinCommandsImplemented` (all 25 built-in commands are
+handled in both fullscreen and line mode — no "Unknown command", no stubs; `/use` and `/resume` answer with
+the merged hint).
+TUI session command consolidation (`internal/interfaces/tui/session_management_test.go`):
+`TestFullscreenSessionManagement` (`/session` action menu: Details, Rename (redact+200, empty error), Set
+project… picker, detach `(none)`, Add workspace…, Remove workspace… over explicit workspaces, no-workspaces
+message, Close no-op; `/session project`/`/session workspace` subcommands; without an active session),
+`TestLineModeSessionManagement` (line `/session` details + usage and project/workspace subcommands),
+`TestLineModeSessionsSwitch` (`/sessions <id>` switches only primary-role sessions; `/sessions` and filters
+print the list), `TestOldCommandsMergedHint` (`/use` and `/resume` in both modes print the localized
+`tui.cmdMergedSessions` hint and change nothing; RU localization), `TestSessionsArgCandidates` (`/sessions
+<id>` suggestions: only primary-role sessions, label `id — title`, description),
+`TestFullscreenSessionsRenameDeleteE2E` (`/sessions` → filter → action menu → Rename updates the list;
+Delete confirm defaults to No (Enter does not delete), then `y` deletes while the startup session stays
+active).
 Scoped model lists: `internal/providers/scope_test.go` `TestInScope` (empty patterns allow all; exact and
 case-insensitive model/provider matches; `*` suffix/prefix, `?` one rune and length mismatch; model-only
 pattern does not match an OpenRouter path, `openrouter/*` and `openrouter/openai/*` match it, `openai/*` does

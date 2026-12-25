@@ -229,7 +229,7 @@ func TestLineModeShellBang(t *testing.T) {
 	calls := 0
 	var out, errOut bytes.Buffer
 	code := Run(Options{
-		RootDir: root, Workspace: ws, In: strings.NewReader("/use " + s.ID + "\n!echo hi\n/quit\n"),
+		RootDir: root, Workspace: ws, In: strings.NewReader("/sessions " + s.ID + "\n!echo hi\n/quit\n"),
 		Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
 		ShellRunner: func(_ context.Context, command, cwd string) (string, error) {
@@ -388,7 +388,7 @@ func TestLineModeShellBangExitError(t *testing.T) {
 	}
 	var out, errOut bytes.Buffer
 	code := Run(Options{
-		RootDir: root, Workspace: ws, In: strings.NewReader("/use " + s.ID + "\n!fail\n/quit\n"),
+		RootDir: root, Workspace: ws, In: strings.NewReader("/sessions " + s.ID + "\n!fail\n/quit\n"),
 		Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return &fakeLLM{reply: "x"} },
 		ShellRunner: func(context.Context, string, string) (string, error) {

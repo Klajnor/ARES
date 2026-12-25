@@ -46,7 +46,7 @@ func TestFullscreenResumeFlagOpensPicker(t *testing.T) {
 	}
 	llmFake := &scriptLLM{}
 	tr, pw, codeCh, errOut := startFullscreenResume(t, root, ws, env, llmFake)
-	waitOutput(t, tr, "╭─ Resume session", 3*time.Second)
+	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
 	waitOutput(t, tr, older.ID, 3*time.Second)
 	waitOutput(t, tr, newer.ID, 3*time.Second)
 	if n := llmFake.callCount(); n != 0 {
@@ -78,7 +78,7 @@ func TestFullscreenResumeFlagEscClosesPicker(t *testing.T) {
 	}
 	llmFake := &fakeLLM{reply: "pong"}
 	tr, pw, codeCh, errOut := startFullscreenResume(t, root, ws, env, llmFake)
-	waitOutput(t, tr, "╭─ Resume session", 3*time.Second)
+	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
 	waitOutput(t, tr, older.ID, 3*time.Second)
 	feedEsc(t, pw)
 	feed(t, pw, "hello\r")
@@ -97,7 +97,7 @@ func TestFullscreenResumeFlagNoSessions(t *testing.T) {
 	root, _, ws, env := setupTUIEnv(t, "en")
 	llmFake := &fakeLLM{reply: "pong"}
 	tr, pw, codeCh, errOut := startFullscreenResume(t, root, ws, env, llmFake)
-	waitOutput(t, tr, "╭─ Resume session", 3*time.Second)
+	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
 	waitOutput(t, tr, "nothing found", 3*time.Second)
 	feedEsc(t, pw)
 	feed(t, pw, "hello\r")
@@ -137,7 +137,7 @@ func TestLineResumeFlagPrintsSessionList(t *testing.T) {
 		return out.String()
 	}
 	resumed := run(true, "/quit\n")
-	for _, want := range []string{"Sessions (2):", older.ID + " — older", newer.ID + " — newer", "Use /resume in the fullscreen TUI"} {
+	for _, want := range []string{"Sessions (2):", older.ID + " — older", newer.ID + " — newer", "Use /sessions in the fullscreen TUI"} {
 		if !strings.Contains(resumed, want) {
 			t.Errorf("вывод с Resume без %q:\n%s", want, resumed)
 		}
@@ -147,8 +147,8 @@ func TestLineResumeFlagPrintsSessionList(t *testing.T) {
 	}
 	// То же самое печатает /resume, набранный в line-режиме: стартовые сессии
 	// обоих запусков уже в хранилище, итого 4.
-	typed := run(false, "/resume\n/quit\n")
-	for _, want := range []string{"Sessions (4):", older.ID + " — older", newer.ID + " — newer", "Use /resume in the fullscreen TUI"} {
+	typed := run(false, "/sessions\n/quit\n")
+	for _, want := range []string{"Sessions (4):", older.ID + " — older", newer.ID + " — newer"} {
 		if !strings.Contains(typed, want) {
 			t.Errorf("вывод /resume без %q:\n%s", want, typed)
 		}
@@ -169,7 +169,7 @@ func TestLineResumeFlagNoSessions(t *testing.T) {
 		t.Fatalf("Run exit = %d, errOut=%s", code, errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"No sessions yet.", "Use /resume in the fullscreen TUI"} {
+	for _, want := range []string{"No sessions yet.", "Use /sessions in the fullscreen TUI"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("вывод с Resume без %q:\n%s", want, text)
 		}

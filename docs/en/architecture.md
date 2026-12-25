@@ -124,7 +124,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     provider/model/base URL from `rt.Roles.PrimaryRole()`, fallback `rt.Config`, so a provider default base URL
     or role-level base URL from env/roles.json is recorded), `/session`, `/name [title]` (records `session_info` via
     `Storage.AddSessionInfo`), `/export [path]`, `/hotkeys` print text;
-    `/resume` prints `FormatSessions` (list with current marker) plus `tui.resume.lineHint`;
+    `/sessions` prints `FormatSessions` (list with current marker, filters `--workspace`/`--project`/`--task`
+    applied via `parseSessionFilter`/`SearchSessions`) plus `tui.resume.lineHint`; `/sessions <id>` (a bare
+    non-`--` argument) switches to that primary-role session (`tui.sessionNotFound` otherwise, `autoTitle =
+    false`, `tui.sessionLoaded`); `/session` (no arg) prints `FormatSessionDetails` + `tui.session.usage`, and
+    the `/session project <name|none>` / `/session workspace add|rm <dir>` subcommands work in line mode;
+    the removed `/use` and `/resume` commands print `tui.cmdMergedSessions`;
     `/import <path>` calls `importSessionFile` (the same path resolution and import as fullscreen, masks
     URLs in errors, switches `current` only when the imported role is the primary role) and prints the
     status text; `/copy` resolves the current session (`tui.copy.noSession`), takes
@@ -133,7 +138,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `tui.copy.failed` with `security.Redact(err.Error())`), never including the message text;
     line-mode output sanitization: session titles and link text (`FormatSessions` cells and
     `sessionLinksText`, `FormatSessionDetails` fields, the `/import` status text in `importSessionFile`,
-    `/use`/`/clone` lines) pass through `cleanSingleLine` (single line, escape/control sequences stripped),
+    `/sessions`/`/start` lines) pass through `cleanSingleLine` (single line, escape/control sequences stripped),
     so imported JSONL cannot inject terminal sequences into line-mode output;
     `/tree` prints the session tree via `FormatSessionTree` (DFS order, active `●` marker, kind/role preview
     incl. `model_change`/`thinking_level_change`/`session_info`, timestamp, `[label]`, and a hint about the
@@ -147,7 +152,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (rune widths, SGR-aware `WordWrap`/`Truncate`/`PadRight`/`PadLeft`), `screen.go` (frame buffer +
     differential render, DEC 2026 sync output, full redraw on resize/Ctrl+L), `editor.go` (multiline editor,
     cursor, history, wrapped frame; `CursorOffset()` = rune offset from the text start including `\n` rows),
-    `suggest.go` (slash-command registry + popup + `/use` argument hints; `suggestFiles` mode: `Update` delegates
+    `suggest.go` (slash-command registry + popup + `/sessions`/`/knowledge` argument hints — argument
+    suggestions appear only after a non-empty prefix is typed; an empty argument shows no popup, so
+    `/sessions ` + Enter opens the picker; `suggestFiles` mode: `Update` delegates
     to `UpdateAt(text, cursor, argFn, files)` with a lazily called `files` provider — only when the cursor is
     inside a token starting with `@` at a whitespace boundary (the token start scans back to whitespace; the
     first rune must be `@`; `user@host` therefore never matches), query = `token[1:cursor]` lowercased,
@@ -241,8 +248,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `AI_API_KEY`/`ARES_API_KEY`; any other value → `AI_API_KEY` + delete alias; a `needsKey: false` provider
     has no key step but its non-empty `APIKey` is still applied at the end; `/logout` — confirm, deletes both
     key aliases;
-    `/session` — `FormatSessionDetails` info (also adds "session model: provider/model · masked base URL" and
-    "session thinking: <level|(unset)>" lines when `ActiveSessionSettings` reports overrides);
+    `/session` (`menu.go` `cmdSession`): without an argument — the "Session management" action menu
+    (`tui.dlg.session.actions.title`) with Details (`FormatSessionDetails` info; also adds "session model:
+    provider/model · masked base URL" and "session thinking: <level|(unset)>" lines when
+    `ActiveSessionSettings` reports overrides), Rename… (`inputDialog` → `renameCurrentSession`, same as
+    `/name`), Set project… (`cmdProject("")` picker), Add workspace… (`inputDialog` →
+    `addSessionWorkspace`), Remove workspace… (select over explicit `Workspaces`, `tui.session.noWorkspaces`
+    message when none → `removeSessionWorkspace`), Close; with an argument `sessionSubcommand`:
+    `/session project <name|none>` (`applyProjectArg`) and `/session workspace add|rm <dir>`
+    (`addSessionWorkspace`/`removeSessionWorkspace`; a missing directory argument for
+    `workspace add|rm` prints `tui.session.usage` in both modes), invalid usage → `tui.session.usage`; the same
+    subcommands work in line mode (`tui.go`);
     `/name [title]` — `sanitizeSessionTitle` (`security.Redact` + `fsutil.CutRunes(…, 200)`; empty →
     `tui.name.empty` error) then `Storage.AddSessionInfo` (appends a `session_info` entry to the active branch
     and updates the session `Title`);
@@ -279,17 +295,24 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     "Switch here" (`SetSessionLeaf`), "Switch and summarize old branch" (`switchBranch` goroutine +
     `finishBranchSwitch` async like `/compact`, cancelable, prints the summary note), "Set label…"
     (`inputDialog`, empty clears, `SetEntryLabel`); no session/empty entries messages),
-    `/resume`, `/import`, `/copy` (`app.go`, handlers `cmdResume`/`cmdImport`/`cmdCopy` defined after
-    `useSession`): `/resume` (`cmdResume`) opens a
-    select dialog over all sessions via `sessionItem` (label id + title, description role · updated_at ·
-    `sessionLinksText`: project, task, effective workspaces; fuzzy filter covers label + description) →
-    `openResumeActions` select ("Use session" → `useSession` with the same primary-role check and
-    `tui.sessionNotFound` error as `/use`; "Rename…" → `inputDialog` + `renameSession`/`sanitizeSessionTitle`
-    (redact + 200 runes, empty → `tui.name.empty` error) + `Storage.RenameSession`, updates `a.current.Title`
-    when it is the current session; "Delete" → `confirmDeleteSession` with default `No` →
+    `/sessions`, `/import`, `/copy` (`app.go`; the old `cmdResume`/`onResumePicked`/`cmdSelectSession` and
+    the `/use`/`/resume` registry entries are removed): `/sessions` (`cmdSessions`): a single bare non-`--`
+    token is treated as a session id → `useSession(id)` (primary-role check, `tui.sessionNotFound` error,
+    transcript reload, `tui.sessionLoaded`); a multi-word argument without `--` is parsed as a filter
+    (invalid syntax → localized filter parse error); otherwise (no arg or filters) a select dialog over
+    sessions via `sessionItem`
+    (label `id — title`, description role · updated_at · `sessionLinksText`: project, task, effective
+    workspaces; fuzzy filter covers label + description) → `onSessionPicked` → `openSessionActions` select
+    ("Use session" → `useSession`; "Rename…" → `inputDialog` + `renameSession`/`sanitizeSessionTitle`
+    (redact + 200 runes, empty → `tui.name.empty` error) + `Storage.RenameSession`, updates
+    `a.current.Title` when it is the current session; "Delete" → `confirmDeleteSession` with default `No` →
     `Storage.DeleteSession` cascade of subagent sessions; after the delete (also on error/partial delete
     and cascade) the current session is re-checked via `GetSession` and `a.current` is reset when the
-    current session (or a descendant via cascade) was removed; "Cancel" no-op; Esc cancels);
+    current session (or a descendant via cascade) was removed; "Cancel" no-op; Esc cancels); shared helpers
+    `applyProjectArg` (project by name, `none`/`-` detaches), `addSessionWorkspace`/`removeSessionWorkspace`
+    (used by `/project`, `/workspace`, `/session` and the `/session` menu), `renameCurrentSession` (used by
+    `/name` and the `/session` Rename action); `runCommand` handles the removed `use`/`resume` commands with
+    the localized `tui.cmdMergedSessions` error block (line mode prints the same hint);
     `/import <path>` (`cmdImport`) →
     `importSessionFile(rt, current, arg, lang)`: `resolveImportPath` (empty arg → `tui.import.usage`;
     absolute → `filepath.Clean`; relative → joined to `defaultImportDir`: the session's first effective
@@ -335,7 +358,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     runs — see the keys section below; `updateSuggest()` calls
     `sg.UpdateArgs(ed.Text(), ed.CursorOffset(), a.argCandidates, a.fileCandidates)` (`Update`/`UpdateAt` are
     kept as `[]string` wrappers over `UpdateArgs`); `ArgItem{Value, Label, Desc}` is an argument candidate
-    (Label in the popup, Desc the description); `argCandidates(cmd)`: `/use` → primary-role sessions from
+    (Label in the popup, Desc the description); `argCandidates(cmd)`: `sessions` → primary-role sessions from
     `ListSessions` as `id — title` with description `role · updated · links` (same as `sessionItem`),
     `/knowledge` → notes as `id — title` with description built from non-empty parts (`tags`, `updated`)
     joined with ` · ` — when a note has no tags the description starts with `updated` and has no leading
@@ -356,21 +379,28 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     20), at most `terminal − 2` rows, drawn after the frame so the frame stays visible around them; all dialog
     lines are exactly frame-wide. While a dialog is open it captures all keyboard input (editor, suggestion
     popup and transcript scrolling are unavailable) and only one dialog can be open; Ctrl+C inside a dialog
-    behaves as Esc. Commands on dialogs: `/help` (info), `/sessions` and `/use` without an argument (select;
-    Enter switches the session like `/use`), `/knowledge [query]` (select → info with the note), `/projects`
-    (select → info with details), `/new` with an active session (confirm), Ctrl+C on an empty editor (confirm
+    behaves as Esc. Commands on dialogs: `/help` (info), `/sessions` (select → `openSessionActions`: Use
+    session / Rename… / Delete / Cancel), `/knowledge [query]` (select → info with the note), `/projects`
+    (select → info with details), `/new` with an active session (confirm), `/session` management menu
+    (select → Details / Rename… / Set project… / Add workspace… / Remove workspace… / Close), `/fork`
+    (select a user message), `/tree` (session tree), Ctrl+C on an empty editor (confirm
     exit; `Yes` leaves with `Leave()` and code 0).
-  - commands (registry `commandSpecs` in `suggest.go`, 27 builtins: the list feeds the popup, `/help` and
-    argument hints; static `tui.help` must list all registry commands — `TestStaticHelpListsAllCommands`):
-    `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/use <id>`,
-    `/resume` (fullscreen: session picker with use/rename/delete actions; line mode: session list + hint),
-    `/knowledge [query]`, `/projects`, `/project [name|none]`, `/workspace [add|rm <dir>]`,
-    `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none` detaches),
-    `/compact [instructions]`, `/clone`, `/fork` (fullscreen only: select dialog over the session's user messages,
-    copies the branch up to the chosen entry into a new session via `storage.ForkSession`; `/clone` uses
-    `CloneSession`, both TUI modes), `/tree` (fullscreen: session tree dialog — see `/tree` above; line mode:
-    prints `FormatSessionTree` + hint), `/settings`, `/model [provider/model]`,
-    `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
+  - commands (registry `commandSpecs` in `suggest.go`, 25 builtins: the list feeds the popup, `/help` and
+    argument hints; static `tui.help` must list all registry commands — `TestStaticHelpListsAllCommands`;
+    `use` and `resume` are not registered and are answered by the localized `tui.cmdMergedSessions` hint in
+    both modes; prompt templates with built-in/alias names or the removed `use`/`resume` names are skipped by
+    `reservedTemplateName` in `loadTemplates`, so they can never shadow a built-in or the merged hint):
+    `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id>` (fullscreen:
+    session picker with Use session/Rename…/Delete/Cancel actions, or direct switch with a bare id; line mode:
+    list/filters or switch with a bare id), `/knowledge [query]`, `/projects`, `/project [name|none]`,
+    `/workspace [add|rm <dir>]`, `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none`
+    detaches), `/compact [instructions]`, `/clone`, `/fork` (fullscreen only: select dialog over the
+    session's user messages, copies the branch up to the chosen entry into a new session via
+    `storage.ForkSession`; `/clone` uses `CloneSession`, both TUI modes), `/tree` (fullscreen: session tree
+    dialog — see `/tree` above; line mode: prints `FormatSessionTree` + hint), `/settings`,
+    `/model [provider/model]`, `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/login [provider]`,
+    `/logout`, `/session [project <name|none>] [workspace add|rm <dir>]` (fullscreen management menu without
+    an argument; details+usage in line mode; subcommands in both modes), `/name [title]`,
     `/export [path]`, `/import <path>` (import an ARES JSONL export; both TUI modes, switches the current
     session only for the primary role), `/copy` (last non-empty assistant message of the current session to
     the system clipboard; both TUI modes), `/hotkeys`, `/quit` (`exit` is an alias); events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
@@ -995,9 +1025,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   primary-role chat using the existing file
   storage and `app.PrepareRun` (first message of a new session creates a manual task, links it, auto-attaches
   projects by workspace). Commands `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>]
-  [--task <query>]`, `/use <id>`, `/knowledge [query]`, `/projects`, `/project`, `/workspace`, `/favorite`,
+  [--task <query>] | <id>`, `/knowledge [query]`, `/projects`, `/project`, `/workspace`, `/favorite`,
   `/task`, `/compact [instructions]`, `/clone`, `/fork` (fullscreen only), `/settings`, `/model [provider/model]`,
-  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
+  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/login [provider]`, `/logout`,
+  `/session [project <name|none>] [workspace add|rm <dir>]`, `/name [title]`,
   `/export [path]`, `/hotkeys`, `/quit` (`exit` alias), plus prompt-template
   slash commands (`internal/prompttpl`: `<settingsDir>/prompts/*.md`
   and `<workspace>/.ares/prompts/*.md`, builtin commands win, shown in the suggestion popup and `/help`,
@@ -1013,17 +1044,18 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (same `sanitizeSessionTitle`; records `session_info` via `Storage.AddSessionInfo`), `/export [path]`
   (same real-path guard), `/hotkeys` print text; `/settings`, `/login`, `/logout` print the
   `tui.fullscreenOnly` hint (`/%s ...`).
-  `--resume` (`Options.Resume`): in fullscreen mode `runFullscreen` calls `cmdResume()` before the first
-  `draw()` (the `/resume` picker dialog; no sessions → the same empty picker, nothing selected/started
+  `--resume` (`Options.Resume`): in fullscreen mode `runFullscreen` calls `cmdSessions("")` before the first
+  `draw()` (the `/sessions` picker dialog; no sessions → the same empty picker, nothing selected/started
   automatically); in line mode `runLine(..., resume)` prints the session list (`FormatSessions`) and the
-  `tui.resume.lineHint` before the first prompt (same output as `/resume`). `--tools`/`--session-dir`/`--models`
+  `tui.resume.lineHint` before the startup session is created (same output as `/sessions <id>` list).
+  `--tools`/`--session-dir`/`--models`
   are passed through `Options.Tools`/`Options.SessionsDir`/`Options.ScopedModels` to `app.New`.
   Startup update offer (`update_prompt.go`): `envGetter(env)` (map value else `os.Getenv`),
   `checkStartupUpdate(rt, env, 2s)` (returns nil on `ARES_UPDATE_CHECK` disabled or any error; passes
   `ARES_UPDATE_API_URL` as `APIBase`; `updater.CheckStartup`), `updateAccepted` (`y`/`yes`/`д`/`да`,
   case-insensitive trimmed). Fullscreen: `runFullscreen` calls `checkStartupUpdate` BEFORE `t.Enter()` into
   `a.pendingUpdate`/`a.updateRepo`; `promptUpdate()` clears `pendingUpdate` first and is called after
-  `Enter`/`--resume` when a dialog is not already open — with `--resume` the `/resume` picker is shown first
+  `Enter`/`--resume` when a dialog is not already open — with `--resume` the `/sessions` picker is shown first
   and the pending update dialog appears after the picker closes (also checked at the end of each main-loop
   iteration while `pendingUpdate != nil && dlg == nil`); confirm dialog `tui.update.title`/
   `tui.update.available`, default No → `MarkSkipped` + `tui.update.declined`; Yes → `startUpdate`: sets
@@ -1093,7 +1125,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     build `ARES dev`; transcript viewport (PgUp/PgDn, follow-tail, prompt panel sticky to the bottom),
     slash-command suggestion popup above the editor (prefix + fuzzy subsequence, up to 8 rows with scroll,
     Enter/Tab accept — Enter with an open popup applies the suggestion instead of sending), argument hints
-    (sessions for `/use` and notes for `/knowledge` as `ArgItem` labels/descriptions, otherwise the command
+    (sessions for `/sessions <id>` and notes for `/knowledge` as `ArgItem` labels/descriptions, otherwise the command
     usage line), 6-line-max multiline editor
     (1..6 rows, inner scroll, horizontal shift, inverse cursor, visible height additionally capped by the
     terminal: `SetMaxRows(clamp(h−6, 1, 6))`), footer with key hints/command description and the last action
@@ -1126,16 +1158,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     Session lifecycle: `createActiveSession(rt, lang)` creates a primary-role session with the localized
     `tui.session.defaultTitle` and links `rt.Workspace` via `SetSessionWorkspaces`; `ensureSession()` creates
     it if `current == nil` and sets `autoTitle = true`; `runFullscreen` ensures an active session at startup
-    — without `--resume` before the first draw, with `--resume` deferred: the startup session is created only
-    after the resume picker closes without a chosen session (choosing an existing session creates no extra
-    "New session"; cancelling the picker calls `ensureSession()` and creates a fresh active session) — and
+    — without `--resume` before the first draw, with `--resume` deferred: choosing a row in the `/sessions`
+    picker opens the actions menu; the startup session is created only unless "Use session" was chosen
+    (cancelling the picker or the actions menu lets the main loop call `ensureSession()` and create a fresh
+    active session; choosing Use session sets `current` and creates no extra "New session") — and
     `startTurnWith` calls `ensureSession()` before `PrepareRun`, so `/name`, `/session`, `/clone`, `/tree`,
     `/project`, `/workspace`, `/task`, `/export`, `/compact`, `/copy` work before the first message;
     `resetSession()` (`/new`, after the fullscreen confirm) clears `current`/`autoTitle`, calls
     `clearTranscript()` (blocks, cached lines, stream index, scroll), `ensureSession()` and prints
     `tui.session.newInfo`; `clearTranscript` + `loadSessionTranscript(sessionID)` rebuild the fullscreen
     transcript from `Storage.GetMessages` (user/assistant/tool blocks, empty content skipped) on `useSession`
-    (`/use`, `/sessions` pick), `/resume` → Use session, `/fork`, `/clone`, `/import` (all set
+    (`/sessions <id>`, `/sessions` picker → Use session), `/fork`, `/clone`, `/import` (all set
     `autoTitle = false`; `/fork`/`/clone` switch before reloading; the next message goes to the new active
     session); `/name` clears `autoTitle` in both `menu.go` (fullscreen, `AddSessionInfo`) and `tui.go` (line
     mode), as do explicit switches; in `startTurnWith`, when `autoTitle` is true and the session had no task
@@ -1148,8 +1181,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     the welcome line, the update offer and the `--resume` session list, then calls `createActiveSession` and
     immediately prints `tui.session.startLine` (`session: <id> - <title>`), keeping a local
     `current`/`autoTitle`; `/new` creates a fresh active session
-    (`autoTitle = true`) and prints `tui.session.newInfo`; `/use`, `/import`, `/clone`, `/name` set
-    `autoTitle = false`; `/clone` on a session without message entries prints the localized
+    (`autoTitle = true`) and prints `tui.session.newInfo`; `/sessions <id>`, `/import`, `/clone`, `/name` set
+    `autoTitle = false`; `/use`/`/resume` print `tui.cmdMergedSessions`; `/clone` on a session without message entries prints the localized
     `tui.clone.empty` error; the first message of an auto-titled session renames it from the first task
     title. Tests: `internal/interfaces/tui/session_lifecycle_test.go`
     (`TestDisplayVersionAndHeader`, `TestFullscreenHeaderVersionE2E`, `TestFullscreenStartupActiveSession`,
@@ -1158,7 +1191,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `TestFullscreenUsePopupAndTranscriptReload`, `TestTranscriptReloadOnUseCloneImport`,
     `TestFullscreenUseSuggestionAccept`, `TestLineModeSessionLifecycle`, `TestLineModeAutoTitleFirstMessage`,
     `TestLineModeEmptyCloneLocalizedRussian`, `TestAllBuiltinCommandsImplemented` — every built-in command is
-    handled in both modes, no stubs).
+    handled in both modes, no stubs). Session command consolidation:
+    `internal/interfaces/tui/session_management_test.go` (`TestFullscreenSessionManagement` — `/session`
+    menu and subcommands, `TestLineModeSessionManagement`, `TestLineModeSessionsSwitch`,
+    `TestOldCommandsMergedHint` — `/use` and `/resume` print the localized merged hint in both modes and
+    change nothing, `TestSessionsArgCandidates` — primary-role sessions with `id — title` + description,
+    `TestFullscreenSessionsRenameDeleteE2E` — `/sessions` → filter → Rename updates the list, Delete confirm
+    defaults to No then `y` deletes while the startup session stays active); adapted tests
+    (`TestFullscreenSessionsDialog`, `TestFullscreenSessionsPickerUse`, `TestFullscreenSessionsFilter`,
+    `TestLineModeSessionLinks`, `session_cmds`/`resume_flag` scenarios now use `/sessions`).
   - Input while a turn runs (fullscreen): input is not blocked once the agent turn starts (`runQueue` — an
     `agent.MessageQueue` — is non-nil; during `/compact` the turn has no queue and submit shows the busy
     status). `queue` mode (default) appends the text to `pendingQueue` (user block shown immediately) and

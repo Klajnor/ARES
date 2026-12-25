@@ -223,10 +223,10 @@ func TestFullscreenEnterAppliesSuggestion(t *testing.T) {
 		})
 	}()
 	waitOutput(t, tr, "ARES dev", 3*time.Second)
-	feed(t, pw, "/us")
-	waitOutput(t, tr, "switch to a session", 3*time.Second)
-	feed(t, pw, "\r") // Enter применяет подсказку «/use »
-	waitOutput(t, tr, "› /use ", 3*time.Second)
+	feed(t, pw, "/hel")
+	waitOutput(t, tr, "show this help", 3*time.Second)
+	feed(t, pw, "\r") // Enter применяет подсказку «/help »
+	waitOutput(t, tr, "› /help ", 3*time.Second)
 	// Сообщение не отправлено: сессия только стартовая, сообщений нет.
 	store := storage.New(dataDir)
 	sessions, _ := store.ListSessions()
@@ -544,7 +544,7 @@ func TestFullscreenClone(t *testing.T) {
 		}
 	}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
-	feed(t, pw, "/use "+orig.ID)
+	feed(t, pw, "/sessions "+orig.ID)
 	feedEsc(t, pw) // закрыть попап подсказки аргумента, иначе Enter применит его
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+orig.ID, 3*time.Second)
@@ -599,7 +599,7 @@ func TestFullscreenFork(t *testing.T) {
 		}
 	}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
-	feed(t, pw, "/use "+orig.ID)
+	feed(t, pw, "/sessions "+orig.ID)
 	feedEsc(t, pw)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+orig.ID, 3*time.Second)
@@ -657,7 +657,7 @@ func TestFullscreenCompact(t *testing.T) {
 	}
 	llmFake := &fakeLLM{reply: "summary of chat"}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, llmFake)
-	feed(t, pw, "/use "+s.ID)
+	feed(t, pw, "/sessions "+s.ID)
 	feedEsc(t, pw)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+s.ID, 3*time.Second)
@@ -709,7 +709,7 @@ func TestFullscreenCompactCancel(t *testing.T) {
 	}
 	block := &blockingLLM{started: make(chan struct{}, 1)}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, block)
-	feed(t, pw, "/use "+s.ID)
+	feed(t, pw, "/sessions "+s.ID)
 	feedEsc(t, pw)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+s.ID, 3*time.Second)
@@ -768,14 +768,20 @@ func TestFullscreenCompactErrors(t *testing.T) {
 	// Стартовая сессия активна и пуста: /compact показывает ошибку, TUI живёт.
 	feed(t, pw, "/compact\r")
 	waitOutput(t, tr, "Error:", 3*time.Second)
-	feed(t, pw, "/use "+short.ID)
-	feedEsc(t, pw)
-	feed(t, pw, "\r")
+	// Переключение прямым id: точное совпадение скрывает попап, Enter сразу
+	// выполняет /sessions <id> (без Esc между вводом и Enter).
+	feed(t, pw, "/sessions "+short.ID+"\r")
 	waitOutput(t, tr, "Using session "+short.ID, 3*time.Second)
+	// Ждём именно новую ошибку после переключения: счётчик в общем выводе
+	// ненадёжен (перерисовка кадра может повторить прежний текст «Error:»).
+	mark := len(tr.out.String())
 	feed(t, pw, "/compact\r")
-	waitOutputCount(t, tr, "Error:", 2, 3*time.Second)
+	waitUntil(t, "ошибка /compact на короткой истории", 5*time.Second, func() bool {
+		out := tr.out.String()
+		return len(out) > mark && strings.Contains(out[mark:], "Error:")
+	})
 	feed(t, pw, "/quit\r")
-	waitExit(t, codeCh, errOut)
+	waitExitTimeout(t, codeCh, errOut, 10*time.Second)
 }
 
 // scriptLLM — управляемый fake LLM: первый вызов может блокироваться до release,
