@@ -121,11 +121,16 @@ type fsApp struct {
 
 	// shellRunner — запуск !команды (nil — runShellCommand); подменяется в тестах.
 	shellRunner func(ctx context.Context, command, cwd string) (string, error)
+	// externalEditor — запуск внешнего редактора (nil — runExternalEditor с выходом из терминала); подменяется в тестах.
+	externalEditor func(initial string) (string, error)
 
 	keys   chan keyMsg
 	events chan agent.AgentEvent
 	done   chan turnResult
 	quitCh chan struct{}
+
+	dec        *term.Decoder // декодер ввода (читает терминал по требованию)
+	keyPending bool          // запрос Next уже в полёте
 }
 
 // runFullscreen запускает полноэкранный TUI-чат. Возвращает код выхода.
@@ -163,7 +168,8 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	}
 	defer t.Leave()
 
-	go a.readKeys()
+	a.dec = term.NewDecoder(t.In())
+	a.requestKey()
 
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
@@ -172,7 +178,7 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	for !a.quit {
 		select {
 		case km := <-a.keys:
-			a.handleKeyMsg(km)
+			a.consumeKey(km)
 		case ev := <-a.events:
 			a.handleEvent(ev)
 		case res := <-a.done:
@@ -203,20 +209,32 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	return 0
 }
 
-// readKeys читает клавиши декодером терминала и отправляет их в канал событий.
-func (a *fsApp) readKeys() {
-	dec := term.NewDecoder(a.term.In())
-	for {
+// requestKey запускает чтение ровно одной клавиши, если запрос ещё не в
+// полёте. Декодер читает терминал по требованию, поэтому пока обрабатывается
+// текущая клавиша (в том числе пока работает внешний редактор), на входе
+// терминала нет висящего Read.
+func (a *fsApp) requestKey() {
+	if a.quit || a.keyPending || a.dec == nil {
+		return
+	}
+	a.keyPending = true
+	dec := a.dec
+	go func() {
 		k, err := dec.Next()
-		msg := keyMsg{key: k, err: err}
 		select {
-		case a.keys <- msg:
+		case a.keys <- keyMsg{key: k, err: err}:
 		case <-a.quitCh:
-			return
 		}
-		if err != nil {
-			return
-		}
+	}()
+}
+
+// consumeKey снимает флаг запроса, обрабатывает клавишу и запрашивает
+// следующую (кроме ошибки/EOF и выхода).
+func (a *fsApp) consumeKey(km keyMsg) {
+	a.keyPending = false
+	a.handleKeyMsg(km)
+	if km.err == nil && !a.quit {
+		a.requestKey()
 	}
 }
 
@@ -225,7 +243,7 @@ func (a *fsApp) drain() {
 	for i := 0; i < 512; i++ {
 		select {
 		case km := <-a.keys:
-			a.handleKeyMsg(km)
+			a.consumeKey(km)
 		case ev := <-a.events:
 			a.handleEvent(ev)
 		case res := <-a.done:
@@ -576,6 +594,9 @@ func (a *fsApp) handleKey(k term.Key) {
 		return
 	case term.KeyCtrlD:
 		a.quit = true
+		return
+	case term.KeyCtrlG:
+		a.openExternalEditor()
 		return
 	case term.KeyCtrlL:
 		a.scr.Invalidate()

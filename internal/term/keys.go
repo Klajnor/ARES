@@ -30,6 +30,7 @@ const (
 	KeyPgDn
 	KeyCtrlC
 	KeyCtrlD
+	KeyCtrlG
 	KeyCtrlL
 	KeyCtrlO
 	KeyCtrlT
@@ -62,13 +63,19 @@ const (
 )
 
 // Decoder разбирает поток байт терминала в клавиши.
-// Байты читаются фоновой горутиной, поэтому таймауты и Pending работают
-// для любого io.Reader, в том числе без дедлайнов и отдающего по байту.
+// Чтение из r запускается по требованию — только когда потребителю нужен
+// очередной байт, и за один раз выполняется один Read. Поэтому после выдачи
+// готовой клавиши в простое на входе терминала нет висящего Read (внешний
+// процесс, например редактор, получает stdin целиком). Таймауты и Pending
+// работают для любого io.Reader, в том числе без дедлайнов и отдающего по байту.
 type Decoder struct {
-	ch   chan byte
-	done chan struct{}
-	mu   sync.Mutex
-	err  error
+	r io.Reader
+
+	mu      sync.Mutex
+	buf     []byte        // непотреблённые байты завершённых чтений
+	reading bool          // в полёте ровно один Read
+	ready   chan struct{} // закрывается по завершении текущего Read
+	err     error         // сохранённая ошибка/EOF (действует после опустошения buf)
 
 	push    byte // подсмотренный, но ещё не потреблённый байт
 	hasPush bool
@@ -79,30 +86,7 @@ func NewDecoder(r io.Reader) *Decoder {
 	if r == nil {
 		r = strings.NewReader("")
 	}
-	d := &Decoder{
-		ch:   make(chan byte, 4096),
-		done: make(chan struct{}),
-	}
-	go d.pump(r)
-	return d
-}
-
-// pump перекачивает байты из r в канал.
-func (d *Decoder) pump(r io.Reader) {
-	defer close(d.done)
-	buf := make([]byte, 256)
-	for {
-		n, err := r.Read(buf)
-		for i := 0; i < n; i++ {
-			d.ch <- buf[i]
-		}
-		if err != nil {
-			d.mu.Lock()
-			d.err = err
-			d.mu.Unlock()
-			return
-		}
-	}
+	return &Decoder{r: r}
 }
 
 // Next читает и разбирает очередное нажатие; по концу потока возвращает io.EOF.
@@ -117,7 +101,10 @@ func (d *Decoder) Next() (Key, error) {
 // Pending сообщает, что в буфере уже есть непрочитанные байты — например,
 // продолжение escape-последовательности после одиночного Esc.
 func (d *Decoder) Pending() bool {
-	if d.hasPush || len(d.ch) > 0 {
+	d.mu.Lock()
+	ready := d.hasPush || len(d.buf) > 0
+	d.mu.Unlock()
+	if ready {
 		return true
 	}
 	_, ok := d.peekByte(pendingTimeout)
@@ -126,10 +113,14 @@ func (d *Decoder) Pending() bool {
 
 // readByte читает байт, ожидая сколько угодно.
 func (d *Decoder) readByte() (byte, error) {
+	d.mu.Lock()
 	if d.hasPush {
 		d.hasPush = false
-		return d.push, nil
+		b := d.push
+		d.mu.Unlock()
+		return b, nil
 	}
+	d.mu.Unlock()
 	b, ok, err := d.nextByte(0)
 	if err != nil {
 		return 0, err
@@ -141,62 +132,100 @@ func (d *Decoder) readByte() (byte, error) {
 }
 
 // peekByte ждёт байт не дольше timeout и запоминает его, не потребляя.
+// При таймауте начатый Read остаётся в полёте — его байты относятся к
+// следующей клавише и будут забраны из буфера позже.
 func (d *Decoder) peekByte(timeout time.Duration) (byte, bool) {
+	d.mu.Lock()
 	if d.hasPush {
-		return d.push, true
+		b := d.push
+		d.mu.Unlock()
+		return b, true
 	}
+	d.mu.Unlock()
 	b, ok, err := d.nextByte(timeout)
 	if err != nil || !ok {
 		return 0, false
 	}
+	d.mu.Lock()
 	d.push, d.hasPush = b, true
+	d.mu.Unlock()
 	return b, true
 }
 
 // popByte снимает ранее подсмотренный байт.
-func (d *Decoder) popByte() { d.hasPush = false }
+func (d *Decoder) popByte() {
+	d.mu.Lock()
+	d.hasPush = false
+	d.mu.Unlock()
+}
 
 // nextByte ждёт байт не дольше timeout (timeout <= 0 — до конца потока).
 // ok = false означает «за отведённое время байта нет» или конец потока.
 func (d *Decoder) nextByte(timeout time.Duration) (byte, bool, error) {
-	if timeout <= 0 {
-		select {
-		case b := <-d.ch:
-			return b, true, nil
-		case <-d.done:
-			select {
-			case b := <-d.ch:
-				return b, true, nil
-			default:
-				return 0, false, d.readErr()
-			}
-		}
+	var deadline time.Time
+	if timeout > 0 {
+		deadline = time.Now().Add(timeout)
 	}
-	t := time.NewTimer(timeout)
-	defer t.Stop()
-	select {
-	case b := <-d.ch:
-		return b, true, nil
-	case <-t.C:
-		return 0, false, nil
-	case <-d.done:
-		select {
-		case b := <-d.ch:
+	for {
+		d.mu.Lock()
+		if len(d.buf) > 0 {
+			b := d.buf[0]
+			d.buf = d.buf[1:]
+			d.mu.Unlock()
 			return b, true, nil
-		default:
-			return 0, false, d.readErr()
+		}
+		if d.err != nil {
+			err := d.err
+			d.mu.Unlock()
+			return 0, false, err
+		}
+		if !d.reading {
+			d.startReadLocked()
+		}
+		ready := d.ready
+		d.mu.Unlock()
+
+		if timeout <= 0 {
+			<-ready
+			continue
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return 0, false, nil
+		}
+		t := time.NewTimer(remaining)
+		select {
+		case <-ready:
+			t.Stop()
+		case <-t.C:
+			return 0, false, nil
 		}
 	}
 }
 
-// readErr — ошибка чтения, сохранённая фоновой горутиной.
-func (d *Decoder) readErr() error {
+// startReadLocked запускает одно фоновое чтение; вызывать под d.mu.
+func (d *Decoder) startReadLocked() {
+	ready := make(chan struct{})
+	d.reading = true
+	d.ready = ready
+	go d.readOnce(ready)
+}
+
+// readOnce выполняет один Read из r и складывает байты в буфер.
+func (d *Decoder) readOnce(ready chan struct{}) {
+	chunk := make([]byte, 256)
+	n, err := d.r.Read(chunk)
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.err != nil {
-		return d.err
+	if n > 0 {
+		d.buf = append(d.buf, chunk[:n]...)
 	}
-	return io.EOF
+	if err != nil && d.err == nil {
+		d.err = err
+	}
+	d.reading = false
+	d.ready = nil
+	close(ready)
+	d.mu.Unlock()
 }
 
 // decodeByte разбирает одиночный байт (без escape-префикса).
@@ -277,6 +306,8 @@ func ctrlKind(b byte) KeyKind {
 		return KeyCtrlD
 	case 0x05:
 		return KeyCtrlE
+	case 0x07:
+		return KeyCtrlG
 	case 0x0b:
 		return KeyCtrlK
 	case 0x0c:

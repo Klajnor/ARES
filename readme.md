@@ -29,7 +29,8 @@
   отрисовка экрана с синхронизированными обновлениями, alt-screen/raw-режим/bracketed paste, темы
   dark/light/mono с `NO_COLOR` и truecolor, ширины рун и перенос по словам, многострочный редактор,
   подсказки слеш-команд, `@file`-ссылки на файлы с автодополнением и режим оболочки `!команда`, открытие
-  дерева сессии двойным Esc, модальные диалоги, минимальный markdown, очистка недоверенного вывода), JSONL-
+  дерева сессии двойным Esc, внешний редактор сообщения (Ctrl+G, `$VISUAL`/`$EDITOR`), модальные диалоги,
+  минимальный markdown, очистка недоверенного вывода), JSONL-
   хранилище сессий как дерево записей (у записей `id`/`parent_id`, активная ветка через `leaf_id`,
   совместимость с прежним форматом из голых сообщений, compaction-записи, `branch_summary`-записи,
   записи смены модели/уровня размышлений/имени сессии `model_change`/`thinking_level_change`/`session_info`,
@@ -60,7 +61,7 @@
   пересборки, пробные сборки.
 - Честно о не портированном из Pi: расширения/пакеты, MCP, OAuth-вход по подписке (вход в АРЭС — только по
   API-ключу; пресеты провайдеров и `models.json` — справочные данные, без OAuth-потоков; `/login` — мастер
-  подключения по API-ключу, а не OAuth-вход), вложения-изображения и внешний редактор, живой мультипровайдерский каталог
+  подключения по API-ключу, а не OAuth-вход), вложения-изображения, живой мультипровайдерский каталог
   моделей (списки моделей в пресетах и `models.json` статичны, свободный id можно ввести вручную), синтетические результаты
   неудачных инструментов при `length`/`max_tokens` с вызовами инструментов (такой ответ не восстанавливается),
   произвольные (custom) записи дерева сессий (они относятся к расширениям Pi) и отдельные usage-записи Pi
@@ -617,7 +618,18 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   попап / отменить ход · двойной Esc (Esc дважды в течение 500 мс в простое, с пустым редактором и без
   открытого попапа/диалога) — открыть диалог дерева сессии (как `/tree`; Esc, закрывший попап или
   отменивший идущий ход, отсчёт сбрасывает, Esc в диалоге обрабатывается самим диалогом; при непустом
-  редакторе и во время хода двойной Esc ничего не открывает) · PgUp/PgDn — прокрутка · стрелки, Home/End — курсор (Up/Down на первой/последней
+  редакторе и во время хода двойной Esc ничего не открывает) · Ctrl+G — открыть текущий текст во внешнем
+  редакторе (`$VISUAL`, иначе `$EDITOR`; имена переменных ищутся без учёта регистра, как в Windows —
+  сначала в окружении приложения, при отсутствии — в окружении процесса): временный файл `ares-msg-*.md`
+  (удаляется после), терминал выходит
+  из полноэкранного режима и возвращается с полной перерисовкой; после выхода текст заменяется
+  отредактированным (многострочность сохраняется, управляющие символы вырезаются `sanitizeInput`, курсор
+  встаёт в конец), статус — «сообщение обновлено во внешнем редакторе»; пока идёт ход или команда `!`,
+  показывается статус «идёт ход», диалоги Ctrl+G
+  игнорируют; если не заданы ни `$VISUAL`, ни `$EDITOR` — ошибка «задайте $VISUAL или $EDITOR…» без выхода
+  из полноэкранного режима (терминал не трогается), при сбое
+  редактора — ошибка с именем редактора (без текста сообщения); значение редактора делится по пробелам без
+  разбора кавычек (пути с пробелами не поддерживаются) · PgUp/PgDn — прокрутка · стрелки, Home/End — курсор (Up/Down на первой/последней
   строке — история ввода) · Ctrl+A/Ctrl+E — начало/конец текста · Ctrl+U — очистить · Ctrl+K — удалить до
   конца строки · Ctrl+W — удалить слово · Ctrl+L — перерисовать · Ctrl+C — отменить ход, иначе очистить
   непустой ввод, иначе подтвердить выход · Ctrl+D — выход (в том числе из открытого диалога).
@@ -638,7 +650,12 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   режим и сохраняет его в базу; неизвестное значение → `queue`.
 - **Терминал и ввод**: при старте полноэкранный TUI включает расширенный ввод (kitty keyboard protocol
   disambiguate + xterm modifyOtherKeys), чтобы различать Shift+Enter и Ctrl+Enter; терминалы без
-  поддержки молча игнорируют эти последовательности, и остаётся Enter/Ctrl+J.
+  поддержки молча игнорируют эти последовательности, и остаётся Enter/Ctrl+J. Декодер клавиш читает
+  терминал по требованию (без фонового чтения), а следующая клавиша запрашивается только после обработки
+  текущей, поэтому на время работы внешнего редактора на stdin нет висящего `Read` и редактор получает
+  stdin целиком. Оговорка: после одиночного Esc чтение-подглядывание остаётся в полёте и относится к
+  следующей клавише — для внешнего редактора это безопасно, потому что Ctrl+G обрабатывается только после
+  того, как это чтение завершилось и клавиша выдана.
 - **Диалоги**: модальные окна поверх кадра (по центру, ширина `min(терминал − 4, 72)`, не выше
   `терминал − 2` строк; остальной кадр остаётся видимым); пока диалог открыт, он забирает всё управление.
   Список с фильтром: печать — в фильтр (fuzzy по названию и описанию), Backspace, Up/Down, PgUp/PgDn,
@@ -880,8 +897,8 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   `/export x.jsonl` и `/import x.jsonl` образуют обратимый цикл: заголовок и видимые сообщения активной
   ветки.
 - **`/hotkeys`**: справка по горячим клавишам (в полноэкранном режиме — info-диалог, в построчном — текст),
-  включая клавиши диалогов и поля ввода, режим оболочки `!<команда>` (`\!` — отправить как текст) и двойной
-  Esc (открыть диалог дерева сессии).
+  включая клавиши диалогов и поля ввода, режим оболочки `!<команда>` (`\!` — отправить как текст), двойной
+  Esc (открыть диалог дерева сессии) и Ctrl+G (внешний редактор `$VISUAL`/`$EDITOR`).
 
 ### Свои провайдеры и модели (`models.json`)
 Необязательный файл `<каталог настроек>/models.json` (обычно `~/.ares/models.json`; каталог настроек
@@ -1075,7 +1092,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   `PrepareRequest`/`FinishTurn` request and turn-completion hooks), terminal UI mechanisms (differential screen rendering with
   synchronized updates, alternate screen/raw mode/bracketed paste, dark/light/mono themes with `NO_COLOR`
   and truecolor, rune width and word wrap, multiline editor, slash-command suggestions, `@file` reference
-  autocomplete, `!command` shell mode and double-Esc session tree opening, modal dialogs,
+  autocomplete, `!command` shell mode, double-Esc session tree opening and the Ctrl+G external message
+  editor (`$VISUAL`/`$EDITOR`), modal dialogs,
   minimal markdown rendering, untrusted-output sanitization), JSONL session storage as an entry tree
   (`id`/`parent_id` per entry, active branch via `leaf_id`, compatibility with the old bare-message format,
   compaction and `branch_summary` entries, `model_change`/`thinking_level_change`/`session_info` session
@@ -1105,7 +1123,7 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   readiness, trial builds.
 - Honestly, what is NOT ported from Pi yet: extensions/packages, MCP, subscription OAuth login (ARES signs
   in with an API key only; provider presets and `models.json` are lookup data, no OAuth flows; `/login` is an
-  API-key connect wizard, not OAuth login), image attachments and an external editor,
+  API-key connect wizard, not OAuth login), image attachments,
   a live multi-provider model
   catalog (preset and `models.json` model lists are static, a free-form id can be typed), synthetic failed tool results for a
   `length`/`max_tokens` finish with tool calls (such a reply is not recovered), arbitrary (custom) session tree
@@ -1658,7 +1676,17 @@ and tests keep the line-based mode.
   double Esc (two Esc within 500 ms while idle, with an empty editor and no open popup/dialog) — open the
   session tree dialog (same as `/tree`; an Esc that closed a popup or canceled a running turn resets the
   timer, an Esc inside a dialog is handled by the dialog; with a non-empty editor or while a turn runs a
-  double Esc opens nothing) ·
+  double Esc opens nothing) · Ctrl+G — open the current text in the external editor (`$VISUAL`, else
+  `$EDITOR`; variable names are looked up case-insensitively as on Windows — first in the app env map, then
+  falling back to the process env): a temporary file `ares-msg-*.md` (removed afterwards), the terminal leaves the fullscreen
+  mode and re-enters with a full redraw; on exit the text is replaced with the edited content (multiline is
+  preserved, control characters are stripped via `sanitizeInput`, the cursor moves to the end), the status
+  is "message updated from external editor"; while a
+  turn or a `!` command runs the busy status is shown, dialogs ignore Ctrl+G; when neither `$VISUAL` nor
+  `$EDITOR` is set — the "set $VISUAL or $EDITOR…" error without leaving the fullscreen mode (the terminal
+  is not touched), on an editor failure — an error with the editor
+  name (no message content); the editor value is split by whitespace without quote handling (paths with
+  spaces are unsupported) ·
   PgUp/PgDn scroll · arrows, Home/End move the cursor (Up/Down on the first/last row walk the input history) ·
   Ctrl+A/Ctrl+E start/end of text · Ctrl+U clear · Ctrl+K delete to line end · Ctrl+W delete word ·
   Ctrl+L redraw · Ctrl+C cancels a turn, else clears non-empty input, else asks to confirm the exit ·
@@ -1678,7 +1706,11 @@ and tests keep the line-based mode.
   and persists it to the DB; an unknown value → `queue`.
 - **Terminal input**: on startup the fullscreen TUI enables enhanced key reporting (kitty keyboard protocol
   disambiguate + xterm modifyOtherKeys) so Shift+Enter and Ctrl+Enter are distinguishable; terminals
-  without support silently ignore these sequences, and Enter/Ctrl+J remain.
+  without support silently ignore these sequences, and Enter/Ctrl+J remain. The key decoder reads the
+  terminal on demand (no background reading) and the next key is requested only after the current one is
+  handled, so while the external editor runs there is no pending `Read` on stdin and the editor gets stdin
+  entirely. Caveat: after a lone Esc the peek read stays in flight and belongs to the next key — safe for
+  the external editor because Ctrl+G is handled only after that read completed and the key was delivered.
 - **Dialogs**: modal windows over the frame (centered, `min(terminal − 4, 72)` wide, at most
   `terminal − 2` rows; the rest of the frame stays visible); an open dialog captures all input. Filterable
   list: typing filters (fuzzy over label and description), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter
@@ -1920,8 +1952,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   the transcript (URLs masked). Works in both TUI modes. `/export x.jsonl` and `/import x.jsonl` round-trip
   each other: header plus the visible messages of the active branch.
 - **`/hotkeys`**: keyboard shortcuts help (an info dialog in fullscreen mode, text in line mode), including
-  dialog and input-field keys, the `!<command>` shell mode (`\!` sends literal text) and double Esc (open
-  the session tree dialog).
+  dialog and input-field keys, the `!<command>` shell mode (`\!` sends literal text), double Esc (open
+  the session tree dialog) and Ctrl+G (external editor `$VISUAL`/`$EDITOR`).
 
 ### Custom providers and models (`models.json`)
 The optional `<settings dir>/models.json` file (usually `~/.ares/models.json`; the settings dir is
