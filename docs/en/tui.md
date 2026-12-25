@@ -3,8 +3,8 @@
 Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · [Web UI](web.md) · [Configuration](config.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
 
 - **TUI**: `ares` (or `ares tui [--workspace <dir>] [--project <name>]... [--line]
-  [--theme dark|light|mono] [--resume] [--tools <list>] [--session-dir <dir>]`) — two modes: a pi-style
-  fullscreen UI on a real terminal and the line-based
+  [--theme dark|light|mono] [--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]`) — two modes:
+  a pi-style fullscreen UI on a real terminal and the line-based
   chat as a fallback for pipes/files and with `--line`/`ARES_TUI=line`; primary role, events per
   role/delegation/tool, live assistant output from `assistant_delta` in the fullscreen mode (line mode
   prints the final reply), usage summary after each turn, commands `/help`, `/new`, `/sessions`, `/use <id>`,
@@ -26,8 +26,9 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   `/resume` is a fullscreen session picker (line mode prints the session list and a hint); `--resume` opens it
   immediately at startup (fullscreen: the picker dialog before the first draw, with no sessions — the same
   empty picker as `/resume`; line mode: prints the list and hint before the first prompt); `--tools <list>`
-  restricts the primary role's tools and `--session-dir <dir>` overrides the sessions directory (see
-  [cli-rpc.md](cli-rpc.md), "Extra flags");
+  restricts the primary role's tools, `--session-dir <dir>` overrides the sessions directory and
+  `--models <list>` overrides `ARES_SCOPED_MODELS` (limits the offered model lists, see
+  [cli-rpc.md](cli-rpc.md), "Extra flags" and [config.md](config.md), "Scoped model lists");
   `/model` and `/thinking` with an argument, `/session`, `/name`, `/export`, `/import`, `/copy`, `/hotkeys` and `/tree` work
   in both modes (in line mode as text; `/tree` prints the tree and a hint about the fullscreen TUI), and
   `/model`/`/thinking` without an argument print the current value in
@@ -235,8 +236,12 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   parsed and the API key stays unchanged). Picker rows are generated only for providers with a non-empty
   `baseUrl` and not `custom`: a `models.json` override of `custom` with `models` creates no picker rows —
   use `/model <model>` or "custom…" for a model of the current provider; choosing a preset from the picker
-  refuses `custom`/a provider with an empty `baseUrl` (error, nothing changes). With an argument it applies
-  immediately (the rules work on the loaded list):
+  refuses `custom`/a provider with an empty `baseUrl` (error, nothing changes). The model list is scoped by
+  `ARES_SCOPED_MODELS`/`--models` (see [config.md](config.md), "Scoped model lists"): each provider offers
+  only its in-scope models (`providers.FilterModels`), a provider with zero in-scope models contributes no
+  preset rows, the current model row is still kept when it is not in the filtered list (no duplicate), and
+  "custom…" is always present. With an argument it applies
+  immediately (the rules work on the loaded list; explicit `/model <arg>` is NOT limited by the scope):
   - if the whole argument matches a model of the current provider from the list (e.g. `openai/gpt-4o-mini`
     under OpenRouter or a `models.json` provider model), only `ARES_MODEL` changes (provider and base URL
     stay);
@@ -297,8 +302,10 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   fail") → Base URL (the field shows the masked current/preset URL; an unchanged value keeps the original
   URL; empty keeps the preset URL, required for `custom`; validated by URL parsing: `http`/`https` scheme
   and a non-empty host, `https://` without a host is rejected, otherwise an error and the step repeats; a
-  trailing `/` is stripped) → model (the preset model list with the default marked "default" + "custom…"
-  with an id input prefilled with the default model; for `custom` an id is required). At the end everything
+  trailing `/` is stripped) → model (the preset model list filtered by `ARES_SCOPED_MODELS`/`--models` for
+  this preset id, with the default marked "default" + "custom…" with an id input prefilled with the default
+  model; when zero models are in scope the list is skipped and the id input is shown directly; for `custom`
+  an id is required). At the end everything
   is written in one transaction: `ARES_PROVIDER` = the preset API, `ARES_BASE_URL`, `ARES_MODEL`; the key — a
   value → `AI_API_KEY` and `ARES_API_KEY` deleted, `-` → both keys deleted, Enter → the provider's `apiKey`
   from `models.json` (if non-empty) or unchanged; for a `needsKey: false` provider the key step is skipped,

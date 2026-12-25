@@ -139,9 +139,31 @@ type Config struct {
 	SteeringMode string
 	// FollowUpMode — опрос очереди follow-up: "one-at-a-time" (default) | "all" (ARES_FOLLOWUP_MODE).
 	FollowUpMode string
+	// ScopedModels — шаблоны ограничения списка моделей (ARES_SCOPED_MODELS); пусто = все модели.
+	ScopedModels []string
 	// SettingsDir — каталог настроек пользователя (обычно ~/.ares): ares.db, data, roles.json.
 	SettingsDir string
 	Roles       map[RoleName]RoleModelConfig
+}
+
+// ParseScopedModels разбирает список шаблонов моделей через запятую: обрезает пробелы, убирает
+// пустые элементы и дубли без учёта регистра (сохраняя первое написание). Пусто → nil.
+func ParseScopedModels(raw string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		pat := strings.TrimSpace(part)
+		if pat == "" {
+			continue
+		}
+		key := strings.ToLower(pat)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, pat)
+	}
+	return out
 }
 
 // OSEnv возвращает текущее окружение процесса как map.
@@ -286,6 +308,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		ToolExecution:     NormalizeToolExecution(env["ARES_TOOL_EXECUTION"]),
 		SteeringMode:      NormalizeQueuePollMode(env["ARES_STEERING_MODE"]),
 		FollowUpMode:      NormalizeQueuePollMode(env["ARES_FOLLOWUP_MODE"]),
+		ScopedModels:      ParseScopedModels(env["ARES_SCOPED_MODELS"]),
 		SettingsDir:       base,
 		Roles:             roles,
 	}

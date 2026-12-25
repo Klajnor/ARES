@@ -634,7 +634,7 @@ func (a *fsApp) openModelPicker(back func()) {
 		if p.ID == "custom" || strings.TrimSpace(p.BaseURL) == "" {
 			continue
 		}
-		for _, m := range p.Models {
+		for _, m := range providers.FilterModels(cfg.ScopedModels, p.ID, p.Models) {
 			current := hasMatch && matchPreset.ID == p.ID && m.ID == cfg.Model
 			if current {
 				currentInList = true
@@ -918,9 +918,10 @@ func (a *fsApp) loginBaseStep(st loginState, back func(), initial string) {
 }
 
 func (a *fsApp) loginModelStep(st loginState, back func()) {
-	if len(st.preset.Models) > 0 {
-		items := make([]selectItem, 0, len(st.preset.Models)+1)
-		for _, m := range st.preset.Models {
+	models := providers.FilterModels(a.rt.Config.ScopedModels, st.preset.ID, st.preset.Models)
+	if len(models) > 0 {
+		items := make([]selectItem, 0, len(models)+1)
+		for _, m := range models {
 			items = append(items, selectItem{
 				Label: m.ID,
 				Desc:  modelItemDesc(a.lang, "", st.preset, m, false),

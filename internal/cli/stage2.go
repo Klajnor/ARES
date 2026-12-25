@@ -73,7 +73,7 @@ func runTUI(args []string, rootDir, settingsDir string) int {
 	// Режим и тема TUI: --line (построчный), --theme dark|light|mono;
 	// остальные аргументы разбираются как --workspace/--project.
 	opts := tui.Options{RootDir: rootDir, SettingsDir: settingsDir}
-	var toolsFlag []string
+	var toolsFlag, modelsFlag []string
 	var sessionDirFlag string
 	rest := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
@@ -95,6 +95,18 @@ func runTUI(args []string, rootDir, settingsDir string) int {
 				return 1
 			}
 			toolsFlag = list
+		case arg == "--models" || strings.HasPrefix(arg, "--models="):
+			val, ok := flagInlineOrNext(arg, args, &i)
+			if !ok || strings.TrimSpace(val) == "" {
+				printErr(fmt.Errorf("%s", t("cli.error.flagValue", "--models")))
+				return 1
+			}
+			list, err := parseModelsList(val)
+			if err != nil {
+				printErr(err)
+				return 1
+			}
+			modelsFlag = list
 		case arg == "--session-dir" || strings.HasPrefix(arg, "--session-dir="):
 			val, ok := flagInlineOrNext(arg, args, &i)
 			if !ok || strings.TrimSpace(val) == "" {
@@ -132,7 +144,7 @@ func runTUI(args []string, rootDir, settingsDir string) int {
 	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
 	opts.RootDir, opts.SettingsDir = rootDir, settingsDir
 	opts.Workspace, opts.Projects = workspace, projects
-	opts.Tools, opts.SessionsDir = toolsFlag, sessionDirFlag
+	opts.Tools, opts.ScopedModels, opts.SessionsDir = toolsFlag, modelsFlag, sessionDirFlag
 	return tui.Run(opts)
 }
 
@@ -142,13 +154,14 @@ type webArgs struct {
 	workspace  string
 	projects   []string
 	tools      []string
+	models     []string
 	sessionDir string
 	help       bool
 }
 
 func parseWebArgs(args []string) (webArgs, error) {
 	res := webArgs{port: -1}
-	usage := "ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]... [--session-dir <dir>] [--tools <list>]"
+	usage := "ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]... [--session-dir <dir>] [--tools <list>] [--models <list>]"
 	parsePort := func(raw string) error {
 		n, err := strconv.Atoi(strings.TrimSpace(raw))
 		if err != nil || n < 0 || n > 65535 {
@@ -208,6 +221,16 @@ func parseWebArgs(args []string) (webArgs, error) {
 				return res, err
 			}
 			res.tools = list
+		case arg == "--models" || strings.HasPrefix(arg, "--models="):
+			val, ok := flagInlineOrNext(arg, args, &i)
+			if !ok || strings.TrimSpace(val) == "" {
+				return res, fmt.Errorf("%s", t("cli.error.flagValue", "--models"))
+			}
+			list, err := parseModelsList(val)
+			if err != nil {
+				return res, err
+			}
+			res.models = list
 		case arg == "--session-dir" || strings.HasPrefix(arg, "--session-dir="):
 			val, ok := flagInlineOrNext(arg, args, &i)
 			if !ok || strings.TrimSpace(val) == "" {
@@ -251,7 +274,7 @@ func runWeb(args []string, rootDir, settingsDir string) int {
 	if err := config.LoadSettings(settingsDir, rootDir); err != nil {
 		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
-	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: parsed.workspace, Projects: parsed.projects, Env: config.OSEnv(), Tools: parsed.tools, SessionsDir: parsed.sessionDir})
+	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: parsed.workspace, Projects: parsed.projects, Env: config.OSEnv(), Tools: parsed.tools, ScopedModels: parsed.models, SessionsDir: parsed.sessionDir})
 	if err != nil {
 		printErr(err)
 		return 1

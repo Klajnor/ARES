@@ -85,9 +85,9 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 `run` flags: `--session <id>`, `--continue`, `--fork <id>`, `--name <title>`, `--no-session`,
 `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`, `--task-file <path>`, `--project <name>`
 (repeatable), `--mode text|json` (`text` is the default, `json` — events as a JSONL stream), `--tools <list>`,
-`--session-dir <dir>`; flags with a value accept both `--flag value` and `--flag=value`. `ares rpc
-[--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]
-[--tools <list>] [--session-dir <dir>]` is the JSONL RPC mode
+`--session-dir <dir>`, `--models <list>`; flags with a value accept both `--flag value` and `--flag=value`.
+`ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
+[--provider openai|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` is the JSONL RPC mode
 (`prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/
 `clone`/`fork`/`shutdown`; see the "RPC mode (`ares rpc`)" section below).
 Projects: `ares projects add|list|show|remove`.
@@ -97,13 +97,14 @@ Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name
 `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
 `ares favorites add|remove|list [--json]`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
-[--resume] [--tools <list>] [--session-dir <dir>]`; web: `ares web [--port <n>] [--host <h>]
-[--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>]` (default `127.0.0.1:5887`;
-local interface, no auth). See "Extra flags: `--tools`, `--session-dir`, `--resume`" below.
+[--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]`; web: `ares web [--port <n>] [--host <h>]
+[--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` (default
+`127.0.0.1:5887`; local interface, no auth). See "Extra flags: `--tools`, `--session-dir`, `--models`,
+`--resume`" below.
 
 ### RPC mode (`ares rpc`)
 `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]
-[--tools <list>] [--session-dir <dir>]` keeps a long-lived JSONL protocol on stdin/stdout: a request is one JSON object per line
+[--tools <list>] [--session-dir <dir>] [--models <list>]` keeps a long-lived JSONL protocol on stdin/stdout: a request is one JSON object per line
 (`{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}`),
 a reply is `{id?, type:"response", command, success, data?, error?}`; agent events are separate JSON lines.
 A new `AgentSystem` is created for every `prompt`, so `set_model`/`set_thinking_level` apply from the next
@@ -179,7 +180,7 @@ error):
   empty/whitespace task text (including an empty `--task-file`) is `cli.error.taskRequired`.
   `--no-session` creates no task, so `task_current`/task projects do not appear in the prompt.
 
-### Extra flags: `--tools`, `--session-dir`, `--resume`
+### Extra flags: `--tools`, `--session-dir`, `--models`, `--resume`
 
 Shared flags of `ares run`, `ares rpc`, `ares tui` and `ares web` (values: `--flag value` or `--flag=value`):
 - `--tools <list>` — comma-separated list of registered tool names (built-in, integration and MCP names all
@@ -207,6 +208,17 @@ Shared flags of `ares run`, `ares rpc`, `ares tui` and `ares web` (values: `--fl
   custom dir equals `<dataDir>/sessions`). The `usage_stats` tool follows the custom sessions dir (it reads
   sessions and usage files via `ToolContext.SessionsDir`, set to the absolute `--session-dir` or
   `<dataDir>/sessions`).
+- `--models <list>` — comma-separated model scope patterns: the comma-list rules are the same as for
+  `--tools` (trim around items, an empty value or an empty item, e.g. `--models=`, `a,,b`, is an error
+  `cli.error.flagValue` naming `--models`; `--flag value` and `--flag=value` both work), plus case-insensitive
+  deduplication keeping the first spelling (`config.ParseScopedModels`; `--tools` dedupes case-sensitively).
+  It overrides
+  `ARES_SCOPED_MODELS` for the process (`Runtime.ScopedModelsOverride`, normalized by
+  `config.ParseScopedModels`) and the override is kept after settings changes (`PersistSettings` re-applies it
+  even if `ARES_SCOPED_MODELS` changes in the settings DB/env). Scoping limits only the offered model lists
+  (TUI `/model` picker, `/login` model step, web settings model list); matching rules and scope behavior are
+  described in [config.md](config.md) ("Scoped model lists"). Explicit selection — `/model <arg>`, `--model`,
+  role models (`roles.json`/env) and the custom model input — is not restricted.
 - `ares tui --resume` (TUI only) — open session selection immediately at startup: in the fullscreen mode the
   `/resume` picker dialog opens before the first draw (with no sessions — the same empty picker as `/resume`);
   in the line mode the session list and the `/resume` hint are printed before the first prompt; no session is

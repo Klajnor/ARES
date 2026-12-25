@@ -46,16 +46,17 @@ func jsonEventWriter(mu *sync.Mutex, w io.Writer) func(agent.AgentEvent) {
 
 // runtimeParams — общие для run/RPC параметры сборки рантайма.
 type runtimeParams struct {
-	Workspace   string
-	Projects    []string
-	Model       string
-	Provider    string
-	Tools       []string
-	SessionsDir string
-	Stdin       io.Reader
-	Stdout      io.Writer
-	Stderr      io.Writer
-	Interactive bool
+	Workspace    string
+	Projects     []string
+	Model        string
+	Provider     string
+	Tools        []string
+	ScopedModels []string
+	SessionsDir  string
+	Stdin        io.Reader
+	Stdout       io.Writer
+	Stderr       io.Writer
+	Interactive  bool
 }
 
 // parseToolsList разбирает список --tools через запятую: обрезает пробелы, убирает дубли;
@@ -78,6 +79,21 @@ func parseToolsList(raw string) ([]string, error) {
 	return out, nil
 }
 
+// parseModelsList разбирает список --models через запятую (та же грамматика, что --tools):
+// пустой список или пустой элемент — ошибка; дубли убираются без учёта регистра.
+func parseModelsList(raw string) ([]string, error) {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		pat := strings.TrimSpace(part)
+		if pat == "" {
+			return nil, fmt.Errorf("%s", t("cli.error.flagValue", "--models"))
+		}
+		out = append(out, pat)
+	}
+	return config.ParseScopedModels(strings.Join(out, ",")), nil
+}
+
 // buildRuntime повторяет поток runHeadless: EnsureConfigured → ares.db → app.New → --model/--provider.
 // Мастеру подключения передаются stdin/stdout из p (для JSON/RPC — stderr, чтобы не портить stdout).
 func buildRuntime(rootDir, settingsDir string, p runtimeParams) (*app.Runtime, *roles.RoleConfig, error) {
@@ -89,7 +105,7 @@ func buildRuntime(rootDir, settingsDir string, p runtimeParams) (*app.Runtime, *
 		fmt.Fprintf(p.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
 	}
 	env := config.OSEnv()
-	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: p.Workspace, Projects: p.Projects, Env: env, Tools: p.Tools, SessionsDir: p.SessionsDir})
+	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Workspace: p.Workspace, Projects: p.Projects, Env: env, Tools: p.Tools, ScopedModels: p.ScopedModels, SessionsDir: p.SessionsDir})
 	if err != nil {
 		return nil, nil, err
 	}

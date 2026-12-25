@@ -553,7 +553,7 @@ func runRPC(args []string, rootDir, settingsDir string) int {
 // runRPCWith — `ares rpc` с инъекцией потоков (тесты). Возвращает код выхода.
 func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var sessionID, modelFlag, providerFlag, workspaceFlag, sessionDirFlag string
-	var toolsFlag []string
+	var toolsFlag, modelsFlag []string
 	projectFlags := []string{}
 	fail := func(msg string) int {
 		fmt.Fprintf(stderr, t("cli.error.prefix")+"\n", msg)
@@ -645,6 +645,22 @@ func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, std
 				return fail(err.Error())
 			}
 			toolsFlag = list
+		case arg == "--models":
+			v, ok := needValue("--models")
+			if !ok {
+				return 1
+			}
+			list, err := parseModelsList(v)
+			if err != nil {
+				return fail(err.Error())
+			}
+			modelsFlag = list
+		case strings.HasPrefix(arg, "--models="):
+			list, err := parseModelsList(strings.TrimPrefix(arg, "--models="))
+			if err != nil {
+				return fail(err.Error())
+			}
+			modelsFlag = list
 		case arg == "--session-dir":
 			v, ok := needValue("--session-dir")
 			if !ok {
@@ -660,13 +676,13 @@ func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, std
 				return fail(t("cli.error.flagValue", "--session-dir"))
 			}
 		default:
-			return fail(t("cli.error.unknownArg", arg, "ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic] [--session-dir <dir>] [--tools <list>]"))
+			return fail(t("cli.error.unknownArg", arg, "ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic] [--session-dir <dir>] [--tools <list>] [--models <list>]"))
 		}
 	}
 
 	rt, _, err := buildRuntime(rootDir, settingsDir, runtimeParams{
 		Workspace: workspaceFlag, Projects: projectFlags, Model: modelFlag, Provider: providerFlag,
-		Tools: toolsFlag, SessionsDir: sessionDirFlag,
+		Tools: toolsFlag, ScopedModels: modelsFlag, SessionsDir: sessionDirFlag,
 		Stdin: stdin, Stdout: stderr, Stderr: stderr, Interactive: false,
 	})
 	if err != nil {

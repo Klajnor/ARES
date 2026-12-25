@@ -48,6 +48,8 @@ type Options struct {
 	Resume bool
 	// Tools — ограничение набора инструментов primary-роли (--tools); пусто = без ограничений.
 	Tools []string
+	// ScopedModels — фильтр предлагаемых моделей (--models); пусто = ARES_SCOPED_MODELS из env.
+	ScopedModels []string
 	// SessionsDir — отдельный каталог сессий (--session-dir); пусто = <dataDir>/sessions.
 	SessionsDir string
 }
@@ -117,14 +119,15 @@ func Run(opts Options) int {
 		env = config.OSEnv()
 	}
 	rt, err := app.New(app.Options{
-		RootDir:     rootDir,
-		SettingsDir: settingsDir,
-		Workspace:   opts.Workspace,
-		Projects:    opts.Projects,
-		Env:         env,
-		LLMFactory:  opts.LLMFactory,
-		Tools:       opts.Tools,
-		SessionsDir: opts.SessionsDir,
+		RootDir:      rootDir,
+		SettingsDir:  settingsDir,
+		Workspace:    opts.Workspace,
+		Projects:     opts.Projects,
+		Env:          env,
+		LLMFactory:   opts.LLMFactory,
+		Tools:        opts.Tools,
+		ScopedModels: opts.ScopedModels,
+		SessionsDir:  opts.SessionsDir,
 	})
 	if err != nil {
 		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))

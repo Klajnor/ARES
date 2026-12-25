@@ -38,10 +38,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   closes `rt` if applying `--model`/`--provider` overrides fails; `run` and `rpc` call `defer rt.Close()`;
   `web` (`stage2.go`) prints `rt.Warnings` to stderr and calls `defer rt.Close()`; TUI
   (`internal/interfaces/tui/tui.go`) prints `rt.Warnings` to `errOut` and calls `defer rt.Close()`.
-- CLI extra flags: `--tools <list>` and `--session-dir <dir>` are parsed for `run`/`rpc`/`tui`/`web`
-  (`parseToolsList` in `modes.go`: split by `,`, trim, drop duplicates, empty value/item → `cli.error.flagValue`;
-  `--flag value` and `--flag=value` both accepted; empty `--session-dir` → `cli.error.flagValue`), plus
-  `--resume` for `tui`; values go to `app.Options.Tools`/`SessionsDir` (TUI `Options.Resume/Tools/SessionsDir`);
+- CLI extra flags: `--tools <list>`, `--session-dir <dir>` and `--models <list>` are parsed for
+  `run`/`rpc`/`tui`/`web` (`parseToolsList` in `modes.go`: split by `,`, trim, drop duplicates, empty
+  value/item → `cli.error.flagValue`; `--models` uses `parseModelsList`: split by `,`, trim, empty
+  value/item → `cli.error.flagValue` naming `--models`, then `config.ParseScopedModels` — case-insensitive
+  dedupe keeping the first spelling; `--flag value` and `--flag=value` both accepted; empty `--session-dir` →
+  `cli.error.flagValue`), plus `--resume` for `tui`; values go to
+  `app.Options.Tools`/`SessionsDir`/`ScopedModels` (TUI `Options.Resume/Tools/SessionsDir/ScopedModels`);
   usage and `cli.help` list the new flags. `ares sessions`/`projects`/`favorites` take no `--session-dir` and
   keep the default `<dataDir>/sessions`. Tests: `internal/storage/sessionsdir_test.go`
   (`TestNewWithSessionsDir`), `internal/app/toolfilter_test.go` (`TestRuntimeToolFilter` — exact listed set
@@ -49,7 +52,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestRuntimeToolFilterPersistsAfterPersistSettings`, `TestRuntimeSessionsDir`,
   `TestUsageStatsToolUsesSessionsDir`), `internal/cli/extraflags_test.go`
   (`TestRunExtraFlagsToolsAndSessionDir`, `TestRunExtraFlagsToolsErrors`, `TestParseWebArgsExtraFlags`,
-  `TestRPCExtraFlagsToolsAndSessionDir`, `TestTUIExtraFlagsErrors`),
+  `TestRPCExtraFlagsToolsAndSessionDir`, `TestTUIExtraFlagsErrors`), scoped models
+  (`internal/providers/scope_test.go` `TestInScope`/`TestFilterModels`, `internal/config/config_test.go`
+  `TestParseScopedModels`/`TestLoadConfigScopedModels`, `internal/app/scoped_models_test.go`
+  `TestRuntimeScopedModelsOverrideAndEnv`/`TestRuntimeScopedModelsPersistSettings`,
+  `internal/cli/scoped_test.go` `TestParseModelsList`/`TestRunScopedModelsFlag`/
+  `TestRunScopedModelsFlagErrors`/`TestParseWebArgsScopedModels`/`TestRPCExtraFlagsScopedModels`/
+  `TestTUIExtraFlagsScopedModelsErrors`, `internal/interfaces/tui/scoped_models_test.go`
+  `TestScopedModelPicker`/`TestScopedLoginModelList`/`TestScopedExplicitModelArgStillAllowed`, web
+  `TestSettingsScopedModels`),
   `internal/interfaces/tui/resume_flag_test.go` (fullscreen picker opens/esc/no sessions, line list/no sessions).
 - `internal/app/` — shared runtime assembly for CLI/TUI/web: config/roles/tools/store, workspace/projects
   resolution, `Options.Tools`/`Options.SessionsDir`: `normalizeToolFilter` (trim, drop empties/duplicates) and
@@ -59,8 +70,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   registered tools + `delegate`, `mcp_*` names are tolerated, an unknown name returns localized
   `app.tools.unknown`; `applyToolFilter` sets `primary.ToolsRestricted = true`; other roles are untouched;
   `SessionsDir` → `filepath.Abs` → `storage.NewWithSessionsDir(cfg.DataDir, abs)`, and
-  `ToolContext.SessionsDir` is always set to the absolute `--session-dir` or `<dataDir>/sessions`; MCP wiring
-  in `New` (`mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)` after
+  `ToolContext.SessionsDir` is always set to the absolute `--session-dir` or `<dataDir>/sessions`;
+  `Options.ScopedModels` → `config.ParseScopedModels(strings.Join(..., ","))` → overrides
+  `cfg.ScopedModels` (env `ARES_SCOPED_MODELS`) when non-empty, stored in `Runtime.ScopedModelsOverride` and
+  re-applied in `PersistSettings` after config reload (so the CLI `--models` override survives settings
+  changes); MCP wiring in `New` (`mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)` after
   `BuildTools` and before `roles.Load`; a config error adds localized `mcp.warn.config` (redacted +
   `security.MaskURLs`) to `Runtime.Warnings` and continues without MCP; per-server failures become
   `mcp.warn.server` (`MCP: …`) warnings while other servers keep loading; MCP tools are appended to the tool
@@ -191,8 +205,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `APIKey` if matched); `persistModelArg`/`persistModelPreset`: non-empty `apiKey` → in the same
     `PersistSettings` transaction sets `AI_API_KEY` and deletes `ARES_API_KEY`; picker: models of loaded
     providers with a non-empty `baseUrl` and id != `custom` only (a `models.json` override of `custom` with
-    `models` creates no picker rows; use `/model <model>`/picker "custom…" for a current-provider model)
-    (current/default markers via `modelItemDesc`) + current row if unlisted + "custom…"
+    `models` creates no picker rows; use `/model <model>`/picker "custom…" for a current-provider model),
+    filtered by scope (`providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)`; a provider with zero
+    in-scope models contributes no preset rows; explicit `/model <arg>` is not scope-limited)
+    (current/default markers via `modelItemDesc`) + current row if unlisted (kept when the current model is
+    outside the filtered list, no duplicate) + "custom…"
     (`persistModelOnly`: only `ARES_MODEL`, no key change, prefilled with the preset default or the current
     model); `persistModelPreset` refuses `p.ID == "custom"` or an empty/whitespace `BaseURL`
     (`tui.login.baseInvalid` error, nothing written); `/thinking [minimal|low|medium|high|xhigh|max|off]` — picker
@@ -203,8 +220,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     warning `tui.login.noKeyWarning` when a key is required, the input was empty, the provider has no
     `APIKey` and no key is configured) → base URL (masked initial, unchanged
     masked value restores the raw URL, empty keeps the preset URL, `custom` requires a value, `validHTTPURL`)
-    → model list (default marker) + custom input (prefilled with the preset default; `custom` requires an
-    id), one `PersistSettings` transaction at the end plus a `model_change` entry in the active branch of the
+    → model list filtered by scope for this preset id (`providers.FilterModels(cfg.ScopedModels, st.preset.ID,
+    st.preset.Models)`, default marker) + custom input (prefilled with the preset default; `custom` requires
+    an id); when zero models are in scope the list is skipped and the custom input is shown directly, one
+    `PersistSettings` transaction at the end plus a `model_change` entry in the active branch of the
     current session (when a session is active); `finishLogin` API key rules: empty input → provider
     `APIKey` if non-empty (`AI_API_KEY` + delete `ARES_API_KEY`), else unchanged; `-` → deletes both
     `AI_API_KEY`/`ARES_API_KEY`; any other value → `AI_API_KEY` + delete alias; a `needsKey: false` provider
@@ -370,7 +389,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   preset_id, providers: [{id, name, api, base_url (MaskURL), default_model, needs_key, has_key
   (Provider.APIKey != ""; keys are never returned), models: [{id, desc}]}], models_error?}` — `preset_id` is
   `providers.MatchIn(list, snap.roleProvider, snap.roleBaseURL).ID` or `""` when unmatched; the picker list
-  comes from `providers.Load(settingsDir)`, skipping `custom` and empty `BaseURL`; on a `Load` error it
+  comes from `providers.Load(settingsDir)`, skipping `custom` and empty `BaseURL`; each provider's `models` is
+  filtered by `providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)` (order preserved; the provider entry
+  stays even when the filtered list is empty); on a `Load` error it
   falls back to `providers.Presets()` and sets `models_error` (`web.error.modelsLoad` with masked/redacted
   error text).
   `updateSettings` (`POST`): body optional pointers `preset`/`provider`/`model`/`base_url`/
@@ -541,7 +562,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `parallel` (default) | `sequential`, unknown/empty → `parallel`;
   `SteeringMode`/`FollowUpMode` from `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE` normalized by
   `NormalizeQueuePollMode`: `one-at-a-time` (default) | `all`, unknown/empty → `one-at-a-time`, constants
-  `QueuePollOneAtATime`/`QueuePollAll`),
+  `QueuePollOneAtATime`/`QueuePollAll`), `ScopedModels` from `ARES_SCOPED_MODELS` via `ParseScopedModels`
+  (comma split, trim, drop empty, case-insensitive dedupe keeping the first spelling; empty → nil),
   ARES root and sources dir lookup. `SrcDir(env)` = `ARES_SRC_DIR` → `<settings dir>/src`
   (`ARES_HOME`/`~/.ares` + `/src`) → `.ares/src`. `ResolveRootDir(env)` order: walk up from cwd for `go.mod`
   with `module ares`; else walk up from the executable dir (binary in `bin/`); else the sources dir
@@ -597,7 +619,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `custom` always last; `name` defaults to id, `api` → `openai`, `needsKey` defaults to `true`, fields
   trimmed). `apiKey` is interpolated at load via `interpolateAPIKey`: `$NAME`/`${NAME}`
   (`[A-Za-z_][A-Za-z0-9_]*`) from the process env (`os.Getenv`; missing → empty), `$$` → literal `$`,
-  malformed `${…}`/`$1`/lone `$` kept as-is. Lookup data only, not a live model catalog.
+  malformed `${…}`/`$1`/lone `$` kept as-is. Lookup data only, not a live model catalog. Scoped models:
+  `matchWild(pattern, s)` (`*` — any runes including `/`, `?` — one rune, case-insensitive),
+  `InScope(patterns, providerID, modelID)` (empty/all-empty patterns → true; a pattern with `/` is matched
+  against `<providerID>/<modelID>`, without `/` against `modelID` only), `FilterModels(patterns, providerID,
+  models)` (keeps order, returns a fresh slice or nil).
 - `internal/roles/` — configurable roles: built-in defaults (tools, prompts, delegation), `roles.json`
   loading/merging/validation, per-role tool selection, default system prompts (EN primary, RU translation;
   custom `system_prompt` is never translated) + runtime context block. `RoleConfig.ToolsRestricted` is an
@@ -898,7 +924,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 
 
 ## TUI, web, doctor, Go SDK
-- TUI (`ares`, `ares tui [--line] [--theme dark|light|mono] [--resume] [--tools <list>] [--session-dir <dir>]`):
+- TUI (`ares`, `ares tui [--line] [--theme dark|light|mono] [--resume] [--tools <list>] [--session-dir <dir>]
+  [--models <list>]`):
   primary-role chat using the existing file
   storage and `app.PrepareRun` (first message of a new session creates a manual task, links it, auto-attaches
   projects by workspace). Commands `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>]
@@ -923,8 +950,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `--resume` (`Options.Resume`): in fullscreen mode `runFullscreen` calls `cmdResume()` before the first
   `draw()` (the `/resume` picker dialog; no sessions → the same empty picker, nothing selected/started
   automatically); in line mode `runLine(..., resume)` prints the session list (`FormatSessions`) and the
-  `tui.resume.lineHint` before the first prompt (same output as `/resume`). `--tools`/`--session-dir` are
-  passed through `Options.Tools`/`Options.SessionsDir` to `app.New`.
+  `tui.resume.lineHint` before the first prompt (same output as `/resume`). `--tools`/`--session-dir`/`--models`
+  are passed through `Options.Tools`/`Options.SessionsDir`/`Options.ScopedModels` to `app.New`.
   - Settings/models/providers menu (fullscreen, `menu.go`; details in the Layout bullet above): all mutations
     go through `app.Runtime.PersistSettings` — validated config/roles, env updated with rollback, SQLite DB
     written in one transaction, then `Config`/`Roles`/`Primary` reassigned (NewAgentSystem is built per turn
@@ -933,8 +960,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     LLM timeout, context window, compaction reserve/keep tokens (positive ints), queue mode. URL input in
     `/settings` and `/login` uses `validHTTPURL` (http/https scheme + non-empty host) and is shown masked;
     `a.addError` masks URLs (`security.MaskURLs`). Provider menus (`/model`, `/login`, settings model item)
-    use `providerList()`/`loadProviderList` over built-in presets + `models.json`; a load error shows the
-    localized `tui.providers.loadError` in the transcript and the menu falls back to built-in presets.
+    use `providerList()`/`loadProviderList` over built-in presets + `models.json` and apply the scope filter
+    `providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)` (the settings model item uses the same
+    `openModelPicker`; a load error shows the localized `tui.providers.loadError` in the transcript and the
+    menu falls back to built-in presets).
     `/model` args follow `resolveModelArg` on the loaded list (current provider model → `ARES_MODEL` only;
     `presetID/model` for a non-`custom` provider with a base URL → provider + base URL + model; empty rest →
     error; else `ARES_MODEL`; picker "custom…" uses `persistModelOnly`), a non-empty provider `Provider.APIKey`

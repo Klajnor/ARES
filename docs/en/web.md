@@ -3,14 +3,16 @@
 Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC](cli-rpc.md) · [Configuration](config.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
 
 - **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...
-  [--tools <list>] [--session-dir <dir>]` (default `http://127.0.0.1:5887`; local interface, no
-  authentication; `--tools`/`--session-dir` behave as in [cli-rpc.md](cli-rpc.md), "Extra flags"). Embedded SPA (`//go:embed`, no CDN, dark
+  [--tools <list>] [--session-dir <dir>] [--models <list>]` (default `http://127.0.0.1:5887`; local interface,
+  no authentication; `--tools`/`--session-dir`/`--models` behave as in [cli-rpc.md](cli-rpc.md), "Extra
+  flags"). Embedded SPA (`//go:embed`, no CDN, dark
   responsive theme, en/ru): session list with search (a sidebar field, 250 ms input debounce, request
   `GET /api/sessions?q=<text>`), session rows show the title, `role · id` and links (project, task id,
   workspaces count), session select/create, chat with SSE events (live `assistant_delta`, the final
   `assistant_text` replaces the accumulated text), read-only Knowledge and Projects panels. The sidebar also
   has a "Settings" panel (toggle button): the current `provider/model · thinking`, a provider select
   (built-in presets + `models.json`, without `custom` and empty base URLs), a model select (provider models
+  filtered by `ARES_SCOPED_MODELS`/`--models`, see [config.md](config.md) "Scoped model lists"
   + the current model + "Custom model…" with an id prompt) and a thinking select (not set / minimal / low /
   medium / high / xhigh / max); a change is applied immediately via `POST /api/settings` with the current session id, so
   `model_change`/`thinking_level_change` are recorded in its active branch. Choosing a provider only
@@ -47,7 +49,10 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `providers` is the picker list (built-in presets + `models.json`, without `custom` and providers with an
   empty base URL), items `{id, name, api, base_url (masked), default_model, needs_key, has_key,
   models: [{id, desc}]}` (`has_key` — whether the provider has a non-empty `apiKey` from `models.json`; API
-  keys themselves are never returned); when `models.json` fails to load the list falls back to built-in
+  keys themselves are never returned); `providers[].models` is filtered per provider by
+  `ARES_SCOPED_MODELS`/`--models` (`providers.FilterModels`), preserving order — provider entries stay even
+  when their filtered `models` list is empty; the settings panel model select reflects this filter, while an
+  explicit `model` in `POST /api/settings` is not restricted by the scope; when `models.json` fails to load the list falls back to built-in
   presets and `models_error` carries the localized error (secrets/URLs masked). `POST` accepts optional
   `preset`, `provider`, `model`, `base_url`, `reasoning_effort` (an omitted field stays unchanged) and
   optional `session_id`: at least one settings field is required (otherwise 400 `web.error.noFields`);

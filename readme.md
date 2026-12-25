@@ -44,8 +44,8 @@
   проверяет (read-only); роли настраиваются в `roles.json`.
 - **Провайдеры LLM**: OpenAI-совместимый API и Anthropic Messages API; пресеты (DeepSeek, OpenAI,
   Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, Ollama, LM Studio, custom) и свои
-  провайдеры/модели из `models.json`; уровни размышлений `minimal|low|medium|high|xhigh|max`; ключ API
-  опционален.
+  провайдеры/модели из `models.json`; уровни размышлений `minimal|low|medium|high|xhigh|max`; ограничение
+  предлагаемых списков моделей `ARES_SCOPED_MODELS`/`--models`; ключ API опционален.
 - **TUI**: полноэкранный (pi-style) и построчный режимы, меню настроек/моделей/входа, `/tree`, `/resume`,
   `/import`, `/copy`, `@file`-подсказки, `!<команда>`, двойной Esc, Ctrl+G, шаблоны промптов, skills.
 - **Веб-интерфейс**: локальный SPA-чат с SSE, поиск/переименование/удаление сессий, панель настроек
@@ -85,10 +85,10 @@ powershell -File scripts/release.ps1            # следующий тег ре
 ### Команды
 | Команда | Назначение |
 |---------|------------|
-| `ares` / `ares tui [--workspace <dir>] [--project <имя>]... [--line] [--theme dark\|light\|mono] [--resume] [--tools <list>] [--session-dir <dir>]` | TUI-чат (полноэкранный или построчный) |
-| `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]... [--tools <list>] [--session-dir <dir>]` | локальный веб-интерфейс (`127.0.0.1:5887`) |
-| `ares run "<задача>" [флаги]` | headless-прогон: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>`, `--project <имя>` (повторяемый), `--mode text\|json`, `--tools <list>`, `--session-dir <dir>` |
-| `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai\|anthropic] [--tools <list>] [--session-dir <dir>]` | JSONL RPC-режим (stdin/stdout) |
+| `ares` / `ares tui [--workspace <dir>] [--project <имя>]... [--line] [--theme dark\|light\|mono] [--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]` | TUI-чат (полноэкранный или построчный) |
+| `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` | локальный веб-интерфейс (`127.0.0.1:5887`) |
+| `ares run "<задача>" [флаги]` | headless-прогон: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>`, `--project <имя>` (повторяемый), `--mode text\|json`, `--tools <list>`, `--session-dir <dir>`, `--models <list>` |
+| `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai\|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` | JSONL RPC-режим (stdin/stdout) |
 | `ares sessions list\|show\|attach\|detach` | просмотр/привязка сессий (workspace, проект, задача) |
 | `ares projects add\|list\|show\|remove` | реестр проектов |
 | `ares favorites add\|remove\|list` | избранные каталоги |
@@ -110,7 +110,8 @@ powershell -File scripts/release.ps1            # следующий тег ре
 `ARES_PORT` (5887), `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`),
 `ARES_TOOL_EXECUTION` (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
 (`one-at-a-time`|`all`), `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`,
-`ARES_GO_DL_URL`, `ARES_GO_NO_PATH`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`.
+`ARES_GO_DL_URL`, `ARES_GO_NO_PATH`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_SCOPED_MODELS`
+(шаблоны моделей через запятую для ограничения списков выбора).
 
 Настройки хранятся в SQLite-базе `~/.ares/ares.db` (переопределяется `ARES_HOME`); переменные окружения
 процесса важнее базы; старый `.env` один раз импортируется в пустую базу. Полный список переменных,
@@ -170,8 +171,8 @@ English).
   verifies (read-only); roles are configured in `roles.json`.
 - **LLM providers**: OpenAI-compatible API and Anthropic Messages API; presets (DeepSeek, OpenAI,
   Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, Ollama, LM Studio, custom) and custom
-  providers/models from `models.json`; thinking levels `minimal|low|medium|high|xhigh|max`; the API key is
-  optional.
+  providers/models from `models.json`; thinking levels `minimal|low|medium|high|xhigh|max`; scoped model
+  lists via `ARES_SCOPED_MODELS`/`--models`; the API key is optional.
 - **TUI**: fullscreen (pi-style) and line modes, settings/model/login menus, `/tree`, `/resume`, `/import`,
   `/copy`, `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills.
 - **Web UI**: local SPA chat with SSE, session search/rename/delete, provider/model/thinking settings
@@ -211,10 +212,10 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 ### Commands
 | Command | Purpose |
 |---------|---------|
-| `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark\|light\|mono] [--resume] [--tools <list>] [--session-dir <dir>]` | TUI chat (fullscreen or line mode) |
-| `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>]` | local web UI (`127.0.0.1:5887`) |
-| `ares run "<task>" [flags]` | headless run: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>`, `--project <name>` (repeatable), `--mode text\|json`, `--tools <list>`, `--session-dir <dir>` |
-| `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai\|anthropic] [--tools <list>] [--session-dir <dir>]` | JSONL RPC mode (stdin/stdout) |
+| `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark\|light\|mono] [--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]` | TUI chat (fullscreen or line mode) |
+| `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` | local web UI (`127.0.0.1:5887`) |
+| `ares run "<task>" [flags]` | headless run: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>`, `--project <name>` (repeatable), `--mode text\|json`, `--tools <list>`, `--session-dir <dir>`, `--models <list>` |
+| `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai\|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` | JSONL RPC mode (stdin/stdout) |
 | `ares sessions list\|show\|attach\|detach` | view/link sessions (workspace, project, task) |
 | `ares projects add\|list\|show\|remove` | project registry |
 | `ares favorites add\|remove\|list` | favorite directories |
@@ -236,7 +237,8 @@ disables), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES
 (127.0.0.1), `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`), `ARES_TOOL_EXECUTION`
 (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE` (`one-at-a-time`|`all`),
 `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`, `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`,
-`ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`.
+`ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the
+offered model lists).
 
 Settings live in the SQLite DB `~/.ares/ares.db` (overridden by `ARES_HOME`); process env overrides the
 DB; a legacy `.env` is imported once into an empty DB. Full variable list, `models.json`, `roles.json`,

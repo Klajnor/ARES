@@ -177,7 +177,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 	var sessionID, modelFlag, providerFlag, workspaceFlag, taskFileFlag string
 	var nameFlag, forkID, sessionDirFlag string
 	var continueFlag, noSessionFlag, nameSet bool
-	var toolsFlag []string
+	var toolsFlag, modelsFlag []string
 	mode := "text"
 	projectFlags := []string{}
 	taskParts := []string{}
@@ -305,6 +305,22 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 				return fail(err.Error())
 			}
 			toolsFlag = list
+		case arg == "--models":
+			v, ok := needValue("--models")
+			if !ok {
+				return 1
+			}
+			list, err := parseModelsList(v)
+			if err != nil {
+				return fail(err.Error())
+			}
+			modelsFlag = list
+		case strings.HasPrefix(arg, "--models="):
+			list, err := parseModelsList(strings.TrimPrefix(arg, "--models="))
+			if err != nil {
+				return fail(err.Error())
+			}
+			modelsFlag = list
 		case arg == "--session-dir":
 			v, ok := needValue("--session-dir")
 			if !ok {
@@ -417,7 +433,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 	}
 	rt, primaryRole, err := buildRuntime(rootDir, settingsDir, runtimeParams{
 		Workspace: workspaceFlag, Projects: projectFlags, Model: modelFlag, Provider: providerFlag,
-		Tools: toolsFlag, SessionsDir: sessionDirFlag,
+		Tools: toolsFlag, ScopedModels: modelsFlag, SessionsDir: sessionDirFlag,
 		Stdin: os.Stdin, Stdout: wizardOut, Stderr: os.Stderr, Interactive: isTerminal(os.Stdin),
 	})
 	if err != nil {

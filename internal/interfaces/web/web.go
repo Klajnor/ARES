@@ -572,8 +572,9 @@ func (s *Server) settingsResponse(snap runtimeSnapshot) map[string]any {
 		if p.ID == "custom" || strings.TrimSpace(p.BaseURL) == "" {
 			continue
 		}
-		models := make([]map[string]string, 0, len(p.Models))
-		for _, m := range p.Models {
+		filtered := providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)
+		models := make([]map[string]string, 0, len(filtered))
+		for _, m := range filtered {
 			models = append(models, map[string]string{"id": m.ID, "desc": m.Desc})
 		}
 		outProviders = append(outProviders, map[string]any{

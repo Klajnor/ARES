@@ -86,9 +86,9 @@ powershell -File scripts/release.ps1            # следующий тег ре
 Флаги `run`: `--session <id>`, `--continue`, `--fork <id>`, `--name <title>`, `--no-session`,
 `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`, `--task-file <path>`, `--project <name>`
 (повторяемый), `--mode text|json` (`text` по умолчанию, `json` — события в JSONL-потоке), `--tools <list>`,
-`--session-dir <dir>`; значения флагов принимаются и как `--flag value`, и как `--flag=value`. `ares rpc
-[--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai|anthropic]
-[--tools <list>] [--session-dir <dir>]` — JSONL RPC-режим
+`--session-dir <dir>`, `--models <list>`; значения флагов принимаются и как `--flag value`, и как
+`--flag=value`. `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>]
+[--provider openai|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` — JSONL RPC-режим
 (`prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/
 `clone`/`fork`/`shutdown`; см. «RPC-режим (`ares rpc`)» ниже).
 Проекты: `ares projects add|list|show|remove`.
@@ -98,14 +98,15 @@ powershell -File scripts/release.ps1            # следующий тег ре
 `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
 `ares favorites add|remove|list [--json]`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]... [--line] [--theme dark|light|mono]
-[--resume] [--tools <list>] [--session-dir <dir>]`; веб: `ares web [--port <n>] [--host <h>]
-[--workspace <dir>] [--project <имя>]... [--tools <list>] [--session-dir <dir>]` (по умолчанию
-`127.0.0.1:5887`; локальный интерфейс без авторизации). См. «Дополнительные флаги: `--tools`,
-`--session-dir`, `--resume`» ниже.
+[--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]`; веб: `ares web [--port <n>] [--host <h>]
+[--workspace <dir>] [--project <имя>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` (по
+умолчанию `127.0.0.1:5887`; локальный интерфейс без авторизации). См. «Дополнительные флаги: `--tools`,
+`--session-dir`, `--models`, `--resume`» ниже.
 
 ### RPC-режим (`ares rpc`)
 `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai|anthropic]
-[--tools <list>] [--session-dir <dir>]` держит долгоживущий JSONL-протокол на stdin/stdout: запрос — один JSON-объект на строку
+[--tools <list>] [--session-dir <dir>] [--models <list>]` держит долгоживущий JSONL-протокол на
+stdin/stdout: запрос — один JSON-объект на строку
 (`{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}`),
 ответ — `{id?, type:"response", command, success, data?, error?}`; события агента идут отдельными
 JSON-строками. Новый `AgentSystem` создаётся на каждый `prompt`, поэтому `set_model`/`set_thinking_level`
@@ -180,7 +181,7 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   пустой `--task-file`) — ошибка `cli.error.taskRequired`. `--no-session` не создаёт задачу, поэтому
   `task_current`/проекты задачи в промпт не попадают.
 
-### Дополнительные флаги: `--tools`, `--session-dir`, `--resume`
+### Дополнительные флаги: `--tools`, `--session-dir`, `--models`, `--resume`
 
 Общие флаги `ares run`, `ares rpc`, `ares tui` и `ares web` (значения: `--flag value` или `--flag=value`):
 - `--tools <list>` — список имён зарегистрированных инструментов через запятую (принимаются встроенные,
@@ -209,6 +210,17 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   `--session-dir` (совпадают, только если этот каталог равен `<dataDir>/sessions`). Инструмент `usage_stats`
   следует за пользовательским каталогом сессий (читает сессии и usage через `ToolContext.SessionsDir`,
   который всегда равен абсолютному `--session-dir` или `<dataDir>/sessions`).
+- `--models <list>` — шаблоны ограничения моделей через запятую: правила списка те же, что у `--tools` (trim
+  вокруг элементов, пустое значение или пустой элемент, например `--models=`, `a,,b`, — ошибка
+  `cli.error.flagValue` с упоминанием `--models`; `--flag value` и `--flag=value` работают оба), плюс
+  дедупликация без учёта регистра с сохранением первого написания (`config.ParseScopedModels`; `--tools`
+  дедуплицирует с учётом регистра). Переопределяет `ARES_SCOPED_MODELS` для процесса (`Runtime.ScopedModelsOverride`,
+  нормализуется `config.ParseScopedModels`); override сохраняется после смены настроек (`PersistSettings`
+  применяет его заново, даже если `ARES_SCOPED_MODELS` изменился в базе/env). Ограничение действует только
+  на предлагаемые списки моделей (пикер `/model` в TUI, шаг модели в `/login`, список моделей в
+  веб-настройках); правила сопоставления и поведение — в [config.md](config.md) («Ограничение списков
+  моделей»). Явный выбор — `/model <arg>`, `--model`, модели ролей (`roles.json`/env) и ручной ввод «своя
+  модель…» — не ограничивается.
 - `ares tui --resume` (только TUI) — сразу при старте открыть выбор сессии: в полноэкранном режиме до первой
   отрисовки открывается пикер `/resume` (без сессий — тот же пустой пикер, что у `/resume`); в построчном
   режиме до первого приглашения печатаются список сессий и подсказка `/resume`; автоматически никакая

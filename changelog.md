@@ -5,6 +5,82 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Ограничение списков моделей (`ARES_SCOPED_MODELS`, `--models`)
+## 2026-12-25 — Scoped model lists (`ARES_SCOPED_MODELS`, `--models`)
+
+### Русский
+- **Шаблоны ограничения моделей** (`internal/providers/providers.go`, `internal/config/config.go`):
+  `ARES_SCOPED_MODELS` — шаблоны через запятую (`config.ParseScopedModels`: trim, пустые отбрасываются,
+  дубли удаляются без учёта регистра с сохранением первого написания; пусто — все модели). Сопоставление
+  `providers.InScope`/`matchWild`: без учёта регистра, `*` — любые руны включая `/`, `?` — одна руна;
+  шаблон с `/` сверяется с `providerID/modelID` (id пресета или провайдера из `models.json`; для моделей с
+  `/` в id, например OpenRouter, нужны `openrouter/*` или полный путь), без `/` — только с id модели.
+  `providers.FilterModels` сохраняет порядок и возвращает новый срез (nil при отсутствии совпадений).
+- **Флаг `--models <list>`** (`internal/cli/modes.go` `parseModelsList`, `cli.go`/`stage2.go`/`rpc.go`,
+  `internal/app/app.go`): для `run`/`tui`/`web`/`rpc` — `--models value` и `--models=value`, та же
+  грамматика, что у `--tools`, пустой список/элемент → `cli.error.flagValue` (`--models`). Переопределяет
+  `ARES_SCOPED_MODELS` для процесса (`Options.ScopedModels` → `Runtime.ScopedModelsOverride`) и сохраняется
+  после смены настроек (`PersistSettings` применяет override заново). Обновлены usage/help и
+  `cli.tui.usage` (EN+RU).
+- **Ограничение только предлагаемых списков**: пикер `/model` и `/settings` в TUI (`menu.go`
+  `openModelPicker`: каждый провайдер фильтруется `FilterModels`; провайдер без моделей в scope не даёт
+  строк пресетов; строка текущей модели сохраняется без дубля; «своя модель…» всегда), шаг модели в
+  `/login` (фильтр по id пресета; при нуле моделей — сразу ввод id с моделью по умолчанию) и `GET
+  /api/settings` в вебе (`providers[].models` фильтруется по провайдеру; записи провайдеров остаются даже с
+  пустым списком) — список моделей в панели настроек отражает фильтр. Явный выбор (`/model <arg>`,
+  `--model`, модели ролей, ручной ввод «своя модель…», `model` в `POST /api/settings`) не ограничивается.
+- **i18n/справка**: обновлены `cli.help`, usage `tui`/`rpc`/`web`, `.env.example`.
+- **Тесты**: `internal/providers/scope_test.go` (`TestInScope`, `TestFilterModels`),
+  `internal/config/config_test.go` (`TestParseScopedModels`, `TestLoadConfigScopedModels`),
+  `internal/app/scoped_models_test.go` (`TestRuntimeScopedModelsOverrideAndEnv`,
+  `TestRuntimeScopedModelsPersistSettings`), `internal/cli/scoped_test.go` (`TestParseModelsList`,
+  `TestRunScopedModelsFlag`, `TestRunScopedModelsFlagErrors`, `TestParseWebArgsScopedModels`,
+  `TestRPCExtraFlagsScopedModels`, `TestTUIExtraFlagsScopedModelsErrors`),
+  `internal/interfaces/tui/scoped_models_test.go` (`TestScopedModelPicker`, `TestScopedLoginModelList`,
+  `TestScopedExplicitModelArgStillAllowed`), web `TestSettingsScopedModels`.
+- **Документация**: `docs/en|ru/config.md` (раздел «Ограничение списков моделей»), `docs/en|ru/cli-rpc.md`
+  (флаг `--models`, usage/сводки флагов), `docs/en|ru/tui.md` (пикер `/model`, `/login`, `--models`),
+  `docs/en|ru/web.md` (`GET /api/settings`, панель настроек, `--models`), `docs/en/architecture.md`,
+  `docs/en/agent.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md` (строка команд).
+
+### English
+- **Model scope patterns** (`internal/providers/providers.go`, `internal/config/config.go`):
+  `ARES_SCOPED_MODELS` — comma-separated patterns (`config.ParseScopedModels`: trim, empty items dropped,
+  duplicates removed case-insensitively keeping the first spelling; empty → all models). Matching
+  `providers.InScope`/`matchWild`: case-insensitive, `*` — any runes including `/`, `?` — one rune; a pattern
+  with `/` is matched against `providerID/modelID` (preset id or `models.json` provider id; model ids with
+  `/`, like OpenRouter's, need `openrouter/*` or the full path), without `/` — against the model id only.
+  `providers.FilterModels` preserves order and returns a fresh slice (nil when nothing matches).
+- **`--models <list>` flag** (`internal/cli/modes.go` `parseModelsList`, `cli.go`/`stage2.go`/`rpc.go`,
+  `internal/app/app.go`): for `run`/`tui`/`web`/`rpc` — `--models value` and `--models=value`, the same
+  grammar as `--tools`, an empty value/item → `cli.error.flagValue` (`--models`). It overrides
+  `ARES_SCOPED_MODELS` for the process (`Options.ScopedModels` → `Runtime.ScopedModelsOverride`) and survives
+  settings changes (`PersistSettings` re-applies the override). Usage/help and `cli.tui.usage` updated
+  (EN+RU).
+- **Scope limits only the offered lists**: the TUI `/model` and `/settings` picker (`menu.go`
+  `openModelPicker`: each provider is filtered by `FilterModels`; a provider with no in-scope models gives no
+  preset rows; the current model row is kept without a duplicate; "custom…" is always present), the `/login`
+  model step (filtered by preset id; zero models → straight to the id input prefilled with the default
+  model) and web `GET /api/settings` (`providers[].models` filtered per provider; provider entries stay even
+  with an empty list) — the settings panel model list reflects the filter. Explicit selection
+  (`/model <arg>`, `--model`, role models, the custom model input, `model` in `POST /api/settings`) is not
+  restricted.
+- **i18n/help**: `cli.help`, `tui`/`rpc`/`web` usage, `.env.example` updated.
+- **Tests**: `internal/providers/scope_test.go` (`TestInScope`, `TestFilterModels`),
+  `internal/config/config_test.go` (`TestParseScopedModels`, `TestLoadConfigScopedModels`),
+  `internal/app/scoped_models_test.go` (`TestRuntimeScopedModelsOverrideAndEnv`,
+  `TestRuntimeScopedModelsPersistSettings`), `internal/cli/scoped_test.go` (`TestParseModelsList`,
+  `TestRunScopedModelsFlag`, `TestRunScopedModelsFlagErrors`, `TestParseWebArgsScopedModels`,
+  `TestRPCExtraFlagsScopedModels`, `TestTUIExtraFlagsScopedModelsErrors`),
+  `internal/interfaces/tui/scoped_models_test.go` (`TestScopedModelPicker`, `TestScopedLoginModelList`,
+  `TestScopedExplicitModelArgStillAllowed`), web `TestSettingsScopedModels`.
+- **Docs**: `docs/en|ru/config.md` ("Scoped model lists" section), `docs/en|ru/cli-rpc.md` (`--models` flag,
+  usage/flag summaries), `docs/en|ru/tui.md` (`/model` picker, `/login`, `--models`),
+  `docs/en|ru/web.md` (`GET /api/settings`, settings panel, `--models`), `docs/en/architecture.md`,
+  `docs/en/agent.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md` (Commands line).
+
+---
+
 ## 2026-12-25 — CLI: флаги `--tools`, `--session-dir`, `--resume`
 ## 2026-12-25 — CLI: `--tools`, `--session-dir`, `--resume` flags
 
