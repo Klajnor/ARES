@@ -54,7 +54,8 @@
   формата сессий Pi) и копирование `/copy` (в АРЭС — последний ответ ассистента в системный буфер обмена)
   и контекстные файлы `AGENTS.md` из workspace в системном промпте.
 - Всё остальное в АРЭС — собственное: роли и делегирование (`roles.json`), задачи и проекты, хранилище
-  знаний, самообновление/ветки эволюции, интеграции, веб-интерфейс, настройка Go SDK/проверка готовности
+  знаний, самообновление/ветки эволюции, интеграции, веб-интерфейс (поиск/переименование/удаление сессий,
+  панель настроек провайдера/модели/размышлений), настройка Go SDK/проверка готовности
   пересборки, пробные сборки.
 - Честно о не портированном из Pi: расширения/пакеты, MCP, OAuth-вход по подписке (вход в АРЭС — только по
   API-ключу; пресеты провайдеров и `models.json` — справочные данные, без OAuth-потоков; `/login` — мастер
@@ -298,7 +299,23 @@
   задержка ввода 250 мс, запрос `GET /api/sessions?q=<текст>`), строки сессии показывают заголовок,
   `роль · id` и связи (проект, id задачи, число workspaces), выбор/создание сессии, чат с SSE-событиями
   (живой вывод по `assistant_delta`, финальный `assistant_text` заменяет накопленный текст), read-only
-  панели Knowledge и Projects. Шапка чата показывает `заголовок · id · роль`, кнопки «Переименовать»
+  панели Knowledge и Projects. В сайдбаре есть панель «Настройки» (кнопка-переключатель): текущие
+  `провайдер/модель · размышления`, выбор провайдера (встроенные пресеты + `models.json`, без `custom` и
+  пустого base URL), модели (модели провайдера + текущая модель + «Своя модель…» с вводом id) и уровня
+  размышлений (не задано / low / medium / high); изменение применяется сразу через `POST /api/settings` с
+  id текущей сессии, поэтому в её активную ветку пишутся `model_change`/`thinking_level_change`. Выбор
+  провайдера только обновляет список моделей (сохранение — при выборе модели); текущий провайдер
+  определяется по `preset_id` (при отсутствии совпадения — по API и маскированному `base_url`). Если
+  текущий эндпоинт не совпал ни с одним пресетом (`preset_id` пуст) и провайдера в селекте вручную не
+  меняли, выбор модели (включая «Своя модель…») отправляет только `{model}` — сервер сохраняет текущие
+  provider/base_url, поэтому свой endpoint не переключается на пресет незаметно; иначе (эндпоинт совпал с
+  пресетом или провайдер выбран вручную) отправляется `{preset: <id>, model}` — провайдера и base URL
+  резолвит сервер, замаскированный URL обратно не передаётся, а пресет применяется только при явном
+  выборе провайдера (или когда эндпоинт уже совпадал с пресетом);
+  `apiKey` из `models.json` через веб-настройки не применяется и не сохраняется. Пока идёт ход,
+  селекты и кнопка настроек отключены; при ошибке `models.json` показывается `models_error`, а встроенные
+  пресеты продолжают работать.
+  Шапка чата показывает `заголовок · id · роль`, кнопки «Переименовать»
   (окно ввода с текущим заголовком → `PATCH /api/sessions/:id {title}`: меняется только заголовок сессии,
   сообщения сохраняются; отмена/пустой ввод — без запроса, ошибки — в баре ошибок) и «Удалить»
   (подтверждение → `DELETE /api/sessions/:id`, каскадно удаляет субагентские сессии; текущий выбор,
@@ -314,7 +331,38 @@
   пустой/пробельный заголовок → 400, секреты редактируются
   (`security.Redact`), обрезка до 200 рун, невалидный JSON → 400, неизвестная сессия → 404, тело больше
   1 МБ → 413; меняются только заголовок и `updated_at`, сообщения/записи сохраняются. Неверный метод →
-  405 с `Allow` (`GET, PATCH, DELETE` у `/api/sessions/:id`). Security-заголовки (`nosniff`,
+  405 с `Allow` (`GET, PATCH, DELETE` у `/api/sessions/:id`). `/api/settings`: `GET` возвращает
+  `{provider, model, base_url (маскируется MaskURL), reasoning_effort, primary, preset_id, providers,
+  models_error?}`; `preset_id` — id совпавшего пресета из загруженного списка по разрешённым
+  провайдеру/base URL основной роли (`providers.MatchIn`; `""`, если совпадения нет);
+  `providers` — список для пикера (встроенные пресеты + `models.json`, без `custom` и провайдеров с пустым
+  base URL), элементы `{id, name, api, base_url (маскируется), default_model, needs_key, has_key,
+  models: [{id, desc}]}` (`has_key` — есть ли непустой `apiKey` провайдера из `models.json`; сами
+  API-ключи никогда не возвращаются); при ошибке загрузки `models.json` список строится из встроенных
+  пресетов, а в `models_error` — локализованная ошибка (секреты/URL маскируются). `POST` принимает
+  опциональные `preset`, `provider`, `model`, `base_url`, `reasoning_effort` (отсутствующее поле не
+  меняется) и опциональный `session_id`: нужно хотя бы одно поле настроек (иначе 400
+  `web.error.noFields`); `preset` — id провайдера из списка `providers` (trim, без учёта регистра; `custom`
+  и пустой base URL не допускаются; неизвестный → 400 `web.error.preset`) — задаёт значения по умолчанию
+  для `ARES_PROVIDER` (API пресета) и `ARES_BASE_URL`, при этом явные `provider`/`base_url` важнее;
+  `apiKey` пресета из `models.json` веб-настройками не применяется и не сохраняется; `model` — trim
+  непустой (иначе 400); `provider` — `openai`|`anthropic` (trim, без учёта регистра; иначе 400);
+  `base_url` — валидный http(s)-URL с хостом (trim, концевые `/` убираются) или `""` (удаляет
+  `ARES_BASE_URL`; иначе 400); `reasoning_effort` — `low`|`medium`|`high` (trim, без учёта регистра) или
+  `off`/`none`/`unset`/`""` (удаляет `ARES_REASONING_EFFORT`; иначе 400), невалидный JSON → 400, тело
+  больше 1 МБ → 413; неизвестный `session_id` → 404 (`web.error.sessionNotFound`). Валидация и проверка
+  сессии выполняются до проверки занятости. Пока выполняется ход, запись отклоняется с 409
+  `web.error.busy` (`GET /api/settings` во время хода разрешён); сохранение идёт через `PersistSettings`
+  одним вызовом, после чего при указанной сессии в её активную ветку пишутся `model_change` (если
+  менялись preset/provider/model/base_url; провайдер и base URL — разрешённые значения основной роли, как в
+  RPC `set_model`; если `model` не передан, `ARES_MODEL` не пишется вовсе, а запись `model_change` берёт
+  разрешённую модель основной роли `Roles.PrimaryRole()`, а не глобальную) и/или `thinking_level_change`
+  (пустой уровень при снятии); если запись в сессию не удалась — 500, глобальные настройки уже сохранены
+  и не откатываются. Ответ `POST` — та же форма, что у `GET`. Неверный метод → 405 с `Allow: GET, POST`.
+  Снимок изменяемых полей рантайма (`runtimeSnapshot` под `settingsMu`: конфиг, primary, workspace,
+  разрешённые провайдер/base URL/модель основной роли) используется также для путей knowledge, создания
+  сессии и проверки роли в ходе, поэтому эти чтения не гоняются с записью настроек.
+  Security-заголовки (`nosniff`,
   `X-Frame-Options`, CSP `default-src 'self'`). Корректная остановка по Ctrl+C/SIGTERM; обрыв клиента
   отменяет ход, но не роняет сервер.
 - **Диагностика, пересборка и Go SDK**: `ares doctor [--json]` (Go SDK с полями `found`/`suitable`/`required`,
@@ -1019,7 +1067,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   ARES's own JSONL export format, not Pi's own session format) and copy `/copy` (in ARES — the last
   assistant message to the system clipboard), and workspace context files (`AGENTS.md` in the system prompt).
 - Everything else in ARES is ARES's own: roles and delegation (`roles.json`), tasks and projects, the
-  knowledge store, self-update/evolution branches, integrations, the web UI, Go SDK setup/rebuild
+  knowledge store, self-update/evolution branches, integrations, the web UI (session search/rename/delete,
+  provider/model/thinking settings panel), Go SDK setup/rebuild
   readiness, trial builds.
 - Honestly, what is NOT ported from Pi yet: extensions/packages, MCP, subscription OAuth login (ARES signs
   in with an API key only; provider presets and `models.json` are lookup data, no OAuth flows; `/login` is an
@@ -1259,7 +1308,23 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   responsive theme, en/ru): session list with search (a sidebar field, 250 ms input debounce, request
   `GET /api/sessions?q=<text>`), session rows show the title, `role · id` and links (project, task id,
   workspaces count), session select/create, chat with SSE events (live `assistant_delta`, the final
-  `assistant_text` replaces the accumulated text), read-only Knowledge and Projects panels. The chat header
+  `assistant_text` replaces the accumulated text), read-only Knowledge and Projects panels. The sidebar also
+  has a "Settings" panel (toggle button): the current `provider/model · thinking`, a provider select
+  (built-in presets + `models.json`, without `custom` and empty base URLs), a model select (provider models
+  + the current model + "Custom model…" with an id prompt) and a thinking select (not set / low / medium /
+  high); a change is applied immediately via `POST /api/settings` with the current session id, so
+  `model_change`/`thinking_level_change` are recorded in its active branch. Choosing a provider only
+  refreshes the model list (saving happens when a model is chosen); the current provider is determined by
+  `preset_id` (falling back to the API plus the masked `base_url`). If the current endpoint matches no preset
+  (`preset_id` is empty) and the provider was not changed manually in the select, choosing a model
+  (including "Custom model…") sends only `{model}` — the server keeps the current provider/base_url, so a
+  custom endpoint is not silently switched to a preset; otherwise (the endpoint matched a preset or the
+  provider was selected explicitly) it sends `{preset: <id>, model}` — the server resolves the provider and
+  base URL, no masked URL goes back, and a preset is applied only on an explicit provider choice (or when
+  the endpoint already matched a preset); a `models.json` `apiKey` is never applied or
+  saved by web settings. While a turn is running,
+  the selects and the settings toggle are disabled; when `models.json` fails to load, `models_error` is
+  shown and built-in presets keep working. The chat header
   shows `title · id · role`, the "Rename" button (an input dialog prefilled with the current title →
   `PATCH /api/sessions/:id {title}`: only the session title changes, messages are preserved; cancel/empty
   input sends no request, errors go to the error bar) and the "Delete" button (confirmation →
@@ -1275,7 +1340,38 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   `{title}` and returns `{session}`: trim, an empty/whitespace title → 400,
   secrets redacted (`security.Redact`), cut to 200 runes, bad JSON → 400, unknown session → 404, a body over
   1 MB → 413; only the title and `updated_at` change, messages/entries are preserved. A wrong method → 405
-  with `Allow` (`GET, PATCH, DELETE` for `/api/sessions/:id`). Security headers (`nosniff`,
+  with `Allow` (`GET, PATCH, DELETE` for `/api/sessions/:id`). `/api/settings`: `GET` returns
+  `{provider, model, base_url (masked by MaskURL), reasoning_effort, primary, preset_id, providers,
+  models_error?}`; `preset_id` is the id of the matched preset from the loaded list for the resolved
+  primary-role provider/base URL (`providers.MatchIn`; `""` when unmatched);
+  `providers` is the picker list (built-in presets + `models.json`, without `custom` and providers with an
+  empty base URL), items `{id, name, api, base_url (masked), default_model, needs_key, has_key,
+  models: [{id, desc}]}` (`has_key` — whether the provider has a non-empty `apiKey` from `models.json`; API
+  keys themselves are never returned); when `models.json` fails to load the list falls back to built-in
+  presets and `models_error` carries the localized error (secrets/URLs masked). `POST` accepts optional
+  `preset`, `provider`, `model`, `base_url`, `reasoning_effort` (an omitted field stays unchanged) and
+  optional `session_id`: at least one settings field is required (otherwise 400 `web.error.noFields`);
+  `preset` — a provider id from the `providers` list (trimmed, case-insensitive; `custom` and an empty base
+  URL are not allowed; unknown → 400 `web.error.preset`) — supplies defaults for `ARES_PROVIDER` (the
+  preset API) and `ARES_BASE_URL`, while explicit `provider`/`base_url` win; a `models.json` preset `apiKey`
+  is never applied or saved by web settings; `model` —
+  trimmed, non-empty (otherwise 400); `provider` — `openai`|`anthropic` (trimmed, case-insensitive;
+  otherwise 400); `base_url` — a valid http(s) URL with a host (trimmed, trailing `/` stripped) or `""`
+  (deletes `ARES_BASE_URL`; otherwise 400); `reasoning_effort` — `low`|`medium`|`high` (trimmed,
+  case-insensitive) or `off`/`none`/`unset`/`""` (deletes `ARES_REASONING_EFFORT`; otherwise 400), bad JSON
+  → 400, a body over 1 MB → 413; an unknown `session_id` → 404 (`web.error.sessionNotFound`). Validation
+  and the session lookup run before the busy check. While a turn is running, a write is rejected with 409
+  `web.error.busy` (`GET /api/settings` is allowed during a turn); saving goes through `PersistSettings` in
+  one call, then, when a session is given, `model_change` (if preset/provider/model/base_url changed;
+  provider and base URL are the resolved primary-role values, like RPC `set_model`; when `model` is omitted,
+  `ARES_MODEL` is not written at all and the `model_change` entry takes the resolved primary-role model
+  `Roles.PrimaryRole()` rather than the global one) and/or `thinking_level_change` (an empty level when
+  unset) are appended to its active branch; if the session entry write fails — 500, the global settings stay
+  saved and are not rolled back. The `POST` response has the same shape as `GET`. A wrong method → 405 with
+  `Allow: GET, POST`. The mutable runtime fields are read through a `runtimeSnapshot` under `settingsMu`
+  (config, primary, workspace, resolved primary-role provider/base URL/model), also used by the knowledge
+  paths, session creation and the in-turn role check, so those reads do not race with settings writes.
+  Security headers (`nosniff`,
   `X-Frame-Options`, CSP `default-src 'self'`). Graceful shutdown on Ctrl+C/SIGTERM; client disconnect
   cancels the turn without crashing the server.
 - **Diagnostics, rebuild and Go SDK**: `ares doctor [--json]` (Go SDK with `found`/`suitable`/`required`,

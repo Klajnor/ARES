@@ -15,6 +15,18 @@
     <div class="section-title" id="sessions-title"></div>
     <div id="session-list" class="list"></div>
     <div class="panel">
+      <button id="toggle-settings" class="btn panel-toggle"></button>
+      <div id="settings-panel" class="panel-body hidden">
+        <div id="settings-current" class="sub"></div>
+        <label id="settings-provider-label" for="settings-provider"></label>
+        <select id="settings-provider"></select>
+        <label id="settings-model-label" for="settings-model"></label>
+        <select id="settings-model"></select>
+        <label id="settings-thinking-label" for="settings-thinking"></label>
+        <select id="settings-thinking"></select>
+      </div>
+    </div>
+    <div class="panel">
       <button id="toggle-knowledge" class="btn panel-toggle"></button>
       <div id="knowledge-list" class="list hidden"></div>
       <div id="knowledge-content" class="note hidden"></div>

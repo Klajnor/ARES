@@ -17,8 +17,10 @@ import (
 
 	"ares/internal/agent"
 	"ares/internal/app"
+	"ares/internal/config"
 	"ares/internal/knowledge"
 	"ares/internal/llm"
+	"ares/internal/settings"
 	"ares/internal/storage"
 )
 
@@ -98,6 +100,29 @@ func newTestEnv(t *testing.T, lang string, scripts map[agent.RoleName][]fakeStep
 
 func newTestEnvWithFactory(t *testing.T, lang string, factory func(agent.RoleName, string) agent.LlmLike) *testEnv {
 	t.Helper()
+	return newTestEnvWithFactoryVars(t, lang, factory, nil)
+}
+
+// newTestEnvWithVars — как newTestEnv, но с переопределением env (пустое значение удаляет ключ).
+func newTestEnvWithVars(t *testing.T, lang string, scripts map[agent.RoleName][]fakeStep, vars map[string]string) *testEnv {
+	t.Helper()
+	calls := 0
+	var mu sync.Mutex
+	idx := map[agent.RoleName]*int{}
+	factory := func(role agent.RoleName, model string) agent.LlmLike {
+		if idx[role] == nil {
+			i := 0
+			idx[role] = &i
+		}
+		return &scriptedLLM{role: role, steps: scripts[role], idx: idx[role], mu: &mu, called: &calls}
+	}
+	env := newTestEnvWithFactoryVars(t, lang, factory, vars)
+	env.calls = &calls
+	return env
+}
+
+func newTestEnvWithFactoryVars(t *testing.T, lang string, factory func(agent.RoleName, string) agent.LlmLike, vars map[string]string) *testEnv {
+	t.Helper()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -116,6 +141,13 @@ func newTestEnvWithFactory(t *testing.T, lang string, factory func(agent.RoleNam
 		"ARES_MODEL":     "test-model",
 		"ARES_BASE_URL":  "http://127.0.0.1:1",
 		"ARES_MAX_STEPS": "10",
+	}
+	for k, v := range vars {
+		if v == "" {
+			delete(env, k)
+		} else {
+			env[k] = v
+		}
 	}
 	rt, err := app.New(app.Options{RootDir: root, Workspace: ws, Env: env, LLMFactory: factory})
 	if err != nil {
@@ -202,7 +234,7 @@ func TestStaticHealthAndTraversal(t *testing.T) {
 	if !strings.Contains(string(body), "/app.js") || !strings.Contains(string(body), `id="messages"`) {
 		t.Errorf("index.html неожиданный: %s", body)
 	}
-	for _, marker := range []string{`id="session-search"`, `aria-label="Search sessions"`, `id="chat-actions"`, `id="chat-meta"`, `id="rename-session"`, `id="delete-session"`, `id="chat-header-text"`} {
+	for _, marker := range []string{`id="session-search"`, `aria-label="Search sessions"`, `id="chat-actions"`, `id="chat-meta"`, `id="rename-session"`, `id="delete-session"`, `id="chat-header-text"`, `id="toggle-settings"`, `id="settings-panel"`, `id="settings-provider"`, `id="settings-model"`, `id="settings-thinking"`, `id="settings-current"`} {
 		if !strings.Contains(string(body), marker) {
 			t.Errorf("index.html должен содержать %s", marker)
 		}
@@ -236,6 +268,10 @@ func TestStaticHealthAndTraversal(t *testing.T) {
 				"window.prompt", "window.confirm", "Переименовать", "Поиск по сессиям", "Удалить",
 				"noSearchResults", "No sessions match the search.", "Нет сессий по запросу.",
 				"aria-label", "rename-session\").disabled", "delete-session\").disabled",
+				"/api/settings", "loadSettings", "saveSettings", "Настройки", "Провайдер", "Модель",
+				"Размышления", "customModel", "thinkingUnset", "settings-provider", "settings-model",
+				"settings-thinking", "settings-current", "preset_id", "payload.preset = provider.id",
+				"settingsProviderTouched", `state.settings.preset_id === ""`,
 			} {
 				if !strings.Contains(string(data), marker) {
 					t.Errorf("app.js должен содержать %q", marker)
@@ -1048,6 +1084,633 @@ func TestCreateSessionTitleRedactedAndLimited(t *testing.T) {
 	}
 }
 
+func writeSettingsFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func settingsDBValue(t *testing.T, settingsDir, key string) (string, bool) {
+	t.Helper()
+	db, err := settings.Open(config.SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatalf("settings.Open: %v", err)
+	}
+	defer db.Close()
+	v, ok, err := db.Get(key)
+	if err != nil {
+		t.Fatalf("settings.Get(%q): %v", key, err)
+	}
+	return v, ok
+}
+
+func newSettingsServer(t *testing.T) (*testEnv, *httptest.Server) {
+	t.Helper()
+	t.Setenv("ARES_MODEL", "test-model")
+	t.Setenv("ARES_PROVIDER", "openai")
+	t.Setenv("ARES_BASE_URL", "")
+	t.Setenv("ARES_REASONING_EFFORT", "")
+	env := newTestEnv(t, "en", defaultScripts())
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	t.Cleanup(srv.Close)
+	return env, srv
+}
+
+func TestSettingsGetAPI(t *testing.T) {
+	env := newTestEnv(t, "en", defaultScripts())
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+
+	resp, body := doJSON(t, http.MethodGet, srv.URL+"/api/settings", nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("GET /api/settings = %d %v", resp.StatusCode, body)
+	}
+	if body["provider"] != "openai" || body["model"] != "test-model" || body["base_url"] != "http://127.0.0.1:1" ||
+		body["reasoning_effort"] != "" || body["primary"] != "orchestrator" {
+		t.Errorf("settings = %v", body)
+	}
+	if pid, ok := body["preset_id"].(string); !ok || pid != "" {
+		t.Errorf("preset_id = %v, want empty for unmatched base URL", body["preset_id"])
+	}
+	if _, ok := body["models_error"]; ok {
+		t.Errorf("models_error unexpected: %v", body["models_error"])
+	}
+	provs, ok := body["providers"].([]any)
+	if !ok || len(provs) == 0 {
+		t.Fatalf("providers = %v", body["providers"])
+	}
+	seen := map[string]bool{}
+	for _, item := range provs {
+		p, _ := item.(map[string]any)
+		id, _ := p["id"].(string)
+		seen[id] = true
+		if id == "custom" || p["base_url"] == "" {
+			t.Errorf("provider %q must not be in picker list: %v", id, p)
+		}
+		for _, key := range []string{"id", "name", "api", "base_url", "default_model", "needs_key", "has_key", "models"} {
+			if _, ok := p[key]; !ok {
+				t.Errorf("provider %q missing %q", id, key)
+			}
+		}
+		for _, bad := range []string{"apiKey", "api_key"} {
+			if _, ok := p[bad]; ok {
+				t.Errorf("provider %q exposes %q", id, bad)
+			}
+		}
+	}
+	for _, id := range []string{"deepseek", "openai", "anthropic", "ollama", "lmstudio"} {
+		if !seen[id] {
+			t.Errorf("providers missing %q", id)
+		}
+	}
+	if seen["custom"] {
+		t.Error("custom provider must be excluded")
+	}
+
+	// models.json: has_key + masked base_url + модели, секреты не утекают.
+	writeSettingsFile(t, env.rt.SettingsDir, "models.json", `{"providers":{"secure":{"name":"Secure","api":"openai","baseUrl":"https://user:topsecret@secure.example/v1/","apiKey":"sk-very-secret-123","defaultModel":"sec-1","models":[{"id":"sec-1","desc":"fast"}]}}}`)
+	rawResp, err := http.Get(srv.URL + "/api/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(rawResp.Body)
+	rawResp.Body.Close()
+	if rawResp.StatusCode != 200 {
+		t.Fatalf("GET settings with models.json = %d %s", rawResp.StatusCode, raw)
+	}
+	if strings.Contains(string(raw), "sk-very-secret-123") || strings.Contains(string(raw), "topsecret") {
+		t.Errorf("secret leaked in settings response: %s", raw)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range parsed["providers"].([]any) {
+		p, _ := item.(map[string]any)
+		if p["id"] != "secure" {
+			continue
+		}
+		found = true
+		if p["base_url"] != "https://***@secure.example/v1/" {
+			t.Errorf("secure.base_url = %v", p["base_url"])
+		}
+		if p["has_key"] != true || p["needs_key"] != true || p["default_model"] != "sec-1" {
+			t.Errorf("secure provider = %v", p)
+		}
+		models, _ := p["models"].([]any)
+		if len(models) != 1 || models[0].(map[string]any)["id"] != "sec-1" || models[0].(map[string]any)["desc"] != "fast" {
+			t.Errorf("secure.models = %v", p["models"])
+		}
+	}
+	if !found {
+		t.Errorf("provider secure missing: %v", raw)
+	}
+	if _, ok := parsed["models_error"]; ok {
+		t.Errorf("models_error unexpected: %v", parsed["models_error"])
+	}
+
+	// Битый models.json → 200, встроенные пресеты, models_error (с редактированием секрета).
+	t.Setenv("AI_API_KEY", "sk-very-secret-123")
+	writeSettingsFile(t, env.rt.SettingsDir, "models.json", `{"providers":{"bad":{"api":"sk-very-secret-123","baseUrl":"https://x.example"}}}`)
+	rawResp2, err := http.Get(srv.URL + "/api/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw2, _ := io.ReadAll(rawResp2.Body)
+	rawResp2.Body.Close()
+	if rawResp2.StatusCode != 200 {
+		t.Fatalf("GET settings with invalid models.json = %d %s", rawResp2.StatusCode, raw2)
+	}
+	if strings.Contains(string(raw2), "sk-very-secret-123") {
+		t.Errorf("secret leaked in models_error: %s", raw2)
+	}
+	var parsed2 map[string]any
+	if err := json.Unmarshal(raw2, &parsed2); err != nil {
+		t.Fatal(err)
+	}
+	if me, _ := parsed2["models_error"].(string); me == "" {
+		t.Errorf("models_error = %v", parsed2["models_error"])
+	}
+	stillBuiltin := false
+	for _, item := range parsed2["providers"].([]any) {
+		if item.(map[string]any)["id"] == "deepseek" {
+			stillBuiltin = true
+		}
+	}
+	if !stillBuiltin {
+		t.Errorf("built-in providers missing after models.json error: %s", raw2)
+	}
+}
+
+func TestSettingsPresetID(t *testing.T) {
+	cases := []struct {
+		name string
+		vars map[string]string
+		want string
+	}{
+		{"deepseekDefault", map[string]string{"ARES_PROVIDER": "openai", "ARES_BASE_URL": "https://api.deepseek.com"}, "deepseek"},
+		{"anthropicDefaultBaseURL", map[string]string{"ARES_PROVIDER": "anthropic", "ARES_BASE_URL": ""}, "anthropic"},
+		{"unmatchedURL", map[string]string{"ARES_BASE_URL": "https://custom.example.com/v1"}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			env := newTestEnvWithVars(t, "en", defaultScripts(), c.vars)
+			srv := httptest.NewServer(NewServer(env.rt).Handler())
+			defer srv.Close()
+			resp, body := doJSON(t, http.MethodGet, srv.URL+"/api/settings", nil)
+			if resp.StatusCode != 200 {
+				t.Fatalf("GET /api/settings = %d %v", resp.StatusCode, body)
+			}
+			if body["preset_id"] != c.want {
+				t.Errorf("preset_id = %v, want %q", body["preset_id"], c.want)
+			}
+		})
+	}
+}
+
+func TestSettingsPostAPI(t *testing.T) {
+	t.Run("modelOnly", func(t *testing.T) {
+		env, srv := newSettingsServer(t)
+		resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"model": "  m-new  "})
+		if resp.StatusCode != 200 {
+			t.Fatalf("POST settings = %d %v", resp.StatusCode, body)
+		}
+		if body["model"] != "m-new" || body["provider"] != "openai" {
+			t.Errorf("settings = %v", body)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_MODEL"); !ok || v != "m-new" {
+			t.Errorf("ARES_MODEL in DB = %q ok=%v", v, ok)
+		}
+		for _, key := range []string{"ARES_PROVIDER", "ARES_BASE_URL", "ARES_REASONING_EFFORT"} {
+			if v, ok := settingsDBValue(t, env.rt.SettingsDir, key); ok {
+				t.Errorf("%s should not be persisted: %q", key, v)
+			}
+		}
+	})
+
+	t.Run("providerModelBaseURL", func(t *testing.T) {
+		env, srv := newSettingsServer(t)
+		reqBody := `{"provider":" Anthropic ","model":"claude-x","base_url":"https://user:secretpass@api.example.com/v1/"}`
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/settings", strings.NewReader(reqBody))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("POST settings = %d %s", resp.StatusCode, raw)
+		}
+		if strings.Contains(string(raw), "secretpass") {
+			t.Errorf("secret leaked: %s", raw)
+		}
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		if body["provider"] != "anthropic" || body["model"] != "claude-x" || body["base_url"] != "https://***@api.example.com/v1" {
+			t.Errorf("settings = %v", body)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_PROVIDER"); !ok || v != "anthropic" {
+			t.Errorf("ARES_PROVIDER in DB = %q ok=%v", v, ok)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_MODEL"); !ok || v != "claude-x" {
+			t.Errorf("ARES_MODEL in DB = %q ok=%v", v, ok)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_BASE_URL"); !ok || v != "https://user:secretpass@api.example.com/v1" {
+			t.Errorf("ARES_BASE_URL in DB = %q ok=%v", v, ok)
+		}
+	})
+
+	t.Run("baseURLEmptyDeletes", func(t *testing.T) {
+		env, srv := newSettingsServer(t)
+		if resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"base_url": "https://api.example.com/v1/"}); resp.StatusCode != 200 {
+			t.Fatalf("set base_url = %d %v", resp.StatusCode, body)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_BASE_URL"); !ok || v != "https://api.example.com/v1" {
+			t.Fatalf("ARES_BASE_URL in DB = %q ok=%v", v, ok)
+		}
+		resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"base_url": ""})
+		if resp.StatusCode != 200 {
+			t.Fatalf("clear base_url = %d %v", resp.StatusCode, body)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_BASE_URL"); ok {
+			t.Errorf("ARES_BASE_URL should be deleted, got %q", v)
+		}
+		if body["base_url"] != "https://api.deepseek.com" {
+			t.Errorf("default base_url after delete = %v", body["base_url"])
+		}
+	})
+
+	t.Run("thinkingLevels", func(t *testing.T) {
+		env, srv := newSettingsServer(t)
+		resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"reasoning_effort": "HIGH"})
+		if resp.StatusCode != 200 || body["reasoning_effort"] != "high" {
+			t.Fatalf("set thinking = %d %v", resp.StatusCode, body)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_REASONING_EFFORT"); !ok || v != "high" {
+			t.Errorf("ARES_REASONING_EFFORT in DB = %q ok=%v", v, ok)
+		}
+		for _, clearVal := range []string{"off", "none", "unset", ""} {
+			if resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"reasoning_effort": "low"}); resp.StatusCode != 200 {
+				t.Fatalf("set low = %d %v", resp.StatusCode, body)
+			}
+			resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"reasoning_effort": clearVal})
+			if resp.StatusCode != 200 || body["reasoning_effort"] != "" {
+				t.Errorf("clear thinking %q = %d %v", clearVal, resp.StatusCode, body)
+			}
+			if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_REASONING_EFFORT"); ok {
+				t.Errorf("ARES_REASONING_EFFORT not deleted for %q: %q", clearVal, v)
+			}
+		}
+		resp, body = doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"reasoning_effort": "turbo"})
+		if resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(body["error"]), "turbo") {
+			t.Errorf("invalid level = %d %v", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("validation", func(t *testing.T) {
+		env, srv := newSettingsServer(t)
+		cases := []struct {
+			body map[string]any
+			want string
+		}{
+			{map[string]any{}, "no settings fields"},
+			{map[string]any{"session_id": "x"}, "no settings fields"},
+			{map[string]any{"model": ""}, "model is required"},
+			{map[string]any{"model": "   "}, "model is required"},
+			{map[string]any{"provider": "bogus"}, "bogus"},
+			{map[string]any{"provider": ""}, "invalid provider"},
+			{map[string]any{"base_url": "ftp://x"}, "invalid base URL"},
+			{map[string]any{"base_url": "https://"}, "invalid base URL"},
+			{map[string]any{"reasoning_effort": "extreme"}, "extreme"},
+			{map[string]any{"provider": "openai", "model": "  "}, "model is required"},
+			{map[string]any{"model": "ok", "provider": "nope"}, "nope"},
+			{map[string]any{"model": "ok", "base_url": "not a url"}, "invalid base URL"},
+			{map[string]any{"preset": ""}, "unknown provider preset"},
+			{map[string]any{"preset": "nope", "model": "x"}, "nope"},
+			{map[string]any{"preset": "custom", "model": "x"}, "unknown provider preset"},
+		}
+		for _, c := range cases {
+			resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", c.body)
+			if resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(body["error"]), c.want) {
+				t.Errorf("POST %v = %d %v (want 400 containing %q)", c.body, resp.StatusCode, body, c.want)
+			}
+		}
+		for _, key := range []string{"ARES_MODEL", "ARES_PROVIDER", "ARES_BASE_URL", "ARES_REASONING_EFFORT"} {
+			if v, ok := settingsDBValue(t, env.rt.SettingsDir, key); ok {
+				t.Errorf("invalid requests persisted %s=%q", key, v)
+			}
+		}
+		// плохой JSON → 400, большое тело → 413
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/settings", strings.NewReader("{bad"))
+		req.Header.Set("Content-Type", "application/json")
+		badResp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		badResp.Body.Close()
+		if badResp.StatusCode != 400 {
+			t.Errorf("bad JSON settings = %d", badResp.StatusCode)
+		}
+		big := `{"model":"` + strings.Repeat("a", 2<<20) + `"}`
+		bigReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/settings", strings.NewReader(big))
+		bigReq.Header.Set("Content-Type", "application/json")
+		bigResp, err := http.DefaultClient.Do(bigReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bigResp.Body.Close()
+		if bigResp.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Errorf("too large settings body = %d, want 413", bigResp.StatusCode)
+		}
+	})
+
+	t.Run("preset", func(t *testing.T) {
+		env, srv := newSettingsServer(t)
+		resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"preset": "deepseek", "model": "deepseek-chat"})
+		if resp.StatusCode != 200 {
+			t.Fatalf("POST preset = %d %v", resp.StatusCode, body)
+		}
+		if body["preset_id"] != "deepseek" || body["provider"] != "openai" || body["base_url"] != "https://api.deepseek.com" || body["model"] != "deepseek-chat" {
+			t.Errorf("settings after preset = %v", body)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_PROVIDER"); !ok || v != "openai" {
+			t.Errorf("ARES_PROVIDER = %q ok=%v", v, ok)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_BASE_URL"); !ok || v != "https://api.deepseek.com" {
+			t.Errorf("ARES_BASE_URL = %q ok=%v", v, ok)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_MODEL"); !ok || v != "deepseek-chat" {
+			t.Errorf("ARES_MODEL = %q ok=%v", v, ok)
+		}
+		// явные provider/base_url побеждают дефолты пресета
+		resp, body = doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{
+			"preset": "deepseek", "model": "m2", "provider": "anthropic", "base_url": "https://override.example.com/v1/",
+		})
+		if resp.StatusCode != 200 {
+			t.Fatalf("POST preset+override = %d %v", resp.StatusCode, body)
+		}
+		if body["provider"] != "anthropic" || body["base_url"] != "https://override.example.com/v1" || body["preset_id"] != "" {
+			t.Errorf("settings after override = %v", body)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_PROVIDER"); !ok || v != "anthropic" {
+			t.Errorf("ARES_PROVIDER after override = %q ok=%v", v, ok)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_BASE_URL"); !ok || v != "https://override.example.com/v1" {
+			t.Errorf("ARES_BASE_URL after override = %q ok=%v", v, ok)
+		}
+	})
+
+	t.Run("presetFromModelsJSON", func(t *testing.T) {
+		env, srv := newSettingsServer(t)
+		writeSettingsFile(t, env.rt.SettingsDir, "models.json", `{"providers":{"secure":{"name":"Secure","api":"openai","baseUrl":"https://user:topsecret@secure.example/v1/","apiKey":"sk-very-secret-123","defaultModel":"sec-1","models":[{"id":"sec-1"}]}}}`)
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/settings", strings.NewReader(`{"preset":"secure","model":"sec-1"}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("POST models.json preset = %d %s", resp.StatusCode, raw)
+		}
+		if strings.Contains(string(raw), "topsecret") || strings.Contains(string(raw), "sk-very-secret-123") {
+			t.Errorf("secret leaked: %s", raw)
+		}
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		if body["preset_id"] != "secure" || body["provider"] != "openai" || body["base_url"] != "https://***@secure.example/v1" || body["model"] != "sec-1" {
+			t.Errorf("settings after secure preset = %v", body)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_BASE_URL"); !ok || v != "https://user:topsecret@secure.example/v1" {
+			t.Errorf("ARES_BASE_URL = %q ok=%v", v, ok)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "AI_API_KEY"); ok {
+			t.Errorf("web settings must not persist API key from models.json: %q", v)
+		}
+	})
+
+	t.Run("omittedModelKeepsModel", func(t *testing.T) {
+		env, srv := newSettingsServer(t)
+		resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"preset": "deepseek"})
+		if resp.StatusCode != 200 {
+			t.Fatalf("POST preset without model = %d %v", resp.StatusCode, body)
+		}
+		if body["model"] != "test-model" || body["preset_id"] != "deepseek" {
+			t.Errorf("settings = %v", body)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_MODEL"); ok {
+			t.Errorf("ARES_MODEL must not be written when model omitted: %q", v)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_BASE_URL"); !ok || v != "https://api.deepseek.com" {
+			t.Errorf("ARES_BASE_URL = %q ok=%v", v, ok)
+		}
+		// base_url-only без model, с сессией и role-level моделью: запись берёт модель primary-роли.
+		t.Setenv("ARES_ORCHESTRATOR_MODEL", "role-model")
+		env2, srv2 := newSettingsServer(t)
+		sess, err := env2.store.CreateSession("s", "orchestrator", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body = doJSON(t, http.MethodPost, srv2.URL+"/api/settings", map[string]any{"base_url": "https://only.example.com/v1", "session_id": sess.ID})
+		if resp.StatusCode != 200 {
+			t.Fatalf("POST base_url only = %d %v", resp.StatusCode, body)
+		}
+		if body["model"] != "test-model" {
+			t.Errorf("global model changed: %v", body["model"])
+		}
+		if v, ok := settingsDBValue(t, env2.rt.SettingsDir, "ARES_MODEL"); ok {
+			t.Errorf("ARES_MODEL must not be written for base_url-only: %q", v)
+		}
+		st, err := env2.store.ActiveSessionSettings(sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !st.HasModel || st.Model != "role-model" || st.Provider != "openai" || st.BaseURL != "https://only.example.com/v1" {
+			t.Errorf("session model entry = %+v", st)
+		}
+	})
+
+	t.Run("sessionEntries", func(t *testing.T) {
+		env, srv := newSettingsServer(t)
+		sess, err := env.store.CreateSession("s", "orchestrator", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// provider anthropic без base_url → резолвится дефолт primary-роли https://api.anthropic.com
+		resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{
+			"provider": "anthropic", "model": "claude-y", "reasoning_effort": "low", "session_id": sess.ID,
+		})
+		if resp.StatusCode != 200 {
+			t.Fatalf("POST settings with session = %d %v", resp.StatusCode, body)
+		}
+		st, err := env.store.ActiveSessionSettings(sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !st.HasModel || st.Provider != "anthropic" || st.Model != "claude-y" || st.BaseURL != "https://api.anthropic.com" {
+			t.Errorf("session model settings = %+v", st)
+		}
+		if !st.HasThinking || st.ReasoningEffort != "low" {
+			t.Errorf("session thinking settings = %+v", st)
+		}
+		// off → пустой уровень в ветке сессии
+		if resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"reasoning_effort": "off", "session_id": sess.ID}); resp.StatusCode != 200 {
+			t.Fatalf("POST thinking off = %d %v", resp.StatusCode, body)
+		}
+		st, _ = env.store.ActiveSessionSettings(sess.ID)
+		if !st.HasThinking || st.ReasoningEffort != "" {
+			t.Errorf("session thinking after off = %+v", st)
+		}
+	})
+
+	t.Run("unknownSession", func(t *testing.T) {
+		env, srv := newSettingsServer(t)
+		resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"model": "zzz", "session_id": "missing-session"})
+		if resp.StatusCode != 404 || !strings.Contains(fmt.Sprint(body["error"]), "session not found") {
+			t.Errorf("unknown session = %d %v", resp.StatusCode, body)
+		}
+		if v, ok := settingsDBValue(t, env.rt.SettingsDir, "ARES_MODEL"); ok {
+			t.Errorf("unknown session persisted ARES_MODEL=%q", v)
+		}
+		_, got := doJSON(t, http.MethodGet, srv.URL+"/api/settings", nil)
+		if got["model"] != "test-model" {
+			t.Errorf("model changed after unknown session: %v", got["model"])
+		}
+	})
+}
+
+func TestSettingsBusyWhileTurnRuns(t *testing.T) {
+	t.Setenv("ARES_MODEL", "test-model")
+	t.Setenv("ARES_PROVIDER", "openai")
+	t.Setenv("ARES_BASE_URL", "")
+	t.Setenv("ARES_REASONING_EFFORT", "")
+	llmClient := &blockingLLM{started: make(chan struct{}, 10), release: make(chan struct{})}
+	rt := newBlockingEnv(t, llmClient)
+	srv := httptest.NewServer(NewServer(rt).Handler())
+	defer srv.Close()
+	session, err := rt.Storage.CreateSession("s", rt.Primary, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resCh := make(chan int, 1)
+	go func() {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/sessions/"+session.ID+"/messages", strings.NewReader(`{"text":"hi"}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			resCh <- -1
+			return
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		resCh <- resp.StatusCode
+	}()
+	select {
+	case <-llmClient.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ход не начался")
+	}
+
+	// Во время хода запись настроек → 409 busy; валидация выполняется до busy.
+	resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"model": "blocked"})
+	if resp.StatusCode != 409 || !strings.Contains(fmt.Sprint(body["error"]), "a turn is running") {
+		t.Errorf("POST settings during turn = %d %v", resp.StatusCode, body)
+	}
+	resp, body = doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"model": ""})
+	if resp.StatusCode != 400 {
+		t.Errorf("invalid settings during turn = %d %v (want 400 before busy)", resp.StatusCode, body)
+	}
+	// GET настроек во время хода разрешён (краткий снимок под settingsMu).
+	resp, body = doJSON(t, http.MethodGet, srv.URL+"/api/settings", nil)
+	if resp.StatusCode != 200 || body["model"] != "test-model" {
+		t.Errorf("GET settings during turn = %d %v", resp.StatusCode, body)
+	}
+
+	close(llmClient.release)
+	select {
+	case code := <-resCh:
+		if code != 200 {
+			t.Errorf("ход завершился со статусом %d", code)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("ход не завершился")
+	}
+	// После завершения хода (activeTurns снова 0) запись снова доступна.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		resp, body = doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"model": "after"})
+		if resp.StatusCode == 200 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if resp.StatusCode != 200 || body["model"] != "after" {
+		t.Fatalf("POST settings after turn = %d %v", resp.StatusCode, body)
+	}
+	if v, ok := settingsDBValue(t, rt.SettingsDir, "ARES_MODEL"); !ok || v != "after" {
+		t.Errorf("ARES_MODEL in DB = %q ok=%v", v, ok)
+	}
+}
+
+func TestSettingsGetConcurrentWithPost(t *testing.T) {
+	_, srv := newSettingsServer(t)
+	var wg sync.WaitGroup
+	type result struct {
+		name string
+		code int
+	}
+	results := make(chan result, 15)
+	do := func(name, method, path, body string) {
+		defer wg.Done()
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		req, _ := http.NewRequest(method, srv.URL+path, reader)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			results <- result{name, -1}
+			return
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		results <- result{name, resp.StatusCode}
+	}
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go do("GET settings", http.MethodGet, "/api/settings", "")
+	}
+	wg.Add(1)
+	go do("POST settings", http.MethodPost, "/api/settings", `{"model":"concurrent"}`)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go do("GET knowledge", http.MethodGet, "/api/knowledge", "")
+		wg.Add(1)
+		go do("POST session", http.MethodPost, "/api/sessions", "")
+	}
+	wg.Wait()
+	close(results)
+	for r := range results {
+		want := 200
+		if r.name == "POST session" {
+			want = 201
+		}
+		if r.code != want {
+			t.Errorf("%s = %d, want %d (no false 409 busy from GET)", r.name, r.code, want)
+		}
+	}
+}
+
 func TestRequestBodyTooLarge(t *testing.T) {
 	env := newTestEnv(t, "en", defaultScripts())
 	srv := httptest.NewServer(NewServer(env.rt).Handler())
@@ -1100,6 +1763,8 @@ func TestMethodNotAllowedAllowAndSecurityHeaders(t *testing.T) {
 		{http.MethodPut, "/api/sessions/" + session.ID, "GET, PATCH, DELETE"},
 		{http.MethodPost, "/api/sessions/" + session.ID, "GET, PATCH, DELETE"},
 		{http.MethodPost, "/api/health", "GET"},
+		{http.MethodPut, "/api/settings", "GET, POST"},
+		{http.MethodDelete, "/api/settings", "GET, POST"},
 		{http.MethodPost, "/", "GET, HEAD"},
 	}
 	for _, c := range checks {

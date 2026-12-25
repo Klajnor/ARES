@@ -32,7 +32,16 @@
       task: "task",
       project: "project",
       workspaces: "workspaces",
-      noSearchResults: "No sessions match the search."
+      noSearchResults: "No sessions match the search.",
+      settings: "Settings",
+      settingsProvider: "Provider",
+      settingsModel: "Model",
+      settingsThinking: "Thinking",
+      thinkingUnset: "not set",
+      thinkingLow: "low",
+      thinkingMedium: "medium",
+      thinkingHigh: "high",
+      customModel: "Custom model…"
     },
     ru: {
       brand: "АРЭС — веб-чат",
@@ -63,7 +72,16 @@
       task: "задача",
       project: "проект",
       workspaces: "рабочие каталоги",
-      noSearchResults: "Нет сессий по запросу."
+      noSearchResults: "Нет сессий по запросу.",
+      settings: "Настройки",
+      settingsProvider: "Провайдер",
+      settingsModel: "Модель",
+      settingsThinking: "Размышления",
+      thinkingUnset: "не задано",
+      thinkingLow: "low",
+      thinkingMedium: "medium",
+      thinkingHigh: "high",
+      customModel: "Своя модель…"
     }
   };
 
@@ -74,6 +92,8 @@
     currentId: null,
     currentTitle: "",
     query: "",
+    settings: null,
+    settingsProviderTouched: false,
     running: false,
     streaming: {}
   };
@@ -108,8 +128,15 @@
     $("session-search").setAttribute("aria-label", t.searchPlaceholder);
     $("rename-session").textContent = t.rename;
     $("delete-session").textContent = t.delete;
+    $("toggle-settings").textContent = t.settings;
+    $("settings-provider-label").textContent = t.settingsProvider;
+    $("settings-model-label").textContent = t.settingsModel;
+    $("settings-thinking-label").textContent = t.settingsThinking;
     if (!state.currentId) {
       $("chat-header-text").textContent = t.selectSession;
+    }
+    if (state.settings) {
+      renderSettings(null, null);
     }
   }
 
@@ -242,6 +269,7 @@
       renderMeta(data);
       renderStoredMessages(data.messages);
       renderSessions();
+      loadSettings();
     }).catch(function (err) { showError(err.message); });
   }
 
@@ -314,6 +342,10 @@
     $("new-session").disabled = running;
     $("rename-session").disabled = running;
     $("delete-session").disabled = running;
+    $("settings-provider").disabled = running;
+    $("settings-model").disabled = running;
+    $("settings-thinking").disabled = running;
+    $("toggle-settings").disabled = running;
   }
 
   function handleEvent(ev) {
@@ -471,6 +503,168 @@
     }).catch(function (err) { showError(err.message); });
   }
 
+  function thinkingLabel(level) {
+    if (level === "low") { return state.t.thinkingLow; }
+    if (level === "medium") { return state.t.thinkingMedium; }
+    if (level === "high") { return state.t.thinkingHigh; }
+    return state.t.thinkingUnset;
+  }
+
+  function newOption(value, label) {
+    var opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = label;
+    return opt;
+  }
+
+  function settingsProviderById(id) {
+    var list = (state.settings && state.settings.providers) || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) { return list[i]; }
+    }
+    return null;
+  }
+
+  function providerIsCurrent(p) {
+    var data = state.settings;
+    if (!data || !p) { return false; }
+    if (data.preset_id) { return p.id === data.preset_id; }
+    return p.api === data.provider && !!data.base_url && p.base_url === data.base_url;
+  }
+
+  function populateSettingsModels(provider, selectedModel) {
+    var sel = $("settings-model");
+    sel.textContent = "";
+    if (!provider) { return; }
+    var models = provider.models || [];
+    var ids = {};
+    var cur = (state.settings && state.settings.model) || "";
+    var i;
+    for (i = 0; i < models.length; i++) {
+      ids[models[i].id] = true;
+      sel.appendChild(newOption(models[i].id, models[i].id + (models[i].desc ? " — " + models[i].desc : "")));
+    }
+    if (cur && !ids[cur]) {
+      ids[cur] = true;
+      sel.appendChild(newOption(cur, cur));
+    }
+    sel.appendChild(newOption("__custom", state.t.customModel));
+    var values = [];
+    for (i = 0; i < sel.options.length; i++) { values.push(sel.options[i].value); }
+    function has(v) { return !!v && values.indexOf(v) >= 0; }
+    var want;
+    if (has(selectedModel)) { want = selectedModel; }
+    else if (providerIsCurrent(provider) && has(cur)) { want = cur; }
+    else if (has(provider.default_model)) { want = provider.default_model; }
+    else if (models.length) { want = models[0].id; }
+    else if (has(cur)) { want = cur; }
+    else { want = "__custom"; }
+    sel.value = want;
+  }
+
+  function renderSettings(selectedProviderId, selectedModel) {
+    var data = state.settings;
+    if (!data) { return; }
+    var t = state.t;
+    $("settings-current").textContent = data.provider + "/" + data.model + " · " + t.settingsThinking + ": " + thinkingLabel(data.reasoning_effort);
+    var provSel = $("settings-provider");
+    provSel.textContent = "";
+    var list = data.providers || [];
+    var i;
+    for (i = 0; i < list.length; i++) {
+      provSel.appendChild(newOption(list[i].id, list[i].name + " (" + list[i].api + ")"));
+    }
+    var providerId = selectedProviderId;
+    if (!providerId || !settingsProviderById(providerId)) {
+      providerId = "";
+      if (data.preset_id && settingsProviderById(data.preset_id)) { providerId = data.preset_id; }
+      if (!providerId) {
+        for (i = 0; i < list.length; i++) {
+          if (list[i].api === data.provider && data.base_url && list[i].base_url === data.base_url) {
+            providerId = list[i].id;
+            break;
+          }
+        }
+      }
+    }
+    if (!providerId) {
+      for (i = 0; i < list.length; i++) {
+        if (list[i].api === data.provider) { providerId = list[i].id; break; }
+      }
+    }
+    if (!providerId && list.length) { providerId = list[0].id; }
+    if (providerId) { provSel.value = providerId; }
+    populateSettingsModels(settingsProviderById(providerId), selectedModel);
+    var thinkSel = $("settings-thinking");
+    thinkSel.textContent = "";
+    thinkSel.appendChild(newOption("", t.thinkingUnset));
+    thinkSel.appendChild(newOption("low", t.thinkingLow));
+    thinkSel.appendChild(newOption("medium", t.thinkingMedium));
+    thinkSel.appendChild(newOption("high", t.thinkingHigh));
+    thinkSel.value = data.reasoning_effort || "";
+  }
+
+  function loadSettings() {
+    return api("/api/settings").then(function (data) {
+      state.settings = data;
+      state.settingsProviderTouched = false;
+      renderSettings(null, null);
+      if (data && data.models_error) { showError(data.models_error); }
+    }).catch(function (err) { showError(err.message); });
+  }
+
+  function saveSettings(payload) {
+    var body = { session_id: state.currentId || "" };
+    for (var k in payload) {
+      if (Object.prototype.hasOwnProperty.call(payload, k)) { body[k] = payload[k]; }
+    }
+    clearError();
+    return api("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (data) {
+      state.settings = data;
+      state.settingsProviderTouched = false;
+      renderSettings(null, null);
+      if (data && data.models_error) { showError(data.models_error); }
+    }).catch(function (err) {
+      showError(err.message);
+      loadSettings();
+    });
+  }
+
+  function onSettingsProviderChange() {
+    state.settingsProviderTouched = true;
+    populateSettingsModels(settingsProviderById($("settings-provider").value), null);
+  }
+
+  function onSettingsModelChange() {
+    var value = $("settings-model").value;
+    var provider = settingsProviderById($("settings-provider").value);
+    if (value === "__custom") {
+      var cur = (state.settings && state.settings.model) || "";
+      var custom = window.prompt(state.t.settingsModel, cur);
+      if (custom === null) { renderSettings($("settings-provider").value, null); return; }
+      custom = custom.trim();
+      if (!custom) { renderSettings($("settings-provider").value, null); return; }
+      value = custom;
+    }
+    if (!value) { return; }
+    // Пресет резолвит provider/base_url на сервере (никаких замаскированных URL обратно).
+    // Если текущий endpoint не совпал ни с одним пресетом (custom base URL) и провайдер
+    // вручную не меняли — шлём только модель, чтобы сервер не переписал ARES_BASE_URL.
+    var payload = { model: value };
+    if (!(state.settings && state.settings.preset_id === "" && !state.settingsProviderTouched) && provider) {
+      payload.preset = provider.id;
+    }
+    saveSettings(payload);
+  }
+
+  function onSettingsThinkingChange() {
+    saveSettings({ reasoning_effort: $("settings-thinking").value });
+  }
+
   function init() {
     api("/api/health").then(function (health) {
       state.lang = health && health.lang === "ru" ? "ru" : "en";
@@ -484,6 +678,7 @@
       loadSessions();
       loadKnowledge();
       loadProjects();
+      loadSettings();
     });
 
     $("new-session").addEventListener("click", function () {
@@ -511,6 +706,12 @@
     $("toggle-projects").addEventListener("click", function () {
       $("projects-list").classList.toggle("hidden");
     });
+    $("toggle-settings").addEventListener("click", function () {
+      $("settings-panel").classList.toggle("hidden");
+    });
+    $("settings-provider").addEventListener("change", onSettingsProviderChange);
+    $("settings-model").addEventListener("change", onSettingsModelChange);
+    $("settings-thinking").addEventListener("change", onSettingsThinkingChange);
   }
 
   if (document.readyState === "loading") {

@@ -5,6 +5,153 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Веб-интерфейс: настройки провайдера, модели и размышлений
+## 2026-12-25 — Web UI: provider, model and thinking settings
+
+### Русский
+- **API настроек** (`internal/interfaces/web/web.go`): `GET /api/settings` возвращает
+  `{provider, model, base_url (маскируется `security.MaskURL`), reasoning_effort, primary, preset_id,
+  providers, models_error?}` (`preset_id` — совпадение через `providers.MatchIn` по разрешённым
+  провайдеру/base URL основной роли, `""` если нет); `providers` — список для пикера из встроенных
+  пресетов + `models.json` без `custom` и
+  провайдеров с пустым base URL, элементы `{id, name, api, base_url (маскируется), default_model,
+  needs_key, has_key, models: [{id, desc}]}` (`has_key` — есть ли непустой `apiKey` провайдера из
+  `models.json`; API-ключи никогда не отдаются); при ошибке `providers.Load` список строится из
+  `Presets()`, а в `models_error` — локализованная ошибка (`web.error.modelsLoad`, секреты/URL
+  маскируются). `POST /api/settings` принимает опциональные `preset`, `provider`, `model`, `base_url`,
+  `reasoning_effort` и `session_id`: нужно хотя бы одно поле настроек (`web.error.noFields`); `preset` —
+  id из списка `providers` (trim, без учёта регистра; `custom`/пустой base URL не допускаются;
+  неизвестный → `web.error.preset`) — дефолты для `ARES_PROVIDER`/`ARES_BASE_URL`, явные
+  `provider`/`base_url` важнее, `apiKey` из `models.json` не применяется; `model` trim
+  непустой (`web.error.modelRequired`); `provider` trim/lower `openai`|`anthropic` (`web.error.provider`);
+  `base_url` trim: `""` удаляет `ARES_BASE_URL`, иначе валидный http(s)-URL с хостом и без концевых `/`
+  (`web.error.baseURL`); `reasoning_effort` trim/lower `low`|`medium`|`high` или
+  `off`/`none`/`unset`/`""` (удаляет ключ) (`web.error.level`); невалидный JSON → 400, тело > 1 МБ → 413,
+  неизвестный `session_id` → 404 (`web.error.sessionNotFound`). Валидация и проверка сессии выполняются до
+  проверки занятости. Сохранение идёт через `PersistSettings` одним вызовом; при указанной сессии в её
+  активную ветку пишутся `model_change` (при изменении preset/provider/model/base_url: провайдер и base
+  URL — разрешённые значения основной роли `Roles.PrimaryRole()`, модель — запрошенная, а если `model` не
+  передан, `ARES_MODEL` не пишется и запись берёт разрешённую модель основной роли) и/или
+  `thinking_level_change` (пустой уровень при снятии); ошибка записи в сессию → 500, но
+  глобальные настройки остаются сохранены (без отката). Ответ `POST` — той же формы, что `GET`. Неверный
+  метод → 405 с `Allow: GET, POST`. Новые ключи i18n (en/ru): `web.error.busy`, `web.error.noFields`,
+  `web.error.modelRequired`, `web.error.provider`, `web.error.baseURL`, `web.error.level`,
+  `web.error.modelsLoad`, `web.error.preset`.
+- **Конкурентность** (`settingsMu`, `activeTurns`, `beginTurn`/`endTurn`, `settingsSnapshot`,
+  `runtimeSnapshot`): запись настроек и активные ходы взаимоисключающие — `handleMessages` берёт
+  `beginTurn`/`endTurn` сразу после `acquireTurn` (глобальный счётчик), `POST /api/settings` под
+  `settingsMu` при `activeTurns > 0` отвечает 409 `web.error.busy` (валидация выполняется раньше),
+  `GET /api/settings`, пути knowledge, создание сессии и проверка роли в ходе читают снимок
+  `runtimeSnapshot` (конфиг, primary, workspace, разрешённые провайдер/base URL/модель primary-роли) под
+  тем же мьютексом; `GET` во время хода разрешён (без ложного 409); записи в сессию добавляются в той же
+  критической секции.
+- **UI** (`internal/interfaces/web/static/index.html`, `app.js`, `style.css`): панель «Настройки» в
+  сайдбаре (`#toggle-settings`, `#settings-panel`, `#settings-current`) с селектами провайдера, модели и
+  размышлений (`#settings-provider`, `#settings-model`, `#settings-thinking` и подписи); выбор провайдера
+  обновляет список моделей (модели провайдера + текущая + «Своя модель…» через `window.prompt`), текущий
+  провайдер определяется по `preset_id` (иначе API + маскированный `base_url`), выбор модели отправляет
+  `POST /api/settings` с `session_id` текущей сессии и `{preset: <id>, model}` (без обратной передачи
+  маскированного URL; на несовпавшем с пресетом эндпоинте без явной смены провайдера — только `{model}`),
+  выбор размышлений отправляет
+  `reasoning_effort`; при ошибке сохранения — сообщение и перезагрузка настроек; во время хода селекты и
+  кнопка панели отключены; при `models_error` ошибка показывается, встроенные пресеты работают; новые
+  ключи DICT en/ru: `settings`, `settingsProvider`, `settingsModel`, `settingsThinking`, `thinkingUnset`,
+  `thinkingLow`, `thinkingMedium`, `thinkingHigh`, `customModel`; стиль `.panel-body`.
+- **Тесты и документация**: `internal/interfaces/web/web_test.go` (`TestSettingsGetAPI`,
+  `TestSettingsPresetID`, `TestSettingsPostAPI` включая preset/omittedModelKeepsModel,
+  `TestSettingsBusyWhileTurnRuns`, `TestSettingsGetConcurrentWithPost` включая GET knowledge и POST
+  sessions, обновлённые
+  статические проверки `TestStaticHealthAndTraversal` (preset_id, `payload.preset = provider.id`) и
+  `TestMethodNotAllowedAllowAndSecurityHeaders` с `Allow: GET, POST` для `/api/settings`); обновлены
+  `readme.md` (RU + EN: «Веб-интерфейс» / "Web UI", «Основа — Pi» / "Based on Pi") и `AGENTS.md`.
+- **Пост-ревью исправления**: добавлены `preset_id` в `GET /api/settings` (по `MatchIn` разрешённых
+  primary-роли provider/base URL) и поле `preset` в `POST` (дефолты provider/base_url, явные поля важнее,
+  неизвестный пресет → 400 `web.error.preset`, `apiKey` пресета не сохраняется); опущенный `model` больше
+  не пишет `ARES_MODEL`, а запись `model_change` берёт разрешённую модель primary-роли; чтения
+  изменяемых полей рантайма переведены на `runtimeSnapshot` (`GET /api/settings`, knowledge, создание
+  сессии, проверка роли в ходе), `beginTurn` вызывается сразу после `acquireTurn`; UI определяет текущего
+  провайдера по `preset_id` (fallback API + маскированный base_url) и шлёт `{preset: <id>, model}` без
+  замаскированного URL; новые тесты `TestSettingsPresetID`, `omittedModelKeepsModel`, расширенный
+  `TestSettingsGetConcurrentWithPost` и ключ `web.error.preset`. При выборе модели/своей модели на
+  несовпавшем с пресетом эндпоинте (`preset_id` пуст) без ручной смены провайдера UI шлёт только
+  `{model}` (свой base URL не переключается незаметно), а `{preset: <id>, model}` — только при явном
+  выборе провайдера или если эндпоинт уже совпадал с пресетом (`state.settingsProviderTouched`
+  сбрасывается при загрузке и успешном сохранении).
+
+### English
+- **Settings API** (`internal/interfaces/web/web.go`): `GET /api/settings` returns
+  `{provider, model, base_url (masked by `security.MaskURL`), reasoning_effort, primary, preset_id,
+  providers, models_error?}` (`preset_id` — `providers.MatchIn` over the resolved primary-role provider/base
+  URL, `""` if unmatched); `providers` is the picker list from built-in presets + `models.json` without
+  `custom` and
+  providers with an empty base URL, items `{id, name, api, base_url (masked), default_model, needs_key,
+  has_key, models: [{id, desc}]}` (`has_key` — whether the provider has a non-empty `apiKey` from
+  `models.json`; API keys are never returned); when `providers.Load` fails the list is built from
+  `Presets()` and `models_error` carries the localized error (`web.error.modelsLoad`, secrets/URLs masked).
+  `POST /api/settings` accepts optional `preset`, `provider`, `model`, `base_url`, `reasoning_effort` and
+  `session_id`: at least one settings field is required (`web.error.noFields`); `preset` — an id from the
+  `providers` list (trimmed, case-insensitive; `custom`/empty base URL excluded; unknown →
+  `web.error.preset`) — supplies defaults for `ARES_PROVIDER`/`ARES_BASE_URL`, explicit `provider`/`base_url`
+  win, a `models.json` `apiKey` is not applied; `model` trimmed non-empty
+  (`web.error.modelRequired`); `provider` trimmed/lowercased `openai`|`anthropic` (`web.error.provider`);
+  `base_url` trimmed: `""` deletes `ARES_BASE_URL`, otherwise a valid http(s) URL with a host and trailing
+  `/` stripped (`web.error.baseURL`); `reasoning_effort` trimmed/lowercased `low`|`medium`|`high` or
+  `off`/`none`/`unset`/`""` (deletes the key) (`web.error.level`); bad JSON → 400, body > 1 MB → 413, unknown
+  `session_id` → 404 (`web.error.sessionNotFound`). Validation and the session lookup run before the busy
+  check. Saving goes through `PersistSettings` in one call; with a session, `model_change` (when
+  preset/provider/model/base_url changed: provider and base URL are the resolved primary-role values from
+  `Roles.PrimaryRole()`, the model is the requested one, and when `model` is omitted `ARES_MODEL` is not
+  written and the entry takes the resolved primary-role model) and/or
+  `thinking_level_change` (empty level when unset) are appended to its active branch; an entry write failure
+  → 500, but the global settings stay saved (no rollback). The `POST` response has the same shape as `GET`.
+  A wrong method → 405 with `Allow: GET, POST`. New i18n keys (en/ru): `web.error.busy`,
+  `web.error.noFields`, `web.error.modelRequired`, `web.error.provider`, `web.error.baseURL`,
+  `web.error.level`, `web.error.modelsLoad`, `web.error.preset`.
+- **Concurrency** (`settingsMu`, `activeTurns`, `beginTurn`/`endTurn`, `settingsSnapshot`,
+  `runtimeSnapshot`): settings writes
+  and active turns are mutually exclusive — `handleMessages` calls `beginTurn`/`endTurn` right after
+  `acquireTurn` (a global counter), `POST /api/settings` under `settingsMu` replies 409 `web.error.busy` while
+  `activeTurns > 0` (validation runs earlier), `GET /api/settings`, the knowledge paths, session creation
+  and the in-turn role check read a `runtimeSnapshot` (config, primary, workspace, resolved primary-role
+  provider/base URL/model) under the same mutex; `GET` is allowed during a turn (no false 409); session
+  entries are appended inside the same
+  critical section.
+- **UI** (`internal/interfaces/web/static/index.html`, `app.js`, `style.css`): the sidebar "Settings" panel
+  (`#toggle-settings`, `#settings-panel`, `#settings-current`) with provider, model and thinking selects
+  (`#settings-provider`, `#settings-model`, `#settings-thinking` and their labels); choosing a provider
+  refreshes the model list (provider models + current model + "Custom model…" via `window.prompt`); the
+  current provider is determined by `preset_id` (falling back to the API plus the masked `base_url`);
+  choosing a model POSTs `/api/settings` with the current session's `session_id` and `{preset: <id>, model}`
+  (no masked URL is sent back; on an endpoint not matching a preset without an explicit provider change —
+  only `{model}`); changing thinking sends `reasoning_effort`; on a
+  save error an error is shown and settings are reloaded; while a turn runs the selects and the panel toggle
+  are disabled; a `models_error` is shown and built-in presets keep working; new DICT keys en/ru: `settings`,
+  `settingsProvider`, `settingsModel`, `settingsThinking`, `thinkingUnset`, `thinkingLow`, `thinkingMedium`,
+  `thinkingHigh`, `customModel`; `.panel-body` style.
+- **Tests and docs**: `internal/interfaces/web/web_test.go` (`TestSettingsGetAPI`, `TestSettingsPresetID`,
+  `TestSettingsPostAPI` incl. preset/omittedModelKeepsModel,
+  `TestSettingsBusyWhileTurnRuns`, `TestSettingsGetConcurrentWithPost` incl. GET knowledge and POST
+  sessions, updated static checks in
+  `TestStaticHealthAndTraversal` (preset_id, `payload.preset = provider.id`) and
+  `TestMethodNotAllowedAllowAndSecurityHeaders` with `Allow: GET, POST`
+  for `/api/settings`); updated `readme.md` (RU + EN: "Web UI" / «Веб-интерфейс», "Based on Pi" / «Основа —
+  Pi») and `AGENTS.md`.
+- **Post-review fixes**: added `preset_id` to `GET /api/settings` (`MatchIn` over the resolved primary-role
+  provider/base URL) and the `preset` field to `POST` (provider/base_url defaults, explicit fields win,
+  unknown preset → 400 `web.error.preset`, preset `apiKey` not persisted); an omitted `model` no longer
+  writes `ARES_MODEL` and the `model_change` entry takes the resolved primary-role model; mutable runtime
+  reads moved to `runtimeSnapshot` (`GET /api/settings`, knowledge, session creation, in-turn role check)
+  and `beginTurn` runs right after `acquireTurn`; the UI picks the current provider via `preset_id`
+  (fallback API + masked base URL) and sends `{preset: <id>, model}` without the masked URL; new
+  `TestSettingsPresetID`, `omittedModelKeepsModel`, extended `TestSettingsGetConcurrentWithPost` and the
+  `web.error.preset` key. When a model/custom model is chosen on an endpoint not matching a preset
+  (`preset_id` empty) without a manual provider change, the UI sends only `{model}` (a custom base URL is
+  not silently switched), while `{preset: <id>, model}` is sent only on an explicit provider choice or when
+  the endpoint already matched a preset (`state.settingsProviderTouched` is reset on load and a successful
+  save).
+
+---
+
 ## 2026-12-25 — Веб-интерфейс: поиск сессий, ссылки/метаданные, переименование и удаление
 ## 2026-12-25 — Web UI: session search, links/metadata, rename and delete
 
