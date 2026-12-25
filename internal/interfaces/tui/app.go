@@ -1807,7 +1807,8 @@ func (a *fsApp) requireSession(key string) (string, bool) {
 	return a.current.ID, true
 }
 
-// cmdProject привязывает проект (имя или диалог выбора) либо отвязывает его.
+// cmdProject: без аргумента — переключаемый список проектов сессии; с
+// аргументом list | <name> | rm <name> | none (-).
 func (a *fsApp) cmdProject(arg string) {
 	id, ok := a.requireSession("tui.project.noSession")
 	if !ok {
@@ -1815,63 +1816,175 @@ func (a *fsApp) cmdProject(arg string) {
 	}
 	arg = strings.TrimSpace(arg)
 	if arg == "" {
-		projects, err := a.rt.Storage.ListProjects()
-		if err != nil {
-			a.addError(err)
-			return
-		}
-		items := make([]selectItem, 0, len(projects)+1)
-		for _, p := range projects {
-			items = append(items, selectItem{
-				Label: p.Name,
-				Desc:  strings.TrimSpace(p.VCS + " · " + strings.Join(p.Paths, "; ")),
-				Value: p.Name,
-			})
-		}
-		items = append(items, selectItem{
-			Label: a.tr("tui.project.none"),
-			Desc:  a.tr("tui.project.detachDesc"),
-			Value: "",
-		})
-		a.openSelect(a.tr("tui.dlg.project.select.title"), items, func(res DialogResult) {
-			if !res.Accepted {
-				return
-			}
-			a.applySessionProject(id, res.Value)
-		})
+		a.openProjectTogglePicker(id)
 		return
 	}
-	a.applyProjectArg(id, arg)
+	a.applyProjectCommand(id, arg)
 }
 
-// applyProjectArg привязывает проект по имени (none/- — отвязать).
-func (a *fsApp) applyProjectArg(id, arg string) {
+// applyProjectCommand разбирает аргументы /project и /session project.
+func (a *fsApp) applyProjectCommand(id, arg string) {
 	arg = strings.TrimSpace(arg)
-	if strings.EqualFold(arg, "none") || arg == "-" {
-		arg = ""
+	sub, rest, _ := strings.Cut(arg, " ")
+	rest = strings.TrimSpace(rest)
+	switch {
+	case strings.EqualFold(arg, "list"):
+		a.showProjectLinks(id)
+	case strings.EqualFold(arg, "none") || arg == "-":
+		a.detachAllSessionProjects(id)
+	case strings.EqualFold(sub, "rm"):
+		if rest == "" {
+			a.addBlock(block{kind: blockError, text: a.tr("tui.project.usage")})
+			return
+		}
+		a.removeSessionProject(id, rest)
+	default:
+		a.attachSessionProject(id, arg)
 	}
-	a.applySessionProject(id, arg)
 }
 
-func (a *fsApp) applySessionProject(id, name string) {
-	updated, err := a.rt.Storage.SetSessionProject(id, name)
+func (a *fsApp) projectStatusOK(text string) {
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
+}
+
+func (a *fsApp) attachSessionProject(id, name string) {
+	updated, err := a.rt.Storage.AddSessionProject(id, name)
 	if err != nil {
 		a.addError(err)
 		return
 	}
-	if updated == nil {
+	if updated != nil {
+		a.current = updated
+	}
+	linked := name
+	if updated != nil {
+		linked = strings.Join(sessionLinkedProjects(*updated), ", ")
+	}
+	a.projectStatusOK(a.tr("tui.project.selected", linked))
+}
+
+func (a *fsApp) removeSessionProject(id, name string) {
+	updated, removed, err := a.rt.Storage.RemoveSessionProject(id, name)
+	if err != nil {
+		a.addError(err)
 		return
 	}
-	a.current = updated
-	if strings.TrimSpace(name) == "" {
-		text := a.tr("tui.project.detached")
-		a.status = text
-		a.addBlock(block{kind: blockPlain, text: text})
+	if updated != nil {
+		a.current = updated
+	}
+	if !removed {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.project.notLinked", name)})
 		return
 	}
-	text := a.tr("tui.project.selected", updated.Project)
-	a.status = text
-	a.addBlock(block{kind: blockPlain, text: text})
+	a.projectStatusOK(a.tr("tui.project.removed", name))
+}
+
+func (a *fsApp) detachAllSessionProjects(id string) {
+	updated, err := a.rt.Storage.SetSessionProjects(id, nil)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if updated != nil {
+		a.current = updated
+	}
+	a.projectStatusOK(a.tr("tui.project.detachedAll"))
+}
+
+func (a *fsApp) showProjectLinks(id string) {
+	s, err := a.rt.Storage.GetSession(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if s == nil {
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		return
+	}
+	a.current = s
+	a.openInfo(a.tr("tui.dlg.project.select.title"), FormatProjectLinks(a.rt.Storage, *s, a.lang))
+}
+
+// openProjectTogglePicker открывает список проектов сессии с маркерами [x]/[ ]
+// и повторно открывает его после каждого изменения.
+func (a *fsApp) openProjectTogglePicker(id string) {
+	s, err := a.rt.Storage.GetSession(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if s == nil {
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		return
+	}
+	a.current = s
+	choices := sessionProjectChoices(a.rt.Storage, *s)
+	if len(choices) == 0 {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.project.emptyHint")})
+		return
+	}
+	linked := sessionLinkedProjects(*s)
+	linkedSet := make(map[string]bool, len(linked))
+	for _, name := range linked {
+		linkedSet[name] = true
+	}
+	items := make([]selectItem, 0, len(choices)+2)
+	for _, p := range choices {
+		mark := "[ ]"
+		if linkedSet[p.Name] {
+			mark = "[x]"
+		}
+		items = append(items, selectItem{
+			Label: mark + " " + p.Name,
+			Desc:  projectDescWithArchived(p, a.lang),
+			Value: "toggle:" + p.Name,
+		})
+	}
+	items = append(items,
+		selectItem{Label: a.tr("tui.project.detachAll"), Desc: a.tr("tui.project.detachAllDesc"), Value: "detach_all"},
+		selectItem{Label: a.tr("tui.session.action.close"), Desc: a.tr("tui.session.action.closeDesc"), Value: ""},
+	)
+	a.openSelect(a.tr("tui.dlg.project.select.title"), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" {
+			return
+		}
+		if res.Value == "detach_all" {
+			a.detachAllSessionProjects(id)
+			a.openProjectTogglePicker(id)
+			return
+		}
+		name, ok := strings.CutPrefix(res.Value, "toggle:")
+		if !ok {
+			return
+		}
+		if linkedSet[name] {
+			updated, removed, err := a.rt.Storage.RemoveSessionProject(id, name)
+			if err != nil {
+				a.addError(err)
+				a.openProjectTogglePicker(id)
+				return
+			}
+			if updated != nil {
+				a.current = updated
+			}
+			if removed {
+				a.projectStatusOK(a.tr("tui.project.removed", name))
+			}
+		} else {
+			updated, err := a.rt.Storage.AddSessionProject(id, name)
+			if err != nil {
+				a.addError(err)
+				a.openProjectTogglePicker(id)
+				return
+			}
+			if updated != nil {
+				a.current = updated
+				a.projectStatusOK(a.tr("tui.project.selected", strings.Join(sessionLinkedProjects(*updated), ", ")))
+			}
+		}
+		a.openProjectTogglePicker(id)
+	})
 }
 
 // normalizeWorkspaceDisplay возвращает абсолютный очищенный путь для показа в статусе.
@@ -1883,9 +1996,8 @@ func normalizeWorkspaceDisplay(raw string) string {
 	return raw
 }
 
-// cmdWorkspace показывает явные и эффективные workspaces (и избранные
-// каталоги), добавляет/удаляет каталог; подкоманда favorite(s) add|rm|list
-// заменяет старую /favorite (сессия для неё не нужна).
+// cmdWorkspace: без аргумента — переключаемый список named workspaces сессии;
+// с аргументом list | add <name|dir> | rm <name|dir> | favorite add|rm|list.
 func (a *fsApp) cmdWorkspace(arg string) {
 	arg = strings.TrimSpace(arg)
 	if arg != "" && !strings.EqualFold(arg, "list") {
@@ -1899,7 +2011,11 @@ func (a *fsApp) cmdWorkspace(arg string) {
 	if !ok {
 		return
 	}
-	if arg == "" || strings.EqualFold(arg, "list") {
+	if arg == "" {
+		a.openWorkspaceTogglePicker(id)
+		return
+	}
+	if strings.EqualFold(arg, "list") {
 		a.showWorkspaceInfo(id)
 		return
 	}
@@ -1907,23 +2023,53 @@ func (a *fsApp) cmdWorkspace(arg string) {
 	rest = strings.TrimSpace(rest)
 	switch strings.ToLower(sub) {
 	case "add":
-		a.addSessionWorkspace(id, rest)
+		if rest == "" {
+			a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
+			return
+		}
+		a.addSessionWorkspaceArg(id, rest)
 	case "rm":
-		a.removeSessionWorkspace(id, rest)
+		if rest == "" {
+			a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
+			return
+		}
+		a.removeSessionWorkspaceArg(id, rest)
 	default:
 		a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
 	}
 }
 
-// addSessionWorkspace привязывает каталог к сессии (общая логика /workspace add
-// и /session workspace add).
-func (a *fsApp) addSessionWorkspace(id, dir string) {
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
+func (a *fsApp) workspaceStatusOK(text string) {
+	a.status = text
+	a.addBlock(block{kind: blockPlain, text: text})
+}
+
+// addSessionWorkspaceArg привязывает named workspace (если имя есть в registry)
+// или сырой каталог; общая логика /workspace add и /session workspace add.
+func (a *fsApp) addSessionWorkspaceArg(id, arg string) {
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
 		a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
 		return
 	}
-	updated, err := a.rt.Storage.AddSessionWorkspace(id, dir)
+	ws, err := a.rt.Storage.GetWorkspace(arg)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if ws != nil {
+		updated, err := a.rt.Storage.AddSessionWorkspaceName(id, arg)
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if updated != nil {
+			a.current = updated
+		}
+		a.workspaceStatusOK(a.tr("tui.workspace.nameAdded", arg))
+		return
+	}
+	updated, err := a.rt.Storage.AddSessionWorkspace(id, arg)
 	if err != nil {
 		a.addError(err)
 		return
@@ -1931,20 +2077,39 @@ func (a *fsApp) addSessionWorkspace(id, dir string) {
 	if updated != nil {
 		a.current = updated
 	}
-	text := a.tr("tui.workspace.added", normalizeWorkspaceDisplay(dir))
-	a.status = text
-	a.addBlock(block{kind: blockPlain, text: text})
+	a.workspaceStatusOK(a.tr("tui.workspace.added", normalizeWorkspaceDisplay(arg)))
 }
 
-// removeSessionWorkspace отвязывает каталог от сессии (общая логика /workspace
-// rm и /session workspace rm).
-func (a *fsApp) removeSessionWorkspace(id, dir string) {
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
+// removeSessionWorkspaceArg отвязывает named workspace (если он привязан) или
+// сырой каталог; общая логика /workspace rm и /session workspace rm.
+func (a *fsApp) removeSessionWorkspaceArg(id, arg string) {
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
 		a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.usage")})
 		return
 	}
-	updated, removed, err := a.rt.Storage.RemoveSessionWorkspace(id, dir)
+	session, err := a.rt.Storage.GetSession(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if session != nil && containsName(session.WorkspaceNames, arg) {
+		updated, removed, err := a.rt.Storage.RemoveSessionWorkspaceName(id, arg)
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		if updated != nil {
+			a.current = updated
+		}
+		if !removed {
+			a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.notAttached", arg)})
+			return
+		}
+		a.workspaceStatusOK(a.tr("tui.workspace.nameRemoved", arg))
+		return
+	}
+	updated, removed, err := a.rt.Storage.RemoveSessionWorkspace(id, arg)
 	if err != nil {
 		a.addError(err)
 		return
@@ -1953,14 +2118,138 @@ func (a *fsApp) removeSessionWorkspace(id, dir string) {
 		a.current = updated
 	}
 	if !removed {
-		text := a.tr("tui.workspace.notAttached", dir)
-		a.status = text
-		a.addBlock(block{kind: blockError, text: text})
+		a.addBlock(block{kind: blockError, text: a.tr("tui.workspace.notAttached", arg)})
 		return
 	}
-	text := a.tr("tui.workspace.removed", dir)
-	a.status = text
-	a.addBlock(block{kind: blockPlain, text: text})
+	a.workspaceStatusOK(a.tr("tui.workspace.removed", arg))
+}
+
+func containsName(list []string, name string) bool {
+	for _, item := range list {
+		if item == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *fsApp) detachAllSessionWorkspaces(id string) {
+	if _, err := a.rt.Storage.SetSessionWorkspaces(id, nil); err != nil {
+		a.addError(err)
+		return
+	}
+	updated, err := a.rt.Storage.SetSessionWorkspaceNames(id, nil)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if updated != nil {
+		a.current = updated
+	}
+	a.workspaceStatusOK(a.tr("tui.workspace.detachedAll"))
+}
+
+// openWorkspaceTogglePicker открывает переключаемый список named workspaces
+// сессии; после каждого изменения список переоткрывается.
+func (a *fsApp) openWorkspaceTogglePicker(id string) {
+	session, err := a.rt.Storage.GetSession(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if session == nil {
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		return
+	}
+	a.current = session
+	choices := sessionWorkspaceChoices(a.rt.Storage, *session)
+	linked := make(map[string]bool, len(session.WorkspaceNames))
+	for _, name := range session.WorkspaceNames {
+		linked[name] = true
+	}
+	items := make([]selectItem, 0, len(choices)+4)
+	for _, ws := range choices {
+		mark := "[ ]"
+		if linked[ws.Name] {
+			mark = "[x]"
+		}
+		desc := cleanSingleLine(ws.Path)
+		if ws.Archived {
+			desc += a.tr("tui.manage.archivedSuffix")
+		}
+		items = append(items, selectItem{
+			Label: mark + " " + ws.Name,
+			Desc:  desc,
+			Value: "toggle:" + ws.Name,
+		})
+	}
+	items = append(items,
+		selectItem{Label: a.tr("tui.workspace.addDir"), Desc: a.tr("tui.workspace.addDirDesc"), Value: "add_dir"},
+		selectItem{Label: a.tr("tui.workspace.detachAll"), Desc: a.tr("tui.workspace.detachAllDesc"), Value: "detach_all"},
+		selectItem{Label: a.tr("tui.workspace.details"), Desc: a.tr("tui.workspace.detailsDesc"), Value: "details"},
+		selectItem{Label: a.tr("tui.session.action.close"), Desc: a.tr("tui.session.action.closeDesc"), Value: ""},
+	)
+	a.openSelect(a.tr("tui.dlg.workspace.title"), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" {
+			return
+		}
+		switch {
+		case res.Value == "add_dir":
+			a.openDialog(newInputDialog(
+				a.tr("tui.workspace.addDirTitle"), a.tr("tui.workspace.addDirPrompt"), "", false, a.th, a.lang,
+			), func(in DialogResult) {
+				if !in.Accepted {
+					a.openWorkspaceTogglePicker(id)
+					return
+				}
+				dir := strings.TrimSpace(in.Value)
+				updated, err := a.rt.Storage.AddSessionWorkspace(id, dir)
+				if err != nil {
+					a.addError(err)
+					a.openWorkspaceTogglePicker(id)
+					return
+				}
+				if updated != nil {
+					a.current = updated
+				}
+				a.workspaceStatusOK(a.tr("tui.workspace.added", normalizeWorkspaceDisplay(dir)))
+				a.openWorkspaceTogglePicker(id)
+			})
+		case res.Value == "detach_all":
+			a.detachAllSessionWorkspaces(id)
+			a.openWorkspaceTogglePicker(id)
+		case res.Value == "details":
+			a.showWorkspaceInfo(id)
+		case strings.HasPrefix(res.Value, "toggle:"):
+			name := strings.TrimPrefix(res.Value, "toggle:")
+			if linked[name] {
+				updated, removed, err := a.rt.Storage.RemoveSessionWorkspaceName(id, name)
+				if err != nil {
+					a.addError(err)
+					a.openWorkspaceTogglePicker(id)
+					return
+				}
+				if updated != nil {
+					a.current = updated
+				}
+				if removed {
+					a.workspaceStatusOK(a.tr("tui.workspace.nameRemoved", name))
+				}
+			} else {
+				updated, err := a.rt.Storage.AddSessionWorkspaceName(id, name)
+				if err != nil {
+					a.addError(err)
+					a.openWorkspaceTogglePicker(id)
+					return
+				}
+				if updated != nil {
+					a.current = updated
+				}
+				a.workspaceStatusOK(a.tr("tui.workspace.nameAdded", name))
+			}
+			a.openWorkspaceTogglePicker(id)
+		}
+	})
 }
 
 func (a *fsApp) showWorkspaceInfo(id string) {
@@ -1973,19 +2262,22 @@ func (a *fsApp) showWorkspaceInfo(id string) {
 		a.current = session
 	}
 	explicit := []string{}
+	var names []string
 	if a.current != nil {
 		explicit = a.current.Workspaces
+		names = a.current.WorkspaceNames
 	}
+	named := linkedWorkspaceEntries(a.rt.Storage, names)
 	effective, err := a.rt.Storage.EffectiveWorkspaces(id)
 	if err != nil {
 		a.addError(err)
 		return
 	}
-	content := FormatWorkspaces(explicit, effective, a.lang)
+	content := FormatWorkspaces(explicit, named, effective, a.lang)
 	if favs, ferr := a.rt.Storage.ListFavorites(); ferr == nil {
 		content += "\n\n" + FormatFavorites(favs, a.lang)
 	}
-	a.openInfo(a.tr("tui.dlg.workspace.title"), content)
+	a.openInfo(a.tr("tui.dlg.workspace.details.title"), content)
 }
 
 // cmdFavorite показывает избранные каталоги, добавляет или удаляет их (сессия не нужна).

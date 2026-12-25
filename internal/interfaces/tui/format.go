@@ -361,12 +361,24 @@ func FormatSessionTree(entries []storage.Entry, active map[string]bool, labels m
 	return strings.Join(lines, "\n")
 }
 
+// sessionLinkedProjects возвращает список проектов сессии (legacy Project как fallback).
+func sessionLinkedProjects(s storage.Session) []string {
+	if len(s.Projects) > 0 {
+		return append([]string(nil), s.Projects...)
+	}
+	if strings.TrimSpace(s.Project) != "" {
+		return []string{s.Project}
+	}
+	return nil
+}
+
 // sessionLinksText собирает подписи связей сессии для списков и диалогов:
-// проект, задача (источник/ссылка/заголовок) и workspaces (эффективные, если есть store).
+// проекты (joined), задача (источник/ссылка/заголовок), workspaces (эффективные,
+// если есть store) и имена привязанных workspace.
 func sessionLinksText(store *storage.Store, s storage.Session) string {
-	parts := make([]string, 0, 3)
-	if s.Project != "" {
-		parts = append(parts, "project: "+s.Project)
+	parts := make([]string, 0, 4)
+	if projects := sessionLinkedProjects(s); len(projects) > 0 {
+		parts = append(parts, "project: "+strings.Join(projects, ", "))
 	}
 	var linkedTask *storage.Task
 	if store != nil {
@@ -401,43 +413,199 @@ func sessionLinksText(store *storage.Store, s storage.Session) string {
 	if len(ws) > 0 {
 		parts = append(parts, "ws: "+strings.Join(ws, "; "))
 	}
+	if len(s.WorkspaceNames) > 0 {
+		parts = append(parts, "ws-names: "+strings.Join(s.WorkspaceNames, ", "))
+	}
 	return cleanSingleLine(strings.Join(parts, " · "))
 }
 
-// FormatProjects — список проектов для /projects.
-func FormatProjects(projects []storage.Project, lang string) string {
+// projectDescText — краткое описание проекта: VCS · пути.
+func projectDescText(p storage.Project) string {
+	return strings.TrimSpace(p.VCS + " · " + strings.Join(p.Paths, "; "))
+}
+
+// projectDescWithArchived добавляет локализованную пометку архивного проекта.
+func projectDescWithArchived(p storage.Project, lang string) string {
+	desc := projectDescText(p)
+	if p.Archived {
+		desc += i18n.T(lang, "tui.manage.archivedSuffix")
+	}
+	return desc
+}
+
+// FormatProjectToggles — список активных проектов и привязанных архивных с
+// маркерами [x]/[ ] для line-режима /project.
+func FormatProjectToggles(projects []storage.Project, linked []string, lang string) string {
 	if len(projects) == 0 {
 		return i18n.T(lang, "tui.projectsEmpty")
 	}
+	linkedSet := make(map[string]bool, len(linked))
+	for _, name := range linked {
+		linkedSet[name] = true
+	}
 	lines := []string{i18n.T(lang, "tui.projectsHeader", len(projects))}
 	for _, p := range projects {
-		desc := strings.TrimSpace(p.Description)
-		if desc != "" {
-			desc = " — " + desc
+		mark := "[ ]"
+		if linkedSet[p.Name] {
+			mark = "[x]"
 		}
-		lines = append(lines, fmt.Sprintf("- %s: %s (vcs: %s)%s", p.Name, strings.Join(p.Paths, "; "), p.VCS, desc))
+		lines = append(lines, fmt.Sprintf("  %s %s — %s", mark, p.Name, projectDescWithArchived(p, lang)))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// FormatProjectDetails — детали проекта для info-диалога /projects
-// (имя, пути, vcs, описание).
-func FormatProjectDetails(p storage.Project) string {
-	lines := []string{p.Name}
-	for _, path := range p.Paths {
-		lines = append(lines, "  "+path)
+// FormatProjectLinks — сведения /project list: список с маркерами и эффективные
+// проекты сессии (включая проекты задачи).
+func FormatProjectLinks(store *storage.Store, s storage.Session, lang string) string {
+	projects := sessionProjectChoices(store, s)
+	linked := sessionLinkedProjects(s)
+	var lines []string
+	if len(projects) == 0 {
+		lines = append(lines, i18n.T(lang, "tui.projectsEmpty"))
+	} else {
+		linkedSet := make(map[string]bool, len(linked))
+		for _, name := range linked {
+			linkedSet[name] = true
+		}
+		lines = append(lines, i18n.T(lang, "tui.projectsHeader", len(projects)))
+		for _, p := range projects {
+			mark := "[ ]"
+			if linkedSet[p.Name] {
+				mark = "[x]"
+			}
+			lines = append(lines, fmt.Sprintf("  %s %s — %s", mark, p.Name, projectDescWithArchived(p, lang)))
+		}
 	}
-	lines = append(lines, "vcs: "+p.VCS)
-	if desc := strings.TrimSpace(p.Description); desc != "" {
-		lines = append(lines, "", desc)
+	effective := []string{}
+	if store != nil {
+		if eff, err := store.EffectiveProjects(s.ID); err == nil {
+			effective = eff
+		}
+	}
+	lines = append(lines, i18n.T(lang, "tui.project.effectiveHeader", len(effective)))
+	if len(effective) == 0 {
+		lines = append(lines, "  "+i18n.T(lang, "tui.field.none"))
+	} else {
+		names := make([]string, 0, len(effective))
+		for _, name := range effective {
+			label := name
+			if store != nil {
+				if p, err := store.GetProject(name); err == nil && p != nil && p.Archived {
+					label += i18n.T(lang, "tui.manage.archivedSuffix")
+				}
+			}
+			names = append(names, label)
+		}
+		lines = append(lines, "  "+strings.Join(names, ", "))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// FormatWorkspaces — явные и эффективные workspaces сессии для /workspace.
-func FormatWorkspaces(explicit, effective []string, lang string) string {
+// sessionProjectChoices возвращает активные проекты и привязанные архивные.
+func sessionProjectChoices(store *storage.Store, s storage.Session) []storage.Project {
+	if store == nil {
+		return nil
+	}
+	all, err := store.ListProjects()
+	if err != nil {
+		return nil
+	}
+	byName := make(map[string]storage.Project, len(all))
+	for _, p := range all {
+		byName[p.Name] = p
+	}
+	out := make([]storage.Project, 0, len(all))
+	for _, p := range all {
+		if !p.Archived {
+			out = append(out, p)
+		}
+	}
+	for _, name := range sessionLinkedProjects(s) {
+		if p, ok := byName[name]; ok && p.Archived {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// sessionWorkspaceChoices возвращает активные workspace и привязанные архивные.
+func sessionWorkspaceChoices(store *storage.Store, s storage.Session) []storage.Workspace {
+	if store == nil {
+		return nil
+	}
+	all, err := store.ListWorkspaces()
+	if err != nil {
+		return nil
+	}
+	byName := make(map[string]storage.Workspace, len(all))
+	for _, ws := range all {
+		byName[ws.Name] = ws
+	}
+	linked := make(map[string]bool, len(s.WorkspaceNames))
+	for _, name := range s.WorkspaceNames {
+		linked[name] = true
+	}
+	out := make([]storage.Workspace, 0, len(all))
+	for _, ws := range all {
+		if !ws.Archived {
+			out = append(out, ws)
+		}
+	}
+	for _, name := range s.WorkspaceNames {
+		if ws, ok := byName[name]; ok && ws.Archived {
+			out = append(out, ws)
+		} else if !ok && linked[name] {
+			out = append(out, storage.Workspace{Name: name, Archived: true})
+		}
+	}
+	return out
+}
+
+// linkedWorkspaceEntries подбирает записи registry для имён сессии (с пометкой
+// архивных; отсутствующие показываются только именем).
+func linkedWorkspaceEntries(store *storage.Store, names []string) []storage.Workspace {
+	if len(names) == 0 {
+		return nil
+	}
+	byName := map[string]storage.Workspace{}
+	if store != nil {
+		if all, err := store.ListWorkspaces(); err == nil {
+			for _, ws := range all {
+				byName[ws.Name] = ws
+			}
+		}
+	}
+	out := make([]storage.Workspace, 0, len(names))
+	for _, name := range names {
+		if ws, ok := byName[name]; ok {
+			out = append(out, ws)
+		} else {
+			out = append(out, storage.Workspace{Name: name})
+		}
+	}
+	return out
+}
+
+// FormatWorkspaces — явные каталоги, привязанные именованные workspaces и
+// эффективные workspaces сессии для /workspace.
+func FormatWorkspaces(explicit []string, named []storage.Workspace, effective []string, lang string) string {
 	lines := []string{i18n.T(lang, "tui.workspace.explicitHeader", len(explicit))}
 	lines = appendWorkspaceLines(lines, explicit, lang)
+	lines = append(lines, i18n.T(lang, "tui.workspace.namedHeader", len(named)))
+	if len(named) == 0 {
+		lines = append(lines, "  "+i18n.T(lang, "tui.field.none"))
+	} else {
+		for _, ws := range named {
+			line := "  " + cleanSingleLine(ws.Name)
+			if strings.TrimSpace(ws.Path) != "" {
+				line += " — " + cleanSingleLine(ws.Path)
+			}
+			if ws.Archived {
+				line += i18n.T(lang, "tui.manage.archivedSuffix")
+			}
+			lines = append(lines, line)
+		}
+	}
 	lines = append(lines, i18n.T(lang, "tui.workspace.effectiveHeader", len(effective)))
 	lines = appendWorkspaceLines(lines, effective, lang)
 	return strings.Join(lines, "\n")
@@ -504,7 +672,7 @@ func FormatNoteDetails(note knowledge.Note) string {
 // проект, задача, workspaces, число сообщений и сводка usage.
 func FormatSessionDetails(store *storage.Store, s storage.Session, lang string) string {
 	none := i18n.T(lang, "tui.field.none")
-	project := cleanSingleLine(s.Project)
+	project := cleanSingleLine(strings.Join(sessionLinkedProjects(s), ", "))
 	if project == "" {
 		project = none
 	}
@@ -532,6 +700,22 @@ func FormatSessionDetails(store *storage.Store, s storage.Session, lang string) 
 		i18n.T(lang, "tui.session.field.explicitWs", len(s.Workspaces)),
 	}
 	lines = appendWorkspaceLines(lines, s.Workspaces, lang)
+	named := linkedWorkspaceEntries(store, s.WorkspaceNames)
+	lines = append(lines, i18n.T(lang, "tui.session.field.workspaceNames", len(named)))
+	if len(named) == 0 {
+		lines = append(lines, "  "+none)
+	} else {
+		for _, ws := range named {
+			line := "  " + cleanSingleLine(ws.Name)
+			if strings.TrimSpace(ws.Path) != "" {
+				line += " — " + cleanSingleLine(ws.Path)
+			}
+			if ws.Archived {
+				line += i18n.T(lang, "tui.manage.archivedSuffix")
+			}
+			lines = append(lines, line)
+		}
+	}
 	var effective []string
 	if store != nil {
 		if ws, err := store.EffectiveWorkspaces(s.ID); err == nil {

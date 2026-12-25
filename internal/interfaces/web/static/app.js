@@ -276,7 +276,8 @@
       item.appendChild(el("span", "", s.title || state.t.untitled));
       item.appendChild(el("span", "sub", s.role + " · " + s.id));
       var links = [];
-      if (s.project) { links.push(state.t.project + ": " + s.project); }
+      if (s.projects && s.projects.length) { links.push(state.t.project + ": " + s.projects.join(", ")); }
+      else if (s.project) { links.push(state.t.project + ": " + s.project); }
       if (s.task_id) { links.push(state.t.task + ": " + s.task_id); }
       if (s.workspaces && s.workspaces.length) { links.push(state.t.workspaces + ": " + s.workspaces.length); }
       if (links.length) { item.appendChild(el("span", "sub", links.join(" · "))); }

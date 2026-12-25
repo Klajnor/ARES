@@ -836,6 +836,12 @@ func TestExportSession(t *testing.T) {
 	if _, ok := header["workspaces"].([]any); !ok {
 		t.Errorf("workspaces в заголовке = %T", header["workspaces"])
 	}
+	if _, ok := header["projects"].([]any); !ok {
+		t.Errorf("projects в заголовке = %T", header["projects"])
+	}
+	if _, ok := header["workspace_names"].([]any); !ok {
+		t.Errorf("workspace_names в заголовке = %T", header["workspace_names"])
+	}
 	var first llm.Message
 	if err := json.Unmarshal([]byte(lines[1]), &first); err != nil || first.Role != "user" || first.Content != secret {
 		t.Errorf("первое сообщение JSONL = %+v err=%v", first, err)

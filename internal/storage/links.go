@@ -244,30 +244,169 @@ func (s *Store) RemoveSessionWorkspace(sessionID, path string) (*Session, bool, 
 	return session, true, nil
 }
 
-// SetSessionProject привязывает проект к сессии ("" — отвязать).
-func (s *Store) SetSessionProject(sessionID, project string) (*Session, error) {
+// SetSessionProjects заменяет список проектов сессии (пустой список — отвязать все).
+func (s *Store) SetSessionProjects(sessionID string, names []string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, err
 	}
-	project = strings.TrimSpace(project)
-	if project != "" {
-		missing, err := s.projectsExistLocked([]string{project})
-		if err != nil {
-			return nil, err
-		}
-		if len(missing) > 0 {
-			return nil, storageErr("storage.task.unknownProjects", strings.Join(missing, ", "))
-		}
+	normalized := normalizeNameList(names)
+	if err := s.validateProjectLinksLocked(normalized, session.Projects); err != nil {
+		return nil, err
 	}
-	session.Project = project
+	session.Projects = normalized
+	session.Project = ""
+	session.normalizeLinks()
 	session.UpdatedAt = nowStamp()
 	if err := s.writeSessionLocked(*session); err != nil {
 		return nil, err
 	}
 	return session, nil
+}
+
+// AddSessionProject добавляет проект к сессии (идемпотентно).
+func (s *Store) AddSessionProject(sessionID, name string) (*Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	name = strings.TrimSpace(name)
+	if name != "" && containsString(session.Projects, name) {
+		return session, nil
+	}
+	if err := s.validateProjectLinksLocked([]string{name}, session.Projects); err != nil {
+		return nil, err
+	}
+	session.Projects = append(session.Projects, name)
+	session.Project = ""
+	session.normalizeLinks()
+	session.UpdatedAt = nowStamp()
+	if err := s.writeSessionLocked(*session); err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
+// RemoveSessionProject убирает проект у сессии. Возвращает true, если ссылка была удалена.
+func (s *Store) RemoveSessionProject(sessionID, name string) (*Session, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name = strings.TrimSpace(name)
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return nil, false, err
+	}
+	kept := make([]string, 0, len(session.Projects))
+	removed := false
+	for _, existing := range session.Projects {
+		if existing == name {
+			removed = true
+			continue
+		}
+		kept = append(kept, existing)
+	}
+	if !removed {
+		return session, false, nil
+	}
+	session.Projects = kept
+	session.Project = ""
+	session.normalizeLinks()
+	session.UpdatedAt = nowStamp()
+	if err := s.writeSessionLocked(*session); err != nil {
+		return nil, false, err
+	}
+	return session, true, nil
+}
+
+// SetSessionProject привязывает проект к сессии ("" — отвязать).
+func (s *Store) SetSessionProject(sessionID, project string) (*Session, error) {
+	project = strings.TrimSpace(project)
+	if project == "" {
+		return s.SetSessionProjects(sessionID, nil)
+	}
+	return s.SetSessionProjects(sessionID, []string{project})
+}
+
+// SetSessionWorkspaceNames заменяет список именованных рабочих пространств сессии.
+func (s *Store) SetSessionWorkspaceNames(sessionID string, names []string) (*Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	normalized := normalizeNameList(names)
+	if err := s.validateWorkspaceLinksLocked(normalized, session.WorkspaceNames); err != nil {
+		return nil, err
+	}
+	if len(normalized) == 0 {
+		normalized = nil
+	}
+	session.WorkspaceNames = normalized
+	session.UpdatedAt = nowStamp()
+	if err := s.writeSessionLocked(*session); err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
+// AddSessionWorkspaceName добавляет именованное рабочее пространство к сессии (идемпотентно).
+func (s *Store) AddSessionWorkspaceName(sessionID, name string) (*Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	name = strings.TrimSpace(name)
+	if name != "" && containsString(session.WorkspaceNames, name) {
+		return session, nil
+	}
+	if err := s.validateWorkspaceLinksLocked([]string{name}, session.WorkspaceNames); err != nil {
+		return nil, err
+	}
+	session.WorkspaceNames = append(session.WorkspaceNames, name)
+	session.UpdatedAt = nowStamp()
+	if err := s.writeSessionLocked(*session); err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
+// RemoveSessionWorkspaceName убирает именованное рабочее пространство у сессии.
+func (s *Store) RemoveSessionWorkspaceName(sessionID, name string) (*Session, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name = strings.TrimSpace(name)
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return nil, false, err
+	}
+	kept := make([]string, 0, len(session.WorkspaceNames))
+	removed := false
+	for _, existing := range session.WorkspaceNames {
+		if existing == name {
+			removed = true
+			continue
+		}
+		kept = append(kept, existing)
+	}
+	if !removed {
+		return session, false, nil
+	}
+	if len(kept) == 0 {
+		kept = nil
+	}
+	session.WorkspaceNames = kept
+	session.UpdatedAt = nowStamp()
+	if err := s.writeSessionLocked(*session); err != nil {
+		return nil, false, err
+	}
+	return session, true, nil
 }
 
 // SetSessionTask привязывает сессию к задаче ("" — отвязать; задача остаётся).
@@ -462,6 +601,9 @@ func (s *Store) effectiveProjectsLocked(session *Session) ([]string, error) {
 			out = append(out, name)
 		}
 	}
+	for _, name := range session.Projects {
+		add(name)
+	}
 	add(session.Project)
 	if session.TaskID != "" {
 		task, err := s.getTaskLocked(session.TaskID)
@@ -622,6 +764,21 @@ func (s *Store) effectiveWorkspacesLocked(session *Session) ([]string, error) {
 	}
 	for _, path := range session.Workspaces {
 		add(path)
+	}
+	if len(session.WorkspaceNames) > 0 {
+		workspaces, err := s.loadWorkspacesLocked()
+		if err != nil {
+			return nil, err
+		}
+		byName := make(map[string]Workspace, len(workspaces))
+		for _, ws := range workspaces {
+			byName[ws.Name] = ws
+		}
+		for _, name := range session.WorkspaceNames {
+			if ws, ok := byName[name]; ok {
+				add(ws.Path)
+			}
+		}
 	}
 	projects, err := s.effectiveProjectsLocked(session)
 	if err != nil {

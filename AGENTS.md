@@ -97,15 +97,23 @@ both languages (what is ported and what is not).
   never shown; `custom`/empty base URL never picked in the web picker and `persistModelPreset` refuses
   them; `models.json` static lookup data). Details: [config user guide](docs/en/config.md).
 - Workspace resolution: explicit runtime workspace (`--workspace`/`ARES_WORKSPACE`) → saved session
-  `EffectiveWorkspaces` (explicit + linked project/task paths) → fallback: first `--project` path → cwd.
+  `EffectiveWorkspaces` (explicit workspaces → linked named workspace paths → effective project paths:
+  session `projects` + task projects) → fallback: first `--project` path → cwd.
   All roots go to `ToolContext.WorkspaceDirs`; guards apply to every root.
 - Projects and tasks are created only by users via CLI/UI; agents may attach/detach projects and set task
   status via `task_set_projects`/`task_set_status` (orchestrator/workers only; reviewer read-only).
+- Projects and named workspaces registries (`projects.json`, `workspaces.json`): a session may link several
+  projects (`Session.Projects`, legacy `project` mirrors the first) and named workspaces
+  (`Session.WorkspaceNames`); `/settings` in the TUI manages both registries (add/edit paths/rename/archive/
+  restore, no UI delete). Archive instead of delete for used entities: archived entries are hidden from
+  attach/toggle pickers and rejected for new links (`storage.project.archived`/`storage.workspace.archived`)
+  but already-linked archived ones keep resolving; rename updates references (projects: sessions + tasks;
+  workspaces: sessions); remove is refused when in use (`storage.project.inUse`/`storage.workspace.inUse`).
 - Sessions: JSONL entry tree (`id`/`parent_id`, active branch via `leaf_id`), `model_change`/
   `thinking_level_change`/`session_info` are branch nodes ignored by the model projection; compactions and
-  `branch_summary` project into LLM history; import/export JSONL, `/sessions` (`new`/`import`/`<id>`),
-  `/session` (`name`/`project`/`workspace`/`task`/`clone`/`fork`/`compact`/`export`/`copy`), `/copy` was
-  moved to `/session copy`. TUI has 11 built-in commands (`/help`, `/sessions`, `/session`, `/tree`,
+  `branch_summary` project into LLM history; import/export JSONL (multi-project/workspace header), `/sessions`
+  (`new`/`import`/`<id>`), `/session` (`name`/`project`/`workspace`/`task`/`clone`/`fork`/`compact`/`export`/
+  `copy`), `/copy` was moved to `/session copy`. TUI has 11 built-in commands (`/help`, `/sessions`, `/session`, `/tree`,
   `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/settings`, `/quit`); the 16 moved old
   names print `/%s was moved: use %s` and are reserved against prompt templates. Details in
   [sessions user guide](docs/en/sessions.md) and [architecture](docs/en/architecture.md).

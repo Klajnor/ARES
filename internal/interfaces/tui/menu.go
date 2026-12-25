@@ -391,6 +391,26 @@ func (a *fsApp) openSettingsMenu() {
 	}
 	lang := i18n.Normalize(cfg.Lang)
 	list := a.providerList()
+	projectActive, projectArchived := 0, 0
+	if projects, err := a.rt.Storage.ListProjects(); err == nil {
+		for _, p := range projects {
+			if p.Archived {
+				projectArchived++
+			} else {
+				projectActive++
+			}
+		}
+	}
+	workspaceActive, workspaceArchived := 0, 0
+	if spaces, err := a.rt.Storage.ListWorkspaces(); err == nil {
+		for _, ws := range spaces {
+			if ws.Archived {
+				workspaceArchived++
+			} else {
+				workspaceActive++
+			}
+		}
+	}
 	items := []selectItem{
 		{Label: a.tr("tui.settings.item.login"), Desc: a.tr("tui.settings.item.loginDesc"), Value: "login"},
 		{Label: a.tr("tui.settings.item.model"), Desc: providerDisplayName(list, cfg.Provider, cfg.BaseURL) + " · " + cfg.Model, Value: "model"},
@@ -398,6 +418,8 @@ func (a *fsApp) openSettingsMenu() {
 		{Label: a.tr("tui.settings.item.baseurl"), Desc: baseURL, Value: "baseurl"},
 		{Label: a.tr("tui.settings.item.apikey"), Desc: keyText, Value: "apikey"},
 		{Label: a.tr("tui.settings.item.language"), Desc: lang, Value: "language"},
+		{Label: a.tr("tui.settings.item.projects"), Desc: a.tr("tui.settings.itemsCount", projectActive, projectArchived), Value: "projects"},
+		{Label: a.tr("tui.settings.item.workspaces"), Desc: a.tr("tui.settings.itemsCount", workspaceActive, workspaceArchived), Value: "workspaces"},
 		{Label: a.tr("tui.settings.item.timeout"), Desc: fmt.Sprintf("%d s", cfg.LLMTimeout), Value: "timeout"},
 		{Label: a.tr("tui.settings.item.context"), Desc: strconv.Itoa(cfg.ContextWindow), Value: "context"},
 		{Label: a.tr("tui.settings.item.reserve"), Desc: strconv.Itoa(cfg.CompactReserve), Value: "reserve"},
@@ -461,6 +483,10 @@ func (a *fsApp) settingsPick(value string) {
 				a.status = a.tr("tui.settings.apikeySaved")
 				return nil
 			})
+	case "projects":
+		a.openProjectsManager()
+	case "workspaces":
+		a.openWorkspacesManager()
 	case "language":
 		cur := i18n.Normalize(a.rt.Config.Lang)
 		mark := func(code string) string {
@@ -1076,10 +1102,10 @@ func (a *fsApp) sessionSubcommand(arg string) {
 		a.cmdName(rawRest)
 	case "project":
 		if rest == "" {
-			a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
+			a.openProjectTogglePicker(id)
 			return
 		}
-		a.applyProjectArg(id, rest)
+		a.applyProjectCommand(id, rest)
 	case "workspace":
 		wsub, warg, _ := strings.Cut(rest, " ")
 		warg = strings.TrimSpace(warg)
@@ -1089,13 +1115,13 @@ func (a *fsApp) sessionSubcommand(arg string) {
 				a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
 				return
 			}
-			a.addSessionWorkspace(id, warg)
+			a.addSessionWorkspaceArg(id, warg)
 		case "rm":
 			if warg == "" {
 				a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
 				return
 			}
-			a.removeSessionWorkspace(id, warg)
+			a.removeSessionWorkspaceArg(id, warg)
 		default:
 			a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
 		}
@@ -1192,7 +1218,7 @@ func (a *fsApp) runSessionAction(id, action string) {
 			if !res.Accepted {
 				return
 			}
-			a.addSessionWorkspace(id, res.Value)
+			a.addSessionWorkspaceArg(id, res.Value)
 		})
 	case "rm_ws":
 		s, err := a.rt.Storage.GetSession(id)
@@ -1204,21 +1230,24 @@ func (a *fsApp) runSessionAction(id, action string) {
 			a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
 			return
 		}
-		if len(s.Workspaces) == 0 {
+		if len(s.Workspaces) == 0 && len(s.WorkspaceNames) == 0 {
 			text := a.tr("tui.session.noWorkspaces")
 			a.status = text
 			a.addBlock(block{kind: blockPlain, text: text})
 			return
 		}
-		items := make([]selectItem, 0, len(s.Workspaces))
+		items := make([]selectItem, 0, len(s.Workspaces)+len(s.WorkspaceNames))
 		for _, w := range s.Workspaces {
 			items = append(items, selectItem{Label: w, Value: w})
+		}
+		for _, name := range s.WorkspaceNames {
+			items = append(items, selectItem{Label: name, Value: name})
 		}
 		a.openSelect(a.tr("tui.session.rmWs.title"), items, func(res DialogResult) {
 			if !res.Accepted || res.Value == "" {
 				return
 			}
-			a.removeSessionWorkspace(id, res.Value)
+			a.removeSessionWorkspaceArg(id, res.Value)
 		})
 	case "task":
 		a.openDialog(newInputDialog(
@@ -1499,22 +1528,38 @@ func exportSessionJSONL(s storage.Session, msgs []llm.Message) ([]byte, error) {
 	if workspaces == nil {
 		workspaces = []string{}
 	}
+	projects := sessionLinkedProjects(s)
+	if projects == nil {
+		projects = []string{}
+	}
+	legacyProject := s.Project
+	if legacyProject == "" && len(projects) > 0 {
+		legacyProject = projects[0]
+	}
+	workspaceNames := s.WorkspaceNames
+	if workspaceNames == nil {
+		workspaceNames = []string{}
+	}
 	header := struct {
-		Type       string   `json:"type"`
-		ID         string   `json:"id"`
-		Title      string   `json:"title"`
-		Role       string   `json:"role"`
-		Project    string   `json:"project"`
-		Workspaces []string `json:"workspaces"`
-		CreatedAt  string   `json:"created_at"`
+		Type           string   `json:"type"`
+		ID             string   `json:"id"`
+		Title          string   `json:"title"`
+		Role           string   `json:"role"`
+		Project        string   `json:"project"`
+		Projects       []string `json:"projects"`
+		Workspaces     []string `json:"workspaces"`
+		WorkspaceNames []string `json:"workspace_names"`
+		CreatedAt      string   `json:"created_at"`
 	}{
-		Type:       "session",
-		ID:         s.ID,
-		Title:      s.Title,
-		Role:       s.Role,
-		Project:    s.Project,
-		Workspaces: workspaces,
-		CreatedAt:  s.CreatedAt,
+		Type:           "session",
+		ID:             s.ID,
+		Title:          s.Title,
+		Role:           s.Role,
+		Project:        legacyProject,
+		Projects:       projects,
+		Workspaces:     workspaces,
+		WorkspaceNames: workspaceNames,
+		CreatedAt:      s.CreatedAt,
 	}
 	line, err := json.Marshal(header)
 	if err != nil {

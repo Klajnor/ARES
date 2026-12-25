@@ -367,6 +367,7 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) sessionMatchesQuery(session storage.Session, lowerQuery string) bool {
 	fields := []string{session.Title, session.ID, session.Project, session.TaskID}
+	fields = append(fields, session.Projects...)
 	if task, _, err := s.rt.Storage.TaskForSession(session.ID); err == nil && task != nil {
 		fields = append(fields, task.Title, task.SourceRef, task.Source)
 	}

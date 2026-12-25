@@ -21,7 +21,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (Go SDK into `~/.ares/go`, version from `go.mod`) and `ares setup-src [--dir <dir>]` (ARES sources into `~/.ares/src`).
   Run: `go run ./cmd/ares run "<task>" [--session <id> | --continue | --fork <session-id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--image <path>]... [--mode text|json]` (value flags accept `--flag value` and `--flag=value`; `--continue` continues the most recently updated primary-role session and errors when none exists; `--fork <session-id>` clones a primary-role session via `CloneSession` and runs in the clone with a new task, unknown/other-role → error; `--name <title>` sets the title of a new session/clone and its task (trim, `security.Redact`, 200 runes); `--no-session` runs ephemerally via `RunOptions.Ephemeral` (no session/task/messages/usage written; text banner shows `-` for id/title and no usage summary; JSON emits a `session` header with empty id/title/timestamp); conflicts: `--continue`/`--fork`/`--name` vs `--session`, `--fork` and `--name` vs `--continue`, `--no-session` vs `--session`/`--continue`/`--fork`/`--name`, `--name` + `--fork` allowed; `--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
   RPC: `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]` — long-lived JSONL on stdin/stdout: requests `{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}` with `type` = `prompt` | `abort` | `get_state` | `new_session` | `set_model` | `set_thinking_level` | `compact` | `get_messages` | `clone` | `fork` | `shutdown`; replies `{id?, type:"response", command, success, data?, error?}` plus agent events as separate JSON lines; a new `AgentSystem` is built for every `prompt` (so `set_model`/`set_thinking_level` apply from the next turn); `get_state` data includes `reasoning_effort`; while a prompt turn streams, `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` and `get_state`/`get_messages` are allowed; `shutdown` ends the process.
-  Projects: `ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects remove <name>`.
+  Projects: `ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects remove <name>` (`list`/`show` mark archived projects `(archived)` via `projects.archivedTag`; `remove` refuses a project used by any session or task with `storage.project.inUse`; project JSON keeps `archived`).
+  Sessions CLI (`internal/cli/sessions.go`): `ares sessions attach <id>` takes repeatable `--project <name>`... (additive: existing session project links are kept, new names appended, duplicates ignored; all names validated atomically before any change — unknown → `projects.notFound`, archived unless already linked → `storage.project.archived`) and repeatable `--workspace-name <name>`... (additive; unknown → `storage.workspace.notFound`, archived unless already linked → `storage.workspace.archived`), alongside `--workspace`/`--favorite` (attaches a favorite directory as a raw session workspace, detached with `detach --workspace`)/`--task-source`/`--task-ref`/`--task-title`/`--task-desc`; `detach` accepts only `--workspace`/`--project`/`--task` (without names it detaches all project links / the task link); `list --json`/`show --json` session views carry `projects` and `workspace_names` next to the legacy `project` mirror, `workspaces`, `effective_projects`/`effective_workspaces`; text output prints joined projects and a `workspace names:` line in `show`.
   Connection wizard: `go run ./cmd/ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K] [--reasoning-effort minimal|low|medium|high|xhigh|max] [--lang en|ru] [--yes]` (writes settings to the SQLite DB `~/.ares/ares.db`, prints its path; `.env` is no longer created/updated).
   Roles: `ares roles [--json]`. Version: `ares version` / `--version`. Help: `--help`.
   Agent tools (for self-setup): `evolution_setup({action:"status"|"install", component?})` (ARES sources + Go SDK),
@@ -33,7 +34,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 
 ## Layout
 - `cmd/ares/main.go` — entry point; imports `_ "ares/integrations"` (all integration files compile into the binary).
-- `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`; new flags `--continue`, `--name <title>`, `--fork <session-id>`, `--no-session`: value flags parse both `--flag value` and `--flag=value`; conflict checks (in order `cli.error.conflict` — `--continue`+`--session`, `--fork`+`--session`/`--continue`, `--name`+`--session`/`--continue`, `--no-session`+`--session`/`--continue`/`--fork`/`--name`; `--name`+`--fork` allowed) run before `--name` value validation (e.g. `--name "" --session x` reports the conflict); `--name` requires a non-empty trimmed value and sets `fsutil.CutRunes(security.Redact(name), 200)` as the title of a new session/clone and its task; `--continue` picks the first session with role == primary in `ListSessions()` (error `cli.error.continueNone` when none; no new task); `--fork` reads/validates the task text and `--task-file` before cloning (a missing/unreadable task file fails before cloning; an empty resulting task text, e.g. an empty task file without a positional clarification, → `cli.error.taskRequired`; no clone session created either way), validates the source (`GetSession`: missing → `cli.error.sessionNotFound`, role != primary → `cli.error.sessionRole`), rejects an empty primary session (`GetBranchEntries` len 0 → `cli.error.emptySession`), then runs in `CloneSession(forkID, nameTitle)` with a new task (`--project` is attached to the clone's task); `--no-session` rejects empty/whitespace task text (including an empty `--task-file`) with `cli.error.taskRequired`, skips `PrepareRun` (in-memory `&storage.Session{Role: rt.Primary}`, input = task text), passes `RunOptions{Ephemeral: noSessionFlag}`, the text banner prints `-` for the session id and title and the usage summary is skipped (`!noSessionFlag`), and the JSON `session` header has empty id/title/timestamp/role = primary); `--image <path>` (repeatable, `--image=<path>` too): each file is loaded via `llm.ImageFromFile` (error → `cli.error.imageLoad` with the path and the redacted error; empty value → `cli.error.flagValue` naming `--image`), more than `llm.MaxImagesPerMessage` (4) → `cli.error.imageTooMany`, and the images are passed as `RunOptions{Images: images}` together with `Ephemeral` (works with `--no-session`); `rpc` (JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/`clone`/`fork`/`shutdown` via `rpc.go`; request fields `id?`, `type`, `message?`, `title?`, `model?`, `provider?` (`*string`), `base_url?` (`*string`), `level?`, `instructions?`, `session_id?`, `entry_id?`; `rpcServer` keeps `sessionID`/`streaming`/`cancel`/`turnDone` under `mu`; `handlePrompt` builds `rt.NewAgentSystem` per prompt so `set_model`/`set_thinking_level` apply from the next turn; `handleSetModel`: required trimmed `model`, optional `provider` must be `openai`|`anthropic` (trimmed/lowercased; empty present value invalid), optional `base_url` (`*string`) — empty string deletes `ARES_BASE_URL`, otherwise `validBaseURL` (http/https + non-empty host, trimmed, trailing `/` stripped); validates → `busy` check → `PersistSettings(updates, deletes)` → resolves `provider`/`baseURL` from `s.rt.Roles.PrimaryRole()` (fallback `cfg.Provider`/`cfg.BaseURL` when nil; provider default base URL and role-level env/roles.json base URL respected) with `model` = requested trimmed model → optional `AddModelChange(sid, provider, model, baseURL)` on the current session → response `{provider, model, base_url (security.MaskURL), session_entry}`; if `AddModelChange` fails after `PersistSettings`, responds `success:false` with redacted error and the global settings stay saved (no rollback); `handleSetThinkingLevel`: level trimmed/lowercased `minimal|low|medium|high|xhigh|max` sets `ARES_REASONING_EFFORT`, `off|none|unset|""` (or omitted) deletes it, else `rpc.error.level`; same busy/persist/`AddThinkingLevelChange` flow (entry write failure same as `set_model`); response `{level (normalized, "" when unset), session_entry}`; `handleCompact`: requires current session (`rpc.error.noSession`), busy check, fresh AgentSystem, synchronous `CompactSession(ctx, sid, trimmed instructions)`, response `{summary, tokens_before, tokens_after, removed_messages, kept_messages, first_kept_id}`; `handleGetMessages`: current or explicit `session_id` (unknown → `cli.error.sessionNotFound`, nil → `[]`), response `{session_id, messages}` (`Storage.GetMessages`), no busy check; `handleClone`: requires session, busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`), `CloneSession(sid, "")`, sets new current session, response `{session_id, title}`; `handleFork`: requires session, non-empty trimmed `entry_id` (`rpc.error.entryRequired`), busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`; `entry_id` not on the active branch → `rpc.error.entryNotFound`, localized, no raw storage error), `ForkSession(sid, entryID, "")`, sets new current session, response `{session_id, title}`; `state()` includes `reasoning_effort` from the primary role; busy: `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` while `streaming`, `get_state`/`get_messages` are allowed; error texts localized `rpc.error.*`/`cli.error.conflict`/`cli.error.continueNone`/`cli.error.emptySession`, redacted), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `sessions` (`list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`, `show <id> [--json]`, `attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`, `detach <id> [--workspace <dir>]... [--project] [--task]`), `favorites` (`add|remove|list [--json]`), `version`, `--help`.
+- `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`; new flags `--continue`, `--name <title>`, `--fork <session-id>`, `--no-session`: value flags parse both `--flag value` and `--flag=value`; conflict checks (in order `cli.error.conflict` — `--continue`+`--session`, `--fork`+`--session`/`--continue`, `--name`+`--session`/`--continue`, `--no-session`+`--session`/`--continue`/`--fork`/`--name`; `--name`+`--fork` allowed) run before `--name` value validation (e.g. `--name "" --session x` reports the conflict); `--name` requires a non-empty trimmed value and sets `fsutil.CutRunes(security.Redact(name), 200)` as the title of a new session/clone and its task; `--continue` picks the first session with role == primary in `ListSessions()` (error `cli.error.continueNone` when none; no new task); `--fork` reads/validates the task text and `--task-file` before cloning (a missing/unreadable task file fails before cloning; an empty resulting task text, e.g. an empty task file without a positional clarification, → `cli.error.taskRequired`; no clone session created either way), validates the source (`GetSession`: missing → `cli.error.sessionNotFound`, role != primary → `cli.error.sessionRole`), rejects an empty primary session (`GetBranchEntries` len 0 → `cli.error.emptySession`), then runs in `CloneSession(forkID, nameTitle)` with a new task (`--project` is attached to the clone's task); `--no-session` rejects empty/whitespace task text (including an empty `--task-file`) with `cli.error.taskRequired`, skips `PrepareRun` (in-memory `&storage.Session{Role: rt.Primary}`, input = task text), passes `RunOptions{Ephemeral: noSessionFlag}`, the text banner prints `-` for the session id and title and the usage summary is skipped (`!noSessionFlag`), and the JSON `session` header has empty id/title/timestamp/role = primary); `--image <path>` (repeatable, `--image=<path>` too): each file is loaded via `llm.ImageFromFile` (error → `cli.error.imageLoad` with the path and the redacted error; empty value → `cli.error.flagValue` naming `--image`), more than `llm.MaxImagesPerMessage` (4) → `cli.error.imageTooMany`, and the images are passed as `RunOptions{Images: images}` together with `Ephemeral` (works with `--no-session`); `rpc` (JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/`clone`/`fork`/`shutdown` via `rpc.go`; request fields `id?`, `type`, `message?`, `title?`, `model?`, `provider?` (`*string`), `base_url?` (`*string`), `level?`, `instructions?`, `session_id?`, `entry_id?`; `rpcServer` keeps `sessionID`/`streaming`/`cancel`/`turnDone` under `mu`; `handlePrompt` builds `rt.NewAgentSystem` per prompt so `set_model`/`set_thinking_level` apply from the next turn; `handleSetModel`: required trimmed `model`, optional `provider` must be `openai`|`anthropic` (trimmed/lowercased; empty present value invalid), optional `base_url` (`*string`) — empty string deletes `ARES_BASE_URL`, otherwise `validBaseURL` (http/https + non-empty host, trimmed, trailing `/` stripped); validates → `busy` check → `PersistSettings(updates, deletes)` → resolves `provider`/`baseURL` from `s.rt.Roles.PrimaryRole()` (fallback `cfg.Provider`/`cfg.BaseURL` when nil; provider default base URL and role-level env/roles.json base URL respected) with `model` = requested trimmed model → optional `AddModelChange(sid, provider, model, baseURL)` on the current session → response `{provider, model, base_url (security.MaskURL), session_entry}`; if `AddModelChange` fails after `PersistSettings`, responds `success:false` with redacted error and the global settings stay saved (no rollback); `handleSetThinkingLevel`: level trimmed/lowercased `minimal|low|medium|high|xhigh|max` sets `ARES_REASONING_EFFORT`, `off|none|unset|""` (or omitted) deletes it, else `rpc.error.level`; same busy/persist/`AddThinkingLevelChange` flow (entry write failure same as `set_model`); response `{level (normalized, "" when unset), session_entry}`; `handleCompact`: requires current session (`rpc.error.noSession`), busy check, fresh AgentSystem, synchronous `CompactSession(ctx, sid, trimmed instructions)`, response `{summary, tokens_before, tokens_after, removed_messages, kept_messages, first_kept_id}`; `handleGetMessages`: current or explicit `session_id` (unknown → `cli.error.sessionNotFound`, nil → `[]`), response `{session_id, messages}` (`Storage.GetMessages`), no busy check; `handleClone`: requires session, busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`), `CloneSession(sid, "")`, sets new current session, response `{session_id, title}`; `handleFork`: requires session, non-empty trimmed `entry_id` (`rpc.error.entryRequired`), busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`; `entry_id` not on the active branch → `rpc.error.entryNotFound`, localized, no raw storage error), `ForkSession(sid, entryID, "")`, sets new current session, response `{session_id, title}`; `state()` includes `reasoning_effort` from the primary role; busy: `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` while `streaming`, `get_state`/`get_messages` are allowed; error texts localized `rpc.error.*`/`cli.error.conflict`/`cli.error.continueNone`/`cli.error.emptySession`, redacted), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `sessions` (`list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`, `show <id> [--json]`, `attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>]... [--workspace-name <name>]... [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]` (`--project`/`--workspace-name` repeatable and additive; `--favorite` attaches a favorite dir as a raw session workspace), `detach <id> [--workspace <dir>]... [--project] [--task]`), `favorites` (`add|remove|list [--json]`), `version`, `--help`.
 - `internal/cli/` runtime lifecycle: `buildRuntime` (`modes.go`) prints `rt.Warnings` to `p.Stderr` and
   closes `rt` if applying `--model`/`--provider` overrides fails; `run` and `rpc` call `defer rt.Close()`;
   `web` (`stage2.go`) prints `rt.Warnings` to stderr and calls `defer rt.Close()`; TUI
@@ -141,17 +142,22 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     URLs in errors, switches `current` only when the imported role is the primary role; bare `import` →
     `tui.import.usage` `usage: /sessions import <path>`) and prints the
     status text; `/session` (no arg) prints `FormatSessionDetails` + `tui.session.usage`, and all its
-    subcommands work in line mode (`details`, `name [title]`, `project <name|none>`, `workspace add|rm
-    <dir>`, `task <source> <ref> [title...]|none` → `tui.task.usage` on a missing/too-short argument,
+    subcommands work in line mode (`details`, `name [title]`, `project [list | <name> | rm <name> | none]`,
+    `workspace add|rm <name|dir>`,
+    `task <source> <ref> [title...]|none` → `tui.task.usage` on a missing/too-short argument,
     `clone`, `fork` → `tui.fork.fullscreenOnly` hint, `compact [instructions]`, `export [path]`, `copy`);
     `/session name [title]` records `session_info` via `Storage.AddSessionInfo`; `/session copy` resolves
     the current session (`tui.copy.noSession`), takes
     `lastAssistantMessage` (`tui.copy.empty` when none) and calls `clipboardWrite`; errors go through
     `clipboardError` (missing utility `errNoClipboardUtility` → `tui.copy.noUtility`, other failures →
     `tui.copy.failed` with `security.Redact(err.Error())`), never including the message text;
-    `/workspace` (no arg) prints `FormatWorkspaces` plus `FormatFavorites`, and `favorite`/`favorites
-    add|rm|list` manage favorites without a session (the old `/favorite`; usage error `tui.favorite.usage`);
-    `/project` with no argument (the old `/projects`) prints `FormatProjects` + `tui.project.usage`;
+    `/workspace` (no arg or `list`) prints `FormatWorkspaces` (explicit dirs, linked named workspaces,
+    effective) plus `FormatFavorites`; `add <name|dir>`/`rm <name|dir>` link a registry workspace by name or
+    attach/remove a raw directory (archived workspaces rejected for new links — `storage.workspace.archived`);
+    `favorite`/`favorites add|rm|list` manage favorites without a session (the old `/favorite`; usage error
+    `tui.favorite.usage`); `/project` with no argument prints `FormatProjectToggles` (active projects plus
+    linked archived ones, `[x]`/`[ ]`) + `tui.project.usage`, `list` prints `FormatProjectLinks`, `<name>`
+    adds a link (additive), `rm <name>` removes one, `none`/`-` detaches all;
     the 16 moved commands (see `movedCommands` in `suggest.go`) print the localized `tui.cmdMoved` hint
     `/%s was moved: use %s` in both modes (line mode `default:` of the command switch calls
     `movedCommandUsage` before `tui.unknownCommand`, fullscreen `runCommand` default does the same);
@@ -334,7 +340,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (`tui.dlg.session.actions.title`) with Details (`FormatSessionDetails` info; also adds "session model:
     provider/model · masked base URL" and "session thinking: <level|(unset)>" lines when
     `ActiveSessionSettings` reports overrides), Rename… (`inputDialog` → `renameCurrentSession`, same as
-    `/session name`), Set project… (`cmdProject("")` picker), Add workspace… (`inputDialog` →
+    `/session name`), Projects… (`cmdProject("")` toggle picker), Add workspace… (`inputDialog` →
     `addSessionWorkspace`), Remove workspace… (select over explicit `Workspaces`, `tui.session.noWorkspaces`
     message when none → `removeSessionWorkspace`), Link tracker task… (`inputDialog` → `cmdTask`),
     Clone (`cmdClone`), Fork… (`cmdFork`), Compact (`cmdCompact`), Export (`cmdExport`), Copy last answer
@@ -358,7 +364,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     — `ExportSession(store, s, workspace, workspaceExplicit, rootDir, dataDir, knowledgeDir, arg, lang)`:
     default directory = session's first effective workspace unless the runtime workspace was explicit
     (`Tctx.WorkspaceExplicit`), else the runtime workspace; default file `<dir>/<sessionID>.html`; `.jsonl` =
-    session header line (`type:"session"`, id, title, role, project, workspaces, created_at) +
+    session header line (`type:"session"`, id, title, role, `project` legacy mirror, `projects`, `workspaces`, `workspace_names`, created_at) +
     `GetMessages` (visible active branch), else escaped HTML; real-path guard: target and each root resolved
     via `builtin.RealpathOfNearestExisting`, target must be inside the deepest matched real root (effective
     workspaces + runtime workspace + ARES root; `builtin.IsOutside`), not inside real `dataDir`/`knowledgeDir`
@@ -405,11 +411,31 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `Storage.DeleteSession` cascade of subagent sessions; after the delete (also on error/partial delete
     and cascade) the current session is re-checked via `GetSession` and `a.current` is reset when the
     current session (or a descendant via cascade) was removed; "Cancel" no-op; Esc cancels)); shared helpers
-    `applyProjectArg` (project by name, `none`/`-` detaches), `addSessionWorkspace`/`removeSessionWorkspace`
-    (used by `/project`, `/workspace`, `/session` and the `/session` menu), `renameCurrentSession` (used by
+    `applyProjectCommand` (`list` → `showProjectLinks`/`FormatProjectLinks`, `none`/`-` → detach all via
+    `SetSessionProjects(id, nil)`, `rm <name>` → `RemoveSessionProject`, otherwise `AddSessionProject`),
+    `openProjectTogglePicker` (`sessionProjectChoices`: active projects + already linked archived ones,
+    `[x]`/`[ ] name` rows with `projectDescWithArchived`, "Detach all"/"Close"; toggling adds/removes and
+    reopens; the empty hint `tui.project.emptyHint` points to `/settings`),
+    `addSessionWorkspaceArg`/`removeSessionWorkspaceArg` (name = registry workspace if `GetWorkspace` finds
+    it / it is linked — `AddSessionWorkspaceName`/`RemoveSessionWorkspaceName` — else raw dir via
+    `AddSessionWorkspace`/`RemoveSessionWorkspace`; used by `/workspace`, `/session workspace` and the
+    `/session` menu), `openWorkspaceTogglePicker` (`sessionWorkspaceChoices`: active + linked archived named
+    workspaces, `[x]`/`[ ] name` with path and `(archived)`, "Add directory…", "Detach all", "Details",
+    "Close"), `showWorkspaceInfo` (`FormatWorkspaces(explicit, named, effective)` + `FormatFavorites`),
+    `detachAllSessionWorkspaces`, `renameCurrentSession` (used by
     `/session name` and the `/session` Rename action), `cmdFavorite` (called from `cmdWorkspace` for
-    `favorite`/`favorites add|rm|list`, no session needed), `cmdProject` (no arg → project picker with a
-    detach row; line no arg → `FormatProjects` + `tui.project.usage`; absorbs the old `/projects`);
+    `favorite`/`favorites add|rm|list`, no session needed), `cmdProject` (no arg → `openProjectTogglePicker`),
+    `cmdWorkspace` (`list` → `showWorkspaceInfo`, `add`/`rm` via the arg helpers, `favorite` → `cmdFavorite`);
+    the `/session` menu's "Projects…" action opens `cmdProject("")` (the toggle picker);
+    `manage.go` (fullscreen registry managers reachable from `/settings`): `openProjectsManager` (active
+    list, "＋ Add project…" → `startAddProject` name → paths (`splitManagePathsRaw`, `;`-separated existing
+    dirs) → description, "Archived (N)…" → `openArchivedProjects` → "Restore", "Back"), `openProjectActions`
+    ("Edit description…" `SetProjectDescription`, "Paths…" → `openProjectPaths` add/remove path via
+    `SetProjectPaths`, "Rename…" `RenameProject`, "Archive" `SetProjectArchived`, "Back"),
+    `openWorkspacesManager` (active list, "＋ Add workspace…" → `startAddWorkspace` name → path prefilled
+    with `rt.Workspace`, "Archived (N)…" → "Restore", "Back"), `openWorkspaceActions` ("Change path…"
+    `SetWorkspacePath`, "Rename…" `RenameWorkspace`, "Archive" `SetWorkspaceArchived`, "Back"),
+    `promptManageInput`/`manageStatusOK`/`backItem`; no delete action in the UI;
     `runCommand` default handles `movedCommandUsage(cmd.Name)` with the localized `tui.cmdMoved` error block
     `/%s was moved: use %s` before `tui.unknownCommand` (line mode `default:` prints the same hint);
     `/sessions import <path>` (`cmdImport`) →
@@ -507,11 +533,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     popup and transcript scrolling are unavailable) and only one dialog can be open; Ctrl+C inside a dialog
     behaves as Esc. Commands on dialogs: `/help` (info with commands + `tui.help.keys`), `/sessions` (select →
     `openSessionActions`: Use session / Rename… / Delete / Cancel; the `＋ New session…` row → new-session
-    confirm), `/knowledge [query]` (select → info with the note), `/project` (select → info with details; the
-    detach row), `/sessions new` with an active session (confirm), `/session` management menu
-    (select → Details / Rename… / Set project… / Add workspace… / Remove workspace… / Link tracker task… /
-    Clone / Fork… / Compact / Export / Copy last answer / Close), `/session fork` (select a user message),
-    `/tree` (session tree), `/settings` "Provider connection" (connect wizard), "Log out (delete API key)"
+    confirm), `/knowledge [query]` (select → info with the note), `/project` (toggle picker `[x]`/`[ ]`),
+    `/workspace` (named workspaces toggle picker + "Add directory…" input, "Detach all", "Details", "Close"),
+    `/sessions new` with an active session (confirm), `/session` management menu
+    (select → Details / Rename… / Projects… (toggle picker) / Add workspace… / Remove workspace… /
+    Link tracker task… / Clone / Fork… / Compact / Export / Copy last answer / Close), `/session fork`
+    (select a user message), `/tree` (session tree), `/settings` "Provider connection" (connect wizard),
+    "Projects"/"Workspaces" (registry managers: lists, add/edit prompts; archive/restore apply immediately
+    without confirm dialogs),
+    "Log out (delete API key)"
     (confirm), Ctrl+C on an empty editor (confirm exit; `Yes` leaves with `Leave()` and code 0).
   - commands (registry `commandSpecs` in `suggest.go`, 11 builtins: the list feeds the popup, `/help` and
     argument hints; static `tui.help` must list all registry commands — `TestStaticHelpListsAllCommands`;
@@ -529,9 +559,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     the session's user messages, copies the branch up to the chosen entry into a new session via
     `storage.ForkSession`; line mode `fork` prints `tui.fork.fullscreenOnly`; `clone` uses `CloneSession`),
     `/tree` (fullscreen: session tree dialog — see `/tree` above; line mode: prints `FormatSessionTree` +
-    hint), `/project [name|none]` (list with no argument: fullscreen picker with a detach row, line
-    `FormatProjects` + `tui.project.usage`; absorbs the old `/projects`), `/workspace [add|rm <dir>] |
-    favorite add|rm|list` (no arg/`list` → info with workspaces + favorites; `favorite`/`favorites`
+    hint), `/project [list | <name> | rm <name> | none]` (no argument: fullscreen toggle picker over active +
+    linked archived projects, line `FormatProjectToggles` + `tui.project.usage`; `<name>` adds a project link,
+    `rm <name>` removes one, `none`/`-` detaches all; absorbs the old `/projects`), `/workspace [list | add
+    <name|dir> | rm <name|dir>] | favorite add|rm|list` (no arg: fullscreen named-workspaces toggle picker,
+    line info; `list`/details → workspaces + linked named + favorites; `favorite`/`favorites`
     add|rm|list → `cmdFavorite`, no session needed; absorbs the old `/favorite`), `/knowledge [query]`,
     `/model [provider/model]`, `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/settings` (fullscreen
     settings menu incl. the connect wizard and the logout item), `/quit` (`exit` is an alias); events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
@@ -543,9 +575,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `assistant_delta` and replaced by the final `assistant_text`, DOM built with `textContent` only), JSON API
   (`/api/health`, `/api/sessions[...]`: `GET` supports
   `?workspace=&project=&task=&role=&q=` — `q` is trimmed/lowercased and matched as a case-insensitive
-  substring over the session `title`/`id`/`project`/`task_id` and the linked task's
-  `title`/`source_ref`/`source` (`TaskForSession`), applied after `SearchSessions`/`ListSessions` and the
-  `role` filter, ANDed with the other filters, empty result `[]`; session objects carry `workspaces`/`project`;
+  substring over the session `title`/`id`/legacy `project`/every name in `projects`/`task_id` and the linked
+  task's
+  `title`/`source_ref`/`source` (`TaskForSession`, `sessionMatchesQuery`), applied after
+  `SearchSessions`/`ListSessions` and the
+  `role` filter, ANDed with the other filters, empty result `[]`; `?project=` matches effective projects;
+  session objects carry `workspaces`/`workspace_names`/`projects` (+ legacy `project` mirror);
   `POST /api/sessions`; `GET /api/sessions/:id` detail returns `task` plus `effective_workspaces`/
   `effective_projects`; `PATCH /api/sessions/:id` — `renameSession`: body `{title}`, 413 over 1 MB, 400 bad
   JSON (`web.error.badJSON`), 400 empty/whitespace title (`web.error.titleRequired`, EN/RU), 404 unknown
@@ -1057,7 +1092,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   records usage best-effort, then `SetSessionLeaf(target)` and `AddBranchSummary(summary, oldLeaf)` with
   rollback to `oldLeaf` if the summary append fails; LLM/empty summary errors leave the session unchanged;
   returns the summary text).
-- `internal/storage/` — file storage for sessions/projects/tasks (JSON/JSONL; settings use SQLite via `internal/settings`): `NewWithSessionsDir(dataDir, sessionsDir)` keeps sessions, messages and usage in `sessionsDir` while `projects.json`, `tasks/` and `favorites.json` remain in `dataDir` and the mutex is shared per `dataDir` (`New(dataDir)` delegates with `<dataDir>/sessions`; an empty `sessionsDir` falls back to it). Default paths: `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename,
+- `internal/storage/` — file storage for sessions/projects/tasks (JSON/JSONL; settings use SQLite via `internal/settings`): `NewWithSessionsDir(dataDir, sessionsDir)` keeps sessions, messages and usage in `sessionsDir` while `projects.json`, `workspaces.json`, `tasks/` and `favorites.json` remain in `dataDir` and the mutex is shared per `dataDir` (`New(dataDir)` delegates with `<dataDir>/sessions`; an empty `sessionsDir` falls back to it). Default paths: `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename,
   carries `leaf_id` = active branch tip, `leaf_cleared` (`Session.LeafCleared`: set by
   `SetSessionLeaf(sessionID, "")` so `currentLeafID`/`branchEntriesLocked` treat the branch as empty and the
   next message becomes a root; cleared by `AddMessage`/`AddBranchSummary`; legacy sessions with an empty
@@ -1108,7 +1143,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`ParentSessionID`/`TaskID` empty, title ` (fork)` suffix), `CloneSession` copies the whole active branch
   (` (clone)` suffix), source unchanged; both copy only labels of the copied entries),
   `import.go`: `ImportSessionFromJSONL(path)` reads an ARES JSONL export — the first non-blank line must be
-  a header with `type:"session"` (`id`, `title`, `role`, `project`, `workspaces`, `created_at`; otherwise
+  a header with `type:"session"` (`id`, `title`, `role`, `project`, `projects`, `workspaces`,
+  `workspace_names`, `created_at`; otherwise
   `storage.session.importHeader`; read errors `storage.session.importRead`), subsequent lines are parsed as
   `llm.Message`; broken lines and JSON lines with an empty/missing role (`null`, `{}`) are skipped, zero
   messages allowed; `id` is preserved when `validID` and no file exists for it — the collision check
@@ -1116,24 +1152,53 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `fsutil.RandomHex(16)` id; title trimmed (empty → `Новая сессия`) and cut to 200 runes; role trimmed,
   default `orchestrator`; `created_at` kept or now;
   workspaces trimmed, normalized lexically absolute (`normalizeLexicalPath`, no existence requirement),
-  deduped via `sameProjectPath`; `project` kept only when it exists in `projects.json`
-  (`getProjectLocked`), else cleared; messages become a chain of `message` envelope entries (fresh ids, leaf
+  deduped via `sameProjectPath`; `projects` (plus the legacy `project` mirror) are normalized into one list
+  (`normalizeNameList`: order kept, duplicates removed) and kept only for names registered in `projects.json`
+  (`loadProjectsLocked`), `workspace_names` only for names registered in `workspaces.json`; other names are
+  dropped; messages become a chain of `message` envelope entries (fresh ids, leaf
   = last entry, `LeafCleared` false, no labels/usage copied); envelope serialization errors are localized
   (`storage.session.importEncode`), the JSONL is written atomically
   (`fsutil.WriteFileAtomic`) and the session metadata is written with `writeSessionLocked` (removing the
   JSONL if metadata write fails), `<id>.usage.jsonl`
   (LLM usage records),
-  `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/tasks/<id>.json` (tasks),
-  `$ARES_DATA_DIR/favorites.json` (favorite dirs). `links.go`: session meta `workspaces`/`project`/`task_id`,
+  `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/workspaces.json` (named workspaces
+  registry, `workspaces.go`: `Workspace{Name, Path, Archived, CreatedAt, UpdatedAt}`; name is a slug with
+  the project-name rules, path must be an existing directory; `ListWorkspaces`/`GetWorkspace`/`AddWorkspace`
+  (duplicate name → `storage.workspace.exists`)/`RenameWorkspace` (updates `workspace_names` in sessions)/
+  `SetWorkspacePath`/`SetWorkspaceArchived`/`RemoveWorkspace` (refuses when a session references it —
+  `storage.workspace.inUse`)), `$ARES_DATA_DIR/tasks/<id>.json` (tasks),
+  `$ARES_DATA_DIR/favorites.json` (favorite dirs). `projects.go`: `Project{Name, Paths, Description, VCS,
+  Archived, CreatedAt, UpdatedAt}`; `AddProject`/`ListProjects`/`GetProject`, `RenameProject` (updates
+  `projects`/`project` in sessions and `projects` in tasks), `SetProjectDescription`, `SetProjectPaths`
+  (existing directories, at least one, VCS recomputed), `SetProjectArchived`; `RemoveProject` refuses
+  in-use projects (referenced by a session or task — `storage.project.inUse`); link validation rejects
+  unknown names (`storage.project.notFound`) and archived projects unless already linked
+  (`storage.project.archived`), the same rule as `validateWorkspaceLinksLocked` for named workspaces.
+  `links.go`: session meta `workspaces`/`workspace_names`/`projects` (+ legacy `project` mirror; `normalizeLinks`
+  merges a legacy `project` into `projects` on load and mirrors `project = projects[0]`),
   `SetSessionWorkspaces`/`AddSessionWorkspace`/`RemoveSessionWorkspace` (returns
-  `(*Session, removed bool, error)`), `SetSessionProject`,
+  `(*Session, removed bool, error)`), `SetSessionProjects`/`AddSessionProject`/`RemoveSessionProject`/
+  `SetSessionProject` (wrapper: one name or clear), `SetSessionWorkspaceNames`/`AddSessionWorkspaceName`/
+  `RemoveSessionWorkspaceName`,
   `SetSessionTask` and `SetSessionTrackerTask` (find-or-create task by `source` case-insensitive +
   `source_ref`; detach/relink removes the session from the previous task's `session_ids`, task stays),
-  `EffectiveProjects`/`EffectiveWorkspaces` (explicit workspaces + linked project paths + task project paths,
-  deduped), `SearchSessions(SessionFilter{Workspace, Project, Task})` (AND; workspace path match/containment,
-  case-insensitive substrings for project names and task id/title/source/source_ref/description; sorted like
+  `EffectiveProjects` (session `projects` + task projects, deduped, archived included when linked) and
+  `EffectiveWorkspaces` (explicit session `workspaces` → linked named workspace paths → effective project
+  paths, deduped), `SearchSessions(SessionFilter{Workspace, Project, Task})` (AND; workspace path
+  match/containment, case-insensitive substrings for effective project names and task
+  id/title/source/source_ref/description; sorted like
   the session list), and favorites `ListFavorites`/`AddFavorite`/`RemoveFavorite`. Cascading delete follows
-  `parent_session_id` (also removes usage files).
+  `parent_session_id` (also removes usage files). Tests: `internal/storage/projects_manage_test.go`
+  (`TestProjectRenameUpdatesReferences` — session `projects`/legacy `project` and task references are
+  rewritten; `TestProjectDescriptionPathsArchive` — description/paths updates (VCS recomputed) and
+  archive/restore; `TestRemoveProjectInUseGuard` — remove fails with `storage.project.inUse` while used;
+  `TestArchivedProjectLinkRules` — archived projects rejected for new links, existing link allowed),
+  `internal/storage/workspaces_test.go` (`TestWorkspacesCRUDAndValidation` — add/list/get, slug rules,
+  existing-dir path, duplicates, corrupt file; `TestWorkspaceRenameArchiveAndSessionLinks` — rename updates
+  session `workspace_names`, archive flag, effective paths, link rules, in-use remove refusal;
+  `TestEffectiveWorkspacesWithNamedSpacesAndNamedProjects` — explicit → named → project order, dedup;
+  `TestLegacySessionProjectJSONAndImportMultiLinks` — legacy `project` loads as `projects: [project]`,
+  import keeps known `projects`/`workspace_names` only).
 - `internal/tools/` — `registry.go` (`Tool` incl. `ExecutionMode` — "parallel" default or "sequential" for
   the whole batch, `ToolContext{RootDir, DataDir, KnowledgeDir, Role,
   WorkspaceDir, WorkspaceDirs, WorkspaceExplicit, SessionID, SettingsDir, SessionsDir}`, panic/error →
@@ -1141,7 +1206,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   self (`self_*` — all tools with `ExecutionMode: "sequential"`: self.go, evolution.go, trial.go; also
   `go_sdk` and `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `delegate` is
   registered sequential in `agent/system.go`), shell
-  (`shell_exec`), workspace (`workspace_*`), usage (`usage_stats`; `usage.go` reads via
+  (`shell_exec`), workspace (`workspace_*`), projects/tasks (`projects.go`: `projects_list`, `project_get`
+  mark archived projects `(archived)` via `projects.archivedTag`; `task_current`; `task_set_projects`
+  rejects archived projects for new links (`storage.project.archived`) while an existing archived link stays
+  updatable; `task_set_status`; tests: `internal/tools/builtin/projects_test.go`
+  `TestArchivedProjectsMarkersAndTaskLinks`), usage (`usage_stats`; `usage.go` reads via
   `storage.NewWithSessionsDir(tctx.DataDir, tctx.SessionsDir)` when `tctx.SessionsDir` is non-empty, so it
   follows `--session-dir`), web (`web_fetch`),
   skills (`skill_read`: reads `SKILL.md` and lists bundled files, max ~64K runes). `WorkspaceDirs` are all
@@ -1262,11 +1331,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   the `tui.help.keys` section, line mode prints `tui.help` + templates + `tui.help.keys`),
   `/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`
   (list/search/new/import/switch), `/session [details|name|project|workspace|task|clone|fork|compact|export|copy]`
-  (details and management), `/tree`, `/project [name|none]` (no arg → project list/picker; absorbs the old
-  `/projects`), `/workspace [add|rm <dir>] | favorite add|rm|list` (no arg → workspaces + favorites;
-  `favorite` absorbs the old `/favorite`), `/knowledge [query]`, `/model [provider/model]`,
+  (details and management), `/tree`, `/project [list | <name> | rm <name> | none]` (no arg → fullscreen
+  toggle picker over active + linked archived projects, line mode prints `FormatProjectToggles` + usage;
+  `<name>` adds a link, `rm <name>` removes one, `none`/`-` detaches all; absorbs the old
+  `/projects`), `/workspace [list | add <name|dir> | rm <name|dir>] | favorite add|rm|list` (no arg →
+  fullscreen named-workspaces toggle picker + "Add directory…"/"Detach all"/"Details"/"Close", line mode
+  info; `list`/details → explicit dirs + linked named workspaces + effective + favorites; `add`/`rm` take a
+  registry workspace name or a raw directory; `favorite` absorbs the old `/favorite`), `/knowledge [query]`,
+  `/model [provider/model]`,
   `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/settings` (fullscreen menu incl. the provider
-  connect wizard and "Log out (delete API key)"), `/quit` (`exit` alias), plus prompt-template
+  connect wizard, the "Projects" and "Workspaces" registry managers and "Log out (delete API key)"),
+  `/quit` (`exit` alias), plus prompt-template
   slash commands (`internal/prompttpl`: `<settingsDir>/prompts/*.md`
   and `<workspace>/.ares/prompts/*.md`, builtin and moved names win, shown in the suggestion popup and
   `/help`,
@@ -1325,7 +1400,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     go through `app.Runtime.PersistSettings` — validated config/roles, env updated with rollback, SQLite DB
     written in one transaction, then `Config`/`Roles`/`Primary` reassigned (NewAgentSystem is built per turn
     from `rt`, the header reads `rt.Config`; TUI labels use the startup `lang`, so the language item says
-    "restart to apply"). `/settings` list: provider connection (the connect wizard), model, thinking, base
+    "restart to apply"). `/settings` list: provider connection (the connect wizard), projects
+    (`openProjectsManager`), workspaces (`openWorkspacesManager`), model, thinking, base
     URL, API key, language,
     LLM timeout, context window, compaction reserve/keep tokens (positive ints), queue mode, "Log out
     (delete API key)" (`logoutFlow`: confirm, deletes both `AI_API_KEY`/`ARES_API_KEY`, the old `/logout`).
@@ -1466,7 +1542,21 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `TestLineModeSessionLinks`, `session_cmds`/`resume_flag` scenarios now use `/sessions`); see also
     `menu_minimize_test.go` and `instant_commands_test.go` above and `internal/interfaces/tui/menu_test.go`
     (`TestLogoutConfirm`, `TestHelpDialogWithKeys`, moved `/login`/`/logout` hints in line mode, the
-    connect wizard via the `/settings` item).
+    connect wizard via the `/settings` item). Projects/workspaces managers and link commands:
+    `internal/interfaces/tui/projects_workspaces_test.go` (`TestSettingsProjectsManager` — add project
+    (name → `;`-separated paths → description), edit description, paths add/remove, rename, archive,
+    archived list → restore, back to settings; `TestSettingsWorkspacesManager` — add workspace (name → path
+    prefilled with the runtime workspace), change path, rename, archive, restore; `TestProjectEmptyHint` —
+    no active projects → hint points to `/settings`; `TestProjectToggleAndArgs` — toggle picker `[x]`/`[ ]`
+    including linked archived projects, "Detach all", args `list`/`<name>`/`rm <name>`/`none`, archived
+    rejected for new links, multi-project links; `TestWorkspaceToggleAndArgs` — named workspaces toggle
+    picker + "Add directory…"/"Detach all"/"Details", `add`/`rm <name|dir>` name-or-dir logic, archived
+    rejection, favorites unchanged; `TestLineModeProjectsWorkspaces` — line `/project` `[x]`/`[ ]` list and
+    args, `/workspace add|rm <name|dir>`, `/workspace list` with named workspaces, `/session
+    project|workspace` args; `TestExportJSONLProjectsWorkspacesHeader` — the JSONL export header carries
+    `projects` + `workspace_names` (+ legacy `project`/`workspaces`); `TestProjectsWorkspacesRussian` — RU
+    labels/hints), adapted tests (`links_test.go`, `session_management_test.go`, `menu_minimize_test.go`,
+    `menu_test.go`, `instant_commands_test.go`).
   - Input while a turn runs (fullscreen): input is not blocked once the agent turn starts (`runQueue` — an
     `agent.MessageQueue` — is non-nil; during `/session compact` the turn has no queue and submit shows the
     busy status). `queue` mode (default) appends the text to `pendingQueue` (user block shown immediately) and
@@ -1498,7 +1588,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     scroll marker replaces a wide atom with "marker + space".
 - Web (`ares web`): static SPA from `embed` (no CDN), dark responsive theme, both en/ru dictionaries;
   sessions list/new/select with sidebar search (`#session-search`, 250 ms debounce → `GET /api/sessions?q=`)
-  and session-row links (project, task id, workspaces count), chat with SSE events (Enter sends, Shift+Enter
+  and session-row links (joined `s.projects` with a fallback to `s.project`, task id, workspaces count),
+  chat with SSE events (Enter sends, Shift+Enter
   newline, input locked while a turn runs, autoscroll, errors shown), chat header with title/id/role, Rename
   (`window.prompt` → `PATCH /api/sessions/:id`) and Delete (`window.confirm` → `DELETE /api/sessions/:id`)
   actions, metadata line (linked task title/id + status, effective projects, effective workspaces), sidebar
@@ -1508,8 +1599,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   for png/jpeg/gif/webp + `#attachments` chips with a remove button, max 4, attach disabled while a turn
   runs; user bubble `\n[image: <name>]`, stored messages `\n[image]`). API: `GET /api/health` (`{ok, lang}`), `GET/POST /api/sessions`
   (`GET` supports `?workspace=&project=&task=&role=&q=`; `q` is a case-insensitive substring over session
-  title/id/project/task_id and linked task title/source_ref/source, ANDed, empty result `[]`; session objects
-  carry `workspaces`/`project`), `GET/PATCH/DELETE /api/sessions/:id` (detail includes effective
+  title/id/legacy `project`/all `projects`/task_id and linked task title/source_ref/source, ANDed, empty
+  result `[]`; `?project=` matches effective projects; session objects
+  carry `workspaces`/`workspace_names`/`projects` + legacy `project`), `GET/PATCH/DELETE /api/sessions/:id` (detail includes effective
   workspaces/projects and the task; GET messages go through `messagesForAPI` — image `data` stripped,
   `media_type` kept; PATCH `{title}` → `{session}`, trim, empty → 400
   `web.error.titleRequired`, bad JSON → 400, unknown → 404, >1 MB → 413, redact + 200 runes, only
@@ -1536,7 +1628,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   under `settingsMu`, entry failure → 500 with settings kept, response same as `GET`; wrong method → 405
   `Allow: GET, POST`),
   `GET /api/knowledge[/:id]`,
-  `GET /api/projects`, `GET /api/task?session_id=`. Errors are JSON `{error}` with proper statuses, secrets
+  `GET /api/projects` (all registered projects including archived ones — `archived: true`), `GET
+  /api/task?session_id=`. Errors are JSON `{error}` with proper statuses, secrets
   redacted. Turns of one session are serialized (a global `activeTurns` counter makes settings writes and
   turns mutually exclusive); a client disconnect cancels the run context without
   crashing the server. Only the configured host is bound (default loopback), no auth — local interface.

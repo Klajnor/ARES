@@ -37,7 +37,7 @@ func TestFullscreenSessionManagement(t *testing.T) {
 	if d.Title() != "Session management" {
 		t.Errorf("заголовок меню /session = %q", d.Title())
 	}
-	wantLabels := []string{"Details", "Rename…", "Set project…", "Add workspace…", "Remove workspace…", "Link tracker task…", "Clone", "Fork…", "Compact", "Export", "Copy last answer", "Close"}
+	wantLabels := []string{"Details", "Rename…", "Projects…", "Add workspace…", "Remove workspace…", "Link tracker task…", "Clone", "Fork…", "Compact", "Export", "Copy last answer", "Close"}
 	if len(d.items) != len(wantLabels) {
 		t.Fatalf("пунктов = %d, want %d", len(d.items), len(wantLabels))
 	}
@@ -82,26 +82,31 @@ func TestFullscreenSessionManagement(t *testing.T) {
 		t.Errorf("блок = %v %q", kind, text)
 	}
 
-	// Set project… → выбор проекта.
+	// Projects… → переключаемый список проектов.
 	a.runCommand(Command{Name: "session"})
 	pickValue(t, a, "project")
-	pickValue(t, a, "demo")
+	if d := openSelectDialog(t, a); d.Title() != "Session projects" {
+		t.Errorf("заголовок пикера проектов = %q", d.Title())
+	}
+	pickValue(t, a, "toggle:demo")
 	if a.current == nil || a.current.Project != "demo" {
 		t.Errorf("проект не привязан: %+v", a.current)
 	}
-	if kind, text := lastBlockText(a); kind != blockPlain || text != "Session project: demo" {
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Session projects: demo" {
 		t.Errorf("блок проекта = %v %q", kind, text)
 	}
-	// Отвязка через «(none)».
+	// Пикер переоткрыт; закрываем и отвязываем через Detach all.
+	a.handleKey(kKind(term.KeyEsc))
 	a.runCommand(Command{Name: "session"})
 	pickValue(t, a, "project")
-	pickValue(t, a, "")
-	if a.current == nil || a.current.Project != "" {
+	pickValue(t, a, "detach_all")
+	if a.current == nil || a.current.Project != "" || len(a.current.Projects) != 0 {
 		t.Errorf("проект не отвязан: %+v", a.current)
 	}
-	if kind, text := lastBlockText(a); kind != blockPlain || text != "Session project detached" {
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "All session projects detached" {
 		t.Errorf("блок отвязки = %v %q", kind, text)
 	}
+	a.handleKey(kKind(term.KeyEsc))
 
 	// Add workspace… (каталог существует).
 	wsDir := t.TempDir()
@@ -149,17 +154,21 @@ func TestFullscreenSessionManagement(t *testing.T) {
 	if a.current == nil || a.current.Project != "demo" {
 		t.Errorf("project subcommand: %+v", a.current)
 	}
-	if kind, text := lastBlockText(a); kind != blockPlain || text != "Session project: demo" {
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Session projects: demo" {
 		t.Errorf("блок project = %v %q", kind, text)
 	}
 	a.runCommand(Command{Name: "session", Arg: "project none"})
 	if a.current == nil || a.current.Project != "" {
 		t.Errorf("project none: %+v", a.current)
 	}
-	a.runCommand(Command{Name: "session", Arg: "project"})
-	if kind, text := lastBlockText(a); kind != blockError || text != i18n.T("en", "tui.session.usage") {
-		t.Errorf("project без имени: %v %q", kind, text)
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "All session projects detached" {
+		t.Errorf("блок project none = %v %q", kind, text)
 	}
+	a.runCommand(Command{Name: "session", Arg: "project"})
+	if d, ok := a.dlg.(*selectDialog); !ok || d.Title() != "Session projects" {
+		t.Errorf("project без имени: ожидался пикер, получено %T", a.dlg)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 	a.runCommand(Command{Name: "session", Arg: "workspace add " + wsDir})
 	if a.current == nil || len(a.current.Workspaces) != 1 {
 		t.Errorf("workspace add: %+v", a.current)
@@ -234,8 +243,9 @@ func TestLineModeSessionManagement(t *testing.T) {
 		"id: " + sid,
 		"title: New session",
 		usage,
-		"Session project: demo",
-		"Session project detached",
+		"Session projects: demo",
+		"All session projects detached",
+		"Effective projects (",
 		"Workspace added: " + wsDir,
 		"Workspace removed: " + wsDir,
 		"Workspace not attached: " + wsDir,
@@ -245,8 +255,8 @@ func TestLineModeSessionManagement(t *testing.T) {
 		}
 	}
 	usageErr := "Error: " + usage
-	if got := strings.Count(text, usageErr); got != 4 {
-		t.Errorf("ошибок usage /session = %d, want 4 (project, workspace add, workspace rm, bogus):\n%s", got, text)
+	if got := strings.Count(text, usageErr); got != 3 {
+		t.Errorf("ошибок usage /session = %d, want 3 (workspace add, workspace rm, bogus):\n%s", got, text)
 	}
 	if strings.Contains(text, "usage: /workspace") {
 		t.Errorf("/session workspace без <dir> не должен печатать usage /workspace:\n%s", text)

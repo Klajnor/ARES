@@ -1349,6 +1349,108 @@ func TestSessionsSearchAndDetail(t *testing.T) {
 	}
 }
 
+func TestSessionsMultipleProjectsAndWorkspaceNamesAPI(t *testing.T) {
+	env := newTestEnv(t, "en", defaultScripts())
+	srv := httptest.NewServer(NewServer(env.rt).Handler())
+	defer srv.Close()
+	store := env.store
+	dirA, dirB, wsPath, archivedDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	if _, err := store.AddProject(storage.Project{Name: "alpha", Paths: []string{dirA}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddProject(storage.Project{Name: "beta", Paths: []string{dirB}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddProject(storage.Project{Name: "old", Paths: []string{archivedDir}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetProjectArchived("old", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddWorkspace(storage.Workspace{Name: "mainws", Path: wsPath}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.CreateSession("multi", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionProjects(s.ID, []string{"alpha", "beta"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddSessionWorkspaceName(s.ID, "mainws"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Детали: session JSON содержит projects/workspace_names; effective_* учитывают всё.
+	resp, detail := doJSON(t, http.MethodGet, srv.URL+"/api/sessions/"+s.ID, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("detail status = %d body=%v", resp.StatusCode, detail)
+	}
+	session, _ := detail["session"].(map[string]any)
+	projects, _ := session["projects"].([]any)
+	if len(projects) != 2 || projects[0] != "alpha" || projects[1] != "beta" {
+		t.Errorf("session.projects = %v", session["projects"])
+	}
+	names, _ := session["workspace_names"].([]any)
+	if len(names) != 1 || names[0] != "mainws" {
+		t.Errorf("session.workspace_names = %v", session["workspace_names"])
+	}
+	effP, _ := detail["effective_projects"].([]any)
+	if len(effP) != 2 || effP[0] != "alpha" || effP[1] != "beta" {
+		t.Errorf("effective_projects = %v", detail["effective_projects"])
+	}
+	effW, _ := detail["effective_workspaces"].([]any)
+	foundWs := false
+	for _, item := range effW {
+		if item == wsPath {
+			foundWs = true
+		}
+	}
+	if !foundWs {
+		t.Errorf("effective_workspaces без пути именованного workspace: %v", effW)
+	}
+
+	// Поиск по обоим проектам, по пути workspace и по q (все проекты).
+	ids := func(query string) []string {
+		t.Helper()
+		resp, body := doJSON(t, http.MethodGet, srv.URL+"/api/sessions"+query, nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("GET %s: status %d body=%v", query, resp.StatusCode, body)
+		}
+		list, _ := body["sessions"].([]any)
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			id, _ := m["id"].(string)
+			out = append(out, id)
+		}
+		return out
+	}
+	for _, query := range []string{"?project=alpha", "?project=beta", "?workspace=" + wsPath, "?q=beta"} {
+		got := ids(query)
+		if len(got) != 1 || got[0] != s.ID {
+			t.Errorf("query %q = %v, want [%s]", query, got, s.ID)
+		}
+	}
+
+	// /api/projects возвращает архивные проекты с archived: true.
+	_, projectsResp := doJSON(t, http.MethodGet, srv.URL+"/api/projects", nil)
+	all, _ := projectsResp["projects"].([]any)
+	archivedSeen := false
+	for _, item := range all {
+		m, _ := item.(map[string]any)
+		if m["name"] == "old" {
+			if m["archived"] != true {
+				t.Errorf("archived project old = %v", m)
+			}
+			archivedSeen = true
+		}
+	}
+	if !archivedSeen {
+		t.Errorf("projects = %v, want archived project old", all)
+	}
+}
+
 func TestWebLocalizationRussian(t *testing.T) {
 	env := newTestEnv(t, "ru", defaultScripts())
 	srv := httptest.NewServer(NewServer(env.rt).Handler())

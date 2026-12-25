@@ -921,15 +921,17 @@ func TestFullscreenProjectPicker(t *testing.T) {
 	}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 120, 30, &fakeLLM{reply: "x"})
 	feed(t, pw, "/project\r")
-	waitOutput(t, tr, "╭─ Choose project", 3*time.Second)
-	waitOutput(t, tr, project.Name, 3*time.Second)
+	waitOutput(t, tr, "╭─ Session projects", 3*time.Second)
+	waitOutput(t, tr, "[ ] "+project.Name, 3*time.Second)
 	waitOutput(t, tr, project.VCS, 3*time.Second)
 	waitOutput(t, tr, ws, 3*time.Second)
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "Session project: demo", 3*time.Second)
+	waitOutput(t, tr, "Session projects: demo", 3*time.Second)
+	waitOutput(t, tr, "[x] "+project.Name, 3*time.Second)
 	if got, _ := store.ListSessions(); len(got) != 1 || got[0].Project != "demo" {
 		t.Errorf("проект не привязан: %+v", got)
 	}
+	feedEsc(t, pw)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 }

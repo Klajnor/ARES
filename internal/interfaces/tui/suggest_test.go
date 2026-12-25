@@ -52,7 +52,7 @@ func TestFilterCommands(t *testing.T) {
 func TestCommandHelpLines(t *testing.T) {
 	en := strings.Join(CommandHelpLines("en"), "\n")
 	ru := strings.Join(CommandHelpLines("ru"), "\n")
-	for _, want := range []string{"/help", "/sessions [--workspace <dir>]", "/session [details", "/tree", "/project [name|none]", "/workspace [add|rm <dir>]", "/knowledge [query]", "/model [provider/model]", "/thinking [minimal|low|medium|high|xhigh|max|off]", "/settings", "/quit", "show this help"} {
+	for _, want := range []string{"/help", "/sessions [--workspace <dir>]", "/session [details", "/tree", "/project [list|<name>|rm <name>|none]", "/workspace [list|add <name|dir>|rm <name|dir>]", "/knowledge [query]", "/model [provider/model]", "/thinking [minimal|low|medium|high|xhigh|max|off]", "/settings", "/quit", "show this help"} {
 		if !strings.Contains(en, want) {
 			t.Errorf("справка (en) без %q:\n%s", want, en)
 		}

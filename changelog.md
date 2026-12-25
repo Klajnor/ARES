@@ -5,6 +5,123 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Несколько проектов и именованные воркспейсы у сессии; реестры в `/settings`, архив вместо удаления
+## 2026-12-25 — Multiple projects and named workspaces per session; registries in `/settings`, archive instead of delete
+
+### Русский
+- **Реестр именованных воркспейсов** (`internal/storage/workspaces.go`): `Workspace{Name, Path, Archived,
+  CreatedAt, UpdatedAt}` в `<dataDir>/workspaces.json`; имя — slug по тем же правилам, что и у проектов,
+  путь — существующий каталог; `ListWorkspaces`/`GetWorkspace`/`AddWorkspace`/`RenameWorkspace` (обновляет
+  `workspace_names` сессий)/`SetWorkspacePath`/`SetWorkspaceArchived`/`RemoveWorkspace` (отказ, если на
+  воркспейс ссылается сессия).
+- **Проекты** (`internal/storage/projects.go`): поле `Project.Archived`; `RenameProject` (обновляет ссылки в
+  сессиях и задачах), `SetProjectDescription`, `SetProjectPaths` (только существующие каталоги, минимум
+  один; VCS пересчитывается), `SetProjectArchived`, `RemoveProject` (отказ для используемого —
+  `storage.project.inUse`); привязка архивного проекта отклоняется (`storage.project.archived`), если он
+  ещё не привязан.
+- **Несколько проектов и именованные воркспейсы у сессии** (`store.go`, `links.go`): `Session.Projects`
+  (несколько; legacy `Project` зеркалит первый; старые сессии только с `project` загружаются как
+  `projects: [project]`) и `Session.WorkspaceNames`; `SetSessionProjects`/`AddSessionProject`/
+  `RemoveSessionProject`/`SetSessionProject`, `SetSessionWorkspaceNames`/`AddSessionWorkspaceName`/
+  `RemoveSessionWorkspaceName`; сырые `Workspaces` не изменились. Эффективные проекты = проекты сессии +
+  проекты задачи (архивные включаются, если привязаны); эффективные workspace = явные каталоги → пути
+  именованных воркспейсов → пути эффективных проектов (дедупликация). `import.go` поддерживает в
+  заголовке `projects`, `workspace_names` и legacy `project` (неизвестные имена отбрасываются).
+- **TUI `/settings` — менеджеры реестров** (`internal/interfaces/tui/manage.go`, `menu.go`): пункты
+  «Проекты» и «Воркспейсы» с описанием «%d активных, %d в архиве». Проекты: активный список, «＋ Добавить
+  проект…» (имя → папки через `;` → описание), действия «Изменить описание…», «Пути…» (добавить/убрать
+  папку), «Переименовать…», «В архив», «Назад»; архив → «Восстановить». Воркспейсы: активный список,
+  «＋ Добавить воркспейс…» (имя → путь), «Изменить путь…», «Переименовать…», «В архив», «Назад»; архив →
+  «Восстановить». Удаления в UI нет — архив вместо удаления; переименование обновляет ссылки.
+- **Команды сессии** (`app.go`, `tui.go`, `suggest.go`): `/project [list | <name> | rm <name> | none]` —
+  полноэкранный пикер-переключатель `[x]`/`[ ]` по активным и уже привязанным архивным проектам (выбор
+  переключает и переоткрывает; «Отвязать все», «Закрыть»; пустая подсказка указывает на `/settings`),
+  аргументы в обоих режимах; `/workspace [list | add <name|dir> | rm <name|dir>] | favorite add|rm|list` —
+  пикер-переключатель именованных воркспейсов + «＋ Добавить каталог…», «Отвязать все», «Сведения»,
+  «Закрыть»; `list`/сведения показывают явные каталоги, привязанные имена, эффективные workspace и
+  избранное; `add`/`rm` принимают имя воркспейса реестра или сырой каталог; `favorite` без изменений.
+  `/session project` (без аргумента — пикер; пункт меню «Задать проект…» ведёт в тот же пикер) и
+  `/session workspace add|rm <name|dir>` используют ту же логику. Строки usage обновлены.
+- **Экспорт JSONL** (`menu.go`): заголовок добавляет `projects` и `workspace_names` (legacy `project` =
+  первый и `workspaces` сохранены).
+- **CLI** (`internal/cli/sessions.go`, `cli.go`): `ares sessions attach --project <name>` — повторяемый и
+  аддитивный (существующие привязки сохраняются, атомарная проверка до изменений), новый повторяемый
+  `--workspace-name <name>`; `sessions list/show --json` несут `projects` и `workspace_names` (legacy
+  `project` сохранён), текст показывает объединённые проекты и строку `имена воркспейсов:`; `ares projects
+  list/show` помечают архивные `(в архиве)`, `projects remove` отказывает для используемых (архив — в TUI
+  `/settings`).
+- **Веб** (`internal/interfaces/web/web.go`, `app.js`): `GET /api/sessions/{id}` и список сессий отдают
+  `projects`/`workspace_names` (legacy `project`); `?q=` ищет по всем привязанным проектам, `?project=` —
+  по эффективным; `/api/projects` включает архивные (`archived: true`); SPA показывает объединённые
+  `s.projects` (фолбэк `s.project`).
+- **Инструменты** (`internal/tools/builtin/projects.go`): `projects_list`/`project_get` помечают архивные
+  `(в архиве)`; `task_set_projects` отклоняет архивный проект для новых привязок, существующая архивная
+  связь остаётся обновляемой.
+- **Тесты**: `internal/storage/projects_manage_test.go`, `internal/storage/workspaces_test.go`,
+  `internal/interfaces/tui/projects_workspaces_test.go`, `internal/cli/sessions_test.go`
+  (`TestCLISessionsMultiProjectsAndWorkspaceNames`), `internal/tools/builtin/projects_test.go`
+  (`TestArchivedProjectsMarkersAndTaskLinks`), web
+  `TestSessionsMultipleProjectsAndWorkspaceNamesAPI`, адаптированные тесты TUI/CLI/web/tools.
+- **Документация**: `docs/en|ru/tui.md`, `docs/en|ru/sessions.md`, `docs/en|ru/cli-rpc.md`,
+  `docs/en|ru/web.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md`.
+
+### English
+- **Named workspaces registry** (`internal/storage/workspaces.go`): `Workspace{Name, Path, Archived,
+  CreatedAt, UpdatedAt}` in `<dataDir>/workspaces.json`; the name is a slug with the project rules, the
+  path must be an existing directory; `ListWorkspaces`/`GetWorkspace`/`AddWorkspace`/`RenameWorkspace`
+  (updates sessions' `workspace_names`)/`SetWorkspacePath`/`SetWorkspaceArchived`/`RemoveWorkspace` (refused
+  while a session references the workspace).
+- **Projects** (`internal/storage/projects.go`): `Project.Archived`; `RenameProject` (updates session and
+  task references), `SetProjectDescription`, `SetProjectPaths` (existing directories only, at least one; VCS
+  recomputed), `SetProjectArchived`, `RemoveProject` (refused when in use — `storage.project.inUse`); linking
+  an archived project is rejected (`storage.project.archived`) unless it is already linked.
+- **Multiple projects and named workspaces per session** (`store.go`, `links.go`): `Session.Projects`
+  (several; legacy `Project` mirrors the first; legacy sessions with only `project` load as
+  `projects: [project]`) and `Session.WorkspaceNames`; `SetSessionProjects`/`AddSessionProject`/
+  `RemoveSessionProject`/`SetSessionProject`, `SetSessionWorkspaceNames`/`AddSessionWorkspaceName`/
+  `RemoveSessionWorkspaceName`; raw `Workspaces` unchanged. Effective projects = session projects + task
+  projects (archived included when linked); effective workspaces = explicit directories → named workspace
+  paths → effective project paths (dedup). `import.go` accepts `projects`, `workspace_names` and the legacy
+  `project` in the header (unknown names dropped).
+- **TUI `/settings` registry managers** (`internal/interfaces/tui/manage.go`, `menu.go`): "Projects" and
+  "Workspaces" items with a `%d active, %d archived` description. Projects: active list, "＋ Add project…"
+  (name → `;`-separated folders → description), actions "Edit description…", "Paths…" (add/remove a
+  folder), "Rename…", "Archive", "Back"; archived list → "Restore". Workspaces: active list, "＋ Add
+  workspace…" (name → path), "Change path…", "Rename…", "Archive", "Back"; archived list → "Restore".
+  No delete action in the UI — archive instead; rename updates references.
+- **Session commands** (`app.go`, `tui.go`, `suggest.go`): `/project [list | <name> | rm <name> | none]` — a
+  fullscreen toggle picker `[x]`/`[ ]` over active and already linked archived projects (selecting toggles
+  and reopens; "Detach all", "Close"; the empty hint points to `/settings`), arguments in both modes;
+  `/workspace [list | add <name|dir> | rm <name|dir>] | favorite add|rm|list` — named workspaces toggle
+  picker + "Add directory…", "Detach all", "Details", "Close"; `list`/details show explicit directories,
+  linked names, effective workspaces and favorites; `add`/`rm` take a registry workspace name or a raw
+  directory; `favorite` unchanged. `/session project` (no argument → the toggle picker; the session menu's
+  "Set project…" opens the same picker) and `/session workspace add|rm <name|dir>` use the same logic; usage
+  strings updated.
+- **JSONL export** (`menu.go`): the header adds `projects` and `workspace_names` (legacy `project` = first
+  and `workspaces` kept).
+- **CLI** (`internal/cli/sessions.go`, `cli.go`): `ares sessions attach --project <name>` is repeatable and
+  additive (existing links are kept, atomic validation before any change), plus a new repeatable
+  `--workspace-name <name>`; `sessions list/show --json` carry `projects` and `workspace_names` (legacy
+  `project` kept), text shows joined projects and a `workspace names:` line; `ares projects list/show` mark
+  archived ones `(archived)`, `projects remove` refuses in-use projects (archive via the TUI `/settings`).
+- **Web** (`internal/interfaces/web/web.go`, `app.js`): `GET /api/sessions/{id}` and the session list return
+  `projects`/`workspace_names` (legacy `project`); `?q=` matches every linked project, `?project=` matches
+  effective projects; `/api/projects` includes archived ones (`archived: true`); the SPA shows joined
+  `s.projects` (fallback `s.project`).
+- **Tools** (`internal/tools/builtin/projects.go`): `projects_list`/`project_get` mark archived projects
+  `(archived)`; `task_set_projects` rejects an archived project for new links while an existing archived
+  link stays updatable.
+- **Tests**: `internal/storage/projects_manage_test.go`, `internal/storage/workspaces_test.go`,
+  `internal/interfaces/tui/projects_workspaces_test.go`, `internal/cli/sessions_test.go`
+  (`TestCLISessionsMultiProjectsAndWorkspaceNames`), `internal/tools/builtin/projects_test.go`
+  (`TestArchivedProjectsMarkersAndTaskLinks`), web
+  `TestSessionsMultipleProjectsAndWorkspaceNamesAPI`, adapted TUI/CLI/web/tools tests.
+- **Docs**: `docs/en|ru/tui.md`, `docs/en|ru/sessions.md`, `docs/en|ru/cli-rpc.md`, `docs/en|ru/web.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md`.
+
+---
+
 ## 2026-12-25 — Мультимодальные изображения в сообщениях пользователя
 ## 2026-12-25 — Multimodal images in user messages
 

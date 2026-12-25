@@ -366,12 +366,36 @@ func TestCLIProjectsAndRunWithTaskFile(t *testing.T) {
 		t.Error("удалённый путь проекта должен давать ненулевой exit")
 	}
 
-	// remove
-	if code := Run([]string{"projects", "remove", "testproj"}); code != 0 {
-		t.Fatalf("projects remove exit = %d", code)
+	// remove: проект используется сессиями/задачами → удаление отклоняется (нужно архивировать)
+	var removeCode int
+	removeErr := captureStderr(t, func() { removeCode = Run([]string{"projects", "remove", "testproj"}) })
+	if removeCode == 0 {
+		t.Error("удаление используемого проекта должно давать ненулевой exit")
+	} else if !strings.Contains(removeErr, "archive") {
+		t.Errorf("ошибка удаления используемого проекта должна подсказывать архивацию: %q", removeErr)
 	}
-	if code := Run([]string{"projects", "remove", "testproj"}); code == 0 {
-		t.Error("повторное удаление проекта должно давать ненулевой exit")
+	// архивный маркер в list/show; активный проект добавляется и показывается без маркера; неиспользуемый удаляется
+	if _, err := store.SetProjectArchived("testproj", true); err != nil {
+		t.Fatalf("SetProjectArchived: %v", err)
+	}
+	listOut := captureStdout(t, func() { Run([]string{"projects", "list"}) })
+	if !strings.Contains(listOut, "- testproj (archived):") {
+		t.Errorf("projects list без маркера архива: %q", listOut)
+	}
+	showOut := captureStdout(t, func() { Run([]string{"projects", "show", "testproj"}) })
+	if !strings.Contains(showOut, "testproj (archived)") {
+		t.Errorf("projects show без маркера архива: %q", showOut)
+	}
+	unusedDir := t.TempDir()
+	if code := Run([]string{"projects", "add", "unused", "--path", unusedDir}); code != 0 {
+		t.Fatalf("projects add unused exit = %d", code)
+	}
+	listOut = captureStdout(t, func() { Run([]string{"projects", "list"}) })
+	if !strings.Contains(listOut, "- unused:") || strings.Contains(listOut, "unused (archived)") {
+		t.Errorf("активный проект в list: %q", listOut)
+	}
+	if code := Run([]string{"projects", "remove", "unused"}); code != 0 {
+		t.Errorf("projects remove unused exit = %d", code)
 	}
 }
 

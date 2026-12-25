@@ -172,7 +172,7 @@ func TestCLISessionsAndFavorites(t *testing.T) {
 		t.Fatalf("list json = %q, %v", out, err)
 	}
 	for _, v := range views {
-		if v.Workspaces == nil || v.EffectiveWorkspaces == nil || v.EffectiveProjects == nil {
+		if v.Workspaces == nil || v.WorkspaceNames == nil || v.Projects == nil || v.EffectiveWorkspaces == nil || v.EffectiveProjects == nil {
 			t.Errorf("nil slices in view: %+v", v)
 		}
 		if v.ID == s1.ID {
@@ -253,5 +253,123 @@ func TestCLISessionsAndFavorites(t *testing.T) {
 	}
 	if code, out := run("favorites", "list"); code != 0 || !strings.Contains(out, "No favorite directories") {
 		t.Errorf("empty favorites list: code=%d out=%q", code, out)
+	}
+}
+
+func TestCLISessionsMultiProjectsAndWorkspaceNames(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("AI_API_KEY=\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := filepath.Join(t.TempDir(), "data")
+	dirA, dirB, dirC, dirD, wsDir := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	t.Chdir(root)
+	t.Setenv("ARES_DATA_DIR", dataDir)
+	t.Setenv("ARES_LANG", "en")
+	t.Setenv("ARES_ROLES_FILE", "")
+	t.Setenv("ARES_WORKSPACE", "")
+	t.Setenv("AI_API_KEY", "")
+	isolateSettings(t)
+
+	store := storage.New(dataDir)
+	for name, dir := range map[string]string{"a": dirA, "b": dirB, "c": dirC, "d": dirD} {
+		if _, err := store.AddProject(storage.Project{Name: name, Paths: []string{dir}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.AddWorkspace(storage.Workspace{Name: "mainws", Path: wsDir}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.CreateSession("multi", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(args ...string) (int, string) {
+		code := 0
+		out := captureStdout(t, func() { code = Run(args) })
+		return code, out
+	}
+
+	code, out := run("sessions", "attach", s.ID, "--project", "a", "--project", "b", "--workspace-name", "mainws")
+	if code != 0 {
+		t.Fatalf("attach multi exit=%d out=%q", code, out)
+	}
+	if !strings.Contains(out, "project: a, b") || !strings.Contains(out, "workspace names: mainws") {
+		t.Errorf("attach output = %q", out)
+	}
+	attached, _ := store.GetSession(s.ID)
+	if attached == nil || len(attached.Projects) != 2 || attached.Projects[0] != "a" || attached.Projects[1] != "b" || attached.Project != "a" {
+		t.Fatalf("session projects = %+v", attached)
+	}
+	if len(attached.WorkspaceNames) != 1 || attached.WorkspaceNames[0] != "mainws" {
+		t.Fatalf("session workspace_names = %v", attached.WorkspaceNames)
+	}
+	// повторный attach с одним --project добавляет, не сбрасывая существующие
+	if code, out := run("sessions", "attach", s.ID, "--project", "a"); code != 0 {
+		t.Fatalf("repeat attach exit=%d out=%q", code, out)
+	}
+	attached, _ = store.GetSession(s.ID)
+	if len(attached.Projects) != 2 {
+		t.Fatalf("projects after repeat attach = %v", attached.Projects)
+	}
+	// архивный проект отклоняется как новая привязка и не меняет ссылки (даже частично)
+	if _, err := store.SetProjectArchived("c", true); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := run("sessions", "attach", s.ID, "--project", "d", "--project", "c"); code == 0 {
+		t.Error("attach archived project must fail")
+	}
+	attached, _ = store.GetSession(s.ID)
+	if len(attached.Projects) != 2 || attached.Projects[0] != "a" || attached.Projects[1] != "b" {
+		t.Fatalf("failed attach mutated projects: %v", attached.Projects)
+	}
+	if code, _ := run("sessions", "attach", s.ID, "--workspace-name", "ghost"); code == 0 {
+		t.Error("attach unknown workspace name must fail")
+	}
+
+	// list --json: projects, workspace_names, effective_*
+	code, out = run("sessions", "list", "--json")
+	if code != 0 {
+		t.Fatalf("list --json exit=%d out=%q", code, out)
+	}
+	var views []sessionView
+	if err := json.Unmarshal([]byte(out), &views); err != nil || len(views) != 1 {
+		t.Fatalf("list json = %q, %v", out, err)
+	}
+	v := views[0]
+	if v.Project != "a" || len(v.Projects) != 2 || v.Projects[0] != "a" || v.Projects[1] != "b" {
+		t.Errorf("view projects = %+v", v)
+	}
+	if len(v.WorkspaceNames) != 1 || v.WorkspaceNames[0] != "mainws" {
+		t.Errorf("view workspace_names = %v", v.WorkspaceNames)
+	}
+	if len(v.EffectiveProjects) != 2 || v.EffectiveProjects[0] != "a" || v.EffectiveProjects[1] != "b" {
+		t.Errorf("effective_projects = %v", v.EffectiveProjects)
+	}
+	if len(v.EffectiveWorkspaces) != 3 {
+		t.Errorf("effective_workspaces = %v", v.EffectiveWorkspaces)
+	}
+	// list text + show text/--json
+	if code, out = run("sessions", "list"); code != 0 || !strings.Contains(out, "project: a, b") {
+		t.Errorf("list text: code=%d out=%q", code, out)
+	}
+	code, out = run("sessions", "show", s.ID)
+	if code != 0 || !strings.Contains(out, "project: a, b") || !strings.Contains(out, "workspace names: mainws") {
+		t.Errorf("show text: code=%d out=%q", code, out)
+	}
+	code, out = run("sessions", "show", s.ID, "--json")
+	if code != 0 {
+		t.Fatalf("show --json exit=%d out=%q", code, out)
+	}
+	var shown sessionView
+	if err := json.Unmarshal([]byte(out), &shown); err != nil {
+		t.Fatalf("show json: %v (%q)", err, out)
+	}
+	if shown.Project != "a" || len(shown.Projects) != 2 || len(shown.WorkspaceNames) != 1 {
+		t.Errorf("shown = %+v", shown)
 	}
 }

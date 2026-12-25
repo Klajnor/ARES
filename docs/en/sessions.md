@@ -49,38 +49,61 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   in the session's other allowed workspaces; escapes and symlink/junction escapes are denied; writes to
   `.git`, `.env*` and data dirs are forbidden.
 - **Projects and tasks**: project registry (`ares projects add <name> --path <dir> [--path <dir>...]
-  [--description ...]`, `list [--json]`, `show`, `remove`; `$ARES_DATA_DIR/projects.json`) and tasks
+  [--description ...]`, `list [--json]`, `show`, `remove`; `$ARES_DATA_DIR/projects.json`; entries carry
+  `archived`) and tasks
   (`$ARES_DATA_DIR/tasks/<id>.json`: `source` = `manual`/`file`/integration, `source_ref`, linked projects,
-  status, linked sessions). `ares run --task-file <path>` reads the task text from a file; `--project <name>`
-  (repeatable) attaches projects; without `--project`, a project whose path equals the workspace is attached
-  automatically; `--continue` continues the task of the latest primary-role session, `--fork <id>` creates a
-  new task in a clone of the session, `--name <title>` sets the new session/clone and task title,
+  status, linked sessions). Archived projects are marked `(archived)` in `ares projects list/show` and
+  rejected for new links (`storage.project.archived`); `ares projects remove` refuses a project used by any
+  session or task (`storage.project.inUse`) — archive it instead. In the TUI the registry is managed in
+  `/settings` → "Projects" / "Workspaces" (see [tui.md](tui.md)): add, edit description, edit paths (existing
+  directories only, at least one — VCS is recomputed), rename (updates session and task references), archive
+  and restore; there is no delete in the UI. `ares run --task-file <path>` reads the task text from a file;
+  `--project <name>` (repeatable) attaches projects; without `--project`, a project whose path equals the
+  workspace is attached automatically; `--continue` continues the task of the latest primary-role session,
+  `--fork <id>` creates a new task in a clone of the session, `--name <title>` sets the new session/clone
+  and task title,
   `--no-session` creates no task (see "Run flags: `--continue`, `--name`, `--fork`, `--no-session`" in [cli-rpc.md](cli-rpc.md)). Workspace priority: `--workspace`/`ARES_WORKSPACE`
-  > stored effective workspaces of the session (explicit workspaces + project/task paths) > first path of the
+  > stored effective workspaces of the session (explicit workspaces + named workspaces + project/task paths) > first path of the
   first project > cwd.
   The task and its projects (with paths) are injected into every role's prompt; tools `projects_list`,
-  `project_get`, `task_current`, `task_set_projects` (reassign/detach projects), `task_set_status({status:
+  `project_get` (both mark archived projects `(archived)`), `task_current`, `task_set_projects`
+  (reassign/detach projects; an archived project is rejected for new links, an existing archived link stays
+  updatable), `task_set_status({status:
   "open"|"in_progress"|"done"})` (current task; for subagents the root session task; reviewer has no such
   tool and is read-only). Prompts tell orchestrator/worker/very-smart to mark the task `in_progress` at the
   start and `done` after reviewer acceptance/successful completion; for HTML/JS/UI/3D tasks worker/very-smart/
   reviewer must verify real behavior in a headless browser via `shell_exec` (Edge/Chrome `--headless`:
   console errors, DOM, rendering/screenshot) when a browser is available.
-- **Session workspaces, projects and favorites**: a session has explicit `workspaces` (a list of absolute
-  directories; several are allowed, possibly from different VCS/repositories). A new session (`run`, TUI,
-  web API `POST /api/sessions`, RPC `new_session`) persists its initial workspace. `workspace_list/read/write`
+- **Session workspaces, projects, named workspaces and favorites**: a session has explicit `workspaces` (a
+  list of absolute directories; several are allowed, possibly from different VCS/repositories), a list of
+  linked named workspaces (`workspace_names`) and a list of linked projects (`projects` — multiple projects
+  per session; the legacy `project` field mirrors the first name for compatibility, and legacy sessions with
+  only `project` load as `projects: [project]`). A new session (`run`, TUI, web API `POST /api/sessions`,
+  RPC `new_session`) persists its initial workspace. `workspace_list/read/write`
   and `shell_exec` operate inside all effective
   workspaces of the session (same protections: `.git`, `.env*`, data dirs, symlink/junction escapes
   denied); subagents inherit the parent's workspaces; additional workspaces are listed in the system
-  prompt. Effective workspaces = explicit session `workspaces` + paths of the linked project (`project`)
-  + paths of the linked task's projects (deduped). For an existing session, an explicit `--workspace` or
+  prompt. Effective projects = session `projects` + projects of the linked task (deduped; archived projects
+  are included when already linked). Effective workspaces = explicit session `workspaces` → paths of linked
+  named workspaces (`workspace_names`, in link order) → paths of effective projects (session projects +
+  task projects; deduped, archived included when linked). For an existing session, an explicit
+  `--workspace` or
   non-empty `ARES_WORKSPACE` becomes the run's default workspace and the first entry of the effective
-  list, with the session's stored workspaces (explicit + project/task paths) added after it as additional
+  list, with the session's stored workspaces (explicit + named + project/task paths) added after it as
+  additional
   roots (deduped); without the explicit flag/env the stored effective workspaces win, and the runtime
   workspace is only a fallback when the session has none. A project is a preconfigured named set of
   directories
-  (`projects.json`); favorite directories (`$ARES_DATA_DIR/favorites.json`) can be favorited and quickly
+  (`projects.json`); a named workspace is a registry entry `{name, path, archived, created_at, updated_at}`
+  in `$ARES_DATA_DIR/workspaces.json` (name is a slug with the same rules as project names, path is an
+  existing directory); favorite directories (`$ARES_DATA_DIR/favorites.json`) can be favorited and quickly
   attached to a session (`--favorite <dir>` — a directory already in favorites). Session metadata
-  (`sessions/<id>.json`) carries `workspaces` and `project`.
+  (`sessions/<id>.json`) carries `workspaces`, `workspace_names`, `projects` (and the legacy `project`
+  mirror).
+  Archive semantics: archived projects/workspaces are hidden from the attach/toggle pickers and rejected for
+  new links, but already-linked archived entities keep resolving in the effective lists; renaming a project
+  updates session and task references, renaming a workspace updates session references; removing a project or
+  a workspace referenced by a session (`storage.workspace.inUse` for workspaces) is refused — archive instead.
 - **Tracker task link and session search**: a session can be linked to a task tracker task — stored as a
   task with `source` (tracker/integration name) and `source_ref` (external id/URL) via
   `SetSessionTrackerTask`; an existing task with the same `source`+`source_ref` is reused; detaching or
@@ -89,8 +112,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   given directory), by project (case-insensitive substring of effective project names), by task
   (case-insensitive substring of linked task id/title/`source`/`source_ref`/description); filters combine
   with AND and results are sorted like the session list. The web API `GET /api/sessions` also has `q` — a
-  case-insensitive substring over the session title/id/project/`task_id` and linked task fields (see
-  "Web UI").
+  case-insensitive substring over the session title/id/all linked projects/`task_id` and linked task fields
+  (see "Web UI").
 
 - **Usage accounting**: every LLM call is recorded in `<session>.usage.jsonl`; `usage_stats` aggregates
   tokens/time/models/providers/effort over the session and all subagents (a snapshot at call time; prompts
@@ -122,16 +145,20 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   control sequences).
 - **`/sessions import <path>`**: imports a session from ARES's JSONL export format (as written by `/session
   export x.jsonl`:
-  the first non-blank line is the header `{"type":"session","id","title","role","project","workspaces","created_at"}`,
-  followed by `llm.Message` JSON lines). Rules: a header with `type:"session"` is required (otherwise an
+  the first non-blank line is the header `{"type":"session","id","title","role","project","projects","workspaces","workspace_names","created_at"}`
+  where `project` is the legacy first-project mirror, `projects` the linked project names, `workspaces` the
+  explicit directories and `workspace_names` the linked named workspaces, followed by `llm.Message` JSON
+  lines). Rules: a header with `type:"session"` is required (otherwise an
   error), broken message lines and JSON lines with an empty/missing role (`null`, `{}`) are skipped, zero
   messages are allowed; the header `id` is preserved when
   it is valid and free (otherwise a fresh id; the session metadata as well as orphaned
   `<id>.jsonl`/`<id>.usage.jsonl` files count as taken); the title is trimmed (empty → the default `Новая сессия`,
   as everywhere in storage) and limited to 200 runes; the role defaults to `orchestrator`; `created_at` is kept or set to
   the current time; workspaces are trimmed, normalized to lexically absolute paths (the directories do not
-  have to exist, duplicates are removed); `project` is kept only when that project exists in
-  `projects.json`; messages become a chain of envelope entries (the leaf is the last one); usage and labels
+  have to exist, duplicates are removed); `projects` (plus the legacy `project`) are kept only for names that
+  exist in `projects.json`, `workspace_names` only for names that exist in `workspaces.json`
+  (order kept, duplicates removed); messages become a chain of envelope entries (the leaf is the last one);
+  usage and labels
   are not copied. Message serialization errors are localized (`storage.session.importEncode`); status lines
   and titles in the output are sanitized from control sequences (ESC/control characters from the imported
   JSONL never reach the terminal). Path: a relative path resolves against the same default directory as
