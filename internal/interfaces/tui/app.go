@@ -94,6 +94,9 @@ type fsApp struct {
 	sizeAt       time.Time
 	sizeInit     bool
 
+	lastIdleEsc time.Time        // время последнего одиночного Esc в простое (для двойного Esc)
+	nowFn       func() time.Time // часы; nil — time.Now (подменяются в тестах)
+
 	current   *storage.Session
 	status    string
 	scroll    int
@@ -143,6 +146,7 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		sg:          NewSuggest(),
 		queueMode:   config.NormalizeQueueMode(rt.Config.QueueMode),
 		shellRunner: opts.ShellRunner,
+		nowFn:       time.Now,
 		keys:        make(chan keyMsg, 64),
 		events:      make(chan agent.AgentEvent, 1024),
 		done:        make(chan turnResult, 4),
@@ -579,11 +583,25 @@ func (a *fsApp) handleKey(k term.Key) {
 	case term.KeyEsc:
 		if a.sg.Visible() {
 			a.sg.Reset()
+			a.lastIdleEsc = time.Time{}
 			return
 		}
 		if a.running {
+			a.lastIdleEsc = time.Time{}
 			a.cancelTurn()
+			return
 		}
+		if !a.ed.Empty() {
+			a.lastIdleEsc = time.Time{}
+			return
+		}
+		now := a.now()
+		if !a.lastIdleEsc.IsZero() && now.Sub(a.lastIdleEsc) <= doubleEscWindow {
+			a.lastIdleEsc = time.Time{}
+			a.cmdTree()
+			return
+		}
+		a.lastIdleEsc = now
 		return
 	case term.KeyTab:
 		if a.sg.Visible() {
@@ -697,6 +715,18 @@ func (a *fsApp) handleKey(k term.Key) {
 		return
 	}
 	a.updateSuggest()
+}
+
+// doubleEscWindow — окно, в которое второй Esc в простое с пустым редактором
+// открывает дерево сессии (как /tree).
+const doubleEscWindow = 500 * time.Millisecond
+
+// now возвращает текущее время (часы подменяются в тестах через nowFn).
+func (a *fsApp) now() time.Time {
+	if a.nowFn != nil {
+		return a.nowFn()
+	}
+	return time.Now()
 }
 
 // pageSize — размер страницы прокрутки транскрипта.

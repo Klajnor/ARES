@@ -121,7 +121,8 @@ login (API-key presets only), a live multi-provider model catalog.
     "@" + path + " " + text[tokenEnd:]`; slash priority only when the whole text starts with `/` and has no
     `\n` (multiline text falls through to files, e.g. `/help\n@ma`),
     `shell.go` (`!command` shell mode: `shellBangTimeout = 60s`, `shellBangMaxOutput = 8000`, i18n
-    `tui.shell.empty`/`usage`/`exitCode`/`noExitCode`/`canceled`, `tui.help.keys` lists `!<cmd>`/`\!`;
+    `tui.shell.empty`/`usage`/`exitCode`/`noExitCode`/`canceled`, `tui.help.keys` lists `!<cmd>`/`\!` and
+    `Esc Esc — open the session tree dialog` / «Esc Esc — открыть дерево сессии (диалог)»;
     `runShellCommand(ctx, command, cwd)` — PowerShell `-NoProfile -NonInteractive -Command` with
     `[Console]::OutputEncoding = UTF8` prefix on Windows, `sh -c` elsewhere, via `selfupdate.RunProcess`,
     output = trimmed `Stdout+Stderr`; `formatShellResult(output, err, lang)` — success: trimmed output or
@@ -254,7 +255,14 @@ login (API-key presets only), a live multi-provider model catalog.
     result block (`blockToolResult`, or `blockError` when `failed`) and, when `a.current` exists, appends a
     user message `"$ "+command+"\n\n"+text` to the session's active branch via `Storage.AddMessage` and
     `reloadCurrent` (add error shown; a session is never created without one); Esc/Ctrl+C cancel the context
-    via `cancelTurn` (the result still formats as a no-exit-code error). Queue/steer submission while a turn
+    via `cancelTurn` (the result still formats as a no-exit-code error). Double-Esc state: `lastIdleEsc`,
+    `nowFn`/`now()` (test clock; defaults to `time.Now`) and `doubleEscWindow = 500ms`; `case term.KeyEsc`:
+    popup visible → `sg.Reset()` + clear timestamp; `a.running` → clear timestamp + `cancelTurn()`; editor
+    non-empty → clear timestamp and no-op; idle/empty → a second Esc with `now.Sub(lastIdleEsc) <=
+    doubleEscWindow` clears the timestamp and calls `cmdTree()` (the `/tree` dialog; without a session
+    `cmdTree` shows the no-session error), otherwise `lastIdleEsc = now` (so a later Esc after the window
+    only restarts the countdown); dialogs handle Esc in their own path (returning early, never reaching this
+    case). Queue/steer submission while a turn
     runs — see the keys section below; `updateSuggest()` calls `sg.UpdateAt(ed.Text(), ed.CursorOffset(), argCandidates,
     fileCandidates)`; `fileCandidates` roots: explicit runtime workspace (`Tctx.WorkspaceExplicit`) first, then
     the session's `EffectiveWorkspaces` (each root `filepath.Clean(strings.TrimSpace(d))`, empty/`"."` dropped,
@@ -968,6 +976,9 @@ roles; `delegate` is reserved. Default tool matrix:
     prefix sends the literal message without the backslash); while a turn or shell command runs, `!` shows
     the busy status and keeps the input; Esc/Ctrl+C cancels the running shell command's context; a bare `!`
     shows the usage error.
+    Double Esc (idle, empty editor, no popup/dialog, two presses within `doubleEscWindow = 500ms`) opens the
+    session tree dialog (`cmdTree`, same as `/tree`); Esc closing a popup or canceling a running turn clears
+    the timer, a non-empty editor ignores Esc, Esc inside a dialog is handled by the dialog.
   - Input while a turn runs (fullscreen): input is not blocked once the agent turn starts (`runQueue` — an
     `agent.MessageQueue` — is non-nil; during `/compact` the turn has no queue and submit shows the busy
     status). `queue` mode (default) appends the text to `pendingQueue` (user block shown immediately) and
@@ -1336,7 +1347,16 @@ message stored; `TestLineModeShellBangNoSession` — no session created; `TestLi
 `ExitError` prints/stores only `exit code: 2` (no Russian); `TestFullscreenShellBangExitErrorLocale` —
 `ExitError` with output keeps the EN exit-code line and output without Russian text;
 `TestFullscreenShellBangCancel` — canceling a running `!` command gives an error block with localized
-`canceled`, `exit code: none`, no raw `context canceled`, and the result is still appended to the session),
+`canceled`, `exit code: none`, no raw `context canceled`, and the result is still appended to the session), double Esc
+(`double_escape_test.go` with a `fakeClock` via `nowFn`: `TestDoubleEscOpensTreeDialog` — single Esc opens
+nothing, second Esc within the window opens the "Session tree" dialog with the fixture entries, Esc closes
+it and does not reopen, the next Esc only restarts the countdown; `TestDoubleEscOutsideWindow` — an Esc
+after `doubleEscWindow` does not open but becomes the new timestamp, a fast third Esc opens, exactly at
+the `<=` window boundary opens; `TestDoubleEscPopupResetsTimer` — Esc closing the popup clears the timer,
+the next Esc only starts the countdown; `TestDoubleEscRunningTurnCancels` — Esc during a turn cancels it
+and clears the timer, the next Esc starts the countdown; `TestDoubleEscNonEmptyEditorDoesNothing` — Esc
+with a non-empty editor neither opens the tree nor changes the text; `TestDoubleEscNoSessionShowsError` —
+double Esc without a session shows the "No active session" error and opens no dialog),
 render blocks/markdown/spinner, app smoke on 100x30 memTerminal with
 fakeLLM, Enter accepts a suggestion instead of sending, Ctrl+C cancels a turn and the app stays alive,
 line mode on non-TTY; stage 2b: dialog select navigation/filter/scroll/accept/cancel/empty list, confirm

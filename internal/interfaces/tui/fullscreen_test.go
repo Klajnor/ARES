@@ -902,6 +902,7 @@ func newTestFSApp(t *testing.T, root, ws string, env map[string]string, llmFake 
 		tr:        func(key string, args ...any) string { return i18n.T("en", key, args...) },
 		sg:        NewSuggest(),
 		queueMode: config.NormalizeQueueMode(rt.Config.QueueMode),
+		nowFn:     time.Now,
 		keys:      make(chan keyMsg, 64),
 		events:    make(chan agent.AgentEvent, 1024),
 		done:      make(chan turnResult, 4),
