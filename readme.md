@@ -28,8 +28,9 @@
   (`/tree`, `/fork`, `/clone`, метки), сжатие контекста, JSON-поток событий (`run --mode json`), RPC-режим
   и флаги `run --continue/--fork/--name/--no-session`, skills, шаблоны промптов, меню провайдеров/моделей
   и настроек (`/login`, `/model`, `/thinking`, `/settings`, `models.json`), пикер `/resume`, импорт
-  `/import` и копирование `/copy`, контекстные файлы `AGENTS.md`.
-- Не портировано из Pi: расширения/пакеты, MCP, OAuth-вход по подписке (вход только по API-ключу;
+  `/import` и копирование `/copy`, контекстные файлы `AGENTS.md`, MCP-клиент по stdio (`mcp.json`,
+  инструменты `mcp_<server>_<tool>`; только tools, без resources/prompts/sampling и HTTP/SSE).
+- Не портировано из Pi: расширения/пакеты, OAuth-вход по подписке (вход только по API-ключу;
   пресеты и `models.json` — справочные данные), вложения-изображения, живой мультипровайдерский каталог
   моделей (списки статичны, свободный id вводится вручную), синтетические результаты неудачных
   инструментов при `length`/`max_tokens` с вызовами инструментов, произвольные (custom) записи дерева
@@ -55,6 +56,8 @@
 - **Workspace, проекты и задачи**: несколько workspace у сессии, реестр проектов, задачи, избранное,
   поиск сессий; жёсткие path-guards.
 - **Хранилище знаний, skills, шаблоны промптов**, контекстные файлы `AGENTS.md`.
+- **MCP**: stdio-клиент (`~/.ares/mcp.json`), инструменты `mcp_<server>_<tool>` для всех ролей; только tools
+  (без resources/prompts/sampling, HTTP/SSE и OAuth); ошибки конфигурации/серверов — предупреждения при старте.
 - **Самообновление**: ветки `evolution/<фича>`, `self_*`-инструменты, пробный запуск `self_trial`,
   релизы `v0.0.0.N` через теги и GitHub Actions, проверка готовности Go SDK/исходников.
 - **i18n**: `ARES_LANG=en|ru` — локализованы CLI, TUI, мастер, веб, doctor, промпты ролей.
@@ -110,13 +113,13 @@ powershell -File scripts/release.ps1            # следующий тег ре
 
 Настройки хранятся в SQLite-базе `~/.ares/ares.db` (переопределяется `ARES_HOME`); переменные окружения
 процесса важнее базы; старый `.env` один раз импортируется в пустую базу. Полный список переменных,
-`models.json`, `roles.json`, приоритеты и детали — в [docs/ru/config.md](docs/ru/config.md).
+`models.json`, `roles.json`, `mcp.json`, приоритеты и детали — в [docs/ru/config.md](docs/ru/config.md).
 
 ### Документация
 - [docs/README.md](docs/README.md) — оглавление.
 - Руководство пользователя: [TUI](docs/ru/tui.md) · [CLI и RPC](docs/ru/cli-rpc.md) ·
-  [Веб](docs/ru/web.md) · [Конфигурация](docs/ru/config.md) · [Сессии](docs/ru/sessions.md) ·
-  [Самообновление](docs/ru/evolution.md).
+  [Веб](docs/ru/web.md) · [Конфигурация](docs/ru/config.md) · [MCP](docs/ru/mcp.md) ·
+  [Сессии](docs/ru/sessions.md) · [Самообновление](docs/ru/evolution.md).
 - Для разработчиков (EN): [architecture](docs/en/architecture.md) · [agent core](docs/en/agent.md) ·
   [testing](docs/en/testing.md).
 - `AGENTS.md` — ключевые правила/инварианты (EN), `changelog.md` — история изменений (RU + EN).
@@ -150,8 +153,9 @@ English).
   (`/tree`, `/fork`, `/clone`, labels), context compaction, JSON event stream (`run --mode json`), RPC mode
   and `run --continue/--fork/--name/--no-session` flags, skills, prompt templates, provider/model and
   settings menus (`/login`, `/model`, `/thinking`, `/settings`, `models.json`), session picker `/resume`,
-  `/import` and `/copy`, workspace context files `AGENTS.md`.
-- NOT ported from Pi: extensions/packages, MCP, subscription OAuth login (API-key only; presets and
+  `/import` and `/copy`, workspace context files `AGENTS.md`, MCP client over stdio (`mcp.json`, tools
+  `mcp_<server>_<tool>`; tools only — no resources/prompts/sampling, no HTTP/SSE).
+- NOT ported from Pi: extensions/packages, subscription OAuth login (API-key only; presets and
   `models.json` are lookup data), image attachments, a live multi-provider model catalog (lists are static,
   a free-form id can be typed), synthetic failed tool results for a `length`/`max_tokens` finish with tool
   calls, arbitrary (custom) session tree entries and Pi's separate usage entries (ARES keeps usage in
@@ -177,6 +181,8 @@ English).
 - **Workspaces, projects and tasks**: multiple session workspaces, project registry, tasks, favorites,
   session search; strict path guards.
 - **Knowledge store, skills, prompt templates**, workspace context files `AGENTS.md`.
+- **MCP**: stdio client (`~/.ares/mcp.json`), tools `mcp_<server>_<tool>` for all roles; tools only (no
+  resources/prompts/sampling, HTTP/SSE or OAuth); config/server errors are startup warnings.
 - **Self-update**: `evolution/<feature>` branches, `self_*` tools, `self_trial`, `v0.0.0.N` releases via
   tags and GitHub Actions, Go SDK/sources readiness check.
 - **i18n**: `ARES_LANG=en|ru` localizes CLI, TUI, wizard, web, doctor and role prompts.
@@ -232,12 +238,12 @@ disables), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES
 
 Settings live in the SQLite DB `~/.ares/ares.db` (overridden by `ARES_HOME`); process env overrides the
 DB; a legacy `.env` is imported once into an empty DB. Full variable list, `models.json`, `roles.json`,
-precedence and details: [docs/en/config.md](docs/en/config.md).
+`mcp.json`, precedence and details: [docs/en/config.md](docs/en/config.md).
 
 ### Documentation
 - [docs/README.md](docs/README.md) — documentation index.
 - User guide: [TUI](docs/en/tui.md) · [CLI and RPC](docs/en/cli-rpc.md) · [Web](docs/en/web.md) ·
-  [Configuration](docs/en/config.md) · [Sessions](docs/en/sessions.md) ·
+  [Configuration](docs/en/config.md) · [MCP](docs/en/mcp.md) · [Sessions](docs/en/sessions.md) ·
   [Self-update](docs/en/evolution.md).
 - Developer docs: [architecture](docs/en/architecture.md) · [agent core](docs/en/agent.md) ·
   [testing](docs/en/testing.md).

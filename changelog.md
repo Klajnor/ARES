@@ -5,6 +5,110 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — MCP-клиент (stdio-серверы)
+## 2026-12-25 — MCP client (stdio servers)
+
+### Русский
+- **Пакет `internal/mcp`** (`config.go`, `client.go`, `mcp.go`): MCP-клиент поверх stdio.
+  - `LoadConfig(settingsDir)` читает `<каталог настроек>/mcp.json` (`{"servers": {<имя>: {command, args, env,
+    cwd, timeout}}}`): пустой каталог настроек, отсутствие файла, `{}` или пустой `servers` → MCP выключен;
+    невалидный JSON, имя сервера не по `^[a-zA-Z0-9_-]{1,32}$` или пустой `command` → ошибка (секреты
+    вырезаны); неизвестные поля игнорируются; `timeout` — секунды на вызов инструмента (0 → 60, диапазон
+    1..600). `cwd` относительный — от каталога настроек; `env` добавляется к окружению процесса.
+  - `Connect`: запуск процесса, JSON-RPC 2.0 по строкам, `initialize` (`protocolVersion "2025-03-26"`,
+    `clientInfo {name:"ares", version}` или `"dev"`), `notifications/initialized`, `tools/list` с обходом
+    страниц `nextCursor` (повтор курсора — ошибка), таймаут инициализации 20 с; запросы сервера к клиенту
+    получают ошибку `-32601`, уведомления игнорируются; EOF/выход → ошибки ожидающих запросов
+    `mcp <server>: connection closed[: <stderr>]` (stderr ограничен); `CallTool` — таймаут сервера, маппинг
+    content (`text`, `[image <mime>]`, `[resource <uri> <mime>]`, `[<type>]`), JSON-RPC ошибка →
+    `mcp <server>: <message>`, флаг `isError`; `Close` идемпотентен (закрытие stdin, ожидание, kill).
+  - `Manager`: `ConnectAll` подключает серверы последовательно в порядке имён; ошибка конфигурации →
+    `(nil, nil, err)`, сбой сервера → предупреждение `mcp <name>: <err>` (секреты вырезаны), остальные
+    продолжают подключаться; инструменты называются `mcp_<server>_<tool>` (недопустимые символы → `_`,
+    длиннее 64 — обрезка и суффикс `_<sha1[:6]>`, коллизии суффиксируются), описание по умолчанию
+    `MCP tool <server>/<name>`, схема по умолчанию `{"type":"object","properties":{}}`, `Execute`:
+    `tools/call`, `isError` → ошибка (пусто → `tool returned an error`), пустой вывод → `(no output)`,
+    `Redact` и `Truncate` до 16000 символов; режим выполнения по умолчанию `parallel`.
+- **Интеграция в рантайм и CLI** (`internal/app/app.go`, `internal/cli/{modes,cli,rpc,stage2}.go`,
+  `internal/interfaces/tui/tui.go`): `app.New` вызывает `mcp.ConnectAll` после `BuildTools` и до
+  `roles.Load`, добавляет MCP-инструменты в список рантайма (доступны всем ролям); ошибка конфигурации →
+  локализованное предупреждение `mcp.warn.config` («Ошибка конфигурации MCP: …»), сбой сервера —
+  `mcp.warn.server` («MCP: …»), URL маскируются, ARES продолжает работу; `Runtime.MCP`, `Runtime.Warnings`,
+  идемпотентный `Runtime.Close()` (закрывает MCP), при ошибке `New` после подключения менеджер закрывается.
+  Предупреждения печатаются в stderr при старте (`run`/`rpc` — `buildRuntime`, `web`, TUI); `defer rt.Close()`
+  в `run`/`rpc`/`web`/TUI, `buildRuntime` закрывает рантайм при ошибке `--model`/`--provider`.
+- **i18n**: ключи `mcp.warn.config`, `mcp.warn.server` (en/ru).
+- **Тесты**: `internal/mcp/mcp_test.go` (`TestMCPHelperProcess`, `TestLoadConfig`, `TestConnectAndToolList`,
+  `TestConnectErrors`, `TestCallTool`, `TestCallToolTimeoutAndClose`, `TestManagerConnectAll`,
+  `TestManagerExecuteRedactAndTruncate`), `internal/app/mcp_test.go` (`TestMCPAppHelperProcess`,
+  `TestRuntimeMCPWiring`, `TestRuntimeMCPConfigErrorWarning`, `TestRuntimeMCPServerFailureWarning`),
+  `internal/cli/modes_test.go` (`TestBuildRuntimePrintsMCPWarningsToStderr`).
+- **Документация**: новые `docs/en/mcp.md` и `docs/ru/mcp.md`; обновлены `docs/README.md`,
+  `docs/en|ru/config.md` (`mcp.json`), `docs/en/architecture.md` (`internal/mcp`, рантайм/CLI, жизненный
+  цикл), `docs/en/agent.md` (MCP-инструменты всем ролям), `docs/en/testing.md`, `AGENTS.md`, `readme.md`
+  (MCP-клиент в портированном списке Pi с ограничениями; убран из «не портировано»).
+- **Пост-ревью исправления**: выдержка stderr в ошибке соединения — сначала `Redact` всего буфера (до 4 КБ),
+  затем обрезка до первых 500 рун (безопасно для рун); в `roles.json` имена `mcp_*` допустимы при
+  отсутствующем сервере (инструмент просто отсутствует, прочие неизвестные имена — ошибка); `Manager.Close`
+  закрывает клиентов параллельно; пустой/пробельный `mcp.json` — ошибка конфигурации (MCP выключен только
+  при отсутствии файла, `{}`, `{"servers":{}}` или пустом каталоге настроек); предупреждение, что сервер
+  наследует всё окружение процесса АРЭС (включая ключи API), и про неявное убийство внучатых процессов;
+  новые тесты (`TestLoadConfigErrorRedactsSecret`, `TestCallToolConcurrent`, `TestCallToolServerRequest`,
+  `TestConnectStderrError`, `TestRuntimeMCPExplicitRoleToolWithConfigError`, все четыре роли в
+  `TestRuntimeMCPWiring`, допуск `mcp_*` в `roles_test.go`, раздельные stdout/stderr в CLI) и обновлённые
+  `docs/{en,ru}/mcp.md`, `docs/en/{architecture,agent,testing}.md`.
+
+### English
+- **`internal/mcp` package** (`config.go`, `client.go`, `mcp.go`): MCP client over stdio.
+  - `LoadConfig(settingsDir)` reads `<settings dir>/mcp.json` (`{"servers": {<name>: {command, args, env,
+    cwd, timeout}}}`): empty settings dir, missing file, `{}` or empty `servers` → MCP disabled; invalid JSON,
+    a server name not matching `^[a-zA-Z0-9_-]{1,32}$` or an empty `command` → error (secrets redacted);
+    unknown fields ignored; `timeout` — seconds per tool call (0 → 60, range 1..600). Relative `cwd` resolves
+    from the settings dir; `env` is added to the process environment.
+  - `Connect`: spawns the process, newline-delimited JSON-RPC 2.0, `initialize` (`protocolVersion
+    "2025-03-26"`, `clientInfo {name:"ares", version}` or `"dev"`), `notifications/initialized`, `tools/list`
+    with `nextCursor` pagination (a repeated cursor is an error), 20 s initialization timeout; server→client
+    requests get error `-32601`, notifications are ignored; EOF/exit fails pending requests with
+    `mcp <server>: connection closed[: <stderr>]` (stderr is bounded); `CallTool` — server timeout, content
+    mapping (`text`, `[image <mime>]`, `[resource <uri> <mime>]`, `[<type>]`), JSON-RPC error →
+    `mcp <server>: <message>`, `isError` flag; `Close` is idempotent (close stdin, wait, kill).
+  - `Manager`: `ConnectAll` connects servers sequentially in name order; a config error → `(nil, nil, err)`,
+    a per-server failure → warning `mcp <name>: <err>` (redacted) while others continue; tools are named
+    `mcp_<server>_<tool>` (invalid chars → `_`, >64 chars — cut plus `_<sha1[:6]>` suffix, collisions
+    suffixed), default description `MCP tool <server>/<name>`, default schema `{"type":"object","properties":{}}`;
+    `Execute`: `tools/call`, `isError` → error (empty → `tool returned an error`), empty output → `(no output)`,
+    `Redact` and `Truncate` to 16000 chars; default execution mode `parallel`.
+- **Runtime and CLI wiring** (`internal/app/app.go`, `internal/cli/{modes,cli,rpc,stage2}.go`,
+  `internal/interfaces/tui/tui.go`): `app.New` calls `mcp.ConnectAll` after `BuildTools` and before
+  `roles.Load` and appends MCP tools to the runtime tool list (available to all roles); a config error →
+  localized `mcp.warn.config` warning ("MCP config error: …"), a server failure → `mcp.warn.server`
+  ("MCP: …"), URLs masked, ARES keeps running; `Runtime.MCP`, `Runtime.Warnings`, idempotent
+  `Runtime.Close()` (closes MCP); a `New` error after connecting closes the manager. Warnings are printed to
+  stderr at startup (`run`/`rpc` via `buildRuntime`, `web`, TUI); `defer rt.Close()` in `run`/`rpc`/`web`/TUI,
+  `buildRuntime` closes the runtime if `--model`/`--provider` overrides fail.
+- **i18n**: keys `mcp.warn.config`, `mcp.warn.server` (en/ru).
+- **Tests**: `internal/mcp/mcp_test.go` (`TestMCPHelperProcess`, `TestLoadConfig`, `TestConnectAndToolList`,
+  `TestConnectErrors`, `TestCallTool`, `TestCallToolTimeoutAndClose`, `TestManagerConnectAll`,
+  `TestManagerExecuteRedactAndTruncate`), `internal/app/mcp_test.go` (`TestMCPAppHelperProcess`,
+  `TestRuntimeMCPWiring`, `TestRuntimeMCPConfigErrorWarning`, `TestRuntimeMCPServerFailureWarning`),
+  `internal/cli/modes_test.go` (`TestBuildRuntimePrintsMCPWarningsToStderr`).
+- **Docs**: new `docs/en/mcp.md` and `docs/ru/mcp.md`; updated `docs/README.md`, `docs/en|ru/config.md`
+  (`mcp.json`), `docs/en/architecture.md` (`internal/mcp`, runtime/CLI, lifecycle), `docs/en/agent.md` (MCP
+  tools for all roles), `docs/en/testing.md`, `AGENTS.md`, `readme.md` (MCP client in the ported-from-Pi list
+  with limits; removed from "NOT ported").
+- **Post-review fixes**: the stderr excerpt in a connection-closed error is `Redact`ed over the full 4 KB
+  buffer first and then cut to the first 500 runes (rune-safe); `mcp_*` names in `roles.json` are tolerated
+  when the server is absent (the tool is simply absent; other unknown names still error); `Manager.Close`
+  closes clients in parallel; an empty/whitespace-only `mcp.json` is a config error (MCP is disabled only
+  for a missing file, `{}`, `{"servers":{}}` or an empty settings dir); docs warn that a server inherits the
+  full ARES process environment (including API keys) and that grandchild processes are not explicitly
+  killed; new tests (`TestLoadConfigErrorRedactsSecret`, `TestCallToolConcurrent`, `TestCallToolServerRequest`,
+  `TestConnectStderrError`, `TestRuntimeMCPExplicitRoleToolWithConfigError`, all four roles in
+  `TestRuntimeMCPWiring`, `mcp_*` tolerance in `roles_test.go`, separate stdout/stderr buffers in CLI) and
+  updated `docs/{en,ru}/mcp.md`, `docs/en/{architecture,agent,testing}.md`.
+
+---
+
 ## 2026-12-25 — Документация: `AGENTS.md` и `readme.md` сокращены, детали вынесены в `docs/`
 ## 2026-12-25 — Docs restructuring: `AGENTS.md` and `readme.md` slimmed, details moved to `docs/`
 

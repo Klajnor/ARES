@@ -42,7 +42,7 @@ var BuiltinToolNames = map[string]bool{
 	"self_branch":       true,
 	"self_push":         true,
 	"self_merge":        true,
-	"self_trial":       true,
+	"self_trial":        true,
 	"workspace_list":    true,
 	"workspace_read":    true,
 	"workspace_write":   true,
@@ -490,6 +490,11 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, ava
 				continue
 			}
 			for _, toolName := range rc.Tools {
+				// MCP-серверы опциональны (mcp.json может отсутствовать/быть недоступен):
+				// отсутствующий mcp_*-тул просто не попадёт в ToolsForRole.
+				if strings.HasPrefix(toolName, "mcp_") {
+					continue
+				}
 				if !available[toolName] {
 					return nil, errors.New(i18n.T(lang, "roles.error.unknownTool", name, toolName, strings.Join(sortedKeys(available), ", ")))
 				}

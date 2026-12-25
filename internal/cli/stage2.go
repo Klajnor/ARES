@@ -214,6 +214,10 @@ func runWeb(args []string, rootDir, settingsDir string) int {
 		printErr(err)
 		return 1
 	}
+	for _, w := range rt.Warnings {
+		fmt.Fprintln(os.Stderr, w)
+	}
+	defer rt.Close()
 	host := parsed.host
 	if host == "" {
 		host = rt.Config.Host

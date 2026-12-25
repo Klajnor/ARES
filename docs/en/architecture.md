@@ -34,8 +34,18 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 ## Layout
 - `cmd/ares/main.go` — entry point; imports `_ "ares/integrations"` (all integration files compile into the binary).
 - `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`; new flags `--continue`, `--name <title>`, `--fork <session-id>`, `--no-session`: value flags parse both `--flag value` and `--flag=value`; conflict checks (in order `cli.error.conflict` — `--continue`+`--session`, `--fork`+`--session`/`--continue`, `--name`+`--session`/`--continue`, `--no-session`+`--session`/`--continue`/`--fork`/`--name`; `--name`+`--fork` allowed) run before `--name` value validation (e.g. `--name "" --session x` reports the conflict); `--name` requires a non-empty trimmed value and sets `fsutil.CutRunes(security.Redact(name), 200)` as the title of a new session/clone and its task; `--continue` picks the first session with role == primary in `ListSessions()` (error `cli.error.continueNone` when none; no new task); `--fork` reads/validates the task text and `--task-file` before cloning (a missing/unreadable task file fails before cloning; an empty resulting task text, e.g. an empty task file without a positional clarification, → `cli.error.taskRequired`; no clone session created either way), validates the source (`GetSession`: missing → `cli.error.sessionNotFound`, role != primary → `cli.error.sessionRole`), rejects an empty primary session (`GetBranchEntries` len 0 → `cli.error.emptySession`), then runs in `CloneSession(forkID, nameTitle)` with a new task (`--project` is attached to the clone's task); `--no-session` rejects empty/whitespace task text (including an empty `--task-file`) with `cli.error.taskRequired`, skips `PrepareRun` (in-memory `&storage.Session{Role: rt.Primary}`, input = task text), passes `RunOptions{Ephemeral: noSessionFlag}`, the text banner prints `-` for the session id and title and the usage summary is skipped (`!noSessionFlag`), and the JSON `session` header has empty id/title/timestamp/role = primary), `rpc` (JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/`clone`/`fork`/`shutdown` via `rpc.go`; request fields `id?`, `type`, `message?`, `title?`, `model?`, `provider?` (`*string`), `base_url?` (`*string`), `level?`, `instructions?`, `session_id?`, `entry_id?`; `rpcServer` keeps `sessionID`/`streaming`/`cancel`/`turnDone` under `mu`; `handlePrompt` builds `rt.NewAgentSystem` per prompt so `set_model`/`set_thinking_level` apply from the next turn; `handleSetModel`: required trimmed `model`, optional `provider` must be `openai`|`anthropic` (trimmed/lowercased; empty present value invalid), optional `base_url` (`*string`) — empty string deletes `ARES_BASE_URL`, otherwise `validBaseURL` (http/https + non-empty host, trimmed, trailing `/` stripped); validates → `busy` check → `PersistSettings(updates, deletes)` → resolves `provider`/`baseURL` from `s.rt.Roles.PrimaryRole()` (fallback `cfg.Provider`/`cfg.BaseURL` when nil; provider default base URL and role-level env/roles.json base URL respected) with `model` = requested trimmed model → optional `AddModelChange(sid, provider, model, baseURL)` on the current session → response `{provider, model, base_url (security.MaskURL), session_entry}`; if `AddModelChange` fails after `PersistSettings`, responds `success:false` with redacted error and the global settings stay saved (no rollback); `handleSetThinkingLevel`: level trimmed/lowercased `low|medium|high` sets `ARES_REASONING_EFFORT`, `off|none|unset|""` (or omitted) deletes it, else `rpc.error.level`; same busy/persist/`AddThinkingLevelChange` flow (entry write failure same as `set_model`); response `{level (normalized, "" when unset), session_entry}`; `handleCompact`: requires current session (`rpc.error.noSession`), busy check, fresh AgentSystem, synchronous `CompactSession(ctx, sid, trimmed instructions)`, response `{summary, tokens_before, tokens_after, removed_messages, kept_messages, first_kept_id}`; `handleGetMessages`: current or explicit `session_id` (unknown → `cli.error.sessionNotFound`, nil → `[]`), response `{session_id, messages}` (`Storage.GetMessages`), no busy check; `handleClone`: requires session, busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`), `CloneSession(sid, "")`, sets new current session, response `{session_id, title}`; `handleFork`: requires session, non-empty trimmed `entry_id` (`rpc.error.entryRequired`), busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`; `entry_id` not on the active branch → `rpc.error.entryNotFound`, localized, no raw storage error), `ForkSession(sid, entryID, "")`, sets new current session, response `{session_id, title}`; `state()` includes `reasoning_effort` from the primary role; busy: `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` while `streaming`, `get_state`/`get_messages` are allowed; error texts localized `rpc.error.*`/`cli.error.conflict`/`cli.error.continueNone`/`cli.error.emptySession`, redacted), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `sessions` (`list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`, `show <id> [--json]`, `attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`, `detach <id> [--workspace <dir>]... [--project] [--task]`), `favorites` (`add|remove|list [--json]`), `version`, `--help`.
+- `internal/cli/` runtime lifecycle: `buildRuntime` (`modes.go`) prints `rt.Warnings` to `p.Stderr` and
+  closes `rt` if applying `--model`/`--provider` overrides fails; `run` and `rpc` call `defer rt.Close()`;
+  `web` (`stage2.go`) prints `rt.Warnings` to stderr and calls `defer rt.Close()`; TUI
+  (`internal/interfaces/tui/tui.go`) prints `rt.Warnings` to `errOut` and calls `defer rt.Close()`.
 - `internal/app/` — shared runtime assembly for CLI/TUI/web: config/roles/tools/store, workspace/projects
-  resolution, `PrepareRun` (task/session linking logic shared by `run`, TUI and web; a new session persists
+  resolution, MCP wiring in `New` (`mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)` after
+  `BuildTools` and before `roles.Load`; a config error adds localized `mcp.warn.config` (redacted +
+  `security.MaskURLs`) to `Runtime.Warnings` and continues without MCP; per-server failures become
+  `mcp.warn.server` (`MCP: …`) warnings while other servers keep loading; MCP tools are appended to the tool
+  list; a later `New` error closes the manager), `Runtime.MCP`/`Runtime.Warnings` and idempotent
+  `Runtime.Close()` (closes MCP, nil-safe),
+  `PrepareRun` (task/session linking logic shared by `run`, TUI and web; a new session persists
   its initial workspace into `session.workspaces` via `SetSessionWorkspaces`, existing sessions keep links;
   web `POST /api/sessions` and RPC `new_session` likewise persist the initial runtime workspace),
   `Runtime.PersistSettings(updates, deletes)` — used by the TUI menu: rejects an empty `SettingsDir`; builds
@@ -796,6 +806,39 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 - `internal/knowledge/` — `<knowledgeDir>/<id>.md` with front matter (title/tags/created/updated);
   id slug `[a-z0-9_-]`, explicit id validated without re-slugifying; atomic write; mutex around store ops;
   case-insensitive search (all query words must match).
+- `internal/mcp/` — MCP (Model Context Protocol) stdio client: `config.go` (`ServerConfig{Command, Args, Env,
+  Cwd, Timeout}`, `Config{Servers}`, `LoadConfig(settingsDir)`: empty settings dir/missing file/`{}`/
+  `{"servers":{}}` → empty config; invalid JSON (including a 0-byte/whitespace-only file), invalid name
+  `^[a-zA-Z0-9_-]{1,32}$` (or empty command) → redacted error; unknown fields
+  ignored; timeout `0` → 60, clamped `1..600`), `client.go` (`Connect`: spawns the process, resolves relative
+  `Cwd` from the settings dir, adds `Env` to `os.Environ()` sorted, captures stderr bounded to 4 KB,
+  `cmd.WaitDelay = 2s`; newline-delimited JSON-RPC 2.0, IDs from 1, write mutex, pending map, reader
+  goroutine; `initialize` with `protocolVersion "2025-03-26"` and `clientInfo {name:"ares", version}` (empty
+  version → `"dev"`), `notifications/initialized`, `tools/list` with `nextCursor` pagination and repeated-cursor
+  guard, 20 s init/tools timeout; server→client requests answered `-32601`, notifications ignored; EOF/exit
+  fails pending with `mcp <server>: connection closed[: <stderr excerpt>]` (full stderr buffer `Redact`ed
+  first, then `fsutil.CutRunes(s, 500)` — the first 500 runes, rune-safe); `CallTool`: per-call timeout from
+  `ServerConfig.Timeout`, content mapping text→text, image→`[image <mime>]`, resource→
+  `[resource <uri> <mime>]`, other→`[<type>]`, joined with `\n`, JSON-RPC error → `mcp <server>: <message>`,
+  `isError` returned; `Close`: fail pending, close stdin, graceful wait 1 s, kill, idempotent, calls after Close
+  error), `mcp.go` (`Manager`: `ConnectAll` sorted sequential by name, config error → `(nil, nil, err)`,
+  per-server failure → redacted warning `mcp <name>: <err>` and others continue; `Tools()`: name
+  `mcp_<server>_<tool>` with invalid chars → `_`, >64 → cut to 57 + `_<sha1[:6]>` hash of `<server>/<tool>`;
+  collisions: the first colliding name gets `_<sha1[:6]>`, a second `_<sha1[:6]>_2`, then `_3`, …;
+  description fallback `MCP tool <server>/<name>`, invalid/missing schema →
+  `{"type":"object","properties":{}}`, blank tool names skipped, default parallel execution; `Execute`:
+  `tools/call`, `isError` → error (empty → `tool returned an error`), empty text → `(no output)`, `security.Redact`
+  then `fsutil.Truncate(..., 16000)`; `Close` idempotent via `sync.Once`, closing all clients in parallel with
+  `sync.WaitGroup`). Roles validation (`internal/roles/roles.go`) tolerates unknown `mcp_`-prefixed tool names
+  in `roles.json` (an unavailable server's tool is simply absent from `ToolsForRole`); other unknown names
+  still error. Tests: `internal/mcp/mcp_test.go` (helper-process stdio server, `TestLoadConfig`,
+  `TestLoadConfigErrorRedactsSecret`, `TestConnectAndToolList`, `TestConnectErrors`, `TestConnectStderrError`,
+  `TestCallTool`, `TestCallToolServerRequest`, `TestCallToolConcurrent`, `TestCallToolTimeoutAndClose`,
+  `TestManagerConnectAll`, `TestManagerExecuteRedactAndTruncate`), roles tolerance in
+  `internal/roles/roles_test.go` (`TestWildcardAndToolsValidation`), wired in `internal/app/mcp_test.go`
+  (`TestRuntimeMCPWiring` all four roles, `TestRuntimeMCPConfigErrorWarning`,
+  `TestRuntimeMCPExplicitRoleToolWithConfigError`, `TestRuntimeMCPServerFailureWarning`) and
+  `internal/cli/modes_test.go` (`TestBuildRuntimePrintsMCPWarningsToStderr`, separate stdout/stderr buffers).
 - `internal/selfupdate/` — git wrappers (60 s timeout), branch ops, push, process runner with timeout and
   process-tree kill.
 - `internal/buildinfo/` — build provenance (Repository/Upstream/Version/Commit via ldflags `-X`;
