@@ -259,6 +259,24 @@ stored named key > provider `KeyEnv` env), encryption details and the TUI/web ke
 presence check without decryption, the DB is not created — OR a matched preset's `KeyEnv` env; a corrupt
 stored key still reports true until runtime resolution fails).
 
+### Trial builds (`ares trial`)
+`ares trial status|build|start|rollback` operates on the trial binary `bin/ares-trial(.exe)` and state file
+`bin/ares-trial.json` (production `bin/ares(.exe)` is never modified by these four commands; see
+[evolution.md](evolution.md) for the trial workflow). State/report fields include `session_id` (recorded by
+the `self_trial` tool `build`/`start` from `ToolContext.SessionID`), `accepted_at` and `reworked_at`; phases
+are `none` (no state file), `built`, `running`, `failed`, `rolled_back`, `accepted`, `reworked`; text output
+(`trial.Format`) and `status` show these fields/phases and localized notes. On the production binary's TUI
+startup (`ares` / `ares tui`), the CLI runs `trial.Cleanup` before starting the TUI: stale trial binaries and
+state files of finished phases (`accepted`/`reworked`/`rolled_back`/`failed`) are removed best-effort; active
+phases (`built`/`running`), a live recorded PID and a process running from the trial binary itself are left
+alone. The core Go APIs `trial.Accept(ctx, rootDir)` and `trial.Rework(ctx, rootDir)` (merge/push/rebuild and
+rework/cleanup) are not yet exposed as `ares trial` subcommands or TUI dialogs.
+`ARES_OPEN_SESSION=<session id>`: TUI startup (fullscreen and line modes) opens that session if it exists and
+is primary-capable (`IsPrimaryRole`; transcript loaded, no extra empty session, `autoTitle=false`); an
+unknown/foreign/subagent-only id silently falls back to normal startup. Smooth restart requests recorded by
+the TUI (`tui.RequestRestart`) are launched by the CLI after the TUI exits (terminal restored) via
+`restart.Launch`; a launch failure prints `cli.error.restart` and exits 1.
+
 ### Agents configuration (`agents.json`)
 Agent set, default agent, per-agent `model`/`thinking`, prompts, tools and delegation are configured by
 `agents.json` (lookup: `ARES_AGENTS_FILE` — must exist, relative to the settings dir → `<settings dir>/agents.json`

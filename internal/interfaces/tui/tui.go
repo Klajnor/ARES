@@ -157,6 +157,16 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 
 	var current *storage.Session
 	autoTitle := false
+	// ARES_OPEN_SESSION — открыть указанную сессию (плавный перезапуск): как /sessions <id>.
+	// Выполняется до приветствия/списка --resume, чтобы они показали её текущей.
+	opened := false
+	if id := strings.TrimSpace(env[OpenSessionEnv]); id != "" {
+		if found := lookupPrimarySession(rt, id); found != nil {
+			current = found
+			autoTitle = false
+			opened = true
+		}
+	}
 	printWelcome := func() {
 		sessionLabel := tr("tui.noSession")
 		if current != nil {
@@ -205,15 +215,20 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 	if resume {
 		printResume()
 	}
+	if opened {
+		fmt.Fprintln(out, tr("tui.sessionLoaded", cleanSingleLine(current.ID), cleanSingleLine(current.Title)))
+	}
 	// Активная сессия создаётся сразу при старте (после списка --resume) — до
 	// первого сообщения, чтобы /session, /name, /clone и другие команды
 	// работали сразу; приветствие показывает её id.
-	if s, err := createActiveSession(rt, lang); err != nil {
-		fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
-	} else {
-		current = s
-		autoTitle = true
-		fmt.Fprintln(out, tr("tui.session.startLine", cleanSingleLine(s.ID), cleanSingleLine(s.Title)))
+	if !opened {
+		if s, err := createActiveSession(rt, lang); err != nil {
+			fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+		} else {
+			current = s
+			autoTitle = true
+			fmt.Fprintln(out, tr("tui.session.startLine", cleanSingleLine(s.ID), cleanSingleLine(s.Title)))
+		}
 	}
 	sawError := false
 	emit := func(event agent.AgentEvent) {

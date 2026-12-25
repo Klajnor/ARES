@@ -31,11 +31,11 @@ func selfTrialTool() tools.Tool {
 			case "status":
 				return trialOutput(trial.Status(tctx.RootDir), nil)
 			case "build":
-				rep, err := trial.Build(ctx, tctx.RootDir)
+				rep, err := trial.BuildWithOptions(ctx, tctx.RootDir, trial.BuildOptions{SessionID: tctx.SessionID})
 				return trialOutput(rep, err)
 			case "start":
 				launchArgs := trialStartArgs(tools.StringSliceArg(args, "args"), tctx.WorkspaceDir)
-				rep, err := trial.Start(ctx, tctx.RootDir, trial.StartOptions{Args: launchArgs, Dir: tctx.RootDir})
+				rep, err := trial.Start(ctx, tctx.RootDir, trial.StartOptions{Args: launchArgs, Dir: tctx.RootDir, SessionID: tctx.SessionID})
 				return trialOutput(rep, err)
 			case "rollback":
 				rep, err := trial.Rollback(ctx, tctx.RootDir)

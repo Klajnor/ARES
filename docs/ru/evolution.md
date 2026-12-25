@@ -54,7 +54,53 @@ Version/Commit/Repository; файлы `dist/ares-<тег>-<goos>-<goarch>[.exe]`
 Пробный запуск новой сборки: `ares trial status|build|start|rollback` (или тул `self_trial`) — `build` собирает
 тестовый бинарник `bin/ares-trial(.exe)` с провенансом и проверяет его (`--version`, `doctor --json`), `start`
 запускает его отдельным процессом в новом окне консоли, `rollback` останавливает процесс и удаляет тестовый
-бинарник. Рабочая сборка `bin/ares(.exe)` не затрагивается; состояние — `bin/ares-trial.json`.
+бинарник. Рабочая сборка `bin/ares(.exe)` не затрагивается; состояние — `bin/ares-trial.json`. В состоянии
+теперь есть `session_id` (записывается `self_trial` `build`/`start` из сессии инструмента), `accepted_at` и
+`reworked_at`; фазы — `built`, `running`, `failed`, `rolled_back`, `accepted`, `reworked` (и `none` без
+файла), их показывают `Format`/`status`.
+
+Основные действия accept/rework/cleanup (`trial.Accept`, `trial.Rework`, `trial.Cleanup`; пока не
+представлены как подкоманды `ares trial` или диалоги TUI — у CLI по-прежнему `status|build|start|rollback`):
+- `Accept(ctx, rootDir)`: идемпотентен для фазы `accepted`; нужна фаза `built` или `running` (иначе
+  `trial.error.not_trial`). Если ветка не записана (пусто/`main`/`master`), добавляется заметка
+  `trial.note.no_branch`, git-шаги пропускаются, но рабочий бинарник всё равно пересобирается. Иначе нужны
+  git-репозиторий, ветка `main` (или `master`) и чистое дерево (`git status --porcelain`), выполняется
+  `git checkout main`; перед merge проверяется, что вершина ветки эволюции всё ещё равна коммиту,
+  записанному при сборке пробной версии (`state.commit`) — если ветка ушла вперёд/изменилась, возвращается
+  локализованная ошибка `trial.error.branchMoved` («пересоберите пробную версию») без merge; ошибки git
+  remote/`rev-parse` передаются как `trial.error.git` (не считаются молча отсутствием remote), а ошибки
+  `merge-base --is-ancestor` включают stderr git; если ветка эволюции не является предком main, при
+  наличии `origin` сначала пушится ветка (ошибка push прерывает до merge), затем `git merge --no-ff -m
+  "merge: evolution branch <branch>" <branch>` (ошибка merge → `git merge --abort` и ошибка), затем при наличии `origin` пушится main (ошибка
+  push main → ошибка и заметка `trial.note.local_merge_kept`, локальный merge сохранён, пересборки нет).
+  Если ветка уже влита — заметка `trial.note.already_merged` и повторный push main при наличии `origin`.
+  Затем пересобирается рабочий бинарник `bin/ares(.exe)` (сборка в `bin/ares.new`, проверка `--version`,
+  затем `updater.ReplaceFile`; старый бинарник не трогается до проверки), ставятся фаза `accepted`,
+  `accepted_at`, `PID=0`, очищаются args/error, возвращаются локализованные заметки. Ошибки: `not_trial`,
+  `not_git`, `no_main`, `dirty`, `git`, `build`, `replace`, `branchMoved`; детали ошибок и возвращаемые
+  ошибки санитизируются `security.Redact` + `security.MaskURLs`. Новый цикл сборки (и неудачная сборка)
+  сбрасывает отметки `accepted_at`, `reworked_at` и `rolled_back_at`.
+- `Rework(ctx, rootDir)`: никогда не убивает собственный PID (может вызываться из самого тестового АРЭС);
+  сохраняет `session_id` и `branch`; удаляет тестовый бинарник только если текущий исполняемый файл — не
+  тестовый бинарник и записанный PID не жив (иначе заметка `trial.note.trial_kept`); ставит фазу
+  `reworked`, `reworked_at`, `PID=0`; идемпотентен для `reworked`.
+- `Cleanup(rootDir)`: вызывается на старте рабочего бинарника (CLI `runTUI` до запуска TUI); ничего не
+  делает при запуске из тестового бинарника, фазах `built`/`running`/`none` или живом записанном PID; для
+  фаз `accepted`/`reworked`/`rolled_back`/`failed` удаляет тестовый бинарник и файл состояния (состояние
+  сохраняется, если бинарник ещё занят) и возвращает, был ли удалён бинарник.
+
+Плавный перезапуск (`internal/restart`): `Request{Executable, Args, Env, Dir}`; `Launch` на Windows
+запускает новый процесс в той же консоли с наследованием stdin/stdout/stderr, каталога и env (вызывающий
+процесс завершается), на Unix заменяет текущий процесс на месте через `syscall.Exec`. TUI запоминает
+отложенный перезапуск через `tui.RequestRestart`/`ConsumeRestart` (`BuildRestartRequest` собирает запрос с
+теми же args/cwd/env); после выхода TUI (терминал восстановлен) CLI `runTUI` забирает отложенный запрос и
+запускает его (`restartLaunch`, по умолчанию `restart.Launch`); ошибка запуска печатает локализованную
+`cli.error.restart` и exit 1, успех — exit 0. `ARES_OPEN_SESSION=<id сессии>` (также выставляется в запросе
+перезапуска): старт TUI (полноэкранный и построчный режимы) открывает эту сессию, если она существует и
+primary-capable (`IsPrimaryRole`) — транскрипт загружается, лишняя пустая сессия не создаётся,
+`autoTitle=false`; в построчном режиме она открывается до приветствия и списка `--resume`, поэтому оба
+показывают её текущей (затем печатается `tui.sessionLoaded`); неизвестный/чужой/subagent-овый id молча
+откатывает к обычному старту.
 Готовность к пересборке: исходники АРЭС — `~/.ares/src` (`ARES_SRC_DIR`), Go SDK — `~/.ares/go` (версия не
 ниже директивы `go` из `go.mod`). Проверка и подготовка: тул `evolution_setup` (`status` / `install`),
 `ares setup-src`, `ares setup-go`, `ares doctor`. При первом запросе на эволюцию агент проверяет готовность

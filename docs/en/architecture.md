@@ -39,6 +39,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   closes `rt` if applying `--model`/`--provider` overrides fails; `run` and `rpc` call `defer rt.Close()`;
   `web` (`stage2.go`) prints `rt.Warnings` to stderr and calls `defer rt.Close()`; TUI
   (`internal/interfaces/tui/tui.go`) prints `rt.Warnings` to `errOut` and calls `defer rt.Close()`.
+  TUI startup/restart in `stage2.go`: `runTUI` calls `startupCleanup(rootDir)` (best-effort
+  `trial.Cleanup`, removing stale trial binary/state of finished phases) before `tui.Run(opts)` and wraps its
+  result with `finishTUI(code)`: `finishTUI` consumes a pending `tui.ConsumeRestart()` request (after the TUI
+  returned and the terminal is restored), launches it through injectable `restartLaunch` (default
+  `restart.Launch`) and returns 0; no request → original exit code; launch failure → localized
+  `cli.error.restart` (redacted error) and exit 1. Tests: `internal/cli/restart_test.go`
+  (`TestFinishTUILaunchesRestart` — no request keeps code, pending request launches and returns 0, launch
+  error prints error and returns 1; `TestStartupCleanupRemovesAcceptedAndKeepsRunning` — `accepted` trial
+  binary + state removed, `running` kept).
 - CLI extra flags: `--tools <list>`, `--session-dir <dir>` and `--models <list>` are parsed for
   `run`/`rpc`/`tui`/`web` (`parseToolsList` in `modes.go`: split by `,`, trim, drop duplicates, empty
   value/item → `cli.error.flagValue`; `--models` uses `parseModelsList`: split by `,`, trim, empty
@@ -201,6 +210,21 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `/v1/messages`; `TestSelfConfigReadOnlyRoleDeniesApply` — `plan`/`reviewer` get/validate allowed, apply
   denied, nothing written).
 - `internal/interfaces/tui/` — TUI with two modes sharing one runtime:
+  - `restart.go` — smooth-restart plumbing and `ARES_OPEN_SESSION`: `OpenSessionEnv = restart.OpenSessionEnv`;
+    package mutex + `pendingRestart`; `RequestRestart(req)`/`ConsumeRestart()` (get-and-clear);
+    `buildRestartRequest(exe, sessionID)`/`BuildRestartRequest` (default exe = `os.Executable`, args =
+    `os.Args[1:]`, cwd, `os.Environ()` with `ARES_OPEN_SESSION=<sessionID>` set, or removed for an empty id);
+    `lookupPrimarySession(rt, id)` (session exists and `rt.Roles.IsPrimaryRole(role)`). Fullscreen
+    (`app.go` `openSessionByID` at startup: sets `current`, `autoTitle=false`, loads transcript, status/block
+    `tui.sessionLoaded`) and line (`tui.go`: opens the session before `printWelcome`/`printResume` so the
+    greeting and `--resume` list show it as current, prints `tui.sessionLoaded`, no `createActiveSession`)
+    honor `ARES_OPEN_SESSION`; an unknown/foreign/subagent id falls back to normal startup
+    (`ensureSession`/`createActiveSession` or `--resume` picker). Tests:
+    `internal/interfaces/tui/restart_test.go` (`TestBuildRestartRequest`, `TestRequestRestartConsume`,
+    `TestLineOpenSessionFromEnv` — valid session opens/no extra session and greeting shows it as current,
+    subtests "invalid session falls back" and "subagent session falls back" (worker id ignored, new primary
+    session created), `TestFullscreenOpenSessionFromEnv` — transcript loaded, only the existing session
+    remains, `TestFullscreenOpenSessionSubagentFallsBack` — worker id ignored, new primary session).
   - `tui.go` — `Run` chooses the mode (`fullscreenEnabled`): explicit `Options.Terminal` (tests) or a real
     terminal on both stdin and stdout without `--line`/`ARES_TUI=line`; never fullscreen on a non-TTY.
     `runLine` is the original line-based chat (bufio, ANSI colors only on a real TTY without non-empty
@@ -880,8 +904,58 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `scripts/build.ps1`) and health check (`--version`, `doctor --json`); `start` launches it as a separate
   process (new console window on Windows, `setsid` on Unix) and checks liveness; `rollback` stops the process
   and removes the trial binary (idempotent). State: `bin/ares-trial.json` (in `bin/`, gitignored), phases
-  `built|running|failed|rolled_back`; a failed health check auto-rolls back; the production binary
-  `bin/ares(.exe)` is never overwritten. CLI `ares trial status|build|start|rollback`, tool `self_trial`.
+  `none|built|running|failed|rolled_back|accepted|reworked`; fields include `session_id` (recorded by
+  `BuildWithOptions`/`StartOptions.SessionID`, passed by `self_trial` from `ToolContext.SessionID`; an empty
+  id in a later build does not overwrite it), `accepted_at`, `reworked_at`; `Format`/`status` display them;
+  a failed health check auto-rolls back; state for the four existing commands never overwrites the production
+  binary. Core actions (Go API; CLI still has `ares trial status|build|start|rollback`):
+  `Accept(ctx, rootDir)` — idempotent for `accepted`, requires `built`/`running` (`trial.error.not_trial`);
+  empty/`main`/`master` branch → note `trial.note.no_branch`, git skipped, production still rebuilt; otherwise
+  requires git repo/main-or-master (`trial.error.not_git`/`no_main`)/clean worktree (`trial.error.dirty`),
+  `git checkout main`; before merging it verifies the branch tip still equals `state.commit` (the commit
+  recorded at trial build) and fails with localized `trial.error.branchMoved` (rebuild the trial) if the
+  branch moved; git remote/`rev-parse` errors propagate as `trial.error.git` (not silently no-remote) and
+  `merge-base --is-ancestor` errors include git stderr; if branch not ancestor: push branch to `origin` when
+  remote exists (failure aborts before merge), `git merge --no-ff -m "merge: evolution branch <branch>"
+  <branch>` (failure → `git merge --abort` + `trial.error.git`), push main when remote exists (failure →
+  error + note `trial.note.local_merge_kept`, local merge kept, no rebuild); already merged → note
+  `trial.note.already_merged` and re-push main when remote exists; error details (`ErrorDetail`) and
+  returned errors are sanitized with `security.Redact` + `security.MaskURLs`; a new build/failed cycle resets
+  `accepted_at`/`reworked_at`/`rolled_back_at`; then `buildProductionBinary` builds to
+  `bin/ares.new`, checks `--version`, atomically replaces via `updater.ReplaceFile` (old binary untouched
+  until verified; failures `trial.error.build`/`replace`) and sets `accepted`, `accepted_at`, `PID=0`,
+  clears args/error; localized notes `trial.note.*`. `Rework(ctx, rootDir)` — never kills its own PID (may
+  run inside the trial process), keeps `SessionID`/`Branch`, removes the trial binary only when the current
+  executable is not the trial binary and the recorded PID is not alive (else note `trial.note.trial_kept`),
+  sets `reworked`, `reworked_at`, `PID=0`; idempotent for `reworked`. `Cleanup(rootDir)` — called by CLI
+  `startupCleanup` before TUI: no-op when running from the trial binary, phases `built`/`running`/`none`, or
+  a live PID; for `accepted`/`reworked`/`rolled_back`/`failed` removes the trial binary and state file (keeps
+  state if binary locked), returns whether the binary was removed. Test injection hooks: `runProcess`,
+  `runGit`, `goBinary`, `processAlive`, `killPID`, `spawnDetached`, `nowFn`, `executableFn`, `sleepFn`,
+  `buildProduction`. Tests: `internal/trial/accept_test.go` (`TestBuildWithOptionsRecordsSessionID`,
+  `TestAcceptMergesPushesAndRebuilds`, `TestAcceptNoRemoteSkipsPush`,
+  `TestAcceptAlreadyMergedNoDuplicateMerge`, `TestAcceptDirtyTreeAborts`,
+  `TestAcceptMergeConflictAbortsMerge`, `TestAcceptPushBranchFailureAbortsBeforeMerge`,
+  `TestAcceptPushMainFailureKeepsLocalMergeAndRetrySucceeds`, `TestAcceptNoBranchSkipsGit`,
+  `TestAcceptRequiresTrial`, `TestAcceptDefaultBuildProduction`,
+  `TestAcceptBuildFailureKeepsOldProduction`, `TestReworkFromTrialProcessKeepsBinary`,
+  `TestReworkFromOtherProcessRemovesBinary`, `TestReworkRequiresTrial`,
+  `TestCleanupRemovesStaleTrialOnlyForProduction`, `TestFormatAcceptedAndReworked`,
+  `TestAcceptRejectsMovedBranch`, `TestAcceptAlreadyMergedIgnoresStaleCommit`,
+  `TestAcceptGitErrorMasksURLUserinfo`, `TestAcceptIsAncestorErrorIncludesStderr`,
+  `TestAcceptGitHelperErrorsPropagate`, `TestBuildResetsStaleCompletionTimestamps`; temp git repos + bare
+  remote). `internal/restart/` — smooth restart: `restart.go` (`OpenSessionEnv = "ARES_OPEN_SESSION"`,
+  `Request{Executable, Args, Env, Dir}`), `launch_windows.go` (starts the new process in the same console
+  with inherited stdin/stdout/stderr, dir/env; waits in a goroutine so the caller can exit) and
+  `launch_other.go` (Unix `syscall.Exec` in-place replacement, chdir/env). Tests:
+  `internal/restart/restart_test.go` (`TestLaunchMissingExecutableFails`, `TestOpenSessionEnvValue`) and
+  `internal/restart/launch_windows_test.go` (`TestLaunchReturnsPromptly` — `cmd /c exit 0` returns nil
+  promptly without hanging; `TestLaunchPassesDirEnvArgs` — child receives Dir/Env/Args and writes the
+  marker).
+  Workflow: `self_trial` passes `ToolContext.SessionID` to `BuildWithOptions`/`StartOptions`; CLI
+  `ares trial status|build|start|rollback`, tool `self_trial` (`orchestrator_smart`/`orchestrator`/`build`/
+  `worker`/`worker-very-smart`; test `internal/tools/builtin/trial_test.go`
+  `TestSelfTrialToolRecordsSessionID`).
 - `internal/sdk/` — Go SDK detection and bootstrap: `DefaultInstallDir()` is the parent of `go/` and is the
   same on every OS — `ARES_GO_SDK_DIR` → `ARES_HOME` → `~/.ares`, so the default binary is
   `~/.ares/go/bin/go(.exe)`; `DefaultSDKDir()` = `<dir>/go` and `BinaryPath(dir)` = `<dir>/go/bin/go(.exe)`.
@@ -2019,14 +2093,20 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
    error with a hint.
 8. `shell_exec({command, cwd?, timeout_ms?})`: Windows `powershell -NoProfile -NonInteractive -Command` with
    UTF-8 output encoding, otherwise `sh -c`; timeout kills the process tree; output truncated and redacted.
-9. Trial run and rollback (`internal/trial`, `self_trial`, `ares trial status|build|start|rollback`): `build`
-   compiles the trial binary `bin/ares-trial(.exe)` with provenance ldflags (as in `scripts/build.ps1`) and
-   health-checks it (`--version`, `doctor --json`); `start` launches it as a separate process (new console
-   window on Windows, `setsid` on Unix) and verifies liveness; `rollback` stops the process and removes the
-   trial binary (idempotent). State lives in `bin/ares-trial.json` (in `bin/`, gitignored), phases
-   `built|running|failed|rolled_back`; a failed health check auto-rolls back. The production binary
-   `bin/ares(.exe)` is never overwritten. Tool `self_trial` (`orchestrator_smart`/`orchestrator`/`build`/`worker`/`worker-very-smart` only, no
-   `reviewer`).
+9. Trial run, accept/rework/cleanup and smooth restart (`internal/trial`, `self_trial`, `ares trial
+   status|build|start|rollback`, `internal/restart`): `build` compiles the trial binary `bin/ares-trial(.exe)`
+   with provenance ldflags (as in `scripts/build.ps1`) and health-checks it (`--version`, `doctor --json`);
+   `start` launches it as a separate process (new console window on Windows, `setsid` on Unix) and verifies
+   liveness; `rollback` stops the process and removes the trial binary (idempotent). State lives in
+   `bin/ares-trial.json` (in `bin/`, gitignored) with phases `none|built|running|failed|rolled_back|accepted|
+   reworked` and fields `session_id` (from `self_trial` `ToolContext.SessionID`), `accepted_at`,
+   `reworked_at`; a failed health check auto-rolls back. Core APIs `Accept` (merge/push/rebuild production
+   binary with strict worktree/branch checks and notes) and `Rework` (keep session/branch, remove trial only
+   when safe), plus `Cleanup` at production TUI startup (remove stale state of finished phases); CLI
+   `runTUI` runs `startupCleanup` and after the TUI returns launches a pending TUI restart via `restart.Launch`;
+   `ARES_OPEN_SESSION` reopens the recorded session on TUI start. The production binary `bin/ares(.exe)` is
+   only replaced by `Accept` after a verified build. Tool `self_trial`
+   (`orchestrator_smart`/`orchestrator`/`build`/`worker`/`worker-very-smart` only, no `reviewer`).
 10. Rebuild readiness (`internal/evolve`, tool `evolution_setup`, `ares setup-src`, `ares doctor`): ARES
     sources live in `~/.ares/src` (`config.SrcDir`: `ARES_SRC_DIR` → `<settings dir>/src`), the Go SDK is
     installed into `~/.ares/go` (`sdk.DefaultInstallDir()` → `<dir>/go`) and must satisfy the `go` directive

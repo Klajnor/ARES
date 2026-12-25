@@ -223,7 +223,9 @@ for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARE
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
 `ARES_AGENTS_FILE` (path to `agents.json`; must exist; relative to the settings dir), `ARES_ROLES_FILE`,
 `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_TUI`
-(`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`), `ARES_QUEUE_MODE` (`queue`|`steer`, default
+(`line`|`full`|`auto`), `ARES_OPEN_SESSION` (session id for TUI startup: opens it if it exists and is
+primary-capable; used by smooth restart; an invalid/foreign/subagent id silently falls back; see
+[evolution.md](evolution.md)), `ARES_THEME` (`dark`|`light`|`mono`), `ARES_QUEUE_MODE` (`queue`|`steer`, default
 `queue`; stored in `ares.db`, toggled by Ctrl+Enter in the TUI), `ARES_TOOL_EXECUTION` (`parallel` default
 | `sequential`; unknown → `parallel`), `ARES_STEERING_MODE` / `ARES_FOLLOWUP_MODE` (`one-at-a-time` default
 | `all` — steering/follow-up queue polling mode; unknown/empty → `one-at-a-time`),

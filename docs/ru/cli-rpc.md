@@ -269,6 +269,26 @@ legacy-строки `AI_API_KEY`/`ARES_API_KEY` удаляются. Пустой
 расшифровки, база не создаётся, ИЛИ непустой env `KeyEnv` сопоставленного пресета; повреждённый
 сохранённый ключ тоже даёт true, пока разрешение в рантайме не упадёт с ошибкой).
 
+### Пробные сборки (`ares trial`)
+`ares trial status|build|start|rollback` работает с тестовым бинарником `bin/ares-trial(.exe)` и файлом
+состояния `bin/ares-trial.json` (рабочий `bin/ares(.exe)` этими четырьмя командами не изменяется; см.
+[evolution.md](evolution.md) про пробный запуск). Поля состояния/отчёта включают `session_id`
+(записывается тулом `self_trial` `build`/`start` из `ToolContext.SessionID`), `accepted_at` и
+`reworked_at`; фазы — `none` (нет файла состояния), `built`, `running`, `failed`, `rolled_back`,
+`accepted`, `reworked`; текстовый вывод (`trial.Format`) и `status` показывают эти поля/фазы и
+локализованные заметки. На старте TUI рабочего бинарника (`ares` / `ares tui`) CLI вызывает
+`trial.Cleanup` до запуска TUI: устаревшие тестовые бинарники и файлы состояния завершённых фаз
+(`accepted`/`reworked`/`rolled_back`/`failed`) удаляются best-effort; активные фазы (`built`/`running`),
+живой записанный PID и процесс, запущенный из самого тестового бинарника, не трогаются. Основные Go-API
+`trial.Accept(ctx, rootDir)` и `trial.Rework(ctx, rootDir)` (merge/push/пересборка и доработка/очистка)
+пока не представлены как подкоманды `ares trial` или диалоги TUI.
+`ARES_OPEN_SESSION=<id сессии>`: старт TUI (полноэкранный и построчный режимы) открывает эту сессию, если
+она существует и primary-capable (`IsPrimaryRole`; транскрипт загружается, лишняя пустая сессия не
+создаётся, `autoTitle=false`); неизвестный/чужой/subagent-овый id молча откатывает к обычному старту.
+Запросы плавного перезапуска, записанные TUI (`tui.RequestRestart`), CLI запускает после выхода TUI
+(когда терминал восстановлен) через `restart.Launch`; ошибка запуска печатает `cli.error.restart` и
+даёт exit 1.
+
 ### Конфигурация агентов (`agents.json`)
 Набор агентов, агент по умолчанию, `model`/`thinking`, промпты, тулы и делегирование задаются
 `agents.json` (поиск: `ARES_AGENTS_FILE` — обязан существовать, относительный путь — от каталога настроек →

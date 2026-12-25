@@ -94,8 +94,11 @@
 - **Хранилище знаний, skills, шаблоны промптов**, контекстные файлы `AGENTS.md`.
 - **MCP**: stdio-клиент (`~/.ares/mcp.json`), инструменты `mcp_<server>_<tool>` для всех ролей; только tools
   (без resources/prompts/sampling, HTTP/SSE и OAuth); ошибки конфигурации/серверов — предупреждения при старте.
-- **Самообновление**: ветки `evolution/<фича>`, `self_*`-инструменты, пробный запуск `self_trial`,
-  релизы `v0.0.0.N` через теги и GitHub Actions, проверка готовности Go SDK/исходников.
+- **Самообновление**: ветки `evolution/<фича>`, `self_*`-инструменты, пробный запуск `self_trial`
+  (состояние помнит `session_id`, `accepted_at`, `reworked_at`; ядро `Accept`/`Rework`/`Cleanup` —
+  merge/push/пересборка `bin/ares(.exe)`, доработка и очистка на старте; плавный перезапуск нового
+  процесса с сохранением сессии через `ARES_OPEN_SESSION`), релизы `v0.0.0.N` через теги и GitHub Actions,
+  проверка готовности Go SDK/исходников.
 - **Самоперенастройка**: инструмент `self_config` — агент по запросу пользователя меняет `agents.json`
   и глобальные настройки (13 разрешённых ключей) после валидации схемы и живой проверки моделей, с откатом
   при ошибке; `plan`/`reviewer` — только `get`/`validate`; API-ключи не управляются.
@@ -151,7 +154,8 @@ powershell -File scripts/release.ps1            # следующий тег ре
 `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR`
 (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
 `ARES_PORT` (5887), `ARES_HOST` (127.0.0.1), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`),
-`ARES_TOOL_EXECUTION` (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
+`ARES_OPEN_SESSION` (TUI открывает указанную сессию при старте), `ARES_TOOL_EXECUTION` (`parallel`|`sequential`),
+`ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
 (`one-at-a-time`|`all`), `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`,
 `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `OPENCODE_API_KEY` (ключ
 OpenCode Go — рантайм-fallback для пресета `opencode-go`, не сохраняется в базу), `ARES_SCOPED_MODELS`
@@ -265,8 +269,10 @@ English).
 - **Knowledge store, skills, prompt templates**, workspace context files `AGENTS.md`.
 - **MCP**: stdio client (`~/.ares/mcp.json`), tools `mcp_<server>_<tool>` for all roles; tools only (no
   resources/prompts/sampling, HTTP/SSE or OAuth); config/server errors are startup warnings.
-- **Self-update**: `evolution/<feature>` branches, `self_*` tools, `self_trial`, `v0.0.0.N` releases via
-  tags and GitHub Actions, Go SDK/sources readiness check.
+- **Self-update**: `evolution/<feature>` branches, `self_*` tools, `self_trial` (state records `session_id`,
+  `accepted_at`, `reworked_at`; core `Accept`/`Rework`/`Cleanup` merge/push/rebuild `bin/ares(.exe)`, rework
+  and startup cleanup; smooth restart of the new process keeping the session via `ARES_OPEN_SESSION`),
+  `v0.0.0.N` releases via tags and GitHub Actions, Go SDK/sources readiness check.
 - **Self-reconfiguration**: the `self_config` tool lets an agent change `agents.json` and global settings
   (13 allowed keys) on user request after schema validation and a live model health probe, with rollback on
   failure; `plan`/`reviewer` may only `get`/`validate`; API keys are not managed.
@@ -321,7 +327,8 @@ Details: [CLI and RPC](docs/en/cli-rpc.md) · [TUI](docs/en/tui.md) · [Web](doc
 disables), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS`
 (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887), `ARES_HOST`
-(127.0.0.1), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`), `ARES_TOOL_EXECUTION`
+(127.0.0.1), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`), `ARES_OPEN_SESSION`
+(TUI opens the given session id on start), `ARES_TOOL_EXECUTION`
 (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE` (`one-at-a-time`|`all`),
 `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`, `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`,
 `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `OPENCODE_API_KEY` (OpenCode Go key — runtime fallback for the `opencode-go` preset, not saved to the DB),

@@ -20,12 +20,14 @@ import (
 	"ares/internal/i18n"
 	"ares/internal/interfaces/tui"
 	"ares/internal/interfaces/web"
+	"ares/internal/restart"
 	"ares/internal/roles"
 	"ares/internal/sdk"
 	"ares/internal/security"
 	"ares/internal/selfupdate"
 	"ares/internal/setup"
 	"ares/internal/srcfetch"
+	"ares/internal/trial"
 )
 
 func printErr(err error) {
@@ -145,7 +147,31 @@ func runTUI(args []string, rootDir, settingsDir string) int {
 	opts.RootDir, opts.SettingsDir = rootDir, settingsDir
 	opts.Workspace, opts.Projects = workspace, projects
 	opts.Tools, opts.ScopedModels, opts.SessionsDir = toolsFlag, modelsFlag, sessionDirFlag
-	return tui.Run(opts)
+	startupCleanup(rootDir)
+	return finishTUI(tui.Run(opts))
+}
+
+// restartLaunch — запуск нового процесса при плавном перезапуске (подменяется в тестах).
+var restartLaunch = restart.Launch
+
+// startupCleanup удаляет устаревший тестовый бинарник и состояние завершённого
+// пробного запуска при старте рабочего ARES (best-effort, без вывода ошибок).
+func startupCleanup(rootDir string) {
+	trial.Cleanup(rootDir)
+}
+
+// finishTUI: если TUI запросил плавный перезапуск, запускает новый процесс
+// (терминал к этому моменту уже восстановлен) и возвращает код выхода.
+func finishTUI(code int) int {
+	req := tui.ConsumeRestart()
+	if req == nil {
+		return code
+	}
+	if err := restartLaunch(*req); err != nil {
+		printErr(fmt.Errorf("%s", t("cli.error.restart", security.Redact(err.Error()))))
+		return 1
+	}
+	return 0
 }
 
 type webArgs struct {

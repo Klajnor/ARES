@@ -76,6 +76,26 @@ is not).
   merge (no silent rollback). Default no push/merge without user consent.
 - After a merge, rebuild the production binary with `scripts/build.ps1` as requested; version = annotated
   tag `v0.0.0.N` on `main` (current line started at `v0.0.0.1`).
+- Trial accept/rework/cleanup and smooth restart: `self_trial` `build`/`start` records the tool's
+  `SessionID`; trial state fields `session_id`, `accepted_at`, `reworked_at`, phases
+  `none|built|running|failed|rolled_back|accepted|reworked` shown by `trial.Format`/status. Core Go APIs
+  (CLI `ares trial` still only `status|build|start|rollback`): `trial.Accept(ctx, rootDir)` (idempotent for
+  `accepted`; requires `built`/`running`; empty/main/master branch → note `no_branch`, git skipped, production
+  still rebuilt; else requires git repo + main/master + clean tree, `git checkout main`, push branch to
+  `origin` if remote before merge, `git merge --no-ff -m "merge: evolution branch <branch>" <branch>`, push
+  main if remote — push-main failure keeps local merge with note `local_merge_kept`; already merged → note
+  `already_merged` + re-push main; rebuild `bin/ares(.exe)` via `bin/ares.new` + `--version` check +
+  `updater.ReplaceFile` (old untouched until verified); errors `not_trial`/`not_git`/`no_main`/`dirty`/`git`/
+  `build`/`replace`); `trial.Rework(ctx, rootDir)` (never kills own PID, keeps session/branch, removes trial
+  binary only if not running from it and recorded PID not alive, else note `trial_kept`; phase `reworked`);
+  `trial.Cleanup(rootDir)` at production TUI startup (removes trial binary/state only for finished phases
+  `accepted`/`reworked`/`rolled_back`/`failed`, not when running from trial exe, live PID or active
+  `built`/`running`). Smooth restart: `internal/restart` `Request`/`Launch` (Windows child in same console
+  with inherited stdio/dir/env; Unix `syscall.Exec` in-place); TUI `RequestRestart`/`ConsumeRestart`; CLI
+  `runTUI` runs `startupCleanup` before TUI and launches a pending restart after TUI exits (error →
+  `cli.error.restart`, exit 1). `ARES_OPEN_SESSION=<session id>`: TUI startup (fullscreen/line) opens that
+  session if it exists and is primary-capable (`IsPrimaryRole`; transcript loaded, no extra empty session,
+  `autoTitle=false`); invalid/foreign/subagent id falls back silently.
 - Rebuild readiness: sources in `~/.ares/src` (`ARES_SRC_DIR`), Go SDK in `~/.ares/go` (`ARES_GO_SDK_DIR`
   → `ARES_HOME` → `~/.ares`), version ≥ `go` directive in `go.mod`. On the first evolution request check
   `evolution_setup` status; download missing pieces only after explicit user consent, then note that ARES
@@ -241,7 +261,8 @@ is not).
 - `internal/selfupdate`, `internal/buildinfo`, `internal/security`, `internal/fsutil` — infrastructure.
 - `internal/updater` — binary self-update from GitHub releases (check/cache/download-verify/replace).
 - `internal/gobin`, `internal/sdk`, `internal/srcfetch`, `internal/evolve` — Go SDK/sources/rebuild readiness.
-- `internal/trial` — trial binary build/start/rollback; `internal/i18n` — en/ru catalogs.
+- `internal/trial` — trial binary build/start/rollback + core Accept/Rework/Cleanup; `internal/restart` —
+  smooth restart `Launch` + `ARES_OPEN_SESSION`; `internal/i18n` — en/ru catalogs.
 - `integrations` — integration contract/registry (`integrations/README.md`).
 - `scripts` — `build.ps1`, `release.ps1`; `.github/workflows/release.yml` — tag release pipeline.
 - `docs` — user guide (ru/en) and developer reference (en); `readme.md` — concise bilingual overview;
