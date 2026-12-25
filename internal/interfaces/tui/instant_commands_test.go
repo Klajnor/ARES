@@ -5,22 +5,18 @@ import (
 	"testing"
 	"time"
 
+	"ares/internal/i18n"
 	"ares/internal/prompttpl"
 )
 
-// TestImmediateCommandFlags: Immediate=true только у команд, чей вызов без
-// аргументов открывает диалог/меню/info; побочные/выходные команды
-// (clone/compact/export/copy/quit) и команды с обязательным аргументом
-// (task/import) — false; шаблоны и подсказки аргументов — не Immediate;
-// сборка попапа переносит флаг.
+// TestImmediateCommandFlags: Immediate=true только у видимых команд, чей вызов
+// без аргументов открывает диалог/меню/info; quit — false; шаблоны и подсказки
+// аргументов — не Immediate; сборка попапа переносит флаг.
 func TestImmediateCommandFlags(t *testing.T) {
 	wantImmediate := map[string]bool{
-		"help": true, "new": true, "sessions": true, "fork": true, "clone": false,
-		"compact": false, "tree": true, "knowledge": true, "projects": true,
-		"project": true, "workspace": true, "favorite": true, "task": false,
-		"settings": true, "model": true, "thinking": true, "login": true,
-		"logout": true, "session": true, "name": true, "export": false,
-		"import": false, "copy": false, "hotkeys": true, "quit": false,
+		"help": true, "sessions": true, "session": true, "tree": true,
+		"project": true, "workspace": true, "knowledge": true, "model": true,
+		"thinking": true, "settings": true, "quit": false,
 	}
 	specs := CommandSpecs()
 	if len(specs) != len(wantImmediate) {
@@ -105,63 +101,43 @@ func TestFullscreenInstantCommandsEnter(t *testing.T) {
 	feed(t, pw, "/sett")
 	waitUntil(t, "подсказка /settings", 3*time.Second, func() bool {
 		out := tr.out.String()
-		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits")
+		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits, logout")
 	})
 	feed(t, pw, "\r")
 	waitOutputCount(t, tr, "╭─ Settings", 2, 3*time.Second)
 	feedEsc(t, pw)
 
-	// /ne + Enter → подтверждение новой сессии сразу.
+	// /sess + Enter: первая подсказка /session открывает меню управления сессией.
 	mark = len(tr.out.String())
-	feed(t, pw, "/ne")
-	waitUntil(t, "подсказка /new", 3*time.Second, func() bool {
+	feed(t, pw, "/sess")
+	waitUntil(t, "подсказка /session", 3*time.Second, func() bool {
 		out := tr.out.String()
-		return len(out) > mark && strings.Contains(out[mark:], "start a new session")
+		return len(out) > mark && strings.Contains(out[mark:], "session details and management")
 	})
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "Start a new session?", 3*time.Second)
-	// «n» закрывает подтверждение без новой сессии (перерисовка кадра).
-	mark = len(tr.out.String())
-	feed(t, pw, "n")
-	waitUntil(t, "кадр после закрытия подтверждения", 3*time.Second, func() bool {
-		return len(tr.out.String()) > mark
-	})
+	waitOutput(t, tr, "╭─ Session management", 3*time.Second)
+	feedEsc(t, pw)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 }
 
-// TestFullscreenNonImmediateTaskImport: /task и /import при выборе из попапа
-// только подставляются; второй Enter — usage-ошибка.
-func TestFullscreenNonImmediateTaskImport(t *testing.T) {
+// TestFullscreenMovedOldCommandsHint: старые имена (/task, /import, /name, ...)
+// в полноэкранном режиме дают блок-подсказку с новым использованием, а не
+// usage-ошибку и не unknown command.
+func TestFullscreenMovedOldCommandsHint(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, _, ws, env := setupTUIEnv(t, "en")
-	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 120, 30, &fakeLLM{reply: "x"})
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 140, 30, &fakeLLM{reply: "x"})
 
-	feed(t, pw, "/ta")
-	waitOutput(t, tr, "link a tracker task to the session", 3*time.Second)
-	feed(t, pw, "\r")
-	waitOutput(t, tr, "› /task ", 3*time.Second)
-	if strings.Contains(tr.out.String(), "usage: /task") {
-		t.Error("/task выполнился при выборе из попапа")
+	feed(t, pw, "/task a b\r")
+	waitOutput(t, tr, i18n.T("en", "tui.cmdMoved", "task", "/session task <source> <ref> [title...]"), 3*time.Second)
+	feed(t, pw, "/import x.jsonl\r")
+	waitOutput(t, tr, i18n.T("en", "tui.cmdMoved", "import", "/sessions import <path>"), 3*time.Second)
+	feed(t, pw, "/name foo\r")
+	waitOutput(t, tr, i18n.T("en", "tui.cmdMoved", "name", "/session name <title>"), 3*time.Second)
+	if strings.Contains(tr.out.String(), "Unknown command") {
+		t.Errorf("удалённые команды не должны считаться неизвестными:\n%s", tr.out.String())
 	}
-	feed(t, pw, "\r")
-	waitOutput(t, tr, "usage: /task", 3*time.Second)
-
-	feed(t, pw, "\x15") // Ctrl+U
-	mark := len(tr.out.String())
-	feed(t, pw, "/imp")
-	waitUntil(t, "подсказка /import", 3*time.Second, func() bool {
-		out := tr.out.String()
-		return len(out) > mark && strings.Contains(out[mark:], "import a session from a JSONL export")
-	})
-	feed(t, pw, "\r")
-	waitOutput(t, tr, "› /import ", 3*time.Second)
-	afterInsert := tr.out.String()
-	if strings.Contains(afterInsert, "usage: /import") {
-		t.Error("/import выполнился при выборе из попапа")
-	}
-	feed(t, pw, "\r")
-	waitOutput(t, tr, "usage: /import <path>", 3*time.Second)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 }
@@ -176,7 +152,7 @@ func TestFullscreenInstantCommandTab(t *testing.T) {
 	feed(t, pw, "/sett")
 	waitUntil(t, "подсказка /settings", 3*time.Second, func() bool {
 		out := tr.out.String()
-		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits")
+		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits, logout")
 	})
 	feed(t, pw, "\t")
 	// Появление «› /settings » в кадре уже доказывает подстановку текста:
@@ -189,70 +165,6 @@ func TestFullscreenInstantCommandTab(t *testing.T) {
 	waitOutput(t, tr, "╭─ Settings", 3*time.Second)
 	feedEsc(t, pw)
 	feed(t, pw, "/quit\r")
-	waitExit(t, codeCh, errOut)
-}
-
-// TestFullscreenSideEffectCommandsInsertOnly: Enter на подсказке побочной или
-// выходной команды (/cl, /com, /e, /c, /qu) только подставляет текст; команда
-// выполняется вторым Enter.
-func TestFullscreenSideEffectCommandsInsertOnly(t *testing.T) {
-	t.Setenv("ARES_LANG", "en")
-	root, _, ws, env := setupTUIEnv(t, "en")
-	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 120, 30, &fakeLLM{reply: "x"})
-
-	cases := []struct {
-		prefix string
-		desc   string // описание подсказки в попапе
-		insert string // что должно оказаться в редакторе
-		ran    string // признак выполнения после второго Enter
-	}{
-		{"/cl", "clone the current session", "› /clone ", "nothing to clone"},
-		{"/com", "compress old context into a summary", "› /compact ", "Error:"},
-		{"/e", "export the current session to HTML or JSONL", "› /export ", "Session exported: "},
-		{"/c", "copy the last assistant message to the clipboard", "› /copy ", "no assistant message to copy"},
-	}
-	for _, tc := range cases {
-		mark := len(tr.out.String())
-		feed(t, pw, tc.prefix)
-		waitUntil(t, "подсказка "+tc.prefix, 3*time.Second, func() bool {
-			out := tr.out.String()
-			return len(out) > mark && strings.Contains(out[mark:], tc.desc)
-		})
-		feed(t, pw, "\r")
-		waitUntil(t, "подстановка "+tc.insert, 3*time.Second, func() bool {
-			out := tr.out.String()
-			return len(out) > mark && strings.Contains(out[mark:], tc.insert)
-		})
-		// После первого Enter команда ещё не выполнена.
-		if out := tr.out.String()[mark:]; strings.Contains(out, tc.ran) {
-			t.Errorf("%s: команда выполнилась с первого Enter:\n%s", tc.prefix, out)
-		}
-		feed(t, pw, "\r")
-		waitUntil(t, "выполнение "+tc.prefix, 5*time.Second, func() bool {
-			out := tr.out.String()
-			return len(out) > mark && strings.Contains(out[mark:], tc.ran)
-		})
-	}
-
-	// /qu: первый Enter только подставляет «/quit », приложение живо;
-	// второй Enter завершает его.
-	mark := len(tr.out.String())
-	feed(t, pw, "/qu")
-	waitUntil(t, "подсказка /quit", 3*time.Second, func() bool {
-		out := tr.out.String()
-		return len(out) > mark && strings.Contains(out[mark:], "exit")
-	})
-	feed(t, pw, "\r")
-	waitUntil(t, "подстановка /quit", 3*time.Second, func() bool {
-		out := tr.out.String()
-		return len(out) > mark && strings.Contains(out[mark:], "› /quit ")
-	})
-	select {
-	case code := <-codeCh:
-		t.Fatalf("/quit выполнился с первого Enter (код %d)", code)
-	default:
-	}
-	feed(t, pw, "\r")
 	waitExit(t, codeCh, errOut)
 }
 
@@ -275,7 +187,7 @@ func TestFullscreenInstantCommandBusyWhileRunning(t *testing.T) {
 	feed(t, pw, "/sett")
 	waitUntil(t, "подсказка /settings во время хода", 3*time.Second, func() bool {
 		out := tr.out.String()
-		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits")
+		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits, logout")
 	})
 	feed(t, pw, "\r")
 	waitUntil(t, "busy-статус", 3*time.Second, func() bool {
@@ -295,5 +207,32 @@ func TestFullscreenInstantCommandBusyWhileRunning(t *testing.T) {
 	waitOutput(t, tr, "turn cancelled", 5*time.Second)
 	feed(t, pw, "\x15")
 	feed(t, pw, "/quit\r")
+	waitExit(t, codeCh, errOut)
+}
+
+// TestFullscreenQuitSuggestionInsertsOnly: /qu — единственная видимая
+// не-Immediate команда: первый Enter только подставляет «/quit », приложение
+// живо; второй Enter завершает его.
+func TestFullscreenQuitSuggestionInsertsOnly(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root, _, ws, env := setupTUIEnv(t, "en")
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 120, 30, &fakeLLM{reply: "x"})
+	mark := len(tr.out.String())
+	feed(t, pw, "/qu")
+	waitUntil(t, "подсказка /quit", 3*time.Second, func() bool {
+		out := tr.out.String()
+		return len(out) > mark && strings.Contains(out[mark:], "exit")
+	})
+	feed(t, pw, "\r")
+	waitUntil(t, "подстановка /quit", 3*time.Second, func() bool {
+		out := tr.out.String()
+		return len(out) > mark && strings.Contains(out[mark:], "› /quit ")
+	})
+	select {
+	case code := <-codeCh:
+		t.Fatalf("/quit выполнился с первого Enter (код %d)", code)
+	default:
+	}
+	feed(t, pw, "\r")
 	waitExit(t, codeCh, errOut)
 }

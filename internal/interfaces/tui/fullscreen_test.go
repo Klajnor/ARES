@@ -225,14 +225,15 @@ func TestFullscreenEnterAppliesSuggestion(t *testing.T) {
 		})
 	}()
 	waitOutput(t, tr, "ARES dev", 3*time.Second)
-	feed(t, pw, "/ta")
-	waitOutput(t, tr, "link a tracker task to the session", 3*time.Second)
-	feed(t, pw, "\r") // Enter применяет подсказку «/task » (не Immediate)
-	waitOutput(t, tr, "› /task ", 3*time.Second)
+	// /qu — единственная видимая не-Immediate команда (выход): Enter по
+	// подсказке только подставляет текст «/quit », не завершая приложение.
+	feed(t, pw, "/qu")
+	waitUntil(t, "подсказка /quit", 3*time.Second, func() bool {
+		return strings.Contains(tr.out.String(), "/quit")
+	})
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "› /quit ", 3*time.Second)
 	time.Sleep(80 * time.Millisecond)
-	if strings.Contains(tr.out.String(), "usage: /task") {
-		t.Error("/task выполнился при выборе из попапа (ожидалась только подстановка)")
-	}
 	// Сообщение не отправлено: сессия только стартовая, сообщений нет.
 	store := storage.New(dataDir)
 	sessions, _ := store.ListSessions()
@@ -249,7 +250,9 @@ func TestFullscreenEnterAppliesSuggestion(t *testing.T) {
 	// команду — «/he» неизвестна и попадает в транскрипт.
 	feed(t, pw, "\x15") // Ctrl+U — очистить ввод
 	feed(t, pw, "/he")
-	waitOutput(t, tr, "show this help", 3*time.Second)
+	waitUntil(t, "подсказка /help", 3*time.Second, func() bool {
+		return strings.Contains(tr.out.String(), "show this help")
+	})
 	feedEsc(t, pw) // Esc — закрыть попап (пауза против склейки с Alt)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Unknown command: /he", 3*time.Second)
@@ -321,8 +324,8 @@ func TestFullscreenCtrlCCancelsTurn(t *testing.T) {
 	default:
 	}
 	// Приложение продолжает работать: команда /projects выполняется.
-	feed(t, pw, "/projects\r")
-	waitOutput(t, tr, "No projects registered", 5*time.Second)
+	feed(t, pw, "/knowledge\r")
+	waitOutput(t, tr, "Knowledge store is empty.", 5*time.Second)
 	// Ctrl+D — выход.
 	feed(t, pw, "\x04")
 	select {
@@ -365,8 +368,8 @@ func TestFullscreenCtrlCClearsAndExits(t *testing.T) {
 		t.Fatalf("Ctrl+C с непустым вводом привёл к выходу (код %d)", code)
 	default:
 	}
-	feed(t, pw, "/projects\r")
-	waitOutput(t, tr, "No projects registered", 3*time.Second)
+	feed(t, pw, "/knowledge\r")
+	waitOutput(t, tr, "Knowledge store is empty.", 3*time.Second)
 	feed(t, pw, "\x03") // пустой ввод — подтверждение выхода
 	waitOutput(t, tr, "Exit ARES?", 3*time.Second)
 	feed(t, pw, "y") // «Да» — выход
@@ -554,7 +557,7 @@ func TestFullscreenClone(t *testing.T) {
 	feedEsc(t, pw) // закрыть попап подсказки аргумента, иначе Enter применит его
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+orig.ID, 3*time.Second)
-	feed(t, pw, "/clone\r")
+	feed(t, pw, "/session clone\r")
 	waitOutput(t, tr, "Cloned session", 3*time.Second)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
@@ -609,7 +612,7 @@ func TestFullscreenFork(t *testing.T) {
 	feedEsc(t, pw)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+orig.ID, 3*time.Second)
-	feed(t, pw, "/fork\r")
+	feed(t, pw, "/session fork\r")
 	waitOutput(t, tr, "╭─ Fork from message", 3*time.Second)
 	waitOutput(t, tr, "first question", 3*time.Second)
 	waitOutput(t, tr, "second question", 3*time.Second)
@@ -667,7 +670,7 @@ func TestFullscreenCompact(t *testing.T) {
 	feedEsc(t, pw)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+s.ID, 3*time.Second)
-	feed(t, pw, "/compact\r")
+	feed(t, pw, "/session compact\r")
 	waitOutput(t, tr, "Context compacted", 5*time.Second)
 	waitOutput(t, tr, "tokens", 3*time.Second)
 	feed(t, pw, "/quit\r")
@@ -719,7 +722,7 @@ func TestFullscreenCompactCancel(t *testing.T) {
 	feedEsc(t, pw)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+s.ID, 3*time.Second)
-	feed(t, pw, "/compact\r")
+	feed(t, pw, "/session compact\r")
 	select {
 	case <-block.started:
 	case <-time.After(5 * time.Second):
@@ -737,8 +740,8 @@ func TestFullscreenCompactCancel(t *testing.T) {
 		t.Errorf("после отмены появилась compaction-запись: %+v", entries)
 	}
 	// Приложение снова готово к вводу/командам.
-	feed(t, pw, "/projects\r")
-	waitOutput(t, tr, "No projects registered", 5*time.Second)
+	feed(t, pw, "/knowledge\r")
+	waitOutput(t, tr, "Knowledge store is empty.", 5*time.Second)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 	if !tr.left {
@@ -772,7 +775,7 @@ func TestFullscreenCompactErrors(t *testing.T) {
 	}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "summary"})
 	// Стартовая сессия активна и пуста: /compact показывает ошибку, TUI живёт.
-	feed(t, pw, "/compact\r")
+	feed(t, pw, "/session compact\r")
 	waitOutput(t, tr, "Error:", 3*time.Second)
 	// Переключение прямым id: точное совпадение скрывает попап, Enter сразу
 	// выполняет /sessions <id> (без Esc между вводом и Enter).
@@ -781,7 +784,7 @@ func TestFullscreenCompactErrors(t *testing.T) {
 	// Ждём именно новую ошибку после переключения: счётчик в общем выводе
 	// ненадёжен (перерисовка кадра может повторить прежний текст «Error:»).
 	mark := len(tr.out.String())
-	feed(t, pw, "/compact\r")
+	feed(t, pw, "/session compact\r")
 	waitUntil(t, "ошибка /compact на короткой истории", 5*time.Second, func() bool {
 		out := tr.out.String()
 		return len(out) > mark && strings.Contains(out[mark:], "Error:")
@@ -1245,8 +1248,8 @@ func TestFullscreenEnhancedKeyCtrlCAndD(t *testing.T) {
 	feed(t, pw, "/help\r")
 	waitOutput(t, tr, "╭─ Help", 3*time.Second)
 	feed(t, pw, "\x1b[27;5;99~") // xterm modifyOtherKeys Ctrl+C
-	feed(t, pw, "/projects\r")
-	waitOutput(t, tr, "No projects registered", 5*time.Second)
+	feed(t, pw, "/knowledge\r")
+	waitOutput(t, tr, "Knowledge store is empty.", 5*time.Second)
 	// kitty CSI u Ctrl+D (100;5u) — выход.
 	feed(t, pw, "\x1b[100;5u")
 	waitExit(t, codeCh, errOut)

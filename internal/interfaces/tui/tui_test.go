@@ -180,7 +180,7 @@ func TestTUIInputMessageAndQuit(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	var out, errOut bytes.Buffer
 	llmFake := &fakeLLM{reply: "pong from assistant"}
-	input := "hello world\n/projects\n/knowledge\n/knowledge missing\n/sessions\n/help\n/unknown\n/quit\n"
+	input := "hello world\n/project\n/knowledge\n/knowledge missing\n/sessions\n/help\n/unknown\n/quit\n"
 	code := Run(Options{
 		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
@@ -237,7 +237,7 @@ func TestTUINewSessionAndContinue(t *testing.T) {
 	}
 	llmFake := &fakeLLM{reply: "ok"}
 	var out, errOut bytes.Buffer
-	input := "first message\n/new\nsecond message\n/sessions " + old.ID + "\ncontinued message\n/quit\n"
+	input := "first message\n/sessions new\nsecond message\n/sessions " + old.ID + "\ncontinued message\n/quit\n"
 	code := Run(Options{
 		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
@@ -279,7 +279,7 @@ func TestTUILLMErrorDoesNotCrash(t *testing.T) {
 	llmFake := &fakeLLM{err: errors.New("llm boom")}
 	var out, errOut bytes.Buffer
 	code := Run(Options{
-		RootDir: root, Workspace: ws, In: strings.NewReader("hello\n/projects\n/quit\n"), Out: &out, Err: &errOut, Env: env,
+		RootDir: root, Workspace: ws, In: strings.NewReader("hello\n/project\n/quit\n"), Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
 	})
 	if code != 0 {
@@ -411,7 +411,7 @@ func TestTUILineCloneCompactFork(t *testing.T) {
 	}
 	llmFake := &fakeLLM{reply: "compact summary"}
 	var out, errOut bytes.Buffer
-	input := "/sessions " + orig.ID + "\n/clone\n/compact\n/fork\n/quit\n"
+	input := "/sessions " + orig.ID + "\n/session clone\n/session compact\n/session fork\n/quit\n"
 	code := Run(Options{
 		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },
@@ -482,7 +482,7 @@ func TestTUILineCompactErrors(t *testing.T) {
 	}
 	llmFake := &fakeLLM{reply: "summary"}
 	var out, errOut bytes.Buffer
-	input := "/compact\n/sessions " + short.ID + "\n/compact\n/quit\n"
+	input := "/session compact\n/sessions " + short.ID + "\n/session compact\n/quit\n"
 	code := Run(Options{
 		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return llmFake },

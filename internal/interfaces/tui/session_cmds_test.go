@@ -97,12 +97,19 @@ func TestResumePickerUseAndCancel(t *testing.T) {
 	if d.Title() != "Sessions" {
 		t.Errorf("заголовок пикера = %q", d.Title())
 	}
-	if len(d.items) != 2 {
-		t.Fatalf("элементов = %d, want 2", len(d.items))
+	// Первая строка — «＋ New session…», далее сессии.
+	if len(d.items) != 3 {
+		t.Fatalf("элементов = %d, want 3 (New + 2 сессии)", len(d.items))
+	}
+	if d.items[0].Value != newSessionPickerValue || !strings.Contains(d.items[0].Label, "New session") {
+		t.Errorf("первая строка = %+v", d.items[0])
 	}
 	seen := map[string]bool{}
 	for _, it := range d.items {
 		seen[it.Value] = true
+		if it.Value == newSessionPickerValue {
+			continue
+		}
 		if !strings.Contains(it.Desc, "orchestrator") && !strings.Contains(it.Desc, "worker") {
 			t.Errorf("desc без роли: %q", it.Desc)
 		}
@@ -339,12 +346,12 @@ func TestImportCommand(t *testing.T) {
 	ws := a.rt.Workspace
 
 	// Пустой аргумент — usage-ошибка.
-	a.runCommand(Command{Name: "import"})
-	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "usage: /import <path>") {
+	a.runCommand(Command{Name: "sessions", Arg: "import"})
+	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "usage: /sessions import <path>") {
 		t.Errorf("пустой аргумент: %v %q", kind, text)
 	}
 	// Отсутствующий файл — ошибка чтения.
-	a.runCommand(Command{Name: "import", Arg: "does-not-exist.jsonl"})
+	a.runCommand(Command{Name: "sessions", Arg: "import " + "does-not-exist.jsonl"})
 	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "failed to read import file") {
 		t.Errorf("нет файла: %v %q", kind, text)
 	}
@@ -357,7 +364,7 @@ func TestImportCommand(t *testing.T) {
 		{Role: "user", Content: "hi"},
 		{Role: "assistant", Content: "rel answer"},
 	})
-	a.runCommand(Command{Name: "import", Arg: "rel.jsonl"})
+	a.runCommand(Command{Name: "sessions", Arg: "import " + "rel.jsonl"})
 	kind, text := lastBlockText(a)
 	if kind != blockPlain || !strings.Contains(text, "Imported session: Rel Import (") {
 		t.Fatalf("относительный импорт: %v %q", kind, text)
@@ -373,7 +380,7 @@ func TestImportCommand(t *testing.T) {
 	// Абсолютный путь, роль не основная — импортируется, но не переключается.
 	absPath := filepath.Join(t.TempDir(), "abs.jsonl")
 	writeImportFile(t, absPath, "Worker Import", "worker", []llm.Message{{Role: "user", Content: "x"}})
-	a.runCommand(Command{Name: "import", Arg: absPath})
+	a.runCommand(Command{Name: "sessions", Arg: "import " + absPath})
 	kind, text = lastBlockText(a)
 	if kind != blockPlain || !strings.Contains(text, "Imported session: Worker Import (") ||
 		!strings.Contains(text, "worker") || !strings.Contains(text, "not switched") {
@@ -408,7 +415,7 @@ func TestImportCommand(t *testing.T) {
 	}
 	b.current = &eff
 	writeImportFile(t, filepath.Join(effDir, "eff.jsonl"), "Effective Import", "orchestrator", nil)
-	b.runCommand(Command{Name: "import", Arg: "eff.jsonl"})
+	b.runCommand(Command{Name: "sessions", Arg: "import " + "eff.jsonl"})
 	if b.current == nil || b.current.Title != "Effective Import" {
 		if kind, text := lastBlockText(b); kind != blockPlain {
 			t.Fatalf("импорт из эффективного workspace: %v %q", kind, text)
@@ -426,9 +433,9 @@ func TestCopyCommand(t *testing.T) {
 	calls := 0
 	clipboardWrite = func(text string) error { calls++; got = text; return nil }
 
-	// Без сессии — ошибка, буфер не трогаем.
-	a.runCommand(Command{Name: "copy"})
-	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "No active session") {
+	// Без сессии — ошибка tui.copy.noSession, буфер не трогаем.
+	a.runCommand(Command{Name: "session", Arg: "copy"})
+	if kind, text := lastBlockText(a); kind != blockError || text != "No active session" {
 		t.Errorf("без сессии: %v %q", kind, text)
 	}
 	if calls != 0 {
@@ -450,7 +457,7 @@ func TestCopyCommand(t *testing.T) {
 		llm.Message{Role: "tool", Content: "trailing tool"},
 	)
 	a.current = &s
-	a.runCommand(Command{Name: "copy"})
+	a.runCommand(Command{Name: "session", Arg: "copy"})
 	if calls != 1 || got != "last answer" {
 		t.Errorf("calls=%d copied=%q", calls, got)
 	}
@@ -468,7 +475,7 @@ func TestCopyCommand(t *testing.T) {
 		llm.Message{Role: "tool", Content: "t"},
 	)
 	a.current = &empty
-	a.runCommand(Command{Name: "copy"})
+	a.runCommand(Command{Name: "session", Arg: "copy"})
 	if calls != 1 {
 		t.Errorf("clipboard вызван при отсутствии ответа: %d", calls)
 	}
@@ -485,7 +492,7 @@ func TestCopyCommand(t *testing.T) {
 	}
 	addSessionMessages(t, store, clip.ID, llm.Message{Role: "assistant", Content: secretText})
 	a.current = &clip
-	a.runCommand(Command{Name: "copy"})
+	a.runCommand(Command{Name: "session", Arg: "copy"})
 	kind, text := lastBlockText(a)
 	if kind != blockError || !strings.Contains(text, "clipboard copy failed: clipboard failed") || strings.Contains(text, secretText) {
 		t.Errorf("ошибка буфера: %v %q", kind, text)
@@ -493,7 +500,7 @@ func TestCopyCommand(t *testing.T) {
 
 	// Нет утилиты буфера — локализованная ошибка tui.copy.noUtility.
 	clipboardWrite = func(string) error { return errNoClipboardUtility }
-	a.runCommand(Command{Name: "copy"})
+	a.runCommand(Command{Name: "session", Arg: "copy"})
 	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "no clipboard utility found") {
 		t.Errorf("нет утилиты: %v %q", kind, text)
 	}
@@ -531,7 +538,7 @@ func TestLineModeCopyClipboardError(t *testing.T) {
 		clipboardWrite = func(string) error { return errNoClipboardUtility }
 		var out, errOut bytes.Buffer
 		code := Run(Options{
-			RootDir: root, Workspace: ws, In: strings.NewReader("hello\n/copy\n/quit\n"), Out: &out, Err: &errOut, Env: env,
+			RootDir: root, Workspace: ws, In: strings.NewReader("hello\n/session copy\n/quit\n"), Out: &out, Err: &errOut, Env: env,
 			LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return &fakeLLM{reply: "ANSWER-TEXT"} },
 		})
 		clipboardWrite = old
@@ -561,7 +568,7 @@ func TestLineModeSanitizesImportedText(t *testing.T) {
 	}
 	evilTitle := "EVIL\x1b[31mRED\x1b[0m\x07\x1b]0;pwn\x07\u009bCTRL end"
 	writeImportFile(t, filepath.Join(ws, "evil.jsonl"), evilTitle, "orchestrator", []llm.Message{{Role: "user", Content: "q"}})
-	input := "/import evil.jsonl\n/sessions\n/name\n/session\n/name New\x1b[31mTitle\x07\n/quit\n"
+	input := "/sessions import evil.jsonl\n/sessions\n/session name\n/session\n/session name New\x1b[31mTitle\x07\n/quit\n"
 	var out, errOut bytes.Buffer
 	code := Run(Options{
 		RootDir: root, Workspace: ws, In: strings.NewReader(input), Out: &out, Err: &errOut, Env: env,
@@ -610,11 +617,11 @@ func TestLineModeResumeImportCopy(t *testing.T) {
 	})
 	input := strings.Join([]string{
 		"hello",
-		"/copy",
-		"/import line-import.jsonl",
-		"/import",
-		"/import missing.jsonl",
-		"/copy",
+		"/session copy",
+		"/sessions import line-import.jsonl",
+		"/sessions import",
+		"/sessions import missing.jsonl",
+		"/session copy",
 		"/sessions",
 		"/quit",
 	}, "\n") + "\n"
@@ -629,7 +636,7 @@ func TestLineModeResumeImportCopy(t *testing.T) {
 	text := out.String()
 	for _, want := range []string{
 		"pong", "Copied to clipboard", "Imported session: Imported Line (",
-		"usage: /import <path>", "failed to read import file", "Sessions (2):",
+		"usage: /sessions import <path>", "failed to read import file", "Sessions (2):",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("вывод line-режима без %q:\n%s", want, text)
@@ -661,9 +668,10 @@ func TestFullscreenResumeDialog(t *testing.T) {
 	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
 	waitOutput(t, tr, older.ID, 3*time.Second)
 	waitOutput(t, tr, newer.ID, 3*time.Second)
-	// Список отсортирован по updated_at по убыванию: стартовая сессия, newer, older.
-	feed(t, pw, "\x1b[B")
-	waitOutput(t, tr, "2/3", 3*time.Second)
+	// Первая строка — «＋ New session…»; фильтр по названию оставляет newer.
+	waitOutput(t, tr, "New session", 3*time.Second)
+	feed(t, pw, "newer")
+	waitOutput(t, tr, "1/1", 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Session: newer ("+newer.ID+")", 3*time.Second)
 	waitOutput(t, tr, "Use session", 3*time.Second)
@@ -673,7 +681,7 @@ func TestFullscreenResumeDialog(t *testing.T) {
 	feed(t, pw, "/sessions\r")
 	waitOutputCount(t, tr, "╭─ Sessions", 2, 3*time.Second)
 	feedEsc(t, pw)
-	feed(t, pw, "/copy\r")
+	feed(t, pw, "/session copy\r")
 	waitOutput(t, tr, "no assistant message to copy", 3*time.Second)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)

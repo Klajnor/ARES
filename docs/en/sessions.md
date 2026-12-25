@@ -6,22 +6,27 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   (`message`/`compaction`/`branch_summary`/`model_change`/`thinking_level_change`/`session_info`); the active branch is resolved via the session `leaf_id` (the
   model history is the chain from the leaf to the root). The `model_change` (provider/model/base URL),
   `thinking_level_change` (level or empty = unset) and `session_info` (session name, also updates the
-  session title) entries are branch nodes like any other (chained by `parent_id`, copied by `/fork` and
-  `/clone`), but they are ignored by the model projection (produce no LLM messages). Old JSONL files with bare messages are read
+  session title) entries are branch nodes like any other (chained by `parent_id`, copied by `/session fork`
+  and `/session clone`), but they are ignored by the model projection (produce no LLM messages). Old JSONL
+  files with bare messages are read
   without migration (`legacy-<n>` chain). `/tree` opens the session tree: switching the active branch,
   editing a user message and switching, switching with a summary of the abandoned branch
-  (`branch_summary`), and entry labels (`labels` in the session metadata, up to 80 runes). `/fork` creates
-  a new session with a copy of the branch up to the chosen user message (fullscreen TUI), `/clone` copies
-  the whole active branch into a new session (both TUI modes); labels are copied only for the copied
-  entries. `/fork` and `/clone` do not modify the source session; `/tree` changes the active leaf and
+  (`branch_summary`), and entry labels (`labels` in the session metadata, up to 80 runes). `/session fork`
+  creates a new session with a copy of the branch up to the chosen user message (fullscreen TUI),
+  `/session clone` copies the whole active branch into a new session (both TUI modes); labels are copied
+  only for the copied entries. `/session fork` and `/session clone` do not modify the source session;
+  `/tree` changes the active leaf and
   labels of the current session and appends a `branch_summary`, while all original entries and old
   branches stay in the file.
-- **Session-level model and thinking**: when a session is active, `/model`, `/thinking` and `/login` still
+- **Session-level model and thinking**: when a session is active, `/model`, `/thinking` and the `/settings`
+  "Provider connection" wizard still
   persist the global default (as before) and additionally append the corresponding entry (`model_change` or
-  `thinking_level_change`) to the current session's active branch; `/name` appends `session_info` (the
+  `thinking_level_change`) to the current session's active branch; `/session name` appends `session_info`
+  (the
   session title is updated too). The `model_change` entry written by `/model` gets the resolved primary-role
   values (provider, model, base URL from `Roles.PrimaryRole()` — including the provider default base URL and a
-  role-level base URL from env/roles.json); `/login` records the values chosen in the wizard. Agent turns of
+  role-level base URL from env/roles.json); the provider connection wizard records the values chosen in the
+  wizard. Agent turns of
   that session use the session override — provider, model,
   base URL and reasoning effort from the latest entries on the active branch (usage records reflect them;
   context compaction and abandoned-branch summaries also go through the session's model). The override is
@@ -30,7 +35,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `thinking_level_change` with an empty level, which clears the role's reasoning effort; an empty
   provider/model/base URL in `model_change` keeps the role's value. `/session` shows session model and
   thinking lines when overridden; `/tree` shows previews for the new entry kinds.
-- **Context compaction**: manual `/compact [instructions]` in the TUI and automatic before an agent turn
+- **Context compaction**: manual `/session compact [instructions]` in the TUI and automatic before an agent turn
   when the estimate of "system prompt + history" (≈1 token per 4 runes) exceeds
   `ContextWindow − CompactReserve`. The summary is produced by the LLM and stored as a compaction entry in
   the same tree; subsequent requests replace older messages with that summary while the original entries
@@ -93,19 +98,30 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   prints a summary.
 
 ### Session picker, import and copy
-- **`/sessions [--workspace <dir>] [--project <name>] [--task <query>]`** (fullscreen mode): a picker over
+- **`/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`**:
+  fullscreen (no argument or filters): a picker over
   sessions (with filters; a list with a filter — fuzzy over id, title
   and description: role, timestamp, project, task, effective workspaces) → an action menu for the selected
   session: "Use session" (switch; only sessions of the primary role), "Rename…"
   (input dialog, the title is redacted and cut to 200 runes, an empty name is an error without changes),
   "Delete" (confirmation, default "No"; cascade delete of subagent sessions; after the delete the current
   session is re-checked — if it was removed (itself, by cascade, or partially with an error), it is reset),
-  "Cancel". Esc in the picker or the action menu leaves everything unchanged.
+  "Cancel". The unfiltered picker's first row is `＋ New session…`: choosing it runs `/sessions new`
+  (confirmation when a session is active, transcript cleared, fresh active session); a filtered picker has
+  no New row. Esc in the picker or the action menu leaves everything unchanged.
+  `/sessions new` starts a new session (fullscreen: confirmation with an active session, then a fresh
+  active session; line mode: creates and prints a fresh active session).
+  `/sessions import <path>` imports a session from a JSONL export (see below); a bare `/sessions import`
+  prints the `usage: /sessions import <path>` error.
   `/sessions <id>` (a bare non-`--` argument) switches directly to that primary-role session (the fullscreen
   transcript is reloaded). In line mode `/sessions` prints the session list (filters supported) and
-  `/sessions <id>` switches; the old `/use` and `/resume` commands were removed and print a localized hint
-  pointing to `/sessions`; session titles and link text in the output are sanitized (no control sequences).
-- **`/import <path>`**: imports a session from ARES's JSONL export format (as written by `/export x.jsonl`:
+  `/sessions <id>` switches, `/sessions new` creates a fresh active session and prints it, `/sessions
+  import <path>` imports; the old `/use`, `/resume`, `/new` and `/import` commands were moved and print a
+  localized hint (`/%s was moved: use %s`) pointing at the new form (`/sessions <id>`, `/sessions`,
+  `/sessions new`, `/sessions import <path>`); session titles and link text in the output are sanitized (no
+  control sequences).
+- **`/sessions import <path>`**: imports a session from ARES's JSONL export format (as written by `/session
+  export x.jsonl`:
   the first non-blank line is the header `{"type":"session","id","title","role","project","workspaces","created_at"}`,
   followed by `llm.Message` JSON lines). Rules: a header with `type:"session"` is required (otherwise an
   error), broken message lines and JSON lines with an empty/missing role (`null`, `{}`) are skipped, zero
@@ -118,12 +134,14 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `projects.json`; messages become a chain of envelope entries (the leaf is the last one); usage and labels
   are not copied. Message serialization errors are localized (`storage.session.importEncode`); status lines
   and titles in the output are sanitized from control sequences (ESC/control characters from the imported
-  JSONL never reach the terminal). Path: a relative path resolves against the same default directory as `/export` (the
+  JSONL never reach the terminal). Path: a relative path resolves against the same default directory as
+  `/session export` (the
   session's first effective workspace when the runtime workspace was not given explicitly, otherwise the
   runtime workspace), an absolute path is used as given. When the imported session's role equals the
   primary role, it becomes the current session; otherwise it is created without switching (the status
   shows the role). Works in both TUI modes.
-- **`/copy`**: copies the last non-empty assistant message of the current session to the system clipboard
+- **`/session copy`**: copies the last non-empty assistant message of the current session to the system
+  clipboard
   (Windows — `cmd /c clip`, macOS — `pbcopy`, Linux — the first found of `wl-copy`,
   `xclip -selection clipboard`, `xsel --clipboard --input`). No active session or no assistant message —
   a localized error; clipboard utility unavailable or failed — a localized error

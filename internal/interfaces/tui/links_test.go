@@ -150,7 +150,7 @@ func TestFullscreenSessionLinksAndFavorites(t *testing.T) {
 	waitOutput(t, tr, "Workspace not attached:", 3*time.Second)
 
 	// /task link + detach.
-	feed(t, pw, "/task redmine #9 Fix login bug\r")
+	feed(t, pw, "/session task redmine #9 Fix login bug\r")
 	waitOutput(t, tr, "Tracker task linked: redmine:#9 — Fix login bug", 3*time.Second)
 	got, _ := store.GetSession(sess.ID)
 	if got == nil || got.TaskID == "" {
@@ -160,24 +160,24 @@ func TestFullscreenSessionLinksAndFavorites(t *testing.T) {
 	if task == nil || task.Source != "redmine" || task.SourceRef != "#9" || task.Title != "Fix login bug" {
 		t.Fatalf("tracker task = %+v", task)
 	}
-	feed(t, pw, "/task none\r")
+	feed(t, pw, "/session task none\r")
 	waitOutput(t, tr, "Tracker task detached", 3*time.Second)
 	if got, _ := store.GetSession(sess.ID); got == nil || got.TaskID != "" {
 		t.Fatalf("task after /task none = %+v", got)
 	}
 
 	// /favorite works without a session and lists favorites in an info dialog.
-	feed(t, pw, "/favorite add "+favDir+"\r")
+	feed(t, pw, "/workspace favorite add "+favDir+"\r")
 	waitOutput(t, tr, "Favorite added:", 3*time.Second)
 	favs, _ := store.ListFavorites()
 	if len(favs) != 1 {
 		t.Fatalf("favorites = %v", favs)
 	}
-	feed(t, pw, "/favorite\r")
+	feed(t, pw, "/workspace favorite\r")
 	waitOutput(t, tr, "╭─ Favorites", 3*time.Second)
 	waitOutput(t, tr, "Favorites (1):", 3*time.Second)
 	feedEsc(t, pw)
-	feed(t, pw, "/favorite rm "+favDir+"\r")
+	feed(t, pw, "/workspace favorite rm "+favDir+"\r")
 	waitOutput(t, tr, "Favorite removed:", 3*time.Second)
 	favs, _ = store.ListFavorites()
 	if len(favs) != 0 {
@@ -285,11 +285,11 @@ func TestLineModeSessionLinks(t *testing.T) {
 		"/workspace add " + extraDir,
 		"/workspace",
 		"/workspace rm " + otherDir,
-		"/task redmine #5 Issue title",
-		"/task none",
-		"/favorite add " + favDir,
-		"/favorite",
-		"/favorite rm " + favDir,
+		"/session task redmine #5 Issue title",
+		"/session task none",
+		"/workspace favorite add " + favDir,
+		"/workspace favorite",
+		"/workspace favorite rm " + favDir,
 		"/project none",
 		"/quit",
 	}, "\n") + "\n"

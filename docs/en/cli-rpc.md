@@ -224,7 +224,8 @@ Shared flags of `ares run`, `ares rpc`, `ares tui` and `ares web` (values: `--fl
   `ARES_SCOPED_MODELS` for the process (`Runtime.ScopedModelsOverride`, normalized by
   `config.ParseScopedModels`) and the override is kept after settings changes (`PersistSettings` re-applies it
   even if `ARES_SCOPED_MODELS` changes in the settings DB/env). Scoping limits only the offered model lists
-  (TUI `/model` picker, `/login` model step, web settings model list); matching rules and scope behavior are
+  (TUI `/model` picker, the model step of the `/settings` "Provider connection" wizard, web settings model
+  list); matching rules and scope behavior are
   described in [config.md](config.md) ("Scoped model lists"). Explicit selection — `/model <arg>`, `--model`,
   role models (`roles.json`/env) and the custom model input — is not restricted.
 - `ares tui --resume` (TUI only) — open session selection immediately at startup: in the fullscreen mode the

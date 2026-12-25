@@ -14,6 +14,7 @@ import (
 
 	"ares/internal/agent"
 	"ares/internal/config"
+	"ares/internal/i18n"
 	"ares/internal/llm"
 	"ares/internal/providers"
 	"ares/internal/settings"
@@ -280,7 +281,8 @@ func TestThinkingPickerAndArgs(t *testing.T) {
 func TestLoginWizardDeepSeek(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	a.runCommand(Command{Name: "login"})
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "login")
 	openSelectDialog(t, a)
 	pickValue(t, a, "deepseek")
 	in := openInputDialog(t, a)
@@ -296,6 +298,11 @@ func TestLoginWizardDeepSeek(t *testing.T) {
 	a.handleKey(kKind(term.KeyEnter)) // пусто → base URL пресета
 	openSelectDialog(t, a)
 	pickValue(t, a, "deepseek-chat")
+	// После мастера меню настроек переоткрывается; Esc закрывает его.
+	if title := openSelectDialog(t, a).Title(); title != "Settings" {
+		t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
 		t.Fatalf("диалог не закрыт: %T", a.dlg)
 	}
@@ -338,7 +345,9 @@ func TestLoginKeyClear(t *testing.T) {
 	_ = db.Close()
 	t.Setenv("AI_API_KEY", "old")
 	t.Setenv("ARES_API_KEY", "alias")
-	a.runCommand(Command{Name: "login", Arg: "deepseek"})
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "login")
+	pickValue(t, a, "deepseek")
 	in := openInputDialog(t, a)
 	if !in.masked {
 		t.Error("ключ должен быть маскирован")
@@ -365,7 +374,8 @@ func TestLoginKeyClear(t *testing.T) {
 func TestLoginCustomProvider(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	a.runCommand(Command{Name: "login"})
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "login")
 	pickValue(t, a, "custom")
 	// custom не требует ключа — шаг API-ключа пропускается.
 	base := openInputDialog(t, a)
@@ -398,6 +408,10 @@ func TestLoginCustomProvider(t *testing.T) {
 	model = openInputDialog(t, a)
 	typeKeys(model, "my-model")
 	a.handleKey(kKind(term.KeyEnter))
+	if title := openSelectDialog(t, a).Title(); title != "Settings" {
+		t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
 		t.Fatalf("диалог не закрыт: %T", a.dlg)
 	}
@@ -424,13 +438,20 @@ func TestLoginCustomProvider(t *testing.T) {
 func TestLoginArgUnknownAndBaseCancel(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	a.runCommand(Command{Name: "login", Arg: "deepseek"})
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "login")
+	pickValue(t, a, "deepseek")
 	in := openInputDialog(t, a)
+	a.handleKey(kKind(term.KeyEsc))
+	// Esc в мастере возвращает в меню настроек; Esc закрывает и его.
+	if title := openSelectDialog(t, a).Title(); title != "Settings" {
+		t.Fatalf("Esc в login: ожидалось меню настроек, получено %q", title)
+	}
 	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
 		t.Fatalf("Esc не закрыл: %T", a.dlg)
 	}
-	a.runCommand(Command{Name: "login", Arg: "nope"})
+	a.startLogin("nope", nil)
 	if a.dlg != nil {
 		t.Fatalf("неожиданный диалог: %T", a.dlg)
 	}
@@ -438,7 +459,9 @@ func TestLoginArgUnknownAndBaseCancel(t *testing.T) {
 		t.Errorf("ошибка = %v %q", kind, text)
 	}
 	// /login deepseek: пустой ключ → base URL → неверный URL → отмена.
-	a.runCommand(Command{Name: "login", Arg: "deepseek"})
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "login")
+	pickValue(t, a, "deepseek")
 	in = openInputDialog(t, a)
 	_ = in
 	a.handleKey(kKind(term.KeyEnter)) // ключ пустой
@@ -447,6 +470,10 @@ func TestLoginArgUnknownAndBaseCancel(t *testing.T) {
 	typeKeys(base, "ftp://x")
 	a.handleKey(kKind(term.KeyEnter))
 	openInputDialog(t, a)
+	a.handleKey(kKind(term.KeyEsc))
+	if title := openSelectDialog(t, a).Title(); title != "Settings" {
+		t.Fatalf("Esc в login: ожидалось меню настроек, получено %q", title)
+	}
 	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
 		t.Fatalf("Esc не закрыл: %T", a.dlg)
@@ -474,15 +501,22 @@ func TestLogoutConfirm(t *testing.T) {
 		t.Setenv("ARES_API_KEY", "alias")
 	}
 	seed()
-	a.runCommand(Command{Name: "logout"})
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "logout")
 	a.handleKey(kKind(term.KeyEnter)) // безопасная кнопка «Нет»
 	if _, ok := dbValue(t, dir, "AI_API_KEY"); !ok {
 		t.Fatal("No не должен удалять ключ")
 	}
-	if a.dlg != nil {
-		t.Fatalf("диалог не закрыт: %T", a.dlg)
+	// После отказа меню настроек переоткрывается; Esc закрывает его.
+	if title := openSelectDialog(t, a).Title(); title != "Settings" {
+		t.Fatalf("после отказа ожидалось меню настроек, получено %q", title)
 	}
-	a.runCommand(Command{Name: "logout"})
+	a.handleKey(kKind(term.KeyEsc))
+	if a.dlg != nil {
+		t.Fatalf("меню не закрыто: %T", a.dlg)
+	}
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "logout")
 	a.handleKey(kKind(term.KeyRight))
 	a.handleKey(kKind(term.KeyEnter))
 	for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
@@ -493,6 +527,10 @@ func TestLogoutConfirm(t *testing.T) {
 	if !strings.Contains(a.status, "API key removed") {
 		t.Errorf("статус = %q", a.status)
 	}
+	if title := openSelectDialog(t, a).Title(); title != "Settings" {
+		t.Fatalf("после выхода ожидалось меню настроек, получено %q", title)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 }
 
 // TestSettingsMenuQueueAndTimeout: меню настроек переоткрывается после
@@ -707,13 +745,13 @@ func TestSessionInfoAndName(t *testing.T) {
 	}
 	a.handleKey(kKind(term.KeyEsc))
 
-	// /name без аргумента.
-	a.runCommand(Command{Name: "name"})
+	// /session name без аргумента.
+	a.runCommand(Command{Name: "session", Arg: "name"})
 	if !strings.Contains(a.status, "Session title: My Title") {
 		t.Errorf("статус = %q", a.status)
 	}
-	// /name с аргументом.
-	a.runCommand(Command{Name: "name", Arg: "Renamed title"})
+	// /session name с аргументом.
+	a.runCommand(Command{Name: "session", Arg: "name Renamed title"})
 	if a.current == nil || a.current.Title != "Renamed title" {
 		t.Fatalf("a.current = %+v", a.current)
 	}
@@ -727,7 +765,7 @@ func TestSessionInfoAndName(t *testing.T) {
 
 	// Без активной сессии.
 	a.current = nil
-	for _, cmd := range []Command{{Name: "session"}, {Name: "name"}, {Name: "export"}} {
+	for _, cmd := range []Command{{Name: "session"}, {Name: "session", Arg: "name X"}, {Name: "session", Arg: "export"}} {
 		a.runCommand(cmd)
 		if kind, text := lastBlockText(a); !strings.Contains(text, "No active session") {
 			t.Errorf("/%s без сессии: %v %q", cmd.Name, kind, text)
@@ -758,7 +796,7 @@ func TestExportSession(t *testing.T) {
 	ws := a.rt.Workspace
 
 	// HTML по умолчанию.
-	a.runCommand(Command{Name: "export"})
+	a.runCommand(Command{Name: "session", Arg: "export"})
 	htmlPath := filepath.Join(ws, s.ID+".html")
 	data, err := os.ReadFile(htmlPath)
 	if err != nil {
@@ -778,7 +816,7 @@ func TestExportSession(t *testing.T) {
 	}
 
 	// JSONL в подкаталог (создаётся автоматически).
-	a.runCommand(Command{Name: "export", Arg: filepath.Join("nested", "out.jsonl")})
+	a.runCommand(Command{Name: "session", Arg: "export " + filepath.Join("nested", "out.jsonl")})
 	jsonlPath := filepath.Join(ws, "nested", "out.jsonl")
 	raw, err := os.ReadFile(jsonlPath)
 	if err != nil {
@@ -806,7 +844,7 @@ func TestExportSession(t *testing.T) {
 	// Абсолютный путь вне корней отклоняется.
 	outside := filepath.Join(t.TempDir(), "evil.html")
 	before := len(a.blocks)
-	a.runCommand(Command{Name: "export", Arg: outside})
+	a.runCommand(Command{Name: "session", Arg: "export " + outside})
 	if len(a.blocks) != before+1 || a.blocks[len(a.blocks)-1].kind != blockError || !strings.Contains(a.blocks[len(a.blocks)-1].text, "outside") {
 		t.Errorf("внешний путь не отклонён: %+v", a.blocks[len(a.blocks)-1])
 	}
@@ -816,27 +854,28 @@ func TestExportSession(t *testing.T) {
 
 	// Защищённые цели (.env, .git) отклоняются.
 	for _, arg := range []string{".env", filepath.Join(".git", "config.jsonl")} {
-		a.runCommand(Command{Name: "export", Arg: arg})
+		a.runCommand(Command{Name: "session", Arg: "export " + arg})
 		if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "protected") {
 			t.Errorf("защищённый путь %q не отклонён: %v %q", arg, kind, text)
 		}
 	}
 }
 
-// TestHotkeysDialog: /hotkeys открывает info-диалог с подсказкой клавиш.
-func TestHotkeysDialog(t *testing.T) {
+// TestHelpDialogWithKeys: /help открывает info-диалог со списком команд и
+// подсказкой клавиш (бывший /hotkeys).
+func TestHelpDialogWithKeys(t *testing.T) {
 	a, _ := newMenuApp(t)
-	a.runCommand(Command{Name: "hotkeys"})
+	a.runCommand(Command{Name: "help"})
 	info, ok := a.dlg.(*infoDialog)
 	if !ok {
 		t.Fatalf("ожидался info-диалог, получено %T", a.dlg)
 	}
-	for _, want := range []string{"Ctrl+D", "Enter", "select", "confirm", "input", "info"} {
+	for _, want := range []string{"Ctrl+D", "Enter", "select", "confirm", "input", "info", "/sessions"} {
 		if !strings.Contains(info.content, want) {
-			t.Errorf("содержимое /hotkeys без %q: %q", want, info.content)
+			t.Errorf("содержимое /help без %q: %q", want, info.content)
 		}
 	}
-	if info.Title() != "Hotkeys" {
+	if info.Title() != "Help" {
 		t.Errorf("заголовок = %q", info.Title())
 	}
 	a.handleKey(kKind(term.KeyEsc))
@@ -860,12 +899,12 @@ func TestLineModeMenuCommands(t *testing.T) {
 		"/thinking",
 		"/thinking off",
 		"/thinking",
-		"/name Line Title",
-		"/name",
+		"/session name Line Title",
+		"/session name",
 		"/session",
-		"/export",
-		"/export out.jsonl",
-		"/hotkeys",
+		"/session export",
+		"/session export out.jsonl",
+		"/help",
 		"/settings",
 		"/login",
 		"/logout",
@@ -900,8 +939,8 @@ func TestLineModeMenuCommands(t *testing.T) {
 		"Session exported: " + filepath.Join(ws, "out.jsonl"),
 		"Ctrl+D",
 		"/settings is available only in the fullscreen TUI (ares tui)",
-		"/login is available only in the fullscreen TUI (ares tui)",
-		"/logout is available only in the fullscreen TUI (ares tui)",
+		i18n.T("en", "tui.cmdMoved", "login", "/settings"),
+		i18n.T("en", "tui.cmdMoved", "logout", "/settings"),
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("вывод line-режима без %q:\n%s", want, text)
@@ -1074,7 +1113,9 @@ func TestDefaultModelMarkersAndPrefill(t *testing.T) {
 	a.handleKey(kKind(term.KeyEsc))
 
 	b, _ := newMenuApp(t)
-	b.runCommand(Command{Name: "login", Arg: "deepseek"})
+	b.runCommand(Command{Name: "settings"})
+	pickValue(t, b, "login")
+	pickValue(t, b, "deepseek")
 	b.handleKey(kKind(term.KeyEnter)) // ключ: пусто
 	b.handleKey(kKind(term.KeyEnter)) // base URL: пресет
 	d2 := openSelectDialog(t, b)
@@ -1100,7 +1141,9 @@ func TestDefaultModelMarkersAndPrefill(t *testing.T) {
 func TestLoginOllamaSkipsKeyAndNoKeyWarning(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	a.runCommand(Command{Name: "login", Arg: "ollama"})
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "login")
+	pickValue(t, a, "ollama")
 	base := openInputDialog(t, a)
 	if base.masked {
 		t.Error("ollama: шаг ключа не должен открываться")
@@ -1120,6 +1163,10 @@ func TestLoginOllamaSkipsKeyAndNoKeyWarning(t *testing.T) {
 		t.Errorf("нет пометки default у модели по умолчанию: %+v", d.items)
 	}
 	pickValue(t, a, "llama3.2")
+	if title := openSelectDialog(t, a).Title(); title != "Settings" {
+		t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
 		t.Fatalf("диалог не закрыт: %T", a.dlg)
 	}
@@ -1141,7 +1188,9 @@ func TestLoginOllamaSkipsKeyAndNoKeyWarning(t *testing.T) {
 
 	// deepseek: пустой ключ и нет текущего ключа → предупреждение в статусе.
 	b, _ := newMenuApp(t)
-	b.runCommand(Command{Name: "login", Arg: "deepseek"})
+	b.runCommand(Command{Name: "settings"})
+	pickValue(t, b, "login")
+	pickValue(t, b, "deepseek")
 	b.handleKey(kKind(term.KeyEnter)) // ключ: пусто — оставить
 	b.handleKey(kKind(term.KeyEnter)) // base URL: пресет
 	pickValue(t, b, "deepseek-chat")
@@ -1154,7 +1203,9 @@ func TestLoginOllamaSkipsKeyAndNoKeyWarning(t *testing.T) {
 
 	// «https://» без хоста отклоняется.
 	c, _ := newMenuApp(t)
-	c.runCommand(Command{Name: "login", Arg: "deepseek"})
+	c.runCommand(Command{Name: "settings"})
+	pickValue(t, c, "login")
+	pickValue(t, c, "deepseek")
 	c.handleKey(kKind(term.KeyEnter)) // ключ: пусто
 	base2 := openInputDialog(t, c)
 	base2.HandleKey(kKind(term.KeyCtrlU))
@@ -1164,6 +1215,10 @@ func TestLoginOllamaSkipsKeyAndNoKeyWarning(t *testing.T) {
 		t.Errorf("https:// принят: %v %q", kind, text)
 	}
 	openInputDialog(t, c) // повторный вопрос
+	c.handleKey(kKind(term.KeyEsc))
+	if title := openSelectDialog(t, c).Title(); title != "Settings" {
+		t.Fatalf("Esc в login: ожидалось меню настроек, получено %q", title)
+	}
 	c.handleKey(kKind(term.KeyEsc))
 	if c.dlg != nil {
 		t.Fatalf("Esc не закрыл: %T", c.dlg)
@@ -1268,7 +1323,7 @@ func TestNameRedactionAndLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.current = &s
-	a.runCommand(Command{Name: "name", Arg: "Fix sk-verysecret-1234 bug"})
+	a.runCommand(Command{Name: "session", Arg: "name " + "Fix sk-verysecret-1234 bug"})
 	stored, _ := store.GetSession(s.ID)
 	if stored == nil {
 		t.Fatal("сессия потеряна")
@@ -1282,13 +1337,13 @@ func TestNameRedactionAndLimit(t *testing.T) {
 	if a.current.Title != stored.Title {
 		t.Errorf("a.current.Title = %q, stored = %q", a.current.Title, stored.Title)
 	}
-	a.runCommand(Command{Name: "name", Arg: strings.Repeat("я", 250)})
+	a.runCommand(Command{Name: "session", Arg: "name " + strings.Repeat("я", 250)})
 	stored, _ = store.GetSession(s.ID)
 	if stored == nil || len([]rune(stored.Title)) != 200 {
 		t.Errorf("длина названия = %d, ожидалось 200", len([]rune(stored.Title)))
 	}
 	before := stored.Title
-	a.runCommand(Command{Name: "name", Arg: "   "})
+	a.runCommand(Command{Name: "session", Arg: "name " + "   "})
 	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "session title is empty") {
 		t.Errorf("пустое имя: %v %q", kind, text)
 	}
@@ -1315,7 +1370,7 @@ func TestExportEffectiveWorkspaceAndGuards(t *testing.T) {
 	}
 	a.current = updated
 	a.rt.Tctx.WorkspaceExplicit = false
-	a.runCommand(Command{Name: "export"})
+	a.runCommand(Command{Name: "session", Arg: "export"})
 	altPath := filepath.Join(alt, s.ID+".html")
 	if _, err := os.Stat(altPath); err != nil {
 		t.Errorf("экспорт не в эффективный workspace %s: %v", altPath, err)
@@ -1337,7 +1392,7 @@ func TestExportEffectiveWorkspaceAndGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.current = &sb
-	b.runCommand(Command{Name: "export"})
+	b.runCommand(Command{Name: "session", Arg: "export"})
 	if _, err := os.Stat(filepath.Join(weird, sb.ID+".html")); err != nil {
 		t.Errorf("экспорт в workspace с .env-backups предком отклонён: %v", err)
 	}
@@ -1357,7 +1412,7 @@ func TestExportEffectiveWorkspaceAndGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.current = &sc
-	c.runCommand(Command{Name: "export", Arg: filepath.Join("data", "out.html")})
+	c.runCommand(Command{Name: "session", Arg: "export " + filepath.Join("data", "out.html")})
 	if kind, text := lastBlockText(c); kind != blockError || !strings.Contains(text, "protected") {
 		t.Errorf("dataDir не защищён: %v %q", kind, text)
 	}
@@ -1403,14 +1458,14 @@ func TestExportSymlinkGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.current = &s
-	a.runCommand(Command{Name: "export", Arg: filepath.Join("out-link", "evil.html")})
+	a.runCommand(Command{Name: "session", Arg: "export " + filepath.Join("out-link", "evil.html")})
 	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "outside") {
 		t.Errorf("symlink наружу не отклонён: %v %q", kind, text)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "evil.html")); err == nil {
 		t.Error("файл вне корня создан через symlink")
 	}
-	a.runCommand(Command{Name: "export", Arg: filepath.Join("git-link", "config.jsonl")})
+	a.runCommand(Command{Name: "session", Arg: "export " + filepath.Join("git-link", "config.jsonl")})
 	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "protected") {
 		t.Errorf("symlink в .git не отклонён: %v %q", kind, text)
 	}

@@ -7,32 +7,44 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   a pi-style fullscreen UI on a real terminal and the line-based
   chat as a fallback for pipes/files and with `--line`/`ARES_TUI=line`; primary role, events per
   role/delegation/tool, live assistant output from `assistant_delta` in the fullscreen mode (line mode
-  prints the final reply), usage summary after each turn, commands `/help`, `/new`,
-  `/sessions [--workspace <dir>] [--project <name>] [--task <query>]` (session list/search: fullscreen
-  picker → action menu Use session / Rename… / Delete / Cancel, Delete asks confirmation with default No
-  and cascades subagent sessions; line mode prints the list with filters) and `/sessions <id>` (only a
-  single bare non-`--` token is a session id — switch to a primary-role session, the fullscreen transcript
-  is reloaded; a multi-word argument without `--` is parsed as a filter and invalid filter syntax is a
-  filter parse error), `/knowledge [query]`, `/projects`,
-  `/project [name|none]`, `/workspace [add|rm <dir>]`, `/favorite [add|rm <dir>]`,
-  `/task <source> <ref> [title...]` (`none` detaches), `/compact [instructions]`, `/clone`,
-  `/fork` (fullscreen only), `/tree` (fullscreen: session tree dialog — switch the active branch, edit a
-  message, switch with a summary of the abandoned branch, labels; line mode: prints the tree with a
-  hint), `/settings` (settings menu), `/model [provider/model]`,
-  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/login [provider]`, `/logout`,
-  `/session [project <name|none>] [workspace add|rm <dir>]` (no argument: fullscreen management menu —
-  Details, Rename…, Set project…, Add workspace…, Remove workspace…, Close; line mode: session details and
-  usage; with an argument: `project` and `workspace add|rm` subcommands in both modes), `/name [title]`,
-  `/export [path]`, `/import <path>` (import a session from a JSONL export), `/copy` (copy the last
-  assistant message to the system clipboard), `/hotkeys` — details in the "Settings, models and provider
-  connect" section below (session picker/management, import and copy are described in
-  [sessions.md](sessions.md)); the old `/use` and `/resume` commands were removed and answer with a
-  localized hint pointing to `/sessions` (use `/sessions` or `/sessions <id>`); 25 built-in commands
-  remain; `/project`, `/workspace` and `/name` stay available;
-  when a session is active, `/model`, `/thinking` and `/login` also record a model/thinking change entry in
-  the session's active branch and `/name` records `session_info` (see "Session-level model and thinking");
-  `/quit` (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session;
-  `/settings`, `/login` and `/logout` work in the fullscreen mode only (line mode prints a hint);
+  prints the final reply), usage summary after each turn, 11 built-in commands (`/help`, `/sessions`,
+  `/session`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/settings`,
+  `/quit`): `/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`
+  (list/search sessions: fullscreen picker with a first `＋ New session…` row in the unfiltered list →
+  action menu Use session / Rename… / Delete / Cancel, Delete asks confirmation with default No and
+  cascades subagent sessions; line mode prints the list with filters; `/sessions <id>` switches — only a
+  single bare non-`--` token is a session id, the fullscreen transcript is reloaded; a multi-word argument
+  without `--` is parsed as a filter and invalid filter syntax is a filter parse error; `/sessions new`
+  starts a new session — fullscreen asks confirmation with an active session, clears the transcript and
+  starts a fresh active session, line mode creates and prints it; `/sessions import <path>` imports a
+  session from a JSONL export, bare `import` prints the usage), `/session
+  [details|name|project|workspace|task|clone|fork|compact|export|copy]` (session details and management:
+  without an argument in fullscreen — the management menu Details, Rename…, Set project…, Add
+  workspace…, Remove workspace…, Link tracker task…, Clone, Fork…, Compact, Export, Copy last answer,
+  Close; in line mode — the current session details and the usage hint; subcommands in both modes:
+  `name [title]`, `project <name|none>`, `workspace add|rm <dir>`, `task <source> <ref> [title...]|none`,
+  `clone`, `fork`, `compact [instructions]`, `export [path]`, `copy`; `/session fork` opens the
+  message-picker in fullscreen and prints a fullscreen-only hint in line mode), `/tree` (fullscreen:
+  session tree dialog — switch the active branch, edit a message, switch with a summary of the abandoned
+  branch, labels; line mode: prints the tree with a hint), `/project [name|none]` (without an argument
+  fullscreen shows the project picker with a detach row, line mode prints the project list and usage; with
+  an argument it attaches/detaches the session project), `/workspace [add|rm <dir>] | favorite
+  add|rm|list` (no argument or `list`: fullscreen info dialog with session workspaces and favorites, line
+  mode prints both; `add`/`rm <dir>` change session workspaces; `favorite add|rm|list` manages favorite
+  directories and needs no active session), `/knowledge [query]`, `/model [provider/model]`,
+  `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/settings` (fullscreen settings menu incl. the
+  "Provider connection" wizard and "Log out (delete API key)"; line mode prints a hint), `/quit` (`exit`
+  alias; Ctrl+C/Ctrl+D) — details in the "Settings, models and provider connect" section below (session
+  picker/management and import are described in [sessions.md](sessions.md)). The old commands `/new`,
+  `/import`, `/use`, `/resume`, `/name`, `/task`, `/clone`, `/fork`, `/compact`, `/export`, `/copy`,
+  `/projects`, `/favorite`, `/login`, `/logout`, `/hotkeys` were moved: typing one prints the localized
+  hint `/%s was moved: use %s` pointing at the new command (see the table below); the moved names are also
+  reserved, so prompt templates cannot shadow the hint;
+  when a session is active, `/model`, `/thinking` and the `/settings` "Provider connection" wizard also
+  record a model/thinking change entry in the session's active branch and `/session name` records
+  `session_info` (see "Session-level model and thinking");
+  `/session clone`, `/session fork` and `/sessions import` switch to the new session;
+  `/settings` works in the fullscreen mode only (line mode prints a hint);
   `--resume` opens the `/sessions` picker immediately at startup (fullscreen: the picker dialog before the
   first draw, with no sessions — the same empty picker; choosing a row opens the actions menu and the
   startup session is created only if "Use session" was not chosen — after cancelling the picker or the
@@ -41,8 +53,9 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   restricts the primary role's tools, `--session-dir <dir>` overrides the sessions directory and
   `--models <list>` overrides `ARES_SCOPED_MODELS` (limits the offered model lists, see
   [cli-rpc.md](cli-rpc.md), "Extra flags" and [config.md](config.md), "Scoped model lists");
-  `/model` and `/thinking` with an argument, `/session`, `/name`, `/export`, `/import`, `/copy`, `/hotkeys` and `/tree` work
-  in both modes (in line mode as text; `/tree` prints the tree and a hint about the fullscreen TUI), and
+  `/model` and `/thinking` with an argument, `/session` subcommands, `/sessions new`, `/sessions import`,
+  `/help` and `/tree` work in both modes (in line mode as text; `/tree` prints the tree and a hint about
+  the fullscreen TUI; `/session fork` in line mode prints a fullscreen-only hint), and
   `/model`/`/thinking` without an argument print the current value in
   line mode; while a turn runs, input stays available
   in `queue` mode (messages are queued and started automatically as the next turns) or `steer` mode (sent to
@@ -79,21 +92,21 @@ and tests keep the line-based mode.
   with its two borders and an input row, and the footer), so a window of 6 rows or more always fits, while a
   lower window clips the frame.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
-  Up/Down select, Esc closes. Enter on a highlighted command that has no required argument —
-  `/help`, `/new`, `/sessions`, `/fork`, `/tree`, `/knowledge`, `/projects`, `/project`, `/workspace`,
-  `/favorite`, `/settings`, `/model`, `/thinking`, `/login`, `/logout`, `/session`, `/name`, `/hotkeys` —
-  executes it immediately (its dialog/menu/info opens with no second Enter; the editor is cleared and history
-  gets the command without a trailing space); during a running turn such an immediate command shows the busy
-  status and keeps the input (the same as a typed built-in command). Popup Enter runs the command with no
-  arguments: many immediate commands accept optional arguments (`/model gpt-4o`, `/thinking high`,
-  `/name <title>`, `/sessions <id>` ...) — type those manually or Tab-complete the command first, then add
+  Up/Down select, Esc closes. Enter on a highlighted command that has no required argument — `/help`,
+  `/sessions`, `/session`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`,
+  `/settings` — executes it immediately (its dialog/menu/info opens with no second Enter; the editor is
+  cleared and history gets the command without a trailing space); during a running turn such an immediate
+  command shows the busy status and keeps the input (the same as a typed built-in command). Popup Enter
+  runs the command with no arguments: many immediate commands accept optional arguments (`/model gpt-4o`,
+  `/thinking high`, `/sessions <id>` ...) — type those manually or Tab-complete the command first, then add
   the argument and press Enter; optional arguments are not applied via popup Enter. Tab only completes the
-  command text into the editor (then Enter runs it). Side-effect/exit commands — `/quit`, `/clone`, `/compact`,
-  `/export`, `/copy` — as well as commands that require an argument (`/task`, `/import`) and prompt templates
+  command text into the editor (then Enter runs it). `/quit` (exit/side effect) as well as prompt templates
   insert `/cmd ` so you can review/type arguments (a second Enter runs the command); this prevents an
-  accidental short prefix (`/q`, `/cl`, `/e`, `/com`) from quitting, cloning, exporting or compacting.
-  Argument popups (`/sessions <prefix>`, `/knowledge`) and the `@file` popup are unchanged: Enter accepts the
-  suggestion into the editor.
+  accidental short prefix (`/q`) from quitting. The moved commands are not in the popup: typing one prints
+  a hint with its new form. Argument popups (`/sessions <prefix>`, `/knowledge`) and the `@file` popup are
+  unchanged: Enter accepts the suggestion into the editor; `/sessions` argument suggestions are suppressed
+  for an empty argument, flags (`--…`) and the `new`/`import` subcommands, so Enter runs the subcommand
+  instead of inserting the first session.
   `/sessions <id>` suggests primary-role sessions as `id — title` with a description (role · updated ·
   links), `/knowledge` suggests notes
   as `id — title` with tags/updated (when a note has no tags the description starts with the updated date, no
@@ -102,25 +115,28 @@ and tests keep the line-based mode.
   applies `/command value ` (trailing space), and hides once the typed argument exactly matches a candidate
   (trimmed, case-insensitive) so Enter then runs the command; the footer shows the selected command description.
 - **Session lifecycle**: an active session is created automatically on TUI start in both modes (localized
-  default title "New session"; the initial workspace is linked; the header shows its id), so `/name`,
-  `/session`, `/clone`, `/tree`, `/project`, `/workspace`, `/task`, `/export`, `/compact` and `/copy` work
-  before the first message. The first message auto-titles this auto-created session from the first task
-  title unless `/name` or an explicit session switch happened before (`/name` clears the auto-title flag in
-  both modes). With `--resume` the startup session is deferred: fullscreen creates it only unless "Use
+  default title "New session"; the initial workspace is linked; the header shows its id), so `/session`
+  (all subcommands: `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`, `export`, `copy`),
+  `/sessions <id>`, `/tree`, `/project` and `/workspace` work before the first message. The first message
+  auto-titles this auto-created session from the first task title unless `/session name` or an explicit
+  session switch happened before (`/session name` clears the auto-title flag in both modes). With
+  `--resume` the startup session is deferred: fullscreen creates it only unless "Use
   session" is chosen (picking a row opens the actions menu; cancelling the picker or the actions menu
   creates a fresh active session, choosing Use session switches with no extra "New session"); in line mode the `--resume` session list is printed
   before a new active session is created, and the created session is printed right after it (`session: <id>
-  - <title>` line). `/new` asks
+  - <title>` line). `/sessions new` asks
   confirmation in fullscreen with an active session, clears the transcript and starts a fresh active session
   (`new session: <id> — <title>`); line mode creates a fresh active session and prints it. Empty
-  `/clone`/`/fork` checks count MESSAGE entries only (`/name`/`/model`/`/thinking` metadata entries on an
-  otherwise empty session do not count) and show the localized "nothing to clone/fork: the session has no
-  messages yet" message (no raw storage error; `/fork` is fullscreen-only). After switching sessions
-  (`/sessions <id>`, the `/sessions` picker → Use session, `/fork`, `/clone`, `/import`) the fullscreen
-  transcript is rebuilt from the session's stored messages (user/assistant/tool blocks) and the next message
-  goes to that session; `/sessions` without an argument (or with filters) opens a picker with `id — title`
-  and a role/updated/links description, where choosing a session opens the actions menu (Use session /
-  Rename… / Delete / Cancel).
+  `/session clone`/`/session fork` checks count MESSAGE entries only (`/session name`/`/model`/`/thinking`
+  metadata entries on an otherwise empty session do not count) and show the localized "nothing to
+  clone/fork: the session has no messages yet" message (no raw storage error; `/session fork` is
+  fullscreen-only). After switching sessions (`/sessions <id>`, the `/sessions` picker → Use session,
+  `/session fork`, `/session clone`, `/sessions import`) the fullscreen transcript is rebuilt from the
+  session's stored messages (user/assistant/tool blocks) and the next message goes to that session.
+  `/sessions` without an argument opens a picker whose first row is `＋ New session…` (runs `/sessions
+  new`: confirm with an active session, then a fresh active session); a filtered picker has no New row.
+  Rows are `id — title` with a role/updated/links description, and choosing a session opens the actions
+  menu (Use session / Rename… / Delete / Cancel).
 - **`@file` references with autocomplete**: typing `@` at the start of a word (anywhere in the text, including
   multiline input) opens a popup with files from the workspaces: the explicit runtime workspace
   (`--workspace`/`ARES_WORKSPACE`) first, then the session's effective workspaces (deduplicated; with no
@@ -175,10 +191,11 @@ and tests keep the line-based mode.
   the next turn after the current one finishes (also after cancel; messages that did not make it into the
   finished turn are not lost and become the next turns). In `steer` mode ("steer") the message is injected
   into the running agent turn: after the current assistant turn/tools the agent sees it and continues
-  (steering/follow-up semantics). Built-in slash commands (`/quit`, `/new`, `/compact`, etc.) typed while a
-  turn is running are not queued or steered as text: they show the "a turn is running" status and the input
-  stays in the editor; prompt templates and ordinary text are queued (`queue`) or steered (`steer`). During
-  `/compact` input stays busy: submitting shows the "a turn is running" status. The footer shows the current
+  (steering/follow-up semantics). Built-in slash commands (`/quit`, `/sessions`, `/session`, `/settings`,
+  etc.) typed while a turn is running are not queued or steered as text: they show the "a turn is running"
+  status and the input stays in the editor; prompt templates and ordinary text are queued (`queue`) or
+  steered (`steer`). During `/session compact` input stays busy: submitting shows the "a turn is running"
+  status. The footer shows the current
   mode and the number of queued messages.
 - **Mode setting**: `ARES_QUEUE_MODE` = `queue` (default) | `steer`; stored in the SQLite settings DB
   (`~/.ares/ares.db`), the environment variable overrides the stored value; Ctrl+Enter toggles the mode
@@ -201,19 +218,20 @@ and tests keep the line-based mode.
   mode (API key) shows only `*`. Confirmation: two
   buttons (`No` on the left, selected by default), Left/Right/Tab toggle, Enter confirms, Esc cancels, y/n
   answers instantly. Help/note/project/session: PgUp/PgDn/arrows/Home/End scroll, Enter or Esc closes. Dialogs are
-  used by `/help`, `/sessions` (session list → action menu: Use session, Rename…, Delete, Cancel),
-  `/knowledge` (list and search → note), `/projects`
-  (list → details), `/new` with an active session, `/fork` (pick a user message to copy the branch up to),
-  `/tree` (session tree: pick an entry → action menu),
-  `/settings` (list → nested lists and input fields), `/model` and `/thinking` (pickers), `/login` (provider
-  connect wizard), `/logout` (confirmation), `/session` (management menu without an argument, details info
-  dialog), `/hotkeys` (info dialog), and Ctrl+C on an empty
+  used by `/help` (commands + keys info dialog), `/sessions` (session list → action menu: Use session,
+  Rename…, Delete, Cancel; the New row → new-session confirmation), `/knowledge` (list and search → note),
+  `/project` (project list → details; the detach row), `/sessions new` with an active session, `/session
+  fork` (pick a user message to copy the branch up to), `/tree` (session tree: pick an entry → action
+  menu), `/settings` (list → nested lists and input fields; "Provider connection" is the provider connect
+  wizard; "Log out (delete API key)" is a confirmation), `/model` and `/thinking` (pickers), `/session`
+  (management menu without an argument, details info dialog; Rename…/Set project…/Add workspace…/Remove
+  workspace…/Link tracker task… sub-dialogs), and Ctrl+C on an empty
   editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
 - **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the turn while the app stays
   alive; the assistant reply streams live from `assistant_delta` and is rendered with minimal markdown on
   completion (headings, lists, code blocks, inline code, `**bold**`); the usage summary is printed after the
-  turn; slash commands and errors write into the transcript. `/compact [instructions]` compacts the current
-  session history; `/clone` copies the active branch into a new session.
+  turn; slash commands and errors write into the transcript. `/session compact [instructions]` compacts the
+  current session history; `/session clone` copies the active branch into a new session.
 - **Output hygiene**: model text, tool results, events, notes and projects are sanitized before rendering —
   only SGR sequences (theme colors) reach the frame; other escape sequences (screen clear, cursor movement,
   OSC) are dropped and control characters become spaces; editor paste is cleaned the same way, so foreign
@@ -229,7 +247,8 @@ and tests keep the line-based mode.
   from_id}` (`from_id` is the leaf of the abandoned branch) and is projected into the model history as a
   user message prefixed with `[Summary of abandoned branch]\n…` (earlier messages are kept, unlike
   compaction). Setting-change entries are ordinary branch nodes and are ignored by the model projection
-  (no LLM messages), while `id`/`parent_id`, labels, `/fork` and `/clone` work for them like for any other
+  (no LLM messages), while `id`/`parent_id`, labels, `/session fork` and `/session clone` work for them
+  like for any other
   entry: `model_change` — `{type:"model_change", id, parent_id, timestamp, provider, model, base_url}`
   (`AddModelChange`: provider only `openai`/`anthropic`, the model must be non-empty, `base_url` may be
   empty); `thinking_level_change` — `{type:"thinking_level_change", id, parent_id, timestamp, level}`
@@ -239,7 +258,8 @@ and tests keep the line-based mode.
   become the new leaf. `ActiveSessionSettings` returns the latest `model_change` and
   `thinking_level_change` of the active branch (no entries — the session does not override anything).
   Entry labels live in the session metadata (`labels`: entry id → label; up to 80 runes, an
-  empty label clears it); `/fork` and `/clone` copy labels of the copied entries only. Original entries
+  empty label clears it); `/session fork` and `/session clone` copy labels of the copied entries only.
+  Original entries
   and branches are never removed from the file.
 - **Fullscreen TUI**: `/tree` opens a dialog listing all entries (DFS order, indentation by depth, `●` on
   the active branch, kind/role with a preview, timestamp and `[label]`; timestamps are sanitized, made valid
@@ -247,11 +267,11 @@ and tests keep the line-based mode.
   "Switch here" (`SetSessionLeaf`); "Edit text and switch" (user messages only: the leaf switches to the
   entry's parent, the text is sanitized (`sanitizeInput`) and goes into the editor, sending creates a new
   branch); "Switch and summarize old
-  branch" (asynchronously, like `/compact`: `AgentSystem.SwitchBranch` summarizes the abandoned branch
+  branch" (asynchronously, like `/session compact`: `AgentSystem.SwitchBranch` summarizes the abandoned branch
   entries after the common ancestor of the old and new leaf with the session role's LLM, RU/EN prompt,
   usage is recorded in `<session>.usage.jsonl`, then the leaf switches and a `branch_summary` is added to
   the new branch; on an LLM error the session stays unchanged, errors are localized per `ARES_LANG`,
-  cancellation works like `/compact`; for old sessions without `leaf_id` the old leaf is taken from the
+  cancellation works like `/session compact`; for old sessions without `leaf_id` the old leaf is taken from the
   last entry of the active branch);
   "Set label…" (input dialog, empty clears the label). Switching to the same leaf is a no-op; when the
   abandoned branch has no messages with content, no summary is created and the branch is just switched.
@@ -275,12 +295,13 @@ Primary role override warning: the menu writes global `ARES_*` keys, while a rol
 precedence per-role env (`ARES_<ROLE>_*`) > `roles.json` > global settings. If the primary role still
 resolves a different value (model, provider, base URL, reasoning effort, `llm_timeout`), a localized
 "primary role override active: …" warning with the role's effective value is appended to the command status
-(`/model`, `/thinking`, `/login`, base URL and timeout in `/settings`; URL credentials are masked). URLs and
+(`/model`, `/thinking`, the `/settings` "Provider connection" wizard, base URL and timeout in `/settings`;
+URL credentials are masked). URLs and
 credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TUI errors (plus `/model` and
-`/export` errors in line mode) additionally mask URLs (`MaskURLs`).
+`/session export` errors in line mode) additionally mask URLs (`MaskURLs`).
 - **`/settings`** (fullscreen mode): settings menu; Esc closes the menu, every item returns to the menu.
   Items and what they persist:
-  - "Provider connection" — the `/login` wizard (see below);
+  - "Provider connection" — the provider connect wizard (the old `/login`; see below);
   - "Model" — the `/model` picker;
   - "Thinking (reasoning effort)" — the `/thinking` picker;
   - "Base URL" — URL input: an empty value deletes `ARES_BASE_URL` (reset to the default); otherwise the
@@ -295,7 +316,9 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   - "Context window" → `ARES_CONTEXT_WINDOW`, "Compaction reserve" → `ARES_COMPACT_RESERVE`,
     "Compaction keep tokens" → `ARES_COMPACT_KEEP_TOKENS` (positive integers; an invalid value shows an error
     in the transcript and returns to the menu);
-  - "Queue mode" — queue/steer → `ARES_QUEUE_MODE` (the mode changes immediately).
+  - "Queue mode" — queue/steer → `ARES_QUEUE_MODE` (the mode changes immediately);
+  - "Log out (delete API key)" — confirmation (`No` by default) and deletion of both `AI_API_KEY` and
+    `ARES_API_KEY`; provider, model and base URL stay (the old `/logout`).
 - **`/model [provider/model]`**: without an argument (fullscreen mode) — a picker: models of all providers
   in the loaded list (built-in presets + `models.json`, see [config.md](config.md); the current model is marked "current",
   the default model is marked "default"), a row for the
@@ -339,9 +362,11 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   "(unset)" item) delete the key; an unknown level is an error. In line mode `/thinking <arg>` applies the
   same way and without an argument prints the current level. When a session is active, the applied level (an
   empty one when unset) is also written to the active branch as a `thinking_level_change`.
-- **`/login [provider]`** (fullscreen mode): quick provider connect using the presets in
-  `internal/providers` and providers from `models.json` (see [config.md](config.md); presets and `models.json` are lookup
-  data only — endpoint, key hint, model list — not a live catalog):
+- **Provider connection wizard** (the `/settings` item "Provider connection", fullscreen mode; the old
+  `/login`):
+  quick provider connect using the presets in `internal/providers` and providers from `models.json` (see
+  [config.md](config.md); presets and `models.json` are lookup data only — endpoint, key hint, model
+  list — not a live catalog):
 
   | id | API | Base URL | Models in the list | Key step |
   |----|-----|----------|--------------------|----------|
@@ -358,8 +383,7 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | skipped (no key needed) |
   | `custom` | openai | typed in by hand | typed in by hand | skipped (no key needed) |
 
-  Wizard steps: provider (a list with the base URL and the key hint; or the provider straight from the
-  argument `/login deepseek`, an unknown id is an error) → API key (only for providers with `NeedsKey=true`:
+  Wizard steps: provider (a list with the base URL and the key hint) → API key (only for providers with `NeedsKey=true`:
   deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, opencode-go, and `models.json` providers with
   `needsKey: true` (the default); skipped for `ollama`/`lmstudio`/`custom` and `models.json` providers with
   `needsKey: false`; masked input: Enter (empty) — the provider's `apiKey` from `models.json` when non-empty
@@ -385,38 +409,82 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   status also gets the role override warning when there is one. When a session is active, a `model_change`
   with the applied provider, model and base URL is written to its active branch. Esc on any step cancels the
   whole wizard. If `models.json` fails to load, a localized error is shown and the wizard works on built-in
-  presets. In line mode `/login` prints a hint that the command needs the fullscreen TUI.
-- **`/logout`** (fullscreen mode): confirmation (`No` by default) and deletion of both `AI_API_KEY` and
-  `ARES_API_KEY`; provider, model and base URL stay. In line mode — a hint.
-- **`/session [project <name|none>] [workspace add|rm <dir>]`**: without an argument in fullscreen mode —
-  the session management menu: Details, Rename…, Set project…, Add workspace…, Remove workspace…, Close;
-  in line mode — the current session details and the usage hint. Details show id, title, role, project, task,
-  explicit and effective workspaces (with lists), message count, usage (LLM calls, prompt/completion/total
-  tokens, duration); when the active branch overrides the model or thinking, "session model:
-  provider/model · base URL" (URL masked) and "session thinking: <level>" (or "(unset)") lines are added.
-  Subcommands work in both modes: `/session project <name|none>` (attach/detach the project) and
-  `/session workspace add <dir>` / `/session workspace rm <dir>` (attach/detach a session directory; a
-  missing directory argument prints the `tui.session.usage` error in both modes);
-  removing a workspace when there are no explicit workspaces reports a message. Without an active session —
-  a message.
-- **`/name [title]`**: without an argument shows the current session title; with an argument it redacts
-  secrets (`security.Redact`) and truncates the title to 200 runes, then renames the session (the title in
-  the session metadata) and appends a `session_info` entry with that name to the active branch; a name that
-  is empty after cleaning is an error without renaming. Works in both TUI modes.
-- **`/export [path]`**: exports the current session. The default directory is the session's first effective
-  workspace when the runtime workspace was not given explicitly (`--workspace`/`ARES_WORKSPACE`), otherwise
-  the runtime workspace; the default file is `<dir>/<session id>.html`. When the path extension is `.jsonl`
-  (case-insensitive) — JSONL: the first line is the session header (`type: "session"`, id, title, role,
-  project, workspaces, created_at), followed by the visible messages of the active branch (as the model sees
-  them, incl. the compaction summary); otherwise a standalone HTML file (dark theme, all data escaped). A
-  relative path resolves against the default directory, an absolute path is allowed only inside the
-  session's effective workspaces, the runtime workspace or the ARES root. The guard works on real paths:
-  symlinks/junctions are resolved component-wise (`RealpathOfNearestExisting`), the target must stay inside
-  a real root and must not land in the real data/knowledge dirs (`dataDir`/`knowledgeDir`); `.git` and
-  `.env*` segments are checked relative to the deepest matched root (so a workspace under ancestors like
-  `.env-backups`/`.gitlab-tools` can be exported). Parent dirs are created, the write is atomic; errors go to
-  the transcript (URLs masked). Works in both TUI modes. `/export x.jsonl` and `/import x.jsonl` round-trip
-  each other: header plus the visible messages of the active branch.
-- **`/hotkeys`**: keyboard shortcuts help (an info dialog in fullscreen mode, text in line mode), including
-  dialog and input-field keys, the `!<command>` shell mode (`\!` sends literal text), double Esc (open
-  the session tree dialog) and Ctrl+G (external editor `$VISUAL`/`$EDITOR`).
+  presets. The wizard is fullscreen-only: in line mode `/settings` prints a hint.
+- **`/session [details|name|project|workspace|task|clone|fork|compact|export|copy]`**: without an argument
+  in fullscreen mode — the session management menu: Details, Rename…, Set project…, Add workspace…, Remove
+  workspace…, Link tracker task…, Clone, Fork…, Compact, Export, Copy last answer, Close; in line mode —
+  the current session details and the usage hint. Details show id, title, role, project, task, explicit and
+  effective workspaces (with lists), message count, usage (LLM calls, prompt/completion/total tokens,
+  duration); when the active branch overrides the model or thinking, "session model: provider/model · base
+  URL" (URL masked) and "session thinking: <level>" (or "(unset)") lines are added. Subcommands work in
+  both modes (the `/session` usage error lists them):
+  - `details` — the details info dialog (fullscreen); prints the details in line mode;
+  - `name [title]` — without an argument shows the current session title; with an argument it redacts
+    secrets (`security.Redact`) and truncates the title to 200 runes, then renames the session (the title
+    in the session metadata) and appends a `session_info` entry with that name to the active branch; a name
+    that is empty after cleaning is an error without renaming;
+  - `project <name|none>` — attach/detach the project (`none`/`-` detaches);
+  - `workspace add|rm <dir>` — attach/detach a session directory (a missing directory argument prints the
+    `tui.session.usage` error; removing a workspace when there are no explicit workspaces reports a
+    message);
+  - `task <source> <ref> [title...]` (`none` detaches) — link a tracker task (the old `/task`);
+  - `clone` — clone the session (the old `/clone`);
+  - `fork` — fork from a chosen user message (fullscreen message picker; line mode prints a fullscreen-only
+    hint) (the old `/fork`);
+  - `compact [instructions]` — compact the session history (the old `/compact`);
+  - `export [path]` — export the current session (the old `/export`): the default directory is the
+    session's first effective workspace when the runtime workspace was not given explicitly
+    (`--workspace`/`ARES_WORKSPACE`), otherwise the runtime workspace; the default file is `<dir>/<session
+    id>.html`. When the path extension is `.jsonl` (case-insensitive) — JSONL: the first line is the
+    session header (`type: "session"`, id, title, role, project, workspaces, created_at), followed by the
+    visible messages of the active branch (as the model sees them, incl. the compaction summary); otherwise
+    a standalone HTML file (dark theme, all data escaped). A relative path resolves against the default
+    directory, an absolute path is allowed only inside the session's effective workspaces, the runtime
+    workspace or the ARES root. The guard works on real paths: symlinks/junctions are resolved
+    component-wise (`RealpathOfNearestExisting`), the target must stay inside a real root and must not land
+    in the real data/knowledge dirs (`dataDir`/`knowledgeDir`); `.git` and `.env*` segments are checked
+    relative to the deepest matched root (so a workspace under ancestors like `.env-backups`/`.gitlab-tools`
+    can be exported). Parent dirs are created, the write is atomic; errors go to the transcript (URLs
+    masked). `/session export x.jsonl` and `/sessions import x.jsonl` round-trip each other: header plus the
+    visible messages of the active branch;
+  - `copy` — copy the last non-empty assistant message of the current session to the system clipboard (the
+    old `/copy`; an empty session gives the localized "no assistant message" error).
+
+  Without an active session the command prints a message.
+- **`/help`**: in fullscreen mode an info dialog with the command list (11 built-ins and prompt templates,
+  the `tui.help` block) and the keys section (`tui.help.keys`, the old `/hotkeys`): dialog and input-field
+  keys, the `!<command>` shell mode (`\!` sends literal text), double Esc (open the session tree dialog)
+  and Ctrl+G (external editor `$VISUAL`/`$EDITOR`); in line mode the command list, templates and the keys
+  text are printed.
+- **Moved commands** (typing one prints `/%s was moved: use %s` — `/name was moved: use /session name
+  <title>`, etc.; both TUI modes; the 16 old names are also reserved, so a prompt template with such a
+  name is ignored):
+
+  | old command | new form |
+  |-------------|----------|
+  | `/new` | `/sessions new` |
+  | `/import <path>` | `/sessions import <path>` |
+  | `/use <id>` | `/sessions <id>` |
+  | `/resume` | `/sessions` |
+  | `/name <title>` | `/session name <title>` |
+  | `/task <source> <ref> [title...]` | `/session task <source> <ref> [title...]` |
+  | `/clone` | `/session clone` |
+  | `/fork` | `/session fork` |
+  | `/compact [instructions]` | `/session compact [instructions]` |
+  | `/export [path]` | `/session export [path]` |
+  | `/copy` | `/session copy` |
+  | `/projects` | `/project` |
+  | `/favorite [add\|rm <dir>]` | `/workspace favorite` |
+  | `/login [provider]` | `/settings` |
+  | `/logout` | `/settings` |
+  | `/hotkeys` | `/help` |
+- **`/project [name|none]`**: without an argument (fullscreen) — a picker of projects (name with VCS/paths
+  description) plus a "detach" row; line mode prints the project list (`FormatProjects`) and the usage
+  hint; with an argument or a picked row it attaches the project to the current session (`none`/`-`
+  detaches). Absorbs the old `/projects` (list).
+- **`/workspace [add|rm <dir>] | favorite add|rm|list`**: without an argument or `list` — the workspaces
+  info: explicit and effective session workspaces (`FormatWorkspaces`) plus favorite directories
+  (`FormatFavorites`; info dialog in fullscreen, text in line mode); `add`/`rm <dir>` attach/detach a
+  session directory; `favorite`/`favorites` list favorites (info dialog / text), `favorite add <dir>` /
+  `favorite rm <dir>` add/remove a favorite directory (no active session needed; `favorite` is the old
+  `/favorite`).

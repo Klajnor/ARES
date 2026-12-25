@@ -117,7 +117,9 @@ func TestScopedModelPicker(t *testing.T) {
 func TestScopedLoginModelList(t *testing.T) {
 	t.Run("filtered list and custom", func(t *testing.T) {
 		a, env := newScopedMenuApp(t, "openai/gpt-4o*")
-		a.runCommand(Command{Name: "login", Arg: "openai"})
+		a.runCommand(Command{Name: "settings"})
+		pickValue(t, a, "login")
+		pickValue(t, a, "openai")
 		openInputDialog(t, a) // ключ
 		a.handleKey(kKind(term.KeyEnter))
 		a.handleKey(kKind(term.KeyEnter)) // base URL пресета
@@ -137,7 +139,9 @@ func TestScopedLoginModelList(t *testing.T) {
 
 	t.Run("zero scoped models goes to input", func(t *testing.T) {
 		a, _ := newScopedMenuApp(t, "deepseek/deepseek-chat")
-		a.runCommand(Command{Name: "login", Arg: "openai"})
+		a.runCommand(Command{Name: "settings"})
+		pickValue(t, a, "login")
+		pickValue(t, a, "openai")
 		openInputDialog(t, a) // ключ
 		a.handleKey(kKind(term.KeyEnter))
 		a.handleKey(kKind(term.KeyEnter)) // base URL пресета
