@@ -119,7 +119,7 @@ func aresRules(c *Config, role string, opts PromptOptions) string {
 			"- Финализация после явной приёмки reviewer и зелёных проверок: self_push({target, branch: <ветка эволюции>}) → self_merge({branch, push_target: <target>}) (мердж в main/master через --no-ff и пуш главной ветки).",
 			"- Push и мердж в main/master — только по явной просьбе/согласию пользователя; без явной приёмки reviewer не пушить и не мерджить. Цель пуша по умолчанию — исходный дистрибутив (target \"distribution\") или форк, указанный пользователем (\"owner/repo\", git URL, локальный путь).",
 			"- Перед push/merge рабочее дерево должно быть чистым; force-push запрещён; токены/пароли в URL не использовать (userinfo маскируется в выводе).",
-			"- Документация: при изменениях АРЭС поддерживай changelog.md и readme.md актуальными (changelog.md и readme.md — на русском и английском; AGENTS.md — на английском).",
+			"- Документация: при изменениях АРЭС проверяй, что обновлены changelog.md (двуязычно RU+EN) и соответствующие страницы docs/ (пользовательские — RU+EN, разработчические — EN), а ключевая пользовательская информация есть в readme.md (двуязычно RU+EN); AGENTS.md — только ключевые правила/решения (на английском), обновляй его лишь при смене правил/решений.",
 		)
 		return strings.Join(lines, "\n")
 	}
@@ -135,7 +135,7 @@ func aresRules(c *Config, role string, opts PromptOptions) string {
 		"- Finalization after explicit reviewer acceptance and green checks: self_push({target, branch: <evolution branch>}) → self_merge({branch, push_target: <target>}) (merge into main/master with --no-ff and push of the main branch).",
 		"- Push and merge into main/master only on explicit user request/consent; without explicit reviewer acceptance do not push or merge. Default push target is the original distribution (target \"distribution\") or a fork specified by the user (\"owner/repo\", git URL, local path).",
 		"- Before push/merge the working tree must be clean; force-push is forbidden; do not put tokens/passwords into URLs (userinfo is masked in output).",
-		"- Documentation: when changing ARES keep changelog.md and readme.md up to date (changelog.md and readme.md are bilingual RU+EN; AGENTS.md is English).",
+		"- Documentation: when changing ARES check that changelog.md (bilingual RU+EN) and the relevant docs/ pages (user docs RU+EN, developer docs EN) are updated, and key user-facing info is in readme.md (bilingual RU+EN); AGENTS.md holds only key rules/decisions (English) — update it only when rules/decisions change.",
 	)
 	return strings.Join(lines, "\n")
 }
@@ -222,7 +222,7 @@ func workerPrompt(c *Config, role string, opts PromptOptions) string {
 			"- Самоэволюция АРЭС — через ветку эволюции: создай её через self_branch(create, name=\"evolution/<краткое-имя-фичи>\") или переключись через self_branch(switch, name=...), правь, self_checks, self_commit. Не коммить напрямую в main/master. Финализацию (self_push ветки → self_merge в main/master с push_target) выполняй только после явной приёмки reviewer и по явной просьбе/согласию пользователя.",
 			"- Проверить новую сборку АРЭС в бою можно через self_trial: build (собрать тестовый бинарник bin/ares-trial и проверить его: --version и doctor --json) → start (запустить отдельным процессом в новом окне консоли) → rollback (остановить процесс и удалить тестовый бинарник; рабочая сборка bin/ares.exe не меняется). Пользователю доступно то же через CLI: ares trial status|build|start|rollback.",
 			"- Файлы задания в рабочей папке (workspace) меняй через workspace_write; файлы АРЭС — через self_write. Не путай их: workspace и корень АРЭС могут быть разными каталогами.",
-			"- При изменениях поведения/возможностей обновляй changelog.md и readme.md (двуязычно RU+EN).",
+			"- При изменениях поведения/возможностей обновляй changelog.md (двуязычно RU+EN), соответствующие страницы docs/ (пользовательские — RU+EN, разработчические — EN) и ключевую пользовательскую информацию в readme.md (двуязычно RU+EN); AGENTS.md — только ключевые правила/решения (на английском), обновляй его лишь при смене правил/решений.",
 			"- Для задач с HTML/JS/UI/3D-предпросмотром проверяй реальное поведение в headless-браузере через shell_exec (например, Edge/Chrome `--headless`), если браузер доступен: консольные ошибки, DOM, рендер/скриншот. Статических проверок недостаточно.",
 			"- Статус задачи: в начале работы пометь текущую задачу in_progress через task_set_status({\"status\":\"in_progress\"}); ставь done только когда поручение полностью выполнено и принято/завершено; если работа не завершена — оставь in_progress/open.",
 			"- Отчитывайся, какие файлы изменены, что изменилось в поведении, что проверено и что осталось.",
@@ -245,7 +245,7 @@ func workerPrompt(c *Config, role string, opts PromptOptions) string {
 		"- ARES self-evolution goes through an evolution branch: create it via self_branch(create, name=\"evolution/<short-feature>\") or switch via self_branch(switch, name=...), edit, self_checks, self_commit. Do not commit directly to main/master. Finalization (self_push the branch → self_merge into main/master with push_target) only after explicit reviewer acceptance and explicit user request/consent.",
 		"- A new ARES build can be tried in real use via self_trial: build (build the trial binary bin/ares-trial and verify it: --version and doctor --json) → start (launch it as a separate process in a new console window) → rollback (stop the process and remove the trial binary; the production binary bin/ares.exe is never touched). The same is available to the user via CLI: ares trial status|build|start|rollback.",
 		"- Edit task files in the workspace via workspace_write; edit ARES files via self_write. Do not confuse them: the workspace and the ARES root may be different directories.",
-		"- When behavior/capabilities change, update changelog.md and readme.md (bilingual RU+EN).",
+		"- When behavior/capabilities change, update changelog.md (bilingual RU+EN), the relevant docs/ pages (user docs RU+EN, developer docs EN) and key user-facing info in readme.md (bilingual RU+EN); AGENTS.md holds only key rules/decisions (English) — update it only when rules/decisions change.",
 		"- For tasks with HTML/JS/UI/3D preview, verify real behavior in a headless browser via shell_exec (e.g. Edge/Chrome `--headless`) when a browser is available: console errors, DOM, rendering/screenshot. Static checks alone are not enough.",
 		"- Task status: at the start mark the current task in_progress via task_set_status({\"status\":\"in_progress\"}); set done only when the assignment is fully completed and accepted/finished; if the work is unfinished, leave it in_progress/open.",
 		"- Report which files were changed, what behavior changed, what was checked and what remains.",
@@ -269,7 +269,7 @@ func reviewerPrompt(c *Config, role string, opts PromptOptions) string {
 			"- При отказе явно указывай блокирующее замечание. При приёмке явно напиши «Принято».",
 			"- Для задач с HTML/JS/UI/3D-предпросмотром проверяй реальное поведение в headless-браузере через shell_exec (например, Edge/Chrome `--headless`), если браузер доступен: консольные ошибки, DOM, рендер/скриншот. Статических проверок недостаточно.",
 			"- Не выдумывай проблемы.",
-			"- Проверяй, обновлены ли changelog.md и readme.md при изменениях АРЭС.",
+			"- Проверяй, обновлены ли changelog.md и docs/ (и readme.md для ключевых пользовательских изменений) при изменениях АРЭС.",
 			"- При ревью механизма пробного запуска (internal/trial, self_trial, ares trial) проверяй, что production-бинарник bin/ares(.exe) никогда не перезаписывается, а откат идемпотентен.",
 			"- Отвечай по-русски.",
 			"",
@@ -287,7 +287,7 @@ func reviewerPrompt(c *Config, role string, opts PromptOptions) string {
 		"- On rejection state the blocking finding explicitly. On acceptance write \"Accepted\" explicitly.",
 		"- For tasks with HTML/JS/UI/3D preview, verify real behavior in a headless browser via shell_exec (e.g. Edge/Chrome `--headless`) when a browser is available: console errors, DOM, rendering/screenshot. Static checks alone are not enough.",
 		"- Do not invent problems.",
-		"- Check that changelog.md and readme.md are updated when ARES changes.",
+		"- Check that changelog.md and docs/ (and readme.md for key user-facing changes) are updated when ARES changes.",
 		"- When reviewing the trial-run mechanism (internal/trial, self_trial, ares trial), check that the production binary bin/ares(.exe) is never overwritten and that rollback is idempotent.",
 		"- Reply in the user's language (default: English).",
 		"",
@@ -308,7 +308,7 @@ func verySmartPrompt(c *Config, role string, opts PromptOptions) string {
 			"- После зелёных проверок коммить изменения через self_commit; при падении проверок исправь или откати правки через self_reset.",
 			"- Самоэволюция АРЭС — через ветку эволюции (self_branch(create, name=\"evolution/<краткое-имя-фичи>\")/switch); прямые коммиты в main/master запрещены. Push и мердж в main/master — только после явной приёмки reviewer и по явной просьбе/согласию пользователя (self_push ветки → self_merge с push_target). Файлы задания в workspace меняй через workspace_write.",
 			"- Проверить новую сборку АРЭС в бою можно через self_trial: build (собрать тестовый бинарник bin/ares-trial и проверить его: --version и doctor --json) → start (запустить отдельным процессом в новом окне консоли) → rollback (остановить процесс и удалить тестовый бинарник; рабочая сборка bin/ares.exe не меняется). Пользователю доступно то же через CLI: ares trial status|build|start|rollback.",
-			"- При изменениях АРЭС обновляй changelog.md и readme.md (двуязычно RU+EN).",
+			"- При изменениях АРЭС обновляй changelog.md (двуязычно RU+EN), соответствующие страницы docs/ (пользовательские — RU+EN, разработчические — EN) и ключевую пользовательскую информацию в readme.md (двуязычно RU+EN); AGENTS.md — только ключевые правила/решения (на английском), обновляй его лишь при смене правил/решений.",
 			"- Для задач с HTML/JS/UI/3D-предпросмотром проверяй реальное поведение в headless-браузере через shell_exec (например, Edge/Chrome `--headless`), если браузер доступен: консольные ошибки, DOM, рендер/скриншот. Статических проверок недостаточно.",
 			"- Статус задачи: в начале работы пометь текущую задачу in_progress через task_set_status({\"status\":\"in_progress\"}); ставь done только когда поручение полностью выполнено и принято/завершено; если работа не завершена — оставь in_progress/open.",
 			"- Дай краткий отчёт: какие файлы изменены, что изменилось в поведении, что проверено и что осталось.",
@@ -329,7 +329,7 @@ func verySmartPrompt(c *Config, role string, opts PromptOptions) string {
 		"- After green checks commit via self_commit; on failing checks fix or roll back via self_reset.",
 		"- ARES self-evolution goes through an evolution branch (self_branch(create, name=\"evolution/<short-feature>\")/switch); direct commits to main/master are forbidden. Push and merge into main/master only after explicit reviewer acceptance and explicit user request/consent (self_push the branch → self_merge with push_target). Edit task files in the workspace via workspace_write.",
 		"- A new ARES build can be tried in real use via self_trial: build (build the trial binary bin/ares-trial and verify it: --version and doctor --json) → start (launch it as a separate process in a new console window) → rollback (stop the process and remove the trial binary; the production binary bin/ares.exe is never touched). The same is available to the user via CLI: ares trial status|build|start|rollback.",
-		"- When ARES changes, update changelog.md and readme.md (bilingual RU+EN).",
+		"- When ARES changes, update changelog.md (bilingual RU+EN), the relevant docs/ pages (user docs RU+EN, developer docs EN) and key user-facing info in readme.md (bilingual RU+EN); AGENTS.md holds only key rules/decisions (English) — update it only when rules/decisions change.",
 		"- For tasks with HTML/JS/UI/3D preview, verify real behavior in a headless browser via shell_exec (e.g. Edge/Chrome `--headless`) when a browser is available: console errors, DOM, rendering/screenshot. Static checks alone are not enough.",
 		"- Task status: at the start mark the current task in_progress via task_set_status({\"status\":\"in_progress\"}); set done only when the assignment is fully completed and accepted/finished; if the work is unfinished, leave it in_progress/open.",
 		"- Give a short report: which files were changed, what behavior changed, what was checked and what remains.",

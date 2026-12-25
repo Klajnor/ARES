@@ -1,0 +1,246 @@
+# Configuration, roles, providers and extensions
+
+Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC](cli-rpc.md) · [Web UI](web.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
+
+- **Roles and orchestration**: `orchestrator` plans and delegates via `delegate`; `worker` and
+  `worker-very-smart` edit code/files and run checks; `reviewer` reviews and accepts work. Subagents get
+  a clean context, their own session, model/provider and step limit.
+- **Configurable roles**: `roles.json` (example — `roles.example.json`) overrides tools, prompts, models,
+  providers, reasoning effort, `llm_timeout`, `can_delegate`/`delegate_to`, `max_delegation_depth`, `max_steps`,
+  `primary`; supports new roles and `replace_defaults`. `ares roles [--json]` shows each role's resolved
+  `llm_timeout`.
+- **LLM providers**: OpenAI-compatible API (`openai`: DeepSeek, OpenAI, Ollama, any URL) and Anthropic
+  Messages API (`anthropic`). TUI presets: DeepSeek, OpenAI, Anthropic, OpenRouter,
+  Google Gemini (OpenAI-compatible endpoint), Groq, Mistral, xAI (Grok), Ollama, LM Studio and `custom`;
+  custom providers and models are added via the optional `<settings dir>/models.json` (see below).
+  The API key is optional: without it requests go with no auth header (Ollama
+  and local endpoints). Model selection: `ARES_MODEL` (default `deepseek-flash`), per-role env,
+  `roles.json`, `run --model/--provider`. Reasoning effort `low|medium|high` (`ARES_REASONING_EFFORT` /
+  per-role): OpenAI `reasoning_effort`, Anthropic `thinking {type:"enabled", budget_tokens}`. LLM request
+  timeout (including body read): `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `llm_timeout` in
+  `roles.json` (seconds, default 120).
+- **Streaming responses**: both the OpenAI-compatible and Anthropic clients request a streaming response
+  (SSE, `text/event-stream`, `stream: true`) and emit text deltas (`ChatStream`/`StreamLike`, `StreamDelta`);
+  the agent loop emits `assistant_delta` events (secrets redacted) before the final `assistant_text`. The
+  assistant reply is shown live in the fullscreen TUI and the web UI; headless `run --mode text` prints the
+  final reply as before (`--mode json` and RPC events include `assistant_delta`). If a provider ignores
+  `stream` and returns plain JSON, the response is parsed as usual.
+- **Retries and context recovery**: transient LLM call errors are retried automatically — heuristic on the
+  error text: HTTP 429, HTTP 5xx, `rate limit`, `too many requests`, `overloaded`, `temporarily`,
+  `timeout`/`таймаут` (including a per-request timeout, which the client reports as "таймаут запроса"),
+  `connection reset`/`connection refused`, `unexpected eof`/text ending in `eof`, `no such host` (DNS);
+  401/403 and other 4xx errors without transient markers, parse errors and context cancellation/deadline are
+  not retried. The retry count is `ARES_LLM_RETRIES` (default 2; `0` disables; invalid/negative → 2). Backoff
+  is exponential: 500 ms base
+  (`RetryDelay` for embedders; 0 → 500 ms), doubling stops once the delay reaches 30 s (a doubling step can
+  overshoot slightly, e.g. 16 s → 32 s); the wait is canceled by the context. Only calls that have not emitted
+  any streaming text delta yet are retried; failed attempts record no usage; retries do not consume steps
+  (`MaxSteps`). Before each retry a `retry` event is emitted (`attempt` — retry number from 1, `message` —
+  redacted reason); the TUI and CLI display it, the web UI adds it to the transcript, and `--mode json`/RPC
+  streams carry it as a regular event. A per-request timeout (e.g. `ARES_LLM_TIMEOUT=120`) is retried, so with
+  the default retries (2) a request can take up to 3 attempts plus two delays (0.5 s and 1 s). Once per run
+  (one agent run), overflow recovery runs: when the LLM returns a context-overflow error (text heuristic:
+  `context length`, `context window`, `maximum context`, `too many tokens`, `prompt is too long`,
+  `context_length_exceeded`, `exceeds the context`, `exceeds context`, `input length`, `token limit`,
+  `max tokens`) or a `length`/`max_tokens` finish reason with no tool calls, `RecoverOverflow` is called: in
+  `AgentSystem` it runs `CompactSession` with a localized recovery instruction and reloads the history
+  (`GetMessages`). Before the recovery callback runs, a `retry` event with `attempt: 1` is emitted (for
+  `length` the message is `length`); on success the history is replaced with the compacted one and the request
+  is retried/continued: a context-overflow error retries the same step (the step count does not grow), `length`
+  moves to the next step (the partial reply is already stored in the history). Recovery runs at most once per
+  run; its failure falls back to the normal error/finish, and an empty returned history keeps the current
+  messages. Honest
+  limitation: detection is string-heuristic based; `length` with tool calls is not recovered (no synthetic
+  failed tool results are created) — normal `tool_calls` handling runs.
+- **Tool execution**: independent tool calls from one assistant response run in parallel by default
+  (`tool_result` events arrive in completion order, while history messages keep the assistant's source
+  order); the global mode is `ARES_TOOL_EXECUTION` (`parallel` default | `sequential`) and the per-tool
+  mode is `ExecutionMode: "sequential"` (any sequential tool in the batch makes the whole batch sequential;
+  all `self_*` git/self-update/trial tools are sequential, as are `go_sdk`, `evolution_setup` and
+  `delegate`). Tool-call hooks are available to embedders via
+  `AgentSystemOptions`: `BeforeToolCall` (can block a call with `Blocked: <reason>` and hint termination)
+  and `AfterToolCall` (can rewrite the result and hint termination; in parallel mode it may be called
+  concurrently and must be goroutine-safe; its `isError` is a heuristic from an `Error: ` result prefix and
+  the hook cannot change it); `terminate` is a hint OR-ed from both hooks, and if every finalized result in
+  a non-empty batch hints termination, the run ends right after the batch (no next LLM call).
+- **Queue modes and request/turn hooks**: steering and follow-up queue polling are configured separately via
+  `ARES_STEERING_MODE` and `ARES_FOLLOWUP_MODE` (`one-at-a-time` default | `all`; unknown/empty →
+  `one-at-a-time`). In `one-at-a-time` mode one poll/turn injects only one queued message into the history,
+  leaving the rest queued for later turns; `all` injects all pending messages at once. TUI submission mode
+  (`ARES_QUEUE_MODE`: queue/steer) and leftover recovery via `Drain` (`pendingQueue`) are unchanged.
+  Embedders get cycle hooks via `AgentSystemOptions`: `PrepareRequest`
+  (`PrepareRequestFunc(ctx, messages) ([]llm.Message, error)`) is called once per step — before the LLM retry
+  loop and after queue injection; transient retries within a step reuse the already-prepared messages and do
+  not re-run the hook; after overflow recovery it re-runs only when the recovery actually replaced the history
+  (a nil-history success does not re-run it); it can replace the message list (a nil
+  slice with a nil error keeps the current one); an error emits an `error` event and is returned; it is not
+  called on a canceled context. `FinishTurn`
+  (`FinishTurnFunc(ctx, message, toolResults []ToolResultSummary) (action string, err error)`) is called
+  after the assistant message and all tool results of the turn are finalized (an empty slice when there were
+  no tools); `action`: `""` — default scheduling, `"end"` — stop right after the turn with `done` (`StopFinal`,
+  no queue polling, no next LLM call; pending queues stay), `"continue"` — guarantee one more LLM request (a
+  context-only request when neither tools nor queues would cause one); an error emits an `error` event. The
+  hook is skipped on a chat error, on abort and for a terminated batch (terminate-all early finish is
+  unchanged), and a `length`-recovery continue runs before `FinishTurn` (so the hook is not called for that
+  partial turn).
+
+- **Setup wizard**: when the settings DB is empty (and there is no non-empty legacy `.env`), ARES in a
+  terminal asks for language, provider, base URL, model, API key (may be skipped) and reasoning effort and
+  writes settings to the SQLite DB `~/.ares/ares.db` (`%USERPROFILE%\.ares\ares.db` on Windows; the settings
+  dir is overridden by `ARES_HOME`). Non-interactive mode fails with a hint to run `ares setup`. `ares setup`
+  works interactively or with flags (`--provider`, `--base-url`, `--model`, `--api-key`,
+  `--reasoning-effort`, `--lang`, `--yes`), writes to the same DB and prints its path; it no longer creates
+  or updates `.env`. A legacy `.env` from the settings dir (then from the ARES repo root) is imported once
+  into an empty DB and ignored afterwards; process environment variables (`AI_API_KEY`, `ARES_*`) still
+  override stored settings. Key clearing: `--api-key ""` (or `-` in the wizard; Enter keeps the current key)
+  deletes both `AI_API_KEY` and the `ARES_API_KEY` alias from the DB; other stored settings are preserved.
+  URL credentials are masked in output (`ares roles`, setup summary, `web_fetch`/LLM errors); the URL stays
+  raw in requests.
+
+- **Knowledge store**: markdown notes with front matter in `ARES_KNOWLEDGE_DIR` (portable by copying the
+  directory), tools `knowledge_write/read/search/list`.
+
+- **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
+  `task_set_projects`/`task_set_status`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
+  `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`.
+
+- **Skills**: `SKILL.md` files are discovered recursively in `<settings dir>/skills` (user) and
+  `<workspace>/.ares/skills`, `<workspace>/.agents/skills` (project; a project skill overrides a user skill
+  with the same name), symlinks/junctions are skipped; skills are advertised in the system prompt and loaded
+  on demand via the `skill_read` tool (available to all roles).
+- **Prompt templates**: direct `.md` files from `<settings dir>/prompts` and `<workspace>/.ares/prompts`
+  (a project template overrides a user one with the same name; symlinks/junctions and files over 256 KB are
+  skipped) are available in the TUI (both fullscreen and line modes; shown in the suggestion popup and
+  `/help`; builtin commands take priority) as slash commands with `$1`..`$N`, `$@`/`$ARGUMENTS`,
+  `${1:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}` argument substitution.
+- **Context files `AGENTS.md`**: `AGENTS.md` from the root of each effective workspace of the session is
+  read and appended to the system prompt (header `# Workspace instructions: <path>` /
+  `# Инструкции из workspace: <path>` per `ARES_LANG`, order = workspace order); only a regular file is
+  used (symlinks/junctions and directories are skipped), a missing or empty file is ignored; one file is
+  truncated to 32 KiB, and the 96 KiB total quota counts every added block whole, including the headers and
+  the `…(truncated)` markers (UTF-8 runes are never split). The budget is checked before a file is read; a
+  file that cannot fit the remaining quota is skipped without blocking later (smaller) files. Subagents
+  inherit the context files through their effective workspaces.
+- **Integrations**: a new `.go` file in `integrations/` with `func init() { RegisterTool(...) }` and/or
+  `RegisterPrompt(...)`; compiled into the binary, contract in `integrations/README.md`.
+- **i18n**: `ARES_LANG` (`en` default, `ru`); CLI, TUI, wizard, web UI and web API errors, `doctor`/
+  `setup-go`, headless events, config/role validation errors and default role system prompts are localized
+  (English primary, Russian translation). Client-provided `system_prompt` is never translated.
+
+
+### Configuration (settings DB and environment)
+Settings live in the SQLite DB `~/.ares/ares.db` (`<settings dir>/ares.db`, on Windows
+`%USERPROFILE%\.ares\ares.db`; `config.SettingsDBPath`), table `settings(key TEXT PRIMARY KEY, value TEXT
+NOT NULL)`; package `internal/settings`, driver `modernc.org/sqlite` (pure Go, no cgo). `ares.db` (it holds
+the API key) is the settings file to back up. Process environment variables (`AI_API_KEY`, `ARES_*`) override
+stored settings. A legacy `.env` (first `<settings dir>/.env`, then the ARES repo root `.env`; settings dir
+values win) is imported once into the DB while the `settings` table has no rows; afterwards `.env` is ignored
+and `ares setup` neither creates nor updates it. The same keys are written by the TUI menu (`/settings`,
+`/login`/`/logout`, `/model`, `/thinking`) and applied immediately for roles without overrides (except the
+language — after a restart; when `roles.json` or a per-role env sets its own value, the menu shows a warning
+with the effective value). `roles.json` and the optional `<settings dir>/models.json` (custom providers/models
+for the TUI menus, see above) stay regular files; the `data`/`knowledge` dirs are unchanged.
+
+See `.env.example` (a reference of environment variable names). Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
+(`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
+`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (retries
+for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARES_CONTEXT_WINDOW`
+(128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`),
+`ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
+`ARES_DATA_DIR` (`<settings dir>/data`),
+`ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
+`ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_TUI`
+(`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`), `ARES_QUEUE_MODE` (`queue`|`steer`, default
+`queue`; stored in `ares.db`, toggled by Ctrl+Enter in the TUI), `ARES_TOOL_EXECUTION` (`parallel` default
+| `sequential`; unknown → `parallel`), `ARES_STEERING_MODE` / `ARES_FOLLOWUP_MODE` (`one-at-a-time` default
+| `all` — steering/follow-up queue polling mode; unknown/empty → `one-at-a-time`),
+`ARES_SRC_DIR` (`<settings dir>/src`, i.e.
+`~/.ares/src`), `ARES_SRC_URL` (git URL/local path of the ARES sources repository), `ARES_GO_SDK_DIR` (parent
+of `go/` for the Go SDK; defaults to the settings dir, i.e. the SDK goes into `~/.ares/go`), `ARES_GO_DL_URL`,
+`ARES_GO_NO_PATH`.
+
+Settings dir — `~/.ares` (`%USERPROFILE%\.ares` on Windows), overridden by `ARES_HOME` (read from the process
+env only, not from the settings DB or `.env`); relative paths (`data`, `roles.json`, legacy `.env`) resolve
+against it. On startup (CLI/TUI/web) `.env`, `roles.json` and `data/` missing in the settings dir are copied
+there from the ARES repo root; the originals are left untouched, and on an adopt error ARES keeps working in
+the repo root. The settings DB `ares.db` is loaded at startup in CLI/TUI/web (including `--help`, so
+`ARES_LANG` from it affects the help); existing process env is never overridden.
+
+### Roles (`roles.json`)
+Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) → `<settings dir>/roles.json`
+→ `<ARES_DATA_DIR>/roles.json`; no file → built-in defaults. Role fields: `description`, `provider`, `model`,
+`base_url`, `api_key_env`, `reasoning_effort`, `llm_timeout` (positive integer seconds), `system_prompt`,
+`tools` (list of names or `"*"`), `can_delegate`, `delegate_to` (`[]` = nobody), `max_steps`; top level: `primary`, `max_delegation_depth`
+(default 1), `replace_defaults`. File roles merge with built-ins; a new role requires `system_prompt` and
+`tools`. Example — `roles.example.json`.
+
+### Custom providers and models (`models.json`)
+The optional `<settings dir>/models.json` file (usually `~/.ares/models.json`; the settings dir is
+overridden by `ARES_HOME`) adds and overrides providers and models for the TUI menus: the `/model` picker
+and arguments, the `/login` wizard (provider list, models, base URL, key hint, `apiKey`). It is static
+lookup data — no live model catalog is fetched; by itself the file does not change
+`ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (choose via `/model`/`/login`, env or the settings DB).
+Schema:
+
+```json
+{
+  "providers": {
+    "myproxy": {
+      "name": "My Proxy",
+      "api": "openai",
+      "baseUrl": "http://127.0.0.1:9999/v1",
+      "apiKey": "$MY_PROXY_KEY",
+      "needsKey": true,
+      "keyHint": "https://proxy.example/keys",
+      "defaultModel": "m1",
+      "models": [
+        {"id": "m1", "desc": "first"},
+        {"id": "m2"}
+      ]
+    },
+    "openai": {
+      "baseUrl": "https://proxy.example/v1"
+    }
+  }
+}
+```
+
+Provider fields: `name` (display name; defaults to the id for a new provider), `api` (`openai` |
+`anthropic`; empty for a new provider → `openai`, empty for a built-in override keeps the built-in value),
+`baseUrl`, `apiKey` (the provider key; never shown in the UI), `needsKey` (defaults to `true` for a new
+provider; overrides the built-in value only when present), `keyHint` (where to get the key), `defaultModel`,
+`models` (`[{"id", "desc"}]`; entries with an empty `id` are skipped, `desc` is trimmed).
+
+Merge and validation rules:
+- provider id — `^[a-z0-9][a-z0-9_-]{0,63}$` (lowercase Latin letters, digits, `_`, `-`; up to 64 chars);
+- the same id as a built-in preset overrides only the provided non-empty fields (`name`, `api`, `baseUrl`,
+  `apiKey`, `keyHint`, `defaultModel`); `needsKey` only when present; a non-empty `models` replaces the
+  built-in list, empty/missing keeps it; the remaining built-in fields are preserved;
+- a new id requires a non-empty `baseUrl`; new providers are appended after the built-ins and before
+  `custom`, sorted by id; `custom` always stays last; `name` defaults to the id, `api` to `openai`,
+  `needsKey` to `true`;
+- invalid JSON, a bad id, an `api` other than `openai`/`anthropic` or a new provider without `baseUrl` —
+  a load error: the TUI shows a localized error (`tui.providers.loadError`: "cannot load provider config
+  models.json: … (using built-in presets)", the error is masked), and the menus (`/login` and the fullscreen
+  menus, `/model` and `/model <arg>` in both modes) work on built-in presets; unknown JSON fields are ignored;
+  a missing file, `{}`, an empty `providers` or a top-level `null` means built-in presets without an error.
+
+`apiKey` interpolation happens when the file is loaded: `$NAME` and `${NAME}` (`NAME` —
+`[A-Za-z_][A-Za-z0-9_]*`) are replaced with the process environment variable value, `$$` becomes a literal
+`$`, a missing variable gives an empty string; malformed `${…}`/`$1` and a lone `$` stay as-is.
+
+How `apiKey` reaches the settings:
+- `/model`: picking a model/provider in the picker or `/model [preset/]model` where the selected (or current
+  from the list) provider has a non-empty `apiKey` writes `AI_API_KEY` and deletes `ARES_API_KEY` in the same
+  `PersistSettings` transaction; "custom…" (`persistModelOnly`) writes only `ARES_MODEL` and leaves the key
+  unchanged;
+- `/login`: an empty key input uses the provider `apiKey` (if non-empty; `AI_API_KEY` plus `ARES_API_KEY`
+  deleted), `-` deletes both `AI_API_KEY`/`ARES_API_KEY` aliases, a typed key wins over the provider key; for
+  `needsKey: false` the key step is skipped, but a non-empty provider `apiKey` is still applied at the end;
+- the `/model` picker shows `models.json` provider models with the "current"/"default" markers; picker rows
+  exist only for providers with a non-empty `baseUrl` and not `custom` (a provider without `models` or an
+  overridden `custom` with `models` creates no picker rows; use `/model <model>` or "custom…" for a model of
+  the current provider, `/login` or `/model provider/model` for a new provider), and choosing a preset from
+  the picker for `custom`/an empty `baseUrl` is rejected with an error and changes nothing; the
+  `/model <arg>` rules (match with a model of the current provider, `preset/model`, else a model for the
+  current provider) work on the loaded list, the preset id is looked up case-insensitively.

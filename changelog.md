@@ -5,6 +5,66 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Документация: `AGENTS.md` и `readme.md` сокращены, детали вынесены в `docs/`
+## 2026-12-25 — Docs restructuring: `AGENTS.md` and `readme.md` slimmed, details moved to `docs/`
+
+### Русский
+- **Структура документации**: логика ARES не менялась — перенос и сокращение текстов. `AGENTS.md`
+  теперь содержит только ключевые правила, инварианты и решения (около 150 строк, в пределах бюджета 32 КиБ)
+  и ссылки на подробные документы.
+- **Правило о документации в промптах ролей** (`internal/roles/prompts.go`): orchestrator, worker,
+  worker-very-smart и reviewer теперь ссылаются на `changelog.md` (RU+EN), страницы `docs/` (руководство
+  пользователя RU+EN, справочник разработчика EN) и ключевую информацию в `readme.md` (RU+EN); `AGENTS.md`
+  обновляется только при изменении правил/решений (изменены только тексты промптов, Go-логика не менялась).
+- **Новый `docs/README.md`** — двуязычное оглавление: руководства пользователя (RU и EN, синхронизированы) и
+  справочник разработчика (только английский).
+- **Руководство пользователя** (`docs/ru/*.md` + `docs/en/*.md`, техническое содержание перенесено из
+  `readme.md` без изменений): `tui.md` (полноэкранный и построчный режимы, клавиши, слеш-команды, диалоги,
+  меню настроек/моделей/`/login`, `@file`, `!command`, двойной Esc, Ctrl+G, темы, санитизация, пикер сессий
+  и импорт/копирование), `cli-rpc.md` (запуск, флаги `run`, JSON-поток событий, протокол `rpc`, `doctor`,
+  `setup*`, `roles`, `projects`, `sessions`, `favorites`, `trial`, `web`, `tui`), `web.md` (веб-интерфейс и
+  HTTP API, SSE, security-заголовки), `config.md` (база настроек SQLite, переменные окружения, пресеты
+  провайдеров, `models.json`, `roles.json`, skills, шаблоны промптов, `AGENTS.md`-контекст, интеграции,
+  i18n), `sessions.md` (JSONL-дерево записей, ветки, метки, `model_change`/`thinking_level_change`,
+  compaction/`branch_summary`, импорт/экспорт, workspace/проекты/задачи/избранное, usage), `evolution.md`
+  (самообновление, ветки эволюции, `self_trial`, `evolution_setup`/`go_sdk`, релизы, `buildinfo`,
+  готовность пересборки).
+- **Справочник разработчика** (только английский, перенесено из `AGENTS.md`): `docs/en/architecture.md`
+  (стек, команды, подробный файловый layout, TUI/web/doctor/Go SDK, self-update/merge, релизы, происхождение
+  сборки, интеграции, i18n), `docs/en/agent.md` (роли и оркестрация, `roles.json`, workspace/usage/`web_fetch`,
+  проекты/задачи/сессии/поиск, база настроек и окружение), `docs/en/testing.md` (полный перечень тестов).
+- **`readme.md`** сокращён до краткого обзора (RU + EN): возможности, быстрый старт, таблица команд,
+  ключевые переменные окружения, честная атрибуция Pi (что портировано / что нет) и ссылки на `docs/`.
+
+### English
+- **Documentation structure**: ARES logic unchanged — only relocation and slimming of text. `AGENTS.md` now
+  holds key rules, invariants and decisions only (about 150 lines, within the 32 KiB budget) plus pointers to
+  the detailed documents.
+- **Role prompt docs rule** (`internal/roles/prompts.go`): orchestrator, worker, worker-very-smart and
+  reviewer now refer to `changelog.md` (RU+EN), `docs/` pages (user guide RU+EN, developer reference EN) and
+  key `readme.md` info (RU+EN); `AGENTS.md` is updated only when rules/decisions change (prompt texts only,
+  no Go logic changed).
+- **New `docs/README.md`** — bilingual index: user guides (RU and EN, kept in sync) and the developer
+  reference (English only).
+- **User guide** (`docs/ru/*.md` + `docs/en/*.md`, technical content moved from `readme.md` unchanged):
+  `tui.md` (fullscreen and line modes, keys, slash commands, dialogs, settings/model/`/login` menus, `@file`,
+  `!command`, double-Esc, Ctrl+G, themes, sanitization, session picker and import/copy), `cli-rpc.md` (run,
+  `run` flags, JSON event stream, `rpc` protocol, `doctor`, `setup*`, `roles`, `projects`, `sessions`,
+  `favorites`, `trial`, `web`, `tui`), `web.md` (web UI and HTTP API, SSE, security headers), `config.md`
+  (SQLite settings DB, environment variables, provider presets, `models.json`, `roles.json`, skills, prompt
+  templates, `AGENTS.md` context, integrations, i18n), `sessions.md` (JSONL entry tree, branches, labels,
+  `model_change`/`thinking_level_change`, compaction/`branch_summary`, import/export, workspaces/projects/
+  tasks/favorites, usage), `evolution.md` (self-update, evolution branches, `self_trial`,
+  `evolution_setup`/`go_sdk`, releases, `buildinfo`, rebuild readiness).
+- **Developer reference** (English only, moved from `AGENTS.md`): `docs/en/architecture.md` (stack, commands,
+  detailed file layout, TUI/web/doctor/Go SDK, self-update/merge, releases, build provenance, integrations,
+  i18n), `docs/en/agent.md` (roles and orchestration, `roles.json`, workspace/usage/`web_fetch`,
+  projects/tasks/sessions/search, settings DB and environment), `docs/en/testing.md` (full test inventory).
+- **`readme.md`** slimmed to a concise overview (RU + EN): features, quick start, command table, key
+  environment variables, honest Pi attribution (what is ported / not ported) and links to `docs/`.
+
+---
+
 ## 2026-12-25 — TUI: внешний редактор (Ctrl+G) и декодер ввода по требованию
 ## 2026-12-25 — TUI: external editor (Ctrl+G) and demand-driven input decoder
 

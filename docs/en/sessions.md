@@ -1,0 +1,128 @@
+# Sessions, workspaces, projects, tasks and usage
+
+Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC](cli-rpc.md) · [Web UI](web.md) · [Configuration](config.md) · [Self-update](evolution.md)
+
+- **Session tree and branching**: session JSONL entries carry `id`/`parent_id` and a kind
+  (`message`/`compaction`/`branch_summary`/`model_change`/`thinking_level_change`/`session_info`); the active branch is resolved via the session `leaf_id` (the
+  model history is the chain from the leaf to the root). The `model_change` (provider/model/base URL),
+  `thinking_level_change` (level or empty = unset) and `session_info` (session name, also updates the
+  session title) entries are branch nodes like any other (chained by `parent_id`, copied by `/fork` and
+  `/clone`), but they are ignored by the model projection (produce no LLM messages). Old JSONL files with bare messages are read
+  without migration (`legacy-<n>` chain). `/tree` opens the session tree: switching the active branch,
+  editing a user message and switching, switching with a summary of the abandoned branch
+  (`branch_summary`), and entry labels (`labels` in the session metadata, up to 80 runes). `/fork` creates
+  a new session with a copy of the branch up to the chosen user message (fullscreen TUI), `/clone` copies
+  the whole active branch into a new session (both TUI modes); labels are copied only for the copied
+  entries. `/fork` and `/clone` do not modify the source session; `/tree` changes the active leaf and
+  labels of the current session and appends a `branch_summary`, while all original entries and old
+  branches stay in the file.
+- **Session-level model and thinking**: when a session is active, `/model`, `/thinking` and `/login` still
+  persist the global default (as before) and additionally append the corresponding entry (`model_change` or
+  `thinking_level_change`) to the current session's active branch; `/name` appends `session_info` (the
+  session title is updated too). The `model_change` entry written by `/model` gets the resolved primary-role
+  values (provider, model, base URL from `Roles.PrimaryRole()` — including the provider default base URL and a
+  role-level base URL from env/roles.json); `/login` records the values chosen in the wizard. Agent turns of
+  that session use the session override — provider, model,
+  base URL and reasoning effort from the latest entries on the active branch (usage records reflect them;
+  context compaction and abandoned-branch summaries also go through the session's model). The override is
+  branch-local: switching the leaf via `/tree` changes which entry applies; subagents run in their own
+  sessions and do not inherit the parent's override. `/thinking` unset (off/none/unset) writes a
+  `thinking_level_change` with an empty level, which clears the role's reasoning effort; an empty
+  provider/model/base URL in `model_change` keeps the role's value. `/session` shows session model and
+  thinking lines when overridden; `/tree` shows previews for the new entry kinds.
+- **Context compaction**: manual `/compact [instructions]` in the TUI and automatic before an agent turn
+  when the estimate of "system prompt + history" (≈1 token per 4 runes) exceeds
+  `ContextWindow − CompactReserve`. The summary is produced by the LLM and stored as a compaction entry in
+  the same tree; subsequent requests replace older messages with that summary while the original entries
+  stay in the file; the new summary prompt also includes the text of earlier `branch_summary` entries
+  (marked `[branch summary]`). The last `CompactKeepTokens` tokens of history are kept. Knobs: `ARES_CONTEXT_WINDOW`
+  (default 128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000). An auto-compaction
+  error never fails the turn.
+
+- **Workspace**: `ares run "<task>" --workspace <dir>` (or `ARES_WORKSPACE`; default cwd) is the default task
+  folder, separate from the ARES repository. `workspace_list/read/write` and `shell_exec` operate there and
+  in the session's other allowed workspaces; escapes and symlink/junction escapes are denied; writes to
+  `.git`, `.env*` and data dirs are forbidden.
+- **Projects and tasks**: project registry (`ares projects add <name> --path <dir> [--path <dir>...]
+  [--description ...]`, `list [--json]`, `show`, `remove`; `$ARES_DATA_DIR/projects.json`) and tasks
+  (`$ARES_DATA_DIR/tasks/<id>.json`: `source` = `manual`/`file`/integration, `source_ref`, linked projects,
+  status, linked sessions). `ares run --task-file <path>` reads the task text from a file; `--project <name>`
+  (repeatable) attaches projects; without `--project`, a project whose path equals the workspace is attached
+  automatically; `--continue` continues the task of the latest primary-role session, `--fork <id>` creates a
+  new task in a clone of the session, `--name <title>` sets the new session/clone and task title,
+  `--no-session` creates no task (see "Run flags: `--continue`, `--name`, `--fork`, `--no-session`" in [cli-rpc.md](cli-rpc.md)). Workspace priority: `--workspace`/`ARES_WORKSPACE`
+  > stored effective workspaces of the session (explicit workspaces + project/task paths) > first path of the
+  first project > cwd.
+  The task and its projects (with paths) are injected into every role's prompt; tools `projects_list`,
+  `project_get`, `task_current`, `task_set_projects` (reassign/detach projects), `task_set_status({status:
+  "open"|"in_progress"|"done"})` (current task; for subagents the root session task; reviewer has no such
+  tool and is read-only). Prompts tell orchestrator/worker/very-smart to mark the task `in_progress` at the
+  start and `done` after reviewer acceptance/successful completion; for HTML/JS/UI/3D tasks worker/very-smart/
+  reviewer must verify real behavior in a headless browser via `shell_exec` (Edge/Chrome `--headless`:
+  console errors, DOM, rendering/screenshot) when a browser is available.
+- **Session workspaces, projects and favorites**: a session has explicit `workspaces` (a list of absolute
+  directories; several are allowed, possibly from different VCS/repositories). A new session (`run`, TUI,
+  web API `POST /api/sessions`, RPC `new_session`) persists its initial workspace. `workspace_list/read/write`
+  and `shell_exec` operate inside all effective
+  workspaces of the session (same protections: `.git`, `.env*`, data dirs, symlink/junction escapes
+  denied); subagents inherit the parent's workspaces; additional workspaces are listed in the system
+  prompt. Effective workspaces = explicit session `workspaces` + paths of the linked project (`project`)
+  + paths of the linked task's projects (deduped). For an existing session, an explicit `--workspace` or
+  non-empty `ARES_WORKSPACE` becomes the run's default workspace and the first entry of the effective
+  list, with the session's stored workspaces (explicit + project/task paths) added after it as additional
+  roots (deduped); without the explicit flag/env the stored effective workspaces win, and the runtime
+  workspace is only a fallback when the session has none. A project is a preconfigured named set of
+  directories
+  (`projects.json`); favorite directories (`$ARES_DATA_DIR/favorites.json`) can be favorited and quickly
+  attached to a session (`--favorite <dir>` — a directory already in favorites). Session metadata
+  (`sessions/<id>.json`) carries `workspaces` and `project`.
+- **Tracker task link and session search**: a session can be linked to a task tracker task — stored as a
+  task with `source` (tracker/integration name) and `source_ref` (external id/URL) via
+  `SetSessionTrackerTask`; an existing task with the same `source`+`source_ref` is reused; detaching or
+  relinking the session removes it from the old task's `session_ids` while the task itself stays. Session
+  search: by workspace (exact path, or sessions whose effective workspace is inside the
+  given directory), by project (case-insensitive substring of effective project names), by task
+  (case-insensitive substring of linked task id/title/`source`/`source_ref`/description); filters combine
+  with AND and results are sorted like the session list. The web API `GET /api/sessions` also has `q` — a
+  case-insensitive substring over the session title/id/project/`task_id` and linked task fields (see
+  "Web UI").
+
+- **Usage accounting**: every LLM call is recorded in `<session>.usage.jsonl`; `usage_stats` aggregates
+  tokens/time/models/providers/effort over the session and all subagents (a snapshot at call time; prompts
+  require calling it at the very end for a final report and stating the snapshot time); headless `run`
+  prints a summary.
+
+### Session picker, import and copy
+- **`/resume`** (fullscreen mode): a picker over all sessions — a list with a filter (fuzzy over id, title
+  and description: role, timestamp, project, task, effective workspaces) → an action menu for the selected
+  session: "Use session" (switch; only sessions of the primary role, the same check as `/use`), "Rename…"
+  (input dialog, the title is redacted and cut to 200 runes, an empty name is an error without changes),
+  "Delete" (confirmation, default "No"; cascade delete of subagent sessions; after the delete the current
+  session is re-checked — if it was removed (itself, by cascade, or partially with an error), it is reset),
+  "Cancel". Esc in the picker or the action menu leaves everything unchanged.
+  In line mode `/resume` prints the session list (like `/sessions`) and a hint about the fullscreen TUI;
+  session titles and link text in the output are sanitized (no control sequences).
+- **`/import <path>`**: imports a session from ARES's JSONL export format (as written by `/export x.jsonl`:
+  the first non-blank line is the header `{"type":"session","id","title","role","project","workspaces","created_at"}`,
+  followed by `llm.Message` JSON lines). Rules: a header with `type:"session"` is required (otherwise an
+  error), broken message lines and JSON lines with an empty/missing role (`null`, `{}`) are skipped, zero
+  messages are allowed; the header `id` is preserved when
+  it is valid and free (otherwise a fresh id; the session metadata as well as orphaned
+  `<id>.jsonl`/`<id>.usage.jsonl` files count as taken); the title is trimmed (empty → the default `Новая сессия`,
+  as everywhere in storage) and limited to 200 runes; the role defaults to `orchestrator`; `created_at` is kept or set to
+  the current time; workspaces are trimmed, normalized to lexically absolute paths (the directories do not
+  have to exist, duplicates are removed); `project` is kept only when that project exists in
+  `projects.json`; messages become a chain of envelope entries (the leaf is the last one); usage and labels
+  are not copied. Message serialization errors are localized (`storage.session.importEncode`); status lines
+  and titles in the output are sanitized from control sequences (ESC/control characters from the imported
+  JSONL never reach the terminal). Path: a relative path resolves against the same default directory as `/export` (the
+  session's first effective workspace when the runtime workspace was not given explicitly, otherwise the
+  runtime workspace), an absolute path is used as given. When the imported session's role equals the
+  primary role, it becomes the current session; otherwise it is created without switching (the status
+  shows the role). Works in both TUI modes.
+- **`/copy`**: copies the last non-empty assistant message of the current session to the system clipboard
+  (Windows — `cmd /c clip`, macOS — `pbcopy`, Linux — the first found of `wl-copy`,
+  `xclip -selection clipboard`, `xsel --clipboard --input`). No active session or no assistant message —
+  a localized error; clipboard utility unavailable or failed — a localized error
+  (`tui.copy.noUtility`/`tui.copy.failed`) without the message text. Works in both TUI modes.
+

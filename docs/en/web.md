@@ -1,0 +1,75 @@
+# Web UI and HTTP API
+
+Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC](cli-rpc.md) · [Configuration](config.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
+
+- **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default
+  `http://127.0.0.1:5887`; local interface, no authentication). Embedded SPA (`//go:embed`, no CDN, dark
+  responsive theme, en/ru): session list with search (a sidebar field, 250 ms input debounce, request
+  `GET /api/sessions?q=<text>`), session rows show the title, `role · id` and links (project, task id,
+  workspaces count), session select/create, chat with SSE events (live `assistant_delta`, the final
+  `assistant_text` replaces the accumulated text), read-only Knowledge and Projects panels. The sidebar also
+  has a "Settings" panel (toggle button): the current `provider/model · thinking`, a provider select
+  (built-in presets + `models.json`, without `custom` and empty base URLs), a model select (provider models
+  + the current model + "Custom model…" with an id prompt) and a thinking select (not set / low / medium /
+  high); a change is applied immediately via `POST /api/settings` with the current session id, so
+  `model_change`/`thinking_level_change` are recorded in its active branch. Choosing a provider only
+  refreshes the model list (saving happens when a model is chosen); the current provider is determined by
+  `preset_id` (falling back to the API plus the masked `base_url`). If the current endpoint matches no preset
+  (`preset_id` is empty) and the provider was not changed manually in the select, choosing a model
+  (including "Custom model…") sends only `{model}` — the server keeps the current provider/base_url, so a
+  custom endpoint is not silently switched to a preset; otherwise (the endpoint matched a preset or the
+  provider was selected explicitly) it sends `{preset: <id>, model}` — the server resolves the provider and
+  base URL, no masked URL goes back, and a preset is applied only on an explicit provider choice (or when
+  the endpoint already matched a preset); a `models.json` `apiKey` is never applied or
+  saved by web settings. While a turn is running,
+  the selects and the settings toggle are disabled; when `models.json` fails to load, `models_error` is
+  shown and built-in presets keep working. The chat header
+  shows `title · id · role`, the "Rename" button (an input dialog prefilled with the current title →
+  `PATCH /api/sessions/:id {title}`: only the session title changes, messages are preserved; cancel/empty
+  input sends no request, errors go to the error bar) and the "Delete" button (confirmation →
+  `DELETE /api/sessions/:id`, cascades subagent sessions; the current selection, messages, streaming and
+  metadata are cleared and the list is reloaded), plus the selected session metadata: linked task (title or
+  id and status), effective projects and effective workspaces. API: `/api/health`, `GET/POST /api/sessions`,
+  `GET/PATCH/DELETE /api/sessions/:id`, SSE chat `POST /api/sessions/:id/messages`, `/api/knowledge[/:id]`,
+  `/api/projects`, `/api/task?session_id=`. `GET /api/sessions` supports
+  `?workspace=&project=&task=&role=&q=`: `q` is a case-insensitive substring search over the session title,
+  id, project and `task_id`, and the linked task's title/`source_ref`/`source` (AND with the other filters;
+  an empty/whitespace `q` is ignored; an empty result is `[]`; session fields `workspaces`/`project`, session
+  detail returns `task`, `effective_projects`, `effective_workspaces`). `PATCH /api/sessions/:id` accepts
+  `{title}` and returns `{session}`: trim, an empty/whitespace title → 400,
+  secrets redacted (`security.Redact`), cut to 200 runes, bad JSON → 400, unknown session → 404, a body over
+  1 MB → 413; only the title and `updated_at` change, messages/entries are preserved. A wrong method → 405
+  with `Allow` (`GET, PATCH, DELETE` for `/api/sessions/:id`). `/api/settings`: `GET` returns
+  `{provider, model, base_url (masked by MaskURL), reasoning_effort, primary, preset_id, providers,
+  models_error?}`; `preset_id` is the id of the matched preset from the loaded list for the resolved
+  primary-role provider/base URL (`providers.MatchIn`; `""` when unmatched);
+  `providers` is the picker list (built-in presets + `models.json`, without `custom` and providers with an
+  empty base URL), items `{id, name, api, base_url (masked), default_model, needs_key, has_key,
+  models: [{id, desc}]}` (`has_key` — whether the provider has a non-empty `apiKey` from `models.json`; API
+  keys themselves are never returned); when `models.json` fails to load the list falls back to built-in
+  presets and `models_error` carries the localized error (secrets/URLs masked). `POST` accepts optional
+  `preset`, `provider`, `model`, `base_url`, `reasoning_effort` (an omitted field stays unchanged) and
+  optional `session_id`: at least one settings field is required (otherwise 400 `web.error.noFields`);
+  `preset` — a provider id from the `providers` list (trimmed, case-insensitive; `custom` and an empty base
+  URL are not allowed; unknown → 400 `web.error.preset`) — supplies defaults for `ARES_PROVIDER` (the
+  preset API) and `ARES_BASE_URL`, while explicit `provider`/`base_url` win; a `models.json` preset `apiKey`
+  is never applied or saved by web settings; `model` —
+  trimmed, non-empty (otherwise 400); `provider` — `openai`|`anthropic` (trimmed, case-insensitive;
+  otherwise 400); `base_url` — a valid http(s) URL with a host (trimmed, trailing `/` stripped) or `""`
+  (deletes `ARES_BASE_URL`; otherwise 400); `reasoning_effort` — `low`|`medium`|`high` (trimmed,
+  case-insensitive) or `off`/`none`/`unset`/`""` (deletes `ARES_REASONING_EFFORT`; otherwise 400), bad JSON
+  → 400, a body over 1 MB → 413; an unknown `session_id` → 404 (`web.error.sessionNotFound`). Validation
+  and the session lookup run before the busy check. While a turn is running, a write is rejected with 409
+  `web.error.busy` (`GET /api/settings` is allowed during a turn); saving goes through `PersistSettings` in
+  one call, then, when a session is given, `model_change` (if preset/provider/model/base_url changed;
+  provider and base URL are the resolved primary-role values, like RPC `set_model`; when `model` is omitted,
+  `ARES_MODEL` is not written at all and the `model_change` entry takes the resolved primary-role model
+  `Roles.PrimaryRole()` rather than the global one) and/or `thinking_level_change` (an empty level when
+  unset) are appended to its active branch; if the session entry write fails — 500, the global settings stay
+  saved and are not rolled back. The `POST` response has the same shape as `GET`. A wrong method → 405 with
+  `Allow: GET, POST`. The mutable runtime fields are read through a `runtimeSnapshot` under `settingsMu`
+  (config, primary, workspace, resolved primary-role provider/base URL/model), also used by the knowledge
+  paths, session creation and the in-turn role check, so those reads do not race with settings writes.
+  Security headers (`nosniff`,
+  `X-Frame-Options`, CSP `default-src 'self'`). Graceful shutdown on Ctrl+C/SIGTERM; client disconnect
+  cancels the turn without crashing the server.

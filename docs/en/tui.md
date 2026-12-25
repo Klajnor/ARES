@@ -1,0 +1,331 @@
+# TUI (fullscreen and line modes)
+
+Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · [Web UI](web.md) · [Configuration](config.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
+
+- **TUI**: `ares` (or `ares tui [--workspace <dir>] [--project <name>]... [--line]
+  [--theme dark|light|mono]`) — two modes: a pi-style fullscreen UI on a real terminal and the line-based
+  chat as a fallback for pipes/files and with `--line`/`ARES_TUI=line`; primary role, events per
+  role/delegation/tool, live assistant output from `assistant_delta` in the fullscreen mode (line mode
+  prints the final reply), usage summary after each turn, commands `/help`, `/new`, `/sessions`, `/use <id>`,
+  `/knowledge [query]`, `/projects`, `/project [name|none]`, `/workspace [add|rm <dir>]`,
+  `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none` detaches),
+  `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/resume` (fullscreen: session
+  picker with use/rename/delete actions; line mode: prints the list and a hint), `/compact [instructions]`, `/clone`,
+  `/fork` (fullscreen only), `/tree` (fullscreen: session tree dialog — switch the active branch, edit a
+  message, switch with a summary of the abandoned branch, labels; line mode: prints the tree with a
+  hint), `/settings` (settings menu), `/model [provider/model]`,
+  `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
+  `/export [path]`, `/import <path>` (import a session from a JSONL export), `/copy` (copy the last
+  assistant message to the system clipboard), `/hotkeys` — details in the "Settings, models and provider
+  connect" section below (session picker, import and copy are described in [sessions.md](sessions.md));
+  when a session is active, `/model`, `/thinking` and `/login` also record a model/thinking change entry in
+  the session's active branch and `/name` records `session_info` (see "Session-level model and thinking");
+  `/quit` (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session;
+  `/settings`, `/login` and `/logout` work in the fullscreen mode only (line mode prints a hint);
+  `/resume` is a fullscreen session picker (line mode prints the session list and a hint);
+  `/model` and `/thinking` with an argument, `/session`, `/name`, `/export`, `/import`, `/copy`, `/hotkeys` and `/tree` work
+  in both modes (in line mode as text; `/tree` prints the tree and a hint about the fullscreen TUI), and
+  `/model`/`/thinking` without an argument print the current value in
+  line mode; while a turn runs, input stays available
+  in `queue` mode (messages are queued and started automatically as the next turns) or `steer` mode (sent to
+  the running agent turn), Ctrl+Enter toggles the mode; colors only on a real TTY without
+  `NO_COLOR`; the first message of a new session creates a manual task. Keys, flags and environment
+  variables of the fullscreen mode are described in the "Fullscreen TUI (pi-style)" section below.
+
+### Fullscreen TUI (pi-style)
+Enabled automatically on a real terminal (alt-screen, raw mode, hidden cursor, bracketed paste); pipes, files
+and tests keep the line-based mode.
+- **Mode and theme**: `--line` or `ARES_TUI=line` selects the line-based mode, `ARES_TUI=full|auto` allows the
+  fullscreen one (unknown values are treated as `auto`); `--theme dark|light|mono` or `ARES_THEME` (`dark` by
+  default), a non-empty `NO_COLOR` forces `mono`; truecolor when `COLORTERM` contains `truecolor`/`24bit`,
+  otherwise the 256-color palette.
+- **Screen**: header (`ARES v<version> · provider/model · workspace · session`), scrollable transcript,
+  suggestion popup, editor frame with the `› ` prompt, footer with key hints/command description and the last
+  action status; frames are written as a synchronized update (`ESC[?2026h/l`), only changed rows are redrawn,
+  a full redraw happens on resize and on Ctrl+L. The window size is polled at most every 400 ms (on Unix
+  that is a fork+exec of `stty`), and on a short terminal the editor and the suggestion popup shrink so the
+  frame fits the window height: the most compact frame is 6 rows (header, a transcript row, the editor frame
+  with its two borders and an input row, and the footer), so a window of 6 rows or more always fits, while a
+  lower window clips the frame.
+- **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
+  Up/Down select, Tab or Enter accept (Enter with an open popup does not send the message), Esc closes; `/use`
+  suggests session ids, `/knowledge` suggests note ids; the footer shows the selected command description.
+- **`@file` references with autocomplete**: typing `@` at the start of a word (anywhere in the text, including
+  multiline input) opens a popup with files from the workspaces: the explicit runtime workspace
+  (`--workspace`/`ARES_WORKSPACE`) first, then the session's effective workspaces (deduplicated; with no
+  roots — the runtime workspace, and if that is empty — the ARES root). Files from the first root are shown as relative
+  forward-slash paths, files from other roots as absolute forward-slash paths; `.git`, `node_modules`,
+  symlinks/non-regular files and paths containing spaces or control characters are skipped; up to 2000 files
+  are collected (the list is
+  cached per root set for about 3 s) and up to 100 are shown. Typing refines the list with a case-insensitive
+  fuzzy filter (prefix match first, then subsequence, shorter and lexicographically earlier paths first);
+  Up/Down select, Enter/Tab inserts `@<path> ` (replacing the whole `@…` token, including the part after the
+  cursor; the inserted text passes through input sanitization and the cursor moves to the end of the editor
+  text), Esc closes. A single-line text starting with `/` gives priority to commands (`/use @ma` is a command
+  argument, not a file); in multiline input `@` works. Tokens like `user@host` do not open the popup; the
+  line-based TUI has no popup. `@path` is plain message text visible to the agent (it opens the file with
+  its tools).
+- **`!<command>` shell mode**: `!` at the start of the entered line runs a shell command in the default
+  workspace (the runtime workspace, else the ARES root) with the same shell convention as `shell_exec`
+  (Windows — PowerShell with UTF-8 output, otherwise `sh -c`), without an LLM turn; timeout 60 s, output
+  (stdout+stderr) is truncated to ~8000 chars and secrets are redacted (`security.Redact`); on failure an
+  "exit code: N" line is shown (or "none (timeout or start error)"), and an empty successful output shows
+  "(no output)"; a non-zero exit with no output prints only the "exit code: N" line, and a canceled command
+  with no output shows a localized "canceled". The transcript gets a `$ <command>` block and the result, and when a session is active the
+  result is appended to its active branch as a user message `$ <command>\n\n<output>` — later LLM turns see
+  it; no session is created (without a session the result is only displayed). While a turn or a `!` command
+  is running, input stays busy (the busy status); in the fullscreen TUI `!` runs asynchronously (spinner) and
+  Esc cancels the running command; in line mode it is synchronous and prints `$ <command>` (the line is
+  sanitized) and the result.
+  `\!text` sends a normal message starting with `!`; a bare `!` shows the usage hint.
+- **Keys**: Enter send · Shift+Enter newline (Ctrl+J in terminals without enhanced input) ·
+  Ctrl+Enter toggles the message-submission mode while a turn runs ("queue" / "steer"; the current mode
+  and status are shown in the footer) · Tab complete · Esc close popup / cancel turn ·
+  double Esc (two Esc within 500 ms while idle, with an empty editor and no open popup/dialog) — open the
+  session tree dialog (same as `/tree`; an Esc that closed a popup or canceled a running turn resets the
+  timer, an Esc inside a dialog is handled by the dialog; with a non-empty editor or while a turn runs a
+  double Esc opens nothing) · Ctrl+G — open the current text in the external editor (`$VISUAL`, else
+  `$EDITOR`; variable names are looked up case-insensitively as on Windows — first in the app env map, then
+  falling back to the process env): a temporary file `ares-msg-*.md` (removed afterwards), the terminal leaves the fullscreen
+  mode and re-enters with a full redraw; on exit the text is replaced with the edited content (multiline is
+  preserved, control characters are stripped via `sanitizeInput`, the cursor moves to the end), the status
+  is "message updated from external editor"; while a
+  turn or a `!` command runs the busy status is shown, dialogs ignore Ctrl+G; when neither `$VISUAL` nor
+  `$EDITOR` is set — the "set $VISUAL or $EDITOR…" error without leaving the fullscreen mode (the terminal
+  is not touched), on an editor failure — an error with the editor
+  name (no message content); the editor value is split by whitespace without quote handling (paths with
+  spaces are unsupported) ·
+  PgUp/PgDn scroll · arrows, Home/End move the cursor (Up/Down on the first/last row walk the input history) ·
+  Ctrl+A/Ctrl+E start/end of text · Ctrl+U clear · Ctrl+K delete to line end · Ctrl+W delete word ·
+  Ctrl+L redraw · Ctrl+C cancels a turn, else clears non-empty input, else asks to confirm the exit ·
+  Ctrl+D exit (also from an open dialog). Alt+Enter is not used (on Windows it opens the fullscreen terminal).
+- **Input while a turn runs (queue/steer)**: input is not blocked while the agent is working. In `queue`
+  mode ("queue", the default) a submitted message is queued as a user message and starts automatically as
+  the next turn after the current one finishes (also after cancel; messages that did not make it into the
+  finished turn are not lost and become the next turns). In `steer` mode ("steer") the message is injected
+  into the running agent turn: after the current assistant turn/tools the agent sees it and continues
+  (steering/follow-up semantics). Built-in slash commands (`/quit`, `/new`, `/compact`, etc.) typed while a
+  turn is running are not queued or steered as text: they show the "a turn is running" status and the input
+  stays in the editor; prompt templates and ordinary text are queued (`queue`) or steered (`steer`). During
+  `/compact` input stays busy: submitting shows the "a turn is running" status. The footer shows the current
+  mode and the number of queued messages.
+- **Mode setting**: `ARES_QUEUE_MODE` = `queue` (default) | `steer`; stored in the SQLite settings DB
+  (`~/.ares/ares.db`), the environment variable overrides the stored value; Ctrl+Enter toggles the mode
+  and persists it to the DB; an unknown value → `queue`.
+- **Terminal input**: on startup the fullscreen TUI enables enhanced key reporting (kitty keyboard protocol
+  disambiguate + xterm modifyOtherKeys) so Shift+Enter and Ctrl+Enter are distinguishable; terminals
+  without support silently ignore these sequences, and Enter/Ctrl+J remain. The key decoder reads the
+  terminal on demand (no background reading) and the next key is requested only after the current one is
+  handled, so while the external editor runs there is no pending `Read` on stdin and the editor gets stdin
+  entirely. Caveat: after a lone Esc the peek read stays in flight and belongs to the next key — safe for
+  the external editor because Ctrl+G is handled only after that read completed and the key was delivered.
+- **Dialogs**: modal windows over the frame (centered, `min(terminal − 4, 72)` wide, at most
+  `terminal − 2` rows; the rest of the frame stays visible); an open dialog captures all input. Filterable
+  list: typing filters (fuzzy over label and description), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter
+  selects, Esc cancels, an "N/M" counter and a "nothing found" row for an empty result. Input: a single-line
+  field, typing/pasting (paste is cleaned), Backspace/Delete, arrows, Home/End, Ctrl+A/E start/end,
+  Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete word, Enter accepts, Esc/Ctrl+C cancels; the masked
+  mode (API key) shows only `*`. Confirmation: two
+  buttons (`No` on the left, selected by default), Left/Right/Tab toggle, Enter confirms, Esc cancels, y/n
+  answers instantly. Help/note/project/session: PgUp/PgDn/arrows/Home/End scroll, Enter or Esc closes. Dialogs are
+  used by `/help`, `/sessions`, `/use` without an argument, `/knowledge` (list and search → note), `/projects`
+  (list → details), `/new` with an active session, `/fork` (pick a user message to copy the branch up to),
+  `/tree` (session tree: pick an entry → action menu),
+  `/resume` (session list → action menu: use, rename, delete),
+  `/settings` (list → nested lists and input fields), `/model` and `/thinking` (pickers), `/login` (provider
+  connect wizard), `/logout` (confirmation), `/session` and `/hotkeys` (info dialog), and Ctrl+C on an empty
+  editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
+- **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the turn while the app stays
+  alive; the assistant reply streams live from `assistant_delta` and is rendered with minimal markdown on
+  completion (headings, lists, code blocks, inline code, `**bold**`); the usage summary is printed after the
+  turn; slash commands and errors write into the transcript. `/compact [instructions]` compacts the current
+  session history; `/clone` copies the active branch into a new session.
+- **Output hygiene**: model text, tool results, events, notes and projects are sanitized before rendering —
+  only SGR sequences (theme colors) reach the frame; other escape sequences (screen clear, cursor movement,
+  OSC) are dropped and control characters become spaces; editor paste is cleaned the same way, so foreign
+  output can neither clear the screen nor move the cursor.
+
+### Session tree (`/tree`)
+- **Storage**: session JSONL is a tree of entries (`message`/`compaction`/`branch_summary`/`model_change`/
+  `thinking_level_change`/`session_info`) with
+  `id`/`parent_id`; the active branch is the chain from the session `leaf_id` to the root; the
+  `leaf_cleared` flag in the metadata distinguishes an explicitly cleared branch (`SetSessionLeaf(..., "")`:
+  empty history, the next message becomes a new root) from an old session without `leaf_id`, where the leaf
+  is still taken from the last entry. A `branch_summary` is stored as envelope `{type:"branch_summary", id, parent_id, timestamp, summary,
+  from_id}` (`from_id` is the leaf of the abandoned branch) and is projected into the model history as a
+  user message prefixed with `[Summary of abandoned branch]\n…` (earlier messages are kept, unlike
+  compaction). Setting-change entries are ordinary branch nodes and are ignored by the model projection
+  (no LLM messages), while `id`/`parent_id`, labels, `/fork` and `/clone` work for them like for any other
+  entry: `model_change` — `{type:"model_change", id, parent_id, timestamp, provider, model, base_url}`
+  (`AddModelChange`: provider only `openai`/`anthropic`, the model must be non-empty, `base_url` may be
+  empty); `thinking_level_change` — `{type:"thinking_level_change", id, parent_id, timestamp, level}`
+  (`AddThinkingLevelChange`: `low`/`medium`/`high` or empty = unset); `session_info` —
+  `{type:"session_info", id, parent_id, timestamp, name}` (`AddSessionInfo`: a non-empty name of at most
+  200 runes, which also updates the session `title`). All three entries are chained to the current leaf and
+  become the new leaf. `ActiveSessionSettings` returns the latest `model_change` and
+  `thinking_level_change` of the active branch (no entries — the session does not override anything).
+  Entry labels live in the session metadata (`labels`: entry id → label; up to 80 runes, an
+  empty label clears it); `/fork` and `/clone` copy labels of the copied entries only. Original entries
+  and branches are never removed from the file.
+- **Fullscreen TUI**: `/tree` opens a dialog listing all entries (DFS order, indentation by depth, `●` on
+  the active branch, kind/role with a preview, timestamp and `[label]`; timestamps are sanitized, made valid
+  UTF-8 and truncated to 19 runes). Actions for the selected entry:
+  "Switch here" (`SetSessionLeaf`); "Edit text and switch" (user messages only: the leaf switches to the
+  entry's parent, the text is sanitized (`sanitizeInput`) and goes into the editor, sending creates a new
+  branch); "Switch and summarize old
+  branch" (asynchronously, like `/compact`: `AgentSystem.SwitchBranch` summarizes the abandoned branch
+  entries after the common ancestor of the old and new leaf with the session role's LLM, RU/EN prompt,
+  usage is recorded in `<session>.usage.jsonl`, then the leaf switches and a `branch_summary` is added to
+  the new branch; on an LLM error the session stays unchanged, errors are localized per `ARES_LANG`,
+  cancellation works like `/compact`; for old sessions without `leaf_id` the old leaf is taken from the
+  last entry of the active branch);
+  "Set label…" (input dialog, empty clears the label). Switching to the same leaf is a no-op; when the
+  abandoned branch has no messages with content, no summary is created and the branch is just switched.
+  Previews of the new entry kinds: `model_change` — `provider/model` (kind label "model change"),
+  `thinking_level_change` — the level or "(unset)" (kind label "thinking level"), `session_info` — the name
+  (kind label "session info"); the preview is cut to 80 runes and sanitized like any other text.
+- **Line mode**: `/tree` prints the session tree as text — indentation by depth, `●` on the active branch,
+  kind/role with a preview (including `model_change`/`thinking_level_change`/`session_info`), timestamp
+  (sanitized and truncated) and `[label]` — and a hint that switching
+  branches, editing messages and labels are available in the fullscreen TUI.
+
+
+### Settings, models and provider connect
+Menu commands write changes to the SQLite settings DB `~/.ares/ares.db` and apply them live:
+`Runtime.PersistSettings` first validates the new config and roles on the merged environment (process env
+wins over `r.Env`; `r.Env` fills the gaps), then updates the process environment (rolling it back on error)
+and writes the DB in one transaction, and only then reassigns `Config`/`Roles`/`Primary` — the header and
+the following turns immediately use the new provider/model/base URL/timeout/limits. The exception is the UI
+language: TUI labels change after a restart.
+Primary role override warning: the menu writes global `ARES_*` keys, while a role resolves with the
+precedence per-role env (`ARES_<ROLE>_*`) > `roles.json` > global settings. If the primary role still
+resolves a different value (model, provider, base URL, reasoning effort, `llm_timeout`), a localized
+"primary role override active: …" warning with the role's effective value is appended to the command status
+(`/model`, `/thinking`, `/login`, base URL and timeout in `/settings`; URL credentials are masked). URLs and
+credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TUI errors (plus `/model` and
+`/export` errors in line mode) additionally mask URLs (`MaskURLs`).
+- **`/settings`** (fullscreen mode): settings menu; Esc closes the menu, every item returns to the menu.
+  Items and what they persist:
+  - "Provider connection" — the `/login` wizard (see below);
+  - "Model" — the `/model` picker;
+  - "Thinking (reasoning effort)" — the `/thinking` picker;
+  - "Base URL" — URL input: an empty value deletes `ARES_BASE_URL` (reset to the default); otherwise the
+    value is parsed as a URL (`http`/`https` scheme and a non-empty host; `https://` without a host is
+    rejected — an error in the transcript, the setting stays unchanged and the menu reopens), a trailing `/`
+    is stripped; the current URL is shown masked in the list and in the input field, and an unchanged masked
+    value keeps the original raw URL;
+  - "API key" — masked input (`*`): an empty value (Enter) keeps the current key, `-` deletes both
+    `AI_API_KEY`/`ARES_API_KEY`, any other value goes to `AI_API_KEY` and deletes the `ARES_API_KEY` alias;
+  - "Language" — English/Русский → `ARES_LANG` (labels change after a restart);
+  - "LLM timeout" — a positive integer, seconds → `ARES_LLM_TIMEOUT`;
+  - "Context window" → `ARES_CONTEXT_WINDOW`, "Compaction reserve" → `ARES_COMPACT_RESERVE`,
+    "Compaction keep tokens" → `ARES_COMPACT_KEEP_TOKENS` (positive integers; an invalid value shows an error
+    in the transcript and returns to the menu);
+  - "Queue mode" — queue/steer → `ARES_QUEUE_MODE` (the mode changes immediately).
+- **`/model [provider/model]`**: without an argument (fullscreen mode) — a picker: models of all providers
+  in the loaded list (built-in presets + `models.json`, see [config.md](config.md); the current model is marked "current",
+  the default model is marked "default"), a row for the
+  current model when it is not in those lists, and "custom…" (free-form id, prefilled with the current
+  provider's preset default model, else with the current model; only `ARES_MODEL` is saved, presets are not
+  parsed and the API key stays unchanged). Picker rows are generated only for providers with a non-empty
+  `baseUrl` and not `custom`: a `models.json` override of `custom` with `models` creates no picker rows —
+  use `/model <model>` or "custom…" for a model of the current provider; choosing a preset from the picker
+  refuses `custom`/a provider with an empty `baseUrl` (error, nothing changes). With an argument it applies
+  immediately (the rules work on the loaded list):
+  - if the whole argument matches a model of the current provider from the list (e.g. `openai/gpt-4o-mini`
+    under OpenRouter or a `models.json` provider model), only `ARES_MODEL` changes (provider and base URL
+    stay);
+  - otherwise `preset/model`, where `preset` is an id from the loaded list (case-insensitive) with a
+    non-empty base URL and not `custom`, switches `ARES_PROVIDER` (the provider API), `ARES_BASE_URL` and
+    `ARES_MODEL`; an empty model after `preset/` is an error and nothing changes;
+  - in all other cases the whole argument is a model id for the current provider (`ARES_MODEL`); so
+    `/model custom/foo` writes only `ARES_MODEL` and never an empty base URL.
+
+  If the selected provider (or the current provider from the list) has a non-empty `apiKey` from
+  `models.json`, the same `PersistSettings` transaction writes `AI_API_KEY` and deletes the `ARES_API_KEY`
+  alias; providers without `apiKey` and the "custom…" input leave the key unchanged. When a session is
+  active, the applied model (an argument or a picker
+  choice) is also recorded in the session's active branch as a `model_change` with the resolved primary-role
+  values (`Roles.PrimaryRole()`): provider, model and base URL — including the provider default base URL and a
+  role-level base URL from env/roles.json (a recording error is shown but does not roll back the global
+  setting). If
+  `models.json` fails to load, a localized error is shown and the menus work on built-in presets. In
+  line mode `/model <arg>` applies the same way (on the loaded list, with the same role
+  override warning and the `model_change` recording when a session is active, with the same resolved
+  primary-role values; a `models.json` load error is
+  printed and built-in presets are used), and `/model` without an
+  argument prints the current model.
+- **`/thinking [low|medium|high|off]`**: without an argument (fullscreen mode) — a picker "(unset) / low /
+  medium / high"; `low`/`medium`/`high` write `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (and the
+  "(unset)" item) delete the key; an unknown level is an error. In line mode `/thinking <arg>` applies the
+  same way and without an argument prints the current level. When a session is active, the applied level (an
+  empty one when unset) is also written to the active branch as a `thinking_level_change`.
+- **`/login [provider]`** (fullscreen mode): quick provider connect using the presets in
+  `internal/providers` and providers from `models.json` (see [config.md](config.md); presets and `models.json` are lookup
+  data only — endpoint, key hint, model list — not a live catalog):
+
+  | id | API | Base URL | Models in the list | Key step |
+  |----|-----|----------|--------------------|----------|
+  | `deepseek` | openai | `https://api.deepseek.com` | deepseek-flash, deepseek-chat, deepseek-reasoner | required (https://platform.deepseek.com/api_keys) |
+  | `openai` | openai | `https://api.openai.com/v1` | gpt-4o-mini (fast), gpt-4o, gpt-4.1-mini, gpt-4.1, o4-mini (reasoning), o3 (reasoning) | required (https://platform.openai.com/api-keys) |
+  | `anthropic` | anthropic | `https://api.anthropic.com` | claude-sonnet-4-5, claude-haiku-4-5, claude-opus-4-1 | required (https://console.anthropic.com/settings/keys) |
+  | `openrouter` | openai | `https://openrouter.ai/api/v1` | openai/gpt-4o-mini, anthropic/claude-sonnet-4.5, deepseek/deepseek-chat, google/gemini-2.5-flash | required (https://openrouter.ai/keys) |
+  | `google` | openai | `https://generativelanguage.googleapis.com/v1beta/openai` | gemini-2.5-flash, gemini-2.5-pro (smart), gemini-2.5-flash-lite (fast) | required (https://aistudio.google.com/apikey) |
+  | `groq` | openai | `https://api.groq.com/openai/v1` | llama-3.3-70b-versatile, llama-3.1-8b-instant (fast), deepseek-r1-distill-llama-70b (reasoning) | required (https://console.groq.com/keys) |
+  | `mistral` | openai | `https://api.mistral.ai/v1` | mistral-large-latest, mistral-small-latest (fast), codestral-latest (code) | required (https://console.mistral.ai/api-keys) |
+  | `xai` | openai | `https://api.x.ai/v1` | grok-3, grok-3-mini (fast), grok-4 | required (https://console.x.ai) |
+  | `ollama` | openai | `http://localhost:11434/v1` | llama3.2, qwen2.5-coder, mistral | skipped (no key needed) |
+  | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | skipped (no key needed) |
+  | `custom` | openai | typed in by hand | typed in by hand | skipped (no key needed) |
+
+  Wizard steps: provider (a list with the base URL and the key hint; or the provider straight from the
+  argument `/login deepseek`, an unknown id is an error) → API key (only for providers with `NeedsKey=true`:
+  deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, and `models.json` providers with
+  `needsKey: true` (the default); skipped for `ollama`/`lmstudio`/`custom` and `models.json` providers with
+  `needsKey: false`; masked input: Enter (empty) — the provider's `apiKey` from `models.json` when non-empty
+  (writes `AI_API_KEY` and deletes `ARES_API_KEY` in the same transaction), otherwise keeps the current key;
+  `-` clears both stored aliases; a value is a new key (`AI_API_KEY` and `ARES_API_KEY` deleted) and wins
+  over the provider key; if a key is required, the input is
+  empty, there is no provider `apiKey` and no key is configured — the "Connected" status gets the warning
+  "API key not set — requests may
+  fail") → Base URL (the field shows the masked current/preset URL; an unchanged value keeps the original
+  URL; empty keeps the preset URL, required for `custom`; validated by URL parsing: `http`/`https` scheme
+  and a non-empty host, `https://` without a host is rejected, otherwise an error and the step repeats; a
+  trailing `/` is stripped) → model (the preset model list with the default marked "default" + "custom…"
+  with an id input prefilled with the default model; for `custom` an id is required). At the end everything
+  is written in one transaction: `ARES_PROVIDER` = the preset API, `ARES_BASE_URL`, `ARES_MODEL`; the key — a
+  value → `AI_API_KEY` and `ARES_API_KEY` deleted, `-` → both keys deleted, Enter → the provider's `apiKey`
+  from `models.json` (if non-empty) or unchanged; for a `needsKey: false` provider the key step is skipped,
+  but a non-empty provider `apiKey` from `models.json` is still applied at the end. The "Connected"
+  status also gets the role override warning when there is one. When a session is active, a `model_change`
+  with the applied provider, model and base URL is written to its active branch. Esc on any step cancels the
+  whole wizard. If `models.json` fails to load, a localized error is shown and the wizard works on built-in
+  presets. In line mode `/login` prints a hint that the command needs the fullscreen TUI.
+- **`/logout`** (fullscreen mode): confirmation (`No` by default) and deletion of both `AI_API_KEY` and
+  `ARES_API_KEY`; provider, model and base URL stay. In line mode — a hint.
+- **`/session`**: current session details — id, title, role, project, task, explicit and effective
+  workspaces (with lists), message count, usage (LLM calls, prompt/completion/total tokens, duration). When
+  the active branch overrides the model or thinking, "session model: provider/model · base URL" (URL masked)
+  and "session thinking: <level>" (or "(unset)") lines are added. An
+  info dialog in fullscreen mode, text in line mode; without an active session — a message.
+- **`/name [title]`**: without an argument shows the current session title; with an argument it redacts
+  secrets (`security.Redact`) and truncates the title to 200 runes, then renames the session (the title in
+  the session metadata) and appends a `session_info` entry with that name to the active branch; a name that
+  is empty after cleaning is an error without renaming. Works in both TUI modes.
+- **`/export [path]`**: exports the current session. The default directory is the session's first effective
+  workspace when the runtime workspace was not given explicitly (`--workspace`/`ARES_WORKSPACE`), otherwise
+  the runtime workspace; the default file is `<dir>/<session id>.html`. When the path extension is `.jsonl`
+  (case-insensitive) — JSONL: the first line is the session header (`type: "session"`, id, title, role,
+  project, workspaces, created_at), followed by the visible messages of the active branch (as the model sees
+  them, incl. the compaction summary); otherwise a standalone HTML file (dark theme, all data escaped). A
+  relative path resolves against the default directory, an absolute path is allowed only inside the
+  session's effective workspaces, the runtime workspace or the ARES root. The guard works on real paths:
+  symlinks/junctions are resolved component-wise (`RealpathOfNearestExisting`), the target must stay inside
+  a real root and must not land in the real data/knowledge dirs (`dataDir`/`knowledgeDir`); `.git` and
+  `.env*` segments are checked relative to the deepest matched root (so a workspace under ancestors like
+  `.env-backups`/`.gitlab-tools` can be exported). Parent dirs are created, the write is atomic; errors go to
+  the transcript (URLs masked). Works in both TUI modes. `/export x.jsonl` and `/import x.jsonl` round-trip
+  each other: header plus the visible messages of the active branch.
+- **`/hotkeys`**: keyboard shortcuts help (an info dialog in fullscreen mode, text in line mode), including
+  dialog and input-field keys, the `!<command>` shell mode (`\!` sends literal text), double Esc (open
+  the session tree dialog) and Ctrl+G (external editor `$VISUAL`/`$EDITOR`).

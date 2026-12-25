@@ -1,0 +1,178 @@
+# CLI, run flags and RPC mode
+
+Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [Web UI](web.md) · [Configuration](config.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
+
+- **Diagnostics, rebuild and Go SDK**: `ares doctor [--json]` (Go SDK with `found`/`suitable`/`required`,
+  git, masked config (JSON includes the settings DB path `settings_db`), roles, ARES sources, workspace,
+  data dirs, settings dir, settings DB path, integrations, version; exit 1
+  on critical problems: no suitable Go SDK/git/valid roles; missing sources are not critical — only a hint to
+  run `ares setup-src`). `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]`
+  downloads the Go SDK from go.dev/dl with SHA256 verification, safe zip/tar.gz extraction via a temp dir
+  (old install kept on failure), user PATH update on Windows without duplicates and instructions on
+  Unix/`--no-path`. Go is detected exactly as in `evolve.Check`/`go_sdk`/`evolution_setup`: the first
+  SUITABLE Go (PATH first, then standard locations incl. `~/.ares/go`), so after `ares setup-go` doctor no
+  longer stays red because of an older Go in PATH. The ARES sources for self-evolution live in
+  `~/.ares/src` (`ARES_SRC_DIR`; repository URL — `ARES_SRC_URL` → `ARES_GITHUB_REPO` → origin remote):
+  `ares setup-src [--dir <dir>]` clones them there via `git clone` (idempotent: an existing ARES
+  repository is left alone, a non-empty foreign dir is an error; the clone runs with `GIT_TERMINAL_PROMPT=0`
+  into a temp sibling dir and is renamed to the target only after the `module ares` check). The Go SDK is
+  installed into `~/.ares/go` by default (install dir — `ARES_GO_SDK_DIR` → `ARES_HOME` → `~/.ares`,
+  binary `<dir>/go/bin/go(.exe)`; the previous `%USERPROFILE%\sdk` and `~/.ares/sdk` are only detected as
+  legacy installations), and the required Go version comes from `go.mod`
+  (the `go X.Y` directive, e.g. `1.27`; when ARES runs from a binary outside the repository — from the
+  `go.mod` of the sources dir `~/.ares/src`): a suitable Go is never reinstalled, a found unsuitable one is
+  replaced by installing the required branch (reinstalling over an existing one requires `--force`). Tool
+  `evolution_setup({action:"status"|"install", component?})` checks rebuild readiness (`{ready, missing,
+  sources{...}, sdk{...}}`) and downloads what is missing (`component`: `sources` | `sdk` | `all`, default
+  `all`): `status` for all roles, `install` for orchestrator/worker/worker-very-smart (reviewer `status`
+  only) and only after explicit user consent. Tool `go_sdk({action:"status"|"install", version?})` manages
+  the Go SDK alone (`status` for all roles, `install` for the same roles, also after consent). The runtime
+  prompt block of all roles carries a rebuild readiness line (sources, Go SDK, required version) and, when
+  not ready, a rule to check readiness on the first evolution request and ask the user for permission to
+  download what is missing.
+
+- **JSON event stream and RPC**: `ares run --mode text|json` (`text` is the default; `json` writes turn
+  events to stdout as strict JSONL: a `session` line, events and, on failure, one terminal
+  `{"type":"error","role":...,"message":...}` record — including for early errors before/without any event;
+  diagnostics and the wizard go to stderr). `ares rpc [--workspace <dir>] [--project <name>]...
+  [--session <id>] [--model <m>] [--provider openai|anthropic]` is an RPC mode with JSONL commands
+  `prompt`, `abort`, `get_state`, `new_session`, `set_model`, `set_thinking_level`, `compact`, `get_messages`,
+  `clone`, `fork`, `shutdown` (see the "RPC mode (`ares rpc`)" section below; events are JSONL too; `abort`
+  responds after the current turn has actually stopped; `new_session` redacts secrets and length-limits the
+  title like the web UI; `get_state` returns `{session_id, title, model, provider, reasoning_effort,
+  workspace, is_streaming}`). The event
+  stream also includes `assistant_delta` (before the final `assistant_text`); everything else is unchanged.
+  `ares run` also has `--continue`, `--name <title>`, `--fork <id>` and `--no-session` (see the "Run flags:
+  `--continue`, `--name`, `--fork`, `--no-session`" section below).
+
+### Requirements
+- Go 1.27 for building/development (on this machine: `C:\Program Files\Go\bin`, may be missing from PATH).
+  The first build downloads the Go modules from `go.mod` (including `modernc.org/sqlite` and its indirect
+  dependencies) into the module cache; the user machine needs no third-party dependencies — the resulting
+  binary is portable, cgo-free and self-contained (the SQLite driver is pure Go).
+  On a fresh machine without Go: `ares setup-go` (or the `go_sdk`/`evolution_setup` tool, action `install`)
+  downloads and configures the Go SDK into `~/.ares/go` — the version from `go.mod` (SHA256 verified, added
+  to the user PATH; a terminal restart may be needed). ARES itself also needs the sources in `~/.ares/src`
+  for self-evolution (`ares setup-src` or the `evolution_setup` tool); `ares doctor` and role prompts report
+  rebuild readiness, and downloads happen only after user consent.
+- Windows PowerShell (primary platform) or any OS; the resulting `ares.exe` is a portable single binary; git
+  for self-update.
+- Network is needed only for real LLM calls, `web_fetch`, downloading the Go modules on the first build,
+  downloading the Go SDK (`ares setup-go` / `go_sdk`) and downloading the ARES sources (`ares setup-src` /
+  `evolution_setup`); tests run offline.
+
+### Build and run
+```powershell
+$env:Path = "C:\Program Files\Go\bin;$env:Path"
+go build ./...                                  # build all packages
+go vet ./... ; go test ./...                    # checks
+go run ./cmd/ares setup                         # LLM connection wizard (settings DB ~/.ares/ares.db)
+go run ./cmd/ares                               # TUI chat (or: ares tui)
+go run ./cmd/ares run "Check project status"    # headless run
+go run ./cmd/ares web                           # web UI: http://127.0.0.1:5887
+go run ./cmd/ares doctor                        # diagnostics (Go SDK, git, config, roles)
+go run ./cmd/ares setup-go                      # download/configure the Go SDK (~/.ares/go, version from go.mod)
+go run ./cmd/ares setup-src                     # clone the ARES sources into ~/.ares/src
+go run ./cmd/ares roles                         # roles: source, models, tools, delegation
+go run ./cmd/ares sessions list                 # search sessions by workspace/project/task
+go run ./cmd/ares favorites add C:\work\repo    # add a directory to favorites
+go run ./cmd/ares version                       # version/commit/Repository/Upstream
+go run ./cmd/ares --help
+
+powershell -File scripts/build.ps1              # → bin\ares.exe with version/provenance (version from git describe --tags)
+powershell -File scripts/release.ps1            # next release tag v0.0.0.N: create and push
+```
+`run` flags: `--session <id>`, `--continue`, `--fork <id>`, `--name <title>`, `--no-session`,
+`--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`, `--task-file <path>`, `--project <name>`
+(repeatable), `--mode text|json` (`text` is the default, `json` — events as a JSONL stream); flags with a
+value accept both `--flag value` and `--flag=value`. `ares rpc [--workspace <dir>] [--project <name>]...
+[--session <id>] [--model <m>] [--provider openai|anthropic]` is the JSONL RPC mode
+(`prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/
+`clone`/`fork`/`shutdown`; see the "RPC mode (`ares rpc`)" section below).
+Projects: `ares projects add|list|show|remove`.
+Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`,
+`ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
+[--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`,
+`ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
+`ares favorites add|remove|list [--json]`.
+TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>] [--line] [--theme dark|light|mono]`; web:
+`ares web [--port <n>] [--host <h>]` (default `127.0.0.1:5887`; local interface, no auth).
+
+### RPC mode (`ares rpc`)
+`ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]`
+keeps a long-lived JSONL protocol on stdin/stdout: a request is one JSON object per line
+(`{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}`),
+a reply is `{id?, type:"response", command, success, data?, error?}`; agent events are separate JSON lines.
+A new `AgentSystem` is created for every `prompt`, so `set_model`/`set_thinking_level` apply from the next
+turn. Commands:
+- `prompt {message}` — run a turn (the current session or a new one); while a streaming turn is running it
+  replies `busy`.
+- `abort {}` — cancel the current turn and reply after it has actually stopped.
+- `get_state {}` — `{session_id, title, model, provider, reasoning_effort, workspace, is_streaming}`
+  (the `reasoning_effort` field was added; not busy-checked).
+- `get_messages {session_id?}` — messages of the current (without `session_id`) or the given session:
+  `{session_id, messages}` (the visible active branch as the model sees it; `[]` when there are no messages);
+  no active session and no `session_id`, or an unknown session, is an error; allowed while streaming.
+- `new_session {title?}` — a new primary-role session with the initial workspace (the title is redacted and
+  limited to 200 runes, empty → "Новая сессия"/"New session" per `ARES_LANG`).
+- `set_model {provider?, model, base_url?}` — `model` is required (trimmed); `provider`, when given, must be
+  `openai`|`anthropic` (trimmed, case-insensitive; an empty string is an error); `base_url`, when given:
+  an empty string deletes `ARES_BASE_URL`, otherwise it must be a valid http(s) URL with a non-empty host
+  (trimmed, trailing `/` stripped). Persists via `PersistSettings` (`ARES_MODEL`; `ARES_PROVIDER`/
+  `ARES_BASE_URL` when given), omitted fields stay unchanged. The reply and the `model_change` entry (with an
+  active session — in its active branch) use the resolved primary-role configuration
+  (`Roles.PrimaryRole()`): `provider` and `base_url` come from it (so `provider=anthropic` without
+  `ARES_BASE_URL` gives `https://api.anthropic.com`, and a role-level base URL from env/roles.json is
+  respected), `model` is the requested trimmed model. Reply: `{provider, model, base_url, session_entry}`
+  (`base_url` masked), `session_entry=true` when the session entry was written, otherwise `false` (no active
+  session). If the session entry write fails after the settings were saved, the reply is
+  `success:false` with the error text (secrets masked); the global settings stay saved and are not rolled
+  back.
+- `set_thinking_level {level}` — `low|medium|high` (trimmed, case-insensitive) write `ARES_REASONING_EFFORT`;
+  `off`/`none`/`unset`/`""` (and an omitted `level`) delete the key; anything else is an error. Persists via
+  `PersistSettings`; with an active session it writes a `thinking_level_change` entry to the active branch
+  (an empty level when unset). Reply: `{level, session_entry}` (`level` normalized, `""` when unset; `false`
+  without an active session; on a session entry write failure — `success:false`, like `set_model`).
+- `compact {instructions?}` — synchronous compaction of the current session history (an active session is
+  required; `instructions` is optional, trimmed). Reply: `{summary, tokens_before, tokens_after,
+  removed_messages, kept_messages, first_kept_id}`.
+- `clone {}` — a copy of the current session (`CloneSession`: the whole active branch, title `<source>
+  (clone)`, no task/parent) becomes the new current session; reply `{session_id, title}`. An empty session
+  (no entries on the active branch) is a localized `rpc.error.emptySession` error (no raw storage error).
+- `fork {entry_id}` — the current session's branch up to `entry_id` (`ForkSession`: `entry_id` is required;
+  title `<source> (fork)`) becomes the new current session; reply `{session_id, title}`. An empty session is
+  `rpc.error.emptySession`, an `entry_id` not on the active branch is `rpc.error.entryNotFound` (localized
+  errors, no raw storage error).
+- `shutdown {}` — stop the current turn and terminate the process.
+
+While a streaming `prompt` turn is running, `set_model`, `set_thinking_level`, `compact`, `clone`, `fork` and
+`prompt` reply `busy` (argument and active-session validation runs before the busy check, so a malformed
+request may still get a validation error); `get_state`, `get_messages`, `abort` and `shutdown` are allowed.
+Command errors are redacted (`security.Redact`), URLs in replies are masked (`security.MaskURL`).
+
+### Run flags: `--continue`, `--name`, `--fork`, `--no-session`
+Additional `ares run` flags (flags with a value accept both `--flag value` and `--flag=value`). Flag conflicts
+are checked before `--name` value validation (e.g. `--name "" --session x` reports the conflict, not a value
+error):
+- `--continue` — continue the most recently updated primary-role session (the first matching one in
+  `ListSessions`); conflicts with `--session`; an error when there is no primary-role session. No new task is
+  created; the session's task is continued.
+- `--name <title>` — the title of a new session or clone (and of the new task): trimmed, an empty value is an
+  error, secrets redacted (`security.Redact`), cut to 200 runes; conflicts with `--session` and `--continue`,
+  works with `--fork` (sets the clone's title).
+- `--fork <session-id>` — clone a primary-role session (`CloneSession`, the whole active branch) and run the
+  turn in the clone with a new task (`--project` is attached to the clone's task; `--task-file` works; the
+  source session stays unchanged); the task text and `--task-file` are validated before cloning, so a failed
+  invocation (a missing/unreadable `--task-file`; an empty `--task-file` with no positional clarification →
+  error) creates no clone; an empty primary-role session (no
+  entries) is `cli.error.emptySession`; conflicts with `--session` and `--continue`; an unknown session or a
+  session of another role is an error.
+- `--no-session` — ephemeral run: no session, task, messages or usage are written to storage (an in-memory
+  session with an empty id and the primary role, empty history, no auto-compaction, message/usage writes
+  disabled, outcome `SessionID` empty; delegated subagents, if invoked, still create their child sessions in
+  storage with an empty `parent_session_id`). In text mode the banner shows `-` instead of the session id and
+  title, and no usage summary is printed; in `--mode json` the `session` line has an empty `id`/`title`/
+  `timestamp` and the primary role. Conflicts with `--session`, `--continue`, `--fork`, `--name`. An
+  empty/whitespace task text (including an empty `--task-file`) is `cli.error.taskRequired`.
+  `--no-session` creates no task, so `task_current`/task projects do not appear in the prompt.
+
