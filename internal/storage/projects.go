@@ -22,6 +22,7 @@ type Project struct {
 	Description string   `json:"description,omitempty"`
 	Paths       []string `json:"paths"`
 	VCS         string   `json:"vcs,omitempty"` // git | svn | unknown
+	Archived    bool     `json:"archived,omitempty"`
 	CreatedAt   string   `json:"created_at"`
 	UpdatedAt   string   `json:"updated_at"`
 }
@@ -38,24 +39,28 @@ func ValidateProjectName(name string) error {
 	return nil
 }
 
-func normalizeProjectPath(raw string) (string, error) {
+func normalizeExistingDir(raw, keyPrefix string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", storageErr("storage.project.pathEmpty")
+		return "", storageErr(keyPrefix + ".pathEmpty")
 	}
 	abs, err := filepath.Abs(raw)
 	if err != nil {
-		return "", storageErr("storage.project.pathAbs", raw, err)
+		return "", storageErr(keyPrefix+".pathAbs", raw, err)
 	}
 	abs = filepath.Clean(abs)
 	info, err := os.Stat(abs)
 	if err != nil {
-		return "", storageErr("storage.project.pathMissing", abs, err)
+		return "", storageErr(keyPrefix+".pathMissing", abs, err)
 	}
 	if !info.IsDir() {
-		return "", storageErr("storage.project.pathNotDir", abs)
+		return "", storageErr(keyPrefix+".pathNotDir", abs)
 	}
 	return abs, nil
+}
+
+func normalizeProjectPath(raw string) (string, error) {
+	return normalizeExistingDir(raw, "storage.project")
 }
 
 func detectVCS(paths []string) string {
@@ -215,7 +220,7 @@ func (s *Store) AddProject(project Project) (Project, error) {
 	return created, nil
 }
 
-// RemoveProject удаляет проект по имени. Задачи, ссылающиеся на него, не меняются (имя просто исчезает из реестра).
+// RemoveProject удаляет проект по имени. Проект, на который ссылаются сессии или задачи, не удаляется.
 func (s *Store) RemoveProject(name string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -223,17 +228,40 @@ func (s *Store) RemoveProject(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	kept := make([]Project, 0, len(projects))
-	removed := false
+	found := false
 	for _, p := range projects {
 		if p.Name == name {
-			removed = true
+			found = true
+			break
+		}
+	}
+	if !found {
+		return false, nil
+	}
+	sessions, err := s.readAllSessionsLocked()
+	if err != nil {
+		return false, err
+	}
+	for i := range sessions {
+		if sessionReferencesProject(&sessions[i], name) {
+			return false, storageErr("storage.project.inUse", name)
+		}
+	}
+	tasks, err := s.allTasksLocked()
+	if err != nil {
+		return false, err
+	}
+	for i := range tasks {
+		if containsString(tasks[i].Projects, name) {
+			return false, storageErr("storage.project.inUse", name)
+		}
+	}
+	kept := make([]Project, 0, len(projects))
+	for _, p := range projects {
+		if p.Name == name {
 			continue
 		}
 		kept = append(kept, p)
-	}
-	if !removed {
-		return false, nil
 	}
 	if err := s.saveProjectsLocked(kept); err != nil {
 		return false, err
@@ -241,21 +269,254 @@ func (s *Store) RemoveProject(name string) (bool, error) {
 	return true, nil
 }
 
-// projectsExistLocked проверяет, что все имена проектов есть в реестре; возвращает список отсутствующих.
-func (s *Store) projectsExistLocked(names []string) ([]string, error) {
+func sessionReferencesProject(session *Session, name string) bool {
+	return session.Project == name || containsString(session.Projects, name)
+}
+
+// RenameProject переименовывает проект и обновляет ссылки в сессиях и задачах.
+func (s *Store) RenameProject(oldName, newName string) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	newName = strings.TrimSpace(newName)
+	if err := ValidateProjectName(newName); err != nil {
+		return Project{}, err
+	}
 	projects, err := s.loadProjectsLocked()
 	if err != nil {
-		return nil, err
+		return Project{}, err
 	}
-	known := make(map[string]bool, len(projects))
+	idx := -1
+	for i := range projects {
+		if projects[i].Name == oldName {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return Project{}, storageErr("storage.project.notFound", oldName)
+	}
+	if oldName == newName {
+		return projects[idx], nil
+	}
 	for _, p := range projects {
-		known[p.Name] = true
+		if p.Name == newName {
+			return Project{}, storageErr("storage.project.exists", newName)
+		}
+	}
+	projects[idx].Name = newName
+	projects[idx].UpdatedAt = nowStamp()
+	updated := projects[idx]
+	sort.SliceStable(projects, func(i, j int) bool { return projects[i].Name < projects[j].Name })
+	if err := s.saveProjectsLocked(projects); err != nil {
+		return Project{}, err
+	}
+	sessions, err := s.readAllSessionsLocked()
+	if err != nil {
+		return Project{}, err
+	}
+	for i := range sessions {
+		session := sessions[i]
+		renamed, changed := replaceProjectName(session.Projects, oldName, newName)
+		if !changed {
+			continue
+		}
+		session.Projects = renamed
+		session.Project = ""
+		session.normalizeLinks()
+		if err := s.writeSessionLocked(session); err != nil {
+			return Project{}, err
+		}
+	}
+	tasks, err := s.allTasksLocked()
+	if err != nil {
+		return Project{}, err
+	}
+	for i := range tasks {
+		task := tasks[i]
+		renamed, changed := replaceProjectName(task.Projects, oldName, newName)
+		if !changed {
+			continue
+		}
+		task.Projects = renamed
+		if err := s.writeTaskLocked(task); err != nil {
+			return Project{}, err
+		}
+	}
+	return updated, nil
+}
+
+func replaceProjectName(names []string, oldName, newName string) ([]string, bool) {
+	if len(names) == 0 {
+		return names, false
+	}
+	out := make([]string, 0, len(names))
+	seen := map[string]bool{}
+	changed := false
+	for _, name := range names {
+		next := name
+		if name == oldName {
+			next = newName
+			changed = true
+		}
+		if seen[next] {
+			changed = true
+			continue
+		}
+		seen[next] = true
+		out = append(out, next)
+	}
+	if !changed {
+		return names, false
+	}
+	return out, true
+}
+
+// SetProjectDescription обновляет описание проекта.
+func (s *Store) SetProjectDescription(name, description string) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	projects, err := s.loadProjectsLocked()
+	if err != nil {
+		return Project{}, err
+	}
+	idx := -1
+	for i := range projects {
+		if projects[i].Name == name {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return Project{}, storageErr("storage.project.notFound", name)
+	}
+	projects[idx].Description = strings.TrimSpace(description)
+	projects[idx].UpdatedAt = nowStamp()
+	if err := s.saveProjectsLocked(projects); err != nil {
+		return Project{}, err
+	}
+	return projects[idx], nil
+}
+
+// SetProjectPaths заменяет пути проекта (нормализованные существующие каталоги) и пересчитывает VCS.
+func (s *Store) SetProjectPaths(name string, paths []string) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	projects, err := s.loadProjectsLocked()
+	if err != nil {
+		return Project{}, err
+	}
+	idx := -1
+	for i := range projects {
+		if projects[i].Name == name {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return Project{}, storageErr("storage.project.notFound", name)
+	}
+	if len(paths) == 0 {
+		return Project{}, storageErr("storage.project.pathsRequired")
+	}
+	normalized, err := normalizeProjectPaths(paths)
+	if err != nil {
+		return Project{}, err
+	}
+	projects[idx].Paths = normalized
+	projects[idx].VCS = detectVCS(normalized)
+	projects[idx].UpdatedAt = nowStamp()
+	if err := s.saveProjectsLocked(projects); err != nil {
+		return Project{}, err
+	}
+	return projects[idx], nil
+}
+
+// SetProjectArchived помечает проект архивным или возвращает его в активные.
+func (s *Store) SetProjectArchived(name string, archived bool) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	projects, err := s.loadProjectsLocked()
+	if err != nil {
+		return Project{}, err
+	}
+	idx := -1
+	for i := range projects {
+		if projects[i].Name == name {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return Project{}, storageErr("storage.project.notFound", name)
+	}
+	projects[idx].Archived = archived
+	projects[idx].UpdatedAt = nowStamp()
+	if err := s.saveProjectsLocked(projects); err != nil {
+		return Project{}, err
+	}
+	return projects[idx], nil
+}
+
+func normalizeProjectPaths(paths []string) ([]string, error) {
+	out := make([]string, 0, len(paths))
+	for _, raw := range paths {
+		abs, err := normalizeProjectPath(raw)
+		if err != nil {
+			return nil, err
+		}
+		duplicate := false
+		for _, existing := range out {
+			if sameProjectPath(existing, abs) {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			out = append(out, abs)
+		}
+	}
+	return out, nil
+}
+
+// validateProjectLinksLocked проверяет, что проекты существуют и активны,
+// если только имя уже не привязано (existing) — тогда архивный проект допустим.
+func (s *Store) validateProjectLinksLocked(names, existing []string) error {
+	projects, err := s.loadProjectsLocked()
+	if err != nil {
+		return err
+	}
+	byName := make(map[string]Project, len(projects))
+	for _, p := range projects {
+		byName[p.Name] = p
 	}
 	missing := []string{}
 	for _, name := range names {
-		if !known[name] {
+		if _, ok := byName[name]; !ok {
 			missing = append(missing, name)
 		}
 	}
-	return missing, nil
+	if len(missing) > 0 {
+		return storageErr("storage.task.unknownProjects", strings.Join(missing, ", "))
+	}
+	for _, name := range names {
+		if byName[name].Archived && !containsString(existing, name) {
+			return storageErr("storage.project.archived", name)
+		}
+	}
+	return nil
+}
+
+// normalizeNameList обрезает пробелы и убирает дубли, сохраняя порядок.
+func normalizeNameList(names []string) []string {
+	out := make([]string, 0, len(names))
+	seen := map[string]bool{}
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
 }

@@ -673,6 +673,10 @@ func resolveWorkspace(flagValue string, env map[string]string) (string, error) {
 }
 func formatProjectCLI(p storage.Project, full bool) string {
 	ru := i18n.Normalize(i18n.Lang()) == i18n.LangRU
+	name := p.Name
+	if p.Archived {
+		name = i18n.T(i18n.Lang(), "projects.archivedTag", p.Name)
+	}
 	desc := strings.TrimSpace(p.Description)
 	if !full {
 		parts := []string{}
@@ -689,10 +693,10 @@ func formatProjectCLI(p storage.Project, full bool) string {
 			vcs = "unknown"
 		}
 		parts = append(parts, "vcs: "+vcs)
-		return fmt.Sprintf("- %s: %s", p.Name, strings.Join(parts, " | "))
+		return fmt.Sprintf("- %s: %s", name, strings.Join(parts, " | "))
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n", p.Name)
+	fmt.Fprintf(&b, "%s\n", name)
 	if ru {
 		if desc != "" {
 			fmt.Fprintf(&b, "описание: %s\n", desc)

@@ -7,8 +7,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   no authentication; `--tools`/`--session-dir`/`--models` behave as in [cli-rpc.md](cli-rpc.md), "Extra
   flags"). Embedded SPA (`//go:embed`, no CDN, dark
   responsive theme, en/ru): session list with search (a sidebar field, 250 ms input debounce, request
-  `GET /api/sessions?q=<text>`), session rows show the title, `role · id` and links (project, task id,
-  workspaces count), session select/create, chat with SSE events (live `assistant_delta`, the final
+  `GET /api/sessions?q=<text>`), session rows show the title, `role · id` and links (joined `s.projects`
+  with a fallback to `s.project`, task id, workspaces count), session select/create, chat with SSE events (live `assistant_delta`, the final
   `assistant_text` replaces the accumulated text), read-only Knowledge and Projects panels. The composer has
   an attach button (`#attach` + a hidden multiple file input accepting `image/png`, `image/jpeg`,
   `image/gif`, `image/webp`) and attachment chips (`#attachments`: file name, "Remove" button, at most 4
@@ -59,9 +59,13 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `omitempty`); the full data stays in storage and in the LLM history and is re-sent on later turns, while
   messages without images are returned unchanged. `GET /api/sessions` supports
   `?workspace=&project=&task=&role=&q=`: `q` is a case-insensitive substring search over the session title,
-  id, project and `task_id`, and the linked task's title/`source_ref`/`source` (AND with the other filters;
-  an empty/whitespace `q` is ignored; an empty result is `[]`; session fields `workspaces`/`project`, session
-  detail returns `task`, `effective_projects`, `effective_workspaces`). `PATCH /api/sessions/:id` accepts
+  id, the legacy `project` and every name in `projects`, `task_id`, and the linked task's
+  title/`source_ref`/`source` (AND with the other filters;
+  an empty/whitespace `q` is ignored; an empty result is `[]`; `?project=` matches effective projects —
+  session projects plus task projects; session objects carry `workspaces`, `workspace_names`, `projects`
+  and the legacy `project` mirror (first name), session
+  detail returns `task`, `effective_projects`, `effective_workspaces`). `GET /api/projects` returns all
+  registered projects including archived ones (`archived: true`). `PATCH /api/sessions/:id` accepts
   `{title}` and returns `{session}`: trim, an empty/whitespace title → 400,
   secrets redacted (`security.Redact`), cut to 200 runes, bad JSON → 400, unknown session → 404, a body over
   1 MB → 413; only the title and `updated_at` change, messages/entries are preserved. A wrong method → 405

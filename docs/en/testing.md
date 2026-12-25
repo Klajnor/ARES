@@ -131,7 +131,10 @@ task API, ru localization, real server on ephemeral port with graceful shutdown;
 PATCH trims title, redacts secrets + 200-rune limit, preserves messages, bad JSON → 400, empty/whitespace
 title → 400 `web.error.titleRequired` (EN/RU), unknown → 404 (localized), >1 MB → 413;
 `TestSessionsSearchQuery` — `q` by title/ID/project/task fields case-insensitively, AND with `project`/`task`,
-whitespace `q` ignored, no match → `[]`; `TestSettingsGetAPI` — provider/model/base_url masked/effort/primary,
+whitespace `q` ignored, no match → `[]`; `TestSessionsMultipleProjectsAndWorkspaceNamesAPI` — session JSON
+carries `projects`/`workspace_names` (+ legacy `project` mirror), `?q=` matches any linked project,
+`?project=` matches effective projects, `/api/projects` includes archived projects (`archived: true`), SPA
+session row shows joined `s.projects`; `TestSettingsGetAPI` — provider/model/base_url masked/effort/primary,
 `preset_id` empty for an unmatched base URL, picker list fields, no `custom`/empty base URL, `has_key` +
 masked URL + no API key leak with `models.json`, invalid `models.json` → 200 + built-in presets +
 `models_error` with redacted secret; `TestSettingsPresetID` — `preset_id` resolved via `MatchIn` over the
@@ -356,6 +359,18 @@ title/rename/delete texts reused by `/sessions` and `/session`), `tui.resume.act
 `tui.resume.rename.prompt`/`delete.question`/`deleted`/`lineHint` (now points to `/sessions`), `tui.cmdMoved`,
 `tui.import.usage`/`noWorkspace`/`done`/`doneOtherRole`, `tui.copy.noSession`/`empty`/`done`/`noUtility`/`failed`,
 `storage.session.importHeader`/`importRead`/`importEncode`; `term/isatty_test.go` (`IsTerminal(/dev/null)`/nil/closed = false);
+projects registry management (`internal/storage/projects_manage_test.go`): `TestProjectRenameUpdatesReferences`
+(session `projects`/legacy `project` and task refs rewritten), `TestProjectDescriptionPathsArchive`
+(description/paths updates with VCS recomputed, archive/restore), `TestRemoveProjectInUseGuard`
+(`storage.project.inUse`), `TestArchivedProjectLinkRules` (archived rejected for new links, existing link
+kept); named workspaces (`internal/storage/workspaces_test.go`): `TestWorkspacesCRUDAndValidation`,
+`TestWorkspaceRenameArchiveAndSessionLinks`, `TestEffectiveWorkspacesWithNamedSpacesAndNamedProjects`
+(explicit → named → project order, dedup), `TestLegacySessionProjectJSONAndImportMultiLinks`; CLI sessions:
+`TestCLISessionsMultiProjectsAndWorkspaceNames` (repeatable additive `--project` and `--workspace-name`,
+atomic validation, archived rejection, JSON/text `projects`/`workspace_names`, `projects remove` in-use
+refusal); projects/tasks tools: `internal/tools/builtin/projects_test.go`
+`TestArchivedProjectsMarkersAndTaskLinks` (`projects_list`/`project_get` show `(archived)`,
+`task_set_projects` rejects an archived project for new links, keeps an existing archived link updatable);
 session links/workspaces (`storage` links: favorites add/remove/list/idempotency/
 corruption, session workspaces add/remove/set incl. removed flag, project/task/tracker links incl. reuse,
 detach/relink removing the session from the old task's `session_ids` while keeping the task,
@@ -572,8 +587,8 @@ create a fresh active session, and the next message goes to it),
 Link tracker task…, Clone, Fork…, Export, Copy last answer, Compact; no-session errors),
 `TestLineModeSessionSubcommands` (line `/session` `details`/`name`/`task`/`clone`/`fork` (hint)/
 `compact`/`export`/`copy` output, the clone switches the active session),
-`TestLineModeProjectListAndWorkspaceFavorites` (line `/project` prints projects + usage, `/workspace
-favorite add|rm|list`, `/workspace` prints workspaces + favorites),
+`TestLineModeProjectListAndWorkspaceFavorites` (line `/project` prints the `[x]`/`[ ]` list + usage,
+`/workspace favorite add|rm|list`, `/workspace` prints workspaces + favorites),
 `TestFullscreenWorkspaceFavorites` (`/workspace favorite add` works without a session, `favorite` opens the
 Favorites info dialog, `/workspace` info includes favorites, `favorites rm` alias, repeated `rm` → "not in
 favorites", missing path → `tui.favorite.usage`, `bogus` → `tui.workspace.usage`),
@@ -582,6 +597,19 @@ API key"; choosing it opens the Logout confirmation with default No; confirming 
 from the DB and sets the status "API key removed"),
 `TestFullscreenMovedHintRussian` (a moved command (`clone`) prints the localized RU `tui.cmdMoved` hint in
 the fullscreen TUI).
+TUI projects/workspaces managers and link commands (`internal/interfaces/tui/projects_workspaces_test.go`):
+`TestSettingsProjectsManager` (add project: name → `;`-separated paths → description, edit description,
+paths add/remove, rename, archive, archived list → restore, Back returns to settings),
+`TestSettingsWorkspacesManager` (add workspace: name → path prefilled with the runtime workspace, change
+path, rename, archive, restore), `TestProjectEmptyHint` (no active projects → hint points to `/settings`),
+`TestProjectToggleAndArgs` (toggle picker `[x]`/`[ ]` over active + linked archived projects, `(archived)`
+description, toggling reopens the picker, "Detach all", args `list`/`<name>`/`rm <name>`/`none`, several
+projects linked, archived rejected for new links), `TestWorkspaceToggleAndArgs` (named workspaces toggle
+picker + "Add directory…", "Detach all", "Details", `add`/`rm <name|dir>` name-or-dir logic, archived
+rejection, favorites unchanged), `TestLineModeProjectsWorkspaces` (line `/project` list/args, line
+`/workspace add|rm <name|dir>`, `/workspace list` with named workspaces, `/session project|workspace`
+args), `TestExportJSONLProjectsWorkspacesHeader` (JSONL export header has `projects` + `workspace_names`
+and the legacy `project`/`workspaces` fields), `TestProjectsWorkspacesRussian` (RU labels/statuses).
 TUI instant commands (`internal/interfaces/tui/instant_commands_test.go`): `TestImmediateCommandFlags`
 (`Immediate: true` exactly on the 10 dialog/menu/info commands — help, sessions, session, tree, project,
 workspace, knowledge, model, thinking, settings; non-immediate: `quit` (side-effect/exit), prompt templates

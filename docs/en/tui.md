@@ -19,21 +19,34 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   starts a fresh active session, line mode creates and prints it; `/sessions import <path>` imports a
   session from a JSONL export, bare `import` prints the usage), `/session
   [details|name|project|workspace|task|clone|fork|compact|export|copy]` (session details and management:
-  without an argument in fullscreen — the management menu Details, Rename…, Set project…, Add
+  without an argument in fullscreen — the management menu Details, Rename…, Projects…, Add
   workspace…, Remove workspace…, Link tracker task…, Clone, Fork…, Compact, Export, Copy last answer,
   Close; in line mode — the current session details and the usage hint; subcommands in both modes:
-  `name [title]`, `project <name|none>`, `workspace add|rm <dir>`, `task <source> <ref> [title...]|none`,
-  `clone`, `fork`, `compact [instructions]`, `export [path]`, `copy`; `/session fork` opens the
+  `name [title]`, `project [list | <name> | rm <name> | none]`, `workspace add|rm <name|dir>`, `task
+  <source> <ref> [title...]|none`,
+  `clone`, `fork`, `compact [instructions]`, `export [path]`, `copy`; `/session project` adds a project to
+  the session (several projects are allowed; `rm <name>` removes one, `none` detaches all; in fullscreen no
+  argument opens the toggle picker, and the session menu's "Projects…" opens the same picker), `/session
+  workspace add|rm` attaches/detaches a named workspace or a raw directory; `/session fork` opens the
   message-picker in fullscreen and prints a fullscreen-only hint in line mode), `/tree` (fullscreen:
   session tree dialog — switch the active branch, edit a message, switch with a summary of the abandoned
-  branch, labels; line mode: prints the tree with a hint), `/project [name|none]` (without an argument
-  fullscreen shows the project picker with a detach row, line mode prints the project list and usage; with
-  an argument it attaches/detaches the session project), `/workspace [add|rm <dir>] | favorite
-  add|rm|list` (no argument or `list`: fullscreen info dialog with session workspaces and favorites, line
-  mode prints both; `add`/`rm <dir>` change session workspaces; `favorite add|rm|list` manages favorite
-  directories and needs no active session), `/knowledge [query]`, `/model [provider/model]`,
+  branch, labels; line mode: prints the tree with a hint), `/project [list | <name> | rm <name> | none]`
+  (without an argument in fullscreen — a toggle picker over active projects plus linked archived ones:
+  `[x]`/`[ ] name` with a VCS/paths description and an `(archived)` suffix, selecting toggles the link and
+  reopens the picker, plus "Detach all" and "Close" rows; the empty hint points to `/settings`; line mode
+  prints the `[x]`/`[ ]` list and the usage; `list` shows the linked/effective project info; `<name>` adds a
+  project, `rm <name>` removes one, `none`/`-` detaches all; archived projects are hidden from the picker
+  unless already linked and cannot be newly linked), `/workspace [list | add <name|dir> | rm <name|dir>] |
+  favorite add|rm|list` (without an argument in fullscreen — a toggle picker over named workspaces (active
+  plus linked archived, `[x]`/`[ ] name` with the path and an `(archived)` suffix) with "Add directory…",
+  "Detach all", "Details" and "Close" rows; `list`/details show explicit session directories, linked
+  workspace names, effective workspaces and favorites (info dialog in fullscreen, text in line mode);
+  `add <name|dir>` links a registry workspace by name (if it exists) or attaches a raw directory;
+  `rm <name|dir>` detaches a linked named workspace or a raw directory; `favorite add|rm|list` manages
+  favorite directories and needs no active session), `/knowledge [query]`, `/model [provider/model]`,
   `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/settings` (fullscreen settings menu incl. the
-  "Provider connection" wizard and "Log out (delete API key)"; line mode prints a hint), `/quit` (`exit`
+  "Provider connection" wizard, "Projects" and "Workspaces" registry managers, and "Log out (delete API
+  key)"; line mode prints a hint), `/quit` (`exit`
   alias; Ctrl+C/Ctrl+D) — details in the "Settings, models and provider connect" section below (session
   picker/management and import are described in [sessions.md](sessions.md)). The old commands `/new`,
   `/import`, `/use`, `/resume`, `/name`, `/task`, `/clone`, `/fork`, `/compact`, `/export`, `/copy`,
@@ -235,12 +248,16 @@ and tests keep the line-based mode.
   answers instantly. Help/note/project/session: PgUp/PgDn/arrows/Home/End scroll, Enter or Esc closes. Dialogs are
   used by `/help` (commands + keys info dialog), `/sessions` (session list → action menu: Use session,
   Rename…, Delete, Cancel; the New row → new-session confirmation), `/knowledge` (list and search → note),
-  `/project` (project list → details; the detach row), `/sessions new` with an active session, `/session
-  fork` (pick a user message to copy the branch up to), `/tree` (session tree: pick an entry → action
-  menu), `/settings` (list → nested lists and input fields; "Provider connection" is the provider connect
-  wizard; "Log out (delete API key)" is a confirmation), `/model` and `/thinking` (pickers), `/session`
-  (management menu without an argument, details info dialog; Rename…/Set project…/Add workspace…/Remove
-  workspace…/Link tracker task… sub-dialogs), and Ctrl+C on an empty
+  `/project` (toggle picker `[x]`/`[ ]` → reopens after each toggle), `/workspace` (named workspaces toggle
+  picker + "Add directory…", "Detach all", "Details", "Close"), `/sessions new` with an active session,
+  `/session fork` (pick a user message to copy the branch up to), `/tree` (session tree: pick an entry →
+  action menu), `/settings` (list → nested lists and input fields; "Provider connection" is the provider
+  connect wizard; "Projects" / "Workspaces" open the registry managers: lists, add/edit paths prompts,
+  rename/description inputs, archive/restore apply immediately without confirm dialogs; "Log out (delete
+  API key)" is a confirmation),
+  `/model` and `/thinking` (pickers), `/session` (management menu without an argument, details info dialog;
+  Rename…/Projects… (the project toggle picker)/Add workspace…/Remove workspace…/Link tracker task…
+  sub-dialogs), and Ctrl+C on an empty
   editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
 - **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the turn while the app stays
   alive; the assistant reply streams live from `assistant_delta` and is rendered with minimal markdown on
@@ -317,6 +334,9 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
 - **`/settings`** (fullscreen mode): settings menu; Esc closes the menu, every item returns to the menu.
   Items and what they persist:
   - "Provider connection" — the provider connect wizard (the old `/login`; see below);
+  - "Projects" — the projects registry manager (description `%d active, %d archived`, see below);
+  - "Workspaces" — the named workspaces registry manager (description `%d active, %d archived`, see
+    below);
   - "Model" — the `/model` picker;
   - "Thinking (reasoning effort)" — the `/thinking` picker;
   - "Base URL" — URL input: an empty value deletes `ARES_BASE_URL` (reset to the default); otherwise the
@@ -334,6 +354,21 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   - "Queue mode" — queue/steer → `ARES_QUEUE_MODE` (the mode changes immediately);
   - "Log out (delete API key)" — confirmation (`No` by default) and deletion of both `AI_API_KEY` and
     `ARES_API_KEY`; provider, model and base URL stay (the old `/logout`).
+- **Projects and Workspaces managers** (`/settings` → "Projects" / "Workspaces", fullscreen mode; replace
+  delete with archive):
+  - "Projects": a list of active projects (`name` + VCS/paths description), "＋ Add project…" (three
+    prompts: name → folders separated by `;` (existing directories, at least one; VCS is recomputed) →
+    description (optional)), "Archived (N)…" and "Back". Selecting an active project opens its actions:
+    "Edit description…", "Paths…" (list of current folders — selecting one removes it; "Add path…" adds
+    another existing directory), "Rename…" (updates session and task references), "Archive" (hides from the
+    active list; existing links keep working), "Back". The archived list offers "Restore" / "Back". There
+    is no delete action — used projects cannot be removed, archive instead. Esc/Back/Esc return to the
+    settings menu; every successful change shows a status line and reopens the manager.
+  - "Workspaces": a list of active named workspaces (`name` + path), "＋ Add workspace…" (name — slug:
+    lowercase letters, digits, `-`, `_` → path, prefilled with the runtime workspace; the path must be an
+    existing directory), "Archived (N)…" and "Back". Selecting a workspace opens its actions: "Change
+    path…", "Rename…" (updates session references), "Archive", "Back"; the archived list offers
+    "Restore" / "Back". No delete action in the UI.
 - **`/model [provider/model]`**: without an argument (fullscreen mode) — a picker: models of all providers
   in the loaded list (built-in presets + `models.json`, see [config.md](config.md); the current model is marked "current",
   the default model is marked "default"), a row for the
@@ -426,9 +461,10 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   whole wizard. If `models.json` fails to load, a localized error is shown and the wizard works on built-in
   presets. The wizard is fullscreen-only: in line mode `/settings` prints a hint.
 - **`/session [details|name|project|workspace|task|clone|fork|compact|export|copy]`**: without an argument
-  in fullscreen mode — the session management menu: Details, Rename…, Set project…, Add workspace…, Remove
+  in fullscreen mode — the session management menu: Details, Rename…, Projects…, Add workspace…, Remove
   workspace…, Link tracker task…, Clone, Fork…, Compact, Export, Copy last answer, Close; in line mode —
-  the current session details and the usage hint. Details show id, title, role, project, task, explicit and
+  the current session details and the usage hint. Details show id, title, role, projects, task, linked
+  named workspaces, explicit and
   effective workspaces (with lists), message count, usage (LLM calls, prompt/completion/total tokens,
   duration); when the active branch overrides the model or thinking, "session model: provider/model · base
   URL" (URL masked) and "session thinking: <level>" (or "(unset)") lines are added. Subcommands work in
@@ -438,10 +474,13 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     secrets (`security.Redact`) and truncates the title to 200 runes, then renames the session (the title
     in the session metadata) and appends a `session_info` entry with that name to the active branch; a name
     that is empty after cleaning is an error without renaming;
-  - `project <name|none>` — attach/detach the project (`none`/`-` detaches);
-  - `workspace add|rm <dir>` — attach/detach a session directory (a missing directory argument prints the
-    `tui.session.usage` error; removing a workspace when there are no explicit workspaces reports a
-    message);
+  - `project [list | <name> | rm <name> | none]` — the same project link management as `/project`: in
+    fullscreen without a further argument opens the toggle picker; `<name>` adds a project (several
+    projects are allowed), `rm <name>` removes one, `none`/`-` detaches all, `list` prints the links; a
+    bare `rm` without a name prints `tui.session.usage`;
+  - `workspace add|rm <name|dir>` — attaches/detaches a named workspace (by registry name) or a raw session
+    directory via the same logic as `/workspace add|rm` (a missing argument prints the `tui.session.usage`
+    error; removing a raw directory when there are no explicit workspaces reports a message);
   - `task <source> <ref> [title...]` (`none` detaches) — link a tracker task (the old `/task`);
   - `clone` — clone the session (the old `/clone`);
   - `fork` — fork from a chosen user message (fullscreen message picker; line mode prints a fullscreen-only
@@ -451,7 +490,9 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     session's first effective workspace when the runtime workspace was not given explicitly
     (`--workspace`/`ARES_WORKSPACE`), otherwise the runtime workspace; the default file is `<dir>/<session
     id>.html`. When the path extension is `.jsonl` (case-insensitive) — JSONL: the first line is the
-    session header (`type: "session"`, id, title, role, project, workspaces, created_at), followed by the
+    session header (`type: "session"`, id, title, role, `project` (legacy first-project mirror), `projects`
+    (all linked project names), `workspaces` (explicit directories), `workspace_names` (linked named
+    workspaces), created_at), followed by the
     visible messages of the active branch (as the model sees them, incl. the compaction summary); otherwise
     a standalone HTML file (dark theme, all data escaped). A relative path resolves against the default
     directory, an absolute path is allowed only inside the session's effective workspaces, the runtime
@@ -493,13 +534,30 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   | `/login [provider]` | `/settings` |
   | `/logout` | `/settings` |
   | `/hotkeys` | `/help` |
-- **`/project [name|none]`**: without an argument (fullscreen) — a picker of projects (name with VCS/paths
-  description) plus a "detach" row; line mode prints the project list (`FormatProjects`) and the usage
-  hint; with an argument or a picked row it attaches the project to the current session (`none`/`-`
-  detaches). Absorbs the old `/projects` (list).
-- **`/workspace [add|rm <dir>] | favorite add|rm|list`**: without an argument or `list` — the workspaces
-  info: explicit and effective session workspaces (`FormatWorkspaces`) plus favorite directories
-  (`FormatFavorites`; info dialog in fullscreen, text in line mode); `add`/`rm <dir>` attach/detach a
-  session directory; `favorite`/`favorites` list favorites (info dialog / text), `favorite add <dir>` /
-  `favorite rm <dir>` add/remove a favorite directory (no active session needed; `favorite` is the old
-  `/favorite`).
+- **`/project [list | <name> | rm <name> | none]`**: a session may link several projects. Without an
+  argument in fullscreen — a toggle picker over active projects plus projects already linked to the
+  session even if archived: rows `[x] name` / `[ ] name` with a `VCS · paths` description (and an
+  `(archived)` suffix for archived ones); selecting a row toggles the link (adds or removes) and reopens
+  the picker; extra rows "Detach all" and "Close". When the session has no choices at all (no active
+  projects and none linked archived), the command prints the `tui.project.emptyHint` hint ("No active
+  projects. Add or restore projects in /settings."). Line mode without an argument prints the
+  `[x]`/`[ ]` list (`FormatProjectToggles`: active projects, plus linked archived ones when the session has
+  them) and the usage line. Arguments work in both modes: `list` — info about the linked projects and the
+  effective projects (task projects included); `<name>` — add a project link (additive; archived or unknown
+  projects are rejected by storage); `rm <name>` — remove one link ("not linked" if absent); `none`/`-` —
+  detach all projects. Absorbs the old `/projects` (list). Archived projects are rejected for new links
+  unless already linked (`storage.project.archived`).
+- **`/workspace [list | add <name|dir> | rm <name|dir>] | favorite add|rm|list`**: without an argument in
+  fullscreen — a toggle picker over named registry workspaces (active plus linked archived ones):
+  `[x] name` / `[ ] name` with the path as description and `(archived)` for archived ones; selecting a row
+  links/unlinks the named workspace and reopens the picker; extra rows "Add directory…" (input dialog to
+  attach a raw session directory), "Detach all" (clears explicit directories and named links), "Details"
+  and "Close". `list` (and the picker's "Details") opens the workspaces info: explicit session directories,
+  linked named workspaces (`name — path`), effective workspaces and favorite directories (`FormatFavorites`)
+  — an info dialog in fullscreen, text in line mode. `add <name|dir>` links the registry workspace when a
+  workspace with that name exists (archived ones are rejected for new links — `storage.workspace.archived`),
+  otherwise attaches the value as a raw session directory; `rm <name|dir>` detaches a linked named workspace
+  when the name matches a linked one, otherwise removes the raw directory ("not attached" if absent).
+  `favorite`/`favorites` list favorites (info dialog / text), `favorite add <dir>` / `favorite rm <dir>`
+  add/remove a favorite directory (no active session needed; `favorite` is the old `/favorite`). The
+  `/session workspace add|rm` subcommands use the same name-or-directory logic.

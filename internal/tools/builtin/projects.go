@@ -51,6 +51,13 @@ func isRu() bool {
 	return i18n.Normalize(i18n.Lang()) == i18n.LangRU
 }
 
+func projectDisplayName(p storage.Project) string {
+	if p.Archived {
+		return i18n.T(i18n.Lang(), "projects.archivedTag", p.Name)
+	}
+	return p.Name
+}
+
 func formatProjectShort(p storage.Project) string {
 	ru := isRu()
 	parts := []string{}
@@ -63,13 +70,13 @@ func formatProjectShort(p storage.Project) string {
 		parts = append(parts, "paths: "+strings.Join(p.Paths, "; "))
 	}
 	parts = append(parts, "vcs: "+dashIfEmpty(p.VCS))
-	return fmt.Sprintf("- %s: %s", p.Name, strings.Join(parts, " | "))
+	return fmt.Sprintf("- %s: %s", projectDisplayName(p), strings.Join(parts, " | "))
 }
 
 func formatProjectFull(p storage.Project) string {
 	ru := isRu()
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n", p.Name)
+	fmt.Fprintf(&b, "%s\n", projectDisplayName(p))
 	if ru {
 		fmt.Fprintf(&b, "описание: %s\n", dashIfEmpty(p.Description))
 		b.WriteString("пути:\n")

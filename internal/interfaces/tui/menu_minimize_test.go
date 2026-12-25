@@ -492,8 +492,8 @@ func TestLineModeProjectListAndWorkspaceFavorites(t *testing.T) {
 	text := out.String()
 	for _, want := range []string{
 		"Projects (1):",
-		"demo",
-		"usage: /project [name|none]",
+		"[ ] demo",
+		"usage: /project [list | <name> | rm <name> | none]",
 		"Favorite added:",
 		"Favorites (1):",
 		favDir,
@@ -530,18 +530,23 @@ func TestFullscreenWorkspaceFavorites(t *testing.T) {
 	}
 	a.handleKey(kKind(term.KeyEsc))
 
-	// /workspace без аргумента: workspaces + избранное.
+	// /workspace без аргумента: пикер named workspaces; /workspace list — сведения + избранное.
 	s, err := a.rt.Storage.CreateSession("ws-sess", "orchestrator", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.current = &s
 	a.runCommand(Command{Name: "workspace"})
+	if d, isSelect := a.dlg.(*selectDialog); !isSelect || d.Title() != "Workspaces" {
+		t.Fatalf("/workspace: ожидался select-пикер Workspaces, получено %T", a.dlg)
+	}
+	a.handleKey(kKind(term.KeyEsc))
+	a.runCommand(Command{Name: "workspace", Arg: "list"})
 	info, ok = a.dlg.(*infoDialog)
 	if !ok {
-		t.Fatalf("/workspace: ожидался info-диалог, получено %T", a.dlg)
+		t.Fatalf("/workspace list: ожидался info-диалог, получено %T", a.dlg)
 	}
-	if !strings.Contains(info.content, "Session workspaces (") || !strings.Contains(info.content, "Favorites (1):") || !strings.Contains(info.content, favDir) {
+	if !strings.Contains(info.content, "Session workspaces (") || !strings.Contains(info.content, "Linked workspaces (") || !strings.Contains(info.content, "Favorites (1):") || !strings.Contains(info.content, favDir) {
 		t.Errorf("/workspace info без избранного:\n%s", info.content)
 	}
 	a.handleKey(kKind(term.KeyEsc))

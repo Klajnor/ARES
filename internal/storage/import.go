@@ -12,13 +12,15 @@ import (
 )
 
 type importHeader struct {
-	Type       string   `json:"type"`
-	ID         string   `json:"id"`
-	Title      string   `json:"title"`
-	Role       string   `json:"role"`
-	Project    string   `json:"project"`
-	Workspaces []string `json:"workspaces"`
-	CreatedAt  string   `json:"created_at"`
+	Type           string   `json:"type"`
+	ID             string   `json:"id"`
+	Title          string   `json:"title"`
+	Role           string   `json:"role"`
+	Project        string   `json:"project"`
+	Projects       []string `json:"projects"`
+	Workspaces     []string `json:"workspaces"`
+	WorkspaceNames []string `json:"workspace_names"`
+	CreatedAt      string   `json:"created_at"`
 }
 
 // ImportSessionFromJSONL создаёт новую сессию из JSONL-экспорта ARES (заголовок type:"session" + сообщения).
@@ -132,14 +134,38 @@ func (s *Store) ImportSessionFromJSONL(path string) (*Session, error) {
 			workspaces = append(workspaces, abs)
 		}
 	}
-	project := strings.TrimSpace(header.Project)
-	if project != "" {
-		existing, err := s.getProjectLocked(project)
+	projectNames := normalizeNameList(append([]string{header.Project}, header.Projects...))
+	var keptProjects []string
+	if len(projectNames) > 0 {
+		projects, err := s.loadProjectsLocked()
 		if err != nil {
 			return nil, err
 		}
-		if existing == nil {
-			project = ""
+		knownProjects := make(map[string]bool, len(projects))
+		for _, p := range projects {
+			knownProjects[p.Name] = true
+		}
+		for _, name := range projectNames {
+			if knownProjects[name] {
+				keptProjects = append(keptProjects, name)
+			}
+		}
+	}
+	workspaceNames := normalizeNameList(header.WorkspaceNames)
+	var keptWorkspaceNames []string
+	if len(workspaceNames) > 0 {
+		workspaces, err := s.loadWorkspacesLocked()
+		if err != nil {
+			return nil, err
+		}
+		knownWorkspaces := make(map[string]bool, len(workspaces))
+		for _, ws := range workspaces {
+			knownWorkspaces[ws.Name] = true
+		}
+		for _, name := range workspaceNames {
+			if knownWorkspaces[name] {
+				keptWorkspaceNames = append(keptWorkspaceNames, name)
+			}
 		}
 	}
 
@@ -168,15 +194,17 @@ func (s *Store) ImportSessionFromJSONL(path string) (*Session, error) {
 		return nil, err
 	}
 	session := Session{
-		ID:         id,
-		Title:      title,
-		Role:       role,
-		LeafID:     leafID,
-		Workspaces: workspaces,
-		Project:    project,
-		CreatedAt:  createdAt,
-		UpdatedAt:  now,
+		ID:             id,
+		Title:          title,
+		Role:           role,
+		LeafID:         leafID,
+		Workspaces:     workspaces,
+		WorkspaceNames: keptWorkspaceNames,
+		Projects:       keptProjects,
+		CreatedAt:      createdAt,
+		UpdatedAt:      now,
 	}
+	session.normalizeLinks()
 	if err := s.writeSessionLocked(session); err != nil {
 		_ = os.Remove(jsonl)
 		return nil, err

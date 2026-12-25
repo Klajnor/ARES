@@ -27,7 +27,9 @@ type sessionView struct {
 	Title               string              `json:"title"`
 	Role                string              `json:"role"`
 	Project             string              `json:"project"`
+	Projects            []string            `json:"projects"`
 	Workspaces          []string            `json:"workspaces"`
+	WorkspaceNames      []string            `json:"workspace_names"`
 	TaskID              string              `json:"task_id"`
 	CreatedAt           string              `json:"created_at"`
 	UpdatedAt           string              `json:"updated_at"`
@@ -42,7 +44,9 @@ func buildSessionView(store *storage.Store, session storage.Session) (sessionVie
 		Title:               session.Title,
 		Role:                session.Role,
 		Project:             session.Project,
+		Projects:            append([]string{}, session.Projects...),
 		Workspaces:          append([]string{}, session.Workspaces...),
+		WorkspaceNames:      append([]string{}, session.WorkspaceNames...),
 		TaskID:              session.TaskID,
 		CreatedAt:           session.CreatedAt,
 		UpdatedAt:           session.UpdatedAt,
@@ -84,7 +88,7 @@ func formatSessionLineCLI(v sessionView) string {
 		}
 		return s
 	}
-	return t("sessions.line", v.ID, v.Title, v.Role, orNone(v.Project), orNone(v.TaskID), len(v.Workspaces))
+	return t("sessions.line", v.ID, v.Title, v.Role, orNone(strings.Join(v.Projects, ", ")), orNone(v.TaskID), len(v.Workspaces))
 }
 
 func formatSessionDetailsCLI(v sessionView) string {
@@ -109,12 +113,15 @@ func formatSessionDetailsCLI(v sessionView) string {
 	lines := []string{
 		t("sessions.details.title", v.ID, v.Title),
 		t("sessions.field.role", v.Role),
-		t("sessions.field.project", orNone(v.Project)),
+		t("sessions.field.project", orNone(strings.Join(v.Projects, ", "))),
 		t("sessions.field.task", taskText),
 		t("sessions.field.workspaces", len(v.Workspaces)),
 	}
 	for _, ws := range v.Workspaces {
 		lines = append(lines, "  - "+ws)
+	}
+	if len(v.WorkspaceNames) > 0 {
+		lines = append(lines, t("sessions.field.workspaceNames", strings.Join(v.WorkspaceNames, ", ")))
 	}
 	lines = append(lines, t("sessions.field.effectiveProjects", projects))
 	lines = append(lines, t("sessions.field.effectiveWorkspaces", len(v.EffectiveWorkspaces)))
@@ -315,12 +322,38 @@ func runSessions(args []string, rootDir, settingsDir string) int {
 	}
 }
 
+// appendUniqueCLI добавляет значения в список без дублей, сохраняя порядок.
+func appendUniqueCLI(list []string, values ...string) []string {
+	for _, value := range values {
+		seen := false
+		for _, existing := range list {
+			if existing == value {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			list = append(list, value)
+		}
+	}
+	return list
+}
+
+func containsCLI(list []string, value string) bool {
+	for _, existing := range list {
+		if existing == value {
+			return true
+		}
+	}
+	return false
+}
+
 func runSessionsAttach(store *storage.Store, rest []string, fail func(error) int, unknown func(string) int) int {
 	id := ""
 	workspaces := []string{}
 	favorites := []string{}
-	project := ""
-	projectSet := false
+	projects := []string{}
+	workspaceNames := []string{}
 	taskSource, taskRef, taskTitle, taskDesc := "", "", "", ""
 	taskGiven := false
 	for i := 0; i < len(rest); i++ {
@@ -344,7 +377,7 @@ func runSessionsAttach(store *storage.Store, rest []string, fail func(error) int
 			return rest[i], true
 		}
 		switch name {
-		case "--workspace", "--favorite", "--project", "--task-source", "--task-ref", "--task-title", "--task-desc":
+		case "--workspace", "--favorite", "--project", "--workspace-name", "--task-source", "--task-ref", "--task-title", "--task-desc":
 			v, ok := take()
 			if !ok {
 				return fail(fmt.Errorf("%s", t("cli.error.flagValue", name)))
@@ -364,8 +397,12 @@ func runSessionsAttach(store *storage.Store, rest []string, fail func(error) int
 				if strings.TrimSpace(v) == "" {
 					return fail(fmt.Errorf("%s", t("cli.error.flagValue", name)))
 				}
-				project = v
-				projectSet = true
+				projects = append(projects, strings.TrimSpace(v))
+			case "--workspace-name":
+				if strings.TrimSpace(v) == "" {
+					return fail(fmt.Errorf("%s", t("cli.error.flagValue", name)))
+				}
+				workspaceNames = append(workspaceNames, strings.TrimSpace(v))
 			case "--task-source":
 				taskSource = v
 				taskGiven = true
@@ -394,7 +431,7 @@ func runSessionsAttach(store *storage.Store, rest []string, fail func(error) int
 	if id == "" {
 		return fail(errors.New(t("sessions.usage")))
 	}
-	anyFlag := len(workspaces) > 0 || len(favorites) > 0 || projectSet || taskGiven
+	anyFlag := len(workspaces) > 0 || len(favorites) > 0 || len(projects) > 0 || len(workspaceNames) > 0 || taskGiven
 	if !anyFlag {
 		return fail(fmt.Errorf("%s", t("sessions.error.noFlags", t("sessions.usage"))))
 	}
@@ -441,13 +478,28 @@ func runSessionsAttach(store *storage.Store, rest []string, fail func(error) int
 			matchedFavorites = append(matchedFavorites, matched)
 		}
 	}
-	if projectSet {
-		found, err := store.GetProject(project)
+	for _, name := range projects {
+		found, err := store.GetProject(name)
 		if err != nil {
 			return fail(err)
 		}
 		if found == nil {
-			return fail(fmt.Errorf("%s", t("projects.notFound", project)))
+			return fail(fmt.Errorf("%s", t("projects.notFound", name)))
+		}
+		if found.Archived && !containsCLI(session.Projects, name) {
+			return fail(fmt.Errorf("%s", t("storage.project.archived", name)))
+		}
+	}
+	for _, name := range workspaceNames {
+		found, err := store.GetWorkspace(name)
+		if err != nil {
+			return fail(err)
+		}
+		if found == nil {
+			return fail(fmt.Errorf("%s", t("storage.workspace.notFound", name)))
+		}
+		if found.Archived && !containsCLI(session.WorkspaceNames, name) {
+			return fail(fmt.Errorf("%s", t("storage.workspace.archived", name)))
 		}
 	}
 	for _, ws := range normalizedWorkspaces {
@@ -460,8 +512,13 @@ func runSessionsAttach(store *storage.Store, rest []string, fail func(error) int
 			return fail(err)
 		}
 	}
-	if projectSet {
-		if _, err := store.SetSessionProject(id, project); err != nil {
+	if len(projects) > 0 {
+		if _, err := store.SetSessionProjects(id, appendUniqueCLI(append([]string{}, session.Projects...), projects...)); err != nil {
+			return fail(err)
+		}
+	}
+	if len(workspaceNames) > 0 {
+		if _, err := store.SetSessionWorkspaceNames(id, appendUniqueCLI(append([]string{}, session.WorkspaceNames...), workspaceNames...)); err != nil {
 			return fail(err)
 		}
 	}

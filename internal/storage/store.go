@@ -38,9 +38,24 @@ type Session struct {
 	LeafCleared     bool              `json:"leaf_cleared,omitempty"`
 	Labels          map[string]string `json:"labels,omitempty"`
 	Workspaces      []string          `json:"workspaces,omitempty"`
+	WorkspaceNames  []string          `json:"workspace_names,omitempty"`
 	Project         string            `json:"project,omitempty"`
+	Projects        []string          `json:"projects,omitempty"`
 	CreatedAt       string            `json:"created_at"`
 	UpdatedAt       string            `json:"updated_at"`
+}
+
+// normalizeLinks сливает legacy Project в Projects и зеркалит Project = первый проект.
+func (sess *Session) normalizeLinks() {
+	if sess.Project != "" && !containsString(sess.Projects, sess.Project) {
+		sess.Projects = append(sess.Projects, sess.Project)
+	}
+	if len(sess.Projects) == 0 {
+		sess.Projects = nil
+		sess.Project = ""
+		return
+	}
+	sess.Project = sess.Projects[0]
 }
 
 // dataDirLocks — общие мьютексы по dataDir: все экземпляры Store для одного каталога
@@ -108,6 +123,7 @@ func (s *Store) writeSessionLocked(session Session) error {
 	if err := s.ensureDir(); err != nil {
 		return err
 	}
+	session.normalizeLinks()
 	data, err := json.MarshalIndent(session, "", "  ")
 	if err != nil {
 		return err
@@ -133,6 +149,7 @@ func (s *Store) getSessionLocked(id string) (*Session, error) {
 	if session.ID == "" {
 		session.ID = id
 	}
+	session.normalizeLinks()
 	return &session, nil
 }
 

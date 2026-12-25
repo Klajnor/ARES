@@ -148,6 +148,71 @@ func TestProjectsAndTaskTools(t *testing.T) {
 	}
 }
 
+func TestArchivedProjectsMarkersAndTaskLinks(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	store := storage.New(dataDir)
+	corePath, docsPath := t.TempDir(), t.TempDir()
+	if _, err := store.AddProject(storage.Project{Name: "core", Paths: []string{corePath}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddProject(storage.Project{Name: "docs", Paths: []string{docsPath}}); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := store.CreateTask(storage.Task{Title: "linked", Source: "manual", Projects: []string{"core"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedSess, _ := store.CreateSessionWithTask("root", "orchestrator", "", linked.ID)
+	other, err := store.CreateTask(storage.Task{Title: "other", Source: "manual", Projects: []string{"docs"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSess, _ := store.CreateSessionWithTask("other", "orchestrator", "", other.ID)
+	if _, err := store.SetProjectArchived("core", true); err != nil {
+		t.Fatal(err)
+	}
+
+	toolsList := ProjectsTools()
+	list := findTool(t, toolsList, "projects_list")
+	get := findTool(t, toolsList, "project_get")
+	set := findTool(t, toolsList, "task_set_projects")
+	status := findTool(t, toolsList, "task_set_status")
+	ctx := tools.ToolContext{RootDir: t.TempDir(), DataDir: dataDir, KnowledgeDir: filepath.Join(dataDir, "knowledge"), SessionID: linkedSess.ID, Role: "worker"}
+	otherCtx := ctx
+	otherCtx.SessionID = otherSess.ID
+
+	out, err := list.Execute(context.Background(), map[string]any{}, ctx)
+	if err != nil || !strings.Contains(out, "- core (archived):") || !strings.Contains(out, "- docs:") || strings.Contains(out, "docs (archived)") {
+		t.Errorf("projects_list archived marker = %q, %v", out, err)
+	}
+	out, err = get.Execute(context.Background(), map[string]any{"name": "core"}, ctx)
+	if err != nil || !strings.Contains(out, "core (archived)") {
+		t.Errorf("project_get archived marker = %q, %v", out, err)
+	}
+	// задача, уже привязанная к архивному проекту, обновляется (проекты/статус)
+	if out, err := set.Execute(context.Background(), map[string]any{"projects": []any{"core", "docs"}}, ctx); err != nil || !strings.Contains(out, "core (archived)") {
+		t.Errorf("task_set_projects с существующей архивной привязкой = %q, %v", out, err)
+	}
+	if _, err := status.Execute(context.Background(), map[string]any{"status": "in_progress"}, ctx); err != nil {
+		t.Errorf("task_set_status при архивной привязке: %v", err)
+	}
+	// новая привязка архивного проекта отклоняется (en + ru)
+	if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{"core"}}, otherCtx); err == nil || !strings.Contains(err.Error(), "archived") {
+		t.Errorf("новая привязка архивного проекта (en) = %v", err)
+	}
+	t.Setenv("ARES_LANG", "ru")
+	if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{"core"}}, otherCtx); err == nil || !strings.Contains(err.Error(), "в архиве") {
+		t.Errorf("новая привязка архивного проекта (ru) = %v", err)
+	}
+	if out, err := list.Execute(context.Background(), map[string]any{}, ctx); err != nil || !strings.Contains(out, "core (в архиве)") {
+		t.Errorf("projects_list marker (ru) = %q, %v", out, err)
+	}
+	t.Setenv("ARES_LANG", "")
+	if got, _ := store.GetTask(other.ID); len(got.Projects) != 1 || got.Projects[0] != "docs" {
+		t.Errorf("отклонённая привязка изменила задачу: %v", got.Projects)
+	}
+}
+
 func TestTaskSetStatusTool(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
 	store := storage.New(dataDir)

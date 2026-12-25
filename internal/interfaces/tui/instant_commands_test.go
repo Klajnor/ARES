@@ -101,7 +101,7 @@ func TestFullscreenInstantCommandsEnter(t *testing.T) {
 	feed(t, pw, "/sett")
 	waitUntil(t, "подсказка /settings", 3*time.Second, func() bool {
 		out := tr.out.String()
-		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits, logout")
+		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits, projects, workspaces, logout")
 	})
 	feed(t, pw, "\r")
 	waitOutputCount(t, tr, "╭─ Settings", 2, 3*time.Second)
@@ -152,7 +152,7 @@ func TestFullscreenInstantCommandTab(t *testing.T) {
 	feed(t, pw, "/sett")
 	waitUntil(t, "подсказка /settings", 3*time.Second, func() bool {
 		out := tr.out.String()
-		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits, logout")
+		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits, projects, workspaces, logout")
 	})
 	feed(t, pw, "\t")
 	// Появление «› /settings » в кадре уже доказывает подстановку текста:
@@ -187,7 +187,7 @@ func TestFullscreenInstantCommandBusyWhileRunning(t *testing.T) {
 	feed(t, pw, "/sett")
 	waitUntil(t, "подсказка /settings во время хода", 3*time.Second, func() bool {
 		out := tr.out.String()
-		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits, logout")
+		return len(out) > mark && strings.Contains(out[mark:], "settings menu: provider, model, thinking, keys, limits, projects, workspaces, logout")
 	})
 	feed(t, pw, "\r")
 	waitUntil(t, "busy-статус", 3*time.Second, func() bool {

@@ -110,7 +110,7 @@ func (s *Store) CreateTask(task Task) (Task, error) {
 	if !validTaskStatus(status) {
 		return Task{}, errors.New(i18n.T(i18n.Lang(), "storage.task.badStatus", status))
 	}
-	projects, err := s.normalizeTaskProjectsLocked(task.Projects)
+	projects, err := s.normalizeTaskProjectsLocked(task.Projects, nil)
 	if err != nil {
 		return Task{}, err
 	}
@@ -146,23 +146,10 @@ func (s *Store) CreateTask(task Task) (Task, error) {
 	return created, nil
 }
 
-func (s *Store) normalizeTaskProjectsLocked(names []string) ([]string, error) {
-	out := make([]string, 0, len(names))
-	seen := map[string]bool{}
-	for _, raw := range names {
-		name := strings.TrimSpace(raw)
-		if name == "" || seen[name] {
-			continue
-		}
-		seen[name] = true
-		out = append(out, name)
-	}
-	missing, err := s.projectsExistLocked(out)
-	if err != nil {
+func (s *Store) normalizeTaskProjectsLocked(names, existing []string) ([]string, error) {
+	out := normalizeNameList(names)
+	if err := s.validateProjectLinksLocked(out, existing); err != nil {
 		return nil, err
-	}
-	if len(missing) > 0 {
-		return nil, errors.New(i18n.T(i18n.Lang(), "storage.task.unknownProjects", strings.Join(missing, ", ")))
 	}
 	return out, nil
 }
@@ -217,7 +204,7 @@ func (s *Store) UpdateTask(task Task) error {
 	if !validTaskStatus(task.Status) {
 		return errors.New(i18n.T(i18n.Lang(), "storage.task.badStatus", task.Status))
 	}
-	projects, err := s.normalizeTaskProjectsLocked(task.Projects)
+	projects, err := s.normalizeTaskProjectsLocked(task.Projects, existing.Projects)
 	if err != nil {
 		return err
 	}
@@ -243,7 +230,7 @@ func (s *Store) SetTaskProjects(taskID string, projects []string) (*Task, error)
 	if task == nil {
 		return nil, errors.New(i18n.T(i18n.Lang(), "storage.task.notFound", taskID))
 	}
-	normalized, err := s.normalizeTaskProjectsLocked(projects)
+	normalized, err := s.normalizeTaskProjectsLocked(projects, task.Projects)
 	if err != nil {
 		return nil, err
 	}

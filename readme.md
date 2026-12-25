@@ -57,8 +57,9 @@
 - **TUI**: полноэкранный (pi-style) и построчный режимы, 11 встроенных команд — `/help` (команды и
   клавиши), `/sessions` (список/поиск/переключение/`new`/`import`, переименование и удаление),
   `/session` (сведения и управление: `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`,
-  `export`, `copy`), `/tree`, `/project`, `/workspace` (и `favorite`), `/knowledge`, `/model`, `/thinking`,
-  `/settings` (подключение провайдера, выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
+  `export`, `copy`), `/tree`, `/project` (переключатель нескольких проектов сессии), `/workspace`
+  (именованные воркспейсы, каталоги, `favorite`), `/knowledge`, `/model`, `/thinking`,
+  `/settings` (подключение провайдера, менеджеры реестров «Проекты»/«Воркспейсы», выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
   `/logout`, `/copy` и др.) дают подсказку с новой формой; `@file`-подсказки, `!<команда>`, двойной Esc,
   Ctrl+G, шаблоны промптов, skills.
 - **Веб-интерфейс**: локальный SPA-чат с SSE, поиск/переименование/удаление сессий, панель настроек
@@ -70,8 +71,10 @@
 - **Изображения в сообщениях пользователя** (png/jpeg/gif/webp, до 4 × 5 МиБ): CLI `run --image <path>`,
   TUI `@<path>`, веб-кнопка прикрепления; хранятся в JSONL сессии и пересылаются модели (OpenAI-совместимые
   и Anthropic); текст-подпись обязателен, RPC и изображения в результатах инструментов пока не поддержаны.
-- **Workspace, проекты и задачи**: несколько workspace у сессии, реестр проектов, задачи, избранное,
-  поиск сессий; жёсткие path-guards.
+- **Workspace, проекты и задачи**: несколько workspace и несколько проектов у сессии, реестры проектов и
+  именованных воркспейсов (управление в `/settings` TUI: добавление, пути, переименование с обновлением
+  ссылок, архив вместо удаления используемых сущностей), задачи, избранное, поиск сессий; жёсткие
+  path-guards.
 - **Хранилище знаний, skills, шаблоны промптов**, контекстные файлы `AGENTS.md`.
 - **MCP**: stdio-клиент (`~/.ares/mcp.json`), инструменты `mcp_<server>_<tool>` для всех ролей; только tools
   (без resources/prompts/sampling, HTTP/SSE и OAuth); ошибки конфигурации/серверов — предупреждения при старте.
@@ -208,9 +211,10 @@ English).
   `x-opencode-session: ses_<session>`.
 - **TUI**: fullscreen (pi-style) and line modes, 11 built-in commands — `/help` (commands and keys),
   `/sessions` (list/search/switch/`new`/`import`, rename and delete), `/session` (details and management:
-  `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`, `export`, `copy`), `/tree`, `/project`,
-  `/workspace` (incl. `favorite`), `/knowledge`, `/model`, `/thinking`, `/settings` (provider connect,
-  logout), `/quit`; old commands (`/new`, `/import`, `/login`, `/logout`, `/copy` etc.) print a hint with
+  `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`, `export`, `copy`), `/tree`, `/project`
+  (multi-project toggle for the session), `/workspace` (named workspaces, directories, `favorite`),
+  `/knowledge`, `/model`, `/thinking`, `/settings` (provider connect, "Projects"/"Workspaces" registry
+  managers, logout), `/quit`; old commands (`/new`, `/import`, `/login`, `/logout`, `/copy` etc.) print a hint with
   the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills.
 - **Web UI**: local SPA chat with SSE, session search/rename/delete, provider/model/thinking settings
   panel, Knowledge/Projects panels.
@@ -221,8 +225,9 @@ English).
 - **Images in user messages** (png/jpeg/gif/webp, up to 4 × 5 MiB): CLI `run --image <path>`, TUI `@<path>`,
   web attach button; stored in the session JSONL and re-sent to the model (OpenAI-compatible and Anthropic);
   a text caption is required, RPC and tool-result images are not supported yet.
-- **Workspaces, projects and tasks**: multiple session workspaces, project registry, tasks, favorites,
-  session search; strict path guards.
+- **Workspaces, projects and tasks**: multiple session workspaces and multiple projects per session,
+  project and named-workspace registries (managed in the TUI `/settings`: add, paths, rename updating links,
+  archive instead of delete for used entities), tasks, favorites, session search; strict path guards.
 - **Knowledge store, skills, prompt templates**, workspace context files `AGENTS.md`.
 - **MCP**: stdio client (`~/.ares/mcp.json`), tools `mcp_<server>_<tool>` for all roles; tools only (no
   resources/prompts/sampling, HTTP/SSE or OAuth); config/server errors are startup warnings.

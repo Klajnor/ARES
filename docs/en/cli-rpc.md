@@ -95,7 +95,8 @@ JSONL stream), `--tools <list>`,
 Projects: `ares projects add|list|show|remove`.
 Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`,
 `ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
-[--project <name>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`,
+[--project <name>]... [--workspace-name <name>]... [--task-source <s> --task-ref <r> [--task-title <t>]
+[--task-desc <d>]]`,
 `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
 `ares favorites add|remove|list [--json]`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
@@ -202,6 +203,29 @@ are sent to the model but not written to storage) and are persisted with the use
 JSONL (`images` field) for session runs; the model request puts them on the first user message of the turn
 (OpenAI-compatible `image_url` data URLs or Anthropic base64 image blocks). RPC `prompt` does not accept
 images yet (text only).
+
+### Sessions and projects CLI: links, archive, JSON
+- `ares sessions attach <id>` flags: `--workspace <dir>`..., `--favorite <dir>`..., `--project <name>`...
+  (repeatable, additive: existing project links are kept, new names are appended, duplicates are ignored;
+  all names are validated atomically before any change — unknown → `projects.notFound`, archived unless
+  already linked → `storage.project.archived`), `--workspace-name <name>`... (repeatable, additive: linked
+  named workspaces are kept and new names appended; unknown → `storage.workspace.notFound`, archived unless
+  already linked → `storage.workspace.archived`), `--task-source`/`--task-ref` (+ optional `--task-title`
+  and `--task-desc`). `--favorite <dir>` resolves a directory already in favorites and attaches it as a
+  raw session workspace (detached later with `detach --workspace <dir>`). `ares sessions detach <id>`
+  accepts only `--workspace <dir>`..., `--project` and `--task` (without names they detach all project
+  links / the tracker task link).
+- `ares sessions list --json` and `show <id> --json` session objects carry `projects` (all linked project
+  names) and `workspace_names` (linked named workspaces) alongside the legacy `project` mirror (first
+  name), `workspaces` (explicit directories) and `effective_projects`/`effective_workspaces`; the text
+  output shows the joined project names in the list and a `project:` (joined) plus `workspace names:` line
+  in `show`.
+- `ares projects list` / `show` mark archived projects `(archived)` (`projects.archivedTag`); `ares projects
+  remove <name>` refuses a project used by any session or task with `storage.project.inUse` — archive it
+  instead (TUI `/settings` → "Projects"); archived projects cannot be newly linked with `run --project`
+  or `sessions attach --project` (`storage.project.archived`, an existing link is kept). The project
+  registry lives in `$ARES_DATA_DIR/projects.json`, named workspaces in `$ARES_DATA_DIR/workspaces.json`
+  (managed in TUI `/settings` → "Workspaces").
 
 ### Extra flags: `--tools`, `--session-dir`, `--models`, `--resume`
 

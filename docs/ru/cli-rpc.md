@@ -96,7 +96,8 @@ JSONL-потоке), `--tools <list>`,
 Проекты: `ares projects add|list|show|remove`.
 Сессии и избранное: `ares sessions list [--workspace <dir>] [--project <имя>] [--task <запрос>] [--json]`,
 `ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
-[--project <имя>] [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]`,
+[--project <имя>]... [--workspace-name <имя>]... [--task-source <s> --task-ref <r> [--task-title <t>]
+[--task-desc <d>]]`,
 `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
 `ares favorites add|remove|list [--json]`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]... [--line] [--theme dark|light|mono]
@@ -205,6 +206,30 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
 JSONL сессии (поле `images`) для сессионных прогонов; в запросе к модели они идут в первом сообщении
 пользователя хода (OpenAI-совместимые `image_url` data URL или base64-блоки Anthropic). RPC `prompt` пока
 изображения не принимает (только текст).
+
+### CLI сессий и проектов: связи, архив, JSON
+- Флаги `ares sessions attach <id>`: `--workspace <dir>`..., `--favorite <dir>`..., `--project <имя>`...
+  (повторяемый, аддитивно: существующие привязки проектов сохраняются, новые имена добавляются, дубликаты
+  игнорируются; все имена проверяются атомарно до любых изменений — неизвестный → `projects.notFound`,
+  архивный, если ещё не привязан → `storage.project.archived`), `--workspace-name <имя>`... (повторяемый,
+  аддитивно: привязанные именованные воркспейсы сохраняются, новые добавляются; неизвестный →
+  `storage.workspace.notFound`, архивный, если ещё не привязан → `storage.workspace.archived`),
+  `--task-source`/`--task-ref` (+ опциональные `--task-title` и `--task-desc`). `--favorite <dir>`
+  разрешает каталог из избранного и прикрепляет его как сырой workspace сессии (отвязывается затем через
+  `detach --workspace <dir>`). `ares sessions detach <id>`
+  принимает только `--workspace <dir>`..., `--project` и `--task` (без имён отвязываются все
+  проекты / связь с задачей трекера).
+- Объекты сессий в `ares sessions list --json` и `show <id> --json` несут `projects` (все привязанные имена
+  проектов) и `workspace_names` (привязанные именованные воркспейсы) наряду с legacy-зеркалом `project`
+  (первое имя), `workspaces` (явные каталоги) и `effective_projects`/`effective_workspaces`; текстовый вывод
+  показывает объединённые имена проектов в списке и строки `проект:` (объединённые) и `имена воркспейсов:`
+  в `show`.
+- `ares projects list` / `show` помечают архивные проекты `(в архиве)` (`projects.archivedTag`); `ares
+  projects remove <имя>` отказывает для проекта, используемого сессией или задачей
+  (`storage.project.inUse`) — архивируйте его (TUI `/settings` → «Проекты»); архивные проекты нельзя
+  привязать заново через `run --project` или `sessions attach --project` (`storage.project.archived`, уже
+  существующая связь сохраняется). Реестр проектов — `$ARES_DATA_DIR/projects.json`, именованные
+  воркспейсы — `$ARES_DATA_DIR/workspaces.json` (управляются в TUI `/settings` → «Воркспейсы»).
 
 ### Дополнительные флаги: `--tools`, `--session-dir`, `--models`, `--resume`
 

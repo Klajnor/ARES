@@ -106,30 +106,31 @@ func TestFullscreenSessionLinksAndFavorites(t *testing.T) {
 
 	// /project with an argument, then detach.
 	feed(t, pw, "/project demo\r")
-	waitOutput(t, tr, "Session project: demo", 3*time.Second)
-	if got, _ := store.GetSession(sess.ID); got == nil || got.Project != "demo" {
+	waitOutput(t, tr, "Session projects: demo", 3*time.Second)
+	if got, _ := store.GetSession(sess.ID); got == nil || len(got.Projects) != 1 || got.Projects[0] != "demo" {
 		t.Fatalf("project after /project demo = %+v", got)
 	}
 	feed(t, pw, "/project none\r")
-	waitOutput(t, tr, "Session project detached", 3*time.Second)
-	if got, _ := store.GetSession(sess.ID); got == nil || got.Project != "" {
+	waitOutput(t, tr, "All session projects detached", 3*time.Second)
+	if got, _ := store.GetSession(sess.ID); got == nil || got.Project != "" || len(got.Projects) != 0 {
 		t.Fatalf("project after /project none = %+v", got)
 	}
-	// /project dialog: first item is the project, second is "(none)".
+	// /project dialog: toggle project -> [x], then Detach all.
 	feed(t, pw, "/project\r")
-	waitOutput(t, tr, "╭─ Choose project", 3*time.Second)
-	waitOutput(t, tr, "1/2", 3*time.Second)
+	waitOutput(t, tr, "╭─ Session projects", 3*time.Second)
+	waitOutput(t, tr, "[ ] demo", 3*time.Second)
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "Session project: demo", 3*time.Second)
-	feed(t, pw, "/project\r")
-	waitOutput(t, tr, "╭─ Choose project", 3*time.Second)
-	time.Sleep(100 * time.Millisecond)
-	feed(t, pw, "\x1b[B")
-	waitOutput(t, tr, "2/2", 3*time.Second)
+	waitOutput(t, tr, "Session projects: demo", 3*time.Second)
+	waitOutput(t, tr, "[x] demo", 3*time.Second)
+	feed(t, pw, "\x1b[B") // Detach all
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "Session project detached", 3*time.Second)
+	waitOutput(t, tr, "All session projects detached", 3*time.Second)
+	if got, _ := store.GetSession(sess.ID); got == nil || len(got.Projects) != 0 {
+		t.Fatalf("projects after detach all = %+v", got)
+	}
+	feedEsc(t, pw)
 
-	// /workspace add, info, rm.
+	// /workspace add, list (info), rm.
 	feed(t, pw, "/workspace add "+extraDir+"\r")
 	waitOutput(t, tr, "Workspace added:", 3*time.Second)
 	if got, _ := store.GetSession(sess.ID); got == nil || len(got.Workspaces) != 1 {
@@ -137,7 +138,12 @@ func TestFullscreenSessionLinksAndFavorites(t *testing.T) {
 	}
 	feed(t, pw, "/workspace\r")
 	waitOutput(t, tr, "╭─ Workspaces", 3*time.Second)
+	waitOutput(t, tr, "Add directory…", 3*time.Second)
+	feedEsc(t, pw)
+	feed(t, pw, "/workspace list\r")
+	waitOutput(t, tr, "╭─ Workspace details", 3*time.Second)
 	waitOutput(t, tr, "Session workspaces (1):", 3*time.Second)
+	waitOutput(t, tr, "Linked workspaces (0):", 3*time.Second)
 	waitOutput(t, tr, "Effective workspaces (", 3*time.Second)
 	feedEsc(t, pw)
 	feed(t, pw, "/workspace rm "+extraDir+"\r")
@@ -303,11 +309,11 @@ func TestLineModeSessionLinks(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		"Session project: demo", "Sessions (1):", "No sessions match the filter.", "unknown argument",
+		"Session projects: demo", "Sessions (1):", "No sessions match the filter.", "unknown argument",
 		"missing value for \"--workspace\"", "Workspace added:", "Session workspaces (",
 		"Workspace not attached:", "Tracker task linked: redmine:#5 — Issue title",
 		"Tracker task detached", "Favorite added:", "Favorites (1):", "Favorite removed",
-		"Session project detached",
+		"All session projects detached",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("line output missing %q:\n%s", want, text)

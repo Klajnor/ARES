@@ -375,13 +375,23 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 				case "project":
 					arg := strings.TrimSpace(cmd.Arg)
 					if arg == "" {
-						// Список проектов (бывший /projects) + подсказка использования.
-						projects, err := rt.Storage.ListProjects()
-						if err != nil {
-							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
-							continue
+						// Активные проекты + привязанные архивные с маркерами [x]/[ ].
+						if current != nil {
+							fmt.Fprintln(out, FormatProjectToggles(sessionProjectChoices(rt.Storage, *current), sessionLinkedProjects(*current), lang))
+						} else {
+							all, err := rt.Storage.ListProjects()
+							if err != nil {
+								fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+								continue
+							}
+							active := make([]storage.Project, 0, len(all))
+							for _, p := range all {
+								if !p.Archived {
+									active = append(active, p)
+								}
+							}
+							fmt.Fprintln(out, FormatProjectToggles(active, nil, lang))
 						}
-						fmt.Fprintln(out, FormatProjects(projects, lang))
 						fmt.Fprintln(out, tr("tui.project.usage"))
 						continue
 					}
@@ -389,19 +399,53 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						fmt.Fprintln(out, tr("tui.error", tr("tui.project.noSession")))
 						continue
 					}
-					if strings.EqualFold(arg, "none") || arg == "-" {
-						arg = ""
-					}
-					updated, err := rt.Storage.SetSessionProject(current.ID, arg)
-					if err != nil {
-						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
-						continue
-					}
-					current = updated
-					if arg == "" {
-						fmt.Fprintln(out, tr("tui.project.detached"))
-					} else {
-						fmt.Fprintln(out, tr("tui.project.selected", updated.Project))
+					sub, rest, _ := strings.Cut(arg, " ")
+					rest = strings.TrimSpace(rest)
+					switch {
+					case strings.EqualFold(arg, "list"):
+						fmt.Fprintln(out, FormatProjectLinks(rt.Storage, *current, lang))
+					case strings.EqualFold(arg, "none") || arg == "-":
+						updated, err := rt.Storage.SetSessionProjects(current.ID, nil)
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						if updated != nil {
+							current = updated
+						}
+						fmt.Fprintln(out, tr("tui.project.detachedAll"))
+					case strings.EqualFold(sub, "rm"):
+						if rest == "" {
+							fmt.Fprintln(out, tr("tui.error", tr("tui.project.usage")))
+							continue
+						}
+						updated, removed, err := rt.Storage.RemoveSessionProject(current.ID, rest)
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						if updated != nil {
+							current = updated
+						}
+						if !removed {
+							fmt.Fprintln(out, tr("tui.error", tr("tui.project.notLinked", rest)))
+							continue
+						}
+						fmt.Fprintln(out, tr("tui.project.removed", rest))
+					default:
+						updated, err := rt.Storage.AddSessionProject(current.ID, arg)
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						if updated != nil {
+							current = updated
+						}
+						linked := []string{arg}
+						if current != nil {
+							linked = sessionLinkedProjects(*current)
+						}
+						fmt.Fprintln(out, tr("tui.project.selected", strings.Join(linked, ", ")))
 					}
 				case "workspace":
 					arg := strings.TrimSpace(cmd.Arg)
@@ -464,7 +508,8 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
 							continue
 						}
-						fmt.Fprintln(out, FormatWorkspaces(current.Workspaces, effective, lang))
+						named := linkedWorkspaceEntries(rt.Storage, current.WorkspaceNames)
+						fmt.Fprintln(out, FormatWorkspaces(current.Workspaces, named, effective, lang))
 						if favs, ferr := rt.Storage.ListFavorites(); ferr == nil {
 							fmt.Fprintln(out, FormatFavorites(favs, lang))
 						}
@@ -476,6 +521,23 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					case "add":
 						if rest == "" {
 							fmt.Fprintln(out, tr("tui.error", tr("tui.workspace.usage")))
+							continue
+						}
+						ws, err := rt.Storage.GetWorkspace(rest)
+						if err != nil {
+							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+							continue
+						}
+						if ws != nil {
+							updated, err := rt.Storage.AddSessionWorkspaceName(current.ID, rest)
+							if err != nil {
+								fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+								continue
+							}
+							if updated != nil {
+								current = updated
+							}
+							fmt.Fprintln(out, tr("tui.workspace.nameAdded", rest))
 							continue
 						}
 						updated, err := rt.Storage.AddSessionWorkspace(current.ID, rest)
@@ -490,6 +552,22 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					case "rm":
 						if rest == "" {
 							fmt.Fprintln(out, tr("tui.error", tr("tui.workspace.usage")))
+							continue
+						}
+						if containsName(current.WorkspaceNames, rest) {
+							updated, removed, err := rt.Storage.RemoveSessionWorkspaceName(current.ID, rest)
+							if err != nil {
+								fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+								continue
+							}
+							if updated != nil {
+								current = updated
+							}
+							if !removed {
+								fmt.Fprintln(out, tr("tui.error", tr("tui.workspace.notAttached", rest)))
+								continue
+							}
+							fmt.Fprintln(out, tr("tui.workspace.nameRemoved", rest))
 							continue
 						}
 						updated, removed, err := rt.Storage.RemoveSessionWorkspace(current.ID, rest)
@@ -613,22 +691,56 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						fmt.Fprintln(out, tr("tui.name.renamed", cleanSingleLine(current.Title)))
 					case "project":
 						if rest == "" {
-							fmt.Fprintln(out, tr("tui.error", tr("tui.session.usage")))
+							fmt.Fprintln(out, FormatProjectLinks(rt.Storage, *current, lang))
 							continue
 						}
-						if strings.EqualFold(rest, "none") || rest == "-" {
-							rest = ""
-						}
-						updated, err := rt.Storage.SetSessionProject(current.ID, rest)
-						if err != nil {
-							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
-							continue
-						}
-						current = updated
-						if rest == "" {
-							fmt.Fprintln(out, tr("tui.project.detached"))
-						} else {
-							fmt.Fprintln(out, tr("tui.project.selected", updated.Project))
+						psub, prest, _ := strings.Cut(rest, " ")
+						prest = strings.TrimSpace(prest)
+						switch {
+						case strings.EqualFold(rest, "list"):
+							fmt.Fprintln(out, FormatProjectLinks(rt.Storage, *current, lang))
+						case strings.EqualFold(rest, "none") || rest == "-":
+							updated, err := rt.Storage.SetSessionProjects(current.ID, nil)
+							if err != nil {
+								fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+								continue
+							}
+							if updated != nil {
+								current = updated
+							}
+							fmt.Fprintln(out, tr("tui.project.detachedAll"))
+						case strings.EqualFold(psub, "rm"):
+							if prest == "" {
+								fmt.Fprintln(out, tr("tui.error", tr("tui.session.usage")))
+								continue
+							}
+							updated, removed, err := rt.Storage.RemoveSessionProject(current.ID, prest)
+							if err != nil {
+								fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+								continue
+							}
+							if updated != nil {
+								current = updated
+							}
+							if !removed {
+								fmt.Fprintln(out, tr("tui.error", tr("tui.project.notLinked", prest)))
+								continue
+							}
+							fmt.Fprintln(out, tr("tui.project.removed", prest))
+						default:
+							updated, err := rt.Storage.AddSessionProject(current.ID, rest)
+							if err != nil {
+								fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+								continue
+							}
+							if updated != nil {
+								current = updated
+							}
+							linked := []string{rest}
+							if current != nil {
+								linked = sessionLinkedProjects(*current)
+							}
+							fmt.Fprintln(out, tr("tui.project.selected", strings.Join(linked, ", ")))
 						}
 					case "workspace":
 						wsub, warg, _ := strings.Cut(rest, " ")
@@ -637,6 +749,23 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						case "add":
 							if warg == "" {
 								fmt.Fprintln(out, tr("tui.error", tr("tui.session.usage")))
+								continue
+							}
+							ws, err := rt.Storage.GetWorkspace(warg)
+							if err != nil {
+								fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+								continue
+							}
+							if ws != nil {
+								updated, err := rt.Storage.AddSessionWorkspaceName(current.ID, warg)
+								if err != nil {
+									fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+									continue
+								}
+								if updated != nil {
+									current = updated
+								}
+								fmt.Fprintln(out, tr("tui.workspace.nameAdded", warg))
 								continue
 							}
 							updated, err := rt.Storage.AddSessionWorkspace(current.ID, warg)
@@ -651,6 +780,22 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						case "rm":
 							if warg == "" {
 								fmt.Fprintln(out, tr("tui.error", tr("tui.session.usage")))
+								continue
+							}
+							if containsName(current.WorkspaceNames, warg) {
+								updated, removed, err := rt.Storage.RemoveSessionWorkspaceName(current.ID, warg)
+								if err != nil {
+									fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+									continue
+								}
+								if updated != nil {
+									current = updated
+								}
+								if !removed {
+									fmt.Fprintln(out, tr("tui.error", tr("tui.workspace.notAttached", warg)))
+									continue
+								}
+								fmt.Fprintln(out, tr("tui.workspace.nameRemoved", warg))
 								continue
 							}
 							updated, removed, err := rt.Storage.RemoveSessionWorkspace(current.ID, warg)
