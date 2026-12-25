@@ -15,6 +15,11 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   release publishing via GitHub Actions on `v*` tags (tests, Windows/Linux/macOS builds),
   `self_push({target:"distribution"})` pushes to the
   original distribution or a user-specified fork.
+- **Binary self-update from GitHub releases**: an optional startup offer in the TUI (fullscreen dialog / line
+  prompt or notice) and the explicit `ares update [--check] [--yes]` command download the matching release
+  asset, verify its sha256 against `checksums.txt` and replace the running binary (restart required). This is
+  separate from git-based evolution (`self_*`, `self_trial`, `evolution_setup`), which is unchanged; see
+  "Self-update from GitHub releases" below.
 
 ### Self-update and forks
 Evolution goes through a branch: `self_branch(create)` → edits (`self_write`) → `self_checks`
@@ -51,4 +56,69 @@ than the `go` directive in `go.mod`). Checking and preparing: the `evolution_set
 readiness and, if the sources or the Go SDK are missing, asks the user for permission to download them;
 downloads happen only after explicit consent. After the sources are cloned ARES has to be restarted (or a
 new session started) — the new root is picked up on the next launch.
+
+### Self-update from GitHub releases
+A separate binary update from published GitHub releases (the git-based `self_*` evolution, `self_trial` and
+`evolution_setup` above are unchanged).
+
+- **When the check runs**: on TUI startup (fullscreen before entering the alt-screen, line mode after the
+  welcome output but BEFORE the `--resume` session list, so a `y/N` answer is read from the same input
+  reader before the list is printed) and on the explicit `ares update` command. `ares run`, `rpc`, `web` and
+  other commands do not run the startup check. Skipped when `ARES_UPDATE_CHECK` is `0`, `false`, `off` or
+  `no` (case-insensitive; default on), when the current version is empty, `dev` or not parseable (numeric
+  `vX.Y.Z`-style with 2–4 components; release tags are `v0.0.0.N`), or when no GitHub repository is known.
+- **Repository and API**: the repo is `buildinfo.Repository`, else resolved from git/`ARES_GITHUB_REPO`
+  (`buildinfo.Resolve`); the check is `GET <apiBase>/repos/<owner>/<repo>/releases/latest` with a 2 s
+  context timeout; network/API errors are ignored silently. `ARES_UPDATE_API_URL` overrides the API base
+  (mirror/tests; default `https://api.github.com`). URL safety: update URLs must use `https`; `http` is
+  allowed only for loopback hosts — `localhost`, `127.0.0.0/8` and `::1` — for local mirrors/tests. An
+  invalid or insecure URL fails with an error (mentioning only scheme and host, no path/query) without making
+  any request; this check applies to the API base, the asset and `checksums.txt` URLs in the check, and both
+  URLs before downloading.
+- **Cache**: `<settings dir>/update-check.json` (0600, atomic; fields `checked_at`, `repo`, `latest_tag`,
+  `asset_name`, `asset_url`, `checksums_url`, `size`, `skipped_tag`). A fresh cache for the same repo (TTL
+  12 h) is used without network; a missing/stale/foreign/broken cache triggers a fresh network check. Only a
+  numerically newer release is offered (`v0.0.0.9` < `v0.0.0.10`); the release must contain the matching
+  asset `ares-<tag>-<goos>-<goarch>[.exe]` and `checksums.txt` (release assets exist for windows/amd64,
+  linux/amd64, darwin/amd64, darwin/arm64; other platforms get no offer). When the release is newer but has
+  no asset/checksums for this platform, the check still caches the tag (without asset URLs), so a fresh cache
+  returns no offer without a repeated network request on every start.
+- **Fullscreen TUI**: the update is checked before entering fullscreen; a confirm dialog "Update available"
+  ("ARES <latest> is available (current <current>). Update now?") opens before the first draw with the safe
+  default **No**. With `--resume` the `/resume` picker opens first and the update dialog is shown after the
+  picker closes (the pending update is kept until then). No → the tag is remembered as `skipped_tag` in the
+  cache and the status shows "update skipped" (the same tag is not offered again from a fresh cache;
+  `ares update` still checks explicitly). Yes → asynchronous install (status "downloading update:", input
+  locked, 5 min timeout): download, sha256 verification, binary replacement; success adds "ARES updated to
+  <latest>. Restart ARES.", real failures an error block "update failed: …" (secrets redacted, URLs masked).
+  Esc/Ctrl+C cancels the download/replace and shows the canceled status/plain block instead of an error. The
+  new version runs after a restart.
+- **Line-mode TUI**: the update offer comes before the `--resume` session list. With an interactive terminal
+  a `y/N` prompt is shown ("ARES <latest> is available (current <current>). Update now? [y/N] ", accepts `y`,
+  `yes`, `д`, `да`, case-insensitive); decline marks the tag skipped ("update skipped"), accept installs
+  synchronously (success/skipped/failed text). With a non-terminal stdin (pipes) only a one-line notice is
+  printed — "ARES <latest> is available (current <current>) - run 'ares update'" — without consuming input.
+- **CLI**: `ares update [--check] [--yes]` (also `-h`/`--help` for help). It cleans stale `<exe>.old-<pid>`
+  backups and `.ares-update-*` temp files next to the binary (best-effort, except the current process
+  backup), resolves repo/version (15 s), then performs an explicit fresh check ignoring cache freshness:
+  - dev/unparseable version → "current version … cannot be checked (dev build)", exit 0;
+  - no repository known → error "cannot determine the GitHub repository for updates", exit 1;
+  - up to date (or no matching asset/checksums) → "ARES is up to date (<version>)", exit 0;
+  - `--check` → prints "ARES <latest> is available (current <current>)", exit 0, downloads nothing;
+  - without `--yes`: a non-terminal stdin → error "run in a terminal or pass --yes", exit 1; in a terminal a
+    `[y/N]` prompt; decline/empty answer → tag marked skipped, "update skipped", exit 0;
+  - install → "ARES updated to <latest>. Restart ARES to use the new version." exit 0, or "update failed: …"
+    exit 1; network/API check errors also print "update failed: …" and exit 1; unknown arguments → error
+    exit 1.
+- **Download and replacement**: `checksums.txt` (cap 1 MiB) is fetched first, the entry `<sha256>  <asset>`
+  is looked up (extra spaces, CRLF and a `*` binary marker are tolerated; missing entry → error), then the
+  asset is fetched (cap 256 MiB) and its sha256 must match. The new binary is written to a temp file in the
+  executable's directory (mode 0755) and renamed over the executable (symlinks resolved): on Unix an atomic
+  rename; on Windows the running exe is renamed to `<exe>.old-<pid>` and the new file placed in its place
+  (rolled back on failure; stale `.old-*` backups and leftover `.ares-update-*` temp files are removed
+  best-effort at the next TUI start or `ares update` run — `run`/`rpc`/`web`/`doctor` do not clean them).
+- **Limits**: public GitHub releases only — no token/auth (private repositories are unsupported and the
+  anonymous API is rate-limited); only the matching platform asset + `checksums.txt`; numeric version
+  comparison; no automatic restart (you restart ARES yourself); the startup check is only in the TUI and the
+  explicit command.
 

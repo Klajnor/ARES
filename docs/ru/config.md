@@ -152,7 +152,9 @@ value TEXT NOT NULL)`; пакет `internal/settings`, драйвер `modernc.o
 `roles.json` или env роли задаёт своё значение, меню показывает предупреждение с эффективным значением).
 `roles.json`, необязательный `<каталог настроек>/models.json` (свои провайдеры/модели для меню TUI, см.
 выше) и необязательный `<каталог настроек>/mcp.json` (MCP stdio-серверы, см. [mcp.md](mcp.md); из корня
-репозитория не копируется) по-прежнему обычные файлы, каталоги `data`/`knowledge` не изменились.
+репозитория не копируется) по-прежнему обычные файлы; `<каталог настроек>/update-check.json` — кэш проверки
+самообновления (0600, TTL 12 ч, поля включая `latest_tag`/`skipped_tag`; см. [evolution.md](evolution.md));
+каталоги `data`/`knowledge` не изменились.
 
 См. `.env.example` (справочник имён переменных окружения). Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
 `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`,
@@ -171,7 +173,10 @@ steering/follow-up; неизвестное/пустое → `one-at-a-time`),
 `ARES_SRC_DIR` (`<каталог настроек>/src`, т.е. `~/.ares/src`), `ARES_SRC_URL` (git URL/локальный путь
 репозитория исходников АРЭС), `ARES_GO_SDK_DIR` (родитель каталога `go/` для Go SDK; по умолчанию —
 каталог настроек, т.е. SDK ставится в `~/.ares/go`), `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`,
-`ARES_SCOPED_MODELS` (шаблоны ограничения списков моделей через запятую, см. ниже).
+`ARES_SCOPED_MODELS` (шаблоны ограничения списков моделей через запятую, см. ниже), `ARES_UPDATE_CHECK`
+(`0`/`false`/`off`/`no` отключает стартовую проверку обновлений в TUI; по умолчанию включено),
+`ARES_UPDATE_API_URL` (базовый адрес GitHub API для проверки обновлений; по умолчанию
+`https://api.github.com`; см. [evolution.md](evolution.md), «Обновление из GitHub-релизов»).
 
 Каталог настроек — `~/.ares` (`%USERPROFILE%\.ares` на Windows), переопределяется `ARES_HOME` (читается
 только из окружения процесса, не из базы настроек и не из `.env`); относительные пути (`data`, `roles.json`,

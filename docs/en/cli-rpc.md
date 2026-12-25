@@ -101,6 +101,14 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--th
 [--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` (default
 `127.0.0.1:5887`; local interface, no auth). See "Extra flags: `--tools`, `--session-dir`, `--models`,
 `--resume`" below.
+Update: `ares update [--check] [--yes]` (also `-h`/`--help` for help) — self-update of the binary from
+published GitHub releases: performs an explicit fresh check (ignores cache freshness; cache
+`<settings dir>/update-check.json`), `--check` only prints whether a newer release is available (downloads
+nothing, exit 0), without `--yes` a terminal `[y/N]` prompt is shown (non-terminal stdin → error "run in a
+terminal or pass --yes", exit 1); decline marks the tag skipped and exits 0; install verifies sha256 and
+replaces the binary (exit 0, restart required) or prints "update failed: …" (exit 1). Dev/unparseable
+version → message and exit 0; unknown repository → error and exit 1; up to date → message and exit 0. Full
+behavior, limits and exit codes: [evolution.md](evolution.md), "Self-update from GitHub releases".
 
 ### RPC mode (`ares rpc`)
 `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]

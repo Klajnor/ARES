@@ -47,7 +47,8 @@ both languages (what is ported and what is not).
   `ares doctor [--json]`;
   `ares setup [--provider ...] [--yes]`; `ares setup-go` / `ares setup-src`; `ares roles [--json]`;
   `ares projects add|list|show|remove`; `ares sessions list|show|attach|detach`; `ares favorites
-  add|remove|list`; `ares trial status|build|start|rollback`; `ares version` / `--version`.
+  add|remove|list`; `ares trial status|build|start|rollback`; `ares update [--check] [--yes]`;
+  `ares version` / `--version`.
 - Build/release scripts: `powershell -File scripts/build.ps1` → `bin/ares.exe` (version from
   `git describe --tags --always`, buildinfo ldflags); `scripts/release.ps1` tags the next `v0.0.0.N` and
   pushes it (tag push triggers `.github/workflows/release.yml`).
@@ -106,6 +107,11 @@ both languages (what is ported and what is not).
 - Web UI is a local loopback interface without auth (default `127.0.0.1:5887`); embed-only static assets,
   security headers, 405 with `Allow`, 1 MB body limit; SSE turns, settings API, session rename/search.
   Details: [web user guide](docs/en/web.md).
+- Self-update from GitHub releases: TUI startup offer (fullscreen confirm dialog, line-mode prompt/notice;
+  off via `ARES_UPDATE_CHECK=0|false|off|no`) and explicit `ares update [--check] [--yes]`; cache
+  `<settingsDir>/update-check.json` (TTL 12h, `skipped_tag`), `ARES_UPDATE_API_URL` overrides the API base;
+  asset downloaded only after sha256 verification against `checksums.txt`; restart required after replacing
+  the binary; git-based `self_*` evolution is unchanged. Details: [evolution user guide](docs/en/evolution.md).
 - MCP: `<settingsDir>/mcp.json` (stdio servers: command/args/env/cwd/timeout); config/server errors are
   localized startup warnings (`Runtime.Warnings` → stderr), ARES continues without MCP or with the other
   servers; tools `mcp_<server>_<tool>` are available to all roles; child processes are closed on exit
@@ -128,6 +134,7 @@ both languages (what is ported and what is not).
 - `internal/mcp` — MCP stdio client (`mcp.json`, `Manager`, tools `mcp_<server>_<tool>`); details in
   [MCP user guide](docs/en/mcp.md).
 - `internal/selfupdate`, `internal/buildinfo`, `internal/security`, `internal/fsutil` — infrastructure.
+- `internal/updater` — binary self-update from GitHub releases (check/cache/download-verify/replace).
 - `internal/gobin`, `internal/sdk`, `internal/srcfetch`, `internal/evolve` — Go SDK/sources/rebuild readiness.
 - `internal/trial` — trial binary build/start/rollback; `internal/i18n` — en/ru catalogs.
 - `integrations` — integration contract/registry (`integrations/README.md`).

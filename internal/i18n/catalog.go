@@ -75,6 +75,7 @@ Usage:
                                          (~/.ares/ares.db; ARES_HOME overrides)
   ares roles [--json]                    show roles: primary, models, tools, delegation, source
   ares version                           version, commit, Repository, Upstream
+  ares update [--check] [--yes]          update ARES to the latest GitHub release (--check only checks)
   ares --help                            this help
   ares --version                         same as version
 
@@ -144,6 +145,16 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"cli.error.conflict":                 "conflicting flags: %s cannot be used together with %s",
 		"cli.error.continueNone":             "no previous session to continue for role %q",
 		"cli.error.emptySession":             "session has no entries to fork",
+		"cli.update.usage":                   "ares update [--check] [--yes]",
+		"update.devVersion":                  "current version %q cannot be checked (dev build)",
+		"update.noRepo":                      "cannot determine the GitHub repository for updates",
+		"update.upToDate":                    "ARES is up to date (%s)",
+		"update.availableLine":               "ARES %s is available (current %s)",
+		"update.confirmPrompt":               "ARES %s is available (current %s). Update now? [y/N] ",
+		"update.confirmNeeded":               "run in a terminal or pass --yes",
+		"update.canceled":                    "update skipped",
+		"update.done":                        "ARES updated to %s. Restart ARES to use the new version.",
+		"update.failed":                      "update failed: %s",
 		"rpc.error.modelRequired":            "model is required",
 		"rpc.error.provider":                 "invalid provider %q (available: openai, anthropic)",
 		"rpc.error.baseURL":                  "invalid base URL (expected http(s) URL with host)",
@@ -660,6 +671,13 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"tui.editor.notConfigured":          "set $VISUAL or $EDITOR to use the external editor",
 		"tui.editor.failed":                 "external editor: %s",
 		"tui.editor.done":                   "message updated from external editor",
+		"tui.update.title":                  "Update available",
+		"tui.update.available":              "ARES %s is available (current %s). Update now?",
+		"tui.update.downloading":            "downloading update…",
+		"tui.update.done":                   "ARES updated to %s. Restart ARES.",
+		"tui.update.failed":                 "update failed: %s",
+		"tui.update.declined":               "update skipped",
+		"tui.update.notice":                 "ARES %s is available (current %s) — run 'ares update'",
 
 		// Web
 		"cli.web.url":                 "ARES web interface: %s (Ctrl+C to stop)",
@@ -829,6 +847,7 @@ Examples:
                                          (~/.ares/ares.db; переопределяется ARES_HOME)
   ares roles [--json]                    показать роли: primary, модели, тулы, делегирование, источник
   ares version                           версия, коммит, Repository, Upstream
+  ares update [--check] [--yes]          обновить АРЭС до последнего GitHub-релиза (--check — только проверить)
   ares --help                            эта справка
   ares --version                         то же, что version
 
@@ -899,6 +918,16 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"cli.error.conflict":                 "конфликтующие флаги: %s нельзя сочетать с %s",
 		"cli.error.continueNone":             "нет предыдущей сессии для продолжения роли %q",
 		"cli.error.emptySession":             "в сессии нет записей для ветвления",
+		"cli.update.usage":                   "ares update [--check] [--yes]",
+		"update.devVersion":                  "текущая версия %q не может быть проверена (dev-сборка)",
+		"update.noRepo":                      "не удалось определить GitHub-репозиторий для обновлений",
+		"update.upToDate":                    "Установлена последняя версия АРЭС (%s)",
+		"update.availableLine":               "Доступна версия АРЭС %s (текущая %s)",
+		"update.confirmPrompt":               "Доступна версия АРЭС %s (текущая %s). Обновить сейчас? [y/N] ",
+		"update.confirmNeeded":               "запустите в терминале или укажите --yes",
+		"update.canceled":                    "обновление отменено",
+		"update.done":                        "АРЭС обновлён до %s. Перезапустите АРЭС, чтобы использовать новую версию.",
+		"update.failed":                      "ошибка обновления: %s",
 		"rpc.error.modelRequired":            "требуется модель",
 		"rpc.error.provider":                 "некорректный провайдер %q (доступны: openai, anthropic)",
 		"rpc.error.baseURL":                  "некорректный base URL (ожидается http(s)-URL с хостом)",
@@ -1415,6 +1444,13 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"tui.editor.notConfigured":          "задайте $VISUAL или $EDITOR для внешнего редактора",
 		"tui.editor.failed":                 "внешний редактор: %s",
 		"tui.editor.done":                   "сообщение обновлено во внешнем редакторе",
+		"tui.update.title":                  "Доступно обновление",
+		"tui.update.available":              "Доступна версия АРЭС %s (текущая %s). Обновить сейчас?",
+		"tui.update.downloading":            "загрузка обновления…",
+		"tui.update.done":                   "АРЭС обновлён до %s. Перезапустите АРЭС.",
+		"tui.update.failed":                 "ошибка обновления: %s",
+		"tui.update.declined":               "обновление отменено",
+		"tui.update.notice":                 "Доступна версия АРЭС %s (текущая %s) — выполните «ares update»",
 
 		// Web
 		"cli.web.url":                 "Веб-интерфейс АРЭС: %s (Ctrl+C — остановить)",
