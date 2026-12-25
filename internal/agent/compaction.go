@@ -245,9 +245,10 @@ func (s *AgentSystem) CompactSession(ctx context.Context, sessionID string, inst
 	tokensBefore := estimateHistoryTokens(history)
 	firstKeptID := branch[cutIdx].ID
 
+	effCfg := s.effectiveRoleConfig(role, sessionID)
 	sysPrompt, userPrompt := buildCompactionPrompt(s.Config.Lang, priorSummaryText, olderEntries, instructions)
 	startTime := time.Now()
-	resp, err := s.llmFor(role).Chat(ctx, []llm.Message{
+	resp, err := s.llmForSession(role, sessionID).Chat(ctx, []llm.Message{
 		{Role: "system", Content: sysPrompt},
 		{Role: "user", Content: userPrompt},
 	}, llm.ChatOptions{})
@@ -266,9 +267,9 @@ func (s *AgentSystem) CompactSession(ctx context.Context, sessionID string, inst
 	rec := llm.UsageRecord{
 		SessionID:       sessionID,
 		Role:            string(role),
-		Provider:        roleCfg.Provider,
-		Model:           roleCfg.Model,
-		ReasoningEffort: roleCfg.ReasoningEffort,
+		Provider:        effCfg.Provider,
+		Model:           effCfg.Model,
+		ReasoningEffort: effCfg.ReasoningEffort,
 		DurationMs:      durationMs,
 		Timestamp:       time.Now().UTC().Format(usageTimeLayout),
 	}

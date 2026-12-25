@@ -5,6 +5,106 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Записи дерева сессии о модели/размышлениях/имени, переопределения модели и thinking на уровне сессии, исправление определения TTY на Unix
+## 2026-12-25 — Session tree entries for model/thinking/name, session-level model and thinking overrides, Unix TTY detection fix
+
+### Русский
+- **Новые виды записей дерева сессии** (`internal/storage/tree.go`): в `Entry` добавлены поля `Provider`,
+  `Model`, `BaseURL`, `Level`, `Name` и виды `model_change` (`{type:"model_change", id, parent_id, timestamp,
+  provider, model, base_url}`), `thinking_level_change` (`{type:"thinking_level_change", id, parent_id,
+  timestamp, level}`; пустой `level` — уровень снят) и `session_info` (`{type:"session_info", id, parent_id,
+  timestamp, name}`). Это обычные узлы ветки (цепляются к текущему листу по `parent_id` и становятся новым
+  листом через общий `appendLeafEntryLocked`, копируются `/fork` и `/clone`, метки работают), но в историю
+  для модели не проецируются (LLM-сообщений не дают). Новые методы: `AddModelChange` (провайдер только
+  `openai`/`anthropic`, модель обязательна, `base_url` может быть пустым), `AddThinkingLevelChange`
+  (`low`/`medium`/`high` или пусто), `AddSessionInfo` (непустое имя до 200 рун, обновляет `Title` сессии);
+  ошибки валидации локализованы (`storage.session.badProvider`/`modelRequired`/`badThinkingLevel`/
+  `nameRequired`/`nameTooLong`). `ActiveSessionSettings` возвращает последние `model_change` и
+  `thinking_level_change` активной ветки (`SessionSettings{Provider, Model, BaseURL, ReasoningEffort,
+  HasModel, HasThinking}`; нет записей/сессии — нулевое значение).
+- **Модель и thinking на уровне сессии** (`internal/agent/system.go`): `applySessionSettings` применяет к
+  копии конфигурации роли переопределение сессии — непустые `provider`/`model`/`base_url` заменяют значения
+  роли (пустые оставляют значение роли), уровень из `thinking_level_change` заменяет `reasoning_effort`
+  (пустой уровень снимает reasoning effort роли); нет записей или ошибка хранилища — конфигурация не
+  меняется. `effectiveRoleConfig` (роль + переопределение), `buildLLM` (клиент LLM из конфигурации роли),
+  `llmForSession` (кэшированный клиент роли или клиент с переопределением сессии). Ход агента (`Run`)
+  использует `runCfg`/клиент сессии и передаёт в `RunAgent` переопределённые провайдер/модель/reasoning
+  effort (записи usage отражают их); сжатие контекста (`compaction.go`) и сводки покинутых веток
+  (`branch.go`) тоже идут через `llmForSession` и пишут usage с `effectiveRoleConfig`. Переопределение
+  локально для ветки (переключение листа в `/tree` меняет действующую запись); субагенты работают в своих
+  сессиях и переопределение родителя не наследуют.
+- **TUI** (`internal/interfaces/tui/menu.go`, `tui.go`, `format.go`): при активной сессии `/model`,
+  `/thinking` и `/login` после успешного `PersistSettings` дописывают `model_change`/`thinking_level_change`
+  в активную ветку текущей сессии (хелперы `appendModelChangeEntry`/`appendThinkingChangeEntry`,
+  `recordModelChange`/`recordModelChangeValues`/`recordThinkingChange`; ошибка записи показывается, но
+  глобальную настройку не откатывает); `/name` пишет `session_info` через `AddSessionInfo` (заголовок
+  обновляется, чистка секретов и лимит 200 рун сохранены). То же в построчном режиме для `/model <arg>`,
+  `/thinking <arg>` и `/name`. `/session` (`FormatSessionDetails`) показывает строки «модель сессии» (URL
+  маскируется) и «размышления сессии», если они переопределены. `/tree` и `FormatSessionTree` показывают
+  превью новых записей: `model_change` — `провайдер/модель`, `thinking_level_change` — уровень или
+  «(не задано)», `session_info` — имя; новые i18n-ключи `tui.tree.kind.modelChange`/`thinkingLevel`/
+  `sessionInfo`, `tui.session.field.sessionModel`/`sessionThinking` (en/ru).
+- **Определение TTY на Unix** (`internal/term/`): `IsTerminal` разнесён по платформам — `isatty_linux.go`
+  (ioctl `TCGETS`), `isatty_bsd.go` (darwin/freebsd/openbsd/netbsd/dragonfly, ioctl `TIOCGETA`),
+  `isatty_windows.go` (`GetConsoleMode`), `isatty_other.go` (символьное устройство как фолбэк для прочих
+  платформ); прежние `term_windows.go`/`term_other.go` удалены. На Unix `/dev/null` — символьное устройство,
+  но не терминал, поэтому перенаправление ввода с `/dev/null` больше не считается интерактивным терминалом
+  (исправлено определение неинтерактивного запуска мастера/CI). `IsTerminal(nil)` и закрытый файл — `false`;
+  тест `isatty_test.go`.
+- **Тесты и документация**: `storage/session_entries_test.go`, `agent/system_session_test.go`,
+  `tui/session_settings_test.go`, `term/isatty_test.go`; в тестовом хелпере `newGoRepo`
+  (`internal/tools/builtin/helpers_test.go`) `.gitignore` тестового репозитория игнорирует `example`;
+  обновлены `readme.md` (RU + EN) и `AGENTS.md`.
+
+### English
+- **New session tree entry kinds** (`internal/storage/tree.go`): `Entry` gains `Provider`, `Model`, `BaseURL`,
+  `Level`, `Name` and the kinds `model_change` (`{type:"model_change", id, parent_id, timestamp, provider,
+  model, base_url}`), `thinking_level_change` (`{type:"thinking_level_change", id, parent_id, timestamp,
+  level}`; an empty `level` means unset) and `session_info` (`{type:"session_info", id, parent_id, timestamp,
+  name}`). They are ordinary branch nodes (chained to the current leaf by `parent_id`, become the new leaf via
+  the shared `appendLeafEntryLocked`, copied by `/fork` and `/clone`, labels work), but are ignored by the
+  model projection (produce no LLM messages). New methods: `AddModelChange` (provider only
+  `openai`/`anthropic`, the model is required, `base_url` may be empty), `AddThinkingLevelChange`
+  (`low`/`medium`/`high` or empty), `AddSessionInfo` (non-empty name up to 200 runes, updates the session
+  `Title`); validation errors are localized (`storage.session.badProvider`/`modelRequired`/
+  `badThinkingLevel`/`nameRequired`/`nameTooLong`). `ActiveSessionSettings` returns the latest `model_change`
+  and `thinking_level_change` on the active branch (`SessionSettings{Provider, Model, BaseURL,
+  ReasoningEffort, HasModel, HasThinking}`; missing entries/session → zero value).
+- **Session-level model and thinking** (`internal/agent/system.go`): `applySessionSettings` applies the
+  session override to a copy of the role config — non-empty `provider`/`model`/`base_url` replace the role's
+  values (empty fields keep the role's value), the `thinking_level_change` level replaces `reasoning_effort`
+  (an empty level clears the role's reasoning effort); no entries or a storage error leave the config
+  unchanged. `effectiveRoleConfig` (role + override), `buildLLM` (LLM client from a role config),
+  `llmForSession` (cached role client or a client with the session override). The agent turn (`Run`) uses the
+  session `runCfg`/client and passes the overridden provider/model/reasoning effort into `RunAgent` (usage
+  records reflect them); context compaction (`compaction.go`) and abandoned-branch summaries (`branch.go`)
+  also go through `llmForSession` and record usage with `effectiveRoleConfig`. The override is branch-local
+  (switching the leaf in `/tree` changes which entry applies); subagents run in their own sessions and do not
+  inherit the parent's override.
+- **TUI** (`internal/interfaces/tui/menu.go`, `tui.go`, `format.go`): when a session is active, `/model`,
+  `/thinking` and `/login` append `model_change`/`thinking_level_change` to the current session's active
+  branch after a successful `PersistSettings` (helpers `appendModelChangeEntry`/`appendThinkingChangeEntry`,
+  `recordModelChange`/`recordModelChangeValues`/`recordThinkingChange`; a recording error is shown but does
+  not roll back the global setting); `/name` records `session_info` via `AddSessionInfo` (the title is updated,
+  secret redaction and the 200-rune limit stay). The same applies in line mode for `/model <arg>`,
+  `/thinking <arg>` and `/name`. `/session` (`FormatSessionDetails`) shows "session model" (URL masked) and
+  "session thinking" lines when overridden. `/tree` and `FormatSessionTree` preview the new entries:
+  `model_change` — `provider/model`, `thinking_level_change` — the level or "(unset)", `session_info` — the
+  name; new i18n keys `tui.tree.kind.modelChange`/`thinkingLevel`/`sessionInfo`,
+  `tui.session.field.sessionModel`/`sessionThinking` (en/ru).
+- **Unix TTY detection** (`internal/term/`): `IsTerminal` is split per platform — `isatty_linux.go` (ioctl
+  `TCGETS`), `isatty_bsd.go` (darwin/freebsd/openbsd/netbsd/dragonfly, ioctl `TIOCGETA`), `isatty_windows.go`
+  (`GetConsoleMode`), `isatty_other.go` (char device fallback for other platforms); the old
+  `term_windows.go`/`term_other.go` are removed. On Unix `/dev/null` is a char device but not a terminal, so
+  input redirected from `/dev/null` is no longer treated as an interactive terminal (fixes non-interactive
+  wizard/CI detection). `IsTerminal(nil)` and a closed file are `false`; test `isatty_test.go`.
+- **Tests and docs**: `storage/session_entries_test.go`, `agent/system_session_test.go`,
+  `tui/session_settings_test.go`, `term/isatty_test.go`; the `newGoRepo` test helper
+  (`internal/tools/builtin/helpers_test.go`) now writes `.gitignore` ignoring `example` in the test repo;
+  updated `readme.md` (RU + EN) and `AGENTS.md`.
+
+---
+
 ## 2026-12-25 — Именование веток эволюции и автоматизация релизов (GitHub Actions, `scripts/release.ps1`)
 ## 2026-12-25 — Evolution branch naming and release automation (GitHub Actions, `scripts/release.ps1`)
 

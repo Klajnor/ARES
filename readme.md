@@ -29,6 +29,7 @@
   подсказки слеш-команд, модальные диалоги, минимальный markdown, очистка недоверенного вывода), JSONL-
   хранилище сессий как дерево записей (у записей `id`/`parent_id`, активная ветка через `leaf_id`,
   совместимость с прежним форматом из голых сообщений, compaction-записи, `branch_summary`-записи,
+  записи смены модели/уровня размышлений/имени сессии `model_change`/`thinking_level_change`/`session_info`,
   метки записей и навигация по дереву `/tree`, `/fork` и `/clone`), сжатие
   контекста (ручное `/compact [инструкции]` и автоматическое при приближении к окну модели), режим потока
   событий в JSON (`ares run --mode json`) и RPC-режим (`ares rpc`, JSONL-
@@ -46,7 +47,9 @@
   пересборки, пробные сборки.
 - Честно о не портированном из Pi: расширения/пакеты, MCP, OAuth-вход по подписке (вход в АРЭС — только по
   API-ключу; пресеты провайдеров — справочные данные, без OAuth-потоков), живой мультипровайдерский каталог
-  моделей (списки моделей в пресетах статичны, свободный id можно ввести вручную).
+  моделей (списки моделей в пресетах статичны, свободный id можно ввести вручную), произвольные (custom)
+  записи дерева сессий (они относятся к расширениям Pi) и отдельные usage-записи Pi (учёт usage АРЭС ведёт
+  в `<session>.usage.jsonl`).
 
 ### Возможности
 - **Роли и оркестрация**: `orchestrator` планирует и делегирует через `delegate`, `worker` и
@@ -70,8 +73,11 @@
   итоговый ответ как раньше (`--mode json` и RPC-события включают `assistant_delta`). Если провайдер
   проигнорировал `stream` и вернул обычный JSON, ответ разбирается как обычно.
 - **Дерево сессий и ветвление**: записи JSONL сессии хранят `id`/`parent_id` и тип
-  (`message`/`compaction`/`branch_summary`); активная ветка определяется `leaf_id` сессии (история для
-  модели — цепочка от листа к корню). Старые JSONL из голых сообщений читаются без миграции (цепочка
+  (`message`/`compaction`/`branch_summary`/`model_change`/`thinking_level_change`/`session_info`); активная ветка определяется `leaf_id` сессии (история для
+  модели — цепочка от листа к корню). Записи `model_change` (провайдер/модель/base URL), `thinking_level_change`
+  (уровень или пусто — не задан) и `session_info` (имя сессии, оно же обновляет заголовок) — такие же узлы
+  ветки (цепляются по `parent_id`, копируются `/fork` и `/clone`), но в историю для модели не проецируются
+  (LLM-сообщений не дают). Старые JSONL из голых сообщений читаются без миграции (цепочка
   `legacy-<n>`). `/tree` открывает дерево сессии: переключение активной ветки, правка сообщения
   пользователя с переключением, переключение со сводкой покинутой ветки (`branch_summary`) и метки записей
   (`labels` в метаданных сессии, до 80 рун). `/fork` создаёт новую сессию с копией ветки до выбранного
@@ -79,6 +85,18 @@
   режима TUI); метки копируются только для скопированных записей. `/fork` и `/clone` не изменяют исходную
   сессию; `/tree` меняет активный лист и метки текущей сессии и дописывает `branch_summary`, но исходные
   записи и старые ветки остаются в файле.
+- **Модель и thinking на уровне сессии**: при активной сессии `/model`, `/thinking` и `/login` по-прежнему
+  сохраняют глобальную настройку (как раньше), но дополнительно дописывают соответствующую запись
+  (`model_change` или `thinking_level_change`) в активную ветку текущей сессии; `/name` записывает
+  `session_info` (заголовок сессии при этом тоже обновляется). Ходы агента этой сессии используют
+  переопределение сессии — провайдер, модель, base URL и reasoning effort из последних записей активной
+  ветки (записи usage отражают именно их; сжатие контекста и сводки покинутых веток тоже идут через модель
+  сессии). Переопределение локально для ветки: переключение листа в `/tree` меняет, какая запись
+  действует; субагенты работают в своих сессиях и переопределение родителя не наследуют. `/thinking` без
+  уровня (off/none/unset) пишет `thinking_level_change` с пустым уровнем — это снимает reasoning effort
+  роли; пустой провайдер/модель/base URL в `model_change` оставляет значение роли. `/session` показывает
+  строки модели и размышлений сессии, если они переопределены; `/tree` показывает превью новых видов
+  записей.
 - **Сжатие контекста (compaction)**: `/compact [инструкции]` вручную в TUI и автоматически перед ходом
   агента, когда оценка «system prompt + история» (≈1 токен на 4 руни) превышает
   `ContextWindow − CompactReserve`. Сводка генерируется LLM и сохраняется compaction-записью в том же
@@ -173,7 +191,9 @@
   подсказкой), `/settings` (меню настроек), `/model [provider/model]`,
   `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
   `/export [path]`, `/hotkeys` — подробности в разделе «Меню настроек, моделей и подключение провайдеров»
-  ниже; `/quit` (Ctrl+C/Ctrl+D); `/fork` и `/clone` переключают на новую сессию;
+  ниже; при активной сессии `/model`, `/thinking` и `/login` дополнительно пишут запись о смене
+  модели/уровня в активную ветку сессии, а `/name` — `session_info` (см. «Модель и thinking на уровне
+  сессии»); `/quit` (Ctrl+C/Ctrl+D); `/fork` и `/clone` переключают на новую сессию;
   `/settings`, `/login` и `/logout` работают только в полноэкранном режиме (в построчном печатают
   подсказку); `/model` и `/thinking` с аргументом, `/session`, `/name`, `/export`, `/hotkeys` и `/tree`
   работают в обоих режимах (в построчном — текстом; `/tree` печатает дерево и подсказку о полноэкранном
@@ -381,13 +401,24 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   редактор чистится так же, поэтому чужой вывод не может очистить экран или сдвинуть курсор.
 
 ### Дерево сессии (`/tree`)
-- **Хранение**: JSONL сессии — дерево записей (`message`/`compaction`/`branch_summary`) с `id`/`parent_id`;
+- **Хранение**: JSONL сессии — дерево записей (`message`/`compaction`/`branch_summary`/`model_change`/
+  `thinking_level_change`/`session_info`) с `id`/`parent_id`;
   активная ветка — цепочка от `leaf_id` сессии к корню; флаг `leaf_cleared` в метаданных отличает явно
   очищенную ветку (`SetSessionLeaf(..., "")`: пустая история, следующее сообщение — новый корень) от
   старой сессии без `leaf_id`, где лист по-прежнему берётся из последней записи. `branch_summary` пишется envelope
   `{type:"branch_summary", id, parent_id, timestamp, summary, from_id}` (`from_id` — лист покинутой
   ветки) и в истории для модели подставляется user-сообщением с префиксом
   `[Summary of abandoned branch]\n…` (прежние сообщения не отбрасываются, в отличие от compaction).
+  Записи смены настроек — такие же узлы ветки, в историю для модели не проецируются (LLM-сообщений не
+  дают), но `id`/`parent_id`, метки, `/fork` и `/clone` работают для них как для остальных:
+  `model_change` — `{type:"model_change", id, parent_id, timestamp, provider, model, base_url}`
+  (`AddModelChange`: провайдер только `openai`/`anthropic`, модель обязана быть непустой, `base_url`
+  может быть пустым); `thinking_level_change` — `{type:"thinking_level_change", id, parent_id, timestamp,
+  level}` (`AddThinkingLevelChange`: `low`/`medium`/`high` или пусто — уровень снят);
+  `session_info` — `{type:"session_info", id, parent_id, timestamp, name}` (`AddSessionInfo`: имя непустое
+  и не длиннее 200 рун, им же обновляется `title` сессии). Все три записи цепляются к текущему листу и
+  становятся новым листом. `ActiveSessionSettings` возвращает последние `model_change` и
+  `thinking_level_change` активной ветки (если записи нет — сессия это не переопределяет).
   Метки записей хранятся в метаданных сессии (`labels`: id записи → метка; до 80 рун, пустая метка
   удаляет); `/fork` и `/clone` копируют метки только скопированных записей. Исходные записи и ветки не
   удаляются из файла.
@@ -405,8 +436,12 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   `/compact`; для старых сессий без `leaf_id` старый лист берётся из последней записи активной ветки);
   «Задать метку…» (диалог ввода, пусто — удалить метку). Переключение на тот же лист — no-op;
   если в покинутой ветке нет сообщений с содержимым, сводка не создаётся и ветка просто переключается.
+  Превью новых видов записей: `model_change` — `провайдер/модель` (метка вида «смена модели»),
+  `thinking_level_change` — уровень или «(не задано)» (метка «уровень размышлений»), `session_info` — имя
+  (метка «инфо сессии»); превью обрезается до 80 рун и очищается как остальной текст.
 - **Построчный режим**: `/tree` печатает дерево сессии текстом — отступы по глубине, `●` на активной ветке,
-  вид/роль с превью, время (очищено и обрезано) и метку `[label]`, — и подсказку, что переключение веток,
+  вид/роль с превью (включая `model_change`/`thinking_level_change`/`session_info`), время (очищено и
+  обрезано) и метку `[label]`, — и подсказку, что переключение веток,
   правка сообщений и метки доступны в полноэкранном TUI.
 
 ### Меню настроек, моделей и подключение провайдеров
@@ -455,12 +490,17 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   - во всех остальных случаях весь аргумент — id модели для текущего провайдера (`ARES_MODEL`); поэтому
     `/model custom/foo` пишет только `ARES_MODEL` и никогда не записывает пустой base URL.
 
-  API-ключ `/model` не меняет. В построчном режиме `/model <arg>` применяется так же (с тем же
-  предупреждением о переопределении роли), а `/model` без аргумента печатает текущую модель.
+  API-ключ `/model` не меняет. При активной сессии применённая модель (аргумент или выбор в пикере)
+  дополнительно записывается в активную ветку сессии как `model_change` (провайдер, модель, base URL из
+  применённых настроек; ошибка записи показывается, но глобальную настройку не откатывает). В построчном
+  режиме `/model <arg>` применяется так же (с тем же
+  предупреждением о переопределении роли и записью `model_change` при активной сессии), а `/model` без
+  аргумента печатает текущую модель.
 - **`/thinking [low|medium|high|off]`**: без аргумента (полноэкранный режим) — пикер «(не задано) / low /
   medium / high»; `low`/`medium`/`high` пишут `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (и пункт «(не
   задано)») удаляют ключ; неизвестный уровень — ошибка. В построчном режиме `/thinking <arg>` применяется
-  так же, без аргумента печатается текущий уровень.
+  так же, без аргумента печатается текущий уровень. При активной сессии применённый уровень (пустой — при
+  снятии) дополнительно пишется в активную ветку как `thinking_level_change`.
 - **`/login [provider]`** (полноэкранный режим): быстрое подключение провайдера по пресетам
   (`internal/providers`; пресеты — только справочные данные: endpoint, подсказка, где взять ключ, список
   моделей, а не живой каталог):
@@ -487,17 +527,20 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   моделью по умолчанию; для `custom` — обязательный ввод id). В конце всё пишется одной транзакцией:
   `ARES_PROVIDER` = API пресета, `ARES_BASE_URL`, `ARES_MODEL`; ключ — значение → `AI_API_KEY` и удаление
   `ARES_API_KEY`, `-` → удаление обоих ключей, Enter → без изменений. К статусу «Подключено» добавляется и
-  предупреждение о переопределении роли, если оно есть. Esc на любом шаге отменяет мастер целиком. В
-  построчном режиме `/login` печатает подсказку о полноэкранном TUI.
+  предупреждение о переопределении роли, если оно есть. При активной сессии в её активную ветку пишется
+  `model_change` с применёнными провайдером, моделью и base URL. Esc на любом шаге отменяет мастер целиком.
+  В построчном режиме `/login` печатает подсказку о полноэкранном TUI.
 - **`/logout`** (полноэкранный режим): подтверждение (`Нет` по умолчанию) и удаление обоих ключей
   `AI_API_KEY` и `ARES_API_KEY`; провайдер, модель и base URL не меняются. В построчном режиме — подсказка.
 - **`/session`**: сведения о текущей сессии — id, название, роль, проект, задача, явные и эффективные
   workspace (со списками), число сообщений, usage (вызовов LLM, токены prompt/completion/total,
-  длительность). В полноэкранном режиме — info-диалог, в построчном — текст; без активной сессии —
-  сообщение.
+  длительность). Если активная ветка переопределяет модель или размышления, добавляются строки «модель
+  сессии: провайдер/модель · base URL» (URL маскируется) и «размышления сессии: <уровень>» (или «(не задано)»).
+  В полноэкранном режиме — info-диалог, в построчном — текст; без активной сессии — сообщение.
 - **`/name [title]`**: без аргумента показывает название текущей сессии; с аргументом маскирует в нём
-  секреты (`security.Redact`) и обрезает до 200 рун, после чего переименовывает (сохраняется в метаданные
-  сессии); пустое после очистки имя — ошибка без переименования. Работает в обоих режимах TUI.
+  секреты (`security.Redact`) и обрезает до 200 рун, после чего переименовывает (заголовок сессии в
+  метаданных) и дописывает в активную ветку запись `session_info` с этим именем; пустое после очистки
+  имя — ошибка без переименования. Работает в обоих режимах TUI.
 - **`/export [path]`**: экспорт текущей сессии. Каталог по умолчанию — первый эффективный workspace сессии,
   если runtime workspace не задан явно (`--workspace`/`ARES_WORKSPACE`), иначе runtime workspace; файл по
   умолчанию — `<каталог>/<id сессии>.html`. Если расширение пути `.jsonl` (без учёта регистра) — JSONL:
@@ -627,7 +670,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   and truecolor, rune width and word wrap, multiline editor, slash-command suggestions, modal dialogs,
   minimal markdown rendering, untrusted-output sanitization), JSONL session storage as an entry tree
   (`id`/`parent_id` per entry, active branch via `leaf_id`, compatibility with the old bare-message format,
-  compaction and `branch_summary` entries, entry labels and `/tree` navigation, `/fork` and `/clone`),
+  compaction and `branch_summary` entries, `model_change`/`thinking_level_change`/`session_info` session
+  setting/name entries, entry labels and `/tree` navigation, `/fork` and `/clone`),
   context compaction (manual `/compact [instructions]` and
   automatic when approaching the model window), the JSON event-stream
   mode (`ares run --mode json`) and the RPC mode (`ares rpc`, JSONL commands
@@ -643,8 +687,10 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   knowledge store, self-update/evolution branches, integrations, the web UI, Go SDK setup/rebuild
   readiness, trial builds.
 - Honestly, what is NOT ported from Pi yet: extensions/packages, MCP, subscription OAuth login (ARES signs
-  in with an API key only; provider presets are lookup data, no OAuth flows) and a live multi-provider model
-  catalog (preset model lists are static, a free-form id can be typed).
+  in with an API key only; provider presets are lookup data, no OAuth flows), a live multi-provider model
+  catalog (preset model lists are static, a free-form id can be typed), arbitrary (custom) session tree
+  entries (in Pi they belong to extensions) and Pi's separate usage entries (ARES keeps usage accounting in
+  `<session>.usage.jsonl`).
 
 ### Features
 - **Roles and orchestration**: `orchestrator` plans and delegates via `delegate`; `worker` and
@@ -668,8 +714,11 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   final reply as before (`--mode json` and RPC events include `assistant_delta`). If a provider ignores
   `stream` and returns plain JSON, the response is parsed as usual.
 - **Session tree and branching**: session JSONL entries carry `id`/`parent_id` and a kind
-  (`message`/`compaction`/`branch_summary`); the active branch is resolved via the session `leaf_id` (the
-  model history is the chain from the leaf to the root). Old JSONL files with bare messages are read
+  (`message`/`compaction`/`branch_summary`/`model_change`/`thinking_level_change`/`session_info`); the active branch is resolved via the session `leaf_id` (the
+  model history is the chain from the leaf to the root). The `model_change` (provider/model/base URL),
+  `thinking_level_change` (level or empty = unset) and `session_info` (session name, also updates the
+  session title) entries are branch nodes like any other (chained by `parent_id`, copied by `/fork` and
+  `/clone`), but they are ignored by the model projection (produce no LLM messages). Old JSONL files with bare messages are read
   without migration (`legacy-<n>` chain). `/tree` opens the session tree: switching the active branch,
   editing a user message and switching, switching with a summary of the abandoned branch
   (`branch_summary`), and entry labels (`labels` in the session metadata, up to 80 runes). `/fork` creates
@@ -678,6 +727,17 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   entries. `/fork` and `/clone` do not modify the source session; `/tree` changes the active leaf and
   labels of the current session and appends a `branch_summary`, while all original entries and old
   branches stay in the file.
+- **Session-level model and thinking**: when a session is active, `/model`, `/thinking` and `/login` still
+  persist the global default (as before) and additionally append the corresponding entry (`model_change` or
+  `thinking_level_change`) to the current session's active branch; `/name` appends `session_info` (the
+  session title is updated too). Agent turns of that session use the session override — provider, model,
+  base URL and reasoning effort from the latest entries on the active branch (usage records reflect them;
+  context compaction and abandoned-branch summaries also go through the session's model). The override is
+  branch-local: switching the leaf via `/tree` changes which entry applies; subagents run in their own
+  sessions and do not inherit the parent's override. `/thinking` unset (off/none/unset) writes a
+  `thinking_level_change` with an empty level, which clears the role's reasoning effort; an empty
+  provider/model/base URL in `model_change` keeps the role's value. `/session` shows session model and
+  thinking lines when overridden; `/tree` shows previews for the new entry kinds.
 - **Context compaction**: manual `/compact [instructions]` in the TUI and automatic before an agent turn
   when the estimate of "system prompt + history" (≈1 token per 4 runes) exceeds
   `ContextWindow − CompactReserve`. The summary is produced by the LLM and stored as a compaction entry in
@@ -772,6 +832,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   hint), `/settings` (settings menu), `/model [provider/model]`,
   `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
   `/export [path]`, `/hotkeys` — details in the "Settings, models and provider connect" section below;
+  when a session is active, `/model`, `/thinking` and `/login` also record a model/thinking change entry in
+  the session's active branch and `/name` records `session_info` (see "Session-level model and thinking");
   `/quit` (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session;
   `/settings`, `/login` and `/logout` work in the fullscreen mode only (line mode prints a hint);
   `/model` and `/thinking` with an argument, `/session`, `/name`, `/export`, `/hotkeys` and `/tree` work
@@ -972,14 +1034,25 @@ and tests keep the line-based mode.
   output can neither clear the screen nor move the cursor.
 
 ### Session tree (`/tree`)
-- **Storage**: session JSONL is a tree of entries (`message`/`compaction`/`branch_summary`) with
+- **Storage**: session JSONL is a tree of entries (`message`/`compaction`/`branch_summary`/`model_change`/
+  `thinking_level_change`/`session_info`) with
   `id`/`parent_id`; the active branch is the chain from the session `leaf_id` to the root; the
   `leaf_cleared` flag in the metadata distinguishes an explicitly cleared branch (`SetSessionLeaf(..., "")`:
   empty history, the next message becomes a new root) from an old session without `leaf_id`, where the leaf
   is still taken from the last entry. A `branch_summary` is stored as envelope `{type:"branch_summary", id, parent_id, timestamp, summary,
   from_id}` (`from_id` is the leaf of the abandoned branch) and is projected into the model history as a
   user message prefixed with `[Summary of abandoned branch]\n…` (earlier messages are kept, unlike
-  compaction). Entry labels live in the session metadata (`labels`: entry id → label; up to 80 runes, an
+  compaction). Setting-change entries are ordinary branch nodes and are ignored by the model projection
+  (no LLM messages), while `id`/`parent_id`, labels, `/fork` and `/clone` work for them like for any other
+  entry: `model_change` — `{type:"model_change", id, parent_id, timestamp, provider, model, base_url}`
+  (`AddModelChange`: provider only `openai`/`anthropic`, the model must be non-empty, `base_url` may be
+  empty); `thinking_level_change` — `{type:"thinking_level_change", id, parent_id, timestamp, level}`
+  (`AddThinkingLevelChange`: `low`/`medium`/`high` or empty = unset); `session_info` —
+  `{type:"session_info", id, parent_id, timestamp, name}` (`AddSessionInfo`: a non-empty name of at most
+  200 runes, which also updates the session `title`). All three entries are chained to the current leaf and
+  become the new leaf. `ActiveSessionSettings` returns the latest `model_change` and
+  `thinking_level_change` of the active branch (no entries — the session does not override anything).
+  Entry labels live in the session metadata (`labels`: entry id → label; up to 80 runes, an
   empty label clears it); `/fork` and `/clone` copy labels of the copied entries only. Original entries
   and branches are never removed from the file.
 - **Fullscreen TUI**: `/tree` opens a dialog listing all entries (DFS order, indentation by depth, `●` on
@@ -996,8 +1069,12 @@ and tests keep the line-based mode.
   last entry of the active branch);
   "Set label…" (input dialog, empty clears the label). Switching to the same leaf is a no-op; when the
   abandoned branch has no messages with content, no summary is created and the branch is just switched.
+  Previews of the new entry kinds: `model_change` — `provider/model` (kind label "model change"),
+  `thinking_level_change` — the level or "(unset)" (kind label "thinking level"), `session_info` — the name
+  (kind label "session info"); the preview is cut to 80 runes and sanitized like any other text.
 - **Line mode**: `/tree` prints the session tree as text — indentation by depth, `●` on the active branch,
-  kind/role with a preview, timestamp (sanitized and truncated) and `[label]` — and a hint that switching
+  kind/role with a preview (including `model_change`/`thinking_level_change`/`session_info`), timestamp
+  (sanitized and truncated) and `[label]` — and a hint that switching
   branches, editing messages and labels are available in the fullscreen TUI.
 
 ### Settings, models and provider connect
@@ -1045,12 +1122,17 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   - in all other cases the whole argument is a model id for the current provider (`ARES_MODEL`); so
     `/model custom/foo` writes only `ARES_MODEL` and never an empty base URL.
 
-  `/model` never touches the API key. In line mode `/model <arg>` applies the same way (with the same role
-  override warning), and `/model` without an argument prints the current model.
+  `/model` never touches the API key. When a session is active, the applied model (an argument or a picker
+  choice) is also recorded in the session's active branch as a `model_change` (provider, model and base URL
+  from the applied settings; a recording error is shown but does not roll back the global setting). In
+  line mode `/model <arg>` applies the same way (with the same role
+  override warning and the `model_change` recording when a session is active), and `/model` without an
+  argument prints the current model.
 - **`/thinking [low|medium|high|off]`**: without an argument (fullscreen mode) — a picker "(unset) / low /
   medium / high"; `low`/`medium`/`high` write `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (and the
   "(unset)" item) delete the key; an unknown level is an error. In line mode `/thinking <arg>` applies the
-  same way and without an argument prints the current level.
+  same way and without an argument prints the current level. When a session is active, the applied level (an
+  empty one when unset) is also written to the active branch as a `thinking_level_change`.
 - **`/login [provider]`** (fullscreen mode): quick provider connect using the presets in
   `internal/providers` (presets are lookup data only — endpoint, key hint, model list — not a live catalog):
 
@@ -1076,17 +1158,20 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   with an id input prefilled with the default model; for `custom` an id is required). At the end everything
   is written in one transaction: `ARES_PROVIDER` = the preset API, `ARES_BASE_URL`, `ARES_MODEL`; the key — a
   value → `AI_API_KEY` and `ARES_API_KEY` deleted, `-` → both keys deleted, Enter → unchanged. The "Connected"
-  status also gets the role override warning when there is one. Esc on any step cancels the whole wizard. In
-  line mode `/login` prints a hint that the command needs the fullscreen TUI.
+  status also gets the role override warning when there is one. When a session is active, a `model_change`
+  with the applied provider, model and base URL is written to its active branch. Esc on any step cancels the
+  whole wizard. In line mode `/login` prints a hint that the command needs the fullscreen TUI.
 - **`/logout`** (fullscreen mode): confirmation (`No` by default) and deletion of both `AI_API_KEY` and
   `ARES_API_KEY`; provider, model and base URL stay. In line mode — a hint.
 - **`/session`**: current session details — id, title, role, project, task, explicit and effective
-  workspaces (with lists), message count, usage (LLM calls, prompt/completion/total tokens, duration). An
+  workspaces (with lists), message count, usage (LLM calls, prompt/completion/total tokens, duration). When
+  the active branch overrides the model or thinking, "session model: provider/model · base URL" (URL masked)
+  and "session thinking: <level>" (or "(unset)") lines are added. An
   info dialog in fullscreen mode, text in line mode; without an active session — a message.
 - **`/name [title]`**: without an argument shows the current session title; with an argument it redacts
-  secrets (`security.Redact`) and truncates the title to 200 runes, then renames the session (persisted in
-  the session metadata); a name that is empty after cleaning is an error without renaming. Works in both TUI
-  modes.
+  secrets (`security.Redact`) and truncates the title to 200 runes, then renames the session (the title in
+  the session metadata) and appends a `session_info` entry with that name to the active branch; a name that
+  is empty after cleaning is an error without renaming. Works in both TUI modes.
 - **`/export [path]`**: exports the current session. The default directory is the session's first effective
   workspace when the runtime workspace was not given explicitly (`--workspace`/`ARES_WORKSPACE`), otherwise
   the runtime workspace; the default file is `<dir>/<session id>.html`. When the path extension is `.jsonl`

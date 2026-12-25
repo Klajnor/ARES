@@ -248,6 +248,66 @@ func thinkingLabel(value, lang string) string {
 	return i18n.T(lang, "tui.thinking.unset")
 }
 
+// appendModelChangeEntry фиксирует смену модели в активной ветке сессии
+// (пустой sessionID/нет store — no-op; ошибка не отменяет глобальную настройку).
+func appendModelChangeEntry(store *storage.Store, sessionID, provider, model, baseURL string) error {
+	if store == nil || sessionID == "" {
+		return nil
+	}
+	_, err := store.AddModelChange(sessionID, provider, model, baseURL)
+	return err
+}
+
+// appendThinkingChangeEntry фиксирует смену уровня размышлений ("" — снят).
+func appendThinkingChangeEntry(store *storage.Store, sessionID, level string) error {
+	if store == nil || sessionID == "" {
+		return nil
+	}
+	_, err := store.AddThinkingLevelChange(sessionID, level)
+	return err
+}
+
+// reloadCurrent обновляет снимок текущей сессии после записи в активную ветку.
+func (a *fsApp) reloadCurrent() {
+	if a.current == nil {
+		return
+	}
+	if updated, err := a.rt.Storage.GetSession(a.current.ID); err == nil && updated != nil {
+		a.current = updated
+	}
+}
+
+// recordModelChangeValues пишет model_change в активную ветку текущей сессии
+// (при ошибке показывает её и не откатывает глобальную настройку).
+func (a *fsApp) recordModelChangeValues(provider, model, baseURL string) {
+	if a.current == nil {
+		return
+	}
+	if err := appendModelChangeEntry(a.rt.Storage, a.current.ID, provider, model, baseURL); err != nil {
+		a.addError(err)
+		return
+	}
+	a.reloadCurrent()
+}
+
+// recordModelChange фиксирует в сессии только что применённые настройки модели.
+func (a *fsApp) recordModelChange() {
+	cfg := a.rt.Config
+	a.recordModelChangeValues(cfg.Provider, cfg.Model, cfg.BaseURL)
+}
+
+// recordThinkingChange фиксирует в сессии применённый уровень размышлений.
+func (a *fsApp) recordThinkingChange(level string) {
+	if a.current == nil {
+		return
+	}
+	if err := appendThinkingChangeEntry(a.rt.Storage, a.current.ID, level); err != nil {
+		a.addError(err)
+		return
+	}
+	a.reloadCurrent()
+}
+
 // ---------------- /settings ----------------
 
 // cmdSettings открывает меню настроек (цепочка диалогов; Esc в меню закрывает).
@@ -481,6 +541,7 @@ func (a *fsApp) cmdModel(arg string) {
 			a.addError(err)
 			return
 		}
+		a.recordModelChange()
 		text := a.withRoleWarning(a.tr("tui.model.selected", provider, model), "model", "provider", "base_url")
 		a.status = text
 		a.addBlock(block{kind: blockPlain, text: text})
@@ -554,6 +615,7 @@ func (a *fsApp) openModelPicker(back func()) {
 					a.modelBack(back)
 					return
 				}
+				a.recordModelChange()
 				text := a.withRoleWarning(a.tr("tui.model.selected", provider, model), "model", "provider", "base_url")
 				a.status = text
 				a.addBlock(block{kind: blockPlain, text: text})
@@ -573,6 +635,7 @@ func (a *fsApp) openModelPicker(back func()) {
 				a.modelBack(back)
 				return
 			}
+			a.recordModelChange()
 			text := a.withRoleWarning(a.tr("tui.model.selected", provider, m), "model", "provider", "base_url")
 			a.status = text
 			a.addBlock(block{kind: blockPlain, text: text})
@@ -599,6 +662,7 @@ func (a *fsApp) cmdThinking(arg string) {
 			a.addError(err)
 			return
 		}
+		a.recordThinkingChange(value)
 		text := a.withRoleWarning(a.tr("tui.thinking.status", thinkingLabel(value, a.lang)), "reasoning_effort")
 		a.status = text
 		a.addBlock(block{kind: blockPlain, text: text})
@@ -648,6 +712,7 @@ func (a *fsApp) openThinkingPicker(back func()) {
 			}
 			return
 		}
+		a.recordThinkingChange(value)
 		text := a.withRoleWarning(a.tr("tui.thinking.status", thinkingLabel(value, a.lang)), "reasoning_effort")
 		a.status = text
 		a.addBlock(block{kind: blockPlain, text: text})
@@ -845,6 +910,7 @@ func (a *fsApp) finishLogin(st loginState, back func()) {
 		a.loginBack(back)
 		return
 	}
+	a.recordModelChangeValues(st.preset.API, st.model, st.baseURL)
 	text := a.tr("tui.login.connected", st.preset.Name, st.model)
 	if st.preset.NeedsKey && strings.TrimSpace(a.rt.Config.APIKey) == "" {
 		text += " · " + a.tr("tui.login.noKeyWarning")
@@ -899,7 +965,7 @@ func (a *fsApp) cmdName(arg string) {
 		a.addBlock(block{kind: blockError, text: text})
 		return
 	}
-	if err := a.rt.Storage.RenameSession(a.current.ID, title); err != nil {
+	if _, err := a.rt.Storage.AddSessionInfo(a.current.ID, title); err != nil {
 		a.addError(err)
 		return
 	}

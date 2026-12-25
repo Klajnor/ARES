@@ -19,17 +19,22 @@ const CompactionSummaryPrefix = "[Summary of earlier conversation]\n"
 // BranchSummaryPrefix — префикс сводки покинутой ветки (branch_summary).
 const BranchSummaryPrefix = "[Summary of abandoned branch]\n"
 
-// Entry — запись дерева сессии (сообщение, compaction или branch_summary).
+// Entry — запись дерева сессии (сообщение, compaction, branch_summary, смена модели/уровня размышлений, имя сессии).
 type Entry struct {
 	ID           string
 	ParentID     string
-	Kind         string // "message" | "compaction" | "branch_summary"
+	Kind         string // "message" | "compaction" | "branch_summary" | "model_change" | "thinking_level_change" | "session_info"
 	Timestamp    string
 	Message      llm.Message // Kind == "message"
 	Summary      string      // Kind == "compaction" | "branch_summary"
 	FirstKeptID  string      // Kind == "compaction"
 	TokensBefore int         // Kind == "compaction"
 	FromID       string      // Kind == "branch_summary" — лист покинутой ветки
+	Provider     string      // Kind == "model_change"
+	Model        string      // Kind == "model_change"
+	BaseURL      string      // Kind == "model_change"
+	Level        string      // Kind == "thinking_level_change"
+	Name         string      // Kind == "session_info"
 }
 
 type messageEnvelope struct {
@@ -66,6 +71,32 @@ type branchSummaryEnvelope struct {
 	FromID    string `json:"from_id"`
 }
 
+type modelChangeEnvelope struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	ParentID  string `json:"parent_id"`
+	Timestamp string `json:"timestamp"`
+	Provider  string `json:"provider"`
+	Model     string `json:"model"`
+	BaseURL   string `json:"base_url"`
+}
+
+type thinkingLevelChangeEnvelope struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	ParentID  string `json:"parent_id"`
+	Timestamp string `json:"timestamp"`
+	Level     string `json:"level"`
+}
+
+type sessionInfoEnvelope struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	ParentID  string `json:"parent_id"`
+	Timestamp string `json:"timestamp"`
+	Name      string `json:"name"`
+}
+
 func encodeEntry(e Entry) ([]byte, error) {
 	if e.Kind == "compaction" {
 		return json.Marshal(compactionEnvelope{
@@ -86,6 +117,35 @@ func encodeEntry(e Entry) ([]byte, error) {
 			Timestamp: e.Timestamp,
 			Summary:   e.Summary,
 			FromID:    e.FromID,
+		})
+	}
+	if e.Kind == "model_change" {
+		return json.Marshal(modelChangeEnvelope{
+			Type:      "model_change",
+			ID:        e.ID,
+			ParentID:  e.ParentID,
+			Timestamp: e.Timestamp,
+			Provider:  e.Provider,
+			Model:     e.Model,
+			BaseURL:   e.BaseURL,
+		})
+	}
+	if e.Kind == "thinking_level_change" {
+		return json.Marshal(thinkingLevelChangeEnvelope{
+			Type:      "thinking_level_change",
+			ID:        e.ID,
+			ParentID:  e.ParentID,
+			Timestamp: e.Timestamp,
+			Level:     e.Level,
+		})
+	}
+	if e.Kind == "session_info" {
+		return json.Marshal(sessionInfoEnvelope{
+			Type:      "session_info",
+			ID:        e.ID,
+			ParentID:  e.ParentID,
+			Timestamp: e.Timestamp,
+			Name:      e.Name,
 		})
 	}
 	return json.Marshal(messageEnvelope{
@@ -197,6 +257,56 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 					Timestamp: env.Timestamp,
 					Summary:   env.Summary,
 					FromID:    env.FromID,
+				})
+			case "model_change":
+				var env modelChangeEnvelope
+				if err := json.Unmarshal([]byte(line), &env); err != nil {
+					continue
+				}
+				id := env.ID
+				if id == "" {
+					id = fmt.Sprintf("entry-%d", lineNo)
+				}
+				entries = append(entries, Entry{
+					ID:        id,
+					ParentID:  env.ParentID,
+					Kind:      "model_change",
+					Timestamp: env.Timestamp,
+					Provider:  env.Provider,
+					Model:     env.Model,
+					BaseURL:   env.BaseURL,
+				})
+			case "thinking_level_change":
+				var env thinkingLevelChangeEnvelope
+				if err := json.Unmarshal([]byte(line), &env); err != nil {
+					continue
+				}
+				id := env.ID
+				if id == "" {
+					id = fmt.Sprintf("entry-%d", lineNo)
+				}
+				entries = append(entries, Entry{
+					ID:        id,
+					ParentID:  env.ParentID,
+					Kind:      "thinking_level_change",
+					Timestamp: env.Timestamp,
+					Level:     env.Level,
+				})
+			case "session_info":
+				var env sessionInfoEnvelope
+				if err := json.Unmarshal([]byte(line), &env); err != nil {
+					continue
+				}
+				id := env.ID
+				if id == "" {
+					id = fmt.Sprintf("entry-%d", lineNo)
+				}
+				entries = append(entries, Entry{
+					ID:        id,
+					ParentID:  env.ParentID,
+					Kind:      "session_info",
+					Timestamp: env.Timestamp,
+					Name:      env.Name,
 				})
 			}
 			continue // неизвестный type игнорируется
@@ -574,6 +684,26 @@ func (s *Store) SetSessionLeaf(sessionID, entryID string) (*Session, error) {
 	return session, nil
 }
 
+// appendLeafEntryLocked дописывает entry в JSONL (parent = текущий лист, свежий id) и делает его листом сессии.
+// Мету сессии записывает вызывающий.
+func (s *Store) appendLeafEntryLocked(session *Session, entries []Entry, entry Entry) (Entry, error) {
+	now := nowStamp()
+	entry.ID = newEntryID(entryIDSet(entries))
+	entry.ParentID = currentLeafID(session, entries)
+	entry.Timestamp = now
+	line, err := encodeEntry(entry)
+	if err != nil {
+		return Entry{}, fmt.Errorf("не удалось сериализовать %s: %w", entry.Kind, err)
+	}
+	if err := s.appendJSONLine(s.messagesFile(session.ID), line); err != nil {
+		return Entry{}, err
+	}
+	session.LeafID = entry.ID
+	session.LeafCleared = false
+	session.UpdatedAt = now
+	return entry, nil
+}
+
 // AddBranchSummary добавляет сводку покинутой ветки в текущий лист и делает её новым листом.
 func (s *Store) AddBranchSummary(sessionID, summary, fromID string) (Entry, error) {
 	s.mu.Lock()
@@ -590,29 +720,155 @@ func (s *Store) AddBranchSummary(sessionID, summary, fromID string) (Entry, erro
 	if err != nil {
 		return Entry{}, err
 	}
-	now := nowStamp()
-	entry := Entry{
-		ID:        newEntryID(entryIDSet(entries)),
-		ParentID:  currentLeafID(session, entries),
-		Kind:      "branch_summary",
-		Timestamp: now,
-		Summary:   summary,
-		FromID:    fromID,
-	}
-	line, err := encodeEntry(entry)
+	entry, err := s.appendLeafEntryLocked(session, entries, Entry{
+		Kind:    "branch_summary",
+		Summary: summary,
+		FromID:  fromID,
+	})
 	if err != nil {
-		return Entry{}, fmt.Errorf("не удалось сериализовать branch_summary: %w", err)
-	}
-	if err := s.appendJSONLine(s.messagesFile(sessionID), line); err != nil {
 		return Entry{}, err
 	}
-	session.LeafID = entry.ID
-	session.LeafCleared = false
-	session.UpdatedAt = now
 	if err := s.writeSessionLocked(*session); err != nil {
 		return Entry{}, err
 	}
 	return entry, nil
+}
+
+// AddModelChange записывает смену модели в активную ветку и делает запись листом.
+func (s *Store) AddModelChange(sessionID, provider, model, baseURL string) (Entry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return Entry{}, err
+	}
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider != "openai" && provider != "anthropic" {
+		return Entry{}, storageErr("storage.session.badProvider", provider)
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return Entry{}, storageErr("storage.session.modelRequired")
+	}
+	baseURL = strings.TrimSpace(baseURL)
+	entries, err := s.readEntriesLocked(sessionID)
+	if err != nil {
+		return Entry{}, err
+	}
+	entry, err := s.appendLeafEntryLocked(session, entries, Entry{
+		Kind:     "model_change",
+		Provider: provider,
+		Model:    model,
+		BaseURL:  baseURL,
+	})
+	if err != nil {
+		return Entry{}, err
+	}
+	if err := s.writeSessionLocked(*session); err != nil {
+		return Entry{}, err
+	}
+	return entry, nil
+}
+
+// AddThinkingLevelChange записывает смену уровня размышлений в активную ветку (пустой level — явно сброшен).
+func (s *Store) AddThinkingLevelChange(sessionID, level string) (Entry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return Entry{}, err
+	}
+	level = strings.ToLower(strings.TrimSpace(level))
+	if level != "" && level != "low" && level != "medium" && level != "high" {
+		return Entry{}, storageErr("storage.session.badThinkingLevel", level)
+	}
+	entries, err := s.readEntriesLocked(sessionID)
+	if err != nil {
+		return Entry{}, err
+	}
+	entry, err := s.appendLeafEntryLocked(session, entries, Entry{
+		Kind:  "thinking_level_change",
+		Level: level,
+	})
+	if err != nil {
+		return Entry{}, err
+	}
+	if err := s.writeSessionLocked(*session); err != nil {
+		return Entry{}, err
+	}
+	return entry, nil
+}
+
+// AddSessionInfo записывает имя сессии в активную ветку и обновляет заголовок сессии.
+func (s *Store) AddSessionInfo(sessionID, name string) (Entry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return Entry{}, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Entry{}, storageErr("storage.session.nameRequired")
+	}
+	if utf8.RuneCountInString(name) > 200 {
+		return Entry{}, storageErr("storage.session.nameTooLong", 200)
+	}
+	entries, err := s.readEntriesLocked(sessionID)
+	if err != nil {
+		return Entry{}, err
+	}
+	entry, err := s.appendLeafEntryLocked(session, entries, Entry{
+		Kind: "session_info",
+		Name: name,
+	})
+	if err != nil {
+		return Entry{}, err
+	}
+	session.Title = name
+	if err := s.writeSessionLocked(*session); err != nil {
+		return Entry{}, err
+	}
+	return entry, nil
+}
+
+// SessionSettings — эффективные настройки модели/размышлений активной ветки сессии.
+type SessionSettings struct {
+	Provider        string
+	Model           string
+	BaseURL         string
+	ReasoningEffort string
+	HasModel        bool
+	HasThinking     bool
+}
+
+// ActiveSessionSettings возвращает последние model_change и thinking_level_change активной ветки.
+// Отсутствующая сессия или отсутствие записей → нулевое значение.
+func (s *Store) ActiveSessionSettings(sessionID string) (SessionSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var settings SessionSettings
+	session, err := s.getSessionLocked(sessionID)
+	if err != nil || session == nil {
+		return settings, err
+	}
+	entries, err := s.readEntriesLocked(sessionID)
+	if err != nil {
+		return settings, err
+	}
+	for _, e := range branchEntriesLocked(session, entries) {
+		switch e.Kind {
+		case "model_change":
+			settings.HasModel = true
+			settings.Provider = e.Provider
+			settings.Model = e.Model
+			settings.BaseURL = e.BaseURL
+		case "thinking_level_change":
+			settings.HasThinking = true
+			settings.ReasoningEffort = e.Level
+		}
+	}
+	return settings, nil
 }
 
 // SetEntryLabel задаёт метку записи (пустая метка удаляет её).

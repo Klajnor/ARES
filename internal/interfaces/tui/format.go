@@ -256,6 +256,19 @@ func treeEntryPreview(e storage.Entry, lang string) string {
 	case "branch_summary":
 		kind = "branchSummary"
 		text = singleLinePreview(e.Summary, 80)
+	case "model_change":
+		kind = "modelChange"
+		text = singleLinePreview(strings.TrimSpace(e.Provider)+"/"+strings.TrimSpace(e.Model), 80)
+	case "thinking_level_change":
+		kind = "thinkingLevel"
+		if lvl := strings.ToLower(strings.TrimSpace(e.Level)); lvl != "" {
+			text = singleLinePreview(lvl, 80)
+		} else {
+			text = i18n.T(lang, "tui.thinking.unset")
+		}
+	case "session_info":
+		kind = "sessionInfo"
+		text = singleLinePreview(e.Name, 80)
 	case "message":
 		role := e.Message.Role
 		switch role {
@@ -525,6 +538,18 @@ func FormatSessionDetails(store *storage.Store, s storage.Session, lang string) 
 	lines = append(lines, i18n.T(lang, "tui.session.field.effectiveWs", len(effective)))
 	lines = appendWorkspaceLines(lines, effective, lang)
 	if store != nil {
+		if ss, err := store.ActiveSessionSettings(s.ID); err == nil {
+			if ss.HasModel {
+				modelText := ss.Provider + "/" + ss.Model
+				if base := displayURL(ss.BaseURL); base != "" {
+					modelText += " · " + base
+				}
+				lines = append(lines, i18n.T(lang, "tui.session.field.sessionModel", modelText))
+			}
+			if ss.HasThinking {
+				lines = append(lines, i18n.T(lang, "tui.session.field.sessionThinking", thinkingLabel(ss.ReasoningEffort, lang)))
+			}
+		}
 		if msgs, err := store.GetMessages(s.ID); err == nil {
 			lines = append(lines, i18n.T(lang, "tui.session.field.messages", len(msgs)))
 		}
