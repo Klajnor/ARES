@@ -28,8 +28,8 @@
   завершением хода, а также `PrepareRequest`/`FinishTurn`-хуки запроса и завершения хода), механизмы терминального интерфейса (дифференциальная
   отрисовка экрана с синхронизированными обновлениями, alt-screen/raw-режим/bracketed paste, темы
   dark/light/mono с `NO_COLOR` и truecolor, ширины рун и перенос по словам, многострочный редактор,
-  подсказки слеш-команд и `@file`-ссылки на файлы с автодополнением, модальные диалоги, минимальный
-  markdown, очистка недоверенного вывода), JSONL-
+  подсказки слеш-команд, `@file`-ссылки на файлы с автодополнением и режим оболочки `!команда`, модальные
+  диалоги, минимальный markdown, очистка недоверенного вывода), JSONL-
   хранилище сессий как дерево записей (у записей `id`/`parent_id`, активная ветка через `leaf_id`,
   совместимость с прежним форматом из голых сообщений, compaction-записи, `branch_summary`-записи,
   записи смены модели/уровня размышлений/имени сессии `model_change`/`thinking_level_change`/`session_info`,
@@ -60,8 +60,7 @@
   пересборки, пробные сборки.
 - Честно о не портированном из Pi: расширения/пакеты, MCP, OAuth-вход по подписке (вход в АРЭС — только по
   API-ключу; пресеты провайдеров и `models.json` — справочные данные, без OAuth-потоков; `/login` — мастер
-  подключения по API-ключу, а не OAuth-вход), вложения-изображения, внешний редактор, двойной Esc и
-  `!command`, живой мультипровайдерский каталог
+  подключения по API-ключу, а не OAuth-вход), вложения-изображения, внешний редактор и двойной Esc, живой мультипровайдерский каталог
   моделей (списки моделей в пресетах и `models.json` статичны, свободный id можно ввести вручную), синтетические результаты
   неудачных инструментов при `length`/`max_tokens` с вызовами инструментов (такой ответ не восстанавливается),
   произвольные (custom) записи дерева сессий (они относятся к расширениям Pi) и отдельные usage-записи Pi
@@ -598,6 +597,20 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   однострочного текста, начинающегося с `/`, приоритет у команд (`/use @ma` — аргумент команды, не файл); в
   многострочном вводе `@` работает. Токены вида `user@host` попап не открывают; в построчном режиме TUI
   попапа нет. `@path` — обычный текст сообщения, видимый агенту (файл он открывает своими инструментами).
+- **Режим оболочки `!<команда>`**: `!` в начале введённой строки запускает команду оболочки в workspace по
+  умолчанию (runtime workspace, иначе корень АРЭС) той же оболочкой, что и `shell_exec` (Windows —
+  PowerShell с UTF-8-выводом, иначе `sh -c`), без хода LLM; таймаут 60 с, вывод (stdout+stderr) обрезается
+  до ~8000 символов и очищается от секретов (`security.Redact`), при ошибке показывается строка «код
+  выхода: N» (или «нет (таймаут или ошибка запуска)»), при пустом успешном выводе — «(нет вывода)»; при
+  ненулевом коде выхода без вывода печатается только строка «код выхода: N», а отмена команды без вывода
+  показывает локализованное «отменено». В
+  транскрипте появляются блок `$ <команда>` и результат, а при наличии активной сессии результат
+  дописывается в её активную ветку как пользовательское сообщение `$ <команда>\n\n<вывод>` — следующие ходы
+  LLM его видят; новая сессия не создаётся (без сессии результат только показывается). Пока идёт ход или
+  команда `!`, ввод занят (статус «идёт ход»); в полноэкранном TUI `!` выполняется асинхронно (спиннер), Esc
+  отменяет выполняющуюся команду; в построчном режиме — синхронно, с печатью `$ <команда>` (строка
+  очищается) и результата.
+  `\!текст` отправляет обычное сообщение, начинающееся с `!`; `!` без команды — подсказка использования.
 - **Клавиши**: Enter — отправить · Shift+Enter — перенос строки (в терминалах без расширенного ввода —
   Ctrl+J) · Ctrl+Enter — переключить режим отправки во время хода («в очередь» / «дополнение агенту»;
   текущий режим и статус показаны в футере) · Tab — дополнить · Esc — закрыть
@@ -864,7 +877,7 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   `/export x.jsonl` и `/import x.jsonl` образуют обратимый цикл: заголовок и видимые сообщения активной
   ветки.
 - **`/hotkeys`**: справка по горячим клавишам (в полноэкранном режиме — info-диалог, в построчном — текст),
-  включая клавиши диалогов и поля ввода.
+  включая клавиши диалогов и поля ввода и режим оболочки `!<команда>` (`\!` — отправить как текст).
 
 ### Свои провайдеры и модели (`models.json`)
 Необязательный файл `<каталог настроек>/models.json` (обычно `~/.ares/models.json`; каталог настроек
@@ -1057,8 +1070,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   execution (per-tool execution mode and before/after tool call hooks with early turn termination, plus
   `PrepareRequest`/`FinishTurn` request and turn-completion hooks), terminal UI mechanisms (differential screen rendering with
   synchronized updates, alternate screen/raw mode/bracketed paste, dark/light/mono themes with `NO_COLOR`
-  and truecolor, rune width and word wrap, multiline editor, slash-command suggestions and `@file` reference
-  autocomplete, modal dialogs,
+  and truecolor, rune width and word wrap, multiline editor, slash-command suggestions, `@file` reference
+  autocomplete and `!command` shell mode, modal dialogs,
   minimal markdown rendering, untrusted-output sanitization), JSONL session storage as an entry tree
   (`id`/`parent_id` per entry, active branch via `leaf_id`, compatibility with the old bare-message format,
   compaction and `branch_summary` entries, `model_change`/`thinking_level_change`/`session_info` session
@@ -1088,8 +1101,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   readiness, trial builds.
 - Honestly, what is NOT ported from Pi yet: extensions/packages, MCP, subscription OAuth login (ARES signs
   in with an API key only; provider presets and `models.json` are lookup data, no OAuth flows; `/login` is an
-  API-key connect wizard, not OAuth login), image attachments, an external editor, double-Esc and
-  `!command`, a live multi-provider model
+  API-key connect wizard, not OAuth login), image attachments, an external editor and double-Esc,
+  a live multi-provider model
   catalog (preset and `models.json` model lists are static, a free-form id can be typed), synthetic failed tool results for a
   `length`/`max_tokens` finish with tool calls (such a reply is not recovered), arbitrary (custom) session tree
   entries (in Pi they belong to extensions) and Pi's separate usage entries (ARES keeps usage accounting in
@@ -1622,6 +1635,19 @@ and tests keep the line-based mode.
   argument, not a file); in multiline input `@` works. Tokens like `user@host` do not open the popup; the
   line-based TUI has no popup. `@path` is plain message text visible to the agent (it opens the file with
   its tools).
+- **`!<command>` shell mode**: `!` at the start of the entered line runs a shell command in the default
+  workspace (the runtime workspace, else the ARES root) with the same shell convention as `shell_exec`
+  (Windows — PowerShell with UTF-8 output, otherwise `sh -c`), without an LLM turn; timeout 60 s, output
+  (stdout+stderr) is truncated to ~8000 chars and secrets are redacted (`security.Redact`); on failure an
+  "exit code: N" line is shown (or "none (timeout or start error)"), and an empty successful output shows
+  "(no output)"; a non-zero exit with no output prints only the "exit code: N" line, and a canceled command
+  with no output shows a localized "canceled". The transcript gets a `$ <command>` block and the result, and when a session is active the
+  result is appended to its active branch as a user message `$ <command>\n\n<output>` — later LLM turns see
+  it; no session is created (without a session the result is only displayed). While a turn or a `!` command
+  is running, input stays busy (the busy status); in the fullscreen TUI `!` runs asynchronously (spinner) and
+  Esc cancels the running command; in line mode it is synchronous and prints `$ <command>` (the line is
+  sanitized) and the result.
+  `\!text` sends a normal message starting with `!`; a bare `!` shows the usage hint.
 - **Keys**: Enter send · Shift+Enter newline (Ctrl+J in terminals without enhanced input) ·
   Ctrl+Enter toggles the message-submission mode while a turn runs ("queue" / "steer"; the current mode
   and status are shown in the footer) · Tab complete · Esc close popup / cancel turn ·
@@ -1886,7 +1912,7 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   the transcript (URLs masked). Works in both TUI modes. `/export x.jsonl` and `/import x.jsonl` round-trip
   each other: header plus the visible messages of the active branch.
 - **`/hotkeys`**: keyboard shortcuts help (an info dialog in fullscreen mode, text in line mode), including
-  dialog and input-field keys.
+  dialog and input-field keys and the `!<command>` shell mode (`\!` sends literal text).
 
 ### Custom providers and models (`models.json`)
 The optional `<settings dir>/models.json` file (usually `~/.ares/models.json`; the settings dir is

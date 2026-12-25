@@ -69,8 +69,14 @@ login (API-key presets only), a live multi-provider model catalog.
   - `tui.go` — `Run` chooses the mode (`fullscreenEnabled`): explicit `Options.Terminal` (tests) or a real
     terminal on both stdin and stdout without `--line`/`ARES_TUI=line`; never fullscreen on a non-TTY.
     `runLine` is the original line-based chat (bufio, ANSI colors only on a real TTY without non-empty
-    `NO_COLOR`; terminal detection via `term.IsTerminal` in `internal/term`). Line-mode equivalents of the
-    menu commands: `/model <arg>` and `/thinking <arg>` apply settings the same way (without an argument they
+    `NO_COLOR`; terminal detection via `term.IsTerminal` in `internal/term`). Line-mode `!<command>` shell
+    mode: a trimmed line starting with `\!` drops the backslash and continues as a normal message; a line
+    starting with `!` runs the command synchronously (`Options.ShellRunner` override or `runShellCommand`)
+    in `shellWorkingDir(rt.Workspace, rt.RootDir)`, prints `sanitizeText("$ "+command)` and
+    `sanitizeText(formatShellResult(...))`,
+    appends `"$ "+command+"\n\n"+text` as a user message to the current session only when one exists (never
+    creates a session), prints add errors; an empty command prints the `tui.shell.usage` error. Line-mode
+    equivalents of the menu commands: `/model <arg>` and `/thinking <arg>` apply settings the same way (without an argument they
     print the current model/level; `/model` loads the provider list via `loadProviderList(rt)` — built-in
     presets + `<settingsDir>/models.json` — prints the localized `tui.providers.loadError` text on a load error
     and falls back to built-in presets, resolves the arg via `resolveModelArg` on that list, persists
@@ -114,6 +120,18 @@ login (API-key presets only), a live multi-provider model catalog.
     `hasSpaceOrControlRune` (`unicode.IsSpace || isControlRune`); `Apply` = `text[:tokenStart] +
     "@" + path + " " + text[tokenEnd:]`; slash priority only when the whole text starts with `/` and has no
     `\n` (multiline text falls through to files, e.g. `/help\n@ma`),
+    `shell.go` (`!command` shell mode: `shellBangTimeout = 60s`, `shellBangMaxOutput = 8000`, i18n
+    `tui.shell.empty`/`usage`/`exitCode`/`noExitCode`/`canceled`, `tui.help.keys` lists `!<cmd>`/`\!`;
+    `runShellCommand(ctx, command, cwd)` — PowerShell `-NoProfile -NonInteractive -Command` with
+    `[Console]::OutputEncoding = UTF8` prefix on Windows, `sh -c` elsewhere, via `selfupdate.RunProcess`,
+    output = trimmed `Stdout+Stderr`; `formatShellResult(output, err, lang)` — success: trimmed output or
+    `tui.shell.empty`, redacted + `fsutil.TruncateLang(..., shellBangMaxOutput, lang)`; failure:
+    `tui.shell.exitCode` with `ExitError.Code` or `tui.shell.noExitCode`; an `*selfupdate.ExitError` with an
+    empty output returns only the localized exit-code line (never the Russian `err.Error()`); a
+    `context.Canceled` with an empty output uses the localized `tui.shell.canceled`; any other error keeps
+    `err.Error()` as the body; otherwise exit-code line + newline + output, redacted + `TruncateLang`;
+    `shellWorkingDir(workspace, rootDir)` = runtime workspace else RootDir; `fsApp.shellCwd()` /
+    `shellRunnerFor()` with test override `Options.ShellRunner`/`fsApp.shellRunner`),
     `render.go` (header, user/assistant/tool/event blocks, markdown minimum, spinner), `dialog.go` (modal
     dialogs: the `Dialog` interface — `Title()`, `Render(width)`, `HandleKey(k) DialogResult` — plus
     `selectDialog` (fuzzy filter, N/M counter, scroll window, `selectedBg` highlight), `confirmDialog`
@@ -225,8 +243,19 @@ login (API-key presets only), a live multi-provider model catalog.
     message text)),
     `app.go` (layer layout: header / transcript viewport / popup / editor / footer, the dialog overlay is drawn
     on top of the ready frame; key handling, agent turn in a goroutine with context cancel, coalesced redraw,
-    commands opening dialogs or writing into the transcript; queue/steer submission while a turn runs — see
-    the keys section below; `updateSuggest()` calls `sg.UpdateAt(ed.Text(), ed.CursorOffset(), argCandidates,
+    commands opening dialogs or writing into the transcript; `submit()` handles shell mode before the busy
+    check and command parsing: a trimmed text starting with `\!` strips the backslash and continues as a
+    normal message, `!` calls `submitShell`: when `a.running` it sets `tui.fs.busy` and keeps the editor
+    text; an empty command pushes history `!`, clears the editor/suggest and adds an error block
+    `tui.shell.usage`; otherwise it pushes history `!<cmd>`, clears, adds a `$ <cmd>` plain block, sets
+    `a.running = true`/`runQueue = nil` and a cancelable context, and runs `shellRunnerFor()` in a goroutine
+    reporting `turnResult{shell: &shellResult{command, text: formatShellResult(...), failed: err != nil &&
+    trimmed output empty}}` on `a.done`; `finishTurn` dispatches `res.shell` to `finishShell`, which adds the
+    result block (`blockToolResult`, or `blockError` when `failed`) and, when `a.current` exists, appends a
+    user message `"$ "+command+"\n\n"+text` to the session's active branch via `Storage.AddMessage` and
+    `reloadCurrent` (add error shown; a session is never created without one); Esc/Ctrl+C cancel the context
+    via `cancelTurn` (the result still formats as a no-exit-code error). Queue/steer submission while a turn
+    runs — see the keys section below; `updateSuggest()` calls `sg.UpdateAt(ed.Text(), ed.CursorOffset(), argCandidates,
     fileCandidates)`; `fileCandidates` roots: explicit runtime workspace (`Tctx.WorkspaceExplicit`) first, then
     the session's `EffectiveWorkspaces` (each root `filepath.Clean(strings.TrimSpace(d))`, empty/`"."` dropped,
     dedup exact + `EqualFold` on Windows); if there are no roots —
@@ -935,6 +964,10 @@ roles; `delegate` is reserved. Default tool matrix:
     `@`-token popup (`suggestFiles`): typing/updating text recomputes it for the cursor position; Up/Down move
     the selection, Enter/Tab apply `@<path> ` (Enter with an open popup does not send the turn; the whole
     `@token` is replaced), Esc closes; the line mode has no popup.
+    `!<command>` shell mode: Enter on the trimmed text starting with `!` runs the shell command (a `\!`
+    prefix sends the literal message without the backslash); while a turn or shell command runs, `!` shows
+    the busy status and keeps the input; Esc/Ctrl+C cancels the running shell command's context; a bare `!`
+    shows the usage error.
   - Input while a turn runs (fullscreen): input is not blocked once the agent turn starts (`runQueue` — an
     `agent.MessageQueue` — is non-nil; during `/compact` the turn has no queue and submit shows the busy
     status). `queue` mode (default) appends the text to `pendingQueue` (user block shown immediately) and
@@ -1286,7 +1319,25 @@ multiple roots with absolute paths and dedup, a control-rune filename (non-Windo
 `TestApplySuggestSanitizesControlRunes` — `applySuggest` runs `sanitizeInput` on the accepted text (ESC
 stripped); `TestEditorCursorOffset` — rune offset with `\n` rows, MoveUp/Home/MoveDown/End/Left in
 multibyte/emoji text; `TestFullscreenFileRefs` — Enter/Tab apply without sending,
-Esc closes, Up/Down move, middle-token replacement, second-line multiline token (Enter and Tab), email-like token ignored), render blocks/markdown/spinner, app smoke on 100x30 memTerminal with
+Esc closes, Up/Down move, middle-token replacement, second-line multiline token (Enter and Tab), email-like token ignored), `!command` shell mode
+(`shell_bang_test.go`: `TestFormatShellResult` — trimmed output, empty-output EN/RU texts, `ExitError` code
+line with output and only the exit-code line without output (EN/RU, no Russian err text), generic error →
+`noExitCode` + err text, `context.Canceled` empty output → localized `canceled`/`отменено` (no raw
+`context canceled`), secret redaction, 8000-rune truncation;
+`TestFullscreenShellBang` — `!echo hi` runs the injected runner in the workspace, no LLM call, `$ echo hi`
+and output in the transcript, user message `"$ echo hi\n\nhi"` in the session;
+`TestFullscreenShellBangNoSession` — result block shown, no session created;
+`TestFullscreenShellBangErrors` — non-zero output block, launch/timeout error → error block with localized
+no-exit-code; `TestFullscreenShellBangBusyAndUsage` — `!` during a running turn keeps the editor and shows
+the busy status, bare `!` → usage error without running; `TestFullscreenShellBangEscape` — `\!hello` sends
+the literal `!hello` message to the LLM; `TestLineModeShellBang` — synchronous run, `$ echo hi` + output,
+message stored; `TestLineModeShellBangNoSession` — no session created; `TestLineModeShellBangEscapeAndUsage`
+— `\!hi` as a normal message and bare `!` usage error; `TestLineModeShellBangExitError` — empty-output
+`ExitError` prints/stores only `exit code: 2` (no Russian); `TestFullscreenShellBangExitErrorLocale` —
+`ExitError` with output keeps the EN exit-code line and output without Russian text;
+`TestFullscreenShellBangCancel` — canceling a running `!` command gives an error block with localized
+`canceled`, `exit code: none`, no raw `context canceled`, and the result is still appended to the session),
+render blocks/markdown/spinner, app smoke on 100x30 memTerminal with
 fakeLLM, Enter accepts a suggestion instead of sending, Ctrl+C cancels a turn and the app stays alive,
 line mode on non-TTY; stage 2b: dialog select navigation/filter/scroll/accept/cancel/empty list, confirm
 button toggle + y/n + Esc, info scroll/close, overlay centering/border/width/height incl. 30x10 with every
