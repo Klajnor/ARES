@@ -159,7 +159,7 @@ Default tool matrix:
 - **Tracker task link**: `SetSessionTrackerTask(sessionID, source, ref, title, description)` finds a task
   with the same `source` (case-insensitive) + `source_ref` or creates one (`title` defaults to `ref`), links
   the session (`task_id`, `session_ids`) and returns the task; empty source/ref are rejected. Detaching
-  (`SetSessionTask(id, "")` / `sessions detach --task` / TUI `/task none`) or relinking to another task
+  (`SetSessionTask(id, "")` / `sessions detach --task` / TUI `/session task none`) or relinking to another task
   removes the session from the old task's `session_ids`; the task itself stays.
 - **Session search**: `SearchSessions(SessionFilter{Workspace, Project, Task})` — all non-empty fields AND:
   workspace matches an effective workspace equal to or inside the given directory (lexical path containment);
@@ -169,8 +169,8 @@ Default tool matrix:
   (`sessions.go`; `--favorite <dir>` must already be in favorites; attach without flags is an error),
   TUI `/sessions [--workspace ...] [--project ...] [--task ...]`, `/project [name|none]`,
   `/workspace [add|rm <dir>]` (no arg/list shows explicit + effective; `rm` reports "removed" only when the
-  path was actually attached), `/favorite [add|rm <dir>]`,
-  `/task <source> <ref> [title...]` (`none` detaches) in both TUI modes (filter parser rejects missing values
+  path was actually attached), `/workspace favorite add|rm|list` (the old `/favorite`),
+  `/session task <source> <ref> [title...]` (`none` detaches; the old `/task`) in both TUI modes (filter parser rejects missing values
   such as `--workspace --project`; session rows/dialog descriptions show project, task and effective
   workspaces), web
   `GET /api/sessions?workspace=&project=&task=&role=&q=` (`q` = case-insensitive substring over session
@@ -182,7 +182,8 @@ Default tool matrix:
 ## Settings DB and environment (see `.env.example`)
 Settings are stored in the SQLite DB `<settings dir>/ares.db` (`~/.ares/ares.db`; `ARES_HOME` overrides the
 settings dir; `config.SettingsDBPath`), table `settings(key, value)`; `ares setup`/the wizard writes there;
-the fullscreen TUI menu (`/settings`, `/login`, `/logout`, `/model`, `/thinking`) writes the same keys via
+the fullscreen TUI menu (`/settings` — incl. the "Provider connection" wizard and the "Log out (delete API
+key)" item — plus `/model`, `/thinking`) writes the same keys via
 `app.Runtime.PersistSettings` (validated before any change; env rolled back on DB error) and applies them
 live for roles without overrides (language after restart; the menu warns when the primary role keeps its own
 `roles.json`/per-role env value); `ares.db` is the settings file
@@ -205,9 +206,9 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
 `OPENCODE_API_KEY` (OpenCode Go key: runtime fallback for the `opencode-go` preset via `KeyEnv` /
 `app.applyKeyEnv` when `AI_API_KEY`/`ARES_API_KEY` is empty — not copied into `ares.db`/env; see
-[config.md](config.md) "OpenCode Go"; alternatively set the key via `/login` or `AI_API_KEY`),
+[config.md](config.md) "OpenCode Go"; alternatively set the key via the `/settings` "Provider connection" wizard or `AI_API_KEY`),
 `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists — TUI `/model` picker,
-`/login` model step, web settings; the CLI `--models <list>` overrides it for the process and survives
+the `/settings` "Provider connection" wizard's model step, web settings; the CLI `--models <list>` overrides it for the process and survives
 `PersistSettings`; explicit `/model <arg>`/`--model`/role models are unaffected; matching rules in
 [config.md](config.md) "Scoped model lists"), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI
 startup update check; default on), `ARES_UPDATE_API_URL` (GitHub API base for update checks; default

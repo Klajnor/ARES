@@ -137,7 +137,9 @@ func TestOpenCodeGoKeyEnvNotPersistedToDB(t *testing.T) {
 	}
 
 	// /login opencode-go с пустым вводом ключа не копирует env-ключ в БД.
-	a.runCommand(Command{Name: "login", Arg: "opencode-go"})
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "login")
+	pickValue(t, a, "opencode-go")
 	in := openInputDialog(t, a)
 	if !in.masked {
 		t.Error("ввод API-ключа должен быть маскирован")
@@ -145,6 +147,10 @@ func TestOpenCodeGoKeyEnvNotPersistedToDB(t *testing.T) {
 	a.handleKey(kKind(term.KeyEnter)) // пусто → без записи ключа
 	a.handleKey(kKind(term.KeyEnter)) // base URL пресета
 	pickValue(t, a, "kimi-k3")
+	if title := openSelectDialog(t, a).Title(); title != "Settings" {
+		t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
 		t.Fatalf("диалог не закрыт: %T", a.dlg)
 	}
@@ -169,7 +175,8 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 		dir := env["ARES_HOME"]
 		writeTUImodelsJSON(t, dir, myProxyModelsJSON)
 
-		a.runCommand(Command{Name: "login"})
+		a.runCommand(Command{Name: "settings"})
+		pickValue(t, a, "login")
 		d := openSelectDialog(t, a)
 		found := false
 		for _, it := range d.items {
@@ -195,6 +202,10 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 		}
 		a.handleKey(kKind(term.KeyEnter))
 		pickValue(t, a, "m1")
+		if title := openSelectDialog(t, a).Title(); title != "Settings" {
+			t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+		}
+		a.handleKey(kKind(term.KeyEsc))
 		if a.dlg != nil {
 			t.Fatalf("диалог не закрыт: %T", a.dlg)
 		}
@@ -232,7 +243,9 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 		t.Setenv("AI_API_KEY", "old")
 		t.Setenv("ARES_API_KEY", "alias")
 
-		a.runCommand(Command{Name: "login", Arg: "myproxy"})
+		a.runCommand(Command{Name: "settings"})
+		pickValue(t, a, "login")
+		pickValue(t, a, "myproxy")
 		in := openInputDialog(t, a)
 		typeKeys(in, "-")
 		a.handleKey(kKind(term.KeyEnter))
@@ -254,7 +267,9 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 		dir := env["ARES_HOME"]
 		writeTUImodelsJSON(t, dir, myProxyModelsJSON)
 
-		a.runCommand(Command{Name: "login", Arg: "myproxy"})
+		a.runCommand(Command{Name: "settings"})
+		pickValue(t, a, "login")
+		pickValue(t, a, "myproxy")
 		in := openInputDialog(t, a)
 		typeKeys(in, "sk-user")
 		a.handleKey(kKind(term.KeyEnter))
@@ -429,7 +444,9 @@ func TestLoginNoKeyProviderStillAppliesAPIKey(t *testing.T) {
 		"models": [{"id": "n1"}]
 	}}}`)
 
-	a.runCommand(Command{Name: "login", Arg: "nokey"})
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "login")
+	pickValue(t, a, "nokey")
 	base := openInputDialog(t, a)
 	if base.masked {
 		t.Error("needsKey:false не должен спрашивать API-ключ")
@@ -459,7 +476,9 @@ func TestModelArgCurrentProviderAPIKeyPersistence(t *testing.T) {
 	writeTUImodelsJSON(t, dir, myProxyModelsJSON)
 
 	// Вход в провайдера с очисткой ключей («-»).
-	a.runCommand(Command{Name: "login", Arg: "myproxy"})
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "login")
+	pickValue(t, a, "myproxy")
 	in := openInputDialog(t, a)
 	typeKeys(in, "-")
 	a.handleKey(kKind(term.KeyEnter))

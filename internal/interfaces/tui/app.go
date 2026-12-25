@@ -932,7 +932,12 @@ func (a *fsApp) argCandidates(cmd, arg string) []ArgItem {
 	trimmed := strings.TrimSpace(arg)
 	switch cmd {
 	case "sessions":
-		if trimmed == "" || strings.HasPrefix(trimmed, "--") {
+		lower := strings.ToLower(trimmed)
+		first, _, _ := strings.Cut(lower, " ")
+		// Пусто/флаги/точные подкоманды new|import — без подсказок id сессий:
+		// Enter выполняет саму подкоманду, а не подставляет первую сессию. Частичные
+		// префиксы (n, i, ne, im) ищут сессии как обычный фильтр.
+		if trimmed == "" || strings.HasPrefix(trimmed, "--") || first == "new" || first == "import" {
 			return nil
 		}
 		sessions, err := a.rt.Storage.ListSessions()
@@ -1120,18 +1125,14 @@ func isBuiltinCommandName(name string) bool {
 	return strings.EqualFold(strings.TrimSpace(name), "exit")
 }
 
-// reservedTemplateName: имена, занятые встроенными командами, их алиасами и
-// удалёнными командами /use и /resume (их подсказка об объединении в /sessions
-// не должна перекрываться пользовательским шаблоном).
+// reservedTemplateName: имена, занятые встроенными командами, их алиасами,
+// перенесёнными командами (их подсказка не должна перекрываться шаблоном).
 func reservedTemplateName(name string) bool {
 	if isBuiltinCommandName(name) {
 		return true
 	}
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "use", "resume":
-		return true
-	}
-	return false
+	_, moved := movedCommandUsage(name)
+	return moved
 }
 
 // loadTemplates загружает шаблоны промптов; встроенные команды имеют приоритет.
@@ -1292,55 +1293,29 @@ func (a *fsApp) runCommand(cmd Command) {
 		a.quit = true
 	case "help":
 		a.cmdHelp()
-	case "new":
-		a.cmdNew()
 	case "sessions":
 		a.cmdSessions(cmd.Arg)
-	case "knowledge":
-		a.cmdKnowledge(cmd.Arg)
-	case "projects":
-		a.cmdProjects()
+	case "session":
+		a.cmdSession(cmd.Arg)
+	case "tree":
+		a.cmdTree()
 	case "project":
 		a.cmdProject(cmd.Arg)
 	case "workspace":
 		a.cmdWorkspace(cmd.Arg)
-	case "favorite":
-		a.cmdFavorite(cmd.Arg)
-	case "task":
-		a.cmdTask(cmd.Arg)
-	case "settings":
-		a.cmdSettings()
+	case "knowledge":
+		a.cmdKnowledge(cmd.Arg)
 	case "model":
 		a.cmdModel(cmd.Arg)
 	case "thinking":
 		a.cmdThinking(cmd.Arg)
-	case "login":
-		a.cmdLogin(cmd.Arg)
-	case "logout":
-		a.cmdLogout()
-	case "session":
-		a.cmdSession(cmd.Arg)
-	case "name":
-		a.cmdName(cmd.Arg)
-	case "export":
-		a.cmdExport(cmd.Arg)
-	case "import":
-		a.cmdImport(cmd.Arg)
-	case "copy":
-		a.cmdCopy()
-	case "hotkeys":
-		a.cmdHotkeys()
-	case "fork":
-		a.cmdFork()
-	case "clone":
-		a.cmdClone()
-	case "compact":
-		a.cmdCompact(cmd.Arg)
-	case "tree":
-		a.cmdTree()
-	case "use", "resume":
-		a.addBlock(block{kind: blockError, text: a.tr("tui.cmdMergedSessions")})
+	case "settings":
+		a.cmdSettings()
 	default:
+		if usage, ok := movedCommandUsage(cmd.Name); ok {
+			a.addBlock(block{kind: blockError, text: a.tr("tui.cmdMoved", cmd.Name, usage)})
+			return
+		}
 		a.addBlock(block{kind: blockError, text: a.tr("tui.unknownCommand", cmd.Name)})
 	}
 }
@@ -1753,12 +1728,30 @@ func parseSessionFilter(arg string) (storage.SessionFilter, error) {
 	return f, nil
 }
 
-// cmdSessions: с голым аргументом (не --флагом) — переключиться на сессию по
-// id (как старый /use <id>); без аргумента или с фильтрами — открыть список
-// сессий, выбор в котором открывает меню действий (открыть, переименовать,
-// удалить, отмена).
+// newSessionPickerValue — служебное значение первой строки пикера /sessions.
+const newSessionPickerValue = "__new__"
+
+// cmdSessions: подкоманды new (новая сессия) и import <path> (импорт JSONL);
+// с голым одиночным аргументом (не --флагом) — переключиться на сессию по id;
+// без аргумента или с фильтрами — открыть список сессий, выбор в котором
+// открывает меню действий (открыть, переименовать, удалить, отмена); в
+// нефильтрованном списке первая строка — «＋ New session…».
 func (a *fsApp) cmdSessions(arg string) {
 	trimmed := strings.TrimSpace(arg)
+	first, rest, _ := strings.Cut(trimmed, " ")
+	rest = strings.TrimSpace(rest)
+	switch strings.ToLower(first) {
+	case "new":
+		if rest == "" {
+			a.cmdNew()
+			return
+		}
+		a.addBlock(block{kind: blockError, text: a.tr("tui.sessions.newUsage")})
+		return
+	case "import":
+		a.cmdImport(rest)
+		return
+	}
 	// Голый одиночный токен — id сессии для переключения; многословный ввод
 	// (например, «foo bar») уходит в разбор фильтров и даёт usage-ошибку.
 	if trimmed != "" && !strings.HasPrefix(trimmed, "--") && !strings.ContainsAny(trimmed, " \t") {
@@ -1786,7 +1779,14 @@ func (a *fsApp) cmdSessions(arg string) {
 		a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionsNotFound")})
 		return
 	}
-	items := make([]selectItem, 0, len(sessions))
+	items := make([]selectItem, 0, len(sessions)+1)
+	if !filtered {
+		items = append(items, selectItem{
+			Label: a.tr("tui.sessions.newRow"),
+			Desc:  a.tr("tui.sessions.newRowDesc"),
+			Value: newSessionPickerValue,
+		})
+	}
 	for _, s := range sessions {
 		items = append(items, sessionItem(a.rt.Storage, s))
 	}
@@ -1892,13 +1892,22 @@ func normalizeWorkspaceDisplay(raw string) string {
 	return raw
 }
 
-// cmdWorkspace показывает явные и эффективные workspaces, добавляет или удаляет каталог.
+// cmdWorkspace показывает явные и эффективные workspaces (и избранные
+// каталоги), добавляет/удаляет каталог; подкоманда favorite(s) add|rm|list
+// заменяет старую /favorite (сессия для неё не нужна).
 func (a *fsApp) cmdWorkspace(arg string) {
+	arg = strings.TrimSpace(arg)
+	if arg != "" && !strings.EqualFold(arg, "list") {
+		sub, rest, _ := strings.Cut(arg, " ")
+		if strings.EqualFold(sub, "favorite") || strings.EqualFold(sub, "favorites") {
+			a.cmdFavorite(strings.TrimSpace(rest))
+			return
+		}
+	}
 	id, ok := a.requireSession("tui.workspace.noSession")
 	if !ok {
 		return
 	}
-	arg = strings.TrimSpace(arg)
 	if arg == "" || strings.EqualFold(arg, "list") {
 		a.showWorkspaceInfo(id)
 		return
@@ -1981,7 +1990,11 @@ func (a *fsApp) showWorkspaceInfo(id string) {
 		a.addError(err)
 		return
 	}
-	a.openInfo(a.tr("tui.dlg.workspace.title"), FormatWorkspaces(explicit, effective, a.lang))
+	content := FormatWorkspaces(explicit, effective, a.lang)
+	if favs, ferr := a.rt.Storage.ListFavorites(); ferr == nil {
+		content += "\n\n" + FormatFavorites(favs, a.lang)
+	}
+	a.openInfo(a.tr("tui.dlg.workspace.title"), content)
 }
 
 // cmdFavorite показывает избранные каталоги, добавляет или удаляет их (сессия не нужна).
@@ -2079,9 +2092,14 @@ func (a *fsApp) cmdTask(arg string) {
 	a.addBlock(block{kind: blockPlain, text: text})
 }
 
-// onSessionPicked открывает меню действий выбранной в списке сессии.
+// onSessionPicked: строка «＋ New session…» запускает старый /new (подтверждение
+// и новая активная сессия), иначе открывает меню действий выбранной сессии.
 func (a *fsApp) onSessionPicked(res DialogResult) {
 	if !res.Accepted || res.Value == "" {
+		return
+	}
+	if res.Value == newSessionPickerValue {
+		a.cmdNew()
 		return
 	}
 	a.openSessionActions(res.Value)
@@ -2423,39 +2441,6 @@ func (a *fsApp) onNotePicked(res DialogResult) {
 		return
 	}
 	a.openInfo(a.tr("tui.dlg.note.title"), FormatNoteDetails(*note))
-}
-
-// cmdProjects открывает список проектов в select-диалоге.
-func (a *fsApp) cmdProjects() {
-	projects, err := a.rt.Storage.ListProjects()
-	if err != nil {
-		a.addError(err)
-		return
-	}
-	if len(projects) == 0 {
-		a.addBlock(block{kind: blockPlain, text: a.tr("tui.projectsEmpty")})
-		return
-	}
-	items := make([]selectItem, 0, len(projects))
-	for _, p := range projects {
-		items = append(items, selectItem{
-			Label: p.Name,
-			Desc:  strings.TrimSpace(p.VCS + " · " + strings.Join(p.Paths, "; ")),
-			Value: p.Name,
-		})
-	}
-	list := projects
-	a.openSelect(a.tr("tui.dlg.projects.title"), items, func(res DialogResult) {
-		if res.Value == "" {
-			return
-		}
-		for _, p := range list {
-			if p.Name == res.Value {
-				a.openInfo(a.tr("tui.dlg.project.title"), FormatProjectDetails(p))
-				return
-			}
-		}
-	})
 }
 
 // startTurn запускает ход агента с блоком пользователя в транскрипте.

@@ -22,33 +22,49 @@ type CommandSpec struct {
 	Immediate bool
 }
 
-// commandSpecs — реестр слеш-команд в порядке показа.
+// commandSpecs — реестр слеш-команд в порядке показа (11 видимых команд;
+// остальные функции перенесены в /sessions, /session, /project, /workspace и
+// /settings, их старые имена дают подсказку movedCommandUsage).
 var commandSpecs = []CommandSpec{
 	{Name: "help", Usage: "/help", DescKey: "tui.cmd.help.desc", Immediate: true},
-	{Name: "new", Usage: "/new", DescKey: "tui.cmd.new.desc", Immediate: true},
-	{Name: "sessions", Usage: "/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id>", DescKey: "tui.cmd.sessions.desc", Immediate: true},
-	{Name: "fork", Usage: "/fork", DescKey: "tui.cmd.fork.desc", Immediate: true},
-	{Name: "clone", Usage: "/clone", DescKey: "tui.cmd.clone.desc"},
-	{Name: "compact", Usage: "/compact [instructions]", DescKey: "tui.cmd.compact.desc"},
+	{Name: "sessions", Usage: "/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>", DescKey: "tui.cmd.sessions.desc", Immediate: true},
+	{Name: "session", Usage: "/session [details|name|project|workspace|task|clone|fork|compact|export|copy]", DescKey: "tui.cmd.session.desc", Immediate: true},
 	{Name: "tree", Usage: "/tree", DescKey: "tui.cmd.tree.desc", Immediate: true},
-	{Name: "knowledge", Usage: "/knowledge [query]", DescKey: "tui.cmd.knowledge.desc", Immediate: true},
-	{Name: "projects", Usage: "/projects", DescKey: "tui.cmd.projects.desc", Immediate: true},
 	{Name: "project", Usage: "/project [name|none]", DescKey: "tui.cmd.project.desc", Immediate: true},
-	{Name: "workspace", Usage: "/workspace [add|rm <dir>]", DescKey: "tui.cmd.workspace.desc", Immediate: true},
-	{Name: "favorite", Usage: "/favorite [add|rm <dir>]", DescKey: "tui.cmd.favorite.desc", Immediate: true},
-	{Name: "task", Usage: "/task <source> <ref> [title...]", DescKey: "tui.cmd.task.desc"},
-	{Name: "settings", Usage: "/settings", DescKey: "tui.cmd.settings.desc", Immediate: true},
+	{Name: "workspace", Usage: "/workspace [add|rm <dir>] | favorite add|rm|list", DescKey: "tui.cmd.workspace.desc", Immediate: true},
+	{Name: "knowledge", Usage: "/knowledge [query]", DescKey: "tui.cmd.knowledge.desc", Immediate: true},
 	{Name: "model", Usage: "/model [provider/model]", DescKey: "tui.cmd.model.desc", Immediate: true},
 	{Name: "thinking", Usage: "/thinking [minimal|low|medium|high|xhigh|max|off]", DescKey: "tui.cmd.thinking.desc", Immediate: true},
-	{Name: "login", Usage: "/login [provider]", DescKey: "tui.cmd.login.desc", Immediate: true},
-	{Name: "logout", Usage: "/logout", DescKey: "tui.cmd.logout.desc", Immediate: true},
-	{Name: "session", Usage: "/session [project <name|none>] [workspace add|rm <dir>]", DescKey: "tui.cmd.session.desc", Immediate: true},
-	{Name: "name", Usage: "/name [title]", DescKey: "tui.cmd.name.desc", Immediate: true},
-	{Name: "export", Usage: "/export [path]", DescKey: "tui.cmd.export.desc"},
-	{Name: "import", Usage: "/import <path>", DescKey: "tui.cmd.import.desc"},
-	{Name: "copy", Usage: "/copy", DescKey: "tui.cmd.copy.desc"},
-	{Name: "hotkeys", Usage: "/hotkeys", DescKey: "tui.cmd.hotkeys.desc", Immediate: true},
+	{Name: "settings", Usage: "/settings", DescKey: "tui.cmd.settings.desc", Immediate: true},
 	{Name: "quit", Usage: "/quit", DescKey: "tui.cmd.quit.desc"},
+}
+
+// movedCommands — команды, перенесённые в новые (имя → новое использование).
+// Старое имя не в реестре: шаблоны с таким именем зарезервированы, а ввод даёт
+// локализованную подсказку об использовании.
+var movedCommands = map[string]string{
+	"new":      "/sessions new",
+	"import":   "/sessions import <path>",
+	"use":      "/sessions <id>",
+	"resume":   "/sessions",
+	"name":     "/session name <title>",
+	"task":     "/session task <source> <ref> [title...]",
+	"clone":    "/session clone",
+	"fork":     "/session fork",
+	"compact":  "/session compact [instructions]",
+	"export":   "/session export [path]",
+	"copy":     "/session copy",
+	"projects": "/project",
+	"favorite": "/workspace favorite",
+	"login":    "/settings",
+	"logout":   "/settings",
+	"hotkeys":  "/help",
+}
+
+// movedCommandUsage возвращает новое использование для перенесённой команды.
+func movedCommandUsage(name string) (string, bool) {
+	usage, ok := movedCommands[strings.ToLower(strings.TrimSpace(name))]
+	return usage, ok
 }
 
 // CommandSpecs возвращает копию реестра слеш-команд.

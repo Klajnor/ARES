@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func TestFullscreenSessionManagement(t *testing.T) {
 	if d.Title() != "Session management" {
 		t.Errorf("заголовок меню /session = %q", d.Title())
 	}
-	wantLabels := []string{"Details", "Rename…", "Set project…", "Add workspace…", "Remove workspace…", "Close"}
+	wantLabels := []string{"Details", "Rename…", "Set project…", "Add workspace…", "Remove workspace…", "Link tracker task…", "Clone", "Fork…", "Compact", "Export", "Copy last answer", "Close"}
 	if len(d.items) != len(wantLabels) {
 		t.Fatalf("пунктов = %d, want %d", len(d.items), len(wantLabels))
 	}
@@ -182,7 +183,7 @@ func TestFullscreenSessionManagement(t *testing.T) {
 	a.current = nil
 	for _, cmd := range []Command{{Name: "session"}, {Name: "session", Arg: "project demo"}} {
 		a.runCommand(cmd)
-		if kind, text := lastBlockText(a); kind != blockPlain || text != "No active session" {
+		if kind, text := lastBlockText(a); kind != blockError || text != "No active session" {
 			t.Errorf("%+v без сессии: %v %q", cmd, kind, text)
 		}
 		if a.dlg != nil {
@@ -228,10 +229,11 @@ func TestLineModeSessionManagement(t *testing.T) {
 	}
 	sid := sessions[0].ID
 	text := out.String()
+	usage := i18n.T("en", "tui.session.usage")
 	for _, want := range []string{
 		"id: " + sid,
 		"title: New session",
-		"usage: /session [project <name|none>] [workspace add|rm <dir>]",
+		usage,
 		"Session project: demo",
 		"Session project detached",
 		"Workspace added: " + wsDir,
@@ -242,7 +244,7 @@ func TestLineModeSessionManagement(t *testing.T) {
 			t.Errorf("вывод line-режима без %q:\n%s", want, text)
 		}
 	}
-	usageErr := "Error: usage: /session [project <name|none>] [workspace add|rm <dir>]"
+	usageErr := "Error: " + usage
 	if got := strings.Count(text, usageErr); got != 4 {
 		t.Errorf("ошибок usage /session = %d, want 4 (project, workspace add, workspace rm, bogus):\n%s", got, text)
 	}
@@ -379,77 +381,103 @@ func TestSessionsMultiWordArgIsFilter(t *testing.T) {
 	}
 }
 
-// TestOldCommandsReservedTemplateNames: шаблоны с именами use/resume не
-// загружаются и не перекрывают подсказку об объединении в /sessions.
-func TestOldCommandsReservedTemplateNames(t *testing.T) {
+// sortedMovedNames возвращает имена перенесённых команд в стабильном порядке.
+func sortedMovedNames() []string {
+	names := make([]string, 0, len(movedCommands))
+	for name := range movedCommands {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// TestRemovedCommandsReservedTemplateNames: шаблоны с именами всех перенесённых
+// команд (включая use/resume) не загружаются и не перекрывают подсказку moved.
+func TestRemovedCommandsReservedTemplateNames(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, _, ws, env := setupTUIEnv(t, "en")
 	promptsDir := filepath.Join(env["ARES_HOME"], "prompts")
 	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{
-		"use.md":    "TEMPLATE_USE_BODY\n",
-		"resume.md": "TEMPLATE_RESUME_BODY\n",
-		"ok.md":     "OK_TEMPLATE_BODY\n",
-	} {
-		if err := os.WriteFile(filepath.Join(promptsDir, name), []byte(body), 0o644); err != nil {
+	names := sortedMovedNames()
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(promptsDir, name+".md"), []byte("BODY_"+name+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// loadTemplates отфильтровывает use/resume, остальные шаблоны остаются.
+	if err := os.WriteFile(filepath.Join(promptsDir, "ok.md"), []byte("OK_TEMPLATE_BODY\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// loadTemplates отфильтровывает перенесённые имена, остальные шаблоны остаются.
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
-	names := map[string]bool{}
+	loaded := map[string]bool{}
 	for _, tpl := range loadTemplates(a.rt) {
-		names[tpl.Name] = true
+		loaded[tpl.Name] = true
 	}
-	if names["use"] || names["resume"] {
-		t.Errorf("шаблоны use/resume не зарезервированы: %v", names)
+	for _, name := range names {
+		if loaded[name] {
+			t.Errorf("шаблон %q не зарезервирован: %v", name, loaded)
+		}
 	}
-	if !names["ok"] {
-		t.Errorf("обычный шаблон потерян: %v", names)
+	if !loaded["ok"] {
+		t.Errorf("обычный шаблон потерян: %v", loaded)
 	}
-	// Line: /use и /resume печатают подсказку, а не тело шаблона.
+	// Line: каждая перенесённая команда печатает подсказку, а не тело шаблона.
+	var input strings.Builder
+	for _, name := range names {
+		input.WriteString("/" + name + "\n")
+	}
+	input.WriteString("/quit\n")
 	var out, errOut bytes.Buffer
 	code := Run(Options{
-		RootDir: root, Workspace: ws, In: strings.NewReader("/use\n/resume\n/quit\n"), Out: &out, Err: &errOut, Env: env,
+		RootDir: root, Workspace: ws, In: strings.NewReader(input.String()), Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return &fakeLLM{reply: "x"} },
 	})
 	if code != 0 {
 		t.Fatalf("Run exit = %d, err=%s", code, errOut.String())
 	}
 	text := out.String()
-	hint := i18n.T("en", "tui.cmdMergedSessions")
-	if got := strings.Count(text, hint); got != 2 {
-		t.Errorf("подсказка встречается %d раз, want 2:\n%s", got, text)
-	}
-	if strings.Contains(text, "TEMPLATE_USE_BODY") || strings.Contains(text, "TEMPLATE_RESUME_BODY") {
-		t.Errorf("шаблон use/resume перекрыл подсказку:\n%s", text)
+	for _, name := range names {
+		want := i18n.T("en", "tui.cmdMoved", name, movedCommands[name])
+		if got := strings.Count(text, want); got != 1 {
+			t.Errorf("подсказка для /%s (%q) встречается %d раз, want 1:\n%s", name, want, got, text)
+		}
+		if strings.Contains(text, "BODY_"+name) {
+			t.Errorf("шаблон %q перекрыл подсказку:\n%s", name, text)
+		}
 	}
 }
 
-// TestOldCommandsMergedHint: /use и /resume (в обоих режимах) печатают
-// локализованную подсказку об объединении в /sessions и ничего не делают.
-func TestOldCommandsMergedHint(t *testing.T) {
+// TestRemovedCommandsMovedHints: все 16 перенесённых имён (14 + use/resume) в
+// обоих режимах дают локализованную подсказку с новым использованием и ничего
+// не выполняют; EN и RU.
+func TestRemovedCommandsMovedHints(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
-	root, dataDir, ws, env := setupTUIEnv(t, "en")
-	store := storage.New(dataDir)
-	target, err := store.CreateSession("keep", "orchestrator", "")
-	if err != nil {
-		t.Fatal(err)
+	root, _, ws, env := setupTUIEnv(t, "en")
+	names := sortedMovedNames()
+	if len(names) != 16 {
+		t.Fatalf("перенесённых команд = %d, want 16: %v", len(names), names)
 	}
+	var input strings.Builder
+	for _, name := range names {
+		input.WriteString("/" + name + " arg\n")
+	}
+	input.WriteString("/quit\n")
 	var out, errOut bytes.Buffer
 	code := Run(Options{
-		RootDir: root, Workspace: ws, In: strings.NewReader("/use " + target.ID + "\n/resume\n/quit\n"), Out: &out, Err: &errOut, Env: env,
+		RootDir: root, Workspace: ws, In: strings.NewReader(input.String()), Out: &out, Err: &errOut, Env: env,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return &fakeLLM{reply: "x"} },
 	})
 	if code != 0 {
 		t.Fatalf("Run exit = %d, err=%s", code, errOut.String())
 	}
 	text := out.String()
-	want := "/use and /resume were merged into /sessions (use /sessions or /sessions <id>)"
-	if got := strings.Count(text, want); got != 2 {
-		t.Errorf("подсказка встречается %d раз, want 2:\n%s", got, text)
+	for _, name := range names {
+		want := i18n.T("en", "tui.cmdMoved", name, movedCommands[name])
+		if !strings.Contains(text, want) {
+			t.Errorf("line /%s без подсказки %q:\n%s", name, want, text)
+		}
 	}
 	if strings.Contains(text, "Unknown command") || strings.Contains(text, "Using session") {
 		t.Errorf("удалённые команды не должны выполняться/считаться неизвестными:\n%s", text)
@@ -462,29 +490,33 @@ func TestOldCommandsMergedHint(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.current = &cur
-	for _, name := range []string{"use", "resume"} {
-		a.runCommand(Command{Name: name, Arg: target.ID})
-		if kind, text := lastBlockText(a); kind != blockError || text != i18n.T("en", "tui.cmdMergedSessions") {
-			t.Errorf("fullscreen /%s: %v %q", name, kind, text)
+	for _, name := range names {
+		a.runCommand(Command{Name: name, Arg: "arg"})
+		want := i18n.T("en", "tui.cmdMoved", name, movedCommands[name])
+		if kind, text := lastBlockText(a); kind != blockError || text != want {
+			t.Errorf("fullscreen /%s: %v %q, want %q", name, kind, text, want)
 		}
 	}
 	if a.current == nil || a.current.ID != cur.ID {
 		t.Errorf("удалённая команда переключила сессию: %+v", a.current)
 	}
 
-	// RU-локализация в line-режиме.
+	// RU-локализация в line-режиме (use + login для примера).
 	t.Setenv("ARES_LANG", "ru")
 	rootRu, _, wsRu, envRu := setupTUIEnv(t, "ru")
 	var outRu, errRu bytes.Buffer
 	code = Run(Options{
-		RootDir: rootRu, Workspace: wsRu, In: strings.NewReader("/use x\n/quit\n"), Out: &outRu, Err: &errRu, Env: envRu,
+		RootDir: rootRu, Workspace: wsRu, In: strings.NewReader("/use x\n/login\n/quit\n"), Out: &outRu, Err: &errRu, Env: envRu,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return &fakeLLM{reply: "x"} },
 	})
 	if code != 0 {
 		t.Fatalf("Run exit = %d, err=%s", code, errRu.String())
 	}
-	if !strings.Contains(outRu.String(), "/use и /resume объединены в /sessions") {
-		t.Errorf("нет русской подсказки:\n%s", outRu.String())
+	for _, name := range []string{"use", "login"} {
+		want := i18n.T("ru", "tui.cmdMoved", name, movedCommands[name])
+		if !strings.Contains(outRu.String(), want) {
+			t.Errorf("RU /%s без подсказки %q:\n%s", name, want, outRu.String())
+		}
 	}
 }
 
@@ -506,6 +538,16 @@ func TestSessionsArgCandidates(t *testing.T) {
 	}
 	if got := a.argCandidates("sessions", "--project demo"); len(got) != 0 {
 		t.Errorf("флаги /sessions не должны давать подсказок: %+v", got)
+	}
+	for _, sub := range []string{"new", "import", "import x", "new foo"} {
+		if got := a.argCandidates("sessions", sub); len(got) != 0 {
+			t.Errorf("подкоманда %q не должна давать подсказок id: %+v", sub, got)
+		}
+	}
+	for _, prefix := range []string{"n", "i", "ne", "im"} {
+		if got := a.argCandidates("sessions", prefix); len(got) == 0 {
+			t.Errorf("частичный префикс %q должен показывать id сессий", prefix)
+		}
 	}
 	items := a.argCandidates("sessions", "Al")
 	if len(items) != 1 {

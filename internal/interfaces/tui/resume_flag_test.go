@@ -52,7 +52,10 @@ func TestFullscreenResumeFlagOpensPicker(t *testing.T) {
 	if n := llmFake.callCount(); n != 0 {
 		t.Fatalf("LLM вызовов после открытия пикера = %d, want 0", n)
 	}
-	// Список отсортирован по updated_at по убыванию: первая — newer.
+	// Первая строка — «＋ New session…»; фильтр по названию оставляет newer.
+	waitOutput(t, tr, "New session", 3*time.Second)
+	feed(t, pw, "newer")
+	waitOutput(t, tr, "1/1", 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Session: newer ("+newer.ID+")", 3*time.Second)
 	feed(t, pw, "\r")
@@ -98,7 +101,8 @@ func TestFullscreenResumeFlagNoSessions(t *testing.T) {
 	llmFake := &fakeLLM{reply: "pong"}
 	tr, pw, codeCh, errOut := startFullscreenResume(t, root, ws, env, llmFake)
 	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
-	waitOutput(t, tr, "nothing found", 3*time.Second)
+	// Пустой список: в пикере только строка «＋ New session…».
+	waitOutput(t, tr, "New session", 3*time.Second)
 	feedEsc(t, pw)
 	feed(t, pw, "hello\r")
 	waitOutput(t, tr, "pong", 5*time.Second)

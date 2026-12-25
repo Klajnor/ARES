@@ -109,10 +109,10 @@ func TestFullscreenStartupActiveSession(t *testing.T) {
 		t.Errorf("шапка не показывает стартовую сессию %s:\n%s", startID, tr.out.String())
 	}
 	// /clone на пустой сессии — локализованная ошибка, без сырого текста хранилища.
-	feed(t, pw, "/clone\r")
+	feed(t, pw, "/session clone\r")
 	waitOutput(t, tr, "nothing to clone: the session has no messages yet", 3*time.Second)
 	// /name до первого сообщения.
-	feed(t, pw, "/name foo\r")
+	feed(t, pw, "/session name foo\r")
 	waitOutput(t, tr, "Session renamed: foo", 3*time.Second)
 	if got, _ := store.GetSession(startID); got == nil || got.Title != "foo" {
 		t.Fatalf("сессия после /name = %+v", got)
@@ -120,7 +120,7 @@ func TestFullscreenStartupActiveSession(t *testing.T) {
 	// После сообщения /clone клонирует и переключается на копию.
 	feed(t, pw, "hello\r")
 	waitOutput(t, tr, "reply-ok", 5*time.Second)
-	feed(t, pw, "/clone\r")
+	feed(t, pw, "/session clone\r")
 	waitOutput(t, tr, "Cloned session", 3*time.Second)
 	sessions, _ = store.ListSessions()
 	if len(sessions) != 2 {
@@ -171,11 +171,11 @@ func TestCloneForkEmptyLocalized(t *testing.T) {
 		if _, err := a.rt.Storage.AddThinkingLevelChange(s.ID, "high"); err != nil {
 			t.Fatal(err)
 		}
-		a.runCommand(Command{Name: "clone"})
+		a.runCommand(Command{Name: "session", Arg: "clone"})
 		if kind, text := lastBlockText(a); kind != blockError || text != i18n.T(lang, "tui.clone.empty") {
 			t.Errorf("%s /clone пустой после метаданных: %v %q", lang, kind, text)
 		}
-		a.runCommand(Command{Name: "fork"})
+		a.runCommand(Command{Name: "session", Arg: "fork"})
 		if kind, text := lastBlockText(a); kind != blockError || text != i18n.T(lang, "tui.fork.empty") {
 			t.Errorf("%s /fork пустой после метаданных: %v %q", lang, kind, text)
 		}
@@ -183,7 +183,7 @@ func TestCloneForkEmptyLocalized(t *testing.T) {
 		if err := a.rt.Storage.AddMessage(a.current.ID, llm.Message{Role: "user", Content: "real message"}); err != nil {
 			t.Fatal(err)
 		}
-		a.runCommand(Command{Name: "clone"})
+		a.runCommand(Command{Name: "session", Arg: "clone"})
 		if a.current == nil || a.current.ID == s.ID {
 			t.Errorf("%s /clone после сообщения не создал клон: %+v", lang, a.current)
 		}
@@ -213,7 +213,7 @@ func TestFullscreenAutoTitleAndExplicitName(t *testing.T) {
 	// Явное /name до первого сообщения.
 	root2, dataDir2, ws2, env2 := setupTUIEnv(t, "en")
 	tr2, pw2, codeCh2, errOut2 := startFullscreen(t, root2, ws2, env2, 120, 30, &fakeLLM{reply: "pong"})
-	feed(t, pw2, "/name My custom name\r")
+	feed(t, pw2, "/session name My custom name\r")
 	waitOutput(t, tr2, "Session renamed: My custom name", 3*time.Second)
 	feed(t, pw2, "hello world\r")
 	waitOutput(t, tr2, "pong", 5*time.Second)
@@ -240,7 +240,7 @@ func TestFullscreenNewCreatesActiveSession(t *testing.T) {
 	firstID := sessions[0].ID
 	feed(t, pw, "hello\r")
 	waitOutput(t, tr, "pong", 5*time.Second)
-	feed(t, pw, "/new\r")
+	feed(t, pw, "/sessions new\r")
 	waitOutput(t, tr, "Start a new session?", 3*time.Second)
 	feed(t, pw, "y")
 	waitOutput(t, tr, "new session: ", 3*time.Second)
@@ -409,7 +409,7 @@ func TestTranscriptReloadOnUseCloneImport(t *testing.T) {
 
 	// /clone — транскрипт клона.
 	a.blocks = nil
-	a.runCommand(Command{Name: "clone"})
+	a.runCommand(Command{Name: "session", Arg: "clone"})
 	cloneID := a.current.ID
 	if cloneID == orig.ID {
 		t.Fatal("clone не переключил сессию")
@@ -425,7 +425,7 @@ func TestTranscriptReloadOnUseCloneImport(t *testing.T) {
 		{Role: "assistant", Content: "a-import"},
 	})
 	a.blocks = nil
-	a.runCommand(Command{Name: "import", Arg: "life.jsonl"})
+	a.runCommand(Command{Name: "sessions", Arg: "import " + "life.jsonl"})
 	if a.current == nil || a.current.Title != "Imported" {
 		t.Fatalf("a.current после import = %+v", a.current)
 	}
@@ -512,14 +512,14 @@ func TestLineModeSessionLifecycle(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	input := strings.Join([]string{
 		"/session",
-		"/clone",
-		"/name FirstName",
-		"/name",
+		"/session clone",
+		"/session name FirstName",
+		"/session name",
 		"hello line",
-		"/clone",
-		"/new",
+		"/session clone",
+		"/sessions new",
 		"second line",
-		"/clone",
+		"/session clone",
 		"/quit",
 	}, "\n") + "\n"
 	var out, errOut bytes.Buffer
@@ -589,7 +589,7 @@ func TestLineModeEmptyCloneLocalized(t *testing.T) {
 			root, _, ws, env := setupTUIEnv(t, tc.lang)
 			var out, errOut bytes.Buffer
 			code := Run(Options{
-				RootDir: root, Workspace: ws, In: strings.NewReader("/name foo\n/clone\n/quit\n"), Out: &out, Err: &errOut, Env: env,
+				RootDir: root, Workspace: ws, In: strings.NewReader("/session name foo\n/session clone\n/quit\n"), Out: &out, Err: &errOut, Env: env,
 				LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return &fakeLLM{reply: "x"} },
 			})
 			if code != 0 {
@@ -620,6 +620,10 @@ func TestFullscreenResumeFlagDefersStartupSession(t *testing.T) {
 	if sessions, _ := store.ListSessions(); len(sessions) != 1 {
 		t.Fatalf("стартовая сессия создана при открытом пикере --resume: %+v", sessions)
 	}
+	// Первая строка — «＋ New session…»; фильтр оставляет существующую сессию.
+	waitOutput(t, tr, "New session", 3*time.Second)
+	feed(t, pw, "existing")
+	waitOutput(t, tr, "1/1", 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Session: existing ("+existing.ID+")", 3*time.Second)
 	feed(t, pw, "\r")

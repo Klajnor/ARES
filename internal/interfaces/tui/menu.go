@@ -403,6 +403,7 @@ func (a *fsApp) openSettingsMenu() {
 		{Label: a.tr("tui.settings.item.reserve"), Desc: strconv.Itoa(cfg.CompactReserve), Value: "reserve"},
 		{Label: a.tr("tui.settings.item.keep"), Desc: strconv.Itoa(cfg.CompactKeepTokens), Value: "keep"},
 		{Label: a.tr("tui.settings.item.queue"), Desc: queueText, Value: "queue"},
+		{Label: a.tr("tui.settings.item.logout"), Desc: a.tr("tui.settings.item.logoutDesc"), Value: "logout"},
 	}
 	a.openSelect(a.tr("tui.dlg.settings.title"), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" {
@@ -505,6 +506,8 @@ func (a *fsApp) settingsPick(value string) {
 			"ARES_COMPACT_KEEP_TOKENS", a.rt.Config.CompactKeepTokens, func(int) {
 				a.status = a.tr("tui.settings.saved", "ARES_COMPACT_KEEP_TOKENS")
 			})
+	case "logout":
+		a.logoutFlow(back)
 	case "queue":
 		cur := config.NormalizeQueueMode(a.queueMode)
 		mark := func(mode string) string {
@@ -820,9 +823,6 @@ func loginProviderDesc(p providers.Provider, lang string) string {
 	return base + " · " + i18n.T(lang, "tui.login.keyRequired")
 }
 
-// cmdLogin — быстрое подключение провайдера (/login [provider]).
-func (a *fsApp) cmdLogin(arg string) { a.startLogin(arg, nil) }
-
 func (a *fsApp) loginBack(back func()) {
 	if back != nil {
 		back()
@@ -999,19 +999,29 @@ func (a *fsApp) finishLogin(st loginState, back func()) {
 	a.loginBack(back)
 }
 
-// cmdLogout — подтверждение и удаление сохранённого API-ключа.
-func (a *fsApp) cmdLogout() {
+// logoutFlow — подтверждение и удаление сохранённого API-ключа (пункт меню
+// /settings; back переоткрывает меню настроек).
+func (a *fsApp) logoutFlow(back func()) {
 	a.openConfirm(a.tr("tui.dlg.logout.title"), a.tr("tui.logout.question"), func(res DialogResult) {
 		if res.Value != "yes" {
+			if back != nil {
+				back()
+			}
 			return
 		}
 		if err := a.rt.PersistSettings(nil, []string{"AI_API_KEY", "ARES_API_KEY"}); err != nil {
 			a.addError(err)
+			if back != nil {
+				back()
+			}
 			return
 		}
 		text := a.tr("tui.logout.done")
 		a.status = text
 		a.addBlock(block{kind: blockPlain, text: text})
+		if back != nil {
+			back()
+		}
 	})
 }
 
@@ -1021,24 +1031,49 @@ func (a *fsApp) cmdLogout() {
 // переименование, проект, workspaces); с аргументом — подкоманды
 // `/session project <name|none>` и `/session workspace add|rm <dir>`.
 func (a *fsApp) cmdSession(arg string) {
-	if a.current == nil {
-		a.addBlock(block{kind: blockPlain, text: a.tr("tui.session.noSession")})
+	if strings.TrimSpace(arg) != "" {
+		a.sessionSubcommand(arg)
 		return
 	}
-	arg = strings.TrimSpace(arg)
-	if arg != "" {
-		a.sessionSubcommand(arg)
+	if a.current == nil {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.session.noSession")})
 		return
 	}
 	a.openSessionActionsMenu()
 }
 
-// sessionSubcommand разбирает подкоманды /session (project, workspace add/rm).
+// sessionSubcommand разбирает подкоманды /session: details, name, project,
+// workspace add|rm, task, clone, fork, compact, export, copy. Без активной
+// сессии подкоманда всё равно разбирается: для clone/fork/compact/copy/task
+// возвращается прежняя специфичная ошибка отсутствия сессии.
 func (a *fsApp) sessionSubcommand(arg string) {
+	sub, rawRest, _ := strings.Cut(arg, " ")
+	rest := strings.TrimSpace(rawRest)
+	lower := strings.ToLower(sub)
+	if a.current == nil {
+		key := "tui.session.noSession"
+		switch lower {
+		case "clone":
+			key = "tui.clone.noSession"
+		case "fork":
+			key = "tui.fork.noSession"
+		case "compact":
+			key = "tui.compact.noSession"
+		case "copy":
+			key = "tui.copy.noSession"
+		case "task":
+			key = "tui.task.noSession"
+		}
+		a.addBlock(block{kind: blockError, text: a.tr(key)})
+		return
+	}
 	id := a.current.ID
-	sub, rest, _ := strings.Cut(arg, " ")
-	rest = strings.TrimSpace(rest)
-	switch strings.ToLower(sub) {
+	switch lower {
+	case "details":
+		a.runSessionAction(id, "details")
+	case "name":
+		// Сырой остаток: пробелы-only аргумент даёт tui.name.empty, пустой — показ названия.
+		a.cmdName(rawRest)
 	case "project":
 		if rest == "" {
 			a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
@@ -1064,6 +1099,18 @@ func (a *fsApp) sessionSubcommand(arg string) {
 		default:
 			a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
 		}
+	case "task":
+		a.cmdTask(rest)
+	case "clone":
+		a.cmdClone()
+	case "fork":
+		a.cmdFork()
+	case "compact":
+		a.cmdCompact(rest)
+	case "export":
+		a.cmdExport(rest)
+	case "copy":
+		a.cmdCopy()
 	default:
 		a.addBlock(block{kind: blockError, text: a.tr("tui.session.usage")})
 	}
@@ -1081,6 +1128,12 @@ func (a *fsApp) openSessionActionsMenu() {
 		{Label: a.tr("tui.session.action.project"), Desc: a.tr("tui.session.action.projectDesc"), Value: "project"},
 		{Label: a.tr("tui.session.action.addWs"), Desc: a.tr("tui.session.action.addWsDesc"), Value: "add_ws"},
 		{Label: a.tr("tui.session.action.rmWs"), Desc: a.tr("tui.session.action.rmWsDesc"), Value: "rm_ws"},
+		{Label: a.tr("tui.session.action.task"), Desc: a.tr("tui.session.action.taskDesc"), Value: "task"},
+		{Label: a.tr("tui.session.action.clone"), Desc: a.tr("tui.session.action.cloneDesc"), Value: "clone"},
+		{Label: a.tr("tui.session.action.fork"), Desc: a.tr("tui.session.action.forkDesc"), Value: "fork"},
+		{Label: a.tr("tui.session.action.compact"), Desc: a.tr("tui.session.action.compactDesc"), Value: "compact"},
+		{Label: a.tr("tui.session.action.export"), Desc: a.tr("tui.session.action.exportDesc"), Value: "export"},
+		{Label: a.tr("tui.session.action.copy"), Desc: a.tr("tui.session.action.copyDesc"), Value: "copy"},
 		{Label: a.tr("tui.session.action.close"), Desc: a.tr("tui.session.action.closeDesc"), Value: "close"},
 	}
 	a.openSelect(a.tr("tui.dlg.session.actions.title"), items, func(res DialogResult) {
@@ -1167,6 +1220,40 @@ func (a *fsApp) runSessionAction(id, action string) {
 			}
 			a.removeSessionWorkspace(id, res.Value)
 		})
+	case "task":
+		a.openDialog(newInputDialog(
+			a.tr("tui.session.task.title"), a.tr("tui.session.task.prompt"), "", false, a.th, a.lang,
+		), func(res DialogResult) {
+			if !res.Accepted {
+				return
+			}
+			a.cmdTask(res.Value)
+		})
+	case "clone":
+		if a.current == nil || a.current.ID != id {
+			return
+		}
+		a.cmdClone()
+	case "fork":
+		if a.current == nil || a.current.ID != id {
+			return
+		}
+		a.cmdFork()
+	case "compact":
+		if a.current == nil || a.current.ID != id {
+			return
+		}
+		a.cmdCompact("")
+	case "export":
+		if a.current == nil || a.current.ID != id {
+			return
+		}
+		a.cmdExport("")
+	case "copy":
+		if a.current == nil || a.current.ID != id {
+			return
+		}
+		a.cmdCopy()
 	}
 }
 
@@ -1225,10 +1312,6 @@ func (a *fsApp) cmdExport(arg string) {
 	text := a.tr("tui.export.done", path)
 	a.status = text
 	a.addBlock(block{kind: blockPlain, text: text})
-}
-
-func (a *fsApp) cmdHotkeys() {
-	a.openInfo(a.tr("tui.dlg.hotkeys.title"), a.tr("tui.help.keys"))
 }
 
 // ---------------- экспорт сессии ----------------

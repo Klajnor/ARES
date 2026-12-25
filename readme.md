@@ -25,10 +25,11 @@
   и восстановление после переполнения контекста/`length`, механизмы терминального интерфейса
   (дифференциальная отрисовка, темы, редактор, слеш-подсказки, `@file`, `!command`, двойной Esc, Ctrl+G
   внешний редактор, диалоги, markdown, санитизация), JSONL-хранилище сессий как дерево записей
-  (`/tree`, `/fork`, `/clone`, метки), сжатие контекста, JSON-поток событий (`run --mode json`), RPC-режим
+  (`/tree`, `/session fork`, `/session clone`, метки), сжатие контекста, JSON-поток событий (`run --mode json`), RPC-режим
   и флаги `run --continue/--fork/--name/--no-session`, skills, шаблоны промптов, меню провайдеров/моделей
-  и настроек (`/login`, `/model`, `/thinking`, `/settings`, `models.json`), пикер `/sessions`, импорт
-  `/import` и копирование `/copy`, контекстные файлы `AGENTS.md`, MCP-клиент по stdio (`mcp.json`,
+  и настроек (`/settings` с мастером подключения, `/model`, `/thinking`, `models.json`), пикер `/sessions`
+  (`/sessions new`, `/sessions import`), копирование `/session copy`,
+  контекстные файлы `AGENTS.md`, MCP-клиент по stdio (`mcp.json`,
   инструменты `mcp_<server>_<tool>`; только tools, без resources/prompts/sampling и HTTP/SSE), пресет
   провайдера OpenCode Go (`opencode-go`, `OPENCODE_API_KEY`; обязательные заголовки `User-Agent:
   ares/<версия>` и `x-opencode-session: ses_<сессия>`).
@@ -49,12 +50,16 @@
   провайдеры/модели из `models.json`; уровни размышлений `minimal|low|medium|high|xhigh|max`; ограничение
   предлагаемых списков моделей `ARES_SCOPED_MODELS`/`--models`; ключ API опционален.
 - **OpenCode Go**: подписка OpenCode Go (пресет `opencode-go`, ключ из `OPENCODE_API_KEY` как рантайм-fallback
-  без записи в базу, или `/login`; base URL `https://opencode.ai/inference/go/openai/v1`, модель по
+  без записи в базу, или мастер подключения в `/settings`; base URL `https://opencode.ai/inference/go/openai/v1`, модель по
   умолчанию `kimi-k3`, статичный снимок Go-моделей); АРЭС шлёт `User-Agent: ares/<версия>` и стабильный
   `x-opencode-session: ses_<сессия>`.
-- **TUI**: полноэкранный (pi-style) и построчный режимы, меню настроек/моделей/входа, `/tree`, `/sessions`
-  (список/поиск/переключение/переименование/удаление), `/session` (сведения и управление), `/import`,
-  `/copy`, `@file`-подсказки, `!<команда>`, двойной Esc, Ctrl+G, шаблоны промптов, skills.
+- **TUI**: полноэкранный (pi-style) и построчный режимы, 11 встроенных команд — `/help` (команды и
+  клавиши), `/sessions` (список/поиск/переключение/`new`/`import`, переименование и удаление),
+  `/session` (сведения и управление: `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`,
+  `export`, `copy`), `/tree`, `/project`, `/workspace` (и `favorite`), `/knowledge`, `/model`, `/thinking`,
+  `/settings` (подключение провайдера, выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
+  `/logout`, `/copy` и др.) дают подсказку с новой формой; `@file`-подсказки, `!<команда>`, двойной Esc,
+  Ctrl+G, шаблоны промптов, skills.
 - **Веб-интерфейс**: локальный SPA-чат с SSE, поиск/переименование/удаление сессий, панель настроек
   провайдера/модели/размышлений, Knowledge/Projects.
 - **CLI и RPC**: `run` (в т.ч. `--continue`, `--fork`, `--name`, `--no-session`, `--mode json`),
@@ -167,10 +172,11 @@ English).
   execution and tool/request/turn hooks, transient retries and overflow/`length` recovery, terminal UI
   mechanisms (differential rendering, themes, editor, slash suggestions, `@file`, `!command`, double-Esc,
   Ctrl+G external editor, dialogs, markdown, sanitization), JSONL session storage as an entry tree
-  (`/tree`, `/fork`, `/clone`, labels), context compaction, JSON event stream (`run --mode json`), RPC mode
+  (`/tree`, `/session fork`, `/session clone`, labels), context compaction, JSON event stream (`run --mode json`), RPC mode
   and `run --continue/--fork/--name/--no-session` flags, skills, prompt templates, provider/model and
-  settings menus (`/login`, `/model`, `/thinking`, `/settings`, `models.json`), session picker `/sessions`,
-  `/import` and `/copy`, workspace context files `AGENTS.md`, MCP client over stdio (`mcp.json`, tools
+  settings menus (`/settings` with the connect wizard, `/model`, `/thinking`, `models.json`), session
+  picker `/sessions` (`/sessions new`, `/sessions import`), copy via `/session copy`, workspace context
+  files `AGENTS.md`, MCP client over stdio (`mcp.json`, tools
   `mcp_<server>_<tool>`; tools only — no resources/prompts/sampling, no HTTP/SSE), OpenCode Go provider
   preset (`opencode-go`, `OPENCODE_API_KEY`; required `User-Agent: ares/<version>` and
   `x-opencode-session: ses_<session>` headers).
@@ -191,12 +197,16 @@ English).
   providers/models from `models.json`; thinking levels `minimal|low|medium|high|xhigh|max`; scoped model
   lists via `ARES_SCOPED_MODELS`/`--models`; the API key is optional.
 - **OpenCode Go**: OpenCode Go subscription (preset `opencode-go`, key from `OPENCODE_API_KEY` as a runtime
-  fallback not saved to the DB, or `/login`; base URL `https://opencode.ai/inference/go/openai/v1`, default
+  fallback not saved to the DB, or the `/settings` connect wizard; base URL
+  `https://opencode.ai/inference/go/openai/v1`, default
   model `kimi-k3`, static Go model snapshot); ARES sends `User-Agent: ares/<version>` and a stable
   `x-opencode-session: ses_<session>`.
-- **TUI**: fullscreen (pi-style) and line modes, settings/model/login menus, `/tree`, `/sessions`
-  (list/search/switch/rename/delete), `/session` (details and management), `/import`,
-  `/copy`, `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills.
+- **TUI**: fullscreen (pi-style) and line modes, 11 built-in commands — `/help` (commands and keys),
+  `/sessions` (list/search/switch/`new`/`import`, rename and delete), `/session` (details and management:
+  `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`, `export`, `copy`), `/tree`, `/project`,
+  `/workspace` (incl. `favorite`), `/knowledge`, `/model`, `/thinking`, `/settings` (provider connect,
+  logout), `/quit`; old commands (`/new`, `/import`, `/login`, `/logout`, `/copy` etc.) print a hint with
+  the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills.
 - **Web UI**: local SPA chat with SSE, session search/rename/delete, provider/model/thinking settings
   panel, Knowledge/Projects panels.
 - **CLI and RPC**: `run` (incl. `--continue`, `--fork`, `--name`, `--no-session`, `--mode json`), JSONL

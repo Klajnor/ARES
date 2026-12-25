@@ -210,10 +210,17 @@ func TestLoginRecordsModelChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.current = &s
-	a.runCommand(Command{Name: "login", Arg: "ollama"})
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "login")
+	pickValue(t, a, "ollama")
 	openInputDialog(t, a) // base URL
 	a.handleKey(kKind(term.KeyEnter))
 	pickValue(t, a, "llama3.2")
+	// После завершения мастера меню настроек переоткрывается; Esc закрывает его.
+	if title := openSelectDialog(t, a).Title(); title != "Settings" {
+		t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
 		t.Fatalf("диалог не закрыт: %T", a.dlg)
 	}
@@ -236,7 +243,7 @@ func TestNameSessionInfoEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.current = &s
-	a.runCommand(Command{Name: "name", Arg: "New Title"})
+	a.runCommand(Command{Name: "session", Arg: "name " + "New Title"})
 	if a.current == nil || a.current.Title != "New Title" {
 		t.Fatalf("a.current = %+v", a.current)
 	}
@@ -414,7 +421,7 @@ func TestLineModeSessionEntries(t *testing.T) {
 		"/model deepseek/deepseek-chat",
 		"/thinking high",
 		"/thinking xhigh",
-		"/name Line Title",
+		"/session name Line Title",
 		"/tree",
 		"/thinking off",
 		"/model my-line-model",

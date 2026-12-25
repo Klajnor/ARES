@@ -142,8 +142,8 @@ NOT NULL)`; package `internal/settings`, driver `modernc.org/sqlite` (pure Go, n
 the API key) is the settings file to back up. Process environment variables (`AI_API_KEY`, `ARES_*`) override
 stored settings. A legacy `.env` (first `<settings dir>/.env`, then the ARES repo root `.env`; settings dir
 values win) is imported once into the DB while the `settings` table has no rows; afterwards `.env` is ignored
-and `ares setup` neither creates nor updates it. The same keys are written by the TUI menu (`/settings`,
-`/login`/`/logout`, `/model`, `/thinking`) and applied immediately for roles without overrides (except the
+and `ares setup` neither creates nor updates it. The same keys are written by the TUI menu (`/settings`, including the
+"Provider connection" wizard and the "Log out (delete API key)" item, plus `/model`, `/thinking`) and applied immediately for roles without overrides (except the
 language — after a restart; when `roles.json` or a per-role env sets its own value, the menu shows a warning
 with the effective value). `roles.json`, the optional `<settings dir>/models.json` (custom providers/models
 for the TUI menus, see above) and the optional `<settings dir>/mcp.json` (MCP stdio servers, see
@@ -189,7 +189,8 @@ with `/` is matched against `providerID/modelID` (preset id or `models.json` pro
 contain `/`, like OpenRouter's, need `openrouter/*` or the full path such as `openrouter/openai/gpt-4o-mini`);
 a pattern without `/` matches only the model id. Scoping limits only the offered lists: the TUI `/model`
 picker (a provider with no in-scope models contributes no preset rows; the current model row is kept and no
-duplicate is added; "custom…" is always present), the `/login` model step (zero in-scope models skip the
+duplicate is added; "custom…" is always present), the model step of the `/settings` "Provider connection" wizard (zero
+in-scope models skip the
 list and go straight to the model id input prefilled with the default model) and the web settings model
 list (`GET /api/settings` `providers[].models` is filtered per provider; provider entries stay even when
 empty). Explicit selection is not restricted: `/model <arg>`, `--model`, role models
@@ -212,10 +213,11 @@ The preset declares `KeyEnv: "OPENCODE_API_KEY"` (metadata; `providers.Load` doe
 effective `AI_API_KEY`/`ARES_API_KEY` is empty and the provider matched for the current config has `KeyEnv`
 set and that environment variable is non-empty, the env key is used for requests (all interfaces: `run`,
 `rpc`, `tui`, `web`; role fallback uses `AI_API_KEY`) WITHOUT writing it into `ares.db` or the process env.
-Selecting the `opencode-go` preset/model in the TUI (`/model`, `/login` with an empty key input) does not
+Selecting the `opencode-go` preset/model in the TUI (`/model`, the `/settings` connect wizard with an
+empty key input) does not
 persist `OPENCODE_API_KEY` into `AI_API_KEY` — the DB only gets a key when a `models.json` explicit `apiKey`
 exists or the user types one. Rotating `OPENCODE_API_KEY` in the environment takes effect on the next
-start/reload. The key can alternatively be set via `/login` or `AI_API_KEY`.
+start/reload. The key can alternatively be set via the `/settings` "Provider connection" wizard or `AI_API_KEY`.
 Limitation: `applyKeyEnv` matches only the global config provider/base URL (`cfg.Provider`/`cfg.BaseURL`),
 not role-level overrides (`roles.json` / `ARES_<ROLE>_*`); if a role overrides provider/base URL to
 `opencode-go` while the global config points elsewhere, `OPENCODE_API_KEY` is not applied — use `AI_API_KEY`
@@ -247,9 +249,11 @@ Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) →
 ### Custom providers and models (`models.json`)
 The optional `<settings dir>/models.json` file (usually `~/.ares/models.json`; the settings dir is
 overridden by `ARES_HOME`) adds and overrides providers and models for the TUI menus: the `/model` picker
-and arguments, the `/login` wizard (provider list, models, base URL, key hint, `apiKey`). It is static
+and arguments, the `/settings` "Provider connection" wizard (provider list, models, base URL, key hint,
+`apiKey`). It is static
 lookup data — no live model catalog is fetched; by itself the file does not change
-`ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (choose via `/model`/`/login`, env or the settings DB).
+`ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (choose via `/model` or the `/settings` connect wizard, env or
+the settings DB).
 Schema:
 
 ```json
@@ -295,8 +299,8 @@ Merge and validation rules:
   `needsKey` to `true`;
 - invalid JSON, a bad id, an `api` other than `openai`/`anthropic` or a new provider without `baseUrl` —
   a load error: the TUI shows a localized error (`tui.providers.loadError`: "cannot load provider config
-  models.json: … (using built-in presets)", the error is masked), and the menus (`/login` and the fullscreen
-  menus, `/model` and `/model <arg>` in both modes) work on built-in presets; unknown JSON fields are ignored;
+  models.json: … (using built-in presets)", the error is masked), and the menus (the `/settings` connect wizard and
+the fullscreen menus, `/model` and `/model <arg>` in both modes) work on built-in presets; unknown JSON fields are ignored;
   a missing file, `{}`, an empty `providers` or a top-level `null` means built-in presets without an error.
 
 `apiKey` interpolation happens when the file is loaded: `$NAME` and `${NAME}` (`NAME` —
@@ -316,13 +320,14 @@ How `apiKey` reaches the settings:
   from the list) provider has a non-empty `apiKey` writes `AI_API_KEY` and deletes `ARES_API_KEY` in the same
   `PersistSettings` transaction; "custom…" (`persistModelOnly`) writes only `ARES_MODEL` and leaves the key
   unchanged;
-- `/login`: an empty key input uses the provider `apiKey` (if non-empty; `AI_API_KEY` plus `ARES_API_KEY`
+- the `/settings` "Provider connection" wizard (the old `/login`): an empty key input uses the provider
+  `apiKey` (if non-empty; `AI_API_KEY` plus `ARES_API_KEY`
   deleted), `-` deletes both `AI_API_KEY`/`ARES_API_KEY` aliases, a typed key wins over the provider key; for
   `needsKey: false` the key step is skipped, but a non-empty provider `apiKey` is still applied at the end;
 - the `/model` picker shows `models.json` provider models with the "current"/"default" markers; picker rows
   exist only for providers with a non-empty `baseUrl` and not `custom` (a provider without `models` or an
   overridden `custom` with `models` creates no picker rows; use `/model <model>` or "custom…" for a model of
-  the current provider, `/login` or `/model provider/model` for a new provider), and choosing a preset from
+  the current provider, the `/settings` connect wizard or `/model provider/model` for a new provider), and choosing a preset from
   the picker for `custom`/an empty `baseUrl` is rejected with an error and changes nothing; the
   `/model <arg>` rules (match with a model of the current provider, `preset/model`, else a model for the
   current provider) work on the loaded list, the preset id is looked up case-insensitively.

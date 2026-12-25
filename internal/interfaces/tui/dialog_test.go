@@ -748,10 +748,9 @@ func TestFullscreenSessionsDialog(t *testing.T) {
 	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
 	waitOutput(t, tr, newer.ID, 3*time.Second)
 	waitOutput(t, tr, older.ID, 3*time.Second)
-	// Список отсортирован по updated_at по убыванию: стартовая сессия, newer, older.
-	feed(t, pw, "\x1b[B")
-	feed(t, pw, "\x1b[B")
-	waitOutput(t, tr, "3/3", 3*time.Second)
+	// Фильтр по названию: одна строка (без «New session»), выбор открывает меню действий.
+	feed(t, pw, "alpha")
+	waitOutput(t, tr, "1/1", 3*time.Second)
 	feed(t, pw, "\r")
 	// Выбор открывает меню действий; первая — «Use session».
 	waitOutput(t, tr, "Session: alpha ("+older.ID+")", 3*time.Second)
@@ -849,8 +848,8 @@ func TestFullscreenCtrlCQuitConfirm(t *testing.T) {
 	default:
 	}
 	// Приложение в обычном режиме: команда выполняется.
-	feed(t, pw, "/projects\r")
-	waitOutput(t, tr, "No projects registered", 3*time.Second)
+	feed(t, pw, "/knowledge\r")
+	waitOutput(t, tr, "Knowledge store is empty.", 3*time.Second)
 	feed(t, pw, "\x03")
 	waitOutput(t, tr, "Exit ARES?", 3*time.Second)
 	feed(t, pw, "y")
@@ -898,7 +897,7 @@ func TestFullscreenNewSessionConfirm(t *testing.T) {
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "pong"})
 	feed(t, pw, "hello\r")
 	waitOutput(t, tr, "pong", 5*time.Second)
-	feed(t, pw, "/new\r")
+	feed(t, pw, "/sessions new\r")
 	waitOutput(t, tr, "Start a new session?", 3*time.Second)
 	feed(t, pw, "y")
 	waitOutput(t, tr, "new session: ", 3*time.Second)
@@ -906,8 +905,9 @@ func TestFullscreenNewSessionConfirm(t *testing.T) {
 	waitExit(t, codeCh, errOut)
 }
 
-// TestFullscreenProjectsDialog: /projects → выбор → info-диалог с деталями.
-func TestFullscreenProjectsDialog(t *testing.T) {
+// TestFullscreenProjectPicker: /project без аргумента показывает список
+// проектов (бывший /projects) с VCS/путями и пунктом «(none)»; выбор привязывает.
+func TestFullscreenProjectPicker(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
@@ -919,15 +919,17 @@ func TestFullscreenProjectsDialog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
-	feed(t, pw, "/projects\r")
-	waitOutput(t, tr, "╭─ Projects", 3*time.Second)
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 120, 30, &fakeLLM{reply: "x"})
+	feed(t, pw, "/project\r")
+	waitOutput(t, tr, "╭─ Choose project", 3*time.Second)
 	waitOutput(t, tr, project.Name, 3*time.Second)
+	waitOutput(t, tr, project.VCS, 3*time.Second)
+	waitOutput(t, tr, ws, 3*time.Second)
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "╭─ Project", 3*time.Second)
-	waitOutput(t, tr, "vcs: "+project.VCS, 3*time.Second)
-	waitOutput(t, tr, "demo project", 3*time.Second)
-	feedEsc(t, pw)
+	waitOutput(t, tr, "Session project: demo", 3*time.Second)
+	if got, _ := store.ListSessions(); len(got) != 1 || got[0].Project != "demo" {
+		t.Errorf("проект не привязан: %+v", got)
+	}
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 }

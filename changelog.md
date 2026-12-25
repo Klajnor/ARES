@@ -5,6 +5,135 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — TUI: меню сокращено до 11 команд, старые команды перенесены
+## 2026-12-25 — TUI: menu minimized to 11 commands, old commands moved
+
+### Русский
+- **Видимых встроенных команд — 11** (`internal/interfaces/tui/suggest.go`, `app.go`, `menu.go`, `tui.go`):
+  `commandSpecs` теперь содержит `/help`, `/sessions`, `/session`, `/tree`, `/project`, `/workspace`,
+  `/knowledge`, `/model`, `/thinking`, `/settings`, `/quit` (алиас `exit`). Остальные функции перенесены в
+  подкоманды и пункты меню; поведение сохранено.
+- **Таблица переноса**:
+
+  | было | стало |
+  |------|-------|
+  | `/new` | `/sessions new` |
+  | `/import <path>` | `/sessions import <path>` |
+  | `/use <id>` | `/sessions <id>` |
+  | `/resume` | `/sessions` |
+  | `/name <title>` | `/session name <title>` |
+  | `/task <source> <ref> [title...]` | `/session task <source> <ref> [title...]` |
+  | `/clone` | `/session clone` |
+  | `/fork` | `/session fork` |
+  | `/compact [instructions]` | `/session compact [instructions]` |
+  | `/export [path]` | `/session export [path]` |
+  | `/copy` | `/session copy` |
+  | `/projects` | `/project` |
+  | `/favorite [add\|rm <dir>]` | `/workspace favorite` |
+  | `/login [provider]` | `/settings` |
+  | `/logout` | `/settings` |
+  | `/hotkeys` | `/help` |
+
+- **Подсказки перенесённых команд** (`movedCommands`, `movedCommandUsage`, `tui.cmdMoved` =
+  `/%s was moved: use %s` / `/%s перенесена: используйте %s`): ввод старого имени в обоих режимах TUI
+  печатает локализованную подсказку с новой формой (а не «Unknown command»); все 16 имён зарезервированы в
+  `reservedTemplateName`, поэтому шаблон промпта с таким именем не загружается и не перекрывает подсказку.
+- **`/sessions`**: новые подкоманды `new` (старый `/new`: в полноэкранном режиме подтверждение при активной
+  сессии, очистка транскрипта, свежая активная сессия; в построчном — создаёт и печатает сессию) и
+  `import <path>` (старый `/import`; голый `import` печатает `usage: /sessions import <path>`); первая
+  строка нефильтрованного пикера — «＋ Новая сессия…» (в отфильтрованном её нет); `/sessions <id>` —
+  переключение; подсказки id сессий в попапе аргументов подавляются для пустого ввода, флагов `--…` и
+  подкоманд `new`/`import`.
+- **`/session`**: без аргумента в полноэкранном режиме — меню управления: «Сведения», «Переименовать…»,
+  «Задать проект…», «Добавить workspace…», «Удалить workspace…», «Привязать задачу-трекер…», «Клонировать»,
+  «Ответвить…», «Сжать», «Экспортировать», «Копировать последний ответ», «Закрыть»; подкоманды в обоих режимах:
+  `details`, `name [title]`, `project <name|none>`, `workspace add|rm <dir>`, `task <source> <ref>
+  [title...]|none`, `clone`, `fork` (в полноэкранном — пикер сообщений, в построчном — подсказка о
+  полноэкранном TUI), `compact [instructions]`, `export [path]`, `copy`.
+- **`/project`** поглощает `/projects` (без аргумента в построчном режиме печатает список проектов и usage,
+  в полноэкранном — пикер со строкой отвязки); **`/workspace`** поглощает `/favorite` (`favorite add|rm|list`
+  и `favorites` — без активной сессии; info `/workspace` включает избранное); **`/settings`** поглощает
+  `/login` (пункт «Подключение провайдера» — мастер) и `/logout` (пункт «Выйти (удалить API-ключ)»,
+  `logoutFlow`); **`/help`** поглощает `/hotkeys` (info-диалог команд и раздела клавиш `tui.help.keys`).
+  Удалены `cmdProjects`, `cmdLogin`, `cmdHotkeys`; обновлены `tui.help` (11 команд) и тексты usage.
+- **Флаги `Immediate`**: `true` у 10 команд, открывающих диалог/меню/info (help, sessions, session, tree,
+  project, workspace, knowledge, model, thinking, settings); `quit` — `false` (Enter в попапе только
+  подставляет `/quit `, второй Enter выходит).
+- **Тесты**: новый `internal/interfaces/tui/menu_minimize_test.go` (`TestFullscreenSessionsNewRowAndNewCommand`,
+  `TestLineSessionsNewAndImportUsage`, `TestFullscreenSessionSubcommands`, `TestLineModeSessionSubcommands`,
+  `TestLineModeProjectListAndWorkspaceFavorites`, `TestFullscreenWorkspaceFavorites`,
+  `TestSettingsMenuContainsLogout`, `TestFullscreenMovedHintRussian`); обновлены
+  `instant_commands_test.go` (`TestImmediateCommandFlags`, `TestFullscreenInstantCommandsEnter`,
+  `TestFullscreenMovedOldCommandsHint`, `TestFullscreenInstantCommandTab`,
+  `TestFullscreenInstantCommandBusyWhileRunning`, `TestFullscreenQuitSuggestionInsertsOnly`),
+  `session_management_test.go` (`TestRemovedCommandsReservedTemplateNames`, `TestRemovedCommandsMovedHints`,
+  `TestSessionsArgCandidates`) и адаптированные тесты TUI.
+- **Документация**: `docs/en|ru/tui.md`, `docs/en|ru/sessions.md`, `docs/en|ru/cli-rpc.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md`.
+
+### English
+- **11 visible built-in commands** (`internal/interfaces/tui/suggest.go`, `app.go`, `menu.go`, `tui.go`):
+  `commandSpecs` now holds `/help`, `/sessions`, `/session`, `/tree`, `/project`, `/workspace`,
+  `/knowledge`, `/model`, `/thinking`, `/settings`, `/quit` (`exit` alias). Everything else moved into
+  subcommands and menu items; behavior is preserved.
+- **Mapping**:
+
+  | old | new |
+  |-----|-----|
+  | `/new` | `/sessions new` |
+  | `/import <path>` | `/sessions import <path>` |
+  | `/use <id>` | `/sessions <id>` |
+  | `/resume` | `/sessions` |
+  | `/name <title>` | `/session name <title>` |
+  | `/task <source> <ref> [title...]` | `/session task <source> <ref> [title...]` |
+  | `/clone` | `/session clone` |
+  | `/fork` | `/session fork` |
+  | `/compact [instructions]` | `/session compact [instructions]` |
+  | `/export [path]` | `/session export [path]` |
+  | `/copy` | `/session copy` |
+  | `/projects` | `/project` |
+  | `/favorite [add\|rm <dir>]` | `/workspace favorite` |
+  | `/login [provider]` | `/settings` |
+  | `/logout` | `/settings` |
+  | `/hotkeys` | `/help` |
+
+- **Moved-command hints** (`movedCommands`, `movedCommandUsage`, `tui.cmdMoved` = `/%s was moved: use %s` /
+  `/%s перенесена: используйте %s`): typing an old name in either TUI mode prints the localized hint with
+  the new form (not "Unknown command"); all 16 names are reserved in `reservedTemplateName`, so a prompt
+  template with such a name is not loaded and cannot shadow the hint.
+- **`/sessions`**: new subcommands `new` (the old `/new`: fullscreen confirm with an active session,
+  transcript cleared, fresh active session; line mode creates and prints it) and `import <path>` (the old
+  `/import`; bare `import` prints `usage: /sessions import <path>`); the unfiltered picker's first row is
+  `＋ New session…` (a filtered picker has none); `/sessions <id>` switches; argument suggestions are
+  suppressed for empty input, `--…` flags and the `new`/`import` subcommands.
+- **`/session`**: without an argument in fullscreen — the management menu: Details, Rename…, Set project…,
+  Add workspace…, Remove workspace…, Link tracker task…, Clone, Fork…, Compact, Export, Copy last answer,
+  Close; subcommands in both modes: `details`, `name [title]`, `project <name|none>`, `workspace add|rm
+  <dir>`, `task <source> <ref> [title...]|none`, `clone`, `fork` (fullscreen message picker; line mode
+  prints a fullscreen-only hint), `compact [instructions]`, `export [path]`, `copy`.
+- **`/project`** absorbs `/projects` (no argument: line prints the project list and usage, fullscreen opens
+  a picker with a detach row); **`/workspace`** absorbs `/favorite` (`favorite add|rm|list` and `favorites`,
+  no session needed; the `/workspace` info includes favorites); **`/settings`** absorbs `/login` ("Provider
+  connection" item — the wizard) and `/logout` ("Log out (delete API key)" item, `logoutFlow`);
+  **`/help`** absorbs `/hotkeys` (info dialog with commands and the `tui.help.keys` section). `cmdProjects`,
+  `cmdLogin`, `cmdHotkeys` removed; `tui.help` (11 commands) and usage texts updated.
+- **`Immediate` flags**: `true` on the 10 dialog/menu/info commands (help, sessions, session, tree,
+  project, workspace, knowledge, model, thinking, settings); `quit` is `false` (popup Enter only inserts
+  `/quit `, a second Enter exits).
+- **Tests**: new `internal/interfaces/tui/menu_minimize_test.go` (`TestFullscreenSessionsNewRowAndNewCommand`,
+  `TestLineSessionsNewAndImportUsage`, `TestFullscreenSessionSubcommands`, `TestLineModeSessionSubcommands`,
+  `TestLineModeProjectListAndWorkspaceFavorites`, `TestFullscreenWorkspaceFavorites`,
+  `TestSettingsMenuContainsLogout`, `TestFullscreenMovedHintRussian`); updated
+  `instant_commands_test.go` (`TestImmediateCommandFlags`, `TestFullscreenInstantCommandsEnter`,
+  `TestFullscreenMovedOldCommandsHint`, `TestFullscreenInstantCommandTab`,
+  `TestFullscreenInstantCommandBusyWhileRunning`, `TestFullscreenQuitSuggestionInsertsOnly`),
+  `session_management_test.go` (`TestRemovedCommandsReservedTemplateNames`, `TestRemovedCommandsMovedHints`,
+  `TestSessionsArgCandidates`) and adapted TUI tests.
+- **Docs**: `docs/en|ru/tui.md`, `docs/en|ru/sessions.md`, `docs/en|ru/cli-rpc.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md`.
+
+---
+
 ## 2026-12-25 — TUI: мгновенное выполнение команд из попапа подсказок
 ## 2026-12-25 — TUI: instant execution of commands from the suggestion popup
 
@@ -192,8 +321,8 @@ Newest entries first. Every entry is bilingual RU + EN.
   показывают только сессии основной роли (`id — название` + описание роль/обновлено/связи).
 - **`/session` получил управление сессией** (`internal/interfaces/tui/menu.go`, `app.go`): без аргумента в
   полноэкранном режиме — меню «Управление сессией»: «Сведения», «Переименовать…», «Задать проект…»,
-  «Добавить workspace…», «Убрать workspace…», «Закрыть» (`openSessionActionsMenu`/`runSessionAction`;
-  «Сведения» — info-диалог `FormatSessionDetails`; «Убрать workspace…» при отсутствии явных workspaces
+  «Добавить workspace…», «Удалить workspace…», «Закрыть» (`openSessionActionsMenu`/`runSessionAction`;
+  «Сведения» — info-диалог `FormatSessionDetails`; «Удалить workspace…» при отсутствии явных workspaces
   сообщает `tui.session.noWorkspaces`); в построчном — сведения и подсказка usage. Подкоманды работают в
   обоих режимах: `/session project <имя|none>` (привязка/отвязка проекта) и `/session workspace add <dir>` /
   `/session workspace rm <dir>` (привязка/отвязка каталога).
