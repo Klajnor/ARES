@@ -759,7 +759,7 @@ func TestSettingsMenuLanguageContextBaseURLAPIKey(t *testing.T) {
 func TestSessionInfoAndName(t *testing.T) {
 	a, _ := newMenuApp(t)
 	store := a.rt.Storage
-	s, err := store.CreateSession("My Title", "orchestrator", "")
+	s, err := store.CreateSession("My Title", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -770,7 +770,7 @@ func TestSessionInfoAndName(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.AddUsage(s.ID, llm.UsageRecord{
-		Role: "orchestrator", Provider: "openai", Model: "test-model",
+		Role: "orchestrator_smart", Provider: "openai", Model: "test-model",
 		PromptTokens: 3, CompletionTokens: 2, TotalTokens: 5, DurationMs: 1500,
 	}); err != nil {
 		t.Fatal(err)
@@ -787,7 +787,7 @@ func TestSessionInfoAndName(t *testing.T) {
 		t.Fatalf("ожидался info-диалог, получено %T", a.dlg)
 	}
 	for _, want := range []string{
-		"id: " + s.ID, "title: My Title", "role: orchestrator", "messages: 2",
+		"id: " + s.ID, "title: My Title", "role: orchestrator_smart", "messages: 2",
 		"LLM calls: 1", "prompt=3 completion=2 total=5", "duration: 1.5 s",
 	} {
 		if !strings.Contains(info.content, want) {
@@ -832,7 +832,7 @@ func TestSessionInfoAndName(t *testing.T) {
 func TestExportSession(t *testing.T) {
 	a, _ := newMenuApp(t)
 	store := a.rt.Storage
-	s, err := store.CreateSession("<b>Title&</b>", "orchestrator", "")
+	s, err := store.CreateSession("<b>Title&</b>", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -881,7 +881,7 @@ func TestExportSession(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &header); err != nil {
 		t.Fatalf("заголовок JSONL: %v", err)
 	}
-	if header["type"] != "session" || header["id"] != s.ID || header["title"] != "<b>Title&</b>" || header["role"] != "orchestrator" || header["created_at"] == "" {
+	if header["type"] != "session" || header["id"] != s.ID || header["title"] != "<b>Title&</b>" || header["role"] != "orchestrator_smart" || header["created_at"] == "" {
 		t.Errorf("заголовок JSONL = %+v", header)
 	}
 	if _, ok := header["workspaces"].([]any); !ok {
@@ -1375,7 +1375,7 @@ func TestNameRedactionAndLimit(t *testing.T) {
 	a, _ := newMenuApp(t)
 	t.Setenv("AI_API_KEY", "sk-verysecret-1234")
 	store := a.rt.Storage
-	s, err := store.CreateSession("Old", "orchestrator", "")
+	s, err := store.CreateSession("Old", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1416,7 +1416,7 @@ func TestNameRedactionAndLimit(t *testing.T) {
 func TestExportEffectiveWorkspaceAndGuards(t *testing.T) {
 	a, _ := newMenuApp(t)
 	store := a.rt.Storage
-	s, err := store.CreateSession("sess", "orchestrator", "")
+	s, err := store.CreateSession("sess", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1444,7 +1444,7 @@ func TestExportEffectiveWorkspaceAndGuards(t *testing.T) {
 	}
 	b.rt.Workspace = weird
 	b.rt.Tctx.WorkspaceExplicit = true
-	sb, err := b.rt.Storage.CreateSession("sess2", "orchestrator", "")
+	sb, err := b.rt.Storage.CreateSession("sess2", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1464,7 +1464,7 @@ func TestExportEffectiveWorkspaceAndGuards(t *testing.T) {
 	c.rt.Workspace = rootWs
 	c.rt.Tctx.WorkspaceExplicit = true
 	c.rt.Config.DataDir = dataDir
-	sc, err := c.rt.Storage.CreateSession("sess3", "orchestrator", "")
+	sc, err := c.rt.Storage.CreateSession("sess3", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1510,7 +1510,7 @@ func TestExportSymlinkGuards(t *testing.T) {
 	}
 	linkGit := filepath.Join(ws, "git-link")
 	createDirLink(t, gitDir, linkGit)
-	s, err := a.rt.Storage.CreateSession("sess", "orchestrator", "")
+	s, err := a.rt.Storage.CreateSession("sess", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1540,7 +1540,7 @@ func TestRoleOverrideWarning(t *testing.T) {
 		t.Errorf("ложное предупреждение: %q", a.status)
 	}
 	rolesFile := filepath.Join(env["ARES_HOME"], "roles.json")
-	rolesJSON := `{"roles":{"orchestrator":{"model":"role-forced-model","reasoning_effort":"low"}}}`
+	rolesJSON := `{"roles":{"orchestrator_smart":{"model":"role-forced-model","reasoning_effort":"low"}}}`
 	if err := os.WriteFile(rolesFile, []byte(rolesJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}

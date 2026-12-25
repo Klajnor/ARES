@@ -14,7 +14,7 @@ func selfBranchTool() tools.Tool {
 	return tools.Tool{
 		Name:          "self_branch",
 		ExecutionMode: "sequential",
-		Description:   `Ветки git: action=current (текущая ветка), list (список локальных веток), create (создать и переключиться; name обязателен — короткое имя фичи, например evolution/tree-navigation; префикс evolution/ добавляется автоматически, если имя не начинается с evolution/), switch (переключиться на существующую, чистым деревом). Роли orchestrator и reviewer могут только current/list.`,
+		Description:   `Ветки git: action=current (текущая ветка), list (список локальных веток), create (создать и переключиться; name обязателен — короткое имя фичи, например evolution/tree-navigation; префикс evolution/ добавляется автоматически, если имя не начинается с evolution/), switch (переключиться на существующую, чистым деревом). Роли orchestrator_smart, orchestrator, reviewer и plan могут только current/list.`,
 		Parameters:    []byte(`{"type":"object","properties":{"action":{"type":"string","enum":["current","list","create","switch"],"description":"Действие"},"name":{"type":"string","description":"Имя ветки; для create обязателен — короткое имя фичи, при отсутствии префикса evolution/ он добавляется автоматически ([A-Za-z0-9._/-], без ..)"}},"required":["action"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			action, _ := tools.StringArg(args, "action")
@@ -37,7 +37,7 @@ func selfBranchTool() tools.Tool {
 				return "", fmt.Errorf("self_branch: неизвестное действие %q (доступны: current, list, create, switch)", action)
 			}
 
-			if tctx.Role == "orchestrator" || tctx.Role == "reviewer" {
+			if tctx.Role == "orchestrator_smart" || tctx.Role == "orchestrator" || isReadOnlyRole(tctx.Role) {
 				return "", fmt.Errorf("self_branch: действие %q недоступно роли %s (только current/list)", action, tctx.Role)
 			}
 			if action == "create" {

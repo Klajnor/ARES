@@ -159,6 +159,7 @@ func TestNewWorkspaceExplicitFlag(t *testing.T) {
 
 func isolateProcessEnv(t *testing.T, keys ...string) {
 	t.Helper()
+	keys = append(keys, "ARES_AGENTS_FILE")
 	for _, k := range keys {
 		t.Setenv(k, "")
 		if err := os.Unsetenv(k); err != nil {
@@ -171,6 +172,7 @@ func TestPersistSettingsUpdatesDBEnvAndRoles(t *testing.T) {
 	isolateProcessEnv(t,
 		"AI_API_KEY", "ARES_API_KEY", "ARES_PROVIDER", "ARES_MODEL",
 		"ARES_BASE_URL", "ARES_REASONING_EFFORT", "ARES_LANG", "ARES_DATA_DIR",
+		"ARES_AGENTS_FILE", "ARES_ROLES_FILE",
 	)
 	root := t.TempDir()
 	ws := t.TempDir()
@@ -294,6 +296,7 @@ func TestPersistSettingsMergesCustomEnv(t *testing.T) {
 	isolateProcessEnv(t,
 		"ARES_LANG", "ARES_DATA_DIR", "ARES_MODEL", "ARES_PROVIDER",
 		"ARES_BASE_URL", "AI_API_KEY", "ARES_REASONING_EFFORT",
+		"ARES_AGENTS_FILE", "ARES_ROLES_FILE",
 	)
 	root := t.TempDir()
 	ws := t.TempDir()
@@ -358,7 +361,7 @@ func TestPersistSettingsEmptySettingsDir(t *testing.T) {
 func TestPersistSettingsInvalidRolesLeavesNoPartialState(t *testing.T) {
 	isolateProcessEnv(t,
 		"ARES_MODEL", "ARES_PROVIDER", "ARES_BASE_URL", "AI_API_KEY", "ARES_REASONING_EFFORT",
-		"ARES_LANG", "ARES_DATA_DIR", "ARES_LLM_TIMEOUT", "ARES_ROLES_FILE",
+		"ARES_LANG", "ARES_DATA_DIR", "ARES_LLM_TIMEOUT", "ARES_ROLES_FILE", "ARES_AGENTS_FILE",
 	)
 	root := t.TempDir()
 	ws := t.TempDir()
@@ -437,6 +440,7 @@ func TestPersistSettingsRollsBackEnvOnDBError(t *testing.T) {
 	isolateProcessEnv(t,
 		"ARES_LANG", "ARES_DATA_DIR", "ARES_MODEL", "ARES_PROVIDER",
 		"ARES_BASE_URL", "AI_API_KEY", "ARES_REASONING_EFFORT",
+		"ARES_AGENTS_FILE", "ARES_ROLES_FILE",
 	)
 	t.Setenv("ARES_MODEL", "old-model")
 	root := t.TempDir()

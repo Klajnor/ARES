@@ -12,8 +12,11 @@ tasks (email, trackers such as Redmine, Git/SVN source analysis, workspace files
 agent-written integrations, full self-update autopilot). Interfaces: headless `run`, line/fullscreen TUI,
 local web UI, JSONL `rpc`, plus `doctor`, `setup*`, `roles`, `projects`, `sessions`, `favorites`, `trial`.
 Based on Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.), reimplemented from scratch
-in Go (no Pi code used). ARES is MIT-licensed (`LICENSE`); `readme.md` must keep honest Pi attribution in
-both languages (what is ported and what is not).
+in Go (no Pi code used). The agent configuration format/UX follows OpenCode (https://opencode.ai, MIT:
+`agents.<id>` map, `mode`, `provider/model#variant`, system prompt, `hidden`/`disabled`, `default_agent`,
+`build`/`plan` agents) — implemented from scratch, no OpenCode code used. ARES is MIT-licensed (`LICENSE`);
+`readme.md` must keep honest Pi + OpenCode attribution in both languages (what is ported/inspired and what
+is not).
 
 ## Hard invariants
 - Portable single Go binary: no cgo, no runtime dependencies/services/DLLs on the user machine.
@@ -55,8 +58,10 @@ both languages (what is ported and what is not).
 - Reference: [cli-rpc user guide](docs/en/cli-rpc.md) · [architecture](docs/en/architecture.md).
 
 ## Workflow
-- Roles: `orchestrator` plans and delegates; `worker` / `worker-very-smart` edit code/files and run checks;
-  `reviewer` is read-only and verifies. Only workers edit ARES code.
+- Agents: `orchestrator_smart` (default primary) plans and delegates with escalation; simple `orchestrator`
+  delegates to `worker`/`reviewer` only; `build` edits code and runs checks (prompt carries the shared ARES
+  safety/evolution rules); `plan` is a read-only planner; subagents `worker` / `worker-very-smart` edit
+  code/files and run checks; `reviewer` is read-only and verifies. Only workers and `build` edit ARES code.
 - A task is not done without explicit reviewer acceptance; reviewer findings are fixed in rounds
   (worker → reviewer, up to 2 rounds → escalate to `worker-very-smart`, up to 2 rounds → otherwise report
   exact file/line, blocking finding and reason to the user). Round limits live in orchestrator prompts.
@@ -103,15 +108,41 @@ both languages (what is ported and what is not).
   `ares.db`); `has_api_key` in `ares doctor`/`GET /api/settings` checks explicit env, stored keys
   (presence, no decrypt) or matched `KeyEnv`; `models.json` `apiKey`/`keyEnv` unchanged. Details:
   [config user guide](docs/en/config.md) "API keys (named, encrypted)".
-- Role config precedence: per-role env `ARES_<ROLE>_*` > `roles.json` > global env/DB > defaults. Schema,
-  merge (`replace_defaults`, new roles need `system_prompt` + `tools`, `"*"` = all registered tools except
-  `delegate`) and delegation rules: [agent.md](docs/en/agent.md) · [config user guide](docs/en/config.md).
+- Agent config: `agents.json` (lookup: `ARES_AGENTS_FILE` must exist, relative to settingsDir →
+  `<settingsDir>/agents.json` → `<dataDir>/agents.json`) — strict JSON: `default_agent` (default
+  `orchestrator_smart`), `agents.<id>` with `description`, `mode` (`primary`|`subagent`|`all`, default
+  `primary` for new custom), `model` (`"preset/model#effort"` or `{preset, model, thinking}`; preset
+  resolved via `providers.Load` with `models.json`; explicit `thinking`/`provider`/`base_url` override —
+  explicit `provider` without `base_url` clears the preset-derived base URL so the provider default
+  applies, explicit `base_url` still wins),
+  `system`, `tools` (`"*"` or list, `delegate` forbidden), `can_delegate`, `delegate_to`, `max_steps`
+  (alias `steps`), `provider`, `base_url`, `api_key_env`, `hidden`, `disabled`. Builtin agents (order):
+  `orchestrator_smart` (default primary; delegates worker/reviewer/worker-very-smart; escalation prompt),
+  `orchestrator` (primary; worker/reviewer only; simple prompt), `build` (primary; workerTools; no delegate),
+  `plan` (primary; read-only reviewerTools; no delegate), `worker`, `reviewer`, `worker-very-smart`
+  (subagent). Precedence: per-role env `ARES_<ROLE>_*` (e.g. `ARES_ORCHESTRATOR_SMART_MODEL`; generic
+  uppercase for custom names) > `agents.json` > legacy `roles.json` > global env/DB > defaults. With
+  `agents.json`: builtins + file agents, `disabled: true` removes an agent, legacy `roles.json` may
+  override any existing agent's fields (builtin or custom from `agents.json`) only when `agents.json` did
+  not set them explicitly (per-field `env` > `agents.json` > `roles.json` > builtin; `replace_defaults`
+  ignored); without it legacy `roles.json` semantics incl. `replace_defaults` are kept. Validation: custom
+  agent needs non-empty `system` + `tools`, ids without whitespace/`/`, `default_agent` must exist and be
+  non-disabled/non-hidden `primary`|`all`, `delegate_to` targets must exist and be non-disabled
+  `subagent`|`all` (default: all other non-hidden subagent-capable agents); `PrimaryAgents()` = ordered
+  non-hidden `primary`/`all`; `hidden` hides from pickers and default delegation lists but stays callable
+  and delegable by explicit name. Primary-capable sessions: `IsPrimaryRole(name)` (exists, mode
+  `primary`|`all`; hidden allowed, subagent-only false) — every primary-session check (`PrepareRun`,
+  CLI `--session`/`--continue`/`--fork`, RPC, TUI `/sessions`/import, web messages) accepts such sessions
+  and runs them under their own saved role with that agent's config/model/prompt; legacy sessions with
+  role `orchestrator` stay the simple orchestrator and the storage/import default `orchestrator` stays a
+  valid primary-capable agent; new sessions use `rt.Primary` (`orchestrator_smart` default). `ares roles
+  [--json]` shows `mode` (+ `hidden`). Details: [agent.md](docs/en/agent.md) · [config user guide](docs/en/config.md).
 - Session-level overrides: latest `model_change`/`thinking_level_change` on the active branch override
   provider/model/base URL/reasoning effort in `AgentSystem`; empty fields keep the role's value, empty
   `thinking_level_change` clears effort; branch-local; subagents do not inherit parent overrides.
 - Recording a `model_change` (TUI `/model`, RPC `set_model`, web `POST /api/settings`, line-mode `/model`)
   uses the resolved primary-role config (`Roles.PrimaryRole()`: provider/base URL incl. default provider
-  base URL and role-level env/roles.json; fallback `Config`). The `/settings` "Provider connection" wizard
+  base URL and role-level env/`agents.json`/`roles.json`; fallback `Config`). The `/settings` "Provider connection" wizard
   records its values.
 - TUI/web provider menus use provider presets + optional `<settingsDir>/models.json` (overrides built-ins,
   new providers sorted before `custom`, validation/fallback to built-in presets, env-interpolated `apiKey`
@@ -122,7 +153,11 @@ both languages (what is ported and what is not).
   session `projects` + task projects) → fallback: first `--project` path → cwd.
   All roots go to `ToolContext.WorkspaceDirs`; guards apply to every root.
 - Projects and tasks are created only by users via CLI/UI; agents may attach/detach projects and set task
-  status via `task_set_projects`/`task_set_status` (orchestrator/workers only; reviewer read-only).
+  status via `task_set_projects`/`task_set_status` (`orchestrator_smart`/`orchestrator`/`build`/workers only;
+  `plan`/`reviewer` are read-only roles enforced in code — `isReadOnlyRole`: `task_set_*`, `go_sdk`/
+  `evolution_setup` `install` denied). `self_branch` create/switch is denied in code for
+  `orchestrator_smart`/`orchestrator`/`plan`/`reviewer` (only `current`/`list`); `shell_exec`/`self_checks`
+  stay prompt-governed.
 - Projects and named workspaces registries (`projects.json`, `workspaces.json`): a session may link several
   projects (`Session.Projects`, legacy `project` mirrors the first) and named workspaces
   (`Session.WorkspaceNames`); `/settings` in the TUI manages both registries (add/edit paths/rename/archive/
@@ -134,7 +169,8 @@ both languages (what is ported and what is not).
   `thinking_level_change`/`session_info` are branch nodes ignored by the model projection; compactions and
   `branch_summary` project into LLM history; import/export JSONL (multi-project/workspace header), `/sessions`
   (`new`/`import`/`<id>`), `/session` (`name`/`project`/`workspace`/`task`/`clone`/`fork`/`compact`/`export`/
-  `copy`), `/copy` was moved to `/session copy`. TUI has 11 built-in commands (`/help`, `/sessions`, `/session`, `/tree`,
+  `copy`), `/copy` was moved to `/session copy`; primary-session checks accept any primary-capable
+  session (`IsPrimaryRole`) which runs under its own saved role. TUI has 11 built-in commands (`/help`, `/sessions`, `/session`, `/tree`,
   `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/settings`, `/quit`); the 16 moved old
   names print `/%s was moved: use %s` and are reserved against prompt templates. Details in
   [sessions user guide](docs/en/sessions.md) and [architecture](docs/en/architecture.md).
@@ -159,7 +195,7 @@ both languages (what is ported and what is not).
   localized startup warnings (`Runtime.Warnings` → stderr), ARES continues without MCP or with the other
   servers; tools `mcp_<server>_<tool>` are available to all roles; child processes are closed on exit
   (`Runtime.Close`). Details: [MCP user guide](docs/en/mcp.md).
-- Commits: do not commit secrets, `.env*`, `roles.json`, `data/`; keep commit messages honest. No new
+- Commits: do not commit secrets, `.env*`, `agents.json`, `roles.json`, `data/`; keep commit messages honest. No new
   env vars without documenting them in `readme.md`/docs and `.env.example` (owned by maintainers).
 
 ## Repository map

@@ -46,7 +46,10 @@
   сессии: связанная задача (заголовок или id и статус), эффективные проекты и эффективные workspaces. API:
   `/api/health`, `GET/POST /api/sessions`, `GET/PATCH/DELETE /api/sessions/:id`, SSE-чат
   `POST /api/sessions/:id/messages`, `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`.
-  `POST /api/sessions/:id/messages` принимает `{text, images: [{media_type, data}]}`: `images`
+  `POST /api/sessions/:id/messages` принимает `{text, images: [{media_type, data}]}`: сохранённая роль
+  сессии должна быть primary-capable (`IsPrimaryRole`: роль существует и имеет режим `primary` или `all`;
+  такая сессия выполняется под своей сохранённой ролью), иначе 400 `web.error.sessionRole` (роли только с
+  `subagent` отклоняются); `images`
   необязателен, `media_type` — `image/png`|`image/jpeg`|`image/gif`|`image/webp`, `data` — base64 без
   префикса `data:`, не больше 4 изображений (`llm.MaxImagesPerMessage`) и не больше 5 МиБ в decoded-виде
   каждое (`llm.MaxImageBytes`). Лимит тела для этого маршрута — 32 МиБ (остальные маршруты — 1 МиБ);

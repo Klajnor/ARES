@@ -4,37 +4,56 @@ Navigation: [Documentation index](../README.md) · [Architecture](architecture.m
 
 Agent loop, role configuration, delegation, tools, workspaces, context files, usage, projects/tasks/session links and settings precedence.
 
-## Roles and orchestration
-Built-in default roles: `orchestrator`, `worker`, `reviewer`, `worker-very-smart`; role set, tools, prompts,
-models and delegation are configured by `roles.json`. Non-builtin tools — integration tools and MCP tools
+## Agents and orchestration
+Built-in agents (order): `orchestrator_smart` (default), `orchestrator`, `build`, `plan`, `worker`,
+`reviewer`, `worker-very-smart`; the agent set, tools, prompts, models, per-agent thinking and delegation are
+configured by `agents.json` (or legacy `roles.json`). Non-builtin tools — integration tools and MCP tools
 `mcp_<server>_<tool>` from `<settings dir>/mcp.json` (see [mcp.md](mcp.md)) — are available to all
-roles automatically; they can be listed explicitly in `roles.json` `tools` or covered by `"*"`; `delegate`
-is reserved. Explicit `mcp_<server>_<tool>` names in `roles.json` are tolerated when the server is absent or
+agents automatically; they can be listed explicitly in `tools` or covered by `"*"`; `delegate`
+is reserved. Explicit `mcp_<server>_<tool>` names are tolerated when the server is absent or
 unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool names still fail validation.
+
+| agent | mode | tools | delegation | prompt purpose |
+|-------|------|-------|------------|----------------|
+| `orchestrator_smart` (default) | primary | orchestratorTools | `can_delegate`; `worker`, `reviewer`, `worker-very-smart` | planning, delegation, escalation to `worker-very-smart` |
+| `orchestrator` | primary | orchestratorTools | `can_delegate`; `worker`, `reviewer` only | simple orchestration: worker ≤ 2 rounds, then report to the user (no `worker-very-smart`) |
+| `build` | primary | workerTools (write/checks/`self_*`/push/merge/trial/`workspace_write`/`knowledge_write`/`task_set_*`) | no | concise coding-agent prompt (EN/RU), inspired by the Pi/OpenCode build agents, with the shared ARES safety/evolution rules (evolution branch only, no direct main/master commits, never commit broken code, push/merge only after reviewer acceptance and explicit user consent, clean tree/no force-push, docs/changelog updates, secrets rule, AGENTS.md); edits code and runs checks |
+| `plan` | primary | reviewerTools (read-only) | no | read-only planner: studies the task and produces a step-by-step plan; never modifies files/settings or runs state-changing commands (read-only also enforced in code via `isReadOnlyRole`, see below) |
+| `worker` | subagent | workerTools | — | existing executor prompt |
+| `reviewer` | subagent | reviewerTools | — | existing critic/acceptance prompt |
+| `worker-very-smart` | subagent | workerTools | — | existing stronger executor prompt (escalation) |
+
 Default tool matrix:
-- `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge, workspace_list/read,
+- `orchestrator_smart`, `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge, workspace_list/read,
   usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, task_set_status,
   go_sdk (status+install), evolution_setup (status+install), skill_read, knowledge_read/search/list/write,
   integrations_list, shell_exec (read-only use), `delegate`. No self_write/self_commit/self_reset;
   self_branch only current/list.
-- `worker`, `worker-very-smart`: all read tools above (incl. `go_sdk` and `evolution_setup` with install,
+- `build`, `worker`, `worker-very-smart`: all read tools above (incl. `go_sdk` and `evolution_setup` with install,
   `skill_read`) + self_write/commit/reset, workspace_write, task_set_projects, task_set_status,
-  knowledge_write, self_push/self_merge, self_branch (all actions). No delegate by default.
-- `reviewer`: read tools (incl. `skill_read`), self_checks, self_branch current/list, workspace_list/read,
-  usage_stats, web_fetch, projects_list, project_get, task_current, go_sdk and evolution_setup (status only —
-  install rejected in the tools), shell_exec, knowledge_read/search/list, integrations_list. No write tools,
-  task_set_projects, task_set_status, self_push/self_merge, delegate.
-- `self_trial`: available to `orchestrator`, `worker`, `worker-very-smart`; not available to `reviewer`.
+  knowledge_write, self_push/self_merge, self_branch (all actions). No delegate by default (`build` has none).
+- `plan`, `reviewer`: read tools (`readTools` + `knowReadTools`: self_list/read/log/diff/checks/branch,
+  workspace_list/read, usage_stats, web_fetch, projects_list, project_get, task_current, go_sdk,
+  evolution_setup, shell_exec, integrations_list, skill_read, knowledge_read/search/list). No write tools,
+  task_set_projects, task_set_status, self_push/self_merge, delegate. `plan` and `reviewer` are read-only
+  roles enforced in code (`internal/tools/builtin/readonly.go` `isReadOnlyRole`): the `install` action of
+  `go_sdk`/`evolution_setup` is denied (`go_sdk.error.readOnly`/`evolution_setup.error.readOnly`),
+  `task_set_projects`/`task_set_status` are denied, and `self_branch` allows only `current`/`list`
+  (create/switch denied); `shell_exec`/`self_checks` remain prompt-governed as before.
+- `self_trial`: available to `orchestrator_smart`, `orchestrator`, `build`, `worker`, `worker-very-smart`; not
+  available to `plan`, `reviewer`.
 - `delegate({agent, description, prompt})`: available to a role with `can_delegate: true` only at
   `depth < max_delegation_depth` (default 1 = only the root primary role delegates; 2+ = nested allowed)
   and only to roles from `delegate_to` (dynamic enum). Subagent gets a clean context (its system prompt + prompt),
   its own max steps (`max_steps`, default `ARES_MAX_STEPS`), its own provider/model/endpoint/key, its own session
   with `role` and `parent_session_id`; subagent errors return `Error: ...` text and never crash the parent.
-- Workflow: plan → worker → reviewer → up to 2 worker revision rounds → escalate to worker-very-smart
-  (up to 2 rounds) → otherwise return to the user with exact file/line, blocking finding and reason.
-- Round limits and escalation live only in the orchestrator prompt (LLM-driven). Enforced in code:
+- Workflow (`orchestrator_smart` prompt): plan → worker → reviewer → up to 2 worker revision rounds → escalate
+  to worker-very-smart (up to 2 rounds) → otherwise return to the user with exact file/line, blocking finding
+  and reason. The simple `orchestrator` prompt has no escalation: worker ≤ 2 rounds, then report to the user.
+- Round limits and escalation live only in the orchestrator prompts (LLM-driven). Enforced in code:
   path guards and write-protected dirs (not configurable), delegate target/depth/role checks,
-  self_branch create/switch role restriction, self_checks before merge, per-role max_steps.
+  `self_branch` create/switch role restriction (`orchestrator_smart`, `orchestrator`, `plan` and
+  `reviewer` can only use `current`/`list`), self_checks before merge, per-role max_steps.
 - Events with `role`: `assistant_delta` (streaming text chunks before the final answer), `assistant_text`,
   `tool_start`, `tool_result`, `subagent_start`/`subagent_end`, `retry` (`attempt`, redacted `message`),
   `done`, `error`; `OnEvent` callback. Headless `run --mode text` prints `[role]` lines for final answers
@@ -44,20 +63,48 @@ Default tool matrix:
 - Before each turn the agent system may auto-compact the session (code-side, all roles: assistant turns and
   delegated subagents alike; see `internal/agent/compaction.go`), not driven by prompts.
 
-### Configurable roles (`roles.json`)
-- Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) → `<settings dir>/roles.json`
-  → `<ARES_DATA_DIR>/roles.json`; no file → built-in defaults. `roles.json` is gitignored (personal);
-  example — `roles.example.json`.
-- Schema: `primary` (default `orchestrator`; role for `ares run`, `--session` requires role == primary),
-  `max_delegation_depth` (default 1), `replace_defaults` (default false), `roles.<name>`: `description`,
-  `provider` (`openai` | `anthropic`), `model`, `base_url`, `api_key_env`, `reasoning_effort` (`minimal|low|medium|high|xhigh|max` or empty),
-  `llm_timeout` (positive integer seconds; invalid in env/file → load error), `system_prompt`, `tools`,
-  `can_delegate` (default false), `delegate_to`, `max_steps` (default `ARES_MAX_STEPS`).
-- Merge: by default file roles merge with built-ins by name (only specified fields override); a new role must
-  have `system_prompt` and `tools`; `replace_defaults: true` keeps only file roles and requires `primary`.
+### Configurable agents (`agents.json`) and legacy `roles.json`
+- Lookup: `ARES_AGENTS_FILE` (must exist; relative to the settings dir) → `<settings dir>/agents.json` →
+  `<ARES_DATA_DIR>/agents.json`; no file → built-in agents plus legacy `roles.json`. Full schema, examples and
+  validation rules: [config user guide](config.md), "Agents (`agents.json`)".
+- `agents.json` is strict JSON (unknown fields rejected): `default_agent` (default `orchestrator_smart`;
+  the primary agent for `ares run` and new sessions) and `agents.<id>`: `description`, `mode`
+  (`primary`|`subagent`|`all`; default `primary` for a new custom agent), `model` (string
+  `"presetID/modelID#effort"` or object `{"preset","model","thinking"}` or null), `thinking` (overrides
+  `#effort`), `system`, `tools` (`"*"` or list), `can_delegate`, `delegate_to`, `max_steps` (alias
+  `steps`), `provider` (`openai` | `anthropic`), `base_url`, `api_key_env`, `hidden`, `disabled`.
+  `(*roles.Config).IsPrimaryRole(name)` is true when the role exists and has mode `primary` or `all`
+  (hidden primary agents count; subagent-only roles are false); every primary-session check accepts any
+  primary-capable agent's session and runs it under its own saved role (`session.Role`) with that agent's
+  config/model/prompt — `PrepareRun`/`ares run --session`/`--continue` (newest primary-capable)/`--fork`,
+  RPC, TUI `/sessions` list/use/import and web `POST /api/sessions/{id}/messages`. Legacy sessions with
+  role `orchestrator` stay usable as the simple orchestrator; the storage/import default role
+  `orchestrator` remains a valid primary-capable agent.
+- Model resolution: `presetID` is looked up via `providers.Load(settingsDir)` (built-in presets +
+  `models.json`, case-insensitive) and supplies the preset API, base URL and model; `#effort` sets the
+  reasoning effort; explicit `thinking` wins; explicit `provider`/`base_url` override preset values — an
+  explicit `provider` without `base_url` clears the preset-derived base URL so the provider default applies
+  (`"opencode-go/kimi-k3"` + `provider: "anthropic"` → `https://api.anthropic.com`), and an explicit
+  `base_url` still wins; a model without `/` is the model name with defaults; unknown preset → localized
+  error.
+- Merge and precedence: per-role env `ARES_<ROLE>_*` > `agents.json` > legacy `roles.json` > built-in
+  defaults (per field: with `agents.json` present `roles.json` may override any existing agent — a built-in
+  or a custom agent defined in `agents.json` — but only fields not explicitly set in `agents.json`; env
+  still wins over both). With `agents.json` present the set is built-ins + `agents.json` entries;
+  `disabled: true` removes an agent; `roles.json` cannot add agents and `replace_defaults` is ignored.
+  Without `agents.json` the legacy `roles.json` semantics are preserved (`primary`, `roles`,
+  `max_delegation_depth`, `replace_defaults`, new roles require `system_prompt` + `tools`).
+- Validation: a new custom agent requires non-empty `system` + `tools`; ids contain no whitespace or `/`;
+  `default_agent` must exist, not be disabled/hidden and have mode `primary`|`all`; `delegate_to` targets must
+  exist, not be disabled and have mode `subagent`|`all` (a `primary`-only agent cannot be delegated to, a
+  `subagent`-only agent cannot be primary); `hidden` hides an agent from pickers/subagent lists and default
+  delegation lists but it stays runnable and delegable by explicit name; `PrimaryAgents()` returns the
+  ordered non-hidden `primary`/`all` agents.
+- `delegate_to`: default for a delegating custom agent = all other non-hidden agents with mode
+  `subagent`|`all`; explicit `[]` means nobody; targets are validated.
 - `tools`: names of registered tools, validated after the tool list (including integrations) is built;
   unknown name → load error; `"*"` — all registered tools except `delegate`; `delegate` must not be listed
-  (controlled by `can_delegate`). Integration tools remain available to all roles.
+  (controlled by `can_delegate`). Integration tools remain available to all agents.
 - Runtime tool filter (`--tools <list>` of `ares run`/`rpc`/`tui`/`web`): an in-memory restriction of the
   primary role's tools applied after roles are loaded (and re-applied after `PersistSettings` reloads settings
   and roles). It sets `ToolsRestricted` on the primary role: `ToolsForRole` then returns EXACTLY the listed
@@ -65,14 +112,14 @@ Default tool matrix:
   included ONLY if listed (normal roles keep the old behavior and get all non-builtin tools automatically).
   `delegate` is enabled only when listed; `mcp_*` names are tolerated even when the server is absent; other
   roles and delegated subagents are unchanged. Details: [cli-rpc user guide](cli-rpc.md), "Extra flags".
-- `delegate_to`: default all other roles (built-in orchestrator: `worker`, `reviewer`, `worker-very-smart`);
-  explicit `[]` means nobody; targets are validated.
 - Model/provider/effort/timeout resolution priority: role env (`ARES_<UPPER_NAME>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`;
-  for `worker-very-smart` also legacy `ARES_VERY_SMART_*`; custom role `code-reviewer` → `CODE_REVIEWER`)
-  > `roles.json` > global env (`ARES_PROVIDER`, `ARES_MODEL`, `ARES_BASE_URL`, `ARES_REASONING_EFFORT`,
-  `ARES_LLM_TIMEOUT`, `AI_API_KEY`/`ARES_API_KEY`) > defaults (openai: deepseek-flash / https://api.deepseek.com;
-  anthropic: claude-sonnet-4-5 / https://api.anthropic.com; timeout 120 s). API key: `api_key_env` env →
-  `ARES_<ROLE>_API_KEY` → global; keys are never stored in `roles.json` or printed. On top of that, for a
+  uppercase prefix with other characters → `_`: `orchestrator_smart` → `ORCHESTRATOR_SMART`, `build` →
+  `BUILD`, `plan` → `PLAN`; `worker-very-smart` also legacy `ARES_VERY_SMART_*`; custom agent `code-reviewer`
+  → `CODE_REVIEWER`) > `agents.json` > legacy `roles.json` > global env (`ARES_PROVIDER`, `ARES_MODEL`,
+  `ARES_BASE_URL`, `ARES_REASONING_EFFORT`, `ARES_LLM_TIMEOUT`, `AI_API_KEY`/`ARES_API_KEY`) > defaults
+  (openai: deepseek-flash / https://api.deepseek.com; anthropic: claude-sonnet-4-5 /
+  https://api.anthropic.com; timeout 120 s). API key: `api_key_env` env → `ARES_<ROLE>_API_KEY` → global;
+  keys are never stored in `agents.json`/`roles.json` or printed. On top of that, for a
   running session, the latest `model_change`/`thinking_level_change` entries on its active branch override
   provider/model/base URL/reasoning effort in `AgentSystem` (`applySessionSettings`), including its compaction
   and branch-summary LLM calls; `ares roles` still shows the config-level resolution only.
@@ -80,7 +127,8 @@ Default tool matrix:
 - Prompts: custom `system_prompt` is used as-is + a brief runtime block (root, workspace, knowledge, repo
   provenance, roles, delegation, self-update rules) in `ARES_LANG`; built-in default prompts are EN primary
   and RU translation; integration prompts are appended in both cases.
-- `ares roles [--json]` — source, primary, roles, model/provider/base URL/reasoning effort (no keys), tools,
+- `ares roles [--json]` — source, primary (default `orchestrator_smart`), agents/roles, `mode` (and
+  `hidden` in JSON), model/provider/base URL/reasoning effort (no keys), tools,
   can_delegate/delegate_to, max_steps; validation errors → clear message and non-zero exit.
 
 ## Workspace, usage, web_fetch
@@ -117,9 +165,10 @@ Default tool matrix:
   `ARES_WORKSPACE` > stored effective workspaces of the session (explicit session workspaces + linked
   project/task paths) > first path of the first `--project` > cwd. A new run creates a task and links it to
   the orchestrator session; `--session` continues the session's task (and re-applies explicit `--project`);
-  `--continue` continues the task of the latest primary-role session; `--fork <id>` clones a primary-role
-  session and creates a new task for the clone (the source stays unchanged); `--name <title>` sets the new
-  session/clone and task title; `--no-session` creates no session/task (ephemeral).
+  `--continue` continues the task of the latest primary-capable session (it runs under its own saved role);
+  `--fork <id>` clones a primary-capable session (the clone keeps the source's role) and creates a new task
+  for the clone (the source stays unchanged); `--name <title>` sets the new session/clone and task title;
+  `--no-session` creates no session/task (ephemeral).
 - Agent tools: `projects_list`, `project_get`, `task_current` (current task incl. for a subagent — task of
   its root session; task + linked projects with paths), `task_set_projects({projects, reason?})` (reassign
   or detach with `[]`, validates projects exist; orchestrator/worker/very-smart only, reviewer read-only),
@@ -129,7 +178,8 @@ Default tool matrix:
   guidance: work primarily in the context of attached projects, use `task_set_projects` to attach/reassign
   after analysis, do not modify project sources without explicit need/request, put the task result in the
   workspace. Prompts tell orchestrator/worker/very-smart to set `in_progress` at the start and `done` after
-  reviewer acceptance/successful completion (leave open/in_progress when unfinished).
+  reviewer acceptance/successful completion (leave open/in_progress when unfinished; `plan`/`reviewer` are
+  read-only and have no such tool).
 - Task sources are integration-agnostic: source integrations (Redmine/Jira/email/notifications) register
   their own tools via `integrations/` (`RegisterTool`) and can use knowledge tools; no separate API is required.
 
@@ -189,7 +239,7 @@ live for roles without overrides (language after restart; the menu warns when th
 `roles.json`/per-role env value); `ares.db` is the settings file
 to back up. Process environment variables listed below override stored
 settings; a legacy `.env` (settings dir, then repo root; settings dir wins) is imported once when the DB has
-no rows and ignored afterwards; `roles.json` remains a file, `data`/`knowledge` dirs are unchanged.
+no rows and ignored afterwards; `agents.json`/`roles.json` remain files, `data`/`knowledge` dirs are unchanged.
 `AI_API_KEY` (or `ARES_API_KEY`; optional — empty = no auth header), `ARES_PROVIDER` (`openai` default |
 `anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
 `ARES_REASONING_EFFORT` (`minimal|low|medium|high|xhigh|max`; empty = unset), `ARES_LLM_TIMEOUT` (seconds, default 120),
@@ -200,8 +250,8 @@ before auto-compaction, default 16384), `ARES_COMPACT_KEEP_TOKENS` (recent histo
 default 20000; all three positive ints via `positiveInt`, invalid → default),
 `ARES_LANG` (`en` default | `ru`),
 `ARES_WORKER_MODEL` / `ARES_REVIEWER_MODEL` / `ARES_VERY_SMART_MODEL`,
-`ARES_<ORCHESTRATOR|WORKER|REVIEWER|VERY_SMART>_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_REASONING_EFFORT` / `_LLM_TIMEOUT`
-(fallback to globals; custom roles use `ARES_<UPPER_NAME>_*`), `ARES_DATA_DIR` (`<settings dir>/data`),
+`ARES_<ORCHESTRATOR_SMART|ORCHESTRATOR|BUILD|PLAN|WORKER|REVIEWER|VERY_SMART>_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_REASONING_EFFORT` / `_LLM_TIMEOUT`
+(fallback to globals; custom agents use `ARES_<UPPER_NAME>_*`), `ARES_AGENTS_FILE`, `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887),
 `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
 `OPENCODE_API_KEY` (OpenCode Go key: the lowest-priority runtime fallback for the `opencode-go` preset
@@ -234,5 +284,5 @@ Go SDK bootstrap knobs: `ARES_GO_DL_URL` (download base, default `https://go.dev
 `ARES_GO_SDK_DIR` (parent of `go/` override; default `ARES_HOME`/`~/.ares` → `~/.ares/go`),
 `ARES_GO_NO_PATH=1` (do not modify PATH, tests).
 Settings live in `~/.ares/ares.db`; a legacy `.env` is only imported once into an empty DB and is never
-written by `ares setup`; `.env` and `roles.json` are not committed.
+written by `ares setup`; `.env`, `agents.json` and `roles.json` are not committed.
 

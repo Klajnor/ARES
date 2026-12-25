@@ -71,7 +71,7 @@ func TestFullscreenShellBang(t *testing.T) {
 		return "hi", nil
 	}
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("s", "orchestrator", "")
+	s, err := store.CreateSession("s", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestFullscreenShellBangErrors(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("s", "orchestrator", "")
+	s, err := store.CreateSession("s", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestLineModeShellBang(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("s", "orchestrator", "")
+	s, err := store.CreateSession("s", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func TestFullscreenShellBangExitErrorLocale(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("s", "orchestrator", "")
+	s, err := store.CreateSession("s", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestFullscreenShellBangCancel(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("s", "orchestrator", "")
+	s, err := store.CreateSession("s", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +382,7 @@ func TestLineModeShellBangExitError(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("s", "orchestrator", "")
+	s, err := store.CreateSession("s", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -44,14 +44,16 @@ func TestGoSDKToolStatusAndRoleChecks(t *testing.T) {
 		t.Errorf("status без поля required: %v", status)
 	}
 
-	// reviewer может status, но не install
-	revCtx := tctx
-	revCtx.Role = "reviewer"
-	if _, err := tool.Execute(ctx, map[string]any{"action": "status"}, revCtx); err != nil {
-		t.Errorf("reviewer status: %v", err)
-	}
-	if _, err := tool.Execute(ctx, map[string]any{"action": "install"}, revCtx); err == nil || !strings.Contains(err.Error(), "reviewer") {
-		t.Errorf("reviewer install должен быть запрещён: %v", err)
+	// reviewer/plan могут status, но не install
+	for _, role := range []string{"reviewer", "plan"} {
+		roCtx := tctx
+		roCtx.Role = role
+		if _, err := tool.Execute(ctx, map[string]any{"action": "status"}, roCtx); err != nil {
+			t.Errorf("%s status: %v", role, err)
+		}
+		if _, err := tool.Execute(ctx, map[string]any{"action": "install"}, roCtx); err == nil || !strings.Contains(err.Error(), role) {
+			t.Errorf("%s install должен быть запрещён: %v", role, err)
+		}
 	}
 	// неизвестное действие
 	if _, err := tool.Execute(ctx, map[string]any{"action": "explode"}, tctx); err == nil {

@@ -68,11 +68,49 @@ redact/MaskURL, selfupdate (git wrappers, branches, push to bare/file://, merge 
 push target), `self_branch` (`internal/tools/builtin/evolution_test.go`: `create` requires `name`, any name
 not starting with `evolution/` gets the `evolution/` prefix, invalid/duplicate names and role restrictions,
 switch with exact names),
-buildinfo (fallback, masking), configurable roles (defaults, merge, custom role/primary,
+buildinfo (fallback, masking), configurable agents/roles (defaults, merge, custom role/primary,
 replace_defaults, `"*"`, unknown tool, delegate_to incl. `[]`, max_delegation_depth 1/2, env priority,
 api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation incl. global env and `roles.json`
 levels `minimal`/`xhigh`/`max` accepted and invalid `extreme`/`turbo` rejected, llm_timeout
-resolution/validation),
+resolution/validation; `agents.json` — `internal/roles/agents_config_test.go`:
+`TestAgentsJSONModelStringPresetAndEffort` (`"preset/model#effort"` resolves preset API/base URL/model and
+reasoning effort; explicit `provider` without `base_url` clears the preset-derived base URL so the
+provider default applies, explicit `base_url` still wins), `TestAgentsJSONModelObjectAndExplicitOverrides`
+(object form `{preset, model, thinking}`, explicit `thinking`/`provider`/`base_url` override preset),
+`TestAgentsJSONCustomProviderFromModelsJSON`
+(preset from `models.json`), `TestAgentsJSONCustomAgentDefaultsAndDisable` (custom agent defaults: mode
+`primary`, default `delegate_to`; `disabled: true` removes builtin/custom; hidden kept out of
+`PrimaryAgents`), `TestAgentsJSONValidationErrors`
+(strict JSON/unknown fields, missing `system`/`tools`, bad ids, unknown preset, `default_agent`
+missing/disabled/hidden/mode, `delegate_to` unknown/disabled/mode, unknown tool, `delegate` in tools),
+`TestAgentsJSONStepsAlias` (`steps` alias), `TestAgentsJSONEnvOverridesAndLegacyRolesPrecedence`
+(role env > agents.json > legacy roles.json > defaults; with agents.json `roles.json` only overrides
+existing agents), `TestAgentsFileLookup` (`ARES_AGENTS_FILE` must exist; settingsDir → dataDir),
+`TestAgentsLegacyPrimaryModeValidation`, `TestAgentPromptEscalationAndSimpleOrchestrator` (smart prompt
+escalates to worker-very-smart; simple orchestrator has no escalation; shared prompt rules list the
+`self_branch` current/list restriction of `orchestrator_smart`/`orchestrator`/`plan`/`reviewer`),
+`TestBuildAndPlanAgents` (build: worker tools, no delegate, shared ARES safety/evolution rules in the
+prompt; plan: read-only tools, prompt forbids modifications; tool matrix extended for the new agents),
+`TestAgentsJSONWithOnlyRolesLegacyReplaceStillWorks`
+(legacy `roles.json` semantics without agents.json), `TestHiddenSubagentExcludedFromDefaultDelegateTo`
+(hidden agent excluded from default `delegate_to` lists but delegable by explicit name),
+`TestAgentsJSONCustomAgentLegacyRolesOverridePrecedence` (legacy `roles.json` may override fields of a
+custom agent from `agents.json`, only fields `agents.json` did not set; env still wins),
+`TestAgentsDefaultPrimaryIsSmart` (default `orchestrator_smart`); read-only roles `plan`/`reviewer`
+enforced in tools (`internal/tools/builtin/readonly.go` `isReadOnlyRole`; covered in `go_sdk_test.go`,
+`evolution_setup_test.go`, `projects_test.go`, `evolution_test.go` — `install` of `go_sdk`/
+`evolution_setup` denied, `task_set_projects`/`task_set_status` denied, `self_branch` create/switch denied
+while `current`/`list` allowed; `TestSelfBranchTool` loops over `orchestrator_smart`, `orchestrator`,
+`reviewer` and `plan`); primary-capable sessions (any role with mode `primary`|`all`, incl. legacy
+`orchestrator`, run under their own saved role): `internal/app/agents_config_test.go`
+`TestPrepareRunAcceptsLegacyOrchestratorSession` and `TestRuntimeAppliesAgentsJSONModelAndEffort`
+(runtime uses the agents.json model/base URL/effort), CLI `internal/cli/legacy_session_test.go`
+`TestRunLegacyOrchestratorSessionContinueFork` (`--session`/`--continue`/`--fork` accept the legacy
+orchestrator session, clone keeps the role, subagent-only roles rejected), TUI
+`internal/interfaces/tui/legacy_session_test.go` `TestLegacyOrchestratorSessionListAndUse` (fullscreen
+`useSession` and `/sessions <id>` candidates accept it; subagent-only roles rejected) and web
+`internal/interfaces/web/legacy_session_test.go` `TestMessagesAcceptsLegacyOrchestratorSession`
+(`POST /api/sessions/:id/messages` accepts it, worker session rejected 400 `web.error.sessionRole`)),
 setup wizard (interactive fake
 stdin/out, non-interactive, flags, DB write, unrelated stored keys preserved, the key stored encrypted in
 `provider_keys` as active `default` for the matched preset (else `custom`), keep/clear rules reading the
@@ -243,7 +281,7 @@ set_model/set_thinking_level/compact/clone/fork reply `busy`, get_state/get_mess
 fields + compaction entry, clone (` (clone)` suffix)/fork (` (fork)` suffix, branch up to entry) switch the
 current session, unknown fork entry → localized `rpc.error.entryNotFound`, clone/fork on an empty session →
 `rpc.error.emptySession`); run flags and ephemeral mode (`cli/modes_test.go`:
-`TestRunContinueFlag` — error with no sessions, continues the latest primary-role session ignoring newer
+`TestRunContinueFlag` — error with no sessions, continues the latest primary-capable session ignoring newer
 other-role sessions, no new task, `--continue`+`--session` conflict; `TestRunNameAndForkFlags` — `--name`
 session/task title, empty values errors, conflicts, `--fork` clone + new task + source unchanged,
 `--fork`+`--name`, `--fork`+`--project` attaches the project to the clone task, `--fork` with a missing
@@ -368,7 +406,7 @@ effort, usage records reflect the override; `tui/session_settings_test.go`: `Tes
 `TestSessionInfoShowsSessionSettings` incl. masked URL, `TestTreeSessionEntryPreviews`,
 `TestLineModeSessionEntries`); `tui/session_cmds_test.go` (test names predate the `/sessions` consolidation;
 the flows now run through `/sessions`): `TestResumePickerUseAndCancel` (`/sessions` picker items
-with role descriptions, action menu labels, Use session switches only primary-role sessions, cancel/Esc no-op),
+with role descriptions, action menu labels, Use session switches only primary-capable sessions, cancel/Esc no-op),
 `TestResumeRenameAndDelete` (rename redacts secrets + updates `a.current`, empty rejected, non-current
 rename keeps `a.current`, delete confirm default No / `n`/Esc no-op, `y` cascades subagent sessions,
 deleting the current session resets it), `TestResumeDeleteParentResetsChildCurrent`, `TestImportCommand` (usage error, missing file, relative path
@@ -507,9 +545,10 @@ works), `TestCallToolConcurrent` (slow + echo calls in parallel both return), `T
 suffixed and valid `[A-Za-z0-9_-]{1,64}`, description fallback `MCP tool good/blob`, default schema,
 `Execute` echo/empty→`(no output)`/fail error/content mapping, registry `Error: boom`, manager `Close`
 twice — clients closed in parallel), `TestManagerExecuteRedactAndTruncate` (secret redacted, 20000-char
-output truncated with tail kept). Roles validation (`internal/roles/roles_test.go`,
-`TestWildcardAndToolsValidation`): `mcp_*` names in `roles.json` `tools` are tolerated without a registered
-server (including `replace_defaults`/new roles), other unknown names still error. App wiring
+output truncated with tail kept). Roles/agents validation (`internal/roles/roles_test.go`,
+`TestWildcardAndToolsValidation`): `mcp_*` names in `agents.json`/`roles.json` `tools` are tolerated
+without a registered server (including `replace_defaults`/new roles), other unknown names still error.
+App wiring
 (`internal/app/mcp_test.go`, helper `TestMCPAppHelperProcess`): `TestRuntimeMCPWiring` (`rt.MCP` set, no
 warnings, `mcp_srv_echo` registered and executable through the runtime, present in `ToolsForRole` for all
 four built-in roles, `Close` twice, tool call fails after `Close`), `TestRuntimeMCPConfigErrorWarning`
@@ -694,13 +733,13 @@ TUI session commands (`internal/interfaces/tui/session_management_test.go`):
 project… picker, detach `(none)`, Add workspace…, Remove workspace… over explicit workspaces, no-workspaces
 message, Close no-op; `/session project`/`/session workspace` subcommands; without an active session),
 `TestLineModeSessionManagement` (line `/session` details + usage and project/workspace subcommands),
-`TestLineModeSessionsSwitch` (`/sessions <id>` switches only primary-role sessions; `/sessions` and filters
+`TestLineModeSessionsSwitch` (`/sessions <id>` switches only primary-capable sessions; `/sessions` and filters
 print the list), `TestFullscreenSessionsEmptyArgOpensPicker`, `TestSessionsMultiWordArgIsFilter`,
 `TestRemovedCommandsReservedTemplateNames` (prompt templates named after all 16 moved commands are not
 loaded by `loadTemplates`; a normal template survives; in line mode every moved command prints the hint
 instead of the template body), `TestRemovedCommandsMovedHints` (all 16 moved names print
 `tui.cmdMoved` with their new form in both modes), `TestSessionsArgCandidates` (`/sessions <id>`
-suggestions: only primary-role sessions, label `id — title`, description; suppressed for empty
+suggestions: only primary-capable sessions, label `id — title`, description; suppressed for empty
 input/`--` flags/`new`/`import` prefixes),
 `TestFullscreenSessionsRenameDeleteE2E` (`/sessions` → filter → action menu → Rename updates the list;
 Delete confirm defaults to No (Enter does not delete), then `y` deletes while the startup session stays

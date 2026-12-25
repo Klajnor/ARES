@@ -52,26 +52,47 @@ func TestLoadDefaultsNoFile(t *testing.T) {
 	if rc.Source != "" {
 		t.Errorf("Source = %q, want пусто", rc.Source)
 	}
-	if rc.Primary != "orchestrator" || rc.MaxDelegationDepth != 1 {
+	if rc.Primary != "orchestrator_smart" || rc.MaxDelegationDepth != 1 {
 		t.Errorf("primary/depth = %q/%d", rc.Primary, rc.MaxDelegationDepth)
 	}
-	if strings.Join(rc.Order, ",") != "orchestrator,worker,reviewer,worker-very-smart" {
+	if strings.Join(rc.Order, ",") != "orchestrator_smart,orchestrator,build,plan,worker,reviewer,worker-very-smart" {
 		t.Errorf("Order = %v", rc.Order)
 	}
-	orch := rc.Role("orchestrator")
-	if !orch.CanDelegate || strings.Join(orch.DelegateTo, ",") != "worker,reviewer,worker-very-smart" {
+	smart := rc.Role("orchestrator_smart")
+	if !smart.CanDelegate || strings.Join(smart.DelegateTo, ",") != "worker,reviewer,worker-very-smart" || smart.Mode != ModePrimary {
+		t.Errorf("orchestrator_smart = %+v", smart)
+	}
+	if orch := rc.Role("orchestrator"); !orch.CanDelegate || strings.Join(orch.DelegateTo, ",") != "worker,reviewer" || orch.Mode != ModePrimary {
 		t.Errorf("orchestrator delegate = %+v", orch)
 	}
-	if orch.Model != "deepseek-flash" || orch.BaseURL != "https://api.deepseek.com" || orch.APIKey != "sk-global" || orch.MaxSteps != 25 {
-		t.Errorf("orchestrator resolved = %+v", orch)
+	if smart.Model != "deepseek-flash" || smart.BaseURL != "https://api.deepseek.com" || smart.APIKey != "sk-global" || smart.MaxSteps != 25 {
+		t.Errorf("orchestrator_smart resolved = %+v", smart)
 	}
-	for _, name := range []string{"worker", "reviewer", "worker-very-smart"} {
+	for _, name := range []string{"build", "plan", "worker", "reviewer", "worker-very-smart"} {
 		if rc.Role(name).CanDelegate {
 			t.Errorf("%s can_delegate по умолчанию должен быть false", name)
 		}
 	}
-	if rc.Role("worker").SystemPrompt != "" || rc.Role("orchestrator").SystemPrompt != "" {
+	for _, name := range []string{"build", "plan"} {
+		if rc.Role(name).Mode != ModePrimary {
+			t.Errorf("%s mode = %q, want primary", name, rc.Role(name).Mode)
+		}
+	}
+	for _, name := range []string{"worker", "reviewer", "worker-very-smart"} {
+		if rc.Role(name).Mode != ModeSubagent {
+			t.Errorf("%s mode = %q, want subagent", name, rc.Role(name).Mode)
+		}
+	}
+	if rc.Role("worker").SystemPrompt != "" || rc.Role("orchestrator_smart").SystemPrompt != "" {
 		t.Error("у дефолтных ролей не должно быть пользовательского system_prompt")
+	}
+	primaries := rc.PrimaryAgents()
+	gotPrimaries := make([]string, 0, len(primaries))
+	for _, rc := range primaries {
+		gotPrimaries = append(gotPrimaries, rc.Name)
+	}
+	if strings.Join(gotPrimaries, ",") != "orchestrator_smart,orchestrator,build,plan" {
+		t.Errorf("PrimaryAgents = %v", gotPrimaries)
 	}
 }
 
@@ -101,7 +122,7 @@ func TestMergePartialOverride(t *testing.T) {
 	if rc.Source != filepath.Join(dir, "roles.json") {
 		t.Errorf("Source = %q", rc.Source)
 	}
-	if rc.Primary != "orchestrator" || len(rc.Order) != 4 {
+	if rc.Primary != "orchestrator_smart" || len(rc.Order) != 7 {
 		t.Errorf("merge не должен менять primary/набор ролей: %q %v", rc.Primary, rc.Order)
 	}
 	worker := rc.Role("worker")
@@ -118,13 +139,13 @@ func TestMergePartialOverride(t *testing.T) {
 		t.Errorf("worker fallback base/key = %+v", worker)
 	}
 	// встроенные роли не затронуты
-	if rc.Role("reviewer").Model != "deepseek-flash" || rc.Role("orchestrator").Model != "deepseek-flash" {
+	if rc.Role("reviewer").Model != "deepseek-flash" || rc.Role("orchestrator_smart").Model != "deepseek-flash" {
 		t.Error("другие роли не должны меняться")
 	}
 
 	// кастомный промпт + runtime-блок
 	prompt := BuildSystemPrompt(rc, "worker", PromptOptions{RootDir: "/root", KnowledgeDir: "/kb", RepoInfo: "ARES собран из GitHub-репозитория fork/ares", Lang: "ru"})
-	for _, want := range []string{"Ты — свой worker.", "Контекст АРЭС:", "Корень АРЭС (его собственный код): /root", "Хранилище знаний: /kb", "ARES собран из GitHub-репозитория fork/ares", "Доступные роли: orchestrator, worker, reviewer, worker-very-smart", "Делегирование: недоступно"} {
+	for _, want := range []string{"Ты — свой worker.", "Контекст АРЭС:", "Корень АРЭС (его собственный код): /root", "Хранилище знаний: /kb", "ARES собран из GitHub-репозитория fork/ares", "Доступные роли: worker", "Делегирование: недоступно"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("промпт не содержит %q:\n%s", want, prompt)
 		}
@@ -179,17 +200,11 @@ func TestNewCustomRolePrimaryAndDelegation(t *testing.T) {
 	if res.MaxSteps != 25 || res.APIKey != "sk-global" {
 		t.Errorf("researcher defaults = %+v", res)
 	}
-	// новая роль без delegate_to → все остальные роли
-	helper := rc.Role("helper")
-	if helper == nil || len(helper.DelegateTo) != len(rc.Order)-1 {
-		t.Fatalf("helper delegate_to = %+v", helper)
+	// новая роль без can_delegate → пустой delegate_to; mode по умолчанию primary
+	if helper := rc.Role("helper"); helper == nil || len(helper.DelegateTo) != 0 || helper.Mode != ModePrimary {
+		t.Fatalf("helper = %+v", helper)
 	}
-	for _, target := range helper.DelegateTo {
-		if target == "helper" {
-			t.Error("helper не должен делегировать сам себе по умолчанию")
-		}
-	}
-	if strings.Join(rc.Order, ",") != "orchestrator,worker,reviewer,worker-very-smart,helper,researcher" {
+	if strings.Join(rc.Order, ",") != "orchestrator_smart,orchestrator,build,plan,worker,reviewer,worker-very-smart,helper,researcher" {
 		t.Errorf("Order = %v", rc.Order)
 	}
 	prompt := BuildSystemPrompt(rc, "researcher", PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru"})
@@ -210,14 +225,14 @@ func TestReplaceDefaults(t *testing.T) {
 		"max_delegation_depth": 3,
 		"roles": {
 			"alpha": {"system_prompt": "Ты — alpha.", "tools": ["self_read"], "can_delegate": true},
-			"beta": {"system_prompt": "Ты — beta.", "tools": ["*"]}
+			"beta": {"system_prompt": "Ты — beta.", "tools": ["*"], "mode": "subagent"}
 		}
 	}`)
 	rc := load(t, dir, map[string]string{})
 	if strings.Join(rc.Order, ",") != "alpha,beta" {
 		t.Fatalf("Order = %v", rc.Order)
 	}
-	if rc.Role("orchestrator") != nil || rc.Role("worker") != nil {
+	if rc.Role("orchestrator_smart") != nil || rc.Role("orchestrator") != nil || rc.Role("worker") != nil {
 		t.Error("при replace_defaults встроенных ролей быть не должно")
 	}
 	if rc.Primary != "alpha" || rc.MaxDelegationDepth != 3 {
@@ -410,29 +425,33 @@ func TestDelegateToExplicitEmptyMeansNobody(t *testing.T) {
 			t.Errorf("%s: явный delegate_to: [] должен остаться пустым (non-nil): %#v", name, r.DelegateTo)
 		}
 	}
-	// без delegate_to: встроенный orchestrator сохраняет свой дефолтный список, новая роль — все остальные
+	// без delegate_to: встроенный orchestrator сохраняет свой дефолтный список,
+	// новая роль с can_delegate получает всех остальных агентов с mode subagent|all
 	writeRoles(t, dir, `{
 		"roles": {
 			"orchestrator": {"max_steps": 5},
-			"helper": {"system_prompt": "Ты — helper.", "tools": ["*"]}
+			"helper": {"system_prompt": "Ты — helper.", "tools": ["*"], "can_delegate": true}
 		}
 	}`)
 	rc = load(t, dir, map[string]string{})
-	if strings.Join(rc.Role("orchestrator").DelegateTo, ",") != "worker,reviewer,worker-very-smart" {
+	if strings.Join(rc.Role("orchestrator").DelegateTo, ",") != "worker,reviewer" {
 		t.Errorf("orchestrator delegate_to по умолчанию = %v", rc.Role("orchestrator").DelegateTo)
 	}
+	if smart := rc.Role("orchestrator_smart"); strings.Join(smart.DelegateTo, ",") != "worker,reviewer,worker-very-smart" {
+		t.Errorf("orchestrator_smart delegate_to по умолчанию = %v", smart.DelegateTo)
+	}
 	helper := rc.Role("helper")
-	if len(helper.DelegateTo) != len(rc.Order)-1 {
+	if strings.Join(helper.DelegateTo, ",") != "worker,reviewer,worker-very-smart" {
 		t.Errorf("helper delegate_to по умолчанию = %v", helper.DelegateTo)
 	}
 
-	// replace_defaults: явный [] и дефолт «все остальные» работают так же
+	// replace_defaults: явный [] и дефолт «все subagent|all, кроме себя» работают так же
 	writeRoles(t, dir, `{
 		"replace_defaults": true,
 		"primary": "a",
 		"roles": {
-			"a": {"system_prompt": "Ты — a.", "tools": ["*"], "can_delegate": true, "delegate_to": []},
-			"b": {"system_prompt": "Ты — b.", "tools": ["*"], "can_delegate": true}
+			"a": {"system_prompt": "Ты — a.", "tools": ["*"], "mode": "all", "can_delegate": true, "delegate_to": []},
+			"b": {"system_prompt": "Ты — b.", "tools": ["*"], "mode": "subagent", "can_delegate": true}
 		}
 	}`)
 	rc = load(t, dir, map[string]string{})
@@ -686,13 +705,15 @@ func TestTrialToolInRoleMatrix(t *testing.T) {
 		}
 		return false
 	}
-	for _, role := range []string{"orchestrator", "worker", "worker-very-smart"} {
+	for _, role := range []string{"orchestrator_smart", "orchestrator", "build", "worker", "worker-very-smart"} {
 		if !has(role, "self_trial") {
 			t.Errorf("%s: нет self_trial (tools=%v)", role, rc.Role(role).Tools)
 		}
 	}
-	if has("reviewer", "self_trial") {
-		t.Errorf("reviewer не должен иметь self_trial (tools=%v)", rc.Role("reviewer").Tools)
+	for _, role := range []string{"reviewer", "plan"} {
+		if has(role, "self_trial") {
+			t.Errorf("%s не должен иметь self_trial (tools=%v)", role, rc.Role(role).Tools)
+		}
 	}
 }
 
@@ -701,7 +722,7 @@ func TestSkillReadToolInRoleMatrix(t *testing.T) {
 		t.Error("skill_read должен быть в BuiltinToolNames (иначе считается интеграционным тулом и попадёт всем ролям)")
 	}
 	rc := load(t, t.TempDir(), map[string]string{})
-	for _, role := range []string{"orchestrator", "worker", "reviewer", "worker-very-smart"} {
+	for _, role := range []string{"orchestrator_smart", "orchestrator", "build", "plan", "worker", "reviewer", "worker-very-smart"} {
 		found := false
 		for _, name := range rc.Role(role).Tools {
 			if name == "skill_read" {

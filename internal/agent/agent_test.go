@@ -248,10 +248,16 @@ func TestRoleToolMatrix(t *testing.T) {
 		}
 	}
 
-	if !rc.Role("orchestrator").CanDelegate || rc.Role("worker").CanDelegate || rc.Role("reviewer").CanDelegate || rc.Role("worker-very-smart").CanDelegate {
-		t.Error("can_delegate по умолчанию должен быть только у orchestrator")
+	if !rc.Role("orchestrator_smart").CanDelegate || !rc.Role("orchestrator").CanDelegate || rc.Role("build").CanDelegate || rc.Role("plan").CanDelegate || rc.Role("worker").CanDelegate || rc.Role("reviewer").CanDelegate || rc.Role("worker-very-smart").CanDelegate {
+		t.Error("can_delegate по умолчанию должен быть только у orchestrator_smart и orchestrator")
 	}
-	if rc.Primary != "orchestrator" || rc.MaxDelegationDepth != 1 {
+	if strings.Join(rc.Role("orchestrator_smart").DelegateTo, ",") != "worker,reviewer,worker-very-smart" {
+		t.Errorf("orchestrator_smart delegate_to = %v", rc.Role("orchestrator_smart").DelegateTo)
+	}
+	if strings.Join(rc.Role("orchestrator").DelegateTo, ",") != "worker,reviewer" {
+		t.Errorf("orchestrator delegate_to = %v", rc.Role("orchestrator").DelegateTo)
+	}
+	if rc.Primary != "orchestrator_smart" || rc.MaxDelegationDepth != 1 {
 		t.Errorf("дефолтные primary/max_delegation_depth = %q/%d", rc.Primary, rc.MaxDelegationDepth)
 	}
 }
@@ -259,17 +265,26 @@ func TestRoleToolMatrix(t *testing.T) {
 func TestRolePrompts(t *testing.T) {
 	rc := defaultRolesConfig(t, allTools(), map[string]string{"ARES_LANG": "ru"})
 	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru", RepoInfo: "ARES собран из GitHub-репозитория test/repo; origin: x; upstream: —.", ExtraPrompts: []string{"Интеграция X: делай Y"}}
-	orch := roles.BuildSystemPrompt(rc, "orchestrator", opts)
+	orch := roles.BuildSystemPrompt(rc, "orchestrator_smart", opts)
 	for _, want := range []string{"Ты — orchestrator", "не более 2 раундов", "worker-very-smart", "reviewer", "delegate", "точный файл и строку", "self_push", "self_merge", "self_branch", "ветку эволюции", "Интеграция X: делай Y", "ARES собран из GitHub-репозитория test/repo", "task_set_status", "время снимка"} {
 		if !strings.Contains(orch, want) {
-			t.Errorf("orchestrator prompt не содержит %q", want)
+			t.Errorf("orchestrator_smart prompt не содержит %q", want)
 		}
 	}
 	if !strings.Contains(strings.ToLower(orch), "запрещено трогать .env*, .git, data/, node_modules") {
-		t.Error("orchestrator prompt: нет запрета .env/.git/data/node_modules")
+		t.Error("orchestrator_smart prompt: нет запрета .env/.git/data/node_modules")
 	}
 	if !strings.Contains(orch, "только по явной просьбе/согласию пользователя") {
-		t.Error("orchestrator prompt: нет правила про push/merge по согласию пользователя")
+		t.Error("orchestrator_smart prompt: нет правила про push/merge по согласию пользователя")
+	}
+	simple := roles.BuildSystemPrompt(rc, "orchestrator", opts)
+	if strings.Contains(simple, "worker-very-smart") {
+		t.Error("простой orchestrator prompt не должен упоминать worker-very-smart")
+	}
+	for _, want := range []string{"Ты — orchestrator", "не более 2 раундов", "остановись", "reviewer", "worker", "Контекст АРЭС:"} {
+		if !strings.Contains(simple, want) {
+			t.Errorf("простой orchestrator prompt не содержит %q", want)
+		}
 	}
 
 	worker := roles.BuildSystemPrompt(rc, "worker", opts)
@@ -307,15 +322,24 @@ func TestRolePromptsEnglishDefault(t *testing.T) {
 	rc := defaultRolesConfig(t, allTools(), map[string]string{"ARES_LANG": "en"})
 	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", RepoInfo: "ARES was built from GitHub repository test/repo.", ExtraPrompts: []string{"Integration X: do Y"}}
 
-	orch := roles.BuildSystemPrompt(rc, "orchestrator", opts)
+	orch := roles.BuildSystemPrompt(rc, "orchestrator_smart", opts)
 	for _, want := range []string{"You are orchestrator", "at most 2 rounds", "worker-very-smart", "reviewer", "delegate", "exact file and line", "self_push", "self_merge", "self_branch", "evolution branch", "Additional instructions (integrations):", "Integration X: do Y", "task_set_status", "snapshot time"} {
 		if !strings.Contains(orch, want) {
-			t.Errorf("orchestrator EN prompt не содержит %q", want)
+			t.Errorf("orchestrator_smart EN prompt не содержит %q", want)
 		}
 	}
 	for _, bad := range []string{"Ты — orchestrator", "Дополнительные инструкции"} {
 		if strings.Contains(orch, bad) {
-			t.Errorf("orchestrator EN prompt содержит русское %q", bad)
+			t.Errorf("orchestrator_smart EN prompt содержит русское %q", bad)
+		}
+	}
+	simpleEN := roles.BuildSystemPrompt(rc, "orchestrator", opts)
+	if strings.Contains(simpleEN, "worker-very-smart") {
+		t.Error("простой orchestrator EN prompt не должен упоминать worker-very-smart")
+	}
+	for _, want := range []string{"You are orchestrator", "at most 2 rounds", "stop and return", "reviewer", "worker"} {
+		if !strings.Contains(simpleEN, want) {
+			t.Errorf("простой orchestrator EN prompt не содержит %q", want)
 		}
 	}
 
@@ -343,9 +367,9 @@ func TestRolePromptsEnglishDefault(t *testing.T) {
 	}
 
 	// русская локаль даёт русские дефолтные промпты без английских маркеров
-	ruOrch := roles.BuildSystemPrompt(rc, "orchestrator", roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru"})
+	ruOrch := roles.BuildSystemPrompt(rc, "orchestrator_smart", roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru"})
 	if !strings.Contains(ruOrch, "Ты — orchestrator") || strings.Contains(ruOrch, "You are orchestrator") {
-		t.Error("orchestrator RU prompt должен быть на русском")
+		t.Error("orchestrator_smart RU prompt должен быть на русском")
 	}
 }
 
@@ -719,7 +743,7 @@ func TestScenarioWorkerReviewerVerySmart(t *testing.T) {
 		"vs": "Эскалация worker-very-smart: все замечания reviewer",
 	}
 	h := newHarness(t, map[RoleName][]fakeStep{
-		RoleOrchestrator: {
+		RoleOrchestratorSmart: {
 			delegateCall("worker", prompts["w1"], "w1"),
 			delegateCall("reviewer", prompts["r1"], "r1"),
 			delegateCall("worker", prompts["w2"], "w2"),
@@ -737,7 +761,7 @@ func TestScenarioWorkerReviewerVerySmart(t *testing.T) {
 		"ARES_VERY_SMART_MODEL": "smart-model",
 	})
 
-	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "Большая задача", RunOptions{})
+	outcome, err := h.system.Run(context.Background(), RoleOrchestratorSmart, "Большая задача", RunOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -748,7 +772,7 @@ func TestScenarioWorkerReviewerVerySmart(t *testing.T) {
 	for _, e := range *h.events {
 		if e.Type == EventSubagentStart {
 			starts = append(starts, string(e.Agent))
-			if e.Role != RoleOrchestrator || e.ParentSessionID != outcome.SessionID {
+			if e.Role != RoleOrchestratorSmart || e.ParentSessionID != outcome.SessionID {
 				t.Errorf("subagent_start = %+v", e)
 			}
 		}
@@ -774,18 +798,18 @@ func TestScenarioWorkerReviewerVerySmart(t *testing.T) {
 			doneRoles = append(doneRoles, string(e.Role))
 		}
 	}
-	if strings.Join(assistantRoles, ",") != "worker,reviewer,worker,reviewer,worker-very-smart,orchestrator" {
+	if strings.Join(assistantRoles, ",") != "worker,reviewer,worker,reviewer,worker-very-smart,orchestrator_smart" {
 		t.Errorf("assistantRoles = %v", assistantRoles)
 	}
-	if strings.Join(doneRoles, ",") != "worker,reviewer,worker,reviewer,worker-very-smart,orchestrator" {
+	if strings.Join(doneRoles, ",") != "worker,reviewer,worker,reviewer,worker-very-smart,orchestrator_smart" {
 		t.Errorf("doneRoles = %v", doneRoles)
 	}
 
 	markers := map[RoleName]string{
-		RoleOrchestrator:    "Ты — orchestrator",
-		RoleWorker:          "Ты — worker, исполнитель",
-		RoleReviewer:        "Ты — reviewer, критик",
-		RoleWorkerVerySmart: "Ты — worker-very-smart",
+		RoleOrchestratorSmart: "Ты — orchestrator",
+		RoleWorker:            "Ты — worker, исполнитель",
+		RoleReviewer:          "Ты — reviewer, критик",
+		RoleWorkerVerySmart:   "Ты — worker-very-smart",
 	}
 	counts := map[RoleName]int{}
 	var childPrompts []string
@@ -799,7 +823,7 @@ func TestScenarioWorkerReviewerVerySmart(t *testing.T) {
 				t.Errorf("%s получил промпт %s", c.Role, other)
 			}
 		}
-		if c.Role != RoleOrchestrator {
+		if c.Role != RoleOrchestratorSmart {
 			if len(c.Messages) != 2 || c.Messages[0].Role != "system" || c.Messages[1].Role != "user" {
 				t.Errorf("не чистый контекст у %s: %d сообщений", c.Role, len(c.Messages))
 			} else {
@@ -807,7 +831,7 @@ func TestScenarioWorkerReviewerVerySmart(t *testing.T) {
 			}
 		}
 	}
-	if counts[RoleOrchestrator] != 6 || counts[RoleWorker] != 2 || counts[RoleReviewer] != 2 || counts[RoleWorkerVerySmart] != 1 {
+	if counts[RoleOrchestratorSmart] != 6 || counts[RoleWorker] != 2 || counts[RoleReviewer] != 2 || counts[RoleWorkerVerySmart] != 1 {
 		t.Errorf("counts = %v", counts)
 	}
 	if strings.Join(childPrompts, "|") != strings.Join([]string{prompts["w1"], prompts["r1"], prompts["w2"], prompts["r2"], prompts["vs"]}, "|") {
@@ -815,7 +839,7 @@ func TestScenarioWorkerReviewerVerySmart(t *testing.T) {
 	}
 	// модели по ролям
 	for _, c := range *h.log {
-		wantModel := map[RoleName]string{RoleOrchestrator: "orch-model", RoleWorker: "worker-model", RoleReviewer: "reviewer-model", RoleWorkerVerySmart: "smart-model"}[c.Role]
+		wantModel := map[RoleName]string{RoleOrchestratorSmart: "orch-model", RoleWorker: "worker-model", RoleReviewer: "reviewer-model", RoleWorkerVerySmart: "smart-model"}[c.Role]
 		if c.Model != wantModel {
 			t.Errorf("%s model = %q, want %q", c.Role, c.Model, wantModel)
 		}
@@ -942,7 +966,7 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 		t.Fatalf("NewAgentSystem: %v", err)
 	}
 
-	outcome, err := system.Run(context.Background(), RoleOrchestrator, "Задача для проверки моделей", RunOptions{})
+	outcome, err := system.Run(context.Background(), RoleOrchestratorSmart, "Задача для проверки моделей", RunOptions{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -1188,7 +1212,7 @@ func TestCustomPrimaryRoleAndDelegation(t *testing.T) {
 	if rc.Model != "res-model" {
 		t.Errorf("researcher model = %q", rc.Model)
 	}
-	for _, want := range []string{"Ты — researcher.", "Контекст АРЭС:", "Доступные роли: orchestrator, worker, reviewer, worker-very-smart, researcher", "Делегирование: через delegate можно поручать ролям: worker."} {
+	for _, want := range []string{"Ты — researcher.", "Контекст АРЭС:", "Доступные роли: researcher, worker", "Делегирование: через delegate можно поручать ролям: worker."} {
 		if !strings.Contains(rc.System, want) {
 			t.Errorf("промпт researcher не содержит %q:\n%s", want, rc.System)
 		}

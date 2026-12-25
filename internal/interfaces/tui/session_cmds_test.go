@@ -83,7 +83,7 @@ func addSessionMessages(t *testing.T, store *storage.Store, id string, msgs ...l
 func TestResumePickerUseAndCancel(t *testing.T) {
 	a, _ := newSessionFSApp(t, true)
 	store := a.rt.Storage
-	main, err := store.CreateSession("alpha-main", "orchestrator", "")
+	main, err := store.CreateSession("alpha-main", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestResumePickerUseAndCancel(t *testing.T) {
 		if it.Value == newSessionPickerValue {
 			continue
 		}
-		if !strings.Contains(it.Desc, "orchestrator") && !strings.Contains(it.Desc, "worker") {
+		if !strings.Contains(it.Desc, "orchestrator_smart") && !strings.Contains(it.Desc, "worker") {
 			t.Errorf("desc без роли: %q", it.Desc)
 		}
 	}
@@ -181,11 +181,11 @@ func TestResumePickerUseAndCancel(t *testing.T) {
 func TestResumeRenameAndDelete(t *testing.T) {
 	a, _ := newSessionFSApp(t, true)
 	store := a.rt.Storage
-	main, err := store.CreateSession("alpha", "orchestrator", "")
+	main, err := store.CreateSession("alpha", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := store.CreateSession("beta", "orchestrator", "")
+	other, err := store.CreateSession("beta", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestResumeRenameAndDelete(t *testing.T) {
 func TestResumeDeleteParentResetsChildCurrent(t *testing.T) {
 	a, _ := newSessionFSApp(t, true)
 	store := a.rt.Storage
-	parent, err := store.CreateSession("parent", "orchestrator", "")
+	parent, err := store.CreateSession("parent", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestImportCommand(t *testing.T) {
 	}
 
 	// Относительный путь — от workspace, основная роль становится текущей.
-	writeImportFile(t, filepath.Join(ws, "rel.jsonl"), "Rel Import", "orchestrator", []llm.Message{
+	writeImportFile(t, filepath.Join(ws, "rel.jsonl"), "Rel Import", "orchestrator_smart", []llm.Message{
 		{Role: "user", Content: "hi"},
 		{Role: "assistant", Content: "rel answer"},
 	})
@@ -406,7 +406,7 @@ func TestImportCommand(t *testing.T) {
 	// Без явного workspace относительный путь берётся из эффективного workspace сессии.
 	b, _ := newSessionFSApp(t, false)
 	effDir := t.TempDir()
-	eff, err := b.rt.Storage.CreateSession("eff", "orchestrator", "")
+	eff, err := b.rt.Storage.CreateSession("eff", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestImportCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.current = &eff
-	writeImportFile(t, filepath.Join(effDir, "eff.jsonl"), "Effective Import", "orchestrator", nil)
+	writeImportFile(t, filepath.Join(effDir, "eff.jsonl"), "Effective Import", "orchestrator_smart", nil)
 	b.runCommand(Command{Name: "sessions", Arg: "import " + "eff.jsonl"})
 	if b.current == nil || b.current.Title != "Effective Import" {
 		if kind, text := lastBlockText(b); kind != blockPlain {
@@ -443,7 +443,7 @@ func TestCopyCommand(t *testing.T) {
 	}
 
 	// Копируется последний непустой ответ ассистента.
-	s, err := store.CreateSession("copy", "orchestrator", "")
+	s, err := store.CreateSession("copy", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestCopyCommand(t *testing.T) {
 	}
 
 	// Нет ответа ассистента — ошибка, буфер не трогаем.
-	empty, err := store.CreateSession("empty", "orchestrator", "")
+	empty, err := store.CreateSession("empty", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +486,7 @@ func TestCopyCommand(t *testing.T) {
 	// Ошибка буфера — локализованная ошибка без текста сообщения.
 	secretText := "do-not-leak-this-answer"
 	clipboardWrite = func(string) error { return errors.New("clipboard failed") }
-	clip, err := store.CreateSession("clip", "orchestrator", "")
+	clip, err := store.CreateSession("clip", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +567,7 @@ func TestLineModeSanitizesImportedText(t *testing.T) {
 		t.Setenv(k, env[k])
 	}
 	evilTitle := "EVIL\x1b[31mRED\x1b[0m\x07\x1b]0;pwn\x07\u009bCTRL end"
-	writeImportFile(t, filepath.Join(ws, "evil.jsonl"), evilTitle, "orchestrator", []llm.Message{{Role: "user", Content: "q"}})
+	writeImportFile(t, filepath.Join(ws, "evil.jsonl"), evilTitle, "orchestrator_smart", []llm.Message{{Role: "user", Content: "q"}})
 	input := "/sessions import evil.jsonl\n/sessions\n/session name\n/session\n/session name New\x1b[31mTitle\x07\n/quit\n"
 	var out, errOut bytes.Buffer
 	code := Run(Options{
@@ -611,7 +611,7 @@ func TestLineModeResumeImportCopy(t *testing.T) {
 	var clips []string
 	clipboardWrite = func(text string) error { clips = append(clips, text); return nil }
 
-	writeImportFile(t, filepath.Join(ws, "line-import.jsonl"), "Imported Line", "orchestrator", []llm.Message{
+	writeImportFile(t, filepath.Join(ws, "line-import.jsonl"), "Imported Line", "orchestrator_smart", []llm.Message{
 		{Role: "user", Content: "imported q"},
 		{Role: "assistant", Content: "imported reply"},
 	})
@@ -654,12 +654,12 @@ func TestFullscreenResumeDialog(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	older, err := store.CreateSession("older", "orchestrator", "")
+	older, err := store.CreateSession("older", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
-	newer, err := store.CreateSession("newer", "orchestrator", "")
+	newer, err := store.CreateSession("newer", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

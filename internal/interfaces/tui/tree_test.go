@@ -22,7 +22,7 @@ type treeFixture struct {
 // m1 (user) → m2 (assistant); m1 → sibA (assistant) → sibB (user, текущий leaf).
 func buildTreeFixture(t *testing.T, store *storage.Store) treeFixture {
 	t.Helper()
-	s, err := store.CreateSession("branched", "orchestrator", "")
+	s, err := store.CreateSession("branched", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestFullscreenTreeNoSessionAndEmpty(t *testing.T) {
 		t.Errorf("без сессии: %v %q", kind, text)
 	}
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("empty", "orchestrator", "")
+	s, err := store.CreateSession("empty", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestFullscreenTreeEditSanitizesEditor(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("dirty", "orchestrator", "")
+	s, err := store.CreateSession("dirty", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +542,7 @@ func TestFullscreenTreeEndToEnd(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("branched", "orchestrator", "")
+	s, err := store.CreateSession("branched", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -367,7 +367,7 @@ func TestFullscreenUpdateAfterResumeDialog(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	if _, err := store.CreateSession("picked-later", "orchestrator", ""); err != nil {
+	if _, err := store.CreateSession("picked-later", "orchestrator_smart", ""); err != nil {
 		t.Fatal(err)
 	}
 	setTUIUpdateBuild(t, "v0.0.0.1", "o/r")
@@ -454,7 +454,7 @@ func TestLineUpdateNoticeBeforeResumeList(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	if _, err := store.CreateSession("resume-order-session", "orchestrator", ""); err != nil {
+	if _, err := store.CreateSession("resume-order-session", "orchestrator_smart", ""); err != nil {
 		t.Fatal(err)
 	}
 	setTUIUpdateBuild(t, "v0.0.0.1", "o/r")

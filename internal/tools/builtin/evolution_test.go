@@ -86,8 +86,8 @@ func TestSelfBranchTool(t *testing.T) {
 		t.Errorf("switch с грязным деревом: %v", err)
 	}
 
-	// ограничения ролей: orchestrator/reviewer — только current/list
-	for _, role := range []string{"orchestrator", "reviewer"} {
+	// ограничения ролей: orchestrator_smart/orchestrator/reviewer/plan — только current/list
+	for _, role := range []string{"orchestrator_smart", "orchestrator", "reviewer", "plan"} {
 		ro := tctx
 		ro.Role = role
 		if _, err := branchTool.Execute(ctx, map[string]any{"action": "current"}, ro); err != nil {

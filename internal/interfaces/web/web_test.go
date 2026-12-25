@@ -159,7 +159,7 @@ func newTestEnvWithFactoryVars(t *testing.T, lang string, factory func(agent.Rol
 
 func defaultScripts() map[agent.RoleName][]fakeStep {
 	return map[agent.RoleName][]fakeStep{
-		agent.RoleOrchestrator: {
+		agent.RoleOrchestratorSmart: {
 			{calls: []fakeCall{{name: "delegate", args: map[string]any{"agent": "worker", "description": "work", "prompt": "do the work"}}}},
 			{text: "final answer"},
 			{text: "second answer"},
@@ -330,7 +330,7 @@ func TestRenameSessionAPI(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("AI_API_KEY", "sk-very-secret-123")
 
-	session, err := env.store.CreateSession("old title", "orchestrator", "")
+	session, err := env.store.CreateSession("old title", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestRenameSessionAPI(t *testing.T) {
 	ruEnv := newTestEnv(t, "ru", defaultScripts())
 	ruSrv := httptest.NewServer(NewServer(ruEnv.rt).Handler())
 	defer ruSrv.Close()
-	ruSess, _ := ruEnv.store.CreateSession("s", "orchestrator", "")
+	ruSess, _ := ruEnv.store.CreateSession("s", "orchestrator_smart", "")
 	if resp, body := doJSON(t, http.MethodPatch, ruSrv.URL+"/api/sessions/"+ruSess.ID, map[string]any{"title": ""}); resp.StatusCode != 400 || !strings.Contains(fmt.Sprint(body["error"]), "требуется title") {
 		t.Errorf("ru empty title = %d %v", resp.StatusCode, body)
 	}
@@ -429,11 +429,11 @@ func TestSessionsSearchQuery(t *testing.T) {
 	if _, err := store.AddProject(storage.Project{Name: "demo", Paths: []string{projectDir}}); err != nil {
 		t.Fatal(err)
 	}
-	s1, err := store.CreateSession("Alpha Task", "orchestrator", "")
+	s1, err := store.CreateSession("Alpha Task", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s2, err := store.CreateSession("beta", "orchestrator", "")
+	s2, err := store.CreateSession("beta", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,7 +509,7 @@ func TestSessionsCRUDAndCascade(t *testing.T) {
 	}
 	session := created["session"].(map[string]any)
 	id := session["id"].(string)
-	if session["title"] != "My chat" || session["role"] != "orchestrator" {
+	if session["title"] != "My chat" || session["role"] != "orchestrator_smart" {
 		t.Errorf("created session = %v", session)
 	}
 	if wss, ok := session["workspaces"].([]any); !ok || len(wss) != 1 || wss[0] != env.ws {
@@ -621,7 +621,7 @@ func TestSSETurnDelegateAndTask(t *testing.T) {
 			if ev["role"] == "worker" && ev["text"] == "worker done" {
 				sawWorkerText = true
 			}
-			if ev["role"] == "orchestrator" && ev["text"] == "final answer" {
+			if ev["role"] == "orchestrator_smart" && ev["text"] == "final answer" {
 				sawFinal = true
 			}
 		case "subagent_start":
@@ -633,7 +633,7 @@ func TestSSETurnDelegateAndTask(t *testing.T) {
 				sawSubEnd = true
 			}
 		case "done":
-			if ev["role"] == "orchestrator" && ev["stop_reason"] == "final" {
+			if ev["role"] == "orchestrator_smart" && ev["stop_reason"] == "final" {
 				sawDone = true
 			}
 		}
@@ -883,7 +883,7 @@ func TestMessagesImageValidationErrors(t *testing.T) {
 
 func TestMessagesImageBodyAboveDefaultLimitAccepted(t *testing.T) {
 	env := newTestEnv(t, "en", map[agent.RoleName][]fakeStep{
-		agent.RoleOrchestrator: {{text: "ok"}},
+		agent.RoleOrchestratorSmart: {{text: "ok"}},
 	})
 	srv := httptest.NewServer(NewServer(env.rt).Handler())
 	defer srv.Close()
@@ -906,7 +906,7 @@ func TestMessagesImageBodyAboveDefaultLimitAccepted(t *testing.T) {
 func TestMessagesImageBodyTooLarge(t *testing.T) {
 	env := newTestEnv(t, "en", defaultScripts())
 	server := NewServer(env.rt)
-	session, err := env.store.CreateSession("big", "orchestrator", "")
+	session, err := env.store.CreateSession("big", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -984,10 +984,10 @@ func TestGetSessionHidesImageData(t *testing.T) {
 
 func TestMessagesLargeImagesRoundTripThroughGetSession(t *testing.T) {
 	env := newTestEnv(t, "en", map[agent.RoleName][]fakeStep{
-		agent.RoleOrchestrator: {{text: "ok"}},
+		agent.RoleOrchestratorSmart: {{text: "ok"}},
 	})
 	server := NewServer(env.rt)
-	session, err := env.store.CreateSession("large", "orchestrator", "")
+	session, err := env.store.CreateSession("large", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1109,17 +1109,17 @@ func TestSSETurnStreamsAssistantDeltas(t *testing.T) {
 	for i, ev := range events {
 		switch ev["type"] {
 		case "assistant_delta":
-			if ev["role"] != "orchestrator" {
+			if ev["role"] != "orchestrator_smart" {
 				t.Errorf("роль assistant_delta = %v", ev["role"])
 			}
 			deltas = append(deltas, fmt.Sprint(ev["text"]))
 			lastDeltaIdx = i
 		case "assistant_text":
-			if ev["role"] == "orchestrator" && ev["text"] == "Hello" {
+			if ev["role"] == "orchestrator_smart" && ev["text"] == "Hello" {
 				textIdx = i
 			}
 		case "done":
-			if ev["role"] == "orchestrator" {
+			if ev["role"] == "orchestrator_smart" {
 				doneIdx = i
 			}
 		}
@@ -1174,15 +1174,15 @@ func TestSSETurnStreamsSeparateStepsAroundTool(t *testing.T) {
 				textIdx = i
 			}
 		case "tool_start":
-			if ev["role"] == "orchestrator" && ev["name"] == "workspace_list" && toolStart < 0 {
+			if ev["role"] == "orchestrator_smart" && ev["name"] == "workspace_list" && toolStart < 0 {
 				toolStart = i
 			}
 		case "tool_result":
-			if ev["role"] == "orchestrator" && ev["name"] == "workspace_list" && toolResult < 0 {
+			if ev["role"] == "orchestrator_smart" && ev["name"] == "workspace_list" && toolResult < 0 {
 				toolResult = i
 			}
 		case "done":
-			if ev["role"] == "orchestrator" {
+			if ev["role"] == "orchestrator_smart" {
 				doneIdx = i
 			}
 		}
@@ -1238,7 +1238,7 @@ func TestKnowledgeProjectsTaskAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _ := env.store.CreateSessionWithTask("s", "orchestrator", "", task.ID)
+	sess, _ := env.store.CreateSessionWithTask("s", "orchestrator_smart", "", task.ID)
 	_, taskResp := doJSON(t, http.MethodGet, srv.URL+"/api/task?session_id="+sess.ID, nil)
 	if taskResp["task"] == nil || taskResp["task"].(map[string]any)["id"] != task.ID {
 		t.Errorf("task api = %v", taskResp)
@@ -1263,11 +1263,11 @@ func TestSessionsSearchAndDetail(t *testing.T) {
 	if _, err := store.AddProject(storage.Project{Name: "demo", Paths: []string{projectDir}}); err != nil {
 		t.Fatal(err)
 	}
-	s1, err := store.CreateSession("alpha", "orchestrator", "")
+	s1, err := store.CreateSession("alpha", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s2, err := store.CreateSession("beta", "orchestrator", "")
+	s2, err := store.CreateSession("beta", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1370,7 +1370,7 @@ func TestSessionsMultipleProjectsAndWorkspaceNamesAPI(t *testing.T) {
 	if _, err := store.AddWorkspace(storage.Workspace{Name: "mainws", Path: wsPath}); err != nil {
 		t.Fatal(err)
 	}
-	s, err := store.CreateSession("multi", "orchestrator", "")
+	s, err := store.CreateSession("multi", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1542,7 +1542,7 @@ func TestSettingsGetAPI(t *testing.T) {
 		t.Fatalf("GET /api/settings = %d %v", resp.StatusCode, body)
 	}
 	if body["provider"] != "openai" || body["model"] != "test-model" || body["base_url"] != "http://127.0.0.1:1" ||
-		body["reasoning_effort"] != "" || body["primary"] != "orchestrator" {
+		body["reasoning_effort"] != "" || body["primary"] != "orchestrator_smart" {
 		t.Errorf("settings = %v", body)
 	}
 	if pid, ok := body["preset_id"].(string); !ok || pid != "" {
@@ -2061,9 +2061,9 @@ func TestSettingsPostAPI(t *testing.T) {
 			t.Errorf("ARES_BASE_URL = %q ok=%v", v, ok)
 		}
 		// base_url-only без model, с сессией и role-level моделью: запись берёт модель primary-роли.
-		t.Setenv("ARES_ORCHESTRATOR_MODEL", "role-model")
+		t.Setenv("ARES_ORCHESTRATOR_SMART_MODEL", "role-model")
 		env2, srv2 := newSettingsServer(t)
-		sess, err := env2.store.CreateSession("s", "orchestrator", "")
+		sess, err := env2.store.CreateSession("s", "orchestrator_smart", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2088,7 +2088,7 @@ func TestSettingsPostAPI(t *testing.T) {
 
 	t.Run("sessionEntries", func(t *testing.T) {
 		env, srv := newSettingsServer(t)
-		sess, err := env.store.CreateSession("s", "orchestrator", "")
+		sess, err := env.store.CreateSession("s", "orchestrator_smart", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2312,7 +2312,7 @@ func TestMethodNotAllowedAllowAndSecurityHeaders(t *testing.T) {
 		t.Errorf("CSP = %q", csp)
 	}
 
-	session, _ := env.store.CreateSession("s", "orchestrator", "")
+	session, _ := env.store.CreateSession("s", "orchestrator_smart", "")
 	checks := []struct {
 		method string
 		path   string

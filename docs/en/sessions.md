@@ -18,6 +18,15 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `/tree` changes the active leaf and
   labels of the current session and appends a `branch_summary`, while all original entries and old
   branches stay in the file.
+- **Sessions and roles (primary-capable)**: a new session is created with the runtime's primary agent
+  (`rt.Primary`; `orchestrator_smart` by default; `--no-session` and the storage/import default use
+  `orchestrator`). A saved role is primary-capable when it exists and has mode `primary` or `all`
+  (`(*roles.Config).IsPrimaryRole`; hidden primary agents count; subagent-only agents do not).
+  Primary-capable sessions are accepted by every primary-session check — `PrepareRun`/`ares run --session`,
+  `--continue` (the newest primary-capable session), `--fork`, RPC, TUI `/sessions` list/use/import and web
+  `POST /api/sessions/:id/messages` — and a continued/switched session runs under its own saved role
+  (`session.Role`) with that agent's config, model and prompt. Legacy sessions with role `orchestrator`
+  remain usable as the simple orchestrator.
 - **Session-level model and thinking**: when a session is active, `/model`, `/thinking` and the `/settings`
   "Provider connection" wizard still
   persist the global default (as before) and additionally append the corresponding entry (`model_change` or
@@ -25,7 +34,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   (the
   session title is updated too). The `model_change` entry written by `/model` gets the resolved primary-role
   values (provider, model, base URL from `Roles.PrimaryRole()` — including the provider default base URL and a
-  role-level base URL from env/roles.json); the provider connection wizard records the values chosen in the
+  role-level base URL from env/`agents.json`/`roles.json`); the provider connection wizard records the values chosen in the
   wizard. Agent turns of
   that session use the session override — provider, model,
   base URL and reasoning effort from the latest entries on the active branch (usage records reflect them;
@@ -59,7 +68,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   directories only, at least one — VCS is recomputed), rename (updates session and task references), archive
   and restore; there is no delete in the UI. `ares run --task-file <path>` reads the task text from a file;
   `--project <name>` (repeatable) attaches projects; without `--project`, a project whose path equals the
-  workspace is attached automatically; `--continue` continues the task of the latest primary-role session,
+  workspace is attached automatically; `--continue` continues the task of the latest primary-capable session (it runs under its own saved role),
   `--fork <id>` creates a new task in a clone of the session, `--name <title>` sets the new session/clone
   and task title,
   `--no-session` creates no task (see "Run flags: `--continue`, `--name`, `--fork`, `--no-session`" in [cli-rpc.md](cli-rpc.md)). Workspace priority: `--workspace`/`ARES_WORKSPACE`
@@ -69,8 +78,9 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `project_get` (both mark archived projects `(archived)`), `task_current`, `task_set_projects`
   (reassign/detach projects; an archived project is rejected for new links, an existing archived link stays
   updatable), `task_set_status({status:
-  "open"|"in_progress"|"done"})` (current task; for subagents the root session task; reviewer has no such
-  tool and is read-only). Prompts tell orchestrator/worker/very-smart to mark the task `in_progress` at the
+  "open"|"in_progress"|"done"})` (current task; for subagents the root session task; `plan`/`reviewer` have
+  no such tool and are read-only roles enforced in code). Prompts tell
+  orchestrator_smart/orchestrator/build/worker/very-smart to mark the task `in_progress` at the
   start and `done` after reviewer acceptance/successful completion; for HTML/JS/UI/3D tasks worker/very-smart/
   reviewer must verify real behavior in a headless browser via `shell_exec` (Edge/Chrome `--headless`:
   console errors, DOM, rendering/screenshot) when a browser is available.
@@ -125,7 +135,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   fullscreen (no argument or filters): a picker over
   sessions (with filters; a list with a filter — fuzzy over id, title
   and description: role, timestamp, project, task, effective workspaces) → an action menu for the selected
-  session: "Use session" (switch; only sessions of the primary role), "Rename…"
+  session: "Use session" (switch; only primary-capable sessions — mode `primary`|`all`, running under their own saved role), "Rename…"
   (input dialog, the title is redacted and cut to 200 runes, an empty name is an error without changes),
   "Delete" (confirmation, default "No"; cascade delete of subagent sessions; after the delete the current
   session is re-checked — if it was removed (itself, by cascade, or partially with an error), it is reset),
@@ -136,7 +146,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   active session; line mode: creates and prints a fresh active session).
   `/sessions import <path>` imports a session from a JSONL export (see below); a bare `/sessions import`
   prints the `usage: /sessions import <path>` error.
-  `/sessions <id>` (a bare non-`--` argument) switches directly to that primary-role session (the fullscreen
+  `/sessions <id>` (a bare non-`--` argument) switches directly to that primary-capable session (the fullscreen
   transcript is reloaded). In line mode `/sessions` prints the session list (filters supported) and
   `/sessions <id>` switches, `/sessions new` creates a fresh active session and prints it, `/sessions
   import <path>` imports; the old `/use`, `/resume`, `/new` and `/import` commands were moved and print a
@@ -153,7 +163,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   messages are allowed; the header `id` is preserved when
   it is valid and free (otherwise a fresh id; the session metadata as well as orphaned
   `<id>.jsonl`/`<id>.usage.jsonl` files count as taken); the title is trimmed (empty → the default `Новая сессия`,
-  as everywhere in storage) and limited to 200 runes; the role defaults to `orchestrator`; `created_at` is kept or set to
+  as everywhere in storage) and limited to 200 runes; the role defaults to `orchestrator` (a valid
+  primary-capable agent); `created_at` is kept or set to
   the current time; workspaces are trimmed, normalized to lexically absolute paths (the directories do not
   have to exist, duplicates are removed); `projects` (plus the legacy `project`) are kept only for names that
   exist in `projects.json`, `workspace_names` only for names that exist in `workspaces.json`
@@ -164,8 +175,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   JSONL never reach the terminal). Path: a relative path resolves against the same default directory as
   `/session export` (the
   session's first effective workspace when the runtime workspace was not given explicitly, otherwise the
-  runtime workspace), an absolute path is used as given. When the imported session's role equals the
-  primary role, it becomes the current session; otherwise it is created without switching (the status
+  runtime workspace), an absolute path is used as given. When the imported session's role is primary-capable
+  (`IsPrimaryRole`), it becomes the current session; otherwise it is created without switching (the status
   shows the role). Works in both TUI modes.
 - **`/session copy`**: copies the last non-empty assistant message of the current session to the system
   clipboard

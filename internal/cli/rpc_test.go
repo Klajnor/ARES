@@ -266,7 +266,7 @@ func TestRPCStateNewSessionAndShutdown(t *testing.T) {
 		t.Fatalf("new_session data = %#v", data)
 	}
 	stored, err := storage.New(dataDir).GetSession(sessionID)
-	if err != nil || stored == nil || stored.Role != "orchestrator" || stored.Title != "My session" {
+	if err != nil || stored == nil || stored.Role != "orchestrator_smart" || stored.Title != "My session" {
 		t.Errorf("сессия не сохранена: %+v, %v", stored, err)
 	}
 	if stored != nil && (len(stored.Workspaces) != 1 || stored.Workspaces[0] != ws) {
@@ -384,7 +384,7 @@ func TestRPCPromptTurnAndEOF(t *testing.T) {
 				t.Errorf("событие с неожиданным id в #%d: %#v", i, rec)
 			}
 		}
-		if rec["type"] == "assistant_text" && rec["text"] == "answer 1" && rec["role"] == "orchestrator" {
+		if rec["type"] == "assistant_text" && rec["text"] == "answer 1" && rec["role"] == "orchestrator_smart" {
 			sawText = true
 		}
 		if rec["type"] == "done" && rec["stop_reason"] == "final" {
@@ -604,7 +604,7 @@ func TestRPCSessionReuseOverridesAndRoleRejection(t *testing.T) {
 	_, settingsDir, dataDir := setupAutomationTest(t)
 	startFakeLLM(t, "continued answer")
 	store := storage.New(dataDir)
-	sess, err := store.CreateSession("Existing", "orchestrator", "")
+	sess, err := store.CreateSession("Existing", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -968,7 +968,7 @@ func TestRPCSetModelRoleBaseURL(t *testing.T) {
 	_, settingsDir, dataDir := setupAutomationTest(t)
 	t.Setenv("ARES_PROVIDER", "anthropic")
 	t.Setenv("ARES_BASE_URL", "")
-	t.Setenv("ARES_ORCHESTRATOR_BASE_URL", "https://role.example.com/v1/")
+	t.Setenv("ARES_ORCHESTRATOR_SMART_BASE_URL", "https://role.example.com/v1/")
 	t.Setenv("ARES_MODEL", "")
 	store := storage.New(dataDir)
 
@@ -1159,7 +1159,7 @@ func TestRPCCompactMessagesCloneFork(t *testing.T) {
 	}
 
 	// get_messages: явная другая сессия.
-	other, err := store.CreateSession("Other", "orchestrator", "")
+	other, err := store.CreateSession("Other", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1303,7 +1303,7 @@ func TestRPCCompactMessagesCloneFork(t *testing.T) {
 	}
 
 	// Клон/форк пустой сессии: локализованная EN-ошибка (без русского текста хранилища).
-	emptySess, err := store.CreateSession("Empty", "orchestrator", "")
+	emptySess, err := store.CreateSession("Empty", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

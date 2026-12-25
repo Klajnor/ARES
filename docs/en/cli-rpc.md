@@ -24,9 +24,13 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [Web UI](web
   replaced by installing the required branch (reinstalling over an existing one requires `--force`). Tool
   `evolution_setup({action:"status"|"install", component?})` checks rebuild readiness (`{ready, missing,
   sources{...}, sdk{...}}`) and downloads what is missing (`component`: `sources` | `sdk` | `all`, default
-  `all`): `status` for all roles, `install` for orchestrator/worker/worker-very-smart (reviewer `status`
-  only) and only after explicit user consent. Tool `go_sdk({action:"status"|"install", version?})` manages
-  the Go SDK alone (`status` for all roles, `install` for the same roles, also after consent). The runtime
+  `all`): `status` for all agents, `install` for every agent except the read-only roles `plan` and
+  `reviewer` (they get `status` only — enforced in code, `go_sdk.error.readOnly`/
+  `evolution_setup.error.readOnly`) and only after explicit user consent. Tool
+  `go_sdk({action:"status"|"install", version?})` manages
+  the Go SDK alone (`status` for all agents, `install` for the same agents, also after consent). Read-only
+  roles `plan` and `reviewer` are also denied `task_set_projects`/`task_set_status` and `self_branch`
+  create/switch (`current`/`list` allowed); `shell_exec`/`self_checks` stay prompt-governed. The runtime
   prompt block of all roles carries a rebuild readiness line (sources, Go SDK, required version) and, when
   not ready, a rule to check readiness on the first evolution request and ask the user for permission to
   download what is missing.
@@ -74,7 +78,7 @@ go run ./cmd/ares web                           # web UI: http://127.0.0.1:5887
 go run ./cmd/ares doctor                        # diagnostics (Go SDK, git, config, roles)
 go run ./cmd/ares setup-go                      # download/configure the Go SDK (~/.ares/go, version from go.mod)
 go run ./cmd/ares setup-src                     # clone the ARES sources into ~/.ares/src
-go run ./cmd/ares roles                         # roles: source, models, tools, delegation
+go run ./cmd/ares roles                         # agents/roles: source, mode, models, tools, delegation
 go run ./cmd/ares sessions list                 # search sessions by workspace/project/task
 go run ./cmd/ares favorites add C:\work\repo    # add a directory to favorites
 go run ./cmd/ares version                       # version/commit/Repository/Upstream
@@ -91,7 +95,10 @@ JSONL stream), `--tools <list>`,
 `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
 [--provider openai|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` is the JSONL RPC mode
 (`prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/
-`clone`/`fork`/`shutdown`; see the "RPC mode (`ares rpc`)" section below).
+`clone`/`fork`/`shutdown`; see the "RPC mode (`ares rpc`)" section below). `ares run --model`/`--provider`/
+`--tools` and `ares rpc --model`/`--provider` apply to the session's own primary-capable run role (not only
+`rt.Primary`), so continuing a legacy `orchestrator`/`build`/`plan` session applies the overrides to that
+role and the text banner reflects the run role's provider/model.
 Projects: `ares projects add|list|show|remove`.
 Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`,
 `ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
@@ -115,20 +122,21 @@ behavior, limits and exit codes: [evolution.md](evolution.md), "Self-update from
 
 ### RPC mode (`ares rpc`)
 `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]
-[--tools <list>] [--session-dir <dir>] [--models <list>]` keeps a long-lived JSONL protocol on stdin/stdout: a request is one JSON object per line
+[--tools <list>] [--session-dir <dir>] [--models <list>]` keeps a long-lived JSONL protocol on stdin/stdout (startup `--model`/`--provider` apply to the session's own primary-capable run role; `set_model` still persists globals and records the resolved primary-role values): a request is one JSON object per line
 (`{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}`),
 a reply is `{id?, type:"response", command, success, data?, error?}`; agent events are separate JSON lines.
 A new `AgentSystem` is created for every `prompt`, so `set_model`/`set_thinking_level` apply from the next
 turn. Commands:
-- `prompt {message}` — run a turn (the current session or a new one); while a streaming turn is running it
-  replies `busy`.
+- `prompt {message}` — run a turn (the current session or a new one); a current/`--session` session must be
+  primary-capable (role exists with mode `primary` or `all`) and runs under its own saved role; while a
+  streaming turn is running it replies `busy`.
 - `abort {}` — cancel the current turn and reply after it has actually stopped.
 - `get_state {}` — `{session_id, title, model, provider, reasoning_effort, workspace, is_streaming}`
   (the `reasoning_effort` field was added; not busy-checked).
 - `get_messages {session_id?}` — messages of the current (without `session_id`) or the given session:
   `{session_id, messages}` (the visible active branch as the model sees it; `[]` when there are no messages);
   no active session and no `session_id`, or an unknown session, is an error; allowed while streaming.
-- `new_session {title?}` — a new primary-role session with the initial workspace (the title is redacted and
+- `new_session {title?}` — a new session of the primary agent (`rt.Primary`) with the initial workspace (the title is redacted and
   limited to 200 runes, empty → "Новая сессия"/"New session" per `ARES_LANG`).
 - `set_model {provider?, model, base_url?}` — `model` is required (trimmed); `provider`, when given, must be
   `openai`|`anthropic` (trimmed, case-insensitive; an empty string is an error); `base_url`, when given:
@@ -137,7 +145,7 @@ turn. Commands:
   `ARES_BASE_URL` when given), omitted fields stay unchanged. The reply and the `model_change` entry (with an
   active session — in its active branch) use the resolved primary-role configuration
   (`Roles.PrimaryRole()`): `provider` and `base_url` come from it (so `provider=anthropic` without
-  `ARES_BASE_URL` gives `https://api.anthropic.com`, and a role-level base URL from env/roles.json is
+  `ARES_BASE_URL` gives `https://api.anthropic.com`, and a role-level base URL from env/`agents.json`/`roles.json` is
   respected), `model` is the requested trimmed model. Reply: `{provider, model, base_url, session_entry}`
   (`base_url` masked), `session_entry=true` when the session entry was written, otherwise `false` (no active
   session). If the session entry write fails after the settings were saved, the reply is
@@ -168,20 +176,26 @@ Command errors are redacted (`security.Redact`), URLs in replies are masked (`se
 ### Run flags: `--continue`, `--name`, `--fork`, `--no-session`
 Additional `ares run` flags (flags with a value accept both `--flag value` and `--flag=value`). Flag conflicts
 are checked before `--name` value validation (e.g. `--name "" --session x` reports the conflict, not a value
-error):
-- `--continue` — continue the most recently updated primary-role session (the first matching one in
-  `ListSessions`); conflicts with `--session`; an error when there is no primary-role session. No new task is
-  created; the session's task is continued.
+error). `--session <id>` and the RPC `--session` accept any primary-capable session (`IsPrimaryRole`:
+the role exists with mode `primary` or `all`, including hidden primary agents and legacy `orchestrator`),
+which then runs under its own saved role with that agent's config, model and prompt; `ares run`
+`--model`/`--provider`/`--tools` and `ares rpc` startup `--model`/`--provider` are applied to that run role
+(so a continued legacy `orchestrator`/`build`/`plan` session gets the overrides on its own role, and the
+banner shows the run role's provider/model):
+- `--continue` — continue the most recently updated primary-capable session (a saved role that exists and
+  has mode `primary` or `all`, e.g. `orchestrator_smart` or legacy `orchestrator`; the first matching one
+  in `ListSessions`; it runs under its own saved role); conflicts with `--session`; an error when there is
+  no primary-capable session. No new task is created; the session's task is continued.
 - `--name <title>` — the title of a new session or clone (and of the new task): trimmed, an empty value is an
   error, secrets redacted (`security.Redact`), cut to 200 runes; conflicts with `--session` and `--continue`,
   works with `--fork` (sets the clone's title).
-- `--fork <session-id>` — clone a primary-role session (`CloneSession`, the whole active branch) and run the
-  turn in the clone with a new task (`--project` is attached to the clone's task; `--task-file` works; the
-  source session stays unchanged); the task text and `--task-file` are validated before cloning, so a failed
-  invocation (a missing/unreadable `--task-file`; an empty `--task-file` with no positional clarification →
-  error) creates no clone; an empty primary-role session (no
-  entries) is `cli.error.emptySession`; conflicts with `--session` and `--continue`; an unknown session or a
-  session of another role is an error.
+- `--fork <session-id>` — clone a primary-capable session (`CloneSession`, the whole active branch; the
+  clone keeps the source's role) and run the turn in the clone with a new task (`--project` is attached to
+  the clone's task; `--task-file` works; the source session stays unchanged); the task text and `--task-file`
+  are validated before cloning, so a failed invocation (a missing/unreadable `--task-file`; an empty
+  `--task-file` with no positional clarification → error) creates no clone; an empty primary-capable
+  session (no entries) is `cli.error.emptySession`; conflicts with `--session` and `--continue`; an unknown
+  session or a subagent-only role is an error.
 - `--no-session` — ephemeral run: no session, task, messages or usage are written to storage (an in-memory
   session with an empty id and the primary role, empty history, no auto-compaction, message/usage writes
   disabled, outcome `SessionID` empty; delegated subagents, if invoked, still create their child sessions in
@@ -245,20 +259,32 @@ stored named key > provider `KeyEnv` env), encryption details and the TUI/web ke
 presence check without decryption, the DB is not created — OR a matched preset's `KeyEnv` env; a corrupt
 stored key still reports true until runtime resolution fails).
 
+### Agents configuration (`agents.json`)
+Agent set, default agent, per-agent `model`/`thinking`, prompts, tools and delegation are configured by
+`agents.json` (lookup: `ARES_AGENTS_FILE` — must exist, relative to the settings dir → `<settings dir>/agents.json`
+→ `<ARES_DATA_DIR>/agents.json`; absent → built-in agents + legacy `roles.json`). Built-ins (order):
+`orchestrator_smart` (default primary), `orchestrator`, `build`, `plan`, `worker`, `reviewer`,
+`worker-very-smart`; per-role env `ARES_<ROLE>_*` (e.g. `ARES_ORCHESTRATOR_SMART_MODEL`) > `agents.json` >
+legacy `roles.json` > built-in defaults. `ares roles [--json]` prints each agent's resolved `mode` (text
+line `mode: … | provider: … | reasoning_effort: …`, plus `hidden` in JSON), source, primary, model/base
+URL/timeout, tools and delegation. Full schema, examples and validation: [config.md](config.md) "Agents
+(`agents.json`)".
+
 ### Extra flags: `--tools`, `--session-dir`, `--models`, `--resume`
 
 Shared flags of `ares run`, `ares rpc`, `ares tui` and `ares web` (values: `--flag value` or `--flag=value`):
 - `--tools <list>` — comma-separated list of registered tool names (built-in, integration and MCP names all
   accepted; whitespace around items is trimmed, duplicates are removed keeping the first occurrence). An empty
   value or an empty item (`--tools=`, `shell_exec,`) is an error (`cli.error.flagValue`, mentions `--tools`).
-  The flag restricts ONLY the primary role's tools: with `ToolsRestricted` (in-memory) the primary role gets
-  EXACTLY the listed tools in the LISTED order (not the registry order), with the wildcard disabled
+  The flag restricts ONLY the primary-capable run role's tools (the session's own role when continuing an
+  existing primary-capable session, otherwise `rt.Primary`): with `ToolsRestricted` (in-memory) that role
+  gets EXACTLY the listed tools in the LISTED order (not the registry order), with the wildcard disabled
   (`ToolsWildcard=false`). Non-builtin tools — MCP tools (`mcp_*`) and integration tools — are included ONLY
   if listed; there is no automatic inclusion of all non-builtin tools for the restricted role (unlike
   normal roles). Other roles and delegated subagents are unaffected (they keep the normal behavior:
   built-ins from their list, integration/MCP tools automatically, wildcard `"*"`). `delegate` is allowed only
   if listed: `delegate` in the list keeps delegation enabled and is not placed into the tool list (otherwise
-  the primary role gets `CanDelegate=false` and cannot delegate). `mcp_<server>_<tool>` names are accepted
+  the run role gets `CanDelegate=false` and cannot delegate). `mcp_<server>_<tool>` names are accepted
   even when the server is absent (the tool is simply absent); any other unknown name is a startup error
   `unknown tool %q in --tools` / «неизвестный инструмент %q в --tools» (`app.tools.unknown`). The filter
   is kept in the runtime (`Runtime.ToolFilter`) and re-applied after settings are reloaded
@@ -284,7 +310,7 @@ Shared flags of `ares run`, `ares rpc`, `ares tui` and `ares web` (values: `--fl
   (TUI `/model` picker, the model step of the `/settings` "Provider connection" wizard, web settings model
   list); matching rules and scope behavior are
   described in [config.md](config.md) ("Scoped model lists"). Explicit selection — `/model <arg>`, `--model`,
-  role models (`roles.json`/env) and the custom model input — is not restricted.
+  role/agent models (`agents.json`/`roles.json`/env) and the custom model input — is not restricted.
 - `ares tui --resume` (TUI only) — open session selection immediately at startup: in the fullscreen mode the
   `/sessions` picker dialog opens before the first draw (with no sessions — the same empty picker as
   `/sessions`; choosing a row opens the actions menu, and the startup session is created only unless "Use

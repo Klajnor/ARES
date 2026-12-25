@@ -65,7 +65,7 @@ func TestImmediateCommandFlags(t *testing.T) {
 	// Подсказки аргументов не Immediate.
 	s2 := NewSuggest()
 	s2.UpdateArgs("/sessions alpha", 15, func(cmd, arg string) []ArgItem {
-		return []ArgItem{{Value: "s-1", Label: "s-1 — Alpha task", Desc: "orchestrator"}}
+		return []ArgItem{{Value: "s-1", Label: "s-1 — Alpha task", Desc: "orchestrator_smart"}}
 	}, nil)
 	if !s2.Visible() {
 		t.Fatal("попап аргументов не открыт")

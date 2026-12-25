@@ -218,7 +218,11 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 	sawError := false
 	emit := func(event agent.AgentEvent) {
 		// Ошибки субагентов не отменяют отчёт об ошибке собственного прогона.
-		if event.Type == agent.EventError && (event.Role == "" || event.Role == agent.RoleName(rt.Primary)) {
+		runRole := agent.RoleName(rt.Primary)
+		if current != nil && current.Role != "" {
+			runRole = agent.RoleName(current.Role)
+		}
+		if event.Type == agent.EventError && (event.Role == "" || event.Role == runRole) {
 			sawError = true
 		}
 		if text := FormatEvent(event, lang, color); text != "" {
@@ -320,7 +324,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
 							continue
 						}
-						if found == nil || found.Role != rt.Primary {
+						if found == nil || !rt.Roles.IsPrimaryRole(found.Role) {
 							fmt.Fprintln(out, tr("tui.error", tr("tui.sessionNotFound", arg, rt.Primary)))
 							continue
 						}
@@ -977,7 +981,11 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					fmt.Fprintln(out, sanitizeText(tr("tui.image.block", name)))
 				}
 				sawError = false
-				outcome, runErr := system.Run(context.Background(), agent.RoleName(rt.Primary), prep.Input, agent.RunOptions{SessionID: current.ID, Images: images})
+				runRole := agent.RoleName(rt.Primary)
+				if current != nil && current.Role != "" {
+					runRole = agent.RoleName(current.Role)
+				}
+				outcome, runErr := system.Run(context.Background(), runRole, prep.Input, agent.RunOptions{SessionID: current.ID, Images: images})
 				if runErr != nil && !sawError {
 					// Событие error обычно уже напечатано циклом (emit); TUI продолжает работу.
 					fmt.Fprintln(errOut, paint(tr("tui.error", security.Redact(runErr.Error())), ansiRed, color))

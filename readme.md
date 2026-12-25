@@ -16,9 +16,13 @@
 Подробная документация: [docs/README.md](docs/README.md) (руководство пользователя RU/EN и справочник
 разработчика на английском).
 
-### Основа — Pi
+### Основа — Pi и OpenCode
 - Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.) — базис АРЭС: его базовые механизмы
   переписаны с нуля на Go; код Pi не используется.
+- OpenCode (https://opencode.ai, MIT) — образец для формата и UX конфигурации агентов: карта
+  `agents.<id>`, `mode` (`primary`/`subagent`/`all`), модель `provider/model#variant`,
+  системный промпт, `hidden`/`disabled`, `default_agent`, а также дух встроенных агентов `build`/`plan`;
+  формат реализован в АРЭС самостоятельно (`agents.json`), код OpenCode не используется.
 - Из Pi взяты и переписаны: единый API LLM (OpenAI-совместимый и Anthropic, SSE-стриминг, reasoning
   effort, таймауты, usage), агентный цикл с инструментами/субагентами/очередями steering/follow-up,
   параллельное выполнение инструментов и хуки вызовов/запроса/завершения хода, повторы временных ошибок
@@ -39,13 +43,15 @@
   моделей (списки статичны, свободный id вводится вручную), синтетические результаты неудачных
   инструментов при `length`/`max_tokens` с вызовами инструментов, произвольные (custom) записи дерева
   сессий и отдельные usage-записи Pi (учёт usage — в `<session>.usage.jsonl`).
-- Всё остальное в АРЭС — собственное: роли и делегирование (`roles.json`), задачи и проекты, хранилище
+- Всё остальное в АРЭС — собственное: агенты и делегирование (`agents.json`, legacy `roles.json`), задачи и проекты, хранилище
   знаний, самообновление/ветки эволюции, обновление бинарника из GitHub-релизов (`ares update`),
   интеграции, веб-интерфейс, настройка Go SDK/готовность пересборки, пробные сборки.
 
 ### Возможности
-- **Роли и оркестрация**: `orchestrator` делегирует, `worker`/`worker-very-smart` правят код, `reviewer`
-  проверяет (read-only); роли настраиваются в `roles.json`.
+- **Агенты и оркестрация**: встроенные агенты — `orchestrator_smart` (по умолчанию: планирует, делегирует,
+  эскалирует), `orchestrator` (простой), `build` (правит код и запускает проверки), `plan` (только чтение,
+  составляет план), субагенты `worker`/`reviewer`/`worker-very-smart`; агенты и их модели/thinking
+  настраиваются в `agents.json` (legacy `roles.json` поддержан).
 - **Провайдеры LLM**: OpenAI-совместимый API и Anthropic Messages API; пресеты (DeepSeek, OpenAI,
   Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama, LM Studio, custom) и свои
   провайдеры/модели из `models.json`; уровни размышлений `minimal|low|medium|high|xhigh|max`; ограничение
@@ -123,7 +129,7 @@ powershell -File scripts/release.ps1            # следующий тег ре
 | `ares sessions list\|show\|attach\|detach` | просмотр/привязка сессий (workspace, проект, задача) |
 | `ares projects add\|list\|show\|remove` | реестр проектов |
 | `ares favorites add\|remove\|list` | избранные каталоги |
-| `ares roles [--json]` | роли, модели, инструменты, делегирование |
+| `ares roles [--json]` | агенты/роли: режим, модели, инструменты, делегирование |
 | `ares setup [флаги]` / `ares setup-go` / `ares setup-src` | мастер настроек, Go SDK (`~/.ares/go`), исходники (`~/.ares/src`) |
 | `ares doctor [--json]` | диагностика; exit 1 при критичных проблемах |
 | `ares trial status\|build\|start\|rollback` | пробная сборка/запуск/откат |
@@ -139,7 +145,7 @@ powershell -File scripts/release.ps1            # следующий тег ре
 `0` отключает), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384),
 `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR`
 (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
-`ARES_PORT` (5887), `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`),
+`ARES_PORT` (5887), `ARES_HOST` (127.0.0.1), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`),
 `ARES_TOOL_EXECUTION` (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
 (`one-at-a-time`|`all`), `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`,
 `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `OPENCODE_API_KEY` (ключ
@@ -150,7 +156,7 @@ OpenCode Go — рантайм-fallback для пресета `opencode-go`, н�
 
 Настройки хранятся в SQLite-базе `~/.ares/ares.db` (переопределяется `ARES_HOME`); переменные окружения
 процесса важнее базы; старый `.env` один раз импортируется в пустую базу. Полный список переменных,
-`models.json`, `roles.json`, `mcp.json`, приоритеты и детали — в [docs/ru/config.md](docs/ru/config.md).
+`models.json`, `agents.json`, `roles.json`, `mcp.json`, приоритеты и детали — в [docs/ru/config.md](docs/ru/config.md).
 
 ### Документация
 - [docs/README.md](docs/README.md) — оглавление.
@@ -179,9 +185,13 @@ user machine (SQLite is pure Go, `modernc.org/sqlite`). It is built on the base 
 Detailed documentation: [docs/README.md](docs/README.md) (user guide RU/EN and developer reference in
 English).
 
-### Based on Pi
+### Based on Pi and OpenCode
 - Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.) is the basis of ARES: its base
   mechanisms were reimplemented from scratch in Go; no Pi code is used.
+- OpenCode (https://opencode.ai, MIT) is the inspiration for the agent configuration format and UX: the
+  `agents.<id>` map, `mode` (`primary`/`subagent`/`all`), `provider/model#variant` model syntax, system
+  prompt, `hidden`/`disabled`, `default_agent`, and the spirit of the built-in `build`/`plan` agents; the
+  format is implemented by ARES itself (`agents.json`), no OpenCode code is used.
 - Mechanisms ported from Pi: unified LLM API (OpenAI-compatible and Anthropic, SSE streaming, reasoning
   effort, timeouts, usage), agent loop with tools/subagents/steering & follow-up queues, parallel tool
   execution and tool/request/turn hooks, transient retries and overflow/`length` recovery, terminal UI
@@ -201,13 +211,15 @@ English).
   a free-form id can be typed), synthetic failed tool results for a `length`/`max_tokens` finish with tool
   calls, arbitrary (custom) session tree entries and Pi's separate usage entries (ARES keeps usage in
   `<session>.usage.jsonl`).
-- Everything else is ARES's own: roles and delegation (`roles.json`), tasks and projects, the knowledge
+- Everything else is ARES's own: agents and delegation (`agents.json`, legacy `roles.json`), tasks and projects, the knowledge
   store, self-update/evolution branches, binary self-update from GitHub releases (`ares update`),
   integrations, the web UI, Go SDK setup/rebuild readiness, trial builds.
 
 ### Features
-- **Roles and orchestration**: `orchestrator` delegates, `worker`/`worker-very-smart` edit code, `reviewer`
-  verifies (read-only); roles are configured in `roles.json`.
+- **Agents and orchestration**: built-in agents — `orchestrator_smart` (default: plans, delegates,
+  escalates), `orchestrator` (simple), `build` (edits code and runs checks), `plan` (read-only planner),
+  subagents `worker`/`reviewer`/`worker-very-smart`; agents and their model/thinking are configured in
+  `agents.json` (legacy `roles.json` supported).
 - **LLM providers**: OpenAI-compatible API and Anthropic Messages API; presets (DeepSeek, OpenAI,
   Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama, LM Studio, custom) and custom
   providers/models from `models.json`; thinking levels `minimal|low|medium|high|xhigh|max`; scoped model
@@ -283,7 +295,7 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 | `ares sessions list\|show\|attach\|detach` | view/link sessions (workspace, project, task) |
 | `ares projects add\|list\|show\|remove` | project registry |
 | `ares favorites add\|remove\|list` | favorite directories |
-| `ares roles [--json]` | roles, models, tools, delegation |
+| `ares roles [--json]` | agents/roles: mode, models, tools, delegation |
 | `ares setup [flags]` / `ares setup-go` / `ares setup-src` | settings wizard, Go SDK (`~/.ares/go`), sources (`~/.ares/src`) |
 | `ares doctor [--json]` | diagnostics; exit 1 on critical problems |
 | `ares trial status\|build\|start\|rollback` | trial build/start/rollback |
@@ -299,7 +311,7 @@ Details: [CLI and RPC](docs/en/cli-rpc.md) · [TUI](docs/en/tui.md) · [Web](doc
 disables), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS`
 (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887), `ARES_HOST`
-(127.0.0.1), `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`), `ARES_TOOL_EXECUTION`
+(127.0.0.1), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`), `ARES_TOOL_EXECUTION`
 (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE` (`one-at-a-time`|`all`),
 `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`, `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`,
 `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `OPENCODE_API_KEY` (OpenCode Go key — runtime fallback for the `opencode-go` preset, not saved to the DB),
@@ -308,8 +320,8 @@ offered model lists), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the T
 `ARES_UPDATE_API_URL` (GitHub API base for update checks).
 
 Settings live in the SQLite DB `~/.ares/ares.db` (overridden by `ARES_HOME`); process env overrides the
-DB; a legacy `.env` is imported once into an empty DB. Full variable list, `models.json`, `roles.json`,
-`mcp.json`, precedence and details: [docs/en/config.md](docs/en/config.md).
+DB; a legacy `.env` is imported once into an empty DB. Full variable list, `models.json`, `agents.json`,
+`roles.json`, `mcp.json`, precedence and details: [docs/en/config.md](docs/en/config.md).
 
 ### Documentation
 - [docs/README.md](docs/README.md) — documentation index.
@@ -322,4 +334,5 @@ DB; a legacy `.env` is imported once into an empty DB. Full variable list, `mode
 
 ### License
 MIT — see the `LICENSE` file. ARES is based on Pi (https://github.com/earendil-works/pi), also MIT,
-© 2026 Earendil Inc.
+© 2026 Earendil Inc.; the agent configuration format/UX is inspired by OpenCode (https://opencode.ai,
+MIT) — no Pi or OpenCode code is used.

@@ -1,10 +1,13 @@
-// Package roles — конфигурируемые роли агента ARES: встроенные дефолты, загрузка roles.json,
-// слияние с дефолтами, валидация тулов/делегирования, выбор провайдера/модели/endpoint/ключа по роли.
+// Package roles — конфигурируемые агенты/роли ARES: встроенные агенты (orchestrator_smart,
+// orchestrator, build, plan, worker, reviewer, worker-very-smart), загрузка agents.json и legacy
+// roles.json, слияние с дефолтами, валидация тулов/делегирования, выбор провайдера/модели/endpoint/ключа.
 package roles
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +16,7 @@ import (
 
 	"ares/internal/config"
 	"ares/internal/i18n"
+	"ares/internal/providers"
 	"ares/internal/tools"
 )
 
@@ -22,8 +26,24 @@ const DelegateToolName = "delegate"
 // WildcardTools — "*" в списке tools: все зарегистрированные тулы, кроме delegate.
 const WildcardTools = "*"
 
+// Режимы агента (agents.json mode).
+const (
+	ModePrimary  = "primary"
+	ModeSubagent = "subagent"
+	ModeAll      = "all"
+)
+
+// ValidMode сообщает, что режим агента поддерживается (пусто — допустимо только для legacy).
+func ValidMode(mode string) bool {
+	switch mode {
+	case ModePrimary, ModeSubagent, ModeAll:
+		return true
+	}
+	return false
+}
+
 // DefaultAnthropicBaseURL и DefaultAnthropicModel — дефолты для провайдера anthropic,
-// если base_url/model не заданы явно (env/roles.json).
+// если base_url/model не заданы явно (env/agents.json/roles.json).
 const (
 	DefaultAnthropicBaseURL = "https://api.anthropic.com"
 	DefaultAnthropicModel   = "claude-sonnet-4-5"
@@ -65,21 +85,23 @@ var BuiltinToolNames = map[string]bool{
 	"delegate":          true,
 }
 
-// RoleConfig — итоговая конфигурация роли (после слияния файла, env и дефолтов).
+// RoleConfig — итоговая конфигурация агента/роли (после слияния файлов, env и дефолтов).
 type RoleConfig struct {
 	Name            string
 	Description     string
+	Mode            string // primary | subagent | all
+	Hidden          bool   // скрыт из пикеров/списков субагентов, но запускаем по имени
 	Provider        string
 	Model           string
 	BaseURL         string
 	APIKey          string
-	APIKeyEnv       string // имя env-переменной с ключом из roles.json (если задано)
+	APIKeyEnv       string // имя env-переменной с ключом из конфига (если задано)
 	ReasoningEffort string // minimal|low|medium|high|xhigh|max|"" (не задан)
 	LLMTimeout      int    // таймаут LLM-запроса, секунды (роль → global → 120)
 	SystemPrompt    string // пользовательский промпт; "" = встроенный дефолт
 	Tools           []string
 	ToolsWildcard   bool
-	// ToolsRestricted — in-memory признак CLI --tools (не из roles.json): ToolsForRole возвращает
+	// ToolsRestricted — in-memory признак CLI --tools (не из файла): ToolsForRole возвращает
 	// только перечисленные в Tools инструменты в их порядке, без автодобавления не-встроенных.
 	ToolsRestricted bool
 	CanDelegate     bool
@@ -88,17 +110,17 @@ type RoleConfig struct {
 	Builtin         bool
 }
 
-// Config — итоговая конфигурация ролей.
+// Config — итоговая конфигурация агентов/ролей.
 type Config struct {
 	Primary            string
 	MaxDelegationDepth int
 	Roles              map[string]*RoleConfig
 	Order              []string
-	// Source — путь к загруженному roles.json; "" = используются только встроенные дефолты.
+	// Source — путь к загруженному agents.json, иначе roles.json; "" = только встроенные дефолты.
 	Source string
 }
 
-// Role возвращает конфигурацию роли или nil.
+// Role возвращает конфигурацию роли/агента или nil.
 func (c *Config) Role(name string) *RoleConfig {
 	if c == nil {
 		return nil
@@ -114,12 +136,44 @@ func (c *Config) RoleNames() []string {
 	return append([]string(nil), c.Order...)
 }
 
-// PrimaryRole возвращает конфигурацию основной роли.
+// PrimaryRole возвращает конфигурацию основной роли/агента.
 func (c *Config) PrimaryRole() *RoleConfig {
 	if c == nil {
 		return nil
 	}
 	return c.Roles[c.Primary]
+}
+
+// IsPrimaryRole сообщает, что роль существует и может быть основной (mode primary|all).
+// Hidden не мешает: скрытость влияет только на пикеры; subagent-only роли не подходят.
+func (c *Config) IsPrimaryRole(name string) bool {
+	if c == nil {
+		return false
+	}
+	rc := c.Roles[name]
+	if rc == nil {
+		return false
+	}
+	return rc.Mode == ModePrimary || rc.Mode == ModeAll
+}
+
+// PrimaryAgents возвращает упорядоченный список агентов, доступных как основной
+// (mode primary|all, не hidden) — для будущего переключателя /agent.
+func (c *Config) PrimaryAgents() []*RoleConfig {
+	if c == nil {
+		return nil
+	}
+	out := make([]*RoleConfig, 0, len(c.Order))
+	for _, name := range c.Order {
+		rc := c.Roles[name]
+		if rc == nil || rc.Hidden {
+			continue
+		}
+		if rc.Mode == ModePrimary || rc.Mode == ModeAll {
+			out = append(out, rc)
+		}
+	}
+	return out
 }
 
 // ToolNames возвращает имена инструментов из списка.
@@ -194,29 +248,58 @@ type builtinDef struct {
 	name          string
 	description   string // English (default)
 	descriptionRU string
+	mode          string
 	tools         []string
 	canDelegate   bool
 	delegateTo    []string
 	prompt        func(c *Config, role string, opts PromptOptions) string
 }
 
-var builtinOrder = []string{"orchestrator", "worker", "reviewer", "worker-very-smart"}
+var builtinOrder = []string{"orchestrator_smart", "orchestrator", "build", "plan", "worker", "reviewer", "worker-very-smart"}
 
 func builtinDefs() map[string]builtinDef {
 	return map[string]builtinDef{
-		"orchestrator": {
-			name:          "orchestrator",
-			description:   "Main agent: plans and coordinates work, does not edit files",
-			descriptionRU: "Главный агент: планирует и координирует работу, не редактирует файлы",
+		"orchestrator_smart": {
+			name:          "orchestrator_smart",
+			description:   "Smart orchestrator: plans, delegates and escalates to worker-very-smart",
+			descriptionRU: "Умный оркестратор: планирует, делегирует и эскалирует на worker-very-smart",
+			mode:          ModePrimary,
 			tools:         orchestratorTools,
 			canDelegate:   true,
 			delegateTo:    []string{"worker", "reviewer", "worker-very-smart"},
 			prompt:        orchestratorPrompt,
 		},
+		"orchestrator": {
+			name:          "orchestrator",
+			description:   "Simple orchestrator: plans and delegates to worker and reviewer",
+			descriptionRU: "Простой оркестратор: планирует и делегирует worker и reviewer",
+			mode:          ModePrimary,
+			tools:         orchestratorTools,
+			canDelegate:   true,
+			delegateTo:    []string{"worker", "reviewer"},
+			prompt:        simpleOrchestratorPrompt,
+		},
+		"build": {
+			name:          "build",
+			description:   "Coding agent: edits code and runs commands",
+			descriptionRU: "Агент разработки: меняет код и запускает команды",
+			mode:          ModePrimary,
+			tools:         workerTools,
+			prompt:        buildPrompt,
+		},
+		"plan": {
+			name:          "plan",
+			description:   "Read-only planner: studies the task and produces a step-by-step plan",
+			descriptionRU: "Планировщик только для чтения: изучает задачу и составляет пошаговый план",
+			mode:          ModePrimary,
+			tools:         reviewerTools,
+			prompt:        planPrompt,
+		},
 		"worker": {
 			name:          "worker",
 			description:   "Executor: implements the assigned task and runs checks",
 			descriptionRU: "Исполнитель: реализует порученную задачу и запускает проверки",
+			mode:          ModeSubagent,
 			tools:         workerTools,
 			prompt:        workerPrompt,
 		},
@@ -224,6 +307,7 @@ func builtinDefs() map[string]builtinDef {
 			name:          "reviewer",
 			description:   "Critic: reviews changes without modifying the repository",
 			descriptionRU: "Критик: проверяет изменения, не меняя репозиторий",
+			mode:          ModeSubagent,
 			tools:         reviewerTools,
 			prompt:        reviewerPrompt,
 		},
@@ -231,16 +315,19 @@ func builtinDefs() map[string]builtinDef {
 			name:          "worker-very-smart",
 			description:   "Stronger executor for tasks not accepted after worker",
 			descriptionRU: "Усиленный исполнитель для задач, не прошедших приёмку после worker",
+			mode:          ModeSubagent,
 			tools:         workerTools,
 			prompt:        verySmartPrompt,
 		},
 	}
 }
 
-// ---------- загрузка roles.json ----------
+// ---------- загрузка roles.json (legacy) ----------
 
 type fileRole struct {
 	Description     *string   `json:"description"`
+	Mode            *string   `json:"mode"`
+	Hidden          *bool     `json:"hidden"`
 	Provider        *string   `json:"provider"`
 	Model           *string   `json:"model"`
 	BaseURL         *string   `json:"base_url"`
@@ -259,6 +346,53 @@ type fileConfig struct {
 	MaxDelegationDepth *int                `json:"max_delegation_depth"`
 	ReplaceDefaults    bool                `json:"replace_defaults"`
 	Roles              map[string]fileRole `json:"roles"`
+}
+
+// ---------- загрузка agents.json ----------
+
+type fileAgent struct {
+	Description *string         `json:"description"`
+	Mode        *string         `json:"mode"`
+	Model       json.RawMessage `json:"model"`
+	Thinking    *string         `json:"thinking"`
+	System      *string         `json:"system"`
+	Tools       *[]string       `json:"tools"`
+	CanDelegate *bool           `json:"can_delegate"`
+	DelegateTo  *[]string       `json:"delegate_to"`
+	MaxSteps    *int            `json:"max_steps"`
+	Steps       *int            `json:"steps"`
+	Provider    *string         `json:"provider"`
+	BaseURL     *string         `json:"base_url"`
+	APIKeyEnv   *string         `json:"api_key_env"`
+	Hidden      *bool           `json:"hidden"`
+	Disabled    *bool           `json:"disabled"`
+}
+
+type agentsFileConfig struct {
+	DefaultAgent *string              `json:"default_agent"`
+	Agents       map[string]fileAgent `json:"agents"`
+}
+
+type modelFileObject struct {
+	Preset   *string `json:"preset"`
+	Model    *string `json:"model"`
+	Thinking *string `json:"thinking"`
+}
+
+func decodeStrictJSON(data []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("unexpected trailing JSON")
+		}
+		return err
+	}
+	return nil
 }
 
 // findRolesFile ищет файл ролей: ARES_ROLES_FILE (обязан существовать; относительный путь — от каталога настроек)
@@ -290,8 +424,37 @@ func findRolesFile(cfg *config.Config, settingsDir string, env map[string]string
 	return "", nil
 }
 
-// Load загружает конфигурацию ролей: встроенные дефолты + (если есть) roles.json + env-переопределения.
-// settingsDir — каталог настроек (обычно ~/.ares), от него ищется roles.json.
+// findAgentsFile ищет agents.json: ARES_AGENTS_FILE (обязан существовать; относительный путь — от
+// каталога настроек) → <settingsDir>/agents.json → <dataDir>/agents.json. "" = файла нет.
+func findAgentsFile(cfg *config.Config, settingsDir string, env map[string]string) (string, error) {
+	if raw := strings.TrimSpace(env["ARES_AGENTS_FILE"]); raw != "" {
+		path := raw
+		if !filepath.IsAbs(path) && strings.TrimSpace(settingsDir) != "" {
+			path = filepath.Join(settingsDir, path)
+		}
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			return "", errors.New(i18n.T(i18n.FromEnv(env), "roles.error.agentsFileMissing", raw, path))
+		}
+		return path, nil
+	}
+	candidates := []string{}
+	if strings.TrimSpace(settingsDir) != "" {
+		candidates = append(candidates, filepath.Join(settingsDir, "agents.json"))
+	}
+	if cfg != nil && strings.TrimSpace(cfg.DataDir) != "" {
+		candidates = append(candidates, filepath.Join(cfg.DataDir, "agents.json"))
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate, nil
+		}
+	}
+	return "", nil
+}
+
+// Load загружает конфигурацию агентов/ролей: встроенные дефолты + agents.json (если есть) +
+// legacy roles.json (если есть) + env-переопределения. settingsDir — каталог настроек (обычно ~/.ares).
 // availableTools — имена всех зарегистрированных тулов (встроенные + интеграционные) для валидации tools.
 func Load(cfg *config.Config, settingsDir string, env map[string]string, availableTools []string) (*Config, error) {
 	if env == nil {
@@ -301,9 +464,25 @@ func Load(cfg *config.Config, settingsDir string, env map[string]string, availab
 	if cfg == nil {
 		return nil, errors.New(i18n.T(lang, "roles.error.noConfig"))
 	}
+	agentsPath, err := findAgentsFile(cfg, settingsDir, env)
+	if err != nil {
+		return nil, err
+	}
 	path, err := findRolesFile(cfg, settingsDir, env)
 	if err != nil {
 		return nil, err
+	}
+	var rawAgents *agentsFileConfig
+	if agentsPath != "" {
+		data, err := os.ReadFile(agentsPath)
+		if err != nil {
+			return nil, errors.New(i18n.T(lang, "roles.error.agentsRead", agentsPath, err))
+		}
+		var parsed agentsFileConfig
+		if err := decodeStrictJSON(data, &parsed); err != nil {
+			return nil, errors.New(i18n.T(lang, "roles.error.agentsJSON", agentsPath, err))
+		}
+		rawAgents = &parsed
 	}
 	var raw *fileConfig
 	if path != "" {
@@ -321,16 +500,370 @@ func Load(cfg *config.Config, settingsDir string, env map[string]string, availab
 	for _, name := range availableTools {
 		available[name] = true
 	}
-	result, err := buildConfig(cfg, env, raw, available, path != "")
+	presets, err := providers.Load(settingsDir)
+	if err != nil {
+		presets = providers.Presets()
+	}
+	result, err := buildConfig(cfg, env, raw, rawAgents, available, path != "" || agentsPath != "", presets)
 	if err != nil {
 		return nil, err
 	}
 	result.Source = path
+	if agentsPath != "" {
+		result.Source = agentsPath
+	}
 	return result, nil
 }
 
-func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, available map[string]bool, hasFile bool) (*Config, error) {
+// ---------- разбор model-спецификации agents.json ----------
+
+type modelSelection struct {
+	present   bool
+	presetID  string
+	model     string
+	effort    string
+	hasEffort bool
+}
+
+func parseModelString(raw, agent, lang string) (modelSelection, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return modelSelection{}, errors.New(i18n.T(lang, "roles.error.modelSpec", agent))
+	}
+	sel := modelSelection{present: true}
+	if i := strings.LastIndex(s, "#"); i >= 0 {
+		effort := strings.ToLower(strings.TrimSpace(s[i+1:]))
+		if effort == "" || !config.ValidReasoningEffort(effort) {
+			return modelSelection{}, errors.New(i18n.T(lang, "roles.error.agentThinking", agent, s[i+1:]))
+		}
+		sel.effort, sel.hasEffort = effort, true
+		s = strings.TrimSpace(s[:i])
+	}
+	if s == "" {
+		return modelSelection{}, errors.New(i18n.T(lang, "roles.error.modelSpec", agent))
+	}
+	if i := strings.Index(s, "/"); i >= 0 {
+		preset := strings.TrimSpace(s[:i])
+		model := strings.TrimSpace(s[i+1:])
+		if preset == "" || model == "" {
+			return modelSelection{}, errors.New(i18n.T(lang, "roles.error.modelSpec", agent))
+		}
+		sel.presetID, sel.model = preset, model
+		return sel, nil
+	}
+	sel.model = s
+	return sel, nil
+}
+
+func parseAgentModel(raw json.RawMessage, agent, lang string) (modelSelection, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return modelSelection{}, nil
+	}
+	switch trimmed[0] {
+	case '"':
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return modelSelection{}, errors.New(i18n.T(lang, "roles.error.modelSpec", agent))
+		}
+		return parseModelString(s, agent, lang)
+	case '{':
+		var obj modelFileObject
+		if err := decodeStrictJSON(trimmed, &obj); err != nil {
+			return modelSelection{}, errors.New(i18n.T(lang, "roles.error.modelObject", agent, err))
+		}
+		if obj.Model == nil || strings.TrimSpace(*obj.Model) == "" {
+			return modelSelection{}, errors.New(i18n.T(lang, "roles.error.modelSpec", agent))
+		}
+		sel := modelSelection{present: true, model: strings.TrimSpace(*obj.Model)}
+		if obj.Preset != nil && strings.TrimSpace(*obj.Preset) != "" {
+			sel.presetID = strings.TrimSpace(*obj.Preset)
+		}
+		if obj.Thinking != nil {
+			effort := strings.ToLower(strings.TrimSpace(*obj.Thinking))
+			if effort != "" && !config.ValidReasoningEffort(effort) {
+				return modelSelection{}, errors.New(i18n.T(lang, "roles.error.agentThinking", agent, *obj.Thinking))
+			}
+			sel.effort, sel.hasEffort = effort, effort != ""
+		}
+		return sel, nil
+	default:
+		return modelSelection{}, errors.New(i18n.T(lang, "roles.error.modelSpec", agent))
+	}
+}
+
+func findPreset(list []providers.Provider, id string) (providers.Provider, bool) {
+	for _, preset := range list {
+		if strings.EqualFold(preset.ID, strings.TrimSpace(id)) {
+			return preset, true
+		}
+	}
+	return providers.Provider{}, false
+}
+
+func presetIDs(list []providers.Provider) string {
+	ids := make([]string, 0, len(list))
+	for _, preset := range list {
+		ids = append(ids, preset.ID)
+	}
+	return strings.Join(ids, ", ")
+}
+
+// applyModelSelection задаёт модель и (если preset указан) provider/base URL из пресета.
+// Явные поля provider/base_url/thinking применяются вызывающим кодом после этого.
+func applyModelSelection(rc *RoleConfig, sel modelSelection, presets []providers.Provider, lang string) error {
+	if !sel.present {
+		return nil
+	}
+	rc.Model = sel.model
+	if sel.presetID != "" {
+		preset, ok := findPreset(presets, sel.presetID)
+		if !ok {
+			return errors.New(i18n.T(lang, "roles.error.presetNotFound", rc.Name, sel.presetID, presetIDs(presets)))
+		}
+		if preset.API != "" {
+			rc.Provider = preset.API
+		}
+		if preset.BaseURL != "" {
+			rc.BaseURL = preset.BaseURL
+		}
+	}
+	if sel.hasEffort {
+		rc.ReasoningEffort = sel.effort
+	}
+	return nil
+}
+
+func applyTools(rc *RoleConfig, raw []string, lang string) error {
+	list := append([]string(nil), raw...)
+	wildcard := false
+	for _, toolName := range list {
+		switch {
+		case toolName == WildcardTools:
+			wildcard = true
+		case toolName == DelegateToolName:
+			return errors.New(i18n.T(lang, "roles.error.delegateInTools", rc.Name, DelegateToolName))
+		case strings.TrimSpace(toolName) == "":
+			return errors.New(i18n.T(lang, "roles.error.emptyTool", rc.Name))
+		}
+	}
+	rc.Tools = list
+	rc.ToolsWildcard = wildcard
+	return nil
+}
+
+// agentFieldMask — какие поля явно задал agents.json (они имеют приоритет над legacy roles.json).
+type agentFieldMask struct {
+	description bool
+	mode        bool
+	hidden      bool
+	provider    bool
+	model       bool
+	baseURL     bool
+	apiKeyEnv   bool
+	effort      bool
+	system      bool
+	tools       bool
+	canDelegate bool
+	delegateTo  bool
+	maxSteps    bool
+}
+
+// applyFileAgent применяет поля записи agents.json к RoleConfig (модель резолвится по пресетам)
+// и отмечает явно заданные поля в mask.
+func applyFileAgent(rc *RoleConfig, fa fileAgent, presets []providers.Provider, lang string, mask *agentFieldMask) error {
+	if mask == nil {
+		mask = &agentFieldMask{}
+	}
+	sel, err := parseAgentModel(fa.Model, rc.Name, lang)
+	if err != nil {
+		return err
+	}
+	if sel.present {
+		mask.model = true
+	}
+	if err := applyModelSelection(rc, sel, presets, lang); err != nil {
+		return err
+	}
+	if sel.hasEffort {
+		mask.effort = true
+	}
+	if sel.presetID != "" {
+		mask.provider = true
+		if rc.BaseURL != "" {
+			mask.baseURL = true
+		}
+	}
+	if fa.Provider != nil {
+		rc.Provider = strings.TrimSpace(*fa.Provider)
+		mask.provider = true
+		if fa.BaseURL == nil {
+			// Явный provider без base_url: сбрасываем preset-derived URL, чтобы применился
+			// дефолт провайдера (а не URL пресета модели).
+			rc.BaseURL = ""
+			mask.baseURL = false
+		}
+	}
+	if fa.BaseURL != nil {
+		rc.BaseURL = strings.TrimSpace(*fa.BaseURL)
+		mask.baseURL = true
+	}
+	if fa.Thinking != nil {
+		effort := strings.ToLower(strings.TrimSpace(*fa.Thinking))
+		if effort != "" && !config.ValidReasoningEffort(effort) {
+			return errors.New(i18n.T(lang, "roles.error.agentThinking", rc.Name, *fa.Thinking))
+		}
+		rc.ReasoningEffort = effort
+		mask.effort = true
+	}
+	if fa.Description != nil {
+		rc.Description = strings.TrimSpace(*fa.Description)
+		mask.description = true
+	}
+	if fa.Mode != nil {
+		mode := strings.ToLower(strings.TrimSpace(*fa.Mode))
+		if !ValidMode(mode) {
+			return errors.New(i18n.T(lang, "roles.error.agentMode", rc.Name, *fa.Mode))
+		}
+		rc.Mode = mode
+		mask.mode = true
+	}
+	if fa.System != nil {
+		rc.SystemPrompt = *fa.System
+		mask.system = true
+	}
+	if fa.Tools != nil {
+		if err := applyTools(rc, *fa.Tools, lang); err != nil {
+			return err
+		}
+		mask.tools = true
+	}
+	if fa.APIKeyEnv != nil {
+		rc.APIKeyEnv = strings.TrimSpace(*fa.APIKeyEnv)
+		mask.apiKeyEnv = true
+	}
+	if fa.CanDelegate != nil {
+		rc.CanDelegate = *fa.CanDelegate
+		mask.canDelegate = true
+	}
+	if fa.DelegateTo != nil {
+		explicit := make([]string, len(*fa.DelegateTo))
+		copy(explicit, *fa.DelegateTo)
+		rc.DelegateTo = explicit
+		mask.delegateTo = true
+	}
+	steps := fa.MaxSteps
+	if steps == nil {
+		steps = fa.Steps
+	}
+	if steps != nil {
+		if *steps < 1 {
+			return errors.New(i18n.T(lang, "roles.error.maxSteps", rc.Name))
+		}
+		rc.MaxSteps = *steps
+		mask.maxSteps = true
+	}
+	if fa.Hidden != nil {
+		rc.Hidden = *fa.Hidden
+		mask.hidden = true
+	}
+	return nil
+}
+
+// applyLegacyRole применяет запись legacy roles.json к RoleConfig (model — обычное имя без пресетов).
+// mask != nil ограничивает применение полями, которые agents.json явно не задавал.
+func applyLegacyRole(rc *RoleConfig, fr fileRole, mask *agentFieldMask, lang string) error {
+	set := func(flag bool) bool {
+		return mask == nil || !flag
+	}
+	if fr.Description != nil && set(mask != nil && mask.description) {
+		rc.Description = strings.TrimSpace(*fr.Description)
+	}
+	if fr.Mode != nil && set(mask != nil && mask.mode) {
+		mode := strings.ToLower(strings.TrimSpace(*fr.Mode))
+		if !ValidMode(mode) {
+			return errors.New(i18n.T(lang, "roles.error.agentMode", rc.Name, *fr.Mode))
+		}
+		rc.Mode = mode
+	}
+	if fr.Hidden != nil && set(mask != nil && mask.hidden) {
+		rc.Hidden = *fr.Hidden
+	}
+	if fr.Provider != nil && set(mask != nil && mask.provider) {
+		rc.Provider = *fr.Provider
+	}
+	if fr.Model != nil && set(mask != nil && mask.model) {
+		rc.Model = strings.TrimSpace(*fr.Model)
+	}
+	if fr.BaseURL != nil && set(mask != nil && mask.baseURL) {
+		rc.BaseURL = strings.TrimSpace(*fr.BaseURL)
+	}
+	if fr.APIKeyEnv != nil && set(mask != nil && mask.apiKeyEnv) {
+		rc.APIKeyEnv = strings.TrimSpace(*fr.APIKeyEnv)
+	}
+	if fr.ReasoningEffort != nil && set(mask != nil && mask.effort) {
+		rc.ReasoningEffort = *fr.ReasoningEffort
+	}
+	if fr.LLMTimeout != nil {
+		if *fr.LLMTimeout <= 0 {
+			return errors.New(i18n.T(lang, "roles.error.llmTimeout", rc.Name))
+		}
+		rc.LLMTimeout = *fr.LLMTimeout
+	}
+	if fr.SystemPrompt != nil && set(mask != nil && mask.system) {
+		rc.SystemPrompt = *fr.SystemPrompt
+	}
+	if fr.Tools != nil && set(mask != nil && mask.tools) {
+		if err := applyTools(rc, *fr.Tools, lang); err != nil {
+			return err
+		}
+	}
+	if fr.CanDelegate != nil && set(mask != nil && mask.canDelegate) {
+		rc.CanDelegate = *fr.CanDelegate
+	}
+	if fr.DelegateTo != nil && set(mask != nil && mask.delegateTo) {
+		// Явный список (в т.ч. пустой []) сохраняем как есть: [] = «никому нельзя».
+		explicit := make([]string, len(*fr.DelegateTo))
+		copy(explicit, *fr.DelegateTo)
+		rc.DelegateTo = explicit
+	}
+	if fr.MaxSteps != nil && set(mask != nil && mask.maxSteps) {
+		if *fr.MaxSteps < 1 {
+			return errors.New(i18n.T(lang, "roles.error.maxSteps", rc.Name))
+		}
+		rc.MaxSteps = *fr.MaxSteps
+	}
+	return nil
+}
+
+func removeOrder(order []string, name string) []string {
+	out := order[:0]
+	for _, item := range order {
+		if item != name {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func copyStrings(list []string) []string {
+	if list == nil {
+		return nil
+	}
+	return append([]string(nil), list...)
+}
+
+// buildConfig собирает итоговую конфигурацию.
+// Приоритет полей: env-переопределения роли > agents.json > legacy roles.json > встроенные дефолты.
+// Набор агентов:
+//   - agents.json есть: встроенные агенты + агенты из agents.json; disabled: true удаляет агента
+//     (встроенного или кастомного) из конфигурации; legacy roles.json может переопределять поля
+//     только уже существующих (встроенных) агентов и не добавляет новых;
+//   - agents.json нет: прежняя семантика roles.json (включая replace_defaults: true).
+func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, rawAgents *agentsFileConfig, available map[string]bool, hasFile bool, presets []providers.Provider) (*Config, error) {
 	lang := i18n.FromEnv(env)
+	hasAgents := rawAgents != nil
+	hasRoles := raw != nil
 	if rawEnv := strings.TrimSpace(env["ARES_LLM_TIMEOUT"]); rawEnv != "" {
 		n, err := strconv.Atoi(rawEnv)
 		if err != nil || n <= 0 {
@@ -343,52 +876,107 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, ava
 	}
 	defs := builtinDefs()
 	out := &Config{
-		Primary:            string(config.RoleOrchestrator),
+		Primary:            string(config.RoleOrchestratorSmart),
 		MaxDelegationDepth: 1,
 		Roles:              map[string]*RoleConfig{},
 	}
 	replace := false
-	if raw != nil {
+	if !hasAgents && hasRoles {
 		replace = raw.ReplaceDefaults
+		if replace && (raw.Primary == nil || strings.TrimSpace(*raw.Primary) == "") {
+			return nil, errors.New(i18n.T(lang, "roles.error.replacePrimary"))
+		}
+	}
+	if hasRoles {
 		if raw.MaxDelegationDepth != nil {
 			if *raw.MaxDelegationDepth < 0 {
 				return nil, errors.New(i18n.T(lang, "roles.error.maxDepth"))
 			}
 			out.MaxDelegationDepth = *raw.MaxDelegationDepth
 		}
-		if raw.Primary != nil {
+		if raw.Primary != nil && strings.TrimSpace(*raw.Primary) != "" {
 			out.Primary = strings.TrimSpace(*raw.Primary)
 		}
 	}
 
 	order := []string{}
+	addBuiltin := func(name string) {
+		def := defs[name]
+		description := def.description
+		if lang == i18n.LangRU {
+			description = def.descriptionRU
+		}
+		mode := def.mode
+		if mode == "" {
+			mode = ModePrimary
+		}
+		out.Roles[name] = &RoleConfig{
+			Name:        name,
+			Description: description,
+			Mode:        mode,
+			Tools:       append([]string(nil), def.tools...),
+			CanDelegate: def.canDelegate,
+			DelegateTo:  copyStrings(def.delegateTo),
+			MaxSteps:    cfg.MaxSteps,
+			LLMTimeout:  defaultLLMTimeout,
+			Builtin:     true,
+		}
+		order = append(order, name)
+	}
 	if !replace {
 		for _, name := range builtinOrder {
-			def := defs[name]
-			description := def.description
-			if lang == i18n.LangRU {
-				description = def.descriptionRU
-			}
-			out.Roles[name] = &RoleConfig{
-				Name:        name,
-				Description: description,
-				Tools:       append([]string(nil), def.tools...),
-				CanDelegate: def.canDelegate,
-				DelegateTo:  append([]string(nil), def.delegateTo...),
-				MaxSteps:    cfg.MaxSteps,
-				LLMTimeout:  defaultLLMTimeout,
-				Builtin:     true,
-			}
-			order = append(order, name)
+			addBuiltin(name)
 		}
-	} else {
-		if raw == nil || raw.Primary == nil || strings.TrimSpace(*raw.Primary) == "" {
-			return nil, errors.New(i18n.T(lang, "roles.error.replacePrimary"))
-		}
-		out.Primary = strings.TrimSpace(*raw.Primary)
 	}
 
-	if raw != nil {
+	// agents.json: набор агентов (встроенные + файл, disabled удаляет). Явно заданные поля
+	// запоминаются в mask — они имеют приоритет над legacy roles.json.
+	disabled := map[string]bool{}
+	masks := map[string]*agentFieldMask{}
+	if hasAgents {
+		names := make([]string, 0, len(rawAgents.Agents))
+		for name := range rawAgents.Agents {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if strings.TrimSpace(name) == "" || strings.ContainsAny(name, " \t\r\n/\\") {
+				return nil, errors.New(i18n.T(lang, "roles.error.agentName", name))
+			}
+			fa := rawAgents.Agents[name]
+			if fa.Disabled != nil && *fa.Disabled {
+				disabled[name] = true
+				if _, exists := out.Roles[name]; exists {
+					delete(out.Roles, name)
+					order = removeOrder(order, name)
+				}
+				continue
+			}
+			rc, exists := out.Roles[name]
+			if !exists {
+				if fa.System == nil || strings.TrimSpace(*fa.System) == "" {
+					return nil, errors.New(i18n.T(lang, "roles.error.agentSystem", name))
+				}
+				if fa.Tools == nil {
+					return nil, errors.New(i18n.T(lang, "roles.error.agentTools", name))
+				}
+				rc = &RoleConfig{Name: name, Mode: ModePrimary, MaxSteps: cfg.MaxSteps, LLMTimeout: defaultLLMTimeout}
+				out.Roles[name] = rc
+				order = append(order, name)
+			}
+			mask := &agentFieldMask{}
+			if err := applyFileAgent(rc, fa, presets, lang, mask); err != nil {
+				return nil, err
+			}
+			masks[name] = mask
+			rc.Builtin = defs[name].name == name
+		}
+	}
+
+	// legacy roles.json: per-field precedence env > agents.json > roles.json > builtin.
+	// При наличии agents.json roles.json применяется последним только к существующим агентам
+	// и только к полям, которые agents.json явно не задавал (новые имена игнорируются).
+	if hasRoles {
 		names := make([]string, 0, len(raw.Roles))
 		for name := range raw.Roles {
 			names = append(names, name)
@@ -399,6 +987,19 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, ava
 				return nil, errors.New(i18n.T(lang, "roles.error.roleName", name))
 			}
 			fr := raw.Roles[name]
+			if hasAgents {
+				if disabled[name] {
+					continue
+				}
+				rc, exists := out.Roles[name]
+				if !exists {
+					continue
+				}
+				if err := applyLegacyRole(rc, fr, masks[name], lang); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			rc, exists := out.Roles[name]
 			if !exists {
 				if fr.SystemPrompt == nil || strings.TrimSpace(*fr.SystemPrompt) == "" {
@@ -407,81 +1008,39 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, ava
 				if fr.Tools == nil {
 					return nil, errors.New(i18n.T(lang, "roles.error.newTools", name))
 				}
-				rc = &RoleConfig{Name: name, MaxSteps: cfg.MaxSteps, LLMTimeout: defaultLLMTimeout}
+				rc = &RoleConfig{Name: name, Mode: ModePrimary, MaxSteps: cfg.MaxSteps, LLMTimeout: defaultLLMTimeout}
 				out.Roles[name] = rc
 				order = append(order, name)
 			}
-			if fr.Description != nil {
-				rc.Description = strings.TrimSpace(*fr.Description)
-			}
-			if fr.Provider != nil {
-				rc.Provider = *fr.Provider
-			}
-			if fr.Model != nil {
-				rc.Model = strings.TrimSpace(*fr.Model)
-			}
-			if fr.BaseURL != nil {
-				rc.BaseURL = strings.TrimSpace(*fr.BaseURL)
-			}
-			if fr.APIKeyEnv != nil {
-				rc.APIKeyEnv = strings.TrimSpace(*fr.APIKeyEnv)
-			}
-			if fr.ReasoningEffort != nil {
-				rc.ReasoningEffort = *fr.ReasoningEffort
-			}
-			if fr.LLMTimeout != nil {
-				if *fr.LLMTimeout <= 0 {
-					return nil, errors.New(i18n.T(lang, "roles.error.llmTimeout", name))
-				}
-				rc.LLMTimeout = *fr.LLMTimeout
-			}
-			if fr.SystemPrompt != nil {
-				rc.SystemPrompt = *fr.SystemPrompt
-			}
-			if fr.Tools != nil {
-				list := append([]string(nil), (*fr.Tools)...)
-				wildcard := false
-				for _, toolName := range list {
-					switch {
-					case toolName == WildcardTools:
-						wildcard = true
-					case toolName == DelegateToolName:
-						return nil, errors.New(i18n.T(lang, "roles.error.delegateInTools", name, DelegateToolName))
-					case strings.TrimSpace(toolName) == "":
-						return nil, errors.New(i18n.T(lang, "roles.error.emptyTool", name))
-					}
-				}
-				rc.Tools = list
-				rc.ToolsWildcard = wildcard
-			}
-			if fr.CanDelegate != nil {
-				rc.CanDelegate = *fr.CanDelegate
-			}
-			if fr.DelegateTo != nil {
-				// Явный список (в т.ч. пустой []) сохраняем как есть: [] = «никому нельзя».
-				explicit := make([]string, len(*fr.DelegateTo))
-				copy(explicit, *fr.DelegateTo)
-				rc.DelegateTo = explicit
-			}
-			if fr.MaxSteps != nil {
-				if *fr.MaxSteps < 1 {
-					return nil, errors.New(i18n.T(lang, "roles.error.maxSteps", name))
-				}
-				rc.MaxSteps = *fr.MaxSteps
+			if err := applyLegacyRole(rc, fr, nil, lang); err != nil {
+				return nil, err
 			}
 		}
 	}
 
-	// delegate_to по умолчанию (nil — поле не задано): все остальные роли.
-	// У встроенных ролей дефолт уже проставлен (orchestrator → worker/reviewer/worker-very-smart).
+	defaultFromAgents := false
+	if hasAgents && rawAgents.DefaultAgent != nil && strings.TrimSpace(*rawAgents.DefaultAgent) != "" {
+		out.Primary = strings.TrimSpace(*rawAgents.DefaultAgent)
+		defaultFromAgents = true
+	}
+
+	// delegate_to по умолчанию: только для can_delegate — все остальные агенты с mode subagent|all.
 	for _, name := range order {
 		rc := out.Roles[name]
 		if rc.DelegateTo != nil {
 			continue
 		}
-		targets := make([]string, 0, len(order)-1)
+		if !rc.CanDelegate {
+			rc.DelegateTo = []string{}
+			continue
+		}
+		targets := make([]string, 0, len(order))
 		for _, other := range order {
-			if other != name {
+			if other == name {
+				continue
+			}
+			orc := out.Roles[other]
+			if orc != nil && !orc.Hidden && (orc.Mode == ModeSubagent || orc.Mode == ModeAll) {
 				targets = append(targets, other)
 			}
 		}
@@ -491,14 +1050,37 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, ava
 	for _, name := range order {
 		rc := out.Roles[name]
 		for _, target := range rc.DelegateTo {
-			if _, ok := out.Roles[target]; !ok {
+			targetCfg, ok := out.Roles[target]
+			if !ok {
+				if disabled[target] {
+					return nil, errors.New(i18n.T(lang, "roles.error.delegateToDisabled", name, target))
+				}
 				return nil, errors.New(i18n.T(lang, "roles.error.unknownDelegateTo", name, target))
+			}
+			if targetCfg.Mode != ModeSubagent && targetCfg.Mode != ModeAll {
+				return nil, errors.New(i18n.T(lang, "roles.error.delegateToMode", name, target, targetCfg.Mode))
 			}
 		}
 	}
 
-	if _, ok := out.Roles[out.Primary]; !ok {
+	primaryCfg, ok := out.Roles[out.Primary]
+	if !ok {
+		if defaultFromAgents && disabled[out.Primary] {
+			return nil, errors.New(i18n.T(lang, "roles.error.defaultAgentDisabled", out.Primary))
+		}
 		return nil, errors.New(i18n.T(lang, "roles.error.primaryNotFound", out.Primary, strings.Join(order, ", ")))
+	}
+	if primaryCfg.Hidden {
+		if defaultFromAgents {
+			return nil, errors.New(i18n.T(lang, "roles.error.defaultAgentHidden", out.Primary))
+		}
+		return nil, errors.New(i18n.T(lang, "roles.error.primaryHidden", out.Primary))
+	}
+	if primaryCfg.Mode != ModePrimary && primaryCfg.Mode != ModeAll {
+		if defaultFromAgents {
+			return nil, errors.New(i18n.T(lang, "roles.error.defaultAgentMode", out.Primary, primaryCfg.Mode))
+		}
+		return nil, errors.New(i18n.T(lang, "roles.error.primaryMode", out.Primary, primaryCfg.Mode))
 	}
 
 	if hasFile {
@@ -569,7 +1151,7 @@ func defaultBaseURLForProvider(provider string) string {
 	return "https://api.deepseek.com"
 }
 
-// resolveRole применяет приоритет: env-переопределения роли > файл ролей > глобальные env > дефолты провайдера.
+// resolveRole применяет приоритет: env-переопределения роли > конфиг (agents.json/roles.json) > глобальные env > дефолты провайдера.
 func resolveRole(cfg *config.Config, env map[string]string, rc *RoleConfig, lang string) error {
 	// provider
 	provider := strings.ToLower(strings.TrimSpace(roleEnvLookup(env, rc.Name, "PROVIDER")))
@@ -606,7 +1188,7 @@ func resolveRole(cfg *config.Config, env map[string]string, rc *RoleConfig, lang
 	}
 	rc.ReasoningEffort = effort
 
-	// llm timeout (секунды): role env > roles.json > global env/cfg > 120
+	// llm timeout (секунды): role env > файл > global env/cfg > 120
 	if raw := roleEnvLookup(env, rc.Name, "LLM_TIMEOUT"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n <= 0 {
@@ -647,7 +1229,7 @@ func resolveRole(cfg *config.Config, env map[string]string, rc *RoleConfig, lang
 	}
 	rc.BaseURL = strings.TrimRight(baseURL, "/")
 
-	// api key: api_key_env → ARES_<ROLE>_API_KEY → глобальный AI_API_KEY/ARES_API_KEY
+	// api key: api_key_env → ARES_<ROLE>_API_KEY → глобальный APIKey (cfg)
 	apiKey := ""
 	if rc.APIKeyEnv != "" {
 		apiKey = strings.TrimSpace(env[rc.APIKeyEnv])

@@ -287,7 +287,7 @@ func TestSettingsWorkspacesManager(t *testing.T) {
 // подсказку про /settings.
 func TestProjectEmptyHint(t *testing.T) {
 	a, _ := newMenuApp(t)
-	s, err := a.rt.Storage.CreateSession("empty", "orchestrator", "")
+	s, err := a.rt.Storage.CreateSession("empty", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestProjectToggleAndArgs(t *testing.T) {
 	if _, err := store.AddProject(storage.Project{Name: "oldp", Paths: []string{d3}}); err != nil {
 		t.Fatal(err)
 	}
-	sess, err := store.CreateSession("multi", "orchestrator", "")
+	sess, err := store.CreateSession("multi", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestWorkspaceToggleAndArgs(t *testing.T) {
 	if _, err := store.AddWorkspace(storage.Workspace{Name: "wsone", Path: dir1}); err != nil {
 		t.Fatal(err)
 	}
-	sess, err := store.CreateSession("ws-multi", "orchestrator", "")
+	sess, err := store.CreateSession("ws-multi", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +544,7 @@ func TestSessionMenuRemoveNamedWorkspace(t *testing.T) {
 	if _, err := store.AddWorkspace(storage.Workspace{Name: "wsone", Path: wsDir}); err != nil {
 		t.Fatal(err)
 	}
-	sess, err := store.CreateSession("named-ws", "orchestrator", "")
+	sess, err := store.CreateSession("named-ws", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,7 +721,7 @@ func TestExportJSONLProjectsWorkspacesHeader(t *testing.T) {
 	if _, err := store.AddWorkspace(storage.Workspace{Name: "wsone", Path: wsDir}); err != nil {
 		t.Fatal(err)
 	}
-	sess, err := store.CreateSession("export-links", "orchestrator", "")
+	sess, err := store.CreateSession("export-links", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

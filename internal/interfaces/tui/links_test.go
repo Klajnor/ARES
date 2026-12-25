@@ -46,7 +46,7 @@ func TestSessionLinksInDescriptions(t *testing.T) {
 	if _, err := store.AddProject(storage.Project{Name: "demo", Paths: []string{projectDir}}); err != nil {
 		t.Fatal(err)
 	}
-	sess, err := store.CreateSession("alpha", "orchestrator", "")
+	sess, err := store.CreateSession("alpha", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestFullscreenSessionLinksAndFavorites(t *testing.T) {
 	if _, err := store.AddProject(storage.Project{Name: "demo", Paths: []string{ws}}); err != nil {
 		t.Fatal(err)
 	}
-	sess, err := store.CreateSession("work", "orchestrator", "")
+	sess, err := store.CreateSession("work", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestFullscreenSessionsFilter(t *testing.T) {
 	if _, err := store.AddProject(storage.Project{Name: "other", Paths: []string{d2}}); err != nil {
 		t.Fatal(err)
 	}
-	alpha, err := store.CreateSession("alpha", "orchestrator", "")
+	alpha, err := store.CreateSession("alpha", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,14 +214,14 @@ func TestFullscreenSessionsFilter(t *testing.T) {
 	if _, err := store.SetSessionTrackerTask(alpha.ID, "redmine", "#1", "Fix login", ""); err != nil {
 		t.Fatal(err)
 	}
-	beta, err := store.CreateSession("beta", "orchestrator", "")
+	beta, err := store.CreateSession("beta", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.SetSessionProject(beta.ID, "other"); err != nil {
 		t.Fatal(err)
 	}
-	gamma, err := store.CreateSession("gamma", "orchestrator", "")
+	gamma, err := store.CreateSession("gamma", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

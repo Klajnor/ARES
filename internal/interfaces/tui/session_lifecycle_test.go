@@ -37,7 +37,7 @@ func TestDisplayVersionAndHeader(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, _, ws, env := setupTUIEnv(t, "en")
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
-	s, err := a.rt.Storage.CreateSession("sess", "orchestrator", "")
+	s, err := a.rt.Storage.CreateSession("sess", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestCloneForkEmptyLocalized(t *testing.T) {
 		a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
 		a.lang = lang
 		a.tr = func(key string, args ...any) string { return i18n.T(lang, key, args...) }
-		s, err := a.rt.Storage.CreateSession("empty", "orchestrator", "")
+		s, err := a.rt.Storage.CreateSession("empty", "orchestrator_smart", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -346,7 +346,7 @@ func TestFullscreenUsePopupAndTranscriptReload(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	target, err := store.CreateSession("Alpha task", "orchestrator", "")
+	target, err := store.CreateSession("Alpha task", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func TestFullscreenUsePopupAndTranscriptReload(t *testing.T) {
 	// Попап аргументов при непустом префиксе: метка «id — название» и описание.
 	feed(t, pw, "/sessions Alpha")
 	waitOutput(t, tr, target.ID+" — Alpha task", 3*time.Second)
-	waitOutput(t, tr, "orchestrator", 3*time.Second)
+	waitOutput(t, tr, "orchestrator_smart", 3*time.Second)
 	// Полный id скрывает попап — Enter выполняет /use, а не подставляет подсказку.
 	feed(t, pw, "\x15")
 	feed(t, pw, "/sessions "+target.ID)
@@ -387,7 +387,7 @@ func TestTranscriptReloadOnUseCloneImport(t *testing.T) {
 	root, _, ws, env := setupTUIEnv(t, "en")
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
 	store := a.rt.Storage
-	orig, err := store.CreateSession("origin", "orchestrator", "")
+	orig, err := store.CreateSession("origin", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ func TestTranscriptReloadOnUseCloneImport(t *testing.T) {
 	}
 
 	// /import — транскрипт импортированной сессии.
-	writeImportFile(t, filepath.Join(ws, "life.jsonl"), "Imported", "orchestrator", []llm.Message{
+	writeImportFile(t, filepath.Join(ws, "life.jsonl"), "Imported", "orchestrator_smart", []llm.Message{
 		{Role: "user", Content: "q-import"},
 		{Role: "assistant", Content: "a-import"},
 	})
@@ -469,7 +469,7 @@ func TestFullscreenUseSuggestionAccept(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	target, err := store.CreateSession("Beta session", "orchestrator", "")
+	target, err := store.CreateSession("Beta session", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,7 +610,7 @@ func TestFullscreenResumeFlagDefersStartupSession(t *testing.T) {
 	// A: выбор существующей сессии.
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	existing, err := store.CreateSession("existing", "orchestrator", "")
+	existing, err := store.CreateSession("existing", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,7 +637,7 @@ func TestFullscreenResumeFlagDefersStartupSession(t *testing.T) {
 	// B: отмена пикера — стартовая сессия создаётся после его закрытия.
 	root2, dataDir2, ws2, env2 := setupTUIEnv(t, "en")
 	store2 := storage.New(dataDir2)
-	existing2, err := store2.CreateSession("existing", "orchestrator", "")
+	existing2, err := store2.CreateSession("existing", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,7 +697,7 @@ func TestLineGreetingShowsSessionID(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	old, err := store.CreateSession("preexisting", "orchestrator", "")
+	old, err := store.CreateSession("preexisting", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

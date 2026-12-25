@@ -1040,7 +1040,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 		return
 	}
 	primaryRole := s.settingsSnapshot().primary
-	if session.Role != primaryRole {
+	if !s.rt.Roles.IsPrimaryRole(session.Role) {
 		s.writeError(w, http.StatusBadRequest, s.tr("web.error.sessionRole", session.Role, primaryRole))
 		return
 	}
@@ -1108,7 +1108,10 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 	flusher.Flush()
 
 	sawDone, sawError := false, false
-	primary := agent.RoleName(s.rt.Primary)
+	primary := agent.RoleName(session.Role)
+	if primary == "" {
+		primary = agent.RoleName(s.rt.Primary)
+	}
 	emit := func(event agent.AgentEvent) {
 		// Терминальные события учитываем только для собственного (primary) прогона,
 		// а не для субагентов (иначе fallback ошибочно решит, что ход завершён).
@@ -1132,16 +1135,16 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 
 	system, err := s.rt.NewAgentSystem(emit)
 	if err != nil {
-		emit(agent.AgentEvent{Type: agent.EventError, Role: agent.RoleName(s.rt.Primary), Message: errorText(err)})
+		emit(agent.AgentEvent{Type: agent.EventError, Role: primary, Message: errorText(err)})
 		return
 	}
 	// r.Context() отменяется при обрыве клиента — LLM-запрос и тулы отменяются, сервер продолжает работу.
-	_, runErr := system.Run(r.Context(), agent.RoleName(s.rt.Primary), prep.Input, agent.RunOptions{SessionID: sessionID, Images: body.Images})
+	_, runErr := system.Run(r.Context(), primary, prep.Input, agent.RunOptions{SessionID: sessionID, Images: body.Images})
 	if runErr != nil && !sawError && r.Context().Err() == nil {
-		emit(agent.AgentEvent{Type: agent.EventError, Role: agent.RoleName(s.rt.Primary), Message: errorText(runErr)})
+		emit(agent.AgentEvent{Type: agent.EventError, Role: primary, Message: errorText(runErr)})
 	}
 	if !sawDone && !sawError && r.Context().Err() == nil {
-		emit(agent.AgentEvent{Type: agent.EventError, Role: agent.RoleName(s.rt.Primary), Message: "turn finished without done/error"})
+		emit(agent.AgentEvent{Type: agent.EventError, Role: primary, Message: "turn finished without done/error"})
 	}
 }
 
