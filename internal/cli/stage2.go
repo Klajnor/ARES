@@ -456,7 +456,7 @@ func buildDoctorReport(rootDir, settingsDir string, env map[string]string, cfg c
 			Provider:        cfg.Provider,
 			Model:           cfg.Model,
 			BaseURL:         security.MaskURL(cfg.BaseURL),
-			HasAPIKey:       cfg.APIKey != "",
+			HasAPIKey:       app.HasProviderAPIKey(&cfg, env, settingsDir),
 			ReasoningEffort: cfg.ReasoningEffort,
 			Lang:            lang,
 			SettingsDB:      config.SettingsDBPath(cfg.SettingsDir),

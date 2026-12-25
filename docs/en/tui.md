@@ -45,8 +45,8 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   `rm <name|dir>` detaches a linked named workspace or a raw directory; `favorite add|rm|list` manages
   favorite directories and needs no active session), `/knowledge [query]`, `/model [provider/model]`,
   `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/settings` (fullscreen settings menu incl. the
-  "Provider connection" wizard, "Projects" and "Workspaces" registry managers, and "Log out (delete API
-  key)"; line mode prints a hint), `/quit` (`exit`
+  "Provider connection" wizard, "Projects" and "Workspaces" registry managers, "API keys" manager, and
+  "Log out (delete API key)"; line mode prints a hint), `/quit` (`exit`
   alias; Ctrl+C/Ctrl+D) — details in the "Settings, models and provider connect" section below (session
   picker/management and import are described in [sessions.md](sessions.md)). The old commands `/new`,
   `/import`, `/use`, `/resume`, `/name`, `/task`, `/clone`, `/fork`, `/compact`, `/export`, `/copy`,
@@ -253,8 +253,9 @@ and tests keep the line-based mode.
   `/session fork` (pick a user message to copy the branch up to), `/tree` (session tree: pick an entry →
   action menu), `/settings` (list → nested lists and input fields; "Provider connection" is the provider
   connect wizard; "Projects" / "Workspaces" open the registry managers: lists, add/edit paths prompts,
-  rename/description inputs, archive/restore apply immediately without confirm dialogs; "Log out (delete
-  API key)" is a confirmation),
+  rename/description inputs, archive/restore apply immediately without confirm dialogs; "API keys" opens
+  the provider picker → keys manager: add/make active/update/rename/delete (delete is a confirmation);
+  "Log out (delete API key)" is a confirmation),
   `/model` and `/thinking` (pickers), `/session` (management menu without an argument, details info dialog;
   Rename…/Projects… (the project toggle picker)/Add workspace…/Remove workspace…/Link tracker task…
   sub-dialogs), and Ctrl+C on an empty
@@ -344,16 +345,29 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     rejected — an error in the transcript, the setting stays unchanged and the menu reopens), a trailing `/`
     is stripped; the current URL is shown masked in the list and in the input field, and an unchanged masked
     value keeps the original raw URL;
-  - "API key" — masked input (`*`): an empty value (Enter) keeps the current key, `-` deletes both
-    `AI_API_KEY`/`ARES_API_KEY`, any other value goes to `AI_API_KEY` and deletes the `ARES_API_KEY` alias;
+  - "API keys" — the named provider key manager (replaces the old single "API key" item; description
+    `no keys` or `N keys · M providers`; see below);
   - "Language" — English/Русский → `ARES_LANG` (labels change after a restart);
   - "LLM timeout" — a positive integer, seconds → `ARES_LLM_TIMEOUT`;
   - "Context window" → `ARES_CONTEXT_WINDOW`, "Compaction reserve" → `ARES_COMPACT_RESERVE`,
     "Compaction keep tokens" → `ARES_COMPACT_KEEP_TOKENS` (positive integers; an invalid value shows an error
     in the transcript and returns to the menu);
   - "Queue mode" — queue/steer → `ARES_QUEUE_MODE` (the mode changes immediately);
-  - "Log out (delete API key)" — confirmation (`No` by default) and deletion of both `AI_API_KEY` and
-    `ARES_API_KEY`; provider, model and base URL stay (the old `/logout`).
+  - "Log out (delete API key)" — confirmation (`No` by default); deletes all stored named keys of the
+    current endpoint bucket (the matched preset or `custom`; plus legacy `AI_API_KEY`/`ARES_API_KEY` rows)
+    and refreshes the runtime; provider, model and base URL stay (the old `/logout`).
+- **API keys manager** (`/settings` → "API keys", fullscreen mode; keys are stored encrypted in the
+  `provider_keys` table of `ares.db`, see [config.md](config.md) "API keys (named, encrypted)"):
+  the provider picker lists providers with a non-empty base URL and not `custom` (description `no keys` or
+  `N keys · active: name`) plus "Back". Choosing a provider opens its keys manager: rows for each key
+  (`[active] name`, description `…<last4> · updated <timestamp>`) and the rows "＋ Add key…", "Rename…",
+  "Delete…", "Back". Selecting a key opens its actions: "Make active", "Update secret…", "Rename…",
+  "Delete…" (confirmation, default No); "Rename…"/"Delete…" in the manager first ask which key.
+  "Add key…" asks for a key name (prefilled `default`) and then the secret (masked input); the secret is
+  never shown — only the hint. Every mutation calls `RefreshProviderKeys`, so the active key takes effect
+  immediately. Esc/Back walks back up the dialog chain to the settings menu. Read paths (the `/settings`
+  item description and the provider/key pickers) open an existing `ares.db` only and never create it; the
+  key writes here are plain key-table mutations (no settings transaction involved).
 - **Projects and Workspaces managers** (`/settings` → "Projects" / "Workspaces", fullscreen mode; replace
   delete with archive):
   - "Projects": a list of active projects (`name` + VCS/paths description), "＋ Add project…" (three
@@ -393,8 +407,11 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     `/model custom/foo` writes only `ARES_MODEL` and never an empty base URL.
 
   If the selected provider (or the current provider from the list) has a non-empty `apiKey` from
-  `models.json`, the same `PersistSettings` transaction writes `AI_API_KEY` and deletes the `ARES_API_KEY`
-  alias; providers without `apiKey` and the "custom…" input leave the key unchanged. When a session is
+  `models.json`, the key is written to `provider_keys` (active `default` of the endpoint bucket — matched
+  preset or `custom`) BEFORE `PersistSettings`, with a best-effort restore of the prior provider keys if
+  `PersistSettings` fails (not a single DB transaction), legacy `AI_API_KEY`/`ARES_API_KEY` rows are deleted
+  and the runtime is refreshed; providers without `apiKey` and the "custom…" input leave the key unchanged.
+  When a session is
   active, the applied model (an argument or a picker
   choice) is also recorded in the session's active branch as a `model_change` with the resolved primary-role
   values (`Roles.PrimaryRole()`): provider, model and base URL — including the provider default base URL and a
@@ -437,9 +454,10 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, opencode-go, and `models.json` providers with
   `needsKey: true` (the default); skipped for `ollama`/`lmstudio`/`custom` and `models.json` providers with
   `needsKey: false`; masked input: Enter (empty) — the provider's `apiKey` from `models.json` when non-empty
-  (writes `AI_API_KEY` and deletes `ARES_API_KEY` in the same transaction), otherwise keeps the current key;
-  `-` clears both stored aliases; a value is a new key (`AI_API_KEY` and `ARES_API_KEY` deleted) and wins
-  over the provider key; if a key is required, the input is
+  (stored as the active `default` key of the final endpoint bucket in `provider_keys`, legacy rows
+  deleted), otherwise keeps the current keys; `-` deletes the `default` key (and legacy rows) — other named
+  keys stay; a typed value is stored as the active `default` key and wins over the provider key; the runtime
+  is refreshed after the change; if a key is required, the input is
   empty, there is no provider `apiKey` and no key is configured — the "Connected" status gets the warning
   "API key not set — requests may
   fail") → Base URL (the field shows the masked current/preset URL; an unchanged value keeps the original
@@ -448,14 +466,18 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   trailing `/` is stripped) → model (the preset model list filtered by `ARES_SCOPED_MODELS`/`--models` for
   this preset id, with the default marked "default" + "custom…" with an id input prefilled with the default
   model; when zero models are in scope the list is skipped and the id input is shown directly; for `custom`
-  an id is required). At the end everything
-  is written in one transaction: `ARES_PROVIDER` = the preset API, `ARES_BASE_URL`, `ARES_MODEL`; the key — a
-  value → `AI_API_KEY` and `ARES_API_KEY` deleted, `-` → both keys deleted, Enter → the provider's `apiKey`
-  from `models.json` (if non-empty) or unchanged; for a `needsKey: false` provider the key step is skipped,
-  but a non-empty provider `apiKey` from `models.json` is still applied at the end.
-  Note: an empty key input keeps the currently configured key (`AI_API_KEY`), so with a previously saved
-  key from another provider use `-` to clear it or type the new key; the `OPENCODE_API_KEY` env fallback
-  (`opencode-go`) is used only when `AI_API_KEY` is empty. The "Connected"
+  an id is required). At the end `ARES_PROVIDER` = the preset API, `ARES_BASE_URL`, `ARES_MODEL` are
+  persisted by `PersistSettings`; the key is written first to the bucket of the wizard's finally edited
+  provider/base URL (the matched preset, or `custom` when the edited base URL no longer matches a preset):
+  a typed value → stored as the active `default` key, `-` → the `default` key deleted (other named keys
+  stay), Enter → the provider's `apiKey` from `models.json` stored as `default` (if non-empty) or unchanged;
+  legacy `AI_API_KEY`/`ARES_API_KEY` rows are deleted. The key write and `PersistSettings` are not one DB
+  transaction: if `PersistSettings` fails, the prior provider keys are restored best-effort. For a
+  `needsKey: false` provider the key step is skipped, but a non-empty provider `apiKey` from `models.json`
+  is still applied at the end. The runtime is refreshed after the change.
+  Note: keys are per endpoint bucket — the wizard changes only the bucket of its final provider/base URL;
+  an empty key input keeps its keys. For `opencode-go` the `OPENCODE_API_KEY` env fallback is used only
+  when no explicit key and no stored named key exist for that provider. The "Connected"
   status also gets the role override warning when there is one. When a session is active, a `model_change`
   with the applied provider, model and base URL is written to its active branch. Esc on any step cancels the
   whole wizard. If `models.json` fails to load, a localized error is shown and the wizard works on built-in

@@ -227,6 +227,24 @@ images yet (text only).
   registry lives in `$ARES_DATA_DIR/projects.json`, named workspaces in `$ARES_DATA_DIR/workspaces.json`
   (managed in TUI `/settings` → "Workspaces").
 
+### Setup and API keys
+`ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K]
+[--reasoning-effort minimal|low|medium|high|xhigh|max] [--lang en|ru] [--yes]` writes the settings to
+`<settings dir>/ares.db` and prints the DB path (it does not create/update `.env`). A non-empty `--api-key`
+(or the key typed in the interactive wizard) is stored encrypted (machine-bound) in the named key table
+`provider_keys` as the active entry named `default` for the provider preset matched via
+`providers.MatchIn` from the effective provider/base URL (otherwise provider `custom`); the legacy
+`AI_API_KEY`/`ARES_API_KEY` rows are deleted. An empty key input (Enter) keeps the current key, which is
+read from the active stored key; `--api-key ""` or `-` in the wizard clears it: all stored named keys of
+that provider (and legacy rows) are deleted. The summary line reports the key as set/not set from the
+active stored key. A settings DB with stored named keys but no `settings` rows is not treated as
+unconfigured by the startup wizard. Key precedence at runtime (`AI_API_KEY`/`ARES_API_KEY` env > active
+stored named key > provider `KeyEnv` env), encryption details and the TUI/web key managers are described in
+[config.md](config.md) "API keys (named, encrypted)". `ares doctor --json` reports `config.has_api_key`
+(true for an explicit env key OR stored active keys of the endpoint bucket — matched preset or `custom`,
+presence check without decryption, the DB is not created — OR a matched preset's `KeyEnv` env; a corrupt
+stored key still reports true until runtime resolution fails).
+
 ### Extra flags: `--tools`, `--session-dir`, `--models`, `--resume`
 
 Shared flags of `ares run`, `ares rpc`, `ares tui` and `ares web` (values: `--flag value` or `--flag=value`):

@@ -13,6 +13,7 @@ import (
 
 	"ares/internal/config"
 	"ares/internal/i18n"
+	"ares/internal/providers"
 	"ares/internal/roles"
 	"ares/internal/security"
 	"ares/internal/settings"
@@ -68,11 +69,15 @@ func IsEmptySettings(rootDir string) (bool, error) {
 			return false, err
 		}
 		all, allErr := db.All()
+		hasKeys, keyErr := db.HasProviderKeys("")
 		_ = db.Close()
 		if allErr != nil {
 			return false, allErr
 		}
-		if len(all) > 0 {
+		if keyErr != nil {
+			return false, keyErr
+		}
+		if len(all) > 0 || hasKeys {
 			return false, nil
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -141,6 +146,33 @@ func readExisting(rootDir string) (map[string]string, error) {
 		return nil, err
 	}
 	return config.ParseDotEnv(string(data)), nil
+}
+
+// readStoredActiveKey возвращает активный сохранённый ключ provider_keys для
+// provider/baseURL (пусто, если базы нет, ключей нет или ошибка чтения).
+func readStoredActiveKey(rootDir, provider, baseURL string) string {
+	dbPath := config.SettingsDBPath(rootDir)
+	if _, err := os.Stat(dbPath); err != nil {
+		return ""
+	}
+	list, err := providers.Load(rootDir)
+	if err != nil {
+		list = providers.Presets()
+	}
+	providerID := "custom"
+	if p, ok := providers.MatchIn(list, provider, baseURL); ok {
+		providerID = p.ID
+	}
+	db, err := settings.Open(dbPath)
+	if err != nil {
+		return ""
+	}
+	defer db.Close()
+	secret, _, ok, err := db.ActiveProviderKey(providerID)
+	if err != nil || !ok {
+		return ""
+	}
+	return secret
 }
 
 type prompter struct {
@@ -261,6 +293,9 @@ func Run(rootDir string, in io.Reader, out io.Writer, interactive bool, opts Opt
 	}
 	if answers.Model == "" {
 		answers.Model = defaultModelFor(answers.Provider)
+	}
+	if existingKey == "" {
+		existingKey = readStoredActiveKey(rootDir, answers.Provider, answers.BaseURL)
 	}
 	answers.APIKey = existingKey
 	if opts.HasAPIKey {
@@ -424,7 +459,11 @@ func importLegacyDotEnv(dir string) error {
 	if err != nil {
 		return err
 	}
-	if len(all) > 0 {
+	hasKeys, err := db.HasProviderKeys("")
+	if err != nil {
+		return err
+	}
+	if len(all) > 0 || hasKeys {
 		return nil
 	}
 	return db.SetMany(legacy)
@@ -432,7 +471,8 @@ func importLegacyDotEnv(dir string) error {
 
 // writeSettingsDB обновляет настраиваемые ключи в базе настроек одной транзакцией (DB.Apply),
 // сохраняя остальные строки. Если existing — legacy .env (база была пуста), его пары тоже
-// попадают в базу. Очистка API-ключа удаляет и AI_API_KEY, и алиас ARES_API_KEY.
+// попадают в базу. API-ключ хранится в provider_keys (default активный) для пресета
+// provider/baseURL; legacy-строки AI_API_KEY/ARES_API_KEY удаляются.
 func writeSettingsDB(rootDir string, existing map[string]string, answers Answers) error {
 	db, err := settings.Open(config.SettingsDBPath(rootDir))
 	if err != nil {
@@ -448,16 +488,7 @@ func writeSettingsDB(rootDir string, existing map[string]string, answers Answers
 	}
 	var deletes []string
 	if answers.APIKey != "" || answers.ClearAPIKey {
-		if answers.APIKey == "" {
-			deletes = append(deletes, "AI_API_KEY", "ARES_API_KEY")
-		} else {
-			managed["AI_API_KEY"] = answers.APIKey
-			// Алиас ARES_API_KEY обновляем, только если он есть, иначе старый ключ
-			// «воскресает» через fallback config.LoadConfig.
-			if _, ok := existing["ARES_API_KEY"]; ok {
-				managed["ARES_API_KEY"] = answers.APIKey
-			}
-		}
+		deletes = append(deletes, "AI_API_KEY", "ARES_API_KEY")
 	}
 	if answers.ReasoningEffort != "" || answers.ClearReasoningEffort {
 		managed["ARES_REASONING_EFFORT"] = answers.ReasoningEffort
@@ -472,5 +503,47 @@ func writeSettingsDB(rootDir string, existing map[string]string, answers Answers
 	for _, key := range deletes {
 		delete(updates, key)
 	}
-	return db.Apply(updates, deletes)
+	if err := db.Apply(updates, deletes); err != nil {
+		return err
+	}
+	if answers.APIKey == "" && !answers.ClearAPIKey {
+		return nil
+	}
+	list, err := providers.Load(rootDir)
+	if err != nil {
+		list = providers.Presets()
+	}
+	providerID := "custom"
+	if p, ok := providers.MatchIn(list, answers.Provider, answers.BaseURL); ok {
+		providerID = p.ID
+	}
+	keys, err := db.ListProviderKeys(providerID)
+	if err != nil {
+		return err
+	}
+	if answers.APIKey == "" {
+		for _, k := range keys {
+			if _, err := db.DeleteProviderKey(providerID, k.Name); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	hasDefault := false
+	for _, k := range keys {
+		if k.Name == "default" {
+			hasDefault = true
+			break
+		}
+	}
+	if hasDefault {
+		if _, err := db.UpdateProviderKey(providerID, "default", answers.APIKey); err != nil {
+			return err
+		}
+	} else {
+		if _, err := db.AddProviderKey(providerID, "default", answers.APIKey); err != nil {
+			return err
+		}
+	}
+	return db.SetActiveProviderKey(providerID, "default")
 }

@@ -74,15 +74,25 @@ func TestModelPickerCustomProviderFromModelsJSON(t *testing.T) {
 		"ARES_PROVIDER": "openai",
 		"ARES_BASE_URL": "http://127.0.0.1:9999/v1",
 		"ARES_MODEL":    "m1",
-		"AI_API_KEY":    "sk-my-key",
 	}
 	for k, w := range want {
 		if v, ok := dbValue(t, dir, k); !ok || v != w {
 			t.Errorf("%s = %q, %v; want %q", k, v, ok, w)
 		}
 	}
-	if _, ok := dbValue(t, dir, "ARES_API_KEY"); ok {
-		t.Error("ARES_API_KEY должен быть удалён при установке ключа провайдера")
+	for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+		if _, ok := dbValue(t, dir, k); ok {
+			t.Errorf("%s не должен писаться в settings", k)
+		}
+	}
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, keyName, hasKey, err := db.ActiveProviderKey("myproxy")
+	_ = db.Close()
+	if err != nil || !hasKey || keyName != "default" || secret != "sk-my-key" {
+		t.Errorf("ActiveProviderKey(myproxy) = %q/%q/%v/%v", secret, keyName, hasKey, err)
 	}
 	if a.rt.Config.Provider != "openai" || a.rt.Config.BaseURL != "http://127.0.0.1:9999/v1" ||
 		a.rt.Config.Model != "m1" || a.rt.Config.APIKey != "sk-my-key" {
@@ -98,8 +108,17 @@ func TestModelPickerCustomProviderFromModelsJSON(t *testing.T) {
 	if v, _ := dbValue(t, dir, "ARES_MODEL"); v != "m2" {
 		t.Errorf("ARES_MODEL = %q", v)
 	}
-	if v, _ := dbValue(t, dir, "AI_API_KEY"); v != "sk-my-key" {
-		t.Errorf("AI_API_KEY = %q", v)
+	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
+		t.Error("AI_API_KEY не должен писаться в settings после /model preset")
+	}
+	db, err = settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, _, hasKey, err = db.ActiveProviderKey("myproxy")
+	_ = db.Close()
+	if err != nil || !hasKey || secret != "sk-my-key" {
+		t.Errorf("ActiveProviderKey(myproxy) после /model = %q/%v/%v", secret, hasKey, err)
 	}
 	st, err = a.rt.Storage.ActiveSessionSettings(s.ID)
 	if err != nil || st.Model != "m2" {
@@ -213,14 +232,24 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 			"ARES_PROVIDER": "openai",
 			"ARES_BASE_URL": "http://127.0.0.1:9999/v1",
 			"ARES_MODEL":    "m1",
-			"AI_API_KEY":    "sk-my-key",
 		} {
 			if v, ok := dbValue(t, dir, k); !ok || v != w {
 				t.Errorf("%s = %q, %v; want %q", k, v, ok, w)
 			}
 		}
-		if _, ok := dbValue(t, dir, "ARES_API_KEY"); ok {
-			t.Error("ARES_API_KEY должен быть удалён")
+		for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+			if _, ok := dbValue(t, dir, k); ok {
+				t.Errorf("%s не должен писаться в settings", k)
+			}
+		}
+		db, err := settings.Open(config.SettingsDBPath(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		secret, keyName, hasKey, err := db.ActiveProviderKey("myproxy")
+		_ = db.Close()
+		if err != nil || !hasKey || keyName != "default" || secret != "sk-my-key" {
+			t.Errorf("ActiveProviderKey(myproxy) = %q/%q/%v/%v", secret, keyName, hasKey, err)
 		}
 	})
 
@@ -239,9 +268,12 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 		if err := db.Set("ARES_API_KEY", "alias"); err != nil {
 			t.Fatal(err)
 		}
-		_ = db.Close()
 		t.Setenv("AI_API_KEY", "old")
 		t.Setenv("ARES_API_KEY", "alias")
+		if _, err := db.AddProviderKey("myproxy", "default", "sk-stored-old"); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
 
 		a.runCommand(Command{Name: "settings"})
 		pickValue(t, a, "login")
@@ -255,6 +287,15 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 			if _, ok := dbValue(t, dir, k); ok {
 				t.Errorf("%s должен быть удалён", k)
 			}
+		}
+		db, err = settings.Open(config.SettingsDBPath(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, hasKey, err := db.ActiveProviderKey("myproxy")
+		_ = db.Close()
+		if err != nil || hasKey {
+			t.Errorf("ActiveProviderKey(myproxy) = %v, %v; want none", hasKey, err)
 		}
 		if a.rt.Config.APIKey != "" {
 			t.Errorf("rt.Config.APIKey = %q", a.rt.Config.APIKey)
@@ -275,11 +316,19 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 		a.handleKey(kKind(term.KeyEnter))
 		a.handleKey(kKind(term.KeyEnter)) // base URL пресета
 		pickValue(t, a, "m1")
-		if v, ok := dbValue(t, dir, "AI_API_KEY"); !ok || v != "sk-user" {
-			t.Errorf("AI_API_KEY = %q, %v; want sk-user", v, ok)
+		for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+			if _, ok := dbValue(t, dir, k); ok {
+				t.Errorf("%s не должен писаться в settings", k)
+			}
 		}
-		if _, ok := dbValue(t, dir, "ARES_API_KEY"); ok {
-			t.Error("ARES_API_KEY должен быть удалён")
+		db, err := settings.Open(config.SettingsDBPath(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		secret, keyName, hasKey, err := db.ActiveProviderKey("myproxy")
+		_ = db.Close()
+		if err != nil || !hasKey || keyName != "default" || secret != "sk-user" {
+			t.Errorf("ActiveProviderKey(myproxy) = %q/%q/%v/%v", secret, keyName, hasKey, err)
 		}
 	})
 }
@@ -456,11 +505,17 @@ func TestLoginNoKeyProviderStillAppliesAPIKey(t *testing.T) {
 	}
 	a.handleKey(kKind(term.KeyEnter))
 	pickValue(t, a, "n1")
-	if v, ok := dbValue(t, dir, "AI_API_KEY"); !ok || v != "sk-nokey" {
-		t.Errorf("AI_API_KEY = %q, %v; want sk-nokey", v, ok)
+	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
+		t.Error("AI_API_KEY не должен писаться в settings")
 	}
-	if _, ok := dbValue(t, dir, "ARES_API_KEY"); ok {
-		t.Error("ARES_API_KEY должен быть удалён")
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, keyName, hasKey, err := db.ActiveProviderKey("nokey")
+	_ = db.Close()
+	if err != nil || !hasKey || keyName != "default" || secret != "sk-nokey" {
+		t.Errorf("ActiveProviderKey(nokey) = %q/%q/%v/%v", secret, keyName, hasKey, err)
 	}
 	if v, _ := dbValue(t, dir, "ARES_BASE_URL"); v != "http://127.0.0.1:8888/v1" {
 		t.Errorf("ARES_BASE_URL = %q", v)
@@ -487,14 +542,30 @@ func TestModelArgCurrentProviderAPIKeyPersistence(t *testing.T) {
 	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
 		t.Fatal("ключ должен быть очищен после '-'")
 	}
+	activeKey := func(provider string) (string, bool) {
+		t.Helper()
+		db, err := settings.Open(config.SettingsDBPath(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close() }()
+		secret, _, ok, err := db.ActiveProviderKey(provider)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return secret, ok
+	}
+	if _, ok := activeKey("myproxy"); ok {
+		t.Fatal("ключ должен быть очищен после '-'")
+	}
 
 	// (a) модель текущего провайдера → ARES_MODEL + ключ провайдера.
 	a.runCommand(Command{Name: "model", Arg: "m2"})
-	if v, ok := dbValue(t, dir, "AI_API_KEY"); !ok || v != "sk-my-key" {
-		t.Errorf("rule a: AI_API_KEY = %q, %v; want sk-my-key", v, ok)
+	if secret, ok := activeKey("myproxy"); !ok || secret != "sk-my-key" {
+		t.Errorf("rule a: ActiveProviderKey(myproxy) = %q, %v; want sk-my-key", secret, ok)
 	}
-	if _, ok := dbValue(t, dir, "ARES_API_KEY"); ok {
-		t.Error("rule a: ARES_API_KEY должен быть удалён")
+	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
+		t.Error("rule a: AI_API_KEY не должен писаться в settings")
 	}
 	if v, _ := dbValue(t, dir, "ARES_MODEL"); v != "m2" {
 		t.Errorf("rule a: ARES_MODEL = %q", v)
@@ -505,8 +576,11 @@ func TestModelArgCurrentProviderAPIKeyPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.runCommand(Command{Name: "model", Arg: "free-form"})
-	if v, ok := dbValue(t, dir, "AI_API_KEY"); !ok || v != "sk-my-key" {
-		t.Errorf("rule c: AI_API_KEY = %q, %v; want sk-my-key", v, ok)
+	if secret, ok := activeKey("myproxy"); !ok || secret != "sk-my-key" {
+		t.Errorf("rule c: ActiveProviderKey(myproxy) = %q, %v; want sk-my-key", secret, ok)
+	}
+	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
+		t.Error("rule c: AI_API_KEY не должен писаться в settings")
 	}
 	if v, _ := dbValue(t, dir, "ARES_MODEL"); v != "free-form" {
 		t.Errorf("rule c: ARES_MODEL = %q", v)
@@ -536,11 +610,19 @@ func TestLineModeModelPresetAppliesProviderAPIKey(t *testing.T) {
 		t.Fatalf("Run exit = %d, errOut=%s", code, errOut.String())
 	}
 	dir := env["ARES_HOME"]
-	if v, ok := dbValue(t, dir, "AI_API_KEY"); !ok || v != "sk-line-key" {
-		t.Errorf("AI_API_KEY = %q, %v; want sk-line-key", v, ok)
+	for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+		if _, ok := dbValue(t, dir, k); ok {
+			t.Errorf("%s не должен писаться в settings", k)
+		}
 	}
-	if _, ok := dbValue(t, dir, "ARES_API_KEY"); ok {
-		t.Error("ARES_API_KEY должен быть удалён")
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, keyName, hasKey, err := db.ActiveProviderKey("myproxy")
+	_ = db.Close()
+	if err != nil || !hasKey || keyName != "default" || secret != "sk-line-key" {
+		t.Errorf("ActiveProviderKey(myproxy) = %q/%q/%v/%v", secret, keyName, hasKey, err)
 	}
 	if v, _ := dbValue(t, dir, "ARES_MODEL"); v != "m1" {
 		t.Errorf("ARES_MODEL = %q", v)

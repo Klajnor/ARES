@@ -67,6 +67,7 @@ type resolvedModelArg struct {
 	baseURL  string
 	model    string
 	apiKey   string // ключ провайдера из models.json (пусто — не менять)
+	presetID string // ID пресета для provider_keys (пусто — не определён)
 	preset   bool
 }
 
@@ -84,7 +85,7 @@ func resolveModelArg(cfg config.Config, list []providers.Provider, arg, lang str
 	if hasCurrent {
 		for _, m := range providers.ModelsForIn(list, cfg.Provider, cfg.BaseURL) {
 			if m.ID == arg {
-				return resolvedModelArg{model: arg, apiKey: current.APIKey}, nil
+				return resolvedModelArg{model: arg, apiKey: current.APIKey, presetID: current.ID}, nil
 			}
 		}
 	}
@@ -94,11 +95,11 @@ func resolveModelArg(cfg config.Config, list []providers.Provider, arg, lang str
 			if rest == "" {
 				return resolvedModelArg{}, errors.New(i18n.T(lang, "tui.model.emptyAfterPreset", p.ID))
 			}
-			return resolvedModelArg{provider: p.API, baseURL: p.BaseURL, model: rest, apiKey: p.APIKey, preset: true}, nil
+			return resolvedModelArg{provider: p.API, baseURL: p.BaseURL, model: rest, apiKey: p.APIKey, presetID: p.ID, preset: true}, nil
 		}
 	}
 	if hasCurrent {
-		return resolvedModelArg{model: arg, apiKey: current.APIKey}, nil
+		return resolvedModelArg{model: arg, apiKey: current.APIKey, presetID: current.ID}, nil
 	}
 	return resolvedModelArg{model: arg}, nil
 }
@@ -153,16 +154,23 @@ func persistModelArg(rt *app.Runtime, list []providers.Provider, arg, lang strin
 		return "", "", err
 	}
 	updates := map[string]string{"ARES_MODEL": r.model}
-	var deletes []string
+	effProvider, effBaseURL := rt.Config.Provider, rt.Config.BaseURL
 	if r.preset {
 		updates["ARES_PROVIDER"] = r.provider
 		updates["ARES_BASE_URL"] = r.baseURL
+		effProvider, effBaseURL = r.provider, r.baseURL
 	}
 	if r.apiKey != "" {
-		updates["AI_API_KEY"] = r.apiKey
-		deletes = []string{"ARES_API_KEY"}
-	}
-	if err := rt.PersistSettings(updates, deletes); err != nil {
+		providerID := providerPresetIDForEndpointList(list, effProvider, effBaseURL)
+		if err := applyProviderKeyThenPersist(rt, providerID, func() error {
+			return storeDefaultProviderKey(rt, providerID, r.apiKey)
+		}, updates, nil); err != nil {
+			return "", "", err
+		}
+		if err := rt.RefreshProviderKeys(); err != nil {
+			return "", "", err
+		}
+	} else if err := rt.PersistSettings(updates, nil); err != nil {
 		return "", "", err
 	}
 	return providerDisplayName(list, rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model, nil
@@ -265,12 +273,17 @@ func persistModelPreset(rt *app.Runtime, p providers.Provider, model string) (st
 		"ARES_BASE_URL": p.BaseURL,
 		"ARES_MODEL":    model,
 	}
-	var deletes []string
 	if p.APIKey != "" {
-		updates["AI_API_KEY"] = p.APIKey
-		deletes = []string{"ARES_API_KEY"}
-	}
-	if err := rt.PersistSettings(updates, deletes); err != nil {
+		providerID := providerPresetIDForEndpoint(rt, p.API, p.BaseURL)
+		if err := applyProviderKeyThenPersist(rt, providerID, func() error {
+			return storeDefaultProviderKey(rt, providerID, p.APIKey)
+		}, updates, nil); err != nil {
+			return "", "", err
+		}
+		if err := rt.RefreshProviderKeys(); err != nil {
+			return "", "", err
+		}
+	} else if err := rt.PersistSettings(updates, nil); err != nil {
 		return "", "", err
 	}
 	return p.Name, model, nil
@@ -380,10 +393,7 @@ func (a *fsApp) cmdSettings() { a.openSettingsMenu() }
 func (a *fsApp) openSettingsMenu() {
 	cfg := a.rt.Config
 	effort := thinkingLabel(cfg.ReasoningEffort, a.lang)
-	keyText := a.tr("tui.settings.keyUnset")
-	if strings.TrimSpace(cfg.APIKey) != "" {
-		keyText = a.tr("tui.settings.keySet")
-	}
+	keysText := a.providerKeysSettingsDesc()
 	queueText := a.queueModeLabel()
 	baseURL := displayURL(cfg.BaseURL)
 	if baseURL == "" {
@@ -416,7 +426,7 @@ func (a *fsApp) openSettingsMenu() {
 		{Label: a.tr("tui.settings.item.model"), Desc: providerDisplayName(list, cfg.Provider, cfg.BaseURL) + " · " + cfg.Model, Value: "model"},
 		{Label: a.tr("tui.settings.item.thinking"), Desc: effort, Value: "thinking"},
 		{Label: a.tr("tui.settings.item.baseurl"), Desc: baseURL, Value: "baseurl"},
-		{Label: a.tr("tui.settings.item.apikey"), Desc: keyText, Value: "apikey"},
+		{Label: a.tr("tui.settings.item.apikeys"), Desc: keysText, Value: "apikeys"},
 		{Label: a.tr("tui.settings.item.language"), Desc: lang, Value: "language"},
 		{Label: a.tr("tui.settings.item.projects"), Desc: a.tr("tui.settings.itemsCount", projectActive, projectArchived), Value: "projects"},
 		{Label: a.tr("tui.settings.item.workspaces"), Desc: a.tr("tui.settings.itemsCount", workspaceActive, workspaceArchived), Value: "workspaces"},
@@ -463,26 +473,8 @@ func (a *fsApp) settingsPick(value string) {
 				a.status = a.withRoleWarning(a.tr("tui.settings.saved", "ARES_BASE_URL"), "base_url")
 				return nil
 			})
-	case "apikey":
-		a.promptSettingInput(back, a.tr("tui.settings.item.apikey"), a.tr("tui.settings.apikeyPrompt"),
-			"", true, func(v string) error {
-				if v == "" {
-					a.status = a.tr("tui.settings.apikeyKept")
-					return nil
-				}
-				if v == "-" {
-					if err := a.rt.PersistSettings(nil, []string{"AI_API_KEY", "ARES_API_KEY"}); err != nil {
-						return err
-					}
-					a.status = a.tr("tui.settings.apikeyCleared")
-					return nil
-				}
-				if err := a.rt.PersistSettings(map[string]string{"AI_API_KEY": v}, []string{"ARES_API_KEY"}); err != nil {
-					return err
-				}
-				a.status = a.tr("tui.settings.apikeySaved")
-				return nil
-			})
+	case "apikeys":
+		a.openAPIKeysPicker(back)
 	case "projects":
 		a.openProjectsManager()
 	case "workspaces":
@@ -996,23 +988,51 @@ func (a *fsApp) finishLogin(st loginState, back func()) {
 		"ARES_MODEL":    st.model,
 	}
 	var deletes []string
+	if st.keyValue == "-" {
+		deletes = append(deletes, "AI_API_KEY", "ARES_API_KEY")
+	}
+	secretToStore := ""
 	switch st.keyValue {
 	case "":
 		// ключ не введён: ключ провайдера из models.json или оставить текущий
 		if st.preset.APIKey != "" {
-			updates["AI_API_KEY"] = st.preset.APIKey
-			deletes = []string{"ARES_API_KEY"}
+			secretToStore = st.preset.APIKey
 		}
 	case "-":
-		deletes = []string{"AI_API_KEY", "ARES_API_KEY"}
+		// очистка ключа "default" ниже
 	default:
-		updates["AI_API_KEY"] = st.keyValue
-		deletes = []string{"ARES_API_KEY"}
+		secretToStore = st.keyValue
 	}
-	if err := a.rt.PersistSettings(updates, deletes); err != nil {
-		a.addError(err)
+	// Эффективный провайдер для provider_keys — по финальному endpoint мастера
+	// (изменённый base URL может не совпадать с пресетом → "custom").
+	providerID := providerPresetIDForEndpointList(a.providerList(), st.preset.API, st.baseURL)
+	var persistErr error
+	keyChanged := false
+	switch {
+	case st.keyValue == "-":
+		keyChanged = true
+		persistErr = applyProviderKeyThenPersist(a.rt, providerID, func() error {
+			return deleteDefaultProviderKey(a.rt, providerID)
+		}, updates, deletes)
+	case secretToStore != "":
+		keyChanged = true
+		persistErr = applyProviderKeyThenPersist(a.rt, providerID, func() error {
+			return storeDefaultProviderKey(a.rt, providerID, secretToStore)
+		}, updates, deletes)
+	default:
+		persistErr = a.rt.PersistSettings(updates, deletes)
+	}
+	if persistErr != nil {
+		a.addError(persistErr)
 		a.loginBack(back)
 		return
+	}
+	if keyChanged {
+		if err := a.rt.RefreshProviderKeys(); err != nil {
+			a.addError(err)
+			a.loginBack(back)
+			return
+		}
 	}
 	a.recordModelChangeValues(st.preset.API, st.model, st.baseURL)
 	text := a.tr("tui.login.connected", st.preset.Name, st.model)
@@ -1035,7 +1055,17 @@ func (a *fsApp) logoutFlow(back func()) {
 			}
 			return
 		}
-		if err := a.rt.PersistSettings(nil, []string{"AI_API_KEY", "ARES_API_KEY"}); err != nil {
+		providerID := providerPresetIDForEndpoint(a.rt, a.rt.Config.Provider, a.rt.Config.BaseURL)
+		if err := applyProviderKeyThenPersist(a.rt, providerID, func() error {
+			return deleteAllProviderKeys(a.rt, providerID)
+		}, nil, []string{"AI_API_KEY", "ARES_API_KEY"}); err != nil {
+			a.addError(err)
+			if back != nil {
+				back()
+			}
+			return
+		}
+		if err := a.rt.RefreshProviderKeys(); err != nil {
 			a.addError(err)
 			if back != nil {
 				back()

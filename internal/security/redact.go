@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 var secretEnvRe = regexp.MustCompile(`^(?:AI_API_KEY|ARES_API_KEY|ARES_[A-Z0-9_]+_API_KEY)$`)
@@ -15,9 +16,56 @@ const (
 	mask            = "***"
 )
 
-// SecretValues возвращает значения ключей из окружения процесса: AI_API_KEY, ARES_API_KEY, ARES_*_API_KEY.
+var (
+	registeredSecretsMu sync.RWMutex
+	registeredSecrets   = map[string]struct{}{}
+)
+
+// RegisterSecret запоминает секрет (например, расшифрованный из provider_keys),
+// чтобы Redact/SecretValues маскировали его в выводе. Пустые значения игнорируются.
+func RegisterSecret(secret string) {
+	if strings.TrimSpace(secret) == "" {
+		return
+	}
+	registeredSecretsMu.Lock()
+	registeredSecrets[secret] = struct{}{}
+	registeredSecretsMu.Unlock()
+}
+
+func registeredSecretValues() []string {
+	registeredSecretsMu.RLock()
+	out := make([]string, 0, len(registeredSecrets))
+	for s := range registeredSecrets {
+		out = append(out, s)
+	}
+	registeredSecretsMu.RUnlock()
+	return out
+}
+
+func sortSecrets(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if len(out[i]) != len(out[j]) {
+			return len(out[i]) > len(out[j])
+		}
+		return out[i] < out[j]
+	})
+	return out
+}
+
+// SecretValues возвращает значения ключей из окружения процесса: AI_API_KEY, ARES_API_KEY,
+// ARES_*_API_KEY, а также зарегистрированные через RegisterSecret секреты.
 func SecretValues() []string {
-	return SecretValuesFrom(os.Environ())
+	values := append(SecretValuesFrom(os.Environ()), registeredSecretValues()...)
+	return sortSecrets(values)
 }
 
 // SecretValuesFrom — то же по срезу вида "KEY=VALUE" (для тестов).
@@ -38,13 +86,7 @@ func SecretValuesFrom(environ []string) []string {
 	for v := range seen {
 		out = append(out, v)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if len(out[i]) != len(out[j]) {
-			return len(out[i]) > len(out[j])
-		}
-		return out[i] < out[j]
-	})
-	return out
+	return sortSecrets(out)
 }
 
 // RedactWith маскирует переданные секреты в тексте.

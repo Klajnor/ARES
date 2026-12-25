@@ -99,10 +99,14 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   same DB and prints its path; it no longer creates
   or updates `.env`. A legacy `.env` from the settings dir (then from the ARES repo root) is imported once
   into an empty DB and ignored afterwards; process environment variables (`AI_API_KEY`, `ARES_*`) still
-  override stored settings. Key clearing: `--api-key ""` (or `-` in the wizard; Enter keeps the current key)
-  deletes both `AI_API_KEY` and the `ARES_API_KEY` alias from the DB; other stored settings are preserved.
-  URL credentials are masked in output (`ares roles`, setup summary, `web_fetch`/LLM errors); the URL stays
-  raw in requests.
+  override stored settings. The setup key is stored encrypted in the named key table (an entry named
+  `default`, active, for the provider preset matched by `providers.MatchIn` from the effective
+  provider/base URL — otherwise provider `custom`); the summary and the "keep current key" prompt read the
+  active stored key. Key clearing: `--api-key ""` (or `-` in the wizard; Enter keeps the current key)
+  deletes all stored named keys for that provider (and legacy `AI_API_KEY`/`ARES_API_KEY` rows); other
+  stored settings are preserved. An empty settings DB with stored named keys is not treated as
+  unconfigured. URL credentials are masked in output (`ares roles`, setup summary, `web_fetch`/LLM errors);
+  the URL stays raw in requests.
 
 - **Knowledge store**: markdown notes with front matter in `ARES_KNOWLEDGE_DIR` (portable by copying the
   directory), tools `knowledge_write/read/search/list`.
@@ -138,20 +142,75 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
 ### Configuration (settings DB and environment)
 Settings live in the SQLite DB `~/.ares/ares.db` (`<settings dir>/ares.db`, on Windows
 `%USERPROFILE%\.ares\ares.db`; `config.SettingsDBPath`), table `settings(key TEXT PRIMARY KEY, value TEXT
-NOT NULL)`; package `internal/settings`, driver `modernc.org/sqlite` (pure Go, no cgo). `ares.db` (it holds
-the API key) is the settings file to back up. Process environment variables (`AI_API_KEY`, `ARES_*`) override
+NOT NULL)` plus the named provider key table `provider_keys(id, provider, name, key_enc, hint, active,
+created_at, updated_at, UNIQUE(provider, name))`; package `internal/settings`, driver
+`modernc.org/sqlite` (pure Go, no cgo). `ares.db` (it holds the encrypted API keys) is the settings file to
+back up. Process environment variables (`AI_API_KEY`, `ARES_*`) override
 stored settings. A legacy `.env` (first `<settings dir>/.env`, then the ARES repo root `.env`; settings dir
-values win) is imported once into the DB while the `settings` table has no rows; afterwards `.env` is ignored
-and `ares setup` neither creates nor updates it. The same keys are written by the TUI menu (`/settings`, including the
-"Provider connection" wizard and the "Log out (delete API key)" item, plus `/model`, `/thinking`) and applied immediately for roles without overrides (except the
+values win) is imported once into the DB while the `settings` table has no rows and no named keys exist;
+afterwards `.env` is ignored
+and `ares setup` neither creates nor updates it. Settings keys are written by the TUI menu (`/settings`,
+including the "Provider connection" wizard, "API keys" manager and "Log out (delete API key)" item, plus
+`/model`, `/thinking`) and applied immediately for roles without overrides (except the
 language — after a restart; when `roles.json` or a per-role env sets its own value, the menu shows a warning
-with the effective value). `roles.json`, the optional `<settings dir>/models.json` (custom providers/models
+with the effective value).
+
+### API keys (named, encrypted)
+- **Named keys per provider** (`provider_keys` table in `ares.db`): a provider may have several named keys
+  (e.g. `default`, `work`, `personal`), one of them active. A stored key row keeps only metadata (`provider`,
+  `name`, `active`, `hint` — `…` plus the last 4 characters for long secrets, timestamps) and `key_enc`; the
+  secret is never shown in UI, logs or API responses. The first key added for a provider becomes active; a
+  key name is trimmed and must be unique per provider. Deleting the active key makes the first remaining key
+  (by name) active.
+- **Encryption is machine-bound** (`internal/security` `ProtectSecret`/`UnprotectSecret`): on Windows the
+  secret is protected with DPAPI machine scope (`CryptProtectData`/`CryptUnprotectData`,
+  `CRYPTPROTECT_LOCAL_MACHINE`, fixed entropy `ares-provider-key-v1`), stored as `dpapi:<base64>`; on other
+  systems it is AES-256-GCM with a key derived as SHA-256(`"ares-provider-key-v1|" + machineID`) (Linux
+  `/etc/machine-id` or `/var/lib/dbus/machine-id`, macOS `ioreg` `IOPlatformUUID`, hostname fallback),
+  stored as `v1:<base64(nonce||ciphertext)>`. A copied `ares.db` or a tampered secret fails to decrypt on
+  another machine with an explicit, localized error (`settings.keys.decryptFailed`) that never contains the
+  secret or ciphertext; re-enter the key in that case. Moving a backup to another machine therefore loses the
+  stored keys (other settings are unaffected). On non-Windows an empty machine id fails closed (explicit
+  encryption/decryption error, no plaintext is written). Read-only paths (the `/settings` "API keys"
+  descriptions, key pickers, `GET /api/settings`, `ares doctor`) open an existing `ares.db` without creating
+  it when the file is absent.
+- **Precedence at runtime** (`app.providerKeyResolver` in `app.New`, `PersistSettings`,
+  `RefreshProviderKeys`): explicit environment key (`AI_API_KEY`/`ARES_API_KEY`, and for a role
+  `ARES_<ROLE>_API_KEY` or `api_key_env`) wins everywhere, including role-level provider/base URL overrides.
+  Without an explicit global env key, the key is resolved in this order: active stored named key of the
+  config's endpoint bucket — the provider preset matched via
+  `providers.MatchIn(providers.Load(settingsDir), provider, baseURL)` or the `custom` bucket for
+  custom/unmatched endpoints (`providerKeyID`) → the matched preset's `KeyEnv` environment variable
+  (`OPENCODE_API_KEY` etc.; `KeyEnv` applies only to matched presets, `custom` has none) → empty. Roles with
+  their own provider/base URL override (`roles.json` / `ARES_<ROLE>_*`) resolve their own bucket the same
+  way: when no explicit global env key is set — stored active key for the role's preset (or `custom`) →
+  preset `KeyEnv` → the inherited global key; when an explicit global `AI_API_KEY`/`ARES_API_KEY` is set,
+  the role inherits it unless the role sets its own explicit key env (`ARES_<ROLE>_API_KEY`/`api_key_env`).
+  Stored keys are used at runtime for requests only — they are not copied into the process environment or
+  into `settings` rows; decrypted stored keys are registered with `security.RegisterSecret`, so
+  `security.Redact`/`RedactAny` mask them like env keys. Legacy migration, `ares setup`, the TUI provider
+  connection wizard (using its finally edited provider/base URL), web `api_key` and the `/model` key prompt
+  store keys under the matched preset id or `custom`; `custom`-bucket keys ARE resolved at runtime for
+  custom/unmatched endpoints. A decrypt failure (localized with the resolver's `ARES_LANG`) is an error from
+  `New`/`PersistSettings`/`RefreshProviderKeys`. `RefreshProviderKeys` re-reads `Config`/`Roles` from
+  env + DB without writing settings or env (used by the TUI/web after key mutations).
+- **Legacy migration**: on startup `config.LoadSettings` migrates legacy DB rows `AI_API_KEY`/`ARES_API_KEY`
+  once into `provider_keys` as the active key named `default` for the preset matched from the effective
+  `ARES_PROVIDER`/`ARES_BASE_URL` (no match → `custom`), then removes the legacy rows (they are no longer
+  exported to the environment). If the provider already has named keys, the legacy rows are removed without
+  importing. Process env `AI_API_KEY`/`ARES_API_KEY` still work as an explicit runtime override.
+- **Management**: the TUI `/settings` → "API keys" manager (provider picker → keys list; add, make active,
+  update secret, rename, delete with confirmation — see [tui.md](tui.md)), the provider connection wizard,
+  `/model` key prompt and `/settings` "Log out (delete API key)" (deletes all keys of the current endpoint
+  bucket — matched preset or `custom`), the web settings API `api_key` field (see [web.md](web.md)), and
+  `ares setup`. `models.json`
+  `apiKey`/`keyEnv` behavior is unchanged (see "Custom providers and models"). `roles.json`, the optional `<settings dir>/models.json` (custom providers/models
 for the TUI menus, see above) and the optional `<settings dir>/mcp.json` (MCP stdio servers, see
 [mcp.md](mcp.md); not copied from the repo root) stay regular files; `<settings dir>/update-check.json` is the
 self-update check cache (0600, TTL 12 h, fields incl. `latest_tag`/`skipped_tag`; see
 [evolution.md](evolution.md)); the `data`/`knowledge` dirs are unchanged.
 
-See `.env.example` (a reference of environment variable names). Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
+See `.env.example` (a reference of environment variable names). Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional explicit override that wins over stored named keys), `ARES_PROVIDER`
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
 `ARES_REASONING_EFFORT` (`minimal|low|medium|high|xhigh|max`; empty = unset), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (retries
 for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARES_CONTEXT_WINDOW`
@@ -209,19 +268,18 @@ model to the requested API family; an Anthropic-compatible alternative base URL
 `claude-haiku-5-5`, `gpt-6-luna`, `minimax-m4`, `qwen3.8-max`, `muse-ember-1.1`); the live list at
 https://opencode.ai/inference/go/v1/models changes over time — override or add models via `models.json`.
 The preset declares `KeyEnv: "OPENCODE_API_KEY"` (metadata; `providers.Load` does not copy it into
-`Provider.APIKey`). At runtime the key is resolved by `applyKeyEnv` in `app.New` / `PersistSettings`: when the
-effective `AI_API_KEY`/`ARES_API_KEY` is empty and the provider matched for the current config has `KeyEnv`
-set and that environment variable is non-empty, the env key is used for requests (all interfaces: `run`,
-`rpc`, `tui`, `web`; role fallback uses `AI_API_KEY`) WITHOUT writing it into `ares.db` or the process env.
-Selecting the `opencode-go` preset/model in the TUI (`/model`, the `/settings` connect wizard with an
-empty key input) does not
-persist `OPENCODE_API_KEY` into `AI_API_KEY` — the DB only gets a key when a `models.json` explicit `apiKey`
-exists or the user types one. Rotating `OPENCODE_API_KEY` in the environment takes effect on the next
-start/reload. The key can alternatively be set via the `/settings` "Provider connection" wizard or `AI_API_KEY`.
-Limitation: `applyKeyEnv` matches only the global config provider/base URL (`cfg.Provider`/`cfg.BaseURL`),
-not role-level overrides (`roles.json` / `ARES_<ROLE>_*`); if a role overrides provider/base URL to
-`opencode-go` while the global config points elsewhere, `OPENCODE_API_KEY` is not applied — use `AI_API_KEY`
-or `ARES_<ROLE>_API_KEY` (or `api_key_env` in `roles.json`).
+`Provider.APIKey`). At runtime the key is resolved by `app.providerKeyResolver` (`app.New`, `PersistSettings`,
+`RefreshProviderKeys`): explicit env `AI_API_KEY`/`ARES_API_KEY` (or a role's `ARES_<ROLE>_API_KEY`/
+`api_key_env`) > the active stored named key for the matched provider preset (see "API keys (named,
+encrypted)") > the `KeyEnv` environment variable `OPENCODE_API_KEY` when the provider matched for the
+config (or for a role's own provider/base URL override) has `KeyEnv` set and the variable is non-empty. The
+env fallback is used for requests (all interfaces: `run`, `rpc`, `tui`, `web`) WITHOUT writing it into
+`ares.db` or the process env. Selecting the `opencode-go` preset/model in the TUI (`/model`, the `/settings`
+connect wizard with an empty key input) does not persist `OPENCODE_API_KEY` elsewhere; the DB gets a key
+only when the user types one, the wizard applies a `models.json` explicit `apiKey`, or a stored named key is
+added in `/settings` → "API keys". Rotating `OPENCODE_API_KEY` in the environment takes effect on the next
+start/reload; the key can alternatively be stored via the `/settings` "Provider connection" wizard, the
+"API keys" manager or `AI_API_KEY`.
 Subscription plans (Go $10/mo, Go Plus, Go Teams; the shared monthly allowance with 5-hour = 20% and weekly
 = 50% windows — see the Console/docs). Authentication: `Authorization: Bearer <Console API key oc_sk_...>`.
 
@@ -307,23 +365,28 @@ the fullscreen menus, `/model` and `/model <arg>` in both modes) work on built-i
 `[A-Za-z_][A-Za-z0-9_]*`) are replaced with the process environment variable value, `$$` becomes a literal
 `$`, a missing variable gives an empty string; malformed `${…}`/`$1` and a lone `$` stay as-is.
 `keyEnv` is metadata: `providers.Load` does not fill `Provider.APIKey` from it (`Provider.APIKey` holds only
-an explicit `models.json` `apiKey`, interpolated at load). The runtime resolves it: `config.LoadConfig` reads
-`AI_API_KEY`/`ARES_API_KEY`; then `app.New` and `PersistSettings` call `applyKeyEnv` — if `Config.APIKey` is
-empty and the provider matched by `providers.MatchIn(providers.Load(settingsDir), cfg.Provider,
-cfg.BaseURL)` has `KeyEnv` set and that env var is non-empty, the key is used at runtime across all interfaces
-(`run`, `rpc`, `tui`, `web`) without writing it to `ares.db` or env. An explicit/interpolated `apiKey`
-always wins; rotating the env variable takes effect on the next start/reload. The web settings `has_key`
-flag is true when the provider has an explicit `apiKey` OR its `keyEnv` env var is non-empty at runtime.
+an explicit `models.json` `apiKey`, interpolated at load). At runtime `config.LoadConfig` reads
+`AI_API_KEY`/`ARES_API_KEY`, then `app.providerKeyResolver` (`app.New`, `PersistSettings`,
+`RefreshProviderKeys`) resolves keys in the order: explicit env key > active stored named key of the
+endpoint bucket (the provider preset matched by
+`providers.MatchIn(providers.Load(settingsDir), provider, baseURL)`, or `custom` for custom/unmatched
+endpoints) > `keyEnv` environment variable (matched presets only). An explicit key or `models.json`
+`apiKey` always wins; rotating the env variable takes
+effect on the next start/reload. The web settings `has_key` flag is true when the provider has an explicit
+`models.json` `apiKey`, OR its `keyEnv` env var is non-empty at runtime, OR it has stored named keys in
+`provider_keys`.
 
-How `apiKey` reaches the settings:
+How `apiKey` reaches the settings (keys are stored in `provider_keys`; `AI_API_KEY` DB rows are not written
+anymore, legacy rows are migrated/removed):
 - `/model`: picking a model/provider in the picker or `/model [preset/]model` where the selected (or current
-  from the list) provider has a non-empty `apiKey` writes `AI_API_KEY` and deletes `ARES_API_KEY` in the same
-  `PersistSettings` transaction; "custom…" (`persistModelOnly`) writes only `ARES_MODEL` and leaves the key
-  unchanged;
-- the `/settings` "Provider connection" wizard (the old `/login`): an empty key input uses the provider
-  `apiKey` (if non-empty; `AI_API_KEY` plus `ARES_API_KEY`
-  deleted), `-` deletes both `AI_API_KEY`/`ARES_API_KEY` aliases, a typed key wins over the provider key; for
-  `needsKey: false` the key step is skipped, but a non-empty provider `apiKey` is still applied at the end;
+  from the list) provider has a non-empty `models.json` `apiKey` stores it as the active `default` key of
+  that preset (and deletes legacy `AI_API_KEY`/`ARES_API_KEY` rows) and refreshes the runtime; "custom…"
+  (`persistModelOnly`) writes only `ARES_MODEL` and leaves the key unchanged;
+- the `/settings` "Provider connection" wizard (the old `/login`): a typed key (or a non-empty `models.json`
+  provider `apiKey` when the input is empty) is stored as the active `default` key of the preset; `-` deletes
+  the `default` key (and legacy rows) — other named keys stay; an empty input with no provider `apiKey`
+  keeps the current keys; for `needsKey: false` the key step is skipped, but a non-empty provider `apiKey` is
+  still applied at the end; the runtime is refreshed after the change;
 - the `/model` picker shows `models.json` provider models with the "current"/"default" markers; picker rows
   exist only for providers with a non-empty `baseUrl` and not `custom` (a provider without `models` or an
   overridden `custom` with `models` creates no picker rows; use `/model <model>` or "custom…" for a model of

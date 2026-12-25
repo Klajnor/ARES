@@ -543,8 +543,29 @@ func TestCLIRunSetupWithFlags(t *testing.T) {
 		t.Errorf("ares setup не должен писать .env: err=%v", err)
 	}
 	parsed := settingsDBValues(t, settingsDir)
-	if parsed["ARES_PROVIDER"] != "openai" || parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" || parsed["AI_API_KEY"] != "sk-setup-key" || parsed["ARES_REASONING_EFFORT"] != "low" {
+	if parsed["ARES_PROVIDER"] != "openai" || parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" || parsed["ARES_REASONING_EFFORT"] != "low" {
 		t.Errorf("содержимое базы = %v", parsed)
+	}
+	for _, key := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+		if _, ok := parsed[key]; ok {
+			t.Errorf("%s не должен писаться в settings: %v", key, parsed)
+		}
+	}
+	activeKey := func() (string, string, bool) {
+		t.Helper()
+		db, err := settings.Open(config.SettingsDBPath(settingsDir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		secret, name, ok, err := db.ActiveProviderKey("ollama")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return secret, name, ok
+	}
+	if secret, name, ok := activeKey(); !ok || name != "default" || secret != "sk-setup-key" {
+		t.Errorf("ActiveProviderKey(ollama) = %q/%q/%v", secret, name, ok)
 	}
 	// повторный setup без флагов --yes: сохраняет существующие значения
 	code = Run([]string{"setup", "--yes"})
@@ -552,8 +573,11 @@ func TestCLIRunSetupWithFlags(t *testing.T) {
 		t.Fatalf("повторный ares setup exit = %d", code)
 	}
 	parsed = settingsDBValues(t, settingsDir)
-	if parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" || parsed["AI_API_KEY"] != "sk-setup-key" || parsed["ARES_REASONING_EFFORT"] != "low" {
+	if parsed["ARES_BASE_URL"] != "http://localhost:11434/v1" || parsed["ARES_MODEL"] != "llama3" || parsed["ARES_REASONING_EFFORT"] != "low" {
 		t.Errorf("повторный setup затёр существующие значения: %v", parsed)
+	}
+	if secret, name, ok := activeKey(); !ok || name != "default" || secret != "sk-setup-key" {
+		t.Errorf("повторный setup затёр ключ провайдера: %q/%q/%v", secret, name, ok)
 	}
 	// алиас ARES_API_KEY в базе: очистка ключа должна удалить оба алиаса
 	db, err := settings.Open(config.SettingsDBPath(settingsDir))
@@ -575,6 +599,9 @@ func TestCLIRunSetupWithFlags(t *testing.T) {
 	}
 	if _, ok := parsed["ARES_API_KEY"]; ok {
 		t.Errorf("ARES_API_KEY не удалён: %v", parsed)
+	}
+	if secret, name, ok := activeKey(); ok {
+		t.Errorf("ключ провайдера не удалён: %q/%q", secret, name)
 	}
 	if parsed["ARES_REASONING_EFFORT"] != "" {
 		t.Errorf("effort не очищен: %v", parsed)

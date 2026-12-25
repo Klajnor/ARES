@@ -310,15 +310,25 @@ func TestLoginWizardDeepSeek(t *testing.T) {
 		"ARES_PROVIDER": "openai",
 		"ARES_BASE_URL": "https://api.deepseek.com",
 		"ARES_MODEL":    "deepseek-chat",
-		"AI_API_KEY":    "sk-test",
 	}
 	for k, w := range want {
 		if v, ok := dbValue(t, dir, k); !ok || v != w {
 			t.Errorf("%s = %q, %v; want %q", k, v, ok, w)
 		}
 	}
-	if _, ok := dbValue(t, dir, "ARES_API_KEY"); ok {
-		t.Error("ARES_API_KEY должен быть удалён при установке AI_API_KEY")
+	for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+		if _, ok := dbValue(t, dir, k); ok {
+			t.Errorf("%s не должен писаться в settings", k)
+		}
+	}
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, keyName, hasKey, err := db.ActiveProviderKey("deepseek")
+	_ = db.Close()
+	if err != nil || !hasKey || keyName != "default" || secret != "sk-test" {
+		t.Errorf("ActiveProviderKey(deepseek) = %q/%q/%v/%v", secret, keyName, hasKey, err)
 	}
 	if a.rt.Config.Provider != "openai" || a.rt.Config.Model != "deepseek-chat" || a.rt.Config.BaseURL != "https://api.deepseek.com" || a.rt.Config.APIKey != "sk-test" {
 		t.Errorf("rt.Config = %+v", a.rt.Config)
@@ -485,7 +495,8 @@ func TestLoginArgUnknownAndBaseCancel(t *testing.T) {
 	}
 }
 
-// TestLogoutConfirm: отмена (No по умолчанию) сохраняет ключ, Yes удаляет оба алиаса.
+// TestLogoutConfirm: отмена (No по умолчанию) сохраняет ключи, Yes удаляет
+// все сохранённые ключи текущего провайдера и legacy-строки AI_API_KEY/ARES_API_KEY.
 func TestLogoutConfirm(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
@@ -496,6 +507,9 @@ func TestLogoutConfirm(t *testing.T) {
 		}
 		_ = db.Set("AI_API_KEY", "old")
 		_ = db.Set("ARES_API_KEY", "alias")
+		if _, err := db.AddProviderKey("custom", "main", "sk-stored-custom"); err != nil {
+			t.Fatal(err)
+		}
 		_ = db.Close()
 		t.Setenv("AI_API_KEY", "old")
 		t.Setenv("ARES_API_KEY", "alias")
@@ -506,6 +520,16 @@ func TestLogoutConfirm(t *testing.T) {
 	a.handleKey(kKind(term.KeyEnter)) // безопасная кнопка «Нет»
 	if _, ok := dbValue(t, dir, "AI_API_KEY"); !ok {
 		t.Fatal("No не должен удалять ключ")
+	}
+	if has, _ := func() (bool, error) {
+		db, err := settings.Open(config.SettingsDBPath(dir))
+		if err != nil {
+			return false, err
+		}
+		defer db.Close()
+		return db.HasProviderKeys("custom")
+	}(); !has {
+		t.Fatal("No не должен удалять сохранённые ключи")
 	}
 	// После отказа меню настроек переоткрывается; Esc закрывает его.
 	if title := openSelectDialog(t, a).Title(); title != "Settings" {
@@ -523,6 +547,15 @@ func TestLogoutConfirm(t *testing.T) {
 		if _, ok := dbValue(t, dir, k); ok {
 			t.Errorf("%s должен быть удалён", k)
 		}
+	}
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasKeys, err := db.HasProviderKeys("custom")
+	_ = db.Close()
+	if err != nil || hasKeys {
+		t.Errorf("HasProviderKeys(custom) = %v, %v; want false", hasKeys, err)
 	}
 	if !strings.Contains(a.status, "API key removed") {
 		t.Errorf("статус = %q", a.status)
@@ -667,38 +700,56 @@ func TestSettingsMenuLanguageContextBaseURLAPIKey(t *testing.T) {
 		t.Errorf("BaseURL после сброса = %q", a.rt.Config.BaseURL)
 	}
 
-	// API-ключ: установить (маскированный ввод), затем очистить «-».
-	pickValue(t, a, "apikey")
+	// API-ключи: менеджер провайдеров (/settings → API keys).
+	pickValue(t, a, "apikeys")
+	if d := openSelectDialog(t, a); d.Title() != "API keys" {
+		t.Fatalf("keys picker title = %q", d.Title())
+	}
+	pickValue(t, a, "provider:deepseek")
+	if d := openSelectDialog(t, a); d.Title() != "API keys: DeepSeek" {
+		t.Fatalf("keys manager title = %q", d.Title())
+	}
+	pickValue(t, a, "add")
+	in = openInputDialog(t, a)
+	if in.Value() != "default" {
+		t.Errorf("key name initial = %q", in.Value())
+	}
+	a.handleKey(kKind(term.KeyEnter))
 	in = openInputDialog(t, a)
 	if !in.masked {
-		t.Error("ввод API-ключа должен быть маскирован")
+		t.Error("ввод секрета должен быть маскирован")
 	}
 	typeKeys(in, "sk-new")
 	a.handleKey(kKind(term.KeyEnter))
-	if v, ok := dbValue(t, dir, "AI_API_KEY"); !ok || v != "sk-new" {
-		t.Errorf("AI_API_KEY = %q, %v", v, ok)
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Key added: default" {
+		t.Errorf("key added block = %v %q", kind, text)
 	}
-	if _, ok := dbValue(t, dir, "ARES_API_KEY"); ok {
-		t.Error("ARES_API_KEY должен удаляться при записи AI_API_KEY")
+	if d := openSelectDialog(t, a); d.Title() != "API keys: DeepSeek" {
+		t.Fatalf("после add ожидался менеджер ключей, получено %q", d.Title())
+	}
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, keyName, hasKey, err := db.ActiveProviderKey("deepseek")
+	_ = db.Close()
+	if err != nil || !hasKey || keyName != "default" || secret != "sk-new" {
+		t.Errorf("ActiveProviderKey(deepseek) = %q/%q/%v/%v", secret, keyName, hasKey, err)
+	}
+	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
+		t.Error("AI_API_KEY не должен писаться в settings")
 	}
 	if a.rt.Config.APIKey != "sk-new" {
 		t.Errorf("APIKey = %q", a.rt.Config.APIKey)
 	}
-	pickValue(t, a, "apikey")
-	in = openInputDialog(t, a)
-	typeKeys(in, "-")
-	a.handleKey(kKind(term.KeyEnter))
-	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
-		t.Error("AI_API_KEY должен быть удалён")
+	// Esc из менеджера → пикер провайдеров → меню настроек.
+	a.handleKey(kKind(term.KeyEsc))
+	if d := openSelectDialog(t, a); d.Title() != "API keys" {
+		t.Fatalf("Esc из менеджера: ожидался пикер провайдеров, получено %q", d.Title())
 	}
-	if a.rt.Config.APIKey != "" || !strings.Contains(a.status, "removed") {
-		t.Errorf("APIKey=%q status=%q", a.rt.Config.APIKey, a.status)
-	}
-	pickValue(t, a, "apikey")
-	in = openInputDialog(t, a)
-	a.handleKey(kKind(term.KeyEnter)) // пусто — оставить
-	if !strings.Contains(a.status, "unchanged") {
-		t.Errorf("статус = %q", a.status)
+	a.handleKey(kKind(term.KeyEsc))
+	if d := openSelectDialog(t, a); d.Title() != "Settings" {
+		t.Fatalf("Esc из пикера: ожидались Settings, получено %q", d.Title())
 	}
 	a.handleKey(kKind(term.KeyEsc))
 }

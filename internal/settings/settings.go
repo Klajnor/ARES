@@ -50,6 +50,20 @@ func Open(path string) (*DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("settings: создать таблицу settings: %w", err)
 	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS provider_keys (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		provider TEXT NOT NULL,
+		name TEXT NOT NULL,
+		key_enc TEXT NOT NULL,
+		hint TEXT NOT NULL DEFAULT '',
+		active INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		UNIQUE(provider, name)
+	)`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("settings: создать таблицу provider_keys: %w", err)
+	}
 	return &DB{db: db, path: path}, nil
 }
 

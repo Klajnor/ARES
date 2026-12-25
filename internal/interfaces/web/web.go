@@ -25,6 +25,7 @@ import (
 	"ares/internal/llm"
 	"ares/internal/providers"
 	"ares/internal/security"
+	"ares/internal/settings"
 	"ares/internal/storage"
 )
 
@@ -593,6 +594,17 @@ func (s *Server) settingsResponse(snap runtimeSnapshot) map[string]any {
 	if p, ok := providers.MatchIn(list, snap.roleProvider, snap.roleBaseURL); ok {
 		presetID = p.ID
 	}
+	// Read-only: открываем базу только если файл уже существует (иначе не создаём ares.db).
+	var keyDB *settings.DB
+	if strings.TrimSpace(s.rt.SettingsDir) != "" {
+		dbPath := config.SettingsDBPath(s.rt.SettingsDir)
+		if _, statErr := os.Stat(dbPath); statErr == nil {
+			if db, err := settings.Open(dbPath); err == nil {
+				keyDB = db
+				defer func() { _ = keyDB.Close() }()
+			}
+		}
+	}
 	outProviders := make([]map[string]any, 0, len(list))
 	for _, p := range list {
 		if p.ID == "custom" || strings.TrimSpace(p.BaseURL) == "" {
@@ -610,6 +622,11 @@ func (s *Server) settingsResponse(snap runtimeSnapshot) map[string]any {
 				v = os.Getenv(p.KeyEnv)
 			}
 			hasKey = strings.TrimSpace(v) != ""
+		}
+		if !hasKey && keyDB != nil {
+			if has, err := keyDB.HasProviderKeys(p.ID); err == nil && has {
+				hasKey = true
+			}
 		}
 		outProviders = append(outProviders, map[string]any{
 			"id":            p.ID,
@@ -662,12 +679,14 @@ func validSettingsBaseURL(raw string) bool {
 }
 
 // updateSettings — POST /api/settings: глобальные настройки (preset/provider/model/base_url/
-// reasoning_effort) через Runtime.PersistSettings; при session_id дописывает
+// reasoning_effort/api_key) через Runtime.PersistSettings; при session_id дописывает
 // model_change/thinking_level_change в активную ветку сессии (семантика как у RPC
 // set_model/set_thinking_level). Отсутствующие поля не меняются (в т.ч. model: без него
 // ARES_MODEL не пишется и модель сессии не фиксируется).
 // preset задаёт дефолты provider/base_url (его API и BaseURL) — явные provider/base_url
-// побеждают; APIKey из models.json веб-настройками не применяется.
+// побеждают. api_key (непустой) сохраняется в provider_keys как "default" активный
+// ключ текущего пресета (или "custom" для несовпавшего endpoint), "-" или пусто —
+// очищает ключи провайдера; AI_API_KEY в settings не пишется.
 // Порядок: decode → валидация всех полей (до блокировки) → проверка сессии → settingsMu
 // (если activeTurns > 0 → 409 busy) → PersistSettings → записи в сессию → unlock → ответ.
 // Ошибка записи в сессию после PersistSettings: 500, глобальные настройки уже сохранены (без отката).
@@ -678,6 +697,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		Model           *string `json:"model"`
 		BaseURL         *string `json:"base_url"`
 		ReasoningEffort *string `json:"reasoning_effort"`
+		APIKey          *string `json:"api_key"`
 		SessionID       string  `json:"session_id"`
 	}
 	if err := decodeBody(w, r, &body); err != nil {
@@ -689,9 +709,14 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, s.tr("web.error.badJSON", errorText(err)))
 		return
 	}
-	if body.Preset == nil && body.Provider == nil && body.Model == nil && body.BaseURL == nil && body.ReasoningEffort == nil {
+	if body.Preset == nil && body.Provider == nil && body.Model == nil && body.BaseURL == nil && body.ReasoningEffort == nil && body.APIKey == nil {
 		s.writeError(w, http.StatusBadRequest, s.tr("web.error.noFields"))
 		return
+	}
+	apiKeyProvided := body.APIKey != nil
+	apiKey := ""
+	if apiKeyProvided {
+		apiKey = strings.TrimSpace(*body.APIKey)
 	}
 	model := ""
 	if body.Model != nil {
@@ -801,7 +826,34 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 				updates["ARES_REASONING_EFFORT"] = level
 			}
 		}
-		if err := s.rt.PersistSettings(updates, deletes); err != nil {
+		if apiKeyProvided {
+			// Эффективный endpoint после этого запроса → корзина provider_keys.
+			effProvider := s.rt.Config.Provider
+			effBaseURL := s.rt.Config.BaseURL
+			if v, ok := updates["ARES_PROVIDER"]; ok {
+				effProvider = v
+			}
+			if v, ok := updates["ARES_BASE_URL"]; ok {
+				effBaseURL = v
+			} else {
+				for _, k := range deletes {
+					if k == "ARES_BASE_URL" {
+						effBaseURL = "https://api.deepseek.com" // дефолт config.LoadConfig
+						break
+					}
+				}
+			}
+			providerID := s.providerPresetIDForEndpoint(effProvider, effBaseURL)
+			snap := snapshotWebProviderKeys(s.rt.SettingsDir, providerID)
+			if err := s.applyProviderAPIKey(providerID, apiKey); err != nil {
+				snap.restore(s.rt.SettingsDir)
+				return http.StatusInternalServerError, s.tr("web.error.internal", errorText(err))
+			}
+			if err := s.rt.PersistSettings(updates, deletes); err != nil {
+				snap.restore(s.rt.SettingsDir)
+				return http.StatusInternalServerError, s.tr("web.error.internal", errorText(err))
+			}
+		} else if err := s.rt.PersistSettings(updates, deletes); err != nil {
 			return http.StatusInternalServerError, s.tr("web.error.internal", errorText(err))
 		}
 		if sessionID != "" {
@@ -832,6 +884,148 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.settingsResponse(s.settingsSnapshot()))
+}
+
+// providerPresetIDForEndpoint — ID пресета по provider/baseURL (иначе "custom").
+func (s *Server) providerPresetIDForEndpoint(provider, baseURL string) string {
+	list, err := providers.Load(s.rt.SettingsDir)
+	if err != nil {
+		list = providers.Presets()
+	}
+	if p, ok := providers.MatchIn(list, provider, baseURL); ok {
+		return p.ID
+	}
+	return "custom"
+}
+
+// webProviderKeysRestore — снимок ключей провайдера (секреты + активное имя) для best-effort отката.
+type webProviderKeysRestore struct {
+	provider string
+	keys     []settings.ProviderKey
+	secrets  map[string]string
+	active   string
+}
+
+func snapshotWebProviderKeys(settingsDir, providerID string) webProviderKeysRestore {
+	snap := webProviderKeysRestore{provider: providerID, secrets: map[string]string{}}
+	if strings.TrimSpace(settingsDir) == "" {
+		return snap
+	}
+	dbPath := config.SettingsDBPath(settingsDir)
+	if _, err := os.Stat(dbPath); err != nil {
+		return snap
+	}
+	db, err := settings.Open(dbPath)
+	if err != nil {
+		return snap
+	}
+	defer func() { _ = db.Close() }()
+	keys, err := db.ListProviderKeys(providerID)
+	if err != nil {
+		return snap
+	}
+	snap.keys = keys
+	for _, k := range keys {
+		if secret, exists, err := db.ProviderKeySecret(providerID, k.Name); err == nil && exists {
+			snap.secrets[k.Name] = secret
+		}
+		if k.Active && snap.active == "" {
+			snap.active = k.Name
+		}
+	}
+	return snap
+}
+
+func (snap webProviderKeysRestore) restore(settingsDir string) {
+	if strings.TrimSpace(settingsDir) == "" || strings.TrimSpace(snap.provider) == "" {
+		return
+	}
+	db, err := settings.Open(config.SettingsDBPath(settingsDir))
+	if err != nil {
+		return
+	}
+	defer func() { _ = db.Close() }()
+	want := make(map[string]bool, len(snap.keys))
+	for _, k := range snap.keys {
+		want[k.Name] = true
+	}
+	if current, err := db.ListProviderKeys(snap.provider); err == nil {
+		for _, k := range current {
+			if !want[k.Name] {
+				_, _ = db.DeleteProviderKey(snap.provider, k.Name)
+			}
+		}
+	}
+	for _, k := range snap.keys {
+		secret, ok := snap.secrets[k.Name]
+		if !ok {
+			continue
+		}
+		exists := false
+		if _, found, err := db.ProviderKeySecret(snap.provider, k.Name); err == nil && found {
+			exists = true
+		}
+		if exists {
+			_, _ = db.UpdateProviderKey(snap.provider, k.Name, secret)
+		} else {
+			_, _ = db.AddProviderKey(snap.provider, k.Name, secret)
+		}
+	}
+	if snap.active != "" {
+		_ = db.SetActiveProviderKey(snap.provider, snap.active)
+	}
+}
+
+// applyProviderAPIKey сохраняет непустой секрет в provider_keys как "default"
+// активный ключ провайдера (пустой или "-" — удаляет все ключи провайдера) и
+// чистит legacy-строки AI_API_KEY/ARES_API_KEY в БД. Рантайм обновляется
+// последующим PersistSettings (который заново разрешает ключи из БД).
+func (s *Server) applyProviderAPIKey(providerID, secret string) error {
+	db, err := settings.Open(config.SettingsDBPath(s.rt.SettingsDir))
+	if err != nil {
+		return err
+	}
+	keys, err := db.ListProviderKeys(providerID)
+	if err != nil {
+		_ = db.Close()
+		return err
+	}
+	if secret != "" && secret != "-" {
+		hasDefault := false
+		for _, k := range keys {
+			if k.Name == "default" {
+				hasDefault = true
+				break
+			}
+		}
+		if hasDefault {
+			if _, err := db.UpdateProviderKey(providerID, "default", secret); err != nil {
+				_ = db.Close()
+				return err
+			}
+		} else {
+			if _, err := db.AddProviderKey(providerID, "default", secret); err != nil {
+				_ = db.Close()
+				return err
+			}
+		}
+		if err := db.SetActiveProviderKey(providerID, "default"); err != nil {
+			_ = db.Close()
+			return err
+		}
+	} else {
+		for _, k := range keys {
+			if _, err := db.DeleteProviderKey(providerID, k.Name); err != nil {
+				_ = db.Close()
+				return err
+			}
+		}
+	}
+	if err := db.Apply(nil, []string{"AI_API_KEY", "ARES_API_KEY"}); err != nil {
+		_ = db.Close()
+		return err
+	}
+	return db.Close()
 }
 
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionID string) {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"ares/internal/app"
 	"ares/internal/config"
 	"ares/internal/settings"
 )
@@ -24,6 +25,21 @@ func dbValues(t *testing.T, dir string) map[string]string {
 		t.Fatalf("прочитать базу настроек: %v", err)
 	}
 	return all
+}
+
+// activeStoredKey возвращает активный ключ provider_keys провайдера в базе настроек.
+func activeStoredKey(t *testing.T, dir, provider string) (secret, name string, ok bool) {
+	t.Helper()
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatalf("открыть базу настроек: %v", err)
+	}
+	defer db.Close()
+	secret, name, ok, err = db.ActiveProviderKey(provider)
+	if err != nil {
+		t.Fatalf("ActiveProviderKey(%s): %v", provider, err)
+	}
+	return secret, name, ok
 }
 
 func mustRead(t *testing.T, path string) []byte {
@@ -132,12 +148,19 @@ func TestWizardInteractiveAnthropicRussian(t *testing.T) {
 		"ARES_BASE_URL":         "https://api.anthropic.com",
 		"ARES_MODEL":            "claude-sonnet-4-5",
 		"ARES_LANG":             "ru",
-		"AI_API_KEY":            "sk-ant-secret",
 		"ARES_REASONING_EFFORT": "high",
 	} {
 		if values[key] != want {
 			t.Errorf("база[%s] = %q, want %q", key, values[key], want)
 		}
+	}
+	for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+		if _, ok := values[k]; ok {
+			t.Errorf("legacy %s не должен писаться в settings: %v", k, values)
+		}
+	}
+	if secret, name, ok := activeStoredKey(t, dir, "anthropic"); !ok || name != "default" || secret != "sk-ant-secret" {
+		t.Errorf("ActiveProviderKey(anthropic) = %q/%q/%v", secret, name, ok)
 	}
 	if !strings.Contains(out.String(), "Провайдер LLM") || !strings.Contains(out.String(), "Reasoning effort") {
 		t.Errorf("вопросы мастера не напечатаны по-русски: %q", out.String())
@@ -348,8 +371,14 @@ func TestRunNonInteractiveDefaults(t *testing.T) {
 		t.Errorf("answers = %+v", answers)
 	}
 	values := dbValues(t, dir3)
-	if values["AI_API_KEY"] != "sk-flag-key" || values["ARES_REASONING_EFFORT"] != "medium" {
+	if _, ok := values["AI_API_KEY"]; ok {
+		t.Errorf("AI_API_KEY не должен писаться в settings: %v", values)
+	}
+	if values["ARES_REASONING_EFFORT"] != "medium" {
 		t.Errorf("база = %v", values)
+	}
+	if secret, name, ok := activeStoredKey(t, dir3, "deepseek"); !ok || name != "default" || secret != "sk-flag-key" {
+		t.Errorf("ActiveProviderKey(deepseek) = %q/%q/%v", secret, name, ok)
 	}
 }
 
@@ -368,8 +397,14 @@ func TestRunInteractiveExistingKeepsKey(t *testing.T) {
 		t.Errorf("существующий ключ потерян: %+v", answers)
 	}
 	values := dbValues(t, dir)
-	if values["FOO"] != "bar" || values["AI_API_KEY"] != "keep-me" {
+	if values["FOO"] != "bar" {
 		t.Errorf("база = %v", values)
+	}
+	if _, ok := values["AI_API_KEY"]; ok {
+		t.Errorf("legacy AI_API_KEY не должен оставаться в settings: %v", values)
+	}
+	if secret, name, ok := activeStoredKey(t, dir, "deepseek"); !ok || name != "default" || secret != "keep-me" {
+		t.Errorf("ActiveProviderKey(deepseek) = %q/%q/%v", secret, name, ok)
 	}
 }
 
@@ -401,15 +436,26 @@ func TestRunWritesDBPreservesUnrelatedRows(t *testing.T) {
 		t.Fatalf("answers = %+v", answers)
 	}
 	values := dbValues(t, dir)
-	if values["FOO"] != "bar" || values["AI_API_KEY"] != "sk-new" || values["ARES_API_KEY"] != "sk-new" || values["ARES_MODEL"] != "old-model" || values["ARES_BASE_URL"] != "https://custom.example" || values["ARES_REASONING_EFFORT"] != "high" {
+	if values["FOO"] != "bar" || values["ARES_MODEL"] != "old-model" || values["ARES_BASE_URL"] != "https://custom.example" || values["ARES_REASONING_EFFORT"] != "high" {
 		t.Errorf("база после установки ключа = %v", values)
 	}
+	for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+		if _, ok := values[k]; ok {
+			t.Errorf("legacy %s должен быть удалён: %v", k, values)
+		}
+	}
+	if secret, name, ok := activeStoredKey(t, dir, "custom"); !ok || name != "default" || secret != "sk-new" {
+		t.Errorf("ActiveProviderKey(custom) = %q/%q/%v", secret, name, ok)
+	}
 
-	// Очистка ключа удаляет оба алиаса, чужие строки остаются.
+	// Очистка ключа удаляет сохранённый ключ и legacy-строки, чужие строки остаются.
 	if _, err := Run(dir, nil, &out, false, Options{HasAPIKey: true, APIKey: "", Yes: true}); err != nil {
 		t.Fatalf("Run clear: %v", err)
 	}
 	values = dbValues(t, dir)
+	if _, _, ok := activeStoredKey(t, dir, "custom"); ok {
+		t.Error("ключ custom не удалён при очистке")
+	}
 	if _, ok := values["AI_API_KEY"]; ok {
 		t.Errorf("AI_API_KEY не удалён: %v", values)
 	}
@@ -546,17 +592,16 @@ func TestSetAPIKeyUpdatesAlias(t *testing.T) {
 		t.Fatalf("answers = %+v", answers)
 	}
 	values := dbValues(t, dir)
-	if strings.Contains(values["ARES_API_KEY"], "legacy-secret") {
-		t.Errorf("старый алиас не обновлён: %v", values)
-	}
-	if values["AI_API_KEY"] != "sk-new-key" || values["ARES_API_KEY"] != "sk-new-key" {
-		t.Errorf("ключи в базе = %v", values)
+	for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
+		if _, ok := values[k]; ok {
+			t.Errorf("legacy %s должен быть удалён: %v", k, values)
+		}
 	}
 	if values["FOO"] != "bar" {
 		t.Errorf("чужая строка потеряна: %v", values)
 	}
-	if cfg := config.LoadConfig(values, dir); cfg.APIKey != "sk-new-key" {
-		t.Errorf("LoadConfig.APIKey = %q, want sk-new-key", cfg.APIKey)
+	if secret, name, ok := activeStoredKey(t, dir, "deepseek"); !ok || name != "default" || secret != "sk-new-key" {
+		t.Errorf("ActiveProviderKey(deepseek) = %q/%q/%v", secret, name, ok)
 	}
 }
 
@@ -606,8 +651,14 @@ func TestInteractiveEnterOnEffortClearsExisting(t *testing.T) {
 		t.Errorf("effort должен очищаться по Enter: %+v", answers)
 	}
 	values := dbValues(t, dir)
-	if values["AI_API_KEY"] != "keep-me" || values["FOO"] != "bar" {
-		t.Errorf("ключ/чужие строки потеряны: %v", values)
+	if values["FOO"] != "bar" {
+		t.Errorf("чужие строки потеряны: %v", values)
+	}
+	if _, ok := values["AI_API_KEY"]; ok {
+		t.Errorf("legacy AI_API_KEY не должен оставаться в settings: %v", values)
+	}
+	if secret, name, ok := activeStoredKey(t, dir, "deepseek"); !ok || name != "default" || secret != "keep-me" {
+		t.Errorf("ActiveProviderKey(deepseek) = %q/%q/%v", secret, name, ok)
 	}
 	if values["ARES_REASONING_EFFORT"] != "" {
 		t.Errorf("ARES_REASONING_EFFORT = %q, want пусто", values["ARES_REASONING_EFFORT"])
@@ -634,4 +685,79 @@ func TestInvalidLangFlagAndUnknownEnvFallback(t *testing.T) {
 		t.Errorf("неизвестный ARES_LANG из env должен давать en, получено %q", answers.Lang)
 	}
 	t.Setenv("ARES_LANG", "")
+}
+
+func TestImportLegacyDotEnvSkippedWhenProviderKeysExist(t *testing.T) {
+	dir := t.TempDir()
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddProviderKey("deepseek", "main", "sk-stored-only-1234"); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("FOO=bar\nARES_MODEL=legacy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := importLegacyDotEnv(dir); err != nil {
+		t.Fatalf("importLegacyDotEnv: %v", err)
+	}
+	if values := dbValues(t, dir); len(values) != 0 {
+		t.Errorf("legacy .env must not be imported when provider_keys exist: %v", values)
+	}
+	// EnsureConfigured тоже не импортирует .env при наличии provider_keys.
+	var out bytes.Buffer
+	if err := EnsureConfigured(dir, strings.NewReader(""), &out, false); err != nil {
+		t.Fatalf("EnsureConfigured: %v", err)
+	}
+	if values := dbValues(t, dir); len(values) != 0 {
+		t.Errorf("EnsureConfigured imported legacy .env over provider_keys: %v", values)
+	}
+}
+
+func TestSetupCustomBaseURLKeyResolvesInRuntime(t *testing.T) {
+	dir := t.TempDir()
+	var out bytes.Buffer
+	answers, err := Run(dir, nil, &out, false, Options{
+		Provider:  "openai",
+		BaseURL:   "https://proxy.example/v1",
+		Model:     "custom-model",
+		HasAPIKey: true,
+		APIKey:    "sk-custom-setup-4321",
+		Yes:       true,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if answers.APIKey != "sk-custom-setup-4321" {
+		t.Fatalf("answers = %+v", answers)
+	}
+	if secret, name, ok := activeStoredKey(t, dir, "custom"); !ok || name != "default" || secret != "sk-custom-setup-4321" {
+		t.Fatalf("ActiveProviderKey(custom) = %q/%q/%v", secret, name, ok)
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ws := t.TempDir()
+	env := map[string]string{
+		"ARES_LANG":     "en",
+		"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data"),
+		"ARES_PROVIDER": "openai",
+		"ARES_BASE_URL": "https://proxy.example/v1",
+		"ARES_MODEL":    "custom-model",
+	}
+	rt, err := app.New(app.Options{RootDir: root, Workspace: ws, SettingsDir: dir, Env: env})
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	defer rt.Close()
+	if rt.Config.APIKey != "sk-custom-setup-4321" {
+		t.Errorf("rt.Config.APIKey = %q, want custom stored key", rt.Config.APIKey)
+	}
+	if p := rt.Roles.PrimaryRole(); p == nil || p.APIKey != "sk-custom-setup-4321" {
+		t.Errorf("PrimaryRole = %+v, want custom stored key", p)
+	}
 }

@@ -583,7 +583,7 @@ func TestSettingsMenuContainsLogout(t *testing.T) {
 	t.Setenv("AI_API_KEY", "old")
 	a.runCommand(Command{Name: "settings"})
 	item := selectItemByValue(t, a, "logout")
-	if item.Label != "Log out (delete API key)" || item.Desc != "remove the stored API key" {
+	if item.Label != "Log out (delete API key)" || item.Desc != "remove stored API keys for the current provider" {
 		t.Errorf("logout item = %+v", item)
 	}
 	pickValue(t, a, "logout")

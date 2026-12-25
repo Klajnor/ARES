@@ -78,14 +78,18 @@
   провайдеру/base URL основной роли (`providers.MatchIn`; `""`, если совпадения нет);
   `providers` — список для пикера (встроенные пресеты + `models.json`, без `custom` и провайдеров с пустым
   base URL), элементы `{id, name, api, base_url (маскируется), default_model, needs_key, has_key,
-  models: [{id, desc}]}` (`has_key` — есть ли непустой `apiKey` провайдера из `models.json`; сами
+  models: [{id, desc}]}` (`has_key` истинен, если у провайдера есть явный `apiKey` из `models.json`, ИЛИ
+  переменная окружения `KeyEnv` непуста в рантайме, ИЛИ у него есть сохранённые именованные ключи в таблице
+  `provider_keys` базы `ares.db` (проверка наличия; файл базы открывается только на чтение и не создаётся
+  при отсутствии); сами
   API-ключи никогда не возвращаются); `providers[].models` фильтруется по провайдеру шаблонами
   `ARES_SCOPED_MODELS`/`--models` (`providers.FilterModels`) с сохранением порядка — записи провайдеров
   остаются, даже если их отфильтрованный `models` пуст; список моделей в панели настроек отражает этот
   фильтр, а явный `model` в `POST /api/settings` ограничением scope не ограничивается; при ошибке загрузки
   `models.json` список строится из встроенных
   пресетов, а в `models_error` — локализованная ошибка (секреты/URL маскируются). `POST` принимает
-  опциональные `preset`, `provider`, `model`, `base_url`, `reasoning_effort` (отсутствующее поле не
+  опциональные `preset`, `provider`, `model`, `base_url`, `reasoning_effort`, `api_key` (отсутствующее поле
+  не
   меняется) и опциональный `session_id`: нужно хотя бы одно поле настроек (иначе 400
   `web.error.noFields`); `preset` — id провайдера из списка `providers` (trim, без учёта регистра; `custom`
   и пустой base URL не допускаются; неизвестный → 400 `web.error.preset`) — задаёт значения по умолчанию
@@ -94,7 +98,15 @@
   непустой (иначе 400); `provider` — `openai`|`anthropic` (trim, без учёта регистра; иначе 400);
   `base_url` — валидный http(s)-URL с хостом (trim, концевые `/` убираются) или `""` (удаляет
   `ARES_BASE_URL`; иначе 400); `reasoning_effort` — `minimal`|`low`|`medium`|`high`|`xhigh`|`max` (trim, без учёта регистра) или
-  `off`/`none`/`unset`/`""` (удаляет `ARES_REASONING_EFFORT`; иначе 400), невалидный JSON → 400, тело
+  `off`/`none`/`unset`/`""` (удаляет `ARES_REASONING_EFFORT`; иначе 400); `api_key` — непустое значение
+  (не `-`) сохраняется зашифрованным как активный ключ `default` корзины endpoint'а действующих
+  provider/base URL после этого запроса (`providers.MatchIn`; иначе или `custom` → `custom`)
+  в таблице `provider_keys`, и рантайм обновляется (`RefreshProviderKeys`), а `""` или `-` удаляет все
+  сохранённые именованные ключи этой корзины (и legacy-строки `AI_API_KEY`/`ARES_API_KEY`); запись ключей
+  выполняется ДО `PersistSettings`, с best-effort восстановлением прежних ключей провайдера при ошибке
+  `PersistSettings` (это не одна транзакция БД); строки
+  `AI_API_KEY` в базе не пишутся, секрет никогда не возвращается в ответе — в SPA формы ключа нет,
+  `api_key` доступен только через API; невалидный JSON → 400, тело
   больше 1 МБ → 413; неизвестный `session_id` → 404 (`web.error.sessionNotFound`). Валидация и проверка
   сессии выполняются до проверки занятости. Пока выполняется ход, запись отклоняется с 409
   `web.error.busy` (`GET /api/settings` во время хода разрешён); сохранение идёт через `PersistSettings`
