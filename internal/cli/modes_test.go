@@ -87,6 +87,28 @@ func parseJSONLines(t *testing.T, out string) []map[string]any {
 	return records
 }
 
+func TestBuildRuntimePrintsMCPWarningsToStderr(t *testing.T) {
+	_, settingsDir, _ := setupAutomationTest(t)
+	if err := os.WriteFile(filepath.Join(settingsDir, "mcp.json"), []byte(`{"servers":{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr strings.Builder
+	rt, _, err := buildRuntime("", settingsDir, runtimeParams{Stdout: &stdout, Stderr: &stderr})
+	if err != nil {
+		t.Fatalf("buildRuntime: %v", err)
+	}
+	defer rt.Close()
+	if rt.MCP != nil {
+		t.Error("rt.MCP != nil on bad mcp.json")
+	}
+	if !strings.Contains(stderr.String(), "MCP") {
+		t.Fatalf("stderr = %q, want MCP warning", stderr.String())
+	}
+	if strings.Contains(stdout.String(), "MCP") {
+		t.Fatalf("stdout = %q, warning must not leak to stdout", stdout.String())
+	}
+}
+
 func TestRunJSONModeStreamsHeaderAndEvents(t *testing.T) {
 	_, _, dataDir := setupAutomationTest(t)
 	startFakeLLM(t, "json task done")

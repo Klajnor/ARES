@@ -138,8 +138,9 @@ values win) is imported once into the DB while the `settings` table has no rows;
 and `ares setup` neither creates nor updates it. The same keys are written by the TUI menu (`/settings`,
 `/login`/`/logout`, `/model`, `/thinking`) and applied immediately for roles without overrides (except the
 language — after a restart; when `roles.json` or a per-role env sets its own value, the menu shows a warning
-with the effective value). `roles.json` and the optional `<settings dir>/models.json` (custom providers/models
-for the TUI menus, see above) stay regular files; the `data`/`knowledge` dirs are unchanged.
+with the effective value). `roles.json`, the optional `<settings dir>/models.json` (custom providers/models
+for the TUI menus, see above) and the optional `<settings dir>/mcp.json` (MCP stdio servers, see
+[mcp.md](mcp.md); not copied from the repo root) stay regular files; the `data`/`knowledge` dirs are unchanged.
 
 See `.env.example` (a reference of environment variable names). Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),

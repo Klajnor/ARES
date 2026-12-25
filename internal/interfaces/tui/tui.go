@@ -121,6 +121,10 @@ func Run(opts Options) int {
 		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))
 		return 1
 	}
+	for _, w := range rt.Warnings {
+		fmt.Fprintln(errOut, w)
+	}
+	defer rt.Close()
 	lang := i18n.Normalize(rt.Config.Lang)
 	if fullscreenEnabled(opts, in, out, env) {
 		return runFullscreen(opts, rt, lang, env, errOut)

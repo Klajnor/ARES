@@ -639,6 +639,7 @@ func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, std
 	if err != nil {
 		return fail(security.Redact(err.Error()))
 	}
+	defer rt.Close()
 	if sessionID != "" {
 		sess, err := rt.Storage.GetSession(sessionID)
 		if err != nil {

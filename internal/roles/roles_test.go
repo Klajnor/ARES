@@ -281,6 +281,21 @@ func TestWildcardAndToolsValidation(t *testing.T) {
 	if _, err := Load(cfg, dir, map[string]string{"ARES_LANG": "ru"}, allToolNames()); err == nil || !strings.Contains(err.Error(), "неизвестный тул") || !strings.Contains(err.Error(), "no_such_tool") {
 		t.Errorf("ожидалась русская ошибка неизвестного тула: %v", err)
 	}
+	// MCP-тул в списке валиден даже без зарегистрированного сервера
+	writeRoles(t, dir, `{"roles": {"worker": {"tools": ["self_read", "mcp_foo_bar"]}}}`)
+	if rc = load(t, dir, map[string]string{}); strings.Join(rc.Role("worker").Tools, ",") != "self_read,mcp_foo_bar" {
+		t.Errorf("worker tools с mcp_ = %v", rc.Role("worker").Tools)
+	}
+	// та же проверка для replace_defaults/новой роли
+	writeRoles(t, dir, `{"replace_defaults": true, "primary": "custom", "roles": {"custom": {"system_prompt": "x", "tools": ["self_read", "mcp_foo_bar"]}}}`)
+	if _, err := Load(cfg, dir, nil, allToolNames()); err != nil {
+		t.Errorf("новая роль с mcp_-тулом должна загружаться: %v", err)
+	}
+	// неизвестный не-mcp тул по-прежнему ошибка
+	writeRoles(t, dir, `{"roles": {"worker": {"tools": ["self_read", "nope_tool"]}}}`)
+	if _, err := Load(cfg, dir, nil, allToolNames()); err == nil || !strings.Contains(err.Error(), "nope_tool") {
+		t.Errorf("ожидалась ошибка неизвестного тула nope_tool: %v", err)
+	}
 	// delegate в tools запрещён
 	writeRoles(t, dir, `{"roles": {"worker": {"tools": ["delegate"]}}}`)
 	if _, err := Load(cfg, dir, nil, allToolNames()); err == nil || !strings.Contains(err.Error(), "can_delegate") {

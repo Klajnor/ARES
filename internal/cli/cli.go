@@ -391,6 +391,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 	if err != nil {
 		return fail(security.Redact(err.Error()))
 	}
+	defer rt.Close()
 	primaryRoleName := agent.RoleName(rt.Primary)
 	failRole := func(msg string) int {
 		fmt.Fprintf(os.Stderr, t("cli.error.prefix")+"\n", msg)

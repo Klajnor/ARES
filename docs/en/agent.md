@@ -6,8 +6,12 @@ Agent loop, role configuration, delegation, tools, workspaces, context files, us
 
 ## Roles and orchestration
 Built-in default roles: `orchestrator`, `worker`, `reviewer`, `worker-very-smart`; role set, tools, prompts,
-models and delegation are configured by `roles.json`. Integration (non-builtin) tools are available to all
-roles; `delegate` is reserved. Default tool matrix:
+models and delegation are configured by `roles.json`. Non-builtin tools — integration tools and MCP tools
+`mcp_<server>_<tool>` from `<settings dir>/mcp.json` (see [mcp.md](mcp.md)) — are available to all
+roles automatically; they can be listed explicitly in `roles.json` `tools` or covered by `"*"`; `delegate`
+is reserved. Explicit `mcp_<server>_<tool>` names in `roles.json` are tolerated when the server is absent or
+unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool names still fail validation.
+Default tool matrix:
 - `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge, workspace_list/read,
   usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, task_set_status,
   go_sdk (status+install), evolution_setup (status+install), skill_read, knowledge_read/search/list/write,

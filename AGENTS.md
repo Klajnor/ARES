@@ -33,7 +33,8 @@ both languages (what is ported and what is not).
 - `delegate` is reserved and controlled by `can_delegate`/`delegate_to`/`max_delegation_depth`, never
   listed in a role's `tools`; the role tool matrix is enforced in code (see [agent.md](docs/en/agent.md)).
 - `self_*` tools (self-update, trial, `go_sdk`, `evolution_setup`) are `ExecutionMode: "sequential"`.
-- No live model catalog, MCP or plugin system; plugins/extensions are deferred (not present).
+- No live model catalog or plugin system; plugins/extensions are deferred (not present). MCP stdio client
+  is supported via `<settingsDir>/mcp.json` (tools `mcp_<server>_<tool>` for all roles).
 
 ## Commands
 - Checks: `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .` (no network in tests).
@@ -102,6 +103,10 @@ both languages (what is ported and what is not).
 - Web UI is a local loopback interface without auth (default `127.0.0.1:5887`); embed-only static assets,
   security headers, 405 with `Allow`, 1 MB body limit; SSE turns, settings API, session rename/search.
   Details: [web user guide](docs/en/web.md).
+- MCP: `<settingsDir>/mcp.json` (stdio servers: command/args/env/cwd/timeout); config/server errors are
+  localized startup warnings (`Runtime.Warnings` → stderr), ARES continues without MCP or with the other
+  servers; tools `mcp_<server>_<tool>` are available to all roles; child processes are closed on exit
+  (`Runtime.Close`). Details: [MCP user guide](docs/en/mcp.md).
 - Commits: do not commit secrets, `.env*`, `roles.json`, `data/`; keep commit messages honest. No new
   env vars without documenting them in `readme.md`/docs and `.env.example` (owned by maintainers).
 
@@ -117,6 +122,8 @@ both languages (what is ported and what is not).
 - `internal/providers` — provider presets + `models.json`; `internal/roles` — role config/prompts.
 - `internal/agent` — agent loop/system (tools, delegation, queues, retries, compaction, branches).
 - `internal/tools` — tool registry + built-in tools; `internal/skills`, `internal/prompttpl`, `internal/knowledge`.
+- `internal/mcp` — MCP stdio client (`mcp.json`, `Manager`, tools `mcp_<server>_<tool>`); details in
+  [MCP user guide](docs/en/mcp.md).
 - `internal/selfupdate`, `internal/buildinfo`, `internal/security`, `internal/fsutil` — infrastructure.
 - `internal/gobin`, `internal/sdk`, `internal/srcfetch`, `internal/evolve` — Go SDK/sources/rebuild readiness.
 - `internal/trial` — trial binary build/start/rollback; `internal/i18n` — en/ru catalogs.

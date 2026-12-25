@@ -318,3 +318,33 @@ context files (`context_test.go`: single/multiple workspaces order and headers, 
 skipped, per-file truncation and total cap, total cap counts headers and markers, a small later file still
 fits after an unfit large one, integration prompts preserved), static `tui.help` lists every registry
 command (`TestStaticHelpListsAllCommands`).
+MCP client (`internal/mcp/mcp_test.go`, helper-process stdio server `TestMCPHelperProcess` with `normal`,
+`exit` and `stderr-exit` modes); `TestLoadConfig` (empty settings dir → disabled; missing file → disabled;
+`{}` and `{"servers":{}}` → disabled; invalid JSON, bad names with space/dot/too long/empty, empty command →
+error; unknown fields ignored; timeout normalization 0→60, negative→1, 9999→600; args/env/cwd kept),
+`TestLoadConfigErrorRedactsSecret` (invalid server name embedding a `ARES_TEST_API_KEY` secret → error does
+not leak it), `TestConnectAndToolList` (initialize + `notifications/initialized` + `tools/list` over two
+`nextCursor` pages, 9 tools, schema), `TestConnectErrors` (missing command executable, server exiting at
+once, empty command), `TestConnectStderrError` (`stderr-exit` helper: error contains the stderr marker and,
+with a secret placed across the 500-rune cut boundary, contains the head excerpt after redaction but never
+the secret — redact-before-truncate), `TestCallTool` (echo, `isError` fail, mixed content
+image/resource/audio/text mapping, notification before response, unknown tool JSON-RPC error
+`mcp test: unknown tool`), `TestCallToolServerRequest` (`ask` helper sends a server→client `roots/list`
+request; the client answers `-32601`, the helper reports `client code: -32601` and the next call still
+works), `TestCallToolConcurrent` (slow + echo calls in parallel both return), `TestCallToolTimeoutAndClose`
+(1 s server timeout on a slow tool, idempotent `Close`, process waited, calls after `Close` fail),
+`TestManagerConnectAll` (one bad server warning while others load, tool names sanitized/hashed/collision-
+suffixed and valid `[A-Za-z0-9_-]{1,64}`, description fallback `MCP tool good/blob`, default schema,
+`Execute` echo/empty→`(no output)`/fail error/content mapping, registry `Error: boom`, manager `Close`
+twice — clients closed in parallel), `TestManagerExecuteRedactAndTruncate` (secret redacted, 20000-char
+output truncated with tail kept). Roles validation (`internal/roles/roles_test.go`,
+`TestWildcardAndToolsValidation`): `mcp_*` names in `roles.json` `tools` are tolerated without a registered
+server (including `replace_defaults`/new roles), other unknown names still error. App wiring
+(`internal/app/mcp_test.go`, helper `TestMCPAppHelperProcess`): `TestRuntimeMCPWiring` (`rt.MCP` set, no
+warnings, `mcp_srv_echo` registered and executable through the runtime, present in `ToolsForRole` for all
+four built-in roles, `Close` twice, tool call fails after `Close`), `TestRuntimeMCPConfigErrorWarning`
+(EN/RU `mcp.warn.config` warning, `rt.MCP == nil`, no `mcp_` tools), `TestRuntimeMCPExplicitRoleToolWithConfigError`
+(roles.json listing `mcp_srv_echo` loads fine on an MCP config error: warning, `rt.MCP == nil`, the missing
+tool is absent from `ToolsForRole`, normal tools stay), `TestRuntimeMCPServerFailureWarning` (`MCP:` warning
+for a missing server executable, no tool). CLI: `TestBuildRuntimePrintsMCPWarningsToStderr` (`modes_test.go`:
+invalid `mcp.json` → warning on separate stderr buffer, stdout stays clean, `rt.MCP == nil`).

@@ -3,6 +3,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -12,8 +13,10 @@ import (
 
 	"ares/integrations"
 	"ares/internal/agent"
+	"ares/internal/buildinfo"
 	"ares/internal/config"
 	"ares/internal/i18n"
+	"ares/internal/mcp"
 	"ares/internal/roles"
 	"ares/internal/security"
 	"ares/internal/settings"
@@ -162,10 +165,23 @@ type Runtime struct {
 	ProjectList []storage.Project
 	Tctx        tools.ToolContext
 	Primary     string
+	MCP         *mcp.Manager
+	Warnings    []string
 
 	llmFactory   func(role agent.RoleName, model string) agent.LlmLike
 	httpClient   *http.Client
 	extraPrompts []string
+}
+
+// Close закрывает MCP-подключения рантайма; безопасно вызывать повторно и на nil.
+func (r *Runtime) Close() {
+	if r == nil {
+		return
+	}
+	if r.MCP != nil {
+		_ = r.MCP.Close()
+		r.MCP = nil
+	}
 }
 
 // New собирает рантайм: конфиг, роли, тулы, хранилище, проекты/workspace.
@@ -189,6 +205,24 @@ func New(opts Options) (*Runtime, error) {
 		lang = i18n.Lang()
 	}
 	toolList := BuildTools()
+	var mcpMgr *mcp.Manager
+	var warnings []string
+	mgr, mcpWarnings, mcpErr := mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)
+	if mcpErr != nil {
+		warnings = append(warnings, i18n.T(lang, "mcp.warn.config", security.Redact(security.MaskURLs(mcpErr.Error()))))
+	} else if mgr != nil {
+		mcpMgr = mgr
+		for _, w := range mcpWarnings {
+			warnings = append(warnings, i18n.T(lang, "mcp.warn.server", security.Redact(security.MaskURLs(w))))
+		}
+		toolList = append(toolList, mgr.Tools()...)
+	}
+	ok := false
+	defer func() {
+		if !ok && mcpMgr != nil {
+			_ = mcpMgr.Close()
+		}
+	}()
 	rolesCfg, err := roles.Load(&cfg, settingsDir, env, roles.ToolNames(toolList))
 	if err != nil {
 		return nil, err
@@ -259,6 +293,7 @@ func New(opts Options) (*Runtime, error) {
 		WorkspaceExplicit: explicitWorkspace,
 		SettingsDir:       settingsDir,
 	}
+	ok = true
 	return &Runtime{
 		RootDir:      rootDir,
 		SettingsDir:  settingsDir,
@@ -271,6 +306,8 @@ func New(opts Options) (*Runtime, error) {
 		ProjectList:  projectList,
 		Tctx:         tctx,
 		Primary:      rolesCfg.Primary,
+		MCP:          mcpMgr,
+		Warnings:     warnings,
 		llmFactory:   opts.LLMFactory,
 		httpClient:   opts.HTTPClient,
 		extraPrompts: integrations.Prompts(),
