@@ -315,6 +315,8 @@ login (API-key presets only), a live multi-provider model catalog.
   `data` from the repo root into the settings dir, then calls `LoadSettings` (`SettingsErr`). Global settings
   (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits,
   context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000,
+  `LLMRetries` from `ARES_LLM_RETRIES` via `nonNegativeInt` (default `DefaultLLMRetries` = 2; `0` disables;
+  empty/invalid/negative → 2),
   `QueueMode` from `ARES_QUEUE_MODE` normalized by `NormalizeQueueMode`: `queue` (default) | `steer`,
   unknown → `queue`; `ToolExecution` from `ARES_TOOL_EXECUTION` normalized by `NormalizeToolExecution`:
   `parallel` (default) | `sequential`, unknown/empty → `parallel`),
@@ -383,7 +385,30 @@ login (API-key presets only), a live multi-provider model catalog.
   per-call hint OR-ed from `BeforeToolCall` (even when it does not block) and `AfterToolCall`, and when
   every finalized result in the non-empty batch has terminate=true the run ends right after the batch
   (`done` with `StopFinal`, no next LLM call); parse error/unknown tool skips hooks; blocked reasons and
-  after-hook results are redacted),
+  after-hook results are redacted; transient LLM retries and overflow recovery: `RunAgentOptions.MaxRetries`
+  (0 = no retries; negative treated as 0), `RetryDelay` (base, default 500 ms when <= 0) and `RecoverOverflow`;
+  `callLLM` retries a failed call only while no non-empty streaming text delta was emitted (`emitted`), ctx is
+  not canceled, the error matches `isTransientLLMError` and `attempt < MaxRetries`; `isTransientLLMError` is a
+  text heuristic (lowercased error contains `http 429`, `http 5`, `rate limit`, `too many requests`,
+  `overloaded`, `temporarily`, `timeout`, `таймаут`, `connection reset`, `connection refused`, `unexpected eof`,
+  `no such host`, or ends with `eof`; errors containing `context canceled`/`context deadline exceeded` are not
+  transient — the llm client's per-request timeout text contains `таймаут`, so it is retried); before each
+  retry emits `EventRetry` (`"retry"`, `AgentEvent.Attempt` = retry number 1-based, `Message` = redacted error)
+  and waits `RetryDelay*2^(retry-1)` via `sleepWithContext` (doubling stops once the delay is >= 30 s, so a
+  doubling step can overshoot, e.g. 16 s → 32 s; ctx cancel ends the wait and returns `ctx.Err()`); retries
+  happen inside one step (do not grow `Steps`); failed attempts skip `OnUsage` (usage is recorded only after a
+  successful call); one-time recovery per run (`recoveryUsed`, shared by both paths): if the call error (ctx not
+  canceled) matches `isContextOverflowError` (text heuristic: `context length`, `context window`,
+  `maximum context`, `too many tokens`, `prompt is too long`, `context_length_exceeded`, `exceeds the context`,
+  `exceeds context`, `input length`, `token limit`, `max tokens`), emits `EventRetry` (`Attempt: 1`, redacted
+  error text) and calls `RecoverOverflow(ctx)`; on success (non-nil history) it replaces the message list
+  with `[system] + history` and re-calls `callLLM` in the same step (steps does not grow); a `length` /
+  `max_tokens` finish (`isLengthFinishReason`) with no tool calls and `RecoverOverflow != nil` emits
+  `EventRetry` (`Attempt: 1`, `Message: "length"`), replaces history on success and `continue`s to the next
+  step (steps grows; the partial assistant message was already pushed); a callback error falls back to the
+  original error / normal finish, a nil history with nil error keeps the current messages (overflow re-calls,
+  length finishes normally); `RecoverOverflow == nil` means no recovery; `length` with tool calls is NOT
+  recovered (no synthetic failed tool results; normal `tool_calls` handling); detection is string-heuristic),
   `system.go` (`AgentSystem`, delegate, subagent sessions, dynamic max steps/provider/model per role; runs
   `maybeAutoCompact` before a turn; session-level overrides: `applySessionSettings(rc, sessionID)` reads
   `Storage.ActiveSessionSettings` (latest `model_change`/`thinking_level_change` on the active branch) and
@@ -399,7 +424,11 @@ login (API-key presets only), a live multi-provider model catalog.
   (Run emit, delegate `subagent_start`/`subagent_end`, child runs) go through the shared `eventMu` mutex
   (`emitEvent`), so the caller's `OnEvent` is serialized across runs; `AgentSystemOptions.
   BeforeToolCall`/`AfterToolCall` are passed through to `RunAgent` (`ToolExecution` normalized from
-  `s.Config` via `config.NormalizeToolExecution` on every run); the `delegate` tool is registered with
+  `s.Config` via `config.NormalizeToolExecution` on every run); `Run` passes `MaxRetries: s.Config.LLMRetries`
+  and a `RecoverOverflow` callback that rejects an empty session id, runs
+  `s.CompactSession(ctx, session.ID, overflowRecoveryInstructions(s.Config.Lang))` (localized RU/EN recovery
+  instruction from `overflowRecoveryInstructions`) and returns `s.Storage.GetMessages(session.ID)`;
+  the `delegate` tool is registered with
   `ExecutionMode: "sequential"` (forces its whole batch sequential); subagents have their own
   sessions and do not inherit the parent's override; effective workspaces (`effectiveWorkspaces`): `RunOptions.WorkspaceDirs`
   (delegation) → explicit runtime workspace (`Ctx.WorkspaceExplicit`, from `--workspace`/`ARES_WORKSPACE`):
@@ -586,9 +615,11 @@ roles; `delegate` is reserved. Default tool matrix:
   path guards and write-protected dirs (not configurable), delegate target/depth/role checks,
   self_branch create/switch role restriction, self_checks before merge, per-role max_steps.
 - Events with `role`: `assistant_delta` (streaming text chunks before the final answer), `assistant_text`,
-  `tool_start`, `tool_result`, `subagent_start`/`subagent_end`,
+  `tool_start`, `tool_result`, `subagent_start`/`subagent_end`, `retry` (`attempt`, redacted `message`),
   `done`, `error`; `OnEvent` callback. Headless `run --mode text` prints `[role]` lines for final answers
-  (deltas ignored) and a final usage summary; `--mode json` and RPC emit `assistant_delta` too.
+  (deltas ignored) plus `retry` lines (`event.retry`) and a final usage summary; `--mode json` and RPC emit
+  `assistant_delta` and `retry` too; TUI shows retries via `tui.eventRetry` (`eventText` retry case) and the
+  web UI via its `app.js` `retry` branch (localized `state.t.retry` label, `#attempt`, redacted message).
 - Before each turn the agent system may auto-compact the session (code-side, all roles: assistant turns and
   delegated subagents alike; see `internal/agent/compaction.go`), not driven by prompts.
 
@@ -951,6 +982,8 @@ no rows and ignored afterwards; `roles.json` remains a file, `data`/`knowledge` 
 `AI_API_KEY` (or `ARES_API_KEY`; optional — empty = no auth header), `ARES_PROVIDER` (`openai` default |
 `anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
 `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, default 120),
+`ARES_LLM_RETRIES` (retries for transient LLM errors, default `DefaultLLMRetries` = 2; `0` disables;
+non-negative int via `nonNegativeInt`, invalid/negative → 2),
 `ARES_CONTEXT_WINDOW` (model context window, default 128000), `ARES_COMPACT_RESERVE` (tokens reserved
 before auto-compaction, default 16384), `ARES_COMPACT_KEEP_TOKENS` (recent history kept on compaction,
 default 20000; all three positive ints via `positiveInt`, invalid → default),
@@ -1056,6 +1089,21 @@ large window, config defaults/overrides for the three knobs); web SSE streaming 
 xterm modifyOtherKeys (Shift+Enter/Ctrl+Enter/Ctrl+J, modifiers, malformed sequences); config queue mode
 (`ARES_QUEUE_MODE` normalization, default `queue`, invalid → `queue`); config tool execution
 (`TestToolExecutionConfig`: `ARES_TOOL_EXECUTION` normalization, default `parallel`, invalid → `parallel`);
+LLM retries and recovery config (`TestLLMRetriesConfig`: `ARES_LLM_RETRIES` default/0/3/`-1`/`abc`/empty;
+`TestLoadConfigDefaults` checks `DefaultLLMRetries`); transient LLM retries (`agent/retry_test.go`:
+`TestRunAgentRetriesTransientError` — 2 retries, attempt numbering, redacted message, only successful usage,
+`TestRunAgentNoRetryWhenMaxRetriesZero`, `TestRunAgentNonTransientErrorNoRetry` — HTTP 401,
+`TestRunAgentRetriesExhausted` — 1+MaxRetries calls, final error event, `TestRunAgentStreamingNoRetryAfterDelta`,
+`TestRunAgentStreamingRetryBeforeDelta`, `TestRunAgentRetryDelayCanceledByContext`); overflow/length recovery
+(`agent/retry_test.go`: `TestRunAgentOverflowRecoveryReplacesHistory` — `[system]+replacement`, same step,
+retry event redacted, `TestRunAgentOverflowRecoveryOnlyOnce`, `TestRunAgentRecoveryErrorReturnsOriginalError`,
+`TestRunAgentLengthRecovery` — `length` retry event, Steps=2, `TestRunAgentLengthRecoveryOnlyOnce`,
+`TestRunAgentLengthWithToolCallsNoRecovery`; `agent/system_recovery_test.go`:
+`TestAgentSystemOverflowRecovery` — compaction entry, summary in retried request, retry event, usage,
+`TestAgentSystemTransientRetry`, `TestAgentSystemTransientRetryDisabled`; `agent/agent_test.go`
+`TestLLMTimeoutFromRoleConfig` sets `ARES_LLM_RETRIES=0`); retry event presentation
+(`tui/format_retry_test.go`: `TestFormatEventRetry` en/ru `tui.eventRetry`; web
+`TestStaticHealthAndTraversal` checks the `ev.type === "retry"` branch in `app.js`);
 parallel tool execution (`agent/parallel_test.go`: parallel completion-order `tool_result` with source-order
 history/`OnMessage` and serialized events, global sequential mode, per-tool sequential forcing the batch,
 `BeforeToolCall` block with redacted reason/empty reason + terminate, `AfterToolCall` rewrite + redaction and

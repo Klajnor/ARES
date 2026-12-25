@@ -32,7 +32,10 @@
   совместимость с прежним форматом из голых сообщений, compaction-записи, `branch_summary`-записи,
   записи смены модели/уровня размышлений/имени сессии `model_change`/`thinking_level_change`/`session_info`,
   метки записей и навигация по дереву `/tree`, `/fork` и `/clone`), сжатие
-  контекста (ручное `/compact [инструкции]` и автоматическое при приближении к окну модели), режим потока
+  контекста (ручное `/compact [инструкции]` и автоматическое при приближении к окну модели), повторы
+  временных ошибок LLM с экспоненциальной задержкой и однократное восстановление после переполнения
+  контекста/усечения ответа по лимиту токенов (`length`/`max_tokens` без вызовов инструментов — сжатие и
+  продолжение с новой историей), режим потока
   событий в JSON (`ares run --mode json`) и RPC-режим (`ares rpc`, JSONL-
   команды `prompt`/`abort`/`get_state`/`new_session`/`shutdown`), навыки (skills: поиск `SKILL.md` в
   пользовательском каталоге `<каталог настроек>/skills` и проектных `<workspace>/.ares/skills`,
@@ -75,6 +78,35 @@
   ассистента выводится вживую в полноэкранном TUI и веб-интерфейсе; headless `run --mode text` печатает
   итоговый ответ как раньше (`--mode json` и RPC-события включают `assistant_delta`). Если провайдер
   проигнорировал `stream` и вернул обычный JSON, ответ разбирается как обычно.
+- **Повторы и восстановление контекста**: временные ошибки LLM-вызова повторяются автоматически — эвристика
+  по тексту ошибки: HTTP 429, HTTP 5xx, `rate limit`, `too many requests`, `overloaded`, `temporarily`,
+  `timeout`/`таймаут` (включая таймаут одного запроса, который клиент оформляет как «таймаут запроса»),
+  `connection reset`/`connection refused`, `unexpected eof`/ответ, оканчивающийся на `eof`, `no such host`
+  (DNS); ошибки 401/403 и прочие 4xx без признаков временной ошибки, ошибки разбора и отмена/дедлайн
+  контекста не повторяются. Число повторов — `ARES_LLM_RETRIES` (по умолчанию 2; `0` отключает;
+  невалидное/отрицательное значение → 2). Задержка
+  экспоненциальная: база 500 мс (`RetryDelay` у встраивающих; 0 → 500 мс), удвоение прекращается при
+  достижении 30 с (шаг удвоения может немного превысить 30 с, например 16 с → 32 с); ожидание прерывается
+  отменой контекста. Повторяются только вызовы, не успевшие выдать ни одной streaming-дельты текста;
+  неудачные попытки не пишут usage; повторы не расходуют шаги (`MaxSteps`). Перед каждым повтором
+  испускается событие `retry` (`attempt` — номер повтора с 1, `message` — причина с маскировкой секретов);
+  его показывают TUI и CLI, веб-интерфейс выводит его в транскрипт, а потоки `--mode json`/RPC передают как
+  обычное событие. При таймауте одного запроса (например, `ARES_LLM_TIMEOUT=120`) попытка повторяется,
+  поэтому при повторах по умолчанию (2) запрос может занять до 3 попыток плюс две задержки (0,5 с и 1 с).
+  Однократно за ход (на запуск агента) выполняется восстановление при переполнении контекста: если LLM
+  вернул ошибку переполнения (эвристика по тексту: `context length`, `context window`, `maximum context`,
+  `too many tokens`, `prompt is too long`, `context_length_exceeded`, `exceeds the context`,
+  `exceeds context`, `input length`, `token limit`, `max tokens`) или ответ с `finish_reason`
+  `length`/`max_tokens` и без вызовов инструментов, вызывается `RecoverOverflow`: в `AgentSystem` это
+  `CompactSession` с локализованной инструкцией восстановления и перечитывание истории (`GetMessages`).
+  Перед вызовом восстановления испускается `retry` с `attempt: 1` (для `length` — сообщение `length`); при
+  успехе история заменяется сжатой, и запрос повторяется/продолжается: ошибка переполнения повторяет тот же
+  шаг (шаг не растёт), `length` переходит на следующий шаг (частичный ответ уже сохранён в истории).
+  Восстановление выполняется
+  не более одного раза за запуск; его ошибка возвращает обычную ошибку/обычное завершение, а пустая
+  возвращённая история оставляет текущие сообщения. Честное ограничение: обнаружение основано на строковых
+  эвристиках; `length` с вызовами инструментов не восстанавливается (синтетические результаты неудачных
+  инструментов не создаются) — выполняется обычная обработка `tool_calls`.
 - **Выполнение инструментов**: независимые вызовы инструментов из одного ответа ассистента по умолчанию
   выполняются параллельно (события `tool_result` приходят в порядке завершения, а сообщения истории — в
   исходном порядке вызовов ассистента); глобальный режим — `ARES_TOOL_EXECUTION` (`parallel` по
@@ -627,6 +659,7 @@ value TEXT NOT NULL)`; пакет `internal/settings`, драйвер `modernc.o
 См. `.env.example` (справочник имён переменных окружения). Ключевые переменные: `AI_API_KEY` (или `ARES_API_KEY`; необязателен),
 `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`,
 `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (секунды, 120),
+`ARES_LLM_RETRIES` (повторы временных ошибок LLM, по умолчанию 2; `0` отключает; невалидное/отрицательное → 2),
 `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000),
 `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
@@ -730,7 +763,9 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   compaction and `branch_summary` entries, `model_change`/`thinking_level_change`/`session_info` session
   setting/name entries, entry labels and `/tree` navigation, `/fork` and `/clone`),
   context compaction (manual `/compact [instructions]` and
-  automatic when approaching the model window), the JSON event-stream
+  automatic when approaching the model window), retries of transient LLM errors with exponential backoff and
+  one-time overflow/length recovery (compaction and retry on a context-overflow error or a `length`/`max_tokens`
+  finish without tool calls), the JSON event-stream
   mode (`ares run --mode json`) and the RPC mode (`ares rpc`, JSONL commands
   `prompt`/`abort`/`get_state`/`new_session`/`shutdown`), skills (`SKILL.md` discovery in
   `<settings dir>/skills` and the project dirs `<workspace>/.ares/skills`, `<workspace>/.agents/skills`,
@@ -772,6 +807,33 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   assistant reply is shown live in the fullscreen TUI and the web UI; headless `run --mode text` prints the
   final reply as before (`--mode json` and RPC events include `assistant_delta`). If a provider ignores
   `stream` and returns plain JSON, the response is parsed as usual.
+- **Retries and context recovery**: transient LLM call errors are retried automatically — heuristic on the
+  error text: HTTP 429, HTTP 5xx, `rate limit`, `too many requests`, `overloaded`, `temporarily`,
+  `timeout`/`таймаут` (including a per-request timeout, which the client reports as "таймаут запроса"),
+  `connection reset`/`connection refused`, `unexpected eof`/text ending in `eof`, `no such host` (DNS);
+  401/403 and other 4xx errors without transient markers, parse errors and context cancellation/deadline are
+  not retried. The retry count is `ARES_LLM_RETRIES` (default 2; `0` disables; invalid/negative → 2). Backoff
+  is exponential: 500 ms base
+  (`RetryDelay` for embedders; 0 → 500 ms), doubling stops once the delay reaches 30 s (a doubling step can
+  overshoot slightly, e.g. 16 s → 32 s); the wait is canceled by the context. Only calls that have not emitted
+  any streaming text delta yet are retried; failed attempts record no usage; retries do not consume steps
+  (`MaxSteps`). Before each retry a `retry` event is emitted (`attempt` — retry number from 1, `message` —
+  redacted reason); the TUI and CLI display it, the web UI adds it to the transcript, and `--mode json`/RPC
+  streams carry it as a regular event. A per-request timeout (e.g. `ARES_LLM_TIMEOUT=120`) is retried, so with
+  the default retries (2) a request can take up to 3 attempts plus two delays (0.5 s and 1 s). Once per run
+  (one agent run), overflow recovery runs: when the LLM returns a context-overflow error (text heuristic:
+  `context length`, `context window`, `maximum context`, `too many tokens`, `prompt is too long`,
+  `context_length_exceeded`, `exceeds the context`, `exceeds context`, `input length`, `token limit`,
+  `max tokens`) or a `length`/`max_tokens` finish reason with no tool calls, `RecoverOverflow` is called: in
+  `AgentSystem` it runs `CompactSession` with a localized recovery instruction and reloads the history
+  (`GetMessages`). Before the recovery callback runs, a `retry` event with `attempt: 1` is emitted (for
+  `length` the message is `length`); on success the history is replaced with the compacted one and the request
+  is retried/continued: a context-overflow error retries the same step (the step count does not grow), `length`
+  moves to the next step (the partial reply is already stored in the history). Recovery runs at most once per
+  run; its failure falls back to the normal error/finish, and an empty returned history keeps the current
+  messages. Honest
+  limitation: detection is string-heuristic based; `length` with tool calls is not recovered (no synthetic
+  failed tool results are created) — normal `tool_calls` handling runs.
 - **Tool execution**: independent tool calls from one assistant response run in parallel by default
   (`tool_result` events arrive in completion order, while history messages keep the assistant's source
   order); the global mode is `ARES_TOOL_EXECUTION` (`parallel` default | `sequential`) and the per-tool
@@ -1312,7 +1374,8 @@ with the effective value). `roles.json` stays a regular file; the `data`/`knowle
 
 See `.env.example` (a reference of environment variable names). Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER`
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
-`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_CONTEXT_WINDOW`
+`ARES_REASONING_EFFORT` (`low|medium|high`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (retries
+for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARES_CONTEXT_WINDOW`
 (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
 `ARES_DATA_DIR` (`<settings dir>/data`),

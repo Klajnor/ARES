@@ -5,6 +5,128 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Повторы временных ошибок LLM и восстановление после переполнения контекста
+## 2026-12-25 — Transient LLM retries and context-overflow recovery
+
+### Русский
+- **Повторы временных ошибок LLM** (`internal/agent/loop.go`): `callLLM` повторяет неудачный LLM-вызов при
+  временной ошибке — эвристика `isTransientLLMError` по тексту ошибки (в нижнем регистре): `http 429`,
+  `http 5`, `rate limit`, `too many requests`, `overloaded`, `temporarily`, `timeout`, `таймаут`,
+  `connection reset`, `connection refused`, `unexpected eof`, `no such host` или текст, оканчивающийся на
+  `eof`. Ошибки с `context canceled`/`context deadline exceeded`, 401/403 и прочие 4xx без признаков
+  временной ошибки и ошибки разбора не повторяются; отмена контекста завершает ожидание
+  (`sleepWithContext`). Таймаут одного LLM-запроса
+  («LLM: таймаут запроса (...)» клиента) содержит `таймаут` и потому считается временным: при
+  `ARES_LLM_RETRIES=2` (по умолчанию) запрос может занять до 3 попыток плюс две задержки. Число повторов —
+  `ARES_LLM_RETRIES` (default 2; `0` отключает; невалидное/отрицательное → 2), опции встраивающих —
+  `RunAgentOptions.MaxRetries` (отрицательное → 0), `RetryDelay` (база, по умолчанию 500 мс, <= 0 → 500 мс)
+  и `RecoverOverflow`. Задержка экспоненциальная: `RetryDelay*2^(retry-1)`; удвоение прекращается, когда
+  задержка достигает 30 с (шаг удвоения может немного превысить — например 16 с → 32 с). Повторяются только
+  вызовы, не успевшие выдать ни одной непустой streaming-дельты текста (`emitted`); неудачные попытки не
+  пишут usage (`OnUsage` только после успешного вызова); повторы идут внутри одного шага (`Steps` не растёт).
+  Перед каждым повтором эмитится событие `retry` (`EventRetry = "retry"`): `AgentEvent.Attempt` — номер
+  повтора с 1, `Message` — причина с маскировкой секретов (`security.Redact`).
+- **Восстановление после переполнения контекста/length** (`internal/agent/loop.go`,
+  `internal/agent/system.go`): однократно за запуск агента (`recoveryUsed`, общий для обоих путей) при
+  ошибке переполнения контекста (эвристика `isContextOverflowError`: `context length`, `context window`,
+  `maximum context`, `too many tokens`, `prompt is too long`, `context_length_exceeded`, `exceeds the
+  context`, `exceeds context`, `input length`, `token limit`, `max tokens`) вызывается `RecoverOverflow(ctx)`:
+  эмитится `retry` (`Attempt: 1`, redacted текст ошибки), при успехе история заменяется на
+  `[system] + возвращённая история`, и тот же шаг повторяет вызов LLM (шаг не растёт). Для
+  `finish_reason` `length` (OpenAI) / `max_tokens` (Anthropic) без вызовов инструментов (`isLengthFinishReason`)
+  эмитится `retry` (`Attempt: 1`, `Message: "length"`), история заменяется, и цикл переходит на следующий шаг
+  (`continue`; шаг растёт, частичный ответ уже добавлен в историю). Ошибка восстановления возвращает обычную
+  ошибку/обычное завершение; пустая история с nil-ошибкой оставляет текущие сообщения; `RecoverOverflow == nil`
+  отключает восстановление. В `AgentSystem` колбэк проверяет непустой id сессии, вызывает
+  `CompactSession(ctx, session.ID, overflowRecoveryInstructions(s.Config.Lang))` (локализованная RU/EN
+  инструкция восстановления) и возвращает `Storage.GetMessages(session.ID)`.
+- **Конфигурация** (`internal/config/config.go`): `Config.LLMRetries` из `ARES_LLM_RETRIES` через
+  `nonNegativeInt` (пустое/невалидное/отрицательное → `DefaultLLMRetries = 2`; `0` допустим и отключает
+  повторы); `AgentSystem.Run` передаёт `MaxRetries: s.Config.LLMRetries`.
+- **Событие `retry` в интерфейсах**: TUI `format.go` (`eventText`, ключ `tui.eventRetry`: `%s retry #%d: %s`
+  / `%s повтор #%d: %s`, сообщение приглушённым стилем); CLI `printEvent` (`event.retry`: `\n[%s] retry #%d:
+  %s` / `\n[%s] повтор #%d: %s`, для headless `run --mode text`); веб `app.js` — ветка `ev.type === "retry"`
+  сбрасывает streaming и добавляет в транскрипт сообщение `state.t.retry` (`retry`/`повтор`) с `#attempt`;
+  потоки `--mode json` и RPC передают событие как обычный `AgentEvent`. Ключи i18n: `event.retry`,
+  `tui.eventRetry` (en + ru).
+- **Ограничения**: обнаружение переполнения/временных ошибок основано на строковых эвристиках;
+  `length`/`max_tokens` с вызовами инструментов не восстанавливается (синтетические результаты инструментов
+  не создаются — обычная обработка `tool_calls`).
+- **Тесты и документация**: `internal/agent/retry_test.go` (`TestRunAgentRetriesTransientError`,
+  `TestRunAgentNoRetryWhenMaxRetriesZero`, `TestRunAgentNonTransientErrorNoRetry`,
+  `TestRunAgentRetriesExhausted`, `TestRunAgentStreamingNoRetryAfterDelta`,
+  `TestRunAgentStreamingRetryBeforeDelta`, `TestRunAgentRetryDelayCanceledByContext`,
+  `TestRunAgentOverflowRecoveryReplacesHistory`, `TestRunAgentOverflowRecoveryOnlyOnce`,
+  `TestRunAgentRecoveryErrorReturnsOriginalError`, `TestRunAgentLengthRecovery`,
+  `TestRunAgentLengthRecoveryOnlyOnce`, `TestRunAgentLengthWithToolCallsNoRecovery`),
+  `internal/agent/system_recovery_test.go` (`TestAgentSystemOverflowRecovery`,
+  `TestAgentSystemTransientRetry`, `TestAgentSystemTransientRetryDisabled`),
+  `internal/config/config_test.go` (`TestLLMRetriesConfig`, проверка `DefaultLLMRetries` в
+  `TestLoadConfigDefaults`), `internal/interfaces/tui/format_retry_test.go` (`TestFormatEventRetry`),
+  `internal/interfaces/web/web_test.go` (проверка ветки `retry` в `app.js`), `internal/agent/agent_test.go`
+  (`TestLLMTimeoutFromRoleConfig` с `ARES_LLM_RETRIES=0`); обновлены `readme.md` (RU + EN: «Повторы и
+  восстановление контекста» / "Retries and context recovery", `ARES_LLM_RETRIES`, «Основа — Pi» /
+  "Based on Pi"), `AGENTS.md` и `.env.example`.
+
+### English
+- **Transient LLM error retries** (`internal/agent/loop.go`): `callLLM` retries a failed LLM call on a
+  transient error via the `isTransientLLMError` text heuristic (lowercased error contains `http 429`, `http 5`,
+  `rate limit`, `too many requests`, `overloaded`, `temporarily`, `timeout`, `таймаут`, `connection reset`,
+  `connection refused`, `unexpected eof`, `no such host`, or ends with `eof`). Errors containing
+  `context canceled`/`context deadline exceeded`, 401/403 and other 4xx without transient markers and parse
+  errors are not retried; context cancellation ends the wait (`sleepWithContext`). A per-request LLM timeout
+  ("LLM: таймаут запроса (...)" from the client) contains `таймаут`, so it is transient: with
+  `ARES_LLM_RETRIES=2` (default) a request can
+  take up to 3 attempts plus two delays. Retry count — `ARES_LLM_RETRIES` (default 2; `0` disables;
+  invalid/negative → 2); embedder options — `RunAgentOptions.MaxRetries` (negative → 0), `RetryDelay` (base,
+  default 500 ms, <= 0 → 500 ms) and `RecoverOverflow`. Backoff is exponential:
+  `RetryDelay*2^(retry-1)`; doubling stops once the delay reaches 30 s (a doubling step can overshoot, e.g.
+  16 s → 32 s). Only calls that emitted no non-empty streaming text delta yet (`emitted`) are retried; failed
+  attempts record no usage (`OnUsage` only after a successful call); retries happen inside one step (`Steps`
+  does not grow). Before each retry a `retry` event is emitted (`EventRetry = "retry"`): `AgentEvent.Attempt`
+  is the 1-based retry number, `Message` is the redacted reason (`security.Redact`).
+- **Context-overflow/length recovery** (`internal/agent/loop.go`, `internal/agent/system.go`): once per agent
+  run (`recoveryUsed`, shared by both paths) a context-overflow error (the `isContextOverflowError` heuristic:
+  `context length`, `context window`, `maximum context`, `too many tokens`, `prompt is too long`,
+  `context_length_exceeded`, `exceeds the context`, `exceeds context`, `input length`, `token limit`,
+  `max tokens`) calls `RecoverOverflow(ctx)`: a `retry` event is emitted (`Attempt: 1`, redacted error text),
+  and on success the history becomes `[system] + returned history` while the same step re-calls the LLM (the
+  step does not grow). For a `length` (OpenAI) / `max_tokens` (Anthropic) finish reason with no tool calls
+  (`isLengthFinishReason`), a `retry` event is emitted (`Attempt: 1`, `Message: "length"`), the history is
+  replaced and the loop `continue`s to the next step (the step grows; the partial reply was already pushed).
+  A recovery error falls back to the normal error/finish; a nil history with a nil error keeps the current
+  messages; `RecoverOverflow == nil` disables recovery. In `AgentSystem` the callback rejects an empty session
+  id, runs `CompactSession(ctx, session.ID, overflowRecoveryInstructions(s.Config.Lang))` (localized RU/EN
+  recovery instruction) and returns `Storage.GetMessages(session.ID)`.
+- **Configuration** (`internal/config/config.go`): `Config.LLMRetries` from `ARES_LLM_RETRIES` via
+  `nonNegativeInt` (empty/invalid/negative → `DefaultLLMRetries = 2`; `0` is valid and disables retries);
+  `AgentSystem.Run` passes `MaxRetries: s.Config.LLMRetries`.
+- **`retry` event in interfaces**: TUI `format.go` (`eventText`, key `tui.eventRetry`: `%s retry #%d: %s` /
+  `%s повтор #%d: %s`, message in the muted style); CLI `printEvent` (`event.retry`: `\n[%s] retry #%d: %s` /
+  `\n[%s] повтор #%d: %s`, for headless `run --mode text`); web `app.js` — the `ev.type === "retry"` branch
+  resets streaming and adds a `state.t.retry` (`retry`/`повтор`) message with `#attempt` to the transcript;
+  `--mode json` and RPC streams carry the event as a regular `AgentEvent`. i18n keys: `event.retry`,
+  `tui.eventRetry` (en + ru).
+- **Limitations**: overflow/transient detection is based on string heuristics; `length`/`max_tokens` with tool
+  calls is not recovered (no synthetic tool results are created — normal `tool_calls` handling runs).
+- **Tests and docs**: `internal/agent/retry_test.go` (`TestRunAgentRetriesTransientError`,
+  `TestRunAgentNoRetryWhenMaxRetriesZero`, `TestRunAgentNonTransientErrorNoRetry`,
+  `TestRunAgentRetriesExhausted`, `TestRunAgentStreamingNoRetryAfterDelta`,
+  `TestRunAgentStreamingRetryBeforeDelta`, `TestRunAgentRetryDelayCanceledByContext`,
+  `TestRunAgentOverflowRecoveryReplacesHistory`, `TestRunAgentOverflowRecoveryOnlyOnce`,
+  `TestRunAgentRecoveryErrorReturnsOriginalError`, `TestRunAgentLengthRecovery`,
+  `TestRunAgentLengthRecoveryOnlyOnce`, `TestRunAgentLengthWithToolCallsNoRecovery`),
+  `internal/agent/system_recovery_test.go` (`TestAgentSystemOverflowRecovery`,
+  `TestAgentSystemTransientRetry`, `TestAgentSystemTransientRetryDisabled`),
+  `internal/config/config_test.go` (`TestLLMRetriesConfig`, `DefaultLLMRetries` assertion in
+  `TestLoadConfigDefaults`), `internal/interfaces/tui/format_retry_test.go` (`TestFormatEventRetry`),
+  `internal/interfaces/web/web_test.go` (checks the `retry` branch in `app.js`), `internal/agent/agent_test.go`
+  (`TestLLMTimeoutFromRoleConfig` with `ARES_LLM_RETRIES=0`); updated `readme.md` (RU + EN: "Повторы и
+  восстановление контекста" / "Retries and context recovery", `ARES_LLM_RETRIES`, "Основа — Pi" / "Based on
+  Pi"), `AGENTS.md` and `.env.example`.
+
+---
+
 ## 2026-12-25 — Параллельное выполнение инструментов, режимы выполнения и хуки вызова
 ## 2026-12-25 — Parallel tool execution, execution modes and tool-call hooks
 

@@ -40,6 +40,9 @@ func ValidReasoningEffort(effort string) bool {
 // DefaultLLMTimeoutSeconds — таймаут LLM-запроса по умолчанию (секунды, ARES_LLM_TIMEOUT).
 const DefaultLLMTimeoutSeconds = 120
 
+// DefaultLLMRetries — число повторных попыток LLM-вызова при временных ошибках (ARES_LLM_RETRIES).
+const DefaultLLMRetries = 2
+
 // Режимы отправки сообщений во время активного хода (ARES_QUEUE_MODE).
 const (
 	QueueModeQueue = "queue"
@@ -95,6 +98,7 @@ type Config struct {
 	BaseURL         string
 	MaxTokens       int
 	LLMTimeout      int // секунды (ARES_LLM_TIMEOUT, default 120)
+	LLMRetries      int // повторные попытки LLM при временных ошибках (ARES_LLM_RETRIES, default 2; 0 — без повторов)
 	ReasoningEffort string
 	DataDir         string
 	KnowledgeDir    string
@@ -136,6 +140,18 @@ func positiveInt(value string, fallback int) int {
 	}
 	n, err := strconv.Atoi(value)
 	if err != nil || n <= 0 {
+		return fallback
+	}
+	return n
+}
+
+func nonNegativeInt(value string, fallback int) int {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 0 {
 		return fallback
 	}
 	return n
@@ -233,6 +249,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		BaseURL:           baseURL,
 		MaxTokens:         positiveInt(env["ARES_MAX_TOKENS"], 8192),
 		LLMTimeout:        llmTimeout,
+		LLMRetries:        nonNegativeInt(env["ARES_LLM_RETRIES"], DefaultLLMRetries),
 		ReasoningEffort:   reasoningEffort,
 		DataDir:           dataDir,
 		KnowledgeDir:      knowledgeDir,

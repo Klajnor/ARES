@@ -645,6 +645,14 @@ func contextFilePromptBlocks(workspaces []string, lang string) []string {
 	return blocks
 }
 
+// overflowRecoveryInstructions — инструкция для сжатия контекста при переполнении окна модели.
+func overflowRecoveryInstructions(lang string) string {
+	if i18n.Normalize(lang) == i18n.LangRU {
+		return "Восстановление после переполнения контекста: сожми старую часть истории, сохрани последние сообщения и текущее состояние задачи."
+	}
+	return "Context overflow recovery: summarize older context, keep recent messages and the current task state."
+}
+
 // Run запускает роль в сессии (существующей или новой) до финального ответа или лимита шагов.
 func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts RunOptions) (*RunOutcome, error) {
 	if ctx == nil {
@@ -778,6 +786,16 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		ToolExecution:  config.NormalizeToolExecution(s.Config.ToolExecution),
 		BeforeToolCall: s.beforeToolCall,
 		AfterToolCall:  s.afterToolCall,
+		MaxRetries:     s.Config.LLMRetries,
+		RecoverOverflow: func(ctx context.Context) ([]llm.Message, error) {
+			if strings.TrimSpace(session.ID) == "" {
+				return nil, errors.New(i18n.T(i18n.Normalize(s.Config.Lang), "agent.recovery.noSession"))
+			}
+			if _, err := s.CompactSession(ctx, session.ID, overflowRecoveryInstructions(s.Config.Lang)); err != nil {
+				return nil, err
+			}
+			return s.Storage.GetMessages(session.ID)
+		},
 	}, safeInput)
 	if err != nil {
 		return nil, err

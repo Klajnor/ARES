@@ -21,6 +21,7 @@
       selectSession: "Select or create a session, then type a message.",
       tool: "tool",
       delegate: "delegate",
+      retry: "retry",
       done: "done",
       stopped: "stopped by step limit"
     },
@@ -42,6 +43,7 @@
       selectSession: "Выберите или создайте сессию и введите сообщение.",
       tool: "тул",
       delegate: "делегат",
+      retry: "повтор",
       done: "готово",
       stopped: "остановлено по лимиту шагов"
     }
@@ -242,6 +244,9 @@
     } else if (ev.type === "subagent_end") {
       var status = ev.ok ? (ev.stop_reason === "max_steps" ? state.t.stopped : state.t.done) : (state.t.error + ": " + (ev.error || ""));
       addMessage("tool delegate", state.t.delegate + " [" + role + "] ⇠ " + ev.agent, status);
+    } else if (ev.type === "retry") {
+      endStreaming(role);
+      addMessage("tool", state.t.retry + " [" + role + "]" + (ev.attempt ? " #" + ev.attempt : ""), shortText(ev.message || "", 400));
     } else if (ev.type === "error") {
       endStreaming(role);
       addMessage("error", state.t.error, ev.message);
