@@ -120,9 +120,29 @@ login (API-key presets only), a live multi-provider model catalog.
     `hasSpaceOrControlRune` (`unicode.IsSpace || isControlRune`); `Apply` = `text[:tokenStart] +
     "@" + path + " " + text[tokenEnd:]`; slash priority only when the whole text starts with `/` and has no
     `\n` (multiline text falls through to files, e.g. `/help\n@ma`),
+    `external_editor.go` (`Ctrl+G` external editor: `externalEditorTempPattern = "ares-msg-*.md"`,
+    `errNoExternalEditor`, `editorCommandFromEnv(lookup)` — `$VISUAL` (trimmed non-empty) else `$EDITOR`,
+    split by `strings.Fields` without quote handling (spaces in paths unsupported), missing → error;
+    `envLookup(env)` — nil env → `os.Getenv`; otherwise exact non-empty key → case-insensitive `EqualFold`
+    over non-empty env map values (Windows-style) → `os.Getenv` fallback;
+    `runExternalEditor(initial, lookup)` — `os.CreateTemp("", pattern)` (0600) written with the editor text,
+    deferred `os.Remove`, `exec.Command(name, args..., path)` with inherited stdin/stdout/stderr, returns the
+    file content; errors are `fmt.Errorf("%s: %w", name, err)` (editor name + cause, never the message text);
+    `fsApp.externalEditorFor()` — test hook `externalEditor` or default: resolves
+    `editorCommandFromEnv(envLookup(rt.Env))` BEFORE `term.Leave()` (a missing editor returns
+    `errNoExternalEditor` without touching the terminal / alt-screen), then `term.Leave()` →
+    `runExternalEditor(initial, lookup)` → `term.Enter()` (its error kept if no earlier error) →
+    `scr.Invalidate()`; `openExternalEditor()` — `a.running` → status `tui.fs.busy`;
+    errors → error blocks `tui.editor.notConfigured` (missing env) or `tui.editor.failed` with
+    `security.MaskURLs(security.Redact(err.Error()))`; success → `ed.SetText(sanitizeInput(text))` (multiline
+    preserved, cursor at end), `updateSuggest()`, `scr.Invalidate()`, status `tui.editor.done`
+    ("message updated from external editor" / «сообщение обновлено во внешнем редакторе»); dialogs
+    capture Ctrl+G before this path),
     `shell.go` (`!command` shell mode: `shellBangTimeout = 60s`, `shellBangMaxOutput = 8000`, i18n
-    `tui.shell.empty`/`usage`/`exitCode`/`noExitCode`/`canceled`, `tui.help.keys` lists `!<cmd>`/`\!` and
-    `Esc Esc — open the session tree dialog` / «Esc Esc — открыть дерево сессии (диалог)»;
+    `tui.shell.empty`/`usage`/`exitCode`/`noExitCode`/`canceled`, `tui.editor.notConfigured`/`failed`/`done`,
+    `tui.help.keys` lists `!<cmd>`/`\!`, `Esc Esc — open the session tree dialog` / «Esc Esc — открыть дерево
+    сессии (диалог)» and `Ctrl+G — edit the message in $VISUAL/$EDITOR` / «Ctrl+G — редактировать сообщение во
+    внешнем редакторе ($VISUAL/$EDITOR)»;
     `runShellCommand(ctx, command, cwd)` — PowerShell `-NoProfile -NonInteractive -Command` with
     `[Console]::OutputEncoding = UTF8` prefix on Windows, `sh -c` elsewhere, via `selfupdate.RunProcess`,
     output = trimmed `Stdout+Stderr`; `formatShellResult(output, err, lang)` — success: trimmed output or
@@ -244,7 +264,14 @@ login (API-key presets only), a live multi-provider model catalog.
     message text)),
     `app.go` (layer layout: header / transcript viewport / popup / editor / footer, the dialog overlay is drawn
     on top of the ready frame; key handling, agent turn in a goroutine with context cancel, coalesced redraw,
-    commands opening dialogs or writing into the transcript; `submit()` handles shell mode before the busy
+    commands opening dialogs or writing into the transcript; key loop: `dec` (`term.NewDecoder(t.In())`),
+    `keyPending`, `requestKey()` (starts a goroutine calling `dec.Next()` and sending `keyMsg` on `a.keys`;
+    no-op when `quit`/`keyPending`/`dec == nil`; select also watches `quitCh`), `consumeKey(km)` (clears
+    `keyPending`, handles the key, then requests the next one only when `km.err == nil && !a.quit`); both
+    the main select and `drain()` use `consumeKey`; the next key is requested only after the current one is
+    handled, so the demand-driven decoder has no read in flight while a key is processed (this is what lets
+    the external editor own stdin); Ctrl+G → `openExternalEditor()` (test hook `externalEditor`);
+    `submit()` handles shell mode before the busy
     check and command parsing: a trimmed text starting with `\!` strips the backslash and continues as a
     normal message, `!` calls `submitShell`: when `a.running` it sets `tui.fs.busy` and keeps the editor
     text; an empty command pushes history `!`, clears the editor/suggest and adds an error block
@@ -469,6 +496,18 @@ login (API-key presets only), a live multi-provider model catalog.
   (`Decoder`: runes/UTF-8, Ctrl bytes, CSI/SS3 arrows and Home/End/PgUp/PgDn/Delete, xterm modifiers,
   kitty `CSI u` (key code + modifier, e.g. `13;2u` Shift+Enter, `13;5u` Ctrl+Enter), xterm modifyOtherKeys
   (`CSI 27;mod;code~`, e.g. `27;2;13~` Shift+Enter), bracketed paste; Enter arrives as CR, LF is Ctrl+J).
+  The decoder is demand-driven (public API unchanged: `NewDecoder`/`Next`/`Pending`): no pump goroutine;
+  `nextByte` pops buffered bytes, returns the sticky error/EOF after the buffer is drained, or starts one
+  `readOnce` goroutine (256-byte chunk, appends bytes, stores the error, clears `reading`, closes `ready` —
+  a 0-byte read retries on the next loop) and waits on `ready` or the timeout; a `peekByte` timeout leaves
+  the read in flight and its bytes belong to the next key; `Pending` checks buffered/pushed bytes else
+  `peekByte(pendingTimeout)` (also leaving a pending read); after a complete key is returned no Read is in
+  flight (external processes can own stdin). Caveat: after a lone Esc the peek read stays in flight and
+  belongs to the next key; this is safe for the external editor because Ctrl+G is handled only after that
+  read completed and the key was delivered. Tests: `decoder_demand_test.go` (`TestDecoderNoReadWhileIdle`,
+  `TestDecoderStickyEOFAfterBufferedBytes`, `TestDecoderEscPeekPendingReadBelongsToNextKey`,
+  `TestDecoderZeroByteRead`), `keys_test.go` `TestDecoderLoneEscThenInput` (on `blockingReader`: lone Esc,
+  then push `x` and check `Pending`/next key).
 - `internal/settings/` — SQLite settings store (`modernc.org/sqlite`, pure Go, no cgo): `Open(path)` creates/opens
   `<settings dir>/ares.db` (`config.SettingsDBPath(settingsDir) = <settingsDir>/ares.db`, `SettingsDBName =
   "ares.db"`; `ARES_HOME` overrides the settings dir; file created 0600, table
@@ -979,6 +1018,9 @@ roles; `delegate` is reserved. Default tool matrix:
     Double Esc (idle, empty editor, no popup/dialog, two presses within `doubleEscWindow = 500ms`) opens the
     session tree dialog (`cmdTree`, same as `/tree`); Esc closing a popup or canceling a running turn clears
     the timer, a non-empty editor ignores Esc, Esc inside a dialog is handled by the dialog.
+    Ctrl+G opens the current editor text in the external editor (`$VISUAL` else `$EDITOR`, temp
+    `ares-msg-*.md`, terminal Leave/Enter around it, `sanitizeInput` + cursor at end on return); while a
+    turn/shell runs it shows `tui.fs.busy`; dialogs capture Ctrl+G before this path.
   - Input while a turn runs (fullscreen): input is not blocked once the agent turn starts (`runQueue` — an
     `agent.MessageQueue` — is non-nil; during `/compact` the turn has no queue and submit shows the busy
     status). `queue` mode (default) appends the text to `pendingQueue` (user block shown immediately) and
@@ -1356,7 +1398,23 @@ the `<=` window boundary opens; `TestDoubleEscPopupResetsTimer` — Esc closing 
 the next Esc only starts the countdown; `TestDoubleEscRunningTurnCancels` — Esc during a turn cancels it
 and clears the timer, the next Esc starts the countdown; `TestDoubleEscNonEmptyEditorDoesNothing` — Esc
 with a non-empty editor neither opens the tree nor changes the text; `TestDoubleEscNoSessionShowsError` —
-double Esc without a session shows the "No active session" error and opens no dialog),
+double Esc without a session shows the "No active session" error and opens no dialog), external editor
+(`external_editor_test.go`: `TestEditorCommandFromEnv` — `$VISUAL` wins with args, `$EDITOR` fallback,
+whitespace falls back, both empty/whitespace → `errNoExternalEditor`; `TestEnvLookupCaseInsensitive` —
+exact key then case-insensitive `EqualFold` over the env map (`editor` found for `EDITOR`), empty map falls
+back to `os.Getenv`; `TestDefaultExternalEditorHookNoEditorKeepsTerminal` — with no `$VISUAL`/`$EDITOR` the
+default hook returns `errNoExternalEditor` without `Leave`/`Enter` or an alt-screen-off sequence;
+`TestExternalEditorHelperProcess` (appends to the temp file; optional 500 ms delay for the no-read test) +
+`TestRunExternalEditorFakeEditor` — helper-process editor appends to the temp file and the edited content is
+returned; `TestRunExternalEditorErrors` — missing editor, error includes the editor name and never the
+message text; `TestFullscreenExternalEditor` — hook gets the current text, result replaces the editor text,
+no LLM call, status `tui.editor.done` ("message updated from external editor"); `TestFullscreenExternalEditorMultilineAndSanitize` — multiline
+preserved and ESC/CSI stripped; `TestFullscreenExternalEditorEmptyEditor` — empty editor starts empty and
+is filled; `TestFullscreenExternalEditorErrors` — EN/RU `tui.editor.notConfigured` and `failed` error
+blocks, editor text unchanged; `TestFullscreenExternalEditorNoReadWhileEditing` — during the real
+Leave → helper editor → Enter round-trip `activeReads()` is 0 and no new reads start, the next key works
+after return; `TestFullscreenExternalEditorBusyAndDialog` — busy status during a turn, open dialog
+ignores Ctrl+G), term decoder demand tests (`decoder_demand_test.go`, `TestDecoderLoneEscThenInput`),
 render blocks/markdown/spinner, app smoke on 100x30 memTerminal with
 fakeLLM, Enter accepts a suggestion instead of sending, Ctrl+C cancels a turn and the app stays alive,
 line mode on non-TTY; stage 2b: dialog select navigation/filter/scroll/accept/cancel/empty list, confirm

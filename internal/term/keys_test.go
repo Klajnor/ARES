@@ -46,6 +46,7 @@ var keyCases = []struct {
 	{"ctrl-c", "\x03", []Key{{Kind: KeyCtrlC, Rune: 'c', Ctrl: true}}},
 	{"ctrl-d", "\x04", []Key{{Kind: KeyCtrlD, Rune: 'd', Ctrl: true}}},
 	{"ctrl-e", "\x05", []Key{{Kind: KeyCtrlE, Rune: 'e', Ctrl: true}}},
+	{"ctrl-g", "\x07", []Key{{Kind: KeyCtrlG, Rune: 'g', Ctrl: true}}},
 	{"ctrl-k", "\x0b", []Key{{Kind: KeyCtrlK, Rune: 'k', Ctrl: true}}},
 	{"ctrl-l", "\x0c", []Key{{Kind: KeyCtrlL, Rune: 'l', Ctrl: true}}},
 	{"ctrl-o", "\x0f", []Key{{Kind: KeyCtrlO, Rune: 'o', Ctrl: true}}},
@@ -94,6 +95,8 @@ var keyCases = []struct {
 	{"ctrl+d modifyOtherKeys", "\x1b[27;5;100~", []Key{{Kind: KeyCtrlD, Rune: 'd', Ctrl: true}}},
 	{"ctrl+e CSI u", "\x1b[101;5u", []Key{{Kind: KeyCtrlE, Rune: 'e', Ctrl: true}}},
 	{"ctrl+e modifyOtherKeys", "\x1b[27;5;101~", []Key{{Kind: KeyCtrlE, Rune: 'e', Ctrl: true}}},
+	{"ctrl+g CSI u", "\x1b[103;5u", []Key{{Kind: KeyCtrlG, Rune: 'g', Ctrl: true}}},
+	{"ctrl+g modifyOtherKeys", "\x1b[27;5;103~", []Key{{Kind: KeyCtrlG, Rune: 'g', Ctrl: true}}},
 	{"ctrl+k CSI u", "\x1b[107;5u", []Key{{Kind: KeyCtrlK, Rune: 'k', Ctrl: true}}},
 	{"ctrl+k modifyOtherKeys", "\x1b[27;5;107~", []Key{{Kind: KeyCtrlK, Rune: 'k', Ctrl: true}}},
 	{"ctrl+l CSI u", "\x1b[108;5u", []Key{{Kind: KeyCtrlL, Rune: 'l', Ctrl: true}}},
@@ -219,12 +222,10 @@ func TestDecoderSplitEscape(t *testing.T) {
 // TestDecoderLoneEscThenInput проверяет, что одиночный Esc и последующий
 // ввод разбираются раздельно.
 func TestDecoderLoneEscThenInput(t *testing.T) {
-	pr, pw := io.Pipe()
-	defer pw.Close()
-	d := NewDecoder(pr)
-	if _, err := pw.Write([]byte("\x1b")); err != nil {
-		t.Fatal(err)
-	}
+	r := newBlockingReader()
+	defer r.close()
+	d := NewDecoder(r)
+	r.push(0x1b)
 	k, err := d.Next()
 	if err != nil {
 		t.Fatalf("ошибка %v", err)
@@ -232,7 +233,7 @@ func TestDecoderLoneEscThenInput(t *testing.T) {
 	if k != (Key{Kind: KeyEsc}) {
 		t.Fatalf("получили %+v, ожидали KeyEsc", k)
 	}
-	go pw.Write([]byte("x"))
+	r.push('x')
 	if !d.Pending() {
 		t.Fatal("Pending: ожидалось true после появления новых байт")
 	}

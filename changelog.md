@@ -5,6 +5,104 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — TUI: внешний редактор (Ctrl+G) и декодер ввода по требованию
+## 2026-12-25 — TUI: external editor (Ctrl+G) and demand-driven input decoder
+
+### Русский
+- **Внешний редактор `Ctrl+G`** (`internal/interfaces/tui/external_editor.go`, `internal/interfaces/tui/app.go`):
+  открывает текущий текст редактора во внешнем редакторе — `$VISUAL`, иначе `$EDITOR` (значение делится
+  `strings.Fields` по пробелам без разбора кавычек; пути с пробелами не поддерживаются), во временном файле
+  `ares-msg-*.md` (0600, удаляется после), с наследуемыми stdin/stdout/stderr. На время работы редактора
+  терминал выходит из полноэкранного режима (`term.Leave`), затем возвращается (`term.Enter`) с полной
+  перерисовкой (`scr.Invalidate`); после успеха текст заменяется результатом через
+  `sanitizeInput` (многострочность сохраняется, управляющие/escape-последовательности вырезаются, курсор в
+  конец), обновляются подсказки и статус `tui.editor.done`. Во время хода/команды `!` — статус
+  `tui.fs.busy`; диалоги перехватывают Ctrl+G раньше. Если не заданы `$VISUAL`/`$EDITOR` — ошибка
+  `tui.editor.notConfigured`, при сбое редактора — `tui.editor.failed` с именем редактора и причиной (без
+  текста сообщения; секреты/URL маскируются). `fsApp.externalEditor` — хук для тестов.
+- **Декодер ввода по требованию** (`internal/term/keys.go`): убран фоновый pump-goroutine; `Decoder`
+  читает по требованию — `nextByte` забирает байты из буфера, возвращает «липкую» ошибку/EOF после его
+  опустошения или запускает один `readOnce`-goroutine (чанк 256 байт, ошибка сохраняется, `ready`
+  закрывается; чтение 0 байт повторяется) и ждёт `ready`/таймаут; таймаут `peekByte` оставляет чтение в
+  полёте — его байты относятся к следующей клавише; `Pending` проверяет буфер/подсмотренный байт, иначе
+  `peekByte(pendingTimeout)`; публичный API (`NewDecoder`/`Next`/`Pending`) не изменился. После выдачи
+  готовой клавиши в простое на входе нет висящего `Read`.
+- **Цикл клавиш TUI** (`internal/interfaces/tui/app.go`): `runFullscreen` создаёт `dec` и вызывает
+  `requestKey()`; `consumeKey` снимает `keyPending`, обрабатывает клавишу и запрашивает следующую только
+  при `err == nil && !quit` (главный select и `drain`); следующая клавиша запрашивается только после
+  обработки текущей, поэтому на время работы внешнего редактора stdin свободен и редактор получает его
+  целиком. Ctrl+G → `openExternalEditor()`.
+- **i18n, тесты и документация**: ключи `tui.editor.notConfigured`/`failed`/`done` (en/ru) и строка
+  `Ctrl+G — edit the message in $VISUAL/$EDITOR` / «Ctrl+G — редактировать сообщение во внешнем редакторе
+  ($VISUAL/$EDITOR)» в `tui.help.keys`; тесты `external_editor_test.go` (`TestEditorCommandFromEnv`,
+  `TestExternalEditorHelperProcess`, `TestRunExternalEditorFakeEditor`, `TestRunExternalEditorErrors`,
+  `TestFullscreenExternalEditor`, `TestFullscreenExternalEditorMultilineAndSanitize`,
+  `TestFullscreenExternalEditorEmptyEditor`, `TestFullscreenExternalEditorErrors`,
+  `TestFullscreenExternalEditorNoReadWhileEditing`, `TestFullscreenExternalEditorBusyAndDialog`),
+  `internal/term/decoder_demand_test.go` (`TestDecoderNoReadWhileIdle`,
+  `TestDecoderStickyEOFAfterBufferedBytes`, `TestDecoderEscPeekPendingReadBelongsToNextKey`,
+  `TestDecoderZeroByteRead`) и обновлённый `TestDecoderLoneEscThenInput` в `keys_test.go`; обновлены
+  `readme.md` (RU + EN: клавиши полноэкранного TUI, «Терминал и ввод» / "Terminal input", `/hotkeys`,
+  «Основа — Pi» / "Based on Pi") и `AGENTS.md`.
+- **Пост-ревью исправления**: поиск `$VISUAL`/`$EDITOR` идёт через `envLookup` — точный ключ, затем
+  регистронезависимо (`EqualFold`, как в Windows) по непустым значениям карты окружения, затем `os.Getenv`;
+  стандартный хук проверяет наличие редактора до `term.Leave()`, поэтому без редактора
+  `errNoExternalEditor` возвращается без выхода из alt-screen (терминал не трогается); текст статуса
+  `tui.editor.done` — «сообщение обновлено во внешнем редакторе» / "message updated from external editor";
+  оговорка к «нет висящего `Read`»: после одиночного Esc чтение-подглядывание остаётся в полёте и
+  относится к следующей клавише (для редактора безопасно — Ctrl+G обрабатывается только после завершения
+  этого чтения и выдачи клавиши); добавлены `TestEnvLookupCaseInsensitive`,
+  `TestDefaultExternalEditorHookNoEditorKeepsTerminal`, задержка helper-редактора 500 мс,
+  `TestDecoderLoneEscThenInput` переписан на `blockingReader`.
+
+### English
+- **External editor `Ctrl+G`** (`internal/interfaces/tui/external_editor.go`, `internal/interfaces/tui/app.go`):
+  opens the current editor text in the external editor — `$VISUAL`, else `$EDITOR` (split by
+  `strings.Fields` on whitespace without quote handling; paths with spaces are unsupported) — in a temporary
+  file `ares-msg-*.md` (0600, removed afterwards) with inherited stdin/stdout/stderr. While the editor runs
+  the terminal leaves the fullscreen mode (`term.Leave`), then re-enters (`term.Enter`) with a full redraw
+  (`scr.Invalidate`); on success the text is replaced with the result via `sanitizeInput` (multiline
+  preserved, control/escape sequences stripped, cursor at the end), suggestions are refreshed and the status
+  becomes `tui.editor.done`. While a turn/`!` command runs — status `tui.fs.busy`; dialogs capture Ctrl+G
+  earlier. When neither `$VISUAL` nor `$EDITOR` is set — error `tui.editor.notConfigured`, on an editor
+  failure — `tui.editor.failed` with the editor name and cause (no message text; secrets/URLs masked).
+  `fsApp.externalEditor` is the test hook.
+- **Demand-driven input decoder** (`internal/term/keys.go`): the background pump goroutine is gone; the
+  `Decoder` reads on demand — `nextByte` pops buffered bytes, returns the sticky error/EOF after the buffer
+  is drained, or starts one `readOnce` goroutine (256-byte chunk, stores the error, closes `ready`; a
+  0-byte read retries) and waits for `ready`/timeout; a `peekByte` timeout leaves the read in flight and
+  its bytes belong to the next key; `Pending` checks buffered/peeked bytes, else `peekByte(pendingTimeout)`;
+  the public API (`NewDecoder`/`Next`/`Pending`) is unchanged. After a complete key is returned while idle
+  there is no Read in flight.
+- **TUI key loop** (`internal/interfaces/tui/app.go`): `runFullscreen` creates `dec` and calls
+  `requestKey()`; `consumeKey` clears `keyPending`, handles the key and requests the next one only when
+  `err == nil && !quit` (main select and `drain`); the next key is requested only after the current one is
+  handled, so while the external editor runs stdin is free and the editor owns it entirely. Ctrl+G →
+  `openExternalEditor()`.
+- **i18n, tests and docs**: keys `tui.editor.notConfigured`/`failed`/`done` (en/ru) and the
+  `Ctrl+G — edit the message in $VISUAL/$EDITOR` / «Ctrl+G — редактировать сообщение во внешнем редакторе
+  ($VISUAL/$EDITOR)» line in `tui.help.keys`; tests `external_editor_test.go` (`TestEditorCommandFromEnv`,
+  `TestExternalEditorHelperProcess`, `TestRunExternalEditorFakeEditor`, `TestRunExternalEditorErrors`,
+  `TestFullscreenExternalEditor`, `TestFullscreenExternalEditorMultilineAndSanitize`,
+  `TestFullscreenExternalEditorEmptyEditor`, `TestFullscreenExternalEditorErrors`,
+  `TestFullscreenExternalEditorNoReadWhileEditing`, `TestFullscreenExternalEditorBusyAndDialog`),
+  `internal/term/decoder_demand_test.go` (`TestDecoderNoReadWhileIdle`,
+  `TestDecoderStickyEOFAfterBufferedBytes`, `TestDecoderEscPeekPendingReadBelongsToNextKey`,
+  `TestDecoderZeroByteRead`) and the updated `TestDecoderLoneEscThenInput` in `keys_test.go`; updated
+  `readme.md` (RU + EN: the fullscreen TUI keys, "Terminal input" / «Терминал и ввод», `/hotkeys`,
+  "Based on Pi" / «Основа — Pi») and `AGENTS.md`.
+- **Post-review fixes**: `$VISUAL`/`$EDITOR` lookup goes through `envLookup` — exact key, then
+  case-insensitive (`EqualFold`, Windows-style) over non-empty env map values, then `os.Getenv`; the
+  default hook checks for an editor before `term.Leave()`, so with no editor `errNoExternalEditor` is
+  returned without leaving the alt-screen (the terminal is not touched); the `tui.editor.done` text is
+  "message updated from external editor" / «сообщение обновлено во внешнем редакторе»; caveat to "no read
+  in flight": after a lone Esc the peek read stays in flight and belongs to the next key (safe for the
+  editor because Ctrl+G is handled only after that read completes and the key is delivered); added
+  `TestEnvLookupCaseInsensitive`, `TestDefaultExternalEditorHookNoEditorKeepsTerminal`, a 500 ms helper
+  editor delay, and `TestDecoderLoneEscThenInput` rewritten on `blockingReader`.
+
+---
+
 ## 2026-12-25 — TUI: двойной Esc открывает дерево сессии
 ## 2026-12-25 — TUI: double Escape opens the session tree
 
