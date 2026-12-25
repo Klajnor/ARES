@@ -219,6 +219,9 @@ func TestStaticHealthAndTraversal(t *testing.T) {
 		if path == "/app.js" && !strings.Contains(string(data), `ev.type === "assistant_delta"`) {
 			t.Error("app.js должен обрабатывать потоковые события assistant_delta")
 		}
+		if path == "/app.js" && !strings.Contains(string(data), `ev.type === "retry"`) {
+			t.Error("app.js должен обрабатывать события retry")
+		}
 		if path == "/app.js" && strings.Count(string(data), "endStreaming(role)") < 3 {
 			t.Error("app.js должен сбрасывать streaming на tool_start/tool_result/error")
 		}

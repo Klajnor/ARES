@@ -40,6 +40,7 @@ const (
 	EventToolResult     = "tool_result"
 	EventSubagentStart  = "subagent_start"
 	EventSubagentEnd    = "subagent_end"
+	EventRetry          = "retry"
 	EventDone           = "done"
 	EventError          = "error"
 )
@@ -64,10 +65,12 @@ type AgentEvent struct {
 	SessionID       string   `json:"session_id,omitempty"`
 	ParentSessionID string   `json:"parent_session_id,omitempty"`
 	OK              bool     `json:"ok,omitempty"`
+	// retry: номер повтора (1-based; для overflow/length-восстановления — 1)
+	Attempt int `json:"attempt,omitempty"`
 	// done
 	Steps      int        `json:"steps,omitempty"`
 	StopReason StopReason `json:"stop_reason,omitempty"`
-	// error / subagent_end.error
+	// error / retry / subagent_end.error
 	Message string `json:"message,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
@@ -114,6 +117,14 @@ type RunAgentOptions struct {
 	OnMessage func(llm.Message) error
 	// OnUsage — хук учёта usage: вызывается после каждого успешного вызова LLM.
 	OnUsage func(llm.UsageRecord)
+	// MaxRetries — число повторных попыток LLM-вызова при временных ошибках (0 = без повторов).
+	MaxRetries int
+	// RetryDelay — базовая задержка перед повтором (по умолчанию 500ms; экспоненциально: RetryDelay*2^(retry-1)).
+	RetryDelay time.Duration
+	// RecoverOverflow — однократная попытка восстановления при переполнении контекста или ответе finish_reason "length"
+	// без tool calls: возвращает новую историю сообщений (без system) для продолжения; nil history + nil err = просто
+	// продолжить с текущими messages. Ошибка → восстановление не удалось.
+	RecoverOverflow func(ctx context.Context) ([]llm.Message, error)
 	// Queue — необязательная очередь steering/follow-up сообщений активного хода (nil — без очереди).
 	Queue *MessageQueue
 	// ToolExecution — режим выполнения батча инструментов: "parallel" (по умолчанию) | "sequential".
@@ -328,6 +339,68 @@ func executeToolCall(ctx context.Context, attempt *toolCallAttempt, opts RunAgen
 	})
 }
 
+// isTransientLLMError — эвристика по тексту ошибки: временный сбой провайдера/сети, который имеет смысл повторить.
+// 4xx (кроме 429), ошибки разбора и отмена контекста временными не считаются.
+func isTransientLLMError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "context canceled") || strings.Contains(msg, "context deadline exceeded") {
+		return false
+	}
+	for _, needle := range []string{
+		"http 429", "http 5", "rate limit", "too many requests", "overloaded",
+		"temporarily", "timeout", "таймаут", "connection reset", "connection refused",
+		"unexpected eof", "no such host",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	// голый "EOF" (например, "LLM: EOF" или "Post ...: EOF") — обрыв соединения.
+	return strings.HasSuffix(strings.TrimSpace(msg), "eof")
+}
+
+// isContextOverflowError — эвристика переполнения контекста модели по тексту ошибки провайдера.
+func isContextOverflowError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"context length", "context window", "maximum context", "too many tokens",
+		"prompt is too long", "context_length_exceeded", "exceeds the context",
+		"exceeds context", "input length", "token limit", "max tokens",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+// isLengthFinishReason — ответ усечён по лимиту токенов ("length" у OpenAI, "max_tokens" у Anthropic).
+func isLengthFinishReason(reason string) bool {
+	r := strings.ToLower(strings.TrimSpace(reason))
+	return r == "length" || r == "max_tokens"
+}
+
+// sleepWithContext ждёт d или отмену ctx; false — контекст отменён.
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 // RunAgent — цикл агента: сообщения → LLM → tool_calls → выполнение тулов → повтор,
 // пока LLM не вернёт ответ без tool_calls или не исчерпается MaxSteps.
 func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*RunAgentResult, error) {
@@ -368,28 +441,88 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 	if maxSteps < 1 {
 		maxSteps = 1
 	}
+	recoveryUsed := false
+
+	// callLLM — вызов LLM с повторами при временных ошибках (только если в неудачной попытке не было streaming-дельт).
+	callLLM := func(definitions []llm.ToolDefinition) (*llm.ChatResponse, int64, error) {
+		baseDelay := opts.RetryDelay
+		if baseDelay <= 0 {
+			baseDelay = 500 * time.Millisecond
+		}
+		maxRetries := opts.MaxRetries
+		if maxRetries < 0 {
+			maxRetries = 0
+		}
+		for attempt := 0; ; attempt++ {
+			var (
+				response *llm.ChatResponse
+				err      error
+				emitted  bool
+			)
+			// duration_ms — только успешная попытка (без неудачных попыток и backoff).
+			attemptStart := time.Now()
+			if streamer, ok := opts.LLM.(streamingLLM); ok {
+				response, err = streamer.ChatStream(ctx, messages, llm.ChatOptions{Tools: definitions}, func(delta llm.StreamDelta) {
+					if delta.Text == "" {
+						return
+					}
+					emitted = true
+					emit(AgentEvent{Type: EventAssistantDelta, Role: role, Text: security.Redact(delta.Text)})
+				})
+			} else {
+				response, err = opts.LLM.Chat(ctx, messages, llm.ChatOptions{Tools: definitions})
+			}
+			if err == nil {
+				return response, time.Since(attemptStart).Milliseconds(), nil
+			}
+			if ctx.Err() != nil || emitted || !isTransientLLMError(err) || attempt >= maxRetries {
+				return nil, 0, err
+			}
+			retryNum := attempt + 1
+			// retry-событие перед повтором: Attempt — номер повтора (1-based), Message — причина (redacted).
+			emit(AgentEvent{Type: EventRetry, Role: role, Attempt: retryNum, Message: security.Redact(err.Error())})
+			delay := baseDelay
+			for i := 1; i < retryNum && delay < 30*time.Second; i++ {
+				delay *= 2
+			}
+			if !sleepWithContext(ctx, delay) {
+				return nil, 0, ctx.Err()
+			}
+		}
+	}
+
+	// recoverOverflow — однократное восстановление (общий флаг для overflow-ошибки и finish_reason length).
+	// Attempt=1, Message — причина ("length" или redacted текст ошибки переполнения).
+	recoverOverflow := func(reason string) (ok, replaced bool) {
+		if opts.RecoverOverflow == nil || recoveryUsed {
+			return false, false
+		}
+		recoveryUsed = true
+		emit(AgentEvent{Type: EventRetry, Role: role, Attempt: 1, Message: security.Redact(reason)})
+		history, recErr := opts.RecoverOverflow(ctx)
+		if recErr != nil {
+			return false, false
+		}
+		if history != nil {
+			messages = append([]llm.Message{{Role: "system", Content: opts.SystemPrompt}}, history...)
+			return true, true
+		}
+		return true, false
+	}
+
 	for steps < maxSteps {
 		steps++
 		var definitions []llm.ToolDefinition
 		if opts.Registry != nil {
 			definitions = opts.Registry.Definitions()
 		}
-		llmStart := time.Now()
-		var (
-			response *llm.ChatResponse
-			err      error
-		)
-		if streamer, ok := opts.LLM.(streamingLLM); ok {
-			response, err = streamer.ChatStream(ctx, messages, llm.ChatOptions{Tools: definitions}, func(delta llm.StreamDelta) {
-				if delta.Text == "" {
-					return
-				}
-				emit(AgentEvent{Type: EventAssistantDelta, Role: role, Text: security.Redact(delta.Text)})
-			})
-		} else {
-			response, err = opts.LLM.Chat(ctx, messages, llm.ChatOptions{Tools: definitions})
+		response, durationMs, err := callLLM(definitions)
+		if err != nil && ctx.Err() == nil && isContextOverflowError(err) {
+			// Переполнение контекста: восстановление по новой истории и повтор вызова этого же шага (steps не растёт).
+			if ok, _ := recoverOverflow(err.Error()); ok {
+				response, durationMs, err = callLLM(definitions)
+			}
 		}
-		durationMs := time.Since(llmStart).Milliseconds()
 		if err != nil {
 			emit(AgentEvent{Type: EventError, Role: role, Message: security.Redact(err.Error())})
 			return nil, err
@@ -430,6 +563,15 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 
 		if strings.TrimSpace(text) != "" {
 			emit(AgentEvent{Type: EventAssistantText, Role: role, Text: security.Redact(text)})
+		}
+
+		// finish_reason "length" (OpenAI) / "max_tokens" (Anthropic) без tool calls — однократное восстановление:
+		// заменяем историю и идём на следующий шаг. С tool calls восстановление не делаем (ограничение: не
+		// синтезируем усечённые результаты инструментов) — обычная обработка tool_calls.
+		if len(toolCalls) == 0 && opts.RecoverOverflow != nil && !recoveryUsed && isLengthFinishReason(response.FinishReason) {
+			if ok, replaced := recoverOverflow("length"); ok && replaced {
+				continue
+			}
 		}
 
 		if len(toolCalls) > 0 {

@@ -146,6 +146,8 @@ func eventText(event agent.AgentEvent, lang string, st eventStyler) string {
 			return tr("tui.doneLimit", tag, event.Steps) + "\n"
 		}
 		return tr("tui.doneFinal", tag, event.Steps) + "\n"
+	case agent.EventRetry:
+		return tr("tui.eventRetry", tag, event.Attempt, st.muted(cleanSingleLine(event.Message))) + "\n"
 	case agent.EventError:
 		return tr("tui.eventError", tag, st.errText(event.Message)) + "\n"
 	default:

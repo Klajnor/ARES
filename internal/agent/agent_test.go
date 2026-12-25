@@ -1657,6 +1657,7 @@ func TestLLMTimeoutFromRoleConfig(t *testing.T) {
 		"ARES_BASE_URL":                 srv.URL,
 		"ARES_LLM_TIMEOUT":              "120",
 		"ARES_ORCHESTRATOR_LLM_TIMEOUT": "1",
+		"ARES_LLM_RETRIES":              "0",
 	})
 	if got := sys.Roles.Role("orchestrator").LLMTimeout; got != 1 {
 		t.Fatalf("orchestrator LLMTimeout = %d, want 1", got)

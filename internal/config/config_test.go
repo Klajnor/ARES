@@ -88,6 +88,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.MaxSteps != 25 || cfg.Port != 5887 || cfg.Host != "127.0.0.1" || cfg.LLMTimeout != DefaultLLMTimeoutSeconds {
 		t.Errorf("defaults steps/port/host/timeout: %+v", cfg)
 	}
+	if cfg.LLMRetries != DefaultLLMRetries {
+		t.Errorf("default LLMRetries = %d, want %d", cfg.LLMRetries, DefaultLLMRetries)
+	}
 	if cfg.ContextWindow != DefaultContextWindow || cfg.CompactReserve != DefaultCompactReserve || cfg.CompactKeepTokens != DefaultCompactKeepTokens {
 		t.Errorf("defaults compaction: contextual=%d reserve=%d keep=%d", cfg.ContextWindow, cfg.CompactReserve, cfg.CompactKeepTokens)
 	}
@@ -268,6 +271,32 @@ func TestToolExecutionConfig(t *testing.T) {
 	}
 	if cfg := LoadConfig(map[string]string{}, dir); cfg.ToolExecution != ToolExecutionParallel {
 		t.Errorf("default ToolExecution = %q, want %q", cfg.ToolExecution, ToolExecutionParallel)
+	}
+}
+
+func TestLLMRetriesConfig(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw  string
+		want int
+	}{
+		{"", DefaultLLMRetries},
+		{"0", 0},
+		{"3", 3},
+		{"-1", DefaultLLMRetries},
+		{"abc", DefaultLLMRetries},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.raw != "" {
+			env["ARES_LLM_RETRIES"] = tc.raw
+		}
+		if got := LoadConfig(env, dir).LLMRetries; got != tc.want {
+			t.Errorf("ARES_LLM_RETRIES=%q: LLMRetries = %d, want %d", tc.raw, got, tc.want)
+		}
+	}
+	if got := LoadConfig(map[string]string{"ARES_LLM_RETRIES": ""}, dir).LLMRetries; got != DefaultLLMRetries {
+		t.Errorf("empty ARES_LLM_RETRIES = %d, want %d", got, DefaultLLMRetries)
 	}
 }
 

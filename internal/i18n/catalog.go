@@ -163,6 +163,7 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"event.subagentEndError": "[%s] ⇠ %s: error: %s (session %s)",
 		"event.doneFinal":        "\n[%s] [done: final answer, steps: %d]",
 		"event.doneLimit":        "\n[%s] [done: step limit reached, steps: %d]",
+		"event.retry":            "\n[%s] retry #%d: %s",
 		"event.error":            "\n[%s] Error: %s",
 
 		// Roles command
@@ -225,6 +226,7 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"agent.branch.targetRequired":      "branch target entry is required",
 		"agent.branch.emptySummary":        "LLM returned an empty summary",
 		"agent.branch.llmError":            "branch summary error: %s",
+		"agent.recovery.noSession":         "overflow recovery: empty session id",
 		"storage.favorites.corrupted":      "corrupted favorites file: %v",
 		"setup.error.provider":             "invalid provider %q (available: openai, anthropic)",
 		"setup.error.effort":               "invalid reasoning effort %q (available: low, medium, high or empty)",
@@ -393,6 +395,7 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"tui.subagentEndError":          "%s ⇠ %s: error: %s (session %s)",
 		"tui.doneFinal":                 "%s [done: final answer, steps: %d]",
 		"tui.doneLimit":                 "%s [done: step limit reached, steps: %d]",
+		"tui.eventRetry":                "%s retry #%d: %s",
 		"tui.eventError":                "%s Error: %s",
 		"tui.unknownError":              "unknown",
 		// Полноэкранный TUI (этап 2a)
@@ -863,6 +866,7 @@ ARES_UPSTREAM_REPO. Настройки хранятся в SQLite-базе <sett
 		"event.subagentEndError": "[%s] ⇠ %s: ошибка: %s (сессия %s)",
 		"event.doneFinal":        "\n[%s] [готово: финальный ответ, шагов: %d]",
 		"event.doneLimit":        "\n[%s] [готово: достигнут лимит шагов, шагов: %d]",
+		"event.retry":            "\n[%s] повтор #%d: %s",
 		"event.error":            "\n[%s] Ошибка: %s",
 
 		// Roles command
@@ -925,6 +929,7 @@ ARES_UPSTREAM_REPO. Настройки хранятся в SQLite-базе <sett
 		"agent.branch.targetRequired":      "не указана целевая запись ветки",
 		"agent.branch.emptySummary":        "LLM вернул пустое резюме",
 		"agent.branch.llmError":            "ошибка суммаризации ветки: %s",
+		"agent.recovery.noSession":         "восстановление переполнения: пустой id сессии",
 		"storage.favorites.corrupted":      "повреждённый файл избранного: %v",
 		"setup.error.provider":             "некорректный провайдер %q (доступны: openai, anthropic)",
 		"setup.error.effort":               "некорректный reasoning effort %q (доступны: low, medium, high или пусто)",
@@ -1093,6 +1098,7 @@ ARES_UPSTREAM_REPO. Настройки хранятся в SQLite-базе <sett
 		"tui.subagentEndError":          "%s ⇠ %s: ошибка: %s (сессия %s)",
 		"tui.doneFinal":                 "%s [готово: финальный ответ, шагов: %d]",
 		"tui.doneLimit":                 "%s [готово: достигнут лимит шагов, шагов: %d]",
+		"tui.eventRetry":                "%s повтор #%d: %s",
 		"tui.eventError":                "%s Ошибка: %s",
 		"tui.unknownError":              "неизвестно",
 		// Полноэкранный TUI (этап 2a)
