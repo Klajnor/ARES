@@ -75,13 +75,16 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   primary-role provider/base URL (`providers.MatchIn`; `""` when unmatched);
   `providers` is the picker list (built-in presets + `models.json`, without `custom` and providers with an
   empty base URL), items `{id, name, api, base_url (masked), default_model, needs_key, has_key,
-  models: [{id, desc}]}` (`has_key` — whether the provider has a non-empty `apiKey` from `models.json`; API
-  keys themselves are never returned); `providers[].models` is filtered per provider by
+  models: [{id, desc}]}` (`has_key` is true when the provider has an explicit `models.json` `apiKey`, OR its
+  `KeyEnv` environment variable is non-empty at runtime, OR it has stored named keys in the `provider_keys`
+  table of `ares.db` (presence check; the DB file is opened read-only and is not created when absent);
+  API keys themselves are never returned); `providers[].models` is filtered per provider by
   `ARES_SCOPED_MODELS`/`--models` (`providers.FilterModels`), preserving order — provider entries stay even
   when their filtered `models` list is empty; the settings panel model select reflects this filter, while an
   explicit `model` in `POST /api/settings` is not restricted by the scope; when `models.json` fails to load the list falls back to built-in
   presets and `models_error` carries the localized error (secrets/URLs masked). `POST` accepts optional
-  `preset`, `provider`, `model`, `base_url`, `reasoning_effort` (an omitted field stays unchanged) and
+  `preset`, `provider`, `model`, `base_url`, `reasoning_effort`, `api_key` (an omitted field stays unchanged)
+  and
   optional `session_id`: at least one settings field is required (otherwise 400 `web.error.noFields`);
   `preset` — a provider id from the `providers` list (trimmed, case-insensitive; `custom` and an empty base
   URL are not allowed; unknown → 400 `web.error.preset`) — supplies defaults for `ARES_PROVIDER` (the
@@ -90,7 +93,14 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   trimmed, non-empty (otherwise 400); `provider` — `openai`|`anthropic` (trimmed, case-insensitive;
   otherwise 400); `base_url` — a valid http(s) URL with a host (trimmed, trailing `/` stripped) or `""`
   (deletes `ARES_BASE_URL`; otherwise 400); `reasoning_effort` — `minimal`|`low`|`medium`|`high`|`xhigh`|`max` (trimmed,
-  case-insensitive) or `off`/`none`/`unset`/`""` (deletes `ARES_REASONING_EFFORT`; otherwise 400), bad JSON
+  case-insensitive) or `off`/`none`/`unset`/`""` (deletes `ARES_REASONING_EFFORT`; otherwise 400); `api_key` —
+  a non-empty value (not `-`) is stored encrypted as the active `default` key of the endpoint bucket of the
+  effective provider/base URL after this request (`providers.MatchIn`; unmatched or `custom` → `custom`) in
+  the `provider_keys` table and the runtime is refreshed (`RefreshProviderKeys`), while `""` or `-` deletes
+  all stored named keys of that bucket (and legacy `AI_API_KEY`/`ARES_API_KEY` rows); the key write happens
+  BEFORE `PersistSettings`, with a best-effort restore of the prior provider keys if `PersistSettings` fails
+  (not a single DB transaction); `AI_API_KEY` DB rows are not written, and the secret is never returned in
+  the response — the SPA itself has no key form, so `api_key` is API-only; bad JSON
   → 400, a body over 1 MB → 413; an unknown `session_id` → 404 (`web.error.sessionNotFound`). Validation
   and the session lookup run before the busy check. While a turn is running, a write is rejected with 409
   `web.error.busy` (`GET /api/settings` is allowed during a turn); saving goes through `PersistSettings` in

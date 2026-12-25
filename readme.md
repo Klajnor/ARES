@@ -50,8 +50,16 @@
   Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama, LM Studio, custom) и свои
   провайдеры/модели из `models.json`; уровни размышлений `minimal|low|medium|high|xhigh|max`; ограничение
   предлагаемых списков моделей `ARES_SCOPED_MODELS`/`--models`; ключ API опционален.
+- **Именованные API-ключи провайдеров**: несколько ключей на провайдера с активным ключом, хранение
+  в SQLite `ares.db` (`provider_keys`) в зашифрованном виде с привязкой к машине (DPAPI machine scope в
+  Windows, AES-256-GCM по machine-id в остальных ОС); приоритет — env `AI_API_KEY`/`ARES_API_KEY` >
+  активный сохранённый ключ корзины endpoint'а (сопоставленный пресет или `custom`) > `KeyEnv`
+  (`OPENCODE_API_KEY`, только у сопоставленных пресетов); явный env-ключ важнее и в переопределениях роли;
+  legacy-строка `AI_API_KEY` переносится автоматически; управление — `/settings` → «API-ключи», мастер
+  подключения, `ares setup`, веб-API; `ares doctor` показывает наличие ключа (`has_api_key`).
 - **OpenCode Go**: подписка OpenCode Go (пресет `opencode-go`, ключ из `OPENCODE_API_KEY` как рантайм-fallback
-  без записи в базу, или мастер подключения в `/settings`; base URL `https://opencode.ai/inference/go/openai/v1`, модель по
+  без записи в базу, или ключ в `/settings` → «API-ключи» / мастер подключения; base URL
+  `https://opencode.ai/inference/go/openai/v1`, модель по
   умолчанию `kimi-k3`, статичный снимок Go-моделей); АРЭС шлёт `User-Agent: ares/<версия>` и стабильный
   `x-opencode-session: ses_<сессия>`.
 - **TUI**: полноэкранный (pi-style) и построчный режимы, 11 встроенных команд — `/help` (команды и
@@ -59,7 +67,7 @@
   `/session` (сведения и управление: `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`,
   `export`, `copy`), `/tree`, `/project` (переключатель нескольких проектов сессии), `/workspace`
   (именованные воркспейсы, каталоги, `favorite`), `/knowledge`, `/model`, `/thinking`,
-  `/settings` (подключение провайдера, менеджеры реестров «Проекты»/«Воркспейсы», выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
+  `/settings` (подключение провайдера, «API-ключи», менеджеры реестров «Проекты»/«Воркспейсы», выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
   `/logout`, `/copy` и др.) дают подсказку с новой формой; `@file`-подсказки, `!<команда>`, двойной Esc,
   Ctrl+G, шаблоны промптов, skills.
 - **Веб-интерфейс**: локальный SPA-чат с SSE, поиск/переименование/удаление сессий, панель настроек
@@ -125,7 +133,7 @@ powershell -File scripts/release.ps1            # следующий тег ре
 Подробности: [CLI и RPC](docs/ru/cli-rpc.md) · [TUI](docs/ru/tui.md) · [Веб](docs/ru/web.md).
 
 ### Ключевые переменные окружения
-`AI_API_KEY` (или `ARES_API_KEY`; опционален), `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL`
+`AI_API_KEY` (или `ARES_API_KEY`; опционален — явное переопределение сохранённых ключей), `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL`
 (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT`
 (`minimal|low|medium|high|xhigh|max`), `ARES_LLM_TIMEOUT` (секунды, 120), `ARES_LLM_RETRIES` (повторы временных ошибок, 2;
 `0` отключает), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384),
@@ -204,8 +212,15 @@ English).
   Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama, LM Studio, custom) and custom
   providers/models from `models.json`; thinking levels `minimal|low|medium|high|xhigh|max`; scoped model
   lists via `ARES_SCOPED_MODELS`/`--models`; the API key is optional.
+- **Named provider API keys**: several keys per provider with one active key, stored in the SQLite
+  `ares.db` (`provider_keys`) encrypted and machine-bound (DPAPI machine scope on Windows, AES-256-GCM keyed
+  by the machine id elsewhere); precedence — `AI_API_KEY`/`ARES_API_KEY` env > active stored key of the
+  endpoint bucket (matched preset or `custom`) > `KeyEnv` (`OPENCODE_API_KEY`, matched presets only); an
+  explicit env key also wins over role overrides; the legacy `AI_API_KEY` row is migrated automatically;
+  managed in `/settings` →
+  "API keys", the connect wizard, `ares setup` and the web API.
 - **OpenCode Go**: OpenCode Go subscription (preset `opencode-go`, key from `OPENCODE_API_KEY` as a runtime
-  fallback not saved to the DB, or the `/settings` connect wizard; base URL
+  fallback not saved to the DB, or `/settings` → "API keys" / the connect wizard; base URL
   `https://opencode.ai/inference/go/openai/v1`, default
   model `kimi-k3`, static Go model snapshot); ARES sends `User-Agent: ares/<version>` and a stable
   `x-opencode-session: ses_<session>`.
@@ -213,8 +228,8 @@ English).
   `/sessions` (list/search/switch/`new`/`import`, rename and delete), `/session` (details and management:
   `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`, `export`, `copy`), `/tree`, `/project`
   (multi-project toggle for the session), `/workspace` (named workspaces, directories, `favorite`),
-  `/knowledge`, `/model`, `/thinking`, `/settings` (provider connect, "Projects"/"Workspaces" registry
-  managers, logout), `/quit`; old commands (`/new`, `/import`, `/login`, `/logout`, `/copy` etc.) print a hint with
+  `/knowledge`, `/model`, `/thinking`, `/settings` (provider connect, "API keys", "Projects"/"Workspaces"
+  registry managers, logout), `/quit`; old commands (`/new`, `/import`, `/login`, `/logout`, `/copy` etc.) print a hint with
   the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills.
 - **Web UI**: local SPA chat with SSE, session search/rename/delete, provider/model/thinking settings
   panel, Knowledge/Projects panels.
@@ -278,7 +293,7 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 Details: [CLI and RPC](docs/en/cli-rpc.md) · [TUI](docs/en/tui.md) · [Web](docs/en/web.md).
 
 ### Key environment variables
-`AI_API_KEY` (or `ARES_API_KEY`; optional), `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL`
+`AI_API_KEY` (or `ARES_API_KEY`; optional explicit override of stored keys), `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL`
 (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT`
 (`minimal|low|medium|high|xhigh|max`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (transient retries, 2; `0`
 disables), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS`

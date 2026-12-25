@@ -5,6 +5,154 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Именованные API-ключи провайдеров (шифрование с привязкой к машине, SQLite)
+## 2026-12-25 — Named provider API keys (machine-bound encryption, SQLite)
+
+### Русский
+- **Именованные ключи в SQLite** (`internal/settings/keys.go`): таблица `provider_keys(id, provider, name,
+  key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))` в `ares.db`;
+  `ProviderKey` без секрета (`hint` = `…` + последние 4 символа); `ListProviderKeys`/`AddProviderKey`
+  (первый ключ провайдера авто-активный; дубликат имени — ошибка)/`UpdateProviderKey`/`RenameProviderKey`/
+  `SetActiveProviderKey`/`DeleteProviderKey` (удаление активного делает активным первый оставшийся по
+  имени)/`ActiveProviderKey`/`HasProviderKeys`; секрет шифруется перед записью и расшифровывается только
+  активный ключ.
+- **Шифрование с привязкой к машине** (`internal/security/machinekey*.go`): `ProtectSecret`/
+  `UnprotectSecret`; Windows — DPAPI machine scope (`CryptProtectData`/`CryptUnprotectData`,
+  `CRYPTPROTECT_LOCAL_MACHINE`, фиксированная энтропия `ares-provider-key-v1`), формат `dpapi:`+base64;
+  остальные ОС — AES-256-GCM с ключом SHA-256(`"ares-provider-key-v1|" + machineID`) (Linux
+  `/etc/machine-id`/`/var/lib/dbus/machine-id`, macOS `ioreg` `IOPlatformUUID`, фолбэк hostname), формат
+  `v1:`+base64(nonce||ct); чужая машина/подмена → явная ошибка без секрета и шифртекста
+  (`settings.keys.decryptFailed`).
+- **Миграция и разрешение ключей** (`internal/config/dotenv.go`, `internal/app/app.go`): при старте legacy
+  строки БД `AI_API_KEY`/`ARES_API_KEY` один раз переносятся в `provider_keys` (`default`, активный,
+  провайдер по `providers.MatchIn` от действующих provider/base URL, иначе `custom`) и удаляются (в env не
+  экспортируются); если у провайдера уже есть ключи — строки просто удаляются; наличие `provider_keys`
+  подавляет повторный импорт legacy `.env`. Приоритет: явный env `AI_API_KEY`/`ARES_API_KEY` (и
+  `ARES_<ROLE>_API_KEY`/`api_key_env`) > активный сохранённый ключ сопоставленного пресета > `KeyEnv`
+  (`OPENCODE_API_KEY`); переопределения роли (`roles.json`/`ARES_<ROLE>_*`) теперь тоже разрешают
+  сохранённые ключи своего пресета (прежнее ограничение снято). `RefreshProviderKeys()` перечитывает
+  `Config`/`Roles` без записи; ошибка расшифровки — ошибка `New`/`PersistSettings`/`RefreshProviderKeys`.
+- **TUI** (`internal/interfaces/tui/providerkeys.go`, `menu.go`): пункт `/settings` «API-ключи» заменяет
+  одиночный «API-ключ» — пикер провайдеров (без `custom`/пустого base URL; описание «нет ключей» или
+  «N ключей · активный: имя») → менеджер ключей (`[активный] имя`, hint и время; «＋ Добавить ключ…»,
+  «Переименовать…», «Удалить…», действия ключа «Сделать активным»/«Обновить секрет…»/«Переименовать…»/
+  «Удалить…» с подтверждением; секрет только маскированным вводом); каждое изменение вызывает
+  `RefreshProviderKeys`. Мастер подключения, ввод ключа в `/model` и пресеты сохраняют непустой ключ как
+  `default` активный в `provider_keys` (без записи `AI_API_KEY` в БД); `-` удаляет `default` (другие ключи
+  остаются); «Выйти (удалить API-ключ)» удаляет все ключи текущего сопоставленного провайдера.
+- **Веб** (`internal/interfaces/web/web.go`): `has_key` истинен при явном `models.json` `apiKey`, ИЛИ
+  непустой `KeyEnv` в рантайме, ИЛИ наличии `provider_keys`; `POST /api/settings` `api_key` (непустой, не
+  `-`) сохраняет/обновляет `default` активный + `RefreshProviderKeys`, `""`/`-` удаляет все ключи
+  провайдера; секрет не возвращается; в SPA формы ключа нет.
+- **Setup** (`internal/setup/setup.go`): `ares setup` сохраняет ключ в `provider_keys` (`default`
+  активный; пресет через `MatchIn`, иначе `custom`), удаляет legacy-строки при установке/очистке;
+  `ClearAPIKey` очищает ключи провайдера; «оставить текущий»/сводка читают активный ключ;
+  `IsEmptySettings` учитывает `provider_keys`.
+- **Тесты**: `internal/security/machinekey_test.go`, `machinekey_other_test.go`; `internal/settings/
+  keys_test.go`; `internal/config/settings_test.go` (миграция); `internal/app/providerkeys_test.go`;
+  `internal/interfaces/tui/providerkeys_test.go` + адаптированные menu/providers_config тесты;
+  `internal/interfaces/web/providerkeys_test.go`; setup/CLI тесты.
+- **Ограничения**: ключи привязаны к машине (копия `ares.db` на другой машине не расшифруется — введите
+  ключ заново); `models.json` `apiKey`/`keyEnv` без изменений; env-переменные остаются явным
+  переопределением; в веб-интерфейсе формы ключа нет (только API); секреты не показываются (только hint).
+- **Документация**: `docs/en|ru/config.md`, `docs/en|ru/tui.md`, `docs/en|ru/cli-rpc.md`,
+  `docs/en|ru/web.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md`.
+- **Пост-ревью**: runtime разрешает сохранённые ключи для корзины endpoint'а — сопоставленного пресета или
+  `custom` (`providerKeyID`), поэтому ключи `custom`/несопоставленных URL (миграция, setup, мастер с
+  изменённым base URL, веб) разрешаются; `KeyEnv` действует только у сопоставленных пресетов. Приоритет:
+  явный env `AI_API_KEY`/`ARES_API_KEY` (и `ARES_<ROLE>_API_KEY`/`api_key_env`) важнее везде, включая
+  переопределения роли; без явного глобального env роль со своим endpoint берёт активный сохранённый ключ
+  своей корзины → `KeyEnv` своего пресета → унаследованный глобальный ключ. `ares doctor` (`has_api_key`)
+  теперь истинен для явного env-ключа, сохранённых активных ключей корзины (проверка наличия без
+  расшифровки, БД не создаётся) или `KeyEnv` сопоставленного пресета (повреждённый ключ тоже true до
+  ошибки в рантайме). Расшифрованные сохранённые ключи регистрируются в `security.RegisterSecret` и
+  маскируются `Redact`/`RedactAny` как env-ключи. Запись ключей TUI/web идёт ДО `PersistSettings` с
+  best-effort восстановлением прежних ключей при ошибке (не одна транзакция БД); пути чтения (`/settings`,
+  пикеры, `GET /api/settings`) не создают `ares.db`; `setup.importLegacyDotEnv` пропускает импорт `.env`
+  при наличии `provider_keys`; пустой machine-id в не-Windows — fail-closed с явной ошибкой; ошибка
+  расшифровки локализуется с учётом `ARES_LANG` резолвера (`ActiveProviderKeyLang`). Тесты:
+  `security/secret_register_test.go`, `machinekey_other_test.go` (`TestEmptyMachineIDFailsClosed`),
+  `internal/cli/providerkeys_test.go` (`TestDoctorHasAPIKeyStoredEnvAndNone`), обновлённые app/TUI/web/
+  settings/setup/config тесты (`TestMigrationCustomEndpointResolvesInNew`,
+  `TestStoredProviderKeyRegisteredForRedaction`, `TestHasProviderAPIKey`,
+  `TestProviderKeySecretAndLocalizedDecryptError`, `TestLoginWizardEditedBaseURLStoresCustomKey`,
+  `TestSettingsReadDoesNotCreateDB`, `TestLoginKeyRollbackOnPersistFailure`,
+  `TestSettingsGetDoesNotCreateDB`, `TestSettingsPostAPIKeyCustomEndpoint`,
+  `TestSettingsPostAPIKeyRollbackOnPersistFailure`, `TestSettingsPostAPIKeyClearRollbackRestoresKeys`,
+  `TestImportLegacyDotEnvSkippedWhenProviderKeysExist`, `TestSetupCustomBaseURLKeyResolvesInRuntime`).
+
+### English
+- **Named keys in SQLite** (`internal/settings/keys.go`): table `provider_keys(id, provider, name, key_enc,
+  hint, active, created_at, updated_at, UNIQUE(provider, name))` in `ares.db`; `ProviderKey` without the
+  secret (`hint` = `…` + last 4 runes); `ListProviderKeys`/`AddProviderKey` (the first key of a provider is
+  auto-active; duplicate name → error)/`UpdateProviderKey`/`RenameProviderKey`/`SetActiveProviderKey`/
+  `DeleteProviderKey` (deleting the active key promotes the first remaining by name)/`ActiveProviderKey`/
+  `HasProviderKeys`; the secret is encrypted before writing and only the active key is decrypted.
+- **Machine-bound encryption** (`internal/security/machinekey*.go`): `ProtectSecret`/`UnprotectSecret`;
+  Windows — DPAPI machine scope (`CryptProtectData`/`CryptUnprotectData`, `CRYPTPROTECT_LOCAL_MACHINE`,
+  fixed entropy `ares-provider-key-v1`), format `dpapi:`+base64; elsewhere — AES-256-GCM with key
+  SHA-256(`"ares-provider-key-v1|" + machineID`) (Linux `/etc/machine-id`/`/var/lib/dbus/machine-id`, macOS
+  `ioreg` `IOPlatformUUID`, hostname fallback), format `v1:`+base64(nonce||ct); another machine/tampering →
+  explicit error without the secret or ciphertext (`settings.keys.decryptFailed`).
+- **Migration and key resolution** (`internal/config/dotenv.go`, `internal/app/app.go`): on startup legacy
+  DB rows `AI_API_KEY`/`ARES_API_KEY` are migrated once into `provider_keys` (`default`, active, provider by
+  `providers.MatchIn` from the effective provider/base URL, else `custom`) and removed (not exported to
+  env); if the provider already has named keys the rows are removed without import; `provider_keys`
+  presence suppresses legacy `.env` re-import. Precedence: explicit env `AI_API_KEY`/`ARES_API_KEY` (and
+  `ARES_<ROLE>_API_KEY`/`api_key_env`) > active stored key of the matched preset > `KeyEnv`
+  (`OPENCODE_API_KEY`); role-level overrides (`roles.json`/`ARES_<ROLE>_*`) now resolve stored keys for
+  their own preset too (previous limitation removed). `RefreshProviderKeys()` reloads `Config`/`Roles`
+  without writing; a decrypt failure is an error from `New`/`PersistSettings`/`RefreshProviderKeys`.
+- **TUI** (`internal/interfaces/tui/providerkeys.go`, `menu.go`): the `/settings` item "API keys" replaces
+  the single "API key" — provider picker (skipping `custom`/empty base URL; description `no keys` or
+  `N keys · active: name`) → keys manager (`[active] name`, hint and timestamp; `＋ Add key…`,
+  `Rename…`, `Delete…`; per-key actions `Make active`/`Update secret…`/`Rename…`/`Delete…` with
+  confirmation; the secret is entered masked only); every mutation calls `RefreshProviderKeys`. The
+  connect wizard, `/model` key prompt and presets store a non-empty key as the active `default` in
+  `provider_keys` (no `AI_API_KEY` DB writes); `-` deletes `default` (other keys stay); "Log out (delete API
+  key)" deletes all keys of the current matched provider.
+- **Web** (`internal/interfaces/web/web.go`): `has_key` is true for an explicit `models.json` `apiKey`, OR
+  a non-empty `KeyEnv` at runtime, OR `provider_keys` rows; `POST /api/settings` `api_key` (non-empty, not
+  `-`) stores/updates the active `default` + `RefreshProviderKeys`, `""`/`-` deletes all keys of the
+  provider; the secret is never returned; the SPA has no key form.
+- **Setup** (`internal/setup/setup.go`): `ares setup` stores the key in `provider_keys` (`default` active;
+  preset via `MatchIn`, else `custom`), deletes legacy rows on set/clear; `ClearAPIKey` clears the
+  provider's keys; "keep current"/summary read the active key; `IsEmptySettings` counts `provider_keys`.
+- **Tests**: `internal/security/machinekey_test.go`, `machinekey_other_test.go`; `internal/settings/
+  keys_test.go`; `internal/config/settings_test.go` (migration); `internal/app/providerkeys_test.go`;
+  `internal/interfaces/tui/providerkeys_test.go` + adapted menu/providers_config tests;
+  `internal/interfaces/web/providerkeys_test.go`; setup/CLI tests.
+- **Limitations**: keys are machine-bound (a copied `ares.db` does not decrypt on another machine — re-enter
+  the key); `models.json` `apiKey`/`keyEnv` unchanged; env vars remain an explicit
+  override; the web UI has no key form (API only); secrets are never shown (hint only).
+- **Docs**: `docs/en|ru/config.md`, `docs/en|ru/tui.md`, `docs/en|ru/cli-rpc.md`, `docs/en|ru/web.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md`.
+- **Post-review**: the runtime resolves stored keys for the endpoint bucket — matched preset or `custom`
+  (`providerKeyID`), so `custom`/unmatched-URL keys (migration, setup, wizard with an edited base URL, web)
+  resolve; `KeyEnv` applies only to matched presets. Precedence: explicit env `AI_API_KEY`/`ARES_API_KEY`
+  (and `ARES_<ROLE>_API_KEY`/`api_key_env`) wins everywhere, including role-level overrides; without an
+  explicit global env key a role with its own endpoint resolves the active stored key of its own bucket →
+  its preset `KeyEnv` → the inherited global key. `ares doctor` (`has_api_key`) is now true for an explicit
+  env key, stored active keys of the bucket (presence check without decryption, the DB is not created) or a
+  matched preset's `KeyEnv` (a corrupt key still reports true until runtime failure). Decrypted stored keys
+  are registered with `security.RegisterSecret` and masked by `Redact`/`RedactAny` like env keys. TUI/web
+  key writes happen BEFORE `PersistSettings` with best-effort restore of the prior keys on failure (not one
+  DB transaction); read paths (`/settings`, pickers, `GET /api/settings`) do not create `ares.db`;
+  `setup.importLegacyDotEnv` skips `.env` import when `provider_keys` has rows; an empty machine id on
+  non-Windows fails closed with an explicit error; the decrypt error is localized with the resolver's
+  `ARES_LANG` (`ActiveProviderKeyLang`). Tests: `security/secret_register_test.go`,
+  `machinekey_other_test.go` (`TestEmptyMachineIDFailsClosed`), `internal/cli/providerkeys_test.go`
+  (`TestDoctorHasAPIKeyStoredEnvAndNone`), updated app/TUI/web/settings/setup/config tests
+  (`TestMigrationCustomEndpointResolvesInNew`, `TestStoredProviderKeyRegisteredForRedaction`,
+  `TestHasProviderAPIKey`, `TestProviderKeySecretAndLocalizedDecryptError`,
+  `TestLoginWizardEditedBaseURLStoresCustomKey`, `TestSettingsReadDoesNotCreateDB`,
+  `TestLoginKeyRollbackOnPersistFailure`, `TestSettingsGetDoesNotCreateDB`,
+  `TestSettingsPostAPIKeyCustomEndpoint`, `TestSettingsPostAPIKeyRollbackOnPersistFailure`,
+  `TestSettingsPostAPIKeyClearRollbackRestoresKeys`, `TestImportLegacyDotEnvSkippedWhenProviderKeysExist`,
+  `TestSetupCustomBaseURLKeyResolvesInRuntime`).
+
+---
+
 ## 2026-12-25 — Несколько проектов и именованные воркспейсы у сессии; реестры в `/settings`, архив вместо удаления
 ## 2026-12-25 — Multiple projects and named workspaces per session; registries in `/settings`, archive instead of delete
 

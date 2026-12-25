@@ -204,9 +204,12 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 (fallback to globals; custom roles use `ARES_<UPPER_NAME>_*`), `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887),
 `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
-`OPENCODE_API_KEY` (OpenCode Go key: runtime fallback for the `opencode-go` preset via `KeyEnv` /
-`app.applyKeyEnv` when `AI_API_KEY`/`ARES_API_KEY` is empty — not copied into `ares.db`/env; see
-[config.md](config.md) "OpenCode Go"; alternatively set the key via the `/settings` "Provider connection" wizard or `AI_API_KEY`),
+`OPENCODE_API_KEY` (OpenCode Go key: the lowest-priority runtime fallback for the `opencode-go` preset
+via its `keyEnv` — used by `app.providerKeyResolver` only after an explicit `AI_API_KEY`/`ARES_API_KEY`
+env key and the active stored named key for the matched provider preset; never persisted — role-level
+provider/base URL overrides resolve their own preset's keys the same way; see [config.md](config.md)
+"API keys (named, encrypted)" and "OpenCode Go"; alternatively store a named key via the `/settings`
+"Provider connection" wizard / "API keys" manager or `ares setup`),
 `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists — TUI `/model` picker,
 the `/settings` "Provider connection" wizard's model step, web settings; the CLI `--models <list>` overrides it for the process and survives
 `PersistSettings`; explicit `/model <arg>`/`--model`/role models are unaffected; matching rules in

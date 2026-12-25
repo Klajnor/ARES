@@ -113,23 +113,203 @@ func ResolveTaskFile(raw, workspace, lang string) (string, error) {
 	return resolveTaskFile(raw, workspace, i18n.Normalize(lang))
 }
 
-// applyKeyEnv подставляет cfg.APIKey из env-переменной KeyEnv провайдера, если ключ не задан явно.
-// Ключ живёт только в рантайме и не пишется в БД настроек.
-func applyKeyEnv(cfg *config.Config, env map[string]string, settingsDir string) {
-	if cfg == nil || strings.TrimSpace(cfg.APIKey) != "" {
-		return
+// providerKeyStore — доступ к именованным ключам провайдеров в ares.db.
+// База открывается только если файл уже существует (New не создаёт БД настроек).
+type providerKeyStore struct {
+	db *settings.DB
+}
+
+func openProviderKeyStore(settingsDir string) (*providerKeyStore, error) {
+	store := &providerKeyStore{}
+	if strings.TrimSpace(settingsDir) == "" {
+		return store, nil
+	}
+	path := config.SettingsDBPath(settingsDir)
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return store, nil
+		}
+		return nil, err
+	}
+	db, err := settings.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	store.db = db
+	return store, nil
+}
+
+func (s *providerKeyStore) close() {
+	if s != nil && s.db != nil {
+		_ = s.db.Close()
+		s.db = nil
+	}
+}
+
+func (s *providerKeyStore) active(provider, lang string) (string, bool, error) {
+	if s == nil || s.db == nil {
+		return "", false, nil
+	}
+	secret, _, ok, err := s.db.ActiveProviderKeyLang(provider, lang)
+	if err != nil {
+		return "", false, err
+	}
+	return secret, ok, nil
+}
+
+// providerKeyID возвращает корзину provider_keys для endpoint: ID совпавшего пресета
+// (providers.MatchIn) либо "custom" для произвольных/неизвестных URL.
+func providerKeyID(list []providers.Provider, api, baseURL string) string {
+	if p, ok := providers.MatchIn(list, api, baseURL); ok {
+		return p.ID
+	}
+	return "custom"
+}
+
+// HasProviderAPIKey сообщает, есть ли действующий API-ключ для cfg: явный cfg.APIKey,
+// сохранённый ключ провайдера в ares.db (файл только читается, не создаётся) или
+// непустая env-переменная KeyEnv совпавшего пресета.
+func HasProviderAPIKey(cfg *config.Config, env map[string]string, settingsDir string) bool {
+	if cfg == nil {
+		return false
+	}
+	if strings.TrimSpace(cfg.APIKey) != "" {
+		return true
+	}
+	if env == nil {
+		env = config.OSEnv()
 	}
 	list, err := providers.Load(settingsDir)
 	if err != nil {
-		return
+		list = providers.Presets()
 	}
-	p, ok := providers.MatchIn(list, cfg.Provider, cfg.BaseURL)
-	if !ok || p.KeyEnv == "" {
-		return
+	id := providerKeyID(list, cfg.Provider, cfg.BaseURL)
+	store, err := openProviderKeyStore(settingsDir)
+	if err == nil {
+		if store.db != nil {
+			if has, err := store.db.HasProviderKeys(id); err == nil && has {
+				store.close()
+				return true
+			}
+		}
+		store.close()
 	}
-	if key := strings.TrimSpace(env[p.KeyEnv]); key != "" {
-		cfg.APIKey = key
+	if p, ok := providers.MatchIn(list, cfg.Provider, cfg.BaseURL); ok && p.KeyEnv != "" {
+		if strings.TrimSpace(env[p.KeyEnv]) != "" {
+			return true
+		}
 	}
+	return false
+}
+
+// providerKeyResolver разрешает API-ключи: явный env-ключ > сохранённый именованный ключ
+// провайдера (совпавший пресет или "custom") > env-переменная KeyEnv совпавшего пресета.
+type providerKeyResolver struct {
+	list           []providers.Provider
+	store          *providerKeyStore
+	cfgExplicitKey bool
+}
+
+func newProviderKeyResolver(settingsDir string) (*providerKeyResolver, error) {
+	list, err := providers.Load(settingsDir)
+	if err != nil {
+		list = providers.Presets()
+	}
+	store, err := openProviderKeyStore(settingsDir)
+	if err != nil {
+		return nil, err
+	}
+	return &providerKeyResolver{list: list, store: store}, nil
+}
+
+func (pr *providerKeyResolver) close() { pr.store.close() }
+
+func (pr *providerKeyResolver) applyConfigKey(cfg *config.Config, env map[string]string) error {
+	if cfg == nil {
+		return nil
+	}
+	if strings.TrimSpace(cfg.APIKey) != "" {
+		pr.cfgExplicitKey = true
+		return nil
+	}
+	id := providerKeyID(pr.list, cfg.Provider, cfg.BaseURL)
+	secret, found, err := pr.store.active(id, i18n.FromEnv(env))
+	if err != nil {
+		return err
+	}
+	if found && strings.TrimSpace(secret) != "" {
+		cfg.APIKey = secret
+		security.RegisterSecret(secret)
+		return nil
+	}
+	if p, ok := providers.MatchIn(pr.list, cfg.Provider, cfg.BaseURL); ok && p.KeyEnv != "" {
+		if key := strings.TrimSpace(env[p.KeyEnv]); key != "" {
+			cfg.APIKey = key
+		}
+	}
+	return nil
+}
+
+func normalizeEndpointURL(raw string) string {
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
+}
+
+func sameProviderEndpoint(rc *roles.RoleConfig, cfg *config.Config) bool {
+	return strings.EqualFold(strings.TrimSpace(rc.Provider), strings.TrimSpace(cfg.Provider)) &&
+		normalizeEndpointURL(rc.BaseURL) == normalizeEndpointURL(cfg.BaseURL)
+}
+
+func roleHasExplicitKeyEnv(env map[string]string, role string, rc *roles.RoleConfig) bool {
+	if rc.APIKeyEnv != "" && strings.TrimSpace(env[rc.APIKeyEnv]) != "" {
+		return true
+	}
+	prefixes := []string{config.RoleEnvPrefix(config.RoleName(role))}
+	if generic := config.GenericEnvPrefix(role); generic != prefixes[0] {
+		prefixes = append(prefixes, generic)
+	}
+	for _, prefix := range prefixes {
+		if strings.TrimSpace(env["ARES_"+prefix+"_API_KEY"]) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (pr *providerKeyResolver) applyRoleKeys(cfg *config.Config, rolesCfg *roles.Config, env map[string]string) error {
+	if rolesCfg == nil {
+		return nil
+	}
+	lang := i18n.FromEnv(env)
+	for _, name := range rolesCfg.Order {
+		rc := rolesCfg.Role(name)
+		if rc == nil || roleHasExplicitKeyEnv(env, name, rc) {
+			continue
+		}
+		if sameProviderEndpoint(rc, cfg) {
+			continue // роль унаследовала разрешённый ключ глобального провайдера
+		}
+		if pr.cfgExplicitKey {
+			// Явный глобальный env-ключ важнее сохранённого ключа другого провайдера.
+			rc.APIKey = cfg.APIKey
+			continue
+		}
+		id := providerKeyID(pr.list, rc.Provider, rc.BaseURL)
+		secret, found, err := pr.store.active(id, lang)
+		if err != nil {
+			return err
+		}
+		if found && strings.TrimSpace(secret) != "" {
+			rc.APIKey = secret
+			security.RegisterSecret(secret)
+			continue
+		}
+		if p, ok := providers.MatchIn(pr.list, rc.Provider, rc.BaseURL); ok && p.KeyEnv != "" {
+			if key := strings.TrimSpace(env[p.KeyEnv]); key != "" {
+				rc.APIKey = key
+			}
+		}
+	}
+	return nil
 }
 
 func resolveTaskFile(raw, workspace, lang string) (string, error) {
@@ -230,7 +410,14 @@ func New(opts Options) (*Runtime, error) {
 		settingsDir = config.SettingsDir(rootDir, env)
 	}
 	cfg := config.LoadConfig(env, settingsDir)
-	applyKeyEnv(&cfg, env, settingsDir)
+	keyResolver, err := newProviderKeyResolver(settingsDir)
+	if err != nil {
+		return nil, err
+	}
+	defer keyResolver.close()
+	if err := keyResolver.applyConfigKey(&cfg, env); err != nil {
+		return nil, err
+	}
 	var scopedOverride []string
 	if len(opts.ScopedModels) > 0 {
 		scopedOverride = config.ParseScopedModels(strings.Join(opts.ScopedModels, ","))
@@ -263,6 +450,9 @@ func New(opts Options) (*Runtime, error) {
 	}()
 	rolesCfg, err := roles.Load(&cfg, settingsDir, env, roles.ToolNames(toolList))
 	if err != nil {
+		return nil, err
+	}
+	if err := keyResolver.applyRoleKeys(&cfg, rolesCfg, env); err != nil {
 		return nil, err
 	}
 	toolFilter := normalizeToolFilter(opts.Tools)
@@ -431,16 +621,84 @@ func applyToolFilter(rolesCfg *roles.Config, filter, available []string, lang st
 // Config/Roles сначала валидируются на объединённом env (процесс env важнее r.Env; r.Env заполняет
 // пробелы); БД и env меняются только после успешной валидации, ошибка откатывает env и не оставляет
 // частичных изменений.
-func (r *Runtime) PersistSettings(updates map[string]string, deletes []string) error {
-	if strings.TrimSpace(r.SettingsDir) == "" {
-		return errors.New("app: пустой каталог настроек")
-	}
+// runtimeEnv собирает окружение для перезагрузки Config/Roles: process env важнее r.Env,
+// r.Env — важнее строк таблицы settings в ares.db (если файл базы есть).
+func (r *Runtime) runtimeEnv() map[string]string {
 	env := config.OSEnv()
 	for k, v := range r.Env {
 		if _, exists := os.LookupEnv(k); !exists {
 			env[k] = v
 		}
 	}
+	if strings.TrimSpace(r.SettingsDir) == "" {
+		return env
+	}
+	dbPath := config.SettingsDBPath(r.SettingsDir)
+	if _, err := os.Stat(dbPath); err != nil {
+		return env
+	}
+	db, err := settings.Open(dbPath)
+	if err != nil {
+		return env
+	}
+	defer func() { _ = db.Close() }()
+	all, err := db.All()
+	if err != nil {
+		return env
+	}
+	for k, v := range all {
+		if _, exists := env[k]; !exists {
+			env[k] = v
+		}
+	}
+	return env
+}
+
+// RefreshProviderKeys перечитывает Config/Roles из env и ares.db (без записи настроек и env),
+// заново разрешает API-ключи (явный env > именованный ключ провайдера в БД > KeyEnv) и
+// применяет фильтр инструментов. Нужен после изменения provider_keys в БД напрямую.
+func (r *Runtime) RefreshProviderKeys() error {
+	if strings.TrimSpace(r.SettingsDir) == "" {
+		return errors.New("app: пустой каталог настроек")
+	}
+	env := r.runtimeEnv()
+	cfg := config.LoadConfig(env, r.SettingsDir)
+	keyResolver, err := newProviderKeyResolver(r.SettingsDir)
+	if err != nil {
+		return err
+	}
+	defer keyResolver.close()
+	if err := keyResolver.applyConfigKey(&cfg, env); err != nil {
+		return err
+	}
+	if len(r.ScopedModelsOverride) > 0 {
+		cfg.ScopedModels = append([]string(nil), r.ScopedModelsOverride...)
+	}
+	rolesCfg, err := roles.Load(&cfg, r.SettingsDir, env, roles.ToolNames(r.Tools))
+	if err != nil {
+		return err
+	}
+	if err := keyResolver.applyRoleKeys(&cfg, rolesCfg, env); err != nil {
+		return err
+	}
+	lang := cfg.Lang
+	if strings.TrimSpace(lang) == "" {
+		lang = i18n.Lang()
+	}
+	if err := applyToolFilter(rolesCfg, r.ToolFilter, roles.ToolNames(r.Tools), lang); err != nil {
+		return err
+	}
+	r.Config = cfg
+	r.Roles = rolesCfg
+	r.Primary = rolesCfg.Primary
+	return nil
+}
+
+func (r *Runtime) PersistSettings(updates map[string]string, deletes []string) error {
+	if strings.TrimSpace(r.SettingsDir) == "" {
+		return errors.New("app: пустой каталог настроек")
+	}
+	env := r.runtimeEnv()
 	// Как и в settings.DB.Apply: сначала deletes, затем updates (при совпадении ключа побеждает update).
 	for _, k := range deletes {
 		delete(env, k)
@@ -449,13 +707,23 @@ func (r *Runtime) PersistSettings(updates map[string]string, deletes []string) e
 		env[k] = v
 	}
 	cfg := config.LoadConfig(env, r.SettingsDir)
-	applyKeyEnv(&cfg, env, r.SettingsDir)
+	keyResolver, err := newProviderKeyResolver(r.SettingsDir)
+	if err != nil {
+		return err
+	}
+	defer keyResolver.close()
+	if err := keyResolver.applyConfigKey(&cfg, env); err != nil {
+		return err
+	}
 	// --models перекрывает ARES_SCOPED_MODELS и после перезагрузки настроек (override живёт в процессе).
 	if len(r.ScopedModelsOverride) > 0 {
 		cfg.ScopedModels = append([]string(nil), r.ScopedModelsOverride...)
 	}
 	rolesCfg, err := roles.Load(&cfg, r.SettingsDir, env, roles.ToolNames(r.Tools))
 	if err != nil {
+		return err
+	}
+	if err := keyResolver.applyRoleKeys(&cfg, rolesCfg, env); err != nil {
 		return err
 	}
 	lang := cfg.Lang

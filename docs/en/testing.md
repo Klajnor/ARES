@@ -6,7 +6,25 @@ Full test inventory. Rules: tests run offline (httptest, temp dirs, local git/go
 
 `*_test.go` with `testing`, no network (httptest/temp dirs; local git/go; the `internal/tools/builtin` helper
 `newGoRepo` creates a test repo whose `.gitignore` ignores `example`): settings DB (`internal/settings`:
-SQLite file/table creation, round-trip, empty-key rejection, persistence across reopen, concurrent access),
+SQLite file/table creation, round-trip, empty-key rejection, persistence across reopen, concurrent access;
+named provider keys `keys_test.go`: `TestProviderKeysCRUDAndActive` — add/list/update/rename/set active/
+delete, first key auto-active, deleting the active key promotes the first remaining, `ActiveProviderKey`
+decrypts, `HasProviderKeys`; `TestProviderKeysValidationAndHint` — empty provider/name/secret rejected,
+duplicate name per provider rejected, hint `…`+last4 (or `…` for short secrets), secrets absent from the
+`ProviderKey` metadata; `TestProviderKeysIsolationAndPersistence` — keys are per provider, survive reopen,
+one active per provider; `TestProviderKeysTamperedSecret`, `TestProviderKeySecretAndLocalizedDecryptError` —
+a tampered `key_enc` → localized `settings.keys.decryptFailed` error without secret/ciphertext, error
+language follows the requested language, `ProviderKeySecret` decrypts a specific key), machine-bound
+encryption
+(`internal/security`: `machinekey_test.go` `TestProtectUnprotectRoundTrip`, `TestProtectSecretRejectsEmpty`,
+`TestTamperDetection`, `TestUnprotectUnknownFormat`, `TestV1ForeignMachineSimulation` — a `v1:` secret
+encrypted for another machine cannot be decrypted; `machinekey_other_test.go`
+`TestV1CurrentMachineMatchesProtect` — on non-Windows `ProtectSecret` produces `v1:` and round-trips,
+`TestEmptyMachineIDFailsClosed` — an empty machine id fails with an explicit error; `secret_register_test.go`
+`TestRegisterSecretMasksInRedact` — `security.RegisterSecret` makes `Redact`/`RedactAny` mask the secret),
+CLI doctor key presence (`internal/cli/providerkeys_test.go` `TestDoctorHasAPIKeyStoredEnvAndNone` —
+`has_api_key` true for an explicit env key, stored `provider_keys` (matched preset or `custom`, presence
+check without decrypt), or a non-empty `KeyEnv` env; false otherwise; no DB creation),
 config/settings DB loading (legacy `.env` import once with settings-dir precedence, non-empty DB ignores
 `.env`, process env overrides DB, missing files), `TestValidReasoningEffort` (empty, `minimal`, `low`,
 `medium`, `high`, `xhigh`, `max` valid; `off`, `none`, `unset`, `extreme`, `turbo`, `HIGH`, ` min ` invalid),
@@ -56,9 +74,14 @@ api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation incl. globa
 levels `minimal`/`xhigh`/`max` accepted and invalid `extreme`/`turbo` rejected, llm_timeout
 resolution/validation),
 setup wizard (interactive fake
-stdin/out, non-interactive, flags, DB write, unrelated stored keys preserved, key clearing of
-`AI_API_KEY`/`ARES_API_KEY`, `--reasoning-effort` levels `minimal`/`xhigh`/`max` accepted and `extreme`
-rejected, legacy `.env` import, language), CLI (`roles`, help, version masking,
+stdin/out, non-interactive, flags, DB write, unrelated stored keys preserved, the key stored encrypted in
+`provider_keys` as active `default` for the matched preset (else `custom`), keep/clear rules reading the
+active stored key, `ClearAPIKey` deleting all named keys of the provider + legacy `AI_API_KEY`/
+`ARES_API_KEY` rows, `IsEmptySettings` counting `provider_keys`, `--reasoning-effort` levels
+`minimal`/`xhigh`/`max` accepted and `extreme`
+rejected, legacy `.env` import (`TestImportLegacyDotEnvSkippedWhenProviderKeysExist` — the legacy `.env`
+import is skipped when `provider_keys` has rows), `TestSetupCustomBaseURLKeyResolvesInRuntime` (a custom
+base URL stores the key under `custom` and it resolves at runtime), language), CLI (`roles`, help, version masking,
 `--workspace`, summary formatter), web_fetch, usage_stats, orchestration (delegate, clean context, default
 matrix, models/providers, subagent errors, step limits, worker→reviewer→very-smart scenario, events,
 sessions, secret masking), TUI (command parsing, event formatting, NO_COLOR, fake stdin/out run with fake
@@ -136,7 +159,8 @@ carries `projects`/`workspace_names` (+ legacy `project` mirror), `?q=` matches 
 `?project=` matches effective projects, `/api/projects` includes archived projects (`archived: true`), SPA
 session row shows joined `s.projects`; `TestSettingsGetAPI` — provider/model/base_url masked/effort/primary,
 `preset_id` empty for an unmatched base URL, picker list fields, no `custom`/empty base URL, `has_key` +
-masked URL + no API key leak with `models.json`, invalid `models.json` → 200 + built-in presets +
+masked URL + no API key leak with `models.json` (`has_key` is also true for stored `provider_keys` and for a
+non-empty `KeyEnv` env), invalid `models.json` → 200 + built-in presets +
 `models_error` with redacted secret; `TestSettingsPresetID` — `preset_id` resolved via `MatchIn` over the
 resolved primary-role provider/base URL (deepseek default URL, anthropic default URL without
 `ARES_BASE_URL`, unmatched custom URL → `""`); `TestSettingsPostAPI` —
@@ -397,19 +421,40 @@ normalization and rejection of unknown/empty/`custom`, `ModelsFor`, defaults mat
 does NOT fill `Provider.APIKey` from `KeyEnv` (the field stays explicit-only: empty when no `apiKey` is
 given, even with the env var set; `KeyEnv` is kept as metadata), a `models.json` override `keyEnv` is
 merged like other built-in fields, custom-provider `keyEnv`, and an explicit/interpolated `apiKey` wins);
-runtime key resolution (`internal/app`): `applyKeyEnv` tests for `New` and `PersistSettings` — when
-`Config.APIKey` is empty and the matched provider's `KeyEnv` env var is non-empty, the key is used at
-runtime (all interfaces; role fallback) WITHOUT writing it into `ares.db` or the process env; an explicit
-key wins; an empty `OPENCODE_API_KEY` leaves no key; rotating the env var takes effect on reload;
-web `has_key` is true when the provider has an explicit `apiKey` OR its `keyEnv` env var is non-empty at
-runtime; TUI `/model` / the `/settings` connect wizard selection of `opencode-go` with an empty key input does not persist
-`OPENCODE_API_KEY` into `AI_API_KEY` (DB gets a key only from a `models.json` explicit `apiKey` or a typed
+runtime key resolution (`internal/app/providerkeys_test.go`): `TestStoredProviderKeyResolvedForMatchedPreset`
+(active stored named key of the matched preset is used when no env key), `TestExplicitEnvKeyWinsOverStoredProviderKey`,
+`TestProviderKeyEnvFallbackOnlyWithoutStoredKey` (`KeyEnv` like `OPENCODE_API_KEY` used only when no stored
+key), `TestRoleProviderOverrideUsesItsStoredKey` (a role's own provider/base URL resolves its preset's
+stored key), `TestMigrationCustomEndpointResolvesInNew` and
+`TestRoleOverrideCustomEndpointUsesCustomStoredKey` (custom/unmatched endpoints and role overrides resolve
+the `custom` bucket), `TestStoredProviderKeyRegisteredForRedaction` (decrypted stored keys are masked by
+`security.Redact`), `TestHasProviderAPIKey` (explicit key / stored `custom` or matched bucket / `KeyEnv`,
+no DB creation, corrupt key still true), `TestMigrationEndToEndLoadSettingsThenNew` (legacy DB row →
+`provider_keys` → runtime), `TestPersistSettingsAndRefreshReresolveProviderKeys` (key changes take effect
+after `PersistSettings` / `RefreshProviderKeys`), `TestStoredProviderKeyDecryptFailureSurfacesError`
+(foreign/tampered secret → error from `New`, localized with the resolver's `ARES_LANG`); legacy `KeyEnv` rules still covered (an empty `OPENCODE_API_KEY` leaves no key; rotating the
+env var takes effect on reload); config migration (`internal/config/settings_test.go`):
+`TestLoadSettingsMigratesLegacyAPIKey`, `TestLoadSettingsMigrationProviderPresets` (preset matched from
+effective provider/base URL, else `custom`), `TestLoadSettingsMigrationExistingProviderKeysNotOverwritten`
+(legacy rows removed without import), `TestLoadSettingsMigratesLegacyDotEnvAPIKeyOnce`,
+`TestLoadSettingsEmptyDBWithLegacyEnvImports`; web `has_key` is true for an explicit `models.json` `apiKey`,
+OR a non-empty `keyEnv` env var, OR stored `provider_keys`; web settings key API
+(`internal/interfaces/web/providerkeys_test.go`: `TestSettingsStoredProviderKeysAndPostAPIKey`,
+`TestSettingsGetDoesNotCreateDB` — `GET /api/settings` does not create `ares.db`,
+`TestSettingsPostAPIKeyCustomEndpoint` — custom base URL stores under `custom` and resolves,
+`TestSettingsPostAPIKeyRollbackOnPersistFailure` and `TestSettingsPostAPIKeyClearRollbackRestoresKeys` —
+key writes happen before `PersistSettings` and prior keys are restored best-effort on failure: non-empty
+`api_key` stored as active `default`, `-`/empty deletes all provider keys for the bucket,
+no `AI_API_KEY` row, no secret in the response, `has_key` reflects stored keys); TUI `/model` / the
+`/settings` connect wizard selection of `opencode-go` with an empty key input does not persist
+`OPENCODE_API_KEY` (`provider_keys` gets a key only from a `models.json` explicit `apiKey` or a typed
 one)), TUI
 `providers_config_test.go` (`TestModelPickerCustomProviderFromModelsJSON` — picker items/descriptions,
-`AI_API_KEY` persisted + `ARES_API_KEY` deleted, `model_change` recorded, `/model preset/model` arg too;
-`TestLoginCustomProviderAPIKey` — empty input uses provider key, `-` clears both aliases, typed key wins;
-`TestModelsJSONOverrideBuiltinBaseURL` — overridden built-in base URL in picker, empty key writes no
-`AI_API_KEY`; `TestInvalidModelsJSONShowsErrorAndFallsBack` — localized error in fullscreen and line mode,
+the key is stored as `default` active in `provider_keys` (legacy rows deleted), `model_change` recorded,
+`/model preset/model` arg too;
+`TestLoginCustomProviderAPIKey` — empty input uses provider key, `-` deletes the `default` key, typed key
+wins (stored in `provider_keys`); `TestModelsJSONOverrideBuiltinBaseURL` — overridden built-in base URL in
+picker, empty key stores nothing; `TestInvalidModelsJSONShowsErrorAndFallsBack` — localized error in fullscreen and line mode,
 built-in presets still work; `TestResolveModelArgWithLoadedList` — rules (a)/(b), empty rest error, fallback
 after baseUrl error), `app.Runtime.PersistSettings` (DB +
 env update/delete, Config/Roles reload, LLM factory kept, nil `Env`, merged custom `r.Env`, empty
@@ -424,8 +469,16 @@ deepseek + custom + key clear + unknown provider + base URL cancel (the wizard t
 `TestLogin*` names),
 `TestLoginOllamaSkipsKeyAndNoKeyWarning` incl. host-less `https://` rejection,
 `TestURLValidationMaskingAndAddError`, `TestLoginBaseURLMaskedDisplayAndRestore`, the `/settings`
-"Log out (delete API key)" item (`TestLogoutConfirm`),
-`/settings` queue/timeout and language/context/base URL/API key items with DB persistence,
+"Log out (delete API key)" item (`TestLogoutConfirm`; deletes all named keys of the matched provider),
+`/settings` "API keys" manager (`internal/interfaces/tui/providerkeys_test.go`: `TestAPIKeysManager` —
+provider picker descriptions (`no keys` / `N keys · active: name`), add key (name + masked secret, first
+key auto-active), Make active, Update secret, Rename, Delete with confirmation, hint shown and secret never
+shown, every mutation refreshes the runtime; `TestAPIKeysManagerRussian` — RU labels/statuses;
+`TestLoginWizardEditedBaseURLStoresCustomKey` — the wizard buckets the key by the edited base URL
+(`custom`); `TestSettingsReadDoesNotCreateDB` — `/settings` descriptions/pickers never create `ares.db`;
+`TestLoginKeyRollbackOnPersistFailure` — a `PersistSettings` failure after the key write restores prior
+keys best-effort),
+`/settings` queue/timeout and language/context/base URL items with DB persistence,
 `TestNameRedactionAndLimit` (`/session name`), `/session`, `/session export` HTML/JSONL/path guards +
 effective default workspace +
 ancestor `.env-backups` allowed + dataDir protected + symlink/junction escapes (`TestExportSymlinkGuards`),
@@ -592,9 +645,10 @@ Link tracker task…, Clone, Fork…, Export, Copy last answer, Compact; no-sess
 `TestFullscreenWorkspaceFavorites` (`/workspace favorite add` works without a session, `favorite` opens the
 Favorites info dialog, `/workspace` info includes favorites, `favorites rm` alias, repeated `rm` → "not in
 favorites", missing path → `tui.favorite.usage`, `bogus` → `tui.workspace.usage`),
-`TestSettingsMenuContainsLogout` (the `/settings` list has "Log out (delete API key)" / "remove the stored
-API key"; choosing it opens the Logout confirmation with default No; confirming (Yes) removes `AI_API_KEY`
-from the DB and sets the status "API key removed"),
+`TestSettingsMenuContainsLogout` (the `/settings` list has "Log out (delete API key)" / "remove stored
+API keys for the current provider"; choosing it opens the Logout confirmation with default No; confirming
+(Yes) deletes the provider's stored named keys + legacy `AI_API_KEY` row and sets the status "API key
+removed"),
 `TestFullscreenMovedHintRussian` (a moved command (`clone`) prints the localized RU `tui.cmdMoved` hint in
 the fullscreen TUI).
 TUI projects/workspaces managers and link commands (`internal/interfaces/tui/projects_workspaces_test.go`):

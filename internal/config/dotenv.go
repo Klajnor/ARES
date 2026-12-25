@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"ares/internal/providers"
 	"ares/internal/settings"
 )
 
@@ -104,6 +105,7 @@ func LoadSettings(settingsDir, rootDir string) error {
 	var db *settings.DB
 	var err error
 	all := map[string]string{}
+	hasProviderKeys := false
 	if _, statErr := os.Stat(dbPath); statErr == nil {
 		db, err = settings.Open(dbPath)
 		if err != nil {
@@ -113,10 +115,13 @@ func LoadSettings(settingsDir, rootDir string) error {
 		if all, err = db.All(); err != nil {
 			return err
 		}
+		if hasProviderKeys, err = db.HasProviderKeys(""); err != nil {
+			return err
+		}
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return fmt.Errorf("не удалось проверить %s: %w", dbPath, statErr)
 	}
-	if len(all) == 0 {
+	if len(all) == 0 && !hasProviderKeys {
 		imported, err := readLegacyDotEnv(settingsDir, rootDir)
 		if err != nil {
 			return err
@@ -134,6 +139,11 @@ func LoadSettings(settingsDir, rootDir string) error {
 			all = imported
 		}
 	}
+	if db != nil {
+		if err := migrateLegacyAPIKeys(db, settingsDir, all); err != nil {
+			return err
+		}
+	}
 	for key, value := range all {
 		if _, exists := os.LookupEnv(key); exists {
 			continue
@@ -143,4 +153,69 @@ func LoadSettings(settingsDir, rootDir string) error {
 		}
 	}
 	return nil
+}
+
+// migrateLegacyAPIKeys переносит legacy-ключи AI_API_KEY/ARES_API_KEY из таблицы settings
+// в таблицу именованных ключей provider_keys (имя "default", провайдер по пресету для
+// эффективных ARES_PROVIDER/ARES_BASE_URL; совпадения нет — "custom").
+// Строки legacy после этого удаляются и не попадают в env. Если у провайдера уже есть
+// именованные ключи, legacy-строки только удаляются (без импорта), чтобы устаревший env
+// не перекрывал именованные ключи.
+func migrateLegacyAPIKeys(db *settings.DB, settingsDir string, all map[string]string) error {
+	_, hasAI := all["AI_API_KEY"]
+	_, hasAres := all["ARES_API_KEY"]
+	if !hasAI && !hasAres {
+		return nil
+	}
+	secret := strings.TrimSpace(all["AI_API_KEY"])
+	if secret == "" {
+		secret = strings.TrimSpace(all["ARES_API_KEY"])
+	}
+	if secret != "" {
+		providerID := legacyAPIKeyProvider(settingsDir, all)
+		hasKeys, err := db.HasProviderKeys(providerID)
+		if err != nil {
+			return err
+		}
+		if !hasKeys {
+			if _, err := db.AddProviderKey(providerID, "default", secret); err != nil {
+				return fmt.Errorf("не удалось перенести сохранённый API-ключ в provider_keys: %w", err)
+			}
+		}
+	}
+	deletes := make([]string, 0, 2)
+	if hasAI {
+		deletes = append(deletes, "AI_API_KEY")
+	}
+	if hasAres {
+		deletes = append(deletes, "ARES_API_KEY")
+	}
+	if err := db.Apply(nil, deletes); err != nil {
+		return err
+	}
+	delete(all, "AI_API_KEY")
+	delete(all, "ARES_API_KEY")
+	return nil
+}
+
+func legacyAPIKeyProvider(settingsDir string, all map[string]string) string {
+	effective := func(key, def string) string {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(all[key]); v != "" {
+			return v
+		}
+		return def
+	}
+	provider := strings.ToLower(effective("ARES_PROVIDER", "openai"))
+	baseURL := strings.TrimRight(effective("ARES_BASE_URL", "https://api.deepseek.com"), "/")
+	list, err := providers.Load(settingsDir)
+	if err != nil {
+		list = providers.Presets()
+	}
+	if p, ok := providers.MatchIn(list, provider, baseURL); ok {
+		return p.ID
+	}
+	return "custom"
 }

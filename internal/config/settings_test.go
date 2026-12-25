@@ -622,6 +622,206 @@ func TestLoadSettingsMissing(t *testing.T) {
 	}
 }
 
+func TestLoadSettingsMigratesLegacyAPIKey(t *testing.T) {
+	unsetEnv(t, "AI_API_KEY")
+	unsetEnv(t, "ARES_API_KEY")
+	unsetEnv(t, "ARES_PROVIDER")
+	unsetEnv(t, "ARES_BASE_URL")
+	unsetEnv(t, "ARES_MODEL")
+
+	settingsDir := filepath.Join(t.TempDir(), "settings")
+	db, err := settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMany(map[string]string{
+		"AI_API_KEY":    "sk-legacy-deepseek-1234",
+		"ARES_PROVIDER": "openai",
+		"ARES_BASE_URL": "https://api.deepseek.com",
+		"ARES_MODEL":    "deepseek-chat",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	if err := LoadSettings(settingsDir, ""); err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	if _, ok := os.LookupEnv("AI_API_KEY"); ok {
+		t.Error("migrated AI_API_KEY must not be set in process env")
+	}
+	if got := os.Getenv("ARES_MODEL"); got != "deepseek-chat" {
+		t.Errorf("ARES_MODEL = %q, want deepseek-chat", got)
+	}
+	db, err = settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, ok, err := db.Get("AI_API_KEY"); err != nil || ok {
+		t.Errorf("legacy AI_API_KEY row must be deleted: ok=%v err=%v", ok, err)
+	}
+	secret, name, ok, err := db.ActiveProviderKey("deepseek")
+	if err != nil || !ok || name != "default" || secret != "sk-legacy-deepseek-1234" {
+		t.Fatalf("ActiveProviderKey(deepseek) = %q, %q, %v, %v", secret, name, ok, err)
+	}
+	keys, err := db.ListProviderKeys("deepseek")
+	if err != nil || len(keys) != 1 || !keys[0].Active || keys[0].Hint != "…1234" {
+		t.Errorf("provider keys = %+v, %v", keys, err)
+	}
+}
+
+func TestLoadSettingsMigrationProviderPresets(t *testing.T) {
+	cases := []struct {
+		name     string
+		rows     map[string]string
+		provider string
+		secret   string
+	}{
+		{
+			name:     "anthropic via ARES_API_KEY",
+			rows:     map[string]string{"ARES_PROVIDER": "anthropic", "ARES_BASE_URL": "https://api.anthropic.com", "ARES_API_KEY": "sk-ant-legacy-2222"},
+			provider: "anthropic",
+			secret:   "sk-ant-legacy-2222",
+		},
+		{
+			name:     "custom endpoint",
+			rows:     map[string]string{"ARES_PROVIDER": "openai", "ARES_BASE_URL": "https://custom.example/v1", "AI_API_KEY": "sk-custom-legacy-3333"},
+			provider: "custom",
+			secret:   "sk-custom-legacy-3333",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			unsetEnv(t, "AI_API_KEY")
+			unsetEnv(t, "ARES_API_KEY")
+			unsetEnv(t, "ARES_PROVIDER")
+			unsetEnv(t, "ARES_BASE_URL")
+			settingsDir := filepath.Join(t.TempDir(), "settings")
+			db, err := settings.Open(SettingsDBPath(settingsDir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.SetMany(tc.rows); err != nil {
+				t.Fatal(err)
+			}
+			_ = db.Close()
+			if err := LoadSettings(settingsDir, ""); err != nil {
+				t.Fatalf("LoadSettings: %v", err)
+			}
+			if _, ok := os.LookupEnv("AI_API_KEY"); ok {
+				t.Error("AI_API_KEY must not be in process env")
+			}
+			if _, ok := os.LookupEnv("ARES_API_KEY"); ok {
+				t.Error("ARES_API_KEY must not be in process env")
+			}
+			db, err = settings.Open(SettingsDBPath(settingsDir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			all, err := db.All()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := all["AI_API_KEY"]; ok {
+				t.Error("legacy AI_API_KEY row must be deleted")
+			}
+			if _, ok := all["ARES_API_KEY"]; ok {
+				t.Error("legacy ARES_API_KEY row must be deleted")
+			}
+			secret, _, ok, err := db.ActiveProviderKey(tc.provider)
+			if err != nil || !ok || secret != tc.secret {
+				t.Errorf("ActiveProviderKey(%s) = %q, %v, %v; want %q", tc.provider, secret, ok, err, tc.secret)
+			}
+		})
+	}
+}
+
+func TestLoadSettingsMigrationExistingProviderKeysNotOverwritten(t *testing.T) {
+	unsetEnv(t, "AI_API_KEY")
+	unsetEnv(t, "ARES_API_KEY")
+	settingsDir := filepath.Join(t.TempDir(), "settings")
+	db, err := settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddProviderKey("deepseek", "existing", "sk-existing-9999"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMany(map[string]string{"AI_API_KEY": "sk-legacy-stale", "ARES_API_KEY": "sk-legacy-alias"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	if err := LoadSettings(settingsDir, ""); err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	if _, ok := os.LookupEnv("AI_API_KEY"); ok {
+		t.Error("AI_API_KEY must not be in process env")
+	}
+	db, err = settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	keys, err := db.ListProviderKeys("")
+	if err != nil || len(keys) != 1 || keys[0].Name != "existing" {
+		t.Fatalf("provider keys = %+v, %v; legacy key must not be imported over existing ones", keys, err)
+	}
+	secret, name, ok, err := db.ActiveProviderKey("deepseek")
+	if err != nil || !ok || name != "existing" || secret != "sk-existing-9999" {
+		t.Errorf("ActiveProviderKey = %q, %q, %v, %v", secret, name, ok, err)
+	}
+	all, err := db.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 0 {
+		t.Errorf("legacy settings rows must be removed: %v", all)
+	}
+}
+
+func TestLoadSettingsMigratesLegacyDotEnvAPIKeyOnce(t *testing.T) {
+	unsetEnv(t, "AI_API_KEY")
+	unsetEnv(t, "ARES_API_KEY")
+	unsetEnv(t, "ARES_PROVIDER")
+	unsetEnv(t, "ARES_BASE_URL")
+	settingsDir := filepath.Join(t.TempDir(), "settings")
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(settingsDir, ".env"), []byte("AI_API_KEY=sk-dotenv-only-7777\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadSettings(settingsDir, ""); err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	if _, ok := os.LookupEnv("AI_API_KEY"); ok {
+		t.Error("AI_API_KEY from legacy .env must not be set in process env after migration")
+	}
+	db, err := settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, _, ok, err := db.ActiveProviderKey("deepseek")
+	if err != nil || !ok || secret != "sk-dotenv-only-7777" {
+		t.Fatalf("ActiveProviderKey(deepseek) = %q, %v, %v", secret, ok, err)
+	}
+	all, _ := db.All()
+	_ = db.Close()
+	if len(all) != 0 {
+		t.Fatalf("settings table should be empty after migration: %v", all)
+	}
+	// Повторная загрузка не импортирует .env заново (provider_keys уже есть).
+	if err := LoadSettings(settingsDir, ""); err != nil {
+		t.Fatalf("second LoadSettings: %v", err)
+	}
+	if _, ok := os.LookupEnv("AI_API_KEY"); ok {
+		t.Error("second load must not re-import legacy .env AI_API_KEY")
+	}
+}
+
 func TestLoadSettingsEmptyDBWithLegacyEnvImports(t *testing.T) {
 	base := t.TempDir()
 	settingsDir := filepath.Join(base, "settings")

@@ -79,9 +79,30 @@ both languages (what is ported and what is not).
 
 ## Key decisions and invariants
 - Settings: SQLite `<settingsDir>/ares.db` (`~/.ares/ares.db`; `ARES_HOME` overrides settings dir), table
-  `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)`. Precedence: process env > DB > legacy `.env`
-  (imported once into an empty DB, then ignored). `ares setup`/TUI menu write the same keys; TUI menu
-  changes apply live for roles without overrides (language after restart; role override warning shown).
+  `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)` plus named provider keys `provider_keys(id,
+  provider, name, key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`. Precedence:
+  process env > DB > legacy `.env` (imported once into an empty DB with no `provider_keys`, then ignored).
+  `ares setup`/TUI menu write the same keys; TUI menu changes apply live for roles without overrides
+  (language after restart; role override warning shown).
+- API keys: named per provider, stored encrypted and machine-bound in `provider_keys` (`security.
+  ProtectSecret`/`UnprotectSecret`: Windows DPAPI machine scope `dpapi:`; elsewhere AES-256-GCM from
+  `machine-id` `v1:`, empty machine id fails closed); a copied `ares.db` fails to decrypt on another
+  machine (`settings.keys.decryptFailed`, localized with the resolver's `ARES_LANG`); hints only
+  (`…last4`), secrets never in UI/logs/responses, decrypted stored keys are registered with
+  `security.RegisterSecret` for `Redact`/`RedactAny`. Runtime precedence (app.providerKeyResolver in
+  `New`/`PersistSettings`/`RefreshProviderKeys`): explicit env `AI_API_KEY`/`ARES_API_KEY` (role
+  `ARES_<ROLE>_API_KEY`/`api_key_env`) wins everywhere, including role-level provider/base URL overrides;
+  without an explicit global env key — active stored key of the endpoint bucket (`providerKeyID`: matched
+  preset via `providers.MatchIn` or `custom` for custom/unmatched endpoints; roles resolve their own
+  bucket) > preset `KeyEnv` (`OPENCODE_API_KEY`, matched presets only) > inherited global key; stored keys
+  are never copied into env/`settings`. Legacy DB rows `AI_API_KEY`/`ARES_API_KEY` are migrated once on
+  startup (named `default`, active; removed afterwards); `setup.importLegacyDotEnv` skips legacy `.env`
+  when `provider_keys` has rows. TUI `/settings` → "API keys" manages the set (wizard/model/logout/`ares
+  setup`/web `api_key` write or clear the `default` key of the final endpoint bucket; key writes happen
+  before `PersistSettings` with best-effort rollback, not one DB transaction; read paths never create
+  `ares.db`); `has_api_key` in `ares doctor`/`GET /api/settings` checks explicit env, stored keys
+  (presence, no decrypt) or matched `KeyEnv`; `models.json` `apiKey`/`keyEnv` unchanged. Details:
+  [config user guide](docs/en/config.md) "API keys (named, encrypted)".
 - Role config precedence: per-role env `ARES_<ROLE>_*` > `roles.json` > global env/DB > defaults. Schema,
   merge (`replace_defaults`, new roles need `system_prompt` + `tools`, `"*"` = all registered tools except
   `delegate`) and delegation rules: [agent.md](docs/en/agent.md) · [config user guide](docs/en/config.md).
@@ -131,8 +152,9 @@ both languages (what is ported and what is not).
   runs use one random `ses_...` per run). Provider preset `opencode-go` (OpenCode Go, base URL
   `https://opencode.ai/inference/go/openai/v1`, default `kimi-k3`) declares `KeyEnv: OPENCODE_API_KEY`
   (`models.json` has `keyEnv`); `providers.Load` keeps `Provider.APIKey` explicit-only (no env resolution) —
-  `app.applyKeyEnv` in `New`/`PersistSettings` falls back to the env key at runtime when `Config.APIKey` is
-  empty (never written to `ares.db`/env). Details: [config user guide](docs/en/config.md) "OpenCode Go".
+  `app.providerKeyResolver` in `New`/`PersistSettings`/`RefreshProviderKeys` resolves keys (explicit env >
+  active stored key of the endpoint bucket > matched preset `KeyEnv`; never copied into env/`settings`).
+  Details: [config user guide](docs/en/config.md) "OpenCode Go" and "API keys (named, encrypted)".
 - MCP: `<settingsDir>/mcp.json` (stdio servers: command/args/env/cwd/timeout); config/server errors are
   localized startup warnings (`Runtime.Warnings` → stderr), ARES continues without MCP or with the other
   servers; tools `mcp_<server>_<tool>` are available to all roles; child processes are closed on exit

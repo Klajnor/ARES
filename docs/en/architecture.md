@@ -87,15 +87,39 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `Options.ScopedModels` → `config.ParseScopedModels(strings.Join(..., ","))` → overrides
   `cfg.ScopedModels` (env `ARES_SCOPED_MODELS`) when non-empty, stored in `Runtime.ScopedModelsOverride` and
   re-applied in `PersistSettings` after config reload (so the CLI `--models` override survives settings
-  changes); `applyKeyEnv` in `New` and `PersistSettings`: `config.LoadConfig` still reads
-  `AI_API_KEY`/`ARES_API_KEY`; if `Config.APIKey` is empty and the provider matched by
-  `providers.MatchIn(providers.Load(settingsDir), cfg.Provider, cfg.BaseURL)` has `KeyEnv` set and that env
-  var is non-empty, the env key is used at runtime for requests (all interfaces: `run`, `rpc`, `tui`, `web`;
-  role fallback uses `Config.APIKey`) without writing it into `ares.db` or the process env; an explicit key
-  (DB/env or `models.json` `apiKey`) wins, rotating the env var takes effect on the next start/reload;
-  selecting the preset/model in the TUI (`/model`, the `/settings` connect wizard with an empty key input) does not persist the
-  `KeyEnv` env key into `AI_API_KEY` (the DB gets a key only from a `models.json` explicit `apiKey` or a
-  typed one); MCP wiring in `New` (`mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)` after
+  changes); provider key resolver: `providerKeyResolver` (`providerKeyStore` over `provider_keys` in
+  `ares.db`; `newProviderKeyResolver(settingsDir)` loads `providers.Load(settingsDir)` with a `Presets()`
+  fallback): `providerKeyID(list, api, baseURL)` maps an endpoint to its `provider_keys` bucket — the
+  `providers.MatchIn` preset id or `"custom"` for custom/unmatched endpoints. `applyConfigKey` — if
+  `Config.APIKey` is non-empty (explicit `AI_API_KEY`/`ARES_API_KEY` env read by `LoadConfig`), keep it and
+  remember `cfgExplicitKey`;
+  otherwise take the active stored named key of the bucket (`ActiveProviderKeyLang(bucket, i18n.FromEnv(env))`
+  — decrypts it; error `settings.keys.decryptFailed` localized with the resolver's `ARES_LANG` on a foreign
+  machine/tampered secret), else the `KeyEnv` env var of the matched preset only (`providers.MatchIn`; the
+  `custom` bucket has no `KeyEnv`). `applyRoleKeys` — for each role without an explicit key env
+  (`roleHasExplicitKeyEnv`: `api_key_env` or `ARES_<ROLE>_API_KEY`), skip roles whose provider/base URL
+  equals the global config (`sameProviderEndpoint` — they inherit the resolved global key); when
+  `cfgExplicitKey` is set the role inherits the explicit global key even with its own endpoint; otherwise
+  resolve the role's own bucket: active stored key (`providerKeyID` — matched preset or `custom`) → its
+  preset's `KeyEnv` → otherwise the inherited global key. Decrypted stored keys are registered with
+  `security.RegisterSecret`, so `security.Redact`/`RedactAny` mask them like env keys.
+  `HasProviderAPIKey(cfg, env, settingsDir)` (used by `ares doctor`) reports a usable key without
+  decrypting: explicit `cfg.APIKey`, or `HasProviderKeys(bucket)` for the `custom`/matched bucket (DB opened
+  only if the file exists), or a non-empty `KeyEnv` env of the matched preset; a corrupt stored key still
+  reports true until runtime resolution fails. `New` (`NewProviderKeyResolver` opened at
+  `app.New` after `LoadConfig`, error surfaced), `PersistSettings` and `RefreshProviderKeys()` re-resolve
+  keys; `RefreshProviderKeys` re-reads `Config`/`Roles` from env + DB via `config.LoadConfig`/`roles.Load`
+  (on the runtime env, preserving `ScopedModelsOverride`) without writing settings or env, re-applies the
+  key resolver and the tool filter and reassigns `Config`/`Roles`/`Primary` (used by the TUI/web after key
+  mutations). Stored keys are used for requests only — never written into env or `settings`
+  rows. Tests: `internal/app/providerkeys_test.go` (`TestStoredProviderKeyResolvedForMatchedPreset`,
+  `TestExplicitEnvKeyWinsOverStoredProviderKey`,
+  `TestProviderKeyEnvFallbackOnlyWithoutStoredKey`, `TestRoleProviderOverrideUsesItsStoredKey`,
+  `TestMigrationCustomEndpointResolvesInNew`, `TestRoleOverrideCustomEndpointUsesCustomStoredKey`,
+  `TestStoredProviderKeyRegisteredForRedaction`, `TestHasProviderAPIKey`,
+  `TestMigrationEndToEndLoadSettingsThenNew`,
+  `TestPersistSettingsAndRefreshReresolveProviderKeys`,
+  `TestStoredProviderKeyDecryptFailureSurfacesError`); MCP wiring in `New` (`mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)` after
   `BuildTools` and before `roles.Load`; a config error adds localized `mcp.warn.config` (redacted +
   `security.MaskURLs`) to `Runtime.Warnings` and continues without MCP; per-server failures become
   `mcp.warn.server` (`MCP: …`) warnings while other servers keep loading; MCP tools are appended to the tool
@@ -290,11 +314,41 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     provider connection (the connect wizard, the old `/login`), model → `/model`, thinking → `/thinking`,
     base URL (masked display, empty
     deletes `ARES_BASE_URL`, else `validHTTPURL`: `url.Parse`, scheme `http`/`https` + non-empty host, trailing
-    `/` stripped; an unchanged masked value restores the raw URL via `promptURLSetting`), masked API key
-    (empty keeps, `-` deletes both `AI_API_KEY`/`ARES_API_KEY`, value → `AI_API_KEY` + delete alias),
-    language, LLM timeout, context window, compaction reserve/keep tokens, queue mode → `ARES_QUEUE_MODE`,
-    "Log out (delete API key)" → `logoutFlow(back)` (confirm, `tui.logout.question`/`tui.logout.done`, deletes
-    both `AI_API_KEY`/`ARES_API_KEY`, reopens the menu; the old `/logout`);
+    `/` stripped; an unchanged masked value restores the raw URL via `promptURLSetting`), "API keys"
+    (`tui.settings.item.apikeys`; desc `providerKeysSettingsDesc`: `tui.settings.keysNoKeys` or
+    `tui.settings.keysSummary` `%d keys · %d providers`; opens `openAPIKeysPicker`, the old single
+    "API key" item is gone), language, LLM timeout, context window, compaction reserve/keep tokens, queue
+    mode → `ARES_QUEUE_MODE`,
+    "Log out (delete API key)" → `logoutFlow(back)` (confirm, `tui.logout.question`/`tui.logout.done`,
+    `deleteAllProviderKeys` for the current endpoint bucket
+    (`providerPresetIDForEndpoint` — matched preset or `custom`) + legacy `AI_API_KEY`/`ARES_API_KEY`
+    rows, `PersistSettings`/`RefreshProviderKeys`, reopens the menu; the old `/logout`);
+    `providerkeys.go` (named key manager): `openKeysDBRead(rt)` opens an existing `ares.db` read-only
+    (`ok=false` when the file is absent — read paths (`providerKeysSettingsDesc`, `openAPIKeysPicker`,
+    `openProviderKeysManager`, `openProviderKeyChooser`) never create the DB), `openKeysDB` for writes;
+    `storeDefaultProviderKey(rt, providerID, secret)` (update or add
+    key `default`, make it active, delete legacy `AI_API_KEY`/`ARES_API_KEY` rows), `deleteDefaultProviderKey`,
+    `deleteAllProviderKeys`, `refreshProviderKeys()` (`rt.RefreshProviderKeys`, errors via `addError`);
+    `applyProviderKeyThenPersist(rt, providerID, mutate, updates, deletes)` (wizard `/model` key writes):
+    takes `snapshotProviderKeys` (secrets + active name) of the bucket, runs the key mutation, then
+    `PersistSettings`; if `PersistSettings` fails the prior keys are restored best-effort (`restore`) —
+    the key write and the settings write are NOT one DB transaction; the wizard buckets the key by its
+    finally edited provider/base URL (`providerPresetIDForEndpointList` — matched preset or `custom`);
+    `openAPIKeysPicker(back)` — provider picker over the loaded list skipping `custom` and empty `BaseURL`
+    (desc `tui.keys.providerNone` `no keys` or `tui.keys.providerSummary` `%d keys · active: %s`) + Back →
+    `openProviderKeysManager(p, back)` — key rows `[active] name` (`tui.keys.activePrefix`,
+    desc `tui.keys.keyDesc` `hint · updated <timestamp>`) plus `＋ Add key…`, `Rename…`, `Delete…`, `Back`
+    (`Rename…`/`Delete…` first open `openProviderKeyChooser`); selecting a key opens
+    `openProviderKeyActions`: `Make active` (`SetActiveProviderKey`), `Update secret…` (masked
+    `promptSecretInput` → `UpdateProviderKey`), `Rename…` (`RenameProviderKey`), `Delete…`
+    (`confirmDeleteProviderKey` — confirmation, default No → `DeleteProviderKey`); `Add key…`
+    (`startAddProviderKey`) asks the name (prefilled `default`) then the secret (masked, non-empty);
+    every mutation calls `refreshProviderKeys` and reopens the manager; secrets are never shown (only the
+    hint); every successful mutation shows a status line (`tui.keys.added`/`updated`/`renamed`/`deleted`/
+    `activated`); tests: `internal/interfaces/tui/providerkeys_test.go` (`TestAPIKeysManager`,
+    `TestAPIKeysManagerRussian`, `TestLoginWizardEditedBaseURLStoresCustomKey`,
+    `TestSettingsReadDoesNotCreateDB`, `TestLoginKeyRollbackOnPersistFailure`) plus adapted
+    menu/providers_config tests;
     provider list for menus: `loadProviderList(rt)` → `providers.Load(rt.SettingsDir)` (on error returns
     `providers.Presets()` + the error); `fsApp.providerList()` shows a localized
     `tui.providers.loadError` (error text masked via `security.MaskURLs(security.Redact(...))`) in the
@@ -307,8 +361,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     and non-empty base URL → `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` plus the preset's `Provider.APIKey`
     (empty rest → `tui.model.emptyAfterPreset` error, nothing written); (c) otherwise the whole arg is
     `ARES_MODEL` for the current provider (so `custom/foo` cannot write an empty base URL; current provider's
-    `APIKey` if matched); `persistModelArg`/`persistModelPreset`: non-empty `apiKey` → in the same
-    `PersistSettings` transaction sets `AI_API_KEY` and deletes `ARES_API_KEY`; picker: models of loaded
+    `APIKey` if matched); `persistModelArg`/`persistModelPreset`: non-empty `models.json` `apiKey` →
+    `storeDefaultProviderKey` (active `default` key in `provider_keys`, legacy rows deleted) +
+    `RefreshProviderKeys`; picker: models of loaded
     providers with a non-empty `baseUrl` and id != `custom` only (a `models.json` override of `custom` with
     `models` creates no picker rows; use `/model <model>`/picker "custom…" for a current-provider model),
     filtered by scope (`providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)`; a provider with zero
@@ -330,11 +385,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     st.preset.Models)`, default marker) + custom input (prefilled with the preset default; `custom` requires
     an id); when zero models are in scope the list is skipped and the custom input is shown directly, one
     `PersistSettings` transaction at the end plus a `model_change` entry in the active branch of the
-    current session (when a session is active); `finishLogin` API key rules: empty input → provider
-    `APIKey` if non-empty (`AI_API_KEY` + delete `ARES_API_KEY`), else unchanged; `-` → deletes both
-    `AI_API_KEY`/`ARES_API_KEY`; any other value → `AI_API_KEY` + delete alias; a `needsKey: false` provider
-    has no key step but its non-empty `APIKey` is still applied at the end; `logoutFlow` — confirm, deletes
-    both key aliases; `cmdProjects`/`cmdLogin`/`cmdHotkeys` are removed (absorbed by `/project`, the
+    current session (when a session is active); `finishLogin` API key rules: empty input → the preset
+    `APIKey` (`models.json`) if non-empty → stored as active `default`, else keys unchanged; `-` →
+    `deleteDefaultProviderKey` + `RefreshProviderKeys` (other named keys stay); any other value →
+    `storeDefaultProviderKey` as active `default`; a `needsKey: false` provider has no key step but its
+    non-empty `APIKey` is still stored as `default` at the end; `RefreshProviderKeys` runs after the change;
+    `logoutFlow` deletes all named keys of the matched provider; `cmdProjects`/`cmdLogin`/`cmdHotkeys` are removed (absorbed by `/project`, the
     `/settings` wizard, `/help`);
     `/session` (`menu.go` `cmdSession`): without an argument — the "Session management" action menu
     (`tui.dlg.session.actions.title`) with Details (`FormatSessionDetails` info; also adds "session model:
@@ -619,7 +675,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `snapshotLocked()`), unlocks, then responds with `settingsResponse(s.settingsSnapshot())`.
   `settingsResponse(snap)`: `{provider, model, base_url (security.MaskURL), reasoning_effort, primary,
   preset_id, providers: [{id, name, api, base_url (MaskURL), default_model, needs_key, has_key
-  (true when the provider has an explicit `APIKey` OR its `KeyEnv` env var is non-empty at runtime; keys
+  (true when the provider has an explicit `models.json` `APIKey` OR its `KeyEnv` env var is non-empty in
+  `rt.Env`/process env OR `HasProviderKeys(p.ID)` is true for stored named keys — the DB is opened only if
+  `ares.db` already exists, GET never creates it; keys
   are never returned), models: [{id, desc}]}], models_error?}` — `preset_id` is
   `providers.MatchIn(list, snap.roleProvider, snap.roleBaseURL).ID` or `""` when unmatched; the picker list
   comes from `providers.Load(settingsDir)`, skipping `custom` and empty `BaseURL`; each provider's `models` is
@@ -628,7 +686,18 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   falls back to `providers.Presets()` and sets `models_error` (`web.error.modelsLoad` with masked/redacted
   error text).
   `updateSettings` (`POST`): body optional pointers `preset`/`provider`/`model`/`base_url`/
-  `reasoning_effort` + `session_id`; at least one settings pointer is required (`web.error.noFields`);
+  `reasoning_effort`/`api_key` + `session_id`; at least one settings pointer is required
+  (`web.error.noFields`); `api_key` (trimmed): the bucket is computed from the effective endpoint after
+  this request (`providerPresetIDForEndpoint(effProvider, effBaseURL)` — matched preset or `custom`);
+  non-empty and not `-` → `snapshotWebProviderKeys` is taken, `applyProviderAPIKey` adds/updates the
+  `default` key of the bucket, makes it active and deletes legacy rows, then `PersistSettings` runs (if it
+  fails the snapshot is restored best-effort — not one DB transaction) and `RefreshProviderKeys` refreshes
+  the runtime; `""` or `-` deletes all named keys of the bucket (+ legacy rows) and refreshes; no
+  `AI_API_KEY` row is written and the secret is never returned (the SPA has no key form); tests:
+  `internal/interfaces/web/providerkeys_test.go` (`TestSettingsStoredProviderKeysAndPostAPIKey`,
+  `TestSettingsGetDoesNotCreateDB`, `TestSettingsPostAPIKeyCustomEndpoint`,
+  `TestSettingsPostAPIKeyRollbackOnPersistFailure`,
+  `TestSettingsPostAPIKeyClearRollbackRestoresKeys`);
   `preset` (trimmed) is looked up by `findSettingsPreset` in the `providers.Load` list (fallback `Presets`,
   case-insensitive `EqualFold`, skipping `custom` and empty `BaseURL`), unknown → 400 `web.error.preset`;
   `model` trimmed non-empty (`web.error.modelRequired`), `provider` trimmed/lowercased
@@ -802,15 +871,41 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 - `internal/settings/` — SQLite settings store (`modernc.org/sqlite`, pure Go, no cgo): `Open(path)` creates/opens
   `<settings dir>/ares.db` (`config.SettingsDBPath(settingsDir) = <settingsDir>/ares.db`, `SettingsDBName =
   "ares.db"`; `ARES_HOME` overrides the settings dir; file created 0600, table
-  `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)`, `busy_timeout(5000)`), `Close`, `Path`,
+  `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)` plus `provider_keys(id, provider, name, key_enc,
+  hint, active, created_at, updated_at, UNIQUE(provider, name))`, `busy_timeout(5000)`), `Close`, `Path`,
   `Get`/`Set`/`SetMany` (transactional upsert)/`Delete`/`All`; empty keys rejected. Process env (`AI_API_KEY`,
   `ARES_*`) overrides stored settings; `ares.db` is the settings file to back up (`roles.json` stays a file,
-  `data`/`knowledge` dirs unchanged).
+  `data`/`knowledge` dirs unchanged). Named provider keys (`keys.go`): `ProviderKey{ID, Provider, Name,
+  Active, Hint, CreatedAt, UpdatedAt}` (no secret; `Hint` = `…` + last 4 runes for secrets longer than 4,
+  else `…`); `ListProviderKeys(provider)` (empty provider → all, sorted by provider, name; secrets not
+  decrypted), `AddProviderKey(provider, name, secret)` (trimmed non-empty provider/name/secret; duplicate
+  `(provider, name)` → error; first key of a provider becomes active; `security.ProtectSecret` encrypts into
+  `key_enc`), `UpdateProviderKey` (re-encrypts the secret, updates hint/updated_at), `RenameProviderKey`
+  (unique per provider; active flag kept), `SetActiveProviderKey` (one active per provider),
+  `DeleteProviderKey` (deleting the active key promotes the first remaining by name), `ActiveProviderKey` /
+  `ActiveProviderKeyLang(provider, lang)` (`ORDER BY active DESC, name ASC LIMIT 1`, decrypts via
+  `security.UnprotectSecret`; decrypt failure returns the localized `settings.keys.decryptFailed` error —
+  language from the explicit `lang` or `i18n.Lang()` — naming the key and provider, never the
+  secret/ciphertext), `ProviderKeySecret(provider, name)` (decrypts a specific key), `HasProviderKeys(provider)`
+  (presence check, no decryption, no DB creation on read-only helpers); tests:
+  `internal/settings/keys_test.go` (`TestProviderKeysCRUDAndActive`,
+  `TestProviderKeysValidationAndHint`, `TestProviderKeysIsolationAndPersistence`,
+  `TestProviderKeysTamperedSecret`, `TestProviderKeySecretAndLocalizedDecryptError`).
 - `internal/config/` — env + own `.env` parser (used for the one-time legacy import; never overrides existing
-  env), settings DB loading `LoadSettings(settingsDir, rootDir)`: opens `<settingsDir>/ares.db`; while the DB
-  has no rows, imports a legacy `.env` from rootDir then settingsDir once (settingsDir values win) and ignores
-  `.env` afterwards; exports stored values into the process env without overriding it (process env > DB >
-  imported legacy `.env`), files `.env` are left untouched. `ApplySettings` adopts legacy `.env`, `roles.json`,
+  env), settings DB loading `LoadSettings(settingsDir, rootDir)`: opens `<settingsDir>/ares.db`; while the
+  DB has no `settings` rows AND no `provider_keys` (`HasProviderKeys("")`), imports a legacy `.env` from
+  rootDir then settingsDir once (settingsDir values win) and ignores `.env` afterwards; then
+  `migrateLegacyAPIKeys` migrates legacy DB rows `AI_API_KEY`/`ARES_API_KEY` once into `provider_keys` — the
+  non-empty secret (`AI_API_KEY`, else `ARES_API_KEY`) is added as the active key named `default` for the
+  provider preset matched via `providers.MatchIn` from the effective `ARES_PROVIDER`/`ARES_BASE_URL`
+  (`legacyAPIKeyProvider`; no match → `custom`) only if that provider has no named keys yet (otherwise the
+  legacy rows are removed without importing); the legacy rows are deleted from `settings` and removed from
+  the exported map (never exported to env); exports stored values into the process env without overriding it
+  (process env > DB > imported legacy `.env`), files `.env` are left untouched. Tests:
+  `internal/config/settings_test.go` (`TestLoadSettingsMigratesLegacyAPIKey`,
+  `TestLoadSettingsMigrationProviderPresets`,
+  `TestLoadSettingsMigrationExistingProviderKeysNotOverwritten`,
+  `TestLoadSettingsMigratesLegacyDotEnvAPIKeyOnce`, `TestLoadSettingsEmptyDBWithLegacyEnvImports`). `ApplySettings` adopts legacy `.env`, `roles.json`,
   `data` from the repo root into the settings dir, then calls `LoadSettings` (`SettingsErr`). Global settings
   (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits,
   context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000,
@@ -837,13 +932,21 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `done`, `failed`, `declined`, `notice`), plus `cli.update.usage`.
 - `internal/setup/` — connection wizard and settings DB writer: reads existing values from the DB (fallback
   to legacy `.env` when the DB is empty) and writes `ARES_PROVIDER`, `ARES_BASE_URL`, `ARES_MODEL`,
-  `ARES_LANG`, `AI_API_KEY` (and the `ARES_API_KEY` alias when present), `ARES_REASONING_EFFORT` into the DB,
-  preserving unrelated stored keys; `.env` is no longer written/updated. Clearing the key (`--api-key ""` or
-  `-` in the wizard) deletes both `AI_API_KEY` and `ARES_API_KEY` from the DB. `IsEmptySettings` is true when
-  the DB has no rows and the legacy `.env` is missing/empty (size 0 or no KEY=VALUE pairs); `EnsureConfigured`
-  imports a non-empty legacy `.env` into the empty DB. Interactive in a terminal, non-interactive otherwise
-  (`ares setup --yes` / flags); `run` triggers the wizard on empty settings only in a terminal and otherwise
-  fails with a hint to run `ares setup`.
+  `ARES_LANG`, `ARES_REASONING_EFFORT` into `settings`, preserving unrelated stored keys; the API key is
+  stored encrypted in `provider_keys` via `security.ProtectSecret` as the active entry named `default` for
+  the provider preset matched via `providers.MatchIn` from the effective provider/base URL (else `custom`),
+  and legacy `AI_API_KEY`/`ARES_API_KEY` rows are deleted on set/clear; `.env` is no longer written/updated.
+  The current/keep key and the summary "key set/not set" are read from the active stored key
+  (`readStoredActiveKey` → `ActiveProviderKey`); clearing the key (`--api-key ""` or `-` in the wizard)
+  deletes all named keys of that provider (`ClearAPIKey`). `IsEmptySettings` is true when the DB has no
+  `settings` rows, no `provider_keys` and the legacy `.env` is missing/empty (size 0 or no KEY=VALUE pairs);
+  `EnsureConfigured` imports a non-empty legacy `.env` into the empty DB; `importLegacyDotEnv` likewise
+  skips the import when `provider_keys` already has rows (parity with `LoadSettings`). The API key may be
+  stored under the matched preset or `custom` (custom base URL) and resolves at runtime; tests:
+  `TestImportLegacyDotEnvSkippedWhenProviderKeysExist`, `TestSetupCustomBaseURLKeyResolvesInRuntime`.
+  Interactive in a terminal,
+  non-interactive otherwise (`ares setup --yes` / flags); `run` triggers the wizard on empty settings only in
+  a terminal and otherwise fails with a hint to run `ares setup`.
 - `internal/llm/` — provider-neutral client: OpenAI-compatible `/chat/completions` and Anthropic
   `/v1/messages` (x-api-key, anthropic-version 2023-06-01, system field, tools `{name, description, input_schema}`,
   content blocks text/tool_use/thinking, tool results as user `tool_result` blocks, thinking blocks with
@@ -896,7 +999,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `API` = `openai`|`anthropic`, `BaseURL`, `APIKey` — only an explicit/interpolated `apiKey` from
   `models.json` (never filled from env; empty for built-ins, never shown in UI) — `DefaultModel`, `Models`
   (`ModelInfo{ID, Desc}`), `NeedsKey`, `KeyHint`, `KeyEnv` — env var name as metadata for the runtime
-  `applyKeyEnv` fallback); the `opencode-go` preset:
+  `providerKeyResolver` fallback); the `opencode-go` preset:
   `Name: "OpenCode Go"`, `API: "openai"`, `BaseURL:
   "https://opencode.ai/inference/go/openai/v1"`, `DefaultModel: "kimi-k3"`, `NeedsKey: true`, `KeyHint:
   "https://opencode.ai/console"`, `KeyEnv: "OPENCODE_API_KEY"`, static 12-model snapshot (kimi-k3 first, then
@@ -921,7 +1024,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`[A-Za-z_][A-Za-z0-9_]*`) from the process env (`os.Getenv`; missing → empty), `$$` → literal `$`,
   malformed `${…}`/`$1`/lone `$` kept as-is. `Load` does NOT resolve `KeyEnv`/`keyEnv` into `Provider.APIKey`
   (no `os.Getenv` in the providers package; `KeyEnv`/`keyEnv` are metadata; the runtime resolves them in
-  `app.applyKeyEnv`); an explicit or interpolated `apiKey` always wins. Lookup data
+  `app.providerKeyResolver`: explicit env key > active stored named key > `KeyEnv`); an explicit or
+  interpolated `apiKey` always wins. Lookup data
   only, not a live model catalog. Scoped models:
   `matchWild(pattern, s)` (`*` — any runes including `/`, `?` — one rune, case-insensitive),
   `InScope(patterns, providerID, modelID)` (empty/all-empty patterns → true; a pattern with `/` is matched
@@ -1302,7 +1406,23 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   request", "insecure asset URL errors", `TestDownloadAndVerify`, `TestCleanupDir`, `TestReplaceFile`,
   `TestInstall`, `TestCheckStartupCache`).
 - `internal/security/` — secret redaction (`AI_API_KEY`, `ARES_API_KEY`, `ARES_*_API_KEY`, length ≥ 4),
-  `MaskURL`/`MaskURLs` (URL userinfo).
+  `MaskURL`/`MaskURLs` (URL userinfo). Machine-bound secret protection (`machinekey*.go`):
+  `ProtectSecret(plain)`/`UnprotectSecret(enc)` with fixed entropy `ares-provider-key-v1`; Windows
+  (`machinekey_windows.go`) — DPAPI machine scope (`CryptProtectData`/`CryptUnprotectData`,
+  `CRYPTPROTECT_LOCAL_MACHINE`), format `dpapi:` + base64 blob; non-Windows (`machinekey_other.go`) —
+  AES-256-GCM with key SHA-256(`"ares-provider-key-v1|" + machineID`), format `v1:` +
+  base64(nonce||ciphertext); `machineID()` = Linux `/etc/machine-id` then `/var/lib/dbus/machine-id`, macOS
+  `ioreg` `IOPlatformUUID`, hostname fallback; on non-Windows an empty machine id fails closed
+  (`ProtectSecret`/`UnprotectSecret` return an explicit "cannot determine machine id" error, no plaintext
+  is written). Empty secret → error; a foreign-machine or tampered secret
+  fails with an explicit error that never contains the secret or ciphertext (a `dpapi:` value on non-Windows
+  → explicit error). `RegisterSecret(secret)` adds runtime secrets (decrypted stored provider keys) to the
+  redaction registry, so `Redact`/`RedactAny`/`RedactAnyWith` mask them like the env key values.
+  Tests: `machinekey_test.go` (`TestProtectUnprotectRoundTrip`,
+  `TestProtectSecretRejectsEmpty`, `TestTamperDetection`, `TestUnprotectUnknownFormat`,
+  `TestV1ForeignMachineSimulation`), `machinekey_other_test.go`
+  (`TestV1CurrentMachineMatchesProtect`, `TestEmptyMachineIDFailsClosed`) and `secret_register_test.go`
+  (`TestRegisterSecretMasksInRedact`).
 - `internal/fsutil/` — atomic write, random hex, truncation.
 - `integrations/` — Go package: `registry.go` (`RegisterTool`, `RegisterPrompt`, `Tools`, `Prompts`, `ListTool`)
   and `README.md`. New integration = new `.go` file in this directory with `func init()`.
@@ -1402,9 +1522,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     from `rt`, the header reads `rt.Config`; TUI labels use the startup `lang`, so the language item says
     "restart to apply"). `/settings` list: provider connection (the connect wizard), projects
     (`openProjectsManager`), workspaces (`openWorkspacesManager`), model, thinking, base
-    URL, API key, language,
+    URL, API keys (`openAPIKeysPicker` — provider picker → per-provider keys manager, see the Layout
+    bullet), language,
     LLM timeout, context window, compaction reserve/keep tokens (positive ints), queue mode, "Log out
-    (delete API key)" (`logoutFlow`: confirm, deletes both `AI_API_KEY`/`ARES_API_KEY`, the old `/logout`).
+    (delete API key)" (`logoutFlow`: confirm, deletes all named keys of the current matched provider + legacy
+    rows, refreshes, the old `/logout`).
     URL input in
     `/settings` and the connect wizard uses `validHTTPURL` (http/https scheme + non-empty host) and is shown
     masked;
@@ -1417,15 +1539,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `/model` args follow `resolveModelArg` on the loaded list (current provider model → `ARES_MODEL` only;
     `presetID/model` for a non-`custom` provider with a base URL → provider + base URL + model; empty rest →
     error; else `ARES_MODEL`; picker "custom…" uses `persistModelOnly`), a non-empty provider `Provider.APIKey`
-    is persisted as `AI_API_KEY` with `ARES_API_KEY` deleted in the same transaction (`persistModelArg`/
-    `persistModelPreset`); the picker generates rows only for providers with a non-empty `baseUrl` and not
+    is stored as the active `default` key in `provider_keys` and the runtime is refreshed
+    (`persistModelArg`/`persistModelPreset` → `storeDefaultProviderKey`/`RefreshProviderKeys`); the picker
+    generates rows only for providers with a non-empty `baseUrl` and not
     `custom` (a `models.json` override of `custom` with `models` yields no picker rows), and
     `persistModelPreset` refuses `custom`/empty `baseUrl` (`tui.login.baseInvalid`, nothing written); provider
     default model is marked "default" and prefills custom/free-form inputs.
     the connect wizard is over the loaded list: API key step skipped when
-    `NeedsKey=false` (a non-empty provider `APIKey` is still applied in `finishLogin`), empty key input uses
-    the provider `APIKey` if any (else unchanged), `-` deletes both aliases, a typed key wins; warning
-    `tui.login.noKeyWarning` in the status when a required key is missing (and the provider has no `APIKey`).
+    `NeedsKey=false` (a non-empty provider `APIKey` is still stored as `default` in `finishLogin`), empty key
+    input uses the provider `APIKey` if any (else keys unchanged), `-` deletes the `default` key (other
+    named keys stay), a typed key is stored as active `default` and wins; warning `tui.login.noKeyWarning`
+    in the status when a required key is missing (and the provider has no `APIKey`).
     `/session name`:
     `sanitizeSessionTitle` (redact + 200 runes, empty rejected) then `AddSessionInfo` (`session_info` entry +
     session `Title`). `/model`, `/thinking` and the connect wizard record a session entry after the global
@@ -1635,7 +1759,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   crashing the server. Only the configured host is bound (default loopback), no auth — local interface.
 - Doctor (`ares doctor [--json]`): `go_sdk` (`SDKStatus`: found/suitable/path/version/source/required/
   install_dir/sdk_dir/expected_binary), `sources` (dir/present/is_repo), git, config (masked base URL, key
-  presence only, `settings_db` = path of the settings DB), roles (source/primary/validation), workspace,
+  presence only, `settings_db` = path of the settings DB; `has_api_key` via `app.HasProviderAPIKey`: true
+  for an explicit env `APIKey`, OR stored active keys for the endpoint bucket — matched preset or `custom`,
+  presence check `HasProviderKeys` without decrypt, the DB is not created — OR a non-empty `KeyEnv` env of
+  the matched preset; a corrupt stored key still reports `has_api_key: true` until runtime resolution fails
+  with `settings.keys.decryptFailed`), roles (source/primary/validation), workspace,
   data/knowledge dirs, settings dir, settings DB path, integration tool count,
   build version/provenance; localized; exit 1 when critical (no suitable Go SDK, no git, invalid roles);
   missing sources are not critical (hint `ares setup-src`), a missing/unsuitable Go SDK hints `ares setup-go`.
