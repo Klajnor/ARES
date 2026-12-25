@@ -45,7 +45,7 @@ func bareRef(t *testing.T, bare, ref string) string {
 }
 
 func TestValidateBranchName(t *testing.T) {
-	valid := []string{"main", "master", "evolution/20261223-120000-ab12", "feature/x-1.2", "fix_bug", "release/v1.0.0"}
+	valid := []string{"main", "master", "evolution/tree-navigation", "feature/x-1.2", "fix_bug", "release/v1.0.0"}
 	for _, name := range valid {
 		if err := ValidateBranchName(name); err != nil {
 			t.Errorf("ValidateBranchName(%q) = %v, want nil", name, err)

@@ -46,9 +46,10 @@ login (API-key presets only), a live multi-provider model catalog.
   Roles: `ares roles [--json]`. Version: `ares version` / `--version`. Help: `--help`.
   Agent tools (for self-setup): `evolution_setup({action:"status"|"install", component?})` (ARES sources + Go SDK),
   `go_sdk({action:"status"|"install", version?})` (Go SDK only), plus `doctor`/`setup-go`/`setup-src` for humans.
-  Build with provenance: `powershell -File scripts/build.ps1` → `bin/ares.exe`.
+  Build with provenance: `powershell -File scripts/build.ps1` → `bin/ares.exe` (Version from
+  `git describe --tags --always`, so the released tags `v0.0.0.N` supply the version).
 - Plain `go build ./...` works without ldflags: buildinfo derives Repository/Upstream/Version/Commit
-  from git (remotes `origin`/`upstream`, `git describe`, `git rev-parse --short HEAD`) and env.
+  from git (remotes `origin`/`upstream`, `git describe --tags --always`, `git rev-parse --short HEAD`) and env.
 
 ## Layout
 - `cmd/ares/main.go` — entry point; imports `_ "ares/integrations"` (all integration files compile into the binary).
@@ -402,14 +403,16 @@ login (API-key presets only), a live multi-provider model catalog.
 - `internal/selfupdate/` — git wrappers (60 s timeout), branch ops, push, process runner with timeout and
   process-tree kill.
 - `internal/buildinfo/` — build provenance (Repository/Upstream/Version/Commit via ldflags `-X`;
-  fallback: `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` → buildinfo → git remotes; version → `git describe` → `dev`;
+  fallback: `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` → buildinfo → git remotes; version → `git describe --tags --always` (release tags `v0.0.0.N`) → `dev`;
   commit → `git rev-parse --short HEAD`). `PromptLine(lang)` masks URL userinfo; `Info` fields stay raw for push.
 - `internal/security/` — secret redaction (`AI_API_KEY`, `ARES_API_KEY`, `ARES_*_API_KEY`, length ≥ 4),
   `MaskURL`/`MaskURLs` (URL userinfo).
 - `internal/fsutil/` — atomic write, random hex, truncation.
 - `integrations/` — Go package: `registry.go` (`RegisterTool`, `RegisterPrompt`, `Tools`, `Prompts`, `ListTool`)
   and `README.md`. New integration = new `.go` file in this directory with `func init()`.
-- `scripts/build.ps1`, `roles.example.json`, `changelog.md`, `readme.md`, `.env.example`, `.gitignore`.
+- `scripts/build.ps1`, `scripts/release.ps1`, `.github/workflows/release.yml` (tag-triggered release:
+  tests, cross-platform build matrix, GitHub Release), `roles.example.json`, `changelog.md`, `readme.md`,
+  `.env.example`, `.gitignore`.
 - Rebuild (self-evolution) prerequisites: ARES sources in `~/.ares/src` (`ARES_SRC_DIR`) and a suitable Go SDK
   in `~/.ares/go` (version ≥ the `go` directive in `go.mod`). Setup: `ares doctor [--json]` (exit 1 on
   critical problems: missing/unsuitable Go SDK, missing git, invalid roles config; missing sources only add a
@@ -692,8 +695,12 @@ roles; `delegate` is reserved. Default tool matrix:
 ## Self-update, evolution branches, push and merge
 1. Only worker / worker-very-smart edit ARES code: `self_branch` → `self_write` → `self_checks` → `self_commit`.
    Green checks → commit; red → fix or `self_reset`. Never commit broken code.
-2. Evolution goes only through an evolution branch (`self_branch create`, default `evolution/<timestamp>-<hex>`).
-   Direct commits to `main`/`master` for evolution are forbidden.
+2. Evolution goes only through an evolution branch named with a clear short feature name:
+   `evolution/<short-feature-name>` (e.g. `evolution/tree-navigation`, `evolution/release-automation`).
+   `self_branch create` requires `name` (missing → error); any name not starting with `evolution/` gets the
+   `evolution/` prefix automatically (`short-feature` → `evolution/short-feature`, `foo/bar` →
+   `evolution/foo/bar`, `evolution/x` unchanged), while `switch` uses exact branch names (there is no
+   timestamp-hex default anymore). Direct commits to `main`/`master` for evolution are forbidden.
 3. No task is done without explicit reviewer acceptance; reviewer never modifies files.
 4. Finalization after explicit reviewer acceptance and green checks, only on explicit user request/consent:
    `self_push({target, branch: <evolution branch>})` → `self_merge({branch, push_target: <target>})`.
@@ -734,17 +741,39 @@ roles; `delegate` is reserved. Default tool matrix:
     (never download without consent). After cloning the sources the running process keeps its previous root,
     so ARES must be restarted (or a new session started) to pick up `~/.ares/src`.
 
+## Versions and releases
+- Versions are annotated git tags `v0.0.0.N` on `main` (started from `v0.0.0.1`; current `v0.0.0.2`).
+- `scripts/release.ps1 [-Version <x.y.z.w>] [-Remote <r>] [-DryRun]` requires a clean `main` branch, computes
+  the next 4-part version from the existing `v*` tags (or uses `-Version`, the leading `v` is optional; no tags
+  → `0.0.0.1`), rejects an existing tag, then creates the annotated tag `v<x.y.z.w>` and pushes it to `-Remote`
+  (default `origin`); `-DryRun` only prints what would be tagged/pushed.
+- `scripts/build.ps1` / plain `go build` take the buildinfo `Version` from `git describe --tags --always`
+  (so the latest `v0.0.0.N` tag on HEAD supplies it).
+- Pushing a `v*` tag triggers `.github/workflows/release.yml` (tag push only):
+  job `test` on ubuntu (`go build ./...`, `go vet ./...`, `go test -count=1 ./...`); job `build` (after
+  `test`) with a matrix of windows/amd64, linux/amd64, darwin/amd64, darwin/arm64, `CGO_ENABLED=0`,
+  `-trimpath` and ldflags Version/Commit/Repository (`GITHUB_REF_NAME`, short `GITHUB_SHA`,
+  `GITHUB_REPOSITORY`), producing `dist/ares-<tag>-<goos>-<goarch>[.exe]`, uploaded as artifacts
+  `ares-<goos>-<goarch>`; job `release` (after `build`) downloads all artifacts into `dist/`, generates a
+  single `dist/checksums.txt` (sha256) over all `dist/ares-*` binaries, then attaches the binaries and
+  `checksums.txt` to the GitHub Release via `gh release create --title "ARES <tag>" --generate-notes
+  --verify-tag` or, when the release already exists, `gh release upload --clobber`, using `GITHUB_TOKEN`
+  (`permissions: contents: write`).
+- Note: releases require GitHub Actions enabled on the repository.
+
 ## Build provenance (buildinfo) and forks
 - `internal/buildinfo`: `Repository` (GitHub `owner/repo` the binary was built from), `Upstream` (original
-  distribution for forks), `Version` (default empty → `git describe` → `dev`), `Commit`; set at build with
+  distribution for forks), `Version` (default empty → `git describe --tags --always`, i.e. the latest
+  `v0.0.0.N` tag → `dev`), `Commit`; set at build with
   `-ldflags "-X ares/internal/buildinfo.<Var>=..."` (see `scripts/build.ps1`).
 - Normalization: `git@github.com:o/r.git`, `https://github.com/o/r(.git)`, `ssh://...`, `git://...`,
   `github.com/o/r` → `o/r`; non-GitHub URLs/local paths are kept as-is (or empty where a GitHub repo is required).
 - `buildinfo.Resolve(ctx, rootDir)` → `Distribution` (Repository → origin), `OriginURL`, `UpstreamURL`,
   `Branch`; a provenance line (masked URLs) is added to every role's prompt; `ares version` prints
   Version/Commit/Repository/Upstream (masked).
-- `scripts/build.ps1` builds `bin/ares.exe` with `-s -w` and `-X` for buildinfo; non-GitHub remote →
-  Repository empty, build succeeds.
+- `scripts/build.ps1` builds `bin/ares.exe` with `-s -w` and `-X` for buildinfo; Version comes from
+  `git describe --tags --always` (release tags `v0.0.0.N` exist); non-GitHub remote → Repository empty,
+  build succeeds.
 
 ## Integrations
 A new integration is `integrations/<name>.go` (package `integrations`) with
@@ -814,7 +843,10 @@ subsequent message, raw JSONL, fork/clone), entry labels (`SetEntryLabel`: trim,
 keep labels, fork/clone copy only copied labels, no shared map, remove)), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
 escapes and protected-dir junctions, custom dataDir/knowledgeDir, `.env*` incl. `.envrc`), shell_exec,
 redact/MaskURL, selfupdate (git wrappers, branches, push to bare/file://, merge with checks/conflict/abort/
-push target), buildinfo (fallback, masking), configurable roles (defaults, merge, custom role/primary,
+push target), `self_branch` (`internal/tools/builtin/evolution_test.go`: `create` requires `name`, any name
+not starting with `evolution/` gets the `evolution/` prefix, invalid/duplicate names and role restrictions,
+switch with exact names),
+buildinfo (fallback, masking), configurable roles (defaults, merge, custom role/primary,
 replace_defaults, `"*"`, unknown tool, delegate_to incl. `[]`, max_delegation_depth 1/2, env priority,
 api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation, llm_timeout resolution/validation),
 setup wizard (interactive fake

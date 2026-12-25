@@ -145,13 +145,17 @@
 - **Хранилище знаний**: markdown-заметки с front matter в `ARES_KNOWLEDGE_DIR` (переносятся копированием
   каталога), тулы `knowledge_write/read/search/list`.
 - **Самообновление**: `self_list/read/write/checks/commit/reset/log/diff`, ветки эволюции
-  `self_branch` (create/switch только у worker/very-smart), `self_push` (distribution/origin/owner/repo/
+  `self_branch` (create/switch только у worker/very-smart; имя ветки — короткое имя фичи, напр.
+  `evolution/tree-navigation`; `name` для create обязателен, а любое имя, не начинающееся с `evolution/`,
+  получает префикс `evolution/` автоматически), `self_push` (distribution/origin/owner/repo/
   URL/локальный путь) и `self_merge` (проверки на ветке, `--no-ff`, abort при конфликте, опциональный
   push). Прямые коммиты в main для эволюции запрещены; push/merge — только после приёмки reviewer и
   по явной просьбе пользователя.
-- **Происхождение сборки и форки**: `buildinfo` (Repository/Upstream/Version/Commit через `-ldflags -X`,
-  fallback на git remotes и env), `scripts/build.ps1`, `self_push({target:"distribution"})` пушит в
-  исходный дистрибутив или указанный пользователем форк.
+- **Происхождение сборки, версии и релизы**: `buildinfo` (Repository/Upstream/Version/Commit через
+  `-ldflags -X`, fallback на git remotes и env; Version — из `git describe --tags --always`, т.е. из
+  тега релиза `v0.0.0.N`), `scripts/build.ps1`, `scripts/release.ps1` (следующий тег `v0.0.0.N` и push),
+  автоматическая публикация релиза GitHub Actions по тегу `v*` (тесты, сборки под Windows/Linux/macOS),
+  `self_push({target:"distribution"})` пушит в исходный дистрибутив или указанный пользователем форк.
 - **Учёт usage**: каждый вызов LLM пишется в `<session>.usage.jsonl`; тул `usage_stats` агрегирует
   токены/время/модели/провайдеров/усилия по сессии и субагентам (снимок на момент вызова; для итогового
   отчёта промпты требуют запрашивать его в конце и указывать время снимка); headless `run` печатает
@@ -290,7 +294,8 @@ go run ./cmd/ares favorites add C:\work\repo    # добавить катало�
 go run ./cmd/ares version                       # версия/коммит/Repository/Upstream
 go run ./cmd/ares --help
 
-powershell -File scripts/build.ps1              # → bin\ares.exe с версией/происхождением
+powershell -File scripts/build.ps1              # → bin\ares.exe с версией/происхождением (версия из git describe --tags)
+powershell -File scripts/release.ps1            # следующий тег релиза v0.0.0.N: создать и запушить
 ```
 Флаги `run`: `--session <id>`, `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`,
 `--task-file <path>`, `--project <name>` (повторяемый), `--mode text|json` (`text` по умолчанию, `json` —
@@ -556,8 +561,26 @@ CLI/TUI/web (включая `--help`, чтобы `ARES_LANG` из неё вли�
 (`go build/vet/test`) → `self_commit` → приёмка reviewer → `self_push({target, branch})` →
 `self_merge({branch, push_target})` (мердж в main/master через `--no-ff` и push). `target`:
 `distribution` (откуда собран АРЭС), `origin`, `owner/repo`, git URL, `file://` или локальный путь.
+Ветка эволюции называется по короткому имени фичи: `evolution/<фича>` (например,
+`evolution/tree-navigation`, `evolution/release-automation`). `self_branch create` требует `name`
+(без него — ошибка), а любое имя, не начинающееся с `evolution/`, получает префикс `evolution/`
+автоматически (`short-feature` → `evolution/short-feature`, `foo/bar` → `evolution/foo/bar`,
+`evolution/x` без изменений); `switch` использует точные имена веток.
 Сборка с происхождением: `scripts/build.ps1` (`-ldflags -X ares/internal/buildinfo.*`); без ldflags
-Repository/Upstream/Version/Commit выводятся из git и `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO`.
+Repository/Upstream/Version/Commit выводятся из git и `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO`, а Version —
+из `git describe --tags --always` (теги релизов уже есть: `v0.0.0.1`, `v0.0.0.2`).
+Версии и релизы: версии — аннотированные git-теги `v0.0.0.N` на `main` (начали с `v0.0.0.1`, текущий —
+`v0.0.0.2`). `scripts/release.ps1 [-Version <x.y.z.w>] [-Remote <r>] [-DryRun]` проверяет чистую ветку
+`main`, вычисляет следующий 4-составной номер из существующих тегов `v*` (или берёт `-Version`; без тегов —
+`0.0.0.1`), создаёт аннотированный тег и пушит его в `-Remote` (по умолчанию `origin`); `-DryRun` только
+показывает, что будет сделано. Push тега `v*` запускает GitHub Actions (`.github/workflows/release.yml`;
+нужны включённые Actions в репозитории): job `test` (ubuntu: `go build`/`go vet`/`go test`), job `build`
+(матрица windows/amd64, linux/amd64, darwin/amd64, darwin/arm64; `CGO_ENABLED=0`; ldflags
+Version/Commit/Repository; файлы `dist/ares-<тег>-<goos>-<goarch>[.exe]` в артефактах), job `release`
+(скачивает все артефакты в `dist/`, формирует один общий `checksums.txt` (sha256) по всем бинарникам
+`dist/ares-*` и прикрепляет бинарники и контрольные суммы к GitHub Release с авто-заметками
+`gh release create --generate-notes`; существующий релиз — `gh release upload --clobber`; права
+`contents: write`).
 Пробный запуск новой сборки: `ares trial status|build|start|rollback` (или тул `self_trial`) — `build` собирает
 тестовый бинарник `bin/ares-trial(.exe)` с провенансом и проверяет его (`--version`, `doctor --json`), `start`
 запускает его отдельным процессом в новом окне консоли, `rollback` останавливает процесс и удаляет тестовый
@@ -720,11 +743,17 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
 - **Knowledge store**: markdown notes with front matter in `ARES_KNOWLEDGE_DIR` (portable by copying the
   directory), tools `knowledge_write/read/search/list`.
 - **Self-update**: `self_list/read/write/checks/commit/reset/log/diff`, evolution branches `self_branch`
-  (create/switch only for workers), `self_push` (distribution/origin/owner/repo/URL/local path) and
+  (create/switch only for workers; the branch name is a short feature name, e.g. `evolution/tree-navigation`;
+  `name` is required for create and any name not starting with `evolution/` gets the `evolution/` prefix
+  automatically), `self_push`
+  (distribution/origin/owner/repo/URL/local path) and
   `self_merge` (checks on the branch, `--no-ff`, abort on conflict, optional push). Direct commits to main
   for evolution are forbidden; push/merge only after reviewer acceptance and on explicit user request.
-- **Build provenance and forks**: `buildinfo` (Repository/Upstream/Version/Commit via `-ldflags -X`,
-  fallback to git remotes and env), `scripts/build.ps1`, `self_push({target:"distribution"})` pushes to the
+- **Build provenance, versions and releases**: `buildinfo` (Repository/Upstream/Version/Commit via `-ldflags -X`,
+  fallback to git remotes and env; Version comes from `git describe --tags --always`, i.e. the release tag
+  `v0.0.0.N`), `scripts/build.ps1`, `scripts/release.ps1` (next `v0.0.0.N` tag and push), automatic GitHub
+  release publishing via GitHub Actions on `v*` tags (tests, Windows/Linux/macOS builds),
+  `self_push({target:"distribution"})` pushes to the
   original distribution or a user-specified fork.
 - **Usage accounting**: every LLM call is recorded in `<session>.usage.jsonl`; `usage_stats` aggregates
   tokens/time/models/providers/effort over the session and all subagents (a snapshot at call time; prompts
@@ -860,7 +889,8 @@ go run ./cmd/ares favorites add C:\work\repo    # add a directory to favorites
 go run ./cmd/ares version                       # version/commit/Repository/Upstream
 go run ./cmd/ares --help
 
-powershell -File scripts/build.ps1              # → bin\ares.exe with version/provenance
+powershell -File scripts/build.ps1              # → bin\ares.exe with version/provenance (version from git describe --tags)
+powershell -File scripts/release.ps1            # next release tag v0.0.0.N: create and push
 ```
 `run` flags: `--session <id>`, `--workspace <dir>`, `--model <m>`, `--provider openai|anthropic`,
 `--task-file <path>`, `--project <name>` (repeatable), `--mode text|json` (`text` is the default, `json` —
@@ -1119,8 +1149,26 @@ Evolution goes through a branch: `self_branch(create)` → edits (`self_write`) 
 (`go build/vet/test`) → `self_commit` → reviewer acceptance → `self_push({target, branch})` →
 `self_merge({branch, push_target})` (merge into main/master with `--no-ff` and push). `target`:
 `distribution` (where ARES was built from), `origin`, `owner/repo`, git URL, `file://` or local path.
+An evolution branch is named after a short feature name: `evolution/<feature>` (e.g.
+`evolution/tree-navigation`, `evolution/release-automation`). `self_branch create` requires `name` (missing →
+error), and any name not starting with `evolution/` gets the `evolution/` prefix automatically
+(`short-feature` → `evolution/short-feature`, `foo/bar` → `evolution/foo/bar`, `evolution/x` unchanged);
+`switch` uses exact branch names.
 Provenance build: `scripts/build.ps1` (`-ldflags -X ares/internal/buildinfo.*`); without ldflags
-Repository/Upstream/Version/Commit are derived from git and `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO`.
+Repository/Upstream/Version/Commit are derived from git and `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO`, and
+Version comes from `git describe --tags --always` (release tags already exist: `v0.0.0.1`, `v0.0.0.2`).
+Versions and releases: versions are annotated git tags `v0.0.0.N` on `main` (started from `v0.0.0.1`,
+current is `v0.0.0.2`). `scripts/release.ps1 [-Version <x.y.z.w>] [-Remote <r>] [-DryRun]` requires a clean
+`main` branch, computes the next 4-part version from the existing `v*` tags (or takes `-Version`; no tags →
+`0.0.0.1`), creates the annotated tag and pushes it to `-Remote` (default `origin`); `-DryRun` only prints
+what would be done. Pushing a `v*` tag triggers GitHub Actions (`.github/workflows/release.yml`; GitHub
+Actions must be enabled on the repository): job `test` (ubuntu: `go build`/`go vet`/`go test`), job `build`
+(matrix windows/amd64, linux/amd64, darwin/amd64, darwin/arm64; `CGO_ENABLED=0`; ldflags
+Version/Commit/Repository; files `dist/ares-<tag>-<goos>-<goarch>[.exe]` in artifacts), job `release`
+(downloads all artifacts into `dist/`, generates one shared `checksums.txt` (sha256) over all `dist/ares-*`
+binaries and attaches the binaries and checksums to the GitHub Release with generated notes via
+`gh release create --generate-notes`; an existing release is updated with `gh release upload --clobber`;
+permissions `contents: write`).
 Trial run of a new build: `ares trial status|build|start|rollback` (or the `self_trial` tool) — `build` compiles
 the trial binary `bin/ares-trial(.exe)` with provenance and health-checks it (`--version`, `doctor --json`),
 `start` launches it as a separate process in a new console window, `rollback` stops the process and removes the
