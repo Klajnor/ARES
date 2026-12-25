@@ -103,7 +103,17 @@ login (API-key presets only), a live multi-provider model catalog.
     (role palette, `dark`/`light`/`mono`, `ARES_THEME`, `NO_COLOR`, truecolor via `COLORTERM`), `width.go`
     (rune widths, SGR-aware `WordWrap`/`Truncate`/`PadRight`/`PadLeft`), `screen.go` (frame buffer +
     differential render, DEC 2026 sync output, full redraw on resize/Ctrl+L), `editor.go` (multiline editor,
-    cursor, history, wrapped frame), `suggest.go` (slash-command registry + popup + `/use` argument hints),
+    cursor, history, wrapped frame; `CursorOffset()` = rune offset from the text start including `\n` rows),
+    `suggest.go` (slash-command registry + popup + `/use` argument hints; `suggestFiles` mode: `Update` delegates
+    to `UpdateAt(text, cursor, argFn, files)` with a lazily called `files` provider — only when the cursor is
+    inside a token starting with `@` at a whitespace boundary (the token start scans back to whitespace; the
+    first rune must be `@`; `user@host` therefore never matches), query = `token[1:cursor]` lowercased,
+    `tokenEnd` extends over non-space after the cursor, empty query keeps provider order and stops at 100,
+    non-empty query ranks via `fuzzyMatch` (prefix 2 → subsequence 1) then shorter path, lowercased lexical,
+    original path, `suggestFilesLimit = 100`, candidates with whitespace or control runes skipped via
+    `hasSpaceOrControlRune` (`unicode.IsSpace || isControlRune`); `Apply` = `text[:tokenStart] +
+    "@" + path + " " + text[tokenEnd:]`; slash priority only when the whole text starts with `/` and has no
+    `\n` (multiline text falls through to files, e.g. `/help\n@ma`),
     `render.go` (header, user/assistant/tool/event blocks, markdown minimum, spinner), `dialog.go` (modal
     dialogs: the `Dialog` interface — `Title()`, `Render(width)`, `HandleKey(k) DialogResult` — plus
     `selectDialog` (fuzzy filter, N/M counter, scroll window, `selectedBg` highlight), `confirmDialog`
@@ -216,7 +226,17 @@ login (API-key presets only), a live multi-provider model catalog.
     `app.go` (layer layout: header / transcript viewport / popup / editor / footer, the dialog overlay is drawn
     on top of the ready frame; key handling, agent turn in a goroutine with context cancel, coalesced redraw,
     commands opening dialogs or writing into the transcript; queue/steer submission while a turn runs — see
-    the keys section below).
+    the keys section below; `updateSuggest()` calls `sg.UpdateAt(ed.Text(), ed.CursorOffset(), argCandidates,
+    fileCandidates)`; `fileCandidates` roots: explicit runtime workspace (`Tctx.WorkspaceExplicit`) first, then
+    the session's `EffectiveWorkspaces` (each root `filepath.Clean(strings.TrimSpace(d))`, empty/`"."` dropped,
+    dedup exact + `EqualFold` on Windows); if there are no roots —
+    `rt.Workspace`, and if that is empty — `rt.RootDir`; `filepath.WalkDir` skips `.git`/`node_modules` dirs
+    (`EqualFold`), non-regular files (symlinks, junctions,
+    etc.) and paths with whitespace or control runes (`hasSpaceOrControlRune`); root 0 label/apply is the relative forward-slash path, other roots use the
+    absolute forward-slash path; `fileCandidateCap = 2000` files total; cache keyed by `strings.Join(dirs,
+    "|")` with TTL `fileCandidateTTL = 3s`; result sorted case-insensitively by label; `applySuggest` sets
+    `a.ed.SetText(sanitizeInput(text))` — an accepted candidate is sanitized (escape/control sequences
+    stripped) and `SetText` moves the editor cursor to the end of the text).
   - stage 2b (done): modal dialogs are a separate overlay layer — centered, `min(terminal − 4, 72)` wide (min
     20), at most `terminal − 2` rows, drawn after the frame so the frame stays visible around them; all dialog
     lines are exactly frame-wide. While a dialog is open it captures all keyboard input (editor, suggestion
@@ -912,6 +932,9 @@ roles; `delegate` is reserved. Default tool matrix:
     popup is open), Ctrl+A/Ctrl+E start/end of text, Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete
     word · Ctrl+L full redraw · Ctrl+C cancel the turn, else clear non-empty input, else confirm the exit ·
     Ctrl+D exit (also from an open dialog: the dialog is closed without applying its result).
+    `@`-token popup (`suggestFiles`): typing/updating text recomputes it for the cursor position; Up/Down move
+    the selection, Enter/Tab apply `@<path> ` (Enter with an open popup does not send the turn; the whole
+    `@token` is replaced), Esc closes; the line mode has no popup.
   - Input while a turn runs (fullscreen): input is not blocked once the agent turn starts (`runQueue` — an
     `agent.MessageQueue` — is non-nil; during `/compact` the turn has no queue and submit shows the busy
     status). `queue` mode (default) appends the text to `pendingQueue` (user block shown immediately) and
@@ -1252,7 +1275,18 @@ matrix, models/providers, subagent errors, step limits, worker→reviewer→very
 sessions, secret masking), TUI (command parsing, event formatting, NO_COLOR, fake stdin/out run with fake
 LLM, /new, /use, error resilience, ru localization; fullscreen stage 2a: width/wrap/truncate/pad with SGR,
 theme palette mono/dark/light + truecolor, screen diff render/resize/invalidate, editor ops/history/render,
-suggest filter/accept/usage hints, render blocks/markdown/spinner, app smoke on 100x30 memTerminal with
+suggest filter/accept/usage hints, `@file` references (`suggest_files_test.go`: `TestSuggestFilesTokens` —
+token start/end/middle/after-space/multiline, cursor out of range clamps, `user@host`/`a@b`/plain/nil
+provider/no match do not open the popup; `TestSuggestFilesControlRunes` — candidates with spaces, tab, ESC/CSI,
+C0/C1 control runes are filtered out; `TestSuggestFilesFilter` — prefix over subsequence, case-insensitive,
+shorter first, middle-token replacement, 100-item limit; `TestSuggestFilesSlashPriority` — single-line `/…`
+and `/use @ma` stay commands/args, multiline `/help\n@ma` opens files; `TestFileCandidates` — relative paths
+from the first root, `.git`/`node_modules` (case-insensitive skip)/space paths skipped, cache + TTL, fallback runtime workspace,
+multiple roots with absolute paths and dedup, a control-rune filename (non-Windows) excluded;
+`TestApplySuggestSanitizesControlRunes` — `applySuggest` runs `sanitizeInput` on the accepted text (ESC
+stripped); `TestEditorCursorOffset` — rune offset with `\n` rows, MoveUp/Home/MoveDown/End/Left in
+multibyte/emoji text; `TestFullscreenFileRefs` — Enter/Tab apply without sending,
+Esc closes, Up/Down move, middle-token replacement, second-line multiline token (Enter and Tab), email-like token ignored), render blocks/markdown/spinner, app smoke on 100x30 memTerminal with
 fakeLLM, Enter accepts a suggestion instead of sending, Ctrl+C cancels a turn and the app stays alive,
 line mode on non-TTY; stage 2b: dialog select navigation/filter/scroll/accept/cancel/empty list, confirm
 button toggle + y/n + Esc, info scroll/close, overlay centering/border/width/height incl. 30x10 with every

@@ -3,6 +3,7 @@ package tui
 import (
 	"sort"
 	"strings"
+	"unicode"
 
 	"ares/internal/i18n"
 )
@@ -187,7 +188,11 @@ const (
 	suggestNone = iota
 	suggestCommands
 	suggestArgs
+	suggestFiles
 )
+
+// suggestFilesLimit — максимум показываемых файлов-кандидатов @-ссылок.
+const suggestFilesLimit = 100
 
 // suggestRows — максимум видимых строк попапа.
 const suggestRows = 8
@@ -325,16 +330,115 @@ func (s *Suggest) FooterHint(lang string) string {
 	return s.usage
 }
 
-// Update пересчитывает попап по текущему тексту редактора.
+// Update пересчитывает попап по текущему тексту редактора (курсор в конце).
 // argFn возвращает кандидатов аргумента для команды (nil — нет провайдера).
 func (s *Suggest) Update(text string, argFn func(cmd string) []string) {
+	s.UpdateAt(text, len([]rune(text)), argFn, nil)
+}
+
+// UpdateAt пересчитывает попап с учётом позиции курсора (смещение в рунах).
+// files — провайдер файлов-кандидатов для @-ссылок (вызывается только когда
+// курсор стоит в токене, начинающемся с «@»).
+func (s *Suggest) UpdateAt(text string, cursor int, argFn func(cmd string) []string, files func() []string) {
 	s.mode = suggestNone
 	s.items = nil
 	s.sel, s.offset = 0, 0
 	s.usage = ""
-	if text == "" || !strings.HasPrefix(text, "/") || strings.Contains(text, "\n") {
+	if text == "" {
 		return
 	}
+	if strings.HasPrefix(text, "/") && !strings.Contains(text, "\n") {
+		s.updateCommand(text, argFn)
+		return
+	}
+	if files != nil {
+		s.updateFiles(text, cursor, files)
+	}
+}
+
+// hasSpaceOrControlRune сообщает, что в пути есть пробельный или управляющий
+// символ: такие пути не годятся для @-токена и не должны попасть в редактор.
+func hasSpaceOrControlRune(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || isControlRune(r)
+	}) >= 0
+}
+
+// updateFiles открывает попап файлов для токена «@…» под курсором.
+func (s *Suggest) updateFiles(text string, cursor int, files func() []string) {
+	runes := []rune(text)
+	if cursor < 0 {
+		cursor = 0
+	}
+	if cursor > len(runes) {
+		cursor = len(runes)
+	}
+	tokenStart := cursor
+	for tokenStart > 0 && !unicode.IsSpace(runes[tokenStart-1]) {
+		tokenStart--
+	}
+	if tokenStart >= cursor || runes[tokenStart] != '@' {
+		return
+	}
+	// Токен целиком (включая часть после курсора) заменяется на «@путь ».
+	tokenEnd := cursor
+	for tokenEnd < len(runes) && !unicode.IsSpace(runes[tokenEnd]) {
+		tokenEnd++
+	}
+	query := strings.ToLower(string(runes[tokenStart+1 : cursor]))
+	prefix := string(runes[:tokenStart])
+	suffix := string(runes[tokenEnd:])
+	type scored struct {
+		path  string
+		score int
+		order int
+	}
+	matches := make([]scored, 0, 16)
+	for i, c := range files() {
+		if c == "" || hasSpaceOrControlRune(c) {
+			continue
+		}
+		sc := fuzzyMatch(strings.ToLower(c), query)
+		if sc == 0 {
+			continue
+		}
+		matches = append(matches, scored{path: c, score: sc, order: i})
+		if query == "" && len(matches) >= suggestFilesLimit {
+			break
+		}
+	}
+	if len(matches) == 0 {
+		return
+	}
+	if query != "" {
+		sort.SliceStable(matches, func(a, b int) bool {
+			if matches[a].score != matches[b].score {
+				return matches[a].score > matches[b].score
+			}
+			if len(matches[a].path) != len(matches[b].path) {
+				return len(matches[a].path) < len(matches[b].path)
+			}
+			la, lb := strings.ToLower(matches[a].path), strings.ToLower(matches[b].path)
+			if la != lb {
+				return la < lb
+			}
+			return matches[a].path < matches[b].path
+		})
+	}
+	if len(matches) > suggestFilesLimit {
+		matches = matches[:suggestFilesLimit]
+	}
+	s.mode = suggestFiles
+	for _, m := range matches {
+		s.items = append(s.items, SuggestItem{
+			Apply: prefix + "@" + m.path + " " + suffix,
+			Label: m.path,
+		})
+	}
+}
+
+// updateCommand открывает попап команд или их аргументов для текста «/…».
+func (s *Suggest) updateCommand(text string, argFn func(cmd string) []string) {
 	name, arg, hasArg := strings.Cut(text[1:], " ")
 	name = strings.ToLower(strings.TrimSpace(name))
 

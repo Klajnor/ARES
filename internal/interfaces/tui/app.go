@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -100,6 +102,11 @@ type fsApp struct {
 	runQueue *agent.MessageQueue
 	// pendingQueue — сообщения queue-режима, ожидающие следующего хода.
 	pendingQueue []string
+
+	// Кэш файлов-кандидатов @-подсказок (ключ — список корней, TTL fileCandidateTTL).
+	filesKey   string
+	filesCache []string
+	filesAt    time.Time
 
 	keys   chan keyMsg
 	events chan agent.AgentEvent
@@ -700,9 +707,106 @@ func (a *fsApp) scrollBy(delta int) {
 	}
 }
 
-// updateSuggest пересчитывает попап подсказок по тексту редактора.
+// updateSuggest пересчитывает попап подсказок по тексту и курсору редактора.
 func (a *fsApp) updateSuggest() {
-	a.sg.Update(a.ed.Text(), a.argCandidates)
+	a.sg.UpdateAt(a.ed.Text(), a.ed.CursorOffset(), a.argCandidates, a.fileCandidates)
+}
+
+const (
+	// fileCandidateTTL — сколько живёт кэш списка файлов @-подсказок.
+	fileCandidateTTL = 3 * time.Second
+	// fileCandidateCap — максимум собираемых файлов из всех корней.
+	fileCandidateCap = 2000
+)
+
+// fileCandidates — файлы workspace для @-подсказок. Корни как у рантайма:
+// явный workspace (--workspace/ARES_WORKSPACE) первым, затем effective
+// workspaces сессии; без сессии — runtime workspace, затем RootDir. Файлы
+// первого корня идут относительным путём с «/» (это и метка, и путь в @ссылке),
+// файлы остальных корней — абсолютным путём с «/». Пропускаются .git,
+// node_modules (без учёта регистра), симлинки и пути с пробельными/управляющими
+// символами. Кэш по списку корней.
+func (a *fsApp) fileCandidates() []string {
+	if a.rt == nil {
+		return nil
+	}
+	var dirs []string
+	add := func(d string) {
+		d = filepath.Clean(strings.TrimSpace(d))
+		if d == "" || d == "." {
+			return
+		}
+		for _, x := range dirs {
+			if x == d || (runtime.GOOS == "windows" && strings.EqualFold(x, d)) {
+				return
+			}
+		}
+		dirs = append(dirs, d)
+	}
+	if a.rt.Tctx.WorkspaceExplicit {
+		add(a.rt.Workspace)
+	}
+	if a.current != nil && a.rt.Storage != nil {
+		if eff, err := a.rt.Storage.EffectiveWorkspaces(a.current.ID); err == nil {
+			for _, d := range eff {
+				add(d)
+			}
+		}
+	}
+	if len(dirs) == 0 {
+		add(a.rt.Workspace)
+	}
+	if len(dirs) == 0 {
+		add(a.rt.RootDir)
+	}
+	key := strings.Join(dirs, "|")
+	if a.filesKey == key && time.Since(a.filesAt) < fileCandidateTTL {
+		return a.filesCache
+	}
+	out := make([]string, 0, 64)
+	for i, root := range dirs {
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if len(out) >= fileCandidateCap {
+				return fs.SkipAll
+			}
+			if d.IsDir() {
+				if strings.EqualFold(d.Name(), ".git") || strings.EqualFold(d.Name(), "node_modules") {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return nil
+			}
+			label := filepath.ToSlash(rel)
+			if hasSpaceOrControlRune(label) {
+				return nil
+			}
+			if i > 0 {
+				label = filepath.ToSlash(path)
+			}
+			out = append(out, label)
+			return nil
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		li, lj := strings.ToLower(out[i]), strings.ToLower(out[j])
+		if li != lj {
+			return li < lj
+		}
+		return out[i] < out[j]
+	})
+	a.filesKey = key
+	a.filesCache = out
+	a.filesAt = time.Now()
+	return out
 }
 
 // argCandidates — провайдер аргументов команд: id сессий для /use.
@@ -735,13 +839,15 @@ func (a *fsApp) argCandidates(cmd string) []string {
 	return nil
 }
 
-// applySuggest подставляет выбранную подсказку в редактор.
+// applySuggest подставляет выбранную подсказку в редактор. Текст очищается
+// перед SetText: путь из @-подсказки мог прийти из файловой системы с
+// управляющими символами, а редактор выводит руны в кадр как есть.
 func (a *fsApp) applySuggest() {
 	text, ok := a.sg.Accept()
 	if !ok {
 		return
 	}
-	a.ed.SetText(text)
+	a.ed.SetText(sanitizeInput(text))
 	a.updateSuggest()
 }
 

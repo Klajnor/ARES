@@ -86,6 +86,15 @@ func (e *Editor) RowCount() int { return len(e.lines) }
 // Cursor возвращает позицию курсора (строка, колонка).
 func (e *Editor) Cursor() (int, int) { return e.row, e.col }
 
+// CursorOffset возвращает позицию курсора как смещение в рунах от начала текста.
+func (e *Editor) CursorOffset() int {
+	n := 0
+	for i := 0; i < e.row && i < len(e.lines); i++ {
+		n += len(e.lines[i]) + 1 // +1 — перенос строки
+	}
+	return n + e.col
+}
+
 // InsertRune вставляет руну в позицию курсора. Управляющие символы (C0/C1)
 // заменяются пробелом: редактор выводит руны в кадр как есть.
 func (e *Editor) InsertRune(r rune) {

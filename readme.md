@@ -28,7 +28,8 @@
   завершением хода, а также `PrepareRequest`/`FinishTurn`-хуки запроса и завершения хода), механизмы терминального интерфейса (дифференциальная
   отрисовка экрана с синхронизированными обновлениями, alt-screen/raw-режим/bracketed paste, темы
   dark/light/mono с `NO_COLOR` и truecolor, ширины рун и перенос по словам, многострочный редактор,
-  подсказки слеш-команд, модальные диалоги, минимальный markdown, очистка недоверенного вывода), JSONL-
+  подсказки слеш-команд и `@file`-ссылки на файлы с автодополнением, модальные диалоги, минимальный
+  markdown, очистка недоверенного вывода), JSONL-
   хранилище сессий как дерево записей (у записей `id`/`parent_id`, активная ветка через `leaf_id`,
   совместимость с прежним форматом из голых сообщений, compaction-записи, `branch_summary`-записи,
   записи смены модели/уровня размышлений/имени сессии `model_change`/`thinking_level_change`/`session_info`,
@@ -59,7 +60,8 @@
   пересборки, пробные сборки.
 - Честно о не портированном из Pi: расширения/пакеты, MCP, OAuth-вход по подписке (вход в АРЭС — только по
   API-ключу; пресеты провайдеров и `models.json` — справочные данные, без OAuth-потоков; `/login` — мастер
-  подключения по API-ключу, а не OAuth-вход), живой мультипровайдерский каталог
+  подключения по API-ключу, а не OAuth-вход), вложения-изображения, внешний редактор, двойной Esc и
+  `!command`, живой мультипровайдерский каталог
   моделей (списки моделей в пресетах и `models.json` статичны, свободный id можно ввести вручную), синтетические результаты
   неудачных инструментов при `length`/`max_tokens` с вызовами инструментов (такой ответ не восстанавливается),
   произвольные (custom) записи дерева сессий (они относятся к расширениям Pi) и отдельные usage-записи Pi
@@ -583,6 +585,19 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   до 8 строк); Up/Down — выбор, Tab или Enter — подставить (Enter при открытом попапе не отправляет
   сообщение), Esc — закрыть; для `/use` подсказываются id сессий, для `/knowledge` — id заметок; в футере
   показывается описание выбранной команды.
+- **`@file`-ссылки с автодополнением**: ввод `@` в начале слова (в любом месте текста, в том числе в
+  многострочном вводе) открывает попап с файлами рабочих каталогов: явный runtime workspace
+  (`--workspace`/`ARES_WORKSPACE`) первым, затем эффективные workspace сессии (дубли убраны; если корней
+  нет — runtime workspace, а если он пуст — корень АРЭС). Файлы первого корня показываются относительными путями с
+  `/`, остальных корней — абсолютными с `/`; пропускаются `.git`, `node_modules`, симлинки/не-обычные файлы
+  и пути, содержащие пробелы или управляющие символы; собирается до 2000 файлов (список кэшируется по набору
+  корней примерно на 3 с), показывается до 100. Запрос уточняет список fuzzy-фильтром без учёта регистра
+  (сначала совпадение с префикса, затем подпоследовательность, короче и лексикографически раньше); Up/Down —
+  выбор, Enter/Tab — вставить `@<путь> ` (заменяя весь токен `@…`, включая часть после курсора; вставленный
+  текст проходит очистку ввода, а курсор встаёт в конец текста редактора), Esc — закрыть. У
+  однострочного текста, начинающегося с `/`, приоритет у команд (`/use @ma` — аргумент команды, не файл); в
+  многострочном вводе `@` работает. Токены вида `user@host` попап не открывают; в построчном режиме TUI
+  попапа нет. `@path` — обычный текст сообщения, видимый агенту (файл он открывает своими инструментами).
 - **Клавиши**: Enter — отправить · Shift+Enter — перенос строки (в терминалах без расширенного ввода —
   Ctrl+J) · Ctrl+Enter — переключить режим отправки во время хода («в очередь» / «дополнение агенту»;
   текущий режим и статус показаны в футере) · Tab — дополнить · Esc — закрыть
@@ -1042,7 +1057,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   execution (per-tool execution mode and before/after tool call hooks with early turn termination, plus
   `PrepareRequest`/`FinishTurn` request and turn-completion hooks), terminal UI mechanisms (differential screen rendering with
   synchronized updates, alternate screen/raw mode/bracketed paste, dark/light/mono themes with `NO_COLOR`
-  and truecolor, rune width and word wrap, multiline editor, slash-command suggestions, modal dialogs,
+  and truecolor, rune width and word wrap, multiline editor, slash-command suggestions and `@file` reference
+  autocomplete, modal dialogs,
   minimal markdown rendering, untrusted-output sanitization), JSONL session storage as an entry tree
   (`id`/`parent_id` per entry, active branch via `leaf_id`, compatibility with the old bare-message format,
   compaction and `branch_summary` entries, `model_change`/`thinking_level_change`/`session_info` session
@@ -1072,7 +1088,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   readiness, trial builds.
 - Honestly, what is NOT ported from Pi yet: extensions/packages, MCP, subscription OAuth login (ARES signs
   in with an API key only; provider presets and `models.json` are lookup data, no OAuth flows; `/login` is an
-  API-key connect wizard, not OAuth login), a live multi-provider model
+  API-key connect wizard, not OAuth login), image attachments, an external editor, double-Esc and
+  `!command`, a live multi-provider model
   catalog (preset and `models.json` model lists are static, a free-form id can be typed), synthetic failed tool results for a
   `length`/`max_tokens` finish with tool calls (such a reply is not recovered), arbitrary (custom) session tree
   entries (in Pi they belong to extensions) and Pi's separate usage entries (ARES keeps usage accounting in
@@ -1590,6 +1607,21 @@ and tests keep the line-based mode.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
   Up/Down select, Tab or Enter accept (Enter with an open popup does not send the message), Esc closes; `/use`
   suggests session ids, `/knowledge` suggests note ids; the footer shows the selected command description.
+- **`@file` references with autocomplete**: typing `@` at the start of a word (anywhere in the text, including
+  multiline input) opens a popup with files from the workspaces: the explicit runtime workspace
+  (`--workspace`/`ARES_WORKSPACE`) first, then the session's effective workspaces (deduplicated; with no
+  roots — the runtime workspace, and if that is empty — the ARES root). Files from the first root are shown as relative
+  forward-slash paths, files from other roots as absolute forward-slash paths; `.git`, `node_modules`,
+  symlinks/non-regular files and paths containing spaces or control characters are skipped; up to 2000 files
+  are collected (the list is
+  cached per root set for about 3 s) and up to 100 are shown. Typing refines the list with a case-insensitive
+  fuzzy filter (prefix match first, then subsequence, shorter and lexicographically earlier paths first);
+  Up/Down select, Enter/Tab inserts `@<path> ` (replacing the whole `@…` token, including the part after the
+  cursor; the inserted text passes through input sanitization and the cursor moves to the end of the editor
+  text), Esc closes. A single-line text starting with `/` gives priority to commands (`/use @ma` is a command
+  argument, not a file); in multiline input `@` works. Tokens like `user@host` do not open the popup; the
+  line-based TUI has no popup. `@path` is plain message text visible to the agent (it opens the file with
+  its tools).
 - **Keys**: Enter send · Shift+Enter newline (Ctrl+J in terminals without enhanced input) ·
   Ctrl+Enter toggles the message-submission mode while a turn runs ("queue" / "steer"; the current mode
   and status are shown in the footer) · Tab complete · Esc close popup / cancel turn ·
