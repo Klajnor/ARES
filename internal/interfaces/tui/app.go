@@ -106,6 +106,7 @@ type fsApp struct {
 	nowFn       func() time.Time // часы; nil — time.Now (подменяются в тестах)
 
 	current   *storage.Session
+	autoTitle bool // сессия создана автоматически и ещё не названа (первое сообщение задаст имя)
 	status    string
 	scroll    int
 	bodyH     int
@@ -191,7 +192,16 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	defer ticker.Stop()
 
 	if opts.Resume {
+		// При --resume стартовую сессию не создаём до закрытия пикера:
+		// выбранная сессия не должна соседствовать с лишней пустой.
 		a.cmdResume()
+	} else {
+		// Активная сессия создаётся сразу при старте — до первого сообщения,
+		// чтобы /session, /name, /clone, /tree и другие команды работали сразу.
+		a.ensureSession()
+	}
+	if a.current == nil && a.dlg == nil {
+		a.ensureSession()
 	}
 	if a.pendingUpdate != nil && a.dlg == nil {
 		a.promptUpdate()
@@ -221,6 +231,11 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		a.drain()
 		if a.quit {
 			break
+		}
+		// При --resume стартовая сессия создаётся один раз после закрытия
+		// пикера, если сессия так и не выбрана (ensureSession идемпотентна).
+		if a.current == nil && a.dlg == nil {
+			a.ensureSession()
 		}
 		// Отложенное обновление показываем, как только слой диалога свободен
 		// (например, после закрытия пикера --resume).
@@ -389,16 +404,26 @@ func (a *fsApp) overlayDialog(frame []string, w, h int) []string {
 	return overlayDialog(frame, lines, w, h, a.th)
 }
 
+// displayVersion приводит версию сборки к виду для шапки: пустая → "dev",
+// с ведущей цифрой → "v"+v (release-теги уже с "v"), иначе как есть ("dev").
+func displayVersion(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "dev"
+	}
+	if v[0] >= '0' && v[0] <= '9' {
+		return "v" + v
+	}
+	return v
+}
+
 // headerLine — шапка: версия, провайдер/модель, workspace, сессия.
 func (a *fsApp) headerLine(r *renderer) string {
 	session := a.tr("tui.fs.noSession")
 	if a.current != nil {
 		session = a.current.ID
 	}
-	version := strings.TrimSpace(buildinfo.Version)
-	if version == "" {
-		version = "dev"
-	}
+	version := displayVersion(buildinfo.Version)
 	return r.headerLine(version, a.rt.Config.Provider, a.rt.Config.Model, a.rt.Workspace, session)
 }
 
@@ -799,7 +824,7 @@ func (a *fsApp) scrollBy(delta int) {
 
 // updateSuggest пересчитывает попап подсказок по тексту и курсору редактора.
 func (a *fsApp) updateSuggest() {
-	a.sg.UpdateAt(a.ed.Text(), a.ed.CursorOffset(), a.argCandidates, a.fileCandidates)
+	a.sg.UpdateArgs(a.ed.Text(), a.ed.CursorOffset(), a.argCandidates, a.fileCandidates)
 }
 
 const (
@@ -899,19 +924,22 @@ func (a *fsApp) fileCandidates() []string {
 	return out
 }
 
-// argCandidates — провайдер аргументов команд: id сессий для /use.
-func (a *fsApp) argCandidates(cmd string) []string {
+// argCandidates — провайдер аргументов команд: сессии для /use и заметки для
+// /knowledge с меткой (id — название) и описанием.
+func (a *fsApp) argCandidates(cmd string) []ArgItem {
 	switch cmd {
 	case "use":
 		sessions, err := a.rt.Storage.ListSessions()
 		if err != nil {
 			return nil
 		}
-		out := make([]string, 0, len(sessions))
+		out := make([]ArgItem, 0, len(sessions))
 		for _, s := range sessions {
-			if s.Role == a.rt.Primary {
-				out = append(out, s.ID)
+			if s.Role != a.rt.Primary {
+				continue
 			}
+			it := sessionItem(a.rt.Storage, s)
+			out = append(out, ArgItem{Value: it.Value, Label: it.Label, Desc: it.Desc})
 		}
 		return out
 	case "knowledge":
@@ -920,9 +948,20 @@ func (a *fsApp) argCandidates(cmd string) []string {
 		if err != nil {
 			return nil
 		}
-		out := make([]string, 0, len(notes))
+		out := make([]ArgItem, 0, len(notes))
 		for _, n := range notes {
-			out = append(out, n.ID)
+			parts := make([]string, 0, 2)
+			if tags := strings.Join(n.Tags, ", "); tags != "" {
+				parts = append(parts, tags)
+			}
+			if updated := strings.TrimSpace(n.Updated); updated != "" {
+				parts = append(parts, updated)
+			}
+			out = append(out, ArgItem{
+				Value: n.ID,
+				Label: n.ID + " — " + n.Title,
+				Desc:  strings.Join(parts, " · "),
+			})
 		}
 		return out
 	}
@@ -1105,6 +1144,96 @@ func (a *fsApp) sessionID() string {
 	return a.current.ID
 }
 
+// createActiveSession создаёт новую пустую сессию основной роли с
+// локализованным названием по умолчанию и привязкой начального workspace.
+func createActiveSession(rt *app.Runtime, lang string) (*storage.Session, error) {
+	created, err := rt.Storage.CreateSession(i18n.T(lang, "tui.session.defaultTitle"), rt.Primary, "")
+	if err != nil {
+		return nil, err
+	}
+	s := created
+	if strings.TrimSpace(rt.Workspace) != "" {
+		linked, linkErr := rt.Storage.SetSessionWorkspaces(s.ID, []string{rt.Workspace})
+		if linkErr != nil {
+			return nil, linkErr
+		}
+		if linked != nil {
+			s = *linked
+		}
+	}
+	return &s, nil
+}
+
+// sessionHasMessages сообщает, есть ли в активной ветке сессии хотя бы одно
+// настоящее сообщение (служебные записи session_info/model_change и т.п. не
+// считаются — пустая сессия после /name или /model всё ещё пуста для /clone).
+func sessionHasMessages(store *storage.Store, sessionID string) (bool, error) {
+	entries, err := store.GetBranchEntries(sessionID)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range entries {
+		if e.Kind == "message" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ensureSession создаёт активную сессию, если её ещё нет (старт TUI, /new).
+func (a *fsApp) ensureSession() {
+	if a.current != nil {
+		return
+	}
+	s, err := createActiveSession(a.rt, a.lang)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	a.current = s
+	a.autoTitle = true
+}
+
+// clearTranscript очищает транскрипт полноэкранного TUI и его кэш строк.
+func (a *fsApp) clearTranscript() {
+	a.blocks = nil
+	a.lines = nil
+	a.linesOff = nil
+	a.linesW = 0
+	a.linesN = 0
+	a.linesInit = false
+	a.streamIdx = 0
+	a.scroll = 0
+}
+
+// loadSessionTranscript перестраивает транскрипт полноэкранного TUI из
+// сообщений сессии (после /use, /resume, /fork, /clone, /import).
+func (a *fsApp) loadSessionTranscript(sessionID string) {
+	msgs, err := a.rt.Storage.GetMessages(sessionID)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	role := agent.RoleName(a.rt.Primary)
+	blocks := make([]block, 0, len(msgs))
+	for _, m := range msgs {
+		if strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		switch m.Role {
+		case "user":
+			blocks = append(blocks, block{kind: blockUser, text: m.Content})
+		case "assistant":
+			blocks = append(blocks, block{kind: blockAssistant, role: role, text: m.Content})
+		case "tool":
+			blocks = append(blocks, block{kind: blockToolResult, text: toolResultText(m.Content, a.lang)})
+		}
+	}
+	a.clearTranscript()
+	a.blocks = blocks
+	a.scr.Invalidate()
+}
+
 // addBlock добавляет блок в транскрипт.
 func (a *fsApp) addBlock(b block) {
 	a.blocks = append(a.blocks, b)
@@ -1206,12 +1335,18 @@ func (a *fsApp) cmdNew() {
 	})
 }
 
-// resetSession сбрасывает текущую сессию (как /new без подтверждения).
+// resetSession начинает новую активную сессию (как /new без подтверждения):
+// очищает транскрипт, создаёт свежую сессию и сразу делает её активной.
 func (a *fsApp) resetSession() {
 	a.current = nil
-	a.streamIdx = 0
+	a.autoTitle = false
+	a.clearTranscript()
+	a.scr.Invalidate()
+	a.ensureSession()
 	a.status = a.tr("tui.status.newSession")
-	a.addBlock(block{kind: blockPlain, text: a.tr("tui.noSession")})
+	if a.current != nil {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.session.newInfo", a.current.ID, a.current.Title)})
+	}
 }
 
 // cmdFork предлагает выбрать сообщение пользователя и ответвляет сессию от него.
@@ -1223,6 +1358,17 @@ func (a *fsApp) cmdFork() {
 	entries, err := a.rt.Storage.GetBranchEntries(a.current.ID)
 	if err != nil {
 		a.addError(err)
+		return
+	}
+	hasMessage := false
+	for _, e := range entries {
+		if e.Kind == "message" {
+			hasMessage = true
+			break
+		}
+	}
+	if !hasMessage {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.fork.empty")})
 		return
 	}
 	items := make([]selectItem, 0)
@@ -1261,6 +1407,8 @@ func (a *fsApp) onForkPicked(res DialogResult) {
 		return
 	}
 	a.current = forked
+	a.autoTitle = false
+	a.loadSessionTranscript(forked.ID)
 	a.status = a.tr("tui.status.sessionForked")
 	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionForked", forked.ID, forked.Title)})
 }
@@ -1271,12 +1419,23 @@ func (a *fsApp) cmdClone() {
 		a.addBlock(block{kind: blockError, text: a.tr("tui.clone.noSession")})
 		return
 	}
+	hasMessages, err := sessionHasMessages(a.rt.Storage, a.current.ID)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	if !hasMessages {
+		a.addBlock(block{kind: blockError, text: a.tr("tui.clone.empty")})
+		return
+	}
 	cloned, err := a.rt.Storage.CloneSession(a.current.ID, "")
 	if err != nil {
 		a.addError(err)
 		return
 	}
 	a.current = cloned
+	a.autoTitle = false
+	a.loadSessionTranscript(cloned.ID)
 	a.status = a.tr("tui.status.sessionCloned")
 	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionCloned", cloned.ID, cloned.Title)})
 }
@@ -1895,6 +2054,8 @@ func (a *fsApp) useSession(id string) {
 		return
 	}
 	a.current = found
+	a.autoTitle = false
+	a.loadSessionTranscript(found.ID)
 	a.status = a.tr("tui.status.sessionLoaded")
 	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionLoaded", found.ID, found.Title)})
 }
@@ -1981,6 +2142,7 @@ func (a *fsApp) renameSession(id, raw string) {
 	}
 	if a.current != nil && a.current.ID == id {
 		a.current.Title = title
+		a.autoTitle = false
 	}
 	text := a.tr("tui.name.renamed", title)
 	a.status = text
@@ -2087,6 +2249,8 @@ func (a *fsApp) cmdImport(arg string) {
 	}
 	if imported != nil {
 		a.current = imported
+		a.autoTitle = false
+		a.loadSessionTranscript(imported.ID)
 	}
 	a.status = text
 	a.addBlock(block{kind: blockPlain, text: text})
@@ -2281,7 +2445,9 @@ func (a *fsApp) startTurnWith(text string, showUser bool) bool {
 	if showUser {
 		a.addBlock(block{kind: blockUser, text: text})
 	}
+	a.ensureSession()
 	sessionID := a.sessionID()
+	hadTask := a.current != nil && strings.TrimSpace(a.current.TaskID) != ""
 	prep, err := a.rt.PrepareRun(sessionID, text, "manual", "", "", nil)
 	if err != nil {
 		a.addError(err)
@@ -2293,6 +2459,21 @@ func (a *fsApp) startTurnWith(text string, showUser bool) bool {
 		a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionCreated", prep.Session.ID, prep.Session.Title, prep.Task.ID)})
 	} else {
 		a.current = prep.Session
+	}
+	// Автосозданная сессия получает название из первой задачи (первого сообщения);
+	// явное /name до первого сообщения снимает autoTitle и не перезаписывается.
+	if a.autoTitle {
+		if !hadTask && prep.Task != nil {
+			if title := strings.TrimSpace(prep.Task.Title); title != "" {
+				if renameErr := a.rt.Storage.RenameSession(prep.Session.ID, title); renameErr != nil {
+					a.addError(renameErr)
+				} else {
+					prep.Session.Title = title
+					a.current.Title = title
+				}
+			}
+		}
+		a.autoTitle = false
 	}
 	sawErr := false
 	emit := func(ev agent.AgentEvent) {

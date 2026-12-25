@@ -128,7 +128,7 @@ func TestFullscreenUpdateDeclineAndCache(t *testing.T) {
 
 	// Второй старт с тем же settings dir: диалога нет и новых сетевых запросов нет.
 	tr2, pw2, codeCh2, errOut2 := startFullscreenUpdate(t, root, ws, env, replace)
-	waitOutput(t, tr2, "ARES v", 3*time.Second)
+	waitOutput(t, tr2, "ARES v0.0.0.1", 3*time.Second)
 	time.Sleep(200 * time.Millisecond)
 	if strings.Contains(tr2.out.String(), "Update available") {
 		t.Error("повторный старт не должен показывать диалог обновления")
@@ -199,7 +199,7 @@ func TestFullscreenUpdateDisabledNoRequests(t *testing.T) {
 	t.Setenv("ARES_UPDATE_API_URL", srv.URL)
 
 	tr, pw, codeCh, errOut := startFullscreenUpdate(t, root, ws, env, nil)
-	waitOutput(t, tr, "ARES v", 3*time.Second)
+	waitOutput(t, tr, "ARES v0.0.0.1", 3*time.Second)
 	time.Sleep(150 * time.Millisecond)
 	if strings.Contains(tr.out.String(), "Update available") {
 		t.Error("при ARES_UPDATE_CHECK=off диалог не должен появляться")
@@ -219,7 +219,7 @@ func TestFullscreenUpdateDevVersionNoRequests(t *testing.T) {
 	t.Setenv("ARES_UPDATE_API_URL", srv.URL)
 
 	tr, pw, codeCh, errOut := startFullscreenUpdate(t, root, ws, env, nil)
-	waitOutput(t, tr, "ARES v", 3*time.Second)
+	waitOutput(t, tr, "ARES dev", 3*time.Second)
 	time.Sleep(150 * time.Millisecond)
 	if strings.Contains(tr.out.String(), "Update available") {
 		t.Error("dev-версия не должна показывать диалог обновления")

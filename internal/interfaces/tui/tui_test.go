@@ -429,17 +429,17 @@ func TestTUILineCloneCompactFork(t *testing.T) {
 		t.Errorf("LLM вызовов = %d, want 1 (только сжатие)", llmFake.calls)
 	}
 	sessions, _ := store.ListSessions()
-	if len(sessions) != 2 {
+	if len(sessions) != 3 { // стартовая + origin + клон
 		t.Fatalf("sessions = %+v", sessions)
 	}
 	var clone *storage.Session
 	for i := range sessions {
-		if sessions[i].ID != orig.ID {
+		if sessions[i].Title == "origin (clone)" {
 			clone = &sessions[i]
 		}
 	}
-	if clone == nil || clone.Title != "origin (clone)" {
-		t.Fatalf("clone = %+v", clone)
+	if clone == nil {
+		t.Fatalf("клон не найден: %+v", sessions)
 	}
 	// Оригинал не тронут: 4 сообщения, без compaction-записей.
 	origEntries, _ := store.GetEntries(orig.ID)
@@ -491,11 +491,9 @@ func TestTUILineCompactErrors(t *testing.T) {
 		t.Fatalf("exit=%d, err=%s", code, errOut.String())
 	}
 	text := out.String()
-	if !strings.Contains(text, "No active session to compact") {
-		t.Errorf("нет сообщения об отсутствии сессии:\n%s", text)
-	}
-	if !strings.Contains(text, "Error:") || !strings.Contains(text, "Bye.") {
-		t.Errorf("ошибка сжатия не показана или TUI упал:\n%s", text)
+	// Стартовая сессия активна и пуста, short слишком коротка: обе ошибки сжатия показаны.
+	if strings.Count(text, "Error:") < 2 || !strings.Contains(text, "Bye.") {
+		t.Errorf("ошибки сжатия не показаны или TUI упал:\n%s", text)
 	}
 	if llmFake.calls != 0 {
 		t.Errorf("LLM вызовов = %d, want 0", llmFake.calls)

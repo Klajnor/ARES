@@ -565,8 +565,9 @@ func TestFullscreenTreeEndToEnd(t *testing.T) {
 	llmFake := &fakeLLM{reply: "abandoned branch summary"}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, llmFake)
 
+	// Стартовая сессия активна, но пуста — дерева ещё нет.
 	feed(t, pw, "/tree\r")
-	waitOutput(t, tr, "No active session", 3*time.Second)
+	waitOutput(t, tr, "Session has no entries", 3*time.Second)
 	feed(t, pw, "/use "+s.ID)
 	feedEsc(t, pw)
 	feed(t, pw, "\r")
@@ -721,7 +722,7 @@ func TestLineModeTree(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		"No active session",
+		"no entries",
 		"Session tree:",
 		"● [user] root question",
 		"    [assistant] root reply",

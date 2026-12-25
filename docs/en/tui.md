@@ -56,7 +56,9 @@ and tests keep the line-based mode.
   fullscreen one (unknown values are treated as `auto`); `--theme dark|light|mono` or `ARES_THEME` (`dark` by
   default), a non-empty `NO_COLOR` forces `mono`; truecolor when `COLORTERM` contains `truecolor`/`24bit`,
   otherwise the 256-color palette.
-- **Screen**: header (`ARES v<version> · provider/model · workspace · session`), scrollable transcript,
+- **Screen**: header (`ARES v0.0.0.23 · provider/model · workspace · session`; the version is normalized:
+  an empty version (untagged build) shows `dev`, a leading digit gets a `v` prefix, an existing `v`/`V` is
+  kept as-is so there is no double `v`; RU template uses `АРЭС`), scrollable transcript,
   suggestion popup, editor frame with the `› ` prompt, footer with key hints/command description and the last
   action status; frames are written as a synchronized update (`ESC[?2026h/l`), only changed rows are redrawn,
   a full redraw happens on resize and on Ctrl+L. The window size is polled at most every 400 ms (on Unix
@@ -66,7 +68,29 @@ and tests keep the line-based mode.
   lower window clips the frame.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
   Up/Down select, Tab or Enter accept (Enter with an open popup does not send the message), Esc closes; `/use`
-  suggests session ids, `/knowledge` suggests note ids; the footer shows the selected command description.
+  suggests session ids as `id — title` with a description (role · updated · links), `/knowledge` suggests notes
+  as `id — title` with tags/updated (when a note has no tags the description starts with the updated date, no
+  leading separator); the argument popup filters over both value and label, applies
+  `/command value ` (trailing space), and hides once the typed argument exactly matches a candidate (trimmed,
+  case-insensitive) so Enter then runs the command; the footer shows the selected command description.
+- **Session lifecycle**: an active session is created automatically on TUI start in both modes (localized
+  default title "New session"; the initial workspace is linked; the header shows its id), so `/name`,
+  `/session`, `/clone`, `/tree`, `/project`, `/workspace`, `/task`, `/export`, `/compact` and `/copy` work
+  before the first message. The first message auto-titles this auto-created session from the first task
+  title unless `/name` or an explicit session switch happened before (`/name` clears the auto-title flag in
+  both modes). With `--resume` the startup session is deferred: fullscreen creates it only after the resume
+  picker closes without a chosen session (choosing an existing session creates no extra "New session";
+  cancelling the picker creates a fresh active session); in line mode the resume session list is printed
+  before a new active session is created, and the created session is printed right after it (`session: <id>
+  - <title>` line). `/new` asks
+  confirmation in fullscreen with an active session, clears the transcript and starts a fresh active session
+  (`new session: <id> — <title>`); line mode creates a fresh active session and prints it. Empty
+  `/clone`/`/fork` checks count MESSAGE entries only (`/name`/`/model`/`/thinking` metadata entries on an
+  otherwise empty session do not count) and show the localized "nothing to clone/fork: the session has no
+  messages yet" message (no raw storage error; `/fork` is fullscreen-only). After switching sessions (`/use`,
+  the `/sessions` picker, `/resume` → Use session, `/fork`, `/clone`, `/import`) the fullscreen transcript is
+  rebuilt from the session's stored messages (user/assistant/tool blocks) and the next message goes to that
+  session; `/use` without an argument opens a picker with `id — title` and a role/updated/links description.
 - **`@file` references with autocomplete**: typing `@` at the start of a word (anywhere in the text, including
   multiline input) opens a popup with files from the workspaces: the explicit runtime workspace
   (`--workspace`/`ARES_WORKSPACE`) first, then the session's effective workspaces (deduplicated; with no

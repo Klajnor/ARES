@@ -332,8 +332,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `cmdTree` shows the no-session error), otherwise `lastIdleEsc = now` (so a later Esc after the window
     only restarts the countdown); dialogs handle Esc in their own path (returning early, never reaching this
     case). Queue/steer submission while a turn
-    runs — see the keys section below; `updateSuggest()` calls `sg.UpdateAt(ed.Text(), ed.CursorOffset(), argCandidates,
-    fileCandidates)`; `fileCandidates` roots: explicit runtime workspace (`Tctx.WorkspaceExplicit`) first, then
+    runs — see the keys section below; `updateSuggest()` calls
+    `sg.UpdateArgs(ed.Text(), ed.CursorOffset(), a.argCandidates, a.fileCandidates)` (`Update`/`UpdateAt` are
+    kept as `[]string` wrappers over `UpdateArgs`); `ArgItem{Value, Label, Desc}` is an argument candidate
+    (Label in the popup, Desc the description); `argCandidates(cmd)`: `/use` → primary-role sessions from
+    `ListSessions` as `id — title` with description `role · updated · links` (same as `sessionItem`),
+    `/knowledge` → notes as `id — title` with description built from non-empty parts (`tags`, `updated`)
+    joined with ` · ` — when a note has no tags the description starts with `updated` and has no leading
+    separator; the argument popup filters over both value
+    and label, applies `/cmd value ` (trailing space) and is hidden when the typed argument exactly matches a
+    candidate (trimmed, case-insensitive — Enter then executes the command);
+    `fileCandidates` roots: explicit runtime workspace (`Tctx.WorkspaceExplicit`) first, then
     the session's `EffectiveWorkspaces` (each root `filepath.Clean(strings.TrimSpace(d))`, empty/`"."` dropped,
     dedup exact + `EqualFold` on Windows); if there are no roots —
     `rt.Workspace`, and if that is empty — `rt.RootDir`; `filepath.WalkDir` skips `.git`/`node_modules` dirs
@@ -1077,11 +1086,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   - Mode selection: fullscreen when stdin and stdout are a real terminal and neither `--line` nor
     `ARES_TUI=line` is set (`ARES_TUI=full|auto` accepted); otherwise the line-based mode (pipes, files, NUL,
     tests). Line mode colors only on a real TTY without `NO_COLOR`.
-  - Fullscreen mode: alt-screen + raw mode + bracketed paste, header (`АРЭС v<version> · provider/model ·
-    workspace · session`), transcript viewport (PgUp/PgDn, follow-tail, prompt panel sticky to the bottom),
+  - Fullscreen mode: alt-screen + raw mode + bracketed paste, header template (`tui.fs.header`:
+    `ARES %s · provider/model · workspace: %s · session: %s` / RU `АРЭС %s · …`), where the version comes
+    from `displayVersion(buildinfo.Version)`: trimmed; empty → `dev`; starts with a digit → `v` + value;
+    starts with `v`/`V` → as-is (no double `v`), so a release build shows `ARES v0.0.0.23` and an untagged
+    build `ARES dev`; transcript viewport (PgUp/PgDn, follow-tail, prompt panel sticky to the bottom),
     slash-command suggestion popup above the editor (prefix + fuzzy subsequence, up to 8 rows with scroll,
     Enter/Tab accept — Enter with an open popup applies the suggestion instead of sending), argument hints
-    (session ids for `/use` from storage, otherwise the command usage line), 6-line-max multiline editor
+    (sessions for `/use` and notes for `/knowledge` as `ArgItem` labels/descriptions, otherwise the command
+    usage line), 6-line-max multiline editor
     (1..6 rows, inner scroll, horizontal shift, inverse cursor, visible height additionally capped by the
     terminal: `SetMaxRows(clamp(h−6, 1, 6))`), footer with key hints/command description and the last action
     status, spinner line while a turn runs. The terminal size is cached and polled at most every 400 ms
@@ -1110,6 +1123,42 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     Ctrl+G opens the current editor text in the external editor (`$VISUAL` else `$EDITOR`, temp
     `ares-msg-*.md`, terminal Leave/Enter around it, `sanitizeInput` + cursor at end on return); while a
     turn/shell runs it shows `tui.fs.busy`; dialogs capture Ctrl+G before this path.
+    Session lifecycle: `createActiveSession(rt, lang)` creates a primary-role session with the localized
+    `tui.session.defaultTitle` and links `rt.Workspace` via `SetSessionWorkspaces`; `ensureSession()` creates
+    it if `current == nil` and sets `autoTitle = true`; `runFullscreen` ensures an active session at startup
+    — without `--resume` before the first draw, with `--resume` deferred: the startup session is created only
+    after the resume picker closes without a chosen session (choosing an existing session creates no extra
+    "New session"; cancelling the picker calls `ensureSession()` and creates a fresh active session) — and
+    `startTurnWith` calls `ensureSession()` before `PrepareRun`, so `/name`, `/session`, `/clone`, `/tree`,
+    `/project`, `/workspace`, `/task`, `/export`, `/compact`, `/copy` work before the first message;
+    `resetSession()` (`/new`, after the fullscreen confirm) clears `current`/`autoTitle`, calls
+    `clearTranscript()` (blocks, cached lines, stream index, scroll), `ensureSession()` and prints
+    `tui.session.newInfo`; `clearTranscript` + `loadSessionTranscript(sessionID)` rebuild the fullscreen
+    transcript from `Storage.GetMessages` (user/assistant/tool blocks, empty content skipped) on `useSession`
+    (`/use`, `/sessions` pick), `/resume` → Use session, `/fork`, `/clone`, `/import` (all set
+    `autoTitle = false`; `/fork`/`/clone` switch before reloading; the next message goes to the new active
+    session); `/name` clears `autoTitle` in both `menu.go` (fullscreen, `AddSessionInfo`) and `tui.go` (line
+    mode), as do explicit switches; in `startTurnWith`, when `autoTitle` is true and the session had no task
+    yet, the auto-created session is renamed to the first task title (`RenameSession`, `autoTitle = false`
+    afterwards); the empty `/clone`/`/fork` check counts MESSAGE entries only — `sessionHasMessages(store,
+    id)` scans `GetBranchEntries` for an entry with `Kind == "message"`; metadata entries (`/name`
+    `session_info`, `/model` `model_change`, `/thinking` `thinking_level_change`) on an otherwise empty
+    session do not count, and the localized `tui.clone.empty`/`tui.fork.empty` is shown (fullscreen; line
+    mode checks `/clone` with the same `sessionHasMessages` helper). Line mode (`tui.go`): `runLine` prints
+    the welcome line, the update offer and the `--resume` session list, then calls `createActiveSession` and
+    immediately prints `tui.session.startLine` (`session: <id> - <title>`), keeping a local
+    `current`/`autoTitle`; `/new` creates a fresh active session
+    (`autoTitle = true`) and prints `tui.session.newInfo`; `/use`, `/import`, `/clone`, `/name` set
+    `autoTitle = false`; `/clone` on a session without message entries prints the localized
+    `tui.clone.empty` error; the first message of an auto-titled session renames it from the first task
+    title. Tests: `internal/interfaces/tui/session_lifecycle_test.go`
+    (`TestDisplayVersionAndHeader`, `TestFullscreenHeaderVersionE2E`, `TestFullscreenStartupActiveSession`,
+    `TestCloneForkEmptyLocalized`, `TestFullscreenAutoTitleAndExplicitName`,
+    `TestFullscreenNewCreatesActiveSession`, `TestFSResetSessionClearsTranscript`, `TestSuggestArgItems`,
+    `TestFullscreenUsePopupAndTranscriptReload`, `TestTranscriptReloadOnUseCloneImport`,
+    `TestFullscreenUseSuggestionAccept`, `TestLineModeSessionLifecycle`, `TestLineModeAutoTitleFirstMessage`,
+    `TestLineModeEmptyCloneLocalizedRussian`, `TestAllBuiltinCommandsImplemented` — every built-in command is
+    handled in both modes, no stubs).
   - Input while a turn runs (fullscreen): input is not blocked once the agent turn starts (`runQueue` — an
     `agent.MessageQueue` — is non-nil; during `/compact` the turn has no queue and submit shows the busy
     status). `queue` mode (default) appends the text to `pendingQueue` (user block shown immediately) and

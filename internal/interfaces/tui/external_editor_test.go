@@ -366,7 +366,7 @@ func TestFullscreenExternalEditorNoReadWhileEditing(t *testing.T) {
 			Terminal:   tr, Theme: "mono", TUI: "full",
 		})
 	}()
-	waitOutput(t, tr, "ARES v", 3*time.Second)
+	waitOutput(t, tr, "ARES dev", 3*time.Second)
 
 	r.push(0x07) // Ctrl+G
 	waitOutput(t, tr, seqAltScreenOff, 3*time.Second)

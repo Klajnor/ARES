@@ -666,7 +666,7 @@ func TestFrameFitsSmallTerminal(t *testing.T) {
 			}
 		}
 		joined := strings.Join(stripAll(frame), "\n")
-		if !strings.Contains(joined, "ARES v") {
+		if !strings.Contains(joined, "ARES dev") {
 			t.Errorf("h=%d: кадр без шапки:\n%s", h, joined)
 		}
 		// Футер — последняя строка кадра: он не обрезан по высоте.
@@ -697,7 +697,7 @@ func startFullscreen(t *testing.T, root, ws string, env map[string]string, w, h 
 			Terminal:   tr, Theme: "mono", TUI: "full",
 		})
 	}()
-	waitOutput(t, tr, "ARES v", 3*time.Second)
+	waitOutput(t, tr, "ARES dev", 3*time.Second)
 	return tr, pw, codeCh, errOut
 }
 
@@ -742,9 +742,10 @@ func TestFullscreenSessionsDialog(t *testing.T) {
 	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
 	waitOutput(t, tr, newer.ID, 3*time.Second)
 	waitOutput(t, tr, older.ID, 3*time.Second)
-	// Вниз — вторая сессия списка (список отсортирован по updated_at по убыванию).
+	// Список отсортирован по updated_at по убыванию: стартовая сессия, newer, older.
 	feed(t, pw, "\x1b[B")
-	waitOutput(t, tr, "2/2", 3*time.Second)
+	feed(t, pw, "\x1b[B")
+	waitOutput(t, tr, "3/3", 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+older.ID+" — alpha", 3*time.Second)
 	// После выбора диалог закрыт: /quit выполняется.
@@ -775,6 +776,9 @@ func TestFullscreenUseDialog(t *testing.T) {
 	if strings.Contains(out, "child-task") {
 		t.Error("в списке /use оказалась сессия не основной роли")
 	}
+	// Первая в списке — стартовая сессия (новее), вторая — main.
+	feed(t, pw, "\x1b[B")
+	waitOutput(t, tr, "2/2", 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+main.ID+" — main-one", 3*time.Second)
 	feed(t, pw, "/quit\r")
@@ -874,7 +878,7 @@ func TestFullscreenNewSessionConfirm(t *testing.T) {
 	feed(t, pw, "/new\r")
 	waitOutput(t, tr, "Start a new session?", 3*time.Second)
 	feed(t, pw, "y")
-	waitOutput(t, tr, "(new session", 3*time.Second)
+	waitOutput(t, tr, "new session: ", 3*time.Second)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 }

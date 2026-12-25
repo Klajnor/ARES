@@ -156,6 +156,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 	templates := loadTemplates(rt)
 
 	var current *storage.Session
+	autoTitle := false
 	printWelcome := func() {
 		sessionLabel := tr("tui.noSession")
 		if current != nil {
@@ -203,6 +204,16 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 	}
 	if resume {
 		printResume()
+	}
+	// Активная сессия создаётся сразу при старте (после списка --resume) — до
+	// первого сообщения, чтобы /session, /name, /clone и другие команды
+	// работали сразу; приветствие показывает её id.
+	if s, err := createActiveSession(rt, lang); err != nil {
+		fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+	} else {
+		current = s
+		autoTitle = true
+		fmt.Fprintln(out, tr("tui.session.startLine", cleanSingleLine(s.ID), cleanSingleLine(s.Title)))
 	}
 	sawError := false
 	emit := func(event agent.AgentEvent) {
@@ -270,8 +281,14 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						fmt.Fprintln(out, strings.Join(tplLines, "\n"))
 					}
 				case "new":
-					current = nil
-					fmt.Fprintln(out, tr("tui.noSession"))
+					s, err := createActiveSession(rt, lang)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					current = s
+					autoTitle = true
+					fmt.Fprintln(out, tr("tui.session.newInfo", cleanSingleLine(s.ID), cleanSingleLine(s.Title)))
 				case "sessions":
 					var sessions []storage.Session
 					var err error
@@ -314,6 +331,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						continue
 					}
 					current = found
+					autoTitle = false
 					fmt.Fprintln(out, tr("tui.sessionLoaded", cleanSingleLine(found.ID), cleanSingleLine(found.Title)))
 				case "resume":
 					printResume()
@@ -573,6 +591,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					} else {
 						current.Title = title
 					}
+					autoTitle = false
 					fmt.Fprintln(out, tr("tui.name.renamed", cleanSingleLine(current.Title)))
 				case "export":
 					if current == nil {
@@ -594,6 +613,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					}
 					if imported != nil {
 						current = imported
+						autoTitle = false
 					}
 					fmt.Fprintln(out, text)
 				case "copy":
@@ -625,12 +645,22 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						fmt.Fprintln(out, tr("tui.clone.noSession"))
 						continue
 					}
+					hasMessages, err := sessionHasMessages(rt.Storage, current.ID)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					if !hasMessages {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.clone.empty")))
+						continue
+					}
 					cloned, err := rt.Storage.CloneSession(current.ID, "")
 					if err != nil {
 						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
 						continue
 					}
 					current = cloned
+					autoTitle = false
 					fmt.Fprintln(out, tr("tui.sessionCloned", cleanSingleLine(cloned.ID), cleanSingleLine(cloned.Title)))
 				case "compact":
 					if current == nil {
@@ -676,6 +706,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 				if current != nil {
 					sessionID = current.ID
 				}
+				hadTask := current != nil && strings.TrimSpace(current.TaskID) != ""
 				prep, err := rt.PrepareRun(sessionID, trimmed, "manual", "", "", nil)
 				if err != nil {
 					fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
@@ -686,6 +717,19 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					fmt.Fprintln(out, paint(tr("tui.sessionCreated", prep.Session.ID, prep.Session.Title, prep.Task.ID), ansiGreen, color))
 				} else {
 					current = prep.Session
+				}
+				// Автосозданная сессия получает название из первой задачи (первого сообщения).
+				if autoTitle {
+					if !hadTask && prep.Task != nil {
+						if title := strings.TrimSpace(prep.Task.Title); title != "" {
+							if renameErr := rt.Storage.RenameSession(prep.Session.ID, title); renameErr != nil {
+								fmt.Fprintln(out, tr("tui.error", security.Redact(renameErr.Error())))
+							} else {
+								current.Title = title
+							}
+						}
+					}
+					autoTitle = false
 				}
 				fmt.Fprintln(out, paint(tr("tui.thinking"), ansiDim, color))
 				system, err := rt.NewAgentSystem(emit)

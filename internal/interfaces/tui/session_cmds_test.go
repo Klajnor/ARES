@@ -277,13 +277,13 @@ func TestResumeRenameAndDelete(t *testing.T) {
 		t.Errorf("статус = %q", a.status)
 	}
 
-	// Удаление текущей сессии сбрасывает её.
+	// Удаление текущей сессии заменяет её новой активной.
 	a.runCommand(Command{Name: "resume"})
 	pickValue(t, a, main.ID)
 	pickValue(t, a, "delete")
 	a.handleKey(kRune('y'))
-	if a.current != nil {
-		t.Errorf("a.current не сброшен: %+v", a.current)
+	if a.current == nil || a.current.ID == main.ID {
+		t.Errorf("a.current не переключён на новую сессию: %+v", a.current)
 	}
 	if got, _ := store.GetSession(main.ID); got != nil {
 		t.Errorf("текущая сессия не удалена: %+v", got)
@@ -310,11 +310,11 @@ func TestResumeDeleteParentResetsChildCurrent(t *testing.T) {
 	pickValue(t, a, parent.ID)
 	pickValue(t, a, "delete")
 	a.handleKey(kRune('y'))
-	if a.current != nil {
-		t.Errorf("a.current не сброшен после каскадного удаления: %+v", a.current)
+	if a.current == nil || a.current.ID == parent.ID || a.current.ID == child.ID {
+		t.Errorf("a.current не переключён на новую сессию после каскадного удаления: %+v", a.current)
 	}
-	if got, _ := store.GetSession(child.ID); got != nil {
-		t.Errorf("дочерняя сессия не удалена: %+v", got)
+	if got, err := store.GetSession(child.ID); err != nil || got != nil {
+		t.Errorf("дочерняя сессия не удалена: %+v err=%v", got, err)
 	}
 	if got, _ := store.GetSession(parent.ID); got != nil {
 		t.Errorf("родительская сессия не удалена: %+v", got)
@@ -576,13 +576,14 @@ func TestLineModeSanitizesImportedText(t *testing.T) {
 			t.Errorf("вывод содержит управляющий символ %U:\n%q", bad, text)
 		}
 	}
-	for _, want := range []string{"EVIL", "RED", "CTRL", "end", "Imported session:", "Sessions (1):", "title: ", "Session title: ", "Session renamed: ", "New"} {
+	for _, want := range []string{"EVIL", "RED", "CTRL", "end", "Imported session:", "Sessions (2):", "title: ", "Session title: ", "Session renamed: ", "New"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("вывод без %q:\n%s", want, text)
 		}
 	}
-	if sessions, _ := storage.New(dataDir).ListSessions(); len(sessions) != 1 {
-		t.Errorf("sessions = %d, want 1", len(sessions))
+	// стартовая сессия + импортированная
+	if sessions, _ := storage.New(dataDir).ListSessions(); len(sessions) != 2 {
+		t.Errorf("sessions = %d, want 2", len(sessions))
 	}
 
 	// FormatSessions чистит и заголовок, и роль.
@@ -661,7 +662,9 @@ func TestFullscreenResumeDialog(t *testing.T) {
 	waitOutput(t, tr, "╭─ Resume session", 3*time.Second)
 	waitOutput(t, tr, older.ID, 3*time.Second)
 	waitOutput(t, tr, newer.ID, 3*time.Second)
-	// Список отсортирован по updated_at по убыванию: первая — newer.
+	// Список отсортирован по updated_at по убыванию: стартовая сессия, newer, older.
+	feed(t, pw, "\x1b[B")
+	waitOutput(t, tr, "2/3", 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Session: newer ("+newer.ID+")", 3*time.Second)
 	waitOutput(t, tr, "Use session", 3*time.Second)
