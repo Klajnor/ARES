@@ -481,7 +481,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		}
 		found := ""
 		for _, sess := range sessions {
-			if sess.Role == rt.Primary {
+			if rt.Roles.IsPrimaryRole(sess.Role) {
 				found = sess.ID
 				break
 			}
@@ -528,7 +528,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		if src == nil {
 			return failRole(t("cli.error.sessionNotFound", forkID))
 		}
-		if src.Role != rt.Primary {
+		if !rt.Roles.IsPrimaryRole(src.Role) {
 			return failRole(t("cli.error.sessionRole", src.ID, src.Role, rt.Primary))
 		}
 		branch, err := rt.Storage.GetBranchEntries(forkID)
@@ -568,11 +568,29 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		input = prep.Input
 	}
 
+	runRole := agent.RoleName(session.Role)
+	if runRole == "" {
+		runRole = primaryRoleName
+	}
+	// --model/--provider и --tools должны действовать на фактически исполняемую роль сессии.
+	runRoleCfg := rt.Roles.Role(string(runRole))
+	if modelFlag != "" || providerFlag != "" {
+		if err := applyPrimaryOverrides(runRoleCfg, modelFlag, providerFlag); err != nil {
+			return failRole(security.Redact(err.Error()))
+		}
+	}
+	if err := rt.RestrictRoleTools(string(runRole)); err != nil {
+		return failRole(security.Redact(err.Error()))
+	}
+	bannerRole := runRoleCfg
+	if bannerRole == nil {
+		bannerRole = primaryRole
+	}
 	eventHandler := printEvent
 	sawPrimaryError := false
 	if jsonMode {
 		eventHandler = func(event agent.AgentEvent) {
-			if event.Type == agent.EventError && event.Role == primaryRoleName {
+			if event.Type == agent.EventError && event.Role == runRole {
 				sawPrimaryError = true
 			}
 			writeJSONLine(nil, os.Stdout, event)
@@ -597,11 +615,11 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 			modelParts = append(modelParts, fmt.Sprintf("%s=%s", name, rt.Roles.Role(name).Model))
 		}
 		fmt.Printf(t("cli.banner")+"\n",
-			displayID, displayTitle, rt.Primary, primaryRole.Provider, primaryRole.Model, rt.Workspace, strings.Join(modelParts, ", "),
+			displayID, displayTitle, session.Role, bannerRole.Provider, bannerRole.Model, rt.Workspace, strings.Join(modelParts, ", "),
 		)
 	}
 
-	outcome, err := system.Run(context.Background(), primaryRoleName, input, agent.RunOptions{SessionID: session.ID, Ephemeral: noSessionFlag, Images: images})
+	outcome, err := system.Run(context.Background(), runRole, input, agent.RunOptions{SessionID: session.ID, Ephemeral: noSessionFlag, Images: images})
 	if !jsonMode && !noSessionFlag && err == nil && outcome != nil {
 		if stats, statsErr := rt.Storage.UsageStats(session.ID); statsErr == nil {
 			fmt.Println(formatUsageSummary(stats))
@@ -613,7 +631,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		if jsonMode && !sawPrimaryError {
 			// Единая схема ошибки — как у agent.AgentEvent; если цикл уже испустил
 			// ошибку primary-роли, дубликат не пишем.
-			emitJSONError(primaryRoleName, msg)
+			emitJSONError(runRole, msg)
 		}
 		return 1
 	}
@@ -977,6 +995,8 @@ func runRoles(args []string, rootDir, settingsDir string) int {
 // rolesView — представление роли для `ares roles --json` (без секретов: ключи не выводятся).
 type rolesView struct {
 	Description        string   `json:"description,omitempty"`
+	Mode               string   `json:"mode,omitempty"`
+	Hidden             bool     `json:"hidden,omitempty"`
 	Provider           string   `json:"provider"`
 	Model              string   `json:"model"`
 	BaseURL            string   `json:"base_url"`
@@ -1019,6 +1039,8 @@ func rolesJSON(rc *roles.Config) string {
 		}
 		doc.Roles[name] = rolesView{
 			Description:        r.Description,
+			Mode:               r.Mode,
+			Hidden:             r.Hidden,
 			Provider:           r.Provider,
 			Model:              r.Model,
 			BaseURL:            security.MaskURL(r.BaseURL),
@@ -1074,7 +1096,11 @@ func rolesText(rc *roles.Config, allTools []tools.Tool) string {
 		if effort == "" {
 			effort = tr("roles.none")
 		}
-		lines = append(lines, tr("roles.providerLine", r.Provider, effort))
+		mode := r.Mode
+		if mode == "" {
+			mode = tr("roles.none")
+		}
+		lines = append(lines, tr("roles.providerLine", mode, r.Provider, effort))
 		toolsText := strings.Join(r.Tools, ", ")
 		if r.ToolsWildcard {
 			toolsText = "*"

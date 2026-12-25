@@ -2,13 +2,17 @@
 
 Навигация: [Оглавление документации](../README.md) · [TUI](tui.md) · [CLI и RPC](cli-rpc.md) · [Веб-интерфейс](web.md) · [Сессии](sessions.md) · [Самообновление](evolution.md)
 
-- **Роли и оркестрация**: `orchestrator` планирует и делегирует через `delegate`, `worker` и
-  `worker-very-smart` правят код/файлы и запускают проверки, `reviewer` проверяет и принимает работу.
-  У субагентов чистый контекст, своя сессия, своя модель/провайдер и свой лимит шагов.
-- **Настраиваемые роли**: `roles.json` (пример — `roles.example.json`) переопределяет тулы, промпты,
-  модели, провайдеров, reasoning effort, `llm_timeout`, `can_delegate`/`delegate_to`, `max_delegation_depth`,
-  `max_steps`, `primary`; поддерживаются новые роли и `replace_defaults`. `ares roles [--json]` показывает
-  итоговый `llm_timeout` роли.
+- **Агенты и оркестрация**: встроенные агенты — основные `orchestrator_smart` (по умолчанию: планирует,
+  делегирует и эскалирует на `worker-very-smart`), `orchestrator` (простой: делегирует только
+  `worker`/`reviewer`), `build` (агент разработки: правит файлы, запускает проверки), `plan` (планировщик
+  только для чтения: составляет план, никогда не меняет файлы/настройки), плюс субагенты `worker`,
+  `reviewer`, `worker-very-smart`. У субагентов чистый контекст, своя сессия, своя модель/провайдер и свой
+  лимит шагов.
+- **Настраиваемые агенты**: `agents.json` (современный формат; схема ниже) задаёт карту агентов, агента по
+  умолчанию, `model`/`thinking` на агента (`"пресет/модель#effort"` или объект), промпты, тулы,
+  делегирование и `hidden`/`disabled`; legacy `roles.json` (пример — `roles.example.json`) по-прежнему
+  работает — переопределение полей, новые роли и `replace_defaults`, когда `agents.json` отсутствует.
+  `ares roles [--json]` показывает итоговые режим, `llm_timeout`, модель и effort агента.
 - **Провайдеры LLM**: OpenAI-совместимый API (`openai`: DeepSeek, OpenAI, Ollama, другой URL) и
   Anthropic Messages API (`anthropic`). Пресеты TUI: DeepSeek, OpenAI, Anthropic, OpenRouter,
   Google Gemini (OpenAI-совместимый endpoint), Groq, Mistral, xAI (Grok), OpenCode Go, Ollama, LM Studio и
@@ -230,7 +234,8 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
 `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
 `ARES_HOME`, `ARES_DATA_DIR` (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),
-`ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
+`ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_AGENTS_FILE` (путь к `agents.json`; обязан существовать;
+относительный — от каталога настроек), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
 `ARES_PORT`, `ARES_HOST`, `ARES_TUI` (`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`),
 `ARES_QUEUE_MODE` (`queue`|`steer`, по умолчанию `queue`; хранится в `ares.db`, переключается Ctrl+Enter в TUI),
 `ARES_TOOL_EXECUTION` (`parallel` по умолчанию | `sequential`; неизвестное → `parallel`),
@@ -309,13 +314,98 @@ required»), если у workspace нет активной подписки Go; 
 моделей (Global region / training opt-in — задаются в Console). Эндпоинт usage/лимитов:
 `https://opencode.ai/inference/go/v1/usage` (АРЭС его не использует).
 
-### Роли (`roles.json`)
+### Агенты (`agents.json`)
+Ищется `ARES_AGENTS_FILE` (обязан существовать; относительный путь — от каталога настроек) →
+`<каталог настроек>/agents.json` → `<ARES_DATA_DIR>/agents.json`; без файла — встроенные агенты плюс
+legacy `roles.json` (см. ниже). Файл — строгий JSON: неизвестные поля отклоняются.
+
+Верхний уровень: `default_agent` (по умолчанию `orchestrator_smart`; основной агент новых сессий и
+CLI-прогонов) и `agents` — карта `id → агент`. Поля агента:
+
+| поле | значение |
+|------|----------|
+| `description` | человекочитаемое описание |
+| `mode` | `primary` \| `subagent` \| `all` (для нового кастомного по умолчанию `primary`) |
+| `model` | строка `"пресетID/модельID#effort"` (или просто `"модельID"`), объект `{"preset", "model", "thinking"}` или `null` |
+| `thinking` | `minimal`\|`low`\|`medium`\|`high`\|`xhigh`\|`max`; важнее `#effort` из `model` |
+| `system` | системный промпт (обязателен, непустой, для нового кастомного агента) |
+| `tools` | `"*"` или список имён тулов (обязателен для нового кастомного; `delegate` здесь запрещён) |
+| `can_delegate` | разрешить тул `delegate` |
+| `delegate_to` | список id агентов; `[]` = никому; по умолчанию для делегирующего кастомного — все остальные не-скрытые агенты с режимом `subagent`/`all` |
+| `max_steps` (алиас `steps`) | лимит шагов агента |
+| `provider` | `openai` \| `anthropic` |
+| `base_url` | явный endpoint |
+| `api_key_env` | имя env-переменной для ключа агента |
+| `hidden` | скрыт из пикеров/списков субагентов и списков делегирования по умолчанию, но запускаем и делегируем по явному имени |
+| `disabled` | `true` удаляет агента (встроенного или кастомного) из конфигурации |
+
+Разрешение модели: `пресетID` ищется через `providers.Load(settingsDir)` (встроенные пресеты +
+`models.json`, без учёта регистра) и даёт API, base URL и модель пресета; `#effort` задаёт reasoning
+effort (`minimal|low|medium|high|xhigh|max`); явный `thinking` важнее `#effort`; явные
+`provider`/`base_url` перекрывают значения пресета — явный `provider` без `base_url` сбрасывает
+base URL из пресета, чтобы применился дефолт провайдера (например, `model: "opencode-go/kimi-k3"` +
+`provider: "anthropic"` → `https://api.anthropic.com`), если только legacy `roles.json` не задаёт
+`base_url` (а `agents.json` не задал его явно): тогда применяется legacy `base_url` вместо дефолта
+провайдера; явный `base_url` всё равно важнее; модель без `/` используется как имя модели с
+дефолтами; неизвестный пресет или недопустимый effort — локализованная ошибка.
+
+Слияние и приоритет: env-переопределения роли `ARES_<ROLE>_*` (верхний регистр: буквы/цифры сохраняются,
+остальные символы → `_`; `worker-very-smart` → `VERY_SMART`, `orchestrator_smart` → `ORCHESTRATOR_SMART`,
+кастомный агент `foo` → `ARES_FOO_MODEL`/`_BASE_URL`/`_API_KEY`/`_PROVIDER`/`_REASONING_EFFORT`/`_LLM_TIMEOUT`)
+> `agents.json` > legacy `roles.json` > встроенные дефолты (по полям: `roles.json` может переопределять
+любого существующего агента — встроенного или кастомного из `agents.json` — но только поля, которые
+`agents.json` явно не задавал; env важнее обоих). При наличии `agents.json` набор агентов — встроенные +
+записи из `agents.json`; `disabled: true` удаляет агента; `roles.json` не добавляет новых агентов,
+`replace_defaults` игнорируется. Без `agents.json` сохраняется прежняя семантика `roles.json`.
+
+Валидация: новому кастомному агенту нужны непустые `system` и `tools`; id — без пробелов и `/`;
+`default_agent` должен существовать, не быть disabled/hidden и иметь режим `primary` или `all`; каждая цель
+`delegate_to` должна существовать, не быть disabled и иметь режим `subagent` или `all` (агента только с
+`primary` нельзя делегировать; агента только с `subagent` нельзя сделать основным по умолчанию); тулы
+проверяются по доступным (имена `mcp_*` допускаются; `delegate` в `tools` запрещён). `PrimaryAgents()`
+возвращает упорядоченный список не-скрытых агентов `primary`/`all` (для пикеров агентов). Скрытые (`hidden`)
+агенты исключаются из пикеров и списков делегирования по умолчанию, но к ним можно делегировать по имени.
+
+Примеры:
+
+```json
+{
+  "default_agent": "orchestrator_smart",
+  "agents": {
+    "worker": { "model": "opencode-go/kimi-k3#high" },
+    "plan": { "disabled": true },
+    "researcher": {
+      "description": "Read-only researcher",
+      "mode": "subagent",
+      "model": { "preset": "deepseek", "model": "deepseek-chat", "thinking": "medium" },
+      "system": "You research the codebase and report findings.",
+      "tools": ["workspace_read", "workspace_list", "knowledge_search", "knowledge_read", "knowledge_list"]
+    }
+  }
+}
+```
+
+Основной по умолчанию — `orchestrator_smart`. Primary-capable сессии: сессия, чья сохранённая роль
+существует и имеет режим `primary` или `all` (включая скрытого primary-capable агента и legacy
+`orchestrator`), может продолжаться, форкаться и открываться/переключаться (CLI `--continue`/`--fork`/
+`--session`, RPC, TUI `/sessions`, веб `POST /api/sessions/{id}/messages`) и выполняется под своей
+сохранённой ролью с конфигом, моделью и промптом этого агента; роли только с режимом `subagent`
+отклоняются. `--continue` выбирает последнюю primary-capable сессию. Существующие сессии с ролью
+`orchestrator` продолжают работать как простой оркестратор; роль по умолчанию в хранилище/импорте
+`orchestrator` остаётся допустимым primary-capable агентом. Новые сессии используют `orchestrator_smart`,
+если только его не переопределяют `default_agent` (или legacy `primary`).
+
+### Legacy-роли (`roles.json`)
 Ищется `ARES_ROLES_FILE` (обязан существовать; относительный путь — от каталога настроек), затем
 `<каталог настроек>/roles.json`, затем `<ARES_DATA_DIR>/roles.json`. Без файла — встроенные роли. Поля роли:
-`description`, `provider`, `model`, `base_url`, `api_key_env`, `reasoning_effort` (`minimal|low|medium|high|xhigh|max` или пусто), `llm_timeout` (секунды,
-положительное целое), `system_prompt`, `tools` (список имён или `"*"`), `can_delegate`, `delegate_to` (`[]` = никому), `max_steps`;
-верхний уровень: `primary`, `max_delegation_depth` (default 1), `replace_defaults`. Роли из файла
-мерджатся со встроенными; новая роль требует `system_prompt` и `tools`. Пример — `roles.example.json`.
+`description`, `provider`, `model` (обычное имя модели, без разрешения пресетов), `base_url`,
+`api_key_env`, `reasoning_effort` (`minimal|low|medium|high|xhigh|max` или пусто), `llm_timeout` (секунды,
+положительное целое), `system_prompt`, `tools` (список имён или `"*"`), `can_delegate`, `delegate_to`
+(`[]` = никому), `max_steps`, `mode`, `hidden`; верхний уровень: `primary`, `max_delegation_depth`
+(default 1), `replace_defaults`. Без `agents.json` роли из файла мерджатся со встроенными и новая роль
+требует `system_prompt` и `tools`; при наличии `agents.json` переопределяются только поля существующих
+агентов (встроенных и кастомных из `agents.json`), которые `agents.json` явно не задавал. Пример —
+`roles.example.json`.
 
 ### Свои провайдеры и модели (`models.json`)
 Необязательный файл `<каталог настроек>/models.json` (обычно `~/.ares/models.json`; каталог настроек

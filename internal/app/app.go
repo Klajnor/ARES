@@ -581,16 +581,12 @@ func normalizeToolFilter(raw []string) []string {
 	return out
 }
 
-// applyToolFilter ограничивает набор инструментов primary-роли (--tools): только перечисленные
+// applyToolFilter ограничивает набор инструментов роли (--tools): только перечисленные
 // имена в заданном порядке; delegate доступен, только если указан в списке. Имена mcp_*
-// не проверяются (сервер может быть недоступен). Остальные роли не меняются.
-func applyToolFilter(rolesCfg *roles.Config, filter, available []string, lang string) error {
-	if len(filter) == 0 || rolesCfg == nil {
+// не проверяются (сервер может быть недоступен).
+func applyToolFilterTo(rc *roles.RoleConfig, filter, available []string, lang string) error {
+	if len(filter) == 0 || rc == nil {
 		return nil
-	}
-	primary := rolesCfg.PrimaryRole()
-	if primary == nil {
-		return errors.New(i18n.T(lang, "app.tools.unknown", filter[0]))
 	}
 	known := map[string]bool{roles.DelegateToolName: true}
 	for _, name := range available {
@@ -608,11 +604,40 @@ func applyToolFilter(rolesCfg *roles.Config, filter, available []string, lang st
 		}
 		allowed = append(allowed, name)
 	}
-	primary.ToolsWildcard = false
-	primary.Tools = allowed
-	primary.ToolsRestricted = true
-	primary.CanDelegate = delegate
+	rc.ToolsWildcard = false
+	rc.Tools = allowed
+	rc.ToolsRestricted = true
+	rc.CanDelegate = delegate
 	return nil
+}
+
+// applyToolFilter ограничивает набор инструментов primary-роли (--tools).
+func applyToolFilter(rolesCfg *roles.Config, filter, available []string, lang string) error {
+	if len(filter) == 0 || rolesCfg == nil {
+		return nil
+	}
+	primary := rolesCfg.PrimaryRole()
+	if primary == nil {
+		return errors.New(i18n.T(lang, "app.tools.unknown", filter[0]))
+	}
+	return applyToolFilterTo(primary, filter, available, lang)
+}
+
+// RestrictRoleTools применяет --tools (r.ToolFilter) к указанной роли — нужно, когда
+// сессия выполняется под собственной primary-capable ролью, отличной от rt.Primary.
+func (r *Runtime) RestrictRoleTools(role string) error {
+	if r == nil || len(r.ToolFilter) == 0 || r.Roles == nil {
+		return nil
+	}
+	rc := r.Roles.Role(role)
+	if rc == nil {
+		return nil
+	}
+	lang := i18n.Normalize(r.Config.Lang)
+	if lang == "" {
+		lang = i18n.Lang()
+	}
+	return applyToolFilterTo(rc, r.ToolFilter, roles.ToolNames(r.Tools), lang)
 }
 
 // PersistSettings записывает изменения настроек в SQLite-базу настроек (config.SettingsDBPath(r.SettingsDir))
@@ -871,7 +896,7 @@ func (r *Runtime) PrepareRun(sessionID, text, source, sourceRef, title string, p
 		if found == nil {
 			return nil, errors.New(i18n.T(lang, "cli.error.sessionNotFound", sessionID))
 		}
-		if found.Role != primary {
+		if !r.Roles.IsPrimaryRole(found.Role) {
 			return nil, errors.New(i18n.T(lang, "cli.error.sessionRole", found.ID, found.Role, primary))
 		}
 		session = found

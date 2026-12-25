@@ -2,13 +2,16 @@
 
 Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC](cli-rpc.md) · [Web UI](web.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
 
-- **Roles and orchestration**: `orchestrator` plans and delegates via `delegate`; `worker` and
-  `worker-very-smart` edit code/files and run checks; `reviewer` reviews and accepts work. Subagents get
+- **Agents and orchestration**: built-in agents — primary `orchestrator_smart` (default; plans, delegates and
+  escalates to `worker-very-smart`), `orchestrator` (simple: delegates to `worker`/`reviewer` only), `build`
+  (coding agent: edits files, runs checks), `plan` (read-only planner: produces a plan, never modifies files
+  or settings), plus subagents `worker`, `reviewer`, `worker-very-smart`. Subagents get
   a clean context, their own session, model/provider and step limit.
-- **Configurable roles**: `roles.json` (example — `roles.example.json`) overrides tools, prompts, models,
-  providers, reasoning effort, `llm_timeout`, `can_delegate`/`delegate_to`, `max_delegation_depth`, `max_steps`,
-  `primary`; supports new roles and `replace_defaults`. `ares roles [--json]` shows each role's resolved
-  `llm_timeout`.
+- **Configurable agents**: `agents.json` (the modern format; schema below) configures the agent map, the
+  default agent, per-agent `model`/`thinking` (`"preset/model#effort"` or object), prompts, tools,
+  delegation and `hidden`/`disabled`; legacy `roles.json` (example — `roles.example.json`) still works —
+  field overrides, new roles and `replace_defaults` when no `agents.json` exists. `ares roles [--json]`
+  shows each agent's resolved mode, `llm_timeout`, model and effort.
 - **LLM providers**: OpenAI-compatible API (`openai`: DeepSeek, OpenAI, Ollama, any URL) and Anthropic
   Messages API (`anthropic`). TUI presets: DeepSeek, OpenAI, Anthropic, OpenRouter,
   Google Gemini (OpenAI-compatible endpoint), Groq, Mistral, xAI (Grok), OpenCode Go, Ollama, LM Studio and
@@ -218,7 +221,8 @@ for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARE
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
 `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
-`ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_TUI`
+`ARES_AGENTS_FILE` (path to `agents.json`; must exist; relative to the settings dir), `ARES_ROLES_FILE`,
+`ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_TUI`
 (`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`), `ARES_QUEUE_MODE` (`queue`|`steer`, default
 `queue`; stored in `ares.db`, toggled by Ctrl+Enter in the TUI), `ARES_TOOL_EXECUTION` (`parallel` default
 | `sequential`; unknown → `parallel`), `ARES_STEERING_MODE` / `ARES_FOLLOWUP_MODE` (`one-at-a-time` default
@@ -296,13 +300,96 @@ paid/Go models); workspace privacy/region settings may restrict some models (Glo
 opt-in — set in the Console). Usage/limits endpoint: `https://opencode.ai/inference/go/v1/usage` (not used
 by ARES).
 
-### Roles (`roles.json`)
+### Agents (`agents.json`)
+Lookup: `ARES_AGENTS_FILE` (must exist; a relative path resolves against the settings dir) →
+`<settings dir>/agents.json` → `<ARES_DATA_DIR>/agents.json`; no file → built-in agents, plus legacy
+`roles.json` (see below). The file is strict JSON: unknown fields are rejected.
+
+Top level: `default_agent` (default `orchestrator_smart`; the primary agent for new sessions and CLI runs)
+and `agents` — a map `id → agent`. Agent fields:
+
+| field | meaning |
+|-------|---------|
+| `description` | human-readable description |
+| `mode` | `primary` \| `subagent` \| `all` (default `primary` for a new custom agent) |
+| `model` | string `"presetID/modelID#effort"` (or just `"modelID"`), object `{"preset", "model", "thinking"}`, or `null` |
+| `thinking` | `minimal`\|`low`\|`medium`\|`high`\|`xhigh`\|`max`; overrides `#effort` from `model` |
+| `system` | system prompt (required, non-empty, for a new custom agent) |
+| `tools` | `"*"` or a list of tool names (required for a new custom agent; `delegate` is forbidden here) |
+| `can_delegate` | allow the `delegate` tool |
+| `delegate_to` | list of agent ids; `[]` = nobody; default for a delegating custom agent = all other non-hidden `subagent`/`all` agents |
+| `max_steps` (alias `steps`) | per-agent step limit |
+| `provider` | `openai` \| `anthropic` |
+| `base_url` | explicit endpoint |
+| `api_key_env` | env var name for the agent's key |
+| `hidden` | hidden from pickers/subagent lists and default delegation lists, still runnable and delegable by explicit name |
+| `disabled` | `true` removes the agent (built-in or custom) from the configuration |
+
+Model resolution: `presetID` is looked up via `providers.Load(settingsDir)` (built-in presets +
+`models.json`, case-insensitive) and supplies the preset's API, base URL and model; `#effort` sets the
+reasoning effort (`minimal|low|medium|high|xhigh|max`); an explicit `thinking` wins over `#effort`; explicit
+`provider`/`base_url` override the preset values — an explicit `provider` without `base_url` clears the
+preset-derived base URL so the provider default applies (e.g. `model: "opencode-go/kimi-k3"` +
+`provider: "anthropic"` → `https://api.anthropic.com`), unless legacy `roles.json` supplies `base_url`
+(and `agents.json` did not set it explicitly): then that legacy `base_url` applies instead of the
+provider default; an explicit `base_url` still wins; a model without `/` is used as the model name with
+defaults; an unknown preset or invalid effort is a localized error.
+
+Merge and precedence: per-role env `ARES_<ROLE>_*` (uppercase prefix: letters/digits kept, other characters
+→ `_`; `worker-very-smart` → `VERY_SMART`, `orchestrator_smart` → `ORCHESTRATOR_SMART`, custom agent `foo`
+→ `ARES_FOO_MODEL`/`_BASE_URL`/`_API_KEY`/`_PROVIDER`/`_REASONING_EFFORT`/`_LLM_TIMEOUT`) > `agents.json` >
+legacy `roles.json` > built-in defaults (per field: `roles.json` may override any existing agent — a
+built-in or a custom agent defined in `agents.json` — but only fields not explicitly set in `agents.json`;
+env still wins over both). With `agents.json` present the agent set is built-ins + entries from
+`agents.json`; `disabled: true` removes an agent; `roles.json` cannot add agents, and `replace_defaults` is
+ignored. Without `agents.json` the legacy `roles.json` semantics are preserved.
+
+Validation: a new custom agent needs a non-empty `system` and `tools`; ids must not contain whitespace or
+`/`; `default_agent` must exist, not be disabled or hidden, and have mode `primary` or `all`; every
+`delegate_to` target must exist, not be disabled, and have mode `subagent` or `all` (a `primary`-only agent
+cannot be delegated to; a `subagent`-only agent cannot be the default primary); tools are checked against
+the available tools (`mcp_*` names are tolerated; `delegate` is forbidden in `tools`). `PrimaryAgents()`
+returns the ordered list of non-hidden `primary`/`all` agents (used by agent pickers). `hidden` agents are
+excluded from pickers and default delegation lists but can still be delegated to by name.
+
+Examples:
+
+```json
+{
+  "default_agent": "orchestrator_smart",
+  "agents": {
+    "worker": { "model": "opencode-go/kimi-k3#high" },
+    "plan": { "disabled": true },
+    "researcher": {
+      "description": "Read-only researcher",
+      "mode": "subagent",
+      "model": { "preset": "deepseek", "model": "deepseek-chat", "thinking": "medium" },
+      "system": "You research the codebase and report findings.",
+      "tools": ["workspace_read", "workspace_list", "knowledge_search", "knowledge_read", "knowledge_list"]
+    }
+  }
+}
+```
+
+Default primary is `orchestrator_smart`. Primary-capable sessions: a session whose saved role exists and
+has mode `primary` or `all` (including a hidden primary-capable agent and legacy `orchestrator`) can be
+continued, forked or opened/switched (CLI `--continue`/`--fork`/`--session`, RPC, TUI `/sessions`, web
+`POST /api/sessions/{id}/messages`) and runs under its own saved role with that agent's config, model and
+prompt; subagent-only roles are rejected. `--continue` picks the newest primary-capable session. Existing
+sessions with role `orchestrator` keep running as the simple orchestrator; the storage/import default role
+`orchestrator` remains a valid primary-capable agent. New sessions use `orchestrator_smart` unless
+`default_agent` (or the legacy `primary`) overrides it.
+
+### Legacy roles (`roles.json`)
 Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) → `<settings dir>/roles.json`
-→ `<ARES_DATA_DIR>/roles.json`; no file → built-in defaults. Role fields: `description`, `provider`, `model`,
-`base_url`, `api_key_env`, `reasoning_effort` (`minimal|low|medium|high|xhigh|max` or empty), `llm_timeout` (positive integer seconds), `system_prompt`,
-`tools` (list of names or `"*"`), `can_delegate`, `delegate_to` (`[]` = nobody), `max_steps`; top level: `primary`, `max_delegation_depth`
-(default 1), `replace_defaults`. File roles merge with built-ins; a new role requires `system_prompt` and
-`tools`. Example — `roles.example.json`.
+→ `<ARES_DATA_DIR>/roles.json`; no file → built-in defaults. Role fields: `description`, `provider`, `model`
+(a plain model name, no preset resolution), `base_url`, `api_key_env`, `reasoning_effort`
+(`minimal|low|medium|high|xhigh|max` or empty), `llm_timeout` (positive integer seconds), `system_prompt`,
+`tools` (list of names or `"*"`), `can_delegate`, `delegate_to` (`[]` = nobody), `max_steps`, `mode`,
+`hidden`; top level: `primary`, `max_delegation_depth` (default 1), `replace_defaults`. Without
+`agents.json` file roles merge with built-ins and a new role requires `system_prompt` and `tools`; with
+`agents.json` present only fields of existing agents (built-ins and custom agents from `agents.json`) that
+`agents.json` did not explicitly set are overridden. Example — `roles.example.json`.
 
 ### Custom providers and models (`models.json`)
 The optional `<settings dir>/models.json` file (usually `~/.ares/models.json`; the settings dir is

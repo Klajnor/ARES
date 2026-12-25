@@ -45,7 +45,10 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   id and status), effective projects and effective workspaces. API: `/api/health`, `GET/POST /api/sessions`,
   `GET/PATCH/DELETE /api/sessions/:id`, SSE chat `POST /api/sessions/:id/messages`, `/api/knowledge[/:id]`,
   `/api/projects`, `/api/task?session_id=`. `POST /api/sessions/:id/messages` accepts `{text, images:
-  [{media_type, data}]}`: `images` is optional, `media_type` is `image/png`|`image/jpeg`|`image/gif`|
+  [{media_type, data}]}`: the session's saved role must be primary-capable (`IsPrimaryRole`: the role
+  exists with mode `primary` or `all`; such a session runs under its own saved role), otherwise 400
+  `web.error.sessionRole` (subagent-only roles are rejected); `images` is optional, `media_type` is
+  `image/png`|`image/jpeg`|`image/gif`|
   `image/webp`, `data` is base64 without the `data:` prefix, at most 4 images (`llm.MaxImagesPerMessage`) and
   at most 5 MiB decoded each (`llm.MaxImageBytes`). The body limit for this route is 32 MiB (other routes stay
   at 1 MiB); an oversized body (above 32 MiB) → 413 `web.error.tooLarge`. Validation: more than 4 images →

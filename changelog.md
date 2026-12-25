@@ -5,6 +5,166 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Конфигурация агентов в `agents.json` и встроенные агенты `build`/`plan`/`orchestrator_smart`
+## 2026-12-25 — Agent configuration in `agents.json` and built-in `build`/`plan`/`orchestrator_smart` agents
+
+### Русский
+- **`agents.json`** (`internal/roles/roles.go`, `prompts.go`, `internal/config/roles.go`): поиск —
+  `ARES_AGENTS_FILE` (обязан существовать; относительный путь — от каталога настроек) →
+  `<каталог настроек>/agents.json` → `<ARES_DATA_DIR>/agents.json`; нет файла — встроенные агенты плюс
+  legacy `roles.json`. Строгий JSON (неизвестные поля отклоняются): `default_agent` (по умолчанию
+  `orchestrator_smart`), `agents.<id>`: `description`, `mode` (`primary`|`subagent`|`all`; для нового
+  кастомного по умолчанию `primary`), `model` (строка `"пресет/модель#effort"` или объект
+  `{preset, model, thinking}` или `null`), `thinking` (важнее `#effort`), `system`, `tools` (`"*"` или
+  список), `can_delegate`, `delegate_to`, `max_steps` (алиас `steps`), `provider`, `base_url`,
+  `api_key_env`, `hidden`, `disabled`.
+- **Разрешение модели**: `пресет` ищется через `providers.Load(settingsDir)` (встроенные пресеты +
+  `models.json`) → API/base URL/модель пресета; `#effort` задаёт reasoning effort; явные
+  `thinking`/`provider`/`base_url` перекрывают пресет; модель без `/` — имя модели с дефолтами;
+  неизвестный пресет — локализованная ошибка.
+- **Встроенные агенты** (порядок): `orchestrator_smart` (основной по умолчанию; orchestratorTools;
+  делегирует `worker`/`reviewer`/`worker-very-smart`; прежний промпт с эскалацией), `orchestrator`
+  (основной; orchestratorTools; только `worker`/`reviewer`; простой промпт без `worker-very-smart`,
+  worker ≤ 2 раунда затем отчёт пользователю), `build` (основной; workerTools: запись/проверки/`self_*`/
+  push/merge/trial/`workspace_write`/`knowledge_write`/`task_set_*`; без делегирования; краткий промпт
+  агента-разработчика EN/RU по мотивам build-агентов Pi/OpenCode), `plan` (основной; read-only
+  reviewerTools; без делегирования; промпт: только пошаговый план, никогда не менять файлы/настройки и не
+  запускать state-changing команды), `worker`/`reviewer`/`worker-very-smart` (субагенты, прежние промпты и
+  тулы). `RoleConfig` получил `Mode` и `Hidden`; `PrimaryAgents()` — упорядоченный список не-скрытых
+  `primary`/`all`.
+- **Приоритет и совместимость**: env роли `ARES_<ROLE>_*` (верхний регистр, прочие символы → `_`;
+  `orchestrator_smart` → `ORCHESTRATOR_SMART`, `build` → `BUILD`, `plan` → `PLAN`, `worker-very-smart` →
+  `VERY_SMART`; кастомные — generic) > `agents.json` > legacy `roles.json` > встроенные дефолты. При
+  наличии `agents.json`: набор = встроенные + агенты из файла, `disabled: true` удаляет агента, legacy
+  `roles.json` только переопределяет поля существующих агентов (`replace_defaults` игнорируется). Без
+  `agents.json` семантика `roles.json` (включая `replace_defaults` и новые роли) сохранена.
+- **Валидация**: кастомному агенту нужны непустые `system` + `tools`; id без пробелов и `/`;
+  `default_agent` существует, не disabled/hidden, режим `primary`|`all`; цели `delegate_to` существуют, не
+  disabled, режим `subagent`|`all` (по умолчанию для делегирующего кастомного — все остальные
+  `subagent`/`all`); тулы проверяются по доступным (`mcp_*` допускаются, `delegate` в `tools` запрещён).
+- **CLI**: `ares roles [--json]` показывает `mode` (в тексте строка `mode: … | provider: … |
+  reasoning_effort: …`, в JSON ещё `hidden`), primary по умолчанию `orchestrator_smart`; существующие
+  сессии с ролью `orchestrator` продолжают работать как простой оркестратор; новые сессии используют
+  `orchestrator_smart`, если не переопределены `default_agent`/legacy `primary`.
+- **Атрибуция**: формат/UX конфигурации агентов вдохновлён OpenCode (https://opencode.ai, MIT) — карта
+  `agents.<id>`, `mode`, `provider/model#variant`, системный промпт, `hidden`/`disabled`, `default_agent`,
+  дух `build`/`plan`; код OpenCode не используется, реализация самостоятельная; атрибуция Pi сохранена.
+- **Тесты**: `internal/roles/agents_config_test.go` (13 тестов), `internal/app/agents_config_test.go`
+  (`TestRuntimeAppliesAgentsJSONModelAndEffort`), адаптированные тесты roles/agent/config/cli.
+- **Документация**: `docs/en|ru/config.md`, `docs/en/agent.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `docs/en|ru/cli-rpc.md`, `readme.md`, `AGENTS.md`, `.env.example`.
+- **Пост-ревью**: роли только для чтения `plan` и `reviewer` обрабатываются единообразно и проверяются в
+  коде (`internal/tools/builtin/readonly.go` `isReadOnlyRole`): запрещены `install` у `go_sdk`/
+  `evolution_setup` (`go_sdk.error.readOnly`/`evolution_setup.error.readOnly`), `task_set_projects`/
+  `task_set_status` и `self_branch` create/switch (`current`/`list` разрешены); `shell_exec`/`self_checks`
+  по-прежнему регулируются промптом. Доки и тесты (`go_sdk_test.go`, `evolution_setup_test.go`,
+  `projects_test.go`, `evolution_test.go` — циклы по `reviewer` и `plan`) обновлены.
+- **Пост-ревью 2**: primary-capable сессии — `(*roles.Config).IsPrimaryRole(name)` (роль существует и
+  имеет режим `primary`|`all`; скрытые основные агенты подходят, роли только с `subagent` — нет); все
+  проверки основной сессии принимают сессию любого primary-capable агента и выполняют её под собственной
+  сохранённой ролью: `PrepareRun`/`ares run --session`, `--continue` (последняя primary-capable), `--fork`,
+  RPC, TUI `/sessions` (список/открытие/импорт), веб `POST /api/sessions/{id}/messages`; legacy-сессии с
+  ролью `orchestrator` остаются доступны как простой оркестратор, дефолтная роль импорта `orchestrator` —
+  валидный primary-capable агент. `self_branch` create/switch запрещён в коде для `orchestrator_smart`,
+  `orchestrator`, `plan` и `reviewer` (только `current`/`list`; тексты правил в промптах обновлены).
+  Промпт `build` получил общие правила безопасности/эволюции АРЭС (ветка эволюции, без прямых коммитов в
+  main/master, не коммитить сломанный код, push/merge только после приёмки reviewer и явного согласия
+  пользователя, чистое дерево/без force-push, обновление доков/changelog, секреты, AGENTS.md; EN+RU).
+  `hidden: true` исключаются из `delegate_to` по умолчанию, но делегируемы по явному имени. Legacy
+  `roles.json` при наличии `agents.json` может переопределять поля любого существующего агента (включая
+  кастомных из `agents.json`), только не заданные явно в `agents.json` (по полям env > agents.json >
+  roles.json > builtin). Явный `provider` без `base_url` сбрасывает base URL из пресета — применяется
+  дефолт провайдера (явный `base_url` всё равно важнее). Индекс `docs/README.md`, доки и тесты обновлены
+  (`TestPrepareRunAcceptsLegacyOrchestratorSession`, `TestRunLegacyOrchestratorSessionContinueFork`,
+  `TestLegacyOrchestratorSessionListAndUse`, `TestMessagesAcceptsLegacyOrchestratorSession`,
+  `TestHiddenSubagentExcludedFromDefaultDelegateTo`, `TestAgentsJSONCustomAgentLegacyRolesOverridePrecedence`,
+  тесты промптов/матрицы/провайдера).
+- **Пост-ревью 3**: явный `provider` без `base_url` сбрасывает base URL пресета, но если legacy
+  `roles.json` (не заданный явно в `agents.json`) содержит `base_url`, применяется именно этот legacy
+  `base_url` вместо дефолта провайдера. `ares run --model`/`--provider`/`--tools` и стартовые
+  `ares rpc --model`/`--provider` применяются к собственной primary-capable роли запуска сессии (не только
+  к `rt.Primary`): при продолжении legacy-сессий `orchestrator`/`build`/`plan` переопределения действуют
+  на их роль, а баннер показывает провайдера/модель роли запуска.
+
+### English
+- **`agents.json`** (`internal/roles/roles.go`, `prompts.go`, `internal/config/roles.go`): lookup —
+  `ARES_AGENTS_FILE` (must exist; relative to the settings dir) → `<settings dir>/agents.json` →
+  `<ARES_DATA_DIR>/agents.json`; no file → built-in agents plus legacy `roles.json`. Strict JSON (unknown
+  fields rejected): `default_agent` (default `orchestrator_smart`), `agents.<id>`: `description`, `mode`
+  (`primary`|`subagent`|`all`; default `primary` for a new custom agent), `model` (string
+  `"preset/model#effort"` or object `{preset, model, thinking}` or null), `thinking` (overrides `#effort`),
+  `system`, `tools` (`"*"` or list), `can_delegate`, `delegate_to`, `max_steps` (alias `steps`),
+  `provider`, `base_url`, `api_key_env`, `hidden`, `disabled`.
+- **Model resolution**: the preset is looked up via `providers.Load(settingsDir)` (built-in presets +
+  `models.json`) → preset API/base URL/model; `#effort` sets reasoning effort; explicit
+  `thinking`/`provider`/`base_url` override the preset; a model without `/` is the model name with
+  defaults; unknown preset → localized error.
+- **Built-in agents** (order): `orchestrator_smart` (default primary; orchestratorTools; delegates
+  `worker`/`reviewer`/`worker-very-smart`; the existing escalation prompt), `orchestrator` (primary;
+  orchestratorTools; `worker`/`reviewer` only; simple prompt without `worker-very-smart`, worker ≤ 2 rounds
+  then report to the user), `build` (primary; workerTools: write/checks/`self_*`/push/merge/trial/
+  `workspace_write`/`knowledge_write`/`task_set_*`; no delegate; concise coding-agent prompt EN/RU inspired
+  by Pi/OpenCode build agents), `plan` (primary; read-only reviewerTools; no delegate; prompt: step-by-step
+  plan only, never modify files/settings or run state-changing commands), `worker`/`reviewer`/
+  `worker-very-smart` (subagents, existing prompts/tools). `RoleConfig` gained `Mode` and `Hidden`;
+  `PrimaryAgents()` returns the ordered non-hidden `primary`/`all` agents.
+- **Precedence and compatibility**: role env `ARES_<ROLE>_*` (uppercase, other characters → `_`;
+  `orchestrator_smart` → `ORCHESTRATOR_SMART`, `build` → `BUILD`, `plan` → `PLAN`, `worker-very-smart` →
+  `VERY_SMART`; generic for custom names) > `agents.json` > legacy `roles.json` > built-in defaults. With
+  `agents.json`: built-ins + file agents, `disabled: true` removes an agent, legacy `roles.json` only
+  overrides fields of existing agents (`replace_defaults` ignored). Without `agents.json` the `roles.json`
+  semantics (including `replace_defaults` and new roles) are preserved.
+- **Validation**: a custom agent requires non-empty `system` + `tools`; ids without whitespace/`/`;
+  `default_agent` exists, not disabled/hidden, mode `primary`|`all`; `delegate_to` targets exist, not
+  disabled, mode `subagent`|`all` (default for a delegating custom agent = all other `subagent`/`all`
+  agents); tools validated against available tools (`mcp_*` excepted, `delegate` forbidden in `tools`).
+- **CLI**: `ares roles [--json]` shows `mode` (text line `mode: … | provider: … | reasoning_effort: …`,
+  JSON also `hidden`), default primary `orchestrator_smart`; existing sessions with role `orchestrator`
+  keep running as the simple orchestrator; new sessions use `orchestrator_smart` unless `default_agent`/
+  legacy `primary` overrides it.
+- **Attribution**: the agent configuration format/UX is inspired by OpenCode (https://opencode.ai, MIT) —
+  the `agents.<id>` map, `mode`, `provider/model#variant`, system prompt, `hidden`/`disabled`,
+  `default_agent`, and the spirit of `build`/`plan`; no OpenCode code is used, the implementation is ARES's
+  own; the Pi attribution is kept.
+- **Tests**: `internal/roles/agents_config_test.go` (13 tests), `internal/app/agents_config_test.go`
+  (`TestRuntimeAppliesAgentsJSONModelAndEffort`), adapted roles/agent/config/cli tests.
+- **Docs**: `docs/en|ru/config.md`, `docs/en/agent.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `docs/en|ru/cli-rpc.md`, `readme.md`, `AGENTS.md`, `.env.example`.
+- **Post-review**: the read-only roles `plan` and `reviewer` are handled uniformly and enforced in code
+  (`internal/tools/builtin/readonly.go` `isReadOnlyRole`): `install` of `go_sdk`/`evolution_setup` is
+  denied (`go_sdk.error.readOnly`/`evolution_setup.error.readOnly`), as are `task_set_projects`/
+  `task_set_status` and `self_branch` create/switch (`current`/`list` allowed); `shell_exec`/`self_checks`
+  remain prompt-governed. Docs and tests (`go_sdk_test.go`, `evolution_setup_test.go`, `projects_test.go`,
+  `evolution_test.go` — loops over `reviewer` and `plan`) updated.
+- **Post-review 2**: primary-capable sessions — `(*roles.Config).IsPrimaryRole(name)` (the role exists and
+  has mode `primary`|`all`; hidden primary agents count, subagent-only roles do not); every primary-session
+  check accepts any primary-capable agent's session and runs it under its own saved role: `PrepareRun` /
+  `ares run --session`, `--continue` (newest primary-capable), `--fork`, RPC, TUI `/sessions`
+  (list/use/import), web `POST /api/sessions/{id}/messages`; legacy sessions with role `orchestrator`
+  remain usable as the simple orchestrator, and the storage/import default role `orchestrator` stays a
+  valid primary-capable agent. `self_branch` create/switch is denied in code for `orchestrator_smart`,
+  `orchestrator`, `plan` and `reviewer` (only `current`/`list`; prompt rule texts updated). The `build`
+  prompt now carries the shared ARES safety/evolution rules (evolution branch only, no direct main/master
+  commits, never commit broken code, push/merge only after reviewer acceptance and explicit user consent,
+  clean tree/no force-push, docs/changelog updates, secrets, AGENTS.md; EN+RU). `hidden: true` agents are
+  excluded from default `delegate_to` lists but stay delegable by explicit name. Legacy `roles.json` with
+  `agents.json` present may override fields of any existing agent (including custom agents from
+  `agents.json`), only fields not set explicitly in `agents.json` (per field env > agents.json > roles.json
+  > builtin). An explicit `provider` without `base_url` clears the preset-derived base URL so the provider
+  default applies (explicit `base_url` still wins). `docs/README.md` index, docs and tests updated
+  (`TestPrepareRunAcceptsLegacyOrchestratorSession`, `TestRunLegacyOrchestratorSessionContinueFork`,
+  `TestLegacyOrchestratorSessionListAndUse`, `TestMessagesAcceptsLegacyOrchestratorSession`,
+  `TestHiddenSubagentExcludedFromDefaultDelegateTo`, `TestAgentsJSONCustomAgentLegacyRolesOverridePrecedence`,
+  prompt/matrix/provider tests).
+- **Post-review 3**: an explicit `provider` without `base_url` clears the preset-derived base URL, but if
+  legacy `roles.json` (not set explicitly in `agents.json`) supplies `base_url`, that legacy `base_url`
+  applies instead of the provider default. `ares run --model`/`--provider`/`--tools` and `ares rpc` startup
+  `--model`/`--provider` apply to the session's own primary-capable run role (not only `rt.Primary`):
+  continuing legacy `orchestrator`/`build`/`plan` sessions applies the overrides to that role, and the
+  banner reflects the run role's provider/model.
+
+---
+
 ## 2026-12-25 — Именованные API-ключи провайдеров (шифрование с привязкой к машине, SQLite)
 ## 2026-12-25 — Named provider API keys (machine-bound encryption, SQLite)
 

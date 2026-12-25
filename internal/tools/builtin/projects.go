@@ -143,7 +143,7 @@ func formatTaskSummary(task *storage.Task, projects []storage.Project, lang stri
 }
 
 // ProjectsTools возвращает инструменты проектов и задач:
-// projects_list, project_get, task_current (все роли) и task_set_projects (кроме reviewer).
+// projects_list, project_get, task_current (все роли) и task_set_projects (кроме reviewer и plan).
 func ProjectsTools() []tools.Tool {
 	return []tools.Tool{
 		{
@@ -226,11 +226,11 @@ func ProjectsTools() []tools.Tool {
 			Parameters:  []byte(`{"type":"object","properties":{"status":{"type":"string","enum":["open","in_progress","done"],"description":"New task status"}},"required":["status"]}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				ru := isRu()
-				if tctx.Role == "reviewer" {
+				if isReadOnlyRole(tctx.Role) {
 					if ru {
-						return "", errors.New("task_set_status: роль reviewer не может менять задачу (только чтение)")
+						return "", fmt.Errorf("task_set_status: роль %s не может менять задачу (только чтение)", tctx.Role)
 					}
-					return "", errors.New("task_set_status: reviewer role cannot change the task (read-only)")
+					return "", fmt.Errorf("task_set_status: role %s cannot change the task (read-only)", tctx.Role)
 				}
 				rawStatus, _ := tools.StringArg(args, "status")
 				status := strings.TrimSpace(rawStatus)
@@ -279,11 +279,11 @@ func ProjectsTools() []tools.Tool {
 			Parameters:  []byte(`{"type":"object","properties":{"projects":{"type":"array","items":{"type":"string"},"description":"Project names to attach (empty list detaches all)"},"reason":{"type":"string","description":"Optional reason for the change"}},"required":["projects"]}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				ru := isRu()
-				if tctx.Role == "reviewer" {
+				if isReadOnlyRole(tctx.Role) {
 					if ru {
-						return "", errors.New("task_set_projects: роль reviewer не может менять задачу (только чтение)")
+						return "", fmt.Errorf("task_set_projects: роль %s не может менять задачу (только чтение)", tctx.Role)
 					}
-					return "", errors.New("task_set_projects: reviewer role cannot change the task (read-only)")
+					return "", fmt.Errorf("task_set_projects: role %s cannot change the task (read-only)", tctx.Role)
 				}
 				if strings.TrimSpace(tctx.SessionID) == "" {
 					return "", errors.New("task_set_projects: no current session")

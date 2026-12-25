@@ -39,6 +39,7 @@ func setupAutomationTest(t *testing.T) (root, settingsDir, dataDir string) {
 	t.Setenv("ARES_DATA_DIR", dataDir)
 	t.Setenv("ARES_LANG", "")
 	t.Setenv("ARES_ROLES_FILE", "")
+	t.Setenv("ARES_AGENTS_FILE", "")
 	t.Setenv("ARES_GITHUB_REPO", "")
 	t.Setenv("ARES_UPSTREAM_REPO", "")
 	t.Setenv("ARES_WORKSPACE", "")
@@ -126,7 +127,7 @@ func TestRunJSONModeStreamsHeaderAndEvents(t *testing.T) {
 		t.Fatalf("слишком мало записей: %d\n%s", len(records), out)
 	}
 	header := records[0]
-	if header["type"] != "session" || header["id"] == "" || header["role"] != "orchestrator" || header["timestamp"] == "" {
+	if header["type"] != "session" || header["id"] == "" || header["role"] != "orchestrator_smart" || header["timestamp"] == "" {
 		t.Fatalf("первая строка не заголовок сессии: %#v", header)
 	}
 	session, err := storage.New(dataDir).GetSession(header["id"].(string))
@@ -138,7 +139,7 @@ func TestRunJSONModeStreamsHeaderAndEvents(t *testing.T) {
 		if rec["type"] == "session" {
 			t.Errorf("повторный заголовок сессии: %#v", rec)
 		}
-		if rec["type"] == "assistant_text" && rec["text"] == "json task done" && rec["role"] == "orchestrator" {
+		if rec["type"] == "assistant_text" && rec["text"] == "json task done" && rec["role"] == "orchestrator_smart" {
 			sawText = true
 		}
 		if rec["type"] == "done" && rec["stop_reason"] == "final" {
@@ -271,7 +272,7 @@ func TestRunJSONModeErrorEvent(t *testing.T) {
 		if msg, _ := rec["message"].(string); msg == "" {
 			t.Errorf("message пуст: %#v", rec)
 		}
-		if rec["role"] != "orchestrator" {
+		if rec["role"] != "orchestrator_smart" {
 			t.Errorf("role = %v: %#v", rec["role"], rec)
 		}
 		if _, hasErr := rec["error"]; hasErr {
@@ -311,7 +312,7 @@ func TestRunJSONModeEarlyErrorsEmitErrorRecord(t *testing.T) {
 	if len(recs) != 1 || recs[0]["type"] != "error" || recs[0]["message"] == "" {
 		t.Errorf("--session missing: ожидалась одна error-запись: %#v", recs)
 	}
-	if role, ok := recs[0]["role"]; !ok || role != "orchestrator" {
+	if role, ok := recs[0]["role"]; !ok || role != "orchestrator_smart" {
 		t.Errorf("--session missing: role = %v (%v)", role, ok)
 	}
 
@@ -667,7 +668,7 @@ func TestRunNameAndForkFlags(t *testing.T) {
 		t.Errorf("--fork other role: exit=%d out=%q", code, out)
 	}
 	// --fork пустой сессии основной роли → локализованная ошибка cli.error.emptySession.
-	emptySess, err := store.CreateSession("Empty primary", "orchestrator", "")
+	emptySess, err := store.CreateSession("Empty primary", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -722,12 +723,12 @@ func TestRunNoSessionEphemeral(t *testing.T) {
 	}
 	recs := parseJSONLines(t, out)
 	header := recs[0]
-	if header["type"] != "session" || header["id"] != "" || header["title"] != "" || header["role"] != "orchestrator" || header["timestamp"] != "" {
+	if header["type"] != "session" || header["id"] != "" || header["title"] != "" || header["role"] != "orchestrator_smart" || header["timestamp"] != "" {
 		t.Errorf("ephemeral header = %#v", header)
 	}
 	sawText, sawDone := false, false
 	for _, rec := range recs[1:] {
-		if rec["type"] == "assistant_text" && rec["text"] == "ephemeral answer" && rec["role"] == "orchestrator" {
+		if rec["type"] == "assistant_text" && rec["text"] == "ephemeral answer" && rec["role"] == "orchestrator_smart" {
 			sawText = true
 		}
 		if rec["type"] == "done" && rec["stop_reason"] == "final" {

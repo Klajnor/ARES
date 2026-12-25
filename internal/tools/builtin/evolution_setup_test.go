@@ -111,15 +111,16 @@ func TestEvolutionSetupToolStatusJSON(t *testing.T) {
 		t.Error("missing должен быть массивом (не nil)")
 	}
 
-	// reviewer может status
-	rev := tctx
-	rev.Role = "reviewer"
-	if _, err := tool.Execute(ctx, map[string]any{"action": "status"}, rev); err != nil {
-		t.Errorf("reviewer status: %v", err)
-	}
-	// reviewer не может install
-	if _, err := tool.Execute(ctx, map[string]any{"action": "install"}, rev); err == nil || !strings.Contains(err.Error(), "reviewer") {
-		t.Errorf("reviewer install должен быть запрещён: %v", err)
+	// reviewer/plan могут status, но не install
+	for _, role := range []string{"reviewer", "plan"} {
+		ro := tctx
+		ro.Role = role
+		if _, err := tool.Execute(ctx, map[string]any{"action": "status"}, ro); err != nil {
+			t.Errorf("%s status: %v", role, err)
+		}
+		if _, err := tool.Execute(ctx, map[string]any{"action": "install"}, ro); err == nil || !strings.Contains(err.Error(), role) {
+			t.Errorf("%s install должен быть запрещён: %v", role, err)
+		}
 	}
 	// неизвестное/пустое действие — ошибка
 	if _, err := tool.Execute(ctx, map[string]any{"action": "explode"}, tctx); err == nil {

@@ -17,7 +17,7 @@ func envFlagSet(name string) bool {
 	return v == "1" || v == "true" || v == "yes"
 }
 
-// GoSDKTool возвращает тул go_sdk: status (все роли) и install (кроме reviewer).
+// GoSDKTool возвращает тул go_sdk: status (все роли) и install (кроме reviewer и plan).
 // install скачивает и настраивает Go SDK тем же кодом, что и `ares setup-go`.
 // Если найденный Go не подходит по версии из go.mod ARES (корень — tctx.RootDir),
 // install ставит подходящую версию в ~/.ares/go (sdk.DefaultInstallDir()).
@@ -25,7 +25,7 @@ func GoSDKTool() tools.Tool {
 	return tools.Tool{
 		Name:          "go_sdk",
 		ExecutionMode: "sequential",
-		Description:   `Manage the Go SDK used for ARES self-evolution. action "status": JSON {found, suitable, required, path, version, source, expected_dir, expected_sdk_dir, expected_binary}. action "install": download and configure the Go SDK from go.dev/dl with SHA256 verification and add it to the user PATH (optional "version", e.g. "1.27.5"; default — the version required by go.mod). IMPORTANT: get the user's explicit consent before calling "install" (the agent suggests it; the user agrees). Reviewer role may only use "status".`,
+		Description:   `Manage the Go SDK used for ARES self-evolution. action "status": JSON {found, suitable, required, path, version, source, expected_dir, expected_sdk_dir, expected_binary}. action "install": download and configure the Go SDK from go.dev/dl with SHA256 verification and add it to the user PATH (optional "version", e.g. "1.27.5"; default — the version required by go.mod). IMPORTANT: get the user's explicit consent before calling "install" (the agent suggests it; the user agrees). Read-only roles (reviewer, plan) may only use "status".`,
 		Parameters:    []byte(`{"type":"object","properties":{"action":{"type":"string","enum":["status","install"],"description":"status or install"},"version":{"type":"string","description":"Go version to install (optional, default latest stable or the version required by go.mod)"}},"required":["action"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			lang := i18n.Lang()
@@ -51,8 +51,8 @@ func GoSDKTool() tools.Tool {
 				}
 				return string(data), nil
 			case "install":
-				if tctx.Role == "reviewer" {
-					return "", errors.New(i18n.T(lang, "go_sdk.error.reviewer"))
+				if isReadOnlyRole(tctx.Role) {
+					return "", errors.New(i18n.T(lang, "go_sdk.error.readOnly", tctx.Role))
 				}
 				version, _ := tools.StringArg(args, "version")
 				if ctx == nil {

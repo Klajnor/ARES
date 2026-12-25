@@ -98,11 +98,11 @@ func TestFullscreenSmoke(t *testing.T) {
 		seqAltScreenOn, seqCursorHide, seqBracketedOn, // вход в полноэкранный режим
 		seqAltScreenOff, seqBracketedOff, // выход из него
 		"\x1b[?2026h", "\x1b[?2026l", // синхронный вывод кадров
-		"/help",               // попап подсказок
-		"pong from assistant", // ответ модели
-		"[orchestrator]",      // метка роли
-		"hello world",         // эхо пользователя
-		"Usage:",              // сводка usage после хода
+		"/help",                // попап подсказок
+		"pong from assistant",  // ответ модели
+		"[orchestrator_smart]", // метка роли
+		"hello world",          // эхо пользователя
+		"Usage:",               // сводка usage после хода
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("вывод не содержит %q", want)
@@ -117,7 +117,7 @@ func TestFullscreenSmoke(t *testing.T) {
 	// Сессия и сообщения сохранены как в line-режиме.
 	store := storage.New(dataDir)
 	sessions, _ := store.ListSessions()
-	if len(sessions) != 1 || sessions[0].Role != "orchestrator" {
+	if len(sessions) != 1 || sessions[0].Role != "orchestrator_smart" {
 		t.Fatalf("sessions = %+v", sessions)
 	}
 	msgs, _ := store.GetMessages(sessions[0].ID)
@@ -543,7 +543,7 @@ func TestFullscreenClone(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	orig, err := store.CreateSession("origin", "orchestrator", "")
+	orig, err := store.CreateSession("origin", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -593,7 +593,7 @@ func TestFullscreenFork(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	orig, err := store.CreateSession("origin", "orchestrator", "")
+	orig, err := store.CreateSession("origin", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -650,7 +650,7 @@ func TestFullscreenCompact(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	env["ARES_COMPACT_KEEP_TOKENS"] = "1"
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("long", "orchestrator", "")
+	s, err := store.CreateSession("long", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -702,7 +702,7 @@ func TestFullscreenCompactCancel(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	env["ARES_COMPACT_KEEP_TOKENS"] = "1"
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("long", "orchestrator", "")
+	s, err := store.CreateSession("long", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -766,7 +766,7 @@ func TestFullscreenCompactErrors(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	env["ARES_COMPACT_KEEP_TOKENS"] = "1"
 	store := storage.New(dataDir)
-	short, err := store.CreateSession("short", "orchestrator", "")
+	short, err := store.CreateSession("short", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1188,7 +1188,7 @@ func TestFSQueueRecoverLeftover(t *testing.T) {
 	root, _, ws, env := setupTUIEnv(t, "en")
 	llmFake := &scriptLLM{}
 	a := newTestFSApp(t, root, ws, env, llmFake)
-	s, err := a.rt.Storage.CreateSession("s", "orchestrator", "")
+	s, err := a.rt.Storage.CreateSession("s", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1375,7 +1375,7 @@ func TestFSQueuedTurnStartFailureNoLoss(t *testing.T) {
 	root, _, ws, env := setupTUIEnv(t, "en")
 	llmFake := &scriptLLM{}
 	a := newTestFSApp(t, root, ws, env, llmFake)
-	a.current = &storage.Session{ID: "missing-session", Role: "orchestrator"}
+	a.current = &storage.Session{ID: "missing-session", Role: "orchestrator_smart"}
 	a.blocks = append(a.blocks, block{kind: blockUser, text: "m1"}, block{kind: blockUser, text: "m2"})
 	a.pendingQueue = []string{"m1", "m2"}
 	a.finishTurn(turnResult{})

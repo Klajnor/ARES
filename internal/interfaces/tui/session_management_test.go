@@ -24,7 +24,7 @@ func TestFullscreenSessionManagement(t *testing.T) {
 	if _, err := store.AddProject(storage.Project{Name: "demo", Description: "demo project", Paths: []string{projectDir}}); err != nil {
 		t.Fatal(err)
 	}
-	s, err := store.CreateSession("Original", "orchestrator", "")
+	s, err := store.CreateSession("Original", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestFullscreenSessionManagement(t *testing.T) {
 	if !ok {
 		t.Fatalf("ожидался info-диалог, получено %T", a.dlg)
 	}
-	for _, want := range []string{"id: " + s.ID, "title: Original", "role: orchestrator", "messages: 0"} {
+	for _, want := range []string{"id: " + s.ID, "title: Original", "role: orchestrator_smart", "messages: 0"} {
 		if !strings.Contains(info.content, want) {
 			t.Errorf("сведения без %q:\n%s", want, info.content)
 		}
@@ -278,7 +278,7 @@ func TestLineModeSessionsSwitch(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	prim, err := store.CreateSession("Prim", "orchestrator", "")
+	prim, err := store.CreateSession("Prim", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestLineModeSessionsSwitch(t *testing.T) {
 	text := out.String()
 	for _, want := range []string{
 		"Using session " + prim.ID + " — Prim",
-		"not found or not a orchestrator session",
+		"not found or not a orchestrator_smart session",
 		"Sessions (3):",
 		"No sessions match the filter.",
 		"unknown argument",
@@ -327,7 +327,7 @@ func TestFullscreenSessionsEmptyArgOpensPicker(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	other, err := store.CreateSession("Other", "orchestrator", "")
+	other, err := store.CreateSession("Other", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestSessionsMultiWordArgIsFilter(t *testing.T) {
 	root, _, ws, env := setupTUIEnv(t, "en")
 	// Fullscreen.
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
-	s, err := a.rt.Storage.CreateSession("keep", "orchestrator", "")
+	s, err := a.rt.Storage.CreateSession("keep", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,7 +495,7 @@ func TestRemovedCommandsMovedHints(t *testing.T) {
 
 	// Fullscreen: ошибка-блок с подсказкой, текущая сессия не меняется.
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
-	cur, err := a.rt.Storage.CreateSession("current", "orchestrator", "")
+	cur, err := a.rt.Storage.CreateSession("current", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,7 +535,7 @@ func TestRemovedCommandsMovedHints(t *testing.T) {
 func TestSessionsArgCandidates(t *testing.T) {
 	root, _, ws, env := setupTUIEnv(t, "en")
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
-	prim, err := a.rt.Storage.CreateSession("Alpha", "orchestrator", "")
+	prim, err := a.rt.Storage.CreateSession("Alpha", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +564,7 @@ func TestSessionsArgCandidates(t *testing.T) {
 		t.Fatalf("кандидатов = %d, want 1: %+v", len(items), items)
 	}
 	it := items[0]
-	if it.Value != prim.ID || it.Label != prim.ID+" — Alpha" || !strings.Contains(it.Desc, "orchestrator") {
+	if it.Value != prim.ID || it.Label != prim.ID+" — Alpha" || !strings.Contains(it.Desc, "orchestrator_smart") {
 		t.Errorf("кандидат = %+v", it)
 	}
 	if it.Value == work.ID {
@@ -578,7 +578,7 @@ func TestFullscreenSessionsRenameDeleteE2E(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	victim, err := store.CreateSession("victim", "orchestrator", "")
+	victim, err := store.CreateSession("victim", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

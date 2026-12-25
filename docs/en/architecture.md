@@ -19,7 +19,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   Web UI: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default `http://127.0.0.1:5887`).
   Diagnostics: `ares doctor [--json]`; rebuild prep: `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]`
   (Go SDK into `~/.ares/go`, version from `go.mod`) and `ares setup-src [--dir <dir>]` (ARES sources into `~/.ares/src`).
-  Run: `go run ./cmd/ares run "<task>" [--session <id> | --continue | --fork <session-id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--image <path>]... [--mode text|json]` (value flags accept `--flag value` and `--flag=value`; `--continue` continues the most recently updated primary-role session and errors when none exists; `--fork <session-id>` clones a primary-role session via `CloneSession` and runs in the clone with a new task, unknown/other-role → error; `--name <title>` sets the title of a new session/clone and its task (trim, `security.Redact`, 200 runes); `--no-session` runs ephemerally via `RunOptions.Ephemeral` (no session/task/messages/usage written; text banner shows `-` for id/title and no usage summary; JSON emits a `session` header with empty id/title/timestamp); conflicts: `--continue`/`--fork`/`--name` vs `--session`, `--fork` and `--name` vs `--continue`, `--no-session` vs `--session`/`--continue`/`--fork`/`--name`, `--name` + `--fork` allowed; `--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
+  Run: `go run ./cmd/ares run "<task>" [--session <id> | --continue | --fork <session-id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--image <path>]... [--mode text|json]` (value flags accept `--flag value` and `--flag=value`; `--continue` continues the most recently updated primary-capable session (`IsPrimaryRole`) and errors when none exists; `--fork <session-id>` clones a primary-capable session via `CloneSession` (the clone keeps the source's role) and runs in the clone with a new task, unknown/subagent-only role → error; `--name <title>` sets the title of a new session/clone and its task (trim, `security.Redact`, 200 runes); `--no-session` runs ephemerally via `RunOptions.Ephemeral` (no session/task/messages/usage written; text banner shows `-` for id/title and no usage summary; JSON emits a `session` header with empty id/title/timestamp); conflicts: `--continue`/`--fork`/`--name` vs `--session`, `--fork` and `--name` vs `--continue`, `--no-session` vs `--session`/`--continue`/`--fork`/`--name`, `--name` + `--fork` allowed; `--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
   RPC: `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]` — long-lived JSONL on stdin/stdout: requests `{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}` with `type` = `prompt` | `abort` | `get_state` | `new_session` | `set_model` | `set_thinking_level` | `compact` | `get_messages` | `clone` | `fork` | `shutdown`; replies `{id?, type:"response", command, success, data?, error?}` plus agent events as separate JSON lines; a new `AgentSystem` is built for every `prompt` (so `set_model`/`set_thinking_level` apply from the next turn); `get_state` data includes `reasoning_effort`; while a prompt turn streams, `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` and `get_state`/`get_messages` are allowed; `shutdown` ends the process.
   Projects: `ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects remove <name>` (`list`/`show` mark archived projects `(archived)` via `projects.archivedTag`; `remove` refuses a project used by any session or task with `storage.project.inUse`; project JSON keeps `archived`).
   Sessions CLI (`internal/cli/sessions.go`): `ares sessions attach <id>` takes repeatable `--project <name>`... (additive: existing session project links are kept, new names appended, duplicates ignored; all names validated atomically before any change — unknown → `projects.notFound`, archived unless already linked → `storage.project.archived`) and repeatable `--workspace-name <name>`... (additive; unknown → `storage.workspace.notFound`, archived unless already linked → `storage.workspace.archived`), alongside `--workspace`/`--favorite` (attaches a favorite directory as a raw session workspace, detached with `detach --workspace`)/`--task-source`/`--task-ref`/`--task-title`/`--task-desc`; `detach` accepts only `--workspace`/`--project`/`--task` (without names it detaches all project links / the task link); `list --json`/`show --json` session views carry `projects` and `workspace_names` next to the legacy `project` mirror, `workspaces`, `effective_projects`/`effective_workspaces`; text output prints joined projects and a `workspace names:` line in `show`.
@@ -34,7 +34,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 
 ## Layout
 - `cmd/ares/main.go` — entry point; imports `_ "ares/integrations"` (all integration files compile into the binary).
-- `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`; new flags `--continue`, `--name <title>`, `--fork <session-id>`, `--no-session`: value flags parse both `--flag value` and `--flag=value`; conflict checks (in order `cli.error.conflict` — `--continue`+`--session`, `--fork`+`--session`/`--continue`, `--name`+`--session`/`--continue`, `--no-session`+`--session`/`--continue`/`--fork`/`--name`; `--name`+`--fork` allowed) run before `--name` value validation (e.g. `--name "" --session x` reports the conflict); `--name` requires a non-empty trimmed value and sets `fsutil.CutRunes(security.Redact(name), 200)` as the title of a new session/clone and its task; `--continue` picks the first session with role == primary in `ListSessions()` (error `cli.error.continueNone` when none; no new task); `--fork` reads/validates the task text and `--task-file` before cloning (a missing/unreadable task file fails before cloning; an empty resulting task text, e.g. an empty task file without a positional clarification, → `cli.error.taskRequired`; no clone session created either way), validates the source (`GetSession`: missing → `cli.error.sessionNotFound`, role != primary → `cli.error.sessionRole`), rejects an empty primary session (`GetBranchEntries` len 0 → `cli.error.emptySession`), then runs in `CloneSession(forkID, nameTitle)` with a new task (`--project` is attached to the clone's task); `--no-session` rejects empty/whitespace task text (including an empty `--task-file`) with `cli.error.taskRequired`, skips `PrepareRun` (in-memory `&storage.Session{Role: rt.Primary}`, input = task text), passes `RunOptions{Ephemeral: noSessionFlag}`, the text banner prints `-` for the session id and title and the usage summary is skipped (`!noSessionFlag`), and the JSON `session` header has empty id/title/timestamp/role = primary); `--image <path>` (repeatable, `--image=<path>` too): each file is loaded via `llm.ImageFromFile` (error → `cli.error.imageLoad` with the path and the redacted error; empty value → `cli.error.flagValue` naming `--image`), more than `llm.MaxImagesPerMessage` (4) → `cli.error.imageTooMany`, and the images are passed as `RunOptions{Images: images}` together with `Ephemeral` (works with `--no-session`); `rpc` (JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/`clone`/`fork`/`shutdown` via `rpc.go`; request fields `id?`, `type`, `message?`, `title?`, `model?`, `provider?` (`*string`), `base_url?` (`*string`), `level?`, `instructions?`, `session_id?`, `entry_id?`; `rpcServer` keeps `sessionID`/`streaming`/`cancel`/`turnDone` under `mu`; `handlePrompt` builds `rt.NewAgentSystem` per prompt so `set_model`/`set_thinking_level` apply from the next turn; `handleSetModel`: required trimmed `model`, optional `provider` must be `openai`|`anthropic` (trimmed/lowercased; empty present value invalid), optional `base_url` (`*string`) — empty string deletes `ARES_BASE_URL`, otherwise `validBaseURL` (http/https + non-empty host, trimmed, trailing `/` stripped); validates → `busy` check → `PersistSettings(updates, deletes)` → resolves `provider`/`baseURL` from `s.rt.Roles.PrimaryRole()` (fallback `cfg.Provider`/`cfg.BaseURL` when nil; provider default base URL and role-level env/roles.json base URL respected) with `model` = requested trimmed model → optional `AddModelChange(sid, provider, model, baseURL)` on the current session → response `{provider, model, base_url (security.MaskURL), session_entry}`; if `AddModelChange` fails after `PersistSettings`, responds `success:false` with redacted error and the global settings stay saved (no rollback); `handleSetThinkingLevel`: level trimmed/lowercased `minimal|low|medium|high|xhigh|max` sets `ARES_REASONING_EFFORT`, `off|none|unset|""` (or omitted) deletes it, else `rpc.error.level`; same busy/persist/`AddThinkingLevelChange` flow (entry write failure same as `set_model`); response `{level (normalized, "" when unset), session_entry}`; `handleCompact`: requires current session (`rpc.error.noSession`), busy check, fresh AgentSystem, synchronous `CompactSession(ctx, sid, trimmed instructions)`, response `{summary, tokens_before, tokens_after, removed_messages, kept_messages, first_kept_id}`; `handleGetMessages`: current or explicit `session_id` (unknown → `cli.error.sessionNotFound`, nil → `[]`), response `{session_id, messages}` (`Storage.GetMessages`), no busy check; `handleClone`: requires session, busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`), `CloneSession(sid, "")`, sets new current session, response `{session_id, title}`; `handleFork`: requires session, non-empty trimmed `entry_id` (`rpc.error.entryRequired`), busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`; `entry_id` not on the active branch → `rpc.error.entryNotFound`, localized, no raw storage error), `ForkSession(sid, entryID, "")`, sets new current session, response `{session_id, title}`; `state()` includes `reasoning_effort` from the primary role; busy: `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` while `streaming`, `get_state`/`get_messages` are allowed; error texts localized `rpc.error.*`/`cli.error.conflict`/`cli.error.continueNone`/`cli.error.emptySession`, redacted), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `sessions` (`list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`, `show <id> [--json]`, `attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>]... [--workspace-name <name>]... [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]` (`--project`/`--workspace-name` repeatable and additive; `--favorite` attaches a favorite dir as a raw session workspace), `detach <id> [--workspace <dir>]... [--project] [--task]`), `favorites` (`add|remove|list [--json]`), `version`, `--help`.
+- `internal/cli/` — CLI: no-arg TUI, `tui`, `run` (incl. `--mode text|json`; `json` writes a JSONL event stream via `modes.go`; new flags `--continue`, `--name <title>`, `--fork <session-id>`, `--no-session`: value flags parse both `--flag value` and `--flag=value`; conflict checks (in order `cli.error.conflict` — `--continue`+`--session`, `--fork`+`--session`/`--continue`, `--name`+`--session`/`--continue`, `--no-session`+`--session`/`--continue`/`--fork`/`--name`; `--name`+`--fork` allowed) run before `--name` value validation (e.g. `--name "" --session x` reports the conflict); `--name` requires a non-empty trimmed value and sets `fsutil.CutRunes(security.Redact(name), 200)` as the title of a new session/clone and its task; `--continue` picks the first session where `rt.Roles.IsPrimaryRole(sess.Role)` in `ListSessions()` (error `cli.error.continueNone` when none; no new task; the session runs under its own saved role); `--fork` reads/validates the task text and `--task-file` before cloning (a missing/unreadable task file fails before cloning; an empty resulting task text, e.g. an empty task file without a positional clarification, → `cli.error.taskRequired`; no clone session created either way), validates the source (`GetSession`: missing → `cli.error.sessionNotFound`, not primary-capable per `IsPrimaryRole` → `cli.error.sessionRole`), rejects an empty primary-capable session (`GetBranchEntries` len 0 → `cli.error.emptySession`), then runs in `CloneSession(forkID, nameTitle)` with a new task (`--project` is attached to the clone's task); `--no-session` rejects empty/whitespace task text (including an empty `--task-file`) with `cli.error.taskRequired`, skips `PrepareRun` (in-memory `&storage.Session{Role: rt.Primary}`, input = task text), passes `RunOptions{Ephemeral: noSessionFlag}`, the text banner prints `-` for the session id and title and the usage summary is skipped (`!noSessionFlag`), and the JSON `session` header has empty id/title/timestamp/role = primary); `--image <path>` (repeatable, `--image=<path>` too): each file is loaded via `llm.ImageFromFile` (error → `cli.error.imageLoad` with the path and the redacted error; empty value → `cli.error.flagValue` naming `--image`), more than `llm.MaxImagesPerMessage` (4) → `cli.error.imageTooMany`, and the images are passed as `RunOptions{Images: images}` together with `Ephemeral` (works with `--no-session`); `rpc` (`--session` must be primary-capable per `IsPrimaryRole` — such a session runs under its own saved role; JSONL commands `prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/`clone`/`fork`/`shutdown` via `rpc.go`; request fields `id?`, `type`, `message?`, `title?`, `model?`, `provider?` (`*string`), `base_url?` (`*string`), `level?`, `instructions?`, `session_id?`, `entry_id?`; `rpcServer` keeps `sessionID`/`streaming`/`cancel`/`turnDone` under `mu`; `handlePrompt` builds `rt.NewAgentSystem` per prompt so `set_model`/`set_thinking_level` apply from the next turn; `handleSetModel`: required trimmed `model`, optional `provider` must be `openai`|`anthropic` (trimmed/lowercased; empty present value invalid), optional `base_url` (`*string`) — empty string deletes `ARES_BASE_URL`, otherwise `validBaseURL` (http/https + non-empty host, trimmed, trailing `/` stripped); validates → `busy` check → `PersistSettings(updates, deletes)` → resolves `provider`/`baseURL` from `s.rt.Roles.PrimaryRole()` (fallback `cfg.Provider`/`cfg.BaseURL` when nil; provider default base URL and role-level env/`agents.json`/`roles.json` base URL respected) with `model` = requested trimmed model → optional `AddModelChange(sid, provider, model, baseURL)` on the current session → response `{provider, model, base_url (security.MaskURL), session_entry}`; if `AddModelChange` fails after `PersistSettings`, responds `success:false` with redacted error and the global settings stay saved (no rollback); `handleSetThinkingLevel`: level trimmed/lowercased `minimal|low|medium|high|xhigh|max` sets `ARES_REASONING_EFFORT`, `off|none|unset|""` (or omitted) deletes it, else `rpc.error.level`; same busy/persist/`AddThinkingLevelChange` flow (entry write failure same as `set_model`); response `{level (normalized, "" when unset), session_entry}`; `handleCompact`: requires current session (`rpc.error.noSession`), busy check, fresh AgentSystem, synchronous `CompactSession(ctx, sid, trimmed instructions)`, response `{summary, tokens_before, tokens_after, removed_messages, kept_messages, first_kept_id}`; `handleGetMessages`: current or explicit `session_id` (unknown → `cli.error.sessionNotFound`, nil → `[]`), response `{session_id, messages}` (`Storage.GetMessages`), no busy check; `handleClone`: requires session, busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`), `CloneSession(sid, "")`, sets new current session, response `{session_id, title}`; `handleFork`: requires session, non-empty trimmed `entry_id` (`rpc.error.entryRequired`), busy check, prechecks `GetBranchEntries` (empty branch → `rpc.error.emptySession`; `entry_id` not on the active branch → `rpc.error.entryNotFound`, localized, no raw storage error), `ForkSession(sid, entryID, "")`, sets new current session, response `{session_id, title}`; `state()` includes model/provider/reasoning_effort from the current session's role when it is primary-capable (else the primary role); busy: `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` while `streaming`, `get_state`/`get_messages` are allowed; error texts localized `rpc.error.*`/`cli.error.conflict`/`cli.error.continueNone`/`cli.error.emptySession`, redacted), `web`, `doctor`, `setup-go`, `setup-src`, `setup`, `roles`, `projects`, `sessions` (`list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`, `show <id> [--json]`, `attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>]... [--workspace-name <name>]... [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]]` (`--project`/`--workspace-name` repeatable and additive; `--favorite` attaches a favorite dir as a raw session workspace), `detach <id> [--workspace <dir>]... [--project] [--task]`), `favorites` (`add|remove|list [--json]`), `version`, `--help`.
 - `internal/cli/` runtime lifecycle: `buildRuntime` (`modes.go`) prints `rt.Warnings` to `p.Stderr` and
   closes `rt` if applying `--model`/`--provider` overrides fails; `run` and `rpc` call `defer rt.Close()`;
   `web` (`stage2.go`) prints `rt.Warnings` to stderr and calls `defer rt.Close()`; TUI
@@ -125,9 +125,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `mcp.warn.server` (`MCP: …`) warnings while other servers keep loading; MCP tools are appended to the tool
   list; a later `New` error closes the manager), `Runtime.MCP`/`Runtime.Warnings` and idempotent
   `Runtime.Close()` (closes MCP, nil-safe),
-  `PrepareRun` (task/session linking logic shared by `run`, TUI and web; a new session persists
-  its initial workspace into `session.workspaces` via `SetSessionWorkspaces`, existing sessions keep links;
-  web `POST /api/sessions` and RPC `new_session` likewise persist the initial runtime workspace),
+  `PrepareRun` (task/session linking logic shared by `run`, TUI and web; a `--session` must be
+  primary-capable per `Roles.IsPrimaryRole` — role exists with mode `primary`|`all`; such a session runs
+  under its own saved role and config; a new session persists its initial workspace into
+  `session.workspaces` via `SetSessionWorkspaces`, existing sessions keep links;
+  web `POST /api/sessions` and RPC `new_session` likewise persist the initial runtime workspace; app test
+  `TestPrepareRunAcceptsLegacyOrchestratorSession`),
   `Runtime.PersistSettings(updates, deletes)` — used by the TUI menu: rejects an empty `SettingsDir`; builds
   the merged env (`config.OSEnv()` plus `r.Env` gaps, process env wins), applies deletes then updates in it
   and validates `config.LoadConfig` + `roles.Load` on it BEFORE any change; then mutates the real process env
@@ -155,16 +158,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     in its active branch via `appendModelChangeEntry`/`appendThinkingChangeEntry` (a recording error is
     printed, the global setting is kept; for `/model` the `model_change` values are the resolved primary-role
     provider/model/base URL from `rt.Roles.PrimaryRole()`, fallback `rt.Config`, so a provider default base URL
-    or role-level base URL from env/roles.json is recorded), `/session` subcommands, `/help` print text (the
+    or role-level base URL from env/`agents.json`/`roles.json` is recorded), `/session` subcommands, `/help` print text (the
     `/help` output includes the keys block `tui.help.keys`);
     `/sessions` prints `FormatSessions` (list with current marker, filters `--workspace`/`--project`/`--task`
     applied via `parseSessionFilter`/`SearchSessions`) plus `tui.resume.lineHint`; `/sessions <id>` (a bare
-    non-`--` argument) switches to that primary-role session (`tui.sessionNotFound` otherwise, `autoTitle =
-    false`, `tui.sessionLoaded`); `/sessions new` (the old `/new`) creates a fresh active session via
-    `createActiveSession` (`autoTitle = true`, prints `tui.session.newInfo`); `/sessions import <path>` (the
+    non-`--` argument) switches to that primary-capable session (`IsPrimaryRole`, `tui.sessionNotFound`
+    otherwise, `autoTitle = false`, `tui.sessionLoaded`) and it runs under its own saved role;
+    `/sessions new` (the old `/new`) creates a fresh active session via `createActiveSession`
+    (`autoTitle = true`, prints `tui.session.newInfo`); `/sessions import <path>` (the
     old `/import`) calls `importSessionFile` (the same path resolution and import as fullscreen, masks
-    URLs in errors, switches `current` only when the imported role is the primary role; bare `import` →
-    `tui.import.usage` `usage: /sessions import <path>`) and prints the
+    URLs in errors, switches `current` only when the imported role is primary-capable (`IsPrimaryRole`);
+    bare `import` → `tui.import.usage` `usage: /sessions import <path>`) and prints the
     status text; `/session` (no arg) prints `FormatSessionDetails` + `tui.session.usage`, and all its
     subcommands work in line mode (`details`, `name [title]`, `project [list | <name> | rm <name> | none]`,
     `workspace add|rm <name|dir>`,
@@ -414,7 +418,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (write the entry, show the error and keep the global setting on failure, then `reloadCurrent`);
     `recordModelChange` uses the resolved primary-role provider/model/base URL (`Roles.PrimaryRole()`, fallback
     `rt.Config`), so `/model` (arg or picker choice) records the provider default base URL / role-level base URL
-    from env/roles.json, while the `/settings` connect wizard records its applied values via
+    from env/`agents.json`/`roles.json`, while the `/settings` connect wizard records its applied values via
     `recordModelChangeValues` — also called after `/thinking` (arg or picker) and `/session name`
     (`AddSessionInfo`); `/session export [path]`
     — `ExportSession(store, s, workspace, workspaceExplicit, rootDir, dataDir, knowledgeDir, arg, lang)`:
@@ -435,7 +439,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     base URL and timeout in
     `/settings` (also line-mode `/model`/`/thinking` via `withRoleWarningText`) a warning with the primary
     role's effective value is appended to the status when the role still differs from the global config
-    (precedence: per-role env `ARES_<ROLE>_*` > `roles.json` > global `ARES_*`; fields model, provider,
+    (precedence: per-role env `ARES_<ROLE>_*` > `agents.json` > legacy `roles.json` > global `ARES_*`; fields model, provider,
     base_url masked, reasoning_effort, llm_timeout),
     `/tree` (`app.go`: `cmdTree` select dialog over all entries in `flattenTreeEntries` DFS order — `format.go`
     helpers `treeEntryLabel` (indent + `●` active marker + `treeEntryPreview`, 80-rune preview),
@@ -452,8 +456,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     with an active session then `resetSession` clears the transcript and creates a fresh active session;
     line `createActiveSession` + `tui.session.newInfo`), `import <path>` → `cmdImport` (the rest as path; a
     bare `import` → `resolveImportPath` empty arg → `tui.import.usage`), a single bare non-`--`
-    token is treated as a session id → `useSession(id)` (primary-role check, `tui.sessionNotFound` error,
-    transcript reload, `tui.sessionLoaded`); a multi-word argument without `--` is parsed as a filter
+    token is treated as a session id → `useSession(id)` (primary-capable check `IsPrimaryRole`,
+    `tui.sessionNotFound` error, transcript reload, `tui.sessionLoaded`, runs under its own saved role);
+    a multi-word argument without `--` is parsed as a filter
     (invalid syntax → localized filter parse error); otherwise (no arg or filters) a select dialog over
     sessions via `sessionItem`
     (label `id — title`, description role · updated_at · `sessionLinksText`: project, task, effective
@@ -539,7 +544,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     runs — see the keys section below; `updateSuggest()` calls
     `sg.UpdateArgs(ed.Text(), ed.CursorOffset(), a.argCandidates, a.fileCandidates)` (`Update`/`UpdateAt` are
     kept as `[]string` wrappers over `UpdateArgs`); `ArgItem{Value, Label, Desc}` is an argument candidate
-    (Label in the popup, Desc the description); `argCandidates(cmd)`: `sessions` → primary-role sessions from
+    (Label in the popup, Desc the description); `argCandidates(cmd)`: `sessions` → primary-capable sessions from
     `ListSessions` as `id — title` with description `role · updated · links` (same as `sessionItem`); no
     candidates for an empty argument, flags (`--…`) or prefixes of the `new`/`import` subcommands
     (`strings.HasPrefix("new", first)` / `strings.HasPrefix("import", first)`), so Enter runs the subcommand
@@ -874,7 +879,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)` plus `provider_keys(id, provider, name, key_enc,
   hint, active, created_at, updated_at, UNIQUE(provider, name))`, `busy_timeout(5000)`), `Close`, `Path`,
   `Get`/`Set`/`SetMany` (transactional upsert)/`Delete`/`All`; empty keys rejected. Process env (`AI_API_KEY`,
-  `ARES_*`) overrides stored settings; `ares.db` is the settings file to back up (`roles.json` stays a file,
+  `ARES_*`) overrides stored settings; `ares.db` is the settings file to back up (`agents.json`/`roles.json` stay files,
   `data`/`knowledge` dirs unchanged). Named provider keys (`keys.go`): `ProviderKey{ID, Provider, Name,
   Active, Hint, CreatedAt, UpdatedAt}` (no secret; `Hint` = `…` + last 4 runes for secrets longer than 4,
   else `…`); `ListProviderKeys(provider)` (empty provider → all, sorted by provider, name; secrets not
@@ -962,7 +967,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   configured `max_tokens` ≤ budget; default max_tokens 8192 gives 8192/8192/8192/9216/17408/33792 for
   minimal/low/medium/high/xhigh/max); omitted when unset.
   Timeout: per-request timeout (including body read) comes from the resolved role (`llm_timeout`, seconds,
-  default 120; `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `roles.json`).
+  default 120; `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `agents.json` / `roles.json`).
   Headers: `Client.UserAgent` (optional test override; empty → `defaultUserAgent()` = `ares/<version>` from
   `buildinfo.Version` with leading `v`/`V` stripped, empty → `ares/dev`); `WithSessionID(ctx, id)` /
   `SessionIDFromContext(ctx)` attach a stable conversation id; `doPost` (shared by OpenAI and Anthropic,
@@ -1036,14 +1041,70 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `internal/providers/load_test.go` (`TestNewPresetsSanity`, `TestLoadMissingFileEqualsPresets`,
   `TestLoadOverridesBuiltin` incl. `keyEnv` merge, `TestLoadAPIKeyInterpolation`, `TestLoadReturnsFreshCopy`,
   `keyEnv` tests showing `Load` keeps `Provider.APIKey` unchanged/empty and preserves `KeyEnv` metadata).
-- `internal/roles/` — configurable roles: built-in defaults (tools, prompts, delegation), `roles.json`
-  loading/merging/validation, per-role tool selection, default system prompts (EN primary, RU translation;
-  custom `system_prompt` is never translated) + runtime context block. `RoleConfig.ToolsRestricted` is an
-  in-memory flag (never from `roles.json`) set by the CLI `--tools` filter: `ToolsForRole` with
+- `internal/roles/` — configurable agents: built-in defaults (tools, prompts, delegation) for
+  `orchestrator_smart` (default primary), `orchestrator`, `build`, `plan`, `worker`, `reviewer`,
+  `worker-very-smart`; `agents.json` loading/merging/validation and legacy `roles.json` compatibility;
+  per-role tool selection; default system prompts (EN primary, RU translation; custom system prompts are
+  never translated) + runtime context block. Lookup: `findAgentsFile` — `ARES_AGENTS_FILE` (must exist;
+  relative to settings dir) → `<settingsDir>/agents.json` → `<dataDir>/agents.json` (`""` = absent);
+  `findRolesFile` — `ARES_ROLES_FILE` → `<settingsDir>/roles.json` → `<dataDir>/roles.json`.
+  `agents.json` is decoded strictly (`decodeStrictJSON`, unknown fields rejected): `default_agent`,
+  `agents.<id>` fields `description`, `mode` (`ModePrimary`/`ModeSubagent`/`ModeAll`, `ValidMode`), `model`
+  (string or object via `parseModelString`/`parseAgentModel`: `"presetID/modelID#effort"`, object
+  `{preset, model, thinking}`, or null; `applyModelSelection` resolves the preset via
+  `providers.Load(settingsDir)` → preset API/base URL/model, `#effort` sets reasoning effort, explicit
+  `thinking`/`provider`/`base_url` override it — an explicit `provider` without `base_url` clears the
+  preset-derived base URL so the provider default applies, explicit `base_url` still wins; unknown preset
+  → `roles.error.presetNotFound`), `system`, `tools`, `can_delegate`, `delegate_to`, `max_steps`/`steps`,
+  `provider`, `base_url`, `api_key_env`, `hidden`, `disabled`. `RoleConfig` gained `Mode` and `Hidden`;
+  `Config.PrimaryAgents()` returns the ordered non-hidden `primary`/`all` agents; `Config.IsPrimaryRole(name)`
+  reports that the role exists and has mode `primary`|`all` (hidden primary agents count; subagent-only
+  roles are false) — primary-session checks in `PrepareRun`, CLI `--continue`/`--fork`/`--session`, RPC,
+  TUI `/sessions`/`useSession`/import and web `POST /api/sessions/{id}/messages` use it and run such a
+  session under its own saved role (tests: app `TestPrepareRunAcceptsLegacyOrchestratorSession`, CLI
+  `internal/cli/legacy_session_test.go` `TestRunLegacyOrchestratorSessionContinueFork`, TUI
+  `TestLegacyOrchestratorSessionListAndUse`, web `TestMessagesAcceptsLegacyOrchestratorSession`).
+  `buildConfig`: precedence role env
+  (`roleEnvLookup`, prefix from `config.RoleEnvPrefix` — `ORCHESTRATOR_SMART`, `ORCHESTRATOR`, `BUILD`,
+  `PLAN`, `WORKER`, `REVIEWER`, `VERY_SMART` for `worker-very-smart`, generic uppercase for custom names)
+  > `agents.json` > legacy `roles.json` > builtin defaults (per field: with `agents.json` present legacy
+  `roles.json` applies through `applyLegacyRole` with an `agentFieldMask` of fields `agents.json` set
+  explicitly; it may override any existing agent — builtin or custom from `agents.json` — but only fields
+  not set in `agents.json`, and cannot add agents (`replace_defaults` ignored); env still wins over both;
+  without `agents.json` legacy `roles.json` semantics including `replace_defaults` are kept). With
+  `agents.json` present: builtins + file agents, `disabled: true` removes an agent (builtin or custom).
+  Validation: new custom agent requires non-empty `system` + `tools`, ids without whitespace/`/`,
+  `default_agent` must exist, be non-disabled, non-hidden and mode `primary`|`all`, `delegate_to` targets
+  must exist, be non-disabled and mode `subagent`|`all` (default `delegate_to` for a delegating custom
+  agent = all other non-hidden `subagent`/`all` agents; a `hidden: true` agent is excluded from default
+  lists but stays delegable by explicit name; test `TestHiddenSubagentExcludedFromDefaultDelegateTo`,
+  `TestAgentsJSONCustomAgentLegacyRolesOverridePrecedence`), tools validated against available tools
+  (`mcp_*` excepted, `delegate` forbidden); legacy mode/hidden fields accepted in `roles.json` too.
+  Prompts (`prompts.go`): `orchestratorPrompt` (smart escalation; shared rules list `self_branch` current/
+  list restriction for `orchestrator_smart`, `orchestrator`, `plan` and `reviewer`),
+  `simpleOrchestratorPrompt` (worker/reviewer only, ≤ 2 rounds, no `worker-very-smart`), `buildPrompt`
+  (concise coding-agent prompt, EN/RU, inspired by Pi/OpenCode build agents, with the shared ARES safety/
+  evolution rules: evolution branch only, no direct main/master commits, never commit broken code,
+  push/merge only after reviewer acceptance and explicit user consent, clean tree/no force-push,
+  docs/changelog updates, secrets rule, AGENTS.md), `planPrompt` (read-only
+  step-by-step plan, never modifies files/settings or runs state-changing commands), plus
+  `workerPrompt`/`reviewerPrompt`/`verySmartPrompt`. `RoleConfig.ToolsRestricted` is an
+  in-memory flag (never from the config files) set by the CLI `--tools` filter: `ToolsForRole` with
   `ToolsRestricted` maps the registry by name (skipping `delegate`) and returns only the names from
   `rc.Tools` in the LISTED order — no wildcard, no automatic inclusion of non-builtin (`mcp_*`/integration)
   tools; normal roles keep the old branch (built-ins by list or `*` + all non-builtin tools except
-  `delegate`).
+  `delegate`). Tests: `internal/roles/agents_config_test.go` (`TestAgentsJSONModelStringPresetAndEffort`,
+  `TestAgentsJSONModelObjectAndExplicitOverrides`, `TestAgentsJSONCustomProviderFromModelsJSON`,
+  `TestAgentsJSONCustomAgentDefaultsAndDisable`, `TestAgentsJSONValidationErrors`,
+  `TestAgentsJSONStepsAlias`, `TestAgentsJSONEnvOverridesAndLegacyRolesPrecedence`,
+  `TestAgentsFileLookup`, `TestAgentsLegacyPrimaryModeValidation`,
+  `TestAgentPromptEscalationAndSimpleOrchestrator`, `TestBuildAndPlanAgents`,
+  `TestAgentsJSONWithOnlyRolesLegacyReplaceStillWorks`, `TestHiddenSubagentExcludedFromDefaultDelegateTo`,
+  `TestAgentsJSONCustomAgentLegacyRolesOverridePrecedence`, `TestAgentsDefaultPrimaryIsSmart`) and
+  `internal/app/agents_config_test.go` (`TestPrepareRunAcceptsLegacyOrchestratorSession`,
+  `TestRuntimeAppliesAgentsJSONModelAndEffort`); CLI `ares roles`
+  text/JSON prints `mode` (and `hidden` in JSON; `roles.providerLine`, `roles.modelLine`,
+  `roles.list.header`, `roles.primary.label`).
 - `internal/agent/` — `loop.go` (LLM↔tools loop, events, `MakeSessionTitle`, usage recording; uses
   `ChatStream` when the LLM implements `StreamLike` and emits `assistant_delta` per non-empty text delta with
   secrets redacted, then the final `assistant_text`; chat-only LLMs emit no deltas; queue injection:
@@ -1314,7 +1375,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   mark archived projects `(archived)` via `projects.archivedTag`; `task_current`; `task_set_projects`
   rejects archived projects for new links (`storage.project.archived`) while an existing archived link stays
   updatable; `task_set_status`; tests: `internal/tools/builtin/projects_test.go`
-  `TestArchivedProjectsMarkersAndTaskLinks`), usage (`usage_stats`; `usage.go` reads via
+  `TestArchivedProjectsMarkersAndTaskLinks`), readonly roles (`readonly.go` `isReadOnlyRole(role)` = `plan`
+  or `reviewer`): `go_sdk`/`evolution_setup` `install` denied (`go_sdk.error.readOnly`/
+  `evolution_setup.error.readOnly`), `task_set_projects`/`task_set_status` denied (`role %s cannot change
+  the task (read-only)`), `self_branch` create/switch denied (`evolution.go`: only `current`/`list` — for
+  `orchestrator_smart` and `orchestrator` too, in addition to `isReadOnlyRole`); `shell_exec`/`self_checks`
+  remain prompt-governed; tests: `go_sdk_test.go`, `evolution_setup_test.go`, `projects_test.go`,
+  `evolution_test.go` (loops over `reviewer` and `plan`; `TestSelfBranchTool` covers
+  `orchestrator`/`orchestrator_smart`/`reviewer`/`plan`)),
+  usage (`usage_stats`; `usage.go` reads via
   `storage.NewWithSessionsDir(tctx.DataDir, tctx.SessionsDir)` when `tctx.SessionsDir` is non-empty, so it
   follows `--session-dir`), web (`web_fetch`),
   skills (`skill_read`: reads `SKILL.md` and lists bundled files, max ~64K runes). `WorkspaceDirs` are all
@@ -1359,7 +1428,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `tools/call`, `isError` → error (empty → `tool returned an error`), empty text → `(no output)`, `security.Redact`
   then `fsutil.Truncate(..., 16000)`; `Close` idempotent via `sync.Once`, closing all clients in parallel with
   `sync.WaitGroup`). Roles validation (`internal/roles/roles.go`) tolerates unknown `mcp_`-prefixed tool names
-  in `roles.json` (an unavailable server's tool is simply absent from `ToolsForRole`); other unknown names
+  in `agents.json`/`roles.json` (an unavailable server's tool is simply absent from `ToolsForRole`); other unknown names
   still error. Tests: `internal/mcp/mcp_test.go` (helper-process stdio server, `TestLoadConfig`,
   `TestLoadConfigErrorRedactsSecret`, `TestConnectAndToolList`, `TestConnectErrors`, `TestConnectStderrError`,
   `TestCallTool`, `TestCallToolServerRequest`, `TestCallToolConcurrent`, `TestCallToolTimeoutAndClose`,
@@ -1433,8 +1502,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   in `~/.ares/go` (version ≥ the `go` directive in `go.mod`). Setup: `ares doctor [--json]` (exit 1 on
   critical problems: missing/unsuitable Go SDK, missing git, invalid roles config; missing sources only add a
   hint), `ares setup-src [--dir <dir>]`, `ares setup-go [--version] [--dir] [--no-path] [--force] [--yes]`,
-  tool `evolution_setup({action:"status"|"install", component?})` (status all roles; install
-  orchestrator/worker/worker-very-smart — reviewer status only; `component` = `sources` | `sdk` | `all`) and
+  tool `evolution_setup({action:"status"|"install", component?})` (status for all agents; install for all
+  except the read-only roles `plan` and `reviewer` — enforced in code, `evolution_setup.error.readOnly`/
+  `go_sdk.error.readOnly`; `component` = `sources` | `sdk` | `all`) and
   tool `go_sdk({action:"status"|"install", version?})` (Go SDK only, same role split). Both install actions
   require explicit user consent — get it first. The runtime prompt block of all roles includes a rebuild
   readiness line (sources dir, Go SDK version/requirement, SDK install dir) plus, when not ready, the rule to
@@ -1609,7 +1679,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     Ctrl+G opens the current editor text in the external editor (`$VISUAL` else `$EDITOR`, temp
     `ares-msg-*.md`, terminal Leave/Enter around it, `sanitizeInput` + cursor at end on return); while a
     turn/shell runs it shows `tui.fs.busy`; dialogs capture Ctrl+G before this path.
-    Session lifecycle: `createActiveSession(rt, lang)` creates a primary-role session with the localized
+    Session lifecycle: `createActiveSession(rt, lang)` creates a session of the primary agent (`rt.Primary`) with the localized
     `tui.session.defaultTitle` and links `rt.Workspace` via `SetSessionWorkspaces`; `ensureSession()` creates
     it if `current == nil` and sets `autoTitle = true`; `runFullscreen` ensures an active session at startup
     — without `--resume` before the first draw, with `--resume` deferred: choosing a row in the `/sessions`
@@ -1659,7 +1729,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `loadTemplates` while a normal template survives, and in line mode every moved command prints the hint
     instead of the template body, `TestRemovedCommandsMovedHints` — all 16 moved names print
     `tui.cmdMoved` with their new form in fullscreen and line modes, `TestSessionsArgCandidates` —
-    primary-role sessions with `id — title` + description, suppressed for empty input/flags/`new`/`import`
+    primary-capable sessions with `id — title` + description, suppressed for empty input/flags/`new`/`import`
     prefixes, `TestFullscreenSessionsRenameDeleteE2E` — `/sessions` → filter → Rename updates the list,
     Delete confirm defaults to No then `y` deletes while the startup session stays active); adapted tests
     (`TestFullscreenSessionsDialog`, `TestFullscreenSessionsPickerUse`, `TestFullscreenSessionsFilter`,
@@ -1778,14 +1848,16 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 
 
 ## Self-update, evolution branches, push and merge
-1. Only worker / worker-very-smart edit ARES code: `self_branch` → `self_write` → `self_checks` → `self_commit`.
-   Green checks → commit; red → fix or `self_reset`. Never commit broken code.
+1. Only worker / worker-very-smart / build edit ARES code: `self_branch` → `self_write` → `self_checks` →
+   `self_commit`. Green checks → commit; red → fix or `self_reset`. Never commit broken code.
 2. Evolution goes only through an evolution branch named with a clear short feature name:
    `evolution/<short-feature-name>` (e.g. `evolution/tree-navigation`, `evolution/release-automation`).
    `self_branch create` requires `name` (missing → error); any name not starting with `evolution/` gets the
    `evolution/` prefix automatically (`short-feature` → `evolution/short-feature`, `foo/bar` →
    `evolution/foo/bar`, `evolution/x` unchanged), while `switch` uses exact branch names (there is no
    timestamp-hex default anymore). Direct commits to `main`/`master` for evolution are forbidden.
+   `self_branch` create/switch is denied in code for `orchestrator_smart`, `orchestrator`, `plan` and
+   `reviewer` (only `current`/`list`).
 3. No task is done without explicit reviewer acceptance; reviewer never modifies files.
 4. Finalization after explicit reviewer acceptance and green checks, only on explicit user request/consent:
    `self_push({target, branch: <evolution branch>})` → `self_merge({branch, push_target: <target>})`.
@@ -1815,7 +1887,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
    window on Windows, `setsid` on Unix) and verifies liveness; `rollback` stops the process and removes the
    trial binary (idempotent). State lives in `bin/ares-trial.json` (in `bin/`, gitignored), phases
    `built|running|failed|rolled_back`; a failed health check auto-rolls back. The production binary
-   `bin/ares(.exe)` is never overwritten. Tool `self_trial` (orchestrator/worker/worker-very-smart only, no
+   `bin/ares(.exe)` is never overwritten. Tool `self_trial` (`orchestrator_smart`/`orchestrator`/`build`/`worker`/`worker-very-smart` only, no
    `reviewer`).
 10. Rebuild readiness (`internal/evolve`, tool `evolution_setup`, `ares setup-src`, `ares doctor`): ARES
     sources live in `~/.ares/src` (`config.SrcDir`: `ARES_SRC_DIR` → `<settings dir>/src`), the Go SDK is

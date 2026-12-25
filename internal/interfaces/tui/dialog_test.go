@@ -734,12 +734,12 @@ func TestFullscreenSessionsDialog(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	older, err := store.CreateSession("alpha", "orchestrator", "")
+	older, err := store.CreateSession("alpha", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
-	newer, err := store.CreateSession("beta", "orchestrator", "")
+	newer, err := store.CreateSession("beta", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -772,7 +772,7 @@ func TestFullscreenSessionsPickerUse(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	main, err := store.CreateSession("main-one", "orchestrator", "")
+	main, err := store.CreateSession("main-one", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -792,7 +792,7 @@ func TestFullscreenSessionsPickerUse(t *testing.T) {
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Session: child-task ("+child.ID+")", 3*time.Second)
 	feed(t, pw, "\r") // Use session
-	waitOutput(t, tr, "not found or not a orchestrator session", 3*time.Second)
+	waitOutput(t, tr, "not found or not a orchestrator_smart session", 3*time.Second)
 	// Сессия основной роли выбирается и загружается.
 	feed(t, pw, "/sessions\r")
 	waitOutputCount(t, tr, "╭─ Sessions", 2, 3*time.Second)

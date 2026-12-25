@@ -121,14 +121,16 @@ func TestProjectsAndTaskTools(t *testing.T) {
 	if _, err := set.Execute(context.Background(), map[string]any{}, ctx); err == nil {
 		t.Error("отсутствие projects должно быть ошибкой")
 	}
-	// reviewer не может менять задачу (защита в туле)
-	revCtx := ctx
-	revCtx.Role = "reviewer"
-	if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{"core"}}, revCtx); err == nil || !strings.Contains(err.Error(), "reviewer") {
-		t.Errorf("reviewer не должен менять задачу: %v", err)
+	// reviewer/plan не могут менять задачу (защита в туле)
+	for _, role := range []string{"reviewer", "plan"} {
+		roCtx := ctx
+		roCtx.Role = role
+		if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{"core"}}, roCtx); err == nil || !strings.Contains(err.Error(), role) {
+			t.Errorf("%s не должен менять задачу: %v", role, err)
+		}
 	}
 	if updated2, _ := store.GetTask(task.ID); len(updated2.Projects) != 2 {
-		t.Errorf("после отказа reviewer проекты изменились: %v", updated2.Projects)
+		t.Errorf("после отказа read-only роли проекты изменились: %v", updated2.Projects)
 	}
 	// сессия без задачи
 	if _, err := set.Execute(context.Background(), map[string]any{"projects": []any{"core"}}, orphanCtx); err == nil {
@@ -266,14 +268,16 @@ func TestTaskSetStatusTool(t *testing.T) {
 		t.Error("отсутствие status должно быть ошибкой")
 	}
 
-	// reviewer не может (защита в туле)
-	revCtx := ctx
-	revCtx.Role = "reviewer"
-	if _, err := statusTool.Execute(context.Background(), map[string]any{"status": "open"}, revCtx); err == nil || !strings.Contains(err.Error(), "reviewer") {
-		t.Errorf("reviewer не должен менять статус: %v", err)
+	// reviewer/plan не могут (защита в туле)
+	for _, role := range []string{"reviewer", "plan"} {
+		roCtx := ctx
+		roCtx.Role = role
+		if _, err := statusTool.Execute(context.Background(), map[string]any{"status": "open"}, roCtx); err == nil || !strings.Contains(err.Error(), role) {
+			t.Errorf("%s не должен менять статус: %v", role, err)
+		}
 	}
 	if got, _ := store.GetTask(task.ID); got.Status != "done" {
-		t.Errorf("после отказа reviewer статус изменился: %q", got.Status)
+		t.Errorf("после отказа read-only роли статус изменился: %q", got.Status)
 	}
 
 	// сессия без задачи и без сессии

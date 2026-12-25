@@ -60,7 +60,7 @@ func TestModelChangeEntries(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
 	store := a.rt.Storage
-	s, err := store.CreateSession("sess", "orchestrator", "")
+	s, err := store.CreateSession("sess", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestModelChangeEntries(t *testing.T) {
 func TestThinkingChangeEntries(t *testing.T) {
 	a, _ := newMenuApp(t)
 	store := a.rt.Storage
-	s, err := store.CreateSession("sess", "orchestrator", "")
+	s, err := store.CreateSession("sess", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestThinkingChangeEntries(t *testing.T) {
 func TestLoginRecordsModelChange(t *testing.T) {
 	a, _ := newMenuApp(t)
 	store := a.rt.Storage
-	s, err := store.CreateSession("sess", "orchestrator", "")
+	s, err := store.CreateSession("sess", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestLoginRecordsModelChange(t *testing.T) {
 func TestNameSessionInfoEntry(t *testing.T) {
 	a, _ := newMenuApp(t)
 	store := a.rt.Storage
-	s, err := store.CreateSession("Old", "orchestrator", "")
+	s, err := store.CreateSession("Old", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestNameSessionInfoEntry(t *testing.T) {
 func TestSessionInfoShowsSessionSettings(t *testing.T) {
 	a, _ := newMenuApp(t)
 	store := a.rt.Storage
-	s, err := store.CreateSession("sess", "orchestrator", "")
+	s, err := store.CreateSession("sess", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestTreeSessionEntryPreviews(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	s, err := store.CreateSession("sess", "orchestrator", "")
+	s, err := store.CreateSession("sess", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,6 +491,9 @@ func TestRecordModelChangeUsesResolvedRoleBaseURL(t *testing.T) {
 	t.Setenv("ARES_ORCHESTRATOR_PROVIDER", "")
 	t.Setenv("ARES_ORCHESTRATOR_BASE_URL", "")
 	t.Setenv("ARES_ORCHESTRATOR_MODEL", "")
+	t.Setenv("ARES_ORCHESTRATOR_SMART_PROVIDER", "")
+	t.Setenv("ARES_ORCHESTRATOR_SMART_BASE_URL", "")
+	t.Setenv("ARES_ORCHESTRATOR_SMART_MODEL", "")
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
 
 	if a.rt.Config.BaseURL != "https://api.deepseek.com" {
@@ -500,7 +503,7 @@ func TestRecordModelChangeUsesResolvedRoleBaseURL(t *testing.T) {
 		t.Fatalf("PrimaryRole = %+v", pc)
 	}
 
-	s, err := a.rt.Storage.CreateSession("sess", "orchestrator", "")
+	s, err := a.rt.Storage.CreateSession("sess", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,6 +533,9 @@ func TestLineModeModelChangeUsesResolvedRoleBaseURL(t *testing.T) {
 	t.Setenv("ARES_ORCHESTRATOR_PROVIDER", "")
 	t.Setenv("ARES_ORCHESTRATOR_BASE_URL", "")
 	t.Setenv("ARES_ORCHESTRATOR_MODEL", "")
+	t.Setenv("ARES_ORCHESTRATOR_SMART_PROVIDER", "")
+	t.Setenv("ARES_ORCHESTRATOR_SMART_BASE_URL", "")
+	t.Setenv("ARES_ORCHESTRATOR_SMART_MODEL", "")
 
 	var out, errOut bytes.Buffer
 	code := Run(Options{

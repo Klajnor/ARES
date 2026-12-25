@@ -43,7 +43,7 @@ func TestModelPickerCustomProviderFromModelsJSON(t *testing.T) {
 	dir := env["ARES_HOME"]
 	writeTUImodelsJSON(t, dir, myProxyModelsJSON)
 
-	s, err := a.rt.Storage.CreateSession("S", "orchestrator", "")
+	s, err := a.rt.Storage.CreateSession("S", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

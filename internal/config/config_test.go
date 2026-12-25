@@ -108,8 +108,8 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.ContextWindow != DefaultContextWindow || cfg.CompactReserve != DefaultCompactReserve || cfg.CompactKeepTokens != DefaultCompactKeepTokens {
 		t.Errorf("defaults compaction: contextual=%d reserve=%d keep=%d", cfg.ContextWindow, cfg.CompactReserve, cfg.CompactKeepTokens)
 	}
-	if len(cfg.Roles) != 4 {
-		t.Fatalf("roles = %d", len(cfg.Roles))
+	if len(cfg.Roles) != len(RoleNames) {
+		t.Fatalf("roles = %d, want %d", len(cfg.Roles), len(RoleNames))
 	}
 	for _, role := range RoleNames {
 		r := cfg.Roles[role]
@@ -122,34 +122,38 @@ func TestLoadConfigDefaults(t *testing.T) {
 func TestLoadConfigOverrides(t *testing.T) {
 	dir := t.TempDir()
 	env := map[string]string{
-		"ARES_API_KEY":                 "sk-ares",
-		"AI_API_KEY":                   "sk-ai",
-		"ARES_PROVIDER":                "openai",
-		"ARES_MAX_TOKENS":              "4096",
-		"ARES_LLM_TIMEOUT":             "300",
-		"ARES_WORKER_LLM_TIMEOUT":      "45",
-		"ARES_REASONING_EFFORT":        "medium",
-		"ARES_WORKER_REASONING_EFFORT": "high",
-		"ARES_REVIEWER_PROVIDER":       "anthropic",
-		"ARES_MODEL":                   "orch-model",
-		"ARES_BASE_URL":                "https://orchestrator.example///",
-		"ARES_WORKER_MODEL":            "worker-model",
-		"ARES_WORKER_BASE_URL":         "https://worker.example/v1/",
-		"ARES_REVIEWER_MODEL":          "reviewer-model",
-		"ARES_REVIEWER_API_KEY":        "sk-reviewer",
-		"ARES_VERY_SMART_MODEL":        "smart-model",
-		"ARES_VERY_SMART_API_KEY":      "sk-smart",
-		"ARES_DATA_DIR":                "./mydata",
-		"ARES_KNOWLEDGE_DIR":           "../shared-knowledge",
-		"ARES_MAX_STEPS":               "7",
-		"ARES_PORT":                    "6000",
-		"ARES_HOST":                    "0.0.0.0",
-		"ARES_ORCHESTRATOR_BASE_URL":   "https://orch2.example/",
-		"ARES_ORCHESTRATOR_API_KEY":    "sk-orch",
-		"ARES_CONTEXT_WINDOW":          "64000",
-		"ARES_COMPACT_RESERVE":         "8192",
-		"ARES_COMPACT_KEEP_TOKENS":     "9000",
-		"ARES_UNRELATED_SOMETHING_XX":  "x",
+		"ARES_API_KEY":                             "sk-ares",
+		"AI_API_KEY":                               "sk-ai",
+		"ARES_PROVIDER":                            "openai",
+		"ARES_MAX_TOKENS":                          "4096",
+		"ARES_LLM_TIMEOUT":                         "300",
+		"ARES_WORKER_LLM_TIMEOUT":                  "45",
+		"ARES_REASONING_EFFORT":                    "medium",
+		"ARES_WORKER_REASONING_EFFORT":             "high",
+		"ARES_REVIEWER_PROVIDER":                   "anthropic",
+		"ARES_MODEL":                               "orch-model",
+		"ARES_BASE_URL":                            "https://orchestrator.example///",
+		"ARES_WORKER_MODEL":                        "worker-model",
+		"ARES_WORKER_BASE_URL":                     "https://worker.example/v1/",
+		"ARES_REVIEWER_MODEL":                      "reviewer-model",
+		"ARES_REVIEWER_API_KEY":                    "sk-reviewer",
+		"ARES_VERY_SMART_MODEL":                    "smart-model",
+		"ARES_VERY_SMART_API_KEY":                  "sk-smart",
+		"ARES_DATA_DIR":                            "./mydata",
+		"ARES_KNOWLEDGE_DIR":                       "../shared-knowledge",
+		"ARES_MAX_STEPS":                           "7",
+		"ARES_PORT":                                "6000",
+		"ARES_HOST":                                "0.0.0.0",
+		"ARES_ORCHESTRATOR_BASE_URL":               "https://orch2.example/",
+		"ARES_ORCHESTRATOR_API_KEY":                "sk-orch",
+		"ARES_ORCHESTRATOR_SMART_MODEL":            "smart-orch-model",
+		"ARES_ORCHESTRATOR_SMART_REASONING_EFFORT": "xhigh",
+		"ARES_ORCHESTRATOR_SMART_BASE_URL":         "https://smart.example/",
+		"ARES_ORCHESTRATOR_SMART_API_KEY":          "sk-smart-orch",
+		"ARES_CONTEXT_WINDOW":                      "64000",
+		"ARES_COMPACT_RESERVE":                     "8192",
+		"ARES_COMPACT_KEEP_TOKENS":                 "9000",
+		"ARES_UNRELATED_SOMETHING_XX":              "x",
 	}
 	cfg := LoadConfig(env, dir)
 	base, _ := filepath.Abs(dir)
@@ -177,6 +181,16 @@ func TestLoadConfigOverrides(t *testing.T) {
 	orch := cfg.Roles[RoleOrchestrator]
 	if orch.Model != "orch-model" || orch.BaseURL != "https://orch2.example" || orch.APIKey != "sk-orch" || orch.Provider != "openai" || orch.ReasoningEffort != "medium" {
 		t.Errorf("orchestrator = %+v", orch)
+	}
+	smartOrch := cfg.Roles[RoleOrchestratorSmart]
+	if smartOrch.Model != "smart-orch-model" || smartOrch.BaseURL != "https://smart.example" || smartOrch.APIKey != "sk-smart-orch" || smartOrch.Provider != "openai" || smartOrch.ReasoningEffort != "xhigh" {
+		t.Errorf("orchestrator_smart = %+v", smartOrch)
+	}
+	if RoleEnvPrefix(RoleOrchestratorSmart) != "ORCHESTRATOR_SMART" {
+		t.Errorf("RoleEnvPrefix(orchestrator_smart) = %q", RoleEnvPrefix(RoleOrchestratorSmart))
+	}
+	if IsSubagentRole(RoleOrchestratorSmart) || IsSubagentRole(RoleBuild) || IsSubagentRole(RolePlan) || !IsSubagentRole(RoleWorker) {
+		t.Error("IsSubagentRole for new roles is wrong")
 	}
 	worker := cfg.Roles[RoleWorker]
 	if worker.Model != "worker-model" || worker.BaseURL != "https://worker.example/v1" || worker.APIKey != "sk-ai" || worker.Provider != "openai" || worker.ReasoningEffort != "high" || worker.LLMTimeout != 45 {

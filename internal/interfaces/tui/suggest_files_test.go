@@ -249,7 +249,7 @@ func TestFileCandidates(t *testing.T) {
 
 	// Несколько корней: явный workspace первым (относительные пути), плюс
 	// effective workspaces сессии (абсолютные пути с «/»); дубли убраны.
-	sess, err := a.rt.Storage.CreateSession("refs", "orchestrator", "")
+	sess, err := a.rt.Storage.CreateSession("refs", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

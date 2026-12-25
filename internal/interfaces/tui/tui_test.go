@@ -207,7 +207,7 @@ func TestTUIInputMessageAndQuit(t *testing.T) {
 	// сессия и задача созданы и связаны
 	store := storage.New(dataDir)
 	sessions, _ := store.ListSessions()
-	if len(sessions) != 1 || sessions[0].Role != "orchestrator" || sessions[0].Title != "hello world" {
+	if len(sessions) != 1 || sessions[0].Role != "orchestrator_smart" || sessions[0].Title != "hello world" {
 		t.Fatalf("sessions = %+v", sessions)
 	}
 	tasks, _ := store.ListTasks()
@@ -231,7 +231,7 @@ func TestTUINewSessionAndContinue(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	old, err := store.CreateSession("Old session", "orchestrator", "")
+	old, err := store.CreateSession("Old session", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestTUILineCloneCompactFork(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	env["ARES_COMPACT_KEEP_TOKENS"] = "1"
 	store := storage.New(dataDir)
-	orig, err := store.CreateSession("origin", "orchestrator", "")
+	orig, err := store.CreateSession("origin", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func TestTUILineCompactErrors(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	env["ARES_COMPACT_KEEP_TOKENS"] = "1"
 	store := storage.New(dataDir)
-	short, err := store.CreateSession("short", "orchestrator", "")
+	short, err := store.CreateSession("short", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

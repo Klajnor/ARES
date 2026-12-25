@@ -5,7 +5,7 @@ var catalogs = map[string]map[string]string{
 	LangEN: {
 		// Rebuild (evolution): ARES sources, Go SDK, setup-src, evolution_setup
 		"evolution_setup.error.action":   `evolution_setup: action must be "status" or "install"`,
-		"evolution_setup.error.reviewer": `evolution_setup: reviewer role can only use action "status"`,
+		"evolution_setup.error.readOnly": `evolution_setup: role %q can only use action "status" (read-only)`,
 		"evolve.error.component":         "unknown component %q: expected sources, sdk or all",
 		"evolve.note.restart":            "Sources were cloned into %s. The current process keeps using the previous root (%s); the new root is picked up on the next launch or a new session.",
 		"srcfetch.error.url":             "cannot determine the ARES sources repository URL: set ARES_GITHUB_REPO or ARES_SRC_URL (or a git origin remote)",
@@ -214,14 +214,14 @@ when the DB has no rows (settings dir values win over the repository root).`,
 
 		// Roles command
 		"roles.source.label":   "Source: %s",
-		"roles.source.builtin": "built-in defaults (roles.json not found)",
+		"roles.source.builtin": "built-in defaults (agents.json/roles.json not found)",
 		"roles.primary.label":  "Primary: %s",
 		"roles.depth.label":    "Max delegation depth: %d",
 		"roles.list.header":    "Roles (%d):",
 		"roles.primary.mark":   " [primary]",
 		"roles.description":    "  description: %s",
 		"roles.modelLine":      "  model: %s | base_url: %s | max_steps: %d | llm_timeout: %ds",
-		"roles.providerLine":   "  provider: %s | reasoning_effort: %s",
+		"roles.providerLine":   "  mode: %s | provider: %s | reasoning_effort: %s",
 		"roles.tools":          "  tools: %s",
 		"roles.delegateYes":    "  can_delegate: yes → %s",
 		"roles.delegateNo":     "  can_delegate: no",
@@ -327,6 +327,26 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"roles.error.llmTimeoutEnv":     "roles: role %q: invalid ARES_<ROLE>_LLM_TIMEOUT %q (expected positive integer seconds)",
 		"roles.error.llmTimeoutGlobal":  "roles: invalid ARES_LLM_TIMEOUT %q (expected positive integer seconds)",
 
+		// Agents (agents.json) validation errors
+		"roles.error.agentsFileMissing":    "agents: ARES_AGENTS_FILE=%q: file not found or unreadable (%s)",
+		"roles.error.agentsRead":           "agents: cannot read %s: %v",
+		"roles.error.agentsJSON":           "agents: invalid JSON in %s: %v",
+		"roles.error.agentName":            "agents: invalid agent name %q",
+		"roles.error.agentMode":            "agents: agent %q: invalid mode %q (available: primary, subagent, all)",
+		"roles.error.presetNotFound":       "agents: agent %q: unknown model preset %q (available: %s)",
+		"roles.error.modelSpec":            "agents: agent %q: invalid model specification",
+		"roles.error.modelObject":          "agents: agent %q: invalid model object: %v",
+		"roles.error.agentThinking":        "agents: agent %q: invalid thinking %q (available: minimal, low, medium, high, xhigh, max)",
+		"roles.error.agentSystem":          "agents: new agent %q: system is required",
+		"roles.error.agentTools":           `agents: new agent %q: tools is required (list of tool names or ["*"])`,
+		"roles.error.defaultAgentDisabled": "agents: default_agent %q is disabled",
+		"roles.error.defaultAgentHidden":   "agents: default_agent %q is hidden",
+		"roles.error.defaultAgentMode":     "agents: default_agent %q has mode %q (must be primary or all)",
+		"roles.error.primaryHidden":        "agents: primary agent %q is hidden",
+		"roles.error.primaryMode":          "agents: primary agent %q has mode %q (must be primary or all)",
+		"roles.error.delegateToDisabled":   "agents: agent %q: delegate_to target %q is disabled",
+		"roles.error.delegateToMode":       "agents: agent %q: delegate_to target %q has mode %q (must be subagent or all)",
+
 		// SDK / setup-go / doctor
 		"sdk.error.index":            "cannot fetch Go download index %s: %v",
 		"sdk.error.indexParse":       "invalid Go download index: %v",
@@ -392,7 +412,7 @@ when the DB has no rows (settings dir values win over the repository root).`,
 
 		// go_sdk tool
 		"go_sdk.error.action":   `go_sdk: action must be "status" or "install"`,
-		"go_sdk.error.reviewer": `go_sdk: reviewer role can only use action "status"`,
+		"go_sdk.error.readOnly": `go_sdk: role %q can only use action "status" (read-only)`,
 		"go_sdk.already":        "Go SDK already available: %s (%s)",
 		"go_sdk.installed":      "Go SDK installed: %s (%s)",
 
@@ -933,7 +953,7 @@ Examples:
 	LangRU: {
 		// Пересборка (эволюция): исходники АРЭС, Go SDK, setup-src, evolution_setup
 		"evolution_setup.error.action":   `evolution_setup: action должен быть "status" или "install"`,
-		"evolution_setup.error.reviewer": `evolution_setup: роль reviewer может использовать только действие "status"`,
+		"evolution_setup.error.readOnly": `evolution_setup: роль %q может использовать только действие "status" (только чтение)`,
 		"evolve.error.component":         "неизвестный компонент %q: ожидается sources, sdk или all",
 		"evolve.note.restart":            "Исходники скачаны в %s. Текущий процесс продолжает работать с прежним корнем (%s); новый корень подхватится при следующем запуске или новой сессии.",
 		"srcfetch.error.url":             "не удалось определить URL репозитория исходников АРЭС: задайте ARES_GITHUB_REPO или ARES_SRC_URL (либо remote origin)",
@@ -1143,14 +1163,14 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 
 		// Roles command
 		"roles.source.label":   "Источник: %s",
-		"roles.source.builtin": "встроенные роли по умолчанию (roles.json не найден)",
+		"roles.source.builtin": "встроенные роли по умолчанию (agents.json/roles.json не найден)",
 		"roles.primary.label":  "Основная роль: %s",
 		"roles.depth.label":    "Максимальная глубина делегирования: %d",
 		"roles.list.header":    "Роли (%d):",
 		"roles.primary.mark":   " [primary]",
 		"roles.description":    "  описание: %s",
 		"roles.modelLine":      "  модель: %s | base_url: %s | max_steps: %d | llm_timeout: %dс",
-		"roles.providerLine":   "  провайдер: %s | reasoning_effort: %s",
+		"roles.providerLine":   "  режим: %s | провайдер: %s | reasoning_effort: %s",
 		"roles.tools":          "  тулы: %s",
 		"roles.delegateYes":    "  делегирование: да → %s",
 		"roles.delegateNo":     "  делегирование: нет",
@@ -1256,6 +1276,26 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"roles.error.llmTimeoutEnv":     "roles: роль %q: некорректный ARES_<ROLE>_LLM_TIMEOUT %q (ожидается положительное целое число секунд)",
 		"roles.error.llmTimeoutGlobal":  "roles: некорректный ARES_LLM_TIMEOUT %q (ожидается положительное целое число секунд)",
 
+		// Agents (agents.json) validation errors
+		"roles.error.agentsFileMissing":    "agents: ARES_AGENTS_FILE=%q: файл не найден или недоступен (%s)",
+		"roles.error.agentsRead":           "agents: не удалось прочитать %s: %v",
+		"roles.error.agentsJSON":           "agents: некорректный JSON в %s: %v",
+		"roles.error.agentName":            "agents: некорректное имя агента %q",
+		"roles.error.agentMode":            "agents: агент %q: некорректный режим %q (доступны: primary, subagent, all)",
+		"roles.error.presetNotFound":       "agents: агент %q: неизвестный пресет модели %q (доступны: %s)",
+		"roles.error.modelSpec":            "agents: агент %q: некорректная спецификация модели",
+		"roles.error.modelObject":          "agents: агент %q: некорректный объект модели: %v",
+		"roles.error.agentThinking":        "agents: агент %q: некорректный thinking %q (доступны: minimal, low, medium, high, xhigh, max)",
+		"roles.error.agentSystem":          "agents: новый агент %q: требуется system",
+		"roles.error.agentTools":           `agents: новый агент %q: требуется tools (список имён тулов или ["*"])`,
+		"roles.error.defaultAgentDisabled": "agents: default_agent %q отключён",
+		"roles.error.defaultAgentHidden":   "agents: default_agent %q скрыт",
+		"roles.error.defaultAgentMode":     "agents: default_agent %q имеет режим %q (нужен primary или all)",
+		"roles.error.primaryHidden":        "agents: основной агент %q скрыт",
+		"roles.error.primaryMode":          "agents: основной агент %q имеет режим %q (нужен primary или all)",
+		"roles.error.delegateToDisabled":   "agents: агент %q: цель delegate_to %q отключена",
+		"roles.error.delegateToMode":       "agents: агент %q: цель delegate_to %q имеет режим %q (нужен subagent или all)",
+
 		// SDK / setup-go / doctor
 		"sdk.error.index":            "не удалось получить индекс загрузок Go %s: %v",
 		"sdk.error.indexParse":       "некорректный индекс загрузок Go: %v",
@@ -1321,7 +1361,7 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 
 		// go_sdk tool
 		"go_sdk.error.action":   `go_sdk: action должен быть "status" или "install"`,
-		"go_sdk.error.reviewer": `go_sdk: роль reviewer может использовать только действие "status"`,
+		"go_sdk.error.readOnly": `go_sdk: роль %q может использовать только действие "status" (только чтение)`,
 		"go_sdk.already":        "Go SDK уже доступен: %s (%s)",
 		"go_sdk.installed":      "Go SDK установлен: %s (%s)",
 

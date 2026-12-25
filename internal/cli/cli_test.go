@@ -278,7 +278,7 @@ func TestCLIProjectsAndRunWithTaskFile(t *testing.T) {
 		t.Fatalf("task session_ids = %v", task.SessionIDs)
 	}
 	session, err := store.GetSession(task.SessionIDs[0])
-	if err != nil || session == nil || session.Role != "orchestrator" || session.TaskID != task.ID {
+	if err != nil || session == nil || session.Role != "orchestrator_smart" || session.TaskID != task.ID {
 		t.Fatalf("session = %+v, %v", session, err)
 	}
 	if len(systems) != 1 {
@@ -333,7 +333,7 @@ func TestCLIProjectsAndRunWithTaskFile(t *testing.T) {
 	}
 
 	// сессия со «старым»/битым task_id: создаётся новая задача и session.TaskID обновляется
-	stale, err := store.CreateSessionWithTask("stale", "orchestrator", "", "staletaskid")
+	stale, err := store.CreateSessionWithTask("stale", "orchestrator_smart", "", "staletaskid")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -663,6 +663,7 @@ func TestRolesTextAndJSON(t *testing.T) {
 		"researcher [primary]",
 		"model: res-model",
 		"llm_timeout: 240s",
+		"mode: primary",
 		"provider: openai",
 		"can_delegate: yes → worker",
 		"self_read, knowledge_search",
@@ -674,7 +675,7 @@ func TestRolesTextAndJSON(t *testing.T) {
 	}
 	t.Setenv("ARES_LANG", "ru")
 	ruText := rolesText(rc, all)
-	for _, want := range []string{"Источник: " + rolesFile, "Основная роль: researcher", "Максимальная глубина делегирования: 2", "модель: res-model", "llm_timeout: 240с", "делегирование: да → worker", "делегирование: нет"} {
+	for _, want := range []string{"Источник: " + rolesFile, "Основная роль: researcher", "Максимальная глубина делегирования: 2", "модель: res-model", "llm_timeout: 240с", "режим: primary", "делегирование: да → worker", "делегирование: нет"} {
 		if !strings.Contains(ruText, want) {
 			t.Errorf("rolesText (ru) не содержит %q:\n%s", want, ruText)
 		}
@@ -697,7 +698,7 @@ func TestRolesTextAndJSON(t *testing.T) {
 	}
 	rolesMap := parsed["roles"].(map[string]any)
 	researcher := rolesMap["researcher"].(map[string]any)
-	if researcher["model"] != "res-model" || researcher["can_delegate"] != true || researcher["custom_system_prompt"] != true || researcher["llm_timeout"] != float64(240) {
+	if researcher["model"] != "res-model" || researcher["mode"] != "primary" || researcher["can_delegate"] != true || researcher["custom_system_prompt"] != true || researcher["llm_timeout"] != float64(240) {
 		t.Errorf("researcher в JSON = %#v", researcher)
 	}
 	if _, hasKey := researcher["api_key"]; hasKey {

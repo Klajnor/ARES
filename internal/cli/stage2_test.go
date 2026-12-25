@@ -83,7 +83,7 @@ func TestDoctorJSONAndCriticalFailures(t *testing.T) {
 	if !rep.OK || rep.Critical || len(rep.Issues) != 0 {
 		t.Errorf("ожидался OK: %+v", rep)
 	}
-	if !rep.GoSDK.Found || rep.GoSDK.Path == "" || !rep.Git.Found || !rep.Roles.OK || rep.Roles.Primary != "orchestrator" {
+	if !rep.GoSDK.Found || rep.GoSDK.Path == "" || !rep.Git.Found || !rep.Roles.OK || rep.Roles.Primary != "orchestrator_smart" {
 		t.Errorf("неполный отчёт: %+v", rep)
 	}
 	if rep.GoSDKExpectedDir != sdk.DefaultInstallDir() {

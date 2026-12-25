@@ -35,12 +35,12 @@ func TestFullscreenResumeFlagOpensPicker(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	older, err := store.CreateSession("older", "orchestrator", "")
+	older, err := store.CreateSession("older", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
-	newer, err := store.CreateSession("newer", "orchestrator", "")
+	newer, err := store.CreateSession("newer", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestFullscreenResumeFlagEscClosesPicker(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	older, err := store.CreateSession("older", "orchestrator", "")
+	older, err := store.CreateSession("older", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,12 +119,12 @@ func TestLineResumeFlagPrintsSessionList(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	store := storage.New(dataDir)
-	older, err := store.CreateSession("older", "orchestrator", "")
+	older, err := store.CreateSession("older", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
-	newer, err := store.CreateSession("newer", "orchestrator", "")
+	newer, err := store.CreateSession("newer", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

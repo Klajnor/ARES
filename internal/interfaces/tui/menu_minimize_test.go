@@ -101,7 +101,7 @@ func TestFullscreenSessionSubcommands(t *testing.T) {
 	env["ARES_COMPACT_KEEP_TOKENS"] = "1"
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "compact summary"})
 	store := a.rt.Storage
-	s, err := store.CreateSession("Original", "orchestrator", "")
+	s, err := store.CreateSession("Original", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestFullscreenSessionSubcommands(t *testing.T) {
 
 	// Меню Compact на свежей сессии с историей (после прежнего сжатия в клоне
 	// старой истории уже нет).
-	fresh, err := store.CreateSession("fresh", "orchestrator", "")
+	fresh, err := store.CreateSession("fresh", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +531,7 @@ func TestFullscreenWorkspaceFavorites(t *testing.T) {
 	a.handleKey(kKind(term.KeyEsc))
 
 	// /workspace без аргумента: пикер named workspaces; /workspace list — сведения + избранное.
-	s, err := a.rt.Storage.CreateSession("ws-sess", "orchestrator", "")
+	s, err := a.rt.Storage.CreateSession("ws-sess", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

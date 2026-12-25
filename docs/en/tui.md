@@ -13,7 +13,9 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   (list/search sessions: fullscreen picker with a first `＋ New session…` row in the unfiltered list →
   action menu Use session / Rename… / Delete / Cancel, Delete asks confirmation with default No and
   cascades subagent sessions; line mode prints the list with filters; `/sessions <id>` switches — only a
-  single bare non-`--` token is a session id, the fullscreen transcript is reloaded; a multi-word argument
+  single bare non-`--` token is a session id, only a primary-capable session (its saved role exists with
+  mode `primary` or `all`, e.g. `orchestrator_smart` or legacy `orchestrator`) can be used/switched and it
+  runs under its own saved role, the fullscreen transcript is reloaded; a multi-word argument
   without `--` is parsed as a filter and invalid filter syntax is a filter parse error; `/sessions new`
   starts a new session — fullscreen asks confirmation with an active session, clears the transcript and
   starts a fresh active session, line mode creates and prints it; `/sessions import <path>` imports a
@@ -120,7 +122,7 @@ and tests keep the line-based mode.
   unchanged: Enter accepts the suggestion into the editor; `/sessions` argument suggestions are suppressed
   for an empty argument, flags (`--…`) and the `new`/`import` subcommands, so Enter runs the subcommand
   instead of inserting the first session.
-  `/sessions <id>` suggests primary-role sessions as `id — title` with a description (role · updated ·
+  `/sessions <id>` suggests primary-capable sessions as `id — title` with a description (role · updated ·
   links), `/knowledge` suggests notes
   as `id — title` with tags/updated (when a note has no tags the description starts with the updated date, no
   leading separator); suggestions appear only after a non-empty prefix is typed — an empty argument shows no

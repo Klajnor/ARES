@@ -918,7 +918,7 @@ func (a *fsApp) argCandidates(cmd, arg string) []ArgItem {
 		}
 		out := make([]ArgItem, 0, len(sessions))
 		for _, s := range sessions {
-			if s.Role != a.rt.Primary {
+			if !a.rt.Roles.IsPrimaryRole(s.Role) {
 				continue
 			}
 			it := sessionItem(a.rt.Storage, s)
@@ -1246,6 +1246,9 @@ func (a *fsApp) loadSessionTranscript(sessionID string) {
 		return
 	}
 	role := agent.RoleName(a.rt.Primary)
+	if found, err := a.rt.Storage.GetSession(sessionID); err == nil && found != nil && found.Role != "" {
+		role = agent.RoleName(found.Role)
+	}
 	blocks := make([]block, 0, len(msgs))
 	for _, m := range msgs {
 		if strings.TrimSpace(m.Content) == "" {
@@ -2396,7 +2399,7 @@ func (a *fsApp) useSession(id string) {
 		a.addError(err)
 		return
 	}
-	if found == nil || found.Role != a.rt.Primary {
+	if found == nil || !a.rt.Roles.IsPrimaryRole(found.Role) {
 		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
 		return
 	}
@@ -2560,7 +2563,7 @@ func importSessionFile(rt *app.Runtime, current *storage.Session, arg, lang stri
 	}
 	title := cleanSingleLine(imported.Title)
 	importedID := cleanSingleLine(imported.ID)
-	if imported.Role == rt.Primary {
+	if rt.Roles.IsPrimaryRole(imported.Role) {
 		return imported, i18n.T(lang, "tui.import.done", title, importedID), nil
 	}
 	return nil, i18n.T(lang, "tui.import.doneOtherRole", title, importedID, cleanSingleLine(imported.Role)), nil
@@ -2772,9 +2775,13 @@ func (a *fsApp) startTurnWith(text string, showUser bool, images []llm.Image, im
 		}
 		a.autoTitle = false
 	}
+	runRole := agent.RoleName(a.rt.Primary)
+	if a.current != nil && a.current.Role != "" {
+		runRole = agent.RoleName(a.current.Role)
+	}
 	sawErr := false
 	emit := func(ev agent.AgentEvent) {
-		if ev.Type == agent.EventError && (ev.Role == "" || ev.Role == agent.RoleName(a.rt.Primary)) {
+		if ev.Type == agent.EventError && (ev.Role == "" || ev.Role == runRole) {
 			sawErr = true
 		}
 		select {
@@ -2794,7 +2801,7 @@ func (a *fsApp) startTurnWith(text string, showUser bool, images []llm.Image, im
 	a.scroll = 0
 	queue := agent.NewMessageQueue()
 	a.runQueue = queue
-	role := agent.RoleName(a.rt.Primary)
+	role := runRole
 	sid := a.current.ID
 	input := prep.Input
 	go func() {

@@ -230,7 +230,7 @@ func TestScanImagesResolution(t *testing.T) {
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
 	extra := t.TempDir()
 	writeTUITestPNG(t, filepath.Join(extra, "pic.PNG"))
-	s, err := a.rt.Storage.CreateSession("img", "orchestrator", "")
+	s, err := a.rt.Storage.CreateSession("img", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}

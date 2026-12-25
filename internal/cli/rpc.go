@@ -17,6 +17,7 @@ import (
 	"ares/internal/config"
 	"ares/internal/i18n"
 	"ares/internal/llm"
+	"ares/internal/roles"
 	"ares/internal/security"
 )
 
@@ -91,12 +92,18 @@ func (s *rpcServer) state() rpcState {
 	sessionID := s.sessionID
 	streaming := s.streaming
 	s.mu.Unlock()
-	primaryRole := s.rt.Roles.Role(s.rt.Primary)
+	primaryRole := s.rt.Roles.PrimaryRole()
 	title := ""
 	if sessionID != "" {
 		if sess, err := s.rt.Storage.GetSession(sessionID); err == nil && sess != nil {
 			title = sess.Title
+			if rc := s.rt.Roles.Role(sess.Role); rc != nil && s.rt.Roles.IsPrimaryRole(sess.Role) {
+				primaryRole = rc
+			}
 		}
+	}
+	if primaryRole == nil {
+		primaryRole = &roles.RoleConfig{}
 	}
 	return rpcState{
 		SessionID:       sessionID,
@@ -480,7 +487,11 @@ func (s *rpcServer) handlePrompt(req rpcRequest) {
 				s.sessionID = prep.Session.ID
 			}
 			s.mu.Unlock()
-			outcome, runErr := system.Run(ctx, agent.RoleName(s.rt.Primary), prep.Input, agent.RunOptions{SessionID: prep.Session.ID})
+			runRole := agent.RoleName(prep.Session.Role)
+			if runRole == "" {
+				runRole = agent.RoleName(s.rt.Primary)
+			}
+			outcome, runErr := system.Run(ctx, runRole, prep.Input, agent.RunOptions{SessionID: prep.Session.ID})
 			if runErr != nil {
 				resp.Error = security.Redact(runErr.Error())
 			} else {
@@ -697,8 +708,17 @@ func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, std
 		if sess == nil {
 			return fail(t("cli.error.sessionNotFound", sessionID))
 		}
-		if sess.Role != rt.Primary {
+		if !rt.Roles.IsPrimaryRole(sess.Role) {
 			return fail(t("cli.error.sessionRole", sess.ID, sess.Role, rt.Primary))
+		}
+		// --model/--provider и --tools должны действовать на роль сессии, а не только rt.Primary.
+		if modelFlag != "" || providerFlag != "" {
+			if err := applyPrimaryOverrides(rt.Roles.Role(sess.Role), modelFlag, providerFlag); err != nil {
+				return fail(security.Redact(err.Error()))
+			}
+		}
+		if err := rt.RestrictRoleTools(sess.Role); err != nil {
+			return fail(security.Redact(err.Error()))
 		}
 	}
 
