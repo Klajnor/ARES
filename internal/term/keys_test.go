@@ -1,6 +1,7 @@
 package term
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -115,6 +116,20 @@ var keyCases = []struct {
 	{"shift+enter modifyOtherKeys", "\x1b[27;2;13~", []Key{{Kind: KeyEnter, Shift: true}}},
 	{"ctrl+enter modifyOtherKeys", "\x1b[27;5;13~", []Key{{Kind: KeyEnter, Ctrl: true}}},
 	{"enter modifyOtherKeys", "\x1b[27;1;13~", []Key{{Kind: KeyEnter}}},
+	// Numpad (kitty keyboard protocol, коды 57399..57427).
+	{"numpad enter CSI u", "\x1b[57414u", []Key{{Kind: KeyEnter}}},
+	{"numpad ctrl+enter CSI u", "\x1b[57414;5u", []Key{{Kind: KeyEnter, Ctrl: true}}},
+	{"numpad shift+enter CSI u", "\x1b[57414;2u", []Key{{Kind: KeyEnter, Shift: true}}},
+	{"numpad enter modifyOtherKeys", "\x1b[27;1;57414~", []Key{{Kind: KeyEnter}}},
+	{"numpad 1", "\x1b[57400u", []Key{{Kind: KeyRune, Rune: '1'}}},
+	{"numpad add", "\x1b[57413u", []Key{{Kind: KeyRune, Rune: '+'}}},
+	{"numpad left", "\x1b[57417u", []Key{{Kind: KeyLeft}}},
+	{"numpad down", "\x1b[57420u", []Key{{Kind: KeyDown}}},
+	{"numpad end", "\x1b[57424u", []Key{{Kind: KeyEnd}}},
+	{"numpad delete", "\x1b[57426u", []Key{{Kind: KeyDelete}}},
+	{"numpad insert", "\x1b[57425u", []Key{{Kind: KeyOther}}},
+	{"caps lock kitty", "\x1b[57358u", []Key{{Kind: KeyOther}}},
+	{"unknown PUA kitty", "\x1b[57499u", []Key{{Kind: KeyOther}}},
 	{"shift+tab modifyOtherKeys", "\x1b[27;2;9~", []Key{{Kind: KeyTab, Shift: true}}},
 	{"esc modifyOtherKeys", "\x1b[27;1;27~", []Key{{Kind: KeyEsc}}},
 	{"backspace modifyOtherKeys", "\x1b[27;1;127~", []Key{{Kind: KeyBackspace}}},
@@ -173,6 +188,69 @@ func TestDecoderKeys(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestKittyFunctionalKeyCodes проверяет полную таблицу функциональных кодов
+// kitty keyboard protocol (CSI u).
+func TestKittyFunctionalKeyCodes(t *testing.T) {
+	type kc struct {
+		code int
+		want Key
+	}
+	var cases []kc
+	// KP_0..KP_9.
+	for i := 0; i < 10; i++ {
+		cases = append(cases, kc{57399 + i, Key{Kind: KeyRune, Rune: rune('0' + i)}})
+	}
+	// KP_DECIMAL..KP_SEPARATOR (без KP_ENTER 57414 — он уже покрыт keyCases).
+	cases = append(cases,
+		kc{57409, Key{Kind: KeyRune, Rune: '.'}},
+		kc{57410, Key{Kind: KeyRune, Rune: '/'}},
+		kc{57411, Key{Kind: KeyRune, Rune: '*'}},
+		kc{57412, Key{Kind: KeyRune, Rune: '-'}},
+		kc{57413, Key{Kind: KeyRune, Rune: '+'}},
+		kc{57414, Key{Kind: KeyEnter}},
+		kc{57415, Key{Kind: KeyRune, Rune: '='}},
+		kc{57416, Key{Kind: KeyRune, Rune: ','}},
+		// KP_LEFT..KP_END.
+		kc{57417, Key{Kind: KeyLeft}},
+		kc{57418, Key{Kind: KeyRight}},
+		kc{57419, Key{Kind: KeyUp}},
+		kc{57420, Key{Kind: KeyDown}},
+		kc{57421, Key{Kind: KeyPgUp}},
+		kc{57422, Key{Kind: KeyPgDn}},
+		kc{57423, Key{Kind: KeyHome}},
+		kc{57424, Key{Kind: KeyEnd}},
+		kc{57425, Key{Kind: KeyOther}}, // KP_INSERT
+		kc{57426, Key{Kind: KeyDelete}},
+		kc{57427, Key{Kind: KeyOther}}, // KP_BEGIN
+		kc{57499, Key{Kind: KeyOther}}, // неизвестный код PUA
+		// Обычные Unicode-руны вне PUA остаются KeyRune.
+		kc{1103, Key{Kind: KeyRune, Rune: 'я'}},
+		kc{19968, Key{Kind: KeyRune, Rune: '一'}},
+	)
+	// Lock/function keys (CAPS_LOCK..F35) и media/modifier keys без руны.
+	for code := 57358; code <= 57398; code++ {
+		cases = append(cases, kc{code, Key{Kind: KeyOther}})
+	}
+	for code := 57428; code <= 57454; code++ {
+		cases = append(cases, kc{code, Key{Kind: KeyOther}})
+	}
+	for _, c := range cases {
+		t.Run(fmt.Sprintf("code_%d", c.code), func(t *testing.T) {
+			d := NewDecoder(strings.NewReader(fmt.Sprintf("\x1b[%du", c.code)))
+			got, err := d.Next()
+			if err != nil {
+				t.Fatalf("ошибка %v", err)
+			}
+			if got != c.want {
+				t.Fatalf("код %d: получили %+v, ожидали %+v", c.code, got, c.want)
+			}
+			if _, err := d.Next(); err != io.EOF {
+				t.Fatalf("после ввода ожидался io.EOF, получили %v", err)
+			}
+		})
 	}
 }
 

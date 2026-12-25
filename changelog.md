@@ -5,6 +5,52 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Исправлен Numpad Enter (kitty CSI u)
+## 2026-12-25 — Numpad Enter fix (kitty CSI u)
+
+### Русский
+- **Исправление**: Numpad Enter (и другие функциональные клавиши цифровой клавиатуры) в kitty keyboard
+  protocol (`CSI 57414u`) отправлял private-use руну-«тофу» вместо Enter, потому что коды функциональных
+  клавиш kitty (`57414` и др.) трактовались как обычные Unicode-руны.
+- **`keyFromCode`** (`internal/term/keys.go`): коды kitty `CSI u` и xterm modifyOtherKeys теперь
+  сопоставляются явно — `KP_ENTER` `57414` (и `13`) → Enter с сохранением модификаторов (Ctrl+Enter на
+  цифровой клавиатуре переключает queue/steer); навигация цифровой клавиатуры
+  `57417`–`57424`/`57426` → Left/Right/Up/Down/PgUp/PgDn/Home/End/Delete (`57425` KP_INSERT и `57427`
+  KP_BEGIN → `KeyOther`); цифры/операторы `57399`–`57416` → руны `0`–`9`, `.`, `/`, `*`, `-`, `+`, `=`,
+  `,`; lock/F1–F35/media/modifier и любые неизвестные коды Private Use Area (`0xE000`–`0xF8FF`,
+  57344–63743) → `KeyOther` (никогда не выводятся как PUA-руна); также `code <= 0`, управляющие коды < 32 и
+  невалидные руны → `KeyOther`.
+- **Тесты**: `internal/term/keys_test.go` (`TestDecoderKeys`: numpad Enter plain/Ctrl/Shift и
+  modifyOtherKeys `27;1;57414~`, KP-цифры/операторы/навигация, KP_INSERT, caps lock, неизвестный PUA →
+  `KeyOther`), `internal/interfaces/tui/numpad_test.go` (`TestFullscreenNumpadEnter`: KP_ENTER `CSI 57414u`
+  в пустом редакторе ничего не отправляет, после ввода `hello` — отправляет как Enter, PUA-руны U+E046 в
+  выводе нет).
+- **Документация**: `docs/en/architecture.md` (маппинг `keyFromCode` в секции `internal/term`),
+  `docs/en|ru/tui.md` (Numpad Enter и навигация работают как основные клавиши; numpad Ctrl+Enter
+  переключает queue/steer), `docs/en/testing.md`.
+
+### English
+- **Fix**: Numpad Enter (and other keypad functional keys) in the kitty keyboard protocol (`CSI 57414u`)
+  emitted a Private Use Area "tofu" rune instead of Enter, because kitty functional key codes (`57414` etc.)
+  were treated as plain Unicode runes.
+- **`keyFromCode`** (`internal/term/keys.go`): kitty `CSI u` and xterm modifyOtherKeys codes are now mapped
+  explicitly — `KP_ENTER` `57414` (and `13`) → Enter with modifiers preserved (numpad Ctrl+Enter toggles
+  queue/steer); KP navigation `57417`–`57424`/`57426` → Left/Right/Up/Down/PgUp/PgDn/Home/End/Delete
+  (`57425` KP_INSERT and `57427` KP_BEGIN → `KeyOther`); KP digits/operators `57399`–`57416` → runes `0`–`9`,
+  `.`, `/`, `*`, `-`, `+`, `=`, `,`; lock/F1–F35/media/modifier codes and any unknown Private Use Area code
+  (`0xE000`–`0xF8FF`, 57344–63743) → `KeyOther` (never emitted as a PUA rune); `code <= 0`, control codes
+  < 32 and invalid runes also → `KeyOther`.
+- **Tests**: `internal/term/keys_test.go` (`TestDecoderKeys`: numpad Enter plain/Ctrl/Shift and
+  modifyOtherKeys `27;1;57414~`, KP digits/operators/navigation, KP_INSERT, caps lock, unknown PUA →
+  `KeyOther`), `internal/interfaces/tui/numpad_test.go` (`TestFullscreenNumpadEnter`: KP_ENTER `CSI 57414u`
+  sends nothing in an empty editor, sends like Enter after typing `hello`, no U+E046 PUA rune in the
+  output).
+- **Docs**: `docs/en/architecture.md` (`keyFromCode` mapping in the `internal/term` section),
+  `docs/en|ru/tui.md` (Numpad Enter and navigation work like main-keyboard keys; numpad Ctrl+Enter toggles
+  queue/steer), `docs/en/testing.md`.
+
+---
+
 ## 2026-12-25 — Обновление бинарника из GitHub-релизов
 ## 2026-12-25 — Binary self-update from GitHub releases
 

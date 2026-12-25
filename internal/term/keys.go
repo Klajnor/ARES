@@ -456,7 +456,7 @@ func keyFromCode(code int) Key {
 		return Key{Kind: KeyOther}
 	}
 	switch code {
-	case 13:
+	case 13, 57414: // Enter, KP_ENTER
 		return Key{Kind: KeyEnter}
 	case 9:
 		return Key{Kind: KeyTab}
@@ -464,6 +464,49 @@ func keyFromCode(code int) Key {
 		return Key{Kind: KeyEsc}
 	case 8, 127:
 		return Key{Kind: KeyBackspace}
+	}
+	// Цифры и операторы цифровой клавиатуры (kitty keyboard protocol).
+	if code >= 57399 && code <= 57408 { // KP_0..KP_9
+		return Key{Kind: KeyRune, Rune: rune('0' + code - 57399)}
+	}
+	switch code {
+	case 57409:
+		return Key{Kind: KeyRune, Rune: '.'}
+	case 57410:
+		return Key{Kind: KeyRune, Rune: '/'}
+	case 57411:
+		return Key{Kind: KeyRune, Rune: '*'}
+	case 57412:
+		return Key{Kind: KeyRune, Rune: '-'}
+	case 57413:
+		return Key{Kind: KeyRune, Rune: '+'}
+	case 57415:
+		return Key{Kind: KeyRune, Rune: '='}
+	case 57416:
+		return Key{Kind: KeyRune, Rune: ','}
+	case 57417:
+		return Key{Kind: KeyLeft}
+	case 57418:
+		return Key{Kind: KeyRight}
+	case 57419:
+		return Key{Kind: KeyUp}
+	case 57420:
+		return Key{Kind: KeyDown}
+	case 57421:
+		return Key{Kind: KeyPgUp}
+	case 57422:
+		return Key{Kind: KeyPgDn}
+	case 57423:
+		return Key{Kind: KeyHome}
+	case 57424:
+		return Key{Kind: KeyEnd}
+	case 57426:
+		return Key{Kind: KeyDelete}
+	}
+	// Служебные клавиши kitty (lock/function/media/modifier, KP_INSERT/KP_BEGIN
+	// и прочие коды Private Use Area 0xE000..0xF8FF) — без руны-«тофу».
+	if code >= 0xE000 && code <= 0xF8FF {
+		return Key{Kind: KeyOther}
 	}
 	if code < 32 || !utf8.ValidRune(rune(code)) {
 		return Key{Kind: KeyOther}
