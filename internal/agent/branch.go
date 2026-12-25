@@ -153,6 +153,9 @@ func (s *AgentSystem) SwitchBranch(ctx context.Context, sessionID, targetEntryID
 	effCfg := s.effectiveRoleConfig(role, sessionID)
 	sysPrompt, userPrompt := buildBranchSummaryPrompt(lang, toSummarize)
 	startTime := time.Now()
+	if sessionID != "" {
+		ctx = withLLMSession(ctx, sessionID)
+	}
 	resp, err := s.llmForSession(role, sessionID).Chat(ctx, []llm.Message{
 		{Role: "system", Content: sysPrompt},
 		{Role: "user", Content: userPrompt},

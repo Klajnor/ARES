@@ -11,7 +11,8 @@
   итоговый `llm_timeout` роли.
 - **Провайдеры LLM**: OpenAI-совместимый API (`openai`: DeepSeek, OpenAI, Ollama, другой URL) и
   Anthropic Messages API (`anthropic`). Пресеты TUI: DeepSeek, OpenAI, Anthropic, OpenRouter,
-  Google Gemini (OpenAI-совместимый endpoint), Groq, Mistral, xAI (Grok), Ollama, LM Studio и `custom`;
+  Google Gemini (OpenAI-совместимый endpoint), Groq, Mistral, xAI (Grok), OpenCode Go, Ollama, LM Studio и
+  `custom`;
   свои провайдеры и модели добавляются необязательным `<каталог настроек>/models.json` (см. ниже).
   Ключ опционален: без ключа запросы идут без заголовка
   авторизации (удобно для Ollama и локальных endpoint'ов). Выбор модели — `ARES_MODEL` (default
@@ -173,6 +174,8 @@ steering/follow-up; неизвестное/пустое → `one-at-a-time`),
 `ARES_SRC_DIR` (`<каталог настроек>/src`, т.е. `~/.ares/src`), `ARES_SRC_URL` (git URL/локальный путь
 репозитория исходников АРЭС), `ARES_GO_SDK_DIR` (родитель каталога `go/` для Go SDK; по умолчанию —
 каталог настроек, т.е. SDK ставится в `~/.ares/go`), `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`,
+`OPENCODE_API_KEY` (ключ OpenCode Go: рантайм-fallback через `KeyEnv` пресета `opencode-go`, когда
+`AI_API_KEY`/`ARES_API_KEY` пуст; не копируется в `ares.db`/env),
 `ARES_SCOPED_MODELS` (шаблоны ограничения списков моделей через запятую, см. ниже), `ARES_UPDATE_CHECK`
 (`0`/`false`/`off`/`no` отключает стартовую проверку обновлений в TUI; по умолчанию включено),
 `ARES_UPDATE_API_URL` (базовый адрес GitHub API для проверки обновлений; по умолчанию
@@ -203,6 +206,45 @@ CLI/TUI/web (включая `--help`, чтобы `ARES_LANG` из неё вли�
 `--models <list>` (`run`/`tui`/`web`/`rpc`) переопределяет переменную для процесса и сохраняется после смены
 настроек; см. [cli-rpc.md](cli-rpc.md), «Дополнительные флаги».
 
+### OpenCode Go
+`opencode-go` — пресет подписки OpenCode Go из OpenCode Console (https://opencode.ai/console/go; подсказка
+ключа — https://opencode.ai/console): API `openai`, OpenAI-совместимый base URL Chat Completions
+`https://opencode.ai/inference/go/openai/v1` (шлюз переводит каждую Go-модель в запрошенное семейство API;
+Anthropic-совместимый альтернативный base URL `https://opencode.ai/inference/go/anthropic` можно задать
+переопределением в `models.json`), модель по умолчанию `kimi-k3`. Встроенный список моделей — статичный
+снимок популярных Go-моделей (сначала `kimi-k3`, затем `kimi-k3.1-pro`, `kimi-k3.2-flash`, `glm-5.4`,
+`glm-5.3`, `deepseek-v4.1-flash`, `deepseek-v4-pro`, `claude-haiku-5-5`, `gpt-6-luna`, `minimax-m4`,
+`qwen3.8-max`, `muse-ember-1.1`); живой список на https://opencode.ai/inference/go/v1/models со временем
+меняется — переопределяйте/добавляйте модели через `models.json`. У пресета `KeyEnv: "OPENCODE_API_KEY"` (метаданные; `providers.Load` не копирует его в `Provider.APIKey`).
+Во время работы ключ разрешает `applyKeyEnv` в `app.New` / `PersistSettings`: если действующий
+`AI_API_KEY`/`ARES_API_KEY` пуст, а у провайдера, сопоставленного с текущим конфигом, задан `KeyEnv` и эта
+переменная окружения непуста, ключ из env используется для запросов (во всех интерфейсах: `run`, `rpc`,
+`tui`, `web`; fallback роли использует `AI_API_KEY`) БЕЗ записи в `ares.db` или окружение процесса. Выбор
+пресета/модели `opencode-go` в TUI (`/model`, `/login` с пустым вводом ключа) НЕ сохраняет
+`OPENCODE_API_KEY` в `AI_API_KEY` — в базу ключ попадает только при явном `apiKey` из `models.json` или
+если пользователь его ввёл. Ротация `OPENCODE_API_KEY` в окружении действует со следующего
+запуска/перезагрузки. Ключ также можно задать через `/login` или `AI_API_KEY`.
+Ограничение: `applyKeyEnv` сопоставляет только глобального провайдера/базовый URL конфига
+(`cfg.Provider`/`cfg.BaseURL`), а не переопределения уровня роли (`roles.json` / `ARES_<ROLE>_*`); если
+роль переопределяет провайдера/базовый URL на `opencode-go`, а глобальный конфиг указывает в другое место,
+`OPENCODE_API_KEY` не применяется — используйте `AI_API_KEY`, `ARES_<ROLE>_API_KEY` (или `api_key_env` в
+`roles.json`). Тарифы подписки (Go $10/мес, Go Plus, Go Teams; общий
+месячный лимит с окнами 5 часов = 20% и неделя = 50% — см. Console/документацию). Аутентификация:
+`Authorization: Bearer <Console API key oc_sk_...>`.
+
+Требования клиента, которые соблюдает АРЭС (нужны OpenCode Go для маршрутизации/кэша промптов):
+- `User-Agent: ares/<версия>` во всех LLM-запросах (все провайдеры; версия из `buildinfo.Version` без
+  ведущей `v`, пусто → `ares/dev`);
+- стабильный `x-opencode-session: ses_<сессия>` на разговор — тот же id для сжатия и сводок ветки этой
+  сессии; субагенты используют свой `ses_<childID>`; эфемерные прогоны (`--no-session`) получают
+  случайный `ses_...`, стабильный на весь прогон.
+
+Заметки об ошибках: 401 — неверный/истёкший ключ; 403 `EntitlementError` («OpenCode Go subscription
+required»), если у workspace нет активной подписки Go; бесплатные чат-модели возвращают 403 сторонним
+клиентам (используйте платные/Go-модели); настройки приватности/региона workspace могут ограничивать часть
+моделей (Global region / training opt-in — задаются в Console). Эндпоинт usage/лимитов:
+`https://opencode.ai/inference/go/v1/usage` (АРЭС его не использует).
+
 ### Роли (`roles.json`)
 Ищется `ARES_ROLES_FILE` (обязан существовать; относительный путь — от каталога настроек), затем
 `<каталог настроек>/roles.json`, затем `<ARES_DATA_DIR>/roles.json`. Без файла — встроенные роли. Поля роли:
@@ -227,6 +269,7 @@ CLI/TUI/web (включая `--help`, чтобы `ARES_LANG` из неё вли�
       "api": "openai",
       "baseUrl": "http://127.0.0.1:9999/v1",
       "apiKey": "$MY_PROXY_KEY",
+      "keyEnv": "MY_PROXY_KEY",
       "needsKey": true,
       "keyHint": "https://proxy.example/keys",
       "defaultModel": "m1",
@@ -244,14 +287,17 @@ CLI/TUI/web (включая `--help`, чтобы `ARES_LANG` из неё вли�
 
 Поля провайдера: `name` (отображаемое имя; у нового по умолчанию — его id), `api` (`openai` |
 `anthropic`; у нового пустое → `openai`, у переопределения встроенного пустое оставляет встроенное),
-`baseUrl`, `apiKey` (ключ провайдера; не показывается в UI), `needsKey` (у нового по умолчанию `true`;
+`baseUrl`, `apiKey` (ключ провайдера; не показывается в UI), `keyEnv` (необязательное имя переменной
+окружения — метаданные, как у встроенного `KeyEnv`: рантайм читает её как запасной ключ, когда явный ключ
+не задан; `providers.Load` не копирует её в `Provider.APIKey`, явный `apiKey` важнее, а полученный из
+`keyEnv` ключ никогда не записывается в `ares.db`/env при выборе в меню), `needsKey` (у нового по умолчанию `true`;
 меняет значение только если поле присутствует), `keyHint` (подсказка, где взять ключ), `defaultModel`,
 `models` (`[{"id", "desc"}]`; записи с пустым `id` пропускаются, `desc` обрезается по пробелам).
 
 Правила слияния и проверки:
 - id провайдера — `^[a-z0-9][a-z0-9_-]{0,63}$` (строчные латинские буквы, цифры, `_`, `-`; до 64 символов);
 - тот же id, что у встроенного пресета, переопределяет только заданные непустые поля (`name`, `api`,
-  `baseUrl`, `apiKey`, `keyHint`, `defaultModel`); `needsKey` — только если поле присутствует; непустой
+  `baseUrl`, `apiKey`, `keyEnv`, `keyHint`, `defaultModel`); `needsKey` — только если поле присутствует; непустой
   `models` заменяет встроенный список, пустой/отсутствующий оставляет встроенный; остальные поля встроенного
   пресета сохраняются;
 - новый id требует непустой `baseUrl`; новые провайдеры добавляются после встроенных и перед `custom`,
@@ -267,6 +313,15 @@ CLI/TUI/web (включая `--help`, чтобы `ARES_LANG` из неё вли�
 Интерполяция `apiKey` выполняется при загрузке файла: `$NAME` и `${NAME}` (`NAME` —
 `[A-Za-z_][A-Za-z0-9_]*`) заменяются значением переменной окружения процесса, `$$` — литеральный `$`,
 отсутствующая переменная даёт пустую строку; некорректные `${…}`/`$1` и одиночный `$` остаются как есть.
+`keyEnv` — метаданные: `providers.Load` не заполняет из него `Provider.APIKey` (там только явный
+`apiKey` из `models.json`, интерполированный при загрузке). Ключ разрешается в рантайме:
+`config.LoadConfig` читает `AI_API_KEY`/`ARES_API_KEY`; затем `app.New` и `PersistSettings` вызывают
+`applyKeyEnv` — если `Config.APIKey` пуст, а у провайдера, найденного через
+`providers.MatchIn(providers.Load(settingsDir), cfg.Provider, cfg.BaseURL)`, задан `KeyEnv` и эта
+переменная окружения непуста, ключ из env используется в рантайме во всех интерфейсах (`run`, `rpc`, `tui`,
+`web`) без записи в `ares.db` или env. Явный/интерполированный `apiKey` всегда важнее; ротация переменной
+действует со следующего запуска/перезагрузки. Флаг `has_key` в веб-настройках истинен, если у провайдера
+есть явный `apiKey` ИЛИ переменная его `keyEnv` непуста в рантайме.
 
 Как `apiKey` попадает в настройки:
 - `/model`: выбор модели/провайдера в пикере или `/model [пресет/]модель`, где у выбранного (или текущего

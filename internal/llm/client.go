@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"ares/internal/buildinfo"
 	"ares/internal/fsutil"
 	"ares/internal/security"
 )
@@ -39,6 +40,47 @@ type Client struct {
 	ReasoningEffort string // "" | minimal | low | medium | high | xhigh | max
 	HTTPClient      *http.Client
 	Timeout         time.Duration
+	UserAgent       string // переопределение User-Agent (тесты); пусто = defaultUserAgent()
+}
+
+// defaultUserAgent — "ares/<версия>" из buildinfo.Version (без ведущей v; пусто → "ares/dev").
+func defaultUserAgent() string {
+	ver := strings.TrimSpace(buildinfo.Version)
+	ver = strings.TrimLeft(ver, "vV")
+	if ver == "" {
+		ver = "dev"
+	}
+	return "ares/" + ver
+}
+
+func (c *Client) userAgent() string {
+	if ua := strings.TrimSpace(c.UserAgent); ua != "" {
+		return ua
+	}
+	return defaultUserAgent()
+}
+
+type sessionIDKey struct{}
+
+// WithSessionID attaches a stable conversation id; requests then carry x-opencode-session (OpenCode Go requirement).
+func WithSessionID(ctx context.Context, sessionID string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, sessionIDKey{}, sid)
+}
+
+// SessionIDFromContext возвращает id разговора, привязанный через WithSessionID (или "").
+func SessionIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	sid, _ := ctx.Value(sessionIDKey{}).(string)
+	return sid
 }
 
 // NewClient создаёт OpenAI-совместимый клиент с таймаутом по умолчанию.
@@ -121,6 +163,11 @@ func (c *Client) doPost(ctx context.Context, url string, headers map[string]stri
 	}
 	for key, value := range headers {
 		req.Header.Set(key, value)
+	}
+	// User-Agent всегда наш (не Go-http-client и не из headers провайдера).
+	req.Header.Set("User-Agent", c.userAgent())
+	if sid := SessionIDFromContext(ctx); sid != "" && req.Header.Get("x-opencode-session") == "" {
+		req.Header.Set("x-opencode-session", sid)
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {

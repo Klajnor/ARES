@@ -21,10 +21,11 @@ func writeModelsJSON(t *testing.T, content string) string {
 
 func TestNewPresetsSanity(t *testing.T) {
 	want := map[string]struct{ base, model string }{
-		"google":  {"https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"},
-		"groq":    {"https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"},
-		"mistral": {"https://api.mistral.ai/v1", "mistral-large-latest"},
-		"xai":     {"https://api.x.ai/v1", "grok-3"},
+		"google":      {"https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"},
+		"groq":        {"https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"},
+		"mistral":     {"https://api.mistral.ai/v1", "mistral-large-latest"},
+		"xai":         {"https://api.x.ai/v1", "grok-3"},
+		"opencode-go": {"https://opencode.ai/inference/go/openai/v1", "kimi-k3"},
 	}
 	for id, w := range want {
 		p, ok := providers.Find(id)
@@ -51,6 +52,8 @@ func TestNewPresetsSanity(t *testing.T) {
 }
 
 func TestLoadMissingFileEqualsPresets(t *testing.T) {
+	// Load статичен: env-ключи по KeyEnv подставляет рантайм, не Load.
+	t.Setenv("OPENCODE_API_KEY", "oc_sk_test")
 	got, err := providers.Load(t.TempDir())
 	if err != nil {
 		t.Fatalf("Load(missing) error: %v", err)
@@ -253,5 +256,104 @@ func TestLoadReturnsFreshCopy(t *testing.T) {
 		if p.ID == "acme" && (len(p.Models) != 1 || p.Models[0].ID != "m1") {
 			t.Errorf("second Load affected: %+v", p)
 		}
+	}
+}
+
+func TestLoadDoesNotResolveKeyEnv(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "oc_sk_test")
+	got, err := providers.Load(t.TempDir())
+	if err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	p, ok := providers.MatchIn(got, "openai", "https://opencode.ai/inference/go/openai/v1")
+	if !ok {
+		t.Fatal("MatchIn(opencode-go) = false")
+	}
+	if p.APIKey != "" || p.KeyEnv != "OPENCODE_API_KEY" {
+		t.Errorf("opencode-go APIKey=%q KeyEnv=%q, want empty/OPENCODE_API_KEY", p.APIKey, p.KeyEnv)
+	}
+	if !reflect.DeepEqual(got, providers.Presets()) {
+		t.Error("Load must stay static w.r.t. env (compare Presets)")
+	}
+	if got, err := providers.Load(""); err != nil {
+		t.Fatalf("Load(\"\") error: %v", err)
+	} else if !reflect.DeepEqual(got, providers.Presets()) {
+		t.Error("Load(\"\") must stay static w.r.t. env")
+	}
+	if p, _ := providers.Find("opencode-go"); p.APIKey != "" {
+		t.Errorf("Find/opencode-go APIKey = %q, want empty", p.APIKey)
+	}
+	// Load возвращает свежие копии (мутация KeyEnv/APIKey не влияет на Presets).
+	got[0].APIKey = "mutated"
+	got[0].KeyEnv = "MUTATED"
+	again, _ := providers.Load(t.TempDir())
+	for _, p := range again {
+		if p.ID == "deepseek" && (p.APIKey == "mutated" || p.KeyEnv == "MUTATED") {
+			t.Errorf("Load shares state: %+v", p)
+		}
+	}
+}
+
+func TestLoadKeyEnvMergeAndExplicitAPIKey(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "oc_sk_env")
+	t.Setenv("MY_GO_KEY", "my-go-secret")
+
+	// Явный apiKey из models.json сохраняется; env в APIKey не подставляется.
+	dir := writeModelsJSON(t, `{"providers": {"opencode-go": {"apiKey": "explicit-key"}}}`)
+	list, err := providers.Load(dir)
+	if err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	p, ok := providers.MatchIn(list, "openai", "https://opencode.ai/inference/go/openai/v1")
+	if !ok {
+		t.Fatal("MatchIn(opencode-go) = false")
+	}
+	if p.APIKey != "explicit-key" || p.KeyEnv != "OPENCODE_API_KEY" {
+		t.Errorf("APIKey=%q KeyEnv=%q, want explicit-key/OPENCODE_API_KEY", p.APIKey, p.KeyEnv)
+	}
+
+	// Пустой keyEnv/частичное переопределение сохраняют встроенный KeyEnv.
+	dir2 := writeModelsJSON(t, `{"providers": {"opencode-go": {"name": "Go Proxy", "keyEnv": ""}}}`)
+	list2, err := providers.Load(dir2)
+	if err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	p2, _ := providers.MatchIn(list2, "openai", "https://opencode.ai/inference/go/openai/v1")
+	if p2.Name != "Go Proxy" || p2.KeyEnv != "OPENCODE_API_KEY" || p2.APIKey != "" {
+		t.Errorf("partial override = %+v", p2)
+	}
+
+	// Непустой keyEnv перекрывает встроенный; APIKey остаётся пустым.
+	dir3 := writeModelsJSON(t, `{"providers": {"opencode-go": {"keyEnv": "MY_GO_KEY"}}}`)
+	list3, err := providers.Load(dir3)
+	if err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	p3, _ := providers.MatchIn(list3, "openai", "https://opencode.ai/inference/go/openai/v1")
+	if p3.KeyEnv != "MY_GO_KEY" || p3.APIKey != "" {
+		t.Errorf("keyEnv override = %+v", p3)
+	}
+}
+
+func TestLoadCustomProviderKeyEnv(t *testing.T) {
+	t.Setenv("ACME_API_KEY", "acme-secret")
+	dir := writeModelsJSON(t, `{"providers": {"acme": {"baseUrl": "https://acme.example/v1", "keyEnv": "ACME_API_KEY"}}}`)
+	list, err := providers.Load(dir)
+	if err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	p, ok := providers.MatchIn(list, "openai", "https://acme.example/v1")
+	if !ok || p.APIKey != "" || p.KeyEnv != "ACME_API_KEY" {
+		t.Errorf("acme = %+v, %v; want KeyEnv metadata and empty APIKey in Load", p, ok)
+	}
+	// Явный apiKey сосуществует с keyEnv.
+	dir2 := writeModelsJSON(t, `{"providers": {"acme": {"baseUrl": "https://acme.example/v1", "apiKey": "literal", "keyEnv": "ACME_API_KEY"}}}`)
+	list2, err := providers.Load(dir2)
+	if err != nil {
+		t.Fatalf("Load error: %v", err)
+	}
+	p2, _ := providers.MatchIn(list2, "openai", "https://acme.example/v1")
+	if p2.APIKey != "literal" || p2.KeyEnv != "ACME_API_KEY" {
+		t.Errorf("acme explicit = %+v", p2)
 	}
 }

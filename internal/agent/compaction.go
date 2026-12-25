@@ -248,6 +248,9 @@ func (s *AgentSystem) CompactSession(ctx context.Context, sessionID string, inst
 	effCfg := s.effectiveRoleConfig(role, sessionID)
 	sysPrompt, userPrompt := buildCompactionPrompt(s.Config.Lang, priorSummaryText, olderEntries, instructions)
 	startTime := time.Now()
+	if sessionID != "" {
+		ctx = withLLMSession(ctx, sessionID)
+	}
 	resp, err := s.llmForSession(role, sessionID).Chat(ctx, []llm.Message{
 		{Role: "system", Content: sysPrompt},
 		{Role: "user", Content: userPrompt},

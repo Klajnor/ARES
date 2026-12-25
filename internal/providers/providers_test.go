@@ -10,7 +10,7 @@ import (
 )
 
 func TestPresetsOrderedUniqueAndComplete(t *testing.T) {
-	wantOrder := []string{"deepseek", "openai", "anthropic", "openrouter", "google", "groq", "mistral", "xai", "ollama", "lmstudio", "custom"}
+	wantOrder := []string{"deepseek", "openai", "anthropic", "openrouter", "google", "groq", "mistral", "xai", "opencode-go", "ollama", "lmstudio", "custom"}
 	list := providers.Presets()
 	if len(list) != len(wantOrder) {
 		t.Fatalf("Presets() = %d, want %d", len(list), len(wantOrder))
@@ -54,6 +54,37 @@ func TestPresetsOrderedUniqueAndComplete(t *testing.T) {
 	}
 }
 
+func TestOpenCodeGoPreset(t *testing.T) {
+	p, ok := providers.Find("opencode-go")
+	if !ok {
+		t.Fatal("Find(opencode-go) = false")
+	}
+	if p.Name != "OpenCode Go" || p.API != "openai" {
+		t.Errorf("Name/API = %q/%q", p.Name, p.API)
+	}
+	if p.BaseURL != "https://opencode.ai/inference/go/openai/v1" {
+		t.Errorf("BaseURL = %q", p.BaseURL)
+	}
+	if p.DefaultModel != "kimi-k3" {
+		t.Errorf("DefaultModel = %q, want kimi-k3", p.DefaultModel)
+	}
+	if !p.NeedsKey || p.KeyHint != "https://opencode.ai/console" || p.KeyEnv != "OPENCODE_API_KEY" {
+		t.Errorf("NeedsKey=%v KeyHint=%q KeyEnv=%q", p.NeedsKey, p.KeyHint, p.KeyEnv)
+	}
+	if len(p.Models) == 0 || p.Models[0].ID != "kimi-k3" {
+		t.Fatalf("first model = %+v, want kimi-k3", p.Models)
+	}
+	found := false
+	for _, m := range p.Models {
+		if m.ID == p.DefaultModel {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("DefaultModel %q missing from Models", p.DefaultModel)
+	}
+}
+
 func TestFind(t *testing.T) {
 	p, ok := providers.Find("DeepSeek")
 	if !ok || p.ID != "deepseek" {
@@ -81,6 +112,7 @@ func TestMatchNormalizesAndRejectsUnknown(t *testing.T) {
 		{"openai", " https://api.openai.com/v1/ ", "openai"},
 		{"anthropic", "https://api.anthropic.com/", "anthropic"},
 		{"openai", "https://openrouter.ai/api/v1", "openrouter"},
+		{"openai", "https://opencode.ai/inference/go/openai/v1/", "opencode-go"},
 		{"openai", "http://localhost:11434/v1/", "ollama"},
 		{"openai", "http://localhost:1234/v1", "lmstudio"},
 	}

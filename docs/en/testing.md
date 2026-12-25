@@ -262,6 +262,25 @@ callback with a delegate + tool batch);
 `agent/system_hooks_modes_test.go` (`TestAgentSystemPrepareRequestAndFinishTurnHooks`: `PrepareRequest`/
 `FinishTurn` pass-through from `AgentSystemOptions`; `TestAgentSystemQueueModesFromConfig`: steering/follow-up
 `all`/default/invalid from config);
+LLM headers (`internal/llm/headers_test.go`): `TestDefaultUserAgent` — `v0.0.0.25`/`0.0.0.25`/` V1.2.3 `/
+`vv1.0` → `ares/<version>`, empty/spaces/`v` → `ares/dev`; `TestWithSessionIDContext` — empty context and
+blank id ignored, trimmed value stored, nested `WithSessionID` override, empty replacement keeps the inner
+id; `TestUserAgentAndSessionHeaderAllRequests` — `User-Agent` and `x-opencode-session` on OpenAI `Chat`,
+OpenAI `ChatStream` and Anthropic `Chat` requests, session header absent without a context id;
+`TestUserAgentOverridesAndDevDefault` — empty version → `ares/dev`, explicit `Client.UserAgent` override,
+a `User-Agent` key in the provider headers map cannot override it;
+`TestSessionHeaderExplicitNotOverwritten` — an explicit `x-opencode-session` supplied in the request
+headers is not overwritten by the context id (and `User-Agent` is still `ares/...`);
+`TestAnthropicStreamHeaders` — Anthropic `ChatStream` also sends `User-Agent: ares/<version>` and
+`x-opencode-session`.
+Agent session header (`internal/agent/session_header_test.go`): `TestLLMSessionHeaderNormalSession`
+(`x-opencode-session: ses_<sessionID>` on all requests of a run),
+`TestLLMSessionHeaderEphemeralRunStable` (ephemeral `--no-session` run: one random `ses_<hex>` stable across
+its requests), `TestLLMSessionHeaderEphemeralRunsDiffer` (two ephemeral runs get different random ids),
+`TestLLMSessionHeaderAutoCompactionInRun` (auto-compaction triggered inside `Run` uses the same session
+header), `TestLLMSessionHeaderDelegateChild` (child run sends its own `ses_<childID>`),
+`TestLLMSessionHeaderCompaction` (compaction summary request uses the session id),
+`TestLLMSessionHeaderBranchSummary` (branch summary request uses the session id);
 `agent.MessageQueue` basics and
 active-turn queue injection (steering without tool calls, steer after tool calls, follow-up only when
 finishing, redaction, whitespace/nil ignored, `MaxSteps` honored); fullscreen TUI newline keys
@@ -307,15 +326,30 @@ tool guards (`workspace_*`/`shell_exec` with `WorkspaceDirs`, absolute path in a
 agent effective workspaces (explicit override first + stored roots; stored win without override)/prompt
 line/subagent inheritance, CLI `sessions`/`favorites`, TUI `/project`/
 `/workspace`/`/favorite`/`/task`/filtered `/sessions`, web search/detail fields;
-providers package (`Presets` order/uniqueness/completeness incl. `google`/`groq`/`mistral`/`xai` before
-`ollama`/`lmstudio`/`custom`, `Find`, `Match` normalization and rejection of unknown/empty/`custom`,
-`ModelsFor`, defaults matching ARES defaults; `load_test.go`: `TestNewPresetsSanity`,
+providers package (`providers_test.go`: `TestPresetsOrderedUniqueAndComplete` — order/uniqueness/
+completeness incl. `google`/`groq`/`mistral`/`xai`/`opencode-go` before `ollama`/`lmstudio`/`custom`,
+`TestOpenCodeGoPreset` — Name "OpenCode Go", API openai, base URL
+`https://opencode.ai/inference/go/openai/v1`, default model `kimi-k3` (first in `Models` and present),
+`NeedsKey`, KeyHint `https://opencode.ai/console`, `KeyEnv "OPENCODE_API_KEY"`; `Find`, `Match`
+normalization and rejection of unknown/empty/`custom`, `ModelsFor`, defaults matching ARES defaults;
+`load_test.go`: `TestNewPresetsSanity`,
 `TestLoadMissingFileEqualsPresets`, `TestLoadInvalidJSON`, `TestLoadInvalidProviderID`,
 `TestLoadInvalidAPI`, `TestLoadNewProviderMissingBaseURL`, `TestLoadEmptyProvidersIsBuiltins`,
 `TestLoadOverridesBuiltin` (non-empty overrides/empty keeps built-in, `needsKey` only when present, non-empty
 `models` replaces, override keeps preset count), `TestLoadNewProvidersSortedBeforeCustom` (sorted before
 `custom`, defaults, `MatchIn`/`ModelsForIn` on the loaded list), `TestLoadAPIKeyInterpolation`
-(`$NAME`/`${NAME}`/`$$`/missing env/malformed), `TestLoadReturnsFreshCopy`), TUI
+(`$NAME`/`${NAME}`/`$$`/missing env/malformed), `TestLoadReturnsFreshCopy`, plus `keyEnv` tests: `Load`
+does NOT fill `Provider.APIKey` from `KeyEnv` (the field stays explicit-only: empty when no `apiKey` is
+given, even with the env var set; `KeyEnv` is kept as metadata), a `models.json` override `keyEnv` is
+merged like other built-in fields, custom-provider `keyEnv`, and an explicit/interpolated `apiKey` wins);
+runtime key resolution (`internal/app`): `applyKeyEnv` tests for `New` and `PersistSettings` — when
+`Config.APIKey` is empty and the matched provider's `KeyEnv` env var is non-empty, the key is used at
+runtime (all interfaces; role fallback) WITHOUT writing it into `ares.db` or the process env; an explicit
+key wins; an empty `OPENCODE_API_KEY` leaves no key; rotating the env var takes effect on reload;
+web `has_key` is true when the provider has an explicit `apiKey` OR its `keyEnv` env var is non-empty at
+runtime; TUI `/model`/`/login` selection of `opencode-go` with an empty key input does not persist
+`OPENCODE_API_KEY` into `AI_API_KEY` (DB gets a key only from a `models.json` explicit `apiKey` or a typed
+one)), TUI
 `providers_config_test.go` (`TestModelPickerCustomProviderFromModelsJSON` — picker items/descriptions,
 `AI_API_KEY` persisted + `ARES_API_KEY` deleted, `model_change` recorded, `/model preset/model` arg too;
 `TestLoginCustomProviderAPIKey` — empty input uses provider key, `-` clears both aliases, typed key wins;

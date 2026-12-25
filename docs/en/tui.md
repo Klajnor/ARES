@@ -339,13 +339,14 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   | `groq` | openai | `https://api.groq.com/openai/v1` | llama-3.3-70b-versatile, llama-3.1-8b-instant (fast), deepseek-r1-distill-llama-70b (reasoning) | required (https://console.groq.com/keys) |
   | `mistral` | openai | `https://api.mistral.ai/v1` | mistral-large-latest, mistral-small-latest (fast), codestral-latest (code) | required (https://console.mistral.ai/api-keys) |
   | `xai` | openai | `https://api.x.ai/v1` | grok-3, grok-3-mini (fast), grok-4 | required (https://console.x.ai) |
+  | `opencode-go` | openai | `https://opencode.ai/inference/go/openai/v1` | kimi-k3 (default, 1M ctx, thinking), kimi-k3.1-pro, kimi-k3.2-flash (fast), glm-5.4, glm-5.3, deepseek-v4.1-flash (fast), deepseek-v4-pro, claude-haiku-5-5 (fast), gpt-6-luna, minimax-m4, qwen3.8-max (smart), muse-ember-1.1 | required (https://opencode.ai/console; `OPENCODE_API_KEY` runtime fallback via KeyEnv, not saved to DB) |
   | `ollama` | openai | `http://localhost:11434/v1` | llama3.2, qwen2.5-coder, mistral | skipped (no key needed) |
   | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | skipped (no key needed) |
   | `custom` | openai | typed in by hand | typed in by hand | skipped (no key needed) |
 
   Wizard steps: provider (a list with the base URL and the key hint; or the provider straight from the
   argument `/login deepseek`, an unknown id is an error) → API key (only for providers with `NeedsKey=true`:
-  deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, and `models.json` providers with
+  deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, opencode-go, and `models.json` providers with
   `needsKey: true` (the default); skipped for `ollama`/`lmstudio`/`custom` and `models.json` providers with
   `needsKey: false`; masked input: Enter (empty) — the provider's `apiKey` from `models.json` when non-empty
   (writes `AI_API_KEY` and deletes `ARES_API_KEY` in the same transaction), otherwise keeps the current key;
@@ -363,7 +364,10 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   is written in one transaction: `ARES_PROVIDER` = the preset API, `ARES_BASE_URL`, `ARES_MODEL`; the key — a
   value → `AI_API_KEY` and `ARES_API_KEY` deleted, `-` → both keys deleted, Enter → the provider's `apiKey`
   from `models.json` (if non-empty) or unchanged; for a `needsKey: false` provider the key step is skipped,
-  but a non-empty provider `apiKey` from `models.json` is still applied at the end. The "Connected"
+  but a non-empty provider `apiKey` from `models.json` is still applied at the end.
+  Note: an empty key input keeps the currently configured key (`AI_API_KEY`), so with a previously saved
+  key from another provider use `-` to clear it or type the new key; the `OPENCODE_API_KEY` env fallback
+  (`opencode-go`) is used only when `AI_API_KEY` is empty. The "Connected"
   status also gets the role override warning when there is one. When a session is active, a `model_change`
   with the applied provider, model and base URL is written to its active branch. Esc on any step cancels the
   whole wizard. If `models.json` fails to load, a localized error is shown and the wizard works on built-in

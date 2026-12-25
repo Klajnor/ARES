@@ -29,7 +29,9 @@
   и флаги `run --continue/--fork/--name/--no-session`, skills, шаблоны промптов, меню провайдеров/моделей
   и настроек (`/login`, `/model`, `/thinking`, `/settings`, `models.json`), пикер `/sessions`, импорт
   `/import` и копирование `/copy`, контекстные файлы `AGENTS.md`, MCP-клиент по stdio (`mcp.json`,
-  инструменты `mcp_<server>_<tool>`; только tools, без resources/prompts/sampling и HTTP/SSE).
+  инструменты `mcp_<server>_<tool>`; только tools, без resources/prompts/sampling и HTTP/SSE), пресет
+  провайдера OpenCode Go (`opencode-go`, `OPENCODE_API_KEY`; обязательные заголовки `User-Agent:
+  ares/<версия>` и `x-opencode-session: ses_<сессия>`).
 - Не портировано из Pi: расширения/пакеты, OAuth-вход по подписке (вход только по API-ключу;
   пресеты и `models.json` — справочные данные), вложения-изображения, живой мультипровайдерский каталог
   моделей (списки статичны, свободный id вводится вручную), синтетические результаты неудачных
@@ -43,9 +45,13 @@
 - **Роли и оркестрация**: `orchestrator` делегирует, `worker`/`worker-very-smart` правят код, `reviewer`
   проверяет (read-only); роли настраиваются в `roles.json`.
 - **Провайдеры LLM**: OpenAI-совместимый API и Anthropic Messages API; пресеты (DeepSeek, OpenAI,
-  Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, Ollama, LM Studio, custom) и свои
+  Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama, LM Studio, custom) и свои
   провайдеры/модели из `models.json`; уровни размышлений `minimal|low|medium|high|xhigh|max`; ограничение
   предлагаемых списков моделей `ARES_SCOPED_MODELS`/`--models`; ключ API опционален.
+- **OpenCode Go**: подписка OpenCode Go (пресет `opencode-go`, ключ из `OPENCODE_API_KEY` как рантайм-fallback
+  без записи в базу, или `/login`; base URL `https://opencode.ai/inference/go/openai/v1`, модель по
+  умолчанию `kimi-k3`, статичный снимок Go-моделей); АРЭС шлёт `User-Agent: ares/<версия>` и стабильный
+  `x-opencode-session: ses_<сессия>`.
 - **TUI**: полноэкранный (pi-style) и построчный режимы, меню настроек/моделей/входа, `/tree`, `/sessions`
   (список/поиск/переключение/переименование/удаление), `/session` (сведения и управление), `/import`,
   `/copy`, `@file`-подсказки, `!<команда>`, двойной Esc, Ctrl+G, шаблоны промптов, skills.
@@ -116,7 +122,8 @@ powershell -File scripts/release.ps1            # следующий тег ре
 `ARES_PORT` (5887), `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`),
 `ARES_TOOL_EXECUTION` (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
 (`one-at-a-time`|`all`), `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`,
-`ARES_GO_DL_URL`, `ARES_GO_NO_PATH`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_SCOPED_MODELS`
+`ARES_GO_DL_URL`, `ARES_GO_NO_PATH`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `OPENCODE_API_KEY` (ключ
+OpenCode Go — рантайм-fallback для пресета `opencode-go`, не сохраняется в базу), `ARES_SCOPED_MODELS`
 (шаблоны моделей через запятую для ограничения списков выбора), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no`
 отключает стартовую проверку обновлений в TUI), `ARES_UPDATE_API_URL` (базовый адрес GitHub API для
 обновлений).
@@ -164,7 +171,9 @@ English).
   and `run --continue/--fork/--name/--no-session` flags, skills, prompt templates, provider/model and
   settings menus (`/login`, `/model`, `/thinking`, `/settings`, `models.json`), session picker `/sessions`,
   `/import` and `/copy`, workspace context files `AGENTS.md`, MCP client over stdio (`mcp.json`, tools
-  `mcp_<server>_<tool>`; tools only — no resources/prompts/sampling, no HTTP/SSE).
+  `mcp_<server>_<tool>`; tools only — no resources/prompts/sampling, no HTTP/SSE), OpenCode Go provider
+  preset (`opencode-go`, `OPENCODE_API_KEY`; required `User-Agent: ares/<version>` and
+  `x-opencode-session: ses_<session>` headers).
 - NOT ported from Pi: extensions/packages, subscription OAuth login (API-key only; presets and
   `models.json` are lookup data), image attachments, a live multi-provider model catalog (lists are static,
   a free-form id can be typed), synthetic failed tool results for a `length`/`max_tokens` finish with tool
@@ -178,9 +187,13 @@ English).
 - **Roles and orchestration**: `orchestrator` delegates, `worker`/`worker-very-smart` edit code, `reviewer`
   verifies (read-only); roles are configured in `roles.json`.
 - **LLM providers**: OpenAI-compatible API and Anthropic Messages API; presets (DeepSeek, OpenAI,
-  Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, Ollama, LM Studio, custom) and custom
+  Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama, LM Studio, custom) and custom
   providers/models from `models.json`; thinking levels `minimal|low|medium|high|xhigh|max`; scoped model
   lists via `ARES_SCOPED_MODELS`/`--models`; the API key is optional.
+- **OpenCode Go**: OpenCode Go subscription (preset `opencode-go`, key from `OPENCODE_API_KEY` as a runtime
+  fallback not saved to the DB, or `/login`; base URL `https://opencode.ai/inference/go/openai/v1`, default
+  model `kimi-k3`, static Go model snapshot); ARES sends `User-Agent: ares/<version>` and a stable
+  `x-opencode-session: ses_<session>`.
 - **TUI**: fullscreen (pi-style) and line modes, settings/model/login menus, `/tree`, `/sessions`
   (list/search/switch/rename/delete), `/session` (details and management), `/import`,
   `/copy`, `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills.
@@ -251,7 +264,8 @@ disables), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES
 (127.0.0.1), `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`), `ARES_TOOL_EXECUTION`
 (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE` (`one-at-a-time`|`all`),
 `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`, `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`,
-`ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the
+`ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `OPENCODE_API_KEY` (OpenCode Go key — runtime fallback for the `opencode-go` preset, not saved to the DB),
+`ARES_SCOPED_MODELS` (comma-separated model patterns limiting the
 offered model lists), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI startup update check),
 `ARES_UPDATE_API_URL` (GitHub API base for update checks).
 

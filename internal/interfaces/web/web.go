@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -577,6 +578,14 @@ func (s *Server) settingsResponse(snap runtimeSnapshot) map[string]any {
 		for _, m := range filtered {
 			models = append(models, map[string]string{"id": m.ID, "desc": m.Desc})
 		}
+		hasKey := p.APIKey != ""
+		if !hasKey && p.KeyEnv != "" {
+			v := s.rt.Env[p.KeyEnv]
+			if strings.TrimSpace(v) == "" {
+				v = os.Getenv(p.KeyEnv)
+			}
+			hasKey = strings.TrimSpace(v) != ""
+		}
 		outProviders = append(outProviders, map[string]any{
 			"id":            p.ID,
 			"name":          p.Name,
@@ -584,7 +593,7 @@ func (s *Server) settingsResponse(snap runtimeSnapshot) map[string]any {
 			"base_url":      security.MaskURL(p.BaseURL),
 			"default_model": p.DefaultModel,
 			"needs_key":     p.NeedsKey,
-			"has_key":       p.APIKey != "",
+			"has_key":       hasKey,
 			"models":        models,
 		})
 	}
