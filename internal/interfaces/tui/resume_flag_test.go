@@ -25,7 +25,7 @@ func startFullscreenResume(t *testing.T, root, ws string, env map[string]string,
 			Terminal:   tr, Theme: "mono", TUI: "full", Resume: true,
 		})
 	}()
-	waitOutput(t, tr, "ARES v", 3*time.Second)
+	waitOutput(t, tr, "ARES dev", 3*time.Second)
 	return tr, pw, codeCh, errOut
 }
 
@@ -145,9 +145,10 @@ func TestLineResumeFlagPrintsSessionList(t *testing.T) {
 	if listAt, promptAt := strings.Index(resumed, "Sessions (2):"), strings.Index(resumed, "you> "); listAt < 0 || promptAt < 0 || listAt > promptAt {
 		t.Errorf("список сессий должен печататься до приглашения ввода:\n%s", resumed)
 	}
-	// То же самое печатает /resume, набранный в line-режиме.
+	// То же самое печатает /resume, набранный в line-режиме: стартовые сессии
+	// обоих запусков уже в хранилище, итого 4.
 	typed := run(false, "/resume\n/quit\n")
-	for _, want := range []string{"Sessions (2):", older.ID + " — older", newer.ID + " — newer", "Use /resume in the fullscreen TUI"} {
+	for _, want := range []string{"Sessions (4):", older.ID + " — older", newer.ID + " — newer", "Use /resume in the fullscreen TUI"} {
 		if !strings.Contains(typed, want) {
 			t.Errorf("вывод /resume без %q:\n%s", want, typed)
 		}

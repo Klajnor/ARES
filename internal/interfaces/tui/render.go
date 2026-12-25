@@ -71,7 +71,8 @@ func (s themeStyler) agent(role agent.RoleName) string {
 func (s themeStyler) errText(text string) string { return s.th.Style(text, RoleError) }
 
 // headerLine — шапка кадра:
-// «АРЭС v<version> · <provider>/<model> · workspace: <путь> · сессия: <id|новая>».
+// «АРЭС <version> · <provider>/<model> · workspace: <путь> · сессия: <id|новая>»
+// (версия приходит уже в виде «vX.Y.Z»/«dev» из displayVersion).
 func (r *renderer) headerLine(version, provider, model, workspace, session string) string {
 	text := sanitizeText(r.tr("tui.fs.header", version, provider+"/"+model, workspace, session))
 	line := PadRight(Truncate(text, r.width), r.width)

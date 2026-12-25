@@ -5,6 +5,106 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — TUI: исправления команд и жизненного цикла сессии
+## 2026-12-25 — TUI: command and session lifecycle fixes
+
+### Русский
+- **Шапка без двойного «v»** (`internal/interfaces/tui/app.go`): `displayVersion(buildinfo.Version)` —
+  trim; пустая версия → `dev`; ведущая цифра → `v` + значение; `v`/`V` уже есть → как есть. Шаблоны шапки
+  `ARES %s` / `АРЭС %s` (`tui.fs.header`): релизная сборка показывает `ARES v0.0.0.23`, сборка без
+  тега/версии — `ARES dev`.
+- **Активная сессия с самого старта TUI** (оба режима): `createActiveSession` создаёт сессию основной роли
+  с локализованным названием по умолчанию (`tui.session.defaultTitle`) и привязывает начальный workspace;
+  `ensureSession` вызывается в `runFullscreen` при старте (до первой отрисовки) и в `startTurnWith`, в
+  построчном режиме сессия создаётся после приветствия/`--resume`/предложения обновления. Поэтому `/name`,
+  `/session`, `/clone`, `/tree`, `/project`, `/workspace`, `/task`, `/export`, `/compact`, `/copy` работают
+  до первого сообщения. Первое сообщение автосозданной сессии задаёт её название из заголовка первой задачи
+  (`autoTitle`), если до этого не было `/name` или явного переключения сессии.
+- **`/new` и пустые `/clone`/`/fork`**: `resetSession` очищает транскрипт (`clearTranscript`), создаёт
+  свежую активную сессию и печатает `tui.session.newInfo` (в полноэкранном режиме — после подтверждения;
+  построчный `/new` создаёт свежую активную сессию и печатает её). Пустые `/clone` и `/fork` дают
+  локализованные сообщения `tui.clone.empty` / `tui.fork.empty` («нечего клонировать/ответвить…») без
+  сырого текста хранилища.
+- **Перезагрузка транскрипта при переключении сессии**: `loadSessionTranscript` перестраивает транскрипт
+  полноэкранного TUI из сохранённых сообщений (блоки user/assistant/tool) после `/use`, выбора в
+  `/sessions`, `/resume` → «Использовать», `/fork`, `/clone`, `/import`; следующее сообщение уходит в
+  выбранную сессию.
+- **Подсказки аргументов** (`internal/interfaces/tui/suggest.go`): `ArgItem{Value, Label, Desc}` и
+  `UpdateArgs` (обёртки `Update`/`UpdateAt` сохранены); `argCandidates` отдаёт для `/use` сессии
+  `id — название` с описанием (роль · обновлено · связи), для `/knowledge` — заметки `id — название` с
+  тегами/датой. Попап фильтрует по значению и метке, подставляет `/команда значение ` с хвостовым
+  пробелом и скрывается при точном совпадении набранного аргумента с кандидатом (trim, без учёта регистра),
+  так что Enter выполняет команду.
+- **Аудит команд**: все 27 встроенных команд реализованы и обрабатываются в обоих режимах (без заглушек и
+  «неизвестная команда») — проверено тестом `TestAllBuiltinCommandsImplemented`.
+- **Тесты**: новый `internal/interfaces/tui/session_lifecycle_test.go` (`TestDisplayVersionAndHeader`,
+  `TestFullscreenHeaderVersionE2E`, `TestFullscreenStartupActiveSession`, `TestCloneForkEmptyLocalized`,
+  `TestFullscreenAutoTitleAndExplicitName`, `TestFullscreenNewCreatesActiveSession`,
+  `TestFSResetSessionClearsTranscript`, `TestSuggestArgItems`, `TestFullscreenUsePopupAndTranscriptReload`,
+  `TestTranscriptReloadOnUseCloneImport`, `TestFullscreenUseSuggestionAccept`,
+  `TestLineModeSessionLifecycle`, `TestLineModeAutoTitleFirstMessage`,
+  `TestLineModeEmptyCloneLocalizedRussian`, `TestAllBuiltinCommandsImplemented`).
+- **Документация**: `docs/en|ru/tui.md` (формат версии в шапке, жизненный цикл сессии, подсказки
+  `/use`/`/knowledge`), `docs/en/architecture.md`, `docs/en/testing.md`.
+- **Пост-ревью**: проверка пустых `/clone`/`/fork` считает только записи-сообщения — метаданные
+  `/name`/`/model`/`/thinking` в пустой сессии не считаются (по-прежнему «нечего клонировать/ответвить»);
+  при `--resume` стартовая сессия создаётся отложенно: в полноэкранном режиме только после закрытия пикера
+  без выбранной сессии (выбор существующей не создаёт лишнюю «Новую сессию», отмена пикера создаёт свежую
+  активную сессию), в построчном список `--resume` печатается до создания новой активной сессии, а сразу
+  после создания выводится строка созданной сессии (`session: <id> - <title>`, `tui.session.startLine`);
+  `/name` снимает `autoTitle` в обоих режимах (`menu.go` и
+  `tui.go`); описание заметки в подсказке `/knowledge` собирается из непустых частей и не начинается с
+  разделителя при отсутствии тегов; в документации `new session: <id> — <title>` / «новая сессия: <id> —
+  <название>» приведено к em dash.
+
+### English
+- **Header without a double `v`** (`internal/interfaces/tui/app.go`): `displayVersion(buildinfo.Version)` —
+  trimmed; empty → `dev`; a leading digit → `v` + value; an existing `v`/`V` → as-is. Header templates
+  `ARES %s` / `АРЭС %s` (`tui.fs.header`): a release build shows `ARES v0.0.0.23`, an untagged build
+  `ARES dev`.
+- **Active session from TUI start** (both modes): `createActiveSession` creates a primary-role session with
+  the localized default title (`tui.session.defaultTitle`) and links the initial workspace;
+  `ensureSession` is called by `runFullscreen` at startup (before the first draw) and by `startTurnWith`; in
+  line mode the session is created after the welcome/`--resume`/update offer. So `/name`, `/session`,
+  `/clone`, `/tree`, `/project`, `/workspace`, `/task`, `/export`, `/compact`, `/copy` work before the first
+  message. The first message auto-titles the auto-created session from the first task title (`autoTitle`)
+  unless `/name` or an explicit session switch happened first.
+- **`/new` and empty `/clone`/`/fork`**: `resetSession` clears the transcript (`clearTranscript`), creates a
+  fresh active session and prints `tui.session.newInfo` (fullscreen after confirmation; line-mode `/new`
+  creates a fresh active session and prints it). Empty `/clone` and `/fork` show localized
+  `tui.clone.empty` / `tui.fork.empty` ("nothing to clone/fork…") messages with no raw storage error.
+- **Transcript reload on session switch**: `loadSessionTranscript` rebuilds the fullscreen transcript from
+  stored messages (user/assistant/tool blocks) after `/use`, the `/sessions` picker, `/resume` → Use
+  session, `/fork`, `/clone`, `/import`; the next message goes to the selected session.
+- **Argument suggestions** (`internal/interfaces/tui/suggest.go`): `ArgItem{Value, Label, Desc}` and
+  `UpdateArgs` (`Update`/`UpdateAt` wrappers kept); `argCandidates` returns primary sessions as
+  `id — title` with description (role · updated · links) for `/use` and notes as `id — title` with
+  tags/updated for `/knowledge`. The argument popup filters over value and label, applies
+  `/cmd value ` with a trailing space, and hides when the typed argument exactly matches a candidate
+  (trimmed, case-insensitive) so Enter executes the command.
+- **Command audit**: all 27 built-in commands are implemented and handled in both modes (no stubs, no
+  "unknown command") — verified by `TestAllBuiltinCommandsImplemented`.
+- **Tests**: new `internal/interfaces/tui/session_lifecycle_test.go` (`TestDisplayVersionAndHeader`,
+  `TestFullscreenHeaderVersionE2E`, `TestFullscreenStartupActiveSession`, `TestCloneForkEmptyLocalized`,
+  `TestFullscreenAutoTitleAndExplicitName`, `TestFullscreenNewCreatesActiveSession`,
+  `TestFSResetSessionClearsTranscript`, `TestSuggestArgItems`, `TestFullscreenUsePopupAndTranscriptReload`,
+  `TestTranscriptReloadOnUseCloneImport`, `TestFullscreenUseSuggestionAccept`,
+  `TestLineModeSessionLifecycle`, `TestLineModeAutoTitleFirstMessage`,
+  `TestLineModeEmptyCloneLocalizedRussian`, `TestAllBuiltinCommandsImplemented`).
+- **Docs**: `docs/en|ru/tui.md` (header version format, session lifecycle, `/use`/`/knowledge`
+  suggestions), `docs/en/architecture.md`, `docs/en/testing.md`.
+- **Post-review**: the empty `/clone`/`/fork` check counts MESSAGE entries only — `/name`/`/model`/`/thinking`
+  metadata entries on an otherwise empty session do not count (still "nothing to clone/fork yet"); with
+  `--resume` the startup session is deferred: in fullscreen it is created only after the resume picker closes
+  without a chosen session (choosing an existing session creates no extra "New session"; cancelling the
+  picker creates a fresh active session), in line mode the `--resume` session list is printed before a new
+  active session is created and the created session is printed right after it (`session: <id> - <title>`,
+  `tui.session.startLine`); `/name` clears `autoTitle` in both
+  modes (`menu.go` and `tui.go`); the `/knowledge` suggestion description joins non-empty parts and has no
+  leading separator when a note has no tags; docs use the em dash in `new session: <id> — <title>`.
+
+---
+
 ## 2026-12-25 — Исправлен Numpad Enter (kitty CSI u)
 ## 2026-12-25 — Numpad Enter fix (kitty CSI u)
 

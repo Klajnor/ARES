@@ -192,7 +192,7 @@ func TestSuggestArgs(t *testing.T) {
 	if len(s.Items()) != 3 {
 		t.Errorf("кандидатов = %d, want 3", len(s.Items()))
 	}
-	if apply, _ := s.Accept(); apply != "/use s-abc123" {
+	if apply, _ := s.Accept(); apply != "/use s-abc123 " {
 		t.Errorf("Accept = %q", apply)
 	}
 	s.Update("/use s-abc", argFn)
@@ -200,8 +200,17 @@ func TestSuggestArgs(t *testing.T) {
 		t.Errorf("фильтр по префиксу: %+v", s.Items())
 	}
 	s.Move(1)
-	if apply, _ := s.Accept(); apply != "/use s-abc999" {
+	if apply, _ := s.Accept(); apply != "/use s-abc999 " {
 		t.Errorf("Accept после Move = %q", apply)
+	}
+	// Точное совпадение с кандидатом скрывает попап — Enter выполнит команду.
+	s.Update("/use s-abc123", argFn)
+	if s.Visible() {
+		t.Errorf("точный аргумент не должен показывать попап: %+v", s.Items())
+	}
+	s.Update("/use s-abc123 ", argFn)
+	if s.Visible() {
+		t.Errorf("точный аргумент с пробелом не должен показывать попап: %+v", s.Items())
 	}
 	// Нет совпадений — попап закрыт, но usage остаётся в подсказке.
 	s.Update("/use zzz", argFn)

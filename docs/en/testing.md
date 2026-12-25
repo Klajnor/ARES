@@ -444,6 +444,27 @@ request, the next input line is not consumed), `TestLineUpdateDisabledNoNotice` 
 calls), `TestLineUpdateNoticeBeforeResumeList` (line-mode update notice/prompt comes BEFORE the `--resume`
 session list), `TestUpdateAcceptedAnswers` (`y`/`yes`/`д`/`да` accepted, case/space-insensitive, others
 rejected).
+TUI session lifecycle (`internal/interfaces/tui/session_lifecycle_test.go`): `TestDisplayVersionAndHeader`
+(header version normalization: `v0.0.0.23` kept without a double `v`, `0.0.0.5` → `v0.0.0.5`, empty/`dev` →
+`dev`; EN/RU header templates), `TestFullscreenHeaderVersionE2E` (fullscreen header shows a release tag
+without `vv`), `TestFullscreenStartupActiveSession` (an active session exists from start and is shown in the
+header; `/name` works before the first message; `/clone` on an empty session gives the localized error; after
+a message `/clone` switches and shows the copied transcript), `TestCloneForkEmptyLocalized` (empty `/clone`
+and `/fork` messages in EN and RU, no raw storage error), `TestFullscreenAutoTitleAndExplicitName` (first
+message auto-titles the auto-created session; an explicit `/name` before it is not overwritten),
+`TestFullscreenNewCreatesActiveSession` (`/new` creates a fresh active session, clears the transcript, the
+next message goes to the new session), `TestFSResetSessionClearsTranscript` (`resetSession` clears old
+blocks and switches), `TestSuggestArgItems` (argument candidates with label/description, filter by title,
+popup hidden on an exact value match with/without trailing space, apply with a trailing space),
+`TestFullscreenUsePopupAndTranscriptReload` (`/use` popup shows `id — title` + description; typing the full
+id hides the popup so Enter runs `/use`; transcript/header/next message switch to the chosen session),
+`TestTranscriptReloadOnUseCloneImport` (transcript rebuilt from stored messages after `/use`, `/clone`,
+`/import`, `/fork`), `TestFullscreenUseSuggestionAccept` (Tab accepts the `/use <id> ` suggestion with a
+trailing space, popup hidden, Enter runs `/use`), `TestLineModeSessionLifecycle` (line mode: active session
+from start, `/name` before a message, empty `/clone` localized error, `/clone` after a message, `/new`
+fresh active session with auto-title), `TestLineModeAutoTitleFirstMessage`, `TestLineModeEmptyCloneLocalizedRussian`,
+`TestAllBuiltinCommandsImplemented` (all 27 built-in commands are handled in both fullscreen and line mode —
+no "Unknown command", no stubs).
 Scoped model lists: `internal/providers/scope_test.go` `TestInScope` (empty patterns allow all; exact and
 case-insensitive model/provider matches; `*` suffix/prefix, `?` one rune and length mismatch; model-only
 pattern does not match an OpenRouter path, `openrouter/*` and `openrouter/openai/*` match it, `openai/*` does

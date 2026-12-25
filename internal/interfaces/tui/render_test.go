@@ -20,7 +20,7 @@ func assertWidth(t *testing.T, lines []string, width int) {
 // TestRenderHeader: шапка содержит версию, провайдера/модель, workspace и сессию.
 func TestRenderHeader(t *testing.T) {
 	r := newRenderer(NewTheme("mono", nil), "en", 100)
-	line := r.headerLine("1.2.3", "openai", "test-model", "/work/ws", "sess-1")
+	line := r.headerLine("v1.2.3", "openai", "test-model", "/work/ws", "sess-1")
 	for _, want := range []string{"ARES v1.2.3", "openai/test-model", "workspace: /work/ws", "session: sess-1"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("шапка без %q: %q", want, line)
@@ -29,12 +29,26 @@ func TestRenderHeader(t *testing.T) {
 	if w := StringWidth(line); w != 100 {
 		t.Errorf("ширина шапки = %d, want 100", w)
 	}
-	ru := newRenderer(NewTheme("mono", nil), "ru", 80).headerLine("1.2.3", "openai", "m", "/ws", "новая")
+	ru := newRenderer(NewTheme("mono", nil), "ru", 80).headerLine("v1.2.3", "openai", "m", "/ws", "новая")
 	if !strings.Contains(ru, "АРЭС v1.2.3") || !strings.Contains(ru, "сессия: новая") {
 		t.Errorf("шапка (ru) = %q", ru)
 	}
+	// dev-версия и версия без ведущей v (через displayVersion).
+	dev := newRenderer(NewTheme("mono", nil), "en", 100).headerLine(displayVersion(""), "openai", "m", "/ws", "s")
+	if !strings.Contains(dev, "ARES dev ") || strings.Contains(dev, "ARES vdev") {
+		t.Errorf("шапка dev = %q", dev)
+	}
+	if got := displayVersion("1.2.3"); got != "v1.2.3" {
+		t.Errorf("displayVersion(1.2.3) = %q", got)
+	}
+	if got := displayVersion("v0.0.0.23"); got != "v0.0.0.23" {
+		t.Errorf("displayVersion(v0.0.0.23) = %q", got)
+	}
+	if got := displayVersion("  dev  "); got != "dev" {
+		t.Errorf("displayVersion(dev) = %q", got)
+	}
 	// Длинная шапка усекается по ширине.
-	narrow := newRenderer(NewTheme("mono", nil), "en", 30).headerLine("1.2.3", "openai", "test-model", "/work/ws", "sess-1")
+	narrow := newRenderer(NewTheme("mono", nil), "en", 30).headerLine("v1.2.3", "openai", "test-model", "/work/ws", "sess-1")
 	if w := StringWidth(narrow); w != 30 {
 		t.Errorf("узкая шапка шириной %d: %q", w, narrow)
 	}

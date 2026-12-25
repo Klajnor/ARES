@@ -206,6 +206,14 @@ type SuggestItem struct {
 	Usage   string // usage команды
 }
 
+// ArgItem — кандидат аргумента команды: Value подставляется в редактор после
+// «/команда », Label — левая колонка попапа, Desc — описание.
+type ArgItem struct {
+	Value string
+	Label string
+	Desc  string
+}
+
 // Suggest — состояние попапа подсказок слеш-команд и их аргументов.
 type Suggest struct {
 	mode   int
@@ -340,6 +348,22 @@ func (s *Suggest) Update(text string, argFn func(cmd string) []string) {
 // files — провайдер файлов-кандидатов для @-ссылок (вызывается только когда
 // курсор стоит в токене, начинающемся с «@»).
 func (s *Suggest) UpdateAt(text string, cursor int, argFn func(cmd string) []string, files func() []string) {
+	var itemsFn func(cmd string) []ArgItem
+	if argFn != nil {
+		itemsFn = func(cmd string) []ArgItem {
+			values := argFn(cmd)
+			out := make([]ArgItem, 0, len(values))
+			for _, v := range values {
+				out = append(out, ArgItem{Value: v, Label: v})
+			}
+			return out
+		}
+	}
+	s.UpdateArgs(text, cursor, itemsFn, files)
+}
+
+// UpdateArgs — как UpdateAt, но кандидаты аргументов несут метку и описание.
+func (s *Suggest) UpdateArgs(text string, cursor int, argFn func(cmd string) []ArgItem, files func() []string) {
 	s.mode = suggestNone
 	s.items = nil
 	s.sel, s.offset = 0, 0
@@ -438,7 +462,7 @@ func (s *Suggest) updateFiles(text string, cursor int, files func() []string) {
 }
 
 // updateCommand открывает попап команд или их аргументов для текста «/…».
-func (s *Suggest) updateCommand(text string, argFn func(cmd string) []string) {
+func (s *Suggest) updateCommand(text string, argFn func(cmd string) []ArgItem) {
 	name, arg, hasArg := strings.Cut(text[1:], " ")
 	name = strings.ToLower(strings.TrimSpace(name))
 
@@ -471,15 +495,26 @@ func (s *Suggest) updateCommand(text string, argFn func(cmd string) []string) {
 	cands := argFn(spec.Name)
 	items := make([]SuggestItem, 0, len(cands))
 	for _, c := range cands {
-		if c == "" {
+		value := strings.TrimSpace(c.Value)
+		if value == "" {
 			continue
 		}
-		if prefix != "" && !strings.HasPrefix(strings.ToLower(c), prefix) {
+		// Точное совпадение аргумента с кандидатом — попап скрыт: Enter выполняет команду.
+		if prefix != "" && strings.ToLower(value) == prefix {
+			return
+		}
+		label := c.Label
+		if label == "" {
+			label = value
+		}
+		if prefix != "" && fuzzyMatch(strings.ToLower(label), prefix) == 0 &&
+			fuzzyMatch(strings.ToLower(value), prefix) == 0 {
 			continue
 		}
 		items = append(items, SuggestItem{
-			Apply: "/" + spec.Name + " " + c,
-			Label: c,
+			Apply: "/" + spec.Name + " " + value + " ",
+			Label: label,
+			Desc:  c.Desc,
 			Usage: spec.Usage,
 		})
 	}

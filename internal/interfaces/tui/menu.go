@@ -1052,6 +1052,7 @@ func (a *fsApp) cmdName(arg string) {
 	} else {
 		a.current.Title = title
 	}
+	a.autoTitle = false
 	text := a.tr("tui.name.renamed", a.current.Title)
 	a.status = text
 	a.addBlock(block{kind: blockPlain, text: text})

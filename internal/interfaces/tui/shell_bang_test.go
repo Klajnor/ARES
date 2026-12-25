@@ -254,7 +254,7 @@ func TestLineModeShellBang(t *testing.T) {
 	}
 }
 
-func TestLineModeShellBangNoSession(t *testing.T) {
+func TestLineModeShellBangStartsActiveSession(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	var out, errOut bytes.Buffer
@@ -270,9 +270,14 @@ func TestLineModeShellBangNoSession(t *testing.T) {
 	if !strings.Contains(out.String(), "hi") {
 		t.Errorf("вывод без результата:\n%s", out.String())
 	}
+	// Сессия активна с самого старта: результат !команды попадает в неё.
 	sessions, _ := storage.New(dataDir).ListSessions()
-	if len(sessions) != 0 {
-		t.Errorf("сессия не должна создаваться: %+v", sessions)
+	if len(sessions) != 1 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	msgs, _ := storage.New(dataDir).GetMessages(sessions[0].ID)
+	if len(msgs) != 1 || msgs[0].Content != "$ echo hi\n\nhi" {
+		t.Errorf("messages = %+v", msgs)
 	}
 }
 

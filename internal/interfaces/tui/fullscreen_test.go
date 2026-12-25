@@ -64,7 +64,7 @@ func TestFullscreenSmoke(t *testing.T) {
 	}()
 
 	// Шапка кадра.
-	waitOutput(t, tr, "ARES v", 3*time.Second)
+	waitOutput(t, tr, "ARES dev", 3*time.Second)
 	// 1) «/hel» → попап подсказок с описанием команды.
 	feed(t, pw, "/hel")
 	waitOutput(t, tr, "show this help", 3*time.Second)
@@ -163,7 +163,7 @@ func TestFullscreenPromptTemplate(t *testing.T) {
 			Terminal:   tr, Theme: "mono", TUI: "full",
 		})
 	}()
-	waitOutput(t, tr, "ARES v", 3*time.Second)
+	waitOutput(t, tr, "ARES dev", 3*time.Second)
 	// Попап подсказок показывает шаблон с его описанием.
 	feed(t, pw, "/rev")
 	waitOutput(t, tr, "Review changes", 3*time.Second)
@@ -222,17 +222,21 @@ func TestFullscreenEnterAppliesSuggestion(t *testing.T) {
 			Terminal:   tr, Theme: "mono", TUI: "full",
 		})
 	}()
-	waitOutput(t, tr, "ARES v", 3*time.Second)
+	waitOutput(t, tr, "ARES dev", 3*time.Second)
 	feed(t, pw, "/us")
 	waitOutput(t, tr, "switch to a session", 3*time.Second)
 	feed(t, pw, "\r") // Enter применяет подсказку «/use »
 	waitOutput(t, tr, "› /use ", 3*time.Second)
-	// Сообщение не отправлено: сессий и сообщений нет.
-	if store := storage.New(dataDir); func() bool {
-		sessions, _ := store.ListSessions()
-		return len(sessions) == 0
-	}() == false {
-		t.Error("Enter при открытом попапе не должен отправлять сообщение")
+	// Сообщение не отправлено: сессия только стартовая, сообщений нет.
+	store := storage.New(dataDir)
+	sessions, _ := store.ListSessions()
+	if len(sessions) != 1 {
+		t.Errorf("Enter при открытом попапе не должен создавать сессии/отправлять сообщение: %+v", sessions)
+	}
+	if len(sessions) == 1 {
+		if msgs, _ := store.GetMessages(sessions[0].ID); len(msgs) != 0 {
+			t.Errorf("Enter при открытом попапе отправил сообщение: %+v", msgs)
+		}
 	}
 	// Esc действительно закрывает попап: с открытым попапом Enter подставил бы
 	// подсказку («/help »), а после Esc Enter отправляет набранный текст как
@@ -289,7 +293,7 @@ func TestFullscreenCtrlCCancelsTurn(t *testing.T) {
 			Terminal:   tr, Theme: "mono", TUI: "full",
 		})
 	}()
-	waitOutput(t, tr, "ARES v", 3*time.Second)
+	waitOutput(t, tr, "ARES dev", 3*time.Second)
 	feed(t, pw, "hello\r")
 	select {
 	case <-llmBlock.started:
@@ -344,7 +348,7 @@ func TestFullscreenCtrlCClearsAndExits(t *testing.T) {
 			Terminal:   tr, Theme: "mono", TUI: "full",
 		})
 	}()
-	waitOutput(t, tr, "ARES v", 3*time.Second)
+	waitOutput(t, tr, "ARES dev", 3*time.Second)
 	feed(t, pw, "черновик")
 	waitOutput(t, tr, "› черновик", 3*time.Second)
 	feed(t, pw, "\x03") // очистить ввод
@@ -400,7 +404,7 @@ func TestFullscreenResizeRedraw(t *testing.T) {
 			Terminal:   tr, Theme: "dark", TUI: "full",
 		})
 	}()
-	waitOutput(t, tr, "ARES v", 3*time.Second)
+	waitOutput(t, tr, "ARES dev", 3*time.Second)
 	// Wider=true: кадр содержит цвет (тема dark).
 	if !strings.Contains(tr.out.String(), "\x1b[38;5;") {
 		t.Error("в кадре нет цветов тёмной темы")
@@ -550,17 +554,17 @@ func TestFullscreenClone(t *testing.T) {
 	waitExit(t, codeCh, errOut)
 
 	sessions, _ := store.ListSessions()
-	if len(sessions) != 2 {
+	if len(sessions) != 3 { // стартовая + origin + клон
 		t.Fatalf("sessions = %+v", sessions)
 	}
 	var cloned *storage.Session
 	for i := range sessions {
-		if sessions[i].ID != orig.ID {
+		if sessions[i].Title == "origin (clone)" {
 			cloned = &sessions[i]
 		}
 	}
-	if cloned == nil || cloned.Title != "origin (clone)" {
-		t.Fatalf("clone = %+v", cloned)
+	if cloned == nil {
+		t.Fatalf("клон не найден: %+v", sessions)
 	}
 	if !strings.Contains(tr.out.String(), cloned.ID) {
 		t.Errorf("в транскрипте нет id клона %s", cloned.ID)
@@ -609,17 +613,17 @@ func TestFullscreenFork(t *testing.T) {
 	waitExit(t, codeCh, errOut)
 
 	sessions, _ := store.ListSessions()
-	if len(sessions) != 2 {
+	if len(sessions) != 3 { // стартовая + origin + ответвление
 		t.Fatalf("sessions = %+v", sessions)
 	}
 	var forked *storage.Session
 	for i := range sessions {
-		if sessions[i].ID != orig.ID {
+		if sessions[i].Title == "origin (fork)" {
 			forked = &sessions[i]
 		}
 	}
-	if forked == nil || forked.Title != "origin (fork)" {
-		t.Fatalf("fork = %+v", forked)
+	if forked == nil {
+		t.Fatalf("ответвление не найдено: %+v", sessions)
 	}
 	gotMsgs, _ := store.GetMessages(forked.ID)
 	if len(gotMsgs) != 1 || gotMsgs[0].Content != "first question" {
@@ -761,14 +765,15 @@ func TestFullscreenCompactErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "summary"})
+	// Стартовая сессия активна и пуста: /compact показывает ошибку, TUI живёт.
 	feed(t, pw, "/compact\r")
-	waitOutput(t, tr, "No active session to compact", 3*time.Second)
+	waitOutput(t, tr, "Error:", 3*time.Second)
 	feed(t, pw, "/use "+short.ID)
 	feedEsc(t, pw)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Using session "+short.ID, 3*time.Second)
 	feed(t, pw, "/compact\r")
-	waitOutput(t, tr, "Error:", 3*time.Second)
+	waitOutputCount(t, tr, "Error:", 2, 3*time.Second)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 }
