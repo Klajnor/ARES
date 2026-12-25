@@ -5,6 +5,49 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — TUI: двойной Esc открывает дерево сессии
+## 2026-12-25 — TUI: double Escape opens the session tree
+
+### Русский
+- **Двойной Esc** (`internal/interfaces/tui/app.go`): два нажатия Esc в течение `doubleEscWindow = 500 мс`
+  в простое с пустым редактором (без открытого попапа/диалога и без идущего хода) открывают диалог дерева
+  сессии — тот же `cmdTree()`, что и `/tree`; без активной сессии показывается её ошибка (`No active
+  session` / локализованная). Состояние — `lastIdleEsc` и `nowFn`/`now()` (подмена часов в тестах);
+  `case term.KeyEsc`: видимый попап → `sg.Reset()` и сброс отметки; идущий ход → сброс отметки и
+  `cancelTurn()`; непустой редактор → сброс отметки и no-op (текст не меняется); в простое с пустым
+  редактором второй Esc в окне `<= doubleEscWindow` сбрасывает отметку и вызывает `cmdTree()`, иначе
+  записывает `now` (следующий Esc после окна лишь заново начинает отсчёт). Esc в диалоге обрабатывается
+  самим диалогом. После открытия дерева и закрытия диалога следующий Esc только начинает отсчёт заново.
+- **Подсказка `/hotkeys`** (`internal/i18n/catalog.go`): в `tui.help.keys` (en/ru) добавлено
+  `Esc Esc — open the session tree dialog` / «Esc Esc — открыть дерево сессии (диалог)».
+- **Тесты и документация**: `internal/interfaces/tui/double_escape_test.go` с `fakeClock` (через `nowFn`):
+  `TestDoubleEscOpensTreeDialog`, `TestDoubleEscOutsideWindow`, `TestDoubleEscPopupResetsTimer`,
+  `TestDoubleEscRunningTurnCancels`, `TestDoubleEscNonEmptyEditorDoesNothing`,
+  `TestDoubleEscNoSessionShowsError`; в `fullscreen_test.go` `newTestFSApp` задаёт `nowFn: time.Now`;
+  обновлены `readme.md` (RU + EN: клавиши полноэкранного TUI, `/hotkeys`, «Основа — Pi» / "Based on Pi")
+  и `AGENTS.md`.
+
+### English
+- **Double Escape** (`internal/interfaces/tui/app.go`): two Esc presses within `doubleEscWindow = 500 ms`
+  while idle with an empty editor (no open popup/dialog and no running turn) open the session tree dialog —
+  the same `cmdTree()` as `/tree`; without an active session its error is shown (`No active session` /
+  localized). State: `lastIdleEsc` and `nowFn`/`now()` (test clock override); `case term.KeyEsc`: popup
+  visible → `sg.Reset()` and clear the timestamp; running turn → clear the timestamp and `cancelTurn()`;
+  non-empty editor → clear the timestamp and no-op (text unchanged); idle/empty → a second Esc within
+  `<= doubleEscWindow` clears the timestamp and calls `cmdTree()`, otherwise stores `now` (an Esc after
+  the window only restarts the countdown). Esc inside a dialog is handled by the dialog. After the tree
+  opens and its dialog closes, the next Esc only restarts the countdown.
+- **`/hotkeys` help** (`internal/i18n/catalog.go`): `tui.help.keys` (en/ru) now includes
+  `Esc Esc — open the session tree dialog` / «Esc Esc — открыть дерево сессии (диалог)».
+- **Tests and docs**: `internal/interfaces/tui/double_escape_test.go` with a `fakeClock` (via `nowFn`):
+  `TestDoubleEscOpensTreeDialog`, `TestDoubleEscOutsideWindow`, `TestDoubleEscPopupResetsTimer`,
+  `TestDoubleEscRunningTurnCancels`, `TestDoubleEscNonEmptyEditorDoesNothing`,
+  `TestDoubleEscNoSessionShowsError`; `newTestFSApp` in `fullscreen_test.go` sets `nowFn: time.Now`;
+  updated `readme.md` (RU + EN: the fullscreen TUI keys, `/hotkeys`, "Based on Pi" / «Основа — Pi») and
+  `AGENTS.md`.
+
+---
+
 ## 2026-12-25 — TUI: режим оболочки `!<команда>`
 ## 2026-12-25 — TUI: `!<command>` shell mode
 
