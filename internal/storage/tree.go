@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"ares/internal/fsutil"
 	"ares/internal/llm"
@@ -15,16 +16,20 @@ import (
 // CompactionSummaryPrefix — префикс сообщения-сводки, подставляемого вместо сжатой истории.
 const CompactionSummaryPrefix = "[Summary of earlier conversation]\n"
 
-// Entry — запись дерева сессии (сообщение или compaction).
+// BranchSummaryPrefix — префикс сводки покинутой ветки (branch_summary).
+const BranchSummaryPrefix = "[Summary of abandoned branch]\n"
+
+// Entry — запись дерева сессии (сообщение, compaction или branch_summary).
 type Entry struct {
 	ID           string
 	ParentID     string
-	Kind         string // "message" | "compaction"
+	Kind         string // "message" | "compaction" | "branch_summary"
 	Timestamp    string
 	Message      llm.Message // Kind == "message"
-	Summary      string      // Kind == "compaction"
+	Summary      string      // Kind == "compaction" | "branch_summary"
 	FirstKeptID  string      // Kind == "compaction"
 	TokensBefore int         // Kind == "compaction"
+	FromID       string      // Kind == "branch_summary" — лист покинутой ветки
 }
 
 type messageEnvelope struct {
@@ -52,6 +57,15 @@ type compactionEnvelope struct {
 	TokensBefore int    `json:"tokens_before"`
 }
 
+type branchSummaryEnvelope struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	ParentID  string `json:"parent_id"`
+	Timestamp string `json:"timestamp"`
+	Summary   string `json:"summary"`
+	FromID    string `json:"from_id"`
+}
+
 func encodeEntry(e Entry) ([]byte, error) {
 	if e.Kind == "compaction" {
 		return json.Marshal(compactionEnvelope{
@@ -62,6 +76,16 @@ func encodeEntry(e Entry) ([]byte, error) {
 			Summary:      e.Summary,
 			FirstKeptID:  e.FirstKeptID,
 			TokensBefore: e.TokensBefore,
+		})
+	}
+	if e.Kind == "branch_summary" {
+		return json.Marshal(branchSummaryEnvelope{
+			Type:      "branch_summary",
+			ID:        e.ID,
+			ParentID:  e.ParentID,
+			Timestamp: e.Timestamp,
+			Summary:   e.Summary,
+			FromID:    e.FromID,
 		})
 	}
 	return json.Marshal(messageEnvelope{
@@ -157,6 +181,23 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 					FirstKeptID:  env.FirstKeptID,
 					TokensBefore: env.TokensBefore,
 				})
+			case "branch_summary":
+				var env branchSummaryEnvelope
+				if err := json.Unmarshal([]byte(line), &env); err != nil {
+					continue
+				}
+				id := env.ID
+				if id == "" {
+					id = fmt.Sprintf("entry-%d", lineNo)
+				}
+				entries = append(entries, Entry{
+					ID:        id,
+					ParentID:  env.ParentID,
+					Kind:      "branch_summary",
+					Timestamp: env.Timestamp,
+					Summary:   env.Summary,
+					FromID:    env.FromID,
+				})
 			}
 			continue // неизвестный type игнорируется
 		}
@@ -184,14 +225,34 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 	return entries, nil
 }
 
-// currentLeafID — id записи, к которой цепляется следующая: LeafID сессии, иначе последняя запись файла.
+// legacyOnlyEntries — все записи старого формата (голые строки llm.Message), у таких сессий нет leaf_id.
+func legacyOnlyEntries(entries []Entry) bool {
+	if len(entries) == 0 {
+		return false
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.ID, "legacy-") {
+			return false
+		}
+	}
+	return true
+}
+
+// currentLeafID — id записи, к которой цепляется следующая: LeafID сессии, иначе последняя запись файла
+// (LeafCleared — явно очищенная ветка, новая запись становится корнем).
 func currentLeafID(session *Session, entries []Entry) string {
+	if session != nil && session.LeafCleared {
+		return ""
+	}
 	if session != nil && session.LeafID != "" {
 		for _, e := range entries {
 			if e.ID == session.LeafID {
 				return e.ID
 			}
 		}
+	}
+	if session != nil && session.LeafID == "" && !legacyOnlyEntries(entries) {
+		return ""
 	}
 	if len(entries) > 0 {
 		return entries[len(entries)-1].ID
@@ -201,8 +262,15 @@ func currentLeafID(session *Session, entries []Entry) string {
 
 // branchEntriesLocked возвращает активную ветку в хронологическом порядке:
 // подъём от leaf (LeafID или последняя запись) по ParentID с защитой от циклов.
+// Пустой leaf_id у сессии с envelope-записями — пустая ветка (SetSessionLeaf(..., "")).
 func branchEntriesLocked(session *Session, entries []Entry) []Entry {
 	if len(entries) == 0 {
+		return nil
+	}
+	if session != nil && session.LeafCleared {
+		return nil
+	}
+	if session != nil && session.LeafID == "" && !legacyOnlyEntries(entries) {
 		return nil
 	}
 	byID := make(map[string]int, len(entries))
@@ -252,6 +320,12 @@ func projectBranch(entries []Entry) []llm.Message {
 		switch e.Kind {
 		case "message":
 			messages = append(messages, e.Message)
+		case "branch_summary":
+			messages = append(messages, llm.Message{
+				Role:      "user",
+				Content:   BranchSummaryPrefix + e.Summary,
+				CreatedAt: e.Timestamp,
+			})
 		case "compaction":
 			kept := make([]llm.Message, 0)
 			if e.FirstKeptID != "" && e.FirstKeptID != e.ID {
@@ -360,6 +434,7 @@ func (s *Store) AddCompaction(sessionID string, summary string, firstKeptID stri
 		return Entry{}, err
 	}
 	session.LeafID = entry.ID
+	session.LeafCleared = false
 	session.UpdatedAt = now
 	if err := s.writeSessionLocked(*session); err != nil {
 		return Entry{}, err
@@ -445,6 +520,16 @@ func (s *Store) forkSessionLocked(sessionID, fromEntryID, title, suffix string) 
 		return nil, err
 	}
 	now := nowStamp()
+	copiedSet := entryIDSet(copied)
+	var labels map[string]string
+	for entryID, label := range src.Labels {
+		if copiedSet[entryID] {
+			if labels == nil {
+				labels = make(map[string]string)
+			}
+			labels[entryID] = label
+		}
+	}
 	session := Session{
 		ID:              id,
 		Title:           title,
@@ -452,6 +537,7 @@ func (s *Store) forkSessionLocked(sessionID, fromEntryID, title, suffix string) 
 		ParentSessionID: "",
 		TaskID:          "",
 		LeafID:          copied[len(copied)-1].ID,
+		Labels:          labels,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
@@ -460,4 +546,108 @@ func (s *Store) forkSessionLocked(sessionID, fromEntryID, title, suffix string) 
 		return nil, err
 	}
 	return &session, nil
+}
+
+// SetSessionLeaf переключает активный лист ветки (пустой entryID — очистить ветку).
+func (s *Store) SetSessionLeaf(sessionID, entryID string) (*Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if entryID != "" {
+		entries, err := s.readEntriesLocked(sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if !entryIDSet(entries)[entryID] {
+			return nil, storageErr("storage.session.entryNotFound", entryID)
+		}
+	}
+	session.LeafID = entryID
+	session.LeafCleared = entryID == ""
+	session.UpdatedAt = nowStamp()
+	if err := s.writeSessionLocked(*session); err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
+// AddBranchSummary добавляет сводку покинутой ветки в текущий лист и делает её новым листом.
+func (s *Store) AddBranchSummary(sessionID, summary, fromID string) (Entry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return Entry{}, err
+	}
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return Entry{}, storageErr("storage.session.summaryRequired")
+	}
+	entries, err := s.readEntriesLocked(sessionID)
+	if err != nil {
+		return Entry{}, err
+	}
+	now := nowStamp()
+	entry := Entry{
+		ID:        newEntryID(entryIDSet(entries)),
+		ParentID:  currentLeafID(session, entries),
+		Kind:      "branch_summary",
+		Timestamp: now,
+		Summary:   summary,
+		FromID:    fromID,
+	}
+	line, err := encodeEntry(entry)
+	if err != nil {
+		return Entry{}, fmt.Errorf("не удалось сериализовать branch_summary: %w", err)
+	}
+	if err := s.appendJSONLine(s.messagesFile(sessionID), line); err != nil {
+		return Entry{}, err
+	}
+	session.LeafID = entry.ID
+	session.LeafCleared = false
+	session.UpdatedAt = now
+	if err := s.writeSessionLocked(*session); err != nil {
+		return Entry{}, err
+	}
+	return entry, nil
+}
+
+// SetEntryLabel задаёт метку записи (пустая метка удаляет её).
+func (s *Store) SetEntryLabel(sessionID, entryID, label string) (*Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := s.readEntriesLocked(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if !entryIDSet(entries)[entryID] {
+		return nil, storageErr("storage.session.entryNotFound", entryID)
+	}
+	label = strings.TrimSpace(label)
+	if utf8.RuneCountInString(label) > 80 {
+		return nil, storageErr("storage.session.labelTooLong", 80)
+	}
+	if label == "" {
+		delete(session.Labels, entryID)
+		if len(session.Labels) == 0 {
+			session.Labels = nil
+		}
+	} else {
+		if session.Labels == nil {
+			session.Labels = make(map[string]string)
+		}
+		session.Labels[entryID] = label
+	}
+	session.UpdatedAt = nowStamp()
+	if err := s.writeSessionLocked(*session); err != nil {
+		return nil, err
+	}
+	return session, nil
 }

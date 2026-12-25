@@ -20,9 +20,9 @@ are reimplemented from scratch in Go (no cgo; the only third-party Go module is 
 `modernc.org/sqlite`; no Pi code is used). ARES is MIT-licensed
 (`LICENSE`); `readme.md` must honestly attribute Pi in both languages (what was ported, what was not).
 Pi-inspired pieces include the TUI settings/model/provider menus (presets are lookup data only), the
-`AGENTS.md` workspace context files, skills, prompt templates, compaction and session branching; not ported:
-extensions/packages, MCP, subscription OAuth login (API-key presets only), a live multi-provider model
-catalog, `/tree`.
+`AGENTS.md` workspace context files, skills, prompt templates, compaction, session branching and `/tree`
+navigation with branch summaries and labels; not ported: extensions/packages, MCP, subscription OAuth
+login (API-key presets only), a live multi-provider model catalog.
 
 ## Stack and commands
 - Go 1.27, `go.mod`: `module ares`. Invariant: a portable single Go binary — no cgo, no runtime dependencies
@@ -71,6 +71,8 @@ catalog, `/tree`.
     `NO_COLOR`; Windows detection via `GetConsoleMode` in `internal/term`). Line-mode equivalents of the
     menu commands: `/model <arg>` and `/thinking <arg>` apply settings the same way (without an argument they
     print the current model/level), `/session`, `/name [title]`, `/export [path]`, `/hotkeys` print text;
+    `/tree` prints the session tree via `FormatSessionTree` (DFS order, active `●` marker, kind/role preview,
+    timestamp, `[label]`, and a hint about the fullscreen TUI);
     `/settings`, `/login`, `/logout` (like `/fork`) only print the `tui.fullscreenOnly` hint.
   - fullscreen (pi-style): `terminal.go` (`Terminal` interface: `realTerminal` — raw mode, alt-screen, hidden
     cursor, bracketed paste, enhanced key reporting (kitty keyboard protocol disambiguate + xterm
@@ -125,6 +127,15 @@ catalog, `/tree`.
     role's effective value is appended to the status when the role still differs from the global config
     (precedence: per-role env `ARES_<ROLE>_*` > `roles.json` > global `ARES_*`; fields model, provider,
     base_url masked, reasoning_effort, llm_timeout),
+    `/tree` (`app.go`: `cmdTree` select dialog over all entries in `flattenTreeEntries` DFS order — `format.go`
+    helpers `treeEntryLabel` (indent + `●` active marker + `treeEntryPreview`, 80-rune preview),
+    `treeEntryDesc` (short timestamp + `[label]`; `shortTimestamp` runs `sanitizeInput`, makes valid UTF-8,
+    collapses whitespace and `CutRunes(…, 19)`), `FormatSessionTree` for line mode; action dialog
+    `openTreeEntryAction`: "Edit text and switch" for user messages (`SetSessionLeaf(entry.ParentID)`,
+    `Editor.Clear` + `InsertString` so the text is sanitized via `sanitizeInput`, send creates a new branch),
+    "Switch here" (`SetSessionLeaf`), "Switch and summarize old branch" (`switchBranch` goroutine +
+    `finishBranchSwitch` async like `/compact`, cancelable, prints the summary note), "Set label…"
+    (`inputDialog`, empty clears, `SetEntryLabel`); no session/empty entries messages),
     `app.go` (layer layout: header / transcript viewport / popup / editor / footer, the dialog overlay is drawn
     on top of the ready frame; key handling, agent turn in a goroutine with context cancel, coalesced redraw,
     commands opening dialogs or writing into the transcript; queue/steer submission while a turn runs — see
@@ -137,13 +148,14 @@ catalog, `/tree`.
     Enter switches the session like `/use`), `/knowledge [query]` (select → info with the note), `/projects`
     (select → info with details), `/new` with an active session (confirm), Ctrl+C on an empty editor (confirm
     exit; `Yes` leaves with `Leave()` and code 0).
-  - commands (registry `commandSpecs` in `suggest.go`, 23 builtins: the list feeds the popup, `/help` and
+  - commands (registry `commandSpecs` in `suggest.go`, 24 builtins: the list feeds the popup, `/help` and
     argument hints): `/help`, `/new`, `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/use <id>`,
     `/knowledge [query]`, `/projects`, `/project [name|none]`, `/workspace [add|rm <dir>]`,
     `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none` detaches),
     `/compact [instructions]`, `/clone`, `/fork` (fullscreen only: select dialog over the session's user messages,
     copies the branch up to the chosen entry into a new session via `storage.ForkSession`; `/clone` uses
-    `CloneSession`, both TUI modes), `/settings`, `/model [provider/model]`,
+    `CloneSession`, both TUI modes), `/tree` (fullscreen: session tree dialog — see `/tree` above; line mode:
+    prints `FormatSessionTree` + hint), `/settings`, `/model [provider/model]`,
     `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
     `/export [path]`, `/hotkeys`, `/quit` (`exit` is an alias); events per role with live assistant streaming (`assistant_delta` appended to the streaming block,
     final `assistant_text` replaces it); usage summary after each turn; pure exported helpers `ParseCommand`,
@@ -313,23 +325,48 @@ catalog, `/tree`.
   `takeSteering`/`takeFollowUp`; empty/whitespace text ignored; `RunAgentOptions.Queue` passes it to the
   loop), `compaction.go` (`CompactSession`: manual/auto compaction — token
   estimate ≈1 token per 4 runes, keeps the last `CompactKeepTokens` tokens, summarizes older branch entries via
-  the role's LLM (RU/EN prompt, `instructions` supported, old context truncated), records usage best-effort,
+  the role's LLM (RU/EN prompt, `instructions` supported, old context truncated; `compaction` entries as
+  `[summary] …`, `branch_summary` entries as `[branch summary] …`), records usage best-effort,
   appends a compaction entry via `Storage.AddCompaction`; `maybeAutoCompact` triggers when estimated system
   prompt + history exceed `ContextWindow - CompactReserve` and at least two non-summary messages exist,
-  compaction errors are ignored; `CompactionResult`).
+  compaction errors are ignored; `CompactionResult`),
+  `branch.go` (`SwitchBranch(ctx, sessionID, targetEntryID, summarizeOld)`: validates session/entry, errors
+  localized via `i18n.T` (`ARES_LANG`: `agent.notReady`, `agent.branch.*`), returns nil on the same-leaf
+  no-op; the old branch comes from `GetBranchEntries`, so legacy sessions with an empty `leaf_id` take the
+  last entry as `oldLeaf`; `summarizeOld=false` just `SetSessionLeaf`; otherwise finds the common ancestor
+  with the target path and collects message entries after it with content (if none — just switches the
+  leaf); builds a RU/EN summary prompt (per-message 4000 runes, total 60000, newest first), calls the role's
+  LLM, records usage best-effort, then `SetSessionLeaf(target)` and `AddBranchSummary(summary, oldLeaf)` with
+  rollback to `oldLeaf` if the summary append fails; LLM/empty summary errors leave the session unchanged;
+  returns the summary text).
 - `internal/storage/` — file storage for sessions/projects/tasks (JSON/JSONL; settings use SQLite via `internal/settings`): `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename,
-  carries `leaf_id` = active branch tip), `<id>.jsonl` (`tree.go`: append O_APPEND, 16 MB scanner, broken lines
-  skipped; each line is an envelope `{type:"message", id, parent_id, timestamp, message}` or
-  `{type:"compaction", id, parent_id, timestamp, summary, first_kept_id, tokens_before}`; `AddMessage` sets
-  `parent_id = currentLeafID` and updates `leaf_id`; bare `llm.Message` lines are read as legacy entries
+  carries `leaf_id` = active branch tip, `leaf_cleared` (`Session.LeafCleared`: set by
+  `SetSessionLeaf(sessionID, "")` so `currentLeafID`/`branchEntriesLocked` treat the branch as empty and the
+  next message becomes a root; cleared by `AddMessage`/`AddBranchSummary`; legacy sessions with an empty
+  `leaf_id` and no flag still fall back to the last entry) and `Session.Labels` map entryID→label, max 80
+  runes, nil when empty; fork/clone copy labels of copied entries only), `<id>.jsonl` (`tree.go`: append O_APPEND, 16 MB scanner,
+  broken lines skipped; each line is an envelope `{type:"message", id, parent_id, timestamp, message}`,
+  `{type:"compaction", id, parent_id, timestamp, summary, first_kept_id, tokens_before}` or
+  `{type:"branch_summary", id, parent_id, timestamp, summary, from_id}` (`Entry.FromID`; entry kinds
+  `message`/`compaction`/`branch_summary`); `AddMessage` sets
+  `parent_id = currentLeafID` and updates `leaf_id` (clearing `LeafCleared`); `LeafCleared` marks an explicitly
+  cleared branch; an empty `leaf_id` on an envelope session is an empty branch (the next message becomes a
+  root), while legacy-only sessions fall back to the last entry until cleared; bare `llm.Message` lines are read as legacy entries
   `legacy-<n>` chained by `parent_id`; unknown `type` lines ignored; `GetEntries` = file order, `GetBranchEntries`
   = active branch (walk from `leaf_id` or last entry up through `parent_id`, cycle guard, chronological),
-  `GetMessages` projects the active branch with compactions: a compaction drops older messages and prepends a
-  `user` message `CompactionSummaryPrefix + summary`, keeping entries from `first_kept_id` on; originals stay in
-  the file. `AddCompaction` validates the summary and that `first_kept_id` is on the active branch (empty →
-  self); `ForkSession(id, fromEntryID, title)` copies the active branch up to that entry into a new session
+  `GetMessages` projects the active branch with compactions and branch summaries: a compaction drops older
+  messages and prepends a `user` message `CompactionSummaryPrefix + summary`, keeping entries from
+  `first_kept_id` on; a `branch_summary` appends a `user` message `BranchSummaryPrefix + summary` (earlier
+  messages are kept); originals stay in the file. `AddCompaction` validates the summary and that
+  `first_kept_id` is on the active branch (empty → self); `SetSessionLeaf(sessionID, entryID)` switches the
+  leaf (empty clears the branch; a non-empty entry is validated; unknown entry/session errors);
+  `AddBranchSummary(sessionID, summary, fromID)` validates a non-empty summary, appends a `branch_summary`
+  child of the current leaf and makes it the new leaf; `SetEntryLabel(sessionID, entryID, label)` trims,
+  rejects > 80 runes, empty deletes the label, validates the entry;
+  `ForkSession(id, fromEntryID, title)` copies the active branch up to that entry into a new session
   (`ParentSessionID`/`TaskID` empty, title ` (fork)` suffix), `CloneSession` copies the whole active branch
-  (` (clone)` suffix), source unchanged), `<id>.usage.jsonl` (LLM usage records),
+  (` (clone)` suffix), source unchanged; both copy only labels of the copied entries), `<id>.usage.jsonl`
+  (LLM usage records),
   `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/tasks/<id>.json` (tasks),
   `$ARES_DATA_DIR/favorites.json` (favorite dirs). `links.go`: session meta `workspaces`/`project`/`task_id`,
   `SetSessionWorkspaces`/`AddSessionWorkspace`/`RemoveSessionWorkspace` (returns
@@ -769,7 +806,12 @@ LLM client (OpenAI + Anthropic request/response mapping, tool loop, empty key, 4
 hung body, fallback ids, usage incl. reasoning/cache; streaming OpenAI/Anthropic SSE text/tool-call/thinking/
 usage deltas, plain-JSON fallback, HTTP error, timeout), storage (sessions/messages/cascade/broken lines/
 large lines/usage; entry tree: message envelope round-trip, legacy bare-message compatibility, branch walk via
-`leaf_id`/`parent_id`, compaction projection, fork/clone), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
+`leaf_id`/`parent_id`, compaction projection, fork/clone; `tree_nav_test.go`: `SetSessionLeaf` (prefix,
+sibling, clear + new root, unknown entry/session), `TestSetSessionLeafClearsLegacySession` (legacy last-entry
+fallback, `leaf_cleared` empty history, next message becomes a root, switch back to a legacy entry clears
+the flag), `AddBranchSummary` (envelope/`from_id`, projection,
+subsequent message, raw JSONL, fork/clone), entry labels (`SetEntryLabel`: trim, 80-rune limit, rename/update
+keep labels, fork/clone copy only copied labels, no shared map, remove)), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
 escapes and protected-dir junctions, custom dataDir/knowledgeDir, `.env*` incl. `.envrc`), shell_exec,
 redact/MaskURL, selfupdate (git wrappers, branches, push to bare/file://, merge with checks/conflict/abort/
 push target), buildinfo (fallback, masking), configurable roles (defaults, merge, custom role/primary,
@@ -824,7 +866,15 @@ active-turn queue injection (steering without tool calls, steer after tool calls
 finishing, redaction, whitespace/nil ignored, `MaxSteps` honored); fullscreen TUI newline keys
 (Shift+Enter/Ctrl+J, Alt+Enter ignored), Ctrl+Enter mode toggle + persistence to `ares.db`, queue mode
 auto-start of the next turn, steer mode injection into the running turn, queued user block shown once,
-leftover drain on turn end; session links/workspaces (`storage` links: favorites add/remove/list/idempotency/
+leftover drain on turn end; session tree navigation (`agent/branch_test.go`: `SwitchBranch` without/with
+summarize, only abandoned-branch entries after the common ancestor summarized, RU/EN prompt,
+descendant/nothing-to-summarize, LLM error/empty summary leave the session unchanged, invalid inputs,
+same-leaf no-op, localized errors per `ARES_LANG`, `TestSwitchBranchLegacySessionSummarize` and
+`TestSwitchBranchLegacySameLeafNoop` (legacy sessions take the last entry as the old leaf); `agent/compaction_test.go`: prompt carries `[branch summary]`
+for branch summaries; `tui/tree_test.go`: fullscreen `/tree` no session/empty, DFS order + active markers +
+cancel, switch/edit, `TestFullscreenTreeEditSanitizesEditor` (message text sanitized when loaded into the
+editor), labels set/clear, summarize async + cancel, end-to-end, `FormatSessionTree`, timestamp sanitization
+and 19-rune truncation, line-mode `/tree`); session links/workspaces (`storage` links: favorites add/remove/list/idempotency/
 corruption, session workspaces add/remove/set incl. removed flag, project/task/tracker links incl. reuse,
 detach/relink removing the session from the old task's `session_ids` while keeping the task,
 `EffectiveProjects`/`EffectiveWorkspaces`, `SearchSessions` workspace containment/project/task/AND/

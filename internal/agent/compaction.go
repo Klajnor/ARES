@@ -139,6 +139,8 @@ func buildCompactionPrompt(lang, priorSummary string, entries []storage.Entry, i
 		switch e.Kind {
 		case "compaction":
 			chunk = fsutil.CutRunes("[summary] "+e.Summary, compactionSummaryRunes)
+		case "branch_summary":
+			chunk = fsutil.CutRunes("[branch summary] "+e.Summary, compactionSummaryRunes)
 		case "message":
 			chunk = formatMessageForSummary(e.Message, compactionMsgRunes)
 		default:

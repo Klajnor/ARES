@@ -511,6 +511,26 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						continue
 					}
 					fmt.Fprintln(out, tr("tui.compact.done", res.TokensBefore, res.TokensAfter, res.KeptMessages, res.RemovedMessages))
+				case "tree":
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.tree.noSession")))
+						continue
+					}
+					entries, err := rt.Storage.GetEntries(current.ID)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					branch, err := rt.Storage.GetBranchEntries(current.ID)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					active := make(map[string]bool, len(branch))
+					for _, e := range branch {
+						active[e.ID] = true
+					}
+					fmt.Fprintln(out, FormatSessionTree(entries, active, current.Labels, lang))
 				default:
 					fmt.Fprintln(out, tr("tui.unknownCommand", cmd.Name))
 				}

@@ -28,7 +28,8 @@
   dark/light/mono с `NO_COLOR` и truecolor, ширины рун и перенос по словам, многострочный редактор,
   подсказки слеш-команд, модальные диалоги, минимальный markdown, очистка недоверенного вывода), JSONL-
   хранилище сессий как дерево записей (у записей `id`/`parent_id`, активная ветка через `leaf_id`,
-  совместимость с прежним форматом из голых сообщений, compaction-записи, `/fork` и `/clone`), сжатие
+  совместимость с прежним форматом из голых сообщений, compaction-записи, `branch_summary`-записи,
+  метки записей и навигация по дереву `/tree`, `/fork` и `/clone`), сжатие
   контекста (ручное `/compact [инструкции]` и автоматическое при приближении к окну модели), режим потока
   событий в JSON (`ares run --mode json`) и RPC-режим (`ares rpc`, JSONL-
   команды `prompt`/`abort`/`get_state`/`new_session`/`shutdown`), навыки (skills: поиск `SKILL.md` в
@@ -45,8 +46,7 @@
   пересборки, пробные сборки.
 - Честно о не портированном из Pi: расширения/пакеты, MCP, OAuth-вход по подписке (вход в АРЭС — только по
   API-ключу; пресеты провайдеров — справочные данные, без OAuth-потоков), живой мультипровайдерский каталог
-  моделей (списки моделей в пресетах статичны, свободный id можно ввести вручную) и навигация по ветвям
-  `/tree` внутри сессии (ветвление сделано через `/fork` и `/clone`).
+  моделей (списки моделей в пресетах статичны, свободный id можно ввести вручную).
 
 ### Возможности
 - **Роли и оркестрация**: `orchestrator` планирует и делегирует через `delegate`, `worker` и
@@ -69,16 +69,22 @@
   ассистента выводится вживую в полноэкранном TUI и веб-интерфейсе; headless `run --mode text` печатает
   итоговый ответ как раньше (`--mode json` и RPC-события включают `assistant_delta`). Если провайдер
   проигнорировал `stream` и вернул обычный JSON, ответ разбирается как обычно.
-- **Дерево сессий и ветвление**: записи JSONL сессии хранят `id`/`parent_id` и тип (`message`/`compaction`);
-  активная ветка определяется `leaf_id` сессии (история для модели — цепочка от листа к корню). Старые JSONL
-  из голых сообщений читаются без миграции (цепочка `legacy-<n>`). `/fork` создаёт новую сессию с копией
-  ветки до выбранного сообщения пользователя (полноэкранный TUI), `/clone` — копию всей активной ветки в
-  новую сессию (оба режима TUI). Исходная сессия и её записи не изменяются.
+- **Дерево сессий и ветвление**: записи JSONL сессии хранят `id`/`parent_id` и тип
+  (`message`/`compaction`/`branch_summary`); активная ветка определяется `leaf_id` сессии (история для
+  модели — цепочка от листа к корню). Старые JSONL из голых сообщений читаются без миграции (цепочка
+  `legacy-<n>`). `/tree` открывает дерево сессии: переключение активной ветки, правка сообщения
+  пользователя с переключением, переключение со сводкой покинутой ветки (`branch_summary`) и метки записей
+  (`labels` в метаданных сессии, до 80 рун). `/fork` создаёт новую сессию с копией ветки до выбранного
+  сообщения пользователя (полноэкранный TUI), `/clone` — копию всей активной ветки в новую сессию (оба
+  режима TUI); метки копируются только для скопированных записей. `/fork` и `/clone` не изменяют исходную
+  сессию; `/tree` меняет активный лист и метки текущей сессии и дописывает `branch_summary`, но исходные
+  записи и старые ветки остаются в файле.
 - **Сжатие контекста (compaction)**: `/compact [инструкции]` вручную в TUI и автоматически перед ходом
   агента, когда оценка «system prompt + история» (≈1 токен на 4 руни) превышает
   `ContextWindow − CompactReserve`. Сводка генерируется LLM и сохраняется compaction-записью в том же
   дереве; в последующих запросах старые сообщения заменяются этой сводкой, оригиналы записей остаются в
-  файле. Последние `CompactKeepTokens` токенов истории сохраняются. Настройки: `ARES_CONTEXT_WINDOW`
+  файле; в промпт новой сводки попадает и текст прежних записей `branch_summary` (пометка
+  `[branch summary]`). Последние `CompactKeepTokens` токенов истории сохраняются. Настройки: `ARES_CONTEXT_WINDOW`
   (default 128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000). Ошибка
   автосжатия не роняет ход.
 - **Мастер подключения**: если база настроек пуста (и нет непустого legacy `.env`), АРЭС в терминале
@@ -158,14 +164,16 @@
   `/use <id>`, `/knowledge [запрос]`, `/projects`, `/project [имя|none]`, `/workspace [add|rm <dir>]`,
   `/favorite [add|rm <dir>]`, `/task <source> <ref> [заголовок...]` (`none` — отвязать),
   `/sessions [--workspace <dir>] [--project <имя>] [--task <запрос>]`, `/compact [инструкции]`, `/clone`,
-  `/fork` (только полноэкранный режим), `/settings` (меню настроек), `/model [provider/model]`,
+  `/fork` (только полноэкранный режим), `/tree` (полноэкранный: диалог дерева сессии — переключение ветки,
+  правка сообщения, переключение со сводкой покинутой ветки, метки; построчный: печать дерева с
+  подсказкой), `/settings` (меню настроек), `/model [provider/model]`,
   `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
   `/export [path]`, `/hotkeys` — подробности в разделе «Меню настроек, моделей и подключение провайдеров»
   ниже; `/quit` (Ctrl+C/Ctrl+D); `/fork` и `/clone` переключают на новую сессию;
   `/settings`, `/login` и `/logout` работают только в полноэкранном режиме (в построчном печатают
-  подсказку); `/model` и `/thinking` с аргументом, `/session`, `/name`, `/export` и `/hotkeys` работают в
-  обоих режимах (в построчном — текстом), а `/model` и `/thinking` без аргумента в построчном режиме
-  показывают текущее значение; во время
+  подсказку); `/model` и `/thinking` с аргументом, `/session`, `/name`, `/export`, `/hotkeys` и `/tree`
+  работают в обоих режимах (в построчном — текстом; `/tree` печатает дерево и подсказку о полноэкранном
+  TUI), а `/model` и `/thinking` без аргумента в построчном режиме показывают текущее значение; во время
   хода ввод доступен в режиме `queue` (сообщения в очередь, следующие ходы запускаются автоматически) или
   `steer` (дополнение агенту в текущий ход), режим переключается Ctrl+Enter; цвета
   только в реальном терминале и без `NO_COLOR`; первое сообщение новой сессии создаёт задачу (source
@@ -352,7 +360,8 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   Enter — подтвердить, Esc — отмена, y/n — быстрый ответ. Справка/заметка/проект/сессия: прокрутка
   PgUp/PgDn/стрелки/Home/End, Enter или Esc — закрыть. На диалоги переведены `/help`, `/sessions`, `/use` без
   аргумента, `/knowledge` (список и поиск → заметка), `/projects` (список → детали), `/new` при активной
-  сессии, `/fork` (выбор сообщения пользователя для копии ветки), `/settings` (список настроек → вложенные
+  сессии, `/fork` (выбор сообщения пользователя для копии ветки), `/tree` (дерево сессии: выбор записи →
+  меню действий), `/settings` (список настроек → вложенные
   списки и поля ввода), `/model` и `/thinking` (пикеры), `/login` (мастер подключения провайдера),
   `/logout` (подтверждение), `/session` и `/hotkeys` (info-диалог) и Ctrl+C при пустом вводе («Выйти из
   АРЭС?»; в открытом диалоге Ctrl+C = Esc).
@@ -365,6 +374,35 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>] [--line] [--the
   выводом — в кадр проходят только SGR-последовательности (цвета темы), остальные escape-последовательности
   (очистка экрана, перемещение курсора, OSC) удаляются, управляющие символы заменяются пробелом; вставка в
   редактор чистится так же, поэтому чужой вывод не может очистить экран или сдвинуть курсор.
+
+### Дерево сессии (`/tree`)
+- **Хранение**: JSONL сессии — дерево записей (`message`/`compaction`/`branch_summary`) с `id`/`parent_id`;
+  активная ветка — цепочка от `leaf_id` сессии к корню; флаг `leaf_cleared` в метаданных отличает явно
+  очищенную ветку (`SetSessionLeaf(..., "")`: пустая история, следующее сообщение — новый корень) от
+  старой сессии без `leaf_id`, где лист по-прежнему берётся из последней записи. `branch_summary` пишется envelope
+  `{type:"branch_summary", id, parent_id, timestamp, summary, from_id}` (`from_id` — лист покинутой
+  ветки) и в истории для модели подставляется user-сообщением с префиксом
+  `[Summary of abandoned branch]\n…` (прежние сообщения не отбрасываются, в отличие от compaction).
+  Метки записей хранятся в метаданных сессии (`labels`: id записи → метка; до 80 рун, пустая метка
+  удаляет); `/fork` и `/clone` копируют метки только скопированных записей. Исходные записи и ветки не
+  удаляются из файла.
+- **Полноэкранный TUI**: `/tree` открывает диалог со списком всех записей (DFS-порядок, отступы по
+  глубине, `●` на активной ветке, вид/роль с превью, время и метка `[label]`; время очищается от
+  управляющих символов, приводится к валидному UTF-8 и обрезается до 19 рун). Для выбранной записи —
+  действия: «Переключиться сюда» (`SetSessionLeaf`); «Изменить текст и переключиться» (только для
+  сообщений пользователя: лист переключается на родителя записи, текст очищается `sanitizeInput` и
+  кладётся в редактор, отправка создаёт новую ветку); «Переключиться и суммировать покинутую ветку»
+  (асинхронно, как `/compact`:
+  `AgentSystem.SwitchBranch` суммирует записи покинутой ветки после общего предка старого и нового листа
+  LLM-ролью сессии, промпт RU/EN, usage пишется в `<session>.usage.jsonl`, затем лист переключается и в
+  новую ветку добавляется `branch_summary`; при ошибке LLM сессия не меняется, ошибки локализованы по
+  `ARES_LANG`, отмена работает как у
+  `/compact`; для старых сессий без `leaf_id` старый лист берётся из последней записи активной ветки);
+  «Задать метку…» (диалог ввода, пусто — удалить метку). Переключение на тот же лист — no-op;
+  если в покинутой ветке нет сообщений с содержимым, сводка не создаётся и ветка просто переключается.
+- **Построчный режим**: `/tree` печатает дерево сессии текстом — отступы по глубине, `●` на активной ветке,
+  вид/роль с превью, время (очищено и обрезано) и метку `[label]`, — и подсказку, что переключение веток,
+  правка сообщений и метки доступны в полноэкранном TUI.
 
 ### Меню настроек, моделей и подключение провайдеров
 Команды меню пишут изменения в SQLite-базу настроек `~/.ares/ares.db` и применяют их на лету:
@@ -566,7 +604,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   and truecolor, rune width and word wrap, multiline editor, slash-command suggestions, modal dialogs,
   minimal markdown rendering, untrusted-output sanitization), JSONL session storage as an entry tree
   (`id`/`parent_id` per entry, active branch via `leaf_id`, compatibility with the old bare-message format,
-  compaction entries, `/fork` and `/clone`), context compaction (manual `/compact [instructions]` and
+  compaction and `branch_summary` entries, entry labels and `/tree` navigation, `/fork` and `/clone`),
+  context compaction (manual `/compact [instructions]` and
   automatic when approaching the model window), the JSON event-stream
   mode (`ares run --mode json`) and the RPC mode (`ares rpc`, JSONL commands
   `prompt`/`abort`/`get_state`/`new_session`/`shutdown`), skills (`SKILL.md` discovery in
@@ -581,9 +620,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   knowledge store, self-update/evolution branches, integrations, the web UI, Go SDK setup/rebuild
   readiness, trial builds.
 - Honestly, what is NOT ported from Pi yet: extensions/packages, MCP, subscription OAuth login (ARES signs
-  in with an API key only; provider presets are lookup data, no OAuth flows), a live multi-provider model
-  catalog (preset model lists are static, a free-form id can be typed) and in-session `/tree` branch
-  navigation (branching is done via `/fork` and `/clone`).
+  in with an API key only; provider presets are lookup data, no OAuth flows) and a live multi-provider model
+  catalog (preset model lists are static, a free-form id can be typed).
 
 ### Features
 - **Roles and orchestration**: `orchestrator` plans and delegates via `delegate`; `worker` and
@@ -607,16 +645,22 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   final reply as before (`--mode json` and RPC events include `assistant_delta`). If a provider ignores
   `stream` and returns plain JSON, the response is parsed as usual.
 - **Session tree and branching**: session JSONL entries carry `id`/`parent_id` and a kind
-  (`message`/`compaction`); the active branch is resolved via the session `leaf_id` (the model history is
-  the chain from the leaf to the root). Old JSONL files with bare messages are read without migration
-  (`legacy-<n>` chain). `/fork` creates a new session with a copy of the branch up to the chosen user
-  message (fullscreen TUI), `/clone` copies the whole active branch into a new session (both TUI modes).
-  The original session and its entries are never modified.
+  (`message`/`compaction`/`branch_summary`); the active branch is resolved via the session `leaf_id` (the
+  model history is the chain from the leaf to the root). Old JSONL files with bare messages are read
+  without migration (`legacy-<n>` chain). `/tree` opens the session tree: switching the active branch,
+  editing a user message and switching, switching with a summary of the abandoned branch
+  (`branch_summary`), and entry labels (`labels` in the session metadata, up to 80 runes). `/fork` creates
+  a new session with a copy of the branch up to the chosen user message (fullscreen TUI), `/clone` copies
+  the whole active branch into a new session (both TUI modes); labels are copied only for the copied
+  entries. `/fork` and `/clone` do not modify the source session; `/tree` changes the active leaf and
+  labels of the current session and appends a `branch_summary`, while all original entries and old
+  branches stay in the file.
 - **Context compaction**: manual `/compact [instructions]` in the TUI and automatic before an agent turn
   when the estimate of "system prompt + history" (≈1 token per 4 runes) exceeds
   `ContextWindow − CompactReserve`. The summary is produced by the LLM and stored as a compaction entry in
   the same tree; subsequent requests replace older messages with that summary while the original entries
-  stay in the file. The last `CompactKeepTokens` tokens of history are kept. Knobs: `ARES_CONTEXT_WINDOW`
+  stay in the file; the new summary prompt also includes the text of earlier `branch_summary` entries
+  (marked `[branch summary]`). The last `CompactKeepTokens` tokens of history are kept. Knobs: `ARES_CONTEXT_WINDOW`
   (default 128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000). An auto-compaction
   error never fails the turn.
 - **Setup wizard**: when the settings DB is empty (and there is no non-empty legacy `.env`), ARES in a
@@ -694,13 +738,16 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   `/knowledge [query]`, `/projects`, `/project [name|none]`, `/workspace [add|rm <dir>]`,
   `/favorite [add|rm <dir>]`, `/task <source> <ref> [title...]` (`none` detaches),
   `/sessions [--workspace <dir>] [--project <name>] [--task <query>]`, `/compact [instructions]`, `/clone`,
-  `/fork` (fullscreen only), `/settings` (settings menu), `/model [provider/model]`,
+  `/fork` (fullscreen only), `/tree` (fullscreen: session tree dialog — switch the active branch, edit a
+  message, switch with a summary of the abandoned branch, labels; line mode: prints the tree with a
+  hint), `/settings` (settings menu), `/model [provider/model]`,
   `/thinking [low|medium|high|off]`, `/login [provider]`, `/logout`, `/session`, `/name [title]`,
   `/export [path]`, `/hotkeys` — details in the "Settings, models and provider connect" section below;
   `/quit` (Ctrl+C/Ctrl+D); `/fork` and `/clone` switch to the new session;
   `/settings`, `/login` and `/logout` work in the fullscreen mode only (line mode prints a hint);
-  `/model` and `/thinking` with an argument, `/session`, `/name`, `/export` and `/hotkeys` work in both
-  modes (in line mode as text), and `/model`/`/thinking` without an argument print the current value in
+  `/model` and `/thinking` with an argument, `/session`, `/name`, `/export`, `/hotkeys` and `/tree` work
+  in both modes (in line mode as text; `/tree` prints the tree and a hint about the fullscreen TUI), and
+  `/model`/`/thinking` without an argument print the current value in
   line mode; while a turn runs, input stays available
   in `queue` mode (messages are queued and started automatically as the next turns) or `steer` mode (sent to
   the running agent turn), Ctrl+Enter toggles the mode; colors only on a real TTY without
@@ -880,6 +927,7 @@ and tests keep the line-based mode.
   answers instantly. Help/note/project/session: PgUp/PgDn/arrows/Home/End scroll, Enter or Esc closes. Dialogs are
   used by `/help`, `/sessions`, `/use` without an argument, `/knowledge` (list and search → note), `/projects`
   (list → details), `/new` with an active session, `/fork` (pick a user message to copy the branch up to),
+  `/tree` (session tree: pick an entry → action menu),
   `/settings` (list → nested lists and input fields), `/model` and `/thinking` (pickers), `/login` (provider
   connect wizard), `/logout` (confirmation), `/session` and `/hotkeys` (info dialog), and Ctrl+C on an empty
   editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
@@ -892,6 +940,35 @@ and tests keep the line-based mode.
   only SGR sequences (theme colors) reach the frame; other escape sequences (screen clear, cursor movement,
   OSC) are dropped and control characters become spaces; editor paste is cleaned the same way, so foreign
   output can neither clear the screen nor move the cursor.
+
+### Session tree (`/tree`)
+- **Storage**: session JSONL is a tree of entries (`message`/`compaction`/`branch_summary`) with
+  `id`/`parent_id`; the active branch is the chain from the session `leaf_id` to the root; the
+  `leaf_cleared` flag in the metadata distinguishes an explicitly cleared branch (`SetSessionLeaf(..., "")`:
+  empty history, the next message becomes a new root) from an old session without `leaf_id`, where the leaf
+  is still taken from the last entry. A `branch_summary` is stored as envelope `{type:"branch_summary", id, parent_id, timestamp, summary,
+  from_id}` (`from_id` is the leaf of the abandoned branch) and is projected into the model history as a
+  user message prefixed with `[Summary of abandoned branch]\n…` (earlier messages are kept, unlike
+  compaction). Entry labels live in the session metadata (`labels`: entry id → label; up to 80 runes, an
+  empty label clears it); `/fork` and `/clone` copy labels of the copied entries only. Original entries
+  and branches are never removed from the file.
+- **Fullscreen TUI**: `/tree` opens a dialog listing all entries (DFS order, indentation by depth, `●` on
+  the active branch, kind/role with a preview, timestamp and `[label]`; timestamps are sanitized, made valid
+  UTF-8 and truncated to 19 runes). Actions for the selected entry:
+  "Switch here" (`SetSessionLeaf`); "Edit text and switch" (user messages only: the leaf switches to the
+  entry's parent, the text is sanitized (`sanitizeInput`) and goes into the editor, sending creates a new
+  branch); "Switch and summarize old
+  branch" (asynchronously, like `/compact`: `AgentSystem.SwitchBranch` summarizes the abandoned branch
+  entries after the common ancestor of the old and new leaf with the session role's LLM, RU/EN prompt,
+  usage is recorded in `<session>.usage.jsonl`, then the leaf switches and a `branch_summary` is added to
+  the new branch; on an LLM error the session stays unchanged, errors are localized per `ARES_LANG`,
+  cancellation works like `/compact`; for old sessions without `leaf_id` the old leaf is taken from the
+  last entry of the active branch);
+  "Set label…" (input dialog, empty clears the label). Switching to the same leaf is a no-op; when the
+  abandoned branch has no messages with content, no summary is created and the branch is just switched.
+- **Line mode**: `/tree` prints the session tree as text — indentation by depth, `●` on the active branch,
+  kind/role with a preview, timestamp (sanitized and truncated) and `[label]` — and a hint that switching
+  branches, editing messages and labels are available in the fullscreen TUI.
 
 ### Settings, models and provider connect
 Menu commands write changes to the SQLite settings DB `~/.ares/ares.db` and apply them live:
