@@ -16,9 +16,10 @@ const trialToolParameters = `{"type":"object","properties":{"action":{"type":"st
 
 func selfTrialTool() tools.Tool {
 	return tools.Tool{
-		Name:        "self_trial",
-		Description: trialToolDescription,
-		Parameters:  []byte(trialToolParameters),
+		Name:          "self_trial",
+		Description:   trialToolDescription,
+		Parameters:    []byte(trialToolParameters),
+		ExecutionMode: "sequential",
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			action, _ := tools.StringArg(args, "action")
 			action = strings.TrimSpace(action)

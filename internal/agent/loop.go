@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"ares/internal/llm"
@@ -71,6 +72,28 @@ type AgentEvent struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// ToolCallInfo — сведения о вызове инструмента для хуков.
+type ToolCallInfo struct {
+	ID        string
+	Name      string
+	Arguments string         // сырой JSON аргументов от модели
+	Parsed    map[string]any // nil, если аргументы не разобрались
+}
+
+// BeforeToolCallFunc вызывается в preflight (последовательно, до старта любого тула батча)
+// после валидации аргументов и до выполнения тула.
+// block=true — тул не выполняется, результатом становится ошибка "Blocked: <reason>" (isError=true).
+// terminate=true — подсказка завершить ход, если все результаты батча terminate.
+// Паники хуков не перехватываются (в отличие от паник тулов в Registry.Execute).
+type BeforeToolCallFunc func(ctx context.Context, call ToolCallInfo, tctx tools.ToolContext) (block bool, reason string, terminate bool)
+
+// AfterToolCallFunc вызывается после выполнения тула до финального события результата.
+// newResult заменяет результат (всегда, даже пустой), terminate — подсказка завершить ход.
+// В параллельном режиме может вызываться одновременно из горутин — хук должен быть потокобезопасным.
+// isError определяется эвристикой по префиксу "Error:" результата (Registry.Execute кодирует ошибки
+// тулов строкой "Error: ..."); хук не может изменить isError. Паники хуков не перехватываются.
+type AfterToolCallFunc func(ctx context.Context, call ToolCallInfo, result string, isError bool) (newResult string, terminate bool)
+
 // RunAgentOptions — параметры запуска цикла.
 type RunAgentOptions struct {
 	Role         RoleName
@@ -93,6 +116,11 @@ type RunAgentOptions struct {
 	OnUsage func(llm.UsageRecord)
 	// Queue — необязательная очередь steering/follow-up сообщений активного хода (nil — без очереди).
 	Queue *MessageQueue
+	// ToolExecution — режим выполнения батча инструментов: "parallel" (по умолчанию) | "sequential".
+	ToolExecution string
+	// BeforeToolCall/AfterToolCall — хуки вызова инструмента (nil — без хука).
+	BeforeToolCall BeforeToolCallFunc
+	AfterToolCall  AfterToolCallFunc
 }
 
 // usageTimeLayout — фиксированная ширина для лексикографической сортировки timestamp.
@@ -192,6 +220,114 @@ func injectQueued(texts []string, push func(llm.Message) error) (bool, error) {
 	return injected, nil
 }
 
+// toolCallAttempt — состояние одного вызова инструмента в батче (заполняется до/во время выполнения).
+type toolCallAttempt struct {
+	call       llm.ToolCall
+	info       ToolCallInfo
+	result     string
+	executable bool
+	// terminate — OR подсказок BeforeToolCall и AfterToolCall (у parse error/unknown тула — false).
+	terminate bool
+}
+
+// toolExecutionSequential: режим "sequential" глобально или хотя бы один тул батча требует sequential.
+func toolExecutionSequential(registry *tools.Registry, mode string, calls []llm.ToolCall) bool {
+	if strings.EqualFold(strings.TrimSpace(mode), "sequential") {
+		return true
+	}
+	if registry == nil {
+		return false
+	}
+	for _, call := range calls {
+		if tool, ok := registry.Get(call.Function.Name); ok && strings.EqualFold(strings.TrimSpace(tool.ExecutionMode), "sequential") {
+			return true
+		}
+	}
+	return false
+}
+
+// preflightToolCall разбирает аргументы, испускает tool_start и применяет BeforeToolCall.
+// Неисполняемые вызовы (ошибка разбора, неизвестный тул, блокировка хуком) получают result сразу.
+func preflightToolCall(ctx context.Context, call llm.ToolCall, opts RunAgentOptions, emit func(AgentEvent)) toolCallAttempt {
+	name := call.Function.Name
+	rawArgs := call.Function.Arguments
+	parsed, parseErr := parseToolArgs(rawArgs)
+	var eventArgs any
+	if parseErr == nil {
+		eventArgs = security.RedactAny(parsed)
+	} else {
+		eventArgs = security.Redact(rawArgs)
+	}
+	emit(AgentEvent{
+		Type:      EventToolStart,
+		Role:      opts.Role,
+		CallID:    call.ID,
+		Name:      name,
+		Arguments: eventArgs,
+	})
+	attempt := toolCallAttempt{call: call, info: ToolCallInfo{ID: call.ID, Name: name, Arguments: rawArgs, Parsed: parsed}}
+	if parseErr != nil {
+		attempt.result = "Error: " + security.Redact(parseErr.Error())
+		return attempt
+	}
+	ok := false
+	if opts.Registry != nil {
+		_, ok = opts.Registry.Get(name)
+	}
+	if !ok {
+		attempt.result = security.Redact(fmt.Sprintf("Error: неизвестный инструмент %q", name))
+		return attempt
+	}
+	if opts.BeforeToolCall != nil {
+		block, reason, terminate := opts.BeforeToolCall(ctx, attempt.info, opts.Ctx)
+		if block {
+			reason = strings.TrimSpace(reason)
+			if reason == "" {
+				attempt.result = "Error: Blocked"
+			} else {
+				attempt.result = "Error: Blocked: " + security.Redact(reason)
+			}
+			attempt.terminate = terminate
+			return attempt
+		}
+		// terminate из Before действует и без block (OR с AfterToolCall).
+		attempt.terminate = terminate
+	}
+	attempt.executable = true
+	return attempt
+}
+
+// executeToolCall выполняет тул, применяет AfterToolCall, испускает tool_result (потокобезопасно через emit).
+func executeToolCall(ctx context.Context, attempt *toolCallAttempt, opts RunAgentOptions, emit func(AgentEvent)) {
+	var raw string
+	if opts.Registry != nil {
+		raw = opts.Registry.Execute(ctx, attempt.call.Function.Name, attempt.info.Parsed, opts.Ctx)
+	} else {
+		raw = fmt.Sprintf("Error: неизвестный инструмент %q", attempt.call.Function.Name)
+	}
+	result := raw
+	if opts.AfterToolCall != nil {
+		// Registry.Execute не возвращает error, а кодирует ошибки тулов строкой "Error: ...".
+		// Эвристика по префиксу: успешный тул с текстом, начинающимся на "Error:", получит isError=true;
+		// isError задаётся до хука и хуком не меняется.
+		isError := strings.HasPrefix(raw, "Error:")
+		var terminate bool
+		result, terminate = opts.AfterToolCall(ctx, attempt.info, raw, isError)
+		if terminate {
+			// terminate — OR подсказок BeforeToolCall (preflight) и AfterToolCall.
+			attempt.terminate = true
+		}
+	}
+	attempt.result = security.Redact(result)
+	emit(AgentEvent{
+		Type:   EventToolResult,
+		Role:   opts.Role,
+		CallID: attempt.call.ID,
+		Name:   attempt.call.Function.Name,
+		Result: attempt.result,
+	})
+}
+
 // RunAgent — цикл агента: сообщения → LLM → tool_calls → выполнение тулов → повтор,
 // пока LLM не вернёт ответ без tool_calls или не исчерпается MaxSteps.
 func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*RunAgentResult, error) {
@@ -199,10 +335,14 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		ctx = context.Background()
 	}
 	role := opts.Role
+	var emitMu sync.Mutex
 	emit := func(event AgentEvent) {
-		if opts.OnEvent != nil {
-			opts.OnEvent(event)
+		if opts.OnEvent == nil {
+			return
 		}
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		opts.OnEvent(event)
 	}
 	added := make([]llm.Message, 0)
 	messages := make([]llm.Message, 0, len(opts.History)+4)
@@ -292,44 +432,61 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			emit(AgentEvent{Type: EventAssistantText, Role: role, Text: security.Redact(text)})
 		}
 
-		for _, call := range toolCalls {
-			name := call.Function.Name
-			rawArgs := call.Function.Arguments
-			parsed, parseErr := parseToolArgs(rawArgs)
-			var eventArgs any
-			if parseErr == nil {
-				eventArgs = security.RedactAny(parsed)
-			} else {
-				eventArgs = security.Redact(rawArgs)
-			}
-			emit(AgentEvent{
-				Type:      EventToolStart,
-				Role:      role,
-				CallID:    call.ID,
-				Name:      name,
-				Arguments: eventArgs,
-			})
-			var result string
-			if parseErr != nil {
-				result = "Error: " + security.Redact(parseErr.Error())
-			} else {
-				var execResult string
-				if opts.Registry != nil {
-					execResult = opts.Registry.Execute(ctx, name, parsed, opts.Ctx)
-				} else {
-					execResult = fmt.Sprintf("Error: неизвестный инструмент %q", name)
+		if len(toolCalls) > 0 {
+			allTerminate := true
+			if toolExecutionSequential(opts.Registry, opts.ToolExecution, toolCalls) {
+				for _, call := range toolCalls {
+					attempt := preflightToolCall(ctx, call, opts, emit)
+					if attempt.executable {
+						executeToolCall(ctx, &attempt, opts, emit)
+					} else {
+						emit(AgentEvent{Type: EventToolResult, Role: role, CallID: call.ID, Name: call.Function.Name, Result: attempt.result})
+					}
+					if !attempt.terminate {
+						allTerminate = false
+					}
+					if err := push(llm.Message{Role: "tool", ToolCallID: call.ID, Content: attempt.result}); err != nil {
+						return nil, err
+					}
 				}
-				result = security.Redact(execResult)
+			} else {
+				attempts := make([]toolCallAttempt, len(toolCalls))
+				for i, call := range toolCalls {
+					attempts[i] = preflightToolCall(ctx, call, opts, emit)
+					if !attempts[i].executable {
+						emit(AgentEvent{Type: EventToolResult, Role: role, CallID: call.ID, Name: call.Function.Name, Result: attempts[i].result})
+						if !attempts[i].terminate {
+							allTerminate = false
+						}
+					}
+				}
+				var wg sync.WaitGroup
+				for i := range attempts {
+					if !attempts[i].executable {
+						continue
+					}
+					wg.Add(1)
+					go func(idx int) {
+						defer wg.Done()
+						executeToolCall(ctx, &attempts[idx], opts, emit)
+					}(i)
+				}
+				wg.Wait()
+				for i := range attempts {
+					if attempts[i].executable && !attempts[i].terminate {
+						allTerminate = false
+					}
+				}
+				// Сообщения истории — всегда в исходном порядке вызовов.
+				for i := range attempts {
+					if err := push(llm.Message{Role: "tool", ToolCallID: attempts[i].call.ID, Content: attempts[i].result}); err != nil {
+						return nil, err
+					}
+				}
 			}
-			emit(AgentEvent{
-				Type:   EventToolResult,
-				Role:   role,
-				CallID: call.ID,
-				Name:   name,
-				Result: result,
-			})
-			if err := push(llm.Message{Role: "tool", ToolCallID: call.ID, Content: result}); err != nil {
-				return nil, err
+			if allTerminate {
+				emit(AgentEvent{Type: EventDone, Role: role, Steps: steps, StopReason: StopFinal})
+				return &RunAgentResult{Messages: added, StopReason: StopFinal, Steps: steps}, nil
 			}
 		}
 

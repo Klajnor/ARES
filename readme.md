@@ -23,7 +23,8 @@
   Anthropic Messages, потоковый вывод ответа через SSE (`stream: true` + событие `assistant_delta` до
   финального `assistant_text`), reasoning effort, таймаут запроса, учёт usage), агентный цикл с вызовом
   инструментов/событиями/лимитом шагов/субагентами и очередями steering/follow-up активного хода
-  (дополнение в текущий ход и отложенные следующие сообщения), механизмы терминального интерфейса (дифференциальная
+  (дополнение в текущий ход и отложенные следующие сообщения), параллельное выполнение инструментов
+  (режим выполнения на инструмент и до/после-хуки вызова с ранним завершением хода), механизмы терминального интерфейса (дифференциальная
   отрисовка экрана с синхронизированными обновлениями, alt-screen/raw-режим/bracketed paste, темы
   dark/light/mono с `NO_COLOR` и truecolor, ширины рун и перенос по словам, многострочный редактор,
   подсказки слеш-команд, модальные диалоги, минимальный markdown, очистка недоверенного вывода), JSONL-
@@ -74,6 +75,19 @@
   ассистента выводится вживую в полноэкранном TUI и веб-интерфейсе; headless `run --mode text` печатает
   итоговый ответ как раньше (`--mode json` и RPC-события включают `assistant_delta`). Если провайдер
   проигнорировал `stream` и вернул обычный JSON, ответ разбирается как обычно.
+- **Выполнение инструментов**: независимые вызовы инструментов из одного ответа ассистента по умолчанию
+  выполняются параллельно (события `tool_result` приходят в порядке завершения, а сообщения истории — в
+  исходном порядке вызовов ассистента); глобальный режим — `ARES_TOOL_EXECUTION` (`parallel` по
+  умолчанию | `sequential`), на уровне инструмента — `ExecutionMode: "sequential"` (если в батче есть
+  хотя бы один последовательный инструмент, весь батч выполняется последовательно; все `self_*` —
+  git/самообновление/пробный запуск — последовательные, как и `go_sdk`, `evolution_setup` и `delegate`).
+  Хуки вызова инструмента доступны встраивающим через
+  `AgentSystemOptions`: `BeforeToolCall` (может заблокировать вызов, вернув `Blocked: <причина>`, и
+  подсказать завершение) и `AfterToolCall` (может переписать результат и подсказать завершение; в
+  параллельном режиме может вызываться конкурентно и должен быть потокобезопасным; его `isError` —
+  эвристика по префиксу `Error: ` у результата, изменить его хук не может); `terminate` — подсказка
+  (ИЛИ от обоих хуков), и если все финализированные результаты непустого батча подсказывают завершение,
+  ход заканчивается сразу после батча (без следующего вызова LLM).
 - **Дерево сессий и ветвление**: записи JSONL сессии хранят `id`/`parent_id` и тип
   (`message`/`compaction`/`branch_summary`/`model_change`/`thinking_level_change`/`session_info`); активная ветка определяется `leaf_id` сессии (история для
   модели — цепочка от листа к корню). Записи `model_change` (провайдер/модель/base URL), `thinking_level_change`
@@ -620,6 +634,7 @@ value TEXT NOT NULL)`; пакет `internal/settings`, драйвер `modernc.o
 `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
 `ARES_PORT`, `ARES_HOST`, `ARES_TUI` (`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`),
 `ARES_QUEUE_MODE` (`queue`|`steer`, по умолчанию `queue`; хранится в `ares.db`, переключается Ctrl+Enter в TUI),
+`ARES_TOOL_EXECUTION` (`parallel` по умолчанию | `sequential`; неизвестное → `parallel`),
 `ARES_SRC_DIR` (`<каталог настроек>/src`, т.е. `~/.ares/src`), `ARES_SRC_URL` (git URL/локальный путь
 репозитория исходников АРЭС), `ARES_GO_SDK_DIR` (родитель каталога `go/` для Go SDK; по умолчанию —
 каталог настроек, т.е. SDK ставится в `~/.ares/go`), `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`.
@@ -706,7 +721,8 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   Messages `anthropic` providers, streaming responses via SSE (`stream: true` + `assistant_delta` events
   before the final `assistant_text`), reasoning effort, request timeout, usage accounting), the agent loop
   with tool calling/events/step limit/subagents and active-turn steering/follow-up queues (an addition to
-  the current turn and deferred next messages), terminal UI mechanisms (differential screen rendering with
+  the current turn and deferred next messages), parallel tool execution (per-tool execution mode and
+  before/after tool call hooks with early turn termination), terminal UI mechanisms (differential screen rendering with
   synchronized updates, alternate screen/raw mode/bracketed paste, dark/light/mono themes with `NO_COLOR`
   and truecolor, rune width and word wrap, multiline editor, slash-command suggestions, modal dialogs,
   minimal markdown rendering, untrusted-output sanitization), JSONL session storage as an entry tree
@@ -756,6 +772,17 @@ mechanisms of Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil In
   assistant reply is shown live in the fullscreen TUI and the web UI; headless `run --mode text` prints the
   final reply as before (`--mode json` and RPC events include `assistant_delta`). If a provider ignores
   `stream` and returns plain JSON, the response is parsed as usual.
+- **Tool execution**: independent tool calls from one assistant response run in parallel by default
+  (`tool_result` events arrive in completion order, while history messages keep the assistant's source
+  order); the global mode is `ARES_TOOL_EXECUTION` (`parallel` default | `sequential`) and the per-tool
+  mode is `ExecutionMode: "sequential"` (any sequential tool in the batch makes the whole batch sequential;
+  all `self_*` git/self-update/trial tools are sequential, as are `go_sdk`, `evolution_setup` and
+  `delegate`). Tool-call hooks are available to embedders via
+  `AgentSystemOptions`: `BeforeToolCall` (can block a call with `Blocked: <reason>` and hint termination)
+  and `AfterToolCall` (can rewrite the result and hint termination; in parallel mode it may be called
+  concurrently and must be goroutine-safe; its `isError` is a heuristic from an `Error: ` result prefix and
+  the hook cannot change it); `terminate` is a hint OR-ed from both hooks, and if every finalized result in
+  a non-empty batch hints termination, the run ends right after the batch (no next LLM call).
 - **Session tree and branching**: session JSONL entries carry `id`/`parent_id` and a kind
   (`message`/`compaction`/`branch_summary`/`model_change`/`thinking_level_change`/`session_info`); the active branch is resolved via the session `leaf_id` (the
   model history is the chain from the leaf to the root). The `model_change` (provider/model/base URL),
@@ -1292,7 +1319,8 @@ See `.env.example` (a reference of environment variable names). Key variables: `
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
 `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_TUI`
 (`line`|`full`|`auto`), `ARES_THEME` (`dark`|`light`|`mono`), `ARES_QUEUE_MODE` (`queue`|`steer`, default
-`queue`; stored in `ares.db`, toggled by Ctrl+Enter in the TUI), `ARES_SRC_DIR` (`<settings dir>/src`, i.e.
+`queue`; stored in `ares.db`, toggled by Ctrl+Enter in the TUI), `ARES_TOOL_EXECUTION` (`parallel` default
+| `sequential`; unknown → `parallel`), `ARES_SRC_DIR` (`<settings dir>/src`, i.e.
 `~/.ares/src`), `ARES_SRC_URL` (git URL/local path of the ARES sources repository), `ARES_GO_SDK_DIR` (parent
 of `go/` for the Go SDK; defaults to the settings dir, i.e. the SDK goes into `~/.ares/go`), `ARES_GO_DL_URL`,
 `ARES_GO_NO_PATH`.

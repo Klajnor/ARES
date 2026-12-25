@@ -244,6 +244,33 @@ func TestQueueModeConfig(t *testing.T) {
 	}
 }
 
+func TestToolExecutionConfig(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"", ToolExecutionParallel},
+		{"parallel", ToolExecutionParallel},
+		{"sequential", ToolExecutionSequential},
+		{"  SEQUENTIAL  ", ToolExecutionSequential},
+		{"Sequential", ToolExecutionSequential},
+		{"bogus", ToolExecutionParallel},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.raw != "" {
+			env["ARES_TOOL_EXECUTION"] = tc.raw
+		}
+		if got := LoadConfig(env, dir).ToolExecution; got != tc.want {
+			t.Errorf("ARES_TOOL_EXECUTION=%q: ToolExecution = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+	if cfg := LoadConfig(map[string]string{}, dir); cfg.ToolExecution != ToolExecutionParallel {
+		t.Errorf("default ToolExecution = %q, want %q", cfg.ToolExecution, ToolExecutionParallel)
+	}
+}
+
 func TestFindRootUp(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {

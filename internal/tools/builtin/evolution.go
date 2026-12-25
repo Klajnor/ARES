@@ -12,9 +12,10 @@ import (
 
 func selfBranchTool() tools.Tool {
 	return tools.Tool{
-		Name:        "self_branch",
-		Description: `Ветки git: action=current (текущая ветка), list (список локальных веток), create (создать и переключиться; name обязателен — короткое имя фичи, например evolution/tree-navigation; префикс evolution/ добавляется автоматически, если имя не начинается с evolution/), switch (переключиться на существующую, чистым деревом). Роли orchestrator и reviewer могут только current/list.`,
-		Parameters:  []byte(`{"type":"object","properties":{"action":{"type":"string","enum":["current","list","create","switch"],"description":"Действие"},"name":{"type":"string","description":"Имя ветки; для create обязателен — короткое имя фичи, при отсутствии префикса evolution/ он добавляется автоматически ([A-Za-z0-9._/-], без ..)"}},"required":["action"]}`),
+		Name:          "self_branch",
+		ExecutionMode: "sequential",
+		Description:   `Ветки git: action=current (текущая ветка), list (список локальных веток), create (создать и переключиться; name обязателен — короткое имя фичи, например evolution/tree-navigation; префикс evolution/ добавляется автоматически, если имя не начинается с evolution/), switch (переключиться на существующую, чистым деревом). Роли orchestrator и reviewer могут только current/list.`,
+		Parameters:    []byte(`{"type":"object","properties":{"action":{"type":"string","enum":["current","list","create","switch"],"description":"Действие"},"name":{"type":"string","description":"Имя ветки; для create обязателен — короткое имя фичи, при отсутствии префикса evolution/ он добавляется автоматически ([A-Za-z0-9._/-], без ..)"}},"required":["action"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			action, _ := tools.StringArg(args, "action")
 			action = strings.TrimSpace(action)
@@ -70,9 +71,10 @@ func selfBranchTool() tools.Tool {
 
 func selfPushTool() tools.Tool {
 	return tools.Tool{
-		Name:        "self_push",
-		Description: `Запушить ветку (по умолчанию текущую) без force и без интерактивного ввода. target: "distribution" (репозиторий, из которого собран ARES), "origin", "owner/repo" (GitHub), полный git URL, file:// или существующий локальный путь. Требует чистого рабочего дерева. Вызывайте только по явной просьбе/согласию пользователя.`,
-		Parameters:  []byte(`{"type":"object","properties":{"target":{"type":"string","description":"Куда пушить: distribution | origin | owner/repo | git URL | локальный путь"},"branch":{"type":"string","description":"Ветка (по умолчанию текущая)"}},"required":["target"]}`),
+		Name:          "self_push",
+		ExecutionMode: "sequential",
+		Description:   `Запушить ветку (по умолчанию текущую) без force и без интерактивного ввода. target: "distribution" (репозиторий, из которого собран ARES), "origin", "owner/repo" (GitHub), полный git URL, file:// или существующий локальный путь. Требует чистого рабочего дерева. Вызывайте только по явной просьбе/согласию пользователя.`,
+		Parameters:    []byte(`{"type":"object","properties":{"target":{"type":"string","description":"Куда пушить: distribution | origin | owner/repo | git URL | локальный путь"},"branch":{"type":"string","description":"Ветка (по умолчанию текущая)"}},"required":["target"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			target, _ := tools.StringArg(args, "target")
 			branch, _ := tools.StringArg(args, "branch")
@@ -83,9 +85,10 @@ func selfPushTool() tools.Tool {
 
 func selfMergeTool() tools.Tool {
 	return tools.Tool{
-		Name:        "self_merge",
-		Description: `Смерджить ветку эволюции в целевую (into? — main, иначе master): проверяет чистое дерево, запускает проверки (go build/vet/test) на ветке branch, переключается на into, выполняет git merge --no-ff, при конфликте — merge --abort. Если задан push_target — после мерджа пушит целевую ветку туда же (логика self_push). Без force. Только после явной приёмки reviewer и по просьбе/согласию пользователя.`,
-		Parameters:  []byte(`{"type":"object","properties":{"branch":{"type":"string","description":"Ветка эволюции (источник)"},"into":{"type":"string","description":"Целевая ветка (по умолчанию main, иначе master)"},"push_target":{"type":"string","description":"Куда запушить целевую ветку после мерджа (distribution | origin | owner/repo | git URL | локальный путь)"}},"required":["branch"]}`),
+		Name:          "self_merge",
+		ExecutionMode: "sequential",
+		Description:   `Смерджить ветку эволюции в целевую (into? — main, иначе master): проверяет чистое дерево, запускает проверки (go build/vet/test) на ветке branch, переключается на into, выполняет git merge --no-ff, при конфликте — merge --abort. Если задан push_target — после мерджа пушит целевую ветку туда же (логика self_push). Без force. Только после явной приёмки reviewer и по просьбе/согласию пользователя.`,
+		Parameters:    []byte(`{"type":"object","properties":{"branch":{"type":"string","description":"Ветка эволюции (источник)"},"into":{"type":"string","description":"Целевая ветка (по умолчанию main, иначе master)"},"push_target":{"type":"string","description":"Куда запушить целевую ветку после мерджа (distribution | origin | owner/repo | git URL | локальный путь)"}},"required":["branch"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			branch, _ := tools.StringArg(args, "branch")
 			into, _ := tools.StringArg(args, "into")

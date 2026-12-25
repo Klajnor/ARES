@@ -42,6 +42,9 @@ type Tool struct {
 	Parameters json.RawMessage
 	// Execute возвращает текст результата для LLM; ошибка превращается в "Error: ...".
 	Execute func(ctx context.Context, args map[string]any, tctx ToolContext) (string, error)
+	// ExecutionMode — режим параллельного выполнения батча вызовов: "parallel" (по умолчанию) или
+	// "sequential" — выполнять весь батч последовательно, если в нём есть этот тул.
+	ExecutionMode string
 }
 
 // ErrPanic — ошибка, которой стало исключение (panic) внутри тула.

@@ -50,6 +50,9 @@ type AgentSystemOptions struct {
 	// Фабрика получает имя роли и итоговую модель; переопределения provider/base URL/
 	// reasoning_effort действуют только на путь реального клиента (llm.NewClient).
 	LLMFactory func(role RoleName, model string) LlmLike
+	// BeforeToolCall / AfterToolCall — необязательные хуки цикла вокруг вызова тула.
+	BeforeToolCall BeforeToolCallFunc
+	AfterToolCall  AfterToolCallFunc
 }
 
 // RunOptions — параметры запуска роли.
@@ -85,17 +88,21 @@ type AgentSystem struct {
 	Tools   []tools.Tool
 	Roles   *roles.Config
 
-	env          map[string]string
-	extraPrompts []string
-	onEvent      func(AgentEvent)
-	httpClient   *http.Client
-	llmFactory   func(role RoleName, model string) LlmLike
-	mu           sync.Mutex
-	llms         map[RoleName]LlmLike
-	repoOnce     sync.Once
-	repoInfo     string
-	evolveOnce   sync.Once
-	evolveLine   string
+	env            map[string]string
+	extraPrompts   []string
+	onEvent        func(AgentEvent)
+	httpClient     *http.Client
+	llmFactory     func(role RoleName, model string) LlmLike
+	beforeToolCall BeforeToolCallFunc
+	afterToolCall  AfterToolCallFunc
+	// eventMu сериализует все вызовы OnEvent: события цикла, delegate и субагентов идут в одном потоке.
+	eventMu    sync.Mutex
+	mu         sync.Mutex
+	llms       map[RoleName]LlmLike
+	repoOnce   sync.Once
+	repoInfo   string
+	evolveOnce sync.Once
+	evolveLine string
 }
 
 // evolutionPromptLine — строка о готовности к пересборке (исходники ARES в ~/.ares/src и Go SDK
@@ -128,17 +135,19 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 		rolesCfg = loaded
 	}
 	return &AgentSystem{
-		Config:       opts.Config,
-		Ctx:          opts.Ctx,
-		Storage:      opts.Storage,
-		Tools:        opts.Tools,
-		Roles:        rolesCfg,
-		env:          opts.Env,
-		extraPrompts: opts.ExtraPrompts,
-		onEvent:      opts.OnEvent,
-		httpClient:   opts.HTTPClient,
-		llmFactory:   opts.LLMFactory,
-		llms:         map[RoleName]LlmLike{},
+		Config:         opts.Config,
+		Ctx:            opts.Ctx,
+		Storage:        opts.Storage,
+		Tools:          opts.Tools,
+		Roles:          rolesCfg,
+		env:            opts.Env,
+		extraPrompts:   opts.ExtraPrompts,
+		onEvent:        opts.OnEvent,
+		httpClient:     opts.HTTPClient,
+		llmFactory:     opts.LLMFactory,
+		beforeToolCall: opts.BeforeToolCall,
+		afterToolCall:  opts.AfterToolCall,
+		llms:           map[RoleName]LlmLike{},
 	}, nil
 }
 
@@ -347,6 +356,16 @@ func (s *AgentSystem) llmForSession(role RoleName, sessionID string) LlmLike {
 	return s.buildLLM(role, cfg)
 }
 
+// emitEvent отправляет событие в s.onEvent под общим мьютером событий AgentSystem.
+func (s *AgentSystem) emitEvent(ev AgentEvent) {
+	if s.onEvent == nil {
+		return
+	}
+	s.eventMu.Lock()
+	defer s.eventMu.Unlock()
+	s.onEvent(ev)
+}
+
 func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller RoleName, workspaces []string) tools.Tool {
 	callerCfg := s.Roles.Role(string(caller))
 	delegateTo := []string{}
@@ -363,7 +382,8 @@ func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller Rol
 		allowedText = "нет"
 	}
 	return tools.Tool{
-		Name: roles.DelegateToolName,
+		Name:          roles.DelegateToolName,
+		ExecutionMode: "sequential",
 		Description: fmt.Sprintf("Запустить субагента с чистым контекстом и вернуть его финальный отчёт. Доступные роли: %s. "+
 			"В prompt передай полное самодостаточное поручение: цель, файлы, ограничения, ожидаемый результат.", allowedText),
 		Parameters: []byte(parameters),
@@ -414,9 +434,7 @@ func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller Rol
 			}
 			emitStart := base
 			emitStart.Type = EventSubagentStart
-			if s.onEvent != nil {
-				s.onEvent(emitStart)
-			}
+			s.emitEvent(emitStart)
 
 			outcome, runErr := s.Run(ctx, childRole, prompt, RunOptions{
 				SessionID:     child.ID,
@@ -429,18 +447,14 @@ func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller Rol
 				emitEnd.Type = EventSubagentEnd
 				emitEnd.OK = false
 				emitEnd.Error = message
-				if s.onEvent != nil {
-					s.onEvent(emitEnd)
-				}
+				s.emitEvent(emitEnd)
 				return fmt.Sprintf("Error: субагент %s завершился с ошибкой: %s", childRole, message), nil
 			}
 			emitEnd := base
 			emitEnd.Type = EventSubagentEnd
 			emitEnd.OK = true
 			emitEnd.StopReason = outcome.StopReason
-			if s.onEvent != nil {
-				s.onEvent(emitEnd)
-			}
+			s.emitEvent(emitEnd)
 			if outcome.StopReason == StopMaxSteps {
 				note := fmt.Sprintf("[субагент %s: достигнут лимит шагов (%d)]", childRole, targetCfg.MaxSteps)
 				if outcome.Text != "" {
@@ -675,6 +689,8 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	}
 
 	emit := func(event AgentEvent) {
+		s.eventMu.Lock()
+		defer s.eventMu.Unlock()
 		if s.onEvent != nil {
 			s.onEvent(event)
 		}
@@ -758,7 +774,10 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		OnUsage: func(rec llm.UsageRecord) {
 			_ = s.Storage.AddUsage(session.ID, rec)
 		},
-		Queue: opts.Queue,
+		Queue:          opts.Queue,
+		ToolExecution:  config.NormalizeToolExecution(s.Config.ToolExecution),
+		BeforeToolCall: s.beforeToolCall,
+		AfterToolCall:  s.afterToolCall,
 	}, safeInput)
 	if err != nil {
 		return nil, err

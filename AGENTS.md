@@ -316,7 +316,8 @@ login (API-key presets only), a live multi-provider model catalog.
   (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits,
   context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000,
   `QueueMode` from `ARES_QUEUE_MODE` normalized by `NormalizeQueueMode`: `queue` (default) | `steer`,
-  unknown → `queue`),
+  unknown → `queue`; `ToolExecution` from `ARES_TOOL_EXECUTION` normalized by `NormalizeToolExecution`:
+  `parallel` (default) | `sequential`, unknown/empty → `parallel`),
   ARES root and sources dir lookup. `SrcDir(env)` = `ARES_SRC_DIR` → `<settings dir>/src`
   (`ARES_HOME`/`~/.ares` + `/src`) → `.ares/src`. `ResolveRootDir(env)` order: walk up from cwd for `go.mod`
   with `module ares`; else walk up from the executable dir (binary in `bin/`); else the sources dir
@@ -362,7 +363,27 @@ login (API-key presets only), a live multi-provider model catalog.
   after every assistant response and its tool calls pending steering messages are injected as user messages
   (`injectQueued`, secrets redacted) and the loop continues even without tool calls; follow-up messages are
   injected only when the agent is ready to finish and steering is empty; both are FIFO and count as steps
-  toward `MaxSteps`),
+  toward `MaxSteps`; tool batch execution: preflight for all calls before any tool of the batch starts —
+  parse args, emit `tool_start`, check the registry, `BeforeToolCall` hook; unparseable/unknown/blocked
+  calls get an `Error: ...` result without running (isError=true, hooks skip the after hook); `executable`
+  calls run in parallel by default (goroutines) or sequentially — `RunAgentOptions.ToolExecution`
+  ("parallel" default | "sequential", compared case-insensitively) or any tool in the batch with
+  `Tool.ExecutionMode == "sequential"` forces the whole batch sequential; parallel `tool_result` events come
+  in completion order while history/tool messages are pushed in assistant source order; `RunAgent`'s emit
+  mutex serializes `OnEvent` calls of that run, and `AgentSystem` has a shared `eventMu`/`emitEvent` mutex
+  serializing all `s.onEvent` calls (Run emit, delegate start/end, child runs); `AfterToolCall` runs after
+  execution and can rewrite the result (redacted before events/messages), may be called concurrently in
+  parallel mode (must be goroutine-safe); its `isError` argument is the heuristic `strings.HasPrefix(result,
+  "Error:")` for executed calls (Registry.Execute encodes tool errors as `Error: ...` result strings) and
+  the hook cannot change `isError`; hook panics are not recovered (tool panics are recovered by
+  `Registry.Execute`); hooks: `ToolCallInfo{ID, Name, Arguments, Parsed}`,
+  `BeforeToolCallFunc(ctx, call, tctx) (block bool, reason string, terminate bool)` — block turns the result
+  into `Error: Blocked: <reason>` (or `Error: Blocked` when empty; reason redacted, isError=true),
+  `AfterToolCallFunc(ctx, call, result, isError) (newResult string, terminate bool)`; `terminate` is a
+  per-call hint OR-ed from `BeforeToolCall` (even when it does not block) and `AfterToolCall`, and when
+  every finalized result in the non-empty batch has terminate=true the run ends right after the batch
+  (`done` with `StopFinal`, no next LLM call); parse error/unknown tool skips hooks; blocked reasons and
+  after-hook results are redacted),
   `system.go` (`AgentSystem`, delegate, subagent sessions, dynamic max steps/provider/model per role; runs
   `maybeAutoCompact` before a turn; session-level overrides: `applySessionSettings(rc, sessionID)` reads
   `Storage.ActiveSessionSettings` (latest `model_change`/`thinking_level_change` on the active branch) and
@@ -374,7 +395,12 @@ login (API-key presets only), a live multi-provider model catalog.
   hook or `llm.NewClient` with provider/effort/timeout/max tokens/http client); `llmFor(role)` cached base
   client, `llmForSession(role, sessionID)` = cached client when no override else `buildLLM` with the override
   — `Run` picks `runCfg`/client via `applySessionSettings` and passes the overridden provider/model/reasoning
-  effort into `RunAgent` (usage records and events reflect the session override); subagents have their own
+  effort into `RunAgent` (usage records and events reflect the session override); all `s.onEvent` calls
+  (Run emit, delegate `subagent_start`/`subagent_end`, child runs) go through the shared `eventMu` mutex
+  (`emitEvent`), so the caller's `OnEvent` is serialized across runs; `AgentSystemOptions.
+  BeforeToolCall`/`AfterToolCall` are passed through to `RunAgent` (`ToolExecution` normalized from
+  `s.Config` via `config.NormalizeToolExecution` on every run); the `delegate` tool is registered with
+  `ExecutionMode: "sequential"` (forces its whole batch sequential); subagents have their own
   sessions and do not inherit the parent's override; effective workspaces (`effectiveWorkspaces`): `RunOptions.WorkspaceDirs`
   (delegation) → explicit runtime workspace (`Ctx.WorkspaceExplicit`, from `--workspace`/`ARES_WORKSPACE`):
   `[runtime] + EffectiveWorkspaces(session)` deduped → else stored `EffectiveWorkspaces(session)` → fallback
@@ -482,9 +508,13 @@ login (API-key presets only), a live multi-provider model catalog.
   case-insensitive substrings for project names and task id/title/source/source_ref/description; sorted like
   the session list), and favorites `ListFavorites`/`AddFavorite`/`RemoveFavorite`. Cascading delete follows
   `parent_session_id` (also removes usage files).
-- `internal/tools/` — `registry.go` (`Tool`, `ToolContext{RootDir, DataDir, KnowledgeDir, Role,
+- `internal/tools/` — `registry.go` (`Tool` incl. `ExecutionMode` — "parallel" default or "sequential" for
+  the whole batch, `ToolContext{RootDir, DataDir, KnowledgeDir, Role,
   WorkspaceDir, WorkspaceDirs, WorkspaceExplicit, SessionID, SettingsDir}`, panic/error → `Error: ...`), `builtin/`: knowledge,
-  self (`self_*`), shell (`shell_exec`), workspace (`workspace_*`), usage (`usage_stats`), web (`web_fetch`),
+  self (`self_*` — all tools with `ExecutionMode: "sequential"`: self.go, evolution.go, trial.go; also
+  `go_sdk` and `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `delegate` is
+  registered sequential in `agent/system.go`), shell
+  (`shell_exec`), workspace (`workspace_*`), usage (`usage_stats`), web (`web_fetch`),
   skills (`skill_read`: reads `SKILL.md` and lists bundled files, max ~64K runes). `WorkspaceDirs` are all
   allowed roots of the session: `workspace_*` and `shell_exec` guards accept relative paths from the default
   workspace and absolute paths inside any root (same `.git`/`.env*`/data-dir/symlink/junction protections).
@@ -932,6 +962,8 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`.
 `ARES_QUEUE_MODE` (`queue` default | `steer` — fullscreen TUI message submission while a turn runs; stored
 in `ares.db`, toggled and persisted by Ctrl+Enter in the TUI; unknown → `queue`),
+`ARES_TOOL_EXECUTION` (`parallel` default | `sequential` — tool batch execution mode; unknown → `parallel`;
+a tool with `ExecutionMode: "sequential"` forces its batch sequential),
 `ARES_HOME` (settings dir, default `~/.ares`; it is also the default parent of the SDK `go/` dir),
 `ARES_SRC_DIR` (ARES sources dir, default `<settings dir>/src` = `~/.ares/src`), `ARES_SRC_URL` (git URL/
 `file://`/local path of the ARES sources repository for `ares setup-src` and `evolution_setup`).
@@ -1022,7 +1054,18 @@ tokens, nothing-to-compact and LLM error, auto-compaction in `Run` when over the
 large window, config defaults/overrides for the three knobs); web SSE streaming of `assistant_delta` and
 `app.js` handling; TUI `/fork`, `/clone`, `/compact` and live streaming; key decoding of kitty `CSI u` and
 xterm modifyOtherKeys (Shift+Enter/Ctrl+Enter/Ctrl+J, modifiers, malformed sequences); config queue mode
-(`ARES_QUEUE_MODE` normalization, default `queue`, invalid → `queue`); `agent.MessageQueue` basics and
+(`ARES_QUEUE_MODE` normalization, default `queue`, invalid → `queue`); config tool execution
+(`TestToolExecutionConfig`: `ARES_TOOL_EXECUTION` normalization, default `parallel`, invalid → `parallel`);
+parallel tool execution (`agent/parallel_test.go`: parallel completion-order `tool_result` with source-order
+history/`OnMessage` and serialized events, global sequential mode, per-tool sequential forcing the batch,
+`BeforeToolCall` block with redacted reason/empty reason + terminate, `AfterToolCall` rewrite + redaction and
+isError prefix heuristic, Before/After terminate OR rule, terminate-all early finish / mixed terminate
+continues, parse error and unknown tool skip hooks);
+`agent/system_hooks_test.go` (`TestAgentSystemToolHooksPassThrough`: `AgentSystemOptions` hooks and
+`ToolExecution` from config reach a run; `TestAgentSystemSequentialToolExecution`: `Run` with sequential
+`ToolExecution` through `AgentSystem`; `TestAgentSystemOnEventSerialized`: max one concurrent `OnEvent`
+callback with a delegate + tool batch);
+`agent.MessageQueue` basics and
 active-turn queue injection (steering without tool calls, steer after tool calls, follow-up only when
 finishing, redaction, whitespace/nil ignored, `MaxSteps` honored); fullscreen TUI newline keys
 (Shift+Enter/Ctrl+J, Alt+Enter ignored), Ctrl+Enter mode toggle + persistence to `ares.db`, queue mode
