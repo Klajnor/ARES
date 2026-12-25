@@ -31,14 +31,28 @@ func TestSelfBranchTool(t *testing.T) {
 	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "evolution/test-1" {
 		t.Errorf("после create ветка = %q", cur)
 	}
-	// create с дефолтным именем evolution/<timestamp>-<hex>
-	out, err = branchTool.Execute(ctx, map[string]any{"action": "create"}, tctx)
-	if err != nil {
-		t.Fatalf("create default: %v", err)
+	// create без name — ошибка, ветка не меняется
+	if _, err = branchTool.Execute(ctx, map[string]any{"action": "create"}, tctx); err == nil || !strings.Contains(err.Error(), "name") {
+		t.Errorf("create без name должен быть ошибкой: %v", err)
 	}
-	cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD")
-	if !strings.HasPrefix(cur, "evolution/") || len(cur) < len("evolution/20261223-000000-ab") {
-		t.Errorf("дефолтное имя ветки = %q (%s)", cur, out)
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "evolution/test-1" {
+		t.Errorf("ветка изменилась после ошибки create: %q", cur)
+	}
+	// create без префикса evolution/ — префикс добавляется автоматически
+	out, err = branchTool.Execute(ctx, map[string]any{"action": "create", "name": "short-feature"}, tctx)
+	if err != nil {
+		t.Fatalf("create short-feature: %v", err)
+	}
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "evolution/short-feature" {
+		t.Errorf("ветка после create short-feature = %q (%s)", cur, out)
+	}
+	// имя со слэшем, но без evolution/ — тоже получает префикс
+	out, err = branchTool.Execute(ctx, map[string]any{"action": "create", "name": "foo/bar"}, tctx)
+	if err != nil {
+		t.Fatalf("create foo/bar: %v", err)
+	}
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "evolution/foo/bar" {
+		t.Errorf("ветка после create foo/bar = %q (%s)", cur, out)
 	}
 	// switch обратно
 	if _, err = branchTool.Execute(ctx, map[string]any{"action": "switch", "name": "main"}, tctx); err != nil {
@@ -54,12 +68,13 @@ func TestSelfBranchTool(t *testing.T) {
 	if _, err = branchTool.Execute(ctx, map[string]any{"action": "switch"}, tctx); err == nil {
 		t.Error("switch без name должен быть ошибкой")
 	}
-	for _, bad := range []string{"bad name", "a..b", "-lead", "a/b c", "../x"} {
+	for _, bad := range []string{"bad name", "a..b", ".hidden", "a/b c", "../x"} {
 		if _, err = branchTool.Execute(ctx, map[string]any{"action": "create", "name": bad}, tctx); err == nil {
 			t.Errorf("create с именем %q должен быть ошибкой", bad)
 		}
 	}
-	if _, err = branchTool.Execute(ctx, map[string]any{"action": "create", "name": "main"}, tctx); err == nil {
+	// имя без / маппится на evolution/test-1, которая уже существует
+	if _, err = branchTool.Execute(ctx, map[string]any{"action": "create", "name": "test-1"}, tctx); err == nil {
 		t.Error("create существующей ветки должен быть ошибкой")
 	}
 	if _, err = branchTool.Execute(ctx, map[string]any{"action": "explode"}, tctx); err == nil {

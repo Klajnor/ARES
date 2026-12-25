@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
-	"ares/internal/fsutil"
 	"ares/internal/selfupdate"
 	"ares/internal/tools"
 )
@@ -15,8 +13,8 @@ import (
 func selfBranchTool() tools.Tool {
 	return tools.Tool{
 		Name:        "self_branch",
-		Description: `Ветки git: action=current (текущая ветка), list (список локальных веток), create (создать и переключиться; name? — по умолчанию evolution/<timestamp>-<hex>), switch (переключиться на существующую, чистым деревом). Роли orchestrator и reviewer могут только current/list.`,
-		Parameters:  []byte(`{"type":"object","properties":{"action":{"type":"string","enum":["current","list","create","switch"],"description":"Действие"},"name":{"type":"string","description":"Имя ветки для create/switch ([A-Za-z0-9._/-], без ..)"}},"required":["action"]}`),
+		Description: `Ветки git: action=current (текущая ветка), list (список локальных веток), create (создать и переключиться; name обязателен — короткое имя фичи, например evolution/tree-navigation; префикс evolution/ добавляется автоматически, если имя не начинается с evolution/), switch (переключиться на существующую, чистым деревом). Роли orchestrator и reviewer могут только current/list.`,
+		Parameters:  []byte(`{"type":"object","properties":{"action":{"type":"string","enum":["current","list","create","switch"],"description":"Действие"},"name":{"type":"string","description":"Имя ветки; для create обязателен — короткое имя фичи, при отсутствии префикса evolution/ он добавляется автоматически ([A-Za-z0-9._/-], без ..)"}},"required":["action"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			action, _ := tools.StringArg(args, "action")
 			action = strings.TrimSpace(action)
@@ -43,7 +41,10 @@ func selfBranchTool() tools.Tool {
 			}
 			if action == "create" {
 				if name == "" {
-					name = "evolution/" + time.Now().UTC().Format("20060102-150405") + "-" + fsutil.RandomHex(2)
+					return "", errors.New("self_branch: для create требуется name — короткое имя фичи, например evolution/tree-navigation")
+				}
+				if !strings.HasPrefix(name, "evolution/") {
+					name = "evolution/" + name
 				}
 				if err := selfupdate.ValidateBranchName(name); err != nil {
 					return "", fmt.Errorf("self_branch: %w", err)

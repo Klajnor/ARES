@@ -5,6 +5,72 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-25 — Именование веток эволюции и автоматизация релизов (GitHub Actions, `scripts/release.ps1`)
+## 2026-12-25 — Evolution branch naming and release automation (GitHub Actions, `scripts/release.ps1`)
+
+### Русский
+- **Именование веток эволюции** (`internal/tools/builtin/evolution.go`): ветка эволюции называется по
+  короткому имени фичи — `evolution/<фича>` (например, `evolution/tree-navigation`,
+  `evolution/release-automation`). `self_branch create` теперь требует `name` (без него — ошибка), а любое
+  имя, не начинающееся с `evolution/`, получает префикс `evolution/` автоматически (`short-feature` →
+  `evolution/short-feature`, `foo/bar` → `evolution/foo/bar`, `evolution/x` без изменений; `switch` —
+  точные имена); прежний дефолт `evolution/<timestamp>-<hex>` удалён.
+  Валидация имени (`ValidateBranchName`) и ограничения ролей (orchestrator/reviewer — только current/list)
+  сохранены.
+- **Релизный workflow** (`.github/workflows/release.yml`): запускается только по push тега `v*`, права
+  `contents: write`. Job `test` (ubuntu: `go build ./...`, `go vet ./...`,
+  `go test -count=1 ./...`); job `build` (матрица windows/amd64, linux/amd64, darwin/amd64, darwin/arm64,
+  `CGO_ENABLED=0`, `-trimpath`, ldflags Version/Commit/Repository) собирает
+  `dist/ares-<тег>-<goos>-<goarch>[.exe]` и загружает бинарники артефактами `ares-<goos>-<goarch>`;
+  job `release` скачивает все артефакты в `dist/`, формирует один общий `checksums.txt` (SHA256 по всем
+  `dist/ares-*`) и прикрепляет бинарники и контрольные суммы к GitHub Release
+  (`gh release create --generate-notes --verify-tag`; если релиз уже есть — `gh release upload --clobber`)
+  с `GITHUB_TOKEN`. Нужны включённые GitHub Actions в репозитории.
+- **Скрипт релиза** (`scripts/release.ps1`): `[-Version <x.y.z.w>] [-Remote <r>] [-DryRun]` — требует
+  чистую ветку `main`, вычисляет следующий 4-составной номер из существующих тегов `v*` (без тегов —
+  `0.0.0.1`; `-Version` задаёт версию вручную, ведущая `v` допускается), отклоняет уже существующий тег,
+  создаёт аннотированный тег `v<x.y.z.w>` и пушит его в `-Remote` (по умолчанию `origin`); `-DryRun` только
+  печатает план.
+- **Версионирование**: версии — аннотированные git-теги `v0.0.0.N` на `main` (начали с `v0.0.0.1`, текущий —
+  `v0.0.0.2`). `scripts/build.ps1` и `go build` без ldflags берут Version из `git describe --tags --always`,
+  т.е. из последнего тега релиза; документация и `AGENTS.md` обновлены (правило именования веток, раздел
+  «Versions and releases», раскладка, тесты).
+- **Тесты и документация**: `internal/tools/builtin/evolution_test.go` — `self_branch create` без `name`
+  (ошибка), имя не с `evolution/` → префикс `evolution/`, невалидные/дублирующиеся имена, ограничения
+  ролей, switch; обновлены `readme.md` (RU + EN) и `AGENTS.md`.
+
+### English
+- **Evolution branch naming** (`internal/tools/builtin/evolution.go`): an evolution branch is named after a
+  short feature name — `evolution/<feature>` (e.g. `evolution/tree-navigation`,
+  `evolution/release-automation`). `self_branch create` now requires `name` (missing → error), and any name
+  not starting with `evolution/` gets the `evolution/` prefix automatically (`short-feature` →
+  `evolution/short-feature`, `foo/bar` → `evolution/foo/bar`, `evolution/x` unchanged; `switch` keeps exact
+  names); the old `evolution/<timestamp>-<hex>` default is removed. Name validation (`ValidateBranchName`) and role restrictions (orchestrator/reviewer — current/list
+  only) are kept.
+- **Release workflow** (`.github/workflows/release.yml`): triggered on a `v*` tag push only, permissions
+  `contents: write`. Job `test` (ubuntu: `go build ./...`, `go vet ./...`,
+  `go test -count=1 ./...`); job `build` (matrix windows/amd64, linux/amd64, darwin/amd64, darwin/arm64,
+  `CGO_ENABLED=0`, `-trimpath`, ldflags Version/Commit/Repository) produces
+  `dist/ares-<tag>-<goos>-<goarch>[.exe]` and uploads the binaries as artifacts
+  `ares-<goos>-<goarch>`; job `release` downloads all artifacts into `dist/`, generates one shared
+  `checksums.txt` (SHA256 over all `dist/ares-*`) and attaches the binaries and checksums to the GitHub Release
+  (`gh release create --generate-notes --verify-tag`; if the release already exists — `gh release upload
+  --clobber`) using `GITHUB_TOKEN`. GitHub Actions must be enabled on the repository.
+- **Release script** (`scripts/release.ps1`): `[-Version <x.y.z.w>] [-Remote <r>] [-DryRun]` — requires a
+  clean `main` branch, computes the next 4-part version from the existing `v*` tags (no tags → `0.0.0.1`;
+  `-Version` sets the version explicitly, a leading `v` is accepted), rejects an existing tag, creates the
+  annotated tag `v<x.y.z.w>` and pushes it to `-Remote` (default `origin`); `-DryRun` only prints the plan.
+- **Versioning**: versions are annotated git tags `v0.0.0.N` on `main` (started from `v0.0.0.1`, current is
+  `v0.0.0.2`). `scripts/build.ps1` and plain `go build` take Version from `git describe --tags --always`,
+  i.e. from the latest release tag; docs and `AGENTS.md` updated (branch naming rule, "Versions and releases"
+  section, layout, tests).
+- **Tests and docs**: `internal/tools/builtin/evolution_test.go` — `self_branch create` without `name`
+  (error), a name not starting with `evolution/` → `evolution/` prefix, invalid/duplicate names, role
+  restrictions, switch;
+  updated `readme.md` (RU + EN) and `AGENTS.md`.
+
+---
+
 ## 2026-12-25 — Навигация по дереву сессии `/tree`, сводки покинутых веток и метки записей
 ## 2026-12-25 — Session tree navigation `/tree`, abandoned-branch summaries and entry labels
 
