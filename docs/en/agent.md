@@ -24,24 +24,65 @@ unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool 
 | `worker-very-smart` | subagent | workerTools | — | existing stronger executor prompt (escalation) |
 
 Default tool matrix:
-- `orchestrator_smart`, `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge, workspace_list/read,
+- `orchestrator_smart`, `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge,
+  self_config (get/validate/apply), workspace_list/read,
   usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, task_set_status,
   go_sdk (status+install), evolution_setup (status+install), skill_read, knowledge_read/search/list/write,
   integrations_list, shell_exec (read-only use), `delegate`. No self_write/self_commit/self_reset;
   self_branch only current/list.
 - `build`, `worker`, `worker-very-smart`: all read tools above (incl. `go_sdk` and `evolution_setup` with install,
-  `skill_read`) + self_write/commit/reset, workspace_write, task_set_projects, task_set_status,
+  `skill_read`, `self_config` with all actions) + self_write/commit/reset, workspace_write, task_set_projects, task_set_status,
   knowledge_write, self_push/self_merge, self_branch (all actions). No delegate by default (`build` has none).
 - `plan`, `reviewer`: read tools (`readTools` + `knowReadTools`: self_list/read/log/diff/checks/branch,
-  workspace_list/read, usage_stats, web_fetch, projects_list, project_get, task_current, go_sdk,
+  self_config (get/validate only — `apply` is denied), workspace_list/read, usage_stats, web_fetch,
+  projects_list, project_get, task_current, go_sdk,
   evolution_setup, shell_exec, integrations_list, skill_read, knowledge_read/search/list). No write tools,
   task_set_projects, task_set_status, self_push/self_merge, delegate. `plan` and `reviewer` are read-only
   roles enforced in code (`internal/tools/builtin/readonly.go` `isReadOnlyRole`): the `install` action of
   `go_sdk`/`evolution_setup` is denied (`go_sdk.error.readOnly`/`evolution_setup.error.readOnly`),
+  `self_config` `apply` is denied (`self_config: role %q is read-only; apply is not allowed`),
   `task_set_projects`/`task_set_status` are denied, and `self_branch` allows only `current`/`list`
   (create/switch denied); `shell_exec`/`self_checks` remain prompt-governed as before.
 - `self_trial`: available to `orchestrator_smart`, `orchestrator`, `build`, `worker`, `worker-very-smart`; not
   available to `plan`, `reviewer`.
+- `self_config({action, config?, settings?})`: self-configuration on user request, `ExecutionMode:
+  "sequential"`; available to all 7 built-in agents via `readTools`. `action` is required: `get` returns the
+  current `agents.json` file info (`path`, `exists`, `content` — the JSON object or `null`, `content_masked`,
+  `warnings`), effective `default_agent`, effective agents (disabled omitted; `base_url` masked) and
+  effective global settings — never API keys or secrets. Masking applies only to actual URL strings with
+  userinfo (`scheme://…`, `url.Parse` + `User != nil`, e.g. `base_url`) recursively inside `content`; other
+  strings (system prompts/descriptions with `x:y@`) stay unchanged. `content` remains valid JSON (masked
+  URLs); `content_masked: true` and a warning are set only when a real URL userinfo was masked; credentials
+  in `base_url` must be re-entered on apply. `validate` requires `config` and/or `settings`: `config` is a full `agents.json` document (same
+  schema/strict parsing; merged with built-ins and legacy `roles.json` via `roles.ValidateAgentsContent`,
+  tool validation included) and `settings` is a map of string values for 13 allowed global keys only
+  (`ARES_PROVIDER`, `ARES_MODEL`, `ARES_BASE_URL`, `ARES_REASONING_EFFORT`, `ARES_LANG`,
+  `ARES_LLM_TIMEOUT`, `ARES_CONTEXT_WINDOW`, `ARES_COMPACT_RESERVE`, `ARES_COMPACT_KEEP_TOKENS`,
+  `ARES_QUEUE_MODE`, `ARES_STEERING_MODE`, `ARES_FOLLOWUP_MODE`, `ARES_TOOL_EXECUTION`; other keys are
+  rejected). Schema/settings errors and a missing/invalid `ARES_AGENTS_FILE` path (for both `config` and settings-only
+  requests) return `{ok:false, errors,...}` before any network probe; all error text/URLs are sanitized
+  (`security.Redact` + `security.MaskURLs`). On a valid
+  candidate `validate` performs a live model health probe — a minimal real chat request per distinct
+  effective `(provider, base_url, model, resolved API key)` (different keys on the same endpoint/model are
+  probed separately; OpenAI-compatible or Anthropic Messages: `x-api-key`, `/v1/messages`): all effective
+  agents when `config` is given, or the global model plus the default agent's effective model for
+  settings-only; timeout min(`LLMTimeout`, 60 s); the key is
+  resolved with runtime precedence and errors are redacted/sanitized (`security.Redact`+`MaskURLs`, as are
+  the `probed[].provider`/`base_url`/`model` fields). Returns `{ok, errors, warnings, probed[{provider,
+  base_url, model, ok, error?}], default_agent, agents_count}`; the probe makes real network calls with
+  token cost by design. `apply` runs the same validation + probe first; if not ok, nothing is written (a failed apply before the
+  first mutation creates neither `agents.json` nor `ares.db`). On
+  success it writes canonical `agents.json` (`config` given; 2-space JSON, no HTML escaping, trailing
+  newline, atomic; creates `<settingsDir>/agents.json` if absent; same `ARES_AGENTS_FILE`/settingsDir/dataDir
+  lookup) and/or applies `settings` via `PersistSettings`, reloads runtime roles/config and returns
+  `{ok, applied:{agents_file?, settings, probed}, default_agent, note}` (changes take effect from the next
+  turn). Any failure after the first mutation rolls back best-effort (restores/removes `agents.json`,
+  restores DB settings and process/runtime env snapshots, reloads). `plan`/`reviewer` may use `get`/`validate`
+  only; `apply` is denied. API keys are not managed by `self_config` (use `/settings` → API keys or env).
+  Examples: `{"action":"get"}`; `{"action":"validate","config":{"default_agent":"build","agents":{"worker":
+  {"model":"openai/gpt-4o-mini","thinking":"high"}}}}`; `{"action":"apply","settings":{"ARES_MODEL":
+  "deepseek-chat","ARES_REASONING_EFFORT":"high"}}`; `{"action":"apply","config":{...full document...},
+  "settings":{...}}`.
 - `delegate({agent, description, prompt})`: available to a role with `can_delegate: true` only at
   `depth < max_delegation_depth` (default 1 = only the root primary role delegates; 2+ = nested allowed)
   and only to roles from `delegate_to` (dynamic enum). Subagent gets a clean context (its system prompt + prompt),

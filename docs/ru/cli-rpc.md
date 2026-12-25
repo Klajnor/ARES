@@ -30,7 +30,8 @@
   `go_sdk.error.readOnly`/`evolution_setup.error.readOnly`), и только после явного
   согласия пользователя. Тул `go_sdk({action:"status"|"install", version?})` управляет только Go SDK
   (`status` — всем агентам, `install` — тем же агентам, тоже после согласия). Ролям только для чтения
-  `plan` и `reviewer` также запрещены `task_set_projects`/`task_set_status` и `self_branch` create/switch
+  `plan` и `reviewer` также запрещены `task_set_projects`/`task_set_status`, `self_config` `apply`
+  (`get`/`validate` разрешены) и `self_branch` create/switch
   (`current`/`list` разрешены); `shell_exec`/`self_checks` по-прежнему регулируются промптом. В runtime-блоке промптов всех
   ролей есть строка о готовности пересборки (исходники, Go SDK, требуемая версия), а при неготовности —
   правило проверить готовность при первом запросе на эволюцию и спросить у пользователя разрешение скачать

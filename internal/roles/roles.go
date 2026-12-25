@@ -63,6 +63,7 @@ var BuiltinToolNames = map[string]bool{
 	"self_push":         true,
 	"self_merge":        true,
 	"self_trial":        true,
+	"self_config":       true,
 	"workspace_list":    true,
 	"workspace_read":    true,
 	"workspace_write":   true,
@@ -225,7 +226,7 @@ func (c *Config) ToolsForRole(role string, all []tools.Tool) []tools.Tool {
 
 // ---------- встроенные дефолты ----------
 
-var readTools = []string{"self_list", "self_read", "self_log", "self_diff", "self_checks", "self_branch", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "go_sdk", "evolution_setup", "shell_exec", "integrations_list", "skill_read"}
+var readTools = []string{"self_list", "self_read", "self_log", "self_diff", "self_checks", "self_branch", "self_config", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "go_sdk", "evolution_setup", "shell_exec", "integrations_list", "skill_read"}
 var knowReadTools = []string{"knowledge_read", "knowledge_search", "knowledge_list"}
 var pushTools = []string{"self_push", "self_merge"}
 var trialTools = []string{"self_trial"}
@@ -468,43 +469,27 @@ func Load(cfg *config.Config, settingsDir string, env map[string]string, availab
 	if err != nil {
 		return nil, err
 	}
-	path, err := findRolesFile(cfg, settingsDir, env)
-	if err != nil {
-		return nil, err
-	}
 	var rawAgents *agentsFileConfig
 	if agentsPath != "" {
 		data, err := os.ReadFile(agentsPath)
 		if err != nil {
 			return nil, errors.New(i18n.T(lang, "roles.error.agentsRead", agentsPath, err))
 		}
-		var parsed agentsFileConfig
-		if err := decodeStrictJSON(data, &parsed); err != nil {
-			return nil, errors.New(i18n.T(lang, "roles.error.agentsJSON", agentsPath, err))
-		}
-		rawAgents = &parsed
-	}
-	var raw *fileConfig
-	if path != "" {
-		data, err := os.ReadFile(path)
+		parsed, err := parseAgentsContent(data, agentsPath, lang)
 		if err != nil {
-			return nil, errors.New(i18n.T(lang, "roles.error.read", path, err))
+			return nil, err
 		}
-		var parsed fileConfig
-		if err := json.Unmarshal(data, &parsed); err != nil {
-			return nil, errors.New(i18n.T(lang, "roles.error.json", path, err))
-		}
-		raw = &parsed
+		rawAgents = parsed
 	}
-	available := make(map[string]bool, len(availableTools))
-	for _, name := range availableTools {
-		available[name] = true
-	}
-	presets, err := providers.Load(settingsDir)
+	path, err := findRolesFile(cfg, settingsDir, env)
 	if err != nil {
-		presets = providers.Presets()
+		return nil, err
 	}
-	result, err := buildConfig(cfg, env, raw, rawAgents, available, path != "" || agentsPath != "", presets)
+	raw, err := loadRolesFile(path, lang)
+	if err != nil {
+		return nil, err
+	}
+	result, err := buildConfig(cfg, env, raw, rawAgents, availableToolSet(availableTools), path != "" || agentsPath != "", loadPresets(settingsDir))
 	if err != nil {
 		return nil, err
 	}
@@ -512,6 +497,83 @@ func Load(cfg *config.Config, settingsDir string, env map[string]string, availab
 	if agentsPath != "" {
 		result.Source = agentsPath
 	}
+	return result, nil
+}
+
+func parseAgentsContent(data []byte, source, lang string) (*agentsFileConfig, error) {
+	var parsed agentsFileConfig
+	if err := decodeStrictJSON(data, &parsed); err != nil {
+		return nil, errors.New(i18n.T(lang, "roles.error.agentsJSON", source, err))
+	}
+	return &parsed, nil
+}
+
+func loadRolesFile(path, lang string) (*fileConfig, error) {
+	if path == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New(i18n.T(lang, "roles.error.read", path, err))
+	}
+	var parsed fileConfig
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, errors.New(i18n.T(lang, "roles.error.json", path, err))
+	}
+	return &parsed, nil
+}
+
+func availableToolSet(availableTools []string) map[string]bool {
+	available := make(map[string]bool, len(availableTools))
+	for _, name := range availableTools {
+		available[name] = true
+	}
+	return available
+}
+
+func loadPresets(settingsDir string) []providers.Provider {
+	presets, err := providers.Load(settingsDir)
+	if err != nil {
+		return providers.Presets()
+	}
+	return presets
+}
+
+// ValidateAgentsContent проверяет кандидат содержимого agents.json без записи файлов:
+// строгий разбор JSON + слияние со встроенными агентами и legacy roles.json + валидации
+// (тот же путь, что у Load, но content используется вместо файла agents.json).
+func ValidateAgentsContent(cfg *config.Config, settingsDir string, env map[string]string, availableTools []string, content []byte) (*Config, error) {
+	if env == nil {
+		env = map[string]string{}
+	}
+	lang := i18n.FromEnv(env)
+	if cfg == nil {
+		return nil, errors.New(i18n.T(lang, "roles.error.noConfig"))
+	}
+	source, _, err := AgentsFilePath(settingsDir, cfg.DataDir, env)
+	if err != nil {
+		return nil, err
+	}
+	if source == "" {
+		source = "agents.json"
+	}
+	rawAgents, err := parseAgentsContent(content, source, lang)
+	if err != nil {
+		return nil, err
+	}
+	path, err := findRolesFile(cfg, settingsDir, env)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := loadRolesFile(path, lang)
+	if err != nil {
+		return nil, err
+	}
+	result, err := buildConfig(cfg, env, raw, rawAgents, availableToolSet(availableTools), true, loadPresets(settingsDir))
+	if err != nil {
+		return nil, err
+	}
+	result.Source = source
 	return result, nil
 }
 

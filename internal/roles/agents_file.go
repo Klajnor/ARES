@@ -98,6 +98,40 @@ func writeAgentsFileMap(path string, root map[string]json.RawMessage, agents map
 	return fsutil.WriteFileAtomic(path, buf.Bytes(), 0o644)
 }
 
+// CanonicalAgentsContent перекодирует содержимое agents.json: отступ 2 пробела,
+// без HTML-экранирования, с завершающим переводом строки.
+func CanonicalAgentsContent(content []byte) ([]byte, error) {
+	var doc any
+	if err := json.Unmarshal(content, &doc); err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(doc); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// WriteAgentsContent канонически записывает agents.json атомарно (создаёт каталог назначения).
+func WriteAgentsContent(path string, content []byte) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("roles: empty agents.json path")
+	}
+	canonical, err := CanonicalAgentsContent(content)
+	if err != nil {
+		return err
+	}
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return fsutil.WriteFileAtomic(path, canonical, 0o644)
+}
+
 // SetAgentModel записывает модели/усердие агента в agents.json, сохраняя
 // остальные поля и записи. model — строка вида "preset/model"; effort пусто —
 // поле thinking удаляется, иначе пишется значение уровня.

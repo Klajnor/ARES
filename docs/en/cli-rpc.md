@@ -29,8 +29,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [Web UI](web
   `evolution_setup.error.readOnly`) and only after explicit user consent. Tool
   `go_sdk({action:"status"|"install", version?})` manages
   the Go SDK alone (`status` for all agents, `install` for the same agents, also after consent). Read-only
-  roles `plan` and `reviewer` are also denied `task_set_projects`/`task_set_status` and `self_branch`
-  create/switch (`current`/`list` allowed); `shell_exec`/`self_checks` stay prompt-governed. The runtime
+  roles `plan` and `reviewer` are also denied `task_set_projects`/`task_set_status`, `self_config` `apply`
+  (`get`/`validate` allowed) and `self_branch` create/switch (`current`/`list` allowed); `shell_exec`/`self_checks` stay prompt-governed. The runtime
   prompt block of all roles carries a rebuild readiness line (sources, Go SDK, required version) and, when
   not ready, a rule to check readiness on the first evolution request and ask the user for permission to
   download what is missing.

@@ -73,6 +73,92 @@ func TestAgentsFilePathLookup(t *testing.T) {
 	}
 }
 
+func TestCanonicalAndWriteAgentsContent(t *testing.T) {
+	canonical, err := CanonicalAgentsContent([]byte(`{"default_agent":"coder","agents":{"coder":{"system":"You are <coder>.","tools":["self_read"]}}}`))
+	if err != nil {
+		t.Fatalf("CanonicalAgentsContent: %v", err)
+	}
+	text := string(canonical)
+	if !strings.Contains(text, "\n  \"agents\"") {
+		t.Errorf("not 2-space indented:\n%s", text)
+	}
+	if !strings.Contains(text, "<coder>") || strings.Contains(text, `\u003c`) {
+		t.Errorf("HTML escaping not disabled:\n%s", text)
+	}
+	if !strings.HasSuffix(text, "}\n") {
+		t.Errorf("missing trailing newline: %q", text)
+	}
+	var parsed any
+	if err := json.Unmarshal(canonical, &parsed); err != nil {
+		t.Errorf("canonical content invalid JSON: %v", err)
+	}
+	if _, err := CanonicalAgentsContent([]byte(`{"agents":`)); err == nil {
+		t.Error("invalid content must be rejected")
+	}
+
+	path := filepath.Join(t.TempDir(), "nested", "agents.json")
+	if err := WriteAgentsContent(path, []byte(`{"agents":{}}`)); err != nil {
+		t.Fatalf("WriteAgentsContent: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read written file: %v", err)
+	}
+	if string(data) != "{\n  \"agents\": {}\n}\n" {
+		t.Errorf("written content = %q", string(data))
+	}
+	invalidPath := filepath.Join(t.TempDir(), "agents.json")
+	if err := WriteAgentsContent(invalidPath, []byte(`{"agents":`)); err == nil {
+		t.Error("WriteAgentsContent must reject invalid content")
+	}
+	if _, err := os.Stat(invalidPath); !os.IsNotExist(err) {
+		t.Errorf("invalid content must not create file (err=%v)", err)
+	}
+}
+
+func TestValidateAgentsContent(t *testing.T) {
+	dir := t.TempDir()
+	configs := filepath.Join(dir, "configs")
+	if err := os.MkdirAll(configs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	customPath := filepath.Join(configs, "custom.json")
+	if err := os.WriteFile(customPath, []byte(`{"agents":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"ARES_AGENTS_FILE": filepath.Join("configs", "custom.json")}
+	cfg := testCfg(dir, env)
+	rc, err := ValidateAgentsContent(cfg, dir, env, allToolNames(), []byte(`{"default_agent":"coder","agents":{"coder":{"system":"You are coder.","tools":["self_read","self_config"],"model":"cand-model"}}}`))
+	if err != nil {
+		t.Fatalf("ValidateAgentsContent: %v", err)
+	}
+	if rc.Primary != "coder" || rc.Role("coder") == nil || rc.Role("coder").Model != "cand-model" {
+		t.Errorf("candidate config = primary %q coder %+v", rc.Primary, rc.Role("coder"))
+	}
+	if rc.Source != customPath {
+		t.Errorf("Source = %q, want %q", rc.Source, customPath)
+	}
+
+	missingEnv := map[string]string{"ARES_AGENTS_FILE": "missing.json"}
+	missingCfg := testCfg(dir, missingEnv)
+	if _, err := ValidateAgentsContent(missingCfg, dir, missingEnv, allToolNames(), []byte(`{"agents":{}}`)); err == nil || !strings.Contains(err.Error(), "ARES_AGENTS_FILE") {
+		t.Errorf("missing ARES_AGENTS_FILE err = %v", err)
+	}
+
+	envNoFile := map[string]string{}
+	cfgNoFile := testCfg(dir, envNoFile)
+	for name, content := range map[string]string{
+		"unknown field":   `{"agents":{"worker":{"bogus":1}}}`,
+		"unknown tool":    `{"agents":{"worker":{"tools":["no_such_tool"]}}}`,
+		"bad mode":        `{"agents":{"worker":{"mode":"boss"}}}`,
+		"unknown default": `{"default_agent":"ghost"}`,
+	} {
+		if _, err := ValidateAgentsContent(cfgNoFile, dir, envNoFile, allToolNames(), []byte(content)); err == nil {
+			t.Errorf("%s: expected validation error", name)
+		}
+	}
+}
+
 func TestSetAndResetAgentModelPreservingFields(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "agents.json")

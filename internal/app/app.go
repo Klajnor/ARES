@@ -39,6 +39,8 @@ func BuildTools() []tools.Tool {
 	list = append(list, builtin.GoSDKTool())
 	list = append(list, builtin.EvolutionSetupTool())
 	list = append(list, builtin.SkillsTools()...)
+	// self_config is runtime-bound; New replaces this placeholder with the live runtime closure.
+	list = append(list, selfConfigTool(func() *Runtime { return nil }))
 	list = append(list, integrations.ListTool())
 	seen := map[string]bool{"delegate": true}
 	for _, tool := range list {
@@ -378,9 +380,10 @@ type Runtime struct {
 	// ScopedModelsOverride — нормализованный --models (перекрывает ARES_SCOPED_MODELS и после PersistSettings).
 	ScopedModelsOverride []string
 
-	llmFactory   func(role agent.RoleName, model string) agent.LlmLike
-	httpClient   *http.Client
-	extraPrompts []string
+	llmFactory     func(role agent.RoleName, model string) agent.LlmLike
+	httpClient     *http.Client
+	extraPrompts   []string
+	selfConfigHook func(stage string) error
 }
 
 // Close закрывает MCP-подключения рантайма; безопасно вызывать повторно и на nil.
@@ -430,6 +433,13 @@ func New(opts Options) (*Runtime, error) {
 		lang = i18n.Lang()
 	}
 	toolList := BuildTools()
+	var rt *Runtime
+	for i := range toolList {
+		if toolList[i].Name == "self_config" {
+			toolList[i] = selfConfigTool(func() *Runtime { return rt })
+			break
+		}
+	}
 	var mcpMgr *mcp.Manager
 	var warnings []string
 	mgr, mcpWarnings, mcpErr := mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)
@@ -537,8 +547,7 @@ func New(opts Options) (*Runtime, error) {
 		WorkspaceExplicit: explicitWorkspace,
 		SettingsDir:       settingsDir,
 	}
-	ok = true
-	return &Runtime{
+	rt = &Runtime{
 		RootDir:              rootDir,
 		SettingsDir:          settingsDir,
 		Config:               cfg,
@@ -557,7 +566,9 @@ func New(opts Options) (*Runtime, error) {
 		llmFactory:           opts.LLMFactory,
 		httpClient:           opts.HTTPClient,
 		extraPrompts:         integrations.Prompts(),
-	}, nil
+	}
+	ok = true
+	return rt, nil
 }
 
 // normalizeToolFilter обрезает пробелы и убирает пустые элементы и дубли, сохраняя порядок.

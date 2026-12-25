@@ -65,7 +65,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   (`tool_result` events arrive in completion order, while history messages keep the assistant's source
   order); the global mode is `ARES_TOOL_EXECUTION` (`parallel` default | `sequential`) and the per-tool
   mode is `ExecutionMode: "sequential"` (any sequential tool in the batch makes the whole batch sequential;
-  all `self_*` git/self-update/trial tools are sequential, as are `go_sdk`, `evolution_setup` and
+  all `self_*` git/self-update/trial/`self_config` tools are sequential, as are `go_sdk`, `evolution_setup` and
   `delegate`). Tool-call hooks are available to embedders via
   `AgentSystemOptions`: `BeforeToolCall` (can block a call with `Blocked: <reason>` and hint termination)
   and `AfterToolCall` (can rewrite the result and hint termination; in parallel mode it may be called
@@ -388,6 +388,56 @@ are preserved; map key order/indentation may change) and reloads roles via `Pers
 `model` and `thinking` fields of the agent. The file is chosen by the same lookup rules; if no `agents.json`
 exists, `<settings dir>/agents.json` is created — creating it switches from legacy `roles.json`-only
 semantics to `agents.json` precedence rules above.
+
+### Self-reconfiguration (`self_config`)
+The `self_config` agent tool lets an agent reconfigure ARES on the user's request with validation before
+any change; it is available to all 7 built-in agents via `readTools` and is `ExecutionMode: "sequential"`.
+Actions (required `action`): `get` (current `agents.json` `path`/`exists`/`content` plus
+`content_masked`, effective `default_agent`, effective agents with disabled omitted and `base_url` masked,
+effective global settings, and `warnings` — never API keys or secrets; masking applies only to actual URL
+strings with userinfo (`scheme://…`, parsed by `url.Parse` with `User != nil`, e.g. `base_url`) recursively
+inside the returned `agents.json` content — other strings (system prompts/descriptions containing `x:y@`)
+stay unchanged; the output remains valid JSON, `content_masked: true` and a warning are set only when a
+real URL userinfo was masked — credentials in `base_url` must be re-entered on apply), `validate`,
+`apply`. Parameters: `config` — optional full `agents.json` document (same schema,
+strict JSON; the whole candidate file content, validated through the same merge/validation path as
+`agents.json` loading, including built-in and legacy `roles.json` merge and tool validation), and/or
+`settings` — optional map of string values for **13 allowed global keys only**: `ARES_PROVIDER`,
+`ARES_MODEL`, `ARES_BASE_URL`, `ARES_REASONING_EFFORT`, `ARES_LANG`, `ARES_LLM_TIMEOUT`,
+`ARES_CONTEXT_WINDOW`, `ARES_COMPACT_RESERVE`, `ARES_COMPACT_KEEP_TOKENS`, `ARES_QUEUE_MODE`,
+`ARES_STEERING_MODE`, `ARES_FOLLOWUP_MODE`, `ARES_TOOL_EXECUTION` (other keys are rejected). At least one of
+`config`/`settings` is required for `validate`/`apply`.
+
+Validation (`validate`, and the first phase of `apply`): schema/settings validation through the same
+config/roles rules (schema failures and a missing/invalid `ARES_AGENTS_FILE` path return `ok:false` with
+`errors` and make no network calls — for both `config` and settings-only requests), then a live model health
+probe — a minimal real chat request for every distinct effective `(provider, base_url, model, resolved API
+key)` (the same endpoint/model with different keys is probed separately; OpenAI-compatible or Anthropic
+Messages: `x-api-key`/`/v1/messages`). With `config` given, all effective agents are probed; for
+settings-only, the resulting global model and the default agent's effective model are probed. Probe timeout
+is `min(LLMTimeout, 60 s)`; the API key is resolved with runtime precedence (explicit env > stored named key
+of the endpoint bucket > preset `KeyEnv`). All error text and URLs are sanitized (`security.Redact` +
+`security.MaskURLs`; userinfo in URLs is masked in validation and probe errors; `probed[].provider`,
+`probed[].base_url` and `probed[].model` are sanitized too). The probe performs real
+network requests and may spend tokens by design. `validate` returns `{ok, errors, warnings,
+probed[{provider, base_url, model, ok, error?}], default_agent, agents_count}`.
+
+`apply` runs the same validation + probe first; if `ok` is false nothing is written. A failed `apply`
+before the first mutation creates neither `agents.json` nor `ares.db` (the settings snapshot stats the DB
+first and does not create it). Only when everything passes it writes canonical `agents.json` (when `config` is given: 2-space JSON without HTML escaping and
+with a trailing newline, atomic; creates `<settings dir>/agents.json` if no file exists; same
+`ARES_AGENTS_FILE` → settings dir → data dir lookup as above) and/or applies `settings` through
+`PersistSettings`, reloads runtime roles/config, and returns `{ok, applied:{agents_file?, settings, probed},
+default_agent, note}` — changes take effect from the next turn. Any failure after the first mutation rolls
+back best-effort (restores the previous `agents.json` or removes a newly created one, restores DB settings
+and process/runtime env snapshots, reloads). Creating `agents.json` switches from legacy `roles.json`-only
+semantics to `agents.json` precedence rules (see above).
+
+Read-only roles (`plan`, `reviewer`) may use `get` and `validate` only; `apply` is denied
+(`self_config: role %q is read-only; apply is not allowed`). API keys are **not** managed by `self_config`
+(`AI_API_KEY`/`ARES_API_KEY` and stored named provider keys are not allowed settings and are never returned
+by `get`); manage them via `/settings` → API keys or environment variables. The tool is described in the
+agent core reference — [agent.md](agent.md), "Agents and orchestration".
 
 ### Legacy roles (`roles.json`)
 Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) → `<settings dir>/roles.json`

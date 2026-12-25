@@ -35,7 +35,7 @@ is not).
   and JSON schemas may stay English.
 - `delegate` is reserved and controlled by `can_delegate`/`delegate_to`/`max_delegation_depth`, never
   listed in a role's `tools`; the role tool matrix is enforced in code (see [agent.md](docs/en/agent.md)).
-- `self_*` tools (self-update, trial, `go_sdk`, `evolution_setup`) are `ExecutionMode: "sequential"`.
+- `self_*` tools (self-update, trial, `go_sdk`, `evolution_setup`, `self_config`) are `ExecutionMode: "sequential"`.
 - No live model catalog or plugin system; plugins/extensions are deferred (not present). MCP stdio client
   is supported via `<settingsDir>/mcp.json` (tools `mcp_<server>_<tool>` for all roles).
 
@@ -137,6 +137,27 @@ is not).
   role `orchestrator` stay the simple orchestrator and the storage/import default `orchestrator` stays a
   valid primary-capable agent; new sessions use `rt.Primary` (`orchestrator_smart` default). `ares roles
   [--json]` shows `mode` (+ `hidden`). Details: [agent.md](docs/en/agent.md) · [config user guide](docs/en/config.md).
+- `self_config` tool (all 7 builtin agents via `readTools`; sequential): actions `get`, `validate`, `apply`;
+  `config` = full `agents.json` document (same strict schema, validated via `roles.ValidateAgentsContent`
+  with builtin + legacy `roles.json` merge) and/or `settings` = map of 13 allowed global keys only
+  (`ARES_PROVIDER`, `ARES_MODEL`, `ARES_BASE_URL`, `ARES_REASONING_EFFORT`, `ARES_LANG`, `ARES_LLM_TIMEOUT`,
+  `ARES_CONTEXT_WINDOW`, `ARES_COMPACT_RESERVE`, `ARES_COMPACT_KEEP_TOKENS`, `ARES_QUEUE_MODE`,
+  `ARES_STEERING_MODE`, `ARES_FOLLOWUP_MODE`, `ARES_TOOL_EXECUTION`). `get` returns `agents_file{path,
+  exists, content, content_masked}`, effective agents/settings, `warnings`; userinfo in URLs inside
+  `content` is masked recursively (valid JSON; `content_masked: true` + warning; credentials in `base_url`
+  must be re-entered on apply); never secrets. `validate`/`apply` run schema + settings validation AND a
+  live model health probe (real chat request per distinct effective `(provider, base_url, model, API key)`
+  — different keys are probed separately; OpenAI-compatible or Anthropic `x-api-key`/`/v1/messages`; timeout
+  min(LLMTimeout, 60 s); key resolved with runtime precedence; all error text/URLs sanitized with
+  `security.Redact`+`MaskURLs`; schema errors or missing/invalid `ARES_AGENTS_FILE` → `ok:false` before any
+  probe, no network). `apply` writes canonical `agents.json` (`roles.WriteAgentsContent`: 2-space JSON, no
+  HTML escaping, atomic; creates settingsDir file) / `PersistSettings` only when ok, reloads, returns note
+  "changes take effect from the next turn"; failed apply before first mutation creates neither `agents.json`
+  nor `ares.db` (settings snapshot stats DB first); any failure after first mutation rolls back best-effort
+  (file/DB/env snapshots + reload). `plan`/`reviewer` may only `get`/`validate` — `apply` is denied in code
+  (`self_config: role %q is read-only; apply is not allowed`). API keys are NOT managed by `self_config`
+  (not allowed settings, never returned by `get`; use `/settings` API keys or env). Details: [config user
+  guide](docs/en/config.md), "Self-reconfiguration (`self_config`)".
 - Session-level overrides: latest `model_change`/`thinking_level_change` on the active branch override
   provider/model/base URL/reasoning effort in `AgentSystem`; empty fields keep the role's value, empty
   `thinking_level_change` clears effort; branch-local; subagents do not inherit parent overrides.
@@ -155,7 +176,7 @@ is not).
 - Projects and tasks are created only by users via CLI/UI; agents may attach/detach projects and set task
   status via `task_set_projects`/`task_set_status` (`orchestrator_smart`/`orchestrator`/`build`/workers only;
   `plan`/`reviewer` are read-only roles enforced in code — `isReadOnlyRole`: `task_set_*`, `go_sdk`/
-  `evolution_setup` `install` denied). `self_branch` create/switch is denied in code for
+  `evolution_setup` `install`, `self_config` `apply` denied). `self_branch` create/switch is denied in code for
   `orchestrator_smart`/`orchestrator`/`plan`/`reviewer` (only `current`/`list`); `shell_exec`/`self_checks`
   stay prompt-governed.
 - Projects and named workspaces registries (`projects.json`, `workspaces.json`): a session may link several

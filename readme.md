@@ -96,6 +96,9 @@
   (без resources/prompts/sampling, HTTP/SSE и OAuth); ошибки конфигурации/серверов — предупреждения при старте.
 - **Самообновление**: ветки `evolution/<фича>`, `self_*`-инструменты, пробный запуск `self_trial`,
   релизы `v0.0.0.N` через теги и GitHub Actions, проверка готовности Go SDK/исходников.
+- **Самоперенастройка**: инструмент `self_config` — агент по запросу пользователя меняет `agents.json`
+  и глобальные настройки (13 разрешённых ключей) после валидации схемы и живой проверки моделей, с откатом
+  при ошибке; `plan`/`reviewer` — только `get`/`validate`; API-ключи не управляются.
 - **Обновление из GitHub-релизов**: предложение обновления на старте TUI (полноэкранный диалог / запрос или
   уведомление в построчном; отключается `ARES_UPDATE_CHECK=0`), команда `ares update [--check] [--yes]`,
   проверка sha256 по `checksums.txt`, замена бинарника (нужен перезапуск); только публичные релизы.
@@ -264,6 +267,9 @@ English).
   resources/prompts/sampling, HTTP/SSE or OAuth); config/server errors are startup warnings.
 - **Self-update**: `evolution/<feature>` branches, `self_*` tools, `self_trial`, `v0.0.0.N` releases via
   tags and GitHub Actions, Go SDK/sources readiness check.
+- **Self-reconfiguration**: the `self_config` tool lets an agent change `agents.json` and global settings
+  (13 allowed keys) on user request after schema validation and a live model health probe, with rollback on
+  failure; `plan`/`reviewer` may only `get`/`validate`; API keys are not managed.
 - **Update from GitHub releases**: startup offer in the TUI (fullscreen dialog / line-mode prompt or notice;
   disable with `ARES_UPDATE_CHECK=0`), `ares update [--check] [--yes]`, sha256 verification against
   `checksums.txt`, binary replacement (restart required); public releases only.

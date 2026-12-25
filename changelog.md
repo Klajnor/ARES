@@ -5,6 +5,136 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-26 — Инструмент `self_config`: самоперенастройка АРЭС с валидацией и проверкой моделей
+## 2026-12-26 — `self_config` tool: ARES self-reconfiguration with validation and model health probe
+
+### Русский
+- **Инструмент `self_config`** (`internal/app/selfconfig.go`; плейсхолдер в `BuildTools` заменяется в
+  `app.New` runtime-bound замыканием; `ExecutionMode: "sequential"`; доступен всем 7 встроенным агентам
+  через `readTools` в `internal/roles/roles.go` (`BuiltinToolNames`, `readTools`)): действия `get`,
+  `validate`, `apply` (обязательный `action`); параметры `config` — полный документ `agents.json` (та же
+  строгая схема) и/или `settings` — карта из **13 разрешённых глобальных ключей**: `ARES_PROVIDER`,
+  `ARES_MODEL`, `ARES_BASE_URL`, `ARES_REASONING_EFFORT`, `ARES_LANG`, `ARES_LLM_TIMEOUT`,
+  `ARES_CONTEXT_WINDOW`, `ARES_COMPACT_RESERVE`, `ARES_COMPACT_KEEP_TOKENS`, `ARES_QUEUE_MODE`,
+  `ARES_STEERING_MODE`, `ARES_FOLLOWUP_MODE`, `ARES_TOOL_EXECUTION`; другие ключи отклоняются.
+- **`get`**: JSON `{agents_file:{path, exists, content}, default_agent, agents, settings}` —
+  `agents_file.content` (объект или `null`), эффективные агенты (disabled опущены, `base_url`
+  маскируется), эффективные настройки; никогда не возвращает API-ключи/секреты.
+- **`validate`**: нужен хотя бы один из `config`/`settings`; проверка схемы идёт тем же путём слияния, что
+  и загрузка `agents.json` (`roles.ValidateAgentsContent`: встроенные агенты + legacy `roles.json`,
+  проверка инструментов); ошибки схемы/значений → `{ok:false, errors, warnings, probed:[], default_agent,
+  agents_count}` без сетевых вызовов. Для валидного кандидата — живая проверка моделей: минимальный
+  реальный запрос чата (`llm.Client.Chat`, «Reply with OK», `MaxTokens: 8`) для каждой уникальной
+  эффективной пары `(provider, base_url, model)`: при заданном `config` — все эффективные агенты, при
+  только `settings` — итоговая глобальная модель и эффективная модель агента по умолчанию; таймаут
+  `min(LLMTimeout, 60 с)`; ключ разрешается с приоритетом рантайма, ошибки редактируются; ответ
+  `{ok, errors, warnings, probed[{provider, base_url, model, ok, error?}], default_agent, agents_count}`.
+  Проверка делает реальные сетевые запросы (расход токенов) — так задумано.
+- **`apply`**: сначала та же валидация + проба; при `ok=false` никаких изменений. При успехе —
+  каноническая запись `agents.json` (`roles.CanonicalAgentsContent`/`WriteAgentsContent`: 2 пробела, без
+  HTML-экранирования, завершающий перевод строки, атомарно; создаёт `<каталог настроек>/agents.json` при
+  отсутствии; учитывает `ARES_AGENTS_FILE`/settingsDir/dataDir) и/или `PersistSettings`, перечитывание
+  ролей/конфига; ответ `{ok, applied:{agents_file?, settings, probed}, default_agent, note}` (изменения
+  действуют со следующего хода). Любая ошибка после первого изменения откатывается best-effort:
+  восстановление/удаление `agents.json`, восстановление настроек БД и снимков env процесса/рантайма,
+  перечитывание конфига.
+- **Роли только для чтения**: `plan` и `reviewer` могут `get`/`validate`; `apply` запрещён
+  (`self_config: role %q is read-only; apply is not allowed`); остальные роли — полный доступ. API-ключи
+  инструментом **не** управляются (их нет среди разрешённых настроек, `get` их не возвращает; используйте
+  `/settings` → API-ключи или env).
+- **Тесты**: `internal/app/selfconfig_test.go` — `TestSelfConfigToolRegistrationAndRoleMatrix`,
+  `TestSelfConfigGetNoSecrets`, `TestSelfConfigValidateSchemaErrorsNoNetwork`,
+  `TestSelfConfigValidateProbeSuccess`, `TestSelfConfigProbeFailureBlocksApply`,
+  `TestSelfConfigApplyConfigWritesCanonicalAndReloads`, `TestSelfConfigApplySettingsOnly`,
+  `TestSelfConfigApplyBothConfigAndSettings`, `TestSelfConfigSettingsValidationErrorsNoWrite`,
+  `TestSelfConfigRequiresConfigOrSettings`, `TestSelfConfigApplyRollbackRemovesCreatedFile`,
+  `TestSelfConfigApplyRollbackRestoresExistingFileAndSettings`,
+  `TestSelfConfigInvalidBaseURLMasksUserinfo`, `TestSelfConfigValidateMissingAgentsFileNoProbe`,
+  `TestSelfConfigFailedApplyBeforePersistCreatesNoDB`, `TestSelfConfigProbeDedupeIncludesAPIKey`,
+  `TestSelfConfigGetMasksUserinfoInFileContent`, `TestSelfConfigGetDoesNotMaskNonURLStrings`,
+  `TestSelfConfigAnthropicProbe`, `TestSelfConfigReadOnlyRoleDeniesApply`; `internal/roles/agents_file_test.go`
+  — `TestAgentsFilePathLookup`, `TestCanonicalAndWriteAgentsContent`, `TestValidateAgentsContent`,
+  `TestSetAndResetAgentModelPreservingFields`, `TestSetAgentModelCreatesFileAndRejectsInvalid`.
+- **Документация**: `docs/en/agent.md`, `docs/en|ru/config.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `docs/en|ru/evolution.md`, `docs/en|ru/cli-rpc.md`, `readme.md`, `AGENTS.md`.
+- **Пост-ревью**: `get` маскирует userinfo только в настоящих URL-строках с userinfo (через `url.Parse` +
+  `User != nil`, например `base_url`) рекурсивно внутри `agents_file.content`; остальные строки (системные
+  промпты/описания с `x:y@`) не меняются; вывод остаётся валидным JSON, `content_masked: true` и
+  предупреждение в `warnings` — только когда реальный userinfo URL был замаскирован (учётные данные в
+  `base_url` нужно вводить заново при `apply`); секреты не возвращаются. Описание инструмента обновлено
+  (поля `get`, уникальность пробы `(provider, base_url, model, разрешённый API-ключ)` с раздельной
+  проверкой разных ключей, санитизация ошибок, отсутствующий/некорректный `ARES_AGENTS_FILE` до любой
+  пробы). Ошибки валидации/настроек/пробы и URL санитизируются (`security.Redact` + `security.MaskURLs`);
+  поля `probed[].provider`/`base_url`/`model` тоже санитизируются. Проба поддерживает
+  OpenAI-совместимые и Anthropic (`x-api-key`, `/v1/messages`). Неудачный `apply` до первого изменения не
+  создаёт ни `agents.json`, ни `ares.db` (снимок настроек проверяет БД и не создаёт её); откат
+  перечитывает рантайм только если он был затронут. Тесты добавлены/обновлены в обоих пакетах
+  (`internal/app/selfconfig_test.go`, `internal/roles/agents_file_test.go`; полный список — в разделе
+  «Тесты» выше); доки синхронизированы.
+
+### English
+- **`self_config` tool** (`internal/app/selfconfig.go`; placeholder in `BuildTools` replaced in `app.New`
+  by a runtime-bound closure; `ExecutionMode: "sequential"`; available to all 7 built-in agents via
+  `readTools` in `internal/roles/roles.go` (`BuiltinToolNames`, `readTools`)): actions `get`, `validate`,
+  `apply` (required `action`); parameters `config` — a full `agents.json` document (same strict schema)
+  and/or `settings` — a map of **13 allowed global keys**: `ARES_PROVIDER`, `ARES_MODEL`, `ARES_BASE_URL`,
+  `ARES_REASONING_EFFORT`, `ARES_LANG`, `ARES_LLM_TIMEOUT`, `ARES_CONTEXT_WINDOW`, `ARES_COMPACT_RESERVE`,
+  `ARES_COMPACT_KEEP_TOKENS`, `ARES_QUEUE_MODE`, `ARES_STEERING_MODE`, `ARES_FOLLOWUP_MODE`,
+  `ARES_TOOL_EXECUTION`; other keys are rejected.
+- **`get`**: JSON `{agents_file:{path, exists, content}, default_agent, agents, settings}` —
+  `agents_file.content` (object or `null`), effective agents (disabled omitted, `base_url` masked),
+  effective settings; never returns API keys/secrets.
+- **`validate`**: requires `config` and/or `settings`; schema validation goes through the same merge path
+  as `agents.json` loading (`roles.ValidateAgentsContent`: built-in agents + legacy `roles.json`, tool
+  validation); schema/value errors → `{ok:false, errors, warnings, probed:[], default_agent, agents_count}`
+  with no network calls. For a valid candidate — live model health probe: a minimal real chat request
+  (`llm.Client.Chat`, "Reply with OK", `MaxTokens: 8`) per distinct effective `(provider, base_url, model)`:
+  all effective agents when `config` is given, or the resulting global model plus the default agent's
+  effective model for settings-only; timeout `min(LLMTimeout, 60 s)`; key resolved with runtime precedence,
+  errors redacted; response `{ok, errors, warnings, probed[{provider, base_url, model, ok, error?}],
+  default_agent, agents_count}`. The probe performs real network calls (token cost) by design.
+- **`apply`**: runs the same validation + probe first; `ok=false` means no mutations. On success — canonical
+  `agents.json` write (`roles.CanonicalAgentsContent`/`WriteAgentsContent`: 2-space indent, no HTML
+  escaping, trailing newline, atomic; creates `<settings dir>/agents.json` when absent; respects
+  `ARES_AGENTS_FILE`/settingsDir/dataDir) and/or `PersistSettings`, reloads roles/config; response `{ok,
+  applied:{agents_file?, settings, probed}, default_agent, note}` (changes take effect from the next turn).
+  Any failure after the first mutation rolls back best-effort: restore/remove `agents.json`, restore DB
+  settings and process/runtime env snapshots, reload config.
+- **Read-only roles**: `plan` and `reviewer` may use `get`/`validate`; `apply` is denied
+  (`self_config: role %q is read-only; apply is not allowed`); other roles have full access. API keys are
+  **not** managed by the tool (not among allowed settings, never returned by `get`; use `/settings` API
+  keys or env).
+- **Tests**: `internal/app/selfconfig_test.go` — `TestSelfConfigToolRegistrationAndRoleMatrix`,
+  `TestSelfConfigGetNoSecrets`, `TestSelfConfigValidateSchemaErrorsNoNetwork`,
+  `TestSelfConfigValidateProbeSuccess`, `TestSelfConfigProbeFailureBlocksApply`,
+  `TestSelfConfigApplyConfigWritesCanonicalAndReloads`, `TestSelfConfigApplySettingsOnly`,
+  `TestSelfConfigApplyBothConfigAndSettings`, `TestSelfConfigSettingsValidationErrorsNoWrite`,
+  `TestSelfConfigRequiresConfigOrSettings`, `TestSelfConfigApplyRollbackRemovesCreatedFile`,
+  `TestSelfConfigApplyRollbackRestoresExistingFileAndSettings`,
+  `TestSelfConfigInvalidBaseURLMasksUserinfo`, `TestSelfConfigValidateMissingAgentsFileNoProbe`,
+  `TestSelfConfigFailedApplyBeforePersistCreatesNoDB`, `TestSelfConfigProbeDedupeIncludesAPIKey`,
+  `TestSelfConfigGetMasksUserinfoInFileContent`, `TestSelfConfigGetDoesNotMaskNonURLStrings`,
+  `TestSelfConfigAnthropicProbe`, `TestSelfConfigReadOnlyRoleDeniesApply`; `internal/roles/agents_file_test.go`
+  — `TestAgentsFilePathLookup`, `TestCanonicalAndWriteAgentsContent`, `TestValidateAgentsContent`,
+  `TestSetAndResetAgentModelPreservingFields`, `TestSetAgentModelCreatesFileAndRejectsInvalid`.
+- **Docs**: `docs/en/agent.md`, `docs/en|ru/config.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `docs/en|ru/evolution.md`, `docs/en|ru/cli-rpc.md`, `readme.md`, `AGENTS.md`.
+- **Post-review**: `get` masks userinfo only in actual URL strings with userinfo (via `url.Parse` +
+  `User != nil`, e.g. `base_url`) recursively inside `agents_file.content`; other strings (system
+  prompts/descriptions with `x:y@`) stay unchanged; output stays valid JSON, `content_masked: true` and a
+  `warnings` entry only when a real URL userinfo was masked (credentials in `base_url` must be re-entered
+  on apply); never returns secrets. The tool description is updated (get fields, probe uniqueness
+  `(provider, base_url, model, resolved API key)` with different keys probed separately, sanitized errors,
+  missing/invalid `ARES_AGENTS_FILE` before any probe). Validation/settings/probe errors and URLs are
+  sanitized (`security.Redact` + `security.MaskURLs`); `probed[].provider`/`base_url`/`model` are sanitized
+  too. The probe supports OpenAI-compatible and Anthropic (`x-api-key`, `/v1/messages`). A failed `apply`
+  before the first mutation creates neither `agents.json` nor `ares.db` (the settings snapshot checks for
+  the DB and does not create it); rollback reloads the runtime only if it was touched. Tests were
+  added/updated in both packages (`internal/app/selfconfig_test.go`, `internal/roles/agents_file_test.go`;
+  full list in the "Tests" section above); docs synced.
+
+---
+
 ## 2026-12-26 — TUI `/agent` и `Shift+Tab`: выбор агента сессии и правка модели/размышлений агентов
 ## 2026-12-26 — TUI `/agent` and `Shift+Tab`: session agent picker and per-agent model/effort editing
 

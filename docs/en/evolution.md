@@ -9,6 +9,11 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   (distribution/origin/owner/repo/URL/local path) and
   `self_merge` (checks on the branch, `--no-ff`, abort on conflict, optional push). Direct commits to main
   for evolution are forbidden; push/merge only after reviewer acceptance and on explicit user request.
+- **Self-reconfiguration**: the `self_config` tool lets an agent change ARES configuration on the user's
+  request — a full `agents.json` document and/or 13 allowed global settings keys — with schema validation
+  and a live model health probe before any write; any failure after the first mutation rolls back
+  best-effort. Read-only roles (`plan`, `reviewer`) may only `get`/`validate` (no `apply`); API keys are not
+  managed by the tool. Details: [config.md](config.md), "Self-reconfiguration (`self_config`)".
 - **Build provenance, versions and releases**: `buildinfo` (Repository/Upstream/Version/Commit via `-ldflags -X`,
   fallback to git remotes and env; Version comes from `git describe --tags --always`, i.e. the release tag
   `v0.0.0.N`), `scripts/build.ps1`, `scripts/release.ps1` (next `v0.0.0.N` tag and push), automatic GitHub

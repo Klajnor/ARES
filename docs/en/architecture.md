@@ -138,6 +138,68 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   DB in one transaction (`settings.DB.Apply`; rolls the env back and returns the error if open/Apply fails);
   only after that reassigns `Config`/`Roles`/`Primary` so the new settings apply live (header and next
   turns; roles without per-role overrides).
+  `selfconfig.go` (`self_config` tool, `ExecutionMode: "sequential"`; placeholder appended in `BuildTools`,
+  replaced in `New` by the runtime-bound closure `selfConfigTool(func() *Runtime { return rt })`; runtime
+  test hook `selfConfigHook func(stage string) error` for stages `write`/`settings`/`reload`): actions
+  `get` (JSON `agents_file{path, exists, content, content_masked}` via `roles.AgentsFilePath`, effective
+  `default_agent`, effective agents from `r.Roles.Order` with `base_url` masked by `security.MaskURL` and
+  disabled omitted, effective settings map and `warnings`; never returns API keys/secrets; userinfo in URLs
+  inside the returned `content` is masked recursively by `maskSelfConfigContent` — only actual URL strings
+  containing `://` that parse with `url.Parse` and have `u.User != nil` are masked via `security.MaskURL`,
+  other strings (system prompts/descriptions with `x:y@`) stay unchanged; valid JSON, `content_masked: true`
+  and a warning only when a real URL userinfo was masked), `validate` (requires `config` and/or
+  `settings`;
+  `config` is a full `agents.json` document validated through `roles.ValidateAgentsContent` on a candidate
+  config built with the merged env + `config.LoadConfig` + provider key resolver (`applyConfigKey` /
+  `applyRoleKeys`) + `applyToolFilter`; `settings` allows 13 keys — `ARES_PROVIDER`, `ARES_MODEL`,
+  `ARES_BASE_URL`, `ARES_REASONING_EFFORT`, `ARES_LANG`, `ARES_LLM_TIMEOUT`, `ARES_CONTEXT_WINDOW`,
+  `ARES_COMPACT_RESERVE`, `ARES_COMPACT_KEEP_TOKENS`, `ARES_QUEUE_MODE`, `ARES_STEERING_MODE`,
+  `ARES_FOLLOWUP_MODE`, `ARES_TOOL_EXECUTION` — values normalized/validated with the config rules; schema
+  or settings errors and a missing/invalid `ARES_AGENTS_FILE` path (propagated by `AgentsFilePath` /
+  `ValidateAgentsContent` / `findAgentsFile` before probes, both `config` and settings-only) return
+  `{ok:false, errors, warnings, probed:[], default_agent, agents_count}` with no network calls; all error
+  text/URLs go through `sanitizeSelfConfigText` = `security.Redact(security.MaskURLs(s))` (also applied to
+  settings validation errors, probe errors and at the tool closure boundary); on a valid candidate
+  `collectSelfConfigProbes` dedupes effective `(provider, base_url, model, resolved API key)` targets — the
+  same endpoint/model with different keys is probed separately — all effective agents when `config` is
+  given, else the global model plus the default agent's model — and `probeSelfConfigModel` sends a minimal
+  live chat request (`llm.Client.Chat`, message "Reply with OK", `MaxTokens: 8`, timeout `min(LLMTimeout,
+  60 s)`, key resolved with runtime precedence, `security.RegisterSecret` + sanitized errors; works for
+  OpenAI-compatible and Anthropic — `x-api-key`, `/v1/messages`; the result's `provider`, `base_url` and
+  `model` fields are sanitized with `sanitizeSelfConfigText`), returning `{ok, errors, warnings,
+  probed[{provider, base_url, model, ok, error?}], default_agent, agents_count}`), and `apply` (runs the
+  same validation + probe; if not ok returns that JSON without any mutation; on success snapshots the
+  `agents.json` bytes and existing DB/process/runtime env settings — `snapshotSelfConfigSettings` stats
+  `<settingsDir>/ares.db` first and returns empty snapshots without opening/creating it, so a failed apply
+  before the first mutation creates neither `agents.json` nor `ares.db` — writes canonical `agents.json` via
+  `roles.WriteAgentsContent` when `config` is given, applies `settings` via `PersistSettings(updates, nil)`,
+  validates reloaded roles and returns `{ok, applied:{agents_file?, settings, probed}, default_agent, note:
+  "changes take effect from the next turn"}`; any failure after the first mutation runs best-effort
+  rollback (`mutatedFile`/`mutatedSettings`/`runtimeTouched`) — restore old file bytes or remove the newly
+  created file, restore DB settings via `PersistSettings` plus env snapshots, call `PersistSettings(nil,
+  nil)` only when the runtime was touched — and returns the sanitized error). Read-only
+  roles (`isReadOnlyRole` = `plan`/`reviewer`) may call `get`/`validate`; `apply` returns
+  `self_config: role %q is read-only; apply is not allowed`. Tests: `internal/app/selfconfig_test.go`
+  (`TestSelfConfigToolRegistrationAndRoleMatrix` — all 7 built-in agents get it via `readTools`, sequential,
+  registration; `TestSelfConfigGetNoSecrets`; `TestSelfConfigValidateSchemaErrorsNoNetwork`;
+  `TestSelfConfigValidateProbeSuccess` — httptest probe, distinct models, no secret leaks;
+  `TestSelfConfigProbeFailureBlocksApply`; `TestSelfConfigApplyConfigWritesCanonicalAndReloads`;
+  `TestSelfConfigApplySettingsOnly`; `TestSelfConfigApplyBothConfigAndSettings`;
+  `TestSelfConfigSettingsValidationErrorsNoWrite`; `TestSelfConfigRequiresConfigOrSettings`;
+  `TestSelfConfigApplyRollbackRemovesCreatedFile`;
+  `TestSelfConfigApplyRollbackRestoresExistingFileAndSettings`;
+  `TestSelfConfigInvalidBaseURLMasksUserinfo` — invalid URL settings errors/probe errors and tool errors do
+  not leak passwords; `TestSelfConfigValidateMissingAgentsFileNoProbe` — missing `ARES_AGENTS_FILE` →
+  `ok:false` with error naming it, zero probes; `TestSelfConfigFailedApplyBeforePersistCreatesNoDB` — hook
+  failure at write removes created `agents.json` and leaves no `ares.db`;
+  `TestSelfConfigProbeDedupeIncludesAPIKey` — same endpoint/model with good/bad keys produces 2 probes
+  (one ok, one failed) and both credentials are sent; `TestSelfConfigGetMasksUserinfoInFileContent` —
+  `agents_file.content` valid JSON with masked base_url, `content_masked: true`, warning, no password;
+  `TestSelfConfigGetDoesNotMaskNonURLStrings` — system prompt with `x:y@` and a normal URL without userinfo
+  stay unchanged, `content_masked: false`, empty warnings;
+  `TestSelfConfigAnthropicProbe` — Anthropic agent probed twice (validate + apply) via `x-api-key` on
+  `/v1/messages`; `TestSelfConfigReadOnlyRoleDeniesApply` — `plan`/`reviewer` get/validate allowed, apply
+  denied, nothing written).
 - `internal/interfaces/tui/` — TUI with two modes sharing one runtime:
   - `tui.go` — `Run` chooses the mode (`fullscreenEnabled`): explicit `Options.Terminal` (tests) or a real
     terminal on both stdin and stdout without `--line`/`ARES_TUI=line`; never fullscreen on a non-TTY.
@@ -1081,6 +1143,16 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   never translated) + runtime context block. Lookup: `findAgentsFile` — `ARES_AGENTS_FILE` (must exist;
   relative to settings dir) → `<settingsDir>/agents.json` → `<dataDir>/agents.json` (`""` = absent);
   `findRolesFile` — `ARES_ROLES_FILE` → `<settingsDir>/roles.json` → `<dataDir>/roles.json`.
+  `self_config` support: `self_config` is listed in `BuiltinToolNames` and in `readTools` (so all 7
+  built-in agents get it; `plan`/`reviewer` get/validate only — `apply` is denied in `app/selfconfig.go`);
+  `ValidateAgentsContent(cfg, settingsDir, env, availableTools, content)` parses candidate `agents.json`
+  content strictly and runs the same merge/validation path as `Load` (built-in agents + legacy `roles.json`
+  merge via `buildConfig`, tool validation, presets from `providers.Load`); it resolves the source through
+  `AgentsFilePath` and propagates a missing/invalid `ARES_AGENTS_FILE` error before parsing/merge;
+  `CanonicalAgentsContent(content)`
+  re-encodes JSON with 2-space indentation, `SetEscapeHTML(false)` (no HTML escaping of `&`/`<`/`>`) and a
+  trailing newline; `WriteAgentsContent(path, content)` canonicalizes and writes atomically (creates parent
+  dirs; rejects empty path).
   Write helpers for the TUI (`internal/roles/agents_file.go`): `AgentsFilePath(settingsDir, dataDir, env)`
   applies the same lookup (an existing `ARES_AGENTS_FILE` — relative to settings dir — → settingsDir →
   dataDir; absent → `<settingsDir>/agents.json` with `exists=false`); `SetAgentModel(path, agentID, model,
@@ -1150,8 +1222,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestAgentsJSONWithOnlyRolesLegacyReplaceStillWorks`, `TestHiddenSubagentExcludedFromDefaultDelegateTo`,
   `TestAgentsJSONCustomAgentLegacyRolesOverridePrecedence`, `TestAgentsDefaultPrimaryIsSmart`),
   `internal/roles/agents_file_test.go` (`TestAgentsFilePathLookup` — existing `ARES_AGENTS_FILE` must exist
-  and resolves relative to settings dir, settingsDir → dataDir fallback and priority, absent →
-  `<settingsDir>/agents.json` for creation; `TestSetAndResetAgentModelPreservingFields` — model/thinking
+  (missing → error naming `ARES_AGENTS_FILE`) and resolves relative to settings dir, settingsDir → dataDir
+  fallback and priority, absent → `<settingsDir>/agents.json` for creation;
+  `TestCanonicalAndWriteAgentsContent` — 2-space indent, no HTML escaping (`<coder>` preserved), trailing
+  newline, valid JSON, invalid content rejected without creating a file, `WriteAgentsContent` writes exact
+  bytes; `TestValidateAgentsContent` — candidate content merged, `Source` set to the `ARES_AGENTS_FILE`
+  path, missing `ARES_AGENTS_FILE` error, unknown field/tool/bad mode/unknown default errors;
+  `TestSetAndResetAgentModelPreservingFields` — model/thinking
   written, empty effort removes `thinking`, reset removes `model`/`thinking` while keeping other fields and
   agents, reset of an absent agent/file is a no-op; `TestSetAgentModelCreatesFileAndRejectsInvalid` — file
   and parent dirs created, invalid effort/empty model/agent/path rejected) and
@@ -1423,7 +1500,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   WorkspaceDir, WorkspaceDirs, WorkspaceExplicit, SessionID, SettingsDir, SessionsDir}`, panic/error →
   `Error: ...`), `builtin/`: knowledge,
   self (`self_*` — all tools with `ExecutionMode: "sequential"`: self.go, evolution.go, trial.go; also
-  `go_sdk` and `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `delegate` is
+  `go_sdk` and `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `self_config` lives
+  in `app/selfconfig.go` as a runtime-bound tool; `delegate` is
   registered sequential in `agent/system.go`), shell
   (`shell_exec`), workspace (`workspace_*`), projects/tasks (`projects.go`: `projects_list`, `project_get`
   mark archived projects `(archived)` via `projects.archivedTag`; `task_current`; `task_set_projects`
@@ -1433,7 +1511,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   or `reviewer`): `go_sdk`/`evolution_setup` `install` denied (`go_sdk.error.readOnly`/
   `evolution_setup.error.readOnly`), `task_set_projects`/`task_set_status` denied (`role %s cannot change
   the task (read-only)`), `self_branch` create/switch denied (`evolution.go`: only `current`/`list` — for
-  `orchestrator_smart` and `orchestrator` too, in addition to `isReadOnlyRole`); `shell_exec`/`self_checks`
+  `orchestrator_smart` and `orchestrator` too, in addition to `isReadOnlyRole`); `self_config` `apply` denied
+  for `plan`/`reviewer` in `app/selfconfig.go` (get/validate allowed); `shell_exec`/`self_checks`
   remain prompt-governed; tests: `go_sdk_test.go`, `evolution_setup_test.go`, `projects_test.go`,
   `evolution_test.go` (loops over `reviewer` and `plan`; `TestSelfBranchTool` covers
   `orchestrator`/`orchestrator_smart`/`reviewer`/`plan`)),
