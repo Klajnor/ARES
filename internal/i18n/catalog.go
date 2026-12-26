@@ -917,6 +917,13 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"tui.sessions.runningLabel": "● %s",
 		"tui.sessions.runningDesc":  "running",
 
+		// ask_user: вопрос агента и ожидание ответа
+		"tui.question.block":        "? Agent asks: %s",
+		"tui.question.answerHint":   "Waiting for your answer — type it and press Enter",
+		"tui.sessions.waitingBadge": "? %d waiting",
+		"tui.sessions.waitingLabel": "? %s",
+		"tui.sessions.waitingDesc":  "waiting for answer",
+
 		// Web
 		"cli.web.url":                 "ARES web interface: %s (Ctrl+C to stop)",
 		"cli.web.stopped":             "Web server stopped.",
@@ -1952,6 +1959,13 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"tui.sessions.runningBadge": "● %d в работе",
 		"tui.sessions.runningLabel": "● %s",
 		"tui.sessions.runningDesc":  "выполняется",
+
+		// ask_user: вопрос агента и ожидание ответа
+		"tui.question.block":        "? Агент спрашивает: %s",
+		"tui.question.answerHint":   "Жду ответа — введите ответ и нажмите Enter",
+		"tui.sessions.waitingBadge": "? %d в ожидании",
+		"tui.sessions.waitingLabel": "? %s",
+		"tui.sessions.waitingDesc":  "ждёт ответа",
 
 		// Web
 		"cli.web.url":                 "Веб-интерфейс АРЭС: %s (Ctrl+C — остановить)",

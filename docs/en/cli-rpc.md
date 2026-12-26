@@ -110,7 +110,10 @@ TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--th
 [--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]`; web: `ares web [--port <n>] [--host <h>]
 [--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` (default
 `127.0.0.1:5887`; local interface, no auth). See "Extra flags: `--tools`, `--session-dir`, `--models`,
-`--resume`" below.
+`--resume`" below. Agent questions (`ask_user`) are interactive only in the fullscreen TUI; `ares run`
+(text/json), `ares rpc`, `ares web` and line-mode TUI (`--line`) have no interactive question UI — the tool
+returns an error result (`ask_user: no interactive user is available in this run; ask the question in your
+final reply instead`) and the agent continues/asks the question in its final reply.
 Update: `ares update [--check] [--yes]` (also `-h`/`--help` for help) — self-update of the binary from
 published GitHub releases: performs an explicit fresh check (ignores cache freshness; cache
 `<settings dir>/update-check.json`), `--check` only prints whether a newer release is available (downloads

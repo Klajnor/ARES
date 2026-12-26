@@ -39,6 +39,7 @@ func BuildTools() []tools.Tool {
 	list = append(list, builtin.GoSDKTool())
 	list = append(list, builtin.EvolutionSetupTool())
 	list = append(list, builtin.SkillsTools()...)
+	list = append(list, builtin.AskUserTool())
 	// self_config is runtime-bound; New replaces this placeholder with the live runtime closure.
 	list = append(list, selfConfigTool(func() *Runtime { return nil }))
 	list = append(list, integrations.ListTool())

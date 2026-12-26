@@ -118,6 +118,7 @@ func allTools() []tools.Tool {
 	list = append(list, builtin.GoSDKTool())
 	list = append(list, builtin.EvolutionSetupTool())
 	list = append(list, builtin.SkillsTools()...)
+	list = append(list, builtin.AskUserTool())
 	list = append(list, integrations.ListTool())
 	list = append(list, tools.Tool{Name: "self_config", Description: "runtime tool", Parameters: []byte(`{"type":"object"}`), ExecutionMode: "sequential", Execute: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil }})
 	return list
@@ -211,7 +212,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	rc := defaultRolesConfig(t, all, nil)
 	orch := names(rc.ToolsForRole(string(RoleOrchestrator), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "integrations_list", "skill_read", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "integrations_list", "skill_read", "ask_user", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
 		if !contains(orch, want) {
 			t.Errorf("orchestrator: нет %s", want)
 		}
@@ -229,8 +230,10 @@ func TestRoleToolMatrix(t *testing.T) {
 				t.Errorf("%s: нет %s", role, want)
 			}
 		}
-		if contains(list, "delegate") {
-			t.Errorf("%s не должен иметь delegate", role)
+		for _, forbidden := range []string{"delegate", "ask_user"} {
+			if contains(list, forbidden) {
+				t.Errorf("%s не должен иметь %s", role, forbidden)
+			}
 		}
 	}
 	if fmt.Sprint(names(rc.ToolsForRole(string(RoleWorker), all))) != fmt.Sprint(names(rc.ToolsForRole(string(RoleWorkerVerySmart), all))) {
@@ -243,7 +246,7 @@ func TestRoleToolMatrix(t *testing.T) {
 			t.Errorf("reviewer: нет %s", want)
 		}
 	}
-	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write", "task_set_projects", "task_set_status", "knowledge_write", "self_push", "self_merge", "self_trial", "delegate"} {
+	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write", "task_set_projects", "task_set_status", "knowledge_write", "self_push", "self_merge", "self_trial", "delegate", "ask_user"} {
 		if contains(rev, forbidden) {
 			t.Errorf("reviewer не должен иметь %s", forbidden)
 		}

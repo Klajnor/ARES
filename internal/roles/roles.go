@@ -83,6 +83,7 @@ var BuiltinToolNames = map[string]bool{
 	"knowledge_list":    true,
 	"integrations_list": true,
 	"skill_read":        true,
+	"ask_user":          true,
 	"delegate":          true,
 }
 
@@ -242,7 +243,10 @@ func concat(parts ...[]string) []string {
 var (
 	workerTools       = concat(readTools, knowReadTools, pushTools, trialTools, []string{"self_write", "self_commit", "self_reset", "knowledge_write", "workspace_write", "task_set_projects", "task_set_status"})
 	reviewerTools     = concat(readTools, knowReadTools)
-	orchestratorTools = concat(readTools, knowReadTools, pushTools, trialTools, []string{"knowledge_write", "task_set_projects", "task_set_status"})
+	orchestratorTools = concat(readTools, knowReadTools, pushTools, trialTools, []string{"knowledge_write", "task_set_projects", "task_set_status", "ask_user"})
+	// ask_user — только у основных агентов (build/plan — их вариации worker/reviewer + ask_user).
+	buildTools = concat(workerTools, []string{"ask_user"})
+	planTools  = concat(reviewerTools, []string{"ask_user"})
 )
 
 type builtinDef struct {
@@ -285,7 +289,7 @@ func builtinDefs() map[string]builtinDef {
 			description:   "Coding agent: edits code and runs commands",
 			descriptionRU: "Агент разработки: меняет код и запускает команды",
 			mode:          ModePrimary,
-			tools:         workerTools,
+			tools:         buildTools,
 			prompt:        buildPrompt,
 		},
 		"plan": {
@@ -293,7 +297,7 @@ func builtinDefs() map[string]builtinDef {
 			description:   "Read-only planner: studies the task and produces a step-by-step plan",
 			descriptionRU: "Планировщик только для чтения: изучает задачу и составляет пошаговый план",
 			mode:          ModePrimary,
-			tools:         reviewerTools,
+			tools:         planTools,
 			prompt:        planPrompt,
 		},
 		"worker": {

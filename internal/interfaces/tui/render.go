@@ -21,6 +21,7 @@ const (
 	blockPlain
 	blockError
 	blockUsage
+	blockQuestion
 )
 
 // block — элемент транскрипта. Хранит исходные данные, а в строки кадра
@@ -121,9 +122,21 @@ func (r *renderer) BlockLines(b block) []string {
 		return r.errorLines(b.text)
 	case blockUsage:
 		return r.plainLines(b.text, RoleDim)
+	case blockQuestion:
+		return r.questionLines(b.text)
 	default:
 		return r.plainLines(b.text, RoleText)
 	}
+}
+
+// questionLines — вопрос ask_user: локализованный префикс «? Agent asks: …».
+func (r *renderer) questionLines(text string) []string {
+	full := r.tr("tui.question.block", text)
+	out := make([]string, 0, 2)
+	for _, ln := range WordWrap(full, maxInt(4, r.width-2)) {
+		out = append(out, " "+r.th.Style(ln, RoleAccent))
+	}
+	return append(out, "")
 }
 
 // userLines — сообщение пользователя: полоса «▌ » цветом accent и фон userBg.

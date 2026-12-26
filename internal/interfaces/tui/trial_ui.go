@@ -217,7 +217,7 @@ func (a *fsApp) cmdEvolution() {
 			return
 		}
 		a.switchToSession(found, false)
-		a.status = a.tr("tui.evolution.openedStatus")
+		a.statusAfterSwitch("tui.evolution.openedStatus")
 		a.addBlock(block{kind: blockPlain, text: a.tr("tui.evolution.opened", found.ID)})
 		return
 	}

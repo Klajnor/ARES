@@ -231,16 +231,30 @@ is not).
   from legacy `roles.json`-only semantics to `agents.json` precedence); the 16 moved old
   names print `/%s was moved: use %s` and are reserved against prompt templates. Details in
   [sessions user guide](docs/en/sessions.md) and [architecture](docs/en/architecture.md).
-- Parallel sessions (fullscreen TUI, `internal/interfaces/tui/parallel.go`): each session has its own
-  runtime keyed by session id (`runs map[string]*sessionRuntime`), agent events/turn results flow via
-  `sessionEvent`/`sessionDone` with `sid`; background turns keep running across session switches (live
-  blocks/stream/queue kept in the runtime, active screen/status unaffected; an idle active session starts
-  a turn immediately, an active turn queues/steers for the active session only); `/sessions` is allowed
-  while the active turn runs (other built-ins busy); footer badge `● N running`/`● N в работе`,
-  `/sessions` picker `● ` marker + `running`/`выполняется`; Esc/Ctrl+C cancel the active turn only;
-  `/quit` (idle active), Ctrl+D/EOF cancel all turns; post-turn trial restart offer only for the active
-  turn; line mode stays sequential; next stages (ask_user notifications, Alt+S switcher, Ctrl+F filters)
-  not present yet.
+- Parallel sessions (fullscreen TUI, `parallel.go`): per-session runtime keyed by session id
+  (`runs map[string]*sessionRuntime`); events/turn results flow via `sessionEvent`/`sessionDone` with
+  `sid`; background turns continue across session switches (live blocks/stream/queue in the runtime,
+  active screen/status unaffected; idle active starts a turn immediately, active turn queues/steers for the
+  active session only); `/sessions` is the only builtin allowed while `a.running` in any state (agent turn,
+  `!` shell, update, branch switch, compact; others busy); footer badges `● N running`/`● N в работе` and
+  `? M waiting`/`? M в ожидании`; `/sessions` picker `● ` running or `? ` waiting marker (waiting wins;
+  `running`/`выполняется`, `waiting for answer`/`ждёт ответа`); Esc/Ctrl+C cancel active only; `/quit`
+  (idle active), Ctrl+D/EOF cancel all; post-turn trial offer only for the active turn; line mode is
+  sequential; Alt+S switcher and Ctrl+F filters are next stages.
+- Agent questions (`ask_user`; `ToolContext.AskUser`/`RunOptions.AskUser`; primary agents only
+  `orchestrator_smart`/`orchestrator`/`build`/`plan`, not `worker`/`reviewer`/`worker-very-smart`;
+  sequential; required `question`, empty → error): fullscreen TUI sets the callback per turn (`question.go`);
+  line mode/run/RPC/web/subagents pass nil → localized error "no interactive user is available in this run;
+  ask the question in your final reply instead"; trimmed answer is the tool result in the same turn; one
+  turn may call `ask_user` repeatedly (answer channel lives for the whole turn, cleared on
+  finish/cancel/quit). Fullscreen: question block `? Agent asks: …`, active status hint, best-effort bell,
+  footer badge and `/sessions` `? ` marker; while awaiting an answer only `/sessions` executes (switch keeps
+  the question in the waiting runtime), all other builtins (`/help`, `/agent`, `/evolution`, `/session`
+  compact, `/tree`, `/model`, `/thinking`, `/settings`, `/quit`, …) show busy and keep the question active;
+  any other non-empty non-builtin input (`!`/templates/non-builtin `/...` literal) is the answer, bypassing
+  queue/steer (no new turn); question state kept per session runtime across switches; background waiting
+  sessions wait for a switch/answer; Esc/Ctrl+C cancel active only; Ctrl+D/EOF (and `/quit` when the
+  active session is idle) unblock callbacks.
 - Web UI is a local loopback interface without auth (default `127.0.0.1:5887`); embed-only static assets,
   security headers, 405 with `Allow`, 1 MB body limit; SSE turns, settings API, session rename/search.
   Details: [web user guide](docs/en/web.md).

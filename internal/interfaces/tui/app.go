@@ -126,6 +126,10 @@ type fsApp struct {
 	runQueue *agent.MessageQueue
 	// pendingQueue — сообщения queue-режима, ожидающие следующего хода.
 	pendingQueue []string
+	// Вопрос ask_user активного хода: ожидание ответа пользователя.
+	qAwaiting bool
+	qText     string
+	answerCh  chan string
 
 	// Кэш файлов-кандидатов @-подсказок (ключ — список корней, TTL fileCandidateTTL).
 	filesKey   string
@@ -147,10 +151,11 @@ type fsApp struct {
 	// Активная сессия держит те же поля хода прямо в fsApp (зеркало).
 	runs map[string]*sessionRuntime
 
-	keys   chan keyMsg
-	events chan sessionEvent
-	done   chan sessionDone
-	quitCh chan struct{}
+	questions chan questionEvent
+	keys      chan keyMsg
+	events    chan sessionEvent
+	done      chan sessionDone
+	quitCh    chan struct{}
 
 	dec        *term.Decoder // декодер ввода (читает терминал по требованию)
 	keyPending bool          // запрос Next уже в полёте
@@ -177,6 +182,7 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		nowFn:       time.Now,
 		startedAt:   trialNowFn(),
 		runs:        make(map[string]*sessionRuntime),
+		questions:   make(chan questionEvent, 64),
 		keys:        make(chan keyMsg, 64),
 		events:      make(chan sessionEvent, 1024),
 		done:        make(chan sessionDone, 4),
@@ -234,6 +240,9 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		case sd := <-a.done:
 			a.flushEvents()
 			a.finishSessionTurn(sd)
+		case qe := <-a.questions:
+			a.drainAgentEvents()
+			a.handleQuestion(qe)
 		case <-ticker.C:
 			if a.anyRunning() {
 				a.spin++
@@ -310,6 +319,9 @@ func (a *fsApp) drain() {
 		case sd := <-a.done:
 			a.flushEvents()
 			a.finishSessionTurn(sd)
+		case qe := <-a.questions:
+			a.drainAgentEvents()
+			a.handleQuestion(qe)
 		default:
 			return
 		}
@@ -319,12 +331,27 @@ func (a *fsApp) drain() {
 	}
 }
 
-// flushEvents дописывает уже пришедшие события агента перед завершением хода.
-func (a *fsApp) flushEvents() {
+// drainAgentEvents забирает уже пришедшие события агента без блокировки
+// (перед обработкой вопроса — чтобы сохранить хронологический порядок блоков).
+func (a *fsApp) drainAgentEvents() {
 	for {
 		select {
 		case sev := <-a.events:
 			a.handleSessionEvent(sev)
+		default:
+			return
+		}
+	}
+}
+
+// flushEvents дописывает уже пришедшие события агента перед завершением хода.
+func (a *fsApp) flushEvents() {
+	for {
+		a.drainAgentEvents()
+		select {
+		case qe := <-a.questions:
+			a.drainAgentEvents()
+			a.handleQuestion(qe)
 		default:
 			return
 		}
@@ -511,16 +538,23 @@ func (a *fsApp) footerLine(r *renderer, w int) string {
 	if pop := a.sg.FooterHint(a.lang); pop != "" {
 		hint = pop
 	}
-	// Режим, бейдж выполняющихся сессий и статус идут первыми: длинная подсказка
-	// по клавишам может быть обрезана.
-	line := a.queueModeLabel()
+	// Режим, бейджи выполняющихся/ожидающих сессий и статус идут первыми: длинная
+	// подсказка по клавишам может быть обрезана.
+	var badges []string
 	if n := a.runningSessionCount(); n > 0 {
 		badge := a.tr("tui.sessions.runningBadge", n)
 		if !a.running {
 			// Активная сессия простаивает: анимируем бейдж фоновых ходов.
 			badge = spinnerFrames[a.spin%len(spinnerFrames)] + " " + badge
 		}
-		line = badge + " · " + line
+		badges = append(badges, badge)
+	}
+	if n := a.waitingSessionCount(); n > 0 {
+		badges = append(badges, a.tr("tui.sessions.waitingBadge", n))
+	}
+	line := a.queueModeLabel()
+	if len(badges) > 0 {
+		line = strings.Join(badges, " · ") + " · " + line
 	}
 	if a.status != "" {
 		line = line + " · " + a.status
@@ -957,7 +991,7 @@ func (a *fsApp) argCandidates(cmd, arg string) []ArgItem {
 			if !a.rt.Roles.IsPrimaryRole(s.Role) {
 				continue
 			}
-			it := sessionItem(a.rt.Storage, s)
+			it := a.sessionPickItem(s)
 			out = append(out, ArgItem{Value: it.Value, Label: it.Label, Desc: it.Desc})
 		}
 		return out
@@ -1025,6 +1059,26 @@ func (a *fsApp) applySuggestEnter() {
 func (a *fsApp) submit() {
 	text := strings.TrimSpace(a.ed.Text())
 	if text == "" {
+		return
+	}
+	// Ожидание ответа ask_user активной сессии: как и при обычном активном ходе,
+	// из встроенных команд доступен только /sessions; остальные встроенные
+	// команды — busy (ввод остаётся в редакторе, вопрос продолжает ждать), а
+	// любой другой непустой ввод (включая !shell, шаблоны и невстроенные
+	// /команды) — литеральный ответ на вопрос.
+	if a.qAwaiting && a.answerCh != nil {
+		if cmd, isCmd := ParseCommand(text); isCmd && isBuiltinCommandName(cmd.Name) {
+			if cmd.Name == "sessions" {
+				a.ed.PushHistory(text)
+				a.ed.Clear()
+				a.sg.Reset()
+				a.runCommand(cmd)
+				return
+			}
+			a.status = a.tr("tui.fs.busy")
+			return
+		}
+		a.answerActiveQuestion(text)
 		return
 	}
 	if strings.HasPrefix(text, `\!`) {
@@ -2455,7 +2509,7 @@ func (a *fsApp) openSessionByID(id string) bool {
 		return false
 	}
 	a.switchToSession(found, false)
-	a.status = a.tr("tui.status.sessionLoaded")
+	a.statusAfterSwitch("tui.status.sessionLoaded")
 	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionLoaded", found.ID, found.Title)})
 	return true
 }
@@ -2473,7 +2527,7 @@ func (a *fsApp) useSession(id string) {
 		return
 	}
 	a.switchToSession(found, false)
-	a.status = a.tr("tui.status.sessionLoaded")
+	a.statusAfterSwitch("tui.status.sessionLoaded")
 	a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionLoaded", found.ID, found.Title)})
 }
 
@@ -2909,5 +2963,6 @@ func (a *fsApp) cancelTurn() {
 	}
 	a.cancelled = true
 	a.cancel()
+	a.clearActiveQuestion()
 	a.status = a.tr("tui.status.turnCancelled")
 }

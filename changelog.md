@@ -5,6 +5,141 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-26 — Инструмент `ask_user`: вопросы агента пользователю в TUI, ожидание ответа и уведомления
+## 2026-12-26 — `ask_user` tool: agent questions to the user in the TUI, waiting and notifications
+
+### Русский
+- **Инструмент `ask_user`** (`internal/tools/builtin/askuser.go`, `internal/tools/registry.go`,
+  `internal/agent/system.go`, `internal/roles/roles.go`, `internal/app/app.go`): параметр
+  `{"question": string}` (обязательный, непустой; пустой/отсутствующий/не-строка →
+  `ask_user: question is required`), `ExecutionMode: "sequential"`; доступен только основным агентам —
+  `orchestrator_smart`, `orchestrator`, `build`, `plan` (`orchestratorTools`/`buildTools`/`planTools`;
+  у `worker`, `reviewer`, `worker-very-smart` его нет; read-only проверка `plan` его не блокирует);
+  в `BuiltinToolNames`. Вызывает `ToolContext.AskUser(ctx, question)` (заполняется из
+  `RunOptions.AskUser` для корневого запуска; субагентам не передаётся; прямой `RunAgent` —
+  `ToolContext.AskUser`), возвращает ответ пользователя без крайних пробелов как результат инструмента —
+  агент продолжает тот же ход; ошибка callback'а оборачивается `ask_user: <err>`. Без интерактивного
+  пользователя (построчный режим TUI, `ares run`, RPC, веб, субагенты; callback `nil`) возвращается
+  локализованная ошибка «ask_user: в этом запуске нет интерактивного пользователя; задайте вопрос в
+  финальном ответе» / "ask_user: no interactive user is available in this run; ask the question in your
+  final reply instead", и агент задаёт вопрос в финальном ответе.
+- **Поток вопроса в полноэкранном TUI** (`internal/interfaces/tui/question.go`, `parallel.go`,
+  `app.go`, `render.go`): при вызове `ask_user` в транскрипт сессии добавляется блок вопроса `? Агент
+  спрашивает: <вопрос>` (EN `? Agent asks: …`); у активной сессии статус-подсказка «Жду ответа —
+  введите ответ и нажмите Enter» (EN "Waiting for your answer — type it and press Enter") и best-effort
+  звонок терминала (`\a`); фоновая сессия не трогает активный транскрипт/статус. Уведомления: бейдж в
+  футере `? M в ожидании` (EN `? M waiting`) рядом с `● N running` через ` · `; в `/sessions` маркер
+  `? ` + описание «ждёт ответа»/`waiting for answer` (важнее маркера `● ` выполнения). Ответ: пока
+  активная сессия ждёт, из встроенных слеш-команд выполняется только `/sessions` (пикер/переключение
+  с сохранением вопроса в runtime ожидающей сессии), остальные встроенные команды (`/help`, `/agent`,
+  `/evolution`, `/session` включая compact, `/tree`, `/model`, `/thinking`, `/settings`, `/quit` и
+  т.п.) показывают статус «идёт ход» (`tui.fs.busy`) и оставляют ввод в редакторе и вопрос активным;
+  любой другой непустой невстроенный ввод (включая `!`-оболочку, шаблоны промптов и невстроенные
+  `/...` буквально) уходит как ответ — в историю ввода, редактор/попап очищаются, показывается
+  пользовательский блок с ответом, статус сбрасывается; режимы queue/steer обходятся (ответ не идёт в
+  очередь агента/`pendingQueue`), новый ход/`PrepareRun` и задача не создаются, ответ сохраняется
+  только как результат `ask_user`; агент продолжает тот же ход. Один ход может вызывать `ask_user`
+  несколько раз подряд: канал ответа живёт весь ход и очищается только при завершении/отмене/выходе.
+  Состояние вопроса (`qAwaiting`/`qText`/`answerCh`) хранится в runtime сессии: переключение и возврат
+  восстанавливают блок вопроса и подсказку; фоновая ожидающая сессия ждёт переключения и ответа; два
+  ожидающих вопроса → `? 2`, после ответа/завершения счётчики/маркеры уменьшаются/исчезают. Ctrl+C/Esc
+  отменяют только активный ход (его вопрос очищается; фоновые ожидающие не затрагиваются); пока активный
+  ход ждёт ответа, `/quit` занят (`tui.fs.busy`), как и остальные встроенные команды, кроме `/sessions`
+  (выход — Ctrl+D/EOF или `/quit`, когда активная сессия простаивает); Ctrl+D и EOF отменяют все ходы и
+  разблокируют ожидающие callback'и (без зависания). Следующий ход из очереди фоновой сессии сбрасывает состояние вопроса.
+- **Тесты**: `internal/tools/builtin/askuser_test.go` (`TestAskUserToolSchemaAndMode`,
+  `TestAskUserToolNoInteractiveUser`, `TestAskUserToolEmptyQuestion`, `TestAskUserToolCallbackAnswer`,
+  `TestAskUserToolCallbackErrorAndCancellation`); `internal/agent/askuser_test.go`
+  (`TestAskUserCallbackPropagatesThroughRunOptions`, `TestAskUserNilCallbackReturnsErrorToLLM`,
+  `TestAskUserNotPropagatedToSubagent`, `TestDirectRunAgentUsesCtxAskUser`);
+  `internal/interfaces/tui/ask_user_tui_test.go` (`TestAskUserActiveFlow`,
+  `TestAskUserSecondQuestionSameTurn`, `TestAskUserLiteralAnswers`,
+  `TestAskUserAnswerBypassesSteerQueue`, `TestAskUserBackgroundFlow`,
+  `TestAskUserTwoWaitingSessions`, `TestAskUserCancelActiveKeepsBackground`,
+  `TestAskUserQuitWhileWaitingFullscreen`, `TestAskUserRussian`, `TestAskUserLineModeNoInteractive`);
+  матрица ролей — `internal/roles/agents_config_test.go` `TestBuildAndPlanAgents` (`ask_user` у
+  основных агентов, нет у субагентов, `BuiltinToolNames`).
+- **Документация**: `docs/en|ru/tui.md` («Вопросы агента (`ask_user`)», параллельные сессии/бейджи),
+  `docs/en/agent.md`, `docs/en|ru/config.md`, `docs/en|ru/cli-rpc.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `readme.md`, `AGENTS.md`.
+- **Пост-ревью**: пока активный ход ждёт ответа, из встроенных команд выполняется только `/sessions`
+  (переключение сохраняет вопрос в runtime); остальные встроенные команды — busy (`tui.fs.busy`), ввод
+  остаётся в редакторе, вопрос активен; невстроенный непустой ввод (`!`, шаблоны, невстроенные `/...`)
+  — буквальный ответ, queue/steer обходятся; один ход может задать несколько вопросов `ask_user`
+  подряд (`answerCh` живёт до конца хода, очищается при завершении/отмене/выходе); русский бейдж
+  ожидания — `? M в ожидании`; `TestAskUserNotPropagatedToSubagent` сделан не-вакуумным (worker-конфиг
+  получает `ask_user`, callback не пробрасывается); новые тесты `TestAskUserSecondQuestionSameTurn`,
+  `TestAskUserLiteralAnswers` (`shell literal`/`unknown slash literal`/`template literal`),
+  `TestAskUserAnswerBypassesSteerQueue`; исправлен дублированный фрагмент в `architecture.md`.
+
+### English
+- **`ask_user` tool** (`internal/tools/builtin/askuser.go`, `internal/tools/registry.go`,
+  `internal/agent/system.go`, `internal/roles/roles.go`, `internal/app/app.go`): parameter
+  `{"question": string}` (required, non-empty; empty/missing/non-string → `ask_user: question is
+  required`), `ExecutionMode: "sequential"`; available only to primary agents — `orchestrator_smart`,
+  `orchestrator`, `build`, `plan` (`orchestratorTools`/`buildTools`/`planTools`; `worker`, `reviewer`,
+  `worker-very-smart` do not have it; `plan`'s read-only guard does not block it); in
+  `BuiltinToolNames`. Calls `ToolContext.AskUser(ctx, question)` (filled from `RunOptions.AskUser` for
+  the root run; never passed to subagents; direct `RunAgent` uses `ToolContext.AskUser`), returns the
+  trimmed user answer as the tool result — the agent continues the same turn; callback errors are wrapped
+  as `ask_user: <err>`. Without an interactive user (line-mode TUI, `ares run`, RPC, web, subagents; nil
+  callback) it returns the localized error "ask_user: no interactive user is available in this run; ask
+  the question in your final reply instead" / «ask_user: в этом запуске нет интерактивного пользователя;
+  задайте вопрос в финальном ответе», and the agent asks the question in its final reply.
+- **Question flow in the fullscreen TUI** (`internal/interfaces/tui/question.go`, `parallel.go`,
+  `app.go`, `render.go`): when `ask_user` is called, a question block `? Agent asks: <question>` (RU `?
+  Агент спрашивает: …`) is added to that session's transcript; the active session gets the status hint
+  "Waiting for your answer — type it and press Enter" (RU «Жду ответа — введите ответ и нажмите
+  Enter») and a best-effort terminal bell (`\a`); a background session does not touch the active
+  transcript/status. Notifications: footer badge `? M waiting` (RU `? M в ожидании`) next to `● N
+  running` via ` · `; `/sessions` marker `? ` + description `waiting for answer`/«ждёт ответа» (takes
+  precedence over the `● ` running marker). Answering: while the active session waits, only `/sessions`
+  (picker or direct switch, keeping the question in the waiting session's runtime) executes among builtin
+  slash commands; all other builtins (`/help`, `/agent`, `/evolution`, `/session` incl. compact, `/tree`,
+  `/model`, `/thinking`, `/settings`, `/quit`, etc.) show the busy status (`tui.fs.busy`), keep the input
+  in the editor and leave the question active; any other non-empty non-builtin input (including `!` shell
+  commands, prompt templates and non-builtin `/...` literally) becomes the answer — pushed to input
+  history, editor/popup cleared, a user block with the answer shown, status cleared; queue/steer modes
+  are bypassed (the answer never goes to the agent's queues/`pendingQueue`); no new turn/`PrepareRun` and
+  no task are created, the answer is persisted only as the `ask_user` tool result; the agent continues
+  the same turn. One turn may call `ask_user` several times in a row: the answer channel lives for the
+  whole turn and is cleared only on turn finish/cancel/quit. Question state
+  (`qAwaiting`/`qText`/`answerCh`) is kept in the session runtime: switching away and back restores the
+  question block and hint; a background waiting session waits for a switch and answer; two waiting
+  sessions show `? 2`, after an answer/finish counts/markers decrease/disappear. Ctrl+C/Esc cancel the
+  active turn only (its question is cleared; background waiting ones are unaffected); while the active
+  turn waits for an answer `/quit` is busy (`tui.fs.busy`) like the other built-ins except `/sessions`
+  (exit via Ctrl+D/EOF or `/quit` once the active session is idle); Ctrl+D and EOF cancel all turns and
+  unblock waiting callbacks (no hang). A background session's next queued turn resets the question state.
+- **Tests**: `internal/tools/builtin/askuser_test.go` (`TestAskUserToolSchemaAndMode`,
+  `TestAskUserToolNoInteractiveUser`, `TestAskUserToolEmptyQuestion`, `TestAskUserToolCallbackAnswer`,
+  `TestAskUserToolCallbackErrorAndCancellation`); `internal/agent/askuser_test.go`
+  (`TestAskUserCallbackPropagatesThroughRunOptions`, `TestAskUserNilCallbackReturnsErrorToLLM`,
+  `TestAskUserNotPropagatedToSubagent`, `TestDirectRunAgentUsesCtxAskUser`);
+  `internal/interfaces/tui/ask_user_tui_test.go` (`TestAskUserActiveFlow`,
+  `TestAskUserSecondQuestionSameTurn`, `TestAskUserLiteralAnswers`,
+  `TestAskUserAnswerBypassesSteerQueue`, `TestAskUserBackgroundFlow`,
+  `TestAskUserTwoWaitingSessions`, `TestAskUserCancelActiveKeepsBackground`,
+  `TestAskUserQuitWhileWaitingFullscreen`, `TestAskUserRussian`, `TestAskUserLineModeNoInteractive`);
+  role matrix — `internal/roles/agents_config_test.go` `TestBuildAndPlanAgents` (`ask_user` on primary
+  agents, absent on subagents, `BuiltinToolNames`).
+- **Docs**: `docs/en|ru/tui.md` ("Agent questions (`ask_user`)", parallel sessions/badges),
+  `docs/en/agent.md`, `docs/en|ru/config.md`, `docs/en|ru/cli-rpc.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `readme.md`, `AGENTS.md`.
+- **Post-review**: while the active turn awaits an answer only `/sessions` executes among builtins (the
+  switch keeps the question in the waiting session's runtime); all other builtins (`/help`, `/agent`,
+  `/evolution`, `/session` incl. compact, `/tree`, `/model`, `/thinking`, `/settings`, `/quit`, etc.)
+  show the busy status (`tui.fs.busy`), keep the input in the editor and leave the question active; any
+  other non-empty non-builtin input (`!`, templates, non-builtin `/...`) is the literal answer with
+  queue/steer bypassed; one turn may call `ask_user` repeatedly (the answer channel lives for the whole
+  turn and is cleared on finish/cancel/quit); the Russian waiting badge is `? M в ожидании`;
+  `TestAskUserNotPropagatedToSubagent` is non-vacuous (the worker config gets `ask_user`, the callback is
+  not propagated); new tests `TestAskUserSecondQuestionSameTurn`, `TestAskUserLiteralAnswers`
+  (`shell literal`/`unknown slash literal`/`template literal`), `TestAskUserAnswerBypassesSteerQueue`;
+  a duplicated fragment was removed from `architecture.md`.
+
+---
+
 ## 2026-12-26 — Параллельные сессии в полноэкранном TUI: фоновые ходы, индикаторы и отмена по сессии
 ## 2026-12-26 — Parallel sessions in the fullscreen TUI: background turns, indicators and per-session cancel
 
