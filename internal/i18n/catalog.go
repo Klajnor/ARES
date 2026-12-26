@@ -912,6 +912,11 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"tui.restart.lineNotice":          "A trial build of the new version is ready (%s); restart ARES to try it, then use /evolution in the trial.",
 		"tui.restart.lineNoticePlain":     "A trial build of the new version is ready; restart ARES to try it, then use /evolution in the trial.",
 
+		// Параллельные сессии (несколько ходов одновременно)
+		"tui.sessions.runningBadge": "● %d running",
+		"tui.sessions.runningLabel": "● %s",
+		"tui.sessions.runningDesc":  "running",
+
 		// Web
 		"cli.web.url":                 "ARES web interface: %s (Ctrl+C to stop)",
 		"cli.web.stopped":             "Web server stopped.",
@@ -1942,6 +1947,11 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"tui.restart.offer.questionPlain": "Пробная сборка новой версии готова. Перезагрузиться на пробу?",
 		"tui.restart.lineNotice":          "Пробная сборка новой версии готова (%s); перезапустите ARES, чтобы попробовать её, затем используйте /evolution в пробной версии.",
 		"tui.restart.lineNoticePlain":     "Пробная сборка новой версии готова; перезапустите ARES, чтобы попробовать её, затем используйте /evolution в пробной версии.",
+
+		// Параллельные сессии (несколько ходов одновременно)
+		"tui.sessions.runningBadge": "● %d в работе",
+		"tui.sessions.runningLabel": "● %s",
+		"tui.sessions.runningDesc":  "выполняется",
 
 		// Web
 		"cli.web.url":                 "Веб-интерфейс АРЭС: %s (Ctrl+C — остановить)",

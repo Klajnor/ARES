@@ -1,0 +1,513 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"ares/internal/agent"
+	"ares/internal/app"
+	"ares/internal/llm"
+	"ares/internal/security"
+	"ares/internal/storage"
+)
+
+// sessionEvent — событие агента с id сессии, к которой оно относится.
+type sessionEvent struct {
+	sid string
+	ev  agent.AgentEvent
+}
+
+// sessionDone — итог асинхронного хода/операции с id сессии.
+type sessionDone struct {
+	sid string
+	res turnResult
+}
+
+// sessionRuntime — живое состояние фоновой (не активной) сессии: накопленные
+// блоки транскрипта, запущенный ход/операция, очередь сообщений.
+type sessionRuntime struct {
+	blocks    []block
+	streamIdx int
+	running   bool
+	cancel    context.CancelFunc
+	cancelled bool
+	queue     *agent.MessageQueue
+	pending   []string
+	autoTitle bool
+}
+
+// runState — указатели на поля хода активной сессии (fsApp) или фонового runtime.
+type runState struct {
+	blocks    *[]block
+	streamIdx *int
+	running   *bool
+	cancel    *context.CancelFunc
+	cancelled *bool
+	queue     **agent.MessageQueue
+	pending   *[]string
+}
+
+func (rt *sessionRuntime) state() runState {
+	return runState{
+		blocks:    &rt.blocks,
+		streamIdx: &rt.streamIdx,
+		running:   &rt.running,
+		cancel:    &rt.cancel,
+		cancelled: &rt.cancelled,
+		queue:     &rt.queue,
+		pending:   &rt.pending,
+	}
+}
+
+func (a *fsApp) activeRunState() runState {
+	return runState{
+		blocks:    &a.blocks,
+		streamIdx: &a.streamIdx,
+		running:   &a.running,
+		cancel:    &a.cancel,
+		cancelled: &a.cancelled,
+		queue:     &a.runQueue,
+		pending:   &a.pendingQueue,
+	}
+}
+
+func (a *fsApp) ensureRuns() {
+	if a.runs == nil {
+		a.runs = make(map[string]*sessionRuntime)
+	}
+}
+
+// runtimeFor возвращает (создавая при необходимости) фоновый runtime сессии.
+func (a *fsApp) runtimeFor(sid string) *sessionRuntime {
+	a.ensureRuns()
+	if rt := a.runs[sid]; rt != nil {
+		return rt
+	}
+	rt := &sessionRuntime{}
+	a.runs[sid] = rt
+	return rt
+}
+
+// isRunningSession сообщает, выполняется ли ход/операция в сессии id
+// (включая активную сессию).
+func (a *fsApp) isRunningSession(id string) bool {
+	if id == "" {
+		return false
+	}
+	if id == a.sessionID() {
+		return a.running
+	}
+	if rt := a.runs[id]; rt != nil {
+		return rt.running
+	}
+	return false
+}
+
+// runningSessionCount — число сессий с выполняющимся ходом/операцией.
+func (a *fsApp) runningSessionCount() int {
+	n := 0
+	if a.running {
+		n++
+	}
+	for _, rt := range a.runs {
+		if rt.running {
+			n++
+		}
+	}
+	return n
+}
+
+// anyRunning — идёт ли ход/операция хотя бы в одной сессии.
+func (a *fsApp) anyRunning() bool {
+	return a.runningSessionCount() > 0
+}
+
+// sessionPickItem — элемент списка /sessions с маркером выполняющейся сессии.
+func (a *fsApp) sessionPickItem(s storage.Session) selectItem {
+	it := sessionItem(a.rt.Storage, s)
+	if a.isRunningSession(s.ID) {
+		it.Label = a.tr("tui.sessions.runningLabel", it.Label)
+		desc := strings.TrimSpace(it.Desc)
+		if desc != "" {
+			desc += " · "
+		}
+		it.Desc = desc + a.tr("tui.sessions.runningDesc")
+	}
+	return it
+}
+
+// detachActiveRun сохраняет живое состояние активной сессии в runs (если идёт
+// ход или есть очередь) и сбрасывает активные поля хода перед переключением.
+func (a *fsApp) detachActiveRun() {
+	sid := a.sessionID()
+	if a.running || a.runQueue != nil || len(a.pendingQueue) > 0 {
+		a.ensureRuns()
+		a.runs[sid] = &sessionRuntime{
+			blocks:    a.blocks,
+			streamIdx: a.streamIdx,
+			running:   a.running,
+			cancel:    a.cancel,
+			cancelled: a.cancelled,
+			queue:     a.runQueue,
+			pending:   a.pendingQueue,
+			autoTitle: a.autoTitle,
+		}
+	} else if sid != "" {
+		delete(a.runs, sid)
+	}
+	a.running = false
+	a.cancel = nil
+	a.cancelled = false
+	a.runQueue = nil
+	a.pendingQueue = nil
+	a.streamIdx = 0
+}
+
+// attachSessionState загружает в активное представление живое состояние
+// фоновой сессии (если есть) или перестраивает транскрипт из хранилища.
+func (a *fsApp) attachSessionState(sid string) {
+	if rt := a.runs[sid]; rt != nil {
+		delete(a.runs, sid)
+		a.clearTranscript()
+		a.blocks = rt.blocks
+		a.streamIdx = rt.streamIdx
+		a.running = rt.running
+		a.cancel = rt.cancel
+		a.cancelled = rt.cancelled
+		a.runQueue = rt.queue
+		a.pendingQueue = rt.pending
+		a.autoTitle = rt.autoTitle
+		a.scr.Invalidate()
+		return
+	}
+	a.running = false
+	a.cancel = nil
+	a.cancelled = false
+	a.runQueue = nil
+	a.pendingQueue = nil
+	a.streamIdx = 0
+	a.loadSessionTranscript(sid)
+}
+
+// switchToSession переключает активное представление на существующую сессию,
+// сохраняя фоновые ходы предыдущей и не останавливая их.
+func (a *fsApp) switchToSession(found *storage.Session, autoTitle bool) {
+	if found == nil {
+		return
+	}
+	a.detachActiveRun()
+	a.current = found
+	a.autoTitle = autoTitle
+	a.attachSessionState(found.ID)
+}
+
+// handleSessionEvent маршрутизирует событие активной сессии в её представление,
+// фоновой — в её runtime (без влияния на активный экран/статус).
+func (a *fsApp) handleSessionEvent(sev sessionEvent) {
+	if sev.sid == a.sessionID() {
+		idx := a.applyAgentEvent(&a.blocks, &a.streamIdx, a.cancelled, sev.ev)
+		if idx >= 0 {
+			a.invalidateFrom(idx)
+		}
+		return
+	}
+	rt := a.runs[sev.sid]
+	if rt == nil {
+		return
+	}
+	a.applyAgentEvent(&rt.blocks, &rt.streamIdx, rt.cancelled, sev.ev)
+}
+
+// handleEvent — обёртка для тестов/старых вызовов: событие активной сессии.
+func (a *fsApp) handleEvent(ev agent.AgentEvent) {
+	a.handleSessionEvent(sessionEvent{sid: a.sessionID(), ev: ev})
+}
+
+// applyAgentEvent применяет событие агента к срезу блоков сессии; возвращает
+// индекс изменённого потокового блока (-1 — не требуется сброс кэша строк).
+func (a *fsApp) applyAgentEvent(blocks *[]block, streamIdx *int, cancelled bool, ev agent.AgentEvent) int {
+	inv := -1
+	if ev.Type != agent.EventAssistantDelta && ev.Type != agent.EventAssistantText {
+		// Потоковый блок не должен «залипать» до следующего шага LLM.
+		*streamIdx = 0
+	}
+	switch ev.Type {
+	case agent.EventAssistantDelta:
+		if *streamIdx == 0 {
+			*blocks = append(*blocks, block{kind: blockAssistant, role: ev.Role})
+			*streamIdx = len(*blocks)
+		}
+		idx := *streamIdx - 1
+		(*blocks)[idx].text += ev.Text
+		inv = idx
+	case agent.EventAssistantText:
+		if *streamIdx != 0 {
+			// Финал заменяет накопленные дельты (там уже отредактированные секреты).
+			idx := *streamIdx - 1
+			(*blocks)[idx].role = ev.Role
+			(*blocks)[idx].text = ev.Text
+			*streamIdx = 0
+			return idx
+		}
+		*blocks = append(*blocks, block{kind: blockAssistant, role: ev.Role, text: ev.Text})
+	case agent.EventToolStart:
+		*blocks = append(*blocks, block{kind: blockToolStart, name: ev.Name, args: toolArgsText(ev.Arguments, a.lang)})
+	case agent.EventToolResult:
+		*blocks = append(*blocks, block{kind: blockToolResult, text: toolResultText(ev.Result, a.lang)})
+	case agent.EventError:
+		// Ошибку отменённого хода не показываем: вместо неё — сообщение об отмене.
+		if cancelled && isCancelMessage(ev.Message) {
+			return inv
+		}
+		*blocks = append(*blocks, block{kind: blockEvent, ev: ev})
+	default:
+		*blocks = append(*blocks, block{kind: blockEvent, ev: ev})
+	}
+	return inv
+}
+
+// hasUserBlockIn сообщает, есть ли в срезе блоков блок пользователя с этим текстом.
+func hasUserBlockIn(blocks []block, text string) bool {
+	for i := len(blocks) - 1; i >= 0; i-- {
+		if blocks[i].kind == blockUser && blocks[i].text == text {
+			return true
+		}
+	}
+	return false
+}
+
+// appendErrorBlock добавляет блок ошибки в срез блоков (активной или фоновой сессии).
+func (a *fsApp) appendErrorBlock(blocks *[]block, err error) {
+	*blocks = append(*blocks, block{kind: blockError, text: a.tr("tui.error", security.MaskURLs(security.Redact(err.Error())))})
+}
+
+// launchAgentTurn запускает горутину хода агента для сессии sid; состояние хода
+// выставляется через st (поля активной сессии или фонового runtime).
+func (a *fsApp) launchAgentTurn(sid string, prep *app.Prepared, runRole agent.RoleName, images []llm.Image, st runState) error {
+	sawErr := false
+	emit := func(ev agent.AgentEvent) {
+		if ev.Type == agent.EventError && (ev.Role == "" || ev.Role == runRole) {
+			sawErr = true
+		}
+		select {
+		case a.events <- sessionEvent{sid: sid, ev: ev}:
+		case <-a.quitCh:
+		}
+	}
+	system, err := a.rt.NewAgentSystem(emit)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	*st.cancel = cancel
+	*st.running = true
+	*st.cancelled = false
+	queue := agent.NewMessageQueue()
+	*st.queue = queue
+	input := prep.Input
+	go func() {
+		outcome, runErr := system.Run(ctx, runRole, input, agent.RunOptions{SessionID: sid, Queue: queue, Images: images})
+		res := turnResult{outcome: outcome, err: runErr, sawErr: sawErr}
+		select {
+		case a.done <- sessionDone{sid: sid, res: res}:
+		case <-a.quitCh:
+		}
+	}()
+	return nil
+}
+
+// startBackgroundTurn запускает очередной/фоновый ход сессии sid, не делая её
+// активной: события и итог идут в runtime этой сессии.
+func (a *fsApp) startBackgroundTurn(sid, text string, showUser bool, images []llm.Image, imageNames []string) bool {
+	rt := a.runtimeFor(sid)
+	if showUser {
+		display := text
+		for _, name := range imageNames {
+			display += "\n" + a.tr("tui.image.block", name)
+		}
+		rt.blocks = append(rt.blocks, block{kind: blockUser, text: display})
+	}
+	hadTask := false
+	if found, err := a.rt.Storage.GetSession(sid); err == nil && found != nil {
+		hadTask = strings.TrimSpace(found.TaskID) != ""
+	}
+	prep, err := a.rt.PrepareRun(sid, text, "manual", "", "", nil)
+	if err != nil {
+		a.appendErrorBlock(&rt.blocks, err)
+		return false
+	}
+	if rt.autoTitle {
+		if !hadTask && prep.Task != nil {
+			if title := strings.TrimSpace(prep.Task.Title); title != "" {
+				if renameErr := a.rt.Storage.RenameSession(sid, title); renameErr != nil {
+					a.appendErrorBlock(&rt.blocks, renameErr)
+				}
+			}
+		}
+		rt.autoTitle = false
+	}
+	runRole := agent.RoleName(a.rt.Primary)
+	if prep.Session != nil && prep.Session.Role != "" {
+		runRole = agent.RoleName(prep.Session.Role)
+	}
+	if err := a.launchAgentTurn(sid, prep, runRole, images, rt.state()); err != nil {
+		a.appendErrorBlock(&rt.blocks, err)
+		return false
+	}
+	return true
+}
+
+// finishSessionTurn завершает ход/операцию сессии: активную — в её
+// представлении/статусе, фоновую — только в её runtime (активный экран,
+// статус и trial-предложение не затрагиваются).
+func (a *fsApp) finishSessionTurn(sd sessionDone) {
+	sid := sd.sid
+	active := sid == a.sessionID()
+	var st runState
+	if active {
+		st = a.activeRunState()
+	} else {
+		rt := a.runs[sid]
+		if rt == nil {
+			return
+		}
+		st = rt.state()
+	}
+	res := sd.res
+	if *st.cancel != nil {
+		(*st.cancel)()
+		*st.cancel = nil
+	}
+	*st.running = false
+	*st.streamIdx = 0
+	queue := *st.queue
+	*st.queue = nil
+	cancelled := *st.cancelled
+	if res.shell != nil {
+		a.finishShellFor(sid, active, st, res.shell)
+	} else if res.update != nil {
+		a.finishUpdateFor(active, cancelled, st, res.update)
+	} else if res.branchSwitch != nil {
+		a.finishBranchSwitchFor(active, cancelled, st, res.branchSwitch)
+	} else if res.compact != nil {
+		*st.blocks = append(*st.blocks, block{kind: blockPlain, text: a.tr("tui.compact.done",
+			res.compact.TokensBefore, res.compact.TokensAfter,
+			res.compact.KeptMessages, res.compact.RemovedMessages)})
+	} else {
+		switch {
+		case cancelled && (res.err == nil || errors.Is(res.err, context.Canceled)):
+			// Отмена по Esc/Ctrl+C — штатная ситуация, а не ошибка.
+			*st.blocks = append(*st.blocks, block{kind: blockPlain, text: a.tr("tui.status.turnCancelled")})
+		case res.err != nil && !res.sawErr:
+			a.appendErrorBlock(st.blocks, res.err)
+		}
+	}
+	if res.outcome != nil && sid != "" {
+		if stats, err := a.rt.Storage.UsageStats(sid); err == nil {
+			if summary := FormatUsageSummary(stats, a.lang); summary != "" {
+				*st.blocks = append(*st.blocks, block{kind: blockUsage, text: summary})
+			}
+		}
+	}
+	if active && a.status != "" && (a.status == a.tr("tui.status.turnCancelled") || a.status == a.tr("tui.fs.busy")) {
+		// статус отмены уже показан в транскрипте; «идёт ход» после завершения не нужен
+		a.status = ""
+	}
+	// Сообщения, не успевшие попасть в завершившийся ход, не теряются: они становятся
+	// следующими ходами этой сессии. Блоки пользователя для них уже показаны
+	// (добавляем только недостающие).
+	if queue != nil {
+		leftover := make([]string, 0, len(*st.pending))
+		for _, msg := range queue.Drain() {
+			if strings.TrimSpace(msg) == "" {
+				continue
+			}
+			if !hasUserBlockIn(*st.blocks, msg) {
+				*st.blocks = append(*st.blocks, block{kind: blockUser, text: msg})
+			}
+			leftover = append(leftover, msg)
+		}
+		if len(leftover) > 0 {
+			*st.pending = append(leftover, (*st.pending)...)
+		}
+	}
+	// Запускаем очередь сессии по одному: если очередной ход не стартовал (ошибка
+	// уже показана в блоках сессии), пробуем следующий — каждый шаг снимает элемент.
+	for !a.quit && len(*st.pending) > 0 {
+		next := (*st.pending)[0]
+		*st.pending = (*st.pending)[1:]
+		if active {
+			if len(*st.pending) > 0 {
+				a.status = a.tr("tui.queue.queued", len(*st.pending))
+			} else {
+				a.status = ""
+			}
+		}
+		started := false
+		if active {
+			started = a.startTurnWith(next, false, nil, nil)
+		} else {
+			started = a.startBackgroundTurn(sid, next, false, nil, nil)
+		}
+		if started {
+			break
+		}
+	}
+	if active {
+		a.maybeOfferTrialRestart()
+	}
+}
+
+// finishTurn — обёртка для тестов/старых вызовов: завершение хода активной сессии.
+func (a *fsApp) finishTurn(res turnResult) {
+	a.finishSessionTurn(sessionDone{sid: a.sessionID(), res: res})
+}
+
+// purgeDeletedRuns отменяет и удаляет фоновые runtime сессий, которых больше
+// нет в хранилище (например, после каскадного удаления).
+func (a *fsApp) purgeDeletedRuns() {
+	for id, rt := range a.runs {
+		found, err := a.rt.Storage.GetSession(id)
+		if err != nil || found != nil {
+			continue
+		}
+		if rt.running && rt.cancel != nil {
+			rt.cancelled = true
+			rt.cancel()
+		}
+		delete(a.runs, id)
+	}
+}
+
+// dropActiveRunForDeleted отменяет активный ход удалённой сессии и сбрасывает
+// поля активного хода, чтобы detachActiveRun не сохранил её runtime в runs.
+func (a *fsApp) dropActiveRunForDeleted() {
+	if a.running && a.cancel != nil {
+		a.cancelled = true
+		a.cancel()
+	}
+	a.running = false
+	a.cancel = nil
+	a.cancelled = false
+	a.runQueue = nil
+	a.pendingQueue = nil
+}
+
+// cancelAllTurns отменяет ходы/операции всех сессий (выход из TUI).
+func (a *fsApp) cancelAllTurns() {
+	if a.running {
+		a.cancelled = true
+		if a.cancel != nil {
+			a.cancel()
+		}
+	}
+	for _, rt := range a.runs {
+		if rt.running {
+			rt.cancelled = true
+			if rt.cancel != nil {
+				rt.cancel()
+			}
+		}
+	}
+}

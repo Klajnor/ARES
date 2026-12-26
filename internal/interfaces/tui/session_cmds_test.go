@@ -44,9 +44,10 @@ func newSessionFSApp(t *testing.T, explicit bool) (*fsApp, string) {
 		tr:        func(key string, args ...any) string { return i18n.T("en", key, args...) },
 		sg:        NewSuggest(),
 		queueMode: "queue",
+		runs:      make(map[string]*sessionRuntime),
 		keys:      make(chan keyMsg, 64),
-		events:    make(chan agent.AgentEvent, 1024),
-		done:      make(chan turnResult, 4),
+		events:    make(chan sessionEvent, 1024),
+		done:      make(chan sessionDone, 4),
 		quitCh:    make(chan struct{}),
 	}
 	a.ed = NewEditor(th)

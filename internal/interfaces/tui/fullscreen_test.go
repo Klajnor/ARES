@@ -924,9 +924,10 @@ func newTestFSApp(t *testing.T, root, ws string, env map[string]string, llmFake 
 		queueMode: config.NormalizeQueueMode(rt.Config.QueueMode),
 		nowFn:     time.Now,
 		startedAt: time.Now(),
+		runs:      make(map[string]*sessionRuntime),
 		keys:      make(chan keyMsg, 64),
-		events:    make(chan agent.AgentEvent, 1024),
-		done:      make(chan turnResult, 4),
+		events:    make(chan sessionEvent, 1024),
+		done:      make(chan sessionDone, 4),
 		quitCh:    make(chan struct{}),
 	}
 	a.ed = NewEditor(th)
@@ -937,9 +938,9 @@ func newTestFSApp(t *testing.T, root, ws string, env map[string]string, llmFake 
 func awaitTurnDone(t *testing.T, a *fsApp) turnResult {
 	t.Helper()
 	select {
-	case res := <-a.done:
+	case sd := <-a.done:
 		a.flushEvents()
-		return res
+		return sd.res
 	case <-time.After(5 * time.Second):
 		t.Fatal("ход не завершился")
 		return turnResult{}
