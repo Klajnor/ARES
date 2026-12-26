@@ -76,10 +76,10 @@ is not).
   merge (no silent rollback). Default no push/merge without user consent.
 - After a merge, rebuild the production binary with `scripts/build.ps1` as requested; version = annotated
   tag `v0.0.0.N` on `main` (current line started at `v0.0.0.1`).
-- Trial accept/rework/cleanup and smooth restart: `self_trial` `build`/`start` records the tool's
-  `SessionID`; trial state fields `session_id`, `accepted_at`, `reworked_at`, phases
-  `none|built|running|failed|rolled_back|accepted|reworked` shown by `trial.Format`/status. Core Go APIs
-  (CLI `ares trial` still only `status|build|start|rollback`): `trial.Accept(ctx, rootDir)` (idempotent for
+- Trial accept/rework/cleanup and smooth restart: `self_trial` `build`/`start` records `SessionID`;
+  trial state fields `session_id`, `accepted_at`, `reworked_at`, phases
+  `none|built|running|failed|rolled_back|accepted|reworked` (`trial.Format`; CLI `ares trial`:
+  `status|build|start|rollback` only). Core APIs: `trial.Accept(ctx, rootDir)` (idempotent for
   `accepted`; requires `built`/`running`; empty/main/master branch → note `no_branch`, git skipped, production
   still rebuilt; else requires git repo + main/master + clean tree, `git checkout main`, push branch to
   `origin` if remote before merge, `git merge --no-ff -m "merge: evolution branch <branch>" <branch>`, push
@@ -90,19 +90,18 @@ is not).
   binary only if not running from it and recorded PID not alive, else note `trial_kept`; phase `reworked`);
   `trial.Cleanup(rootDir)` at production TUI startup (removes trial binary/state only for finished phases
   `accepted`/`reworked`/`rolled_back`/`failed`, not when running from trial exe, live PID or active
-  `built`/`running`). Smooth restart: `internal/restart` `Request`/`Launch` (Windows child in same console
-  with inherited stdio/dir/env; Unix `syscall.Exec` in-place); TUI `RequestRestart`/`ConsumeRestart`; CLI
+  `built`/`running`). Smooth restart: `internal/restart` `Request`/`Launch` (Windows child same console,
+  inherited stdio/dir/env; Unix `syscall.Exec`); TUI `RequestRestart`/`ConsumeRestart`; CLI
   `runTUI` runs `startupCleanup` before TUI and launches a pending restart after TUI exits (error →
   `cli.error.restart`, exit 1). `ARES_OPEN_SESSION=<session id>`: TUI startup (fullscreen/line) opens that
   session if it exists and is primary-capable (`IsPrimaryRole`; transcript loaded, no extra empty session,
-  `autoTitle=false`); invalid/foreign/subagent id falls back silently. TUI trial UI (`trial_ui.go`): in a
-  trial build phase `built`/`running`, startup choice (fullscreen modal select "Trial build (vX, branch Y)"
-  / line prompt `[1] accept [2] test [3] rework`, Esc/empty = Test; deferred while `--resume` picker/update
-  dialog open) — Accept → `trial.Accept` + smooth restart into production with current session; Test stays
-  in trial + hint; Rework → `trial.Rework` + smooth restart into production with evolution session (state
-  `session_id`, fallback current); errors stay and line prompt is not re-opened. In production TUI after a
-  turn, a new trial build (`phase built`, `BuiltAt` after TUI start, not offered yet) offers restart into
-  trial with current session (fullscreen confirm, No/Esc remembered; line one-time notice, no prompt).
+  `autoTitle=false`); invalid/foreign/subagent id falls back silently. Trial UI (`trial_ui.go`): phase
+  `built`/`running` startup choice (fullscreen modal select "Trial build (vX, branch Y)"/line `[1] accept
+  [2] test [3] rework`, Esc/empty = Test; deferred only by an open dialog) — Accept → `trial.Accept` +
+  restart into production (current session); Test → hint; Rework → `trial.Rework` + restart into
+  production (state `session_id`, fallback current); errors stay, line prompt not re-opened. Production
+  after a turn: new trial build (`phase built`, `BuiltAt` after TUI start, not offered yet) offers
+  restart into trial with current session (fullscreen confirm, No/Esc remembered; line one-time notice).
   `/evolution`: release → new "ARES evolution" primary session (clear transcript, switch, autoTitle false);
   trial → open recorded evolution session (primary-capable only) else error `tui.evolution.noSession`,
   no new session; busy while a turn runs.
@@ -240,21 +239,34 @@ is not).
   `? M waiting`/`? M в ожидании`; `/sessions` picker `● ` running or `? ` waiting marker (waiting wins;
   `running`/`выполняется`, `waiting for answer`/`ждёт ответа`); Esc/Ctrl+C cancel active only; `/quit`
   (idle active), Ctrl+D/EOF cancel all; post-turn trial offer only for the active turn; line mode is
-  sequential; Alt+S switcher and Ctrl+F filters are next stages.
+  sequential.
 - Agent questions (`ask_user`; `ToolContext.AskUser`/`RunOptions.AskUser`; primary agents only
   `orchestrator_smart`/`orchestrator`/`build`/`plan`, not `worker`/`reviewer`/`worker-very-smart`;
-  sequential; required `question`, empty → error): fullscreen TUI sets the callback per turn (`question.go`);
-  line mode/run/RPC/web/subagents pass nil → localized error "no interactive user is available in this run;
-  ask the question in your final reply instead"; trimmed answer is the tool result in the same turn; one
-  turn may call `ask_user` repeatedly (answer channel lives for the whole turn, cleared on
-  finish/cancel/quit). Fullscreen: question block `? Agent asks: …`, active status hint, best-effort bell,
-  footer badge and `/sessions` `? ` marker; while awaiting an answer only `/sessions` executes (switch keeps
-  the question in the waiting runtime), all other builtins (`/help`, `/agent`, `/evolution`, `/session`
-  compact, `/tree`, `/model`, `/thinking`, `/settings`, `/quit`, …) show busy and keep the question active;
+  sequential; required `question`, empty → error): fullscreen TUI sets callback per turn (`question.go`);
+  nil (line mode/run/RPC/web/subagents) → localized "no interactive user" error (ask in final reply);
+  trimmed answer is the tool result in the same turn; a turn may call `ask_user` repeatedly (answer
+  channel lives for the whole turn, cleared on finish/cancel/quit). Fullscreen: question block `? Agent
+  asks: …`, active status hint, best-effort bell, footer badge and `/sessions` `? ` marker; while awaiting
+  an answer only `/sessions` executes (switch keeps the question in the waiting runtime), all other
+  builtins (`/help`, `/agent`, `/evolution`, `/session` compact, `/tree`, `/model`, `/thinking`,
+  `/settings`, `/quit`, …) show busy, question stays active;
   any other non-empty non-builtin input (`!`/templates/non-builtin `/...` literal) is the answer, bypassing
   queue/steer (no new turn); question state kept per session runtime across switches; background waiting
   sessions wait for a switch/answer; Esc/Ctrl+C cancel active only; Ctrl+D/EOF (and `/quit` when the
   active session is idle) unblock callbacks.
+- Session switcher (`Alt+S`, fullscreen, `switcher.go`; ignored in dialogs; works while a turn runs or
+  awaits an `ask_user` answer): primary-capable sessions ordered waiting (`? `) → running (`● `) → rest,
+  within groups `UpdatedAt` desc (tie id), current marked `current`/«текущая»; scope default = current
+  project (shared name, case-insensitive) else folder (effective workspaces or `rt.Workspace` fallback,
+  equal/nested/containing; no roots → all, title still folder); titles
+  `Sessions — current project/current folder/all` (RU «Сессии — текущий проект/текущая папка/все»); hint
+  `Enter — switch · Ctrl+F — scope · type — search · Esc — close`; `Ctrl+F` toggles scope current ↔
+  all (rebuilds items/statuses, clears filter, selects current if present else first; current is only
+  in current scope when it matches, always in all); Enter switches (background
+  turns/questions preserved); Esc closes. `Ctrl+F` in any other `selectDialog` clears filter, enters
+  search mode (`tui.dlg.hint.search`: type filters, Enter selects, Esc closes, Ctrl+U clears).
+  `/sessions` picker and `<id>` suggestions use the same waiting → running → recent order and `? `/`● `
+  markers. Line mode has no switcher/Ctrl+F dialogs; Alt+S is in `/help` keys and the input hint.
 - Web UI is a local loopback interface without auth (default `127.0.0.1:5887`); embed-only static assets,
   security headers, 405 with `Allow`, 1 MB body limit; SSE turns, settings API, session rename/search.
   Details: [web user guide](docs/en/web.md).
