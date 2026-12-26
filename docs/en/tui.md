@@ -166,9 +166,11 @@ and tests keep the line-based mode.
   (see "Parallel sessions" below).
   `/sessions` without an argument opens a picker whose first row is `＋ New session…` (runs `/sessions
   new`: confirm with an active session, then a fresh active session); a filtered picker has no New row.
-  Rows are `id — title` with a role/updated/links description (running sessions get a `● ` label prefix and
-  a `running` description suffix), and choosing a session opens the actions menu (Use session / Rename… /
-  Delete / Cancel).
+  Rows are `id — title` with a role/updated/links description, ordered like the session switcher:
+  waiting for an answer (`? ` label prefix + `waiting for answer` suffix), then running (`● ` prefix +
+  `running` suffix), then the rest, each group by `UpdatedAt` desc (tie by id); `/sessions <id>` argument
+  suggestions share the same order and markers. Choosing a session opens the actions menu (Use session /
+  Rename… / Delete / Cancel).
 - **Parallel sessions (background turns, fullscreen)**: each session has its own runtime keyed by session
   id (blocks/streaming state, running turn or operation with its goroutine/context/cancel, message queue
   and pending queue); several sessions can run turns at the same time. Line mode stays sequential (one
@@ -199,8 +201,7 @@ and tests keep the line-based mode.
   precedence over the running marker). Ctrl+C/Esc cancel only the active turn (background turns keep
   running); `/quit` (allowed while the active session is idle; busy while the active session runs, as
   before), Ctrl+D and EOF cancel all turns when exiting. Limitations: Ctrl+C cancels the active session
-  only; an Alt+S session switcher and Ctrl+F filters are not implemented yet; `-race` is not run on
-  Windows (no cgo).
+  only; `-race` is not run on Windows (no cgo).
 - **Agent questions (`ask_user`, fullscreen)**: the `ask_user({question})` tool (string, required
   parameter; `ExecutionMode: "sequential"`) is available to primary agents that have it — built-in
   `orchestrator_smart`, `orchestrator`, `build`, `plan` (`worker`, `reviewer`, `worker-very-smart` do not
@@ -239,9 +240,44 @@ and tests keep the line-based mode.
   interactive user: `ask_user` returns the error "no interactive user is available in this run; ask the
   question in your final reply instead" (RU «в этом запуске нет интерактивного пользователя; задайте
   вопрос в финальном ответе»), and the agent continues/asks the question in its final reply. Custom
-  agents get `ask_user` only if listed in their `tools`. Limitations: no separate Alt+S session switcher
-  and Ctrl+F filters yet (next stage); the question is shown inline in the transcript (no modal
-  question dialog); line mode has no question UI.
+  agents get `ask_user` only if listed in their `tools`. Limitations: the question is shown inline in
+  the transcript (no modal question dialog); line mode has no question UI.
+- **Session switcher (`Alt+S`, fullscreen)**: `Alt+S` (decoded from `ESC s`, listed in `/help` keys and
+  both fullscreen footer hints — idle and running turn) opens the session switcher; it is ignored inside dialogs and works while the
+  active turn runs or waits for an `ask_user` answer — switching goes through the normal session switch
+  and preserves background turns and pending questions. The list shows primary-capable sessions only,
+  ordered: sessions waiting for an answer first (`? ` label, `waiting for answer` description; waiting
+  wins over running), then running non-waiting (`● `), then the rest; within each group by activity
+  descending (`UpdatedAt` desc, tie by id); the current session is marked `current` (RU «текущая») in
+  the description. Scope: by default the current project/folder of the active session — if the active
+  session has effective projects, sessions sharing any project name (case-insensitive); otherwise the
+  folder: roots = the active session's effective workspaces or the runtime workspace
+  (`--workspace`/`ARES_WORKSPACE`) as fallback, including sessions whose effective workspaces intersect
+  the roots (equal, nested or containing; case-insensitive on Windows; a sibling sharing only a name
+  prefix such as `root` vs `rootbar` is not matched); the current session is included only if it
+  matches the scope (it is always present in the "all" scope); with no projects and no roots the list
+  falls back to all sessions while the title still says current folder.
+  Titles: `Sessions — current project` / `Sessions — current folder` / `Sessions — all` (RU «Сессии —
+  текущий проект» / «Сессии — текущая папка» / «Сессии — все»); hint line `Enter — switch · Ctrl+F —
+  scope · type — search · Esc — close` (RU «Enter — выбрать · Ctrl+F — область · ввод — поиск · Esc —
+  закрыть»; the shortened RU hint fits the dialog bottom border so all four actions stay visible).
+  `Ctrl+F` inside the switcher toggles scope current ↔ all: rebuilds the items with live statuses and
+  sort order, clears the text filter, selects the current session (or the first item when the current
+  session is not in the new scope), resets the hint to the switcher hint, updates the title and keeps
+  the dialog open. Typing filters the list
+  (case-insensitive fuzzy over label and description); Backspace/Ctrl+U edit/clear; Enter switches to
+  the selected session (live runtime attached for a background session, otherwise transcript loaded;
+  background runs and pending questions are preserved); Esc closes without switching. Line mode has no
+  `Alt+S` switcher and no `Ctrl+F` dialogs. On macOS Terminal enable Option as Meta to send `Alt+S`.
+- **Dialog filter/search (`Ctrl+F`)**: `Ctrl+F` in every `selectDialog` (sessions picker, project,
+  workspace, knowledge, model, agent, agent settings, settings menus, registry managers, etc.) clears
+  the current filter and switches the dialog hint to the localized search hint `Type to filter · Enter
+  — select · Esc — close` (RU «Ввод — фильтр · Enter — выбрать · Esc — закрыть»); typing filters as
+  before (case-insensitive fuzzy over label/description); Backspace/Ctrl+U edit/clear the filter; Enter
+  selects; Esc still closes the dialog (even with a non-empty filter; Ctrl+U clears the filter). The
+  session switcher overrides `Ctrl+F` for its scope toggle. Dialog hints are drawn in the bottom border
+  and clipped to the dialog width (narrow terminals may cut the hint tail). The `/help` dialog keys line
+  also lists `Ctrl+F — search/filter in dialogs` (RU «Ctrl+F — поиск/фильтр в диалогах»).
 - **`@file` references with autocomplete**: typing `@` at the start of a word (anywhere in the text, including
   multiline input) opens a popup with files from the workspaces: the explicit runtime workspace
   (`--workspace`/`ARES_WORKSPACE`) first, then the session's effective workspaces (deduplicated; with no
@@ -288,7 +324,9 @@ and tests keep the line-based mode.
 - **Keys**: Enter send · Shift+Enter newline (Ctrl+J in terminals without enhanced input) ·
   Ctrl+Enter toggles the message-submission mode while a turn runs ("queue" / "steer"; the current mode
   and status are shown in the footer) · Shift+Tab — open the agent dialog (fullscreen; plain Tab stays
-  completion; while a turn runs shows the busy status and does nothing) · Tab complete · Esc close popup / cancel turn ·
+  completion; while a turn runs shows the busy status and does nothing) · Alt+S — open the session
+  switcher (fullscreen only; see "Session switcher" above; ignored inside dialogs) · Tab complete · Esc
+  close popup / cancel turn ·
   double Esc (two Esc within 500 ms while idle, with an empty editor and no open popup/dialog) — open the
   session tree dialog (same as `/tree`; an Esc that closed a popup or canceled a running turn resets the
   timer, an Esc inside a dialog is handled by the dialog; with a non-empty editor or while a turn runs a
@@ -339,7 +377,9 @@ and tests keep the line-based mode.
 - **Dialogs**: modal windows over the frame (centered, `min(terminal − 4, 72)` wide, at most
   `terminal − 2` rows; the rest of the frame stays visible); an open dialog captures all input. Filterable
   list: typing filters (fuzzy over label and description), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter
-  selects, Esc cancels, an "N/M" counter and a "nothing found" row for an empty result. Input: a single-line
+  selects, Esc cancels, Ctrl+F clears the filter and enters explicit search mode (hint "Type to filter ·
+  Enter — select · Esc — close"), Ctrl+U clears the filter, an "N/M" counter and a "nothing found" row
+  for an empty result. Input: a single-line
   field, typing/pasting (paste is cleaned), Backspace/Delete, arrows, Home/End, Ctrl+A/E start/end,
   Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete word, Enter accepts, Esc/Ctrl+C cancels; the masked
   mode (API key) shows only `*`. Confirmation: two
@@ -718,8 +758,9 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
 
   Without an active session the command prints a message.
 - **`/help`**: in fullscreen mode an info dialog with the command list (13 built-ins and prompt templates,
-  the `tui.help` block) and the keys section (`tui.help.keys`, the old `/hotkeys`, including `Shift+Tab` for
-  the agent dialog): dialog and input-field
+  the `tui.help` block) and the keys section (`tui.help.keys`, the old `/hotkeys`, including `Shift+Tab`
+  for the agent dialog, `Alt+S` for the session switcher and `Ctrl+F — search/filter in dialogs`):
+  dialog and input-field
   keys, the `!<command>` shell mode (`\!` sends literal text), double Esc (open the session tree dialog)
   and Ctrl+G (external editor `$VISUAL`/`$EDITOR`); in line mode the command list, templates and the keys
   text are printed.

@@ -5,6 +5,133 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-26 — Переключатель сессий `Alt+S` и поиск `Ctrl+F` в диалогах TUI
+## 2026-12-26 — `Alt+S` session switcher and `Ctrl+F` dialog search in the TUI
+
+### Русский
+- **Переключатель сессий (`Alt+S`, только полноэкранный TUI)** (`internal/interfaces/tui/switcher.go`,
+  `app.go`, `dialog.go`): `Alt+S` (декодируется из `ESC s`, указан в `tui.help.keys` и подсказке
+  `tui.fs.hint`) открывает список сессий; в диалогах игнорируется; работает, пока активный ход
+  выполняется или ждёт ответа `ask_user` (переключение через `switchToSession` сохраняет фоновые ходы и
+  ожидающие вопросы). Список: только primary-capable сессии; порядок — ожидающие ответа первыми (`? ` +
+  «ждёт ответа»; ожидание важнее выполнения), затем выполняющиеся без ожидания (`● `), затем остальные;
+  внутри групп по `UpdatedAt` desc (при равенстве — id); текущая сессия помечена «текущая» (EN
+  `current`) в описании. Область по умолчанию — текущий проект/папка активной сессии: при наличии
+  эффективных проектов — сессии с любым общим именем проекта (без учёта регистра); иначе папка: корни =
+  эффективные workspace активной сессии или `rt.Workspace` как фолбэк, включаются сессии с
+  пересекающимися workspace (совпадение/вложенность/родитель; на Windows без учёта регистра); текущая
+  сессия входит в список, только если попадает в область (в «все» — всегда); без проектов и корней
+  список падает на все сессии при заголовке «текущая папка».
+  Заголовки: «Сессии — текущий проект» / «Сессии — текущая папка» / «Сессии — все» (EN `Sessions —
+  current project` / `Sessions — current folder` / `Sessions — all`); подсказка «Enter — выбрать ·
+  Ctrl+F — область · ввод — поиск · Esc — закрыть» (EN `Enter — switch · Ctrl+F — scope · type —
+  search · Esc — close`; RU-подсказка сокращена и помещается в нижнюю рамку диалога). `Ctrl+F` в переключателе переключает область текущая ↔ все: перестраивает
+  элементы с живыми статусами и сортировкой, очищает текстовый фильтр, выбирает текущую сессию (или
+  первый элемент), обновляет заголовок/подсказку, диалог остаётся открытым. Ввод фильтрует список
+  (fuzzy без учёта регистра), Backspace/Ctrl+U правят/очищают, Enter переключает на выбранную сессию
+  (живой runtime фоновой сессии или транскрипт; фоновые ходы и вопросы сохраняются), Esc закрывает. В
+  построчном режиме переключателя `Alt+S` и диалогов `Ctrl+F` нет.
+- **Поиск в диалогах (`Ctrl+F`)**: в любом `selectDialog` (пикер `/sessions`, проекты, воркспейсы,
+  знания, модели, агент, настройки агентов, меню настроек, менеджеры реестров и т.д.) `Ctrl+F` очищает
+  текущий фильтр и меняет подсказку диалога на локализованную подсказку поиска «Ввод — фильтр · Enter —
+  выбрать · Esc — закрыть» (EN `Type to filter · Enter — select · Esc — close`; ключ
+  `tui.dlg.hint.search`); ввод фильтрует как раньше (fuzzy без учёта регистра по метке/описанию),
+  Backspace/Ctrl+U правят/очищают, Enter выбирает, Esc по-прежнему закрывает диалог (даже с непустым
+  фильтром; Ctrl+U очищает). Переключатель сессий перехватывает `Ctrl+F` для переключения области.
+- **`/sessions` и подсказки**: пикер `/sessions` и подсказки аргумента `/sessions <id>` используют тот же
+  порядок (`orderSessionsForPicker`: ожидающие → выполняющиеся → недавние по `UpdatedAt` desc) и маркеры
+  `? `/`● ` (`sessionPickItem`); фильтры `--workspace/--project/--task` не меняются.
+- **i18n и подсказки**: ключи `tui.dlg.hint.search`, `tui.sessions.currentDesc`,
+  `tui.switcher.title.{project,folder,all}`, `tui.switcher.hint` (EN/RU); `tui.fs.hint` и `tui.help.keys`
+  перечисляют `Alt+S` (переключатель сессий).
+- **Тесты**: новый `internal/interfaces/tui/session_switcher_test.go` — `TestSessionSwitcherAltSOpens`
+  (подтесты `idle and esc`, `while turn running`, `while awaiting question`, `raw fullscreen input`),
+  `TestSessionSwitcherOrderingAndMarkers`, `TestSessionSwitcherScopeProjectFolderFallback` (`project`,
+  `folder nested and containing`, `rt workspace fallback`, `no roots falls back to all`),
+  `TestSessionSwitcherCtrlFScopeToggle`, `TestSessionSwitcherCtrlFFallbackFirstItem`,
+  `TestSessionSwitcherTypingFilter`, `TestSessionSwitcherSelectWaitingAndRunning` (`waiting`, `running
+  live runtime`), `TestSelectDialogCtrlFSearchMode`, `TestCtrlFInAppSelectDialogs`,
+  `TestSessionsPickerOrderingAndSuggestions`, `TestSwitcherHelpAndRussian`; обновлены тесты пикера
+  `/sessions` (порядок/маркеры).
+- **Документация**: `docs/en|ru/tui.md` (разделы «Переключатель сессий (`Alt+S`)», «Фильтр/поиск в
+  диалогах (`Ctrl+F`)», клавиши, диалоги, `/sessions`, `/help`), `docs/en/architecture.md`,
+  `docs/en/testing.md`, `readme.md`, `AGENTS.md`.
+- **Пост-ревью**: область переключателя строгая — текущая сессия не добавляется принудительно в
+  «текущий проект/папку» (входит, только если совпадает; в «все» есть всегда), после `Ctrl+F` при
+  отсутствии текущей выбирается первый элемент; RU-подсказка `tui.switcher.hint` сокращена до «Enter — выбрать · Ctrl+F — область ·
+  ввод — поиск · Esc — закрыть» и полностью помещается в нижнюю рамку диалога (все четыре действия
+  видны); `Alt+S` добавлен в подсказку идущего хода `tui.fs.hintRunning` (EN/RU); поле `searchMode`
+  удалено — `Ctrl+F` просто очищает фильтр и меняет подсказку на `tui.dlg.hint.search` (тесты
+  проверяют подсказку/поведение); в строку клавиш диалогов `tui.help.keys` добавлено `Ctrl+F —
+  search/filter in dialogs` / «Ctrl+F — поиск/фильтр в диалогах»; новые проверки — рендер нижней
+  рамки переключателя (RU/EN, ширина 72), `hintRunning` с `Alt+S`, подтесты области (`windows paths
+  case-insensitive`, ложный префикс `root`/`rootbar`, регистронезависимое имя проекта), тест
+  `TestSessionSwitcherCtrlFFallbackFirstItem` (выбор первого элемента, если текущей сессии нет в
+  области); доки синхронизированы.
+
+### English
+- **Session switcher (`Alt+S`, fullscreen only)** (`internal/interfaces/tui/switcher.go`, `app.go`,
+  `dialog.go`): `Alt+S` (decoded from `ESC s`, listed in `tui.help.keys` and `tui.fs.hint`) opens the
+  session list; ignored inside dialogs; works while the active turn runs or waits for an `ask_user`
+  answer (switching via `switchToSession` preserves background turns and pending questions). The list
+  shows primary-capable sessions only; order: waiting for an answer first (`? ` + `waiting for answer`;
+  waiting wins over running), then running non-waiting (`● `), then the rest; within groups `UpdatedAt`
+  desc (tie id); the current session is marked `current` (RU «текущая») in the description. Default
+  scope = the active session's current project/folder: with effective projects — sessions sharing any
+  project name (case-insensitive); otherwise folder: roots = the active session's effective workspaces
+  or `rt.Workspace` as fallback, including sessions with intersecting workspaces (equal/nested/
+  containing; case-insensitive on Windows); the current session is included only if it matches the
+  scope (always present in "all"); with no projects and no roots the list falls back to all sessions
+  while the title says current folder. Titles: `Sessions —
+  current project` / `Sessions — current folder` / `Sessions — all` (RU «Сессии — текущий проект» /
+  «Сессии — текущая папка» / «Сессии — все»); hint `Enter — switch · Ctrl+F — scope · type — search ·
+  Esc — close` (RU «Enter — выбрать · Ctrl+F — область · ввод — поиск · Esc — закрыть»; fits the
+dialog bottom border). `Ctrl+F`
+  inside the switcher toggles scope current ↔ all: rebuilds items with live statuses/sort, clears the
+  text filter, selects the current session (or the first item), updates title/hint, keeps the dialog
+  open. Typing filters the list (case-insensitive fuzzy); Backspace/Ctrl+U edit/clear; Enter switches to
+  the selected session (live background runtime or transcript; background runs/pending questions
+  preserved); Esc closes. Line mode has no `Alt+S` switcher and no `Ctrl+F` dialogs.
+- **Dialog search (`Ctrl+F`)**: in every `selectDialog` (`/sessions` picker, projects, workspaces,
+  knowledge, models, agent, agent settings, settings menus, registry managers, etc.) `Ctrl+F` clears
+  the current filter and switches the dialog hint to the localized search hint `Type to filter · Enter
+  — select · Esc — close` (RU «Ввод — фильтр · Enter — выбрать · Esc — закрыть»; key
+  `tui.dlg.hint.search`); typing filters as before (case-insensitive fuzzy over label/description),
+  Backspace/Ctrl+U edit/clear, Enter selects, Esc still closes the dialog (even with a non-empty filter;
+  Ctrl+U clears). The session switcher overrides `Ctrl+F` for its scope toggle.
+- **`/sessions` and suggestions**: the `/sessions` picker and `/sessions <id>` argument suggestions use
+  the same order (`orderSessionsForPicker`: waiting → running → recent by `UpdatedAt` desc) and `? `/`● `
+  markers (`sessionPickItem`); `--workspace/--project/--task` filters are unchanged.
+- **i18n and hints**: keys `tui.dlg.hint.search`, `tui.sessions.currentDesc`,
+  `tui.switcher.title.{project,folder,all}`, `tui.switcher.hint` (EN/RU); `tui.fs.hint` and
+  `tui.help.keys` list `Alt+S` (session switcher).
+- **Tests**: new `internal/interfaces/tui/session_switcher_test.go` — `TestSessionSwitcherAltSOpens`
+  (subtests `idle and esc`, `while turn running`, `while awaiting question`, `raw fullscreen input`),
+  `TestSessionSwitcherOrderingAndMarkers`, `TestSessionSwitcherScopeProjectFolderFallback` (`project`,
+  `folder nested and containing`, `rt workspace fallback`, `no roots falls back to all`),
+  `TestSessionSwitcherCtrlFScopeToggle`, `TestSessionSwitcherCtrlFFallbackFirstItem`,
+  `TestSessionSwitcherTypingFilter`, `TestSessionSwitcherSelectWaitingAndRunning` (`waiting`, `running
+  live runtime`), `TestSelectDialogCtrlFSearchMode`, `TestCtrlFInAppSelectDialogs`,
+  `TestSessionsPickerOrderingAndSuggestions`, `TestSwitcherHelpAndRussian`; updated `/sessions` picker
+  tests (order/markers).
+- **Docs**: `docs/en|ru/tui.md` ("Session switcher (`Alt+S`)", "Dialog filter/search (`Ctrl+F`)"
+  sections, keys, dialogs, `/sessions`, `/help`), `docs/en/architecture.md`, `docs/en/testing.md`,
+  `readme.md`, `AGENTS.md`.
+- **Post-review**: the switcher scope is strict — the current session is not force-included in the
+  current project/folder (it appears only if it matches; always present in "all"), and after `Ctrl+F`
+  the first item is selected when the current session is absent; the RU `tui.switcher.hint` was
+  shortened to «Enter — выбрать · Ctrl+F — область ·
+  ввод — поиск · Esc — закрыть» and fits the dialog bottom border (all four actions visible); `Alt+S`
+  was added to the running-turn hint `tui.fs.hintRunning` (EN/RU); the `searchMode` field was removed —
+  `Ctrl+F` simply clears the filter and switches the hint to `tui.dlg.hint.search` (tests assert
+  hint/behavior); the help keys dialog line now includes `Ctrl+F — search/filter in dialogs` / «Ctrl+F —
+  поиск/фильтр в диалогах»; new checks — switcher bottom-border rendering (RU/EN, width 72),
+  `hintRunning` with `Alt+S`, scope subtests (`windows paths case-insensitive`, false prefix
+  `root`/`rootbar`, case-insensitive project name), `TestSessionSwitcherCtrlFFallbackFirstItem` (first
+  item selected when the current session is absent from the scope); docs synced.
+
+---
+
 ## 2026-12-26 — Инструмент `ask_user`: вопросы агента пользователю в TUI, ожидание ответа и уведомления
 ## 2026-12-26 — `ask_user` tool: agent questions to the user in the TUI, waiting and notifications
 

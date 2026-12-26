@@ -937,6 +937,32 @@ call — no answer, no continuation), `TestAskUserRussian` (RU block
 `? Агент спрашивает: …`, hint, badges `● 1 в работе` + `? 1 в ожидании`, picker `ждёт ответа`, answer
 `да`), `TestAskUserLineModeNoInteractive` (line-mode run: the `no interactive user` tool error reaches
 the LLM/final reply, exit 0, >= 2 LLM calls).
+TUI session switcher and dialog search (`internal/interfaces/tui/session_switcher_test.go`; helpers
+`switcherSession`/`linkToWorkspace`/`altS`/`ctrlF`): `TestSessionSwitcherAltSOpens` (subtests `idle and
+esc`: title "Sessions — current folder", hint `tui.switcher.hint`, Alt+S inside a dialog ignored, Esc
+closes; `while turn running`; `while awaiting question` keeps `qAwaiting`/`answerCh`; `raw fullscreen
+input` `\x1bs` shows the dialog with the Ctrl+F hint and exits via Esc + `/quit`),
+`TestSessionSwitcherOrderingAndMarkers` (waiting → running → rest, `UpdatedAt` desc within groups, `? ` +
+`waiting for answer`, `● ` + `running`, `current` desc on the active session only),
+`TestSessionSwitcherScopeProjectFolderFallback` (subtests `project`: shared project name (current +
+matching + case-insensitive legacy name), case-insensitive project name; `folder nested and containing`:
+sub/parent dirs intersect, false name prefix `root`/`rootbar` sibling excluded; `windows paths
+case-insensitive` (skipped off Windows); `rt workspace fallback`: current session has no workspaces →
+`rt.Workspace` fallback, only matching sessions shown (the current one is not force-included); `no roots
+falls back to all` with the folder title), `TestSessionSwitcherCtrlFScopeToggle` (Ctrl+F current project ↔ all: title/hint update,
+filter cleared, live markers/order, current selected, Enter switches and background A keeps running),
+`TestSessionSwitcherCtrlFFallbackFirstItem` (current session absent in the new scope → first item
+selected; back to all → current selected), `TestSessionSwitcherTypingFilter`,
+`TestSessionSwitcherSelectWaitingAndRunning` (subtests `waiting`: question block/hint restored; `running
+live runtime`: live stream attached), `TestSelectDialogCtrlFSearchMode` (Ctrl+F clears the filter, sets
+the search hint `tui.dlg.hint.search`, typing filters, Ctrl+U clears, Enter selects, Esc closes),
+`TestCtrlFInAppSelectDialogs` (Ctrl+F search in the `/agent` dialog selects `build`),
+`TestSessionsPickerOrderingAndSuggestions` (`/sessions` picker: New session row, then waiting → running
+→ recent; arg suggestions same order and `? `/`● ` markers), `TestSwitcherHelpAndRussian` (EN/RU
+`tui.help.keys`/`tui.fs.hint`/`tui.fs.hintRunning` mention Alt+S; help keys dialog line includes
+`Ctrl+F — search/filter in dialogs`/«Ctrl+F — поиск/фильтр в диалогах»; RU switcher hint width ≤ 67 and
+EN/RU switcher bottom border rendered at width 72 keeps `Ctrl+F`/`Esc` visible; RU title «Сессии —
+текущий проект», hint with «Ctrl+F — область», `текущая` desc, Ctrl+F → «Сессии — все»).
 TUI image attachments (`internal/interfaces/tui/images_test.go`): `TestFullscreenImageAttachment` (`@img.png`
 in the fullscreen TUI attaches the image — a data URL in the LLM request, a display-only `[image: img.png]`
 marker in the transcript, the stored user message keeps the original text + the image; `@note.txt` stays

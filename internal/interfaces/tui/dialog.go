@@ -161,10 +161,12 @@ type selectDialog struct {
 	offset  int   // верх видимого окна (индекс в matched)
 	maxRows int   // максимум строк диалога (терминал − 2); 0 — без ограничения
 
-	th        *Theme
-	prompt    string // «Filter: » / «Фильтр: »
-	emptyText string // «ничего не найдено»
-	hint      string // подсказка клавиш
+	th         *Theme
+	prompt     string              // «Filter: » / «Фильтр: »
+	emptyText  string              // «ничего не найдено»
+	hint       string              // подсказка клавиш
+	searchHint string              // подсказка в режиме поиска (Ctrl+F)
+	onCtrlF    func(*selectDialog) // кастомный обработчик Ctrl+F (напр. switcher)
 }
 
 // newSelectDialog создаёт список с фильтром; th == nil — без цветов.
@@ -183,15 +185,52 @@ func newSelectDialog(title string, items []selectItem, th *Theme, lang string) *
 		}
 	}
 	d := &selectDialog{
-		title:     sanitizeText(title),
-		items:     clean,
-		th:        th,
-		prompt:    i18n.T(lang, "tui.dlg.filter"),
-		emptyText: i18n.T(lang, "tui.dlg.empty"),
-		hint:      i18n.T(lang, "tui.dlg.hint.select"),
+		title:      sanitizeText(title),
+		items:      clean,
+		th:         th,
+		prompt:     i18n.T(lang, "tui.dlg.filter"),
+		emptyText:  i18n.T(lang, "tui.dlg.empty"),
+		hint:       i18n.T(lang, "tui.dlg.hint.select"),
+		searchHint: i18n.T(lang, "tui.dlg.hint.search"),
 	}
 	d.refilter()
 	return d
+}
+
+// setItems заменяет список элементов (с очисткой текста, как в конструкторе).
+func (d *selectDialog) setItems(items []selectItem) {
+	clean := make([]selectItem, len(items))
+	for i, it := range items {
+		clean[i] = selectItem{
+			Label: sanitizeText(it.Label),
+			Desc:  sanitizeText(it.Desc),
+			Value: it.Value,
+		}
+	}
+	d.items = clean
+}
+
+// selectValue переносит выбор на элемент с заданным Value (если он прошёл
+// фильтр), иначе оставляет выбор на первом элементе.
+func (d *selectDialog) selectValue(value string) {
+	for i, mi := range d.matched {
+		if d.items[mi].Value == value {
+			d.sel = i
+			d.offset = 0
+			d.clamp()
+			return
+		}
+	}
+	d.sel, d.offset = 0, 0
+	d.clamp()
+}
+
+// enterSearchMode включает явный режим поиска (Ctrl+F): очищает фильтр и
+// переключает подсказку на поиск.
+func (d *selectDialog) enterSearchMode() {
+	d.filter = nil
+	d.hint = d.searchHint
+	d.refilter()
 }
 
 // Title — заголовок диалога.
@@ -292,9 +331,20 @@ func (d *selectDialog) setSel(i int) {
 	d.clamp()
 }
 
-// HandleKey: печать — в фильтр, Backspace, Up/Down, PgUp/PgDn, Home/End,
-// Enter — выбрать (пустой список — ничего), Esc — отмена.
+// HandleKey: печать — в фильтр, Ctrl+F — режим поиска (или кастомный
+// обработчик), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter — выбрать
+// (пустой список — ничего), Esc — закрыть диалог (даже при непустом фильтре;
+// Ctrl+U очищает фильтр).
 func (d *selectDialog) HandleKey(k term.Key) DialogResult {
+	// Ctrl+F приходит как KeyOther/KeyRune с Rune 'f' и Ctrl=true.
+	if k.Ctrl && !k.Alt && (k.Rune == 'f' || k.Rune == 'F') {
+		if d.onCtrlF != nil {
+			d.onCtrlF(d)
+		} else {
+			d.enterSearchMode()
+		}
+		return DialogResult{}
+	}
 	switch k.Kind {
 	case term.KeyEsc:
 		return DialogResult{Closed: true}

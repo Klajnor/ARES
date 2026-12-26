@@ -688,6 +688,12 @@ func (a *fsApp) handleKey(k term.Key) {
 		a.handleDialogKey(k)
 		return
 	}
+	// Alt+S — переключатель сессий (только полноэкранный TUI; в диалогах и
+	// line-режиме не обрабатывается). Доступен и во время активного хода/вопроса.
+	if k.Alt && !k.Ctrl && (k.Rune == 's' || k.Rune == 'S') {
+		a.openSessionSwitcher()
+		return
+	}
 	switch k.Kind {
 	case term.KeyCtrlC:
 		if a.running {
@@ -986,11 +992,15 @@ func (a *fsApp) argCandidates(cmd, arg string) []ArgItem {
 		if err != nil {
 			return nil
 		}
-		out := make([]ArgItem, 0, len(sessions))
+		primary := make([]storage.Session, 0, len(sessions))
 		for _, s := range sessions {
-			if !a.rt.Roles.IsPrimaryRole(s.Role) {
-				continue
+			if a.rt.Roles.IsPrimaryRole(s.Role) {
+				primary = append(primary, s)
 			}
+		}
+		primary = a.orderSessionsForPicker(primary)
+		out := make([]ArgItem, 0, len(primary))
+		for _, s := range primary {
 			it := a.sessionPickItem(s)
 			out = append(out, ArgItem{Value: it.Value, Label: it.Label, Desc: it.Desc})
 		}
@@ -1883,6 +1893,8 @@ func (a *fsApp) cmdSessions(arg string) {
 		a.addBlock(block{kind: blockPlain, text: a.tr("tui.sessionsNotFound")})
 		return
 	}
+	// Та же сортировка, что в переключателе Alt+S: waiting → running → остальные.
+	sessions = a.orderSessionsForPicker(sessions)
 	items := make([]selectItem, 0, len(sessions)+1)
 	if !filtered {
 		items = append(items, selectItem{

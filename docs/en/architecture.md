@@ -352,6 +352,48 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     block `? Агент спрашивает: …`, hint, badges `● 1 в работе` + `? 1 в ожидании`, picker `ждёт
     ответа`, answer `да`), `TestAskUserLineModeNoInteractive` (line-mode run: tool error `no interactive
     user` reaches the LLM/final reply, run exits 0, >= 2 LLM calls).
+  - `switcher.go` — fullscreen TUI session switcher (`Alt+S`) and shared switcher ordering/scope:
+    `sessionSwitcherScope{all, kind "project"|"folder", projects, roots}`; `switcherNormPath` (Clean,
+    lower-case on Windows), `switcherPathWithin` (equal or `filepath.Rel` inside, no `..` prefix),
+    `switcherPathsIntersect` (either direction); `defaultSwitcherScope()` — active session's
+    `EffectiveProjects` → project scope (lower-case names), else `EffectiveWorkspaces` roots with
+    `rt.Workspace` fallback (kind stays `folder` when no roots); `switcherScopeAllows(sc, s)` — `all`
+    allows everything (the current session is always present there), project scope intersects names,
+    folder scope intersects workspaces (no roots → all); the current session is NOT force-included in
+    project/folder scope — it appears only when it matches; `sessionSwitcherTitle(sc)` — `tui.switcher.title.{project,folder,all}`
+    (`Sessions — current project`/`current folder`/`all`, RU `Сессии — текущий проект`/`текущая
+    папка`/`все`); `orderSessionsForPicker(sessions)` — stable sort: waiting (`isWaitingSession`) →
+    running (`isRunningSession`) → others, within a group `UpdatedAt` desc then `ID`;
+    `switcherItem(s)` = `sessionPickItem(s)` + `tui.sessions.currentDesc` (`current`/«текущая»)
+    appended for the active session; `switcherData(sc)` filters primary-capable sessions by scope,
+    orders and builds items; `openSessionSwitcher()` — builds a `selectDialog`, sets hint
+    `tui.switcher.hint` (`Enter — switch · Ctrl+F — scope · type — search · Esc — close`; RU `Enter —
+    выбрать · Ctrl+F — область · ввод — поиск · Esc — закрыть` — shortened to fit the dialog bottom
+    border), sets `onCtrlF` to toggle `sc.all`, rebuild `switcherData` (live statuses/sort), set
+    title/items (`setItems`), clear the text filter (`filter = nil`), `refilter`, `selectValue(current)`
+    (falls back to the first item when the current session is not in the new scope); Enter result →
+    `useSession(value)` (normal switch: live runtime or transcript, background turns/question state
+    preserved). `switcherPathWithin` compares whole path components (`filepath.Rel`), so a false name
+    prefix (`root` vs `rootbar`) does not match; Windows paths compare case-insensitively. Tests
+    `internal/interfaces/tui/session_switcher_test.go`:
+    `TestSessionSwitcherAltSOpens` (subtests `idle and esc`, `while turn running`, `while awaiting
+    question`, `raw fullscreen input` `\x1bs`), `TestSessionSwitcherOrderingAndMarkers` (waiting →
+    running → rest, UpdatedAt desc, `? `/`● `, `current` desc),
+    `TestSessionSwitcherScopeProjectFolderFallback` (subtests `project` incl. case-insensitive project
+    name, `folder nested and containing` incl. false-prefix sibling `root`/`rootbar`, `windows paths
+    case-insensitive` (skipped off Windows), `rt workspace fallback`, `no roots falls back to all`),
+    `TestSessionSwitcherCtrlFScopeToggle` (Ctrl+F current ↔ all, filter cleared, title/hint, live
+    markers, current selected, Enter switches and background keeps running),
+    `TestSessionSwitcherCtrlFFallbackFirstItem` (current session absent in the new scope → first item
+    selected, back to all → current selected), `TestSessionSwitcherTypingFilter`,
+    `TestSessionSwitcherSelectWaitingAndRunning` (subtests `waiting` restores question/hint, `running
+    live runtime` attaches live stream), `TestSelectDialogCtrlFSearchMode`,
+    `TestCtrlFInAppSelectDialogs` (`/agent` dialog), `TestSessionsPickerOrderingAndSuggestions`
+    (`/sessions` picker and arg suggestions share order and markers), `TestSwitcherHelpAndRussian`
+    (EN/RU `tui.help.keys`/`tui.fs.hint`/`tui.fs.hintRunning` mention Alt+S; help keys dialog line
+    includes `Ctrl+F — search/filter in dialogs`/«Ctrl+F — поиск/фильтр в диалогах»; RU switcher hint
+    width ≤ 67 and EN/RU switcher bottom border at width 72 keeps `Ctrl+F`/`Esc` visible; RU
+    title/hint/`текущая`, Ctrl+F → «Сессии — все»).
   - `restart.go` — smooth-restart plumbing and `ARES_OPEN_SESSION`: `OpenSessionEnv = restart.OpenSessionEnv`;
     package mutex + `pendingRestart`; `RequestRestart(req)`/`ConsumeRestart()` (get-and-clear);
     `buildRestartRequest(exe, sessionID)`/`BuildRestartRequest` (default exe = `os.Executable`, args =
@@ -597,7 +639,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `shellRunnerFor()` with test override `Options.ShellRunner`/`fsApp.shellRunner`),
     `render.go` (header, user/assistant/tool/event blocks, markdown minimum, spinner), `dialog.go` (modal
     dialogs: the `Dialog` interface — `Title()`, `Render(width)`, `HandleKey(k) DialogResult` — plus
-    `selectDialog` (fuzzy filter, N/M counter, scroll window, `selectedBg` highlight), `confirmDialog`
+    `selectDialog` (fuzzy filter, N/M counter, scroll window, `selectedBg` highlight, `searchHint`/
+    `onCtrlF`, `setItems`/`selectValue`/`enterSearchMode`: Ctrl+F (`k.Ctrl && !k.Alt`, rune `f`/`F`)
+    calls `onCtrlF` when set else clears the filter and switches the hint to `tui.dlg.hint.search`
+    (`Type to filter · Enter — select · Esc — close`, RU «Ввод — фильтр · Enter — выбрать · Esc —
+    закрыть») — no separate mode flag; Ctrl+U clears the filter, Enter selects, Esc closes; the hint is
+    the bottom border and is clipped to the dialog width; test `TestSelectDialogCtrlFSearchMode` asserts
+    the hint and behavior), `confirmDialog`
     (safe `No` button first), `infoDialog` (scrollable text) and `inputDialog` (`input.go`: single-line
     input with cursor, editing keys, paste cleaned via `cleanSingleLine`, masked mode showing `*` per rune),
     overlay composition over the frame),
@@ -748,7 +796,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `tui.sessionNotFound` error, transcript reload, `tui.sessionLoaded`, runs under its own saved role);
     a multi-word argument without `--` is parsed as a filter
     (invalid syntax → localized filter parse error); otherwise (no arg or filters) a select dialog over
-    sessions via `sessionItem`
+    sessions ordered by `orderSessionsForPicker` and rendered by `sessionPickItem` (waiting → running →
+    recent, `? `/`● ` markers) via `sessionItem`
     (label `id — title`, description role · updated_at · `sessionLinksText`: project, task, effective
     workspaces; fuzzy filter covers label + description); the unfiltered picker gets a first row
     `＋ New session…` (`tui.sessions.newRow`/`tui.sessions.newRowDesc`, value `newSessionPickerValue`), a
@@ -835,7 +884,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `sg.UpdateArgs(ed.Text(), ed.CursorOffset(), a.argCandidates, a.fileCandidates)` (`Update`/`UpdateAt` are
     kept as `[]string` wrappers over `UpdateArgs`); `ArgItem{Value, Label, Desc}` is an argument candidate
     (Label in the popup, Desc the description); `argCandidates(cmd)`: `sessions` → primary-capable sessions from
-    `ListSessions` as `id — title` with description `role · updated · links` (same as `sessionItem`); no
+    `ListSessions`, ordered by `orderSessionsForPicker` (waiting → running → `UpdatedAt` desc, tie id)
+    and rendered by `sessionPickItem` (`? `/`● ` label prefix + waiting/running description suffix) as
+    `id — title` with description `role · updated · links` (same as `sessionItem`); no
     candidates for an empty argument, flags (`--…`) or prefixes of the `new`/`import` subcommands
     (`strings.HasPrefix("new", first)` / `strings.HasPrefix("import", first)`), so Enter runs the subcommand
     instead of inserting the first session,
@@ -2078,7 +2129,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `/session export`: real-path guard as described in
     the Layout bullet, default directory = first effective workspace unless the runtime workspace is explicit.
     `/help`: info dialog with the command lines and the `tui.help.keys` section (the old `/hotkeys`; now also
-    lists dialog/input keys; the static `tui.help`
+    lists dialog/input keys, `Ctrl+F — search/filter in dialogs` / «Ctrl+F — поиск/фильтр в диалогах»,
+    `Shift+Tab` and `Alt+S` for the session switcher; the static `tui.help`
     catalog is checked against the command registry by `TestStaticHelpListsAllCommands`). Role override
     warnings (`roleOverrideWarning`) are appended to the statuses of `/model`, `/thinking`, the connect
     wizard, base URL
@@ -2097,7 +2149,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (sessions for `/sessions <id>` and notes for `/knowledge` as `ArgItem` labels/descriptions, otherwise the command
     usage line), 6-line-max multiline editor
     (1..6 rows, inner scroll, horizontal shift, inverse cursor, visible height additionally capped by the
-    terminal: `SetMaxRows(clamp(h−6, 1, 6))`), footer with key hints/command description, queue mode label,
+    terminal: `SetMaxRows(clamp(h−6, 1, 6))`), footer with key hints/command description (`tui.fs.hint`
+    in idle, `tui.fs.hintRunning` while a turn runs — both list `Alt+S`), queue mode label,
     the `● N running`/`● N в работе` badge (`tui.sessions.runningBadge`, spinner frame when the active
     session is idle and a background session runs) and the last action status, spinner line while a turn
     runs. The terminal size is cached and polled at most every 400 ms (`term.Size` is a fork+exec of
@@ -2110,7 +2163,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     any time; used while a turn runs) and persists `ARES_QUEUE_MODE` to `ares.db` via `internal/settings` ·
     Tab complete · Shift+Tab — open the agent dialog (`openAgentDialog`; CSI Z / kitty CSI u /
     modifyOtherKeys; while a turn runs shows `tui.fs.busy` and does nothing; plain Tab stays completion) ·
-    Esc close
+    Alt+S — session switcher (`openSessionSwitcher`; `k.Alt && !k.Ctrl && Rune s/S`, decoded from `ESC s`
+    in `term/keys.go`; handled in `handleKey` after the dialog check — ignored inside dialogs, works
+    while the active turn runs or awaits an `ask_user` answer) · Esc close
     popup / cancel turn ·
     PgUp/PgDn scroll · Home/End, Left/Right/Up/Down (history when the cursor is on the first/last row and no
     popup is open), Ctrl+A/Ctrl+E start/end of text, Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete
