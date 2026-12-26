@@ -673,11 +673,18 @@ func TestSSETurnDelegateAndTask(t *testing.T) {
 		t.Errorf("связь задача-сессия: session=%+v task=%+v", session, task)
 	}
 
-	// usage записан: 2 вызова orchestrator в родительской сессии, 1 worker — в дочерней;
-	// агрегат по дереву сессий видит все 3 вызова.
+	// usage записан: 2 вызова orchestrator в родительской сессии (плюс tool-записи
+	// вызовов инструментов, kind=tool), 1 worker — в дочерней; агрегат по дереву
+	// сессий видит все 3 вызова LLM.
 	usage, _ := env.store.GetUsage(id)
-	if len(usage) != 2 {
-		t.Errorf("usage записей родителя = %d: %+v", len(usage), usage)
+	llmCalls := 0
+	for _, rec := range usage {
+		if rec.Kind == "" {
+			llmCalls++
+		}
+	}
+	if llmCalls != 2 {
+		t.Errorf("LLM usage записей родителя = %d: %+v", llmCalls, usage)
 	}
 	stats, _ := env.store.UsageStats(id)
 	if stats == nil || stats.Totals.Calls != 3 || stats.Sessions != 2 || stats.ByRole["worker"] == nil {

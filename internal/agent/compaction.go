@@ -283,6 +283,7 @@ func (s *AgentSystem) CompactSession(ctx context.Context, sessionID string, inst
 		rec.TotalTokens = resp.Usage.TotalTokens
 		rec.CacheCreationInputTokens = resp.Usage.CacheCreationInputTokens
 		rec.CacheReadInputTokens = resp.Usage.CacheReadInputTokens
+		rec.CostUSD = resp.Usage.CostUSD
 	}
 	_ = s.Storage.AddUsage(sessionID, rec) // best effort: сжатие не должно падать из-за usage-файла
 

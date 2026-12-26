@@ -59,6 +59,8 @@ type AgentEvent struct {
 	Name      string `json:"name,omitempty"`
 	Arguments any    `json:"arguments,omitempty"`
 	Result    string `json:"result,omitempty"`
+	// tool_result: длительность исполнения инструмента (мс; 0 — не исполнялся)
+	DurationMs int64 `json:"duration_ms,omitempty"`
 	// subagent_start / subagent_end
 	Agent           RoleName `json:"agent,omitempty"`
 	Description     string   `json:"description,omitempty"`
@@ -140,7 +142,8 @@ type RunAgentOptions struct {
 	OnEvent         func(AgentEvent)
 	// OnMessage — хук персистентности: вызывается для каждого нового сообщения (user/assistant/tool).
 	OnMessage func(llm.Message) error
-	// OnUsage — хук учёта usage: вызывается после каждого успешного вызова LLM.
+	// OnUsage — хук учёта usage: вызывается после каждого успешного вызова LLM (Kind="")
+	// и каждого исполненного инструмента (Kind="tool", Tool, DurationMs).
 	OnUsage func(llm.UsageRecord)
 	// MaxRetries — число повторных попыток LLM-вызова при временных ошибках (0 = без повторов).
 	MaxRetries int
@@ -361,10 +364,23 @@ func executeToolCall(ctx context.Context, attempt *toolCallAttempt, opts RunAgen
 		return
 	}
 	var raw string
+	start := time.Now()
 	if opts.Registry != nil {
 		raw = opts.Registry.Execute(ctx, attempt.call.Function.Name, attempt.info.Parsed, opts.Ctx)
 	} else {
 		raw = fmt.Sprintf("Error: неизвестный инструмент %q", attempt.call.Function.Name)
+	}
+	durationMs := time.Since(start).Milliseconds()
+	if opts.OnUsage != nil {
+		// Запись Kind="tool": время исполнения инструмента для статистики сессии.
+		opts.OnUsage(llm.UsageRecord{
+			SessionID:  opts.SessionID,
+			Role:       string(opts.Role),
+			Kind:       "tool",
+			Tool:       attempt.call.Function.Name,
+			DurationMs: durationMs,
+			Timestamp:  time.Now().UTC().Format(usageTimeLayout),
+		})
 	}
 	result := raw
 	// Registry.Execute не возвращает error, а кодирует ошибки тулов строкой "Error: ...".
@@ -382,11 +398,12 @@ func executeToolCall(ctx context.Context, attempt *toolCallAttempt, opts RunAgen
 	}
 	attempt.result = security.Redact(result)
 	emit(AgentEvent{
-		Type:   EventToolResult,
-		Role:   opts.Role,
-		CallID: attempt.call.ID,
-		Name:   attempt.call.Function.Name,
-		Result: attempt.result,
+		Type:       EventToolResult,
+		Role:       opts.Role,
+		CallID:     attempt.call.ID,
+		Name:       attempt.call.Function.Name,
+		Result:     attempt.result,
+		DurationMs: durationMs,
 	})
 }
 
@@ -459,6 +476,16 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		ctx = context.Background()
 	}
 	role := opts.Role
+	// OnUsage вызывается и из горутин параллельных инструментов — сериализуем.
+	if opts.OnUsage != nil {
+		onUsage := opts.OnUsage
+		var usageMu sync.Mutex
+		opts.OnUsage = func(rec llm.UsageRecord) {
+			usageMu.Lock()
+			defer usageMu.Unlock()
+			onUsage(rec)
+		}
+	}
 	var emitMu sync.Mutex
 	emit := func(event AgentEvent) {
 		if opts.OnEvent == nil {
@@ -622,6 +649,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 				rec.TotalTokens = response.Usage.TotalTokens
 				rec.CacheCreationInputTokens = response.Usage.CacheCreationInputTokens
 				rec.CacheReadInputTokens = response.Usage.CacheReadInputTokens
+				rec.CostUSD = response.Usage.CostUSD
 			}
 			opts.OnUsage(rec)
 		}

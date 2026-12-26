@@ -884,11 +884,25 @@ func formatUsageSummary(stats *storage.UsageStats) string {
 		return strings.Join(values, ", ")
 	}
 	seconds := float64(stats.Totals.DurationMs) / 1000.0
-	return fmt.Sprintf(t("cli.summary"),
+	line := fmt.Sprintf(t("cli.summary"),
 		stats.SessionID, stats.Totals.Calls,
 		joinOrDash(stats.Models), joinOrDash(stats.Providers), joinOrDash(stats.ReasoningEfforts),
 		stats.Totals.PromptTokens, stats.Totals.CompletionTokens, stats.Totals.ReasoningTokens, stats.Totals.TotalTokens,
 		seconds, orDash(stats.StartedAt), orDash(stats.EndedAt), stats.Sessions)
+	extra := make([]string, 0, 3)
+	if stats.Totals.CacheReadTokens > 0 || stats.Totals.CacheCreationTokens > 0 {
+		extra = append(extra, t("cli.summary.cache", stats.Totals.CacheReadTokens, stats.Totals.CacheCreationTokens))
+	}
+	if stats.ToolCalls > 0 {
+		extra = append(extra, t("cli.summary.tools", stats.ToolCalls, float64(stats.ToolDurationMs)/1000.0))
+	}
+	if stats.Totals.CostUSD > 0 {
+		extra = append(extra, t("cli.summary.cost", stats.Totals.CostUSD))
+	}
+	if len(extra) > 0 {
+		line += " · " + strings.Join(extra, " · ")
+	}
+	return line
 }
 
 func runSetup(args []string, rootDir, settingsDir string) int {

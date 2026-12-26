@@ -68,10 +68,11 @@
   `https://opencode.ai/inference/go/openai/v1`, модель по
   умолчанию `kimi-k3`, статичный снимок Go-моделей); АРЭС шлёт `User-Agent: ares/<версия>` и стабильный
   `x-opencode-session: ses_<сессия>`.
-- **TUI**: полноэкранный (pi-style) и построчный режимы, 13 встроенных команд — `/help` (команды и
+- **TUI**: полноэкранный (pi-style) и построчный режимы, 14 встроенных команд — `/help` (команды и
   клавиши), `/sessions` (список/поиск/переключение/`new`/`import`, переименование и удаление),
   `/session` (сведения и управление: `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`,
-  `export`, `copy`), `/tree`, `/project` (переключатель нескольких проектов сессии), `/workspace`
+  `export`, `copy`), `/detail` (полная статистика сессии: токены и кэш, время LLM и инструментов, цена,
+  если провайдер вернул; info-диалог, также `Alt+D`; работает и во время хода), `/tree`, `/project` (переключатель нескольких проектов сессии), `/workspace`
   (именованные воркспейсы, каталоги, `favorite`), `/knowledge`, `/model`, `/thinking`,
   `/agent` (выбор агента сессии и правка модели/размышлений агентов в `agents.json`; в полноэкранном
   режиме также `Shift+Tab`), `/evolution` (сессия эволюции АРЭС: в release — новая, в пробной сборке —
@@ -86,7 +87,8 @@
   инструмент возвращает ошибку (вопрос задаётся в финальном ответе). Переключатель сессий `Alt+S`
   (полноэкранный режим): ожидающие → выполняющиеся → недавние, текущая помечена, область «текущий
   проект/папка ↔ все» переключается `Ctrl+F`; `Ctrl+F` в диалогах выбора очищает фильтр и включает
-  поиск.
+  поиск. После каждого хода печатается строка-итог usage (токены с кэшем, время LLM, время инструментов,
+  цена если есть, модели).
 - **Веб-интерфейс**: локальный SPA-чат с SSE, поиск/переименование/удаление сессий, панель настроек
   провайдера/модели/размышлений, Knowledge/Projects.
 - **CLI и RPC**: `run` (в т.ч. `--continue`, `--fork`, `--name`, `--no-session`, `--mode json`),
@@ -257,9 +259,11 @@ English).
   `https://opencode.ai/inference/go/openai/v1`, default
   model `kimi-k3`, static Go model snapshot); ARES sends `User-Agent: ares/<version>` and a stable
   `x-opencode-session: ses_<session>`.
-- **TUI**: fullscreen (pi-style) and line modes, 13 built-in commands — `/help` (commands and keys),
+- **TUI**: fullscreen (pi-style) and line modes, 14 built-in commands — `/help` (commands and keys),
   `/sessions` (list/search/switch/`new`/`import`, rename and delete), `/session` (details and management:
-  `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`, `export`, `copy`), `/tree`, `/project`
+  `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`, `export`, `copy`), `/detail` (full
+  session usage: tokens and cache, LLM and tool time, cost when the provider returns it; info dialog, also
+  `Alt+D`; works while a turn runs), `/tree`, `/project`
   (multi-project toggle for the session), `/workspace` (named workspaces, directories, `favorite`),
   `/knowledge`, `/model`, `/thinking`, `/agent` (session agent picker and per-agent model/effort editing in
   `agents.json`; also `Shift+Tab` in fullscreen), `/evolution` (ARES evolution session: new in release,
@@ -274,7 +278,8 @@ English).
   `/sessions`, the answer is any non-builtin input in the same turn; line mode and headless runs get a
   tool error (the question goes into the final reply). Session switcher `Alt+S` (fullscreen): waiting →
   running → recent, current marked, scope "current project/folder ↔ all" toggled with `Ctrl+F`; `Ctrl+F`
-  in select dialogs clears the filter and enters search mode.
+  in select dialogs clears the filter and enters search mode. Each turn is followed by a one-line usage
+  summary (tokens with cache, LLM time, tool time, cost when available, models).
 - **Web UI**: local SPA chat with SSE, session search/rename/delete, provider/model/thinking settings
   panel, Knowledge/Projects panels.
 - **CLI and RPC**: `run` (incl. `--continue`, `--fork`, `--name`, `--no-session`, `--mode json`), JSONL

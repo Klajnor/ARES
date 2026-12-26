@@ -134,11 +134,13 @@ func TestFormatUsageSummary(t *testing.T) {
 		Models:           []string{"claude-sonnet-4-5", "deepseek-flash"},
 		Providers:        []string{"anthropic", "openai"},
 		ReasoningEfforts: []string{"high"},
-		Totals:           storage.UsageAggregate{Calls: 7, PromptTokens: 100, CompletionTokens: 50, ReasoningTokens: 20, TotalTokens: 170, DurationMs: 12500},
+		Totals:           storage.UsageAggregate{Calls: 7, PromptTokens: 100, CompletionTokens: 50, ReasoningTokens: 20, TotalTokens: 170, CacheReadTokens: 40, CacheCreationTokens: 10, CostUSD: 0.0123, DurationMs: 12500},
+		ToolCalls:        2,
+		ToolDurationMs:   600,
 	}
 	t.Setenv("ARES_LANG", "")
 	got := formatUsageSummary(stats)
-	for _, want := range []string{"sess1", "calls: 7", "claude-sonnet-4-5, deepseek-flash", "anthropic, openai", "reasoning_effort: high", "prompt=100", "completion=50", "reasoning=20", "total=170", "12.5 s", "sessions: 3"} {
+	for _, want := range []string{"sess1", "calls: 7", "claude-sonnet-4-5, deepseek-flash", "anthropic, openai", "reasoning_effort: high", "prompt=100", "completion=50", "reasoning=20", "total=170", "12.5 s", "sessions: 3", "cache: read=40 write=10", "tools: 2 · 0.6 s", "cost: $0.0123"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("formatUsageSummary (en) не содержит %q:\n%s", want, got)
 		}
@@ -148,7 +150,7 @@ func TestFormatUsageSummary(t *testing.T) {
 	}
 	t.Setenv("ARES_LANG", "ru")
 	ruGot := formatUsageSummary(stats)
-	for _, want := range []string{"вызовов: 7", "12.5 с", "сессий: 3"} {
+	for _, want := range []string{"вызовов: 7", "12.5 с", "сессий: 3", "кэш: read=40 write=10", "инструменты: 2 · 0.6 с", "цена: $0.0123"} {
 		if !strings.Contains(ruGot, want) {
 			t.Errorf("formatUsageSummary (ru) не содержит %q:\n%s", want, ruGot)
 		}

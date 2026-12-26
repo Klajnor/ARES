@@ -1381,7 +1381,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 - `internal/llm/` — provider-neutral client: OpenAI-compatible `/chat/completions` and Anthropic
   `/v1/messages` (x-api-key, anthropic-version 2023-06-01, system field, tools `{name, description, input_schema}`,
   content blocks text/tool_use/thinking, tool results as user `tool_result` blocks, thinking blocks with
-  signature preserved via `Message.RawContent`, usage incl. cache fields; `max_tokens` from `ARES_MAX_TOKENS`).
+  signature preserved via `Message.RawContent`, usage incl. cache fields and `CostUSD` from OpenAI-compatible
+  `usage.cost` (fallback `usage.total_cost`, non-numeric → 0; normal and stream responses; Anthropic has no
+  cost field); `max_tokens` from `ARES_MAX_TOKENS`).
   Streaming: `StreamDelta`/`StreamLike` and `Client.ChatStream` parse SSE (`text/event-stream`, `data:` lines,
   `[DONE]`; OpenAI `stream: true` text/tool-call deltas and final usage chunk; Anthropic `message_start`/
   `content_block_delta`/`message_stop` text deltas with thinking/signature and usage); a stream line is capped at
@@ -1573,7 +1575,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestRuntimeAppliesAgentsJSONModelAndEffort`); CLI `ares roles`
   text/JSON prints `mode` (and `hidden` in JSON; `roles.providerLine`, `roles.modelLine`,
   `roles.list.header`, `roles.primary.label`).
-- `internal/agent/` — `loop.go` (LLM↔tools loop, events, `MakeSessionTitle`, usage recording; uses
+- `internal/agent/` — `loop.go` (LLM↔tools loop, events, `MakeSessionTitle`, usage recording incl. per-call
+  `CostUSD` from the response usage; each executed tool is timed around `Registry.Execute` and reported via
+  `AgentEvent.DurationMs` on `EventToolResult` plus a usage record `{kind:"tool", tool:<name>, duration_ms}`
+  through `OnUsage`; tools not executed (blocked/cancelled) get no tool record and `DurationMs` 0; uses
   `ChatStream` when the LLM implements `StreamLike` and emits `assistant_delta` per non-empty text delta with
   secrets redacted, then the final `assistant_text`; chat-only LLMs emit no deltas; queue injection:
   after every assistant response and its tool calls pending steering messages are injected as user messages
@@ -1803,7 +1808,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`storage.session.importEncode`), the JSONL is written atomically
   (`fsutil.WriteFileAtomic`) and the session metadata is written with `writeSessionLocked` (removing the
   JSONL if metadata write fails), `<id>.usage.jsonl`
-  (LLM usage records),
+  (usage `UsageRecord` JSONL: LLM calls — `session_id`, `role`, `provider`, `model`, `reasoning_effort`,
+  `prompt_tokens`, `completion_tokens`, `reasoning_tokens`, `total_tokens`,
+  `cache_creation_input_tokens`/`cache_read_input_tokens`, `cost_usd`, `duration_ms`, `timestamp`; tool calls —
+  `kind:"tool"`, `tool`, `duration_ms`, `role`, `session_id`, `timestamp`; records without `kind` are LLM
+  calls, older files stay compatible. `Storage.UsageStats(sessionID)` recurses over `parent_session_id`
+  children: LLM aggregates (`UsageAggregate`: calls/tokens/reasoning/cache read+write/cost/duration) in
+  `Totals`/`ByRole`/`ByModel`/`ByProvider`/`ByReasoningEffort` exclude `kind:"tool"` records, which are
+  aggregated separately into `ToolCalls`/`ToolDurationMs`/`Tools` (`ToolAggregate{name,calls,duration_ms}`
+  sorted by duration desc, calls desc, name); `Models`/`Providers`/`ReasoningEfforts` list LLM-only values),
   `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/workspaces.json` (named workspaces
   registry, `workspaces.go`: `Workspace{Name, Path, Archived, CreatedAt, UpdatedAt}`; name is a slug with
   the project-name rules, path must be an existing directory; `ListWorkspaces`/`GetWorkspace`/`AddWorkspace`
@@ -1877,7 +1890,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `orchestrator`/`orchestrator_smart`/`reviewer`/`plan`)),
   usage (`usage_stats`; `usage.go` reads via
   `storage.NewWithSessionsDir(tctx.DataDir, tctx.SessionsDir)` when `tctx.SessionsDir` is non-empty, so it
-  follows `--session-dir`), web (`web_fetch`),
+  follows `--session-dir`; JSON `UsageStats` includes cache/cost aggregates and tool time/breakdown), web (`web_fetch`),
   skills (`skill_read`: reads `SKILL.md` and lists bundled files, max ~64K runes). `WorkspaceDirs` are all
   allowed roots of the session: `workspace_*` and `shell_exec` guards accept relative paths from the default
   workspace and absolute paths inside any root (same `.git`/`.env*`/data-dir/symlink/junction protections).

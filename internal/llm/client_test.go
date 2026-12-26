@@ -286,6 +286,41 @@ func TestParseOpenAIUsageReasoningAndCache(t *testing.T) {
 	}
 }
 
+// TestParseOpenAIUsageCost: цена из usage.cost (OpenRouter-совместимые), fallback на
+// total_cost, нечисловое/отсутствующее → 0; в стрим-ответе usage.cost тоже читается.
+func TestParseOpenAIUsageCost(t *testing.T) {
+	cases := map[string]float64{
+		`{"prompt_tokens":1,"completion_tokens":2,"cost":0.0123}`:               0.0123,
+		`{"prompt_tokens":1,"completion_tokens":2,"total_cost":0.5}`:            0.5,
+		`{"prompt_tokens":1,"completion_tokens":2,"cost":0.2,"total_cost":0.9}`: 0.2,
+		`{"prompt_tokens":1,"completion_tokens":2,"cost":"free"}`:               0,
+		`{"prompt_tokens":1,"completion_tokens":2}`:                             0,
+	}
+	for raw, want := range cases {
+		usage := parseOpenAIUsage(json.RawMessage(raw))
+		if usage == nil || usage.CostUSD != want {
+			t.Errorf("cost(%s) = %+v, want %v", raw, usage, want)
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n" +
+			"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4,\"cost\":0.0075}}\n\n" +
+			"data: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+	client := NewClient("sk", srv.URL, "m")
+	client.HTTPClient = srv.Client()
+	resp, err := client.ChatStream(context.Background(), []Message{{Role: "user", Content: "hi"}}, ChatOptions{}, nil)
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	if resp.Usage == nil || resp.Usage.CostUSD != 0.0075 {
+		t.Errorf("stream usage cost = %+v", resp.Usage)
+	}
+}
+
 func TestChatInvalidJSONAndMissingChoice(t *testing.T) {
 	for name, body := range map[string]string{
 		"invalid":         `<html>oops</html>`,

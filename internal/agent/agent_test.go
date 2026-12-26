@@ -1625,11 +1625,24 @@ func TestAnthropicToolLoopThroughAgentSystem(t *testing.T) {
 		t.Errorf("история второго запроса неполная: thinking=%v tool_use=%v tool_result=%v\nmsgs=%v", foundThinking, foundToolUse, foundToolResult, msgs)
 	}
 
-	// usage: два вызова Anthropic, оба с provider=anthropic
+	// usage: два вызова Anthropic, оба с provider=anthropic (плюс tool-запись вызова self_list)
 	recs, err := store.GetUsage(outcome.SessionID)
-	if err != nil || len(recs) != 2 {
+	llmRecs := make([]llm.UsageRecord, 0, len(recs))
+	toolRecs := 0
+	for _, rec := range recs {
+		if rec.Kind == "tool" {
+			toolRecs++
+			continue
+		}
+		llmRecs = append(llmRecs, rec)
+	}
+	if err != nil || len(llmRecs) != 2 {
 		t.Fatalf("usage records = %+v, %v", recs, err)
 	}
+	if toolRecs != 1 {
+		t.Errorf("tool records = %d, want 1: %+v", toolRecs, recs)
+	}
+	recs = llmRecs
 	if recs[0].Provider != "anthropic" || recs[0].PromptTokens != 20 || recs[0].CompletionTokens != 8 || recs[1].TotalTokens != 36 {
 		t.Errorf("usage records = %+v", recs)
 	}

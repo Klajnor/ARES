@@ -706,6 +706,11 @@ func (a *fsApp) handleKey(k term.Key) {
 		a.openSessionSwitcher()
 		return
 	}
+	// Alt+D — детали сессии (полноэкранный TUI; работает и во время хода/вопроса).
+	if k.Alt && !k.Ctrl && (k.Rune == 'd' || k.Rune == 'D') {
+		a.cmdDetail()
+		return
+	}
 	switch k.Kind {
 	case term.KeyCtrlC:
 		if a.running {
@@ -1090,7 +1095,7 @@ func (a *fsApp) submit() {
 	// /команды) — литеральный ответ на вопрос.
 	if a.qAwaiting && a.answerCh != nil {
 		if cmd, isCmd := ParseCommand(text); isCmd && isBuiltinCommandName(cmd.Name) {
-			if cmd.Name == "sessions" {
+			if cmd.Name == "sessions" || cmd.Name == "detail" {
 				a.ed.PushHistory(text)
 				a.ed.Clear()
 				a.sg.Reset()
@@ -1111,9 +1116,10 @@ func (a *fsApp) submit() {
 		return
 	}
 	if a.running {
-		if cmd, isCmd := ParseCommand(text); isCmd && cmd.Name == "sessions" {
-			// Переключение сессий доступно во время любого активного хода/операции
-			// (агент, !-shell, compact, update, branch switch): ход продолжается в фоне.
+		if cmd, isCmd := ParseCommand(text); isCmd && (cmd.Name == "sessions" || cmd.Name == "detail") {
+			// Переключение сессий и /detail (только читает usage-файл) доступны во время
+			// любого активного хода/операции (агент, !-shell, compact, update, branch switch):
+			// ход продолжается в фоне.
 			a.ed.PushHistory(text)
 			a.ed.Clear()
 			a.sg.Reset()
@@ -1414,6 +1420,8 @@ func (a *fsApp) runCommand(cmd Command) {
 		a.cmdSessions(cmd.Arg)
 	case "session":
 		a.cmdSession(cmd.Arg)
+	case "detail":
+		a.cmdDetail()
 	case "tree":
 		a.cmdTree()
 	case "project":
@@ -1597,6 +1605,29 @@ func (a *fsApp) cmdCompact(instructions string) {
 		case <-a.quitCh:
 		}
 	}()
+}
+
+// cmdDetail открывает полную статистику активной сессии в info-диалоге
+// (/detail и Alt+D). Читает usage-файл на диске, поэтому работает и для
+// сессии, которая прямо сейчас выполняет ход.
+func (a *fsApp) cmdDetail() {
+	id, ok := a.requireSession("tui.session.noSession")
+	if !ok {
+		return
+	}
+	if a.rt == nil || a.rt.Storage == nil {
+		return
+	}
+	stats, err := a.rt.Storage.UsageStats(id)
+	if err != nil {
+		a.addError(err)
+		return
+	}
+	role := ""
+	if a.current != nil {
+		role = a.current.Role
+	}
+	a.openInfo(a.tr("tui.dlg.detail.title"), FormatUsageDetails(stats, role, a.lang))
 }
 
 // cmdTree открывает дерево сессии в select-диалоге (полноэкранный TUI).

@@ -153,6 +153,8 @@ type Usage struct {
 	ReasoningTokens          int `json:"reasoning_tokens,omitempty"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+	// CostUSD — цена запроса в долларах, если провайдер её вернул (0 — нет данных).
+	CostUSD float64 `json:"cost_usd,omitempty"`
 }
 
 // ChatResponse — ответ LLM: сообщение ассистента, причина завершения, usage.
@@ -164,17 +166,21 @@ type ChatResponse struct {
 
 // UsageRecord — запись usage одного вызова LLM (пишется в <session>.usage.jsonl).
 type UsageRecord struct {
-	SessionID                string `json:"session_id"`
-	Role                     string `json:"role"`
-	Provider                 string `json:"provider"`
-	Model                    string `json:"model"`
-	ReasoningEffort          string `json:"reasoning_effort"`
-	PromptTokens             int    `json:"prompt_tokens"`
-	CompletionTokens         int    `json:"completion_tokens"`
-	ReasoningTokens          int    `json:"reasoning_tokens"`
-	TotalTokens              int    `json:"total_tokens"`
-	CacheCreationInputTokens int    `json:"cache_creation_input_tokens,omitempty"`
-	CacheReadInputTokens     int    `json:"cache_read_input_tokens,omitempty"`
-	DurationMs               int64  `json:"duration_ms"`
-	Timestamp                string `json:"timestamp"`
+	SessionID                string  `json:"session_id"`
+	Role                     string  `json:"role"`
+	Provider                 string  `json:"provider"`
+	Model                    string  `json:"model"`
+	ReasoningEffort          string  `json:"reasoning_effort"`
+	PromptTokens             int     `json:"prompt_tokens"`
+	CompletionTokens         int     `json:"completion_tokens"`
+	ReasoningTokens          int     `json:"reasoning_tokens"`
+	TotalTokens              int     `json:"total_tokens"`
+	CacheCreationInputTokens int     `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     int     `json:"cache_read_input_tokens,omitempty"`
+	CostUSD                  float64 `json:"cost_usd,omitempty"`
+	DurationMs               int64   `json:"duration_ms"`
+	Timestamp                string  `json:"timestamp"`
+	// Kind — тип записи: пусто/LLM-вызов, "tool" — вызов инструмента (тогда Tool — имя).
+	Kind string `json:"kind,omitempty"`
+	Tool string `json:"tool,omitempty"`
 }

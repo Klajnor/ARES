@@ -207,6 +207,12 @@ banner shows the run role's provider/model):
   `timestamp` and the primary role. Conflicts with `--session`, `--continue`, `--fork`, `--name`. An
   empty/whitespace task text (including an empty `--task-file`) is `cli.error.taskRequired`.
   `--no-session` creates no task, so `task_current`/task projects do not appear in the prompt.
+- **Usage summary in text mode**: after a session run (not `--no-session`) `ares run` prints the
+  `cli.summary` line and, when non-zero, appends ` · cache: read=R write=W`, ` · tools: N · X s` and
+  ` · cost: $0.0000` (same aggregates as `usage_stats`, subagent sessions included). The `usage_stats` tool
+  JSON aggregates add `cache_creation_tokens`, `cache_read_tokens`, `cost_usd` and top-level `tool_calls`,
+  `tool_duration_ms`, `tools` (`{name, calls, duration_ms}` sorted by duration desc, calls desc, name);
+  tool records (`kind:"tool"`) are excluded from LLM `calls`/token/model/provider aggregates.
 
 ### Images: `--image <path>`
 `ares run "<task>" --image <path>` attaches images to the user message (repeatable; `--image=<path>` works

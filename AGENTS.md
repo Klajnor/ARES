@@ -220,8 +220,10 @@ is not).
   `branch_summary` project into LLM history; import/export JSONL (multi-project/workspace header), `/sessions`
   (`new`/`import`/`<id>`), `/session` (`name`/`project`/`workspace`/`task`/`clone`/`fork`/`compact`/`export`/
   `copy`), `/copy` was moved to `/session copy`; primary-session checks accept any primary-capable
-  session (`IsPrimaryRole`) which runs under its own saved role. TUI has 13 built-in commands (`/help`, `/sessions`, `/session`, `/tree`,
-  `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/evolution`, `/settings`, `/quit`); `/evolution` starts
+  session (`IsPrimaryRole`) which runs under its own saved role. TUI has 14 built-in commands (`/help`, `/sessions`, `/session`, `/detail`, `/tree`,
+  `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/evolution`, `/settings`, `/quit`); `/detail` (also `Alt+D`, info
+  dialog; line mode prints text) shows the session usage snapshot (tokens/cache, LLM and tool time, cost when returned, models; subagents included)
+  and is allowed while a turn runs or an `ask_user` answer is pending; `/evolution` starts
   an ARES evolution session (release) or opens the recorded evolution session in a trial build; `/agent`
   (or fullscreen `Shift+Tab`, CSI Z / kitty `9;2u` / modifyOtherKeys `27;2;9~`) switches the session agent
   (`Session.Role`, primary-capable only, persisted via `UpdateSession`) and `/agent` → Agent settings edits
@@ -234,7 +236,7 @@ is not).
   (`runs map[string]*sessionRuntime`); events/turn results flow via `sessionEvent`/`sessionDone` with
   `sid`; background turns continue across session switches (live blocks/stream/queue in the runtime,
   active screen/status unaffected; idle active starts a turn immediately, active turn queues/steers for the
-  active session only); `/sessions` is the only builtin allowed while `a.running` in any state (agent turn,
+  active session only); `/sessions` and `/detail` are the only builtins allowed while `a.running` in any state (agent turn,
   `!` shell, update, branch switch, compact; others busy); footer badges `● N running`/`● N в работе` and
   `? M waiting`/`? M в ожидании`; `/sessions` picker `● ` running or `? ` waiting marker (waiting wins;
   `running`/`выполняется`, `waiting for answer`/`ждёт ответа`); Esc/Ctrl+C cancel active only; `/quit`
@@ -247,7 +249,7 @@ is not).
   trimmed answer is the tool result in the same turn; a turn may call `ask_user` repeatedly (answer
   channel lives for the whole turn, cleared on finish/cancel/quit). Fullscreen: question block `? Agent
   asks: …`, active status hint, best-effort bell, footer badge and `/sessions` `? ` marker; while awaiting
-  an answer only `/sessions` executes (switch keeps the question in the waiting runtime), all other
+  an answer only `/sessions` and `/detail` execute (switch keeps the question in the waiting runtime), all other
   builtins (`/help`, `/agent`, `/evolution`, `/session` compact, `/tree`, `/model`, `/thinking`,
   `/settings`, `/quit`, …) show busy, question stays active;
   any other non-empty non-builtin input (`!`/templates/non-builtin `/...` literal) is the answer, bypassing
