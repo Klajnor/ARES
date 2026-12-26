@@ -26,6 +26,7 @@ import (
 	"ares/internal/settings"
 	"ares/internal/storage"
 	"ares/internal/term"
+	"ares/internal/tools"
 	"ares/internal/updater"
 )
 
@@ -134,9 +135,11 @@ type fsApp struct {
 	// pendingQueue — сообщения queue-режима, ожидающие следующего хода.
 	pendingQueue []string
 	// Вопрос ask_user активного хода: ожидание ответа пользователя.
-	qAwaiting bool
-	qText     string
-	answerCh  chan string
+	qAwaiting     bool
+	qText         string
+	qOptions      []tools.AskUserOption
+	qDlgDismissed bool
+	answerCh      chan string
 
 	// Кэш файлов-кандидатов @-подсказок (ключ — список корней, TTL fileCandidateTTL).
 	filesKey   string
@@ -266,6 +269,9 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		if a.quit {
 			break
 		}
+		// Вопрос с вариантами, пришедший/ставший активным, пока слой диалога
+		// был занят (например, пикером /sessions), открывает свой диалог здесь.
+		a.maybeOpenQuestionDialog()
 		// При --resume стартовая сессия создаётся один раз после закрытия
 		// пикера, если сессия так и не выбрана (ensureSession идемпотентна).
 		if a.current == nil && a.dlg == nil {

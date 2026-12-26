@@ -79,7 +79,7 @@ type RunOptions struct {
 	Images []llm.Image
 	// AskUser — колбэк вопроса интерактивному пользователю (тул ask_user); nil — неинтерактивный запуск.
 	// Субагентам не передаётся (у них нет ask_user).
-	AskUser func(ctx context.Context, question string) (string, error)
+	AskUser func(ctx context.Context, req tools.AskUserRequest) (string, error)
 }
 
 // RunOutcome — результат запуска роли.

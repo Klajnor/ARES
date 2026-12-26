@@ -209,8 +209,9 @@ and tests keep the line-based mode.
   running); `/quit` (allowed while the active session is idle; busy while the active session runs, as
   before), Ctrl+D and EOF cancel all turns when exiting. Limitations: Ctrl+C cancels the active session
   only; `-race` is not run on Windows (no cgo).
-- **Agent questions (`ask_user`, fullscreen)**: the `ask_user({question})` tool (string, required
-  parameter; `ExecutionMode: "sequential"`) is available to primary agents that have it — built-in
+- **Agent questions (`ask_user`, fullscreen)**: the `ask_user({question, options?})` tool (`question` —
+  string, required; optional `options` — array of `{label, description?}` suggested answers, `label`
+  required, at most 20; `ExecutionMode: "sequential"`) is available to primary agents that have it — built-in
   `orchestrator_smart`, `orchestrator`, `build`, `plan` (`worker`, `reviewer`, `worker-very-smart` do not
   have it; `plan`'s read-only guard does not block it); the agent waits for the answer, receives it as
   the `ask_user` tool result and continues the same turn. When an agent calls `ask_user`, a question
@@ -244,12 +245,26 @@ and tests keep the line-based mode.
   session is idle), and Ctrl+D/EOF cancel all turns and unblock waiting `ask_user` callbacks (no hang; no
   answer means no continuation call). The next queued turn of a background session resets the question
   state.
+  Options (`options` non-empty): the question block lists them as `1) label — description`; for the
+  active session a select dialog opens (title = question text; items = the options with their
+  descriptions and, last, `✎ Custom answer…` / RU «✎ Свой ответ…»; type to filter, `↑`/`↓`, Enter). Keys
+  (hint `Enter — pick · Ctrl+E — add details · Esc — type your own answer`): Enter on an option answers
+  its `label` immediately (same answer path as free input: user block, channel, status cleared);
+  Enter on `✎ Custom answer…` closes the dialog and leaves free typing in the editor; Esc closes the
+  dialog, leaves free typing and does not reopen the dialog for this question; `Ctrl+E` on an option
+  opens an input dialog prefilled with the option's `label` (cursor at the end) — edit/append and Enter
+  sends that text as the answer, Esc (or an empty input) returns to the select dialog with the same
+  selection (`Ctrl+E` on `✎ Custom answer…` does nothing). A question with options for a background
+  session stores them in its runtime without opening a dialog; switching to that session opens the
+  dialog (unless the dialog was already dismissed with Esc). A question without options keeps the plain
+  flow above (no dialog). Example tool call: `{"question":"Apply the change?","options":[{"label":"Yes",
+  "description":"apply the patch"},{"label":"No"}]}`. Limitations: options are shown in the select dialog
+  and numbered in the transcript; the dialog is not available in line mode.
   Outside the interactive fullscreen TUI — line mode, `ares run`, RPC, web and subagents — there is no
   interactive user: `ask_user` returns the error "no interactive user is available in this run; ask the
   question in your final reply instead" (RU «в этом запуске нет интерактивного пользователя; задайте
   вопрос в финальном ответе»), and the agent continues/asks the question in its final reply. Custom
-  agents get `ask_user` only if listed in their `tools`. Limitations: the question is shown inline in
-  the transcript (no modal question dialog); line mode has no question UI.
+  agents get `ask_user` only if listed in their `tools`. Limitation: line mode has no question UI.
 - **Session switcher (`Alt+S`, fullscreen)**: `Alt+S` (decoded from `ESC s`, listed in `/help` keys and
   both fullscreen footer hints — idle and running turn) opens the session switcher; it is ignored inside dialogs and works while the
   active turn runs or waits for an `ask_user` answer — switching goes through the normal session switch

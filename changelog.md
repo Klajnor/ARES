@@ -5,6 +5,77 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — `ask_user` с вариантами ответа: диалог выбора, «Свой ответ…», дополнить (Ctrl+E)
+## 2026-12-27 — `ask_user` with answer options: select dialog, custom answer, add details (Ctrl+E)
+
+### Русский
+- **Инструмент и контракт** (`internal/tools/registry.go`, `builtin/askuser.go`, `internal/agent/system.go`):
+  новый необязательный параметр `options` — массив объектов `{label, description?}` (схема:
+  `label` обязателен). `label`/`description` обрезаются по краям; элементы без непустого строкового
+  `label`, не-объекты и не-массив `options` отбрасываются; не более 20 вариантов (`maxAskUserOptions`),
+  лишние отбрасываются. Ответ при выборе варианта — его `label`. `Description` тула упоминает `options`.
+  Типы `tools.AskUserOption{Label, Description}` и `tools.AskUserRequest{Question, Options}`; сигнатура
+  `ToolContext.AskUser`/`RunOptions.AskUser` — `func(ctx, tools.AskUserRequest) (string, error)`.
+  Остальное поведение (обязательный `question`, ошибка без интерактивного пользователя, trim ответа)
+  прежнее; вопрос без `options` идёт старым путём.
+- **Полноэкранный TUI** (`internal/interfaces/tui/question.go`, `parallel.go`, `app.go`, `dialog.go`,
+  `render.go`, i18n): `questionEvent` несёт `options`; `runState`/`sessionRuntime` хранят `qOptions` и
+  `qDlgDismissed` (копируются при detach/attach, чистятся при ответе/отмене/завершении хода).
+  Блок вопроса в транскрипте выводит варианты `1) label — description` (тусклый стиль, перенос).
+  Вопрос с непустыми `options` в активной сессии открывает `selectDialog` (заголовок — текст вопроса;
+  пункты — варианты + последний «✎ Свой ответ…» / «✎ Custom answer…»; фильтр вводом, ↑/↓, Enter;
+  подсказка `Enter — выбрать · Ctrl+E — дополнить · Esc — свой ответ`). Enter на варианте →
+  `answerActiveQuestion(label)` (канал, user-блок, сброс ожидания/статуса); Enter на «Свой ответ…» и Esc
+  закрывают диалог и оставляют свободный ввод (`qDlgDismissed=true`, повторно не открывается). `Ctrl+E`
+  на варианте открывает `inputDialog` с предзаполненным `label` (курсор в конце): Enter отправляет
+  исправленный/дополненный текст через `answerActiveQuestion`, Esc или пустой ввод возвращают к
+  select-диалогу с прежним выделением (`Ctrl+E` на «Свой ответ…» — no-op). `selectDialog` получил
+  `onCtrlE` и `Selected()`. Вопрос с вариантами у фоновой сессии диалог не открывает; при переключении
+  на неё `attachSessionState` открывает диалог; `runFullscreen` вызывает `maybeOpenQuestionDialog()`
+  после `drain()`. Новые ключи i18n (EN+RU): `tui.question.customOption`, `tui.question.editTitle`,
+  `tui.question.editPrompt`, `tui.dlg.hint.question`.
+- **Тесты**: `internal/tools/builtin/askuser_test.go` (схема с `options`, разбор/отбрасывание/лимит,
+  старый контракт), `internal/agent/askuser_test.go` (`TestAskUserOptionsPropagateThroughRunOptions`,
+  обновлённые сигнатуры), `internal/interfaces/tui/ask_user_options_tui_test.go`
+  (`TestAskUserOptionsPick`, `…Custom`, `…Esc`, `…CtrlE`, `…Background`, `…Russian`,
+  `TestAskUserNoOptionsNoDialog`).
+- **Документация**: `docs/ru|en/tui.md` (варианты, клавиши, пример), `docs/en/agent.md` (контракт
+  `ask_user`/`AskUserRequest`), `docs/en/architecture.md`, `readme.md`, `AGENTS.md`.
+
+### English
+- **Tool and contract** (`internal/tools/registry.go`, `builtin/askuser.go`, `internal/agent/system.go`):
+  new optional `options` parameter — array of `{label, description?}` objects (`label` required in the
+  schema). `label`/`description` are trimmed; items without a non-empty string `label`, non-object items
+  and non-array `options` are dropped; at most 20 options (`maxAskUserOptions`), extras dropped. Picking
+  an option returns its `label`. The tool `Description` mentions `options`. New types
+  `tools.AskUserOption{Label, Description}` and `tools.AskUserRequest{Question, Options}`;
+  `ToolContext.AskUser`/`RunOptions.AskUser` signature is `func(ctx, tools.AskUserRequest) (string, error)`.
+  The rest (required `question`, no-interactive-user error, trimmed answer) is unchanged; a question
+  without `options` keeps the old flow.
+- **Fullscreen TUI** (`internal/interfaces/tui/question.go`, `parallel.go`, `app.go`, `dialog.go`,
+  `render.go`, i18n): `questionEvent` carries `options`; `runState`/`sessionRuntime` store `qOptions` and
+  `qDlgDismissed` (copied on detach/attach, cleared on answer/cancel/finish). The transcript question
+  block lists options as `1) label — description` (dim, wrapped). An active-session question with
+  non-empty `options` opens a `selectDialog` (title = question text; items = options + last
+  `✎ Custom answer…`; type to filter, ↑/↓, Enter; hint `Enter — pick · Ctrl+E — add details · Esc — type
+  your own answer`). Enter on an option → `answerActiveQuestion(label)` (channel, user block,
+  awaiting/status cleared); Enter on custom and Esc close the dialog and leave free typing
+  (`qDlgDismissed=true`, no reopen). `Ctrl+E` on an option opens an `inputDialog` prefilled with the
+  `label` (cursor at end): Enter sends the edited/appended text via `answerActiveQuestion`, Esc or empty
+  input returns to the select dialog with the same selection (`Ctrl+E` on custom is a no-op).
+  `selectDialog` gained `onCtrlE` and `Selected()`. A background-session question with options opens no
+  dialog; switching to it opens the dialog from `attachSessionState`; `runFullscreen` calls
+  `maybeOpenQuestionDialog()` after `drain()`. New i18n keys (EN+RU): `tui.question.customOption`,
+  `tui.question.editTitle`, `tui.question.editPrompt`, `tui.dlg.hint.question`.
+- **Tests**: `internal/tools/builtin/askuser_test.go` (schema with `options`, parsing/dropping/cap, old
+  contract), `internal/agent/askuser_test.go` (`TestAskUserOptionsPropagateThroughRunOptions`, updated
+  signatures), `internal/interfaces/tui/ask_user_options_tui_test.go` (`TestAskUserOptionsPick`,
+  `…Custom`, `…Esc`, `…CtrlE`, `…Background`, `…Russian`, `TestAskUserNoOptionsNoDialog`).
+- **Docs**: `docs/ru|en/tui.md` (options, keys, example), `docs/en/agent.md` (`ask_user`/`AskUserRequest`
+  contract), `docs/en/architecture.md`, `readme.md`, `AGENTS.md`.
+
+---
+
 ## 2026-12-27 — Статистика по сессии: строка-итог после хода, `/detail` / `Alt+D`, кэш, цена, время инструментов
 ## 2026-12-27 — Per-session statistics: post-turn summary line, `/detail` / `Alt+D`, cache, cost, tool time
 

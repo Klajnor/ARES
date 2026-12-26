@@ -10,6 +10,7 @@ import (
 	"ares/internal/llm"
 	"ares/internal/security"
 	"ares/internal/storage"
+	"ares/internal/tools"
 )
 
 // sessionEvent — событие агента с id сессии, к которой оно относится.
@@ -37,52 +38,60 @@ type sessionRuntime struct {
 	autoTitle bool
 
 	// Вопрос ask_user, ожидающий ответа пользователя (один на ход).
-	qAwaiting bool
-	qText     string
-	answerCh  chan string
+	qAwaiting     bool
+	qText         string
+	qOptions      []tools.AskUserOption
+	qDlgDismissed bool
+	answerCh      chan string
 }
 
 // runState — указатели на поля хода активной сессии (fsApp) или фонового runtime.
 type runState struct {
-	blocks    *[]block
-	streamIdx *int
-	running   *bool
-	cancel    *context.CancelFunc
-	cancelled *bool
-	queue     **agent.MessageQueue
-	pending   *[]string
-	qAwaiting *bool
-	qText     *string
-	answerCh  *chan string
+	blocks        *[]block
+	streamIdx     *int
+	running       *bool
+	cancel        *context.CancelFunc
+	cancelled     *bool
+	queue         **agent.MessageQueue
+	pending       *[]string
+	qAwaiting     *bool
+	qText         *string
+	qOptions      *[]tools.AskUserOption
+	qDlgDismissed *bool
+	answerCh      *chan string
 }
 
 func (rt *sessionRuntime) state() runState {
 	return runState{
-		blocks:    &rt.blocks,
-		streamIdx: &rt.streamIdx,
-		running:   &rt.running,
-		cancel:    &rt.cancel,
-		cancelled: &rt.cancelled,
-		queue:     &rt.queue,
-		pending:   &rt.pending,
-		qAwaiting: &rt.qAwaiting,
-		qText:     &rt.qText,
-		answerCh:  &rt.answerCh,
+		blocks:        &rt.blocks,
+		streamIdx:     &rt.streamIdx,
+		running:       &rt.running,
+		cancel:        &rt.cancel,
+		cancelled:     &rt.cancelled,
+		queue:         &rt.queue,
+		pending:       &rt.pending,
+		qAwaiting:     &rt.qAwaiting,
+		qText:         &rt.qText,
+		qOptions:      &rt.qOptions,
+		qDlgDismissed: &rt.qDlgDismissed,
+		answerCh:      &rt.answerCh,
 	}
 }
 
 func (a *fsApp) activeRunState() runState {
 	return runState{
-		blocks:    &a.blocks,
-		streamIdx: &a.streamIdx,
-		running:   &a.running,
-		cancel:    &a.cancel,
-		cancelled: &a.cancelled,
-		queue:     &a.runQueue,
-		pending:   &a.pendingQueue,
-		qAwaiting: &a.qAwaiting,
-		qText:     &a.qText,
-		answerCh:  &a.answerCh,
+		blocks:        &a.blocks,
+		streamIdx:     &a.streamIdx,
+		running:       &a.running,
+		cancel:        &a.cancel,
+		cancelled:     &a.cancelled,
+		queue:         &a.runQueue,
+		pending:       &a.pendingQueue,
+		qAwaiting:     &a.qAwaiting,
+		qText:         &a.qText,
+		qOptions:      &a.qOptions,
+		qDlgDismissed: &a.qDlgDismissed,
+		answerCh:      &a.answerCh,
 	}
 }
 
@@ -208,17 +217,19 @@ func (a *fsApp) detachActiveRun() {
 	if a.running || a.runQueue != nil || len(a.pendingQueue) > 0 {
 		a.ensureRuns()
 		a.runs[sid] = &sessionRuntime{
-			blocks:    a.blocks,
-			streamIdx: a.streamIdx,
-			running:   a.running,
-			cancel:    a.cancel,
-			cancelled: a.cancelled,
-			queue:     a.runQueue,
-			pending:   a.pendingQueue,
-			autoTitle: a.autoTitle,
-			qAwaiting: a.qAwaiting,
-			qText:     a.qText,
-			answerCh:  a.answerCh,
+			blocks:        a.blocks,
+			streamIdx:     a.streamIdx,
+			running:       a.running,
+			cancel:        a.cancel,
+			cancelled:     a.cancelled,
+			queue:         a.runQueue,
+			pending:       a.pendingQueue,
+			autoTitle:     a.autoTitle,
+			qAwaiting:     a.qAwaiting,
+			qText:         a.qText,
+			qOptions:      a.qOptions,
+			qDlgDismissed: a.qDlgDismissed,
+			answerCh:      a.answerCh,
 		}
 	} else if sid != "" {
 		delete(a.runs, sid)
@@ -231,6 +242,8 @@ func (a *fsApp) detachActiveRun() {
 	a.streamIdx = 0
 	a.qAwaiting = false
 	a.qText = ""
+	a.qOptions = nil
+	a.qDlgDismissed = false
 	a.answerCh = nil
 }
 
@@ -250,11 +263,14 @@ func (a *fsApp) attachSessionState(sid string) {
 		a.autoTitle = rt.autoTitle
 		a.qAwaiting = rt.qAwaiting
 		a.qText = rt.qText
+		a.qOptions = rt.qOptions
+		a.qDlgDismissed = rt.qDlgDismissed
 		a.answerCh = rt.answerCh
 		if a.qAwaiting {
 			a.status = a.tr("tui.question.answerHint")
 		}
 		a.scr.Invalidate()
+		a.maybeOpenQuestionDialog()
 		return
 	}
 	a.running = false
@@ -265,6 +281,8 @@ func (a *fsApp) attachSessionState(sid string) {
 	a.streamIdx = 0
 	a.qAwaiting = false
 	a.qText = ""
+	a.qOptions = nil
+	a.qDlgDismissed = false
 	a.answerCh = nil
 	a.loadSessionTranscript(sid)
 }
@@ -594,6 +612,8 @@ func (a *fsApp) dropActiveRunForDeleted() {
 	a.pendingQueue = nil
 	a.qAwaiting = false
 	a.qText = ""
+	a.qOptions = nil
+	a.qDlgDismissed = false
 	a.answerCh = nil
 }
 
@@ -607,6 +627,8 @@ func (a *fsApp) cancelAllTurns() {
 	}
 	a.qAwaiting = false
 	a.qText = ""
+	a.qOptions = nil
+	a.qDlgDismissed = false
 	a.answerCh = nil
 	for _, rt := range a.runs {
 		if rt.running {
@@ -617,6 +639,8 @@ func (a *fsApp) cancelAllTurns() {
 		}
 		rt.qAwaiting = false
 		rt.qText = ""
+		rt.qOptions = nil
+		rt.qDlgDismissed = false
 		rt.answerCh = nil
 	}
 }

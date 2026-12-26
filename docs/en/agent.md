@@ -45,19 +45,26 @@ Default tool matrix:
   `task_set_projects`/`task_set_status` are denied, and `self_branch` allows only `current`/`list`
   (create/switch denied); `shell_exec`/`self_checks` remain prompt-governed as before. `plan` additionally
   has `ask_user` (the read-only guard does not block it); `reviewer` does not.
-- `ask_user({question})`: asks the interactive user a question and waits for the answer (`ExecutionMode:
-  "sequential"`; parameter `question` — non-empty string, required). Available only to primary agents:
+- `ask_user({question, options?})`: asks the interactive user a question and waits for the answer
+  (`ExecutionMode: "sequential"`; parameter `question` — non-empty string, required; optional `options` —
+  array of `{label, description?}` suggested answers: `label` is a non-empty trimmed string, `description`
+  is trimmed, at most 20 options; items with an empty/non-string `label` and non-object items are dropped,
+  non-array `options` is treated as absent). Available only to primary agents:
   `orchestrator_smart`, `orchestrator`, `build`, `plan` (orchestratorTools/buildTools/planTools include
   it; `worker`, `reviewer`, `worker-very-smart` do not have it). It calls `ToolContext.AskUser(ctx,
-  question)` (filled from `RunOptions.AskUser`; the fullscreen TUI sets it per turn, subagents never
-  inherit it; direct `RunAgent` callers pass `ToolContext.AskUser`) and returns the trimmed user answer as
-  the tool result — the agent continues the same turn with the answer. Errors: empty/missing/non-string
+  tools.AskUserRequest{Question, Options})` (`AskUserOption{Label, Description}`; filled from
+  `RunOptions.AskUser`; the fullscreen TUI sets it per turn, subagents never inherit it; direct
+  `RunAgent` callers pass `ToolContext.AskUser`) and returns the trimmed user answer as the tool result —
+  the agent continues the same turn with the answer. Picking an option returns its `label` (the TUI can
+  also send an edited/custom text). Errors: empty/missing/non-string
   `question` → `ask_user: question is required` (callback not called); callback error/cancel →
   `ask_user: <err>`; callback `nil` (line-mode TUI, `ares run`, RPC, web, subagents) → localized
   `ask_user: no interactive user is available in this run; ask the question in your final reply instead`
   (RU «ask_user: в этом запуске нет интерактивного пользователя; задайте вопрос в финальном ответе»);
   with that error result the agent asks the question in its final reply instead. Example:
-  `{"question":"Use option B?"}`. TUI question flow: see [tui.md](tui.md), "Agent questions (`ask_user`)".
+  `{"question":"Use option B?","options":[{"label":"Yes","description":"apply the change"},{"label":"No"}]}`.
+  TUI question flow (select dialog with options, `✎ Custom answer…`, `Ctrl+E`, Esc): see [tui.md](tui.md),
+  "Agent questions (`ask_user`)".
 - `self_trial`: available to `orchestrator_smart`, `orchestrator`, `build`, `worker`, `worker-very-smart`; not
   available to `plan`, `reviewer`.
 - `self_config({action, config?, settings?})`: self-configuration on user request, `ExecutionMode:

@@ -26,7 +26,8 @@ type askLLM struct {
 	calls   int
 	seen    [][]llm.Message
 	started chan int
-	maxAsks int // сколько раз спрашивать ask_user в одном ходе (0/1 => один)
+	maxAsks int              // сколько раз спрашивать ask_user в одном ходе (0/1 => один)
+	options []map[string]any // варианты ответа ask_user (nil — без options)
 }
 
 func newAskLLM() *askLLM {
@@ -77,7 +78,11 @@ func (l *askLLM) Chat(ctx context.Context, msgs []llm.Message, _ llm.ChatOptions
 				question = fmt.Sprintf("Q%d: %s", len(toolResults)+1, userText)
 			}
 		}
-		args, _ := json.Marshal(map[string]string{"question": question})
+		argsMap := map[string]any{"question": question}
+		if l.options != nil {
+			argsMap["options"] = l.options
+		}
+		args, _ := json.Marshal(argsMap)
 		return &llm.ChatResponse{
 			Message: llm.Message{
 				Role: "assistant",
