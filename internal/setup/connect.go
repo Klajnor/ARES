@@ -52,6 +52,9 @@ func AnyProviderConnected(settingsDir string, env map[string]string) bool {
 // подключён, предложить подключить его (выбор провайдера, модели, ключа) через мастер Run.
 // Интерактивный отказ и неинтерактивный режим не считаются ошибкой.
 func OfferProviderConnect(settingsDir string, in io.Reader, out io.Writer, interactive bool) error {
+	if strings.TrimSpace(settingsDir) == "" {
+		return nil
+	}
 	if AnyProviderConnected(settingsDir, nil) {
 		return nil
 	}

@@ -451,7 +451,8 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		return fail(t("cli.error.imageTooMany", llm.MaxImagesPerMessage))
 	}
 
-	// Если база настроек пуста (и нет legacy .env) — мастер подключения (в терминале) или ошибка с подсказкой ares setup.
+	// Если база настроек пуста (и нет legacy .env) — ARES предлагает подключить провайдера (шаг необязательный):
+	// отказ допустим, а в неинтерактивном режиме печатается подсказка (не ошибка).
 	// В JSON-режиме stdout зарезервирован под JSONL, поэтому мастер пишет в stderr.
 	wizardOut := os.Stdout
 	if jsonMode {

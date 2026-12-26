@@ -104,8 +104,13 @@ func TestOfferProviderConnect(t *testing.T) {
 		}
 	})
 
-	for _, answer := range []string{"n\n", "", "no\n"} {
-		t.Run("интерактивный отказ", func(t *testing.T) {
+	for _, tc := range []struct{ name, answer string }{
+		{"отказ n", "n\n"},
+		{"отказ Enter/EOF", ""},
+		{"отказ no", "no\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answer := tc.answer
 			dir := t.TempDir()
 			var out bytes.Buffer
 			if err := OfferProviderConnect(dir, strings.NewReader(answer), &out, true); err != nil {

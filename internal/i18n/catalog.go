@@ -307,8 +307,8 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"setup.confirm.saved":              "saved",
 		"setup.connect.none":               "No LLM provider is connected yet.",
 		"setup.connect.offer":              "Connect a provider now? [y/N] ",
-		"setup.connect.hint":               "Skipped. Connect a provider later: ares setup (in TUI: /settings → Connect provider).",
-		"setup.connect.nonInteractive":     "No LLM provider is connected. Connect one with: ares setup (in TUI: /settings → Connect provider).\n",
+		"setup.connect.hint":               "Skipped. Connect a provider later: ares setup (in TUI: /settings → Provider connection).",
+		"setup.connect.nonInteractive":     "No LLM provider is connected. Connect one with: ares setup (in TUI: /settings → Provider connection).\n",
 
 		// Roles validation errors
 		"roles.error.noConfig":          "roles: config is not provided",
@@ -1362,8 +1362,8 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"setup.confirm.saved":              "сохранено",
 		"setup.connect.none":               "Ни один LLM-провайдер не подключён.",
 		"setup.connect.offer":              "Подключить провайдера сейчас? [y/N] ",
-		"setup.connect.hint":               "Пропущено. Подключить провайдера позже: ares setup (в TUI: /settings → «Подключить провайдера»).",
-		"setup.connect.nonInteractive":     "Ни один LLM-провайдер не подключён. Подключить: ares setup (в TUI: /settings → «Подключить провайдера»).\n",
+		"setup.connect.hint":               "Пропущено. Подключить провайдера позже: ares setup (в TUI: /settings → «Подключение провайдера»).",
+		"setup.connect.nonInteractive":     "Ни один LLM-провайдер не подключён. Подключить: ares setup (в TUI: /settings → «Подключение провайдера»).\n",
 
 		// Roles validation errors
 		"roles.error.noConfig":          "roles: не передан конфиг",
