@@ -236,6 +236,45 @@ type treeDialog struct {
 	hint       string
 	searchFmt  string
 	filterName [treeFilterCount]string
+	mouseRes   *DialogResult // результат, выставленный мышью (повторный клик)
+}
+
+// takeMouseResult отдаёт результат, выставленный мышью (см. mouseResultDialog).
+func (d *treeDialog) takeMouseResult() *DialogResult {
+	res := d.mouseRes
+	d.mouseRes = nil
+	return res
+}
+
+// HandleMouse: колесо — выбор вверх/вниз по 1 строке; левый клик по строке
+// дерева — выделить её, повторный клик по уже выделенной — активировать (как
+// Enter: Value = ID записи, дальше openTreeEntryAction). Клик по рамке — игнор.
+func (d *treeDialog) HandleMouse(k term.Key, relCol, relRow, w, h int) bool {
+	switch k.MouseButton {
+	case term.MouseWheelUp:
+		d.move(-1)
+		return true
+	case term.MouseWheelDown:
+		d.move(1)
+		return true
+	case term.MouseLeft:
+		if len(d.rows) == 0 || relRow < 1 {
+			return false
+		}
+		idx := relRow - 1
+		if idx >= d.listRows() || d.offset+idx >= len(d.rows) {
+			return false
+		}
+		i := d.offset + idx
+		if i == d.sel {
+			d.mouseRes = &DialogResult{Closed: true, Accepted: true, Value: d.rows[d.sel].node.entry.ID}
+			return true
+		}
+		d.sel = i
+		d.clamp()
+		return true
+	}
+	return false
 }
 
 // newTreeDialog создаёт диалог дерева сессии; th == nil — без цветов.

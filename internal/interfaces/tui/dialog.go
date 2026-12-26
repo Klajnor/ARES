@@ -183,6 +183,46 @@ type selectDialog struct {
 	searchHint string              // подсказка в режиме поиска (Ctrl+F)
 	onCtrlF    func(*selectDialog) // кастомный обработчик Ctrl+F (напр. switcher)
 	onCtrlE    func(*selectDialog) // кастомный обработчик Ctrl+E (напр. дополнить ответ ask_user)
+	mouseRes   *DialogResult       // результат, выставленный мышью (двойной клик)
+}
+
+// takeMouseResult отдаёт результат, выставленный мышью (см. mouseResultDialog).
+func (d *selectDialog) takeMouseResult() *DialogResult {
+	res := d.mouseRes
+	d.mouseRes = nil
+	return res
+}
+
+// HandleMouse: колесо — выбор вверх/вниз по 1 строке; левый клик по строке
+// списка — выделить её, повторный клик по уже выделенной — активировать
+// (как Enter). Клик по фильтру/рамке игнорируется.
+func (d *selectDialog) HandleMouse(k term.Key, relCol, relRow, w, h int) bool {
+	switch k.MouseButton {
+	case term.MouseWheelUp:
+		d.move(-1)
+		return true
+	case term.MouseWheelDown:
+		d.move(1)
+		return true
+	case term.MouseLeft:
+		if len(d.matched) == 0 || relRow < 2 {
+			return false
+		}
+		idx := relRow - 2
+		if idx >= d.listRows() || d.offset+idx >= len(d.matched) {
+			return false
+		}
+		i := d.offset + idx
+		if i == d.sel {
+			item := d.items[d.matched[d.sel]]
+			d.mouseRes = &DialogResult{Closed: true, Accepted: true, Value: item.Value}
+			return true
+		}
+		d.sel = i
+		d.clamp()
+		return true
+	}
+	return false
 }
 
 // newSelectDialog создаёт список с фильтром; th == nil — без цветов.
@@ -527,6 +567,40 @@ type confirmDialog struct {
 
 	th   *Theme
 	hint string
+
+	// Позиции кнопок из последнего Render (диалоговые колонки 0-based,
+	// полуинтервалы [x0,x1); btnRow — строка кнопок в строках диалога).
+	btnRow             int
+	btnNoX0, btnNoX1   int
+	btnYesX0, btnYesX1 int
+	mouseRes           *DialogResult
+}
+
+// takeMouseResult отдаёт результат, выставленный мышью (см. mouseResultDialog).
+func (d *confirmDialog) takeMouseResult() *DialogResult {
+	res := d.mouseRes
+	d.mouseRes = nil
+	return res
+}
+
+// HandleMouse: левый клик по кнопке активирует её; колесо и прочее — игнор.
+func (d *confirmDialog) HandleMouse(k term.Key, relCol, relRow, w, h int) bool {
+	if k.MouseButton != term.MouseLeft || relRow != d.btnRow {
+		return false
+	}
+	switch {
+	case relCol >= d.btnNoX0 && relCol < d.btnNoX1:
+		d.sel = 0
+		res := d.result("no")
+		d.mouseRes = &res
+		return true
+	case relCol >= d.btnYesX0 && relCol < d.btnYesX1:
+		d.sel = 1
+		res := d.result("yes")
+		d.mouseRes = &res
+		return true
+	}
+	return false
 }
 
 // newConfirmDialog создаёт подтверждение; подписи кнопок — из i18n.
@@ -608,10 +682,20 @@ func (d *confirmDialog) buttonsCell(cw int) string {
 		{"  ", "", " "},   // «  [Нет] [Да]»
 		{"", "", " "},     // «[Нет] [Да]»
 	}
+	// Запоминаем позиции кнопок для мыши в колонках диалога (dialogRow
+	// добавляет рамку и пробел слева — 2 колонки). Внутри строки:
+	// v.lead + «[Нет]» + v.sep + «[Да]».
 	var row string
 	for _, v := range variants {
-		row = v.lead + button(v.inner+d.no+v.inner, d.sel == 0) + v.sep +
-			button(v.inner+d.yes+v.inner, d.sel == 1)
+		noText := v.inner + d.no + v.inner
+		yesText := v.inner + d.yes + v.inner
+		row = v.lead + button(noText, d.sel == 0) + v.sep + button(yesText, d.sel == 1)
+		leadW := StringWidth(v.lead)
+		noW := StringWidth("[" + noText + "]")
+		d.btnNoX0 = 2 + leadW
+		d.btnNoX1 = d.btnNoX0 + noW
+		d.btnYesX0 = 2 + leadW + noW + StringWidth(v.sep)
+		d.btnYesX1 = d.btnYesX0 + StringWidth("["+yesText+"]")
 		if StringWidth(row) <= cw {
 			break
 		}
@@ -657,6 +741,7 @@ func (d *confirmDialog) Render(width int) []string {
 		out = append(out, dialogRow(fitCell("", cw), d.th))
 	}
 	out = append(out, dialogRow(d.buttonsCell(cw), d.th))
+	d.btnRow = len(out) - 1
 	out = append(out, dialogBorder("╰", "╯", d.hint, width, d.th))
 	return fitDialogLines(out, width)
 }
@@ -700,6 +785,19 @@ func (d *infoDialog) SetMaxRows(n int) {
 
 // Offset — текущая прокрутка (для тестов).
 func (d *infoDialog) Offset() int { return d.offset }
+
+// HandleMouse: колесо — прокрутка по 3 строки (с clamp); клик — игнор.
+func (d *infoDialog) HandleMouse(k term.Key, relCol, relRow, w, h int) bool {
+	switch k.MouseButton {
+	case term.MouseWheelUp:
+		d.scroll(-3)
+		return true
+	case term.MouseWheelDown:
+		d.scroll(3)
+		return true
+	}
+	return false
+}
 
 // lines — текст, перенесённый по ширине содержимого.
 func (d *infoDialog) lines() []string {

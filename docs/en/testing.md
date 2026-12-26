@@ -353,7 +353,17 @@ lock `57358` → `KeyOther`, unknown PUA `57499` → `KeyOther`, Shift+Tab `CSI 
 `9;2u` and modifyOtherKeys `27;2;9~` → `KeyTab` with `Shift: true` (plain Tab stays without Shift); TUI
 `internal/interfaces/tui/numpad_test.go`
 `TestFullscreenNumpadEnter`: fullscreen KP_ENTER in an empty editor sends nothing, after typing `hello` it
-sends like Enter and no private-use rune U+E046 appears in the output); config queue mode
+sends like Enter and no private-use rune U+E046 appears in the output); mouse (`internal/term/keys_test.go`
+`TestDecoderKeys`: SGR press/release/wheel/buttons/modifiers/coordinates, motion and malformed/truncated
+sequences → `KeyOther`, ordinary `M`/`m` runes and neighboring CSI/paste unaffected;
+`internal/config/config_test.go` `TestLoadConfigMouse`: `ARES_MOUSE` default on, `0`/`false`/`off`/`no`
+off; TUI `internal/interfaces/tui/mouse_test.go`: select/tree click selects and repeat click activates,
+wheel moves/clamps, confirm button click, info wheel scroll, input cursor by column (wide runes, mask),
+right click = Esc in dialogs and on the main screen, click outside a dialog ignored, main-screen wheel
+scrolls the transcript with clamp, mouse never leaks into editor/filter/search, `TestTerminalMouseSequences`
+(memTerminal Enter/Leave sequences on/off), `TestFullscreenMouseEnabledByDefault` (Enter/Leave sequences,
+mouse events do not leak into the sent message), `TestFullscreenMouseDisabledByConfig` (`ARES_MOUSE=0` — no
+mouse sequences)); config queue mode
 (`ARES_QUEUE_MODE` normalization, default `queue`, invalid → `queue`); config tool execution
 (`TestToolExecutionConfig`: `ARES_TOOL_EXECUTION` normalization, default `parallel`, invalid → `parallel`);
 queue polling modes config (`TestQueuePollModesConfig`: `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`

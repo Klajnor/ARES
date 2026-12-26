@@ -246,6 +246,9 @@ see below), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI startup
 `ARES_STATUS_CONTEXT` (`0`/`false`/`off`/`no` hides the context usage line above the fullscreen TUI footer;
 default on; toggled live in `/settings` → "Context line", stored in `ares.db`; the line shows the last usage
 record of the active session: used / window (pct%) · cache · free),
+`ARES_MOUSE` (`0`/`false`/`off`/`no` disables mouse reactions in the fullscreen TUI: the terminal
+does not enable mouse reporting and keeps native text selection; default on; see
+[tui.md](tui.md), "Mouse"),
 `ARES_UPDATE_API_URL` (GitHub API base for update checks; default `https://api.github.com`; see
 [evolution.md](evolution.md), "Self-update from GitHub releases").
 

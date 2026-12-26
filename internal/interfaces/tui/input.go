@@ -19,6 +19,56 @@ type inputDialog struct {
 
 	th   *Theme
 	hint string
+
+	// Из последнего Render: строка поля ввода (0-based в строках диалога) и
+	// индекс первой показанной руны (горизонтальное окно) — для клика мышью.
+	inputRow int
+	winStart int
+}
+
+// HandleMouse: левый клик по строке ввода ставит курсор в позицию по колонке
+// (clamp по длине текста, широкие руны — по середине ячейки); остальное — игнор.
+func (d *inputDialog) HandleMouse(k term.Key, relCol, relRow, w, h int) bool {
+	if k.MouseButton != term.MouseLeft || relRow != d.inputRow {
+		return false
+	}
+	col := relCol - 2 // рамка (1) + пробел (1)
+	if col < 0 {
+		return false
+	}
+	x := 0
+	pos := d.winStart
+	if pos < 0 {
+		pos = 0
+	}
+	if pos > len(d.text) {
+		pos = len(d.text)
+	}
+	for pos < len(d.text) {
+		rw := 1
+		if !d.masked {
+			rw = RuneWidth(d.text[pos])
+			if rw < 1 {
+				rw = 1
+			}
+		}
+		if col < x+rw {
+			if col-x >= (rw+1)/2 {
+				pos++
+			}
+			break
+		}
+		x += rw
+		pos++
+	}
+	if pos < 0 {
+		pos = 0
+	}
+	if pos > len(d.text) {
+		pos = len(d.text)
+	}
+	d.cur = pos
+	return true
 }
 
 // cleanSingleLine превращает произвольный текст в однострочный ввод:
@@ -199,6 +249,7 @@ func (d *inputDialog) inputCell(cw int) string {
 		used += w
 		start--
 	}
+	d.winStart = start
 	var b strings.Builder
 	col := 0
 	for i := start; i < len(disp) && col < avail; i++ {
@@ -260,6 +311,7 @@ func (d *inputDialog) Render(width int) []string {
 		out = append(out, dialogRow(d.th.Style(fitCell(ln, cw), RoleMuted), d.th))
 	}
 	out = append(out, dialogRow(d.inputCell(cw), d.th))
+	d.inputRow = len(out) - 1
 	out = append(out, dialogBorder("╰", "╯", d.hint, width, d.th))
 	return fitDialogLines(out, width)
 }
