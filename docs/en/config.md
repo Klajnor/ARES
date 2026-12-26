@@ -65,8 +65,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   (`tool_result` events arrive in completion order, while history messages keep the assistant's source
   order); the global mode is `ARES_TOOL_EXECUTION` (`parallel` default | `sequential`) and the per-tool
   mode is `ExecutionMode: "sequential"` (any sequential tool in the batch makes the whole batch sequential;
-  all `self_*` git/self-update/trial/`self_config` tools are sequential, as are `go_sdk`, `evolution_setup` and
-  `delegate`). Tool-call hooks are available to embedders via
+  all `self_*` git/self-update/trial/`self_config` tools are sequential, as are `go_sdk`, `evolution_setup`,
+  `delegate` and `ask_user`). Tool-call hooks are available to embedders via
   `AgentSystemOptions`: `BeforeToolCall` (can block a call with `Blocked: <reason>` and hint termination)
   and `AfterToolCall` (can rewrite the result and hint termination; in parallel mode it may be called
   concurrently and must be goroutine-safe; its `isError` is a heuristic from an `Error: ` result prefix and
@@ -116,7 +116,12 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
 
 - **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
   `task_set_projects`/`task_set_status`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
-  `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`.
+  `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`, `ask_user`
+  (`{question}` — primary agents only: `orchestrator_smart`, `orchestrator`, `build`, `plan`; sequential;
+  asks the interactive user in the fullscreen TUI and returns the trimmed answer as the tool result; in
+  non-interactive runs — line mode, `ares run`, RPC, web, subagents — returns the localized "no interactive
+  user is available in this run; ask the question in your final reply instead" error and the agent asks in
+  its final reply; see [tui.md](tui.md), "Agent questions (`ask_user`)" and [agent.md](agent.md)).
 
 - **Skills**: `SKILL.md` files are discovered recursively in `<settings dir>/skills` (user) and
   `<workspace>/.ares/skills`, `<workspace>/.agents/skills` (project; a project skill overrides a user skill

@@ -45,6 +45,7 @@ func newSessionFSApp(t *testing.T, explicit bool) (*fsApp, string) {
 		sg:        NewSuggest(),
 		queueMode: "queue",
 		runs:      make(map[string]*sessionRuntime),
+		questions: make(chan questionEvent, 64),
 		keys:      make(chan keyMsg, 64),
 		events:    make(chan sessionEvent, 1024),
 		done:      make(chan sessionDone, 4),

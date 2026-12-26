@@ -391,7 +391,7 @@ func TestBuildAndPlanAgents(t *testing.T) {
 	if build == nil || build.CanDelegate || build.Mode != ModePrimary || len(build.DelegateTo) != 0 {
 		t.Fatalf("build config = %+v", build)
 	}
-	for _, tool := range []string{"self_read", "self_write", "self_checks", "self_commit", "self_push", "self_merge", "self_trial", "workspace_write", "knowledge_write", "task_set_projects", "task_set_status"} {
+	for _, tool := range []string{"self_read", "self_write", "self_checks", "self_commit", "self_push", "self_merge", "self_trial", "workspace_write", "knowledge_write", "task_set_projects", "task_set_status", "ask_user"} {
 		if !containsString(build.Tools, tool) {
 			t.Errorf("build tools missing %s", tool)
 		}
@@ -437,11 +437,25 @@ func TestBuildAndPlanAgents(t *testing.T) {
 	if !strings.Contains(ruPlan, "Ты — plan") || !strings.Contains(ruPlan, "НИКОГДА не изменяй") {
 		t.Errorf("plan RU prompt:\n%s", ruPlan)
 	}
-	// tools matrix: plan uses read-only reviewer set
-	for _, tool := range []string{"self_read", "self_list", "self_checks", "shell_exec", "knowledge_read", "workspace_read"} {
+	// tools matrix: plan uses read-only reviewer set + ask_user
+	for _, tool := range []string{"self_read", "self_list", "self_checks", "shell_exec", "knowledge_read", "workspace_read", "ask_user"} {
 		if !containsString(plan.Tools, tool) {
 			t.Errorf("plan tools missing %s", tool)
 		}
+	}
+	// ask_user — только у основных агентов
+	for _, role := range []string{"orchestrator_smart", "orchestrator", "build", "plan"} {
+		if !containsString(rc.Role(role).Tools, "ask_user") {
+			t.Errorf("%s tools missing ask_user", role)
+		}
+	}
+	for _, role := range []string{"worker", "reviewer", "worker-very-smart"} {
+		if containsString(rc.Role(role).Tools, "ask_user") {
+			t.Errorf("%s must not have ask_user", role)
+		}
+	}
+	if !BuiltinToolNames["ask_user"] {
+		t.Error("ask_user должен быть в BuiltinToolNames")
 	}
 }
 

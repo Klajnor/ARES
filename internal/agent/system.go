@@ -77,6 +77,9 @@ type RunOptions struct {
 	Ephemeral bool
 	// Images — изображения, приложенные к первому сообщению пользователя в этом запуске.
 	Images []llm.Image
+	// AskUser — колбэк вопроса интерактивному пользователю (тул ask_user); nil — неинтерактивный запуск.
+	// Субагентам не передаётся (у них нет ask_user).
+	AskUser func(ctx context.Context, question string) (string, error)
 }
 
 // RunOutcome — результат запуска роли.
@@ -790,6 +793,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	runCtx.SessionID = session.ID
 	runCtx.WorkspaceDir = effectiveWorkspace
 	runCtx.WorkspaceDirs = append([]string(nil), workspaces...)
+	runCtx.AskUser = opts.AskUser
 	onMessage := func(message llm.Message) error {
 		return s.Storage.AddMessage(session.ID, message)
 	}

@@ -69,7 +69,8 @@
   исходном порядке вызовов ассистента); глобальный режим — `ARES_TOOL_EXECUTION` (`parallel` по
   умолчанию | `sequential`), на уровне инструмента — `ExecutionMode: "sequential"` (если в батче есть
   хотя бы один последовательный инструмент, весь батч выполняется последовательно; все `self_*` —
-  git/самообновление/пробный запуск/`self_config` — последовательные, как и `go_sdk`, `evolution_setup` и `delegate`).
+  git/самообновление/пробный запуск/`self_config` — последовательные, как и `go_sdk`, `evolution_setup`,
+  `delegate` и `ask_user`).
   Хуки вызова инструмента доступны встраивающим через
   `AgentSystemOptions`: `BeforeToolCall` (может заблокировать вызов, вернув `Blocked: <причина>`, и
   подсказать завершение) и `AfterToolCall` (может переписать результат и подсказать завершение; в
@@ -122,7 +123,13 @@
 
 - **Инструменты**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
   `task_set_projects`/`task_set_status`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 с, 10 редиректов, до 2 МБ, усечение по
-  `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`.
+  `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`, `ask_user`
+  (`{question}` — только основные агенты: `orchestrator_smart`, `orchestrator`, `build`, `plan`;
+  последовательный; задаёт вопрос интерактивному пользователю в полноэкранном TUI и возвращает ответ без
+  крайних пробелов как результат инструмента; в неинтерактивных запусках — построчный режим, `ares run`,
+  RPC, веб, субагенты — возвращает локализованную ошибку «в этом запуске нет интерактивного
+  пользователя; задайте вопрос в финальном ответе», и агент задаёт вопрос в финальном ответе; см.
+  [tui.md](tui.md), «Вопросы агента (`ask_user`, полноэкранный режим)» и [agent.md](../en/agent.md)).
 
 - **Навыки (skills)**: `SKILL.md` рекурсивно ищутся в `<каталог настроек>/skills` (пользовательские) и
   `<workspace>/.ares/skills`, `<workspace>/.agents/skills` (проектные; проектный навык перекрывает

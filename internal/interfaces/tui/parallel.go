@@ -35,6 +35,11 @@ type sessionRuntime struct {
 	queue     *agent.MessageQueue
 	pending   []string
 	autoTitle bool
+
+	// Вопрос ask_user, ожидающий ответа пользователя (один на ход).
+	qAwaiting bool
+	qText     string
+	answerCh  chan string
 }
 
 // runState — указатели на поля хода активной сессии (fsApp) или фонового runtime.
@@ -46,6 +51,9 @@ type runState struct {
 	cancelled *bool
 	queue     **agent.MessageQueue
 	pending   *[]string
+	qAwaiting *bool
+	qText     *string
+	answerCh  *chan string
 }
 
 func (rt *sessionRuntime) state() runState {
@@ -57,6 +65,9 @@ func (rt *sessionRuntime) state() runState {
 		cancelled: &rt.cancelled,
 		queue:     &rt.queue,
 		pending:   &rt.pending,
+		qAwaiting: &rt.qAwaiting,
+		qText:     &rt.qText,
+		answerCh:  &rt.answerCh,
 	}
 }
 
@@ -69,6 +80,9 @@ func (a *fsApp) activeRunState() runState {
 		cancelled: &a.cancelled,
 		queue:     &a.runQueue,
 		pending:   &a.pendingQueue,
+		qAwaiting: &a.qAwaiting,
+		qText:     &a.qText,
+		answerCh:  &a.answerCh,
 	}
 }
 
@@ -123,16 +137,66 @@ func (a *fsApp) anyRunning() bool {
 	return a.runningSessionCount() > 0
 }
 
-// sessionPickItem — элемент списка /sessions с маркером выполняющейся сессии.
+// isWaitingSession сообщает, ждёт ли сессия id ответа пользователя (ask_user).
+func (a *fsApp) isWaitingSession(id string) bool {
+	if id == "" {
+		return false
+	}
+	if id == a.sessionID() {
+		return a.qAwaiting
+	}
+	if rt := a.runs[id]; rt != nil {
+		return rt.qAwaiting
+	}
+	return false
+}
+
+// waitingSessionCount — число сессий, ожидающих ответа пользователя.
+func (a *fsApp) waitingSessionCount() int {
+	n := 0
+	if a.qAwaiting {
+		n++
+	}
+	for _, rt := range a.runs {
+		if rt.qAwaiting {
+			n++
+		}
+	}
+	return n
+}
+
+// questionText возвращает текст вопроса, ожидающего ответа в сессии id.
+func (a *fsApp) questionText(id string) string {
+	if id == "" {
+		return ""
+	}
+	if id == a.sessionID() {
+		return a.qText
+	}
+	if rt := a.runs[id]; rt != nil {
+		return rt.qText
+	}
+	return ""
+}
+
+// sessionPickItem — элемент списка /sessions с маркером ожидания/выполнения.
 func (a *fsApp) sessionPickItem(s storage.Session) selectItem {
 	it := sessionItem(a.rt.Storage, s)
-	if a.isRunningSession(s.ID) {
-		it.Label = a.tr("tui.sessions.runningLabel", it.Label)
+	appendDesc := func(extra string) {
 		desc := strings.TrimSpace(it.Desc)
 		if desc != "" {
 			desc += " · "
 		}
-		it.Desc = desc + a.tr("tui.sessions.runningDesc")
+		it.Desc = desc + extra
+	}
+	switch {
+	case a.isWaitingSession(s.ID):
+		// Ожидание ответа важнее «выполняется»: маркер «?».
+		it.Label = a.tr("tui.sessions.waitingLabel", it.Label)
+		appendDesc(a.tr("tui.sessions.waitingDesc"))
+	case a.isRunningSession(s.ID):
+		it.Label = a.tr("tui.sessions.runningLabel", it.Label)
+		appendDesc(a.tr("tui.sessions.runningDesc"))
 	}
 	return it
 }
@@ -152,6 +216,9 @@ func (a *fsApp) detachActiveRun() {
 			queue:     a.runQueue,
 			pending:   a.pendingQueue,
 			autoTitle: a.autoTitle,
+			qAwaiting: a.qAwaiting,
+			qText:     a.qText,
+			answerCh:  a.answerCh,
 		}
 	} else if sid != "" {
 		delete(a.runs, sid)
@@ -162,6 +229,9 @@ func (a *fsApp) detachActiveRun() {
 	a.runQueue = nil
 	a.pendingQueue = nil
 	a.streamIdx = 0
+	a.qAwaiting = false
+	a.qText = ""
+	a.answerCh = nil
 }
 
 // attachSessionState загружает в активное представление живое состояние
@@ -178,6 +248,12 @@ func (a *fsApp) attachSessionState(sid string) {
 		a.runQueue = rt.queue
 		a.pendingQueue = rt.pending
 		a.autoTitle = rt.autoTitle
+		a.qAwaiting = rt.qAwaiting
+		a.qText = rt.qText
+		a.answerCh = rt.answerCh
+		if a.qAwaiting {
+			a.status = a.tr("tui.question.answerHint")
+		}
 		a.scr.Invalidate()
 		return
 	}
@@ -187,6 +263,9 @@ func (a *fsApp) attachSessionState(sid string) {
 	a.runQueue = nil
 	a.pendingQueue = nil
 	a.streamIdx = 0
+	a.qAwaiting = false
+	a.qText = ""
+	a.answerCh = nil
 	a.loadSessionTranscript(sid)
 }
 
@@ -303,11 +382,20 @@ func (a *fsApp) launchAgentTurn(sid string, prep *app.Prepared, runRole agent.Ro
 	*st.cancel = cancel
 	*st.running = true
 	*st.cancelled = false
+	answerCh := make(chan string, 1)
+	*st.answerCh = answerCh
+	*st.qAwaiting = false
+	*st.qText = ""
 	queue := agent.NewMessageQueue()
 	*st.queue = queue
 	input := prep.Input
 	go func() {
-		outcome, runErr := system.Run(ctx, runRole, input, agent.RunOptions{SessionID: sid, Queue: queue, Images: images})
+		outcome, runErr := system.Run(ctx, runRole, input, agent.RunOptions{
+			SessionID: sid,
+			Queue:     queue,
+			Images:    images,
+			AskUser:   a.makeAskUser(sid, answerCh),
+		})
 		res := turnResult{outcome: outcome, err: runErr, sawErr: sawErr}
 		select {
 		case a.done <- sessionDone{sid: sid, res: res}:
@@ -384,6 +472,10 @@ func (a *fsApp) finishSessionTurn(sd sessionDone) {
 	queue := *st.queue
 	*st.queue = nil
 	cancelled := *st.cancelled
+	// Вопрос ask_user завершённого/отменённого хода больше не ждёт ответа.
+	*st.qAwaiting = false
+	*st.qText = ""
+	*st.answerCh = nil
 	if res.shell != nil {
 		a.finishShellFor(sid, active, st, res.shell)
 	} else if res.update != nil {
@@ -410,8 +502,9 @@ func (a *fsApp) finishSessionTurn(sd sessionDone) {
 			}
 		}
 	}
-	if active && a.status != "" && (a.status == a.tr("tui.status.turnCancelled") || a.status == a.tr("tui.fs.busy")) {
-		// статус отмены уже показан в транскрипте; «идёт ход» после завершения не нужен
+	if active && a.status != "" && (a.status == a.tr("tui.status.turnCancelled") ||
+		a.status == a.tr("tui.fs.busy") || a.status == a.tr("tui.question.answerHint")) {
+		// статус отмены уже показан в транскрипте; «идёт ход»/ожидание ответа после завершения не нужны
 		a.status = ""
 	}
 	// Сообщения, не успевшие попасть в завершившийся ход, не теряются: они становятся
@@ -492,6 +585,9 @@ func (a *fsApp) dropActiveRunForDeleted() {
 	a.cancelled = false
 	a.runQueue = nil
 	a.pendingQueue = nil
+	a.qAwaiting = false
+	a.qText = ""
+	a.answerCh = nil
 }
 
 // cancelAllTurns отменяет ходы/операции всех сессий (выход из TUI).
@@ -502,6 +598,9 @@ func (a *fsApp) cancelAllTurns() {
 			a.cancel()
 		}
 	}
+	a.qAwaiting = false
+	a.qText = ""
+	a.answerCh = nil
 	for _, rt := range a.runs {
 		if rt.running {
 			rt.cancelled = true
@@ -509,5 +608,8 @@ func (a *fsApp) cancelAllTurns() {
 				rt.cancel()
 			}
 		}
+		rt.qAwaiting = false
+		rt.qText = ""
+		rt.answerCh = nil
 	}
 }

@@ -214,23 +214,29 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `sessionDone{sid, res}` route agent events and turn results by session id through the main-loop
     channels `a.events`/`a.done` (every async operation — agent turn, shell, update, compact, branch switch
     — sends `sessionDone` with its `sid`); `sessionRuntime{blocks, streamIdx, running, cancel, cancelled,
-    queue, pending, autoTitle}` is the live state of a background (non-active) session; `runState` holds
-    pointers to the active `fsApp` fields or a runtime (`activeRunState()`/`rt.state()`);
+    queue, pending, autoTitle, qAwaiting, qText, answerCh}` is the live state of a background (non-active)
+    session; `runState` holds pointers to the active `fsApp` fields or a runtime
+    (`activeRunState()`/`rt.state()`), including the question mirror (`qAwaiting`/`qText`/`answerCh`);
     `ensureRuns`/`runtimeFor(sid)`/`isRunningSession(id)` (active `a.running` or `rt.running`)/
-    `runningSessionCount()`/`anyRunning()`; `detachActiveRun()` saves the active live state into
+    `runningSessionCount()`/`anyRunning()`; `isWaitingSession(id)` (active `qAwaiting` or `rt.qAwaiting`)/
+    `waitingSessionCount()`/`questionText(id)`; `detachActiveRun()` saves the active live state into
     `a.runs[sid]` when a turn runs or queues exist, otherwise drops the idle runtime, and clears the active
-    turn fields; `attachSessionState(sid)` re-attaches a saved runtime (live blocks/stream/turn/queue) or
-    clears the active fields and calls `loadSessionTranscript(sid)`; `switchToSession(found, autoTitle)` =
+    turn/question fields; `attachSessionState(sid)` re-attaches a saved runtime (live blocks/stream/turn/
+    queue/question state; sets the answer-hint status when `qAwaiting`) or clears the active fields and
+    calls `loadSessionTranscript(sid)`; `switchToSession(found, autoTitle)` =
     detach + set `current`/`autoTitle` + attach (used by `useSession` for `/sessions <id>` and picker Use,
     `openSessionByID`, `/session fork`/`clone`, `/sessions import`, `/evolution`; `resetSession` starts
     with `detachActiveRun`); `handleSessionEvent(sev)` applies events to the active blocks (with
     `invalidateFrom`) or silently to the background runtime (`applyAgentEvent`: streaming deltas/text,
     tool start/result, errors; a cancelled turn's cancel error is suppressed); `launchAgentTurn(sid, prep,
-    role, images, st)` builds the agent system/context/`MessageQueue`, sets `st.running`, emits
-    `sessionEvent`s and sends `sessionDone{sid, turnResult}` on `a.done`; `startBackgroundTurn(sid, text,
+    role, images, st)` builds the agent system/context/`MessageQueue`/`answerCh` (buffered 1), sets
+    `st.running`, resets the question state, passes `AskUser: a.makeAskUser(sid, answerCh)` in
+    `agent.RunOptions`, emits `sessionEvent`s and sends `sessionDone{sid, turnResult}` on `a.done`;
+    `startBackgroundTurn(sid, text,
     showUser, images, imageNames)` runs the next/queued turn of a background session (user block,
     `PrepareRun`, background auto-title via `RenameSession`, `launchAgentTurn`) without making it active;
-    `finishSessionTurn(sd)` resolves `active := sid == sessionID()`, stops the turn/cancel, dispatches
+    `finishSessionTurn(sd)` resolves `active := sid == sessionID()`, stops the turn/cancel, clears the
+    session's question state (`qAwaiting`/`qText`/`answerCh`), dispatches
     shell/update/branch-switch/compact results into that session's blocks
     (`finishShellFor`/`finishUpdateFor`/`finishBranchSwitchFor` with `active`/`st` — background results
     never touch the active status/transcript; `finishShellFor` appends the persisted `$ <cmd>` user message
@@ -243,14 +249,26 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     runtimes whose session ids are no longer in storage (cascade-deleted sessions) and
     `dropActiveRunForDeleted()` cancels the active turn and resets the active turn fields so a deleted
     active/cascade-deleted runtime is not saved into `runs`; `cancelTurn()` on Esc/Ctrl+C cancels the
-    active turn only. `app.go` main loop/ticker uses `anyRunning()` for the spinner; `footerLine` prepends
-    `tui.sessions.runningBadge` (`● N running`/`● N в работе`), with a spinner frame when the active turn
-    is idle; `/sessions` picker rows use `sessionPickItem(s)` (`tui.sessions.runningLabel` `● %s` prefix,
-    `tui.sessions.runningDesc` `running`/`выполняется` appended to the description); `submit()` allows
-    only the `/sessions` built-in while `a.running` is true in any state — agent turn, `!` shell command,
-    async update, branch switch, `/session compact` — and the active work keeps running in background
-    after the switch (other built-ins show `tui.fs.busy`; an idle active session with a background turn
-    starts immediately); `deleteSession` cancels/removes the deleted session's background runtime, then
+    active turn only and calls `clearActiveQuestion()`. `app.go` main loop/`drain()`/`flushEvents()`
+    select on `a.questions chan questionEvent` (with `drainAgentEvents()` then `handleQuestion(qe)`);
+    ticker uses `anyRunning()` for the spinner; `footerLine` prepends the badges joined with ` · `:
+    `tui.sessions.runningBadge` (`● N running`/`● N в работе`, spinner frame when the active turn is idle)
+    and `tui.sessions.waitingBadge` (`? M waiting`/`? M в ожидании`); `/sessions` picker rows use
+    `sessionPickItem(s)` — `tui.sessions.waitingLabel` `? %s` prefix + `tui.sessions.waitingDesc`
+    `waiting for answer`/`ждёт ответа` when `isWaitingSession(s.ID)` (takes precedence), else
+    `tui.sessions.runningLabel` `● %s` prefix + `tui.sessions.runningDesc` `running`/`выполняется`;
+    `submit()` allows only the `/sessions` built-in while `a.running` is true in any state — agent turn,
+    `!` shell command, async update, branch switch, `/session compact` — and the active work keeps running
+    in background after the switch (other built-ins show `tui.fs.busy`; an idle active session with a
+    background turn starts immediately); when the active session waits for an `ask_user` answer
+    (`qAwaiting && answerCh != nil`), `submit()` executes only the `/sessions` builtin (picker or switch,
+    keeping the question in the waiting session's runtime), shows `tui.fs.busy` and keeps the input for
+    every other builtin (`/help`, `/agent`, `/evolution`, `/session` incl. compact, `/tree`, `/model`,
+    `/thinking`, `/settings`, `/quit`, etc.) leaving the question active, and sends any other non-empty
+    input (including `!` shell commands, prompt templates and non-builtin `/...` literally) to
+    `answerActiveQuestion(text)` before the shell/queue branches (no new turn; queue/steer modes and
+    `pendingQueue` are bypassed);
+    `deleteSession` cancels/removes the deleted session's background runtime, then
     calls `purgeDeletedRuns()` for cascade-deleted sessions and `dropActiveRunForDeleted()` before
     `resetSession` when the active session itself or its parent was deleted (the old runtime is not kept
     in `runs`; deleting the active running session cancels its turn and resets to an idle new session);
@@ -282,6 +300,58 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `fullscreen_test.go` (`newTestFSApp` creates `runs`,
     `events chan sessionEvent`, `done chan sessionDone`; `awaitTurnDone` unwraps `sd.res`) and
     `session_cmds_test.go` (`newSessionFSApp` likewise).
+  - `question.go` — `ask_user` question flow in the fullscreen TUI: `questionEvent{sid, question, answer
+    chan string}` (`answer` buffered 1, never closed); `makeAskUser(sid, answerCh)` returns the
+    `ToolContext`/`RunOptions` callback — sends `questionEvent` on `a.questions` and waits for the answer,
+    `ctx.Done()` (`ctx.Err()`) or `a.quitCh` (`context.Canceled`); `handleQuestion(qe)` finds the active
+    or background `runState`, ignores stale/finished turns (`!*st.running || *st.answerCh != qe.answer`),
+    sets `qAwaiting`/`qText`/`answerCh`, appends `blockQuestion` to that session's blocks, sets the active
+    status hint `tui.question.answerHint` and calls `notifyQuestion()` (best-effort `\a` on the terminal
+    out); `answerActiveQuestion(text)` clears `qAwaiting`/`qText`/status but keeps `answerCh` for the
+    rest of the turn (a second `ask_user` in the same turn reuses it — multiple questions per turn are
+    supported; the channel is cleared only on turn finish/cancel/quit), non-blocking sends to `answerCh`
+    (buffer 1), pushes input history, clears editor/suggest and appends a `blockUser` with the answer (no
+    `PrepareRun`/new turn; the answer reaches storage only as the `ask_user` tool result);
+    `clearActiveQuestion()` clears `qAwaiting`/`qText`/`answerCh` (cancel/delete paths);
+    `statusAfterSwitch(defaultKey)` keeps `tui.question.answerHint` when `qAwaiting` (used by
+    `useSession`/`openSessionByID`/`cmdEvolution`); `render.go` `blockQuestion` → `questionLines`
+    (localized `tui.question.block`, accent style, wrapped). `submit()` `/sessions`-only exception and
+    `cancelTurn()`/exit cancellation as in `parallel.go`; Esc/Ctrl+C cancel the active turn only;
+    while awaiting an answer `/quit` is busy (`tui.fs.busy`) like the other built-ins except `/sessions`
+    (use Ctrl+D/EOF, or `/quit` once the active session is idle); Ctrl+D and EOF set `quit` and
+    `cancelAllTurns()`/`close(quitCh)` unblock waiting callbacks (no answer => no continuation call);
+    line mode, `ares run`, RPC, web and
+    subagents pass no `AskUser` (tool returns the localized no-interactive-user error). i18n keys
+    `tui.question.block`, `tui.question.answerHint`, `tui.sessions.waitingBadge`
+    (`? M waiting`/`? M в ожидании`), `waitingLabel`/`waitingDesc` (`waiting for answer`/`ждёт
+    ответа`). Tests `internal/interfaces/tui/ask_user_tui_test.go` (scripted `askLLM` fake calling
+    `ask_user`; `maxAsks` for repeated questions): `TestAskUserActiveFlow` (question block `? Agent
+    asks: Q: go`, status hint, footer `● 1 running` + `? 1 waiting`; `/help`, `/session compact`,
+    `/tree`, `/quit` while waiting show `tui.fs.busy`, keep the input and leave the question active;
+    `/sessions` opens the picker and keeps the question; answer clears `qAwaiting`/`qText`/status/editor
+    but keeps the same `answerCh` for the turn, adds a user block, reaches `ask_user` as `"yes please"`,
+    final assistant text contains the answer, storage has one user message + tool result, one task, no
+    extra turn; question state and badges clear at finish), `TestAskUserSecondQuestionSameTurn` (two
+    `ask_user` calls in one turn reuse the same `answerCh`; the second question shows a second question
+    block and answer hint again; both answers `[first second]` in the last LLM request and in storage
+    tool results, one user message; `answerCh` cleared at turn end), `TestAskUserLiteralAnswers` (subtests
+    `shell literal`, `unknown slash literal`, `template literal`: `!echo hi`, `/unknown`, `/note hi` are
+    not executed/expanded and become the literal tool result/answer; no extra user message), `TestAskUserAnswerBypassesSteerQueue`
+    (`queueMode=steer`: the answer clears `qAwaiting`, does not go to `runQueue` (`Pending()` 0/0) or
+    `pendingQueue`, and reaches `ask_user` as `"steer-answer"`), `TestAskUserBackgroundFlow` (`/sessions
+    <id>` while waiting moves A's question to its runtime, active B status/blocks untouched, footer
+    badges `● 1 running` + `? 1 waiting`, picker `? ` marker + `waiting for answer` on A only; switching
+    back restores question block/hint; answering finishes A and clears markers),
+    `TestAskUserTwoWaitingSessions` (`? 2 waiting` with two waiting turns; answering B drops to `? 1
+    waiting` and clears B's marker; returning to A shows the hint, answering clears the badge),
+    `TestAskUserCancelActiveKeepsBackground` (subtests `ctrl+c`/`esc`: only active B is cancelled and its
+    question state cleared with the cancel block and empty status; background A keeps waiting (`? 1
+    waiting`), is answered after switching back), `TestAskUserQuitWhileWaitingFullscreen` (`/quit` while
+    waiting shows the busy status "a turn is running" and keeps the question; Ctrl+D exits within
+    timeout, one LLM call — no answer => no continuation), `TestAskUserRussian` (RU
+    block `? Агент спрашивает: …`, hint, badges `● 1 в работе` + `? 1 в ожидании`, picker `ждёт
+    ответа`, answer `да`), `TestAskUserLineModeNoInteractive` (line-mode run: tool error `no interactive
+    user` reaches the LLM/final reply, run exits 0, >= 2 LLM calls).
   - `restart.go` — smooth-restart plumbing and `ARES_OPEN_SESSION`: `OpenSessionEnv = restart.OpenSessionEnv`;
     package mutex + `pendingRestart`; `RequestRestart(req)`/`ConsumeRestart()` (get-and-clear);
     `buildRestartRequest(exe, sessionID)`/`BuildRestartRequest` (default exe = `os.Executable`, args =
@@ -1351,6 +1421,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   never translated) + runtime context block. Lookup: `findAgentsFile` — `ARES_AGENTS_FILE` (must exist;
   relative to settings dir) → `<settingsDir>/agents.json` → `<dataDir>/agents.json` (`""` = absent);
   `findRolesFile` — `ARES_ROLES_FILE` → `<settingsDir>/roles.json` → `<dataDir>/roles.json`.
+  `ask_user` support: listed in `BuiltinToolNames`; `orchestratorTools` (and `buildTools` =
+  `workerTools` + `ask_user`, `planTools` = `reviewerTools` + `ask_user`) include it, so
+  `orchestrator_smart`, `orchestrator`, `build`, `plan` have it while `worker`, `reviewer`,
+  `worker-very-smart` do not; `plan`'s read-only guard (`isReadOnlyRole`) does not block it; tests:
+  `internal/roles/agents_config_test.go` `TestBuildAndPlanAgents` (plan has `ask_user`, primary agents
+  have it, subagents do not, `BuiltinToolNames["ask_user"]`).
   `self_config` support: `self_config` is listed in `BuiltinToolNames` and in `readTools` (so all 7
   built-in agents get it; `plan`/`reviewer` get/validate only — `apply` is denied in `app/selfconfig.go`);
   `ValidateAgentsContent(cfg, settingsDir, env, availableTools, content)` parses candidate `agents.json`
@@ -1550,7 +1626,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `s.CompactSession(ctx, session.ID, overflowRecoveryInstructions(s.Config.Lang))` (localized RU/EN recovery
   instruction from `overflowRecoveryInstructions`) and returns `s.Storage.GetMessages(session.ID)`;
   the `delegate` tool is registered with
-  `ExecutionMode: "sequential"` (forces its whole batch sequential); subagents have their own
+  `ExecutionMode: "sequential"` (forces its whole batch sequential); `RunOptions.AskUser` (`func(ctx
+  context.Context, question string) (string, error)`) is passed as `runCtx.AskUser` for the root run
+  only — delegated subagents never inherit it (they have no `ask_user` tool); direct `RunAgent` callers
+  pass `ToolContext.AskUser` via `RunAgentOptions.Ctx`; tests `internal/agent/askuser_test.go`:
+  `TestAskUserCallbackPropagatesThroughRunOptions` (callback question trimmed, answer is the tool result
+  in the next LLM request), `TestAskUserNilCallbackReturnsErrorToLLM` (nil callback → error tool result
+  mentioning `ask_user`/`no interactive user`, agent finishes with its final text),
+  `TestAskUserNotPropagatedToSubagent` (worker config gets `ask_user` added so the tool is really
+  present — non-vacuous; the callback is not called, the worker tool result is the `ask_user … no
+  interactive user` error, the parent finishes with its own text), `TestDirectRunAgentUsesCtxAskUser`
+  (`RunAgentOptions.Ctx.AskUser`); subagents have their own
   sessions and do not inherit the parent's override; `RunOptions.Ephemeral` (used by `run --no-session`):
   the session is in-memory with an empty ID (title from `opts.Title` or `MakeSessionTitle(input, 60)`,
   redacted, role set), no session lookup/creation, history stays empty (no `GetMessages`, no
@@ -1705,8 +1791,20 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   import keeps known `projects`/`workspace_names` only).
 - `internal/tools/` — `registry.go` (`Tool` incl. `ExecutionMode` — "parallel" default or "sequential" for
   the whole batch, `ToolContext{RootDir, DataDir, KnowledgeDir, Role,
-  WorkspaceDir, WorkspaceDirs, WorkspaceExplicit, SessionID, SettingsDir, SessionsDir}`, panic/error →
-  `Error: ...`), `builtin/`: knowledge,
+  WorkspaceDir, WorkspaceDirs, WorkspaceExplicit, SessionID, SettingsDir, SessionsDir, AskUser}` (`AskUser
+  func(ctx context.Context, question string) (string, error)` — interactive question callback for
+  `ask_user`; nil in non-interactive runs), panic/error → `Error: ...`), `builtin/`: knowledge, ask_user
+  (`askuser.go` `AskUserTool`: schema `{"question": string}` required, `ExecutionMode: "sequential"`;
+  trims the question, empty/missing/non-string → `ask_user: question is required` (callback not called);
+  nil `AskUser` → localized `ask_user: no interactive user is available in this run; ask the question in
+  your final reply instead` (RU «в этом запуске нет интерактивного пользователя; задайте вопрос в
+  финальном ответе»); calls `tctx.AskUser(ctx, question)`, wraps callback errors as `ask_user: <err>`,
+  returns the trimmed answer; registered in the `app` builtin list; tests
+  `internal/tools/builtin/askuser_test.go`: `TestAskUserToolSchemaAndMode` (sequential, single string
+  `question` property, required, non-empty description), `TestAskUserToolNoInteractiveUser` (nil callback
+  error EN + RU), `TestAskUserToolEmptyQuestion` (missing/empty/whitespace/number → error, callback not
+  called), `TestAskUserToolCallbackAnswer` (trimmed question passed in, trimmed answer returned),
+  `TestAskUserToolCallbackErrorAndCancellation` (wrapped callback error and canceled ctx)),
   self (`self_*` — all tools with `ExecutionMode: "sequential"`: self.go, evolution.go, trial.go; also
   `go_sdk` and `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `self_config` lives
   in `app/selfconfig.go` as a runtime-bound tool; `delegate` is

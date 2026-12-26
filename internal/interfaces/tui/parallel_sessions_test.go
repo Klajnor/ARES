@@ -135,6 +135,9 @@ func drainParallel(t *testing.T, a *fsApp) {
 		select {
 		case sev := <-a.events:
 			a.handleSessionEvent(sev)
+		case qe := <-a.questions:
+			a.drainAgentEvents()
+			a.handleQuestion(qe)
 		case sd := <-a.done:
 			a.flushEvents()
 			a.finishSessionTurn(sd)

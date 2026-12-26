@@ -67,7 +67,13 @@ escapes and protected-dir junctions, custom dataDir/knowledgeDir, `.env*` incl. 
 redact/MaskURL, selfupdate (git wrappers, branches, push to bare/file://, merge with checks/conflict/abort/
 push target), `self_branch` (`internal/tools/builtin/evolution_test.go`: `create` requires `name`, any name
 not starting with `evolution/` gets the `evolution/` prefix, invalid/duplicate names and role restrictions,
-switch with exact names),
+switch with exact names), `ask_user` tool (`internal/tools/builtin/askuser_test.go`):
+`TestAskUserToolSchemaAndMode` (sequential, one `question` string property, required, non-empty
+description), `TestAskUserToolNoInteractiveUser` (nil callback → error EN `no interactive user`/final-reply
+hint and RU «нет интерактивного пользователя»), `TestAskUserToolEmptyQuestion` (missing/empty/whitespace/
+number → `question is required`, callback not called), `TestAskUserToolCallbackAnswer` (trimmed question
+passed to the callback, trimmed answer returned), `TestAskUserToolCallbackErrorAndCancellation` (callback
+error wrapped `ask_user: …`; canceled context error),
 buildinfo (fallback, masking), configurable agents/roles (defaults, merge, custom role/primary,
 replace_defaults, `"*"`, unknown tool, delegate_to incl. `[]`, max_delegation_depth 1/2, env priority,
 api_key_env, relative ARES_ROLES_FILE, provider/reasoning validation incl. global env and `roles.json`
@@ -90,7 +96,9 @@ existing agents), `TestAgentsFileLookup` (`ARES_AGENTS_FILE` must exist; setting
 escalates to worker-very-smart; simple orchestrator has no escalation; shared prompt rules list the
 `self_branch` current/list restriction of `orchestrator_smart`/`orchestrator`/`plan`/`reviewer`),
 `TestBuildAndPlanAgents` (build: worker tools, no delegate, shared ARES safety/evolution rules in the
-prompt; plan: read-only tools, prompt forbids modifications; tool matrix extended for the new agents),
+prompt; plan: read-only tools, prompt forbids modifications; tool matrix extended for the new agents,
+including the `ask_user` matrix — `orchestrator_smart`/`orchestrator`/`build`/`plan` have it, `worker`/
+`reviewer`/`worker-very-smart` do not, `BuiltinToolNames["ask_user"]`),
 `TestAgentsJSONWithOnlyRolesLegacyReplaceStillWorks`
 (legacy `roles.json` semantics without agents.json), `TestHiddenSubagentExcludedFromDefaultDelegateTo`
 (hidden agent excluded from default `delegate_to` lists but delegable by explicit name),
@@ -410,6 +418,14 @@ declared `media_type` not matching the sniffed content (zeros as PNG, JPEG as PN
 `TestAnthropicRequestWithImages` / `TestAnthropicRequestImagesWithoutText` — Anthropic user blocks `image`
 (base64 source `media_type`/`data`) + `text` (text only when non-empty); messages without images keep a
 plain string content.
+Agent `ask_user` (`internal/agent/askuser_test.go`): `TestAskUserCallbackPropagatesThroughRunOptions`
+(`RunOptions.AskUser` callback receives the trimmed question; the answer is the tool result in the next
+LLM request; the run finishes), `TestAskUserNilCallbackReturnsErrorToLLM` (nil callback → error tool result
+mentioning `ask_user` and `no interactive user`; the agent finishes with its final text),
+`TestAskUserNotPropagatedToSubagent` (worker config gets `ask_user` added so the tool is really present
+— non-vacuous; the callback is not called, the worker tool result is the `ask_user … no interactive user`
+error, the parent finishes with its own text), `TestDirectRunAgentUsesCtxAskUser` (direct `RunAgent` gets
+the callback via `RunAgentOptions.Ctx.AskUser`).
 Agent images (`internal/agent/images_test.go`): `TestRunAgentImagesPropagated` (images attached to the
 first user message in the LLM request, `OnMessage` and `RunAgent` result; the assistant message carries
 none), `TestRunAgentNoImagesKeepsMessageEmpty`, `TestRunImagesPropagatedAndPersisted` (`RunOptions.Images`
@@ -893,6 +909,34 @@ sessions: their turns are cancelled, runtimes removed, current resets to a new s
 are cancelled and no leftover events/done remain). Adapted helpers: `fullscreen_test.go`
 (`newTestFSApp` sets `runs`, `events chan sessionEvent`, `done chan sessionDone`; `awaitTurnDone` unwraps
 `sd.res`) and `session_cmds_test.go` (`newSessionFSApp` likewise).
+TUI agent questions (`internal/interfaces/tui/ask_user_tui_test.go`; scripted `askLLM` fake calling
+`ask_user` then finishing with `answer=<tool result>`, `maxAsks` for repeated questions):
+`TestAskUserActiveFlow` (question block `? Agent asks: Q: go`, status hint, footer `● 1 running` +
+`? 1 waiting`; while waiting `/help`, `/session compact`, `/tree`, `/quit` show `tui.fs.busy`, keep the
+input and leave the question active; `/sessions` opens the picker and preserves the question; answer
+clears `qAwaiting`/`qText`/editor/status but keeps the same `answerCh` for the rest of the turn, adds a
+user block, reaches `ask_user` as `"yes please"`, final assistant text contains the answer; storage has
+one user message + the tool result, one task, no extra turn; question state and badges clear at finish),
+`TestAskUserSecondQuestionSameTurn` (two `ask_user` calls in one turn reuse the same `answerCh`; the
+second question adds another question block and shows the answer hint again; both answers `[first second]`
+in the last LLM request and in storage tool results, one user message; `answerCh` cleared at turn end),
+`TestAskUserLiteralAnswers` (subtests `shell literal`, `unknown slash literal`, `template literal`:
+`!echo hi`, `/unknown` and a template `/note hi` are not executed/expanded and become the literal tool
+result; no extra user message), `TestAskUserAnswerBypassesSteerQueue` (`queueMode=steer`: the answer does
+not go to `runQueue` (`Pending()` 0/0) or `pendingQueue` and reaches `ask_user` as `"steer-answer"`),
+`TestAskUserBackgroundFlow` (`/sessions <id>` while waiting keeps A's question in its runtime, active B
+status/blocks untouched, footer badges `● 1 running` + `? 1 waiting`, picker `? ` marker + `waiting for
+answer` on A only; switching back restores the question block/prompt; answering finishes A and clears
+markers), `TestAskUserTwoWaitingSessions` (`? 2 waiting` with two waiting turns; answering B drops to
+`? 1 waiting` and clears B's marker; returning to A shows the hint, answering clears the badge),
+`TestAskUserCancelActiveKeepsBackground` (subtests `ctrl+c`/`esc`: only active B is cancelled with the
+cancel block and empty status, its question state cleared; background A keeps waiting (`? 1 waiting`) and
+is answered after switching back), `TestAskUserQuitWhileWaitingFullscreen` (`/quit` while waiting shows
+the busy status "a turn is running" and keeps the question; Ctrl+D exits within the timeout with one LLM
+call — no answer, no continuation), `TestAskUserRussian` (RU block
+`? Агент спрашивает: …`, hint, badges `● 1 в работе` + `? 1 в ожидании`, picker `ждёт ответа`, answer
+`да`), `TestAskUserLineModeNoInteractive` (line-mode run: the `no interactive user` tool error reaches
+the LLM/final reply, exit 0, >= 2 LLM calls).
 TUI image attachments (`internal/interfaces/tui/images_test.go`): `TestFullscreenImageAttachment` (`@img.png`
 in the fullscreen TUI attaches the image — a data URL in the LLM request, a display-only `[image: img.png]`
 marker in the transcript, the stored user message keeps the original text + the image; `@note.txt` stays

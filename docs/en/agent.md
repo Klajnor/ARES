@@ -17,8 +17,8 @@ unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool 
 |-------|------|-------|------------|----------------|
 | `orchestrator_smart` (default) | primary | orchestratorTools | `can_delegate`; `worker`, `reviewer`, `worker-very-smart` | planning, delegation, escalation to `worker-very-smart` |
 | `orchestrator` | primary | orchestratorTools | `can_delegate`; `worker`, `reviewer` only | simple orchestration: worker ≤ 2 rounds, then report to the user (no `worker-very-smart`) |
-| `build` | primary | workerTools (write/checks/`self_*`/push/merge/trial/`workspace_write`/`knowledge_write`/`task_set_*`) | no | concise coding-agent prompt (EN/RU), inspired by the Pi/OpenCode build agents, with the shared ARES safety/evolution rules (evolution branch only, no direct main/master commits, never commit broken code, push/merge only after reviewer acceptance and explicit user consent, clean tree/no force-push, docs/changelog updates, secrets rule, AGENTS.md); edits code and runs checks |
-| `plan` | primary | reviewerTools (read-only) | no | read-only planner: studies the task and produces a step-by-step plan; never modifies files/settings or runs state-changing commands (read-only also enforced in code via `isReadOnlyRole`, see below) |
+| `build` | primary | workerTools (write/checks/`self_*`/push/merge/trial/`workspace_write`/`knowledge_write`/`task_set_*`) + `ask_user` | no | concise coding-agent prompt (EN/RU), inspired by the Pi/OpenCode build agents, with the shared ARES safety/evolution rules (evolution branch only, no direct main/master commits, never commit broken code, push/merge only after reviewer acceptance and explicit user consent, clean tree/no force-push, docs/changelog updates, secrets rule, AGENTS.md); edits code and runs checks |
+| `plan` | primary | reviewerTools (read-only) + `ask_user` | no | read-only planner: studies the task and produces a step-by-step plan; never modifies files/settings or runs state-changing commands (read-only also enforced in code via `isReadOnlyRole`, see below) |
 | `worker` | subagent | workerTools | — | existing executor prompt |
 | `reviewer` | subagent | reviewerTools | — | existing critic/acceptance prompt |
 | `worker-very-smart` | subagent | workerTools | — | existing stronger executor prompt (escalation) |
@@ -28,11 +28,12 @@ Default tool matrix:
   self_config (get/validate/apply), workspace_list/read,
   usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, task_set_status,
   go_sdk (status+install), evolution_setup (status+install), skill_read, knowledge_read/search/list/write,
-  integrations_list, shell_exec (read-only use), `delegate`. No self_write/self_commit/self_reset;
+  integrations_list, shell_exec (read-only use), `ask_user`, `delegate`. No self_write/self_commit/self_reset;
   self_branch only current/list.
 - `build`, `worker`, `worker-very-smart`: all read tools above (incl. `go_sdk` and `evolution_setup` with install,
   `skill_read`, `self_config` with all actions) + self_write/commit/reset, workspace_write, task_set_projects, task_set_status,
   knowledge_write, self_push/self_merge, self_branch (all actions). No delegate by default (`build` has none).
+  `build` additionally has `ask_user`; `worker` and `worker-very-smart` do not.
 - `plan`, `reviewer`: read tools (`readTools` + `knowReadTools`: self_list/read/log/diff/checks/branch,
   self_config (get/validate only — `apply` is denied), workspace_list/read, usage_stats, web_fetch,
   projects_list, project_get, task_current, go_sdk,
@@ -42,7 +43,21 @@ Default tool matrix:
   `go_sdk`/`evolution_setup` is denied (`go_sdk.error.readOnly`/`evolution_setup.error.readOnly`),
   `self_config` `apply` is denied (`self_config: role %q is read-only; apply is not allowed`),
   `task_set_projects`/`task_set_status` are denied, and `self_branch` allows only `current`/`list`
-  (create/switch denied); `shell_exec`/`self_checks` remain prompt-governed as before.
+  (create/switch denied); `shell_exec`/`self_checks` remain prompt-governed as before. `plan` additionally
+  has `ask_user` (the read-only guard does not block it); `reviewer` does not.
+- `ask_user({question})`: asks the interactive user a question and waits for the answer (`ExecutionMode:
+  "sequential"`; parameter `question` — non-empty string, required). Available only to primary agents:
+  `orchestrator_smart`, `orchestrator`, `build`, `plan` (orchestratorTools/buildTools/planTools include
+  it; `worker`, `reviewer`, `worker-very-smart` do not have it). It calls `ToolContext.AskUser(ctx,
+  question)` (filled from `RunOptions.AskUser`; the fullscreen TUI sets it per turn, subagents never
+  inherit it; direct `RunAgent` callers pass `ToolContext.AskUser`) and returns the trimmed user answer as
+  the tool result — the agent continues the same turn with the answer. Errors: empty/missing/non-string
+  `question` → `ask_user: question is required` (callback not called); callback error/cancel →
+  `ask_user: <err>`; callback `nil` (line-mode TUI, `ares run`, RPC, web, subagents) → localized
+  `ask_user: no interactive user is available in this run; ask the question in your final reply instead`
+  (RU «ask_user: в этом запуске нет интерактивного пользователя; задайте вопрос в финальном ответе»);
+  with that error result the agent asks the question in its final reply instead. Example:
+  `{"question":"Use option B?"}`. TUI question flow: see [tui.md](tui.md), "Agent questions (`ask_user`)".
 - `self_trial`: available to `orchestrator_smart`, `orchestrator`, `build`, `worker`, `worker-very-smart`; not
   available to `plan`, `reviewer`.
 - `self_config({action, config?, settings?})`: self-configuration on user request, `ExecutionMode:

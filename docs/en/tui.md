@@ -81,7 +81,9 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   line mode; while a turn runs, input stays available
   in `queue` mode (messages are queued and started automatically as the next turns) or `steer` mode (sent to
   the running agent turn), Ctrl+Enter toggles the mode; colors only on a real TTY without
-  `NO_COLOR`; the first message of a new session creates a manual task. Keys, flags and environment
+  `NO_COLOR`; the first message of a new session creates a manual task. In the fullscreen TUI the agent
+  can ask you a question (`ask_user`) — see "Agent questions (`ask_user`)" below; line mode has no
+  question UI (the tool returns an error). Keys, flags and environment
   variables of the fullscreen mode are described in the "Fullscreen TUI (pi-style)" section below.
 - **Startup update offer**: both TUI modes check for a newer ARES release from GitHub on startup (disabled
   with `ARES_UPDATE_CHECK=0`/`false`/`off`/`no`; skipped for dev/unparseable versions, no known repository,
@@ -178,7 +180,8 @@ and tests keep the line-based mode.
   screen, status and usage are not affected by background events or completions. If the active session is
   idle while a background session runs, submitting a message starts a turn in the active session
   immediately (no busy/queue); if the active session itself runs, input is queued/steered for the active
-  session only. `/sessions` (picker or direct switch) is allowed while any active run/operation is in
+  session only (unless it waits for an `ask_user` answer — see "Agent questions" below). `/sessions`
+  (picker or direct switch) is allowed while any active run/operation is in
   progress — agent turn, `!` shell command, async update, branch switch or `/session compact` — and that
   work continues in the background; other built-in slash commands still show the "a turn is running"
   status while the active session is busy. Background completion keeps its results in that session: error blocks (an
@@ -189,11 +192,56 @@ and tests keep the line-based mode.
   completes. A completed background runtime stays in memory until the session is viewed; idle session
   state is dropped when leaving it and the transcript is reloaded from storage next time. The footer shows
   a `● N running` badge (RU `● N в работе`), with a spinner while the active session is idle and any
-  session is running; the badge disappears at 0. Ctrl+C/Esc cancel only the active turn (background turns
-  keep running); `/quit` (allowed while the active session is idle; busy while the active session runs,
-  as before), Ctrl+D and EOF cancel all turns when exiting. Limitations: Ctrl+C cancels the active session
-  only; notifications for background `ask_user`/questions, an Alt+S session switcher and Ctrl+F filters
-  are not implemented yet; `-race` is not run on Windows (no cgo).
+  session is running, and a `? M waiting` badge (RU `? M в ожидании`) when M sessions wait for an
+  `ask_user` answer; badges are joined with ` · ` and disappear at 0. The `/sessions` picker marks running
+  sessions with a `● ` label prefix and `running`/`выполняется` description, and sessions waiting for an
+  answer with a `? ` prefix and `waiting for answer`/`ждёт ответа` description (the waiting marker takes
+  precedence over the running marker). Ctrl+C/Esc cancel only the active turn (background turns keep
+  running); `/quit` (allowed while the active session is idle; busy while the active session runs, as
+  before), Ctrl+D and EOF cancel all turns when exiting. Limitations: Ctrl+C cancels the active session
+  only; an Alt+S session switcher and Ctrl+F filters are not implemented yet; `-race` is not run on
+  Windows (no cgo).
+- **Agent questions (`ask_user`, fullscreen)**: the `ask_user({question})` tool (string, required
+  parameter; `ExecutionMode: "sequential"`) is available to primary agents that have it — built-in
+  `orchestrator_smart`, `orchestrator`, `build`, `plan` (`worker`, `reviewer`, `worker-very-smart` do not
+  have it; `plan`'s read-only guard does not block it); the agent waits for the answer, receives it as
+  the `ask_user` tool result and continues the same turn. When an agent calls `ask_user`, a question
+  block `? Agent asks: <question>` (RU `? Агент спрашивает: …`) is added to that session's transcript;
+  for the active session the status hint "Waiting for your answer — type it and press Enter" (RU «Жду
+  ответа — введите ответ и нажмите Enter») is shown and a best-effort terminal bell (`\a`) rings; for a
+  background session the question does not touch the active transcript or status; the footer shows `? M
+  waiting` (RU `? M в ожидании`) and `/sessions` marks waiting sessions with a `? ` label prefix and a
+  `waiting for answer` (`ждёт ответа`) description (takes precedence over the `● ` running marker); a
+  turn has at most one pending question at a time, and the same turn may call `ask_user` several times
+  in a row — the answer channel lives for the whole turn (cleared only on turn finish/cancel/quit), so
+  each later question shows its own block and hint again. Answering: while the active session waits, any
+  non-empty input is sent as the answer — pushed to input history, editor/popup cleared, a user block
+  with the answer shown and the status cleared; the agent gets the answer as the `ask_user` tool result
+  in the same turn (no new turn, no `PrepareRun`/queue/steer, no task created; the answer is persisted
+  only as the tool result). Only `/sessions` (picker or direct switch) executes among built-in slash
+  commands while the active session waits — it may switch away, keeping the question in the waiting
+  session's runtime; all other built-in commands (`/help`, `/agent`, `/evolution`, `/session` incl.
+  compact, `/tree`, `/model`, `/thinking`, `/settings`, `/quit`, etc.) show the busy status
+  (`tui.fs.busy`), keep the input in the editor and leave the question active. Any other non-empty
+  non-builtin input — including `!` shell commands, prompt templates and non-builtin `/...` — is sent
+  literally as the answer text (not executed or expanded); queue/steer modes are bypassed (the answer
+  never goes to the agent's steering/follow-up queue or `pendingQueue`). Switching/background: the question state (question text, answer channel) is kept in the
+  session runtime — switching away and back restores the question block and the answer hint; a
+  background waiting session waits until you switch to it and answer (its question stays in its
+  transcript), answering affects only the active session; two waiting sessions show `? 2`; after an
+  answer/finish the count and markers decrease/disappear. Ctrl+C/Esc cancel only the active turn (a
+  waiting question on it is cleared; background waiting sessions are unaffected); while awaiting an
+  answer `/quit` is busy like the other built-ins (use Ctrl+D or EOF to exit, or `/quit` once the active
+  session is idle), and Ctrl+D/EOF cancel all turns and unblock waiting `ask_user` callbacks (no hang; no
+  answer means no continuation call). The next queued turn of a background session resets the question
+  state.
+  Outside the interactive fullscreen TUI — line mode, `ares run`, RPC, web and subagents — there is no
+  interactive user: `ask_user` returns the error "no interactive user is available in this run; ask the
+  question in your final reply instead" (RU «в этом запуске нет интерактивного пользователя; задайте
+  вопрос в финальном ответе»), and the agent continues/asks the question in its final reply. Custom
+  agents get `ask_user` only if listed in their `tools`. Limitations: no separate Alt+S session switcher
+  and Ctrl+F filters yet (next stage); the question is shown inline in the transcript (no modal
+  question dialog); line mode has no question UI.
 - **`@file` references with autocomplete**: typing `@` at the start of a word (anywhere in the text, including
   multiline input) opens a popup with files from the workspaces: the explicit runtime workspace
   (`--workspace`/`ARES_WORKSPACE`) first, then the session's effective workspaces (deduplicated; with no
@@ -271,8 +319,10 @@ and tests keep the line-based mode.
   exception — it runs while the active work (agent turn, `!` shell command, async update, branch switch,
   `/session compact`) continues in the background (see "Parallel sessions" above). Prompt templates and
   ordinary text are queued (`queue`) or steered (`steer`). During `/session compact` other input stays
-  busy (submitting shows the "a turn is running" status), only `/sessions` is allowed. The footer shows
-  the current
+  busy (submitting shows the "a turn is running" status), only `/sessions` is allowed. When the active
+  turn waits for an `ask_user` answer, any non-empty non-builtin input (ordinary text, plus `!` shell
+  commands, prompt templates and other `/...` typed literally) becomes the answer — same-turn tool result,
+  not a new turn/queue/steer (see "Agent questions (`ask_user`)" above). The footer shows the current
   mode and the number of queued messages.
 - **Mode setting**: `ARES_QUEUE_MODE` = `queue` (default) | `steer`; stored in the SQLite settings DB
   (`~/.ares/ares.db`), the environment variable overrides the stored value; Ctrl+Enter toggles the mode
@@ -490,8 +540,9 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   entries on the active branch (written by `/model`/`/thinking`) keep priority over the agent's model and
   effort (see "Session-level model and thinking" in [sessions.md](sessions.md); `/session details`); the new
   agent's model/effort applies when no session-level override exists. New sessions still start with the default agent (`rt.Primary`,
-  `orchestrator_smart` unless `default_agent` changed). While a turn is running, `/agent` and `Shift+Tab`
-  show the busy status (`tui.fs.busy`) and do nothing.
+  `orchestrator_smart` unless `default_agent` changed). While a turn is running (including while it
+  waits for an `ask_user` answer), `/agent` and `Shift+Tab` show the busy status (`tui.fs.busy`) and do
+  nothing (the question stays active).
   - Fullscreen `/agent` without an argument — or `Shift+Tab` — opens the "Agent" dialog: items are the
     non-hidden primary-capable agents (`PrimaryAgents()`, the current one marked `✓ `; description = model ·
     reasoning effort summary + agent description), then "Agent settings…" and "Close". Selecting an agent
