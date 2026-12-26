@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"ares/internal/fsutil"
 	"ares/internal/tools"
@@ -304,6 +305,20 @@ func TestSelfChecksGoModule(t *testing.T) {
 	}
 	if !strings.Contains(out, "ПРОВЕРКИ НЕ ПРОЙДЕНЫ") || !strings.Contains(out, "build: FAIL") {
 		t.Errorf("красная сборка не отражена:\n%s", out)
+	}
+}
+
+func TestRunGoCheckTimeout(t *testing.T) {
+	goBin := findGoBinary()
+	if goBin == "" {
+		t.Skip("Go не найден")
+	}
+	outcome := runGoCheck(context.Background(), goBin, "test", []string{"version"}, t.TempDir(), time.Nanosecond)
+	if outcome.ok || outcome.summary != "test: TIMEOUT" {
+		t.Errorf("runGoCheck с истёкшим таймаутом = %+v, want test: TIMEOUT", outcome)
+	}
+	if buildCheckTimeout != 5*time.Minute || vetCheckTimeout != 5*time.Minute || testCheckTimeout != 20*time.Minute {
+		t.Errorf("таймауты проверок = %v/%v/%v, want 5m/5m/20m", buildCheckTimeout, vetCheckTimeout, testCheckTimeout)
 	}
 }
 

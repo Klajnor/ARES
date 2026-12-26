@@ -347,6 +347,19 @@ func preflightToolCall(ctx context.Context, call llm.ToolCall, opts RunAgentOpti
 
 // executeToolCall выполняет тул, применяет AfterToolCall, испускает tool_result (потокобезопасно через emit).
 func executeToolCall(ctx context.Context, attempt *toolCallAttempt, opts RunAgentOptions, emit func(AgentEvent)) {
+	// Отменённый ctx (Esc) — тул не запускаем, но результат всё равно кладём в историю (парность tool_calls).
+	if ctx.Err() != nil {
+		attempt.result = "Error: interrupted (cancelled)"
+		attempt.isError = true
+		emit(AgentEvent{
+			Type:   EventToolResult,
+			Role:   opts.Role,
+			CallID: attempt.call.ID,
+			Name:   attempt.call.Function.Name,
+			Result: attempt.result,
+		})
+		return
+	}
 	var raw string
 	if opts.Registry != nil {
 		raw = opts.Registry.Execute(ctx, attempt.call.Function.Name, attempt.info.Parsed, opts.Ctx)
@@ -440,7 +453,7 @@ func sleepWithContext(ctx context.Context, d time.Duration) bool {
 }
 
 // RunAgent — цикл агента: сообщения → LLM → tool_calls → выполнение тулов → повтор,
-// пока LLM не вернёт ответ без tool_calls или не исчерпается MaxSteps.
+// пока LLM не вернёт ответ без tool_calls или не исчерпается MaxSteps (MaxSteps <= 0 — без ограничения).
 func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*RunAgentResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -458,7 +471,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 	added := make([]llm.Message, 0)
 	messages := make([]llm.Message, 0, len(opts.History)+4)
 	messages = append(messages, llm.Message{Role: "system", Content: opts.SystemPrompt})
-	messages = append(messages, opts.History...)
+	messages = append(messages, sanitizeHistory(opts.History)...)
 
 	push := func(message llm.Message) error {
 		messages = append(messages, message)
@@ -479,10 +492,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 	}
 
 	steps := 0
-	maxSteps := opts.MaxSteps
-	if maxSteps < 1 {
-		maxSteps = 1
-	}
+	maxSteps := opts.MaxSteps // <= 0 — без ограничения шагов
 	recoveryUsed := false
 
 	// callLLM — вызов LLM с повторами при временных ошибках (только если в неудачной попытке не было streaming-дельт).
@@ -546,7 +556,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			return false, false
 		}
 		if history != nil {
-			messages = append([]llm.Message{{Role: "system", Content: opts.SystemPrompt}}, history...)
+			messages = append([]llm.Message{{Role: "system", Content: opts.SystemPrompt}}, sanitizeHistory(history)...)
 			return true, true
 		}
 		return true, false
@@ -569,7 +579,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		return nil
 	}
 
-	for steps < maxSteps {
+	for maxSteps <= 0 || steps < maxSteps {
 		steps++
 		if err := prepareRequest(); err != nil {
 			return nil, err

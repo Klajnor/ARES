@@ -21,7 +21,10 @@ const (
 	maxOutput      = 6000
 	maxReadChars   = 30000
 	readLinesLimit = 1000
-	checksTimeout  = 5 * time.Minute
+	// Раздельные таймауты проверок: полный go test ./... идёт дольше 5 минут (пакет tui ~4 минуты).
+	buildCheckTimeout = 5 * time.Minute
+	vetCheckTimeout   = 5 * time.Minute
+	testCheckTimeout  = 20 * time.Minute
 )
 
 // ResolvedPath — результат проверки пути относительно корня ARES.
@@ -230,8 +233,10 @@ type checkOutcome struct {
 	output  string
 }
 
-func runGoCheck(ctx context.Context, goBin string, label string, args []string, rootDir string) checkOutcome {
-	res, err := selfupdate.RunProcess(ctx, goBin, append([]string{label}, args...), rootDir, checksTimeout)
+func runGoCheck(ctx context.Context, goBin string, label string, args []string, rootDir string, timeout time.Duration) checkOutcome {
+	checkCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	res, err := selfupdate.RunProcess(checkCtx, goBin, append([]string{label}, args...), rootDir, timeout)
 	output := strings.TrimSpace(res.Stdout + res.Stderr)
 	if err == nil {
 		return checkOutcome{ok: true, summary: label + ": OK", output: output}
@@ -239,7 +244,7 @@ func runGoCheck(ctx context.Context, goBin string, label string, args []string, 
 	if output == "" {
 		output = err.Error()
 	}
-	if errors.Is(err, selfupdate.ErrTimeout) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(err, selfupdate.ErrTimeout) || errors.Is(checkCtx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return checkOutcome{ok: false, summary: label + ": TIMEOUT", output: output}
 	}
 	var exitErr *selfupdate.ExitError
@@ -256,12 +261,10 @@ func runProjectChecks(ctx context.Context, rootDir string) (bool, string, error)
 	if goBin == "" {
 		return false, "", errors.New("Go not found (go build/vet/test are impossible). Install Go (on this machine: C:\\Program Files\\Go\\bin) or run `ares setup-go` (or the go_sdk tool, action \"install\")")
 	}
-	checksCtx, cancel := context.WithTimeout(ctx, checksTimeout)
-	defer cancel()
 	checks := []checkOutcome{
-		runGoCheck(checksCtx, goBin, "build", []string{"./..."}, rootDir),
-		runGoCheck(checksCtx, goBin, "vet", []string{"./..."}, rootDir),
-		runGoCheck(checksCtx, goBin, "test", []string{"./..."}, rootDir),
+		runGoCheck(ctx, goBin, "build", []string{"./..."}, rootDir, buildCheckTimeout),
+		runGoCheck(ctx, goBin, "vet", []string{"./..."}, rootDir, vetCheckTimeout),
+		runGoCheck(ctx, goBin, "test", []string{"./..."}, rootDir, testCheckTimeout),
 	}
 	failed := false
 	for _, check := range checks {

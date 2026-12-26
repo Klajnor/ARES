@@ -163,7 +163,7 @@ powershell -File scripts/release.ps1            # следующий тег ре
 (`minimal|low|medium|high|xhigh|max`), `ARES_LLM_TIMEOUT` (секунды, 120), `ARES_LLM_RETRIES` (повторы временных ошибок, 2;
 `0` отключает), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384),
 `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR`
-(`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
+(`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = без ограничения),
 `ARES_PORT` (5887), `ARES_HOST` (127.0.0.1), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`),
 `ARES_OPEN_SESSION` (TUI открывает указанную сессию при старте), `ARES_TOOL_EXECUTION` (`parallel`|`sequential`),
 `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
@@ -347,7 +347,7 @@ Details: [CLI and RPC](docs/en/cli-rpc.md) · [TUI](docs/en/tui.md) · [Web](doc
 (`minimal|low|medium|high|xhigh|max`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (transient retries, 2; `0`
 disables), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS`
 (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR` (`<settings dir>/data`),
-`ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887), `ARES_HOST`
+`ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited), `ARES_PORT` (5887), `ARES_HOST`
 (127.0.0.1), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`), `ARES_OPEN_SESSION`
 (TUI opens the given session id on start), `ARES_TOOL_EXECUTION`
 (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE` (`one-at-a-time`|`all`),

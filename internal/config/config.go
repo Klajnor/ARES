@@ -297,7 +297,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		ReasoningEffort:   reasoningEffort,
 		DataDir:           dataDir,
 		KnowledgeDir:      knowledgeDir,
-		MaxSteps:          positiveInt(env["ARES_MAX_STEPS"], 25),
+		MaxSteps:          nonNegativeInt(env["ARES_MAX_STEPS"], 0), // 0 = без ограничения шагов
 		Port:              positiveInt(env["ARES_PORT"], 5887),
 		Host:              host,
 		ContextWindow:     positiveInt(env["ARES_CONTEXT_WINDOW"], DefaultContextWindow),

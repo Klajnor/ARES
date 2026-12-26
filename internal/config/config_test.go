@@ -99,7 +99,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.KnowledgeDir != filepath.Join(base, "data", "knowledge") {
 		t.Errorf("KnowledgeDir = %q", cfg.KnowledgeDir)
 	}
-	if cfg.MaxSteps != 25 || cfg.Port != 5887 || cfg.Host != "127.0.0.1" || cfg.LLMTimeout != DefaultLLMTimeoutSeconds {
+	if cfg.MaxSteps != 0 || cfg.Port != 5887 || cfg.Host != "127.0.0.1" || cfg.LLMTimeout != DefaultLLMTimeoutSeconds {
 		t.Errorf("defaults steps/port/host/timeout: %+v", cfg)
 	}
 	if cfg.LLMRetries != DefaultLLMRetries {
@@ -223,11 +223,31 @@ func TestLoadConfigARESAPIKeyFallbackAndInvalidInts(t *testing.T) {
 	if cfg.APIKey != "sk-only-ares" || cfg.Roles[RoleWorker].APIKey != "sk-only-ares" {
 		t.Errorf("fallback ARES_API_KEY не сработал: %+v", cfg)
 	}
-	if cfg.MaxSteps != 25 || cfg.Port != 5887 || cfg.LLMTimeout != DefaultLLMTimeoutSeconds {
+	if cfg.MaxSteps != 0 || cfg.Port != 5887 || cfg.LLMTimeout != DefaultLLMTimeoutSeconds {
 		t.Errorf("невалидные числа должны давать дефолт: steps=%d port=%d timeout=%d", cfg.MaxSteps, cfg.Port, cfg.LLMTimeout)
 	}
 	if cfg.ContextWindow != DefaultContextWindow || cfg.CompactReserve != DefaultCompactReserve || cfg.CompactKeepTokens != DefaultCompactKeepTokens {
 		t.Errorf("невалидные числа сжатия должны давать дефолт: %d/%d/%d", cfg.ContextWindow, cfg.CompactReserve, cfg.CompactKeepTokens)
+	}
+}
+
+func TestLoadConfigMaxStepsZeroUnlimited(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want int
+	}{
+		{"unset", map[string]string{}, 0},
+		{"zero", map[string]string{"ARES_MAX_STEPS": "0"}, 0},
+		{"positive", map[string]string{"ARES_MAX_STEPS": "7"}, 7},
+		{"negative", map[string]string{"ARES_MAX_STEPS": "-5"}, 0},
+		{"invalid", map[string]string{"ARES_MAX_STEPS": "abc"}, 0},
+	}
+	for _, tc := range cases {
+		cfg := LoadConfig(tc.env, t.TempDir())
+		if cfg.MaxSteps != tc.want {
+			t.Errorf("%s: MaxSteps = %d, want %d", tc.name, cfg.MaxSteps, tc.want)
+		}
 	}
 }
 

@@ -2384,7 +2384,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
    to protected dirs are denied; writes to existing symlink targets are denied; `self_write` is atomic
    (tmp+rename, creates parents). Guards cannot be disabled by config.
 7. `self_checks`: `go build ./...` + `go vet ./...` + `go test ./...` in the root (finds `go` in PATH,
-   `GOROOT`, `C:\Program Files\Go\bin\go.exe`), 5 min timeout per run, ~12 KB truncated output; missing Go →
+   `GOROOT`, `C:\Program Files\Go\bin\go.exe`), separate per-check timeouts (build 5 min, vet 5 min, test
+   20 min), ~12 KB truncated output; missing Go →
    error with a hint.
 8. `shell_exec({command, cwd?, timeout_ms?})`: Windows `powershell -NoProfile -NonInteractive -Command` with
    UTF-8 output encoding, otherwise `sh -c`; timeout kills the process tree; output truncated and redacted.

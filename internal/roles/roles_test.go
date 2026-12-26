@@ -339,9 +339,20 @@ func TestDelegateToValidationAndMaxSteps(t *testing.T) {
 	if _, err := Load(cfg, dir, nil, allToolNames()); err == nil || !strings.Contains(err.Error(), "primary") {
 		t.Errorf("primary не найдена: %v", err)
 	}
-	writeRoles(t, dir, `{"roles": {"worker": {"max_steps": 0}}}`)
+	writeRoles(t, dir, `{"roles": {"worker": {"max_steps": -1}}}`)
 	if _, err := Load(cfg, dir, nil, allToolNames()); err == nil || !strings.Contains(err.Error(), "max_steps") {
-		t.Errorf("max_steps=0: %v", err)
+		t.Errorf("max_steps=-1: %v", err)
+	}
+	writeRoles(t, dir, `{"roles": {"worker": {"max_steps": 0}}}`)
+	rc, err := Load(cfg, dir, nil, allToolNames())
+	if err != nil {
+		t.Fatalf("max_steps=0 должно быть валидно (0 = без ограничения): %v", err)
+	}
+	if got := rc.Role("worker").MaxSteps; got != 0 {
+		t.Errorf("worker MaxSteps = %d, want 0 (явный 0 важнее глобального)", got)
+	}
+	if got := rc.Role("reviewer").MaxSteps; got != 25 {
+		t.Errorf("reviewer MaxSteps = %d, want 25 (наследует ARES_MAX_STEPS)", got)
 	}
 	writeRoles(t, dir, `{"max_delegation_depth": -1}`)
 	if _, err := Load(cfg, dir, nil, allToolNames()); err == nil {

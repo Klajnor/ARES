@@ -823,7 +823,7 @@ func applyFileAgent(rc *RoleConfig, fa fileAgent, presets []providers.Provider, 
 		steps = fa.Steps
 	}
 	if steps != nil {
-		if *steps < 1 {
+		if *steps < 0 {
 			return errors.New(i18n.T(lang, "roles.error.maxSteps", rc.Name))
 		}
 		rc.MaxSteps = *steps
@@ -894,7 +894,7 @@ func applyLegacyRole(rc *RoleConfig, fr fileRole, mask *agentFieldMask, lang str
 		rc.DelegateTo = explicit
 	}
 	if fr.MaxSteps != nil && set(mask != nil && mask.maxSteps) {
-		if *fr.MaxSteps < 1 {
+		if *fr.MaxSteps < 0 {
 			return errors.New(i18n.T(lang, "roles.error.maxSteps", rc.Name))
 		}
 		rc.MaxSteps = *fr.MaxSteps
@@ -1173,9 +1173,8 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, raw
 		if err := resolveRole(cfg, env, rc, lang); err != nil {
 			return nil, err
 		}
-		if rc.MaxSteps < 1 {
-			rc.MaxSteps = cfg.MaxSteps
-		}
+		// MaxSteps уже инициализирован cfg.MaxSteps (наследование глобального ARES_MAX_STEPS)
+		// и мог быть явно переопределён файлом, в т.ч. 0 = без ограничения.
 	}
 	out.Order = order
 	return out, nil

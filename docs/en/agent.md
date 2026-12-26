@@ -101,7 +101,7 @@ Default tool matrix:
 - `delegate({agent, description, prompt})`: available to a role with `can_delegate: true` only at
   `depth < max_delegation_depth` (default 1 = only the root primary role delegates; 2+ = nested allowed)
   and only to roles from `delegate_to` (dynamic enum). Subagent gets a clean context (its system prompt + prompt),
-  its own max steps (`max_steps`, default `ARES_MAX_STEPS`), its own provider/model/endpoint/key, its own session
+  its own max steps (`max_steps`, default `ARES_MAX_STEPS`; `0` = unlimited), its own provider/model/endpoint/key, its own session
   with `role` and `parent_session_id`; subagent errors return `Error: ...` text and never crash the parent.
 - Workflow (`orchestrator_smart` prompt): plan → worker → reviewer → up to 2 worker revision rounds → escalate
   to worker-very-smart (up to 2 rounds) → otherwise return to the user with exact file/line, blocking finding
@@ -128,7 +128,7 @@ Default tool matrix:
   (`primary`|`subagent`|`all`; default `primary` for a new custom agent), `model` (string
   `"presetID/modelID#effort"` or object `{"preset","model","thinking"}` or null), `thinking` (overrides
   `#effort`), `system`, `tools` (`"*"` or list), `can_delegate`, `delegate_to`, `max_steps` (alias
-  `steps`), `provider` (`openai` | `anthropic`), `base_url`, `api_key_env`, `hidden`, `disabled`.
+  `steps`; `0` = unlimited), `provider` (`openai` | `anthropic`), `base_url`, `api_key_env`, `hidden`, `disabled`.
   `(*roles.Config).IsPrimaryRole(name)` is true when the role exists and has mode `primary` or `all`
   (hidden primary agents count; subagent-only roles are false); every primary-session check accepts any
   primary-capable agent's session and runs it under its own saved role (`session.Role`) with that agent's
@@ -324,7 +324,7 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 `ARES_WORKER_MODEL` / `ARES_REVIEWER_MODEL` / `ARES_VERY_SMART_MODEL`,
 `ARES_<ORCHESTRATOR_SMART|ORCHESTRATOR|BUILD|PLAN|WORKER|REVIEWER|VERY_SMART>_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_REASONING_EFFORT` / `_LLM_TIMEOUT`
 (fallback to globals; custom agents use `ARES_<UPPER_NAME>_*`), `ARES_AGENTS_FILE`, `ARES_DATA_DIR` (`<settings dir>/data`),
-`ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_PORT` (5887),
+`ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited; default 0), `ARES_PORT` (5887),
 `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
 `OPENCODE_API_KEY` (OpenCode Go key: the lowest-priority runtime fallback for the `opencode-go` preset
 via its `keyEnv` — used by `app.providerKeyResolver` only after an explicit `AI_API_KEY`/`ARES_API_KEY`

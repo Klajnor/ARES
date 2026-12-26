@@ -5,6 +5,61 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — Надёжность агента: шаги без лимита, санитайзер истории, прерванные тулы, таймауты self_checks
+## 2026-12-27 — Agent resilience: unlimited steps, history sanitizer, interrupted tools, self_checks timeouts
+
+### Русский
+- **Лимит шагов: `0` = без ограничения (новый дефолт)** (`internal/config/config.go`,
+  `internal/agent/loop.go`, `internal/roles/roles.go`, `internal/i18n/catalog.go`): `ARES_MAX_STEPS`
+  пустой/невалидный/отрицательный/`0` → `0` (без ограничения), положительное число — прежний лимит
+  и останов `StopMaxSteps`. В `agents.json`/`roles.json` `max_steps`/`steps` разрешает `0` (раньше
+  требовалось `>= 1`), отрицательные — ошибка (`roles.error.maxSteps`: `>= 0 (0 = unlimited)`); явный `0`
+  в файле не перекрывается глобальным `ARES_MAX_STEPS`, незаданное поле его наследует. При `0` останов
+  `StopMaxSteps` и примечание субагенту о лимите недостижимы.
+- **Санитайзер истории перед запросом к LLM** (`internal/agent/history.go`, `loop.go`): `sanitizeHistory`
+  возвращает новый срез (вход и стор не меняются); после каждого assistant с `tool_calls` гарантированы
+  tool-сообщения на каждый `tool_call_id` (недостающие синтезируются как
+  `Error: interrupted (session resumed)` в порядке `tool_calls`), осиротевшие и дублирующиеся
+  tool-сообщения удаляются, остальной порядок сохраняется. Применяется при сборке `messages` в `RunAgent`
+  и после замены истории в `recoverOverflow` — сессия больше не «залипает» на HTTP 400 после падения
+  процесса между записью assistant с tool_calls и tool-ответов.
+- **Прерванные вызовы инструментов при отмене контекста (Esc)** (`internal/agent/loop.go`):
+  `executeToolCall` при уже отменённом `ctx` не запускает инструмент и сразу кладёт в историю/события
+  результат `Error: interrupted (cancelled)`; на каждый `tool_call` из assistant в историю через `push`
+  попадает tool-сообщение (и в последовательном, и в параллельном режиме).
+- **Раздельные таймауты `self_checks`/`self_merge`** (`internal/tools/builtin/self.go`): build — 5 мин,
+  vet — 5 мин, test — 20 мин (вместо общего 5-минутного на все проверки, из-за которого полный
+  `go test ./...` всегда давал `[test: TIMEOUT]`); каждая проверка со своим context/timeout.
+- **Документация**: `docs/ru/config.md`, `docs/en/config.md`, `docs/en/agent.md`, `docs/en/architecture.md`,
+  `readme.md`, `AGENTS.md`, `.env.example`.
+
+### English
+- **Step limit: `0` = unlimited (new default)** (`internal/config/config.go`, `internal/agent/loop.go`,
+  `internal/roles/roles.go`, `internal/i18n/catalog.go`): `ARES_MAX_STEPS` empty/invalid/negative/`0` →
+  `0` (no limit), a positive value keeps the old limit and `StopMaxSteps`. In `agents.json`/`roles.json`
+  `max_steps`/`steps` accepts `0` (previously `>= 1`), negative values are an error
+  (`roles.error.maxSteps`: `>= 0 (0 = unlimited)`); an explicit `0` in the file is not overridden by the
+  global `ARES_MAX_STEPS`, an unset field inherits it. With `0` the `StopMaxSteps` stop and the subagent
+  step-limit note are unreachable.
+- **History sanitizer before LLM requests** (`internal/agent/history.go`, `loop.go`): `sanitizeHistory`
+  returns a new slice (input and store are not modified); every assistant with `tool_calls` is followed by
+  a tool message for each `tool_call_id` (missing ones are synthesized as
+  `Error: interrupted (session resumed)` in `tool_calls` order), orphaned and duplicate tool messages are
+  dropped, the rest of the order is preserved. Applied when building `messages` in `RunAgent` and after
+  the history replacement in `recoverOverflow` — a session no longer gets stuck on HTTP 400 after the
+  process dies between writing an assistant with tool_calls and its tool results.
+- **Interrupted tool calls on context cancellation (Esc)** (`internal/agent/loop.go`): with an already
+  canceled `ctx`, `executeToolCall` does not run the tool and records `Error: interrupted (cancelled)` in
+  history/events; every `tool_call` from the assistant gets a tool message pushed into history in both
+  sequential and parallel modes.
+- **Separate `self_checks`/`self_merge` timeouts** (`internal/tools/builtin/self.go`): build — 5 min,
+  vet — 5 min, test — 20 min (instead of one shared 5-minute timeout that made a full `go test ./...`
+  always return `[test: TIMEOUT]`); each check has its own context/timeout.
+- **Docs**: `docs/ru/config.md`, `docs/en/config.md`, `docs/en/agent.md`, `docs/en/architecture.md`,
+  `readme.md`, `AGENTS.md`, `.env.example`.
+
+---
+
 ## 2026-12-26 — Предложение подключить LLM-провайдера при первом запуске
 ## 2026-12-26 — Offer to connect an LLM provider on first start
 
