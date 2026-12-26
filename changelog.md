@@ -5,6 +5,72 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — читаемое дерево сессии `/tree`: ветвление, роли, поиск, фильтры, свёртка веток
+## 2026-12-27 — readable session tree `/tree`: branching, roles, search, filters, branch folding
+
+### Русский
+- **Дерево сессии** (`internal/interfaces/tui/treedlg.go`, `app.go`, `format.go`, `tui.go`, i18n):
+  `/tree` в полноэкранном TUI открывает новый полноэкранный диалог `treeDialog` вместо `selectDialog`
+  (и двойной Esc в простое). Строка записи: коннекторы ветвления `├─`/`└─`/`│` (до 10 уровней, глубже
+  `…`), индикатор свёртки `▾`/`▸ +N` (N скрытых потомков), маркер (`◉` текущий лист `LeafID` accent bold,
+  `●` активная ветка accent, `○` вне ветки dim), локализованная роль (`user:`, `assistant:`,
+  `tool <имя>:`, `compaction:`, `branch summary:`, `model:`, `thinking:`, `session:`), превью (с
+  обрезкой по остатку ширины и `…`; для assistant без текста — имена tool calls, `model` —
+  `provider/model`, `thinking` — уровень или «(не задано)», `session` — имя), справа время `HH:MM:SS`
+  (из ISO-timestamp, иначе очищенная метка) и `[метка]`; при нехватке ширины сначала режется превью,
+  время остаётся по возможности. Верхняя рамка: заголовок, режим фильтра, счётчик `N/M`, при поиске
+  `Search: …`; нижняя — подсказка клавиш. Клавиши: `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`; печатный ввод —
+  поиск по подстроке без учёта регистра по роли/превью/метке, `Backspace` стирает символ; `Ctrl+O` —
+  цикл фильтров `all` → `no tools` → `user only` → `labeled` (дети скрытой записи поднимаются к
+  ближайшему видимому предку); `←`/`Alt+←` — свернуть развёрнутый узел с детьми иначе к родителю;
+  `→`/`Alt+→` — развернуть свёрнутый иначе к первому ребёнку; `Enter` — меню действий записи
+  (`openTreeEntryAction` без изменений); `Esc` — очистить поиск, затем закрыть (`Ctrl+C` — как `Esc`).
+  `FormatSessionTree(entries, active, labels, leafID, lang)` для line-режима печатает дерево в том же
+  стиле (коннекторы, роли, маркеры, время и метка, без интерактива). Новые ключи i18n (EN+RU):
+  `tui.tree.role.*`, `tui.tree.filter.*`, `tui.tree.search`, `tui.dlg.hint.tree`.
+- **Ответ `ask_user` из диалога** (`question.go`, `app.go`, `parallel.go`): `answerActiveQuestion(text,
+  keepDraft)` — выбор варианта в диалоге (Enter на опции / Ctrl+E) сохраняет черновик редактора
+  (`keepDraft=true`), свободный ввод из редактора (`submit`) по-прежнему очищает редактор и подсказки;
+  `finishSessionTurn` дополнительно сбрасывает `qOptions` и `qDlgDismissed`.
+- **Тесты**: `internal/interfaces/tui/treedlg_test.go` (рендер коннекторов/нескольких корней/цикла,
+  роли, маркеры листа и активной ветки, метки, правая колонка, усечение превью и глубины, fold `▸ +N`,
+  навигация, поиск, 4 режима Ctrl+O, ←/→/Alt-стрелки, Enter → действия, пустая сессия, EN/RU), обновлены
+  `tree_test.go`, `session_settings_test.go`, `double_escape_test.go`; в `ask_user_options_tui_test.go`
+  добавлены `TestAskUserOptionsPreserveEditorDraft` и `TestFinishSessionTurnClearsQuestionOptions`.
+- **Документация**: `docs/ru|en/tui.md` (раздел `/tree`: вид, клавиши, фильтры, fold), `docs/en/architecture.md`.
+
+### English
+- **Session tree** (`internal/interfaces/tui/treedlg.go`, `app.go`, `format.go`, `tui.go`, i18n): fullscreen
+  `/tree` now opens a fullscreen `treeDialog` instead of `selectDialog` (and idle double Esc too). Entry row:
+  branch connectors `├─`/`└─`/`│` (up to 10 levels, deeper `…`), fold indicator `▾`/`▸ +N` (N hidden
+  descendants), marker (`◉` current `LeafID` leaf, accent bold; `●` active branch, accent; `○` outside, dim),
+  localized role (`user:`, `assistant:`, `tool <name>:`, `compaction:`, `branch summary:`, `model:`,
+  `thinking:`, `session:`), preview (cut to the remaining width with `…`; assistant without text — tool call
+  names, `model` — `provider/model`, `thinking` — level or "(unset)", `session` — name), right column time
+  `HH:MM:SS` (from ISO timestamps, otherwise the sanitized stamp) and `[label]`; when width is tight the
+  preview is cut first and time stays where possible. Top border: title, filter mode, `N/M` counter,
+  `Search: …` while searching; bottom border: key hint. Keys: `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`; printable
+  typing — case-insensitive substring search over role/preview/label, `Backspace` deletes a character;
+  `Ctrl+O` — filter cycle `all` → `no tools` → `user only` → `labeled` (children of a hidden entry are lifted
+  to the nearest visible ancestor); `←`/`Alt+←` — fold an expanded node with children, otherwise jump to the
+  parent; `→`/`Alt+→` — unfold a folded node, otherwise jump to the first child; `Enter` — entry actions
+  (`openTreeEntryAction` unchanged); `Esc` — clear search, then close (`Ctrl+C` acts as `Esc`).
+  `FormatSessionTree(entries, active, labels, leafID, lang)` prints the same style in line mode (connectors,
+  roles, markers, time and label, no interactivity). New i18n keys (EN+RU): `tui.tree.role.*`,
+  `tui.tree.filter.*`, `tui.tree.search`, `tui.dlg.hint.tree`.
+- **`ask_user` dialog answers** (`question.go`, `app.go`, `parallel.go`): `answerActiveQuestion(text,
+  keepDraft)` — picking an option in the dialog (Enter on an option / Ctrl+E) keeps the editor draft
+  (`keepDraft=true`), free typing from the editor (`submit`) still clears the editor and suggestions;
+  `finishSessionTurn` also clears `qOptions` and `qDlgDismissed`.
+- **Tests**: `internal/interfaces/tui/treedlg_test.go` (connectors/multiple roots/cycle rendering, roles,
+  leaf and active-branch markers, labels, right column, preview and depth truncation, `▸ +N` fold,
+  navigation, search, all 4 Ctrl+O modes, ←/→/Alt arrows, Enter → actions, empty session, EN/RU), updated
+  `tree_test.go`, `session_settings_test.go`, `double_escape_test.go`; `ask_user_options_tui_test.go` gained
+  `TestAskUserOptionsPreserveEditorDraft` and `TestFinishSessionTurnClearsQuestionOptions`.
+- **Docs**: `docs/ru|en/tui.md` (`/tree` section: view, keys, filters, fold), `docs/en/architecture.md`.
+
+---
+
 ## 2026-12-27 — `ask_user` с вариантами ответа: диалог выбора, «Свой ответ…», дополнить (Ctrl+E)
 ## 2026-12-27 — `ask_user` with answer options: select dialog, custom answer, add details (Ctrl+E)
 

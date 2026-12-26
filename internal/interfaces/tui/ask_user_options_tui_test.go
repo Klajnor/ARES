@@ -371,3 +371,103 @@ func TestAskUserNoOptionsNoDialog(t *testing.T) {
 		t.Errorf("ask_user results = %+v, want [plain]", results)
 	}
 }
+
+// TestAskUserOptionsPreserveEditorDraft: ответ, выбранный в диалоге вариантов
+// (Enter на опции или Ctrl+E), не стирает черновик редактора; свободный ответ
+// из редактора по-прежнему очищает его.
+func TestAskUserOptionsPreserveEditorDraft(t *testing.T) {
+	t.Run("pick option keeps draft", func(t *testing.T) {
+		llmFake := newAskLLMWithOptions(askOptions())
+		a, sa, _ := newParallelPair(t, llmFake)
+		a.ed.SetText("go")
+		a.submit()
+		waitParallel(t, "A waiting with dialog", a, func() bool {
+			return a.isWaitingSession(sa.ID) && a.dlg != nil
+		})
+		a.ed.SetText("my draft")
+		a.handleKey(kKind(term.KeyEnter))
+		if a.dlg != nil || a.qAwaiting {
+			t.Fatalf("after pick: dlg=%T awaiting=%v", a.dlg, a.qAwaiting)
+		}
+		if got := a.ed.Text(); got != "my draft" {
+			t.Errorf("черновик редактора потерян: %q, want %q", got, "my draft")
+		}
+		waitParallel(t, "A finished", a, func() bool { return !a.running && !a.isWaitingSession(sa.ID) })
+		if results := llmFake.lastToolResults(); len(results) != 1 || results[0] != "Option A" {
+			t.Errorf("ask_user results = %+v, want [Option A]", results)
+		}
+	})
+
+	t.Run("ctrl+e keeps draft", func(t *testing.T) {
+		llmFake := newAskLLMWithOptions(askOptions())
+		a, sa, _ := newParallelPair(t, llmFake)
+		a.ed.SetText("go")
+		a.submit()
+		waitParallel(t, "A waiting with dialog", a, func() bool {
+			return a.isWaitingSession(sa.ID) && a.dlg != nil
+		})
+		a.ed.SetText("keep me")
+		a.handleKey(ctrlEKey())
+		in := openInputDialog(t, a)
+		in.insertString("!")
+		a.handleKey(kKind(term.KeyEnter))
+		if a.dlg != nil || a.qAwaiting {
+			t.Fatalf("after ctrl+e: dlg=%T awaiting=%v", a.dlg, a.qAwaiting)
+		}
+		if got := a.ed.Text(); got != "keep me" {
+			t.Errorf("черновик редактора потерян: %q, want %q", got, "keep me")
+		}
+		waitParallel(t, "A finished", a, func() bool { return !a.running && !a.isWaitingSession(sa.ID) })
+		if results := llmFake.lastToolResults(); len(results) != 1 || results[0] != "Option A!" {
+			t.Errorf("ask_user results = %+v, want [Option A!]", results)
+		}
+	})
+
+	t.Run("free-form clears editor", func(t *testing.T) {
+		llmFake := newAskLLMWithOptions(askOptions())
+		a, sa, _ := newParallelPair(t, llmFake)
+		a.ed.SetText("go")
+		a.submit()
+		waitParallel(t, "A waiting with dialog", a, func() bool {
+			return a.isWaitingSession(sa.ID) && a.dlg != nil
+		})
+		a.handleKey(kKind(term.KeyEsc)) // свободный ввод
+		a.ed.SetText("typed answer")
+		a.submit()
+		if a.qAwaiting {
+			t.Fatal("свободный ответ не снял qAwaiting")
+		}
+		if got := a.ed.Text(); got != "" {
+			t.Errorf("редактор не очищен после свободного ответа: %q", got)
+		}
+		waitParallel(t, "A finished", a, func() bool { return !a.running && !a.isWaitingSession(sa.ID) })
+		if results := llmFake.lastToolResults(); len(results) != 1 || results[0] != "typed answer" {
+			t.Errorf("ask_user results = %+v, want [typed answer]", results)
+		}
+	})
+}
+
+// TestFinishSessionTurnClearsQuestionOptions: завершение/отмена фонового хода
+// с ожидающим вопросом сбрасывает и варианты/флаг отклонённого диалога.
+func TestFinishSessionTurnClearsQuestionOptions(t *testing.T) {
+	a, sa, sb := newParallelPair(t, newAskLLM())
+	a.current = &sb
+	ch := make(chan string, 1)
+	a.runs[sa.ID] = &sessionRuntime{
+		running:       true,
+		qAwaiting:     true,
+		qText:         "Q?",
+		qOptions:      []tools.AskUserOption{{Label: "Yes"}},
+		qDlgDismissed: true,
+		answerCh:      ch,
+	}
+	a.finishSessionTurn(sessionDone{sid: sa.ID, res: turnResult{}})
+	rt := a.runs[sa.ID]
+	if rt == nil {
+		t.Fatal("runtime удалён")
+	}
+	if rt.qAwaiting || rt.qText != "" || len(rt.qOptions) != 0 || rt.qDlgDismissed || rt.answerCh != nil {
+		t.Errorf("q-состояние не сброшено: awaiting=%v text=%q options=%d dismissed=%v ch=%v",
+			rt.qAwaiting, rt.qText, len(rt.qOptions), rt.qDlgDismissed, rt.answerCh != nil)
+	}
+}

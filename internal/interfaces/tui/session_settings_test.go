@@ -359,47 +359,45 @@ func TestTreeSessionEntryPreviews(t *testing.T) {
 	for _, e := range branch {
 		active[e.ID] = true
 	}
-	text := FormatSessionTree(entries, active, nil, "en")
+	text := FormatSessionTree(entries, active, nil, "", "en")
 	for _, want := range []string{
-		"[model change] openai/gpt-4o",
-		"[thinking level] high",
-		"[thinking level] (unset)",
-		"[session info] Named session",
+		"model: openai/gpt-4o",
+		"thinking: high",
+		"thinking: (unset)",
+		"session: Named session",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("line /tree без %q:\n%s", want, text)
 		}
 	}
-	ru := FormatSessionTree(entries, active, nil, "ru")
+	ru := FormatSessionTree(entries, active, nil, "", "ru")
 	for _, want := range []string{
-		"[смена модели] openai/gpt-4o",
-		"[уровень размышлений] high",
-		"[уровень размышлений] (не задано)",
-		"[инфо сессии] Named session",
+		"модель: openai/gpt-4o",
+		"размышления: high",
+		"размышления: (не задано)",
+		"сессия: Named session",
 	} {
 		if !strings.Contains(ru, want) {
 			t.Errorf("ru /tree без %q:\n%s", want, ru)
 		}
 	}
 
-	// Полноэкранный диалог /tree: превью в Label, время в Desc.
+	// Полноэкранный диалог /tree: превью и роли в строках, время в правой колонке.
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
 	setTreeCurrent(t, a, store, s.ID)
 	a.runCommand(Command{Name: "tree"})
-	d := openSelectDialog(t, a)
-	joined := make([]string, 0, len(d.items))
-	for _, it := range d.items {
-		joined = append(joined, it.Label)
-		if it.Desc == "" {
-			t.Errorf("пустой Desc у записи %q", it.Label)
+	d := openTreeDialog(t, a)
+	for _, row := range d.rows {
+		if treeEntryRight(row.node.entry, d.labels) == "" {
+			t.Errorf("пустая правая колонка у записи %q", row.node.entry.ID)
 		}
 	}
-	allLabels := strings.Join(joined, "\n")
+	allLabels := strings.Join(treePlainRows(d, 100), "\n")
 	for _, want := range []string{
-		"[model change] openai/gpt-4o",
-		"[thinking level] high",
-		"[thinking level] (unset)",
-		"[session info] Named session",
+		"model: openai/gpt-4o",
+		"thinking: high",
+		"thinking: (unset)",
+		"session: Named session",
 	} {
 		if !strings.Contains(allLabels, want) {
 			t.Errorf("диалог /tree без %q:\n%s", want, allLabels)
@@ -463,10 +461,10 @@ func TestLineModeSessionEntries(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		"[model change] openai/deepseek-chat",
-		"[thinking level] high",
-		"[thinking level] xhigh",
-		"[session info] Line Title",
+		"model: openai/deepseek-chat",
+		"thinking: high",
+		"thinking: xhigh",
+		"session: Line Title",
 		"session model: openai/my-line-model · https://api.deepseek.com",
 		"session thinking: (unset)",
 	} {

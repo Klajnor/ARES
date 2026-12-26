@@ -453,7 +453,11 @@ same-leaf no-op, localized errors per `ARES_LANG`, `TestSwitchBranchLegacySessio
 for branch summaries; `tui/tree_test.go`: fullscreen `/tree` no session/empty, DFS order + active markers +
 cancel, switch/edit, `TestFullscreenTreeEditSanitizesEditor` (message text sanitized when loaded into the
 editor), labels set/clear, summarize async + cancel, end-to-end, `FormatSessionTree`, timestamp sanitization
-and 19-rune truncation, line-mode `/tree`); session-level overrides (`agent/system_session_test.go`:
+and 19-rune truncation, line-mode `/tree`; `tui/treedlg_test.go`: `treeDialog` rendering
+(connectors for branching/multiple roots/cycles, roles, leaf/active/inactive markers, labels, right column,
+preview truncation keeping time, depth cap `…`, fold `▸ +N`), navigation ↑/↓/PgUp/PgDn/Home/End,
+←/→/Alt+←/Alt+→ fold/unfold and parent/child jumps, typed search + Backspace + Esc clear/close, Ctrl+O filter
+cycle (all/no tools/user only/labeled), Enter → action dialog, empty session and RU labels); session-level overrides (`agent/system_session_test.go`:
 `TestSessionModelOverrideUsesSessionConfig`, `TestSessionModelOverrideBranchLocal`,
 `TestSessionModelOverrideThinkingUnset`, `TestSessionModelOverrideAnthropic` — the turn uses the session
 provider/model/base URL/effort, branch switch changes the override, empty level clears the role's reasoning

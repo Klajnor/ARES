@@ -266,8 +266,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     every other builtin (`/help`, `/agent`, `/evolution`, `/session` incl. compact, `/tree`, `/model`,
     `/thinking`, `/settings`, `/quit`, etc.) leaving the question active, and sends any other non-empty
     input (including `!` shell commands, prompt templates and non-builtin `/...` literally) to
-    `answerActiveQuestion(text)` before the shell/queue branches (no new turn; queue/steer modes and
-    `pendingQueue` are bypassed);
+    `answerActiveQuestion(text, false)` before the shell/queue branches (no new turn; queue/steer modes and
+    `pendingQueue` are bypassed; `keepDraft=false` clears the editor);
     `deleteSession` cancels/removes the deleted session's background runtime, then
     calls `purgeDeletedRuns()` for cascade-deleted sessions and `dropActiveRunForDeleted()` before
     `resetSession` when the active session itself or its parent was deleted (the old runtime is not kept
@@ -311,12 +311,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (with `options`) to that session's blocks, sets the active
     status hint `tui.question.answerHint`, opens the options select dialog for the active session
     (`maybeOpenQuestionDialog`) and calls `notifyQuestion()` (best-effort `\a` on the terminal
-    out); `answerActiveQuestion(text)` clears `qAwaiting`/`qText`/`qOptions`/`qDlgDismissed`/status but
-    keeps `answerCh` for the
+    out); `answerActiveQuestion(text, keepDraft)` clears `qAwaiting`/`qText`/`qOptions`/`qDlgDismissed`/status
+    but keeps `answerCh` for the
     rest of the turn (a second `ask_user` in the same turn reuses it — multiple questions per turn are
     supported; the channel is cleared only on turn finish/cancel/quit), non-blocking sends to `answerCh`
-    (buffer 1), pushes input history, clears editor/suggest and appends a `blockUser` with the answer (no
+    (buffer 1), pushes input history, clears editor/suggest only when `keepDraft` is false (free typing
+    from `submit()`; answers picked in the options dialog or Ctrl+E preserve the user's editor draft) and
+    appends a `blockUser` with the answer (no
     `PrepareRun`/new turn; the answer reaches storage only as the `ask_user` tool result);
+    `finishSessionTurn` also clears `qOptions`/`qDlgDismissed`;
     `clearActiveQuestion()` clears `qAwaiting`/`qText`/`qOptions`/`qDlgDismissed`/`answerCh`
     (cancel/delete paths); `statusAfterSwitch(defaultKey)` keeps `tui.question.answerHint` when
     `qAwaiting` (used by `useSession`/`openSessionByID`/`cmdEvolution`); `render.go` `blockQuestion` →
@@ -324,9 +327,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `1) label — description` in dim style). Options dialog: `maybeOpenQuestionDialog` opens a
     `selectDialog` (title = question text, items = options as `Value` index + last `✎ Custom answer…`
     `questionCustomValue`, hint `tui.dlg.hint.question`, `onCtrlE`) only when `qAwaiting && len(qOptions)>0
-    && !qDlgDismissed && a.dlg == nil`; Enter on an option → `answerActiveQuestion(label)`,
+    && !qDlgDismissed && a.dlg == nil`; Enter on an option → `answerActiveQuestion(label, true)`,
     `✎ Custom answer…`/Esc → `qDlgDismissed=true` and free typing in the editor; `onQuestionCtrlE` opens an
-    `inputDialog` prefilled with the label; Enter sends the trimmed text via `answerActiveQuestion`, Esc
+    `inputDialog` prefilled with the label; Enter sends the trimmed text via `answerActiveQuestion(text, true)`, Esc
     or empty input reopens the same select dialog; `selectDialog` gained `onCtrlE` and `Selected()`.
     `qOptions`/`qDlgDismissed` live in `runState`/`sessionRuntime` and are copied on detach/attach;
     `attachSessionState` calls `maybeOpenQuestionDialog` (background question with options opens its
@@ -801,10 +804,20 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     role's effective value is appended to the status when the role still differs from the global config
     (precedence: per-role env `ARES_<ROLE>_*` > `agents.json` > legacy `roles.json` > global `ARES_*`; fields model, provider,
     base_url masked, reasoning_effort, llm_timeout),
-    `/tree` (`app.go`: `cmdTree` select dialog over all entries in `flattenTreeEntries` DFS order — `format.go`
-    helpers `treeEntryLabel` (indent + `●` active marker + `treeEntryPreview`, 80-rune preview),
-    `treeEntryDesc` (short timestamp + `[label]`; `shortTimestamp` runs `sanitizeInput`, makes valid UTF-8,
-    collapses whitespace and `CutRunes(…, 19)`), `FormatSessionTree` for line mode; action dialog
+    `/tree` (`app.go`: `cmdTree` opens fullscreen `treeDialog` in `treedlg.go` over all entries built by
+    `buildTreeForest` (cycles safe) and `flattenTreeVisible` (filter/fold/ancestor connectors); row layout
+    `connector + fold + marker + role + preview … right` — `treeConnector` (`├─`/`└─`/`│`, capped at
+    `treeMaxDepth=10` with `…`), fold glyph `▾`/`▸ +N`, markers `◉` current leaf (`LeafID`, accent bold),
+    `●` active branch, `○` outside; `treeRolePrefix` localized role names `tui.tree.role.*`, previews from
+    `treeEntryFullText`, right column `treeEntryRight` (`treeTime` HH:MM:SS from ISO stamps else sanitized
+    `shortTimestamp`, plus `[label]`); preview is truncated with `…` before the right column when width is
+    tight; render helpers reuse `dialogBorder`/`dialogRow`; keys: ↑/↓ PgUp/PgDn Home/End, printable typing
+    substring search over role/preview/label, Backspace, Ctrl+O filter cycle `all` → `no tools` →
+    `user only` → `labeled` (children of hidden entries lifted to nearest visible ancestor), ←/Alt+← fold
+    expanded node else parent, →/Alt+→ unfold else first child, Enter picks entry ID (opens the action
+    dialog), Esc clears search then closes (Ctrl+C as Esc); header shows title, filter mode, `N/M` counter
+    and `Search: …`; hint `tui.dlg.hint.tree`; `FormatSessionTree(entries, active, labels, leafID, lang)`
+    for line mode uses the same connectors/roles/markers/time and label without interactivity; action dialog
     `openTreeEntryAction`: "Edit text and switch" for user messages (`SetSessionLeaf(entry.ParentID)`,
     `Editor.Clear` + `InsertString` so the text is sanitized via `sanitizeInput`, send creates a new branch),
     "Switch here" (`SetSessionLeaf`), "Switch and summarize old branch" (`switchBranch` goroutine +

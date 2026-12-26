@@ -499,6 +499,8 @@ func (a *fsApp) finishSessionTurn(sd sessionDone) {
 	// Вопрос ask_user завершённого/отменённого хода больше не ждёт ответа.
 	*st.qAwaiting = false
 	*st.qText = ""
+	*st.qOptions = nil
+	*st.qDlgDismissed = false
 	*st.answerCh = nil
 	if res.shell != nil {
 		a.finishShellFor(sid, active, st, res.shell)
