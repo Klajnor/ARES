@@ -113,7 +113,7 @@ func (a *fsApp) onQuestionPicked(res DialogResult) {
 	if err != nil || i < 0 || i >= len(a.qOptions) {
 		return
 	}
-	a.answerActiveQuestion(a.qOptions[i].Label)
+	a.answerActiveQuestion(a.qOptions[i].Label, true)
 }
 
 // onQuestionCtrlE открывает inputDialog, предзаполненный label выбранного
@@ -138,7 +138,7 @@ func (a *fsApp) onQuestionCtrlE(d *selectDialog) {
 			a.openDialog(prev, a.onQuestionPicked)
 			return
 		}
-		a.answerActiveQuestion(text)
+		a.answerActiveQuestion(text, true)
 	})
 }
 
@@ -155,8 +155,10 @@ func (a *fsApp) notifyQuestion() {
 // answerActiveQuestion отправляет ответ в ожидающий ask_user активной сессии.
 // Новый ход/очередь не запускаются; ответ виден в транскрипте как user-блок.
 // Канал ответа хода сохраняется: в том же ходе может быть ещё один ask_user;
-// окончательно answerCh очищается при завершении/отмене хода.
-func (a *fsApp) answerActiveQuestion(text string) {
+// окончательно answerCh очищается при завершении/отмене хода. keepDraft
+// сохраняет черновик редактора (ответ выбран в диалоге вариантов); при
+// свободном вводе из редактора (false) редактор очищается.
+func (a *fsApp) answerActiveQuestion(text string, keepDraft bool) {
 	ch := a.answerCh
 	a.qAwaiting = false
 	a.qText = ""
@@ -170,8 +172,10 @@ func (a *fsApp) answerActiveQuestion(text string) {
 		}
 	}
 	a.ed.PushHistory(text)
-	a.ed.Clear()
-	a.sg.Reset()
+	if !keepDraft {
+		a.ed.Clear()
+		a.sg.Reset()
+	}
 	a.addBlock(block{kind: blockUser, text: text})
 }
 

@@ -1111,7 +1111,7 @@ func (a *fsApp) submit() {
 			a.status = a.tr("tui.fs.busy")
 			return
 		}
-		a.answerActiveQuestion(text)
+		a.answerActiveQuestion(text, false)
 		return
 	}
 	if strings.HasPrefix(text, `\!`) {
@@ -1636,7 +1636,7 @@ func (a *fsApp) cmdDetail() {
 	a.openInfo(a.tr("tui.dlg.detail.title"), FormatUsageDetails(stats, role, a.lang))
 }
 
-// cmdTree открывает дерево сессии в select-диалоге (полноэкранный TUI).
+// cmdTree открывает дерево сессии в полноэкранном диалоге дерева.
 func (a *fsApp) cmdTree() {
 	id, ok := a.requireSession("tui.tree.noSession")
 	if !ok {
@@ -1661,22 +1661,17 @@ func (a *fsApp) cmdTree() {
 		active[e.ID] = true
 	}
 	var labels map[string]string
+	leafID := ""
 	if a.current != nil {
 		labels = a.current.Labels
+		leafID = a.current.LeafID
 	}
-	rows := flattenTreeEntries(entries)
-	items := make([]selectItem, 0, len(rows))
 	byID := make(map[string]storage.Entry, len(entries))
-	for _, row := range rows {
-		e := row.entry
+	for _, e := range entries {
 		byID[e.ID] = e
-		items = append(items, selectItem{
-			Label: treeEntryLabel(e, row.depth, active[e.ID], a.lang),
-			Desc:  treeEntryDesc(e, labels),
-			Value: e.ID,
-		})
 	}
-	a.openSelect(a.tr("tui.tree.dlg.title"), items, func(res DialogResult) {
+	d := newTreeDialog(entries, active, labels, leafID, a.tr("tui.tree.dlg.title"), a.th, a.lang)
+	a.openDialog(d, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" {
 			return
 		}

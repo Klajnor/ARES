@@ -41,12 +41,16 @@ func TestDoubleEscOpensTreeDialog(t *testing.T) {
 	// Второй Esc в окне открывает дерево сессии (как /tree).
 	clock.advance(100 * time.Millisecond)
 	pressEsc(a)
-	d := openSelectDialog(t, a)
+	d := openTreeDialog(t, a)
 	if d.Title() != "Session tree" {
 		t.Errorf("title = %q", d.Title())
 	}
-	if want := []string{fx.m1, fx.m2, fx.sibA, fx.sibB}; !equalStrings(selectValues(d), want) {
-		t.Errorf("дерево = %v, want %v", selectValues(d), want)
+	gotIDs := make([]string, 0, len(d.rows))
+	for _, row := range d.rows {
+		gotIDs = append(gotIDs, row.node.entry.ID)
+	}
+	if want := []string{fx.m1, fx.m2, fx.sibA, fx.sibB}; !equalStrings(gotIDs, want) {
+		t.Errorf("дерево = %v, want %v", gotIDs, want)
 	}
 
 	// Esc закрывает диалог (обрабатывает диалог) и не открывает дерево заново.
@@ -61,7 +65,7 @@ func TestDoubleEscOpensTreeDialog(t *testing.T) {
 	}
 	clock.advance(50 * time.Millisecond)
 	pressEsc(a)
-	if d2, ok := a.dlg.(*selectDialog); !ok || d2.Title() != "Session tree" {
+	if d2, ok := a.dlg.(*treeDialog); !ok || d2.Title() != "Session tree" {
 		t.Fatalf("двойной Esc после диалога не открыл дерево: %T", a.dlg)
 	}
 }
@@ -79,7 +83,7 @@ func TestDoubleEscOutsideWindow(t *testing.T) {
 	// Третий Esc быстро после второго — открывает.
 	clock.advance(100 * time.Millisecond)
 	pressEsc(a)
-	if d, ok := a.dlg.(*selectDialog); !ok || d.Title() != "Session tree" {
+	if d, ok := a.dlg.(*treeDialog); !ok || d.Title() != "Session tree" {
 		t.Fatalf("быстрый третий Esc не открыл дерево: %T", a.dlg)
 	}
 	pressEsc(a) // закрыть дерево
@@ -89,7 +93,7 @@ func TestDoubleEscOutsideWindow(t *testing.T) {
 	pressEsc(a)
 	clock.advance(doubleEscWindow)
 	pressEsc(a)
-	if d, ok := a.dlg.(*selectDialog); !ok || d.Title() != "Session tree" {
+	if d, ok := a.dlg.(*treeDialog); !ok || d.Title() != "Session tree" {
 		t.Fatalf("Esc на границе окна не открыл дерево: %T", a.dlg)
 	}
 }
@@ -117,7 +121,7 @@ func TestDoubleEscPopupResetsTimer(t *testing.T) {
 	}
 	clock.advance(50 * time.Millisecond)
 	pressEsc(a)
-	if d, ok := a.dlg.(*selectDialog); !ok || d.Title() != "Session tree" {
+	if d, ok := a.dlg.(*treeDialog); !ok || d.Title() != "Session tree" {
 		t.Fatalf("двойной Esc после попапа не открыл дерево: %T", a.dlg)
 	}
 }
@@ -141,7 +145,7 @@ func TestDoubleEscRunningTurnCancels(t *testing.T) {
 	}
 	clock.advance(50 * time.Millisecond)
 	pressEsc(a)
-	if d, ok := a.dlg.(*selectDialog); !ok || d.Title() != "Session tree" {
+	if d, ok := a.dlg.(*treeDialog); !ok || d.Title() != "Session tree" {
 		t.Fatalf("двойной Esc после отмены не открыл дерево: %T", a.dlg)
 	}
 }

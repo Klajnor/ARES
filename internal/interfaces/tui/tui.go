@@ -1012,7 +1012,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					for _, e := range branch {
 						active[e.ID] = true
 					}
-					fmt.Fprintln(out, FormatSessionTree(entries, active, current.Labels, lang))
+					fmt.Fprintln(out, FormatSessionTree(entries, active, current.Labels, current.LeafID, lang))
 				default:
 					if usage, moved := movedCommandUsage(cmd.Name); moved {
 						fmt.Fprintln(out, tr("tui.cmdMoved", cmd.Name, usage))

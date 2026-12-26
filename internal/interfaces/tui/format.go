@@ -292,126 +292,82 @@ func FormatSessions(sessions []storage.Session, currentID, lang string, stores .
 	return b.String()
 }
 
-// treeRow — запись дерева сессии в порядке DFS с глубиной отступа.
-type treeRow struct {
-	entry storage.Entry
-	depth int
-}
-
-// flattenTreeEntries строит обход дерева записей (DFS, порядок файла среди соседей):
-// корни — записи с пустым или неизвестным родителем; записи из циклов не теряются.
-func flattenTreeEntries(entries []storage.Entry) []treeRow {
-	known := make(map[string]bool, len(entries))
-	for _, e := range entries {
-		known[e.ID] = true
-	}
-	children := make(map[string][]int)
-	roots := make([]int, 0)
-	for i, e := range entries {
-		if e.ParentID != "" && e.ParentID != e.ID && known[e.ParentID] {
-			children[e.ParentID] = append(children[e.ParentID], i)
-		} else {
-			roots = append(roots, i)
-		}
-	}
-	rows := make([]treeRow, 0, len(entries))
-	visited := make([]bool, len(entries))
-	var walk func(i, depth int)
-	walk = func(i, depth int) {
-		if i < 0 || i >= len(entries) || visited[i] {
-			return
-		}
-		visited[i] = true
-		rows = append(rows, treeRow{entry: entries[i], depth: depth})
-		for _, c := range children[entries[i].ID] {
-			walk(c, depth+1)
-		}
-	}
-	for _, r := range roots {
-		walk(r, 0)
-	}
-	for i := range entries {
-		if !visited[i] {
-			walk(i, 0)
-		}
-	}
-	return rows
-}
-
 // singleLinePreview — однострочное превью текста без управляющих символов.
 func singleLinePreview(text string, max int) string {
 	text = sanitizeInput(text)
 	return fsutil.CutRunes(strings.Join(strings.Fields(text), " "), max)
 }
 
-// treeEntryPreview — локализованный вид/роль записи дерева и краткое превью.
-func treeEntryPreview(e storage.Entry, lang string) string {
+// treeRolePrefix — локализованная роль записи дерева: "user", "assistant",
+// "tool <имя>", "compaction", "branch summary", "model", "thinking", "session".
+func treeRolePrefix(e storage.Entry, lang string) string {
 	kind := "entry"
-	text := ""
 	switch e.Kind {
 	case "compaction":
 		kind = "compaction"
-		text = singleLinePreview(e.Summary, 80)
 	case "branch_summary":
 		kind = "branchSummary"
-		text = singleLinePreview(e.Summary, 80)
 	case "model_change":
-		kind = "modelChange"
-		text = singleLinePreview(strings.TrimSpace(e.Provider)+"/"+strings.TrimSpace(e.Model), 80)
+		kind = "model"
 	case "thinking_level_change":
-		kind = "thinkingLevel"
-		if lvl := strings.ToLower(strings.TrimSpace(e.Level)); lvl != "" {
-			text = singleLinePreview(lvl, 80)
-		} else {
-			text = i18n.T(lang, "tui.thinking.unset")
-		}
+		kind = "thinking"
 	case "session_info":
-		kind = "sessionInfo"
-		text = singleLinePreview(e.Name, 80)
+		kind = "session"
 	case "message":
-		role := e.Message.Role
-		switch role {
-		case "user", "assistant", "tool":
-			kind = role
-		}
-		text = singleLinePreview(e.Message.Content, 80)
-		switch role {
+		switch e.Message.Role {
+		case "user", "assistant":
+			kind = e.Message.Role
 		case "tool":
 			if name := singleLinePreview(e.Message.Name, 40); name != "" {
-				if text != "" {
-					text = name + ": " + text
-				} else {
-					text = name
-				}
+				return i18n.T(lang, "tui.tree.role.tool") + " " + name
 			}
-		case "assistant":
-			if text == "" && len(e.Message.ToolCalls) > 0 {
-				names := make([]string, 0, len(e.Message.ToolCalls))
-				for _, tc := range e.Message.ToolCalls {
-					if n := strings.TrimSpace(tc.Function.Name); n != "" {
-						names = append(names, n)
-					}
-				}
-				text = singleLinePreview(strings.Join(names, ", "), 80)
-			}
+			kind = "tool"
 		}
-	default:
-		text = singleLinePreview(e.Summary, 80)
 	}
-	prefix := "[" + i18n.T(lang, "tui.tree.kind."+kind) + "]"
-	if text == "" {
-		return prefix
-	}
-	return prefix + " " + text
+	return i18n.T(lang, "tui.tree.role."+kind)
 }
 
-// treeEntryLabel — строка записи в диалоге дерева: отступ, маркер активной ветки и превью.
-func treeEntryLabel(e storage.Entry, depth int, active bool, lang string) string {
-	marker := "  "
-	if active {
-		marker = "● "
+// treeEntryFullText — краткое превью содержимого записи дерева (без роли).
+func treeEntryFullText(e storage.Entry, lang string) string {
+	switch e.Kind {
+	case "compaction":
+		return singleLinePreview(e.Summary, 400)
+	case "branch_summary":
+		return singleLinePreview(e.Summary, 400)
+	case "model_change":
+		return singleLinePreview(strings.TrimSpace(e.Provider)+"/"+strings.TrimSpace(e.Model), 400)
+	case "thinking_level_change":
+		if lvl := strings.ToLower(strings.TrimSpace(e.Level)); lvl != "" {
+			return singleLinePreview(lvl, 400)
+		}
+		return i18n.T(lang, "tui.thinking.unset")
+	case "session_info":
+		return singleLinePreview(e.Name, 400)
+	case "message":
+		text := singleLinePreview(e.Message.Content, 400)
+		if e.Message.Role == "assistant" && text == "" && len(e.Message.ToolCalls) > 0 {
+			names := make([]string, 0, len(e.Message.ToolCalls))
+			for _, tc := range e.Message.ToolCalls {
+				if n := strings.TrimSpace(tc.Function.Name); n != "" {
+					names = append(names, n)
+				}
+			}
+			return singleLinePreview(strings.Join(names, ", "), 400)
+		}
+		return text
+	default:
+		return singleLinePreview(e.Summary, 400)
 	}
-	return strings.Repeat("  ", depth) + marker + treeEntryPreview(e, lang)
+}
+
+// treeEntryPreview — "роль: превью" записи дерева (заголовки действий, line-режим).
+func treeEntryPreview(e storage.Entry, lang string) string {
+	role := treeRolePrefix(e, lang) + ":"
+	text := treeEntryFullText(e, lang)
+	if text == "" {
+		return role
+	}
+	return role + " " + text
 }
 
 // shortTimestamp — короткая метка времени записи (YYYY-MM-DDTHH:MM:SS):
@@ -422,35 +378,60 @@ func shortTimestamp(ts string) string {
 	return fsutil.CutRunes(ts, 19)
 }
 
-// treeEntryDesc — вторая колонка записи дерева: время и метка [label].
-func treeEntryDesc(e storage.Entry, labels map[string]string) string {
-	desc := shortTimestamp(e.Timestamp)
-	if label := singleLinePreview(labels[e.ID], 80); label != "" {
-		if desc != "" {
-			desc += " · "
+// treeTime — время записи для правой колонки: HH:MM:SS для ISO-метки,
+// иначе очищенный timestamp как есть.
+func treeTime(ts string) string {
+	clean := shortTimestamp(ts)
+	if len(clean) >= 19 {
+		ok := true
+		for i := 0; i < 19; i++ {
+			c := clean[i]
+			switch i {
+			case 4, 7:
+				ok = c == '-'
+			case 10:
+				ok = c == 'T' || c == ' '
+			case 13, 16:
+				ok = c == ':'
+			default:
+				ok = c >= '0' && c <= '9'
+			}
+			if !ok {
+				break
+			}
 		}
-		desc += "[" + label + "]"
+		if ok {
+			return clean[11:19]
+		}
 	}
-	return desc
+	return clean
 }
 
-// FormatSessionTree — текстовое дерево сессии для line-режима /tree: отступы по
-// глубине, «●» на активной ветке, вид/роль с превью, время и метка [label],
-// в конце — подсказка о полноэкранном TUI.
-func FormatSessionTree(entries []storage.Entry, active map[string]bool, labels map[string]string, lang string) string {
-	rows := flattenTreeEntries(entries)
+// treeEntryRight — правая колонка записи дерева: время и метка [label].
+func treeEntryRight(e storage.Entry, labels map[string]string) string {
+	right := treeTime(e.Timestamp)
+	if label := singleLinePreview(labels[e.ID], 80); label != "" {
+		if right != "" {
+			right += " · "
+		}
+		right += "[" + label + "]"
+	}
+	return right
+}
+
+// FormatSessionTree — текстовое дерево сессии для line-режима /tree: ветвление
+// ├─/└─, роли, маркеры активной ветки (●), текущего листа (◉) и прочих записей
+// (○), время и метка [label], в конце — подсказка о полноэкранном TUI.
+func FormatSessionTree(entries []storage.Entry, active map[string]bool, labels map[string]string, leafID, lang string) string {
 	lines := []string{i18n.T(lang, "tui.tree.line.header")}
-	if len(rows) == 0 {
+	if len(entries) == 0 {
 		lines = append(lines, "  "+i18n.T(lang, "tui.tree.line.empty"))
 	}
-	for _, row := range rows {
-		marker := "  "
-		if active[row.entry.ID] {
-			marker = "● "
-		}
-		line := strings.Repeat("  ", row.depth) + marker + treeEntryPreview(row.entry, lang)
-		if desc := treeEntryDesc(row.entry, labels); desc != "" {
-			line += "  (" + desc + ")"
+	for _, row := range flattenTreeVisible(buildTreeForest(entries), nil, nil) {
+		e := row.node.entry
+		line := treeConnector(row) + treeMarker(e, active, leafID) + " " + treeEntryPreview(e, lang)
+		if right := treeEntryRight(e, labels); right != "" {
+			line += "  " + right
 		}
 		lines = append(lines, line)
 	}

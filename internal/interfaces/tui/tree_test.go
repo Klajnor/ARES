@@ -149,29 +149,34 @@ func TestFullscreenTreeDialogOrderMarkersAndCancel(t *testing.T) {
 
 	blocksBefore := len(a.blocks)
 	a.runCommand(Command{Name: "tree"})
-	d := openSelectDialog(t, a)
+	d := openTreeDialog(t, a)
 	if d.Title() != "Session tree" {
 		t.Errorf("title = %q", d.Title())
 	}
-	if want := []string{fx.m1, fx.m2, fx.sibA, fx.sibB}; !equalStrings(selectValues(d), want) {
-		t.Fatalf("порядок дерева = %v, want %v", selectValues(d), want)
+	gotIDs := make([]string, 0, len(d.rows))
+	for _, row := range d.rows {
+		gotIDs = append(gotIDs, row.node.entry.ID)
 	}
-	wantLabels := []string{
-		"● [user] root question",
-		"    [assistant] root reply",
-		"  ● [assistant] alt answer",
-		"    ● [user] alt follow-up",
+	if want := []string{fx.m1, fx.m2, fx.sibA, fx.sibB}; !equalStrings(gotIDs, want) {
+		t.Fatalf("порядок дерева = %v, want %v", gotIDs, want)
 	}
-	for i, want := range wantLabels {
-		if d.items[i].Label != want {
-			t.Errorf("items[%d].Label = %q, want %q", i, d.items[i].Label, want)
+	rows := treePlainRows(d, 100)
+	wantRows := []string{
+		"▾ ● user: root question",
+		"├─   ○ assistant: root reply",
+		"└─ ▾ ● assistant: alt answer",
+		"   └─   ◉ user: alt follow-up",
+	}
+	for i, want := range wantRows {
+		if !strings.HasPrefix(rows[i], want) {
+			t.Errorf("row %d = %q, want prefix %q", i, rows[i], want)
 		}
 	}
-	if !strings.Contains(d.items[1].Desc, "[old]") {
-		t.Errorf("метка записи не в Desc: %q", d.items[1].Desc)
+	if !strings.Contains(rows[1], "[old]") {
+		t.Errorf("метка записи не в строке: %q", rows[1])
 	}
-	if strings.Contains(d.items[0].Desc, "[old]") || d.items[0].Desc == "" {
-		t.Errorf("Desc записи без метки: %q", d.items[0].Desc)
+	if strings.Contains(rows[0], "[old]") {
+		t.Errorf("лишняя метка в строке без метки: %q", rows[0])
 	}
 
 	// Esc на первом диалоге ничего не меняет.
@@ -188,9 +193,9 @@ func TestFullscreenTreeDialogOrderMarkersAndCancel(t *testing.T) {
 
 	// User-запись: в действиях первой идёт правка текста.
 	a.runCommand(Command{Name: "tree"})
-	pickValue(t, a, fx.m1)
+	pickTreeEntry(t, a, fx.m1)
 	ad := openSelectDialog(t, a)
-	if ad.Title() != "Entry: [user] root question" {
+	if ad.Title() != "Entry: user: root question" {
 		t.Errorf("action title = %q", ad.Title())
 	}
 	if want := []string{"edit", "switch", "summarize", "label", "cancel"}; !equalStrings(selectValues(ad), want) {
@@ -206,7 +211,7 @@ func TestFullscreenTreeDialogOrderMarkersAndCancel(t *testing.T) {
 
 	// Assistant-запись: правки текста нет; Cancel ничего не меняет.
 	a.runCommand(Command{Name: "tree"})
-	pickValue(t, a, fx.m2)
+	pickTreeEntry(t, a, fx.m2)
 	ad = openSelectDialog(t, a)
 	if want := []string{"switch", "summarize", "label", "cancel"}; !equalStrings(selectValues(ad), want) {
 		t.Errorf("действия assistant-записи = %v, want %v", selectValues(ad), want)
@@ -233,7 +238,7 @@ func TestFullscreenTreeSwitchAndEdit(t *testing.T) {
 
 	// switch: leaf = m2, активная ветка m1→m2.
 	a.runCommand(Command{Name: "tree"})
-	pickValue(t, a, fx.m2)
+	pickTreeEntry(t, a, fx.m2)
 	pickValue(t, a, "switch")
 	if kind, text := lastBlockText(a); kind != blockPlain || text != "Branch switched" {
 		t.Errorf("switch block: %v %q", kind, text)
@@ -255,7 +260,7 @@ func TestFullscreenTreeSwitchAndEdit(t *testing.T) {
 
 	// edit m1 (корень, parent ""): leaf очищается, текст сообщения — в редакторе.
 	a.runCommand(Command{Name: "tree"})
-	pickValue(t, a, fx.m1)
+	pickTreeEntry(t, a, fx.m1)
 	pickValue(t, a, "edit")
 	if kind, text := lastBlockText(a); kind != blockPlain || text != "Switched to parent; message loaded into editor" {
 		t.Errorf("edit block: %v %q", kind, text)
@@ -276,7 +281,7 @@ func TestFullscreenTreeSwitchAndEdit(t *testing.T) {
 
 	// edit sibB (user): leaf = родитель sibA, текст в редакторе.
 	a.runCommand(Command{Name: "tree"})
-	pickValue(t, a, fx.sibB)
+	pickTreeEntry(t, a, fx.sibB)
 	pickValue(t, a, "edit")
 	if a.ed.Text() != "alt follow-up" {
 		t.Errorf("редактор = %q", a.ed.Text())
@@ -311,7 +316,7 @@ func TestFullscreenTreeEditSanitizesEditor(t *testing.T) {
 	setTreeCurrent(t, a, store, s.ID)
 
 	a.runCommand(Command{Name: "tree"})
-	pickValue(t, a, entries[0].ID)
+	pickTreeEntry(t, a, entries[0].ID)
 	pickValue(t, a, "edit")
 	text := a.ed.Text()
 	if strings.ContainsRune(text, '\x1b') {
@@ -362,7 +367,7 @@ func TestFullscreenTreeLabels(t *testing.T) {
 
 	// Установка метки.
 	a.runCommand(Command{Name: "tree"})
-	pickValue(t, a, fx.m1)
+	pickTreeEntry(t, a, fx.m1)
 	pickValue(t, a, "label")
 	in := openInputDialog(t, a)
 	if in.Value() != "" {
@@ -380,14 +385,14 @@ func TestFullscreenTreeLabels(t *testing.T) {
 	if a.current == nil || a.current.Labels[fx.m1] != "important" {
 		t.Fatalf("a.current.Labels = %+v", a.current)
 	}
-	// Метка видна в Desc при следующем открытии дерева.
+	// Метка видна в строке записи при следующем открытии дерева.
 	a.runCommand(Command{Name: "tree"})
-	d := openSelectDialog(t, a)
-	if !strings.Contains(d.items[0].Desc, "[important]") {
-		t.Errorf("метка не в Desc: %q", d.items[0].Desc)
+	d := openTreeDialog(t, a)
+	if rows := treePlainRows(d, 100); !strings.Contains(rows[0], "[important]") {
+		t.Errorf("метка не в строке записи: %q", rows[0])
 	}
 	// Отмена ввода метки ничего не меняет.
-	pickValue(t, a, fx.m1)
+	pickTreeEntry(t, a, fx.m1)
 	pickValue(t, a, "label")
 	in = openInputDialog(t, a)
 	if in.Value() != "important" {
@@ -400,7 +405,7 @@ func TestFullscreenTreeLabels(t *testing.T) {
 	}
 	// Очистка метки (Ctrl+U → пусто → Enter).
 	a.runCommand(Command{Name: "tree"})
-	pickValue(t, a, fx.m1)
+	pickTreeEntry(t, a, fx.m1)
 	pickValue(t, a, "label")
 	in = openInputDialog(t, a)
 	in.HandleKey(kKind(term.KeyCtrlU))
@@ -433,7 +438,7 @@ func TestFullscreenTreeSummarize(t *testing.T) {
 	setTreeCurrent(t, a, store, fx.sessionID)
 
 	a.runCommand(Command{Name: "tree"})
-	pickValue(t, a, fx.m2)
+	pickTreeEntry(t, a, fx.m2)
 	pickValue(t, a, "summarize")
 	if !a.running {
 		t.Fatal("асинхронное переключение не запущено")
@@ -507,7 +512,7 @@ func TestFullscreenTreeSummarizeCancel(t *testing.T) {
 	setTreeCurrent(t, a, store, fx.sessionID)
 
 	a.runCommand(Command{Name: "tree"})
-	pickValue(t, a, fx.m2)
+	pickTreeEntry(t, a, fx.m2)
 	pickValue(t, a, "summarize")
 	select {
 	case <-block.started:
@@ -578,12 +583,12 @@ func TestFullscreenTreeEndToEnd(t *testing.T) {
 	waitOutput(t, tr, "Session tree", 3*time.Second)
 	waitOutput(t, tr, "1/3", 3*time.Second)
 	waitOutput(t, tr, "[old]", 3*time.Second)
-	waitOutput(t, tr, "● [assistant] alt answer", 3*time.Second)
+	waitOutput(t, tr, "◉ assistant: alt answer", 3*time.Second)
 	// Выбираем m2 (assistant) → switch.
 	feed(t, pw, "\x1b[B")
 	waitOutput(t, tr, "2/3", 3*time.Second)
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "Entry: [assistant] root reply", 3*time.Second)
+	waitOutput(t, tr, "Entry: assistant: root reply", 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Branch switched", 3*time.Second)
 	if got, _ := store.GetSession(s.ID); got == nil || got.LeafID != m2 {
@@ -601,7 +606,7 @@ func TestFullscreenTreeEndToEnd(t *testing.T) {
 	feed(t, pw, "\x1b[B")
 	waitOutput(t, tr, "3/3", 3*time.Second)
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "Entry: [assistant] alt answer", 3*time.Second)
+	waitOutput(t, tr, "Entry: assistant: alt answer", 3*time.Second)
 	feed(t, pw, "\x1b[B")
 	waitOutput(t, tr, "2/4", 3*time.Second)
 	feed(t, pw, "\r")
@@ -641,15 +646,15 @@ func TestFormatSessionTree(t *testing.T) {
 	}
 	active := map[string]bool{"e1": true, "e2": true}
 	labels := map[string]string{"e2": "lbl"}
-	text := FormatSessionTree(entries, active, labels, "en")
+	text := FormatSessionTree(entries, active, labels, "e2", "en")
 	lines := strings.Split(text, "\n")
 	want := []string{
 		"Session tree:",
-		"● [user] root line two  (2026-12-25T01:00:00)",
-		"  ● [tool] shell_exec: result text  (2026-12-25T01:00:01 · [lbl])",
-		"      [compaction] compacted summary  (2026-12-25T01:00:02)",
-		"        [branch summary] left branch sum  (2026-12-25T01:00:03)",
-		"    [user] sibling  (2026-12-25T01:00:04)",
+		"● user: root line two  01:00:00",
+		"├─ ◉ tool shell_exec: result text  01:00:01 · [lbl]",
+		"│  └─ ○ compaction: compacted summary  01:00:02",
+		"│     └─ ○ branch summary: left branch sum  01:00:03",
+		"└─ ○ user: sibling  01:00:04",
 		"",
 		"Use /tree in the fullscreen TUI to switch branches, edit messages and set labels.",
 	}
@@ -662,14 +667,14 @@ func TestFormatSessionTree(t *testing.T) {
 		}
 	}
 	// Пустое дерево и русская локализация.
-	empty := FormatSessionTree(nil, nil, nil, "en")
+	empty := FormatSessionTree(nil, nil, nil, "", "en")
 	if !strings.Contains(empty, "no entries") || !strings.Contains(empty, "fullscreen TUI") {
 		t.Errorf("пустое дерево:\n%s", empty)
 	}
 	ru := FormatSessionTree([]storage.Entry{
 		{ID: "a", Kind: "message", Message: llm.Message{Role: "user", Content: "привет"}},
-	}, map[string]bool{"a": true}, nil, "ru")
-	if !strings.Contains(ru, "Дерево сессии:") || !strings.Contains(ru, "● [пользователь] привет") {
+	}, map[string]bool{"a": true}, nil, "", "ru")
+	if !strings.Contains(ru, "Дерево сессии:") || !strings.Contains(ru, "● пользователь: привет") {
 		t.Errorf("ru дерево:\n%s", ru)
 	}
 
@@ -678,7 +683,7 @@ func TestFormatSessionTree(t *testing.T) {
 	badTS := "2026-12-25\x1b[31m\tT01:00:00\x07\xff" + strings.Repeat("я", 20)
 	dirty := FormatSessionTree([]storage.Entry{
 		{ID: "b", Kind: "message", Timestamp: badTS, Message: llm.Message{Role: "user", Content: "hi"}},
-	}, map[string]bool{"b": true}, map[string]string{"b": "lab"}, "en")
+	}, map[string]bool{"b": true}, map[string]string{"b": "lab"}, "", "en")
 	if !utf8.ValidString(dirty) {
 		t.Errorf("дерево с повреждённым временем — невалидный UTF-8: %q", dirty)
 	}
@@ -724,10 +729,10 @@ func TestLineModeTree(t *testing.T) {
 	for _, want := range []string{
 		"no entries",
 		"Session tree:",
-		"● [user] root question",
-		"    [assistant] root reply",
-		"  ● [assistant] alt answer",
-		"    ● [user] alt follow-up",
+		"● user: root question",
+		"├─ ○ assistant: root reply",
+		"└─ ● assistant: alt answer",
+		"   └─ ◉ user: alt follow-up",
 		"[old]",
 		"Use /tree in the fullscreen TUI",
 	} {

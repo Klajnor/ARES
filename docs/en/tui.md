@@ -469,27 +469,39 @@ and tests keep the line-based mode.
   empty label clears it); `/session fork` and `/session clone` copy labels of the copied entries only.
   Original entries
   and branches are never removed from the file.
-- **Fullscreen TUI**: `/tree` opens a dialog listing all entries (DFS order, indentation by depth, `●` on
-  the active branch, kind/role with a preview, timestamp and `[label]`; timestamps are sanitized, made valid
-  UTF-8 and truncated to 19 runes). Actions for the selected entry:
+- **Fullscreen TUI**: `/tree` opens a fullscreen tree dialog (`treeDialog`) over all entries: branching
+  `├─`/`└─`/`│` (up to 10 connector levels, deeper `…`), a row
+  `<connectors> <fold> <marker> <role>: <preview> … <time> · [label]`. Markers: `◉` — current leaf
+  (`leaf_id`, accent bold), `●` — active-branch entry (accent), `○` — outside the active branch (dim).
+  Roles: `user:`, `assistant:`, `tool <name>:`, `compaction:`, `branch summary:`, `model:`,
+  `thinking:`, `session:` (localized EN/RU). Preview: message text (assistant without text — tool call
+  names), `model` — `provider/model`, `thinking` — level or "(unset)", `session` — name; sanitized and
+  cut to the remaining width with `…`. On the right — time `HH:MM:SS` (from an ISO timestamp; otherwise
+  the sanitized stamp as is) and `[label]`; when width is tight the preview is cut first, then the right
+  column. Nodes with children show `▾`, folded ones `▸ +N` (N hidden descendants). The top border shows
+  the title, filter mode, `N/M` counter and `Search: …` while searching; the bottom border shows the key
+  hint. Keys: `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End` — navigation; printable typing — case-insensitive
+  substring search over role/preview/label, `Backspace` deletes a character; `Ctrl+O` — filter cycle
+  `all` → `no tools` (hide tool messages) → `user only` → `labeled` (children of a hidden entry are
+  lifted to the nearest visible ancestor); `←`/`Alt+←` — fold an expanded node with visible children,
+  otherwise jump to the visible parent; `→`/`Alt+→` — unfold a folded node, otherwise jump to the first
+  visible child; `Enter` — entry actions; `Esc` — clear the search, then close the dialog (`Ctrl+C` acts
+  as `Esc`). Actions for the selected entry:
   "Switch here" (`SetSessionLeaf`); "Edit text and switch" (user messages only: the leaf switches to the
   entry's parent, the text is sanitized (`sanitizeInput`) and goes into the editor, sending creates a new
   branch); "Switch and summarize old
-  branch" (asynchronously, like `/session compact`: `AgentSystem.SwitchBranch` summarizes the abandoned branch
-  entries after the common ancestor of the old and new leaf with the session role's LLM, RU/EN prompt,
-  usage is recorded in `<session>.usage.jsonl`, then the leaf switches and a `branch_summary` is added to
-  the new branch; on an LLM error the session stays unchanged, errors are localized per `ARES_LANG`,
-  cancellation works like `/session compact`; for old sessions without `leaf_id` the old leaf is taken from the
-  last entry of the active branch);
+  branch" (asynchronously, like `/session compact`: `AgentSystem.SwitchBranch` summarizes the abandoned
+  branch entries after the common ancestor of the old and new leaf with the session role's LLM, RU/EN
+  prompt, usage is recorded in `<session>.usage.jsonl`, then the leaf switches and a `branch_summary` is
+  added to the new branch; on an LLM error the session stays unchanged, errors are localized per
+  `ARES_LANG`, cancellation works like `/session compact`; for old sessions without `leaf_id` the old
+  leaf is taken from the last entry of the active branch);
   "Set label…" (input dialog, empty clears the label). Switching to the same leaf is a no-op; when the
   abandoned branch has no messages with content, no summary is created and the branch is just switched.
-  Previews of the new entry kinds: `model_change` — `provider/model` (kind label "model change"),
-  `thinking_level_change` — the level or "(unset)" (kind label "thinking level"), `session_info` — the name
-  (kind label "session info"); the preview is cut to 80 runes and sanitized like any other text.
-- **Line mode**: `/tree` prints the session tree as text — indentation by depth, `●` on the active branch,
-  kind/role with a preview (including `model_change`/`thinking_level_change`/`session_info`), timestamp
-  (sanitized and truncated) and `[label]` — and a hint that switching
-  branches, editing messages and labels are available in the fullscreen TUI.
+- **Line mode**: `/tree` prints the session tree as text in the same style — connectors `├─`/`└─`/`│`,
+  roles with previews (including `model_change`/`thinking_level_change`/`session_info`), markers
+  `●`/`○`/`◉`, time `HH:MM:SS` and `[label]` — plus a hint that switching branches, editing messages and
+  labels are available in the fullscreen TUI.
 
 
 ### Settings, models and provider connect
