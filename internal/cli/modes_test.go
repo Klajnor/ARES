@@ -329,23 +329,25 @@ func TestRunJSONModeEarlyErrorsEmitErrorRecord(t *testing.T) {
 		t.Errorf("--task-file missing: ожидалась одна error-запись: %#v", recs)
 	}
 
-	// Пустые настройки (нет строк в базе и пустой legacy .env) → ошибка EnsureConfigured.
+	// Пустые настройки (нет строк в базе и пустой legacy .env) больше не ошибка:
+	// подключение провайдера необязательно, подсказка уходит в stderr, а в stdout
+	// остаётся только JSON. Ошибка (если есть) приходит от LLM-вызова, а не от настроек.
 	if err := os.Remove(config.SettingsDBPath(settingsDir)); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(settingsDir, ".env"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	startFakeLLM(t, "answer without key")
 	code = 0
 	out = captureStdout(t, func() {
 		code = Run([]string{"run", "--mode", "json", "task without env"})
 	})
-	if code != 1 {
-		t.Fatalf("пустой .env: exit = %d", code)
-	}
-	recs = parseJSONLines(t, out)
-	if len(recs) != 1 || recs[0]["type"] != "error" || recs[0]["message"] == "" {
-		t.Errorf("пустой .env: ожидалась одна error-запись: %#v", recs)
+	recs = parseJSONLines(t, out) // stdout — только JSON, без текста подсказки
+	if code != 0 {
+		if n := len(recs); n == 0 || recs[n-1]["type"] != "error" || recs[n-1]["message"] == "" {
+			t.Errorf("пустой .env: ошибка должна прийти от LLM-вызова error-записью: %#v", recs)
+		}
 	}
 }
 

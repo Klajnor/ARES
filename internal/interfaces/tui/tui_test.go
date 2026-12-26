@@ -11,6 +11,7 @@ import (
 
 	"ares/internal/agent"
 	"ares/internal/llm"
+	"ares/internal/providers"
 	"ares/internal/storage"
 )
 
@@ -296,6 +297,14 @@ func TestTUILLMErrorDoesNotCrash(t *testing.T) {
 
 func TestTUIEmptyDotEnvNonInteractive(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
+	// Изоляция от машины: без ключей провайдеров подсказка про подключение обязательна.
+	t.Setenv("AI_API_KEY", "")
+	t.Setenv("ARES_API_KEY", "")
+	for _, preset := range providers.Presets() {
+		if preset.KeyEnv != "" {
+			t.Setenv(preset.KeyEnv, "")
+		}
+	}
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -306,11 +315,16 @@ func TestTUIEmptyDotEnvNonInteractive(t *testing.T) {
 		"ARES_HOME":     filepath.Join(t.TempDir(), "ares-home"),
 		"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data"),
 	}})
-	if code == 0 {
-		t.Fatal("пустой .env в не-терминале должен давать ненулевую ошибку с подсказкой ares setup")
+	// Неинтерактивный запуск без подключённого провайдера — не ошибка: TUI печатает
+	// подсказку «ares setup» в out и продолжает обычный запуск.
+	if code != 0 {
+		t.Fatalf("TUI не должен падать из-за отсутствия настроек: exit=%d\nstdout:\n%s\nstderr:\n%s", code, out.String(), errOut.String())
 	}
-	if !strings.Contains(errOut.String(), "ares setup") {
-		t.Errorf("нет подсказки ares setup: %q", errOut.String())
+	if !strings.Contains(out.String(), "ares setup") {
+		t.Errorf("в out ожидалась подсказка про подключение провайдера (ares setup):\n%s\nstderr:\n%s", out.String(), errOut.String())
+	}
+	if strings.Contains(out.String()+errOut.String(), "Settings are not configured") {
+		t.Errorf("не должно быть старой жёсткой ошибки setup.error.dotEnvEmpty:\n%s\n%s", out.String(), errOut.String())
 	}
 }
 

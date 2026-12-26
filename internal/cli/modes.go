@@ -94,11 +94,15 @@ func parseModelsList(raw string) ([]string, error) {
 	return config.ParseScopedModels(strings.Join(out, ",")), nil
 }
 
-// buildRuntime повторяет поток runHeadless: EnsureConfigured → ares.db → app.New → --model/--provider.
-// Мастеру подключения передаются stdin/stdout из p (для JSON/RPC — stderr, чтобы не портить stdout).
+// buildRuntime повторяет поток runHeadless: OfferProviderConnect → ares.db → app.New → --model/--provider.
+// Мастеру подключения передаются stdin и выход из p; в неинтерактивных режимах (JSON/RPC) подсказка идёт в stderr, чтобы не портить stdout.
 func buildRuntime(rootDir, settingsDir string, p runtimeParams) (*app.Runtime, *roles.RoleConfig, error) {
 	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
-	if err := setup.EnsureConfigured(settingsDir, p.Stdin, p.Stdout, p.Interactive); err != nil {
+	wizardOut := p.Stdout
+	if !p.Interactive {
+		wizardOut = p.Stderr
+	}
+	if err := setup.OfferProviderConnect(settingsDir, p.Stdin, wizardOut, p.Interactive); err != nil {
 		return nil, nil, err
 	}
 	if err := config.LoadSettings(settingsDir, rootDir); err != nil {

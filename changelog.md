@@ -5,6 +5,38 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-26 — Предложение подключить LLM-провайдера при первом запуске
+## 2026-12-26 — Offer to connect an LLM provider on first start
+
+### Русский
+- **Необязательное предложение подключить провайдера при первом запуске** (`internal/setup/connect.go`,
+  `internal/interfaces/tui/tui.go`, `internal/cli/modes.go`, `internal/cli/stage2.go`): если при запуске
+  TUI/CLI ни один LLM-провайдер не подключён (`setup.AnyProviderConnected`: нет ключа в `provider_keys`
+  в ares.db, не заданы KeyEnv пресетов и `AI_API_KEY`/`ARES_API_KEY` в окружении), ARES предлагает
+  подключить провайдера (`setup.OfferProviderConnect`) — мастер выбора провайдера, модели и ключа.
+  Шаг необязательный: можно отказаться (Enter/`n`) и подключить позже — `ares setup`, а в TUI
+  `/settings` → «Подключить провайдера». Отказ не считается ошибкой и ничего не пишет в настройки.
+- **Неинтерактивный режим**: вместо жёсткой ошибки — подсказка в stderr; stdout JSON-режима остаётся
+  чистым. Прежний обязательный мастер `setup.EnsureConfigured` больше не вызывается из точек входа.
+- **i18n**: ключи `setup.connect.none`, `setup.connect.offer`, `setup.connect.hint`,
+  `setup.connect.nonInteractive` (RU/EN).
+
+### English
+- **Optional offer to connect a provider on first start** (`internal/setup/connect.go`,
+  `internal/interfaces/tui/tui.go`, `internal/cli/modes.go`, `internal/cli/stage2.go`): when the TUI/CLI
+  starts and no LLM provider is connected (`setup.AnyProviderConnected`: no key in `provider_keys` in
+  ares.db, no preset KeyEnv and no `AI_API_KEY`/`ARES_API_KEY` in the environment), ARES offers to
+  connect a provider (`setup.OfferProviderConnect`) — the provider/model/key wizard. The step is
+  optional: decline (Enter/`n`) and connect later via `ares setup` or, in the TUI, `/settings` →
+  "Connect a provider". Declining is not an error and writes nothing to the settings.
+- **Non-interactive mode**: instead of a hard error a hint is printed to stderr; stdout of JSON mode
+  stays clean. The former mandatory `setup.EnsureConfigured` wizard is no longer called from the entry
+  points.
+- **i18n**: keys `setup.connect.none`, `setup.connect.offer`, `setup.connect.hint`,
+  `setup.connect.nonInteractive` (RU/EN).
+
+---
+
 ## 2026-12-26 — Переключатель сессий `Alt+S` и поиск `Ctrl+F` в диалогах TUI
 ## 2026-12-26 — `Alt+S` session switcher and `Ctrl+F` dialog search in the TUI
 

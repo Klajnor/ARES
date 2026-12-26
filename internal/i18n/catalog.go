@@ -305,6 +305,10 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"setup.ask.effort":                 "Reasoning effort — minimal|low|medium|high|xhigh|max (Enter — not set): ",
 		"setup.ask.effortInvalid":          "Invalid reasoning effort %q — leaving it unset.\n",
 		"setup.confirm.saved":              "saved",
+		"setup.connect.none":               "No LLM provider is connected yet.",
+		"setup.connect.offer":              "Connect a provider now? [y/N] ",
+		"setup.connect.hint":               "Skipped. Connect a provider later: ares setup (in TUI: /settings → Provider connection).",
+		"setup.connect.nonInteractive":     "No LLM provider is connected. Connect one with: ares setup (in TUI: /settings → Provider connection).\n",
 
 		// Roles validation errors
 		"roles.error.noConfig":          "roles: config is not provided",
@@ -1356,6 +1360,10 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"setup.ask.effort":                 "Reasoning effort — minimal|low|medium|high|xhigh|max (Enter — не задан): ",
 		"setup.ask.effortInvalid":          "Некорректный reasoning effort %q — оставляю не заданным.\n",
 		"setup.confirm.saved":              "сохранено",
+		"setup.connect.none":               "Ни один LLM-провайдер не подключён.",
+		"setup.connect.offer":              "Подключить провайдера сейчас? [y/N] ",
+		"setup.connect.hint":               "Пропущено. Подключить провайдера позже: ares setup (в TUI: /settings → «Подключение провайдера»).",
+		"setup.connect.nonInteractive":     "Ни один LLM-провайдер не подключён. Подключить: ares setup (в TUI: /settings → «Подключение провайдера»).\n",
 
 		// Roles validation errors
 		"roles.error.noConfig":          "roles: не передан конфиг",

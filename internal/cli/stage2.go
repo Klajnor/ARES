@@ -293,7 +293,7 @@ func runWeb(args []string, rootDir, settingsDir string) int {
 		return 0
 	}
 	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
-	if err := setup.EnsureConfigured(settingsDir, os.Stdin, os.Stdout, isTerminal(os.Stdin)); err != nil {
+	if err := setup.OfferProviderConnect(settingsDir, os.Stdin, os.Stdout, isTerminal(os.Stdin)); err != nil {
 		printErr(err)
 		return 1
 	}

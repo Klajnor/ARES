@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"ares/internal/config"
+	"ares/internal/providers"
 	"ares/internal/sdk"
 )
 
@@ -279,23 +280,40 @@ func TestParseWebArgs(t *testing.T) {
 	}
 }
 
-func TestWebAndTUIEmptyDotEnvNonInteractive(t *testing.T) {
+// Пустой .env и пустая база настроек больше не жёсткая ошибка: подключение провайдера —
+// необязательный шаг. В не-терминале печатается подсказка в stderr (stdout JSON-режима
+// остаётся чистым), а запуск не падает из-за настроек. web/tui в не-терминале теперь
+// стартуют и в тесте висели бы, поэтому проверяется неблокирующий путь run --mode json.
+func TestEmptyDotEnvNonInteractiveHint(t *testing.T) {
 	root := stage2Root(t, "") // .env отсутствует
 	t.Chdir(root)
 	t.Setenv("ARES_LANG", "en")
 	// ARES_HOME изолирует каталог настроек от реального ~/.ares (иначе тест зависит от машины).
 	t.Setenv("ARES_HOME", filepath.Join(t.TempDir(), "ares-home"))
 	t.Setenv("ARES_DATA_DIR", filepath.Join(t.TempDir(), "data"))
-	var out string
-	code := 0
-	out = captureStdout(t, func() { code = Run([]string{"web", "--port", "0"}) })
-	if code == 0 {
-		t.Errorf("web с пустым .env в не-терминале должен вернуть ошибку:\n%s", out)
+	t.Setenv("AI_API_KEY", "")
+	t.Setenv("ARES_API_KEY", "")
+	for _, preset := range providers.Presets() {
+		if preset.KeyEnv != "" {
+			t.Setenv(preset.KeyEnv, "")
+		}
 	}
-	code = 0
-	out = captureStdout(t, func() { code = Run([]string{"tui"}) })
-	if code == 0 {
-		t.Errorf("tui с пустым .env в не-терминале должен вернуть ошибку:\n%s", out)
+	var out, errOut string
+	code := 0
+	out = captureStdout(t, func() {
+		errOut = captureStderr(t, func() {
+			code = Run([]string{"run", "--mode", "json", "--session", "missing-session", "task"})
+		})
+	})
+	if code != 1 {
+		t.Fatalf("exit = %d, ожидалась ошибка несуществующей сессии:\n%s\n%s", code, out, errOut)
+	}
+	recs := parseJSONLines(t, out)
+	if len(recs) == 0 || recs[len(recs)-1]["type"] != "error" {
+		t.Errorf("в stdout ожидалась error-запись (и никакого текста подсказки): %#v", recs)
+	}
+	if !strings.Contains(errOut, "ares setup") {
+		t.Errorf("в stderr ожидалась подсказка про подключение провайдера:\n%s", errOut)
 	}
 }
 

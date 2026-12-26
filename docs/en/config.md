@@ -93,10 +93,13 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   unchanged), and a `length`-recovery continue runs before `FinishTurn` (so the hook is not called for that
   partial turn).
 
-- **Setup wizard**: when the settings DB is empty (and there is no non-empty legacy `.env`), ARES in a
-  terminal asks for language, provider, base URL, model, API key (may be skipped) and reasoning effort and
-  writes settings to the SQLite DB `~/.ares/ares.db` (`%USERPROFILE%\.ares\ares.db` on Windows; the settings
-  dir is overridden by `ARES_HOME`). Non-interactive mode fails with a hint to run `ares setup`. `ares setup`
+- **Provider connect offer / setup wizard**: when the TUI/CLI starts and no provider is connected (no key in
+  the DB `provider_keys` table, no preset KeyEnv and no `AI_API_KEY`/`ARES_API_KEY`), ARES offers to connect
+  a provider: the wizard asks for provider, base URL, model, API key (may be skipped) and reasoning effort
+  and writes settings to the SQLite DB `~/.ares/ares.db` (`%USERPROFILE%\.ares\ares.db` on Windows; the
+  settings dir is overridden by `ARES_HOME`). The step is optional: decline (Enter/`n`) and connect later
+  via `ares setup` or, in the TUI, `/settings` → "Provider connection". Non-interactive mode prints a hint
+  to stderr (not an error); JSON mode stdout stays clean. `ares setup`
   works interactively or with flags (`--provider`, `--base-url`, `--model`, `--api-key`,
   `--reasoning-effort minimal|low|medium|high|xhigh|max` (empty clears), `--lang`, `--yes`), writes to the
   same DB and prints its path; it no longer creates
