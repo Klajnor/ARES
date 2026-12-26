@@ -929,9 +929,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `TestLineModeImageAttachment`, `TestScanImagesResolution` — root order, absolute paths, non-image and
     missing refs ignored, too many/load-failed errors; `TestSubmitPreservesInputOnImageError` — a failed
     image load keeps the editor text and history and shows an error block).
-  - stage 2b (done): modal dialogs are a separate overlay layer — centered, `min(terminal − 4, 72)` wide (min
-    20), at most `terminal − 2` rows, drawn after the frame so the frame stays visible around them; all dialog
-    lines are exactly frame-wide. While a dialog is open it captures all keyboard input (editor, suggestion
+  - stage 2b (done): modal dialogs are a separate overlay layer — centered, ~85% of the terminal width
+    (`dialogWidth`: never narrower than 72 columns on terminals of ~85+ columns, never wider than
+    `terminal − 2`, min 20), at most ~85% of the terminal height (`overlayMaxRows`, min 3 rows), drawn
+    after the frame so the frame stays visible around them; all dialog lines are exactly frame-wide. While
+    a dialog is open it captures all keyboard input (editor, suggestion
     popup and transcript scrolling are unavailable) and only one dialog can be open; Ctrl+C inside a dialog
     behaves as Esc. Commands on dialogs: `/help` (info with commands + `tui.help.keys`), `/sessions` (select →
     `openSessionActions`: Use session / Rename… / Delete / Cancel; the `＋ New session…` row → new-session
@@ -2149,7 +2151,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (sessions for `/sessions <id>` and notes for `/knowledge` as `ArgItem` labels/descriptions, otherwise the command
     usage line), 6-line-max multiline editor
     (1..6 rows, inner scroll, horizontal shift, inverse cursor, visible height additionally capped by the
-    terminal: `SetMaxRows(clamp(h−6, 1, 6))`), footer with key hints/command description (`tui.fs.hint`
+    terminal: `SetMaxRows(clamp(h−6, 1, 6))`, `ctxH` = 1 when the context usage line is shown),
+     an optional context usage line above the footer (`context.go`: `Context: used / window (pct%) · cache ·
+     free` from the last `Storage.GetUsage` record of the active session, `ARES_STATUS_CONTEXT` /
+     `/settings` "Context line", refreshed on session switch, turn events and turn end), footer with key hints/command description (`tui.fs.hint`
     in idle, `tui.fs.hintRunning` while a turn runs — both list `Alt+S`), queue mode label,
     the `● N running`/`● N в работе` badge (`tui.sessions.runningBadge`, spinner frame when the active
     session is idle and a background session runs) and the last action status, spinner line while a turn

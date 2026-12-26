@@ -279,6 +279,7 @@ func (a *fsApp) switchToSession(found *storage.Session, autoTitle bool) {
 	a.current = found
 	a.autoTitle = autoTitle
 	a.attachSessionState(found.ID)
+	a.refreshContextStats()
 }
 
 // handleSessionEvent маршрутизирует событие активной сессии в её представление,
@@ -288,6 +289,11 @@ func (a *fsApp) handleSessionEvent(sev sessionEvent) {
 		idx := a.applyAgentEvent(&a.blocks, &a.streamIdx, a.cancelled, sev.ev)
 		if idx >= 0 {
 			a.invalidateFrom(idx)
+		}
+		// Usage пишется до EventAssistantText/EventToolResult/EventDone — обновляем
+		// строку контекста по этим событиям (не на каждом тике спиннера/дельте).
+		if sev.ev.Type != agent.EventAssistantDelta {
+			a.refreshContextStats()
 		}
 		return
 	}
@@ -549,6 +555,7 @@ func (a *fsApp) finishSessionTurn(sd sessionDone) {
 	}
 	if active {
 		a.maybeOfferTrialRestart()
+		a.refreshContextStats()
 	}
 }
 

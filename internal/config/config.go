@@ -141,6 +141,8 @@ type Config struct {
 	FollowUpMode string
 	// ScopedModels — шаблоны ограничения списка моделей (ARES_SCOPED_MODELS); пусто = все модели.
 	ScopedModels []string
+	// StatusContext — показывать строку занятого контекста в футере TUI (ARES_STATUS_CONTEXT, default on).
+	StatusContext bool
 	// SettingsDir — каталог настроек пользователя (обычно ~/.ares): ares.db, data, roles.json.
 	SettingsDir string
 	Roles       map[RoleName]RoleModelConfig
@@ -199,6 +201,16 @@ func nonNegativeInt(value string, fallback int) int {
 		return fallback
 	}
 	return n
+}
+
+// ParseBoolDefaultOn разбирает булеву настройку, включённую по умолчанию:
+// "0"/"false"/"off"/"no" (без учёта регистра) → false, пусто/прочее → true.
+func ParseBoolDefaultOn(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "0", "false", "off", "no":
+		return false
+	}
+	return true
 }
 
 func stripTrailingSlash(url string) string {
@@ -309,6 +321,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		SteeringMode:      NormalizeQueuePollMode(env["ARES_STEERING_MODE"]),
 		FollowUpMode:      NormalizeQueuePollMode(env["ARES_FOLLOWUP_MODE"]),
 		ScopedModels:      ParseScopedModels(env["ARES_SCOPED_MODELS"]),
+		StatusContext:     ParseBoolDefaultOn(env["ARES_STATUS_CONTEXT"]),
 		SettingsDir:       base,
 		Roles:             roles,
 	}

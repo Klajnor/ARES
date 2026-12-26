@@ -107,12 +107,16 @@ and tests keep the line-based mode.
 - **Screen**: header (`ARES v0.0.0.23 · provider/model · workspace · session`; the version is normalized:
   an empty version (untagged build) shows `dev`, a leading digit gets a `v` prefix, an existing `v`/`V` is
   kept as-is so there is no double `v`; RU template uses `АРЭС`), scrollable transcript,
-  suggestion popup, editor frame with the `› ` prompt, footer with key hints/command description and the last
+  suggestion popup, editor frame with the `› ` prompt, a context usage line (last usage record of the active
+  session: `Context: 71 912 / 128 000 (56%) · cache 71 552 · free 56 088`, EN/RU; persisted usage, survives a
+  restart and refreshes after each agent step; hidden with `ARES_STATUS_CONTEXT=0`/`false`/`off`/`no` or
+  `/settings` → "Context line"), footer with key hints/command description and the last
   action status; frames are written as a synchronized update (`ESC[?2026h/l`), only changed rows are redrawn,
   a full redraw happens on resize and on Ctrl+L. The window size is polled at most every 400 ms (on Unix
   that is a fork+exec of `stty`), and on a short terminal the editor and the suggestion popup shrink so the
   frame fits the window height: the most compact frame is 6 rows (header, a transcript row, the editor frame
-  with its two borders and an input row, and the footer), so a window of 6 rows or more always fits, while a
+  with its two borders and an input row, and the footer; the context line is shown when enabled on windows of
+  7 rows or more), so a window of 6 rows or more always fits, while a
   lower window clips the frame.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
   Up/Down select, Esc closes. Enter on a highlighted command that has no required argument — `/help`,
@@ -374,8 +378,10 @@ and tests keep the line-based mode.
   handled, so while the external editor runs there is no pending `Read` on stdin and the editor gets stdin
   entirely. Caveat: after a lone Esc the peek read stays in flight and belongs to the next key — safe for
   the external editor because Ctrl+G is handled only after that read completed and the key was delivered.
-- **Dialogs**: modal windows over the frame (centered, `min(terminal − 4, 72)` wide, at most
-  `terminal − 2` rows; the rest of the frame stays visible); an open dialog captures all input. Filterable
+- **Dialogs**: modal windows over the frame (centered, `dialogWidth`: ~85% of the terminal width, never
+  narrower than 72 columns on terminals of ~85+ columns and never wider than `terminal − 2`, minimum 20;
+  at most ~85% of the terminal height (`overlayMaxRows`), minimum 3 rows; the rest of the frame stays
+  visible); an open dialog captures all input. Filterable
   list: typing filters (fuzzy over label and description), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter
   selects, Esc cancels, Ctrl+F clears the filter and enters explicit search mode (hint "Type to filter ·
   Enter — select · Esc — close"), Ctrl+U clears the filter, an "N/M" counter and a "nothing found" row
@@ -495,6 +501,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     "Compaction keep tokens" → `ARES_COMPACT_KEEP_TOKENS` (positive integers; an invalid value shows an error
     in the transcript and returns to the menu);
   - "Queue mode" — queue/steer → `ARES_QUEUE_MODE` (the mode changes immediately);
+  - "Context line" — on/off → `ARES_STATUS_CONTEXT` (the context usage line above the footer is shown/hidden
+    immediately);
   - "Log out (delete API key)" — confirmation (`No` by default); deletes all stored named keys of the
     current endpoint bucket (the matched preset or `custom`; plus legacy `AI_API_KEY`/`ARES_API_KEY` rows)
     and refreshes the runtime; provider, model and base URL stay (the old `/logout`).

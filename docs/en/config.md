@@ -243,6 +243,9 @@ of `go/` for the Go SDK; defaults to the settings dir, i.e. the SDK goes into `~
 `ARES_GO_NO_PATH`, `OPENCODE_API_KEY` (OpenCode Go key: runtime fallback via the `opencode-go` preset
 `KeyEnv` when `AI_API_KEY`/`ARES_API_KEY` is empty; not copied into `ares.db`/env), `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists,
 see below), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI startup update check; default on),
+`ARES_STATUS_CONTEXT` (`0`/`false`/`off`/`no` hides the context usage line above the fullscreen TUI footer;
+default on; toggled live in `/settings` → "Context line", stored in `ares.db`; the line shows the last usage
+record of the active session: used / window (pct%) · cache · free),
 `ARES_UPDATE_API_URL` (GitHub API base for update checks; default `https://api.github.com`; see
 [evolution.md](evolution.md), "Self-update from GitHub releases").
 

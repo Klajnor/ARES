@@ -28,6 +28,7 @@ var menuEnvKeys = []string{
 	"AI_API_KEY", "ARES_API_KEY", "ARES_PROVIDER", "ARES_MODEL", "ARES_BASE_URL",
 	"ARES_REASONING_EFFORT", "ARES_LANG", "ARES_LLM_TIMEOUT", "ARES_CONTEXT_WINDOW",
 	"ARES_COMPACT_RESERVE", "ARES_COMPACT_KEEP_TOKENS", "ARES_QUEUE_MODE",
+	"ARES_STATUS_CONTEXT",
 	"ARES_DATA_DIR", "ARES_HOME", "ARES_WORKSPACE", "ARES_MAX_STEPS", "ARES_MAX_TOKENS",
 	"ARES_SCOPED_MODELS",
 }
@@ -639,6 +640,41 @@ func TestSettingsMenuQueueAndTimeout(t *testing.T) {
 	if a.dlg != nil {
 		t.Fatalf("Esc не закрыл меню: %T", a.dlg)
 	}
+}
+
+// TestSettingsMenuStatusContext: пункт «Context line» переключает
+// ARES_STATUS_CONTEXT (on/off) в ares.db и применяется на лету; после выбора
+// меню настроек переоткрывается.
+func TestSettingsMenuStatusContext(t *testing.T) {
+	a, env := newMenuApp(t)
+	dir := env["ARES_HOME"]
+	if !a.rt.Config.StatusContext {
+		t.Fatal("по умолчанию StatusContext должен быть включён")
+	}
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "statuscontext")
+	pickValue(t, a, "off")
+	if a.rt.Config.StatusContext {
+		t.Error("StatusContext должен выключиться сразу")
+	}
+	if v, ok := dbValue(t, dir, "ARES_STATUS_CONTEXT"); !ok || v != "off" {
+		t.Errorf("ARES_STATUS_CONTEXT = %q, %v; want off", v, ok)
+	}
+	if a.dlg == nil || openSelectDialog(t, a).Title() != "Settings" {
+		t.Fatalf("меню настроек не переоткрылось: %T", a.dlg)
+	}
+	pickValue(t, a, "statuscontext")
+	pickValue(t, a, "on")
+	if !a.rt.Config.StatusContext {
+		t.Error("StatusContext должен включиться сразу")
+	}
+	if v, ok := dbValue(t, dir, "ARES_STATUS_CONTEXT"); !ok || v != "on" {
+		t.Errorf("ARES_STATUS_CONTEXT = %q, %v; want on", v, ok)
+	}
+	if a.dlg == nil || openSelectDialog(t, a).Title() != "Settings" {
+		t.Fatalf("меню настроек не переоткрылось после включения: %T", a.dlg)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 }
 
 // TestSettingsMenuLanguageContextBaseURLAPIKey: язык, окно контекста, base URL

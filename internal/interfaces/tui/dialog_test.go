@@ -225,6 +225,86 @@ func TestSelectDialogRender(t *testing.T) {
 	}
 }
 
+// TestDialogWidth: ~85% ширины терминала, не уже 72 колонок (на 80-колоночных
+// не хуже прежнего), не шире терминал−2, минимум 20/1 на узких терминалах.
+func TestDialogWidth(t *testing.T) {
+	cases := []struct{ termW, want int }{
+		{200, 170},
+		{120, 102},
+		{100, 85},
+		{86, 73},
+		{85, 72},
+		{80, 72},
+		{60, 58},
+		{40, 38},
+		{30, 28},
+		{24, 22},
+		{20, 20},
+		{18, 18},
+		{12, 12},
+		{2, 2},
+		{1, 1},
+	}
+	for _, tc := range cases {
+		if got := dialogWidth(tc.termW); got != tc.want {
+			t.Errorf("dialogWidth(%d) = %d, ожидалось %d", tc.termW, got, tc.want)
+		}
+	}
+}
+
+// TestOverlayMaxRows: высота оверлея ~85% терминала, минимум 3 строки; на
+// высоком терминале диалог реально растягивается до 85% высоты.
+func TestOverlayMaxRows(t *testing.T) {
+	cases := []struct{ h, want int }{
+		{40, 34},
+		{30, 25},
+		{24, 20},
+		{10, 8},
+		{6, 5},
+		{3, 3},
+		{2, 3},
+	}
+	for _, tc := range cases {
+		if got := overlayMaxRows(tc.h); got != tc.want {
+			t.Errorf("overlayMaxRows(%d) = %d, ожидалось %d", tc.h, got, tc.want)
+		}
+	}
+	// 100x40, 50 элементов: 34 строки диалога = рамка (2) + фильтр (1) + 31 строка списка.
+	th := NewTheme("mono", nil)
+	a := &fsApp{th: th, dlg: newSelectDialog("Title", selectItems(50), th, "en")}
+	out := a.overlayDialog(patternFrame(100, 40), 100, 40)
+	lines := 0
+	for _, ln := range out {
+		plain := stripSGR(ln)
+		if strings.Contains(plain, "│") || strings.Contains(plain, "╭") || strings.Contains(plain, "╰") {
+			lines++
+		}
+	}
+	if lines != 34 {
+		t.Errorf("высота диалога на 100x40 = %d строк, ожидалось 34", lines)
+	}
+}
+
+// TestSelectDialogLabelColumn: на широком диалоге метка занимает до 3/5 ширины
+// содержимого (длинные метки читаются целиком), на узком — усекается.
+func TestSelectDialogLabelColumn(t *testing.T) {
+	long := strings.Repeat("a", 50)
+	d := newSelectDialog("Pick", []selectItem{{Label: long, Desc: "DESC", Value: "v"}}, nil, "en")
+	row := stripSGR(d.Render(100)[2]) // рамка, фильтр, первая строка списка
+	if !strings.Contains(row, long+"  DESC") {
+		t.Errorf("на ширине 100 длинная метка не поместилась целиком: %q", row)
+	}
+	d2 := newSelectDialog("Pick", []selectItem{{Label: long, Desc: "DESC", Value: "v"}}, nil, "en")
+	for i, ln := range d2.Render(40) {
+		if StringWidth(ln) != 40 {
+			t.Errorf("ширина 40: строка %d шириной %d", i, StringWidth(ln))
+		}
+	}
+	if row := stripSGR(d2.Render(40)[2]); !strings.Contains(row, "…") {
+		t.Errorf("на ширине 40 длинная метка должна усекаться: %q", row)
+	}
+}
+
 // ---------------- confirmDialog ----------------
 
 // TestConfirmDialog: безопасная кнопка по умолчанию, переключение, y/n, Esc.
@@ -384,7 +464,8 @@ func rowText(s string, from, to int) string {
 }
 
 // TestDialogOverlayLayout: диалог рисуется поверх кадра по центру, не выше
-// h−2 строк, шириной min(w−4, 72) (не меньше 20); все строки — в ширину кадра.
+// ~85% высоты терминала (overlayMaxRows), шириной dialogWidth (~85% ширины,
+// не уже 72 колонок); все строки — в ширину кадра.
 func TestDialogOverlayLayout(t *testing.T) {
 	cases := []struct {
 		name             string
@@ -392,12 +473,12 @@ func TestDialogOverlayLayout(t *testing.T) {
 		wantDialogWidth  int
 		wantDialogHeight int // точная высота списка из 12 элементов
 	}{
-		{"широкий 100x30", 100, 30, 72, 15},
+		{"широкий 100x30", 100, 30, 85, 15},
 		{"обычный 80x24", 80, 24, 72, 15},
-		{"средний 60x18", 60, 18, 56, 15},
-		{"узкий 30x10", 30, 10, 26, 8},
-		{"очень узкий 24x8", 24, 8, 20, 6},
-		{"минимальный 20x6", 20, 6, 20, 4},
+		{"средний 60x18", 60, 18, 58, 15},
+		{"узкий 30x10", 30, 10, 28, 8},
+		{"очень узкий 24x8", 24, 8, 22, 6},
+		{"минимальный 20x6", 20, 6, 20, 5},
 	}
 	for _, tc := range cases {
 		th := NewTheme("mono", nil)
@@ -429,8 +510,8 @@ func TestDialogOverlayLayout(t *testing.T) {
 		}
 		dw := tc.wantDialogWidth
 		rows := tc.wantDialogHeight
-		if rows > tc.h-2 {
-			rows = tc.h - 2
+		if maxRows := overlayMaxRows(tc.h); rows > maxRows {
+			rows = maxRows
 		}
 		if want := (tc.h - rows) / 2; y != want {
 			t.Errorf("%s: верх диалога на строке %d, ожидалось %d", tc.name, y, want)
@@ -601,7 +682,7 @@ func TestDialogOverlayWideRuneInFrame(t *testing.T) {
 func TestConfirmDialogSmallHeightAndWidth(t *testing.T) {
 	th := NewTheme("mono", nil)
 	d := newConfirmDialog("Confirm", "Start a new session?", th, "en")
-	d.SetMaxRows(4) // терминал высотой 6 → maxRows = h−2
+	d.SetMaxRows(4) // низкий терминал: доступно 4 строки диалога
 	lines := d.Render(dialogWidth(20))
 	if len(lines) > 4 {
 		t.Errorf("высота подтверждения = %d строк, ожидалось ≤ 4 (%d = maxRows+1)", len(lines), len(lines))
@@ -631,51 +712,65 @@ func TestConfirmDialogSmallHeightAndWidth(t *testing.T) {
 }
 
 // TestFrameFitsSmallTerminal: на низком терминале редактор ограничивается по
-// высоте, а кадр целиком (шапка, транскрипт, попап, редактор, футер) помещается
-// в высоту терминала.
+// высоте, а кадр целиком (шапка, транскрипт, попап, редактор, строка контекста,
+// футер) помещается в высоту терминала; футер остаётся последней строкой.
 func TestFrameFitsSmallTerminal(t *testing.T) {
 	const w = 40
-	for _, h := range []int{6, 8, 10, 12, 24} {
-		th := NewTheme("mono", nil)
-		tr := &memTerminal{w: w, h: h}
-		a := &fsApp{
-			rt:   &app.Runtime{Config: config.Config{Provider: "openai", Model: "m"}, Workspace: "/ws"},
-			term: tr, th: th, lang: "en",
-			tr:  func(key string, args ...any) string { return i18n.T("en", key, args...) },
-			sg:  NewSuggest(),
-			scr: NewScreen(w, h),
-		}
-		a.ed = NewEditor(th)
-		a.ed.InsertString(strings.Repeat("длинный ввод\n", 8))
-		a.sg.Update("/", nil) // попап подсказок команд открыт
-		a.draw()
-
-		if rows := a.ed.maxRows; rows < 1 || rows > editorMaxRows {
-			t.Errorf("h=%d: maxRows редактора = %d", h, rows)
-		}
-		if rows := a.ed.maxRows; rows > h-6 && h-6 >= 1 {
-			t.Errorf("h=%d: редактор не ограничен высотой терминала: maxRows=%d", h, rows)
-		}
-		frame := a.scr.prev
-		if len(frame) != h {
-			t.Fatalf("h=%d: строк кадра %d", h, len(frame))
-		}
-		for i, ln := range frame {
-			if sw := StringWidth(ln); sw != w {
-				t.Errorf("h=%d: строка %d шириной %d, ожидалось %d", h, i, sw, w)
+	for _, statusCtx := range []bool{false, true} {
+		for _, h := range []int{6, 8, 10, 12, 24} {
+			if statusCtx && h < 7 {
+				continue // на h < 7 строка контекста не показывается
 			}
-		}
-		joined := strings.Join(stripAll(frame), "\n")
-		if !strings.Contains(joined, "ARES dev") {
-			t.Errorf("h=%d: кадр без шапки:\n%s", h, joined)
-		}
-		// Футер — последняя строка кадра: он не обрезан по высоте.
-		wantFooter := strings.TrimRight(stripSGR(a.footerLine(newRenderer(th, "en", w), w)), " ")
-		if got := strings.TrimRight(stripSGR(frame[h-1]), " "); got != wantFooter || got == "" {
-			t.Errorf("h=%d: футер не поместился в кадр: %q, ожидалось %q", h, got, wantFooter)
-		}
-		if strings.Count(joined, "╰") == 0 {
-			t.Errorf("h=%d: нижняя рамка редактора не поместилась в кадр:\n%s", h, joined)
+			th := NewTheme("mono", nil)
+			tr := &memTerminal{w: w, h: h}
+			a := &fsApp{
+				rt:   &app.Runtime{Config: config.Config{Provider: "openai", Model: "m", StatusContext: statusCtx}, Workspace: "/ws"},
+				term: tr, th: th, lang: "en",
+				tr:  func(key string, args ...any) string { return i18n.T("en", key, args...) },
+				sg:  NewSuggest(),
+				scr: NewScreen(w, h),
+			}
+			a.ed = NewEditor(th)
+			a.ed.InsertString(strings.Repeat("длинный ввод\n", 8))
+			a.sg.Update("/", nil) // попап подсказок команд открыт
+			a.draw()
+
+			ctxH := 0
+			if statusCtx {
+				ctxH = 1
+			}
+			if rows := a.ed.maxRows; rows < 1 || rows > editorMaxRows {
+				t.Errorf("ctx=%v h=%d: maxRows редактора = %d", statusCtx, h, rows)
+			}
+			if rows := a.ed.maxRows; rows > h-6-ctxH && h-6-ctxH >= 1 {
+				t.Errorf("ctx=%v h=%d: редактор не ограничен высотой терминала: maxRows=%d", statusCtx, h, rows)
+			}
+			frame := a.scr.prev
+			if len(frame) != h {
+				t.Fatalf("ctx=%v h=%d: строк кадра %d", statusCtx, h, len(frame))
+			}
+			for i, ln := range frame {
+				if sw := StringWidth(ln); sw != w {
+					t.Errorf("ctx=%v h=%d: строка %d шириной %d, ожидалось %d", statusCtx, h, i, sw, w)
+				}
+			}
+			joined := strings.Join(stripAll(frame), "\n")
+			if !strings.Contains(joined, "ARES dev") {
+				t.Errorf("ctx=%v h=%d: кадр без шапки:\n%s", statusCtx, h, joined)
+			}
+			// Футер — последняя строка кадра: он не обрезан по высоте.
+			wantFooter := strings.TrimRight(stripSGR(a.footerLine(newRenderer(th, "en", w), w)), " ")
+			if got := strings.TrimRight(stripSGR(frame[h-1]), " "); got != wantFooter || got == "" {
+				t.Errorf("ctx=%v h=%d: футер не поместился в кадр: %q, ожидалось %q", statusCtx, h, got, wantFooter)
+			}
+			// Строка контекста — ровно над футером, только когда включена.
+			hasCtx := strings.Contains(stripSGR(frame[h-2]), "Context:")
+			if hasCtx != statusCtx {
+				t.Errorf("ctx=%v h=%d: строка контекста над футером = %v: %q", statusCtx, h, hasCtx, stripSGR(frame[h-2]))
+			}
+			if strings.Count(joined, "╰") == 0 {
+				t.Errorf("ctx=%v h=%d: нижняя рамка редактора не поместилась в кадр:\n%s", statusCtx, h, joined)
+			}
 		}
 	}
 }
