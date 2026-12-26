@@ -68,8 +68,9 @@ type branchSwitchResult struct {
 
 // fsApp — полноэкранное TUI-приложение в стиле pi.
 // Кадр собирается слоями: шапка / транскрипт (viewport) / попап подсказок /
-// редактор / футер; модальный диалог (этап 2b) рисуется поверх готового кадра
-// (см. overlayDialog) и захватывает всё клавиатурное управление.
+// редактор / строка контекста (опционально) / футер; модальный диалог (этап 2b)
+// рисуется поверх готового кадра (см. overlayDialog) и захватывает всё
+// клавиатурное управление.
 type fsApp struct {
 	rt     *app.Runtime
 	term   Terminal
@@ -112,6 +113,12 @@ type fsApp struct {
 	current   *storage.Session
 	autoTitle bool // сессия создана автоматически и ещё не названа (первое сообщение задаст имя)
 	status    string
+
+	// Кэш статистики занятого контекста активной сессии (последняя usage-запись
+	// сессии из персистентного usage-файла): обновляется по событиям хода, не на кадр.
+	ctxSID    string
+	ctxUsed   int
+	ctxCache  int
 	scroll    int
 	bodyH     int
 	running   bool
@@ -367,12 +374,17 @@ func (a *fsApp) draw() {
 	r := newRenderer(a.th, a.lang, w)
 
 	// Высота редактора ограничена терминалом: шапка (1) + рамка редактора (2)
-	// + футер (1) + строки ввода + запас под транскрипт и попап подсказок.
-	a.ed.SetMaxRows(clampInt(h-6, 1, editorMaxRows))
+	// + строка контекста (ctxH) + футер (1) + строки ввода + запас под
+	// транскрипт и попап подсказок.
+	ctxH := 0
+	if a.statusContextVisible(h) {
+		ctxH = 1
+	}
+	a.ed.SetMaxRows(clampInt(h-6-ctxH, 1, editorMaxRows))
 
 	edLines := a.ed.Render(w)
-	popup := a.popupLines(w, h, len(edLines))
-	bodyH := h - 1 - len(popup) - len(edLines) - 1
+	popup := a.popupLines(w, h, len(edLines), ctxH)
+	bodyH := h - 1 - len(popup) - len(edLines) - ctxH - 1
 	if bodyH < 1 {
 		bodyH = 1
 	}
@@ -383,6 +395,9 @@ func (a *fsApp) draw() {
 	frame = append(frame, a.viewportLines(r, bodyH)...)
 	frame = append(frame, popup...)
 	frame = append(frame, edLines...)
+	if ctxH > 0 {
+		frame = append(frame, a.contextLine(w))
+	}
 	frame = append(frame, a.footerLine(r, w))
 	if a.dlg != nil {
 		frame = a.overlayDialog(frame, w, h)
@@ -433,13 +448,10 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
-// overlayDialog рисует открытый диалог поверх кадра: по центру, максимум h−2
-// строк; остальная часть кадра остаётся видимой.
+// overlayDialog рисует открытый диалог поверх кадра: по центру, максимум ~85%
+// высоты терминала; остальная часть кадра остаётся видимой.
 func (a *fsApp) overlayDialog(frame []string, w, h int) []string {
-	maxRows := h - 2
-	if maxRows < 3 {
-		maxRows = 3
-	}
+	maxRows := overlayMaxRows(h)
 	if rs, ok := a.dlg.(interface{ SetMaxRows(int) }); ok {
 		rs.SetMaxRows(maxRows)
 	}
@@ -509,13 +521,13 @@ func (a *fsApp) viewportLines(r *renderer, height int) []string {
 }
 
 // popupLines — слой попапа подсказок (между транскриптом и редактором).
-func (a *fsApp) popupLines(w, h, edHeight int) []string {
+func (a *fsApp) popupLines(w, h, edHeight, ctxHeight int) []string {
 	if !a.sg.Visible() {
 		a.sg.SetRows(suggestRows)
 		return nil
 	}
-	// Шапка (1) + футер (1) + хотя бы одна строка транскрипта (1).
-	avail := h - 1 - edHeight - 1 - 1
+	// Шапка (1) + футер (1) + строка контекста (ctxHeight) + хотя бы одна строка транскрипта (1).
+	avail := h - 1 - edHeight - ctxHeight - 1 - 1
 	if avail < 1 {
 		// Кадр не помещается — попап скрываем: приоритет у рамок и транскрипта.
 		a.sg.SetRows(suggestRows)
@@ -1333,6 +1345,7 @@ func (a *fsApp) ensureSession() {
 	}
 	a.current = s
 	a.autoTitle = true
+	a.refreshContextStats()
 }
 
 // clearTranscript очищает транскрипт полноэкранного TUI и его кэш строк.
@@ -2926,6 +2939,7 @@ func (a *fsApp) startTurnWith(text string, showUser bool, images []llm.Image, im
 	}
 	sid := a.current.ID
 	a.scroll = 0
+	a.refreshContextStats()
 	if err := a.launchAgentTurn(sid, prep, runRole, images, a.activeRunState()); err != nil {
 		a.addError(err)
 		return false

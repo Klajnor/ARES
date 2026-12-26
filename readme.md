@@ -171,8 +171,9 @@ powershell -File scripts/release.ps1            # следующий тег ре
 `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `OPENCODE_API_KEY` (ключ
 OpenCode Go — рантайм-fallback для пресета `opencode-go`, не сохраняется в базу), `ARES_SCOPED_MODELS`
 (шаблоны моделей через запятую для ограничения списков выбора), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no`
-отключает стартовую проверку обновлений в TUI), `ARES_UPDATE_API_URL` (базовый адрес GitHub API для
-обновлений).
+отключает стартовую проверку обновлений в TUI), `ARES_STATUS_CONTEXT` (`0`/`false`/`off`/`no` скрывает
+строку занятого контекста над футером полноэкранного TUI; по умолчанию включена), `ARES_UPDATE_API_URL`
+(базовый адрес GitHub API для обновлений).
 
 Настройки хранятся в SQLite-базе `~/.ares/ares.db` (переопределяется `ARES_HOME`); переменные окружения
 процесса важнее базы; старый `.env` один раз импортируется в пустую базу. Полный список переменных,
@@ -355,7 +356,8 @@ disables), `ARES_CONTEXT_WINDOW` (128000), `ARES_COMPACT_RESERVE` (16384), `ARES
 `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `OPENCODE_API_KEY` (OpenCode Go key — runtime fallback for the `opencode-go` preset, not saved to the DB),
 `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the
 offered model lists), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI startup update check),
-`ARES_UPDATE_API_URL` (GitHub API base for update checks).
+`ARES_STATUS_CONTEXT` (`0`/`false`/`off`/`no` hides the context usage line above the fullscreen TUI footer;
+default on), `ARES_UPDATE_API_URL` (GitHub API base for update checks).
 
 Settings live in the SQLite DB `~/.ares/ares.db` (overridden by `ARES_HOME`); process env overrides the
 DB; a legacy `.env` is imported once into an empty DB. Full variable list, `models.json`, `agents.json`,

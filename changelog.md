@@ -5,6 +5,58 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — TUI: диалоги ~85% экрана, строка занятого контекста в футере с настройкой отключения
+## 2026-12-27 — TUI: dialogs at ~85% of the screen, context usage line above the footer with a disable setting
+
+### Русский
+- **Диалоги ~85% экрана (п.6)** (`internal/interfaces/tui/dialog.go`, `app.go`, `dialog_test.go`):
+  `dialogWidth(termW)` = `termW*85/100`, но не уже 72 колонок (на 80-колоночных не хуже прежнего), не шире
+  `termW − 2` и не меньше 20 (20×20 → 20, 24 → 22, 30 → 28, 40 → 38, 80 → 72, 100 → 85, 120 → 102,
+  200 → 170). Высота оверлея `overlayMaxRows(termH)` = `max(3, termH*85/100)` (было `termH − 2`) — список,
+  info, confirm и input растягиваются до ~85% высоты терминала. В `selectDialog` доля ширины под метку
+  увеличена с `cw/2` до `cw*3/5` (длинные метки читаются целиком, описание усекается по остатку).
+- **Строка занятого контекста в футере (п.7)** (`internal/interfaces/tui/context.go`, `app.go`,
+  `parallel.go`, `menu.go`): над строкой футера в полноэкранном TUI выводится тусклая строка
+  `Контекст: 71 912 / 128 000 (56%) · кэш 71 552 · свободно 56 088` (EN `Context: … · cache … · free …`;
+  без usage — `Контекст: 0 / 128 000 (0%) · свободно 128 000`; процент >100 показывается как есть,
+  `свободно` не меньше 0, кэш — только при >0). Источник — последняя usage-запись активной сессии
+  (`Storage.GetUsage`, персистентный файл, переживает перезапуск), окно — `ARES_CONTEXT_WINDOW`
+  (128 000 по умолчанию). Кэш значения обновляется при смене/старте сессии, по событиям хода
+  (`assistant_text`, `tool_result`, `done`; не на дельту и не на каждый кадр) и в конце хода.
+- **Настройка отключения**: `ARES_STATUS_CONTEXT` (`0`/`false`/`off`/`no` — выкл, пусто — вкл; новый
+  `config.ParseBoolDefaultOn`, поле `config.Config.StatusContext`), пункт `/settings` «Строка контекста»
+  (`вкл`/`выкл`) сохраняет ключ в `ares.db` и применяется на лету. Строка не показывается на терминалах
+  ниже 7 строк. В `self_config` ключ не добавлен. i18n: `tui.fs.contextLine/contextCache/contextFree`,
+  `tui.settings.item.statusContext`, `tui.settings.on/off` (EN+RU).
+- **Документация**: `docs/ru/config.md`, `docs/en/config.md`, `docs/ru/tui.md`, `docs/en/tui.md`,
+  `readme.md`, `.env.example`.
+
+### English
+- **Dialogs at ~85% of the screen (item 6)** (`internal/interfaces/tui/dialog.go`, `app.go`, `dialog_test.go`):
+  `dialogWidth(termW)` = `termW*85/100`, but never narrower than 72 columns (no regression on 80-column
+  terminals), never wider than `termW − 2` and at least 20 (20×20 → 20, 24 → 22, 30 → 28, 40 → 38, 80 → 72,
+  100 → 85, 120 → 102, 200 → 170). Overlay height `overlayMaxRows(termH)` = `max(3, termH*85/100)` (was
+  `termH − 2`): list, info, confirm and input dialogs grow to ~85% of the terminal height. In `selectDialog`
+  the label column share is raised from `cw/2` to `cw*3/5` (long labels read in full, the description is
+  truncated to the rest).
+- **Context usage line above the footer (item 7)** (`internal/interfaces/tui/context.go`, `app.go`,
+  `parallel.go`, `menu.go`): a dim line above the footer of the fullscreen TUI:
+  `Context: 71 912 / 128 000 (56%) · cache 71 552 · free 56 088` (RU `Контекст: … · кэш … · свободно …`;
+  with no usage yet — `Context: 0 / 128 000 (0%) · free 128 000`; >100% is shown as is, free is never
+  negative, cache only when >0). Source: the last usage record of the active session (`Storage.GetUsage`,
+  persistent file, survives restart), window: `ARES_CONTEXT_WINDOW` (default 128 000). The cached value is
+  refreshed on session start/switch, on turn events (`assistant_text`, `tool_result`, `done`; not on deltas
+  or every frame) and at turn end.
+- **Disable setting**: `ARES_STATUS_CONTEXT` (`0`/`false`/`off`/`no` — off, empty — on; new
+  `config.ParseBoolDefaultOn`, `config.Config.StatusContext`); `/settings` item "Context line" (on/off)
+  persists the key in `ares.db` and applies live. The line is hidden on terminals lower than 7 rows. Not
+  added to `self_config`. i18n: `tui.fs.contextLine/contextCache/contextFree`,
+  `tui.settings.item.statusContext`, `tui.settings.on/off` (EN+RU).
+- **Documentation**: `docs/ru/config.md`, `docs/en/config.md`, `docs/ru/tui.md`, `docs/en/tui.md`,
+  `readme.md`, `.env.example`.
+
+---
+
 ## 2026-12-27 — Надёжность агента: шаги без лимита, санитайзер истории, прерванные тулы, таймауты self_checks
 ## 2026-12-27 — Agent resilience: unlimited steps, history sanitizer, interrupted tools, self_checks timeouts
 

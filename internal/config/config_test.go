@@ -108,6 +108,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.ContextWindow != DefaultContextWindow || cfg.CompactReserve != DefaultCompactReserve || cfg.CompactKeepTokens != DefaultCompactKeepTokens {
 		t.Errorf("defaults compaction: contextual=%d reserve=%d keep=%d", cfg.ContextWindow, cfg.CompactReserve, cfg.CompactKeepTokens)
 	}
+	if !cfg.StatusContext {
+		t.Error("default StatusContext = false, ожидалось true")
+	}
 	if len(cfg.Roles) != len(RoleNames) {
 		t.Fatalf("roles = %d, want %d", len(cfg.Roles), len(RoleNames))
 	}
@@ -115,6 +118,34 @@ func TestLoadConfigDefaults(t *testing.T) {
 		r := cfg.Roles[role]
 		if r.Model != "deepseek-flash" || r.BaseURL != "https://api.deepseek.com" || r.APIKey != "" || r.Provider != "openai" || r.ReasoningEffort != "" || r.LLMTimeout != DefaultLLMTimeoutSeconds {
 			t.Errorf("role %s defaults = %+v", role, r)
+		}
+	}
+}
+
+// TestLoadConfigStatusContext: ARES_STATUS_CONTEXT — 0/false/off/no выключают
+// строку контекста, пусто/прочее/on — включают (по умолчанию on).
+func TestLoadConfigStatusContext(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw  string
+		want bool
+	}{
+		{"", true},
+		{"on", true},
+		{"1", true},
+		{"0", false},
+		{"false", false},
+		{"off", false},
+		{"OFF", false},
+		{" no ", false},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.raw != "" {
+			env["ARES_STATUS_CONTEXT"] = tc.raw
+		}
+		if got := LoadConfig(env, dir).StatusContext; got != tc.want {
+			t.Errorf("ARES_STATUS_CONTEXT=%q: StatusContext = %v, ожидалось %v", tc.raw, got, tc.want)
 		}
 	}
 }

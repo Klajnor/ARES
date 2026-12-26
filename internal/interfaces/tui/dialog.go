@@ -14,12 +14,13 @@ import (
 // транскрипта недоступны; одновременно открыт только один диалог.
 
 const (
-	// dialogMaxWidth — максимальная ширина диалога.
-	dialogMaxWidth = 72
+	// dialogWidthPercent — доля ширины терминала, которую занимает диалог.
+	dialogWidthPercent = 85
+	// dialogBaseWidth — минимальная ширина диалога на терминалах от ~85 колонок
+	// (исторические 72 колонки, чтобы не ухудшать чтение на 80-колоночных).
+	dialogBaseWidth = 72
 	// dialogMinWidth — минимальная ширина диалога.
 	dialogMinWidth = 20
-	// dialogMargin — поля слева и справа (ширина диалога = терминал − 4).
-	dialogMargin = 4
 	// dialogDefaultRows — видимых строк содержимого, если высота не задана.
 	dialogDefaultRows = 12
 )
@@ -43,11 +44,15 @@ type DialogResult struct {
 
 // ---------------- рамка и вспомогательные функции ----------------
 
-// dialogWidth — ширина диалога: min(ширина терминала − 4, 72), не меньше 20.
+// dialogWidth — ширина диалога: ~85% ширины терминала, но не уже 72 колонок
+// (на узких терминалах — терминал − 2), минимум 20 и не шире терминала.
 func dialogWidth(termW int) int {
-	w := termW - dialogMargin
-	if w > dialogMaxWidth {
-		w = dialogMaxWidth
+	w := termW * dialogWidthPercent / 100
+	if w < dialogBaseWidth {
+		w = dialogBaseWidth
+	}
+	if w > termW-2 {
+		w = termW - 2
 	}
 	if w < dialogMinWidth {
 		w = dialogMinWidth
@@ -59,6 +64,16 @@ func dialogWidth(termW int) int {
 		w = 1
 	}
 	return w
+}
+
+// overlayMaxRows — максимальная высота диалога поверх кадра: ~85% высоты
+// терминала, но не меньше 3 строк.
+func overlayMaxRows(termH int) int {
+	maxRows := termH * dialogWidthPercent / 100
+	if maxRows < 3 {
+		maxRows = 3
+	}
+	return maxRows
 }
 
 // dialogBorder — строка рамки: угол + «─ текст ───…» + угол, цвет borderAccent.
@@ -159,7 +174,7 @@ type selectDialog struct {
 	matched []int // индексы items, прошедшие фильтр
 	sel     int   // индекс в matched
 	offset  int   // верх видимого окна (индекс в matched)
-	maxRows int   // максимум строк диалога (терминал − 2); 0 — без ограничения
+	maxRows int   // максимум строк диалога (~85% высоты терминала, см. overlayMaxRows); 0 — без ограничения
 
 	th         *Theme
 	prompt     string              // «Filter: » / «Фильтр: »
@@ -236,7 +251,7 @@ func (d *selectDialog) enterSearchMode() {
 // Title — заголовок диалога.
 func (d *selectDialog) Title() string { return d.title }
 
-// SetMaxRows ограничивает высоту диалога (терминал − 2 строки).
+// SetMaxRows ограничивает высоту диалога (см. overlayMaxRows).
 func (d *selectDialog) SetMaxRows(n int) {
 	d.maxRows = n
 	d.clamp()
@@ -458,8 +473,10 @@ func (d *selectDialog) Render(width int) []string {
 				labelW = w
 			}
 		}
-		if labelW > cw/2 {
-			labelW = cw / 2
+		// Доля ширины под метку — до 3/5 (на широких диалогах длинные метки
+		// читаются целиком), описание усекается по остатку.
+		if maxLabelW := cw * 3 / 5; labelW > maxLabelW {
+			labelW = maxLabelW
 		}
 		for i := d.offset; i < end; i++ {
 			it := d.items[d.matched[i]]
@@ -652,7 +669,7 @@ func newInfoDialog(title, content string, th *Theme, lang string) *infoDialog {
 	return &infoDialog{
 		title:   sanitizeText(title),
 		content: sanitizeText(content),
-		width:   dialogMaxWidth,
+		width:   dialogBaseWidth,
 		th:      th,
 		hint:    i18n.T(lang, "tui.dlg.hint.info"),
 	}
@@ -761,7 +778,8 @@ func (d *infoDialog) Render(width int) []string {
 // ---------------- оверлей поверх кадра ----------------
 
 // overlayDialog рисует строки диалога поверх кадра: по центру по горизонтали и
-// вертикали, максимум termH−2 строк; за пределами диалога кадр остаётся видимым.
+// вертикали, максимум ~85% высоты терминала (см. overlayMaxRows); за пределами
+// диалога кадр остаётся видимым.
 func overlayDialog(frame, lines []string, termW, termH int, th *Theme) []string {
 	if len(lines) == 0 {
 		return frame

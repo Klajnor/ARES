@@ -395,6 +395,10 @@ func (a *fsApp) openSettingsMenu() {
 	effort := thinkingLabel(cfg.ReasoningEffort, a.lang)
 	keysText := a.providerKeysSettingsDesc()
 	queueText := a.queueModeLabel()
+	contextText := a.tr("tui.settings.off")
+	if cfg.StatusContext {
+		contextText = a.tr("tui.settings.on")
+	}
 	baseURL := displayURL(cfg.BaseURL)
 	if baseURL == "" {
 		baseURL = a.tr("tui.field.none")
@@ -435,6 +439,7 @@ func (a *fsApp) openSettingsMenu() {
 		{Label: a.tr("tui.settings.item.reserve"), Desc: strconv.Itoa(cfg.CompactReserve), Value: "reserve"},
 		{Label: a.tr("tui.settings.item.keep"), Desc: strconv.Itoa(cfg.CompactKeepTokens), Value: "keep"},
 		{Label: a.tr("tui.settings.item.queue"), Desc: queueText, Value: "queue"},
+		{Label: a.tr("tui.settings.item.statusContext"), Desc: contextText, Value: "statuscontext"},
 		{Label: a.tr("tui.settings.item.logout"), Desc: a.tr("tui.settings.item.logoutDesc"), Value: "logout"},
 	}
 	a.openSelect(a.tr("tui.dlg.settings.title"), items, func(res DialogResult) {
@@ -551,6 +556,38 @@ func (a *fsApp) settingsPick(value string) {
 			}
 			a.queueMode = mode
 			a.status = a.tr("tui.settings.saved", "ARES_QUEUE_MODE")
+			back()
+		})
+	case "statuscontext":
+		cur := a.rt.Config.StatusContext
+		mark := func(on bool) string {
+			if on == cur {
+				return a.tr("tui.settings.current")
+			}
+			if on {
+				return a.tr("tui.settings.on")
+			}
+			return a.tr("tui.settings.off")
+		}
+		items := []selectItem{
+			{Label: a.tr("tui.settings.on"), Desc: mark(true), Value: "on"},
+			{Label: a.tr("tui.settings.off"), Desc: mark(false), Value: "off"},
+		}
+		a.openSelect(a.tr("tui.settings.item.statusContext"), items, func(res DialogResult) {
+			if !res.Accepted || res.Value == "" {
+				back()
+				return
+			}
+			value := "off"
+			if res.Value == "on" {
+				value = "on"
+			}
+			if err := a.rt.PersistSettings(map[string]string{"ARES_STATUS_CONTEXT": value}, nil); err != nil {
+				a.addError(err)
+				back()
+				return
+			}
+			a.status = a.tr("tui.settings.saved", "ARES_STATUS_CONTEXT")
 			back()
 		})
 	}
