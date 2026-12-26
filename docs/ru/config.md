@@ -245,7 +245,7 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
 `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
 `ARES_HOME`, `ARES_DATA_DIR` (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),
-`ARES_WORKSPACE`, `ARES_MAX_STEPS` (25), `ARES_AGENTS_FILE` (путь к `agents.json`; обязан существовать;
+`ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = без ограничения шагов; положительное число — лимит), `ARES_AGENTS_FILE` (путь к `agents.json`; обязан существовать;
 относительный — от каталога настроек), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
 `ARES_PORT`, `ARES_HOST`, `ARES_TUI` (`line`|`full`|`auto`), `ARES_OPEN_SESSION` (id сессии для старта TUI:
 открывает её, если она существует и primary-capable; используется плавным перезапуском; неверный/чужой/
@@ -346,7 +346,7 @@ CLI-прогонов) и `agents` — карта `id → агент`. Поля �
 | `tools` | `"*"` или список имён тулов (обязателен для нового кастомного; `delegate` здесь запрещён) |
 | `can_delegate` | разрешить тул `delegate` |
 | `delegate_to` | список id агентов; `[]` = никому; по умолчанию для делегирующего кастомного — все остальные не-скрытые агенты с режимом `subagent`/`all` |
-| `max_steps` (алиас `steps`) | лимит шагов агента |
+| `max_steps` (алиас `steps`) | лимит шагов агента; `0` = без ограничения; по умолчанию наследует `ARES_MAX_STEPS` |
 | `provider` | `openai` \| `anthropic` |
 | `base_url` | явный endpoint |
 | `api_key_env` | имя env-переменной для ключа агента |
@@ -480,7 +480,7 @@ applied:{agents_file?, settings, probed}, default_agent, note}` — измене
 `description`, `provider`, `model` (обычное имя модели, без разрешения пресетов), `base_url`,
 `api_key_env`, `reasoning_effort` (`minimal|low|medium|high|xhigh|max` или пусто), `llm_timeout` (секунды,
 положительное целое), `system_prompt`, `tools` (список имён или `"*"`), `can_delegate`, `delegate_to`
-(`[]` = никому), `max_steps`, `mode`, `hidden`; верхний уровень: `primary`, `max_delegation_depth`
+(`[]` = никому), `max_steps` (`0` = без ограничения), `mode`, `hidden`; верхний уровень: `primary`, `max_delegation_depth`
 (default 1), `replace_defaults`. Без `agents.json` роли из файла мерджатся со встроенными и новая роль
 требует `system_prompt` и `tools`; при наличии `agents.json` переопределяются только поля существующих
 агентов (встроенных и кастомных из `agents.json`), которые `agents.json` явно не задавал. Пример —

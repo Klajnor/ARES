@@ -213,8 +213,8 @@ func TestAgentsJSONValidationErrors(t *testing.T) {
 		{"default agent subagent", `{"default_agent": "worker", "agents": {}}`, "must be primary or all"},
 		{"new agent unknown tool", `{"agents": {"newone": {"system": "x", "tools": ["no_such"]}}}`, "unknown tool"},
 		{"delegate in tools", `{"agents": {"newone": {"system": "x", "tools": ["delegate"]}}}`, "can_delegate"},
-		{"max steps zero", `{"agents": {"worker": {"max_steps": 0}}}`, "max_steps"},
-		{"steps alias zero", `{"agents": {"worker": {"steps": 0}}}`, "max_steps"},
+		{"max steps negative", `{"agents": {"worker": {"max_steps": -1}}}`, "max_steps"},
+		{"steps alias negative", `{"agents": {"worker": {"steps": -1}}}`, "max_steps"},
 		{"invalid provider", `{"agents": {"worker": {"provider": "bad"}}}`, "invalid provider"},
 	}
 	for _, tc := range cases {
@@ -236,6 +236,22 @@ func TestAgentsJSONStepsAlias(t *testing.T) {
 	rc := load(t, dir, map[string]string{})
 	if got := rc.Role("worker").MaxSteps; got != 9 {
 		t.Errorf("steps alias MaxSteps = %d, want 9", got)
+	}
+}
+
+func TestAgentsJSONStepsZeroUnlimited(t *testing.T) {
+	dir := t.TempDir()
+	writeAgents(t, dir, `{"agents": {"worker": {"max_steps": 0}}}`)
+	rc := load(t, dir, map[string]string{})
+	if got := rc.Role("worker").MaxSteps; got != 0 {
+		t.Errorf("max_steps=0 MaxSteps = %d, want 0 (без ограничения)", got)
+	}
+	if got := rc.Role("reviewer").MaxSteps; got != 25 {
+		t.Errorf("reviewer MaxSteps = %d, want 25 (наследует глобальный)", got)
+	}
+	writeAgents(t, dir, `{"agents": {"worker": {"steps": 0}}}`)
+	if got := load(t, dir, map[string]string{}).Role("worker").MaxSteps; got != 0 {
+		t.Errorf("steps alias 0 MaxSteps = %d, want 0", got)
 	}
 }
 

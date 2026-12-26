@@ -145,7 +145,7 @@ is not).
   explicit `provider` without `base_url` clears the preset-derived base URL so the provider default
   applies, explicit `base_url` still wins),
   `system`, `tools` (`"*"` or list, `delegate` forbidden), `can_delegate`, `delegate_to`, `max_steps`
-  (alias `steps`), `provider`, `base_url`, `api_key_env`, `hidden`, `disabled`. Builtin agents (order):
+  (alias `steps`; `0` = unlimited, default `ARES_MAX_STEPS` = 0, negative rejected), `provider`, `base_url`, `api_key_env`, `hidden`, `disabled`. Builtin agents (order):
   `orchestrator_smart` (default primary; delegates worker/reviewer/worker-very-smart; escalation prompt),
   `orchestrator` (primary; worker/reviewer only; simple prompt), `build` (primary; workerTools; no delegate),
   `plan` (primary; read-only reviewerTools; no delegate), `worker`, `reviewer`, `worker-very-smart`

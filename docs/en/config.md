@@ -228,7 +228,7 @@ for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARE
 (128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
 `ARES_DATA_DIR` (`<settings dir>/data`),
-`ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (25),
+`ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited steps; positive = step limit),
 `ARES_AGENTS_FILE` (path to `agents.json`; must exist; relative to the settings dir), `ARES_ROLES_FILE`,
 `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_TUI`
 (`line`|`full`|`auto`), `ARES_OPEN_SESSION` (session id for TUI startup: opens it if it exists and is
@@ -328,7 +328,7 @@ and `agents` — a map `id → agent`. Agent fields:
 | `tools` | `"*"` or a list of tool names (required for a new custom agent; `delegate` is forbidden here) |
 | `can_delegate` | allow the `delegate` tool |
 | `delegate_to` | list of agent ids; `[]` = nobody; default for a delegating custom agent = all other non-hidden `subagent`/`all` agents |
-| `max_steps` (alias `steps`) | per-agent step limit |
+| `max_steps` (alias `steps`) | per-agent step limit; `0` = unlimited; default inherits `ARES_MAX_STEPS` |
 | `provider` | `openai` \| `anthropic` |
 | `base_url` | explicit endpoint |
 | `api_key_env` | env var name for the agent's key |
@@ -454,7 +454,7 @@ Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) →
 → `<ARES_DATA_DIR>/roles.json`; no file → built-in defaults. Role fields: `description`, `provider`, `model`
 (a plain model name, no preset resolution), `base_url`, `api_key_env`, `reasoning_effort`
 (`minimal|low|medium|high|xhigh|max` or empty), `llm_timeout` (positive integer seconds), `system_prompt`,
-`tools` (list of names or `"*"`), `can_delegate`, `delegate_to` (`[]` = nobody), `max_steps`, `mode`,
+`tools` (list of names or `"*"`), `can_delegate`, `delegate_to` (`[]` = nobody), `max_steps` (`0` = unlimited), `mode`,
 `hidden`; top level: `primary`, `max_delegation_depth` (default 1), `replace_defaults`. Without
 `agents.json` file roles merge with built-ins and a new role requires `system_prompt` and `tools`; with
 `agents.json` present only fields of existing agents (built-ins and custom agents from `agents.json`) that
