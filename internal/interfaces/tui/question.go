@@ -3,22 +3,34 @@ package tui
 import (
 	"context"
 	"io"
+	"strconv"
 	"strings"
+
+	"ares/internal/tools"
 )
+
+// questionCustomValue — Value пункта «Свой ответ…» в диалоге вопроса.
+const questionCustomValue = "custom"
 
 // questionEvent — вопрос ask_user от хода сессии sid, ожидающий ответа.
 // answer — канал ответа этого хода (буфер 1, никогда не закрывается).
 type questionEvent struct {
 	sid      string
 	question string
+	options  []tools.AskUserOption
 	answer   chan string
 }
 
 // makeAskUser создаёт callback ask_user для хода сессии sid: отправляет вопрос
 // в главный цикл и ждёт ответа, отмены контекста или выхода из TUI.
-func (a *fsApp) makeAskUser(sid string, answerCh chan string) func(context.Context, string) (string, error) {
-	return func(ctx context.Context, question string) (string, error) {
-		qe := questionEvent{sid: sid, question: strings.TrimSpace(question), answer: answerCh}
+func (a *fsApp) makeAskUser(sid string, answerCh chan string) func(context.Context, tools.AskUserRequest) (string, error) {
+	return func(ctx context.Context, req tools.AskUserRequest) (string, error) {
+		qe := questionEvent{
+			sid:      sid,
+			question: strings.TrimSpace(req.Question),
+			options:  append([]tools.AskUserOption(nil), req.Options...),
+			answer:   answerCh,
+		}
 		select {
 		case a.questions <- qe:
 		case <-ctx.Done():
@@ -38,7 +50,8 @@ func (a *fsApp) makeAskUser(sid string, answerCh chan string) func(context.Conte
 }
 
 // handleQuestion регистрирует вопрос ask_user: будит бейдж/подсказку, добавляет
-// блок вопроса в транскрипт сессии (активной или фоновой).
+// блок вопроса в транскрипт сессии (активной или фоновой). Для активной сессии
+// вопрос с вариантами сразу открывает select-диалог.
 func (a *fsApp) handleQuestion(qe questionEvent) {
 	sid := qe.sid
 	active := sid == a.sessionID()
@@ -59,12 +72,74 @@ func (a *fsApp) handleQuestion(qe questionEvent) {
 	}
 	*st.qAwaiting = true
 	*st.qText = qe.question
+	*st.qOptions = append([]tools.AskUserOption(nil), qe.options...)
+	*st.qDlgDismissed = false
 	*st.answerCh = qe.answer
-	*st.blocks = append(*st.blocks, block{kind: blockQuestion, text: qe.question})
+	*st.blocks = append(*st.blocks, block{kind: blockQuestion, text: qe.question, options: qe.options})
 	if active {
 		a.status = a.tr("tui.question.answerHint")
+		a.maybeOpenQuestionDialog()
 	}
 	a.notifyQuestion()
+}
+
+// maybeOpenQuestionDialog открывает select-диалог с вариантами ответа, если
+// активная сессия ждёт ответа с вариантами, диалог ещё не отклонён и слой
+// диалога свободен. Вопрос без вариантов идёт прежним путём (ввод в редакторе).
+func (a *fsApp) maybeOpenQuestionDialog() {
+	if !a.qAwaiting || a.dlg != nil || a.qDlgDismissed || len(a.qOptions) == 0 {
+		return
+	}
+	items := make([]selectItem, 0, len(a.qOptions)+1)
+	for i, opt := range a.qOptions {
+		items = append(items, selectItem{Label: opt.Label, Desc: opt.Description, Value: strconv.Itoa(i)})
+	}
+	items = append(items, selectItem{Label: a.tr("tui.question.customOption"), Value: questionCustomValue})
+	d := newSelectDialog(a.qText, items, a.th, a.lang)
+	d.hint = a.tr("tui.dlg.hint.question")
+	d.onCtrlE = a.onQuestionCtrlE
+	a.openDialog(d, a.onQuestionPicked)
+}
+
+// onQuestionPicked — итог select-диалога вопроса: вариант — сразу ответ
+// (его label), «Свой ответ…» и Esc — свободный ввод в редакторе (диалог
+// больше не всплывает до нового вопроса).
+func (a *fsApp) onQuestionPicked(res DialogResult) {
+	if !res.Accepted || res.Value == questionCustomValue {
+		a.qDlgDismissed = true
+		return
+	}
+	i, err := strconv.Atoi(res.Value)
+	if err != nil || i < 0 || i >= len(a.qOptions) {
+		return
+	}
+	a.answerActiveQuestion(a.qOptions[i].Label)
+}
+
+// onQuestionCtrlE открывает inputDialog, предзаполненный label выбранного
+// варианта: пользователь дописывает/правит текст, Enter отправляет его
+// ответом. Esc (или пустой ввод) возвращает к select-диалогу с прежним
+// выделением; на пункте «Свой ответ…» Ctrl+E ничего не делает.
+func (a *fsApp) onQuestionCtrlE(d *selectDialog) {
+	it, ok := d.Selected()
+	if !ok || it.Value == questionCustomValue {
+		return
+	}
+	i, err := strconv.Atoi(it.Value)
+	if err != nil || i < 0 || i >= len(a.qOptions) {
+		return
+	}
+	label := a.qOptions[i].Label
+	prev := d
+	in := newInputDialog(a.tr("tui.question.editTitle"), a.tr("tui.question.editPrompt"), label, false, a.th, a.lang)
+	a.openDialog(in, func(res DialogResult) {
+		text := strings.TrimSpace(res.Value)
+		if !res.Accepted || text == "" {
+			a.openDialog(prev, a.onQuestionPicked)
+			return
+		}
+		a.answerActiveQuestion(text)
+	})
 }
 
 // notifyQuestion — best-effort звонок терминала (бейдж обновится при отрисовке).
@@ -85,6 +160,8 @@ func (a *fsApp) answerActiveQuestion(text string) {
 	ch := a.answerCh
 	a.qAwaiting = false
 	a.qText = ""
+	a.qOptions = nil
+	a.qDlgDismissed = false
 	a.status = ""
 	if ch != nil {
 		select {
@@ -102,6 +179,8 @@ func (a *fsApp) answerActiveQuestion(text string) {
 func (a *fsApp) clearActiveQuestion() {
 	a.qAwaiting = false
 	a.qText = ""
+	a.qOptions = nil
+	a.qDlgDismissed = false
 	a.answerCh = nil
 }
 

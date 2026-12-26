@@ -83,8 +83,9 @@
   продолжаются при переключении сессий, бейдж `● N running` в футере и маркер `● ` в `/sessions`,
   Ctrl+C/Esc отменяют только активный ход, выход отменяет все ходы (построчный режим — последовательный).
   Агент может задать вопрос через `ask_user`: блок вопроса и ответ в транскрипте сессии, бейдж `? M waiting`
-  и маркер `? ` в `/sessions`, ответ — любой невстроенный ввод в том же ходе; в line-режиме и headless
-  инструмент возвращает ошибку (вопрос задаётся в финальном ответе). Переключатель сессий `Alt+S`
+  и маркер `? ` в `/sessions`, ответ — любой невстроенный ввод в том же ходе; с `options` открывается
+  select-диалог вариантов (Enter — выбрать, Ctrl+E — дополнить, «✎ Свой ответ…»/Esc — свободный ввод);
+  в line-режиме и headless инструмент возвращает ошибку (вопрос задаётся в финальном ответе). Переключатель сессий `Alt+S`
   (полноэкранный режим): ожидающие → выполняющиеся → недавние, текущая помечена, область «текущий
   проект/папка ↔ все» переключается `Ctrl+F`; `Ctrl+F` в диалогах выбора очищает фильтр и включает
   поиск. После каждого хода печатается строка-итог usage (токены с кэшем, время LLM, время инструментов,
@@ -275,7 +276,9 @@ English).
   `● N running` footer badge and `● ` markers in `/sessions`, Ctrl+C/Esc cancel only the active turn,
   exiting cancels all turns (line mode stays sequential). Agents can ask questions with `ask_user`: a
   question block and the answer in the session transcript, a `? M waiting` badge and `? ` markers in
-  `/sessions`, the answer is any non-builtin input in the same turn; line mode and headless runs get a
+  `/sessions`, the answer is any non-builtin input in the same turn; with `options` a select dialog of
+  suggested answers opens (Enter — pick, Ctrl+E — add details, `✎ Custom answer…`/Esc — free typing);
+  line mode and headless runs get a
   tool error (the question goes into the final reply). Session switcher `Alt+S` (fullscreen): waiting →
   running → recent, current marked, scope "current project/folder ↔ all" toggled with `Ctrl+F`; `Ctrl+F`
   in select dialogs clears the filter and enters search mode. Each turn is followed by a one-line usage

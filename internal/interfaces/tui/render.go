@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"strconv"
 	"strings"
 
 	"ares/internal/agent"
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
+	"ares/internal/tools"
 )
 
 // blockKind — вид блока транскрипта.
@@ -27,12 +29,13 @@ const (
 // block — элемент транскрипта. Хранит исходные данные, а в строки кадра
 // разворачивается при отрисовке: смена размера окна не ломает переносы.
 type block struct {
-	kind blockKind
-	role agent.RoleName
-	name string
-	args string
-	text string
-	ev   agent.AgentEvent
+	kind    blockKind
+	role    agent.RoleName
+	name    string
+	args    string
+	text    string
+	options []tools.AskUserOption // варианты ответа блока вопроса ask_user
+	ev      agent.AgentEvent
 }
 
 // spinnerFrames — кадры спиннера работающего агента.
@@ -106,6 +109,13 @@ func (r *renderer) BlockLines(b block) []string {
 	b.text = sanitizeText(b.text)
 	b.name = sanitizeText(b.name)
 	b.args = sanitizeText(b.args)
+	if len(b.options) > 0 {
+		opts := make([]tools.AskUserOption, len(b.options))
+		for i, o := range b.options {
+			opts[i] = tools.AskUserOption{Label: sanitizeText(o.Label), Description: sanitizeText(o.Description)}
+		}
+		b.options = opts
+	}
 	b.ev = sanitizeEvent(b.ev)
 	switch b.kind {
 	case blockUser:
@@ -123,18 +133,29 @@ func (r *renderer) BlockLines(b block) []string {
 	case blockUsage:
 		return r.plainLines(b.text, RoleDim)
 	case blockQuestion:
-		return r.questionLines(b.text)
+		return r.questionLines(b.text, b.options)
 	default:
 		return r.plainLines(b.text, RoleText)
 	}
 }
 
-// questionLines — вопрос ask_user: локализованный префикс «? Agent asks: …».
-func (r *renderer) questionLines(text string) []string {
+// questionLines — вопрос ask_user: локализованный префикс «? Agent asks: …»,
+// затем (если есть) пронумерованные варианты «1) label — description».
+func (r *renderer) questionLines(text string, options []tools.AskUserOption) []string {
 	full := r.tr("tui.question.block", text)
-	out := make([]string, 0, 2)
-	for _, ln := range WordWrap(full, maxInt(4, r.width-2)) {
+	w := maxInt(4, r.width-2)
+	out := make([]string, 0, 2+len(options))
+	for _, ln := range WordWrap(full, w) {
 		out = append(out, " "+r.th.Style(ln, RoleAccent))
+	}
+	for i, opt := range options {
+		line := strconv.Itoa(i+1) + ") " + opt.Label
+		if strings.TrimSpace(opt.Description) != "" {
+			line += " — " + opt.Description
+		}
+		for _, ln := range WordWrap(line, w-2) {
+			out = append(out, "   "+r.th.Style(ln, RoleDim))
+		}
 	}
 	return append(out, "")
 }

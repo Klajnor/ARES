@@ -35,7 +35,19 @@ type ToolContext struct {
 	// SettingsDir — каталог настроек пользователя (обычно ~/.ares; тут лежат пользовательские навыки).
 	SettingsDir string
 	// AskUser — колбэк вопроса интерактивному пользователю (ask_user); nil в неинтерактивных запусках.
-	AskUser func(ctx context.Context, question string) (string, error)
+	AskUser func(ctx context.Context, req AskUserRequest) (string, error)
+}
+
+// AskUserOption — предложенный вариант ответа на вопрос ask_user.
+type AskUserOption struct {
+	Label       string
+	Description string
+}
+
+// AskUserRequest — вопрос ask_user: текст и необязательные варианты ответа.
+type AskUserRequest struct {
+	Question string
+	Options  []AskUserOption
 }
 
 // Tool — инструмент, доступный LLM.

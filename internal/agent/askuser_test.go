@@ -29,8 +29,8 @@ func TestAskUserCallbackPropagatesThroughRunOptions(t *testing.T) {
 	}, 10, nil)
 	var asked string
 	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "go", RunOptions{
-		AskUser: func(_ context.Context, question string) (string, error) {
-			asked = question
+		AskUser: func(_ context.Context, req tools.AskUserRequest) (string, error) {
+			asked = req.Question
 			return "user says yes", nil
 		},
 	})
@@ -45,6 +45,42 @@ func TestAskUserCallbackPropagatesThroughRunOptions(t *testing.T) {
 	}
 	if got := lastToolResult(*h.log); got != "user says yes" {
 		t.Errorf("tool result в следующем запросе LLM = %q, want %q", got, "user says yes")
+	}
+}
+
+func TestAskUserOptionsPropagateThroughRunOptions(t *testing.T) {
+	h := newHarness(t, map[RoleName][]fakeStep{
+		RoleOrchestrator: {
+			{Calls: []fakeCall{{Name: "ask_user", Args: map[string]any{
+				"question": "Which?",
+				"options": []any{
+					map[string]any{"label": " A ", "description": " first "},
+					map[string]any{"label": ""},
+					map[string]any{"label": "B"},
+				},
+			}}}},
+			{Text: "done"},
+		},
+	}, 10, nil)
+	var got tools.AskUserRequest
+	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "go", RunOptions{
+		AskUser: func(_ context.Context, req tools.AskUserRequest) (string, error) {
+			got = req
+			return "A", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got.Question != "Which?" {
+		t.Errorf("question = %q", got.Question)
+	}
+	want := []tools.AskUserOption{{Label: "A", Description: "first"}, {Label: "B"}}
+	if len(got.Options) != len(want) || got.Options[0] != want[0] || got.Options[1] != want[1] {
+		t.Errorf("options = %+v, want %+v", got.Options, want)
+	}
+	if outcome.Text != "done" {
+		t.Errorf("outcome.Text = %q", outcome.Text)
 	}
 }
 
@@ -101,7 +137,7 @@ func TestAskUserNotPropagatedToSubagent(t *testing.T) {
 
 	called := false
 	outcome, err := h.system.Run(context.Background(), RoleOrchestrator, "go", RunOptions{
-		AskUser: func(context.Context, string) (string, error) {
+		AskUser: func(context.Context, tools.AskUserRequest) (string, error) {
 			called = true
 			return "yes", nil
 		},
@@ -150,8 +186,8 @@ func TestDirectRunAgentUsesCtxAskUser(t *testing.T) {
 	if err := reg.Register(builtin.AskUserTool()); err != nil {
 		t.Fatal(err)
 	}
-	tctx := tools.ToolContext{Role: "orchestrator", AskUser: func(_ context.Context, question string) (string, error) {
-		asked = question
+	tctx := tools.ToolContext{Role: "orchestrator", AskUser: func(_ context.Context, req tools.AskUserRequest) (string, error) {
+		asked = req.Question
 		return "ctx answer", nil
 	}}
 	res, err := RunAgent(context.Background(), RunAgentOptions{

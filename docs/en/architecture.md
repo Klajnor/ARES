@@ -300,29 +300,46 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `fullscreen_test.go` (`newTestFSApp` creates `runs`,
     `events chan sessionEvent`, `done chan sessionDone`; `awaitTurnDone` unwraps `sd.res`) and
     `session_cmds_test.go` (`newSessionFSApp` likewise).
-  - `question.go` — `ask_user` question flow in the fullscreen TUI: `questionEvent{sid, question, answer
-    chan string}` (`answer` buffered 1, never closed); `makeAskUser(sid, answerCh)` returns the
-    `ToolContext`/`RunOptions` callback — sends `questionEvent` on `a.questions` and waits for the answer,
-    `ctx.Done()` (`ctx.Err()`) or `a.quitCh` (`context.Canceled`); `handleQuestion(qe)` finds the active
+  - `question.go` — `ask_user` question flow in the fullscreen TUI: `questionEvent{sid, question,
+    options []tools.AskUserOption, answer chan string}` (`answer` buffered 1, never closed);
+    `makeAskUser(sid, answerCh)` returns the `ToolContext`/`RunOptions` callback
+    `func(context.Context, tools.AskUserRequest) (string, error)` — sends `questionEvent` on
+    `a.questions` and waits for the answer, `ctx.Done()` (`ctx.Err()`) or `a.quitCh`
+    (`context.Canceled`); `handleQuestion(qe)` finds the active
     or background `runState`, ignores stale/finished turns (`!*st.running || *st.answerCh != qe.answer`),
-    sets `qAwaiting`/`qText`/`answerCh`, appends `blockQuestion` to that session's blocks, sets the active
-    status hint `tui.question.answerHint` and calls `notifyQuestion()` (best-effort `\a` on the terminal
-    out); `answerActiveQuestion(text)` clears `qAwaiting`/`qText`/status but keeps `answerCh` for the
+    sets `qAwaiting`/`qText`/`qOptions`/`qDlgDismissed=false`/`answerCh`, appends `blockQuestion`
+    (with `options`) to that session's blocks, sets the active
+    status hint `tui.question.answerHint`, opens the options select dialog for the active session
+    (`maybeOpenQuestionDialog`) and calls `notifyQuestion()` (best-effort `\a` on the terminal
+    out); `answerActiveQuestion(text)` clears `qAwaiting`/`qText`/`qOptions`/`qDlgDismissed`/status but
+    keeps `answerCh` for the
     rest of the turn (a second `ask_user` in the same turn reuses it — multiple questions per turn are
     supported; the channel is cleared only on turn finish/cancel/quit), non-blocking sends to `answerCh`
     (buffer 1), pushes input history, clears editor/suggest and appends a `blockUser` with the answer (no
     `PrepareRun`/new turn; the answer reaches storage only as the `ask_user` tool result);
-    `clearActiveQuestion()` clears `qAwaiting`/`qText`/`answerCh` (cancel/delete paths);
-    `statusAfterSwitch(defaultKey)` keeps `tui.question.answerHint` when `qAwaiting` (used by
-    `useSession`/`openSessionByID`/`cmdEvolution`); `render.go` `blockQuestion` → `questionLines`
-    (localized `tui.question.block`, accent style, wrapped). `submit()` `/sessions`-only exception and
+    `clearActiveQuestion()` clears `qAwaiting`/`qText`/`qOptions`/`qDlgDismissed`/`answerCh`
+    (cancel/delete paths); `statusAfterSwitch(defaultKey)` keeps `tui.question.answerHint` when
+    `qAwaiting` (used by `useSession`/`openSessionByID`/`cmdEvolution`); `render.go` `blockQuestion` →
+    `questionLines` (localized `tui.question.block`, accent style, wrapped; numbered options
+    `1) label — description` in dim style). Options dialog: `maybeOpenQuestionDialog` opens a
+    `selectDialog` (title = question text, items = options as `Value` index + last `✎ Custom answer…`
+    `questionCustomValue`, hint `tui.dlg.hint.question`, `onCtrlE`) only when `qAwaiting && len(qOptions)>0
+    && !qDlgDismissed && a.dlg == nil`; Enter on an option → `answerActiveQuestion(label)`,
+    `✎ Custom answer…`/Esc → `qDlgDismissed=true` and free typing in the editor; `onQuestionCtrlE` opens an
+    `inputDialog` prefilled with the label; Enter sends the trimmed text via `answerActiveQuestion`, Esc
+    or empty input reopens the same select dialog; `selectDialog` gained `onCtrlE` and `Selected()`.
+    `qOptions`/`qDlgDismissed` live in `runState`/`sessionRuntime` and are copied on detach/attach;
+    `attachSessionState` calls `maybeOpenQuestionDialog` (background question with options opens its
+    dialog on switch) and `runFullscreen` calls it after `drain()`. `submit()` `/sessions`-only exception and
     `cancelTurn()`/exit cancellation as in `parallel.go`; Esc/Ctrl+C cancel the active turn only;
     while awaiting an answer `/quit` is busy (`tui.fs.busy`) like the other built-ins except `/sessions`
     (use Ctrl+D/EOF, or `/quit` once the active session is idle); Ctrl+D and EOF set `quit` and
     `cancelAllTurns()`/`close(quitCh)` unblock waiting callbacks (no answer => no continuation call);
     line mode, `ares run`, RPC, web and
     subagents pass no `AskUser` (tool returns the localized no-interactive-user error). i18n keys
-    `tui.question.block`, `tui.question.answerHint`, `tui.sessions.waitingBadge`
+    `tui.question.block`, `tui.question.answerHint`, `tui.question.customOption`
+    (`✎ Custom answer…`/`✎ Свой ответ…`), `tui.question.editTitle`, `tui.question.editPrompt`,
+    `tui.dlg.hint.question`, `tui.sessions.waitingBadge`
     (`? M waiting`/`? M в ожидании`), `waitingLabel`/`waitingDesc` (`waiting for answer`/`ждёт
     ответа`). Tests `internal/interfaces/tui/ask_user_tui_test.go` (scripted `askLLM` fake calling
     `ask_user`; `maxAsks` for repeated questions): `TestAskUserActiveFlow` (question block `? Agent
@@ -351,7 +368,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     timeout, one LLM call — no answer => no continuation), `TestAskUserRussian` (RU
     block `? Агент спрашивает: …`, hint, badges `● 1 в работе` + `? 1 в ожидании`, picker `ждёт
     ответа`, answer `да`), `TestAskUserLineModeNoInteractive` (line-mode run: tool error `no interactive
-    user` reaches the LLM/final reply, run exits 0, >= 2 LLM calls).
+    user` reaches the LLM/final reply, run exits 0, >= 2 LLM calls). Options dialog tests live in
+    `ask_user_options_tui_test.go`: `TestAskUserOptionsPick` (dialog with options + custom item, hint,
+    transcript `1) label — desc`, typing filters, Enter answers the label), `TestAskUserOptionsCustom`
+    (`✎ Custom answer…` → free typing, no reopen), `TestAskUserOptionsEsc` (Esc → free typing; switching
+    away/back keeps options and does not reopen), `TestAskUserOptionsCtrlE` (prefilled input with cursor
+    at end, appended text sent; Esc in input returns to select with the same selection; Ctrl+E on custom
+    is a no-op), `TestAskUserOptionsBackground` (background question stores options, no dialog; switch
+    opens the dialog; pick answers the channel), `TestAskUserOptionsRussian` (RU i18n), and
+    `TestAskUserNoOptionsNoDialog` (no options → no dialog, old flow).
   - `switcher.go` — fullscreen TUI session switcher (`Alt+S`) and shared switcher ordering/scope:
     `sessionSwitcherScope{all, kind "project"|"folder", projects, roots}`; `switcherNormPath` (Clean,
     lower-case on Windows), `switcherPathWithin` (equal or `filepath.Rel` inside, no `..` prefix),

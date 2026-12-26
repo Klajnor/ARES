@@ -182,6 +182,7 @@ type selectDialog struct {
 	hint       string              // подсказка клавиш
 	searchHint string              // подсказка в режиме поиска (Ctrl+F)
 	onCtrlF    func(*selectDialog) // кастомный обработчик Ctrl+F (напр. switcher)
+	onCtrlE    func(*selectDialog) // кастомный обработчик Ctrl+E (напр. дополнить ответ ask_user)
 }
 
 // newSelectDialog создаёт список с фильтром; th == nil — без цветов.
@@ -268,6 +269,14 @@ func (d *selectDialog) Offset() int { return d.offset }
 
 // Filter — текущая строка фильтра.
 func (d *selectDialog) Filter() string { return string(d.filter) }
+
+// Selected возвращает выбранный элемент (в отфильтрованном списке).
+func (d *selectDialog) Selected() (selectItem, bool) {
+	if len(d.matched) == 0 {
+		return selectItem{}, false
+	}
+	return d.items[d.matched[d.sel]], true
+}
 
 // refilter пересчитывает отфильтрованный список (fuzzy по label и description,
 // без учёта регистра) и сбрасывает выбор на первый элемент.
@@ -358,6 +367,11 @@ func (d *selectDialog) HandleKey(k term.Key) DialogResult {
 		} else {
 			d.enterSearchMode()
 		}
+		return DialogResult{}
+	}
+	// Ctrl+E — кастомный обработчик (в остальных диалогах не используется).
+	if d.onCtrlE != nil && k.Ctrl && !k.Alt && (k.Kind == term.KeyCtrlE || k.Rune == 'e' || k.Rune == 'E') {
+		d.onCtrlE(d)
 		return DialogResult{}
 	}
 	switch k.Kind {

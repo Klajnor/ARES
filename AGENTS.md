@@ -242,20 +242,21 @@ is not).
   `running`/`выполняется`, `waiting for answer`/`ждёт ответа`); Esc/Ctrl+C cancel active only; `/quit`
   (idle active), Ctrl+D/EOF cancel all; post-turn trial offer only for the active turn; line mode is
   sequential.
-- Agent questions (`ask_user`; `ToolContext.AskUser`/`RunOptions.AskUser`; primary agents only
+- Agent questions (`ask_user`; `ToolContext.AskUser`/`RunOptions.AskUser`; primary only
   `orchestrator_smart`/`orchestrator`/`build`/`plan`, not `worker`/`reviewer`/`worker-very-smart`;
-  sequential; required `question`, empty → error): fullscreen TUI sets callback per turn (`question.go`);
+  sequential; required `question`, empty → error; optional `options[{label, description?}]`, ≤20, empty labels dropped): fullscreen TUI sets callback per turn (`question.go`);
   nil (line mode/run/RPC/web/subagents) → localized "no interactive user" error (ask in final reply);
   trimmed answer is the tool result in the same turn; a turn may call `ask_user` repeatedly (answer
-  channel lives for the whole turn, cleared on finish/cancel/quit). Fullscreen: question block `? Agent
-  asks: …`, active status hint, best-effort bell, footer badge and `/sessions` `? ` marker; while awaiting
-  an answer only `/sessions` and `/detail` execute (switch keeps the question in the waiting runtime), all other
-  builtins (`/help`, `/agent`, `/evolution`, `/session` compact, `/tree`, `/model`, `/thinking`,
-  `/settings`, `/quit`, …) show busy, question stays active;
+  channel lives for the turn, cleared on finish/cancel/quit). Fullscreen: question block `? Agent
+  asks: …`, active status hint, bell, footer badge, `/sessions` `? ` marker; while awaiting
+  an answer only `/sessions` and `/detail` execute (switch keeps the question in the waiting runtime), other
+  builtins show busy, question stays active;
   any other non-empty non-builtin input (`!`/templates/non-builtin `/...` literal) is the answer, bypassing
-  queue/steer (no new turn); question state kept per session runtime across switches; background waiting
-  sessions wait for a switch/answer; Esc/Ctrl+C cancel active only; Ctrl+D/EOF (and `/quit` when the
-  active session is idle) unblock callbacks.
+  queue/steer (no new turn); question state kept per runtime across switches; background waiting
+  sessions wait for a switch/answer; options: active question opens a select dialog (options + `✎ Custom
+  answer…`; Enter → label, Ctrl+E → prefilled input, custom/Esc → typing, not reopened), background
+  on switch, no options = old flow; Esc/Ctrl+C cancel active only;
+  Ctrl+D/EOF (and `/quit` when the active session is idle) unblock callbacks.
 - Session switcher (`Alt+S`, fullscreen, `switcher.go`; ignored in dialogs; works while a turn runs or
   awaits an `ask_user` answer): primary-capable sessions ordered waiting (`? `) → running (`● `) → rest,
   within groups `UpdatedAt` desc (tie id), current marked `current`/«текущая»; scope default = current
