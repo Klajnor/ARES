@@ -14,12 +14,15 @@ import (
 
 // UsageAggregate — агрегат по группе вызовов LLM.
 type UsageAggregate struct {
-	Calls            int   `json:"calls"`
-	PromptTokens     int   `json:"prompt_tokens"`
-	CompletionTokens int   `json:"completion_tokens"`
-	ReasoningTokens  int   `json:"reasoning_tokens"`
-	TotalTokens      int   `json:"total_tokens"`
-	DurationMs       int64 `json:"duration_ms"`
+	Calls               int     `json:"calls"`
+	PromptTokens        int     `json:"prompt_tokens"`
+	CompletionTokens    int     `json:"completion_tokens"`
+	ReasoningTokens     int     `json:"reasoning_tokens"`
+	TotalTokens         int     `json:"total_tokens"`
+	CacheCreationTokens int     `json:"cache_creation_tokens"`
+	CacheReadTokens     int     `json:"cache_read_tokens"`
+	CostUSD             float64 `json:"cost_usd"`
+	DurationMs          int64   `json:"duration_ms"`
 }
 
 func (a *UsageAggregate) add(rec llm.UsageRecord) {
@@ -28,7 +31,17 @@ func (a *UsageAggregate) add(rec llm.UsageRecord) {
 	a.CompletionTokens += rec.CompletionTokens
 	a.ReasoningTokens += rec.ReasoningTokens
 	a.TotalTokens += rec.TotalTokens
+	a.CacheCreationTokens += rec.CacheCreationInputTokens
+	a.CacheReadTokens += rec.CacheReadInputTokens
+	a.CostUSD += rec.CostUSD
 	a.DurationMs += rec.DurationMs
+}
+
+// ToolAggregate — агрегат по вызовам одного инструмента (записи Kind="tool").
+type ToolAggregate struct {
+	Name       string `json:"name"`
+	Calls      int    `json:"calls"`
+	DurationMs int64  `json:"duration_ms"`
 }
 
 // UsageStats — сводка usage по сессии и всем дочерним сессиям (рекурсивно).
@@ -45,6 +58,9 @@ type UsageStats struct {
 	ByModel           map[string]*UsageAggregate `json:"by_model"`
 	ByProvider        map[string]*UsageAggregate `json:"by_provider"`
 	ByReasoningEffort map[string]*UsageAggregate `json:"by_reasoning_effort"`
+	ToolCalls         int                        `json:"tool_calls"`
+	ToolDurationMs    int64                      `json:"tool_duration_ms"`
+	Tools             []ToolAggregate            `json:"tools"`
 }
 
 func (s *Store) usageFile(sessionID string) string {
@@ -194,6 +210,7 @@ func (s *Store) UsageStats(sessionID string) (*UsageStats, error) {
 	}
 
 	hasUsageTime := false
+	tools := map[string]*ToolAggregate{}
 	for _, id := range subtree {
 		records, err := s.readUsageLocked(id)
 		if err != nil {
@@ -203,6 +220,22 @@ func (s *Store) UsageStats(sessionID string) (*UsageStats, error) {
 			if rec.Timestamp != "" {
 				hasUsageTime = true
 				markTime(rec.Timestamp)
+			}
+			if rec.Kind == "tool" {
+				// Вызов инструмента: в LLM-агрегаты не входит, только в сводку по инструментам.
+				agg := tools[rec.Tool]
+				if agg == nil {
+					agg = &ToolAggregate{Name: rec.Tool}
+					tools[rec.Tool] = agg
+				}
+				agg.Calls++
+				agg.DurationMs += rec.DurationMs
+				stats.ToolCalls++
+				stats.ToolDurationMs += rec.DurationMs
+				continue
+			}
+			if rec.Kind != "" {
+				continue
 			}
 			stats.Totals.add(rec)
 			addGroup(stats.ByRole, rec.Role, rec)
@@ -240,5 +273,18 @@ func (s *Store) UsageStats(sessionID string) (*UsageStats, error) {
 	stats.Models = sortedUnique(models)
 	stats.Providers = sortedUnique(providers)
 	stats.ReasoningEfforts = sortedUnique(efforts)
+	stats.Tools = make([]ToolAggregate, 0, len(tools))
+	for _, agg := range tools {
+		stats.Tools = append(stats.Tools, *agg)
+	}
+	sort.Slice(stats.Tools, func(i, j int) bool {
+		if stats.Tools[i].DurationMs != stats.Tools[j].DurationMs {
+			return stats.Tools[i].DurationMs > stats.Tools[j].DurationMs
+		}
+		if stats.Tools[i].Calls != stats.Tools[j].Calls {
+			return stats.Tools[i].Calls > stats.Tools[j].Calls
+		}
+		return stats.Tools[i].Name < stats.Tools[j].Name
+	})
 	return stats, nil
 }

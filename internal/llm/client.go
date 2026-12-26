@@ -614,6 +614,8 @@ func parseOpenAIUsage(raw json.RawMessage) *Usage {
 		PromptTokensDetails *struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
+		Cost      json.RawMessage `json:"cost"`
+		TotalCost json.RawMessage `json:"total_cost"`
 	}
 	if err := json.Unmarshal(trimmed, &u); err != nil {
 		return nil
@@ -633,7 +635,26 @@ func parseOpenAIUsage(raw json.RawMessage) *Usage {
 	if usage.TotalTokens == 0 {
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 	}
+	// Цена: OpenRouter-совместимые шлюзы отдают usage.cost, некоторые — usage.total_cost.
+	if cost := parseUsageFloat(u.Cost); cost > 0 {
+		usage.CostUSD = cost
+	} else {
+		usage.CostUSD = parseUsageFloat(u.TotalCost)
+	}
 	return usage
+}
+
+// parseUsageFloat — число из JSON (нечисловое/отсутствующее → 0).
+func parseUsageFloat(raw json.RawMessage) float64 {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0
+	}
+	var v float64
+	if err := json.Unmarshal(trimmed, &v); err != nil || v < 0 {
+		return 0
+	}
+	return v
 }
 
 // normalizeToolCalls проставляет уникальные fallback-id вызовам без id (или с дублирующимися id).

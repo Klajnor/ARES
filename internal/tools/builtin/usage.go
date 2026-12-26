@@ -15,7 +15,7 @@ import (
 func UsageStatsTool() tools.Tool {
 	return tools.Tool{
 		Name:        "usage_stats",
-		Description: `Сводка вызовов LLM по текущей сессии и всем дочерним (рекурсивно): calls, prompt/completion/reasoning/total токены, duration_ms — по ролям, моделям, провайдерам и reasoning_effort, общий итог и время начала/конца. Возвращает компактный JSON.`,
+		Description: `Сводка вызовов LLM по текущей сессии и всем дочерним (рекурсивно): calls, prompt/completion/reasoning/total токены, кэш (cache_creation_tokens/cache_read_tokens), цена cost_usd (если провайдер вернул), duration_ms — по ролям, моделям, провайдерам и reasoning_effort; отдельно время вызовов инструментов (tool_calls/tool_duration_ms/tools). Общий итог и время начала/конца. Возвращает компактный JSON.`,
 		Parameters:  []byte(`{"type":"object","properties":{}}`),
 		Execute: func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 			if strings.TrimSpace(tctx.SessionID) == "" {

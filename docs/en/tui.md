@@ -7,9 +7,12 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   a pi-style fullscreen UI on a real terminal and the line-based
   chat as a fallback for pipes/files and with `--line`/`ARES_TUI=line`; primary role, events per
   role/delegation/tool, live assistant output from `assistant_delta` in the fullscreen mode (line mode
-  prints the final reply), usage summary after each turn, 13 built-in commands (`/help`, `/sessions`,
-  `/session`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/evolution`,
-  `/settings`, `/quit`): `/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`
+  prints the final reply), usage summary after each turn (tokens, cache, LLM time, tool time, cost when
+  returned, models), 14 built-in commands (`/help`, `/sessions`,
+  `/session`, `/detail`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/evolution`,
+  `/settings`, `/quit`): `/detail` (fullscreen: info dialog with the full session usage snapshot; works
+  while the session is busy/running and while an `ask_user` answer is pending; also `Alt+D`; line mode
+  prints the same text), `/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`
   (list/search sessions: fullscreen picker with a first `＋ New session…` row in the unfiltered list →
   action menu Use session / Rename… / Delete / Cancel, Delete asks confirmation with default No and
   cascades subagent sessions; line mode prints the list with filters; `/sessions <id>` switches — only a
@@ -120,11 +123,11 @@ and tests keep the line-based mode.
   lower window clips the frame.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
   Up/Down select, Esc closes. Enter on a highlighted command that has no required argument — `/help`,
-  `/sessions`, `/session`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`,
+  `/sessions`, `/session`, `/detail`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`,
   `/agent`, `/evolution`, `/settings` — executes it immediately (its dialog/menu/info opens with no second Enter; the editor is
   cleared and history gets the command without a trailing space); while a turn or other operation is
   running such an immediate command shows the busy status and keeps the input (the same as a typed
-  built-in command); `/sessions` is still executed and the active work continues in the background. Popup Enter
+  built-in command); `/sessions` and `/detail` are still executed and the active work continues in the background. Popup Enter
   runs the command with no arguments: many immediate commands accept optional arguments (`/model gpt-4o`,
   `/thinking high`, `/sessions <id>` ...) — type those manually or Tab-complete the command first, then add
   the argument and press Enter; optional arguments are not applied via popup Enter. Tab only completes the
@@ -187,7 +190,7 @@ and tests keep the line-based mode.
   idle while a background session runs, submitting a message starts a turn in the active session
   immediately (no busy/queue); if the active session itself runs, input is queued/steered for the active
   session only (unless it waits for an `ask_user` answer — see "Agent questions" below). `/sessions`
-  (picker or direct switch) is allowed while any active run/operation is in
+  (picker or direct switch) and `/detail` (usage snapshot from the usage file on disk) are allowed while any active run/operation is in
   progress — agent turn, `!` shell command, async update, branch switch or `/session compact` — and that
   work continues in the background; other built-in slash commands still show the "a turn is running"
   status while the active session is busy. Background completion keeps its results in that session: error blocks (an
@@ -223,9 +226,10 @@ and tests keep the line-based mode.
   non-empty input is sent as the answer — pushed to input history, editor/popup cleared, a user block
   with the answer shown and the status cleared; the agent gets the answer as the `ask_user` tool result
   in the same turn (no new turn, no `PrepareRun`/queue/steer, no task created; the answer is persisted
-  only as the tool result). Only `/sessions` (picker or direct switch) executes among built-in slash
-  commands while the active session waits — it may switch away, keeping the question in the waiting
-  session's runtime; all other built-in commands (`/help`, `/agent`, `/evolution`, `/session` incl.
+  only as the tool result). Only `/sessions` (picker or direct switch) and `/detail` (read-only usage
+  snapshot) execute among built-in slash
+  commands while the active session waits — `/sessions` may switch away, keeping the question in the waiting
+  session's runtime, `/detail` keeps the question untouched; all other built-in commands (`/help`, `/agent`, `/evolution`, `/session` incl.
   compact, `/tree`, `/model`, `/thinking`, `/settings`, `/quit`, etc.) show the busy status
   (`tui.fs.busy`), keep the input in the editor and leave the question active. Any other non-empty
   non-builtin input — including `!` shell commands, prompt templates and non-builtin `/...` — is sent
@@ -329,7 +333,9 @@ and tests keep the line-based mode.
   Ctrl+Enter toggles the message-submission mode while a turn runs ("queue" / "steer"; the current mode
   and status are shown in the footer) · Shift+Tab — open the agent dialog (fullscreen; plain Tab stays
   completion; while a turn runs shows the busy status and does nothing) · Alt+S — open the session
-  switcher (fullscreen only; see "Session switcher" above; ignored inside dialogs) · Tab complete · Esc
+  switcher (fullscreen only; see "Session switcher" above; ignored inside dialogs) · Alt+D — open the
+  session details dialog (same as `/detail`; fullscreen only, works while a turn runs or an `ask_user`
+  answer is pending, ignored inside dialogs) · Tab complete · Esc
   close popup / cancel turn ·
   double Esc (two Esc within 500 ms while idle, with an empty editor and no open popup/dialog) — open the
   session tree dialog (same as `/tree`; an Esc that closed a popup or canceled a running turn resets the
@@ -357,11 +363,11 @@ and tests keep the line-based mode.
   into the running agent turn: after the current assistant turn/tools the agent sees it and continues
   (steering/follow-up semantics). Built-in slash commands (`/quit`, `/session`, `/settings`, etc.) typed
   while a turn or another operation is running are not queued or steered as text: they show the "a turn is
-  running" status and the input stays in the editor; `/sessions` (picker or direct switch) is the
-  exception — it runs while the active work (agent turn, `!` shell command, async update, branch switch,
+  running" status and the input stays in the editor; `/sessions` (picker or direct switch) and `/detail`
+  are the exceptions — they run while the active work (agent turn, `!` shell command, async update, branch switch,
   `/session compact`) continues in the background (see "Parallel sessions" above). Prompt templates and
   ordinary text are queued (`queue`) or steered (`steer`). During `/session compact` other input stays
-  busy (submitting shows the "a turn is running" status), only `/sessions` is allowed. When the active
+  busy (submitting shows the "a turn is running" status), only `/sessions` and `/detail` are allowed. When the active
   turn waits for an `ask_user` answer, any non-empty non-builtin input (ordinary text, plus `!` shell
   commands, prompt templates and other `/...` typed literally) becomes the answer — same-turn tool result,
   not a new turn/queue/steer (see "Agent questions (`ask_user`)" above). The footer shows the current
@@ -405,13 +411,19 @@ and tests keep the line-based mode.
   "Log out (delete API key)" is a confirmation),
   `/model` and `/thinking` (pickers), `/session` (management menu without an argument, details info dialog;
   Rename…/Projects… (the project toggle picker)/Add workspace…/Remove workspace…/Link tracker task…
-  sub-dialogs), and Ctrl+C on an empty
+  sub-dialogs), `/detail` (full session usage info dialog: session/id/role/sessions count, tokens with cache
+  read/write, LLM time total and average, tool calls with total/average time and per-tool breakdown sorted by
+  time desc, per-model tokens/time/cost, cost total and per model only when the provider returned a price;
+  the snapshot is read from `Storage.UsageStats` on open, so it works for a session that is running right
+  now; `Alt+D` opens the same dialog), and Ctrl+C on an empty
   editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
 - **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the active turn while the
   app stays alive (background turns are not affected); the assistant reply streams live from
   `assistant_delta` and is rendered with minimal markdown on
   completion (headings, lists, code blocks, inline code, `**bold**`); the usage summary is printed after the
-  turn; slash commands and errors write into the transcript. `/session compact [instructions]` compacts the
+  turn as one dim line — `Usage: calls=… prompt=… completion=… reasoning=… cache_read=… total=… · LLM …s`
+  plus `cache_write=…` (when >0), `tools: N · Xs` (when tool calls > 0), `cost: $0.0000` (when the provider
+  returned a price) and `models: …`; subagent calls are included (recursive usage stats); slash commands and errors write into the transcript. `/session compact [instructions]` compacts the
   current session history; `/session clone` copies the active branch into a new session.
 - **Output hygiene**: model text, tool results, events, notes and projects are sanitized before rendering —
   only SGR sequences (theme colors) reach the frame; other escape sequences (screen clear, cursor movement,
@@ -724,7 +736,7 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   the current session details and the usage hint. Details show id, title, role, projects, task, linked
   named workspaces, explicit and
   effective workspaces (with lists), message count, usage (LLM calls, prompt/completion/total tokens,
-  duration); when the active branch overrides the model or thinking, "session model: provider/model · base
+  cache read/write, duration; tool calls and tool time when > 0; cost when > 0); when the active branch overrides the model or thinking, "session model: provider/model · base
   URL" (URL masked) and "session thinking: <level>" (or "(unset)") lines are added. Subcommands work in
   both modes (the `/session` usage error lists them):
   - `details` — the details info dialog (fullscreen); prints the details in line mode;
@@ -765,9 +777,12 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     old `/copy`; an empty session gives the localized "no assistant message" error).
 
   Without an active session the command prints a message.
-- **`/help`**: in fullscreen mode an info dialog with the command list (13 built-ins and prompt templates,
+- **`/detail`** (fullscreen; also `Alt+D`): opens the session usage info dialog (see "Dialogs" above);
+  works while a turn runs or an `ask_user` answer is pending, taking a fresh snapshot of the session and
+  its subagent sessions from the usage file; line mode prints the same text.
+- **`/help`**: in fullscreen mode an info dialog with the command list (14 built-ins and prompt templates,
   the `tui.help` block) and the keys section (`tui.help.keys`, the old `/hotkeys`, including `Shift+Tab`
-  for the agent dialog, `Alt+S` for the session switcher and `Ctrl+F — search/filter in dialogs`):
+  for the agent dialog, `Alt+S` for the session switcher, `Alt+D` for the session details and `Ctrl+F — search/filter in dialogs`):
   dialog and input-field
   keys, the `!<command>` shell mode (`\!` sends literal text), double Esc (open the session tree dialog)
   and Ctrl+G (external editor `$VISUAL`/`$EDITOR`); in line mode the command list, templates and the keys

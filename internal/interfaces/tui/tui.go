@@ -982,6 +982,17 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					default:
 						fmt.Fprintln(out, tr("tui.error", tr("tui.session.usage")))
 					}
+				case "detail":
+					if current == nil {
+						fmt.Fprintln(out, tr("tui.error", tr("tui.session.noSession")))
+						continue
+					}
+					stats, err := rt.Storage.UsageStats(current.ID)
+					if err != nil {
+						fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
+						continue
+					}
+					fmt.Fprintln(out, FormatUsageDetails(stats, current.Role, lang))
 				case "tree":
 					if current == nil {
 						fmt.Fprintln(out, tr("tui.error", tr("tui.tree.noSession")))

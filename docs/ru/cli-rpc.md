@@ -214,6 +214,13 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   Несовместим с `--session`, `--continue`, `--fork`, `--name`. Пустой/пробельный текст задачи (включая
   пустой `--task-file`) — ошибка `cli.error.taskRequired`. `--no-session` не создаёт задачу, поэтому
   `task_current`/проекты задачи в промпт не попадают.
+- **Usage-сводка в текстовом режиме**: после сессионного прогона (не `--no-session`) `ares run` печатает
+  строку `cli.summary` и при ненулевых значениях дописывает ` · кэш: read=R write=W`,
+  ` · инструменты: N · X с`, ` · цена: $0.0000` (те же агрегаты, что у `usage_stats`, субагент-сессии
+  входят). JSON агрегатов `usage_stats` дополнен `cache_creation_tokens`, `cache_read_tokens`, `cost_usd`
+  и верхнеуровневыми `tool_calls`, `tool_duration_ms`, `tools` (`{name, calls, duration_ms}`, сортировка
+  по времени desc, вызовам desc, имени); tool-записи (`kind:"tool"`) не входят в LLM-агрегаты
+  `calls`/токенов/моделей/провайдеров.
 
 ### Изображения: `--image <path>`
 `ares run "<задача>" --image <path>` прикрепляет изображения к сообщению пользователя (флаг повторяемый;

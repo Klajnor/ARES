@@ -22,7 +22,7 @@ func TestFilterCommands(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{"", []string{"help", "sessions", "session", "tree", "project", "workspace", "knowledge", "model", "thinking", "agent", "evolution", "settings", "quit"}},
+		{"", []string{"help", "sessions", "session", "detail", "tree", "project", "workspace", "knowledge", "model", "thinking", "agent", "evolution", "settings", "quit"}},
 		{"he", []string{"help"}},
 		{"HE", []string{"help"}},
 		{"us", nil},
@@ -188,7 +188,7 @@ func TestSuggestTemplateCommands(t *testing.T) {
 	if s.UsageHint() != "/review <paths>" {
 		t.Errorf("UsageHint = %q", s.UsageHint())
 	}
-	if len(CommandSpecs()) != 13 {
+	if len(CommandSpecs()) != 14 {
 		t.Errorf("встроенный реестр изменился: %d", len(CommandSpecs()))
 	}
 }

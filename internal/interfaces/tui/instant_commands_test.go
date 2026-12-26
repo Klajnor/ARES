@@ -14,7 +14,7 @@ import (
 // аргументов — не Immediate; сборка попапа переносит флаг.
 func TestImmediateCommandFlags(t *testing.T) {
 	wantImmediate := map[string]bool{
-		"help": true, "sessions": true, "session": true, "tree": true,
+		"help": true, "sessions": true, "session": true, "detail": true, "tree": true,
 		"project": true, "workspace": true, "knowledge": true, "model": true,
 		"thinking": true, "agent": true, "evolution": true, "settings": true, "quit": false,
 	}

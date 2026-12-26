@@ -22,13 +22,14 @@ type CommandSpec struct {
 	Immediate bool
 }
 
-// commandSpecs — реестр слеш-команд в порядке показа (13 видимых команд;
+// commandSpecs — реестр слеш-команд в порядке показа (14 видимых команд;
 // остальные функции перенесены в /sessions, /session, /project, /workspace и
 // /settings, их старые имена дают подсказку movedCommandUsage).
 var commandSpecs = []CommandSpec{
 	{Name: "help", Usage: "/help", DescKey: "tui.cmd.help.desc", Immediate: true},
 	{Name: "sessions", Usage: "/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>", DescKey: "tui.cmd.sessions.desc", Immediate: true},
 	{Name: "session", Usage: "/session [details|name|project|workspace|task|clone|fork|compact|export|copy]", DescKey: "tui.cmd.session.desc", Immediate: true},
+	{Name: "detail", Usage: "/detail", DescKey: "tui.cmd.detail.desc", Immediate: true},
 	{Name: "tree", Usage: "/tree", DescKey: "tui.cmd.tree.desc", Immediate: true},
 	{Name: "project", Usage: "/project [list|<name>|rm <name>|none]", DescKey: "tui.cmd.project.desc", Immediate: true},
 	{Name: "workspace", Usage: "/workspace [list|add <name|dir>|rm <name|dir>] | favorite add|rm|list", DescKey: "tui.cmd.workspace.desc", Immediate: true},

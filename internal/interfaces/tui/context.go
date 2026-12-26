@@ -31,9 +31,15 @@ func (a *fsApp) refreshContextStats() {
 	if err != nil || len(records) == 0 {
 		return
 	}
-	last := records[len(records)-1]
-	a.ctxUsed = last.PromptTokens
-	a.ctxCache = last.CacheReadInputTokens
+	// Записи Kind="tool" (вызовы инструментов) не несут токенов — ищем последний LLM-вызов.
+	for i := len(records) - 1; i >= 0; i-- {
+		if records[i].Kind != "" {
+			continue
+		}
+		a.ctxUsed = records[i].PromptTokens
+		a.ctxCache = records[i].CacheReadInputTokens
+		return
+	}
 }
 
 // contextStats возвращает (занято, кэш, окно) для активной сессии; при смене

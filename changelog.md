@@ -5,6 +5,92 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — Статистика по сессии: строка-итог после хода, `/detail` / `Alt+D`, кэш, цена, время инструментов
+## 2026-12-27 — Per-session statistics: post-turn summary line, `/detail` / `Alt+D`, cache, cost, tool time
+
+### Русский
+- **Время инструментов и tool-записи** (`internal/agent/loop.go`, `compaction.go`, `branch.go`):
+  `executeToolCall` замеряет `time.Since(start)` вокруг `Registry.Execute`; `AgentEvent.DurationMs` (для
+  `EventToolResult`; у неисполненных/отменённых — 0, tool-запись не пишется). После исполнения
+  инструмента через `OnUsage` пишется запись `llm.UsageRecord{Kind:"tool", Tool:<имя>, DurationMs,
+  Role, SessionID, Timestamp}` в тот же `<session>.usage.jsonl`. Новые поля `UsageRecord`: `Kind`
+  (`json:"kind,omitempty"`, пусто = LLM-вызов), `Tool` (`json:"tool,omitempty"`), `CostUSD`
+  (`json:"cost_usd,omitempty"`). Старые файлы без `kind` читаются как LLM-вызовы.
+- **Цена (cost)** (`internal/llm/types.go`, `client.go`): `Usage.CostUSD`;
+  `parseOpenAIUsage` читает `usage.cost`, при отсутствии/нуле — `usage.total_cost`, нечисловое → 0
+  (обычный и стрим-ответ; Anthropic cost не отдаёт). Цена пишется из usage в `loop.go`,
+  `compaction.go`, `branch.go`.
+- **Агрегация** (`internal/storage/usage.go`): `UsageAggregate` дополнен `CacheCreationTokens`,
+  `CacheReadTokens`, `CostUSD` (суммируются в `Totals`/`ByRole`/`ByModel`/`ByProvider`/`ByReasoningEffort`);
+  `UsageStats` — `ToolCalls`, `ToolDurationMs`, `Tools []ToolAggregate{Name, Calls, DurationMs}`
+  (сортировка DurationMs desc, Calls desc, Name). Записи `kind:"tool"` в LLM-агрегаты, `Models`,
+  `ByModel`, `ByProvider`, `ByReasoningEffort` не входят; рекурсия по субагентам сохранена.
+  `usage_stats` JSON получает новые поля; строка контекста TUI (`context.go`) берёт последнюю
+  LLM-запись (пропуская tool-записи).
+- **Строка-итог после хода** (`internal/interfaces/tui/format.go`, i18n): EN `Usage: calls=… prompt=…
+  completion=… reasoning=… cache_read=… total=… · LLM …s` + опционально `cache_write=…`, `tools: N · Xs`,
+  `cost: $0.0000`, `models: …`; RU `Итог: вызовов=… prompt=… completion=… reasoning=… cache_read=…
+  total=… · LLM …с` + `cache_write=…`, `инструменты: N · Xс`, `цена: $0.0000`, `модели: …`.
+  Тот же формат в line-режиме TUI. `/session details` показывает кэш, инструменты (если >0) и цену
+  (если >0); headless `ares run` (`cli.summary`) дописывает `cache: read=… write=…`, `tools: N · X s`,
+  `cost: $0.0000` при ненулевых значениях.
+- **`/detail` и `Alt+D`** (`internal/interfaces/tui/app.go`, `suggest.go`, `format.go`, `tui.go`, i18n):
+  новая встроенная команда `/detail` (14 команд; `Immediate`, `tui.cmd.detail.desc`) и `Alt+D` в
+  `handleKey` открывают info-диалог со снимком `Storage.UsageStats(sessionID)` на момент открытия:
+  id сессии, роль, число сессий (субагенты входят), модели; **Токены** (вызовы LLM, prompt с кэшем
+  read/write, completion, reasoning, всего); **Время** (LLM всего и в среднем, инструменты: вызовов,
+  всего, в среднем, разбивка по инструментам по времени desc); **Модели** (вызовов,
+  prompt/completion/кэш/всего/время/цена); **Цена** только если `CostUSD > 0` (итого и по моделям).
+  `/detail` разрешён во время хода/операции и ожидания ответа `ask_user` (рядом с `/sessions`), ход и
+  вопрос не затрагиваются. В line-режиме `/detail` печатает тот же текст. i18n: `tui.cmd.detail.desc`,
+  `tui.dlg.detail.title`, `tui.detail.*`, `tui.usageSummary(.tools/.cost/.models)`,
+  `tui.session.usage.cache/tools/cost`, `cli.summary.cache/tools/cost` (EN+RU).
+- **Документация**: `docs/ru/tui.md`, `docs/en/tui.md`, `docs/ru/cli-rpc.md`, `docs/en/cli-rpc.md`,
+  `docs/en/architecture.md`, `readme.md`, `AGENTS.md`. Тесты: `internal/llm/client_test.go`,
+  `internal/storage/usage_test.go`, `internal/agent/usage_tool_test.go`, `internal/interfaces/tui/detail_test.go`,
+  обновлены `suggest_test.go`, `instant_commands_test.go`, `cli_test.go`, `agent_test.go`, `web_test.go`.
+
+### English
+- **Tool time and tool records** (`internal/agent/loop.go`, `compaction.go`, `branch.go`): `executeToolCall`
+  measures `time.Since(start)` around `Registry.Execute`; `AgentEvent.DurationMs` on `EventToolResult`
+  (0 for unexecuted/cancelled tools, no tool record written). After a tool runs, `OnUsage` gets
+  `llm.UsageRecord{Kind:"tool", Tool:<name>, DurationMs, Role, SessionID, Timestamp}` appended to the same
+  `<session>.usage.jsonl`. New `UsageRecord` fields: `Kind` (`json:"kind,omitempty"`, empty = LLM call),
+  `Tool` (`json:"tool,omitempty"`), `CostUSD` (`json:"cost_usd,omitempty"`). Old files without `kind` read
+  as LLM calls.
+- **Cost** (`internal/llm/types.go`, `client.go`): `Usage.CostUSD`; `parseOpenAIUsage` reads `usage.cost`,
+  falls back to `usage.total_cost`, non-numeric → 0 (normal and stream responses; Anthropic has no cost).
+  Written from usage in `loop.go`, `compaction.go`, `branch.go`.
+- **Aggregation** (`internal/storage/usage.go`): `UsageAggregate` adds `CacheCreationTokens`,
+  `CacheReadTokens`, `CostUSD` (summed in `Totals`/`ByRole`/`ByModel`/`ByProvider`/`ByReasoningEffort`);
+  `UsageStats` adds `ToolCalls`, `ToolDurationMs`, `Tools []ToolAggregate{Name, Calls, DurationMs}` (sorted
+  DurationMs desc, Calls desc, Name). `kind:"tool"` records never enter LLM aggregates, `Models`,
+  `ByModel`, `ByProvider`, `ByReasoningEffort`; subagent recursion unchanged. `usage_stats` JSON gains the
+  new fields; the TUI context line (`context.go`) takes the last LLM record (skipping tool records).
+- **Post-turn summary line** (`internal/interfaces/tui/format.go`, i18n): EN `Usage: calls=… prompt=…
+  completion=… reasoning=… cache_read=… total=… · LLM …s` plus optional `cache_write=…`, `tools: N · Xs`,
+  `cost: $0.0000`, `models: …`; RU `Итог: вызовов=… prompt=… completion=… reasoning=… cache_read=…
+  total=… · LLM …с` + `cache_write=…`, `инструменты: N · Xс`, `цена: $0.0000`, `модели: …`. Same format
+  in line mode. `/session details` shows cache, tools (if >0) and cost (if >0); headless `ares run`
+  (`cli.summary`) appends `cache: read=… write=…`, `tools: N · X s`, `cost: $0.0000` when non-zero.
+- **`/detail` and `Alt+D`** (`internal/interfaces/tui/app.go`, `suggest.go`, `format.go`, `tui.go`, i18n):
+  new built-in `/detail` (14 commands; `Immediate`, `tui.cmd.detail.desc`) and `Alt+D` in `handleKey` open
+  an info dialog with a `Storage.UsageStats(sessionID)` snapshot at open time: session id, role, sessions
+  count (subagents included), models; **Tokens** (LLM calls, prompt with cache read/write, completion,
+  reasoning, total); **Time** (LLM total and average, tools: calls/total/average and per-tool breakdown by
+  duration desc); **Models** (calls, prompt/completion/cache/total/time/cost); **Cost** only when
+  `CostUSD > 0` (total and per model). `/detail` is allowed during a turn/operation and while awaiting an
+  `ask_user` answer (next to `/sessions`) without touching the turn or question. Line mode `/detail`
+  prints the same text. i18n: `tui.cmd.detail.desc`, `tui.dlg.detail.title`, `tui.detail.*`,
+  `tui.usageSummary(.tools/.cost/.models)`, `tui.session.usage.cache/tools/cost`,
+  `cli.summary.cache/tools/cost` (EN+RU).
+- **Documentation**: `docs/ru/tui.md`, `docs/en/tui.md`, `docs/ru/cli-rpc.md`, `docs/en/cli-rpc.md`,
+  `docs/en/architecture.md`, `readme.md`, `AGENTS.md`. Tests: `internal/llm/client_test.go`,
+  `internal/storage/usage_test.go`, `internal/agent/usage_tool_test.go`, `internal/interfaces/tui/detail_test.go`,
+  updated `suggest_test.go`, `instant_commands_test.go`, `cli_test.go`, `agent_test.go`, `web_test.go`.
+
+---
+
 ## 2026-12-27 — TUI: диалоги ~85% экрана, строка занятого контекста в футере с настройкой отключения
 ## 2026-12-27 — TUI: dialogs at ~85% of the screen, context usage line above the footer with a disable setting
 
