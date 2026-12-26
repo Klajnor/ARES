@@ -113,8 +113,8 @@ func Run(opts Options) int {
 	if res.SettingsErr != nil {
 		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(res.SettingsErr.Error())))
 	}
-	// Пустая база настроек: в терминале — мастер настройки, в не-терминале — понятная ошибка.
-	if err := setup.EnsureConfigured(settingsDir, in, out, isTerminalReader(in)); err != nil {
+	// Ни один провайдер не подключён — предложить подключить (шаг необязательный, отказ допустим).
+	if err := setup.OfferProviderConnect(settingsDir, in, out, isTerminalReader(in)); err != nil {
 		fmt.Fprintf(errOut, "%s\n", i18n.T(i18n.Lang(), "tui.error", security.Redact(err.Error())))
 		return 1
 	}
