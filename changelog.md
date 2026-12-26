@@ -5,6 +5,131 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-26 — Параллельные сессии в полноэкранном TUI: фоновые ходы, индикаторы и отмена по сессии
+## 2026-12-26 — Parallel sessions in the fullscreen TUI: background turns, indicators and per-session cancel
+
+### Русский
+- **Параллельные сессии (фоновые ходы, `internal/interfaces/tui/parallel.go`)**: у каждой сессии свой
+  runtime по id сессии (блоки/потоковое состояние, идущий ход или операция со своей горутиной/контекстом/
+  отменой, очередь сообщений и очередь ожидающих), несколько сессий могут выполнять ходы одновременно.
+  События агента и итоги ходов идут через `a.events chan sessionEvent{sid, ev}` и `a.done chan
+  sessionDone{sid, res}` (все асинхронные операции — ход агента, оболочка `!`, обновление, compact,
+  переключение ветки — шлют `sessionDone` со своим `sid`); main-loop и `drain()` маршрутизируют события
+  активной сессии в её представление, фоновой — в её runtime без влияния на активный экран, статус и
+  usage. Переключение сессии (`/sessions <id>`, пикер `/sessions` → Use session, `/sessions new`,
+  `/sessions import`, `/session fork`, `/session clone`, `/evolution`, `--resume`/`ARES_OPEN_SESSION` при
+  старте; `switchToSession` = `detachActiveRun` + `attachSessionState`) сохраняет живое состояние
+  покидаемой сессии и не останавливает её ход; возврат подключает живой/потоковый транскрипт (или
+  перезагружает его из хранилища). Если активная сессия простаивает, пока фоновая выполняется, отправка
+  сразу запускает ход в активной (без busy/очереди); если выполняется активная — ввод ставится в
+  очередь/steer только для неё. `/sessions` доступна во время любой активной операции — ход агента,
+  `!`-команда оболочки, асинхронное обновление, переключение ветки, `/session compact` — (работа
+  продолжается в фоне), остальные встроенные команды, пока активная сессия занята, — busy. Завершение фонового хода
+  (`finishSessionTurn`) оставляет в его сессии блоки ошибок, отмену (только для отменённой сессии),
+  usage-сводку, разбор очереди (следующие ходы этой сессии запускаются в фоне через
+  `startBackgroundTurn`), авто-заголовок (`RenameSession`), результаты `!`/compact/обновления/переключения
+  ветки (`finishShellFor`/`finishUpdateFor`/`finishBranchSwitchFor`); предложение перезапуска в пробную
+  сборку после хода — только для активного хода. Завершённый фоновый runtime остаётся в памяти до
+  просмотра сессии; состояние простаивающей сессии удаляется при уходе. Удаление сессии отменяет и
+  убирает её фоновый runtime; удаление активной во время хода отменяет ход и сбрасывает на новую сессию.
+- **Отмена и выход**: Esc/Ctrl+C (`cancelTurn`) отменяют только активный ход, фоновые продолжаются;
+  `/quit` (при простаивающей активной сессии; пока активная сессия занята — занят, как раньше), Ctrl+D и
+  EOF при выходе вызывают `cancelAllTurns` — отменяются активный и все фоновые ходы; горутины шлют
+  события/итоги через `select` с `quitCh` (блокирующих отправок при выходе нет; `-race` на Windows не
+  запускается).
+- **Индикаторы**: бейдж в футере `● N running` (RU `● N в работе`) со спиннером, пока активная сессия
+  простаивает и есть фоновые ходы (`runningSessionCount`/`anyRunning`, `footerLine`), исчезает при 0;
+  маркер выполняющихся сессий в пикере `/sessions` (`sessionPickItem`: префикс метки `● ` и суффикс
+  «выполняется»/`running` в описании); хелперы `isRunningSession`/`runningSessionCount`/`anyRunning`/
+  `runtimeFor`/`sessionPickItem` готовы для следующего этапа. i18n-ключи `tui.sessions.runningBadge`,
+  `tui.sessions.runningLabel`, `tui.sessions.runningDesc` (EN/RU).
+- **Прочее**: `trial_ui.go` `/evolution` переключается через `switchToSession`; `update_prompt.go` —
+  `finishUpdateFor(active, cancelled, st, res)` (статус обновляет только активная сессия); построчный
+  режим (`tui.go`) не менялся — последовательный. Ограничения: `-race` не запускается на Windows (нет
+  cgo); уведомления о фоновых `ask_user`/вопросах, переключатель сессий Alt+S и фильтры Ctrl+F — в
+  следующих этапах.
+- **Тесты**: новый `internal/interfaces/tui/parallel_sessions_test.go` — `TestParallelTwoSessionsConcurrent`,
+  `TestParallelStreamingDeltasBackground`, `TestParallelBadgeAndSessionsPickerMarkers`,
+  `TestParallelCancelActiveKeepsBackground` (Ctrl+C/Esc), `TestParallelCancelAllTurnsBackgroundMessage`,
+  `TestParallelQueueDrainsInBackground`, `TestParallelQuitCancelsAllFullscreen` (`/quit` при простаивающей
+  активной, Ctrl+D), `TestParallelSessionsPickerUseAndNewWhileRunning`, `TestParallelBackgroundErrorMessages`,
+  `TestParallelDeletedSessionWhileRunning`, `TestParallelDeleteActiveSessionWhileRunning`,
+  `TestParallelBackgroundAutoTitle`, `TestParallelBackgroundFinishNoTrialOffer`,
+  `TestParallelSwitchOperationsKeepBackgroundRun` (`/new`, clone, fork, import, `/evolution`),
+  `TestParallelSessionsWhileShellRunning`, `TestParallelCascadeDeleteStopsRuns`; обновлены хелперы
+  `fullscreen_test.go` (`newTestFSApp` с `runs`/`sessionEvent`/`sessionDone`, `awaitTurnDone`) и
+  `session_cmds_test.go` (`newSessionFSApp`).
+- **Документация**: `docs/en|ru/tui.md` (раздел «Параллельные сессии»), `docs/en/architecture.md`
+  (`parallel.go`, изменения `app.go`/`trial_ui.go`/`update_prompt.go`), `docs/en/testing.md`, `readme.md`
+  (RU + EN), `AGENTS.md`.
+- **Пост-ревью**: `/sessions` разрешена при любом `a.running` — ход агента, `!`-команда оболочки,
+  асинхронное обновление, переключение ветки, `/session compact` (остальные встроенные команды в этих
+  состояниях заняты, `tui.fs.busy`); `deleteSession` отменяет/убирает runtime сессий, исчезнувших из
+  хранилища при каскадном удалении (`purgeDeletedRuns`), и сбрасывает активный ход удалённой/каскадно
+  удалённой текущей сессии (`dropActiveRunForDeleted`) перед `resetSession`; уточнена формулировка про
+  отмену при выходе (горутины шлют через `select` с `quitCh`, `-race` на Windows не запускается).
+
+### English
+- **Parallel sessions (background turns, `internal/interfaces/tui/parallel.go`)**: each session has its
+  own runtime keyed by session id (blocks/streaming state, running turn or operation with its own
+  goroutine/context/cancel, message queue and pending queue); several sessions can run turns at the same
+  time. Agent events and turn results travel through `a.events chan sessionEvent{sid, ev}` and `a.done
+  chan sessionDone{sid, res}` (every async operation — agent turn, `!` shell, update, compact, branch
+  switch — sends `sessionDone` with its `sid`); the main loop and `drain()` route the active session's
+  events into its view and a background session's events into its runtime without touching the active
+  screen, status or usage. Switching sessions (`/sessions <id>`, the `/sessions` picker → Use session,
+  `/sessions new`, `/sessions import`, `/session fork`, `/session clone`, `/evolution`,
+  `--resume`/`ARES_OPEN_SESSION` at startup; `switchToSession` = `detachActiveRun` + `attachSessionState`)
+  saves the live state of the session being left and never stops its turn; switching back attaches the
+  live/streamed transcript (or reloads it from storage). If the active session is idle while a background
+  run is going, submitting starts a turn in the active session immediately (no busy/queue); if the active
+  session runs, input is queued/steered for it only. `/sessions` is allowed while any active run/operation is
+  in progress — agent turn, `!` shell, async update, branch switch, `/session compact` — (the work
+  continues in the background), other built-ins stay busy while the active session runs. Background
+  completion (`finishSessionTurn`) keeps its results in that session: error blocks, cancel notice (only
+  for the cancelled session), usage summary, queue drain (further turns of that session start in the
+  background via `startBackgroundTurn`), auto-title (`RenameSession`), and `!`/compact/update/branch-switch
+  results (`finishShellFor`/`finishUpdateFor`/`finishBranchSwitchFor`); the post-turn trial restart offer
+  is only for the active turn. A completed background runtime stays in memory until the session is
+  viewed; idle session state is dropped on leave. Deleting a session cancels and drops its background
+  runtime; deleting the active running session cancels the turn and resets to a new session.
+- **Cancel and exit**: Esc/Ctrl+C (`cancelTurn`) cancel only the active turn, background turns continue;
+  `/quit` (idle active session; busy while the active session runs as before), Ctrl+D and EOF call
+  `cancelAllTurns` on exit — the active and all background turns are cancelled; goroutines send events and
+  results through a `select` with `quitCh` (no blocked sends on exit; `-race` is not run on Windows).
+- **Indicators**: footer badge `● N running` (RU `● N в работе`) with a spinner while the active session
+  is idle and background turns exist (`runningSessionCount`/`anyRunning`, `footerLine`), disappears at 0;
+  `/sessions` picker marker for running sessions (`sessionPickItem`: `● ` label prefix and
+  `running`/`выполняется` description suffix); helpers `isRunningSession`/`runningSessionCount`/
+  `anyRunning`/`runtimeFor`/`sessionPickItem` are prepared for the next stage. i18n keys
+  `tui.sessions.runningBadge`, `tui.sessions.runningLabel`, `tui.sessions.runningDesc` (EN/RU).
+- **Other**: `trial_ui.go` `/evolution` switches via `switchToSession`; `update_prompt.go` —
+  `finishUpdateFor(active, cancelled, st, res)` (only the active session updates the status); line mode
+  (`tui.go`) is unchanged (sequential). Limitations: `-race` is not run on Windows (no cgo); notifications
+  for background `ask_user`/questions, an Alt+S session switcher and Ctrl+F filters are for next stages.
+- **Tests**: new `internal/interfaces/tui/parallel_sessions_test.go` — `TestParallelTwoSessionsConcurrent`,
+  `TestParallelStreamingDeltasBackground`, `TestParallelBadgeAndSessionsPickerMarkers`,
+  `TestParallelCancelActiveKeepsBackground` (Ctrl+C/Esc), `TestParallelCancelAllTurnsBackgroundMessage`,
+  `TestParallelQueueDrainsInBackground`, `TestParallelQuitCancelsAllFullscreen` (`/quit` with idle active,
+  Ctrl+D), `TestParallelSessionsPickerUseAndNewWhileRunning`, `TestParallelBackgroundErrorMessages`,
+  `TestParallelDeletedSessionWhileRunning`, `TestParallelDeleteActiveSessionWhileRunning`,
+  `TestParallelBackgroundAutoTitle`, `TestParallelBackgroundFinishNoTrialOffer`,
+  `TestParallelSwitchOperationsKeepBackgroundRun` (`/new`, clone, fork, import, `/evolution`),
+  `TestParallelSessionsWhileShellRunning`, `TestParallelCascadeDeleteStopsRuns`; updated helpers
+  `fullscreen_test.go` (`newTestFSApp` with `runs`/`sessionEvent`/`sessionDone`, `awaitTurnDone`) and
+  `session_cmds_test.go` (`newSessionFSApp`).
+- **Docs**: `docs/en|ru/tui.md` ("Parallel sessions" section), `docs/en/architecture.md` (`parallel.go`,
+  `app.go`/`trial_ui.go`/`update_prompt.go` changes), `docs/en/testing.md`, `readme.md` (RU + EN),
+  `AGENTS.md`.
+- **Post-review**: `/sessions` is allowed for any `a.running` state — agent turn, `!` shell command,
+  async update, branch switch, `/session compact` (other built-ins stay busy, `tui.fs.busy`);
+  `deleteSession` cancels/drops runtimes of sessions gone from storage after cascade deletion
+  (`purgeDeletedRuns`) and resets the active turn of a deleted/cascade-deleted current session
+  (`dropActiveRunForDeleted`) before `resetSession`; the exit-cancel wording was corrected (goroutines
+  send via `select` with `quitCh`; `-race` is not run on Windows).
+
+---
+
 ## 2026-12-26 — TUI-поток пробной сборки: стартовый выбор Accept/Test/Rework, предложение перезапуска после хода и `/evolution`
 ## 2026-12-26 — TUI trial flow: startup Accept/Test/Rework choice, post-turn restart offer and `/evolution`
 
@@ -49,7 +174,7 @@ Newest entries first. Every entry is bilingual RU + EN.
 - **Реализация**: `internal/trial` экспортирует `TrialBinaryPath`/`ProductionBinaryPath`; `trial_ui.go`
   содержит инъекции `trialStatusFn`/`trialAcceptFn`/`trialReworkFn`/`trialNowFn`, `trialPending`,
   `takeNewTrialBuild`, `maybePromptTrialStartup`/`promptTrialStartupIfNeeded` (отложенный старт),
-  `trialAccept`/`trialRework`/`restartInto`, `maybeOfferTrialRestart` (вызывается из `finishTurn`),
+  `trialAccept`/`trialRework`/`restartInto`, `maybeOfferTrialRestart` (вызывается из `finishSessionTurn`),
   `cmdEvolution`, `lineTrialStartupChoice`, `trialLineNotice`; поля `app.go` `startedAt`,
   `lastOfferedBuiltAt`, `trialPrompted`; i18n-ключи `tui.cmd.evolution.desc`, `tui.evolution.*`,
   `tui.dlg.trial.*`, `tui.trial.*`, `tui.restart.*`; `suggest.go` — 13 команд (`evolution` с
@@ -116,7 +241,7 @@ Newest entries first. Every entry is bilingual RU + EN.
 - **Implementation**: `internal/trial` exports `TrialBinaryPath`/`ProductionBinaryPath`; `trial_ui.go`
   contains injections `trialStatusFn`/`trialAcceptFn`/`trialReworkFn`/`trialNowFn`, `trialPending`,
   `takeNewTrialBuild`, `maybePromptTrialStartup`/`promptTrialStartupIfNeeded` (deferred startup),
-  `trialAccept`/`trialRework`/`restartInto`, `maybeOfferTrialRestart` (called from `finishTurn`),
+  `trialAccept`/`trialRework`/`restartInto`, `maybeOfferTrialRestart` (called from `finishSessionTurn`),
   `cmdEvolution`, `lineTrialStartupChoice`, `trialLineNotice`; `app.go` fields `startedAt`,
   `lastOfferedBuiltAt`, `trialPrompted`; i18n keys `tui.cmd.evolution.desc`, `tui.evolution.*`,
   `tui.dlg.trial.*`, `tui.trial.*`, `tui.restart.*`; `suggest.go` — 13 commands (`evolution` with

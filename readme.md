@@ -78,7 +78,9 @@
   записанная сессия эволюции), `/settings` (подключение провайдера, «API-ключи», менеджеры реестров
   «Проекты»/«Воркспейсы», выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
   `/logout`, `/copy` и др.) дают подсказку с новой формой; `@file`-подсказки, `!<команда>`, двойной Esc,
-  Ctrl+G, шаблоны промптов, skills.
+  Ctrl+G, шаблоны промптов, skills. Полноэкранный TUI поддерживает параллельные сессии: фоновые ходы
+  продолжаются при переключении сессий, бейдж `● N running` в футере и маркер `● ` в `/sessions`,
+  Ctrl+C/Esc отменяют только активный ход, выход отменяет все ходы (построчный режим — последовательный).
 - **Веб-интерфейс**: локальный SPA-чат с SSE, поиск/переименование/удаление сессий, панель настроек
   провайдера/модели/размышлений, Knowledge/Projects.
 - **CLI и RPC**: `run` (в т.ч. `--continue`, `--fork`, `--name`, `--no-session`, `--mode json`),
@@ -257,7 +259,10 @@ English).
   recorded evolution session in a trial build), `/settings` (provider connect, "API keys",
   "Projects"/"Workspaces" registry managers, logout), `/quit`; old commands (`/new`, `/import`, `/login`,
   `/logout`, `/copy` etc.) print a hint with
-  the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills.
+  the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills. The
+  fullscreen TUI supports parallel sessions: background turns keep running across session switches, a
+  `● N running` footer badge and `● ` markers in `/sessions`, Ctrl+C/Esc cancel only the active turn,
+  exiting cancels all turns (line mode stays sequential).
 - **Web UI**: local SPA chat with SSE, session search/rename/delete, provider/model/thinking settings
   panel, Knowledge/Projects panels.
 - **CLI and RPC**: `run` (incl. `--continue`, `--fork`, `--name`, `--no-session`, `--mode json`), JSONL

@@ -116,8 +116,9 @@ and tests keep the line-based mode.
   Up/Down select, Esc closes. Enter on a highlighted command that has no required argument — `/help`,
   `/sessions`, `/session`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`,
   `/agent`, `/evolution`, `/settings` — executes it immediately (its dialog/menu/info opens with no second Enter; the editor is
-  cleared and history gets the command without a trailing space); during a running turn such an immediate
-  command shows the busy status and keeps the input (the same as a typed built-in command). Popup Enter
+  cleared and history gets the command without a trailing space); while a turn or other operation is
+  running such an immediate command shows the busy status and keeps the input (the same as a typed
+  built-in command); `/sessions` is still executed and the active work continues in the background. Popup Enter
   runs the command with no arguments: many immediate commands accept optional arguments (`/model gpt-4o`,
   `/thinking high`, `/sessions <id>` ...) — type those manually or Tab-complete the command first, then add
   the argument and press Enter; optional arguments are not applied via popup Enter. Tab only completes the
@@ -157,12 +158,42 @@ and tests keep the line-based mode.
   metadata entries on an otherwise empty session do not count) and show the localized "nothing to
   clone/fork: the session has no messages yet" message (no raw storage error; `/session fork` is
   fullscreen-only). After switching sessions (`/sessions <id>`, the `/sessions` picker → Use session,
-  `/session fork`, `/session clone`, `/sessions import`) the fullscreen transcript is rebuilt from the
-  session's stored messages (user/assistant/tool blocks) and the next message goes to that session.
+  `/session fork`, `/session clone`, `/sessions import`) the fullscreen transcript shows the session's live
+  background state if one is kept in memory, otherwise it is rebuilt from the session's stored messages
+  (user/assistant/tool blocks) and the next message goes to that session; background turns keep running
+  (see "Parallel sessions" below).
   `/sessions` without an argument opens a picker whose first row is `＋ New session…` (runs `/sessions
   new`: confirm with an active session, then a fresh active session); a filtered picker has no New row.
-  Rows are `id — title` with a role/updated/links description, and choosing a session opens the actions
-  menu (Use session / Rename… / Delete / Cancel).
+  Rows are `id — title` with a role/updated/links description (running sessions get a `● ` label prefix and
+  a `running` description suffix), and choosing a session opens the actions menu (Use session / Rename… /
+  Delete / Cancel).
+- **Parallel sessions (background turns, fullscreen)**: each session has its own runtime keyed by session
+  id (blocks/streaming state, running turn or operation with its goroutine/context/cancel, message queue
+  and pending queue); several sessions can run turns at the same time. Line mode stays sequential (one
+  turn at a time). Switching sessions (`/sessions <id>`, the `/sessions` picker → Use session,
+  `/sessions new`, `/sessions import <path>`, `/session fork`, `/session clone`, `/evolution`, `--resume`
+  and `ARES_OPEN_SESSION` at startup) saves the live state of the session being left and never stops its
+  turn: a background turn's events (assistant deltas/text, tool starts/results, errors) accumulate in that
+  session's runtime, and switching back shows the live/streamed transcript and continues it. The active
+  screen, status and usage are not affected by background events or completions. If the active session is
+  idle while a background session runs, submitting a message starts a turn in the active session
+  immediately (no busy/queue); if the active session itself runs, input is queued/steered for the active
+  session only. `/sessions` (picker or direct switch) is allowed while any active run/operation is in
+  progress — agent turn, `!` shell command, async update, branch switch or `/session compact` — and that
+  work continues in the background; other built-in slash commands still show the "a turn is running"
+  status while the active session is busy. Background completion keeps its results in that session: error blocks (an
+  active turn cancelled via Esc/Ctrl+C shows the cancel notice and background turns are not affected), the
+  usage summary block, queue drain (leftover queued messages start the next turns for that session in the
+  background), auto-title updates the stored session title, and shell `!`/compact/update/branch-switch
+  results go to their own session; the post-turn trial restart offer is shown only after an active turn
+  completes. A completed background runtime stays in memory until the session is viewed; idle session
+  state is dropped when leaving it and the transcript is reloaded from storage next time. The footer shows
+  a `● N running` badge (RU `● N в работе`), with a spinner while the active session is idle and any
+  session is running; the badge disappears at 0. Ctrl+C/Esc cancel only the active turn (background turns
+  keep running); `/quit` (allowed while the active session is idle; busy while the active session runs,
+  as before), Ctrl+D and EOF cancel all turns when exiting. Limitations: Ctrl+C cancels the active session
+  only; notifications for background `ask_user`/questions, an Alt+S session switcher and Ctrl+F filters
+  are not implemented yet; `-race` is not run on Windows (no cgo).
 - **`@file` references with autocomplete**: typing `@` at the start of a word (anywhere in the text, including
   multiline input) opens a popup with files from the workspaces: the explicit runtime workspace
   (`--workspace`/`ARES_WORKSPACE`) first, then the session's effective workspaces (deduplicated; with no
@@ -226,18 +257,22 @@ and tests keep the line-based mode.
   spaces are unsupported) ·
   PgUp/PgDn scroll · arrows, Home/End move the cursor (Up/Down on the first/last row walk the input history) ·
   Ctrl+A/Ctrl+E start/end of text · Ctrl+U clear · Ctrl+K delete to line end · Ctrl+W delete word ·
-  Ctrl+L redraw · Ctrl+C cancels a turn, else clears non-empty input, else asks to confirm the exit ·
-  Ctrl+D exit (also from an open dialog). Alt+Enter is not used (on Windows it opens the fullscreen terminal).
+  Ctrl+L redraw · Ctrl+C cancels the active turn, else clears non-empty input, else asks to confirm the
+  exit · Ctrl+D exit (also from an open dialog). Alt+Enter is not used (on Windows it opens the fullscreen
+  terminal).
 - **Input while a turn runs (queue/steer)**: input is not blocked while the agent is working. In `queue`
   mode ("queue", the default) a submitted message is queued as a user message and starts automatically as
   the next turn after the current one finishes (also after cancel; messages that did not make it into the
   finished turn are not lost and become the next turns). In `steer` mode ("steer") the message is injected
   into the running agent turn: after the current assistant turn/tools the agent sees it and continues
-  (steering/follow-up semantics). Built-in slash commands (`/quit`, `/sessions`, `/session`, `/settings`,
-  etc.) typed while a turn is running are not queued or steered as text: they show the "a turn is running"
-  status and the input stays in the editor; prompt templates and ordinary text are queued (`queue`) or
-  steered (`steer`). During `/session compact` input stays busy: submitting shows the "a turn is running"
-  status. The footer shows the current
+  (steering/follow-up semantics). Built-in slash commands (`/quit`, `/session`, `/settings`, etc.) typed
+  while a turn or another operation is running are not queued or steered as text: they show the "a turn is
+  running" status and the input stays in the editor; `/sessions` (picker or direct switch) is the
+  exception — it runs while the active work (agent turn, `!` shell command, async update, branch switch,
+  `/session compact`) continues in the background (see "Parallel sessions" above). Prompt templates and
+  ordinary text are queued (`queue`) or steered (`steer`). During `/session compact` other input stays
+  busy (submitting shows the "a turn is running" status), only `/sessions` is allowed. The footer shows
+  the current
   mode and the number of queued messages.
 - **Mode setting**: `ARES_QUEUE_MODE` = `queue` (default) | `steer`; stored in the SQLite settings DB
   (`~/.ares/ares.db`), the environment variable overrides the stored value; Ctrl+Enter toggles the mode
@@ -276,8 +311,9 @@ and tests keep the line-based mode.
   Rename…/Projects… (the project toggle picker)/Add workspace…/Remove workspace…/Link tracker task…
   sub-dialogs), and Ctrl+C on an empty
   editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
-- **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the turn while the app stays
-  alive; the assistant reply streams live from `assistant_delta` and is rendered with minimal markdown on
+- **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the active turn while the
+  app stays alive (background turns are not affected); the assistant reply streams live from
+  `assistant_delta` and is rendered with minimal markdown on
   completion (headings, lists, code blocks, inline code, `**bold**`); the usage summary is printed after the
   turn; slash commands and errors write into the transcript. `/session compact [instructions]` compacts the
   current session history; `/session clone` copies the active branch into a new session.

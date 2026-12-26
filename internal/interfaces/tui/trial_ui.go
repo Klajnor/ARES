@@ -216,9 +216,7 @@ func (a *fsApp) cmdEvolution() {
 			a.addBlock(block{kind: blockError, text: a.tr("tui.evolution.noSession")})
 			return
 		}
-		a.current = found
-		a.autoTitle = false
-		a.loadSessionTranscript(found.ID)
+		a.switchToSession(found, false)
 		a.status = a.tr("tui.evolution.openedStatus")
 		a.addBlock(block{kind: blockPlain, text: a.tr("tui.evolution.opened", found.ID)})
 		return
@@ -228,10 +226,7 @@ func (a *fsApp) cmdEvolution() {
 		a.addError(err)
 		return
 	}
-	a.current = &created
-	a.autoTitle = false
-	a.clearTranscript()
-	a.scr.Invalidate()
+	a.switchToSession(&created, false)
 	a.status = a.tr("tui.evolution.createdStatus")
 	a.addBlock(block{kind: blockPlain, text: a.tr("tui.evolution.created", created.ID)})
 }

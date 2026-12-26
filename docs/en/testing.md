@@ -858,6 +858,41 @@ printed to stderr, no restart, loop continues), `TestLineTrialStartupNonInteract
 call and message stored, no restart request), `TestLinePostTurnTrialNotice` (line-mode one-time notice
 after a turn for a new trial build), `TestLinePostTurnOfferNewBuiltAtAgain` (a newer `BuiltAt`/version
 prints a second notice once each).
+TUI parallel sessions (`internal/interfaces/tui/parallel_sessions_test.go`; gated fake LLM; helpers
+`newParallelApp`/`newParallelPair`, `waitStartedCall`/`waitParallel`): `TestParallelTwoSessionsConcurrent`
+(A and B run concurrently; switching to B leaves A running in background and idle B starts its own turn
+immediately; background finish does not change active status/blocks; usage and stored messages; completed
+background runtime stays in `runs`), `TestParallelStreamingDeltasBackground` (background deltas stay in A's
+runtime; switching to A attaches the live stream and continues it; back-and-forth preserves; final
+reply), `TestParallelBadgeAndSessionsPickerMarkers` (footer `● 1 running`; `/sessions` picker marks the
+running session with a `● ` label prefix and `running` description, idle session unmarked; marker follows
+the background session after a switch; badge disappears at 0; RU `● 1 в работе` / `выполняется`),
+`TestParallelCancelActiveKeepsBackground` (subtests `ctrl+c`/`esc`: only active B is cancelled with the
+cancel notice, background A keeps running and finishes with its reply, cancelled B has no reply),
+`TestParallelCancelAllTurnsBackgroundMessage` (`cancelAllTurns` cancels background A, marks its blocks
+with `tui.status.turnCancelled`, leaves active B status/blocks untouched), `TestParallelQueueDrainsInBackground`
+(queued message of A starts a second background turn for A, active B untouched), `TestParallelQuitCancelsAllFullscreen`
+(subtests `quit idle active`: `/quit` with an idle active session and a background turn cancels the
+background LLM call and exits; `ctrl+d active and background`: Ctrl+D cancels both LLM calls and exits),
+`TestParallelSessionsPickerUseAndNewWhileRunning` (picker Use and `/sessions new` during a turn switch
+sessions while A keeps running in background), `TestParallelBackgroundErrorMessages` (background error
+event and finish error stay in A's runtime; active B untouched, active running stays false),
+`TestParallelDeletedSessionWhileRunning` (deleting background A with a queued message: the queued turn
+fails `PrepareRun` into A's runtime error block, active B untouched, one LLM call),
+`TestParallelDeleteActiveSessionWhileRunning` (deleting the running active session cancels it, resets to
+an idle new session, the drained cancel is ignored), `TestParallelBackgroundAutoTitle` (background runtime
+with `autoTitle` renames the stored session from the first message), `TestParallelBackgroundFinishNoTrialOffer`
+(background finish opens no trial dialog and does not touch active blocks), `TestParallelSwitchOperationsKeepBackgroundRun`
+(subtests `new`/`clone`/`fork`/`import`/`evolution`: the operation switches the session, background A
+keeps running and finishes with `reply-1` in its runtime and storage), `TestParallelSessionsWhileShellRunning`
+(`/sessions` picker and `/sessions <id>` work during a `!` shell command (`runQueue == nil`): the shell
+keeps running in background A and finishes with its result in A's runtime and storage, active B
+untouched; `/help` during the shell still shows the busy status and keeps the input),
+`TestParallelCascadeDeleteStopsRuns` (deleting a parent session cascades to active and background child
+sessions: their turns are cancelled, runtimes removed, current resets to a new session, both LLM calls
+are cancelled and no leftover events/done remain). Adapted helpers: `fullscreen_test.go`
+(`newTestFSApp` sets `runs`, `events chan sessionEvent`, `done chan sessionDone`; `awaitTurnDone` unwraps
+`sd.res`) and `session_cmds_test.go` (`newSessionFSApp` likewise).
 TUI image attachments (`internal/interfaces/tui/images_test.go`): `TestFullscreenImageAttachment` (`@img.png`
 in the fullscreen TUI attaches the image — a data URL in the LLM request, a display-only `[image: img.png]`
 marker in the transcript, the stored user message keeps the original text + the image; `@note.txt` stays

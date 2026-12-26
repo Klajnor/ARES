@@ -91,30 +91,36 @@ func (a *fsApp) startUpdate(u *updater.Update) {
 	a.runQueue = nil
 	a.status = a.tr("tui.update.downloading")
 	replace := a.updateReplace
+	sid := a.sessionID()
 	go func() {
 		runCtx, runCancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer runCancel()
 		err := updater.Install(runCtx, u, nil, replace)
 		res := turnResult{update: &updateResult{latest: u.Latest, err: err}}
 		select {
-		case a.done <- res:
+		case a.done <- sessionDone{sid: sid, res: res}:
 		case <-a.quitCh:
 		}
 	}()
 }
 
-// finishUpdate показывает результат обновления в транскрипте и статусе.
-func (a *fsApp) finishUpdate(res *updateResult) {
+// finishUpdateFor показывает результат обновления в блоках сессии (активная
+// также получает статус; фоновая — нет).
+func (a *fsApp) finishUpdateFor(active, cancelled bool, st runState, res *updateResult) {
 	if res.err != nil {
-		if a.cancelled && (errors.Is(res.err, context.Canceled) || isCancelMessage(res.err.Error())) {
-			a.addBlock(block{kind: blockPlain, text: a.tr("tui.status.turnCancelled")})
+		if cancelled && (errors.Is(res.err, context.Canceled) || isCancelMessage(res.err.Error())) {
+			*st.blocks = append(*st.blocks, block{kind: blockPlain, text: a.tr("tui.status.turnCancelled")})
 			return
 		}
-		a.addBlock(block{kind: blockError, text: a.tr("tui.update.failed", security.MaskURLs(security.Redact(res.err.Error())))})
-		a.status = ""
+		*st.blocks = append(*st.blocks, block{kind: blockError, text: a.tr("tui.update.failed", security.MaskURLs(security.Redact(res.err.Error())))})
+		if active {
+			a.status = ""
+		}
 		return
 	}
 	text := a.tr("tui.update.done", res.latest)
-	a.addBlock(block{kind: blockPlain, text: text})
-	a.status = text
+	*st.blocks = append(*st.blocks, block{kind: blockPlain, text: text})
+	if active {
+		a.status = text
+	}
 }

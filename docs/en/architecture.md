@@ -210,6 +210,78 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `/v1/messages`; `TestSelfConfigReadOnlyRoleDeniesApply` — `plan`/`reviewer` get/validate allowed, apply
   denied, nothing written).
 - `internal/interfaces/tui/` — TUI with two modes sharing one runtime:
+  - `parallel.go` — parallel sessions (background turns) in the fullscreen TUI: `sessionEvent{sid, ev}` and
+    `sessionDone{sid, res}` route agent events and turn results by session id through the main-loop
+    channels `a.events`/`a.done` (every async operation — agent turn, shell, update, compact, branch switch
+    — sends `sessionDone` with its `sid`); `sessionRuntime{blocks, streamIdx, running, cancel, cancelled,
+    queue, pending, autoTitle}` is the live state of a background (non-active) session; `runState` holds
+    pointers to the active `fsApp` fields or a runtime (`activeRunState()`/`rt.state()`);
+    `ensureRuns`/`runtimeFor(sid)`/`isRunningSession(id)` (active `a.running` or `rt.running`)/
+    `runningSessionCount()`/`anyRunning()`; `detachActiveRun()` saves the active live state into
+    `a.runs[sid]` when a turn runs or queues exist, otherwise drops the idle runtime, and clears the active
+    turn fields; `attachSessionState(sid)` re-attaches a saved runtime (live blocks/stream/turn/queue) or
+    clears the active fields and calls `loadSessionTranscript(sid)`; `switchToSession(found, autoTitle)` =
+    detach + set `current`/`autoTitle` + attach (used by `useSession` for `/sessions <id>` and picker Use,
+    `openSessionByID`, `/session fork`/`clone`, `/sessions import`, `/evolution`; `resetSession` starts
+    with `detachActiveRun`); `handleSessionEvent(sev)` applies events to the active blocks (with
+    `invalidateFrom`) or silently to the background runtime (`applyAgentEvent`: streaming deltas/text,
+    tool start/result, errors; a cancelled turn's cancel error is suppressed); `launchAgentTurn(sid, prep,
+    role, images, st)` builds the agent system/context/`MessageQueue`, sets `st.running`, emits
+    `sessionEvent`s and sends `sessionDone{sid, turnResult}` on `a.done`; `startBackgroundTurn(sid, text,
+    showUser, images, imageNames)` runs the next/queued turn of a background session (user block,
+    `PrepareRun`, background auto-title via `RenameSession`, `launchAgentTurn`) without making it active;
+    `finishSessionTurn(sd)` resolves `active := sid == sessionID()`, stops the turn/cancel, dispatches
+    shell/update/branch-switch/compact results into that session's blocks
+    (`finishShellFor`/`finishUpdateFor`/`finishBranchSwitchFor` with `active`/`st` — background results
+    never touch the active status/transcript; `finishShellFor` appends the persisted `$ <cmd>` user message
+    and only calls `reloadCurrent` for the active session), adds the cancel notice on cancelled turns or an
+    error block on errors, appends the usage summary block, drains the session queue (leftover messages
+    become further turns of that session — active via `startTurnWith`, background via
+    `startBackgroundTurn`), and calls `maybeOfferTrialRestart()` only for the active session;
+    `cancelAllTurns()` cancels the active turn and all running background runtimes (called after the loop
+    exits on `/quit`, Ctrl+D, EOF, Ctrl+C confirm); `purgeDeletedRuns()` cancels and removes background
+    runtimes whose session ids are no longer in storage (cascade-deleted sessions) and
+    `dropActiveRunForDeleted()` cancels the active turn and resets the active turn fields so a deleted
+    active/cascade-deleted runtime is not saved into `runs`; `cancelTurn()` on Esc/Ctrl+C cancels the
+    active turn only. `app.go` main loop/ticker uses `anyRunning()` for the spinner; `footerLine` prepends
+    `tui.sessions.runningBadge` (`● N running`/`● N в работе`), with a spinner frame when the active turn
+    is idle; `/sessions` picker rows use `sessionPickItem(s)` (`tui.sessions.runningLabel` `● %s` prefix,
+    `tui.sessions.runningDesc` `running`/`выполняется` appended to the description); `submit()` allows
+    only the `/sessions` built-in while `a.running` is true in any state — agent turn, `!` shell command,
+    async update, branch switch, `/session compact` — and the active work keeps running in background
+    after the switch (other built-ins show `tui.fs.busy`; an idle active session with a background turn
+    starts immediately); `deleteSession` cancels/removes the deleted session's background runtime, then
+    calls `purgeDeletedRuns()` for cascade-deleted sessions and `dropActiveRunForDeleted()` before
+    `resetSession` when the active session itself or its parent was deleted (the old runtime is not kept
+    in `runs`; deleting the active running session cancels its turn and resets to an idle new session);
+    `trial_ui.go` `cmdEvolution` switches via `switchToSession`; `tui.go` line mode is unchanged
+    (sequential). i18n keys `tui.sessions.runningBadge`/`runningLabel`/`runningDesc`. Tests
+    `internal/interfaces/tui/parallel_sessions_test.go`: `TestParallelTwoSessionsConcurrent` (A+B gated
+    concurrent turns, switch to B, B starts while A runs in background, background finish does not touch
+    the active screen/status, usage/storage, finished runtime kept in `runs`),
+    `TestParallelStreamingDeltasBackground` (background deltas stay in A's runtime, switching back
+    attaches the live stream and continues it, back-and-forth preserves), `TestParallelBadgeAndSessionsPickerMarkers`
+    (footer `● 1 running`, picker `● ` label + `running` desc, badge disappears at 0, RU `● 1 в работе` /
+    `выполняется`), `TestParallelCancelActiveKeepsBackground` (Ctrl+C/Esc subtests: only active B is
+    cancelled with the cancel notice, A keeps running and finishes), `TestParallelCancelAllTurnsBackgroundMessage`
+    (cancels background A, sets its cancel block, leaves active B untouched), `TestParallelQueueDrainsInBackground`
+    (queued message starts a second background turn for A), `TestParallelQuitCancelsAllFullscreen`
+    (`/quit` idle active cancels background LLM and exits; Ctrl+D cancels active and background LLM calls
+    and exits), `TestParallelSessionsPickerUseAndNewWhileRunning` (picker Use and `/sessions new` keep A
+    running in background), `TestParallelBackgroundErrorMessages` (error event and finish error stay in
+    background runtime), `TestParallelDeletedSessionWhileRunning` (queued turn of a deleted background
+    session fails `PrepareRun` into its runtime), `TestParallelDeleteActiveSessionWhileRunning` (deleting
+    the running active session cancels it and resets to an idle new session), `TestParallelBackgroundAutoTitle`,
+    `TestParallelBackgroundFinishNoTrialOffer`, `TestParallelSwitchOperationsKeepBackgroundRun`
+    (subtests `new`/`clone`/`fork`/`import`/`evolution` keep background A running and preserve its
+    result), `TestParallelSessionsWhileShellRunning` (`/sessions` picker and `/sessions <id>` work during
+    a `!` shell command (`runQueue == nil`), the shell keeps running in background A and its result goes
+    to A's runtime/storage, active B untouched; `/help` stays busy), `TestParallelCascadeDeleteStopsRuns`
+    (deleting a parent cascades to active and background child sessions: both runtimes are removed, turns
+    are cancelled and drained with no leftover events/done, current resets); adapted helpers
+    `fullscreen_test.go` (`newTestFSApp` creates `runs`,
+    `events chan sessionEvent`, `done chan sessionDone`; `awaitTurnDone` unwraps `sd.res`) and
+    `session_cmds_test.go` (`newSessionFSApp` likewise).
   - `restart.go` — smooth-restart plumbing and `ARES_OPEN_SESSION`: `OpenSessionEnv = restart.OpenSessionEnv`;
     package mutex + `pendingRestart`; `RequestRestart(req)`/`ConsumeRestart()` (get-and-clear);
     `buildRestartRequest(exe, sessionID)`/`BuildRestartRequest` (default exe = `os.Executable`, args =
@@ -244,15 +316,18 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     while Rework called from the trial binary sets phase `reworked` and keeps the trial binary (note
     `trial_kept`; Cleanup removes binary/state at the next production TUI start); errors become an error
     block, the dialog is closed and retry is only by restarting ARES (same limitation as line mode).
-    `maybeOfferTrialRestart` (called from `finishTurn` after a turn; skipped when running/dialog/quit) uses
+    `maybeOfferTrialRestart` (called from `finishSessionTurn` only when the completed turn belongs to the
+    active session; skipped when running/dialog/quit) uses
     `takeNewTrialBuild` (not running from trial, phase `built`, non-empty `BuiltAt` after `startedAt`,
     different from `lastOfferedBuiltAt`; remembers the offered `BuiltAt`) → confirm dialog "Trial build
     ready"; Yes restarts into `TrialBinaryPath` with the current session; No/Esc is remembered (same
     `BuiltAt` not re-offered, a newer `BuiltAt` is offered again). App fields
     `startedAt`/`lastOfferedBuiltAt`/`trialPrompted`; `runCommand` case `evolution` → `cmdEvolution`
-    (release: `CreateSession("ARES evolution", rt.Primary)`, `clearTranscript`, current/autoTitle=false,
-    status+block; trial: `lookupPrimarySession` of state `SessionID`, transcript loaded, else error block
-    `tui.evolution.noSession`). Line mode: `lineTrialStartupChoice(..., interactive bool)` (called with
+    (release: `CreateSession("ARES evolution", rt.Primary)`, `switchToSession` clears the transcript and
+    switches with autoTitle=false, status+block — the previous session keeps running in background; trial:
+    `lookupPrimarySession` of state `SessionID`, `switchToSession` attaches live state or loads the
+    transcript, else error block `tui.evolution.noSession`). Line mode: `lineTrialStartupChoice(...,
+    interactive bool)` (called with
     `trialLineInteractiveFn(reader)`; non-interactive/piped stdin → prints `tui.trial.testHint` and returns
     false without consuming input); after welcome/session open/restart env: title + `[1] Accept changes
     [2] Test [3] Send for rework`, `Choice [2]: `, empty/other → test hint; 1/a/accept → `trialAcceptFn` +
@@ -590,7 +665,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `openTreeEntryAction`: "Edit text and switch" for user messages (`SetSessionLeaf(entry.ParentID)`,
     `Editor.Clear` + `InsertString` so the text is sanitized via `sanitizeInput`, send creates a new branch),
     "Switch here" (`SetSessionLeaf`), "Switch and summarize old branch" (`switchBranch` goroutine +
-    `finishBranchSwitch` async like `/session compact`, cancelable, prints the summary note), "Set label…"
+    `finishBranchSwitchFor(sid, active, st, res)` async like `/session compact`, cancelable, appends the
+    summary note to the owning session's blocks and sets the status only for the active session), "Set label…"
     (`inputDialog`, empty clears, `SetEntryLabel`); no session/empty entries messages),
     `/sessions` (`new`/`import`/`<id>`), `/session` (`app.go`; the old `cmdResume`/`onResumePicked`/
     `cmdSelectSession` and the `/use`/`/resume` registry entries are removed; `cmdProjects`/`cmdLogin`/
@@ -671,11 +747,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `tui.shell.usage`; otherwise it pushes history `!<cmd>`, clears, adds a `$ <cmd>` plain block, sets
     `a.running = true`/`runQueue = nil` and a cancelable context, and runs `shellRunnerFor()` in a goroutine
     reporting `turnResult{shell: &shellResult{command, text: formatShellResult(...), failed: err != nil &&
-    trimmed output empty}}` on `a.done`; `finishTurn` dispatches `res.shell` to `finishShell`, which adds the
-    result block (`blockToolResult`, or `blockError` when `failed`) and, when `a.current` exists, appends a
-    user message `"$ "+command+"\n\n"+text` to the session's active branch via `Storage.AddMessage` and
-    `reloadCurrent` (add error shown; a session is never created without one); Esc/Ctrl+C cancel the context
-    via `cancelTurn` (the result still formats as a no-exit-code error). Double-Esc state: `lastIdleEsc`,
+    trimmed output empty}}` on `a.done`; `finishSessionTurn` dispatches `res.shell` to
+    `finishShellFor(sid, active, st, res)`, which adds the result block (`blockToolResult`, or `blockError`
+    when `failed`) and, when the session id is non-empty, appends a user message `"$ "+command+"\n\n"+text`
+    to that session's active branch via `Storage.AddMessage` (add error shown; a session is never created
+    without one) and calls `reloadCurrent` only for the active session; Esc/Ctrl+C cancel the active
+    context via `cancelTurn` (the result still formats as a no-exit-code error; background shells keep
+    running). Double-Esc state: `lastIdleEsc`,
     `nowFn`/`now()` (test clock; defaults to `time.Now`) and `doubleEscWindow = 500ms`; `case term.KeyEsc`:
     popup visible → `sg.Reset()` + clear timestamp; `a.running` → clear timestamp + `cancelTurn()`; editor
     non-empty → clear timestamp and no-op; idle/empty → a second Esc with `now.Sub(lastIdleEsc) <=
@@ -1837,10 +1915,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   iteration while `pendingUpdate != nil && dlg == nil`); confirm dialog `tui.update.title`/
   `tui.update.available`, default No → `MarkSkipped` + `tui.update.declined`; Yes → `startUpdate`: sets
   `running`, `status = tui.update.downloading`, 5 min timeout context stored in `a.cancel`, goroutine
-  `updater.Install(ctx, u, nil, a.updateReplace)` → `done` channel `turnResult{update: ...}`, Esc/Ctrl+C →
-  `cancelTurn()`; `finishTurn` dispatches to `finishUpdate`: when `a.cancelled` and the error is a cancel
-  (`context.Canceled` / cancel text) it adds a plain block `tui.status.turnCancelled` (no error block), real
-  errors → error block `tui.update.failed`, success → plain block + status `tui.update.done`.
+  `updater.Install(ctx, u, nil, a.updateReplace)` → `done` channel
+  `sessionDone{sid, turnResult{update: ...}}`, Esc/Ctrl+C → `cancelTurn()`; `finishSessionTurn` dispatches
+  to `finishUpdateFor(active, cancelled, st, res)`: when `cancelled` and the error is a cancel
+  (`context.Canceled` / cancel text) it adds a plain block `tui.status.turnCancelled` (no error block),
+  real errors → error block `tui.update.failed`, success → plain block `tui.update.done`; only the active
+  session also updates `a.status`.
   `Options.UpdateReplace` is the test hook for replacing the binary. Line mode (`runLine(...,
   updateReplace)`): `checkStartupUpdate` runs after the welcome output and BEFORE the `--resume` session list
   block; interactive stdin → `tui.update.available` + ` [y/N] ` prompt read from the same bufio reader
@@ -1919,9 +1999,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (sessions for `/sessions <id>` and notes for `/knowledge` as `ArgItem` labels/descriptions, otherwise the command
     usage line), 6-line-max multiline editor
     (1..6 rows, inner scroll, horizontal shift, inverse cursor, visible height additionally capped by the
-    terminal: `SetMaxRows(clamp(h−6, 1, 6))`), footer with key hints/command description and the last action
-    status, spinner line while a turn runs. The terminal size is cached and polled at most every 400 ms
-    (`term.Size` is a fork+exec of `stty` on Unix); when idle the ticker redraws only on a real resize.
+    terminal: `SetMaxRows(clamp(h−6, 1, 6))`), footer with key hints/command description, queue mode label,
+    the `● N running`/`● N в работе` badge (`tui.sessions.runningBadge`, spinner frame when the active
+    session is idle and a background session runs) and the last action status, spinner line while a turn
+    runs. The terminal size is cached and polled at most every 400 ms (`term.Size` is a fork+exec of
+    `stty` on Unix); while any session runs (`anyRunning()`) the ticker advances the spinner and redraws,
+    otherwise it redraws only on a real resize.
   - Fullscreen keys: Enter send · Shift+Enter newline (Ctrl+J newline in terminals without enhanced key
     reporting, and legacy LF arrives as Ctrl+J; Alt+Enter is ignored — on Windows it opens the fullscreen
     terminal) · Ctrl+Enter (kitty CSI u `13;5u` or xterm modifyOtherKeys `27;5;13~`) toggles the submission
@@ -1958,14 +2041,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `startTurnWith` calls `ensureSession()` before `PrepareRun`, so `/session` (all subcommands), `/sessions
     <id>`, `/tree`, `/project` and `/workspace` work before the first message;
     `resetSession()` (`/sessions new` / the picker's `＋ New session…` row, after the fullscreen confirm)
-    clears `current`/`autoTitle`, calls
-    `clearTranscript()` (blocks, cached lines, stream index, scroll), `ensureSession()` and prints
-    `tui.session.newInfo`; `clearTranscript` + `loadSessionTranscript(sessionID)` rebuild the fullscreen
-    transcript from `Storage.GetMessages` (user/assistant/tool blocks, empty content skipped) on `useSession`
-    (`/sessions <id>`, `/sessions` picker → Use session), `/session fork`, `/session clone`, `/sessions
-    import` (all set
-    `autoTitle = false`; fork/clone switch before reloading; the next message goes to the new active
-    session); `/session name` clears `autoTitle` in both `menu.go` (fullscreen, `AddSessionInfo`) and
+    calls `detachActiveRun()` (the previous session keeps running in background, see `parallel.go`), clears
+    `current`/`autoTitle`, calls `clearTranscript()` (blocks, cached lines, stream index, scroll),
+    `ensureSession()` and prints `tui.session.newInfo`; session switches (`useSession` for `/sessions <id>`
+    and the `/sessions` picker → Use session, `openSessionByID`, `/session fork`, `/session clone`,
+    `/sessions import`, `/evolution`) go through `switchToSession(found, false)`: a saved background
+    runtime is re-attached live, otherwise `clearTranscript` + `loadSessionTranscript(sessionID)` rebuild
+    the fullscreen transcript from `Storage.GetMessages` (user/assistant/tool blocks, empty content
+    skipped) (all set `autoTitle = false`; the next message goes to the new active session); `/session name` clears `autoTitle` in both `menu.go` (fullscreen, `AddSessionInfo`) and
     `tui.go` (line
     mode), as do explicit switches; in `startTurnWith`, when `autoTitle` is true and the session had no task
     yet, the auto-created session is renamed to the first task title (`RenameSession`, `autoTitle = false`
@@ -2023,13 +2106,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   - Input while a turn runs (fullscreen): input is not blocked once the agent turn starts (`runQueue` — an
     `agent.MessageQueue` — is non-nil; during `/session compact` the turn has no queue and submit shows the
     busy status). `queue` mode (default) appends the text to `pendingQueue` (user block shown immediately) and
-    `finishTurn` starts the next queued message as the next turn automatically (also after cancel, unless
-    quitting); `steer` mode calls `runQueue.Steer(text)`. Built-in slash commands (`/quit`, `/sessions`,
-    `/session`, etc.) typed while a turn is running are not queued/steered as text: submit sets the busy
-    status (`tui.fs.busy`) and leaves the input in the editor; prompt templates and ordinary text are queued
-    or steered. On turn end `runQueue.Drain()` (steering then
-    follow-up, FIFO) returns unprocessed messages into `pendingQueue` (their user blocks are not duplicated —
-    `hasUserBlock`) so nothing is lost. The footer shows the localized mode label (`tui.queue.modeQueue` /
+    `finishSessionTurn` starts the next queued message as the next turn automatically (also after cancel,
+    unless quitting; for a background session via `startBackgroundTurn`); an idle active session with a
+    background turn running starts the new turn immediately (parallel); `steer` mode calls
+    `runQueue.Steer(text)`. Built-in slash commands (`/quit`, `/session`, etc.) typed while a turn is
+    running are not queued/steered as text: submit sets the busy status (`tui.fs.busy`) and leaves the
+    input in the editor; `/sessions` (picker or bare id) is allowed and the running turn continues in the
+    background; prompt templates and ordinary text are queued or steered. On turn end `runQueue.Drain()`
+    (steering then follow-up, FIFO) returns unprocessed messages into `pendingQueue` (their user blocks are
+    not duplicated — `hasUserBlock`) so nothing is lost. The footer shows the localized mode label (`tui.queue.modeQueue` /
     `tui.queue.modeSteer`), queued count (`tui.queue.queued`) and the last status (`tui.queue.sentSteer`).
   - Dialog keys: select — printable runes filter (fuzzy over label/description, case-insensitive), Backspace,
     Ctrl+U clear filter, Up/Down, PgUp/PgDn, Home/End, Enter select (empty list → nothing), Esc cancel;
