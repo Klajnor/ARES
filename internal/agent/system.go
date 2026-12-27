@@ -907,6 +907,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	}
 	result, err := RunAgent(ctx, RunAgentOptions{
 		Role:            role,
+		Lang:            s.Config.Lang,
 		LLM:             llmClient,
 		Registry:        registry,
 		Ctx:             runCtx,

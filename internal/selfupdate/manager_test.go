@@ -31,7 +31,7 @@ func initRepo(t *testing.T) string {
 		t.Skip("git не найден в PATH")
 	}
 	dir := t.TempDir()
-	runGit(t, dir, "init")
+	runGit(t, dir, "init", "-b", "main")
 	runGit(t, dir, "config", "user.name", "ARES Test")
 	runGit(t, dir, "config", "user.email", "ares-test@localhost")
 	runGit(t, dir, "config", "core.autocrlf", "false")
@@ -88,6 +88,14 @@ func TestManagerCommitLogDiffReset(t *testing.T) {
 		t.Fatalf("Log на пустом репо = %q, %v", logOut, err)
 	}
 
+	// прямой коммит в main запрещён (enforced in code)
+	if _, err := m.Commit(ctx, "initial commit"); err == nil || !strings.Contains(err.Error(), "запрещён") {
+		t.Fatalf("Commit в main должен быть запрещён: %v", err)
+	}
+	if _, err := m.Commit(ctx, "   "); err == nil {
+		t.Error("пустое сообщение коммита должно быть ошибкой")
+	}
+	runGit(t, dir, "checkout", "-b", "evolution/test")
 	out, err := m.Commit(ctx, "initial commit")
 	if err != nil {
 		t.Fatalf("Commit: %v", err)
@@ -101,9 +109,6 @@ func TestManagerCommitLogDiffReset(t *testing.T) {
 	}
 	if again, err := m.Commit(ctx, "nothing"); err != nil || !strings.Contains(again, "Нечего коммитить") {
 		t.Fatalf("повторный Commit = %q, %v", again, err)
-	}
-	if _, err := m.Commit(ctx, "   "); err == nil {
-		t.Error("пустое сообщение коммита должно быть ошибкой")
 	}
 
 	// изменения: tracked + untracked

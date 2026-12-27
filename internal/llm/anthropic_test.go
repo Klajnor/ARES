@@ -513,6 +513,91 @@ data: {"type":"error","error":{"type":"overloaded_error","message":"overloaded m
 	}
 }
 
+func TestAnthropicToolCallTruncatedArgsNotReplacedWithEmptyObject(t *testing.T) {
+	payload := `event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_trunc","name":"self_reset","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\": \"x\", \"content\": \"abc"}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer srv.Close()
+	client := newAnthropicClient(srv.URL)
+	client.HTTPClient = srv.Client()
+	resp, err := client.ChatStream(context.Background(), nil, ChatOptions{}, nil)
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	if resp.FinishReason != "max_tokens" {
+		t.Errorf("FinishReason = %q, want max_tokens", resp.FinishReason)
+	}
+	if len(resp.Message.ToolCalls) != 1 {
+		t.Fatalf("tool_calls = %+v", resp.Message.ToolCalls)
+	}
+	args := resp.Message.ToolCalls[0].Function.Arguments
+	if args == "{}" {
+		t.Fatal("обрезанный partial_json подменён на {} — тул может исполниться с пустыми аргументами")
+	}
+	if args != `{"path": "x", "content": "abc` {
+		t.Errorf("Arguments = %q, want raw truncated JSON", args)
+	}
+	if json.Valid([]byte(args)) {
+		t.Errorf("ожидался невалидный JSON, got %q", args)
+	}
+}
+
+func TestAnthropicToolCallEmptyInputAndValidCompact(t *testing.T) {
+	payload := `event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_zero","name":"self_reset","input":{}}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: content_block_start
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_compact","name":"self_list","input":{}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{ \"a\" : 1 }"}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer srv.Close()
+	client := newAnthropicClient(srv.URL)
+	client.HTTPClient = srv.Client()
+	resp, err := client.ChatStream(context.Background(), nil, ChatOptions{}, nil)
+	if err != nil {
+		t.Fatalf("ChatStream: %v", err)
+	}
+	if len(resp.Message.ToolCalls) != 2 {
+		t.Fatalf("tool_calls = %+v", resp.Message.ToolCalls)
+	}
+	if got := resp.Message.ToolCalls[0].Function.Arguments; got != "{}" {
+		t.Errorf("zero-arg Arguments = %q, want {}", got)
+	}
+	if got := resp.Message.ToolCalls[1].Function.Arguments; got != `{"a":1}` {
+		t.Errorf("valid Arguments = %q, want compact {\"a\":1}", got)
+	}
+}
+
 func TestAnthropicChatStreamDeltaWithoutBlockStart(t *testing.T) {
 	payload := `event: content_block_delta
 data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"без старта"}}

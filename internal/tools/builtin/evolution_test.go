@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -262,6 +263,234 @@ func TestSelfMergeRedChecksRefuseAndKeepMain(t *testing.T) {
 	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "main" {
 		t.Errorf("после красных проверок должны вернуться на исходную ветку main, а не %q", cur)
 	}
+	if status := runGitCmd(t, dir, "status", "--porcelain"); status != "" {
+		t.Errorf("дерево осталось грязным после отката: %q", status)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".git", "MERGE_HEAD")); statErr == nil {
+		t.Error("остался MERGE_HEAD после отката проверок")
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "main_test.go")); strings.Contains(string(data), "boom-red") {
+		t.Error("изменение из невлитой ветки попало в main")
+	}
+}
+
+// Семантический конфликт: каждая ветка по отдельности зелёная, но смерженное дерево — красное.
+func TestSelfMergeChecksOnMergedTreeRejectSemanticConflict(t *testing.T) {
+	stubProjectChecks(t, func(_ context.Context, rootDir string) (bool, string, error) {
+		_, errA := os.Stat(filepath.Join(rootDir, "feature-a.txt"))
+		_, errB := os.Stat(filepath.Join(rootDir, "feature-b.txt"))
+		if errA == nil && errB == nil {
+			return false, "РЕЗУЛЬТАТ: ПРОВЕРКИ НЕ ПРОЙДЕНЫ\n\n[merge: FAIL]\nоба файла одновременно", nil
+		}
+		return true, "РЕЗУЛЬТАТ: ВСЁ ЗЕЛЁНОЕ", nil
+	})
+	dir := newGoRepo(t, "main")
+	bare := newBareRepo(t)
+	tctx := defaultCtx(dir)
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+
+	runGitCmd(t, dir, "checkout", "-b", "evolution/semantic")
+	writeTestFile(t, filepath.Join(dir, "feature-a.txt"), "a\n")
+	commitAll(t, dir, "add feature a")
+	runGitCmd(t, dir, "checkout", "main")
+	writeTestFile(t, filepath.Join(dir, "feature-b.txt"), "b\n")
+	commitAll(t, dir, "add feature b")
+	mainBefore := runGitCmd(t, dir, "rev-parse", "main")
+
+	_, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/semantic", "push_target": bare}, tctx)
+	if err == nil {
+		t.Fatal("мердж с красным смерженным деревом должен быть отклонён")
+	}
+	if !strings.Contains(err.Error(), "не пройдены") || !strings.Contains(err.Error(), "оба файла одновременно") {
+		t.Errorf("ошибка без отчёта проверок: %v", err)
+	}
+	if head := runGitCmd(t, dir, "rev-parse", "main"); head != mainBefore {
+		t.Errorf("main получил merge-коммит: %s -> %s", mainBefore, head)
+	}
+	if status := runGitCmd(t, dir, "status", "--porcelain"); status != "" {
+		t.Errorf("дерево не чистое после отката: %q", status)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".git", "MERGE_HEAD")); statErr == nil {
+		t.Error("остался MERGE_HEAD после отката")
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "feature-a.txt")); statErr == nil {
+		t.Error("feature-a.txt попал в main")
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "feature-b.txt")); statErr != nil {
+		t.Error("feature-b.txt пропал из main")
+	}
+	// push не выполнялся: в bare нет main
+	cmd := exec.Command("git", "--git-dir", bare, "rev-parse", "--verify", "--quiet", "refs/heads/main")
+	if out, cmdErr := cmd.CombinedOutput(); cmdErr == nil {
+		t.Errorf("push выполнился несмотря на красные проверки: refs/heads/main = %q", strings.TrimSpace(string(out)))
+	}
+}
+
+// Если проверки поменяли tracked-файл, merge --abort не сработает — откат через reset --hard HEAD.
+func TestSelfMergeChecksModifyTrackedFileRollsBack(t *testing.T) {
+	stubProjectChecks(t, func(_ context.Context, rootDir string) (bool, string, error) {
+		if err := os.WriteFile(filepath.Join(rootDir, "main.go"), []byte("package main\n\n// изменено проверкой\n"), 0o644); err != nil {
+			return false, err.Error(), err
+		}
+		return false, "РЕЗУЛЬТАТ: ПРОВЕРКИ НЕ ПРОЙДЕНЫ\n\n[check: FAIL]", nil
+	})
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+
+	runGitCmd(t, dir, "checkout", "-b", "evolution/check-mutates")
+	writeTestFile(t, filepath.Join(dir, "f.txt"), "f\n")
+	commitAll(t, dir, "add f")
+	runGitCmd(t, dir, "checkout", "main")
+	mainBefore := runGitCmd(t, dir, "rev-parse", "main")
+
+	if _, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/check-mutates"}, tctx); err == nil {
+		t.Fatal("мердж должен быть отклонён")
+	}
+	if head := runGitCmd(t, dir, "rev-parse", "main"); head != mainBefore {
+		t.Errorf("main изменился: %s -> %s", mainBefore, head)
+	}
+	if status := runGitCmd(t, dir, "status", "--porcelain"); status != "" {
+		t.Errorf("дерево не чистое после отката: %q", status)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "main.go")); strings.Contains(string(data), "изменено проверкой") {
+		t.Errorf("изменение tracked-файла не откатано: %q", data)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".git", "MERGE_HEAD")); statErr == nil {
+		t.Error("остался MERGE_HEAD после отката")
+	}
+}
+
+// При красных проверках self_merge возвращает исходную ветку, даже если это не main.
+func TestSelfMergeRestoresOriginalBranchOnRedChecks(t *testing.T) {
+	stubProjectChecks(t, func(context.Context, string) (bool, string, error) {
+		return false, "РЕЗУЛЬТАТ: ПРОВЕРКИ НЕ ПРОЙДЕНЫ\n\n[test: FAIL]", nil
+	})
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+
+	runGitCmd(t, dir, "checkout", "-b", "evolution/feature")
+	writeTestFile(t, filepath.Join(dir, "feature.txt"), "f\n")
+	commitAll(t, dir, "feature")
+	runGitCmd(t, dir, "checkout", "main")
+	runGitCmd(t, dir, "checkout", "-b", "evolution/other")
+	writeTestFile(t, filepath.Join(dir, "other.txt"), "o\n")
+	commitAll(t, dir, "other")
+	mainBefore := runGitCmd(t, dir, "rev-parse", "main")
+
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "evolution/other" {
+		t.Fatalf("подготовка: текущая ветка = %q, want evolution/other", cur)
+	}
+	if _, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/feature", "into": "main"}, tctx); err == nil {
+		t.Fatal("мердж с красными проверками должен быть отклонён")
+	}
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "evolution/other" {
+		t.Errorf("после отката текущая ветка = %q, want evolution/other", cur)
+	}
+	if head := runGitCmd(t, dir, "rev-parse", "main"); head != mainBefore {
+		t.Errorf("main изменился: %s -> %s", mainBefore, head)
+	}
+	if status := runGitCmd(t, dir, "status", "--porcelain"); status != "" {
+		t.Errorf("дерево не чистое после отката: %q", status)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".git", "MERGE_HEAD")); statErr == nil {
+		t.Error("остался MERGE_HEAD после отката")
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "feature.txt")); statErr == nil {
+		t.Error("feature.txt из невлитой ветки попал в рабочее дерево")
+	}
+}
+
+// Ошибка git commit (падающий pre-commit хук) откатывает merge и не пушит.
+func TestSelfMergeCommitFailureAborts(t *testing.T) {
+	stubProjectChecks(t, nil)
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+
+	runGitCmd(t, dir, "checkout", "-b", "evolution/commitfail")
+	writeTestFile(t, filepath.Join(dir, "cf.txt"), "cf\n")
+	commitAll(t, dir, "add cf")
+	runGitCmd(t, dir, "checkout", "main")
+	mainBefore := runGitCmd(t, dir, "rev-parse", "main")
+
+	hooksDir := filepath.Join(t.TempDir(), "hooks")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hook := filepath.Join(hooksDir, "pre-commit")
+	// LF-окончания и shebang: git для Windows запускает хук через bundled sh.
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, dir, "config", "core.hooksPath", hooksDir)
+
+	_, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/commitfail"}, tctx)
+	if err == nil {
+		t.Fatal("падение git commit должно вернуть ошибку self_merge")
+	}
+	if !strings.Contains(err.Error(), "merge-коммит") {
+		t.Errorf("ошибка без упоминания merge-коммита: %v", err)
+	}
+	if head := runGitCmd(t, dir, "rev-parse", "main"); head != mainBefore {
+		t.Errorf("main получил merge-коммит несмотря на падение commit: %s -> %s", mainBefore, head)
+	}
+	if status := runGitCmd(t, dir, "status", "--porcelain"); status != "" {
+		t.Errorf("дерево не чистое после отката: %q", status)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".git", "MERGE_HEAD")); statErr == nil {
+		t.Error("остался MERGE_HEAD после отката")
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "cf.txt")); statErr == nil {
+		t.Error("cf.txt из невлитой ветки попал в рабочее дерево")
+	}
+}
+
+// Ветка уже влита: пустой merge-коммит не создаётся, проверки повторно не запускаются.
+func TestSelfMergeAlreadyMergedNoEmptyCommit(t *testing.T) {
+	checkCalls := 0
+	stubProjectChecks(t, func(context.Context, string) (bool, string, error) {
+		checkCalls++
+		return true, "РЕЗУЛЬТАТ: ВСЁ ЗЕЛЁНОЕ", nil
+	})
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	ctx := context.Background()
+	runGitCmd(t, dir, "branch", "evolution/already")
+	mainBefore := runGitCmd(t, dir, "rev-parse", "main")
+
+	out, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/already"}, tctx)
+	if err != nil {
+		t.Fatalf("self_merge already merged: %v", err)
+	}
+	if !strings.Contains(out, "Уже влито") {
+		t.Errorf("вывод = %q", out)
+	}
+	if head := runGitCmd(t, dir, "rev-parse", "main"); head != mainBefore {
+		t.Errorf("main изменился: %s -> %s", mainBefore, head)
+	}
+	if checkCalls != 0 {
+		t.Errorf("проверки запускались %d раз, want 0", checkCalls)
+	}
+
+	// Ошибка push для уже влитой ветки не содержит пустого хеша коммита.
+	notRepo := t.TempDir()
+	_, err = mergeTool.Execute(context.Background(), map[string]any{"branch": "evolution/already", "push_target": notRepo}, tctx)
+	if err == nil {
+		t.Fatal("ожидалась ошибка push")
+	}
+	if !strings.Contains(err.Error(), "уже влита") || strings.Contains(err.Error(), "коммит )") {
+		t.Errorf("сообщение об ошибке push для уже влитой ветки = %v", err)
+	}
+	if checkCalls != 0 {
+		t.Errorf("проверки запускались %d раз после already merged, want 0", checkCalls)
+	}
 }
 
 func TestSelfMergeConflictAborts(t *testing.T) {
@@ -384,6 +613,8 @@ func TestSelfMergeInvalidatesBuildinfoCache(t *testing.T) {
 	}
 
 	// self_commit тоже двигает HEAD — кэш должен сброситься и здесь.
+	// Коммит в main запрещён, поэтому уходим на ветку эволюции.
+	runGitCmd(t, dir, "checkout", "-b", "evolution/cache-commit")
 	writeTestFile(t, filepath.Join(dir, "committed.txt"), "c\n")
 	commitTool := findTool(t, SelfTools(), "self_commit")
 	if _, err := commitTool.Execute(ctx, map[string]any{"message": "cache commit"}, tctx); err != nil {

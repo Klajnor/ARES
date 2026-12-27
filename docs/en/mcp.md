@@ -80,7 +80,8 @@ with JSON-RPC error `-32601` (method not supported); server notifications are ig
   `[resource <uri> <mime>]` (empty parts omitted), any other type → `[<type>]` (`[unknown]` when empty).
 - `isError: true` becomes a tool error with the joined text (an empty one becomes `tool returned an error`).
 - Empty output becomes `(no output)`.
-- The result is redacted (`AI_API_KEY`, `ARES_*_API_KEY`, …) and truncated to 16000 characters.
+- The result is redacted (`*_API_KEY`, `*_TOKEN`, … and registered secrets, including secret `env` values
+  from `mcp.json` whose keys contain `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`) and truncated to 16000 characters.
 - A JSON-RPC error response becomes an error `mcp <server>: <message>`; a timeout becomes
   `mcp <server>: timeout calling <tool>`; a closed connection becomes
   `mcp <server>: connection closed[: <stderr excerpt>]`: the server's stderr is captured up to 4 KB, the full

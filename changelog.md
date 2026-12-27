@@ -5,6 +5,78 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — Безопасность эволюции: секреты, ошибки shell/self_*, проверки merge и защита от усечённых tool calls
+## 2026-12-27 — Evolution safety: secrets, shell/self_* errors, merge checks and truncated tool-call protection
+
+### Русский
+- **Секреты**: `security.Redact` маскирует любые env-значения `*_API_KEY` (от 4 символов) и `*_TOKEN` (от
+  12 символов и с ASCII-буквой; числовые вроде `BUILD_TOKEN=20261227` не маскируются, сортировка по
+  убыванию длины и дедупликация сохранены). Ключи из `KeyEnv` (ветки `p.KeyEnv` в `app.go`), из
+  `api_key_env`/резолва роли (`roles.go`) и секретные значения `env` из `mcp.json` (ключи, содержащие
+  `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`) регистрируются через `security.RegisterSecret`; значения
+  короче 4 символов `RegisterSecret` игнорирует. `shell_exec` (успех и ошибка), `self_log` и `self_diff`
+  очищаются `security.Redact(security.MaskURLs(...))`.
+- **`shell_exec`**: ненулевой код выхода и таймаут теперь возвращаются как ошибка инструмента
+  (`Error: exit code: ...`, `isError: true`) с тем же текстом кода/вывода для модели; успех — прежний
+  `return s, nil`. TUI `!`-команды не затронуты.
+- **`self_checks`/`self_merge` fail-fast и проверки смерженного дерева**: проверки идут последовательно
+  build → vet → test и останавливаются на первом упавшем (отчёт только по выполненным шагам). `self_merge`
+  переключается на `into`, делает `merge --no-ff --no-commit`, запускает `projectChecks` на смерженном
+  дереве до merge-коммита и до push; при конфликте, ошибке или красных проверках откатывает мердж
+  (`merge --abort`, запасной `reset --hard HEAD`), возвращает исходную ветку и ничего не пушит.
+  Уже влитая ветка (`Already up to date`) не создаёт пустой коммит и не гоняет проверки.
+- **`self_commit` и `.gitignore`**: `Manager.Commit` запрещает прямой коммит в `main`/`master` (detached
+  HEAD не блокируется); `.gitignore` дополнен `.env.*` и `agents.json`.
+- **Параллелизм инструментов**: read-only `self_list`/`self_read`/`self_log`/`self_diff` больше не
+  `ExecutionMode: "sequential"`; `knowledge_write` стал sequential (остальные `knowledge_*` параллельны).
+- **Усечённые tool calls (`length`/`max_tokens`)**: такие вызовы больше не исполняются — модель получает
+  парные failed-результаты `role:"tool"` (`Error: tool call not executed: ...`) и события
+  `tool_start`/`tool_result`, цикл продолжает следующий шаг; три таких ответа подряд испускают `error`
+  (`agent.lengthToolLoop`, en/ru) и останавливают запуск с ошибкой. В Anthropic невалидный
+  `partial_json` (обрезанный `max_tokens`) сохраняется как есть, а не подменяется на `{}`; пустой/null
+  input по-прежнему даёт `{}`, валидный JSON — компактный вид.
+- **TUI-тесты**: `TestTreeDialogMonoSelectedMarker` изолирован от внешнего `NO_COLOR`.
+- **`AGENTS.md`**: сокращён под бюджет 32 КиБ без потери инвариантов и синхронизирован с изменениями.
+- **Docs/тесты**: `readme.md`, `docs/{ru,en}/{config,evolution,mcp}.md`, `docs/en/{agent,architecture,testing}.md`,
+  `integrations/README.md`; тесты `internal/security`, `internal/llm`, `internal/agent/retry_test.go`,
+  `internal/selfupdate`, `internal/tools/builtin/{shell,self,evolution}_test.go`, `internal/app/keyenv_test.go`,
+  `internal/roles/roles_test.go`, `internal/mcp/mcp_test.go`, `internal/interfaces/tui/treedlg_test.go`.
+
+### English
+- **Secrets**: `security.Redact` masks any `*_API_KEY` env value (≥ 4 chars) and `*_TOKEN` env value (≥ 12
+  chars with an ASCII letter; numeric values like `BUILD_TOKEN=20261227` stay unmasked; longest-first sorting
+  and dedup kept). Keys from `KeyEnv` (both `p.KeyEnv` branches in `app.go`), `api_key_env`/role resolution
+  (`roles.go`) and secret `env` values from `mcp.json` (keys containing `API_KEY`, `TOKEN`, `SECRET`,
+  `PASSWORD`) are registered via `security.RegisterSecret`; values shorter than 4 chars are ignored.
+  `shell_exec` (success and error), `self_log` and `self_diff` pass through
+  `security.Redact(security.MaskURLs(...))`.
+- **`shell_exec`**: a non-zero exit code or timeout is now a tool error (`Error: exit code: ...`,
+  `isError: true`) with the same code/output text for the model; success is unchanged. TUI `!` commands are
+  unaffected.
+- **`self_checks`/`self_merge` fail-fast and merged-tree checks**: checks run sequentially build → vet →
+  test and stop at the first failed step (report covers only executed steps). `self_merge` switches to
+  `into`, runs `merge --no-ff --no-commit`, runs `projectChecks` on the merged tree before the merge commit
+  and before any push; on conflict, error or red checks it aborts (`merge --abort`, fallback
+  `reset --hard HEAD`), restores the original branch and pushes nothing. An already merged branch
+  (`Already up to date`) creates no empty commit and runs no checks.
+- **`self_commit` and `.gitignore`**: `Manager.Commit` refuses direct commits on `main`/`master` (detached
+  HEAD is not blocked); `.gitignore` now includes `.env.*` and `agents.json`.
+- **Tool parallelism**: read-only `self_list`/`self_read`/`self_log`/`self_diff` are no longer
+  `ExecutionMode: "sequential"`; `knowledge_write` became sequential (other `knowledge_*` stay parallel).
+- **Truncated tool calls (`length`/`max_tokens`)**: such calls are no longer executed — the model gets
+  paired failed `role:"tool"` results (`Error: tool call not executed: ...`) and `tool_start`/`tool_result`
+  events, and the loop continues; three such responses in a row emit `error` (`agent.lengthToolLoop`,
+  en/ru) and stop the run with an error. In Anthropic invalid `partial_json` (cut by `max_tokens`) is kept
+  raw instead of being replaced with `{}`; empty/null input still yields `{}`, valid JSON is compacted.
+- **TUI tests**: `TestTreeDialogMonoSelectedMarker` is isolated from an external `NO_COLOR`.
+- **`AGENTS.md`**: trimmed under the 32 KiB budget without losing invariants and synced with the changes.
+- **Docs/tests**: `readme.md`, `docs/{ru,en}/{config,evolution,mcp}.md`, `docs/en/{agent,architecture,testing}.md`,
+  `integrations/README.md`; tests in `internal/security`, `internal/llm`, `internal/agent/retry_test.go`,
+  `internal/selfupdate`, `internal/tools/builtin/{shell,self,evolution}_test.go`, `internal/app/keyenv_test.go`,
+  `internal/roles/roles_test.go`, `internal/mcp/mcp_test.go`, `internal/interfaces/tui/treedlg_test.go`.
+
+---
+
 ## 2026-12-27 — Окно контекста из справочника моделей и провайдер в строках «провайдер/модель»
 ## 2026-12-27 — Model context window from the model catalog and provider names in "provider/model" strings
 

@@ -29,9 +29,10 @@ func formatNote(note knowledge.Note) string {
 func KnowledgeTools() []tools.Tool {
 	return []tools.Tool{
 		{
-			Name:        "knowledge_write",
-			Description: `Создать или обновить долговременную заметку в общем хранилище знаний (переносится между машинами). Без id id генерируется из title.`,
-			Parameters:  []byte(`{"type":"object","properties":{"id":{"type":"string","description":"Идентификатор заметки (a-z, 0-9, -, _). Если существует — обновляется."},"title":{"type":"string","description":"Заголовок заметки"},"content":{"type":"string","description":"Текст заметки (markdown)"},"tags":{"type":"array","items":{"type":"string"},"description":"Теги"}},"required":["title","content"]}`),
+			Name:          "knowledge_write",
+			Description:   `Создать или обновить долговременную заметку в общем хранилище знаний (переносится между машинами). Без id id генерируется из title.`,
+			ExecutionMode: "sequential",
+			Parameters:    []byte(`{"type":"object","properties":{"id":{"type":"string","description":"Идентификатор заметки (a-z, 0-9, -, _). Если существует — обновляется."},"title":{"type":"string","description":"Заголовок заметки"},"content":{"type":"string","description":"Текст заметки (markdown)"},"tags":{"type":"array","items":{"type":"string"},"description":"Теги"}},"required":["title","content"]}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				title, _ := tools.StringArg(args, "title")
 				content, _ := tools.StringArg(args, "content")

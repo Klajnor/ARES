@@ -59,14 +59,19 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   moves to the next step (the partial reply is already stored in the history). Recovery runs at most once per
   run; its failure falls back to the normal error/finish, and an empty returned history keeps the current
   messages. Honest
-  limitation: detection is string-heuristic based; `length` with tool calls is not recovered (no synthetic
-  failed tool results are created) — normal `tool_calls` handling runs.
+  limitation: detection is string-heuristic based. A `length`/`max_tokens` finish with tool calls is not
+  recovered via `RecoverOverflow`; because the response may be cut mid-arguments, its tool calls are NOT
+  executed: each call gets `tool_start`/`tool_result` events and a paired `role:"tool"` failed result
+  (`Error: tool call not executed: model response hit the length/max_tokens output limit ...`) and the loop
+  continues to the next step. Three consecutive such truncated tool-call responses emit an `error` event
+  (`agent.lengthToolLoop`) and stop the run with an error after recording the paired tool results.
 - **Tool execution**: independent tool calls from one assistant response run in parallel by default
   (`tool_result` events arrive in completion order, while history messages keep the assistant's source
   order); the global mode is `ARES_TOOL_EXECUTION` (`parallel` default | `sequential`) and the per-tool
   mode is `ExecutionMode: "sequential"` (any sequential tool in the batch makes the whole batch sequential;
-  all `self_*` git/self-update/trial/`self_config` tools are sequential, as are `go_sdk`, `evolution_setup`,
-  `delegate` and `ask_user`). Tool-call hooks are available to embedders via
+  mutating `self_*` tools (`self_write/checks/commit/reset/branch/push/merge/trial`, `self_config`), `go_sdk`,
+  `evolution_setup`, `delegate`, `ask_user` and `knowledge_write` are sequential; read-only
+  `self_list/read/log/diff` and the other `knowledge_*` tools stay parallel). Tool-call hooks are available to embedders via
   `AgentSystemOptions`: `BeforeToolCall` (can block a call with `Blocked: <reason>` and hint termination)
   and `AfterToolCall` (can rewrite the result and hint termination; in parallel mode it may be called
   concurrently and must be goroutine-safe; its `isError` is a heuristic from an `Error: ` result prefix and
@@ -118,7 +123,9 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   directory), tools `knowledge_write/read/search/list`.
 
 - **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
-  `task_set_projects`/`task_set_status`, `shell_exec`, `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
+  `task_set_projects`/`task_set_status`, `shell_exec` (output truncated and `Redact`+`MaskURLs` sanitized;
+  a non-zero exit code or timeout is a tool error — `Error: exit code: ...`, `isError: true`, with the same
+  code/output text for the model), `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
   `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`, `ask_user`
   (`{question}` — primary agents only: `orchestrator_smart`, `orchestrator`, `build`, `plan`; sequential;
   asks the interactive user in the fullscreen TUI and returns the trimmed answer as the tool result; in
@@ -198,8 +205,10 @@ with the effective value).
   preset `KeyEnv` → the inherited global key; when an explicit global `AI_API_KEY`/`ARES_API_KEY` is set,
   the role inherits it unless the role sets its own explicit key env (`ARES_<ROLE>_API_KEY`/`api_key_env`).
   Stored keys are used at runtime for requests only — they are not copied into the process environment or
-  into `settings` rows; decrypted stored keys are registered with `security.RegisterSecret`, so
-  `security.Redact`/`RedactAny` mask them like env keys. Legacy migration, `ares setup`, the TUI provider
+  into `settings` rows; decrypted stored keys, keys resolved from `KeyEnv`/`api_key_env` and secret values
+  from `mcp.json` `env` (keys containing `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`) are registered with
+  `security.RegisterSecret`, so `security.Redact`/`RedactAny` mask them (as well as env `*_API_KEY` values and
+  `*_TOKEN` values of at least 12 chars with a letter). Legacy migration, `ares setup`, the TUI provider
   connection wizard (using its finally edited provider/base URL), web `api_key` and the `/model` key prompt
   store keys under the matched preset id or `custom`; `custom`-bucket keys ARE resolved at runtime for
   custom/unmatched endpoints. A decrypt failure (localized with the resolver's `ARES_LANG`) is an error from

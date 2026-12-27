@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"ares/internal/security"
 	"ares/internal/tools"
 )
 
@@ -386,6 +387,24 @@ func TestConnectAndToolList(t *testing.T) {
 	}
 	if schema.Type != "object" || schema.Properties["text"] == nil {
 		t.Errorf("echo schema = %+v", schema)
+	}
+}
+
+func TestConnectRegistersSecretEnvForRedaction(t *testing.T) {
+	const secret = "mcp-reg-secret-7f3a9c2e"
+	opts := helperOptions(t, "test", "normal", 0)
+	opts.Config.Env["MY_API_KEY"] = secret
+	opts.Config.Env["SHORT_SECRET"] = "abc" // короче 4 — не регистрируется
+	c, _, err := Connect(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if got := security.Redact("key=" + secret); got != "key=***" {
+		t.Errorf("секрет из mcp env не замаскирован: %q", got)
+	}
+	if got := security.Redact("short=abc"); got != "short=abc" {
+		t.Errorf("короткое значение из mcp env не должно маскироваться: %q", got)
 	}
 }
 

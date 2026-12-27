@@ -7,8 +7,11 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `name` is required for create and any name not starting with `evolution/` gets the `evolution/` prefix
   automatically), `self_push`
   (distribution/origin/owner/repo/URL/local path) and
-  `self_merge` (checks on the branch, `--no-ff`, abort on conflict, optional push). Direct commits to main
-  for evolution are forbidden; push/merge only after reviewer acceptance and on explicit user request.
+  `self_merge` (merges `--no-ff --no-commit` into the target, runs `go build/vet/test` on the merged tree
+  before creating the merge commit and before any push; a conflict or red checks run `merge --abort`
+  (fallback `reset --hard HEAD`) and leave the target branch and push untouched; optional push). Direct
+  commits to `main`/`master` are forbidden in code (`self_commit`/`Manager.Commit` returns an error — create an
+  `evolution/<name>` branch); push/merge only after reviewer acceptance and on explicit user request.
 - **Self-reconfiguration**: the `self_config` tool lets an agent change ARES configuration on the user's
   request — a full `agents.json` document and/or 13 allowed global settings keys — with schema validation
   and a live model health probe before any write; any failure after the first mutation rolls back
@@ -29,7 +32,9 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
 ### Self-update and forks
 Evolution goes through a branch: `self_branch(create)` → edits (`self_write`) → `self_checks`
 (`go build/vet/test`) → `self_commit` → reviewer acceptance → `self_push({target, branch})` →
-`self_merge({branch, push_target})` (merge into main/master with `--no-ff` and push). `target`:
+`self_merge({branch, push_target})` (merge into main/master with `--no-ff`, checks on the merged tree before
+the merge commit, then push). `self_merge` does not create a merge commit when the branch is already merged.
+`self_commit` refuses direct commits on `main`/`master`. `target`:
 `distribution` (where ARES was built from), `origin`, `owner/repo`, git URL, `file://` or local path.
 An evolution branch is named after a short feature name: `evolution/<feature>` (e.g.
 `evolution/tree-navigation`, `evolution/release-automation`). `self_branch create` requires `name` (missing →

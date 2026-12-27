@@ -162,7 +162,11 @@ func Connect(ctx context.Context, opts Options) (*Client, []ToolInfo, error) {
 		sort.Strings(keys)
 		env := os.Environ()
 		for _, k := range keys {
-			env = append(env, k+"="+opts.Config.Env[k])
+			v := opts.Config.Env[k]
+			if isSecretEnvKey(k) {
+				security.RegisterSecret(strings.TrimSpace(v))
+			}
+			env = append(env, k+"="+v)
 		}
 		cmd.Env = env
 	}
@@ -208,6 +212,17 @@ func Connect(ctx context.Context, opts Options) (*Client, []ToolInfo, error) {
 		return nil, nil, err
 	}
 	return c, infos, nil
+}
+
+// isSecretEnvKey — ключи env из mcp.json, значения которых регистрируются для Redact.
+func isSecretEnvKey(key string) bool {
+	upper := strings.ToUpper(key)
+	for _, marker := range []string{"API_KEY", "TOKEN", "SECRET", "PASSWORD"} {
+		if strings.Contains(upper, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveCwd(cwd, settingsDir string) string {

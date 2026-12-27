@@ -14,6 +14,7 @@ import (
 
 	"ares/internal/buildinfo"
 	"ares/internal/fsutil"
+	"ares/internal/security"
 	"ares/internal/selfupdate"
 	"ares/internal/tools"
 )
@@ -258,25 +259,42 @@ func runGoCheck(ctx context.Context, goBin string, label string, args []string, 
 // projectChecks — хук runProjectChecks для self_checks/self_merge; в тестах подменяется стабом.
 var projectChecks = runProjectChecks
 
+// runChecksSequence выполняет шаги проверок по порядку и останавливается на первом упавшем.
+func runChecksSequence(steps []func() checkOutcome) []checkOutcome {
+	out := make([]checkOutcome, 0, len(steps))
+	for _, step := range steps {
+		check := step()
+		out = append(out, check)
+		if !check.ok {
+			break
+		}
+	}
+	return out
+}
+
 // runProjectChecks запускает go build/vet/test в rootDir и возвращает ok и готовый отчёт.
-// При отсутствии Go возвращает ошибку с подсказкой.
+// При отсутствии Go возвращает ошибку с подсказкой. Шаги fail-fast: после упавшего проверки не запускаются.
 func runProjectChecks(ctx context.Context, rootDir string) (bool, string, error) {
 	goBin := findGoBinary()
 	if goBin == "" {
 		return false, "", errors.New("Go not found (go build/vet/test are impossible). Install Go (on this machine: C:\\Program Files\\Go\\bin) or run `ares setup-go` (or the go_sdk tool, action \"install\")")
 	}
-	checks := []checkOutcome{
-		runGoCheck(ctx, goBin, "build", []string{"./..."}, rootDir, buildCheckTimeout),
-		runGoCheck(ctx, goBin, "vet", []string{"./..."}, rootDir, vetCheckTimeout),
-		runGoCheck(ctx, goBin, "test", []string{"./..."}, rootDir, testCheckTimeout),
-	}
-	failed := false
-	for _, check := range checks {
-		if !check.ok {
-			failed = true
-			break
-		}
-	}
+	checks := runChecksSequence([]func() checkOutcome{
+		func() checkOutcome {
+			return runGoCheck(ctx, goBin, "build", []string{"./..."}, rootDir, buildCheckTimeout)
+		},
+		func() checkOutcome { return runGoCheck(ctx, goBin, "vet", []string{"./..."}, rootDir, vetCheckTimeout) },
+		func() checkOutcome {
+			return runGoCheck(ctx, goBin, "test", []string{"./..."}, rootDir, testCheckTimeout)
+		},
+	})
+	ok, report := formatProjectChecksReport(checks)
+	return ok, report, nil
+}
+
+// formatProjectChecksReport собирает отчёт только по выполненным шагам проверок.
+func formatProjectChecksReport(checks []checkOutcome) (bool, string) {
+	failed := len(checks) > 0 && !checks[len(checks)-1].ok
 	var b strings.Builder
 	if failed {
 		b.WriteString("РЕЗУЛЬТАТ: ПРОВЕРКИ НЕ ПРОЙДЕНЫ")
@@ -290,7 +308,7 @@ func runProjectChecks(ctx context.Context, rootDir string) (bool, string, error)
 			b.WriteString(fsutil.Truncate(check.output, 4000))
 		}
 	}
-	return !failed, fsutil.Truncate(b.String(), 12000), nil
+	return !failed, fsutil.Truncate(b.String(), 12000)
 }
 
 // readFileTool читает файл с нумерацией строк (общая логика self_read и workspace_read).
@@ -335,10 +353,9 @@ func readFileTool(resolved ResolvedPath, args map[string]any) (string, error) {
 func SelfTools() []tools.Tool {
 	base := []tools.Tool{
 		{
-			Name:          "self_list",
-			Description:   `Показать содержимое каталога внутри корня ARES (каталоги с "/").`,
-			ExecutionMode: "sequential",
-			Parameters:    []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES (по умолчанию \".\")"}}}`),
+			Name:        "self_list",
+			Description: `Показать содержимое каталога внутри корня ARES (каталоги с "/").`,
+			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES (по умолчанию \".\")"}}}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				rel := "."
 				if v, ok := tools.StringArg(args, "path"); ok && strings.TrimSpace(v) != "" {
@@ -378,10 +395,9 @@ func SelfTools() []tools.Tool {
 			},
 		},
 		{
-			Name:          "self_read",
-			Description:   `Прочитать файл внутри корня ARES (с нумерацией строк). Можно указать диапазон строк.`,
-			ExecutionMode: "sequential",
-			Parameters:    []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES"},"start_line":{"type":"integer","description":"Первая строка (с 1)"},"end_line":{"type":"integer","description":"Последняя строка (включительно)"}},"required":["path"]}`),
+			Name:        "self_read",
+			Description: `Прочитать файл внутри корня ARES (с нумерацией строк). Можно указать диапазон строк.`,
+			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES"},"start_line":{"type":"integer","description":"Первая строка (с 1)"},"end_line":{"type":"integer","description":"Последняя строка (включительно)"}},"required":["path"]}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				relPath, _ := tools.StringArg(args, "path")
 				resolved, err := ResolveInsideRoot(tctx.RootDir, relPath)
@@ -457,7 +473,7 @@ func SelfTools() []tools.Tool {
 		},
 		{
 			Name:          "self_commit",
-			Description:   `Закоммитить все текущие изменения в git-репозитории ARES (git add -A + git commit). Вызывайте только после зелёных self_checks.`,
+			Description:   `Закоммитить все текущие изменения в git-репозитории ARES (git add -A + git commit). Прямой коммит в main/master запрещён — создайте ветку evolution/<name> через self_branch. Вызывайте только после зелёных self_checks.`,
 			ExecutionMode: "sequential",
 			Parameters:    []byte(`{"type":"object","properties":{"message":{"type":"string","description":"Сообщение коммита"}},"required":["message"]}`),
 			Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
@@ -485,10 +501,9 @@ func SelfTools() []tools.Tool {
 			},
 		},
 		{
-			Name:          "self_log",
-			Description:   `Показать последние коммиты ARES (git log --oneline).`,
-			ExecutionMode: "sequential",
-			Parameters:    []byte(`{"type":"object","properties":{"limit":{"type":"integer","description":"Сколько коммитов (по умолчанию 10)"}}}`),
+			Name:        "self_log",
+			Description: `Показать последние коммиты ARES (git log --oneline).`,
+			Parameters:  []byte(`{"type":"object","properties":{"limit":{"type":"integer","description":"Сколько коммитов (по умолчанию 10)"}}}`),
 			Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				limit := 10
 				if v, ok := tools.IntArg(args, "limit"); ok {
@@ -500,14 +515,17 @@ func SelfTools() []tools.Tool {
 				if limit > 100 {
 					limit = 100
 				}
-				return selfupdate.New(tctx.RootDir).Log(ctx, limit)
+				out, err := selfupdate.New(tctx.RootDir).Log(ctx, limit)
+				if err != nil {
+					return "", err
+				}
+				return security.Redact(security.MaskURLs(out)), nil
 			},
 		},
 		{
-			Name:          "self_diff",
-			Description:   `Показать текущие изменения ARES: git status --short и git diff HEAD.`,
-			ExecutionMode: "sequential",
-			Parameters:    []byte(`{"type":"object","properties":{}}`),
+			Name:        "self_diff",
+			Description: `Показать текущие изменения ARES: git status --short и git diff HEAD.`,
+			Parameters:  []byte(`{"type":"object","properties":{}}`),
 			Execute: func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 				manager := selfupdate.New(tctx.RootDir)
 				status, err := manager.Status(ctx)
@@ -521,7 +539,7 @@ func SelfTools() []tools.Tool {
 				if diff == "" {
 					diff = "(нет изменений)"
 				}
-				return fsutil.Truncate(fmt.Sprintf("status:\n%s\n\ndiff:\n%s", status, diff), maxOutput), nil
+				return fsutil.Truncate(security.Redact(security.MaskURLs(fmt.Sprintf("status:\n%s\n\ndiff:\n%s", status, diff))), maxOutput), nil
 			},
 		},
 	}

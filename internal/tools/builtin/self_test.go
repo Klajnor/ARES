@@ -21,6 +21,86 @@ func defaultCtx(root string) tools.ToolContext {
 	}
 }
 
+func TestToolExecutionModes(t *testing.T) {
+	all := append(SelfTools(), KnowledgeTools()...)
+	wantSequential := map[string]bool{
+		"self_write": true, "self_checks": true, "self_commit": true, "self_reset": true,
+		"self_branch": true, "self_push": true, "self_merge": true, "self_trial": true,
+		"knowledge_write": true,
+	}
+	for _, tool := range all {
+		got := strings.EqualFold(strings.TrimSpace(tool.ExecutionMode), "sequential")
+		if want := wantSequential[tool.Name]; got != want {
+			t.Errorf("%s: sequential=%v, want %v", tool.Name, got, want)
+		}
+	}
+	// read-only self_* и остальные knowledge_* остаются параллельными
+	for _, name := range []string{"self_list", "self_read", "self_log", "self_diff", "knowledge_read", "knowledge_search", "knowledge_list"} {
+		if wantSequential[name] {
+			t.Fatalf("bad test table for %s", name)
+		}
+		tool := findTool(t, all, name)
+		if tool.ExecutionMode != "" && !strings.EqualFold(tool.ExecutionMode, "parallel") {
+			t.Errorf("%s: ExecutionMode = %q, want parallel/empty", name, tool.ExecutionMode)
+		}
+	}
+}
+
+func TestRunChecksSequenceFailFastAndReport(t *testing.T) {
+	cases := []struct {
+		name      string
+		failAt    int
+		wantSteps int
+		wantOK    bool
+	}{
+		{"build fail", 0, 1, false},
+		{"vet fail", 1, 2, false},
+		{"all green", -1, 3, true},
+	}
+	labels := []string{"build", "vet", "test"}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			called := 0
+			steps := make([]func() checkOutcome, len(labels))
+			for i, label := range labels {
+				idx := i
+				lbl := label
+				steps[i] = func() checkOutcome {
+					called++
+					if idx == tc.failAt {
+						return checkOutcome{ok: false, summary: lbl + ": FAIL", output: lbl + " boom"}
+					}
+					return checkOutcome{ok: true, summary: lbl + ": OK", output: lbl + " fine"}
+				}
+			}
+			checks := runChecksSequence(steps)
+			if called != tc.wantSteps {
+				t.Fatalf("выполнено шагов = %d, want %d", called, tc.wantSteps)
+			}
+			ok, report := formatProjectChecksReport(checks)
+			if ok != tc.wantOK {
+				t.Errorf("ok = %v, want %v", ok, tc.wantOK)
+			}
+			if !tc.wantOK && !strings.Contains(report, "ПРОВЕРКИ НЕ ПРОЙДЕНЫ") {
+				t.Errorf("нет заголовка провала: %q", report)
+			}
+			if tc.wantOK && !strings.Contains(report, "ВСЁ ЗЕЛЁНОЕ") {
+				t.Errorf("нет заголовка успеха: %q", report)
+			}
+			for i, label := range labels {
+				ran := i < tc.wantSteps
+				has := strings.Contains(report, "["+label+": ")
+				if ran && !has {
+					t.Errorf("в отчёте нет секции выполненного шага %s: %q", label, report)
+				}
+				if !ran && has {
+					t.Errorf("в отчёте есть секция незапущенного шага %s: %q", label, report)
+				}
+			}
+		})
+	}
+}
+
 func TestResolveInsideRootGuard(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

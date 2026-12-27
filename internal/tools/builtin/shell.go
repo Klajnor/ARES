@@ -25,7 +25,7 @@ const (
 func ShellTool() tools.Tool {
 	return tools.Tool{
 		Name:        "shell_exec",
-		Description: `Run a shell command (Windows: powershell -NoProfile -NonInteractive -Command; otherwise sh -c). Default working directory: the task workspace (or the ARES root when no workspace is set); cwd must exist and be inside any session workspace or the ARES root. Returns the exit code and output (truncated, secrets redacted).`,
+		Description: `Run a shell command (Windows: powershell -NoProfile -NonInteractive -Command; otherwise sh -c). Default working directory: the task workspace (or the ARES root when no workspace is set); cwd must exist and be inside any session workspace or the ARES root. Returns the exit code and output (truncated, secrets redacted); a non-zero exit code or timeout is returned as a tool error.`,
 		Parameters:  []byte(`{"type":"object","properties":{"command":{"type":"string","description":"Command to run"},"cwd":{"type":"string","description":"Working directory relative to a session workspace or ARES root (default: default workspace, else ARES root); must exist and be inside a session workspace or ARES root"},"timeout_ms":{"type":"integer","description":"Timeout in ms (default 60000, max 600000)"}},"required":["command"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			command, _ := tools.StringArg(args, "command")
@@ -90,7 +90,8 @@ func ShellTool() tools.Tool {
 				if output == "" {
 					output = "(нет вывода)"
 				}
-				return fsutil.Truncate(security.Redact(fmt.Sprintf("exit code: 0\n%s", output)), maxShellOutput), nil
+				s := fmt.Sprintf("exit code: 0\n%s", output)
+				return fsutil.Truncate(security.Redact(security.MaskURLs(s)), maxShellOutput), nil
 			}
 			codeText := "нет (таймаут или ошибка запуска)"
 			var exitErr *selfupdate.ExitError
@@ -100,7 +101,9 @@ func ShellTool() tools.Tool {
 			if output == "" {
 				output = err.Error()
 			}
-			return fsutil.Truncate(security.Redact(fmt.Sprintf("exit code: %s\n%s", codeText, output)), maxShellOutput), nil
+			s := fmt.Sprintf("exit code: %s\n%s", codeText, output)
+			s = fsutil.Truncate(security.Redact(security.MaskURLs(s)), maxShellOutput)
+			return "", errors.New(s)
 		},
 	}
 }

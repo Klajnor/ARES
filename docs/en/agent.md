@@ -116,7 +116,9 @@ Default tool matrix:
 - Round limits and escalation live only in the orchestrator prompts (LLM-driven). Enforced in code:
   path guards and write-protected dirs (not configurable), delegate target/depth/role checks,
   `self_branch` create/switch role restriction (`orchestrator_smart`, `orchestrator`, `plan` and
-  `reviewer` can only use `current`/`list`), self_checks before merge, per-role max_steps.
+  `reviewer` can only use `current`/`list`), `self_commit` refuses direct commits on `main`/`master`,
+  `self_merge` runs checks on the merged tree before the merge commit (aborts on conflict/red checks),
+  `knowledge_write` is sequential, per-role max_steps.
 - Events with `role`: `assistant_delta` (streaming text chunks before the final answer), `assistant_text`,
   `tool_start`, `tool_result`, `subagent_start`/`subagent_end`, `retry` (`attempt`, redacted `message`),
   `done`, `error`; `OnEvent` callback. Headless `run --mode text` prints `[role]` lines for final answers
@@ -217,7 +219,8 @@ Default tool matrix:
   escapes denied; Windows case-insensitive); write forbidden to `.git`, `.env*` (any name starting with
   `.env`) and the actual dataDir/knowledgeDir (real paths, including junction intersections); atomic writes,
   parent dirs created. `shell_exec` runs in the workspace by default; explicit `cwd` must exist and be inside
-  the workspace OR the ARES root (guards as above).
+  the workspace OR the ARES root (guards as above); a non-zero exit code or timeout is a tool error
+  (`Error: exit code: ...`, `isError: true`) with redacted/masked output.
 - Usage: every successful LLM call appends a record to `$ARES_DATA_DIR/sessions/<sessionID>.usage.jsonl`
   (session_id, role, provider, model, reasoning_effort, prompt/completion/reasoning/total tokens, duration_ms,
   timestamp, cache fields). `usage_stats({})` (all roles, read-only) returns compact JSON aggregated over the
