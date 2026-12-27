@@ -283,6 +283,54 @@ func TestContextStatsDetectDisabledUsesExplicit(t *testing.T) {
 	}
 }
 
+// TestContextStatsDetectDisabledUsesModelCatalog: при ARES_MODEL_CONTEXT_DETECT=0 сетевой
+// детект отключается, но справочник моделей продолжает работать: без явного
+// ARES_CONTEXT_WINDOW для deepseek-flash (https://api.deepseek.com) окно = 1 000 000,
+// а не дефолтные 128 000.
+func TestContextStatsDetectDisabledUsesModelCatalog(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	llm.ResetModelContextCache()
+	t.Cleanup(llm.ResetModelContextCache)
+
+	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_PROVIDER"] = "openai"
+	env["ARES_BASE_URL"] = "https://api.deepseek.com"
+	env["ARES_MODEL"] = "deepseek-flash"
+	env["ARES_MODEL_CONTEXT_DETECT"] = "0"
+	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
+	if a.rt.Config.ModelContextDetect {
+		t.Fatal("ARES_MODEL_CONTEXT_DETECT=0 не применился")
+	}
+	a.ensureSession()
+	if _, _, window := a.contextStats(); window != 1000000 {
+		t.Errorf("detect off: window=%d, want 1000000 (справочник моделей)", window)
+	}
+}
+
+// TestContextStatsCatalogWindowWithoutCache: детект включён, но кэш окна модели пуст —
+// окно всё равно берётся из справочника моделей (deepseek-flash → 1 000 000).
+func TestContextStatsCatalogWindowWithoutCache(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	llm.ResetModelContextCache()
+	t.Cleanup(llm.ResetModelContextCache)
+
+	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_PROVIDER"] = "openai"
+	env["ARES_BASE_URL"] = "https://api.deepseek.com"
+	env["ARES_MODEL"] = "deepseek-flash"
+	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
+	if !a.rt.Config.ModelContextDetect {
+		t.Fatal("детект окна модели должен быть включён по умолчанию")
+	}
+	if w, ok := llm.CachedModelContextWindow("openai", "https://api.deepseek.com", "deepseek-flash"); ok {
+		t.Fatalf("кэш окна модели должен быть пуст, получено %d", w)
+	}
+	a.ensureSession()
+	if _, _, window := a.contextStats(); window != 1000000 {
+		t.Errorf("detect on без кэша: window=%d, want 1000000 (справочник моделей)", window)
+	}
+}
+
 // TestContextStatsUncachedWindowFallsBackToDefault: без кэша и без explicit — дефолт 128000
 // (в т.ч. пока активной сессии нет — nil current).
 func TestContextStatsUncachedWindowFallsBackToDefault(t *testing.T) {
