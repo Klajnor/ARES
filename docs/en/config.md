@@ -216,9 +216,14 @@ with the effective value).
   provider/endpoint never inherits the global key when that key is a stored/KeyEnv key of a different
   provider: no foreign stored key is substituted, the role gets `""` (401 instead of using provider A's key
   against provider B). When an explicit global `AI_API_KEY`/`ARES_API_KEY` is set, every role inherits it
-  unless the role sets its own explicit key env. A session `model_change` that switches provider/base URL
-  clears `ProviderID` and re-resolves the role key for the effective provider (via the same resolver), so the
-  turn uses that provider's key (or `""`), not the original role key.
+  unless the role sets its own explicit key env. A session `model_change` that really switches the
+  provider/base URL clears `ProviderID` and re-resolves the role key for the effective provider (via the same
+  resolver), so the turn uses that provider's key (or `""`), not the original role key; a `model_change` to
+  the SAME endpoint (provider compared case-insensitively, base URL ignoring case and trailing `/`) keeps
+  `ProviderID` and the provider bucket (e.g. `alibaba` behind a proxy `base_url`). Any key-resolver error
+  (`ResolveRoleAPIKey`, e.g. a broken `key_enc`) fails closed to an empty key — the old provider key is
+  never returned. CLI `--provider`/`--model` (`applyPrimaryOverrides`) clears `ProviderID` only when the
+  resulting provider/base URL really changed, and the key is re-resolved for the new endpoint.
   Stored keys are used at runtime for requests only — they are not copied into the process environment or
   into `settings` rows; decrypted stored keys, keys resolved from `KeyEnv`/`api_key_env` and secret values
   from `mcp.json` `env` (keys containing `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`) are registered with

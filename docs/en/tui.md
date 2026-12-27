@@ -689,7 +689,10 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   override warning and the `model_change` recording when a session is active, with the same resolved
   primary-role values; a `models.json` load error is
   printed and built-in presets are used), and `/model` without an
-  argument prints the current model.
+  argument prints the effective model of the current session's selected agent (same
+  `sessionModelLabelFor` logic as the fullscreen header/settings; fallback to the global config without a
+  session/model). `/tree` shows a `model_change` reset marker (`reset: true`) as the localized
+  `model: reset` / `модель: сброс` instead of an empty `model: /`.
 - **`/thinking [minimal|low|medium|high|xhigh|max|off]`**: without an argument (fullscreen mode) — a picker
   "(unset) / minimal / low / medium / high / xhigh / max";
   `minimal`/`low`/`medium`/`high`/`xhigh`/`max` write `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (and the

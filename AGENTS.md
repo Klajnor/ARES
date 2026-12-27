@@ -128,8 +128,10 @@ OpenCode attribution in both languages (what is ported/inspired and what is not)
   (`roleKeyBucket`: canonical `RoleConfig.ProviderID` preset id, else `providers.MatchIn`/`custom`) > preset
   `KeyEnvList()` (`KeyEnv`, then `KeyEnvs`; matched presets only) > "" — a role on another provider/endpoint
   never inherits a stored/KeyEnv global key of a different provider; stored keys never copied into
-  env/`settings`. Session `model_change` changing provider/base URL clears `ProviderID` and re-resolves the
-  role key (`Runtime.ResolveRoleAPIKey`). Legacy DB rows `AI_API_KEY`/`ARES_API_KEY` are migrated once on
+  env/`settings`. Session `model_change` to the SAME normalized endpoint (provider/base URL) keeps
+  `ProviderID`/bucket; a real provider/base-url change clears `ProviderID` and
+  re-resolves the role key (`Runtime.ResolveRoleAPIKey`; errors fail closed to `""`).
+  Legacy DB rows `AI_API_KEY`/`ARES_API_KEY` are migrated once on
   startup (`default`, active) and removed; `setup.importLegacyDotEnv` skips legacy `.env` when
   `provider_keys` has rows. `/settings` → Providers/API keys, the wizard/model/logout/`ares setup` and web
   `api_key` write/clear the `default` key of the final endpoint bucket (best-effort rollback; reads never
@@ -185,13 +187,14 @@ OpenCode attribution in both languages (what is ported/inspired and what is not)
   empty `thinking_level_change` clears effort; `model_change` with `reset: true` resets accumulated
   model+thinking overrides (written by `Store.ResetSessionModelOverrides` on agent switch/agent model edit);
   provider/base URL change clears `ProviderID` and re-resolves the API key (`ResolveAPIKey` option ->
-  `Runtime.ResolveRoleAPIKey`); branch-local; subagents don't inherit overrides.
+  `Runtime.ResolveRoleAPIKey`; same endpoint keeps `ProviderID`); branch-local; subagents don't
+  inherit overrides.
 - Context window: effective = provider `GET <base>/models` window (OpenAI-compatible `/models`, Anthropic
   `/v1/models`; fields `context_length`/`context_window`/`max_context_length`/`max_model_len`/
   `max_input_tokens`/`input_token_limit`, OpenRouter `top_provider.context_length`) > explicit
-  `ARES_CONTEXT_WINDOW` (`Config.ContextWindowExplicit`) > catalog window (preset `ModelInfo.Context` +
-  `models.json` `context`/`contextWindow`/`context_window`/`contextLength`/`context_length`;
-  `providers.ModelContextWindow`, no network) > 128000; `models.json` also sets runtime LLM options
+  `ARES_CONTEXT_WINDOW` > catalog window (preset `ModelInfo.Context` + `models.json` `context`/
+  `contextWindow`/`context_window`/`contextLength`/`context_length`; `providers.ModelContextWindow`, no
+  network) > 128000; `models.json` also sets runtime LLM options
   (`headers`, `keyEnvs`, `maxTokensField`, `disableReasoningEffort`, `bearerAuth`, `promptCaching`, model
   `maxTokens`/`noReasoningEffort`/`thinkingLevelMap`/`cost`/`hidden`) via
   `providers.ResolveModelRuntimeSettings` in `AgentSystem.buildLLM`. `llm.DetectModelContextWindow` caches
@@ -211,10 +214,10 @@ OpenCode attribution in both languages (what is ported/inspired and what is not)
   never picked in web; `persistModelPreset` refuses them). `/settings` → Providers: statuses without
   secrets (DB key name/hint `…last4` or env var name only; connected sorted first), `SaveProviderKey`
   (active key update/add `default`), `SetActiveProviderKeyFor`, `DisconnectProvider` (`DeleteProviderKeys`
-  one provider only), `ProviderKeyStatus`, use model in session (as `/model`), model visibility
-  (`ui_hidden_models` JSON in `settings` DB, `SetProviderModelsHidden`/`HiddenModelsSet`; `models.json`
-  model `hidden: true`); hidden models skipped in `/model` and agent picker (connected providers first;
-  picker "Show hidden models (N)" toggle).
+  one provider only), `ProviderKeyStatuses` (batch, one DB open), use model in
+  session (as `/model`), model visibility (`ui_hidden_models` JSON in `settings` DB,
+  `SetProviderModelsHidden`/`HiddenModelsSet`; `models.json` model `hidden: true`); hidden models skipped
+  in `/model` and agent picker (connected providers first; picker "Show hidden models (N)" toggle).
 - Workspace resolution: explicit runtime workspace (`--workspace`/`ARES_WORKSPACE`) → saved session
   `EffectiveWorkspaces` (explicit workspaces → linked named workspace paths → effective project paths:
   session `projects` + task projects) → fallback: first `--project` path → cwd. All roots go into
@@ -241,8 +244,9 @@ OpenCode attribution in both languages (what is ported/inspired and what is not)
   cost, models; subagents included); allowed during a turn or pending `ask_user`. `/evolution` starts an
   ARES evolution session (release) or opens the recorded evolution session in a trial build. `/agent` (or
   fullscreen `Shift+Tab`, CSI Z / kitty `9;2u` / modifyOtherKeys `27;2;9~`) switches the session agent via
-  `Runtime.SwitchSessionAgent` (`Session.Role`, primary-capable only, persisted; changed role appends a
-  `model_change` reset marker keeping history and making it leaf); its Agent settings edit per-agent
+  `Runtime.SwitchSessionAgent` (`Session.Role`, primary-capable only; changed role calls atomic
+  `Store.SwitchSessionRole`: role + reset `model_change` leaf marker in one meta write, history kept); its
+  Agent settings edit per-agent
   `model`/`thinking` in `agents.json` (`roles.SetAgentModel`/`ResetAgentModel`, reload via
   `PersistSettings(nil, nil)` with file rollback; creates `<settingsDir>/agents.json` if absent; resets
   overrides when editing the current session's agent). Old moved names print `/%s was moved:
@@ -284,9 +288,8 @@ OpenCode attribution in both languages (what is ported/inspired and what is not)
   `Allow`, 1 MB body; SSE, settings, rename/search. Details: docs/en/web.md.
 - Self-update from GitHub releases: TUI startup offer (fullscreen confirm, line prompt/notice; off via
   `ARES_UPDATE_CHECK=0|false|off|no`) and `ares update [--check] [--yes]`; cache
-  `<settingsDir>/update-check.json` (TTL 12h, `skipped_tag`), `ARES_UPDATE_API_URL` API base; asset
-  downloaded only after sha256 check against `checksums.txt`; restart after replacing; git `self_*`
-  evolution unchanged.
+  `<settingsDir>/update-check.json` (TTL 12h, `skipped_tag`), `ARES_UPDATE_API_URL`; asset only after
+  sha256 against `checksums.txt`; restart after replacing; git `self_*` evolution unchanged.
 - LLM requests: `User-Agent: ares/<version>` (no leading `v`; empty → `ares/dev`) and stable
   `x-opencode-session: ses_<sessionID>` per conversation (compaction/branch summaries too; subagents
   `ses_<childID>`; `--no-session` random per run). OpenAI-compatible roles send
@@ -300,8 +303,7 @@ OpenCode attribution in both languages (what is ported/inspired and what is not)
   (never copied into env/`settings`).
 - MCP: `<settingsDir>/mcp.json` (stdio: command/args/env/cwd/timeout); config/server errors are localized
   startup warnings (`Runtime.Warnings` → stderr), ARES continues without MCP or with other servers; tools
-  `mcp_<server>_<tool>` all roles (except strict explicit `tools`); children closed in `Runtime.Close`.
-  [MCP guide](docs/en/mcp.md).
+  `mcp_<server>_<tool>` all roles (except strict explicit `tools`); closed in `Runtime.Close`.
 - Commits: never commit secrets, `.env*`, `agents.json`, `roles.json`, `data/` (`.gitignore` covers `.env`,
   `.env.*`, `agents.json`); honest messages. New env vars must be documented in `readme.md`/docs and
   `.env.example` (owned by maintainers).

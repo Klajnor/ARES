@@ -52,9 +52,11 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   that session use the session override — provider, model,
   base URL and reasoning effort from the latest entries on the active branch (usage records reflect them;
   context compaction and abandoned-branch summaries also go through the session's model). A `model_change`
-  that switches provider/base URL clears the role's `ProviderID` and re-resolves the API key for the effective
-  provider (`ResolveAPIKey` callback from the runtime: same rules as role keys, no foreign stored key), so
-  the turn uses that provider's key (or `""`). A `model_change` with `"reset": true` resets the accumulated
+  that really switches provider/base URL clears the role's `ProviderID` and re-resolves the API key for the
+  effective provider (`ResolveAPIKey` callback from the runtime: same rules as role keys, no foreign stored
+  key; resolver errors fail closed to `""`), so the turn uses that provider's key (or `""`); a `model_change`
+  to the same endpoint (provider case-insensitive, base URL ignoring case/trailing `/`) keeps `ProviderID`
+  and the provider key bucket. A `model_change` with `"reset": true` resets the accumulated
   model and thinking overrides (written on agent switch / agent model edit above); later entries on the branch
   accumulate again. The override is
   branch-local: switching the leaf via `/tree` changes which entry applies; subagents run in their own

@@ -17,18 +17,25 @@ Newest entries first. Every entry is bilingual RU + EN.
   ищется в корзине `roleKeyBucket` (сначала `ProviderID`, иначе `providers.MatchIn`/`custom`), `KeyEnvList()`
   берётся у провайдера роли. Сохранённый ключ БД/`KeyEnv` одного провайдера больше не наследуется ролью
   другого провайдера/endpoint — роль получает `""` (вместо чужого ключа и 401); явный `AI_API_KEY`/
-  `ARES_API_KEY` и ключ того же endpoint наследуются как раньше. `model_change` на другого провайдера
-  пересчитывает ключ роли (`Runtime.ResolveRoleAPIKey`, опция `AgentSystemOptions.ResolveAPIKey`).
-  `ProviderKeyStatus`/`ProviderKeySummaries`/`SaveProviderKey`/`SetActiveProviderKeyFor`/`DisconnectProvider`
-  на `Runtime`, атомарный `settings.DB.DeleteProviderKeys(provider)` (только ключи указанного провайдера),
-  живое обновление через `RefreshProviderKeys`.
+  `ARES_API_KEY` и ключ того же endpoint наследуются как раньше. `model_change` на ТОТ ЖЕ endpoint
+  (провайдер без учёта регистра, base URL без учёта регистра/хвостовых `/`) сохраняет `ProviderID` и корзину
+  провайдера (прокси к `alibaba`), а при реальной смене endpoint сбрасывает `ProviderID` и пересчитывает
+  ключ роли (`Runtime.ResolveRoleAPIKey`, опция `AgentSystemOptions.ResolveAPIKey`); любая ошибка резолвера
+  даёт `""` (fail-closed, старый ключ не возвращается). CLI `--provider`/`--model` сбрасывает `ProviderID`
+  только при реальной смене endpoint и пересчитывает ключ. `ProviderKeyStatus`/`ProviderKeyStatuses`
+  (пакетно, одно открытие `ares.db`)/`ProviderKeySummaries`/`SaveProviderKey`/`SetActiveProviderKeyFor`/
+  `DisconnectProvider` на `Runtime`, атомарный `settings.DB.DeleteProviderKeys(provider)` (только ключи
+  указанного провайдера), живое обновление через `RefreshProviderKeys`.
 - **Модель выбранного агента (`internal/storage`, `internal/app`, TUI)**: `model_change` получил поле
   `reset` (`reset: true`) — `ActiveSessionSettings` сбрасывает накопленные override модели/thinking;
   `Store.ResetSessionModelOverrides` дописывает reset-маркер листом ветки без потери истории сообщений;
-  `Runtime.SwitchSessionAgent` (единый путь для `/agent`, `Shift+Tab`, line-режима) при смене роли пишет
-  reset-маркер; смена модели агента в Agent settings для текущей сессии тоже сбрасывает override; явный
-  новый `/model` после этого снова действует. Шапка TUI и пункт «Модель» в `/settings` показывают
-  эффективную модель выбранного агента (а не глобальный конфиг); баннер `run` учитывает session-override.
+  `Runtime.SwitchSessionAgent` (единый путь для `/agent`, `Shift+Tab`, line-режима) при смене роли вызывает
+  атомарный `Store.SwitchSessionRole` (одни `s.mu` + `lockDataDirWrite`, одни `writeSessionLocked`: роль,
+  `LeafID` reset-маркера и `UpdatedAt` вместе); смена модели агента в Agent settings для текущей сессии тоже
+  сбрасывает override; явный новый `/model` после этого снова действует. Шапка TUI, пункт «Модель» в
+  `/settings` и line-режим `/model` (через `sessionModelLabelFor`) показывают эффективную модель выбранного
+  агента (а не глобальный конфиг); `/tree` показывает reset-маркер как «model: reset» / «модель: сброс»;
+  баннер `run` учитывает session-override.
 - **Меню «Провайдеры» в `/settings`** (число встроенных команд TUI остаётся 14): статусы провайдеров без
   секретов (ключ БД — имя и `…last4`, env — только имя переменной), подключённые сверху; подключить/сменить
   ключ, выбрать активный ключ, «Использовать в текущей сессии», «Отключить провайдер» (удаляет ключи только
@@ -55,19 +62,25 @@ Newest entries first. Every entry is bilingual RU + EN.
   `roleKeyBucket` bucket (`ProviderID` first, else `providers.MatchIn`/`custom`) and the role provider's
   `KeyEnvList()`. A stored/`KeyEnv` key of one provider is no longer inherited by a role on another
   provider/endpoint — the role gets `""` (instead of a foreign key and a 401); explicit `AI_API_KEY`/
-  `ARES_API_KEY` and the same-endpoint key are inherited as before. A `model_change` switching provider
-  re-resolves the role key (`Runtime.ResolveRoleAPIKey`, `AgentSystemOptions.ResolveAPIKey`).
-  `ProviderKeyStatus`/`ProviderKeySummaries`/`SaveProviderKey`/`SetActiveProviderKeyFor`/`DisconnectProvider`
-  on `Runtime`, atomic `settings.DB.DeleteProviderKeys(provider)` (only that provider's keys), live refresh
-  via `RefreshProviderKeys`.
+  `ARES_API_KEY` and the same-endpoint key are inherited as before. A `model_change` to the SAME endpoint
+  (provider case-insensitive, base URL ignoring case/trailing `/`) keeps `ProviderID` and the provider bucket
+  (an `alibaba` proxy), while a real endpoint change clears `ProviderID` and re-resolves the role key
+  (`Runtime.ResolveRoleAPIKey`, `AgentSystemOptions.ResolveAPIKey`); any resolver error returns `""`
+  (fail-closed, never the old key). CLI `--provider`/`--model` clears `ProviderID` only on a real endpoint
+  change and re-resolves the key. `ProviderKeyStatus`/`ProviderKeyStatuses` (batch, one `ares.db` open)/
+  `ProviderKeySummaries`/`SaveProviderKey`/`SetActiveProviderKeyFor`/`DisconnectProvider` on `Runtime`,
+  atomic `settings.DB.DeleteProviderKeys(provider)` (only that provider's keys), live refresh via
+  `RefreshProviderKeys`.
 - **Selected-agent model (`internal/storage`, `internal/app`, TUI)**: `model_change` gained `reset`
   (`reset: true`) — `ActiveSessionSettings` resets accumulated model/thinking overrides;
   `Store.ResetSessionModelOverrides` appends a reset marker as the branch leaf without losing message
-  history; `Runtime.SwitchSessionAgent` (single path for `/agent`, `Shift+Tab`, line mode) writes the reset
-  marker when the role changes; editing the agent model in Agent settings for the current session also
-  resets the override; a later explicit `/model` works again. The TUI header and the `/settings` "Model" row
-  show the selected agent's effective model (not the global config); the `run` banner honours session
-  overrides.
+  history; `Runtime.SwitchSessionAgent` (single path for `/agent`, `Shift+Tab`, line mode) calls the atomic
+  `Store.SwitchSessionRole` on role change (one `s.mu` + `lockDataDirWrite`, one `writeSessionLocked`: role,
+  reset-marker `LeafID` and `UpdatedAt` together); editing the agent model in Agent settings for the current
+  session also resets the override; a later explicit `/model` works again. The TUI header, the `/settings`
+  "Model" row and line-mode `/model` (via `sessionModelLabelFor`) show the selected agent's effective model
+  (not the global config); `/tree` renders the reset marker as "model: reset" / "модель: сброс"; the `run`
+  banner honours session overrides.
 - **"Providers" menu in `/settings`** (TUI still has 14 built-in commands): provider statuses without
   secrets (DB key name + `…last4`, env var name only), connected first; connect/change key, choose active
   key, "Use in current session", "Disconnect provider" (deletes only its keys, with confirmation), "Provider

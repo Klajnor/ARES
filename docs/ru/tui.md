@@ -708,7 +708,9 @@ base URL и таймаут в `/settings`)
   предупреждением о переопределении роли и записью `model_change` при активной сессии с теми же
   разрешёнными значениями основной роли; ошибка загрузки
   `models.json` печатается, дальше используются встроенные пресеты), а `/model` без аргумента печатает
-  текущую модель.
+  эффективную модель выбранного агента текущей сессии (та же логика `sessionModelLabelFor`, что в шапке и
+  `/settings`; без сессии/модели — глобальный конфиг). `/tree` показывает reset-маркер `model_change`
+  (`reset: true`) как локализованное `model: reset` / `модель: сброс` вместо пустого `model: /`.
 - **`/thinking [minimal|low|medium|high|xhigh|max|off]`**: без аргумента (полноэкранный режим) — пикер
   «(не задано) / minimal / low / medium / high / xhigh / max»;
   `minimal`/`low`/`medium`/`high`/`xhigh`/`max` пишут `ARES_REASONING_EFFORT`, `off`/`none`/`unset` (и пункт «(не
