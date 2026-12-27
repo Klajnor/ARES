@@ -1,0 +1,512 @@
+package tui
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"ares/internal/agent"
+	"ares/internal/app"
+	"ares/internal/providers"
+	"ares/internal/roles"
+	"ares/internal/storage"
+)
+
+// providerRefForConfig — идентификатор провайдера для строк «провайдер/модель»:
+// ProviderID роли (если задан), иначе пресет по (api, baseURL) или сам api.
+func providerRefForConfig(list []providers.Provider, rc *roles.RoleConfig) string {
+	if rc == nil {
+		return ""
+	}
+	if strings.TrimSpace(rc.ProviderID) != "" {
+		return rc.ProviderID
+	}
+	return providers.Ref(list, rc.Provider, rc.BaseURL)
+}
+
+// effectiveRoleConfigForSession — эффективный конфиг роли текущей сессии
+// (с учётом session-level model_change/thinking_level_change активной ветки).
+func (a *fsApp) effectiveRoleConfigForSession() (roles.RoleConfig, string) {
+	rc := sessionEffectiveRoleFor(a.rt, a.current)
+	sid := ""
+	if a.current != nil {
+		sid = a.current.ID
+	}
+	return rc, sid
+}
+
+// sessionEffectiveRoleFor — эффективный RoleConfig выбранного агента сессии
+// (session-level override активной ветки). nil-safe.
+func sessionEffectiveRoleFor(rt *app.Runtime, sess *storage.Session) roles.RoleConfig {
+	if rt == nil || rt.Roles == nil {
+		return roles.RoleConfig{}
+	}
+	role := rt.Primary
+	sid := ""
+	if sess != nil {
+		if strings.TrimSpace(sess.Role) != "" {
+			role = sess.Role
+		}
+		sid = sess.ID
+	}
+	return agent.EffectiveRoleConfig(rt.Roles, rt.Storage, agent.RoleName(role), sid)
+}
+
+// sessionEffectiveModelFor — идентификатор провайдера и модель выбранного агента
+// сессии; при отсутствии модели у роли — глобальный конфиг. Чистая функция для
+// fullscreen-шапки/настроек и line-режима `/model`.
+func sessionEffectiveModelFor(rt *app.Runtime, sess *storage.Session) (ref, model string) {
+	if rt == nil {
+		return "", ""
+	}
+	list := agentProviderList(rt)
+	rc := sessionEffectiveRoleFor(rt, sess)
+	if m := strings.TrimSpace(rc.Model); m != "" {
+		return providerRefForConfig(list, &rc), m
+	}
+	return providers.Ref(list, rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model
+}
+
+// sessionModelLabelFor — строка «провайдер/модель» выбранного агента сессии
+// (единая реализация для fullscreen-хелпера, line `/model` и `/settings`).
+func sessionModelLabelFor(rt *app.Runtime, sess *storage.Session) string {
+	ref, model := sessionEffectiveModelFor(rt, sess)
+	if strings.TrimSpace(model) == "" {
+		return ""
+	}
+	if ref == "" {
+		return model
+	}
+	return ref + "/" + model
+}
+
+// sessionProviderDisplayFor — отображаемое имя провайдера выбранного агента сессии
+// (по ProviderID пресета, иначе по api/baseURL; без модели — глобальный конфиг).
+func sessionProviderDisplayFor(rt *app.Runtime, sess *storage.Session) string {
+	if rt == nil {
+		return ""
+	}
+	list := agentProviderList(rt)
+	rc := sessionEffectiveRoleFor(rt, sess)
+	if strings.TrimSpace(rc.Model) == "" {
+		return providerDisplayName(list, rt.Config.Provider, rt.Config.BaseURL)
+	}
+	if id := strings.TrimSpace(rc.ProviderID); id != "" {
+		if p, ok := findProvider(list, id); ok {
+			return p.Name
+		}
+	}
+	return providerDisplayName(list, rc.Provider, rc.BaseURL)
+}
+
+// sessionEffectiveModel возвращает провайдера и модель выбранного агента текущей сессии
+// (кэш по session|role|leaf, чтобы не читать ветку на каждый кадр).
+func (a *fsApp) sessionEffectiveModel() (string, string) {
+	if a == nil || a.rt == nil {
+		return "", ""
+	}
+	rolesKey := fmt.Sprintf("%p", a.rt.Roles)
+	key := a.rt.Primary + "||" + rolesKey
+	if a.current != nil {
+		key = a.current.ID + "|" + a.current.Role + "|" + a.current.LeafID + "|" + rolesKey
+	}
+	if a.effModelKey == key && a.effModelSet {
+		return a.effModelRef, a.effModelName
+	}
+	rc, _ := a.effectiveRoleConfigForSession()
+	ref := ""
+	if strings.TrimSpace(rc.Model) != "" {
+		if id := strings.TrimSpace(rc.ProviderID); id != "" {
+			ref = id
+		} else {
+			ref = a.providerRefFor(rc.Provider, rc.BaseURL)
+		}
+	} else {
+		ref = a.providerRefFor(a.rt.Config.Provider, a.rt.Config.BaseURL)
+	}
+	a.effModelKey, a.effModelRef, a.effModelName, a.effModelSet = key, ref, rc.Model, true
+	return ref, rc.Model
+}
+
+// sessionModelLabel — строка «провайдер/модель» выбранного агента текущей сессии.
+func (a *fsApp) sessionModelLabel() string {
+	return sessionModelLabelFor(a.rt, a.current)
+}
+
+// visibleProviders — провайдеры для меню провайдеров: без custom и пустого BaseURL.
+func (a *fsApp) visibleProviders(list []providers.Provider) []providers.Provider {
+	out := make([]providers.Provider, 0, len(list))
+	for _, p := range list {
+		if p.ID == "custom" || strings.TrimSpace(p.BaseURL) == "" {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// sortedProvidersForPicker — видимые провайдеры, подключённые (есть ключ в БД/env) выше
+// остальных; внутри групп порядок каталога сохраняется.
+func (a *fsApp) sortedProvidersForPicker(list []providers.Provider) []providers.Provider {
+	visible := a.visibleProviders(list)
+	return sortProvidersByConnected(visible, a.rt.ProviderKeyStatuses(visible))
+}
+
+// sortProvidersByConnected стабильно поднимает подключённых провайдеров наверх,
+// используя уже посчитанную карту статусов (без повторного открытия ares.db).
+func sortProvidersByConnected(visible []providers.Provider, statuses map[string]app.ProviderKeyStatus) []providers.Provider {
+	rows := make([]providers.Provider, len(visible))
+	copy(rows, visible)
+	sort.SliceStable(rows, func(i, j int) bool {
+		return statuses[rows[i].ID].Connected && !statuses[rows[j].ID].Connected
+	})
+	return rows
+}
+
+// providerStatusDesc — локализованная строка статуса провайдера без секретов:
+// для ключа из БД — имя ключа и hint (…last4), для env-ключа — только имя переменной.
+func (a *fsApp) providerStatusDesc(st app.ProviderKeyStatus) string {
+	switch st.Source {
+	case "db":
+		return a.tr("tui.providers.statusDB", st.KeyName, st.Hint)
+	case "env":
+		return a.tr("tui.providers.statusEnv", st.EnvName)
+	case "local":
+		return a.tr("tui.providers.statusLocal")
+	default:
+		return a.tr("tui.providers.statusNone")
+	}
+}
+
+// providersConnectedSummary считает подключённые провайдеры (ключ в БД или env) из видимых.
+func (a *fsApp) providersConnectedSummary(list []providers.Provider) (connected, total int) {
+	visible := a.visibleProviders(list)
+	statuses := a.rt.ProviderKeyStatuses(visible)
+	for _, p := range visible {
+		if statuses[p.ID].Connected {
+			connected++
+		}
+	}
+	return connected, len(visible)
+}
+
+func findModel(p providers.Provider, id string) (providers.ModelInfo, bool) {
+	for _, m := range p.Models {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return providers.ModelInfo{}, false
+}
+
+// openProvidersList — меню «Провайдеры» в /settings: статусы, подключение/смена ключа,
+// выбор активного ключа, разлогин (удаление ключей только этого провайдера),
+// использование модели провайдера в текущей сессии и видимость моделей.
+func (a *fsApp) openProvidersList(back func()) {
+	list := a.visibleProviders(a.providerList())
+	type row struct {
+		p      providers.Provider
+		status app.ProviderKeyStatus
+		desc   string
+	}
+	statuses := a.rt.ProviderKeyStatuses(list)
+	rows := make([]row, 0, len(list))
+	for _, p := range list {
+		st := statuses[p.ID]
+		rows = append(rows, row{p: p, status: st, desc: a.providerStatusDesc(st)})
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].status.Connected && !rows[j].status.Connected })
+	items := make([]selectItem, 0, len(rows)+1)
+	for _, r := range rows {
+		items = append(items, selectItem{Label: r.p.Name, Desc: r.desc, Value: "prov:" + r.p.ID})
+	}
+	items = append(items, a.backItem())
+	a.openSelect(a.tr("tui.settings.item.providers"), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" || res.Value == "back" {
+			if back != nil {
+				back()
+			}
+			return
+		}
+		id, ok := strings.CutPrefix(res.Value, "prov:")
+		if !ok {
+			if back != nil {
+				back()
+			}
+			return
+		}
+		if _, found := findProvider(a.providerList(), id); !found {
+			if back != nil {
+				back()
+			}
+			return
+		}
+		a.openProviderActions(id, func() { a.openProvidersList(back) })
+	})
+}
+
+// openProviderActions — меню действий одного провайдера.
+func (a *fsApp) openProviderActions(providerID string, backToList func()) {
+	p, ok := findProvider(a.providerList(), providerID)
+	if !ok {
+		if backToList != nil {
+			backToList()
+		}
+		return
+	}
+	reopen := func() { a.openProviderActions(p.ID, backToList) }
+	status := a.rt.ProviderKeyStatus(p)
+	items := []selectItem{
+		{Label: a.tr("tui.providers.setKey"), Desc: a.tr("tui.providers.setKeyDesc", a.providerStatusDesc(status)), Value: "key"},
+	}
+	keys, err := a.rt.ProviderKeySummaries(p.ID)
+	if err != nil {
+		a.addError(err)
+	}
+	if len(keys) > 1 {
+		items = append(items, selectItem{Label: a.tr("tui.providers.active"), Desc: a.tr("tui.providers.activeDesc", len(keys)), Value: "active"})
+	}
+	items = append(items,
+		selectItem{Label: a.tr("tui.providers.models"), Desc: a.tr("tui.providers.modelsDesc"), Value: "models"},
+		selectItem{Label: a.tr("tui.providers.useInSession"), Desc: a.tr("tui.providers.useInSessionDesc"), Value: "use"},
+		selectItem{Label: a.tr("tui.providers.logout"), Desc: a.tr("tui.providers.logoutDesc"), Value: "logout"},
+		a.backItem(),
+	)
+	a.openSelect(a.tr("tui.providers.actionsTitle", p.Name), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" || res.Value == "back" {
+			if backToList != nil {
+				backToList()
+			}
+			return
+		}
+		switch res.Value {
+		case "key":
+			a.promptSecretInput(a.tr("tui.providers.setKeyTitle", p.Name), a.tr("tui.providers.setKeyPrompt", p.Name), "", func(secret string) {
+				if secret == "" {
+					a.addError(errors.New(a.tr("tui.keys.emptySecret")))
+					reopen()
+					return
+				}
+				hint, err := a.rt.SaveProviderKey(p.ID, "", secret)
+				if err != nil {
+					a.addError(err)
+					reopen()
+					return
+				}
+				a.refreshContextStats()
+				a.status = a.tr("tui.providers.keySaved", p.Name, hint)
+				reopen()
+			}, reopen)
+		case "active":
+			a.openProviderActiveKeyPicker(p, reopen)
+		case "models":
+			a.openProviderModelsVisibility(p.ID, reopen)
+		case "use":
+			a.useProviderInSession(p, backToList)
+		case "logout":
+			summaries, err := a.rt.ProviderKeySummaries(p.ID)
+			if err != nil {
+				a.addError(err)
+				reopen()
+				return
+			}
+			if len(summaries) == 0 {
+				st := a.rt.ProviderKeyStatus(p)
+				if st.Source == "env" {
+					a.openSelect(a.tr("tui.providers.logoutEnvTitle"), []selectItem{
+						{Label: a.tr("tui.providers.envOnly", st.EnvName), Desc: st.EnvName, Value: "env"},
+						a.backItem(),
+					}, func(DialogResult) { reopen() })
+					return
+				}
+				a.status = a.tr("tui.providers.notConnectedAlready")
+				reopen()
+				return
+			}
+			a.openConfirm(a.tr("tui.providers.logout"), a.tr("tui.providers.logoutQuestion", p.Name, len(summaries)), func(r DialogResult) {
+				if r.Value != "yes" {
+					reopen()
+					return
+				}
+				if _, err := a.rt.DisconnectProvider(p.ID); err != nil {
+					a.addError(err)
+					reopen()
+					return
+				}
+				a.refreshContextStats()
+				a.status = a.tr("tui.providers.logoutDone", p.Name)
+				reopen()
+			})
+		}
+	})
+}
+
+// openProviderActiveKeyPicker — выбор активного сохранённого ключа провайдера.
+func (a *fsApp) openProviderActiveKeyPicker(p providers.Provider, reopen func()) {
+	keys, err := a.rt.ProviderKeySummaries(p.ID)
+	if err != nil {
+		a.addError(err)
+		reopen()
+		return
+	}
+	if len(keys) == 0 {
+		reopen()
+		return
+	}
+	items := make([]selectItem, 0, len(keys)+1)
+	for _, k := range keys {
+		label := k.Name
+		if k.Active {
+			label = a.tr("tui.keys.activePrefix") + k.Name
+		}
+		items = append(items, selectItem{Label: label, Desc: k.Hint, Value: "key:" + k.Name})
+	}
+	items = append(items, a.backItem())
+	a.openSelect(a.tr("tui.providers.active"), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" || res.Value == "back" {
+			reopen()
+			return
+		}
+		name, ok := strings.CutPrefix(res.Value, "key:")
+		if !ok {
+			reopen()
+			return
+		}
+		if err := a.rt.SetActiveProviderKeyFor(p.ID, name); err != nil {
+			a.addError(err)
+			reopen()
+			return
+		}
+		a.refreshContextStats()
+		a.status = a.tr("tui.keys.activated", name)
+		reopen()
+	})
+}
+
+// useProviderInSession — выбрать модель провайдера для текущей сессии (как /model:
+// PersistSettings + запись model_change в активную ветку сессии).
+func (a *fsApp) useProviderInSession(p providers.Provider, backToList func()) {
+	reopen := func() { a.openProviderActions(p.ID, backToList) }
+	if a.running {
+		a.status = a.tr("tui.fs.busy")
+		return
+	}
+	if a.current == nil {
+		a.status = a.tr("tui.session.noSession")
+		return
+	}
+	models := providers.FilterModels(a.rt.Config.ScopedModels, p.ID, p.Models)
+	hidden := a.rt.HiddenModelsSet()
+	items := make([]selectItem, 0, len(models))
+	for _, m := range models {
+		if providers.ModelHiddenForPicker(p, m, hidden) {
+			continue
+		}
+		items = append(items, selectItem{Label: m.ID, Desc: modelItemDesc(a.lang, p.Name, p, m, false), Value: m.ID})
+	}
+	if len(items) == 0 {
+		for _, m := range models {
+			items = append(items, selectItem{Label: m.ID, Desc: modelItemDesc(a.lang, p.Name, p, m, false), Value: m.ID})
+		}
+	}
+	if len(items) == 0 {
+		a.addError(errors.New(a.tr("tui.providers.noModels")))
+		reopen()
+		return
+	}
+	a.openSelect(a.tr("tui.dlg.model.title"), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" {
+			reopen()
+			return
+		}
+		provider, m, err := persistModelPreset(a.rt, p, res.Value)
+		if err != nil {
+			a.addError(err)
+			reopen()
+			return
+		}
+		a.recordModelChangeValues(p.API, m, p.BaseURL)
+		text := a.withRoleWarning(a.tr("tui.model.selected", provider, m), "model", "provider", "base_url")
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+		reopen()
+	})
+}
+
+// openProviderModelsVisibility — экран скрытия/показа моделей провайдера в пикерах.
+func (a *fsApp) openProviderModelsVisibility(providerID string, backToProvider func()) {
+	p, ok := findProvider(a.providerList(), providerID)
+	if !ok {
+		if backToProvider != nil {
+			backToProvider()
+		}
+		return
+	}
+	reopen := func() { a.openProviderModelsVisibility(p.ID, backToProvider) }
+	hiddenSet := a.rt.HiddenModelsSet()
+	allIDs := make([]string, 0, len(p.Models))
+	items := []selectItem{
+		{Label: a.tr("tui.providers.modelsHideAll"), Desc: a.tr("tui.providers.modelsHideAllDesc"), Value: "hide_all"},
+		{Label: a.tr("tui.providers.modelsShowAll"), Desc: a.tr("tui.providers.modelsShowAllDesc"), Value: "show_all"},
+	}
+	for _, m := range p.Models {
+		allIDs = append(allIDs, m.ID)
+		desc := a.tr("tui.providers.modelVisible")
+		if m.Hidden {
+			desc = a.tr("tui.providers.modelHiddenInFile")
+		} else if hiddenSet[p.ID+"/"+m.ID] {
+			desc = a.tr("tui.providers.modelHidden")
+		}
+		items = append(items, selectItem{Label: m.ID, Desc: desc, Value: "m:" + m.ID})
+	}
+	items = append(items, a.backItem())
+	a.openSelect(a.tr("tui.providers.modelsVisibilityTitle", p.Name), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" || res.Value == "back" {
+			if backToProvider != nil {
+				backToProvider()
+			}
+			return
+		}
+		switch {
+		case res.Value == "hide_all":
+			if err := a.rt.SetProviderModelsHidden(p.ID, allIDs, true); err != nil {
+				a.addError(err)
+				reopen()
+				return
+			}
+			a.status = a.tr("tui.settings.saved", a.tr("tui.providers.models"))
+			reopen()
+		case res.Value == "show_all":
+			if err := a.rt.SetProviderModelsHidden(p.ID, allIDs, false); err != nil {
+				a.addError(err)
+				reopen()
+				return
+			}
+			a.status = a.tr("tui.settings.saved", a.tr("tui.providers.models"))
+			reopen()
+		case strings.HasPrefix(res.Value, "m:"):
+			mid := strings.TrimPrefix(res.Value, "m:")
+			m, found := findModel(p, mid)
+			if !found {
+				reopen()
+				return
+			}
+			if m.Hidden {
+				a.status = a.tr("tui.providers.modelHiddenFileNote")
+				reopen()
+				return
+			}
+			curHidden := hiddenSet[p.ID+"/"+m.ID]
+			if err := a.rt.SetProviderModelsHidden(p.ID, []string{m.ID}, !curHidden); err != nil {
+				a.addError(err)
+				reopen()
+				return
+			}
+			a.status = a.tr("tui.settings.saved", a.tr("tui.providers.models"))
+			reopen()
+		default:
+			reopen()
+		}
+	})
+}

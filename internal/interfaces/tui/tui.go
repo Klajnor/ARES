@@ -633,14 +633,12 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						continue
 					}
 					if current.Role != name {
-						updated := *current
-						updated.Role = name
-						updated.UpdatedAt = stampNow()
-						if err := rt.Storage.UpdateSession(updated); err != nil {
+						updated, err := rt.SwitchSessionAgent(current.ID, name)
+						if err != nil {
 							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
 							continue
 						}
-						current = &updated
+						current = updated
 					}
 					fmt.Fprintln(out, tr("tui.agent.switched", name))
 				case "evolution":
@@ -673,7 +671,12 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						fmt.Fprintln(out, tr("tui.error", providerLoadErrorText(lang, lerr)))
 					}
 					if arg == "" {
-						fmt.Fprintln(out, tr("tui.model.currentLine", providerDisplayName(list, rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model))
+						// Эффективная модель выбранного агента текущей сессии (не глобальный конфиг).
+						_, model := sessionEffectiveModelFor(rt, current)
+						if strings.TrimSpace(model) == "" {
+							model = rt.Config.Model
+						}
+						fmt.Fprintln(out, tr("tui.model.currentLine", sessionProviderDisplayFor(rt, current), model))
 						continue
 					}
 					provider, model, err := persistModelArg(rt, list, arg, lang)

@@ -90,11 +90,14 @@ var BuiltinToolNames = map[string]bool{
 
 // RoleConfig — итоговая конфигурация агента/роли (после слияния файлов, env и дефолтов).
 type RoleConfig struct {
-	Name            string
-	Description     string
-	Mode            string // primary | subagent | all
-	Hidden          bool   // скрыт из пикеров/списков субагентов, но запускаем по имени
-	Provider        string
+	Name        string
+	Description string
+	Mode        string // primary | subagent | all
+	Hidden      bool   // скрыт из пикеров/списков субагентов, но запускаем по имени
+	Provider    string // тип API: "openai" | "anthropic"
+	// ProviderID — ID провайдера в каталоге пресетов/models.json (например "deepseek",
+	// "alibaba"); по нему выбирается корзина ключа в provider_keys.
+	ProviderID      string
 	Model           string
 	BaseURL         string
 	APIKey          string
@@ -718,6 +721,7 @@ func applyModelSelection(rc *RoleConfig, sel modelSelection, presets []providers
 		if !ok {
 			return errors.New(i18n.T(lang, "roles.error.presetNotFound", rc.Name, sel.presetID, presetIDs(presets)))
 		}
+		rc.ProviderID = preset.ID
 		if preset.API != "" {
 			rc.Provider = preset.API
 		}
@@ -792,13 +796,29 @@ func applyFileAgent(rc *RoleConfig, fa fileAgent, presets []providers.Provider, 
 		}
 	}
 	if fa.Provider != nil {
-		rc.Provider = strings.TrimSpace(*fa.Provider)
+		v := strings.TrimSpace(*fa.Provider)
+		lower := strings.ToLower(v)
 		mask.provider = true
-		if fa.BaseURL == nil {
-			// Явный provider без base_url: сбрасываем preset-derived URL, чтобы применился
-			// дефолт провайдера (а не URL пресета модели).
-			rc.BaseURL = ""
-			mask.baseURL = false
+		if lower == "openai" || lower == "anthropic" {
+			// Явный API-тип: перекрывает ProviderID пресета модели; без base_url сбрасываем
+			// preset-derived URL, чтобы применился дефолт провайдера.
+			rc.Provider = lower
+			rc.ProviderID = ""
+			if fa.BaseURL == nil {
+				rc.BaseURL = ""
+				mask.baseURL = false
+			}
+		} else {
+			p, ok := findPreset(presets, v)
+			if !ok {
+				return errors.New(i18n.T(lang, "roles.error.agentProviderIDUnknown", rc.Name, v))
+			}
+			rc.ProviderID = p.ID
+			rc.Provider = p.API
+			if fa.BaseURL == nil {
+				rc.BaseURL = p.BaseURL
+				mask.baseURL = true
+			}
 		}
 	}
 	if fa.BaseURL != nil {
@@ -891,12 +911,14 @@ func applyLegacyRole(rc *RoleConfig, fr fileRole, mask *agentFieldMask, lang str
 	}
 	if fr.Provider != nil && set(mask != nil && mask.provider) {
 		rc.Provider = *fr.Provider
+		rc.ProviderID = ""
 	}
 	if fr.Model != nil && set(mask != nil && mask.model) {
 		rc.Model = strings.TrimSpace(*fr.Model)
 	}
 	if fr.BaseURL != nil && set(mask != nil && mask.baseURL) {
 		rc.BaseURL = strings.TrimSpace(*fr.BaseURL)
+		rc.ProviderID = ""
 	}
 	if fr.APIKeyEnv != nil && set(mask != nil && mask.apiKeyEnv) {
 		rc.APIKeyEnv = strings.TrimSpace(*fr.APIKeyEnv)
@@ -1253,9 +1275,13 @@ func defaultBaseURLForProvider(provider string) string {
 // resolveRole применяет приоритет: env-переопределения роли > конфиг (agents.json/roles.json) > глобальные env > дефолты провайдера.
 func resolveRole(cfg *config.Config, env map[string]string, rc *RoleConfig, lang string) error {
 	// provider
-	provider := strings.ToLower(strings.TrimSpace(roleEnvLookup(env, rc.Name, "PROVIDER")))
+	envProvider := strings.ToLower(strings.TrimSpace(roleEnvLookup(env, rc.Name, "PROVIDER")))
+	provider := envProvider
 	if provider == "" {
 		provider = strings.ToLower(strings.TrimSpace(rc.Provider))
+	} else {
+		// Явный ARES_<ROLE>_PROVIDER (API-тип) перекрывает ProviderID из agents.json/models.json.
+		rc.ProviderID = ""
 	}
 	if provider == "" {
 		provider = strings.ToLower(strings.TrimSpace(env["ARES_PROVIDER"]))

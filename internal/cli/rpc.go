@@ -713,7 +713,7 @@ func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, std
 		}
 		// --model/--provider и --tools должны действовать на роль сессии, а не только rt.Primary.
 		if modelFlag != "" || providerFlag != "" {
-			if err := applyPrimaryOverrides(rt.Roles.Role(sess.Role), modelFlag, providerFlag); err != nil {
+			if err := applyPrimaryOverrides(rt, sess.Role, rt.Roles.Role(sess.Role), modelFlag, providerFlag); err != nil {
 				return fail(security.Redact(err.Error()))
 			}
 		}

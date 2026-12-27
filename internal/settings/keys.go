@@ -314,6 +314,32 @@ func (d *DB) DeleteProviderKey(provider, name string) (bool, error) {
 	return true, nil
 }
 
+// DeleteProviderKeys одной транзакцией удаляет все именованные ключи провайдера и
+// возвращает число удалённых строк. Пустой provider — ошибка.
+func (d *DB) DeleteProviderKeys(provider string) (int, error) {
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return 0, errors.New("settings: пустой провайдер ключа")
+	}
+	tx, err := d.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("settings: начать транзакцию: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.Exec(`DELETE FROM provider_keys WHERE provider = ?`, provider)
+	if err != nil {
+		return 0, fmt.Errorf("settings: удаление ключей провайдера %q: %w", provider, err)
+	}
+	removed, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("settings: удаление ключей провайдера %q: %w", provider, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("settings: фиксация транзакции: %w", err)
+	}
+	return int(removed), nil
+}
+
 // ActiveProviderKey возвращает расшифрованный активный ключ провайдера (если флага нет —
 // первый по имени). Секрет расшифровывается на этой машине; ошибка расшифровки не содержит шифртекст.
 func (d *DB) ActiveProviderKey(provider string) (secret string, name string, ok bool, err error) {

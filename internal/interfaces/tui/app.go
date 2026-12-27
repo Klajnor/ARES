@@ -141,13 +141,18 @@ type fsApp struct {
 	// models.json читается один раз на пару api|baseURL.
 	provRefKey string
 	provRefVal string
-	scroll     int
-	bodyH      int
-	running    bool
-	cancel     context.CancelFunc
-	cancelled  bool
-	spin       int
-	quit       bool
+	// Кэш эффективной модели выбранного агента сессии для шапки/меню (ключ session|role|leaf).
+	effModelKey  string
+	effModelRef  string
+	effModelName string
+	effModelSet  bool
+	scroll       int
+	bodyH        int
+	running      bool
+	cancel       context.CancelFunc
+	cancelled    bool
+	spin         int
+	quit         bool
 
 	// queueMode — режим отправки во время хода: queue (в очередь) | steer (дополнение агенту).
 	queueMode string
@@ -573,15 +578,19 @@ func (a *fsApp) providerRefFor(api, baseURL string) string {
 	return val
 }
 
-// headerLine — шапка: версия, провайдер/модель, workspace, сессия.
+// headerLine — шапка: версия, провайдер/модель выбранного агента сессии, workspace, сессия.
 func (a *fsApp) headerLine(r *renderer) string {
 	session := a.tr("tui.fs.noSession")
 	if a.current != nil {
 		session = a.current.ID
 	}
 	version := displayVersion(buildinfo.Version)
-	provider := a.providerRefFor(a.rt.Config.Provider, a.rt.Config.BaseURL)
-	return r.headerLine(version, provider, a.rt.Config.Model, a.rt.Workspace, session)
+	provider, model := a.sessionEffectiveModel()
+	if strings.TrimSpace(model) == "" {
+		provider = a.providerRefFor(a.rt.Config.Provider, a.rt.Config.BaseURL)
+		model = a.rt.Config.Model
+	}
+	return r.headerLine(version, provider, model, a.rt.Workspace, session)
 }
 
 // viewportLines — видимая часть транскрипта (прижата к низу) и, во время хода,

@@ -442,9 +442,15 @@ func (a *fsApp) openSettingsMenu() {
 			}
 		}
 	}
+	connectedProviders, totalProviders := a.providersConnectedSummary(list)
+	modelDesc := a.sessionModelLabel()
+	if modelDesc == "" {
+		modelDesc = providerDisplayName(list, cfg.Provider, cfg.BaseURL) + " · " + cfg.Model
+	}
 	items := []selectItem{
 		{Label: a.tr("tui.settings.item.login"), Desc: a.tr("tui.settings.item.loginDesc"), Value: "login"},
-		{Label: a.tr("tui.settings.item.model"), Desc: providerDisplayName(list, cfg.Provider, cfg.BaseURL) + " · " + cfg.Model, Value: "model"},
+		{Label: a.tr("tui.settings.item.providers"), Desc: a.tr("tui.settings.providersConnected", connectedProviders, totalProviders), Value: "providers"},
+		{Label: a.tr("tui.settings.item.model"), Desc: modelDesc, Value: "model"},
 		{Label: a.tr("tui.settings.item.thinking"), Desc: effort, Value: "thinking"},
 		{Label: a.tr("tui.settings.item.baseurl"), Desc: baseURL, Value: "baseurl"},
 		{Label: a.tr("tui.settings.item.apikeys"), Desc: keysText, Value: "apikeys"},
@@ -472,6 +478,8 @@ func (a *fsApp) settingsPick(value string) {
 	switch value {
 	case "login":
 		a.startLogin("", back)
+	case "providers":
+		a.openProvidersList(back)
 	case "model":
 		a.openModelPicker(back)
 	case "thinking":
@@ -706,15 +714,16 @@ func (a *fsApp) openModelPicker(back func()) {
 	cfg := a.rt.Config
 	items := make([]selectItem, 0, 24)
 	matchPreset, hasMatch := providers.MatchIn(list, cfg.Provider, cfg.BaseURL)
+	hiddenModels := a.rt.HiddenModelsSet()
 	currentInList := false
-	for _, p := range list {
-		if p.ID == "custom" || strings.TrimSpace(p.BaseURL) == "" {
-			continue
-		}
+	for _, p := range a.sortedProvidersForPicker(list) {
 		for _, m := range providers.FilterModels(cfg.ScopedModels, p.ID, p.Models) {
 			current := hasMatch && matchPreset.ID == p.ID && m.ID == cfg.Model
 			if current {
 				currentInList = true
+			}
+			if !current && providers.ModelHiddenForPicker(p, m, hiddenModels) {
+				continue
 			}
 			items = append(items, selectItem{
 				Label: m.ID,
@@ -928,10 +937,15 @@ func (a *fsApp) startLogin(arg string, back func()) {
 		return
 	}
 	items := make([]selectItem, 0, len(list))
+	statuses := a.rt.ProviderKeyStatuses(list)
 	for _, p := range list {
+		desc := loginProviderDesc(p, a.lang)
+		if p.ID != "custom" && strings.TrimSpace(p.BaseURL) != "" && statuses[p.ID].Connected {
+			desc = "✓ " + a.tr("tui.providers.connectedShort") + " · " + desc
+		}
 		items = append(items, selectItem{
 			Label: p.Name,
-			Desc:  loginProviderDesc(p, a.lang),
+			Desc:  desc,
 			Value: p.ID,
 		})
 	}

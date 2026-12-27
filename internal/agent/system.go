@@ -66,6 +66,9 @@ type AgentSystemOptions struct {
 	// Providers — список провайдеров (пресеты + models.json) для рантайм-настроек LLM
 	// (headers, max_tokens, prompt caching, reasoning effort, цены); пусто → providers.Presets().
 	Providers []providers.Provider
+	// ResolveAPIKey — пересчёт API-ключа роли после session model_change на другого
+	// провайдера/endpoint (nil — не пересчитывать, прежнее поведение).
+	ResolveAPIKey func(role string, rc roles.RoleConfig) string
 }
 
 // RunOptions — параметры запуска роли.
@@ -125,6 +128,8 @@ type AgentSystem struct {
 	contextWindowFallback func(provider, baseURL, model string) int
 	// providers — пресеты + models.json для рантайм-настроек LLM (пусто → providers.Presets()).
 	providers []providers.Provider
+	// resolveAPIKey — пересчёт API-ключа роли после session model_change (nil — не пересчитывать).
+	resolveAPIKey func(role string, rc roles.RoleConfig) string
 	// eventMu сериализует все вызовы OnEvent: события цикла, delegate и субагентов идут в одном потоке.
 	eventMu    sync.Mutex
 	mu         sync.Mutex
@@ -218,6 +223,7 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 		contextWindowLookup:   opts.ContextWindowLookup,
 		contextWindowFallback: opts.ContextWindowFallback,
 		providers:             opts.Providers,
+		resolveAPIKey:         opts.ResolveAPIKey,
 		llms:                  map[RoleName]LlmLike{},
 	}, nil
 }
@@ -344,7 +350,7 @@ func (s *AgentSystem) repoPromptLine(ctx context.Context) string {
 
 // applySessionSettings применяет к копии rc session-level переопределения (последние
 // model_change / thinking_level_change активной ветки). Второе значение — были ли они.
-func (s *AgentSystem) applySessionSettings(rc roles.RoleConfig, sessionID string) (roles.RoleConfig, bool) {
+func (s *AgentSystem) applySessionSettings(role RoleName, rc roles.RoleConfig, sessionID string) (roles.RoleConfig, bool) {
 	if s.Storage == nil || sessionID == "" {
 		return rc, false
 	}
@@ -352,12 +358,24 @@ func (s *AgentSystem) applySessionSettings(rc roles.RoleConfig, sessionID string
 	if err != nil || (!settings.HasModel && !settings.HasThinking) {
 		return rc, false
 	}
-	return applySessionOverrides(rc, settings), true
+	overridden := applySessionOverrides(rc, settings)
+	if settings.HasModel && s.resolveAPIKey != nil {
+		// Модель сессии сменила провайдера/endpoint — ключ должен быть этого провайдера.
+		overridden.APIKey = s.resolveAPIKey(string(role), overridden)
+	}
+	return overridden, true
+}
+
+// SameEndpointURL сравнивает base URL endpoint'ов без учёта регистра и хвостовых '/'
+// (пустые значения равны только пустым).
+func SameEndpointURL(a, b string) bool {
+	return strings.EqualFold(strings.TrimRight(strings.TrimSpace(a), "/"), strings.TrimRight(strings.TrimSpace(b), "/"))
 }
 
 // applySessionOverrides применяет session-level переопределения к копии rc.
 func applySessionOverrides(rc roles.RoleConfig, settings storage.SessionSettings) roles.RoleConfig {
 	if settings.HasModel {
+		origProvider, origBase := rc.Provider, rc.BaseURL
 		if settings.Provider != "" {
 			rc.Provider = settings.Provider
 		}
@@ -366,6 +384,13 @@ func applySessionOverrides(rc roles.RoleConfig, settings storage.SessionSettings
 		}
 		if settings.BaseURL != "" {
 			rc.BaseURL = settings.BaseURL
+		}
+		providerChanged := !strings.EqualFold(strings.TrimSpace(rc.Provider), strings.TrimSpace(origProvider))
+		baseChanged := !SameEndpointURL(rc.BaseURL, origBase)
+		if providerChanged || baseChanged {
+			// Endpoint реально сменился — ключ ищется по итоговым api/baseURL, не по пресету роли.
+			// Переопределение на тот же endpoint сохраняет ProviderID (прокси к известному провайдеру).
+			rc.ProviderID = ""
 		}
 	}
 	if settings.HasThinking {
@@ -403,7 +428,7 @@ func (s *AgentSystem) effectiveRoleConfig(role RoleName, sessionID string) roles
 	if rc := s.Roles.Role(string(role)); rc != nil {
 		base = *rc
 	}
-	rc, _ := s.applySessionSettings(base, sessionID)
+	rc, _ := s.applySessionSettings(role, base, sessionID)
 	return rc
 }
 
@@ -475,7 +500,7 @@ func (s *AgentSystem) llmForSession(role RoleName, sessionID string) LlmLike {
 	if rc := s.Roles.Role(string(role)); rc != nil {
 		base = *rc
 	}
-	cfg, overridden := s.applySessionSettings(base, sessionID)
+	cfg, overridden := s.applySessionSettings(role, base, sessionID)
 	if !overridden {
 		return s.llmFor(role)
 	}
@@ -894,7 +919,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		ExtraPrompts: extraPrompts,
 	})
 
-	runCfg, overridden := s.applySessionSettings(*roleCfg, session.ID)
+	runCfg, overridden := s.applySessionSettings(role, *roleCfg, session.ID)
 	llmClient := s.llmFor(role)
 	if overridden {
 		llmClient = s.buildLLM(role, runCfg)

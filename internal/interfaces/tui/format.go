@@ -341,6 +341,9 @@ func treeEntryFullText(e storage.Entry, lang string) string {
 	case "branch_summary":
 		return singleLinePreview(e.Summary, 400)
 	case "model_change":
+		if e.Reset || (strings.TrimSpace(e.Provider) == "" && strings.TrimSpace(e.Model) == "") {
+			return i18n.T(lang, "tui.tree.modelReset")
+		}
 		return singleLinePreview(strings.TrimSpace(e.Provider)+"/"+strings.TrimSpace(e.Model), 400)
 	case "thinking_level_change":
 		if lvl := strings.ToLower(strings.TrimSpace(e.Level)); lvl != "" {

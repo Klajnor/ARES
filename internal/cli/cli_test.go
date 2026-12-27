@@ -64,28 +64,28 @@ func TestVersionTextMasksUserInfo(t *testing.T) {
 
 func TestApplyPrimaryOverrides(t *testing.T) {
 	rc := &roles.RoleConfig{Provider: "openai", Model: "deepseek-flash", BaseURL: "https://api.deepseek.com"}
-	if err := applyPrimaryOverrides(rc, "my-model", ""); err != nil || rc.Model != "my-model" || rc.Provider != "openai" || rc.BaseURL != "https://api.deepseek.com" {
+	if err := applyPrimaryOverrides(nil, "orchestrator_smart", rc, "my-model", ""); err != nil || rc.Model != "my-model" || rc.Provider != "openai" || rc.BaseURL != "https://api.deepseek.com" {
 		t.Fatalf("--model: %+v, %v", rc, err)
 	}
 	// провайдер и модель одновременно
 	both := &roles.RoleConfig{Provider: "openai", Model: "deepseek-flash", BaseURL: "https://api.deepseek.com"}
-	if err := applyPrimaryOverrides(both, "custom-model", "anthropic"); err != nil || both.Provider != "anthropic" || both.Model != "custom-model" || both.BaseURL != "https://api.anthropic.com" {
+	if err := applyPrimaryOverrides(nil, "orchestrator_smart", both, "custom-model", "anthropic"); err != nil || both.Provider != "anthropic" || both.Model != "custom-model" || both.BaseURL != "https://api.anthropic.com" {
 		t.Errorf("--provider + --model: %+v, %v", both, err)
 	}
 	// только --provider: дефолтные base/model старого провайдера переключаются на новые
 	onlyProvider := &roles.RoleConfig{Provider: "openai", Model: "deepseek-flash", BaseURL: "https://api.deepseek.com"}
-	if err := applyPrimaryOverrides(onlyProvider, "", "anthropic"); err != nil {
+	if err := applyPrimaryOverrides(nil, "orchestrator_smart", onlyProvider, "", "anthropic"); err != nil {
 		t.Fatalf("--provider: %v", err)
 	}
 	if onlyProvider.Provider != "anthropic" || onlyProvider.BaseURL != "https://api.anthropic.com" || onlyProvider.Model != "claude-sonnet-4-5" {
 		t.Errorf("--provider anthropic должен переключить дефолтные base/model: %+v", onlyProvider)
 	}
-	if err := applyPrimaryOverrides(rc, "custom", "bad"); err == nil {
+	if err := applyPrimaryOverrides(nil, "orchestrator_smart", rc, "custom", "bad"); err == nil {
 		t.Error("некорректный провайдер должен быть ошибкой")
 	}
 	// пользовательский base_url не перетирается при смене провайдера
 	custom := &roles.RoleConfig{Provider: "openai", Model: "m", BaseURL: "https://proxy.example/v1"}
-	if err := applyPrimaryOverrides(custom, "", "anthropic"); err != nil || custom.BaseURL != "https://proxy.example/v1" || custom.Provider != "anthropic" {
+	if err := applyPrimaryOverrides(nil, "orchestrator_smart", custom, "", "anthropic"); err != nil || custom.BaseURL != "https://proxy.example/v1" || custom.Provider != "anthropic" {
 		t.Errorf("кастомный base_url сохранён: %+v, %v", custom, err)
 	}
 }

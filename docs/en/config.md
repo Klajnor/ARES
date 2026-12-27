@@ -207,11 +207,25 @@ with the effective value).
   `providers.MatchIn(providers.Load(settingsDir), provider, baseURL)` or the `custom` bucket for
   custom/unmatched endpoints (`providerKeyID`) → the matched preset's `KeyEnv`/`KeyEnvs` environment variable
   (`OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`, etc.; `KeyEnv`/`KeyEnvs` apply
-  only to matched presets, `custom` has none) → empty. Roles with
-  their own provider/base URL override (`roles.json` / `ARES_<ROLE>_*`) resolve their own bucket the same
-  way: when no explicit global env key is set — stored active key for the role's preset (or `custom`) →
-  preset `KeyEnv`/`KeyEnvs` → the inherited global key; when an explicit global `AI_API_KEY`/`ARES_API_KEY` is set,
-  the role inherits it unless the role sets its own explicit key env (`ARES_<ROLE>_API_KEY`/`api_key_env`).
+  only to matched presets, `custom` has none) → empty. Roles resolve their key in the same order with their
+  own bucket: explicit role key env (`ARES_<ROLE>_API_KEY`/`api_key_env`) → role on the same endpoint as the
+  global config (api type + normalized base URL) inherits the resolved global key → explicit global
+  `AI_API_KEY`/`ARES_API_KEY` → active stored key of the role bucket (`roleKeyBucket`: canonical provider id
+  by `RoleConfig.ProviderID` when set and found in the catalog, else `providers.MatchIn` by
+  `(provider, baseURL)` or `custom`) → the role provider's `KeyEnv`/`KeyEnvs` → **empty**. A role on another
+  provider/endpoint never inherits the global key when that key is a stored/KeyEnv key of a different
+  provider: no foreign stored key is substituted, the role gets `""` (401 instead of using provider A's key
+  against provider B). When an explicit global `AI_API_KEY`/`ARES_API_KEY` is set, every role inherits it
+  unless the role sets its own explicit key env. A session `model_change` that really switches the
+  provider/base URL clears `ProviderID` and re-resolves the role key for the effective provider (via the same
+  resolver), so the turn uses that provider's key (or `""`), not the original role key; a `model_change` to
+  the SAME endpoint (provider compared case-insensitively, base URL ignoring case and trailing `/`) keeps
+  `ProviderID` and the provider bucket (e.g. `alibaba` behind a proxy `base_url`). Any key-resolver error
+  (`ResolveRoleAPIKey`, e.g. a broken `key_enc`) fails closed to an empty key — the old provider key is
+  never returned. CLI `--provider`/`--model` (`applyPrimaryOverrides`, the single point for `ares run`,
+  `ares rpc`/`buildRuntime` and the primary/session role) clears `ProviderID` only when the resulting
+  provider/base URL really changed, re-resolves the key for the new endpoint (an explicit role
+  `api_key_env`/`ARES_<ROLE>_API_KEY` is preserved), and is applied in `run`, `rpc` and `buildRuntime`.
   Stored keys are used at runtime for requests only — they are not copied into the process environment or
   into `settings` rows; decrypted stored keys, keys resolved from `KeyEnv`/`api_key_env` and secret values
   from `mcp.json` `env` (keys containing `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`) are registered with
@@ -228,7 +242,12 @@ with the effective value).
   exported to the environment). If the provider already has named keys, the legacy rows are removed without
   importing. Process env `AI_API_KEY`/`ARES_API_KEY` still work as an explicit runtime override.
 - **Management**: the TUI `/settings` → "API keys" manager (provider picker → keys list; add, make active,
-  update secret, rename, delete with confirmation — see [tui.md](tui.md)), the provider connection wizard,
+  update secret, rename, delete with confirmation — see [tui.md](tui.md)), the `/settings` → "Providers" menu
+  (status per provider without secrets, connect/change key as the active key or `default`, choose the active
+  key when several exist, disconnect = delete only that provider's keys in one transaction, use a provider
+  model in the current session, model visibility; `Runtime.SaveProviderKey`/`SetActiveProviderKeyFor`/
+  `DisconnectProvider`/`ProviderKeySummaries`/`ProviderKeyStatus`, `settings.DB.DeleteProviderKeys`, live
+  `RefreshProviderKeys`), the provider connection wizard,
   `/model` key prompt and `/settings` "Log out (delete API key)" (deletes all keys of the current endpoint
   bucket — matched preset or `custom`), the web settings API `api_key` field (see [web.md](web.md)), and
   `ares setup`. `models.json`
@@ -376,14 +395,21 @@ and `agents` — a map `id → agent`. Agent fields:
 | `disabled` | `true` removes the agent (built-in or custom) from the configuration |
 
 Model resolution: `presetID` is looked up via `providers.Load(settingsDir)` (built-in presets +
-`models.json`, case-insensitive) and supplies the preset's API, base URL and model; `#effort` sets the
-reasoning effort (`minimal|low|medium|high|xhigh|max`); an explicit `thinking` wins over `#effort`; explicit
-`provider`/`base_url` override the preset values — an explicit `provider` without `base_url` clears the
-preset-derived base URL so the provider default applies (e.g. `model: "opencode-go/kimi-k3"` +
-`provider: "anthropic"` → `https://api.anthropic.com`), unless legacy `roles.json` supplies `base_url`
-(and `agents.json` did not set it explicitly): then that legacy `base_url` applies instead of the
-provider default; an explicit `base_url` still wins; a model without `/` is used as the model name with
-defaults; an unknown preset or invalid effort is a localized error.
+`models.json`, case-insensitive) and supplies the preset's API, base URL, model and `RoleConfig.ProviderID`
+(the canonical preset/models.json id, e.g. `alibaba` — used to pick the `provider_keys` key bucket); `#effort`
+sets the reasoning effort (`minimal|low|medium|high|xhigh|max`); an explicit `thinking` wins over `#effort`.
+Explicit `provider`/`base_url` override the preset values: `provider` is an API type (`openai`/`anthropic`,
+case-insensitive) or a provider preset/models.json id (`alibaba`, `deepseek`, ...). An API type without
+`base_url` clears the preset-derived base URL so the provider default applies (e.g.
+`model: "opencode-go/kimi-k3"` + `provider: "anthropic"` → `https://api.anthropic.com`) and clears
+`ProviderID`; a provider id sets `ProviderID` to the canonical preset id, `provider` to the preset API and,
+without `base_url`, takes the preset's base URL (it is NOT cleared); an explicit `base_url` still wins while
+`ProviderID` stays (a proxy to a known provider). An unknown provider string is a localized error
+(`roles.error.agentProviderIDUnknown`). Legacy `roles.json` `provider` semantics are unchanged
+(`openai`/`anthropic`); with `agents.json` present it may still supply `base_url` when `agents.json` did not
+set it explicitly. A model without `/` is used as the model name with defaults; an unknown preset or invalid
+effort is a localized error. Per-role env `ARES_<ROLE>_PROVIDER` (API type) overrides explicit `provider` and
+clears `ProviderID`.
 
 Merge and precedence: per-role env `ARES_<ROLE>_*` (uppercase prefix: letters/digits kept, other characters
 → `_`; `worker-very-smart` → `VERY_SMART`, `orchestrator_smart` → `ORCHESTRATOR_SMART`, custom agent `foo`
@@ -614,7 +640,13 @@ metadata like the built-in `KeyEnv`: the runtime reads that env var as a fallbac
 configured; it is not copied into `Provider.APIKey` by `providers.Load`, an explicit `apiKey` wins and a
 `keyEnv`-derived key is never written to `ares.db`/env by menu selection), `needsKey` (defaults to `true` for a new
 provider; overrides the built-in value only when present), `keyHint` (where to get the key), `defaultModel`,
-`models` (`[{"id", "desc", "context"}]`; entries with an empty `id` are skipped, `desc` is trimmed).
+`models` (`[{"id", "desc", "context", "hidden"}]`; entries with an empty `id` are skipped, `desc` is trimmed;
+`hidden: true` sets `ModelInfo.Hidden` and hides the model from the TUI model pickers by default). UI-hidden
+models (per user, without editing `models.json`) are stored as a JSON array of `"providerID/modelID"` strings
+under the `ui_hidden_models` key of the `settings` table in `ares.db` (never in env), cached on `Runtime`;
+`providers.ModelHiddenForPicker` hides a model when `hidden: true` or the UI key is present. The `/settings`
+→ "Providers" → "Provider models visibility" dialog lists all models of a provider with hide/show
+single-model and hide-all/show-all actions.
 The optional model context window is accepted under any of the keys `context`, `contextWindow`,
 `context_window`, `contextLength`, `context_length` (the first non-empty one wins; a JSON number or a
 numeric string, an integer >= 0 and at most `1<<40`; `0` or a missing field means an unknown window; a

@@ -27,6 +27,14 @@ type ModelInfo struct {
 	ThinkingLevelMap map[string]string
 	// Cost — стоимость модели в USD за 1 млн токенов (нули — не задано).
 	Cost ModelCost
+	// Hidden — модель скрыта из пикеров выбора модели (поле hidden в models.json).
+	Hidden bool
+}
+
+// ModelHiddenForPicker сообщает, скрыта ли модель из пикеров выбора модели:
+// hidden в models.json (m.Hidden) или UI-скрытие из settings (uiHidden: "providerID/modelID").
+func ModelHiddenForPicker(p Provider, m ModelInfo, uiHidden map[string]bool) bool {
+	return m.Hidden || uiHidden[p.ID+"/"+m.ID]
 }
 
 // ModelCost — стоимость модели в USD за 1 млн токенов.
@@ -544,6 +552,7 @@ type modelFile struct {
 	NoReasoningEffort bool              `json:"noReasoningEffort"`
 	ThinkingLevelMap  map[string]string `json:"thinkingLevelMap"`
 	Cost              *modelCostFile    `json:"cost"`
+	Hidden            bool              `json:"hidden"`
 }
 
 // modelCostFile — цены модели в models.json (USD за 1 млн токенов); cacheRead/cacheWrite
@@ -634,6 +643,7 @@ func modelInfoFromFile(m modelFile) (ModelInfo, error) {
 		NoReasoningEffort: m.NoReasoningEffort || (m.Reasoning != nil && !*m.Reasoning),
 		ThinkingLevelMap:  levelMap,
 		Cost:              cost,
+		Hidden:            m.Hidden,
 	}, nil
 }
 

@@ -30,12 +30,16 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   primary-capable agent (`IsPrimaryRole`: mode `primary` or `all`; e.g. `orchestrator_smart`,
   `orchestrator`, `build`, `plan`, hidden primary agents; subagent-only `worker`/`reviewer` are rejected),
   persists the role in the session (`UpdateSession`, `updated_at` bumped) and following turns run under the
-  new agent with its prompt, tools, config and model/effort; session-level `model_change`/
-  `thinking_level_change` entries on the active branch keep priority over the agent's model/effort (see
-  "Session-level model and thinking" below and `/session details`), so the new agent's model applies when no
-  session-level override exists. Switching while a turn is running is refused with the busy status. New
-  sessions still use the default agent (`rt.Primary`). Legacy sessions with role `orchestrator`
-  remain usable as the simple orchestrator.
+  new agent with its prompt, tools, config and model/effort. Switching the agent (`SwitchSessionAgent` used
+  by `/agent`, `Shift+Tab` and line mode) resets inherited session-level `model_change`/
+  `thinking_level_change` overrides: `ResetSessionModelOverrides` appends a `model_change` entry with
+  `"reset": true` (empty provider/model/base URL) to the active branch and makes it the session leaf — the
+  message history is untouched (the reset entry is ignored by the model projection), the new agent's real
+  model/effort applies, and a later explicit `/model`/`/thinking` records a new override that works again.
+  Selecting the same agent writes no extra entry. Editing the agent's model in `/agent` → Agent settings for
+  the current session's agent also appends a reset marker. Switching while a turn is running is refused with
+  the busy status. New sessions still use the default agent (`rt.Primary`). Legacy sessions with role
+  `orchestrator` remain usable as the simple orchestrator.
 - **Session-level model and thinking**: when a session is active, `/model`, `/thinking` and the `/settings`
   "Provider connection" wizard still
   persist the global default (as before) and additionally append the corresponding entry (`model_change` or
@@ -47,7 +51,14 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   wizard. Agent turns of
   that session use the session override — provider, model,
   base URL and reasoning effort from the latest entries on the active branch (usage records reflect them;
-  context compaction and abandoned-branch summaries also go through the session's model). The override is
+  context compaction and abandoned-branch summaries also go through the session's model). A `model_change`
+  that really switches provider/base URL clears the role's `ProviderID` and re-resolves the API key for the
+  effective provider (`ResolveAPIKey` callback from the runtime: same rules as role keys, no foreign stored
+  key; resolver errors fail closed to `""`), so the turn uses that provider's key (or `""`); a `model_change`
+  to the same endpoint (provider case-insensitive, base URL ignoring case/trailing `/`) keeps `ProviderID`
+  and the provider key bucket. A `model_change` with `"reset": true` resets the accumulated
+  model and thinking overrides (written on agent switch / agent model edit above); later entries on the branch
+  accumulate again. The override is
   branch-local: switching the leaf via `/tree` changes which entry applies; subagents run in their own
   sessions and do not inherit the parent's override. `/thinking` unset (off/none/unset) writes a
   `thinking_level_change` with an empty level, which clears the role's reasoning effort; an empty

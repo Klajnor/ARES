@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"ares/integrations"
@@ -171,6 +172,31 @@ func providerKeyID(list []providers.Provider, api, baseURL string) string {
 	return "custom"
 }
 
+// rolePreset возвращает провайдера каталога для роли: сначала по ProviderID
+// (ID пресета/models.json), иначе по endpoint (providers.MatchIn).
+func rolePreset(list []providers.Provider, rc *roles.RoleConfig) (providers.Provider, bool) {
+	if rc == nil {
+		return providers.Provider{}, false
+	}
+	if id := strings.TrimSpace(rc.ProviderID); id != "" {
+		for _, p := range list {
+			if strings.EqualFold(p.ID, id) {
+				return p, true
+			}
+		}
+	}
+	return providers.MatchIn(list, rc.Provider, rc.BaseURL)
+}
+
+// roleKeyBucket возвращает корзину provider_keys для роли: канонический ID провайдера
+// по ProviderID (если найден в каталоге), иначе MatchIn по (api, baseURL) или "custom".
+func roleKeyBucket(list []providers.Provider, rc *roles.RoleConfig) string {
+	if p, ok := rolePreset(list, rc); ok {
+		return p.ID
+	}
+	return "custom"
+}
+
 // HasProviderAPIKey сообщает, есть ли действующий API-ключ для cfg: явный cfg.APIKey,
 // сохранённый ключ провайдера в ares.db (файл только читается, не создаётся) или
 // непустая env-переменная KeyEnv/KeyEnvs совпавшего пресета.
@@ -290,40 +316,58 @@ func (pr *providerKeyResolver) applyRoleKeys(cfg *config.Config, rolesCfg *roles
 	if rolesCfg == nil {
 		return nil
 	}
-	lang := i18n.FromEnv(env)
 	for _, name := range rolesCfg.Order {
 		rc := rolesCfg.Role(name)
-		if rc == nil || roleHasExplicitKeyEnv(env, name, rc) {
+		if rc == nil {
 			continue
 		}
-		if sameProviderEndpoint(rc, cfg) {
-			continue // роль унаследовала разрешённый ключ глобального провайдера
-		}
-		if pr.cfgExplicitKey {
-			// Явный глобальный env-ключ важнее сохранённого ключа другого провайдера.
-			rc.APIKey = cfg.APIKey
-			continue
-		}
-		id := providerKeyID(pr.list, rc.Provider, rc.BaseURL)
-		secret, found, err := pr.store.active(id, lang)
-		if err != nil {
+		if err := pr.resolveRoleKey(rc, name, cfg, env); err != nil {
 			return err
 		}
-		if found && strings.TrimSpace(secret) != "" {
-			rc.APIKey = secret
-			security.RegisterSecret(secret)
-			continue
-		}
-		if p, ok := providers.MatchIn(pr.list, rc.Provider, rc.BaseURL); ok {
-			for _, name := range p.KeyEnvList() {
-				if key := strings.TrimSpace(env[name]); key != "" {
-					rc.APIKey = key
-					security.RegisterSecret(key)
-					break
-				}
+	}
+	return nil
+}
+
+// resolveRoleKey разрешает API-ключ одной роли в rc.APIKey. Приоритет: явный ключ роли
+// (api_key_env/ARES_<ROLE>_API_KEY — уже применён roles.Load) и ключ того же endpoint,
+// что глобальный конфиг > явный глобальный env-ключ > активный сохранённый ключ корзины
+// roleKeyBucket > KeyEnvList() провайдера роли > "" (чужой сохранённый ключ другого
+// провайдера/endpoint не наследуется).
+func (pr *providerKeyResolver) resolveRoleKey(rc *roles.RoleConfig, role string, cfg *config.Config, env map[string]string) error {
+	if rc == nil || roleHasExplicitKeyEnv(env, role, rc) {
+		return nil
+	}
+	if sameProviderEndpoint(rc, cfg) {
+		rc.APIKey = cfg.APIKey // роль наследует разрешённый ключ глобального провайдера
+		return nil
+	}
+	if pr.cfgExplicitKey {
+		// Явный глобальный env-ключ важнее сохранённого ключа другого провайдера.
+		rc.APIKey = cfg.APIKey
+		return nil
+	}
+	lang := i18n.FromEnv(env)
+	id := roleKeyBucket(pr.list, rc)
+	secret, found, err := pr.store.active(id, lang)
+	if err != nil {
+		return err
+	}
+	if found && strings.TrimSpace(secret) != "" {
+		rc.APIKey = secret
+		security.RegisterSecret(secret)
+		return nil
+	}
+	if p, ok := rolePreset(pr.list, rc); ok {
+		for _, envName := range p.KeyEnvList() {
+			if key := strings.TrimSpace(env[envName]); key != "" {
+				rc.APIKey = key
+				security.RegisterSecret(key)
+				return nil
 			}
 		}
 	}
+	// Своего ключа (БД/KeyEnv) нет — чужой сохранённый ключ глобального провайдера не подставляем.
+	rc.APIKey = ""
 	return nil
 }
 
@@ -397,6 +441,11 @@ type Runtime struct {
 	httpClient     *http.Client
 	extraPrompts   []string
 	selfConfigHook func(stage string) error
+
+	// Кэш UI-скрытых моделей (settings "ui_hidden_models"): "providerID/modelID".
+	hiddenMu     sync.Mutex
+	hiddenLoaded bool
+	hiddenModels map[string]bool
 }
 
 // Close закрывает MCP-подключения рантайма; безопасно вызывать повторно и на nil.
@@ -703,6 +752,33 @@ func (r *Runtime) runtimeEnv() map[string]string {
 	return env
 }
 
+// ResolveRoleAPIKey разрешает API-ключ роли по эффективному RoleConfig (например после
+// session model_change на другого провайдера/endpoint): без сети и без мутации БД.
+// Возвращает "" при отсутствии своего ключа (чужой сохранённый ключ не подставляется) и
+// на любой ошибке резолвера (fail-closed: старый ключ исходного провайдера не возвращается).
+func (r *Runtime) ResolveRoleAPIKey(role string, rc roles.RoleConfig) string {
+	if r == nil {
+		return ""
+	}
+	env := r.runtimeEnv()
+	cfg := config.LoadConfig(env, r.SettingsDir)
+	if len(r.ScopedModelsOverride) > 0 {
+		cfg.ScopedModels = append([]string(nil), r.ScopedModelsOverride...)
+	}
+	pr, err := newProviderKeyResolver(r.SettingsDir)
+	if err != nil {
+		return ""
+	}
+	defer pr.close()
+	if err := pr.applyConfigKey(&cfg, env); err != nil {
+		return ""
+	}
+	if err := pr.resolveRoleKey(&rc, role, &cfg, env); err != nil {
+		return ""
+	}
+	return rc.APIKey
+}
+
 // RefreshProviderKeys перечитывает Config/Roles из env и ares.db (без записи настроек и env),
 // заново разрешает API-ключи (явный env > именованный ключ провайдера в БД > KeyEnv) и
 // применяет фильтр инструментов. Нужен после изменения provider_keys в БД напрямую.
@@ -960,6 +1036,8 @@ func (r *Runtime) NewAgentSystem(onEvent func(agent.AgentEvent)) (*agent.AgentSy
 		ContextWindowFallback: r.contextWindowFallback,
 		// Рантайм-настройки провайдеров/моделей (headers, max_tokens, кэш, цены).
 		Providers: list,
+		// Пересчёт ключа роли при session model_change на другого провайдера/endpoint.
+		ResolveAPIKey: r.ResolveRoleAPIKey,
 	})
 }
 

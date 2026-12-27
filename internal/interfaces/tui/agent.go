@@ -180,14 +180,12 @@ func (a *fsApp) switchSessionAgent(raw string) bool {
 		return false
 	}
 	if a.current.Role != name {
-		updated := *a.current
-		updated.Role = name
-		updated.UpdatedAt = stampNow()
-		if err := a.rt.Storage.UpdateSession(updated); err != nil {
+		updated, err := a.rt.SwitchSessionAgent(a.current.ID, name)
+		if err != nil {
 			a.addError(err)
 			return false
 		}
-		a.current = &updated
+		a.current = updated
 		a.refreshContextStats()
 	}
 	text := a.tr("tui.agent.switched", name)
@@ -295,29 +293,65 @@ func (a *fsApp) openAgentActions(agentName string) {
 	})
 }
 
-// openAgentModelPicker — список моделей пресетов (как /model) + «Default (inherit)».
-func (a *fsApp) openAgentModelPicker(agentName string) {
+// agentModelPickerItems строит список моделей для агента: inherit + модели пресетов
+// (подключённые провайдеры первыми; скрытые модели — только при showHidden, с пометкой).
+func (a *fsApp) agentModelPickerItems(agentName string, showHidden bool) ([]selectItem, int) {
+	_ = agentName
 	list := a.providerList()
+	hiddenSet := a.rt.HiddenModelsSet()
 	items := []selectItem{{
 		Label: a.tr("tui.agent.modelInherit"),
 		Desc:  a.tr("tui.agent.modelInheritDesc"),
 		Value: "inherit",
 	}}
-	for _, p := range list {
-		if p.ID == "custom" || strings.TrimSpace(p.BaseURL) == "" {
-			continue
-		}
+	hiddenCount := 0
+	statuses := a.rt.ProviderKeyStatuses(list)
+	for _, p := range sortProvidersByConnected(a.visibleProviders(list), statuses) {
+		connected := statuses[p.ID].Connected
 		for _, m := range providers.FilterModels(a.rt.Config.ScopedModels, p.ID, p.Models) {
+			isHidden := providers.ModelHiddenForPicker(p, m, hiddenSet)
+			if isHidden {
+				hiddenCount++
+			}
+			if isHidden && !showHidden {
+				continue
+			}
+			desc := modelItemDesc(a.lang, p.Name, p, m, false)
+			if connected {
+				desc = "✓ " + desc
+			}
+			if isHidden {
+				desc = desc + " · " + a.tr("tui.agent.hiddenTag")
+			}
 			items = append(items, selectItem{
 				Label: m.ID,
-				Desc:  modelItemDesc(a.lang, p.Name, p, m, false),
+				Desc:  desc,
 				Value: "preset/" + p.ID + "/" + m.ID,
 			})
 		}
 	}
+	if showHidden {
+		items = append(items, selectItem{Label: a.tr("tui.agent.hideHiddenModels"), Value: "toggle_hidden"})
+	} else if hiddenCount > 0 {
+		items = append(items, selectItem{Label: a.tr("tui.agent.hiddenModels", hiddenCount), Value: "toggle_hidden"})
+	}
+	return items, hiddenCount
+}
+
+// openAgentModelPicker — список моделей пресетов (как /model) + «Default (inherit)».
+func (a *fsApp) openAgentModelPicker(agentName string) {
+	a.openAgentModelPickerMode(agentName, false)
+}
+
+func (a *fsApp) openAgentModelPickerMode(agentName string, showHidden bool) {
+	items, _ := a.agentModelPickerItems(agentName, showHidden)
 	a.openSelect(a.tr("tui.dlg.agent.model.title", agentName), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" {
 			a.openAgentActions(agentName)
+			return
+		}
+		if res.Value == "toggle_hidden" {
+			a.openAgentModelPickerMode(agentName, !showHidden)
 			return
 		}
 		if res.Value == "inherit" {
@@ -454,6 +488,15 @@ func (a *fsApp) saveAgentModel(agentName, modelSpec, effort string) {
 			a.addError(errors.New(a.tr("tui.agent.reloadLostRole", role)))
 			a.openAgentActions(agentName)
 			return
+		}
+	}
+	if a.current != nil && a.current.Role == agentName {
+		// Новая модель агента сразу становится моделью текущей сессии: сбрасываем
+		// прежние session-level model_change/thinking_level_change (reset-маркер в ветке).
+		if err := a.rt.Storage.ResetSessionModelOverrides(a.current.ID); err != nil {
+			a.addError(err)
+		} else {
+			a.reloadCurrent()
 		}
 	}
 	a.refreshContextStats()

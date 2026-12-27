@@ -220,10 +220,7 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
   `providers.MatchIn(providers.Load(settingsDir), provider, baseURL)`, либо корзина `custom` для
   произвольных/несопоставленных URL (`providerKeyID`) → переменная окружения `KeyEnv`/`KeyEnvs`
   сопоставленного пресета (`OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY` и т.п.;
-  `KeyEnv`/`KeyEnvs` действуют только для сопоставленных пресетов, у `custom` их нет) → пусто. Роли со своим provider/base URL (`roles.json` / `ARES_<ROLE>_*`) разрешают свою корзину
-  так же: без явного глобального env-ключа — активный сохранённый ключ пресета роли (или `custom`) →
-  `KeyEnv`/`KeyEnvs` её пресета → унаследованный глобальный ключ; при явном глобальном `AI_API_KEY`/`ARES_API_KEY`
-  роль наследует его, если не задаёт собственный явный env ключа (`ARES_<ROLE>_API_KEY`/`api_key_env`).
+  `KeyEnv`/`KeyEnvs` действуют только для сопоставленных пресетов, у `custom` их нет) → пусто. Роли разрешают свой ключ в том же порядке со своей корзиной: явный ключ роли (`ARES_<ROLE>_API_KEY`/`api_key_env`) → роль на том же endpoint'е, что и глобальный конфиг (тип API + нормализованный base URL), наследует разрешённый глобальный ключ → явный глобальный `AI_API_KEY`/`ARES_API_KEY` → активный сохранённый ключ корзины роли (`roleKeyBucket`: канонический id провайдера по `RoleConfig.ProviderID`, если задан и найден в каталоге, иначе `providers.MatchIn` по `(provider, baseURL)` или `custom`) → `KeyEnv`/`KeyEnvs` провайдера роли → **пусто**. Роль на другом провайдере/endpoint'е никогда не наследует глобальный ключ, если тот получен из сохранённого/`KeyEnv` ключа другого провайдера: чужой сохранённый ключ не подставляется, роль получает `""` (401 вместо ключа провайдера A на сервере провайдера B). При явном глобальном `AI_API_KEY`/`ARES_API_KEY` роль наследует его, если не задаёт собственный явный env ключа (`ARES_<ROLE>_API_KEY`/`api_key_env`). Session-level `model_change`, реально меняющий провайдера/base URL, очищает `ProviderID` и пересчитывает ключ роли под фактический провайдер (тем же резолвером), поэтому ход идёт с ключом этого провайдера (или `""`), а не с ключом исходного провайдера роли; `model_change` на ТОТ ЖЕ endpoint (провайдер без учёта регистра, base URL без учёта регистра и хвостовых `/`) сохраняет `ProviderID` и корзину провайдера (например, `alibaba` за прокси-`base_url`). Любая ошибка резолвера ключа (`ResolveRoleAPIKey`, например битый `key_enc`) даёт пустой ключ (fail-closed) — старый ключ провайдера не возвращается. CLI `--provider`/`--model` (`applyPrimaryOverrides` — единая точка для `ares run`, `ares rpc`/`buildRuntime` и primary/session-роли) сбрасывает `ProviderID` только при реальной смене провайдера/base URL, пересчитывает ключ под новый endpoint (явный `api_key_env`/`ARES_<ROLE>_API_KEY` роли сохраняется) и применяется в `run`, `rpc` и `buildRuntime`.
   Сохранённый ключ используется в рантайме только для запросов — он не копируется в окружение процесса и в
   строки `settings`; расшифрованные сохранённые ключи, ключи из `KeyEnv`/`api_key_env` и секретные
   значения `env` из `mcp.json` (ключи, содержащие `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`) регистрируются
@@ -243,6 +240,11 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
   переопределение рантайма.
 - **Управление**: менеджер `/settings` → «API-ключи» в TUI (пикер провайдера → список ключей; добавить,
   сделать активным, обновить секрет, переименовать, удалить с подтверждением — см. [tui.md](tui.md)),
+  меню `/settings` → «Провайдеры» (статус каждого провайдера без секретов, подключить/сменить ключ как
+  активный или `default`, выбрать активный ключ при нескольких, отключить = удалить ключи только этого
+  провайдера одной транзакцией, использовать модель провайдера в текущей сессии, видимость моделей;
+  `Runtime.SaveProviderKey`/`SetActiveProviderKeyFor`/`DisconnectProvider`/`ProviderKeySummaries`/
+  `ProviderKeyStatus`, `settings.DB.DeleteProviderKeys`, живое обновление `RefreshProviderKeys`),
   мастер подключения провайдера, ввод ключа в `/model` и пункт `/settings` «Выйти (удалить API-ключ)»
   (удаляет все ключи текущей корзины endpoint'а — сопоставленного пресета или `custom`), поле `api_key`
   веб-API настроек (см.
@@ -395,14 +397,21 @@ CLI-прогонов) и `agents` — карта `id → агент`. Поля �
 | `disabled` | `true` удаляет агента (встроенного или кастомного) из конфигурации |
 
 Разрешение модели: `пресетID` ищется через `providers.Load(settingsDir)` (встроенные пресеты +
-`models.json`, без учёта регистра) и даёт API, base URL и модель пресета; `#effort` задаёт reasoning
-effort (`minimal|low|medium|high|xhigh|max`); явный `thinking` важнее `#effort`; явные
-`provider`/`base_url` перекрывают значения пресета — явный `provider` без `base_url` сбрасывает
-base URL из пресета, чтобы применился дефолт провайдера (например, `model: "opencode-go/kimi-k3"` +
-`provider: "anthropic"` → `https://api.anthropic.com`), если только legacy `roles.json` не задаёт
-`base_url` (а `agents.json` не задал его явно): тогда применяется legacy `base_url` вместо дефолта
-провайдера; явный `base_url` всё равно важнее; модель без `/` используется как имя модели с
-дефолтами; неизвестный пресет или недопустимый effort — локализованная ошибка.
+`models.json`, без учёта регистра) и даёт API, base URL, модель пресета и `RoleConfig.ProviderID`
+(канонический id пресета/models.json, например `alibaba` — по нему выбирается корзина ключа в
+`provider_keys`); `#effort` задаёт reasoning effort (`minimal|low|medium|high|xhigh|max`); явный
+`thinking` важнее `#effort`. Явные `provider`/`base_url` перекрывают значения пресета: `provider` — это
+тип API (`openai`/`anthropic`, без учёта регистра) или id провайдера из пресетов/models.json (`alibaba`,
+`deepseek`, ...). Тип API без `base_url` сбрасывает base URL из пресета, чтобы применился дефолт
+провайдера (например, `model: "opencode-go/kimi-k3"` + `provider: "anthropic"` →
+`https://api.anthropic.com`), и очищает `ProviderID`; id провайдера ставит `ProviderID` в канонический id
+пресета, `provider` в API пресета и, без `base_url`, берёт base URL пресета (он НЕ сбрасывается); явный
+`base_url` всё равно важнее, а `ProviderID` остаётся (прокси к известному провайдеру). Неизвестная строка
+провайдера — локализованная ошибка (`roles.error.agentProviderIDUnknown`). Семантика `provider` в legacy
+`roles.json` не изменилась (`openai`/`anthropic`); при наличии `agents.json` legacy `roles.json` всё ещё
+может задать `base_url`, если `agents.json` не задал его явно. Модель без `/` используется как имя модели
+с дефолтами; неизвестный пресет или недопустимый effort — локализованная ошибка. Env-переопределение роли
+`ARES_<ROLE>_PROVIDER` (тип API) перекрывает явный `provider` и очищает `ProviderID`.
 
 Слияние и приоритет: env-переопределения роли `ARES_<ROLE>_*` (верхний регистр: буквы/цифры сохраняются,
 остальные символы → `_`; `worker-very-smart` → `VERY_SMART`, `orchestrator_smart` → `ORCHESTRATOR_SMART`,
@@ -643,7 +652,13 @@ Anthropic и цены моделей.
 не задан; `providers.Load` не копирует её в `Provider.APIKey`, явный `apiKey` важнее, а полученный из
 `keyEnv` ключ никогда не записывается в `ares.db`/env при выборе в меню), `needsKey` (у нового по умолчанию `true`;
 меняет значение только если поле присутствует), `keyHint` (подсказка, где взять ключ), `defaultModel`,
-`models` (`[{"id", "desc", "context"}]`; записи с пустым `id` пропускаются, `desc` обрезается по пробелам).
+`models` (`[{"id", "desc", "context", "hidden"}]`; записи с пустым `id` пропускаются, `desc` обрезается по
+пробелам; `hidden: true` ставит `ModelInfo.Hidden` и по умолчанию скрывает модель из пикеров выбора модели
+в TUI). UI-скрытые модели (пользовательские, без правки `models.json`) хранятся как JSON-массив строк
+`"providerID/modelID"` под ключом `ui_hidden_models` таблицы `settings` в `ares.db` (не в env) и кэшируются
+в `Runtime`; `providers.ModelHiddenForPicker` скрывает модель при `hidden: true` или наличии UI-ключа.
+Диалог `/settings` → «Провайдеры» → «Видимость моделей провайдера» показывает все модели провайдера со
+скрытием/показом одной модели и «скрыть все»/«показать все».
 Необязательное поле окна контекста модели принимается под любым из ключей `context`, `contextWindow`,
 `context_window`, `contextLength`, `context_length` (берётся первый непустой; JSON-число или числовая
 строка, целое >= 0, не больше `1<<40`; `0` или отсутствие — окно неизвестно; отрицательное,

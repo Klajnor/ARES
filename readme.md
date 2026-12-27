@@ -70,11 +70,16 @@
 - **Именованные API-ключи провайдеров**: несколько ключей на провайдера с активным ключом, хранение
   в SQLite `ares.db` (`provider_keys`) в зашифрованном виде с привязкой к машине (DPAPI machine scope в
   Windows, AES-256-GCM по machine-id в остальных ОС); приоритет — env `AI_API_KEY`/`ARES_API_KEY` >
-  активный сохранённый ключ корзины endpoint'а (сопоставленный пресет или `custom`) > `KeyEnv`/`KeyEnvs`
+  активный сохранённый ключ корзины провайдера (`ProviderID` из `agents.json`/`models.json` или
+  сопоставленный пресет/`custom`) > `KeyEnv`/`KeyEnvs`
   (`OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY` и др., только у сопоставленных
-  пресетов); явный env-ключ важнее и в переопределениях роли;
-  legacy-строка `AI_API_KEY` переносится автоматически; управление — `/settings` → «API-ключи», мастер
-  подключения, `ares setup`, веб-API; `ares doctor` показывает наличие ключа (`has_api_key`).
+  пресетов); явный env-ключ важнее и в переопределениях роли; сохранённый ключ одного провайдера не
+  подставляется роли другого провайдера/endpoint (пустой ключ вместо чужого), а `model_change` на другого
+  провайдера пересчитывает ключ; `provider` в `agents.json` принимает и id провайдера (`alibaba` и др.);
+  legacy-строка `AI_API_KEY` переносится автоматически; управление — `/settings` → «Провайдеры» (статусы
+  без секретов, ключ, активный ключ, отключение только одного провайдера, модель в сессии, скрытие моделей)
+  и «API-ключи», мастер подключения, `ares setup`, веб-API; `ares doctor` показывает наличие ключа
+  (`has_api_key`).
 - **OpenCode Go**: подписка OpenCode Go (пресет `opencode-go`, ключ из `OPENCODE_API_KEY` как рантайм-fallback
   без записи в базу, или ключ в `/settings` → «API-ключи» / мастер подключения; base URL
   `https://opencode.ai/inference/go/openai/v1`, модель по
@@ -88,8 +93,8 @@
   (именованные воркспейсы, каталоги, `favorite`), `/knowledge`, `/model`, `/thinking`,
   `/agent` (выбор агента сессии и правка модели/размышлений агентов в `agents.json`; в полноэкранном
   режиме также `Shift+Tab`), `/evolution` (сессия эволюции АРЭС: в release — новая, в пробной сборке —
-  записанная сессия эволюции), `/settings` (подключение провайдера, «API-ключи», менеджеры реестров
-  «Проекты»/«Воркспейсы», выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
+  записанная сессия эволюции), `/settings` (подключение провайдера, «Провайдеры» — статусы/ключи/скрытие
+  моделей, «API-ключи», менеджеры реестров «Проекты»/«Воркспейсы», выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
   `/logout`, `/copy` и др.) дают подсказку с новой формой; `@file`-подсказки, `!<команда>`, двойной Esc,
   Ctrl+G, шаблоны промптов, skills. Полноэкранный TUI поддерживает параллельные сессии: фоновые ходы
   продолжаются при переключении сессий, бейдж `● N running` в футере и маркер `● ` в `/sessions`,
@@ -286,10 +291,15 @@ English).
 - **Named provider API keys**: several keys per provider with one active key, stored in the SQLite
   `ares.db` (`provider_keys`) encrypted and machine-bound (DPAPI machine scope on Windows, AES-256-GCM keyed
   by the machine id elsewhere); precedence — `AI_API_KEY`/`ARES_API_KEY` env > active stored key of the
-  endpoint bucket (matched preset or `custom`) > `KeyEnv`/`KeyEnvs` (`OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`,
-  `GEMINI_API_KEY`/`GOOGLE_API_KEY`, ...; matched presets only); an explicit env key also wins over role overrides; the legacy `AI_API_KEY` row is migrated automatically;
-  managed in `/settings` →
-  "API keys", the connect wizard, `ares setup` and the web API.
+  provider bucket (`ProviderID` from `agents.json`/`models.json`, else matched preset or `custom`) >
+  `KeyEnv`/`KeyEnvs` (`OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`,
+  `GEMINI_API_KEY`/`GOOGLE_API_KEY`, ...; matched presets only); an explicit env key also wins over role overrides;
+  a stored key of one provider is never substituted for a role on another provider/endpoint (empty key
+  instead), and a `model_change` to another provider re-resolves the key; `provider` in `agents.json` also
+  accepts a provider id (`alibaba`, ...); the legacy `AI_API_KEY` row is migrated automatically;
+  managed in `/settings` → "Providers" (statuses without secrets, set/change key, active key, disconnect only
+  one provider, use a provider model in the session, model visibility) and "API keys", the connect wizard,
+  `ares setup` and the web API.
 - **OpenCode Go**: OpenCode Go subscription (preset `opencode-go`, key from `OPENCODE_API_KEY` as a runtime
   fallback not saved to the DB, or `/settings` → "API keys" / the connect wizard; base URL
   `https://opencode.ai/inference/go/openai/v1`, default
@@ -303,8 +313,8 @@ English).
   (multi-project toggle for the session), `/workspace` (named workspaces, directories, `favorite`),
   `/knowledge`, `/model`, `/thinking`, `/agent` (session agent picker and per-agent model/effort editing in
   `agents.json`; also `Shift+Tab` in fullscreen), `/evolution` (ARES evolution session: new in release,
-  recorded evolution session in a trial build), `/settings` (provider connect, "API keys",
-  "Projects"/"Workspaces" registry managers, logout), `/quit`; old commands (`/new`, `/import`, `/login`,
+  recorded evolution session in a trial build), `/settings` (provider connect, "Providers" — statuses/keys/
+  model visibility, "API keys", "Projects"/"Workspaces" registry managers, logout), `/quit`; old commands (`/new`, `/import`, `/login`,
   `/logout`, `/copy` etc.) print a hint with
   the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills. The
   fullscreen TUI supports parallel sessions: background turns keep running across session switches, a

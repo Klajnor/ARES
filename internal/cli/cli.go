@@ -578,14 +578,14 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 	// --model/--provider и --tools должны действовать на фактически исполняемую роль сессии.
 	runRoleCfg := rt.Roles.Role(string(runRole))
 	if modelFlag != "" || providerFlag != "" {
-		if err := applyPrimaryOverrides(runRoleCfg, modelFlag, providerFlag); err != nil {
+		if err := applyPrimaryOverrides(rt, string(runRole), runRoleCfg, modelFlag, providerFlag); err != nil {
 			return failRole(security.Redact(err.Error()))
 		}
 	}
 	if err := rt.RestrictRoleTools(string(runRole)); err != nil {
 		return failRole(security.Redact(err.Error()))
 	}
-	bannerRole := runRoleCfg
+	bannerRole := cliBannerRole(rt, runRole, runRoleCfg, session, noSessionFlag)
 	if bannerRole == nil {
 		bannerRole = primaryRole
 	}
@@ -617,8 +617,12 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		for _, name := range rt.Roles.Order {
 			modelParts = append(modelParts, fmt.Sprintf("%s=%s", name, rt.Roles.Role(name).Model))
 		}
+		bannerProvider := bannerRole.ProviderID
+		if strings.TrimSpace(bannerProvider) == "" {
+			bannerProvider = cliProviderRef(rt, bannerRole.Provider, bannerRole.BaseURL)
+		}
 		fmt.Printf(t("cli.banner")+"\n",
-			displayID, displayTitle, session.Role, cliProviderRef(rt, bannerRole.Provider, bannerRole.BaseURL), bannerRole.Model, rt.Workspace, strings.Join(modelParts, ", "),
+			displayID, displayTitle, session.Role, bannerProvider, bannerRole.Model, rt.Workspace, strings.Join(modelParts, ", "),
 		)
 	}
 
@@ -647,6 +651,22 @@ func isTerminal(f *os.File) bool {
 	return term.IsTerminal(f)
 }
 
+// cliBannerRole — эффективная роль для баннера запуска: конфиг исполняемой роли
+// (+ --model/--provider) с session-level переопределениями активной ветки сессии.
+func cliBannerRole(rt *app.Runtime, runRole agent.RoleName, runRoleCfg *roles.RoleConfig, session *storage.Session, noSession bool) *roles.RoleConfig {
+	if rt == nil || rt.Roles == nil {
+		return runRoleCfg
+	}
+	if !noSession && session != nil && session.ID != "" {
+		eff := agent.EffectiveRoleConfig(rt.Roles, rt.Storage, runRole, session.ID)
+		return &eff
+	}
+	if runRoleCfg == nil {
+		return rt.Roles.PrimaryRole()
+	}
+	return runRoleCfg
+}
+
 // cliProviderRef — идентификатор провайдера для баннера: id пресета по (api, baseURL)
 // из models.json/пресетов, иначе сам api. Ошибка загрузки models.json → пресеты.
 func cliProviderRef(rt *app.Runtime, api, baseURL string) string {
@@ -673,11 +693,14 @@ func defaultBaseURLForProvider(provider string) string {
 	return setup.DefaultOpenAIBaseURL
 }
 
-// applyPrimaryOverrides применяет --model/--provider к primary-роли на один запуск.
-func applyPrimaryOverrides(rc *roles.RoleConfig, model, provider string) error {
+// applyPrimaryOverrides применяет --model/--provider к роли rc на один запуск и
+// пересчитывает API-ключ под фактический endpoint (ResolveRoleAPIKey уважает
+// api_key_env/ARES_<ROLE>_API_KEY роли). Единая точка для run/rpc/buildRuntime.
+func applyPrimaryOverrides(rt *app.Runtime, role string, rc *roles.RoleConfig, model, provider string) error {
 	if rc == nil {
 		return errors.New("primary-роль не найдена")
 	}
+	origProvider, origBase := rc.Provider, rc.BaseURL
 	if strings.TrimSpace(provider) != "" {
 		p := strings.ToLower(strings.TrimSpace(provider))
 		if !config.ValidProvider(p) {
@@ -696,6 +719,16 @@ func applyPrimaryOverrides(rc *roles.RoleConfig, model, provider string) error {
 	}
 	if m := strings.TrimSpace(model); m != "" {
 		rc.Model = m
+	}
+	// Реальная смена провайдера/endpoint сбрасывает ProviderID: ключ ищется по новому endpoint,
+	// а не в корзине пресета исходной роли.
+	if !strings.EqualFold(strings.TrimSpace(rc.Provider), strings.TrimSpace(origProvider)) || !agent.SameEndpointURL(rc.BaseURL, origBase) {
+		rc.ProviderID = ""
+	}
+	if rt == nil {
+		rc.APIKey = ""
+	} else {
+		rc.APIKey = rt.ResolveRoleAPIKey(role, *rc)
 	}
 	return nil
 }
@@ -1027,6 +1060,7 @@ type rolesView struct {
 	Mode               string   `json:"mode,omitempty"`
 	Hidden             bool     `json:"hidden,omitempty"`
 	Provider           string   `json:"provider"`
+	ProviderID         string   `json:"provider_id,omitempty"`
 	Model              string   `json:"model"`
 	BaseURL            string   `json:"base_url"`
 	ReasoningEffort    string   `json:"reasoning_effort,omitempty"`
@@ -1071,6 +1105,7 @@ func rolesJSON(rc *roles.Config) string {
 			Mode:               r.Mode,
 			Hidden:             r.Hidden,
 			Provider:           r.Provider,
+			ProviderID:         r.ProviderID,
 			Model:              r.Model,
 			BaseURL:            security.MaskURL(r.BaseURL),
 			ReasoningEffort:    r.ReasoningEffort,
