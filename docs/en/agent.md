@@ -150,11 +150,15 @@ Default tool matrix:
   `orchestrator` remains a valid primary-capable agent.
 - TUI agent selection and model/effort editing: `Shift+Tab` (fullscreen) and `/agent [list | <name>]`
   (both modes) switch the session's saved role (`Session.Role`) among primary-capable agents
-  (`IsPrimaryRole`; hidden primary agents allowed, subagent-only roles rejected; `plan` allowed), persisted
-  via `UpdateSession` (`updated_at` bumped); following turns use the new agent's prompt/tools/config model and
-  effort, but session-level `model_change`/`thinking_level_change` entries on the active branch keep priority
-  over the agent's model/effort (the new agent's model applies when no session-level override exists); new
-  sessions still use `rt.Primary`. The fullscreen `/agent` →
+  (`IsPrimaryRole`; hidden primary agents allowed, subagent-only roles rejected; `plan` allowed) via
+  `Runtime.SwitchSessionAgent(sessionID, agentName)` (fullscreen, line mode and tests use one path): it
+  persists the role (`UpdateSession`, `updated_at` bumped) and, when the role changed, appends a
+  `model_change` reset marker (`reset: true`, `Store.ResetSessionModelOverrides`) to the active branch so
+  inherited session-level `model_change`/`thinking_level_change` overrides no longer shadow the new agent's
+  model/effort; the reset marker becomes the session leaf, history messages stay in `GetMessages`, and a
+  later explicit `/model`/`/thinking` records a new override that works again. Same-agent selection writes
+  nothing. Editing the agent's model in Agent settings resets overrides too when that agent is the current
+  session's role. New sessions still use `rt.Primary`. The fullscreen `/agent` →
   "Agent settings…" dialog edits per-agent `model`/`thinking` in `agents.json` via
   `internal/roles/agents_file.go` helpers: `AgentsFilePath(settingsDir, dataDir, env)` (existing
   `ARES_AGENTS_FILE` → `<settingsDir>/agents.json` → `<dataDir>/agents.json`; absent → returns
@@ -165,12 +169,17 @@ Default tool matrix:
   restored (newly created file removed) and runtime roles stay unchanged. Warning: creating `agents.json`
   switches from legacy `roles.json`-only semantics to `agents.json` precedence rules.
 - Model resolution: `presetID` is looked up via `providers.Load(settingsDir)` (built-in presets +
-  `models.json`, case-insensitive) and supplies the preset API, base URL and model; `#effort` sets the
-  reasoning effort; explicit `thinking` wins; explicit `provider`/`base_url` override preset values — an
-  explicit `provider` without `base_url` clears the preset-derived base URL so the provider default applies
-  (`"opencode-go/kimi-k3"` + `provider: "anthropic"` → `https://api.anthropic.com`), and an explicit
-  `base_url` still wins; a model without `/` is the model name with defaults; unknown preset → localized
-  error.
+  `models.json`, case-insensitive) and supplies the preset API, base URL, model and `RoleConfig.ProviderID`
+  (canonical preset id — the `provider_keys` bucket for role keys); `#effort` sets the reasoning effort;
+  explicit `thinking` wins. Explicit `provider`/`base_url` override preset values: `provider` is an API type
+  (`openai`/`anthropic`) or a provider preset/`models.json` id (`alibaba`, `deepseek`, ...). An API type
+  without `base_url` clears the preset-derived base URL so the provider default applies
+  (`"opencode-go/kimi-k3"` + `provider: "anthropic"` → `https://api.anthropic.com`) and clears `ProviderID`;
+  a provider id sets `ProviderID`, `provider = preset.API` and, without `base_url`, the preset base URL (not
+  cleared); an explicit `base_url` still wins while `ProviderID` stays (proxy to a known provider). Unknown
+  provider → localized error (`roles.error.agentProviderIDUnknown`). Per-role `ARES_<ROLE>_PROVIDER` clears
+  `ProviderID`. A model without `/` is the model name with defaults; legacy `roles.json` `provider` semantics
+  are unchanged (`openai`/`anthropic`); unknown preset → localized error.
 - Merge and precedence: per-role env `ARES_<ROLE>_*` > `agents.json` > legacy `roles.json` > built-in
   defaults (per field: with `agents.json` present `roles.json` may override any existing agent — a built-in
   or a custom agent defined in `agents.json` — but only fields not explicitly set in `agents.json`; env
@@ -211,8 +220,12 @@ Default tool matrix:
   keys are never stored in `agents.json`/`roles.json` or printed. On top of that, for a
   running session, the latest `model_change`/`thinking_level_change` entries on its active branch override
   provider/model/base URL/reasoning effort in `AgentSystem` (`applySessionSettings`), including its compaction
-  and branch-summary LLM calls; `ares roles` still shows the config-level resolution only.
-- `ares roles [--json]` shows each role's resolved `llm_timeout` (seconds).
+  and branch-summary LLM calls; a `model_change` that changes provider/base URL clears `ProviderID` and
+  re-resolves the API key for the effective provider via the `ResolveAPIKey` option (`Runtime.ResolveRoleAPIKey`;
+  stored keys of another provider are never substituted — empty key instead), and a `model_change` with
+  `reset: true` resets accumulated overrides; `ares roles` still shows the config-level resolution only.
+- `ares roles [--json]` shows each role's resolved `llm_timeout` (seconds) and `provider_id`
+  (`RoleConfig.ProviderID`, the key bucket preset id; `ares roles --json` only when set).
 - Prompts: custom `system_prompt` is used as-is + a brief runtime block (root, workspace, knowledge, repo
   provenance, roles, delegation, self-update rules) in `ARES_LANG`; built-in default prompts are EN primary
   and RU translation; integration prompts are appended in both cases.
@@ -322,7 +335,8 @@ Default tool matrix:
 ## Settings DB and environment (see `.env.example`)
 Settings are stored in the SQLite DB `<settings dir>/ares.db` (`~/.ares/ares.db`; `ARES_HOME` overrides the
 settings dir; `config.SettingsDBPath`), table `settings(key, value)`; `ares setup`/the wizard writes there;
-the fullscreen TUI menu (`/settings` — incl. the "Provider connection" wizard and the "Log out (delete API
+the fullscreen TUI menu (`/settings` — incl. the "Provider connection" wizard, the "Providers" menu (keys,
+statuses without secrets, model visibility, disconnect per provider) and the "Log out (delete API
 key)" item — plus `/model`, `/thinking`) writes the same keys via
 `app.Runtime.PersistSettings` (validated before any change; env rolled back on DB error) and applies them
 live for roles without overrides (language after restart; the menu warns when the primary role keeps its own

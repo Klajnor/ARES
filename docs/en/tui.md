@@ -107,9 +107,12 @@ and tests keep the line-based mode.
   fullscreen one (unknown values are treated as `auto`); `--theme dark|light|mono` or `ARES_THEME` (`dark` by
   default), a non-empty `NO_COLOR` forces `mono`; truecolor when `COLORTERM` contains `truecolor`/`24bit`,
   otherwise the 256-color palette.
-- **Screen**: header (`ARES v0.0.0.23 · provider/model · workspace · session`; the provider is the preset id
+- **Screen**: header (`ARES v0.0.0.23 · provider/model · workspace · session`; the model/provider are the
+  effective model of the current session's selected agent — including a session-level `/model` override;
+  the provider is the role's `ProviderID` when set, else the preset id
   resolved by the api/base URL pair, e.g. `deepseek/deepseek-flash`, and the API type `openai`/`anthropic`
-  when the endpoint matches no preset; the version is normalized:
+  when the endpoint matches no preset; the header updates on `/agent`/`Shift+Tab`/session switch; the
+  version is normalized:
   an empty version (untagged build) shows `dev`, a leading digit gets a `v` prefix, an existing `v`/`V` is
   kept as-is so there is no double `v`; RU template uses `АРЭС`), scrollable transcript,
   suggestion popup, editor frame with the `› ` prompt, a context usage line (last usage record of the active
@@ -568,10 +571,12 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
 - **`/settings`** (fullscreen mode): settings menu; Esc closes the menu, every item returns to the menu.
   Items and what they persist:
   - "Provider connection" — the provider connect wizard (the old `/login`; see below);
+  - "Providers" — the provider menu (description `connected N of M`; see below);
   - "Projects" — the projects registry manager (description `%d active, %d archived`, see below);
   - "Workspaces" — the named workspaces registry manager (description `%d active, %d archived`, see
     below);
-  - "Model" — the `/model` picker;
+  - "Model" — the `/model` picker (the row description shows the effective `provider/model` of the current
+    session's selected agent);
   - "Thinking (reasoning effort)" — the `/thinking` picker;
   - "Base URL" — URL input: an empty value deletes `ARES_BASE_URL` (reset to the default); otherwise the
     value is parsed as a URL (`http`/`https` scheme and a non-empty host; `https://` without a host is
@@ -604,6 +609,30 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   immediately. Esc/Back walks back up the dialog chain to the settings menu. Read paths (the `/settings`
   item description and the provider/key pickers) open an existing `ares.db` only and never create it; the
   key writes here are plain key-table mutations (no settings transaction involved).
+- **Providers menu** (`/settings` → "Providers", fullscreen mode): lists providers with a non-empty base URL
+  and not `custom`; connected providers (key in the DB or non-empty `KeyEnvList()` env var) are sorted on
+  top. The label is the provider name; the description starts with `✓ Connected · key <name> <hint>` for a
+  stored key (only the name and the `…last4` hint — never the secret), `✓ Connected · env <VAR>` for an env
+  key (only the variable name, never its value), `Local · no key required` for local providers without a key
+  or `— Not connected`. The provider connection wizard list also prefixes connected providers' description
+  with `✓ connected`. Selecting a provider opens its actions:
+  - "Connect / change key" — masked secret input; saves the key as the provider's active key (updates the
+    active stored key, otherwise adds `default`) via `Runtime.SaveProviderKey(provider, "", secret)` (empty
+    secret rejected), shows `✓ Provider X: key saved (…last4)` (never the secret) and reopens the actions;
+  - "Choose active key…" — shown only when the provider has more than one stored key; lists key names (the
+    active marked `[active]`) with the `…last4` hint, `Runtime.SetActiveProviderKeyFor`;
+  - "Provider models visibility" — model list with per-model hide/show and "Hide all provider models" /
+    "Show all provider models" (`Runtime.SetProviderModelsHidden`, stored in `settings` key
+    `ui_hidden_models`); a model with `hidden: true` in `models.json` is shown as hidden by the file and is
+    not toggled from the UI (a status note explains it);
+  - "Use in current session" — pick a visible model of this provider (all models if none visible) and apply
+    it like `/model`: `PersistSettings` + `model_change` in the current session's branch, so provider, base
+    URL, model and role key switch together; busy during a turn;
+  - "Disconnect provider" — deletes ALL stored keys of this provider only in one transaction
+    (`Runtime.DisconnectProvider` → `settings.DB.DeleteProviderKeys` → `RefreshProviderKeys`; other
+    providers' keys and roles stay); with confirmation showing the key count; when only an env key exists, a
+    note says to unset the environment variable; when no keys exist, `Provider is not connected (no stored
+    keys)`. Esc/Back returns to the providers list and then to the settings menu.
 - **Projects and Workspaces managers** (`/settings` → "Projects" / "Workspaces", fullscreen mode; replace
   delete with archive):
   - "Projects": a list of active projects (`name` + VCS/paths description), "＋ Add project…" (three
@@ -631,7 +660,9 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   `ARES_SCOPED_MODELS`/`--models` (see [config.md](config.md), "Scoped model lists"): each provider offers
   only its in-scope models (`providers.FilterModels`), a provider with zero in-scope models contributes no
   preset rows, the current model row is still kept when it is not in the filtered list (no duplicate), and
-  "custom…" is always present. With an argument it applies
+  "custom…" is always present. Models hidden for pickers (`hidden: true` in `models.json` or UI-hidden in
+  `ui_hidden_models`, unless it is the current model) are filtered out of the picker; connected providers
+  (key in DB/env) are listed before the rest. With an argument it applies
   immediately (the rules work on the loaded list; explicit `/model <arg>` is NOT limited by the scope):
   - if the whole argument matches a model of the current provider from the list (e.g. `openai/gpt-4o-mini`
     under OpenRouter or a `models.json` provider model), only `ARES_MODEL` changes (provider and base URL
@@ -668,12 +699,14 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
 - **`/agent [list | <name>]`**: the session's saved role (`Session.Role`) is its agent. In all modes only
   primary-capable agents can run a session (`IsPrimaryRole`: the role exists with mode `primary` or `all` —
   hidden primary agents are allowed, `plan`/`build`/`orchestrator_smart`/`orchestrator` are allowed;
-  subagent-only agents such as `worker`/`reviewer` are rejected with a localized error). Switching writes
-  the new role into the session (`UpdateSession`, `updated_at` bumped); following turns run under the new
-  agent with its prompt, tools, config and model/effort. Session-level `model_change`/`thinking_level_change`
-  entries on the active branch (written by `/model`/`/thinking`) keep priority over the agent's model and
-  effort (see "Session-level model and thinking" in [sessions.md](sessions.md); `/session details`); the new
-  agent's model/effort applies when no session-level override exists. New sessions still start with the default agent (`rt.Primary`,
+  subagent-only agents such as `worker`/`reviewer` are rejected with a localized error). Switching goes
+  through `Runtime.SwitchSessionAgent`: it persists the new role in the session (`UpdateSession`, `updated_at`
+  bumped) and appends a `model_change` reset marker (`reset: true`) to the active branch, resetting inherited
+  session-level `/model`/`/thinking` overrides (history messages are kept; the reset entry is not a model
+  message) so following turns run under the new agent with its real model/effort; a later explicit
+  `/model`/`/thinking` records a new override that works again. Selecting the same agent writes nothing.
+  See "Session-level model and thinking" in [sessions.md](sessions.md); `/session details`. New sessions
+  still start with the default agent (`rt.Primary`,
   `orchestrator_smart` unless `default_agent` changed). While a turn is running (including while it
   waits for an `ask_user` answer), `/agent` and `Shift+Tab` show the busy status (`tui.fs.busy`) and do
   nothing (the question stays active).
@@ -686,7 +719,11 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     agents; disabled agents are absent; description = mode · model · effort · agent description) → agent
     actions "Model and effort…", "Reset to default model", "Back". The model picker has "Default (inherit)"
     first, then the same provider presets/`models.json` list as the `/model` picker (`custom` and empty base
-    URL providers excluded; `ARES_SCOPED_MODELS` filtering applied); choosing a model opens the effort
+    URL providers excluded; `ARES_SCOPED_MODELS` filtering applied; connected providers first). Hidden models
+    (`hidden: true` in `models.json` or UI-hidden in `ui_hidden_models`) are not shown by default; when any
+    are hidden the last row is "Show hidden models (N)" — selecting it reopens the picker with hidden models
+    appended with the `(hidden)` tag and a last row "Hide hidden models" (does not change the agent model);
+    hidden rows still go through the model → effort flow when chosen. Choosing a model opens the effort
     picker: "Default (not set)", minimal, low, medium, high, xhigh, max (the current level is marked). Esc in
     either picker cancels the whole change without writing.
   - Saving writes `agents.json`: `agents.<id>.model = "preset/model"` and, when not default,
@@ -694,7 +731,10 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     remove `model` and `thinking` from the agent entry (an agent entry that becomes empty is removed). After
     the write `PersistSettings(nil, nil)` reloads roles/config, so the next turns and dialog summaries use
     the new model/effort; if the reload fails, the previous file content is restored (a newly created file is
-    removed), the error is shown and runtime roles stay unchanged. If the active session's agent is no
+    removed), the error is shown and runtime roles stay unchanged. When the edited agent is the current
+    session's agent, a `model_change` reset marker (`reset: true`) is appended to the session branch so the
+    new agent model applies immediately (a reset error is shown without rolling back `agents.json`). If the
+    active session's agent is no
     longer primary-capable after the reload, the previous file is restored, the previous config reloaded and
     the `tui.agent.reloadLostRole` error is shown; a backup-read error aborts before writing. Writing
     preserves other agents, top-level fields and `default_agent` (readable 2-space JSON without HTML

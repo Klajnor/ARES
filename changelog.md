@@ -5,6 +5,87 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Ключи по провайдеру и изоляция чужих ключей, модель выбранного агента, меню «Провайдеры» и скрытие моделей
+## 2026-12-28 — Per-provider keys and foreign-key isolation, selected-agent model, Providers menu and hidden models
+
+### Русский
+- **Провайдер роли и ключи (`internal/roles`, `internal/app`, `internal/agent`)**: `RoleConfig.ProviderID`
+  хранит канонический id провайдера из пресетов/`models.json` (выставляется из `"preset/model"` и из
+  `provider: "alibaba"`); `provider` в `agents.json` принимает как API-тип (`openai`/`anthropic`), так и id
+  провайдера (с base URL пресета; явный `base_url` важнее, `ProviderID` остаётся; неизвестный id —
+  ошибка `roles.error.agentProviderIDUnknown`); `ares roles --json` показывает `provider_id`. Ключ роли
+  ищется в корзине `roleKeyBucket` (сначала `ProviderID`, иначе `providers.MatchIn`/`custom`), `KeyEnvList()`
+  берётся у провайдера роли. Сохранённый ключ БД/`KeyEnv` одного провайдера больше не наследуется ролью
+  другого провайдера/endpoint — роль получает `""` (вместо чужого ключа и 401); явный `AI_API_KEY`/
+  `ARES_API_KEY` и ключ того же endpoint наследуются как раньше. `model_change` на другого провайдера
+  пересчитывает ключ роли (`Runtime.ResolveRoleAPIKey`, опция `AgentSystemOptions.ResolveAPIKey`).
+  `ProviderKeyStatus`/`ProviderKeySummaries`/`SaveProviderKey`/`SetActiveProviderKeyFor`/`DisconnectProvider`
+  на `Runtime`, атомарный `settings.DB.DeleteProviderKeys(provider)` (только ключи указанного провайдера),
+  живое обновление через `RefreshProviderKeys`.
+- **Модель выбранного агента (`internal/storage`, `internal/app`, TUI)**: `model_change` получил поле
+  `reset` (`reset: true`) — `ActiveSessionSettings` сбрасывает накопленные override модели/thinking;
+  `Store.ResetSessionModelOverrides` дописывает reset-маркер листом ветки без потери истории сообщений;
+  `Runtime.SwitchSessionAgent` (единый путь для `/agent`, `Shift+Tab`, line-режима) при смене роли пишет
+  reset-маркер; смена модели агента в Agent settings для текущей сессии тоже сбрасывает override; явный
+  новый `/model` после этого снова действует. Шапка TUI и пункт «Модель» в `/settings` показывают
+  эффективную модель выбранного агента (а не глобальный конфиг); баннер `run` учитывает session-override.
+- **Меню «Провайдеры» в `/settings`** (число встроенных команд TUI остаётся 14): статусы провайдеров без
+  секретов (ключ БД — имя и `…last4`, env — только имя переменной), подключённые сверху; подключить/сменить
+  ключ, выбрать активный ключ, «Использовать в текущей сессии», «Отключить провайдер» (удаляет ключи только
+  него, с подтверждением), «Видимость моделей провайдера». В мастере подключения у подключённых провайдеров
+  в описании `✓ подключён`.
+- **Скрытие моделей (`internal/providers`, `internal/app`, TUI)**: поле модели `hidden: true` в
+  `models.json` и UI-скрытие в `settings` (`ui_hidden_models`, JSON-массив `"providerID/modelID"`, не env,
+  переживает перезапуск) через `Runtime.SetProviderModelsHidden`/`HiddenModelsSet` и
+  `providers.ModelHiddenForPicker`; скрытые модели не показываются в `/model` и пикере модели агента
+  (подключённые провайдеры первыми; в пикере агента пункт «Показать скрытые модели (N)» / «Скрыть скрытые
+  модели», скрытые — с пометкой), в меню видимости — скрыть/показать одну, скрыть все, показать все.
+- **Тесты**: `roles` (`ProviderID`, `provider` в `agents.json`, ошибки en/ru, env-override), `settings`
+  (`DeleteProviderKeys`, идемпотентность, изоляция), `providers` (`hidden`, `ModelHiddenForPicker`), `app`
+  (сквозная оркестрация двух провайдеров/двух ключей + отсутствие утечки ключа, `SwitchSessionAgent` +
+  reset + история, персистентность скрытых моделей, живое обновление/отключение провайдера), `cli` (баннер),
+  `tui` (меню «Провайдеры», отсутствие секретов в строках диалогов, подключение/разлогин, скрытие моделей).
+
+### English
+- **Role provider and keys (`internal/roles`, `internal/app`, `internal/agent`)**: `RoleConfig.ProviderID`
+  stores the canonical provider id from presets/`models.json` (set from `"preset/model"` and from
+  `provider: "alibaba"`); `provider` in `agents.json` accepts an API type (`openai`/`anthropic`) or a
+  provider id (preset base URL applied; explicit `base_url` wins and `ProviderID` stays; unknown id →
+  `roles.error.agentProviderIDUnknown`); `ares roles --json` exposes `provider_id`. Role keys use the
+  `roleKeyBucket` bucket (`ProviderID` first, else `providers.MatchIn`/`custom`) and the role provider's
+  `KeyEnvList()`. A stored/`KeyEnv` key of one provider is no longer inherited by a role on another
+  provider/endpoint — the role gets `""` (instead of a foreign key and a 401); explicit `AI_API_KEY`/
+  `ARES_API_KEY` and the same-endpoint key are inherited as before. A `model_change` switching provider
+  re-resolves the role key (`Runtime.ResolveRoleAPIKey`, `AgentSystemOptions.ResolveAPIKey`).
+  `ProviderKeyStatus`/`ProviderKeySummaries`/`SaveProviderKey`/`SetActiveProviderKeyFor`/`DisconnectProvider`
+  on `Runtime`, atomic `settings.DB.DeleteProviderKeys(provider)` (only that provider's keys), live refresh
+  via `RefreshProviderKeys`.
+- **Selected-agent model (`internal/storage`, `internal/app`, TUI)**: `model_change` gained `reset`
+  (`reset: true`) — `ActiveSessionSettings` resets accumulated model/thinking overrides;
+  `Store.ResetSessionModelOverrides` appends a reset marker as the branch leaf without losing message
+  history; `Runtime.SwitchSessionAgent` (single path for `/agent`, `Shift+Tab`, line mode) writes the reset
+  marker when the role changes; editing the agent model in Agent settings for the current session also
+  resets the override; a later explicit `/model` works again. The TUI header and the `/settings` "Model" row
+  show the selected agent's effective model (not the global config); the `run` banner honours session
+  overrides.
+- **"Providers" menu in `/settings`** (TUI still has 14 built-in commands): provider statuses without
+  secrets (DB key name + `…last4`, env var name only), connected first; connect/change key, choose active
+  key, "Use in current session", "Disconnect provider" (deletes only its keys, with confirmation), "Provider
+  models visibility". The connect wizard marks connected providers with `✓ connected` in the description.
+- **Model hiding (`internal/providers`, `internal/app`, TUI)**: model field `hidden: true` in `models.json`
+  and UI hiding in `settings` (`ui_hidden_models`, JSON array of `"providerID/modelID"`, not env, survives
+  restart) via `Runtime.SetProviderModelsHidden`/`HiddenModelsSet` and `providers.ModelHiddenForPicker`;
+  hidden models are skipped in `/model` and the agent model picker (connected providers first; the picker
+  has "Show hidden models (N)" / "Hide hidden models", hidden rows tagged), the visibility dialog can
+  hide/show one, hide all, show all.
+- **Tests**: `roles` (`ProviderID`, `provider` in `agents.json`, en/ru errors, env override), `settings`
+  (`DeleteProviderKeys`, idempotency, isolation), `providers` (`hidden`, `ModelHiddenForPicker`), `app`
+  (two-provider/two-key orchestration e2e + no key leak, `SwitchSessionAgent` + reset + history, hidden
+  model persistence, live provider refresh/disconnect), `cli` (banner), `tui` ("Providers" menu, no secrets
+  in dialog rows, connect/logout, hidden models).
+
+---
+
 ## 2026-12-28 — Расширенный каталог провайдеров, лимиты ответа, кэш Anthropic, цены и URL в ошибках LLM
 ## 2026-12-28 — Expanded provider catalog, answer limits, Anthropic caching, costs and URLs in LLM errors
 
