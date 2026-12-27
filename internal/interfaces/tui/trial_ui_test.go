@@ -358,13 +358,21 @@ func TestTrialAcceptDoesNotBlockUI(t *testing.T) {
 
 // TestShutdownTrialAcceptWaitsForRollback: выход из TUI отменяет ctx фонового
 // trial.Accept и дожидается завершения отката до выхода из процесса.
+// Барьер allowFinish детерминированно ловит «shutdown не ждёт откат».
 func TestShutdownTrialAcceptWaitsForRollback(t *testing.T) {
 	a, _ := newMenuApp(t)
-	rolledBack := make(chan struct{})
 	started := make(chan struct{})
+	ctxDoneSeen := make(chan struct{})
+	rolledBack := make(chan struct{})
+	allowFinish := make(chan struct{})
+	var allowOnce sync.Once
+	allow := func() { allowOnce.Do(func() { close(allowFinish) }) }
+	t.Cleanup(allow) // страховка: стаб не зависнет при фейле теста
 	stubTrialAccept(t, func(ctx context.Context, _ string) (trial.Report, error) {
 		close(started)
 		<-ctx.Done()
+		close(ctxDoneSeen)
+		<-allowFinish
 		close(rolledBack)
 		return trial.Report{}, ctx.Err()
 	})
@@ -374,7 +382,30 @@ func TestShutdownTrialAcceptWaitsForRollback(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("фоновая операция не стартовала")
 	}
-	a.shutdownTrialAccept()
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		a.shutdownTrialAccept()
+		close(shutdownDone)
+	}()
+	select {
+	case <-ctxDoneSeen:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdownTrialAccept не отменил ctx фоновой операции")
+	}
+	// Стаб ещё держит allowFinish: правильный shutdown обязан ждать результата.
+	select {
+	case <-shutdownDone:
+		t.Fatal("shutdownTrialAccept вернулся до завершения отката стаба")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	allow()
+	select {
+	case <-shutdownDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdownTrialAccept не дождался завершения стаба")
+	}
 	select {
 	case <-rolledBack:
 	default:

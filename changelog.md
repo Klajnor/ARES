@@ -38,7 +38,8 @@ Newest entries first. Every entry is bilingual RU + EN.
   Выход из fullscreen TUI во время фонового Accept отменяет его `ctx` и ждёт отката (`shutdownTrialAccept`,
   до 15 с). Web: пустой `Host` → 403, завершающая точка FQDN (`localhost.`) нормализуется, URL с токеном
   для wildcard-бинда (`0.0.0.0`/`::`) показывает `127.0.0.1`; `self_push` оборачивает ошибку
-  `CurrentBranch` префиксом `self_push`; уточнено, что префикс `mcp_<prefix>*` сравнивается буквально.
+  `CurrentBranch` префиксом `self_push`; уточнено, что префикс `mcp_<prefix>*` сравнивается буквально;
+  `selfupdate.RunProcessEnv` не запускает процесс на уже отменённом `ctx` (как `exec.CommandContext`).
 - **`agents.json` явный `tools`**: `RoleConfig.ToolsStrict` (ставится `applyFileAgent` для списка без
   `"*"`) делает список строгим allowlist: MCP/интеграционные тулы не добавляются автоматически,
   поддержаны точные `mcp_*` и префиксные `mcp_<prefix>*`; без явного `tools` (встроенные роли, legacy
@@ -81,7 +82,8 @@ Newest entries first. Every entry is bilingual RU + EN.
   for the rollback (`shutdownTrialAccept`, up to 15 s). Web: an empty `Host` → 403, a trailing FQDN dot
   (`localhost.`) is normalized, the token URL for a wildcard bind (`0.0.0.0`/`::`) shows `127.0.0.1`;
   `self_push` wraps a `CurrentBranch` error with the `self_push` prefix; the literal `mcp_<prefix>*` prefix
-  match is documented.
+  match is documented; `selfupdate.RunProcessEnv` does not spawn a process on an already canceled `ctx`
+  (like `exec.CommandContext`).
 - **`agents.json` explicit `tools`**: `RoleConfig.ToolsStrict` (set by `applyFileAgent` for a list without
   `"*"`) makes the list a strict allowlist: MCP/integration tools are not added automatically, exact
   `mcp_*` names and `mcp_<prefix>*` patterns are supported; without an explicit `tools` (built-ins, legacy

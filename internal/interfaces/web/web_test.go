@@ -2686,7 +2686,7 @@ func TestWebSecurityHostDNSRebinding(t *testing.T) {
 		h.ServeHTTP(rec, r)
 		return rec
 	}
-	for _, host := range []string{"", "evil.com", "evil.com.", "evil.com:5887", "127.0.0.1.evil.com", "localhost.evil.com"} {
+	for _, host := range []string{"", ".", "..", "evil.com", "evil.com.", "evil.com:5887", "127.0.0.1.evil.com", "localhost.evil.com"} {
 		for _, path := range []string{"/api/health", "/"} {
 			if rec := do(http.MethodGet, path, host); rec.Code != http.StatusForbidden {
 				t.Errorf("Host %q %s = %d, want 403 (%s)", host, path, rec.Code, rec.Body.String())
@@ -2713,6 +2713,15 @@ func TestTokenURLDisplayHost(t *testing.T) {
 		if got := tokenURL(c.baseURL, c.bindHost, "tok"); got != c.want {
 			t.Errorf("tokenURL(%q, %q) = %q, want %q", c.baseURL, c.bindHost, got, c.want)
 		}
+	}
+	// Токен экранируется в query (URLSearchParams декодирует %XX и + как пробел).
+	got := tokenURL("http://192.168.1.5:5887", "192.168.1.5", "tok&x=1#frag")
+	want := "http://192.168.1.5:5887/?token=tok%26x%3D1%23frag"
+	if got != want {
+		t.Errorf("tokenURL с токеном-спецсимволами = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "&x=1") {
+		t.Errorf("сырой &x=1 попал в URL: %q", got)
 	}
 }
 

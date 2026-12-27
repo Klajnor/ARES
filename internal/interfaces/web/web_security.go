@@ -43,7 +43,7 @@ func tokenURL(baseURL, bindHost, token string) string {
 			hostPort = net.JoinHostPort("127.0.0.1", port)
 		}
 	}
-	return "http://" + hostPort + "/?token=" + token
+	return "http://" + hostPort + "/?token=" + url.QueryEscape(token)
 }
 
 // resolveWebToken выбирает токен доступа к API: явный env-токен имеет приоритет;
@@ -74,7 +74,8 @@ func bearerToken(header string) string {
 // Возвращает false, если ответ уже записан (403/401).
 func (s *Server) checkRequestSecurity(w http.ResponseWriter, r *http.Request) bool {
 	if s.bindLoopback {
-		if strings.TrimSpace(r.Host) == "" || !isLoopbackBindHost(requestHostname(r.Host)) {
+		hostname := requestHostname(r.Host)
+		if strings.TrimSpace(r.Host) == "" || hostname == "" || !isLoopbackBindHost(hostname) {
 			s.writeError(w, http.StatusForbidden, s.tr("web.error.forbiddenHost"))
 			return false
 		}

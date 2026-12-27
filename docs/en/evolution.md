@@ -149,8 +149,9 @@ unknown/foreign/subagent-only id silently falls back to normal startup.
    - **Accept** runs `trial.Accept` (shows "Applying changes…"): in the fullscreen TUI it runs in the
      background (`trialBusy`, the result is picked up non-blockingly by `pollTrialAccept` in the main loop,
      so the UI stays responsive during `go build/vet/test`; a repeated Accept and starting a turn/`!`
-     command are blocked while busy, only `/sessions`/`/detail` work). Exiting the TUI during the
-     background Accept (Ctrl+D, `/quit`, window close) cancels its `ctx` and waits for the rollback to
+     command are blocked while busy, only `/sessions`/`/detail` work; `/quit` and starting new turns are
+     blocked by busy while the background Accept runs, exiting is possible via Ctrl+D, confirmed Ctrl+C or
+     closing the window — in all these cases the TUI cancels the Accept `ctx` and waits for the rollback to
      finish (`shutdownTrialAccept`, up to a 15 s guard timeout) so the working tree is not left with
      `MERGE_HEAD`; the accept runs with a cancellable `ctx` and `pollTrialAccept` cancels it when the
      result arrives. Success requests a smooth restart into the production binary `bin/ares(.exe)` with
