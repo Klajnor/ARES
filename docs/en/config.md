@@ -222,8 +222,10 @@ with the effective value).
   the SAME endpoint (provider compared case-insensitively, base URL ignoring case and trailing `/`) keeps
   `ProviderID` and the provider bucket (e.g. `alibaba` behind a proxy `base_url`). Any key-resolver error
   (`ResolveRoleAPIKey`, e.g. a broken `key_enc`) fails closed to an empty key — the old provider key is
-  never returned. CLI `--provider`/`--model` (`applyPrimaryOverrides`) clears `ProviderID` only when the
-  resulting provider/base URL really changed, and the key is re-resolved for the new endpoint.
+  never returned. CLI `--provider`/`--model` (`applyPrimaryOverrides`, the single point for `ares run`,
+  `ares rpc`/`buildRuntime` and the primary/session role) clears `ProviderID` only when the resulting
+  provider/base URL really changed, re-resolves the key for the new endpoint (an explicit role
+  `api_key_env`/`ARES_<ROLE>_API_KEY` is preserved), and is applied in `run`, `rpc` and `buildRuntime`.
   Stored keys are used at runtime for requests only — they are not copied into the process environment or
   into `settings` rows; decrypted stored keys, keys resolved from `KeyEnv`/`api_key_env` and secret values
   from `mcp.json` `env` (keys containing `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`) are registered with

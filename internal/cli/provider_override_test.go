@@ -16,13 +16,13 @@ import (
 // endpoint для пресета с прокси сохраняет ProviderID.
 func TestApplyPrimaryOverridesProviderID(t *testing.T) {
 	rc := &roles.RoleConfig{Provider: "openai", ProviderID: "deepseek", BaseURL: "https://api.deepseek.com", Model: "deepseek-chat"}
-	if err := applyPrimaryOverrides(rc, "deepseek-chat", ""); err != nil {
+	if err := applyPrimaryOverrides(nil, "orchestrator_smart", rc, "deepseek-chat", ""); err != nil {
 		t.Fatal(err)
 	}
 	if rc.ProviderID != "deepseek" {
 		t.Errorf("--model only cleared ProviderID: %+v", rc)
 	}
-	if err := applyPrimaryOverrides(rc, "", "anthropic"); err != nil {
+	if err := applyPrimaryOverrides(nil, "orchestrator_smart", rc, "", "anthropic"); err != nil {
 		t.Fatal(err)
 	}
 	if rc.ProviderID != "" || rc.Provider != "anthropic" || rc.BaseURL != "https://api.anthropic.com" {
@@ -30,7 +30,7 @@ func TestApplyPrimaryOverridesProviderID(t *testing.T) {
 	}
 
 	proxy := &roles.RoleConfig{Provider: "openai", ProviderID: "alibaba", BaseURL: "http://127.0.0.1:9999/v1", Model: "qwen4-max"}
-	if err := applyPrimaryOverrides(proxy, "qwen4-max", "openai"); err != nil {
+	if err := applyPrimaryOverrides(nil, "worker", proxy, "qwen4-max", "openai"); err != nil {
 		t.Fatal(err)
 	}
 	if proxy.ProviderID != "alibaba" || proxy.BaseURL != "http://127.0.0.1:9999/v1" {
@@ -68,14 +68,14 @@ func TestCLIProviderOverrideResolvesKeyForNewEndpoint(t *testing.T) {
 	if rc == nil || rc.ProviderID != "deepseek" || rc.APIKey != "sk-deepseek-cli-1111" {
 		t.Fatalf("role before override = %+v, want ProviderID=deepseek with stored key", rc)
 	}
-	if err := applyPrimaryOverrides(rc, "claude-sonnet-4-5", "anthropic"); err != nil {
+	if err := applyPrimaryOverrides(rt, "orchestrator_smart", rc, "claude-sonnet-4-5", "anthropic"); err != nil {
 		t.Fatalf("applyPrimaryOverrides: %v", err)
 	}
 	if rc.ProviderID != "" {
 		t.Errorf("ProviderID after --provider anthropic = %q, want empty", rc.ProviderID)
 	}
-	if got := rt.ResolveRoleAPIKey("orchestrator_smart", *rc); got != "" {
-		t.Errorf("key for anthropic endpoint = %q, want empty (no deepseek key leak)", got)
+	if rc.APIKey != "" {
+		t.Errorf("role APIKey after --provider anthropic = %q, want empty (no deepseek key leak)", rc.APIKey)
 	}
 	// Баннер показывает фактический endpoint, а не исходный пресет deepseek.
 	banner := cliBannerRole(rt, "orchestrator_smart", rc, nil, true)

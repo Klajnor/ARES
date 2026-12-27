@@ -21,8 +21,10 @@ Newest entries first. Every entry is bilingual RU + EN.
   (провайдер без учёта регистра, base URL без учёта регистра/хвостовых `/`) сохраняет `ProviderID` и корзину
   провайдера (прокси к `alibaba`), а при реальной смене endpoint сбрасывает `ProviderID` и пересчитывает
   ключ роли (`Runtime.ResolveRoleAPIKey`, опция `AgentSystemOptions.ResolveAPIKey`); любая ошибка резолвера
-  даёт `""` (fail-closed, старый ключ не возвращается). CLI `--provider`/`--model` сбрасывает `ProviderID`
-  только при реальной смене endpoint и пересчитывает ключ. `ProviderKeyStatus`/`ProviderKeyStatuses`
+  даёт `""` (fail-closed, старый ключ не возвращается). CLI `--provider`/`--model` (`applyPrimaryOverrides`
+  для `run`, `rpc`/`buildRuntime`, primary и session-роли) сбрасывает `ProviderID` только при реальной смене
+  endpoint, пересчитывает ключ (сохраняя явный `api_key_env`/`ARES_<ROLE>_API_KEY` роли) и не оставляет
+  ключ исходного провайдера на новом endpoint. `ProviderKeyStatus`/`ProviderKeyStatuses`
   (пакетно, одно открытие `ares.db`)/`ProviderKeySummaries`/`SaveProviderKey`/`SetActiveProviderKeyFor`/
   `DisconnectProvider` на `Runtime`, атомарный `settings.DB.DeleteProviderKeys(provider)` (только ключи
   указанного провайдера), живое обновление через `RefreshProviderKeys`.
@@ -66,8 +68,10 @@ Newest entries first. Every entry is bilingual RU + EN.
   (provider case-insensitive, base URL ignoring case/trailing `/`) keeps `ProviderID` and the provider bucket
   (an `alibaba` proxy), while a real endpoint change clears `ProviderID` and re-resolves the role key
   (`Runtime.ResolveRoleAPIKey`, `AgentSystemOptions.ResolveAPIKey`); any resolver error returns `""`
-  (fail-closed, never the old key). CLI `--provider`/`--model` clears `ProviderID` only on a real endpoint
-  change and re-resolves the key. `ProviderKeyStatus`/`ProviderKeyStatuses` (batch, one `ares.db` open)/
+  (fail-closed, never the old key). CLI `--provider`/`--model` (`applyPrimaryOverrides` for `run`,
+  `rpc`/`buildRuntime`, primary and session roles) clears `ProviderID` only on a real endpoint change,
+  re-resolves the key (preserving an explicit role `api_key_env`/`ARES_<ROLE>_API_KEY`) and never leaves the
+  source provider's key on the new endpoint. `ProviderKeyStatus`/`ProviderKeyStatuses` (batch, one `ares.db` open)/
   `ProviderKeySummaries`/`SaveProviderKey`/`SetActiveProviderKeyFor`/`DisconnectProvider` on `Runtime`,
   atomic `settings.DB.DeleteProviderKeys(provider)` (only that provider's keys), live refresh via
   `RefreshProviderKeys`.

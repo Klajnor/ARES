@@ -578,12 +578,9 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 	// --model/--provider и --tools должны действовать на фактически исполняемую роль сессии.
 	runRoleCfg := rt.Roles.Role(string(runRole))
 	if modelFlag != "" || providerFlag != "" {
-		if err := applyPrimaryOverrides(runRoleCfg, modelFlag, providerFlag); err != nil {
+		if err := applyPrimaryOverrides(rt, string(runRole), runRoleCfg, modelFlag, providerFlag); err != nil {
 			return failRole(security.Redact(err.Error()))
 		}
-		// Ключ пересчитывается под фактический endpoint после --model/--provider
-		// (сброшенный ProviderID не оставляет ключ исходного провайдера).
-		runRoleCfg.APIKey = rt.ResolveRoleAPIKey(string(runRole), *runRoleCfg)
 	}
 	if err := rt.RestrictRoleTools(string(runRole)); err != nil {
 		return failRole(security.Redact(err.Error()))
@@ -696,8 +693,10 @@ func defaultBaseURLForProvider(provider string) string {
 	return setup.DefaultOpenAIBaseURL
 }
 
-// applyPrimaryOverrides применяет --model/--provider к primary-роли на один запуск.
-func applyPrimaryOverrides(rc *roles.RoleConfig, model, provider string) error {
+// applyPrimaryOverrides применяет --model/--provider к роли rc на один запуск и
+// пересчитывает API-ключ под фактический endpoint (ResolveRoleAPIKey уважает
+// api_key_env/ARES_<ROLE>_API_KEY роли). Единая точка для run/rpc/buildRuntime.
+func applyPrimaryOverrides(rt *app.Runtime, role string, rc *roles.RoleConfig, model, provider string) error {
 	if rc == nil {
 		return errors.New("primary-роль не найдена")
 	}
@@ -725,6 +724,11 @@ func applyPrimaryOverrides(rc *roles.RoleConfig, model, provider string) error {
 	// а не в корзине пресета исходной роли.
 	if !strings.EqualFold(strings.TrimSpace(rc.Provider), strings.TrimSpace(origProvider)) || !agent.SameEndpointURL(rc.BaseURL, origBase) {
 		rc.ProviderID = ""
+	}
+	if rt == nil {
+		rc.APIKey = ""
+	} else {
+		rc.APIKey = rt.ResolveRoleAPIKey(role, *rc)
 	}
 	return nil
 }
