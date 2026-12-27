@@ -106,7 +106,8 @@ func SecretValuesFrom(environ []string) []string {
 		if !ok {
 			continue
 		}
-		if secret, ok := envSecretValue(name, value); ok {
+		// На Windows имена переменных окружения могут прийти в нижнем/смешанном регистре.
+		if secret, ok := envSecretValue(strings.ToUpper(name), value); ok {
 			seen[secret] = struct{}{}
 		}
 	}

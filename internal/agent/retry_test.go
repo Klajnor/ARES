@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ares/internal/i18n"
 	"ares/internal/llm"
 	"ares/internal/tools"
 )
@@ -638,6 +639,117 @@ func TestRunAgentLengthToolCallsLoopStopsAfterThree(t *testing.T) {
 	}
 	if paired != 3 {
 		t.Errorf("assistant-батчей с tool_calls = %d, want 3", paired)
+	}
+}
+
+func TestRunAgentLengthToolCallSkipCounterResetsOnNormalResponse(t *testing.T) {
+	t.Parallel()
+	fake := &fakeRetryLLM{steps: []fakeRetryStep{
+		{text: "cut 1", finish: "length", calls: []llm.ToolCall{echoCall("c1")}},
+		{text: "normal call", finish: "stop", calls: []llm.ToolCall{echoCall("c2")}},
+		{text: "cut 2", finish: "length", calls: []llm.ToolCall{echoCall("c3")}},
+		{text: "final", finish: "stop"},
+	}}
+	executed := 0
+	registry := tools.NewRegistry()
+	_ = registry.Register(tools.Tool{
+		Name:       "echo_tool",
+		Parameters: json.RawMessage(`{"type":"object","properties":{}}`),
+		Execute: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			executed++
+			return "echo-ok", nil
+		},
+	})
+	var pushed []llm.Message
+	result, err := RunAgent(context.Background(), RunAgentOptions{
+		Role:     RoleWorker,
+		LLM:      fake,
+		Registry: registry,
+		MaxSteps: 0,
+		OnMessage: func(m llm.Message) error {
+			pushed = append(pushed, m)
+			return nil
+		},
+	}, "hi")
+	if err != nil {
+		t.Fatalf("RunAgent: %v (счётчик пропусков должен был сброситься)", err)
+	}
+	if result.StopReason != StopFinal {
+		t.Errorf("StopReason = %v, want StopFinal", result.StopReason)
+	}
+	if executed != 1 {
+		t.Errorf("tool executed %d times, want 1", executed)
+	}
+	if len(fake.calls) != 4 {
+		t.Fatalf("LLM calls = %d, want 4", len(fake.calls))
+	}
+	checkPaired := func(label string, msgs []llm.Message) {
+		for i := 0; i < len(msgs); i++ {
+			if msgs[i].Role != "assistant" || len(msgs[i].ToolCalls) == 0 {
+				continue
+			}
+			calls := msgs[i].ToolCalls
+			if i+len(calls) >= len(msgs) {
+				t.Fatalf("%s: assistant с tool_calls без парных tool-сообщений: %+v", label, msgs[i:])
+			}
+			for j, call := range calls {
+				msg := msgs[i+1+j]
+				if msg.Role != "tool" || msg.ToolCallID != call.ID {
+					t.Errorf("%s: tool-сообщение %d = %+v, want tool for %s", label, j, msg, call.ID)
+				}
+			}
+			i += len(calls)
+		}
+	}
+	for i, call := range fake.calls {
+		checkPaired(fmt.Sprintf("LLM call %d", i+1), call)
+	}
+	checkPaired("result.Messages", result.Messages)
+	if len(pushed) != 8 {
+		t.Errorf("pushed messages = %d, want 8 (user + 3 assistant + 3 tool + final)", len(pushed))
+	}
+	// Реальный вызов c2 исполнен, а пропущенные c1/c3 — нет.
+	for _, m := range pushed {
+		if m.Role != "tool" {
+			continue
+		}
+		switch m.ToolCallID {
+		case "c2":
+			if m.Content != "echo-ok" {
+				t.Errorf("c2 result = %q, want echo-ok", m.Content)
+			}
+		case "c1", "c3":
+			if !strings.Contains(m.Content, "not executed") {
+				t.Errorf("%s result = %q, want length skip error", m.ToolCallID, m.Content)
+			}
+		}
+	}
+}
+
+func TestRunAgentLengthToolLoopErrorUsesOptionsLang(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // другое окружение не должно перебивать opts.Lang
+	fake := &fakeRetryLLM{steps: []fakeRetryStep{
+		{text: "cut", finish: "length", calls: []llm.ToolCall{echoCall("c1")}},
+	}}
+	var events []AgentEvent
+	_, err := RunAgent(context.Background(), RunAgentOptions{
+		Role:     RoleWorker,
+		Lang:     "ru",
+		LLM:      fake,
+		Registry: echoRegistry(),
+		MaxSteps: 0,
+		OnEvent:  func(e AgentEvent) { events = append(events, e) },
+	}, "hi")
+	if err == nil {
+		t.Fatal("ожидалась ошибка agent.lengthToolLoop")
+	}
+	want := i18n.T("ru", "agent.lengthToolLoop")
+	if err.Error() != want {
+		t.Errorf("err = %q, want ru catalog text %q", err.Error(), want)
+	}
+	errs := collectEvents(events, EventError)
+	if len(errs) != 1 || errs[0].Message != want {
+		t.Errorf("error events = %+v, want one with %q", errs, want)
 	}
 }
 

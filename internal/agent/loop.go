@@ -126,7 +126,9 @@ func queueModeAll(mode string) bool {
 
 // RunAgentOptions — параметры запуска цикла.
 type RunAgentOptions struct {
-	Role         RoleName
+	Role RoleName
+	// Lang — язык локализованных ошибок цикла ("en"/"ru"; пусто → i18n.Lang() из окружения).
+	Lang         string
 	LLM          LlmLike
 	Registry     *tools.Registry
 	Ctx          tools.ToolContext
@@ -478,6 +480,10 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		ctx = context.Background()
 	}
 	role := opts.Role
+	lang := strings.TrimSpace(opts.Lang)
+	if lang == "" {
+		lang = i18n.Lang()
+	}
 	// OnUsage вызывается и из горутин параллельных инструментов — сериализуем.
 	if opts.OnUsage != nil {
 		onUsage := opts.OnUsage
@@ -715,7 +721,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 				summaries = append(summaries, ToolResultSummary{CallID: call.ID, Name: call.Function.Name, Result: lengthSkipResult, IsError: true})
 			}
 			if consecutiveLengthToolSkips >= 3 {
-				errMsg := i18n.T(i18n.Lang(), "agent.lengthToolLoop")
+				errMsg := i18n.T(lang, "agent.lengthToolLoop")
 				emit(AgentEvent{Type: EventError, Role: role, Message: errMsg})
 				return nil, errors.New(errMsg)
 			}

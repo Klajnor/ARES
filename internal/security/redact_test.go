@@ -23,9 +23,10 @@ func TestSecretValuesFrom(t *testing.T) {
 		"BUILD_TOKEN=20261227",              // только цифры — НЕ маскируется
 		"REDMINE_TOKEN=12345678",            // короче 12 — НЕ маскируется
 		"API_KEY=no-prefix",                 // без префикса имени — НЕ маскируется
+		"openai_api_key=sk-lower-api-key",   // имя в нижнем регистре — маскируется (Windows)
 	}
 	got := SecretValuesFrom(env)
-	want := []string{"ghp_abcdef1234567890", "sk-worker-long-key", "oc-key-5555", "rm-key-6666", "sk-old-name", "sk-ai-1234", "ares-key"}
+	want := []string{"ghp_abcdef1234567890", "sk-worker-long-key", "sk-lower-api-key", "oc-key-5555", "rm-key-6666", "sk-old-name", "sk-ai-1234", "ares-key"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("SecretValuesFrom = %v, want %v", got, want)
 	}

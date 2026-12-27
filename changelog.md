@@ -11,7 +11,7 @@ Newest entries first. Every entry is bilingual RU + EN.
 ### Русский
 - **Секреты**: `security.Redact` маскирует любые env-значения `*_API_KEY` (от 4 символов) и `*_TOKEN` (от
   12 символов и с ASCII-буквой; числовые вроде `BUILD_TOKEN=20261227` не маскируются, сортировка по
-  убыванию длины и дедупликация сохранены). Ключи из `KeyEnv` (ветки `p.keyEnv` в `app.go`), из
+  убыванию длины и дедупликация сохранены). Ключи из `KeyEnv` (ветки `p.KeyEnv` в `app.go`), из
   `api_key_env`/резолва роли (`roles.go`) и секретные значения `env` из `mcp.json` (ключи, содержащие
   `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`) регистрируются через `security.RegisterSecret`; значения
   короче 4 символов `RegisterSecret` игнорирует. `shell_exec` (успех и ошибка), `self_log` и `self_diff`
@@ -74,6 +74,7 @@ Newest entries first. Every entry is bilingual RU + EN.
   `integrations/README.md`; tests in `internal/security`, `internal/llm`, `internal/agent/retry_test.go`,
   `internal/selfupdate`, `internal/tools/builtin/{shell,self,evolution}_test.go`, `internal/app/keyenv_test.go`,
   `internal/roles/roles_test.go`, `internal/mcp/mcp_test.go`, `internal/interfaces/tui/treedlg_test.go`.
+
 ---
 
 ## 2026-12-27 — Окно контекста из справочника моделей и провайдер в строках «провайдер/модель»

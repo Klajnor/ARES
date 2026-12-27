@@ -206,6 +206,9 @@ func selfMergeTool() tools.Tool {
 			}
 			pushOut, pushErr := selfupdate.Push(ctx, tctx.RootDir, pushTarget, into)
 			if pushErr != nil {
+				if !hasMerge {
+					return "", fmt.Errorf("self_merge: изменений для merge не было (ветка %s уже влита в %s), но push в %q не удался: %v", branch, into, pushTarget, pushErr)
+				}
 				return "", fmt.Errorf("self_merge: мердж ветки %s в %s выполнен локально (коммит %s), но push в %q не удался: %v", branch, into, head, pushTarget, pushErr)
 			}
 			return result + "\n" + pushOut, nil
