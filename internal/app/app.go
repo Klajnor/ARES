@@ -865,7 +865,7 @@ func (r *Runtime) ProjectNames() []string {
 }
 
 // contextWindowDetectTimeout — таймаут запроса списка моделей провайдера.
-const contextWindowDetectTimeout = 3 * time.Second
+const contextWindowDetectTimeout = 2 * time.Second
 
 // contextWindowLookup запрашивает окно контекста модели у провайдера (GET <base>/models);
 // результат кэшируется в пакете llm (положительный — 12 ч, отрицательный — 5 мин).

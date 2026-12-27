@@ -355,3 +355,51 @@ func TestDetectModelContextWindowCache(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// TestDetectModelContextWindowAuthNotCached: 401 не кэшируется (после исправления
+// ключа детект повторяется), истёкшая запись удаляется при чтении.
+func TestDetectModelContextWindowAuthNotCached(t *testing.T) {
+	withResetModelContextCache(t)
+	var hits int32
+	var mu sync.Mutex
+	auth := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		mu.Lock()
+		defer mu.Unlock()
+		if auth {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"m","context_length":64000}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if w, ok := DetectModelContextWindow(ctx, srv.Client(), "openai", srv.URL, "bad", "m", 2*time.Second); ok || w != 0 {
+			t.Fatalf("401 detect = (%d,%v)", w, ok)
+		}
+	}
+	if got := atomic.LoadInt32(&hits); got != 2 {
+		t.Fatalf("401 must not be cached: hits=%d, want 2", got)
+	}
+	mu.Lock()
+	auth = false
+	mu.Unlock()
+	if w, ok := DetectModelContextWindow(ctx, srv.Client(), "openai", srv.URL, "good", "m", 2*time.Second); !ok || w != 64000 {
+		t.Fatalf("detect after auth fix = (%d,%v), want (64000,true)", w, ok)
+	}
+	key := modelContextKey("openai", srv.URL, "m")
+	modelContextMu.Lock()
+	modelContextCache[key] = modelContextEntry{window: 64000, ok: true, expires: time.Now().Add(-time.Second)}
+	modelContextMu.Unlock()
+	if _, ok := CachedModelContextWindow("openai", srv.URL, "m"); ok {
+		t.Fatal("expired entry must not be returned")
+	}
+	modelContextMu.Lock()
+	_, present := modelContextCache[key]
+	modelContextMu.Unlock()
+	if present {
+		t.Error("expired entry must be deleted on read")
+	}
+}

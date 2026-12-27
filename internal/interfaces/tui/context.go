@@ -19,12 +19,20 @@ func (a *fsApp) statusContextVisible(h int) bool {
 	return a.rt != nil && a.rt.Config.StatusContext && h >= 7
 }
 
-// refreshContextStats перечитывает последнюю usage-запись активной сессии.
+// refreshContextStats перечитывает последнюю usage-запись активной сессии и
+// пересчитывает окно контекста модели. Вызывается только по событиям/сменам
+// (не на кадр): обращается к Storage и кэшу окна модели.
 // Контекст = PromptTokens последней записи (кэш уже внутри prompt tokens).
 func (a *fsApp) refreshContextStats() {
 	sid := a.sessionID()
 	a.ctxSID = sid
 	a.ctxUsed, a.ctxCache = 0, 0
+	a.ctxWindow = 0
+	if a.rt != nil && a.current != nil && !a.rt.Config.ContextWindowExplicit {
+		if w, ok := a.rt.ContextWindowFor(currentSessionRole(a.rt, a.current), a.current.ID); ok && w > 0 {
+			a.ctxWindow = w
+		}
+	}
 	if sid == "" || a.rt == nil || a.rt.Storage == nil {
 		return
 	}
@@ -43,8 +51,9 @@ func (a *fsApp) refreshContextStats() {
 	}
 }
 
-// contextWindow — окно контекста для активной сессии: явный ARES_CONTEXT_WINDOW,
-// иначе закэшированное окно модели (ContextWindowFor, без сети), иначе Config/default.
+// contextWindow — окно контекста активной сессии только из кэша (O(1), без Storage):
+// явный ARES_CONTEXT_WINDOW, иначе a.ctxWindow (из refreshContextStats), иначе
+// Config/default. Сброс кэша — refreshContextStats при смене модели/агента/настроек.
 func (a *fsApp) contextWindow() int {
 	if a.rt == nil {
 		return config.DefaultContextWindow
@@ -55,10 +64,8 @@ func (a *fsApp) contextWindow() int {
 		}
 		return config.DefaultContextWindow
 	}
-	if a.current != nil {
-		if w, ok := a.rt.ContextWindowFor(currentSessionRole(a.rt, a.current), a.current.ID); ok && w > 0 {
-			return w
-		}
+	if a.ctxWindow > 0 {
+		return a.ctxWindow
 	}
 	if w := a.rt.Config.ContextWindow; w > 0 {
 		return w
@@ -72,11 +79,10 @@ func (a *fsApp) contextStats() (used, cache, window int) {
 	if a.rt == nil {
 		return 0, 0, config.DefaultContextWindow
 	}
-	window = a.contextWindow()
 	if a.ctxSID != a.sessionID() {
 		a.refreshContextStats()
 	}
-	return a.ctxUsed, a.ctxCache, window
+	return a.ctxUsed, a.ctxCache, a.contextWindow()
 }
 
 // contextLine — строка статистики контекста для футера (тусклый стиль как

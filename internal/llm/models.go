@@ -96,7 +96,14 @@ func CachedModelContextWindow(provider, baseURL, model string) (int, bool) {
 	modelContextMu.Lock()
 	defer modelContextMu.Unlock()
 	e, ok := modelContextCache[key]
-	if !ok || !time.Now().Before(e.expires) || !e.ok || e.window <= 0 {
+	if !ok {
+		return 0, false
+	}
+	if !time.Now().Before(e.expires) {
+		delete(modelContextCache, key)
+		return 0, false
+	}
+	if !e.ok || e.window <= 0 {
 		return 0, false
 	}
 	return e.window, true
@@ -118,39 +125,47 @@ func DetectModelContextWindow(ctx context.Context, httpClient *http.Client, prov
 	key := provider + "|" + endpoint + "|" + model
 	now := time.Now()
 	modelContextMu.Lock()
-	if e, ok := modelContextCache[key]; ok && now.Before(e.expires) {
-		modelContextMu.Unlock()
-		if !e.ok || e.window <= 0 {
-			return 0, false
+	if e, ok := modelContextCache[key]; ok {
+		if !now.Before(e.expires) {
+			delete(modelContextCache, key)
+		} else {
+			modelContextMu.Unlock()
+			if !e.ok || e.window <= 0 {
+				return 0, false
+			}
+			return e.window, true
 		}
-		return e.window, true
 	}
 	modelContextMu.Unlock()
 
-	window, ok := fetchModelContextWindow(ctx, httpClient, provider, endpoint, apiKey, model, timeout)
+	window, ok, cacheable := fetchModelContextWindow(ctx, httpClient, provider, endpoint, apiKey, model, timeout)
 
-	ttl := modelContextNegativeTTL
-	if ok {
-		ttl = modelContextPositiveTTL
-	}
-	now = time.Now()
-	modelContextMu.Lock()
-	if len(modelContextCache) > 256 {
-		for k, e := range modelContextCache {
-			if !now.Before(e.expires) {
-				delete(modelContextCache, k)
+	if cacheable {
+		ttl := modelContextNegativeTTL
+		if ok {
+			ttl = modelContextPositiveTTL
+		}
+		now = time.Now()
+		modelContextMu.Lock()
+		if len(modelContextCache) > 256 {
+			for k, e := range modelContextCache {
+				if !now.Before(e.expires) {
+					delete(modelContextCache, k)
+				}
 			}
 		}
+		modelContextCache[key] = modelContextEntry{window: window, ok: ok, expires: now.Add(ttl)}
+		modelContextMu.Unlock()
 	}
-	modelContextCache[key] = modelContextEntry{window: window, ok: ok, expires: now.Add(ttl)}
-	modelContextMu.Unlock()
 	if !ok || window <= 0 {
 		return 0, false
 	}
 	return window, true
 }
 
-func fetchModelContextWindow(ctx context.Context, httpClient *http.Client, provider, endpoint, apiKey, model string, timeout time.Duration) (int, bool) {
+// fetchModelContextWindow возвращает (window, ok, cacheable); cacheable=false —
+// ответ 401/403, его не кэшируем (ключ могли добавить/починить позже).
+func fetchModelContextWindow(ctx context.Context, httpClient *http.Client, provider, endpoint, apiKey, model string, timeout time.Duration) (int, bool, bool) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -161,7 +176,7 @@ func fetchModelContextWindow(ctx context.Context, httpClient *http.Client, provi
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return 0, false
+		return 0, false, true
 	}
 	req.Header.Set("User-Agent", defaultUserAgent())
 	req.Header.Set("Accept", "application/json")
@@ -179,17 +194,22 @@ func fetchModelContextWindow(ctx context.Context, httpClient *http.Client, provi
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, false
+		return 0, false, true
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return 0, false
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, modelContextMaxBodyBytes))
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return 0, false, false
+		}
+		return 0, false, true
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, modelContextMaxBodyBytes+1))
 	if err != nil || len(body) > modelContextMaxBodyBytes {
-		return 0, false
+		return 0, false, true
 	}
-	return parseModelContextWindow(body, model)
+	w, ok := parseModelContextWindow(body, model)
+	return w, ok, true
 }
 
 // modelContextFields — поля с окном контекста в порядке приоритета.

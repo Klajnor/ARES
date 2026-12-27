@@ -132,6 +132,7 @@ type fsApp struct {
 	ctxSID    string
 	ctxUsed   int
 	ctxCache  int
+	ctxWindow int // окно контекста модели; 0 — неизвестно/пересчитать в refreshContextStats
 	scroll    int
 	bodyH     int
 	running   bool
