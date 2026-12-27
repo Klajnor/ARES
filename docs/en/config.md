@@ -227,10 +227,12 @@ See `.env.example` (a reference of environment variable names). Key variables: `
 for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARES_CONTEXT_WINDOW`
 (explicit model context window in tokens; priority: the provider model list window — `GET <base>/models`,
 fields `context_length`/`context_window`/`max_context_length`/`max_model_len`/`max_input_tokens`/
-`input_token_limit`, OpenRouter `top_provider.context_length` — > explicit `ARES_CONTEXT_WINDOW` > 128000;
-the explicit limit is used when the provider does not report a window), `ARES_MODEL_CONTEXT_DETECT`
+`input_token_limit`, OpenRouter `top_provider.context_length` — > explicit `ARES_CONTEXT_WINDOW` > the
+model window from the model catalog (built-in provider presets and the `context` model field in
+`models.json`, no network request) > 128000; the explicit limit is used when the provider does not report
+a window), `ARES_MODEL_CONTEXT_DETECT`
 (`0`/`false`/`off`/`no` disables provider window auto-detection; default on; when disabled the explicit
-`ARES_CONTEXT_WINDOW` is used, otherwise 128000), `ARES_COMPACT_RESERVE` (16384),
+`ARES_CONTEXT_WINDOW`, the model catalog window, otherwise 128000 apply), `ARES_COMPACT_RESERVE` (16384),
 `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
 `ARES_DATA_DIR` (`<settings dir>/data`),
@@ -495,7 +497,7 @@ Schema:
       "keyHint": "https://proxy.example/keys",
       "defaultModel": "m1",
       "models": [
-        {"id": "m1", "desc": "first"},
+        {"id": "m1", "desc": "first", "context": 200000},
         {"id": "m2"}
       ]
     },
@@ -513,7 +515,13 @@ metadata like the built-in `KeyEnv`: the runtime reads that env var as a fallbac
 configured; it is not copied into `Provider.APIKey` by `providers.Load`, an explicit `apiKey` wins and a
 `keyEnv`-derived key is never written to `ares.db`/env by menu selection), `needsKey` (defaults to `true` for a new
 provider; overrides the built-in value only when present), `keyHint` (where to get the key), `defaultModel`,
-`models` (`[{"id", "desc"}]`; entries with an empty `id` are skipped, `desc` is trimmed).
+`models` (`[{"id", "desc", "context"}]`; entries with an empty `id` are skipped, `desc` is trimmed).
+The optional model context window is accepted under any of the keys `context`, `contextWindow`,
+`context_window`, `contextLength`, `context_length` (the first non-empty one wins; a JSON number or a
+numeric string, an integer >= 0 and at most `1<<40`; `0` or a missing field means an unknown window; a
+negative, non-numeric or too large value is a load error `providers: provider %q model %q: invalid context`).
+The catalog window is used when the provider does not report a window in `GET <base>/models` (for example
+DeepSeek: `deepseek-flash` — 1,000,000 tokens) and yields to an explicit `ARES_CONTEXT_WINDOW`.
 
 Merge and validation rules:
 - provider id — `^[a-z0-9][a-z0-9_-]{0,63}$` (lowercase Latin letters, digits, `_`, `-`; up to 64 chars);
@@ -523,7 +531,8 @@ Merge and validation rules:
 - a new id requires a non-empty `baseUrl`; new providers are appended after the built-ins and before
   `custom`, sorted by id; `custom` always stays last; `name` defaults to the id, `api` to `openai`,
   `needsKey` to `true`;
-- invalid JSON, a bad id, an `api` other than `openai`/`anthropic` or a new provider without `baseUrl` —
+- invalid JSON, a bad id, an `api` other than `openai`/`anthropic`, a new provider without `baseUrl` or an
+  invalid model context window (`context`) —
   a load error: the TUI shows a localized error (`tui.providers.loadError`: "cannot load provider config
   models.json: … (using built-in presets)", the error is masked), and the menus (the `/settings` connect wizard and
 the fullscreen menus, `/model` and `/model <arg>` in both modes) work on built-in presets; unknown JSON fields are ignored;

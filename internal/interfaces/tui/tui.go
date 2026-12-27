@@ -719,7 +719,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 							fmt.Fprintln(out, tr("tui.error", tr("tui.session.noSession")))
 							continue
 						}
-						fmt.Fprintln(out, FormatSessionDetails(rt.Storage, *current, lang))
+						fmt.Fprintln(out, FormatSessionDetails(rt.Storage, *current, lang, sessionDetailsProviders(rt)))
 						fmt.Fprintln(out, tr("tui.session.usage"))
 						continue
 					}
@@ -745,7 +745,7 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 					}
 					switch subLower {
 					case "details":
-						fmt.Fprintln(out, FormatSessionDetails(rt.Storage, *current, lang))
+						fmt.Fprintln(out, FormatSessionDetails(rt.Storage, *current, lang, sessionDetailsProviders(rt)))
 					case "name":
 						if rest == "" {
 							fmt.Fprintln(out, tr("tui.name.current", cleanSingleLine(current.Title)))

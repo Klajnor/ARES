@@ -357,3 +357,73 @@ func TestLoadCustomProviderKeyEnv(t *testing.T) {
 		t.Errorf("acme explicit = %+v", p2)
 	}
 }
+
+// TestLoadModelContextField: необязательное поле окна контекста у модели в models.json —
+// первый непустой из ключей context/contextWindow/context_window/contextLength/context_length.
+func TestLoadModelContextField(t *testing.T) {
+	cases := []struct {
+		name  string
+		field string
+		want  int
+	}{
+		{"context", `"context": 300000`, 300000},
+		{"contextWindow", `"contextWindow": 400000`, 400000},
+		{"context_window", `"context_window": 500000`, 500000},
+		{"contextLength", `"contextLength": 600000`, 600000},
+		{"context_length", `"context_length": 700000`, 700000},
+		{"string", `"context": "800000"`, 800000},
+		{"zero", `"context": 0`, 0},
+		{"absent", `"contextWindow": "", "context": 900000`, 900000},
+	}
+	for _, tc := range cases {
+		dir := writeModelsJSON(t, `{"providers": {"acme": {"baseUrl": "https://acme.example/v1", "models": [{"id": "a1", `+tc.field+`}]}}}`)
+		list, err := providers.Load(dir)
+		if err != nil {
+			t.Fatalf("%s: Load: %v", tc.name, err)
+		}
+		w, ok := providers.ModelContextWindow(list, "openai", "https://acme.example/v1", "a1")
+		if tc.want == 0 {
+			if ok || w != 0 {
+				t.Errorf("%s: ModelContextWindow = (%d,%v), want (0,false)", tc.name, w, ok)
+			}
+			continue
+		}
+		if !ok || w != tc.want {
+			t.Errorf("%s: ModelContextWindow = (%d,%v), want (%d,true)", tc.name, w, ok, tc.want)
+		}
+	}
+}
+
+// TestLoadModelContextInvalid: отрицательное, нечисловое и абсурдно большое окно → ошибка загрузки.
+func TestLoadModelContextInvalid(t *testing.T) {
+	for _, field := range []string{
+		`"context": -1`,
+		`"context": "abc"`,
+		`"context": 1.5`,
+		`"contextWindow": 1099511627777`,
+	} {
+		dir := writeModelsJSON(t, `{"providers": {"acme": {"baseUrl": "https://acme.example/v1", "models": [{"id": "a1", `+field+`}]}}}`)
+		_, err := providers.Load(dir)
+		if err == nil {
+			t.Fatalf("%s: Load = nil error, want error", field)
+		}
+		if !strings.Contains(err.Error(), `providers: provider "acme" model "a1": invalid context`) {
+			t.Errorf("%s: err = %v", field, err)
+		}
+	}
+}
+
+// TestLoadModelContextOverridePreset: models.json переопределяет модели пресета вместе с окном.
+func TestLoadModelContextOverridePreset(t *testing.T) {
+	dir := writeModelsJSON(t, `{"providers": {"openai": {"models": [{"id": "gpt-4o", "context": 555000}]}}}`)
+	list, err := providers.Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if w, ok := providers.ModelContextWindow(list, "openai", "https://api.openai.com/v1", "gpt-4o"); !ok || w != 555000 {
+		t.Errorf("override gpt-4o = (%d,%v), want (555000,true)", w, ok)
+	}
+	if w, ok := providers.ModelContextWindow(list, "openai", "https://api.openai.com/v1", "gpt-4o-mini"); ok || w != 0 {
+		t.Errorf("gpt-4o-mini после переопределения = (%d,%v), want (0,false)", w, ok)
+	}
+}

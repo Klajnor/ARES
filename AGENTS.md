@@ -192,11 +192,15 @@ is not).
 - Context window: effective window = provider model list (`GET <base>/models`; OpenAI-compatible `/models`,
   Anthropic `/v1/models`; `context_length`/`context_window`/`max_context_length`/`max_model_len`/
   `max_input_tokens`/`input_token_limit`, OpenRouter `top_provider.context_length`) > explicit
-  `ARES_CONTEXT_WINDOW` (`Config.ContextWindowExplicit`) > 128000; `llm.DetectModelContextWindow` caches
-  per `provider|endpoint|model` in memory (positive 12 h, negative 5 min), `CachedModelContextWindow` is
-  cache-only for the TUI context line; `ARES_MODEL_CONTEXT_DETECT` (default on; `0`/`false`/`off`/`no`
-  disables detection; lookup is also skipped for `LLMFactory` or ephemeral runs); auto-compaction
-  threshold `window - CompactReserve`.
+  `ARES_CONTEXT_WINDOW` (`Config.ContextWindowExplicit`) > model window from the model catalog (preset
+  `ModelInfo.Context` + `models.json` model field `context`/`contextWindow`/`context_window`/`contextLength`/
+  `context_length`; `providers.ModelContextWindow`, no network) > 128000; `llm.DetectModelContextWindow`
+  caches per `provider|endpoint|model` in memory (positive 12 h, negative 5 min),
+  `CachedModelContextWindow` is cache-only for the TUI context line; `ARES_MODEL_CONTEXT_DETECT` (default
+  on; `0`/`false`/`off`/`no` disables provider detection only — the catalog still applies; lookup is also
+  skipped for `LLMFactory` or ephemeral runs); auto-compaction threshold `window - CompactReserve`.
+- "provider/model" strings (TUI header, agent dialog Shift+Tab, session details, CLI banner) show the preset
+  id by `(api, baseURL)` (`providers.Ref`: `deepseek/deepseek-flash`), else the API type.
 - Recording a `model_change` (TUI `/model`, RPC `set_model`, web `POST /api/settings`, line-mode `/model`)
   uses the resolved primary-role config (`Roles.PrimaryRole()`: provider/base URL incl. default provider
   base URL and role-level env/`agents.json`/`roles.json`; fallback `Config`). The `/settings` "Provider connection" wizard

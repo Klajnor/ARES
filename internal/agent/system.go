@@ -59,6 +59,9 @@ type AgentSystemOptions struct {
 	// ContextWindowLookup — необязательный детект окна контекста модели у провайдера
 	// (например, GET <base>/models). Вызывается в Run, когда ARES_MODEL_CONTEXT_DETECT включён.
 	ContextWindowLookup func(ctx context.Context, provider, baseURL, apiKey, model string) (int, bool)
+	// ContextWindowFallback — окно контекста без опроса провайдера (явный ARES_CONTEXT_WINDOW
+	// или окно модели из справочника); nil → Config.ContextWindow.
+	ContextWindowFallback func(provider, baseURL, model string) int
 }
 
 // RunOptions — параметры запуска роли.
@@ -113,6 +116,9 @@ type AgentSystem struct {
 	prepareRequest      PrepareRequestFunc
 	finishTurn          FinishTurnFunc
 	contextWindowLookup func(ctx context.Context, provider, baseURL, apiKey, model string) (int, bool)
+	// contextWindowFallback — окно контекста без опроса провайдера (явный ARES_CONTEXT_WINDOW
+	// или окно модели из справочника); nil → Config.ContextWindow.
+	contextWindowFallback func(provider, baseURL, model string) int
 	// eventMu сериализует все вызовы OnEvent: события цикла, delegate и субагентов идут в одном потоке.
 	eventMu    sync.Mutex
 	mu         sync.Mutex
@@ -189,22 +195,23 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 		rolesCfg = loaded
 	}
 	return &AgentSystem{
-		Config:              opts.Config,
-		Ctx:                 opts.Ctx,
-		Storage:             opts.Storage,
-		Tools:               opts.Tools,
-		Roles:               rolesCfg,
-		env:                 opts.Env,
-		extraPrompts:        opts.ExtraPrompts,
-		onEvent:             opts.OnEvent,
-		httpClient:          opts.HTTPClient,
-		llmFactory:          opts.LLMFactory,
-		beforeToolCall:      opts.BeforeToolCall,
-		afterToolCall:       opts.AfterToolCall,
-		prepareRequest:      opts.PrepareRequest,
-		finishTurn:          opts.FinishTurn,
-		contextWindowLookup: opts.ContextWindowLookup,
-		llms:                map[RoleName]LlmLike{},
+		Config:                opts.Config,
+		Ctx:                   opts.Ctx,
+		Storage:               opts.Storage,
+		Tools:                 opts.Tools,
+		Roles:                 rolesCfg,
+		env:                   opts.Env,
+		extraPrompts:          opts.ExtraPrompts,
+		onEvent:               opts.OnEvent,
+		httpClient:            opts.HTTPClient,
+		llmFactory:            opts.LLMFactory,
+		beforeToolCall:        opts.BeforeToolCall,
+		afterToolCall:         opts.AfterToolCall,
+		prepareRequest:        opts.PrepareRequest,
+		finishTurn:            opts.FinishTurn,
+		contextWindowLookup:   opts.ContextWindowLookup,
+		contextWindowFallback: opts.ContextWindowFallback,
+		llms:                  map[RoleName]LlmLike{},
 	}, nil
 }
 
@@ -852,10 +859,17 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		llmClient = s.buildLLM(role, runCfg)
 	}
 
-	// Эффективное окно контекста: окно модели у провайдера (ContextWindowLookup) главнее явного
-	// ARES_CONTEXT_WINDOW; если провайдер окно не сообщил — Config.ContextWindow (явное или 128000).
-	// При выключенном ARES_MODEL_CONTEXT_DETECT, LLMFactory (тесты) и ephemeral-ходе не опрашиваем.
+	// Эффективное окно контекста: окно модели у провайдера (ContextWindowLookup) главнее всего;
+	// без него — ContextWindowFallback (явный ARES_CONTEXT_WINDOW или окно модели из справочника:
+	// встроенные пресеты + models.json), иначе Config.ContextWindow (явное или 128000).
+	// Провайдера не опрашиваем при выключенном ARES_MODEL_CONTEXT_DETECT, LLMFactory (тесты)
+	// и ephemeral-ходе.
 	contextWindow := s.Config.ContextWindow
+	if s.contextWindowFallback != nil {
+		if w := s.contextWindowFallback(runCfg.Provider, runCfg.BaseURL, runCfg.Model); w > 0 {
+			contextWindow = w
+		}
+	}
 	if s.Config.ModelContextDetect && s.llmFactory == nil && !opts.Ephemeral && s.contextWindowLookup != nil && strings.TrimSpace(runCfg.Model) != "" {
 		if w, ok := s.contextWindowLookup(ctx, runCfg.Provider, runCfg.BaseURL, runCfg.APIKey, runCfg.Model); ok && w > 0 {
 			contextWindow = w

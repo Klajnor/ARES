@@ -34,6 +34,16 @@ func loadProviderList(rt *app.Runtime) ([]providers.Provider, error) {
 	return list, nil
 }
 
+// sessionDetailsProviders — список провайдеров для строк «провайдер/модель» в деталях
+// сессии (models.json поверх пресетов); ошибка загрузки → встроенные пресеты.
+func sessionDetailsProviders(rt *app.Runtime) []providers.Provider {
+	if rt == nil {
+		return providers.Presets()
+	}
+	list, _ := loadProviderList(rt)
+	return list
+}
+
 // providerLoadErrorText — локализованный текст ошибки загрузки models.json.
 func providerLoadErrorText(lang string, err error) string {
 	return i18n.T(lang, "tui.providers.loadError", security.MaskURLs(security.Redact(err.Error())))
@@ -110,6 +120,12 @@ func providerDisplayName(list []providers.Provider, provider, baseURL string) st
 		return p.Name
 	}
 	return provider
+}
+
+// providerRef — идентификатор провайдера для строк «провайдер/модель»: id пресета
+// (deepseek, openai, …) по (api, baseURL), иначе сам api.
+func providerRef(list []providers.Provider, api, baseURL string) string {
+	return providers.Ref(list, api, baseURL)
 }
 
 // displayURL — URL для показа в кадре: учётные данные маскируются.
@@ -1253,7 +1269,8 @@ func (a *fsApp) runSessionAction(id, action string) {
 			a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
 			return
 		}
-		a.openInfo(a.tr("tui.dlg.session.title"), FormatSessionDetails(a.rt.Storage, *s, a.lang))
+		list, _ := loadProviderList(a.rt)
+		a.openInfo(a.tr("tui.dlg.session.title"), FormatSessionDetails(a.rt.Storage, *s, a.lang, list))
 	case "rename":
 		s, err := a.rt.Storage.GetSession(id)
 		if err != nil {

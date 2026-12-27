@@ -876,25 +876,56 @@ func (r *Runtime) contextWindowLookup(ctx context.Context, provider, baseURL, ap
 	return llm.DetectModelContextWindow(ctx, r.httpClient, provider, baseURL, apiKey, model, contextWindowDetectTimeout)
 }
 
+// PresetContextWindow возвращает окно контекста модели из справочника моделей
+// (встроенные пресеты + models.json) без обращения к сети; ошибка загрузки → (0, false).
+func (r *Runtime) PresetContextWindow(provider, baseURL, model string) (int, bool) {
+	if r == nil || strings.TrimSpace(model) == "" {
+		return 0, false
+	}
+	list, err := providers.Load(r.SettingsDir)
+	if err != nil {
+		return 0, false
+	}
+	return providers.ModelContextWindow(list, provider, baseURL, model)
+}
+
+// contextWindowFallback возвращает окно контекста без опроса провайдера: явный
+// ARES_CONTEXT_WINDOW главнее окна модели из справочника (пресеты + models.json),
+// иначе — Config.ContextWindow (дефолт 128000).
+func (r *Runtime) contextWindowFallback(provider, baseURL, model string) int {
+	if r == nil {
+		return 0
+	}
+	if r.Config.ContextWindowExplicit && r.Config.ContextWindow > 0 {
+		return r.Config.ContextWindow
+	}
+	if w, ok := r.PresetContextWindow(provider, baseURL, model); ok && w > 0 {
+		return w
+	}
+	if r.Config.ContextWindow > 0 {
+		return r.Config.ContextWindow
+	}
+	return config.DefaultContextWindow
+}
+
 // ContextWindowFor возвращает окно контекста для роли и сессии (только кэш, без сети):
-// закэшированное окно модели провайдера главнее, иначе — Config.ContextWindow (явное
-// ARES_CONTEXT_WINDOW или дефолт 128000). При ARES_MODEL_CONTEXT_DETECT=0 — только Config.
+// закэшированное окно модели провайдера главнее, иначе — явный ARES_CONTEXT_WINDOW,
+// иначе — окно модели из справочника (встроенные пресеты + models.json), иначе
+// Config.ContextWindow (дефолт 128000). При ARES_MODEL_CONTEXT_DETECT=0 провайдерский
+// детект не используется, но справочник моделей работает.
 func (r *Runtime) ContextWindowFor(roleName, sessionID string) (int, bool) {
 	if r == nil {
 		return 0, false
 	}
+	rc := agent.EffectiveRoleConfig(r.Roles, r.Storage, agent.RoleName(roleName), sessionID)
 	if r.Config.ModelContextDetect {
-		rc := agent.EffectiveRoleConfig(r.Roles, r.Storage, agent.RoleName(roleName), sessionID)
 		if model := strings.TrimSpace(rc.Model); model != "" {
 			if w, ok := llm.CachedModelContextWindow(rc.Provider, rc.BaseURL, model); ok && w > 0 {
 				return w, true
 			}
 		}
 	}
-	if r.Config.ContextWindow > 0 {
-		return r.Config.ContextWindow, true
-	}
-	return config.DefaultContextWindow, true
+	return r.contextWindowFallback(rc.Provider, rc.BaseURL, rc.Model), true
 }
 
 // NewAgentSystem создаёт AgentSystem с колбэком событий для данного интерфейса.
@@ -911,6 +942,8 @@ func (r *Runtime) NewAgentSystem(onEvent func(agent.AgentEvent)) (*agent.AgentSy
 		HTTPClient:          r.httpClient,
 		LLMFactory:          r.llmFactory,
 		ContextWindowLookup: r.contextWindowLookup,
+		// Окно без опроса провайдера: явный ARES_CONTEXT_WINDOW или справочник моделей.
+		ContextWindowFallback: r.contextWindowFallback,
 	})
 }
 

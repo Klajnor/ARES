@@ -244,9 +244,12 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
 `ARES_CONTEXT_WINDOW` (явное окно контекста модели в токенах; приоритет: окно из списка моделей
 провайдера — `GET <base>/models`, поля `context_length`/`context_window`/`max_context_length`/
 `max_model_len`/`max_input_tokens`/`input_token_limit`, у OpenRouter `top_provider.context_length` — >
-явный `ARES_CONTEXT_WINDOW` > 128000; явный лимит используется, если провайдер окно не сообщил),
+явный `ARES_CONTEXT_WINDOW` > окно модели из справочника моделей (встроенные пресеты провайдеров и
+поле `context` у модели в `models.json`, без обращения к сети) > 128000; явный лимит используется,
+если провайдер окно не сообщил),
 `ARES_MODEL_CONTEXT_DETECT` (`0`/`false`/`off`/`no` отключает автоопределение окна у провайдера;
-по умолчанию включено; при отключении берётся явный `ARES_CONTEXT_WINDOW`, иначе 128000),
+по умолчанию включено; при отключении остаются явный `ARES_CONTEXT_WINDOW`, окно из справочника
+моделей, иначе 128000),
 `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000),
 `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
@@ -522,7 +525,7 @@ env или базу настроек).
       "keyHint": "https://proxy.example/keys",
       "defaultModel": "m1",
       "models": [
-        {"id": "m1", "desc": "first"},
+        {"id": "m1", "desc": "first", "context": 200000},
         {"id": "m2"}
       ]
     },
@@ -540,7 +543,13 @@ env или базу настроек).
 не задан; `providers.Load` не копирует её в `Provider.APIKey`, явный `apiKey` важнее, а полученный из
 `keyEnv` ключ никогда не записывается в `ares.db`/env при выборе в меню), `needsKey` (у нового по умолчанию `true`;
 меняет значение только если поле присутствует), `keyHint` (подсказка, где взять ключ), `defaultModel`,
-`models` (`[{"id", "desc"}]`; записи с пустым `id` пропускаются, `desc` обрезается по пробелам).
+`models` (`[{"id", "desc", "context"}]`; записи с пустым `id` пропускаются, `desc` обрезается по пробелам).
+Необязательное поле окна контекста модели принимается под любым из ключей `context`, `contextWindow`,
+`context_window`, `contextLength`, `context_length` (берётся первый непустой; JSON-число или числовая
+строка, целое >= 0, не больше `1<<40`; `0` или отсутствие — окно неизвестно; отрицательное,
+нечисловое или слишком большое — ошибка загрузки `providers: provider %q model %q: invalid context`).
+Окно из справочника используется, когда провайдер не сообщает окно в `GET <base>/models` (например,
+DeepSeek: `deepseek-flash` — 1 000 000 токенов), и уступает явному `ARES_CONTEXT_WINDOW`.
 
 Правила слияния и проверки:
 - id провайдера — `^[a-z0-9][a-z0-9_-]{0,63}$` (строчные латинские буквы, цифры, `_`, `-`; до 64 символов);
@@ -551,7 +560,8 @@ env или базу настроек).
 - новый id требует непустой `baseUrl`; новые провайдеры добавляются после встроенных и перед `custom`,
   отсортированные по id; `custom` всегда остаётся последним; `name` по умолчанию = id, `api` = `openai`,
   `needsKey` = `true`;
-- невалидный JSON, недопустимый id, `api` не из `openai`/`anthropic` или новый провайдер без `baseUrl` —
+- невалидный JSON, недопустимый id, `api` не из `openai`/`anthropic`, новый провайдер без `baseUrl` или
+  некорректное окно контекста модели (`context`) —
   ошибка загрузки: TUI показывает локализованную ошибку (`tui.providers.loadError`: «не удалось загрузить
   models.json провайдеров: … (используются встроенные пресеты)», ошибка маскируется), а меню (мастер «Подключение провайдера» в `/settings` и
   полноэкранные меню, `/model` и `/model <arg>` в обоих режимах) работают на встроенных пресетах;

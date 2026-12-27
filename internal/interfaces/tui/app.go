@@ -23,6 +23,7 @@ import (
 	"ares/internal/knowledge"
 	"ares/internal/llm"
 	"ares/internal/prompttpl"
+	"ares/internal/providers"
 	"ares/internal/security"
 	"ares/internal/settings"
 	"ares/internal/storage"
@@ -133,13 +134,17 @@ type fsApp struct {
 	ctxUsed   int
 	ctxCache  int
 	ctxWindow int // окно контекста модели; 0 — неизвестно/пересчитать в refreshContextStats
-	scroll    int
-	bodyH     int
-	running   bool
-	cancel    context.CancelFunc
-	cancelled bool
-	spin      int
-	quit      bool
+	// Кэш providerRef для шапки: headerLine рисуется на каждый кадр, поэтому
+	// models.json читается один раз на пару api|baseURL.
+	provRefKey string
+	provRefVal string
+	scroll     int
+	bodyH      int
+	running    bool
+	cancel     context.CancelFunc
+	cancelled  bool
+	spin       int
+	quit       bool
 
 	// queueMode — режим отправки во время хода: queue (в очередь) | steer (дополнение агенту).
 	queueMode string
@@ -543,6 +548,25 @@ func displayVersion(v string) string {
 	return v
 }
 
+// providerRefFor — идентификатор провайдера для шапки (см. providerRef) с кэшем по
+// api|baseURL: headerLine рисуется на каждый кадр, поэтому models.json читается один раз.
+// Ошибка загрузки models.json не показывается — берутся встроенные пресеты.
+func (a *fsApp) providerRefFor(api, baseURL string) string {
+	key := api + "|" + baseURL
+	if a.provRefKey == key && a.provRefVal != "" {
+		return a.provRefVal
+	}
+	list := providers.Presets()
+	if a.rt != nil {
+		if loaded, err := providers.Load(a.rt.SettingsDir); err == nil {
+			list = loaded
+		}
+	}
+	val := providerRef(list, api, baseURL)
+	a.provRefKey, a.provRefVal = key, val
+	return val
+}
+
 // headerLine — шапка: версия, провайдер/модель, workspace, сессия.
 func (a *fsApp) headerLine(r *renderer) string {
 	session := a.tr("tui.fs.noSession")
@@ -550,7 +574,8 @@ func (a *fsApp) headerLine(r *renderer) string {
 		session = a.current.ID
 	}
 	version := displayVersion(buildinfo.Version)
-	return r.headerLine(version, a.rt.Config.Provider, a.rt.Config.Model, a.rt.Workspace, session)
+	provider := a.providerRefFor(a.rt.Config.Provider, a.rt.Config.BaseURL)
+	return r.headerLine(version, provider, a.rt.Config.Model, a.rt.Workspace, session)
 }
 
 // viewportLines — видимая часть транскрипта (прижата к низу) и, во время хода,

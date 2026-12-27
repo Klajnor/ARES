@@ -107,14 +107,18 @@ and tests keep the line-based mode.
   fullscreen one (unknown values are treated as `auto`); `--theme dark|light|mono` or `ARES_THEME` (`dark` by
   default), a non-empty `NO_COLOR` forces `mono`; truecolor when `COLORTERM` contains `truecolor`/`24bit`,
   otherwise the 256-color palette.
-- **Screen**: header (`ARES v0.0.0.23 · provider/model · workspace · session`; the version is normalized:
+- **Screen**: header (`ARES v0.0.0.23 · provider/model · workspace · session`; the provider is the preset id
+  resolved by the api/base URL pair, e.g. `deepseek/deepseek-flash`, and the API type `openai`/`anthropic`
+  when the endpoint matches no preset; the version is normalized:
   an empty version (untagged build) shows `dev`, a leading digit gets a `v` prefix, an existing `v`/`V` is
   kept as-is so there is no double `v`; RU template uses `АРЭС`), scrollable transcript,
   suggestion popup, editor frame with the `› ` prompt, a context usage line (last usage record of the active
   session: `Context: 71 912 / 128 000 (56%) · cache 71 552 · free 56 088`, EN/RU; persisted usage, survives a
   restart and refreshes after each agent step; the window is the cached provider model window (no network
-  requests), else the explicit `ARES_CONTEXT_WINDOW`, else 128000 (with `ARES_MODEL_CONTEXT_DETECT=0` only
-  `ARES_CONTEXT_WINDOW`/128000); hidden with
+  requests), else the explicit `ARES_CONTEXT_WINDOW`, else the model window from the model catalog (built-in
+  provider presets and the `context` field in `models.json`, no network), else 128000 (with
+  `ARES_MODEL_CONTEXT_DETECT=0` the provider is not polled, but `ARES_CONTEXT_WINDOW` and the catalog still
+  apply); hidden with
   `ARES_STATUS_CONTEXT=0`/`false`/`off`/`no` or `/settings` → "Context line"), footer with key hints/command description and the last
   action status; frames are written as a synchronized update (`ESC[?2026h/l`), only changed rows are redrawn,
   a full redraw happens on resize and on Ctrl+L. The window size is polled at most every 400 ms (on Unix
@@ -675,7 +679,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   nothing (the question stays active).
   - Fullscreen `/agent` without an argument — or `Shift+Tab` — opens the "Agent" dialog: items are the
     non-hidden primary-capable agents (`PrimaryAgents()`, the current one marked `✓ `; description = model ·
-    reasoning effort summary + agent description), then "Agent settings…" and "Close". Selecting an agent
+    reasoning effort summary + agent description; the model is shown as "provider/model" with the provider
+    preset id, e.g. `deepseek/deepseek-flash`, not the connection API type), then "Agent settings…" and "Close". Selecting an agent
     switches the session agent (status/transcript `Session agent: <name>`); Esc closes the dialog.
   - "Agent settings…" lists all configured agents in `rt.Roles.Order` (including hidden and subagent
     agents; disabled agents are absent; description = mode · model · effort · agent description) → agent
@@ -807,7 +812,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   named workspaces, explicit and
   effective workspaces (with lists), message count, usage (LLM calls, prompt/completion/total tokens,
   cache read/write, duration; tool calls and tool time when > 0; cost when > 0); when the active branch overrides the model or thinking, "session model: provider/model · base
-  URL" (URL masked) and "session thinking: <level>" (or "(unset)") lines are added. Subcommands work in
+  URL" (the provider is the preset id resolved by the api/base URL pair, e.g. `deepseek/deepseek-flash`,
+  otherwise the API type; URL masked) and "session thinking: <level>" (or "(unset)") lines are added. Subcommands work in
   both modes (the `/session` usage error lists them):
   - `details` — the details info dialog (fullscreen); prints the details in line mode;
   - `name [title]` — without an argument shows the current session title; with an argument it redacts
