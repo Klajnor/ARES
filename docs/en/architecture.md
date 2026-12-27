@@ -104,18 +104,18 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   remember `cfgExplicitKey`;
   otherwise take the active stored named key of the bucket (`ActiveProviderKeyLang(bucket, i18n.FromEnv(env))`
   — decrypts it; error `settings.keys.decryptFailed` localized with the resolver's `ARES_LANG` on a foreign
-  machine/tampered secret), else the `KeyEnv` env var of the matched preset only (`providers.MatchIn`; the
-  `custom` bucket has no `KeyEnv`). `applyRoleKeys` — for each role without an explicit key env
+  machine/tampered secret), else the first non-empty env var from the matched preset's `KeyEnvList()`
+  (`KeyEnv`, then `KeyEnvs`; `providers.MatchIn`; the `custom` bucket has none). `applyRoleKeys` — for each role without an explicit key env
   (`roleHasExplicitKeyEnv`: `api_key_env` or `ARES_<ROLE>_API_KEY`), skip roles whose provider/base URL
   equals the global config (`sameProviderEndpoint` — they inherit the resolved global key); when
   `cfgExplicitKey` is set the role inherits the explicit global key even with its own endpoint; otherwise
   resolve the role's own bucket: active stored key (`providerKeyID` — matched preset or `custom`) → its
-  preset's `KeyEnv` → otherwise the inherited global key. Decrypted stored keys, keys resolved from
+  preset's `KeyEnvList()` → otherwise the inherited global key. Decrypted stored keys, keys resolved from
   `KeyEnv`/`api_key_env` and secret `env` values from `mcp.json` are registered with
   `security.RegisterSecret`, so `security.Redact`/`RedactAny` mask them like env keys.
   `HasProviderAPIKey(cfg, env, settingsDir)` (used by `ares doctor`) reports a usable key without
   decrypting: explicit `cfg.APIKey`, or `HasProviderKeys(bucket)` for the `custom`/matched bucket (DB opened
-  only if the file exists), or a non-empty `KeyEnv` env of the matched preset; a corrupt stored key still
+  only if the file exists), or a non-empty `KeyEnv`/`KeyEnvs` env of the matched preset; a corrupt stored key still
   reports true until runtime resolution fails. `New` (`NewProviderKeyResolver` opened at
   `app.New` after `LoadConfig`, error surfaced), `PersistSettings` and `RefreshProviderKeys()` re-resolve
   keys; `RefreshProviderKeys` re-reads `Config`/`Roles` from env + DB via `config.LoadConfig`/`roles.Load`
@@ -1465,7 +1465,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   content blocks text/tool_use/thinking, tool results as user `tool_result` blocks, thinking blocks with
   signature preserved via `Message.RawContent`, usage incl. cache fields and `CostUSD` from OpenAI-compatible
   `usage.cost` (fallback `usage.total_cost`, non-numeric → 0; normal and stream responses; Anthropic has no
-  cost field); `max_tokens` from `ARES_MAX_TOKENS`).
+  cost field) or a local estimate from injected `CostRates` (model `cost` in USD per 1M tokens; provider price
+  wins; `applyCostRates` on all 4 normal/stream paths); DeepSeek `prompt_cache_hit_tokens`/
+  `prompt_cache_miss_tokens`; `Endpoint`/`AnthropicEndpoint` keep `?query` (Azure `api-version`); Anthropic
+  `anthropicTokenPlan` (answer reserve, `MaxTokensLimit` clamp, thinking off if no room) instead of the old
+  `budget+1024`; OpenAI `OpenAIMaxTokens` sent as `max_tokens` or `max_completion_tokens` (exactly one field;
+  auto choice for `api.openai.com` reasoning ids, `MaxTokensField` override); `Headers` with `{apiKey}` and
+  CRLF guard (secret header values ≥12 chars registered via `RegisterSecret`); `DisableReasoningEffort`/
+  `ReasoningEffortMap`; Anthropic `BearerAuth`; `PromptCaching` (`cache_control: ephemeral` on system, last
+  tool, last suitable block of the last user message; never thinking/tool_use; ≤3 markers); LLM errors
+  (HTTP non-2xx, network, timeout/cancel, body read) append `(url: security.MaskURLSecrets(finalURL))`
+  (`resp.Request.URL` after redirects); `anthropic_test.go` also covers the new plan/caching).
   Streaming: `StreamDelta`/`StreamLike` and `Client.ChatStream` parse SSE (`text/event-stream`, `data:` lines,
   `[DONE]`; OpenAI `stream: true` text/tool-call deltas and final usage chunk; Anthropic `message_start`/
   `content_block_delta`/`message_stop` text deltas with thinking/signature and usage); a stream line is capped at
@@ -1531,8 +1541,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   display `Name`, ARES
   `API` = `openai`|`anthropic`, `BaseURL`, `APIKey` — only an explicit/interpolated `apiKey` from
   `models.json` (never filled from env; empty for built-ins, never shown in UI) — `DefaultModel`, `Models`
-  (`ModelInfo{ID, Desc}`), `NeedsKey`, `KeyHint`, `KeyEnv` — env var name as metadata for the runtime
-  `providerKeyResolver` fallback); the `opencode-go` preset:
+  `ModelInfo{ID, Desc, Context, MaxTokens, NoReasoningEffort, ThinkingLevelMap, Cost}`), `NeedsKey`,
+  `KeyHint`, `KeyEnv`/`KeyEnvs` (`KeyEnvList()` = `KeyEnv` then `KeyEnvs`, no empty/duplicate) as metadata
+  for the runtime `providerKeyResolver` fallback, `Headers`, `DisableReasoningEffort`, `MaxTokensField`,
+  `BearerAuth`, `PromptCaching`; `presets_extra.go` embeds `presets_extra.json` (`go:embed`, generated from
+  models.dev/Pi: 24 extra presets + `existingModelAdditions` appended to base presets without changing
+  existing order, duplicates skipped; `Presets()`/`Find()` deep-copy maps/slices/pointers;
+  `ResolveModelRuntimeSettings`/`ModelRuntimeSettings` resolve provider+model runtime settings for
+  `AgentSystem.buildLLM`); the `opencode-go` preset:
   `Name: "OpenCode Go"`, `API: "openai"`, `BaseURL:
   "https://opencode.ai/inference/go/openai/v1"`, `DefaultModel: "kimi-k3"`, `NeedsKey: true`, `KeyHint:
   "https://opencode.ai/console"`, `KeyEnv: "OPENCODE_API_KEY"`, static 12-model snapshot (kimi-k3 first, then
@@ -1541,7 +1557,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `Presets()` returns a copy in order (static, no env resolution), `Find(id)` (case-insensitive), `Match`/`MatchIn(list, api, baseURL)`
   (case-insensitive, trailing `/` ignored, empty URL and `custom` never match), `ModelsFor`/
   `ModelsForIn(list, api, baseURL)`. `Load(settingsDir)` reads the optional `<settingsDir>/models.json`
-  (`{"providers": {<id>: {name, api, baseUrl, apiKey, keyEnv, needsKey, keyHint, defaultModel, models: [{id, desc}]}}}`;
+  (`{"providers": {<id>: {name, api, baseUrl, apiKey, keyEnv, keyEnvs, needsKey, keyHint, defaultModel, headers, disableReasoningEffort, maxTokensField, bearerAuth, promptCaching, models: [{id, desc, maxTokens, reasoning, noReasoningEffort, thinkingLevelMap, cost}]}}}`;
   empty/whitespace settingsDir or a missing file → `Presets()`; `{}` / empty `providers` / top-level `null`
   → `Presets()` (no error; `json.Unmarshal` of `null` yields the zero struct); invalid JSON syntax or a
   non-object top level, e.g. an array, → error; unknown JSON fields ignored): validation — id regex

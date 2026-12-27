@@ -280,6 +280,16 @@ legacy-строки `AI_API_KEY`/`ARES_API_KEY` удаляются. Пустой
 расшифровки, база не создаётся, ИЛИ непустой env `KeyEnv` сопоставленного пресета; повреждённый
 сохранённый ключ тоже даёт true, пока разрешение в рантайме не упадёт с ошибкой).
 
+Ошибки запросов LLM показывают фактический целевой URL: к ошибкам не-2xx HTTP-ответов, сетевым ошибкам,
+таймаутам/отмене и ошибкам чтения тела добавляется `(url: <безопасный URL>)` (конечный URL после
+HTTP-редиректов из `resp.Request.URL`, иначе URL запроса). URL всегда санитизируется через
+`security.MaskURLSecrets`: userinfo (`user:pass@` → `***@`), секретные query-параметры (`key`, `api_key`,
+`apikey`, `api-key`, `token`, `access_token`, `auth_token`, `authorization`, `password`, `secret`, `sig`,
+`signature`) и все секреты `security.Redact` (зарегистрированные ключи, env-секреты) маскируются;
+несекретные query-параметры вроде `api-version` остаются видимыми. Пример: `LLM: HTTP 401 Unauthorized:
+Authentication Fails... (request_id: ...) (url: https://api.deepseek.com/chat/completions) (проверьте
+ключ AI_API_KEY; ...)`.
+
 ### Пробные сборки (`ares trial`)
 `ares trial status|build|start|rollback` работает с тестовым бинарником `bin/ares-trial(.exe)` и файлом
 состояния `bin/ares-trial.json` (рабочий `bin/ares(.exe)` этими четырьмя командами не изменяется; см.

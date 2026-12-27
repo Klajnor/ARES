@@ -65,9 +65,11 @@ LLM client (OpenAI + Anthropic request/response mapping, tool loop, empty key, 4
 hung body, fallback ids, usage incl. reasoning/cache; streaming OpenAI/Anthropic SSE text/tool-call/thinking/
 usage deltas, plain-JSON fallback, HTTP error, timeout; `anthropic_test.go`
 `TestAnthropicThinkingByEffortAndMaxTokens`: budgets minimal 1024 (= low) / low 1024 / medium 4096 / high 8192 /
-xhigh 16384 / max 32768, no thinking when unset, default `max_tokens` 8192 → 8192/8192/8192/9216/17408/33792,
-configured max_tokens ≤ budget raised to `budget + 1024` (e.g. 400 or 500 → 2048), max_tokens above budget
-kept), storage
+xhigh 16384 / max 32768, no thinking when unset; `anthropicTokenPlan`: default `max_tokens` 8192 →
+8192 (no thinking) / 9216 / 9216 / 12288 / 16384 / 24576 / 40960 (thinking target `budget + 8192`), limit clamp
+(e.g. limit 12000 → max_tokens 12000, budget 7904; limit 1000 → thinking off), probe 8 stays 8; new
+`features_test.go` covers max_tokens fields, headers, reasoning map, prompt caching, BearerAuth, CostRates
+and `errors_url_test.go` covers URL in errors/redirect/secret masking), storage
 (sessions/messages/cascade/broken lines/
 large lines/usage; entry tree: message envelope round-trip, legacy bare-message compatibility, branch walk via
 `leaf_id`/`parent_id`, compaction projection, fork/clone; `tree_nav_test.go`: `SetSessionLeaf` (prefix,
@@ -574,7 +576,7 @@ completeness incl. `google`/`groq`/`mistral`/`xai`/`opencode-go` before `ollama`
 `https://opencode.ai/inference/go/openai/v1`, default model `kimi-k3` (first in `Models` and present),
 `NeedsKey`, KeyHint `https://opencode.ai/console`, `KeyEnv "OPENCODE_API_KEY"`; `Find`, `Match`
 normalization and rejection of unknown/empty/`custom`, `ModelsFor`, defaults matching ARES defaults;
-`load_test.go`: `TestNewPresetsSanity`,
+`presets_extra_test.go`: built-in expanded catalog sanity/order/deep copy, `KeyEnvList`, new `models.json` fields and negative validation, `ResolveModelRuntimeSettings`; `load_test.go`: `TestNewPresetsSanity`,
 `TestLoadMissingFileEqualsPresets`, `TestLoadInvalidJSON`, `TestLoadInvalidProviderID`,
 `TestLoadInvalidAPI`, `TestLoadNewProviderMissingBaseURL`, `TestLoadEmptyProvidersIsBuiltins`,
 `TestLoadOverridesBuiltin` (non-empty overrides/empty keeps built-in, `needsKey` only when present, non-empty
@@ -591,7 +593,7 @@ key), `TestRoleProviderOverrideUsesItsStoredKey` (a role's own provider/base URL
 stored key), `TestMigrationCustomEndpointResolvesInNew` and
 `TestRoleOverrideCustomEndpointUsesCustomStoredKey` (custom/unmatched endpoints and role overrides resolve
 the `custom` bucket), `TestStoredProviderKeyRegisteredForRedaction` (decrypted stored keys are masked by
-`security.Redact`), `TestHasProviderAPIKey` (explicit key / stored `custom` or matched bucket / `KeyEnv`,
+`security.Redact`), `TestHasProviderAPIKey` (explicit key / stored `custom` or matched bucket / `KeyEnv`/`KeyEnvs` (via `KeyEnvList()`),
 no DB creation, corrupt key still true), `TestMigrationEndToEndLoadSettingsThenNew` (legacy DB row →
 `provider_keys` → runtime), `TestPersistSettingsAndRefreshReresolveProviderKeys` (key changes take effect
 after `PersistSettings` / `RefreshProviderKeys`), `TestStoredProviderKeyDecryptFailureSurfacesError`

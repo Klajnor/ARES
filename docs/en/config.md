@@ -202,11 +202,12 @@ with the effective value).
   Without an explicit global env key, the key is resolved in this order: active stored named key of the
   config's endpoint bucket — the provider preset matched via
   `providers.MatchIn(providers.Load(settingsDir), provider, baseURL)` or the `custom` bucket for
-  custom/unmatched endpoints (`providerKeyID`) → the matched preset's `KeyEnv` environment variable
-  (`OPENCODE_API_KEY` etc.; `KeyEnv` applies only to matched presets, `custom` has none) → empty. Roles with
+  custom/unmatched endpoints (`providerKeyID`) → the matched preset's `KeyEnv`/`KeyEnvs` environment variable
+  (`OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`, etc.; `KeyEnv`/`KeyEnvs` apply
+  only to matched presets, `custom` has none) → empty. Roles with
   their own provider/base URL override (`roles.json` / `ARES_<ROLE>_*`) resolve their own bucket the same
   way: when no explicit global env key is set — stored active key for the role's preset (or `custom`) →
-  preset `KeyEnv` → the inherited global key; when an explicit global `AI_API_KEY`/`ARES_API_KEY` is set,
+  preset `KeyEnv`/`KeyEnvs` → the inherited global key; when an explicit global `AI_API_KEY`/`ARES_API_KEY` is set,
   the role inherits it unless the role sets its own explicit key env (`ARES_<ROLE>_API_KEY`/`api_key_env`).
   Stored keys are used at runtime for requests only — they are not copied into the process environment or
   into `settings` rows; decrypted stored keys, keys resolved from `KeyEnv`/`api_key_env` and secret values
@@ -235,7 +236,7 @@ self-update check cache (0600, TTL 12 h, fields incl. `latest_tag`/`skipped_tag`
 [evolution.md](evolution.md)); the `data`/`knowledge` dirs are unchanged.
 
 See `.env.example` (a reference of environment variable names). Key variables: `AI_API_KEY` (or `ARES_API_KEY`; optional explicit override that wins over stored named keys), `ARES_PROVIDER`
-(`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
+(`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192 for Anthropic; explicit positive value for OpenAI-compatible too — see "Custom providers and models"; default request limit for OpenAI-compatible is 16384, clamped by the model output limit),
 `ARES_REASONING_EFFORT` (`minimal|low|medium|high|xhigh|max`; empty = unset), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (retries
 for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARES_CONTEXT_WINDOW`
 (explicit model context window in tokens; priority: the provider model list window — `GET <base>/models`,
@@ -265,7 +266,13 @@ primary-capable; used by smooth restart; an invalid/foreign/subagent id silently
 `~/.ares/src`), `ARES_SRC_URL` (git URL/local path of the ARES sources repository), `ARES_GO_SDK_DIR` (parent
 of `go/` for the Go SDK; defaults to the settings dir, i.e. the SDK goes into `~/.ares/go`), `ARES_GO_DL_URL`,
 `ARES_GO_NO_PATH`, `OPENCODE_API_KEY` (OpenCode Go key: runtime fallback via the `opencode-go` preset
-`KeyEnv` when `AI_API_KEY`/`ARES_API_KEY` is empty; not copied into `ares.db`/env), `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists,
+`KeyEnv` when `AI_API_KEY`/`ARES_API_KEY` is empty; not copied into `ares.db`/env; the same applies to the
+other presets' standard key env vars `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`,
+`GEMINI_API_KEY`/`GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `XAI_API_KEY`,
+`ZHIPU_API_KEY`/`ZAI_API_KEY`, `MOONSHOT_API_KEY`, `MINIMAX_API_KEY`/`MINIMAX_CN_API_KEY`, `CEREBRAS_API_KEY`,
+`TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `HF_TOKEN`, `NVIDIA_API_KEY`, `BASETEN_API_KEY`,
+`DEEPINFRA_API_KEY`, `SILICONFLOW_API_KEY`, `SILICONFLOW_CN_API_KEY`, `DASHSCOPE_API_KEY`, `KIMI_API_KEY`,
+`STEPFUN_API_KEY`, `CHUTES_API_KEY`, `REQUESTY_API_KEY`, `AI_GATEWAY_API_KEY`), `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists,
 see below), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI startup update check; default on),
 `ARES_STATUS_CONTEXT` (`0`/`false`/`off`/`no` hides the context usage line above the fullscreen TUI footer;
 default on; toggled live in `/settings` → "Context line", stored in `ares.db`; the line shows the last usage
@@ -496,14 +503,81 @@ Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) →
 `agents.json` present only fields of existing agents (built-ins and custom agents from `agents.json`) that
 `agents.json` did not explicitly set are overridden. Example — `roles.example.json`.
 
+### Built-in provider presets
+Besides the original presets (`deepseek`, `openai`, `anthropic`, `openrouter`, `google`, `groq`, `mistral`,
+`xai`, `opencode-go`, `ollama`, `lmstudio`, `custom`) ARES bundles an expanded static catalog generated from
+the public [models.dev](https://models.dev) catalog (`api.json`) and Pi base URLs. Every preset has a static
+`baseUrl`, `api`, key env names, default model and up to 6 of the newest tool-calling text models (context
+window, output limit, prices in USD per 1M tokens where known). Nothing is fetched at runtime. The original
+presets keep their first models and get new models appended to the end (existing ids are not duplicated).
+
+| `id` | Name | api | baseUrl | keyEnv / keyEnvs | defaultModel |
+| --- | --- | --- | --- | --- | --- |
+| `deepseek` | DeepSeek | openai | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | `deepseek-flash` |
+| `openai` | OpenAI | openai | `https://api.openai.com/v1` | `OPENAI_API_KEY` | `gpt-4o-mini` |
+| `anthropic` | Anthropic | anthropic | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | `claude-sonnet-4-5` |
+| `openrouter` | OpenRouter | openai | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | `openai/gpt-4o-mini` |
+| `google` | Google (Gemini) | openai | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | `gemini-2.5-flash` |
+| `groq` | Groq | openai | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `llama-3.3-70b-versatile` |
+| `mistral` | Mistral | openai | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | `mistral-large-latest` |
+| `xai` | xAI (Grok) | openai | `https://api.x.ai/v1` | `XAI_API_KEY` | `grok-3` |
+| `opencode-go` | OpenCode Go | openai | `https://opencode.ai/inference/go/openai/v1` | `OPENCODE_API_KEY` | `kimi-k3` |
+| `ollama` | Ollama | openai | `http://localhost:11434/v1` | вЂ” | `llama3.2` |
+| `lmstudio` | LM Studio | openai | `http://localhost:1234/v1` | вЂ” | `local-model` |
+| `custom` | Custom | openai |  | вЂ” |  |
+| `cerebras` | Cerebras | openai | `https://api.cerebras.ai/v1` | `CEREBRAS_API_KEY` | `inkling-2-small` |
+| `together` | Together AI | openai | `https://api.together.ai/v1` | `TOGETHER_API_KEY` | `deepseek-ai/DeepSeek-V4.1-Flash-1214` |
+| `fireworks` | Fireworks AI | openai | `https://api.fireworks.ai/inference/v1/` | `FIREWORKS_API_KEY` | `accounts/fireworks/models/hy4p1-flash` |
+| `huggingface` | Hugging Face | openai | `https://router.huggingface.co/v1` | `HF_TOKEN` | `tencent/Hy4.1-flash` |
+| `nvidia` | Nvidia | openai | `https://integrate.api.nvidia.com/v1` | `NVIDIA_API_KEY` | `qwen/qwen4-35b-a3b` |
+| `baseten` | Baseten | openai | `https://inference.baseten.co/v1` | `BASETEN_API_KEY` | `deepseek-ai/DeepSeek-V4.1-Flash-1214` |
+| `deepinfra` | Deep Infra | openai | `https://api.deepinfra.com/v1/openai` | `DEEPINFRA_API_KEY` | `inclusionAI/Ling-3.3-flash` |
+| `siliconflow` | SiliconFlow | openai | `https://api.siliconflow.com/v1` | `SILICONFLOW_API_KEY` | `deepseek-ai/DeepSeek-V4-Flash-Vision-Exp` |
+| `siliconflow-cn` | SiliconFlow (China) | openai | `https://api.siliconflow.cn/v1` | `SILICONFLOW_CN_API_KEY` | `deepseek-ai/DeepSeek-V4.1-Flash` |
+| `alibaba` | Alibaba | openai | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` | `deepseek-v4.1-flash-1214` |
+| `alibaba-cn` | Alibaba (China) | openai | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` | `deepseek-v4.1-flash` |
+| `zai` | Z.AI | openai | `https://api.z.ai/api/paas/v4` | `ZHIPU_API_KEY`, `ZAI_API_KEY` | `glm-5.4` |
+| `zai-coding-plan` | Z.AI Coding Plan | openai | `https://api.z.ai/api/coding/paas/v4` | `ZHIPU_API_KEY`, `ZAI_API_KEY` | `glm-5.4` |
+| `zhipuai` | Zhipu AI | openai | `https://open.bigmodel.cn/api/paas/v4` | `ZHIPU_API_KEY` | `glm-5.4` |
+| `moonshotai` | Moonshot AI | openai | `https://api.moonshot.ai/v1` | `MOONSHOT_API_KEY` | `kimi-k3.1-pro` |
+| `moonshotai-cn` | Moonshot AI (China) | openai | `https://api.moonshot.cn/v1` | `MOONSHOT_API_KEY` | `kimi-k3.1-pro` |
+| `kimi-code` | Kimi For Coding (kimi.ai) | openai | `https://api.kimi.ai/coding/v1` | `KIMI_API_KEY` | `k3.2-flash` |
+| `minimax` | MiniMax (minimax.io) | anthropic | `https://api.minimax.io/anthropic/v1` | `MINIMAX_API_KEY` | `DeepSeek-Flash` |
+| `minimax-cn` | MiniMax (minimax.cn) | anthropic | `https://api.minimax.cn/anthropic/v1` | `MINIMAX_API_KEY`, `MINIMAX_CN_API_KEY` | `DeepSeek-Flash` |
+| `minimax-coding-plan` | MiniMax Token Plan (minimax.io) | anthropic | `https://api.minimax.io/anthropic/v1` | `MINIMAX_API_KEY` | `DeepSeek-Flash` |
+| `stepfun` | StepFun (China) | openai | `https://api.stepfun.com/v1` | `STEPFUN_API_KEY` | `stepaudio-3-chat` |
+| `chutes` | Chutes | openai | `https://llm.chutes.ai/v1` | `CHUTES_API_KEY` | `tencent/Hy4.1-Flash-TEE` |
+| `requesty` | Requesty | openai | `https://router.requesty.ai/v1` | `REQUESTY_API_KEY` | `claude-opus-5-6` |
+| `vercel-gateway` | Vercel AI Gateway | anthropic | `https://ai-gateway.vercel.sh` | `AI_GATEWAY_API_KEY` | `tencent/hy4.1-flash` |
+
+Notes:
+- `keyEnv` is the primary environment variable, `keyEnvs` are additional accepted names, checked in order by
+  `Provider.KeyEnvList()` (`KeyEnv` first, then `KeyEnvs`, no duplicates). Standard provider env vars
+  (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`, ...) resolve
+  the key at runtime with lower priority than explicit `AI_API_KEY`/`ARES_API_KEY` and stored named keys and
+  are never written to `ares.db`/env.
+- Providers with a provider-specific thinking protocol (`together`, `nvidia`, `zai`, `zai-coding-plan`,
+  `zhipuai`, `moonshotai`, `moonshotai-cn`) ship with `disableReasoningEffort: true`: ARES does not send
+  `reasoning_effort` to them by default (override in `models.json` if the provider supports it).
+- `minimax`, `minimax-cn`, `minimax-coding-plan` and `vercel-gateway` use `api: "anthropic"`; the MiniMax
+  presets set `bearerAuth: true` (`Authorization: Bearer`), `vercel-gateway` uses `x-api-key` (as Pi does).
+- `chutes` sets `maxTokensField: "max_tokens"`; other OpenAI-compatible presets use the automatic choice
+  described under `models.json` below.
+- Not bundled natively (these require provider-specific OAuth/SigV4/ADC, not implemented in ARES):
+  `amazon-bedrock` (AWS SigV4), `google-vertex` (Google ADC), `openai-codex` and `github-copilot` (OAuth
+  subscriptions). Use OpenRouter, an OpenAI-compatible gateway via `models.json`, or a provider API key
+  endpoint instead.
+
 ### Custom providers and models (`models.json`)
 The optional `<settings dir>/models.json` file (usually `~/.ares/models.json`; the settings dir is
 overridden by `ARES_HOME`) adds and overrides providers and models for the TUI menus: the `/model` picker
 and arguments, the `/settings` "Provider connection" wizard (provider list, models, base URL, key hint,
 `apiKey`). It is static
-lookup data — no live model catalog is fetched; by itself the file does not change
+lookup data — no live model catalog is fetched (the built-in presets are a shipped snapshot of models.dev,
+see "Built-in provider presets"); by itself the file does not change
 `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (choose via `/model` or the `/settings` connect wizard, env or
-the settings DB).
+the settings DB). Besides providers/models, it can configure HTTP headers, extra key env names, the
+`max_tokens` field, reasoning effort suppression, Anthropic Bearer auth / prompt caching and model prices.
 Schema:
 
 ```json
@@ -544,6 +618,115 @@ numeric string, an integer >= 0 and at most `1<<40`; `0` or a missing field mean
 negative, non-numeric or too large value is a load error `providers: provider %q model %q: invalid context`).
 The catalog window is used when the provider does not report a window in `GET <base>/models` (for example
 DeepSeek: `deepseek-flash` — 1,000,000 tokens) and yields to an explicit `ARES_CONTEXT_WINDOW`.
+
+Additional provider fields (`providerFile`):
+- `keyEnvs` — array of extra environment variable names for the key; every non-empty entry must match
+  `^[A-Za-z_][A-Za-z0-9_]*$` (`keyEnv` itself is validated by the same pattern); empty entries are skipped;
+  `KeyEnvList()` checks `keyEnv` first, then `keyEnvs`, without duplicates; `providers.Load` keeps them as
+  metadata only (never copies keys into `Provider.APIKey`).
+- `headers` — static HTTP headers: a name must be non-empty and contain no spaces, `:`, CR or LF; a value must
+  not contain CR/LF (header injection); values support the same `$NAME`/`${NAME}` interpolation as `apiKey`.
+  The LLM client substitutes `{apiKey}` in a value with the resolved role/session API key; when the key is
+  empty such a header is dropped (the header is not sent empty). ARES always sends its own
+  `User-Agent: ares/<version>` (setting it in `headers` does not override it). A header whose name contains
+  `authorization`, `api-key`, `apikey`, `x-key`, `token` or `secret` and whose value is at least 12 chars is
+  registered with `security.RegisterSecret` so `security.Redact` masks it.
+- `disableReasoningEffort` — `true`: never send `reasoning_effort` for this provider (overrides the
+  provider preset default when present).
+- `maxTokensField` — `"max_tokens"` | `"max_completion_tokens"`; empty/absent = automatic:
+  `max_completion_tokens` for `https://api.openai.com` (`api.openai.com`) with model ids starting with
+  `o1`, `o3`, `o4`, `gpt-5` or `gpt-6`, otherwise `max_tokens`. An unknown value is a load error.
+- `bearerAuth` — `true` for `api: "anthropic"`: send the key as `Authorization: Bearer <key>` instead of
+  `x-api-key` (default false; the built-in default stays `x-api-key`).
+- `promptCaching` — `true`/`false` for `api: "anthropic"` (Anthropic `cache_control`); omitted = automatic:
+  enabled only when the base URL contains `api.anthropic.com`. With caching enabled the request marks the
+  system prompt (sent as an array of text blocks), the last tool in `tools`, and the last suitable block
+  (`text`/`image`/`tool_result`) of the last user message with `cache_control: {"type": "ephemeral"}` — never
+  `thinking`/`redacted_thinking`/`tool_use`; at most 3 markers (Anthropic's limit is 4). With caching off the
+  `system` field stays a plain string and no `cache_control` is sent.
+
+For an override of a built-in preset these fields replace the built-in values when present (`headers`,
+`keyEnvs`, `disableReasoningEffort`, `bearerAuth`, `promptCaching`, `maxTokensField`); explicit empty
+`headers: {}` / `keyEnvs: []` clears them, omitted fields keep the built-in values.
+
+Additional model fields:
+- `maxTokens` — integer output limit (`limit.output`); `0`/absent = unknown; negative (or absurdly large) is a
+  load error `providers: provider %q model %q: invalid maxTokens`. Used for the OpenAI-compatible
+  `max_tokens`/`max_completion_tokens` default clamp and the Anthropic `max_tokens` clamp.
+- `reasoning` — boolean; `false` is a shorthand for `noReasoningEffort: true` (do not send `reasoning_effort`
+  for this model); `noReasoningEffort` — boolean with the same effect.
+- `thinkingLevelMap` — object mapping a level (`minimal`|`low`|`medium`|`high`|`xhigh`|`max`) to the
+  `reasoning_effort` value sent for it; `""` as a value means "do not send `reasoning_effort` for this level";
+  a missing key sends the level unchanged; any other key is a load error (`invalid thinkingLevelMap key`),
+  control characters in values are rejected. The built-in catalog maps unsupported levels of generated
+  models to the nearest supported effort value.
+- `cost` — `{"input", "output", "cacheRead"|"cache_read", "cacheWrite"|"cache_write"}` in USD per 1M tokens
+  (non-negative; negative → `invalid cost`). Used for a local `Usage.CostUSD` estimate when the provider does
+  not return its own price (`usage.cost`); a provider-returned price always wins. Missing cache read/write
+  rates fall back to the input rate when estimating.
+
+`ARES_MAX_TOKENS` and request limits:
+- OpenAI-compatible roles (`api: "openai"`): by default ARES sends `max_tokens` (or `max_completion_tokens`
+  per the auto rule above/preset/`maxTokensField`) set to `16384`, clamped by the model's `maxTokens` when
+  known (several providers default to a small server-side limit such as 4096 and cut off long file writes).
+  An explicit valid positive `ARES_MAX_TOKENS` (`Config.MaxTokensExplicit`) replaces 16384 (still clamped by
+  the model's `maxTokens`); an empty/invalid/zero value is ignored and the 16384 default applies.
+- Anthropic roles: `max_tokens` defaults to 8192 or the explicit `ARES_MAX_TOKENS`, clamped by the model's
+  `maxTokens`. When extended thinking (`reasoning_effort`) is active, `max_tokens` is raised so the answer
+  keeps a reserve (target `thinking budget + 8192`; the thinking budget is limited to `max_tokens - 4096`,
+  or `max_tokens - 1024` for tiny limits); if the limit leaves less than 1024 tokens for thinking, thinking
+  is disabled for the request (no `thinking` field). The `max_tokens: 8` self_config probe stays 8.
+
+Examples (`models.json`):
+
+```json
+{
+  "providers": {
+    "azure-openai": {
+      "name": "Azure OpenAI (deployment d1)",
+      "api": "openai",
+      "baseUrl": "https://my.openai.azure.com/openai/deployments/d1?api-version=2024-10-21",
+      "keyEnv": "AZURE_OPENAI_API_KEY",
+      "headers": {"api-key": "{apiKey}"},
+      "needsKey": true,
+      "defaultModel": "gpt-4o-mini",
+      "models": [
+        {"id": "gpt-4o-mini", "context": 128000, "maxTokens": 16384, "cost": {"input": 0.15, "output": 0.6}}
+      ]
+    },
+    "cerebras-manual": {
+      "name": "Cerebras (manual)",
+      "api": "openai",
+      "baseUrl": "https://api.cerebras.ai/v1",
+      "keyEnv": "CEREBRAS_API_KEY",
+      "defaultModel": "gpt-oss-120b",
+      "models": [
+        {"id": "gpt-4o-mini", "reasoning": false},
+        {"id": "gpt-oss-120b", "reasoning": true, "thinkingLevelMap": {"minimal": "low", "xhigh": "high"}, "maxTokens": 40960}
+      ]
+    },
+    "minimax-anthropic": {
+      "name": "MiniMax Anthropic API",
+      "api": "anthropic",
+      "baseUrl": "https://api.minimax.io/anthropic/v1",
+      "keyEnv": "MINIMAX_API_KEY",
+      "bearerAuth": true,
+      "promptCaching": false,
+      "defaultModel": "MiniMax-M4",
+      "models": [{"id": "MiniMax-M4", "context": 1000000, "maxTokens": 262144, "cost": {"input": 0.3, "output": 1.2}}]
+    }
+  }
+}
+```
+
+The Azure example uses a query string in `baseUrl` (`Endpoint` appends `/chat/completions` before the query,
+preserving `?api-version=...`), an `api-key` header filled from the resolved role key via `{apiKey}`, and a
+model context/output limit. A provider from the models.dev catalog can be added the same way: use `api`
+(usually `openai`), the provider's `api` field as `baseUrl`, its `env[0]` as `keyEnv`/`keyEnvs`, and model
+ids from its `models` map (fields `limit.context`, `limit.output`, `cost.input/output/cache_read/cache_write`
+map to `context`, `maxTokens`, `cost`); `api: "openai"` with `baseUrl` + `models` is enough for most
+OpenAI-compatible entries (`@ai-sdk/openai-compatible`). The third example shows an Anthropic-compatible
+provider with `bearerAuth` and explicit `promptCaching`.
 
 Merge and validation rules:
 - provider id — `^[a-z0-9][a-z0-9_-]{0,63}$` (lowercase Latin letters, digits, `_`, `-`; up to 64 chars);
