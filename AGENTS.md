@@ -339,6 +339,7 @@ OpenCode attribution in both languages (what is ported/inspired and what is not)
 ## Releases
 - Versions are annotated tags `v0.0.0.N` on `main`; `scripts/release.ps1 [-Version x.y.z.w] [-Remote r]
   [-DryRun]` computes the next 4-part version from existing `v*` tags, creates the tag and pushes it.
+- `.github/workflows/ci.yml`: `build`/`vet`/`test` on ubuntu+windows (push `main`/`evolution/**`, manual).
 - Pushing a `v*` tag runs `.github/workflows/release.yml`: test job on ubuntu, build matrix
   windows/linux/macos (`CGO_ENABLED=0`, `-trimpath`, provenance ldflags), GitHub Release with binaries
   `ares-<tag>-<goos>-<goarch>[.exe]` and `checksums.txt` (sha256). GitHub Actions must be enabled.

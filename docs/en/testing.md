@@ -84,8 +84,8 @@ accepted by `AddThinkingLevelChange`, unknown
 session errors; `TestSessionSettingsForkClone`: clone/fork copy the entries and their labels),
 `images_test.go` (`TestMessagesWithImagesRoundTrip` — user message `Images` survive a JSONL write/read and
 `GetMessages`; `TestMessagesWithFourLargeImagesRoundTrip` — 4 × 5 MiB images go through
-`AddMessage`/`GetMessages`, `GetEntries`, the compaction projection and `ImportSessionFromJSONL` (32 MiB
-JSONL line limit); `TestImportExportPreservesImages` — export + import keep the persisted images),
+`AddMessage`/`GetMessages`, `GetEntries`, the compaction projection and `ImportSessionFromJSONL` (large
+~28 MiB lines); `TestImportExportPreservesImages` — export + import keep the persisted images),
 `import_test.go` (`TestImportSessionFromJSONL`: header + `llm.Message` lines roundtrip, header `id`
 preserved, title/role trimmed, `created_at` kept, workspaces normalized lexically and deduped, registered
 `project` kept, chained entries with leaf = last, no labels; `TestImportSessionFromJSONLMetaRules`: taken id

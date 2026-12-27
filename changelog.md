@@ -41,6 +41,8 @@ Newest entries first. Every entry is bilingual RU + EN.
 - **SQLite WAL**: DSN `internal/settings` — `busy_timeout(5000)&_pragma=journal_mode(WAL)`: несколько
   процессов/независимых `Open` читают и пишут без «database is locked»; `ares.db-wal`/`ares.db-shm`
   добавлены в `.gitignore`. Тесты WAL и двух экземпляров добавлены.
+- **CI-гейт (`.github/workflows/ci.yml`)**: `build`/`vet`/`test` на `ubuntu-latest` и `windows-latest`
+  для push в `main` и `evolution/**`, а также ручного запуска `workflow_dispatch`.
 
 ### English
 - **OS file locks (`internal/storage/oslock*.go`, `locks.go`)**: stdlib `syscall` only — `LockFileEx`
@@ -70,6 +72,8 @@ Newest entries first. Every entry is bilingual RU + EN.
 - **SQLite WAL**: `internal/settings` DSN is `busy_timeout(5000)&_pragma=journal_mode(WAL)`: several
   processes/independent `Open` handles read and write without "database is locked"; `ares.db-wal`/
   `ares.db-shm` added to `.gitignore`. WAL and two-handle tests added.
+- **CI gate (`.github/workflows/ci.yml`)**: `build`/`vet`/`test` on `ubuntu-latest` and `windows-latest`
+  for pushes to `main` and `evolution/**`, plus manual `workflow_dispatch`.
 
 ---
 
