@@ -644,10 +644,13 @@ func TestRunAgentLengthToolCallsLoopStopsAfterThree(t *testing.T) {
 
 func TestRunAgentLengthToolCallSkipCounterResetsOnNormalResponse(t *testing.T) {
 	t.Parallel()
+	// Пять ответов: без сброса счётчика после ответа 2 суммарно набралось бы 3 пропуска
+	// (ответы 1, 3, 4) и ход упал бы с agent.lengthToolLoop.
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{text: "cut 1", finish: "length", calls: []llm.ToolCall{echoCall("c1")}},
 		{text: "normal call", finish: "stop", calls: []llm.ToolCall{echoCall("c2")}},
 		{text: "cut 2", finish: "length", calls: []llm.ToolCall{echoCall("c3")}},
+		{text: "cut 3", finish: "length", calls: []llm.ToolCall{echoCall("c4")}},
 		{text: "final", finish: "stop"},
 	}}
 	executed := 0
@@ -680,8 +683,8 @@ func TestRunAgentLengthToolCallSkipCounterResetsOnNormalResponse(t *testing.T) {
 	if executed != 1 {
 		t.Errorf("tool executed %d times, want 1", executed)
 	}
-	if len(fake.calls) != 4 {
-		t.Fatalf("LLM calls = %d, want 4", len(fake.calls))
+	if len(fake.calls) != 5 {
+		t.Fatalf("LLM calls = %d, want 5", len(fake.calls))
 	}
 	checkPaired := func(label string, msgs []llm.Message) {
 		for i := 0; i < len(msgs); i++ {
@@ -705,23 +708,31 @@ func TestRunAgentLengthToolCallSkipCounterResetsOnNormalResponse(t *testing.T) {
 		checkPaired(fmt.Sprintf("LLM call %d", i+1), call)
 	}
 	checkPaired("result.Messages", result.Messages)
-	if len(pushed) != 8 {
-		t.Errorf("pushed messages = %d, want 8 (user + 3 assistant + 3 tool + final)", len(pushed))
+	// 1 user + 5 assistant (4 с tool_calls + финальный) + 4 role:"tool" = 10.
+	if len(pushed) != 10 || len(result.Messages) != 10 {
+		t.Errorf("messages pushed=%d result=%d, want 10 (1 user + 5 assistant + 4 tool)", len(pushed), len(result.Messages))
 	}
-	// Реальный вызов c2 исполнен, а пропущенные c1/c3 — нет.
+	// Реальный вызов c2 исполнен, а пропущенные c1/c3/c4 — нет.
+	seenTool := map[string]bool{}
 	for _, m := range pushed {
 		if m.Role != "tool" {
 			continue
 		}
+		seenTool[m.ToolCallID] = true
 		switch m.ToolCallID {
 		case "c2":
 			if m.Content != "echo-ok" {
 				t.Errorf("c2 result = %q, want echo-ok", m.Content)
 			}
-		case "c1", "c3":
+		case "c1", "c3", "c4":
 			if !strings.Contains(m.Content, "not executed") {
 				t.Errorf("%s result = %q, want length skip error", m.ToolCallID, m.Content)
 			}
+		}
+	}
+	for _, id := range []string{"c1", "c2", "c3", "c4"} {
+		if !seenTool[id] {
+			t.Errorf("нет tool-результата для %s", id)
 		}
 	}
 }
