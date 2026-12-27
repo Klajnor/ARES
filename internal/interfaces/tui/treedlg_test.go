@@ -529,6 +529,7 @@ func TestTreeDialogTruncatedWideRowPadsWidth(t *testing.T) {
 // TestTreeDialogMonoSelectedMarker: в mono-теме выбранная строка помечается
 // «> » (фон недоступен) и держит ровно cw колонок; в цветной теме — фон без маркера.
 func TestTreeDialogMonoSelectedMarker(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
 	entries, active, labels := treeSample()
 	d := newTreeDialog(entries, active, labels, "c1", "Session tree", NewTheme("mono", nil), "en")
 	cw := 40

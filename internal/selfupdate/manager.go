@@ -145,6 +145,10 @@ func (m *Manager) Commit(ctx context.Context, message string) (string, error) {
 	if msg == "" {
 		return "", fmt.Errorf("self_commit: требуется непустое сообщение коммита")
 	}
+	// Detached HEAD не блокируем: запрещены только явные main/master.
+	if branch, branchErr := m.CurrentBranch(ctx); branchErr == nil && (branch == "main" || branch == "master") {
+		return "", fmt.Errorf("self_commit: прямой коммит в %q запрещён; создайте ветку через self_branch (evolution/<name>)", branch)
+	}
 	status, err := m.Git(ctx, "status", "--porcelain")
 	if err != nil {
 		return "", err

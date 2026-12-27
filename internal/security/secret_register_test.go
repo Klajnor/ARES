@@ -10,6 +10,7 @@ func TestRegisterSecretMasksInRedact(t *testing.T) {
 	RegisterSecret(secret)
 	RegisterSecret(secret) // dedupe
 	RegisterSecret("   ")  // ignored
+	RegisterSecret("abc")  // короче minSecretLength — ignored
 	found := false
 	for _, v := range SecretValues() {
 		if v == secret {

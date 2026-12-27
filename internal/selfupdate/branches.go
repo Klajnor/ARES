@@ -35,10 +35,15 @@ func ValidateBranchName(name string) error {
 	return nil
 }
 
-// CurrentBranch возвращает текущую ветку; detached HEAD — ошибка.
+// CurrentBranch возвращает текущую ветку (в т.ч. на ещё не закоммиченной ветке); detached HEAD — ошибка.
 func (m *Manager) CurrentBranch(ctx context.Context) (string, error) {
 	if err := m.EnsureRepo(ctx); err != nil {
 		return "", err
+	}
+	if out, err := m.Git(ctx, "symbolic-ref", "--short", "HEAD"); err == nil {
+		if branch := strings.TrimSpace(out); branch != "" {
+			return branch, nil
+		}
 	}
 	out, err := m.Git(ctx, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {

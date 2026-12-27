@@ -250,6 +250,7 @@ func (pr *providerKeyResolver) applyConfigKey(cfg *config.Config, env map[string
 	if p, ok := providers.MatchIn(pr.list, cfg.Provider, cfg.BaseURL); ok && p.KeyEnv != "" {
 		if key := strings.TrimSpace(env[p.KeyEnv]); key != "" {
 			cfg.APIKey = key
+			security.RegisterSecret(key)
 		}
 	}
 	return nil
@@ -311,6 +312,7 @@ func (pr *providerKeyResolver) applyRoleKeys(cfg *config.Config, rolesCfg *roles
 		if p, ok := providers.MatchIn(pr.list, rc.Provider, rc.BaseURL); ok && p.KeyEnv != "" {
 			if key := strings.TrimSpace(env[p.KeyEnv]); key != "" {
 				rc.APIKey = key
+				security.RegisterSecret(key)
 			}
 		}
 	}

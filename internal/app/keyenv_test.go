@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"ares/internal/config"
+	"ares/internal/security"
 	"ares/internal/settings"
 )
 
@@ -143,6 +144,22 @@ func TestKeyEnvSurvivesPersistSettings(t *testing.T) {
 	}
 	if v, ok := dbSettingsValue(t, settingsDir, "AI_API_KEY"); ok {
 		t.Errorf("DB AI_API_KEY persisted: %q", v)
+	}
+}
+
+func TestKeyEnvRegisteredForRedaction(t *testing.T) {
+	// Ключ приходит только через env-карту приложения (не через окружение процесса),
+	// поэтому Redact замаскирует его лишь при регистрации через RegisterSecret.
+	t.Setenv("OPENCODE_API_KEY", "")
+	const secret = "oc_sk_registered_for_redact_5d8a1f"
+	settingsDir := t.TempDir()
+	rt, err := New(keyEnvTestOptions(t, settingsDir, openCodeGoEnv(map[string]string{"OPENCODE_API_KEY": secret})))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer rt.Close()
+	if got := security.Redact("key=" + secret); got != "key=***" {
+		t.Errorf("KeyEnv не зарегистрирован для Redact: %q", got)
 	}
 }
 

@@ -9,12 +9,41 @@ import (
 	"sync"
 )
 
-var secretEnvRe = regexp.MustCompile(`^(?:AI_API_KEY|ARES_API_KEY|ARES_[A-Z0-9_]+_API_KEY)$`)
+var (
+	secretEnvRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*_API_KEY$`)
+	tokenEnvRe  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*_TOKEN$`)
+)
 
 const (
 	minSecretLength = 4
-	mask            = "***"
+	// _TOKEN прячется только от 12 символов и с буквой: иначе BUILD_TOKEN=20261227 маскировал бы числа.
+	minTokenLength = 12
+	mask           = "***"
 )
+
+func hasASCIILetter(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			return true
+		}
+	}
+	return false
+}
+
+// envSecretValue возвращает значение секретной env-переменной, если имя и значение подходят под правила маскировки.
+func envSecretValue(name, value string) (string, bool) {
+	secret := strings.TrimSpace(value)
+	if secretEnvRe.MatchString(name) {
+		if len(secret) >= minSecretLength {
+			return secret, true
+		}
+		return "", false
+	}
+	if tokenEnvRe.MatchString(name) && len(secret) >= minTokenLength && hasASCIILetter(secret) {
+		return secret, true
+	}
+	return "", false
+}
 
 var (
 	registeredSecretsMu sync.RWMutex
@@ -22,9 +51,9 @@ var (
 )
 
 // RegisterSecret запоминает секрет (например, расшифрованный из provider_keys),
-// чтобы Redact/SecretValues маскировали его в выводе. Пустые значения игнорируются.
+// чтобы Redact/SecretValues маскировали его в выводе. Пустые значения и короче minSecretLength игнорируются.
 func RegisterSecret(secret string) {
-	if strings.TrimSpace(secret) == "" {
+	if len(strings.TrimSpace(secret)) < minSecretLength {
 		return
 	}
 	registeredSecretsMu.Lock()
@@ -61,8 +90,8 @@ func sortSecrets(values []string) []string {
 	return out
 }
 
-// SecretValues возвращает значения ключей из окружения процесса: AI_API_KEY, ARES_API_KEY,
-// ARES_*_API_KEY, а также зарегистрированные через RegisterSecret секреты.
+// SecretValues возвращает значения ключей из окружения процесса: *_API_KEY (от 4 символов),
+// *_TOKEN (от 12 символов и с буквой), а также зарегистрированные через RegisterSecret секреты.
 func SecretValues() []string {
 	values := append(SecretValuesFrom(os.Environ()), registeredSecretValues()...)
 	return sortSecrets(values)
@@ -74,11 +103,10 @@ func SecretValuesFrom(environ []string) []string {
 	seen := map[string]struct{}{}
 	for _, kv := range environ {
 		name, value, ok := strings.Cut(kv, "=")
-		if !ok || !secretEnvRe.MatchString(name) {
+		if !ok {
 			continue
 		}
-		secret := strings.TrimSpace(value)
-		if len(secret) >= minSecretLength {
+		if secret, ok := envSecretValue(name, value); ok {
 			seen[secret] = struct{}{}
 		}
 	}

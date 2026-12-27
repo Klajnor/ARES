@@ -3,12 +3,14 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"ares/internal/i18n"
 	"ares/internal/llm"
 	"ares/internal/security"
 	"ares/internal/tools"
@@ -521,6 +523,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 	steps := 0
 	maxSteps := opts.MaxSteps // <= 0 — без ограничения шагов
 	recoveryUsed := false
+	consecutiveLengthToolSkips := 0
 
 	// callLLM — вызов LLM с повторами при временных ошибках (только если в неудачной попытке не было streaming-дельт).
 	callLLM := func(definitions []llm.ToolDefinition) (*llm.ChatResponse, int64, error) {
@@ -672,16 +675,51 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		}
 
 		// finish_reason "length" (OpenAI) / "max_tokens" (Anthropic) без tool calls — однократное восстановление:
-		// заменяем историю и идём на следующий шаг. С tool calls восстановление не делаем (ограничение: не
-		// синтезируем усечённые результаты инструментов) — обычная обработка tool_calls.
+		// заменяем историю и идём на следующий шаг.
 		if len(toolCalls) == 0 && opts.RecoverOverflow != nil && !recoveryUsed && isLengthFinishReason(response.FinishReason) {
 			if ok, replaced := recoverOverflow("length"); ok && replaced {
 				continue
 			}
 		}
 
+		// length/max_tokens с tool calls: ответ мог быть усечён посреди аргументов, поэтому инструменты
+		// не исполняем (иначе обрезанный JSON с пустой схемой мог бы стереть данные) — пишем парные
+		// ошибочные tool-результаты и продолжаем цикл; 3 таких ответа подряд — аварийная остановка.
+		lengthWithTools := len(toolCalls) > 0 && isLengthFinishReason(response.FinishReason)
+		if !lengthWithTools {
+			consecutiveLengthToolSkips = 0
+		}
+
 		var summaries []ToolResultSummary
-		if len(toolCalls) > 0 {
+		if lengthWithTools {
+			const lengthSkipResult = "Error: tool call not executed: model response hit the length/max_tokens output limit and may be truncated. Re-issue smaller tool calls (split large writes into smaller chunks or increase ARES_MAX_TOKENS)."
+			consecutiveLengthToolSkips++
+			for _, call := range toolCalls {
+				emit(AgentEvent{
+					Type:      EventToolStart,
+					Role:      role,
+					CallID:    call.ID,
+					Name:      call.Function.Name,
+					Arguments: security.Redact(call.Function.Arguments),
+				})
+				emit(AgentEvent{
+					Type:   EventToolResult,
+					Role:   role,
+					CallID: call.ID,
+					Name:   call.Function.Name,
+					Result: lengthSkipResult,
+				})
+				if err := push(llm.Message{Role: "tool", ToolCallID: call.ID, Content: lengthSkipResult}); err != nil {
+					return nil, err
+				}
+				summaries = append(summaries, ToolResultSummary{CallID: call.ID, Name: call.Function.Name, Result: lengthSkipResult, IsError: true})
+			}
+			if consecutiveLengthToolSkips >= 3 {
+				errMsg := i18n.T(i18n.Lang(), "agent.lengthToolLoop")
+				emit(AgentEvent{Type: EventError, Role: role, Message: errMsg})
+				return nil, errors.New(errMsg)
+			}
+		} else if len(toolCalls) > 0 {
 			allTerminate := true
 			if toolExecutionSequential(opts.Registry, opts.ToolExecution, toolCalls) {
 				for _, call := range toolCalls {

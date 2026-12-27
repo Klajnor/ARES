@@ -17,6 +17,7 @@ import (
 	"ares/internal/config"
 	"ares/internal/i18n"
 	"ares/internal/providers"
+	"ares/internal/security"
 	"ares/internal/tools"
 )
 
@@ -1306,5 +1307,8 @@ func resolveRole(cfg *config.Config, env map[string]string, rc *RoleConfig, lang
 		apiKey = cfg.APIKey
 	}
 	rc.APIKey = apiKey
+	if apiKey != "" {
+		security.RegisterSecret(apiKey)
+	}
 	return nil
 }

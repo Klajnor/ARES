@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ares/internal/config"
+	"ares/internal/security"
 	"ares/internal/tools"
 )
 
@@ -417,6 +418,19 @@ func TestEnvPriorityAndKeys(t *testing.T) {
 	rc = load(t, dir, map[string]string{})
 	if o := rc.Role("orchestrator"); o.APIKey != "sk-global" {
 		t.Errorf("глобальный fallback ключа = %q", o.APIKey)
+	}
+}
+
+func TestAPIKeyEnvRegisteredForRedaction(t *testing.T) {
+	dir := t.TempDir()
+	writeRoles(t, dir, `{"roles": {"orchestrator": {"api_key_env": "ARES_UNIQUE_ROLE_KEY_ENV"}}}`)
+	const secret = "role-reg-secret-9c4e1a"
+	rc := load(t, dir, map[string]string{"ARES_UNIQUE_ROLE_KEY_ENV": secret})
+	if o := rc.Role("orchestrator"); o == nil || o.APIKey != secret {
+		t.Fatalf("orchestrator APIKey = %+v", o)
+	}
+	if got := security.Redact("key=" + secret); got != "key=***" {
+		t.Errorf("api_key_env не зарегистрирован для Redact: %q", got)
 	}
 }
 

@@ -40,15 +40,35 @@ func TestShellExecBasicsAndRedact(t *testing.T) {
 
 	cmd = shellTestCommand(`Write-Output 'oops'; exit 3`, `echo oops; exit 3`)
 	out, err = shell.Execute(context.Background(), map[string]any{"command": cmd}, tctx)
-	if err != nil {
-		t.Fatalf("shell_exec non-zero: %v", err)
+	if err == nil {
+		t.Fatal("ненулевой exit code должен возвращать ошибку инструмента")
 	}
-	if !strings.Contains(out, "exit code: 3") || !strings.Contains(out, "oops") {
-		t.Errorf("non-zero вывод = %q", out)
+	if out != "" {
+		t.Errorf("при ошибке текст должен быть в err, а не в результате: %q", out)
+	}
+	if !strings.Contains(err.Error(), "exit code: 3") || !strings.Contains(err.Error(), "oops") {
+		t.Errorf("non-zero ошибка = %q", err.Error())
 	}
 
 	if _, err := shell.Execute(context.Background(), map[string]any{"command": "  "}, tctx); err == nil {
 		t.Error("пустая команда должна быть ошибкой")
+	}
+}
+
+func TestShellExecMasksURLs(t *testing.T) {
+	root := t.TempDir()
+	tctx := defaultCtx(root)
+	shell := ShellTool()
+	cmd := shellTestCommand(
+		`Write-Output 'https://user:secret-token@host/repo'`,
+		`echo 'https://user:secret-token@host/repo'`,
+	)
+	out, err := shell.Execute(context.Background(), map[string]any{"command": cmd}, tctx)
+	if err != nil {
+		t.Fatalf("shell_exec: %v", err)
+	}
+	if strings.Contains(out, "secret-token") || !strings.Contains(out, "https://***@host/repo") {
+		t.Errorf("URL credentials не замаскированы: %q", out)
 	}
 }
 
@@ -88,13 +108,13 @@ func TestShellExecTimeout(t *testing.T) {
 	cmd := shellTestCommand(`Start-Sleep -Seconds 5`, `sleep 5`)
 	begin := time.Now()
 	out, err := shell.Execute(context.Background(), map[string]any{"command": cmd, "timeout_ms": 1000.0}, tctx)
-	if err != nil {
-		t.Fatalf("shell_exec timeout: %v", err)
+	if err == nil {
+		t.Fatal("таймаут должен возвращать ошибку инструмента")
 	}
 	if elapsed := time.Since(begin); elapsed > 12*time.Second {
 		t.Errorf("таймаут не убил процесс вовремя: %v", elapsed)
 	}
-	if !strings.Contains(out, "exit code: нет") || !strings.Contains(out, "таймаут") {
-		t.Errorf("вывод таймаута = %q", out)
+	if !strings.Contains(err.Error(), "exit code: нет") || !strings.Contains(err.Error(), "таймаут") {
+		t.Errorf("ошибка таймаута = %q (out=%q)", err.Error(), out)
 	}
 }

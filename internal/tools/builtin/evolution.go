@@ -91,7 +91,7 @@ func selfMergeTool() tools.Tool {
 	return tools.Tool{
 		Name:          "self_merge",
 		ExecutionMode: "sequential",
-		Description:   `Смерджить ветку эволюции в целевую (into? — main, иначе master): проверяет чистое дерево, запускает проверки (go build/vet/test) на ветке branch, переключается на into, выполняет git merge --no-ff, при конфликте — merge --abort. Если задан push_target — после мерджа пушит целевую ветку туда же (логика self_push). Без force. Только после явной приёмки reviewer и по просьбе/согласию пользователя.`,
+		Description:   `Смерджить ветку эволюции в целевую (into? — main, иначе master): проверяет чистое дерево, переключается на into, выполняет git merge --no-ff --no-commit и запускает проверки (go build/vet/test) на смерженном дереве до создания merge-коммита и push; при конфликте или ошибке проверок мердж откатывается (merge --abort), в целевую ветку ничего не записывается и push не выполняется. Если задан push_target — после успешного merge-коммита пушит целевую ветку туда же (логика self_push). Без force. Только после явной приёмки reviewer и по просьбе/согласию пользователя.`,
 		Parameters:    []byte(`{"type":"object","properties":{"branch":{"type":"string","description":"Ветка эволюции (источник)"},"into":{"type":"string","description":"Целевая ветка (по умолчанию main, иначе master)"},"push_target":{"type":"string","description":"Куда запушить целевую ветку после мерджа (distribution | origin | owner/repo | git URL | локальный путь)"}},"required":["branch"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			branch, _ := tools.StringArg(args, "branch")
@@ -141,48 +141,66 @@ func selfMergeTool() tools.Tool {
 				return "", fmt.Errorf("self_merge: целевая ветка %q не найдена", into)
 			}
 
-			// Жёсткая гарантия: проверки go build/vet/test на ветке branch до мерджа.
-			current, err := manager.CurrentBranch(ctx)
+			originalBranch, err := manager.CurrentBranch(ctx)
 			if err != nil {
 				return "", err
 			}
-			originalBranch := current
 			restoreOriginal := func() {
-				if originalBranch != "" && originalBranch != branch {
+				if originalBranch != "" && originalBranch != into {
 					_, _ = manager.Git(ctx, "checkout", originalBranch)
 				}
 			}
-			if current != branch {
-				if err := manager.SwitchBranch(ctx, branch); err != nil {
-					return "", fmt.Errorf("self_merge: не удалось переключиться на ветку %s: %w", branch, err)
+			abortMerge := func() {
+				_, abortErr := manager.Git(ctx, "merge", "--abort")
+				if abortErr == nil {
+					if status, statusErr := manager.Git(ctx, "status", "--porcelain"); statusErr == nil && strings.TrimSpace(status) == "" {
+						return
+					}
+				}
+				// Проверки могли изменить tracked-файлы — merge --abort недостаточно; HEAD ещё до merge-коммита.
+				_, _ = manager.Git(ctx, "reset", "--hard", "HEAD")
+			}
+			if originalBranch != into {
+				if _, err := manager.Git(ctx, "checkout", into); err != nil {
+					return "", fmt.Errorf("self_merge: не удалось переключиться на %s: %v", into, err)
 				}
 			}
-			ok, report, err := projectChecks(ctx, tctx.RootDir)
-			if err != nil {
-				restoreOriginal()
-				return "", fmt.Errorf("self_merge: проверки на ветке %s не выполнены, мердж отменён: %w", branch, err)
-			}
-			if !ok {
-				restoreOriginal()
-				return "", fmt.Errorf("self_merge: проверки на ветке %s не пройдены, мердж отменён:\n%s", branch, report)
-			}
-
-			// Дерево было чистым до проверок; go build мог создать артефакты (например, *.exe),
-			// поэтому переключаемся напрямую, не требуя повторной чистоты.
-			if _, err := manager.Git(ctx, "checkout", into); err != nil {
-				restoreOriginal()
-				return "", fmt.Errorf("self_merge: проверки пройдены, но не удалось переключиться на %s: %v", into, err)
-			}
 			mergeMsg := "merge: evolution branch " + branch
-			if _, err := manager.Git(ctx, "merge", "--no-ff", branch, "-m", mergeMsg); err != nil {
-				_, _ = manager.Git(ctx, "merge", "--abort")
+			if _, err := manager.Git(ctx, "merge", "--no-ff", "--no-commit", "-m", mergeMsg, branch); err != nil {
+				abortMerge()
+				restoreOriginal()
 				return "", fmt.Errorf("self_merge: не удалось смерджить %s в %s (мердж отменён, изменения в %s не внесены): %v", branch, into, into, err)
 			}
+			_, mergeHeadErr := manager.Git(ctx, "rev-parse", "--verify", "-q", "MERGE_HEAD")
+			hasMerge := mergeHeadErr == nil
+			result := ""
 			head := ""
-			if out, err := manager.Git(ctx, "rev-parse", "--short", "HEAD"); err == nil {
-				head = strings.TrimSpace(out)
+			if hasMerge {
+				// Проверки на итоговом смерженном дереве до merge-коммита и push.
+				ok, report, checkErr := projectChecks(ctx, tctx.RootDir)
+				if checkErr != nil {
+					abortMerge()
+					restoreOriginal()
+					return "", fmt.Errorf("self_merge: проверки после мерджа %s → %s не выполнены, мердж отменён, push не выполнялся: %w", branch, into, checkErr)
+				}
+				if !ok {
+					abortMerge()
+					restoreOriginal()
+					return "", fmt.Errorf("self_merge: проверки после мерджа %s → %s не пройдены, мердж отменён, push не выполнялся:\n%s", branch, into, report)
+				}
+				if _, err := manager.Git(ctx, "commit", "-m", mergeMsg); err != nil {
+					abortMerge()
+					restoreOriginal()
+					return "", fmt.Errorf("self_merge: не удалось создать merge-коммит в %s (мердж отменён, push не выполнялся): %v", into, err)
+				}
+				if out, err := manager.Git(ctx, "rev-parse", "--short", "HEAD"); err == nil {
+					head = strings.TrimSpace(out)
+				}
+				result = fmt.Sprintf("Смерджено: %s → %s (merge --no-ff, коммит %s; текущая ветка %s).", branch, into, head, into)
+			} else {
+				// Ветка уже влита (git merge вывел Already up to date): пустой merge-коммит не создаём.
+				result = fmt.Sprintf("Уже влито: %s → %s (нет новых изменений для merge; текущая ветка %s).", branch, into, into)
 			}
-			result := fmt.Sprintf("Смерджено: %s → %s (merge --no-ff, коммит %s; текущая ветка %s).", branch, into, head, into)
 			if pushTarget == "" {
 				return result + "\nPush не выполнялся (push_target не указан).", nil
 			}

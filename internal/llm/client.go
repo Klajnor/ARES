@@ -847,6 +847,24 @@ func (u *anthropicUsage) toUsage() *Usage {
 	}
 }
 
+// anthropicToolArguments готовит Arguments вызова из input Anthropic: пустой/null → "{}",
+// валидный JSON → компактный, невалидный (обрезанный по max_tokens partial_json) → как есть,
+// чтобы parseToolArgs его отверг и тул не исполнился.
+func anthropicToolArguments(input json.RawMessage) string {
+	trimmed := bytes.TrimSpace(input)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "{}"
+	}
+	if !json.Valid(trimmed) {
+		return string(trimmed)
+	}
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, trimmed); err != nil {
+		return string(trimmed)
+	}
+	return buf.String()
+}
+
 func anthropicToolCall(id, name string, input json.RawMessage, usedIDs map[string]bool) ToolCall {
 	id = strings.TrimSpace(id)
 	if id == "" || usedIDs[id] {
@@ -863,7 +881,7 @@ func anthropicToolCall(id, name string, input json.RawMessage, usedIDs map[strin
 		Type: "function",
 		Function: FunctionCall{
 			Name:      name,
-			Arguments: compactJSONOr(input, "{}"),
+			Arguments: anthropicToolArguments(input),
 		},
 	}
 }

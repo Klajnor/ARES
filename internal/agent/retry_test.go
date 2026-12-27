@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"ares/internal/llm"
+	"ares/internal/tools"
 )
 
 type fakeRetryStep struct {
@@ -505,18 +507,28 @@ func TestRunAgentLengthRecoveryOnlyOnce(t *testing.T) {
 	}
 }
 
-func TestRunAgentLengthWithToolCallsNoRecovery(t *testing.T) {
+func TestRunAgentLengthWithToolCallsSkipsExecution(t *testing.T) {
 	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{text: "calling tool", finish: "length", calls: []llm.ToolCall{echoCall("c1")}},
 		{text: "done", finish: "stop"},
 	}}
+	executed := 0
+	registry := tools.NewRegistry()
+	_ = registry.Register(tools.Tool{
+		Name:       "echo_tool",
+		Parameters: json.RawMessage(`{"type":"object","properties":{}}`),
+		Execute: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			executed++
+			return "TOOL EXECUTED", nil
+		},
+	})
 	recoveryCalls := 0
 	var events []AgentEvent
 	result, err := RunAgent(context.Background(), RunAgentOptions{
 		Role:     RoleWorker,
 		LLM:      fake,
-		Registry: echoRegistry(),
+		Registry: registry,
 		MaxSteps: 4,
 		OnEvent:  func(e AgentEvent) { events = append(events, e) },
 		RecoverOverflow: func(_ context.Context) ([]llm.Message, error) {
@@ -533,11 +545,99 @@ func TestRunAgentLengthWithToolCallsNoRecovery(t *testing.T) {
 	if recoveryCalls != 0 {
 		t.Errorf("recoveryCalls = %d, want 0 (tool calls present)", recoveryCalls)
 	}
+	if executed != 0 {
+		t.Errorf("tool executed %d times, want 0 (truncated tool call must not run)", executed)
+	}
 	if len(collectEvents(events, EventRetry)) != 0 {
 		t.Errorf("unexpected retry events: %+v", events)
 	}
-	if len(collectEvents(events, EventToolResult)) != 1 {
-		t.Errorf("tool results = %+v", events)
+	results := collectEvents(events, EventToolResult)
+	if len(results) != 1 {
+		t.Fatalf("tool results = %+v", results)
+	}
+	if !strings.Contains(results[0].Result, "not executed") || !strings.Contains(results[0].Result, "length/max_tokens") {
+		t.Errorf("tool result должен сообщать об усечении: %q", results[0].Result)
+	}
+	if len(fake.calls) != 2 {
+		t.Fatalf("LLM calls = %d, want 2", len(fake.calls))
+	}
+	// Во втором вызове LLM: assistant с tool_calls и сразу парный tool-результат.
+	second := fake.calls[1]
+	var sawAssistant, sawTool bool
+	for i, m := range second {
+		if m.Role == "assistant" && len(m.ToolCalls) == 1 && m.ToolCalls[0].ID == "c1" {
+			sawAssistant = true
+			if i+1 < len(second) && second[i+1].Role == "tool" && second[i+1].ToolCallID == "c1" && strings.Contains(second[i+1].Content, "not executed") {
+				sawTool = true
+			}
+		}
+	}
+	if !sawAssistant || !sawTool {
+		t.Errorf("во втором вызове нет пары assistant/tool: %+v", second)
+	}
+}
+
+func TestRunAgentLengthToolCallsLoopStopsAfterThree(t *testing.T) {
+	t.Parallel()
+	fake := &fakeRetryLLM{steps: []fakeRetryStep{
+		{text: "calling tools", finish: "length", calls: []llm.ToolCall{echoCall("c1"), echoCall("c2")}},
+	}}
+	executed := 0
+	registry := tools.NewRegistry()
+	_ = registry.Register(tools.Tool{
+		Name:       "echo_tool",
+		Parameters: json.RawMessage(`{"type":"object","properties":{}}`),
+		Execute: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			executed++
+			return "TOOL EXECUTED", nil
+		},
+	})
+	var events []AgentEvent
+	var pushed []llm.Message
+	_, err := RunAgent(context.Background(), RunAgentOptions{
+		Role:     RoleWorker,
+		LLM:      fake,
+		Registry: registry,
+		MaxSteps: 0,
+		OnEvent:  func(e AgentEvent) { events = append(events, e) },
+		OnMessage: func(m llm.Message) error {
+			pushed = append(pushed, m)
+			return nil
+		},
+	}, "hi")
+	if err == nil {
+		t.Fatal("ожидалась ошибка после 3 усечённых ответов подряд")
+	}
+	if len(fake.calls) != 3 {
+		t.Errorf("LLM calls = %d, want 3", len(fake.calls))
+	}
+	if executed != 0 {
+		t.Errorf("tool executed %d times, want 0", executed)
+	}
+	if len(collectEvents(events, EventError)) != 1 {
+		t.Errorf("error events = %+v", collectEvents(events, EventError))
+	}
+	// После каждого assistant с tool_calls — ровно столько же парных tool-сообщений.
+	paired := 0
+	for i := 0; i < len(pushed); i++ {
+		if pushed[i].Role != "assistant" || len(pushed[i].ToolCalls) == 0 {
+			continue
+		}
+		calls := pushed[i].ToolCalls
+		if i+len(calls) >= len(pushed) {
+			t.Fatalf("после assistant с tool_calls нет парных tool-сообщений: %+v", pushed[i:])
+		}
+		for j, call := range calls {
+			msg := pushed[i+1+j]
+			if msg.Role != "tool" || msg.ToolCallID != call.ID || !strings.Contains(msg.Content, "not executed") {
+				t.Errorf("tool-сообщение %d после assistant: %+v, want tool for %s", j, msg, call.ID)
+			}
+		}
+		paired++
+		i += len(calls)
+	}
+	if paired != 3 {
+		t.Errorf("assistant-батчей с tool_calls = %d, want 3", paired)
 	}
 }
 
