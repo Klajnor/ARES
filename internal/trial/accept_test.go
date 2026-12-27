@@ -1241,6 +1241,191 @@ func TestAcceptNoBranchRequiresCleanTreeAndChecks(t *testing.T) {
 	}
 }
 
+// Отмена внешнего ctx во время acceptChecks (стаб отменяет ctx и пачкает tracked-файл):
+// откат обязан пройти с НЕзависимым от отмены контекстом и вернуть main/ветку/чистое дерево.
+func TestAcceptRollbackWorksWithCanceledContext(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	remote := initBareRemote(t)
+	gitTest(t, root, "remote", "add", "origin", remote)
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	beforeMain := gitTest(t, root, "rev-parse", "main")
+	// Отменённый контекст не должен выполнять git-операции (как exec.CommandContext:
+	// Start сразу возвращает context.Canceled) — иначе на быстром git гонка с taskkill
+	// маскирует отсутствие fresh-контекста у отката.
+	origGit := runGit
+	runGit = func(gctx context.Context, rootDir string, args ...string) (selfupdate.CmdResult, error) {
+		if gerr := gctx.Err(); gerr != nil {
+			return selfupdate.CmdResult{}, gerr
+		}
+		return origGit(gctx, rootDir, args...)
+	}
+	t.Cleanup(func() { runGit = origGit })
+	buildCalls := 0
+	stubBuildProduction(t, func(context.Context, string) error {
+		buildCalls++
+		return nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	checksCalls := 0
+	stubAcceptChecks(t, func(_ context.Context, rootDir string) error {
+		checksCalls++
+		cancel()
+		writeTestFile(t, filepath.Join(rootDir, "file.txt"), "dirty during canceled checks\n")
+		return nil
+	})
+
+	rep, err := Accept(ctx, root)
+	if err == nil {
+		t.Fatal("Accept вернул nil-ошибку при отменённом ctx после проверок")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("ошибка = %v, want context.Canceled", err)
+	}
+	if rep.OK || rep.Phase != phaseBuilt {
+		t.Errorf("report: ok=%v phase=%q", rep.OK, rep.Phase)
+	}
+	if checksCalls != 1 || buildCalls != 0 {
+		t.Errorf("checksCalls=%d buildCalls=%d, want 1/0", checksCalls, buildCalls)
+	}
+	if got := gitTest(t, root, "rev-parse", "main"); got != beforeMain {
+		t.Errorf("main изменился: %s → %s", beforeMain, got)
+	}
+	if got := gitTest(t, root, "rev-parse", "--abbrev-ref", "HEAD"); got != "evolution/x" {
+		t.Errorf("HEAD после отката = %q, want evolution/x (исходная ветка)", got)
+	}
+	if !gitStatusClean(t, root) {
+		t.Errorf("рабочее дерево грязное после отката:\n%s", gitTest(t, root, "status", "--porcelain"))
+	}
+	if out, merr := exec.Command("git", "-C", root, "rev-parse", "-q", "--verify", "MERGE_HEAD").Output(); merr == nil && strings.TrimSpace(string(out)) != "" {
+		t.Errorf("MERGE_HEAD остался после отката: %q", out)
+	}
+	for _, ref := range []string{"refs/heads/main", "refs/heads/evolution/x"} {
+		if out, rerr := exec.Command("git", "--git-dir", remote, "rev-parse", "--verify", "--quiet", ref).Output(); rerr == nil && strings.TrimSpace(string(out)) != "" {
+			t.Errorf("в origin появился %s = %s при отмене", ref, strings.TrimSpace(string(out)))
+		}
+	}
+	if got, _ := os.ReadFile(productionPath(root)); string(got) != "PRODUCTION OLD" {
+		t.Errorf("рабочий бинарник изменён: %q", got)
+	}
+	if loaded := LoadState(root); loaded.Phase != phaseBuilt || loaded.AcceptedAt != "" {
+		t.Errorf("состояние изменилось: %+v", loaded)
+	}
+}
+
+// already_merged: красные проверки не пускают локальный main в origin и не собирают prod.
+func TestAcceptAlreadyMergedRedChecksDoNotPush(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	remote := initBareRemote(t)
+	gitTest(t, root, "remote", "add", "origin", remote)
+	// Локально ветка уже влита в main, но в origin не запушено ничего.
+	gitTest(t, root, "checkout", "main")
+	gitTest(t, root, "merge", "--no-ff", "-m", "merge: evolution branch evolution/x", "evolution/x")
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	localMain := gitTest(t, root, "rev-parse", "main")
+	buildCalls, checksCalls := 0, 0
+	stubBuildProduction(t, func(context.Context, string) error { buildCalls++; return nil })
+	stubAcceptChecks(t, func(context.Context, string) error {
+		checksCalls++
+		return errors.New("accept checks failed: boom")
+	})
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil || rep.OK {
+		t.Fatalf("Accept при красных проверках already_merged: ok=%v err=%v", rep.OK, err)
+	}
+	if checksCalls != 1 || buildCalls != 0 {
+		t.Errorf("checksCalls=%d buildCalls=%d, want 1/0", checksCalls, buildCalls)
+	}
+	if !hasNote(rep, "trial.note.already_merged") || hasNote(rep, "trial.note.pushed") {
+		t.Errorf("заметки: %v", rep.Notes)
+	}
+	if got := gitTest(t, root, "rev-parse", "main"); got != localMain {
+		t.Errorf("локальный main изменён: %s → %s", localMain, got)
+	}
+	for _, ref := range []string{"refs/heads/main", "refs/heads/evolution/x"} {
+		if out, rerr := exec.Command("git", "--git-dir", remote, "rev-parse", "--verify", "--quiet", ref).Output(); rerr == nil && strings.TrimSpace(string(out)) != "" {
+			t.Errorf("в origin ушёл %s = %s при красных проверках", ref, strings.TrimSpace(string(out)))
+		}
+	}
+	if got, _ := os.ReadFile(productionPath(root)); string(got) != "PRODUCTION OLD" {
+		t.Errorf("рабочий бинарник изменён: %q", got)
+	}
+	if loaded := LoadState(root); loaded.Phase != phaseBuilt || loaded.AcceptedAt != "" {
+		t.Errorf("состояние изменилось: %+v", loaded)
+	}
+}
+
+// Повтор после ошибки buildProduction: already_merged заново прогоняет проверки,
+// пересобирает prod и пушит ветку и main.
+func TestAcceptRetryAfterBuildFailureRunsChecksAndPushes(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	remote := initBareRemote(t)
+	gitTest(t, root, "remote", "add", "origin", remote)
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	beforeMain := gitTest(t, root, "rev-parse", "main")
+	checksCalls, buildCalls := 0, 0
+	stubAcceptChecks(t, func(context.Context, string) error {
+		checksCalls++
+		return nil
+	})
+	stubBuildProduction(t, func(_ context.Context, rootDir string) error {
+		buildCalls++
+		if buildCalls == 1 {
+			return errors.New("build boom")
+		}
+		writeTestFile(t, productionPath(rootDir), "PRODUCTION V2")
+		return nil
+	})
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil || rep.OK {
+		t.Fatalf("первый Accept при ошибке сборки: ok=%v err=%v", rep.OK, err)
+	}
+	if checksCalls != 1 || buildCalls != 1 {
+		t.Errorf("после ошибки сборки: checks=%d build=%d, want 1/1", checksCalls, buildCalls)
+	}
+	if got := gitTest(t, root, "rev-parse", "main"); got == beforeMain {
+		t.Error("main должен содержать локальный merge-коммит")
+	}
+	for _, ref := range []string{"refs/heads/main", "refs/heads/evolution/x"} {
+		if out, rerr := exec.Command("git", "--git-dir", remote, "rev-parse", "--verify", "--quiet", ref).Output(); rerr == nil && strings.TrimSpace(string(out)) != "" {
+			t.Errorf("в origin ушёл %s до успешной сборки: %s", ref, strings.TrimSpace(string(out)))
+		}
+	}
+
+	rep2, err2 := Accept(context.Background(), root)
+	if err2 != nil {
+		t.Fatalf("повторный Accept: %v", err2)
+	}
+	if !rep2.OK || rep2.Phase != phaseAccepted {
+		t.Errorf("повторный Accept: ok=%v phase=%q", rep2.OK, rep2.Phase)
+	}
+	if checksCalls != 2 || buildCalls != 2 {
+		t.Errorf("после повтора: checks=%d build=%d, want 2/2", checksCalls, buildCalls)
+	}
+	if !hasNote(rep2, "trial.note.already_merged") || !hasNote(rep2, "trial.note.pushed") {
+		t.Errorf("заметки повтора: %v", rep2.Notes)
+	}
+	localMain := gitTest(t, root, "rev-parse", "main")
+	localBranch := gitTest(t, root, "rev-parse", "refs/heads/evolution/x")
+	if got := gitTest(t, remote, "rev-parse", "refs/heads/main"); got != localMain {
+		t.Errorf("remote main = %s, локальный = %s", got, localMain)
+	}
+	if got := gitTest(t, remote, "rev-parse", "refs/heads/evolution/x"); got != localBranch {
+		t.Errorf("remote evolution/x = %s, локальный = %s", got, localBranch)
+	}
+	if got, _ := os.ReadFile(productionPath(root)); string(got) != "PRODUCTION V2" {
+		t.Errorf("рабочий бинарник = %q, want PRODUCTION V2", got)
+	}
+	if loaded := LoadState(root); loaded.Phase != phaseAccepted || loaded.AcceptedAt == "" {
+		t.Errorf("состояние: %+v", loaded)
+	}
+}
+
 func TestRunAcceptChecksRunsBuildVetTest(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root := t.TempDir()

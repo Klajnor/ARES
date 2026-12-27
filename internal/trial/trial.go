@@ -48,6 +48,8 @@ const (
 	doctorTimeout     = 60 * time.Second
 	launchGracePeriod = 1500 * time.Millisecond
 	gitTimeout        = 120 * time.Second
+	// rollbackTimeout — таймаут откатных git-операций (независимый от отмены ctx контекст).
+	rollbackTimeout = 30 * time.Second
 
 	// maxErrorDetail — сколько символов вывода/ошибки хранить в состоянии и отчёте.
 	maxErrorDetail = 2000
@@ -773,12 +775,15 @@ func phaseOfState(st State) string {
 //
 // Порядок: проверка чистого дерева → checkout главной ветки → merge --no-ff --no-commit →
 // проверки go build/vet/test на смерженном дереве → merge-коммит → сборка и проверка
-// prod-бинаря → push ветки и главной ветки в origin. При красных проверках или ошибке
-// сборки ничего не коммитится в origin: merge откатывается (merge --abort, при
-// необходимости reset --hard HEAD, возврат на исходную ветку), push не выполняется.
-// При ошибке push локальный merge сохраняется (идемпотентный повтор: ветка уже влита,
-// сборка и push повторяются). Для no_branch (ветка пуста/main/master) git-merge не
-// выполняется, но чистота дерева и acceptChecks требуются. Фаза accepted — идемпотентный успех.
+// prod-бинаря → push ветки и главной ветки в origin. При красных проверках, отмене ctx
+// или ошибке merge/commit незакоммиченный merge откатывается с НЕзависимым от отмены
+// контекстом (reset --hard <main до merge>, возврат на исходную ветку), push и сборка
+// не выполняются. Путь already_merged (повтор/восстановление) тоже прогоняет acceptChecks
+// перед сборкой и push; при красных проверках локальный main остаётся, но в origin
+// ничего не пушится. При ошибке push локальный merge сохраняется (идемпотентный повтор:
+// ветка уже влита, проверки, сборка и push повторяются). Для no_branch (ветка
+// пуста/main/master) git-merge не выполняется, но чистота дерева и acceptChecks
+// требуются. Фаза accepted — идемпотентный успех.
 func Accept(ctx context.Context, rootDir string) (Report, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -818,6 +823,19 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 	noBranch := branch == "" || branch == "main" || branch == "master"
 	hasRemote := false
 	mainBranch := ""
+	// runChecks гарантирует ровно один вызов acceptChecks за Accept и учитывает отмену ctx
+	// (даже если стаб проверок вернул nil при уже отменённом ctx).
+	checksDone := false
+	runChecks := func() error {
+		if checksDone {
+			return nil
+		}
+		checksDone = true
+		if err := acceptChecks(ctx, rootDir); err != nil {
+			return err
+		}
+		return ctx.Err()
+	}
 	if noBranch {
 		notes = append(notes, "trial.note.no_branch")
 		if selfupdate.New(rootDir).IsRepo(ctx) {
@@ -829,7 +847,7 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 				return fail(trialErr("trial.error.dirty"), notes)
 			}
 		}
-		if err := acceptChecks(ctx, rootDir); err != nil {
+		if err := runChecks(); err != nil {
 			return fail(err, notes)
 		}
 	} else {
@@ -856,6 +874,14 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 				return fail(gitError("checkout "+mainBranch, res, err), notes)
 			}
 		}
+		oldRes, oldErr := runGit(ctx, rootDir, "rev-parse", mainBranch)
+		oldMainSHA := strings.TrimSpace(oldRes.Stdout)
+		if oldErr != nil || oldMainSHA == "" {
+			if oldErr == nil {
+				oldErr = errors.New("empty main commit sha")
+			}
+			return fail(gitError("rev-parse "+mainBranch, oldRes, oldErr), notes)
+		}
 		var herr error
 		hasRemote, herr = hasOriginRemote(ctx, rootDir)
 		if herr != nil {
@@ -865,15 +891,24 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 		if merr != nil {
 			return fail(gitError("merge-base --is-ancestor", ares, merr), notes)
 		}
-		// abortMerge откатывает незакоммиченный merge и возвращает исходную ветку.
-		abortMerge := func() {
-			_, _ = runGit(ctx, rootDir, "merge", "--abort")
-			if sres, serr := runGit(ctx, rootDir, "status", "--porcelain"); serr != nil || strings.TrimSpace(sres.Stdout) != "" {
-				_, _ = runGit(ctx, rootDir, "reset", "--hard", "HEAD")
-			}
+		// rollbackMerge откатывает незакоммиченный merge к oldMainSHA и возвращает исходную
+		// ветку. Контекст — независимый от отмены внешнего ctx (30 с), иначе откат при
+		// отменённом ctx не выполнится (RunProcessEnv убивает git по Done()).
+		rollbackMerge := func() {
+			rctx, cancel := context.WithTimeout(context.Background(), rollbackTimeout)
+			defer cancel()
+			_, _ = runGit(rctx, rootDir, "reset", "--hard", oldMainSHA)
 			if cur != "" && cur != mainBranch {
-				_, _ = runGit(ctx, rootDir, "checkout", cur)
+				_, _ = runGit(rctx, rootDir, "checkout", cur)
 			}
+		}
+		// failAfterRollback: при отменённом ctx возвращаем ctx.Err(), иначе ошибку git.
+		failAfterRollback := func(gitErr error) (Report, error) {
+			rollbackMerge()
+			if cErr := ctx.Err(); cErr != nil {
+				return fail(cErr, notes)
+			}
+			return fail(gitErr, notes)
 		}
 		if merged {
 			notes = append(notes, "trial.note.already_merged")
@@ -890,23 +925,28 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 				}
 			}
 			if res, err := runGit(ctx, rootDir, "merge", "--no-ff", "--no-commit", "-m", "merge: evolution branch "+branch, branch); err != nil {
-				abortMerge()
-				return fail(gitError("merge "+branch, res, err), notes)
+				return failAfterRollback(gitError("merge "+branch, res, err))
 			}
 			if _, merr := runGit(ctx, rootDir, "rev-parse", "--verify", "-q", "MERGE_HEAD"); merr == nil {
-				// Проверки — до коммита и до любого push: красные проверки откатывают merge.
-				if cerr := acceptChecks(ctx, rootDir); cerr != nil {
-					abortMerge()
-					return fail(cerr, notes)
+				// Проверки — до коммита и до любого push: красные проверки/отмена откатывают merge.
+				if cerr := runChecks(); cerr != nil {
+					return failAfterRollback(cerr)
 				}
 				if res, err := runGit(ctx, rootDir, "commit", "-m", "merge: evolution branch "+branch); err != nil {
-					abortMerge()
-					return fail(gitError("commit -m merge", res, err), notes)
+					return failAfterRollback(gitError("commit -m merge", res, err))
 				}
 				notes = append(notes, "trial.note.merged")
 			} else {
 				// Ветка оказалась уже влитой в гонке: пустой merge-коммит не создаём.
 				notes = append(notes, "trial.note.already_merged")
+			}
+		}
+		if !checksDone {
+			// already_merged (повтор/восстановление): проверки тоже обязательны перед
+			// сборкой и push. При провале локальный main не сбрасываем (он уже
+			// закоммичен) — просто не пускаем его в origin.
+			if cerr := runChecks(); cerr != nil {
+				return fail(cerr, notes)
 			}
 		}
 	}

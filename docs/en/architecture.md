@@ -450,10 +450,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `maybePromptTrialStartup` select dialog "Trial build (vX, branch Y)" with safe item order Test
     (first/default: Enter/Esc = Test, fuzzy `t`+Enter picks Test), Accept changes, Send for rework (test →
     `trialTestHint` status+block; accept → `trialApplying` block + background goroutine running
-    `trialAcceptFn` (`trialBusy=true`, result channel `trialAcceptCh` buffered 1; `pollTrialAccept` in the
-    main loop after `select` picks it up non-blockingly; repeated accept and `submit`/`submitShell` /
-    `cmdEvolution` are blocked while `trialBusy`, only `/sessions`/`/detail` pass; ticker does not `continue`
-    while busy); rework → `trialApplying` + `trialReworkFn`); success → `restartInto(exe, sessionID)`
+    `trialAcceptFn` (`trialBusy=true`, cancelable `ctx` stored in `trialCancel`, result channel
+    `trialAcceptCh` buffered 1; `pollTrialAccept` in the main loop after `select` picks it up non-blockingly
+    and calls `trialCancel`; repeated accept and `submit`/`submitShell` / `cmdEvolution` are blocked while
+    `trialBusy`, only `/sessions`/`/detail` pass; ticker does not `continue` while busy;
+    `defer a.shutdownTrialAccept()` right after `defer t.Leave()` cancels the ctx on exit and waits for the
+    rollback, up to 15 s); rework → `trialApplying` + `trialReworkFn`); success → `restartInto(exe, sessionID)`
     (`RequestRestart(BuildRestartRequest(exe, sessionID))`, `quit = true`): accept success restarts into
     `ProductionBinaryPath` with the current session; rework success restarts into production with the
     evolution session from the rework report state (`SessionID`, falling back to the current session),
@@ -1227,13 +1229,16 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `git checkout main`; before merging it verifies the branch tip still equals `state.commit` (the commit
   recorded at trial build) and fails with localized `trial.error.branchMoved` (rebuild the trial) if the
   branch moved; git remote/`rev-parse` errors propagate as `trial.error.git` (not silently no-remote) and
-  `merge-base --is-ancestor` errors include git stderr; if branch not ancestor: `git merge --no-ff
-  --no-commit -m "merge: evolution branch <branch>" <branch>` (failure → rollback `git merge --abort`,
-  fallback `git reset --hard HEAD`, restore original branch + `trial.error.git`), then `acceptChecks` =
-  `runAcceptChecks` (`go build ./...`, `go vet ./...`, `go test ./...`, fail-fast, timeouts 5/5/20 min,
-  secrets masked; red → same rollback + `trial.error.checks`, no commit/push/build), then `git commit -m
-  "merge: ..."`; no `MERGE_HEAD` (race) → note `trial.note.already_merged`, no empty commit;
-  already merged → note `trial.note.already_merged` without checks; then (both paths) `buildProductionBinary`
+  `merge-base --is-ancestor` errors include git stderr; `oldMainSHA` (`rev-parse main`) is remembered; if
+  branch not ancestor: `git merge --no-ff --no-commit -m "merge: evolution branch <branch>" <branch>`
+  (failure/red checks/canceled `ctx` → rollback with a fresh 30 s context: `git reset --hard
+  <oldMainSHA>` + `git checkout <original branch>`, returns `ctx.Err()` when canceled else
+  `trial.error.git`/`checks`, no commit/push/build), then `runChecks` = exactly one `acceptChecks` per
+  `Accept` (`runAcceptChecks`: `go build/vet/test ./...`, fail-fast, timeouts 5/5/20 min, secrets masked;
+  also returns `ctx.Err()` after checks), then `git commit -m "merge: ..."`; no `MERGE_HEAD` (race) → note
+  `trial.note.already_merged`, no empty commit; already merged (`already_merged`) → note
+  `trial.note.already_merged`, and `runChecks` still runs before build/push (failure → error, no
+  build/push, local `main` kept, nothing in origin); then (both paths) `buildProductionBinary`
   builds to `bin/ares.new`, checks `--version`, atomically replaces via `updater.ReplaceFile` (old binary
   untouched until verified; failures `trial.error.build`/`replace`) — nothing is pushed before this; only
   then, for a recorded branch, if `origin` exists: push branch, then main (one common step for fresh and
@@ -1257,6 +1262,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestAcceptPushMainFailureKeepsLocalMergeAndRetrySucceeds`, `TestAcceptNoBranchSkipsGit`,
   `TestAcceptRequiresTrial`, `TestAcceptDefaultBuildProduction`,
   `TestAcceptBuildFailureKeepsOldProduction`, `TestAcceptRedChecksAbortMergeAndPushNothing`,
+  `TestAcceptRollbackWorksWithCanceledContext`, `TestAcceptAlreadyMergedRedChecksDoNotPush`,
+  `TestAcceptRetryAfterBuildFailureRunsChecksAndPushes`,
   `TestAcceptChecksAndBuildRunBeforePush`, `TestAcceptNoBranchRequiresCleanTreeAndChecks`,
   `TestRunAcceptChecksRunsBuildVetTest`, `TestReworkFromTrialProcessKeepsBinary`,
   `TestReworkFromOtherProcessRemovesBinary`, `TestReworkRequiresTrial`,
@@ -2555,10 +2562,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
    `self_merge` switches to `into` (default `main`, else `master`) and runs
    `git merge --no-ff --no-commit -m "merge: evolution branch <branch>" <branch>`; then it runs
    the checks `go build/vet/test` on the merged tree while `MERGE_HEAD` exists, before creating the merge
-   commit and before any push. On conflict or red checks/error it aborts (`git merge --abort`, fallback
-   `git reset --hard HEAD`), returns to the original branch (best effort) and leaves the target branch
-   unchanged with no push; if the branch is already merged (`Already up to date`, no `MERGE_HEAD`) it creates
-   no empty commit and re-runs no checks. On green checks it commits the merge (`git commit -m <mergeMsg>`);
+   commit and before any push. On conflict, red checks/error or a canceled `ctx` after checks it aborts
+   with an independent non-canceled 30 s context (`freshGitCtx`: `git merge --abort`, fallback `git reset
+   --hard HEAD`), returns to the original branch (best effort) and leaves the target branch unchanged with
+   no push; if the branch is already merged (`Already up to date`, no `MERGE_HEAD`) it creates no empty
+   commit and re-runs no checks. On green checks it commits the merge (`git commit -m <mergeMsg>`);
    with `push_target` it pushes the target branch after merging; a push failure reports that the merge
    happened locally (no silent rollback).
 5. `self_push({target, branch?})`: `target` = `distribution` (repo ARES was built from:

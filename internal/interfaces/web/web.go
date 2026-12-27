@@ -1201,7 +1201,7 @@ func Serve(ctx context.Context, rt *app.Runtime, opts ListenOptions) error {
 		}
 		fmt.Fprintln(opts.Out, i18n.T(lang, "cli.web.url", baseURL))
 		if !isLoopback {
-			fmt.Fprintln(opts.Out, i18n.T(lang, "cli.web.urlToken", baseURL+"/?token="+tok))
+			fmt.Fprintln(opts.Out, i18n.T(lang, "cli.web.urlToken", tokenURL(baseURL, host, tok)))
 		}
 	}
 	errCh := make(chan error, 1)

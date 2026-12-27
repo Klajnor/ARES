@@ -162,10 +162,12 @@ func (a *fsApp) trialAccept() {
 	a.trialBusy = true
 	ch := make(chan error, 1) // буфер 1: горутина не зависнет, даже если TUI уже закрыт
 	a.trialAcceptCh = ch
+	ctx, cancel := context.WithCancel(context.Background())
+	a.trialCancel = cancel
 	a.trialApplying()
 	rootDir := a.rt.RootDir
 	go func() {
-		_, err := trialAcceptFn(context.Background(), rootDir)
+		_, err := trialAcceptFn(ctx, rootDir)
 		ch <- err
 	}()
 }
@@ -179,6 +181,10 @@ func (a *fsApp) pollTrialAccept() {
 	case err := <-a.trialAcceptCh:
 		a.trialBusy = false
 		a.trialAcceptCh = nil
+		if a.trialCancel != nil {
+			a.trialCancel()
+			a.trialCancel = nil
+		}
 		if err != nil {
 			a.addError(err)
 			return
@@ -186,6 +192,25 @@ func (a *fsApp) pollTrialAccept() {
 		a.restartInto(trial.ProductionBinaryPath(a.rt.RootDir), a.currentSessionID())
 	default:
 	}
+}
+
+// shutdownTrialAccept отменяет фоновый trial.Accept и ждёт завершения отката merge
+// (не дольше 15 с), чтобы выход из TUI не оставил MERGE_HEAD на диске.
+func (a *fsApp) shutdownTrialAccept() {
+	if a.trialCancel != nil {
+		a.trialCancel()
+	}
+	if !a.trialBusy || a.trialAcceptCh == nil {
+		a.trialCancel = nil
+		return
+	}
+	select {
+	case <-a.trialAcceptCh:
+	case <-time.After(15 * time.Second):
+	}
+	a.trialBusy = false
+	a.trialAcceptCh = nil
+	a.trialCancel = nil
 }
 
 func (a *fsApp) trialRework() {
@@ -214,7 +239,7 @@ func (a *fsApp) restartInto(exe, sessionID string) {
 
 // maybeOfferTrialRestart после завершения хода предлагает перезапуск в новую пробную сборку.
 func (a *fsApp) maybeOfferTrialRestart() {
-	if a.running || a.dlg != nil || a.quit || a.rt == nil || strings.TrimSpace(a.rt.RootDir) == "" {
+	if a.running || a.trialBusy || a.dlg != nil || a.quit || a.rt == nil || strings.TrimSpace(a.rt.RootDir) == "" {
 		return
 	}
 	st, ok := takeNewTrialBuild(trialStatusFn(a.rt.RootDir), a.startedAt, &a.lastOfferedBuiltAt)

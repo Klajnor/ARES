@@ -30,6 +30,15 @@ Newest entries first. Every entry is bilingual RU + EN.
   для идемпотентного повтора (общий шаг push ветки и main). TUI fullscreen выполняет Accept в фоне
   (`trialBusy`/`trialAcceptCh`, `pollTrialAccept` в главном цикле), блокируя повторный Accept и запуск
   хода/`!`-команды, но не интерфейс.
+- **Надёжная отмена/откат**: `trial.Accept` и `self_merge` откатывают merge при ошибке, красных проверках
+  или отмене `ctx` независимым от отмены контекстом (30 с) — `reset --hard <oldMainSHA>`/`merge --abort`
+  снимает `MERGE_HEAD` и грязь, возвращает исходную ветку; `ctx.Err()` проверяется и после формально
+  успешных проверок. Путь `already_merged` в `trial.Accept` теперь тоже один раз прогоняет `acceptChecks`
+  перед сборкой и push: при провале локальный `main` остаётся локально, в origin ничего не пушится.
+  Выход из fullscreen TUI во время фонового Accept отменяет его `ctx` и ждёт отката (`shutdownTrialAccept`,
+  до 15 с). Web: пустой `Host` → 403, завершающая точка FQDN (`localhost.`) нормализуется, URL с токеном
+  для wildcard-бинда (`0.0.0.0`/`::`) показывает `127.0.0.1`; `self_push` оборачивает ошибку
+  `CurrentBranch` префиксом `self_push`; уточнено, что префикс `mcp_<prefix>*` сравнивается буквально.
 - **`agents.json` явный `tools`**: `RoleConfig.ToolsStrict` (ставится `applyFileAgent` для списка без
   `"*"`) делает список строгим allowlist: MCP/интеграционные тулы не добавляются автоматически,
   поддержаны точные `mcp_*` и префиксные `mcp_<prefix>*`; без явного `tools` (встроенные роли, legacy
@@ -63,6 +72,16 @@ Newest entries first. Every entry is bilingual RU + EN.
   idempotent retry (one common push step for the branch and main). The fullscreen TUI runs Accept in the
   background (`trialBusy`/`trialAcceptCh`, `pollTrialAccept` in the main loop), blocking a repeated Accept
   and starting a turn/`!` command while keeping the UI responsive.
+- **Reliable cancel/rollback**: `trial.Accept` and `self_merge` roll back the merge on error, red checks
+  or a canceled `ctx` with an independent non-canceled context (30 s) — `reset --hard <oldMainSHA>`/
+  `merge --abort` clears `MERGE_HEAD` and dirty files and restores the original branch; `ctx.Err()` is
+  checked even after checks formally report success. The `already_merged` path of `trial.Accept` now also
+  runs `acceptChecks` once before the build and push: on failure the local `main` stays local and nothing
+  is pushed to origin. Exiting the fullscreen TUI during a background Accept cancels its `ctx` and waits
+  for the rollback (`shutdownTrialAccept`, up to 15 s). Web: an empty `Host` → 403, a trailing FQDN dot
+  (`localhost.`) is normalized, the token URL for a wildcard bind (`0.0.0.0`/`::`) shows `127.0.0.1`;
+  `self_push` wraps a `CurrentBranch` error with the `self_push` prefix; the literal `mcp_<prefix>*` prefix
+  match is documented.
 - **`agents.json` explicit `tools`**: `RoleConfig.ToolsStrict` (set by `applyFileAgent` for a list without
   `"*"`) makes the list a strict allowlist: MCP/integration tools are not added automatically, exact
   `mcp_*` names and `mcp_<prefix>*` patterns are supported; without an explicit `tools` (built-ins, legacy

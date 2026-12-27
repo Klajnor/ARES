@@ -190,7 +190,8 @@ Default tool matrix:
   unknown name → load error; `"*"` — all registered tools except `delegate`; `delegate` must not be listed
   (controlled by `can_delegate`). An explicit `tools` list in `agents.json` (without `"*"`) sets
   `ToolsStrict`: a strict allowlist that does not add MCP/integration tools automatically (exact `mcp_*`
-  names and prefix patterns `mcp_<prefix>*` are supported; `mcp_*` names are tolerated by validation).
+  names and prefix patterns `mcp_<prefix>*` are supported — the prefix before `*` is literal, use `_` for
+  a server: `mcp_github_*`, not `mcp_github*`; `mcp_*` names are tolerated by validation).
   Without an explicit `tools` (built-in agents, legacy `roles.json`) integration and MCP tools remain
   available to all roles as before; `"*"` keeps "all tools".
 - Runtime tool filter (`--tools <list>` of `ares run`/`rpc`/`tui`/`web`): an in-memory restriction of the

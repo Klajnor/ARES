@@ -116,11 +116,12 @@ type fsApp struct {
 	lastIdleEsc time.Time        // время последнего одиночного Esc в простое (для двойного Esc)
 	nowFn       func() time.Time // часы; nil — time.Now (подменяются в тестах)
 
-	startedAt          time.Time  // время запуска TUI (предложение новой пробной сборки)
-	lastOfferedBuiltAt string     // BuiltAt уже предложенной пробной сборки
-	trialPrompted      bool       // стартовый выбор пробной сборки уже проверен
-	trialBusy          bool       // фоновый trial.Accept выполняется (UI не блокируется)
-	trialAcceptCh      chan error // результат фонового trial.Accept
+	startedAt          time.Time          // время запуска TUI (предложение новой пробной сборки)
+	lastOfferedBuiltAt string             // BuiltAt уже предложенной пробной сборки
+	trialPrompted      bool               // стартовый выбор пробной сборки уже проверен
+	trialBusy          bool               // фоновый trial.Accept выполняется (UI не блокируется)
+	trialAcceptCh      chan error         // результат фонового trial.Accept
+	trialCancel        context.CancelFunc // отмена ctx фонового trial.Accept (выход/завершение)
 
 	current   *storage.Session
 	autoTitle bool // сессия создана автоматически и ещё не названа (первое сообщение задаст имя)
@@ -236,6 +237,8 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		return 1
 	}
 	defer t.Leave()
+	// LIFO: при любом выходе сначала отменяем фоновый trial.Accept и ждём отката merge.
+	defer a.shutdownTrialAccept()
 
 	a.dec = term.NewDecoder(t.In())
 	a.requestKey()

@@ -186,6 +186,46 @@ func TestSelfPushRejectsMainDirectly(t *testing.T) {
 	}
 }
 
+// Отмена ctx хода во время projectChecks (даже если стаб вернул ok=true):
+// self_merge не коммитит merge и откатывает его с независимым от отмены контекстом.
+func TestSelfMergeCancelRollsBackWithFreshContext(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	tctx.Role = "worker"
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	runGitCmd(t, dir, "checkout", "-b", "evolution/cancel")
+	writeTestFile(t, filepath.Join(dir, "feature.go"), "package main\n\nfunc Feature() int { return 7 }\n")
+	commitAll(t, dir, "feature")
+	mainBefore := runGitCmd(t, dir, "rev-parse", "main")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	checksCalled := false
+	stubProjectChecks(t, func(_ context.Context, _ string) (bool, string, error) {
+		checksCalled = true
+		cancel()
+		return true, "checks ok", nil
+	})
+	if _, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/cancel"}, tctx); err == nil {
+		t.Fatal("self_merge должен вернуть ошибку при отмене ctx после projectChecks")
+	}
+	if !checksCalled {
+		t.Fatal("projectChecks не вызывался")
+	}
+	if got := runGitCmd(t, dir, "rev-parse", "main"); got != mainBefore {
+		t.Errorf("main изменился: %s → %s", mainBefore, got)
+	}
+	if out, merr := exec.Command("git", "-C", dir, "rev-parse", "-q", "--verify", "MERGE_HEAD").Output(); merr == nil && strings.TrimSpace(string(out)) != "" {
+		t.Errorf("MERGE_HEAD остался после отката: %q", out)
+	}
+	if out := runGitCmd(t, dir, "status", "--porcelain"); out != "" {
+		t.Errorf("рабочее дерево грязное после отката:\n%s", out)
+	}
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "evolution/cancel" {
+		t.Errorf("исходная ветка не восстановлена: HEAD = %q", cur)
+	}
+}
+
 func TestSelfMergeGreenNoPush(t *testing.T) {
 	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "main")

@@ -70,7 +70,8 @@ with JSON-RPC error `-32601` (method not supported); server notifications are ig
 - MCP tools are available to all roles automatically (like integration tools) when the role has no explicit
   `tools` list in `agents.json`; `"*"` covers all tools (still excluding the reserved `delegate`). An
   explicit `tools` list in `agents.json` is a strict allowlist (`RoleConfig.ToolsStrict`): only exact
-  `mcp_<server>_<tool>` names listed and prefix patterns `mcp_<prefix>*` are exposed, other MCP/integration
+  `mcp_<server>_<tool>` names listed and prefix patterns `mcp_<prefix>*` are exposed (the prefix before `*`
+  is matched literally — include `_` for a server: `mcp_github_*`, not `mcp_github*`), other MCP/integration
   tools are not added. Explicit `mcp_*` names/patterns are tolerated even when the server is
   absent/unavailable — the tool is simply absent from the role; any other unknown tool name still fails
   validation.

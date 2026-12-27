@@ -93,21 +93,21 @@ is not).
   `none|built|running|failed|rolled_back|accepted|reworked` (`trial.Format`). `trial.Accept`: idempotent
   for `accepted`; needs `built`/`running`; `no_branch` (empty/main/master) → clean tree (if repo) +
   `acceptChecks` (`go build/vet/test ./...`); else git repo + main/master + clean tree, `checkout main`,
-  `merge --no-ff --no-commit` → `acceptChecks` → `commit` (red/merge fail: abort/reset, back to original
-  branch, no push/build); already merged → `already_merged`; rebuild `bin/ares(.exe)` via `bin/ares.new` +
+  `merge --no-ff --no-commit` → `acceptChecks` → `commit` (red/cancel/merge fail: fresh-ctx rollback
+  `reset --hard <oldMainSHA>` + original branch, no push/build); `already_merged` also runs checks before
+  build/push (red → no push/build, local main kept); rebuild `bin/ares(.exe)` via `bin/ares.new` +
   `--version` + `updater.ReplaceFile` (old intact until verified); then, with remote, push branch then main
   (`push` failure keeps local merge; main failure notes `local_merge_kept`); errors include `checks`.
-  `trial.Rework`: never kills own PID, keeps session/branch, removes trial binary unless running from it or
-  recorded PID alive
-  (`trial_kept`); `trial.Cleanup` at production TUI startup removes trial binary/state only for finished
-  phases `accepted`/`reworked`/`rolled_back`/`failed`. Smooth restart (`internal/restart`
+  `trial.Rework`: never kills own PID, keeps session/branch, removes trial binary unless running from it
+  or recorded PID alive (`trial_kept`); `trial.Cleanup` at production TUI start removes trial binary/state
+  only for finished phases `accepted`/`reworked`/`rolled_back`/`failed`. Smooth restart (`internal/restart`
   `Request`/`Launch`): Windows child same console/stdio/dir/env, Unix `syscall.Exec`; TUI
   `RequestRestart`/`ConsumeRestart`; `runTUI` runs `startupCleanup` and launches pending restart after
   exit (error → `cli.error.restart`, exit 1). `ARES_OPEN_SESSION` opens that primary-capable session at
   TUI startup (`autoTitle=false`, no extra empty session; invalid/foreign/subagent ignored). Trial UI:
   `built`/`running` startup choice (fullscreen select / line `[1] accept [2] test [3] rework`, Esc/empty =
-  Test, deferred only by an open dialog): Accept → background `trial.Accept` in fullscreen (`trialBusy`/
-  `pollTrialAccept`, UI live, turns blocked) + restart into production; Test → hint;
+  Test, deferred only by an open dialog): Accept → background `trial.Accept` (`trialBusy`/`pollTrialAccept`,
+  UI live, turns blocked; exit cancels + waits rollback ≤15 s) + restart into production; Test → hint;
   Rework → `trial.Rework` + restart (state `session_id`, fallback current); errors stay, line prompt not
   reopened. A new trial build after a turn (`phase built`, `BuiltAt` after TUI start) offers restart into
   trial with the current session (fullscreen confirm, No/Esc remembered; line one-time notice).
@@ -277,12 +277,12 @@ is not).
   off via `ARES_UPDATE_CHECK=0|false|off|no`) and explicit `ares update [--check] [--yes]`; cache
   `<settingsDir>/update-check.json` (TTL 12h, `skipped_tag`), `ARES_UPDATE_API_URL` overrides the API base;
   asset downloaded only after sha256 verification against `checksums.txt`; restart required after replacing
-  the binary; git-based `self_*` evolution is unchanged. Details: [evolution user guide](docs/en/evolution.md).
+  the binary; git `self_*` evolution unchanged.
 - LLM requests: `User-Agent: ares/<version>` (without leading `v`; empty → `ares/dev`) and a stable
   `x-opencode-session: ses_<sessionID>` per conversation (same for compaction/branch summaries; subagents
   `ses_<childID>`; `--no-session` one random `ses_...` per run). Preset `opencode-go` (base URL
-  `https://opencode.ai/inference/go/openai/v1`, default `kimi-k3`) declares `KeyEnv: OPENCODE_API_KEY`
-  (`models.json` has `keyEnv`); `providers.Load` keeps `Provider.APIKey` explicit-only; keys are resolved
+  `https://opencode.ai/inference/go/openai/v1`, default `kimi-k3`) declares `KeyEnv: OPENCODE_API_KEY`;
+  `providers.Load` keeps `Provider.APIKey` explicit-only; keys are resolved
   by `app.providerKeyResolver` (explicit env > active stored key of the endpoint bucket > matched preset
   `KeyEnv`; never copied into env/`settings`). Details: config.md.
 - MCP: `<settingsDir>/mcp.json` (stdio servers: command/args/env/cwd/timeout); config/server errors are
@@ -317,7 +317,7 @@ is not).
   `changelog.md` — bilingual change history. File-by-file layout: see architecture.
 
 ## Documentation rules and i18n
-- Every change adds a bilingual `changelog.md` entry (newest top, RU + EN, existing format).
+- Every change adds a bilingual `changelog.md` entry (newest top, RU + EN).
 - `docs/`: user guide `docs/ru/*.md` + `docs/en/*.md` (in sync), English-only developer reference
   (`architecture.md`, `agent.md`, `testing.md`), index `docs/README.md`.
 - `readme.md`: concise bilingual overview (features, quick start, commands, key env vars, honest Pi

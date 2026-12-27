@@ -2686,16 +2686,32 @@ func TestWebSecurityHostDNSRebinding(t *testing.T) {
 		h.ServeHTTP(rec, r)
 		return rec
 	}
-	for _, host := range []string{"evil.com", "evil.com:5887", "127.0.0.1.evil.com", "localhost.evil.com"} {
+	for _, host := range []string{"", "evil.com", "evil.com.", "evil.com:5887", "127.0.0.1.evil.com", "localhost.evil.com"} {
 		for _, path := range []string{"/api/health", "/"} {
 			if rec := do(http.MethodGet, path, host); rec.Code != http.StatusForbidden {
 				t.Errorf("Host %q %s = %d, want 403 (%s)", host, path, rec.Code, rec.Body.String())
 			}
 		}
 	}
-	for _, host := range []string{"127.0.0.1", "127.0.0.1:5887", "localhost:5887", "[::1]:5887"} {
+	for _, host := range []string{"127.0.0.1", "127.0.0.1:5887", "localhost:5887", "localhost.:5887", "[::1]:5887"} {
 		if rec := do(http.MethodGet, "/api/health", host); rec.Code != http.StatusOK {
 			t.Errorf("loopback Host %q = %d, want 200 (%s)", host, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestTokenURLDisplayHost(t *testing.T) {
+	cases := []struct{ baseURL, bindHost, want string }{
+		{"http://0.0.0.0:5887", "0.0.0.0", "http://127.0.0.1:5887/?token=tok"},
+		{"http://[::]:5887", "::", "http://127.0.0.1:5887/?token=tok"},
+		{"http://[::]:5887", "[::]", "http://127.0.0.1:5887/?token=tok"},
+		{"http://192.168.1.5:5887", "192.168.1.5", "http://192.168.1.5:5887/?token=tok"},
+		{"http://[2001:db8::1]:5887", "2001:db8::1", "http://[2001:db8::1]:5887/?token=tok"},
+		{"http://[::1]:5887", "[::1]", "http://[::1]:5887/?token=tok"},
+	}
+	for _, c := range cases {
+		if got := tokenURL(c.baseURL, c.bindHost, "tok"); got != c.want {
+			t.Errorf("tokenURL(%q, %q) = %q, want %q", c.baseURL, c.bindHost, got, c.want)
 		}
 	}
 }

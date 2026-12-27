@@ -22,12 +22,28 @@ func isLoopbackBindHost(host string) bool {
 	return false
 }
 
-// requestHostname выделяет хост из заголовка Host (без порта и скобок IPv6).
+// requestHostname выделяет хост из заголовка Host (без порта, скобок IPv6 и
+// завершающих точек FQDN: «localhost.» → «localhost»).
 func requestHostname(rawHost string) string {
-	if h, _, err := net.SplitHostPort(rawHost); err == nil {
-		return strings.ToLower(strings.Trim(h, "[]"))
+	h := rawHost
+	if host, _, err := net.SplitHostPort(rawHost); err == nil {
+		h = host
 	}
-	return strings.ToLower(strings.Trim(strings.TrimSpace(rawHost), "[]"))
+	h = strings.ToLower(strings.Trim(strings.TrimSpace(h), "[]"))
+	return strings.TrimRight(h, ".")
+}
+
+// tokenURL строит URL с токеном для пользователя: wildcard bind-хост (0.0.0.0/::)
+// заменяется на 127.0.0.1, чтобы ссылка из консоли открывалась в браузере
+// (baseURL для OnListen не меняется).
+func tokenURL(baseURL, bindHost, token string) string {
+	hostPort := strings.TrimPrefix(baseURL, "http://")
+	if h := strings.Trim(strings.ToLower(strings.TrimSpace(bindHost)), "[]"); h == "0.0.0.0" || h == "::" {
+		if _, port, err := net.SplitHostPort(hostPort); err == nil {
+			hostPort = net.JoinHostPort("127.0.0.1", port)
+		}
+	}
+	return "http://" + hostPort + "/?token=" + token
 }
 
 // resolveWebToken выбирает токен доступа к API: явный env-токен имеет приоритет;
@@ -58,7 +74,7 @@ func bearerToken(header string) string {
 // Возвращает false, если ответ уже записан (403/401).
 func (s *Server) checkRequestSecurity(w http.ResponseWriter, r *http.Request) bool {
 	if s.bindLoopback {
-		if !isLoopbackBindHost(requestHostname(r.Host)) {
+		if strings.TrimSpace(r.Host) == "" || !isLoopbackBindHost(requestHostname(r.Host)) {
 			s.writeError(w, http.StatusForbidden, s.tr("web.error.forbiddenHost"))
 			return false
 		}

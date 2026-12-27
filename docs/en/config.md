@@ -386,7 +386,8 @@ Validation: a new custom agent needs a non-empty `system` and `tools`; ids must 
 cannot be delegated to; a `subagent`-only agent cannot be the default primary); tools are checked against
 the available tools (`mcp_*` names are tolerated; `delegate` is forbidden in `tools`). An explicit `tools`
 list in `agents.json` (without `"*"`) is a strict allowlist (`RoleConfig.ToolsStrict`): besides the listed
-built-in tools it enables only exact `mcp_*` names from the list and prefix patterns `mcp_<prefix>*`; MCP
+built-in tools it enables only exact `mcp_*` names from the list and prefix patterns `mcp_<prefix>*` (the
+prefix before `*` is matched literally — include `_` for a server: `mcp_github_*`, not `mcp_github*`); MCP
 tools and integration tools are not added automatically. Without an explicit `tools` (built-in agents,
 legacy `roles.json`) the old behavior stays (all non-builtin tools are available to every role); `"*"`
 still means all tools except `delegate`. `PrimaryAgents()`

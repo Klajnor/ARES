@@ -106,7 +106,8 @@ type RoleConfig struct {
 	ToolsWildcard   bool
 	// ToolsStrict — поле tools задано явно в agents.json (без "*"): точный allowlist,
 	// не пополняется автоматически MCP/интеграционными тулами (поддерживаются точные
-	// имена mcp_* и префиксные шаблоны mcp_<prefix>*).
+	// имена mcp_* и префиксные шаблоны mcp_<prefix>*; префикс до "*" сравнивается
+	// буквально — для конкретного сервера указывайте разделитель "_": mcp_github_*).
 	ToolsStrict bool
 	// ToolsRestricted — in-memory признак CLI --tools (не из файла): ToolsForRole возвращает
 	// только перечисленные в Tools инструменты в их порядке, без автодобавления не-встроенных.
