@@ -676,6 +676,7 @@ func (a *fsApp) finishSessionTurn(sd sessionDone) {
 	for !a.quit && len(*st.pending) > 0 {
 		// Активную сессию выполняет другой процесс — ход не запускаем: сообщение
 		// остаётся в очереди (не теряется), в транскрипт пишется явный блок с pid.
+		// Фоновую занятую сессию ждём так же, без блока и статуса (её экран не активен).
 		if active {
 			if pid, busy := a.foreignBusyPID(a.sessionID()); busy {
 				msg := a.tr("tui.sessions.busyOtherProcess", pid)
@@ -683,6 +684,8 @@ func (a *fsApp) finishSessionTurn(sd sessionDone) {
 				a.status = msg
 				break
 			}
+		} else if _, busy := a.foreignBusyPID(sid); busy {
+			break
 		}
 		next := (*st.pending)[0]
 		*st.pending = (*st.pending)[1:]

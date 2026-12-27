@@ -445,7 +445,7 @@ func parseSGRMouse(final byte, params string) Key {
 		vals[i] = n
 	}
 	b, x, y := vals[0], vals[1], vals[2]
-	if b < 0 || x < 1 || y < 1 || b&32 != 0 {
+	if b < 0 || x < 1 || y < 1 || b&32 != 0 || b&128 != 0 {
 		return Key{Kind: KeyOther}
 	}
 	button := b & 3

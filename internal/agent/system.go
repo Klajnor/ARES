@@ -113,18 +113,50 @@ type AgentSystem struct {
 	eventMu    sync.Mutex
 	mu         sync.Mutex
 	llms       map[RoleName]LlmLike
-	repoOnce   sync.Once
+	repoDone   bool
 	repoInfo   string
-	evolveOnce sync.Once
+	evolveDone bool
 	evolveLine string
+}
+
+// resolveRootDir ищет корень репозитория ARES заново (например, после установки
+// исходников в ~/.ares/src текущей сессией); в тестах подменяется.
+var resolveRootDir = func() string {
+	return config.ResolveRootDir(config.OSEnv())
+}
+
+// upgradeRootDir переключает RootDir с не-repo каталога на репозиторий ARES,
+// если он появился (evolution_setup install sources), и сбрасывает ленивые
+// кэши промпта. Явный repo-root и не-repo → не-repo не меняются.
+func (s *AgentSystem) upgradeRootDir() {
+	if config.IsRepoDir(s.Ctx.RootDir) {
+		return
+	}
+	root := resolveRootDir()
+	if root == "" || !config.IsRepoDir(root) {
+		return
+	}
+	old := s.Ctx.RootDir
+	s.mu.Lock()
+	s.Ctx.RootDir = root
+	if s.Ctx.WorkspaceDir == "" && old != "" {
+		// Неявный workspace по умолчанию (cwd) не должен переезжать в каталог исходников.
+		s.Ctx.WorkspaceDir = old
+	}
+	s.repoDone, s.repoInfo = false, ""
+	s.evolveDone, s.evolveLine = false, ""
+	s.mu.Unlock()
 }
 
 // evolutionPromptLine — строка о готовности к пересборке (исходники ARES в ~/.ares/src и Go SDK
 // в ~/.ares/go с версией из go.mod) для runtime-блока промптов (резолвится один раз).
 func (s *AgentSystem) evolutionPromptLine() string {
-	s.evolveOnce.Do(func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.evolveDone {
 		s.evolveLine = evolve.Check(context.Background(), s.Ctx.RootDir).PromptLine(s.Config.Lang)
-	})
+		s.evolveDone = true
+	}
 	return s.evolveLine
 }
 
@@ -278,9 +310,12 @@ func (s *AgentSystem) skillsPromptLine(workspace string) string {
 
 // repoPromptLine — строка о происхождении сборки для системного промпта (резолвится один раз).
 func (s *AgentSystem) repoPromptLine(ctx context.Context) string {
-	s.repoOnce.Do(func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.repoDone {
 		s.repoInfo = buildinfo.Resolve(ctx, s.Ctx.RootDir).PromptLine(s.Config.Lang)
-	})
+		s.repoDone = true
+	}
 	return s.repoInfo
 }
 
@@ -677,6 +712,9 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	if s.Config == nil || s.Storage == nil || s.Roles == nil {
 		return nil, errors.New("AgentSystem не инициализирован (нужны Config, Roles и Storage)")
 	}
+	// ~/.ares/src могли установить в этой же сессии (evolution_setup install sources):
+	// подхватываем repo-root со следующего хода без перезапуска ARES.
+	s.upgradeRootDir()
 	roleCfg := s.Roles.Role(string(role))
 	if roleCfg == nil {
 		return nil, fmt.Errorf("неизвестная роль %q (доступны: %s)", role, strings.Join(s.Roles.Order, ", "))

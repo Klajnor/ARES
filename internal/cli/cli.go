@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"ares/internal/agent"
@@ -897,7 +898,7 @@ func formatUsageSummary(stats *storage.UsageStats) string {
 		extra = append(extra, t("cli.summary.tools", stats.ToolCalls, float64(stats.ToolDurationMs)/1000.0))
 	}
 	if stats.Totals.CostUSD > 0 {
-		extra = append(extra, t("cli.summary.cost", stats.Totals.CostUSD))
+		extra = append(extra, t("cli.summary.cost", fsutil.FormatCostUSD(stats.Totals.CostUSD)))
 	}
 	if len(extra) > 0 {
 		line += " · " + strings.Join(extra, " · ")
@@ -1106,7 +1107,11 @@ func rolesText(rc *roles.Config, allTools []tools.Tool) string {
 		if r.Description != "" {
 			lines = append(lines, tr("roles.description", r.Description))
 		}
-		lines = append(lines, tr("roles.modelLine", r.Model, security.MaskURL(r.BaseURL), r.MaxSteps, r.LLMTimeout))
+		maxSteps := tr("roles.maxStepsUnlimited")
+		if r.MaxSteps != 0 {
+			maxSteps = strconv.Itoa(r.MaxSteps)
+		}
+		lines = append(lines, tr("roles.modelLine", r.Model, security.MaskURL(r.BaseURL), maxSteps, r.LLMTimeout))
 		effort := r.ReasoningEffort
 		if effort == "" {
 			effort = tr("roles.none")

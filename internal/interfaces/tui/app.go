@@ -770,6 +770,9 @@ type mouseResultDialog interface {
 // его прямоугольника), иначе — основному экрану. В обычные клавиши мышь не
 // попадает (не пишется в редактор/фильтр/поиск).
 func (a *fsApp) handleMouse(k term.Key) {
+	if a.rt == nil || !a.rt.Config.Mouse {
+		return // ARES_MOUSE=0: мышиные события игнорируются полностью
+	}
 	if a.dlg != nil {
 		a.handleDialogMouse(k)
 		return

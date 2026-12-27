@@ -211,7 +211,7 @@ and tests keep the line-based mode.
   only; `-race` is not run on Windows (no cgo).
 - **Activity of other processes (fullscreen)**: running sessions and `ask_user` waits of other ARES
   processes sharing the same data directory are visible too. The footer `● N running` / `? M waiting`
-  badges add live foreign marks (different processes; a session tracked locally is counted once, own-pid
+  badges add live foreign marks (different processes; a locally active (running/waiting) session is counted once, own-pid
   marks such as subagents are not counted), and the `/sessions` picker, `Alt+S` switcher and `/sessions
   <id>` suggestions use the same waiting → running → recent order and `? `/`● ` markers. While idle the
   TUI polls the sidecar files about once a second and redraws when they change (no keypress needed).
@@ -448,8 +448,8 @@ and tests keep the line-based mode.
   `assistant_delta` and is rendered with minimal markdown on
   completion (headings, lists, code blocks, inline code, `**bold**`); the usage summary is printed after the
   turn as one dim line — `Usage: calls=… prompt=… completion=… reasoning=… cache_read=… total=… · LLM …s`
-  plus `cache_write=…` (when >0), `tools: N · Xs` (when tool calls > 0), `cost: $0.0000` (when the provider
-  returned a price) and `models: …`; subagent calls are included (recursive usage stats); slash commands and errors write into the transcript. `/session compact [instructions]` compacts the
+  plus `cache_write=…` (when >0), `tools: N · Xs` (when tool calls > 0), `cost: $…` (when the provider
+  returned a price; positive amounts below `$0.0001` show as `<$0.0001`) and `models: …`; subagent calls are included (recursive usage stats); slash commands and errors write into the transcript. `/session compact [instructions]` compacts the
   current session history; `/session clone` copies the active branch into a new session.
 - **Output hygiene**: model text, tool results, events, notes and projects are sanitized before rendering —
   only SGR sequences (theme colors) reach the frame; other escape sequences (screen clear, cursor movement,
@@ -460,7 +460,7 @@ and tests keep the line-based mode.
 - **Enabling**: fullscreen TUI only; entering fullscreen turns on terminal mouse reporting (normal
   tracking + SGR format) and leaving turns it off (even on errors). Disabled with
   `ARES_MOUSE=0`/`false`/`off`/`no`: the sequences are not sent, so the terminal keeps its native text
-  selection. Line mode and non-TTY input do not use the mouse.
+  selection, and mouse events are ignored completely. Line mode and non-TTY input do not use the mouse.
 - **Main screen** (no dialog open): wheel up/down scrolls the transcript by 3 lines (clamped, does not
   disturb a running turn or input); right button acts as `Esc` (cancel the active turn, dismiss popups;
   two quick clicks act as a double `Esc`, i.e. `/tree`); left button is a no-op. Button releases are
@@ -509,8 +509,10 @@ and tests keep the line-based mode.
   cut to the remaining width with `…`. On the right — time `HH:MM:SS` (from an ISO timestamp; otherwise
   the sanitized stamp as is) and `[label]`; when width is tight the preview is cut first, then the right
   column. Nodes with children show `▾`, folded ones `▸ +N` (N hidden descendants). The top border shows
-  the title, filter mode, `N/M` counter and `Search: …` while searching; the bottom border shows the key
-  hint. Keys: `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End` — navigation; printable typing — case-insensitive
+  the title, filter mode, `N/M` counter and `Search: …` while searching; the bottom border shows the short key
+  hint (search, `Ctrl+O` filter and `Esc` fit a 72-column dialog). Changing the filter or the search keeps
+  the selection on the same entry ID while it stays visible (otherwise the first row). In mono theme the
+  selected row is marked `> ` (no background); truncated rows are padded to the cell width. Keys: `↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End` — navigation; printable typing — case-insensitive
   substring search over role/preview/label, `Backspace` deletes a character; `Ctrl+O` — filter cycle
   `all` → `no tools` (hide tool messages) → `user only` → `labeled` (children of a hidden entry are
   lifted to the nearest visible ancestor); `←`/`Alt+←` — fold an expanded node with visible children,

@@ -55,13 +55,14 @@ type realTerminal struct {
 	in  *os.File
 	out *os.File
 
-	mu       sync.Mutex
-	entered  bool
-	left     bool
-	mouse    bool // включать репортинг мыши в Enter (ARES_MOUSE)
-	inState  *term.State
-	outState *term.State
-	restore  func()
+	mu          sync.Mutex
+	entered     bool
+	left        bool
+	mouse       bool // включать репортинг мыши в Enter (ARES_MOUSE)
+	mouseActive bool // репортинг мыши реально включён в Enter (снимается в Leave)
+	inState     *term.State
+	outState    *term.State
+	restore     func()
 }
 
 // newRealTerminal создаёт терминал на стандартных потоках процесса.
@@ -118,6 +119,7 @@ func (t *realTerminal) Enter() error {
 		t.restoreModes()
 		return err
 	}
+	t.mouseActive = t.mouse
 	t.left = false
 	t.entered = true
 	return nil
@@ -161,8 +163,9 @@ func (t *realTerminal) Leave() {
 	if t.out != nil {
 		// Ошибка записи (поток уже закрыт) не мешает восстановлению режимов.
 		seq := ""
-		if t.mouse {
+		if t.mouseActive {
 			seq = seqMouseOff
+			t.mouseActive = false
 		}
 		_, _ = io.WriteString(t.out, seq+seqCursorShow+seqBracketedOff+seqModifyKeysOff+seqKeyProtoOff+seqAltScreenOff)
 	}
@@ -199,9 +202,10 @@ type memTerminal struct {
 	out  lockedBuffer
 	w, h int
 
-	entered bool
-	left    bool
-	mouse   bool
+	entered     bool
+	left        bool
+	mouse       bool
+	mouseActive bool // репортинг мыши реально включён в Enter
 }
 
 // newMemTerminal создаёт тестовый терминал с заданным вводом и размером.
@@ -229,6 +233,7 @@ func (t *memTerminal) Enter() error {
 		seq += seqMouseOn
 	}
 	_, _ = io.WriteString(&t.out, seq)
+	t.mouseActive = t.mouse
 	return nil
 }
 
@@ -236,8 +241,9 @@ func (t *memTerminal) Enter() error {
 func (t *memTerminal) Leave() {
 	t.left = true
 	seq := ""
-	if t.mouse {
+	if t.mouseActive {
 		seq = seqMouseOff
+		t.mouseActive = false
 	}
 	_, _ = io.WriteString(&t.out, seq+seqCursorShow+seqBracketedOff+seqAltScreenOff)
 }

@@ -311,7 +311,7 @@ func TestQuestionUpdatesActivityMarker(t *testing.T) {
 	if kind, _, ok := store.SessionActivity(sess.ID); !ok || kind != storage.ActivityRunning {
 		t.Fatalf("после ответа метка = %q, %v; want running", kind, ok)
 	}
-	// Сброс вопроса (отмена) возвращает "running", пока ход идёт.
+	// Сброс вопроса (без отмены хода) возвращает "running", пока ход идёт.
 	a.answerCh = ch
 	a.handleQuestion(questionEvent{sid: sess.ID, question: "Q2?", answer: ch})
 	a.clearActiveQuestion()
@@ -322,5 +322,60 @@ func TestQuestionUpdatesActivityMarker(t *testing.T) {
 	a.answerCh = nil
 	if err := store.ClearSessionActivity(sess.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestCancelTurnDoesNotOverwriteActivityMarker: отмена хода не перезаписывает
+// sidecar-метку в running (иначе она жила бы до TTL после снятия агентом).
+func TestCancelTurnDoesNotOverwriteActivityMarker(t *testing.T) {
+	a, _ := newParallelApp(t, &fakeLLM{reply: "x"})
+	store := a.rt.Storage
+	sess := switcherSession(t, store, "cancel-act", "2026-01-01T00:00:00Z")
+	a.current = &sess
+	a.running = true
+	ch := make(chan string, 1)
+	a.answerCh = ch
+	a.handleQuestion(questionEvent{sid: sess.ID, question: "Q?", answer: ch})
+	if kind, _, ok := store.SessionActivity(sess.ID); !ok || kind != storage.ActivityWaiting {
+		t.Fatalf("после вопроса метка = %q, %v; want waiting", kind, ok)
+	}
+	cancelled := 0
+	a.cancel = func() { cancelled++ }
+	a.cancelTurn()
+	if cancelled != 1 || !a.cancelled || a.qAwaiting {
+		t.Fatalf("cancelTurn: cancelled=%d a.cancelled=%v qAwaiting=%v", cancelled, a.cancelled, a.qAwaiting)
+	}
+	if kind, _, ok := store.SessionActivity(sess.ID); !ok || kind != storage.ActivityWaiting {
+		t.Fatalf("отмена перезаписала метку: kind=%q ok=%v, want waiting", kind, ok)
+	}
+	if err := store.ClearSessionActivity(sess.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestFinishTurnBackgroundQueueBlockedByForeignProcess: очередь фоновой сессии,
+// занятой другим процессом, не запускается и не теряется (как у активной).
+func TestFinishTurnBackgroundQueueBlockedByForeignProcess(t *testing.T) {
+	fake := &fakeLLM{reply: "x"}
+	a, env := newParallelApp(t, fake)
+	store := a.rt.Storage
+	active := switcherSession(t, store, "active", "2026-01-01T00:00:00Z")
+	a.current = &active
+	bg := switcherSession(t, store, "bg", "2026-01-01T00:00:01Z")
+	rt := a.runtimeFor(bg.ID)
+	rt.blocks = append(rt.blocks, block{kind: blockUser, text: "queued msg"})
+	rt.pending = []string{"queued msg"}
+	pid := foreignLivePID(t)
+	writeForeignActivity(t, env, bg.ID, pid, storage.ActivityRunning)
+
+	a.finishSessionTurn(sessionDone{sid: bg.ID, res: turnResult{}})
+	if rt.running {
+		t.Fatal("фоновый ход из очереди не должен запускаться в чужой занятой сессии")
+	}
+	if len(rt.pending) != 1 || rt.pending[0] != "queued msg" {
+		t.Fatalf("сообщение из очереди потеряно: %v", rt.pending)
+	}
+	if fake.calls != 0 {
+		t.Fatalf("LLM вызван вопреки чужой метке: %d", fake.calls)
 	}
 }

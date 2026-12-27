@@ -510,8 +510,9 @@ func (d *treeDialog) right() {
 
 // cycleFilter переключает режим фильтра Ctrl+O по кругу.
 func (d *treeDialog) cycleFilter() {
+	sel := d.SelectedID()
 	d.mode = treeFilterMode((int(d.mode) + 1) % treeFilterCount)
-	d.rebuild("")
+	d.rebuild(sel)
 }
 
 // HandleKey: ↑/↓/PgUp/PgDn/Home/End — навигация; ввод — поиск (Backspace
@@ -526,8 +527,9 @@ func (d *treeDialog) HandleKey(k term.Key) DialogResult {
 	switch k.Kind {
 	case term.KeyEsc:
 		if len(d.query) > 0 {
+			sel := d.SelectedID()
 			d.query = nil
-			d.rebuild("")
+			d.rebuild(sel)
 			return DialogResult{}
 		}
 		return DialogResult{Closed: true}
@@ -554,10 +556,12 @@ func (d *treeDialog) HandleKey(k term.Key) DialogResult {
 		d.right()
 	case term.KeyBackspace:
 		if len(d.query) > 0 {
+			sel := d.SelectedID()
 			d.query = d.query[:len(d.query)-1]
-			d.rebuild("")
+			d.rebuild(sel)
 		}
 	case term.KeyPaste:
+		sel := d.SelectedID()
 		added := false
 		for _, r := range k.Paste {
 			if !printableRune(r) {
@@ -567,14 +571,15 @@ func (d *treeDialog) HandleKey(k term.Key) DialogResult {
 			added = true
 		}
 		if added {
-			d.rebuild("")
+			d.rebuild(sel)
 		}
 	case term.KeyRune:
 		if k.Ctrl || k.Alt || !printableRune(k.Rune) {
 			return DialogResult{}
 		}
+		sel := d.SelectedID()
 		d.query = append(d.query, k.Rune)
-		d.rebuild("")
+		d.rebuild(sel)
 	}
 	return DialogResult{}
 }
@@ -660,7 +665,8 @@ func (d *treeDialog) layoutRow(row treeVisibleRow, cw int) treeRowPieces {
 	}
 	leftW := StringWidth(left)
 	if leftW > cw {
-		p.plain = Truncate(left, cw)
+		// PadRight: Truncate мог не добрать колонку на широкой руне — рамка не съезжает.
+		p.plain = PadRight(Truncate(left, cw), cw)
 		p.truncated = true
 		return p
 	}
@@ -674,9 +680,17 @@ func (d *treeDialog) layoutRow(row treeVisibleRow, cw int) treeRowPieces {
 
 // renderRow — строка записи ровно cw колонок; выбранная подсвечена фоном.
 func (d *treeDialog) renderRow(row treeVisibleRow, cw int, selected bool) string {
-	p := d.layoutRow(row, cw)
+	// В mono фона выделения нет: помечаем выбранную строку маркером «> ».
+	selMark := ""
+	if selected && (d.th == nil || d.th.Mono) {
+		selMark = "> "
+	}
+	p := d.layoutRow(row, cw-len(selMark))
+	if selMark != "" {
+		return selMark + PadRight(p.plain, cw-len(selMark))
+	}
 	if selected {
-		return d.th.OpenBg(RoleSelectedBg) + d.th.Open(RoleText) + p.plain + d.th.Close()
+		return d.th.OpenBg(RoleSelectedBg) + d.th.Open(RoleText) + PadRight(p.plain, cw) + d.th.Close()
 	}
 	if p.truncated {
 		return d.th.Style(p.plain, RoleText)
