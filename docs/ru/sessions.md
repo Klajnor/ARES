@@ -56,7 +56,8 @@
   дереве; в последующих запросах старые сообщения заменяются этой сводкой, оригиналы записей остаются в
   файле; в промпт новой сводки попадает и текст прежних записей `branch_summary` (пометка
   `[branch summary]`). Последние `CompactKeepTokens` токенов истории сохраняются. Настройки: `ARES_CONTEXT_WINDOW`
-  (default 128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000). Ошибка
+  (явное окно; если не задано — окно из `GET <base>/models` провайдера, при неудаче 128000),
+  `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000). Ошибка
   автосжатия не роняет ход.
 
 - **Workspace**: `ares run "<задача>" --workspace <dir>` (или `ARES_WORKSPACE`; по умолчанию cwd) —

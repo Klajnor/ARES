@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"ares/integrations"
 	"ares/internal/agent"
 	"ares/internal/buildinfo"
 	"ares/internal/config"
 	"ares/internal/i18n"
+	"ares/internal/llm"
 	"ares/internal/mcp"
 	"ares/internal/providers"
 	"ares/internal/roles"
@@ -862,19 +864,56 @@ func (r *Runtime) ProjectNames() []string {
 	return names
 }
 
+// contextWindowDetectTimeout — таймаут запроса списка моделей провайдера.
+const contextWindowDetectTimeout = 3 * time.Second
+
+// contextWindowLookup запрашивает окно контекста модели у провайдера (GET <base>/models);
+// результат кэшируется в пакете llm (положительный — 12 ч, отрицательный — 5 мин).
+func (r *Runtime) contextWindowLookup(ctx context.Context, provider, baseURL, apiKey, model string) (int, bool) {
+	if r == nil || strings.TrimSpace(model) == "" {
+		return 0, false
+	}
+	return llm.DetectModelContextWindow(ctx, r.httpClient, provider, baseURL, apiKey, model, contextWindowDetectTimeout)
+}
+
+// ContextWindowFor возвращает окно контекста для роли и сессии (только кэш, без сети):
+// явный ARES_CONTEXT_WINDOW главнее, иначе — закэшированное окно модели провайдера.
+// ok=false — окно неизвестно, вызывающий берёт Config.ContextWindow/дефолт.
+func (r *Runtime) ContextWindowFor(roleName, sessionID string) (int, bool) {
+	if r == nil {
+		return 0, false
+	}
+	if r.Config.ContextWindowExplicit {
+		if r.Config.ContextWindow > 0 {
+			return r.Config.ContextWindow, true
+		}
+		return config.DefaultContextWindow, true
+	}
+	rc := agent.EffectiveRoleConfig(r.Roles, r.Storage, agent.RoleName(roleName), sessionID)
+	model := strings.TrimSpace(rc.Model)
+	if model == "" {
+		return 0, false
+	}
+	if w, ok := llm.CachedModelContextWindow(rc.Provider, rc.BaseURL, model); ok && w > 0 {
+		return w, true
+	}
+	return 0, false
+}
+
 // NewAgentSystem создаёт AgentSystem с колбэком событий для данного интерфейса.
 func (r *Runtime) NewAgentSystem(onEvent func(agent.AgentEvent)) (*agent.AgentSystem, error) {
 	return agent.NewAgentSystem(agent.AgentSystemOptions{
-		Config:       &r.Config,
-		Ctx:          r.Tctx,
-		Storage:      r.Storage,
-		Tools:        r.Tools,
-		Roles:        r.Roles,
-		Env:          r.Env,
-		ExtraPrompts: r.extraPrompts,
-		OnEvent:      onEvent,
-		HTTPClient:   r.httpClient,
-		LLMFactory:   r.llmFactory,
+		Config:              &r.Config,
+		Ctx:                 r.Tctx,
+		Storage:             r.Storage,
+		Tools:               r.Tools,
+		Roles:               r.Roles,
+		Env:                 r.Env,
+		ExtraPrompts:        r.extraPrompts,
+		OnEvent:             onEvent,
+		HTTPClient:          r.httpClient,
+		LLMFactory:          r.llmFactory,
+		ContextWindowLookup: r.contextWindowLookup,
 	})
 }
 

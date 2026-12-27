@@ -189,6 +189,13 @@ is not).
 - Session-level overrides: latest `model_change`/`thinking_level_change` on the active branch override
   provider/model/base URL/reasoning effort in `AgentSystem`; empty fields keep the role's value, empty
   `thinking_level_change` clears effort; branch-local; subagents do not inherit parent overrides.
+- Context window: effective window = explicit `ARES_CONTEXT_WINDOW` (`Config.ContextWindowExplicit`) >
+  provider model list (`GET <base>/models`; OpenAI-compatible `/models`, Anthropic `/v1/models`;
+  `context_length`/`context_window`/`max_context_length`/`max_model_len`/`max_input_tokens`/
+  `input_token_limit`, OpenRouter `top_provider.context_length`) > 128000; `llm.DetectModelContextWindow`
+  caches per `provider|endpoint|model` in memory (positive 12 h, negative 5 min),
+  `CachedModelContextWindow` is cache-only for the TUI context line; lookup is skipped when explicit,
+  `LLMFactory` or ephemeral; auto-compaction threshold `window - CompactReserve`.
 - Recording a `model_change` (TUI `/model`, RPC `set_model`, web `POST /api/settings`, line-mode `/model`)
   uses the resolved primary-role config (`Roles.PrimaryRole()`: provider/base URL incl. default provider
   base URL and role-level env/`agents.json`/`roles.json`; fallback `Config`). The `/settings` "Provider connection" wizard

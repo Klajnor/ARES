@@ -5,6 +5,40 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — Окно контекста модели из списка моделей провайдера
+## 2026-12-27 — Model context window from the provider model list
+
+### Русский
+- **Окно контекста (автоопределение)**: если `ARES_CONTEXT_WINDOW` не задан, окно берётся из списка
+  моделей провайдера (`GET <base>/models`; Anthropic — `/v1/models`; поля `context_length`,
+  `context_window`, `max_context_length`, `max_model_len`, `max_input_tokens`, `input_token_limit`,
+  у OpenRouter `top_provider.context_length`) и используется в автосжатии (`window − CompactReserve`)
+  и в строке контекста TUI; явный `ARES_CONTEXT_WINDOW` главнее, при неудаче/отсутствии — 128000.
+  Результат кэшируется в памяти (`llm.DetectModelContextWindow`: положительный 12 ч, отрицательный
+  5 мин; `CachedModelContextWindow` только читает кэш); lookup не вызывается при явном окне,
+  `LLMFactory` и ephemeral-ходе; TUI-футер читает только кэш.
+- **Docs/тесты**: `docs/{ru,en}/config.md`, `docs/{ru,en}/tui.md`, `docs/{ru,en}/sessions.md`,
+  `docs/en/architecture.md`, `docs/en/agent.md`, `readme.md`, `AGENTS.md`; тесты
+  `internal/llm/models_test.go`, `internal/agent/context_window_test.go`,
+  `internal/interfaces/tui/context_test.go`; тесты с httptest-LLM изолированы явным `ARES_CONTEXT_WINDOW`.
+
+### English
+- **Context window auto-detection**: when `ARES_CONTEXT_WINDOW` is unset, the window comes from the
+  provider model list (`GET <base>/models`; Anthropic `/v1/models`; fields `context_length`,
+  `context_window`, `max_context_length`, `max_model_len`, `max_input_tokens`, `input_token_limit`,
+  OpenRouter `top_provider.context_length`) and is used by auto-compaction (`window − CompactReserve`)
+  and the TUI context line; explicit `ARES_CONTEXT_WINDOW` wins, failure/absence falls back to 128000.
+  Results are cached in memory (`llm.DetectModelContextWindow`: positive 12 h, negative 5 min;
+  `CachedModelContextWindow` reads the cache only); the lookup is skipped for an explicit window,
+  `LLMFactory` and ephemeral runs; the TUI footer reads the cache only.
+- **Docs/tests**: `docs/ru/config.md`, `docs/en/config.md`, `docs/ru/tui.md`, `docs/en/tui.md`,
+  `docs/ru/sessions.md`, `docs/en/sessions.md`, `docs/en/architecture.md`, `docs/en/agent.md`,
+  `readme.md`, `AGENTS.md`; tests `internal/llm/models_test.go`,
+  `internal/agent/context_window_test.go`, `internal/interfaces/tui/context_test.go`; httptest-LLM tests
+  isolated with an explicit `ARES_CONTEXT_WINDOW`.
+
+---
+
 ## 2026-12-27 — План дальнейшего улучшения и мелкие фиксы
 ## 2026-12-27 — Roadmap and small fixes
 

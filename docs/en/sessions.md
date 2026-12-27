@@ -59,7 +59,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   the same tree; subsequent requests replace older messages with that summary while the original entries
   stay in the file; the new summary prompt also includes the text of earlier `branch_summary` entries
   (marked `[branch summary]`). The last `CompactKeepTokens` tokens of history are kept. Knobs: `ARES_CONTEXT_WINDOW`
-  (default 128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000). An auto-compaction
+  (explicit window; when unset — detected from the provider `GET <base>/models`, fallback 128000),
+  `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000). An auto-compaction
   error never fails the turn.
 
 - **Workspace**: `ares run "<task>" --workspace <dir>` (or `ARES_WORKSPACE`; default cwd) is the default task

@@ -125,6 +125,9 @@ type Config struct {
 	Host            string
 	// ContextWindow — окно контекста модели в токенах (ARES_CONTEXT_WINDOW, default 128000).
 	ContextWindow int
+	// ContextWindowExplicit — true, если ARES_CONTEXT_WINDOW задан валидным положительным
+	// числом (явный override); false — окно можно определить у провайдера (GET <base>/models).
+	ContextWindowExplicit bool
 	// CompactReserve — резерв под ответ/промпт до автосжатия (ARES_COMPACT_RESERVE, default 16384).
 	CompactReserve int
 	// CompactKeepTokens — сколько последних токенов истории сохранять при сжатии (ARES_COMPACT_KEEP_TOKENS, default 20000).
@@ -182,15 +185,24 @@ func OSEnv() map[string]string {
 }
 
 func positiveInt(value string, fallback int) int {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return fallback
-	}
-	n, err := strconv.Atoi(value)
-	if err != nil || n <= 0 {
+	n, ok := positiveIntExplicit(value, fallback)
+	if !ok {
 		return fallback
 	}
 	return n
+}
+
+// positiveIntExplicit разбирает положительное целое; ok=true только для заданного валидного значения.
+func positiveIntExplicit(value string, fallback int) (int, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback, false
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n <= 0 {
+		return fallback, false
+	}
+	return n, true
 }
 
 func nonNegativeInt(value string, fallback int) int {
@@ -299,33 +311,35 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 	if host == "" {
 		host = "127.0.0.1"
 	}
+	contextWindow, contextWindowExplicit := positiveIntExplicit(env["ARES_CONTEXT_WINDOW"], DefaultContextWindow)
 
 	return Config{
-		APIKey:            apiKey,
-		Provider:          provider,
-		Model:             model,
-		BaseURL:           baseURL,
-		MaxTokens:         positiveInt(env["ARES_MAX_TOKENS"], 8192),
-		LLMTimeout:        llmTimeout,
-		LLMRetries:        nonNegativeInt(env["ARES_LLM_RETRIES"], DefaultLLMRetries),
-		ReasoningEffort:   reasoningEffort,
-		DataDir:           dataDir,
-		KnowledgeDir:      knowledgeDir,
-		MaxSteps:          nonNegativeInt(env["ARES_MAX_STEPS"], 0), // 0 = без ограничения шагов
-		Port:              positiveInt(env["ARES_PORT"], 5887),
-		Host:              host,
-		ContextWindow:     positiveInt(env["ARES_CONTEXT_WINDOW"], DefaultContextWindow),
-		CompactReserve:    positiveInt(env["ARES_COMPACT_RESERVE"], DefaultCompactReserve),
-		CompactKeepTokens: positiveInt(env["ARES_COMPACT_KEEP_TOKENS"], DefaultCompactKeepTokens),
-		Lang:              i18n.FromEnv(env),
-		QueueMode:         NormalizeQueueMode(env["ARES_QUEUE_MODE"]),
-		ToolExecution:     NormalizeToolExecution(env["ARES_TOOL_EXECUTION"]),
-		SteeringMode:      NormalizeQueuePollMode(env["ARES_STEERING_MODE"]),
-		FollowUpMode:      NormalizeQueuePollMode(env["ARES_FOLLOWUP_MODE"]),
-		ScopedModels:      ParseScopedModels(env["ARES_SCOPED_MODELS"]),
-		StatusContext:     ParseBoolDefaultOn(env["ARES_STATUS_CONTEXT"]),
-		Mouse:             ParseBoolDefaultOn(env["ARES_MOUSE"]),
-		SettingsDir:       base,
-		Roles:             roles,
+		APIKey:                apiKey,
+		Provider:              provider,
+		Model:                 model,
+		BaseURL:               baseURL,
+		MaxTokens:             positiveInt(env["ARES_MAX_TOKENS"], 8192),
+		LLMTimeout:            llmTimeout,
+		LLMRetries:            nonNegativeInt(env["ARES_LLM_RETRIES"], DefaultLLMRetries),
+		ReasoningEffort:       reasoningEffort,
+		DataDir:               dataDir,
+		KnowledgeDir:          knowledgeDir,
+		MaxSteps:              nonNegativeInt(env["ARES_MAX_STEPS"], 0), // 0 = без ограничения шагов
+		Port:                  positiveInt(env["ARES_PORT"], 5887),
+		Host:                  host,
+		ContextWindow:         contextWindow,
+		ContextWindowExplicit: contextWindowExplicit,
+		CompactReserve:        positiveInt(env["ARES_COMPACT_RESERVE"], DefaultCompactReserve),
+		CompactKeepTokens:     positiveInt(env["ARES_COMPACT_KEEP_TOKENS"], DefaultCompactKeepTokens),
+		Lang:                  i18n.FromEnv(env),
+		QueueMode:             NormalizeQueueMode(env["ARES_QUEUE_MODE"]),
+		ToolExecution:         NormalizeToolExecution(env["ARES_TOOL_EXECUTION"]),
+		SteeringMode:          NormalizeQueuePollMode(env["ARES_STEERING_MODE"]),
+		FollowUpMode:          NormalizeQueuePollMode(env["ARES_FOLLOWUP_MODE"]),
+		ScopedModels:          ParseScopedModels(env["ARES_SCOPED_MODELS"]),
+		StatusContext:         ParseBoolDefaultOn(env["ARES_STATUS_CONTEXT"]),
+		Mouse:                 ParseBoolDefaultOn(env["ARES_MOUSE"]),
+		SettingsDir:           base,
+		Roles:                 roles,
 	}
 }

@@ -1,8 +1,12 @@
 package tui
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"ares/internal/agent"
 	"ares/internal/config"
@@ -166,5 +170,91 @@ func TestContextStatsRefreshOnEventsAndSwitch(t *testing.T) {
 	a2.switchToSession(&other, false)
 	if used, cache, _ := a2.contextStats(); used != 0 || cache != 0 {
 		t.Errorf("сессия без usage: used=%d cache=%d, ожидалось 0/0", used, cache)
+	}
+}
+
+// newDetectedWindowServer — httptest-провайдер со списком моделей (big-model → 1 000 000).
+func newDetectedWindowServer(t *testing.T, body string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestContextLineUsesDetectedModelWindow: без явного ARES_CONTEXT_WINDOW строка контекста
+// берёт закэшированное (без сети) окно модели провайдера: 71 912 / 1 000 000 (7%).
+func TestContextLineUsesDetectedModelWindow(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	llm.ResetModelContextCache()
+	t.Cleanup(llm.ResetModelContextCache)
+
+	srv := newDetectedWindowServer(t, `{"data":[{"id":"big-model","context_length":1000000}]}`)
+	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_MODEL"] = "big-model"
+	env["ARES_BASE_URL"] = srv.URL
+	if w, ok := llm.DetectModelContextWindow(context.Background(), srv.Client(), "openai", srv.URL, "", "big-model", 2*time.Second); !ok || w != 1000000 {
+		t.Fatalf("DetectModelContextWindow = (%d,%v), want (1000000,true)", w, ok)
+	}
+
+	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
+	a.ensureSession()
+	sid := a.sessionID()
+	if err := a.rt.Storage.AddUsage(sid, llm.UsageRecord{PromptTokens: 71912, CacheReadInputTokens: 71552}); err != nil {
+		t.Fatalf("AddUsage: %v", err)
+	}
+	a.refreshContextStats()
+
+	used, cache, window := a.contextStats()
+	if used != 71912 || cache != 71552 || window != 1000000 {
+		t.Fatalf("contextStats = (%d,%d,%d), want (71912,71552,1000000)", used, cache, window)
+	}
+	line := formatContextLine("en", used, window, cache)
+	want := "Context: 71 912 / 1 000 000 (7%) · cache 71 552 · free 928 088"
+	if line != want {
+		t.Errorf("contextLine = %q, want %q", line, want)
+	}
+}
+
+// TestContextStatsExplicitWindowOverridesDetected: явный ARES_CONTEXT_WINDOW главнее
+// закэшированного окна модели.
+func TestContextStatsExplicitWindowOverridesDetected(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	llm.ResetModelContextCache()
+	t.Cleanup(llm.ResetModelContextCache)
+
+	srv := newDetectedWindowServer(t, `{"data":[{"id":"big-model","context_length":1000000}]}`)
+	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_MODEL"] = "big-model"
+	env["ARES_BASE_URL"] = srv.URL
+	env["ARES_CONTEXT_WINDOW"] = "64000"
+	if w, ok := llm.DetectModelContextWindow(context.Background(), srv.Client(), "openai", srv.URL, "", "big-model", 2*time.Second); !ok || w != 1000000 {
+		t.Fatalf("DetectModelContextWindow = (%d,%v)", w, ok)
+	}
+
+	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
+	a.ensureSession()
+	if used, cache, window := a.contextStats(); used != 0 || cache != 0 || window != 64000 {
+		t.Errorf("contextStats = (%d,%d,%d), want window 64000 (explicit)", used, cache, window)
+	}
+}
+
+// TestContextStatsUncachedWindowFallsBackToDefault: без кэша и без explicit — дефолт 128000
+// (в т.ч. пока активной сессии нет — nil current).
+func TestContextStatsUncachedWindowFallsBackToDefault(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	llm.ResetModelContextCache()
+	t.Cleanup(llm.ResetModelContextCache)
+
+	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_MODEL"] = "uncached-model"
+	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
+	if _, _, window := a.contextStats(); window != config.DefaultContextWindow {
+		t.Errorf("без активной сессии: window=%d, want %d", window, config.DefaultContextWindow)
+	}
+	a.ensureSession()
+	if _, _, window := a.contextStats(); window != config.DefaultContextWindow {
+		t.Errorf("без кэша: window=%d, want %d", window, config.DefaultContextWindow)
 	}
 }

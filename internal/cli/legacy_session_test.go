@@ -126,6 +126,7 @@ func TestRunLegacySessionAppliesOverridesAndTools(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("ARES_BASE_URL", srv.URL)
 	t.Setenv("ARES_MODEL", "test-model")
+	t.Setenv("ARES_CONTEXT_WINDOW", "128000") // изоляция от GET <base>/models
 
 	store := storage.New(dataDir)
 	legacy, err := store.CreateSession("Legacy", "orchestrator", "")
@@ -215,6 +216,7 @@ func TestRPCLegacySessionAppliesOverridesAndTools(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("ARES_BASE_URL", srv.URL)
 	t.Setenv("ARES_MODEL", "test-model")
+	t.Setenv("ARES_CONTEXT_WINDOW", "128000") // изоляция от GET <base>/models
 
 	store := storage.New(dataDir)
 	legacy, err := store.CreateSession("Legacy RPC", "orchestrator", "")

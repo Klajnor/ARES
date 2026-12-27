@@ -479,7 +479,7 @@ func TestSelfConfigApplySettingsOnly(t *testing.T) {
 	if len(reqs) != 1 || reqs[0].Model != "m-new" {
 		t.Errorf("expected single probe for m-new, got %+v", reqs)
 	}
-	if rt.Config.Model != "m-new" || rt.Config.ReasoningEffort != "high" || rt.Config.ContextWindow != 64000 {
+	if rt.Config.Model != "m-new" || rt.Config.ReasoningEffort != "high" || rt.Config.ContextWindow != 64000 || !rt.Config.ContextWindowExplicit {
 		t.Errorf("rt.Config after settings = %+v", rt.Config)
 	}
 	primary := rt.Roles.PrimaryRole()
