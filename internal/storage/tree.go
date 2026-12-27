@@ -33,6 +33,7 @@ type Entry struct {
 	Provider     string      // Kind == "model_change"
 	Model        string      // Kind == "model_change"
 	BaseURL      string      // Kind == "model_change"
+	Reset        bool        // Kind == "model_change": сбросить накопленные override модели/thinking
 	Level        string      // Kind == "thinking_level_change"
 	Name         string      // Kind == "session_info"
 }
@@ -79,6 +80,7 @@ type modelChangeEnvelope struct {
 	Provider  string `json:"provider"`
 	Model     string `json:"model"`
 	BaseURL   string `json:"base_url"`
+	Reset     bool   `json:"reset,omitempty"`
 }
 
 type thinkingLevelChangeEnvelope struct {
@@ -128,6 +130,7 @@ func encodeEntry(e Entry) ([]byte, error) {
 			Provider:  e.Provider,
 			Model:     e.Model,
 			BaseURL:   e.BaseURL,
+			Reset:     e.Reset,
 		})
 	}
 	if e.Kind == "thinking_level_change" {
@@ -272,6 +275,7 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 					Provider:  env.Provider,
 					Model:     env.Model,
 					BaseURL:   env.BaseURL,
+					Reset:     env.Reset,
 				})
 			case "thinking_level_change":
 				var env thinkingLevelChangeEnvelope
@@ -793,6 +797,34 @@ func (s *Store) AddModelChange(sessionID, provider, model, baseURL string) (Entr
 	return entry, nil
 }
 
+// ResetSessionModelOverrides записывает в активную ветку маркер сброса session-level
+// переопределений модели/размышлений (model_change с reset: true) и делает его листом.
+// История сообщений не затрагивается; последующие model_change/thinking_level_change снова действуют.
+func (s *Store) ResetSessionModelOverrides(sessionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return err
+	}
+	defer release()
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return err
+	}
+	entries, err := s.readEntriesLocked(sessionID)
+	if err != nil {
+		return err
+	}
+	if _, err := s.appendLeafEntryLocked(session, entries, Entry{
+		Kind:  "model_change",
+		Reset: true,
+	}); err != nil {
+		return err
+	}
+	return s.writeSessionLocked(*session)
+}
+
 // AddThinkingLevelChange записывает смену уровня размышлений в активную ветку (пустой level — явно сброшен).
 func (s *Store) AddThinkingLevelChange(sessionID, level string) (Entry, error) {
 	s.mu.Lock()
@@ -892,6 +924,11 @@ func (s *Store) ActiveSessionSettings(sessionID string) (SessionSettings, error)
 	for _, e := range branchEntriesLocked(session, entries) {
 		switch e.Kind {
 		case "model_change":
+			if e.Reset {
+				// Маркер сброса: модель и thinking снова берутся из конфигурации роли.
+				settings = SessionSettings{}
+				continue
+			}
 			settings.HasModel = true
 			settings.Provider = e.Provider
 			settings.Model = e.Model

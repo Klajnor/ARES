@@ -18,6 +18,46 @@ func openKeysDB(t *testing.T) *DB {
 	return d
 }
 
+func TestDeleteProviderKeysIsolationAndIdempotency(t *testing.T) {
+	d := openKeysDB(t)
+	if _, err := d.AddProviderKey("prov-a", "k1", "sk-aaaa-1111"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.AddProviderKey("prov-a", "k2", "sk-aaaa-2222"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.AddProviderKey("prov-b", "main", "sk-bbbb-3333"); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := d.DeleteProviderKeys(" prov-a ")
+	if err != nil || removed != 2 {
+		t.Fatalf("DeleteProviderKeys(prov-a) = %d, %v; want 2, nil", removed, err)
+	}
+	if has, err := d.HasProviderKeys("prov-a"); err != nil || has {
+		t.Errorf("HasProviderKeys(prov-a) = %v, %v; want false", has, err)
+	}
+	if keys, err := d.ListProviderKeys("prov-a"); err != nil || len(keys) != 0 {
+		t.Errorf("ListProviderKeys(prov-a) = %v, %v; want empty", keys, err)
+	}
+	if has, err := d.HasProviderKeys("prov-b"); err != nil || !has {
+		t.Errorf("prov-b must stay untouched: has=%v err=%v", has, err)
+	}
+	if secret, _, ok, err := d.ActiveProviderKey("prov-b"); err != nil || !ok || secret != "sk-bbbb-3333" {
+		t.Errorf("prov-b active key = %q/%v/%v", secret, ok, err)
+	}
+	// Повторное удаление идемпотентно.
+	if removed, err := d.DeleteProviderKeys("prov-a"); err != nil || removed != 0 {
+		t.Errorf("repeat DeleteProviderKeys(prov-a) = %d, %v; want 0, nil", removed, err)
+	}
+	// Пустой провайдер — ошибка, ничего не удалено.
+	if _, err := d.DeleteProviderKeys("   "); err == nil {
+		t.Error("empty provider must fail")
+	}
+	if has, err := d.HasProviderKeys("prov-b"); err != nil || !has {
+		t.Errorf("prov-b must stay after empty-provider error: has=%v err=%v", has, err)
+	}
+}
+
 func TestProviderKeysCRUDAndActive(t *testing.T) {
 	d := openKeysDB(t)
 	if has, err := d.HasProviderKeys("deepseek"); err != nil || has {

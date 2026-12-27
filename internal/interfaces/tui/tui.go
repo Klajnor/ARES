@@ -633,14 +633,12 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 						continue
 					}
 					if current.Role != name {
-						updated := *current
-						updated.Role = name
-						updated.UpdatedAt = stampNow()
-						if err := rt.Storage.UpdateSession(updated); err != nil {
+						updated, err := rt.SwitchSessionAgent(current.ID, name)
+						if err != nil {
 							fmt.Fprintln(out, tr("tui.error", security.Redact(err.Error())))
 							continue
 						}
-						current = &updated
+						current = updated
 					}
 					fmt.Fprintln(out, tr("tui.agent.switched", name))
 				case "evolution":
