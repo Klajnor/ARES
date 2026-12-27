@@ -16,6 +16,7 @@ concise.
 - [MCP-клиент (stdio-серверы)](ru/mcp.md) — `mcp.json` в каталоге настроек, поля и загрузка, стартовые предупреждения, инструменты `mcp_<server>_<tool>` для всех ролей, вызовы/таймауты/обрезка, ограничения (только stdio и только tools).
 - [Сессии, workspace, проекты, задачи и usage](ru/sessions.md) — JSON/JSONL-хранилище и дерево записей, primary-capable сессии и их роли, ветвление, метки, `model_change`/`thinking_level_change`, compaction/`branch_summary`, импорт/экспорт, `/sessions` (пикер/переключение/`new`/`import`), `/session` (сведения и управление, в т.ч. `copy`), изображения в сообщениях пользователя, workspace/проекты/задачи/избранное/поиск, usage.
 - [Самообновление, релизы и происхождение сборки](ru/evolution.md) — `self_*`, ветки эволюции, `self_trial`, `evolution_setup`/`go_sdk`, `scripts/release.ps1`, `build.ps1`, workflow релиза, `buildinfo`/происхождение, готовность пересборки.
+- [План дальнейшего улучшения](ru/roadmap.md) — живой план развития: принципы АРЭС, чек-лист сделанного (декабрь 2026), приоритеты P1/P2/P3 по идеям Pi и OpenCode, что осознанно не берём, источники.
 
 Разработчикам (только английский): см. раздел English ниже — `en/architecture.md`, `en/agent.md`,
 `en/testing.md`.
@@ -30,6 +31,7 @@ User guides (EN, kept in sync with RU):
 - [MCP client (stdio servers)](en/mcp.md) — `mcp.json` in the settings dir, fields and loading, startup warnings, `mcp_<server>_<tool>` tools for all roles, calls/timeouts/truncation, limitations (stdio and tools only).
 - [Sessions, workspaces, projects, tasks and usage](en/sessions.md) — JSON/JSONL storage and entry tree, primary-capable sessions and their roles, branching, labels, `model_change`/`thinking_level_change`, compaction/`branch_summary`, import/export, `/sessions` (picker/switch/`new`/`import`), `/session` (details and management, incl. `copy`), images in user messages, workspaces/projects/tasks/favorites/search, usage.
 - [Self-update, releases and build provenance](en/evolution.md) — `self_*`, evolution branches, `self_trial`, `evolution_setup`/`go_sdk`, `scripts/release.ps1`, `build.ps1`, release workflow, `buildinfo`/provenance, rebuild readiness.
+- [Roadmap](en/roadmap.md) — living improvement plan: ARES principles, a checklist of what is done (December 2026), P1/P2/P3 priorities based on Pi and OpenCode ideas, deliberate non-goals, sources.
 
 Developer docs (English only):
 - [Architecture reference](en/architecture.md) — stack/commands, file-by-file layout (CLI, app, TUI, web, term, storage, settings, config, providers, roles, agent, tools, infrastructure), runtime details, integrations, evolution/release internals.

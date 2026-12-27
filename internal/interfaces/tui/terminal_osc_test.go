@@ -101,13 +101,57 @@ func TestFullscreenTerminalTitleAndProgress(t *testing.T) {
 	}
 }
 
-// bellCount — число звонков терминала (при до-OSC-тестах вывод содержит только их).
+// stripOSC вырезает OSC-последовательности (`ESC ] ... BEL` и `ESC ] ... ESC \`).
+func stripOSC(s string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(s, "\x1b]")
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		b.WriteString(s[:i])
+		rest := s[i+2:]
+		j := strings.IndexByte(rest, oscBell[0])
+		if k := strings.Index(rest, "\x1b\\"); k >= 0 && (j < 0 || k < j) {
+			j = k + 1
+		}
+		if j < 0 {
+			return b.String()
+		}
+		s = rest[j+1:]
+	}
+}
+
+// bellCount — число звонков терминала: терминатор OSC (`\a`) звонком не считается,
+// поэтому OSC-последовательности вырезаются перед подсчётом.
 func bellCount(a *fsApp) int {
 	tr, ok := a.term.(*memTerminal)
 	if !ok {
 		return 0
 	}
-	return strings.Count(tr.out.String(), oscBell)
+	return strings.Count(stripOSC(tr.out.String()), oscBell)
+}
+
+// TestStripOSCForBellCount: `\a` внутри OSC (заголовок, прогресс) не считается звонком,
+// реальные `\a` вне OSC — считаются.
+func TestStripOSCForBellCount(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int
+	}{
+		{"plain", 0},
+		{oscTitlePrefix + "ARES — x" + oscST, 0},
+		{oscProgressBusy + oscProgressIdle, 0},
+		{"a" + oscBell + "b", 1},
+		{oscTitlePrefix + "ARES" + oscST + oscBell + oscProgressBusy + oscBell, 2},
+		{"\x1b]0;title\x1b\\" + oscBell, 1},
+	}
+	for _, c := range cases {
+		if got := strings.Count(stripOSC(c.in), oscBell); got != c.want {
+			t.Errorf("звонков в %q = %d, want %d", c.in, got, c.want)
+		}
+	}
 }
 
 // TestBackgroundTurnBell: завершение/ошибка фоновой сессии звенят, активная — нет,

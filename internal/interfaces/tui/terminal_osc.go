@@ -10,8 +10,8 @@ import (
 const (
 	oscTitlePrefix  = "\x1b]0;"
 	oscTitleReset   = "\x1b]0;\x07"
-	oscProgressBusy = "\x1b]9;4;3;\x07" // indeterminate: есть локальный выполняющийся ход
-	oscProgressIdle = "\x1b]9;4;0;\x07" // сброс/нет локальных ходов
+	oscProgressBusy = "\x1b]9;4;3;\x07" // indeterminate: есть локальный ход/операция
+	oscProgressIdle = "\x1b]9;4;0;\x07" // сброс/нет локальных ходов и операций
 	oscST           = "\x07"
 	oscBell         = "\a"
 )
@@ -63,8 +63,8 @@ func (a *fsApp) syncTerminalTitle() {
 	a.writeOSC(oscTitlePrefix + title + oscST)
 }
 
-// syncTerminalProgress пишет OSC 9;4 по переходам: есть локальный ход → indeterminate (3),
-// локальных ходов не осталось → 0. Вызывается из draw (флаги сравниваются, не каждый кадр).
+// syncTerminalProgress пишет OSC 9;4 по переходам: есть локальный ход или операция → indeterminate (3),
+// не осталось ни одного → 0. Вызывается из draw (флаги сравниваются, не каждый кадр).
 func (a *fsApp) syncTerminalProgress() {
 	busy := a.anyRunning()
 	if busy == a.progressShown {

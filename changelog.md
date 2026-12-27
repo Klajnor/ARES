@@ -5,6 +5,29 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — План дальнейшего улучшения и мелкие фиксы
+## 2026-12-27 — Roadmap and small fixes
+
+### Русский
+- **План развития**: `docs/ru/roadmap.md` и `docs/en/roadmap.md` — живой план улучшений по идеям Pi и
+  OpenCode: принципы АРЭС, чек-лист сделанного (декабрь 2026), приоритеты P1 (быстрые победы), P2
+  (средние), P3 (крупные), осознанные ограничения и источники; ссылка добавлена в `docs/README.md`.
+- **Исправления**: в `changelog.md` размер `AGENTS.md` исправлен на 32 417 → 31 149 байт (размер
+  git-blob; 31 490 — рабочая копия с CRLF); `terminal_osc_test.go` — `bellCount` вырезает
+  OSC-последовательности (их терминатор — тоже `\a`) перед подсчётом звонков; `docs/{ru,en}/tui.md` —
+  OSC 9;4 горит при любом локальном ходе или операции (shell, compact, переключение ветки, обновление).
+
+### English
+- **Roadmap**: `docs/ru/roadmap.md` and `docs/en/roadmap.md` — a living improvement plan based on Pi and
+  OpenCode ideas: ARES principles, a checklist of what is done (December 2026), P1 (quick wins), P2
+  (medium), P3 (large) priorities, deliberate constraints and sources; linked from `docs/README.md`.
+- **Fixes**: `changelog.md` now states the `AGENTS.md` size as 32 417 → 31 149 bytes (git-blob size;
+  31 490 is the CRLF working copy); `terminal_osc_test.go` — `bellCount` strips OSC sequences (their
+  terminator is also `\a`) before counting bells; `docs/{ru,en}/tui.md` — OSC 9;4 stays busy for any
+  local turn or operation (shell, compact, branch switch, update).
+
+---
+
 ## 2026-12-27 — Финал полировки: заголовок окна/прогресс/сигнал терминала и мелкие фиксы
 ## 2026-12-27 — Final polish: terminal title/progress/bell and small fixes
 
@@ -18,7 +41,7 @@ Newest entries first. Every entry is bilingual RU + EN.
 - **Исправления**: `TestFullscreenSmoke` (и мышиный полноэкранный тест) ждёт конца хода перед Ctrl+D —
   флейк «вывод не содержит Usage:»; `resolveRootDir` использует окружение `AgentSystem` (фолбэк
   `config.OSEnv()`); тесты rootdir: неявный workspace сохраняется после апгрейда, явный
-  `RunOptions.WorkspaceDirs` не затирается; `changelog.md` — 32 417 → 31 490 байт; `AGENTS.md` вернул
+  `RunOptions.WorkspaceDirs` не затирается; `changelog.md` — 32 417 → 31 149 байт; `AGENTS.md` вернул
   факты (`already_merged` + re-push main, switcher scope/title, `ask_user` cleared on finish/cancel/quit,
   `self_config` 2-space JSON/no HTML escaping) и оговорку про trial-UI/проверку обновлений после
   перезапуска; `docs/{ru,en}/evolution.md` — та же оговорка.
@@ -32,7 +55,7 @@ Newest entries first. Every entry is bilingual RU + EN.
 - **Fixes**: `TestFullscreenSmoke` (and the fullscreen mouse test) waits for the turn end before Ctrl+D
   (flake "output lacks Usage:"); `resolveRootDir` uses the `AgentSystem` env (fallback `config.OSEnv()`);
   rootdir tests: implicit workspace survives the upgrade, explicit `RunOptions.WorkspaceDirs` is not
-  overwritten; `changelog.md` — 32 417 → 31 490 bytes; `AGENTS.md` restored facts (`already_merged` +
+  overwritten; `changelog.md` — 32 417 → 31 149 bytes; `AGENTS.md` restored facts (`already_merged` +
   re-push main, switcher scope/title, `ask_user` cleared on finish/cancel/quit, `self_config` 2-space
   JSON/no HTML escaping) and the trial-UI/update-check restart caveat; `docs/{ru,en}/evolution.md` —
   same caveat.
@@ -63,7 +86,7 @@ Newest entries first. Every entry is bilingual RU + EN.
   расширенные кнопки мыши (бит 128) → `KeyOther`.
 - **Чистка**: удалены неиспользуемые i18n-ключи (`setup.confirm.saved`, `doctor.error.json`,
   `web.ui.title`, старые `tui.tree.kind.*` — используются `tui.tree.role.*`), в `tui/format.go` общий
-  `msToSeconds`; `AGENTS.md` поджат под бюджет 32 KiB (32 417 → 31 490 байт) без потери правил;
+  `msToSeconds`; `AGENTS.md` поджат под бюджет 32 KiB (32 417 → 31 149 байт) без потери правил;
   `docs/en/architecture.md` (`SetMaxRows(clamp(h−6−ctxH,1,6))`), `docs/{en,ru}/tui.md`, `docs/en/testing.md`.
 
 ### English
@@ -87,7 +110,7 @@ Newest entries first. Every entry is bilingual RU + EN.
   extended mouse buttons (bit 128) → `KeyOther`.
 - **Cleanup**: unused i18n keys removed (`setup.confirm.saved`, `doctor.error.json`, `web.ui.title`, old
   `tui.tree.kind.*` — `tui.tree.role.*` are used), shared `msToSeconds` in `tui/format.go`; `AGENTS.md`
-  trimmed to the 32 KiB budget (32 417 → 31 490 bytes) without losing rules; `docs/en/architecture.md`
+  trimmed to the 32 KiB budget (32 417 → 31 149 bytes) without losing rules; `docs/en/architecture.md`
   (`SetMaxRows(clamp(h−6−ctxH,1,6))`), `docs/{en,ru}/tui.md`, `docs/en/testing.md`.
 
 ---
