@@ -709,6 +709,10 @@ func (a *fsApp) finishSessionTurn(sd sessionDone) {
 	if active {
 		a.maybeOfferTrialRestart()
 		a.refreshContextStats()
+	} else if !cancelled {
+		// Фоновая сессия завершилась (успех или ошибка) — сигнал сразу, не через кадр;
+		// отмену по Ctrl+C/удалению сессии не озвучиваем.
+		a.notifyBell()
 	}
 }
 

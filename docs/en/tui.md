@@ -455,6 +455,13 @@ and tests keep the line-based mode.
   only SGR sequences (theme colors) reach the frame; other escape sequences (screen clear, cursor movement,
   OSC) are dropped and control characters become spaces; editor paste is cleaned the same way, so foreign
   output can neither clear the screen nor move the cursor.
+- **Terminal integration** (fullscreen only; line mode and plain `memTerminal`-style output are untouched):
+  window title via OSC 0 — `ARES — <session title or id>` on start and whenever the active session is
+  switched or renamed (control characters/newlines stripped, no session → `ARES`), reset with `OSC 0;` on
+  leave; taskbar/tab progress via OSC 9;4 — `3` (indeterminate) when at least one local turn is running and
+  `0` when none is left, sent on transitions only (and reset on leave); terminals that do not support
+  these sequences ignore them. A bell (`\a`) rings when a **background** session's turn finishes (success
+  or error; cancels are silent, an active turn is silent too — you are looking at it).
 
 ### Mouse
 - **Enabling**: fullscreen TUI only; entering fullscreen turns on terminal mouse reporting (normal

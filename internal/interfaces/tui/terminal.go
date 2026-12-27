@@ -167,7 +167,7 @@ func (t *realTerminal) Leave() {
 			seq = seqMouseOff
 			t.mouseActive = false
 		}
-		_, _ = io.WriteString(t.out, seq+seqCursorShow+seqBracketedOff+seqModifyKeysOff+seqKeyProtoOff+seqAltScreenOff)
+		_, _ = io.WriteString(t.out, oscProgressIdle+oscTitleReset+seq+seqCursorShow+seqBracketedOff+seqModifyKeysOff+seqKeyProtoOff+seqAltScreenOff)
 	}
 	t.restoreModes()
 	t.entered = false
@@ -245,5 +245,5 @@ func (t *memTerminal) Leave() {
 		seq = seqMouseOff
 		t.mouseActive = false
 	}
-	_, _ = io.WriteString(&t.out, seq+seqCursorShow+seqBracketedOff+seqAltScreenOff)
+	_, _ = io.WriteString(&t.out, oscProgressIdle+oscTitleReset+seq+seqCursorShow+seqBracketedOff+seqAltScreenOff)
 }
