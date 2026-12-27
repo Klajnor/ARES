@@ -7,16 +7,15 @@ Key rules, invariants and decisions only. Detailed reference lives in `docs/`:
 
 ## Project essence
 ARES (Russian: АРЭС, Автономная рекурсивная эволюционирующая система = Autonomous Recursive Evolving
-System; used in all Russian texts/prompts) is a self-evolving agent assistant for work
-tasks (email, trackers such as Redmine, Git/SVN source analysis, workspace files, portable knowledge,
-agent-written integrations, full self-update autopilot). Interfaces: headless `run`, line/fullscreen TUI,
-local web UI, JSONL `rpc`, plus `doctor`, `setup*`, `roles`, `projects`, `sessions`, `favorites`, `trial`.
-Based on Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.), reimplemented from scratch
-in Go (no Pi code used). The agent configuration format/UX follows OpenCode (https://opencode.ai, MIT:
-`agents.<id>` map, `mode`, `provider/model#variant`, system prompt, `hidden`/`disabled`, `default_agent`,
-`build`/`plan` agents) — implemented from scratch, no OpenCode code used. ARES is MIT-licensed (`LICENSE`);
-`readme.md` must keep honest Pi + OpenCode attribution in both languages (what is ported/inspired and what
-is not).
+System; used in all Russian texts/prompts) is a self-evolving agent assistant for work tasks (email,
+trackers such as Redmine, Git/SVN analysis, workspace files, portable knowledge, agent-written
+integrations, full self-update autopilot). Interfaces: headless `run`, line/fullscreen TUI, local web UI,
+JSONL `rpc`, plus `doctor`, `setup*`, `roles`, `projects`, `sessions`, `favorites`, `trial`. Based on Pi
+(https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.), rewritten from scratch in Go (no Pi
+code). Config format/UX follows OpenCode (https://opencode.ai, MIT: `agents.<id>` map, `mode`,
+`provider/model#variant`, system prompt, `hidden`/`disabled`, `default_agent`, `build`/`plan` agents),
+written from scratch (no OpenCode code). ARES is MIT-licensed (`LICENSE`); `readme.md` keeps honest Pi +
+OpenCode attribution in both languages (what is ported/inspired and what is not).
 
 ## Hard invariants
 - Portable single Go binary: no cgo, no runtime dependencies/services/DLLs on the user machine.
@@ -28,13 +27,13 @@ is not).
   letter) and `RegisterSecret` values (stored keys, `KeyEnv`/`api_key_env`, secret `mcp.json` env);
   `MaskURL`/`MaskURLs` hide URL userinfo in output, errors, events, logs and docs examples
   (`shell_exec`/`self_log`/`self_diff` use `Redact(MaskURLs(...))`).
-- Path guards cannot be disabled by config: `.git`, `.env*` (any basename starting with `.env`),
-  `node_modules`, `data` as first segment, and the actual `dataDir`/`knowledgeDir` are write-protected;
-  symlink/junction escapes are denied via component-wise real-path resolution (`os.Readlink`, not just
-  `filepath.EvalSymlinks` on Windows). Reading is allowed.
+- Path guards can't be disabled by config: `.git`, `.env*` (any basename starting `.env`), `node_modules`,
+  `data` as first segment, actual `dataDir`/`knowledgeDir` are write-protected; symlink/junction escapes
+  are denied via component-wise real-path resolution (`os.Readlink`, not just `filepath.EvalSymlinks` on
+  Windows). Reading is allowed.
 - i18n: `ARES_LANG` = `en` (default) | `ru`; user-facing strings (CLI, TUI, wizard, web UI/API errors,
-  doctor, setup-go, headless events, role prompts) are localized with en/ru key parity. Tool descriptions
-  and JSON schemas may stay English.
+  doctor, setup-go, headless events, role prompts) are localized with en/ru key parity. Tool
+  descriptions/JSON schemas may stay English.
 - `delegate` is reserved and controlled by `can_delegate`/`delegate_to`/`max_delegation_depth`, never
   listed in a role's `tools`; the role tool matrix is enforced in code (see [agent.md](docs/en/agent.md)).
 - `self_*` mutating tools (`self_write/checks/commit/reset/branch/push/merge/trial`, `self_config`) plus
@@ -42,11 +41,11 @@ is not).
   read-only `self_list/read/log/diff` and other `knowledge_*` stay parallel.
 - `shell_exec` non-zero exit/timeout is a tool error (`Error: exit code: ...`, `isError: true`);
   `length`/`max_tokens` finish with tool calls never executes tools: paired failed `role:"tool"` results
-  (`Error: tool call not executed ...`), 3 in a row → error `agent.lengthToolLoop`; invalid Anthropic
-  partial JSON stays raw (never substituted with `{}`).
+  (`Error: tool call not executed ...`), 3 in a row → `agent.lengthToolLoop`; invalid Anthropic partial
+  JSON stays raw (never `{}`).
 - No live model catalog or plugins (deferred). MCP stdio via `<settingsDir>/mcp.json`: tools
   `mcp_<server>_<tool>` all roles, except explicit `tools` in `agents.json` = strict allowlist (listed
-  builtins + exact `mcp_*` + `mcp_<prefix>*` only).
+  builtins + exact `mcp_*` + `mcp_<prefix>*`).
 
 ## Commands
 - Checks: `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .` (no network in tests).
@@ -56,27 +55,26 @@ is not).
   --fork <id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic]
   [--task-file <path>] [--project <name>]... [--mode text|json] [--tools <list>] [--session-dir <dir>]
   [--models <list>]`; `ares rpc [--tools <list>] [--session-dir <dir>] [--models <list>]`;
-  `ares doctor [--json]`;
-  `ares setup [--provider ...] [--yes]`; `ares setup-go` / `ares setup-src`; `ares roles [--json]`;
+  `ares doctor [--json]`; `ares setup [--provider ...] [--yes]`; `ares setup-go`/`setup-src`; `ares roles [--json]`;
   `ares projects add|list|show|remove`; `ares sessions list|show|attach|detach`; `ares favorites
   add|remove|list`; `ares trial status|build|start|rollback`; `ares update [--check] [--yes]`;
   `ares version` / `--version`.
 - Build/release scripts: `powershell -File scripts/build.ps1` → `bin/ares.exe` (version from
-  `git describe --tags --always`, buildinfo ldflags); `scripts/release.ps1` tags the next `v0.0.0.N` and
-  pushes it (tag push triggers `.github/workflows/release.yml`).
+  `git describe --tags --always`, buildinfo ldflags); `scripts/release.ps1` tags next `v0.0.0.N` and pushes
+  it (tag push triggers `.github/workflows/release.yml`).
 - Reference: [cli-rpc user guide](docs/en/cli-rpc.md) · [architecture](docs/en/architecture.md).
 
 ## Workflow
-- Agents: `orchestrator_smart` (default primary) plans and delegates with escalation; simple `orchestrator`
-  delegates to `worker`/`reviewer` only; `build` edits code and runs checks (prompt carries the shared ARES
-  safety/evolution rules); `plan` is a read-only planner; subagents `worker` / `worker-very-smart` edit
-  code/files and run checks; `reviewer` is read-only and verifies. Only workers and `build` edit ARES code.
+- Agents: `orchestrator_smart` (default primary) plans/delegates with escalation; `orchestrator` delegates
+  to `worker`/`reviewer` only; `build` edits code and runs checks (prompt carries safety/evolution rules);
+  `plan` is read-only; subagents `worker`/`worker-very-smart` edit and check; `reviewer` is read-only.
+  Only workers and `build` edit ARES code.
 - A task is not done without explicit reviewer acceptance; reviewer findings are fixed in rounds
   (worker → reviewer, up to 2 rounds → escalate to `worker-very-smart`, up to 2 rounds → otherwise report
   exact file/line, blocking finding and reason to the user). Round limits live in orchestrator prompts.
-- One feature = one evolution branch `evolution/<short-feature-name>` (no timestamp suffix; `self_branch
-  create` requires `name`, adds `evolution/` prefix). Direct commits to `main`/`master` and `self_push`
-  of `main`/`master` (explicit or current) are forbidden in code — use `self_merge` for main/master.
+- One feature = one branch `evolution/<short-feature-name>` (no timestamp; `self_branch create` requires
+  `name`, adds `evolution/` prefix). Direct commits to `main`/`master` and `self_push` of `main`/`master`
+  are forbidden in code — use `self_merge` for main/master.
 - Loop: `self_branch` → `self_write` → `self_checks` → `self_commit`; never commit broken code (red checks
   → fix or `self_reset`).
 - Finalization only after explicit reviewer acceptance, green checks and explicit user consent/request:
@@ -84,23 +82,23 @@ is not).
   (default `main`, else `master`), runs `merge --no-ff --no-commit`, runs `go build/vet/test` on the merged
   tree before the merge commit and push; on conflict or red checks it aborts (`merge --abort`, fallback
   `reset --hard HEAD`), restores the original branch and does not push; an already-merged branch creates no
-  commit and skips checks; push failure reports the local merge (no silent rollback). Default no push/merge
-  without user consent.
+  commit and skips checks; push failure reports the local merge; default: no push/merge without
+  consent.
 - After a merge, rebuild the production binary with `scripts/build.ps1` as requested; version = annotated
-  tag `v0.0.0.N` on `main` (current line started at `v0.0.0.1`).
+  tag `v0.0.0.N` on `main` (line started at `v0.0.0.1`).
 - Trial (`self_trial`, CLI `ares trial status|build|start|rollback`, `trial_ui.go`): `build`/`start` record
   `SessionID`; state fields `session_id`, `accepted_at`, `reworked_at`, phases
   `none|built|running|failed|rolled_back|accepted|reworked` (`trial.Format`). `trial.Accept`: idempotent
   for `accepted`; needs `built`/`running`; `no_branch` (empty/main/master) → clean tree (if repo) +
   `acceptChecks` (`go build/vet/test ./...`); else git repo + main/master + clean tree, `checkout main`,
   `merge --no-ff --no-commit` → `acceptChecks` → `commit` (red/cancel/merge fail: fresh-ctx rollback
-  `reset --hard <oldMainSHA>` + original branch, no push/build); `already_merged` also runs checks before
+  `reset --hard <oldMainSHA>` + original branch, no push/build); `already_merged` runs checks before
   build/push (red → no push/build, local main kept); rebuild `bin/ares(.exe)` via `bin/ares.new` +
-  `--version` + `updater.ReplaceFile` (old intact until verified); then, with remote, push branch then main
+  `--version` + `updater.ReplaceFile` (old intact until verified); with remote, push branch then main
   (`push` failure keeps local merge; main failure notes `local_merge_kept`); errors include `checks`.
   `trial.Rework`: never kills own PID, keeps session/branch, removes trial binary unless running from it
-  or recorded PID alive (`trial_kept`); `trial.Cleanup` at production TUI start removes trial binary/state
-  only for finished phases `accepted`/`reworked`/`rolled_back`/`failed`. Smooth restart (`internal/restart`
+  or PID alive (`trial_kept`); `trial.Cleanup` at production TUI start removes trial binary/state only
+  for finished phases `accepted`/`reworked`/`rolled_back`/`failed`. Smooth restart (`internal/restart`
   `Request`/`Launch`): Windows child same console/stdio/dir/env, Unix `syscall.Exec`; TUI
   `RequestRestart`/`ConsumeRestart`; `runTUI` runs `startupCleanup` and launches pending restart after
   exit (error → `cli.error.restart`, exit 1). `ARES_OPEN_SESSION` opens that primary-capable session at
@@ -110,10 +108,9 @@ is not).
   UI live, turns blocked; exit cancels + waits rollback ≤15 s) + restart into production; Test → hint;
   Rework → `trial.Rework` + restart (state `session_id`, fallback current); errors stay, line prompt not
   reopened. A new trial build after a turn (`phase built`, `BuiltAt` after TUI start) offers restart into
-  trial with the current session (fullscreen confirm, No/Esc remembered; line one-time notice).
-  `/evolution`: release → new "ARES evolution" primary session (clear transcript, switch, autoTitle
-  false); trial → recorded evolution session (primary-capable only) else `tui.evolution.noSession`; busy
-  while a turn runs.
+  trial with the current session (fullscreen confirm, No/Esc remembered; line notice). `/evolution`:
+  release → new "ARES evolution" primary session (clear transcript, switch, autoTitle false); trial →
+  recorded primary-capable evolution session else `tui.evolution.noSession`; busy during a turn.
 - Rebuild readiness: sources in `~/.ares/src` (`ARES_SRC_DIR`), Go SDK in `~/.ares/go` (`ARES_GO_SDK_DIR`
   → `ARES_HOME` → `~/.ares`), version ≥ `go` directive in `go.mod`. On the first evolution request check
   `evolution_setup` status; download missing pieces only after explicit user consent. The new root is
@@ -123,13 +120,13 @@ is not).
 - Details: [evolution user guide](docs/en/evolution.md) · [architecture](docs/en/architecture.md).
 
 ## Key decisions and invariants
-- Settings: SQLite `<settingsDir>/ares.db` (`~/.ares/ares.db`; `ARES_HOME` overrides settings dir), table
-  `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)` plus named provider keys `provider_keys(id,
-  provider, name, key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`. Precedence:
-  process env > DB > legacy `.env` (imported once into an empty DB with no `provider_keys`, then ignored).
-  `ares setup`/TUI menu write the same keys; TUI menu changes apply live for roles without overrides
-  (language after restart; role override warning shown).
-- API keys: named per provider, stored encrypted and machine-bound in `provider_keys` (`security.
+- Settings: SQLite `<settingsDir>/ares.db` (`~/.ares/ares.db`; `ARES_HOME` overrides settings dir;
+  `busy_timeout(5000)` + `journal_mode(WAL)`, side files `ares.db-wal`/`-shm`), tables
+  `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)` and `provider_keys(id, provider, name, key_enc,
+  hint, active, created_at, updated_at, UNIQUE(provider, name))`. Precedence: process env > DB > legacy
+  `.env` (imported once into an empty DB with no `provider_keys`, then ignored). `ares setup`/TUI menu
+  write the same keys and apply live for roles without overrides.
+- API keys: named per provider, encrypted and machine-bound in `provider_keys` (`security.
   ProtectSecret`/`UnprotectSecret`: Windows DPAPI machine scope `dpapi:`; elsewhere AES-256-GCM from
   `machine-id` `v1:`, empty id fails closed); a copied `ares.db` fails to decrypt elsewhere
   (`settings.keys.decryptFailed`); hints only (`…last4`), secrets never in UI/logs/responses; decrypted
@@ -138,14 +135,13 @@ is not).
   `New`/`PersistSettings`/`RefreshProviderKeys`): explicit env `AI_API_KEY`/`ARES_API_KEY` (role
   `ARES_<ROLE>_API_KEY`/`api_key_env`) wins everywhere; else active stored key of the endpoint bucket
   (`providerKeyID`: matched preset via `providers.MatchIn` or `custom`; roles use their own bucket) >
-  preset `KeyEnv` (`OPENCODE_API_KEY`, matched presets only) > inherited global key; stored keys are
-  never copied into env/`settings`. Legacy DB rows `AI_API_KEY`/`ARES_API_KEY` are migrated once on
-  startup (`default`, active) and removed; `setup.importLegacyDotEnv` skips legacy `.env` when
-  `provider_keys` has rows. `/settings` → API keys, the wizard/model/logout/`ares setup` and web `api_key`
-  write or clear the `default` key of the final endpoint bucket (best-effort rollback, not one DB
-  transaction; read paths never create `ares.db`); `has_api_key` (`ares doctor`/`GET /api/settings`)
-  checks explicit env, stored keys (presence, no decrypt) or matched `KeyEnv`. Details:
-  [config.md](docs/en/config.md) "API keys (named, encrypted)".
+  preset `KeyEnv` (`OPENCODE_API_KEY`, matched presets only) > inherited global key; stored keys never
+  copied into env/`settings`. Legacy DB rows `AI_API_KEY`/`ARES_API_KEY` are migrated once on startup
+  (`default`, active) and removed; `setup.importLegacyDotEnv` skips legacy `.env` when `provider_keys` has
+  rows. `/settings` → API keys, the wizard/model/logout/`ares setup` and web `api_key` write or clear the
+  `default` key of the final endpoint bucket (best-effort rollback, not one DB transaction; read paths
+  never create `ares.db`); `has_api_key` (`ares doctor`/`GET /api/settings`) checks explicit env, stored
+  keys (presence, no decrypt) or matched `KeyEnv`. Details: config.md.
 - Agent config: `agents.json` (lookup: `ARES_AGENTS_FILE` must exist, relative to settingsDir →
   `<settingsDir>/agents.json` → `<dataDir>/agents.json`) — strict JSON: `default_agent` (default
   `orchestrator_smart`), `agents.<id>` with `description`, `mode` (`primary`|`subagent`|`all`, default
@@ -153,45 +149,45 @@ is not).
   `providers.Load` + `models.json`; explicit `thinking`/`provider`/`base_url` override — explicit
   `provider` without `base_url` clears the preset base URL, explicit `base_url` wins), `system`, `tools`
   (`"*"` or list; explicit list = strict allowlist for non-builtin: `mcp_*`/`mcp_<prefix>*` only),
-  `can_delegate`, `delegate_to`, `max_steps` (alias `steps`; `0` =
-  unlimited, default `ARES_MAX_STEPS` = 0, negative rejected), `provider`, `base_url`, `api_key_env`,
-  `hidden`, `disabled`. Builtin agents (order): `orchestrator_smart` (default primary; delegates
-  worker/reviewer/worker-very-smart; escalation prompt), `orchestrator` (primary; worker/reviewer only;
-  simple prompt), `build` (primary; workerTools; no delegate), `plan` (primary; read-only reviewerTools;
-  no delegate), `worker`, `reviewer`, `worker-very-smart` (subagent). Precedence: per-role env
-  `ARES_<ROLE>_*` (e.g. `ARES_ORCHESTRATOR_SMART_MODEL`; generic uppercase for custom names) >
-  `agents.json` > legacy `roles.json` > global env/DB > defaults. With `agents.json`: builtins + file
-  agents, `disabled: true` removes an agent, legacy `roles.json` may override fields not set explicitly in
-  `agents.json` (per-field `env` > `agents.json` > `roles.json` > builtin; `replace_defaults` ignored);
-  without it legacy `roles.json` semantics incl. `replace_defaults` stay. Validation: custom agent needs
-  non-empty `system` + `tools`, ids without whitespace/`/`, `default_agent` must be an existing
-  non-disabled/non-hidden `primary`|`all`, `delegate_to` targets existing non-disabled `subagent`|`all`
-  (default: all other non-hidden subagent-capable agents); `PrimaryAgents()` = ordered non-hidden
-  `primary`/`all`; `hidden` hides from pickers/default delegation but stays callable/delegable by name.
-  Primary-capable sessions: `IsPrimaryRole(name)` (exists, mode `primary`|`all`; hidden allowed,
-  subagent-only false) — every primary-session check (`PrepareRun`, CLI, RPC, TUI `/sessions`/import, web)
-  accepts them under their own saved role/config/model/prompt; legacy `orchestrator` sessions stay the
-  simple orchestrator; storage/import default `orchestrator` remains valid; new sessions use `rt.Primary`
-  (`orchestrator_smart`). `ares roles [--json]` shows `mode` (+ `hidden`). Details:
-  [agent.md](docs/en/agent.md) · [config.md](docs/en/config.md).
+  `can_delegate`, `delegate_to`, `max_steps` (alias `steps`; `0` = unlimited, default `ARES_MAX_STEPS` = 0,
+  negative rejected), `provider`, `base_url`, `api_key_env`, `hidden`, `disabled`. Builtin agents (order):
+  `orchestrator_smart` (default primary; delegates worker/reviewer/worker-very-smart; escalation prompt),
+  `orchestrator` (primary; worker/reviewer only; simple prompt), `build` (primary; workerTools; no
+  delegate), `plan` (primary; read-only reviewerTools; no delegate), `worker`, `reviewer`,
+  `worker-very-smart` (subagent). Precedence: per-role env `ARES_<ROLE>_*` (e.g.
+  `ARES_ORCHESTRATOR_SMART_MODEL`; generic uppercase for custom names) > `agents.json` > legacy `roles.json`
+  > global env/DB > defaults. With `agents.json`: builtins + file agents, `disabled: true` removes an agent,
+  legacy `roles.json` may override fields not set explicitly in `agents.json` (per-field `env` >
+  `agents.json` > `roles.json` > builtin; `replace_defaults` ignored); without it legacy `roles.json`
+  semantics incl. `replace_defaults` stay. Validation: custom agent needs non-empty `system` + `tools`,
+  ids without whitespace/`/`, `default_agent` must be an existing non-disabled/non-hidden `primary`|`all`,
+  `delegate_to` targets existing non-disabled `subagent`|`all` (default: all other non-hidden
+  subagent-capable agents); `PrimaryAgents()` = ordered non-hidden `primary`/`all`; `hidden` hides from
+  pickers/default delegation but stays callable/delegable by name. Primary-capable sessions:
+  `IsPrimaryRole(name)` (exists, mode `primary`|`all`; hidden allowed, subagent-only false) — every
+  primary-session check (`PrepareRun`, CLI, RPC, TUI `/sessions`/import, web) accepts them under their own
+  saved role/config/model/prompt; legacy `orchestrator` sessions stay the simple orchestrator;
+  storage/import default `orchestrator` remains valid; new sessions use `rt.Primary` (`orchestrator_smart`).
+  `ares roles [--json]` shows `mode` (+ `hidden`). Details: [agent.md](docs/en/agent.md) ·
+  [config.md](docs/en/config.md).
 - `self_config` (all 7 builtin agents via `readTools`; sequential): actions `get`, `validate`, `apply`;
   `config` = full strict `agents.json` (validated via `roles.ValidateAgentsContent` with builtin +
-  legacy `roles.json` merge) and/or `settings` = 13 allowed global keys (`ARES_PROVIDER`, `ARES_MODEL`,
+  legacy `roles.json` merge) and/or `settings` = 13 allowed keys (`ARES_PROVIDER`, `ARES_MODEL`,
   `ARES_BASE_URL`, `ARES_REASONING_EFFORT`, `ARES_LANG`, `ARES_LLM_TIMEOUT`, `ARES_CONTEXT_WINDOW`,
   `ARES_COMPACT_RESERVE`, `ARES_COMPACT_KEEP_TOKENS`, `ARES_QUEUE_MODE`, `ARES_STEERING_MODE`,
   `ARES_FOLLOWUP_MODE`, `ARES_TOOL_EXECUTION`). `get` returns `agents_file{path, exists, content,
-  content_masked}`, effective agents/settings, `warnings`; URL userinfo inside `content` is masked
+  content_masked}`, effective agents/settings, `warnings`; URL userinfo in `content` is masked
   recursively (valid JSON; `content_masked: true` + warning); never secrets. `validate`/`apply` run
-  schema + settings validation and a live model health probe (real chat per distinct effective
-  `(provider, base_url, model, API key)`, timeout min(LLMTimeout, 60 s); errors/URLs sanitized with
+  schema + settings validation and a live model probe (real chat per distinct effective `(provider,
+  base_url, model, API key)`, timeout min(LLMTimeout, 60 s); errors/URLs sanitized with
   `Redact`+`MaskURLs`; schema errors or missing/invalid `ARES_AGENTS_FILE` → `ok:false` before any
   probe, no network). `apply` writes canonical `agents.json` (`roles.WriteAgentsContent`, 2-space,
   atomic) / `PersistSettings` only when ok, reloads, returns note "changes take effect from the next
   turn"; before the first mutation it creates neither `agents.json` nor `ares.db`; failures after it roll
-  back best-effort. `plan`/`reviewer` may only `get`/`validate`; API keys are NOT managed.
+  back best-effort. `plan`/`reviewer` may only `get`/`validate`; API keys NOT managed.
 - Session-level overrides: latest `model_change`/`thinking_level_change` on the active branch override
-  provider/model/base URL/reasoning effort in `AgentSystem`; empty fields keep the role's value, empty
-  `thinking_level_change` clears effort; branch-local; subagents do not inherit parent overrides.
+  provider/model/base URL/effort in `AgentSystem`; empty fields keep the role value, empty
+  `thinking_level_change` clears effort; branch-local; subagents don't inherit parent overrides.
 - Context window: effective window = provider model list (`GET <base>/models`; OpenAI-compatible
   `/models`, Anthropic `/v1/models`; fields `context_length`/`context_window`/`max_context_length`/
   `max_model_len`/`max_input_tokens`/`input_token_limit`, OpenRouter `top_provider.context_length`) >
@@ -200,97 +196,105 @@ is not).
   `context_length`; `providers.ModelContextWindow`, no network) > 128000;
   `llm.DetectModelContextWindow` caches per `provider|endpoint|model` (positive 12 h, negative 5 min),
   `CachedModelContextWindow` is cache-only for TUI; `ARES_MODEL_CONTEXT_DETECT` (default on;
-  `0`/`false`/`off`/`no` disables provider detection only; lookup also skipped for `LLMFactory`/ephemeral
-  runs); auto-compaction threshold `window - CompactReserve`.
+  `0`/`false`/`off`/`no` disables provider detection only; lookup skipped for `LLMFactory`/ephemeral runs);
+  auto-compaction threshold `window - CompactReserve`.
 - "provider/model" strings (TUI header, agent dialog Shift+Tab, session details, CLI banner) show the preset
   id by `(api, baseURL)` (`providers.Ref`: `deepseek/deepseek-flash`), else the API type.
 - Recording a `model_change` (TUI `/model`, RPC `set_model`, web `POST /api/settings`, line `/model`)
-  uses the resolved primary-role config (`Roles.PrimaryRole()`: provider/base URL incl. default provider
-  base URL and role env/`agents.json`/`roles.json`; fallback `Config`); the `/settings` "Provider
-  connection" wizard records its values.
-- TUI/web provider menus use provider presets + optional `<settingsDir>/models.json` (overrides built-ins,
-  new providers sorted before `custom`, validation/fallback to built-in presets, env-interpolated `apiKey`
+  uses the resolved primary-role config (`Roles.PrimaryRole()`: provider/base URL incl. default base URL
+  and role env/`agents.json`/`roles.json`, else `Config`); the `/settings` "Provider connection" wizard
+  records its values.
+- TUI/web provider menus use presets + optional `<settingsDir>/models.json` (overrides built-ins, new
+  providers sorted before `custom`, validation/fallback to built-in presets, env-interpolated `apiKey`
   never shown; `custom`/empty base URL never picked in web and `persistModelPreset` refuses them).
 - Workspace resolution: explicit runtime workspace (`--workspace`/`ARES_WORKSPACE`) → saved session
   `EffectiveWorkspaces` (explicit workspaces → linked named workspace paths → effective project paths:
-  session `projects` + task projects) → fallback: first `--project` path → cwd.
-  All roots go to `ToolContext.WorkspaceDirs`; guards apply to every root.
-- Projects and tasks are created only by users via CLI/UI; agents may attach/detach projects and set task
+  session `projects` + task projects) → fallback: first `--project` path → cwd. All roots go into
+  `ToolContext.WorkspaceDirs`; guards apply to every root.
+- Projects and tasks are created only by users via CLI/UI; agents attach/detach projects and set task
   status via `task_set_projects`/`task_set_status` (`orchestrator_smart`/`orchestrator`/`build`/workers only;
-  `plan`/`reviewer` are read-only roles enforced in code — `isReadOnlyRole`: `task_set_*`, `go_sdk`/
-  `evolution_setup` `install`, `self_config` `apply` denied). `self_branch` create/switch is denied in code for
+  `plan`/`reviewer` are read-only enforced in code — `isReadOnlyRole`: `task_set_*`, `go_sdk`/
+  `evolution_setup` `install`, `self_config` `apply` denied). `self_branch` create/switch is denied for
   `orchestrator_smart`/`orchestrator`/`plan`/`reviewer` (only `current`/`list`); `shell_exec`/`self_checks`
   stay prompt-governed.
 - Projects and named workspaces registries (`projects.json`, `workspaces.json`): a session may link several
   projects (`Session.Projects`, legacy `project` mirrors the first) and named workspaces
   (`Session.WorkspaceNames`); TUI `/settings` manages both (add/edit/rename/archive/restore, no delete);
-  archived entries stay resolving for existing links but are hidden from pickers and rejected for new
-  links (`storage.project.archived`/`storage.workspace.archived`); rename updates references; remove is
-  refused when in use (`storage.project.inUse`/`storage.workspace.inUse`).
+  archived entries resolve for existing links but are hidden from pickers and rejected for new links
+  (`storage.project.archived`/`storage.workspace.archived`); rename updates references; remove refused
+  when in use (`storage.project.inUse`/`storage.workspace.inUse`).
 - Sessions: JSONL entry tree (`id`/`parent_id`, active branch `leaf_id`), `model_change`/
   `thinking_level_change`/`session_info` are branch nodes ignored by the model projection; compactions and
   `branch_summary` project into LLM history; import/export JSONL; `/sessions` (`new`/`import`/`<id>`),
-  `/session` (`name`/`project`/`workspace`/`task`/`clone`/`fork`/`compact`/`export`/`copy`, `/copy` moved
-  to `/session copy`); primary-session checks accept any `IsPrimaryRole` session under its own saved
-  role. TUI has 14 built-in commands: `/help`, `/sessions`, `/session`, `/detail`, `/tree`, `/project`,
-  `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/evolution`, `/settings`, `/quit`.
-  `/detail` (also `Alt+D`; line prints text) shows usage (tokens/cache, LLM/tool time, cost when
-  returned, models; subagents included); allowed during a turn or pending `ask_user`. `/evolution`
-  starts an ARES evolution session (release) or opens the recorded evolution session in a trial build.
-  `/agent` (or fullscreen `Shift+Tab`, CSI Z / kitty `9;2u` / modifyOtherKeys `27;2;9~`) switches the
-  session agent (`Session.Role`, primary-capable only, persisted); its Agent settings edit per-agent
-  `model`/`thinking` in `agents.json` (`roles.SetAgentModel`/`ResetAgentModel`, reload via
-  `PersistSettings(nil, nil)` with file rollback; creates `<settingsDir>/agents.json` when absent).
-  Moved old names print `/%s was moved: use %s`; reserved against prompt templates.
+  `/session` (name/project/workspace/task/clone/fork/compact/export/copy; /copy → /session copy);
+  primary-session checks accept any `IsPrimaryRole` session under its own saved
+  role. TUI has 14 built-in commands: /help /sessions /session /detail /tree /project /workspace /knowledge
+  /model /thinking /agent /evolution /settings /quit.
+  `/detail` (also `Alt+D`; line prints text) shows usage (tokens/cache, times, cost, models; subagents
+  included); allowed during a turn or pending `ask_user`. `/evolution` starts an ARES
+  evolution session (release) or opens the recorded evolution session in a trial build. `/agent` (or
+  fullscreen `Shift+Tab`, CSI Z / kitty `9;2u` / modifyOtherKeys `27;2;9~`) switches the session agent
+  (`Session.Role`, primary-capable only, persisted); its Agent settings edit per-agent `model`/`thinking`
+  in `agents.json` (`roles.SetAgentModel`/`ResetAgentModel`, reload via `PersistSettings(nil, nil)` with
+  file rollback; creates `<settingsDir>/agents.json` if absent). Moved old names print `/%s was moved: use
+  %s`; reserved against prompt templates.
+- Cross-process storage: public mutating `Store` methods take, after the process `dataDir` mutex `s.mu`,
+  an OS lock `<dataDir>/locks/storage.lock` (`LockFileEx`/`flock` via stdlib `syscall`; 30 s wait →
+  `storage.lockTimeout`; lock files never deleted); reads take no OS lock and create no files (order
+  `s.mu` → `storage.lock`, never nested). `AgentSystem.Run` (non-ephemeral) takes non-blocking
+  `Store.AcquireSessionTurnLock(id)` on `<dataDir>/locks/turns/<id>.lock` before `startSessionActivity`
+  (busy → `storage.sessionBusy`, no activity/`LeafID` overwrite), releases last (OS frees on process
+  death); subagents lock child ids, `--no-session` none; `.activity.json` is UI info only.
+  `appendJSONLine`/`fsutil.WriteFileAtomic` `Sync()` before close/rename (tmp removed on error); JSONL
+  reads via `forEachLine` (no 32 MiB cap; >32 MiB entries read).
 - Parallel sessions (fullscreen TUI, `parallel.go`): per-session runtime keyed by session id
-  (`runs map[string]*sessionRuntime`); events/turn results via `sessionEvent`/`sessionDone` with `sid`;
-  background turns continue across switches (live blocks/stream/queue in the runtime; active screen/status
-  unaffected; active turn queues/steers only for the active session); `/sessions` and `/detail` are the
-  only builtins allowed while `a.running`; footer badges `● N running`/`? M waiting` (RU localized) and
-  the same picker markers (`? ` wins, `running`/`waiting for answer` localized); Esc/Ctrl+C cancel active
-  only; `/quit` (idle active), Ctrl+D/EOF cancel all; post-turn trial offer only for active turn; line
-  mode is sequential.
+  (`runs map[string]*sessionRuntime`); events/results via `sessionEvent`/`sessionDone` with `sid`;
+  background turns continue across switches (live blocks/stream/queue in runtime; screen/status
+  unaffected; queues/steers only active session); only `/sessions`/`/detail` allowed while `a.running`;
+  footer badges `● N running`/`? M waiting` (RU localized) and the same picker markers (`? ` wins); Esc/Ctrl+C
+  cancel active only; `/quit` (idle active), Ctrl+D/EOF cancel all; post-turn trial offer only for active
+  turn; line mode is sequential.
 - Agent questions (`ask_user`; `ToolContext.AskUser`/`RunOptions.AskUser`; primary only
   `orchestrator_smart`/`orchestrator`/`build`/`plan`; sequential; required `question`, optional
   `options[{label, description?}]` ≤20): fullscreen TUI sets a per-turn callback (`question.go`); nil
   (line/run/RPC/web/subagents) → localized "no interactive user" error; trimmed answer is the tool result
-  in the same turn; repeated `ask_user` allowed (channel lives for the turn). Fullscreen: block,
-  status hint, bell, footer badge, `/sessions` `? ` marker; while awaiting, only `/sessions` and
-  `/detail` execute; any other non-empty non-builtin input is the answer (bypasses queue/steer); question
-  state is per runtime across switches; options open a select dialog (options + `✎ Custom answer…`; Enter →
-  label, Ctrl+E → prefilled input, custom/Esc → typing), background on switch; Esc/Ctrl+C cancel active
-  only; Ctrl+D/EOF (and `/quit` when idle) unblock callbacks.
+  in the same turn; repeated allowed (channel lives for the turn). Fullscreen: block, status hint, bell,
+  footer badge, `/sessions` `? ` marker; while awaiting only `/sessions`/`/detail` run; any other
+  non-empty non-builtin input is the answer (bypasses queue/steer); state per runtime across switches;
+  options open a select dialog (options + `✎ Custom answer…`; Enter → label, Ctrl+E → prefilled input,
+  custom/Esc → typing), background on switch; Esc/Ctrl+C cancel active only; Ctrl+D/EOF (`/quit` idle)
+  unblock callbacks.
 - Session switcher (`Alt+S`, fullscreen, `switcher.go`; ignored in dialogs; works while a turn runs or
-  awaits `ask_user`): primary-capable sessions ordered waiting (`? `) → running (`● `) → rest, by
-  `UpdatedAt` desc (tie id), current marked `current`/«текущая»; scope default = current project (shared
-  name, case-insensitive) else folder (effective workspaces or `rt.Workspace`, equal/nested; no roots →
-  all), `Ctrl+F` toggles scope current ↔ all (clears filter, selects current else first); hint `Enter —
-  switch · Ctrl+F — scope · type — search · Esc — close`; Enter switches (background turns/questions
-  preserved); Esc closes. `Ctrl+F` in any other `selectDialog` clears the filter and enters search mode
-  (`tui.dlg.hint.search`: type filters, Enter selects, Esc closes, Ctrl+U clears). `/sessions` picker and
-  `<id>` suggestions use the same order/markers; line mode has no switcher/Ctrl+F dialogs.
+  awaits `ask_user`): primary-capable sessions ordered waiting (`? `) → running (`● `) → rest, `UpdatedAt`
+  desc (tie id), current marked `current`/«текущая»; scope default = current project (shared name,
+  case-insensitive) else folder (effective workspaces or `rt.Workspace`, equal/nested; no roots → all);
+  `Ctrl+F` toggles scope current ↔ all (clears filter, selects current else first); hint `Enter — switch ·
+  Ctrl+F — scope · type — search · Esc — close`; Enter switches (background turns/questions kept); Esc
+  closes. `Ctrl+F` in any other `selectDialog` clears filter and enters search mode
+  (`tui.dlg.hint.search`); `/sessions` picker and `<id>` suggestions use the same order/markers; line mode
+  has no switcher/Ctrl+F dialogs.
 - Web UI (loopback `127.0.0.1:5887`): loopback bind requires loopback `Host` (DNS rebinding); `Origin` if
-  set must equal `http(s)://<Host>`; non-loopback bind or `ARES_WEB_TOKEN` (auto random hex if
-  non-loopback) requires Bearer on `/api/*` (constant-time; static open; warn + `?token=` URL). Embed-only
-  assets, security headers, 405 `Allow`, 1 MB body; SSE, settings, rename/search. Details: docs/en/web.md.
-- Self-update from GitHub releases: TUI startup offer (fullscreen confirm dialog, line-mode prompt/notice;
-  off via `ARES_UPDATE_CHECK=0|false|off|no`) and explicit `ares update [--check] [--yes]`; cache
-  `<settingsDir>/update-check.json` (TTL 12h, `skipped_tag`), `ARES_UPDATE_API_URL` overrides the API base;
-  asset downloaded only after sha256 verification against `checksums.txt`; restart required after replacing
-  the binary; git `self_*` evolution unchanged.
-- LLM requests: `User-Agent: ares/<version>` (without leading `v`; empty → `ares/dev`) and a stable
-  `x-opencode-session: ses_<sessionID>` per conversation (same for compaction/branch summaries; subagents
+  set must equal `http(s)://<Host>`; non-loopback bind or `ARES_WEB_TOKEN` (auto random hex) requires Bearer
+  on `/api/*` (constant-time; static open; warn + `?token=` URL). Embed-only assets, security headers, 405
+  `Allow`, 1 MB body; SSE, settings, rename/search. Details: docs/en/web.md.
+- Self-update from GitHub releases: TUI startup offer (fullscreen confirm, line-mode prompt/notice; off via
+  `ARES_UPDATE_CHECK=0|false|off|no`) and `ares update [--check] [--yes]`; cache
+  `<settingsDir>/update-check.json` (TTL 12h, `skipped_tag`), `ARES_UPDATE_API_URL` overrides API base;
+  asset downloaded only after sha256 check against `checksums.txt`; restart required after replacing the
+  binary; git `self_*` evolution unchanged.
+- LLM requests: `User-Agent: ares/<version>` (no leading `v`; empty → `ares/dev`) and stable
+  `x-opencode-session: ses_<sessionID>` per conversation (compaction/branch summaries too; subagents
   `ses_<childID>`; `--no-session` one random `ses_...` per run). Preset `opencode-go` (base URL
   `https://opencode.ai/inference/go/openai/v1`, default `kimi-k3`) declares `KeyEnv: OPENCODE_API_KEY`;
-  `providers.Load` keeps `Provider.APIKey` explicit-only; keys are resolved
-  by `app.providerKeyResolver` (explicit env > active stored key of the endpoint bucket > matched preset
-  `KeyEnv`; never copied into env/`settings`). Details: config.md.
+  `providers.Load` keeps `Provider.APIKey` explicit-only; keys resolved by `app.providerKeyResolver`
+  (explicit env > active stored key of endpoint bucket > matched preset `KeyEnv`; never copied into
+  env/`settings`). Details: config.md.
 - MCP: `<settingsDir>/mcp.json` (stdio servers: command/args/env/cwd/timeout); config/server errors are
   localized startup warnings (`Runtime.Warnings` → stderr), ARES continues without MCP or with other
-  servers; tools `mcp_<server>_<tool>` available to all roles (except strict explicit `tools`, see above);
-  child processes closed on exit (`Runtime.Close`). [MCP guide](docs/en/mcp.md).
-- Commits: do not commit secrets, `.env*`, `agents.json`, `roles.json`, `data/` (`.gitignore` covers `.env`,
-  `.env.*`, `agents.json`); keep commit messages honest. No new env vars without documenting them in
+  servers; tools `mcp_<server>_<tool>` for all roles (except strict explicit `tools`); child processes
+  closed on exit (`Runtime.Close`). [MCP guide](docs/en/mcp.md).
+- Commits: never commit secrets, `.env*`, `agents.json`, `roles.json`, `data/` (`.gitignore` covers `.env`,
+  `.env.*`, `agents.json`); keep messages honest. No new env vars without documenting them in
   `readme.md`/docs and `.env.example` (owned by maintainers).
 
 ## Repository map

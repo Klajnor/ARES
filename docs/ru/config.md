@@ -172,7 +172,12 @@
 `%USERPROFILE%\.ares\ares.db`; функция `config.SettingsDBPath`), таблица `settings(key TEXT PRIMARY KEY,
 value TEXT NOT NULL)` плюс таблица именованных ключей провайдеров `provider_keys(id, provider, name,
 key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пакет `internal/settings`, драйвер
-`modernc.org/sqlite` (чистый Go, без cgo).
+`modernc.org/sqlite` (чистый Go, без cgo). База работает в режиме WAL (`journal_mode(WAL)` и
+`busy_timeout(5000)`): несколько процессов АРЭС и независимые handle `settings.Open` читают и пишут
+параллельно без «database is locked», и каждый handle видит свежие зафиксированные данные. Пока база
+открыта, рядом с `ares.db` лежат служебные файлы `ares.db-wal` и `ares.db-shm` (при чистом закрытии
+выполняется checkpoint и они удаляются; для бэкапа копируйте их вместе с `ares.db` или копируйте после
+выхода АРЭС).
 Файл `ares.db` (в нём зашифрованные ключи API) — то, что стоит сохранять/копировать при бэкапе настроек. При загрузке
 переменные окружения процесса (`AI_API_KEY`, `ARES_*`) важнее значений из базы. Старый `.env` (сначала
 `<каталог настроек>/.env`, затем `.env` корня АРЭС; значения каталога настроек приоритетнее) один раз

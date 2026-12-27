@@ -5,6 +5,74 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — Межпроцессные блокировки хранилища, turn-lock сессии, durability и JSONL без лимита строки
+## 2026-12-27 — Cross-process storage locks, session turn lock, durability and no JSONL line cap
+
+### Русский
+- **OS-блокировки (`internal/storage/oslock*.go`, `locks.go`)**: только stdlib `syscall` — `LockFileEx`
+  (диапазон `[0,1)`, `LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY`, ошибки 33/167 = занято) в Windows и
+  `flock(LOCK_EX|LOCK_NB)` в Unix; общий `tryLockFile`/`unlockFileHandle`, `acquireBlockingFileLock`
+  (таймаут 30 с, ступенчатая пауза 10→50 мс, ошибка `storage.lockTimeout`), `acquireTryFileLock`
+  (`errFileLockBusy`, handle закрывается при занятости/ошибке), `release` идемпотентен (`sync.Once`).
+  Lock-файлы в `<dataDir>/locks/` создаются лениво и никогда не удаляются.
+- **Межпроцессная сериализация RMW записей `Store`**: все публичные мутирующие методы (`CreateSessionWithTask`,
+  `RenameSession`, `UpdateSession`, `DeleteSession`, `AddMessage`, `AddCompaction`, `ForkSession`/
+  `CloneSession` через `forkSessionLocked`, `SetSessionLeaf`, `AddBranchSummary`, `AddModelChange`,
+  `AddThinkingLevelChange`, `AddSessionInfo`, `SetEntryLabel`, `AddFavorite`/`RemoveFavorite`,
+  `Set/Add/RemoveSessionWorkspace*`, `Set/Add/RemoveSessionProject*`, `Set/Add/RemoveSessionWorkspaceName*`,
+  `SetSessionTask`, `SetSessionTrackerTask`, `Add/Remove/RenameProject`, `SetProject*`, `Add/Rename/
+  Set/RemoveWorkspace*`, `CreateTask`, `UpdateTask`, `SetTaskProjects`/`SetTaskStatus`/`AddTaskSession`,
+  `AddUsage`, `ImportSessionFromJSONL`) берут после `s.mu` OS-лок `<dataDir>/locks/storage.lock`
+  (`lockDataDirWrite()`, порядок `s.mu` → `storage.lock`, вложенности нет); при ошибке — fail-closed.
+  Чтения OS-лок не берут и не создают `locks/`. `activity.go` оставлен на `s.mu` + атомарной замене
+  `WriteFileAtomic` (горячие heartbeat-файлы не смешиваются с длинным `storage.lock`; конкурентные ходы
+  одной сессии исключает turn-lock).
+- **Turn-lock хода сессии**: `Store.AcquireSessionTurnLock(id)` неблокирующе берёт
+  `<dataDir>/locks/turns/<id>.lock`; занято → локализованная `storage.sessionBusy` (`en`/`ru`).
+  `AgentSystem.Run` для не-ephemeral сессий захватывает его ДО `startSessionActivity` и отпускает
+  последним (после снятия activity-метки): второй процесс не перезаписывает `.activity.json` и `LeafID`
+  (раньше сообщения проигравшего выпадали из ветки), а при смерти процесса ОС снимает блокировку.
+  Субагенты берут локи своих дочерних сессий, `--no-session` — без лока. `.activity.json` — UI-маркер.
+- **Durability и JSONL**: `appendJSONLine` вызывает `file.Sync()` перед закрытием; `fsutil.WriteFileAtomic`
+  пишет через `OpenFile` + `Write` + `Sync` + `Close` + `Rename` и удаляет временный файл при любой
+  ошибке. `bufio.Scanner` с лимитом 32 МиБ заменён общим `forEachLine` (`bufio.Reader.ReadString`) в
+  `tree.go`/`usage.go`/`import.go`: строка >32 МиБ (которую `AddMessage` и так писал) больше не роняет
+  чтение сессии `ErrTooLong`; нумерация строк для `entry-N` сохранена.
+- **SQLite WAL**: DSN `internal/settings` — `busy_timeout(5000)&_pragma=journal_mode(WAL)`: несколько
+  процессов/независимых `Open` читают и пишут без «database is locked»; `ares.db-wal`/`ares.db-shm`
+  добавлены в `.gitignore`. Тесты WAL и двух экземпляров добавлены.
+
+### English
+- **OS file locks (`internal/storage/oslock*.go`, `locks.go`)**: stdlib `syscall` only — `LockFileEx`
+  (range `[0,1)`, `LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY`, errors 33/167 = busy) on Windows and
+  `flock(LOCK_EX|LOCK_NB)` on Unix; shared `tryLockFile`/`unlockFileHandle`, `acquireBlockingFileLock`
+  (30 s timeout, stepped 10→50 ms sleep, `storage.lockTimeout` error), `acquireTryFileLock` (`errFileLockBusy`,
+  handle closed when busy/on error), idempotent `release` (`sync.Once`). Lock files under
+  `<dataDir>/locks/` are created lazily and never deleted.
+- **Cross-process RMW serialization of `Store` writes**: every public mutating method (same list as the
+  Russian section: sessions/tree/links/projects/workspaces/tasks/usage/import; `ForkSession`/`CloneSession`
+  via `forkSessionLocked`) takes, after `s.mu`, the OS lock `<dataDir>/locks/storage.lock`
+  (`lockDataDirWrite()`, order `s.mu` → `storage.lock`, no nesting; fail-closed on error). Read-only
+  methods take no OS lock and create no `locks/` dir. `activity.go` stays on `s.mu` + atomic
+  `WriteFileAtomic` (hot heartbeat files do not mix with long `storage.lock` holds; the turn lock excludes
+  concurrent turns of one session).
+- **Session turn lock**: `Store.AcquireSessionTurnLock(id)` takes `<dataDir>/locks/turns/<id>.lock`
+  non-blocking; busy → localized `storage.sessionBusy`. `AgentSystem.Run` (non-ephemeral) takes it before
+  `startSessionActivity` and releases it last (after removing the activity mark): a second process neither
+  overwrites `.activity.json` nor `LeafID` (the loser's messages used to fall out of the branch), and the OS
+  frees the lock if the process dies. Subagents lock their own child session ids, `--no-session` takes
+  none. `.activity.json` is the UI marker.
+- **Durability and JSONL**: `appendJSONLine` calls `file.Sync()` before close; `fsutil.WriteFileAtomic`
+  does `OpenFile` + `Write` + `Sync` + `Close` + `Rename` and removes the temp file on any error. The
+  32 MiB-capped `bufio.Scanner` is replaced by the shared `forEachLine` (`bufio.Reader.ReadString`) in
+  `tree.go`/`usage.go`/`import.go`: a >32 MiB line (which `AddMessage` always allowed) no longer breaks
+  session reads with `ErrTooLong`; `entry-N` line numbering is preserved.
+- **SQLite WAL**: `internal/settings` DSN is `busy_timeout(5000)&_pragma=journal_mode(WAL)`: several
+  processes/independent `Open` handles read and write without "database is locked"; `ares.db-wal`/
+  `ares.db-shm` added to `.gitignore`. WAL and two-handle tests added.
+
+---
+
 ## 2026-12-27 — Периметр безопасности: web Host/Origin/токен, запрет push main, проверки Accept и строгий tools
 ## 2026-12-27 — Security perimeter: web Host/Origin/token, main push ban, Accept checks and strict tools
 
