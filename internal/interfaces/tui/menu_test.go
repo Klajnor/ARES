@@ -37,6 +37,12 @@ var menuEnvKeys = []string{
 func newMenuApp(t *testing.T) (*fsApp, map[string]string) {
 	t.Helper()
 	t.Setenv("ARES_LANG", "en")
+	// Изоляция от машины: стандартные env-ключи провайдеров (KeyEnv/KeyEnvs) не должны влиять на тесты.
+	for _, p := range providers.Presets() {
+		for _, name := range p.KeyEnvList() {
+			t.Setenv(name, "")
+		}
+	}
 	root, _, ws, env := setupTUIEnv(t, "en")
 	for _, k := range menuEnvKeys {
 		t.Setenv(k, env[k])

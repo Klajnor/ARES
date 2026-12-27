@@ -145,6 +145,14 @@ func ContentToText(raw json.RawMessage) string {
 	return string(trimmed)
 }
 
+// CostRates — стоимость модели в USD за 1 млн токенов (для локального расчёта Usage.CostUSD).
+type CostRates struct {
+	Input      float64
+	Output     float64
+	CacheRead  float64
+	CacheWrite float64
+}
+
 // Usage — статистика токенов (необязательна).
 type Usage struct {
 	PromptTokens             int `json:"prompt_tokens,omitempty"`

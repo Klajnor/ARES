@@ -163,6 +163,92 @@ func TestKeyEnvRegisteredForRedaction(t *testing.T) {
 	}
 }
 
+// TestKeyEnvListResolvesStandardProviderKeys: стандартные env-ключи пресетов (KeyEnv + KeyEnvs)
+// резолвятся в ключ роли без сохранённого ключа в БД, регистрируются для Redact и дают has_api_key.
+func TestKeyEnvListResolvesStandardProviderKeys(t *testing.T) {
+	cases := []struct {
+		name, provider, baseURL, model, envKey string
+	}{
+		{"deepseek", "openai", "https://api.deepseek.com", "deepseek-flash", "DEEPSEEK_API_KEY"},
+		{"openai", "openai", "https://api.openai.com/v1", "gpt-4o-mini", "OPENAI_API_KEY"},
+		{"anthropic", "anthropic", "https://api.anthropic.com", "claude-sonnet-4-5", "ANTHROPIC_API_KEY"},
+		{"openrouter", "openai", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini", "OPENROUTER_API_KEY"},
+		{"google gemini", "openai", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", "GEMINI_API_KEY"},
+		{"google alt", "openai", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", "GOOGLE_API_KEY"},
+		{"groq", "openai", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "GROQ_API_KEY"},
+		{"mistral", "openai", "https://api.mistral.ai/v1", "mistral-large-latest", "MISTRAL_API_KEY"},
+		{"xai", "openai", "https://api.x.ai/v1", "grok-3", "XAI_API_KEY"},
+		{"zai zhipu", "openai", "https://api.z.ai/api/paas/v4", "glm-5.4", "ZHIPU_API_KEY"},
+		{"zai alt", "openai", "https://api.z.ai/api/paas/v4", "glm-5.4", "ZAI_API_KEY"},
+		{"minimax", "anthropic", "https://api.minimax.io/anthropic/v1", "MiniMax-M4", "MINIMAX_API_KEY"},
+		{"minimax-cn alt", "anthropic", "https://api.minimax.cn/anthropic/v1", "MiniMax-M4", "MINIMAX_CN_API_KEY"},
+		{"kimi", "openai", "https://api.kimi.ai/coding/v1", "k3.2-flash", "KIMI_API_KEY"},
+		{"cerebras", "openai", "https://api.cerebras.ai/v1", "inkling-2-small", "CEREBRAS_API_KEY"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Процессное окружение не должно влиять: ключ приходит только через env-карту.
+			t.Setenv("AI_API_KEY", "")
+			t.Setenv("ARES_API_KEY", "")
+			t.Setenv(tc.envKey, "")
+			settingsDir := t.TempDir()
+			const secret = "sk-resolved-from-keyenv-123456"
+			env := map[string]string{
+				"ARES_LANG":     "en",
+				"ARES_PROVIDER": tc.provider,
+				"ARES_BASE_URL": tc.baseURL,
+				"ARES_MODEL":    tc.model,
+				tc.envKey:       secret,
+			}
+			rt, err := New(keyEnvTestOptions(t, settingsDir, env))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer rt.Close()
+			if rt.Config.APIKey != secret {
+				t.Errorf("Config.APIKey = %q, want %q", rt.Config.APIKey, secret)
+			}
+			if p := rt.Roles.PrimaryRole(); p == nil || p.APIKey != secret {
+				t.Errorf("PrimaryRole APIKey = %+v, want %q", p, secret)
+			}
+			if got := security.Redact("k=" + secret); got != "k=***" {
+				t.Errorf("ключ из KeyEnvList не зарегистрирован для Redact: %q", got)
+			}
+			if !HasProviderAPIKey(&rt.Config, env, settingsDir) {
+				t.Error("HasProviderAPIKey = false, want true")
+			}
+			if _, ok := dbSettingsValue(t, settingsDir, "AI_API_KEY"); ok {
+				t.Error("New must not persist AI_API_KEY to settings DB")
+			}
+		})
+	}
+}
+
+// TestKeyEnvListOrdering: KeyEnv приоритетнее KeyEnvs (GEMINI_API_KEY раньше GOOGLE_API_KEY).
+func TestKeyEnvListOrdering(t *testing.T) {
+	t.Setenv("AI_API_KEY", "")
+	t.Setenv("ARES_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("GOOGLE_API_KEY", "")
+	settingsDir := t.TempDir()
+	env := map[string]string{
+		"ARES_LANG":      "en",
+		"ARES_PROVIDER":  "openai",
+		"ARES_BASE_URL":  "https://generativelanguage.googleapis.com/v1beta/openai",
+		"ARES_MODEL":     "gemini-2.5-flash",
+		"GEMINI_API_KEY": "gemini-first-secret-123",
+		"GOOGLE_API_KEY": "google-second-secret-456",
+	}
+	rt, err := New(keyEnvTestOptions(t, settingsDir, env))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer rt.Close()
+	if rt.Config.APIKey != "gemini-first-secret-123" {
+		t.Errorf("Config.APIKey = %q, want GEMINI_API_KEY (первый в KeyEnvList)", rt.Config.APIKey)
+	}
+}
+
 func dbSettingsValue(t *testing.T, settingsDir, key string) (string, bool) {
 	t.Helper()
 	db, err := settings.Open(config.SettingsDBPath(settingsDir))

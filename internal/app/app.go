@@ -173,7 +173,7 @@ func providerKeyID(list []providers.Provider, api, baseURL string) string {
 
 // HasProviderAPIKey сообщает, есть ли действующий API-ключ для cfg: явный cfg.APIKey,
 // сохранённый ключ провайдера в ares.db (файл только читается, не создаётся) или
-// непустая env-переменная KeyEnv совпавшего пресета.
+// непустая env-переменная KeyEnv/KeyEnvs совпавшего пресета.
 func HasProviderAPIKey(cfg *config.Config, env map[string]string, settingsDir string) bool {
 	if cfg == nil {
 		return false
@@ -199,16 +199,18 @@ func HasProviderAPIKey(cfg *config.Config, env map[string]string, settingsDir st
 		}
 		store.close()
 	}
-	if p, ok := providers.MatchIn(list, cfg.Provider, cfg.BaseURL); ok && p.KeyEnv != "" {
-		if strings.TrimSpace(env[p.KeyEnv]) != "" {
-			return true
+	if p, ok := providers.MatchIn(list, cfg.Provider, cfg.BaseURL); ok {
+		for _, name := range p.KeyEnvList() {
+			if strings.TrimSpace(env[name]) != "" {
+				return true
+			}
 		}
 	}
 	return false
 }
 
 // providerKeyResolver разрешает API-ключи: явный env-ключ > сохранённый именованный ключ
-// провайдера (совпавший пресет или "custom") > env-переменная KeyEnv совпавшего пресета.
+// провайдера (совпавший пресет или "custom") > env-переменная KeyEnv/KeyEnvs совпавшего пресета.
 type providerKeyResolver struct {
 	list           []providers.Provider
 	store          *providerKeyStore
@@ -247,10 +249,13 @@ func (pr *providerKeyResolver) applyConfigKey(cfg *config.Config, env map[string
 		security.RegisterSecret(secret)
 		return nil
 	}
-	if p, ok := providers.MatchIn(pr.list, cfg.Provider, cfg.BaseURL); ok && p.KeyEnv != "" {
-		if key := strings.TrimSpace(env[p.KeyEnv]); key != "" {
-			cfg.APIKey = key
-			security.RegisterSecret(key)
+	if p, ok := providers.MatchIn(pr.list, cfg.Provider, cfg.BaseURL); ok {
+		for _, name := range p.KeyEnvList() {
+			if key := strings.TrimSpace(env[name]); key != "" {
+				cfg.APIKey = key
+				security.RegisterSecret(key)
+				break
+			}
 		}
 	}
 	return nil
@@ -309,10 +314,13 @@ func (pr *providerKeyResolver) applyRoleKeys(cfg *config.Config, rolesCfg *roles
 			security.RegisterSecret(secret)
 			continue
 		}
-		if p, ok := providers.MatchIn(pr.list, rc.Provider, rc.BaseURL); ok && p.KeyEnv != "" {
-			if key := strings.TrimSpace(env[p.KeyEnv]); key != "" {
-				rc.APIKey = key
-				security.RegisterSecret(key)
+		if p, ok := providers.MatchIn(pr.list, rc.Provider, rc.BaseURL); ok {
+			for _, name := range p.KeyEnvList() {
+				if key := strings.TrimSpace(env[name]); key != "" {
+					rc.APIKey = key
+					security.RegisterSecret(key)
+					break
+				}
 			}
 		}
 	}
@@ -932,6 +940,10 @@ func (r *Runtime) ContextWindowFor(roleName, sessionID string) (int, bool) {
 
 // NewAgentSystem создаёт AgentSystem с колбэком событий для данного интерфейса.
 func (r *Runtime) NewAgentSystem(onEvent func(agent.AgentEvent)) (*agent.AgentSystem, error) {
+	list, err := providers.Load(r.SettingsDir)
+	if err != nil {
+		list = providers.Presets()
+	}
 	return agent.NewAgentSystem(agent.AgentSystemOptions{
 		Config:              &r.Config,
 		Ctx:                 r.Tctx,
@@ -946,6 +958,8 @@ func (r *Runtime) NewAgentSystem(onEvent func(agent.AgentEvent)) (*agent.AgentSy
 		ContextWindowLookup: r.contextWindowLookup,
 		// Окно без опроса провайдера: явный ARES_CONTEXT_WINDOW или справочник моделей.
 		ContextWindowFallback: r.contextWindowFallback,
+		// Рантайм-настройки провайдеров/моделей (headers, max_tokens, кэш, цены).
+		Providers: list,
 	})
 }
 

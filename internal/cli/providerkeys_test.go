@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"ares/internal/config"
+	"ares/internal/providers"
 	"ares/internal/settings"
 )
 
@@ -16,8 +17,14 @@ func TestDoctorHasAPIKeyStoredEnvAndNone(t *testing.T) {
 	t.Chdir(root)
 	t.Setenv("ARES_LANG", "en")
 	t.Setenv("ARES_DATA_DIR", filepath.Join(t.TempDir(), "data"))
-	for _, k := range []string{"AI_API_KEY", "ARES_API_KEY", "OPENCODE_API_KEY", "ARES_MODEL"} {
+	for _, k := range []string{"AI_API_KEY", "ARES_API_KEY", "ARES_MODEL"} {
 		t.Setenv(k, "")
+	}
+	// Изоляция от машины: стандартные env-ключи всех пресетов (KeyEnv/KeyEnvs).
+	for _, p := range providers.Presets() {
+		for _, name := range p.KeyEnvList() {
+			t.Setenv(name, "")
+		}
 	}
 	t.Setenv("ARES_PROVIDER", "openai")
 	t.Setenv("ARES_BASE_URL", "https://api.deepseek.com")

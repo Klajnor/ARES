@@ -624,12 +624,17 @@ func (s *Server) settingsResponse(snap runtimeSnapshot) map[string]any {
 			models = append(models, map[string]string{"id": m.ID, "desc": m.Desc})
 		}
 		hasKey := p.APIKey != ""
-		if !hasKey && p.KeyEnv != "" {
-			v := s.rt.Env[p.KeyEnv]
-			if strings.TrimSpace(v) == "" {
-				v = os.Getenv(p.KeyEnv)
+		if !hasKey {
+			for _, name := range p.KeyEnvList() {
+				v := s.rt.Env[name]
+				if strings.TrimSpace(v) == "" {
+					v = os.Getenv(name)
+				}
+				if strings.TrimSpace(v) != "" {
+					hasKey = true
+					break
+				}
 			}
-			hasKey = strings.TrimSpace(v) != ""
 		}
 		if !hasKey && keyDB != nil {
 			if has, err := keyDB.HasProviderKeys(p.ID); err == nil && has {

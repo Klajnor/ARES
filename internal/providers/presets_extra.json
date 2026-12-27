@@ -1,0 +1,2652 @@
+{
+  "presets": [
+    {
+      "id": "cerebras",
+      "name": "Cerebras",
+      "api": "openai",
+      "baseUrl": "https://api.cerebras.ai/v1",
+      "defaultModel": "inkling-2-small",
+      "needsKey": true,
+      "keyEnv": "CEREBRAS_API_KEY",
+      "keyHint": "https://inference-docs.cerebras.ai/models/overview",
+      "models": [
+        {
+          "id": "inkling-2-small",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 40960,
+          "cost": {
+            "input": 0.19,
+            "output": 1.5,
+            "cacheRead": 0.19
+          }
+        },
+        {
+          "id": "qwen-3.8-27b",
+          "desc": "reasoning",
+          "context": 131072,
+          "maxTokens": 40960,
+          "cost": {
+            "input": 0.99,
+            "output": 1.49,
+            "cacheRead": 0.99
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high",
+            "max": "high"
+          }
+        },
+        {
+          "id": "gpt-oss-120b",
+          "desc": "reasoning",
+          "context": 131072,
+          "maxTokens": 40960,
+          "cost": {
+            "input": 0.35,
+            "output": 0.75,
+            "cacheRead": 0.35
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high",
+            "max": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "together",
+      "name": "Together AI",
+      "api": "openai",
+      "baseUrl": "https://api.together.ai/v1",
+      "defaultModel": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "needsKey": true,
+      "keyEnv": "TOGETHER_API_KEY",
+      "disableReasoningEffort": true,
+      "keyHint": "https://docs.together.ai/docs/serverless-models",
+      "models": [
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.24,
+            "output": 0.96,
+            "cacheRead": 0.0048
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214-fast",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.48,
+            "output": 1.92,
+            "cacheRead": 0.0096
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214-spot",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.06,
+            "output": 0.24,
+            "cacheRead": 0.0012
+          }
+        },
+        {
+          "id": "stepfun-ai/Step-5",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 65536,
+          "cost": {
+            "input": 1,
+            "output": 2.7,
+            "cacheRead": 0.1
+          }
+        },
+        {
+          "id": "thinkingmachines/Inkling-2-Small",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.3,
+            "output": 1,
+            "cacheRead": 0.03
+          }
+        },
+        {
+          "id": "ricursive-ai/Ripple-65B-Preview",
+          "desc": "reasoning",
+          "context": 131072,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.2,
+            "output": 0.6,
+            "cacheRead": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "fireworks",
+      "name": "Fireworks AI",
+      "api": "openai",
+      "baseUrl": "https://api.fireworks.ai/inference/v1/",
+      "defaultModel": "accounts/fireworks/models/hy4p1-flash",
+      "needsKey": true,
+      "keyEnv": "FIREWORKS_API_KEY",
+      "keyHint": "https://fireworks.ai/docs/",
+      "models": [
+        {
+          "id": "accounts/fireworks/models/hy4p1-flash",
+          "desc": "reasoning",
+          "context": 524283,
+          "maxTokens": 65536,
+          "cost": {
+            "input": 0.07,
+            "output": 0.281,
+            "cacheRead": 0.003
+          },
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high",
+            "max": "high"
+          }
+        },
+        {
+          "id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.15,
+            "output": 0.6,
+            "cacheRead": 0.003
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.075,
+            "output": 0.6
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-flex-spot",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.0375,
+            "output": 0.3
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-spot",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.075,
+            "output": 0.3,
+            "cacheRead": 0.0015
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.375,
+            "output": 1.5,
+            "cacheRead": 0.0075
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "huggingface",
+      "name": "Hugging Face",
+      "api": "openai",
+      "baseUrl": "https://router.huggingface.co/v1",
+      "defaultModel": "tencent/Hy4.1-flash",
+      "needsKey": true,
+      "keyEnv": "HF_TOKEN",
+      "keyHint": "https://huggingface.co/docs/inference-providers",
+      "models": [
+        {
+          "id": "tencent/Hy4.1-flash",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 65536,
+          "cost": {
+            "input": 0.056,
+            "output": 0.2248,
+            "cacheRead": 0.0024
+          },
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high",
+            "max": "high"
+          }
+        },
+        {
+          "id": "meta-models/Muse-Glimmer-1.5-30B",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 0.29,
+            "output": 1.2,
+            "cacheRead": 0.039
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "PrimeIntellect/INTELLECT-4",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.1,
+            "output": 0.4,
+            "cacheRead": 0.01
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "mistralai/NemoChonk-Flash-422B-A24B-Preview",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.105,
+            "output": 0.3,
+            "cacheRead": 0.0125
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.0525,
+            "output": 0.15,
+            "cacheRead": 0.00625
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.02,
+            "output": 0.1,
+            "cacheRead": 0.018
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "nvidia",
+      "name": "Nvidia",
+      "api": "openai",
+      "baseUrl": "https://integrate.api.nvidia.com/v1",
+      "defaultModel": "qwen/qwen4-35b-a3b",
+      "needsKey": true,
+      "keyEnv": "NVIDIA_API_KEY",
+      "disableReasoningEffort": true,
+      "keyHint": "https://docs.api.nvidia.com/nim/",
+      "models": [
+        {
+          "id": "qwen/qwen4-35b-a3b",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576
+        },
+        {
+          "id": "thinkingmachines/inkling-2-mini",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 65536
+        },
+        {
+          "id": "thinkingmachines/inkling-2-small",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 131072
+        },
+        {
+          "id": "moonshotai/kimi-k3.1-pro",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 65536
+        },
+        {
+          "id": "nvidia/nemotron-3.5-bolt-e4b",
+          "desc": "reasoning",
+          "context": 65536,
+          "maxTokens": 65536
+        },
+        {
+          "id": "minimaxai/minimax-m3.1-flash",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 262144
+        }
+      ]
+    },
+    {
+      "id": "baseten",
+      "name": "Baseten",
+      "api": "openai",
+      "baseUrl": "https://inference.baseten.co/v1",
+      "defaultModel": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "needsKey": true,
+      "keyEnv": "BASETEN_API_KEY",
+      "keyHint": "https://docs.baseten.co/inference/model-apis/overview",
+      "models": [
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.25,
+            "output": 1,
+            "cacheRead": 0.005
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.5,
+            "output": 2,
+            "cacheRead": 0.01
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "zai-org/GLM-5.4",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 1.4,
+            "output": 4.4,
+            "cacheRead": 0.18
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "moonshotai/Kimi-K3.1-Pro",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 2,
+            "output": 10,
+            "cacheRead": 0.2
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.3,
+            "output": 1.2,
+            "cacheRead": 0.007
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017-Fast",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.6,
+            "output": 2.4,
+            "cacheRead": 0.014
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "deepinfra",
+      "name": "Deep Infra",
+      "api": "openai",
+      "baseUrl": "https://api.deepinfra.com/v1/openai",
+      "defaultModel": "inclusionAI/Ling-3.3-flash",
+      "needsKey": true,
+      "keyEnv": "DEEPINFRA_API_KEY",
+      "keyHint": "https://deepinfra.com/models",
+      "models": [
+        {
+          "id": "inclusionAI/Ling-3.3-flash",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.3,
+            "output": 0.9,
+            "cacheRead": 0.06
+          }
+        },
+        {
+          "id": "tencent/Hy4.1-flash",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 65536,
+          "cost": {
+            "input": 0.056,
+            "output": 0.2248,
+            "cacheRead": 0.0024
+          },
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high",
+            "max": "high"
+          }
+        },
+        {
+          "id": "meta-models/Muse-Glimmer-1.5-30B",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 0.3,
+            "output": 1.2,
+            "cacheRead": 0.04
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.098,
+            "output": 0.294,
+            "cacheRead": 0.00294
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "Qwen/Qwen4-35B-A3B",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.06,
+            "output": 0.36,
+            "cacheRead": 0.003
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "zai-org/GLM-5.4",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 1.19,
+            "output": 3.74,
+            "cacheRead": 0.221
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "siliconflow",
+      "name": "SiliconFlow",
+      "api": "openai",
+      "baseUrl": "https://api.siliconflow.com/v1",
+      "defaultModel": "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp",
+      "needsKey": true,
+      "keyEnv": "SILICONFLOW_API_KEY",
+      "keyHint": "https://cloud.siliconflow.com/models",
+      "models": [
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.44,
+            "output": 1.32,
+            "cacheRead": 0.028
+          }
+        },
+        {
+          "id": "zai-org/GLM-5.3-Flash",
+          "desc": "reasoning",
+          "context": 1049000,
+          "maxTokens": 262000,
+          "cost": {
+            "input": 0.15,
+            "output": 0.5,
+            "cacheRead": 0.03
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Pro-0813",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 1.32,
+            "output": 3.96,
+            "cacheRead": 0.044
+          }
+        },
+        {
+          "id": "zai-org/GLM-5.3",
+          "desc": "reasoning",
+          "context": 1049000,
+          "maxTokens": 262000,
+          "cost": {
+            "input": 1.4,
+            "output": 4.4,
+            "cacheRead": 0.26
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "Qwen/Qwen3.8-2.4T-A95B",
+          "desc": "reasoning",
+          "context": 1049000,
+          "maxTokens": 131000,
+          "cost": {
+            "input": 2,
+            "output": 6,
+            "cacheRead": 0.25
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Flash-0731",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.22,
+            "output": 0.66,
+            "cacheRead": 0.014
+          }
+        }
+      ]
+    },
+    {
+      "id": "siliconflow-cn",
+      "name": "SiliconFlow (China)",
+      "api": "openai",
+      "baseUrl": "https://api.siliconflow.cn/v1",
+      "defaultModel": "deepseek-ai/DeepSeek-V4.1-Flash",
+      "needsKey": true,
+      "keyEnv": "SILICONFLOW_CN_API_KEY",
+      "keyHint": "https://cloud.siliconflow.com/models",
+      "models": [
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "zai-org/GLM-5.3-Flash",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.11994783,
+            "output": 0.41981742,
+            "cacheRead": 0.034485
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "Qwen/Qwen3.8-27B",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.44980438,
+            "output": 1.79921752
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "high": "medium",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "zai-org/GLM-5.3",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 1.19947835,
+            "output": 4.19817421,
+            "cacheRead": 0.29986959
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "meituan-longcat/LongCat-2.0",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.74967397,
+            "output": 2.99869587,
+            "cacheRead": 0.01499348
+          }
+        },
+        {
+          "id": "zai-org/GLM-5.2",
+          "desc": "reasoning",
+          "context": 1049000,
+          "maxTokens": 262000,
+          "cost": {
+            "input": 1.19557982,
+            "output": 4.18452938,
+            "cacheRead": 0.29889496
+          },
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "alibaba",
+      "name": "Alibaba",
+      "api": "openai",
+      "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+      "defaultModel": "deepseek-v4.1-flash-1214",
+      "needsKey": true,
+      "keyEnv": "DASHSCOPE_API_KEY",
+      "keyHint": "https://www.alibabacloud.com/help/en/model-studio/models",
+      "models": [
+        {
+          "id": "deepseek-v4.1-flash-1214",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 393216,
+          "cost": {
+            "input": 0.3,
+            "output": 1.2,
+            "cacheRead": 0.006
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen4-35b-a3b",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.06,
+            "output": 0.36,
+            "cacheRead": 0.003,
+            "cacheWrite": 0.075
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "glm-5.4",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 1.4,
+            "output": 4.4,
+            "cacheRead": 0.28
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen4-max",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 1.413,
+            "output": 4.24,
+            "cacheRead": 0.071,
+            "cacheWrite": 1.767
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "kimi-k3.1-pro",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 1.837,
+            "output": 9.611,
+            "cacheRead": 0.184,
+            "cacheWrite": 1.837
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "kimi-k3.1-pro-prime",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 4,
+            "output": 20,
+            "cacheRead": 0.2
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "alibaba-cn",
+      "name": "Alibaba (China)",
+      "api": "openai",
+      "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "defaultModel": "deepseek-v4.1-flash",
+      "needsKey": true,
+      "keyEnv": "DASHSCOPE_API_KEY",
+      "keyHint": "https://www.alibabacloud.com/help/en/model-studio/models",
+      "models": [
+        {
+          "id": "deepseek-v4.1-flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 393216,
+          "cost": {
+            "input": 0.29754,
+            "output": 1.19015,
+            "cacheRead": 0.005951
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4.1-flash-1214",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 393216,
+          "cost": {
+            "input": 0.298429,
+            "output": 1.193717,
+            "cacheRead": 0.005969
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "vanchin/deepseek-v4.1-flash-1214",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 393216,
+          "cost": {
+            "input": 0.299373,
+            "output": 1.197492,
+            "cacheRead": 0.005987
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen4-35b-a3b",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.059939,
+            "output": 0.359633,
+            "cacheRead": 0.002997,
+            "cacheWrite": 0.074923
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "MiniMax/MiniMax-M4",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.748432,
+            "output": 2.99373,
+            "cacheRead": 0.044906
+          },
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "stepfun/step-5",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 65536,
+          "cost": {
+            "input": 1.047805,
+            "output": 2.99373,
+            "cacheRead": 0.104781
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high",
+            "max": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "zai",
+      "name": "Z.AI",
+      "api": "openai",
+      "baseUrl": "https://api.z.ai/api/paas/v4",
+      "defaultModel": "glm-5.4",
+      "needsKey": true,
+      "keyEnv": "ZHIPU_API_KEY",
+      "keyEnvs": [
+        "ZAI_API_KEY"
+      ],
+      "disableReasoningEffort": true,
+      "keyHint": "https://docs.z.ai/guides/overview/pricing",
+      "models": [
+        {
+          "id": "glm-5.4",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 1.4,
+            "output": 4.4,
+            "cacheRead": 0.26
+          }
+        },
+        {
+          "id": "glm-5.3-flashx-legal",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.37,
+            "output": 1.25,
+            "cacheRead": 0.075
+          }
+        },
+        {
+          "id": "glm-5.3-flashx",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.37,
+            "output": 1.25,
+            "cacheRead": 0.075
+          }
+        },
+        {
+          "id": "glm-5.3-flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.15,
+            "output": 0.5,
+            "cacheRead": 0.03
+          }
+        },
+        {
+          "id": "glm-5.3",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 1.4,
+            "output": 4.4,
+            "cacheRead": 0.26
+          }
+        },
+        {
+          "id": "glm-5.2",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 1.4,
+            "output": 4.4,
+            "cacheRead": 0.26
+          }
+        }
+      ]
+    },
+    {
+      "id": "zai-coding-plan",
+      "name": "Z.AI Coding Plan",
+      "api": "openai",
+      "baseUrl": "https://api.z.ai/api/coding/paas/v4",
+      "defaultModel": "glm-5.4",
+      "needsKey": true,
+      "keyEnv": "ZHIPU_API_KEY",
+      "keyEnvs": [
+        "ZAI_API_KEY"
+      ],
+      "disableReasoningEffort": true,
+      "keyHint": "https://docs.z.ai/devpack/overview",
+      "models": [
+        {
+          "id": "glm-5.4",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072
+        },
+        {
+          "id": "glm-5.3-flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072
+        },
+        {
+          "id": "glm-5.3",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072
+        }
+      ]
+    },
+    {
+      "id": "zhipuai",
+      "name": "Zhipu AI",
+      "api": "openai",
+      "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
+      "defaultModel": "glm-5.4",
+      "needsKey": true,
+      "keyEnv": "ZHIPU_API_KEY",
+      "disableReasoningEffort": true,
+      "keyHint": "https://docs.bigmodel.cn/cn/guide/start/pricing",
+      "models": [
+        {
+          "id": "glm-5.4",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 1.19516,
+            "output": 4.18306,
+            "cacheRead": 0.29879
+          }
+        },
+        {
+          "id": "glm-5.3-flashx-legal",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.29943,
+            "output": 1.04801,
+            "cacheRead": 0.08534
+          }
+        },
+        {
+          "id": "glm-5.3-flashx",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.29879,
+            "output": 1.04577,
+            "cacheRead": 0.08516
+          }
+        },
+        {
+          "id": "glm-5.3-flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.11952,
+            "output": 0.41831,
+            "cacheRead": 0.03436
+          }
+        },
+        {
+          "id": "glm-5.3",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 1.19516,
+            "output": 4.18306,
+            "cacheRead": 0.29879
+          }
+        },
+        {
+          "id": "glm-5.2",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 1.19516,
+            "output": 4.18306,
+            "cacheRead": 0.29879
+          }
+        }
+      ]
+    },
+    {
+      "id": "moonshotai",
+      "name": "Moonshot AI",
+      "api": "openai",
+      "baseUrl": "https://api.moonshot.ai/v1",
+      "defaultModel": "kimi-k3.1-pro",
+      "needsKey": true,
+      "keyEnv": "MOONSHOT_API_KEY",
+      "disableReasoningEffort": true,
+      "keyHint": "https://platform.kimi.ai/docs/api/chat",
+      "models": [
+        {
+          "id": "kimi-k3.1-pro",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 2,
+            "output": 10,
+            "cacheRead": 0.2,
+            "cacheWrite": 2
+          }
+        },
+        {
+          "id": "kimi-k3.1-pro-highspeed",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 4,
+            "output": 20,
+            "cacheRead": 0.2,
+            "cacheWrite": 4
+          }
+        },
+        {
+          "id": "kimi-k3",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 3,
+            "output": 15,
+            "cacheRead": 0.3,
+            "cacheWrite": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "moonshotai-cn",
+      "name": "Moonshot AI (China)",
+      "api": "openai",
+      "baseUrl": "https://api.moonshot.cn/v1",
+      "defaultModel": "kimi-k3.1-pro",
+      "needsKey": true,
+      "keyEnv": "MOONSHOT_API_KEY",
+      "disableReasoningEffort": true,
+      "keyHint": "https://platform.kimi.com/docs/api/chat",
+      "models": [
+        {
+          "id": "kimi-k3.1-pro",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 1.9437,
+            "output": 10.1671,
+            "cacheRead": 0.1944,
+            "cacheWrite": 1.9437
+          }
+        },
+        {
+          "id": "kimi-k3.1-pro-highspeed",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 3.8874,
+            "output": 20.3342,
+            "cacheRead": 0.1944,
+            "cacheWrite": 3.8874
+          }
+        },
+        {
+          "id": "kimi-k3",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 2.9879,
+            "output": 14.9395,
+            "cacheRead": 0.2988,
+            "cacheWrite": 2.9879
+          }
+        }
+      ]
+    },
+    {
+      "id": "kimi-code",
+      "name": "Kimi For Coding (kimi.ai)",
+      "api": "openai",
+      "baseUrl": "https://api.kimi.ai/coding/v1",
+      "defaultModel": "k3.2-flash",
+      "needsKey": true,
+      "keyEnv": "KIMI_API_KEY",
+      "keyHint": "https://www.kimi.com/code/docs/en/kimi-code/models.html",
+      "models": [
+        {
+          "id": "k3.2-flash",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "k3.1-pro",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "k3.1-pro-highspeed",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "kimi-for-coding",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 32768,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "kimi-for-coding-highspeed",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 32768
+        }
+      ]
+    },
+    {
+      "id": "minimax",
+      "name": "MiniMax (minimax.io)",
+      "api": "anthropic",
+      "baseUrl": "https://api.minimax.io/anthropic/v1",
+      "defaultModel": "DeepSeek-Flash",
+      "needsKey": true,
+      "keyEnv": "MINIMAX_API_KEY",
+      "bearerAuth": true,
+      "keyHint": "https://platform.minimax.io/docs/guides/quickstart",
+      "models": [
+        {
+          "id": "DeepSeek-Flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 393216,
+          "cost": {
+            "input": 0.15,
+            "output": 0.6,
+            "cacheRead": 0.003
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "MiniMax-M4-Highspeed",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 1.6,
+            "output": 6.2,
+            "cacheRead": 0.1
+          },
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "MiniMax-M4",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.8,
+            "output": 3.1,
+            "cacheRead": 0.05
+          },
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "MiniMax-M3.1-Flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 524288,
+          "cost": {
+            "input": 0.15,
+            "output": 0.6,
+            "cacheRead": 0.015
+          },
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "MiniMax-M3",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 524288,
+          "cost": {
+            "input": 0.3,
+            "output": 1.2,
+            "cacheRead": 0.06
+          }
+        }
+      ]
+    },
+    {
+      "id": "minimax-cn",
+      "name": "MiniMax (minimax.cn)",
+      "api": "anthropic",
+      "baseUrl": "https://api.minimax.cn/anthropic/v1",
+      "defaultModel": "DeepSeek-Flash",
+      "needsKey": true,
+      "keyEnv": "MINIMAX_API_KEY",
+      "keyEnvs": [
+        "MINIMAX_CN_API_KEY"
+      ],
+      "bearerAuth": true,
+      "keyHint": "https://platform.minimax.cn/docs/guides/quickstart-preparation",
+      "models": [
+        {
+          "id": "DeepSeek-Flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 393216,
+          "cost": {
+            "input": 0.1498,
+            "output": 0.5993,
+            "cacheRead": 0.003
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "MiniMax-M4-Highspeed",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 1.4981,
+            "output": 5.9925,
+            "cacheRead": 0.0899
+          },
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "MiniMax-M4",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.7491,
+            "output": 2.9963,
+            "cacheRead": 0.0449
+          },
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "MiniMax-M3.1-Flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 524288,
+          "cost": {
+            "input": 0.1494,
+            "output": 0.5976,
+            "cacheRead": 0.0149
+          },
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "MiniMax-M3",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 524288,
+          "cost": {
+            "input": 0.3137,
+            "output": 1.2549,
+            "cacheRead": 0.0627
+          }
+        }
+      ]
+    },
+    {
+      "id": "minimax-coding-plan",
+      "name": "MiniMax Token Plan (minimax.io)",
+      "api": "anthropic",
+      "baseUrl": "https://api.minimax.io/anthropic/v1",
+      "defaultModel": "DeepSeek-Flash",
+      "needsKey": true,
+      "keyEnv": "MINIMAX_API_KEY",
+      "bearerAuth": true,
+      "keyHint": "https://platform.minimax.io/docs/m-plan/intro",
+      "models": [
+        {
+          "id": "DeepSeek-Flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 393216,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "MiniMax-M4",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "MiniMax-M3.1-Flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 524288,
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        }
+      ]
+    },
+    {
+      "id": "stepfun",
+      "name": "StepFun (China)",
+      "api": "openai",
+      "baseUrl": "https://api.stepfun.com/v1",
+      "defaultModel": "stepaudio-3-chat",
+      "needsKey": true,
+      "keyEnv": "STEPFUN_API_KEY",
+      "keyHint": "https://platform.stepfun.com/docs/zh/overview/concept",
+      "models": [
+        {
+          "id": "stepaudio-3-chat",
+          "cost": {
+            "input": 0.4022,
+            "output": 3.2772,
+            "cacheRead": 0.10427
+          },
+          "noReasoningEffort": true
+        },
+        {
+          "id": "step-5",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 65536,
+          "cost": {
+            "input": 1.05043,
+            "output": 3.00124,
+            "cacheRead": 0.10504
+          },
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "step-5-preview",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 65536,
+          "cost": {
+            "input": 1.04613,
+            "output": 2.98895,
+            "cacheRead": 0.10461
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high",
+            "max": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4.1-flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "cost": {
+            "input": 0.14898,
+            "output": 0.59591,
+            "cacheRead": 0.0029796
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "step-3.7-flash",
+          "desc": "reasoning",
+          "context": 256000,
+          "maxTokens": 256000,
+          "cost": {
+            "input": 0.20175,
+            "output": 1.21052,
+            "cacheRead": 0.04035
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high",
+            "max": "high"
+          }
+        },
+        {
+          "id": "step-3.5-flash-2603",
+          "desc": "reasoning",
+          "context": 256000,
+          "maxTokens": 256000,
+          "cost": {
+            "input": 0.10461,
+            "output": 0.31384,
+            "cacheRead": 0.02092
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high",
+            "max": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "chutes",
+      "name": "Chutes",
+      "api": "openai",
+      "baseUrl": "https://llm.chutes.ai/v1",
+      "defaultModel": "tencent/Hy4.1-Flash-TEE",
+      "needsKey": true,
+      "keyEnv": "CHUTES_API_KEY",
+      "maxTokensField": "max_tokens",
+      "keyHint": "https://llm.chutes.ai/v1/models",
+      "models": [
+        {
+          "id": "tencent/Hy4.1-Flash-TEE",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 65536,
+          "cost": {
+            "input": 0.6,
+            "output": 2.4,
+            "cacheRead": 0.06
+          },
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high",
+            "max": "high"
+          }
+        },
+        {
+          "id": "meta/Muse-Glimmer-1.5-30B-TEE",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 65536,
+          "cost": {
+            "input": 0.3,
+            "output": 1.2,
+            "cacheRead": 0.039
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "sn120/SN120-I-9B-TEE",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 262144,
+          "cost": {
+            "input": 0.0306,
+            "output": 0.1223,
+            "cacheRead": 0.00306
+          }
+        },
+        {
+          "id": "dealignai/DeepSeek-V4.1-Flash-1214-UNCENSORED-TEE",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 393216,
+          "cost": {
+            "input": 0.55,
+            "output": 1.4,
+            "cacheRead": 0.077
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 393216,
+          "cost": {
+            "input": 0.2,
+            "output": 0.8,
+            "cacheRead": 0.005
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 393216,
+          "cost": {
+            "input": 0.65,
+            "output": 3.35,
+            "cacheRead": 0.0065
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "requesty",
+      "name": "Requesty",
+      "api": "openai",
+      "baseUrl": "https://router.requesty.ai/v1",
+      "defaultModel": "claude-opus-5-6",
+      "needsKey": true,
+      "keyEnv": "REQUESTY_API_KEY",
+      "keyHint": "https://requesty.ai/solution/llm-routing/models",
+      "models": [
+        {
+          "id": "claude-opus-5-6",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 128000,
+          "cost": {
+            "input": 4,
+            "output": 20,
+            "cacheRead": 0.2,
+            "cacheWrite": 5
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "claude-opus-5-6@eu",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 128000,
+          "cost": {
+            "input": 4.4,
+            "output": 22,
+            "cacheRead": 0.22,
+            "cacheWrite": 5.5
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "claude-sonnet-5-6",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 128000,
+          "cost": {
+            "input": 2,
+            "output": 10,
+            "cacheRead": 0.1,
+            "cacheWrite": 2.5
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "claude-sonnet-5-6@eu",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 128000,
+          "cost": {
+            "input": 2.2,
+            "output": 11,
+            "cacheRead": 0.11,
+            "cacheWrite": 2.75
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4.1-flash-1214",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 64000,
+          "cost": {
+            "input": 0.33,
+            "output": 1.32,
+            "cacheRead": 0.066
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4.1-flash-1214@eu",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 64000,
+          "cost": {
+            "input": 0.33,
+            "output": 1.32,
+            "cacheRead": 0.066
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vercel-gateway",
+      "name": "Vercel AI Gateway",
+      "api": "anthropic",
+      "baseUrl": "https://ai-gateway.vercel.sh",
+      "defaultModel": "tencent/hy4.1-flash",
+      "needsKey": true,
+      "keyEnv": "AI_GATEWAY_API_KEY",
+      "keyHint": "https://github.com/vercel/ai/tree/5eb85cc45a259553501f535b8ac79a77d0e79223/packages/gateway",
+      "models": [
+        {
+          "id": "tencent/hy4.1-flash",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 131072,
+          "cost": {
+            "input": 0.056,
+            "output": 0.2248,
+            "cacheRead": 0.0024
+          },
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high",
+            "max": "high"
+          }
+        },
+        {
+          "id": "moonshotai/kimi-k3.2-flash",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "cost": {
+            "input": 0.3,
+            "output": 1.2,
+            "cacheRead": 0.006,
+            "cacheWrite": 0.3
+          },
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "anthropic/claude-opus-5.6",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 128000,
+          "cost": {
+            "input": 4,
+            "output": 20,
+            "cacheRead": 0.2,
+            "cacheWrite": 5
+          },
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "anthropic/claude-sonnet-5.6",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 128000,
+          "cost": {
+            "input": 2,
+            "output": 10,
+            "cacheRead": 0.1,
+            "cacheWrite": 2.5
+          },
+          "thinkingLevelMap": {
+            "minimal": "low"
+          }
+        },
+        {
+          "id": "subquadratic/subq-savant-1.5",
+          "desc": "reasoning",
+          "context": 4194304,
+          "maxTokens": 4194304,
+          "cost": {
+            "input": 0.05,
+            "output": 0.25,
+            "cacheRead": 0.005
+          },
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "google/gemini-helium",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 65536,
+          "cost": {
+            "input": 1.5,
+            "output": 7.5,
+            "cacheRead": 0.075
+          },
+          "thinkingLevelMap": {
+            "max": "xhigh"
+          }
+        }
+      ]
+    }
+  ],
+  "existingModelAdditions": {
+    "deepseek": [
+      {
+        "id": "deepseek-flash",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 393216,
+        "cost": {
+          "input": 0.15,
+          "output": 0.6,
+          "cacheRead": 0.003
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "medium": "low",
+          "xhigh": "high"
+        }
+      },
+      {
+        "id": "deepseek-v4-pro",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 393216,
+        "cost": {
+          "input": 0.66,
+          "output": 1.98,
+          "cacheRead": 0.022
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "medium": "low",
+          "xhigh": "high"
+        }
+      }
+    ],
+    "openai": [
+      {
+        "id": "gpt-6.1-terra-healthcare",
+        "desc": "reasoning",
+        "context": 1050000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 1,
+          "output": 5,
+          "cacheRead": 0.05,
+          "cacheWrite": 1.25
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "gpt-6.3-astra",
+        "desc": "reasoning",
+        "context": 1050000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 8,
+          "output": 40,
+          "cacheRead": 0.4,
+          "cacheWrite": 10
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "gpt-6.3-astra-healthcare",
+        "desc": "reasoning",
+        "context": 1050000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 8,
+          "output": 40,
+          "cacheRead": 0.4,
+          "cacheWrite": 10
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "gpt-6-luna-healthcare",
+        "desc": "reasoning",
+        "context": 1050000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 0.1,
+          "output": 0.5,
+          "cacheRead": 0.01,
+          "cacheWrite": 0.125
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "gpt-6.1-sol-healthcare",
+        "desc": "reasoning",
+        "context": 1050000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 2,
+          "output": 10,
+          "cacheRead": 0.1
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "gpt-6.2-astra-healthcare",
+        "desc": "reasoning",
+        "context": 1050000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 8,
+          "output": 40,
+          "cacheRead": 0.4,
+          "cacheWrite": 10
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      }
+    ],
+    "anthropic": [
+      {
+        "id": "claude-opus-5-6",
+        "desc": "reasoning",
+        "context": 1000000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 4,
+          "output": 20,
+          "cacheRead": 0.2,
+          "cacheWrite": 5
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "claude-sonnet-5-6",
+        "desc": "reasoning",
+        "context": 1000000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 2,
+          "output": 10,
+          "cacheRead": 0.1,
+          "cacheWrite": 2.5
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "claude-fable-5-2",
+        "desc": "reasoning",
+        "context": 1000000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 8,
+          "output": 40,
+          "cacheRead": 0.2,
+          "cacheWrite": 10
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "claude-haiku-5-5",
+        "desc": "reasoning",
+        "context": 1000000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 0.1,
+          "output": 0.5,
+          "cacheRead": 0.01,
+          "cacheWrite": 0.125
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "claude-sonnet-5-5",
+        "desc": "reasoning",
+        "context": 1000000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 2,
+          "output": 10,
+          "cacheRead": 0.1,
+          "cacheWrite": 2.5
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "claude-opus-5-5",
+        "desc": "reasoning",
+        "context": 1000000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 4,
+          "output": 20,
+          "cacheRead": 0.2,
+          "cacheWrite": 5
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      }
+    ],
+    "openrouter": [
+      {
+        "id": "tencent/hy4.1-flash",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 65536,
+        "cost": {
+          "input": 0.035,
+          "output": 0.1405,
+          "cacheRead": 0.0015
+        },
+        "thinkingLevelMap": {
+          "minimal": "high",
+          "low": "high",
+          "medium": "high",
+          "xhigh": "high",
+          "max": "high"
+        }
+      },
+      {
+        "id": "tencent/hy4.1-flash:tee",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 65536,
+        "cost": {
+          "input": 0.6,
+          "output": 2.4,
+          "cacheRead": 0.06
+        },
+        "thinkingLevelMap": {
+          "minimal": "high",
+          "low": "high",
+          "medium": "high",
+          "xhigh": "high",
+          "max": "high"
+        }
+      },
+      {
+        "id": "moonshotai/kimi-k3.2-flash",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 1048576,
+        "cost": {
+          "input": 0.3,
+          "output": 1.2,
+          "cacheRead": 0.006
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "anthropic/claude-opus-5.6",
+        "desc": "reasoning",
+        "context": 1000000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 4,
+          "output": 20,
+          "cacheRead": 0.2,
+          "cacheWrite": 5
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "anthropic/claude-sonnet-5.6",
+        "desc": "reasoning",
+        "context": 1000000,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 2,
+          "output": 10,
+          "cacheRead": 0.1,
+          "cacheWrite": 2.5
+        },
+        "thinkingLevelMap": {
+          "minimal": "low"
+        }
+      },
+      {
+        "id": "subquadratic/subq-savant-1.5",
+        "desc": "reasoning",
+        "context": 4194304,
+        "maxTokens": 32768,
+        "cost": {
+          "input": 0.05,
+          "output": 0.25,
+          "cacheRead": 0.005
+        }
+      }
+    ],
+    "google": [
+      {
+        "id": "gemini-helium",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 65536,
+        "cost": {
+          "input": 1.5,
+          "output": 7.5,
+          "cacheRead": 0.075
+        },
+        "thinkingLevelMap": {
+          "max": "xhigh"
+        }
+      },
+      {
+        "id": "gemini-4-neon",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 65536,
+        "cost": {
+          "input": 3,
+          "output": 15,
+          "cacheRead": 0.15
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "max": "xhigh"
+        }
+      },
+      {
+        "id": "gemini-4-hydrogen",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 65536,
+        "cost": {
+          "input": 1.5,
+          "output": 7.5,
+          "cacheRead": 0.075
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "max": "xhigh"
+        }
+      },
+      {
+        "id": "gemini-4-carbon",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 65536,
+        "cost": {
+          "input": 4,
+          "output": 20,
+          "cacheRead": 0.2
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "xhigh": "high",
+          "max": "high"
+        }
+      },
+      {
+        "id": "gemini-3.8-flash",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 65536,
+        "cost": {
+          "input": 1.5,
+          "output": 7.5,
+          "cacheRead": 0.15
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "xhigh": "high",
+          "max": "high"
+        }
+      },
+      {
+        "id": "gemini-flash-latest",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 65536,
+        "cost": {
+          "input": 1.5,
+          "output": 7.5,
+          "cacheRead": 0.15
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "xhigh": "high",
+          "max": "high"
+        }
+      }
+    ],
+    "groq": [
+      {
+        "id": "qwen/qwen3.8-27b",
+        "desc": "reasoning",
+        "context": 131072,
+        "maxTokens": 16384,
+        "cost": {
+          "input": 0.8,
+          "output": 4
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "xhigh": "high",
+          "max": "high"
+        }
+      },
+      {
+        "id": "openai/gpt-oss-safeguard-20b",
+        "desc": "reasoning",
+        "context": 131072,
+        "maxTokens": 65536,
+        "cost": {
+          "input": 0.17,
+          "output": 0.36,
+          "cacheRead": 0.09
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "xhigh": "high",
+          "max": "high"
+        }
+      },
+      {
+        "id": "openai/gpt-oss-120b",
+        "desc": "reasoning",
+        "context": 131072,
+        "maxTokens": 65536,
+        "cost": {
+          "input": 0.33,
+          "output": 0.71,
+          "cacheRead": 0.17
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "xhigh": "high",
+          "max": "high"
+        }
+      },
+      {
+        "id": "openai/gpt-oss-20b",
+        "desc": "reasoning",
+        "context": 131072,
+        "maxTokens": 65536,
+        "cost": {
+          "input": 0.17,
+          "output": 0.36,
+          "cacheRead": 0.09
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "xhigh": "high",
+          "max": "high"
+        }
+      }
+    ],
+    "mistral": [
+      {
+        "id": "mistral-5-flash",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 256000,
+        "cost": {
+          "input": 0.21,
+          "output": 0.6,
+          "cacheRead": 0.025
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "medium": "low",
+          "xhigh": "high"
+        }
+      },
+      {
+        "id": "mistral-5-nano",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 256000,
+        "cost": {
+          "input": 0.105,
+          "output": 0.3,
+          "cacheRead": 0.0125
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "medium": "low",
+          "xhigh": "high"
+        }
+      },
+      {
+        "id": "zai-glm-5-4",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 1.4,
+          "output": 4.4,
+          "cacheRead": 0.18
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "medium": "low",
+          "xhigh": "high"
+        }
+      },
+      {
+        "id": "deepseek-v4-1-flash-1017",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 128000,
+        "cost": {
+          "input": 0.3,
+          "output": 1.2,
+          "cacheRead": 0.007
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "medium": "low",
+          "xhigh": "high"
+        }
+      },
+      {
+        "id": "mistral-large-4",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 262144,
+        "cost": {
+          "input": 0.7,
+          "output": 2.1,
+          "cacheRead": 0.07
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "xhigh": "high",
+          "max": "high"
+        }
+      },
+      {
+        "id": "mistral-large-latest",
+        "desc": "reasoning",
+        "context": 1048576,
+        "maxTokens": 262144,
+        "cost": {
+          "input": 0.7,
+          "output": 2.1,
+          "cacheRead": 0.07
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "xhigh": "high",
+          "max": "high"
+        }
+      }
+    ],
+    "xai": [
+      {
+        "id": "grok-4.7",
+        "desc": "reasoning",
+        "context": 500000,
+        "maxTokens": 500000,
+        "cost": {
+          "input": 2,
+          "output": 6,
+          "cacheRead": 0.5
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "max": "xhigh"
+        }
+      },
+      {
+        "id": "grok-4.6",
+        "desc": "reasoning",
+        "context": 500000,
+        "maxTokens": 500000,
+        "cost": {
+          "input": 2,
+          "output": 6,
+          "cacheRead": 0.5
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "max": "xhigh"
+        }
+      },
+      {
+        "id": "grok-4.5",
+        "desc": "reasoning",
+        "context": 500000,
+        "maxTokens": 500000,
+        "cost": {
+          "input": 2,
+          "output": 6,
+          "cacheRead": 0.3
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "max": "xhigh"
+        }
+      },
+      {
+        "id": "grok-4.3",
+        "desc": "reasoning",
+        "context": 1000000,
+        "maxTokens": 30000,
+        "cost": {
+          "input": 1.25,
+          "output": 2.5,
+          "cacheRead": 0.2
+        },
+        "thinkingLevelMap": {
+          "minimal": "low",
+          "max": "xhigh"
+        }
+      },
+      {
+        "id": "grok-4.20-0309-non-reasoning",
+        "context": 1000000,
+        "maxTokens": 30000,
+        "cost": {
+          "input": 1.25,
+          "output": 2.5,
+          "cacheRead": 0.2
+        },
+        "noReasoningEffort": true
+      },
+      {
+        "id": "grok-4.20-0309-reasoning",
+        "desc": "reasoning",
+        "context": 1000000,
+        "maxTokens": 30000,
+        "cost": {
+          "input": 1.25,
+          "output": 2.5,
+          "cacheRead": 0.2
+        }
+      }
+    ]
+  }
+}
+

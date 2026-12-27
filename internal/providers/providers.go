@@ -18,20 +18,70 @@ type ModelInfo struct {
 	ID      string
 	Desc    string // короткая пометка (например, "reasoning", "fast")
 	Context int    // окно контекста модели в токенах; 0 — неизвестно
+	// MaxTokens — максимальный лимит вывода модели (limit.output); 0 — неизвестно.
+	MaxTokens int
+	// NoReasoningEffort — true: не отправлять reasoning_effort для этой модели.
+	NoReasoningEffort bool
+	// ThinkingLevelMap — необязательный маппинг уровня (minimal|low|medium|high|xhigh|max)
+	// в значение reasoning_effort; "" означает «не отправлять», отсутствие ключа — «как есть».
+	ThinkingLevelMap map[string]string
+	// Cost — стоимость модели в USD за 1 млн токенов (нули — не задано).
+	Cost ModelCost
+}
+
+// ModelCost — стоимость модели в USD за 1 млн токенов.
+type ModelCost struct {
+	Input      float64
+	Output     float64
+	CacheRead  float64
+	CacheWrite float64
 }
 
 // Provider — пресет LLM-провайдера.
 type Provider struct {
-	ID           string // slug: deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, opencode-go, ollama, lmstudio, custom
+	ID           string // slug: deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, opencode-go, ollama, lmstudio, custom, ...
 	Name         string // отображаемое имя
 	API          string // ARES-провайдер: "openai" (OpenAI-совместимый) | "anthropic"
 	BaseURL      string // базовый URL по умолчанию
-	APIKey       string // явный apiKey из models.json (не показывать в UI); env-ключи резолвятся в рантайме по KeyEnv
+	APIKey       string // явный apiKey из models.json (не показывать в UI); env-ключи резолвятся в рантайме по KeyEnv/KeyEnvs
 	DefaultModel string
 	Models       []ModelInfo
 	NeedsKey     bool   // false для локальных/без ключа
 	KeyHint      string // где получить ключ (URL), опционально
 	KeyEnv       string // имя env-переменной с ключом (резолвится в рантайме, не в Load)
+	// KeyEnvs — дополнительные имена env-переменных с ключом (KeyEnv идёт первым, см. KeyEnvList).
+	KeyEnvs []string
+	// Headers — дополнительные статические HTTP-заголовки (применяются клиентом).
+	Headers map[string]string
+	// DisableReasoningEffort — не слать reasoning_effort для провайдера по умолчанию.
+	DisableReasoningEffort bool
+	// MaxTokensField — "" (авто) | "max_tokens" | "max_completion_tokens".
+	MaxTokensField string
+	// BearerAuth — для API == "anthropic": слать ключ как Authorization: Bearer вместо x-api-key.
+	BearerAuth bool
+	// PromptCaching — явная настройка Anthropic cache_control: nil = авто (только api.anthropic.com),
+	// true/false = принудительно.
+	PromptCaching *bool
+}
+
+// KeyEnvList возвращает имена env-переменных с ключом: сначала KeyEnv, затем KeyEnvs,
+// без пустых значений и дубликатов (порядок сохраняется).
+func (p Provider) KeyEnvList() []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(raw string) {
+		name := strings.TrimSpace(raw)
+		if name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	add(p.KeyEnv)
+	for _, name := range p.KeyEnvs {
+		add(name)
+	}
+	return out
 }
 
 var presets = []Provider{
@@ -48,6 +98,7 @@ var presets = []Provider{
 		},
 		NeedsKey: true,
 		KeyHint:  "https://platform.deepseek.com/api_keys",
+		KeyEnv:   "DEEPSEEK_API_KEY",
 	},
 	{
 		ID:           "openai",
@@ -65,6 +116,7 @@ var presets = []Provider{
 		},
 		NeedsKey: true,
 		KeyHint:  "https://platform.openai.com/api-keys",
+		KeyEnv:   "OPENAI_API_KEY",
 	},
 	{
 		ID:           "anthropic",
@@ -79,6 +131,7 @@ var presets = []Provider{
 		},
 		NeedsKey: true,
 		KeyHint:  "https://console.anthropic.com/settings/keys",
+		KeyEnv:   "ANTHROPIC_API_KEY",
 	},
 	{
 		ID:           "openrouter",
@@ -94,6 +147,7 @@ var presets = []Provider{
 		},
 		NeedsKey: true,
 		KeyHint:  "https://openrouter.ai/keys",
+		KeyEnv:   "OPENROUTER_API_KEY",
 	},
 	{
 		ID:           "google",
@@ -108,6 +162,8 @@ var presets = []Provider{
 		},
 		NeedsKey: true,
 		KeyHint:  "https://aistudio.google.com/apikey",
+		KeyEnv:   "GEMINI_API_KEY",
+		KeyEnvs:  []string{"GOOGLE_API_KEY"},
 	},
 	{
 		ID:           "groq",
@@ -122,6 +178,7 @@ var presets = []Provider{
 		},
 		NeedsKey: true,
 		KeyHint:  "https://console.groq.com/keys",
+		KeyEnv:   "GROQ_API_KEY",
 	},
 	{
 		ID:           "mistral",
@@ -136,6 +193,7 @@ var presets = []Provider{
 		},
 		NeedsKey: true,
 		KeyHint:  "https://console.mistral.ai/api-keys",
+		KeyEnv:   "MISTRAL_API_KEY",
 	},
 	{
 		ID:           "xai",
@@ -150,6 +208,7 @@ var presets = []Provider{
 		},
 		NeedsKey: true,
 		KeyHint:  "https://console.x.ai",
+		KeyEnv:   "XAI_API_KEY",
 	},
 	{
 		ID:           "opencode-go",
@@ -209,13 +268,45 @@ var presets = []Provider{
 	},
 }
 
+func cloneBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneStringMap(m map[string]string) map[string]string {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
 func cloneProvider(p Provider) Provider {
-	p.Models = append([]ModelInfo(nil), p.Models...)
+	if p.Models != nil {
+		models := make([]ModelInfo, len(p.Models))
+		for i, m := range p.Models {
+			m.ThinkingLevelMap = cloneStringMap(m.ThinkingLevelMap)
+			models[i] = m
+		}
+		p.Models = models
+	}
+	if p.KeyEnvs != nil {
+		p.KeyEnvs = append([]string(nil), p.KeyEnvs...)
+	}
+	p.Headers = cloneStringMap(p.Headers)
+	p.PromptCaching = cloneBoolPtr(p.PromptCaching)
 	return p
 }
 
-// Presets возвращает упорядоченный список пресетов:
-// deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, opencode-go, ollama, lmstudio, custom.
+// Presets возвращает упорядоченный список пресетов: базовые (deepseek, openai, anthropic,
+// openrouter, google, groq, mistral, xai, opencode-go, ollama, lmstudio), затем встроенные
+// дополнительные пресеты из presets_extra.json, последним — custom.
 func Presets() []Provider {
 	out := make([]Provider, len(presets))
 	for i, p := range presets {
@@ -421,15 +512,21 @@ type modelsFile struct {
 }
 
 type providerFile struct {
-	Name         string      `json:"name"`
-	API          string      `json:"api"`
-	BaseURL      string      `json:"baseUrl"`
-	APIKey       string      `json:"apiKey"`
-	KeyEnv       string      `json:"keyEnv"`
-	NeedsKey     *bool       `json:"needsKey"`
-	KeyHint      string      `json:"keyHint"`
-	DefaultModel string      `json:"defaultModel"`
-	Models       []modelFile `json:"models"`
+	Name                   string            `json:"name"`
+	API                    string            `json:"api"`
+	BaseURL                string            `json:"baseUrl"`
+	APIKey                 string            `json:"apiKey"`
+	KeyEnv                 string            `json:"keyEnv"`
+	KeyEnvs                []string          `json:"keyEnvs"`
+	NeedsKey               *bool             `json:"needsKey"`
+	KeyHint                string            `json:"keyHint"`
+	DefaultModel           string            `json:"defaultModel"`
+	Headers                map[string]string `json:"headers"`
+	DisableReasoningEffort *bool             `json:"disableReasoningEffort"`
+	MaxTokensField         string            `json:"maxTokensField"`
+	BearerAuth             *bool             `json:"bearerAuth"`
+	PromptCaching          *bool             `json:"promptCaching"`
+	Models                 []modelFile       `json:"models"`
 }
 
 type modelFile struct {
@@ -441,6 +538,242 @@ type modelFile struct {
 	ContextWindowAlt json.RawMessage `json:"context_window"`
 	ContextLength    json.RawMessage `json:"contextLength"`
 	ContextLengthAlt json.RawMessage `json:"context_length"`
+	MaxTokens        int             `json:"maxTokens"`
+	// Reasoning: false — не слать reasoning_effort для модели (синоним NoReasoningEffort).
+	Reasoning         *bool             `json:"reasoning"`
+	NoReasoningEffort bool              `json:"noReasoningEffort"`
+	ThinkingLevelMap  map[string]string `json:"thinkingLevelMap"`
+	Cost              *modelCostFile    `json:"cost"`
+}
+
+// modelCostFile — цены модели в models.json (USD за 1 млн токенов); cacheRead/cacheWrite
+// принимаются и в camelCase, и в snake_case (primary — camelCase).
+type modelCostFile struct {
+	Input         float64  `json:"input"`
+	Output        float64  `json:"output"`
+	CacheRead     *float64 `json:"cacheRead"`
+	CacheReadAlt  *float64 `json:"cache_read"`
+	CacheWrite    *float64 `json:"cacheWrite"`
+	CacheWriteAlt *float64 `json:"cache_write"`
+}
+
+// Допустимые значения MaxTokensField и стандартные уровни reasoning effort для thinkingLevelMap.
+const (
+	MaxTokensFieldAuto          = ""
+	MaxTokensFieldMaxTokens     = "max_tokens"
+	MaxTokensFieldMaxCompletion = "max_completion_tokens"
+)
+
+var thinkingLevelKeys = map[string]bool{
+	"minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true,
+}
+
+func hasControlChars(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// modelInfoFromFile конвертирует и валидирует одну модель из models.json / presets_extra.json.
+// Пустой id → нулевой ModelInfo (модель пропускается вызывающим).
+func modelInfoFromFile(m modelFile) (ModelInfo, error) {
+	mid := strings.TrimSpace(m.ID)
+	if mid == "" {
+		return ModelInfo{}, nil
+	}
+	contextWindow, err := modelFileContext(m)
+	if err != nil {
+		return ModelInfo{}, errInvalidModelContext
+	}
+	if m.MaxTokens < 0 || m.MaxTokens > modelContextMax {
+		return ModelInfo{}, errors.New("invalid maxTokens")
+	}
+	var cost ModelCost
+	if c := m.Cost; c != nil {
+		if c.Input < 0 || c.Output < 0 ||
+			(c.CacheRead != nil && *c.CacheRead < 0) || (c.CacheReadAlt != nil && *c.CacheReadAlt < 0) ||
+			(c.CacheWrite != nil && *c.CacheWrite < 0) || (c.CacheWriteAlt != nil && *c.CacheWriteAlt < 0) {
+			return ModelInfo{}, errors.New("invalid cost")
+		}
+		cost = ModelCost{Input: c.Input, Output: c.Output}
+		if c.CacheRead != nil {
+			cost.CacheRead = *c.CacheRead
+		} else if c.CacheReadAlt != nil {
+			cost.CacheRead = *c.CacheReadAlt
+		}
+		if c.CacheWrite != nil {
+			cost.CacheWrite = *c.CacheWrite
+		} else if c.CacheWriteAlt != nil {
+			cost.CacheWrite = *c.CacheWriteAlt
+		}
+	}
+	var levelMap map[string]string
+	if m.ThinkingLevelMap != nil {
+		levelMap = make(map[string]string, len(m.ThinkingLevelMap))
+		for k, v := range m.ThinkingLevelMap {
+			if !thinkingLevelKeys[k] {
+				return ModelInfo{}, fmt.Errorf("invalid thinkingLevelMap key %q", k)
+			}
+			if hasControlChars(v) {
+				return ModelInfo{}, fmt.Errorf("invalid thinkingLevelMap value for %q", k)
+			}
+			levelMap[k] = v
+		}
+		if len(levelMap) == 0 {
+			levelMap = nil
+		}
+	}
+	return ModelInfo{
+		ID:                mid,
+		Desc:              strings.TrimSpace(m.Desc),
+		Context:           contextWindow,
+		MaxTokens:         m.MaxTokens,
+		NoReasoningEffort: m.NoReasoningEffort || (m.Reasoning != nil && !*m.Reasoning),
+		ThinkingLevelMap:  levelMap,
+		Cost:              cost,
+	}, nil
+}
+
+// modelsFromFile конвертирует список моделей провайдера (общий код Load и presets_extra).
+func modelsFromFile(id string, raw []modelFile) ([]ModelInfo, error) {
+	models := make([]ModelInfo, 0, len(raw))
+	for _, m := range raw {
+		mi, err := modelInfoFromFile(m)
+		if err != nil {
+			return nil, fmt.Errorf("providers: provider %q model %q: %w", id, strings.TrimSpace(m.ID), err)
+		}
+		if mi.ID == "" {
+			continue
+		}
+		models = append(models, mi)
+	}
+	return models, nil
+}
+
+func normalizeMaxTokensField(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	switch v {
+	case MaxTokensFieldAuto, MaxTokensFieldMaxTokens, MaxTokensFieldMaxCompletion:
+		return v, nil
+	}
+	return "", fmt.Errorf("invalid maxTokensField %q (want max_tokens or max_completion_tokens)", raw)
+}
+
+func normalizeKeyEnvs(id string, raw []string) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, entry := range raw {
+		name := strings.TrimSpace(entry)
+		if name == "" {
+			continue
+		}
+		if !envVarName.MatchString(name) {
+			return nil, fmt.Errorf("providers: provider %q: invalid keyEnvs entry %q", id, name)
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// normalizeHeaders валидирует статические заголовки провайдера (защита от CRLF-инъекции)
+// и раскрывает ${ENV}/$ENV в значениях; nil → nil.
+func normalizeHeaders(id string, raw map[string]string) (map[string]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	out := make(map[string]string, len(raw))
+	for name, value := range raw {
+		if name == "" || strings.ContainsAny(name, " \t\r\n:") {
+			return nil, fmt.Errorf("providers: provider %q: invalid header name %q", id, name)
+		}
+		if strings.ContainsAny(value, "\r\n") {
+			return nil, fmt.Errorf("providers: provider %q: invalid header value for %q", id, name)
+		}
+		out[name] = interpolateAPIKey(value)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// providerExtrasFromFile валидирует keyEnv/keyEnvs/headers/maxTokensField из providerFile.
+func providerExtrasFromFile(id string, ov providerFile) (keyEnv string, keyEnvs []string, headers map[string]string, maxTokensField string, err error) {
+	keyEnv = strings.TrimSpace(ov.KeyEnv)
+	if keyEnv != "" && !envVarName.MatchString(keyEnv) {
+		return "", nil, nil, "", fmt.Errorf("providers: provider %q: invalid keyEnv %q", id, ov.KeyEnv)
+	}
+	if keyEnvs, err = normalizeKeyEnvs(id, ov.KeyEnvs); err != nil {
+		return "", nil, nil, "", err
+	}
+	if headers, err = normalizeHeaders(id, ov.Headers); err != nil {
+		return "", nil, nil, "", err
+	}
+	if maxTokensField, err = normalizeMaxTokensField(ov.MaxTokensField); err != nil {
+		return "", nil, nil, "", fmt.Errorf("providers: provider %q: %w", id, err)
+	}
+	return keyEnv, keyEnvs, headers, maxTokensField, nil
+}
+
+// providerFromFile собирает нового провайдера из providerFile (общий код Load и presets_extra).
+func providerFromFile(id string, ov providerFile) (Provider, error) {
+	api := strings.ToLower(strings.TrimSpace(ov.API))
+	if api != "openai" && api != "anthropic" {
+		if api != "" {
+			return Provider{}, fmt.Errorf("providers: provider %q: invalid api %q (want openai or anthropic)", id, ov.API)
+		}
+		api = "openai"
+	}
+	base := strings.TrimSpace(ov.BaseURL)
+	if base == "" {
+		return Provider{}, fmt.Errorf("providers: provider %q: baseUrl is required", id)
+	}
+	name := strings.TrimSpace(ov.Name)
+	if name == "" {
+		name = id
+	}
+	models, err := modelsFromFile(id, ov.Models)
+	if err != nil {
+		return Provider{}, err
+	}
+	keyEnv, keyEnvs, headers, maxTokensField, err := providerExtrasFromFile(id, ov)
+	if err != nil {
+		return Provider{}, err
+	}
+	needsKey := true
+	if ov.NeedsKey != nil {
+		needsKey = *ov.NeedsKey
+	}
+	return Provider{
+		ID:                     id,
+		Name:                   name,
+		API:                    api,
+		BaseURL:                base,
+		APIKey:                 interpolateAPIKey(ov.APIKey),
+		DefaultModel:           strings.TrimSpace(ov.DefaultModel),
+		Models:                 models,
+		NeedsKey:               needsKey,
+		KeyHint:                strings.TrimSpace(ov.KeyHint),
+		KeyEnv:                 keyEnv,
+		KeyEnvs:                keyEnvs,
+		Headers:                headers,
+		DisableReasoningEffort: ov.DisableReasoningEffort != nil && *ov.DisableReasoningEffort,
+		MaxTokensField:         maxTokensField,
+		BearerAuth:             ov.BearerAuth != nil && *ov.BearerAuth,
+		PromptCaching:          cloneBoolPtr(ov.PromptCaching),
+	}, nil
 }
 
 // modelContextMax — верхняя граница окна контекста в models.json (защита от абсурда).
@@ -574,18 +907,6 @@ func Load(settingsDir string) ([]Provider, error) {
 		if api != "" && api != "openai" && api != "anthropic" {
 			return nil, fmt.Errorf("providers: provider %q: invalid api %q (want openai or anthropic)", id, ov.API)
 		}
-		models := make([]ModelInfo, 0, len(ov.Models))
-		for _, m := range ov.Models {
-			mid := strings.TrimSpace(m.ID)
-			if mid == "" {
-				continue
-			}
-			contextWindow, cerr := modelFileContext(m)
-			if cerr != nil {
-				return nil, fmt.Errorf("providers: provider %q model %q: invalid context", id, mid)
-			}
-			models = append(models, ModelInfo{ID: mid, Desc: strings.TrimSpace(m.Desc), Context: contextWindow})
-		}
 		idx := -1
 		for i := range list {
 			if list[i].ID == id {
@@ -593,64 +914,68 @@ func Load(settingsDir string) ([]Provider, error) {
 				break
 			}
 		}
-		if idx >= 0 {
-			p := &list[idx]
-			if v := strings.TrimSpace(ov.Name); v != "" {
-				p.Name = v
+		if idx < 0 {
+			p, err := providerFromFile(id, ov)
+			if err != nil {
+				return nil, err
 			}
-			if api != "" {
-				p.API = api
-			}
-			if v := strings.TrimSpace(ov.BaseURL); v != "" {
-				p.BaseURL = v
-			}
-			if ov.APIKey != "" {
-				p.APIKey = interpolateAPIKey(ov.APIKey)
-			}
-			if v := strings.TrimSpace(ov.KeyEnv); v != "" {
-				p.KeyEnv = v
-			}
-			if ov.NeedsKey != nil {
-				p.NeedsKey = *ov.NeedsKey
-			}
-			if v := strings.TrimSpace(ov.KeyHint); v != "" {
-				p.KeyHint = v
-			}
-			if v := strings.TrimSpace(ov.DefaultModel); v != "" {
-				p.DefaultModel = v
-			}
-			if len(models) > 0 {
-				p.Models = models
-			}
+			added = append(added, p)
 			continue
 		}
-		base := strings.TrimSpace(ov.BaseURL)
-		if base == "" {
-			return nil, fmt.Errorf("providers: provider %q: baseUrl is required", id)
+		models, err := modelsFromFile(id, ov.Models)
+		if err != nil {
+			return nil, err
 		}
-		if api == "" {
-			api = "openai"
+		keyEnv, keyEnvs, headers, maxTokensField, err := providerExtrasFromFile(id, ov)
+		if err != nil {
+			return nil, err
 		}
-		name := strings.TrimSpace(ov.Name)
-		if name == "" {
-			name = id
+		p := &list[idx]
+		if v := strings.TrimSpace(ov.Name); v != "" {
+			p.Name = v
 		}
-		needsKey := true
+		if api != "" {
+			p.API = api
+		}
+		if v := strings.TrimSpace(ov.BaseURL); v != "" {
+			p.BaseURL = v
+		}
+		if ov.APIKey != "" {
+			p.APIKey = interpolateAPIKey(ov.APIKey)
+		}
+		if keyEnv != "" {
+			p.KeyEnv = keyEnv
+		}
+		if ov.KeyEnvs != nil {
+			p.KeyEnvs = keyEnvs
+		}
 		if ov.NeedsKey != nil {
-			needsKey = *ov.NeedsKey
+			p.NeedsKey = *ov.NeedsKey
 		}
-		added = append(added, Provider{
-			ID:           id,
-			Name:         name,
-			API:          api,
-			BaseURL:      base,
-			APIKey:       interpolateAPIKey(ov.APIKey),
-			DefaultModel: strings.TrimSpace(ov.DefaultModel),
-			Models:       models,
-			NeedsKey:     needsKey,
-			KeyHint:      strings.TrimSpace(ov.KeyHint),
-			KeyEnv:       strings.TrimSpace(ov.KeyEnv),
-		})
+		if v := strings.TrimSpace(ov.KeyHint); v != "" {
+			p.KeyHint = v
+		}
+		if v := strings.TrimSpace(ov.DefaultModel); v != "" {
+			p.DefaultModel = v
+		}
+		if ov.Headers != nil {
+			p.Headers = headers
+		}
+		if ov.DisableReasoningEffort != nil {
+			p.DisableReasoningEffort = *ov.DisableReasoningEffort
+		}
+		if maxTokensField != "" {
+			p.MaxTokensField = maxTokensField
+		}
+		if ov.BearerAuth != nil {
+			p.BearerAuth = *ov.BearerAuth
+		}
+		if ov.PromptCaching != nil {
+			p.PromptCaching = cloneBoolPtr(ov.PromptCaching)
+		}
+		if len(models) > 0 {
+			p.Models = models
+		}
 	}
 	if len(added) > 0 {
 		customIdx := len(list) - 1

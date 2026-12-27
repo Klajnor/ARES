@@ -507,13 +507,14 @@ func (r *Runtime) probeSelfConfigModel(ctx context.Context, t selfConfigProbeTar
 		security.RegisterSecret(t.APIKey)
 	}
 	client := &llm.Client{
-		Provider:   t.Provider,
-		APIKey:     t.APIKey,
-		BaseURL:    t.BaseURL,
-		Model:      t.Model,
-		MaxTokens:  8,
-		HTTPClient: r.httpClient,
-		Timeout:    d,
+		Provider:        t.Provider,
+		APIKey:          t.APIKey,
+		BaseURL:         t.BaseURL,
+		Model:           t.Model,
+		MaxTokens:       8,
+		OpenAIMaxTokens: 8,
+		HTTPClient:      r.httpClient,
+		Timeout:         d,
 	}
 	resp, err := client.Chat(pctx, []llm.Message{{Role: "user", Content: "Reply with OK"}}, llm.ChatOptions{Model: t.Model})
 	if err == nil && resp == nil {

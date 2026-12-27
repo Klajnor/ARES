@@ -269,6 +269,9 @@ func TestAnthropicThinkingByEffortAndMaxTokens(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	// Новая формула anthropicTokenPlan: при thinking на ответ остаётся резерв (>= 4096,
+	// цель — 8192), поэтому max_tokens поднимается до budget+8192 (раньше — budget+1024,
+	// из-за чего на ответ оставалось слишком мало токенов).
 	cases := []struct {
 		effort        string
 		configuredMax int
@@ -276,16 +279,16 @@ func TestAnthropicThinkingByEffortAndMaxTokens(t *testing.T) {
 		wantMaxTokens int
 	}{
 		{"", 0, 0, 8192},
-		{"minimal", 0, 1024, 8192},
-		{"low", 0, 1024, 8192},
-		{"medium", 0, 4096, 8192},
-		{"high", 0, 8192, 9216}, // max_tokens должен быть больше бюджета
-		{"xhigh", 0, 16384, 17408},
-		{"max", 0, 32768, 33792},
-		{"high", 2000, 8192, 9216},
-		{"low", 500, 1024, 2048}, // 500 <= бюджета → поднимаем max_tokens
-		{"minimal", 400, 1024, 2048},
-		{"xhigh", 20000, 16384, 20000},
+		{"minimal", 0, 1024, 9216},
+		{"low", 0, 1024, 9216},
+		{"medium", 0, 4096, 12288},
+		{"high", 0, 8192, 16384},
+		{"xhigh", 0, 16384, 24576},
+		{"max", 0, 32768, 40960},
+		{"high", 2000, 8192, 16384},
+		{"low", 500, 1024, 9216},
+		{"minimal", 400, 1024, 9216},
+		{"xhigh", 20000, 16384, 24576},
 	}
 	for _, tc := range cases {
 		client := newAnthropicClient(srv.URL)

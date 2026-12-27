@@ -110,19 +110,22 @@ type RoleModelConfig struct {
 
 // Config — настройки ARES.
 type Config struct {
-	APIKey          string
-	Provider        string
-	Model           string
-	BaseURL         string
-	MaxTokens       int
-	LLMTimeout      int // секунды (ARES_LLM_TIMEOUT, default 120)
-	LLMRetries      int // повторные попытки LLM при временных ошибках (ARES_LLM_RETRIES, default 2; 0 — без повторов)
-	ReasoningEffort string
-	DataDir         string
-	KnowledgeDir    string
-	MaxSteps        int
-	Port            int
-	Host            string
+	APIKey    string
+	Provider  string
+	Model     string
+	BaseURL   string
+	MaxTokens int
+	// MaxTokensExplicit — true, если ARES_MAX_TOKENS задан валидным положительным числом
+	// (env/DB), а не дефолт 8192.
+	MaxTokensExplicit bool
+	LLMTimeout        int // секунды (ARES_LLM_TIMEOUT, default 120)
+	LLMRetries        int // повторные попытки LLM при временных ошибках (ARES_LLM_RETRIES, default 2; 0 — без повторов)
+	ReasoningEffort   string
+	DataDir           string
+	KnowledgeDir      string
+	MaxSteps          int
+	Port              int
+	Host              string
 	// ContextWindow — окно контекста модели в токенах (ARES_CONTEXT_WINDOW, default 128000).
 	ContextWindow int
 	// ContextWindowExplicit — true, если ARES_CONTEXT_WINDOW задан валидным положительным
@@ -315,13 +318,15 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		host = "127.0.0.1"
 	}
 	contextWindow, contextWindowExplicit := positiveIntExplicit(env["ARES_CONTEXT_WINDOW"], DefaultContextWindow)
+	maxTokens, maxTokensExplicit := positiveIntExplicit(env["ARES_MAX_TOKENS"], 8192)
 
 	return Config{
 		APIKey:                apiKey,
 		Provider:              provider,
 		Model:                 model,
 		BaseURL:               baseURL,
-		MaxTokens:             positiveInt(env["ARES_MAX_TOKENS"], 8192),
+		MaxTokens:             maxTokens,
+		MaxTokensExplicit:     maxTokensExplicit,
 		LLMTimeout:            llmTimeout,
 		LLMRetries:            nonNegativeInt(env["ARES_LLM_RETRIES"], DefaultLLMRetries),
 		ReasoningEffort:       reasoningEffort,
