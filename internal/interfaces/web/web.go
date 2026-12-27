@@ -3,6 +3,7 @@ package web
 
 import (
 	"context"
+	"crypto/rand"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -59,6 +60,10 @@ type Server struct {
 	// GET /api/settings берёт только краткий снимок (разрешён во время хода, ложного 409 нет).
 	settingsMu  sync.Mutex
 	activeTurns int
+	// bindLoopback — сервер слушает петлю: Host обязан быть loopback-именем (защита от DNS rebinding).
+	// token — Bearer-токен для /api/* (пусто = без токена; на не-loopback бинде задаёт Serve).
+	bindLoopback bool
+	token        string
 }
 
 // beginTurn/endTurn учитывают активные ходы (вызываются из handleMessages).
@@ -79,7 +84,7 @@ func (s *Server) endTurn() {
 // NewServer создаёт сервер для готового рантайма.
 func NewServer(rt *app.Runtime) *Server {
 	lang := i18n.Normalize(rt.Config.Lang)
-	return &Server{rt: rt, lang: lang, turnLocks: map[string]*sessionTurn{}}
+	return &Server{rt: rt, lang: lang, turnLocks: map[string]*sessionTurn{}, bindLoopback: true}
 }
 
 func (s *Server) tr(key string, args ...any) string {
@@ -158,6 +163,9 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	if !s.checkRequestSecurity(w, r) {
+		return
+	}
 	// Статика отдаётся только по точным путям из embed; никаких файлов с диска и path traversal.
 	switch r.URL.Path {
 	case "/":
@@ -1166,21 +1174,35 @@ func Serve(ctx context.Context, rt *app.Runtime, opts ListenOptions) error {
 		host = "127.0.0.1"
 	}
 	lang := i18n.Normalize(rt.Config.Lang)
+	isLoopback := isLoopbackBindHost(host)
+	tok, err := resolveWebToken(isLoopback, os.Getenv("ARES_WEB_TOKEN"), rand.Reader)
+	if err != nil {
+		return errors.New(i18n.T(lang, "web.error.tokenGen", errorText(err)))
+	}
 	addr := net.JoinHostPort(host, strconv.Itoa(opts.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return errors.New(i18n.T(lang, "web.error.listen", addr, errorText(err)))
 	}
 	baseURL := "http://" + ln.Addr().String()
+	srv := NewServer(rt)
+	srv.bindLoopback = isLoopback
+	srv.token = tok
 	server := &http.Server{
-		Handler:           NewServer(rt).Handler(),
+		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	if opts.OnListen != nil {
 		opts.OnListen(baseURL)
 	}
 	if opts.Out != nil {
+		if !isLoopback {
+			fmt.Fprintln(opts.Out, i18n.T(lang, "web.warn.nonLoopback"))
+		}
 		fmt.Fprintln(opts.Out, i18n.T(lang, "cli.web.url", baseURL))
+		if !isLoopback {
+			fmt.Fprintln(opts.Out, i18n.T(lang, "cli.web.urlToken", baseURL+"/?token="+tok))
+		}
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.Serve(ln) }()

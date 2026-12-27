@@ -120,6 +120,41 @@
   };
   var searchTimer = null;
 
+  // Токен доступа к API: из ?token= при старте (запоминаем в sessionStorage и
+  // убираем из адресной строки) или из ранее сохранённого sessionStorage.
+  var authToken = "";
+  (function () {
+    var token = "";
+    try {
+      if (window.URLSearchParams) {
+        token = new URLSearchParams(window.location.search).get("token") || "";
+      } else {
+        var m = /[?&]token=([^&]+)/.exec(window.location.search || "");
+        token = m ? decodeURIComponent(m[1]) : "";
+      }
+    } catch (e) { token = ""; }
+    token = String(token || "").trim();
+    if (token) {
+      authToken = token;
+      try { window.sessionStorage.setItem("ares_web_token", token); } catch (e) {}
+      try {
+        window.history.replaceState(null, "", window.location.pathname + window.location.hash);
+      } catch (e) {}
+    } else {
+      try { authToken = window.sessionStorage.getItem("ares_web_token") || ""; } catch (e) { authToken = ""; }
+    }
+  })();
+
+  function withAuthHeaders(extra) {
+    var headers = {};
+    var src = extra || {};
+    for (var k in src) {
+      if (Object.prototype.hasOwnProperty.call(src, k)) { headers[k] = src[k]; }
+    }
+    if (authToken) { headers.Authorization = "Bearer " + authToken; }
+    return headers;
+  }
+
   function $(id) { return document.getElementById(id); }
 
   function el(tag, cls, text) {
@@ -251,7 +286,12 @@
   }
 
   function api(path, options) {
-    return fetch(path, options || {}).then(function (resp) {
+    var opts = {};
+    for (var k in (options || {})) {
+      if (Object.prototype.hasOwnProperty.call(options, k)) { opts[k] = options[k]; }
+    }
+    opts.headers = withAuthHeaders(options && options.headers);
+    return fetch(path, opts).then(function (resp) {
       return resp.text().then(function (body) {
         var data = null;
         try { data = body ? JSON.parse(body) : null; } catch (e) { data = null; }
@@ -542,7 +582,7 @@
       }
       return fetch("/api/sessions/" + encodeURIComponent(session.id) + "/messages", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: withAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload)
       }).then(function (resp) {
         if (!resp.ok) {

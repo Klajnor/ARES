@@ -987,7 +987,9 @@ when the DB has no rows (settings dir values win over the repository root).`,
 
 		// Web
 		"cli.web.url":                 "ARES web interface: %s (Ctrl+C to stop)",
+		"cli.web.urlToken":            "ARES web URL (with access token): %s",
 		"cli.web.stopped":             "Web server stopped.",
+		"web.warn.nonLoopback":        "Warning: the web interface listens on a non-loopback address and is reachable from the network. The API is protected by a Bearer token: do not share the URL with the token with others.",
 		"cli.error.port":              "invalid port %q",
 		"web.error.notFound":          "not found",
 		"web.error.methodNotAllowed":  "method not allowed",
@@ -1010,6 +1012,10 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"web.error.noteNotFound":      "note not found",
 		"web.error.internal":          "internal error: %s",
 		"web.error.listen":            "cannot listen on %s: %s",
+		"web.error.tokenGen":          "cannot generate web access token: %s",
+		"web.error.forbiddenHost":     "forbidden host",
+		"web.error.forbiddenOrigin":   "forbidden origin",
+		"web.error.unauthorized":      "unauthorized: a valid Bearer token is required",
 		"trial.usage": `usage: ares trial <command> [--json]
 
 Commands:
@@ -1101,6 +1107,7 @@ Examples:
 		"trial.error.dirty":               "The git working tree is dirty: commit or discard changes before accepting.",
 		"trial.error.git":                 "git %s failed: %s",
 		"trial.error.build":               "Production rebuild failed: %s",
+		"trial.error.checks":              "accept checks failed: %s",
 		"trial.error.replace":             "Cannot replace production binary %s: %v (close the production ARES window and retry).",
 		"trial.error.branchMoved":         "Branch %s moved after the trial build (built %s, now %s); rebuild the trial.",
 	},
@@ -2090,7 +2097,9 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 
 		// Web
 		"cli.web.url":                 "Веб-интерфейс АРЭС: %s (Ctrl+C — остановить)",
+		"cli.web.urlToken":            "URL веб-интерфейса АРЭС (с токеном доступа): %s",
 		"cli.web.stopped":             "Веб-сервер остановлен.",
+		"web.warn.nonLoopback":        "Внимание: веб-интерфейс слушает не-loopback адрес и доступен из сети. API защищено Bearer-токеном: не передавайте ссылку с токеном посторонним.",
 		"cli.error.port":              "некорректный порт %q",
 		"web.error.notFound":          "не найдено",
 		"web.error.methodNotAllowed":  "метод не поддерживается",
@@ -2113,6 +2122,10 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"web.error.noteNotFound":      "заметка не найдена",
 		"web.error.internal":          "внутренняя ошибка: %s",
 		"web.error.listen":            "не удалось занять %s: %s",
+		"web.error.tokenGen":          "не удалось сгенерировать токен доступа к веб-интерфейсу: %s",
+		"web.error.forbiddenHost":     "запрещённый хост",
+		"web.error.forbiddenOrigin":   "запрещённый origin",
+		"web.error.unauthorized":      "требуется авторизация: нужен действующий Bearer-токен",
 		"trial.usage": `использование: ares trial <команда> [--json]
 
 Команды:
@@ -2204,6 +2217,7 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"trial.error.dirty":               "Рабочее дерево git грязное: закоммитьте или откатите изменения перед принятием.",
 		"trial.error.git":                 "git %s: ошибка: %s",
 		"trial.error.build":               "Пересборка рабочего бинарника не удалась: %s",
+		"trial.error.checks":              "проверки перед принятием не пройдены: %s",
 		"trial.error.replace":             "Не удалось заменить рабочий бинарник %s: %v (закройте окно рабочей версии ARES и повторите).",
 		"trial.error.branchMoved":         "Ветка %s изменилась после сборки пробной версии (собрано %s, сейчас %s); пересоберите пробную сборку.",
 	},
