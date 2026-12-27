@@ -719,6 +719,12 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		session = &created
 	}
 
+	// Метка активности для других процессов (TUI/run/rpc/web видят чужие ходы);
+	// ephemeral-сессии в хранилище не пишутся.
+	if !opts.Ephemeral && session.ID != "" {
+		defer s.startSessionActivity(session.ID)()
+	}
+
 	// Стабильный x-opencode-session на весь запуск (включая авто-сжатие и субагентов).
 	ctx = withLLMSession(ctx, session.ID)
 

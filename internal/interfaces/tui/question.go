@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ares/internal/storage"
 	"ares/internal/tools"
 )
 
@@ -76,6 +77,8 @@ func (a *fsApp) handleQuestion(qe questionEvent) {
 	*st.qDlgDismissed = false
 	*st.answerCh = qe.answer
 	*st.blocks = append(*st.blocks, block{kind: blockQuestion, text: qe.question, options: qe.options})
+	// Другим процессам видно, что сессия ждёт ответа пользователя.
+	a.markSessionActivity(sid, storage.ActivityWaiting)
 	if active {
 		a.status = a.tr("tui.question.answerHint")
 		a.maybeOpenQuestionDialog()
@@ -165,6 +168,10 @@ func (a *fsApp) answerActiveQuestion(text string, keepDraft bool) {
 	a.qOptions = nil
 	a.qDlgDismissed = false
 	a.status = ""
+	// Ответ дан: если ход ещё идёт, для других процессов сессия снова "running".
+	if a.running {
+		a.markSessionActivity(a.sessionID(), storage.ActivityRunning)
+	}
 	if ch != nil {
 		select {
 		case ch <- text:
@@ -186,6 +193,9 @@ func (a *fsApp) clearActiveQuestion() {
 	a.qOptions = nil
 	a.qDlgDismissed = false
 	a.answerCh = nil
+	if a.running {
+		a.markSessionActivity(a.sessionID(), storage.ActivityRunning)
+	}
 }
 
 // statusAfterSwitch выставляет статус переключения сессии, но сохраняет

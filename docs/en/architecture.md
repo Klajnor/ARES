@@ -1871,7 +1871,28 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `Totals`/`ByRole`/`ByModel`/`ByProvider`/`ByReasoningEffort` exclude `kind:"tool"` records, which are
   aggregated separately into `ToolCalls`/`ToolDurationMs`/`Tools` (`ToolAggregate{name,calls,duration_ms}`
   sorted by duration desc, calls desc, name); `Models`/`Providers`/`ReasoningEfforts` list LLM-only values),
-  `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/workspaces.json` (named workspaces
+  `activity.go` (cross-process session activity sidecar `<id>.activity.json` in the sessions dir:
+  `{"pid": int, "kind": "running"|"waiting", "updated_at": RFC3339Nano}`, written atomically; constants
+  `ActivityRunning`/`ActivityWaiting`, `SessionActivityTTL = 12s`; `Store` API: `SetSessionActivity(id, kind)`
+  writes the current pid + now, `ClearSessionActivity(id)` removes the file (missing is not an error),
+  `ClearOwnSessionActivity(id)` removes only a mark whose pid is the current process, `HeartbeatSessionActivity(id)`
+  refreshes `updated_at` of the current process's mark preserving its `kind`, `SessionActivity(id) (kind, pid, ok)`
+  returns ok only for a known kind, fresh `updated_at` (within TTL) and a live pid (`processAlive`, a package
+  variable defaulting to `selfupdate.ProcessAlive` and injectable in tests; the current pid is trusted), and
+  removes stale/dead/invalid marks best-effort, `ListSessionActivity() map[string]ActivityInfo` scans the
+  directory and drops dead marks; `DeleteSession` also removes the sidecar; `DeleteSession`/`ListSessions`
+  ignore sidecars as sessions. Producer: `AgentSystem.Run` (`internal/agent/activity.go`) for non-ephemeral
+  sessions with a non-empty id sets `running` and starts a heartbeat goroutine (`activityHeartbeatInterval`,
+  2 s; injectable in tests) calling `HeartbeatSessionActivity`, stopped and waited on in a defer that removes
+  only its own mark; the fullscreen TUI writes `waiting` when an `ask_user` answer is pending
+  (`handleQuestion`) and `running` after the answer/reset (`answerActiveQuestion`/`clearActiveQuestion`).
+  Consumer: TUI `sessionActivityKind(id)` prefers local waiting > local running > live `Store.SessionActivity`
+  (local `isRunningSession`/`isWaitingSession`/counts stay local-only), used by picker/switcher/suggestions;
+  footer badges add cached foreign marks (`refreshExternalActivity`, polled at most once per second and in
+  the idle ticker) excluding locally tracked sessions and own-pid marks; `submit`/`startTurnWith` refuse a
+  turn when the active session has a live foreign-pid mark (`tui.sessions.busyOtherProcess`, editor text kept);
+  tests: `internal/storage/activity_test.go`, `internal/agent/activity_test.go`,
+  `internal/interfaces/tui/activity_test.go`), `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/workspaces.json` (named workspaces
   registry, `workspaces.go`: `Workspace{Name, Path, Archived, CreatedAt, UpdatedAt}`; name is a slug with
   the project-name rules, path must be an existing directory; `ListWorkspaces`/`GetWorkspace`/`AddWorkspace`
   (duplicate name → `storage.workspace.exists`)/`RenameWorkspace` (updates `workspace_names` in sessions)/

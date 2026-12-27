@@ -341,7 +341,7 @@ func (s *Store) DeleteSession(id string) (bool, error) {
 		queue = append(queue, childrenOf[current]...)
 	}
 	for _, sessionID := range toDelete {
-		for _, file := range []string{s.sessionFile(sessionID), s.messagesFile(sessionID), s.usageFile(sessionID)} {
+		for _, file := range []string{s.sessionFile(sessionID), s.messagesFile(sessionID), s.usageFile(sessionID), s.activityFile(sessionID)} {
 			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return true, err
 			}

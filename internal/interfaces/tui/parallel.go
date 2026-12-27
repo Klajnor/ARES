@@ -3,7 +3,9 @@ package tui
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
+	"time"
 
 	"ares/internal/agent"
 	"ares/internal/app"
@@ -188,7 +190,125 @@ func (a *fsApp) questionText(id string) string {
 	return ""
 }
 
-// sessionPickItem — элемент списка /sessions с маркером ожидания/выполнения.
+// sessionActivityKind — вид активности сессии для отображения: ""|"running"|"waiting".
+// Локальное состояние приоритетнее sidecar-метки (локальное ожидание > локальный
+// ход > метка из файла, в т.ч. от другого процесса).
+func (a *fsApp) sessionActivityKind(id string) string {
+	if id == "" {
+		return ""
+	}
+	if a.isWaitingSession(id) {
+		return storage.ActivityWaiting
+	}
+	if a.isRunningSession(id) {
+		return storage.ActivityRunning
+	}
+	if a.rt != nil && a.rt.Storage != nil {
+		if kind, _, ok := a.rt.Storage.SessionActivity(id); ok {
+			return kind
+		}
+	}
+	return ""
+}
+
+// isLocallyTrackedSession сообщает, что сессия отслеживается этим TUI (активная
+// или фоновая в runs) — её активность уже учтена локальными счётчиками.
+func (a *fsApp) isLocallyTrackedSession(id string) bool {
+	if id == "" {
+		return false
+	}
+	if id == a.sessionID() {
+		return true
+	}
+	_, ok := a.runs[id]
+	return ok
+}
+
+// activityPollInterval — как часто в простое опрашиваются sidecar-метки
+// активности других процессов (чтобы чужие ходы были видны без нажатий).
+const activityPollInterval = time.Second
+
+// refreshExternalActivity обновляет кэш меток активности других процессов (не
+// чаще activityPollInterval, force — сразу) и сообщает, изменился ли он.
+// Собственные сессии TUI и метки текущего pid не входят: активность своего
+// процесса уже отражена локальными runtime (метки своего pid вне TUI — субагенты).
+func (a *fsApp) refreshExternalActivity(force bool) bool {
+	if a.rt == nil || a.rt.Storage == nil {
+		return false
+	}
+	now := time.Now()
+	if a.activityInit && !force && now.Sub(a.activityAt) < activityPollInterval {
+		return false
+	}
+	a.activityAt = now
+	a.activityInit = true
+	own := os.Getpid()
+	all := a.rt.Storage.ListSessionActivity()
+	next := make(map[string]storage.ActivityInfo, len(all))
+	for id, info := range all {
+		if info.PID == own || a.isLocallyTrackedSession(id) {
+			continue
+		}
+		next[id] = info
+	}
+	changed := len(next) != len(a.activityExt)
+	if !changed {
+		for id, info := range next {
+			if a.activityExt[id] != info {
+				changed = true
+				break
+			}
+		}
+	}
+	a.activityExt = next
+	return changed
+}
+
+// externalActivityCount — число внешних (других процессов) сессий с данным видом активности.
+func (a *fsApp) externalActivityCount(kind string) int {
+	n := 0
+	for _, info := range a.activityExt {
+		if info.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// foreignBusyPID сообщает pid другого процесса, который сейчас выполняет ход
+// в сессии id (живая метка активности с чужим pid); протухшие метки не считаются.
+func (a *fsApp) foreignBusyPID(id string) (int, bool) {
+	if id == "" || a.rt == nil || a.rt.Storage == nil {
+		return 0, false
+	}
+	_, pid, ok := a.rt.Storage.SessionActivity(id)
+	if !ok || pid <= 0 || pid == os.Getpid() {
+		return 0, false
+	}
+	return pid, true
+}
+
+// blockIfForeignBusy блокирует запуск хода в активной сессии, которую сейчас
+// выполняет другой процесс: показывает статус с pid и оставляет ввод в редакторе.
+func (a *fsApp) blockIfForeignBusy() bool {
+	if pid, busy := a.foreignBusyPID(a.sessionID()); busy {
+		a.status = a.tr("tui.sessions.busyOtherProcess", pid)
+		return true
+	}
+	return false
+}
+
+// markSessionActivity выставляет sidecar-метку активности своей сессии
+// (best-effort): "waiting" при ожидании ответа ask_user, "running" после ответа.
+func (a *fsApp) markSessionActivity(sid, kind string) {
+	if sid == "" || a.rt == nil || a.rt.Storage == nil {
+		return
+	}
+	_ = a.rt.Storage.SetSessionActivity(sid, kind)
+}
+
+// sessionPickItem — элемент списка /sessions с маркером ожидания/выполнения
+// (локальное состояние или живая метка другого процесса).
 func (a *fsApp) sessionPickItem(s storage.Session) selectItem {
 	it := sessionItem(a.rt.Storage, s)
 	appendDesc := func(extra string) {
@@ -198,12 +318,12 @@ func (a *fsApp) sessionPickItem(s storage.Session) selectItem {
 		}
 		it.Desc = desc + extra
 	}
-	switch {
-	case a.isWaitingSession(s.ID):
+	switch a.sessionActivityKind(s.ID) {
+	case storage.ActivityWaiting:
 		// Ожидание ответа важнее «выполняется»: маркер «?».
 		it.Label = a.tr("tui.sessions.waitingLabel", it.Label)
 		appendDesc(a.tr("tui.sessions.waitingDesc"))
-	case a.isRunningSession(s.ID):
+	case storage.ActivityRunning:
 		it.Label = a.tr("tui.sessions.runningLabel", it.Label)
 		appendDesc(a.tr("tui.sessions.runningDesc"))
 	}
@@ -619,8 +739,25 @@ func (a *fsApp) dropActiveRunForDeleted() {
 	a.answerCh = nil
 }
 
+// clearOwnActivity снимает свои sidecar-метки активности отслеживаемых сессий
+// (например, при выходе из TUI, не дожидаясь отмены горутин ходов).
+func (a *fsApp) clearOwnActivity() {
+	if a.rt == nil || a.rt.Storage == nil {
+		return
+	}
+	if sid := a.sessionID(); sid != "" {
+		_ = a.rt.Storage.ClearOwnSessionActivity(sid)
+	}
+	for sid := range a.runs {
+		if sid != "" {
+			_ = a.rt.Storage.ClearOwnSessionActivity(sid)
+		}
+	}
+}
+
 // cancelAllTurns отменяет ходы/операции всех сессий (выход из TUI).
 func (a *fsApp) cancelAllTurns() {
+	a.clearOwnActivity()
 	if a.running {
 		a.cancelled = true
 		if a.cancel != nil {

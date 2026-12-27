@@ -105,6 +105,12 @@ type fsApp struct {
 	sizeAt       time.Time
 	sizeInit     bool
 
+	// Кэш меток активности других процессов (sidecar-файлы сессий): опрос не
+	// чаще activityPollInterval (см. refreshExternalActivity).
+	activityAt   time.Time
+	activityInit bool
+	activityExt  map[string]storage.ActivityInfo
+
 	lastIdleEsc time.Time        // время последнего одиночного Esc в простое (для двойного Esc)
 	nowFn       func() time.Time // часы; nil — time.Now (подменяются в тестах)
 
@@ -258,14 +264,16 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 			a.drainAgentEvents()
 			a.handleQuestion(qe)
 		case <-ticker.C:
+			activityChanged := a.refreshExternalActivity(false)
 			if a.anyRunning() {
 				a.spin++
 				break // ход идёт хотя бы в одной сессии — обновляем спиннер и кадр
 			}
-			// В простое кадр не меняется, но размер окна мог измениться:
-			// опрашиваем его не чаще sizePollInterval и перерисовываем только
-			// при реальном изменении.
-			if !a.pollSize() {
+			// В простое кадр не меняется, но размер окна мог измениться (опрос
+			// не чаще sizePollInterval) или появиться/пропасть метка активности
+			// другого процесса (опрос не чаще activityPollInterval): перерисовываем
+			// только при реальном изменении.
+			if !a.pollSize() && !activityChanged {
 				continue
 			}
 		}
@@ -598,9 +606,11 @@ func (a *fsApp) footerLine(r *renderer, w int) string {
 		hint = pop
 	}
 	// Режим, бейджи выполняющихся/ожидающих сессий и статус идут первыми: длинная
-	// подсказка по клавишам может быть обрезана.
+	// подсказка по клавишам может быть обрезана. Бейджи считают и локальные
+	// сессии, и активность других процессов (кэш обновляется не чаще раза в секунду).
+	a.refreshExternalActivity(false)
 	var badges []string
-	if n := a.runningSessionCount(); n > 0 {
+	if n := a.runningSessionCount() + a.externalActivityCount(storage.ActivityRunning); n > 0 {
 		badge := a.tr("tui.sessions.runningBadge", n)
 		if !a.running {
 			// Активная сессия простаивает: анимируем бейдж фоновых ходов.
@@ -608,7 +618,7 @@ func (a *fsApp) footerLine(r *renderer, w int) string {
 		}
 		badges = append(badges, badge)
 	}
-	if n := a.waitingSessionCount(); n > 0 {
+	if n := a.waitingSessionCount() + a.externalActivityCount(storage.ActivityWaiting); n > 0 {
 		badges = append(badges, a.tr("tui.sessions.waitingBadge", n))
 	}
 	line := a.queueModeLabel()
@@ -1301,6 +1311,10 @@ func (a *fsApp) submit() {
 				a.addBlock(block{kind: blockError, text: a.tr("tui.template.empty", tpl.Name)})
 				return
 			}
+			// Сессию выполняет другой процесс — ход не запускаем, ввод остаётся в редакторе.
+			if a.blockIfForeignBusy() {
+				return
+			}
 			// Сканируем @-изображения до очистки ввода: при ошибке текст остаётся в редакторе.
 			images, names, err := scanImages(a.rt, a.current, expanded, a.lang)
 			if err != nil {
@@ -1313,6 +1327,10 @@ func (a *fsApp) submit() {
 		}
 		clearInput()
 		a.runCommand(cmd)
+		return
+	}
+	// Сессию выполняет другой процесс — ход не запускаем, ввод остаётся в редакторе.
+	if a.blockIfForeignBusy() {
 		return
 	}
 	images, names, err := scanImages(a.rt, a.current, text, a.lang)
@@ -3053,6 +3071,10 @@ func (a *fsApp) startTurn(text string, images []llm.Image, imageNames []string) 
 // showUser=false — для очередного хода: блок пользователя уже добавлен при постановке в очередь.
 // Возвращает false, если ход не удалось запустить (ошибка уже добавлена в транскрипт).
 func (a *fsApp) startTurnWith(text string, showUser bool, images []llm.Image, imageNames []string) bool {
+	// Сессию выполняет другой процесс — ход не запускаем (статус с pid).
+	if a.blockIfForeignBusy() {
+		return false
+	}
 	if showUser {
 		display := text
 		for _, name := range imageNames {

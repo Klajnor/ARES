@@ -5,6 +5,57 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — активность сессии видна между процессами
+## 2026-12-27 — session activity across processes
+
+### Русский
+- **Межпроцессная активность сессий** (`internal/storage/activity.go`, `internal/agent/activity.go`,
+  `internal/interfaces/tui/parallel.go`, `app.go`, `question.go`, `switcher.go`, i18n EN+RU): каждый
+  не-ephemeral `AgentSystem.Run` пишет sidecar `sessions/<id>.activity.json` (`pid`, `kind` =
+  `running`|`waiting`, `updated_at` RFC3339; атомарная запись), обновляет `updated_at` каждые 2 с
+  (heartbeat) и на выходе удаляет только свою метку (чужую не трогает); `AgentSystem.Run` — общая точка
+  для TUI, `ares run`, RPC и web, ephemeral-сессии метку не пишут. Полноэкранный TUI ставит `waiting`,
+  пока ждёт ответа `ask_user`, и возвращает `running` после ответа/сброса (heartbeat сохраняет `kind`).
+  Метка живая при свежем `updated_at` (TTL 12 с) и живом pid (`selfupdate.ProcessAlive`, свой pid
+  доверяется); протухшие/битые/мёртвые игнорируются и удаляются best-effort. `DeleteSession` удаляет и
+  sidecar. API `storage.Store`: `SetSessionActivity`, `ClearSessionActivity`,
+  `ClearOwnSessionActivity`, `HeartbeatSessionActivity`, `SessionActivity`, `ListSessionActivity`, константы
+  `ActivityRunning`/`ActivityWaiting`/`SessionActivityTTL`. TUI: `sessionActivityKind` (локальное
+  ожидание > локальный ход > внешняя метка) используют `sessionPickItem`, `orderSessionsForPicker`,
+  `Alt+S` и подсказки `/sessions <id>`; бейджи футера `● N running` / `? M waiting` складывают локальные
+  и внешние метки без дублей (опрос sidecar не чаще раза в секунду, в простое — перерисовка при
+  изменении без нажатий); локальные `isRunningSession`/`isWaitingSession`/счётчики не изменились.
+  Отправка сообщения/шаблона в сессию с живой чужой меткой не запускает ход: статус «Сессия выполняется
+  в другом процессе (pid N)» / EN "Session is running in another process (pid N)", текст в редакторе
+  сохраняется; протухшая метка не блокирует. Документация: `docs/*/sessions.md`, `docs/*/tui.md`,
+  `docs/en/architecture.md`. Тесты: `internal/storage/activity_test.go`,
+  `internal/agent/activity_test.go`, `internal/interfaces/tui/activity_test.go`.
+
+### English
+- **Cross-process session activity** (`internal/storage/activity.go`, `internal/agent/activity.go`,
+  `internal/interfaces/tui/parallel.go`, `app.go`, `question.go`, `switcher.go`, EN+RU i18n): every
+  non-ephemeral `AgentSystem.Run` writes a sidecar `sessions/<id>.activity.json` (`pid`, `kind` =
+  `running`|`waiting`, `updated_at` RFC3339; atomic write), refreshes `updated_at` every 2 s (heartbeat)
+  and removes only its own mark on exit (a foreign mark is never removed); `AgentSystem.Run` is the shared
+  path for TUI, `ares run`, RPC and web, ephemeral sessions write no mark. The fullscreen TUI sets
+  `waiting` while an `ask_user` answer is pending and `running` after the answer/reset (the heartbeat keeps
+  `kind`). A mark is live while `updated_at` is fresh (TTL 12 s) and the pid is alive
+  (`selfupdate.ProcessAlive`, own pid trusted); stale/broken/dead marks are ignored and removed
+  best-effort. `DeleteSession` removes the sidecar too. `storage.Store` API: `SetSessionActivity`,
+  `ClearSessionActivity`, `ClearOwnSessionActivity`, `HeartbeatSessionActivity`, `SessionActivity`,
+  `ListSessionActivity`, constants `ActivityRunning`/`ActivityWaiting`/`SessionActivityTTL`. TUI:
+  `sessionActivityKind` (local waiting > local running > live sidecar mark) drives `sessionPickItem`,
+  `orderSessionsForPicker`, `Alt+S` and `/sessions <id>` suggestions; footer `● N running` / `? M waiting`
+  badges add local and foreign marks without duplicates (sidecars polled at most once a second; while idle
+  the TUI redraws on change without a keypress); local `isRunningSession`/`isWaitingSession`/counts are
+  unchanged. Submitting a message/template to a session with a live foreign mark does not start a turn:
+  status "Session is running in another process (pid N)" (RU «Сессия выполняется в другом процессе (pid
+  N)») and the editor text is kept; an expired mark does not block. Docs: `docs/*/sessions.md`,
+  `docs/*/tui.md`, `docs/en/architecture.md`. Tests: `internal/storage/activity_test.go`,
+  `internal/agent/activity_test.go`, `internal/interfaces/tui/activity_test.go`.
+
+---
+
 ## 2026-12-27 — мышь в полноэкранном TUI (как в Far Manager)
 ## 2026-12-27 — mouse support in the fullscreen TUI (Far Manager style)
 
