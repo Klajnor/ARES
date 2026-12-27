@@ -154,6 +154,65 @@ func mustPreset(t *testing.T, settingsDir, id string) providers.Provider {
 	return providers.Provider{}
 }
 
+// TestProviderKeyStatusesBatchMatchesSingle: пакетный статус (одно открытие ares.db)
+// возвращает те же значения, что и одиночный, для БД-ключа, env-ключа и локального.
+func TestProviderKeyStatusesBatchMatchesSingle(t *testing.T) {
+	clearProviderKeyEnv(t)
+	settingsDir := t.TempDir()
+	modelsJSON := `{"providers": {
+		"prov-a": {"api": "openai", "baseUrl": "https://a.example/v1", "keyEnv": "PROV_A_API_KEY", "defaultModel": "a1", "models": [{"id": "a1"}]},
+		"prov-b": {"api": "openai", "baseUrl": "https://b.example/v1", "keyEnv": "PROV_B_API_KEY", "defaultModel": "b1", "models": [{"id": "b1"}]}
+	}}`
+	env := appTestFixture(t, settingsDir, modelsJSON, "")
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PROV_A_API_KEY", "")
+	t.Setenv("PROV_B_API_KEY", "sk-env-b-5555")
+	rt, err := New(Options{RootDir: root, Workspace: root, SettingsDir: settingsDir, Env: env})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer rt.Close()
+	if _, err := rt.SaveProviderKey("prov-a", "", "sk-db-a-1234"); err != nil {
+		t.Fatalf("SaveProviderKey: %v", err)
+	}
+	list, err := providers.Load(settingsDir)
+	if err != nil {
+		t.Fatalf("providers.Load: %v", err)
+	}
+	byID := map[string]providers.Provider{}
+	for _, p := range list {
+		byID[p.ID] = p
+	}
+	check := []providers.Provider{byID["prov-a"], byID["prov-b"], byID["ollama"], byID["openai"]}
+	batch := rt.ProviderKeyStatuses(check)
+	for _, p := range check {
+		single := rt.ProviderKeyStatus(p)
+		got, ok := batch[p.ID]
+		if !ok {
+			t.Errorf("batch missing %q", p.ID)
+			continue
+		}
+		if got != single {
+			t.Errorf("batch[%q] = %+v, single = %+v", p.ID, got, single)
+		}
+	}
+	if st := batch["prov-a"]; !st.Connected || st.Source != "db" || st.KeyName != "default" || st.Hint != "…1234" {
+		t.Errorf("prov-a status = %+v, want db key default …1234", st)
+	}
+	if st := batch["prov-b"]; !st.Connected || st.Source != "env" || st.EnvName != "PROV_B_API_KEY" {
+		t.Errorf("prov-b status = %+v, want env PROV_B_API_KEY", st)
+	}
+	if st := batch["ollama"]; st.Source != "local" || st.Connected {
+		t.Errorf("ollama status = %+v, want local", st)
+	}
+	if st := batch["openai"]; st.Source != "none" || st.Connected {
+		t.Errorf("openai status = %+v, want none", st)
+	}
+}
+
 // TestRuntimeHiddenModelsPersistAcrossRestart: UI-скрытие моделей хранится в settings
 // ("ui_hidden_models"), не в env, и переживает пересоздание Runtime.
 func TestRuntimeHiddenModelsPersistAcrossRestart(t *testing.T) {

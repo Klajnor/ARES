@@ -10,16 +10,17 @@ import (
 	"ares/internal/app"
 	"ares/internal/providers"
 	"ares/internal/roles"
+	"ares/internal/storage"
 )
 
 // providerRefForConfig — идентификатор провайдера для строк «провайдер/модель»:
 // ProviderID роли (если задан), иначе пресет по (api, baseURL) или сам api.
 func providerRefForConfig(list []providers.Provider, rc *roles.RoleConfig) string {
-	if rc != nil && strings.TrimSpace(rc.ProviderID) != "" {
-		return rc.ProviderID
-	}
 	if rc == nil {
 		return ""
+	}
+	if strings.TrimSpace(rc.ProviderID) != "" {
+		return rc.ProviderID
 	}
 	return providers.Ref(list, rc.Provider, rc.BaseURL)
 }
@@ -27,21 +28,76 @@ func providerRefForConfig(list []providers.Provider, rc *roles.RoleConfig) strin
 // effectiveRoleConfigForSession — эффективный конфиг роли текущей сессии
 // (с учётом session-level model_change/thinking_level_change активной ветки).
 func (a *fsApp) effectiveRoleConfigForSession() (roles.RoleConfig, string) {
-	role := ""
-	if a.rt != nil {
-		role = a.rt.Primary
-	}
+	rc := sessionEffectiveRoleFor(a.rt, a.current)
 	sid := ""
 	if a.current != nil {
-		if strings.TrimSpace(a.current.Role) != "" {
-			role = a.current.Role
-		}
 		sid = a.current.ID
 	}
-	if a.rt == nil || a.rt.Roles == nil {
-		return roles.RoleConfig{}, sid
+	return rc, sid
+}
+
+// sessionEffectiveRoleFor — эффективный RoleConfig выбранного агента сессии
+// (session-level override активной ветки). nil-safe.
+func sessionEffectiveRoleFor(rt *app.Runtime, sess *storage.Session) roles.RoleConfig {
+	if rt == nil || rt.Roles == nil {
+		return roles.RoleConfig{}
 	}
-	return agent.EffectiveRoleConfig(a.rt.Roles, a.rt.Storage, agent.RoleName(role), sid), sid
+	role := rt.Primary
+	sid := ""
+	if sess != nil {
+		if strings.TrimSpace(sess.Role) != "" {
+			role = sess.Role
+		}
+		sid = sess.ID
+	}
+	return agent.EffectiveRoleConfig(rt.Roles, rt.Storage, agent.RoleName(role), sid)
+}
+
+// sessionEffectiveModelFor — идентификатор провайдера и модель выбранного агента
+// сессии; при отсутствии модели у роли — глобальный конфиг. Чистая функция для
+// fullscreen-шапки/настроек и line-режима `/model`.
+func sessionEffectiveModelFor(rt *app.Runtime, sess *storage.Session) (ref, model string) {
+	if rt == nil {
+		return "", ""
+	}
+	list := agentProviderList(rt)
+	rc := sessionEffectiveRoleFor(rt, sess)
+	if m := strings.TrimSpace(rc.Model); m != "" {
+		return providerRefForConfig(list, &rc), m
+	}
+	return providers.Ref(list, rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model
+}
+
+// sessionModelLabelFor — строка «провайдер/модель» выбранного агента сессии
+// (единая реализация для fullscreen-хелпера, line `/model` и `/settings`).
+func sessionModelLabelFor(rt *app.Runtime, sess *storage.Session) string {
+	ref, model := sessionEffectiveModelFor(rt, sess)
+	if strings.TrimSpace(model) == "" {
+		return ""
+	}
+	if ref == "" {
+		return model
+	}
+	return ref + "/" + model
+}
+
+// sessionProviderDisplayFor — отображаемое имя провайдера выбранного агента сессии
+// (по ProviderID пресета, иначе по api/baseURL; без модели — глобальный конфиг).
+func sessionProviderDisplayFor(rt *app.Runtime, sess *storage.Session) string {
+	if rt == nil {
+		return ""
+	}
+	list := agentProviderList(rt)
+	rc := sessionEffectiveRoleFor(rt, sess)
+	if strings.TrimSpace(rc.Model) == "" {
+		return providerDisplayName(list, rt.Config.Provider, rt.Config.BaseURL)
+	}
+	if id := strings.TrimSpace(rc.ProviderID); id != "" {
+		if p, ok := findProvider(list, id); ok {
+			return p.Name
+		}
+	}
+	return providerDisplayName(list, rc.Provider, rc.BaseURL)
 }
 
 // sessionEffectiveModel возвращает провайдера и модель выбранного агента текущей сессии
@@ -75,14 +131,7 @@ func (a *fsApp) sessionEffectiveModel() (string, string) {
 
 // sessionModelLabel — строка «провайдер/модель» выбранного агента текущей сессии.
 func (a *fsApp) sessionModelLabel() string {
-	ref, model := a.sessionEffectiveModel()
-	if strings.TrimSpace(model) == "" {
-		return ""
-	}
-	if ref == "" {
-		return model
-	}
-	return ref + "/" + model
+	return sessionModelLabelFor(a.rt, a.current)
 }
 
 // visibleProviders — провайдеры для меню провайдеров: без custom и пустого BaseURL.
@@ -101,20 +150,18 @@ func (a *fsApp) visibleProviders(list []providers.Provider) []providers.Provider
 // остальных; внутри групп порядок каталога сохраняется.
 func (a *fsApp) sortedProvidersForPicker(list []providers.Provider) []providers.Provider {
 	visible := a.visibleProviders(list)
-	type entry struct {
-		p         providers.Provider
-		connected bool
-	}
-	rows := make([]entry, 0, len(visible))
-	for _, p := range visible {
-		rows = append(rows, entry{p: p, connected: a.rt.ProviderKeyStatus(p).Connected})
-	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].connected && !rows[j].connected })
-	out := make([]providers.Provider, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, r.p)
-	}
-	return out
+	return sortProvidersByConnected(visible, a.rt.ProviderKeyStatuses(visible))
+}
+
+// sortProvidersByConnected стабильно поднимает подключённых провайдеров наверх,
+// используя уже посчитанную карту статусов (без повторного открытия ares.db).
+func sortProvidersByConnected(visible []providers.Provider, statuses map[string]app.ProviderKeyStatus) []providers.Provider {
+	rows := make([]providers.Provider, len(visible))
+	copy(rows, visible)
+	sort.SliceStable(rows, func(i, j int) bool {
+		return statuses[rows[i].ID].Connected && !statuses[rows[j].ID].Connected
+	})
+	return rows
 }
 
 // providerStatusDesc — локализованная строка статуса провайдера без секретов:
@@ -135,8 +182,9 @@ func (a *fsApp) providerStatusDesc(st app.ProviderKeyStatus) string {
 // providersConnectedSummary считает подключённые провайдеры (ключ в БД или env) из видимых.
 func (a *fsApp) providersConnectedSummary(list []providers.Provider) (connected, total int) {
 	visible := a.visibleProviders(list)
+	statuses := a.rt.ProviderKeyStatuses(visible)
 	for _, p := range visible {
-		if a.rt.ProviderKeyStatus(p).Connected {
+		if statuses[p.ID].Connected {
 			connected++
 		}
 	}
@@ -162,9 +210,10 @@ func (a *fsApp) openProvidersList(back func()) {
 		status app.ProviderKeyStatus
 		desc   string
 	}
+	statuses := a.rt.ProviderKeyStatuses(list)
 	rows := make([]row, 0, len(list))
 	for _, p := range list {
-		st := a.rt.ProviderKeyStatus(p)
+		st := statuses[p.ID]
 		rows = append(rows, row{p: p, status: st, desc: a.providerStatusDesc(st)})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].status.Connected && !rows[j].status.Connected })

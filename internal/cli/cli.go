@@ -581,6 +581,9 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		if err := applyPrimaryOverrides(runRoleCfg, modelFlag, providerFlag); err != nil {
 			return failRole(security.Redact(err.Error()))
 		}
+		// Ключ пересчитывается под фактический endpoint после --model/--provider
+		// (сброшенный ProviderID не оставляет ключ исходного провайдера).
+		runRoleCfg.APIKey = rt.ResolveRoleAPIKey(string(runRole), *runRoleCfg)
 	}
 	if err := rt.RestrictRoleTools(string(runRole)); err != nil {
 		return failRole(security.Redact(err.Error()))
@@ -698,6 +701,7 @@ func applyPrimaryOverrides(rc *roles.RoleConfig, model, provider string) error {
 	if rc == nil {
 		return errors.New("primary-роль не найдена")
 	}
+	origProvider, origBase := rc.Provider, rc.BaseURL
 	if strings.TrimSpace(provider) != "" {
 		p := strings.ToLower(strings.TrimSpace(provider))
 		if !config.ValidProvider(p) {
@@ -716,6 +720,11 @@ func applyPrimaryOverrides(rc *roles.RoleConfig, model, provider string) error {
 	}
 	if m := strings.TrimSpace(model); m != "" {
 		rc.Model = m
+	}
+	// Реальная смена провайдера/endpoint сбрасывает ProviderID: ключ ищется по новому endpoint,
+	// а не в корзине пресета исходной роли.
+	if !strings.EqualFold(strings.TrimSpace(rc.Provider), strings.TrimSpace(origProvider)) || !agent.SameEndpointURL(rc.BaseURL, origBase) {
+		rc.ProviderID = ""
 	}
 	return nil
 }

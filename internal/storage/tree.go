@@ -825,6 +825,40 @@ func (s *Store) ResetSessionModelOverrides(sessionID string) error {
 	return s.writeSessionLocked(*session)
 }
 
+// SwitchSessionRole атомарно (один s.mu и один lockDataDirWrite) меняет роль сессии и
+// записывает в активную ветку reset-маркер model_change (reset: true), делая его листом.
+// Мета сессии (Role, LeafID, UpdatedAt) пишется одним writeSessionLocked; история сообщений
+// не затрагивается. Совпадающая роль — no-op без записи.
+func (s *Store) SwitchSessionRole(sessionID, role string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	role = strings.TrimSpace(role)
+	if role == "" {
+		return storageErr("storage.session.badRole", role)
+	}
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return err
+	}
+	defer release()
+	session, err := s.sessionOrErrLocked(sessionID)
+	if err != nil {
+		return err
+	}
+	if session.Role == role {
+		return nil
+	}
+	entries, err := s.readEntriesLocked(sessionID)
+	if err != nil {
+		return err
+	}
+	if _, err := s.appendLeafEntryLocked(session, entries, Entry{Kind: "model_change", Reset: true}); err != nil {
+		return err
+	}
+	session.Role = role
+	return s.writeSessionLocked(*session)
+}
+
 // AddThinkingLevelChange записывает смену уровня размышлений в активную ветку (пустой level — явно сброшен).
 func (s *Store) AddThinkingLevelChange(sessionID, level string) (Entry, error) {
 	s.mu.Lock()

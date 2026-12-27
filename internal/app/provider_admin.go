@@ -179,29 +179,56 @@ func (r *Runtime) DisconnectProvider(provider string) (int, error) {
 	return removed, nil
 }
 
-// ProviderKeyStatus возвращает безопасный статус ключа провайдера: активный ключ в БД
-// (имя + hint …last4) или ключ из env-переменной KeyEnvList() (только имя переменной).
-func (r *Runtime) ProviderKeyStatus(p providers.Provider) ProviderKeyStatus {
-	status := ProviderKeyStatus{Source: "none"}
-	if keys, err := r.ProviderKeySummaries(p.ID); err == nil && len(keys) > 0 {
-		active := keys[0]
-		for _, k := range keys {
-			if k.Active {
-				active = k
-				break
-			}
-		}
-		status.Connected = true
-		status.Source = "db"
-		status.KeyName = active.Name
-		status.Hint = active.Hint
-		return status
-	}
+// ProviderKeyStatuses возвращает безопасные статусы ключей для пачки провайдеров,
+// открывая ares.db ОДИН раз на всю пачку (без секретов: имя ключа + hint …last4
+// или только имя env-переменной KeyEnvList()).
+func (r *Runtime) ProviderKeyStatuses(list []providers.Provider) map[string]ProviderKeyStatus {
+	out := make(map[string]ProviderKeyStatus, len(list))
 	var env map[string]string
-	if r != nil {
-		env = r.runtimeEnv()
-	} else {
+	var db *settings.DB
+	if r == nil {
 		env = config.OSEnv()
+	} else {
+		env = r.runtimeEnv()
+		if opened, ok, err := openSettingsDBRead(r.SettingsDir); err == nil && ok && opened != nil {
+			db = opened
+			defer func() { _ = db.Close() }()
+		}
+	}
+	// Ключи БД читаются запросами на одном открытом *settings.DB (ListProviderKeys).
+	for _, p := range list {
+		out[p.ID] = providerKeyStatusWithDB(db, p, env)
+	}
+	return out
+}
+
+// ProviderKeyStatus возвращает безопасный статус ключа одного провайдера
+// (через пакетный ProviderKeyStatuses — единый код).
+func (r *Runtime) ProviderKeyStatus(p providers.Provider) ProviderKeyStatus {
+	if st, ok := r.ProviderKeyStatuses([]providers.Provider{p})[p.ID]; ok {
+		return st
+	}
+	return ProviderKeyStatus{Source: "none"}
+}
+
+// providerKeyStatusWithDB — статус одного провайдера на уже открытой БД (db может быть nil).
+func providerKeyStatusWithDB(db *settings.DB, p providers.Provider, env map[string]string) ProviderKeyStatus {
+	status := ProviderKeyStatus{Source: "none"}
+	if db != nil {
+		if keys, err := db.ListProviderKeys(p.ID); err == nil && len(keys) > 0 {
+			active := keys[0]
+			for _, k := range keys {
+				if k.Active {
+					active = k
+					break
+				}
+			}
+			status.Connected = true
+			status.Source = "db"
+			status.KeyName = active.Name
+			status.Hint = active.Hint
+			return status
+		}
 	}
 	for _, name := range p.KeyEnvList() {
 		if strings.TrimSpace(env[name]) != "" {

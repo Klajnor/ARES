@@ -754,10 +754,11 @@ func (r *Runtime) runtimeEnv() map[string]string {
 
 // ResolveRoleAPIKey разрешает API-ключ роли по эффективному RoleConfig (например после
 // session model_change на другого провайдера/endpoint): без сети и без мутации БД.
-// Возвращает "" при отсутствии своего ключа (чужой сохранённый ключ не подставляется).
+// Возвращает "" при отсутствии своего ключа (чужой сохранённый ключ не подставляется) и
+// на любой ошибке резолвера (fail-closed: старый ключ исходного провайдера не возвращается).
 func (r *Runtime) ResolveRoleAPIKey(role string, rc roles.RoleConfig) string {
 	if r == nil {
-		return rc.APIKey
+		return ""
 	}
 	env := r.runtimeEnv()
 	cfg := config.LoadConfig(env, r.SettingsDir)
@@ -766,14 +767,14 @@ func (r *Runtime) ResolveRoleAPIKey(role string, rc roles.RoleConfig) string {
 	}
 	pr, err := newProviderKeyResolver(r.SettingsDir)
 	if err != nil {
-		return rc.APIKey
+		return ""
 	}
 	defer pr.close()
 	if err := pr.applyConfigKey(&cfg, env); err != nil {
-		return rc.APIKey
+		return ""
 	}
 	if err := pr.resolveRoleKey(&rc, role, &cfg, env); err != nil {
-		return rc.APIKey
+		return ""
 	}
 	return rc.APIKey
 }

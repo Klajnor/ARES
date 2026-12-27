@@ -366,9 +366,16 @@ func (s *AgentSystem) applySessionSettings(role RoleName, rc roles.RoleConfig, s
 	return overridden, true
 }
 
+// SameEndpointURL сравнивает base URL endpoint'ов без учёта регистра и хвостовых '/'
+// (пустые значения равны только пустым).
+func SameEndpointURL(a, b string) bool {
+	return strings.EqualFold(strings.TrimRight(strings.TrimSpace(a), "/"), strings.TrimRight(strings.TrimSpace(b), "/"))
+}
+
 // applySessionOverrides применяет session-level переопределения к копии rc.
 func applySessionOverrides(rc roles.RoleConfig, settings storage.SessionSettings) roles.RoleConfig {
 	if settings.HasModel {
+		origProvider, origBase := rc.Provider, rc.BaseURL
 		if settings.Provider != "" {
 			rc.Provider = settings.Provider
 		}
@@ -378,8 +385,11 @@ func applySessionOverrides(rc roles.RoleConfig, settings storage.SessionSettings
 		if settings.BaseURL != "" {
 			rc.BaseURL = settings.BaseURL
 		}
-		if settings.Provider != "" || settings.BaseURL != "" {
-			// Провайдер/endpoint переопределён — ключ ищется по итоговым api/baseURL, не по пресету роли.
+		providerChanged := !strings.EqualFold(strings.TrimSpace(rc.Provider), strings.TrimSpace(origProvider))
+		baseChanged := !SameEndpointURL(rc.BaseURL, origBase)
+		if providerChanged || baseChanged {
+			// Endpoint реально сменился — ключ ищется по итоговым api/baseURL, не по пресету роли.
+			// Переопределение на тот же endpoint сохраняет ProviderID (прокси к известному провайдеру).
 			rc.ProviderID = ""
 		}
 	}

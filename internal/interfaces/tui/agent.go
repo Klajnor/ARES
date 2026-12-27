@@ -305,8 +305,9 @@ func (a *fsApp) agentModelPickerItems(agentName string, showHidden bool) ([]sele
 		Value: "inherit",
 	}}
 	hiddenCount := 0
-	for _, p := range a.sortedProvidersForPicker(list) {
-		connected := a.rt.ProviderKeyStatus(p).Connected
+	statuses := a.rt.ProviderKeyStatuses(list)
+	for _, p := range sortProvidersByConnected(a.visibleProviders(list), statuses) {
+		connected := statuses[p.ID].Connected
 		for _, m := range providers.FilterModels(a.rt.Config.ScopedModels, p.ID, p.Models) {
 			isHidden := providers.ModelHiddenForPicker(p, m, hiddenSet)
 			if isHidden {

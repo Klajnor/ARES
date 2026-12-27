@@ -937,9 +937,10 @@ func (a *fsApp) startLogin(arg string, back func()) {
 		return
 	}
 	items := make([]selectItem, 0, len(list))
+	statuses := a.rt.ProviderKeyStatuses(list)
 	for _, p := range list {
 		desc := loginProviderDesc(p, a.lang)
-		if p.ID != "custom" && strings.TrimSpace(p.BaseURL) != "" && a.rt.ProviderKeyStatus(p).Connected {
+		if p.ID != "custom" && strings.TrimSpace(p.BaseURL) != "" && statuses[p.ID].Connected {
 			desc = "✓ " + a.tr("tui.providers.connectedShort") + " · " + desc
 		}
 		items = append(items, selectItem{

@@ -2,7 +2,6 @@ package app
 
 import (
 	"errors"
-	"time"
 
 	"ares/internal/i18n"
 	"ares/internal/storage"
@@ -33,12 +32,7 @@ func (r *Runtime) SwitchSessionAgent(sessionID, agentName string) (*storage.Sess
 	if sess.Role == agentName {
 		return sess, nil
 	}
-	sess.Role = agentName
-	sess.UpdatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
-	if err := r.Storage.UpdateSession(*sess); err != nil {
-		return nil, err
-	}
-	if err := r.Storage.ResetSessionModelOverrides(sessionID); err != nil {
+	if err := r.Storage.SwitchSessionRole(sessionID, agentName); err != nil {
 		return nil, err
 	}
 	if updated, err := r.Storage.GetSession(sessionID); err == nil && updated != nil {
