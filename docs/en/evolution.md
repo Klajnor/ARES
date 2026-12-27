@@ -153,7 +153,8 @@ readiness and, if the sources or the Go SDK are missing, asks the user for permi
 downloads happen only after explicit consent. After the sources are cloned into `~/.ares/src` the new root
 is picked up automatically on the next agent turn (no restart or new session needed): `AgentSystem.Run`
 switches `RootDir` from a non-repo directory to the resolved repo root and resets the cached repo/evolution
-prompt lines; an explicit repo root is never replaced.
+prompt lines; an explicit repo root is never replaced. Trial-UI hints/offers and update checks read
+`rt.RootDir` and therefore pick up the new sources only after an ARES restart.
 
 ### Self-update from GitHub releases
 A separate binary update from published GitHub releases (the git-based `self_*` evolution, `self_trial` and

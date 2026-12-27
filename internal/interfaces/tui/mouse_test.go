@@ -578,9 +578,11 @@ func TestFullscreenMouseEnabledByDefault(t *testing.T) {
 	}
 	// Мышь: клик, отпускание, колесо вверх/вниз — ничего не вставляют в редактор.
 	feed(t, pw, "\x1b[<0;5;5M\x1b[<0;5;5m\x1b[<64;5;5M\x1b[<65;5;5M")
+	mark := outputMark(tr)
 	feed(t, pw, "hello")
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "pong-mouse", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "pong-mouse", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	if got := rec.lastUser(); got != "hello" {
 		t.Fatalf("в сообщение попала мышь/мусор: %q", got)
 	}

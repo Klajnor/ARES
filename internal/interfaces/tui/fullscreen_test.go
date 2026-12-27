@@ -79,9 +79,13 @@ func TestFullscreenSmoke(t *testing.T) {
 	// вводом в Alt+клавишу.
 	feedEsc(t, pw)
 	// 3) обычное сообщение + Enter → ответ модели.
+	mark := outputMark(tr)
 	feed(t, pw, "hello world")
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "pong from assistant", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "pong from assistant", 5*time.Second)
+	// Барьер: usage-сводка печатается после finishTurn; без ожидания Ctrl+D
+	// обгоняет её под нагрузкой и «Usage:» не успевает попасть в вывод.
+	waitTurnDoneAfter(t, tr, mark, 1)
 	// 4) Ctrl+D — выход.
 	feed(t, pw, "\x04")
 	select {

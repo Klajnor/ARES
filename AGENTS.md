@@ -83,7 +83,8 @@ is not).
   `built`/`running`; empty/main/master branch → note `no_branch`, git skipped, production still rebuilt;
   else requires git repo + main/master + clean tree, `git checkout main`, pushes branch to `origin` if
   remote, `git merge --no-ff -m "merge: evolution branch <branch>" <branch>`, pushes main (push-main
-  failure keeps local merge, note `local_merge_kept`); already merged → note `already_merged`; rebuilds
+  failure keeps local merge, note `local_merge_kept`); already merged → note `already_merged` + re-push
+  main (`pushed`/`no_remote`); rebuilds
   `bin/ares(.exe)` via `bin/ares.new` + `--version` check + `updater.ReplaceFile` (old untouched until
   verified); errors `not_trial`/`not_git`/`no_main`/`dirty`/`git`/`build`/`replace`. `trial.Rework(ctx,
   rootDir)`: never kills own PID, keeps session/branch, removes trial binary unless running from it or
@@ -107,7 +108,8 @@ is not).
   → `ARES_HOME` → `~/.ares`), version ≥ `go` directive in `go.mod`. On the first evolution request check
   `evolution_setup` status; download missing pieces only after explicit user consent. The new root is
   picked up on the next agent turn (`AgentSystem.Run` upgrades a non-repo RootDir to the resolved repo
-  root and resets cached prompt lines; an explicit repo root is never replaced). Details: evolution.md.
+  root and resets cached prompt lines; an explicit repo root is never replaced); trial-UI hints and
+  update checks read `rt.RootDir` → new sources only after ARES restart. Details: evolution.md.
 - Details: [evolution user guide](docs/en/evolution.md) · [architecture](docs/en/architecture.md).
 
 ## Key decisions and invariants
@@ -176,7 +178,8 @@ is not).
   request per distinct effective `(provider, base_url, model, API key)`; OpenAI-compatible or Anthropic
   `x-api-key`/`/v1/messages`; timeout min(LLMTimeout, 60 s); all error text/URLs sanitized with
   `security.Redact`+`MaskURLs`; schema errors or missing/invalid `ARES_AGENTS_FILE` → `ok:false` before
-  any probe, no network). `apply` writes canonical `agents.json` (`roles.WriteAgentsContent`; atomic;
+  any probe, no network). `apply` writes canonical `agents.json` (`roles.WriteAgentsContent`; 2-space JSON,
+  no HTML escaping; atomic;
   creates settingsDir file) / `PersistSettings` only when ok, reloads, returns note "changes take effect
   from the next turn"; before the first mutation it creates neither `agents.json` nor `ares.db`; any
   failure after it rolls back best-effort (file/DB/env snapshots + reload). `plan`/`reviewer` may only
@@ -243,7 +246,8 @@ is not).
   sequential; required `question`, empty → error; optional `options[{label, description?}]`, ≤20, empty
   labels dropped): fullscreen TUI sets a per-turn callback (`question.go`); nil (line/run/RPC/web/
   subagents) → localized "no interactive user" error (ask in final reply); trimmed answer is the tool
-  result in the same turn; repeated `ask_user` allowed in a turn (answer channel lives for the turn).
+  result in the same turn; repeated `ask_user` allowed in a turn (answer channel lives for the turn,
+  cleared on finish/cancel/quit).
   Fullscreen: question block `? Agent asks: …`, active status hint, bell, footer badge, `/sessions` `? `
   marker; while awaiting an answer only `/sessions` and `/detail` execute (switch keeps the question in
   the waiting runtime), other builtins busy; any other non-empty non-builtin input (`!`/templates/
@@ -256,10 +260,11 @@ is not).
   awaits an `ask_user` answer): primary-capable sessions ordered waiting (`? `) → running (`● `) → rest,
   within groups `UpdatedAt` desc (tie id), current marked `current`/«текущая»; scope default = current
   project (shared name, case-insensitive) else folder (effective workspaces or `rt.Workspace` fallback,
-  equal/nested/containing; no roots → all); titles `Sessions — current project/current folder/all`
+  equal/nested/containing; no roots → all, title still folder); titles `Sessions — current project/current folder/all`
   (RU «Сессии — текущий проект/текущая папка/все»); hint `Enter — switch · Ctrl+F — scope · type —
   search · Esc — close`; `Ctrl+F` toggles scope current ↔ all (rebuilds items/statuses, clears filter,
-  selects current if present else first); Enter switches (background turns/questions preserved); Esc
+  selects current if present else first; current is only in current scope when it matches, always in
+  all); Enter switches (background turns/questions preserved); Esc
   closes. `Ctrl+F` in any other `selectDialog` clears filter, enters search mode
   (`tui.dlg.hint.search`: type filters, Enter selects, Esc closes, Ctrl+U clears). `/sessions` picker
   and `<id>` suggestions use the same order and `? `/`● ` markers. Line mode has no switcher/Ctrl+F
