@@ -22,7 +22,7 @@ func newMouseApp(d Dialog, done func(DialogResult)) *fsApp {
 	th := NewTheme("mono", nil)
 	tr := &memTerminal{w: 100, h: 30, mouse: true}
 	a := &fsApp{
-		rt:    &app.Runtime{Config: config.Config{Provider: "openai", Model: "m"}},
+		rt:    &app.Runtime{Config: config.Config{Provider: "openai", Model: "m", Mouse: true}},
 		term:  tr,
 		th:    th,
 		lang:  "en",
@@ -640,5 +640,51 @@ func TestTerminalMouseSequences(t *testing.T) {
 	// Остальные режимы на месте.
 	if !strings.Contains(out, seqAltScreenOn) || !strings.Contains(out, seqAltScreenOff) {
 		t.Fatalf("потеряны alt-screen последовательности: %q", out)
+	}
+}
+
+// TestTerminalLeaveDisablesMouseAfterSetMouseFalse: мышь была включена в Enter,
+// а SetMouse(false) вызвали до Leave — репортинг всё равно выключается в Leave.
+func TestTerminalLeaveDisablesMouseAfterSetMouseFalse(t *testing.T) {
+	tr := newMemTerminal("", 80, 24)
+	if err := tr.Enter(); err != nil {
+		t.Fatal(err)
+	}
+	tr.SetMouse(false)
+	tr.Leave()
+	if out := tr.out.String(); !strings.Contains(out, seqMouseOff) {
+		t.Fatalf("Leave не выключил мышь, включённую в Enter: %q", out)
+	}
+}
+
+// TestMouseIgnoredWhenDisabledInConfig: ARES_MOUSE=0 — мышиные события не
+// обрабатываются совсем (ни скролл, ни ПКМ=Esc, ни клики в диалоге).
+func TestMouseIgnoredWhenDisabledInConfig(t *testing.T) {
+	a := newMouseApp(nil, nil)
+	a.rt.Config.Mouse = false
+	a.blocks = []block{{kind: blockPlain, text: strings.Repeat("row\n", 40)}}
+	a.draw()
+	a.handleKey(kMouse(term.MouseWheelUp, 10, 10))
+	if a.scroll != 0 {
+		t.Fatalf("колесо при ARES_MOUSE=0 прокрутило: scroll=%d", a.scroll)
+	}
+	cancelled := 0
+	a.running = true
+	a.cancel = func() { cancelled++ }
+	a.handleKey(kMouse(term.MouseRight, 10, 10))
+	if cancelled != 0 || a.cancelled {
+		t.Fatalf("ПКМ при ARES_MOUSE=0 отменил ход: cancelled=%d a.cancelled=%v", cancelled, a.cancelled)
+	}
+	a.running = false
+
+	var got DialogResult
+	closed := 0
+	d := newSelectDialog("Pick", selectItems(5), NewTheme("mono", nil), "en")
+	a.openDialog(d, func(res DialogResult) { got = res; closed++ })
+	a.draw()
+	a.handleKey(clickAt(a, term.MouseLeft, 2, 1))
+	a.handleKey(clickAt(a, term.MouseLeft, 2, 1))
+	if d.sel != 0 || closed != 0 || got.Closed {
+		t.Fatalf("клик при ARES_MOUSE=0 сработал: sel=%d closed=%d res=%+v", d.sel, closed, got)
 	}
 }

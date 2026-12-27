@@ -156,6 +156,9 @@ func eventText(event agent.AgentEvent, lang string, st eventStyler) string {
 	}
 }
 
+// msToSeconds переводит миллисекунды в секунды для строк usage.
+func msToSeconds(ms int64) float64 { return float64(ms) / 1000.0 }
+
 // FormatUsageSummary — краткая сводка usage для TUI (строка-итог после хода).
 func FormatUsageSummary(stats *storage.UsageStats, lang string) string {
 	if stats == nil {
@@ -168,15 +171,15 @@ func FormatUsageSummary(stats *storage.UsageStats, lang string) string {
 	t := stats.Totals
 	parts := []string{i18n.T(lang, "tui.usageSummary",
 		t.Calls, t.PromptTokens, t.CompletionTokens, t.ReasoningTokens,
-		t.CacheReadTokens, t.TotalTokens, float64(t.DurationMs)/1000.0)}
+		t.CacheReadTokens, t.TotalTokens, msToSeconds(t.DurationMs))}
 	if t.CacheCreationTokens > 0 {
-		parts = append(parts, fmt.Sprintf("cache_write=%d", t.CacheCreationTokens))
+		parts = append(parts, i18n.T(lang, "tui.usageSummary.cacheWrite", t.CacheCreationTokens))
 	}
 	if stats.ToolCalls > 0 {
-		parts = append(parts, i18n.T(lang, "tui.usageSummary.tools", stats.ToolCalls, float64(stats.ToolDurationMs)/1000.0))
+		parts = append(parts, i18n.T(lang, "tui.usageSummary.tools", stats.ToolCalls, msToSeconds(stats.ToolDurationMs)))
 	}
 	if t.CostUSD > 0 {
-		parts = append(parts, i18n.T(lang, "tui.usageSummary.cost", t.CostUSD))
+		parts = append(parts, i18n.T(lang, "tui.usageSummary.cost", fsutil.FormatCostUSD(t.CostUSD)))
 	}
 	parts = append(parts, i18n.T(lang, "tui.usageSummary.models", models))
 	return strings.Join(parts, " · ")
@@ -197,7 +200,9 @@ func FormatUsageDetails(stats *storage.UsageStats, role, lang string) string {
 		models = strings.Join(stats.Models, ", ")
 	}
 	t := stats.Totals
-	secs := func(ms int64) float64 { return float64(ms) / 1000.0 }
+	if t.Calls == 0 && stats.ToolCalls == 0 {
+		return i18n.T(lang, "tui.detail.noData")
+	}
 	lines := []string{
 		i18n.T(lang, "tui.detail.session", stats.SessionID, role, stats.Sessions),
 		i18n.T(lang, "tui.detail.modelsLine", models),
@@ -213,17 +218,17 @@ func FormatUsageDetails(stats *storage.UsageStats, role, lang string) string {
 	}
 	llmAvg := 0.0
 	if t.Calls > 0 {
-		llmAvg = secs(t.DurationMs) / float64(t.Calls)
+		llmAvg = msToSeconds(t.DurationMs) / float64(t.Calls)
 	}
-	lines = append(lines, i18n.T(lang, "tui.detail.timeLlm", secs(t.DurationMs), llmAvg))
+	lines = append(lines, i18n.T(lang, "tui.detail.timeLlm", msToSeconds(t.DurationMs), llmAvg))
 	if stats.ToolCalls > 0 {
-		lines = append(lines, i18n.T(lang, "tui.detail.timeTools", stats.ToolCalls, secs(stats.ToolDurationMs), secs(stats.ToolDurationMs)/float64(stats.ToolCalls)))
+		lines = append(lines, i18n.T(lang, "tui.detail.timeTools", stats.ToolCalls, msToSeconds(stats.ToolDurationMs), msToSeconds(stats.ToolDurationMs)/float64(stats.ToolCalls)))
 		for _, tool := range stats.Tools {
 			avg := 0.0
 			if tool.Calls > 0 {
-				avg = secs(tool.DurationMs) / float64(tool.Calls)
+				avg = msToSeconds(tool.DurationMs) / float64(tool.Calls)
 			}
-			lines = append(lines, i18n.T(lang, "tui.detail.toolLine", tool.Name, tool.Calls, secs(tool.DurationMs), avg))
+			lines = append(lines, i18n.T(lang, "tui.detail.toolLine", tool.Name, tool.Calls, msToSeconds(tool.DurationMs), avg))
 		}
 	} else {
 		lines = append(lines, i18n.T(lang, "tui.detail.timeToolsNone"))
@@ -244,14 +249,14 @@ func FormatUsageDetails(stats *storage.UsageStats, role, lang string) string {
 			label = "—"
 		}
 		line := i18n.T(lang, "tui.detail.modelLine", label, agg.Calls, agg.PromptTokens, agg.CompletionTokens,
-			agg.CacheReadTokens, agg.CacheCreationTokens, agg.TotalTokens, secs(agg.DurationMs))
+			agg.CacheReadTokens, agg.CacheCreationTokens, agg.TotalTokens, msToSeconds(agg.DurationMs))
 		if agg.CostUSD > 0 {
-			line += i18n.T(lang, "tui.detail.modelCost", agg.CostUSD)
+			line += i18n.T(lang, "tui.detail.modelCost", fsutil.FormatCostUSD(agg.CostUSD))
 		}
 		lines = append(lines, line)
 	}
 	if t.CostUSD > 0 {
-		lines = append(lines, "", i18n.T(lang, "tui.detail.section.cost"), i18n.T(lang, "tui.detail.costTotal", t.CostUSD))
+		lines = append(lines, "", i18n.T(lang, "tui.detail.section.cost"), i18n.T(lang, "tui.detail.costTotal", fsutil.FormatCostUSD(t.CostUSD)))
 		for _, name := range modelNames {
 			agg := stats.ByModel[name]
 			if agg == nil || agg.CostUSD <= 0 {
@@ -261,7 +266,7 @@ func FormatUsageDetails(stats *storage.UsageStats, role, lang string) string {
 			if strings.TrimSpace(label) == "" {
 				label = "—"
 			}
-			lines = append(lines, i18n.T(lang, "tui.detail.costLine", label, agg.CostUSD))
+			lines = append(lines, i18n.T(lang, "tui.detail.costLine", label, fsutil.FormatCostUSD(agg.CostUSD)))
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -819,17 +824,17 @@ func FormatSessionDetails(store *storage.Store, s storage.Session, lang string) 
 			lines = append(lines, i18n.T(lang, "tui.session.field.messages", len(msgs)))
 		}
 		if stats, err := store.UsageStats(s.ID); err == nil && stats != nil {
-			seconds := float64(stats.Totals.DurationMs) / 1000.0
+			seconds := msToSeconds(stats.Totals.DurationMs)
 			lines = append(lines,
 				i18n.T(lang, "tui.session.usage.calls", stats.Totals.Calls),
 				i18n.T(lang, "tui.session.usage.tokens", stats.Totals.PromptTokens, stats.Totals.CompletionTokens, stats.Totals.TotalTokens),
 				i18n.T(lang, "tui.session.usage.cache", stats.Totals.CacheReadTokens, stats.Totals.CacheCreationTokens),
 				i18n.T(lang, "tui.session.usage.duration", seconds))
 			if stats.ToolCalls > 0 {
-				lines = append(lines, i18n.T(lang, "tui.session.usage.tools", stats.ToolCalls, float64(stats.ToolDurationMs)/1000.0))
+				lines = append(lines, i18n.T(lang, "tui.session.usage.tools", stats.ToolCalls, msToSeconds(stats.ToolDurationMs)))
 			}
 			if stats.Totals.CostUSD > 0 {
-				lines = append(lines, i18n.T(lang, "tui.session.usage.cost", stats.Totals.CostUSD))
+				lines = append(lines, i18n.T(lang, "tui.session.usage.cost", fsutil.FormatCostUSD(stats.Totals.CostUSD)))
 			}
 		}
 	}

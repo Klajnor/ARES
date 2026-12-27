@@ -414,3 +414,137 @@ func TestTreeDialogEnterOpensAction(t *testing.T) {
 		t.Errorf("actions = %v, want %v", selectValues(ad), want)
 	}
 }
+
+// TestTreeDialogHintFitsNarrowDialog: на 80-колоночном терминале (диалог 72)
+// подсказка EN/RU целиком помещается в рамку: видны поиск, Ctrl+O и Esc.
+func TestTreeDialogHintFitsNarrowDialog(t *testing.T) {
+	entries, active, labels := treeSample()
+	width := dialogWidth(80)
+	if width != 72 {
+		t.Fatalf("dialogWidth(80) = %d, want 72", width)
+	}
+	for _, tc := range []struct{ lang, wantSearch, wantFilter string }{
+		{"en", "type to search", "Ctrl+O filter"},
+		{"ru", "ввод — поиск", "Ctrl+O фильтр"},
+	} {
+		d := newTreeDialog(entries, active, labels, "c1", "Tree", NewTheme("mono", nil), tc.lang)
+		lines := d.Render(width)
+		if len(lines) == 0 {
+			t.Fatalf("%s: пустой рендер", tc.lang)
+		}
+		hintLine := stripSGR(lines[len(lines)-1])
+		for _, want := range []string{tc.wantSearch, tc.wantFilter, "Esc"} {
+			if !strings.Contains(hintLine, want) {
+				t.Errorf("%s: в подсказке нет %q: %q", tc.lang, want, hintLine)
+			}
+		}
+		if strings.Contains(hintLine, "…") {
+			t.Errorf("%s: подсказка усечена: %q", tc.lang, hintLine)
+		}
+		for i, ln := range lines {
+			if w := StringWidth(ln); w != width {
+				t.Errorf("%s: строка %d шириной %d, want %d: %q", tc.lang, i, w, width, ln)
+			}
+		}
+	}
+}
+
+// TestTreeDialogKeepsSelectionByID: смена фильтра и ввод/очистка поиска
+// сохраняют выделение по ID, пока запись видима; иначе выбор — первая строка.
+func TestTreeDialogKeepsSelectionByID(t *testing.T) {
+	entries, active, labels := treeSample()
+	d := newTreeDialog(entries, active, labels, "c1", "Session tree", NewTheme("mono", nil), "en")
+	ctrlO := term.Key{Kind: term.KeyCtrlO, Rune: 'o', Ctrl: true}
+	if !d.selectEntryID("c1") {
+		t.Fatal("c1 не найдена")
+	}
+	d.HandleKey(ctrlO) // noTools: c1 остаётся видимой
+	if d.FilterMode() != treeFilterNoTools || d.SelectedID() != "c1" {
+		t.Fatalf("noTools: mode=%d selected=%q, want c1", d.FilterMode(), d.SelectedID())
+	}
+	d.HandleKey(ctrlO) // userOnly: c1 (assistant) скрыта → первая видимая
+	if d.SelectedID() != "r1" {
+		t.Fatalf("userOnly: selected=%q, want r1", d.SelectedID())
+	}
+	d.HandleKey(ctrlO) // labeled
+	d.HandleKey(ctrlO) // all
+	if d.FilterMode() != treeFilterAll {
+		t.Fatalf("mode=%d, want all", d.FilterMode())
+	}
+	if !d.selectEntryID("c2") {
+		t.Fatal("c2 не найдена")
+	}
+	d.HandleKey(ctrlO) // noTools: c2 (tool) скрыта → первая видимая
+	if d.SelectedID() != "r1" {
+		t.Fatalf("скрытый фильтром выбор: selected=%q, want r1", d.SelectedID())
+	}
+	d.HandleKey(ctrlO) // userOnly
+	d.HandleKey(ctrlO) // labeled
+	d.HandleKey(ctrlO) // all
+	if !d.selectEntryID("c4") {
+		t.Fatal("c4 не найдена")
+	}
+	for _, r := range "assistant" {
+		d.HandleKey(term.Key{Kind: term.KeyRune, Rune: r})
+	}
+	if d.SelectedID() != "c4" {
+		t.Fatalf("поиск 'assistant': selected=%q, want c4", d.SelectedID())
+	}
+	for _, r := range " deeper" {
+		d.HandleKey(term.Key{Kind: term.KeyRune, Rune: r})
+	}
+	if d.SelectedID() != "c4" {
+		t.Fatalf("поиск 'assistant deeper': selected=%q, want c4", d.SelectedID())
+	}
+	d.HandleKey(kKind(term.KeyBackspace))
+	if d.SelectedID() != "c4" {
+		t.Fatalf("Backspace: selected=%q, want c4", d.SelectedID())
+	}
+	d.HandleKey(kKind(term.KeyEsc)) // очистка поиска — выбор остаётся
+	if d.Query() != "" || d.SelectedID() != "c4" {
+		t.Fatalf("после очистки поиска: query=%q selected=%q, want c4", d.Query(), d.SelectedID())
+	}
+}
+
+// TestTreeDialogTruncatedWideRowPadsWidth: усечённая строка с широкими рунами
+// добивается пробелами до cw — рамка не съезжает.
+func TestTreeDialogTruncatedWideRowPadsWidth(t *testing.T) {
+	entries := []storage.Entry{{ID: "a", Kind: "message", Message: llm.Message{Role: "user", Content: strings.Repeat("漢字", 40)}}}
+	d := newTreeDialog(entries, nil, nil, "", "Tree", NewTheme("mono", nil), "en")
+	truncated := 0
+	for _, cw := range []int{10, 11, 12, 13, 14, 15, 17, 20, 25} {
+		p := d.layoutRow(d.rows[0], cw)
+		if p.truncated {
+			truncated++
+		}
+		if w := StringWidth(p.plain); w != cw {
+			t.Errorf("cw=%d (truncated=%v): ширина строки %d, want %d: %q", cw, p.truncated, w, cw, p.plain)
+		}
+	}
+	if truncated == 0 {
+		t.Fatal("ни одна ширина не дала усечённой строки")
+	}
+}
+
+// TestTreeDialogMonoSelectedMarker: в mono-теме выбранная строка помечается
+// «> » (фон недоступен) и держит ровно cw колонок; в цветной теме — фон без маркера.
+func TestTreeDialogMonoSelectedMarker(t *testing.T) {
+	entries, active, labels := treeSample()
+	d := newTreeDialog(entries, active, labels, "c1", "Session tree", NewTheme("mono", nil), "en")
+	cw := 40
+	sel := stripSGR(d.renderRow(d.rows[0], cw, true))
+	if !strings.HasPrefix(sel, "> ") {
+		t.Errorf("mono выбранная строка без маркера: %q", sel)
+	}
+	if w := StringWidth(sel); w != cw {
+		t.Errorf("mono выбранная строка шириной %d, want %d: %q", w, cw, sel)
+	}
+	if un := stripSGR(d.renderRow(d.rows[0], cw, false)); strings.HasPrefix(un, "> ") {
+		t.Errorf("невыбранная строка с маркером: %q", un)
+	}
+	d2 := newTreeDialog(entries, active, labels, "c1", "Session tree", NewTheme("dark", nil), "en")
+	col := d2.renderRow(d2.rows[0], cw, true)
+	if strings.HasPrefix(stripSGR(col), "> ") || !strings.Contains(col, "\x1b[") {
+		t.Errorf("цветная выбранная строка должна выделяться фоном без маркера: %q", col)
+	}
+}

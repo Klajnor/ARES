@@ -193,7 +193,8 @@ func (a *fsApp) clearActiveQuestion() {
 	a.qOptions = nil
 	a.qDlgDismissed = false
 	a.answerCh = nil
-	if a.running {
+	// При отмене хода метку не перезаписываем: AgentSystem сам снимет её по завершении.
+	if a.running && !a.cancelled {
 		a.markSessionActivity(a.sessionID(), storage.ActivityRunning)
 	}
 }

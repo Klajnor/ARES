@@ -64,6 +64,15 @@ func CutRunes(text string, max int) string {
 	return string([]rune(text)[:max])
 }
 
+// FormatCostUSD форматирует стоимость в долларах: положительные суммы меньше
+// $0.0001 показываются как "<$0.0001" (иначе округление давало бы "$0.0000").
+func FormatCostUSD(c float64) string {
+	if c > 0 && c < 0.0001 {
+		return "<$0.0001"
+	}
+	return fmt.Sprintf("$%.4f", c)
+}
+
 // HeadRunes возвращает первые max рун строки.
 func HeadRunes(text string, max int) string {
 	return CutRunes(text, max)

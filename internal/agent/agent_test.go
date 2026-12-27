@@ -1572,6 +1572,11 @@ func TestAnthropicToolLoopThroughAgentSystem(t *testing.T) {
 	defer anthropicSrv.Close()
 
 	dir := t.TempDir()
+	// Явный repo-root (module ares): Run не подменяет RootDir настоящим репозиторием,
+	// и self_list(".") видит hello.txt в dir.
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	writePath := filepath.Join(dir, "hello.txt")
 	if err := os.WriteFile(writePath, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)

@@ -113,6 +113,39 @@ func TestFormatUsageDetails(t *testing.T) {
 	if !strings.Contains(plain, "role: —") || !strings.Contains(plain, "tools: no calls") {
 		t.Errorf("details без роли/инструментов:\n%s", plain)
 	}
+
+	// Нет вызовов LLM и инструментов — вместо нулей строка noData.
+	empty := &storage.UsageStats{SessionID: "sess-empty", Models: []string{"m"}}
+	for _, lang := range []string{"en", "ru"} {
+		if got, want := FormatUsageDetails(empty, "orchestrator", lang), i18n.T(lang, "tui.detail.noData"); got != want {
+			t.Errorf("%s: пустые details = %q, want %q", lang, got, want)
+		}
+	}
+}
+
+// TestFormatCostTinyAmounts: суммы < $0.0001 показываются как "<$0.0001",
+// а не "$0.0000"; в сводке и деталях используется тот же формат.
+func TestFormatCostTinyAmounts(t *testing.T) {
+	tiny := &storage.UsageStats{
+		SessionID: "s",
+		Models:    []string{"m"},
+		ByModel:   map[string]*storage.UsageAggregate{"m": {Calls: 1, DurationMs: 100, CostUSD: 0.00005}},
+		Totals:    storage.UsageAggregate{Calls: 1, DurationMs: 100, CostUSD: 0.00005},
+	}
+	summary := FormatUsageSummary(tiny, "en")
+	if !strings.Contains(summary, "cost: <$0.0001") || strings.Contains(summary, "$0.0000") {
+		t.Errorf("сводка для мелкой суммы: %s", summary)
+	}
+	details := FormatUsageDetails(tiny, "orchestrator", "en")
+	if !strings.Contains(details, "total: <$0.0001") || !strings.Contains(details, "m: <$0.0001") {
+		t.Errorf("детали для мелкой суммы:\n%s", details)
+	}
+	// Граница: ровно 0.0001 печатается как $0.0001.
+	tiny.Totals.CostUSD = 0.0001
+	tiny.ByModel["m"].CostUSD = 0.0001
+	if got := FormatUsageSummary(tiny, "en"); !strings.Contains(got, "cost: $0.0001") || strings.Contains(got, "<$") {
+		t.Errorf("сводка на границе 0.0001: %s", got)
+	}
 }
 
 func addDetailUsage(t *testing.T, store *storage.Store, sid string) {

@@ -150,8 +150,10 @@ Rebuild readiness: ARES sources — `~/.ares/src` (`ARES_SRC_DIR`), Go SDK — `
 than the `go` directive in `go.mod`). Checking and preparing: the `evolution_setup` tool (`status` /
 `install`), `ares setup-src`, `ares setup-go`, `ares doctor`. On the first evolution request the agent checks
 readiness and, if the sources or the Go SDK are missing, asks the user for permission to download them;
-downloads happen only after explicit consent. After the sources are cloned ARES has to be restarted (or a
-new session started) — the new root is picked up on the next launch.
+downloads happen only after explicit consent. After the sources are cloned into `~/.ares/src` the new root
+is picked up automatically on the next agent turn (no restart or new session needed): `AgentSystem.Run`
+switches `RootDir` from a non-repo directory to the resolved repo root and resets the cached repo/evolution
+prompt lines; an explicit repo root is never replaced.
 
 ### Self-update from GitHub releases
 A separate binary update from published GitHub releases (the git-based `self_*` evolution, `self_trial` and

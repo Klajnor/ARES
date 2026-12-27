@@ -5,6 +5,59 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — RootDir после установки исходников, фиксы TUI/CLI и пасс чистки
+## 2026-12-27 — RootDir after sources install, TUI/CLI fixes and cleanup pass
+
+### Русский
+- **RootDir после `evolution_setup install sources`** (`internal/agent/system.go`): в начале `Run`
+  не-repo `RootDir` переключается на найденный репозиторий ARES (`resolveRootDir` = `config.
+  ResolveRootDir(config.OSEnv())`, в тестах подменяется), ленивые кэши строк промпта о репозитории и
+  готовности к пересборке сбрасываются; явный repo-root и не-repo → не-repo не меняются, неявный
+  workspace (пустой `WorkspaceDir`) сохраняет прежний каталог. `self_*`-инструменты видят новые
+  исходники уже со следующего хода — перезапуск ARES не обязателен; тексты `evolve.note.restart`,
+  `setupsrc.noteRestart`, `docs/{en,ru}/evolution.md` и `AGENTS.md` обновлены.
+- **CLI/TUI**: `ares roles` показывает `max_steps: 0 (unlimited)` / `0 (без ограничения)` (JSON — число 0);
+  `/detail` без вызовов LLM и инструментов печатает `tui.detail.noData` вместо нулей; цены < `$0.0001`
+  печатаются как `<$0.0001` (общий `fsutil.FormatCostUSD` для сводки, деталей, `/session` и CLI);
+  `cache_write=` в сводке — через i18n (`tui.usageSummary.cacheWrite`).
+- **TUI**: подсказка дерева `tui.dlg.hint.tree` сокращена (поиск, `Ctrl+O`, `Esc` видны в диалоге 72
+  колонки); смена фильтра/поиска сохраняет выделение по ID, пока запись видима; усечённые строки
+  добиваются до ширины ячейки; в mono-теме выбранная строка помечается `> `; `Leave()` выключает мышь,
+  если она была включена в `Enter()` (даже после `SetMouse(false)`); при `ARES_MOUSE=0` мышиные события
+  игнорируются полностью; отмена хода не перезаписывает sidecar-метку активности в `running`; очередь
+  фоновой сессии не запускается, пока сессию ведёт другой процесс (сообщение остаётся в `pending`);
+  расширенные кнопки мыши (бит 128) → `KeyOther`.
+- **Чистка**: удалены неиспользуемые i18n-ключи (`setup.confirm.saved`, `doctor.error.json`,
+  `web.ui.title`, старые `tui.tree.kind.*` — используются `tui.tree.role.*`), в `tui/format.go` общий
+  `msToSeconds`; `AGENTS.md` поджат под бюджет 32 KiB (32 765 → 31 490 байт) без потери правил;
+  `docs/en/architecture.md` (`SetMaxRows(clamp(h−6−ctxH,1,6))`), `docs/{en,ru}/tui.md`, `docs/en/testing.md`.
+
+### English
+- **RootDir after `evolution_setup install sources`** (`internal/agent/system.go`): at the start of
+  `Run` a non-repo `RootDir` is switched to the resolved ARES repository (`resolveRootDir` = `config.
+  ResolveRootDir(config.OSEnv())`, stubbed in tests) and the lazy repo/rebuild-readiness prompt caches are
+  reset; an explicit repo root and non-repo → non-repo stay untouched, an implicit workspace (empty
+  `WorkspaceDir`) keeps the previous directory. `self_*` tools see the new sources from the next turn —
+  no ARES restart needed; `evolve.note.restart`, `setupsrc.noteRestart`, `docs/{en,ru}/evolution.md` and
+  `AGENTS.md` are updated.
+- **CLI/TUI**: `ares roles` prints `max_steps: 0 (unlimited)` / `0 (без ограничения)` (JSON stays numeric
+  0); `/detail` with no LLM/tool calls prints `tui.detail.noData` instead of zeros; costs below `$0.0001`
+  print as `<$0.0001` (shared `fsutil.FormatCostUSD` for the summary, details, `/session` and CLI);
+  `cache_write=` in the summary goes through i18n (`tui.usageSummary.cacheWrite`).
+- **TUI**: the tree hint `tui.dlg.hint.tree` is shorter (search, `Ctrl+O`, `Esc` fit a 72-column dialog);
+  filter/search changes keep the selection by ID while the entry stays visible; truncated rows are padded
+  to the cell width; in mono theme the selected row is marked `> `; `Leave()` disables mouse reporting if
+  `Enter()` enabled it (even after `SetMouse(false)`); with `ARES_MOUSE=0` mouse events are ignored
+  completely; cancelling a turn no longer overwrites the activity sidecar back to `running`; a background
+  session queue is not started while another process runs that session (message stays in `pending`);
+  extended mouse buttons (bit 128) → `KeyOther`.
+- **Cleanup**: unused i18n keys removed (`setup.confirm.saved`, `doctor.error.json`, `web.ui.title`, old
+  `tui.tree.kind.*` — `tui.tree.role.*` are used), shared `msToSeconds` in `tui/format.go`; `AGENTS.md`
+  trimmed to the 32 KiB budget (32 765 → 31 490 bytes) without losing rules; `docs/en/architecture.md`
+  (`SetMaxRows(clamp(h−6−ctxH,1,6))`), `docs/{en,ru}/tui.md`, `docs/en/testing.md`.
+
+---
+
 ## 2026-12-27 — ускорение тестов и фиксы флейков
 ## 2026-12-27 — test speedups and flake fixes
 

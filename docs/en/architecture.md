@@ -816,7 +816,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `user only` → `labeled` (children of hidden entries lifted to nearest visible ancestor), ←/Alt+← fold
     expanded node else parent, →/Alt+→ unfold else first child, Enter picks entry ID (opens the action
     dialog), Esc clears search then closes (Ctrl+C as Esc); header shows title, filter mode, `N/M` counter
-    and `Search: …`; hint `tui.dlg.hint.tree`; `FormatSessionTree(entries, active, labels, leafID, lang)`
+    and `Search: …`; hint `tui.dlg.hint.tree` (short: search, `Ctrl+O` filter and `Esc` fit a 72-column dialog);
+    selection is kept by entry ID across filter/search changes while visible (else first row); mono theme
+    marks the selected row `> ` (no background); truncated rows are padded to the cell width;
+    `FormatSessionTree(entries, active, labels, leafID, lang)`
     for line mode uses the same connectors/roles/markers/time and label without interactivity; action dialog
     `openTreeEntryAction`: "Edit text and switch" for user messages (`SetSessionLeaf(entry.ParentID)`,
     `Editor.Clear` + `InsertString` so the text is sanitized via `sanitizeInput`, send creates a new branch),
@@ -2219,7 +2222,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     does not roll back the global setting. `/session` shows "session model"/"session thinking" lines when
     `ActiveSessionSettings` reports overrides (URL masked via `displayURL`); `/tree` previews new entry kinds
     (`model_change`: `provider/model`, `thinking_level_change`: level or "(unset)", `session_info`: name; i18n
-    keys `tui.tree.kind.modelChange`/`thinkingLevel`/`sessionInfo`, `tui.session.field.sessionModel`/`sessionThinking`).
+    keys `tui.tree.role.model`/`thinking`/`session`, `tui.session.field.sessionModel`/`sessionThinking`).
     `/session export`: real-path guard as described in
     the Layout bullet, default directory = first effective workspace unless the runtime workspace is explicit.
     `/help`: info dialog with the command lines and the `tui.help.keys` section (the old `/hotkeys`; now also
@@ -2243,7 +2246,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (sessions for `/sessions <id>` and notes for `/knowledge` as `ArgItem` labels/descriptions, otherwise the command
     usage line), 6-line-max multiline editor
     (1..6 rows, inner scroll, horizontal shift, inverse cursor, visible height additionally capped by the
-    terminal: `SetMaxRows(clamp(h−6, 1, 6))`, `ctxH` = 1 when the context usage line is shown),
+    terminal: `SetMaxRows(clamp(h−6−ctxH, 1, 6))`, `ctxH` = 1 when the context usage line is shown),
      an optional context usage line above the footer (`context.go`: `Context: used / window (pct%) · cache ·
      free` from the last `Storage.GetUsage` record of the active session, `ARES_STATUS_CONTEXT` /
      `/settings` "Context line", refreshed on session switch, turn events and turn end), footer with key hints/command description (`tui.fs.hint`
