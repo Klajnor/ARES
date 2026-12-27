@@ -409,7 +409,9 @@ LLM retries and recovery config (`TestLLMRetriesConfig`: `ARES_LLM_RETRIES` defa
 (`agent/retry_test.go`: `TestRunAgentOverflowRecoveryReplacesHistory` — `[system]+replacement`, same step,
 retry event redacted, `TestRunAgentOverflowRecoveryOnlyOnce`, `TestRunAgentRecoveryErrorReturnsOriginalError`,
 `TestRunAgentLengthRecovery` — `length` retry event, Steps=2, `TestRunAgentLengthRecoveryOnlyOnce`,
-`TestRunAgentLengthWithToolCallsNoRecovery`; `agent/system_recovery_test.go`:
+`TestRunAgentLengthWithToolCallsSkipsExecution` — `length` with tool calls skips execution, writes paired
+failed tool results (no `RecoverOverflow`), `TestRunAgentLengthToolCallsLoopStopsAfterThree` — 3 consecutive
+truncated tool-call responses stop with an error and paired results; `agent/system_recovery_test.go`:
 `TestAgentSystemOverflowRecovery` — compaction entry, summary in retried request, retry event, usage,
 `TestAgentSystemTransientRetry`, `TestAgentSystemTransientRetryDisabled`; `agent/agent_test.go`
 `TestLLMTimeoutFromRoleConfig` sets `ARES_LLM_RETRIES=0`); retry event presentation

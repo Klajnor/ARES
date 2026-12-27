@@ -6,8 +6,11 @@
   `self_branch` (create/switch только у worker/very-smart; имя ветки — короткое имя фичи, напр.
   `evolution/tree-navigation`; `name` для create обязателен, а любое имя, не начинающееся с `evolution/`,
   получает префикс `evolution/` автоматически), `self_push` (distribution/origin/owner/repo/
-  URL/локальный путь) и `self_merge` (проверки на ветке, `--no-ff`, abort при конфликте, опциональный
-  push). Прямые коммиты в main для эволюции запрещены; push/merge — только после приёмки reviewer и
+  URL/локальный путь) и `self_merge` (выполняет `merge --no-ff --no-commit` в целевую ветку, запускает
+  `go build/vet/test` на смерженном дереве до создания merge-коммита и до push; при конфликте или красных
+  проверках — `merge --abort` (запасной `reset --hard HEAD`), целевая ветка и push не затрагиваются;
+  опциональный push). Прямые коммиты в `main`/`master` запрещены в коде (`self_commit`/`Manager.Commit`
+  возвращает ошибку — создайте ветку `evolution/<name>`); push/merge — только после приёмки reviewer и
   по явной просьбе пользователя.
 - **Самоперенастройка**: инструмент `self_config` позволяет агенту менять конфигурацию АРЭС по запросу
   пользователя — полный документ `agents.json` и/или 13 разрешённых глобальных ключей настроек — с
@@ -29,7 +32,9 @@
 ### Самообновление и форки
 Эволюция идёт через ветку: `self_branch(create)` → правки (`self_write`) → `self_checks`
 (`go build/vet/test`) → `self_commit` → приёмка reviewer → `self_push({target, branch})` →
-`self_merge({branch, push_target})` (мердж в main/master через `--no-ff` и push). `target`:
+`self_merge({branch, push_target})` (мердж в main/master через `--no-ff`, проверки на смерженном дереве до
+merge-коммита, затем push; уже влитая ветка не создаёт пустой merge-коммит). `self_commit` запрещает прямой
+коммит в `main`/`master`. `target`:
 `distribution` (откуда собран АРЭС), `origin`, `owner/repo`, git URL, `file://` или локальный путь.
 Ветка эволюции называется по короткому имени фичи: `evolution/<фича>` (например,
 `evolution/tree-navigation`, `evolution/release-automation`). `self_branch create` требует `name`

@@ -26,7 +26,8 @@
 - Из Pi взяты и переписаны: единый API LLM (OpenAI-совместимый и Anthropic, SSE-стриминг, reasoning
   effort, таймауты, usage), агентный цикл с инструментами/субагентами/очередями steering/follow-up,
   параллельное выполнение инструментов и хуки вызовов/запроса/завершения хода, повторы временных ошибок
-  и восстановление после переполнения контекста/`length`, механизмы терминального интерфейса
+  и восстановление после переполнения контекста/`length`, ошибочные (не исполняемые) результаты
+  инструментов при `length`/`max_tokens` с tool calls, механизмы терминального интерфейса
   (дифференциальная отрисовка, темы, редактор, слеш-подсказки, `@file`, `!command`, двойной Esc, Ctrl+G
   внешний редактор, диалоги, markdown, санитизация), JSONL-хранилище сессий как дерево записей
   (`/tree`, `/session fork`, `/session clone`, метки), сжатие контекста, JSON-поток событий (`run --mode json`), RPC-режим
@@ -40,8 +41,7 @@
   ares/<версия>` и `x-opencode-session: ses_<сессия>`).
 - Не портировано из Pi: расширения/пакеты, OAuth-вход по подписке (вход только по API-ключу;
   пресеты и `models.json` — справочные данные), живой мультипровайдерский каталог
-  моделей (списки статичны, свободный id вводится вручную), синтетические результаты неудачных
-  инструментов при `length`/`max_tokens` с вызовами инструментов, произвольные (custom) записи дерева
+  моделей (списки статичны, свободный id вводится вручную), произвольные (custom) записи дерева
   сессий и отдельные usage-записи Pi (учёт usage — в `<session>.usage.jsonl`).
 - Всё остальное в АРЭС — собственное: агенты и делегирование (`agents.json`, legacy `roles.json`), задачи и проекты, хранилище
   знаний, самообновление/ветки эволюции, обновление бинарника из GitHub-релизов (`ares update`),
@@ -223,7 +223,8 @@ English).
   format is implemented by ARES itself (`agents.json`), no OpenCode code is used.
 - Mechanisms ported from Pi: unified LLM API (OpenAI-compatible and Anthropic, SSE streaming, reasoning
   effort, timeouts, usage), agent loop with tools/subagents/steering & follow-up queues, parallel tool
-  execution and tool/request/turn hooks, transient retries and overflow/`length` recovery, terminal UI
+  execution and tool/request/turn hooks, transient retries and overflow/`length` recovery, failed
+  (non-executed) tool results for `length`/`max_tokens` finishes with tool calls, terminal UI
   mechanisms (differential rendering, themes, editor, slash suggestions, `@file`, `!command`, double-Esc,
   Ctrl+G external editor, dialogs, markdown, sanitization), JSONL session storage as an entry tree
   (`/tree`, `/session fork`, `/session clone`, labels), context compaction, JSON event stream (`run --mode json`), RPC mode
@@ -237,9 +238,8 @@ English).
   `x-opencode-session: ses_<session>` headers).
 - NOT ported from Pi: extensions/packages, subscription OAuth login (API-key only; presets and
   `models.json` are lookup data), a live multi-provider model catalog (lists are static,
-  a free-form id can be typed), synthetic failed tool results for a `length`/`max_tokens` finish with tool
-  calls, arbitrary (custom) session tree entries and Pi's separate usage entries (ARES keeps usage in
-  `<session>.usage.jsonl`).
+  a free-form id can be typed), arbitrary (custom) session tree entries and Pi's separate usage entries
+  (ARES keeps usage in `<session>.usage.jsonl`).
 - Everything else is ARES's own: agents and delegation (`agents.json`, legacy `roles.json`), tasks and projects, the knowledge
   store, self-update/evolution branches, binary self-update from GitHub releases (`ares update`),
   integrations, the web UI, Go SDK setup/rebuild readiness, trial builds.

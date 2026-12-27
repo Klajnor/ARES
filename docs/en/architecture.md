@@ -110,7 +110,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   equals the global config (`sameProviderEndpoint` — they inherit the resolved global key); when
   `cfgExplicitKey` is set the role inherits the explicit global key even with its own endpoint; otherwise
   resolve the role's own bucket: active stored key (`providerKeyID` — matched preset or `custom`) → its
-  preset's `KeyEnv` → otherwise the inherited global key. Decrypted stored keys are registered with
+  preset's `KeyEnv` → otherwise the inherited global key. Decrypted stored keys, keys resolved from
+  `KeyEnv`/`api_key_env` and secret `env` values from `mcp.json` are registered with
   `security.RegisterSecret`, so `security.Redact`/`RedactAny` mask them like env keys.
   `HasProviderAPIKey(cfg, env, settingsDir)` (used by `ares doctor`) reports a usable key without
   decrypting: explicit `cfg.APIKey`, or `HasProviderKeys(bucket)` for the `custom`/matched bucket (DB opened
@@ -1707,8 +1708,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `EventRetry` (`Attempt: 1`, `Message: "length"`), replaces history on success and `continue`s to the next
   step (steps grows; the partial assistant message was already pushed); a callback error falls back to the
   original error / normal finish, a nil history with nil error keeps the current messages (overflow re-calls,
-  length finishes normally); `RecoverOverflow == nil` means no recovery; `length` with tool calls is NOT
-  recovered (no synthetic failed tool results; normal `tool_calls` handling); detection is string-heuristic),
+  length finishes normally); `RecoverOverflow == nil` means no recovery; a `length`/`max_tokens` finish with
+  tool calls is NOT recovered via `RecoverOverflow` and its tool calls are NOT executed (the response may be
+  cut mid-arguments; `anthropicToolCall` keeps invalid partial JSON as-is instead of replacing it with `{}`):
+  each call gets `tool_start`/`tool_result` events and a paired `role:"tool"` failed result
+  (`Error: tool call not executed: model response hit the length/max_tokens output limit ...`), then the loop
+  continues; three consecutive such responses emit `EventError` (`agent.lengthToolLoop`) and return an error
+  after recording the paired results; detection is string-heuristic),
   request/turn hooks: `RunAgentOptions.PrepareRequest` (`PrepareRequestFunc(ctx, messages) ([]llm.Message, error)`)
   runs once per step, before the `callLLM` retry loop and after queue injection; transient retries within a
   step reuse the already-prepared messages and do not re-run the hook; it re-runs after an overflow recovery
@@ -1988,10 +1994,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   error EN + RU), `TestAskUserToolEmptyQuestion` (missing/empty/whitespace/number → error, callback not
   called), `TestAskUserToolCallbackAnswer` (trimmed question passed in, trimmed answer returned),
   `TestAskUserToolCallbackErrorAndCancellation` (wrapped callback error and canceled ctx)),
-  self (`self_*` — all tools with `ExecutionMode: "sequential"`: self.go, evolution.go, trial.go; also
-  `go_sdk` and `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `self_config` lives
-  in `app/selfconfig.go` as a runtime-bound tool; `delegate` is
-  registered sequential in `agent/system.go`), shell
+  self (`self_*` — mutating tools with `ExecutionMode: "sequential"`: `self_write`, `self_checks`,
+  `self_commit`, `self_reset`, `self_branch`, `self_push`, `self_merge` (evolution.go), `self_trial`
+  (trial.go); read-only `self_list`/`self_read`/`self_log`/`self_diff` are parallel; also `go_sdk` and
+  `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `self_config` lives in
+  `app/selfconfig.go` as a runtime-bound tool; `knowledge_write` is sequential, other `knowledge_*` are
+  parallel; `delegate` is registered sequential in `agent/system.go`), shell
   (`shell_exec`), workspace (`workspace_*`), projects/tasks (`projects.go`: `projects_list`, `project_get`
   mark archived projects `(archived)` via `projects.archivedTag`; `task_current`; `task_set_projects`
   rejects archived projects for new links (`storage.project.archived`) while an existing archived link stays
@@ -2096,8 +2104,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   and caches tag", "checksums asset missing returns nil and caches tag", "insecure API base errors without
   request", "insecure asset URL errors", `TestDownloadAndVerify`, `TestCleanupDir`, `TestReplaceFile`,
   `TestInstall`, `TestCheckStartupCache`).
-- `internal/security/` — secret redaction (`AI_API_KEY`, `ARES_API_KEY`, `ARES_*_API_KEY`, length ≥ 4),
-  `MaskURL`/`MaskURLs` (URL userinfo). Machine-bound secret protection (`machinekey*.go`):
+- `internal/security/` — secret redaction: `*_API_KEY` env values (`AI_API_KEY`, `ARES_API_KEY`,
+  `OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, … any `^[A-Z][A-Z0-9_]*_API_KEY$`, length ≥ 4) and `*_TOKEN`
+  env values (`^[A-Z][A-Z0-9_]*_TOKEN$`, length ≥ 12 and containing at least one ASCII letter — numeric
+  values like `BUILD_TOKEN=20261227` stay unmasked), longest first with deduplication; `MaskURL`/`MaskURLs`
+  (URL userinfo); `shell_exec`, `self_log` and `self_diff` outputs pass `Redact(MaskURLs(...))`.
+  Machine-bound secret protection (`machinekey*.go`):
   `ProtectSecret(plain)`/`UnprotectSecret(enc)` with fixed entropy `ares-provider-key-v1`; Windows
   (`machinekey_windows.go`) — DPAPI machine scope (`CryptProtectData`/`CryptUnprotectData`,
   `CRYPTPROTECT_LOCAL_MACHINE`), format `dpapi:` + base64 blob; non-Windows (`machinekey_other.go`) —
@@ -2107,8 +2119,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`ProtectSecret`/`UnprotectSecret` return an explicit "cannot determine machine id" error, no plaintext
   is written). Empty secret → error; a foreign-machine or tampered secret
   fails with an explicit error that never contains the secret or ciphertext (a `dpapi:` value on non-Windows
-  → explicit error). `RegisterSecret(secret)` adds runtime secrets (decrypted stored provider keys) to the
-  redaction registry, so `Redact`/`RedactAny`/`RedactAnyWith` mask them like the env key values.
+  → explicit error). `RegisterSecret(secret)` adds runtime secrets (decrypted stored provider keys, keys
+  resolved from `KeyEnv`/`api_key_env`, secret `env` values from `mcp.json` — keys containing `API_KEY`,
+  `TOKEN`, `SECRET`, `PASSWORD`) to the redaction registry (values shorter than 4 chars are ignored), so
+  `Redact`/`RedactAny`/`RedactAnyWith` mask them like the env key values.
   Tests: `machinekey_test.go` (`TestProtectUnprotectRoundTrip`,
   `TestProtectSecretRejectsEmpty`, `TestTamperDetection`, `TestUnprotectUnknownFormat`,
   `TestV1ForeignMachineSimulation`), `machinekey_other_test.go`
@@ -2501,17 +2515,22 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
    `self_branch create` requires `name` (missing → error); any name not starting with `evolution/` gets the
    `evolution/` prefix automatically (`short-feature` → `evolution/short-feature`, `foo/bar` →
    `evolution/foo/bar`, `evolution/x` unchanged), while `switch` uses exact branch names (there is no
-   timestamp-hex default anymore). Direct commits to `main`/`master` for evolution are forbidden.
+   timestamp-hex default anymore). Direct commits to `main`/`master` for evolution are forbidden and
+   enforced in code (`Manager.Commit`/`self_commit` returns an error; detached HEAD is not blocked).
    `self_branch` create/switch is denied in code for `orchestrator_smart`, `orchestrator`, `plan` and
    `reviewer` (only `current`/`list`).
 3. No task is done without explicit reviewer acceptance; reviewer never modifies files.
 4. Finalization after explicit reviewer acceptance and green checks, only on explicit user request/consent:
    `self_push({target, branch: <evolution branch>})` → `self_merge({branch, push_target: <target>})`.
-   `self_merge` runs `go build/vet/test` on `branch`, switches to `into` (default `main`, else `master`),
-   runs `git merge --no-ff -m "merge: evolution branch <branch>"`; on conflict `git merge --abort` (main
-   unchanged); on failed checks before merge it returns to the original branch (best effort); with
-   `push_target` it pushes the target branch after merging; a push failure reports that the merge happened
-   locally (no silent rollback).
+   `self_merge` switches to `into` (default `main`, else `master`) and runs
+   `git merge --no-ff --no-commit -m "merge: evolution branch <branch>" <branch>`; then it runs
+   the checks `go build/vet/test` on the merged tree while `MERGE_HEAD` exists, before creating the merge
+   commit and before any push. On conflict or red checks/error it aborts (`git merge --abort`, fallback
+   `git reset --hard HEAD`), returns to the original branch (best effort) and leaves the target branch
+   unchanged with no push; if the branch is already merged (`Already up to date`, no `MERGE_HEAD`) it creates
+   no empty commit and re-runs no checks. On green checks it commits the merge (`git commit -m <mergeMsg>`);
+   with `push_target` it pushes the target branch after merging; a push failure reports that the merge
+   happened locally (no silent rollback).
 5. `self_push({target, branch?})`: `target` = `distribution` (repo ARES was built from:
    buildinfo.Repository / `ARES_GITHUB_REPO` → origin fallback), `origin`, `owner/repo` (GitHub),
    full git URL / `git@`, `file://`, or existing local path (bare repo for tests). Requires a clean tree,
@@ -2524,10 +2543,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
    (tmp+rename, creates parents). Guards cannot be disabled by config.
 7. `self_checks`: `go build ./...` + `go vet ./...` + `go test ./...` in the root (finds `go` in PATH,
    `GOROOT`, `C:\Program Files\Go\bin\go.exe`), separate per-check timeouts (build 5 min, vet 5 min, test
-   20 min), ~12 KB truncated output; missing Go →
-   error with a hint.
+   20 min), fail-fast (stops at the first failed step; the report contains only executed steps), ~12 KB
+   truncated output; missing Go → error with a hint.
 8. `shell_exec({command, cwd?, timeout_ms?})`: Windows `powershell -NoProfile -NonInteractive -Command` with
-   UTF-8 output encoding, otherwise `sh -c`; timeout kills the process tree; output truncated and redacted.
+   UTF-8 output encoding, otherwise `sh -c`; timeout kills the process tree; output truncated and sanitized
+   with `Redact(MaskURLs(...))`; a non-zero exit code or timeout is returned as a tool error
+   (`Error: exit code: ...`, `isError: true`) with the same code/output text.
 9. Trial run, accept/rework/cleanup and smooth restart (`internal/trial`, `self_trial`, `ares trial
    status|build|start|rollback`, `internal/restart`): `build` compiles the trial binary `bin/ares-trial(.exe)`
    with provenance ldflags (as in `scripts/build.ps1`) and health-checks it (`--version`, `doctor --json`);
