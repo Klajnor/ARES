@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -41,6 +42,24 @@ type Client struct {
 	HTTPClient      *http.Client
 	Timeout         time.Duration
 	UserAgent       string // переопределение User-Agent (тесты); пусто = defaultUserAgent()
+	// Headers — дополнительные заголовки запроса (nil = только стандартные).
+	Headers map[string]string
+	// BearerAuth — для Anthropic: Authorization: Bearer вместо x-api-key.
+	BearerAuth bool
+	// OpenAIMaxTokens — max_tokens/max_completion_tokens для OpenAI-совместимых (0 = не передавать).
+	OpenAIMaxTokens int
+	// MaxTokensField — "" (авто) | "max_tokens" | "max_completion_tokens".
+	MaxTokensField string
+	// MaxTokensLimit — верхний лимит вывода модели (0 = неизвестен).
+	MaxTokensLimit int
+	// DisableReasoningEffort — не отправлять reasoning_effort.
+	DisableReasoningEffort bool
+	// ReasoningEffortMap — маппинг уровня reasoning effort ("" в значении = не отправлять).
+	ReasoningEffortMap map[string]string
+	// PromptCaching — Anthropic cache_control (по умолчанию выкл — старое поведение).
+	PromptCaching bool
+	// CostRates — локальные цены модели (USD за 1 млн токенов) для расчёта Usage.CostUSD.
+	CostRates CostRates
 }
 
 // defaultUserAgent — "ares/<версия>" из buildinfo.Version (без ведущей v; пусто → "ares/dev").
@@ -105,8 +124,20 @@ func (c *Client) provider() string {
 }
 
 // Endpoint нормализует baseURL для OpenAI-совместимого API: без хвостового "/", с суффиксом /chat/completions.
+// Query/fragment (например, Azure ?api-version=...) сохраняются после пути.
 func Endpoint(baseURL string) string {
-	b := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	raw := strings.TrimSpace(baseURL)
+	if strings.ContainsAny(raw, "?#") {
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+			p := strings.TrimRight(u.Path, "/")
+			if !strings.HasSuffix(p, "/chat/completions") {
+				p += "/chat/completions"
+			}
+			u.Path = p
+			return u.String()
+		}
+	}
+	b := strings.TrimRight(raw, "/")
 	if strings.HasSuffix(b, "/chat/completions") {
 		return b
 	}
@@ -114,9 +145,24 @@ func Endpoint(baseURL string) string {
 }
 
 // AnthropicEndpoint нормализует baseURL для Anthropic Messages API: <base>/v1/messages
-// (если base уже с /v1 или /v1/messages — не дублирует).
+// (если base уже с /v1 или /v1/messages — не дублирует). Query/fragment сохраняются после пути.
 func AnthropicEndpoint(baseURL string) string {
-	b := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	raw := strings.TrimSpace(baseURL)
+	if strings.ContainsAny(raw, "?#") {
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+			p := strings.TrimRight(u.Path, "/")
+			switch {
+			case strings.HasSuffix(p, "/v1/messages"):
+			case strings.HasSuffix(p, "/v1"):
+				p += "/messages"
+			default:
+				p += "/v1/messages"
+			}
+			u.Path = p
+			return u.String()
+		}
+	}
+	b := strings.TrimRight(raw, "/")
 	if b == "" {
 		b = DefaultAnthropicBaseURL
 	}
@@ -158,8 +204,8 @@ func (c *Client) doPost(ctx context.Context, url string, headers map[string]stri
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		cancel()
-		// В ошибках URL и текст ошибки не должны раскрывать userinfo (токены/пароли).
-		return nil, nil, nil, fmt.Errorf("LLM: некорректный запрос к %s: %s", security.MaskURL(url), security.MaskURLs(err.Error()))
+		// В ошибках URL и текст ошибки не должны раскрывать userinfo/секретные query-параметры.
+		return nil, nil, nil, fmt.Errorf("LLM: некорректный запрос к %s: %s", security.MaskURLSecrets(url), security.MaskURLs(err.Error()))
 	}
 	for key, value := range headers {
 		req.Header.Set(key, value)
@@ -177,44 +223,76 @@ func (c *Client) doPost(ctx context.Context, url string, headers map[string]stri
 	return resp, reqCtx, cancel, nil
 }
 
+// requestURL выбирает фактический URL запроса для текста ошибки: конечный URL ответа
+// (после редиректов HTTP-клиента), иначе исходный URL.
+func requestURL(resp *http.Response, fallback string) string {
+	if resp != nil && resp.Request != nil && resp.Request.URL != nil {
+		if s := strings.TrimSpace(resp.Request.URL.String()); s != "" {
+			return s
+		}
+	}
+	return fallback
+}
+
+// urlSuffix форматирует хвост " (url: ...)" с безопасным (замаскированным) URL; пустой URL → "".
+func urlSuffix(url string) string {
+	u := strings.TrimSpace(url)
+	if u == "" {
+		return ""
+	}
+	return " (url: " + security.MaskURLSecrets(u) + ")"
+}
+
 // requestError переводит сетевую ошибку/ошибку чтения тела в понятный текст по-русски.
+// В текст добавляется фактический целевой URL (с маскированием секретов).
 func (c *Client) requestError(ctx, reqCtx context.Context, url string, err error, timeout time.Duration, reading bool) error {
+	suffix := urlSuffix(url)
 	if errors.Is(reqCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("LLM: таймаут запроса (%d мс)", timeout.Milliseconds())
+		return fmt.Errorf("LLM: таймаут запроса (%d мс)%s", timeout.Milliseconds(), suffix)
 	}
 	if ctx.Err() != nil {
-		return fmt.Errorf("LLM: запрос отменён: %w", ctx.Err())
+		return fmt.Errorf("LLM: запрос отменён%s: %w", suffix, ctx.Err())
 	}
 	if reading {
-		return fmt.Errorf("LLM: не удалось прочитать тело ответа: %s", security.MaskURLs(err.Error()))
+		return fmt.Errorf("LLM: не удалось прочитать тело ответа%s: %s", suffix, security.MaskURLs(err.Error()))
 	}
-	return fmt.Errorf("LLM: не удалось выполнить запрос к %s: %s", security.MaskURL(url), security.MaskURLs(err.Error()))
+	return fmt.Errorf("LLM: не удалось выполнить запрос%s: %s", suffix, security.MaskURLs(err.Error()))
+}
+
+// postJSONWithURL отправляет JSON-запрос и возвращает HTTP-статус, тело и фактический
+// конечный URL (после редиректов); сетевые ошибки/таймаут — понятные ошибки по-русски.
+func (c *Client) postJSONWithURL(ctx context.Context, url string, headers map[string]string, payload []byte) (int, []byte, string, error) {
+	resp, reqCtx, cancel, err := c.doPost(ctx, url, headers, payload)
+	if err != nil {
+		return 0, nil, url, err
+	}
+	defer cancel()
+	defer resp.Body.Close()
+	finalURL := requestURL(resp, url)
+
+	// Таймаут действует и на чтение тела, а не только на заголовки.
+	text, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, nil, finalURL, c.requestError(ctx, reqCtx, finalURL, err, c.timeout(), true)
+	}
+	return resp.StatusCode, text, finalURL, nil
 }
 
 // postJSON отправляет JSON-запрос с таймаутом на весь запрос (включая чтение тела).
 // Возвращает HTTP-статус, текст статуса и тело; сетевые ошибки/таймаут — понятные ошибки по-русски.
 func (c *Client) postJSON(ctx context.Context, url string, headers map[string]string, payload []byte) (int, []byte, error) {
-	resp, reqCtx, cancel, err := c.doPost(ctx, url, headers, payload)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer cancel()
-	defer resp.Body.Close()
-
-	// Таймаут действует и на чтение тела, а не только на заголовки.
-	text, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0, nil, c.requestError(ctx, reqCtx, url, err, c.timeout(), true)
-	}
-	return resp.StatusCode, text, nil
+	status, text, _, err := c.postJSONWithURL(ctx, url, headers, payload)
+	return status, text, err
 }
 
-func apiError(provider string, status int, text []byte) error {
+// apiError формирует ошибку не-2xx HTTP-ответа: статус, текст провайдера, фактический URL
+// запроса (с маскированием секретов) и подсказка по ключу для 401/403.
+func apiError(provider string, status int, text []byte, url string) error {
 	detail := security.MaskURLs(security.Redact(extractErrorMessage(string(text))))
 	if detail == "" {
 		detail = "пустой ответ"
 	}
-	msg := fmt.Sprintf("LLM: HTTP %d %s: %s", status, http.StatusText(status), detail)
+	msg := fmt.Sprintf("LLM: HTTP %d %s: %s%s", status, http.StatusText(status), detail, urlSuffix(url))
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		if provider == "anthropic" {
 			msg += " (проверьте ключ AI_API_KEY / заголовок x-api-key; для локальных endpoint'ов без ключа оставьте ключ пустым)"
@@ -374,14 +452,60 @@ type openAIStreamOptions struct {
 }
 
 type openAIRequest struct {
-	Model           string               `json:"model"`
-	Messages        []openAIMessage      `json:"messages"`
-	Stream          bool                 `json:"stream"`
-	StreamOptions   *openAIStreamOptions `json:"stream_options,omitempty"`
-	Tools           []ToolDefinition     `json:"tools,omitempty"`
-	ToolChoice      string               `json:"tool_choice,omitempty"`
-	Temperature     *float64             `json:"temperature,omitempty"`
-	ReasoningEffort string               `json:"reasoning_effort,omitempty"`
+	Model               string               `json:"model"`
+	Messages            []openAIMessage      `json:"messages"`
+	Stream              bool                 `json:"stream"`
+	StreamOptions       *openAIStreamOptions `json:"stream_options,omitempty"`
+	Tools               []ToolDefinition     `json:"tools,omitempty"`
+	ToolChoice          string               `json:"tool_choice,omitempty"`
+	Temperature         *float64             `json:"temperature,omitempty"`
+	ReasoningEffort     string               `json:"reasoning_effort,omitempty"`
+	MaxTokens           *int                 `json:"max_tokens,omitempty"`
+	MaxCompletionTokens *int                 `json:"max_completion_tokens,omitempty"`
+}
+
+const (
+	maxTokensFieldMaxTokens     = "max_tokens"
+	maxTokensFieldMaxCompletion = "max_completion_tokens"
+)
+
+// maxTokensFieldForModel выбирает поле лимита ответа: явный MaxTokensField, иначе авто —
+// официальный OpenAI с reasoning-моделями (o1/o3/o4/gpt-5/gpt-6) требует max_completion_tokens,
+// остальные OpenAI-совместимые — max_tokens.
+func (c *Client) maxTokensFieldForModel(model string) string {
+	switch strings.TrimSpace(c.MaxTokensField) {
+	case maxTokensFieldMaxTokens:
+		return maxTokensFieldMaxTokens
+	case maxTokensFieldMaxCompletion:
+		return maxTokensFieldMaxCompletion
+	}
+	if strings.Contains(strings.ToLower(c.BaseURL), "api.openai.com") {
+		m := strings.ToLower(strings.TrimSpace(model))
+		for _, prefix := range []string{"o1", "o3", "o4", "gpt-5", "gpt-6"} {
+			if strings.HasPrefix(m, prefix) {
+				return maxTokensFieldMaxCompletion
+			}
+		}
+	}
+	return maxTokensFieldMaxTokens
+}
+
+// effectiveReasoningEffort применяет DisableReasoningEffort и ReasoningEffortMap
+// ("" в значении карты — не отправлять; ключа нет — уровень как есть).
+func (c *Client) effectiveReasoningEffort() string {
+	if c.DisableReasoningEffort {
+		return ""
+	}
+	eff := strings.TrimSpace(c.ReasoningEffort)
+	if eff == "" {
+		return ""
+	}
+	if c.ReasoningEffortMap != nil {
+		if mapped, ok := c.ReasoningEffortMap[eff]; ok {
+			return strings.TrimSpace(mapped)
+		}
+	}
+	return eff
 }
 
 func (c *Client) openAIRequestBody(messages []Message, opts ChatOptions, stream bool) ([]byte, error) {
@@ -394,10 +518,18 @@ func (c *Client) openAIRequestBody(messages []Message, opts ChatOptions, stream 
 		Messages:        toOpenAIMessages(messages),
 		Stream:          stream,
 		Temperature:     opts.Temperature,
-		ReasoningEffort: strings.TrimSpace(c.ReasoningEffort),
+		ReasoningEffort: c.effectiveReasoningEffort(),
 	}
 	if stream {
 		reqBody.StreamOptions = &openAIStreamOptions{IncludeUsage: true}
+	}
+	if c.OpenAIMaxTokens > 0 {
+		v := c.OpenAIMaxTokens
+		if c.maxTokensFieldForModel(model) == maxTokensFieldMaxCompletion {
+			reqBody.MaxCompletionTokens = &v
+		} else {
+			reqBody.MaxTokens = &v
+		}
 	}
 	if len(opts.Tools) > 0 {
 		reqBody.Tools = opts.Tools
@@ -410,11 +542,51 @@ func (c *Client) openAIRequestBody(messages []Message, opts ChatOptions, stream 
 	return payload, nil
 }
 
+// isSecretHeaderName — имя заголовка похоже на секрет (регистрируется для Redact).
+func isSecretHeaderName(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	for _, marker := range []string{"authorization", "api-key", "apikey", "x-key", "token", "secret"} {
+		if strings.Contains(n, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// applyExtraHeaders накладывает Client.Headers поверх стандартных заголовков:
+// пустые имена, CRLF и пустые значения (в т.ч. {apiKey} при пустом ключе) пропускаются;
+// секретные значения (имя похоже на секрет, длина >= 12) регистрируются для security.Redact.
+func (c *Client) applyExtraHeaders(headers map[string]string) {
+	for name, raw := range c.Headers {
+		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "\r\n") {
+			continue
+		}
+		val := raw
+		if strings.Contains(raw, "{apiKey}") {
+			if strings.TrimSpace(c.APIKey) == "" {
+				continue // пустой ключ: шаблонный заголовок не отправляем вовсе (иначе ушёл бы "Bearer")
+			}
+			val = strings.ReplaceAll(raw, "{apiKey}", c.APIKey)
+			if strings.TrimSpace(val) == "" {
+				continue
+			}
+		}
+		if strings.ContainsAny(val, "\r\n") {
+			continue
+		}
+		headers[name] = val
+		if isSecretHeaderName(name) && len(val) >= 12 {
+			security.RegisterSecret(val)
+		}
+	}
+}
+
 func (c *Client) openAIHeaders() map[string]string {
 	headers := map[string]string{"Content-Type": "application/json"}
 	if strings.TrimSpace(c.APIKey) != "" {
 		headers["Authorization"] = "Bearer " + c.APIKey
 	}
+	c.applyExtraHeaders(headers)
 	return headers
 }
 
@@ -423,14 +595,19 @@ func (c *Client) chatOpenAI(ctx context.Context, messages []Message, opts ChatOp
 	if err != nil {
 		return nil, err
 	}
-	status, text, err := c.postJSON(ctx, Endpoint(c.BaseURL), c.openAIHeaders(), payload)
+	status, text, finalURL, err := c.postJSONWithURL(ctx, Endpoint(c.BaseURL), c.openAIHeaders(), payload)
 	if err != nil {
 		return nil, err
 	}
 	if status < 200 || status >= 300 {
-		return nil, apiError("openai", status, text)
+		return nil, apiError("openai", status, text, finalURL)
 	}
-	return parseOpenAIResponse(text)
+	resp, err := parseOpenAIResponse(text)
+	if err != nil {
+		return nil, err
+	}
+	c.applyCostRates(resp.Usage)
+	return resp, nil
 }
 
 func parseOpenAIResponse(text []byte) (*ChatResponse, error) {
@@ -483,12 +660,13 @@ func (c *Client) chatOpenAIStream(ctx context.Context, messages []Message, opts 
 	}
 	defer cancel()
 	defer resp.Body.Close()
+	finalURL := requestURL(resp, url)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		text, readErr := io.ReadAll(resp.Body)
 		if readErr != nil {
-			return nil, c.requestError(ctx, reqCtx, url, readErr, c.timeout(), true)
+			return nil, c.requestError(ctx, reqCtx, finalURL, readErr, c.timeout(), true)
 		}
-		return nil, apiError("openai", resp.StatusCode, text)
+		return nil, apiError("openai", resp.StatusCode, text, finalURL)
 	}
 
 	var (
@@ -498,7 +676,7 @@ func (c *Client) chatOpenAIStream(ctx context.Context, messages []Message, opts 
 		usage        *Usage
 		chunks       int
 	)
-	plain, err := c.scanStream(ctx, reqCtx, url, resp.Body, func(data string) (bool, error) {
+	plain, err := c.scanStream(ctx, reqCtx, finalURL, resp.Body, func(data string) (bool, error) {
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
@@ -567,7 +745,12 @@ func (c *Client) chatOpenAIStream(ctx context.Context, messages []Message, opts 
 		return nil, err
 	}
 	if plain != nil {
-		return parseOpenAIResponse(plain)
+		resp, err := parseOpenAIResponse(plain)
+		if err != nil {
+			return nil, err
+		}
+		c.applyCostRates(resp.Usage)
+		return resp, nil
 	}
 	if chunks == 0 {
 		return nil, errors.New("LLM: пустой поток ответа")
@@ -594,7 +777,52 @@ func (c *Client) chatOpenAIStream(ctx context.Context, messages []Message, opts 
 	if len(calls) > 0 {
 		message.ToolCalls = calls
 	}
+	c.applyCostRates(usage)
 	return &ChatResponse{Message: message, FinishReason: finishReason, Usage: usage}, nil
+}
+
+// applyCostRates локально считает Usage.CostUSD по CostRates (USD за 1 млн токенов),
+// если провайдер свою цену не вернул (u.CostUSD == 0) и тарифы заданы. Идемпотентно.
+func (c *Client) applyCostRates(u *Usage) {
+	if u == nil || u.CostUSD != 0 {
+		return
+	}
+	r := c.CostRates
+	if r.Input <= 0 && r.Output <= 0 && r.CacheRead <= 0 && r.CacheWrite <= 0 {
+		return
+	}
+	prompt := u.PromptTokens
+	if prompt < 0 {
+		prompt = 0
+	}
+	completion := u.CompletionTokens
+	if completion < 0 {
+		completion = 0
+	}
+	cacheRead := u.CacheReadInputTokens
+	if cacheRead < 0 {
+		cacheRead = 0
+	}
+	cacheWrite := u.CacheCreationInputTokens
+	if cacheWrite < 0 {
+		cacheWrite = 0
+	}
+	uncached := prompt - cacheRead - cacheWrite
+	if uncached < 0 {
+		uncached = 0
+	}
+	crRate := r.CacheRead
+	if crRate <= 0 {
+		crRate = r.Input
+	}
+	cwRate := r.CacheWrite
+	if cwRate <= 0 {
+		cwRate = r.Input
+	}
+	u.CostUSD = float64(uncached)*r.Input/1e6 +
+		float64(cacheRead)*crRate/1e6 +
+		float64(cacheWrite)*cwRate/1e6 +
+		float64(completion)*r.Output/1e6
 }
 
 // parseOpenAIUsage разбирает usage OpenAI-совместимых API, включая reasoning tokens и cache-поля.
@@ -614,8 +842,11 @@ func parseOpenAIUsage(raw json.RawMessage) *Usage {
 		PromptTokensDetails *struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
-		Cost      json.RawMessage `json:"cost"`
-		TotalCost json.RawMessage `json:"total_cost"`
+		// DeepSeek: prompt_cache_hit_tokens/prompt_cache_miss_tokens вместо cached_tokens.
+		PromptCacheHitTokens  int             `json:"prompt_cache_hit_tokens"`
+		PromptCacheMissTokens int             `json:"prompt_cache_miss_tokens"`
+		Cost                  json.RawMessage `json:"cost"`
+		TotalCost             json.RawMessage `json:"total_cost"`
 	}
 	if err := json.Unmarshal(trimmed, &u); err != nil {
 		return nil
@@ -629,8 +860,13 @@ func parseOpenAIUsage(raw json.RawMessage) *Usage {
 	if u.CompletionTokensDetails != nil && u.CompletionTokensDetails.ReasoningTokens > 0 {
 		usage.ReasoningTokens = u.CompletionTokensDetails.ReasoningTokens
 	}
-	if u.PromptTokensDetails != nil {
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > 0 {
 		usage.CacheReadInputTokens = u.PromptTokensDetails.CachedTokens
+	} else if u.PromptCacheHitTokens > 0 {
+		usage.CacheReadInputTokens = u.PromptCacheHitTokens
+	}
+	if usage.PromptTokens == 0 && (u.PromptCacheHitTokens > 0 || u.PromptCacheMissTokens > 0) {
+		usage.PromptTokens = u.PromptCacheHitTokens + u.PromptCacheMissTokens
 	}
 	if usage.TotalTokens == 0 {
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
@@ -717,16 +953,45 @@ func anthropicThinkingBudget(effort string) int {
 	return 0
 }
 
-// anthropicMaxTokens возвращает max_tokens с учётом бюджета thinking (max_tokens должен быть больше бюджета).
-func anthropicMaxTokens(configured, budget int) int {
+// anthropicTokenPlan планирует согласованную пару (max_tokens, thinking budget) с учётом
+// лимита вывода модели limit (0 — неизвестен). При включённом thinking на ответ остаётся
+// резерв (цель — не меньше minAnswerReserve, минимум — answerFloor; в крайнем случае —
+// minThinking), а при нехватке места thinking отключается (budget = 0). Без thinking
+// max_tokens просто клампится по limit (probe MaxTokens: 8 сохраняется).
+func anthropicTokenPlan(configured, budget, limit int) (int, int) {
+	const (
+		minAnswerReserve = 8192
+		answerFloor      = 4096
+		minThinking      = 1024
+	)
 	mt := configured
 	if mt <= 0 {
 		mt = DefaultMaxTokens
 	}
-	if budget > 0 && mt <= budget {
-		mt = budget + 1024
+	if budget <= 0 {
+		if limit > 0 && mt > limit {
+			mt = limit
+		}
+		return mt, 0
 	}
-	return mt
+	total := mt
+	if total < budget+minAnswerReserve {
+		total = budget + minAnswerReserve
+	}
+	if limit > 0 && total > limit {
+		total = limit
+	}
+	maxBudget := total - answerFloor
+	if maxBudget < minThinking {
+		maxBudget = total - minThinking
+	}
+	if maxBudget < minThinking {
+		return total, 0
+	}
+	if budget > maxBudget {
+		budget = maxBudget
+	}
+	return total, budget
 }
 
 func compactJSONOr(raw json.RawMessage, fallback string) string {
@@ -896,23 +1161,70 @@ func setRawThinking(message *Message, thinkingRaw []json.RawMessage) {
 	}
 }
 
+// ephemeralCacheControl — маркер prompt caching Anthropic.
+func ephemeralCacheControl() map[string]any {
+	return map[string]any{"type": "ephemeral"}
+}
+
+// markAnthropicLastMessageCache ставит cache_control на последний подходящий блок последнего
+// user-сообщения (типы text/image/tool_result; никогда — thinking/redacted_thinking/tool_use).
+func markAnthropicLastMessageCache(anthMessages []map[string]any) {
+	if len(anthMessages) == 0 {
+		return
+	}
+	last := anthMessages[len(anthMessages)-1]
+	if last["role"] != "user" {
+		return
+	}
+	switch content := last["content"].(type) {
+	case string:
+		if content == "" {
+			return
+		}
+		last["content"] = []any{map[string]any{"type": "text", "text": content, "cache_control": ephemeralCacheControl()}}
+	case []any:
+		for i := len(content) - 1; i >= 0; i-- {
+			block, ok := content[i].(map[string]any)
+			if !ok {
+				continue
+			}
+			typ, _ := block["type"].(string)
+			if typ == "text" || typ == "image" || typ == "tool_result" {
+				block["cache_control"] = ephemeralCacheControl()
+				return
+			}
+		}
+	}
+}
+
 func (c *Client) anthropicPayload(messages []Message, opts ChatOptions, stream bool) ([]byte, error) {
 	model := opts.Model
 	if model == "" {
 		model = c.Model
 	}
-	budget := anthropicThinkingBudget(c.ReasoningEffort)
+	budget := 0
+	if !c.DisableReasoningEffort {
+		budget = anthropicThinkingBudget(c.ReasoningEffort)
+	}
+	maxTokens, budget := anthropicTokenPlan(c.MaxTokens, budget, c.MaxTokensLimit)
 	anthMessages, system := buildAnthropicMessages(messages)
+	if c.PromptCaching {
+		markAnthropicLastMessageCache(anthMessages)
+	}
 	body := map[string]any{
 		"model":      model,
-		"max_tokens": anthropicMaxTokens(c.MaxTokens, budget),
+		"max_tokens": maxTokens,
 		"messages":   anthMessages,
 	}
 	if stream {
 		body["stream"] = true
 	}
 	if system != "" {
-		body["system"] = system
+		if c.PromptCaching {
+			body["system"] = []map[string]any{{"type": "text", "text": system, "cache_control": ephemeralCacheControl()}}
+		} else {
+			body["system"] = system
+		}
 	}
 	if len(opts.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(opts.Tools))
@@ -926,6 +1238,9 @@ func (c *Client) anthropicPayload(messages []Message, opts ChatOptions, stream b
 				"description":  def.Function.Description,
 				"input_schema": schema,
 			})
+		}
+		if c.PromptCaching && len(tools) > 0 {
+			tools[len(tools)-1]["cache_control"] = ephemeralCacheControl()
 		}
 		body["tools"] = tools
 	}
@@ -945,8 +1260,13 @@ func (c *Client) anthropicHeaders() map[string]string {
 		"anthropic-version": AnthropicVersion,
 	}
 	if strings.TrimSpace(c.APIKey) != "" {
-		headers["x-api-key"] = c.APIKey
+		if c.BearerAuth {
+			headers["Authorization"] = "Bearer " + c.APIKey
+		} else {
+			headers["x-api-key"] = c.APIKey
+		}
 	}
+	c.applyExtraHeaders(headers)
 	return headers
 }
 
@@ -955,14 +1275,19 @@ func (c *Client) chatAnthropic(ctx context.Context, messages []Message, opts Cha
 	if err != nil {
 		return nil, err
 	}
-	status, text, err := c.postJSON(ctx, AnthropicEndpoint(c.BaseURL), c.anthropicHeaders(), payload)
+	status, text, finalURL, err := c.postJSONWithURL(ctx, AnthropicEndpoint(c.BaseURL), c.anthropicHeaders(), payload)
 	if err != nil {
 		return nil, err
 	}
 	if status < 200 || status >= 300 {
-		return nil, apiError("anthropic", status, text)
+		return nil, apiError("anthropic", status, text, finalURL)
 	}
-	return parseAnthropicResponse(text)
+	resp, err := parseAnthropicResponse(text)
+	if err != nil {
+		return nil, err
+	}
+	c.applyCostRates(resp.Usage)
+	return resp, nil
 }
 
 func parseAnthropicResponse(text []byte) (*ChatResponse, error) {
@@ -1041,12 +1366,13 @@ func (c *Client) chatAnthropicStream(ctx context.Context, messages []Message, op
 	}
 	defer cancel()
 	defer resp.Body.Close()
+	finalURL := requestURL(resp, url)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		text, readErr := io.ReadAll(resp.Body)
 		if readErr != nil {
-			return nil, c.requestError(ctx, reqCtx, url, readErr, c.timeout(), true)
+			return nil, c.requestError(ctx, reqCtx, finalURL, readErr, c.timeout(), true)
 		}
-		return nil, apiError("anthropic", resp.StatusCode, text)
+		return nil, apiError("anthropic", resp.StatusCode, text, finalURL)
 	}
 
 	var (
@@ -1056,7 +1382,7 @@ func (c *Client) chatAnthropicStream(ctx context.Context, messages []Message, op
 		stopReason string
 		events     int
 	)
-	plain, err := c.scanStream(ctx, reqCtx, url, resp.Body, func(data string) (bool, error) {
+	plain, err := c.scanStream(ctx, reqCtx, finalURL, resp.Body, func(data string) (bool, error) {
 		var event struct {
 			Type    string `json:"type"`
 			Index   int    `json:"index"`
@@ -1173,7 +1499,12 @@ func (c *Client) chatAnthropicStream(ctx context.Context, messages []Message, op
 		return nil, err
 	}
 	if plain != nil {
-		return parseAnthropicResponse(plain)
+		resp, err := parseAnthropicResponse(plain)
+		if err != nil {
+			return nil, err
+		}
+		c.applyCostRates(resp.Usage)
+		return resp, nil
 	}
 	if events == 0 {
 		return nil, errors.New("LLM: пустой поток ответа")
@@ -1226,6 +1557,7 @@ func (c *Client) chatAnthropicStream(ctx context.Context, messages []Message, op
 	var finalUsage *Usage
 	if hasUsage {
 		finalUsage = usage.toUsage()
+		c.applyCostRates(finalUsage)
 	}
 	return &ChatResponse{
 		Message:      message,

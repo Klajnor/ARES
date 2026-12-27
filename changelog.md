@@ -5,6 +5,129 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Расширенный каталог провайдеров, лимиты ответа, кэш Anthropic, цены и URL в ошибках LLM
+## 2026-12-28 — Expanded provider catalog, answer limits, Anthropic caching, costs and URLs in LLM errors
+
+### Русский
+- **Каталог пресетов провайдеров (`internal/providers`, `presets_extra.json` через `go:embed`)**: добавлены
+  24 статичных пресета из снимка models.dev (`api.json`) и Pi — `cerebras`, `together`, `fireworks`,
+  `huggingface`, `nvidia`, `baseten`, `deepinfra`, `siliconflow`, `siliconflow-cn`, `alibaba`,
+  `alibaba-cn`, `zai`, `zai-coding-plan`, `zhipuai`, `moonshotai`, `moonshotai-cn`, `kimi-code`, `minimax`,
+  `minimax-cn`, `minimax-coding-plan`, `stepfun`, `chutes`, `requesty`, `vercel-gateway`; исходные пресеты
+  сохранили первые модели и порядок, свежие модели из models.dev дописаны в конец без дубликатов id;
+  `custom` по-прежнему последний; сеть в рантайме не используется. Новые поля `Provider`:
+  `KeyEnvs`, `Headers`, `DisableReasoningEffort`, `MaxTokensField`, `BearerAuth`, `PromptCaching`;
+  `ModelInfo`: `MaxTokens`, `NoReasoningEffort`, `ThinkingLevelMap`, `Cost`. Добавлен
+  `Provider.KeyEnvList()` (`KeyEnv`, затем `KeyEnvs`, без пустых/дублей); стандартные env-ключи пресетов
+  (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`,
+  `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `XAI_API_KEY`, `ZHIPU_API_KEY`/`ZAI_API_KEY`,
+  `MOONSHOT_API_KEY`, `MINIMAX_API_KEY`/`MINIMAX_CN_API_KEY` и др.) резолвятся в рантайме с прежним
+  приоритетом (ниже явного `AI_API_KEY`/`ARES_API_KEY` и сохранённых ключей) и не пишутся в базу.
+  `cloneProvider`/`Presets()`/`Find()` глубоко копируют map/срезы/указатели.
+- **`models.json`**: новые поля провайдера `keyEnvs`, `headers` (интерполяция `$ENV`/`${ENV}`, защита от
+  CRLF, `{apiKey}` в клиенте), `disableReasoningEffort`, `maxTokensField` (`max_tokens` |
+  `max_completion_tokens`), `bearerAuth` (Anthropic Bearer вместо `x-api-key`), `promptCaching` (Anthropic
+  `cache_control`: авто только для `api.anthropic.com`); поля модели `maxTokens`, `reasoning: false` /
+  `noReasoningEffort`, `thinkingLevelMap`, `cost` (`input`/`output`/`cacheRead`/`cache_read`/
+  `cacheWrite`/`cache_write`, USD за 1 млн токенов). Единая валидация и общий код преобразования для
+  `Load` и встроенного каталога (ошибки `providers: ...` в стиле пакета).
+- **Рантайм (`internal/agent`, `internal/config`, `internal/app`)**: `Config.MaxTokensExplicit` (явный
+  `ARES_MAX_TOKENS`); `AgentSystem.buildLLM` применяет `providers.ResolveModelRuntimeSettings`
+  (headers, `maxTokensField`, лимит вывода, `DisableReasoningEffort`, `ThinkingLevelMap`, `CostRates`,
+  `BearerAuth`, `PromptCaching`); OpenAI-совместимым ролям по умолчанию шлётся `max_tokens`/
+  `max_completion_tokens` 16384 с клампом по лимиту модели (явный `ARES_MAX_TOKENS` важнее);
+  проба `self_config` (`MaxTokens: 8`) получила `OpenAIMaxTokens: 8`.
+- **LLM-клиент (`internal/llm`)**: `max_tokens`/`max_completion_tokens` (ровно одно поле; авто-выбор
+  `max_completion_tokens` для `api.openai.com` с `o1*/o3*/o4*/gpt-5*/gpt-6*`), `Headers` с `{apiKey}` и
+  регистрацией секретных значений, `ReasoningEffortMap`/`DisableReasoningEffort`, Anthropic `BearerAuth`,
+  Anthropic prompt caching (`cache_control: ephemeral` на system, последнем инструменте и последнем
+  подходящем блоке последнего user-сообщения; не на `thinking`/`tool_use`, ≤ 3 маркеров),
+  `anthropicTokenPlan` (при thinking на ответ резервируется `budget+8192` с клампом по лимиту модели,
+  при нехватке места thinking отключается; probe `max_tokens: 8` сохранён), `Endpoint`/
+  `AnthropicEndpoint` сохраняют query (Azure `?api-version=`), DeepSeek `prompt_cache_hit_tokens`/
+  `prompt_cache_miss_tokens` в usage, локальная оценка `Usage.CostUSD` по `CostRates` в стриме и нестриме
+  OpenAI/Anthropic (цена провайдера `usage.cost` всегда важнее).
+- **URL в ошибках LLM и маскирование (`internal/llm`, `internal/security`)**: ошибки не-2xx HTTP-ответов,
+  сети, таймаута/отмены и чтения тела содержат `(url: <фактический URL>)` — для HTTP-ответов это конечный
+  URL после редиректов (`resp.Request.URL`). Новый `security.MaskURLSecrets` маскирует userinfo, значения
+  секретных query-параметров (`key`, `api_key`, `apikey`, `api-key`, `token`, `access_token`,
+  `auth_token`, `authorization`, `password`, `secret`, `sig`, `signature`) и все секреты `Redact`;
+  несекретные параметры (`api-version`) остаются видимыми.
+- **Тесты**: валидация нового каталога и `models.json` (включая негативные кейсы), `KeyEnvList`,
+  глубокое копирование пресетов, `ResolveModelRuntimeSettings`, `buildLLM`, env-ключи пресетов в `app`;
+  `httptest`-проверки `max_tokens`/`max_completion_tokens`, заголовков, `reasoning_effort`, prompt caching,
+  BearerAuth, `anthropicTokenPlan`, цен в стриме/нестриме, URL в ошибках (включая редирект, сеть,
+  таймаут и отсутствие утечки секретов); изоляция тестов от стандартных env-ключей провайдеров.
+- **Доработка по ревью**: `stepfun` по умолчанию — текстовая reasoning-модель `step-5` (не
+  `stepaudio-3-chat`), тест каталога требует у `DefaultModel` каждого нового пресета `Context > 0`,
+  `MaxTokens > 0` и отсутствие `audio`/`tts`/`whisper`/`embedding`/`video`/`image` в id; `applyExtraHeaders`
+  не отправляет шаблонный заголовок с `{apiKey}` при пустом ключе (раньше уходил `Authorization: Bearer`);
+  явный `maxTokensField: ""` в `models.json` сбрасывает поле в авто; интеграционный e2e-тест
+  `TestModelsJSONRuntimeSettingsE2E` (`internal/app`) проверяет, что `Runtime.NewAgentSystem` берёт
+  провайдеров из `models.json` через `providers.Load` (заголовки/keyEnv, кламп `max_tokens` по `maxTokens`
+  модели, подавление `reasoning_effort`, локальный `CostUSD` в usage).
+
+### English
+- **Provider preset catalog (`internal/providers`, `presets_extra.json` via `go:embed`)**: 24 static
+  presets generated from a models.dev (`api.json`) snapshot and Pi base URLs are added — `cerebras`,
+  `together`, `fireworks`, `huggingface`, `nvidia`, `baseten`, `deepinfra`, `siliconflow`,
+  `siliconflow-cn`, `alibaba`, `alibaba-cn`, `zai`, `zai-coding-plan`, `zhipuai`, `moonshotai`,
+  `moonshotai-cn`, `kimi-code`, `minimax`, `minimax-cn`, `minimax-coding-plan`, `stepfun`, `chutes`,
+  `requesty`, `vercel-gateway`; the original presets keep their first models and order, fresh models from
+  models.dev are appended without duplicate ids; `custom` stays last; nothing is fetched at runtime. New
+  `Provider` fields: `KeyEnvs`, `Headers`, `DisableReasoningEffort`, `MaxTokensField`, `BearerAuth`,
+  `PromptCaching`; `ModelInfo`: `MaxTokens`, `NoReasoningEffort`, `ThinkingLevelMap`, `Cost`.
+  `Provider.KeyEnvList()` (`KeyEnv`, then `KeyEnvs`, no empty/duplicate names) is added; standard preset env
+  keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`,
+  `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `XAI_API_KEY`, `ZHIPU_API_KEY`/`ZAI_API_KEY`,
+  `MOONSHOT_API_KEY`, `MINIMAX_API_KEY`/`MINIMAX_CN_API_KEY`, ...) resolve at runtime with the old priority
+  (below explicit `AI_API_KEY`/`ARES_API_KEY` and stored keys) and are never written to the DB.
+  `cloneProvider`/`Presets()`/`Find()` deep-copy maps/slices/pointers.
+- **`models.json`**: new provider fields `keyEnvs`, `headers` (`$ENV`/`${ENV}` interpolation, CRLF
+  protection, `{apiKey}` substitution in the client), `disableReasoningEffort`, `maxTokensField`
+  (`max_tokens` | `max_completion_tokens`), `bearerAuth` (Anthropic Bearer instead of `x-api-key`),
+  `promptCaching` (Anthropic `cache_control`: auto only for `api.anthropic.com`); model fields `maxTokens`,
+  `reasoning: false` / `noReasoningEffort`, `thinkingLevelMap`, `cost` (`input`/`output`/`cacheRead`/
+  `cache_read`/`cacheWrite`/`cache_write`, USD per 1M tokens). Shared validation and conversion code for
+  `Load` and the embedded catalog (`providers: ...` errors in package style).
+- **Runtime (`internal/agent`, `internal/config`, `internal/app`)**: `Config.MaxTokensExplicit` (explicit
+  `ARES_MAX_TOKENS`); `AgentSystem.buildLLM` applies `providers.ResolveModelRuntimeSettings` (headers,
+  `maxTokensField`, output limit, `DisableReasoningEffort`, `ThinkingLevelMap`, `CostRates`, `BearerAuth`,
+  `PromptCaching`); OpenAI-compatible roles send `max_tokens`/`max_completion_tokens` 16384 by default,
+  clamped by the model output limit (explicit `ARES_MAX_TOKENS` wins); the `self_config` probe
+  (`MaxTokens: 8`) also got `OpenAIMaxTokens: 8`.
+- **LLM client (`internal/llm`)**: `max_tokens`/`max_completion_tokens` (exactly one field; auto
+  `max_completion_tokens` for `api.openai.com` with `o1*/o3*/o4*/gpt-5*/gpt-6*`), `Headers` with `{apiKey}`
+  and secret-value registration, `ReasoningEffortMap`/`DisableReasoningEffort`, Anthropic `BearerAuth`,
+  Anthropic prompt caching (`cache_control: ephemeral` on system, the last tool and the last suitable block
+  of the last user message; never on `thinking`/`tool_use`, at most 3 markers), `anthropicTokenPlan`
+  (with thinking the answer keeps a `budget+8192` reserve, clamped by the model limit; thinking is disabled
+  when the limit leaves no room; the `max_tokens: 8` probe is preserved), `Endpoint`/`AnthropicEndpoint`
+  preserve the query string (Azure `?api-version=`), DeepSeek `prompt_cache_hit_tokens`/
+  `prompt_cache_miss_tokens` in usage, local `Usage.CostUSD` estimate from `CostRates` in stream and
+  non-stream OpenAI/Anthropic paths (the provider's `usage.cost` always wins).
+- **URL in LLM errors and masking (`internal/llm`, `internal/security`)**: non-2xx HTTP errors, network,
+  timeout/cancellation and body-read errors include `(url: <actual URL>)` — for HTTP responses it is the
+  final URL after redirects (`resp.Request.URL`). The new `security.MaskURLSecrets` masks userinfo, secret
+  query parameter values (`key`, `api_key`, `apikey`, `api-key`, `token`, `access_token`, `auth_token`,
+  `authorization`, `password`, `secret`, `sig`, `signature`) and all `Redact` secrets; non-secret
+  parameters (`api-version`) stay visible.
+- **Tests**: validation of the new catalog and `models.json` (including negative cases), `KeyEnvList`,
+  preset deep-copy, `ResolveModelRuntimeSettings`, `buildLLM`, preset env keys in `app`; `httptest` checks
+  for `max_tokens`/`max_completion_tokens`, headers, `reasoning_effort`, prompt caching, BearerAuth,
+  `anthropicTokenPlan`, costs in stream/non-stream, URLs in errors (redirect, network, timeout and no
+  secret leaks); test isolation from standard provider env keys.
+- **Review follow-up**: `stepfun` defaults to the text reasoning model `step-5` (not `stepaudio-3-chat`);
+  the catalog test requires `DefaultModel` of every new preset to have `Context > 0`, `MaxTokens > 0` and
+  no `audio`/`tts`/`whisper`/`embedding`/`video`/`image` substring; `applyExtraHeaders` sends no
+  `{apiKey}` template header when the key is empty (previously `Authorization: Bearer` leaked out); an
+  explicit `maxTokensField: ""` in `models.json` resets the field to auto; the e2e test
+  `TestModelsJSONRuntimeSettingsE2E` (`internal/app`) verifies that `Runtime.NewAgentSystem` takes
+  providers from `models.json` via `providers.Load` (headers/keyEnv, `max_tokens` clamp by the model
+  `maxTokens`, `reasoning_effort` suppression, local `CostUSD` in usage).
+
+---
+
 ## 2026-12-27 — Межпроцессные блокировки хранилища, turn-lock сессии, durability и JSONL без лимита строки
 ## 2026-12-27 — Cross-process storage locks, session turn lock, durability and no JSONL line cap
 

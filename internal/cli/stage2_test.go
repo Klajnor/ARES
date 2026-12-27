@@ -294,8 +294,8 @@ func TestEmptyDotEnvNonInteractiveHint(t *testing.T) {
 	t.Setenv("AI_API_KEY", "")
 	t.Setenv("ARES_API_KEY", "")
 	for _, preset := range providers.Presets() {
-		if preset.KeyEnv != "" {
-			t.Setenv(preset.KeyEnv, "")
+		for _, name := range preset.KeyEnvList() {
+			t.Setenv(name, "")
 		}
 	}
 	var out, errOut string

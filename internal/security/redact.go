@@ -2,6 +2,7 @@
 package security
 
 import (
+	"net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -160,6 +161,46 @@ func MaskURL(raw string) string {
 // MaskURLs маскирует credentials во всех URL внутри текста (вывод git и т.п.).
 func MaskURLs(text string) string {
 	return MaskURL(text)
+}
+
+// urlSecretQueryKeys — имена query-параметров URL, значения которых считаются секретами.
+var urlSecretQueryKeys = map[string]bool{
+	"key": true, "api_key": true, "apikey": true, "api-key": true, "token": true,
+	"access_token": true, "auth_token": true, "authorization": true, "password": true,
+	"secret": true, "sig": true, "signature": true,
+}
+
+// MaskURLSecrets — безопасный для показа в ошибках/логах URL: маскирует userinfo (MaskURL),
+// значения секретных query-параметров (key/api_key/apikey/api-key/token/access_token/
+// auth_token/authorization/password/secret/sig/signature → ***) и прогоняет результат через
+// Redact (зарегистрированные секреты и env-ключи). Никогда не возвращает сырые секреты и не паникует.
+// Порядок и кодировка несекретных параметров (api-version и т.п.) сохраняются.
+func MaskURLSecrets(raw string) string {
+	masked := MaskURL(raw)
+	if i := strings.IndexByte(masked, '?'); i >= 0 {
+		head, rest := masked[:i], masked[i+1:]
+		frag := ""
+		if j := strings.IndexByte(rest, '#'); j >= 0 {
+			rest, frag = rest[:j], rest[j:]
+		}
+		parts := strings.Split(rest, "&")
+		changed := false
+		for idx, part := range parts {
+			name, _, hasEq := strings.Cut(part, "=")
+			decoded, err := url.QueryUnescape(name)
+			if err != nil {
+				decoded = name
+			}
+			if hasEq && urlSecretQueryKeys[strings.ToLower(decoded)] {
+				parts[idx] = name + "=" + mask
+				changed = true
+			}
+		}
+		if changed {
+			masked = head + "?" + strings.Join(parts, "&") + frag
+		}
+	}
+	return Redact(masked)
 }
 
 // RedactAny рекурсивно маскирует секреты в строках внутри JSON-подобных значений.

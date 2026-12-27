@@ -13,8 +13,8 @@ import (
 )
 
 // AnyProviderConnected сообщает, подключён ли хотя бы один LLM-провайдер:
-// есть ключ в provider_keys (ares.db), либо в окружении задана переменная KeyEnv любого
-// пресета, либо задан AI_API_KEY/ARES_API_KEY. env == nil → окружение процесса.
+// есть ключ в provider_keys (ares.db), либо в окружении задана переменная KeyEnv/KeyEnvs
+// любого пресета, либо задан AI_API_KEY/ARES_API_KEY. env == nil → окружение процесса.
 // Любая ошибка чтения трактуется как «не подключён»; файл базы только читается.
 func AnyProviderConnected(settingsDir string, env map[string]string) bool {
 	if env == nil {
@@ -28,8 +28,10 @@ func AnyProviderConnected(settingsDir string, env map[string]string) bool {
 		list = providers.Presets()
 	}
 	for _, p := range list {
-		if p.KeyEnv != "" && strings.TrimSpace(env[p.KeyEnv]) != "" {
-			return true
+		for _, name := range p.KeyEnvList() {
+			if strings.TrimSpace(env[name]) != "" {
+				return true
+			}
 		}
 	}
 	if strings.TrimSpace(settingsDir) == "" {

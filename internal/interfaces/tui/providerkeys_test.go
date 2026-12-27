@@ -8,6 +8,7 @@ import (
 
 	"ares/internal/config"
 	"ares/internal/i18n"
+	"ares/internal/providers"
 	"ares/internal/settings"
 	"ares/internal/term"
 )
@@ -105,6 +106,12 @@ func keysCountFor(t *testing.T, settingsDir, provider string) int {
 // переименование, удаление с подтверждением, RefreshProviderKeys.
 func TestAPIKeysManager(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
+	// Изоляция от машины: стандартные env-ключи провайдеров не должны давать "no keys" = false.
+	for _, p := range providers.Presets() {
+		for _, name := range p.KeyEnvList() {
+			t.Setenv(name, "")
+		}
+	}
 	root, _, ws, env := setupTUIEnv(t, "en")
 	env["ARES_BASE_URL"] = "https://api.deepseek.com"
 	env["ARES_MODEL"] = "deepseek-chat"

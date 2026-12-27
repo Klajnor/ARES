@@ -21,6 +21,7 @@ import (
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/llm"
+	"ares/internal/providers"
 	"ares/internal/roles"
 	"ares/internal/security"
 	"ares/internal/skills"
@@ -62,6 +63,9 @@ type AgentSystemOptions struct {
 	// ContextWindowFallback — окно контекста без опроса провайдера (явный ARES_CONTEXT_WINDOW
 	// или окно модели из справочника); nil → Config.ContextWindow.
 	ContextWindowFallback func(provider, baseURL, model string) int
+	// Providers — список провайдеров (пресеты + models.json) для рантайм-настроек LLM
+	// (headers, max_tokens, prompt caching, reasoning effort, цены); пусто → providers.Presets().
+	Providers []providers.Provider
 }
 
 // RunOptions — параметры запуска роли.
@@ -119,6 +123,8 @@ type AgentSystem struct {
 	// contextWindowFallback — окно контекста без опроса провайдера (явный ARES_CONTEXT_WINDOW
 	// или окно модели из справочника); nil → Config.ContextWindow.
 	contextWindowFallback func(provider, baseURL, model string) int
+	// providers — пресеты + models.json для рантайм-настроек LLM (пусто → providers.Presets()).
+	providers []providers.Provider
 	// eventMu сериализует все вызовы OnEvent: события цикла, delegate и субагентов идут в одном потоке.
 	eventMu    sync.Mutex
 	mu         sync.Mutex
@@ -211,6 +217,7 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 		finishTurn:            opts.FinishTurn,
 		contextWindowLookup:   opts.ContextWindowLookup,
 		contextWindowFallback: opts.ContextWindowFallback,
+		providers:             opts.Providers,
 		llms:                  map[RoleName]LlmLike{},
 	}, nil
 }
@@ -400,6 +407,11 @@ func (s *AgentSystem) effectiveRoleConfig(role RoleName, sessionID string) roles
 	return rc
 }
 
+// defaultOpenAIMaxTokens — лимит ответа по умолчанию для OpenAI-совместимых провайдеров
+// (не 8192 и не 0: серверный дефолт у ряда провайдеров, например DeepSeek 4096, обрезает
+// длинные записи файлов; 16384 — рабочий потолок, клампится лимитом вывода модели).
+const defaultOpenAIMaxTokens = 16384
+
 func (s *AgentSystem) buildLLM(role RoleName, roleConfig roles.RoleConfig) LlmLike {
 	if s.llmFactory != nil {
 		return s.llmFactory(role, roleConfig.Model)
@@ -415,6 +427,29 @@ func (s *AgentSystem) buildLLM(role RoleName, roleConfig roles.RoleConfig) LlmLi
 	}
 	if s.httpClient != nil {
 		c.HTTPClient = s.httpClient
+	}
+	list := s.providers
+	if len(list) == 0 {
+		list = providers.Presets()
+	}
+	rs := providers.ResolveModelRuntimeSettings(list, roleConfig.Provider, roleConfig.BaseURL, roleConfig.Model)
+	c.Headers = rs.Headers
+	c.BearerAuth = rs.AnthropicBearerAuth
+	c.MaxTokensField = rs.MaxTokensField
+	c.MaxTokensLimit = rs.MaxTokens
+	c.DisableReasoningEffort = rs.DisableReasoningEffort
+	c.ReasoningEffortMap = rs.ThinkingLevelMap
+	c.CostRates = llm.CostRates{Input: rs.Cost.Input, Output: rs.Cost.Output, CacheRead: rs.Cost.CacheRead, CacheWrite: rs.Cost.CacheWrite}
+	c.PromptCaching = rs.PromptCachingEnabled
+	if !strings.EqualFold(strings.TrimSpace(roleConfig.Provider), "anthropic") {
+		want := defaultOpenAIMaxTokens
+		if s.Config.MaxTokensExplicit && s.Config.MaxTokens > 0 {
+			want = s.Config.MaxTokens
+		}
+		if rs.MaxTokens > 0 && want > rs.MaxTokens {
+			want = rs.MaxTokens
+		}
+		c.OpenAIMaxTokens = want
 	}
 	return c
 }

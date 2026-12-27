@@ -21,6 +21,7 @@ import (
 	"ares/internal/config"
 	"ares/internal/knowledge"
 	"ares/internal/llm"
+	"ares/internal/providers"
 	"ares/internal/settings"
 	"ares/internal/storage"
 )
@@ -124,6 +125,12 @@ func newTestEnvWithVars(t *testing.T, lang string, scripts map[agent.RoleName][]
 
 func newTestEnvWithFactoryVars(t *testing.T, lang string, factory func(agent.RoleName, string) agent.LlmLike, vars map[string]string) *testEnv {
 	t.Helper()
+	// Изоляция от машины: стандартные env-ключи провайдеров (KeyEnv/KeyEnvs) не должны влиять на тесты.
+	for _, p := range providers.Presets() {
+		for _, name := range p.KeyEnvList() {
+			t.Setenv(name, "")
+		}
+	}
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -1779,11 +1786,14 @@ func TestSettingsScopedModels(t *testing.T) {
 		srv := httptest.NewServer(NewServer(env.rt).Handler())
 		defer srv.Close()
 		_, body := doJSON(t, http.MethodGet, srv.URL+"/api/settings", nil)
-		if got, ok := providerModels(t, body, "deepseek"); !ok || len(got) != 3 {
-			t.Errorf("deepseek.models = %v, want 3 models", got)
+		// Встроенные модели идут первыми; следом могут идти дополнения из каталога.
+		if got, ok := providerModels(t, body, "deepseek"); !ok || len(got) < 3 ||
+			got[0] != "deepseek-flash" || got[1] != "deepseek-chat" || got[2] != "deepseek-reasoner" {
+			t.Errorf("deepseek.models = %v, want builtin list first", got)
 		}
-		if got, ok := providerModels(t, body, "openai"); !ok || len(got) != 6 {
-			t.Errorf("openai.models = %v, want 6 models", got)
+		if got, ok := providerModels(t, body, "openai"); !ok || len(got) < 6 ||
+			got[0] != "gpt-4o-mini" || got[5] != "o3" {
+			t.Errorf("openai.models = %v, want builtin list first", got)
 		}
 	})
 

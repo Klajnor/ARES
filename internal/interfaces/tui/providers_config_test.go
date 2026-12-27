@@ -130,9 +130,20 @@ func TestModelPickerCustomProviderFromModelsJSON(t *testing.T) {
 // (OPENCODE_API_KEY) не пишется в БД настроек при /model и /login с пустым
 // вводом ключа; рантайм получает его из env через app.applyKeyEnv.
 func TestOpenCodeGoKeyEnvNotPersistedToDB(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	for _, p := range providers.Presets() {
+		for _, name := range p.KeyEnvList() {
+			t.Setenv(name, "")
+		}
+	}
+	// runtimeEnv отдаёт приоритет процессному env (существующая переменная перекрывает r.Env).
 	t.Setenv("OPENCODE_API_KEY", "oc_sk_x")
-	a, env := newMenuApp(t)
+	root, _, ws, env := setupTUIEnv(t, "en")
 	env["OPENCODE_API_KEY"] = "oc_sk_x"
+	for _, k := range menuEnvKeys {
+		t.Setenv(k, env[k])
+	}
+	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
 	dir := env["ARES_HOME"]
 
 	a.runCommand(Command{Name: "model", Arg: "opencode-go/kimi-k3"})

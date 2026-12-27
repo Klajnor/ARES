@@ -269,6 +269,15 @@ stored named key > provider `KeyEnv` env), encryption details and the TUI/web ke
 presence check without decryption, the DB is not created — OR a matched preset's `KeyEnv` env; a corrupt
 stored key still reports true until runtime resolution fails).
 
+LLM request errors show the actual target URL: non-2xx HTTP responses, network errors, timeouts/cancellation
+and body-read errors append `(url: <safe URL>)` to the message (the final URL after HTTP redirects from
+`resp.Request.URL`, otherwise the request URL). The URL is always sanitized with
+`security.MaskURLSecrets`: userinfo (`user:pass@` → `***@`), secret query parameters (`key`, `api_key`,
+`apikey`, `api-key`, `token`, `access_token`, `auth_token`, `authorization`, `password`, `secret`, `sig`,
+`signature`) and all `security.Redact` secrets (registered keys, env secrets) are masked; non-secret query
+parameters such as `api-version` stay visible. Example: `LLM: HTTP 401 Unauthorized: Authentication Fails...
+(request_id: ...) (url: https://api.deepseek.com/chat/completions) (проверьте ключ AI_API_KEY; ...)`.
+
 ### Trial builds (`ares trial`)
 `ares trial status|build|start|rollback` operates on the trial binary `bin/ares-trial(.exe)` and state file
 `bin/ares-trial.json` (production `bin/ares(.exe)` is never modified by these four commands; see

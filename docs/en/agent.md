@@ -331,7 +331,7 @@ to back up. Process environment variables listed below override stored
 settings; a legacy `.env` (settings dir, then repo root; settings dir wins) is imported once when the DB has
 no rows and ignored afterwards; `agents.json`/`roles.json` remain files, `data`/`knowledge` dirs are unchanged.
 `AI_API_KEY` (or `ARES_API_KEY`; optional — empty = no auth header), `ARES_PROVIDER` (`openai` default |
-`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192),
+`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192 for Anthropic; explicit answer limit for OpenAI-compatible too — 16384 by default clamped by the model output limit; `Config.MaxTokensExplicit` covers both),
 `ARES_REASONING_EFFORT` (`minimal|low|medium|high|xhigh|max`; empty = unset), `ARES_LLM_TIMEOUT` (seconds, default 120),
 `ARES_LLM_RETRIES` (retries for transient LLM errors, default `DefaultLLMRetries` = 2; `0` disables;
 non-negative int via `nonNegativeInt`, invalid/negative → 2),

@@ -40,9 +40,10 @@
   провайдера OpenCode Go (`opencode-go`, `OPENCODE_API_KEY`; обязательные заголовки `User-Agent:
   ares/<версия>` и `x-opencode-session: ses_<сессия>`).
 - Не портировано из Pi: расширения/пакеты, OAuth-вход по подписке (вход только по API-ключу;
-  пресеты и `models.json` — справочные данные), живой мультипровайдерский каталог
-  моделей (списки статичны, свободный id вводится вручную), произвольные (custom) записи дерева
-  сессий и отдельные usage-записи Pi (учёт usage — в `<session>.usage.jsonl`).
+  пресеты и `models.json` — справочные данные), живой автообновляемый из сети мультипровайдерский
+  каталог моделей (вместо него встроенный расширенный статичный каталог из снимка models.dev +
+  `models.json` для своих провайдеров/моделей; свободный id вводится вручную), произвольные (custom)
+  записи дерева сессий и отдельные usage-записи Pi (учёт usage — в `<session>.usage.jsonl`).
 - Всё остальное в АРЭС — собственное: агенты и делегирование (`agents.json`, legacy `roles.json`), задачи и проекты, хранилище
   знаний, самообновление/ветки эволюции, обновление бинарника из GitHub-релизов (`ares update`),
   интеграции, веб-интерфейс, настройка Go SDK/готовность пересборки, пробные сборки.
@@ -52,15 +53,26 @@
   эскалирует), `orchestrator` (простой), `build` (правит код и запускает проверки), `plan` (только чтение,
   составляет план), субагенты `worker`/`reviewer`/`worker-very-smart`; агенты и их модели/thinking
   настраиваются в `agents.json` (legacy `roles.json` поддержан).
-- **Провайдеры LLM**: OpenAI-совместимый API и Anthropic Messages API; пресеты (DeepSeek, OpenAI,
-  Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama, LM Studio, custom) и свои
-  провайдеры/модели из `models.json`; уровни размышлений `minimal|low|medium|high|xhigh|max`; ограничение
-  предлагаемых списков моделей `ARES_SCOPED_MODELS`/`--models`; ключ API опционален.
+- **Провайдеры LLM**: OpenAI-совместимый API и Anthropic Messages API; встроенные пресеты — базовые
+  (DeepSeek, OpenAI, Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama,
+  LM Studio, custom) и расширенный статичный каталог из models.dev/Pi (Cerebras, Together, Fireworks,
+  Hugging Face, NVIDIA, Baseten, DeepInfra, SiliconFlow, Alibaba/Qwen DashScope, Z.AI/Zhipu, Moonshot/Kimi,
+  MiniMax, StepFun, Chutes, Requesty, Vercel AI Gateway и др.); свои провайдеры/модели и тонкая настройка
+  через `models.json` (`headers`, `keyEnvs`, `maxTokensField`, `maxTokens`, `reasoning:false`/
+  `noReasoningEffort`, `thinkingLevelMap`, `cost`, `disableReasoningEffort`, `bearerAuth`, `promptCaching`);
+  стандартные env-ключи провайдеров (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`,
+  `GEMINI_API_KEY`/`GOOGLE_API_KEY` и др.); уровни размышлений `minimal|low|medium|high|xhigh|max`;
+  `max_tokens`/`max_completion_tokens` для OpenAI-совместимых (дефолт 16384, клампится лимитом модели,
+  явный `ARES_MAX_TOKENS` важнее); prompt caching Anthropic (`cache_control` на system/последнем
+  инструменте/последнем подходящем блоке последнего сообщения); локальная оценка цены запроса
+  (`CostUSD`) по `cost` модели из каталога/`models.json`, если провайдер не вернул `usage.cost`;
+  ограничение предлагаемых списков моделей `ARES_SCOPED_MODELS`/`--models`; ключ API опционален.
 - **Именованные API-ключи провайдеров**: несколько ключей на провайдера с активным ключом, хранение
   в SQLite `ares.db` (`provider_keys`) в зашифрованном виде с привязкой к машине (DPAPI machine scope в
   Windows, AES-256-GCM по machine-id в остальных ОС); приоритет — env `AI_API_KEY`/`ARES_API_KEY` >
-  активный сохранённый ключ корзины endpoint'а (сопоставленный пресет или `custom`) > `KeyEnv`
-  (`OPENCODE_API_KEY`, только у сопоставленных пресетов); явный env-ключ важнее и в переопределениях роли;
+  активный сохранённый ключ корзины endpoint'а (сопоставленный пресет или `custom`) > `KeyEnv`/`KeyEnvs`
+  (`OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY` и др., только у сопоставленных
+  пресетов); явный env-ключ важнее и в переопределениях роли;
   legacy-строка `AI_API_KEY` переносится автоматически; управление — `/settings` → «API-ключи», мастер
   подключения, `ares setup`, веб-API; `ares doctor` показывает наличие ключа (`has_api_key`).
 - **OpenCode Go**: подписка OpenCode Go (пресет `opencode-go`, ключ из `OPENCODE_API_KEY` как рантайм-fallback
@@ -167,7 +179,7 @@ powershell -File scripts/release.ps1            # следующий тег ре
 
 ### Ключевые переменные окружения
 `AI_API_KEY` (или `ARES_API_KEY`; опционален — явное переопределение сохранённых ключей), `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL`
-(`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT`
+(`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192 для Anthropic; для OpenAI-совместимых — явный лимит ответа, по умолчанию 16384 с клампом по лимиту модели), `ARES_REASONING_EFFORT`
 (`minimal|low|medium|high|xhigh|max`), `ARES_LLM_TIMEOUT` (секунды, 120), `ARES_LLM_RETRIES` (повторы временных ошибок, 2;
 `0` отключает), `ARES_CONTEXT_WINDOW` (явное окно контекста; приоритет: окно из `GET <base>/models`
 провайдера > явное > окно модели из справочника (встроенные пресеты + поле `context` в `models.json`)
@@ -179,8 +191,10 @@ powershell -File scripts/release.ps1            # следующий тег ре
 `ARES_OPEN_SESSION` (TUI открывает указанную сессию при старте), `ARES_TOOL_EXECUTION` (`parallel`|`sequential`),
 `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
 (`one-at-a-time`|`all`), `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`,
-`ARES_GO_DL_URL`, `ARES_GO_NO_PATH`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `OPENCODE_API_KEY` (ключ
-OpenCode Go — рантайм-fallback для пресета `opencode-go`, не сохраняется в базу), `ARES_SCOPED_MODELS`
+`ARES_GO_DL_URL`, `ARES_GO_NO_PATH`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, стандартные env-ключи
+провайдеров (`OPENCODE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`,
+`GEMINI_API_KEY`/`GOOGLE_API_KEY` и др. — рантайм-fallback через `KeyEnv`/`KeyEnvs` пресета, не
+сохраняются в базу), `ARES_SCOPED_MODELS`
 (шаблоны моделей через запятую для ограничения списков выбора), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no`
 отключает стартовую проверку обновлений в TUI), `ARES_STATUS_CONTEXT` (`0`/`false`/`off`/`no` скрывает
 строку занятого контекста над футером полноэкранного TUI; по умолчанию включена), `ARES_MOUSE`
@@ -242,9 +256,10 @@ English).
   preset (`opencode-go`, `OPENCODE_API_KEY`; required `User-Agent: ares/<version>` and
   `x-opencode-session: ses_<session>` headers).
 - NOT ported from Pi: extensions/packages, subscription OAuth login (API-key only; presets and
-  `models.json` are lookup data), a live multi-provider model catalog (lists are static,
-  a free-form id can be typed), arbitrary (custom) session tree entries and Pi's separate usage entries
-  (ARES keeps usage in `<session>.usage.jsonl`).
+  `models.json` are lookup data), a live network-refreshed multi-provider model catalog (instead ARES ships
+  an expanded static catalog generated from a models.dev snapshot plus `models.json` for custom
+  providers/models; a free-form id can be typed), arbitrary (custom) session tree entries and Pi's separate
+  usage entries (ARES keeps usage in `<session>.usage.jsonl`).
 - Everything else is ARES's own: agents and delegation (`agents.json`, legacy `roles.json`), tasks and projects, the knowledge
   store, self-update/evolution branches, binary self-update from GitHub releases (`ares update`),
   integrations, the web UI, Go SDK setup/rebuild readiness, trial builds.
@@ -254,15 +269,25 @@ English).
   escalates), `orchestrator` (simple), `build` (edits code and runs checks), `plan` (read-only planner),
   subagents `worker`/`reviewer`/`worker-very-smart`; agents and their model/thinking are configured in
   `agents.json` (legacy `roles.json` supported).
-- **LLM providers**: OpenAI-compatible API and Anthropic Messages API; presets (DeepSeek, OpenAI,
-  Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama, LM Studio, custom) and custom
-  providers/models from `models.json`; thinking levels `minimal|low|medium|high|xhigh|max`; scoped model
-  lists via `ARES_SCOPED_MODELS`/`--models`; the API key is optional.
+- **LLM providers**: OpenAI-compatible API and Anthropic Messages API; built-in presets — original ones
+  (DeepSeek, OpenAI, Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama,
+  LM Studio, custom) and an expanded static catalog from models.dev/Pi (Cerebras, Together, Fireworks,
+  Hugging Face, NVIDIA, Baseten, DeepInfra, SiliconFlow, Alibaba/Qwen DashScope, Z.AI/Zhipu, Moonshot/Kimi,
+  MiniMax, StepFun, Chutes, Requesty, Vercel AI Gateway and more); custom providers/models and fine-tuning
+  via `models.json` (`headers`, `keyEnvs`, `maxTokensField`, `maxTokens`, `reasoning:false`/
+  `noReasoningEffort`, `thinkingLevelMap`, `cost`, `disableReasoningEffort`, `bearerAuth`, `promptCaching`);
+  standard provider env keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`,
+  `GEMINI_API_KEY`/`GOOGLE_API_KEY`, ...); thinking levels `minimal|low|medium|high|xhigh|max`;
+  `max_tokens`/`max_completion_tokens` for OpenAI-compatible providers (default 16384, clamped by the model
+  output limit, explicit `ARES_MAX_TOKENS` wins); Anthropic prompt caching (`cache_control` on system/last
+  tool/last suitable block of the last message); local request cost estimate (`CostUSD`) from the catalog/
+  `models.json` model `cost` when the provider does not return `usage.cost`; scoped model lists via
+  `ARES_SCOPED_MODELS`/`--models`; the API key is optional.
 - **Named provider API keys**: several keys per provider with one active key, stored in the SQLite
   `ares.db` (`provider_keys`) encrypted and machine-bound (DPAPI machine scope on Windows, AES-256-GCM keyed
   by the machine id elsewhere); precedence — `AI_API_KEY`/`ARES_API_KEY` env > active stored key of the
-  endpoint bucket (matched preset or `custom`) > `KeyEnv` (`OPENCODE_API_KEY`, matched presets only); an
-  explicit env key also wins over role overrides; the legacy `AI_API_KEY` row is migrated automatically;
+  endpoint bucket (matched preset or `custom`) > `KeyEnv`/`KeyEnvs` (`OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`,
+  `GEMINI_API_KEY`/`GOOGLE_API_KEY`, ...; matched presets only); an explicit env key also wins over role overrides; the legacy `AI_API_KEY` row is migrated automatically;
   managed in `/settings` →
   "API keys", the connect wizard, `ares setup` and the web API.
 - **OpenCode Go**: OpenCode Go subscription (preset `opencode-go`, key from `OPENCODE_API_KEY` as a runtime
@@ -367,7 +392,7 @@ Details: [CLI and RPC](docs/en/cli-rpc.md) · [TUI](docs/en/tui.md) · [Web](doc
 
 ### Key environment variables
 `AI_API_KEY` (or `ARES_API_KEY`; optional explicit override of stored keys), `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL`
-(`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT`
+(`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192 for Anthropic; explicit answer limit for OpenAI-compatible too — 16384 by default clamped by the model output limit), `ARES_REASONING_EFFORT`
 (`minimal|low|medium|high|xhigh|max`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (transient retries, 2; `0`
 disables), `ARES_CONTEXT_WINDOW` (explicit context window; priority: provider `GET <base>/models` window >
 explicit > model window from the catalog (built-in presets + the `context` field in `models.json`) >
@@ -379,7 +404,7 @@ auto-detection; default on), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_
 (TUI opens the given session id on start), `ARES_TOOL_EXECUTION`
 (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE` (`one-at-a-time`|`all`),
 `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`, `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`,
-`ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `OPENCODE_API_KEY` (OpenCode Go key — runtime fallback for the `opencode-go` preset, not saved to the DB),
+`ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, standard provider env keys (`OPENCODE_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `GEMINI_API_KEY`/`GOOGLE_API_KEY`, ... — runtime fallback via the matched preset `KeyEnv`/`KeyEnvs`, not saved to the DB),
 `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the
 offered model lists), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI startup update check),
 `ARES_STATUS_CONTEXT` (`0`/`false`/`off`/`no` hides the context usage line above the fullscreen TUI footer;

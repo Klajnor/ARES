@@ -351,6 +351,36 @@ func TestLoadConfigContextWindowExplicit(t *testing.T) {
 	}
 }
 
+// TestLoadConfigMaxTokensExplicit: явный ARES_MAX_TOKENS (валидное положительное число)
+// выставляет MaxTokensExplicit; пусто/невалидное — false (дефолт 8192).
+func TestLoadConfigMaxTokensExplicit(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw      string
+		set      bool
+		want     int
+		explicit bool
+	}{
+		{"", false, 8192, false},
+		{"   ", true, 8192, false},
+		{"0", true, 8192, false},
+		{"-5", true, 8192, false},
+		{"abc", true, 8192, false},
+		{" 16384 ", true, 16384, true},
+		{"100000", true, 100000, true},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.set {
+			env["ARES_MAX_TOKENS"] = tc.raw
+		}
+		cfg := LoadConfig(env, dir)
+		if cfg.MaxTokens != tc.want || cfg.MaxTokensExplicit != tc.explicit {
+			t.Errorf("ARES_MAX_TOKENS=%q: maxTokens=%d explicit=%v, want %d/%v", tc.raw, cfg.MaxTokens, cfg.MaxTokensExplicit, tc.want, tc.explicit)
+		}
+	}
+}
+
 func TestLoadConfigMaxStepsZeroUnlimited(t *testing.T) {
 	cases := []struct {
 		name string

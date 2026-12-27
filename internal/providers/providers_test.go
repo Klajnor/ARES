@@ -10,7 +10,12 @@ import (
 )
 
 func TestPresetsOrderedUniqueAndComplete(t *testing.T) {
-	wantOrder := []string{"deepseek", "openai", "anthropic", "openrouter", "google", "groq", "mistral", "xai", "opencode-go", "ollama", "lmstudio", "custom"}
+	wantOrder := []string{
+		"deepseek", "openai", "anthropic", "openrouter", "google", "groq", "mistral", "xai", "opencode-go", "ollama", "lmstudio",
+		"cerebras", "together", "fireworks", "huggingface", "nvidia", "baseten", "deepinfra", "siliconflow", "siliconflow-cn",
+		"alibaba", "alibaba-cn", "zai", "zai-coding-plan", "zhipuai", "moonshotai", "moonshotai-cn", "kimi-code",
+		"minimax", "minimax-cn", "minimax-coding-plan", "stepfun", "chutes", "requesty", "vercel-gateway", "custom",
+	}
 	list := providers.Presets()
 	if len(list) != len(wantOrder) {
 		t.Fatalf("Presets() = %d, want %d", len(list), len(wantOrder))
@@ -208,7 +213,7 @@ func TestPresetContextWindows(t *testing.T) {
 			}
 		}
 	}
-	for _, id := range []string{"mistral", "xai", "opencode-go", "ollama", "lmstudio"} {
+	for _, id := range []string{"opencode-go", "ollama", "lmstudio"} {
 		p, ok := providers.Find(id)
 		if !ok {
 			t.Fatalf("Find(%q) = false", id)
@@ -216,6 +221,26 @@ func TestPresetContextWindows(t *testing.T) {
 		for _, m := range p.Models {
 			if m.Context != 0 {
 				t.Errorf("%s/%s Context = %d, want 0", id, m.ID, m.Context)
+			}
+		}
+	}
+	// Исходные модели mistral/xai сохраняют Context 0 (дополненные из каталога — со своими окнами).
+	origZero := map[string][]string{
+		"mistral": {"mistral-large-latest", "mistral-small-latest", "codestral-latest"},
+		"xai":     {"grok-3", "grok-3-mini", "grok-4"},
+	}
+	for id, mids := range origZero {
+		p, ok := providers.Find(id)
+		if !ok {
+			t.Fatalf("Find(%q) = false", id)
+		}
+		got := map[string]int{}
+		for _, m := range p.Models {
+			got[m.ID] = m.Context
+		}
+		for _, mid := range mids {
+			if got[mid] != 0 {
+				t.Errorf("%s/%s Context = %d, want 0", id, mid, got[mid])
 			}
 		}
 	}

@@ -12,14 +12,14 @@ import (
 )
 
 // clearProviderEnv убирает из окружения процесса ключи провайдеров (AI_API_KEY/ARES_API_KEY
-// и KeyEnv пресетов), чтобы тесты не зависели от машины.
+// и KeyEnv/KeyEnvs пресетов), чтобы тесты не зависели от машины.
 func clearProviderEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("AI_API_KEY", "")
 	t.Setenv("ARES_API_KEY", "")
 	for _, p := range providers.Presets() {
-		if p.KeyEnv != "" {
-			t.Setenv(p.KeyEnv, "")
+		for _, name := range p.KeyEnvList() {
+			t.Setenv(name, "")
 		}
 	}
 }
@@ -28,8 +28,8 @@ func TestAnyProviderConnected(t *testing.T) {
 	// Пресет с заданной переменной окружения (KeyEnv) может быть не один.
 	presetEnv := ""
 	for _, p := range providers.Presets() {
-		if p.KeyEnv != "" {
-			presetEnv = p.KeyEnv
+		if names := p.KeyEnvList(); len(names) > 0 {
+			presetEnv = names[0]
 			break
 		}
 	}
