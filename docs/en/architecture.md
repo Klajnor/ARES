@@ -897,6 +897,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     the main select and `drain()` use `consumeKey`; the next key is requested only after the current one is
     handled, so the demand-driven decoder has no read in flight while a key is processed (this is what lets
     the external editor own stdin); Ctrl+G → `openExternalEditor()` (test hook `externalEditor`);
+    mouse: `handleKey` intercepts `KeyMouse` before dialogs/editor and calls `handleMouse`; with a dialog
+    open, `handleDialogMouse` ignores clicks outside `dlgRect` (the dialog rectangle saved by
+    `overlayDialog`/`layoutDialog`), treats right press as Esc (`handleDialogKey`), and delegates to an
+    optional `mouseDialog` interface (`HandleMouse(k, relCol, relRow, w, h) bool`) implemented by
+    select/confirm/info/input/tree dialogs; dialogs that can finish from a click (repeat click on the
+    selected row, confirm button) return a pending `DialogResult` via `takeMouseResult` (`mouseResultDialog`)
+    and `finishDialog` closes them; release events are ignored (no drag); on the main screen wheel scrolls
+    the transcript by 3 lines (`scrollBy`), right press behaves as Esc (`handleKey(KeyEsc)`), left click is
+    a no-op;
     `submit()` handles shell mode before the busy
     check and command parsing: a trimmed text starting with `\!` strips the backslash and continues as a
     normal message, `!` calls `submitShell`: when `a.running` it sets `tui.fs.busy` and keeps the editor
@@ -1314,6 +1323,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`CSI 27;mod;code~`, e.g. `27;2;13~` Shift+Enter), CSI Z (`ESC[Z`) → `KeyTab` with `Shift: true`, also
   kitty `9;2u` and xterm modifyOtherKeys `27;2;9~` — plain Tab stays `KeyTab` without Shift; bracketed
   paste; Enter arrives as CR, LF is Ctrl+J).
+  SGR mouse (normal tracking `?1000h` + SGR format `?1006h`): `CSI < b ; x ; y M` (press) / `m` (release)
+  → `KeyMouse` with `MouseButton` (`MouseLeft` 0, `MouseMiddle` 1, `MouseRight` 2, `MouseWheelUp` 64,
+  `MouseWheelDown` 65), 1-based `MouseCol`/`MouseRow`, `MouseRelease`, and Shift/Alt/Ctrl from button bits
+  4/8/16; motion (bit 32), malformed/truncated sequences, `CSI M` without `<` → `KeyOther`, so ordinary
+  `M`/`m` runes and other CSI sequences are unaffected. The mouse sequences are enabled in the fullscreen
+  TUI `Terminal.Enter()` (`?1000h?1006h`, disabled in `Leave()` with `?1006l?1000l`) unless `ARES_MOUSE`
+  is off (`Config.Mouse`; `ParseBoolDefaultOn`), in which case the terminal keeps native text selection.
   Functional key codes from kitty `CSI u` and xterm modifyOtherKeys go through `keyFromCode(code)`:
   `13` and `KP_ENTER` `57414` → Enter (modifiers preserved, so numpad Ctrl+Enter toggles queue/steer like
   Ctrl+Enter); KP navigation `57417`–`57424`/`57426` → Left/Right/Up/Down/PgUp/PgDn/Home/End/Delete
@@ -2225,7 +2241,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     popup / cancel turn ·
     PgUp/PgDn scroll · Home/End, Left/Right/Up/Down (history when the cursor is on the first/last row and no
     popup is open), Ctrl+A/Ctrl+E start/end of text, Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete
-    word · Ctrl+L full redraw · Ctrl+C cancel the turn, else clear non-empty input, else confirm the exit ·
+    word · mouse (fullscreen, `ARES_MOUSE` default on): wheel scrolls the transcript by 3 lines, right
+    press = Esc, left click is a no-op on the main screen; in dialogs wheel moves the selection (select,
+    tree) or scrolls (info), left click selects/activates a row (select, tree: repeat click on the selected
+    row = Enter), activates a confirm button, places the input-dialog cursor by column, right press = Esc
+    in any dialog · Ctrl+L full redraw · Ctrl+C cancel the turn, else clear non-empty input, else confirm the exit ·
     Ctrl+D exit (also from an open dialog: the dialog is closed without applying its result).
     `@`-token popup (`suggestFiles`): typing/updating text recomputes it for the cursor position; Up/Down move
     the selection, Enter/Tab apply `@<path> ` (Enter with an open popup does not send the turn; the whole

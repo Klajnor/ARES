@@ -5,6 +5,52 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — мышь в полноэкранном TUI (как в Far Manager)
+## 2026-12-27 — mouse support in the fullscreen TUI (Far Manager style)
+
+### Русский
+- **Мышь** (`internal/term/keys.go`, `internal/config/config.go`, `internal/interfaces/tui/terminal.go`,
+  `app.go`, `dialog.go`, `input.go`, `treedlg.go`, i18n не требуется): декодер разбирает SGR-мышь
+  `CSI < b ; x ; y M/m` → `KeyMouse` (`MouseButton`: левая/средняя/правая, колесо вверх/вниз; 1-based
+  `MouseCol`/`MouseRow`; `MouseRelease`; Shift/Alt/Ctrl из битов 4/8/16); motion (бит 32), битые и
+  обрезанные последовательности → `KeyOther`, обычные `M`/`m` и соседние CSI/paste не ломаются.
+  Полноэкранный TUI включает normal tracking + SGR (`?1000h?1006h`) в `Enter()` и выключает
+  (`?1006l?1000l`) в `Leave()`, если не задано `ARES_MOUSE=0`/`false`/`off`/`no` (`Config.Mouse`,
+  по умолчанию включено; при выключенном терминал сохраняет нативное выделение). Мышь перехватывается
+  в `handleKey` до диалогов/редактора и не попадает в текст, фильтр или поиск.
+  Основной экран: колесо прокручивает транскрипт по 3 строки (clamp), ПКМ = `Esc` (отмена хода/сброс
+  подсказок), левая кнопка — no-op. Диалоги (клик вне прямоугольника диалога игнорируется): в списках
+  выбора и дереве `/tree` колесо двигает выделение по строке, левый клик выделяет строку, повторный
+  клик по выделенной — активирует (как `Enter`); в подтверждении «Да/Нет» клик по кнопке активирует её;
+  info-диалоги прокручиваются колесом по 3 строки; в диалоге ввода клик по строке ставит курсор по
+  колонке (с учётом широких рун и маски); ПКМ в любом диалоге = `Esc`. Отпускание кнопок игнорируется
+  (drag не поддержан). Настройка `ARES_MOUSE` описана в `docs/*/config.md`, `docs/*/tui.md`, `readme.md`,
+  `.env.example`. Тесты: `internal/term/keys_test.go` (SGR press/release/колесо/кнопки/модификаторы/
+  motion/битые/соседние), `internal/config/config_test.go` (`ARES_MOUSE`), TUI `mouse_test.go`.
+
+### English
+- **Mouse** (`internal/term/keys.go`, `internal/config/config.go`, `internal/interfaces/tui/terminal.go`,
+  `app.go`, `dialog.go`, `input.go`, `treedlg.go`, no i18n needed): the decoder parses SGR mouse
+  `CSI < b ; x ; y M/m` → `KeyMouse` (`MouseButton`: left/middle/right, wheel up/down; 1-based
+  `MouseCol`/`MouseRow`; `MouseRelease`; Shift/Alt/Ctrl from bits 4/8/16); motion (bit 32), malformed and
+  truncated sequences → `KeyOther`; plain `M`/`m` runes and neighboring CSI/paste are unaffected.
+  The fullscreen TUI enables normal tracking + SGR (`?1000h?1006h`) in `Enter()` and disables it
+  (`?1006l?1000l`) in `Leave()` unless `ARES_MOUSE=0`/`false`/`off`/`no` (`Config.Mouse`, default on;
+  when off the terminal keeps native text selection). Mouse events are intercepted in `handleKey` before
+  dialogs/editor and never leak into text, filter or search.
+  Main screen: wheel scrolls the transcript by 3 lines (clamped), right button = `Esc` (cancel the turn /
+  dismiss popups), left button is a no-op. Dialogs (clicks outside the dialog rectangle are ignored): in
+  select lists and the `/tree` dialog the wheel moves the selection by one row, left click selects a row,
+  a repeated click on the selected row activates it (like `Enter`); in Yes/No confirmation a click on a
+  button activates that button; info dialogs scroll by 3 lines on wheel; in the input dialog a click on
+  the input row places the cursor by column (wide runes and masking included); right button in any dialog
+  = `Esc`. Button releases are ignored (no drag). `ARES_MOUSE` is documented in `docs/*/config.md`,
+  `docs/*/tui.md`, `readme.md`, `.env.example`. Tests: `internal/term/keys_test.go` (SGR
+  press/release/wheel/buttons/modifiers/motion/malformed/neighbors), `internal/config/config_test.go`
+  (`ARES_MOUSE`), TUI `mouse_test.go`.
+
+---
+
 ## 2026-12-27 — читаемое дерево сессии `/tree`: ветвление, роли, поиск, фильтры, свёртка веток
 ## 2026-12-27 — readable session tree `/tree`: branching, roles, search, filters, branch folding
 

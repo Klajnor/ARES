@@ -150,6 +150,34 @@ func TestLoadConfigStatusContext(t *testing.T) {
 	}
 }
 
+// TestLoadConfigMouse: ARES_MOUSE — 0/false/off/no выключают мышь в TUI,
+// пусто/прочее/on — включают (по умолчанию on).
+func TestLoadConfigMouse(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw  string
+		want bool
+	}{
+		{"", true},
+		{"on", true},
+		{"1", true},
+		{"0", false},
+		{"false", false},
+		{"off", false},
+		{"OFF", false},
+		{" no ", false},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.raw != "" {
+			env["ARES_MOUSE"] = tc.raw
+		}
+		if got := LoadConfig(env, dir).Mouse; got != tc.want {
+			t.Errorf("ARES_MOUSE=%q: Mouse = %v, ожидалось %v", tc.raw, got, tc.want)
+		}
+	}
+}
+
 func TestLoadConfigOverrides(t *testing.T) {
 	dir := t.TempDir()
 	env := map[string]string{

@@ -40,11 +40,22 @@ const (
 	KeyCtrlA
 	KeyCtrlE
 	KeyPaste
+	KeyMouse
 	KeyOther
 )
 
+// Кнопки SGR-мыши для Key.MouseButton (как в xterm: код кнопки SGR).
+const (
+	MouseLeft      = 0
+	MouseMiddle    = 1
+	MouseRight     = 2
+	MouseWheelUp   = 64
+	MouseWheelDown = 65
+)
+
 // Key — разобранное нажатие. Для Ctrl-клавиш Kind = KeyCtrlX, Ctrl = true
-// и Rune = строчная буква; для вставки текст лежит в Paste.
+// и Rune = строчная буква; для вставки текст лежит в Paste. Для мыши
+// (Kind = KeyMouse) заполнены MouseButton, MouseCol, MouseRow и MouseRelease.
 type Key struct {
 	Kind  KeyKind
 	Rune  rune
@@ -52,6 +63,13 @@ type Key struct {
 	Ctrl  bool
 	Shift bool
 	Paste string
+
+	// Мышь (SGR 1006): кнопка (MouseLeft/MouseRight/MouseWheelUp/…),
+	// координаты 1-based как прислал терминал, MouseRelease — событие отпускания.
+	MouseButton  int
+	MouseCol     int
+	MouseRow     int
+	MouseRelease bool
 }
 
 const (
@@ -368,6 +386,9 @@ func (d *Decoder) decodeSeq() Key {
 
 // dispatchSeq разбирает финальный байт последовательности и её параметры.
 func (d *Decoder) dispatchSeq(final byte, params string) Key {
+	if (final == 'M' || final == 'm') && strings.HasPrefix(params, "<") {
+		return parseSGRMouse(final, params[1:])
+	}
 	ps := parseParams(params)
 	switch final {
 	case 'A', 'B', 'C', 'D', 'H', 'F':
@@ -405,6 +426,42 @@ func (d *Decoder) dispatchSeq(final byte, params string) Key {
 		return csiKeyCode(ps)
 	}
 	return Key{Kind: KeyOther}
+}
+
+// parseSGRMouse разбирает SGR-мышь (ESC [ < b ; x ; y M/m): кнопка и
+// модификаторы в b (4 Shift, 8 Alt, 16 Ctrl, 32 motion, 64 wheel), x/y —
+// 1-based колонка/строка. Motion-события и некорректные параметры → KeyOther.
+func parseSGRMouse(final byte, params string) Key {
+	parts := strings.Split(params, ";")
+	if len(parts) < 3 {
+		return Key{Kind: KeyOther}
+	}
+	var vals [3]int
+	for i := 0; i < 3; i++ {
+		n, err := strconv.Atoi(parts[i])
+		if err != nil {
+			return Key{Kind: KeyOther}
+		}
+		vals[i] = n
+	}
+	b, x, y := vals[0], vals[1], vals[2]
+	if b < 0 || x < 1 || y < 1 || b&32 != 0 {
+		return Key{Kind: KeyOther}
+	}
+	button := b & 3
+	if b&64 != 0 {
+		button += 64
+	}
+	return Key{
+		Kind:         KeyMouse,
+		Alt:          b&8 != 0,
+		Ctrl:         b&16 != 0,
+		Shift:        b&4 != 0,
+		MouseButton:  button,
+		MouseCol:     x,
+		MouseRow:     y,
+		MouseRelease: final == 'm',
+	}
 }
 
 // seqCursorKind — стрелки и Home/End по финальному байту.

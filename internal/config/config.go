@@ -143,6 +143,8 @@ type Config struct {
 	ScopedModels []string
 	// StatusContext — показывать строку занятого контекста в футере TUI (ARES_STATUS_CONTEXT, default on).
 	StatusContext bool
+	// Mouse — репортинг мыши в полноэкранном TUI (ARES_MOUSE, default on; 0/false/off/no — выкл).
+	Mouse bool
 	// SettingsDir — каталог настроек пользователя (обычно ~/.ares): ares.db, data, roles.json.
 	SettingsDir string
 	Roles       map[RoleName]RoleModelConfig
@@ -322,6 +324,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		FollowUpMode:      NormalizeQueuePollMode(env["ARES_FOLLOWUP_MODE"]),
 		ScopedModels:      ParseScopedModels(env["ARES_SCOPED_MODELS"]),
 		StatusContext:     ParseBoolDefaultOn(env["ARES_STATUS_CONTEXT"]),
+		Mouse:             ParseBoolDefaultOn(env["ARES_MOUSE"]),
 		SettingsDir:       base,
 		Roles:             roles,
 	}

@@ -22,6 +22,8 @@ type Terminal interface {
 	Size() (int, int)
 	// Enter переводит терминал в полноэкранный режим (raw, alt-screen, bracketed paste).
 	Enter() error
+	// SetMouse включает/выключает репортинг мыши в терминале (учитывается при Enter).
+	SetMouse(on bool)
 	// Leave возвращает терминал в исходное состояние; идемпотентна и безопасна при ошибках.
 	Leave()
 }
@@ -39,8 +41,12 @@ const (
 	seqKeyProtoOff   = "\x1b[<u"
 	seqModifyKeysOn  = "\x1b[>4;1m"
 	seqModifyKeysOff = "\x1b[>4;0m"
-	defaultTermW     = 80
-	defaultTermH     = 24
+	// Мышь: normal tracking + SGR-формат (координаты и кнопки в CSI < … M/m).
+	// Терминалы без поддержки молча игнорируют эти последовательности.
+	seqMouseOn   = "\x1b[?1000h\x1b[?1006h"
+	seqMouseOff  = "\x1b[?1006l\x1b[?1000l"
+	defaultTermW = 80
+	defaultTermH = 24
 )
 
 // realTerminal — настоящий терминал: raw-режим через internal/term,
@@ -52,6 +58,7 @@ type realTerminal struct {
 	mu       sync.Mutex
 	entered  bool
 	left     bool
+	mouse    bool // включать репортинг мыши в Enter (ARES_MOUSE)
 	inState  *term.State
 	outState *term.State
 	restore  func()
@@ -59,7 +66,14 @@ type realTerminal struct {
 
 // newRealTerminal создаёт терминал на стандартных потоках процесса.
 func newRealTerminal() *realTerminal {
-	return &realTerminal{in: os.Stdin, out: os.Stdout}
+	return &realTerminal{in: os.Stdin, out: os.Stdout, mouse: true}
+}
+
+// SetMouse включает/выключает репортинг мыши (учитывается при следующем Enter).
+func (t *realTerminal) SetMouse(on bool) {
+	t.mu.Lock()
+	t.mouse = on
+	t.mu.Unlock()
 }
 
 // In — поток ввода терминала.
@@ -96,7 +110,11 @@ func (t *realTerminal) Enter() error {
 		// Windows: кодовая страница UTF-8 на время работы полноэкранного режима.
 		t.restore = enableUTF8Console()
 	}
-	if _, err := io.WriteString(t.out, seqAltScreenOn+seqCursorHide+seqBracketedOn+seqKeyProtoOn+seqModifyKeysOn); err != nil {
+	seq := seqAltScreenOn + seqCursorHide + seqBracketedOn + seqKeyProtoOn + seqModifyKeysOn
+	if t.mouse {
+		seq += seqMouseOn
+	}
+	if _, err := io.WriteString(t.out, seq); err != nil {
 		t.restoreModes()
 		return err
 	}
@@ -142,7 +160,11 @@ func (t *realTerminal) Leave() {
 	t.left = true
 	if t.out != nil {
 		// Ошибка записи (поток уже закрыт) не мешает восстановлению режимов.
-		_, _ = io.WriteString(t.out, seqCursorShow+seqBracketedOff+seqModifyKeysOff+seqKeyProtoOff+seqAltScreenOff)
+		seq := ""
+		if t.mouse {
+			seq = seqMouseOff
+		}
+		_, _ = io.WriteString(t.out, seq+seqCursorShow+seqBracketedOff+seqModifyKeysOff+seqKeyProtoOff+seqAltScreenOff)
 	}
 	t.restoreModes()
 	t.entered = false
@@ -179,12 +201,16 @@ type memTerminal struct {
 
 	entered bool
 	left    bool
+	mouse   bool
 }
 
 // newMemTerminal создаёт тестовый терминал с заданным вводом и размером.
 func newMemTerminal(input string, w, h int) *memTerminal {
-	return &memTerminal{in: strings.NewReader(input), w: w, h: h}
+	return &memTerminal{in: strings.NewReader(input), w: w, h: h, mouse: true}
 }
+
+// SetMouse включает/выключает репортинг мыши.
+func (t *memTerminal) SetMouse(on bool) { t.mouse = on }
 
 // In — скриптованный ввод.
 func (t *memTerminal) In() io.Reader { return t.in }
@@ -198,12 +224,20 @@ func (t *memTerminal) Size() (int, int) { return t.w, t.h }
 // Enter выставляет флаг входа в полноэкранный режим и «включает» alt-screen.
 func (t *memTerminal) Enter() error {
 	t.entered = true
-	_, _ = io.WriteString(&t.out, seqAltScreenOn+seqCursorHide+seqBracketedOn)
+	seq := seqAltScreenOn + seqCursorHide + seqBracketedOn
+	if t.mouse {
+		seq += seqMouseOn
+	}
+	_, _ = io.WriteString(&t.out, seq)
 	return nil
 }
 
 // Leave выставляет флаг выхода и «выключает» alt-screen.
 func (t *memTerminal) Leave() {
 	t.left = true
-	_, _ = io.WriteString(&t.out, seqCursorShow+seqBracketedOff+seqAltScreenOff)
+	seq := ""
+	if t.mouse {
+		seq = seqMouseOff
+	}
+	_, _ = io.WriteString(&t.out, seq+seqCursorShow+seqBracketedOff+seqAltScreenOff)
 }

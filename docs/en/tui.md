@@ -445,6 +445,25 @@ and tests keep the line-based mode.
   OSC) are dropped and control characters become spaces; editor paste is cleaned the same way, so foreign
   output can neither clear the screen nor move the cursor.
 
+### Mouse
+- **Enabling**: fullscreen TUI only; entering fullscreen turns on terminal mouse reporting (normal
+  tracking + SGR format) and leaving turns it off (even on errors). Disabled with
+  `ARES_MOUSE=0`/`false`/`off`/`no`: the sequences are not sent, so the terminal keeps its native text
+  selection. Line mode and non-TTY input do not use the mouse.
+- **Main screen** (no dialog open): wheel up/down scrolls the transcript by 3 lines (clamped, does not
+  disturb a running turn or input); right button acts as `Esc` (cancel the active turn, dismiss popups;
+  two quick clicks act as a double `Esc`, i.e. `/tree`); left button is a no-op. Button releases are
+  ignored (no dragging).
+- **Dialogs**: clicks outside the dialog rectangle are ignored; right button in any dialog acts as `Esc`
+  (close/cancel; in the tree dialog clear the search first, then close; from the Ctrl+E input dialog it
+  returns to the list). Lists (`selectDialog`) and the tree (`/tree`): wheel moves the selection up/down
+  by one row (clamped, no wrap); left click on a row selects it, a repeated click on the already selected
+  row activates it (like `Enter`). Yes/No confirmation: left click on a button activates that button.
+  Info dialogs (`/help`, `/detail`, notes): wheel scrolls by 3 lines. Input dialog: left click on the
+  input row places the cursor by column (wide runes and masking taken into account).
+- **Native text selection**: while the mouse is enabled the terminal sends drags to ARES. To select text
+  the native way hold `Shift` while dragging (in most terminals) or start with `ARES_MOUSE=0`.
+
 ### Session tree (`/tree`)
 - **Storage**: session JSONL is a tree of entries (`message`/`compaction`/`branch_summary`/`model_change`/
   `thinking_level_change`/`session_info`) with

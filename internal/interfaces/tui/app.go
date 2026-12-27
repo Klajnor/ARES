@@ -97,6 +97,7 @@ type fsApp struct {
 
 	dlg     Dialog             // открытый модальный диалог (nil — обычный режим)
 	dlgDone func(DialogResult) // обработчик результата закрытого диалога
+	dlgRect dialogRect         // прямоугольник диалога на экране (для мыши)
 
 	// Кэш размера терминала: на Unix term.Size — это fork+exec stty, а кадр
 	// рисуется на каждое нажатие и на каждый тик спиннера (см. sizePollInterval).
@@ -205,6 +206,9 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	a.scr = NewScreen(w, h)
 	a.updateReplace = opts.UpdateReplace
 	a.pendingUpdate, a.updateRepo = checkStartupUpdate(rt, env, 2*time.Second)
+	if rt != nil {
+		t.SetMouse(rt.Config.Mouse)
+	}
 	if err := t.Enter(); err != nil {
 		fmt.Fprintf(errOut, "%s\n", a.tr("tui.error", security.Redact(err.Error())))
 		return 1
@@ -454,9 +458,9 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
-// overlayDialog рисует открытый диалог поверх кадра: по центру, максимум ~85%
-// высоты терминала; остальная часть кадра остаётся видимой.
-func (a *fsApp) overlayDialog(frame []string, w, h int) []string {
+// layoutDialog задаёт диалогу предел высоты, рендерит его для терминала w×h и
+// вычисляет прямоугольник диалога на экране (центрирование как в overlayDialog).
+func (a *fsApp) layoutDialog(w, h int) ([]string, dialogRect) {
 	maxRows := overlayMaxRows(h)
 	if rs, ok := a.dlg.(interface{ SetMaxRows(int) }); ok {
 		rs.SetMaxRows(maxRows)
@@ -465,6 +469,43 @@ func (a *fsApp) overlayDialog(frame []string, w, h int) []string {
 	if len(lines) > maxRows {
 		lines = lines[:maxRows]
 	}
+	rect := dialogRect{}
+	if len(lines) > 0 {
+		dw := 0
+		for _, ln := range lines {
+			if lw := StringWidth(ln); lw > dw {
+				dw = lw
+			}
+		}
+		rect.w = dw
+		rect.x = (w - dw) / 2
+		if rect.x < 0 {
+			rect.x = 0
+		}
+		rect.y = (h - len(lines)) / 2
+		if rect.y < 0 {
+			rect.y = 0
+		}
+		rect.h = len(lines)
+		if rect.y+rect.h > h {
+			rect.h = h - rect.y
+		}
+		rect.valid = rect.h > 0
+	}
+	return lines, rect
+}
+
+// dialogRect — прямоугольник диалога на экране в координатах 0-based.
+type dialogRect struct {
+	x, y, w, h int
+	valid      bool
+}
+
+// overlayDialog рисует открытый диалог поверх кадра: по центру, максимум ~85%
+// высоты терминала; остальная часть кадра остаётся видимой.
+func (a *fsApp) overlayDialog(frame []string, w, h int) []string {
+	lines, rect := a.layoutDialog(w, h)
+	a.dlgRect = rect
 	return overlayDialog(frame, lines, w, h, a.th)
 }
 
@@ -645,6 +686,7 @@ func (a *fsApp) invalidateFrom(idx int) {
 func (a *fsApp) openDialog(d Dialog, done func(DialogResult)) {
 	a.dlg = d
 	a.dlgDone = done
+	a.dlgRect = dialogRect{}
 	a.sg.Reset()
 }
 
@@ -670,6 +712,7 @@ func (a *fsApp) handleDialogKey(k term.Key) {
 	if k.Kind == term.KeyCtrlD {
 		a.dlg = nil
 		a.dlgDone = nil
+		a.dlgRect = dialogRect{}
 		a.quit = true
 		return
 	}
@@ -680,11 +723,89 @@ func (a *fsApp) handleDialogKey(k term.Key) {
 	if !res.Closed {
 		return
 	}
+	a.finishDialog(res)
+}
+
+// finishDialog закрывает открытый диалог с результатом res и вызывает его done.
+func (a *fsApp) finishDialog(res DialogResult) {
 	done := a.dlgDone
 	a.dlg = nil
 	a.dlgDone = nil
+	a.dlgRect = dialogRect{}
 	if done != nil {
 		done(res)
+	}
+}
+
+// mouseDialog — опциональная поддержка мыши диалогом: relCol/relRow — позиция
+// курсора внутри прямоугольника диалога (0-based), w/h — размеры прямоугольника.
+// Результат (закрытие/выбор) диалог отдаёт через takeMouseResult.
+type mouseDialog interface {
+	HandleMouse(k term.Key, relCol, relRow, w, h int) bool
+}
+
+// mouseResultDialog — диалог, у которого мышь может завершить диалог
+// (повторный клик по выбранной строке, клик по кнопке confirm).
+type mouseResultDialog interface {
+	takeMouseResult() *DialogResult
+}
+
+// handleMouse обрабатывает событие мыши: при открытом диалоге — диалогу (внутри
+// его прямоугольника), иначе — основному экрану. В обычные клавиши мышь не
+// попадает (не пишется в редактор/фильтр/поиск).
+func (a *fsApp) handleMouse(k term.Key) {
+	if a.dlg != nil {
+		a.handleDialogMouse(k)
+		return
+	}
+	a.handleMainMouse(k)
+}
+
+// handleMainMouse — мышь на основном экране: колесо прокручивает транскрипт
+// (по 3 строки), правая кнопка работает как Esc, левая — no-op; отпускание
+// кнопок игнорируется (drag не поддержан).
+func (a *fsApp) handleMainMouse(k term.Key) {
+	if k.MouseRelease {
+		return
+	}
+	switch k.MouseButton {
+	case term.MouseWheelUp:
+		a.scrollBy(3)
+	case term.MouseWheelDown:
+		a.scrollBy(-3)
+	case term.MouseRight:
+		a.handleKey(term.Key{Kind: term.KeyEsc})
+	}
+}
+
+// handleDialogMouse — мышь в открытом диалоге. Клик вне прямоугольника диалога
+// игнорируется; ПКМ (press) в любом диалоге работает как Esc; остальное
+// отдаётся диалогу, если он поддерживает мышь.
+func (a *fsApp) handleDialogMouse(k term.Key) {
+	if k.MouseRelease {
+		return
+	}
+	if k.MouseButton == term.MouseRight {
+		a.handleDialogKey(term.Key{Kind: term.KeyEsc})
+		return
+	}
+	rect := a.dlgRect
+	if !rect.valid {
+		w, h := a.termSize()
+		_, rect = a.layoutDialog(w, h)
+		a.dlgRect = rect
+	}
+	col, row := k.MouseCol-1, k.MouseRow-1
+	if !rect.valid || col < rect.x || col >= rect.x+rect.w || row < rect.y || row >= rect.y+rect.h {
+		return
+	}
+	if md, ok := a.dlg.(mouseDialog); ok {
+		md.HandleMouse(k, col-rect.x, row-rect.y, rect.w, rect.h)
+	}
+	if mr, ok := a.dlg.(mouseResultDialog); ok {
+		if res := mr.takeMouseResult(); res != nil {
+			a.finishDialog(*res)
+		}
 	}
 }
 
@@ -702,6 +823,10 @@ func (a *fsApp) handleKeyMsg(km keyMsg) {
 
 // handleKey распределяет нажатие между диалогом, попапом, редактором и приложением.
 func (a *fsApp) handleKey(k term.Key) {
+	if k.Kind == term.KeyMouse {
+		a.handleMouse(k)
+		return
+	}
 	if a.dlg != nil {
 		a.handleDialogKey(k)
 		return
