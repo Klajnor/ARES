@@ -91,7 +91,9 @@
   поиск. После каждого хода печатается строка-итог usage (токены с кэшем, время LLM, время инструментов,
   цена если есть, модели).
 - **Веб-интерфейс**: локальный SPA-чат с SSE, поиск/переименование/удаление сессий, панель настроек
-  провайдера/модели/размышлений, Knowledge/Projects.
+  провайдера/модели/размышлений, Knowledge/Projects; защита от DNS rebinding (`Host` только loopback на
+  loopback-бинде) и CSRF (`Origin` same-origin), на не-loopback бинде API закрыт Bearer-токеном
+  (`ARES_WEB_TOKEN` или автосгенерированный, URL с `?token=`), статика открыта.
 - **CLI и RPC**: `run` (в т.ч. `--continue`, `--fork`, `--name`, `--no-session`, `--mode json`),
   JSONL-протокол `rpc` (prompt/abort/state/messages/model/thinking/compact/clone/fork), `doctor`, `setup*`.
 - **Сессии**: JSONL-дерево записей, ветки и метки, `model_change`/`thinking_level_change`, сжатие
@@ -104,11 +106,14 @@
   ссылок, архив вместо удаления используемых сущностей), задачи, избранное, поиск сессий; жёсткие
   path-guards.
 - **Хранилище знаний, skills, шаблоны промптов**, контекстные файлы `AGENTS.md`.
-- **MCP**: stdio-клиент (`~/.ares/mcp.json`), инструменты `mcp_<server>_<tool>` для всех ролей; только tools
-  (без resources/prompts/sampling, HTTP/SSE и OAuth); ошибки конфигурации/серверов — предупреждения при старте.
-- **Самообновление**: ветки `evolution/<фича>`, `self_*`-инструменты, пробный запуск `self_trial`
-  (состояние помнит `session_id`, `accepted_at`, `reworked_at`; ядро `Accept`/`Rework`/`Cleanup` —
-  merge/push/пересборка `bin/ares(.exe)`, доработка и очистка на старте; плавный перезапуск нового
+- **MCP**: stdio-клиент (`~/.ares/mcp.json`), инструменты `mcp_<server>_<tool>` для всех ролей без явного
+  `tools` в `agents.json` (явный список — строгий allowlist с точными `mcp_*` и шаблонами `mcp_<prefix>*`);
+  только tools (без resources/prompts/sampling, HTTP/SSE и OAuth); ошибки конфигурации/серверов — предупреждения при старте.
+- **Самообновление**: ветки `evolution/<фича>`, `self_*`-инструменты (`self_push` не пушит `main`/`master` —
+  только `self_merge`), пробный запуск `self_trial`
+  (состояние помнит `session_id`, `accepted_at`, `reworked_at`; ядро `Accept`/`Rework`/`Cleanup` — merge
+  `--no-ff --no-commit`, проверки `go build/vet/test` до merge-коммита, откат при красных, пересборка
+  `bin/ares(.exe)` до push ветки и `main`, доработка и очистка на старте; плавный перезапуск нового
   процесса с сохранением сессии через `ARES_OPEN_SESSION`), TUI-поток пробной сборки (`/evolution`,
   предложение перезапуска в новую пробную сборку после хода, стартовый выбор Accept/Test/Rework в пробной
   версии), релизы `v0.0.0.N` через теги и GitHub Actions,
@@ -170,7 +175,7 @@ powershell -File scripts/release.ps1            # следующий тег ре
 автоопределение окна у провайдера; по умолчанию включено), `ARES_COMPACT_RESERVE` (16384),
 `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR`
 (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = без ограничения),
-`ARES_PORT` (5887), `ARES_HOST` (127.0.0.1), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`),
+`ARES_PORT` (5887), `ARES_HOST` (127.0.0.1), `ARES_WEB_TOKEN` (Bearer-токен веб-API; на loopback опционален, на не-loopback бинде при пустом значении генерируется случайный), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`),
 `ARES_OPEN_SESSION` (TUI открывает указанную сессию при старте), `ARES_TOOL_EXECUTION` (`parallel`|`sequential`),
 `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
 (`one-at-a-time`|`all`), `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`,
@@ -289,7 +294,9 @@ English).
   in select dialogs clears the filter and enters search mode. Each turn is followed by a one-line usage
   summary (tokens with cache, LLM time, tool time, cost when available, models).
 - **Web UI**: local SPA chat with SSE, session search/rename/delete, provider/model/thinking settings
-  panel, Knowledge/Projects panels.
+  panel, Knowledge/Projects panels; DNS rebinding guard (`Host` must be loopback on a loopback bind) and
+  CSRF guard (same-origin `Origin`); on a non-loopback bind the API requires a Bearer token
+  (`ARES_WEB_TOKEN` or an auto-generated one, URL with `?token=`), static assets stay open.
 - **CLI and RPC**: `run` (incl. `--continue`, `--fork`, `--name`, `--no-session`, `--mode json`), JSONL
   `rpc` protocol (prompt/abort/state/messages/model/thinking/compact/clone/fork), `doctor`, `setup*`.
 - **Sessions**: JSONL entry tree, branches and labels, `model_change`/`thinking_level_change`, context
@@ -301,11 +308,14 @@ English).
   project and named-workspace registries (managed in the TUI `/settings`: add, paths, rename updating links,
   archive instead of delete for used entities), tasks, favorites, session search; strict path guards.
 - **Knowledge store, skills, prompt templates**, workspace context files `AGENTS.md`.
-- **MCP**: stdio client (`~/.ares/mcp.json`), tools `mcp_<server>_<tool>` for all roles; tools only (no
-  resources/prompts/sampling, HTTP/SSE or OAuth); config/server errors are startup warnings.
-- **Self-update**: `evolution/<feature>` branches, `self_*` tools, `self_trial` (state records `session_id`,
-  `accepted_at`, `reworked_at`; core `Accept`/`Rework`/`Cleanup` merge/push/rebuild `bin/ares(.exe)`, rework
-  and startup cleanup; smooth restart of the new process keeping the session via `ARES_OPEN_SESSION`),
+- **MCP**: stdio client (`~/.ares/mcp.json`), tools `mcp_<server>_<tool>` for all roles without an explicit
+  `tools` in `agents.json` (an explicit list is a strict allowlist with exact `mcp_*` names and
+  `mcp_<prefix>*` patterns); tools only (no resources/prompts/sampling, HTTP/SSE or OAuth); config/server errors are startup warnings.
+- **Self-update**: `evolution/<feature>` branches, `self_*` tools (`self_push` refuses `main`/`master` — use
+  `self_merge`), `self_trial` (state records `session_id`,
+  `accepted_at`, `reworked_at`; core `Accept`/`Rework`/`Cleanup` merge `--no-ff --no-commit`, checks
+  `go build/vet/test` before the merge commit, rollback on red checks, rebuild `bin/ares(.exe)` before
+  pushing the branch and `main`, rework and startup cleanup; smooth restart of the new process keeping the session via `ARES_OPEN_SESSION`),
   TUI trial flow (`/evolution`, post-turn restart offer into a new trial build, trial startup choice
   Accept/Test/Rework), `v0.0.0.N` releases via tags and GitHub Actions, Go SDK/sources readiness check.
 - **Self-reconfiguration**: the `self_config` tool lets an agent change `agents.json` and global settings
@@ -365,7 +375,7 @@ explicit > model window from the catalog (built-in presets + the `context` field
 auto-detection; default on), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS`
 (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited), `ARES_PORT` (5887), `ARES_HOST`
-(127.0.0.1), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`), `ARES_OPEN_SESSION`
+(127.0.0.1), `ARES_WEB_TOKEN` (web API Bearer token; optional on loopback, a random one is generated when empty on a non-loopback bind), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`), `ARES_OPEN_SESSION`
 (TUI opens the given session id on start), `ARES_TOOL_EXECUTION`
 (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE` (`one-at-a-time`|`all`),
 `ARES_SRC_DIR` (`~/.ares/src`), `ARES_SRC_URL`, `ARES_GO_SDK_DIR`, `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`,

@@ -8,9 +8,12 @@ Agent loop, role configuration, delegation, tools, workspaces, context files, us
 Built-in agents (order): `orchestrator_smart` (default), `orchestrator`, `build`, `plan`, `worker`,
 `reviewer`, `worker-very-smart`; the agent set, tools, prompts, models, per-agent thinking and delegation are
 configured by `agents.json` (or legacy `roles.json`). Non-builtin tools — integration tools and MCP tools
-`mcp_<server>_<tool>` from `<settings dir>/mcp.json` (see [mcp.md](mcp.md)) — are available to all
-agents automatically; they can be listed explicitly in `tools` or covered by `"*"`; `delegate`
-is reserved. Explicit `mcp_<server>_<tool>` names are tolerated when the server is absent or
+`mcp_<server>_<tool>` from `<settings dir>/mcp.json` (see [mcp.md](mcp.md)) — are available automatically
+to roles without an explicit `tools` list in `agents.json` (built-ins, legacy `roles.json`) and with
+`"tools": ["*"]`; an explicit `tools` list in `agents.json` (without `"*"`) is a strict allowlist
+(`RoleConfig.ToolsStrict`): only listed built-ins plus exact `mcp_*` names from the list and prefix
+patterns `mcp_<prefix>*` are provided, integration/MCP tools are not added automatically. `delegate`
+is reserved. Explicit `mcp_*` names/patterns are tolerated when the server is absent or
 unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool names still fail validation.
 
 | agent | mode | tools | delegation | prompt purpose |
@@ -185,7 +188,11 @@ Default tool matrix:
   `subagent`|`all`; explicit `[]` means nobody; targets are validated.
 - `tools`: names of registered tools, validated after the tool list (including integrations) is built;
   unknown name → load error; `"*"` — all registered tools except `delegate`; `delegate` must not be listed
-  (controlled by `can_delegate`). Integration tools remain available to all agents.
+  (controlled by `can_delegate`). An explicit `tools` list in `agents.json` (without `"*"`) sets
+  `ToolsStrict`: a strict allowlist that does not add MCP/integration tools automatically (exact `mcp_*`
+  names and prefix patterns `mcp_<prefix>*` are supported; `mcp_*` names are tolerated by validation).
+  Without an explicit `tools` (built-in agents, legacy `roles.json`) integration and MCP tools remain
+  available to all roles as before; `"*"` keeps "all tools".
 - Runtime tool filter (`--tools <list>` of `ares run`/`rpc`/`tui`/`web`): an in-memory restriction of the
   primary role's tools applied after roles are loaded (and re-applied after `PersistSettings` reloads settings
   and roles). It sets `ToolsRestricted` on the primary role: `ToolsForRole` then returns EXACTLY the listed

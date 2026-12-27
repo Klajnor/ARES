@@ -44,8 +44,9 @@ is not).
   `length`/`max_tokens` finish with tool calls never executes tools: paired failed `role:"tool"` results
   (`Error: tool call not executed ...`), 3 in a row → error `agent.lengthToolLoop`; invalid Anthropic
   partial JSON stays raw (never substituted with `{}`).
-- No live model catalog or plugin system; plugins/extensions are deferred (not present). MCP stdio client
-  is supported via `<settingsDir>/mcp.json` (tools `mcp_<server>_<tool>` for all roles).
+- No live model catalog or plugins (deferred). MCP stdio via `<settingsDir>/mcp.json`: tools
+  `mcp_<server>_<tool>` all roles, except explicit `tools` in `agents.json` = strict allowlist (listed
+  builtins + exact `mcp_*` + `mcp_<prefix>*` only).
 
 ## Commands
 - Checks: `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .` (no network in tests).
@@ -74,8 +75,8 @@ is not).
   (worker → reviewer, up to 2 rounds → escalate to `worker-very-smart`, up to 2 rounds → otherwise report
   exact file/line, blocking finding and reason to the user). Round limits live in orchestrator prompts.
 - One feature = one evolution branch `evolution/<short-feature-name>` (no timestamp suffix; `self_branch
-  create` requires `name` and adds the `evolution/` prefix when missing). Direct commits to
-  `main`/`master` for evolution are forbidden and enforced in code (`self_commit`/`Manager.Commit` errors).
+  create` requires `name`, adds `evolution/` prefix). Direct commits to `main`/`master` and `self_push`
+  of `main`/`master` (explicit or current) are forbidden in code — use `self_merge` for main/master.
 - Loop: `self_branch` → `self_write` → `self_checks` → `self_commit`; never commit broken code (red checks
   → fix or `self_reset`).
 - Finalization only after explicit reviewer acceptance, green checks and explicit user consent/request:
@@ -90,13 +91,14 @@ is not).
 - Trial (`self_trial`, CLI `ares trial status|build|start|rollback`, `trial_ui.go`): `build`/`start` record
   `SessionID`; state fields `session_id`, `accepted_at`, `reworked_at`, phases
   `none|built|running|failed|rolled_back|accepted|reworked` (`trial.Format`). `trial.Accept`: idempotent
-  for `accepted`; needs `built`/`running`; empty/main/master branch → `no_branch`, git skipped, production
-  still rebuilt; else git repo + main/master + clean tree, `git checkout main`, push branch if remote,
-  `git merge --no-ff -m "merge: evolution branch <branch>" <branch>`, push main (failure keeps local
-  merge, note `local_merge_kept`); already merged → `already_merged` + re-push main (`pushed`/`no_remote`);
-  rebuilds `bin/ares(.exe)` via `bin/ares.new` + `--version` + `updater.ReplaceFile` (old untouched until
-  verified); errors `not_trial`/`not_git`/`no_main`/`dirty`/`git`/`build`/`replace`. `trial.Rework`: never
-  kills own PID, keeps session/branch, removes trial binary unless running from it or recorded PID alive
+  for `accepted`; needs `built`/`running`; `no_branch` (empty/main/master) → clean tree (if repo) +
+  `acceptChecks` (`go build/vet/test ./...`); else git repo + main/master + clean tree, `checkout main`,
+  `merge --no-ff --no-commit` → `acceptChecks` → `commit` (red/merge fail: abort/reset, back to original
+  branch, no push/build); already merged → `already_merged`; rebuild `bin/ares(.exe)` via `bin/ares.new` +
+  `--version` + `updater.ReplaceFile` (old intact until verified); then, with remote, push branch then main
+  (`push` failure keeps local merge; main failure notes `local_merge_kept`); errors include `checks`.
+  `trial.Rework`: never kills own PID, keeps session/branch, removes trial binary unless running from it or
+  recorded PID alive
   (`trial_kept`); `trial.Cleanup` at production TUI startup removes trial binary/state only for finished
   phases `accepted`/`reworked`/`rolled_back`/`failed`. Smooth restart (`internal/restart`
   `Request`/`Launch`): Windows child same console/stdio/dir/env, Unix `syscall.Exec`; TUI
@@ -104,7 +106,8 @@ is not).
   exit (error → `cli.error.restart`, exit 1). `ARES_OPEN_SESSION` opens that primary-capable session at
   TUI startup (`autoTitle=false`, no extra empty session; invalid/foreign/subagent ignored). Trial UI:
   `built`/`running` startup choice (fullscreen select / line `[1] accept [2] test [3] rework`, Esc/empty =
-  Test, deferred only by an open dialog): Accept → `trial.Accept` + restart into production; Test → hint;
+  Test, deferred only by an open dialog): Accept → background `trial.Accept` in fullscreen (`trialBusy`/
+  `pollTrialAccept`, UI live, turns blocked) + restart into production; Test → hint;
   Rework → `trial.Rework` + restart (state `session_id`, fallback current); errors stay, line prompt not
   reopened. A new trial build after a turn (`phase built`, `BuiltAt` after TUI start) offers restart into
   trial with the current session (fullscreen confirm, No/Esc remembered; line one-time notice).
@@ -116,7 +119,7 @@ is not).
   `evolution_setup` status; download missing pieces only after explicit user consent. The new root is
   picked up on the next agent turn (`AgentSystem.Run` upgrades a non-repo RootDir to the resolved repo
   root and resets cached prompt lines; an explicit repo root is never replaced); trial-UI hints and
-  update checks read `rt.RootDir` → new sources only after ARES restart. Details: evolution.md.
+  update checks read `rt.RootDir` → new sources only after ARES restart.
 - Details: [evolution user guide](docs/en/evolution.md) · [architecture](docs/en/architecture.md).
 
 ## Key decisions and invariants
@@ -149,7 +152,8 @@ is not).
   `primary` for new custom), `model` (`"preset/model#effort"` or `{preset, model, thinking}`; preset via
   `providers.Load` + `models.json`; explicit `thinking`/`provider`/`base_url` override — explicit
   `provider` without `base_url` clears the preset base URL, explicit `base_url` wins), `system`, `tools`
-  (`"*"` or list, `delegate` forbidden), `can_delegate`, `delegate_to`, `max_steps` (alias `steps`; `0` =
+  (`"*"` or list; explicit list = strict allowlist for non-builtin: `mcp_*`/`mcp_<prefix>*` only),
+  `can_delegate`, `delegate_to`, `max_steps` (alias `steps`; `0` =
   unlimited, default `ARES_MAX_STEPS` = 0, negative rejected), `provider`, `base_url`, `api_key_env`,
   `hidden`, `disabled`. Builtin agents (order): `orchestrator_smart` (default primary; delegates
   worker/reviewer/worker-very-smart; escalation prompt), `orchestrator` (primary; worker/reviewer only;
@@ -219,10 +223,10 @@ is not).
   stay prompt-governed.
 - Projects and named workspaces registries (`projects.json`, `workspaces.json`): a session may link several
   projects (`Session.Projects`, legacy `project` mirrors the first) and named workspaces
-  (`Session.WorkspaceNames`); TUI `/settings` manages both registries (add/edit paths/rename/archive/
-  restore, no UI delete); archived entries stay resolving for existing links but are hidden from pickers
-  and rejected for new links (`storage.project.archived`/`storage.workspace.archived`); rename updates
-  references; remove is refused when in use (`storage.project.inUse`/`storage.workspace.inUse`).
+  (`Session.WorkspaceNames`); TUI `/settings` manages both (add/edit/rename/archive/restore, no delete);
+  archived entries stay resolving for existing links but are hidden from pickers and rejected for new
+  links (`storage.project.archived`/`storage.workspace.archived`); rename updates references; remove is
+  refused when in use (`storage.project.inUse`/`storage.workspace.inUse`).
 - Sessions: JSONL entry tree (`id`/`parent_id`, active branch `leaf_id`), `model_change`/
   `thinking_level_change`/`session_info` are branch nodes ignored by the model projection; compactions and
   `branch_summary` project into LLM history; import/export JSONL; `/sessions` (`new`/`import`/`<id>`),
@@ -236,8 +240,8 @@ is not).
   `/agent` (or fullscreen `Shift+Tab`, CSI Z / kitty `9;2u` / modifyOtherKeys `27;2;9~`) switches the
   session agent (`Session.Role`, primary-capable only, persisted); its Agent settings edit per-agent
   `model`/`thinking` in `agents.json` (`roles.SetAgentModel`/`ResetAgentModel`, reload via
-  `PersistSettings(nil, nil)` with file rollback; creates `<settingsDir>/agents.json` when absent). The
-  16 moved old names print `/%s was moved: use %s` and are reserved against prompt templates.
+  `PersistSettings(nil, nil)` with file rollback; creates `<settingsDir>/agents.json` when absent).
+  Moved old names print `/%s was moved: use %s`; reserved against prompt templates.
 - Parallel sessions (fullscreen TUI, `parallel.go`): per-session runtime keyed by session id
   (`runs map[string]*sessionRuntime`); events/turn results via `sessionEvent`/`sessionDone` with `sid`;
   background turns continue across switches (live blocks/stream/queue in the runtime; active screen/status
@@ -250,8 +254,8 @@ is not).
   `orchestrator_smart`/`orchestrator`/`build`/`plan`; sequential; required `question`, optional
   `options[{label, description?}]` ≤20): fullscreen TUI sets a per-turn callback (`question.go`); nil
   (line/run/RPC/web/subagents) → localized "no interactive user" error; trimmed answer is the tool result
-  in the same turn; repeated `ask_user` allowed (channel lives for the turn). Fullscreen: question block,
-  status hint, bell, footer badge and `/sessions` `? ` marker; while awaiting, only `/sessions` and
+  in the same turn; repeated `ask_user` allowed (channel lives for the turn). Fullscreen: block,
+  status hint, bell, footer badge, `/sessions` `? ` marker; while awaiting, only `/sessions` and
   `/detail` execute; any other non-empty non-builtin input is the answer (bypasses queue/steer); question
   state is per runtime across switches; options open a select dialog (options + `✎ Custom answer…`; Enter →
   label, Ctrl+E → prefilled input, custom/Esc → typing), background on switch; Esc/Ctrl+C cancel active
@@ -265,9 +269,10 @@ is not).
   preserved); Esc closes. `Ctrl+F` in any other `selectDialog` clears the filter and enters search mode
   (`tui.dlg.hint.search`: type filters, Enter selects, Esc closes, Ctrl+U clears). `/sessions` picker and
   `<id>` suggestions use the same order/markers; line mode has no switcher/Ctrl+F dialogs.
-- Web UI is a local loopback interface without auth (default `127.0.0.1:5887`); embed-only static assets,
-  security headers, 405 with `Allow`, 1 MB body limit; SSE turns, settings API, session rename/search.
-  Details: [web user guide](docs/en/web.md).
+- Web UI (loopback `127.0.0.1:5887`): loopback bind requires loopback `Host` (DNS rebinding); `Origin` if
+  set must equal `http(s)://<Host>`; non-loopback bind or `ARES_WEB_TOKEN` (auto random hex if
+  non-loopback) requires Bearer on `/api/*` (constant-time; static open; warn + `?token=` URL). Embed-only
+  assets, security headers, 405 `Allow`, 1 MB body; SSE, settings, rename/search. Details: docs/en/web.md.
 - Self-update from GitHub releases: TUI startup offer (fullscreen confirm dialog, line-mode prompt/notice;
   off via `ARES_UPDATE_CHECK=0|false|off|no`) and explicit `ares update [--check] [--yes]`; cache
   `<settingsDir>/update-check.json` (TTL 12h, `skipped_tag`), `ARES_UPDATE_API_URL` overrides the API base;
@@ -281,9 +286,9 @@ is not).
   by `app.providerKeyResolver` (explicit env > active stored key of the endpoint bucket > matched preset
   `KeyEnv`; never copied into env/`settings`). Details: config.md.
 - MCP: `<settingsDir>/mcp.json` (stdio servers: command/args/env/cwd/timeout); config/server errors are
-  localized startup warnings (`Runtime.Warnings` → stderr), ARES continues without MCP or with the other
-  servers; tools `mcp_<server>_<tool>` are available to all roles; child processes are closed on exit
-  (`Runtime.Close`). Details: [MCP user guide](docs/en/mcp.md).
+  localized startup warnings (`Runtime.Warnings` → stderr), ARES continues without MCP or with other
+  servers; tools `mcp_<server>_<tool>` available to all roles (except strict explicit `tools`, see above);
+  child processes closed on exit (`Runtime.Close`). [MCP guide](docs/en/mcp.md).
 - Commits: do not commit secrets, `.env*`, `agents.json`, `roles.json`, `data/` (`.gitignore` covers `.env`,
   `.env.*`, `agents.json`); keep commit messages honest. No new env vars without documenting them in
   `readme.md`/docs and `.env.example` (owned by maintainers).
@@ -292,7 +297,7 @@ is not).
 - `cmd/ares` — entry point (imports `_ "ares/integrations"`).
 - `internal/cli` — `run`, `rpc`, `web`, `doctor`, `setup*`, `roles`, `projects`, `sessions`, `favorites`, `trial`.
 - `internal/app` — runtime assembly, `PrepareRun`, `Runtime.PersistSettings`.
-- `internal/interfaces/tui` — line/fullscreen TUI (terminal, screen, editor, suggest/@file, shell `!`, external editor, dialogs, menus).
+- `internal/interfaces/tui` — line/fullscreen TUI (terminal, editor, suggest/@file, shell `!`, dialogs, menus).
 - `internal/interfaces/web` — embedded web SPA + HTTP API.
 - `internal/term` — terminal detection/raw mode/key decoder (demand-driven).
 - `internal/storage` — session/project/task/favorite/usage file storage.
@@ -300,8 +305,7 @@ is not).
 - `internal/providers` — provider presets + `models.json`; `internal/roles` — role config/prompts.
 - `internal/agent` — agent loop/system (tools, delegation, queues, retries, compaction, branches).
 - `internal/tools` — tool registry + built-in tools; `internal/skills`, `internal/prompttpl`, `internal/knowledge`.
-- `internal/mcp` — MCP stdio client (`mcp.json`, `Manager`, tools `mcp_<server>_<tool>`); details in
-  [MCP user guide](docs/en/mcp.md).
+- `internal/mcp` — MCP stdio client (`mcp.json`, `Manager`, tools `mcp_<server>_<tool>`; [MCP guide](docs/en/mcp.md)).
 - `internal/selfupdate`, `internal/buildinfo`, `internal/security`, `internal/fsutil` — infrastructure.
 - `internal/updater` — binary self-update from GitHub releases (check/cache/download-verify/replace).
 - `internal/gobin`, `internal/sdk`, `internal/srcfetch`, `internal/evolve` — Go SDK/sources/rebuild readiness.
@@ -313,15 +317,13 @@ is not).
   `changelog.md` — bilingual change history. File-by-file layout: see architecture.
 
 ## Documentation rules and i18n
-- Every change adds a bilingual entry to `changelog.md` (newest at top, RU + EN, existing format).
-- Detailed docs live in `docs/`: user guide `docs/ru/*.md` + `docs/en/*.md` (kept in sync), developer
-  reference English-only (`architecture.md`, `agent.md`, `testing.md`), index `docs/README.md`.
-- `readme.md`: concise bilingual RU + EN overview (features, quick start, commands, key env vars, honest
-  Pi attribution in both languages, links to docs). `AGENTS.md`: key rules/decisions only, English, must
-  stay under the 32 KiB prompt budget.
-- When user-facing behavior changes, update the matching docs page (user docs RU + EN, developer docs EN)
-  and key `readme.md` info; update `AGENTS.md` only when rules/decisions change. Workers update docs,
-  reviewer verifies; do not let details drift from code. `AGENTS.md` is English only.
+- Every change adds a bilingual `changelog.md` entry (newest top, RU + EN, existing format).
+- `docs/`: user guide `docs/ru/*.md` + `docs/en/*.md` (in sync), English-only developer reference
+  (`architecture.md`, `agent.md`, `testing.md`), index `docs/README.md`.
+- `readme.md`: concise bilingual overview (features, quick start, commands, key env vars, honest Pi
+  attribution, docs links). `AGENTS.md`: rules/decisions only, English, under the 32 KiB budget.
+- Behavior changes: update the matching docs page (RU + EN user docs, EN developer docs), key `readme.md`
+  info, and `AGENTS.md` only when rules change; workers update docs, reviewer verifies; no drift.
 
 ## Testing rules
 - `go test ./...` must stay offline: `httptest`/temp dirs/local git/go, no network; fake LLMs and

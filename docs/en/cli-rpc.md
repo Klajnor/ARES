@@ -109,7 +109,8 @@ Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
 [--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]`; web: `ares web [--port <n>] [--host <h>]
 [--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` (default
-`127.0.0.1:5887`; local interface, no auth). See "Extra flags: `--tools`, `--session-dir`, `--models`,
+`127.0.0.1:5887`; loopback interface, Host/Origin guard, Bearer token for `/api/*` on non-loopback binds —
+see [web.md](web.md)). See "Extra flags: `--tools`, `--session-dir`, `--models`,
 `--resume`" below. Agent questions (`ask_user`) are interactive only in the fullscreen TUI; `ares run`
 (text/json), `ares rpc`, `ares web` and line-mode TUI (`--line`) have no interactive question UI — the tool
 returns an error result (`ask_user: no interactive user is available in this run; ask the question in your

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,6 +72,23 @@ func hasBlock(a *fsApp, kind blockKind, substr string) bool {
 
 func trialBuiltReport(state trial.State) trial.Report {
 	return trial.Report{RunningFrom: "trial", Phase: "built", State: state}
+}
+
+// waitTrialIdle крутит неблокирующий pollTrialAccept (как главный цикл TUI) до
+// завершения фонового trial.Accept или дедлайна.
+func waitTrialIdle(t *testing.T, a *fsApp) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for a.trialBusy && time.Now().Before(deadline) {
+		a.pollTrialAccept()
+		if a.trialBusy {
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	a.pollTrialAccept()
+	if a.trialBusy {
+		t.Fatal("trial accept did not finish")
+	}
 }
 
 // TestTrialStartupDialogAndTestChoice: диалог в пробной сборке, Esc = test,
@@ -226,6 +244,10 @@ func TestTrialStartupAcceptSuccess(t *testing.T) {
 	})
 	a.maybePromptTrialStartup()
 	pickValue(t, a, "accept")
+	if !a.trialBusy {
+		t.Fatal("accept must start asynchronously (trialBusy=true)")
+	}
+	waitTrialIdle(t, a)
 	if !called {
 		t.Fatal("trial.Accept not called")
 	}
@@ -260,6 +282,10 @@ func TestTrialStartupAcceptFailure(t *testing.T) {
 	})
 	a.maybePromptTrialStartup()
 	pickValue(t, a, "accept")
+	if !a.trialBusy {
+		t.Fatal("accept must start asynchronously (trialBusy=true)")
+	}
+	waitTrialIdle(t, a)
 	if a.quit {
 		t.Fatal("failed accept must not quit")
 	}
@@ -271,6 +297,59 @@ func TestTrialStartupAcceptFailure(t *testing.T) {
 	}
 	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "boom") {
 		t.Errorf("error block = %v %q", kind, text)
+	}
+}
+
+// TestTrialAcceptDoesNotBlockUI: фоновый trial.Accept не блокирует UI-поток;
+// повторный запуск и старт хода во время операции заблокированы.
+func TestTrialAcceptDoesNotBlockUI(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	a, _ := newMenuApp(t)
+	newTrialTestSession(t, a, "cur")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	releaseFn := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(releaseFn) // страховка: горутина стаба не зависнет при фейле теста
+	calls := 0
+	stubTrialAccept(t, func(context.Context, string) (trial.Report, error) {
+		calls++
+		close(started)
+		<-release
+		return trial.Report{Action: "accept", OK: true, Phase: "accepted"}, nil
+	})
+
+	a.trialAccept()
+	if !a.trialBusy || a.quit {
+		t.Fatalf("после запуска: busy=%v quit=%v, want busy=true quit=false", a.trialBusy, a.quit)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("фоновая операция не стартовала")
+	}
+	// Повторный trialAccept во время операции игнорируется.
+	a.trialAccept()
+	// Запуск хода во время Accept заблокирован (статус busy, ход не начат).
+	a.ed.SetText("hello")
+	a.submit()
+	if a.running {
+		t.Error("ход запущен во время trial.Accept")
+	}
+	if a.status != a.tr("tui.fs.busy") {
+		t.Errorf("status = %q, want busy", a.status)
+	}
+	releaseFn()
+	waitTrialIdle(t, a)
+	if calls != 1 {
+		t.Errorf("trialAcceptFn вызван %d раз, want 1", calls)
+	}
+	if !a.quit {
+		t.Fatal("успешный accept должен завершить TUI для перезапуска")
+	}
+	req := ConsumeRestart()
+	if req == nil || req.Executable != trial.ProductionBinaryPath(a.rt.RootDir) {
+		t.Errorf("restart request = %+v", req)
 	}
 }
 

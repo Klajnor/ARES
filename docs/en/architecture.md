@@ -449,8 +449,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     startup; called at startup and each event-loop iteration once the dialog layer is free) →
     `maybePromptTrialStartup` select dialog "Trial build (vX, branch Y)" with safe item order Test
     (first/default: Enter/Esc = Test, fuzzy `t`+Enter picks Test), Accept changes, Send for rework (test →
-    `trialTestHint` status+block; accept → `trialApplying` block + `trialAcceptFn`; rework → `trialApplying`
-    + `trialReworkFn`); success → `restartInto(exe, sessionID)`
+    `trialTestHint` status+block; accept → `trialApplying` block + background goroutine running
+    `trialAcceptFn` (`trialBusy=true`, result channel `trialAcceptCh` buffered 1; `pollTrialAccept` in the
+    main loop after `select` picks it up non-blockingly; repeated accept and `submit`/`submitShell` /
+    `cmdEvolution` are blocked while `trialBusy`, only `/sessions`/`/detail` pass; ticker does not `continue`
+    while busy); rework → `trialApplying` + `trialReworkFn`); success → `restartInto(exe, sessionID)`
     (`RequestRestart(BuildRestartRequest(exe, sessionID))`, `quit = true`): accept success restarts into
     `ProductionBinaryPath` with the current session; rework success restarts into production with the
     evolution session from the rework report state (`SessionID`, falling back to the current session),
@@ -1218,21 +1221,27 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (Go API; CLI still has `ares trial status|build|start|rollback`; TUI startup choice and `/evolution` use
   them — see `trial_ui.go`):
   `Accept(ctx, rootDir)` — idempotent for `accepted`, requires `built`/`running` (`trial.error.not_trial`);
-  empty/`main`/`master` branch → note `trial.note.no_branch`, git skipped, production still rebuilt; otherwise
+  empty/`main`/`master` branch → note `trial.note.no_branch`, git merge/push skipped, but a git repo needs a
+  clean worktree (`trial.error.dirty`) and `acceptChecks` runs, then production is rebuilt; otherwise
   requires git repo/main-or-master (`trial.error.not_git`/`no_main`)/clean worktree (`trial.error.dirty`),
   `git checkout main`; before merging it verifies the branch tip still equals `state.commit` (the commit
   recorded at trial build) and fails with localized `trial.error.branchMoved` (rebuild the trial) if the
   branch moved; git remote/`rev-parse` errors propagate as `trial.error.git` (not silently no-remote) and
-  `merge-base --is-ancestor` errors include git stderr; if branch not ancestor: push branch to `origin` when
-  remote exists (failure aborts before merge), `git merge --no-ff -m "merge: evolution branch <branch>"
-  <branch>` (failure → `git merge --abort` + `trial.error.git`), push main when remote exists (failure →
-  error + note `trial.note.local_merge_kept`, local merge kept, no rebuild); already merged → note
-  `trial.note.already_merged` and re-push main when remote exists; error details (`ErrorDetail`) and
-  returned errors are sanitized with `security.Redact` + `security.MaskURLs`; a new build/failed cycle resets
-  `accepted_at`/`reworked_at`/`rolled_back_at`; then `buildProductionBinary` builds to
-  `bin/ares.new`, checks `--version`, atomically replaces via `updater.ReplaceFile` (old binary untouched
-  until verified; failures `trial.error.build`/`replace`) and sets `accepted`, `accepted_at`, `PID=0`,
-  clears args/error; localized notes `trial.note.*`. `Rework(ctx, rootDir)` — never kills its own PID (may
+  `merge-base --is-ancestor` errors include git stderr; if branch not ancestor: `git merge --no-ff
+  --no-commit -m "merge: evolution branch <branch>" <branch>` (failure → rollback `git merge --abort`,
+  fallback `git reset --hard HEAD`, restore original branch + `trial.error.git`), then `acceptChecks` =
+  `runAcceptChecks` (`go build ./...`, `go vet ./...`, `go test ./...`, fail-fast, timeouts 5/5/20 min,
+  secrets masked; red → same rollback + `trial.error.checks`, no commit/push/build), then `git commit -m
+  "merge: ..."`; no `MERGE_HEAD` (race) → note `trial.note.already_merged`, no empty commit;
+  already merged → note `trial.note.already_merged` without checks; then (both paths) `buildProductionBinary`
+  builds to `bin/ares.new`, checks `--version`, atomically replaces via `updater.ReplaceFile` (old binary
+  untouched until verified; failures `trial.error.build`/`replace`) — nothing is pushed before this; only
+  then, for a recorded branch, if `origin` exists: push branch, then main (one common step for fresh and
+  `already_merged` retries; push-branch failure keeps the local merge without push notes, push-main failure
+  adds note `trial.note.local_merge_kept`), else `trial.note.no_remote`; success → `trial.note.pushed`;
+  sets `accepted`, `accepted_at`, `PID=0`, clears args/error; localized notes `trial.note.*`. Error details
+  (`ErrorDetail`) and returned errors are sanitized with `security.Redact` + `security.MaskURLs`; a new
+  build/failed cycle resets `accepted_at`/`reworked_at`/`rolled_back_at`. `Rework(ctx, rootDir)` — never kills its own PID (may
   run inside the trial process), keeps `SessionID`/`Branch`, removes the trial binary only when the current
   executable is not the trial binary and the recorded PID is not alive (else note `trial.note.trial_kept`),
   sets `reworked`, `reworked_at`, `PID=0`; idempotent for `reworked`. `Cleanup(rootDir)` — called by CLI
@@ -1240,13 +1249,16 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   a live PID; for `accepted`/`reworked`/`rolled_back`/`failed` removes the trial binary and state file (keeps
   state if binary locked), returns whether the binary was removed. Test injection hooks: `runProcess`,
   `runGit`, `goBinary`, `processAlive`, `killPID`, `spawnDetached`, `nowFn`, `executableFn`, `sleepFn`,
-  `buildProduction`. Tests: `internal/trial/accept_test.go` (`TestBuildWithOptionsRecordsSessionID`,
+  `buildProduction`, `acceptChecks`. Tests: `internal/trial/accept_test.go`
+  (`TestBuildWithOptionsRecordsSessionID`,
   `TestAcceptMergesPushesAndRebuilds`, `TestAcceptNoRemoteSkipsPush`,
   `TestAcceptAlreadyMergedNoDuplicateMerge`, `TestAcceptDirtyTreeAborts`,
-  `TestAcceptMergeConflictAbortsMerge`, `TestAcceptPushBranchFailureAbortsBeforeMerge`,
+  `TestAcceptMergeConflictAbortsMerge`, `TestAcceptPushBranchFailureKeepsLocalMergeAndPushesNothing`,
   `TestAcceptPushMainFailureKeepsLocalMergeAndRetrySucceeds`, `TestAcceptNoBranchSkipsGit`,
   `TestAcceptRequiresTrial`, `TestAcceptDefaultBuildProduction`,
-  `TestAcceptBuildFailureKeepsOldProduction`, `TestReworkFromTrialProcessKeepsBinary`,
+  `TestAcceptBuildFailureKeepsOldProduction`, `TestAcceptRedChecksAbortMergeAndPushNothing`,
+  `TestAcceptChecksAndBuildRunBeforePush`, `TestAcceptNoBranchRequiresCleanTreeAndChecks`,
+  `TestRunAcceptChecksRunsBuildVetTest`, `TestReworkFromTrialProcessKeepsBinary`,
   `TestReworkFromOtherProcessRemovesBinary`, `TestReworkRequiresTrial`,
   `TestCleanupRemovesStaleTrialOnlyForProduction`, `TestFormatAcceptedAndReworked`,
   `TestAcceptRejectsMovedBranch`, `TestAcceptAlreadyMergedIgnoresStaleCommit`,
@@ -1630,8 +1642,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   in-memory flag (never from the config files) set by the CLI `--tools` filter: `ToolsForRole` with
   `ToolsRestricted` maps the registry by name (skipping `delegate`) and returns only the names from
   `rc.Tools` in the LISTED order — no wildcard, no automatic inclusion of non-builtin (`mcp_*`/integration)
-  tools; normal roles keep the old branch (built-ins by list or `*` + all non-builtin tools except
-  `delegate`). Tests: `internal/roles/agents_config_test.go` (`TestAgentsJSONModelStringPresetAndEffort`,
+  tools. `RoleConfig.ToolsStrict` is set by `applyFileAgent` when `agents.json` has an explicit `tools`
+  list without `"*"` (not by legacy `roles.json`): `ToolsForRole` then adds non-builtin tools only when
+  listed exactly or matched by an `mcp_<prefix>*` pattern in `rc.Tools` (`matchesStrictMCPTool`); without
+  `ToolsStrict` normal roles keep the old branch (built-ins by list or `*` + all non-builtin tools except
+  `delegate`). Tests: `internal/roles/tools_strict_test.go` (`TestToolsForRoleStrictExplicitTools`,
+  `TestToolsForRoleStrictExactIntegrationTool`, `TestToolsStrictSurvivesLegacyMask`),
+  `internal/roles/agents_config_test.go` (`TestAgentsJSONModelStringPresetAndEffort`,
   `TestAgentsJSONModelObjectAndExplicitOverrides`, `TestAgentsJSONCustomProviderFromModelsJSON`,
   `TestAgentsJSONCustomAgentDefaultsAndDisable`, `TestAgentsJSONValidationErrors`,
   `TestAgentsJSONStepsAlias`, `TestAgentsJSONEnvOverridesAndLegacyRolesPrecedence`,
@@ -2486,7 +2503,18 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   /api/task?session_id=`. Errors are JSON `{error}` with proper statuses, secrets
   redacted. Turns of one session are serialized (a global `activeTurns` counter makes settings writes and
   turns mutually exclusive); a client disconnect cancels the run context without
-  crashing the server. Only the configured host is bound (default loopback), no auth — local interface.
+  crashing the server. Only the configured host is bound (default loopback). Security perimeter
+  (`web_security.go`, before routing): `bindLoopback` (true by default/NewServer, set from the bind host in
+  `Serve`) requires a loopback `Host` (`isLoopbackBindHost(requestHostname(r.Host))`, else 403
+  `web.error.forbiddenHost`; DNS rebinding guard); a present `Origin` must equal `http(s)://<r.Host>`
+  (`null`/foreign → 403 `web.error.forbiddenOrigin`, CSRF guard, all binds); `Serve` resolves the token via
+  `resolveWebToken(isLoopback, ARES_WEB_TOKEN, rand.Reader)` (explicit env wins; non-loopback + empty → 32
+  random bytes hex, `web.error.tokenGen` on rand failure); when `s.token != ""` all `/api/*` require
+  `Authorization: Bearer` compared with `subtle.ConstantTimeCompare` (else 401 `web.error.unauthorized` +
+  `WWW-Authenticate: Bearer`), static assets stay open; non-loopback `Serve` prints `web.warn.nonLoopback`
+  and `cli.web.urlToken` (`baseURL/?token=`); the SPA (`app.js`) reads `?token=`, keeps it in
+  `sessionStorage`, strips it via `replaceState`, and adds `Authorization` via `withAuthHeaders` in `api()`
+  and the messages `fetch`.
 - Doctor (`ares doctor [--json]`): `go_sdk` (`SDKStatus`: found/suitable/path/version/source/required/
   install_dir/sdk_dir/expected_binary), `sources` (dir/present/is_repo), git, config (masked base URL, key
   presence only, `settings_db` = path of the settings DB; `has_api_key` via `app.HasProviderAPIKey`: true
@@ -2516,7 +2544,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
    `evolution/` prefix automatically (`short-feature` → `evolution/short-feature`, `foo/bar` →
    `evolution/foo/bar`, `evolution/x` unchanged), while `switch` uses exact branch names (there is no
    timestamp-hex default anymore). Direct commits to `main`/`master` for evolution are forbidden and
-   enforced in code (`Manager.Commit`/`self_commit` returns an error; detached HEAD is not blocked).
+   enforced in code (`Manager.Commit`/`self_commit` returns an error; detached HEAD is not blocked);
+   `self_push` refuses `main`/`master` (explicit or the current branch) before calling `Push` — those go
+   only through `self_merge`.
    `self_branch` create/switch is denied in code for `orchestrator_smart`, `orchestrator`, `plan` and
    `reviewer` (only `current`/`list`).
 3. No task is done without explicit reviewer acceptance; reviewer never modifies files.
@@ -2534,7 +2564,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 5. `self_push({target, branch?})`: `target` = `distribution` (repo ARES was built from:
    buildinfo.Repository / `ARES_GITHUB_REPO` → origin fallback), `origin`, `owner/repo` (GitHub),
    full git URL / `git@`, `file://`, or existing local path (bare repo for tests). Requires a clean tree,
-   no force, `GIT_TERMINAL_PROMPT=0`, 120 s timeout; URL userinfo is masked in output.
+   no force, `GIT_TERMINAL_PROMPT=0`, 120 s timeout; URL userinfo is masked in output. `selfPushTool`
+   resolves an empty `branch` via `CurrentBranch` and rejects `main`/`master` with an error before `Push`
+   (`TestSelfPushRejectsMainDirectly`); `selfupdate.Push` itself is unchanged (`self_merge` uses it for `into`).
 6. Write-protected: `.env*` (any basename starting with `.env`, e.g. `.env`/`.env.local`/`.envrc`), `.git`,
    `node_modules` (any segment), `data` as first segment, and the actual `dataDir`/`knowledgeDir`
    (reading is allowed). Path guards resolve the real path component-wise via `os.Readlink` (Windows

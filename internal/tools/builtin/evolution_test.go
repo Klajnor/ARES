@@ -146,6 +146,46 @@ func TestSelfPushTool(t *testing.T) {
 	}
 }
 
+// self_push не пушит main/master напрямую (ни явно, ни как текущую ветку):
+// для main/master есть только self_merge.
+func TestSelfPushRejectsMainDirectly(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	bare := newBareRepo(t)
+	tctx := defaultCtx(dir)
+	tctx.Role = "worker"
+	ctx := context.Background()
+	pushTool := findTool(t, SelfTools(), "self_push")
+
+	if _, err := pushTool.Execute(ctx, map[string]any{"target": bare, "branch": "main"}, tctx); err == nil || !strings.Contains(err.Error(), "self_merge") {
+		t.Errorf("явный push main должен быть запрещён: %v", err)
+	}
+	if _, err := pushTool.Execute(ctx, map[string]any{"target": bare}, tctx); err == nil || !strings.Contains(err.Error(), "self_merge") {
+		t.Errorf("push текущей main (пустой branch) должен быть запрещён: %v", err)
+	}
+	if _, err := pushTool.Execute(ctx, map[string]any{"target": bare, "branch": "master"}, tctx); err == nil || !strings.Contains(err.Error(), "self_merge") {
+		t.Errorf("явный push master должен быть запрещён: %v", err)
+	}
+	if out := runGitCmd(t, dir, "--git-dir", bare, "for-each-ref", "--format=%(refname)"); out != "" {
+		t.Errorf("в bare появились ссылки после запрещённого push: %q", out)
+	}
+
+	// Обычная ветка (пустой branch = текущая) пушится как раньше.
+	runGitCmd(t, dir, "checkout", "-b", "evolution/test-push")
+	writeTestFile(t, filepath.Join(dir, "new.txt"), "new\n")
+	commitAll(t, dir, "feature commit")
+	head := runGitCmd(t, dir, "rev-parse", "HEAD")
+	out, err := pushTool.Execute(ctx, map[string]any{"target": bare}, tctx)
+	if err != nil || !strings.Contains(out, "Запушено: evolution/test-push") {
+		t.Fatalf("push обычной текущей ветки: out=%q err=%v", out, err)
+	}
+	if got := runGitCmd(t, dir, "--git-dir", bare, "rev-parse", "refs/heads/evolution/test-push"); got != head {
+		t.Errorf("ветка в bare = %s, want %s", got, head)
+	}
+	if out, merr := exec.Command("git", "--git-dir", bare, "rev-parse", "--verify", "--quiet", "refs/heads/main").Output(); merr == nil && strings.TrimSpace(string(out)) != "" {
+		t.Errorf("main не должен был попасть в bare: %q", out)
+	}
+}
+
 func TestSelfMergeGreenNoPush(t *testing.T) {
 	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "main")

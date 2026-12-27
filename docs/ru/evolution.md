@@ -6,7 +6,8 @@
   `self_branch` (create/switch только у worker/very-smart; имя ветки — короткое имя фичи, напр.
   `evolution/tree-navigation`; `name` для create обязателен, а любое имя, не начинающееся с `evolution/`,
   получает префикс `evolution/` автоматически), `self_push` (distribution/origin/owner/repo/
-  URL/локальный путь) и `self_merge` (выполняет `merge --no-ff --no-commit` в целевую ветку, запускает
+  URL/локальный путь; прямой push `main`/`master` — явно или текущей веткой — запрещён в коде, используйте
+  `self_merge`) и `self_merge` (выполняет `merge --no-ff --no-commit` в целевую ветку, запускает
   `go build/vet/test` на смерженном дереве до создания merge-коммита и до push; при конфликте или красных
   проверках — `merge --abort` (запасной `reset --hard HEAD`), целевая ветка и push не затрагиваются;
   опциональный push). Прямые коммиты в `main`/`master` запрещены в коде (`self_commit`/`Manager.Commit`
@@ -34,7 +35,8 @@
 (`go build/vet/test`) → `self_commit` → приёмка reviewer → `self_push({target, branch})` →
 `self_merge({branch, push_target})` (мердж в main/master через `--no-ff`, проверки на смерженном дереве до
 merge-коммита, затем push; уже влитая ветка не создаёт пустой merge-коммит). `self_commit` запрещает прямой
-коммит в `main`/`master`. `target`:
+коммит в `main`/`master`; `self_push` запрещает пушить `main`/`master` (явно или текущую ветку) — это
+только через `self_merge`. `target`:
 `distribution` (откуда собран АРЭС), `origin`, `owner/repo`, git URL, `file://` или локальный путь.
 Ветка эволюции называется по короткому имени фичи: `evolution/<фича>` (например,
 `evolution/tree-navigation`, `evolution/release-automation`). `self_branch create` требует `name`
@@ -69,23 +71,33 @@ Version/Commit/Repository; файлы `dist/ares-<тег>-<goos>-<goarch>[.exe]`
 `status|build|start|rollback`, без подкоманд accept/rework):
 - `Accept(ctx, rootDir)`: идемпотентен для фазы `accepted`; нужна фаза `built` или `running` (иначе
   `trial.error.not_trial`). Если ветка не записана (пусто/`main`/`master`), добавляется заметка
-  `trial.note.no_branch`, git-шаги пропускаются, но рабочий бинарник всё равно пересобирается. Иначе нужны
-  git-репозиторий, ветка `main` (или `master`) и чистое дерево (`git status --porcelain`), выполняется
-  `git checkout main`; перед merge проверяется, что вершина ветки эволюции всё ещё равна коммиту,
-  записанному при сборке пробной версии (`state.commit`) — если ветка ушла вперёд/изменилась, возвращается
-  локализованная ошибка `trial.error.branchMoved` («пересоберите пробную версию») без merge; ошибки git
-  remote/`rev-parse` передаются как `trial.error.git` (не считаются молча отсутствием remote), а ошибки
-  `merge-base --is-ancestor` включают stderr git; если ветка эволюции не является предком main, при
-  наличии `origin` сначала пушится ветка (ошибка push прерывает до merge), затем `git merge --no-ff -m
-  "merge: evolution branch <branch>" <branch>` (ошибка merge → `git merge --abort` и ошибка), затем при наличии `origin` пушится main (ошибка
-  push main → ошибка и заметка `trial.note.local_merge_kept`, локальный merge сохранён, пересборки нет).
-  Если ветка уже влита — заметка `trial.note.already_merged` и повторный push main при наличии `origin`.
-  Затем пересобирается рабочий бинарник `bin/ares(.exe)` (сборка в `bin/ares.new`, проверка `--version`,
-  затем `updater.ReplaceFile`; старый бинарник не трогается до проверки), ставятся фаза `accepted`,
+  `trial.note.no_branch`, git merge/push пропускаются, но при git-репозитории требуется чистое дерево
+  (`trial.error.dirty`), выполняются проверки принятия (`go build ./...`, `go vet ./...`, `go test ./...`,
+  fail-fast, секреты маскируются), затем пересобирается рабочий бинарник. Иначе нужны git-репозиторий,
+  ветка `main` (или `master`) и чистое дерево (`git status --porcelain`), выполняется `git checkout main`;
+  перед merge проверяется, что вершина ветки эволюции всё ещё равна коммиту, записанному при сборке
+  пробной версии (`state.commit`) — если ветка ушла вперёд/изменилась, возвращается локализованная ошибка
+  `trial.error.branchMoved` («пересоберите пробную версию») без merge; ошибки git remote/`rev-parse`
+  передаются как `trial.error.git` (не считаются молча отсутствием remote), а ошибки
+  `merge-base --is-ancestor` включают stderr git. Если ветка эволюции не является предком main,
+  выполняется `git merge --no-ff --no-commit -m "merge: evolution branch <branch>" <branch>`, затем на
+  смерженном, ещё не закоммиченном дереве запускаются проверки принятия (`go build/vet/test ./...`,
+  таймауты 5/5/20 мин); при красных проверках — `merge --abort` (запасной `reset --hard HEAD`), возврат на
+  исходную ветку и ошибка `trial.error.checks`, при этом main, origin и рабочий бинарник не трогаются;
+  только зелёные проверки создают merge-коммит (`git commit -m "merge: ..."`). Ошибка merge или commit
+  откатывается так же; ветка, оказавшаяся уже влитой в гонке, получает заметку `trial.note.already_merged`
+  и пустой коммит не создаёт. Если ветка уже влита — заметка `trial.note.already_merged` без повторных
+  проверок. Затем в обоих путях пересобирается рабочий бинарник `bin/ares(.exe)` (сборка в `bin/ares.new`,
+  проверка `--version`, затем `updater.ReplaceFile`; старый бинарник не трогается до проверки) — до её
+  успеха в origin ничего не пушится. Только после этого для записанной ветки эволюции при наличии
+  `origin` пушатся ветка, затем main (общий шаг для свежего merge и повтора `already_merged`: ошибка push
+  ветки сохраняет локальный merge без заметок push, ошибка push main добавляет заметку
+  `trial.note.local_merge_kept`; повтор пересобирает и повторяет push ветки и main), иначе — заметка
+  `trial.note.no_remote`; успешный push добавляет `trial.note.pushed`. В конце ставятся фаза `accepted`,
   `accepted_at`, `PID=0`, очищаются args/error, возвращаются локализованные заметки. Ошибки: `not_trial`,
-  `not_git`, `no_main`, `dirty`, `git`, `build`, `replace`, `branchMoved`; детали ошибок и возвращаемые
-  ошибки санитизируются `security.Redact` + `security.MaskURLs`. Новый цикл сборки (и неудачная сборка)
-  сбрасывает отметки `accepted_at`, `reworked_at` и `rolled_back_at`.
+  `not_git`, `no_main`, `dirty`, `git`, `checks`, `build`, `replace`, `branchMoved`; детали ошибок и
+  возвращаемые ошибки санитизируются `security.Redact` + `security.MaskURLs`. Новый цикл сборки (и
+  неудачная сборка) сбрасывает отметки `accepted_at`, `reworked_at` и `rolled_back_at`.
 - `Rework(ctx, rootDir)`: никогда не убивает собственный PID (может вызываться из самого тестового АРЭС);
   сохраняет `session_id` и `branch`; удаляет тестовый бинарник только если текущий исполняемый файл — не
   тестовый бинарник и записанный PID не жив (иначе заметка `trial.note.trial_kept`); ставит фазу
@@ -133,9 +145,12 @@ primary-capable (`IsPrimaryRole`) — транскрипт загружаетс�
    Отправить на доработку` и читает одну строку (пусто/2 = «Тестировать»; 1/accept = принять; 3/rework —
    доработка); при неинтерактивном/пайповом stdin приглашение пропускается (печатается подсказка
    «Тестировать», ввод не потребляется).
-   - **Принять** вызывает `trial.Accept` (показывает «Применяю изменения…»): успех запрашивает плавный
-     перезапуск в рабочий бинарник `bin/ares(.exe)` с `ARES_OPEN_SESSION` = текущая сессия; ошибка
-     показывается в транскрипте, пробная сборка остаётся текущей.
+   - **Принять** вызывает `trial.Accept` (показывает «Применяю изменения…»): в полноэкранном TUI операция
+     идёт в фоне (`trialBusy`, результат неблокирующе забирает `pollTrialAccept` в главном цикле, поэтому
+     интерфейс отзывчив во время `go build/vet/test`; повторный Accept и запуск хода/`!`-команды во время
+     операции заблокированы, работают только `/sessions`/`/detail`). Успех запрашивает плавный перезапуск
+     в рабочий бинарник `bin/ares(.exe)` с `ARES_OPEN_SESSION` = текущая сессия; ошибка показывается в
+     транскрипте, пробная сборка остаётся текущей. Построчный режим остаётся синхронным.
    - **Тестировать** (или Esc) — остаёмся в пробной сборке, показывается подсказка режима пробной сборки;
      `/evolution` откроет сессию эволюции для доработок, `/agent` выберет агента; для возврата к рабочей
      версии перезапустите ARES.

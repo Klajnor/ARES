@@ -701,8 +701,13 @@ repos + bare remote + injected hooks): `TestBuildWithOptionsRecordsSessionID` (`
 `AcceptedAt` + `PID=0`, idempotent second Accept does not rebuild), `TestAcceptNoRemoteSkipsPush`,
 `TestAcceptAlreadyMergedNoDuplicateMerge` (`already_merged` + `no_remote` notes),
 `TestAcceptDirtyTreeAborts`, `TestAcceptMergeConflictAbortsMerge` (`merge --abort`, phase unchanged),
-`TestAcceptPushBranchFailureAbortsBeforeMerge`, `TestAcceptPushMainFailureKeepsLocalMergeAndRetrySucceeds`
+`TestAcceptPushBranchFailureKeepsLocalMergeAndPushesNothing` (push branch after build fails: local merge
+kept, nothing in origin), `TestAcceptPushMainFailureKeepsLocalMergeAndRetrySucceeds`
 (`local_merge_kept`, retry sees `already_merged` + `pushed` and completes),
+`TestAcceptRedChecksAbortMergeAndPushNothing` (red `acceptChecks` roll back the uncommitted merge, no
+commit/push/build, original branch restored), `TestAcceptChecksAndBuildRunBeforePush` (remote main still old
+during checks/build; build failure pushes nothing), `TestAcceptNoBranchRequiresCleanTreeAndChecks`,
+`TestRunAcceptChecksRunsBuildVetTest` (build/vet/test fail-fast, secrets masked),
 `TestAcceptNoBranchSkipsGit` (empty/main/master branch notes `no_branch`, still rebuilds),
 `TestAcceptRequiresTrial` (invalid phases error; outside git repo error), `TestAcceptDefaultBuildProduction`,
 `TestAcceptBuildFailureKeepsOldProduction` (failed `--version` keeps old production, phase unchanged),

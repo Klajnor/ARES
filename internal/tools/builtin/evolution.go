@@ -77,12 +77,23 @@ func selfPushTool() tools.Tool {
 	return tools.Tool{
 		Name:          "self_push",
 		ExecutionMode: "sequential",
-		Description:   `Запушить ветку (по умолчанию текущую) без force и без интерактивного ввода. target: "distribution" (репозиторий, из которого собран ARES), "origin", "owner/repo" (GitHub), полный git URL, file:// или существующий локальный путь. Требует чистого рабочего дерева. Вызывайте только по явной просьбе/согласию пользователя.`,
+		Description:   `Запушить ветку (по умолчанию текущую) без force и без интерактивного ввода. target: "distribution" (репозиторий, из которого собран ARES), "origin", "owner/repo" (GitHub), полный git URL, file:// или существующий локальный путь. Требует чистого рабочего дерева. Прямой push веток main/master запрещён — для main/master используйте self_merge (проверки и явное согласие). Вызывайте только по явной просьбе/согласию пользователя.`,
 		Parameters:    []byte(`{"type":"object","properties":{"target":{"type":"string","description":"Куда пушить: distribution | origin | owner/repo | git URL | локальный путь"},"branch":{"type":"string","description":"Ветка (по умолчанию текущая)"}},"required":["target"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			target, _ := tools.StringArg(args, "target")
 			branch, _ := tools.StringArg(args, "branch")
-			return selfupdate.Push(ctx, tctx.RootDir, target, branch)
+			effectiveBranch := strings.TrimSpace(branch)
+			if effectiveBranch == "" {
+				cur, err := selfupdate.New(tctx.RootDir).CurrentBranch(ctx)
+				if err != nil {
+					return "", err
+				}
+				effectiveBranch = strings.TrimSpace(cur)
+			}
+			if effectiveBranch == "main" || effectiveBranch == "master" {
+				return "", fmt.Errorf("self_push: пуш ветки %q напрямую запрещён — для main/master используйте self_merge (проверки и явное согласие)", effectiveBranch)
+			}
+			return selfupdate.Push(ctx, tctx.RootDir, target, effectiveBranch)
 		},
 	}
 }

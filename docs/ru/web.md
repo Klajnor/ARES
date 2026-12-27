@@ -3,9 +3,10 @@
 Навигация: [Оглавление документации](../README.md) · [TUI](tui.md) · [CLI и RPC](cli-rpc.md) · [Конфигурация](config.md) · [Сессии](sessions.md) · [Самообновление](evolution.md)
 
 - **Веб-интерфейс**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]...
-  [--tools <list>] [--session-dir <dir>] [--models <list>]` (по умолчанию `http://127.0.0.1:5887`, только
-  локальный интерфейс без авторизации; `--tools`/`--session-dir`/`--models` работают как в
-  [cli-rpc.md](cli-rpc.md), «Дополнительные флаги»). SPA встроена в
+  [--tools <list>] [--session-dir <dir>] [--models <list>]` (по умолчанию `http://127.0.0.1:5887`,
+  loopback-интерфейс без токена по умолчанию; модель безопасности Host/Origin/токен — ниже;
+  `--tools`/`--session-dir`/`--models` работают как в [cli-rpc.md](cli-rpc.md), «Дополнительные флаги»).
+  SPA встроена в
   бинарь (`//go:embed`, без CDN, тёмная адаптивная тема, en/ru): список сессий с поиском (поле в сайдбаре,
   задержка ввода 250 мс, запрос `GET /api/sessions?q=<текст>`), строки сессии показывают заголовок,
   `роль · id` и связи (объединённые `s.projects` с фолбэком на `s.project`, id задачи, число workspaces), выбор/создание сессии, чат с SSE-событиями
@@ -123,5 +124,17 @@
   разрешённые провайдер/base URL/модель основной роли) используется также для путей knowledge, создания
   сессии и проверки роли в ходе, поэтому эти чтения не гоняются с записью настроек.
   Security-заголовки (`nosniff`,
-  `X-Frame-Options`, CSP `default-src 'self'`). Корректная остановка по Ctrl+C/SIGTERM; обрыв клиента
-  отменяет ход, но не роняет сервер.
+  `X-Frame-Options`, CSP `default-src 'self'`). Модель безопасности: на loopback-бинде (по умолчанию)
+  заголовок `Host` обязан быть loopback-именем (`127.0.0.0/8`, `localhost`, `::1`), иначе 403
+  `web.error.forbiddenHost` (защита от DNS rebinding; не-loopback бинд `Host` не ограничивает). Заголовок
+  `Origin`, если передан, обязан быть same-origin (`http(s)://` + тот же `host[:port]`, что и `Host`;
+  `null` или чужой origin → 403 `web.error.forbiddenOrigin`, защита от CSRF) для любого бинда. Токен
+  (`ARES_WEB_TOKEN`, либо случайный 32-байтный hex-токен, генерируемый на старте при пустой переменной)
+  требует `Authorization: Bearer <token>` (сравнение за постоянное время) на всех запросах `/api/*`: без
+  него → 401 `web.error.unauthorized` + `WWW-Authenticate: Bearer`; статика (`/`, `/app.js`, `/style.css`)
+  остаётся открытой (секретов в ней нет). На loopback-бинде пустой `ARES_WEB_TOKEN` — без токена; явный
+  `ARES_WEB_TOKEN` защищает и loopback. На не-loopback бинде (`--host 0.0.0.0`/LAN IP) токен обязателен
+  всегда, `ares web` печатает локализованное предупреждение `web.warn.nonLoopback` и URL с токеном
+  (`cli.web.urlToken`, `<baseURL>/?token=<token>`); SPA читает `?token=` при старте, хранит его в
+  `sessionStorage`, убирает из адресной строки и шлёт `Authorization: Bearer` во всех `fetch`. Корректная
+  остановка по Ctrl+C/SIGTERM; обрыв клиента отменяет ход, но не роняет сервер.

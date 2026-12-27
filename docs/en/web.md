@@ -3,9 +3,9 @@
 Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC](cli-rpc.md) · [Configuration](config.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
 
 - **Web UI**: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...
-  [--tools <list>] [--session-dir <dir>] [--models <list>]` (default `http://127.0.0.1:5887`; local interface,
-  no authentication; `--tools`/`--session-dir`/`--models` behave as in [cli-rpc.md](cli-rpc.md), "Extra
-  flags"). Embedded SPA (`//go:embed`, no CDN, dark
+  [--tools <list>] [--session-dir <dir>] [--models <list>]` (default `http://127.0.0.1:5887`; loopback
+  interface, no token by default; Host/Origin/token security model below; `--tools`/`--session-dir`/`--models`
+  behave as in [cli-rpc.md](cli-rpc.md), "Extra flags"). Embedded SPA (`//go:embed`, no CDN, dark
   responsive theme, en/ru): session list with search (a sidebar field, 250 ms input debounce, request
   `GET /api/sessions?q=<text>`), session rows show the title, `role · id` and links (joined `s.projects`
   with a fallback to `s.project`, task id, workspaces count), session select/create, chat with SSE events (live `assistant_delta`, the final
@@ -117,5 +117,17 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   (config, primary, workspace, resolved primary-role provider/base URL/model), also used by the knowledge
   paths, session creation and the in-turn role check, so those reads do not race with settings writes.
   Security headers (`nosniff`,
-  `X-Frame-Options`, CSP `default-src 'self'`). Graceful shutdown on Ctrl+C/SIGTERM; client disconnect
-  cancels the turn without crashing the server.
+  `X-Frame-Options`, CSP `default-src 'self'`). Security model: on a loopback bind (the default) the `Host`
+  header must be a loopback name (`127.0.0.0/8`, `localhost`, `::1`), otherwise 403 `web.error.forbiddenHost`
+  (DNS rebinding protection; a non-loopback bind does not restrict `Host`). The `Origin` header, when
+  present, must be same-origin (`http(s)://` + the same `host[:port]` as `Host`; `null` or a foreign origin →
+  403 `web.error.forbiddenOrigin`, CSRF protection) for every bind. A token (`ARES_WEB_TOKEN`, or a random
+  32-byte hex token generated on start when the variable is empty) requires `Authorization: Bearer <token>`
+  (constant-time compare) on every `/api/*` request: without it → 401 `web.error.unauthorized` +
+  `WWW-Authenticate: Bearer`; static assets (`/`, `/app.js`, `/style.css`) stay open (they hold no secrets).
+  On a loopback bind an empty `ARES_WEB_TOKEN` means no token; an explicit `ARES_WEB_TOKEN` also protects
+  loopback. On a non-loopback bind (`--host 0.0.0.0`/LAN IP) a token is always required, `ares web` prints
+  the localized warning `web.warn.nonLoopback` and the URL with the token (`cli.web.urlToken`,
+  `<baseURL>/?token=<token>`); the SPA reads `?token=` on start, keeps it in `sessionStorage`, strips it
+  from the address bar and sends `Authorization: Bearer` on all `fetch` calls. Graceful shutdown on
+  Ctrl+C/SIGTERM; client disconnect cancels the turn without crashing the server.
