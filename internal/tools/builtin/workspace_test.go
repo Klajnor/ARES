@@ -9,10 +9,22 @@ import (
 	"strings"
 	"testing"
 
+	"ares/internal/fsutil"
 	"ares/internal/llm"
 	"ares/internal/storage"
 	"ares/internal/tools"
 )
+
+// extractPrintedCwd возвращает напечатанный командой cwd из вывода shell_exec
+// (успешный вывод = "exit code: 0\n" + вывод команды).
+func extractPrintedCwd(t *testing.T, out string) string {
+	t.Helper()
+	const prefix = "exit code: 0\n"
+	if !strings.HasPrefix(out, prefix) {
+		t.Fatalf("неожиданный вывод shell_exec: %q", out)
+	}
+	return strings.TrimSpace(strings.TrimPrefix(out, prefix))
+}
 
 func workspaceCtx(root, ws string) tools.ToolContext {
 	return tools.ToolContext{
@@ -261,12 +273,12 @@ func TestShellExecCwdWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("shell_exec в workspace: %v", err)
 	}
-	if !strings.Contains(strings.ToLower(out), strings.ToLower(ws)) {
+	if !fsutil.SamePath(extractPrintedCwd(t, out), ws) {
 		t.Errorf("cwd по умолчанию не workspace: %q (ws=%s)", out, ws)
 	}
 	// относительный cwd внутри workspace
 	out, err = shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": "sub"}, ctx)
-	if err != nil || !strings.Contains(strings.ToLower(out), strings.ToLower(filepath.Join(ws, "sub"))) {
+	if err != nil || !fsutil.SamePath(extractPrintedCwd(t, out), filepath.Join(ws, "sub")) {
 		t.Errorf("cwd=sub: %q, %v", out, err)
 	}
 	// абсолютный cwd внутри корня ARES разрешён
@@ -274,7 +286,7 @@ func TestShellExecCwdWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err = shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": filepath.Join(root, "tmp")}, ctx)
-	if err != nil || !strings.Contains(strings.ToLower(out), strings.ToLower(filepath.Join(root, "tmp"))) {
+	if err != nil || !fsutil.SamePath(extractPrintedCwd(t, out), filepath.Join(root, "tmp")) {
 		t.Errorf("cwd в корне ARES: %q, %v", out, err)
 	}
 	// junction наружу и выход за пределы запрещены
@@ -314,19 +326,19 @@ func TestShellExecCwdMultiRoot(t *testing.T) {
 
 	// по умолчанию cwd — первый/основной workspace (dirA)
 	out, err := shell.Execute(context.Background(), map[string]any{"command": printCwd}, ctx)
-	if err != nil || !strings.Contains(strings.ToLower(out), strings.ToLower(dirA)) {
+	if err != nil || !fsutil.SamePath(extractPrintedCwd(t, out), dirA) {
 		t.Errorf("cwd по умолчанию не dirA: %q, %v", out, err)
 	}
 	// relative from default root
-	if out, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": "sub"}, ctx); err != nil || !strings.Contains(strings.ToLower(out), strings.ToLower(filepath.Join(dirA, "sub"))) {
+	if out, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": "sub"}, ctx); err != nil || !fsutil.SamePath(extractPrintedCwd(t, out), filepath.Join(dirA, "sub")) {
 		t.Errorf("cwd=sub: %q, %v", out, err)
 	}
 	// абсолютный cwd внутри dirB разрешён
-	if out, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": dirB}, ctx); err != nil || !strings.Contains(strings.ToLower(out), strings.ToLower(dirB)) {
+	if out, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": dirB}, ctx); err != nil || !fsutil.SamePath(extractPrintedCwd(t, out), dirB) {
 		t.Errorf("cwd=dirB: %q, %v", out, err)
 	}
 	// cwd внутри корня ARES разрешён
-	if out, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": filepath.Join(root, "tmp")}, ctx); err != nil || !strings.Contains(strings.ToLower(out), strings.ToLower(filepath.Join(root, "tmp"))) {
+	if out, err := shell.Execute(context.Background(), map[string]any{"command": printCwd, "cwd": filepath.Join(root, "tmp")}, ctx); err != nil || !fsutil.SamePath(extractPrintedCwd(t, out), filepath.Join(root, "tmp")) {
 		t.Errorf("cwd в корне ARES: %q, %v", out, err)
 	}
 	// вне всех корней и junction наружу — запрещены

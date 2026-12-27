@@ -240,17 +240,10 @@ func fileExists(path string) bool {
 	return true
 }
 
-// samePath сравнивает пути; на Windows без учёта регистра.
+// samePath сравнивает пути по каноническим реальным путям (раскрывая symlink
+// и 8.3 short names на Windows), на Windows без учёта регистра.
 func samePath(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	ca := filepath.Clean(a)
-	cb := filepath.Clean(b)
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(ca, cb)
-	}
-	return ca == cb
+	return fsutil.SamePath(a, b)
 }
 
 // ---------------------------------------------------------------- Status

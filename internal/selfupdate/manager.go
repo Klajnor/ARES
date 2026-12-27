@@ -5,10 +5,10 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
+
+	"ares/internal/fsutil"
 )
 
 // gitTimeout — таймаут одной git-команды (если у контекста нет своего дедлайна).
@@ -48,17 +48,7 @@ func (m *Manager) Git(ctx context.Context, args ...string) (string, error) {
 }
 
 func samePath(a, b string) bool {
-	absA, errA := filepath.Abs(a)
-	absB, errB := filepath.Abs(b)
-	if errA != nil || errB != nil {
-		absA, absB = a, b
-	}
-	absA = filepath.Clean(absA)
-	absB = filepath.Clean(absB)
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(absA, absB)
-	}
-	return absA == absB
+	return fsutil.SamePath(a, b)
 }
 
 // IsRepo сообщает, что RootDir — корень git-репозитория.

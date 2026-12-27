@@ -1016,7 +1016,7 @@ func TestFullscreenProjectPicker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 120, 30, &fakeLLM{reply: "x"})
+	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 200, 30, &fakeLLM{reply: "x"})
 	feed(t, pw, "/project\r")
 	waitOutput(t, tr, "╭─ Session projects", 3*time.Second)
 	waitOutput(t, tr, "[ ] "+project.Name, 3*time.Second)

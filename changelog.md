@@ -43,6 +43,14 @@ Newest entries first. Every entry is bilingual RU + EN.
   добавлены в `.gitignore`. Тесты WAL и двух экземпляров добавлены.
 - **CI-гейт (`.github/workflows/ci.yml`)**: `build`/`vet`/`test` на `ubuntu-latest` и `windows-latest`
   для push в `main` и `evolution/**`, а также ручного запуска `workflow_dispatch`.
+- **Сравнение путей на Windows с 8.3 short names**: новый `fsutil.CanonicalPath`/`fsutil.SamePath`
+  (stdlib: `filepath.Abs` + `EvalSymlinks` + `GetLongPathNameW`; на Windows без учёта регистра) подключён
+  в `selfupdate.samePath` (`IsRepo`/`EnsureRepo`) и `trial.samePath` (`Status`/`RunningFrom`, `Rework`,
+  `Cleanup`): на путях вида `C:\Users\RUNNER~1\...` git возвращает `--show-toplevel` в длинной форме,
+  и раньше валидный репозиторий считался «не корнем git-репозитория», а пробный бинарник не распознавался
+  как trial/prod. Тесты `shell_exec` cwd (`workspace_test.go`) сравнивают напечатанный cwd через
+  `fsutil.SamePath` (равенство, а не подстроку), `TestFullscreenProjectPicker` получил ширину окна 200;
+  добавлены Windows-регрессии `fsutil`, `selfupdate`, `trial`.
 
 ### English
 - **OS file locks (`internal/storage/oslock*.go`, `locks.go`)**: stdlib `syscall` only — `LockFileEx`
@@ -74,6 +82,14 @@ Newest entries first. Every entry is bilingual RU + EN.
   `ares.db-shm` added to `.gitignore`. WAL and two-handle tests added.
 - **CI gate (`.github/workflows/ci.yml`)**: `build`/`vet`/`test` on `ubuntu-latest` and `windows-latest`
   for pushes to `main` and `evolution/**`, plus manual `workflow_dispatch`.
+- **Windows 8.3 short-name path comparison**: new `fsutil.CanonicalPath`/`fsutil.SamePath`
+  (stdlib: `filepath.Abs` + `EvalSymlinks` + `GetLongPathNameW`; case-insensitive on Windows) is used by
+  `selfupdate.samePath` (`IsRepo`/`EnsureRepo`) and `trial.samePath` (`Status`/`RunningFrom`, `Rework`,
+  `Cleanup`): with paths like `C:\Users\RUNNER~1\...` git returns `--show-toplevel` in long form, so a valid
+  repo used to be reported as "not a git repository root" and the trial binary was not recognized as
+  trial/prod. `shell_exec` cwd tests (`workspace_test.go`) compare the printed cwd via `fsutil.SamePath`
+  (equality, not substring), `TestFullscreenProjectPicker` uses width 200; added Windows regression tests
+  in `fsutil`, `selfupdate`, `trial`.
 
 ---
 
