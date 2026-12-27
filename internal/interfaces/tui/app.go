@@ -116,9 +116,12 @@ type fsApp struct {
 	lastIdleEsc time.Time        // время последнего одиночного Esc в простое (для двойного Esc)
 	nowFn       func() time.Time // часы; nil — time.Now (подменяются в тестах)
 
-	startedAt          time.Time // время запуска TUI (предложение новой пробной сборки)
-	lastOfferedBuiltAt string    // BuiltAt уже предложенной пробной сборки
-	trialPrompted      bool      // стартовый выбор пробной сборки уже проверен
+	startedAt          time.Time          // время запуска TUI (предложение новой пробной сборки)
+	lastOfferedBuiltAt string             // BuiltAt уже предложенной пробной сборки
+	trialPrompted      bool               // стартовый выбор пробной сборки уже проверен
+	trialBusy          bool               // фоновый trial.Accept выполняется (UI не блокируется)
+	trialAcceptCh      chan error         // результат фонового trial.Accept
+	trialCancel        context.CancelFunc // отмена ctx фонового trial.Accept (выход/завершение)
 
 	current   *storage.Session
 	autoTitle bool // сессия создана автоматически и ещё не названа (первое сообщение задаст имя)
@@ -234,6 +237,8 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		return 1
 	}
 	defer t.Leave()
+	// LIFO: при любом выходе сначала отменяем фоновый trial.Accept и ждём отката merge.
+	defer a.shutdownTrialAccept()
 
 	a.dec = term.NewDecoder(t.In())
 	a.requestKey()
@@ -287,10 +292,11 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 			// не чаще sizePollInterval) или появиться/пропасть метка активности
 			// другого процесса (опрос не чаще activityPollInterval): перерисовываем
 			// только при реальном изменении.
-			if !a.pollSize() && !activityChanged {
+			if !a.pollSize() && !activityChanged && !a.trialBusy {
 				continue
 			}
 		}
+		a.pollTrialAccept()
 		a.drain()
 		if a.quit {
 			break
@@ -1270,6 +1276,19 @@ func (a *fsApp) submit() {
 	if text == "" {
 		return
 	}
+	// Идёт фоновый trial.Accept (merge/проверки/сборка): не запускаем ход или
+	// команду в рабочем дереве; переключение сессий /sessions и /detail разрешены.
+	if a.trialBusy {
+		if cmd, isCmd := ParseCommand(text); isCmd && (cmd.Name == "sessions" || cmd.Name == "detail") {
+			a.ed.PushHistory(text)
+			a.ed.Clear()
+			a.sg.Reset()
+			a.runCommand(cmd)
+			return
+		}
+		a.status = a.tr("tui.fs.busy")
+		return
+	}
 	// Ожидание ответа ask_user активной сессии: как и при обычном активном ходе,
 	// из встроенных команд доступен только /sessions; остальные встроенные
 	// команды — busy (ввод остаётся в редакторе, вопрос продолжает ждать), а
@@ -1386,7 +1405,7 @@ func (a *fsApp) submit() {
 // submitShell выполняет !команду оболочки в workspace без хода агента.
 // Пока идёт ход, ввод остаётся в редакторе (статус «идёт ход»).
 func (a *fsApp) submitShell(raw string) {
-	if a.running {
+	if a.running || a.trialBusy {
 		a.status = a.tr("tui.fs.busy")
 		return
 	}

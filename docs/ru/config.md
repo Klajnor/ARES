@@ -265,7 +265,9 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
 `ARES_HOME`, `ARES_DATA_DIR` (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),
 `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = без ограничения шагов; положительное число — лимит), `ARES_AGENTS_FILE` (путь к `agents.json`; обязан существовать;
 относительный — от каталога настроек), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
-`ARES_PORT`, `ARES_HOST`, `ARES_TUI` (`line`|`full`|`auto`), `ARES_OPEN_SESSION` (id сессии для старта TUI:
+`ARES_PORT`, `ARES_HOST`, `ARES_WEB_TOKEN` (Bearer-токен веб-API: на loopback опционален — пусто значит
+без токена; на не-loopback бинде при пустом значении генерируется случайный 32-байтный hex-токен и
+печатается в URL; явное значение защищает и loopback — см. [web.md](web.md)), `ARES_TUI` (`line`|`full`|`auto`), `ARES_OPEN_SESSION` (id сессии для старта TUI:
 открывает её, если она существует и primary-capable; используется плавным перезапуском; неверный/чужой/
 subagent-id молча откатывает к обычному старту; см. [evolution.md](evolution.md)), `ARES_THEME`
 (`dark`|`light`|`mono`),
@@ -401,7 +403,13 @@ base URL из пресета, чтобы применился дефолт пр�
 `default_agent` должен существовать, не быть disabled/hidden и иметь режим `primary` или `all`; каждая цель
 `delegate_to` должна существовать, не быть disabled и иметь режим `subagent` или `all` (агента только с
 `primary` нельзя делегировать; агента только с `subagent` нельзя сделать основным по умолчанию); тулы
-проверяются по доступным (имена `mcp_*` допускаются; `delegate` в `tools` запрещён). `PrimaryAgents()`
+проверяются по доступным (имена `mcp_*` допускаются; `delegate` в `tools` запрещён). Явный список `tools`
+в `agents.json` (без `"*"`) — строгий allowlist (`RoleConfig.ToolsStrict`): кроме перечисленных встроенных
+тулов доступны только точные имена `mcp_*` из списка и префиксные шаблоны `mcp_<prefix>*` (префикс до `*`
+сравнивается буквально — для сервера указывайте разделитель `_`: `mcp_github_*`, а не `mcp_github*`);
+MCP- и интеграционные тулы автоматически не добавляются. Без явного `tools` (встроенные агенты, legacy
+`roles.json`) сохраняется прежнее поведение (все не-встроенные тулы доступны каждой роли); `"*"` —
+по-прежнему все тулы кроме `delegate`. `PrimaryAgents()`
 возвращает упорядоченный список не-скрытых агентов `primary`/`all` (для пикеров агентов). Скрытые (`hidden`)
 агенты исключаются из пикеров и списков делегирования по умолчанию, но к ним можно делегировать по имени.
 

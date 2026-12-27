@@ -104,6 +104,11 @@ type RoleConfig struct {
 	SystemPrompt    string // пользовательский промпт; "" = встроенный дефолт
 	Tools           []string
 	ToolsWildcard   bool
+	// ToolsStrict — поле tools задано явно в agents.json (без "*"): точный allowlist,
+	// не пополняется автоматически MCP/интеграционными тулами (поддерживаются точные
+	// имена mcp_* и префиксные шаблоны mcp_<prefix>*; префикс до "*" сравнивается
+	// буквально — для конкретного сервера указывайте разделитель "_": mcp_github_*).
+	ToolsStrict bool
 	// ToolsRestricted — in-memory признак CLI --tools (не из файла): ToolsForRole возвращает
 	// только перечисленные в Tools инструменты в их порядке, без автодобавления не-встроенных.
 	ToolsRestricted bool
@@ -188,8 +193,23 @@ func ToolNames(all []tools.Tool) []string {
 	return names
 }
 
-// ToolsForRole возвращает тулы, доступные роли: встроенные по списку роли (или все при "*")
-// + все интеграционные тулы (кроме delegate). delegate добавляется отдельно по can_delegate.
+// matchesStrictMCPTool сообщает, что mcp-тул покрыт префиксным шаблоном mcp_<prefix>* из Tools роли.
+func matchesStrictMCPTool(patterns []string, toolName string) bool {
+	for _, pattern := range patterns {
+		if !strings.HasPrefix(pattern, "mcp_") || !strings.HasSuffix(pattern, "*") {
+			continue
+		}
+		if strings.HasPrefix(toolName, strings.TrimSuffix(pattern, "*")) {
+			return true
+		}
+	}
+	return false
+}
+
+// ToolsForRole возвращает тулы, доступные роли: встроенные по списку роли (или все при "*"),
+// а также (если tools задан не строго) все MCP/интеграционные тулы кроме delegate.
+// При ToolsStrict (явный tools в agents.json) не-builtin тулы попадают только по точному
+// имени или префиксному шаблону mcp_<prefix>*. delegate добавляется отдельно по can_delegate.
 func (c *Config) ToolsForRole(role string, all []tools.Tool) []tools.Tool {
 	rc := c.Role(role)
 	if rc == nil {
@@ -219,7 +239,17 @@ func (c *Config) ToolsForRole(role string, all []tools.Tool) []tools.Tool {
 		if tool.Name == DelegateToolName {
 			continue
 		}
-		if rc.ToolsWildcard || allowed[tool.Name] || !BuiltinToolNames[tool.Name] {
+		if rc.ToolsWildcard || allowed[tool.Name] {
+			out = append(out, tool)
+			continue
+		}
+		if rc.ToolsStrict {
+			if strings.HasPrefix(tool.Name, "mcp_") && matchesStrictMCPTool(rc.Tools, tool.Name) {
+				out = append(out, tool)
+			}
+			continue
+		}
+		if !BuiltinToolNames[tool.Name] {
 			out = append(out, tool)
 		}
 	}
@@ -803,6 +833,9 @@ func applyFileAgent(rc *RoleConfig, fa fileAgent, presets []providers.Provider, 
 		if err := applyTools(rc, *fa.Tools, lang); err != nil {
 			return err
 		}
+		// Явный tools в agents.json (без "*") — строгий allowlist: MCP/интеграции
+		// не добавляются автоматически; "*" остаётся «все тулы» (ToolsWildcard).
+		rc.ToolsStrict = !rc.ToolsWildcard
 		mask.tools = true
 	}
 	if fa.APIKeyEnv != nil {

@@ -5,11 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"ares/internal/buildinfo"
 	"ares/internal/selfupdate"
 	"ares/internal/tools"
 )
+
+// freshGitCtx — контекст для откатных git-операций, независимый от отмены ctx хода.
+func freshGitCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 30*time.Second)
+}
 
 func selfBranchTool() tools.Tool {
 	return tools.Tool{
@@ -77,12 +83,23 @@ func selfPushTool() tools.Tool {
 	return tools.Tool{
 		Name:          "self_push",
 		ExecutionMode: "sequential",
-		Description:   `Запушить ветку (по умолчанию текущую) без force и без интерактивного ввода. target: "distribution" (репозиторий, из которого собран ARES), "origin", "owner/repo" (GitHub), полный git URL, file:// или существующий локальный путь. Требует чистого рабочего дерева. Вызывайте только по явной просьбе/согласию пользователя.`,
+		Description:   `Запушить ветку (по умолчанию текущую) без force и без интерактивного ввода. target: "distribution" (репозиторий, из которого собран ARES), "origin", "owner/repo" (GitHub), полный git URL, file:// или существующий локальный путь. Требует чистого рабочего дерева. Прямой push веток main/master запрещён — для main/master используйте self_merge (проверки и явное согласие). Вызывайте только по явной просьбе/согласию пользователя.`,
 		Parameters:    []byte(`{"type":"object","properties":{"target":{"type":"string","description":"Куда пушить: distribution | origin | owner/repo | git URL | локальный путь"},"branch":{"type":"string","description":"Ветка (по умолчанию текущая)"}},"required":["target"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			target, _ := tools.StringArg(args, "target")
 			branch, _ := tools.StringArg(args, "branch")
-			return selfupdate.Push(ctx, tctx.RootDir, target, branch)
+			effectiveBranch := strings.TrimSpace(branch)
+			if effectiveBranch == "" {
+				cur, err := selfupdate.New(tctx.RootDir).CurrentBranch(ctx)
+				if err != nil {
+					return "", fmt.Errorf("self_push: %w", err)
+				}
+				effectiveBranch = strings.TrimSpace(cur)
+			}
+			if effectiveBranch == "main" || effectiveBranch == "master" {
+				return "", fmt.Errorf("self_push: пуш ветки %q напрямую запрещён — для main/master используйте self_merge (проверки и явное согласие)", effectiveBranch)
+			}
+			return selfupdate.Push(ctx, tctx.RootDir, target, effectiveBranch)
 		},
 	}
 }
@@ -145,20 +162,26 @@ func selfMergeTool() tools.Tool {
 			if err != nil {
 				return "", err
 			}
+			// Откатные операции всегда идут со свежим контекстом, независимым от отмены ctx
+			// хода (Esc во время projectChecks не должен оставлять репозиторий в MERGE_HEAD).
 			restoreOriginal := func() {
 				if originalBranch != "" && originalBranch != into {
-					_, _ = manager.Git(ctx, "checkout", originalBranch)
+					rctx, cancel := freshGitCtx()
+					defer cancel()
+					_, _ = manager.Git(rctx, "checkout", originalBranch)
 				}
 			}
 			abortMerge := func() {
-				_, abortErr := manager.Git(ctx, "merge", "--abort")
+				rctx, cancel := freshGitCtx()
+				defer cancel()
+				_, abortErr := manager.Git(rctx, "merge", "--abort")
 				if abortErr == nil {
-					if status, statusErr := manager.Git(ctx, "status", "--porcelain"); statusErr == nil && strings.TrimSpace(status) == "" {
+					if status, statusErr := manager.Git(rctx, "status", "--porcelain"); statusErr == nil && strings.TrimSpace(status) == "" {
 						return
 					}
 				}
 				// Проверки могли изменить tracked-файлы — merge --abort недостаточно; HEAD ещё до merge-коммита.
-				_, _ = manager.Git(ctx, "reset", "--hard", "HEAD")
+				_, _ = manager.Git(rctx, "reset", "--hard", "HEAD")
 			}
 			if originalBranch != into {
 				if _, err := manager.Git(ctx, "checkout", into); err != nil {
@@ -187,6 +210,12 @@ func selfMergeTool() tools.Tool {
 					abortMerge()
 					restoreOriginal()
 					return "", fmt.Errorf("self_merge: проверки после мерджа %s → %s не пройдены, мердж отменён, push не выполнялся:\n%s", branch, into, report)
+				}
+				// Отмена ctx во время проверок (даже если стаб отчитался ok) — не коммитим и не пушим.
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					abortMerge()
+					restoreOriginal()
+					return "", fmt.Errorf("self_merge: проверки после мерджа %s → %s прерваны отменой, мердж отменён, push не выполнялся: %w", branch, into, ctxErr)
 				}
 				if _, err := manager.Git(ctx, "commit", "-m", mergeMsg); err != nil {
 					abortMerge()

@@ -247,7 +247,10 @@ a window), `ARES_MODEL_CONTEXT_DETECT`
 `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited steps; positive = step limit),
 `ARES_AGENTS_FILE` (path to `agents.json`; must exist; relative to the settings dir), `ARES_ROLES_FILE`,
-`ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_TUI`
+`ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_WEB_TOKEN` (web API Bearer token:
+on loopback optional — empty means no token; on a non-loopback bind a random 32-byte hex token is generated
+when empty and printed in the URL; an explicit value also protects loopback — see [web.md](web.md)),
+`ARES_TUI`
 (`line`|`full`|`auto`), `ARES_OPEN_SESSION` (session id for TUI startup: opens it if it exists and is
 primary-capable; used by smooth restart; an invalid/foreign/subagent id silently falls back; see
 [evolution.md](evolution.md)), `ARES_THEME` (`dark`|`light`|`mono`), `ARES_QUEUE_MODE` (`queue`|`steer`, default
@@ -381,7 +384,13 @@ Validation: a new custom agent needs a non-empty `system` and `tools`; ids must 
 `/`; `default_agent` must exist, not be disabled or hidden, and have mode `primary` or `all`; every
 `delegate_to` target must exist, not be disabled, and have mode `subagent` or `all` (a `primary`-only agent
 cannot be delegated to; a `subagent`-only agent cannot be the default primary); tools are checked against
-the available tools (`mcp_*` names are tolerated; `delegate` is forbidden in `tools`). `PrimaryAgents()`
+the available tools (`mcp_*` names are tolerated; `delegate` is forbidden in `tools`). An explicit `tools`
+list in `agents.json` (without `"*"`) is a strict allowlist (`RoleConfig.ToolsStrict`): besides the listed
+built-in tools it enables only exact `mcp_*` names from the list and prefix patterns `mcp_<prefix>*` (the
+prefix before `*` is matched literally — include `_` for a server: `mcp_github_*`, not `mcp_github*`); MCP
+tools and integration tools are not added automatically. Without an explicit `tools` (built-in agents,
+legacy `roles.json`) the old behavior stays (all non-builtin tools are available to every role); `"*"`
+still means all tools except `delegate`. `PrimaryAgents()`
 returns the ordered list of non-hidden `primary`/`all` agents (used by agent pickers). `hidden` agents are
 excluded from pickers and default delegation lists but can still be delegated to by name.
 

@@ -58,6 +58,11 @@ func RunProcessEnv(ctx context.Context, name string, args []string, cwd string, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// Отменённый контекст не запускает процесс вовсе (как exec.CommandContext):
+	// никаких побочных эффектов и гонок с killProcessTree.
+	if err := ctx.Err(); err != nil {
+		return CmdResult{}, err
+	}
 	runCtx := ctx
 	var cancel context.CancelFunc
 	if timeout > 0 {

@@ -168,6 +168,13 @@ func defaultScripts() map[agent.RoleName][]fakeStep {
 	}
 }
 
+// loopbackRequest создаёт запрос с loopback-Host (NewRequest по умолчанию ставит example.com).
+func loopbackRequest(method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, target, body)
+	req.Host = "127.0.0.1"
+	return req
+}
+
 func doJSON(t *testing.T, method, url string, body any) (*http.Response, map[string]any) {
 	t.Helper()
 	var reader io.Reader
@@ -919,7 +926,7 @@ func TestMessagesImageBodyTooLarge(t *testing.T) {
 		t.Fatal(err)
 	}
 	big := `{"text":"` + strings.Repeat("a", 33<<20) + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", strings.NewReader(big))
+	req := loopbackRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", strings.NewReader(big))
 	rec := httptest.NewRecorder()
 	server.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusRequestEntityTooLarge {
@@ -1012,14 +1019,14 @@ func TestMessagesLargeImagesRoundTripThroughGetSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", bytes.NewReader(body))
+	req := loopbackRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	server.Handler().ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("POST 3×5MiB = %d %s", rec.Code, rec.Body.String())
 	}
 	// Повторное чтение сессии (JSONL-строка ~20 MiB) через GET не падает.
-	getReq := httptest.NewRequest(http.MethodGet, "/api/sessions/"+session.ID, nil)
+	getReq := loopbackRequest(http.MethodGet, "/api/sessions/"+session.ID, nil)
 	getRec := httptest.NewRecorder()
 	server.Handler().ServeHTTP(getRec, getReq)
 	if getRec.Code != 200 {
@@ -2347,6 +2354,7 @@ func TestMethodNotAllowedAllowAndSecurityHeaders(t *testing.T) {
 }
 
 func TestServeDefaultsHostToLoopback(t *testing.T) {
+	t.Setenv("ARES_WEB_TOKEN", "")
 	env := newTestEnv(t, "en", defaultScripts())
 	env.rt.Config.Host = ""
 	ctx, cancel := context.WithCancel(context.Background())
@@ -2516,7 +2524,7 @@ func TestCanceledRequestCreatesNothingAndTurnRespectsCancel(t *testing.T) {
 	// Контекст отменён ещё до входа в обработчик: ничего не создаётся.
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", strings.NewReader(`{"text":"hello"}`))
+	req := loopbackRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", strings.NewReader(`{"text":"hello"}`))
 	req = req.WithContext(canceled)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -2532,7 +2540,7 @@ func TestCanceledRequestCreatesNothingAndTurnRespectsCancel(t *testing.T) {
 
 	// Отмена во время хода: LLM-вызов отменяется, сервер жив.
 	ctx, cancelTurn := context.WithCancel(context.Background())
-	req2 := httptest.NewRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", strings.NewReader(`{"text":"hello"}`)).WithContext(ctx)
+	req2 := loopbackRequest(http.MethodPost, "/api/sessions/"+session.ID+"/messages", strings.NewReader(`{"text":"hello"}`)).WithContext(ctx)
 	rec2 := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
@@ -2561,7 +2569,7 @@ func TestCanceledRequestCreatesNothingAndTurnRespectsCancel(t *testing.T) {
 		t.Errorf("отменённый ход сохранил ответ ассистента: %d", assistant)
 	}
 	// Сервер обслуживает новые запросы (turnLocks очищен, блокировка отпущена).
-	healthReq := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	healthReq := loopbackRequest(http.MethodGet, "/api/health", nil)
 	healthRec := httptest.NewRecorder()
 	handler.ServeHTTP(healthRec, healthReq)
 	if healthRec.Code != http.StatusOK {
@@ -2570,6 +2578,7 @@ func TestCanceledRequestCreatesNothingAndTurnRespectsCancel(t *testing.T) {
 }
 
 func TestServeOnEphemeralPortAndShutdown(t *testing.T) {
+	t.Setenv("ARES_WEB_TOKEN", "")
 	env := newTestEnv(t, "en", defaultScripts())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -2608,5 +2617,225 @@ func TestServeOnEphemeralPortAndShutdown(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), baseURL) || !strings.Contains(out.String(), "stopped") {
 		t.Errorf("вывод Serve = %q", out.String())
+	}
+}
+
+// ---------------------------------------------------------------- безопасность периметра web
+
+func TestIsLoopbackBindHost(t *testing.T) {
+	cases := map[string]bool{
+		"":            true,
+		"127.0.0.1":   true,
+		"127.0.0.2":   true,
+		"localhost":   true,
+		"LOCALHOST ":  true,
+		"::1":         true,
+		"[::1]":       true,
+		"0.0.0.0":     false,
+		"::":          false,
+		"192.168.1.5": false,
+		"evil.com":    false,
+	}
+	for host, want := range cases {
+		if got := isLoopbackBindHost(host); got != want {
+			t.Errorf("isLoopbackBindHost(%q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestResolveWebToken(t *testing.T) {
+	if tok, err := resolveWebToken(true, "", failingReader{}); tok != "" || err != nil {
+		t.Errorf("loopback без env: tok=%q err=%v", tok, err)
+	}
+	if tok, err := resolveWebToken(true, " MYTOK ", failingReader{}); tok != "MYTOK" || err != nil {
+		t.Errorf("loopback с env: tok=%q err=%v", tok, err)
+	}
+	tok1, err := resolveWebToken(false, "", bytes.NewReader(bytes.Repeat([]byte{1}, 32)))
+	if err != nil || len(tok1) != 64 {
+		t.Fatalf("non-loopback генерация: tok=%q err=%v", tok1, err)
+	}
+	tok2, err := resolveWebToken(false, "", bytes.NewReader(bytes.Repeat([]byte{2}, 32)))
+	if err != nil || len(tok2) != 64 || tok2 == tok1 {
+		t.Fatalf("два вызова должны давать разные токены: %q %q err=%v", tok1, tok2, err)
+	}
+	for _, c := range tok1 {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			t.Fatalf("токен не hex: %q", tok1)
+		}
+	}
+	if tok, err := resolveWebToken(false, "ENVTOK", failingReader{}); tok != "ENVTOK" || err != nil {
+		t.Errorf("non-loopback с env: tok=%q err=%v", tok, err)
+	}
+	if _, err := resolveWebToken(false, "", failingReader{}); err == nil {
+		t.Error("ошибка генерации должна возвращаться при сбое rand")
+	}
+}
+
+func TestWebSecurityHostDNSRebinding(t *testing.T) {
+	t.Setenv("ARES_WEB_TOKEN", "")
+	env := newTestEnv(t, "en", defaultScripts())
+	h := NewServer(env.rt).Handler()
+	do := func(method, path, host string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	for _, host := range []string{"", ".", "..", "evil.com", "evil.com.", "evil.com:5887", "127.0.0.1.evil.com", "localhost.evil.com"} {
+		for _, path := range []string{"/api/health", "/"} {
+			if rec := do(http.MethodGet, path, host); rec.Code != http.StatusForbidden {
+				t.Errorf("Host %q %s = %d, want 403 (%s)", host, path, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	for _, host := range []string{"127.0.0.1", "127.0.0.1:5887", "localhost:5887", "localhost.:5887", "[::1]:5887"} {
+		if rec := do(http.MethodGet, "/api/health", host); rec.Code != http.StatusOK {
+			t.Errorf("loopback Host %q = %d, want 200 (%s)", host, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestTokenURLDisplayHost(t *testing.T) {
+	cases := []struct{ baseURL, bindHost, want string }{
+		{"http://0.0.0.0:5887", "0.0.0.0", "http://127.0.0.1:5887/?token=tok"},
+		{"http://[::]:5887", "::", "http://127.0.0.1:5887/?token=tok"},
+		{"http://[::]:5887", "[::]", "http://127.0.0.1:5887/?token=tok"},
+		{"http://192.168.1.5:5887", "192.168.1.5", "http://192.168.1.5:5887/?token=tok"},
+		{"http://[2001:db8::1]:5887", "2001:db8::1", "http://[2001:db8::1]:5887/?token=tok"},
+		{"http://[::1]:5887", "[::1]", "http://[::1]:5887/?token=tok"},
+	}
+	for _, c := range cases {
+		if got := tokenURL(c.baseURL, c.bindHost, "tok"); got != c.want {
+			t.Errorf("tokenURL(%q, %q) = %q, want %q", c.baseURL, c.bindHost, got, c.want)
+		}
+	}
+	// Токен экранируется в query (URLSearchParams декодирует %XX и + как пробел).
+	got := tokenURL("http://192.168.1.5:5887", "192.168.1.5", "tok&x=1#frag")
+	want := "http://192.168.1.5:5887/?token=tok%26x%3D1%23frag"
+	if got != want {
+		t.Errorf("tokenURL с токеном-спецсимволами = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "&x=1") {
+		t.Errorf("сырой &x=1 попал в URL: %q", got)
+	}
+}
+
+func TestWebSecurityOriginCSRF(t *testing.T) {
+	t.Setenv("ARES_WEB_TOKEN", "")
+	env := newTestEnv(t, "en", defaultScripts())
+	h := NewServer(env.rt).Handler()
+	do := func(method, path, host, origin, body string) *httptest.ResponseRecorder {
+		var rdr io.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		}
+		r := httptest.NewRequest(method, path, rdr)
+		r.Host = host
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	for _, m := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/sessions", `{"title":"csrf"}`},
+		{http.MethodGet, "/api/sessions", ""},
+	} {
+		for _, origin := range []string{"https://evil.example", "null", "http://127.0.0.1:5888", "http://localhost:5887"} {
+			if rec := do(m.method, m.path, "127.0.0.1:5887", origin, m.body); rec.Code != http.StatusForbidden {
+				t.Errorf("%s %s Origin %q = %d, want 403 (%s)", m.method, m.path, origin, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	// Совпадающий Origin (same-origin SPA) проходит.
+	if rec := do(http.MethodPost, "/api/sessions", "127.0.0.1:5887", "http://127.0.0.1:5887", `{"title":"ok"}`); rec.Code != http.StatusCreated {
+		t.Errorf("POST с совпадающим Origin = %d, want 201 (%s)", rec.Code, rec.Body.String())
+	}
+	if rec := do(http.MethodGet, "/api/sessions", "127.0.0.1:5887", "http://127.0.0.1:5887", ""); rec.Code != http.StatusOK {
+		t.Errorf("GET с совпадающим Origin = %d, want 200", rec.Code)
+	}
+	// Без Origin (curl) с loopback Host проходит.
+	if rec := do(http.MethodGet, "/api/sessions", "127.0.0.1:5887", "", ""); rec.Code != http.StatusOK {
+		t.Errorf("GET без Origin = %d, want 200", rec.Code)
+	}
+}
+
+func TestWebSecurityTokenOnAPI(t *testing.T) {
+	t.Setenv("ARES_WEB_TOKEN", "")
+	env := newTestEnv(t, "en", defaultScripts())
+	session, err := env.store.CreateSession("s", "orchestrator_smart", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(env.rt)
+	srv.bindLoopback = false
+	srv.token = "tok-secret-123"
+	h := srv.Handler()
+	do := func(method, path, body, origin, auth string) *httptest.ResponseRecorder {
+		var rdr io.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		}
+		r := httptest.NewRequest(method, path, rdr)
+		r.Host = "192.168.1.10:5887"
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		if auth != "" {
+			r.Header.Set("Authorization", auth)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+
+	// /api/* без токена и с неверным токеном → 401 + WWW-Authenticate: Bearer.
+	rec := do(http.MethodGet, "/api/health", "", "", "")
+	if rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") != "Bearer" {
+		t.Errorf("health без токена: %d WWW-Authenticate=%q", rec.Code, rec.Header().Get("WWW-Authenticate"))
+	}
+	if rec := do(http.MethodGet, "/api/health", "", "", "Bearer wrong"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("health с неверным токеном = %d, want 401", rec.Code)
+	}
+	if rec := do(http.MethodGet, "/api/health", "", "", "Bearer tok-secret-123"); rec.Code != http.StatusOK {
+		t.Errorf("health с верным токеном = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+
+	// Сообщение без токена → 401, ход не запускается.
+	if rec := do(http.MethodPost, "/api/sessions/"+session.ID+"/messages", `{"text":"hi"}`, "", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("messages без токена = %d, want 401", rec.Code)
+	}
+	if *env.calls != 0 {
+		t.Errorf("LLM-вызовов после 401 = %d, want 0", *env.calls)
+	}
+	if msgs, _ := env.store.GetMessages(session.ID); len(msgs) != 0 {
+		t.Errorf("сообщения созданы без токена: %v", msgs)
+	}
+	// С токеном ход выполняется.
+	if rec := do(http.MethodPost, "/api/sessions/"+session.ID+"/messages", `{"text":"hi"}`, "", "Bearer tok-secret-123"); rec.Code != http.StatusOK {
+		t.Errorf("messages с токеном = %d, want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	if *env.calls == 0 {
+		t.Error("LLM-вызовов с токеном = 0, ход не выполнен")
+	}
+
+	// Статика открыта без токена.
+	for _, path := range []string{"/", "/app.js", "/style.css"} {
+		if rec := do(http.MethodGet, path, "", "", ""); rec.Code != http.StatusOK {
+			t.Errorf("статика %s без токена = %d, want 200", path, rec.Code)
+		}
+	}
+	// Чужой Origin отклоняется независимо от верного токена.
+	if rec := do(http.MethodGet, "/api/health", "", "https://evil.example", "Bearer tok-secret-123"); rec.Code != http.StatusForbidden {
+		t.Errorf("чужой Origin + верный токен = %d, want 403", rec.Code)
 	}
 }

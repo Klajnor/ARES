@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,6 +72,23 @@ func hasBlock(a *fsApp, kind blockKind, substr string) bool {
 
 func trialBuiltReport(state trial.State) trial.Report {
 	return trial.Report{RunningFrom: "trial", Phase: "built", State: state}
+}
+
+// waitTrialIdle крутит неблокирующий pollTrialAccept (как главный цикл TUI) до
+// завершения фонового trial.Accept или дедлайна.
+func waitTrialIdle(t *testing.T, a *fsApp) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for a.trialBusy && time.Now().Before(deadline) {
+		a.pollTrialAccept()
+		if a.trialBusy {
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	a.pollTrialAccept()
+	if a.trialBusy {
+		t.Fatal("trial accept did not finish")
+	}
 }
 
 // TestTrialStartupDialogAndTestChoice: диалог в пробной сборке, Esc = test,
@@ -226,6 +244,10 @@ func TestTrialStartupAcceptSuccess(t *testing.T) {
 	})
 	a.maybePromptTrialStartup()
 	pickValue(t, a, "accept")
+	if !a.trialBusy {
+		t.Fatal("accept must start asynchronously (trialBusy=true)")
+	}
+	waitTrialIdle(t, a)
 	if !called {
 		t.Fatal("trial.Accept not called")
 	}
@@ -260,6 +282,10 @@ func TestTrialStartupAcceptFailure(t *testing.T) {
 	})
 	a.maybePromptTrialStartup()
 	pickValue(t, a, "accept")
+	if !a.trialBusy {
+		t.Fatal("accept must start asynchronously (trialBusy=true)")
+	}
+	waitTrialIdle(t, a)
 	if a.quit {
 		t.Fatal("failed accept must not quit")
 	}
@@ -272,6 +298,153 @@ func TestTrialStartupAcceptFailure(t *testing.T) {
 	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "boom") {
 		t.Errorf("error block = %v %q", kind, text)
 	}
+}
+
+// TestTrialAcceptDoesNotBlockUI: фоновый trial.Accept не блокирует UI-поток;
+// повторный запуск и старт хода во время операции заблокированы.
+func TestTrialAcceptDoesNotBlockUI(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	a, _ := newMenuApp(t)
+	newTrialTestSession(t, a, "cur")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	releaseFn := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(releaseFn) // страховка: горутина стаба не зависнет при фейле теста
+	calls := 0
+	stubTrialAccept(t, func(context.Context, string) (trial.Report, error) {
+		calls++
+		close(started)
+		<-release
+		return trial.Report{Action: "accept", OK: true, Phase: "accepted"}, nil
+	})
+
+	a.trialAccept()
+	if !a.trialBusy || a.quit {
+		t.Fatalf("после запуска: busy=%v quit=%v, want busy=true quit=false", a.trialBusy, a.quit)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("фоновая операция не стартовала")
+	}
+	// Повторный trialAccept во время операции игнорируется.
+	a.trialAccept()
+	// Запуск хода во время Accept заблокирован (статус busy, ход не начат).
+	a.ed.SetText("hello")
+	a.submit()
+	if a.running {
+		t.Error("ход запущен во время trial.Accept")
+	}
+	if a.status != a.tr("tui.fs.busy") {
+		t.Errorf("status = %q, want busy", a.status)
+	}
+	releaseFn()
+	waitTrialIdle(t, a)
+	if calls != 1 {
+		t.Errorf("trialAcceptFn вызван %d раз, want 1", calls)
+	}
+	if !a.quit {
+		t.Fatal("успешный accept должен завершить TUI для перезапуска")
+	}
+	if a.trialCancel != nil || a.trialAcceptCh != nil {
+		t.Errorf("после pollTrialAccept: cancel=%v ch=%v, want nil/nil", a.trialCancel != nil, a.trialAcceptCh != nil)
+	}
+	req := ConsumeRestart()
+	if req == nil || req.Executable != trial.ProductionBinaryPath(a.rt.RootDir) {
+		t.Errorf("restart request = %+v", req)
+	}
+}
+
+// TestShutdownTrialAcceptWaitsForRollback: выход из TUI отменяет ctx фонового
+// trial.Accept и дожидается завершения отката до выхода из процесса.
+// Барьер allowFinish детерминированно ловит «shutdown не ждёт откат».
+func TestShutdownTrialAcceptWaitsForRollback(t *testing.T) {
+	a, _ := newMenuApp(t)
+	started := make(chan struct{})
+	ctxDoneSeen := make(chan struct{})
+	rolledBack := make(chan struct{})
+	allowFinish := make(chan struct{})
+	var allowOnce sync.Once
+	allow := func() { allowOnce.Do(func() { close(allowFinish) }) }
+	t.Cleanup(allow) // страховка: стаб не зависнет при фейле теста
+	stubTrialAccept(t, func(ctx context.Context, _ string) (trial.Report, error) {
+		close(started)
+		<-ctx.Done()
+		close(ctxDoneSeen)
+		<-allowFinish
+		close(rolledBack)
+		return trial.Report{}, ctx.Err()
+	})
+	a.trialAccept()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("фоновая операция не стартовала")
+	}
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		a.shutdownTrialAccept()
+		close(shutdownDone)
+	}()
+	select {
+	case <-ctxDoneSeen:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdownTrialAccept не отменил ctx фоновой операции")
+	}
+	// Стаб ещё держит allowFinish: правильный shutdown обязан ждать результата.
+	select {
+	case <-shutdownDone:
+		t.Fatal("shutdownTrialAccept вернулся до завершения отката стаба")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	allow()
+	select {
+	case <-shutdownDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdownTrialAccept не дождался завершения стаба")
+	}
+	select {
+	case <-rolledBack:
+	default:
+		t.Fatal("shutdownTrialAccept вернулся ДО выполнения отката стабом")
+	}
+	if a.trialBusy || a.trialAcceptCh != nil || a.trialCancel != nil {
+		t.Errorf("после shutdown: busy=%v ch=%v cancel=%v, want false/nil/nil", a.trialBusy, a.trialAcceptCh != nil, a.trialCancel != nil)
+	}
+}
+
+// TestPollTrialAcceptCancelsContext: после получения результата pollTrialAccept
+// отменяет ctx фоновой операции (даже при успешном завершении).
+func TestPollTrialAcceptCancelsContext(t *testing.T) {
+	a, _ := newMenuApp(t)
+	newTrialTestSession(t, a, "cur")
+	started := make(chan struct{})
+	var acceptCtx context.Context
+	stubTrialAccept(t, func(ctx context.Context, _ string) (trial.Report, error) {
+		acceptCtx = ctx
+		close(started)
+		return trial.Report{Action: "accept", OK: true, Phase: "accepted"}, nil
+	})
+	a.trialAccept()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("фоновая операция не стартовала")
+	}
+	if acceptCtx.Err() != nil {
+		t.Fatal("ctx отменён до получения результата")
+	}
+	waitTrialIdle(t, a)
+	if acceptCtx.Err() == nil {
+		t.Error("pollTrialAccept должен отменить ctx после получения результата")
+	}
+	if a.trialCancel != nil {
+		t.Error("trialCancel должен быть сброшен")
+	}
+	ConsumeRestart()
 }
 
 func TestTrialStartupReworkSuccess(t *testing.T) {

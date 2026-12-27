@@ -2,9 +2,9 @@
 
 Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · [TUI](tui.md) · [Configuration](config.md) · [Agent core](agent.md)
 
-ARES can connect to external MCP (Model Context Protocol) servers over stdio and expose their tools to all
-roles. Configuration lives in `<settings dir>/mcp.json` (usually `~/.ares/mcp.json`; the settings dir is
-overridden by `ARES_HOME`).
+ARES can connect to external MCP (Model Context Protocol) servers over stdio and expose their tools to
+roles without an explicit `tools` list in `agents.json`. Configuration lives in `<settings dir>/mcp.json`
+(usually `~/.ares/mcp.json`; the settings dir is overridden by `ARES_HOME`).
 
 ## Configuration (`mcp.json`)
 
@@ -67,10 +67,14 @@ with JSON-RPC error `-32601` (method not supported); server notifications are ig
 - Description and input schema come from the server; an empty description falls back to
   `MCP tool <server>/<name>`, an invalid/missing schema falls back to
   `{"type":"object","properties":{}}`.
-- MCP tools are available to all roles automatically (like integration tools); `roles.json` can list them
-  explicitly in `tools` or cover them with `"*"` (`"*"` still excludes the reserved `delegate`). Explicit
-  `mcp_<server>_<tool>` names in `roles.json` are tolerated even when the server is absent/unavailable — the
-  tool is simply absent from the role; any other unknown tool name still fails validation.
+- MCP tools are available to all roles automatically (like integration tools) when the role has no explicit
+  `tools` list in `agents.json`; `"*"` covers all tools (still excluding the reserved `delegate`). An
+  explicit `tools` list in `agents.json` is a strict allowlist (`RoleConfig.ToolsStrict`): only exact
+  `mcp_<server>_<tool>` names listed and prefix patterns `mcp_<prefix>*` are exposed (the prefix before `*`
+  is matched literally — include `_` for a server: `mcp_github_*`, not `mcp_github*`), other MCP/integration
+  tools are not added. Explicit `mcp_*` names/patterns are tolerated even when the server is
+  absent/unavailable — the tool is simply absent from the role; any other unknown tool name still fails
+  validation.
 - Default execution mode is `parallel`.
 
 ## Tool calls

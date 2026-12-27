@@ -6,10 +6,12 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   (create/switch only for workers; the branch name is a short feature name, e.g. `evolution/tree-navigation`;
   `name` is required for create and any name not starting with `evolution/` gets the `evolution/` prefix
   automatically), `self_push`
-  (distribution/origin/owner/repo/URL/local path) and
+  (distribution/origin/owner/repo/URL/local path; a direct push of `main`/`master` — explicit or as the
+  current branch — is refused in code, use `self_merge`) and
   `self_merge` (merges `--no-ff --no-commit` into the target, runs `go build/vet/test` on the merged tree
-  before creating the merge commit and before any push; a conflict or red checks run `merge --abort`
-  (fallback `reset --hard HEAD`) and leave the target branch and push untouched; optional push). Direct
+  before creating the merge commit and before any push; a conflict, red checks or a canceled `ctx` after
+  checks run `merge --abort` (fallback `reset --hard HEAD`) with an independent non-canceled context and
+  leave the target branch and push untouched; optional push). Direct
   commits to `main`/`master` are forbidden in code (`self_commit`/`Manager.Commit` returns an error — create an
   `evolution/<name>` branch); push/merge only after reviewer acceptance and on explicit user request.
 - **Self-reconfiguration**: the `self_config` tool lets an agent change ARES configuration on the user's
@@ -34,7 +36,8 @@ Evolution goes through a branch: `self_branch(create)` → edits (`self_write`) 
 (`go build/vet/test`) → `self_commit` → reviewer acceptance → `self_push({target, branch})` →
 `self_merge({branch, push_target})` (merge into main/master with `--no-ff`, checks on the merged tree before
 the merge commit, then push). `self_merge` does not create a merge commit when the branch is already merged.
-`self_commit` refuses direct commits on `main`/`master`. `target`:
+`self_commit` refuses direct commits on `main`/`master`; `self_push` refuses pushing `main`/`master`
+(explicit or current branch) — those go only through `self_merge`. `target`:
 `distribution` (where ARES was built from), `origin`, `owner/repo`, git URL, `file://` or local path.
 An evolution branch is named after a short feature name: `evolution/<feature>` (e.g.
 `evolution/tree-navigation`, `evolution/release-automation`). `self_branch create` requires `name` (missing →
@@ -69,24 +72,37 @@ via the trial startup choice and `/evolution` — see "TUI flow" below; the CLI 
 `status|build|start|rollback`, with no accept/rework subcommands):
 - `Accept(ctx, rootDir)`: idempotent for phase `accepted`; requires phase `built` or `running` (otherwise
   `trial.error.not_trial`). If no branch is recorded (empty/`main`/`master`), it adds note
-  `trial.note.no_branch`, skips all git steps and still rebuilds the production binary. Otherwise it requires
-  a git repository, a `main` (or `master`) branch and a clean worktree (`git status --porcelain`), runs
-  `git checkout main`; before merging it verifies that the evolution branch tip still equals the commit
-  recorded at trial build (`state.commit`) — if the branch moved, it fails with the localized
+  `trial.note.no_branch`, skips git merge/push, but still requires a clean worktree when `rootDir` is a git
+  repository (`trial.error.dirty`), runs the accept checks (`go build ./...`, `go vet ./...`, `go test
+  ./...`, fail-fast, secrets masked) and then rebuilds the production binary. Otherwise it requires a git
+  repository, a `main` (or `master`) branch and a clean worktree (`git status --porcelain`), runs `git
+  checkout main`; before merging it verifies that the evolution branch tip still equals the commit recorded
+  at trial build (`state.commit`) — if the branch moved, it fails with the localized
   `trial.error.branchMoved` ("rebuild the trial") without merging; git remote/`rev-parse` errors propagate
   as `trial.error.git` (not silently treated as no remote), and `merge-base --is-ancestor` errors include
-  git stderr; if the evolution branch is not an ancestor of main it pushes the branch to `origin`
-  first when the remote exists (a push failure aborts before merge), then `git merge --no-ff -m "merge:
-  evolution branch <branch>" <branch>` (a merge failure runs `git merge --abort` and returns an error), then
-  pushes main when `origin` exists (a push-main failure returns an error with note
-  `trial.note.local_merge_kept` — the local merge is kept, no rebuild). If the branch is already merged it
-  adds note `trial.note.already_merged` and re-pushes main when `origin` exists. Finally it rebuilds the
-  production binary `bin/ares(.exe)` (build to `bin/ares.new`, verify `--version`, then `updater.ReplaceFile`;
-  the old binary stays untouched until the new one is verified), sets phase `accepted`, `accepted_at`,
-  `PID=0`, clears args/error and returns localized notes. Errors: `not_trial`, `not_git`, `no_main`, `dirty`,
-  `git`, `build`, `replace`, `branchMoved`; error details and returned errors are sanitized with
-  `security.Redact` + `security.MaskURLs`. Starting a new build cycle (and a failed build) resets the
-  timestamps `accepted_at`, `reworked_at` and `rolled_back_at`.
+  git stderr. If the branch is not an ancestor of main it remembers `oldMainSHA` (`rev-parse main`) and
+  runs `git merge --no-ff --no-commit -m "merge: evolution branch <branch>" <branch>`, then runs the accept
+  checks (`go build/vet/test ./...`, timeouts 5/5/20 min) on the merged, still uncommitted tree; red
+  checks, a canceled `ctx` (`ctx.Err()` is checked even after checks report success) or a merge/commit
+  error roll back with an independent non-canceled context (30 s timeout): `git reset --hard <oldMainSHA>`
+  (removes `MERGE_HEAD`, index and worktree changes in one step) and `git checkout <original branch>`;
+  `main`, `origin` and the production binary stay untouched and `trial.error.checks`/`ctx.Err()` is
+  returned. Only green checks create the merge commit (`git commit -m "merge: ..."`); a branch that turned
+  out already merged in a race gets note `trial.note.already_merged` and no empty commit. The
+  `already_merged` path (a retry or recovery) ALSO runs the accept checks once before the production build
+  and before any push: red checks return the error without building or pushing (the local merge commit
+  stays on local `main`, nothing goes to `origin`); `acceptChecks` runs exactly once per `Accept` call on
+  each path. Next, for both paths, the production binary `bin/ares(.exe)` is rebuilt (build to
+  `bin/ares.new`, verify `--version`, then `updater.ReplaceFile`; the old binary stays untouched until the
+  new one is verified) — nothing is pushed before this succeeds. Only then, for a recorded evolution
+  branch, if `origin` exists it pushes the branch and then `main` (the same common step for fresh and
+  `already_merged` retries: a push-branch failure keeps the local merge without push notes, a push-main
+  failure adds note `trial.note.local_merge_kept`; a retry re-runs checks, rebuilds and re-pushes both),
+  otherwise adds `trial.note.no_remote`; a successful push adds `trial.note.pushed`. Finally it sets
+  phase `accepted`, `accepted_at`, `PID=0`, clears args/error and returns localized notes. Errors:
+  `not_trial`, `not_git`, `no_main`, `dirty`, `git`, `checks`, `build`, `replace`, `branchMoved`; error
+  details and returned errors are sanitized with `security.Redact` + `security.MaskURLs`. Starting a new
+  build cycle (and a failed build) resets the timestamps `accepted_at`, `reworked_at` and `rolled_back_at`.
 - `Rework(ctx, rootDir)`: never kills its own PID (it may be called from the trial ARES itself); keeps
   `session_id` and `branch`; removes the trial binary only when the current executable is not the trial binary
   and the recorded PID is not alive (otherwise note `trial.note.trial_kept`); sets phase `reworked`,
@@ -130,9 +146,17 @@ unknown/foreign/subagent-only id silently falls back to normal startup.
    dialog (e.g. the `--resume` picker). Line mode prints `[1] Accept changes ... [2] Test [3] Send for
    rework` and reads one line (empty/2 = Test; 1/accept = Accept; 3/rework = Rework); with
    non-interactive/piped stdin the prompt is skipped (test hint printed, input not consumed).
-   - **Accept** runs `trial.Accept` (shows "Applying changes…"): success requests a smooth restart into the
-     production binary `bin/ares(.exe)` with `ARES_OPEN_SESSION` = current session; an error is shown in
-     the transcript and the trial stays current.
+   - **Accept** runs `trial.Accept` (shows "Applying changes…"): in the fullscreen TUI it runs in the
+     background (`trialBusy`, the result is picked up non-blockingly by `pollTrialAccept` in the main loop,
+     so the UI stays responsive during `go build/vet/test`; a repeated Accept and starting a turn/`!`
+     command are blocked while busy, only `/sessions`/`/detail` work; `/quit` and starting new turns are
+     blocked by busy while the background Accept runs, exiting is possible via Ctrl+D, confirmed Ctrl+C or
+     closing the window — in all these cases the TUI cancels the Accept `ctx` and waits for the rollback to
+     finish (`shutdownTrialAccept`, up to a 15 s guard timeout) so the working tree is not left with
+     `MERGE_HEAD`; the accept runs with a cancellable `ctx` and `pollTrialAccept` cancels it when the
+     result arrives. Success requests a smooth restart into the production binary `bin/ares(.exe)` with
+     `ARES_OPEN_SESSION` = current session; an error is shown in the transcript and the trial stays
+     current. Line mode stays synchronous.
    - **Test** (or Esc) stays in the trial and shows the trial-mode hint; use `/evolution` to open the
      evolution session for fixes, `/agent` to choose an agent; restart ARES to return to production.
    - **Send for rework** runs `trial.Rework` (shows "Applying changes…"). Because the process runs FROM the

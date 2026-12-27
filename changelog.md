@@ -5,6 +5,98 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — Периметр безопасности: web Host/Origin/токен, запрет push main, проверки Accept и строгий tools
+## 2026-12-27 — Security perimeter: web Host/Origin/token, main push ban, Accept checks and strict tools
+
+### Русский
+- **Web (DNS rebinding, CSRF, RCE на не-loopback)**: `Server` получил `bindLoopback` (по умолчанию true в
+  `NewServer`, в `Serve` — по bind-хосту) и `token`; `web_security.go` проверяет до маршрутов: на
+  loopback-бинде `Host` обязан быть loopback-именем (`127.0.0.0/8`, `localhost`, `::1`), иначе 403
+  `web.error.forbiddenHost`; непустой `Origin` обязан совпадать с `http(s)://<Host>` (`null`/чужой → 403
+  `web.error.forbiddenOrigin`) для всех биндов; при заданном токене все `/api/*` требуют
+  `Authorization: Bearer` со сравнением `subtle.ConstantTimeCompare` (иначе 401 `web.error.unauthorized` +
+  `WWW-Authenticate: Bearer`), статика открыта. `Serve` берёт `ARES_WEB_TOKEN` или генерирует случайный
+  32-байтный hex на не-loopback бинде (`resolveWebToken`, ошибка → `web.error.tokenGen`); на не-loopback
+  печатаются `web.warn.nonLoopback` и `cli.web.urlToken` (`?token=`). SPA (`app.js`) читает `?token=`,
+  хранит его в `sessionStorage`, убирает из адресной строки и шлёт Bearer во всех `fetch`
+  (`withAuthHeaders` в `api()` и отправке сообщения).
+- **`self_push`**: прямой push `main`/`master` (явно или текущей веткой) запрещён в коде до вызова
+  `selfupdate.Push` — для main/master только `self_merge`.
+- **`trial.Accept`**: новый порядок — чистое дерево → `checkout main` → `merge --no-ff --no-commit` →
+  `acceptChecks` (`go build/vet/test ./...`, fail-fast, секреты маскируются) → merge-коммит → сборка и
+  проверка prod-бинаря → push ветки и main. При красных проверках/конфликте merge откатывается
+  (`merge --abort`, запасной `reset --hard HEAD`) с возвратом на исходную ветку, без коммита, push и
+  сборки; `no_branch` требует чистое дерево и `acceptChecks`; при ошибке push локальный merge остаётся
+  для идемпотентного повтора (общий шаг push ветки и main). TUI fullscreen выполняет Accept в фоне
+  (`trialBusy`/`trialAcceptCh`, `pollTrialAccept` в главном цикле), блокируя повторный Accept и запуск
+  хода/`!`-команды, но не интерфейс.
+- **Надёжная отмена/откат**: `trial.Accept` и `self_merge` откатывают merge при ошибке, красных проверках
+  или отмене `ctx` независимым от отмены контекстом (30 с) — `reset --hard <oldMainSHA>`/`merge --abort`
+  снимает `MERGE_HEAD` и грязь, возвращает исходную ветку; `ctx.Err()` проверяется и после формально
+  успешных проверок. Путь `already_merged` в `trial.Accept` теперь тоже один раз прогоняет `acceptChecks`
+  перед сборкой и push: при провале локальный `main` остаётся локально, в origin ничего не пушится.
+  Выход из fullscreen TUI во время фонового Accept отменяет его `ctx` и ждёт отката (`shutdownTrialAccept`,
+  до 15 с). Web: пустой `Host` → 403, завершающая точка FQDN (`localhost.`) нормализуется, URL с токеном
+  для wildcard-бинда (`0.0.0.0`/`::`) показывает `127.0.0.1`; `self_push` оборачивает ошибку
+  `CurrentBranch` префиксом `self_push`; уточнено, что префикс `mcp_<prefix>*` сравнивается буквально;
+  `selfupdate.RunProcessEnv` не запускает процесс на уже отменённом `ctx` (как `exec.CommandContext`).
+- **`agents.json` явный `tools`**: `RoleConfig.ToolsStrict` (ставится `applyFileAgent` для списка без
+  `"*"`) делает список строгим allowlist: MCP/интеграционные тулы не добавляются автоматически,
+  поддержаны точные `mcp_*` и префиксные `mcp_<prefix>*`; без явного `tools` (встроенные роли, legacy
+  `roles.json`) прежнее поведение (все не-встроенные тулы всем ролям), `"*"` — все тулы кроме `delegate`.
+  Маска `agents.json` над legacy `roles.json` сохраняет `ToolsStrict`.
+- **Тесты и docs**: новые security-тесты `internal/interfaces/web` (Host/Origin/токен/`resolveWebToken`),
+  `internal/trial` (красные проверки, порядок checks/build до push, `no_branch`, `runAcceptChecks`),
+  `internal/roles/tools_strict_test.go`, `internal/interfaces/tui` (асинхронный Accept), `evolution_test.go`
+  (запрет push main); обновлены `AGENTS.md`, `readme.md`, `docs/{en,ru}/{web,config,evolution}.md`,
+  `docs/en/{agent,architecture}.md`, `integrations/README.md`, `.env.example`.
+
+### English
+- **Web (DNS rebinding, CSRF, non-loopback RCE)**: `Server` gained `bindLoopback` (true by default in
+  `NewServer`, set from the bind host in `Serve`) and `token`; `web_security.go` runs before routing: on a
+  loopback bind `Host` must be a loopback name (`127.0.0.0/8`, `localhost`, `::1`), else 403
+  `web.error.forbiddenHost`; a non-empty `Origin` must equal `http(s)://<Host>` (`null`/foreign → 403
+  `web.error.forbiddenOrigin`) for every bind; when a token is set, all `/api/*` require
+  `Authorization: Bearer` compared with `subtle.ConstantTimeCompare` (else 401 `web.error.unauthorized` +
+  `WWW-Authenticate: Bearer`), static assets stay open. `Serve` takes `ARES_WEB_TOKEN` or generates a
+  random 32-byte hex token on a non-loopback bind (`resolveWebToken`, failure → `web.error.tokenGen`); a
+  non-loopback bind prints `web.warn.nonLoopback` and `cli.web.urlToken` (`?token=`). The SPA (`app.js`)
+  reads `?token=`, keeps it in `sessionStorage`, strips it from the address bar and sends Bearer on all
+  `fetch` calls (`withAuthHeaders` in `api()` and message sending).
+- **`self_push`**: a direct push of `main`/`master` (explicit or the current branch) is refused in code
+  before `selfupdate.Push` — main/master go only through `self_merge`.
+- **`trial.Accept`**: new order — clean tree → `checkout main` → `merge --no-ff --no-commit` →
+  `acceptChecks` (`go build/vet/test ./...`, fail-fast, secrets masked) → merge commit → production
+  binary build/verification → push branch and main. Red checks or a merge conflict roll back
+  (`merge --abort`, fallback `reset --hard HEAD`) and restore the original branch, with no commit, push or
+  build; `no_branch` requires a clean tree and `acceptChecks`; a push failure keeps the local merge for an
+  idempotent retry (one common push step for the branch and main). The fullscreen TUI runs Accept in the
+  background (`trialBusy`/`trialAcceptCh`, `pollTrialAccept` in the main loop), blocking a repeated Accept
+  and starting a turn/`!` command while keeping the UI responsive.
+- **Reliable cancel/rollback**: `trial.Accept` and `self_merge` roll back the merge on error, red checks
+  or a canceled `ctx` with an independent non-canceled context (30 s) — `reset --hard <oldMainSHA>`/
+  `merge --abort` clears `MERGE_HEAD` and dirty files and restores the original branch; `ctx.Err()` is
+  checked even after checks formally report success. The `already_merged` path of `trial.Accept` now also
+  runs `acceptChecks` once before the build and push: on failure the local `main` stays local and nothing
+  is pushed to origin. Exiting the fullscreen TUI during a background Accept cancels its `ctx` and waits
+  for the rollback (`shutdownTrialAccept`, up to 15 s). Web: an empty `Host` → 403, a trailing FQDN dot
+  (`localhost.`) is normalized, the token URL for a wildcard bind (`0.0.0.0`/`::`) shows `127.0.0.1`;
+  `self_push` wraps a `CurrentBranch` error with the `self_push` prefix; the literal `mcp_<prefix>*` prefix
+  match is documented; `selfupdate.RunProcessEnv` does not spawn a process on an already canceled `ctx`
+  (like `exec.CommandContext`).
+- **`agents.json` explicit `tools`**: `RoleConfig.ToolsStrict` (set by `applyFileAgent` for a list without
+  `"*"`) makes the list a strict allowlist: MCP/integration tools are not added automatically, exact
+  `mcp_*` names and `mcp_<prefix>*` patterns are supported; without an explicit `tools` (built-ins, legacy
+  `roles.json`) the old behavior stays (all non-builtin tools for every role), `"*"` means all tools except
+  `delegate`. The `agents.json` mask over legacy `roles.json` preserves `ToolsStrict`.
+- **Tests and docs**: new security tests in `internal/interfaces/web` (Host/Origin/token/`resolveWebToken`),
+  `internal/trial` (red checks, checks/build before push, `no_branch`, `runAcceptChecks`),
+  `internal/roles/tools_strict_test.go`, `internal/interfaces/tui` (async Accept), `evolution_test.go`
+  (main push ban); updated `AGENTS.md`, `readme.md`, `docs/{en,ru}/{web,config,evolution}.md`,
+  `docs/en/{agent,architecture}.md`, `integrations/README.md`, `.env.example`.
+
+---
+
 ## 2026-12-27 — Безопасность эволюции: секреты, ошибки shell/self_*, проверки merge и защита от усечённых tool calls
 ## 2026-12-27 — Evolution safety: secrets, shell/self_* errors, merge checks and truncated tool-call protection
 

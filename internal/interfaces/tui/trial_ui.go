@@ -104,7 +104,7 @@ func sessionIDOf(s *storage.Session) string {
 // promptTrialStartupIfNeeded один раз за запуск проверяет пробную сборку, когда
 // слой диалога свободен.
 func (a *fsApp) promptTrialStartupIfNeeded() {
-	if a.trialPrompted || a.running || a.dlg != nil {
+	if a.trialPrompted || a.running || a.trialBusy || a.dlg != nil {
 		return
 	}
 	a.trialPrompted = true
@@ -113,7 +113,7 @@ func (a *fsApp) promptTrialStartupIfNeeded() {
 
 // maybePromptTrialStartup показывает стартовый выбор действия в пробной сборке.
 func (a *fsApp) maybePromptTrialStartup() {
-	if a.running || a.dlg != nil || a.rt == nil || strings.TrimSpace(a.rt.RootDir) == "" {
+	if a.running || a.trialBusy || a.dlg != nil || a.rt == nil || strings.TrimSpace(a.rt.RootDir) == "" {
 		return
 	}
 	rep := trialStatusFn(a.rt.RootDir)
@@ -153,13 +153,64 @@ func (a *fsApp) trialApplying() {
 	a.draw()
 }
 
+// trialAccept запускает Accept в фоне (go build/vet/test могут идти минутами):
+// UI не блокируется, результат забирает pollTrialAccept в главном цикле.
 func (a *fsApp) trialAccept() {
-	a.trialApplying()
-	if _, err := trialAcceptFn(context.Background(), a.rt.RootDir); err != nil {
-		a.addError(err)
+	if a.trialBusy {
 		return
 	}
-	a.restartInto(trial.ProductionBinaryPath(a.rt.RootDir), a.currentSessionID())
+	a.trialBusy = true
+	ch := make(chan error, 1) // буфер 1: горутина не зависнет, даже если TUI уже закрыт
+	a.trialAcceptCh = ch
+	ctx, cancel := context.WithCancel(context.Background())
+	a.trialCancel = cancel
+	a.trialApplying()
+	rootDir := a.rt.RootDir
+	go func() {
+		_, err := trialAcceptFn(ctx, rootDir)
+		ch <- err
+	}()
+}
+
+// pollTrialAccept неблокирующе забирает результат фонового trialAccept (вызывается в главном цикле).
+func (a *fsApp) pollTrialAccept() {
+	if !a.trialBusy || a.trialAcceptCh == nil {
+		return
+	}
+	select {
+	case err := <-a.trialAcceptCh:
+		a.trialBusy = false
+		a.trialAcceptCh = nil
+		if a.trialCancel != nil {
+			a.trialCancel()
+			a.trialCancel = nil
+		}
+		if err != nil {
+			a.addError(err)
+			return
+		}
+		a.restartInto(trial.ProductionBinaryPath(a.rt.RootDir), a.currentSessionID())
+	default:
+	}
+}
+
+// shutdownTrialAccept отменяет фоновый trial.Accept и ждёт завершения отката merge
+// (не дольше 15 с), чтобы выход из TUI не оставил MERGE_HEAD на диске.
+func (a *fsApp) shutdownTrialAccept() {
+	if a.trialCancel != nil {
+		a.trialCancel()
+	}
+	if !a.trialBusy || a.trialAcceptCh == nil {
+		a.trialCancel = nil
+		return
+	}
+	select {
+	case <-a.trialAcceptCh:
+	case <-time.After(15 * time.Second):
+	}
+	a.trialBusy = false
+	a.trialAcceptCh = nil
+	a.trialCancel = nil
 }
 
 func (a *fsApp) trialRework() {
@@ -188,7 +239,7 @@ func (a *fsApp) restartInto(exe, sessionID string) {
 
 // maybeOfferTrialRestart после завершения хода предлагает перезапуск в новую пробную сборку.
 func (a *fsApp) maybeOfferTrialRestart() {
-	if a.running || a.dlg != nil || a.quit || a.rt == nil || strings.TrimSpace(a.rt.RootDir) == "" {
+	if a.running || a.trialBusy || a.dlg != nil || a.quit || a.rt == nil || strings.TrimSpace(a.rt.RootDir) == "" {
 		return
 	}
 	st, ok := takeNewTrialBuild(trialStatusFn(a.rt.RootDir), a.startedAt, &a.lastOfferedBuiltAt)
@@ -205,7 +256,7 @@ func (a *fsApp) maybeOfferTrialRestart() {
 // cmdEvolution — /evolution: в release создаёт новую сессию эволюции АРЭС,
 // в пробной сборке открывает сессию, из которой собрана пробная версия.
 func (a *fsApp) cmdEvolution() {
-	if a.running {
+	if a.running || a.trialBusy {
 		a.status = a.tr("tui.fs.busy")
 		return
 	}

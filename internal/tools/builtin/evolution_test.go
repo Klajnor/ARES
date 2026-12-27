@@ -146,6 +146,86 @@ func TestSelfPushTool(t *testing.T) {
 	}
 }
 
+// self_push не пушит main/master напрямую (ни явно, ни как текущую ветку):
+// для main/master есть только self_merge.
+func TestSelfPushRejectsMainDirectly(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	bare := newBareRepo(t)
+	tctx := defaultCtx(dir)
+	tctx.Role = "worker"
+	ctx := context.Background()
+	pushTool := findTool(t, SelfTools(), "self_push")
+
+	if _, err := pushTool.Execute(ctx, map[string]any{"target": bare, "branch": "main"}, tctx); err == nil || !strings.Contains(err.Error(), "self_merge") {
+		t.Errorf("явный push main должен быть запрещён: %v", err)
+	}
+	if _, err := pushTool.Execute(ctx, map[string]any{"target": bare}, tctx); err == nil || !strings.Contains(err.Error(), "self_merge") {
+		t.Errorf("push текущей main (пустой branch) должен быть запрещён: %v", err)
+	}
+	if _, err := pushTool.Execute(ctx, map[string]any{"target": bare, "branch": "master"}, tctx); err == nil || !strings.Contains(err.Error(), "self_merge") {
+		t.Errorf("явный push master должен быть запрещён: %v", err)
+	}
+	if out := runGitCmd(t, dir, "--git-dir", bare, "for-each-ref", "--format=%(refname)"); out != "" {
+		t.Errorf("в bare появились ссылки после запрещённого push: %q", out)
+	}
+
+	// Обычная ветка (пустой branch = текущая) пушится как раньше.
+	runGitCmd(t, dir, "checkout", "-b", "evolution/test-push")
+	writeTestFile(t, filepath.Join(dir, "new.txt"), "new\n")
+	commitAll(t, dir, "feature commit")
+	head := runGitCmd(t, dir, "rev-parse", "HEAD")
+	out, err := pushTool.Execute(ctx, map[string]any{"target": bare}, tctx)
+	if err != nil || !strings.Contains(out, "Запушено: evolution/test-push") {
+		t.Fatalf("push обычной текущей ветки: out=%q err=%v", out, err)
+	}
+	if got := runGitCmd(t, dir, "--git-dir", bare, "rev-parse", "refs/heads/evolution/test-push"); got != head {
+		t.Errorf("ветка в bare = %s, want %s", got, head)
+	}
+	if out, merr := exec.Command("git", "--git-dir", bare, "rev-parse", "--verify", "--quiet", "refs/heads/main").Output(); merr == nil && strings.TrimSpace(string(out)) != "" {
+		t.Errorf("main не должен был попасть в bare: %q", out)
+	}
+}
+
+// Отмена ctx хода во время projectChecks (даже если стаб вернул ok=true):
+// self_merge не коммитит merge и откатывает его с независимым от отмены контекстом.
+func TestSelfMergeCancelRollsBackWithFreshContext(t *testing.T) {
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	tctx.Role = "worker"
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	runGitCmd(t, dir, "checkout", "-b", "evolution/cancel")
+	writeTestFile(t, filepath.Join(dir, "feature.go"), "package main\n\nfunc Feature() int { return 7 }\n")
+	commitAll(t, dir, "feature")
+	mainBefore := runGitCmd(t, dir, "rev-parse", "main")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	checksCalled := false
+	stubProjectChecks(t, func(_ context.Context, _ string) (bool, string, error) {
+		checksCalled = true
+		cancel()
+		return true, "checks ok", nil
+	})
+	if _, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/cancel"}, tctx); err == nil {
+		t.Fatal("self_merge должен вернуть ошибку при отмене ctx после projectChecks")
+	}
+	if !checksCalled {
+		t.Fatal("projectChecks не вызывался")
+	}
+	if got := runGitCmd(t, dir, "rev-parse", "main"); got != mainBefore {
+		t.Errorf("main изменился: %s → %s", mainBefore, got)
+	}
+	if out, merr := exec.Command("git", "-C", dir, "rev-parse", "-q", "--verify", "MERGE_HEAD").Output(); merr == nil && strings.TrimSpace(string(out)) != "" {
+		t.Errorf("MERGE_HEAD остался после отката: %q", out)
+	}
+	if out := runGitCmd(t, dir, "status", "--porcelain"); out != "" {
+		t.Errorf("рабочее дерево грязное после отката:\n%s", out)
+	}
+	if cur := runGitCmd(t, dir, "rev-parse", "--abbrev-ref", "HEAD"); cur != "evolution/cancel" {
+		t.Errorf("исходная ветка не восстановлена: HEAD = %q", cur)
+	}
+}
+
 func TestSelfMergeGreenNoPush(t *testing.T) {
 	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "main")
