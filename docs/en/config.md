@@ -162,8 +162,12 @@ Settings live in the SQLite DB `~/.ares/ares.db` (`<settings dir>/ares.db`, on W
 `%USERPROFILE%\.ares\ares.db`; `config.SettingsDBPath`), table `settings(key TEXT PRIMARY KEY, value TEXT
 NOT NULL)` plus the named provider key table `provider_keys(id, provider, name, key_enc, hint, active,
 created_at, updated_at, UNIQUE(provider, name))`; package `internal/settings`, driver
-`modernc.org/sqlite` (pure Go, no cgo). `ares.db` (it holds the encrypted API keys) is the settings file to
-back up. Process environment variables (`AI_API_KEY`, `ARES_*`) override
+`modernc.org/sqlite` (pure Go, no cgo). The DB runs in WAL mode (`journal_mode(WAL)` with
+`busy_timeout(5000)`): several ARES processes and independent `settings.Open` handles read and write
+concurrently without "database is locked", and each handle sees fresh committed data. While the DB is open,
+SQLite keeps side files `ares.db-wal` and `ares.db-shm` next to `ares.db` (checkpointed and removed on a
+clean close; back them up together with `ares.db`, or copy after ARES exits). `ares.db` (it holds the
+encrypted API keys) is the settings file to back up. Process environment variables (`AI_API_KEY`, `ARES_*`) override
 stored settings. A legacy `.env` (first `<settings dir>/.env`, then the ARES repo root `.env`; settings dir
 values win) is imported once into the DB while the `settings` table has no rows and no named keys exist;
 afterwards `.env` is ignored

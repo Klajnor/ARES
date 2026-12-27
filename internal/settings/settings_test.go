@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -365,5 +366,71 @@ func TestApply(t *testing.T) {
 	}
 	if v, ok, err := d.Get("c"); err != nil || !ok || v != "new" {
 		t.Fatalf("Get(c) = %q,%v,%v, want new/true/nil", v, ok, err)
+	}
+}
+
+func TestOpenEnablesWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ares.db")
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer d.Close()
+	var mode string
+	if err := d.db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil {
+		t.Fatalf("PRAGMA journal_mode: %v", err)
+	}
+	if !strings.EqualFold(mode, "wal") {
+		t.Fatalf("journal_mode = %q, want wal", mode)
+	}
+	var busy int
+	if err := d.db.QueryRow(`PRAGMA busy_timeout`).Scan(&busy); err != nil {
+		t.Fatalf("PRAGMA busy_timeout: %v", err)
+	}
+	if busy != 5000 {
+		t.Fatalf("busy_timeout = %d, want 5000", busy)
+	}
+}
+
+func TestTwoInstancesSeeFreshDataInWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ares.db")
+	s1, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open s1: %v", err)
+	}
+	defer s1.Close()
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open s2: %v", err)
+	}
+	defer s2.Close()
+	for i := 0; i < 20; i++ {
+		k1 := fmt.Sprintf("s1-%d", i)
+		if err := s1.Set(k1, "v1"); err != nil {
+			t.Fatalf("s1.Set: %v", err)
+		}
+		if v, ok, err := s2.Get(k1); err != nil || !ok || v != "v1" {
+			t.Fatalf("s2.Get(%s) = %q,%v,%v", k1, v, ok, err)
+		}
+		k2 := fmt.Sprintf("s2-%d", i)
+		if err := s2.Set(k2, "v2"); err != nil {
+			t.Fatalf("s2.Set: %v", err)
+		}
+		if v, ok, err := s1.Get(k2); err != nil || !ok || v != "v2" {
+			t.Fatalf("s1.Get(%s) = %q,%v,%v", k2, v, ok, err)
+		}
+	}
+	all, err := s1.All()
+	if err != nil {
+		t.Fatalf("All: %v", err)
+	}
+	if len(all) != 40 {
+		t.Fatalf("rows = %d, want 40", len(all))
+	}
+	if err := s1.Close(); err != nil {
+		t.Fatalf("s1.Close: %v", err)
+	}
+	if err := s2.Close(); err != nil {
+		t.Fatalf("s2.Close: %v", err)
 	}
 }

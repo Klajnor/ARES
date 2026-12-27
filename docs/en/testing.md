@@ -84,8 +84,8 @@ accepted by `AddThinkingLevelChange`, unknown
 session errors; `TestSessionSettingsForkClone`: clone/fork copy the entries and their labels),
 `images_test.go` (`TestMessagesWithImagesRoundTrip` — user message `Images` survive a JSONL write/read and
 `GetMessages`; `TestMessagesWithFourLargeImagesRoundTrip` — 4 × 5 MiB images go through
-`AddMessage`/`GetMessages`, `GetEntries`, the compaction projection and `ImportSessionFromJSONL` (32 MiB
-JSONL line limit); `TestImportExportPreservesImages` — export + import keep the persisted images),
+`AddMessage`/`GetMessages`, `GetEntries`, the compaction projection and `ImportSessionFromJSONL` (large
+~28 MiB lines); `TestImportExportPreservesImages` — export + import keep the persisted images),
 `import_test.go` (`TestImportSessionFromJSONL`: header + `llm.Message` lines roundtrip, header `id`
 preserved, title/role trimmed, `created_at` kept, workspaces normalized lexically and deduped, registered
 `project` kept, chained entries with leaf = last, no labels; `TestImportSessionFromJSONLMetaRules`: taken id
@@ -537,6 +537,27 @@ atomic validation, archived rejection, JSON/text `projects`/`workspace_names`, `
 refusal); projects/tasks tools: `internal/tools/builtin/projects_test.go`
 `TestArchivedProjectsMarkersAndTaskLinks` (`projects_list`/`project_get` show `(archived)`,
 `task_set_projects` rejects an archived project for new links, keeps an existing archived link updatable);
+cross-process storage (`internal/storage/crossproc_test.go`, `over32_test.go`): `TestCrossProcLockHelper`
+is a helper process (`os.Args[0] -test.run=^TestCrossProcLockHelper$`, mode via `ARES_TEST_STORAGE_HELPER`,
+`exec.CommandContext` with a 20 s timeout and cleanup kill) that holds `storage.lock` (`READY` on stdout,
+waits for stdin EOF); `TestCrossProcStorageLockBlocksWrite` proves a mutating `AddFavorite` waits while a
+foreign process holds `storage.lock` (fails if the OS lock in `lockDataDirWrite` is removed),
+`TestCrossProcFavoritesNoLostUpdates` runs 2×40 concurrent `AddFavorite` in two processes and expects all
+80 unique entries (no lost RMW updates), `TestReadPathsCreateNoFiles` (only read methods → empty dataDir,
+no `locks/`), `TestAcquireSessionTurnLockSameProcess` (second acquire → busy, release idempotent, lock file
+kept), `TestCrossProcTurnLockBusyAndKilledProcessReleases` (helper holds turn lock → parent fails fast,
+`Process.Kill` without release → OS frees the lock and parent acquires it), `TestAcquireBlockingFileLockTimeout`
+(100 ms timeout → `storage.lockTimeout`), `TestReadSessionWithEntryOver32MiB` (33 MiB `AddMessage` entry +
+next message read back by `GetMessages`/`GetEntries`; old 32 MiB scanner failed with `ErrTooLong`),
+`TestForEachLine` (no trailing newline, empty lines, 5 MiB line, callback error stops reading);
+agent turn lock (`internal/agent/turnlock_test.go`): `TestRunTurnLockRejectsSecondRunSameSession` (while a
+blocking first `Run` is in flight, a second `AgentSystem`/`Store` on the same dataDir gets
+`storage.sessionBusy`, LLM is not called again, the activity mark stays; after completion the lock is
+free), `TestRunTurnLockParallelDifferentSessions`, `TestRunTurnLockEphemeralNoLockFiles` (ephemeral run
+works while another session's lock is held and creates no turn lock file); settings WAL
+(`internal/settings/settings_test.go`): `TestOpenEnablesWAL` (`PRAGMA journal_mode` = wal,
+`busy_timeout` = 5000), `TestTwoInstancesSeeFreshDataInWAL` (two `Open` handles on one file see each
+other's writes without errors);
 session links/workspaces (`storage` links: favorites add/remove/list/idempotency/
 corruption, session workspaces add/remove/set incl. removed flag, project/task/tracker links incl. reuse,
 detach/relink removing the session from the old task's `session_ids` while keeping the task,

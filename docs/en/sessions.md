@@ -154,7 +154,21 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   runtimes and live sidecar marks. Deleting a session deletes its sidecar too. A message submitted in the
   fullscreen TUI to a session that is running in another process (live foreign pid) does not start a turn:
   the status shows "Session is running in another process (pid N)" (RU «Сессия выполняется в другом
-  процессе (pid N)») and the editor text is kept; an expired mark does not block.
+  процессе (pid N)») and the editor text is kept; an expired mark does not block. The sidecar is
+  informational for the UI; the actual cross-process turn gate is an OS file lock:
+  `Store.AcquireSessionTurnLock(id)` takes `<dataDir>/locks/turns/<id>.lock` non-blocking (`LockFileEx`
+  on Windows / `flock` on Unix via the standard library) before a non-ephemeral `AgentSystem.Run` writes
+  its activity mark, and releases it last (after the mark is removed). A second process trying to run the
+  same session fails fast with the localized `storage.sessionBusy` error and never overwrites the foreign
+  activity mark or `leaf_id`; the OS drops the lock when the owning process dies, so leftover lock files
+  are harmless and never deleted. Subagents lock their own child session ids; `--no-session` runs take no
+  lock. Every public mutating `Store` method additionally serializes read-modify-write of sessions,
+  `projects.json`, `workspaces.json`, `tasks/`, `favorites.json` and usage with an OS lock
+  `<dataDir>/locks/storage.lock` (taken after the in-process dataDir mutex; 30 s wait, then the localized
+  `storage.lockTimeout` error); read-only methods take no OS lock and create no files or directories.
+  Writes are durable: `appendJSONLine` and `fsutil.WriteFileAtomic` call `Sync()` before close/rename
+  (the temp file is removed on any error). JSONL files are read line-by-line without the old 32 MiB
+  scanner limit, so a session containing a >32 MiB entry stays readable.
 
 ### Session picker, import and copy
 - **`/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`**:
@@ -218,7 +232,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   (decoded) each; the type is detected from the content and must match `media_type`. Images are saved with
   the user message, re-sent to the model in the history of later turns and survive JSONL import/export
   (`/session export x.jsonl` → `/sessions import x.jsonl`) and compaction projection. The JSONL reader
-  accepts lines up to 32 MiB (`maxLineSize`: 4 × 5 MiB base64 + envelope/JSON overhead).
+  has no line-length cap (`forEachLine` reads arbitrary lines; a 4 × 5 MiB image message is ~28 MB of
+  base64 plus envelope/JSON overhead and larger entries are read too).
 - **Entry points**: CLI `ares run --image <path>` (see [cli-rpc.md](cli-rpc.md), "Images: `--image`"),
   TUI `@<path>` tokens in fullscreen and line modes (see [tui.md](tui.md), "Image attachments"), and the web
   composer / `POST /api/sessions/:id/messages` (see [web.md](web.md)). A text caption is required (image-only

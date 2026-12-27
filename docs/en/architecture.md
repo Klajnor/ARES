@@ -1380,7 +1380,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `<settings dir>/ares.db` (`config.SettingsDBPath(settingsDir) = <settingsDir>/ares.db`, `SettingsDBName =
   "ares.db"`; `ARES_HOME` overrides the settings dir; file created 0600, table
   `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)` plus `provider_keys(id, provider, name, key_enc,
-  hint, active, created_at, updated_at, UNIQUE(provider, name))`, `busy_timeout(5000)`), `Close`, `Path`,
+  hint, active, created_at, updated_at, UNIQUE(provider, name))`, `busy_timeout(5000)` +
+  `journal_mode(WAL)` so separate handles/processes read and write concurrently; WAL side files
+  `ares.db-wal`/`ares.db-shm` live next to `ares.db` while open), `Close`, `Path`,
   `Get`/`Set`/`SetMany` (transactional upsert)/`Delete`/`All`; empty keys rejected. Process env (`AI_API_KEY`,
   `ARES_*`) overrides stored settings; `ares.db` is the settings file to back up (`agents.json`/`roles.json` stay files,
   `data`/`knowledge` dirs unchanged). Named provider keys (`keys.go`): `ProviderKey{ID, Provider, Name,
@@ -1862,12 +1864,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   records usage best-effort, then `SetSessionLeaf(target)` and `AddBranchSummary(summary, oldLeaf)` with
   rollback to `oldLeaf` if the summary append fails; LLM/empty summary errors leave the session unchanged;
   returns the summary text).
-- `internal/storage/` — file storage for sessions/projects/tasks (JSON/JSONL; settings use SQLite via `internal/settings`): `NewWithSessionsDir(dataDir, sessionsDir)` keeps sessions, messages and usage in `sessionsDir` while `projects.json`, `workspaces.json`, `tasks/` and `favorites.json` remain in `dataDir` and the mutex is shared per `dataDir` (`New(dataDir)` delegates with `<dataDir>/sessions`; an empty `sessionsDir` falls back to it). Default paths: `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename,
+- `internal/storage/` — file storage for sessions/projects/tasks (JSON/JSONL; settings use SQLite via `internal/settings`): `NewWithSessionsDir(dataDir, sessionsDir)` keeps sessions, messages and usage in `sessionsDir` while `projects.json`, `workspaces.json`, `tasks/` and `favorites.json` remain in `dataDir` and the mutex is shared per `dataDir` (`New(dataDir)` delegates with `<dataDir>/sessions`; an empty `sessionsDir` falls back to it). Cross-process locking (`oslock.go` + `oslock_windows.go`/`oslock_unix.go` using only stdlib `syscall`: `LockFileEx` range `[0,1)` on Windows, `flock(LOCK_EX|LOCK_NB)` on Unix; `locks.go`): lock ordering is always the in-process `s.mu` first, then the OS lock. `lockDataDirWrite()` takes `<dataDir>/locks/storage.lock` blocking (30 s timeout → `storage.lockTimeout`) right after `s.mu.Lock()` in every public mutating `Store` method (`CreateSessionWithTask`, `RenameSession`, `UpdateSession`, `DeleteSession`, `AddMessage`, tree/links/projects/workspaces/tasks mutations, `ForkSession`/`CloneSession` via `forkSessionLocked`, `AddUsage`, `ImportSessionFromJSONL`); read-only methods take no OS lock and create nothing on disk (the `locks/` dir is created lazily on capture); lock files are never deleted. `AcquireSessionTurnLock(id)` takes `<dataDir>/locks/turns/<id>.lock` non-blocking (`errFileLockBusy` → `storage.sessionBusy`); `AgentSystem.Run` calls it for non-ephemeral sessions before `startSessionActivity` and releases it last (after the activity mark is removed); `appendJSONLine` and `fsutil.WriteFileAtomic` call `Sync()` before close/rename (temp file removed on error). Default paths: `$ARES_DATA_DIR/sessions/<id>.json` (atomic tmp+rename,
   carries `leaf_id` = active branch tip, `leaf_cleared` (`Session.LeafCleared`: set by
   `SetSessionLeaf(sessionID, "")` so `currentLeafID`/`branchEntriesLocked` treat the branch as empty and the
   next message becomes a root; cleared by `AddMessage`/`AddBranchSummary`; legacy sessions with an empty
   `leaf_id` and no flag still fall back to the last entry) and `Session.Labels` map entryID→label, max 80
-  runes, nil when empty; fork/clone copy labels of copied entries only), `<id>.jsonl` (`tree.go`: append O_APPEND, `maxLineSize` 32 MiB scanner (4 × `llm.MaxImageBytes` base64 + JSON overhead; the same constant is used by the scanners in `tree.go`/`import.go`/`usage.go`),
+  runes, nil when empty; fork/clone copy labels of copied entries only), `<id>.jsonl` (`tree.go`: append O_APPEND + `Sync`, lines read with the shared `lines.go` `forEachLine(io.Reader, func(line string) error)` helper built on `bufio.Reader.ReadString('\n')` — no 32 MiB scanner cap, so entries written larger than 32 MiB stay readable in `tree.go`/`usage.go`/`import.go`; empty lines are skipped by each callback,
   broken lines skipped; each line is an envelope `{type:"message", id, parent_id, timestamp, message}`,
   `{type:"compaction", id, parent_id, timestamp, summary, first_kept_id, tokens_before}`,
   `{type:"branch_summary", id, parent_id, timestamp, summary, from_id}` (`Entry.FromID`),
@@ -1882,7 +1884,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   read/write and JSONL import/export round-trips (`importSessionFile` parses `llm.Message` lines as-is);
   tests: `internal/storage/images_test.go` (`TestMessagesWithImagesRoundTrip`,
   `TestMessagesWithFourLargeImagesRoundTrip` — 4 × 5 MiB images survive `AddMessage`/`GetMessages`,
-  `GetEntries`, the compaction projection and `ImportSessionFromJSONL`, exercising the 32 MiB line limit,
+  `GetEntries`, the compaction projection and `ImportSessionFromJSONL`, exercising large (~28 MiB) lines,
   `TestImportExportPreservesImages`); `LeafCleared` marks an explicitly
   cleared branch; an empty `leaf_id` on an envelope session is an empty branch (the next message becomes a
   root), while legacy-only sessions fall back to the last entry until cleared; bare `llm.Message` lines are read as legacy entries
@@ -1950,7 +1952,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   removes stale/dead/invalid marks best-effort, `ListSessionActivity() map[string]ActivityInfo` scans the
   directory, drops dead/invalid marks and orphan marks of missing sessions (no `<id>.json`);
   `DeleteSession` also removes the sidecar; `DeleteSession`/`ListSessions`
-  ignore sidecars as sessions. Producer: `AgentSystem.Run` (`internal/agent/activity.go`) for non-ephemeral
+  ignore sidecars as sessions. The sidecar is informational for the UI: the cross-process turn gate is
+  `Store.AcquireSessionTurnLock(id)` (`<dataDir>/locks/turns/<id>.lock`, see above), taken by `Run`
+  before `startSessionActivity` and released last; a second process gets `storage.sessionBusy` and writes
+  neither the sidecar nor `leaf_id`. Producer: `AgentSystem.Run` (`internal/agent/activity.go`) for non-ephemeral
   sessions with a non-empty id sets `running` and starts a heartbeat goroutine (`activityHeartbeatInterval`,
   2 s; injectable in tests) calling `HeartbeatSessionActivity`, stopped and waited on in a defer that removes
   only its own mark; the fullscreen TUI writes `waiting` when an `ask_user` answer is pending

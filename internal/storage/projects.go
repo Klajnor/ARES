@@ -166,6 +166,11 @@ func sameProjectPath(a, b string) bool {
 func (s *Store) AddProject(project Project) (Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Project{}, err
+	}
+	defer release()
 	name := strings.TrimSpace(project.Name)
 	if err := ValidateProjectName(name); err != nil {
 		return Project{}, err
@@ -224,6 +229,11 @@ func (s *Store) AddProject(project Project) (Project, error) {
 func (s *Store) RemoveProject(name string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	projects, err := s.loadProjectsLocked()
 	if err != nil {
 		return false, err
@@ -277,6 +287,11 @@ func sessionReferencesProject(session *Session, name string) bool {
 func (s *Store) RenameProject(oldName, newName string) (Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Project{}, err
+	}
+	defer release()
 	newName = strings.TrimSpace(newName)
 	if err := ValidateProjectName(newName); err != nil {
 		return Project{}, err
@@ -375,6 +390,11 @@ func replaceProjectName(names []string, oldName, newName string) ([]string, bool
 func (s *Store) SetProjectDescription(name, description string) (Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Project{}, err
+	}
+	defer release()
 	projects, err := s.loadProjectsLocked()
 	if err != nil {
 		return Project{}, err
@@ -401,6 +421,11 @@ func (s *Store) SetProjectDescription(name, description string) (Project, error)
 func (s *Store) SetProjectPaths(name string, paths []string) (Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Project{}, err
+	}
+	defer release()
 	projects, err := s.loadProjectsLocked()
 	if err != nil {
 		return Project{}, err
@@ -435,6 +460,11 @@ func (s *Store) SetProjectPaths(name string, paths []string) (Project, error) {
 func (s *Store) SetProjectArchived(name string, archived bool) (Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Project{}, err
+	}
+	defer release()
 	projects, err := s.loadProjectsLocked()
 	if err != nil {
 		return Project{}, err

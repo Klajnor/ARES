@@ -105,6 +105,11 @@ func (s *Store) getWorkspaceLocked(name string) (*Workspace, error) {
 func (s *Store) AddWorkspace(ws Workspace) (Workspace, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Workspace{}, err
+	}
+	defer release()
 	name := strings.TrimSpace(ws.Name)
 	if err := validateWorkspaceName(name); err != nil {
 		return Workspace{}, err
@@ -135,6 +140,11 @@ func (s *Store) AddWorkspace(ws Workspace) (Workspace, error) {
 func (s *Store) RenameWorkspace(oldName, newName string) (Workspace, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Workspace{}, err
+	}
+	defer release()
 	newName = strings.TrimSpace(newName)
 	if err := validateWorkspaceName(newName); err != nil {
 		return Workspace{}, err
@@ -189,6 +199,11 @@ func (s *Store) RenameWorkspace(oldName, newName string) (Workspace, error) {
 func (s *Store) SetWorkspacePath(name, path string) (Workspace, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Workspace{}, err
+	}
+	defer release()
 	abs, err := normalizeWorkspacePath(path)
 	if err != nil {
 		return Workspace{}, err
@@ -220,6 +235,11 @@ func (s *Store) SetWorkspacePath(name, path string) (Workspace, error) {
 func (s *Store) SetWorkspaceArchived(name string, archived bool) (Workspace, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Workspace{}, err
+	}
+	defer release()
 	workspaces, err := s.loadWorkspacesLocked()
 	if err != nil {
 		return Workspace{}, err
@@ -247,6 +267,11 @@ func (s *Store) SetWorkspaceArchived(name string, archived bool) (Workspace, err
 func (s *Store) RemoveWorkspace(name string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	workspaces, err := s.loadWorkspacesLocked()
 	if err != nil {
 		return false, err

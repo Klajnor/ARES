@@ -797,9 +797,15 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		session = &created
 	}
 
-	// Метка активности для других процессов (TUI/run/rpc/web видят чужие ходы);
-	// ephemeral-сессии в хранилище не пишутся.
+	// Межпроцессный лок хода: второй процесс не перезапишет activity-метку и LeafID сессии.
+	// release зарегистрирован ПЕРВЫМ — по LIFO сработает ПОСЛЕДНИМ, после снятия метки активности.
+	// ephemeral-сессии в хранилище не пишутся и лок не берут.
 	if !opts.Ephemeral && session.ID != "" {
+		releaseTurnLock, lockErr := s.Storage.AcquireSessionTurnLock(session.ID)
+		if lockErr != nil {
+			return nil, lockErr
+		}
+		defer releaseTurnLock()
 		defer s.startSessionActivity(session.ID)()
 	}
 
