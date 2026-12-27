@@ -62,10 +62,11 @@ func TestFullscreenImageAttachment(t *testing.T) {
 
 	// 1. Изображение прикреплено, маркер в транскрипте, текст не изменён.
 	// Пробел перед Enter закрывает @-попап подсказок файлов, не меняя текст.
+	mark := outputMark(tr)
 	feed(t, pw, "look @img.png \r")
-	waitOutput(t, tr, "reply-1", 5*time.Second)
-	waitOutput(t, tr, "[image: img.png]", 3*time.Second)
-	waitTurnDone(t, tr, 1)
+	waitOutputAfter(t, tr, mark, "reply-1", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "[image: img.png]", 3*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	msgs := llmFake.messagesAt(0)
 	user, ok := lastUserMessage(msgs)
 	if !ok {
@@ -79,9 +80,10 @@ func TestFullscreenImageAttachment(t *testing.T) {
 	}
 
 	// 2. Не-изображение @note.txt: без картинок, обычный текст.
+	mark = outputMark(tr)
 	feed(t, pw, "read @note.txt \r")
-	waitOutput(t, tr, "reply-2", 5*time.Second)
-	waitTurnDone(t, tr, 2)
+	waitOutputAfter(t, tr, mark, "reply-2", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 2)
 	user, ok = lastUserMessage(llmFake.messagesAt(1))
 	if !ok || user.Content != "read @note.txt" {
 		t.Fatalf("note.txt user = %+v, %v", user, ok)
@@ -115,9 +117,10 @@ func TestFullscreenImageAttachment(t *testing.T) {
 	feed(t, pw, "\x15")
 
 	// 5. Шаблон с @img.png — тоже прикрепляет изображение и маркер.
+	mark = outputMark(tr)
 	feed(t, pw, "/look\r")
-	waitOutput(t, tr, "reply-3", 5*time.Second)
-	waitTurnDone(t, tr, 3)
+	waitOutputAfter(t, tr, mark, "reply-3", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 3)
 	user, ok = lastUserMessage(llmFake.messagesAt(2))
 	if !ok || strings.TrimSpace(user.Content) != "see @img.png" {
 		t.Fatalf("template user = %+v, %v", user, ok)

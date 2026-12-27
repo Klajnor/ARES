@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ares/internal/buildinfo"
 	"ares/internal/selfupdate"
 	"ares/internal/tools"
 )
@@ -53,6 +54,7 @@ func selfBranchTool() tools.Tool {
 				if err := manager.CreateBranch(ctx, name); err != nil {
 					return "", err
 				}
+				buildinfo.ResetCache()
 				return fmt.Sprintf("Создана и активна ветка: %s", name), nil
 			}
 			if name == "" {
@@ -64,6 +66,7 @@ func selfBranchTool() tools.Tool {
 			if err := manager.SwitchBranch(ctx, name); err != nil {
 				return "", err
 			}
+			buildinfo.ResetCache()
 			return fmt.Sprintf("Переключено на ветку: %s", name), nil
 		},
 	}
@@ -104,6 +107,9 @@ func selfMergeTool() tools.Tool {
 			if err := manager.EnsureRepo(ctx); err != nil {
 				return "", err
 			}
+			// self_merge переключает ветки/мерджит/откатывает: кэш git-данных
+			// buildinfo сбрасываем на любом выходе (в т.ч. после restoreOriginal).
+			defer buildinfo.ResetCache()
 			if err := selfupdate.ValidateBranchName(branch); err != nil {
 				return "", fmt.Errorf("self_merge: %w", err)
 			}

@@ -775,6 +775,10 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 		return fail(trialErr("trial.error.not_trial", phaseOfState(st)), nil)
 	}
 	notes := make([]string, 0, 6)
+	// Accept меняет ветку/HEAD/remote в rootDir: кэш git-данных buildinfo должен
+	// быть сброшен и до сборки (buildProductionBinary зовёт Resolve), и на любом
+	// выходе (включая частичные checkout/merge перед ошибкой).
+	defer buildinfo.ResetCache()
 
 	branch := strings.TrimSpace(st.Branch)
 	if branch == "" || branch == "main" || branch == "master" {
@@ -856,6 +860,8 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 		}
 	}
 
+	// После merge/checkout/merge — свежие Version/Commit/Branch для пересборки.
+	buildinfo.ResetCache()
 	if err := buildProduction(ctx, rootDir); err != nil {
 		return fail(err, notes)
 	}

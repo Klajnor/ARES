@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -173,12 +174,18 @@ func ResetCache() {
 }
 
 // hasGitDir ищет .git в rootDir или его родителях (так же, как git при поиске
-// репозитория). Без него git-команды заведомо пусты, и пять процессов git на
-// каждый Resolve (в т.ч. в каталогах без репозитория) не запускаются.
+// репозитория), а также bare-репозиторий (HEAD-файл + каталог objects).
+// Без них git-команды заведомо пусты, и пять процессов git на каждый Resolve
+// (в т.ч. в каталогах без репозитория) не запускаются.
 func hasGitDir(dir string) bool {
 	for {
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 			return true
+		}
+		if info, err := os.Stat(filepath.Join(dir, "HEAD")); err == nil && !info.IsDir() {
+			if obj, err := os.Stat(filepath.Join(dir, "objects")); err == nil && obj.IsDir() {
+				return true
+			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -188,13 +195,27 @@ func hasGitDir(dir string) bool {
 	}
 }
 
+// cacheKey нормализует rootDir для ключа кэша (Abs + Clean; на Windows без учёта регистра).
+func cacheKey(rootDir string) string {
+	key := rootDir
+	if abs, err := filepath.Abs(rootDir); err == nil {
+		key = abs
+	}
+	key = filepath.Clean(key)
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	return key
+}
+
 func resolveGit(ctx context.Context, rootDir string) gitData {
-	if cached, ok := gitCache.Load(rootDir); ok {
+	key := cacheKey(rootDir)
+	if cached, ok := gitCache.Load(key); ok {
 		return cached.(gitData)
 	}
 	d := gitData{}
-	if !hasGitDir(rootDir) {
-		actual, _ := gitCache.LoadOrStore(rootDir, d)
+	if !hasGitDir(key) {
+		actual, _ := gitCache.LoadOrStore(key, d)
 		return actual.(gitData)
 	}
 	d = gitData{
@@ -207,7 +228,7 @@ func resolveGit(ctx context.Context, rootDir string) gitData {
 	if d.branch == "HEAD" {
 		d.branch = ""
 	}
-	actual, _ := gitCache.LoadOrStore(rootDir, d)
+	actual, _ := gitCache.LoadOrStore(key, d)
 	return actual.(gitData)
 }
 

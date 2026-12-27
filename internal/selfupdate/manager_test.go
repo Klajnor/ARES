@@ -156,9 +156,10 @@ func TestRunProcessTimeoutAndKillTree(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	begin := time.Now()
-	// Процесс спит дольше таймаута (600 мс), чтобы проверка kill-дерева сработала;
-	// 5 секунд достаточно и не держит тест лишним временем при медленном старте.
-	res, err := RunProcess(ctx, "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 5"}, t.TempDir(), 600*time.Millisecond)
+	// Процесс спит 15 с — заведомо дольше порога 10 с ниже. Если kill-дерево
+	// работает, RunProcess возвращается после таймаута 600 мс за ~1–3 с; если нет —
+	// дождётся конца сна (~15 с) и тест упадёт на пороге.
+	res, err := RunProcess(ctx, "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 15"}, t.TempDir(), 600*time.Millisecond)
 	if runtimeIsWindows() {
 		if !errors.Is(err, ErrTimeout) {
 			t.Fatalf("err = %v, res = %+v", err, res)
@@ -166,8 +167,8 @@ func TestRunProcessTimeoutAndKillTree(t *testing.T) {
 		if !res.TimedOut {
 			t.Error("TimedOut = false")
 		}
-		if time.Since(begin) > 10*time.Second {
-			t.Fatalf("убийство процесса заняло слишком много: %v", time.Since(begin))
+		if elapsed := time.Since(begin); elapsed > 10*time.Second {
+			t.Fatalf("убийство процесса заняло слишком много (сон 15 с не прерван): %v", elapsed)
 		}
 	}
 }

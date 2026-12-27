@@ -175,11 +175,19 @@ func TestAcceptMergesPushesAndRebuilds(t *testing.T) {
 	stubProcessAlive(t, func(int) bool { return false })
 	stubNow(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
 	buildCalls := 0
-	stubBuildProduction(t, func(_ context.Context, rootDir string) error {
+	var builtInfo buildinfo.Info
+	stubBuildProduction(t, func(ctx context.Context, rootDir string) error {
 		buildCalls++
+		// Сборка идёт после merge: Resolve обязан видеть уже main и новый коммит.
+		builtInfo = buildinfo.Resolve(ctx, rootDir)
 		writeTestFile(t, productionPath(rootDir), "PRODUCTION V2")
 		return nil
 	})
+	// Прогреваем кэш git-данных до Accept (ветка evolution/x, старый коммит).
+	before := buildinfo.Resolve(context.Background(), root)
+	if before.Branch != "evolution/x" || before.Commit == "" {
+		t.Fatalf("Resolve до Accept = %+v, want branch evolution/x", before)
+	}
 
 	rep, err := Accept(context.Background(), root)
 	if err != nil {
@@ -226,6 +234,17 @@ func TestAcceptMergesPushesAndRebuilds(t *testing.T) {
 	}
 	if loaded := LoadState(root); loaded.Phase != phaseAccepted || loaded.AcceptedAt == "" {
 		t.Errorf("состояние: %+v", loaded)
+	}
+	// Прод-инвалидация кэша buildinfo: и сборка внутри Accept, и Resolve после
+	// него видят main и новый merge-коммит, хотя кэш был прогрет до Accept.
+	afterAccept := buildinfo.Resolve(context.Background(), root)
+	expectedHead := gitTest(t, root, "rev-parse", "--short", "HEAD")
+	if afterAccept.Branch != "main" || afterAccept.Commit != expectedHead || afterAccept.Commit == before.Commit {
+		t.Errorf("Resolve после Accept = %+v (ветка %q, коммит %q), want branch main, commit %s (до Accept %s)",
+			afterAccept, afterAccept.Branch, afterAccept.Commit, expectedHead, before.Commit)
+	}
+	if builtInfo.Branch != "main" || builtInfo.Commit != expectedHead {
+		t.Errorf("buildProductionBinary увидел устаревший buildinfo: %+v, want branch main, commit %s", builtInfo, expectedHead)
 	}
 
 	// Идемпотентность: повторный Accept не пересобирает и не мерджит.

@@ -5,11 +5,15 @@ Navigation: [Documentation index](../README.md) · [Architecture](architecture.m
 Full test inventory. Rules: tests run offline (httptest, temp dirs, local git/go; no network), use fake LLMs and deterministic fixtures; no `-race` on Windows (no cgo). Run with `go test ./...`.
 
 Test speed and environment isolation:
-- `buildinfo.Resolve` caches git data per `rootDir` for the process lifetime (`sync.Map`; env
-  `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` and ldflags globals are still read on every call) and skips git
-  entirely when no `.git` exists in `rootDir` or its parents. Tests that mutate a repository in the same
-  directory at runtime call `buildinfo.ResetCache()` (trial/selfupdate helpers do this after fixture git
-  commands).
+- `buildinfo.Resolve` caches git data per normalized `rootDir` (`Abs`+`Clean`, lowercase on Windows) for
+  the process lifetime (`sync.Map`; env `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` and ldflags globals are
+  still read on every call) and skips git entirely when no `.git`/bare repo (`HEAD`+`objects`) exists in
+  `rootDir` or its parents. Production invalidates the cache with `buildinfo.ResetCache()` after repo
+  mutations (`trial.Accept` after git ops and before `buildProductionBinary` + deferred on exit;
+  `self_merge` deferred; `self_branch` create/switch; `self_commit`; `self_reset`). Tests that mutate a
+  repository in the same directory at runtime call `buildinfo.ResetCache()` too (`trial`/`selfupdate`/
+  `buildinfo` fixture helpers do this after fixture git commands); `TestResolveCacheHit` proves that a
+  warmed cache still returns old git data after a new commit/remote until `ResetCache`.
 - TUI tests are isolated from the process environment: `NewTheme`/`ResolveThemeName` are called with an
   explicit env map (never `nil`) where the theme matters, and `TestResolveThemeName` sets `NO_COLOR`,
   `ARES_THEME`, `COLORTERM` to empty; full runs stay green under `NO_COLOR=1 TERM=dumb`.

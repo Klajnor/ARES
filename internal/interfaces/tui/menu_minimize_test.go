@@ -25,9 +25,10 @@ func TestFullscreenSessionsNewRowAndNewCommand(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 140, 30, &fakeLLM{reply: "pong"})
 	store := storage.New(dataDir)
+	mark := outputMark(tr)
 	feed(t, pw, "hello\r")
-	waitOutput(t, tr, "pong", 5*time.Second)
-	waitTurnDone(t, tr, 1)
+	waitOutputAfter(t, tr, mark, "pong", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 
 	// Первая строка пикера — New session; Enter открывает подтверждение.
 	feed(t, pw, "/sessions\r")
@@ -51,10 +52,12 @@ func TestFullscreenSessionsNewRowAndNewCommand(t *testing.T) {
 		s, _ := store.ListSessions()
 		return len(s) == 3
 	})
-	// Новое сообщение уходит в свежую сессию.
+	// Новое сообщение уходит в свежую сессию. Вывод накопительный: в нём уже есть
+	// «pong» и «Usage: calls=1» прошлой сессии, поэтому ждём только новый вывод.
+	mark = outputMark(tr)
 	feed(t, pw, "fresh message\r")
-	waitOutput(t, tr, "pong", 5*time.Second)
-	waitTurnDone(t, tr, 1) // новая сессия: свой usage с calls=1
+	waitOutputAfter(t, tr, mark, "pong", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	waitUntil(t, "сообщение в новой сессии", 5*time.Second, func() bool {
 		all, _ := store.ListSessions()
 		for _, s := range all {
