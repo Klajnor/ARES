@@ -23,11 +23,14 @@
   `deepseek-flash`), per-role env, `roles.json`, флаги `run --model/--provider`. Reasoning effort:
   `minimal|low|medium|high|xhigh|max` или не задан/пусто (`ARES_REASONING_EFFORT` / per-role /
   `ARES_<ROLE>_REASONING_EFFORT` / `reasoning_effort` в `roles.json`):
-  для OpenAI — поле `reasoning_effort` со значением как есть (включая `minimal`), для
-  Anthropic — `thinking {type:"enabled", budget_tokens}` с бюджетами minimal 1024 (= low, так как Anthropic
-  Messages API требует `budget_tokens >= 1024`), low 1024, medium 4096, high 8192, xhigh 16384, max 32768;
-  при настроенном `max_tokens` ≤ бюджета `max_tokens` поднимается до `budget + 1024`. Таймаут LLM-запроса
-  (включая чтение тела ответа):
+  для OpenAI — поле `reasoning_effort` со значением как есть (включая `minimal`; модель/провайдер может
+  переопределить или отключить его через `thinkingLevelMap`/`noReasoningEffort`/`disableReasoningEffort`),
+  для Anthropic — `thinking {type:"enabled", budget_tokens}` с бюджетами minimal 1024 (= low, так как
+  Anthropic Messages API требует `budget_tokens >= 1024`), low 1024, medium 4096, high 8192, xhigh 16384,
+  max 32768. При thinking `max_tokens` сохраняет резерв на ответ (цель — `budget + 8192`), клампится
+  лимитом вывода модели `maxTokens` (если известен), а `budget_tokens` клампится по остатку
+  (`max_tokens - 4096`, или `max_tokens - 1024` для маленьких лимитов; если на thinking остаётся меньше
+  1024 токенов — thinking отключается). Таймаут LLM-запроса (включая чтение тела ответа):
   `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `llm_timeout` в `roles.json` (секунды, default 120).
 - **Потоковые ответы**: и OpenAI-совместимый, и Anthropic-клиенты запрашивают ответ потоком (SSE,
   `text/event-stream`, `stream: true`) и отдают текст дельтами (`ChatStream`/`StreamLike`, `StreamDelta`);
@@ -691,6 +694,10 @@ DeepSeek: `deepseek-flash` — 1 000 000 токенов), и уступает я
   для этого уровня»; отсутствующий ключ — уровень отправляется как есть; любой другой ключ — ошибка
   загрузки (`invalid thinkingLevelMap key`), управляющие символы в значениях запрещены. Встроенный
   каталог для сгенерированных моделей сопоставляет неподдерживаемые уровни с ближайшим поддерживаемым.
+  Управление `reasoning_effort` (`disableReasoningEffort`, `noReasoningEffort`/`reasoning: false`,
+  `thinkingLevelMap`) относится к OpenAI-совместимому API (`reasoning_effort`); в Anthropic Messages API
+  размышлениями управляет `thinking.budget_tokens` по уровню `ReasoningEffort` (`thinkingLevelMap` там не
+  используется; `disableReasoningEffort`/`noReasoningEffort` отключают thinking).
 - `cost` — `{"input", "output", "cacheRead"|"cache_read", "cacheWrite"|"cache_write"}` в USD за 1 млн
   токенов (неотрицательные; отрицательное → `invalid cost`). Используется для локальной оценки
   `Usage.CostUSD`, когда провайдер сам не вернул цену (`usage.cost`); цена от провайдера всегда важнее.

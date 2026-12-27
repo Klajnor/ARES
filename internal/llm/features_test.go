@@ -235,10 +235,15 @@ func TestClientHeaders(t *testing.T) {
 		t.Errorf("короткое значение заголовка замаскировано: %q", got)
 	}
 
-	// Пустой APIKey + {apiKey} → заголовок не отправляется, остальные — отправляются.
+	// Пустой APIKey + {apiKey} → заголовок не отправляется (даже "Bearer {apiKey}" → заголовка нет вовсе),
+	// остальные — отправляются.
 	c3 := NewClient("", srv.URL, "m")
 	c3.HTTPClient = srv.Client()
-	c3.Headers = map[string]string{"api-key": "{apiKey}", "X-Custom": "v3"}
+	c3.Headers = map[string]string{
+		"api-key":       "{apiKey}",
+		"Authorization": "Bearer {apiKey}",
+		"X-Custom":      "v3",
+	}
 	if _, err := c3.Chat(context.Background(), []Message{{Role: "user", Content: "hi"}}, ChatOptions{}); err != nil {
 		t.Fatalf("Chat 3: %v", err)
 	}
@@ -246,8 +251,26 @@ func TestClientHeaders(t *testing.T) {
 	if got.Get("api-key") != "" || got.Get("X-Custom") != "v3" {
 		t.Errorf("пустой ключ: api-key=%q X-Custom=%q", got.Get("api-key"), got.Get("X-Custom"))
 	}
-	if got.Get("Authorization") != "" {
-		t.Errorf("Authorization при пустом ключе = %q", got.Get("Authorization"))
+	if got.Get("Authorization") != "" || len(got.Values("Authorization")) != 0 {
+		t.Errorf("Authorization при пустом ключе = %q (values=%v), want заголовок отсутствует", got.Get("Authorization"), got.Values("Authorization"))
+	}
+	if got.Get("api-key") != "" || len(got.Values("api-key")) != 0 {
+		t.Errorf("api-key при пустом ключе = %q (values=%v), want заголовок отсутствует", got.Get("api-key"), got.Values("api-key"))
+	}
+
+	// Непустой ключ + "Authorization: Bearer {apiKey}" → подставляется "Bearer <key>".
+	c4 := NewClient(key, srv.URL, "m")
+	c4.HTTPClient = srv.Client()
+	c4.Headers = map[string]string{"Authorization": "Bearer {apiKey}", "X-Custom": "v4"}
+	if _, err := c4.Chat(context.Background(), []Message{{Role: "user", Content: "hi"}}, ChatOptions{}); err != nil {
+		t.Fatalf("Chat 4: %v", err)
+	}
+	got = reqs[len(reqs)-1].header
+	if got.Get("Authorization") != "Bearer "+key {
+		t.Errorf("Authorization с шаблоном = %q, want %q", got.Get("Authorization"), "Bearer "+key)
+	}
+	if got.Get("X-Custom") != "v4" {
+		t.Errorf("X-Custom = %q, want v4", got.Get("X-Custom"))
 	}
 
 	// Anthropic: дополнительные заголовки применяются вместе с x-api-key.

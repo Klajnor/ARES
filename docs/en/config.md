@@ -21,11 +21,14 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   and local endpoints). Model selection: `ARES_MODEL` (default `deepseek-flash`), per-role env,
   `roles.json`, `run --model/--provider`. Reasoning effort `minimal|low|medium|high|xhigh|max` or unset/empty
   (`ARES_REASONING_EFFORT` / per-role / `ARES_<ROLE>_REASONING_EFFORT` / `roles.json` `reasoning_effort`):
-  OpenAI sends the value as-is in `reasoning_effort` (including `minimal`); Anthropic enables
+  OpenAI sends the value as-is in `reasoning_effort` (including `minimal`; a model/provider may remap or
+  suppress it via `thinkingLevelMap`/`noReasoningEffort`/`disableReasoningEffort`); Anthropic enables
   `thinking {type:"enabled", budget_tokens}` with budgets minimal 1024 (= low, because the Anthropic Messages
-  API requires `budget_tokens >= 1024`), low 1024, medium 4096, high 8192, xhigh 16384, max 32768, and raises
-  `max_tokens` above the budget (to `budget + 1024`) when the configured
-  `max_tokens` is ≤ the budget. LLM request
+  API requires `budget_tokens >= 1024`), low 1024, medium 4096, high 8192, xhigh 16384, max 32768. With
+  thinking, `max_tokens` keeps an answer reserve (target `budget + 8192`), is clamped by the model output
+  limit `maxTokens` (when known), and `budget_tokens` is clamped to the remaining room (`max_tokens - 4096`,
+  or `max_tokens - 1024` for tiny limits; thinking is disabled when less than 1024 tokens remain for it).
+  LLM request
   timeout (including body read): `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `llm_timeout` in
   `roles.json` (seconds, default 120).
 - **Streaming responses**: both the OpenAI-compatible and Anthropic clients request a streaming response
@@ -659,7 +662,11 @@ Additional model fields:
   `reasoning_effort` value sent for it; `""` as a value means "do not send `reasoning_effort` for this level";
   a missing key sends the level unchanged; any other key is a load error (`invalid thinkingLevelMap key`),
   control characters in values are rejected. The built-in catalog maps unsupported levels of generated
-  models to the nearest supported effort value.
+  models to the nearest supported effort value. `reasoning_effort` controls (`disableReasoningEffort`,
+  `noReasoningEffort`/`reasoning: false`, `thinkingLevelMap`) apply to the OpenAI-compatible API
+  (`reasoning_effort`); in the Anthropic Messages API thinking is driven by `thinking.budget_tokens` from
+  the `ReasoningEffort` level (`thinkingLevelMap` is not used there; `disableReasoningEffort`/
+  `noReasoningEffort` turn thinking off).
 - `cost` — `{"input", "output", "cacheRead"|"cache_read", "cacheWrite"|"cache_write"}` in USD per 1M tokens
   (non-negative; negative → `invalid cost`). Used for a local `Usage.CostUSD` estimate when the provider does
   not return its own price (`usage.cost`); a provider-returned price always wins. Missing cache read/write

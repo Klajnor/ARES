@@ -58,6 +58,14 @@ Newest entries first. Every entry is bilingual RU + EN.
   `httptest`-проверки `max_tokens`/`max_completion_tokens`, заголовков, `reasoning_effort`, prompt caching,
   BearerAuth, `anthropicTokenPlan`, цен в стриме/нестриме, URL в ошибках (включая редирект, сеть,
   таймаут и отсутствие утечки секретов); изоляция тестов от стандартных env-ключей провайдеров.
+- **Доработка по ревью**: `stepfun` по умолчанию — текстовая reasoning-модель `step-5` (не
+  `stepaudio-3-chat`), тест каталога требует у `DefaultModel` каждого нового пресета `Context > 0`,
+  `MaxTokens > 0` и отсутствие `audio`/`tts`/`whisper`/`embedding`/`video`/`image` в id; `applyExtraHeaders`
+  не отправляет шаблонный заголовок с `{apiKey}` при пустом ключе (раньше уходил `Authorization: Bearer`);
+  явный `maxTokensField: ""` в `models.json` сбрасывает поле в авто; интеграционный e2e-тест
+  `TestModelsJSONRuntimeSettingsE2E` (`internal/app`) проверяет, что `Runtime.NewAgentSystem` берёт
+  провайдеров из `models.json` через `providers.Load` (заголовки/keyEnv, кламп `max_tokens` по `maxTokens`
+  модели, подавление `reasoning_effort`, локальный `CostUSD` в usage).
 
 ### English
 - **Provider preset catalog (`internal/providers`, `presets_extra.json` via `go:embed`)**: 24 static
@@ -109,6 +117,14 @@ Newest entries first. Every entry is bilingual RU + EN.
   for `max_tokens`/`max_completion_tokens`, headers, `reasoning_effort`, prompt caching, BearerAuth,
   `anthropicTokenPlan`, costs in stream/non-stream, URLs in errors (redirect, network, timeout and no
   secret leaks); test isolation from standard provider env keys.
+- **Review follow-up**: `stepfun` defaults to the text reasoning model `step-5` (not `stepaudio-3-chat`);
+  the catalog test requires `DefaultModel` of every new preset to have `Context > 0`, `MaxTokens > 0` and
+  no `audio`/`tts`/`whisper`/`embedding`/`video`/`image` substring; `applyExtraHeaders` sends no
+  `{apiKey}` template header when the key is empty (previously `Authorization: Bearer` leaked out); an
+  explicit `maxTokensField: ""` in `models.json` resets the field to auto; the e2e test
+  `TestModelsJSONRuntimeSettingsE2E` (`internal/app`) verifies that `Runtime.NewAgentSystem` takes
+  providers from `models.json` via `providers.Load` (headers/keyEnv, `max_tokens` clamp by the model
+  `maxTokens`, `reasoning_effort` suppression, local `CostUSD` in usage).
 
 ---
 

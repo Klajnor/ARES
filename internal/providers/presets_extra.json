@@ -1583,7 +1583,7 @@
       "name": "StepFun (China)",
       "api": "openai",
       "baseUrl": "https://api.stepfun.com/v1",
-      "defaultModel": "stepaudio-3-chat",
+      "defaultModel": "step-5",
       "needsKey": true,
       "keyEnv": "STEPFUN_API_KEY",
       "keyHint": "https://platform.stepfun.com/docs/zh/overview/concept",

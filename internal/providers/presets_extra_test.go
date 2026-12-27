@@ -87,23 +87,45 @@ func TestPresetsExtraCatalog(t *testing.T) {
 			t.Errorf("%s: DefaultModel %q отсутствует в Models", p.ID, p.DefaultModel)
 		}
 	}
+	// Дефолтная модель каждого нового пресета должна быть полноценной текстовой моделью
+	// (не аудио/эмбеддинг/видео-only) с известными context и maxTokens.
+	forbiddenDefaultSubstrings := []string{"audio", "tts", "whisper", "embedding", "video", "image"}
 	for _, id := range wantNew {
 		p := presetByID(t, list, id)
 		if len(p.Models) == 0 {
 			t.Errorf("%s: пустой каталог моделей", id)
 		}
 		hasContext, hasMaxTokens := false, false
-		for _, m := range p.Models {
+		var defaultModel *providers.ModelInfo
+		for i := range p.Models {
+			m := &p.Models[i]
 			if m.Context > 0 {
 				hasContext = true
 			}
 			if m.MaxTokens > 0 {
 				hasMaxTokens = true
 			}
+			if m.ID == p.DefaultModel {
+				defaultModel = m
+			}
 		}
 		if !hasContext || !hasMaxTokens {
 			t.Errorf("%s: у сгенерированных моделей нет Context/MaxTokens (ctx=%v max=%v)", id, hasContext, hasMaxTokens)
 		}
+		if defaultModel == nil {
+			t.Errorf("%s: DefaultModel %q отсутствует в Models", id, p.DefaultModel)
+		} else if defaultModel.Context <= 0 || defaultModel.MaxTokens <= 0 {
+			t.Errorf("%s: DefaultModel %q без Context/MaxTokens (context=%d maxTokens=%d)", id, p.DefaultModel, defaultModel.Context, defaultModel.MaxTokens)
+		}
+		lowerDefault := strings.ToLower(p.DefaultModel)
+		for _, bad := range forbiddenDefaultSubstrings {
+			if strings.Contains(lowerDefault, bad) {
+				t.Errorf("%s: DefaultModel %q содержит запрещённую подстроку %q (не текстовая чат-модель)", id, p.DefaultModel, bad)
+			}
+		}
+	}
+	if p := presetByID(t, list, "stepfun"); p.DefaultModel != "step-5" {
+		t.Errorf("stepfun DefaultModel = %q, want step-5", p.DefaultModel)
 	}
 	// Ключевые проверки сгенерированных данных.
 	cerebras := presetByID(t, list, "cerebras")
@@ -489,6 +511,26 @@ func TestLoadExistingPresetEmptyFieldsKeepBuiltin(t *testing.T) {
 	z, _ := providers.MatchIn(list2, "openai", "https://api.z.ai/api/paas/v4")
 	if z.Headers["X-A"] != "1" {
 		t.Errorf("zai headers = %v", z.Headers)
+	}
+	// maxTokensField: отсутствие поля оставляет встроенное значение (chutes → "max_tokens"),
+	// явное "" сбрасывает в авто.
+	dir3 := writeModelsJSON(t, `{"providers":{"chutes":{"name":"Chutes Custom"}}}`)
+	list3, err := providers.Load(dir3)
+	if err != nil {
+		t.Fatalf("Load chutes partial: %v", err)
+	}
+	ch, _ := providers.MatchIn(list3, "openai", "https://llm.chutes.ai/v1")
+	if ch.MaxTokensField != "max_tokens" {
+		t.Errorf("chutes без поля maxTokensField: %q, want встроенный max_tokens", ch.MaxTokensField)
+	}
+	dir4 := writeModelsJSON(t, `{"providers":{"chutes":{"maxTokensField":""}}}`)
+	list4, err := providers.Load(dir4)
+	if err != nil {
+		t.Fatalf("Load chutes reset: %v", err)
+	}
+	ch, _ = providers.MatchIn(list4, "openai", "https://llm.chutes.ai/v1")
+	if ch.MaxTokensField != "" {
+		t.Errorf("chutes с maxTokensField \"\": %q, want авто (пусто)", ch.MaxTokensField)
 	}
 }
 

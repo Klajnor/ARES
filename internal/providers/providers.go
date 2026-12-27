@@ -523,7 +523,7 @@ type providerFile struct {
 	DefaultModel           string            `json:"defaultModel"`
 	Headers                map[string]string `json:"headers"`
 	DisableReasoningEffort *bool             `json:"disableReasoningEffort"`
-	MaxTokensField         string            `json:"maxTokensField"`
+	MaxTokensField         *string           `json:"maxTokensField"`
 	BearerAuth             *bool             `json:"bearerAuth"`
 	PromptCaching          *bool             `json:"promptCaching"`
 	Models                 []modelFile       `json:"models"`
@@ -721,8 +721,10 @@ func providerExtrasFromFile(id string, ov providerFile) (keyEnv string, keyEnvs 
 	if headers, err = normalizeHeaders(id, ov.Headers); err != nil {
 		return "", nil, nil, "", err
 	}
-	if maxTokensField, err = normalizeMaxTokensField(ov.MaxTokensField); err != nil {
-		return "", nil, nil, "", fmt.Errorf("providers: provider %q: %w", id, err)
+	if ov.MaxTokensField != nil {
+		if maxTokensField, err = normalizeMaxTokensField(*ov.MaxTokensField); err != nil {
+			return "", nil, nil, "", fmt.Errorf("providers: provider %q: %w", id, err)
+		}
 	}
 	return keyEnv, keyEnvs, headers, maxTokensField, nil
 }
@@ -964,8 +966,8 @@ func Load(settingsDir string) ([]Provider, error) {
 		if ov.DisableReasoningEffort != nil {
 			p.DisableReasoningEffort = *ov.DisableReasoningEffort
 		}
-		if maxTokensField != "" {
-			p.MaxTokensField = maxTokensField
+		if ov.MaxTokensField != nil {
+			p.MaxTokensField = maxTokensField // явное "" сбрасывает в авто
 		}
 		if ov.BearerAuth != nil {
 			p.BearerAuth = *ov.BearerAuth

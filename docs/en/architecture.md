@@ -1481,11 +1481,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `content_block_delta`/`message_stop` text deltas with thinking/signature and usage); a stream line is capped at
   8 MB; if a provider ignores `stream` and returns plain JSON it is parsed like `Chat` (nil `onDelta` safe).
   API key is optional (requests go without auth header when empty); 401/403 errors hint about `AI_API_KEY`.
-  Reasoning effort: OpenAI body `reasoning_effort` (value sent as-is), Anthropic
+  Reasoning effort: OpenAI body `reasoning_effort` (value sent as-is; `DisableReasoningEffort`/`NoReasoningEffort`
+  suppress it and `ReasoningEffortMap` remaps levels, including `""` = omit), Anthropic
   `thinking {type:"enabled", budget_tokens}` (minimal 1024 = low — Anthropic requires `budget_tokens >= 1024` /
-  low 1024 / medium 4096 / high 8192 / xhigh 16384 / max 32768; `max_tokens` is raised to `budget + 1024` when
-  configured `max_tokens` ≤ budget; default max_tokens 8192 gives 8192/8192/8192/9216/17408/33792 for
-  minimal/low/medium/high/xhigh/max); omitted when unset.
+  low 1024 / medium 4096 / high 8192 / xhigh 16384 / max 32768; `anthropicTokenPlan`: `max_tokens` keeps an
+  answer reserve (target `budget + 8192`), clamped by `MaxTokensLimit`, `budget_tokens` clamped to
+  `max_tokens - 4096` (or `- 1024` for tiny limits) and thinking disabled when < 1024 remains; default
+  max_tokens 8192 gives 8192/9216/9216/12288/16384/24576/40960 for unset/minimal/low/medium/high/xhigh/max);
+  omitted when unset or `DisableReasoningEffort`.
   Timeout: per-request timeout (including body read) comes from the resolved role (`llm_timeout`, seconds,
   default 120; `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `agents.json` / `roles.json`).
   Headers: `Client.UserAgent` (optional test override; empty → `defaultUserAgent()` = `ares/<version>` from

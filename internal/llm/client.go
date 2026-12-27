@@ -562,8 +562,11 @@ func (c *Client) applyExtraHeaders(headers map[string]string) {
 			continue
 		}
 		val := raw
-		if strings.Contains(val, "{apiKey}") {
-			val = strings.ReplaceAll(val, "{apiKey}", c.APIKey)
+		if strings.Contains(raw, "{apiKey}") {
+			if strings.TrimSpace(c.APIKey) == "" {
+				continue // пустой ключ: шаблонный заголовок не отправляем вовсе (иначе ушёл бы "Bearer")
+			}
+			val = strings.ReplaceAll(raw, "{apiKey}", c.APIKey)
 			if strings.TrimSpace(val) == "" {
 				continue
 			}
