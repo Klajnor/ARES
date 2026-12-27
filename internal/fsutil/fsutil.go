@@ -25,12 +25,27 @@ func RandomHex(n int) string {
 // Каталог назначения должен существовать (или создаётся? нет — вызывающий создаёт явно).
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	tmp := fmt.Sprintf("%s.tmp-%s", path, RandomHex(4))
-	if err := os.WriteFile(tmp, data, perm); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if _, werr := f.Write(data); werr != nil {
+		_ = f.Close()
 		_ = os.Remove(tmp)
-		return err
+		return werr
+	}
+	if serr := f.Sync(); serr != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return serr
+	}
+	if cerr := f.Close(); cerr != nil {
+		_ = os.Remove(tmp)
+		return cerr
+	}
+	if rerr := os.Rename(tmp, path); rerr != nil {
+		_ = os.Remove(tmp)
+		return rerr
 	}
 	return nil
 }

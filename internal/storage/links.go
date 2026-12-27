@@ -73,6 +73,11 @@ func (s *Store) ListFavorites() ([]string, error) {
 func (s *Store) AddFavorite(path string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	abs, err := normalizeProjectPath(path)
 	if err != nil {
 		return "", err
@@ -98,6 +103,11 @@ func (s *Store) AddFavorite(path string) (string, error) {
 func (s *Store) RemoveFavorite(path string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	abs, err := normalizeLexicalPath(path)
 	if err != nil {
 		return false, err
@@ -151,6 +161,11 @@ func (s *Store) sessionOrErrLocked(sessionID string) (*Session, error) {
 func (s *Store) SetSessionWorkspaces(sessionID string, paths []string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, err
@@ -187,6 +202,11 @@ func (s *Store) SetSessionWorkspaces(sessionID string, paths []string) (*Session
 func (s *Store) AddSessionWorkspace(sessionID, path string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	abs, err := normalizeProjectPath(path)
 	if err != nil {
 		return nil, err
@@ -213,6 +233,11 @@ func (s *Store) AddSessionWorkspace(sessionID, path string) (*Session, error) {
 func (s *Store) RemoveSessionWorkspace(sessionID, path string) (*Session, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
 	abs, err := normalizeLexicalPath(path)
 	if err != nil {
 		return nil, false, err
@@ -248,6 +273,11 @@ func (s *Store) RemoveSessionWorkspace(sessionID, path string) (*Session, bool, 
 func (s *Store) SetSessionProjects(sessionID string, names []string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, err
@@ -270,6 +300,11 @@ func (s *Store) SetSessionProjects(sessionID string, names []string) (*Session, 
 func (s *Store) AddSessionProject(sessionID, name string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, err
@@ -295,6 +330,11 @@ func (s *Store) AddSessionProject(sessionID, name string) (*Session, error) {
 func (s *Store) RemoveSessionProject(sessionID, name string) (*Session, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
 	name = strings.TrimSpace(name)
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
@@ -335,6 +375,11 @@ func (s *Store) SetSessionProject(sessionID, project string) (*Session, error) {
 func (s *Store) SetSessionWorkspaceNames(sessionID string, names []string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, err
@@ -358,6 +403,11 @@ func (s *Store) SetSessionWorkspaceNames(sessionID string, names []string) (*Ses
 func (s *Store) AddSessionWorkspaceName(sessionID, name string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, err
@@ -381,6 +431,11 @@ func (s *Store) AddSessionWorkspaceName(sessionID, name string) (*Session, error
 func (s *Store) RemoveSessionWorkspaceName(sessionID, name string) (*Session, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
 	name = strings.TrimSpace(name)
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
@@ -413,6 +468,11 @@ func (s *Store) RemoveSessionWorkspaceName(sessionID, name string) (*Session, bo
 func (s *Store) SetSessionTask(sessionID, taskID string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, err
@@ -509,6 +569,11 @@ func (s *Store) allTasksLocked() ([]Task, error) {
 func (s *Store) SetSessionTrackerTask(sessionID, source, ref, title, description string) (*Task, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, err

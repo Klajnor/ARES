@@ -21,10 +21,6 @@ import (
 // timeLayout — фиксированная ширина, чтобы сортировка по строкам совпадала с хронологией.
 const timeLayout = "2006-01-02T15:04:05.000000000Z"
 
-// maxLineSize - максимальный размер строки JSONL: 4 * llm.MaxImageBytes (5 MiB)
-// в base64 (~28 МБ) + JSON-обвязка; storage не импортирует llm, константа локальная.
-const maxLineSize = 32 << 20
-
 var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 // Session — метаданные сессии.
@@ -162,6 +158,11 @@ func (s *Store) CreateSession(title, role, parentSessionID string) (Session, err
 func (s *Store) CreateSessionWithTask(title, role, parentSessionID, taskID string) (Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Session{}, err
+	}
+	defer release()
 	if err := s.ensureDir(); err != nil {
 		return Session{}, err
 	}
@@ -208,6 +209,11 @@ func (s *Store) GetSession(id string) (*Session, error) {
 func (s *Store) RenameSession(id, title string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return err
+	}
+	defer release()
 	session, err := s.getSessionLocked(id)
 	if err != nil {
 		return err
@@ -228,6 +234,11 @@ func (s *Store) RenameSession(id, title string) error {
 func (s *Store) UpdateSession(session Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return err
+	}
+	defer release()
 	if !validID(session.ID) {
 		return fmt.Errorf("некорректный id сессии %q", session.ID)
 	}
@@ -309,6 +320,11 @@ func (s *Store) ListChildSessions(parentSessionID string) ([]Session, error) {
 func (s *Store) DeleteSession(id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	if !validID(id) {
 		return false, nil
 	}
@@ -354,6 +370,11 @@ func (s *Store) DeleteSession(id string) (bool, error) {
 func (s *Store) AddMessage(sessionID string, message llm.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return err
+	}
+	defer release()
 	session, err := s.getSessionLocked(sessionID)
 	if err != nil {
 		return err
@@ -411,6 +432,10 @@ func (s *Store) appendJSONLine(path string, line []byte) error {
 		}
 	}
 	if _, err := file.Write(append(line, '\n')); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
 		_ = file.Close()
 		return err
 	}

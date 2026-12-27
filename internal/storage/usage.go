@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"os"
@@ -71,6 +70,11 @@ func (s *Store) usageFile(sessionID string) string {
 func (s *Store) AddUsage(sessionID string, rec llm.UsageRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return err
+	}
+	defer release()
 	session, err := s.getSessionLocked(sessionID)
 	if err != nil {
 		return err
@@ -103,21 +107,19 @@ func (s *Store) readUsageLocked(sessionID string) ([]llm.UsageRecord, error) {
 		return nil, err
 	}
 	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), maxLineSize)
 	records := make([]llm.UsageRecord, 0)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	err = forEachLine(f, func(line string) error {
 		if line == "" {
-			continue
+			return nil
 		}
 		var rec llm.UsageRecord
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			continue
+			return nil
 		}
 		records = append(records, rec)
-	}
-	if err := scanner.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return records, err
 	}
 	return records, nil

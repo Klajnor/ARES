@@ -95,6 +95,11 @@ func (s *Store) getTaskLocked(id string) (*Task, error) {
 func (s *Store) CreateTask(task Task) (Task, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Task{}, err
+	}
+	defer release()
 	title := strings.TrimSpace(task.Title)
 	if title == "" {
 		return Task{}, errors.New(i18n.T(i18n.Lang(), "storage.task.titleRequired"))
@@ -191,6 +196,11 @@ func (s *Store) TaskForSession(sessionID string) (*Task, *Session, error) {
 func (s *Store) UpdateTask(task Task) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return err
+	}
+	defer release()
 	existing, err := s.getTaskLocked(task.ID)
 	if err != nil {
 		return err
@@ -223,6 +233,11 @@ func (s *Store) UpdateTask(task Task) error {
 func (s *Store) SetTaskProjects(taskID string, projects []string) (*Task, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	task, err := s.getTaskLocked(taskID)
 	if err != nil {
 		return nil, err
@@ -246,6 +261,11 @@ func (s *Store) SetTaskProjects(taskID string, projects []string) (*Task, error)
 func (s *Store) SetTaskStatus(taskID, status string) (*Task, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	status = strings.TrimSpace(status)
 	if !validTaskStatus(status) {
 		return nil, errors.New(i18n.T(i18n.Lang(), "storage.task.badStatus", status))
@@ -269,6 +289,11 @@ func (s *Store) SetTaskStatus(taskID, status string) (*Task, error) {
 func (s *Store) AddTaskSession(taskID, sessionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return err
+	}
+	defer release()
 	task, err := s.getTaskLocked(taskID)
 	if err != nil {
 		return err

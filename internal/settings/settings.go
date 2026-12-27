@@ -41,7 +41,7 @@ func Open(path string) (*DB, error) {
 
 	// modernc splits the DSN at '?' and passes a non-"file:" name to SQLite literally
 	// (no percent-decoding), so '%' and '#' stay as-is; '?' is rejected above.
-	db, err := sql.Open("sqlite", filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		return nil, fmt.Errorf("settings: открыть базу: %w", err)
 	}

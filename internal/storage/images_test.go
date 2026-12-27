@@ -76,7 +76,7 @@ func largePNGBase64(t *testing.T) string {
 }
 
 // TestMessagesWithFourLargeImagesRoundTrip: строка JSONL с 4 изображениями по
-// 5 MiB (base64 ~28 МБ) читается/пишется без превышения maxLineSize; картинки
+// 5 MiB (base64 ~28 МБ) читается/пишется целиком; картинки
 // сохраняются в GetMessages, entries, проекции compaction и импорте JSONL.
 func TestMessagesWithFourLargeImagesRoundTrip(t *testing.T) {
 	store := New(filepath.Join(t.TempDir(), "data"))

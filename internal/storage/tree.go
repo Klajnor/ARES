@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -189,16 +188,13 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 	}
 	defer f.Close()
 
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), maxLineSize)
 	entries := make([]Entry, 0)
 	legacyN := 0
 	lineNo := 0
-	for scanner.Scan() {
+	err = forEachLine(f, func(line string) error {
 		lineNo++
-		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
-			continue
+			return nil
 		}
 		var probe struct {
 			Type json.RawMessage `json:"type"`
@@ -211,7 +207,7 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 			case "message":
 				var env rawMessageEnvelope
 				if err := json.Unmarshal([]byte(line), &env); err != nil || env.Message == nil {
-					continue // битая строка не должна ронять чтение истории
+					return nil // битая строка не должна ронять чтение истории
 				}
 				id := env.ID
 				if id == "" {
@@ -227,7 +223,7 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 			case "compaction":
 				var env compactionEnvelope
 				if err := json.Unmarshal([]byte(line), &env); err != nil {
-					continue
+					return nil
 				}
 				id := env.ID
 				if id == "" {
@@ -245,7 +241,7 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 			case "branch_summary":
 				var env branchSummaryEnvelope
 				if err := json.Unmarshal([]byte(line), &env); err != nil {
-					continue
+					return nil
 				}
 				id := env.ID
 				if id == "" {
@@ -262,7 +258,7 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 			case "model_change":
 				var env modelChangeEnvelope
 				if err := json.Unmarshal([]byte(line), &env); err != nil {
-					continue
+					return nil
 				}
 				id := env.ID
 				if id == "" {
@@ -280,7 +276,7 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 			case "thinking_level_change":
 				var env thinkingLevelChangeEnvelope
 				if err := json.Unmarshal([]byte(line), &env); err != nil {
-					continue
+					return nil
 				}
 				id := env.ID
 				if id == "" {
@@ -296,7 +292,7 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 			case "session_info":
 				var env sessionInfoEnvelope
 				if err := json.Unmarshal([]byte(line), &env); err != nil {
-					continue
+					return nil
 				}
 				id := env.ID
 				if id == "" {
@@ -310,11 +306,11 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 					Name:      env.Name,
 				})
 			}
-			continue // неизвестный type игнорируется
+			return nil // неизвестный type игнорируется
 		}
 		var message llm.Message
 		if err := json.Unmarshal([]byte(line), &message); err != nil {
-			continue // битая строка не должна ронять чтение истории
+			return nil // битая строка не должна ронять чтение истории
 		}
 		legacyN++
 		id := fmt.Sprintf("legacy-%d", legacyN)
@@ -329,8 +325,9 @@ func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
 			Timestamp: message.CreatedAt,
 			Message:   message,
 		})
-	}
-	if err := scanner.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return entries, fmt.Errorf("ошибка чтения сообщений сессии %s: %w", sessionID, err)
 	}
 	return entries, nil
@@ -498,6 +495,11 @@ func (s *Store) GetBranchEntries(sessionID string) ([]Entry, error) {
 func (s *Store) AddCompaction(sessionID string, summary string, firstKeptID string, tokensBefore int) (Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Entry{}, err
+	}
+	defer release()
 	session, err := s.getSessionLocked(sessionID)
 	if err != nil {
 		return Entry{}, err
@@ -567,6 +569,11 @@ func (s *Store) CloneSession(sessionID string, title string) (*Session, error) {
 func (s *Store) forkSessionLocked(sessionID, fromEntryID, title, suffix string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	src, err := s.getSessionLocked(sessionID)
 	if err != nil {
 		return nil, err
@@ -663,6 +670,11 @@ func (s *Store) forkSessionLocked(sessionID, fromEntryID, title, suffix string) 
 func (s *Store) SetSessionLeaf(sessionID, entryID string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, err
@@ -709,6 +721,11 @@ func (s *Store) appendLeafEntryLocked(session *Session, entries []Entry, entry E
 func (s *Store) AddBranchSummary(sessionID, summary, fromID string) (Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Entry{}, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return Entry{}, err
@@ -739,6 +756,11 @@ func (s *Store) AddBranchSummary(sessionID, summary, fromID string) (Entry, erro
 func (s *Store) AddModelChange(sessionID, provider, model, baseURL string) (Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Entry{}, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return Entry{}, err
@@ -775,6 +797,11 @@ func (s *Store) AddModelChange(sessionID, provider, model, baseURL string) (Entr
 func (s *Store) AddThinkingLevelChange(sessionID, level string) (Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Entry{}, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return Entry{}, err
@@ -804,6 +831,11 @@ func (s *Store) AddThinkingLevelChange(sessionID, level string) (Entry, error) {
 func (s *Store) AddSessionInfo(sessionID, name string) (Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Entry{}, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return Entry{}, err
@@ -876,6 +908,11 @@ func (s *Store) ActiveSessionSettings(sessionID string) (SessionSettings, error)
 func (s *Store) SetEntryLabel(sessionID, entryID, label string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, err

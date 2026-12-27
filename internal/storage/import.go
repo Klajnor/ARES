@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"os"
@@ -31,33 +30,36 @@ func (s *Store) ImportSessionFromJSONL(path string) (*Session, error) {
 	}
 	defer f.Close()
 
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), maxLineSize)
 	var header *importHeader
+	var headerErr error
 	messages := make([]llm.Message, 0)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	err = forEachLine(f, func(line string) error {
 		if line == "" {
-			continue
+			return nil
 		}
 		if header == nil {
 			var h importHeader
 			if err := json.Unmarshal([]byte(line), &h); err != nil || h.Type != "session" {
-				return nil, storageErr("storage.session.importHeader")
+				headerErr = storageErr("storage.session.importHeader")
+				return headerErr
 			}
 			header = &h
-			continue
+			return nil
 		}
 		var msg llm.Message
 		if err := json.Unmarshal([]byte(line), &msg); err != nil {
-			continue // битая строка не должна ронять импорт
+			return nil // битая строка не должна ронять импорт
 		}
 		if strings.TrimSpace(msg.Role) == "" {
-			continue // null/{} и прочий не-месседж не должны попадать в историю
+			return nil // null/{} и прочий не-месседж не должны попадать в историю
 		}
 		messages = append(messages, msg)
+		return nil
+	})
+	if headerErr != nil {
+		return nil, headerErr
 	}
-	if err := scanner.Err(); err != nil {
+	if err != nil {
 		return nil, storageErr("storage.session.importRead", path, err)
 	}
 	if header == nil {
@@ -66,6 +68,11 @@ func (s *Store) ImportSessionFromJSONL(path string) (*Session, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	if err := s.ensureDir(); err != nil {
 		return nil, err
 	}
