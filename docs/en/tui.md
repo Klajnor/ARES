@@ -112,8 +112,10 @@ and tests keep the line-based mode.
   kept as-is so there is no double `v`; RU template uses `АРЭС`), scrollable transcript,
   suggestion popup, editor frame with the `› ` prompt, a context usage line (last usage record of the active
   session: `Context: 71 912 / 128 000 (56%) · cache 71 552 · free 56 088`, EN/RU; persisted usage, survives a
-  restart and refreshes after each agent step; hidden with `ARES_STATUS_CONTEXT=0`/`false`/`off`/`no` or
-  `/settings` → "Context line"), footer with key hints/command description and the last
+  restart and refreshes after each agent step; the window is the cached provider model window (no network
+  requests), else the explicit `ARES_CONTEXT_WINDOW`, else 128000 (with `ARES_MODEL_CONTEXT_DETECT=0` only
+  `ARES_CONTEXT_WINDOW`/128000); hidden with
+  `ARES_STATUS_CONTEXT=0`/`false`/`off`/`no` or `/settings` → "Context line"), footer with key hints/command description and the last
   action status; frames are written as a synchronized update (`ESC[?2026h/l`), only changed rows are redrawn,
   a full redraw happens on resize and on Ctrl+L. The window size is polled at most every 400 ms (on Unix
   that is a fork+exec of `stty`), and on a short terminal the editor and the suggestion popup shrink so the
@@ -576,7 +578,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     `no keys` or `N keys · M providers`; see below);
   - "Language" — English/Русский → `ARES_LANG` (labels change after a restart);
   - "LLM timeout" — a positive integer, seconds → `ARES_LLM_TIMEOUT`;
-  - "Context window" → `ARES_CONTEXT_WINDOW`, "Compaction reserve" → `ARES_COMPACT_RESERVE`,
+  - "Context window" → `ARES_CONTEXT_WINDOW` (an explicit value is used when the provider does not report a window),
+    "Compaction reserve" → `ARES_COMPACT_RESERVE`,
     "Compaction keep tokens" → `ARES_COMPACT_KEEP_TOKENS` (positive integers; an invalid value shows an error
     in the transcript and returns to the menu);
   - "Queue mode" — queue/steer → `ARES_QUEUE_MODE` (the mode changes immediately);

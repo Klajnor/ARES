@@ -1,14 +1,19 @@
 package app
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"ares/internal/agent"
 	"ares/internal/config"
+	"ares/internal/llm"
 	"ares/internal/settings"
 )
 
@@ -542,5 +547,62 @@ func TestNewLocalizedErrorsUseConfigLang(t *testing.T) {
 	_, err := New(Options{RootDir: root, Workspace: filepath.Join(t.TempDir(), "nope"), Env: env})
 	if err == nil || !strings.Contains(err.Error(), "не найден") {
 		t.Errorf("app.New должен использовать ARES_LANG из Env (ru): %v", err)
+	}
+}
+
+// TestContextWindowForPriority: окно провайдера (кэш) > явный ARES_CONTEXT_WINDOW > 128000;
+// при ARES_MODEL_CONTEXT_DETECT=0 кэш не используется.
+func TestContextWindowForPriority(t *testing.T) {
+	llm.ResetModelContextCache()
+	t.Cleanup(llm.ResetModelContextCache)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"big-model","context_length":1000000}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	if w, ok := llm.DetectModelContextWindow(context.Background(), srv.Client(), "openai", srv.URL, "", "big-model", 2*time.Second); !ok || w != 1000000 {
+		t.Fatalf("DetectModelContextWindow = (%d,%v)", w, ok)
+	}
+
+	newRT := func(t *testing.T, extra map[string]string) *Runtime {
+		t.Helper()
+		env := map[string]string{
+			"ARES_LANG":     "en",
+			"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data"),
+			"ARES_PROVIDER": "openai",
+			"ARES_MODEL":    "big-model",
+			"ARES_BASE_URL": srv.URL,
+		}
+		for k, v := range extra {
+			env[k] = v
+		}
+		rt, err := New(Options{RootDir: t.TempDir(), Workspace: t.TempDir(), SettingsDir: t.TempDir(), Env: env})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return rt
+	}
+
+	rt := newRT(t, map[string]string{"ARES_CONTEXT_WINDOW": "64000"})
+	if w, ok := rt.ContextWindowFor(rt.Primary, ""); !ok || w != 1000000 {
+		t.Errorf("provider + explicit: (%d,%v), want (1000000,true)", w, ok)
+	}
+
+	llm.ResetModelContextCache()
+	if w, ok := rt.ContextWindowFor(rt.Primary, ""); !ok || w != 64000 {
+		t.Errorf("no cache + explicit: (%d,%v), want (64000,true)", w, ok)
+	}
+
+	rtDefault := newRT(t, nil)
+	if w, ok := rtDefault.ContextWindowFor(rtDefault.Primary, ""); !ok || w != config.DefaultContextWindow {
+		t.Errorf("no cache + no explicit: (%d,%v), want (%d,true)", w, ok, config.DefaultContextWindow)
+	}
+
+	if w, ok := llm.DetectModelContextWindow(context.Background(), srv.Client(), "openai", srv.URL, "", "big-model", 2*time.Second); !ok || w != 1000000 {
+		t.Fatalf("DetectModelContextWindow reseed = (%d,%v)", w, ok)
+	}
+	rtOff := newRT(t, map[string]string{"ARES_CONTEXT_WINDOW": "64000", "ARES_MODEL_CONTEXT_DETECT": "0"})
+	if w, ok := rtOff.ContextWindowFor(rtOff.Primary, ""); !ok || w != 64000 {
+		t.Errorf("detect off + explicit: (%d,%v), want (64000,true)", w, ok)
 	}
 }

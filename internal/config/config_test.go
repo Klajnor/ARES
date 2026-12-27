@@ -105,11 +105,14 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.LLMRetries != DefaultLLMRetries {
 		t.Errorf("default LLMRetries = %d, want %d", cfg.LLMRetries, DefaultLLMRetries)
 	}
-	if cfg.ContextWindow != DefaultContextWindow || cfg.CompactReserve != DefaultCompactReserve || cfg.CompactKeepTokens != DefaultCompactKeepTokens {
-		t.Errorf("defaults compaction: contextual=%d reserve=%d keep=%d", cfg.ContextWindow, cfg.CompactReserve, cfg.CompactKeepTokens)
+	if cfg.ContextWindow != DefaultContextWindow || cfg.ContextWindowExplicit || cfg.CompactReserve != DefaultCompactReserve || cfg.CompactKeepTokens != DefaultCompactKeepTokens {
+		t.Errorf("defaults compaction: context=%d explicit=%v reserve=%d keep=%d", cfg.ContextWindow, cfg.ContextWindowExplicit, cfg.CompactReserve, cfg.CompactKeepTokens)
 	}
 	if !cfg.StatusContext {
 		t.Error("default StatusContext = false, ожидалось true")
+	}
+	if !cfg.ModelContextDetect {
+		t.Error("default ModelContextDetect = false, ожидалось true")
 	}
 	if len(cfg.Roles) != len(RoleNames) {
 		t.Fatalf("roles = %d, want %d", len(cfg.Roles), len(RoleNames))
@@ -146,6 +149,34 @@ func TestLoadConfigStatusContext(t *testing.T) {
 		}
 		if got := LoadConfig(env, dir).StatusContext; got != tc.want {
 			t.Errorf("ARES_STATUS_CONTEXT=%q: StatusContext = %v, ожидалось %v", tc.raw, got, tc.want)
+		}
+	}
+}
+
+// TestLoadConfigModelContextDetect: ARES_MODEL_CONTEXT_DETECT — 0/false/off/no выключают
+// автоопределение окна у провайдера, пусто/прочее/on — включают (по умолчанию on).
+func TestLoadConfigModelContextDetect(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw  string
+		want bool
+	}{
+		{"", true},
+		{"on", true},
+		{"1", true},
+		{"0", false},
+		{"false", false},
+		{"off", false},
+		{"OFF", false},
+		{" no ", false},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.raw != "" {
+			env["ARES_MODEL_CONTEXT_DETECT"] = tc.raw
+		}
+		if got := LoadConfig(env, dir).ModelContextDetect; got != tc.want {
+			t.Errorf("ARES_MODEL_CONTEXT_DETECT=%q: ModelContextDetect = %v, ожидалось %v", tc.raw, got, tc.want)
 		}
 	}
 }
@@ -234,8 +265,8 @@ func TestLoadConfigOverrides(t *testing.T) {
 	if cfg.MaxSteps != 7 || cfg.Port != 6000 || cfg.Host != "0.0.0.0" {
 		t.Errorf("steps/port/host = %d/%d/%q", cfg.MaxSteps, cfg.Port, cfg.Host)
 	}
-	if cfg.ContextWindow != 64000 || cfg.CompactReserve != 8192 || cfg.CompactKeepTokens != 9000 {
-		t.Errorf("compaction overrides = %d/%d/%d", cfg.ContextWindow, cfg.CompactReserve, cfg.CompactKeepTokens)
+	if cfg.ContextWindow != 64000 || !cfg.ContextWindowExplicit || cfg.CompactReserve != 8192 || cfg.CompactKeepTokens != 9000 {
+		t.Errorf("compaction overrides = %d (explicit=%v)/%d/%d", cfg.ContextWindow, cfg.ContextWindowExplicit, cfg.CompactReserve, cfg.CompactKeepTokens)
 	}
 	orch := cfg.Roles[RoleOrchestrator]
 	if orch.Model != "orch-model" || orch.BaseURL != "https://orch2.example" || orch.APIKey != "sk-orch" || orch.Provider != "openai" || orch.ReasoningEffort != "medium" {
@@ -285,8 +316,38 @@ func TestLoadConfigARESAPIKeyFallbackAndInvalidInts(t *testing.T) {
 	if cfg.MaxSteps != 0 || cfg.Port != 5887 || cfg.LLMTimeout != DefaultLLMTimeoutSeconds {
 		t.Errorf("невалидные числа должны давать дефолт: steps=%d port=%d timeout=%d", cfg.MaxSteps, cfg.Port, cfg.LLMTimeout)
 	}
-	if cfg.ContextWindow != DefaultContextWindow || cfg.CompactReserve != DefaultCompactReserve || cfg.CompactKeepTokens != DefaultCompactKeepTokens {
-		t.Errorf("невалидные числа сжатия должны давать дефолт: %d/%d/%d", cfg.ContextWindow, cfg.CompactReserve, cfg.CompactKeepTokens)
+	if cfg.ContextWindow != DefaultContextWindow || cfg.ContextWindowExplicit || cfg.CompactReserve != DefaultCompactReserve || cfg.CompactKeepTokens != DefaultCompactKeepTokens {
+		t.Errorf("невалидные числа сжатия должны давать дефолт: %d (explicit=%v)/%d/%d", cfg.ContextWindow, cfg.ContextWindowExplicit, cfg.CompactReserve, cfg.CompactKeepTokens)
+	}
+}
+
+// TestLoadConfigContextWindowExplicit: явный ARES_CONTEXT_WINDOW (валидное положительное число)
+// выставляет ContextWindowExplicit; пусто/невалидное — false (разрешено автоопределение).
+func TestLoadConfigContextWindowExplicit(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw      string
+		set      bool
+		want     int
+		explicit bool
+	}{
+		{"", false, DefaultContextWindow, false},
+		{"   ", true, DefaultContextWindow, false},
+		{"0", true, DefaultContextWindow, false},
+		{"-100", true, DefaultContextWindow, false},
+		{"abc", true, DefaultContextWindow, false},
+		{" 256000 ", true, 256000, true},
+		{"200000", true, 200000, true},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.set {
+			env["ARES_CONTEXT_WINDOW"] = tc.raw
+		}
+		cfg := LoadConfig(env, dir)
+		if cfg.ContextWindow != tc.want || cfg.ContextWindowExplicit != tc.explicit {
+			t.Errorf("ARES_CONTEXT_WINDOW=%q: window=%d explicit=%v, want %d/%v", tc.raw, cfg.ContextWindow, cfg.ContextWindowExplicit, tc.want, tc.explicit)
+		}
 	}
 }
 

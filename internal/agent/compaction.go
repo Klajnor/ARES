@@ -311,10 +311,13 @@ func (s *AgentSystem) CompactSession(ctx context.Context, sessionID string, inst
 }
 
 // maybeAutoCompact сжимает историю перед запуском агента, если system prompt + история
-// превышают ContextWindow - CompactReserve. Ошибки сжатия игнорируются (best effort);
-// возвращается только ошибка перечитывания истории после успешного сжатия.
-func (s *AgentSystem) maybeAutoCompact(ctx context.Context, sessionID, systemPrompt string, history []llm.Message) ([]llm.Message, error) {
-	window := s.Config.ContextWindow
+// превышают window - CompactReserve (window — эффективное окно: окно у провайдера или
+// явное ARES_CONTEXT_WINDOW; <=0 → Config.ContextWindow). Ошибки сжатия игнорируются
+// (best effort); возвращается только ошибка перечитывания истории после успешного сжатия.
+func (s *AgentSystem) maybeAutoCompact(ctx context.Context, sessionID, systemPrompt string, history []llm.Message, window int) ([]llm.Message, error) {
+	if window <= 0 {
+		window = s.Config.ContextWindow
+	}
 	if window <= 0 {
 		return history, nil
 	}

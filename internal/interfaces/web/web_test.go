@@ -786,10 +786,11 @@ func firstUserContent(t *testing.T, raw string) json.RawMessage {
 func TestMessagesImagesAcceptedAndForwarded(t *testing.T) {
 	llmSrv, captured := startWebFakeOpenAI(t)
 	env := newTestEnvWithFactoryVars(t, "en", nil, map[string]string{
-		"AI_API_KEY":    "sk-http",
-		"ARES_PROVIDER": "openai",
-		"ARES_MODEL":    "test-model",
-		"ARES_BASE_URL": llmSrv.URL,
+		"AI_API_KEY":                "sk-http",
+		"ARES_PROVIDER":             "openai",
+		"ARES_MODEL":                "test-model",
+		"ARES_BASE_URL":             llmSrv.URL,
+		"ARES_MODEL_CONTEXT_DETECT": "0", // изоляция от GET <base>/models
 	})
 	srv := httptest.NewServer(NewServer(env.rt).Handler())
 	defer srv.Close()
@@ -934,10 +935,11 @@ func TestMessagesImageBodyTooLarge(t *testing.T) {
 func TestGetSessionHidesImageData(t *testing.T) {
 	llmSrv, captured := startWebFakeOpenAI(t)
 	env := newTestEnvWithFactoryVars(t, "en", nil, map[string]string{
-		"AI_API_KEY":    "sk-http",
-		"ARES_PROVIDER": "openai",
-		"ARES_MODEL":    "test-model",
-		"ARES_BASE_URL": llmSrv.URL,
+		"AI_API_KEY":                "sk-http",
+		"ARES_PROVIDER":             "openai",
+		"ARES_MODEL":                "test-model",
+		"ARES_BASE_URL":             llmSrv.URL,
+		"ARES_MODEL_CONTEXT_DETECT": "0", // изоляция от GET <base>/models
 	})
 	srv := httptest.NewServer(NewServer(env.rt).Handler())
 	defer srv.Close()

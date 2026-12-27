@@ -173,6 +173,7 @@ func (a *fsApp) switchSessionAgent(raw string) bool {
 			return false
 		}
 		a.current = &updated
+		a.refreshContextStats()
 	}
 	text := a.tr("tui.agent.switched", name)
 	a.status = text
@@ -438,6 +439,7 @@ func (a *fsApp) saveAgentModel(agentName, modelSpec, effort string) {
 			return
 		}
 	}
+	a.refreshContextStats()
 	if modelSpec == "" {
 		a.manageStatusOK(a.tr("tui.agent.reset", agentName))
 	} else {

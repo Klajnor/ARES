@@ -70,6 +70,7 @@ func startCapturedCLILLM(t *testing.T, answer string) *capturedCLILLM {
 	t.Cleanup(srv.Close)
 	t.Setenv("ARES_BASE_URL", srv.URL)
 	t.Setenv("ARES_MODEL", "test-model")
+	t.Setenv("ARES_MODEL_CONTEXT_DETECT", "0") // изоляция от GET <base>/models
 	return c
 }
 

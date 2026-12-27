@@ -360,6 +360,7 @@ func (a *fsApp) recordModelChangeValues(provider, model, baseURL string) {
 		return
 	}
 	a.reloadCurrent()
+	a.refreshContextStats()
 }
 
 // recordModelChange фиксирует в сессии только что применённые настройки модели
@@ -475,6 +476,7 @@ func (a *fsApp) settingsPick(value string) {
 				if err != nil {
 					return err
 				}
+				a.refreshContextStats()
 				a.status = a.withRoleWarning(a.tr("tui.settings.saved", "ARES_BASE_URL"), "base_url")
 				return nil
 			})
@@ -517,6 +519,7 @@ func (a *fsApp) settingsPick(value string) {
 	case "context":
 		a.promptIntSetting(back, a.tr("tui.settings.item.context"), a.tr("tui.settings.contextPrompt"),
 			"ARES_CONTEXT_WINDOW", a.rt.Config.ContextWindow, func(int) {
+				a.refreshContextStats()
 				a.status = a.tr("tui.settings.saved", "ARES_CONTEXT_WINDOW")
 			})
 	case "reserve":

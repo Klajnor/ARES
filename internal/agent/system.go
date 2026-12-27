@@ -56,6 +56,9 @@ type AgentSystemOptions struct {
 	// PrepareRequest / FinishTurn — необязательные хуки цикла вокруг LLM-запроса и завершения хода.
 	PrepareRequest PrepareRequestFunc
 	FinishTurn     FinishTurnFunc
+	// ContextWindowLookup — необязательный детект окна контекста модели у провайдера
+	// (например, GET <base>/models). Вызывается в Run, когда ARES_MODEL_CONTEXT_DETECT включён.
+	ContextWindowLookup func(ctx context.Context, provider, baseURL, apiKey, model string) (int, bool)
 }
 
 // RunOptions — параметры запуска роли.
@@ -100,15 +103,16 @@ type AgentSystem struct {
 	Tools   []tools.Tool
 	Roles   *roles.Config
 
-	env            map[string]string
-	extraPrompts   []string
-	onEvent        func(AgentEvent)
-	httpClient     *http.Client
-	llmFactory     func(role RoleName, model string) LlmLike
-	beforeToolCall BeforeToolCallFunc
-	afterToolCall  AfterToolCallFunc
-	prepareRequest PrepareRequestFunc
-	finishTurn     FinishTurnFunc
+	env                 map[string]string
+	extraPrompts        []string
+	onEvent             func(AgentEvent)
+	httpClient          *http.Client
+	llmFactory          func(role RoleName, model string) LlmLike
+	beforeToolCall      BeforeToolCallFunc
+	afterToolCall       AfterToolCallFunc
+	prepareRequest      PrepareRequestFunc
+	finishTurn          FinishTurnFunc
+	contextWindowLookup func(ctx context.Context, provider, baseURL, apiKey, model string) (int, bool)
 	// eventMu сериализует все вызовы OnEvent: события цикла, delegate и субагентов идут в одном потоке.
 	eventMu    sync.Mutex
 	mu         sync.Mutex
@@ -185,21 +189,22 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 		rolesCfg = loaded
 	}
 	return &AgentSystem{
-		Config:         opts.Config,
-		Ctx:            opts.Ctx,
-		Storage:        opts.Storage,
-		Tools:          opts.Tools,
-		Roles:          rolesCfg,
-		env:            opts.Env,
-		extraPrompts:   opts.ExtraPrompts,
-		onEvent:        opts.OnEvent,
-		httpClient:     opts.HTTPClient,
-		llmFactory:     opts.LLMFactory,
-		beforeToolCall: opts.BeforeToolCall,
-		afterToolCall:  opts.AfterToolCall,
-		prepareRequest: opts.PrepareRequest,
-		finishTurn:     opts.FinishTurn,
-		llms:           map[RoleName]LlmLike{},
+		Config:              opts.Config,
+		Ctx:                 opts.Ctx,
+		Storage:             opts.Storage,
+		Tools:               opts.Tools,
+		Roles:               rolesCfg,
+		env:                 opts.Env,
+		extraPrompts:        opts.ExtraPrompts,
+		onEvent:             opts.OnEvent,
+		httpClient:          opts.HTTPClient,
+		llmFactory:          opts.LLMFactory,
+		beforeToolCall:      opts.BeforeToolCall,
+		afterToolCall:       opts.AfterToolCall,
+		prepareRequest:      opts.PrepareRequest,
+		finishTurn:          opts.FinishTurn,
+		contextWindowLookup: opts.ContextWindowLookup,
+		llms:                map[RoleName]LlmLike{},
 	}, nil
 }
 
@@ -333,6 +338,11 @@ func (s *AgentSystem) applySessionSettings(rc roles.RoleConfig, sessionID string
 	if err != nil || (!settings.HasModel && !settings.HasThinking) {
 		return rc, false
 	}
+	return applySessionOverrides(rc, settings), true
+}
+
+// applySessionOverrides применяет session-level переопределения к копии rc.
+func applySessionOverrides(rc roles.RoleConfig, settings storage.SessionSettings) roles.RoleConfig {
 	if settings.HasModel {
 		if settings.Provider != "" {
 			rc.Provider = settings.Provider
@@ -347,7 +357,26 @@ func (s *AgentSystem) applySessionSettings(rc roles.RoleConfig, sessionID string
 	if settings.HasThinking {
 		rc.ReasoningEffort = settings.ReasoningEffort
 	}
-	return rc, true
+	return rc
+}
+
+// EffectiveRoleConfig возвращает конфигурацию роли с session-level переопределениями
+// активной ветки (model_change / thinking_level_change) без AgentSystem — для TUI/рантайма.
+func EffectiveRoleConfig(rolesCfg *roles.Config, st *storage.Store, roleName RoleName, sessionID string) roles.RoleConfig {
+	base := roles.RoleConfig{}
+	if rolesCfg != nil {
+		if rc := rolesCfg.Role(string(roleName)); rc != nil {
+			base = *rc
+		}
+	}
+	if st == nil || sessionID == "" {
+		return base
+	}
+	settings, err := st.ActiveSessionSettings(sessionID)
+	if err != nil || (!settings.HasModel && !settings.HasThinking) {
+		return base
+	}
+	return applySessionOverrides(base, settings)
 }
 
 // effectiveRoleConfig returns a copy of the role config with session-level overrides
@@ -817,6 +846,22 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		ExtraPrompts: extraPrompts,
 	})
 
+	runCfg, overridden := s.applySessionSettings(*roleCfg, session.ID)
+	llmClient := s.llmFor(role)
+	if overridden {
+		llmClient = s.buildLLM(role, runCfg)
+	}
+
+	// Эффективное окно контекста: окно модели у провайдера (ContextWindowLookup) главнее явного
+	// ARES_CONTEXT_WINDOW; если провайдер окно не сообщил — Config.ContextWindow (явное или 128000).
+	// При выключенном ARES_MODEL_CONTEXT_DETECT, LLMFactory (тесты) и ephemeral-ходе не опрашиваем.
+	contextWindow := s.Config.ContextWindow
+	if s.Config.ModelContextDetect && s.llmFactory == nil && !opts.Ephemeral && s.contextWindowLookup != nil && strings.TrimSpace(runCfg.Model) != "" {
+		if w, ok := s.contextWindowLookup(ctx, runCfg.Provider, runCfg.BaseURL, runCfg.APIKey, runCfg.Model); ok && w > 0 {
+			contextWindow = w
+		}
+	}
+
 	var history []llm.Message
 	if !opts.Ephemeral {
 		var err error
@@ -824,16 +869,10 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		if err != nil {
 			return nil, err
 		}
-		history, err = s.maybeAutoCompact(ctx, session.ID, systemPrompt, history)
+		history, err = s.maybeAutoCompact(ctx, session.ID, systemPrompt, history, contextWindow)
 		if err != nil {
 			return nil, err
 		}
-	}
-
-	runCfg, overridden := s.applySessionSettings(*roleCfg, session.ID)
-	llmClient := s.llmFor(role)
-	if overridden {
-		llmClient = s.buildLLM(role, runCfg)
 	}
 
 	runCtx := s.Ctx

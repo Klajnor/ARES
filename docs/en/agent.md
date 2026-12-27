@@ -324,7 +324,9 @@ no rows and ignored afterwards; `agents.json`/`roles.json` remain files, `data`/
 `ARES_REASONING_EFFORT` (`minimal|low|medium|high|xhigh|max`; empty = unset), `ARES_LLM_TIMEOUT` (seconds, default 120),
 `ARES_LLM_RETRIES` (retries for transient LLM errors, default `DefaultLLMRetries` = 2; `0` disables;
 non-negative int via `nonNegativeInt`, invalid/negative → 2),
-`ARES_CONTEXT_WINDOW` (model context window, default 128000), `ARES_COMPACT_RESERVE` (tokens reserved
+`ARES_CONTEXT_WINDOW` (explicit model context window, default 128000; priority: provider model list
+`GET <base>/models` window — `context_length`/`context_window`/`max_input_tokens`/… fields — > explicit
+value > 128000; `ARES_MODEL_CONTEXT_DETECT=0`/`false`/`off`/`no` disables detection), `ARES_COMPACT_RESERVE` (tokens reserved
 before auto-compaction, default 16384), `ARES_COMPACT_KEEP_TOKENS` (recent history kept on compaction,
 default 20000; all three positive ints via `positiveInt`, invalid → default),
 `ARES_LANG` (`en` default | `ru`),

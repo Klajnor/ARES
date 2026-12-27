@@ -1396,7 +1396,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestLoadSettingsMigratesLegacyDotEnvAPIKeyOnce`, `TestLoadSettingsEmptyDBWithLegacyEnvImports`). `ApplySettings` adopts legacy `.env`, `roles.json`,
   `data` from the repo root into the settings dir, then calls `LoadSettings` (`SettingsErr`). Global settings
   (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits,
-  context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000,
+  context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000;
+  `ContextWindowExplicit` is true only when `ARES_CONTEXT_WINDOW` is a valid positive int — it is used
+  when the provider does not report a model window; `ModelContextDetect` from `ARES_MODEL_CONTEXT_DETECT`
+  via `ParseBoolDefaultOn` (default on; `0`/`false`/`off`/`no` disables provider window auto-detection)),
   `LLMRetries` from `ARES_LLM_RETRIES` via `nonNegativeInt` (default `DefaultLLMRetries` = 2; `0` disables;
   empty/invalid/negative → 2),
   `QueueMode` from `ARES_QUEUE_MODE` normalized by `NormalizeQueueMode`: `queue` (default) | `steer`,
@@ -1458,6 +1461,24 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `SessionIDFromContext(ctx)` attach a stable conversation id; `doPost` (shared by OpenAI and Anthropic,
   sync and streaming) sets `User-Agent` after all provider headers (always `ares/<version>`) and sets
   `x-opencode-session` from the context unless the request header already has it (OpenCode Go requirement).
+  Context window detection (`models.go`): `ModelsEndpoint(baseURL, provider)` → OpenAI-compatible
+  `<base>/models` (trailing `/` trimmed, `/chat/completions` stripped; empty base URL → "", no detection)
+  and Anthropic `<base>/v1/models` (default `https://api.anthropic.com/v1/models`; `/v1/messages` and
+  `/messages` stripped). `DetectModelContextWindow(ctx, httpClient, provider, baseURL, apiKey, model,
+  timeout)` sends GET with `User-Agent: ares/<version>`, `Authorization: Bearer <key>` (OpenAI-compatible,
+  non-empty key) or `x-api-key` + `anthropic-version` (Anthropic), accepts only 2xx, caps the body at
+  4 MiB and defaults the timeout to 3 s. Parses top-level `data`/`models` arrays (or a bare array); entry
+  id from `id`/`name`/`model`; window = first positive int from `context_length`, `context_window`,
+  `max_context_length`, `max_model_len`, `max_input_tokens`, `input_token_limit`, else OpenRouter
+  `top_provider.context_length` (JSON floats/numeric strings accepted); matching exact id →
+  case-insensitive → last `/` segment in either direction (entry `vendor/model` ↔ `model`), conflicting
+  windows within a tier → false. In-memory cache (mutex map, key `provider|endpoint|model`, no api key):
+  positive TTL 12 h, negative (network/HTTP/parse/timeout) 5 min; `ResetModelContextCache()`,
+  `CachedModelContextWindow` reads the cache only (no network; used by the TUI context line). Tests:
+  `internal/llm/models_test.go` (`TestModelsEndpoint`, `TestDetectModelContextWindowOpenAIFormats`,
+  `TestDetectModelContextWindowAnthropicHeadersAndFormats`, `TestDetectModelContextWindowTopLevelArrayAndModelsKey`,
+  `TestDetectModelContextWindowModelMatching`, `TestDetectModelContextWindowErrors`,
+  `TestDetectModelContextWindowCache`).
   Images (`images.go`): `Image{MediaType, Data}` (`data` is standard base64 without the `data:` prefix;
   JSON `media_type`/`data,omitempty` — an empty `data` is omitted), `MaxImageBytes = 5 MiB` (decoded),
   `MaxImagesPerMessage = 4`, supported
@@ -1727,11 +1748,20 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   keeps the role's value) and `ReasoningEffort` replaced by the entry level (an empty level from
   `thinking_level_change` clears the role's reasoning effort); no entries or a storage error leave the config
   unchanged; `effectiveRoleConfig(role, sessionID)` = role config + overrides (used for usage records in
-  compaction/branch summaries); `buildLLM(role, roleConfig)` builds the LLM client from a role config (factory
+  compaction/branch summaries); `EffectiveRoleConfig(rolesCfg, store, roleName, sessionID)` exposes the
+  same without an `AgentSystem`; `buildLLM(role, roleConfig)` builds the LLM client from a role config (factory
   hook or `llm.NewClient` with provider/effort/timeout/max tokens/http client); `llmFor(role)` cached base
   client, `llmForSession(role, sessionID)` = cached client when no override else `buildLLM` with the override
-  — `Run` picks `runCfg`/client via `applySessionSettings` and passes the overridden provider/model/reasoning
-  effort into `RunAgent` (usage records and events reflect the session override); all `s.onEvent` calls
+  — `Run` picks `runCfg`/client via `applySessionSettings` (before history loading and auto-compaction)
+  and passes the overridden provider/model/reasoning effort into `RunAgent` (usage records and events
+  reflect the session override). Effective context window priority: `AgentSystemOptions.ContextWindowLookup`
+  (app wires `Runtime.contextWindowLookup` → `llm.DetectModelContextWindow` with a 2 s timeout) supplies the
+  provider model window and overrides any explicit value; else `Config.ContextWindow` (explicit
+  `ARES_CONTEXT_WINDOW`, 128000 default). Lookup is skipped when `Config.ModelContextDetect` is false
+  (`ARES_MODEL_CONTEXT_DETECT=0`/`false`/`off`/`no`), `LLMFactory` is set or the run is `Ephemeral`.
+  `Runtime.ContextWindowFor(role, sessionID)` is cache-only: when `ModelContextDetect` is on,
+  `llm.CachedModelContextWindow` on `EffectiveRoleConfig` wins; else `Config.ContextWindow` (128000 default);
+  used by the TUI context line. All `s.onEvent` calls
   (Run emit, delegate `subagent_start`/`subagent_end`, child runs) go through the shared `eventMu` mutex
   (`emitEvent`), so the caller's `OnEvent` is serialized across runs; `AgentSystemOptions.
   BeforeToolCall`/`AfterToolCall`/`PrepareRequest`/`FinishTurn` are passed through to `RunAgent` (`ToolExecution`
@@ -1784,8 +1814,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   the role's LLM (`llmForSession(role, sessionID)`, i.e. the session override applies; usage recorded with
   `effectiveRoleConfig`; RU/EN prompt, `instructions` supported, old context truncated; `compaction` entries as
   `[summary] …`, `branch_summary` entries as `[branch summary] …`), records usage best-effort,
-  appends a compaction entry via `Storage.AddCompaction`; `maybeAutoCompact` triggers when estimated system
-  prompt + history exceed `ContextWindow - CompactReserve` and at least two non-summary messages exist,
+  appends a compaction entry via `Storage.AddCompaction`; `maybeAutoCompact(ctx, sessionID, systemPrompt,
+  history, window)` triggers when estimated system prompt + history exceed `window - CompactReserve`
+  (window ≤ 0 → `Config.ContextWindow`) and at least two non-summary messages exist,
   compaction errors are ignored; `CompactionResult`),
   `branch.go` (`SwitchBranch(ctx, sessionID, targetEntryID, summarizeOld)`: validates session/entry, errors
   localized via `i18n.T` (`ARES_LANG`: `agent.notReady`, `agent.branch.*`), returns nil on the same-leaf
