@@ -139,6 +139,7 @@ func TestRunAgentRetriesTransientError(t *testing.T) {
 }
 
 func TestRunAgentNoRetryWhenMaxRetriesZero(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{err: errors.New("LLM: HTTP 429 rate limit")},
 	}}
@@ -164,6 +165,7 @@ func TestRunAgentNoRetryWhenMaxRetriesZero(t *testing.T) {
 }
 
 func TestRunAgentNonTransientErrorNoRetry(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{err: errors.New("LLM: HTTP 401 Unauthorized")},
 		{text: "should not be reached"},
@@ -192,6 +194,7 @@ func TestRunAgentNonTransientErrorNoRetry(t *testing.T) {
 }
 
 func TestRunAgentRetriesExhausted(t *testing.T) {
+	t.Parallel()
 	err429 := errors.New("LLM: HTTP 429 rate limit")
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{{err: err429}, {err: err429}, {err: err429}}}
 	var events []AgentEvent
@@ -220,6 +223,7 @@ func TestRunAgentRetriesExhausted(t *testing.T) {
 }
 
 func TestRunAgentStreamingNoRetryAfterDelta(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryStreamLLM{steps: []fakeRetryStep{
 		{deltas: []string{"partial"}, err: errors.New("LLM: HTTP 503 service unavailable")},
 		{text: "ok", deltas: []string{"ok"}},
@@ -251,6 +255,7 @@ func TestRunAgentStreamingNoRetryAfterDelta(t *testing.T) {
 }
 
 func TestRunAgentStreamingRetryBeforeDelta(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryStreamLLM{steps: []fakeRetryStep{
 		{err: errors.New("LLM: HTTP 503 service unavailable")},
 		{text: "hi", deltas: []string{"hi"}},
@@ -280,6 +285,7 @@ func TestRunAgentStreamingRetryBeforeDelta(t *testing.T) {
 }
 
 func TestRunAgentRetryDelayCanceledByContext(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{err: errors.New("LLM: HTTP 429 rate limit")},
@@ -359,6 +365,7 @@ func TestRunAgentOverflowRecoveryReplacesHistory(t *testing.T) {
 }
 
 func TestRunAgentOverflowRecoveryOnlyOnce(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{err: overflowErr()},
 		{err: overflowErr()},
@@ -394,6 +401,7 @@ func TestRunAgentOverflowRecoveryOnlyOnce(t *testing.T) {
 }
 
 func TestRunAgentRecoveryErrorReturnsOriginalError(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{err: overflowErr()},
 		{text: "never"},
@@ -421,6 +429,7 @@ func TestRunAgentRecoveryErrorReturnsOriginalError(t *testing.T) {
 }
 
 func TestRunAgentLengthRecovery(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{text: "partial answer", finish: "length"},
 		{text: "final answer", finish: "stop"},
@@ -462,6 +471,7 @@ func TestRunAgentLengthRecovery(t *testing.T) {
 }
 
 func TestRunAgentLengthRecoveryOnlyOnce(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{text: "partial", finish: "length"},
 		{text: "still long", finish: "length"},
@@ -496,6 +506,7 @@ func TestRunAgentLengthRecoveryOnlyOnce(t *testing.T) {
 }
 
 func TestRunAgentLengthWithToolCallsNoRecovery(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{text: "calling tool", finish: "length", calls: []llm.ToolCall{echoCall("c1")}},
 		{text: "done", finish: "stop"},
@@ -531,6 +542,7 @@ func TestRunAgentLengthWithToolCallsNoRecovery(t *testing.T) {
 }
 
 func TestRunAgentNegativeMaxRetriesNoRetry(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{err: errors.New("LLM: HTTP 429 rate limit")},
 		{text: "never"},
@@ -559,6 +571,7 @@ func TestRunAgentNegativeMaxRetriesNoRetry(t *testing.T) {
 }
 
 func TestRunAgentOverflowRecoveryNilHistoryRetries(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{err: overflowErr()},
 		{text: "ok"},
@@ -594,6 +607,7 @@ func TestRunAgentOverflowRecoveryNilHistoryRetries(t *testing.T) {
 }
 
 func TestRunAgentLengthRecoveryErrorFinishesNormally(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{text: "partial answer", finish: "length"},
 		{text: "never"},

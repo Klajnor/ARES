@@ -133,6 +133,7 @@ func TestRunSessionActivityLifecycleAndHeartbeat(t *testing.T) {
 }
 
 func TestRunSessionActivityEphemeralNotWritten(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
@@ -159,6 +160,7 @@ func TestRunSessionActivityEphemeralNotWritten(t *testing.T) {
 }
 
 func TestRunSessionActivityParallelSessions(t *testing.T) {
+	t.Parallel()
 	srv, started, release := blockingLLMServer(t)
 	defer release()
 	dir := t.TempDir()

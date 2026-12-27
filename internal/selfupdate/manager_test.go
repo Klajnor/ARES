@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ares/internal/buildinfo"
 )
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -19,6 +21,7 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
+	buildinfo.ResetCache()
 	return strings.TrimSpace(string(out))
 }
 
@@ -46,6 +49,7 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 func TestManagerRepoDetection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := initRepo(t)
 	m := New(dir)
@@ -68,6 +72,7 @@ func TestManagerRepoDetection(t *testing.T) {
 }
 
 func TestManagerCommitLogDiffReset(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := initRepo(t)
 	m := New(dir)
@@ -133,6 +138,7 @@ func TestManagerCommitLogDiffReset(t *testing.T) {
 }
 
 func TestManagerDiffUnbornHeadStaged(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := initRepo(t)
 	writeFile(t, filepath.Join(dir, "a.txt"), "hello\n")
@@ -147,9 +153,12 @@ func TestManagerDiffUnbornHeadStaged(t *testing.T) {
 }
 
 func TestRunProcessTimeoutAndKillTree(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	begin := time.Now()
-	res, err := RunProcess(ctx, "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30"}, t.TempDir(), 600*time.Millisecond)
+	// Процесс спит дольше таймаута (600 мс), чтобы проверка kill-дерева сработала;
+	// 5 секунд достаточно и не держит тест лишним временем при медленном старте.
+	res, err := RunProcess(ctx, "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 5"}, t.TempDir(), 600*time.Millisecond)
 	if runtimeIsWindows() {
 		if !errors.Is(err, ErrTimeout) {
 			t.Fatalf("err = %v, res = %+v", err, res)
@@ -168,6 +177,7 @@ func runtimeIsWindows() bool {
 }
 
 func TestRunProcessExitCodeAndOutput(t *testing.T) {
+	t.Parallel()
 	if !runtimeIsWindows() {
 		t.Skip("тест для Windows PowerShell")
 	}

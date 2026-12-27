@@ -150,7 +150,7 @@ func selfMergeTool() tools.Tool {
 					return "", fmt.Errorf("self_merge: не удалось переключиться на ветку %s: %w", branch, err)
 				}
 			}
-			ok, report, err := runProjectChecks(ctx, tctx.RootDir)
+			ok, report, err := projectChecks(ctx, tctx.RootDir)
 			if err != nil {
 				restoreOriginal()
 				return "", fmt.Errorf("self_merge: проверки на ветке %s не выполнены, мердж отменён: %w", branch, err)

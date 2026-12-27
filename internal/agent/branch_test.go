@@ -66,6 +66,7 @@ func setupTwoBranches(t *testing.T, h *harness, sessionID string) []string {
 }
 
 func TestSwitchBranchWithoutSummarize(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "unused"}},
 	}, 5, nil)
@@ -103,6 +104,7 @@ func TestSwitchBranchWithoutSummarize(t *testing.T) {
 }
 
 func TestSwitchBranchWithSummarize(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "  SUMMARY-X  "}},
 	}, 5, nil) // ARES_LANG=ru по умолчанию в harness
@@ -176,6 +178,7 @@ func TestSwitchBranchWithSummarize(t *testing.T) {
 }
 
 func TestSwitchBranchSummarizeEnglishPrompt(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "EN-SUM"}},
 	}, 5, map[string]string{"ARES_LANG": "en"})
@@ -206,6 +209,7 @@ func TestSwitchBranchSummarizeEnglishPrompt(t *testing.T) {
 }
 
 func TestSwitchBranchDescendantNothingToSummarize(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "unused"}},
 	}, 5, nil)
@@ -234,6 +238,7 @@ func TestSwitchBranchDescendantNothingToSummarize(t *testing.T) {
 }
 
 func TestSwitchBranchLLMError(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Err: errors.New("boom")}},
 	}, 5, nil)
@@ -255,6 +260,7 @@ func TestSwitchBranchLLMError(t *testing.T) {
 }
 
 func TestSwitchBranchEmptySummary(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "   \n  "}},
 	}, 5, nil)
@@ -277,6 +283,7 @@ func TestSwitchBranchEmptySummary(t *testing.T) {
 }
 
 func TestSwitchBranchInvalidInputs(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "unused"}},
 	}, 5, nil)
@@ -301,6 +308,7 @@ func TestSwitchBranchInvalidInputs(t *testing.T) {
 }
 
 func TestSwitchBranchSameLeafNoop(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "unused"}},
 	}, 5, nil)
@@ -342,6 +350,7 @@ func legacySessionLines() []string {
 }
 
 func TestSwitchBranchLegacySessionSummarize(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "LEG-SUM"}},
 	}, 5, nil)
@@ -387,6 +396,7 @@ func TestSwitchBranchLegacySessionSummarize(t *testing.T) {
 }
 
 func TestSwitchBranchLegacySameLeafNoop(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "unused"}},
 	}, 5, nil)
@@ -411,6 +421,7 @@ func TestSwitchBranchLegacySameLeafNoop(t *testing.T) {
 }
 
 func TestSwitchBranchClearedSessionNoSummary(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "unused"}},
 	}, 5, nil)
@@ -442,6 +453,7 @@ func TestSwitchBranchClearedSessionNoSummary(t *testing.T) {
 }
 
 func TestSwitchBranchSummaryPromptTruncation(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "SUM"}},
 	}, 5, nil)

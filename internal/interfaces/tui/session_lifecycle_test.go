@@ -120,6 +120,7 @@ func TestFullscreenStartupActiveSession(t *testing.T) {
 	// После сообщения /clone клонирует и переключается на копию.
 	feed(t, pw, "hello\r")
 	waitOutput(t, tr, "reply-ok", 5*time.Second)
+	waitTurnDone(t, tr, 1)
 	feed(t, pw, "/session clone\r")
 	waitOutput(t, tr, "Cloned session", 3*time.Second)
 	sessions, _ = store.ListSessions()
@@ -202,6 +203,7 @@ func TestFullscreenAutoTitleAndExplicitName(t *testing.T) {
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 120, 30, &fakeLLM{reply: "pong"})
 	feed(t, pw, "hello world\r")
 	waitOutput(t, tr, "pong", 5*time.Second)
+	waitTurnDone(t, tr, 1)
 	store := storage.New(dataDir)
 	sessions, _ := store.ListSessions()
 	if len(sessions) != 1 || sessions[0].Title != "hello world" {
@@ -240,6 +242,7 @@ func TestFullscreenNewCreatesActiveSession(t *testing.T) {
 	firstID := sessions[0].ID
 	feed(t, pw, "hello\r")
 	waitOutput(t, tr, "pong", 5*time.Second)
+	waitTurnDone(t, tr, 1)
 	feed(t, pw, "/sessions new\r")
 	waitOutput(t, tr, "Start a new session?", 3*time.Second)
 	feed(t, pw, "y")
@@ -259,6 +262,7 @@ func TestFullscreenNewCreatesActiveSession(t *testing.T) {
 	}
 	feed(t, pw, "second message\r")
 	waitOutput(t, tr, "pong", 5*time.Second)
+	waitTurnDone(t, tr, 1) // новая сессия: свой usage с calls=1
 	waitUntil(t, "второе сообщение во второй сессии", 5*time.Second, func() bool {
 		msgs, _ := store.GetMessages(secondID)
 		return len(msgs) == 2

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"ares/internal/buildinfo"
 	"ares/internal/selfupdate"
 )
 
@@ -24,6 +25,7 @@ func gitTest(t *testing.T, dir string, args ...string) string {
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
+	buildinfo.ResetCache()
 	return strings.TrimSpace(string(out))
 }
 

@@ -27,6 +27,7 @@ func TestFullscreenSessionsNewRowAndNewCommand(t *testing.T) {
 	store := storage.New(dataDir)
 	feed(t, pw, "hello\r")
 	waitOutput(t, tr, "pong", 5*time.Second)
+	waitTurnDone(t, tr, 1)
 
 	// Первая строка пикера — New session; Enter открывает подтверждение.
 	feed(t, pw, "/sessions\r")
@@ -53,6 +54,7 @@ func TestFullscreenSessionsNewRowAndNewCommand(t *testing.T) {
 	// Новое сообщение уходит в свежую сессию.
 	feed(t, pw, "fresh message\r")
 	waitOutput(t, tr, "pong", 5*time.Second)
+	waitTurnDone(t, tr, 1) // новая сессия: свой usage с calls=1
 	waitUntil(t, "сообщение в новой сессии", 5*time.Second, func() bool {
 		all, _ := store.ListSessions()
 		for _, s := range all {

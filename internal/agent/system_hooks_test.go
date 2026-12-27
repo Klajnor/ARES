@@ -13,6 +13,7 @@ import (
 )
 
 func TestAgentSystemToolHooksPassThrough(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	envMap := map[string]string{
 		"AI_API_KEY":          "sk-test",
@@ -80,6 +81,7 @@ func TestAgentSystemToolHooksPassThrough(t *testing.T) {
 }
 
 func TestAgentSystemSequentialToolExecution(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	envMap := map[string]string{
 		"AI_API_KEY":          "sk-test",
@@ -167,6 +169,7 @@ func TestAgentSystemSequentialToolExecution(t *testing.T) {
 }
 
 func TestAgentSystemOnEventSerialized(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	envMap := map[string]string{
 		"AI_API_KEY":     "sk-test",

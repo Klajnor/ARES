@@ -41,6 +41,7 @@ func toolMessages(messages []llm.Message) []llm.Message {
 }
 
 func TestRunAgentParallelToolsCompleteOutOfOrder(t *testing.T) {
+	t.Parallel()
 	aStarted := make(chan struct{})
 	bResultSeen := make(chan struct{})
 	var once sync.Once
@@ -123,6 +124,7 @@ func TestRunAgentParallelToolsCompleteOutOfOrder(t *testing.T) {
 }
 
 func TestRunAgentSequentialGlobalMode(t *testing.T) {
+	t.Parallel()
 	bStarted := make(chan struct{})
 	var mu sync.Mutex
 	var order []string
@@ -196,6 +198,7 @@ func TestRunAgentSequentialGlobalMode(t *testing.T) {
 }
 
 func TestRunAgentPerToolSequentialModeForcesBatch(t *testing.T) {
+	t.Parallel()
 	bStarted := make(chan struct{})
 	var mu sync.Mutex
 	var order []string
@@ -328,6 +331,7 @@ func TestRunAgentBeforeToolCallBlock(t *testing.T) {
 }
 
 func TestRunAgentBeforeToolCallBlockEmptyReasonAndTerminate(t *testing.T) {
+	t.Parallel()
 	registry := tools.NewRegistry()
 	executed := 0
 	registerEcho(registry, "echo_tool", "", &executed)
@@ -424,6 +428,7 @@ func TestRunAgentAfterToolCallModifiesResultAndRedacts(t *testing.T) {
 }
 
 func TestRunAgentAfterToolCallTerminateAllStops(t *testing.T) {
+	t.Parallel()
 	registry := tools.NewRegistry()
 	registerEcho(registry, "a", "", nil)
 	registerEcho(registry, "b", "", nil)
@@ -460,6 +465,7 @@ func TestRunAgentAfterToolCallTerminateAllStops(t *testing.T) {
 }
 
 func TestRunAgentAfterToolCallTerminateMixedContinues(t *testing.T) {
+	t.Parallel()
 	registry := tools.NewRegistry()
 	registerEcho(registry, "a", "", nil)
 	registerEcho(registry, "b", "", nil)
@@ -493,6 +499,7 @@ func TestRunAgentAfterToolCallTerminateMixedContinues(t *testing.T) {
 }
 
 func TestRunAgentParseErrorSkipsHooksAndUnknownTool(t *testing.T) {
+	t.Parallel()
 	registry := tools.NewRegistry()
 	executed := 0
 	registerEcho(registry, "echo_tool", "", &executed)
@@ -554,6 +561,7 @@ func TestRunAgentParseErrorSkipsHooksAndUnknownTool(t *testing.T) {
 // Известное ограничение: Registry.Execute не возвращает error, а кодирует ошибки префиксом "Error: ",
 // поэтому AfterToolCall.isError — эвристика по префиксу (успешный тул с таким текстом получит true).
 func TestRunAgentAfterToolCallIsErrorHeuristic(t *testing.T) {
+	t.Parallel()
 	registry := tools.NewRegistry()
 	_ = registry.Register(tools.Tool{
 		Name: "text_error_tool",
@@ -598,6 +606,7 @@ func TestRunAgentAfterToolCallIsErrorHeuristic(t *testing.T) {
 // terminate — OR подсказок BeforeToolCall и AfterToolCall: terminate=true из Before без block
 // завершает ход, даже если AfterToolCall вернул terminate=false.
 func TestRunAgentTerminateOrBeforeAndAfter(t *testing.T) {
+	t.Parallel()
 	registry := tools.NewRegistry()
 	executed := 0
 	registerEcho(registry, "echo_tool", "", &executed)

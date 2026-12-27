@@ -53,6 +53,7 @@ func TestShellExecBasicsAndRedact(t *testing.T) {
 }
 
 func TestShellExecCwdGuard(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	tctx := defaultCtx(root)
@@ -80,6 +81,7 @@ func TestShellExecCwdGuard(t *testing.T) {
 }
 
 func TestShellExecTimeout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	tctx := defaultCtx(root)
 	shell := ShellTool()

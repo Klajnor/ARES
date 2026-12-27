@@ -531,7 +531,9 @@ func (a *fsApp) launchAgentTurn(sid string, prep *app.Prepared, runRole agent.Ro
 	queue := agent.NewMessageQueue()
 	*st.queue = queue
 	input := prep.Input
+	a.wg.Add(1)
 	go func() {
+		defer a.wg.Done()
 		outcome, runErr := system.Run(ctx, runRole, input, agent.RunOptions{
 			SessionID: sid,
 			Queue:     queue,

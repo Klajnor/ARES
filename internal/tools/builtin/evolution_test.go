@@ -9,6 +9,7 @@ import (
 )
 
 func TestSelfBranchTool(t *testing.T) {
+	t.Parallel()
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	tctx.Role = "worker"
@@ -106,6 +107,7 @@ func TestSelfBranchTool(t *testing.T) {
 }
 
 func TestSelfPushTool(t *testing.T) {
+	t.Parallel()
 	dir := newGoRepo(t, "main")
 	bare := newBareRepo(t)
 	tctx := defaultCtx(dir)
@@ -142,6 +144,7 @@ func TestSelfPushTool(t *testing.T) {
 }
 
 func TestSelfMergeGreenNoPush(t *testing.T) {
+	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	tctx.Role = "orchestrator"
@@ -186,6 +189,7 @@ func TestSelfMergeGreenNoPush(t *testing.T) {
 }
 
 func TestSelfMergeAutoDetectMaster(t *testing.T) {
+	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "master")
 	tctx := defaultCtx(dir)
 	mergeTool := findTool(t, SelfTools(), "self_merge")
@@ -206,6 +210,7 @@ func TestSelfMergeAutoDetectMaster(t *testing.T) {
 }
 
 func TestSelfMergeDirtyTreeRefused(t *testing.T) {
+	t.Parallel()
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	mergeTool := findTool(t, SelfTools(), "self_merge")
@@ -226,6 +231,9 @@ func TestSelfMergeDirtyTreeRefused(t *testing.T) {
 }
 
 func TestSelfMergeRedChecksRefuseAndKeepMain(t *testing.T) {
+	stubProjectChecks(t, func(context.Context, string) (bool, string, error) {
+		return false, "РЕЗУЛЬТАТ: ПРОВЕРКИ НЕ ПРОЙДЕНЫ\n\n[build: OK]\n\n[vet: OK]\n\n[test: FAIL (код 1)]\nboom-red", nil
+	})
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	tctx.Role = "worker"
@@ -255,6 +263,7 @@ func TestSelfMergeRedChecksRefuseAndKeepMain(t *testing.T) {
 }
 
 func TestSelfMergeConflictAborts(t *testing.T) {
+	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	mergeTool := findTool(t, SelfTools(), "self_merge")
@@ -293,6 +302,7 @@ func TestSelfMergeConflictAborts(t *testing.T) {
 }
 
 func TestSelfMergeWithPushTarget(t *testing.T) {
+	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "main")
 	bare := newBareRepo(t)
 	tctx := defaultCtx(dir)
@@ -318,6 +328,7 @@ func TestSelfMergeWithPushTarget(t *testing.T) {
 }
 
 func TestSelfMergePushFailureReportsLocalMerge(t *testing.T) {
+	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	mergeTool := findTool(t, SelfTools(), "self_merge")
@@ -345,6 +356,7 @@ func TestSelfMergePushFailureReportsLocalMerge(t *testing.T) {
 }
 
 func TestSelfMergeValidation(t *testing.T) {
+	t.Parallel()
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	mergeTool := findTool(t, SelfTools(), "self_merge")

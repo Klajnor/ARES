@@ -23,6 +23,7 @@ func TestFullscreenNumpadEnter(t *testing.T) {
 	feed(t, pw, "hello")
 	feed(t, pw, "\x1b[57414u")
 	waitOutput(t, tr, "reply-1", 5*time.Second)
+	waitTurnDone(t, tr, 1)
 	msgs := llmFake.messagesAt(0)
 	if len(msgs) == 0 || msgs[len(msgs)-1].Content != "hello" {
 		t.Fatalf("сообщение модели = %+v, ожидалось hello", msgs)

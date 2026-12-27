@@ -65,6 +65,7 @@ func TestFullscreenResumeFlagOpensPicker(t *testing.T) {
 	}
 	feed(t, pw, "hello\r")
 	waitOutput(t, tr, "reply-1", 5*time.Second)
+	waitTurnDone(t, tr, 1)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 }
@@ -86,6 +87,7 @@ func TestFullscreenResumeFlagEscClosesPicker(t *testing.T) {
 	feedEsc(t, pw)
 	feed(t, pw, "hello\r")
 	waitOutput(t, tr, "pong", 5*time.Second)
+	waitTurnDone(t, tr, 1)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 	if llmFake.calls != 1 {
@@ -106,6 +108,7 @@ func TestFullscreenResumeFlagNoSessions(t *testing.T) {
 	feedEsc(t, pw)
 	feed(t, pw, "hello\r")
 	waitOutput(t, tr, "pong", 5*time.Second)
+	waitTurnDone(t, tr, 1)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 	if llmFake.calls != 1 {

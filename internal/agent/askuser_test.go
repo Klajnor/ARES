@@ -21,6 +21,7 @@ func lastToolResult(log []recordedCall) string {
 }
 
 func TestAskUserCallbackPropagatesThroughRunOptions(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			{Calls: []fakeCall{{Name: "ask_user", Args: map[string]any{"question": "  Proceed?  "}}}},
@@ -49,6 +50,7 @@ func TestAskUserCallbackPropagatesThroughRunOptions(t *testing.T) {
 }
 
 func TestAskUserOptionsPropagateThroughRunOptions(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			{Calls: []fakeCall{{Name: "ask_user", Args: map[string]any{
@@ -174,6 +176,7 @@ func TestAskUserNotPropagatedToSubagent(t *testing.T) {
 }
 
 func TestDirectRunAgentUsesCtxAskUser(t *testing.T) {
+	t.Parallel()
 	// прямой вызов RunAgent: колбэк передаётся через RunAgentOptions.Ctx.AskUser
 	var asked string
 	log := &[]recordedCall{}

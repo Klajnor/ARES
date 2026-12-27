@@ -175,6 +175,7 @@ func TestFullscreenPromptTemplate(t *testing.T) {
 	feed(t, pw, "/review \"API compatibility\"")
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "pong from assistant", 5*time.Second)
+	waitTurnDone(t, tr, 1)
 	// /help открывает встроенную справку (шаблон help.md проигнорирован) и
 	// упоминает шаблон /review.
 	feed(t, pw, "/help\r")
@@ -860,6 +861,14 @@ func waitUntil(t *testing.T, what string, timeout time.Duration, cond func() boo
 	}
 }
 
+// waitTurnDone ждёт завершения хода по строке usage: «calls=N» в итоге
+// появляется только после finishTurn. Нужен перед вводом, который во время хода
+// отклоняется как busy (/help, /quit, /sessions new) или встаёт в очередь.
+func waitTurnDone(t *testing.T, tr *memTerminal, calls int) {
+	t.Helper()
+	waitOutput(t, tr, fmt.Sprintf("Usage: calls=%d ", calls), 5*time.Second)
+}
+
 func waitOutputCount(t *testing.T, tr *memTerminal, want string, n int, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -964,7 +973,9 @@ func TestFullscreenNewlineKeys(t *testing.T) {
 	}
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "reply-1", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 1, 5*time.Second)
+	// «calls=N» в итоге usage растёт только после завершения хода: так ждём именно
+	// конец хода, а не повтор строки «Usage:» в перерисовках кадров.
+	waitOutput(t, tr, "Usage: calls=1 ", 5*time.Second)
 
 	// Alt+Enter игнорируется: ни переноса, ни отправки.
 	feed(t, pw, "alt-a")
@@ -975,21 +986,21 @@ func TestFullscreenNewlineKeys(t *testing.T) {
 	}
 	feed(t, pw, "alt-b\r")
 	waitOutput(t, tr, "reply-2", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 2, 5*time.Second)
+	waitOutput(t, tr, "Usage: calls=2 ", 5*time.Second)
 
 	// Legacy Ctrl+J (LF) — перенос строки.
 	feed(t, pw, "j1")
 	feed(t, pw, "\n")
 	feed(t, pw, "j2\r")
 	waitOutput(t, tr, "reply-3", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 3, 5*time.Second)
+	waitOutput(t, tr, "Usage: calls=3 ", 5*time.Second)
 
 	// Kitty Ctrl+J (KeyRune 'j' с Ctrl) — тоже перенос строки.
 	feed(t, pw, "k1")
 	feed(t, pw, "\x1b[106;5u")
 	feed(t, pw, "k2\r")
 	waitOutput(t, tr, "reply-4", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 4, 5*time.Second)
+	waitOutput(t, tr, "Usage: calls=4 ", 5*time.Second)
 
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
@@ -1078,7 +1089,9 @@ func TestFullscreenQueueMode(t *testing.T) {
 	close(llmFake.release)
 	waitOutput(t, tr, "reply-1", 5*time.Second)
 	waitOutput(t, tr, "reply-2", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 2, 5*time.Second)
+	// Второй ход завершён: в usage два вызова (waitOutputCount по «Usage:» мог
+	// сработать на перерисовке первого блока до конца второго хода).
+	waitOutput(t, tr, "Usage: calls=2 ", 5*time.Second)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 
@@ -1125,7 +1138,7 @@ func TestFullscreenSteerMode(t *testing.T) {
 	close(llmFake.release)
 	waitOutput(t, tr, "reply-1", 5*time.Second)
 	waitOutput(t, tr, "reply-2", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 1, 5*time.Second)
+	waitOutput(t, tr, "Usage: calls=2 ", 5*time.Second)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 
@@ -1240,8 +1253,22 @@ func TestFullscreenEnhancedKeyCtrlCAndD(t *testing.T) {
 	waitOutput(t, tr, "working", 3*time.Second)
 	// kitty CSI u Ctrl+C (99;5u) отменяет идущий ход.
 	feed(t, pw, "\x1b[99;5u")
-	// Статус отмены + блок отмены в транскрипте (finishTurn завершён).
-	waitOutputCount(t, tr, "turn cancelled", 2, 5*time.Second)
+	// Блок отмены в транскрипте + возврат в простой (статус «turn cancelled» и
+	// блок — это одна и та же строка в разных местах, поэтому ждём признак
+	// завершённого хода: футер без «running»/«working» после отмены).
+	waitOutput(t, tr, "turn cancelled", 5*time.Second)
+	waitUntil(t, "ход отменён и TUI снова в простое", 5*time.Second, func() bool {
+		out := tr.out.String()
+		i := strings.LastIndex(out, "mode: queue")
+		if i < 0 {
+			return false
+		}
+		line := out[i:]
+		if j := strings.Index(line, "\x1b[?2026l"); j >= 0 {
+			line = line[:j]
+		}
+		return !strings.Contains(line, "running") && !strings.Contains(line, "working")
+	})
 	select {
 	case code := <-codeCh:
 		t.Fatalf("приложение завершилось при отмене хода: код %d", code)

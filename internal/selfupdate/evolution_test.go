@@ -45,6 +45,7 @@ func bareRef(t *testing.T, bare, ref string) string {
 }
 
 func TestValidateBranchName(t *testing.T) {
+	t.Parallel()
 	valid := []string{"main", "master", "evolution/tree-navigation", "feature/x-1.2", "fix_bug", "release/v1.0.0"}
 	for _, name := range valid {
 		if err := ValidateBranchName(name); err != nil {
@@ -60,6 +61,7 @@ func TestValidateBranchName(t *testing.T) {
 }
 
 func TestDefaultBranchDetection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	mainRepo := initRepoBranch(t, "main")
 	if branch, err := New(mainRepo).DefaultBranch(ctx); err != nil || branch != "main" {
@@ -76,6 +78,7 @@ func TestDefaultBranchDetection(t *testing.T) {
 }
 
 func TestBranchCreateSwitchList(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := initRepoBranch(t, "main")
 	m := New(dir)
@@ -127,6 +130,7 @@ func TestBranchCreateSwitchList(t *testing.T) {
 }
 
 func TestPushSuccessToBareAndFileURL(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	work := initRepoBranch(t, "main")
 	bare := initBare(t)
@@ -174,6 +178,7 @@ func TestPushSuccessToBareAndFileURL(t *testing.T) {
 }
 
 func TestPushDirtyTreeRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	work := initRepoBranch(t, "main")
 	bare := initBare(t)
@@ -247,6 +252,7 @@ func TestResolvePushTarget(t *testing.T) {
 }
 
 func TestPushFailureMasksUserinfo(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	work := initRepoBranch(t, "main")
 	_, err := Push(ctx, work, "https://user:secret@127.0.0.1:1/repo.git", "")
@@ -284,6 +290,7 @@ func TestResolvePushTargetDistributionFallsBackToOrigin(t *testing.T) {
 }
 
 func TestPushIntoNonRepoFails(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	work := initRepoBranch(t, "main")
 	notRepo := t.TempDir()

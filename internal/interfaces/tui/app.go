@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"ares/internal/agent"
@@ -173,6 +174,9 @@ type fsApp struct {
 	events    chan sessionEvent
 	done      chan sessionDone
 	quitCh    chan struct{}
+	// wg — горутины ходов/операций, которые пишут в хранилище; Run ждёт их
+	// завершения после отмены, чтобы выход не гонялся с записью сессии.
+	wg sync.WaitGroup
 
 	dec        *term.Decoder // декодер ввода (читает терминал по требованию)
 	keyPending bool          // запрос Next уже в полёте
@@ -301,6 +305,8 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	}
 	a.cancelAllTurns()
 	close(a.quitCh)
+	// Дожидаемся отменённых ходов/операций: они ещё дописывают сессию и usage.
+	a.wg.Wait()
 	return 0
 }
 
@@ -1371,7 +1377,9 @@ func (a *fsApp) submitShell(raw string) {
 	cwd := a.shellCwd()
 	lang := a.lang
 	sid := a.sessionID()
+	a.wg.Add(1)
 	go func() {
+		defer a.wg.Done()
 		out, err := runner(ctx, command, cwd)
 		res := turnResult{shell: &shellResult{
 			command: command,
@@ -1746,7 +1754,9 @@ func (a *fsApp) cmdCompact(instructions string) {
 	a.scroll = 0
 	a.runQueue = nil
 	sid := a.current.ID
+	a.wg.Add(1)
 	go func() {
+		defer a.wg.Done()
 		result, err := system.CompactSession(ctx, sid, instructions)
 		res := turnResult{compact: result, err: err}
 		select {
@@ -1933,7 +1943,9 @@ func (a *fsApp) switchBranch(sid, entryID string) {
 	a.cancelled = false
 	a.scroll = 0
 	a.runQueue = nil
+	a.wg.Add(1)
 	go func() {
+		defer a.wg.Done()
 		summary, err := system.SwitchBranch(ctx, sid, entryID, true)
 		res := turnResult{branchSwitch: &branchSwitchResult{sessionID: sid, summary: summary, err: err}}
 		select {

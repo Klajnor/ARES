@@ -65,6 +65,7 @@ func TestFullscreenImageAttachment(t *testing.T) {
 	feed(t, pw, "look @img.png \r")
 	waitOutput(t, tr, "reply-1", 5*time.Second)
 	waitOutput(t, tr, "[image: img.png]", 3*time.Second)
+	waitTurnDone(t, tr, 1)
 	msgs := llmFake.messagesAt(0)
 	user, ok := lastUserMessage(msgs)
 	if !ok {
@@ -80,6 +81,7 @@ func TestFullscreenImageAttachment(t *testing.T) {
 	// 2. Не-изображение @note.txt: без картинок, обычный текст.
 	feed(t, pw, "read @note.txt \r")
 	waitOutput(t, tr, "reply-2", 5*time.Second)
+	waitTurnDone(t, tr, 2)
 	user, ok = lastUserMessage(llmFake.messagesAt(1))
 	if !ok || user.Content != "read @note.txt" {
 		t.Fatalf("note.txt user = %+v, %v", user, ok)
@@ -115,6 +117,7 @@ func TestFullscreenImageAttachment(t *testing.T) {
 	// 5. Шаблон с @img.png — тоже прикрепляет изображение и маркер.
 	feed(t, pw, "/look\r")
 	waitOutput(t, tr, "reply-3", 5*time.Second)
+	waitTurnDone(t, tr, 3)
 	user, ok = lastUserMessage(llmFake.messagesAt(2))
 	if !ok || strings.TrimSpace(user.Content) != "see @img.png" {
 		t.Fatalf("template user = %+v, %v", user, ok)

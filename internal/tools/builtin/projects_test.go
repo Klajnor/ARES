@@ -216,6 +216,7 @@ func TestArchivedProjectsMarkersAndTaskLinks(t *testing.T) {
 }
 
 func TestTaskSetStatusTool(t *testing.T) {
+	t.Parallel()
 	dataDir := filepath.Join(t.TempDir(), "data")
 	store := storage.New(dataDir)
 	task, err := store.CreateTask(storage.Task{Title: "Do work", Description: "d", Source: "file"})

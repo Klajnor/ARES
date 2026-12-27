@@ -10,6 +10,7 @@ import (
 )
 
 func TestSkillReadReturnsContentAndBundledFiles(t *testing.T) {
+	t.Parallel()
 	settings := t.TempDir()
 	workspace := t.TempDir()
 	writeTestFile(t, filepath.Join(settings, "skills", "deploy", "SKILL.md"),
@@ -33,6 +34,7 @@ func TestSkillReadReturnsContentAndBundledFiles(t *testing.T) {
 }
 
 func TestSkillReadWorkspaceOverridesUser(t *testing.T) {
+	t.Parallel()
 	settings := t.TempDir()
 	workspace := t.TempDir()
 	writeTestFile(t, filepath.Join(settings, "skills", "s", "SKILL.md"), "USER CONTENT")
@@ -53,6 +55,7 @@ func TestSkillReadWorkspaceOverridesUser(t *testing.T) {
 }
 
 func TestSkillReadNotFoundAndEmpty(t *testing.T) {
+	t.Parallel()
 	settings := t.TempDir()
 	workspace := t.TempDir()
 	tool := findTool(t, SkillsTools(), "skill_read")
@@ -72,6 +75,7 @@ func TestSkillReadNotFoundAndEmpty(t *testing.T) {
 }
 
 func TestSkillReadTruncation(t *testing.T) {
+	t.Parallel()
 	workspace := t.TempDir()
 	big := strings.Repeat("a", maxSkillContentRunes+5000) + "TAIL-MARKER"
 	writeTestFile(t, filepath.Join(workspace, ".ares", "skills", "big", "SKILL.md"), big)
@@ -94,6 +98,7 @@ func TestSkillReadTruncation(t *testing.T) {
 }
 
 func TestSkillReadFallsBackToRootDir(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "skills", "rooty", "SKILL.md"), "ROOT CONTENT")
 	tool := findTool(t, SkillsTools(), "skill_read")

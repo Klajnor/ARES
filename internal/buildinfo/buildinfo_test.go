@@ -64,6 +64,7 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
+	ResetCache()
 	return strings.TrimSpace(string(out))
 }
 
@@ -201,6 +202,40 @@ func TestResolveVersionFallbackFromGitWhenEmpty(t *testing.T) {
 	}
 	if info.Commit == "" {
 		t.Error("Commit без ldflags должен браться из git rev-parse")
+	}
+}
+
+// TestResolveCacheHit: повторный Resolve в том же каталоге не запускает git;
+// env/buildinfo по-прежнему применяются на каждый вызов; ResetCache сбрасывает кэш.
+func TestResolveCacheHit(t *testing.T) {
+	dir := initRepoWithGithubRemotes(t)
+	t.Cleanup(ResetCache)
+	t.Setenv("ARES_GITHUB_REPO", "")
+	t.Setenv("ARES_UPSTREAM_REPO", "")
+	oldRepo, oldUp, oldVersion, oldCommit := Repository, Upstream, Version, Commit
+	t.Cleanup(func() { Repository, Upstream, Version, Commit = oldRepo, oldUp, oldVersion, oldCommit })
+	Repository, Upstream, Version, Commit = "", "", "1.0.0", "deadbee"
+
+	first := Resolve(context.Background(), dir)
+	second := Resolve(context.Background(), dir)
+	if first != second {
+		t.Fatalf("повторный Resolve отличается: %+v != %+v", first, second)
+	}
+	// env и buildinfo читаются заново, а не берутся из кэша git-данных.
+	Repository = "cached/override"
+	if got := Resolve(context.Background(), dir); got.Repository != "cached/override" {
+		t.Errorf("Repository после смены buildinfo = %q, want cached/override", got.Repository)
+	}
+	t.Setenv("ARES_GITHUB_REPO", "env-fork/ares")
+	if got := Resolve(context.Background(), dir); got.Repository != "env-fork/ares" {
+		t.Errorf("Repository после смены env = %q, want env-fork/ares", got.Repository)
+	}
+	// Без кэша (после ResetCache) данные снова читаются из репозитория.
+	ResetCache()
+	Repository, Upstream, Version, Commit = "", "", "1.0.0", "deadbee"
+	t.Setenv("ARES_GITHUB_REPO", "")
+	if got := Resolve(context.Background(), dir); got.Repository != "fork-owner/ares" || got.Branch != "main" {
+		t.Errorf("Resolve после ResetCache = %+v", got)
 	}
 }
 

@@ -92,7 +92,9 @@ func (a *fsApp) startUpdate(u *updater.Update) {
 	a.status = a.tr("tui.update.downloading")
 	replace := a.updateReplace
 	sid := a.sessionID()
+	a.wg.Add(1)
 	go func() {
+		defer a.wg.Done()
 		runCtx, runCancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer runCancel()
 		err := updater.Install(runCtx, u, nil, replace)

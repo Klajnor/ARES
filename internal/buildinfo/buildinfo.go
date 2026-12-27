@@ -13,7 +13,9 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"ares/internal/i18n"
@@ -147,31 +149,91 @@ func pickRepo(values ...string) string {
 	return ""
 }
 
+// gitData — git-данные Resolve для одного rootDir (кэш на время жизни процесса).
+type gitData struct {
+	originURL   string
+	upstreamURL string
+	branch      string
+	describe    string
+	commit      string
+}
+
+// gitCache кэширует git-данные Resolve по rootDir: Resolve зовётся на каждом
+// AgentSystem/Run, а каждый вызов — до 5 процессов git. env/buildinfo читаются
+// на каждый вызов и в кэш не входят.
+var gitCache sync.Map // rootDir -> gitData
+
+// ResetCache сбрасывает кэш git-данных Resolve; нужен тестам (и коду, который
+// меняет репозиторий в том же каталоге при живом процессе).
+func ResetCache() {
+	gitCache.Range(func(key, _ any) bool {
+		gitCache.Delete(key)
+		return true
+	})
+}
+
+// hasGitDir ищет .git в rootDir или его родителях (так же, как git при поиске
+// репозитория). Без него git-команды заведомо пусты, и пять процессов git на
+// каждый Resolve (в т.ч. в каталогах без репозитория) не запускаются.
+func hasGitDir(dir string) bool {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+}
+
+func resolveGit(ctx context.Context, rootDir string) gitData {
+	if cached, ok := gitCache.Load(rootDir); ok {
+		return cached.(gitData)
+	}
+	d := gitData{}
+	if !hasGitDir(rootDir) {
+		actual, _ := gitCache.LoadOrStore(rootDir, d)
+		return actual.(gitData)
+	}
+	d = gitData{
+		originURL:   gitOut(ctx, rootDir, "remote", "get-url", "origin"),
+		upstreamURL: gitOut(ctx, rootDir, "remote", "get-url", "upstream"),
+		branch:      gitOut(ctx, rootDir, "rev-parse", "--abbrev-ref", "HEAD"),
+		describe:    gitOut(ctx, rootDir, "describe", "--tags", "--always"),
+		commit:      gitOut(ctx, rootDir, "rev-parse", "--short", "HEAD"),
+	}
+	if d.branch == "HEAD" {
+		d.branch = ""
+	}
+	actual, _ := gitCache.LoadOrStore(rootDir, d)
+	return actual.(gitData)
+}
+
 // Resolve собирает происхождение сборки: buildinfo/env имеют приоритет, иначе — git в rootDir.
 func Resolve(ctx context.Context, rootDir string) Info {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	originURL := gitOut(ctx, rootDir, "remote", "get-url", "origin")
-	upstreamURL := gitOut(ctx, rootDir, "remote", "get-url", "upstream")
-	branch := gitOut(ctx, rootDir, "rev-parse", "--abbrev-ref", "HEAD")
-	if branch == "HEAD" {
-		branch = ""
-	}
+	git := resolveGit(ctx, rootDir)
+	originURL := git.originURL
+	upstreamURL := git.upstreamURL
+	branch := git.branch
 
 	repo := pickRepo(os.Getenv("ARES_GITHUB_REPO"), Repository, originURL)
 	upstream := pickRepo(os.Getenv("ARES_UPSTREAM_REPO"), Upstream, upstreamURL)
 
 	version := strings.TrimSpace(Version)
 	if version == "" {
-		version = gitOut(ctx, rootDir, "describe", "--tags", "--always")
+		version = git.describe
 		if version == "" {
 			version = "dev"
 		}
 	}
 	commit := strings.TrimSpace(Commit)
 	if commit == "" {
-		commit = gitOut(ctx, rootDir, "rev-parse", "--short", "HEAD")
+		commit = git.commit
 	}
 
 	distribution := repo

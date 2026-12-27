@@ -204,6 +204,7 @@ func contains(list []string, item string) bool {
 // ---------- tests ----------
 
 func TestRoleToolMatrix(t *testing.T) {
+	t.Parallel()
 	all := allTools()
 	all = append(all,
 		tools.Tool{Name: "redmine_issues", Description: "integration", Parameters: []byte(`{"type":"object"}`), Execute: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil }},
@@ -267,6 +268,7 @@ func TestRoleToolMatrix(t *testing.T) {
 }
 
 func TestRolePrompts(t *testing.T) {
+	t.Parallel()
 	rc := defaultRolesConfig(t, allTools(), map[string]string{"ARES_LANG": "ru"})
 	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru", RepoInfo: "ARES собран из GitHub-репозитория test/repo; origin: x; upstream: —.", ExtraPrompts: []string{"Интеграция X: делай Y"}}
 	orch := roles.BuildSystemPrompt(rc, "orchestrator_smart", opts)
@@ -323,6 +325,7 @@ func TestRolePrompts(t *testing.T) {
 }
 
 func TestRolePromptsEnglishDefault(t *testing.T) {
+	t.Parallel()
 	rc := defaultRolesConfig(t, allTools(), map[string]string{"ARES_LANG": "en"})
 	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", RepoInfo: "ARES was built from GitHub repository test/repo.", ExtraPrompts: []string{"Integration X: do Y"}}
 
@@ -378,6 +381,7 @@ func TestRolePromptsEnglishDefault(t *testing.T) {
 }
 
 func TestDelegateWorkerCleanContextAndEvents(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			delegateCall("worker", "Сделай X в файле a.txt", "Задача X"),
@@ -494,6 +498,7 @@ func TestDelegateWorkerCleanContextAndEvents(t *testing.T) {
 }
 
 func TestDelegateInvalidRoleRejected(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			delegateCall("orchestrator", "нельзя", "d"),
@@ -542,6 +547,7 @@ func TestDelegateInvalidRoleRejected(t *testing.T) {
 }
 
 func TestSessionReuseOnlySameRole(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "продолжение orchestrator"}},
 		RoleWorker:       {{Text: "продолжение worker"}},
@@ -625,6 +631,7 @@ func TestSecretsRedactedEverywhere(t *testing.T) {
 }
 
 func TestSubagentErrorDoesNotCrashParent(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			delegateCall("worker", "Сделай что-нибудь", "d"),
@@ -684,6 +691,7 @@ func TestSubagentErrorDoesNotCrashParent(t *testing.T) {
 }
 
 func TestSubagentOwnStepLimit(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			delegateCall("worker", "Крутись бесконечно", "d"),
@@ -739,6 +747,7 @@ func TestSubagentOwnStepLimit(t *testing.T) {
 }
 
 func TestScenarioWorkerReviewerVerySmart(t *testing.T) {
+	t.Parallel()
 	prompts := map[string]string{
 		"w1": "Раунд 1 worker: реализуй задачу",
 		"r1": "Ревью 1: проверь изменения worker",
@@ -873,6 +882,7 @@ func TestScenarioWorkerReviewerVerySmart(t *testing.T) {
 }
 
 func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
+	t.Parallel()
 	type requestInfo struct {
 		URL    string
 		Auth   string
@@ -1043,6 +1053,7 @@ func TestRepoInfoInSystemPrompt(t *testing.T) {
 }
 
 func TestSkillsPromptListing(t *testing.T) {
+	t.Parallel()
 	// RU: навык в каталоге настроек (cfg.SettingsDir = dir) попадает в промпт
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "готово"}},
@@ -1099,6 +1110,7 @@ func TestSkillsPromptListing(t *testing.T) {
 }
 
 func TestMakeSessionTitle(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"2+2=4":           "2+2=4",
 		"-5 градусов":     "-5 градусов",
@@ -1123,6 +1135,7 @@ func TestMakeSessionTitle(t *testing.T) {
 }
 
 func TestIntegrationsRegistryAndListTool(t *testing.T) {
+	t.Parallel()
 	integrations.Reset()
 	t.Cleanup(integrations.Reset)
 	integrations.RegisterPrompt("  Интеграция X: правило  ")
@@ -1170,6 +1183,7 @@ func writeRolesFile(t *testing.T, dir, content string) string {
 }
 
 func TestCustomPrimaryRoleAndDelegation(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := writeRolesFile(t, dir, `{
 		"primary": "researcher",
@@ -1248,6 +1262,7 @@ func TestCustomPrimaryRoleAndDelegation(t *testing.T) {
 }
 
 func TestDelegateToRestrictsTargets(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := writeRolesFile(t, dir, `{
 		"roles": {
@@ -1294,6 +1309,7 @@ func TestDelegateToRestrictsTargets(t *testing.T) {
 }
 
 func TestCanDelegateFalseAtSubagentDepth(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := writeRolesFile(t, dir, `{
 		"roles": {
@@ -1344,6 +1360,7 @@ func TestCanDelegateFalseAtSubagentDepth(t *testing.T) {
 }
 
 func TestMaxDelegationDepthTwo(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := writeRolesFile(t, dir, `{
 		"max_delegation_depth": 2,
@@ -1416,6 +1433,7 @@ func TestMaxDelegationDepthTwo(t *testing.T) {
 }
 
 func TestNewAgentSystemRejectsInvalidRoles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	bad := writeRolesFile(t, dir, `{"roles": {"worker": {"tools": ["no_such_tool"]}}}`)
 	cfg := config.LoadConfig(map[string]string{"AI_API_KEY": "sk-test", "ARES_DATA_DIR": "./data"}, dir)
@@ -1460,6 +1478,7 @@ func newHTTPAgentSystem(t *testing.T, dir string, env map[string]string) (*Agent
 }
 
 func TestUsageRecordedForOpenAIAndAnthropic(t *testing.T) {
+	t.Parallel()
 	// OpenAI-совместимый ответ с reasoning tokens
 	openaiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18,"completion_tokens_details":{"reasoning_tokens":3}}}`))
@@ -1524,6 +1543,7 @@ func TestUsageRecordedForOpenAIAndAnthropic(t *testing.T) {
 }
 
 func TestAnthropicToolLoopThroughAgentSystem(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var bodies []map[string]any
 	var paths []string
@@ -1654,6 +1674,7 @@ func TestAnthropicToolLoopThroughAgentSystem(t *testing.T) {
 }
 
 func TestTaskContextInPromptsIncludingSubagent(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {delegateCall("worker", "сделай", "d"), {Text: "готово"}},
 		RoleWorker:       {{Text: "worker готово"}},
@@ -1683,6 +1704,7 @@ func TestTaskContextInPromptsIncludingSubagent(t *testing.T) {
 }
 
 func TestLLMTimeoutFromRoleConfig(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -1718,6 +1740,7 @@ func TestLLMTimeoutFromRoleConfig(t *testing.T) {
 }
 
 func TestTaskSetStatusThroughSubagent(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {delegateCall("worker", "отметь статус", "d"), {Text: "готово"}},
 		RoleWorker: {
@@ -1745,6 +1768,7 @@ func TestTaskSetStatusThroughSubagent(t *testing.T) {
 }
 
 func TestUsageStatsToolInsideLoopAggregatesSubagents(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			delegateCall("worker", "сделай", "d"),
@@ -1786,6 +1810,7 @@ func TestUsageStatsToolInsideLoopAggregatesSubagents(t *testing.T) {
 }
 
 func TestMissingGoRootStillRunsWhenRootIsNotGit(t *testing.T) {
+	t.Parallel()
 	// RepoInfo не должен ломать запуск вне git-репозитория.
 	h := newHarness(t, map[RoleName][]fakeStep{RoleOrchestrator: {{Text: "ok"}}}, 10, nil)
 	if _, err := h.system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{}); err != nil {
@@ -1893,6 +1918,7 @@ func TestRunAgentStreamingDeltasUsageAndRedaction(t *testing.T) {
 }
 
 func TestRunAgentStreamingToolCallsStillExecute(t *testing.T) {
+	t.Parallel()
 	registry := tools.NewRegistry()
 	_ = registry.Register(tools.Tool{
 		Name:       "echo_tool",
@@ -2001,6 +2027,7 @@ func sameDirList(got, want []string) bool {
 }
 
 func TestAgentSessionWorkspacesPromptAndToolContext(t *testing.T) {
+	t.Parallel()
 	scripts := map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			{Calls: []fakeCall{{Name: "capture_ctx", Args: map[string]any{}}}},
@@ -2063,6 +2090,7 @@ func TestAgentSessionWorkspacesPromptAndToolContext(t *testing.T) {
 }
 
 func TestAgentSessionWorkspacesFallback(t *testing.T) {
+	t.Parallel()
 	scripts := map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			{Calls: []fakeCall{{Name: "capture_ctx", Args: map[string]any{}}}},
@@ -2093,6 +2121,7 @@ func TestAgentSessionWorkspacesFallback(t *testing.T) {
 }
 
 func TestAgentExplicitRuntimeWorkspacePrecedence(t *testing.T) {
+	t.Parallel()
 	scripts := map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			{Calls: []fakeCall{{Name: "capture_ctx", Args: map[string]any{}}}},
@@ -2154,6 +2183,7 @@ func TestAgentExplicitRuntimeWorkspacePrecedence(t *testing.T) {
 }
 
 func TestAgentDelegateInheritsWorkspaces(t *testing.T) {
+	t.Parallel()
 	scripts := map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			delegateCall("worker", "сделай", "d"),
@@ -2201,6 +2231,7 @@ func TestAgentDelegateInheritsWorkspaces(t *testing.T) {
 }
 
 func TestRunAgentChatOnlyLLMEmitsNoDeltas(t *testing.T) {
+	t.Parallel()
 	fake := &fakeLLM{role: RoleWorker, scripts: []fakeStep{{Text: "обычный"}}, index: new(int), log: &[]recordedCall{}}
 	var events []AgentEvent
 	if _, err := RunAgent(context.Background(), RunAgentOptions{

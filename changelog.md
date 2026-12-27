@@ -5,6 +5,48 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — ускорение тестов и фиксы флейков
+## 2026-12-27 — test speedups and flake fixes
+
+### Русский
+- **Кэш git-данных `buildinfo.Resolve`** (`internal/buildinfo/buildinfo.go`): git-данные кэшируются по
+  `rootDir` на время жизни процесса (`sync.Map`), env `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` и ldflags
+  читаются на каждый вызов; без `.git` в `rootDir` и его родителях git-команды не запускаются вовсе
+  (пять процессов git на каждый `Resolve` в каталогах без репозитория больше не создаются). Для тестов,
+  меняющих репозиторий на лету, есть `buildinfo.ResetCache()`; фикстурные хелперы `trial`/`selfupdate`/
+  `buildinfo` вызывают его после git-команд. `Resolve` остаётся детерминированным для прод-запуска.
+- **Тесты быстрее и стабильнее**: `self_merge`/`self_checks` в `internal/tools/builtin` подменяют
+  `projectChecks` стабом (реальный `go build/vet/test` остался только в `TestSelfChecksGoModule` на
+  крошечном модуле); `TestRunProcessTimeoutAndKillTree` спит 5 с вместо 30 с; `t.Parallel()` включён в
+  независимых тестах `internal/agent`, `internal/selfupdate`, `internal/tools/builtin` (без `t.Setenv`
+  и глобальных хуков).
+- **Фиксы флейков**: `runFullscreen` дожидается (`sync.WaitGroup`) отменённых горутин ходов/операций перед
+  возвратом — `t.TempDir` больше не гоняется с записью сессии (`TestAskUserQuitWhileWaitingFullscreen`);
+  MCP-клиент после EOF stdout ждёт завершения процесса (`cmd.Wait`), чтобы stderr-маркер не терялся в
+  гонке с копировщиком stderr (`TestConnectStderrError`); TUI-тесты ждут `Usage: calls=N` вместо подсчёта
+  повторов `Usage:` в перерисовках кадров; темы в TUI-тестах задаются явной картой env (не `nil`), поэтому
+  прогон зелёный и при `NO_COLOR=1 TERM=dumb`. Документация: `docs/en/testing.md`.
+
+### English
+- **`buildinfo.Resolve` git data cache** (`internal/buildinfo/buildinfo.go`): git data is cached per
+  `rootDir` for the process lifetime (`sync.Map`); `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` env and ldflags
+  are still read on every call; when no `.git` exists in `rootDir` or its parents no git process runs at
+  all (five git spawns per `Resolve` in non-repository dirs are gone). Tests that mutate a repository at
+  runtime call `buildinfo.ResetCache()`; `trial`/`selfupdate`/`buildinfo` fixture helpers call it after git
+  commands. Production `Resolve` stays deterministic.
+- **Faster and more stable tests**: `self_merge`/`self_checks` in `internal/tools/builtin` stub
+  `projectChecks` (a real `go build/vet/test` remains only in `TestSelfChecksGoModule` on a tiny module);
+  `TestRunProcessTimeoutAndKillTree` sleeps 5 s instead of 30 s; `t.Parallel()` is enabled in independent
+  `internal/agent`, `internal/selfupdate`, `internal/tools/builtin` tests (no `t.Setenv`, no global hooks).
+- **Flake fixes**: `runFullscreen` waits (`sync.WaitGroup`) for cancelled turn/operation goroutines before
+  returning, so `t.TempDir` no longer races with session writes (`TestAskUserQuitWhileWaitingFullscreen`);
+  the MCP client waits for process exit (`cmd.Wait`) after stdout EOF so the stderr marker is not lost to a
+  race with the stderr copier (`TestConnectStderrError`); TUI tests wait for `Usage: calls=N` instead of
+  counting repeated `Usage:` substrings in redrawn frames; TUI test themes use an explicit env map (not
+  `nil`), so the run is green under `NO_COLOR=1 TERM=dumb`. Docs: `docs/en/testing.md`.
+
+---
+
 ## 2026-12-27 — активность сессии видна между процессами
 ## 2026-12-27 — session activity across processes
 

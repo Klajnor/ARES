@@ -6,6 +6,10 @@ import (
 )
 
 func TestResolveThemeName(t *testing.T) {
+	// Случаи с env=nil читают окружение процесса — изолируем от NO_COLOR/ARES_THEME/COLORTERM.
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("ARES_THEME", "")
+	t.Setenv("COLORTERM", "")
 	cases := []struct {
 		name string
 		arg  string
