@@ -139,6 +139,21 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   require calling it at the very end for a final report and stating the snapshot time); headless `run`
   prints a summary.
 
+- **Activity across processes**: running / waiting (`ask_user`) state is also kept in a sidecar file
+  `sessions/<id>.activity.json` — `{"pid": <pid>, "kind": "running"|"waiting", "updated_at": "<RFC3339Nano>"}`,
+  written atomically. Every non-ephemeral `AgentSystem.Run` marks the session `running` with its pid and
+  refreshes `updated_at` every 2 s (heartbeat) until the turn ends, then removes its own mark (a foreign
+  mark is never removed); the fullscreen TUI switches the mark to `waiting` while an `ask_user` answer is
+  pending (the heartbeat preserves that `kind`) and back to `running` after the answer. A mark is live only
+  if `updated_at` is fresh (TTL 12 s) and the pid is alive (`selfupdate.ProcessAlive`; the current process
+  pid is trusted); stale, broken or dead-pid marks are ignored and removed best-effort. Other ARES processes
+  working with the same data directory (`tui`, `run`, RPC, web) see this activity: footer badges,
+  `/sessions`, `Alt+S` and `/sessions <id>` suggestions show markers and order sessions from both local
+  runtimes and live sidecar marks. Deleting a session deletes its sidecar too. A message submitted in the
+  fullscreen TUI to a session that is running in another process (live foreign pid) does not start a turn:
+  the status shows "Session is running in another process (pid N)" (RU «Сессия выполняется в другом
+  процессе (pid N)») and the editor text is kept; an expired mark does not block.
+
 ### Session picker, import and copy
 - **`/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`**:
   fullscreen (no argument or filters): a picker over

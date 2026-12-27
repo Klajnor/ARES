@@ -209,6 +209,17 @@ and tests keep the line-based mode.
   running); `/quit` (allowed while the active session is idle; busy while the active session runs, as
   before), Ctrl+D and EOF cancel all turns when exiting. Limitations: Ctrl+C cancels the active session
   only; `-race` is not run on Windows (no cgo).
+- **Activity of other processes (fullscreen)**: running sessions and `ask_user` waits of other ARES
+  processes sharing the same data directory are visible too. The footer `● N running` / `? M waiting`
+  badges add live foreign marks (different processes; a session tracked locally is counted once, own-pid
+  marks such as subagents are not counted), and the `/sessions` picker, `Alt+S` switcher and `/sessions
+  <id>` suggestions use the same waiting → running → recent order and `? `/`● ` markers. While idle the
+  TUI polls the sidecar files about once a second and redraws when they change (no keypress needed).
+  Submitting a message or prompt template to a session that another process is running does not start a
+  turn: the status shows "Session is running in another process (pid N)" (RU «Сессия выполняется в другом
+  процессе (pid N)») and the editor text stays untouched so it can be sent later or the session switched
+  via `/sessions`; an expired mark (TTL 12 s) does not block. Local running state still drives queues,
+  cancel and the spinner.
 - **Agent questions (`ask_user`, fullscreen)**: the `ask_user({question, options?})` tool (`question` —
   string, required; optional `options` — array of `{label, description?}` suggested answers, `label`
   required, at most 20; `ExecutionMode: "sequential"`) is available to primary agents that have it — built-in

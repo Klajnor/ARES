@@ -128,14 +128,15 @@ func (a *fsApp) sessionSwitcherTitle(sc sessionSwitcherScope) string {
 
 // orderSessionsForPicker сортирует сессии для пикера/переключателя:
 // ожидающие ответа (?), затем выполняющиеся (●), затем остальные; внутри
-// группы — UpdatedAt по убыванию, при равенстве — ID.
+// группы — UpdatedAt по убыванию, при равенстве — ID. Учитывается и активность
+// других процессов (живые sidecar-метки).
 func (a *fsApp) orderSessionsForPicker(sessions []storage.Session) []storage.Session {
 	out := append([]storage.Session(nil), sessions...)
 	group := func(s storage.Session) int {
-		switch {
-		case a.isWaitingSession(s.ID):
+		switch a.sessionActivityKind(s.ID) {
+		case storage.ActivityWaiting:
 			return 0
-		case a.isRunningSession(s.ID):
+		case storage.ActivityRunning:
 			return 1
 		default:
 			return 2
