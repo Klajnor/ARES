@@ -140,7 +140,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   prints a summary.
 
 - **Activity across processes**: running / waiting (`ask_user`) state is also kept in a sidecar file
-  `sessions/<id>.activity.json` — `{"pid": <pid>, "kind": "running"|"waiting", "updated_at": "<RFC3339>"}`,
+  `sessions/<id>.activity.json` — `{"pid": <pid>, "kind": "running"|"waiting", "updated_at": "<RFC3339Nano>"}`,
   written atomically. Every non-ephemeral `AgentSystem.Run` marks the session `running` with its pid and
   refreshes `updated_at` every 2 s (heartbeat) until the turn ends, then removes its own mark (a foreign
   mark is never removed); the fullscreen TUI switches the mark to `waiting` while an `ask_user` answer is

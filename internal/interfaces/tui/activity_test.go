@@ -169,7 +169,8 @@ func TestSessionActivityExternalVisibilityAndOrdering(t *testing.T) {
 }
 
 func TestSubmitBlockedByForeignProcess(t *testing.T) {
-	a, env := newParallelApp(t, &fakeLLM{reply: "reply"})
+	fake := &fakeLLM{reply: "reply"}
+	a, env := newParallelApp(t, fake)
 	store := a.rt.Storage
 	sess := switcherSession(t, store, "busy", "2026-01-01T00:00:00Z")
 	a.current = &sess
@@ -188,12 +189,8 @@ func TestSubmitBlockedByForeignProcess(t *testing.T) {
 	if a.ed.Text() != "important text" {
 		t.Fatalf("текст в редакторе потерян: %q", a.ed.Text())
 	}
-	// startTurnWith тоже блокирует.
-	if a.startTurnWith("next", true, nil, nil) {
-		t.Fatal("startTurnWith должен вернуть false при чужой активности")
-	}
-	if a.running {
-		t.Fatal("ход запущен вопреки чужой метке")
+	if fake.calls != 0 {
+		t.Fatalf("LLM вызван вопреки чужой метке: %d", fake.calls)
 	}
 
 	// Протухшая внешняя метка не блокирует.
@@ -226,6 +223,76 @@ func TestSubmitBlockedByForeignProcess(t *testing.T) {
 	}
 	sd = awaitTurnDone(t, a)
 	a.finishTurn(sd)
+}
+
+func TestExternalActivityCountsActiveAndIdleRuns(t *testing.T) {
+	a, env := newParallelApp(t, &fakeLLM{reply: "x"})
+	store := a.rt.Storage
+	sActive := switcherSession(t, store, "active-idle", "2026-01-01T00:00:03Z")
+	sRunIdle := switcherSession(t, store, "runs-idle", "2026-01-01T00:00:02Z")
+	// Сессия-субагент (не primary) и сиротская метка без сессии в бейджи не входят.
+	sSub, err := store.CreateSession("sub", "worker", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := foreignLivePID(t)
+	a.current = &sActive
+	a.runs[sRunIdle.ID] = &sessionRuntime{running: false}
+	writeForeignActivity(t, env, sActive.ID, pid, storage.ActivityWaiting)
+	writeForeignActivity(t, env, sRunIdle.ID, pid, storage.ActivityRunning)
+	writeForeignActivity(t, env, sSub.ID, pid, storage.ActivityRunning)
+	writeForeignActivity(t, env, "ghost-orphan", pid, storage.ActivityRunning)
+
+	if changed := a.refreshExternalActivity(true); !changed {
+		t.Fatal("refreshExternalActivity должен вернуть true при появлении внешних меток")
+	}
+	if len(a.activityExt) != 2 || a.activityExt[sActive.ID].Kind != storage.ActivityWaiting || a.activityExt[sRunIdle.ID].Kind != storage.ActivityRunning {
+		t.Fatalf("activityExt = %+v", a.activityExt)
+	}
+	if _, ok := a.activityExt[sSub.ID]; ok {
+		t.Errorf("субагентская сессия попала во внешние метки")
+	}
+	line := stripSGR(a.footerLine(newRenderer(a.th, a.lang, 200), 200))
+	if !strings.Contains(line, "● 1 running") || !strings.Contains(line, "? 1 waiting") {
+		t.Fatalf("footer badges = %q, want ● 1 running и ? 1 waiting", line)
+	}
+}
+
+func TestFinishTurnQueueBlockedByForeignProcess(t *testing.T) {
+	fake := &fakeLLM{reply: "x"}
+	a, env := newParallelApp(t, fake)
+	store := a.rt.Storage
+	sess := switcherSession(t, store, "queued", "2026-01-01T00:00:00Z")
+	a.current = &sess
+	pid := foreignLivePID(t)
+	writeForeignActivity(t, env, sess.ID, pid, storage.ActivityRunning)
+	a.blocks = append(a.blocks, block{kind: blockUser, text: "queued msg"})
+	a.pendingQueue = []string{"queued msg"}
+
+	a.finishSessionTurn(sessionDone{sid: sess.ID, res: turnResult{}})
+	if a.running {
+		t.Fatal("ход из очереди не должен запускаться в чужой занятой сессии")
+	}
+	if len(a.pendingQueue) != 1 || a.pendingQueue[0] != "queued msg" {
+		t.Fatalf("сообщение из очереди потеряно: %v", a.pendingQueue)
+	}
+	want := i18n.T("en", "tui.sessions.busyOtherProcess", pid)
+	found := false
+	for _, b := range a.blocks {
+		if b.kind == blockError && b.text == want {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("в транскрипте нет блока ошибки с pid: %+v", a.blocks)
+	}
+	if a.status != want {
+		t.Fatalf("status = %q, want %q", a.status, want)
+	}
+	if fake.calls != 0 {
+		t.Fatalf("LLM вызван вопреки чужой метке: %d", fake.calls)
+	}
 }
 
 func TestQuestionUpdatesActivityMarker(t *testing.T) {

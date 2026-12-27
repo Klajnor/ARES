@@ -166,8 +166,8 @@ func (s *Store) SessionActivity(sessionID string) (kind string, pid int, ok bool
 	return raw.Kind, raw.PID, true
 }
 
-// ListSessionActivity возвращает живые метки активности всех сессий каталога
-// (протухшие/мёртвые/битые удаляются best-effort).
+// ListSessionActivity возвращает живые метки активности существующих сессий
+// каталога (протухшие/мёртвые/битые и метки удалённых сессий удаляются best-effort).
 func (s *Store) ListSessionActivity() map[string]ActivityInfo {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
@@ -182,6 +182,13 @@ func (s *Store) ListSessionActivity() map[string]ActivityInfo {
 		}
 		id := strings.TrimSuffix(name, suffix)
 		if !validID(id) {
+			continue
+		}
+		if _, statErr := os.Stat(s.sessionFile(id)); statErr != nil {
+			// Сиротская метка удалённой/несуществующей сессии: не показываем, чистим.
+			if errors.Is(statErr, os.ErrNotExist) {
+				_ = os.Remove(s.activityFile(id))
+			}
 			continue
 		}
 		if kind, pid, ok := s.SessionActivity(id); ok {

@@ -283,11 +283,21 @@ func TestListSessionActivity(t *testing.T) {
 	if err := os.WriteFile(store.activityFile("ghost"), stale, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Живая метка без файла сессии (удалённая/несуществующая) в список не входит и удаляется.
+	fresh, _ := json.Marshal(sessionActivityFile{PID: 777777, Kind: ActivityRunning, UpdatedAt: activityStamp()})
+	if err := os.WriteFile(store.activityFile("ghost-live"), fresh, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	got := store.ListSessionActivity()
 	if len(got) != 3 || got[a.ID].Kind != ActivityRunning || got[b.ID].Kind != ActivityWaiting || got[c.ID].PID != 777777 {
 		t.Fatalf("ListSessionActivity = %+v", got)
 	}
-	if _, err := os.Stat(store.activityFile("ghost")); !os.IsNotExist(err) {
-		t.Fatalf("протухшая метка ghost не удалена: %v", err)
+	if _, ok := got["ghost-live"]; ok {
+		t.Fatal("метка несуществующей сессии попала в список")
+	}
+	for _, id := range []string{"ghost", "ghost-live"} {
+		if _, err := os.Stat(store.activityFile(id)); !os.IsNotExist(err) {
+			t.Fatalf("сиротская метка %s не удалена: %v", id, err)
+		}
 	}
 }

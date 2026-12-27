@@ -140,7 +140,7 @@
 
 - **Активность между процессами**: состояние «выполняется» / «ждёт ответа» (`ask_user`) хранится ещё и в
   sidecar-файле `sessions/<id>.activity.json` — `{"pid": <pid>, "kind": "running"|"waiting",
-  "updated_at": "<RFC3339>"}`, запись атомарная. Каждый не-ephemeral `AgentSystem.Run` помечает сессию
+  "updated_at": "<RFC3339Nano>"}`, запись атомарная. Каждый не-ephemeral `AgentSystem.Run` помечает сессию
   `running` со своим pid и обновляет `updated_at` каждые 2 с (heartbeat), пока идёт ход, а на выходе
   удаляет только свою метку (чужую не трогает); полноэкранный TUI переключает метку на `waiting`, пока
   ждёт ответа `ask_user` (heartbeat сохраняет этот `kind`), и обратно на `running` после ответа. Метка

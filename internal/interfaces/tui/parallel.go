@@ -211,27 +211,17 @@ func (a *fsApp) sessionActivityKind(id string) string {
 	return ""
 }
 
-// isLocallyTrackedSession сообщает, что сессия отслеживается этим TUI (активная
-// или фоновая в runs) — её активность уже учтена локальными счётчиками.
-func (a *fsApp) isLocallyTrackedSession(id string) bool {
-	if id == "" {
-		return false
-	}
-	if id == a.sessionID() {
-		return true
-	}
-	_, ok := a.runs[id]
-	return ok
-}
-
 // activityPollInterval — как часто в простое опрашиваются sidecar-метки
 // активности других процессов (чтобы чужие ходы были видны без нажатий).
 const activityPollInterval = time.Second
 
 // refreshExternalActivity обновляет кэш меток активности других процессов (не
 // чаще activityPollInterval, force — сразу) и сообщает, изменился ли он.
-// Собственные сессии TUI и метки текущего pid не входят: активность своего
-// процесса уже отражена локальными runtime (метки своего pid вне TUI — субагенты).
+// Не входят: метки текущего pid (активность своего процесса уже отражена
+// локальными runtime; метки своего pid вне TUI — субагенты), локально активные
+// сессии (running/waiting — уже учтены локальными счётчиками) и не-primary
+// сессии (субагенты другого процесса). Открытая, но простаивающая сессия
+// (активная или оставшаяся в runs с running=false) с живой чужой меткой входит.
 func (a *fsApp) refreshExternalActivity(force bool) bool {
 	if a.rt == nil || a.rt.Storage == nil {
 		return false
@@ -246,7 +236,15 @@ func (a *fsApp) refreshExternalActivity(force bool) bool {
 	all := a.rt.Storage.ListSessionActivity()
 	next := make(map[string]storage.ActivityInfo, len(all))
 	for id, info := range all {
-		if info.PID == own || a.isLocallyTrackedSession(id) {
+		if info.PID == own || a.isRunningSession(id) || a.isWaitingSession(id) {
+			continue
+		}
+		// В бейджи попадают только primary-capable сессии (как в списках/переключателе).
+		if a.rt.Roles == nil {
+			continue
+		}
+		sess, err := a.rt.Storage.GetSession(id)
+		if err != nil || sess == nil || !a.rt.Roles.IsPrimaryRole(sess.Role) {
 			continue
 		}
 		next[id] = info
@@ -674,6 +672,16 @@ func (a *fsApp) finishSessionTurn(sd sessionDone) {
 	// Запускаем очередь сессии по одному: если очередной ход не стартовал (ошибка
 	// уже показана в блоках сессии), пробуем следующий — каждый шаг снимает элемент.
 	for !a.quit && len(*st.pending) > 0 {
+		// Активную сессию выполняет другой процесс — ход не запускаем: сообщение
+		// остаётся в очереди (не теряется), в транскрипт пишется явный блок с pid.
+		if active {
+			if pid, busy := a.foreignBusyPID(a.sessionID()); busy {
+				msg := a.tr("tui.sessions.busyOtherProcess", pid)
+				*st.blocks = append(*st.blocks, block{kind: blockError, text: msg})
+				a.status = msg
+				break
+			}
+		}
 		next := (*st.pending)[0]
 		*st.pending = (*st.pending)[1:]
 		if active {

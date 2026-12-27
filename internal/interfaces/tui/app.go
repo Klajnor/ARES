@@ -3071,10 +3071,6 @@ func (a *fsApp) startTurn(text string, images []llm.Image, imageNames []string) 
 // showUser=false — для очередного хода: блок пользователя уже добавлен при постановке в очередь.
 // Возвращает false, если ход не удалось запустить (ошибка уже добавлена в транскрипт).
 func (a *fsApp) startTurnWith(text string, showUser bool, images []llm.Image, imageNames []string) bool {
-	// Сессию выполняет другой процесс — ход не запускаем (статус с pid).
-	if a.blockIfForeignBusy() {
-		return false
-	}
 	if showUser {
 		display := text
 		for _, name := range imageNames {

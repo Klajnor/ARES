@@ -1880,7 +1880,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   returns ok only for a known kind, fresh `updated_at` (within TTL) and a live pid (`processAlive`, a package
   variable defaulting to `selfupdate.ProcessAlive` and injectable in tests; the current pid is trusted), and
   removes stale/dead/invalid marks best-effort, `ListSessionActivity() map[string]ActivityInfo` scans the
-  directory and drops dead marks; `DeleteSession` also removes the sidecar; `DeleteSession`/`ListSessions`
+  directory, drops dead/invalid marks and orphan marks of missing sessions (no `<id>.json`);
+  `DeleteSession` also removes the sidecar; `DeleteSession`/`ListSessions`
   ignore sidecars as sessions. Producer: `AgentSystem.Run` (`internal/agent/activity.go`) for non-ephemeral
   sessions with a non-empty id sets `running` and starts a heartbeat goroutine (`activityHeartbeatInterval`,
   2 s; injectable in tests) calling `HeartbeatSessionActivity`, stopped and waited on in a defer that removes
@@ -1889,8 +1890,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   Consumer: TUI `sessionActivityKind(id)` prefers local waiting > local running > live `Store.SessionActivity`
   (local `isRunningSession`/`isWaitingSession`/counts stay local-only), used by picker/switcher/suggestions;
   footer badges add cached foreign marks (`refreshExternalActivity`, polled at most once per second and in
-  the idle ticker) excluding locally tracked sessions and own-pid marks; `submit`/`startTurnWith` refuse a
-  turn when the active session has a live foreign-pid mark (`tui.sessions.busyOtherProcess`, editor text kept);
+  the idle ticker) excluding own-pid marks, locally active sessions (local `running`/`waiting`) and
+  non-primary roles, so an open idle session marked by another process is counted; `submit` refuses a turn
+  before clearing the editor when the active session has a live foreign-pid mark
+  (`tui.sessions.busyOtherProcess`, editor text kept), and a queued turn blocked this way stays in the
+  pending queue with an explicit error block;
   tests: `internal/storage/activity_test.go`, `internal/agent/activity_test.go`,
   `internal/interfaces/tui/activity_test.go`), `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/workspaces.json` (named workspaces
   registry, `workspaces.go`: `Workspace{Name, Path, Archived, CreatedAt, UpdatedAt}`; name is a slug with
