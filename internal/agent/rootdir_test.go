@@ -22,16 +22,17 @@ func makeRepoDir(t *testing.T) string {
 }
 
 // stubResolveRootDir подменяет package-level резолвер корня на время теста.
+// Тесты этого файла нельзя t.Parallel(): подмена resolveRootDir глобальная.
 func stubResolveRootDir(t *testing.T, root string) {
 	t.Helper()
 	old := resolveRootDir
-	resolveRootDir = func() string { return root }
+	resolveRootDir = func(map[string]string) string { return root }
 	t.Cleanup(func() { resolveRootDir = old })
 }
 
 // newRootDirSystem собирает AgentSystem с заданным RootDir и фейковым тулом,
-// записывающим ToolContext.RootDir, на который он был вызван.
-func newRootDirSystem(t *testing.T, root string) (*AgentSystem, *string) {
+// записывающим ToolContext.RootDir и WorkspaceDirs, на который он был вызван.
+func newRootDirSystem(t *testing.T, root string) (*AgentSystem, *string, *tools.ToolContext) {
 	t.Helper()
 	settings := t.TempDir()
 	envMap := map[string]string{
@@ -42,12 +43,14 @@ func newRootDirSystem(t *testing.T, root string) (*AgentSystem, *string) {
 	cfg := config.LoadConfig(envMap, settings)
 	store := storage.New(cfg.DataDir)
 	captured := ""
+	var capturedCtx tools.ToolContext
 	probe := tools.Tool{
 		Name:        "probe_root",
 		Description: "capture ToolContext.RootDir",
 		Parameters:  []byte(`{"type":"object","properties":{}}`),
 		Execute: func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 			captured = tctx.RootDir
+			capturedCtx = tctx
 			return "ok", nil
 		},
 	}
@@ -68,14 +71,14 @@ func newRootDirSystem(t *testing.T, root string) (*AgentSystem, *string) {
 	if err != nil {
 		t.Fatalf("NewAgentSystem: %v", err)
 	}
-	return system, &captured
+	return system, &captured, &capturedCtx
 }
 
 func TestRunUpgradesNonRepoRootDirToRepo(t *testing.T) {
 	oldRoot := t.TempDir()
 	repo := makeRepoDir(t)
 	stubResolveRootDir(t, repo)
-	system, captured := newRootDirSystem(t, oldRoot)
+	system, captured, _ := newRootDirSystem(t, oldRoot)
 	// Прогреваем ленивые кэши промпта на старом корне: после апгрейда они сбрасываются.
 	_ = system.repoPromptLine(context.Background())
 	_ = system.evolutionPromptLine()
@@ -98,7 +101,7 @@ func TestRunKeepsExplicitRepoRootDir(t *testing.T) {
 	repo := makeRepoDir(t)
 	other := makeRepoDir(t)
 	stubResolveRootDir(t, other)
-	system, captured := newRootDirSystem(t, repo)
+	system, captured, _ := newRootDirSystem(t, repo)
 
 	if _, err := system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{}); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -119,7 +122,7 @@ func TestRunKeepsNonRepoRootDirWhenNoRepoResolved(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			oldRoot := t.TempDir()
 			stubResolveRootDir(t, tc.resolved())
-			system, captured := newRootDirSystem(t, oldRoot)
+			system, captured, _ := newRootDirSystem(t, oldRoot)
 
 			if _, err := system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{}); err != nil {
 				t.Fatalf("Run: %v", err)
@@ -128,5 +131,47 @@ func TestRunKeepsNonRepoRootDirWhenNoRepoResolved(t *testing.T) {
 				t.Fatalf("не-repo → не-repo изменён: RootDir=%q tool=%q, want %q", system.Ctx.RootDir, *captured, oldRoot)
 			}
 		})
+	}
+}
+
+// TestRunUpgradeKeepsImplicitWorkspace: пустой Ctx.WorkspaceDir (неявный
+// workspace = cwd) после апгрейда RootDir остаётся прежним каталогом, а не repo.
+func TestRunUpgradeKeepsImplicitWorkspace(t *testing.T) {
+	oldRoot := t.TempDir()
+	repo := makeRepoDir(t)
+	stubResolveRootDir(t, repo)
+	system, _, tctx := newRootDirSystem(t, oldRoot)
+
+	if _, err := system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if system.Ctx.RootDir != repo {
+		t.Fatalf("RootDir = %q, want repo %q", system.Ctx.RootDir, repo)
+	}
+	if system.Ctx.WorkspaceDir != oldRoot {
+		t.Fatalf("неявный workspace переехал: %q, want %q", system.Ctx.WorkspaceDir, oldRoot)
+	}
+	if tctx.WorkspaceDir != oldRoot || len(tctx.WorkspaceDirs) != 1 || tctx.WorkspaceDirs[0] != oldRoot {
+		t.Fatalf("workspace тула = %q / %v, want %q", tctx.WorkspaceDir, tctx.WorkspaceDirs, oldRoot)
+	}
+}
+
+// TestRunUpgradeKeepsExplicitWorkspaceDirs: явный RunOptions.WorkspaceDirs не
+// затирается апгрейдом RootDir.
+func TestRunUpgradeKeepsExplicitWorkspaceDirs(t *testing.T) {
+	oldRoot := t.TempDir()
+	wsDir := t.TempDir()
+	repo := makeRepoDir(t)
+	stubResolveRootDir(t, repo)
+	system, _, tctx := newRootDirSystem(t, oldRoot)
+
+	if _, err := system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{WorkspaceDirs: []string{wsDir}}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if system.Ctx.RootDir != repo {
+		t.Fatalf("RootDir = %q, want repo %q", system.Ctx.RootDir, repo)
+	}
+	if tctx.WorkspaceDir != wsDir || len(tctx.WorkspaceDirs) != 1 || tctx.WorkspaceDirs[0] != wsDir {
+		t.Fatalf("явный workspace перетёрт: %q / %v, want %q", tctx.WorkspaceDir, tctx.WorkspaceDirs, wsDir)
 	}
 }

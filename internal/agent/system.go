@@ -120,9 +120,13 @@ type AgentSystem struct {
 }
 
 // resolveRootDir ищет корень репозитория ARES заново (например, после установки
-// исходников в ~/.ares/src текущей сессией); в тестах подменяется.
-var resolveRootDir = func() string {
-	return config.ResolveRootDir(config.OSEnv())
+// исходников в ~/.ares/src текущей сессией) в окружении системы (env пуст →
+// окружение процесса); в тестах подменяется.
+var resolveRootDir = func(env map[string]string) string {
+	if len(env) == 0 {
+		env = config.OSEnv()
+	}
+	return config.ResolveRootDir(env)
 }
 
 // upgradeRootDir переключает RootDir с не-repo каталога на репозиторий ARES,
@@ -132,7 +136,7 @@ func (s *AgentSystem) upgradeRootDir() {
 	if config.IsRepoDir(s.Ctx.RootDir) {
 		return
 	}
-	root := resolveRootDir()
+	root := resolveRootDir(s.env)
 	if root == "" || !config.IsRepoDir(root) {
 		return
 	}

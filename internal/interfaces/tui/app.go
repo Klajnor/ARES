@@ -123,6 +123,10 @@ type fsApp struct {
 	autoTitle bool // сессия создана автоматически и ещё не названа (первое сообщение задаст имя)
 	status    string
 
+	// Последние отправленные OSC-состояния терминала (заголовок окна, прогресс в табе).
+	titleShown    string
+	progressShown bool
+
 	// Кэш статистики занятого контекста активной сессии (последняя usage-запись
 	// сессии из персистентного usage-файла): обновляется по событиям хода, не на кадр.
 	ctxSID    string
@@ -393,6 +397,8 @@ func (a *fsApp) flushEvents() {
 
 // draw собирает кадр слоями и выводит его в терминал.
 func (a *fsApp) draw() {
+	a.syncTerminalTitle()
+	a.syncTerminalProgress()
 	w, h := a.termSize()
 	a.scr.Resize(w, h)
 	r := newRenderer(a.th, a.lang, w)

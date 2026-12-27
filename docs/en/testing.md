@@ -27,12 +27,14 @@ Test speed and environment isolation:
   the stderr marker is not lost to a race with the stderr copier.
 - `t.Parallel()` is used only by tests that do not call `t.Setenv`/`t.Chdir` or touch package-level state.
 - RootDir upgrade tests (`internal/agent/rootdir_test.go`) stub the package-level `resolveRootDir` with a
-  temp `module ares` repo; existing agent tests whose temp `RootDir` is a non-repo dir mark it as an
+  temp `module ares` repo (env-aware resolver; these tests are not `t.Parallel()` because the stub is
+  global); existing agent tests whose temp `RootDir` is a non-repo dir mark it as an
   explicit repo root (tiny `go.mod`) where they rely on `self_list` seeing that directory. `internal/interfaces/tui`
   tests cover the tree hint/selection/wide truncation/mono marker, mouse disable (`ARES_MOUSE=0`), terminal
   `Leave` after `SetMouse(false)`, cancelled-turn activity marker and background foreign-busy queue; new
-  tests for cost formatting (`fsutil.FormatCostUSD`, TUI, CLI), `ares roles` unlimited steps, and
-  `internal/term` extended mouse buttons (`b&128`).
+  tests for cost formatting (`fsutil.FormatCostUSD`, TUI, CLI), `ares roles` unlimited steps,
+  `internal/term` extended mouse buttons (`b&128`), and terminal OSC 0 title / OSC 9;4 progress / bell
+  (`terminal_osc_test.go`).
 
 `*_test.go` with `testing`, no network (httptest/temp dirs; local git/go; the `internal/tools/builtin` helper
 `newGoRepo` creates a test repo whose `.gitignore` ignores `example`): settings DB (`internal/settings`:

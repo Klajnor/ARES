@@ -5,6 +5,40 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — Финал полировки: заголовок окна/прогресс/сигнал терминала и мелкие фиксы
+## 2026-12-27 — Final polish: terminal title/progress/bell and small fixes
+
+### Русский
+- **Интеграция с терминалом (только полноэкранный TUI)**: заголовок окна OSC 0 `ARES — <название сессии
+  или id>` при старте, переключении и переименовании активной сессии (управляющие символы вырезаются;
+  без сессии — `ARES`); прогресс в табе OSC 9;4 (`3` при локальных ходах, `0` когда их не осталось,
+  только по переходам); при `Leave` оба сбрасываются. Звуковой сигнал `\a` при завершении/ошибке хода
+  **фоновой** сессии (активный ход и отмена — без сигнала). `terminal_osc.go`, тесты
+  `terminal_osc_test.go`, `docs/{ru,en}/tui.md`.
+- **Исправления**: `TestFullscreenSmoke` (и мышиный полноэкранный тест) ждёт конца хода перед Ctrl+D —
+  флейк «вывод не содержит Usage:»; `resolveRootDir` использует окружение `AgentSystem` (фолбэк
+  `config.OSEnv()`); тесты rootdir: неявный workspace сохраняется после апгрейда, явный
+  `RunOptions.WorkspaceDirs` не затирается; `changelog.md` — 32 417 → 31 490 байт; `AGENTS.md` вернул
+  факты (`already_merged` + re-push main, switcher scope/title, `ask_user` cleared on finish/cancel/quit,
+  `self_config` 2-space JSON/no HTML escaping) и оговорку про trial-UI/проверку обновлений после
+  перезапуска; `docs/{ru,en}/evolution.md` — та же оговорка.
+
+### English
+- **Terminal integration (fullscreen TUI only)**: OSC 0 window title `ARES — <session title or id>` on
+  start, session switch and rename (control characters stripped; no session → `ARES`); OSC 9;4 tab
+  progress (`3` while local turns run, `0` when none is left, transitions only); both reset on `Leave`.
+  Bell `\a` when a **background** session's turn finishes/fails (active turn and cancels are silent).
+  `terminal_osc.go`, `terminal_osc_test.go`, `docs/{ru,en}/tui.md`.
+- **Fixes**: `TestFullscreenSmoke` (and the fullscreen mouse test) waits for the turn end before Ctrl+D
+  (flake "output lacks Usage:"); `resolveRootDir` uses the `AgentSystem` env (fallback `config.OSEnv()`);
+  rootdir tests: implicit workspace survives the upgrade, explicit `RunOptions.WorkspaceDirs` is not
+  overwritten; `changelog.md` — 32 417 → 31 490 bytes; `AGENTS.md` restored facts (`already_merged` +
+  re-push main, switcher scope/title, `ask_user` cleared on finish/cancel/quit, `self_config` 2-space
+  JSON/no HTML escaping) and the trial-UI/update-check restart caveat; `docs/{ru,en}/evolution.md` —
+  same caveat.
+
+---
+
 ## 2026-12-27 — RootDir после установки исходников, фиксы TUI/CLI и пасс чистки
 ## 2026-12-27 — RootDir after sources install, TUI/CLI fixes and cleanup pass
 
@@ -29,7 +63,7 @@ Newest entries first. Every entry is bilingual RU + EN.
   расширенные кнопки мыши (бит 128) → `KeyOther`.
 - **Чистка**: удалены неиспользуемые i18n-ключи (`setup.confirm.saved`, `doctor.error.json`,
   `web.ui.title`, старые `tui.tree.kind.*` — используются `tui.tree.role.*`), в `tui/format.go` общий
-  `msToSeconds`; `AGENTS.md` поджат под бюджет 32 KiB (32 765 → 31 490 байт) без потери правил;
+  `msToSeconds`; `AGENTS.md` поджат под бюджет 32 KiB (32 417 → 31 490 байт) без потери правил;
   `docs/en/architecture.md` (`SetMaxRows(clamp(h−6−ctxH,1,6))`), `docs/{en,ru}/tui.md`, `docs/en/testing.md`.
 
 ### English
@@ -53,7 +87,7 @@ Newest entries first. Every entry is bilingual RU + EN.
   extended mouse buttons (bit 128) → `KeyOther`.
 - **Cleanup**: unused i18n keys removed (`setup.confirm.saved`, `doctor.error.json`, `web.ui.title`, old
   `tui.tree.kind.*` — `tui.tree.role.*` are used), shared `msToSeconds` in `tui/format.go`; `AGENTS.md`
-  trimmed to the 32 KiB budget (32 765 → 31 490 bytes) without losing rules; `docs/en/architecture.md`
+  trimmed to the 32 KiB budget (32 417 → 31 490 bytes) without losing rules; `docs/en/architecture.md`
   (`SetMaxRows(clamp(h−6−ctxH,1,6))`), `docs/{en,ru}/tui.md`, `docs/en/testing.md`.
 
 ---

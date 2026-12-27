@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"io"
 	"strconv"
 	"strings"
 
@@ -147,12 +146,7 @@ func (a *fsApp) onQuestionCtrlE(d *selectDialog) {
 
 // notifyQuestion — best-effort звонок терминала (бейдж обновится при отрисовке).
 func (a *fsApp) notifyQuestion() {
-	if a.term == nil {
-		return
-	}
-	if w := a.term.Out(); w != nil {
-		_, _ = io.WriteString(w, "\a")
-	}
+	a.notifyBell()
 }
 
 // answerActiveQuestion отправляет ответ в ожидающий ask_user активной сессии.

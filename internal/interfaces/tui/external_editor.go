@@ -125,6 +125,8 @@ func (a *fsApp) externalEditorFor() func(string) (string, error) {
 		if enterErr := a.term.Enter(); enterErr != nil && err == nil {
 			err = enterErr
 		}
+		// Leave сбросил заголовок/прогресс терминала — следующий draw отправит их заново.
+		a.titleShown, a.progressShown = "", false
 		a.scr.Invalidate()
 		return text, err
 	}
