@@ -877,27 +877,24 @@ func (r *Runtime) contextWindowLookup(ctx context.Context, provider, baseURL, ap
 }
 
 // ContextWindowFor возвращает окно контекста для роли и сессии (только кэш, без сети):
-// явный ARES_CONTEXT_WINDOW главнее, иначе — закэшированное окно модели провайдера.
-// ok=false — окно неизвестно, вызывающий берёт Config.ContextWindow/дефолт.
+// закэшированное окно модели провайдера главнее, иначе — Config.ContextWindow (явное
+// ARES_CONTEXT_WINDOW или дефолт 128000). При ARES_MODEL_CONTEXT_DETECT=0 — только Config.
 func (r *Runtime) ContextWindowFor(roleName, sessionID string) (int, bool) {
 	if r == nil {
 		return 0, false
 	}
-	if r.Config.ContextWindowExplicit {
-		if r.Config.ContextWindow > 0 {
-			return r.Config.ContextWindow, true
+	if r.Config.ModelContextDetect {
+		rc := agent.EffectiveRoleConfig(r.Roles, r.Storage, agent.RoleName(roleName), sessionID)
+		if model := strings.TrimSpace(rc.Model); model != "" {
+			if w, ok := llm.CachedModelContextWindow(rc.Provider, rc.BaseURL, model); ok && w > 0 {
+				return w, true
+			}
 		}
-		return config.DefaultContextWindow, true
 	}
-	rc := agent.EffectiveRoleConfig(r.Roles, r.Storage, agent.RoleName(roleName), sessionID)
-	model := strings.TrimSpace(rc.Model)
-	if model == "" {
-		return 0, false
+	if r.Config.ContextWindow > 0 {
+		return r.Config.ContextWindow, true
 	}
-	if w, ok := llm.CachedModelContextWindow(rc.Provider, rc.BaseURL, model); ok && w > 0 {
-		return w, true
-	}
-	return 0, false
+	return config.DefaultContextWindow, true
 }
 
 // NewAgentSystem создаёт AgentSystem с колбэком событий для данного интерфейса.

@@ -126,8 +126,11 @@ type Config struct {
 	// ContextWindow — окно контекста модели в токенах (ARES_CONTEXT_WINDOW, default 128000).
 	ContextWindow int
 	// ContextWindowExplicit — true, если ARES_CONTEXT_WINDOW задан валидным положительным
-	// числом (явный override); false — окно можно определить у провайдера (GET <base>/models).
+	// числом (явное значение; используется, если провайдер не сообщает окно модели).
 	ContextWindowExplicit bool
+	// ModelContextDetect — определять окно контекста модели у провайдера (GET <base>/models)
+	// (ARES_MODEL_CONTEXT_DETECT, default on; 0/false/off/no — выкл).
+	ModelContextDetect bool
 	// CompactReserve — резерв под ответ/промпт до автосжатия (ARES_COMPACT_RESERVE, default 16384).
 	CompactReserve int
 	// CompactKeepTokens — сколько последних токенов истории сохранять при сжатии (ARES_COMPACT_KEEP_TOKENS, default 20000).
@@ -329,6 +332,7 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		Host:                  host,
 		ContextWindow:         contextWindow,
 		ContextWindowExplicit: contextWindowExplicit,
+		ModelContextDetect:    ParseBoolDefaultOn(env["ARES_MODEL_CONTEXT_DETECT"]),
 		CompactReserve:        positiveInt(env["ARES_COMPACT_RESERVE"], DefaultCompactReserve),
 		CompactKeepTokens:     positiveInt(env["ARES_COMPACT_KEEP_TOKENS"], DefaultCompactKeepTokens),
 		Lang:                  i18n.FromEnv(env),

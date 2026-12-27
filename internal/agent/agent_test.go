@@ -1464,7 +1464,7 @@ func TestNewAgentSystemRejectsInvalidRoles(t *testing.T) {
 func newHTTPAgentSystem(t *testing.T, dir string, env map[string]string) (*AgentSystem, *storage.Store) {
 	t.Helper()
 	// ARES_CONTEXT_WINDOW явно: изоляция тестов от GET <base>/models у httptest-серверов.
-	base := map[string]string{"AI_API_KEY": "sk-http", "ARES_DATA_DIR": "./data", "ARES_MAX_STEPS": "10", "ARES_LANG": "en", "ARES_CONTEXT_WINDOW": "128000"}
+	base := map[string]string{"AI_API_KEY": "sk-http", "ARES_DATA_DIR": "./data", "ARES_MAX_STEPS": "10", "ARES_LANG": "en", "ARES_MODEL_CONTEXT_DETECT": "0"}
 	for k, v := range env {
 		base[k] = v
 	}

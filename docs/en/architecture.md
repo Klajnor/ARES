@@ -1397,8 +1397,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `data` from the repo root into the settings dir, then calls `LoadSettings` (`SettingsErr`). Global settings
   (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits,
   context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000;
-  `ContextWindowExplicit` is true only when `ARES_CONTEXT_WINDOW` is a valid positive int — otherwise
-  the runtime may auto-detect the model window from the provider), `LLMRetries` from `ARES_LLM_RETRIES` via `nonNegativeInt` (default `DefaultLLMRetries` = 2; `0` disables;
+  `ContextWindowExplicit` is true only when `ARES_CONTEXT_WINDOW` is a valid positive int — it is used
+  when the provider does not report a model window; `ModelContextDetect` from `ARES_MODEL_CONTEXT_DETECT`
+  via `ParseBoolDefaultOn` (default on; `0`/`false`/`off`/`no` disables provider window auto-detection)),
+  `LLMRetries` from `ARES_LLM_RETRIES` via `nonNegativeInt` (default `DefaultLLMRetries` = 2; `0` disables;
   empty/invalid/negative → 2),
   `QueueMode` from `ARES_QUEUE_MODE` normalized by `NormalizeQueueMode`: `queue` (default) | `steer`,
   unknown → `queue`; `ToolExecution` from `ARES_TOOL_EXECUTION` normalized by `NormalizeToolExecution`:
@@ -1752,13 +1754,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   client, `llmForSession(role, sessionID)` = cached client when no override else `buildLLM` with the override
   — `Run` picks `runCfg`/client via `applySessionSettings` (before history loading and auto-compaction)
   and passes the overridden provider/model/reasoning effort into `RunAgent` (usage records and events
-  reflect the session override). Effective context window: explicit `ARES_CONTEXT_WINDOW`
-  (`Config.ContextWindowExplicit`) wins; else `AgentSystemOptions.ContextWindowLookup` (app wires
-  `Runtime.contextWindowLookup` → `llm.DetectModelContextWindow` with a 3 s timeout) supplies the provider
-  model window; lookup is skipped when the window is explicit, `LLMFactory` is set or the run is
-  `Ephemeral`; failure/absence falls back to `Config.ContextWindow` (128000 default).
-  `Runtime.ContextWindowFor(role, sessionID)` is cache-only (explicit config window, else
-  `llm.CachedModelContextWindow` on `EffectiveRoleConfig`) for the TUI context line; all `s.onEvent` calls
+  reflect the session override). Effective context window priority: `AgentSystemOptions.ContextWindowLookup`
+  (app wires `Runtime.contextWindowLookup` → `llm.DetectModelContextWindow` with a 2 s timeout) supplies the
+  provider model window and overrides any explicit value; else `Config.ContextWindow` (explicit
+  `ARES_CONTEXT_WINDOW`, 128000 default). Lookup is skipped when `Config.ModelContextDetect` is false
+  (`ARES_MODEL_CONTEXT_DETECT=0`/`false`/`off`/`no`), `LLMFactory` is set or the run is `Ephemeral`.
+  `Runtime.ContextWindowFor(role, sessionID)` is cache-only: when `ModelContextDetect` is on,
+  `llm.CachedModelContextWindow` on `EffectiveRoleConfig` wins; else `Config.ContextWindow` (128000 default);
+  used by the TUI context line. All `s.onEvent` calls
   (Run emit, delegate `subagent_start`/`subagent_end`, child runs) go through the shared `eventMu` mutex
   (`emitEvent`), so the caller's `OnEvent` is serialized across runs; `AgentSystemOptions.
   BeforeToolCall`/`AfterToolCall`/`PrepareRequest`/`FinishTurn` are passed through to `RunAgent` (`ToolExecution`

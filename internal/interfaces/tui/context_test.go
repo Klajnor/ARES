@@ -219,9 +219,9 @@ func TestContextLineUsesDetectedModelWindow(t *testing.T) {
 	}
 }
 
-// TestContextStatsExplicitWindowOverridesDetected: явный ARES_CONTEXT_WINDOW главнее
-// закэшированного окна модели.
-func TestContextStatsExplicitWindowOverridesDetected(t *testing.T) {
+// TestContextStatsDetectedWindowOverridesExplicit: закэшированное окно модели провайдера
+// главнее явного ARES_CONTEXT_WINDOW=64000.
+func TestContextStatsDetectedWindowOverridesExplicit(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	llm.ResetModelContextCache()
 	t.Cleanup(llm.ResetModelContextCache)
@@ -237,8 +237,49 @@ func TestContextStatsExplicitWindowOverridesDetected(t *testing.T) {
 
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
 	a.ensureSession()
-	if used, cache, window := a.contextStats(); used != 0 || cache != 0 || window != 64000 {
-		t.Errorf("contextStats = (%d,%d,%d), want window 64000 (explicit)", used, cache, window)
+	if used, cache, window := a.contextStats(); used != 0 || cache != 0 || window != 1000000 {
+		t.Errorf("contextStats = (%d,%d,%d), want window 1000000 (provider)", used, cache, window)
+	}
+}
+
+// TestContextStatsExplicitWindowWithoutCache: без кэша провайдера используется явный
+// ARES_CONTEXT_WINDOW=64000.
+func TestContextStatsExplicitWindowWithoutCache(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	llm.ResetModelContextCache()
+	t.Cleanup(llm.ResetModelContextCache)
+
+	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_MODEL"] = "uncached-model"
+	env["ARES_CONTEXT_WINDOW"] = "64000"
+	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
+	a.ensureSession()
+	if _, _, window := a.contextStats(); window != 64000 {
+		t.Errorf("без кэша: window=%d, want 64000 (explicit)", window)
+	}
+}
+
+// TestContextStatsDetectDisabledUsesExplicit: при ARES_MODEL_CONTEXT_DETECT=0 окно модели
+// провайдера не используется — берётся Config.ContextWindow (явный 64000).
+func TestContextStatsDetectDisabledUsesExplicit(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	llm.ResetModelContextCache()
+	t.Cleanup(llm.ResetModelContextCache)
+
+	srv := newDetectedWindowServer(t, `{"data":[{"id":"big-model","context_length":1000000}]}`)
+	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_MODEL"] = "big-model"
+	env["ARES_BASE_URL"] = srv.URL
+	env["ARES_CONTEXT_WINDOW"] = "64000"
+	env["ARES_MODEL_CONTEXT_DETECT"] = "0"
+	if w, ok := llm.DetectModelContextWindow(context.Background(), srv.Client(), "openai", srv.URL, "", "big-model", 2*time.Second); !ok || w != 1000000 {
+		t.Fatalf("DetectModelContextWindow = (%d,%v)", w, ok)
+	}
+
+	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
+	a.ensureSession()
+	if _, _, window := a.contextStats(); window != 64000 {
+		t.Errorf("detect off: window=%d, want 64000 (explicit)", window)
 	}
 }
 

@@ -10,8 +10,8 @@ import (
 
 // Строка статистики занятого контекста активной сессии (под редактором):
 // последняя usage-запись сессии из персистентного usage-файла (переживает
-// перезапуск TUI), окно контекста — явный ARES_CONTEXT_WINDOW, иначе
-// закэшированное окно модели провайдера (без сети), иначе Config.ContextWindow.
+// перезапуск TUI), окно контекста — закэшированное окно модели провайдера
+// (без сети), иначе явный ARES_CONTEXT_WINDOW, иначе Config.ContextWindow.
 
 // statusContextVisible сообщает, показывать ли строку контекста при высоте h.
 // На низком терминале (h < 7) строка не помещается вместе с рамками и футером.
@@ -28,7 +28,7 @@ func (a *fsApp) refreshContextStats() {
 	a.ctxSID = sid
 	a.ctxUsed, a.ctxCache = 0, 0
 	a.ctxWindow = 0
-	if a.rt != nil && a.current != nil && !a.rt.Config.ContextWindowExplicit {
+	if a.rt != nil && a.current != nil && a.rt.Config.ModelContextDetect {
 		if w, ok := a.rt.ContextWindowFor(currentSessionRole(a.rt, a.current), a.current.ID); ok && w > 0 {
 			a.ctxWindow = w
 		}
@@ -52,16 +52,10 @@ func (a *fsApp) refreshContextStats() {
 }
 
 // contextWindow — окно контекста активной сессии только из кэша (O(1), без Storage):
-// явный ARES_CONTEXT_WINDOW, иначе a.ctxWindow (из refreshContextStats), иначе
-// Config/default. Сброс кэша — refreshContextStats при смене модели/агента/настроек.
+// a.ctxWindow (окно провайдера или Config.ContextWindow из refreshContextStats),
+// иначе Config/default. Сброс кэша — refreshContextStats при смене модели/агента/настроек.
 func (a *fsApp) contextWindow() int {
 	if a.rt == nil {
-		return config.DefaultContextWindow
-	}
-	if a.rt.Config.ContextWindowExplicit {
-		if a.rt.Config.ContextWindow > 0 {
-			return a.rt.Config.ContextWindow
-		}
 		return config.DefaultContextWindow
 	}
 	if a.ctxWindow > 0 {

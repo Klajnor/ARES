@@ -164,8 +164,9 @@ powershell -File scripts/release.ps1            # следующий тег ре
 `AI_API_KEY` (или `ARES_API_KEY`; опционален — явное переопределение сохранённых ключей), `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL`
 (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT`
 (`minimal|low|medium|high|xhigh|max`), `ARES_LLM_TIMEOUT` (секунды, 120), `ARES_LLM_RETRIES` (повторы временных ошибок, 2;
-`0` отключает), `ARES_CONTEXT_WINDOW` (явное окно контекста; если не задано — из `GET <base>/models`
-провайдера, при неудаче 128000), `ARES_COMPACT_RESERVE` (16384),
+`0` отключает), `ARES_CONTEXT_WINDOW` (явное окно контекста; приоритет: окно из `GET <base>/models`
+провайдера > явное > 128000), `ARES_MODEL_CONTEXT_DETECT` (`0`/`false`/`off`/`no` отключает
+автоопределение окна у провайдера; по умолчанию включено), `ARES_COMPACT_RESERVE` (16384),
 `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR`
 (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = без ограничения),
 `ARES_PORT` (5887), `ARES_HOST` (127.0.0.1), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`),
@@ -357,8 +358,9 @@ Details: [CLI and RPC](docs/en/cli-rpc.md) · [TUI](docs/en/tui.md) · [Web](doc
 `AI_API_KEY` (or `ARES_API_KEY`; optional explicit override of stored keys), `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL`
 (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT`
 (`minimal|low|medium|high|xhigh|max`), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (transient retries, 2; `0`
-disables), `ARES_CONTEXT_WINDOW` (explicit context window; when unset — from the provider `GET <base>/models`,
-fallback 128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS`
+disables), `ARES_CONTEXT_WINDOW` (explicit context window; priority: provider `GET <base>/models` window >
+explicit > 128000), `ARES_MODEL_CONTEXT_DETECT` (`0`/`false`/`off`/`no` disables provider window
+auto-detection; default on), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS`
 (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited), `ARES_PORT` (5887), `ARES_HOST`
 (127.0.0.1), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`), `ARES_OPEN_SESSION`

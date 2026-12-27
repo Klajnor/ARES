@@ -241,10 +241,13 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
 `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`,
 `ARES_MAX_TOKENS` (8192), `ARES_REASONING_EFFORT` (`minimal|low|medium|high|xhigh|max`; пусто = не задан), `ARES_LLM_TIMEOUT` (секунды, 120),
 `ARES_LLM_RETRIES` (повторы временных ошибок LLM, по умолчанию 2; `0` отключает; невалидное/отрицательное → 2),
-`ARES_CONTEXT_WINDOW` (явное окно контекста модели в токенах; если не задано, окно берётся из списка
-моделей провайдера — `GET <base>/models`, поля `context_length`/`context_window`/`max_context_length`/
-`max_model_len`/`max_input_tokens`/`input_token_limit`, у OpenRouter `top_provider.context_length`; при
-неудаче/отсутствии — 128000), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000),
+`ARES_CONTEXT_WINDOW` (явное окно контекста модели в токенах; приоритет: окно из списка моделей
+провайдера — `GET <base>/models`, поля `context_length`/`context_window`/`max_context_length`/
+`max_model_len`/`max_input_tokens`/`input_token_limit`, у OpenRouter `top_provider.context_length` — >
+явный `ARES_CONTEXT_WINDOW` > 128000; явный лимит используется, если провайдер окно не сообщил),
+`ARES_MODEL_CONTEXT_DETECT` (`0`/`false`/`off`/`no` отключает автоопределение окна у провайдера;
+по умолчанию включено; при отключении берётся явный `ARES_CONTEXT_WINDOW`, иначе 128000),
+`ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000),
 `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
 `ARES_HOME`, `ARES_DATA_DIR` (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),

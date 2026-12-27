@@ -23,8 +23,14 @@ const (
 // seedLargeHistory добавляет ~200k токенов истории (100 сообщений × ~2000 токенов).
 func seedLargeHistory(t *testing.T, store *storage.Store, sessionID string) {
 	t.Helper()
+	seedHistoryMessages(t, store, sessionID, largeHistoryMessages)
+}
+
+// seedHistoryMessages добавляет n сообщений по ~2000 токенов (30 → ~60k токенов).
+func seedHistoryMessages(t *testing.T, store *storage.Store, sessionID string, n int) {
+	t.Helper()
 	pad := strings.Repeat("a", largeHistoryRunes)
-	for i := 0; i < largeHistoryMessages; i++ {
+	for i := 0; i < n; i++ {
 		content := fmt.Sprintf("m%03d %s", i, pad)
 		if err := store.AddMessage(sessionID, llm.Message{Role: "user", Content: content}); err != nil {
 			t.Fatalf("AddMessage %d: %v", i, err)
@@ -118,8 +124,8 @@ func newLookupTestSystem(t *testing.T, dir string, env map[string]string, httpCl
 	return system, store
 }
 
-// TestRunAutoCompactionUsesLookupWindow: Run применяет окно из ContextWindowLookup
-// (при отсутствии явного ARES_CONTEXT_WINDOW): 1M — без сжатия, false — дефолт 128000 и сжатие.
+// TestRunAutoCompactionUsesLookupWindow: приоритет окна — провайдер (ContextWindowLookup) >
+// явный ARES_CONTEXT_WINDOW > дефолт 128000; при ARES_MODEL_CONTEXT_DETECT=0 lookup не вызывается.
 func TestRunAutoCompactionUsesLookupWindow(t *testing.T) {
 	t.Parallel()
 	var chatCalls int32
@@ -131,7 +137,7 @@ func TestRunAutoCompactionUsesLookupWindow(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	t.Run("lookup 1M skips compaction", func(t *testing.T) {
+	t.Run("provider 1M overrides explicit 64000", func(t *testing.T) {
 		var calls int32
 		var gotProvider, gotBaseURL, gotAPIKey, gotModel string
 		lookup := func(_ context.Context, provider, baseURL, apiKey, model string) (int, bool) {
@@ -141,9 +147,10 @@ func TestRunAutoCompactionUsesLookupWindow(t *testing.T) {
 		}
 		atomic.StoreInt32(&chatCalls, 0)
 		sys, store := newLookupTestSystem(t, t.TempDir(), map[string]string{
-			"ARES_PROVIDER": "openai",
-			"ARES_MODEL":    "big-model",
-			"ARES_BASE_URL": srv.URL,
+			"ARES_PROVIDER":       "openai",
+			"ARES_MODEL":          "big-model",
+			"ARES_BASE_URL":       srv.URL,
+			"ARES_CONTEXT_WINDOW": "64000",
 		}, srv.Client(), nil, lookup)
 		sess, err := store.CreateSession("s", string(RoleOrchestrator), "")
 		if err != nil {
@@ -203,21 +210,14 @@ func TestRunAutoCompactionUsesLookupWindow(t *testing.T) {
 			t.Errorf("LLM calls = %d, want 2 (сжатие + ход)", got)
 		}
 	})
-}
 
-// TestRunLookupSkippedWhenExplicitOrLLMFactory: lookup не вызывается при явном ARES_CONTEXT_WINDOW
-// и при LLMFactory (тесты с фейковым LLM не ходят в сеть).
-func TestRunLookupSkippedWhenExplicitOrLLMFactory(t *testing.T) {
-	t.Parallel()
-	srv := httptest.NewServer(chatOKHandler(t))
-	t.Cleanup(srv.Close)
-
-	t.Run("explicit context window", func(t *testing.T) {
+	t.Run("lookup false uses explicit 64000 window", func(t *testing.T) {
 		var calls int32
 		lookup := func(context.Context, string, string, string, string) (int, bool) {
 			atomic.AddInt32(&calls, 1)
-			return 1_000_000, true
+			return 0, false
 		}
+		atomic.StoreInt32(&chatCalls, 0)
 		sys, store := newLookupTestSystem(t, t.TempDir(), map[string]string{
 			"ARES_PROVIDER":       "openai",
 			"ARES_MODEL":          "big-model",
@@ -228,11 +228,84 @@ func TestRunLookupSkippedWhenExplicitOrLLMFactory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// ~60k токенов: > 64000-16384 (сжатие), но < 128000-16384 (без сжатия).
+		seedHistoryMessages(t, store, sess.ID, 30)
+		if _, err := sys.Run(context.Background(), RoleOrchestrator, "hello", RunOptions{SessionID: sess.ID}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if got := atomic.LoadInt32(&calls); got != 1 {
+			t.Errorf("lookup calls = %d, want 1", got)
+		}
+		entries, _ := store.GetEntries(sess.ID)
+		if got := countCompactions(entries); got != 1 {
+			t.Errorf("compaction entries = %d, want 1 (явное окно 64000)", got)
+		}
+		if got := atomic.LoadInt32(&chatCalls); got != 2 {
+			t.Errorf("LLM calls = %d, want 2 (сжатие + ход)", got)
+		}
+	})
+
+	t.Run("detect disabled uses explicit 64000 and skips lookup", func(t *testing.T) {
+		var calls int32
+		lookup := func(context.Context, string, string, string, string) (int, bool) {
+			atomic.AddInt32(&calls, 1)
+			return 1_000_000, true
+		}
+		atomic.StoreInt32(&chatCalls, 0)
+		sys, store := newLookupTestSystem(t, t.TempDir(), map[string]string{
+			"ARES_PROVIDER":             "openai",
+			"ARES_MODEL":                "big-model",
+			"ARES_BASE_URL":             srv.URL,
+			"ARES_CONTEXT_WINDOW":       "64000",
+			"ARES_MODEL_CONTEXT_DETECT": "0",
+		}, srv.Client(), nil, lookup)
+		sess, err := store.CreateSession("s", string(RoleOrchestrator), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seedHistoryMessages(t, store, sess.ID, 30)
 		if _, err := sys.Run(context.Background(), RoleOrchestrator, "hello", RunOptions{SessionID: sess.ID}); err != nil {
 			t.Fatalf("Run: %v", err)
 		}
 		if got := atomic.LoadInt32(&calls); got != 0 {
-			t.Errorf("lookup calls = %d, want 0 при явном ARES_CONTEXT_WINDOW", got)
+			t.Errorf("lookup calls = %d, want 0 при ARES_MODEL_CONTEXT_DETECT=0", got)
+		}
+		entries, _ := store.GetEntries(sess.ID)
+		if got := countCompactions(entries); got != 1 {
+			t.Errorf("compaction entries = %d, want 1 (явное окно 64000)", got)
+		}
+	})
+}
+
+// TestRunLookupSkippedWhenDetectOffOrLLMFactory: lookup не вызывается при
+// ARES_MODEL_CONTEXT_DETECT=0 и при LLMFactory (тесты с фейковым LLM не ходят в сеть).
+func TestRunLookupSkippedWhenDetectOffOrLLMFactory(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(chatOKHandler(t))
+	t.Cleanup(srv.Close)
+
+	t.Run("detect disabled", func(t *testing.T) {
+		var calls int32
+		lookup := func(context.Context, string, string, string, string) (int, bool) {
+			atomic.AddInt32(&calls, 1)
+			return 1_000_000, true
+		}
+		sys, store := newLookupTestSystem(t, t.TempDir(), map[string]string{
+			"ARES_PROVIDER":             "openai",
+			"ARES_MODEL":                "big-model",
+			"ARES_BASE_URL":             srv.URL,
+			"ARES_CONTEXT_WINDOW":       "64000",
+			"ARES_MODEL_CONTEXT_DETECT": "off",
+		}, srv.Client(), nil, lookup)
+		sess, err := store.CreateSession("s", string(RoleOrchestrator), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sys.Run(context.Background(), RoleOrchestrator, "hello", RunOptions{SessionID: sess.ID}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if got := atomic.LoadInt32(&calls); got != 0 {
+			t.Errorf("lookup calls = %d, want 0 при ARES_MODEL_CONTEXT_DETECT=0", got)
 		}
 	})
 

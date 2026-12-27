@@ -362,7 +362,7 @@ func TestRPCPromptTurnAndEOF(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("ARES_BASE_URL", srv.URL)
 	t.Setenv("ARES_MODEL", "test-model")
-	t.Setenv("ARES_CONTEXT_WINDOW", "128000") // изоляция от GET <base>/models
+	t.Setenv("ARES_MODEL_CONTEXT_DETECT", "0") // изоляция от GET <base>/models
 
 	h := startRPCHarness(t, settingsDir, []string{"--workspace", t.TempDir()})
 	h.in.send(`{"id":"p1","type":"prompt","message":"first rpc task"}`)
@@ -1004,7 +1004,7 @@ func TestRPCSetModelRoleBaseURL(t *testing.T) {
 
 func TestRPCSetModelAppliesToNextPrompt(t *testing.T) {
 	_, settingsDir, _ := setupAutomationTest(t)
-	t.Setenv("ARES_CONTEXT_WINDOW", "128000") // изоляция от GET <base>/models
+	t.Setenv("ARES_MODEL_CONTEXT_DETECT", "0") // изоляция от GET <base>/models
 	startFakeLLM(t, "old answer")
 	var mu sync.Mutex
 	var gotModels []string

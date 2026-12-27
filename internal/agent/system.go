@@ -57,7 +57,7 @@ type AgentSystemOptions struct {
 	PrepareRequest PrepareRequestFunc
 	FinishTurn     FinishTurnFunc
 	// ContextWindowLookup — необязательный детект окна контекста модели у провайдера
-	// (например, GET <base>/models). Вызывается в Run, когда ARES_CONTEXT_WINDOW не задан явно.
+	// (например, GET <base>/models). Вызывается в Run, когда ARES_MODEL_CONTEXT_DETECT включён.
 	ContextWindowLookup func(ctx context.Context, provider, baseURL, apiKey, model string) (int, bool)
 }
 
@@ -852,11 +852,11 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		llmClient = s.buildLLM(role, runCfg)
 	}
 
-	// Эффективное окно контекста: явный ARES_CONTEXT_WINDOW главнее; иначе — окно модели
-	// из списка моделей провайдера (ContextWindowLookup), при неудаче/отсутствии — Config.ContextWindow.
-	// При LLMFactory (тесты) и ephemeral-ходе провайдера не опрашиваем.
+	// Эффективное окно контекста: окно модели у провайдера (ContextWindowLookup) главнее явного
+	// ARES_CONTEXT_WINDOW; если провайдер окно не сообщил — Config.ContextWindow (явное или 128000).
+	// При выключенном ARES_MODEL_CONTEXT_DETECT, LLMFactory (тесты) и ephemeral-ходе не опрашиваем.
 	contextWindow := s.Config.ContextWindow
-	if !s.Config.ContextWindowExplicit && s.llmFactory == nil && !opts.Ephemeral && s.contextWindowLookup != nil && strings.TrimSpace(runCfg.Model) != "" {
+	if s.Config.ModelContextDetect && s.llmFactory == nil && !opts.Ephemeral && s.contextWindowLookup != nil && strings.TrimSpace(runCfg.Model) != "" {
 		if w, ok := s.contextWindowLookup(ctx, runCfg.Provider, runCfg.BaseURL, runCfg.APIKey, runCfg.Model); ok && w > 0 {
 			contextWindow = w
 		}

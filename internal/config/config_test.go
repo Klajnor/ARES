@@ -111,6 +111,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if !cfg.StatusContext {
 		t.Error("default StatusContext = false, ожидалось true")
 	}
+	if !cfg.ModelContextDetect {
+		t.Error("default ModelContextDetect = false, ожидалось true")
+	}
 	if len(cfg.Roles) != len(RoleNames) {
 		t.Fatalf("roles = %d, want %d", len(cfg.Roles), len(RoleNames))
 	}
@@ -146,6 +149,34 @@ func TestLoadConfigStatusContext(t *testing.T) {
 		}
 		if got := LoadConfig(env, dir).StatusContext; got != tc.want {
 			t.Errorf("ARES_STATUS_CONTEXT=%q: StatusContext = %v, ожидалось %v", tc.raw, got, tc.want)
+		}
+	}
+}
+
+// TestLoadConfigModelContextDetect: ARES_MODEL_CONTEXT_DETECT — 0/false/off/no выключают
+// автоопределение окна у провайдера, пусто/прочее/on — включают (по умолчанию on).
+func TestLoadConfigModelContextDetect(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw  string
+		want bool
+	}{
+		{"", true},
+		{"on", true},
+		{"1", true},
+		{"0", false},
+		{"false", false},
+		{"off", false},
+		{"OFF", false},
+		{" no ", false},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.raw != "" {
+			env["ARES_MODEL_CONTEXT_DETECT"] = tc.raw
+		}
+		if got := LoadConfig(env, dir).ModelContextDetect; got != tc.want {
+			t.Errorf("ARES_MODEL_CONTEXT_DETECT=%q: ModelContextDetect = %v, ожидалось %v", tc.raw, got, tc.want)
 		}
 	}
 }
