@@ -41,6 +41,9 @@ func selfBranchTool() tools.Tool {
 			if tctx.Role == "orchestrator_smart" || tctx.Role == "orchestrator" || isReadOnlyRole(tctx.Role) {
 				return "", fmt.Errorf("self_branch: действие %q недоступно роли %s (только current/list)", action, tctx.Role)
 			}
+			// create/switch меняют ветку (и при ошибке после частичной смены):
+			// кэш git-данных buildinfo сбрасываем на любом выходе.
+			defer buildinfo.ResetCache()
 			if action == "create" {
 				if name == "" {
 					return "", errors.New("self_branch: для create требуется name — короткое имя фичи, например evolution/tree-navigation")
@@ -54,7 +57,6 @@ func selfBranchTool() tools.Tool {
 				if err := manager.CreateBranch(ctx, name); err != nil {
 					return "", err
 				}
-				buildinfo.ResetCache()
 				return fmt.Sprintf("Создана и активна ветка: %s", name), nil
 			}
 			if name == "" {
@@ -66,7 +68,6 @@ func selfBranchTool() tools.Tool {
 			if err := manager.SwitchBranch(ctx, name); err != nil {
 				return "", err
 			}
-			buildinfo.ResetCache()
 			return fmt.Sprintf("Переключено на ветку: %s", name), nil
 		},
 	}

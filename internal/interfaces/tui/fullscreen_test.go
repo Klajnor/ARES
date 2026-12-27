@@ -320,6 +320,7 @@ func TestFullscreenCtrlCCancelsTurn(t *testing.T) {
 	// Ctrl+C во время хода — отмена, не выход.
 	feed(t, pw, "\x03")
 	waitOutput(t, tr, "turn cancelled", 5*time.Second)
+	waitIdleAfterCancel(t, tr)
 	select {
 	case code := <-codeCh:
 		t.Fatalf("приложение завершилось при отмене хода: код %d", code)
@@ -740,6 +741,7 @@ func TestFullscreenCompactCancel(t *testing.T) {
 	// Esc отменяет сжатие как обычный ход.
 	feedEsc(t, pw)
 	waitOutput(t, tr, "turn cancelled", 5*time.Second)
+	waitIdleAfterCancel(t, tr)
 	if entries, _ := store.GetEntries(s.ID); countCompactions(entries) != 0 {
 		t.Errorf("после отмены появилась compaction-запись: %+v", entries)
 	}
@@ -897,6 +899,26 @@ func waitOutputAfter(t *testing.T, tr *memTerminal, mark int, want string, timeo
 func waitTurnDoneAfter(t *testing.T, tr *memTerminal, mark, calls int) {
 	t.Helper()
 	waitOutputAfter(t, tr, mark, fmt.Sprintf("Usage: calls=%d ", calls), 5*time.Second)
+}
+
+// waitIdleAfterCancel ждёт возврата TUI в простой после отмены хода. Статус
+// «turn cancelled» ставится синхронно в cancelTurn ещё до обработки done, поэтому
+// барьер — последний футер (mode: …) без running/working: после него ввод снова
+// принимается, а не отклоняется как busy.
+func waitIdleAfterCancel(t *testing.T, tr *memTerminal) {
+	t.Helper()
+	waitUntil(t, "ход отменён и TUI снова в простое", 5*time.Second, func() bool {
+		out := tr.out.String()
+		i := strings.LastIndex(out, "mode: ")
+		if i < 0 {
+			return false
+		}
+		line := out[i:]
+		if j := strings.Index(line, "\x1b[?2026l"); j >= 0 {
+			line = line[:j]
+		}
+		return !strings.Contains(line, "running") && !strings.Contains(line, "working")
+	})
 }
 
 func waitOutputCount(t *testing.T, tr *memTerminal, want string, n int, timeout time.Duration) {
@@ -1289,22 +1311,10 @@ func TestFullscreenEnhancedKeyCtrlCAndD(t *testing.T) {
 	waitOutput(t, tr, "working", 3*time.Second)
 	// kitty CSI u Ctrl+C (99;5u) отменяет идущий ход.
 	feed(t, pw, "\x1b[99;5u")
-	// Блок отмены в транскрипте + возврат в простой (статус «turn cancelled» и
-	// блок — это одна и та же строка в разных местах, поэтому ждём признак
-	// завершённого хода: футер без «running»/«working» после отмены).
 	waitOutput(t, tr, "turn cancelled", 5*time.Second)
-	waitUntil(t, "ход отменён и TUI снова в простое", 5*time.Second, func() bool {
-		out := tr.out.String()
-		i := strings.LastIndex(out, "mode: queue")
-		if i < 0 {
-			return false
-		}
-		line := out[i:]
-		if j := strings.Index(line, "\x1b[?2026l"); j >= 0 {
-			line = line[:j]
-		}
-		return !strings.Contains(line, "running") && !strings.Contains(line, "working")
-	})
+	// Блок отмены в транскрипте + возврат в простой (статус «turn cancelled»
+	// ставится синхронно до done, поэтому ждём именно простой футера).
+	waitIdleAfterCancel(t, tr)
 	select {
 	case code := <-codeCh:
 		t.Fatalf("приложение завершилось при отмене хода: код %d", code)

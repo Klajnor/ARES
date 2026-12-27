@@ -202,9 +202,10 @@ func TestFullscreenInstantCommandBusyWhileRunning(t *testing.T) {
 		return len(out) > mark && strings.Contains(out[mark:], "› /settings")
 	})
 
-	// Отменяем ход, очищаем ввод и выходим.
+	// Отменяем ход, дожидаемся простоя, очищаем ввод и выходим.
 	feedEsc(t, pw)
 	waitOutput(t, tr, "turn cancelled", 5*time.Second)
+	waitIdleAfterCancel(t, tr)
 	feed(t, pw, "\x15")
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
