@@ -39,7 +39,7 @@ func tryLockFile(f *os.File) (bool, error) {
 	if errors.Is(err, errnoLockViolation) || errors.Is(err, errnoLockFailed) {
 		return false, nil
 	}
-	if err == nil {
+	if err == nil || errors.Is(err, syscall.Errno(0)) {
 		return false, errors.New("LockFileEx failed")
 	}
 	return false, err
