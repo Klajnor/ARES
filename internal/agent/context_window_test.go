@@ -94,8 +94,13 @@ func chatOKHandler(t *testing.T) http.HandlerFunc {
 
 func newLookupTestSystem(t *testing.T, dir string, env map[string]string, httpClient *http.Client,
 	llmFactory func(RoleName, string) LlmLike,
-	lookup func(ctx context.Context, provider, baseURL, apiKey, model string) (int, bool)) (*AgentSystem, *storage.Store) {
+	lookup func(ctx context.Context, provider, baseURL, apiKey, model string) (int, bool),
+	fallback ...func(provider, baseURL, model string) int) (*AgentSystem, *storage.Store) {
 	t.Helper()
+	var fallbackFn func(provider, baseURL, model string) int
+	if len(fallback) > 0 {
+		fallbackFn = fallback[0]
+	}
 	base := map[string]string{
 		"AI_API_KEY":     "sk-http",
 		"ARES_DATA_DIR":  "./data",
@@ -109,14 +114,15 @@ func newLookupTestSystem(t *testing.T, dir string, env map[string]string, httpCl
 	ctx := tools.ToolContext{RootDir: dir, DataDir: cfg.DataDir, KnowledgeDir: cfg.KnowledgeDir, WorkspaceDir: dir}
 	store := storage.New(cfg.DataDir)
 	system, err := NewAgentSystem(AgentSystemOptions{
-		Config:              &cfg,
-		Ctx:                 ctx,
-		Storage:             store,
-		Tools:               allTools(),
-		Env:                 base,
-		HTTPClient:          httpClient,
-		LLMFactory:          llmFactory,
-		ContextWindowLookup: lookup,
+		Config:                &cfg,
+		Ctx:                   ctx,
+		Storage:               store,
+		Tools:                 allTools(),
+		Env:                   base,
+		HTTPClient:            httpClient,
+		LLMFactory:            llmFactory,
+		ContextWindowLookup:   lookup,
+		ContextWindowFallback: fallbackFn,
 	})
 	if err != nil {
 		t.Fatalf("NewAgentSystem: %v", err)
@@ -416,4 +422,104 @@ func TestEffectiveRoleConfig(t *testing.T) {
 	if got := EffectiveRoleConfig(rc, store, RoleName("unknown"), plain.ID); got.Model != "" {
 		t.Errorf("unknown role = %+v, want zero model", got)
 	}
+}
+
+// TestRunContextWindowFallback: окно без опроса провайдера (ContextWindowFallback: явный
+// ARES_CONTEXT_WINDOW или справочник моделей) используется, когда lookup ничего не вернул;
+// результат lookup важнее fallback; nil-колбэк → Config.ContextWindow.
+func TestRunContextWindowFallback(t *testing.T) {
+	t.Parallel()
+	var chatCalls int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/chat/completions" {
+			atomic.AddInt32(&chatCalls, 1)
+		}
+		chatOKHandler(t)(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Run("fallback 1M used when lookup returns nothing", func(t *testing.T) {
+		var gotProvider, gotBaseURL, gotModel string
+		fallback := func(provider, baseURL, model string) int {
+			gotProvider, gotBaseURL, gotModel = provider, baseURL, model
+			return 1_000_000
+		}
+		lookup := func(context.Context, string, string, string, string) (int, bool) { return 0, false }
+		atomic.StoreInt32(&chatCalls, 0)
+		sys, store := newLookupTestSystem(t, t.TempDir(), map[string]string{
+			"ARES_PROVIDER": "openai",
+			"ARES_MODEL":    "deepseek-flash",
+			"ARES_BASE_URL": srv.URL,
+		}, srv.Client(), nil, lookup, fallback)
+		sess, err := store.CreateSession("s", string(RoleOrchestrator), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seedLargeHistory(t, store, sess.ID)
+		if _, err := sys.Run(context.Background(), RoleOrchestrator, "hello", RunOptions{SessionID: sess.ID}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if gotProvider != "openai" || gotBaseURL != srv.URL || gotModel != "deepseek-flash" {
+			t.Errorf("fallback args = provider=%q baseURL=%q model=%q", gotProvider, gotBaseURL, gotModel)
+		}
+		entries, _ := store.GetEntries(sess.ID)
+		if got := countCompactions(entries); got != 0 {
+			t.Errorf("compaction entries = %d, want 0 (окно из fallback 1M)", got)
+		}
+		if got := atomic.LoadInt32(&chatCalls); got != 1 {
+			t.Errorf("LLM calls = %d, want 1 (без сжатия)", got)
+		}
+	})
+
+	t.Run("lookup wins over fallback", func(t *testing.T) {
+		fallback := func(string, string, string) int { return 64_000 }
+		lookup := func(context.Context, string, string, string, string) (int, bool) { return 1_000_000, true }
+		atomic.StoreInt32(&chatCalls, 0)
+		sys, store := newLookupTestSystem(t, t.TempDir(), map[string]string{
+			"ARES_PROVIDER": "openai",
+			"ARES_MODEL":    "big-model",
+			"ARES_BASE_URL": srv.URL,
+		}, srv.Client(), nil, lookup, fallback)
+		sess, err := store.CreateSession("s", string(RoleOrchestrator), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// ~60k токенов: fallback 64000 сжал бы, окно 1M от lookup — нет.
+		seedHistoryMessages(t, store, sess.ID, 30)
+		if _, err := sys.Run(context.Background(), RoleOrchestrator, "hello", RunOptions{SessionID: sess.ID}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		entries, _ := store.GetEntries(sess.ID)
+		if got := countCompactions(entries); got != 0 {
+			t.Errorf("compaction entries = %d, want 0 (lookup 1M важнее fallback 64000)", got)
+		}
+		if got := atomic.LoadInt32(&chatCalls); got != 1 {
+			t.Errorf("LLM calls = %d, want 1 (без сжатия)", got)
+		}
+	})
+
+	t.Run("nil fallback keeps Config.ContextWindow", func(t *testing.T) {
+		lookup := func(context.Context, string, string, string, string) (int, bool) { return 0, false }
+		atomic.StoreInt32(&chatCalls, 0)
+		sys, store := newLookupTestSystem(t, t.TempDir(), map[string]string{
+			"ARES_PROVIDER": "openai",
+			"ARES_MODEL":    "big-model",
+			"ARES_BASE_URL": srv.URL,
+		}, srv.Client(), nil, lookup)
+		sess, err := store.CreateSession("s", string(RoleOrchestrator), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seedLargeHistory(t, store, sess.ID)
+		if _, err := sys.Run(context.Background(), RoleOrchestrator, "hello", RunOptions{SessionID: sess.ID}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		entries, _ := store.GetEntries(sess.ID)
+		if got := countCompactions(entries); got != 1 {
+			t.Errorf("compaction entries = %d, want 1 (дефолт 128k)", got)
+		}
+		if got := atomic.LoadInt32(&chatCalls); got != 2 {
+			t.Errorf("LLM calls = %d, want 2 (сжатие + ход)", got)
+		}
+	})
 }

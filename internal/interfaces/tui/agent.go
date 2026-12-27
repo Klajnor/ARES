@@ -52,7 +52,7 @@ func primaryAgentNames(rolesCfg *roles.Config) string {
 	return strings.Join(names, ", ")
 }
 
-func agentModelText(rc *roles.RoleConfig, lang string) string {
+func agentModelText(rc *roles.RoleConfig, list []providers.Provider, lang string) string {
 	if rc == nil || strings.TrimSpace(rc.Model) == "" {
 		return i18n.T(lang, "tui.agent.inherit")
 	}
@@ -60,26 +60,27 @@ func agentModelText(rc *roles.RoleConfig, lang string) string {
 	if provider == "" {
 		return rc.Model
 	}
+	provider = providerRef(list, provider, rc.BaseURL)
 	return i18n.T(lang, "tui.agent.modelFormat", provider, rc.Model)
 }
 
-func agentModelEffortText(rc *roles.RoleConfig, lang string) string {
-	model := agentModelText(rc, lang)
+func agentModelEffortText(rc *roles.RoleConfig, list []providers.Provider, lang string) string {
+	model := agentModelText(rc, list, lang)
 	if rc == nil || strings.TrimSpace(rc.ReasoningEffort) == "" {
 		return model
 	}
 	return i18n.T(lang, "tui.agent.modelEffortFormat", model, thinkingLabel(rc.ReasoningEffort, lang))
 }
 
-func agentDialogDesc(rc *roles.RoleConfig, lang string) string {
-	parts := []string{agentModelEffortText(rc, lang)}
+func agentDialogDesc(rc *roles.RoleConfig, list []providers.Provider, lang string) string {
+	parts := []string{agentModelEffortText(rc, list, lang)}
 	if rc != nil && strings.TrimSpace(rc.Description) != "" {
 		parts = append(parts, fsutil.CutRunes(cleanSingleLine(rc.Description), 80))
 	}
 	return strings.Join(parts, " · ")
 }
 
-func agentSettingsRowDesc(rc *roles.RoleConfig, lang string) string {
+func agentSettingsRowDesc(rc *roles.RoleConfig, list []providers.Provider, lang string) string {
 	mode := ""
 	if rc != nil {
 		mode = rc.Mode
@@ -88,17 +89,31 @@ func agentSettingsRowDesc(rc *roles.RoleConfig, lang string) string {
 	if rc != nil && strings.TrimSpace(rc.ReasoningEffort) != "" {
 		effort = thinkingLabel(rc.ReasoningEffort, lang)
 	}
-	parts := []string{mode, agentModelText(rc, lang), effort}
+	parts := []string{mode, agentModelText(rc, list, lang), effort}
 	if rc != nil && strings.TrimSpace(rc.Description) != "" {
 		parts = append(parts, fsutil.CutRunes(cleanSingleLine(rc.Description), 80))
 	}
 	return strings.Join(parts, " · ")
 }
 
+// agentProviderList — список провайдеров для строк «провайдер/модель» без показа ошибок
+// models.json: при ошибке загрузки используются встроенные пресеты.
+func agentProviderList(rt *app.Runtime) []providers.Provider {
+	if rt == nil {
+		return providers.Presets()
+	}
+	list, err := providers.Load(rt.SettingsDir)
+	if err != nil {
+		return providers.Presets()
+	}
+	return list
+}
+
 func agentListTextFor(rt *app.Runtime, current *storage.Session, lang string) string {
 	if rt == nil || rt.Roles == nil {
 		return i18n.T(lang, "tui.agent.none")
 	}
+	list := agentProviderList(rt)
 	agents := rt.Roles.PrimaryAgents()
 	lines := []string{i18n.T(lang, "tui.agent.listHeader", len(agents))}
 	if len(agents) == 0 {
@@ -111,7 +126,7 @@ func agentListTextFor(rt *app.Runtime, current *storage.Session, lang string) st
 		if rc.Name == cur {
 			mark = "* "
 		}
-		line := mark + rc.Name + " — " + agentModelEffortText(rc, lang)
+		line := mark + rc.Name + " — " + agentModelEffortText(rc, list, lang)
 		if strings.TrimSpace(rc.Description) != "" {
 			line += " · " + fsutil.CutRunes(cleanSingleLine(rc.Description), 80)
 		}
@@ -197,6 +212,7 @@ func (a *fsApp) openAgentDialog() {
 		return
 	}
 	cur := currentSessionRole(a.rt, a.current)
+	list := a.providerList()
 	items := make([]selectItem, 0, len(agents)+2)
 	for _, rc := range agents {
 		label := rc.Name
@@ -205,7 +221,7 @@ func (a *fsApp) openAgentDialog() {
 		}
 		items = append(items, selectItem{
 			Label: label,
-			Desc:  agentDialogDesc(rc, a.lang),
+			Desc:  agentDialogDesc(rc, list, a.lang),
 			Value: "agent:" + rc.Name,
 		})
 	}
@@ -233,6 +249,7 @@ func (a *fsApp) openAgentSettingsList() {
 		a.addBlock(block{kind: blockError, text: a.tr("tui.agent.none")})
 		return
 	}
+	list := a.providerList()
 	items := make([]selectItem, 0, len(a.rt.Roles.Order)+1)
 	for _, name := range a.rt.Roles.Order {
 		rc := a.rt.Roles.Role(name)
@@ -241,7 +258,7 @@ func (a *fsApp) openAgentSettingsList() {
 		}
 		items = append(items, selectItem{
 			Label: rc.Name,
-			Desc:  agentSettingsRowDesc(rc, a.lang),
+			Desc:  agentSettingsRowDesc(rc, list, a.lang),
 			Value: "agent:" + rc.Name,
 		})
 	}
@@ -443,7 +460,7 @@ func (a *fsApp) saveAgentModel(agentName, modelSpec, effort string) {
 	if modelSpec == "" {
 		a.manageStatusOK(a.tr("tui.agent.reset", agentName))
 	} else {
-		summary := agentModelEffortText(a.rt.Roles.Role(agentName), a.lang)
+		summary := agentModelEffortText(a.rt.Roles.Role(agentName), agentProviderList(a.rt), a.lang)
 		a.manageStatusOK(a.tr("tui.agent.saved", agentName, summary))
 	}
 	a.openAgentActions(agentName)

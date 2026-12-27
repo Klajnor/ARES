@@ -17,6 +17,7 @@ import (
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/llm"
+	"ares/internal/providers"
 	"ares/internal/roles"
 	"ares/internal/security"
 	"ares/internal/setup"
@@ -617,7 +618,7 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 			modelParts = append(modelParts, fmt.Sprintf("%s=%s", name, rt.Roles.Role(name).Model))
 		}
 		fmt.Printf(t("cli.banner")+"\n",
-			displayID, displayTitle, session.Role, bannerRole.Provider, bannerRole.Model, rt.Workspace, strings.Join(modelParts, ", "),
+			displayID, displayTitle, session.Role, cliProviderRef(rt, bannerRole.Provider, bannerRole.BaseURL), bannerRole.Model, rt.Workspace, strings.Join(modelParts, ", "),
 		)
 	}
 
@@ -644,6 +645,18 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 }
 func isTerminal(f *os.File) bool {
 	return term.IsTerminal(f)
+}
+
+// cliProviderRef — идентификатор провайдера для баннера: id пресета по (api, baseURL)
+// из models.json/пресетов, иначе сам api. Ошибка загрузки models.json → пресеты.
+func cliProviderRef(rt *app.Runtime, api, baseURL string) string {
+	list := providers.Presets()
+	if rt != nil {
+		if loaded, err := providers.Load(rt.SettingsDir); err == nil {
+			list = loaded
+		}
+	}
+	return providers.Ref(list, api, baseURL)
 }
 
 func defaultModelForProvider(provider string) string {

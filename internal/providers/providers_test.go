@@ -182,3 +182,110 @@ func TestDefaultsMatchARESDefaults(t *testing.T) {
 		t.Errorf("Anthropic DefaultModel = %q, roles.DefaultAnthropicModel = %q", ap.DefaultModel, roles.DefaultAnthropicModel)
 	}
 }
+
+// TestPresetContextWindows: окна контекста моделей встроенных пресетов.
+func TestPresetContextWindows(t *testing.T) {
+	want := map[string]map[string]int{
+		"deepseek":   {"deepseek-flash": 1000000, "deepseek-chat": 0, "deepseek-reasoner": 0},
+		"openai":     {"gpt-4o-mini": 128000, "gpt-4o": 128000, "gpt-4.1-mini": 1047576, "gpt-4.1": 1047576, "o4-mini": 200000, "o3": 200000},
+		"anthropic":  {"claude-sonnet-4-5": 200000, "claude-haiku-4-5": 200000, "claude-opus-4-1": 200000},
+		"openrouter": {"openai/gpt-4o-mini": 128000, "anthropic/claude-sonnet-4.5": 200000, "deepseek/deepseek-chat": 128000, "google/gemini-2.5-flash": 1048576},
+		"google":     {"gemini-2.5-flash": 1048576, "gemini-2.5-pro": 1048576, "gemini-2.5-flash-lite": 1048576},
+		"groq":       {"llama-3.3-70b-versatile": 131072, "llama-3.1-8b-instant": 131072, "deepseek-r1-distill-llama-70b": 131072},
+	}
+	for id, models := range want {
+		p, ok := providers.Find(id)
+		if !ok {
+			t.Fatalf("Find(%q) = false", id)
+		}
+		got := map[string]int{}
+		for _, m := range p.Models {
+			got[m.ID] = m.Context
+		}
+		for mid, window := range models {
+			if got[mid] != window {
+				t.Errorf("%s/%s Context = %d, want %d", id, mid, got[mid], window)
+			}
+		}
+	}
+	for _, id := range []string{"mistral", "xai", "opencode-go", "ollama", "lmstudio"} {
+		p, ok := providers.Find(id)
+		if !ok {
+			t.Fatalf("Find(%q) = false", id)
+		}
+		for _, m := range p.Models {
+			if m.Context != 0 {
+				t.Errorf("%s/%s Context = %d, want 0", id, m.ID, m.Context)
+			}
+		}
+	}
+	if p, _ := providers.Find("custom"); len(p.Models) != 0 {
+		t.Errorf("custom не должен иметь моделей: %+v", p.Models)
+	}
+}
+
+// TestModelContextWindow: поиск окна контекста в справочнике (пресеты + models.json).
+func TestModelContextWindow(t *testing.T) {
+	list := providers.Presets()
+	cases := []struct {
+		api, base, model string
+		want             int
+		ok               bool
+	}{
+		{"openai", "https://api.deepseek.com", "deepseek-flash", 1000000, true},
+		{"openai", "https://api.deepseek.com/", "DeepSeek-Flash", 1000000, true},
+		{"openai", "https://api.deepseek.com", "deepseek-chat", 0, false},
+		{"openai", "https://api.openai.com/v1", "gpt-4o-mini", 128000, true},
+		{"openai", "https://api.openai.com/v1", "gpt-4.1", 1047576, true},
+		{"anthropic", "https://api.anthropic.com", "claude-sonnet-4-5", 200000, true},
+		{"openai", "https://api.deepseek.com", "gpt-4o-mini", 0, false},
+		{"openai", "https://api.openai.com/v1", "unknown-model", 0, false},
+		{"openai", "https://api.openai.com/v1", "", 0, false},
+		{"openai", "https://unknown.example/v1", "deepseek-flash", 0, false},
+		{"openai", "", "deepseek-flash", 0, false},
+	}
+	for _, tc := range cases {
+		w, ok := providers.ModelContextWindow(list, tc.api, tc.base, tc.model)
+		if w != tc.want || ok != tc.ok {
+			t.Errorf("ModelContextWindow(%q, %q, %q) = (%d,%v), want (%d,%v)", tc.api, tc.base, tc.model, w, ok, tc.want, tc.ok)
+		}
+	}
+	// OpenRouter: id модели содержит префикс провайдера — совпадение и по последнему сегменту.
+	for _, model := range []string{"anthropic/claude-sonnet-4.5", "claude-sonnet-4.5"} {
+		if w, ok := providers.ModelContextWindow(list, "openai", "https://openrouter.ai/api/v1", model); !ok || w != 200000 {
+			t.Errorf("openrouter %q = (%d,%v), want (200000,true)", model, w, ok)
+		}
+	}
+	// custom и произвольный endpoint не матчатся.
+	if w, ok := providers.ModelContextWindow(list, "openai", "https://custom.example/v1", "deepseek-flash"); ok || w != 0 {
+		t.Errorf("custom endpoint = (%d,%v), want (0,false)", w, ok)
+	}
+	// Неоднозначность (разные окна у совпавших моделей) → (0, false).
+	amb := []providers.Provider{{
+		ID: "acme", API: "openai", BaseURL: "https://acme.example/v1",
+		Models: []providers.ModelInfo{{ID: "m1", Context: 1000}, {ID: "m1", Context: 2000}},
+	}}
+	if w, ok := providers.ModelContextWindow(amb, "openai", "https://acme.example/v1", "m1"); ok || w != 0 {
+		t.Errorf("неоднозначная модель = (%d,%v), want (0,false)", w, ok)
+	}
+}
+
+// TestRef: идентификатор провайдера для строк «провайдер/модель».
+func TestRef(t *testing.T) {
+	list := providers.Presets()
+	cases := []struct{ api, base, want string }{
+		{"openai", "https://api.deepseek.com", "deepseek"},
+		{"openai", "https://api.deepseek.com/", "deepseek"},
+		{"openai", "https://api.openai.com/v1", "openai"},
+		{"anthropic", "https://api.anthropic.com", "anthropic"},
+		{"openai", "https://openrouter.ai/api/v1", "openrouter"},
+		{"openai", "https://unknown.example/v1", "openai"},
+		{"anthropic", "https://unknown.example/v1", "anthropic"},
+		{"openai", "", "openai"},
+	}
+	for _, tc := range cases {
+		if got := providers.Ref(list, tc.api, tc.base); got != tc.want {
+			t.Errorf("Ref(%q, %q) = %q, want %q", tc.api, tc.base, got, tc.want)
+		}
+	}
+}

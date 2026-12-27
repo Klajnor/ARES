@@ -13,6 +13,7 @@ import (
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/knowledge"
+	"ares/internal/providers"
 	"ares/internal/storage"
 	"ares/internal/term"
 )
@@ -752,8 +753,14 @@ func FormatNoteDetails(note knowledge.Note) string {
 }
 
 // FormatSessionDetails — сведения о сессии для /session: id, заголовок, роль,
-// проект, задача, workspaces, число сообщений и сводка usage.
-func FormatSessionDetails(store *storage.Store, s storage.Session, lang string) string {
+// проект, задача, workspaces, число сообщений и сводка usage. В строке модели сессии
+// показывается провайдер (id пресета по api/baseURL), а не API-тип: список провайдеров
+// можно передать (provs), иначе берутся встроенные пресеты.
+func FormatSessionDetails(store *storage.Store, s storage.Session, lang string, provs ...[]providers.Provider) string {
+	list := providers.Presets()
+	if len(provs) > 0 && len(provs[0]) > 0 {
+		list = provs[0]
+	}
 	none := i18n.T(lang, "tui.field.none")
 	project := cleanSingleLine(strings.Join(sessionLinkedProjects(s), ", "))
 	if project == "" {
@@ -810,7 +817,7 @@ func FormatSessionDetails(store *storage.Store, s storage.Session, lang string) 
 	if store != nil {
 		if ss, err := store.ActiveSessionSettings(s.ID); err == nil {
 			if ss.HasModel {
-				modelText := ss.Provider + "/" + ss.Model
+				modelText := providerRef(list, ss.Provider, ss.BaseURL) + "/" + ss.Model
 				if base := displayURL(ss.BaseURL); base != "" {
 					modelText += " · " + base
 				}

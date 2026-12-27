@@ -289,7 +289,7 @@ func TestSessionInfoShowsSessionSettings(t *testing.T) {
 	a.runCommand(Command{Name: "thinking", Arg: "high"})
 	content = openSessionInfo()
 	for _, want := range []string{
-		"session model: openai/deepseek-chat · https://api.deepseek.com",
+		"session model: deepseek/deepseek-chat · https://api.deepseek.com",
 		"session thinking: high",
 	} {
 		if !strings.Contains(content, want) {
@@ -465,7 +465,7 @@ func TestLineModeSessionEntries(t *testing.T) {
 		"thinking: high",
 		"thinking: xhigh",
 		"session: Line Title",
-		"session model: openai/my-line-model · https://api.deepseek.com",
+		"session model: deepseek/my-line-model · https://api.deepseek.com",
 		"session thinking: (unset)",
 	} {
 		if !strings.Contains(text, want) {

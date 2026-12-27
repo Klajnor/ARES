@@ -1756,11 +1756,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   and passes the overridden provider/model/reasoning effort into `RunAgent` (usage records and events
   reflect the session override). Effective context window priority: `AgentSystemOptions.ContextWindowLookup`
   (app wires `Runtime.contextWindowLookup` → `llm.DetectModelContextWindow` with a 2 s timeout) supplies the
-  provider model window and overrides any explicit value; else `Config.ContextWindow` (explicit
-  `ARES_CONTEXT_WINDOW`, 128000 default). Lookup is skipped when `Config.ModelContextDetect` is false
-  (`ARES_MODEL_CONTEXT_DETECT=0`/`false`/`off`/`no`), `LLMFactory` is set or the run is `Ephemeral`.
+  provider model window and overrides everything; else `AgentSystemOptions.ContextWindowFallback` (app wires
+  `Runtime.contextWindowFallback`: explicit `ARES_CONTEXT_WINDOW`, else the model window from the catalog —
+  `providers.ModelContextWindow` over built-in presets + `models.json` `ModelInfo.Context`, no network); else
+  `Config.ContextWindow` (explicit `ARES_CONTEXT_WINDOW`, 128000 default). Lookup is skipped when
+  `Config.ModelContextDetect` is false (`ARES_MODEL_CONTEXT_DETECT=0`/`false`/`off`/`no`; the fallback still
+  applies), `LLMFactory` is set or the run is `Ephemeral`.
   `Runtime.ContextWindowFor(role, sessionID)` is cache-only: when `ModelContextDetect` is on,
-  `llm.CachedModelContextWindow` on `EffectiveRoleConfig` wins; else `Config.ContextWindow` (128000 default);
+  `llm.CachedModelContextWindow` on `EffectiveRoleConfig` wins; else `contextWindowFallback` (explicit
+  `ARES_CONTEXT_WINDOW` > catalog window); else 128000;
   used by the TUI context line. All `s.onEvent` calls
   (Run emit, delegate `subagent_start`/`subagent_end`, child runs) go through the shared `eventMu` mutex
   (`emitEvent`), so the caller's `OnEvent` is serialized across runs; `AgentSystemOptions.

@@ -5,6 +5,65 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-27 — Окно контекста из справочника моделей и провайдер в строках «провайдер/модель»
+## 2026-12-27 — Model context window from the model catalog and provider names in "provider/model" strings
+
+### Русский
+- **Окно контекста из справочника моделей**: у моделей пресетов появилось поле `ModelInfo.Context`
+  (`deepseek-flash` — 1 000 000; `openai`/`anthropic`/`openrouter`/`google`/`groq` — по таблице
+  документации; `mistral`, `xai`, `opencode-go`, `ollama`, `lmstudio`, `custom` — неизвестно). В
+  `models.json` у модели поддержано необязательное окно контекста — первый непустой ключ из `context`,
+  `contextWindow`, `context_window`, `contextLength`, `context_length` (JSON-число или числовая строка,
+  целое `0…1<<40`; отрицательное/нечисловое/слишком большое — ошибка загрузки
+  `providers: provider %q model %q: invalid context`). Новая `providers.ModelContextWindow(list, api,
+  baseURL, model)` (без сети; провайдер — через `MatchIn`, модель — точное id → без учёта регистра → по
+  последнему сегменту после `/`; неоднозначность → `(0, false)`). Цепочка приоритетов окна: список
+  моделей провайдера (`GET <base>/models`, кэш) > явный `ARES_CONTEXT_WINDOW` > окно модели из
+  справочника (встроенные пресеты + `models.json`) > 128000 — в `ContextWindowFor`
+  (`Runtime.PresetContextWindow`/`contextWindowFallback`) и в `AgentSystem` (новый колбэк
+  `AgentSystemOptions.ContextWindowFallback`); при `ARES_MODEL_CONTEXT_DETECT=0` провайдер не
+  опрашивается, но справочник работает. Так `deepseek-flash` с DeepSeek API получает 1 000 000 вместо
+  128 000.
+- **Провайдер вместо API-типа в строках «провайдер/модель»**: новая `providers.Ref(list, api, baseURL)` —
+  id пресета (или провайдера из `models.json`) по паре api/base URL, иначе сам api. Показывают провайдера:
+  шапка полноэкранного TUI (результат кэшируется в `fsApp` по `api|baseURL`, `models.json` не читается на
+  каждый кадр), диалог агента (`Shift+Tab`/`/agent`), список настроек агентов, `/agent list`, строка
+  «модель сессии» в `/session` (`FormatSessionDetails(..., provs ...[]providers.Provider)`) и баннер CLI —
+  `deepseek/deepseek-flash` вместо `openai/deepseek-flash`.
+- **Docs/тесты**: `AGENTS.md`, `docs/{ru,en}/config.md`, `docs/{ru,en}/tui.md`, `.env.example`; тесты
+  `internal/providers/{providers_test.go,load_test.go}`, `internal/app/app_test.go`,
+  `internal/agent/context_window_test.go`, `internal/interfaces/tui/providers_ref_test.go`,
+  `internal/interfaces/tui/session_settings_test.go` (ожидания строки модели сессии обновлены).
+
+### English
+- **Context window from the model catalog**: preset models now carry `ModelInfo.Context` (`deepseek-flash` —
+  1,000,000; `openai`/`anthropic`/`openrouter`/`google`/`groq` as documented; `mistral`, `xai`,
+  `opencode-go`, `ollama`, `lmstudio`, `custom` — unknown). In `models.json` a model accepts an optional
+  context window — the first non-empty key of `context`, `contextWindow`, `context_window`,
+  `contextLength`, `context_length` (JSON number or numeric string, an integer `0…1<<40`; a negative,
+  non-numeric or too large value is a load error `providers: provider %q model %q: invalid context`). New
+  `providers.ModelContextWindow(list, api, baseURL, model)` (no network; provider via `MatchIn`, model by
+  exact id → case-insensitive → last segment after `/`; ambiguity → `(0, false)`). Window priority chain:
+  provider model list (`GET <base>/models`, cached) > explicit `ARES_CONTEXT_WINDOW` > model window from the
+  catalog (built-in presets + `models.json`) > 128000 — in `ContextWindowFor`
+  (`Runtime.PresetContextWindow`/`contextWindowFallback`) and in `AgentSystem` (new
+  `AgentSystemOptions.ContextWindowFallback` callback); with `ARES_MODEL_CONTEXT_DETECT=0` the provider is
+  not polled, but the catalog still applies. So `deepseek-flash` on the DeepSeek API gets 1,000,000 instead
+  of 128,000.
+- **Provider instead of the API type in "provider/model" strings**: new `providers.Ref(list, api, baseURL)` —
+  the preset id (or a `models.json` provider id) resolved by the api/base URL pair, else the api itself. The
+  provider is now shown in the fullscreen TUI header (cached in `fsApp` per `api|baseURL`, so `models.json`
+  is not read on every frame), the agent dialog (`Shift+Tab`/`/agent`), the agent settings list,
+  `/agent list`, the "session model" line in `/session` (`FormatSessionDetails(..., provs
+  ...[]providers.Provider)`) and the CLI banner — `deepseek/deepseek-flash` instead of
+  `openai/deepseek-flash`.
+- **Docs/tests**: `AGENTS.md`, `docs/ru/config.md`, `docs/en/config.md`, `docs/ru/tui.md`, `docs/en/tui.md`,
+  `.env.example`; tests `internal/providers/providers_test.go`, `internal/providers/load_test.go`,
+  `internal/app/app_test.go`, `internal/agent/context_window_test.go`,
+  `internal/interfaces/tui/providers_ref_test.go`,
+  `internal/interfaces/tui/session_settings_test.go` (session model line expectations updated).
+---
+
 ## 2026-12-27 — Окно контекста модели из списка моделей провайдера
 ## 2026-12-27 — Model context window from the provider model list
 

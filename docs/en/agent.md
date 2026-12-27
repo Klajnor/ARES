@@ -326,7 +326,8 @@ no rows and ignored afterwards; `agents.json`/`roles.json` remain files, `data`/
 non-negative int via `nonNegativeInt`, invalid/negative → 2),
 `ARES_CONTEXT_WINDOW` (explicit model context window, default 128000; priority: provider model list
 `GET <base>/models` window — `context_length`/`context_window`/`max_input_tokens`/… fields — > explicit
-value > 128000; `ARES_MODEL_CONTEXT_DETECT=0`/`false`/`off`/`no` disables detection), `ARES_COMPACT_RESERVE` (tokens reserved
+value > model catalog window (preset `ModelInfo.Context`/`models.json` model `context`) > 128000;
+`ARES_MODEL_CONTEXT_DETECT=0`/`false`/`off`/`no` disables provider detection only), `ARES_COMPACT_RESERVE` (tokens reserved
 before auto-compaction, default 16384), `ARES_COMPACT_KEEP_TOKENS` (recent history kept on compaction,
 default 20000; all three positive ints via `positiveInt`, invalid → default),
 `ARES_LANG` (`en` default | `ru`),

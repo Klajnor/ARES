@@ -606,3 +606,96 @@ func TestContextWindowForPriority(t *testing.T) {
 		t.Errorf("detect off + explicit: (%d,%v), want (64000,true)", w, ok)
 	}
 }
+
+// TestContextWindowForPresets: окно контекста из справочника моделей (встроенные пресеты +
+// models.json), когда провайдер его не сообщает; явный ARES_CONTEXT_WINDOW и закэшированный
+// детект важнее справочника; при ARES_MODEL_CONTEXT_DETECT=0 детект игнорируется, справочник работает.
+func TestContextWindowForPresets(t *testing.T) {
+	llm.ResetModelContextCache()
+	t.Cleanup(llm.ResetModelContextCache)
+
+	newRT := func(t *testing.T, extra map[string]string, modelsJSON string) *Runtime {
+		t.Helper()
+		settingsDir := t.TempDir()
+		if modelsJSON != "" {
+			if err := os.WriteFile(filepath.Join(settingsDir, "models.json"), []byte(modelsJSON), 0o600); err != nil {
+				t.Fatalf("write models.json: %v", err)
+			}
+		}
+		env := map[string]string{
+			"ARES_LANG":     "en",
+			"ARES_DATA_DIR": filepath.Join(t.TempDir(), "data"),
+			"ARES_PROVIDER": "openai",
+			"ARES_BASE_URL": "https://api.deepseek.com",
+			"ARES_MODEL":    "deepseek-flash",
+		}
+		for k, v := range extra {
+			env[k] = v
+		}
+		rt, err := New(Options{RootDir: t.TempDir(), Workspace: t.TempDir(), SettingsDir: settingsDir, Env: env})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		return rt
+	}
+
+	rt := newRT(t, nil, "")
+	if want, ok := rt.PresetContextWindow("openai", "https://api.deepseek.com", "deepseek-flash"); !ok || want != 1000000 {
+		t.Errorf("PresetContextWindow(deepseek-flash) = (%d,%v), want (1000000,true)", want, ok)
+	}
+	if w, ok := rt.ContextWindowFor(rt.Primary, ""); !ok || w != 1000000 {
+		t.Errorf("пресет deepseek-flash: (%d,%v), want (1000000,true)", w, ok)
+	}
+
+	// Явный ARES_CONTEXT_WINDOW важнее справочника моделей.
+	rtExplicit := newRT(t, map[string]string{"ARES_CONTEXT_WINDOW": "64000"}, "")
+	if w, ok := rtExplicit.ContextWindowFor(rtExplicit.Primary, ""); !ok || w != 64000 {
+		t.Errorf("явный ARES_CONTEXT_WINDOW: (%d,%v), want (64000,true)", w, ok)
+	}
+
+	// ARES_MODEL_CONTEXT_DETECT=0: провайдера не опрашиваем, но справочник работает.
+	rtOff := newRT(t, map[string]string{"ARES_MODEL_CONTEXT_DETECT": "0"}, "")
+	if w, ok := rtOff.ContextWindowFor(rtOff.Primary, ""); !ok || w != 1000000 {
+		t.Errorf("detect off + пресет: (%d,%v), want (1000000,true)", w, ok)
+	}
+
+	// models.json: окно модели кастомного провайдера учитывается.
+	rtCustom := newRT(t, map[string]string{
+		"ARES_BASE_URL": "https://acme.example/v1",
+		"ARES_MODEL":    "a1",
+	}, `{"providers": {"acme": {"baseUrl": "https://acme.example/v1", "models": [{"id": "a1", "context": 777000}]}}}`)
+	if w, ok := rtCustom.ContextWindowFor(rtCustom.Primary, ""); !ok || w != 777000 {
+		t.Errorf("models.json context: (%d,%v), want (777000,true)", w, ok)
+	}
+
+	// Закэшированный детект провайдера важнее и явного ARES_CONTEXT_WINDOW, и справочника.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"x-model","context_length":2000000}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	modelsJSON := `{"providers": {"acme": {"baseUrl": "` + srv.URL + `", "models": [{"id": "x-model", "context": 500000}]}}}`
+	rtDetect := newRT(t, map[string]string{
+		"ARES_CONTEXT_WINDOW": "64000",
+		"ARES_BASE_URL":       srv.URL,
+		"ARES_MODEL":          "x-model",
+	}, modelsJSON)
+	if w, ok := rtDetect.ContextWindowFor(rtDetect.Primary, ""); !ok || w != 64000 {
+		t.Errorf("без кэша детекта: (%d,%v), want (64000,true)", w, ok)
+	}
+	llm.ResetModelContextCache()
+	if w, ok := llm.DetectModelContextWindow(context.Background(), srv.Client(), "openai", srv.URL, "", "x-model", 2*time.Second); !ok || w != 2000000 {
+		t.Fatalf("DetectModelContextWindow = (%d,%v), want (2000000,true)", w, ok)
+	}
+	if w, ok := rtDetect.ContextWindowFor(rtDetect.Primary, ""); !ok || w != 2000000 {
+		t.Errorf("кэш детекта важнее явного и справочника: (%d,%v), want (2000000,true)", w, ok)
+	}
+	rtDetectOff := newRT(t, map[string]string{
+		"ARES_CONTEXT_WINDOW":       "64000",
+		"ARES_MODEL_CONTEXT_DETECT": "0",
+		"ARES_BASE_URL":             srv.URL,
+		"ARES_MODEL":                "x-model",
+	}, modelsJSON)
+	if w, ok := rtDetectOff.ContextWindowFor(rtDetectOff.Primary, ""); !ok || w != 64000 {
+		t.Errorf("detect off + явный: (%d,%v), want (64000,true)", w, ok)
+	}
+}

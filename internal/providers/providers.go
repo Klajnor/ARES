@@ -9,13 +9,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 // ModelInfo — модель пресета с короткой пометкой для пикера.
 type ModelInfo struct {
-	ID   string
-	Desc string // короткая пометка (например, "reasoning", "fast")
+	ID      string
+	Desc    string // короткая пометка (например, "reasoning", "fast")
+	Context int    // окно контекста модели в токенах; 0 — неизвестно
 }
 
 // Provider — пресет LLM-провайдера.
@@ -40,7 +42,7 @@ var presets = []Provider{
 		BaseURL:      "https://api.deepseek.com",
 		DefaultModel: "deepseek-flash",
 		Models: []ModelInfo{
-			{ID: "deepseek-flash"},
+			{ID: "deepseek-flash", Context: 1000000},
 			{ID: "deepseek-chat"},
 			{ID: "deepseek-reasoner"},
 		},
@@ -54,12 +56,12 @@ var presets = []Provider{
 		BaseURL:      "https://api.openai.com/v1",
 		DefaultModel: "gpt-4o-mini",
 		Models: []ModelInfo{
-			{ID: "gpt-4o-mini", Desc: "fast"},
-			{ID: "gpt-4o"},
-			{ID: "gpt-4.1-mini"},
-			{ID: "gpt-4.1"},
-			{ID: "o4-mini", Desc: "reasoning"},
-			{ID: "o3", Desc: "reasoning"},
+			{ID: "gpt-4o-mini", Desc: "fast", Context: 128000},
+			{ID: "gpt-4o", Context: 128000},
+			{ID: "gpt-4.1-mini", Context: 1047576},
+			{ID: "gpt-4.1", Context: 1047576},
+			{ID: "o4-mini", Desc: "reasoning", Context: 200000},
+			{ID: "o3", Desc: "reasoning", Context: 200000},
 		},
 		NeedsKey: true,
 		KeyHint:  "https://platform.openai.com/api-keys",
@@ -71,9 +73,9 @@ var presets = []Provider{
 		BaseURL:      "https://api.anthropic.com",
 		DefaultModel: "claude-sonnet-4-5",
 		Models: []ModelInfo{
-			{ID: "claude-sonnet-4-5"},
-			{ID: "claude-haiku-4-5"},
-			{ID: "claude-opus-4-1"},
+			{ID: "claude-sonnet-4-5", Context: 200000},
+			{ID: "claude-haiku-4-5", Context: 200000},
+			{ID: "claude-opus-4-1", Context: 200000},
 		},
 		NeedsKey: true,
 		KeyHint:  "https://console.anthropic.com/settings/keys",
@@ -85,10 +87,10 @@ var presets = []Provider{
 		BaseURL:      "https://openrouter.ai/api/v1",
 		DefaultModel: "openai/gpt-4o-mini",
 		Models: []ModelInfo{
-			{ID: "openai/gpt-4o-mini"},
-			{ID: "anthropic/claude-sonnet-4.5"},
-			{ID: "deepseek/deepseek-chat"},
-			{ID: "google/gemini-2.5-flash"},
+			{ID: "openai/gpt-4o-mini", Context: 128000},
+			{ID: "anthropic/claude-sonnet-4.5", Context: 200000},
+			{ID: "deepseek/deepseek-chat", Context: 128000},
+			{ID: "google/gemini-2.5-flash", Context: 1048576},
 		},
 		NeedsKey: true,
 		KeyHint:  "https://openrouter.ai/keys",
@@ -100,9 +102,9 @@ var presets = []Provider{
 		BaseURL:      "https://generativelanguage.googleapis.com/v1beta/openai",
 		DefaultModel: "gemini-2.5-flash",
 		Models: []ModelInfo{
-			{ID: "gemini-2.5-flash"},
-			{ID: "gemini-2.5-pro", Desc: "smart"},
-			{ID: "gemini-2.5-flash-lite", Desc: "fast"},
+			{ID: "gemini-2.5-flash", Context: 1048576},
+			{ID: "gemini-2.5-pro", Desc: "smart", Context: 1048576},
+			{ID: "gemini-2.5-flash-lite", Desc: "fast", Context: 1048576},
 		},
 		NeedsKey: true,
 		KeyHint:  "https://aistudio.google.com/apikey",
@@ -114,9 +116,9 @@ var presets = []Provider{
 		BaseURL:      "https://api.groq.com/openai/v1",
 		DefaultModel: "llama-3.3-70b-versatile",
 		Models: []ModelInfo{
-			{ID: "llama-3.3-70b-versatile"},
-			{ID: "llama-3.1-8b-instant", Desc: "fast"},
-			{ID: "deepseek-r1-distill-llama-70b", Desc: "reasoning"},
+			{ID: "llama-3.3-70b-versatile", Context: 131072},
+			{ID: "llama-3.1-8b-instant", Desc: "fast", Context: 131072},
+			{ID: "deepseek-r1-distill-llama-70b", Desc: "reasoning", Context: 131072},
 		},
 		NeedsKey: true,
 		KeyHint:  "https://console.groq.com/keys",
@@ -261,6 +263,78 @@ func MatchIn(list []Provider, api, baseURL string) (Provider, bool) {
 	return Provider{}, false
 }
 
+// Ref — идентификатор провайдера для строк «провайдер/модель»: id совпавшего пресета
+// (deepseek, openai, …) по (api, baseURL), иначе сам api как есть.
+func Ref(list []Provider, api, baseURL string) string {
+	if p, ok := MatchIn(list, api, baseURL); ok {
+		return p.ID
+	}
+	return api
+}
+
+// ModelContextWindow ищет окно контекста модели в списке провайдеров
+// (встроенные пресеты + models.json): провайдер — через MatchIn(api, baseURL),
+// модель — по id: точное совпадение → без учёта регистра → по последнему
+// сегменту после "/" (в обе стороны). Неизвестно/не найдено → (0, false).
+func ModelContextWindow(list []Provider, api, baseURL, model string) (int, bool) {
+	p, ok := MatchIn(list, api, baseURL)
+	if !ok {
+		return 0, false
+	}
+	return modelContextWindowIn(p.Models, model)
+}
+
+// lastPathSegment — часть строки после последнего '/'.
+func lastPathSegment(s string) string {
+	if i := strings.LastIndex(s, "/"); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
+// modelContextWindowIn ищет окно контекста модели в списке моделей провайдера:
+// уровни — точное id, без учёта регистра, по последнему сегменту после "/" (в обе стороны);
+// модели с неизвестным окном (Context <= 0) пропускаются. Разные окна у нескольких
+// совпавших моделей → (0, false).
+func modelContextWindowIn(models []ModelInfo, model string) (int, bool) {
+	model = strings.TrimSpace(model)
+	if model == "" || len(models) == 0 {
+		return 0, false
+	}
+	lastModel := lastPathSegment(model)
+	tiers := []func(id string) bool{
+		func(id string) bool { return id == model },
+		func(id string) bool { return strings.EqualFold(id, model) },
+		func(id string) bool {
+			if id == "" {
+				return false
+			}
+			return strings.EqualFold(lastPathSegment(id), model) || strings.EqualFold(id, lastModel)
+		},
+	}
+	for _, match := range tiers {
+		window := 0
+		ambiguous := false
+		for _, m := range models {
+			if m.Context <= 0 || !match(m.ID) {
+				continue
+			}
+			if window == 0 {
+				window = m.Context
+			} else if window != m.Context {
+				ambiguous = true
+			}
+		}
+		if ambiguous {
+			return 0, false
+		}
+		if window > 0 {
+			return window, true
+		}
+	}
+	return 0, false
+}
+
 // matchWild сопоставляет строку с шаблоном без учёта регистра ('*' — любая последовательность рун,
 // включая '/', '?' — одна руна). Строки уже приведены к нижнему регистру.
 func matchWild(pattern, s string) bool {
@@ -361,6 +435,57 @@ type providerFile struct {
 type modelFile struct {
 	ID   string `json:"id"`
 	Desc string `json:"desc"`
+	// Окно контекста модели — первый непустой из ключей (см. modelFileContext).
+	Context          json.RawMessage `json:"context"`
+	ContextWindow    json.RawMessage `json:"contextWindow"`
+	ContextWindowAlt json.RawMessage `json:"context_window"`
+	ContextLength    json.RawMessage `json:"contextLength"`
+	ContextLengthAlt json.RawMessage `json:"context_length"`
+}
+
+// modelContextMax — верхняя граница окна контекста в models.json (защита от абсурда).
+const modelContextMax = 1 << 40
+
+var errInvalidModelContext = errors.New("invalid context")
+
+// modelFileContext разбирает окно контекста модели из models.json: берётся первый непустой
+// ключ из context/contextWindow/context_window/contextLength/context_length (JSON-число или
+// числовая строка). Нет/пусто → 0; отрицательное, нечисловое или больше 1<<40 → ошибка.
+func modelFileContext(m modelFile) (int, error) {
+	for _, raw := range []json.RawMessage{m.Context, m.ContextWindow, m.ContextWindowAlt, m.ContextLength, m.ContextLengthAlt} {
+		n, ok, err := parseModelContextValue(raw)
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			return n, nil
+		}
+	}
+	return 0, nil
+}
+
+// parseModelContextValue разбирает одно значение окна контекста: пусто/null/"" → (0, false),
+// целое >= 0 → (n, true), отрицательное/нечисловое/слишком большое → ошибка.
+func parseModelContextValue(raw json.RawMessage) (int, bool, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return 0, false, nil
+	}
+	if strings.HasPrefix(trimmed, `"`) {
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return 0, false, errInvalidModelContext
+		}
+		trimmed = strings.TrimSpace(s)
+		if trimmed == "" {
+			return 0, false, nil
+		}
+	}
+	n, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || n < 0 || n > modelContextMax {
+		return 0, false, errInvalidModelContext
+	}
+	return int(n), true, nil
 }
 
 func isEnvNameStart(c byte) bool {
@@ -455,7 +580,11 @@ func Load(settingsDir string) ([]Provider, error) {
 			if mid == "" {
 				continue
 			}
-			models = append(models, ModelInfo{ID: mid, Desc: strings.TrimSpace(m.Desc)})
+			contextWindow, cerr := modelFileContext(m)
+			if cerr != nil {
+				return nil, fmt.Errorf("providers: provider %q model %q: invalid context", id, mid)
+			}
+			models = append(models, ModelInfo{ID: mid, Desc: strings.TrimSpace(m.Desc), Context: contextWindow})
 		}
 		idx := -1
 		for i := range list {
