@@ -37,6 +37,7 @@ func TestWebFetchSuccessAndRedact(t *testing.T) {
 }
 
 func TestWebFetchTruncation(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(strings.Repeat("я", 100)))
 	}))
@@ -69,6 +70,7 @@ func TestWebFetchTruncation(t *testing.T) {
 }
 
 func TestWebFetchValidationAndErrors(t *testing.T) {
+	t.Parallel()
 	tool := WebFetchTool()
 	for _, bad := range []string{"", "file:///etc/passwd", "ftp://example.com/x", "javascript:alert(1)", "not a url"} {
 		if _, err := tool.Execute(context.Background(), map[string]any{"url": bad}, tools.ToolContext{}); err == nil {
@@ -104,6 +106,7 @@ func TestWebFetchValidationAndErrors(t *testing.T) {
 }
 
 func TestWebFetchRedirects(t *testing.T) {
+	t.Parallel()
 	final := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("final page"))
 	}))
@@ -147,6 +150,7 @@ func TestWebFetchRedirects(t *testing.T) {
 }
 
 func TestWebFetchMasksUserInfoInErrors(t *testing.T) {
+	t.Parallel()
 	tool := WebFetchTool()
 	// недопустимая схема с userinfo
 	_, err := tool.Execute(context.Background(), map[string]any{"url": "ftp://user:secretpass@host/x"}, tools.ToolContext{})
@@ -194,6 +198,7 @@ func TestWebFetchMasksUserInfoInErrors(t *testing.T) {
 }
 
 func TestWebFetchMasksQueryValuesInErrors(t *testing.T) {
+	t.Parallel()
 	tool := WebFetchTool()
 	// сетевая ошибка: значения query-параметров не должны попадать в текст ошибки
 	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))

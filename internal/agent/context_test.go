@@ -45,6 +45,7 @@ func writeAgents(t *testing.T, dir, content string) string {
 }
 
 func TestContextFilesSingleWorkspace(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := writeAgents(t, dir, "Правило проекта: не менять API.")
 	prompt := contextPrompt(t, "ru", []string{dir}, []string{"Интеграция X: делай Y"})
@@ -88,6 +89,7 @@ func TestContextFilesSingleWorkspace(t *testing.T) {
 }
 
 func TestContextFilesMultipleWorkspacesOrder(t *testing.T) {
+	t.Parallel()
 	dirA := t.TempDir()
 	dirB := t.TempDir()
 	pathA := writeAgents(t, dirA, "Правила A")
@@ -106,6 +108,7 @@ func TestContextFilesMultipleWorkspacesOrder(t *testing.T) {
 }
 
 func TestContextFilesSkipsInvalid(t *testing.T) {
+	t.Parallel()
 	t.Run("missing", func(t *testing.T) {
 		dir := t.TempDir()
 		prompt := contextPrompt(t, "ru", []string{dir}, nil)
@@ -146,6 +149,7 @@ func TestContextFilesSkipsInvalid(t *testing.T) {
 }
 
 func TestContextFilesTruncationAndTotalCap(t *testing.T) {
+	t.Parallel()
 	big := strings.Repeat("я", 20000) // 40000 байт > 32 KB
 	dir := t.TempDir()
 	path := writeAgents(t, dir, big)
@@ -234,6 +238,7 @@ func sumContextBlocks(prompt, headerPrefix string, paths []string) (found, total
 }
 
 func TestContextFilesTotalCapCountsHeaders(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	dirs := make([]string, 20)
 	paths := make([]string, 20)
@@ -276,6 +281,7 @@ func TestContextFilesTotalCapCountsHeaders(t *testing.T) {
 }
 
 func TestContextFilesSmallLaterFileAfterUnfitLarge(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	dirs := make([]string, 5)
 	paths := make([]string, 5)

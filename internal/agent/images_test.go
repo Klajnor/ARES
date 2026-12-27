@@ -14,6 +14,7 @@ import (
 const agentTestPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 func TestRunAgentImagesPropagated(t *testing.T) {
+	t.Parallel()
 	log := &[]recordedCall{}
 	fake := &fakeLLM{role: RoleWorker, scripts: []fakeStep{{Text: "вижу"}}, index: new(int), log: log}
 	img := llm.Image{MediaType: "image/png", Data: agentTestPNG}
@@ -52,6 +53,7 @@ func TestRunAgentImagesPropagated(t *testing.T) {
 }
 
 func TestRunAgentNoImagesKeepsMessageEmpty(t *testing.T) {
+	t.Parallel()
 	log := &[]recordedCall{}
 	fake := &fakeLLM{role: RoleWorker, scripts: []fakeStep{{Text: "ok"}}, index: new(int), log: log}
 	if _, err := RunAgent(context.Background(), RunAgentOptions{
@@ -89,6 +91,7 @@ func captureUserContent(t *testing.T) (*httptest.Server, *string) {
 }
 
 func TestRunImagesPropagatedAndPersisted(t *testing.T) {
+	t.Parallel()
 	srv, gotContent := captureUserContent(t)
 	sys, store := newHTTPAgentSystem(t, t.TempDir(), map[string]string{
 		"ARES_PROVIDER": "openai",
@@ -118,6 +121,7 @@ func TestRunImagesPropagatedAndPersisted(t *testing.T) {
 }
 
 func TestRunEphemeralImagesPropagated(t *testing.T) {
+	t.Parallel()
 	srv, gotContent := captureUserContent(t)
 	sys, store := newHTTPAgentSystem(t, t.TempDir(), map[string]string{
 		"ARES_PROVIDER": "openai",
@@ -142,6 +146,7 @@ func TestRunEphemeralImagesPropagated(t *testing.T) {
 }
 
 func TestRunNoImagesOpenAIPayloadContentString(t *testing.T) {
+	t.Parallel()
 	srv, gotContent := captureUserContent(t)
 	sys, _ := newHTTPAgentSystem(t, t.TempDir(), map[string]string{
 		"ARES_PROVIDER": "openai",

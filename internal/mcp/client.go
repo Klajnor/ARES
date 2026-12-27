@@ -28,6 +28,9 @@ const (
 	closeGrace      = time.Second
 	killWait        = 5 * time.Second
 	maxStderrBytes  = 4096
+	// stderrWait — сколько readLoop ждёт выхода процесса после EOF stdout,
+	// чтобы stderr-копировщик cmd.Wait успел дописать буфер до формирования ошибки.
+	stderrWait = 2 * time.Second
 )
 
 var errTimeout = errors.New("timeout")
@@ -358,6 +361,12 @@ func (c *Client) readLoop(stdout *os.File) {
 		var msg rpcMessage
 		if err := dec.Decode(&msg); err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				// stdout закрылся раньше, чем cmd.Wait дождался копировщика stderr:
+				// ждём выход процесса, иначе stderr-маркер теряется в ошибке.
+				select {
+				case <-c.waitCh:
+				case <-time.After(stderrWait):
+				}
 				c.failAll(c.errf("connection closed%s", c.stderrDetail()))
 			} else {
 				c.failAll(c.errf("bad message from server: %v", err))

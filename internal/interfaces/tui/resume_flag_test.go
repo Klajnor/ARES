@@ -63,8 +63,10 @@ func TestFullscreenResumeFlagOpensPicker(t *testing.T) {
 	if n := llmFake.callCount(); n != 0 {
 		t.Fatalf("LLM вызовов после выбора сессии = %d, want 0", n)
 	}
+	mark := outputMark(tr)
 	feed(t, pw, "hello\r")
-	waitOutput(t, tr, "reply-1", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "reply-1", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 }
@@ -84,8 +86,10 @@ func TestFullscreenResumeFlagEscClosesPicker(t *testing.T) {
 	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
 	waitOutput(t, tr, older.ID, 3*time.Second)
 	feedEsc(t, pw)
+	mark := outputMark(tr)
 	feed(t, pw, "hello\r")
-	waitOutput(t, tr, "pong", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "pong", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 	if llmFake.calls != 1 {
@@ -104,8 +108,10 @@ func TestFullscreenResumeFlagNoSessions(t *testing.T) {
 	// Пустой список: в пикере только строка «＋ New session…».
 	waitOutput(t, tr, "New session", 3*time.Second)
 	feedEsc(t, pw)
+	mark := outputMark(tr)
 	feed(t, pw, "hello\r")
-	waitOutput(t, tr, "pong", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "pong", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 	if llmFake.calls != 1 {

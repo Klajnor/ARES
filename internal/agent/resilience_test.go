@@ -18,6 +18,7 @@ func (f llmStubFunc) Chat(ctx context.Context, messages []llm.Message, _ llm.Cha
 }
 
 func TestRunAgentUnlimitedStepsByDefault(t *testing.T) {
+	t.Parallel()
 	reg := tools.NewRegistry()
 	if err := reg.Register(tools.Tool{
 		Name:       "ping",
@@ -72,6 +73,7 @@ func TestRunAgentUnlimitedStepsByDefault(t *testing.T) {
 }
 
 func TestRunAgentMaxStepsStillStops(t *testing.T) {
+	t.Parallel()
 	reg := tools.NewRegistry()
 	if err := reg.Register(tools.Tool{
 		Name:       "ping",
@@ -120,6 +122,7 @@ func toolMessagesByID(messages []llm.Message) map[string]llm.Message {
 }
 
 func TestRunAgentCancelledContextStillRecordsToolMessages(t *testing.T) {
+	t.Parallel()
 	reg := tools.NewRegistry()
 	executed := 0
 	if err := reg.Register(tools.Tool{
@@ -173,6 +176,7 @@ func TestRunAgentCancelledContextStillRecordsToolMessages(t *testing.T) {
 }
 
 func TestRunAgentToolCancelDuringExecutionStillRecordsRemainingToolMessages(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	reg := tools.NewRegistry()

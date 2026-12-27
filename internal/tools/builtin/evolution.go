@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ares/internal/buildinfo"
 	"ares/internal/selfupdate"
 	"ares/internal/tools"
 )
@@ -40,6 +41,9 @@ func selfBranchTool() tools.Tool {
 			if tctx.Role == "orchestrator_smart" || tctx.Role == "orchestrator" || isReadOnlyRole(tctx.Role) {
 				return "", fmt.Errorf("self_branch: действие %q недоступно роли %s (только current/list)", action, tctx.Role)
 			}
+			// create/switch меняют ветку (и при ошибке после частичной смены):
+			// кэш git-данных buildinfo сбрасываем на любом выходе.
+			defer buildinfo.ResetCache()
 			if action == "create" {
 				if name == "" {
 					return "", errors.New("self_branch: для create требуется name — короткое имя фичи, например evolution/tree-navigation")
@@ -104,6 +108,9 @@ func selfMergeTool() tools.Tool {
 			if err := manager.EnsureRepo(ctx); err != nil {
 				return "", err
 			}
+			// self_merge переключает ветки/мерджит/откатывает: кэш git-данных
+			// buildinfo сбрасываем на любом выходе (в т.ч. после restoreOriginal).
+			defer buildinfo.ResetCache()
 			if err := selfupdate.ValidateBranchName(branch); err != nil {
 				return "", fmt.Errorf("self_merge: %w", err)
 			}
@@ -150,7 +157,7 @@ func selfMergeTool() tools.Tool {
 					return "", fmt.Errorf("self_merge: не удалось переключиться на ветку %s: %w", branch, err)
 				}
 			}
-			ok, report, err := runProjectChecks(ctx, tctx.RootDir)
+			ok, report, err := projectChecks(ctx, tctx.RootDir)
 			if err != nil {
 				restoreOriginal()
 				return "", fmt.Errorf("self_merge: проверки на ветке %s не выполнены, мердж отменён: %w", branch, err)

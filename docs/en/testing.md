@@ -4,6 +4,29 @@ Navigation: [Documentation index](../README.md) · [Architecture](architecture.m
 
 Full test inventory. Rules: tests run offline (httptest, temp dirs, local git/go; no network), use fake LLMs and deterministic fixtures; no `-race` on Windows (no cgo). Run with `go test ./...`.
 
+Test speed and environment isolation:
+- `buildinfo.Resolve` caches git data per normalized `rootDir` (`Abs`+`Clean`, lowercase on Windows) for
+  the process lifetime (`sync.Map`; env `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` and ldflags globals are
+  still read on every call) and skips git entirely when no `.git`/bare repo (`HEAD`+`objects`) exists in
+  `rootDir` or its parents. Production invalidates the cache with `buildinfo.ResetCache()` after repo
+  mutations (`trial.Accept` after git ops and before `buildProductionBinary` + deferred on exit;
+  `self_merge` deferred; `self_branch` create/switch; `self_commit`; `self_reset`). Tests that mutate a
+  repository in the same directory at runtime call `buildinfo.ResetCache()` too (`trial`/`selfupdate`/
+  `buildinfo` fixture helpers do this after fixture git commands); `TestResolveCacheHit` proves that a
+  warmed cache still returns old git data after a new commit/remote until `ResetCache`.
+- TUI tests are isolated from the process environment: `NewTheme`/`ResolveThemeName` are called with an
+  explicit env map (never `nil`) where the theme matters, and `TestResolveThemeName` sets `NO_COLOR`,
+  `ARES_THEME`, `COLORTERM` to empty; full runs stay green under `NO_COLOR=1 TERM=dumb`.
+- Fullscreen TUI tests wait for `Usage: calls=N` (session usage after a finished turn) instead of counting
+  repeated `Usage:` substrings in redrawn frames, so they do not race with the turn goroutine; `/quit` is
+  only sent when the turn is finished. `runFullscreen` waits (`WaitGroup`) for cancelled turn/operation
+  goroutines before returning, so `t.TempDir` cleanup cannot race with session writes.
+- `tools/builtin` stubs `projectChecks` in `self_merge`/`self_checks` tests; only `TestSelfChecksGoModule`
+  runs a real `go build/vet/test` on a tiny module.
+- `internal/mcp` waits for process exit (`cmd.Wait`) after stdout EOF before formatting the stderr tail, so
+  the stderr marker is not lost to a race with the stderr copier.
+- `t.Parallel()` is used only by tests that do not call `t.Setenv`/`t.Chdir` or touch package-level state.
+
 `*_test.go` with `testing`, no network (httptest/temp dirs; local git/go; the `internal/tools/builtin` helper
 `newGoRepo` creates a test repo whose `.gitignore` ignores `example`): settings DB (`internal/settings`:
 SQLite file/table creation, round-trip, empty-key rejection, persistence across reopen, concurrent access;

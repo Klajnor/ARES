@@ -148,7 +148,7 @@ func TestInputDialogNarrowWidth(t *testing.T) {
 		t.Errorf("подсказка клавиш не поместилась: %s", wide)
 	}
 	// В цветной теме курсор инвертирован.
-	d := newInputDialog("Title", "Prompt", "abc", false, NewTheme("dark", nil), "en")
+	d := newInputDialog("Title", "Prompt", "abc", false, NewTheme("dark", map[string]string{}), "en")
 	joined := strings.Join(d.Render(30), "\n")
 	if !strings.Contains(joined, "\x1b[7m") {
 		t.Errorf("курсор не инвертирован в цветной теме: %q", joined)

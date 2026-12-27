@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ares/internal/buildinfo"
 )
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -19,6 +21,7 @@ func runGit(t *testing.T, dir string, args ...string) string {
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
+	buildinfo.ResetCache()
 	return strings.TrimSpace(string(out))
 }
 
@@ -46,6 +49,7 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 func TestManagerRepoDetection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := initRepo(t)
 	m := New(dir)
@@ -68,6 +72,7 @@ func TestManagerRepoDetection(t *testing.T) {
 }
 
 func TestManagerCommitLogDiffReset(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := initRepo(t)
 	m := New(dir)
@@ -133,6 +138,7 @@ func TestManagerCommitLogDiffReset(t *testing.T) {
 }
 
 func TestManagerDiffUnbornHeadStaged(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := initRepo(t)
 	writeFile(t, filepath.Join(dir, "a.txt"), "hello\n")
@@ -147,9 +153,13 @@ func TestManagerDiffUnbornHeadStaged(t *testing.T) {
 }
 
 func TestRunProcessTimeoutAndKillTree(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	begin := time.Now()
-	res, err := RunProcess(ctx, "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30"}, t.TempDir(), 600*time.Millisecond)
+	// Процесс спит 15 с — заведомо дольше порога 10 с ниже. Если kill-дерево
+	// работает, RunProcess возвращается после таймаута 600 мс за ~1–3 с; если нет —
+	// дождётся конца сна (~15 с) и тест упадёт на пороге.
+	res, err := RunProcess(ctx, "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 15"}, t.TempDir(), 600*time.Millisecond)
 	if runtimeIsWindows() {
 		if !errors.Is(err, ErrTimeout) {
 			t.Fatalf("err = %v, res = %+v", err, res)
@@ -157,8 +167,8 @@ func TestRunProcessTimeoutAndKillTree(t *testing.T) {
 		if !res.TimedOut {
 			t.Error("TimedOut = false")
 		}
-		if time.Since(begin) > 10*time.Second {
-			t.Fatalf("убийство процесса заняло слишком много: %v", time.Since(begin))
+		if elapsed := time.Since(begin); elapsed > 10*time.Second {
+			t.Fatalf("убийство процесса заняло слишком много (сон 15 с не прерван): %v", elapsed)
 		}
 	}
 }
@@ -168,6 +178,7 @@ func runtimeIsWindows() bool {
 }
 
 func TestRunProcessExitCodeAndOutput(t *testing.T) {
+	t.Parallel()
 	if !runtimeIsWindows() {
 		t.Skip("тест для Windows PowerShell")
 	}

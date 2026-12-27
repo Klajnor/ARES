@@ -19,6 +19,7 @@ func userContents(messages []llm.Message) []string {
 }
 
 func TestMessageQueueTakeOne(t *testing.T) {
+	t.Parallel()
 	var nilQueue *MessageQueue
 	if nilQueue.takeSteeringOne() != nil || nilQueue.takeFollowUpOne() != nil {
 		t.Fatal("nil queue takeOne must be nil")
@@ -54,6 +55,7 @@ func TestMessageQueueTakeOne(t *testing.T) {
 }
 
 func TestRunAgentSteeringOneAtATime(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	fake := &queueFakeLLM{steps: []queueStep{
 		{text: "first", after: func() { q.Steer("msg1"); q.Steer("msg2") }},
@@ -90,6 +92,7 @@ func TestRunAgentSteeringOneAtATime(t *testing.T) {
 }
 
 func TestRunAgentSteeringAllMode(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	fake := &queueFakeLLM{steps: []queueStep{
 		{text: "first", after: func() { q.Steer("msg1"); q.Steer("msg2") }},
@@ -116,6 +119,7 @@ func TestRunAgentSteeringAllMode(t *testing.T) {
 }
 
 func TestRunAgentSteeringUnknownModeIsOneAtATime(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	fake := &queueFakeLLM{steps: []queueStep{
 		{text: "first", after: func() { q.Steer("msg1"); q.Steer("msg2") }},
@@ -142,6 +146,7 @@ func TestRunAgentSteeringUnknownModeIsOneAtATime(t *testing.T) {
 }
 
 func TestRunAgentFollowUpOneAtATime(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	fake := &queueFakeLLM{steps: []queueStep{
 		{text: "first", after: func() { q.FollowUp("f1"); q.FollowUp("f2") }},
@@ -175,6 +180,7 @@ func TestRunAgentFollowUpOneAtATime(t *testing.T) {
 }
 
 func TestRunAgentFollowUpAllMode(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	fake := &queueFakeLLM{steps: []queueStep{
 		{text: "first", after: func() { q.FollowUp("f1"); q.FollowUp("f2") }},

@@ -91,7 +91,7 @@ func TestRenderSanitizesUntrustedText(t *testing.T) {
 	if strings.Contains(ev, "\x1b[2J") || strings.Contains(ev, "\x07") {
 		t.Errorf("в событии остались управляющие последовательности: %q", ev)
 	}
-	dark := newRenderer(NewTheme("dark", nil), "en", w)
+	dark := newRenderer(NewTheme("dark", map[string]string{}), "en", w)
 	colored := strings.Join(dark.BlockLines(block{kind: blockError, text: "boom\x1b[2J"}), "\n")
 	if strings.Contains(colored, "\x1b[2J") {
 		t.Errorf("в ошибке осталась очистка экрана: %q", colored)

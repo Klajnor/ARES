@@ -56,7 +56,8 @@ func TestGitHubURL(t *testing.T) {
 	}
 }
 
-func runGit(t *testing.T, dir string, args ...string) string {
+// rawGit — git-команда для теста БЕЗ сброса кэша buildinfo (чтобы проверять сам кэш).
+func rawGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
@@ -65,6 +66,14 @@ func runGit(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// runGit — git-команда фикстуры; после неё сбрасывает кэш git-данных Resolve.
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out := rawGit(t, dir, args...)
+	ResetCache()
+	return out
 }
 
 func initRepoWithGithubRemotes(t *testing.T) string {
@@ -201,6 +210,110 @@ func TestResolveVersionFallbackFromGitWhenEmpty(t *testing.T) {
 	}
 	if info.Commit == "" {
 		t.Error("Commit без ldflags должен браться из git rev-parse")
+	}
+}
+
+// TestResolveCacheHit: кэш реально отдаёт прежние git-данные после изменения
+// репозитория (до ResetCache), ключ нормализуется, env/buildinfo читаются заново,
+// а после ResetCache Resolve видит новый коммит и remote.
+func TestResolveCacheHit(t *testing.T) {
+	dir := initRepoWithGithubRemotes(t)
+	t.Cleanup(ResetCache)
+	t.Setenv("ARES_GITHUB_REPO", "")
+	t.Setenv("ARES_UPSTREAM_REPO", "")
+	oldRepo, oldUp, oldVersion, oldCommit := Repository, Upstream, Version, Commit
+	t.Cleanup(func() { Repository, Upstream, Version, Commit = oldRepo, oldUp, oldVersion, oldCommit })
+	Repository, Upstream, Version, Commit = "", "", "", ""
+
+	first := Resolve(context.Background(), dir)
+	if first.Repository != "fork-owner/ares" || first.Branch != "main" || first.Commit == "" {
+		t.Fatalf("первый Resolve = %+v", first)
+	}
+
+	// Меняем сам репозиторий БЕЗ ResetCache: новый origin и новый коммит.
+	rawGit(t, dir, "remote", "set-url", "origin", "https://github.com/new-owner/ares.git")
+	if err := os.WriteFile(filepath.Join(dir, "next.txt"), []byte("next\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rawGit(t, dir, "add", "-A")
+	rawGit(t, dir, "commit", "-m", "second")
+	newHead := rawGit(t, dir, "rev-parse", "--short", "HEAD")
+	if newHead == first.Commit {
+		t.Fatalf("коммит не изменился: %s", newHead)
+	}
+
+	// Кэш отдаёт прежние git-данные, хотя env/buildinfo читаются на каждый вызов.
+	if cached := Resolve(context.Background(), dir); cached != first {
+		t.Fatalf("кэш не сработал: %+v != %+v", cached, first)
+	}
+	// Другой spelling того же каталога попадает в тот же ключ кэша.
+	alias := dir + string(filepath.Separator) + "."
+	if cached := Resolve(context.Background(), alias); cached != first {
+		t.Fatalf("ключ кэша не нормализован: %+v != %+v", cached, first)
+	}
+	// env и buildinfo читаются заново, а не берутся из кэша git-данных.
+	Repository = "cached/override"
+	if got := Resolve(context.Background(), dir); got.Repository != "cached/override" {
+		t.Errorf("Repository после смены buildinfo = %q, want cached/override", got.Repository)
+	}
+	t.Setenv("ARES_GITHUB_REPO", "env-fork/ares")
+	if got := Resolve(context.Background(), dir); got.Repository != "env-fork/ares" {
+		t.Errorf("Repository после смены env = %q, want env-fork/ares", got.Repository)
+	}
+	Repository = ""
+	t.Setenv("ARES_GITHUB_REPO", "")
+
+	// После ResetCache Resolve читает репозиторий заново: новый remote и коммит.
+	ResetCache()
+	fresh := Resolve(context.Background(), dir)
+	if fresh.Repository != "new-owner/ares" || fresh.OriginURL != "https://github.com/new-owner/ares.git" ||
+		fresh.Commit != newHead || fresh.Branch != "main" {
+		t.Fatalf("Resolve после ResetCache = %+v, want repo new-owner/ares, commit %s, branch main", fresh, newHead)
+	}
+}
+
+// TestHasGitDir: .git (каталог/файл worktree), bare-репозиторий (HEAD + objects)
+// и обычный каталог без репозитория (в т.ч. подкаталог).
+func TestHasGitDir(t *testing.T) {
+	plain := t.TempDir()
+	if hasGitDir(plain) {
+		t.Fatalf("обычный каталог %s не должен считаться git-репозиторием", plain)
+	}
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(repo, "sub", "dir")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !hasGitDir(repo) || !hasGitDir(sub) {
+		t.Error(".git в каталоге/родителе должен считаться git-репозиторием")
+	}
+	wt := t.TempDir()
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /somewhere\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !hasGitDir(wt) {
+		t.Error(".git-файл (worktree/submodule) должен считаться git-репозиторием")
+	}
+	bare := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bare, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(bare, "objects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !hasGitDir(bare) {
+		t.Error("bare-репозиторий (HEAD + objects) должен считаться git-каталогом")
+	}
+	// HEAD без objects — не bare-репозиторий.
+	notBare := t.TempDir()
+	if err := os.WriteFile(filepath.Join(notBare, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hasGitDir(notBare) {
+		t.Error("HEAD без objects не должен считаться git-репозиторием")
 	}
 }
 

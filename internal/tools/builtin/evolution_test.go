@@ -6,9 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"ares/internal/buildinfo"
 )
 
 func TestSelfBranchTool(t *testing.T) {
+	t.Parallel()
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	tctx.Role = "worker"
@@ -106,6 +109,7 @@ func TestSelfBranchTool(t *testing.T) {
 }
 
 func TestSelfPushTool(t *testing.T) {
+	t.Parallel()
 	dir := newGoRepo(t, "main")
 	bare := newBareRepo(t)
 	tctx := defaultCtx(dir)
@@ -142,6 +146,7 @@ func TestSelfPushTool(t *testing.T) {
 }
 
 func TestSelfMergeGreenNoPush(t *testing.T) {
+	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	tctx.Role = "orchestrator"
@@ -186,6 +191,7 @@ func TestSelfMergeGreenNoPush(t *testing.T) {
 }
 
 func TestSelfMergeAutoDetectMaster(t *testing.T) {
+	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "master")
 	tctx := defaultCtx(dir)
 	mergeTool := findTool(t, SelfTools(), "self_merge")
@@ -206,6 +212,7 @@ func TestSelfMergeAutoDetectMaster(t *testing.T) {
 }
 
 func TestSelfMergeDirtyTreeRefused(t *testing.T) {
+	t.Parallel()
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	mergeTool := findTool(t, SelfTools(), "self_merge")
@@ -226,6 +233,9 @@ func TestSelfMergeDirtyTreeRefused(t *testing.T) {
 }
 
 func TestSelfMergeRedChecksRefuseAndKeepMain(t *testing.T) {
+	stubProjectChecks(t, func(context.Context, string) (bool, string, error) {
+		return false, "РЕЗУЛЬТАТ: ПРОВЕРКИ НЕ ПРОЙДЕНЫ\n\n[build: OK]\n\n[vet: OK]\n\n[test: FAIL (код 1)]\nboom-red", nil
+	})
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	tctx.Role = "worker"
@@ -255,6 +265,7 @@ func TestSelfMergeRedChecksRefuseAndKeepMain(t *testing.T) {
 }
 
 func TestSelfMergeConflictAborts(t *testing.T) {
+	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	mergeTool := findTool(t, SelfTools(), "self_merge")
@@ -293,6 +304,7 @@ func TestSelfMergeConflictAborts(t *testing.T) {
 }
 
 func TestSelfMergeWithPushTarget(t *testing.T) {
+	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "main")
 	bare := newBareRepo(t)
 	tctx := defaultCtx(dir)
@@ -318,6 +330,7 @@ func TestSelfMergeWithPushTarget(t *testing.T) {
 }
 
 func TestSelfMergePushFailureReportsLocalMerge(t *testing.T) {
+	stubProjectChecks(t, nil)
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	mergeTool := findTool(t, SelfTools(), "self_merge")
@@ -344,7 +357,47 @@ func TestSelfMergePushFailureReportsLocalMerge(t *testing.T) {
 	}
 }
 
+// TestSelfMergeInvalidatesBuildinfoCache: self_merge/self_commit меняют HEAD и
+// ветку в том же rootDir, поэтому прод-код обязан сбросить кэш git-данных
+// buildinfo.Resolve — иначе следующие ходы получат старые Commit/Branch.
+func TestSelfMergeInvalidatesBuildinfoCache(t *testing.T) {
+	stubProjectChecks(t, nil)
+	dir := newGoRepo(t, "main")
+	tctx := defaultCtx(dir)
+	ctx := context.Background()
+	before := buildinfo.Resolve(ctx, dir)
+	if before.Branch != "main" || before.Commit == "" {
+		t.Fatalf("Resolve до merge = %+v, want branch main", before)
+	}
+
+	runGitCmd(t, dir, "checkout", "-b", "evolution/cache")
+	writeTestFile(t, filepath.Join(dir, "cache.txt"), "cache\n")
+	commitAll(t, dir, "cache feature")
+	mergeTool := findTool(t, SelfTools(), "self_merge")
+	if _, err := mergeTool.Execute(ctx, map[string]any{"branch": "evolution/cache"}, tctx); err != nil {
+		t.Fatalf("self_merge: %v", err)
+	}
+	afterMerge := buildinfo.Resolve(ctx, dir)
+	wantHead := runGitCmd(t, dir, "rev-parse", "--short", "HEAD")
+	if afterMerge.Branch != "main" || afterMerge.Commit != wantHead || afterMerge.Commit == before.Commit {
+		t.Fatalf("Resolve после self_merge = %+v, want branch main, commit %s (до merge %s)", afterMerge, wantHead, before.Commit)
+	}
+
+	// self_commit тоже двигает HEAD — кэш должен сброситься и здесь.
+	writeTestFile(t, filepath.Join(dir, "committed.txt"), "c\n")
+	commitTool := findTool(t, SelfTools(), "self_commit")
+	if _, err := commitTool.Execute(ctx, map[string]any{"message": "cache commit"}, tctx); err != nil {
+		t.Fatalf("self_commit: %v", err)
+	}
+	afterCommit := buildinfo.Resolve(ctx, dir)
+	wantCommit := runGitCmd(t, dir, "rev-parse", "--short", "HEAD")
+	if afterCommit.Commit != wantCommit || afterCommit.Commit == afterMerge.Commit {
+		t.Fatalf("Resolve после self_commit = %+v, want commit %s (было %s)", afterCommit, wantCommit, afterMerge.Commit)
+	}
+}
+
 func TestSelfMergeValidation(t *testing.T) {
+	t.Parallel()
 	dir := newGoRepo(t, "main")
 	tctx := defaultCtx(dir)
 	mergeTool := findTool(t, SelfTools(), "self_merge")

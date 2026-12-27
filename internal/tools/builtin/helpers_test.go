@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,6 +86,20 @@ func newGoRepo(t *testing.T, branch string) string {
 	runGitCmd(t, dir, "add", "-A")
 	runGitCmd(t, dir, "commit", "-m", "init")
 	return dir
+}
+
+// stubProjectChecks подменяет projectChecks на время теста; по умолчанию — зелёные проверки.
+// Настоящий go build/vet/test в тестах запускается только в TestSelfChecksGoModule.
+func stubProjectChecks(t *testing.T, fn func(ctx context.Context, rootDir string) (bool, string, error)) {
+	t.Helper()
+	if fn == nil {
+		fn = func(context.Context, string) (bool, string, error) {
+			return true, "РЕЗУЛЬТАТ: ВСЁ ЗЕЛЁНОЕ\n\n[build: OK]\n\n[vet: OK]\n\n[test: OK]", nil
+		}
+	}
+	old := projectChecks
+	projectChecks = fn
+	t.Cleanup(func() { projectChecks = old })
 }
 
 func newBareRepo(t *testing.T) string {

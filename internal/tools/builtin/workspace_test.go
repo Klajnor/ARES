@@ -24,6 +24,7 @@ func workspaceCtx(root, ws string) tools.ToolContext {
 }
 
 func TestWorkspaceToolsOutsideAresRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ws := t.TempDir()
 	outside := t.TempDir()
@@ -105,6 +106,7 @@ func TestWorkspaceToolsOutsideAresRoot(t *testing.T) {
 }
 
 func TestWorkspaceWriteProtectsDataDirs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ws := t.TempDir()
 	// dataDir/knowledgeDir из конфига пересекаются с workspace
@@ -136,6 +138,7 @@ func TestWorkspaceWriteProtectsDataDirs(t *testing.T) {
 }
 
 func TestWorkspaceToolsMultiRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dirA := t.TempDir()
 	dirB := t.TempDir()
@@ -217,6 +220,7 @@ func TestWorkspaceToolsMultiRoot(t *testing.T) {
 }
 
 func TestWorkspaceToolsDirsFallback(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dirA := t.TempDir()
 	dirB := t.TempDir()
@@ -240,6 +244,7 @@ func TestWorkspaceToolsDirsFallback(t *testing.T) {
 }
 
 func TestShellExecCwdWorkspace(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ws := t.TempDir()
 	outside := t.TempDir()
@@ -285,6 +290,7 @@ func TestShellExecCwdWorkspace(t *testing.T) {
 }
 
 func TestShellExecCwdMultiRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dirA := t.TempDir()
 	dirB := t.TempDir()
@@ -336,6 +342,7 @@ func TestShellExecCwdMultiRoot(t *testing.T) {
 }
 
 func TestUsageStatsTool(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	store := storage.New(dataDir)
 	parent, err := store.CreateSession("root", "orchestrator", "")
@@ -405,6 +412,7 @@ func TestUsageStatsTool(t *testing.T) {
 }
 
 func TestUsageStatsFallbackToMessagesTime(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	store := storage.New(dataDir)
 	s, _ := store.CreateSession("s", "orchestrator", "")

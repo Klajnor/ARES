@@ -172,9 +172,11 @@ func TestFullscreenPromptTemplate(t *testing.T) {
 	feed(t, pw, "/empty\r")
 	waitOutput(t, tr, "empty message", 3*time.Second)
 	// Аргументы шаблона подставляются и уходят агенту как обычное сообщение.
+	mark := outputMark(tr)
 	feed(t, pw, "/review \"API compatibility\"")
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "pong from assistant", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "pong from assistant", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	// /help открывает встроенную справку (шаблон help.md проигнорирован) и
 	// упоминает шаблон /review.
 	feed(t, pw, "/help\r")
@@ -318,6 +320,7 @@ func TestFullscreenCtrlCCancelsTurn(t *testing.T) {
 	// Ctrl+C во время хода — отмена, не выход.
 	feed(t, pw, "\x03")
 	waitOutput(t, tr, "turn cancelled", 5*time.Second)
+	waitIdleAfterCancel(t, tr)
 	select {
 	case code := <-codeCh:
 		t.Fatalf("приложение завершилось при отмене хода: код %d", code)
@@ -486,8 +489,10 @@ func TestFullscreenStreaming(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	stream := &streamingFakeLLM{deltas: []string{"Hel", "lo ", "stream"}, reply: "Hello stream final"}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, stream)
+	mark := outputMark(tr)
 	feed(t, pw, "stream me\r")
-	waitOutput(t, tr, "Hello stream final", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "Hello stream final", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 	store := storage.New(dataDir)
@@ -736,6 +741,7 @@ func TestFullscreenCompactCancel(t *testing.T) {
 	// Esc отменяет сжатие как обычный ход.
 	feedEsc(t, pw)
 	waitOutput(t, tr, "turn cancelled", 5*time.Second)
+	waitIdleAfterCancel(t, tr)
 	if entries, _ := store.GetEntries(s.ID); countCompactions(entries) != 0 {
 		t.Errorf("после отмены появилась compaction-запись: %+v", entries)
 	}
@@ -860,6 +866,61 @@ func waitUntil(t *testing.T, what string, timeout time.Duration, cond func() boo
 	}
 }
 
+// outputMark — длина накопленного вывода терминала на текущий момент.
+// memTerminal.out накопительный: старые ответы и «Usage: calls=N» остаются в буфере,
+// поэтому перед новым ходом запоминаем mark и ждём совпадение только после него.
+func outputMark(tr *memTerminal) int {
+	return len(tr.out.String())
+}
+
+// waitOutputAfter ждёт появления want в выводе терминала после позиции mark.
+func waitOutputAfter(t *testing.T, tr *memTerminal, mark int, want string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		out := tr.out.String()
+		if mark < 0 || mark > len(out) {
+			mark = 0
+		}
+		if strings.Contains(out[mark:], want) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("вывод терминала не содержит %q после позиции %d за %v\n--- новый вывод ---\n%s", want, mark, timeout, out[mark:])
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// waitTurnDoneAfter ждёт завершения хода по строке usage: «calls=N» появляется
+// только после finishTurn. Нужен перед вводом, который во время хода
+// отклоняется как busy (/help, /quit, /sessions new) или встаёт в очередь.
+// mark — outputMark до отправки сообщения: старый usage в выводе не в счёт.
+func waitTurnDoneAfter(t *testing.T, tr *memTerminal, mark, calls int) {
+	t.Helper()
+	waitOutputAfter(t, tr, mark, fmt.Sprintf("Usage: calls=%d ", calls), 5*time.Second)
+}
+
+// waitIdleAfterCancel ждёт возврата TUI в простой после отмены хода. Статус
+// «turn cancelled» ставится синхронно в cancelTurn ещё до обработки done, поэтому
+// барьер — последний футер (mode: …) без running/working: после него ввод снова
+// принимается, а не отклоняется как busy.
+func waitIdleAfterCancel(t *testing.T, tr *memTerminal) {
+	t.Helper()
+	waitUntil(t, "ход отменён и TUI снова в простое", 5*time.Second, func() bool {
+		out := tr.out.String()
+		i := strings.LastIndex(out, "mode: ")
+		if i < 0 {
+			return false
+		}
+		line := out[i:]
+		if j := strings.Index(line, "\x1b[?2026l"); j >= 0 {
+			line = line[:j]
+		}
+		return !strings.Contains(line, "running") && !strings.Contains(line, "working")
+	})
+}
+
 func waitOutputCount(t *testing.T, tr *memTerminal, want string, n int, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -955,6 +1016,7 @@ func TestFullscreenNewlineKeys(t *testing.T) {
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, llmFake)
 
 	// Shift+Enter — перенос строки, Enter отправляет многострочное сообщение.
+	mark := outputMark(tr)
 	feed(t, pw, "line1")
 	feed(t, pw, "\x1b[13;2u") // kitty Shift+Enter
 	feed(t, pw, "line2")
@@ -963,10 +1025,13 @@ func TestFullscreenNewlineKeys(t *testing.T) {
 		t.Fatal("Shift+Enter не должен отправлять сообщение")
 	}
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "reply-1", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 1, 5*time.Second)
+	// «calls=N» в итоге usage растёт только после завершения хода: так ждём именно
+	// конец хода, а не повтор строки «Usage:» в перерисовках кадров.
+	waitOutputAfter(t, tr, mark, "reply-1", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 
 	// Alt+Enter игнорируется: ни переноса, ни отправки.
+	mark = outputMark(tr)
 	feed(t, pw, "alt-a")
 	feed(t, pw, "\x1b[13;3u") // kitty Alt+Enter
 	time.Sleep(40 * time.Millisecond)
@@ -974,22 +1039,24 @@ func TestFullscreenNewlineKeys(t *testing.T) {
 		t.Fatal("Alt+Enter не должен отправлять сообщение")
 	}
 	feed(t, pw, "alt-b\r")
-	waitOutput(t, tr, "reply-2", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 2, 5*time.Second)
+	waitOutputAfter(t, tr, mark, "reply-2", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 2)
 
 	// Legacy Ctrl+J (LF) — перенос строки.
+	mark = outputMark(tr)
 	feed(t, pw, "j1")
 	feed(t, pw, "\n")
 	feed(t, pw, "j2\r")
-	waitOutput(t, tr, "reply-3", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 3, 5*time.Second)
+	waitOutputAfter(t, tr, mark, "reply-3", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 3)
 
 	// Kitty Ctrl+J (KeyRune 'j' с Ctrl) — тоже перенос строки.
+	mark = outputMark(tr)
 	feed(t, pw, "k1")
 	feed(t, pw, "\x1b[106;5u")
 	feed(t, pw, "k2\r")
-	waitOutput(t, tr, "reply-4", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 4, 5*time.Second)
+	waitOutputAfter(t, tr, mark, "reply-4", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 4)
 
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
@@ -1056,6 +1123,7 @@ func TestFullscreenQueueMode(t *testing.T) {
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, llmFake)
 	waitOutput(t, tr, "mode: queue", 3*time.Second)
 
+	mark := outputMark(tr)
 	feed(t, pw, "first\r")
 	select {
 	case <-llmFake.started:
@@ -1076,9 +1144,11 @@ func TestFullscreenQueueMode(t *testing.T) {
 
 	// Завершаем первый ход: второй запускается автоматически.
 	close(llmFake.release)
-	waitOutput(t, tr, "reply-1", 5*time.Second)
-	waitOutput(t, tr, "reply-2", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 2, 5*time.Second)
+	waitOutputAfter(t, tr, mark, "reply-1", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "reply-2", 5*time.Second)
+	// Второй ход завершён: в usage два вызова (подсчёт «Usage:» в кадрах мог
+	// сработать на перерисовке первого блока до конца второго хода).
+	waitTurnDoneAfter(t, tr, mark, 2)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 
@@ -1108,6 +1178,7 @@ func TestFullscreenSteerMode(t *testing.T) {
 	// Начальный режим берётся из ARES_QUEUE_MODE=steer.
 	waitOutput(t, tr, "mode: steer", 3*time.Second)
 
+	mark := outputMark(tr)
 	feed(t, pw, "first\r")
 	select {
 	case <-llmFake.started:
@@ -1123,9 +1194,9 @@ func TestFullscreenSteerMode(t *testing.T) {
 	}
 
 	close(llmFake.release)
-	waitOutput(t, tr, "reply-1", 5*time.Second)
-	waitOutput(t, tr, "reply-2", 5*time.Second)
-	waitOutputCount(t, tr, "Usage:", 1, 5*time.Second)
+	waitOutputAfter(t, tr, mark, "reply-1", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "reply-2", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 2)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 
@@ -1240,8 +1311,10 @@ func TestFullscreenEnhancedKeyCtrlCAndD(t *testing.T) {
 	waitOutput(t, tr, "working", 3*time.Second)
 	// kitty CSI u Ctrl+C (99;5u) отменяет идущий ход.
 	feed(t, pw, "\x1b[99;5u")
-	// Статус отмены + блок отмены в транскрипте (finishTurn завершён).
-	waitOutputCount(t, tr, "turn cancelled", 2, 5*time.Second)
+	waitOutput(t, tr, "turn cancelled", 5*time.Second)
+	// Блок отмены в транскрипте + возврат в простой (статус «turn cancelled»
+	// ставится синхронно до done, поэтому ждём именно простой футера).
+	waitIdleAfterCancel(t, tr)
 	select {
 	case code := <-codeCh:
 		t.Fatalf("приложение завершилось при отмене хода: код %d", code)

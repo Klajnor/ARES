@@ -59,6 +59,7 @@ func assertAreUA(t *testing.T, ua []string) {
 }
 
 func TestLLMSessionHeaderNormalSession(t *testing.T) {
+	t.Parallel()
 	srv, cap := newHeaderCaptureServer(t, func(n int) string {
 		if n == 1 {
 			return toolCallThenTextFirst
@@ -91,6 +92,7 @@ func TestLLMSessionHeaderNormalSession(t *testing.T) {
 }
 
 func TestLLMSessionHeaderEphemeralRunStable(t *testing.T) {
+	t.Parallel()
 	srv, cap := newHeaderCaptureServer(t, func(n int) string {
 		if n == 1 {
 			return toolCallThenTextFirst
@@ -119,6 +121,7 @@ func TestLLMSessionHeaderEphemeralRunStable(t *testing.T) {
 }
 
 func TestLLMSessionHeaderEphemeralRunsDiffer(t *testing.T) {
+	t.Parallel()
 	srv, cap := newHeaderCaptureServer(t, nil)
 	sys, _ := newHTTPAgentSystem(t, t.TempDir(), map[string]string{
 		"ARES_PROVIDER": "openai",
@@ -146,6 +149,7 @@ func TestLLMSessionHeaderEphemeralRunsDiffer(t *testing.T) {
 }
 
 func TestLLMSessionHeaderAutoCompactionInRun(t *testing.T) {
+	t.Parallel()
 	srv, cap := newHeaderCaptureServer(t, func(n int) string {
 		if n == 1 {
 			return `{"choices":[{"message":{"role":"assistant","content":"AUTO-SUMMARY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`
@@ -186,6 +190,7 @@ func TestLLMSessionHeaderAutoCompactionInRun(t *testing.T) {
 }
 
 func TestLLMSessionHeaderDelegateChild(t *testing.T) {
+	t.Parallel()
 	srv, cap := newHeaderCaptureServer(t, func(n int) string {
 		if n == 1 {
 			return `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_del","type":"function","function":{"name":"delegate","arguments":"{\"agent\":\"worker\",\"description\":\"sub\",\"prompt\":\"do it\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`
@@ -235,6 +240,7 @@ func TestLLMSessionHeaderDelegateChild(t *testing.T) {
 }
 
 func TestLLMSessionHeaderCompaction(t *testing.T) {
+	t.Parallel()
 	srv, cap := newHeaderCaptureServer(t, nil)
 	sys, store := newHTTPAgentSystem(t, t.TempDir(), map[string]string{
 		"ARES_PROVIDER":            "openai",
@@ -265,6 +271,7 @@ func TestLLMSessionHeaderCompaction(t *testing.T) {
 }
 
 func TestLLMSessionHeaderBranchSummary(t *testing.T) {
+	t.Parallel()
 	srv, cap := newHeaderCaptureServer(t, func(n int) string {
 		return `{"choices":[{"message":{"role":"assistant","content":"SUMMARY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`
 	})

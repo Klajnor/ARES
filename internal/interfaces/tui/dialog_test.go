@@ -185,7 +185,7 @@ func TestSelectDialogAcceptAndCancel(t *testing.T) {
 // TestSelectDialogRender: рамка с заголовком, счётчик N/M, подсветка выбранного
 // фоном selectedBg, подсказка клавиш в нижней строке рамки.
 func TestSelectDialogRender(t *testing.T) {
-	th := NewTheme("dark", nil)
+	th := NewTheme("dark", map[string]string{})
 	d := newSelectDialog("Sessions", selectItems(3), th, "en")
 	d.HandleKey(kKind(term.KeyDown))
 	lines := d.Render(60)
@@ -990,8 +990,10 @@ func TestFullscreenNewSessionConfirm(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, _, ws, env := setupTUIEnv(t, "en")
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "pong"})
+	mark := outputMark(tr)
 	feed(t, pw, "hello\r")
-	waitOutput(t, tr, "pong", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "pong", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	feed(t, pw, "/sessions new\r")
 	waitOutput(t, tr, "Start a new session?", 3*time.Second)
 	feed(t, pw, "y")

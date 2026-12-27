@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"ares/internal/buildinfo"
 	"ares/internal/fsutil"
 	"ares/internal/selfupdate"
 	"ares/internal/tools"
@@ -254,6 +255,9 @@ func runGoCheck(ctx context.Context, goBin string, label string, args []string, 
 	return checkOutcome{ok: false, summary: label + ": FAIL (ошибка запуска)", output: output}
 }
 
+// projectChecks — хук runProjectChecks для self_checks/self_merge; в тестах подменяется стабом.
+var projectChecks = runProjectChecks
+
 // runProjectChecks запускает go build/vet/test в rootDir и возвращает ok и готовый отчёт.
 // При отсутствии Go возвращает ошибку с подсказкой.
 func runProjectChecks(ctx context.Context, rootDir string) (bool, string, error) {
@@ -444,7 +448,7 @@ func SelfTools() []tools.Tool {
 			ExecutionMode: "sequential",
 			Parameters:    []byte(`{"type":"object","properties":{}}`),
 			Execute: func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-				_, report, err := runProjectChecks(ctx, tctx.RootDir)
+				_, report, err := projectChecks(ctx, tctx.RootDir)
 				if err != nil {
 					return "", err
 				}
@@ -462,6 +466,7 @@ func SelfTools() []tools.Tool {
 				if err != nil {
 					return "", err
 				}
+				buildinfo.ResetCache() // новый HEAD → свежие Commit/Version в Resolve
 				if strings.TrimSpace(out) == "" {
 					return "Коммит создан", nil
 				}
@@ -474,7 +479,9 @@ func SelfTools() []tools.Tool {
 			ExecutionMode: "sequential",
 			Parameters:    []byte(`{"type":"object","properties":{}}`),
 			Execute: func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-				return selfupdate.New(tctx.RootDir).Reset(ctx)
+				out, err := selfupdate.New(tctx.RootDir).Reset(ctx)
+				buildinfo.ResetCache() // reset --hard мог изменить HEAD (ветка/коммит)
+				return out, err
 			},
 		},
 		{

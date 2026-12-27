@@ -22,6 +22,7 @@ func defaultCtx(root string) tools.ToolContext {
 }
 
 func TestResolveInsideRootGuard(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	resolved, err := ResolveInsideRoot(root, "a/b.txt")
@@ -59,6 +60,7 @@ func TestResolveInsideRootGuard(t *testing.T) {
 }
 
 func TestWriteForbidden(t *testing.T) {
+	t.Parallel()
 	forbidden := []string{
 		".git/config", ".GIT/config", "sub/.Git/HEAD", "node_modules/a.js", "sub/node_modules/x",
 		"data/x", "Data/X.txt", "DATA/sub/file", ".env", ".ENV", ".env.local", ".Env.production",
@@ -78,6 +80,7 @@ func TestWriteForbidden(t *testing.T) {
 }
 
 func TestSelfWriteGuardAndAtomicity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	outside := t.TempDir()
 	ctx := defaultCtx(root)
@@ -197,6 +200,7 @@ func TestSelfWriteGuardAndAtomicity(t *testing.T) {
 }
 
 func TestSelfReadAndList(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ctx := defaultCtx(root)
 	writeTestFile(t, filepath.Join(root, "a.txt"), "l1\r\nl2\nl3\nl4")
@@ -276,6 +280,8 @@ func TestSelfChecksGoModule(t *testing.T) {
 	ctx := defaultCtx(root)
 	checks := findTool(t, SelfTools(), "self_checks")
 
+	// Единственный настоящий go build/vet/test в этом пакете: проверяем реальную сборку,
+	// vet и прогон тестов на крошечном модуле.
 	out, err := checks.Execute(context.Background(), map[string]any{}, ctx)
 	if err != nil {
 		t.Fatalf("self_checks: %v", err)
@@ -286,7 +292,11 @@ func TestSelfChecksGoModule(t *testing.T) {
 		}
 	}
 
-	// красный тест
+	// Красные проверки: стаб возвращает отчёт как от runProjectChecks — проверяем,
+	// что self_checks доносит красный результат и хвост вывода.
+	stubProjectChecks(t, func(context.Context, string) (bool, string, error) {
+		return false, "РЕЗУЛЬТАТ: ПРОВЕРКИ НЕ ПРОЙДЕНЫ\n\n[build: OK]\n\n[vet: OK]\n\n[test: FAIL (код 1)]\nboom", nil
+	})
 	writeTestFile(t, filepath.Join(root, "main_test.go"), "package main\n\nimport \"testing\"\n\nfunc TestBad(t *testing.T) { t.Fatal(\"boom\") }\n")
 	out, err = checks.Execute(context.Background(), map[string]any{}, ctx)
 	if err != nil {
@@ -297,6 +307,9 @@ func TestSelfChecksGoModule(t *testing.T) {
 	}
 
 	// красная сборка
+	stubProjectChecks(t, func(context.Context, string) (bool, string, error) {
+		return false, "РЕЗУЛЬТАТ: ПРОВЕРКИ НЕ ПРОЙДЕНЫ\n\n[build: FAIL (код 1)]\nundefined()", nil
+	})
 	writeTestFile(t, filepath.Join(root, "main_test.go"), "package main\n\nimport \"testing\"\n\nfunc TestOK(t *testing.T) {}\n")
 	writeTestFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() { undefined() }\n")
 	out, err = checks.Execute(context.Background(), map[string]any{}, ctx)
@@ -309,6 +322,7 @@ func TestSelfChecksGoModule(t *testing.T) {
 }
 
 func TestRunGoCheckTimeout(t *testing.T) {
+	t.Parallel()
 	goBin := findGoBinary()
 	if goBin == "" {
 		t.Skip("Go не найден")
@@ -323,6 +337,7 @@ func TestRunGoCheckTimeout(t *testing.T) {
 }
 
 func TestTruncate(t *testing.T) {
+	t.Parallel()
 	short := "abc"
 	if got := fsutil.Truncate(short, 10); got != short {
 		t.Errorf("short = %q", got)

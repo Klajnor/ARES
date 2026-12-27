@@ -20,9 +20,11 @@ func TestFullscreenNumpadEnter(t *testing.T) {
 		t.Fatal("KP_ENTER в пустом редакторе не должен отправлять сообщение")
 	}
 
+	mark := outputMark(tr)
 	feed(t, pw, "hello")
 	feed(t, pw, "\x1b[57414u")
-	waitOutput(t, tr, "reply-1", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "reply-1", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	msgs := llmFake.messagesAt(0)
 	if len(msgs) == 0 || msgs[len(msgs)-1].Content != "hello" {
 		t.Fatalf("сообщение модели = %+v, ожидалось hello", msgs)

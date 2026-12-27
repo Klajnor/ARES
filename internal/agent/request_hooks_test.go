@@ -11,6 +11,7 @@ import (
 )
 
 func TestPrepareRequestCalledAndReplacesMessages(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{text: "calling", calls: []llm.ToolCall{echoCall("c1")}},
 		{text: "done"},
@@ -61,6 +62,7 @@ func TestPrepareRequestCalledAndReplacesMessages(t *testing.T) {
 }
 
 func TestPrepareRequestCalledAgainAfterOverflowRecovery(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{err: overflowErr()},
 		{text: "final"},
@@ -96,6 +98,7 @@ func TestPrepareRequestCalledAgainAfterOverflowRecovery(t *testing.T) {
 }
 
 func TestPrepareRequestNotRepeatedAfterNilOverflowRecovery(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{err: overflowErr()},
 		{text: "final"},
@@ -160,6 +163,7 @@ func TestPrepareRequestError(t *testing.T) {
 }
 
 func TestPrepareRequestSeesInjectedSteering(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	q.Steer("steer-msg")
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{{text: "first"}, {text: "second"}}}
@@ -195,6 +199,7 @@ func TestPrepareRequestSeesInjectedSteering(t *testing.T) {
 }
 
 func TestFinishTurnEndOnFinalAnswer(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	q.Steer("pending-steer")
 	q.FollowUp("pending-follow")
@@ -239,6 +244,7 @@ func TestFinishTurnEndOnFinalAnswer(t *testing.T) {
 }
 
 func TestFinishTurnEndOnToolCallTurn(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{text: "calling", calls: []llm.ToolCall{echoCall("c1")}},
 		{text: "must not run"},
@@ -284,6 +290,7 @@ func TestFinishTurnEndOnToolCallTurn(t *testing.T) {
 }
 
 func TestFinishTurnContinueOnFinalAnswerNoQueues(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{{text: "first"}, {text: "second"}}}
 	finishCalls := 0
 	result, err := RunAgent(context.Background(), RunAgentOptions{
@@ -318,6 +325,7 @@ func TestFinishTurnContinueOnFinalAnswerNoQueues(t *testing.T) {
 }
 
 func TestFinishTurnContinueWithToolCallsNoExtraRequest(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{text: "calling", calls: []llm.ToolCall{echoCall("c1")}},
 		{text: "final"},
@@ -442,6 +450,7 @@ func TestFinishTurnError(t *testing.T) {
 }
 
 func TestFinishTurnSkippedOnChatError(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{{err: errors.New("LLM: HTTP 401 unauthorized")}}}
 	finishCalls := 0
 	var events []AgentEvent
@@ -471,6 +480,7 @@ func TestFinishTurnSkippedOnChatError(t *testing.T) {
 }
 
 func TestFinishTurnSkippedOnTerminatedBatch(t *testing.T) {
+	t.Parallel()
 	fake := &fakeRetryLLM{steps: []fakeRetryStep{
 		{text: "calling", calls: []llm.ToolCall{echoCall("c1")}},
 		{text: "never"},

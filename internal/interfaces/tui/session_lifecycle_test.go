@@ -118,8 +118,10 @@ func TestFullscreenStartupActiveSession(t *testing.T) {
 		t.Fatalf("сессия после /name = %+v", got)
 	}
 	// После сообщения /clone клонирует и переключается на копию.
+	mark := outputMark(tr)
 	feed(t, pw, "hello\r")
-	waitOutput(t, tr, "reply-ok", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "reply-ok", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	feed(t, pw, "/session clone\r")
 	waitOutput(t, tr, "Cloned session", 3*time.Second)
 	sessions, _ = store.ListSessions()
@@ -200,8 +202,10 @@ func TestFullscreenAutoTitleAndExplicitName(t *testing.T) {
 	// Авто-заголовок.
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 120, 30, &fakeLLM{reply: "pong"})
+	mark := outputMark(tr)
 	feed(t, pw, "hello world\r")
-	waitOutput(t, tr, "pong", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "pong", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	store := storage.New(dataDir)
 	sessions, _ := store.ListSessions()
 	if len(sessions) != 1 || sessions[0].Title != "hello world" {
@@ -215,8 +219,10 @@ func TestFullscreenAutoTitleAndExplicitName(t *testing.T) {
 	tr2, pw2, codeCh2, errOut2 := startFullscreen(t, root2, ws2, env2, 120, 30, &fakeLLM{reply: "pong"})
 	feed(t, pw2, "/session name My custom name\r")
 	waitOutput(t, tr2, "Session renamed: My custom name", 3*time.Second)
+	mark2 := outputMark(tr2)
 	feed(t, pw2, "hello world\r")
-	waitOutput(t, tr2, "pong", 5*time.Second)
+	waitOutputAfter(t, tr2, mark2, "pong", 5*time.Second)
+	waitTurnDoneAfter(t, tr2, mark2, 1)
 	sessions2, _ := storage.New(dataDir2).ListSessions()
 	if len(sessions2) != 1 || sessions2[0].Title != "My custom name" {
 		t.Fatalf("явное имя перезаписано: %+v", sessions2)
@@ -238,8 +244,10 @@ func TestFullscreenNewCreatesActiveSession(t *testing.T) {
 		t.Fatalf("стартовая сессия: %+v", sessions)
 	}
 	firstID := sessions[0].ID
+	mark := outputMark(tr)
 	feed(t, pw, "hello\r")
-	waitOutput(t, tr, "pong", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "pong", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	feed(t, pw, "/sessions new\r")
 	waitOutput(t, tr, "Start a new session?", 3*time.Second)
 	feed(t, pw, "y")
@@ -257,8 +265,12 @@ func TestFullscreenNewCreatesActiveSession(t *testing.T) {
 	if secondID == "" || !strings.Contains(tr.out.String(), secondID) {
 		t.Fatalf("новая сессия не показана: second=%q\n%s", secondID, tr.out.String())
 	}
+	// Новая сессия: «pong» и «Usage: calls=1» уже есть в накопительном выводе
+	// прошлой сессии, поэтому ждём только вывод после mark.
+	mark = outputMark(tr)
 	feed(t, pw, "second message\r")
-	waitOutput(t, tr, "pong", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "pong", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	waitUntil(t, "второе сообщение во второй сессии", 5*time.Second, func() bool {
 		msgs, _ := store.GetMessages(secondID)
 		return len(msgs) == 2
@@ -370,8 +382,12 @@ func TestFullscreenUsePopupAndTranscriptReload(t *testing.T) {
 	waitOutput(t, tr, "old answer", 3*time.Second)
 	waitOutput(t, tr, "session: "+target.ID, 3*time.Second)
 	// Следующее сообщение уходит в выбранную сессию.
+	// Вывод накопительный: старый «Usage: calls=1» уже мог быть в буфере, поэтому
+	// ждём именно новый usage после mark (барьер store.GetMessages — не барьер конца хода).
+	mark := outputMark(tr)
 	feed(t, pw, "follow up\r")
-	waitOutput(t, tr, "new reply", 5*time.Second)
+	waitOutputAfter(t, tr, mark, "new reply", 5*time.Second)
+	waitTurnDoneAfter(t, tr, mark, 1)
 	waitUntil(t, "сообщения в выбранной сессии", 5*time.Second, func() bool {
 		msgs, _ := store.GetMessages(target.ID)
 		return len(msgs) == 4
@@ -649,8 +665,10 @@ func TestFullscreenResumeFlagDefersStartupSession(t *testing.T) {
 		sessions, _ := store2.ListSessions()
 		return len(sessions) == 2
 	})
+	mark := outputMark(tr2)
 	feed(t, pw2, "hello\r")
-	waitOutput(t, tr2, "pong", 5*time.Second)
+	waitOutputAfter(t, tr2, mark, "pong", 5*time.Second)
+	waitTurnDoneAfter(t, tr2, mark, 1)
 	sessions, _ := store2.ListSessions()
 	if len(sessions) != 2 {
 		t.Fatalf("после отмены --resume лишние сессии: %+v", sessions)

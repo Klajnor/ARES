@@ -12,6 +12,7 @@ import (
 // TestToolUsageRecordAndEventDuration: исполненный инструмент пишет запись Kind="tool"
 // с именем и DurationMs > 0 и отдаёт DurationMs в EventToolResult.
 func TestToolUsageRecordAndEventDuration(t *testing.T) {
+	t.Parallel()
 	registry := tools.NewRegistry()
 	_ = registry.Register(tools.Tool{
 		Name: "slow_tool",
@@ -79,6 +80,7 @@ func TestToolUsageRecordAndEventDuration(t *testing.T) {
 // TestToolNotExecutedOnCancelNoUsage: отменённый ctx — инструмент не исполняется,
 // tool-запись не пишется, DurationMs события = 0.
 func TestToolNotExecutedOnCancelNoUsage(t *testing.T) {
+	t.Parallel()
 	executed := false
 	registry := tools.NewRegistry()
 	_ = registry.Register(tools.Tool{

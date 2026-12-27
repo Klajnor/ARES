@@ -11,6 +11,7 @@ import (
 )
 
 func TestAgentSystemPrepareRequestAndFinishTurnHooks(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	envMap := map[string]string{
 		"AI_API_KEY":     "sk-test",
@@ -139,6 +140,7 @@ func runQueueModeScenario(t *testing.T, env map[string]string, enqueue func(q *M
 }
 
 func TestAgentSystemQueueModesFromConfig(t *testing.T) {
+	t.Parallel()
 	enqueueSteers := func(q *MessageQueue) {
 		q.Steer("s1")
 		q.Steer("s2")

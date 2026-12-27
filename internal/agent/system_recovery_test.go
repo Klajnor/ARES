@@ -20,6 +20,7 @@ func hasRetryEvent(events []AgentEvent) (AgentEvent, bool) {
 }
 
 func TestAgentSystemOverflowRecovery(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			{Err: errors.New("context_length_exceeded: prompt is too long")},
@@ -81,6 +82,7 @@ func TestAgentSystemOverflowRecovery(t *testing.T) {
 }
 
 func TestAgentSystemTransientRetry(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			{Err: errors.New("HTTP 503 service unavailable")},
@@ -106,6 +108,7 @@ func TestAgentSystemTransientRetry(t *testing.T) {
 }
 
 func TestAgentSystemTransientRetryDisabled(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {
 			{Err: errors.New("HTTP 503 service unavailable")},

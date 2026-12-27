@@ -22,6 +22,7 @@ func countCompactions(entries []storage.Entry) int {
 }
 
 func TestCompactSessionManual(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "  SUMMARY-TEXT  "}},
 	}, 5, map[string]string{"ARES_COMPACT_KEEP_TOKENS": "1"})
@@ -101,6 +102,7 @@ func TestCompactSessionManual(t *testing.T) {
 }
 
 func TestCompactSessionNothingToCompact(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "unused"}},
 	}, 5, map[string]string{"ARES_COMPACT_KEEP_TOKENS": "1"})
@@ -127,6 +129,7 @@ func TestCompactSessionNothingToCompact(t *testing.T) {
 }
 
 func TestCompactSessionLLMError(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Err: errors.New("boom")}},
 	}, 5, map[string]string{"ARES_COMPACT_KEEP_TOKENS": "1"})
@@ -149,6 +152,7 @@ func TestCompactSessionLLMError(t *testing.T) {
 }
 
 func TestAutoCompactionInRun(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "AUTO-SUMMARY"}, {Text: "final answer"}},
 	}, 5, map[string]string{
@@ -195,6 +199,7 @@ func TestAutoCompactionInRun(t *testing.T) {
 }
 
 func TestCompactSessionRepeatedCarriesSummary(t *testing.T) {
+	t.Parallel()
 	// keepTokens=6 при сообщениях по 5 токенов сохраняет ровно 2 последних сообщения.
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "SUMMARY-ONE"}, {Text: "SUMMARY-TWO"}},
@@ -255,6 +260,7 @@ func TestCompactSessionRepeatedCarriesSummary(t *testing.T) {
 }
 
 func TestCompactSessionPromptAlwaysIncludesPriorSummary(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "SUMMARY-ONE"}, {Text: "SUMMARY-TWO"}},
 	}, 5, map[string]string{"ARES_COMPACT_KEEP_TOKENS": "1"})
@@ -319,6 +325,7 @@ func TestCompactSessionPromptAlwaysIncludesPriorSummary(t *testing.T) {
 }
 
 func TestCompactSessionPromptKeepsNewestOlderContext(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "SUMMARY"}},
 	}, 5, map[string]string{"ARES_COMPACT_KEEP_TOKENS": "1"})
@@ -351,6 +358,7 @@ func TestCompactSessionPromptKeepsNewestOlderContext(t *testing.T) {
 }
 
 func TestAutoCompactionSkippedWithLargeWindow(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "plain answer"}},
 	}, 5, map[string]string{"ARES_CONTEXT_WINDOW": "128000"})
@@ -380,6 +388,7 @@ func TestAutoCompactionSkippedWithLargeWindow(t *testing.T) {
 }
 
 func TestCompactionPromptIncludesBranchSummary(t *testing.T) {
+	t.Parallel()
 	h := newHarness(t, map[RoleName][]fakeStep{
 		RoleOrchestrator: {{Text: "NEW-SUMMARY"}},
 	}, 5, map[string]string{"ARES_COMPACT_KEEP_TOKENS": "1"})

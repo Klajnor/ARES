@@ -12,6 +12,7 @@ import (
 )
 
 func TestSanitizeHistorySynthesizesMissingToolResults(t *testing.T) {
+	t.Parallel()
 	in := []llm.Message{
 		{Role: "user", Content: "hi"},
 		{Role: "assistant", ToolCalls: []llm.ToolCall{
@@ -43,6 +44,7 @@ func TestSanitizeHistorySynthesizesMissingToolResults(t *testing.T) {
 }
 
 func TestSanitizeHistoryDropsOrphansAndDuplicates(t *testing.T) {
+	t.Parallel()
 	in := []llm.Message{
 		{Role: "tool", ToolCallID: "orphan_head", Content: "x"},
 		{Role: "user", Content: "hi"},
@@ -71,6 +73,7 @@ func TestSanitizeHistoryDropsOrphansAndDuplicates(t *testing.T) {
 }
 
 func TestSanitizeHistoryEmptyAndAssistantOnly(t *testing.T) {
+	t.Parallel()
 	if got := sanitizeHistory(nil); len(got) != 0 {
 		t.Errorf("sanitizeHistory(nil) = %#v", got)
 	}
@@ -107,6 +110,7 @@ func verifyToolPairs(t *testing.T, messages []llm.Message) {
 }
 
 func TestAgentSystemRunSanitizesInterruptedHistoryWithoutRewritingStore(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	envMap := map[string]string{
 		"AI_API_KEY":    "sk-test",

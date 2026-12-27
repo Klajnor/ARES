@@ -11,6 +11,7 @@ import (
 )
 
 func TestAskUserToolSchemaAndMode(t *testing.T) {
+	t.Parallel()
 	tool := findTool(t, []tools.Tool{AskUserTool()}, "ask_user")
 	if tool.ExecutionMode != "sequential" {
 		t.Errorf("ExecutionMode = %q, want sequential", tool.ExecutionMode)
@@ -74,6 +75,7 @@ func TestAskUserToolNoInteractiveUser(t *testing.T) {
 }
 
 func TestAskUserToolEmptyQuestion(t *testing.T) {
+	t.Parallel()
 	tool := findTool(t, []tools.Tool{AskUserTool()}, "ask_user")
 	called := false
 	ctx := tools.ToolContext{AskUser: func(context.Context, tools.AskUserRequest) (string, error) {
@@ -91,6 +93,7 @@ func TestAskUserToolEmptyQuestion(t *testing.T) {
 }
 
 func TestAskUserToolCallbackAnswer(t *testing.T) {
+	t.Parallel()
 	tool := findTool(t, []tools.Tool{AskUserTool()}, "ask_user")
 	var got tools.AskUserRequest
 	ctx := tools.ToolContext{AskUser: func(_ context.Context, req tools.AskUserRequest) (string, error) {
@@ -113,6 +116,7 @@ func TestAskUserToolCallbackAnswer(t *testing.T) {
 }
 
 func TestAskUserToolOptions(t *testing.T) {
+	t.Parallel()
 	tool := findTool(t, []tools.Tool{AskUserTool()}, "ask_user")
 	var got tools.AskUserRequest
 	ctx := tools.ToolContext{AskUser: func(_ context.Context, req tools.AskUserRequest) (string, error) {
@@ -173,6 +177,7 @@ func TestAskUserToolOptions(t *testing.T) {
 }
 
 func TestAskUserToolCallbackErrorAndCancellation(t *testing.T) {
+	t.Parallel()
 	tool := findTool(t, []tools.Tool{AskUserTool()}, "ask_user")
 	ctx := tools.ToolContext{AskUser: func(context.Context, tools.AskUserRequest) (string, error) {
 		return "", errors.New("ui closed")

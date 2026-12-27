@@ -61,6 +61,7 @@ func lastUserContent(messages []llm.Message) string {
 }
 
 func TestMessageQueueBasics(t *testing.T) {
+	t.Parallel()
 	var nilQueue *MessageQueue
 	nilQueue.Steer("x")
 	nilQueue.FollowUp("y")
@@ -122,6 +123,7 @@ func TestMessageQueueBasics(t *testing.T) {
 }
 
 func TestRunAgentSteerWithoutToolCalls(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	fake := &queueFakeLLM{steps: []queueStep{
 		{text: "first", after: func() { q.Steer("change of plan") }},
@@ -175,6 +177,7 @@ func TestRunAgentSteerWithoutToolCalls(t *testing.T) {
 }
 
 func TestRunAgentFollowUp(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	fake := &queueFakeLLM{steps: []queueStep{
 		{text: "first", after: func() { q.FollowUp("and summarize") }},
@@ -213,6 +216,7 @@ func TestRunAgentFollowUp(t *testing.T) {
 }
 
 func TestRunAgentSteerAfterToolCalls(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	fake := &queueFakeLLM{steps: []queueStep{
 		{text: "calling", calls: []llm.ToolCall{echoCall("c1")}, after: func() {
@@ -294,6 +298,7 @@ func TestRunAgentQueueRedaction(t *testing.T) {
 }
 
 func TestRunAgentQueueIgnoredWhitespaceAndNil(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	q.Steer("  \t")
 	q.FollowUp("\n")
@@ -329,6 +334,7 @@ func TestRunAgentQueueIgnoredWhitespaceAndNil(t *testing.T) {
 }
 
 func TestRunAgentQueueMaxStepsHonored(t *testing.T) {
+	t.Parallel()
 	q := NewMessageQueue()
 	fake := &queueFakeLLM{steps: []queueStep{
 		{text: "first", after: func() { q.FollowUp("again") }},

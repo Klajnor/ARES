@@ -14,6 +14,7 @@ import (
 )
 
 func TestSelfTrialToolRegistered(t *testing.T) {
+	t.Parallel()
 	tool := findTool(t, SelfTools(), "self_trial")
 	if strings.TrimSpace(tool.Description) == "" {
 		t.Error("self_trial: пустое описание")
@@ -57,6 +58,7 @@ func TestSelfTrialToolRegistered(t *testing.T) {
 }
 
 func TestSelfTrialToolBadAction(t *testing.T) {
+	t.Parallel()
 	tool := findTool(t, SelfTools(), "self_trial")
 	tctx := tools.ToolContext{RootDir: t.TempDir()}
 	for _, action := range []any{nil, "", "  ", "bogus"} {
@@ -76,6 +78,7 @@ func TestSelfTrialToolBadAction(t *testing.T) {
 }
 
 func TestSelfTrialToolStatus(t *testing.T) {
+	t.Parallel()
 	tool := findTool(t, SelfTools(), "self_trial")
 	root := t.TempDir()
 	out, err := tool.Execute(context.Background(), map[string]any{"action": "status"}, tools.ToolContext{RootDir: root})
@@ -91,6 +94,7 @@ func TestSelfTrialToolStatus(t *testing.T) {
 }
 
 func TestTrialStartArgs(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string

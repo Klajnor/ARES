@@ -2542,7 +2542,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `github.com/o/r` → `o/r`; non-GitHub URLs/local paths are kept as-is (or empty where a GitHub repo is required).
 - `buildinfo.Resolve(ctx, rootDir)` → `Distribution` (Repository → origin), `OriginURL`, `UpstreamURL`,
   `Branch`; a provenance line (masked URLs) is added to every role's prompt; `ares version` prints
-  Version/Commit/Repository/Upstream (masked).
+  Version/Commit/Repository/Upstream (masked). Git data is cached per normalized `rootDir` for the process
+  lifetime (`sync.Map`, env/ldflags still read per call; no `.git`/bare `HEAD`+`objects` in `rootDir` or
+  parents → no git spawns). Production invalidates the cache with `buildinfo.ResetCache()` after repo
+  mutations: `trial.Accept` (checkout/merge/push, before `buildProductionBinary` and on any exit; not
+  `Rework`/`Cleanup`/`Build` — they do not change git refs), `self_merge` (deferred on any exit),
+  `self_branch` create/switch, `self_commit`, `self_reset`; `self_push` changes no local refs.
 - `scripts/build.ps1` builds `bin/ares.exe` with `-s -w` and `-X` for buildinfo; Version comes from
   `git describe --tags --always` (release tags `v0.0.0.N` exist); non-GitHub remote → Repository empty,
   build succeeds.

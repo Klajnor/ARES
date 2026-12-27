@@ -74,6 +74,7 @@ func newAnthropicCaptureServer(t *testing.T) (*httptest.Server, *sessionReqCaptu
 }
 
 func TestSessionModelOverrideUsesSessionConfig(t *testing.T) {
+	t.Parallel()
 	origSrv, origCap := newOpenAICaptureServer(t)
 	overrideSrv, overrideCap := newOpenAICaptureServer(t)
 	dir := t.TempDir()
@@ -127,6 +128,7 @@ func TestSessionModelOverrideUsesSessionConfig(t *testing.T) {
 }
 
 func TestSessionModelOverrideBranchLocal(t *testing.T) {
+	t.Parallel()
 	origSrv, origCap := newOpenAICaptureServer(t)
 	srvA, capA := newOpenAICaptureServer(t)
 	srvB, capB := newOpenAICaptureServer(t)
@@ -218,6 +220,7 @@ func TestSessionModelOverrideBranchLocal(t *testing.T) {
 }
 
 func TestSessionModelOverrideThinkingUnset(t *testing.T) {
+	t.Parallel()
 	origSrv, origCap := newOpenAICaptureServer(t)
 	srv, cap := newOpenAICaptureServer(t)
 	dir := t.TempDir()
@@ -268,6 +271,7 @@ func TestSessionModelOverrideThinkingUnset(t *testing.T) {
 }
 
 func TestSessionModelOverrideCompaction(t *testing.T) {
+	t.Parallel()
 	origSrv, origCap := newOpenAICaptureServer(t)
 	overrideSrv, overrideCap := newOpenAICaptureServer(t)
 	dir := t.TempDir()
@@ -326,6 +330,7 @@ func TestSessionModelOverrideCompaction(t *testing.T) {
 }
 
 func TestSessionModelOverrideBranchSummary(t *testing.T) {
+	t.Parallel()
 	origSrv, origCap := newOpenAICaptureServer(t)
 	overrideSrv, overrideCap := newOpenAICaptureServer(t)
 	dir := t.TempDir()
@@ -398,6 +403,7 @@ func TestSessionModelOverrideBranchSummary(t *testing.T) {
 }
 
 func TestSessionModelOverrideAnthropic(t *testing.T) {
+	t.Parallel()
 	origSrv, origCap := newOpenAICaptureServer(t)
 	anthSrv, anthCap := newAnthropicCaptureServer(t)
 	dir := t.TempDir()
