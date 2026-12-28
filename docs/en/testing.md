@@ -700,12 +700,13 @@ providers package (`providers_test.go`: `TestPresetsOrderedUniqueAndComplete` �
 completeness incl. `google`/`groq`/`mistral`/`xai`/`opencode-go` before `ollama`/`lmstudio`/`custom`,
 `TestOpenCodeGoPreset` — Name "OpenCode Go", API openai, base URL
 `https://opencode.ai/inference/go/openai/v1`, default model `kimi-k3` (first in `Models` and present),
-`NeedsKey`, KeyHint `https://opencode.ai/console`, `KeyEnv "OPENCODE_API_KEY"`, 34 chat models (all with
-`Context`/`MaxTokens > 0`); `TestPresetContextWindows` — `deepseek` = `deepseek-flash`/`deepseek-v4-pro`
-(1,048,576, aliases `deepseek-chat`/`deepseek-reasoner` absent), `opencode-go` windows (e.g. `kimi-k3`
-1,048,576, `deepseek-v4.1-flash` 1,000,000, `grok-4.7` 500,000, `subq-savant-1.5` 4,194,304); `Find`, `Match`
+`NeedsKey`, KeyHint `https://opencode.ai/console`, `KeyEnv "OPENCODE_API_KEY"`; `TestPresetContextWindows` —
+34 chat models in `opencode-go` (all with `Context`/`MaxTokens > 0`; windows e.g. `kimi-k3` 1,048,576,
+`deepseek-v4.1-flash` 1,000,000, `grok-4.7` 500,000, `subq-savant-1.5` 4,194,304), `deepseek` =
+`deepseek-flash`/`deepseek-v4-pro` (1,048,576, `deepseek-flash` MaxTokens 393,216, aliases
+`deepseek-chat`/`deepseek-reasoner` absent), `ollama`/`lmstudio` Context 0; `Find`, `Match`
 normalization and rejection of unknown/empty/`custom`, `ModelsFor`, defaults matching ARES defaults;
-`presets_extra_test.go`: built-in expanded catalog sanity/order/deep copy, `KeyEnvList`, new `models.json` fields and negative validation, `ResolveModelRuntimeSettings`, `existingModelAdditions` merge (`deepseek-flash` Context 1048576/MaxTokens 393216/Cost 0.15/0.6/0.003/ThinkingLevelMap, order kept; `deepseek-v4-pro` appended; `mistral-large-latest` updated); `load_test.go`: `TestNewPresetsSanity`,
+`presets_extra_test.go`: `TestPresetsExtraCatalog` — built-in expanded catalog sanity/order/deep copy, `KeyEnvList`, new `models.json` fields and negative validation, `ResolveModelRuntimeSettings`, `existingModelAdditions` merge (`deepseek-flash` Context 1048576/MaxTokens 393216/Cost 0.15/0.6/0.003/ThinkingLevelMap, order kept; `deepseek-v4-pro` appended; `mistral-large-latest` updated); `load_test.go`: `TestNewPresetsSanity`,
 `TestLoadMissingFileEqualsPresets`, `TestLoadInvalidJSON`, `TestLoadInvalidProviderID`,
 `TestLoadInvalidAPI`, `TestLoadNewProviderMissingBaseURL`, `TestLoadEmptyProvidersIsBuiltins`,
 `TestLoadOverridesBuiltin` (non-empty overrides/empty keeps built-in, `needsKey` only when present, non-empty

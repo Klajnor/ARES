@@ -2805,11 +2805,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     popup / cancel turn ·
     PgUp/PgDn scroll · Home/End, Left/Right/Up/Down (history when the cursor is on the first/last row and no
     popup is open), Ctrl+A/Ctrl+E start/end of text, Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete
-    word · mouse (fullscreen, `ARES_MOUSE` default on): wheel scrolls the transcript by 3 lines, right
-    press = Esc, left click is a no-op on the main screen; in dialogs wheel moves the selection (select,
+    word · mouse (fullscreen, `ARES_MOUSE` default on): wheel scrolls the transcript by 3 lines, left click
+    is a no-op on the main screen, right press/release is ignored (no-op) on the main screen and in dialogs
+    (it does not act as Esc, cancel a turn or close a dialog); in dialogs wheel moves the selection (select,
     tree) or scrolls (info), left click selects/activates a row (select, tree: repeat click on the selected
-    row = Enter), activates a confirm button, places the input-dialog cursor by column, right press = Esc
-    in any dialog · Ctrl+L full redraw · Ctrl+C cancel the turn, else clear non-empty input, else confirm the exit ·
+    row = Enter), activates a confirm button, places the input-dialog cursor by column · Ctrl+L full redraw ·
+    Ctrl+C cancel the turn, else clear non-empty input, else confirm the exit ·
     Ctrl+D exit (also from an open dialog: the dialog is closed without applying its result).
     `@`-token popup (`suggestFiles`): typing/updating text recomputes it for the cursor position; Up/Down move
     the selection, Enter/Tab apply `@<path> ` (Enter with an open popup does not send the turn; the whole
