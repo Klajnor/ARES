@@ -5,6 +5,147 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Проверка подключения провайдера, импорт opencode.json, резервные модели (`fallback`) и правки ревью v0.0.0.50
+## 2026-12-28 — Provider connection probe, opencode.json import, fallback models and v0.0.0.50 review fixes
+
+### Русский
+- **Хранилище (`internal/storage`)**: `fastLeafParentLocked` при пустом `LeafID` принимает envelope только
+  без префикса `legacy-` (иначе `okFast=false` — полное чтение `readEntriesLocked`, без ложного
+  `ParentID`); ошибка сериализации `entry.Kind=="message"` снова `не удалось сериализовать сообщение: %w`,
+  остальные — `%s`. Тест `TestFastAppendLegacyPrefixedEnvelopeFallsBack`. Уточнено описание в
+  `docs/en/architecture.md`.
+- **Проверка провайдера (`internal/app/provider_probe.go`)**: `Runtime.ProbeProvider(ctx, providerID, model)`
+  — живой минимальный запрос, переиспользующий `probeSelfConfigModel` (`MaxTokens: 8`, таймаут ≤60 с);
+  ключ только проверяемого провайдера через `ResolveRoleAPIKey` (`"probe"`), результат
+  `ProviderProbeResult{ProviderID, Provider, Model, BaseURL, OK, LatencyMs, Error, KeySource, KeyName,
+  KeyHint}`; `BaseURL`/`Error` очищены `security.Redact`+`MaskURLSecrets`, в UI/ошибках только имя/env-имя/
+  `…last4`, без секретов. TUI: пункт «Проверить подключение…» в действиях провайдера (`providers_probe_tui.go`),
+  выбор модели (или default при пустом списке), фоновая горутина через буферизованный канал (1),
+  `providerProbeSeq`-инвалидация, `pollProviderProbe()` в главном цикле, `defer a.cancelProviderProbe()`;
+  ожидание — `openSelect` с отменой (Esc/Enter отменяет HTTP-запрос и возвращает в действия), результат —
+  `openInfo`. Тесты `internal/app/provider_probe_test.go` (`TestProbeProviderUsesOwnBucketKeyAndMasksErrors`,
+  `TestProbeProviderEnvKeyAndCancel`) и `internal/interfaces/tui/providers_probe_test.go`
+  (`TestProviderProbeMenuItemAndSuccess`, `TestProviderProbeCancelInvalidatesLateResult`).
+- **Импорт OpenCode (`internal/app/opencode_import.go`, `internal/providers/models_file_write.go`)**:
+  `PreviewOpenCodeImport(path)` читает JSONC (`stripJSONC`: `//`/`/* */` и висячие запятые вне строк, лимит
+  8 МиБ, обычный файл) и возвращает `OpenCodeImportPlan` (провайдеры, предупреждения, sha256 источника,
+  приватные патчи/ключи) без записи; `ApplyOpenCodeImport(plan)` отвергает изменённый файл, мержит поля
+  через `providers.BuildMergedModelsJSON` (поле-в-поле поверх сырых объектов, неизвестные поля/верхние ключи
+  сохраняются, валидация `applyModelsData` — тот же путь, что у `Load`, `ExistingProviderFields`,
+  `ValidProviderID`), атомарно пишет `models.json` (0600, откат при ошибке), литеральные `apiKey` сохраняет
+  только зашифрованно в `provider_keys` через `SaveProviderKey` и вызывает `RefreshProviderKeys`.
+  `{env:VAR}`-ключи → `keyEnvs` (мерж), `{env:VAR}` в заголовках → `${VAR}`, литеральные секретные заголовки
+  (`Authorization`/`api-key`/`apikey`/`x-api-key`) и `{file:...}` не переносятся (предупреждения); `cost`
+  копируется как USD за 1 млн токенов (единицы OpenCode/models.dev); `npm` с `anthropic` (или id
+  `anthropic`) → `api: anthropic`, иначе `openai`; `defaultModel` из верхнего `"model"` (`<ocID>/<model>`)
+  или первая отсортированная модель (без моделей — существующий/встроенный default); коллизии id
+  санитайзятся (`custom`→`custom-import`, `-2`…). TUI: пункт «Импорт из
+  OpenCode (opencode.json)…» (`providers_import_tui.go`), путь с дефолтом из существующих
+  `<workspace>/opencode.json`, `<root>/opencode.json`, `~/.config/opencode/opencode.json`; превью `openSelect`
+  без секретов (сводка, провайдеры, предупреждения), «Отмена»/Esc ничего не меняет, «Импортировать»
+  применяет и возвращает обновлённый список провайдеров. Тесты
+  `internal/providers/models_file_write_test.go`, `internal/app/opencode_import_test.go`
+  (`TestOpenCodeImportPreviewApplyAndKeys`, `TestStripJSONC`, `TestPreviewOpenCodeImportNoSideEffectsAndChangedFile`),
+  `internal/interfaces/tui/providers_probe_test.go` (`TestProvidersListHasImportOpenCodeAndImportFlow`).
+- **Резервные модели (`internal/roles`, `internal/agent`)**: `agents.json` `fallback` у агента (до 8 строк
+  `"пресет/модель[#effort]"` или `"модель[#effort]"`; валидация при загрузке, ошибки
+  `roles.error.agentFallbackTooLong`/`presetNotFound`/`agentThinking`, вложенных fallback нет), сохраняется
+  при `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent`, доступен как `RoleConfig.FallbackModels`;
+  `roles.ResolveFallbackModels` очищает ключи. `AgentSystem.buildFallbackLLMs` пропускает дубликат основной
+  модели и `NeedsKey` без ключа (без `LLMFactory`), резолвит ключ каждого кандидата через `s.resolveAPIKey`
+  (своя корзина/endpoint; без резолвера — только тот же endpoint) и регистрирует его. `RunAgent`:
+  `callWithLLM` вместо `callLLM`, `[]FallbackLLM`, `EventFallback` (`type: "fallback"`, `message` = безопасная
+  метка, `OK: true`); переключение `activeLLM/Provider/Model/Effort` внутри того же хода (без второго
+  сообщения пользователя) только при `err != nil && !fallbackSwitched && len(Fallbacks) > 0 &&
+  ctx.Err() == nil && !primaryEmitted && isFallbackEligibleError(err)` (429/5xx/сеть/таймаут/401/403/404;
+  не 400, не overflow, не отмена), ретраев кандидата ≤`min(MaxRetries, 2)`; успешный кандидат остаётся до
+  конца хода, usage пишется на него, при провале всех возвращается исходная ошибка primary. Событие
+  `fallback` печатается в TUI (`tui.eventFallback`) и CLI (`event.fallback`), RU/EN ключи i18n.
+  Тесты `internal/roles/fallback_test.go`, `internal/agent/fallback_test.go`,
+  `internal/app/fallback_e2e_test.go` (2 httptest-сервера: A всегда 503, B SSE-текст; проверка ключей
+  каждого провайдера, одного user-сообщения, пропуска кандидата без ключа при `needsKey: true`).
+- **Доработка раунда 1 (B1–B3, ревью)**: TUI-цикл не уходит в `continue` при `providerProbeCh != nil`, поэтому
+  результат фоновой пробы появляется без нажатий (e2e `TestProviderProbeResultAppearsWithoutKeysInFullscreen`);
+  ключ `fallback` резолвится `Runtime.ResolveFallbackKey`/`resolveRoleKeyOpts`: `ResolveFallbackModels` очищает
+  `APIKeyEnv`, кандидат на том же endpoint наследует ключ роли (включая `api_key_env`/`ARES_<ROLE>_API_KEY`),
+  на другом — глобальный env/свой бакет/`KeyEnvList()` без ролевого env-ключа (`fallback_key_e2e_test.go`);
+  литеральные секретные заголовки определяет `isSecretHeaderName` (подстроки `authorization`/`api-key`/
+  `api_key`/`apikey`/`token`/`secret`/`cookie`/`password`/`private-key`/`privatekey`, шаблоны
+  `${VAR}`/`{apiKey}` разрешены); `OpenCodeImportPlan.String()`/`GoString()` не печатают `dbKeys`; превью
+  импорта выводит имя провайдера/заголовка в начале полной строки `Label` (читаемо на ширине 100); проба
+  применяет `providers.ResolveModelRuntimeSettings` (`headers`/`bearerAuth`/`maxTokensField`/...) — провайдеры
+  с авторизацией только через заголовок проходят пробу; web `app.js` показывает событие `fallback`.
+- **Документация**: `docs/en/config.md`, `docs/ru/config.md`, `docs/en/tui.md`, `docs/ru/tui.md`,
+  `docs/en/cli-rpc.md`, `docs/ru/cli-rpc.md`, `docs/en/agent.md`, `docs/en/architecture.md`, `readme.md`,
+  `AGENTS.md` (сокращён под бюджет: LF-blob ≤ 32 500 байт, все прежние backtick-токены сохранены).
+
+### English
+- **Storage (`internal/storage`)**: with an empty `LeafID`, `fastLeafParentLocked` accepts an envelope only
+  when its id has no `legacy-` prefix (otherwise `okFast=false` — full `readEntriesLocked`, no false
+  `ParentID`); serialization errors for `entry.Kind=="message"` are `не удалось сериализовать сообщение: %w`
+  again, others use `%s`. Test `TestFastAppendLegacyPrefixedEnvelopeFallsBack`. `docs/en/architecture.md`
+  updated.
+- **Provider probe (`internal/app/provider_probe.go`)**: `Runtime.ProbeProvider(ctx, providerID, model)` is a
+  live minimal request reusing `probeSelfConfigModel` (`MaxTokens: 8`, timeout ≤60 s); the key is the probed
+  provider's own via `ResolveRoleAPIKey` (`"probe"`); returns
+  `ProviderProbeResult{ProviderID, Provider, Model, BaseURL, OK, LatencyMs, Error, KeySource, KeyName,
+  KeyHint}` with `security.Redact`+`MaskURLSecrets` on URL/error and only name/env name/`…last4` in UI and
+  errors (never secrets). TUI: "Check connection…" in provider actions (`providers_probe_tui.go`), model
+  picker (default when empty), background goroutine via a buffered channel (1), `providerProbeSeq`
+  invalidation, `pollProviderProbe()` in the main loop, `defer a.cancelProviderProbe()`; waiting `openSelect`
+  with cancel (Esc/Enter cancels the HTTP request and returns to actions), result `openInfo`. Tests
+  `internal/app/provider_probe_test.go`, `internal/interfaces/tui/providers_probe_test.go`.
+- **OpenCode import (`internal/app/opencode_import.go`, `internal/providers/models_file_write.go`)**:
+  `PreviewOpenCodeImport(path)` parses JSONC (`stripJSONC`: `//`/`/* */` and trailing commas outside strings,
+  8 MiB limit, regular file) into `OpenCodeImportPlan` (providers, warnings, source sha256, private
+  patches/keys) without writes; `ApplyOpenCodeImport(plan)` rejects a changed source, merges fields via
+  `providers.BuildMergedModelsJSON` (field-by-field over raw objects, unknown fields/top-level keys kept,
+  validation through `applyModelsData` — the same path as `Load`; `ExistingProviderFields`,
+  `ValidProviderID`), writes `models.json` atomically (0600, rollback on error), stores literal `apiKey`
+  values only encrypted in `provider_keys` via `SaveProviderKey` and calls `RefreshProviderKeys`.
+  `{env:VAR}` keys → `keyEnvs` (merged), `{env:VAR}` headers → `${VAR}`, literal secret headers
+  (`Authorization`/`api-key`/`apikey`/`x-api-key`) and `{file:...}` are skipped with warnings; `cost` is
+  copied as USD per 1M tokens (OpenCode/models.dev units); `npm` containing `anthropic` (or id `anthropic`)
+  → `api: anthropic`, else `openai`; `defaultModel` from top-level `"model"` (`<ocID>/<model>`) or the first
+  sorted model (with no models — existing/builtin default); id collisions sanitized
+  (`custom`→`custom-import`, `-2`…). TUI: "Import from OpenCode (opencode.json)…"
+  (`providers_import_tui.go`), path prefilled from an existing `<workspace>/opencode.json`,
+  `<root>/opencode.json` or `~/.config/opencode/opencode.json`; secret-free `openSelect` preview (summary,
+  providers, warnings), "Cancel"/Esc changes nothing, "Import" applies and reopens the refreshed providers
+  list. Tests `internal/providers/models_file_write_test.go`, `internal/app/opencode_import_test.go`,
+  `internal/interfaces/tui/providers_probe_test.go`.
+- **Fallback models (`internal/roles`, `internal/agent`)**: `agents.json` per-agent `fallback` (max 8 specs
+  `"preset/model[#effort]"` or `"model[#effort]"`; load-validated, errors
+  `roles.error.agentFallbackTooLong`/`presetNotFound`/`agentThinking`, no nested fallback), preserved by
+  `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent`, exposed as `RoleConfig.FallbackModels`;
+  `roles.ResolveFallbackModels` clears keys. `AgentSystem.buildFallbackLLMs` skips a candidate equal to the
+  primary and `NeedsKey` without a key (no `LLMFactory`), resolves each candidate's own key via
+  `s.resolveAPIKey` (own bucket/endpoint; without a resolver only the same endpoint inherits) and registers
+  it. `RunAgent`: `callWithLLM` replaces `callLLM`, `[]FallbackLLM`, `EventFallback` (`type: "fallback"`,
+  `message` = safe label, `OK: true`); switch of `activeLLM/Provider/Model/Effort` inside the same turn (no
+  second user message) only when `err != nil && !fallbackSwitched && len(Fallbacks) > 0 && ctx.Err() == nil &&
+  !primaryEmitted && isFallbackEligibleError(err)` (429/5xx/network/timeout/401/403/404; not 400, not
+  overflow, not cancel), candidate retries ≤`min(MaxRetries, 2)`; the first success sticks for the turn,
+  usage records it, all-failed returns the original primary error. The `fallback` event is printed in TUI
+  (`tui.eventFallback`) and CLI (`event.fallback`), RU/EN i18n keys. Tests `internal/roles/fallback_test.go`,
+  `internal/agent/fallback_test.go`, `internal/app/fallback_e2e_test.go` (two httptest servers: A always 503,
+  B SSE text; per-provider key checks, one user message, keyless `needsKey: true` candidate skipped).
+- **Round 1 fixes (B1–B3, review)**: the TUI loop no longer `continue`s while `providerProbeCh != nil`, so the
+  background probe result appears without key presses
+  (`TestProviderProbeResultAppearsWithoutKeysInFullscreen`); the fallback key is resolved by
+  `Runtime.ResolveFallbackKey`/`resolveRoleKeyOpts`: `ResolveFallbackModels` clears `APIKeyEnv`, a candidate on
+  the same endpoint inherits the role key (including `api_key_env`/`ARES_<ROLE>_API_KEY`), another endpoint
+  uses global env/its own bucket/`KeyEnvList()` without the role env key (`fallback_key_e2e_test.go`); literal
+  secret headers are detected by `isSecretHeaderName` (substrings `authorization`/`api-key`/`api_key`/
+  `apikey`/`token`/`secret`/`cookie`/`password`/`private-key`/`privatekey`, templated `${VAR}`/`{apiKey}`
+  kept); `OpenCodeImportPlan.String()`/`GoString()` never print `dbKeys`; import preview puts the
+  provider/header name first in the full `Label` line (readable at width 100); the probe applies
+  `providers.ResolveModelRuntimeSettings` (`headers`/`bearerAuth`/`maxTokensField`/...), so header-only auth
+  providers probe OK; web `app.js` shows the `fallback` event.
+- **Docs**: `docs/en/config.md`, `docs/ru/config.md`, `docs/en/tui.md`, `docs/ru/tui.md`,
+  `docs/en/cli-rpc.md`, `docs/ru/cli-rpc.md`, `docs/en/agent.md`, `docs/en/architecture.md`, `readme.md`,
+  `AGENTS.md` (trimmed under budget: LF blob ≤ 32 500 bytes, all previous backtick tokens preserved).
+
 ## 2026-12-28 — Быстрый листовой append в хранилище (без O(N²) перечитывания JSONL), лимит попыток межшаговой компакции и оценка токенов кириллицы/CJK
 ## 2026-12-28 — Fast leaf append in storage (no O(N²) JSONL rereads), mid-turn compaction attempt cap and Cyrillic/CJK token estimate
 

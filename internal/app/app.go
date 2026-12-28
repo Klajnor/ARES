@@ -336,7 +336,14 @@ func (pr *providerKeyResolver) applyRoleKeys(cfg *config.Config, rolesCfg *roles
 // roleKeyBucket > KeyEnvList() провайдера роли > "" (чужой сохранённый ключ другого
 // провайдера/endpoint не наследуется).
 func (pr *providerKeyResolver) resolveRoleKey(rc *roles.RoleConfig, role string, cfg *config.Config, env map[string]string) error {
-	if rc == nil || roleHasExplicitKeyEnv(env, role, rc) {
+	return pr.resolveRoleKeyOpts(rc, role, cfg, env, true)
+}
+
+// resolveRoleKeyOpts — тело resolveRoleKey; useRoleKeyEnv=false игнорирует ролевые
+// привязки ключа (api_key_env и ARES_<ROLE>_API_KEY) и используется для fallback-
+// кандидата на другом провайдере/endpoint (ключ роли принадлежит её основному серверу).
+func (pr *providerKeyResolver) resolveRoleKeyOpts(rc *roles.RoleConfig, role string, cfg *config.Config, env map[string]string, useRoleKeyEnv bool) error {
+	if rc == nil || (useRoleKeyEnv && roleHasExplicitKeyEnv(env, role, rc)) {
 		return nil
 	}
 	if sameProviderEndpoint(rc, cfg) {
@@ -797,6 +804,51 @@ func (r *Runtime) ResolveRoleAPIKey(role string, rc roles.RoleConfig) string {
 	return rc.APIKey
 }
 
+// ResolveFallbackKey разрешает API-ключ fallback-кандидата роли. Ролевые привязки
+// ключа (api_key_env/ARES_<ROLE>_API_KEY) принадлежат основному провайдеру роли, поэтому:
+//   - кандидат на ТОМ ЖЕ провайдере и endpoint, что базовая роль, наследует baseAPIKey
+//     (включая ключ из ролевого api_key_env, уже разрешённый в runCfg.APIKey);
+//   - кандидат на ДРУГОМ endpoint получает ключ только из глобального env (AI_API_KEY/
+//     ARES_API_KEY), активного ключа бакета кандидата (ProviderID/MatchIn) или его
+//     KeyEnvList() — без ролевых api_key_env/ARES_<ROLE>_API_KEY.
+//
+// На любой ошибке резолвера — fail-closed "" (ключ другого провайдера не возвращается).
+func (r *Runtime) ResolveFallbackKey(role string, fb roles.RoleConfig, baseAPIKey, baseProvider, baseBaseURL string) string {
+	if r == nil {
+		return ""
+	}
+	env := r.runtimeEnv()
+	cfg := config.LoadConfig(env, r.SettingsDir)
+	if len(r.ScopedModelsOverride) > 0 {
+		cfg.ScopedModels = append([]string(nil), r.ScopedModelsOverride...)
+	}
+	pr, err := newProviderKeyResolver(r.SettingsDir)
+	if err != nil {
+		return ""
+	}
+	defer pr.close()
+	if err := pr.applyConfigKey(&cfg, env); err != nil {
+		return ""
+	}
+	if strings.EqualFold(strings.TrimSpace(fb.Provider), strings.TrimSpace(baseProvider)) &&
+		normalizeEndpointURL(fb.BaseURL) == normalizeEndpointURL(baseBaseURL) {
+		if key := strings.TrimSpace(baseAPIKey); key != "" {
+			security.RegisterSecret(key)
+			return key
+		}
+	}
+	fbCopy := fb
+	fbCopy.APIKeyEnv = ""
+	if err := pr.resolveRoleKeyOpts(&fbCopy, role, &cfg, env, false); err != nil {
+		return ""
+	}
+	if key := strings.TrimSpace(fbCopy.APIKey); key != "" {
+		security.RegisterSecret(key)
+		return key
+	}
+	return ""
+}
+
 // RefreshProviderKeys перечитывает Config/Roles из env и ares.db (без записи настроек и env),
 // заново разрешает API-ключи (явный env > именованный ключ провайдера в БД > KeyEnv) и
 // применяет фильтр инструментов. Нужен после изменения provider_keys в БД напрямую.
@@ -1076,6 +1128,8 @@ func (r *Runtime) NewAgentSystem(onEvent func(agent.AgentEvent)) (*agent.AgentSy
 		Providers: list,
 		// Пересчёт ключа роли при session model_change на другого провайдера/endpoint.
 		ResolveAPIKey: r.ResolveRoleAPIKey,
+		// Ключ fallback-кандидата: тот же endpoint — ключ роли, другой — бакет кандидата.
+		ResolveFallbackKey: r.ResolveFallbackKey,
 	})
 }
 

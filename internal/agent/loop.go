@@ -44,9 +44,19 @@ const (
 	EventSubagentStart  = "subagent_start"
 	EventSubagentEnd    = "subagent_end"
 	EventRetry          = "retry"
+	EventFallback       = "fallback"
 	EventDone           = "done"
 	EventError          = "error"
 )
+
+// FallbackLLM — запасной LLM-клиент и метаданные для переключения при сбое основного провайдера.
+type FallbackLLM struct {
+	Provider        string // тип API ("openai"/"anthropic") для usage
+	Model           string
+	ReasoningEffort string
+	Label           string // безопасная метка "preset/model" для события (без ключа/URL секретов)
+	LLM             LlmLike
+}
 
 // AgentEvent — событие цикла агента для CLI/TUI/web.
 // Role — роль, внутри которой произошло событие (у событий субагента — роль субагента;
@@ -150,6 +160,10 @@ type RunAgentOptions struct {
 	// OnUsage — хук учёта usage: вызывается после каждого успешного вызова LLM (Kind="")
 	// и каждого исполненного инструмента (Kind="tool", Tool, DurationMs).
 	OnUsage func(llm.UsageRecord)
+	// Fallbacks — запасные модели в порядке попыток (пусто — прежнее поведение).
+	// Переключаются только при ошибках провайдера/ключа/модели (429/5xx/сеть/таймаут/401/403/404),
+	// не при отмене ctx, не после дельт стрима и не при переполнении контекста.
+	Fallbacks []FallbackLLM
 	// MaxRetries — число повторных попыток LLM-вызова при временных ошибках (0 = без повторов).
 	MaxRetries int
 	// RetryDelay — базовая задержка перед повтором (по умолчанию 500ms; экспоненциально: RetryDelay*2^(retry-1)).
@@ -438,6 +452,30 @@ func isTransientLLMError(err error) bool {
 	return strings.HasSuffix(strings.TrimSpace(msg), "eof")
 }
 
+// isFallbackEligibleError — ошибка, при которой имеет смысл пробовать fallback-модель:
+// 429/5xx/сетевой сбой/таймаут (isTransientLLMError) или 401/403/404. Отмена контекста
+// и переполнение контекста сюда не входят.
+func isFallbackEligibleError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "context canceled") || strings.Contains(msg, "context deadline exceeded") {
+		return false
+	}
+	if isContextOverflowError(err) {
+		return false
+	}
+	var httpErr *llm.HTTPError
+	if errors.As(err, &httpErr) && httpErr != nil {
+		switch httpErr.StatusCode {
+		case 401, 403, 404:
+			return true
+		}
+	}
+	return isTransientLLMError(err)
+}
+
 // isContextOverflowError — эвристика переполнения контекста модели по тексту ошибки провайдера.
 func isContextOverflowError(err error) bool {
 	if err == nil {
@@ -578,21 +616,29 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 	recoveryUsed := false
 	consecutiveLengthToolSkips := 0
 
-	// streamedText — сырой текст текущего вызова callLLM (только для сохранения частичного
-	// ответа при отмене хода; сбрасывается в начале каждого callLLM).
+	// streamedText — сырой текст текущего вызова LLM (только для сохранения частичного
+	// ответа при отмене хода; сбрасывается в начале каждого вызова).
 	var streamedText strings.Builder
+	activeLLM := opts.LLM
+	activeProvider := opts.Provider
+	activeModel := opts.Model
+	activeEffort := opts.ReasoningEffort
+	fallbackSwitched := false
 
-	// callLLM — вызов LLM с повторами при временных ошибках (только если в неудачной попытке не было streaming-дельт).
-	callLLM := func(definitions []llm.ToolDefinition) (*llm.ChatResponse, int64, error) {
+	// callWithLLM — вызов LLM-клиента с повторами при временных ошибках (только если в
+	// неудачной попытке не было streaming-дельт). retryCap ограничивает число повторов сверху,
+	// 4-е значение — были ли в этой серии попыток отправлены streaming-дельты пользователю.
+	callWithLLM := func(client LlmLike, definitions []llm.ToolDefinition, retryCap int) (*llm.ChatResponse, int64, error, bool) {
 		streamedText.Reset()
 		baseDelay := opts.RetryDelay
 		if baseDelay <= 0 {
 			baseDelay = defaultRetryBase
 		}
-		maxRetries := opts.MaxRetries
+		maxRetries := retryCap
 		if maxRetries < 0 {
 			maxRetries = 0
 		}
+		emittedAny := false
 		for attempt := 0; ; attempt++ {
 			var (
 				response *llm.ChatResponse
@@ -601,7 +647,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			)
 			// duration_ms — только успешная попытка (без неудачных попыток и backoff).
 			attemptStart := time.Now()
-			if streamer, ok := opts.LLM.(streamingLLM); ok {
+			if streamer, ok := client.(streamingLLM); ok {
 				response, err = streamer.ChatStream(ctx, messages, llm.ChatOptions{Tools: definitions}, func(delta llm.StreamDelta) {
 					if delta.Text == "" {
 						return
@@ -611,13 +657,16 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 					emit(AgentEvent{Type: EventAssistantDelta, Role: role, Text: security.Redact(delta.Text)})
 				})
 			} else {
-				response, err = opts.LLM.Chat(ctx, messages, llm.ChatOptions{Tools: definitions})
+				response, err = client.Chat(ctx, messages, llm.ChatOptions{Tools: definitions})
+			}
+			if emitted {
+				emittedAny = true
 			}
 			if err == nil {
-				return response, time.Since(attemptStart).Milliseconds(), nil
+				return response, time.Since(attemptStart).Milliseconds(), nil, emittedAny
 			}
 			if ctx.Err() != nil || emitted || !isTransientLLMError(err) || attempt >= maxRetries {
-				return nil, 0, err
+				return nil, 0, err, emittedAny
 			}
 			retryNum := attempt + 1
 			// retry-событие перед повтором: Attempt — номер повтора (1-based), Message — причина (redacted).
@@ -630,7 +679,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			}
 			delay := computeRetryDelay(retryNum, baseDelay, retryAfter, rand.Float64())
 			if !sleepWithContext(ctx, delay) {
-				return nil, 0, ctx.Err()
+				return nil, 0, ctx.Err(), emittedAny
 			}
 		}
 	}
@@ -680,7 +729,8 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		if opts.Registry != nil {
 			definitions = opts.Registry.Definitions()
 		}
-		response, durationMs, err := callLLM(definitions)
+		response, durationMs, err, emittedNow := callWithLLM(activeLLM, definitions, opts.MaxRetries)
+		primaryEmitted := emittedNow
 		if err != nil && ctx.Err() == nil && isContextOverflowError(err) {
 			// Переполнение контекста: восстановление по новой истории и повтор вызова этого же шага (steps не растёт).
 			if ok, replaced := recoverOverflow(err.Error()); ok {
@@ -690,7 +740,41 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 						return nil, err
 					}
 				}
-				response, durationMs, err = callLLM(definitions)
+				var emitted2 bool
+				response, durationMs, err, emitted2 = callWithLLM(activeLLM, definitions, opts.MaxRetries)
+				primaryEmitted = primaryEmitted || emitted2
+			}
+		}
+		if err != nil && !fallbackSwitched && len(opts.Fallbacks) > 0 && ctx.Err() == nil && !primaryEmitted && isFallbackEligibleError(err) {
+			anyEmitted := primaryEmitted
+			for i := range opts.Fallbacks {
+				fb := opts.Fallbacks[i]
+				if fb.LLM == nil || ctx.Err() != nil || anyEmitted {
+					break
+				}
+				capRetries := opts.MaxRetries
+				if capRetries > 2 {
+					capRetries = 2
+				}
+				fbResp, fbDur, fbErr, fbEmitted := callWithLLM(fb.LLM, definitions, capRetries)
+				if fbEmitted {
+					anyEmitted = true
+				}
+				if fbErr != nil {
+					continue
+				}
+				activeLLM = fb.LLM
+				activeProvider = fb.Provider
+				activeModel = fb.Model
+				activeEffort = fb.ReasoningEffort
+				fallbackSwitched = true
+				response, durationMs, err = fbResp, fbDur, nil
+				label := strings.TrimSpace(fb.Label)
+				if label == "" {
+					label = strings.TrimSpace(fb.Model)
+				}
+				emit(AgentEvent{Type: EventFallback, Role: role, Message: security.Redact(label), OK: true})
+				break
 			}
 		}
 		if err != nil {
@@ -708,9 +792,9 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			rec := llm.UsageRecord{
 				SessionID:       opts.SessionID,
 				Role:            string(role),
-				Provider:        opts.Provider,
-				Model:           opts.Model,
-				ReasoningEffort: opts.ReasoningEffort,
+				Provider:        activeProvider,
+				Model:           activeModel,
+				ReasoningEffort: activeEffort,
 				DurationMs:      durationMs,
 				Timestamp:       time.Now().UTC().Format(usageTimeLayout),
 			}

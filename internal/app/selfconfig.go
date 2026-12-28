@@ -17,6 +17,7 @@ import (
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/llm"
+	"ares/internal/providers"
 	"ares/internal/roles"
 	"ares/internal/security"
 	"ares/internal/settings"
@@ -400,6 +401,9 @@ type selfConfigProbeTarget struct {
 	Model    string
 	APIKey   string
 	Timeout  int
+	// Runtime — рантайм-настройки модели из models.json (headers/bearerAuth/
+	// maxTokensField/disableReasoningEffort/...); nil — прежнее поведение self_config.
+	Runtime *providers.ModelRuntimeSettings
 }
 
 type selfConfigProbeResult struct {
@@ -520,6 +524,16 @@ func (r *Runtime) probeSelfConfigModel(ctx context.Context, t selfConfigProbeTar
 		OpenAIMaxTokens: 8,
 		HTTPClient:      r.httpClient,
 		Timeout:         d,
+	}
+	if t.Runtime != nil {
+		// Те же рантайм-настройки, что у AgentSystem.buildLLM (headers/bearerAuth/
+		// maxTokensField/reasoning), но лимит ответа пробы остаётся маленьким (8).
+		client.Headers = t.Runtime.Headers
+		client.BearerAuth = t.Runtime.AnthropicBearerAuth
+		client.MaxTokensField = t.Runtime.MaxTokensField
+		client.DisableReasoningEffort = t.Runtime.DisableReasoningEffort
+		client.ReasoningEffortMap = t.Runtime.ThinkingLevelMap
+		client.PromptCaching = t.Runtime.PromptCachingEnabled
 	}
 	resp, err := client.Chat(pctx, []llm.Message{{Role: "user", Content: "Reply with OK"}}, llm.ChatOptions{Model: t.Model})
 	if err == nil && resp == nil {

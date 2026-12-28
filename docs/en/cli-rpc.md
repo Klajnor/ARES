@@ -46,6 +46,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [Web UI](web
   title like the web UI; `get_state` returns `{session_id, title, model, provider, reasoning_effort,
   workspace, is_streaming}`). The event
   stream also includes `assistant_delta` (before the final `assistant_text`); everything else is unchanged.
+  When a role has `agents.json` `fallback`, a successful switch emits `{"type":"fallback","role":...,"message":"preset/model"}` (no secrets); the fallback attempt's `usage`/`assistant_text` carry the fallback provider/model.
   `ares run` also has `--continue`, `--name <title>`, `--fork <id>` and `--no-session` (see the "Run flags:
   `--continue`, `--name`, `--fork`, `--no-session`" section below).
 

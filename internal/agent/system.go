@@ -69,6 +69,9 @@ type AgentSystemOptions struct {
 	// ResolveAPIKey — пересчёт API-ключа роли после session model_change на другого
 	// провайдера/endpoint (nil — не пересчитывать, прежнее поведение).
 	ResolveAPIKey func(role string, rc roles.RoleConfig) string
+	// ResolveFallbackKey — ключ fallback-кандидата роли с учётом endpoint базовой роли
+	// (nil — старый путь через ResolveAPIKey/тот же endpoint).
+	ResolveFallbackKey func(role string, fb roles.RoleConfig, baseAPIKey, baseProvider, baseBaseURL string) string
 }
 
 // RunOptions — параметры запуска роли.
@@ -130,6 +133,8 @@ type AgentSystem struct {
 	providers []providers.Provider
 	// resolveAPIKey — пересчёт API-ключа роли после session model_change (nil — не пересчитывать).
 	resolveAPIKey func(role string, rc roles.RoleConfig) string
+	// resolveFallbackKey — ключ fallback-кандидата (nil — старый путь).
+	resolveFallbackKey func(role string, fb roles.RoleConfig, baseAPIKey, baseProvider, baseBaseURL string) string
 	// eventMu сериализует все вызовы OnEvent: события цикла, delegate и субагентов идут в одном потоке.
 	eventMu    sync.Mutex
 	mu         sync.Mutex
@@ -258,6 +263,7 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 		contextWindowFallback: opts.ContextWindowFallback,
 		providers:             opts.Providers,
 		resolveAPIKey:         opts.ResolveAPIKey,
+		resolveFallbackKey:    opts.ResolveFallbackKey,
 		llms:                  map[RoleName]LlmLike{},
 	}, nil
 }
@@ -532,6 +538,86 @@ func (s *AgentSystem) buildLLM(role RoleName, roleConfig roles.RoleConfig) LlmLi
 		c.OpenAIMaxTokens = want
 	}
 	return c
+}
+
+// buildFallbackLLMs собирает запасные LLM-клиенты роли (FallbackModels) в порядке попыток:
+// дубликат основной модели пропускается; ключ кандидата — ResolveFallbackKey (тот же endpoint
+// наследует ключ роли, другой — свой бакет без ролевого env; без него — ResolveAPIKey / тот же
+// endpoint, иначе ""); кандидат с NeedsKey без ключа пропускается (когда нет LLMFactory).
+func (s *AgentSystem) buildFallbackLLMs(role RoleName, runCfg roles.RoleConfig) []FallbackLLM {
+	if len(runCfg.FallbackModels) == 0 {
+		return nil
+	}
+	list := s.providers
+	if len(list) == 0 {
+		list = providers.Presets()
+	}
+	resolved, err := roles.ResolveFallbackModels(list, runCfg, s.Config.Lang)
+	if err != nil {
+		return nil
+	}
+	out := make([]FallbackLLM, 0, len(resolved))
+	for _, fb := range resolved {
+		if strings.EqualFold(strings.TrimSpace(fb.Provider), strings.TrimSpace(runCfg.Provider)) &&
+			SameEndpointURL(fb.BaseURL, runCfg.BaseURL) &&
+			strings.TrimSpace(fb.Model) == strings.TrimSpace(runCfg.Model) {
+			continue
+		}
+		switch {
+		case s.resolveFallbackKey != nil:
+			fb.APIKey = s.resolveFallbackKey(string(role), fb, runCfg.APIKey, runCfg.Provider, runCfg.BaseURL)
+		case s.resolveAPIKey != nil:
+			fb.APIKey = s.resolveAPIKey(string(role), fb)
+		case strings.EqualFold(fb.Provider, runCfg.Provider) && SameEndpointURL(fb.BaseURL, runCfg.BaseURL):
+			fb.APIKey = runCfg.APIKey
+		default:
+			fb.APIKey = ""
+		}
+		if strings.TrimSpace(fb.APIKey) != "" {
+			security.RegisterSecret(fb.APIKey)
+		}
+		var preset providers.Provider
+		hasPreset := false
+		if id := strings.TrimSpace(fb.ProviderID); id != "" {
+			for _, p := range list {
+				if strings.EqualFold(p.ID, id) {
+					preset, hasPreset = p, true
+					break
+				}
+			}
+		}
+		if !hasPreset {
+			preset, hasPreset = providers.MatchIn(list, fb.Provider, fb.BaseURL)
+		}
+		if hasPreset && preset.NeedsKey && strings.TrimSpace(fb.APIKey) == "" && s.llmFactory == nil {
+			continue
+		}
+		var client LlmLike
+		if s.llmFactory != nil {
+			client = s.llmFactory(role, fb.Model)
+		} else {
+			client = s.buildLLM(role, fb)
+		}
+		if client == nil {
+			continue
+		}
+		ref := strings.TrimSpace(fb.ProviderID)
+		if ref == "" {
+			ref = providers.Ref(list, fb.Provider, fb.BaseURL)
+		}
+		label := strings.TrimSpace(fb.Model)
+		if ref != "" {
+			label = ref + "/" + label
+		}
+		out = append(out, FallbackLLM{
+			Provider:        fb.Provider,
+			Model:           fb.Model,
+			ReasoningEffort: fb.ReasoningEffort,
+			Label:           security.Redact(label),
+			LLM:             client,
+		})
+	}
+	return out
 }
 
 func (s *AgentSystem) llmFor(role RoleName) LlmLike {
@@ -1079,6 +1165,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		Role:            role,
 		Lang:            s.Config.Lang,
 		LLM:             llmClient,
+		Fallbacks:       s.buildFallbackLLMs(role, runCfg),
 		Registry:        registry,
 		Ctx:             runCtx,
 		SystemPrompt:    systemPrompt,

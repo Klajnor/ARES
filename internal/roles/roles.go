@@ -100,8 +100,11 @@ type RoleConfig struct {
 	Provider    string // тип API: "openai" | "anthropic"
 	// ProviderID — ID провайдера в каталоге пресетов/models.json (например "deepseek",
 	// "alibaba"); по нему выбирается корзина ключа в provider_keys.
-	ProviderID      string
-	Model           string
+	ProviderID string
+	Model      string
+	// FallbackModels — сырые строки fallback из agents.json ("preset/model#effort" или
+	// "model"); порядок попыток резервных моделей при сбое провайдера, пусто = без fallback.
+	FallbackModels  []string
 	BaseURL         string
 	APIKey          string
 	APIKeyEnv       string // имя env-переменной с ключом из конфига (если задано)
@@ -396,6 +399,7 @@ type fileAgent struct {
 	Description *string         `json:"description"`
 	Mode        *string         `json:"mode"`
 	Model       json.RawMessage `json:"model"`
+	Fallback    *[]string       `json:"fallback,omitempty"`
 	Thinking    *string         `json:"thinking"`
 	System      *string         `json:"system"`
 	Tools       *[]string       `json:"tools"`
@@ -738,6 +742,36 @@ func applyModelSelection(rc *RoleConfig, sel modelSelection, presets []providers
 	return nil
 }
 
+// ResolveFallbackModels резолвит FallbackModels базовой роли в список RoleConfig
+// (порядок сохраняется): "preset/model" берёт Provider/BaseURL/ProviderID пресета,
+// "model" без '/' сохраняет провайдера/базу базовой роли; APIKey очищается (ключ
+// каждого кандидата резолвит вызывающий рантайм).
+func ResolveFallbackModels(list []providers.Provider, base RoleConfig, lang string) ([]RoleConfig, error) {
+	if strings.TrimSpace(lang) == "" {
+		lang = i18n.Lang()
+	}
+	out := make([]RoleConfig, 0, len(base.FallbackModels))
+	for _, raw := range base.FallbackModels {
+		spec := strings.TrimSpace(raw)
+		sel, err := parseModelString(spec, base.Name, lang)
+		if err != nil {
+			return nil, err
+		}
+		fb := base
+		fb.FallbackModels = nil
+		fb.APIKey = ""
+		// Ролевой api_key_env привязан к основному провайдеру роли; кандидату
+		// другого endpoint его ключ не подходит (тот же endpoint наследует ключ
+		// базовой роли отдельно через ResolveFallbackKey).
+		fb.APIKeyEnv = ""
+		if err := applyModelSelection(&fb, sel, list, lang); err != nil {
+			return nil, err
+		}
+		out = append(out, fb)
+	}
+	return out, nil
+}
+
 func applyTools(rc *RoleConfig, raw []string, lang string) error {
 	list := append([]string(nil), raw...)
 	wildcard := false
@@ -827,6 +861,25 @@ func applyFileAgent(rc *RoleConfig, fa fileAgent, presets []providers.Provider, 
 	if fa.BaseURL != nil {
 		rc.BaseURL = strings.TrimSpace(*fa.BaseURL)
 		mask.baseURL = true
+	}
+	if fa.Fallback != nil {
+		if len(*fa.Fallback) > 8 {
+			return errors.New(i18n.T(lang, "roles.error.agentFallbackTooLong", rc.Name, len(*fa.Fallback)))
+		}
+		clean := make([]string, 0, len(*fa.Fallback))
+		for _, raw := range *fa.Fallback {
+			spec := strings.TrimSpace(raw)
+			sel, err := parseModelString(spec, rc.Name, lang)
+			if err != nil {
+				return err
+			}
+			tmp := *rc
+			if err := applyModelSelection(&tmp, sel, presets, lang); err != nil {
+				return err
+			}
+			clean = append(clean, spec)
+		}
+		rc.FallbackModels = clean
 	}
 	if fa.Thinking != nil {
 		effort := strings.ToLower(strings.TrimSpace(*fa.Thinking))

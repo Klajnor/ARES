@@ -207,6 +207,8 @@ func printEvent(event agent.AgentEvent) {
 		}
 	case agent.EventRetry:
 		fmt.Printf(t("event.retry")+"\n", tag, event.Attempt, event.Message)
+	case agent.EventFallback:
+		fmt.Printf(t("event.fallback")+"\n", tag, event.Message)
 	case agent.EventError:
 		fmt.Fprintf(os.Stderr, t("event.error")+"\n", tag, event.Message)
 	}
