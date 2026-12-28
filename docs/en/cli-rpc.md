@@ -383,7 +383,8 @@ never sees it and cannot overwrite it before verification), and `go test` runs o
 `GOSUMDB=off`, `GOTOOLCHAIN=local`, `CGO_ENABLED=0`, 120 s timeout; the Go build cache is shared). The
 verifier runs only when the turn finished cleanly (no run error, no timeout). A Go toolchain is required
 for code scenarios (otherwise `cli.eval.error.goMissing`, exit 1 before runs). Task prompts tell the model
-to edit `fix.go` and not to use git or `shell_exec`; the score comes only from the independent verifier.
+to edit `fix.go` and not to use git (`shell_exec` is excluded from eval runs altogether, see Isolation); the
+score comes only from the independent verifier.
 Review scenarios pass when (a) every fixture file is still present and unchanged (CRLF→LF normalised; a
 deleted file counts as changed → `cli.eval.fixtureModified` in `verifier_output`) and (b) the final model
 text (`RunOutcome.Text`) contains at least one synonym from each expected marker group (case-insensitive:
@@ -392,18 +393,37 @@ turn finished without error/timeout.
 
 **Isolation.** All sessions, messages and usage of eval runs go into a separate temporary `storage.New`
 inside a temp `evalRoot` (`os.MkdirTemp("", "ares-eval-*")`) that is fully removed on exit: the user's
-`dataDir` (sessions/messages/usage/tasks/snapshots) is not modified and receives no eval session. Per-run
-tool context is pinned to the scenario folder: `RootDir`, `WorkspaceDir`, `WorkspaceDirs` = scenario folder,
-and the turn sets `RunOptions.RootDir` explicitly, which **skips `upgradeRootDir`** (otherwise a non-repo
-`RootDir` could be replaced with the real ARES sources repository on the next turn) and does not mutate
-`AgentSystem.Ctx` for other turns; `DataDir` and `KnowledgeDir` of the tool context point inside `evalRoot`.
-The permissions policy is not applied in eval runs (`Permissions: nil`: non-interactive, an `ask` rule
-would block edits), while the tool path guards (`.git`/`.env*`, symlink escapes, root containment) still
-apply inside the temp folders. Provider network context-window detection is not requested
-(`ContextWindowLookup` is nil). Settings and keys are read from the normal
-`settingsDir`/`provider_keys`/env; nothing is written into the user's `dataDir`. Threat-model limit: eval
-runs are not an OS sandbox — a model that deliberately abuses `shell_exec` (present in the role's toolset)
-is bounded by the tool path guards and the temp workspace, not by a container.
+`dataDir` (sessions/messages/usage/tasks/snapshots) is not modified and receives no eval session. Two
+things are excluded from every eval run so that nothing can escape the isolated folders:
+- **Tools** — the run filters out `evalExcludedToolNames` before building the `AgentSystem`: `self_config`
+  (has a direct Runtime binding to the user's `settingsDir`/`ares.db` and could rewrite `agents.json`/the
+  settings DB outside `evalRoot`), `go_sdk` and `evolution_setup` (install the Go SDK/sources globally and
+  change the user PATH), `self_trial` (builds/launches trial binaries and manages processes/state outside
+  the scenario), and `shell_exec` (runs arbitrary shell commands that file path guards cannot contain).
+  Code verification is done by the harness itself (a `go test` process after the model's turn), not by the
+  model's shell, so excluding `shell_exec` does not weaken scoring; the model works only with file tools
+  inside the scenario folder (a call to an excluded tool gets the normal paired "unknown tool" `Error:`
+  tool result and the turn continues).
+- **Delegation** — in the isolated roles copy used by the run, `CanDelegate = false` and `DelegateTo = nil`
+  for every role (including the evaluated one); the user's `rt.Roles` is not mutated. The `delegate` tool
+  is therefore not registered at all: no subagent `Run` happens (no child turn with an empty `RootDir`
+  that `upgradeRootDir` could redirect to the real ARES sources repository), and
+  `model_spec`/`cost_usd`/`llm_calls` describe exactly the one evaluated model. `ARES_SRC_DIR` is also
+  removed from the env copy passed to the `AgentSystem`.
+
+Per-run tool context is pinned to the scenario folder: `RootDir`, `WorkspaceDir`, `WorkspaceDirs` = scenario
+folder, and the turn sets `RunOptions.RootDir` explicitly, which **skips `upgradeRootDir`** and does not
+mutate `AgentSystem.Ctx` for other turns; `DataDir`, `KnowledgeDir`, `SessionsDir` and `SettingsDir` of the
+tool context all point inside `evalRoot` — the user's `settingsDir` is never passed into the tool context
+(it is used only by `Runtime` on startup to read providers/keys through `ResolveRoleAPIKey` and as the
+source of `rt.Tools` before filtering). The permissions policy is not applied in eval runs
+(`Permissions: nil`: non-interactive, an `ask` rule would block edits), while the tool path guards
+(`.git`/`.env*`, symlink escapes, root containment) still apply inside the temp folders. Provider network
+context-window detection is not requested (`ContextWindowLookup` is nil). Nothing is written into the
+user's `dataDir` or `settingsDir`. Threat-model note: eval runs are not a container/OS sandbox, but with
+delegation disabled, `shell_exec`/`self_config`/`go_sdk`/`evolution_setup`/`self_trial` excluded and every
+tool path rooted in `evalRoot`/the scenario folder, the model's remaining tools (file read/write/edit,
+grep/glob, workspace_*, knowledge_*, task_*, read-only self_* etc.) stay inside the temporary folders.
 
 **Report (`version: 1`).** Top level: `version`, `created_at` (UTC RFC3339), `agent`, `kind`
 (`code`/`review`), `repeats`, `max_cost_usd` (omitted when 0), `stopped_by_budget`, `planned_runs`,
@@ -411,7 +431,7 @@ is bounded by the tool path guards and the temp workspace, not by a container.
 `model_spec`, `provider`, `model`, `repeat` (from 1), `pass`, `duration_ms`, `steps` (`RunOutcome.Steps`, 0
 if the turn failed before completion), `llm_calls` (`UsageStats.Totals.Calls` — real recorded LLM calls
 incl. retries), `tool_calls` (`UsageStats.ToolCalls`), `cost_usd` (`UsageStats.Totals.CostUSD` — recorded
-cost of the isolated session incl. any subagent sessions), `stop_reason`, optional `error` (masked
+cost of the isolated session; eval runs have no subagents), `stop_reason`, optional `error` (masked
 `Redact`+`MaskURLSecrets`, truncated to ~600 runes) and optional `verifier_output` (masked/truncated `go
 test` output or review refusal reason for a failed run, ~1500 runes; empty on success). A `summaries` item:
 `model_spec`, `total` (actually completed runs — less than planned when stopped by budget), `passed`,

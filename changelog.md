@@ -24,8 +24,12 @@ Newest entries first. Every entry is bilingual RU + EN.
   `total_cost_usd`, `avg_steps`); `cost_usd`/`llm_calls`/`tool_calls` берутся из `UsageStats` изолированного
   `storage.New`. Все сессии/usage/снапшоты и рабочие папки сценариев лежат во временном `evalRoot`
   (`ares-eval-*`, удаляется `RemoveAll`), пользовательский `dataDir` не изменяется; ход идёт с явным
-  `RunOptions.RootDir` (отключает `upgradeRootDir`), `Permissions: nil`, `DataDir`/`KnowledgeDir` внутри
-  `evalRoot`. Коды выхода: `0` при сформированном отчёте даже с `pass:false`/остановкой по бюджету, `1`
+  `RunOptions.RootDir` (отключает `upgradeRootDir`), `Permissions: nil`, `DataDir`/`KnowledgeDir`/`SettingsDir`
+  внутри `evalRoot` (пользовательский `settingsDir` в инструменты не передаётся). В прогонах отключено
+  делегирование (`CanDelegate=false`/`DelegateTo=nil` в копии ролей) и исключены глобальные/shell-тулы
+  `self_config`/`shell_exec`/`go_sdk`/`evolution_setup`/`self_trial` — модель работает только файловыми
+  инструментами во временной папке сценария, измеряется ровно одна модель, а `agents.json`/настройки
+  пользователя не изменяются и не утекают модели. Коды выхода: `0` при сформированном отчёте даже с `pass:false`/остановкой по бюджету, `1`
   на ошибках флагов/роли/спека/отсутствия ключа (`NeedsKey`) или Go/`--out`. `roles.ResolveModelSpec` —
   экспортируемый хелпер одного спека, вынесенный из `ResolveFallbackModels` (поведение последней не
   изменилось). `RunOptions.RootDir` — новое поле хода (изоляция от `upgradeRootDir`).
@@ -68,7 +72,11 @@ Newest entries first. Every entry is bilingual RU + EN.
   `UsageStats` of the isolated `storage.New`. All sessions/usage/snapshots and per-run scenario folders
   live in a temp `evalRoot` (`ares-eval-*`, removed with `RemoveAll`), the user `dataDir` is not modified;
   each turn uses an explicit `RunOptions.RootDir` (skips `upgradeRootDir`), `Permissions: nil`, and
-  `DataDir`/`KnowledgeDir` inside `evalRoot`. Exit codes: `0` when the report was produced even with
+  `DataDir`/`KnowledgeDir`/`SettingsDir` inside `evalRoot` (the user's `settingsDir` is never passed into
+  tool contexts). Eval runs disable delegation (`CanDelegate=false`/`DelegateTo=nil` in the roles copy)
+  and exclude global/shell tools `self_config`/`shell_exec`/`go_sdk`/`evolution_setup`/`self_trial`, so
+  the model works only with file tools inside the scenario folder, exactly one model is measured, and the
+  user's `agents.json`/settings are neither modified nor leaked to the model. Exit codes: `0` when the report was produced even with
   `pass:false`/budget stop, `1` on flag/role/spec errors, missing key (`NeedsKey`) or Go/`--out` failure.
   `roles.ResolveModelSpec` is the exported single-spec helper extracted from `ResolveFallbackModels`
   (behaviour of the latter unchanged); `RunOptions.RootDir` is the new per-turn override.

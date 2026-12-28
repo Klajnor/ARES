@@ -105,8 +105,8 @@ via the trial startup choice and `/evolution` — see "TUI flow" below; the CLI 
   the real ARES repository or user settings, `ARES_UPDATE_CHECK=0` and `ARES_MODEL_CONTEXT_DETECT=0` are
   set, and `HTTP_PROXY`/`HTTPS_PROXY` point to `http://127.0.0.1:1` (no network). Three fail-fast checks:
   (1) `--version` — exit 0, no timeout (30 s), stdout contains `Version:` (the previous contract);
-  (2) `roles --json` — exit 0, no timeout (60 s), stdout is valid non-null JSON (object or array; `null`
-  and non-JSON are rejected); (3) `doctor --json` — exit 0 or 1 allowed (exit 1 is normal when the isolated
+  (2) `roles --json` — exit 0, no timeout (60 s), stdout is a valid JSON object or array (`null`, scalars
+  like `123`/`"x"`/`true` and non-JSON are rejected); (3) `doctor --json` — exit 0 or 1 allowed (exit 1 is normal when the isolated
   environment lacks sources/SDK but the report works), no timeout (60 s), valid JSON with a non-empty
   `version` field (same `verifyDoctorJSON` as the trial build health check). Errors are localized
   (`trial.error.build`), sanitized and truncated. On any failure the temp `bin/ares.new` is removed,

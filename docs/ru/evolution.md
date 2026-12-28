@@ -106,7 +106,8 @@ Version/Commit/Repository; файлы `dist/ares-<тег>-<goos>-<goarch>[.exe]`
   `ARES_UPDATE_CHECK=0` и `ARES_MODEL_CONTEXT_DETECT=0`, а `HTTP_PROXY`/`HTTPS_PROXY` указывают на
   `http://127.0.0.1:1` (без сети). Три fail-fast проверки: (1) `--version` — exit 0, без таймаута (30 с),
   stdout содержит `Version:` (прежний контракт); (2) `roles --json` — exit 0, без таймаута (60 с),
-  stdout — валидный не-null JSON (объект или массив; `null` и не-JSON отвергаются); (3) `doctor --json` —
+  stdout — валидный JSON-объект или массив (`null`, скаляры вроде `123`/`"x"`/`true` и не-JSON
+  отвергаются); (3) `doctor --json` —
   допустим exit 0 или 1 (exit 1 нормален, когда в изолированном окружении нет исходников/SDK, но отчёт
   работает), без таймаута (60 с), валидный JSON с непустым полем `version` (та же `verifyDoctorJSON`,
   что в health-check сборки trial). Ошибки локализованы (`trial.error.build`), очищены и усечены. При
