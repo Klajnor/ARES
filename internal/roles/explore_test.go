@@ -16,6 +16,7 @@ func builtinAllToolsForTest() []tools.Tool {
 	list = append(list, builtin.EditTool())
 	list = append(list, builtin.SearchTools()...)
 	list = append(list, builtin.ShellTool())
+	list = append(list, builtin.ShellProcessTool())
 	list = append(list, builtin.WorkspaceTools()...)
 	list = append(list, builtin.UsageStatsTool())
 	list = append(list, builtin.WebFetchTool())
@@ -99,7 +100,7 @@ func TestExploreToolsForRoleStrictReadOnly(t *testing.T) {
 			t.Errorf("explore missing tool %s", want)
 		}
 	}
-	for _, forbidden := range []string{"shell_exec", "edit", "self_write", "workspace_write", "delegate", "ask_user", "self_config", "self_branch", "go_sdk", "evolution_setup", "usage_stats", "web_fetch", "skill_read"} {
+	for _, forbidden := range []string{"shell_exec", "shell_process", "edit", "self_write", "workspace_write", "delegate", "ask_user", "self_config", "self_branch", "go_sdk", "evolution_setup", "usage_stats", "web_fetch", "skill_read"} {
 		if names[forbidden] {
 			t.Errorf("explore must not have %s", forbidden)
 		}

@@ -113,6 +113,7 @@ func allTools() []tools.Tool {
 	list = append(list, builtin.EditTool())
 	list = append(list, builtin.SearchTools()...)
 	list = append(list, builtin.ShellTool())
+	list = append(list, builtin.ShellProcessTool())
 	list = append(list, builtin.WorkspaceTools()...)
 	list = append(list, builtin.UsageStatsTool())
 	list = append(list, builtin.WebFetchTool())
@@ -215,7 +216,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	rc := defaultRolesConfig(t, all, nil)
 	orch := names(rc.ToolsForRole(string(RoleOrchestrator), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "grep", "glob", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "integrations_list", "skill_read", "ask_user", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "grep", "glob", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "shell_process", "integrations_list", "skill_read", "ask_user", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
 		if !contains(orch, want) {
 			t.Errorf("orchestrator: нет %s", want)
 		}
@@ -228,7 +229,7 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	for _, role := range []RoleName{RoleWorker, RoleWorkerVerySmart} {
 		list := names(rc.ToolsForRole(string(role), all))
-		for _, want := range []string{"self_read", "self_list", "self_write", "edit", "grep", "glob", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "workspace_write", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "skill_read", "redmine_issues"} {
+		for _, want := range []string{"self_read", "self_list", "self_write", "edit", "grep", "glob", "self_checks", "self_commit", "self_reset", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "workspace_write", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "shell_process", "knowledge_write", "knowledge_read", "knowledge_search", "knowledge_list", "integrations_list", "skill_read", "redmine_issues"} {
 			if !contains(list, want) {
 				t.Errorf("%s: нет %s", role, want)
 			}
@@ -244,7 +245,7 @@ func TestRoleToolMatrix(t *testing.T) {
 	}
 
 	rev := names(rc.ToolsForRole(string(RoleReviewer), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "workspace_list", "workspace_read", "grep", "glob", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "go_sdk", "evolution_setup", "shell_exec", "integrations_list", "skill_read", "knowledge_read", "knowledge_search", "knowledge_list", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "workspace_list", "workspace_read", "grep", "glob", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "go_sdk", "evolution_setup", "shell_exec", "shell_process", "integrations_list", "skill_read", "knowledge_read", "knowledge_search", "knowledge_list", "redmine_issues"} {
 		if !contains(rev, want) {
 			t.Errorf("reviewer: нет %s", want)
 		}
@@ -1036,7 +1037,7 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 	if exploreReq.Model != "orch-model" || exploreReq.URL != globalSrv.URL+"/chat/completions" || exploreReq.Auth != "Bearer sk-global" {
 		t.Errorf("explore request = %+v", exploreReq)
 	}
-	for _, forbidden := range []string{"delegate", "shell_exec", "self_write", "edit", "self_config", "self_branch", "ask_user"} {
+	for _, forbidden := range []string{"delegate", "shell_exec", "shell_process", "self_write", "edit", "self_config", "self_branch", "ask_user"} {
 		if contains(exploreReq.Tools, forbidden) {
 			t.Errorf("explore tools содержат %s", forbidden)
 		}

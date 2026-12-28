@@ -95,10 +95,10 @@ func hasString(list []string, want string) bool {
 }
 
 // TestEvalExcludesGlobalAndShellToolsAndProtectsUserSettings: модель не видит и не может
-// вызвать self_config/shell_exec/go_sdk/evolution_setup/self_trial (ошибка неизвестного
-// инструмента, конфиг пользователя с маркером не утекает), ход продолжается файловыми
-// инструментами и проходит go test; пользовательский settingsDir (agents.json, список
-// файлов) не меняется.
+// вызвать self_config/shell_exec/shell_process/go_sdk/evolution_setup/self_trial (ошибка
+// неизвестного инструмента, конфиг пользователя с маркером не утекает), ход продолжается
+// файловыми инструментами и проходит go test; пользовательский settingsDir (agents.json,
+// список файлов) не меняется.
 func TestEvalExcludesGlobalAndShellToolsAndProtectsUserSettings(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	userSettingsDir := t.TempDir()
@@ -135,6 +135,10 @@ func TestEvalExcludesGlobalAndShellToolsAndProtectsUserSettings(t *testing.T) {
 			}}, FinishReason: "stop"}, nil
 		case 3:
 			return &llm.ChatResponse{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+				evalToolCall("call_sp", "shell_process", `{"id":"deadbeefdeadbeef","action":"output"}`),
+			}}, FinishReason: "stop"}, nil
+		case 4:
+			return &llm.ChatResponse{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
 				evalSelfWriteCall("call_fix", "fix.go", evalFixedSumRange),
 			}}, FinishReason: "stop"}, nil
 		}
@@ -155,7 +159,7 @@ func TestEvalExcludesGlobalAndShellToolsAndProtectsUserSettings(t *testing.T) {
 		t.Fatalf("run must pass after rejected global/shell attempts: %+v", rep.Runs[0])
 	}
 	toolsSeen, results := capture.snapshot()
-	for _, banned := range []string{"self_config", "shell_exec", "go_sdk", "evolution_setup", "self_trial", "web_fetch", "delegate"} {
+	for _, banned := range []string{"self_config", "shell_exec", "shell_process", "go_sdk", "evolution_setup", "self_trial", "web_fetch", "delegate"} {
 		if hasString(toolsSeen, banned) {
 			t.Errorf("excluded tool %q is visible to the model: %v", banned, toolsSeen)
 		}
@@ -196,6 +200,16 @@ func TestEvalExcludesGlobalAndShellToolsAndProtectsUserSettings(t *testing.T) {
 	}
 	if !strings.Contains(wfRes, "Error:") {
 		t.Errorf("web_fetch attempt must return a tool error, got %q", wfRes)
+	}
+	spRes, ok := results["call_sp"]
+	if !ok {
+		t.Fatalf("no tool result for shell_process attempt: %v", results)
+	}
+	if !strings.Contains(spRes, "Error:") {
+		t.Errorf("shell_process attempt must return a tool error, got %q", spRes)
+	}
+	if strings.Contains(spRes, "status:") {
+		t.Errorf("shell_process appears to have run in eval: %q", spRes)
 	}
 	if fixRes, ok := results["call_fix"]; !ok || strings.Contains(fixRes, "Error:") {
 		t.Errorf("self_write fix.go must succeed, got present=%v result=%q", ok, fixRes)
@@ -364,7 +378,7 @@ func TestEvalDisablesDelegationAndAttributesSingleModel(t *testing.T) {
 		t.Errorf("cost_usd = %v, want 0.01 (exactly two calls of one model)", r.CostUSD)
 	}
 	toolsSeen, results := capture.snapshot()
-	for _, banned := range []string{"delegate", "self_config", "shell_exec", "go_sdk", "evolution_setup", "self_trial"} {
+	for _, banned := range []string{"delegate", "self_config", "shell_exec", "shell_process", "go_sdk", "evolution_setup", "self_trial"} {
 		if hasString(toolsSeen, banned) {
 			t.Errorf("excluded tool %q visible to model: %v", banned, toolsSeen)
 		}
@@ -556,13 +570,13 @@ func TestEvalToolContextSettingsDirIsolatedInRun(t *testing.T) {
 	_ = seenTools
 }
 
-// TestEvalFilteredToolsStripsGlobalShellWebAndMCP: фильтр убирает ровно 6 глобальных/shell/
+// TestEvalFilteredToolsStripsGlobalShellWebAndMCP: фильтр убирает ровно 7 глобальных/shell/
 // web-тулов и все mcp_* (исходный слайс не мутируется); ToolsForRole не отдаёт mcp_* ни одной
 // роли (wildcard, strict-MCP, обычная роль) на отфильтрованном списке, а на исходном — отдаёт
 // (контроль не-вакуумности).
 func TestEvalFilteredToolsStripsGlobalShellWebAndMCP(t *testing.T) {
 	names := []string{
-		"self_config", "go_sdk", "evolution_setup", "self_trial", "shell_exec", "web_fetch",
+		"self_config", "go_sdk", "evolution_setup", "self_trial", "shell_exec", "web_fetch", "shell_process",
 		"mcp_evil_write", "mcp_github_search",
 		"edit", "self_write", "self_read", "grep", "glob", "workspace_read", "skill_read", "knowledge_search",
 	}
@@ -597,8 +611,8 @@ func TestEvalFilteredToolsStripsGlobalShellWebAndMCP(t *testing.T) {
 	if strings.Join(before, ",") != strings.Join(after, ",") {
 		t.Errorf("source tool slice was mutated: before=%v after=%v", before, after)
 	}
-	if len(evalExcludedToolNames) != 6 {
-		t.Errorf("evalExcludedToolNames size = %d, want 6", len(evalExcludedToolNames))
+	if len(evalExcludedToolNames) != 7 {
+		t.Errorf("evalExcludedToolNames size = %d, want 7", len(evalExcludedToolNames))
 	}
 
 	rc := &roles.Config{Roles: map[string]*roles.RoleConfig{

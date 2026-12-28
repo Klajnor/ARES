@@ -206,7 +206,9 @@ func evalModelNeedsKey(presets []providers.Provider, rc roles.RoleConfig) bool {
 //   - shell_exec: произвольные команды в обход path guards (проверку кода делает харнесс
 //     напрямую через `go test` после хода, модели shell для сценариев не нужен);
 //   - web_fetch: сетевые GET по URL модели — недетерминизм сравнения моделей, зависимость
-//     от внешних сайтов и доступ к локальным HTTP-сервисам машины; в эвалах не нужен.
+//     от внешних сайтов и доступ к локальным HTTP-сервисам машины; в эвалах не нужен;
+//   - shell_process: запуск/остановка фоновых процессов относится к фоновому shell,
+//     который в эвалах отключён (и ToolContext.BgShells в эвалах не задан).
 //
 // Дополнительно evalFilteredTools вырезает все `mcp_*` (пользовательские MCP-серверы
 // вообще не подключаются: app.New вызывается с DisableMCP: true).
@@ -217,6 +219,7 @@ var evalExcludedToolNames = map[string]bool{
 	"self_trial":      true,
 	"shell_exec":      true,
 	"web_fetch":       true,
+	"shell_process":   true,
 }
 
 // evalFilteredTools возвращает новый слайс инструментов без evalExcludedToolNames и без

@@ -49,6 +49,9 @@ type ToolContext struct {
 	// ReportDiff — колбэк для UI-события file_diff после успешной записи файла;
 	// nil — diff не отправляется. Модель получает только прежний краткий результат тула.
 	ReportDiff func(FileDiffReport)
+	// BgShells — общий менеджер фоновых процессов Runtime (nil — фоновый режим недоступен:
+	// инструменты возвращают ошибку, не паникуют).
+	BgShells BgShellRunner
 }
 
 // AskUserOption — предложенный вариант ответа на вопрос ask_user.

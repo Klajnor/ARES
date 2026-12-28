@@ -230,7 +230,7 @@ func TestEvalDoesNotStartUserMCPOrExposeMCPTools(t *testing.T) {
 			t.Errorf("MCP tool leaked to the model: %q (all=%v)", name, toolsSeen)
 		}
 	}
-	for _, banned := range []string{"self_config", "go_sdk", "evolution_setup", "self_trial", "shell_exec", "web_fetch", "delegate"} {
+	for _, banned := range []string{"self_config", "go_sdk", "evolution_setup", "self_trial", "shell_exec", "shell_process", "web_fetch", "delegate"} {
 		if hasString(toolsSeen, banned) {
 			t.Errorf("excluded tool %q visible to the model: %v", banned, toolsSeen)
 		}
