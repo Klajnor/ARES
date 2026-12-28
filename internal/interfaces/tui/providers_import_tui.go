@@ -94,10 +94,13 @@ func (a *fsApp) openCodeImportKeyLabel(p app.OpenCodeImportProviderInfo) string 
 // openOpenCodeImportPreview показывает безопасное превью плана (без секретов) с
 // действиями «Импортировать» / «Отмена»; выбор информационной строки переоткрывает превью.
 func (a *fsApp) openOpenCodeImportPreview(plan *app.OpenCodeImportPlan, back func()) {
+	// openSelect усекает строку по ширине диалога; самые важные части (имя
+	// провайдера/заголовка и суть) — в начале Label, Desc не используется, чтобы
+	// длинный текст не обрезался на узкой колонке описания.
 	items := make([]selectItem, 0, len(plan.Providers)+len(plan.Warnings)+3)
+	summary := a.tr("tui.providers.importSummary", len(plan.Providers), plan.KeyStoreCount(), len(plan.Warnings))
 	items = append(items, selectItem{
-		Label: a.tr("tui.providers.importApply"),
-		Desc:  a.tr("tui.providers.importSummary", len(plan.Providers), plan.KeyStoreCount(), len(plan.Warnings)),
+		Label: a.tr("tui.providers.importApply") + " · " + summary,
 		Value: "apply",
 	})
 	for _, p := range plan.Providers {
@@ -108,12 +111,12 @@ func (a *fsApp) openOpenCodeImportPreview(plan *app.OpenCodeImportPlan, back fun
 		if strings.TrimSpace(p.Note) != "" {
 			line += " · " + p.Note
 		}
-		items = append(items, selectItem{Label: p.Name, Desc: security.MaskURLSecrets(line), Value: "info"})
+		items = append(items, selectItem{Label: security.MaskURLSecrets(line), Value: "info"})
 	}
 	if len(plan.Warnings) > 0 {
 		items = append(items, selectItem{Label: a.tr("tui.providers.importWarningsHeader"), Value: "info"})
 		for _, w := range plan.Warnings {
-			items = append(items, selectItem{Label: "!", Desc: security.MaskURLSecrets(w), Value: "info"})
+			items = append(items, selectItem{Label: "! " + security.MaskURLSecrets(w), Value: "info"})
 		}
 	}
 	items = append(items, selectItem{Label: a.tr("tui.providers.importCancel"), Value: "cancel"})

@@ -69,6 +69,9 @@ type AgentSystemOptions struct {
 	// ResolveAPIKey — пересчёт API-ключа роли после session model_change на другого
 	// провайдера/endpoint (nil — не пересчитывать, прежнее поведение).
 	ResolveAPIKey func(role string, rc roles.RoleConfig) string
+	// ResolveFallbackKey — ключ fallback-кандидата роли с учётом endpoint базовой роли
+	// (nil — старый путь через ResolveAPIKey/тот же endpoint).
+	ResolveFallbackKey func(role string, fb roles.RoleConfig, baseAPIKey, baseProvider, baseBaseURL string) string
 }
 
 // RunOptions — параметры запуска роли.
@@ -130,6 +133,8 @@ type AgentSystem struct {
 	providers []providers.Provider
 	// resolveAPIKey — пересчёт API-ключа роли после session model_change (nil — не пересчитывать).
 	resolveAPIKey func(role string, rc roles.RoleConfig) string
+	// resolveFallbackKey — ключ fallback-кандидата (nil — старый путь).
+	resolveFallbackKey func(role string, fb roles.RoleConfig, baseAPIKey, baseProvider, baseBaseURL string) string
 	// eventMu сериализует все вызовы OnEvent: события цикла, delegate и субагентов идут в одном потоке.
 	eventMu    sync.Mutex
 	mu         sync.Mutex
@@ -258,6 +263,7 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 		contextWindowFallback: opts.ContextWindowFallback,
 		providers:             opts.Providers,
 		resolveAPIKey:         opts.ResolveAPIKey,
+		resolveFallbackKey:    opts.ResolveFallbackKey,
 		llms:                  map[RoleName]LlmLike{},
 	}, nil
 }
@@ -535,9 +541,9 @@ func (s *AgentSystem) buildLLM(role RoleName, roleConfig roles.RoleConfig) LlmLi
 }
 
 // buildFallbackLLMs собирает запасные LLM-клиенты роли (FallbackModels) в порядке попыток:
-// дубликат основной модели пропускается; ключ каждого кандидата резолвится под его
-// провайдера/endpoint (ResolveAPIKey; без резолвера — только тот же endpoint, иначе "");
-// кандидат с NeedsKey без ключа пропускается (когда нет LLMFactory).
+// дубликат основной модели пропускается; ключ кандидата — ResolveFallbackKey (тот же endpoint
+// наследует ключ роли, другой — свой бакет без ролевого env; без него — ResolveAPIKey / тот же
+// endpoint, иначе ""); кандидат с NeedsKey без ключа пропускается (когда нет LLMFactory).
 func (s *AgentSystem) buildFallbackLLMs(role RoleName, runCfg roles.RoleConfig) []FallbackLLM {
 	if len(runCfg.FallbackModels) == 0 {
 		return nil
@@ -557,11 +563,14 @@ func (s *AgentSystem) buildFallbackLLMs(role RoleName, runCfg roles.RoleConfig) 
 			strings.TrimSpace(fb.Model) == strings.TrimSpace(runCfg.Model) {
 			continue
 		}
-		if s.resolveAPIKey != nil {
+		switch {
+		case s.resolveFallbackKey != nil:
+			fb.APIKey = s.resolveFallbackKey(string(role), fb, runCfg.APIKey, runCfg.Provider, runCfg.BaseURL)
+		case s.resolveAPIKey != nil:
 			fb.APIKey = s.resolveAPIKey(string(role), fb)
-		} else if strings.EqualFold(fb.Provider, runCfg.Provider) && SameEndpointURL(fb.BaseURL, runCfg.BaseURL) {
+		case strings.EqualFold(fb.Provider, runCfg.Provider) && SameEndpointURL(fb.BaseURL, runCfg.BaseURL):
 			fb.APIKey = runCfg.APIKey
-		} else {
+		default:
 			fb.APIKey = ""
 		}
 		if strings.TrimSpace(fb.APIKey) != "" {

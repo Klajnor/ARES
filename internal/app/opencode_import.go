@@ -23,10 +23,32 @@ import (
 const maxOpenCodeFileSize = 8 << 20
 
 var (
-	ocKeyEnvRe  = regexp.MustCompile(`^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$`)
-	ocEnvAnyRe  = regexp.MustCompile(`\{env:([A-Za-z_][A-Za-z0-9_]*)\}`)
-	ocSecretHdr = map[string]bool{"authorization": true, "api-key": true, "apikey": true, "x-api-key": true}
+	ocKeyEnvRe = regexp.MustCompile(`^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$`)
+	ocEnvAnyRe = regexp.MustCompile(`\{env:([A-Za-z_][A-Za-z0-9_]*)\}`)
 )
+
+// ocSecretHeaderMarkers — подстроки имён заголовков, которые могут нести литеральный
+// секрет (authorization/proxy-authorization, x-api-key/x-goog-api-key, x-auth-token,
+// cookie, password, client-secret, private-key и т.п.).
+var ocSecretHeaderMarkers = []string{
+	"authorization", "api-key", "api_key", "apikey", "token", "secret",
+	"cookie", "password", "private-key", "privatekey",
+}
+
+// isSecretHeaderName сообщает, похоже ли имя заголовка на носитель секрета.
+// Шаблонные значения (${VAR}/{apiKey}) разрешены; литеральные — не пишутся в models.json.
+func isSecretHeaderName(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return false
+	}
+	for _, marker := range ocSecretHeaderMarkers {
+		if strings.Contains(n, marker) {
+			return true
+		}
+	}
+	return false
+}
 
 // OpenCodeImportProviderInfo — безопасное описание импортируемого провайдера (без секретов).
 type OpenCodeImportProviderInfo struct {
@@ -61,6 +83,20 @@ func (p *OpenCodeImportPlan) KeyStoreCount() int {
 		return 0
 	}
 	return len(p.dbKeys)
+}
+
+// String — безопасное представление для %v/%+v: приватные dbKeys не печатаются.
+func (p *OpenCodeImportPlan) String() string {
+	if p == nil {
+		return "OpenCodeImportPlan(nil)"
+	}
+	return fmt.Sprintf("OpenCodeImportPlan{source:%q, providers:%d, keys:%d, warnings:%d}",
+		p.SourcePath, len(p.Providers), len(p.dbKeys), len(p.Warnings))
+}
+
+// GoString — безопасное представление для %#v: приватные dbKeys не печатаются.
+func (p *OpenCodeImportPlan) GoString() string {
+	return p.String()
 }
 
 // OpenCodeImportResult — итог ApplyOpenCodeImport (без секретов).
@@ -351,8 +387,11 @@ func (r *Runtime) PreviewOpenCodeImport(path string) (*OpenCodeImportPlan, error
 			if strings.ContainsAny(val, "\r\n") {
 				continue
 			}
-			if ocSecretHdr[strings.ToLower(hname)] && !strings.Contains(val, "${") && !strings.Contains(val, "{apiKey}") {
-				plan.Warnings = append(plan.Warnings, i18n.T(lang, "tui.providers.importWarnHeaderSecret", ocID, hname))
+			if strings.TrimSpace(val) == "" {
+				continue
+			}
+			if isSecretHeaderName(hname) && !strings.Contains(val, "${") && !strings.Contains(val, "{apiKey}") {
+				plan.Warnings = append(plan.Warnings, i18n.T(lang, "tui.providers.importWarnHeaderSecret", hname, ocID))
 				continue
 			}
 			headers[hname] = val

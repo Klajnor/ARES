@@ -301,10 +301,11 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 				break // ход идёт хотя бы в одной сессии — обновляем спиннер и кадр
 			}
 			// В простое кадр не меняется, но размер окна мог измениться (опрос
-			// не чаще sizePollInterval) или появиться/пропасть метка активности
-			// другого процесса (опрос не чаще activityPollInterval): перерисовываем
-			// только при реальном изменении.
-			if !a.pollSize() && !activityChanged && !a.trialBusy {
+			// не чаще sizePollInterval), появиться/пропасть метка активности
+			// другого процесса (опрос не чаще activityPollInterval) или завершиться
+			// фоновая проба провайдера (providerProbeCh != nil): перерисовываем
+			// только при реальном изменении/активной пробе.
+			if !a.pollSize() && !activityChanged && !a.trialBusy && a.providerProbeCh == nil {
 				continue
 			}
 		}

@@ -105,12 +105,17 @@ func (r *Runtime) ProbeProvider(ctx context.Context, providerID, model string) (
 		timeout = 60
 	}
 	start := time.Now()
+	// Заголовки/bearerAuth/maxTokensField и прочие рантайм-настройки models.json —
+	// как у AgentSystem.buildLLM, иначе провайдеры с авторизацией через header
+	// падают с 401 на пробе, хотя реальный агент работает.
+	rs := providers.ResolveModelRuntimeSettings(list, p.API, baseURL, m)
 	pr := r.probeSelfConfigModel(ctx, selfConfigProbeTarget{
 		Provider: p.API,
 		BaseURL:  baseURL,
 		Model:    m,
 		APIKey:   key,
 		Timeout:  timeout,
+		Runtime:  &rs,
 	})
 	res.LatencyMs = time.Since(start).Milliseconds()
 	res.OK = pr.OK

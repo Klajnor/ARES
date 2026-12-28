@@ -274,6 +274,9 @@ func TestStaticHealthAndTraversal(t *testing.T) {
 		if path == "/app.js" && !strings.Contains(string(data), `ev.type === "retry"`) {
 			t.Error("app.js должен обрабатывать события retry")
 		}
+		if path == "/app.js" && (!strings.Contains(string(data), `ev.type === "fallback"`) || !strings.Contains(string(data), `state.t.fallback`)) {
+			t.Error("app.js должен обрабатывать события fallback")
+		}
 		if path == "/app.js" && strings.Count(string(data), "endStreaming(role)") < 3 {
 			t.Error("app.js должен сбрасывать streaming на tool_start/tool_result/error")
 		}

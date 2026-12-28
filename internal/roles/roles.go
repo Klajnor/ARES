@@ -760,6 +760,10 @@ func ResolveFallbackModels(list []providers.Provider, base RoleConfig, lang stri
 		fb := base
 		fb.FallbackModels = nil
 		fb.APIKey = ""
+		// Ролевой api_key_env привязан к основному провайдеру роли; кандидату
+		// другого endpoint его ключ не подходит (тот же endpoint наследует ключ
+		// базовой роли отдельно через ResolveFallbackKey).
+		fb.APIKeyEnv = ""
 		if err := applyModelSelection(&fb, sel, list, lang); err != nil {
 			return nil, err
 		}

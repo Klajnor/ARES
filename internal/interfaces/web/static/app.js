@@ -29,6 +29,7 @@
       tool: "tool",
       delegate: "delegate",
       retry: "retry",
+      fallback: "fallback",
       done: "done",
       stopped: "stopped by step limit",
       searchPlaceholder: "Search sessions…",
@@ -79,6 +80,7 @@
       tool: "тул",
       delegate: "делегат",
       retry: "повтор",
+      fallback: "резерв",
       done: "готово",
       stopped: "остановлено по лимиту шагов",
       searchPlaceholder: "Поиск по сессиям…",
@@ -513,6 +515,9 @@
     } else if (ev.type === "retry") {
       endStreaming(role);
       addMessage("tool", state.t.retry + " [" + role + "]" + (ev.attempt ? " #" + ev.attempt : ""), shortText(ev.message || "", 400));
+    } else if (ev.type === "fallback") {
+      endStreaming(role);
+      addMessage("tool", state.t.fallback + " [" + role + "]", shortText(ev.message || "", 400));
     } else if (ev.type === "error") {
       endStreaming(role);
       addMessage("error", state.t.error, ev.message);
