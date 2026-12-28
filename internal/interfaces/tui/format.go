@@ -152,6 +152,10 @@ func eventText(event agent.AgentEvent, lang string, st eventStyler) string {
 		return tr("tui.eventRetry", tag, event.Attempt, st.muted(cleanSingleLine(event.Message))) + "\n"
 	case agent.EventFallback:
 		return tr("tui.eventFallback", tag, st.muted(cleanSingleLine(event.Message))) + "\n"
+	case agent.EventFileDiff:
+		// Diff-блок показывается только в полноэкранном TUI (blockDiff); line TUI
+		// сохраняет прежний краткий вывод результата инструмента.
+		return ""
 	case agent.EventError:
 		return tr("tui.eventError", tag, st.errText(event.Message)) + "\n"
 	default:

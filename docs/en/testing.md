@@ -1160,3 +1160,18 @@ scope unchanged; no match keeps `[current, custom]`), `TestScopedLoginModelList`
 provider/base URL/model); web `TestSettingsScopedModels` (`deepseek/deepseek-chat` scope leaves one model for
 deepseek while other providers stay present with empty `models`; empty scope unchanged; `models.json` provider
 id `secure/sec-1` filters that provider).
+- Snapshots/revert/diff: `internal/snapshots/store_test.go` (first-touch dedup, invalid IDs/path traversal,
+  blob regex/size/sha256 corruption, oversized `Incomplete`, read-only `List` with deep copies and ordering,
+  pruning ≤ 20 keeping foreign files, parallel `Capture` under one shared `Store`); `internal/tools/builtin/linediff_test.go`
+  (CRLF-equal empty diff, context/`@@ ... @@` collapse, strict `maxLines`/`maxRunes` with marker, LCS fallback
+  for huge middle, giant line truncation); `internal/tools/builtin/write_snapshot_test.go` (edit/self_write/
+  workspace_write first-touch pre-images, new-file `existed=false`, diff reports, snapshot fields absent,
+  > 8 MiB `Incomplete`); `internal/app/revert_test.go` (files + branch revert with preserved JSONL entries and
+  idempotent repeat, tampered `meta.json` outside trusted roots refused, busy turn lock refused, corrupt blob
+  validated before any write, incomplete checkpoint and symlink/dir skips, forbidden `.git` path from tampered
+  meta refused); `internal/agent/filediff_test.go` (file_diff event redaction, no model-history pollution,
+  delegate subagents share root checkpoint, ephemeral creates no `snapshots/`); TUI
+  `internal/interfaces/tui/{revert_ui_test.go,diff_render_test.go}` (session menu item, picker/confirm
+  Esc/Cancel/Apply, 80×24 button visibility, `/tree` action only with checkpoint, diff coloring/collapse/
+  Ctrl+O/sanitization, no rebuild from history); `internal/cli/filediff_event_test.go` (quiet text mode,
+  `file_diff` JSON shape).

@@ -1263,6 +1263,7 @@ func (a *fsApp) openSessionActionsMenu() {
 		{Label: a.tr("tui.session.action.compact"), Desc: a.tr("tui.session.action.compactDesc"), Value: "compact"},
 		{Label: a.tr("tui.session.action.export"), Desc: a.tr("tui.session.action.exportDesc"), Value: "export"},
 		{Label: a.tr("tui.session.action.copy"), Desc: a.tr("tui.session.action.copyDesc"), Value: "copy"},
+		{Label: a.tr("tui.session.action.revert"), Desc: a.tr("tui.session.action.revertDesc"), Value: "revert"},
 		{Label: a.tr("tui.session.action.close"), Desc: a.tr("tui.session.action.closeDesc"), Value: "close"},
 	}
 	a.openSelect(a.tr("tui.dlg.session.actions.title"), items, func(res DialogResult) {
@@ -1387,6 +1388,8 @@ func (a *fsApp) runSessionAction(id, action string) {
 			return
 		}
 		a.cmdCopy()
+	case "revert":
+		a.openSessionRevertPicker(id)
 	}
 }
 

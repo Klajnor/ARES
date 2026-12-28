@@ -290,6 +290,55 @@ Default tool matrix:
   `cost` (`input`/`output`/`cacheRead`/`cacheWrite`, USD per 1M tokens — OpenCode/models.dev units) copied
   as-is; `defaultModel` from top-level `"model": "<ocID>/<model>"` or the first sorted model (existing/builtin
   default when there are no models).
+- File snapshots, revert and diff (package `internal/snapshots`, `internal/tools/builtin`, `internal/app/revert.go`):
+  - `tools.ToolContext` carries `RootSessionID`, `TurnID`, `TurnBaseLeafID` (snapshot group; empty = snapshots
+    off, e.g. ephemeral or direct tool tests) and `ReportDiff func(tools.FileDiffReport)` (`Tool`/`Path`/`Diff`).
+    `RunOptions` has a private `turnGroup *turnGroup{rootSessionID, turnID, baseLeafID, enabled}`: a root `Run`
+    creates it (fresh `fsutil.RandomHex(8)` turn id; `BaseLeafID` = session leaf before the turn, re-read after
+    the turn lock) only when `!Ephemeral && session.ID != "" && Storage != nil && Ctx.DataDir != ""`;
+    `delegateTool.Execute` passes the parent's `tctx` group to the child `Run` (ephemeral parent → empty fields
+    → `enabled:false`, so no `snapshots/` directory is created), and `runCtx` always resets the three fields
+    before applying the group and sets `ReportDiff` to `emit(AgentEvent{Type: EventFileDiff, Role: role,
+    Name: security.Redact(path), Result: security.Redact(diff), OK: true})`.
+  - `edit`/`self_write`/`workspace_write` share the per-path mutex `withPathWriteLock` (`write_lock.go`; order:
+    path lock → `snapshots.Store.mu`). `edit` reuses the already-read `rawBytes` for `Capture` (no second disk
+    read); `self_write`/`workspace_write` read the pre-image once (≤ `snapshots.MaxSnapshotFileBytes` = 8 MiB)
+    inside the lock when the file exists, and pass `existed=false` for new files. `Capture` is called after all
+    guards, before `WriteFileAtomic`; on oversized/unreadable pre-image the tools call `MarkIncomplete`
+    (edit between 8 and 16 MiB gets `Incomplete` from `Capture`) and still write the file. `ReportDiff` is
+    emitted only after the path lock is released; the tool result string for the model is unchanged.
+  - `snapshots`: `<dataDir>/snapshots/<rootSessionID>/turn-<turnID>/` with `meta.json` (`version:1`, `id`,
+    `root_session_id`, `base_leaf_id`, timestamps, `incomplete`, `files[]` of `FileMeta{Root, Rel, Abs, Existed,
+    Perm, Size, SHA256, Blob}`) and `blob-<sha256>.gz`; `GetStore(dataDir)` is one shared `*Store` per dataDir
+    (`sync.Map`, `mu` serializes disk cache `metas`/`seen`). Components are validated (`rootSessionID` =
+    `^[A-Za-z0-9_-]{1,128}$` matching storage IDs; `turnID` `^[A-Za-z0-9_-]{1,80}$`; blob name
+    `^blob-[0-9a-f]{64}\.gz$`). `Capture` de-duplicates the first touch per `Abs`, builds `nextMeta` → writes
+    the blob → writes `meta.json` atomically (0600, dir 0700) → updates cache/seen only on success; files > 8 MiB
+    set `Incomplete` without a `Files` entry; pruning on a new checkpoint keeps ≤ 20 `turn-<16hex>` dirs
+    (never the current one and never foreign files). `List`/`GetMeta` read from disk (normalize ID/Root ID
+    from the validated path), `ReadBlobData` checks size ≤ 8 MiB, blob regex, exact decompressed size and
+    sha256 before returning data.
+  - `Runtime.ListSessionCheckpoints`, `LatestCheckpointByBaseLeaf` and `RevertSessionCheckpoint` live in
+    `internal/app/revert.go` (`RevertResult{CheckpointID, BaseLeafID, FilesRestored, FilesRemoved, Skipped,
+    Incomplete}`): load session/meta → non-blocking `AcquireSessionTurnLock` (before file work/`Storage`;
+    `storage.sessionBusy` on a running turn) → re-read session → trusted roots =
+    `Storage.EffectiveWorkspaces(sessionID)` + `Tctx.WorkspaceDir`/`Workspace`/`RootDir` (never `fm.Root`) →
+    validate every `fm.Abs` with `builtin.ResolveInsideRoot` against a trusted root, `IsWriteForbidden` on
+    `Rel`/`RealRel`, `IsInsideDir` against `DataDir`/`KnowledgeDir`, read/verify ALL blobs via
+    `ReadBlobData` into memory before any write → restore via `WriteFileAtomic` with saved perm / delete only
+    regular non-symlink created files via `os.Remove` (dirs/symlinks go to `Skipped`) → only then
+    `SetSessionLeaf(BaseLeafID)` (JSONL entries stay). Any pre-validation error or write/remove error returns
+    without switching the branch; localized errors in `app.revert.*`.
+  - `buildLineDiff(old, new, maxLines, maxRunes)` (`internal/tools/builtin/linediff.go`): normalizes `\r\n`→`\n`,
+    splits lines, strips common prefix/suffix, LCS for `len(oldMid)*len(newMid) <= 400000` cells (else whole
+    middle as `-` then `+`), collapses unchanged runs > 2*2+1 lines to 2 context lines + `"@@ ... @@"`,
+    prefixes `-`/`+`/` `, truncates a single line to 300 runes + `…`, and enforces strict `maxLines`/`maxRunes`
+    including `"... (diff truncated)"` (`diffReportMaxLines = 120`, `diffReportMaxRunes = 12000`).
+  - `AgentEvent` type `EventFileDiff = "file_diff"` (`Name` path, `Result` diff, `OK:true`) is never passed to
+    `Storage.AddMessage`; fullscreen TUI shows an ephemeral `blockDiff` (`+` `RoleSuccess`, `-` `RoleError`,
+    `@@` `RoleMuted`; 40 lines collapsed / all in `Ctrl+O`), `format.go` returns `""` for line TUI, `cli.go`
+    `printEvent` ignores it in text mode while JSON/RPC writers emit it structurally; `web` ignores unknown
+    events.
 - Merge and precedence: per-role env `ARES_<ROLE>_*` > `agents.json` > legacy `roles.json` > built-in
   defaults (per field: with `agents.json` present `roles.json` may override any existing agent — a built-in
   or a custom agent defined in `agents.json` — but only fields not explicitly set in `agents.json`; env

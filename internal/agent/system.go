@@ -78,7 +78,16 @@ type AgentSystemOptions struct {
 	Permissions *permissions.Manager
 }
 
-// RunOptions — параметры запуска роли.
+// turnGroup — группа снапшотов файлов корневого хода сессии: все инструменты
+// этого хода (включая делегированных субагентов) пишут в один чекпоинт.
+type turnGroup struct {
+	rootSessionID string
+	turnID        string
+	baseLeafID    string
+	enabled       bool
+}
+
+// RunOptions - параметры запуска роли.
 type RunOptions struct {
 	// SessionID — существующая сессия (история подхватывается из хранилища); иначе создаётся новая.
 	SessionID string
@@ -103,6 +112,9 @@ type RunOptions struct {
 	// AskPermission — колбэк подтверждения инструмента (политика ask); передаёт только
 	// primary-ход из полноэкранного TUI. Субагентам/headless не передаётся (ask → deny).
 	AskPermission func(ctx context.Context, req tools.PermissionRequest) (tools.PermissionDecision, error)
+	// turnGroup — неэкспортируемая группа снапшотов родительского хода: передаётся
+	// только из delegateTool, чтобы субагенты писали файлы в тот же чекпоинт.
+	turnGroup *turnGroup
 }
 
 // RunOutcome — результат запуска роли.
@@ -689,7 +701,7 @@ func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller Rol
 		Description: fmt.Sprintf("Запустить субагента с чистым контекстом и вернуть его финальный отчёт. Доступные роли: %s. "+
 			"В prompt передай полное самодостаточное поручение: цель, файлы, ограничения, ожидаемый результат.", allowedText),
 		Parameters: []byte(parameters),
-		Execute: func(ctx context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			agentArg, _ := tools.StringArg(args, "agent")
 			description, _ := tools.StringArg(args, "description")
 			prompt, _ := tools.StringArg(args, "prompt")
@@ -742,6 +754,14 @@ func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller Rol
 				SessionID:     child.ID,
 				Depth:         depth + 1,
 				WorkspaceDirs: append([]string(nil), workspaces...),
+				// Снапшоты субагента идут в чекпоинт корневого хода родителя; у
+				// ephemeral-хода (--no-session) группа выключена (пустые поля tctx).
+				turnGroup: &turnGroup{
+					rootSessionID: tctx.RootSessionID,
+					turnID:        tctx.TurnID,
+					baseLeafID:    tctx.TurnBaseLeafID,
+					enabled:       tctx.RootSessionID != "" && tctx.TurnID != "",
+				},
 			})
 			if runErr != nil {
 				message := security.Redact(runErr.Error())
@@ -1044,6 +1064,28 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	workspaces := s.effectiveWorkspaces(opts.WorkspaceDirs, session.ID, fallbackWorkspace, ctxSnap.WorkspaceExplicit)
 	effectiveWorkspace := workspaces[0]
 
+	// Группа снапшотов файлов хода: у корневого хода — один чекпоинт
+	// (turnID + BaseLeafID до user-сообщения хода); субагенты наследуют turnGroup
+	// родителя. Ephemeral (--no-session), пустой DataDir — снапшоты выключены.
+	var group *turnGroup
+	if opts.turnGroup != nil {
+		g := *opts.turnGroup
+		g.enabled = g.enabled && !opts.Ephemeral
+		group = &g
+	} else {
+		baseLeaf := ""
+		enabled := false
+		if !opts.Ephemeral && session != nil && strings.TrimSpace(session.ID) != "" && s.Storage != nil && strings.TrimSpace(ctxSnap.DataDir) != "" {
+			enabled = true
+			baseLeaf = session.LeafID
+			// Свежий LeafID под уже взятым turn lock (до user-сообщения хода).
+			if fresh, err := s.Storage.GetSession(session.ID); err == nil && fresh != nil {
+				baseLeaf = fresh.LeafID
+			}
+		}
+		group = &turnGroup{rootSessionID: session.ID, turnID: fsutil.RandomHex(8), baseLeafID: baseLeaf, enabled: enabled}
+	}
+
 	registry := tools.NewRegistry()
 	for _, tool := range s.Roles.ToolsForRole(string(role), s.Tools) {
 		_ = registry.Register(tool) // дубликаты имён не должны ронять запуск
@@ -1118,6 +1160,27 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	runCtx.WorkspaceDirs = append([]string(nil), workspaces...)
 	runCtx.AskUser = opts.AskUser
 	runCtx.AskPermission = opts.AskPermission
+	// Поля группы снапшотов всегда перезаписываются (наследованный ctxSnap не
+	// должен протаскивать чужой TurnID в ход без группы).
+	runCtx.RootSessionID = ""
+	runCtx.TurnID = ""
+	runCtx.TurnBaseLeafID = ""
+	if group != nil && group.enabled {
+		runCtx.RootSessionID = group.rootSessionID
+		runCtx.TurnID = group.turnID
+		runCtx.TurnBaseLeafID = group.baseLeafID
+	}
+	// Diff-событие идёт только в UI-события (модель получает прежний краткий
+	// результат тула; в Storage.AddMessage file_diff не пишется).
+	runCtx.ReportDiff = func(rep tools.FileDiffReport) {
+		emit(AgentEvent{
+			Type:   EventFileDiff,
+			Role:   role,
+			Name:   security.Redact(rep.Path),
+			Result: security.Redact(rep.Diff),
+			OK:     true,
+		})
+	}
 	onMessage := func(message llm.Message) error {
 		return s.Storage.AddMessage(session.ID, message)
 	}

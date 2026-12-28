@@ -269,3 +269,66 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   images to queued messages of a running turn. `GET /api/sessions/:id` returns image metadata only
   (`media_type`, base64 `data` omitted); full data stays in storage and LLM history.
 
+### Snapshots and reverting file edits
+
+- **What is snapshotted**: files changed or created through the `edit`, `self_write` and `workspace_write` tools
+  during a stored session's turn. `--no-session` (ephemeral) turns keep no snapshots at all. Snapshots are
+  **not** taken for writes made by `shell_exec` (external scripts, `sed`, formatters, `rm`), MCP tools, or any
+  other program — only these three tools.
+- **Turn grouping**: one checkpoint per **root session turn** (`RootSessionID` + random 16-hex `TurnID`),
+  including files changed by delegated subagents inside that turn (they inherit the same root group via
+  `delegate`). `BaseLeafID` is the root session's active leaf **before** the turn's `user` message. The first
+  touch of a file in a turn saves its state before any edit of that turn; later edits of the same file in the
+  same turn do not overwrite the first snapshot. For newly created files `existed: false` is recorded so a
+  revert deletes them.
+- **Storage**: `<dataDir>/snapshots/<rootSessionID>/turn-<turnID>/` with `meta.json` (`version: 1`, `id`,
+  `root_session_id`, `base_leaf_id`, `created_at`/`updated_at`, `incomplete`, `files[]`) and gzip blobs
+  `blob-<sha256>.gz` (uncompressed sha256), all written atomically (`fsutil.WriteFileAtomic` with `Sync()`);
+  files are `0o600`, checkpoint directories `0o700`. The directory is under ARES `dataDir`, not in
+  `sessions/` and not in git. Order of a capture: build the next meta → write the blob (if the file existed)
+  → write `meta.json` atomically → update the in-memory cache only after success, so `meta.json` never
+  references a missing blob. Listing checkpoints (`List`) reads from disk and creates nothing. Only the
+  latest **20** checkpoints per root session are kept; pruning removes only directories matching our
+  `turn-<16hex>` format and never foreign files/directories.
+- **Honest limits**:
+  - only `edit`/`self_write`/`workspace_write` are tracked (not `shell_exec`, MCP or external programs);
+  - pre-image size limit is **8 MiB** per file; larger files, unreadable pre-images or rare snapshot write
+    failures are not recorded in `files` and mark the checkpoint `incomplete: true` — the file edit itself
+    is never blocked by a snapshot failure; the UI warns about a partial snapshot before reverting and the
+    revert restores only the recorded files (reporting skipped counters);
+  - `edit`/`self_write`/`workspace_write` share a per-path write mutex (same file writes are serialized, different
+    files proceed in parallel); `self_write` stays `sequential` in its tool batch mode.
+- **Revert (`Runtime.RevertSessionCheckpoint`)**: returns `RevertResult{CheckpointID, BaseLeafID,
+  FilesRestored, FilesRemoved, Skipped, Incomplete}` and works as follows:
+  1. validates the session and checkpoint, refuses a checkpoint with no recorded files;
+  2. takes the **non-blocking** session turn lock (`AcquireSessionTurnLock`) — if the session is running in
+     this or another ARES process the revert fails immediately with `storage.sessionBusy`; the lock is held
+     until the revert completes (lock order: turn lock → `Storage` methods, same as a turn);
+  3. trusts only the session's **current** roots: effective session workspaces (`Storage.EffectiveWorkspaces`
+     + explicit/default workspace) and ARES `RootDir` — never `fm.Root` from `meta.json`; every path is
+     re-resolved inside a trusted root and re-checked against write guards (`IsWriteForbidden`:
+     `.git`/`.env*`/`node_modules`/`data`; actual `DataDir`/`KnowledgeDir` are refused too);
+  4. reads and verifies **all** blobs (gzip, exact size and sha256; blob name must match
+     `blob-<64hex>.gz`) and all paths **before** changing any file — a missing/corrupt blob or a path outside
+     the trusted roots aborts the whole revert with an error and touches nothing;
+  5. restores existing files atomically (`WriteFileAtomic` with the original permission bits) and removes
+     files created by the turn using plain `os.Remove` only for regular non-symlink files; directories and
+     symlinks are never overwritten/removed and are reported in `Skipped` with a localized reason; on a hard
+     write/remove error the revert stops, returns an error and does **not** switch the session branch;
+  6. only after all file operations succeeded switches the active history branch with
+     `SetSessionLeaf(sessionID, BaseLeafID)` (an empty `BaseLeafID` clears the branch to the state before the
+     first user message). JSONL entries are never deleted: the old branch stays visible in `/tree` and can be
+     selected again; active messages (`GetMessages`) start from before the reverted turn. The checkpoint stays
+     in the list and a repeated revert is idempotent for files.
+- **UI**: no new slash commands (there are still **14** built-in commands):
+  - `/session` → "Revert file edits…" lists checkpoints newest first (time · file count, first paths,
+    `[partial snapshot]` mark); selecting one opens a confirmation dialog with warnings (files restored/deleted,
+    branch returns before the turn's message, partial-snapshot warning), up to 6 file actions and "Revert files
+    and session branch" / "Cancel". Esc or Cancel changes nothing; on success the transcript is reloaded from
+    the reverted branch and a summary block is added.
+  - `/tree` → a `user` message entry whose `ParentID` matches a checkpoint's `BaseLeafID` gets an additional
+    "Revert this turn and its files" action opening the same confirmation dialog; entries without a checkpoint
+    have no such action.
+  - Diff blocks from successful tool writes are shown in the fullscreen TUI (see [tui.md](tui.md)); they are
+    UI-only and never stored in session history.
+

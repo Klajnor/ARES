@@ -2925,6 +2925,48 @@ duplicates are silently ignored (first registered wins; integration tools collid
 `delegate` are skipped). `self_checks` compiles the binary with new files; `integrations_list` shows
 registered integration tools/prompts.
 
+## File snapshots, revert and diff
+- `internal/snapshots/store.go` is a disk engine with no imports of `builtin`/`app`: `GetStore(dataDir)`
+  returns one shared `*Store` per dataDir (package `sync.Map`, `Store.mu`); `Capture(rootSessionID, turnID,
+  baseLeafID, absPath, root, perm, preBytes, existed)` is called by tools only after guards with the already
+  read pre-image (root→abs `Rel` computed inside; components validated by regex: root session id as
+  `storage.validID` 1..128, turn id 1..80, blob names `^blob-[0-9a-f]{64}\.gz$`). Order is `nextMeta` →
+  blob (`fsutil.WriteFileAtomic`, 0600, gzip) → `meta.json` (0600) → update `metas`/`seen` cache only after
+  success; first touch per `Abs` wins, > 8 MiB/unreadable/write failure marks `meta.Incomplete` and never
+  blocks the tool write. New checkpoints prune old `turn-<16hex>` dirs beyond 20, never touching the current
+  dir or foreign entries. `List`/`GetMeta` read from disk (IDs normalized from the path); `ReadBlobData`
+  verifies blob regex + `Size` ≤ 8 MiB + exact decompressed length + `SHA256` before returning bytes;
+  `OpenCheckpointBlob` is the lower-level gzip reader with the same path checks.
+- `internal/tools/builtin/write_lock.go` holds the shared per-path mutex (`pathWriteLocks`, lower-case key on
+  Windows) used by `edit`, `self_write`, `workspace_write`; `edit.go` reuses its already-read `rawBytes` for
+  `snapshots.Store.Capture`; `self_write`/`workspace_write` read the pre-image once under the lock via
+  `write_snapshot.go` (`readWritePreimage`/`recordWriteSnapshot`/`emitWriteDiff`), pass `existed=false` for
+  new files, and report `tools.FileDiffReport` after releasing the lock. Lock order is path-lock →
+  `snapshots.Store.mu`.
+- `internal/tools/builtin/linediff.go` `buildLineDiff(oldText, newText, maxLines, maxRunes)`: CRLF→LF
+  normalization, prefix/suffix trim, LCS only for `len(oldMid)*len(newMid) <= 400000` cells (otherwise all
+  middle lines as `-` then `+`), unchanged runs > 5 lines collapsed to 2 context lines + `@@ ... @@`,
+  `-`/`+`/` ` line prefixes, per-line truncation at 300 runes + `…`, and strict `maxLines`/`maxRunes`
+  including the `... (diff truncated)` marker (`diffReportMaxLines=120`, `diffReportMaxRunes=12000`).
+- `AgentSystem.Run` (`internal/agent/system.go`) creates a private `turnGroup` for the root turn (turn id
+  `fsutil.RandomHex(8)`, `baseLeafID` = session leaf before the turn re-read under the turn lock; enabled only
+  for non-ephemeral stored sessions with `Ctx.DataDir`), resets `ToolContext.RootSessionID`/`TurnID`/
+  `TurnBaseLeafID` from the snapshot and applies the group; `delegateTool.Execute` passes the parent
+  `tctx` group to the child `Run` so all subagent writes share the root checkpoint. `runCtx.ReportDiff` emits
+  `agent.EventFileDiff` (`Name`/`Result` through `security.Redact`, `OK:true`) through the serialized `emit`;
+  the event is never added to `Storage` messages. `applyAgentEvent` creates a `blockDiff` (ephemeral, not in
+  the transcript reload path); `render.go` `diffBlockLines` colors `+`/`-`/`@@` and collapses to 40 lines
+  unless `Ctrl+O`; `format.go` `eventText` returns `""` for `EventFileDiff`; `cli.go` `printEvent` ignores it
+  in text mode while JSON/RPC writers include it as `{"type":"file_diff",...}`.
+- `internal/app/revert.go`: `ListSessionCheckpoints`, `LatestCheckpointByBaseLeaf`,
+  `RevertSessionCheckpoint` (lock order: non-blocking `AcquireSessionTurnLock` first, then `Storage` methods;
+  trusted roots = `Storage.EffectiveWorkspaces(sessionID)` + `Tctx.WorkspaceDir`/`Workspace`/`RootDir`; every
+  `fm.Abs` re-resolved with `builtin.ResolveInsideRoot`, `IsWriteForbidden` and `IsInsideDir(DataDir/
+  KnowledgeDir)` rechecked; ALL blobs read/verified into memory before the first write; restore via
+  `WriteFileAtomic` with saved perm, delete only regular non-symlink created files with `os.Remove`; dirs and
+  symlinks go to `Skipped`; `SetSessionLeaf(BaseLeafID)` only after all file operations succeed; JSONL entries
+  are never deleted; localized errors in `app.revert.*`).
+
 ## Documentation and i18n rules
 - `changelog.md` (RU + EN): every ARES change must add a bilingual entry (newest at top); describe key
   changes in detail, minor ones briefly.

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 
 	"ares/internal/fsutil"
 	"ares/internal/tools"
@@ -17,19 +16,6 @@ import (
 
 // maxEditFileBytes — предел размера файла для точечной правки через edit.
 const maxEditFileBytes = 16 << 20
-
-// fileEditLocks — мьютекс на путь файла: параллельные edit одного файла
-// выполняются по очереди (чтение → проверка → запись), разные файлы — параллельно.
-var fileEditLocks sync.Map
-
-func fileEditLock(abs string) *sync.Mutex {
-	key := filepath.Clean(abs)
-	if runtime.GOOS == "windows" {
-		key = strings.ToLower(key)
-	}
-	mu, _ := fileEditLocks.LoadOrStore(key, &sync.Mutex{})
-	return mu.(*sync.Mutex)
-}
 
 // pathSearchRoots — порядок корней-кандидатов для путей тулов: workspace по умолчанию,
 // остальные workspace-корни, затем корень ARES (без дублей; на Windows без учёта регистра).
@@ -109,94 +95,104 @@ func EditTool() tools.Tool {
 				replaceAll = v
 			}
 
-			// Мьютекс на путь: все проверки и запись — под ним, чтобы параллельные edit
-			// одного файла в одном батче не затирали правки друг друга.
-			mu := fileEditLock(resolved.Abs)
-			mu.Lock()
-			defer mu.Unlock()
-
-			if isReadOnlyRole(tctx.Role) {
-				return "", fmt.Errorf("edit запрещён для роли только для чтения: %s", tctx.Role)
-			}
-			if resolved.Rel == "" {
-				return "", errors.New("edit: нельзя изменить корень")
-			}
-			if IsWriteForbidden(resolved.Rel) {
-				return "", fmt.Errorf("Запись запрещена: %s", resolved.Rel)
-			}
-			if IsWriteForbidden(resolved.RealRel) {
-				if resolved.RealRel == resolved.Rel {
-					return "", fmt.Errorf("Запись запрещена: %s", resolved.Rel)
+			// Общий per-path мьютекс (edit/self_write/workspace_write): все проверки,
+			// чтение pre-image, снапшот первого касания и запись — под ним.
+			var result, oldText, newText, diffPath string
+			err = withPathWriteLock(resolved.Abs, func() error {
+				if isReadOnlyRole(tctx.Role) {
+					return fmt.Errorf("edit запрещён для роли только для чтения: %s", tctx.Role)
 				}
-				return "", fmt.Errorf("Запись запрещена: %s (реальный путь: %s)", resolved.Rel, resolved.RealRel)
-			}
-			for _, dir := range []string{tctx.DataDir, tctx.KnowledgeDir} {
-				if IsInsideDir(resolved.Real, dir) {
-					return "", fmt.Errorf("Запись запрещена (каталог данных): %s", resolved.Rel)
+				if resolved.Rel == "" {
+					return errors.New("edit: нельзя изменить корень")
 				}
-			}
-			existing, err := os.Lstat(resolved.Abs)
-			if err != nil {
-				return "", fmt.Errorf("Файл не найден: %s", rawPath)
-			}
-			if existing.Mode()&os.ModeSymlink != 0 {
-				return "", fmt.Errorf("Запись в символическую ссылку запрещена: %s", resolved.Rel)
-			}
-			if existing.IsDir() {
-				return "", fmt.Errorf("Это каталог: %s", resolved.Rel)
-			}
-			if existing.Size() > maxEditFileBytes {
-				return "", fmt.Errorf("Файл слишком большой для edit (%d байт, максимум %d): %s", existing.Size(), int64(maxEditFileBytes), resolved.Rel)
-			}
-			rawBytes, err := os.ReadFile(resolved.Abs)
+				if IsWriteForbidden(resolved.Rel) {
+					return fmt.Errorf("Запись запрещена: %s", resolved.Rel)
+				}
+				if IsWriteForbidden(resolved.RealRel) {
+					if resolved.RealRel == resolved.Rel {
+						return fmt.Errorf("Запись запрещена: %s", resolved.Rel)
+					}
+					return fmt.Errorf("Запись запрещена: %s (реальный путь: %s)", resolved.Rel, resolved.RealRel)
+				}
+				for _, dir := range []string{tctx.DataDir, tctx.KnowledgeDir} {
+					if IsInsideDir(resolved.Real, dir) {
+						return fmt.Errorf("Запись запрещена (каталог данных): %s", resolved.Rel)
+					}
+				}
+				existing, err := os.Lstat(resolved.Abs)
+				if err != nil {
+					return fmt.Errorf("Файл не найден: %s", rawPath)
+				}
+				if existing.Mode()&os.ModeSymlink != 0 {
+					return fmt.Errorf("Запись в символическую ссылку запрещена: %s", resolved.Rel)
+				}
+				if existing.IsDir() {
+					return fmt.Errorf("Это каталог: %s", resolved.Rel)
+				}
+				if existing.Size() > maxEditFileBytes {
+					return fmt.Errorf("Файл слишком большой для edit (%d байт, максимум %d): %s", existing.Size(), int64(maxEditFileBytes), resolved.Rel)
+				}
+				rawBytes, err := os.ReadFile(resolved.Abs)
+				if err != nil {
+					return err
+				}
+				head := rawBytes
+				if len(head) > 8192 {
+					head = head[:8192]
+				}
+				if bytes.IndexByte(head, 0) >= 0 {
+					return fmt.Errorf("Файл бинарный (содержит NUL-байты): %s", resolved.Rel)
+				}
+				raw := string(rawBytes)
+				crlf := strings.Contains(raw, "\r\n")
+				norm := strings.ReplaceAll(raw, "\r\n", "\n")
+				oldS := strings.ReplaceAll(oldString, "\r\n", "\n")
+				newS := strings.ReplaceAll(newString, "\r\n", "\n")
+				if oldS == "" {
+					return errors.New("edit: требуется непустой old_string")
+				}
+				if oldS == newS {
+					return errors.New("edit: old_string и new_string совпадают — нечего менять")
+				}
+				count := strings.Count(norm, oldS)
+				if count == 0 {
+					return fmt.Errorf("Фрагмент не найден в %s: проверьте точный текст и отступы через self_read/workspace_read", resolved.Rel)
+				}
+				if count > 1 && !replaceAll {
+					return fmt.Errorf("Фрагмент встречается %d раз(а) в %s: добавьте контекст для уникальности или задайте replace_all=true", count, resolved.Rel)
+				}
+				var replaced string
+				n := 1
+				if replaceAll {
+					replaced = strings.ReplaceAll(norm, oldS, newS)
+					n = count
+				} else {
+					replaced = strings.Replace(norm, oldS, newS, 1)
+				}
+				outStr := replaced
+				if crlf {
+					outStr = strings.ReplaceAll(replaced, "\n", "\r\n")
+				}
+				perm := existing.Mode().Perm()
+				if perm == 0 {
+					perm = 0o644
+				}
+				// Первое касание файла за ход: rawBytes уже прочитан выше (повторного
+				// чтения с диска нет), guards проверены — можно снимать снапшот ДО записи.
+				recordWriteSnapshot(tctx, resolved, perm, rawBytes, true)
+				if err := fsutil.WriteFileAtomic(resolved.Abs, []byte(outStr), perm); err != nil {
+					return err
+				}
+				result = fmt.Sprintf("Изменено: %s (замен: %d, байт: %d)", resolved.Rel, n, len(outStr))
+				oldText, newText, diffPath = raw, outStr, resolved.Rel
+				return nil
+			})
 			if err != nil {
 				return "", err
 			}
-			head := rawBytes
-			if len(head) > 8192 {
-				head = head[:8192]
-			}
-			if bytes.IndexByte(head, 0) >= 0 {
-				return "", fmt.Errorf("Файл бинарный (содержит NUL-байты): %s", resolved.Rel)
-			}
-			raw := string(rawBytes)
-			crlf := strings.Contains(raw, "\r\n")
-			norm := strings.ReplaceAll(raw, "\r\n", "\n")
-			oldS := strings.ReplaceAll(oldString, "\r\n", "\n")
-			newS := strings.ReplaceAll(newString, "\r\n", "\n")
-			if oldS == "" {
-				return "", errors.New("edit: требуется непустой old_string")
-			}
-			if oldS == newS {
-				return "", errors.New("edit: old_string и new_string совпадают — нечего менять")
-			}
-			count := strings.Count(norm, oldS)
-			if count == 0 {
-				return "", fmt.Errorf("Фрагмент не найден в %s: проверьте точный текст и отступы через self_read/workspace_read", resolved.Rel)
-			}
-			if count > 1 && !replaceAll {
-				return "", fmt.Errorf("Фрагмент встречается %d раз(а) в %s: добавьте контекст для уникальности или задайте replace_all=true", count, resolved.Rel)
-			}
-			var replaced string
-			n := 1
-			if replaceAll {
-				replaced = strings.ReplaceAll(norm, oldS, newS)
-				n = count
-			} else {
-				replaced = strings.Replace(norm, oldS, newS, 1)
-			}
-			outStr := replaced
-			if crlf {
-				outStr = strings.ReplaceAll(replaced, "\n", "\r\n")
-			}
-			perm := existing.Mode().Perm()
-			if perm == 0 {
-				perm = 0o644
-			}
-			if err := fsutil.WriteFileAtomic(resolved.Abs, []byte(outStr), perm); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("Изменено: %s (замен: %d, байт: %d)", resolved.Rel, n, len(outStr)), nil
+			// Событие diff — после отпускания файлового лока (колбэк не держит path-lock).
+			emitWriteDiff(tctx, "edit", diffPath, oldText, newText)
+			return result, nil
 		},
 	}
 }
