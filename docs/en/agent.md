@@ -8,7 +8,7 @@ Agent loop, role configuration, delegation, tools, workspaces, context files, us
 Built-in agents (order, 8 total): `orchestrator_smart` (default), `orchestrator`, `build`, `plan`, `worker`,
 `reviewer`, `worker-very-smart`, `explore`; the agent set, tools, prompts, models, per-agent thinking and delegation are
 configured by `agents.json` (or legacy `roles.json`). Non-builtin tools — integration tools and MCP tools
-`mcp_<server>_<tool>` from `<settings dir>/mcp.json` (see [mcp.md](mcp.md)) — are available automatically
+`mcp_<server>_<tool>` from `<settings dir>/mcp.json` (stdio and streamable HTTP servers, see [mcp.md](mcp.md)) — are available automatically
 to roles without an explicit `tools` list in `agents.json` (built-ins, legacy `roles.json`) and with
 `"tools": ["*"]`; an explicit `tools` list in `agents.json` (without `"*"`) is a strict allowlist
 (`RoleConfig.ToolsStrict`): only listed built-ins plus exact `mcp_*` names from the list and prefix
@@ -361,7 +361,7 @@ Default tool matrix:
     previous behaviour. Used by `ares eval` (and covered by `TestRunExplicitRootDirSkipsUpgrade`);
     eval runs also filter the 6 excluded tools (`self_config`/`go_sdk`/`evolution_setup`/`self_trial`/
     `shell_exec`/`web_fetch`) and every `mcp_*` tool out of `AgentSystemOptions.Tools`, build the
-    `Runtime` with `app.Options.DisableMCP: true` (no MCP servers from `mcp.json` are started, `MCP == nil`)
+    `Runtime` with `app.Options.DisableMCP: true` (no MCP servers from `mcp.json` are started or contacted — neither stdio nor streamable HTTP, `MCP == nil`)
     and set `CanDelegate=false`/`DelegateTo=nil` on every role of the isolated roles copy (a user's
     `rt.Roles` is untouched), so no subagent `Run` can start with an empty `RootDir` and `upgradeRootDir`
     cannot redirect it outside the scenario folder.

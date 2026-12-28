@@ -415,7 +415,8 @@ things are excluded from every eval run so that nothing can escape the isolated 
   the model's turn), not by the model's shell, so excluding `shell_exec` does not weaken scoring; a call
   to an excluded tool gets the normal paired "unknown tool" `Error:` tool result and the turn continues.
 - **MCP** — `ares eval` builds its `Runtime` with `app.Options.DisableMCP: true`, so the user's MCP servers
-  from `<settingsDir>/mcp.json` are not started or connected at all: no MCP processes are spawned, their
+  from `<settingsDir>/mcp.json` are not started or connected at all — neither stdio processes nor streamable
+  HTTP endpoints: no MCP processes are spawned, no HTTP requests are sent, their
   `initialize`/`tools/list` are never performed, `Runtime.MCP` stays `nil`, `Runtime.Warnings` gets no MCP
   entries and no `mcp_*` tools appear in `rt.Tools` (in addition to the `mcp_`-prefix filter above). This
   holds for every `executeEval` call, including when `mcp.json` is present in the user's `settingsDir`.

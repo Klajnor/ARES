@@ -297,8 +297,8 @@ with the effective value).
   bucket — matched preset or `custom`), the web settings API `api_key` field (see [web.md](web.md)), and
   `ares setup`. `models.json`
   `apiKey`/`keyEnv` behavior is unchanged (see "Custom providers and models"). `roles.json`, the optional `<settings dir>/models.json` (custom providers/models
-for the TUI menus, see above) and the optional `<settings dir>/mcp.json` (MCP stdio servers, see
-[mcp.md](mcp.md); not copied from the repo root) stay regular files; `<settings dir>/update-check.json` is the
+for the TUI menus, see above) and the optional `<settings dir>/mcp.json` (MCP stdio and streamable HTTP
+servers, see [mcp.md](mcp.md); not copied from the repo root) stay regular files; `<settings dir>/update-check.json` is the
 self-update check cache (0600, TTL 12 h, fields incl. `latest_tag`/`skipped_tag`; see
 [evolution.md](evolution.md)); the `data`/`knowledge` dirs are unchanged.
 

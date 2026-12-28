@@ -1,4 +1,4 @@
-// Package mcp реализует MCP-клиент (Model Context Protocol) поверх stdio:
+// Package mcp реализует MCP-клиент (Model Context Protocol) поверх stdio и streamable HTTP:
 // подключение к серверам из mcp.json и экспорт их инструментов как tools.Tool.
 package mcp
 
@@ -252,6 +252,11 @@ func (c *Client) initialize(ctx context.Context) error {
 }
 
 func (c *Client) listTools(ctx context.Context) ([]ToolInfo, error) {
+	return listAllTools(ctx, c.request, c.errf)
+}
+
+// listAllTools собирает tools/list со всех страниц nextCursor (общий для stdio и HTTP).
+func listAllTools(ctx context.Context, request func(context.Context, string, any) (json.RawMessage, error), errf func(string, ...any) error) ([]ToolInfo, error) {
 	var infos []ToolInfo
 	cursor := ""
 	seen := map[string]bool{}
@@ -260,7 +265,7 @@ func (c *Client) listTools(ctx context.Context) ([]ToolInfo, error) {
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
-		raw, err := c.request(ctx, "tools/list", params)
+		raw, err := request(ctx, "tools/list", params)
 		if err != nil {
 			return nil, err
 		}
@@ -269,14 +274,14 @@ func (c *Client) listTools(ctx context.Context) ([]ToolInfo, error) {
 			NextCursor string     `json:"nextCursor"`
 		}
 		if err := json.Unmarshal(raw, &res); err != nil {
-			return nil, c.errf("tools/list: invalid result: %v", err)
+			return nil, errf("tools/list: invalid result: %v", err)
 		}
 		infos = append(infos, res.Tools...)
 		if res.NextCursor == "" {
 			return infos, nil
 		}
 		if seen[res.NextCursor] {
-			return nil, c.errf("tools/list: pagination cursor loop")
+			return nil, errf("tools/list: pagination cursor loop")
 		}
 		seen[res.NextCursor] = true
 		cursor = res.NextCursor
@@ -303,6 +308,11 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 		}
 		return "", false, err
 	}
+	return parseCallToolResult(raw, c.errf)
+}
+
+// parseCallToolResult разбирает result ответа tools/call (общий для stdio и HTTP).
+func parseCallToolResult(raw json.RawMessage, errf func(string, ...any) error) (string, bool, error) {
 	var res struct {
 		Content []contentItem `json:"content"`
 		IsError bool          `json:"isError"`
@@ -312,7 +322,7 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]any)
 		return "", false, nil
 	}
 	if err := json.Unmarshal(trimmed, &res); err != nil {
-		return "", false, c.errf("tools/call: invalid result: %v", err)
+		return "", false, errf("tools/call: invalid result: %v", err)
 	}
 	return formatContent(res.Content), res.IsError, nil
 }

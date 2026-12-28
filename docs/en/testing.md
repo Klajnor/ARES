@@ -769,7 +769,38 @@ works), `TestCallToolConcurrent` (slow + echo calls in parallel both return), `T
 suffixed and valid `[A-Za-z0-9_-]{1,64}`, description fallback `MCP tool good/blob`, default schema,
 `Execute` echo/empty→`(no output)`/fail error/content mapping, registry `Error: boom`, manager `Close`
 twice — clients closed in parallel), `TestManagerExecuteRedactAndTruncate` (secret redacted, 20000-char
-output truncated with tail kept). Roles/agents validation (`internal/roles/roles_test.go`,
+output truncated with tail kept). Streamable HTTP MCP (`internal/mcp/http_test.go`, offline `httptest`
+loopback servers + temp dirs, no `t.Parallel`/`t.Fatal` in handlers or goroutines, protocol violations
+recorded under a mutex and reported from `t.Cleanup`, `srvDone` channel closed in `t.Cleanup` before
+`srv.Close()` so open SSE handlers never hang a test): `TestLoadConfigHTTPValidation` (`type`
+http/streamable-http/auto-by-url/stdio, `isHTTPServerConfig`, timeout 60; errors: ftp scheme, missing
+host, missing url, unparseable url, unknown type, `command`+`url` for http/auto/stdio, whitespace stdio
+command keeps the `empty command` text), `TestLoadConfigHTTPURLErrorDoesNotLeakSecret` (wrong scheme /
+parse error / missing host URLs carrying userinfo and `api_key`/`token` → config error contains no secret
+and no `user:`), `TestStreamableHTTPConnectAndTools` (json + sse subtests: POST method/`Content-Type`/
+`Accept` checked server-side, single JSON-RPC object (batches rejected), `initialize` without
+`Mcp-Session-Id` → header saved → `notifications/initialized` without `id` → `tools/list` over two
+`nextCursor` pages → `tools/call`; `Mcp-Session-Id` required on every non-initialize request; SSE with
+keep-alive comment, `notifications/progress`, `event:`/`id:`/`retry:` lines, foreign id 999 and
+multi-line `data:` split after `"result":`, stream kept open by the server — result returned immediately
+(< 2 s) and a second call still works; `mcp_remote_echo_text`/`mcp_remote_fail_tool`, `isError` →
+`boom-http`, direct `mcpConn` call, idempotent `Manager.Close`, calls after Close fail),
+`TestStreamableHTTPSessionExpiryAndConcurrentReinit` (single 404 → one reinit + one retry (2
+`tools/call`, 1 extra `initialize`), 8 simultaneous calls after invalidation behind a start barrier → all
+8 get their own `echo:gN`, exactly one extra `initialize`, persistent 404 → HTTP 404 error with exactly
+2 `tools/call` attempts, no loop), `TestStreamableHTTPTimeoutCloseAndActiveAbort` (1 s JSON timeout, 1 s
+timeout on a hanging SSE stream with only a keep-alive comment, `Close` aborts an in-flight call against
+a 60 s timeout immediately, `Close` twice, call after `Close` → `closed`),
+`TestStreamableHTTPSecretsAndRedirects` (`${MCP_HTTP_BEARER}` expanded from env — a name without
+`_TOKEN`/`_API_KEY`, so only `RegisterSecret` masks it — 401 body with the secret inside the first 500
+runes → tool error has `401` and no secret/prefix; same for the `ConnectAll` warning path on `initialize`
+with another unique secret; URL userinfo + `api_key`/`token` masked in warnings for a 502 server and a
+connection-refused server via `MaskURLSecrets`/`*url.Error` unwrap; cross-origin `307` on `tools/call`
+and `302` on `initialize` rejected before any request reaches server B (hit counter 0, no `Location`
+secret in the error); same-origin relative `307` replays the POST body + `Authorization` to `/mcp2`),
+`TestStreamableHTTPMixedAndPartialFailure` (stdio helper + HTTP + closed HTTP + auto-typed HTTP: one
+warning for the down server, 11 tools, both transports execute, `Manager.Close` closes both, calls after
+Close fail). Roles/agents validation (`internal/roles/roles_test.go`,
 `TestWildcardAndToolsValidation`): `mcp_*` names in `agents.json`/`roles.json` `tools` are tolerated
 without a registered server (including `replace_defaults`/new roles), other unknown names still error.
 App wiring
@@ -779,7 +810,15 @@ four built-in roles, `Close` twice, tool call fails after `Close`), `TestRuntime
 (EN/RU `mcp.warn.config` warning, `rt.MCP == nil`, no `mcp_` tools), `TestRuntimeMCPExplicitRoleToolWithConfigError`
 (roles.json listing `mcp_srv_echo` loads fine on an MCP config error: warning, `rt.MCP == nil`, the missing
 tool is absent from `ToolsForRole`, normal tools stay), `TestRuntimeMCPServerFailureWarning` (`MCP:` warning
-for a missing server executable, no tool). CLI: `TestBuildRuntimePrintsMCPWarningsToStderr` (`modes_test.go`:
+for a missing server executable, no tool). HTTP wiring/errors in `internal/app/mcp_http_test.go`:
+`TestRuntimeMCPHTTPWiringAndClose` (explicit `"type":"http"` and auto-by-url: `rt.MCP` set, no warnings,
+`mcp_rem_echo_text` through `ToolsForRole` for all four roles, executes, `rt.Close` twice, call after
+Close fails, `srv.Close` returns quickly after `rt.Close` so no HTTP clients are leaked),
+`TestRuntimeMCPHTTPErrorsAndWarnings` (config error en/ru for an invalid HTTP schema URL with a secret
+in userinfo/query → localized `mcp.warn.config` warning without the secret, `rt.MCP == nil`, no `mcp_*`;
+good + broken HTTP servers where `broken` gets `401` with a `${MCP_HTTP_BEARER2}` header secret in the
+body → `mcp_good_echo_text` works, no `mcp_broken_*`, `rt.Warnings` has `MCP:` and no secret). CLI:
+`TestBuildRuntimePrintsMCPWarningsToStderr` (`modes_test.go`:
 invalid `mcp.json` → warning on separate stderr buffer, stdout stays clean, `rt.MCP == nil`).
 Extra CLI flags, sessions dir and TUI resume: `internal/storage/sessionsdir_test.go` `TestNewWithSessionsDir`
 (session metadata/messages/usage go to the custom sessions dir and not to `dataDir/sessions`; `projects.json`

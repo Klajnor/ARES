@@ -35,8 +35,8 @@
   и настроек (`/settings` с мастером подключения, `/model`, `/thinking`, `models.json`), пикер `/sessions`
   (`/sessions new`, `/sessions import`), копирование `/session copy`, вложения изображений в сообщениях
   пользователя (png/jpeg/gif/webp, до 4 × 5 МиБ: `--image`, `@<path>`, веб-композер),
-  контекстные файлы `AGENTS.md`, MCP-клиент по stdio (`mcp.json`,
-  инструменты `mcp_<server>_<tool>`; только tools, без resources/prompts/sampling и HTTP/SSE), пресет
+  контекстные файлы `AGENTS.md`, MCP-клиент по stdio и streamable HTTP (`mcp.json`,
+  инструменты `mcp_<server>_<tool>`; только tools, без resources/prompts/sampling и legacy HTTP+SSE), пресет
   провайдера OpenCode Go (`opencode-go`, `OPENCODE_API_KEY`; обязательные заголовки `User-Agent:
   ares/<версия>` и `x-opencode-session: ses_<сессия>`).
 - Не портировано из Pi: расширения/пакеты, OAuth-вход по подписке (вход только по API-ключу;
@@ -169,9 +169,10 @@
   ссылок, архив вместо удаления используемых сущностей), задачи, избранное, поиск сессий; жёсткие
   path-guards.
 - **Хранилище знаний, skills, шаблоны промптов**, контекстные файлы `AGENTS.md`.
-- **MCP**: stdio-клиент (`~/.ares/mcp.json`), инструменты `mcp_<server>_<tool>` для всех ролей без явного
+- **MCP**: клиент stdio и streamable HTTP (`~/.ares/mcp.json`, удалённые серверы с `url` и `headers`
+  через `${ENV}`), инструменты `mcp_<server>_<tool>` для всех ролей без явного
   `tools` в `agents.json` (явный список — строгий allowlist с точными `mcp_*` и шаблонами `mcp_<prefix>*`);
-  только tools (без resources/prompts/sampling, HTTP/SSE и OAuth); ошибки конфигурации/серверов — предупреждения при старте.
+  только tools (без resources/prompts/sampling, legacy HTTP+SSE и OAuth); ошибки конфигурации/серверов — предупреждения при старте.
 - **Инструменты**: `self_*`, `workspace_*`, `shell_exec` (таймаут с `timeout_ms` в ошибке, вывод до 30 000
   символов, ограниченный буфер процесса ~4 МиБ и убийство группы процессов на Unix; `background: true`
   запускает длительную команду в фоне и возвращает `id`, не привязываясь к ходу), `shell_process`
@@ -324,8 +325,8 @@ English).
   settings menus (`/settings` with the connect wizard, `/model`, `/thinking`, `models.json`), session
   picker `/sessions` (`/sessions new`, `/sessions import`), copy via `/session copy`, image attachments in
   user messages (png/jpeg/gif/webp, up to 4 × 5 MiB: `--image`, `@<path>`, web composer), workspace context
-  files `AGENTS.md`, MCP client over stdio (`mcp.json`, tools
-  `mcp_<server>_<tool>`; tools only — no resources/prompts/sampling, no HTTP/SSE), OpenCode Go provider
+  files `AGENTS.md`, MCP client over stdio and streamable HTTP (`mcp.json`, tools
+  `mcp_<server>_<tool>`; tools only — no resources/prompts/sampling, no legacy HTTP+SSE), OpenCode Go provider
   preset (`opencode-go`, `OPENCODE_API_KEY`; required `User-Agent: ares/<version>` and
   `x-opencode-session: ses_<session>` headers).
 - NOT ported from Pi: extensions/packages, subscription OAuth login (API-key only; presets and
@@ -455,9 +456,10 @@ English).
   project and named-workspace registries (managed in the TUI `/settings`: add, paths, rename updating links,
   archive instead of delete for used entities), tasks, favorites, session search; strict path guards.
 - **Knowledge store, skills, prompt templates**, workspace context files `AGENTS.md`.
-- **MCP**: stdio client (`~/.ares/mcp.json`), tools `mcp_<server>_<tool>` for all roles without an explicit
+- **MCP**: stdio and streamable HTTP client (`~/.ares/mcp.json`, remote servers via `url` and `headers` with
+  `${ENV}`), tools `mcp_<server>_<tool>` for all roles without an explicit
   `tools` in `agents.json` (an explicit list is a strict allowlist with exact `mcp_*` names and
-  `mcp_<prefix>*` patterns); tools only (no resources/prompts/sampling, HTTP/SSE or OAuth); config/server errors are startup warnings.
+  `mcp_<prefix>*` patterns); tools only (no resources/prompts/sampling, legacy HTTP+SSE or OAuth); config/server errors are startup warnings.
 - **Tools**: `self_*`, `workspace_*`, `shell_exec` (timeout error states `timeout_ms`, output capped at
   30 000 runes, bounded ~4 MiB process stream buffer and Unix process-group kill; `background: true` starts
   a long-running command in the background and returns an `id`, independent of the turn), `shell_process`

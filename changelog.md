@@ -5,6 +5,112 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Удалённые MCP-серверы по streamable HTTP (JSON и SSE)
+## 2026-12-28 — Remote MCP servers over streamable HTTP (JSON and SSE)
+
+### Русский
+- **Streamable HTTP транспорт для MCP (`internal/mcp/http.go`, `config.go`, `mcp.go`, `client.go`)**: в
+  `<каталог настроек>/mcp.json` у сервера появились `type` (`stdio`/`http`/`streamable-http`, регистр не
+  важен; пусто — авто по `url`), `url` (абсолютный `http`/`https` с хостом) и `headers` (только HTTP,
+  подстановка `${ENV}`/`$ENV` через `os.Expand` из окружения при каждом запросе). Прежний stdio не
+  изменился (`command`/`args`/`env`/`cwd`; `timeout` 1..600 с общий для обоих транспортов). Схема
+  проверяется в `LoadConfig`: `command`+`url` вместе, неизвестный `type`, `type: "stdio"` с `url`, `url`
+  не `http`/`https` или без хоста — ошибка конфигурации; сырой `url`/ошибка `url.Parse` в текст ошибки не
+  попадают. `Manager` держит `entries []mcpConn` (`CallTool`/`Close`), `connectServer` выбирает транспорт,
+  `convertTool`/`listAllTools` (пагинация `nextCursor` + защита от цикла)/`parseCallToolResult` общие для
+  stdio и HTTP; имя `mcp_<server>_<tool>`, семантика `isError`/`(no output)`/`Redact`+`Truncate(16000)` и
+  доступность ролям не изменились.
+- **Протокол streamable HTTP (ревизия MCP `2025-03-26`)**: один `POST` на JSON-RPC сообщение (один объект,
+  без батчей) с `Content-Type: application/json` и `Accept: application/json, text/event-stream`;
+  рукопожатие `initialize` (без `Mcp-Session-Id`) → сохранение заголовка `Mcp-Session-Id` →
+  `notifications/initialized` без `id` (2xx, тело не парсится) → `tools/list` по всем страницам
+  `nextCursor` (общий лимит 20 с). Ответы `application/json` или SSE `text/event-stream`:
+  комментарии/`event:`/`id:`/`retry:` игнорируются, строки `data:` склеиваются через `\n` (многострочный
+  `data:` поддерживается), не-JSON кадры, уведомления и серверные запросы (`method` непустой — в HTTP они
+  игнорируются, в stdio по-прежнему `-32601`) и кадры с чужим `id` пропускаются; на своём `id` результат
+  (или JSON-RPC ошибка `mcp <сервер>: <сообщение>`) возвращается сразу, не дожидаясь закрытия потока
+  сервером; общий предел тела/потока 32 MiB.
+- **Сессии и повторная инициализация**: `Mcp-Session-Id` передаётся во всех последующих запросах. HTTP 404
+  при активной сессии считается истечением: один вызов под `initMu` заново выполняет `initialize` +
+  `notifications/initialized` и повторяет исходный запрос не более одного раза (через `sessionGen`; 8
+  одновременных вызовов дают ровно один лишний `initialize` — шторма реинитов нет; постоянный 404 — не
+  более 2 запросов `tools/call`, без циклов). 404 при пустой сессии (бес-сессионный сервер/неверный путь)
+  реинита не запускает. Бес-сессионные HTTP-серверы поддерживаются.
+- **Безопасность и сетевое поведение HTTP**: заголовки `headers` раскрываются из окружения на каждый запрос;
+  значения упомянутых env-переменных, секретных по имени заголовков (`auth`/`key`/`token`/`secret`/
+  `password`/`cookie`) и токены после `Bearer `/`Basic ` регистрируются через `security.RegisterSecret` и
+  маскируются `Redact` в ошибках и стартовых предупреждениях. Протокольные заголовки (`Content-Type`,
+  `Accept`, `User-Agent`, `Mcp-Session-Id`) выставляются после пользовательских и переопределяют их. Текст
+  не-2xx ошибки: тело читается до 64 KiB, сначала `Redact`/`MaskURLs` по всему буферу, затем `CutRunes(500)`;
+  URL в ошибках — `security.MaskURLSecrets` (userinfo и секретные query-параметры скрыты); сетевые
+  `*url.Error` разворачиваются до внутренней ошибки без сырого URL; редиректы разрешены только на тот же
+  origin (тот же scheme+host с портом, ≤10) и отклоняются в `CheckRedirect` до отправки запроса на чужой
+  хост (ошибка не содержит `Location`); same-origin `307`/`308` повторяют POST с телом (через `GetBody`).
+  `Close` идемпотентен, отменяет активные запросы/чтение SSE через `lifeCtx`+`context.AfterFunc` и закрывает
+  idle-соединения (`CloseIdleConnections`); после `Close` вызовы сразу дают `client closed`. Таймаут вызова
+  общий (`timeout`, включая зависший SSE-поток) — `mcp <сервер>: timeout calling <tool>`.
+- **Модель ошибок и совместимость**: ошибка схемы `mcp.json` по-прежнему даёт локализованное предупреждение
+  «Ошибка конфигурации MCP / MCP config error» и `rt.MCP == nil` (все MCP отключены); сбой отдельного
+  сервера (stdio или HTTP: недоступный хост, HTTP 401/403/404/500 на старте, ошибка `initialize`/`tools/list`)
+  даёт только предупреждение о нём (`MCP: mcp <сервер>: …`, без секретов), остальные серверы подключаются.
+  `Runtime.Close` закрывает и stdio, и HTTP клиентов; `ares eval` (`DisableMCP`) не запускает и не опрашивает
+  ни stdio-, ни HTTP-серверы. Новых env-переменных, зависимостей и изменений `.env.example` нет;
+  `docs/*/mcp.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md` обновлены;
+  новые тесты — `internal/mcp/http_test.go` и `internal/app/mcp_http_test.go` (офлайн `httptest` loopback).
+
+### English
+- **Streamable HTTP transport for MCP (`internal/mcp/http.go`, `config.go`, `mcp.go`, `client.go`)**: a
+  server entry in `<settings dir>/mcp.json` now accepts `type` (`stdio`/`http`/`streamable-http`,
+  case-insensitive; omitted — auto by `url`), `url` (absolute `http`/`https` with a host) and `headers`
+  (HTTP only; `${ENV}`/`$ENV` expanded via `os.Expand` from the environment on every request). The existing
+  stdio behaviour is unchanged (`command`/`args`/`env`/`cwd`; `timeout` 1..600 s shared by both transports).
+  `LoadConfig` validates the schema: `command`+`url` together, an unknown `type`, `type: "stdio"` with `url`,
+  or a `url` that is not `http`/`https` with a host is a configuration error; the raw `url`/`url.Parse` error
+  never appears in error text. `Manager` holds `entries []mcpConn` (`CallTool`/`Close`), `connectServer`
+  picks the transport, and `convertTool`/`listAllTools` (`nextCursor` pagination + cursor-loop guard)/
+  `parseCallToolResult` are shared by stdio and HTTP; the `mcp_<server>_<tool>` naming, `isError`/`(no output)`
+  semantics, `Redact`+`Truncate(16000)` and role visibility are unchanged.
+- **Streamable HTTP protocol (MCP revision `2025-03-26`)**: one `POST` per JSON-RPC message (a single
+  object, no batches) with `Content-Type: application/json` and `Accept: application/json, text/event-stream`;
+  handshake `initialize` (no `Mcp-Session-Id`) → save the `Mcp-Session-Id` response header →
+  `notifications/initialized` without `id` (2xx, body not parsed) → `tools/list` over all `nextCursor` pages
+  (20 s shared limit). Responses are `application/json` or an SSE `text/event-stream`: comments /
+  `event:`/`id:`/`retry:` are ignored, `data:` lines are joined with `\n` (multi-line `data:` supported),
+  non-JSON frames, notifications and server requests (non-empty `method` — ignored over HTTP, still `-32601`
+  on stdio) and frames with a foreign `id` are skipped; on the matching `id` the result (or the JSON-RPC
+  error `mcp <server>: <message>`) is returned immediately without waiting for the server to close the
+  stream; the total body/stream cap is 32 MiB.
+- **Sessions and re-initialization**: `Mcp-Session-Id` is sent on all subsequent requests. HTTP 404 with an
+  active session is treated as expiry: one caller under `initMu` re-runs `initialize` +
+  `notifications/initialized` and retries the original request at most once (coordinated by `sessionGen`;
+  8 simultaneous calls produce exactly one extra `initialize` — no re-init storm; a persistent 404 gives at
+  most 2 `tools/call` requests, no loops). A 404 with an empty session (session-less server or a wrong path)
+  does not trigger re-initialization. Session-less HTTP servers are supported.
+- **HTTP security and network behaviour**: `headers` are expanded from the environment on every request;
+  values of the mentioned env variables, secret-named headers (`auth`/`key`/`token`/`secret`/`password`/
+  `cookie`) and tokens after `Bearer `/`Basic ` prefixes are registered via `security.RegisterSecret` and
+  masked by `Redact` in errors and startup warnings. Protocol headers (`Content-Type`, `Accept`,
+  `User-Agent`, `Mcp-Session-Id`) are set after user headers and override them. Non-2xx error text: up to
+  64 KiB of the body is read, the whole buffer is redacted/masked first and then cut with `CutRunes(500)`;
+  URLs in errors use `security.MaskURLSecrets` (userinfo and secret query parameters hidden); network
+  `*url.Error`s are unwrapped to the inner error without the raw URL; redirects are allowed only to the
+  same origin (same scheme+host incl. port, ≤10) and are rejected in `CheckRedirect` before any request is
+  sent to another host (the error contains no `Location`); same-origin `307`/`308` replay the POST body
+  (via `GetBody`). `Close` is idempotent, cancels active requests/SSE reads via `lifeCtx` +
+  `context.AfterFunc` and drops idle connections (`CloseIdleConnections`); after `Close` calls immediately
+  return `client closed`. The per-call timeout is shared (`timeout`, including a hanging SSE stream) —
+  `mcp <server>: timeout calling <tool>`.
+- **Error model and compatibility**: an `mcp.json` schema error still yields the localized
+  `MCP config error` / «Ошибка конфигурации MCP» warning and `rt.MCP == nil` (all MCP disabled); a failure of
+  one server (stdio or HTTP: unreachable host, HTTP 401/403/404/500 at startup, `initialize`/`tools/list`
+  error) produces only a warning about that server (`MCP: mcp <server>: …`, no secrets) while the others
+  connect. `Runtime.Close` closes stdio and HTTP clients; `ares eval` (`DisableMCP`) starts and contacts
+  neither stdio nor HTTP servers. No new env variables, dependencies or `.env.example` changes;
+  `docs/*/mcp.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`, `AGENTS.md` updated; new
+  tests — `internal/mcp/http_test.go` and `internal/app/mcp_http_test.go` (offline `httptest` loopback).
+
+---
+
 ## 2026-12-28 — Поиск по транскрипту TUI (Ctrl+F) и фоновые процессы shell_exec + shell_process
 ## 2026-12-28 — TUI transcript search (Ctrl+F) and background shell_exec + shell_process
 

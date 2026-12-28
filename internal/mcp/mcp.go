@@ -23,9 +23,23 @@ const (
 	defaultInputSchema = `{"type":"object","properties":{}}`
 )
 
+// mcpConn — общее подключение к MCP-серверу (stdio *Client или HTTP *httpClient).
+type mcpConn interface {
+	CallTool(ctx context.Context, name string, args map[string]any) (string, bool, error)
+	Close() error
+}
+
+// connectServer выбирает транспорт по ServerConfig (stdio или streamable HTTP).
+func connectServer(ctx context.Context, opts Options) (mcpConn, []ToolInfo, error) {
+	if isHTTPServerConfig(opts.Config) {
+		return connectHTTP(ctx, opts)
+	}
+	return Connect(ctx, opts)
+}
+
 // Manager держит подключения всех серверов из mcp.json.
 type Manager struct {
-	entries   []*Client
+	entries   []mcpConn
 	tools     []tools.Tool
 	closeOnce sync.Once
 	closeErr  error
@@ -52,7 +66,7 @@ func ConnectAll(ctx context.Context, settingsDir, version string) (*Manager, []s
 	var warnings []string
 	used := map[string]bool{}
 	for _, name := range names {
-		client, infos, err := Connect(ctx, Options{
+		client, infos, err := connectServer(ctx, Options{
 			Name:        name,
 			Config:      cfg.Servers[name],
 			SettingsDir: settingsDir,
@@ -96,7 +110,7 @@ func (m *Manager) Close() error {
 	return m.closeErr
 }
 
-func convertTool(client *Client, server string, info ToolInfo, used map[string]bool) tools.Tool {
+func convertTool(client mcpConn, server string, info ToolInfo, used map[string]bool) tools.Tool {
 	desc := strings.TrimSpace(info.Description)
 	if desc == "" {
 		desc = fmt.Sprintf("MCP tool %s/%s", server, info.Name)
