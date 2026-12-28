@@ -1,0 +1,202 @@
+package builtin
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+
+	"ares/internal/fsutil"
+	"ares/internal/tools"
+)
+
+// maxEditFileBytes — предел размера файла для точечной правки через edit.
+const maxEditFileBytes = 16 << 20
+
+// fileEditLocks — мьютекс на путь файла: параллельные edit одного файла
+// выполняются по очереди (чтение → проверка → запись), разные файлы — параллельно.
+var fileEditLocks sync.Map
+
+func fileEditLock(abs string) *sync.Mutex {
+	key := filepath.Clean(abs)
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	mu, _ := fileEditLocks.LoadOrStore(key, &sync.Mutex{})
+	return mu.(*sync.Mutex)
+}
+
+// pathSearchRoots — порядок корней-кандидатов для путей тулов: workspace по умолчанию,
+// остальные workspace-корни, затем корень ARES (без дублей; на Windows без учёта регистра).
+func pathSearchRoots(tctx tools.ToolContext) []string {
+	roots := make([]string, 0, len(tctx.WorkspaceDirs)+2)
+	seen := map[string]bool{}
+	add := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return
+		}
+		key := filepath.Clean(raw)
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		roots = append(roots, raw)
+	}
+	add(workspaceDir(tctx))
+	for _, root := range workspaceAllowedRoots(tctx) {
+		add(root)
+	}
+	add(tctx.RootDir)
+	return roots
+}
+
+// findExistingPath ищет существующий файл/каталог по корням pathSearchRoots:
+// побеждает первый корень, где ResolveInsideRoot успешен и путь существует.
+func findExistingPath(tctx tools.ToolContext, rawPath string) (ResolvedPath, error) {
+	var firstErr error
+	triedAny := false
+	for _, root := range pathSearchRoots(tctx) {
+		resolved, err := ResolveInsideRoot(root, rawPath)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		triedAny = true
+		if _, statErr := os.Lstat(resolved.Abs); statErr == nil {
+			return resolved, nil
+		}
+	}
+	if !triedAny && firstErr != nil {
+		return ResolvedPath{}, firstErr
+	}
+	return ResolvedPath{}, fmt.Errorf("Файл не найден: %s", rawPath)
+}
+
+// EditTool возвращает инструмент edit — точечную замену фрагмента в существующем файле.
+// Не создаёт новые файлы; параллельный (мьютекс на путь файла).
+func EditTool() tools.Tool {
+	return tools.Tool{
+		Name:        "edit",
+		Description: `Точечная замена точного фрагмента в существующем файле (не перезаписывайте весь файл ради пары строк — используйте edit; для новых файлов и полной перезаписи есть self_write/workspace_write). old_string должен встречаться в файле ровно один раз, иначе верните больше контекста или задайте replace_all=true. \n и \r\n нормализуются, переводы строк файла (CRLF/LF) и права доступа сохраняются. Файл обязан уже существовать. Пути относительные: сначала workspace по умолчанию, затем остальные workspace-корни, затем корень ARES; абсолютные — внутри разрешённых корней.`,
+		Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь к существующему файлу (относительно workspace или корня ARES)"},"old_string":{"type":"string","description":"Точный существующий фрагмент текста для замены (непустой)"},"new_string":{"type":"string","description":"Новый текст; может быть пустой строкой для удаления фрагмента"},"replace_all":{"type":"boolean","description":"Заменить все вхождения old_string (по умолчанию false — только уникальное вхождение)"}},"required":["path","old_string","new_string"]}`),
+		Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+			rawPath, _ := tools.StringArg(args, "path")
+			resolved, err := findExistingPath(tctx, rawPath)
+			if err != nil {
+				return "", err
+			}
+			oldString, ok := tools.StringArg(args, "old_string")
+			if !ok || oldString == "" {
+				return "", errors.New("edit: требуется непустой old_string")
+			}
+			newString, ok := tools.StringArg(args, "new_string")
+			if !ok {
+				return "", errors.New("edit: требуется new_string (строка; пустая строка удаляет фрагмент)")
+			}
+			replaceAll := false
+			if v, ok := args["replace_all"].(bool); ok {
+				replaceAll = v
+			}
+
+			// Мьютекс на путь: все проверки и запись — под ним, чтобы параллельные edit
+			// одного файла в одном батче не затирали правки друг друга.
+			mu := fileEditLock(resolved.Abs)
+			mu.Lock()
+			defer mu.Unlock()
+
+			if isReadOnlyRole(tctx.Role) {
+				return "", fmt.Errorf("edit запрещён для роли только для чтения: %s", tctx.Role)
+			}
+			if resolved.Rel == "" {
+				return "", errors.New("edit: нельзя изменить корень")
+			}
+			if IsWriteForbidden(resolved.Rel) {
+				return "", fmt.Errorf("Запись запрещена: %s", resolved.Rel)
+			}
+			if IsWriteForbidden(resolved.RealRel) {
+				if resolved.RealRel == resolved.Rel {
+					return "", fmt.Errorf("Запись запрещена: %s", resolved.Rel)
+				}
+				return "", fmt.Errorf("Запись запрещена: %s (реальный путь: %s)", resolved.Rel, resolved.RealRel)
+			}
+			for _, dir := range []string{tctx.DataDir, tctx.KnowledgeDir} {
+				if IsInsideDir(resolved.Real, dir) {
+					return "", fmt.Errorf("Запись запрещена (каталог данных): %s", resolved.Rel)
+				}
+			}
+			existing, err := os.Lstat(resolved.Abs)
+			if err != nil {
+				return "", fmt.Errorf("Файл не найден: %s", rawPath)
+			}
+			if existing.Mode()&os.ModeSymlink != 0 {
+				return "", fmt.Errorf("Запись в символическую ссылку запрещена: %s", resolved.Rel)
+			}
+			if existing.IsDir() {
+				return "", fmt.Errorf("Это каталог: %s", resolved.Rel)
+			}
+			if existing.Size() > maxEditFileBytes {
+				return "", fmt.Errorf("Файл слишком большой для edit (%d байт, максимум %d): %s", existing.Size(), int64(maxEditFileBytes), resolved.Rel)
+			}
+			rawBytes, err := os.ReadFile(resolved.Abs)
+			if err != nil {
+				return "", err
+			}
+			head := rawBytes
+			if len(head) > 8192 {
+				head = head[:8192]
+			}
+			if bytes.IndexByte(head, 0) >= 0 {
+				return "", fmt.Errorf("Файл бинарный (содержит NUL-байты): %s", resolved.Rel)
+			}
+			raw := string(rawBytes)
+			crlf := strings.Contains(raw, "\r\n")
+			norm := strings.ReplaceAll(raw, "\r\n", "\n")
+			oldS := strings.ReplaceAll(oldString, "\r\n", "\n")
+			newS := strings.ReplaceAll(newString, "\r\n", "\n")
+			if oldS == "" {
+				return "", errors.New("edit: требуется непустой old_string")
+			}
+			if oldS == newS {
+				return "", errors.New("edit: old_string и new_string совпадают — нечего менять")
+			}
+			count := strings.Count(norm, oldS)
+			if count == 0 {
+				return "", fmt.Errorf("Фрагмент не найден в %s: проверьте точный текст и отступы через self_read/workspace_read", resolved.Rel)
+			}
+			if count > 1 && !replaceAll {
+				return "", fmt.Errorf("Фрагмент встречается %d раз(а) в %s: добавьте контекст для уникальности или задайте replace_all=true", count, resolved.Rel)
+			}
+			var replaced string
+			n := 1
+			if replaceAll {
+				replaced = strings.ReplaceAll(norm, oldS, newS)
+				n = count
+			} else {
+				replaced = strings.Replace(norm, oldS, newS, 1)
+			}
+			outStr := replaced
+			if crlf {
+				outStr = strings.ReplaceAll(replaced, "\n", "\r\n")
+			}
+			perm := existing.Mode().Perm()
+			if perm == 0 {
+				perm = 0o644
+			}
+			if err := fsutil.WriteFileAtomic(resolved.Abs, []byte(outStr), perm); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("Изменено: %s (замен: %d, байт: %d)", resolved.Rel, n, len(outStr)), nil
+		},
+	}
+}

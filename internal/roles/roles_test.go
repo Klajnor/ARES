@@ -742,6 +742,68 @@ func TestTrialToolInRoleMatrix(t *testing.T) {
 	}
 }
 
+func TestNewEditAndSearchToolsInRoleMatrix(t *testing.T) {
+	for _, name := range []string{"edit", "grep", "glob"} {
+		if !BuiltinToolNames[name] {
+			t.Errorf("%s должен быть в BuiltinToolNames (иначе считается интеграционным тулом и попадёт всем ролям)", name)
+		}
+	}
+	rc := load(t, t.TempDir(), map[string]string{})
+	has := func(role, tool string) bool {
+		for _, name := range rc.Role(role).Tools {
+			if name == tool {
+				return true
+			}
+		}
+		return false
+	}
+	for _, role := range []string{"worker", "worker-very-smart", "build"} {
+		for _, tool := range []string{"edit", "grep", "glob"} {
+			if !has(role, tool) {
+				t.Errorf("%s: нет %s (tools=%v)", role, tool, rc.Role(role).Tools)
+			}
+		}
+	}
+	for _, role := range []string{"reviewer", "plan", "orchestrator_smart", "orchestrator"} {
+		for _, tool := range []string{"grep", "glob"} {
+			if !has(role, tool) {
+				t.Errorf("%s: нет %s (tools=%v)", role, tool, rc.Role(role).Tools)
+			}
+		}
+		if has(role, "edit") {
+			t.Errorf("%s не должен иметь edit по умолчанию (tools=%v)", role, rc.Role(role).Tools)
+		}
+	}
+	// ToolsForRole с полным списком тулов: edit не утекает read-only ролям как «интеграционный».
+	all := []tools.Tool{}
+	for _, name := range allToolNames() {
+		all = append(all, stubTool(name))
+	}
+	for _, role := range []string{"reviewer", "plan", "orchestrator_smart", "orchestrator"} {
+		got := toolNameSet(rc.ToolsForRole(role, all))
+		if got["edit"] {
+			t.Errorf("%s: edit не должен попадать в ToolsForRole (got=%v)", role, got)
+		}
+		if !got["grep"] || !got["glob"] {
+			t.Errorf("%s: grep/glob должны быть в ToolsForRole (got=%v)", role, got)
+		}
+	}
+	for _, role := range []string{"worker", "worker-very-smart", "build"} {
+		got := toolNameSet(rc.ToolsForRole(role, all))
+		if !got["edit"] || !got["grep"] || !got["glob"] {
+			t.Errorf("%s: edit/grep/glob должны быть в ToolsForRole (got=%v)", role, got)
+		}
+	}
+	// Явный strict allowlist в agents.json: только перечисленные новые тулы, без интеграционных хвостов.
+	dir := t.TempDir()
+	writeAgents(t, dir, `{"agents": {"worker": {"tools": ["grep", "glob"]}}}`)
+	rcStrict := load(t, dir, map[string]string{})
+	got := toolNameSet(rcStrict.ToolsForRole("worker", all))
+	if len(got) != 2 || !got["grep"] || !got["glob"] {
+		t.Errorf("strict tools [grep, glob] дал %v", got)
+	}
+}
+
 func TestSkillReadToolInRoleMatrix(t *testing.T) {
 	if !BuiltinToolNames["skill_read"] {
 		t.Error("skill_read должен быть в BuiltinToolNames (иначе считается интеграционным тулом и попадёт всем ролям)")

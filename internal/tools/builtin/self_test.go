@@ -279,6 +279,76 @@ func TestSelfWriteGuardAndAtomicity(t *testing.T) {
 	}
 }
 
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// TestSelfReadBinaryLongLineAndBigFile: NUL-бинарники отклоняются, гигантская строка
+// обрезается, большой файл (20 МБ) отдаёт первую страницу потоково.
+func TestSelfReadBinaryLongLineAndBigFile(t *testing.T) {
+	root := t.TempDir()
+	ctx := defaultCtx(root)
+	read := findTool(t, SelfTools(), "self_read")
+
+	if err := os.WriteFile(filepath.Join(root, "bin.dat"), []byte("abc\x00def"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read.Execute(context.Background(), map[string]any{"path": "bin.dat"}, ctx); err == nil || !strings.Contains(err.Error(), "бинарн") {
+		t.Errorf("бинарный файл должен отклоняться: %v", err)
+	}
+
+	// Одна очень длинная строка без \n обрезается до ~2000 рун с «…».
+	longLine := strings.Repeat("я", 5000)
+	writeTestFile(t, filepath.Join(root, "long.txt"), longLine)
+	out, err := read.Execute(context.Background(), map[string]any{"path": "long.txt"}, ctx)
+	if err != nil {
+		t.Fatalf("self_read длинной строки: %v", err)
+	}
+	if !strings.Contains(out, "1: я") || !strings.Contains(out, "…") {
+		t.Errorf("длинная строка не обрезана: %q", out[:minInt(len(out), 80)])
+	}
+	var firstLine string
+	if idx := strings.Index(out, "\n"); idx >= 0 {
+		firstLine = out[idx+1:]
+	}
+	if n := len([]rune(firstLine)); n > 2100 {
+		t.Errorf("строка вывода не ограничена: %d рун", n)
+	}
+
+	// Файл 20 МБ: первая страница — ровно 1000 строк + подсказка, без чтения хвоста в выдачу.
+	bigPath := filepath.Join(root, "huge.txt")
+	f, err := os.Create(bigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Repeat("x", 19999) + "\n" // ~20 КБ × 1000 = 20 МБ
+	for i := 0; i < 1000; i++ {
+		if _, err := f.WriteString(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out, err = read.Execute(context.Background(), map[string]any{"path": "huge.txt"}, ctx)
+	if err != nil {
+		t.Fatalf("self_read большого файла: %v", err)
+	}
+	if !strings.Contains(out, "huge.txt (строки 1-") || !strings.Contains(out, "продолжение: start_line=") {
+		t.Errorf("большой файл: нет пометки продолжения: %q", out[:minInt(len(out), 120)])
+	}
+	if strings.Count(out, "\n") > 1002 {
+		t.Errorf("большой файл: слишком много строк в выдаче: %d", strings.Count(out, "\n"))
+	}
+	if n := len([]rune(out)); n > maxReadChars+500 {
+		t.Errorf("большой файл: выдача %d рун > лимита %d", n, maxReadChars)
+	}
+	_ = longLine
+}
+
 func TestSelfReadAndList(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -312,8 +382,30 @@ func TestSelfReadAndList(t *testing.T) {
 	if err != nil || !strings.Contains(out, "(пусто)") {
 		t.Errorf("self_read вне диапазона = %q, %v", out, err)
 	}
-	if _, err := read.Execute(context.Background(), map[string]any{"path": "big.txt"}, ctx); err == nil || !strings.Contains(err.Error(), "слишком большой") {
-		t.Errorf("self_read большого диапазона: %v", err)
+	// big.txt (1500 строк): потоковая пагинация вместо ошибки «диапазон слишком большой».
+	out, err = read.Execute(context.Background(), map[string]any{"path": "big.txt"}, ctx)
+	if err != nil {
+		t.Fatalf("self_read страницы 1 big.txt: %v", err)
+	}
+	if !strings.Contains(out, "1: x") || !strings.Contains(out, "1000: x") || strings.Contains(out, "\n1001: x") {
+		t.Errorf("self_read страница 1 big.txt неожиданна: %q", out[:minInt(len(out), 200)])
+	}
+	if !strings.Contains(out, "start_line=1001") {
+		t.Errorf("self_read страница 1 big.txt без подсказки продолжения: %q", out[len(out)-120:])
+	}
+	out, err = read.Execute(context.Background(), map[string]any{"path": "big.txt", "start_line": 1001.0}, ctx)
+	if err != nil {
+		t.Fatalf("self_read страницы 2 big.txt: %v", err)
+	}
+	if !strings.Contains(out, "big.txt (строки 1001-1500 из 1500)") || !strings.Contains(out, "1001: x") || !strings.Contains(out, "1500: x") {
+		t.Errorf("self_read страница 2 big.txt = %.200q", out)
+	}
+	out, err = read.Execute(context.Background(), map[string]any{"path": "big.txt", "start_line": 1.0, "end_line": 1500.0}, ctx)
+	if err != nil {
+		t.Fatalf("self_read явного широкого диапазона: %v", err)
+	}
+	if !strings.Contains(out, "1000: x") || strings.Contains(out, "\n1001: x") || !strings.Contains(out, "start_line=1001") {
+		t.Errorf("self_read end_line=1500 должен вернуть максимум 1000 строк: %.200q", out)
 	}
 	if _, err := read.Execute(context.Background(), map[string]any{"path": "missing.txt"}, ctx); err == nil {
 		t.Error("self_read отсутствующего файла должен быть ошибкой")

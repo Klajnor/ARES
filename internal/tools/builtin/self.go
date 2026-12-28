@@ -2,15 +2,19 @@
 package builtin
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"ares/internal/buildinfo"
 	"ares/internal/fsutil"
@@ -312,6 +316,8 @@ func formatProjectChecksReport(checks []checkOutcome) (bool, string) {
 }
 
 // readFileTool читает файл с нумерацией строк (общая логика self_read и workspace_read).
+// Потоковое чтение: за вызов отдаётся до readLinesLimit строк и maxReadChars рун тела;
+// хвост файла после набранной страницы не читается, продолжение — через start_line.
 func readFileTool(resolved ResolvedPath, args map[string]any) (string, error) {
 	info, err := os.Stat(resolved.Abs)
 	if err != nil {
@@ -320,32 +326,108 @@ func readFileTool(resolved ResolvedPath, args map[string]any) (string, error) {
 	if info.IsDir() {
 		return "", fmt.Errorf("Это каталог: %s", resolved.Rel)
 	}
-	raw, err := os.ReadFile(resolved.Abs)
+	f, err := os.Open(resolved.Abs)
 	if err != nil {
 		return "", err
 	}
-	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	lines := strings.Split(text, "\n")
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 64*1024)
+	if peek, _ := r.Peek(8192); bytes.IndexByte(peek, 0) >= 0 {
+		return "", fmt.Errorf("Файл выглядит как бинарный (содержит NUL-байты): %s", resolved.Rel)
+	}
 	start := 1
 	if v, ok := tools.IntArg(args, "start_line"); ok && v > 1 {
 		start = v
 	}
-	end := len(lines)
-	if v, ok := tools.IntArg(args, "end_line"); ok && v < end {
-		end = v
+	explicitEnd, explicitEndSet := 0, false
+	if v, ok := tools.IntArg(args, "end_line"); ok && v >= 1 {
+		explicitEnd, explicitEndSet = v, true
 	}
-	if start > end {
-		return fmt.Sprintf("(пусто) %s: строки %d-%d вне файла (всего %d)", resolved.Rel, start, end, len(lines)), nil
+	if explicitEndSet && start > explicitEnd {
+		return fmt.Sprintf("(пусто) %s: строки %d-%d вне файла", resolved.Rel, start, explicitEnd), nil
 	}
-	if end-start+1 > readLinesLimit {
-		return "", fmt.Errorf("Диапазон слишком большой (%d строк, максимум %d). Укажите start_line/end_line.", end-start+1, readLinesLimit)
+	body := make([]string, 0, 64)
+	lineNo := 0
+	lastShown := 0
+	bodyRunes := 0
+	eofReached := false
+	hasMoreData := false
+	nextStart := 0
+	for {
+		rawLine, rerr := r.ReadString('\n')
+		if rerr != nil && rerr != io.EOF {
+			return "", rerr
+		}
+		atEOF := rerr == io.EOF
+		if atEOF && len(rawLine) == 0 {
+			eofReached = true
+			break
+		}
+		s := strings.TrimSuffix(rawLine, "\n")
+		s = strings.TrimSuffix(s, "\r")
+		lineNo++
+		if lineNo < start {
+			if atEOF {
+				eofReached = true
+				break
+			}
+			continue
+		}
+		if explicitEndSet && lineNo > explicitEnd {
+			hasMoreData = true
+			nextStart = lineNo
+			break
+		}
+		lineText := s
+		if utf8.RuneCountInString(lineText) > 2000 {
+			lineText = string([]rune(lineText)[:1999]) + "…"
+		}
+		lineStr := fmt.Sprintf("%d: %s", lineNo, lineText)
+		lineRunes := utf8.RuneCountInString(lineStr) + 1
+		if len(body) > 0 && (len(body) >= readLinesLimit || bodyRunes+lineRunes > maxReadChars) {
+			// Эта строка — первая не показанная: останавливаемся на границе целой строки.
+			hasMoreData = true
+			nextStart = lineNo
+			break
+		}
+		body = append(body, lineStr)
+		bodyRunes += lineRunes
+		lastShown = lineNo
+		if atEOF {
+			eofReached = true
+			break
+		}
+		if explicitEndSet && lineNo == explicitEnd {
+			if p, _ := r.Peek(1); len(p) > 0 {
+				hasMoreData = true
+				nextStart = lineNo + 1
+			} else {
+				eofReached = true
+			}
+			break
+		}
 	}
-	body := make([]string, 0, end-start+1)
-	for i := start; i <= end; i++ {
-		body = append(body, fmt.Sprintf("%d: %s", i, lines[i-1]))
+	if lastShown == 0 {
+		if eofReached {
+			endShown := lineNo
+			if explicitEndSet && explicitEnd < endShown {
+				endShown = explicitEnd
+			}
+			return fmt.Sprintf("(пусто) %s: строки %d-%d вне файла (всего %d)", resolved.Rel, start, endShown, lineNo), nil
+		}
+		return fmt.Sprintf("(пусто) %s: строки %d-%d вне файла", resolved.Rel, start, start), nil
 	}
-	header := fmt.Sprintf("%s (строки %d-%d из %d)\n", resolved.Rel, start, end, len(lines))
-	return fsutil.Truncate(header+strings.Join(body, "\n"), maxReadChars), nil
+	var b strings.Builder
+	if eofReached {
+		b.WriteString(fmt.Sprintf("%s (строки %d-%d из %d)\n", resolved.Rel, start, lastShown, lineNo))
+	} else {
+		b.WriteString(fmt.Sprintf("%s (строки %d-%d)\n", resolved.Rel, start, lastShown))
+	}
+	b.WriteString(strings.Join(body, "\n"))
+	if hasMoreData {
+		b.WriteString(fmt.Sprintf("\n… (показаны строки %d-%d; продолжение: start_line=%d)", start, lastShown, nextStart))
+	}
+	return b.String(), nil
 }
 
 // SelfTools возвращает инструменты self_* (self_list, self_read, self_write, self_checks, self_commit,
@@ -396,7 +478,7 @@ func SelfTools() []tools.Tool {
 		},
 		{
 			Name:        "self_read",
-			Description: `Прочитать файл внутри корня ARES (с нумерацией строк). Можно указать диапазон строк.`,
+			Description: `Прочитать файл внутри корня ARES (с нумерацией строк). Возвращает до 1000 строк / 30 000 символов за вызов; для продолжения передайте start_line; бинарные файлы (NUL-байты) отклоняются.`,
 			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES"},"start_line":{"type":"integer","description":"Первая строка (с 1)"},"end_line":{"type":"integer","description":"Последняя строка (включительно)"}},"required":["path"]}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				relPath, _ := tools.StringArg(args, "path")
@@ -441,6 +523,7 @@ func SelfTools() []tools.Tool {
 				if !ok {
 					return "", errors.New("self_write: требуется content (строка)")
 				}
+				perm := os.FileMode(0o644)
 				if existing, err := os.Lstat(resolved.Abs); err == nil {
 					if existing.Mode()&os.ModeSymlink != 0 {
 						return "", fmt.Errorf("Запись в символическую ссылку запрещена: %s", resolved.Rel)
@@ -448,11 +531,14 @@ func SelfTools() []tools.Tool {
 					if existing.IsDir() {
 						return "", fmt.Errorf("Это каталог: %s", resolved.Rel)
 					}
+					if p := existing.Mode().Perm(); p != 0 {
+						perm = p
+					}
 				}
 				if err := os.MkdirAll(filepath.Dir(resolved.Abs), 0o755); err != nil {
 					return "", err
 				}
-				if err := fsutil.WriteFileAtomic(resolved.Abs, []byte(content), 0o644); err != nil {
+				if err := fsutil.WriteFileAtomic(resolved.Abs, []byte(content), perm); err != nil {
 					return "", err
 				}
 				return fmt.Sprintf("Записано: %s (%d байт)", resolved.Rel, len(content)), nil
@@ -491,7 +577,7 @@ func SelfTools() []tools.Tool {
 		},
 		{
 			Name:          "self_reset",
-			Description:   `Откатить все незакоммиченные изменения (git reset --hard HEAD + git clean -fd) — например, если правки не прошли проверки.`,
+			Description:   `Откатить все незакоммиченные изменения (git reset --hard HEAD + git clean -fd) — например, если правки не прошли проверки. Запрещён на ветках main/master (откатывайтесь только в ветке эволюции).`,
 			ExecutionMode: "sequential",
 			Parameters:    []byte(`{"type":"object","properties":{}}`),
 			Execute: func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {

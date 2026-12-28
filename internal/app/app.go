@@ -34,6 +34,8 @@ func BuildTools() []tools.Tool {
 	list := make([]tools.Tool, 0, 24)
 	list = append(list, builtin.KnowledgeTools()...)
 	list = append(list, builtin.SelfTools()...)
+	list = append(list, builtin.EditTool())
+	list = append(list, builtin.SearchTools()...)
 	list = append(list, builtin.ShellTool())
 	list = append(list, builtin.WorkspaceTools()...)
 	list = append(list, builtin.UsageStatsTool())
