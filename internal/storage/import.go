@@ -10,7 +10,8 @@ import (
 	"ares/internal/llm"
 )
 
-type importHeader struct {
+// ImportHeader — заголовок импортируемой сессии (ARES JSONL или внешний формат).
+type ImportHeader struct {
 	Type           string   `json:"type"`
 	ID             string   `json:"id"`
 	Title          string   `json:"title"`
@@ -30,7 +31,7 @@ func (s *Store) ImportSessionFromJSONL(path string) (*Session, error) {
 	}
 	defer f.Close()
 
-	var header *importHeader
+	var header *ImportHeader
 	var headerErr error
 	messages := make([]llm.Message, 0)
 	err = forEachLine(f, func(line string) error {
@@ -38,7 +39,7 @@ func (s *Store) ImportSessionFromJSONL(path string) (*Session, error) {
 			return nil
 		}
 		if header == nil {
-			var h importHeader
+			var h ImportHeader
 			if err := json.Unmarshal([]byte(line), &h); err != nil || h.Type != "session" {
 				headerErr = storageErr("storage.session.importHeader")
 				return headerErr
@@ -64,6 +65,21 @@ func (s *Store) ImportSessionFromJSONL(path string) (*Session, error) {
 	}
 	if header == nil {
 		return nil, storageErr("storage.session.importHeader")
+	}
+	return s.ImportSessionData(*header, messages)
+}
+
+// ImportSessionData создаёт новую сессию из заголовка и плоского списка сообщений
+// (общий путь ARES JSONL и внешних импортов Pi/OpenCode): id из заголовка, если свободен,
+// иначе новый; title trim → дефолт/≤200 рун; role по умолчанию "orchestrator"; workspaces
+// нормализуются; сообщения с пустой ролью пропускаются; запись атомарная под локом.
+func (s *Store) ImportSessionData(header ImportHeader, messages []llm.Message) (*Session, error) {
+	filtered := make([]llm.Message, 0, len(messages))
+	for _, msg := range messages {
+		if strings.TrimSpace(msg.Role) == "" {
+			continue
+		}
+		filtered = append(filtered, msg)
 	}
 
 	s.mu.Lock()
@@ -179,7 +195,7 @@ func (s *Store) ImportSessionFromJSONL(path string) (*Session, error) {
 	var data []byte
 	leafID := ""
 	seen := map[string]bool{}
-	for _, msg := range messages {
+	for _, msg := range filtered {
 		entry := Entry{
 			ID:        newEntryID(seen),
 			ParentID:  leafID,

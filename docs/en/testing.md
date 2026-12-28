@@ -169,7 +169,22 @@ preserved, title/role trimmed, `created_at` kept, workspaces normalized lexicall
 `TestImportSessionFromJSONLZeroMessagesAndBrokenLine`: zero messages allowed, broken message lines and
 `null`/`{}` lines (empty/missing role) skipped, chain/leaf intact; `TestImportSessionFromJSONLErrorsAndReimport`: missing
 file, empty/invalid/bare-message/wrong-type/null/array headers → error and no sessions created, re-import
-preserves the first id and gives the second a fresh one)), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
+preserves the first id and gives the second a fresh one), `import_data_test.go` (`TestImportSessionData`:
+the shared `ImportSessionData(ImportHeader, msgs)` path — role/title/created_at preserved, duplicate
+workspaces deduped, empty-role messages skipped, tool calls/results kept, entries chained with leaf = last,
+defaults `Новая сессия`/`orchestrator`/now, header `id` reused when free, zero messages allowed);
+`internal/sessionimport/sessionimport_test.go` (`TestParsePiV3TreeLeafAndToolCalls` — Pi v3 tree: leaf =
+last entry, dead branch excluded, `thinking` skipped, `toolCall.arguments` compact JSON string,
+`toolResult` → role `tool`, `isError` → `Error: ` prefix, `session_info` title, `cwd` → workspace,
+`compaction`/`model_change` skipped; `TestParsePiV1LinearAndTitleFallback` — linear v1 order, title from
+first user text (whitespace collapsed) or file name; `TestParseFilePiDirectoryAndDetectionErrors` — recursive
+`*.jsonl` up to depth 4 sorted, ARES JSONL/empty → `ErrNotExternal`, missing → not-exist, broken line and
+empty dir → errors; `TestParseOpenCodeV2` — temp SQLite fixture: root sessions only (child skipped), `seq`
+order, `text`/`tool` parts → assistant + paired `tool` messages, error tool part → `Error: ...`,
+`reasoning`/`synthetic`/`idle`/`compaction` skipped, `directory`/`agent`/`time_created`, DB bytes/mtime
+unchanged, no `-wal`/`-shm`/`-journal` sidecars; `TestParseOpenCodeV1` — v1 `session`/`message`/`part`
+fixture, root filter, text + tool output; `TestParseOpenCodeUnsupportedSchemaAndDir` — unknown schema error,
+directory with `opencode.db` → OpenCode), knowledge, self/workspace path guards (case, `..`, absolute paths, symlink/junction
 escapes and protected-dir junctions, custom dataDir/knowledgeDir, `.env*` incl. `.envrc`), shell_exec,
 redact/MaskURL, selfupdate (git wrappers, branches, push to bare/file://, merge with checks/conflict/abort/
 push target), `self_branch` (`internal/tools/builtin/evolution_test.go`: `create` requires `name`, any name
@@ -648,7 +663,19 @@ path), `TestCopyCommand` (no session, last non-empty assistant message copied, n
 clipboard error without message text), `TestLineModeResumeImportCopy` (line-mode `/sessions <id>`,
 `/session copy`, `/sessions import` output + clipboard calls), `TestFullscreenResumeDialog` (end-to-end
 fullscreen `/sessions` picker,
-sorted sessions, Use session, Esc, `/session copy` without messages); i18n keys `tui.dlg.resume.*` (action
+sorted sessions, Use session, Esc, `/session copy` without messages); `internal/interfaces/tui/session_import_external_test.go`
+(`TestSessionsImportPiFileAndDirectory` — Pi file: `/sessions import <abs>` imports user/assistant/tool
+messages, tool calls, title, cwd workspace, `created_at`, primary role, switches; Pi directory: several
+files → `Imported 2 sessions`, no switch; `TestSessionsImportOpenCodeV2` — temp SQLite v2 DB: root only,
+`agent:"build"` role, text+tool parts, reasoning/child skipped, DB unchanged, unsupported DB and broken Pi
+→ error blocks without new sessions; `TestLineModeImportPiSession` — line mode `/sessions import` Pi file);
+`providers_models_refresh_test.go` (`TestProviderModelsRefreshMenuItemSuccessAndApply` — first row
+`refresh`, background refresh, status `Refreshing models of …`, confirm summary counts, decline leaves
+`models.json` unchanged, confirm applies (new model appended, old context/maxTokens updated, `cost` kept,
+missing model and other provider preserved, embedding filtered), status `Provider models updated: …`,
+reopened visibility screen has `m:new`, toggle hides it; `TestProviderModelsRefreshErrorDoesNotWrite` —
+401 and empty chat list show redacted error blocks without the key, `models.json` unchanged, screen
+reopened); i18n keys `tui.dlg.resume.*` (action
 menu
 title/rename/delete texts reused by `/sessions` and `/session`), `tui.resume.action.*`,
 `tui.resume.rename.prompt`/`delete.question`/`deleted`/`lineHint` (now points to `/sessions`), `tui.cmdMoved`,
@@ -663,7 +690,20 @@ kept); named workspaces (`internal/storage/workspaces_test.go`): `TestWorkspaces
 (explicit → named → project order, dedup), `TestLegacySessionProjectJSONAndImportMultiLinks`; CLI sessions:
 `TestCLISessionsMultiProjectsAndWorkspaceNames` (repeatable additive `--project` and `--workspace-name`,
 atomic validation, archived rejection, JSON/text `projects`/`workspace_names`, `projects remove` in-use
-refusal); projects/tasks tools: `internal/tools/builtin/projects_test.go`
+refusal); `internal/cli/sessions_import_test.go` (`TestCLISessionsImport` — `ares sessions import`:
+ARES JSONL fallback, Pi file (title/workspace/tool call/tool result/default primary role), Pi directory (2
+files → 2 lines), OpenCode v2 temp DB (`agent:"plan"` → role `plan`, child skipped, `time_created` →
+`created_at`), ARES + Pi + dir + OpenCode = 5 sessions, errors: no path, missing file, unknown DB schema
+(exit 1, no sessions added)); `internal/app/provider_models_refresh_test.go`
+(`TestFetchAndRefreshProviderModels` — httptest `/v1/models`: embedding/decision filtered, empty id and
+duplicate removed, API order kept, own key in `Authorization: Bearer`, `Added`/`Updated`/`Missing`
+counts, case-insensitive provider ID, unknown provider / empty base URL errors;
+`TestFetchProviderModelsFiltersAndErrors` — only embedding/decision → `no chat models` error, 401 error
+without key/body/URL-query secrets; `TestApplyProviderModelsRefreshMergePreservesFields` — merge keeps
+`desc`/`cost`/`thinkingLevelMap`/`noReasoningEffort`, updates `context`/`maxTokens`, appends new model
+with desc, preserves missing model and other provider, `providers.Load`/`PresetContextWindow` see the
+new catalog, second Apply is idempotent (0/0, same bytes), built-in preset `deepseek` gets a `models`-only
+patch preserving preset fields incl. `cost`, unknown provider error); projects/tasks tools: `internal/tools/builtin/projects_test.go`
 `TestArchivedProjectsMarkersAndTaskLinks` (`projects_list`/`project_get` show `(archived)`,
 `task_set_projects` rejects an archived project for new links, keeps an existing archived link updatable);
 cross-process storage (`internal/storage/crossproc_test.go`, `over32_test.go`): `TestCrossProcLockHelper`

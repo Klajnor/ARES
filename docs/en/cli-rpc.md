@@ -127,6 +127,7 @@ Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name
 [--project <name>]... [--workspace-name <name>]... [--task-source <s> --task-ref <r> [--task-title <t>]
 [--task-desc <d>]]`,
 `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
+`ares sessions import <path>` (ARES JSONL, Pi JSONL/directory, OpenCode SQLite read-only),
 `ares favorites add|remove|list [--json]`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
 [--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]`; web: `ares web [--port <n>] [--host <h>]
@@ -275,6 +276,15 @@ images yet (text only).
   raw session workspace (detached later with `detach --workspace <dir>`). `ares sessions detach <id>`
   accepts only `--workspace <dir>`..., `--project` and `--task` (without names they detach all project
   links / the tracker task link).
+- `ares sessions import <path>`: imports one session from an ARES JSONL export (same rules as TUI
+  `/sessions import`) or external sessions from Pi (a `.jsonl` file or a directory of Pi sessions) and
+  OpenCode (`opencode.db`, SQLite schemas v2/v1, opened read-only — `mode=ro` + `query_only`; root sessions
+  only). The format is detected by content (SQLite magic → OpenCode; Pi header `type:"session"` with
+  `version`/`cwd` → Pi; otherwise ARES JSONL). Each imported session is printed as
+  `Imported session <id> — <title> [<role>] · messages: <n>`; the role is the configured primary role
+  (`roles.Load`), or the OpenCode `agent` hint when it is an existing primary-capable ARES role. Errors
+  (missing/unsupported file, broken Pi line, unknown DB schema, no path) print to stderr and exit 1 without
+  creating a session. Details and limitations: [sessions.md](sessions.md), "External sessions".
 - `ares sessions list --json` and `show <id> --json` session objects carry `projects` (all linked project
   names) and `workspace_names` (linked named workspaces) alongside the legacy `project` mirror (first
   name), `workspaces` (explicit directories) and `effective_projects`/`effective_workspaces`; the text

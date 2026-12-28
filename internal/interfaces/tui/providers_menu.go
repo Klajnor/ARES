@@ -453,6 +453,7 @@ func (a *fsApp) openProviderModelsVisibility(providerID string, backToProvider f
 	hiddenSet := a.rt.HiddenModelsSet()
 	allIDs := make([]string, 0, len(p.Models))
 	items := []selectItem{
+		{Label: a.tr("tui.providers.modelsRefresh"), Desc: a.tr("tui.providers.modelsRefreshDesc"), Value: "refresh"},
 		{Label: a.tr("tui.providers.modelsHideAll"), Desc: a.tr("tui.providers.modelsHideAllDesc"), Value: "hide_all"},
 		{Label: a.tr("tui.providers.modelsShowAll"), Desc: a.tr("tui.providers.modelsShowAllDesc"), Value: "show_all"},
 	}
@@ -475,6 +476,9 @@ func (a *fsApp) openProviderModelsVisibility(providerID string, backToProvider f
 			return
 		}
 		switch {
+		case res.Value == "refresh":
+			a.startProviderModelsRefresh(p, reopen)
+			reopen()
 		case res.Value == "hide_all":
 			if err := a.rt.SetProviderModelsHidden(p.ID, allIDs, true); err != nil {
 				a.addError(err)

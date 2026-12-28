@@ -246,6 +246,31 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   runtime workspace), an absolute path is used as given. When the imported session's role is primary-capable
   (`IsPrimaryRole`), it becomes the current session; otherwise it is created without switching (the status
   shows the role). Works in both TUI modes.
+- **External sessions (Pi JSONL, OpenCode SQLite)**: `ares sessions import <path>` and `/sessions import
+  <path>` also accept Pi sessions (a `.jsonl` file or a directory such as `~/.pi/agent/sessions`; `*.jsonl`
+  files are collected recursively up to depth 4) and OpenCode `opencode.db` (SQLite, opened read-only with
+  `mode=ro` + `query_only`; a directory containing `opencode.db` works too). Format is detected by content:
+  SQLite magic → OpenCode; first JSON line `{"type":"session"}` with a numeric `version` or a `cwd` string →
+  Pi; otherwise the ARES JSONL importer above runs. OpenCode schema comes from `sqlite_master`: `session_v2` +
+  `session_message` → v2, `session` + `message` + `part` → v1; only root sessions (empty `parent_id`;
+  subagent children are skipped) are imported. Mapping: Pi `message` user/assistant/toolResult →
+  `user`/`assistant`/`tool` (text blocks joined, `toolCall` → `ToolCalls` with arguments as a compact JSON
+  string, `thinking` skipped, `isError` results prefixed `Error: `); the leaf is the last entry, the branch
+  goes up by `parentId` (v1 without ids — linear order); `session_info.name` (or the first user text, else the
+  file name) → title; `cwd` → workspace; header `timestamp` → `created_at`. OpenCode: `user` (`data.text`),
+  assistant `text`/`tool` parts → one assistant message plus paired `tool` messages (input as JSON string,
+  state content/output, `status:"error"` → `Error: ...`), `reasoning`/`synthetic`/`system`/`idle`/
+  `compaction`/`model-switched`/`agent-switched` skipped; `title`/`directory`/`time_created` → header;
+  `agent` → role only when it is an existing primary-capable ARES role, else the default primary role. All
+  messages go through `storage.ImportSessionData` (flat chain, empty-role messages skipped). One imported
+  primary session becomes current; several (directory/DB) are all created without switching and the status
+  shows `Imported %d sessions` plus up to 5 ids/titles. Limitations: model changes, thinking, usage, images
+  and compaction/branch summaries are not transferred; OpenCode attachments are not copied; child sessions
+  are skipped. Errors (unsupported schema, broken Pi line, unreadable DB) come from `sessionimport` in
+  English (details are masked by `security.Redact`/`MaskURLs` in the UI) and create nothing.
+  Works in both TUI modes; CLI prints one `Imported session <id> — <title> [<role>] · messages: <n>` line per
+  session (`sessions.imported`); the CLI default role is the primary role (`roles.Load`) and the CLI also
+  routes ARES JSONL through `ImportSessionFromJSONL`.
 - **`/session copy`**: copies the last non-empty assistant message of the current session to the system
   clipboard
   (Windows — `cmd /c clip`, macOS — `pbcopy`, Linux — the first found of `wl-copy`,

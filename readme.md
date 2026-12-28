@@ -33,8 +33,10 @@
   (`/tree`, `/session fork`, `/session clone`, метки), сжатие контекста, JSON-поток событий (`run --mode json`), RPC-режим
   и флаги `run --continue/--fork/--name/--no-session`, skills, шаблоны промптов, меню провайдеров/моделей
   и настроек (`/settings`: «Провайдеры» — Подключиться/Список подключённых/Модели, «Агенты», лимиты;
-  `/model`, `/thinking`, `models.json`), пикер `/sessions`
-  (`/sessions new`, `/sessions import`), копирование `/session copy`, вложения изображений в сообщениях
+  `/model`, `/thinking`, `models.json`, обновление моделей провайдера из `GET /models` в «Провайдеры» →
+  «Модели»), пикер `/sessions`
+  (`/sessions new`, `/sessions import`), импорт сессий Pi и OpenCode (`/sessions import`, `ares sessions
+  import`), копирование `/session copy`, вложения изображений в сообщениях
   пользователя (png/jpeg/gif/webp, до 4 × 5 МиБ: `--image`, `@<path>`, веб-композер),
   контекстные файлы `AGENTS.md`, MCP-клиент по stdio и streamable HTTP (`mcp.json`,
   инструменты `mcp_<server>_<tool>`; только tools, без resources/prompts/sampling и legacy HTTP+SSE), пресет
@@ -243,7 +245,7 @@ powershell -File scripts/release.ps1            # следующий тег ре
 | `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <имя>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` | локальный веб-интерфейс (`127.0.0.1:5887`) |
 | `ares run "<задача>" [флаги]` | headless-прогон: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>` (или `ares run -` — задача из stdin), `--project <имя>` (повторяемый), `--mode text\|json`, `--tools <list>`, `--session-dir <dir>`, `--models <list>` |
 | `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai\|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` | JSONL RPC-режим (stdin/stdout) |
-| `ares sessions list\|show\|attach\|detach` | просмотр/привязка сессий (workspace, проект, задача) |
+| `ares sessions list\|show\|attach\|detach\|import` | просмотр/привязка/импорт сессий (workspace, проект, задача; Pi, OpenCode) |
 | `ares projects add\|list\|show\|remove` | реестр проектов |
 | `ares favorites add\|remove\|list` | избранные каталоги |
 | `ares roles [--json]` | агенты/роли: режим, модели, инструменты, делегирование |
@@ -331,9 +333,10 @@ English).
   Ctrl+G external editor, dialogs, markdown, sanitization), JSONL session storage as an entry tree
   (`/tree`, `/session fork`, `/session clone`, labels), context compaction, JSON event stream (`run --mode json`), RPC mode
   and `run --continue/--fork/--name/--no-session` flags, skills, prompt templates, provider/model and
-  settings menus (`/settings`: Providers — Connect/List/Models, Agents, limits; `/model`, `/thinking`,
-  `models.json`), session
-  picker `/sessions` (`/sessions new`, `/sessions import`), copy via `/session copy`, image attachments in
+  settings menus (`/settings`: Providers — Connect/List/Models with refresh of provider models from
+  `GET /models`, Agents, limits; `/model`, `/thinking`, `models.json`), session
+  picker `/sessions` (`/sessions new`, `/sessions import`), import of Pi and OpenCode sessions
+  (`/sessions import`, `ares sessions import`), copy via `/session copy`, image attachments in
   user messages (png/jpeg/gif/webp, up to 4 × 5 MiB: `--image`, `@<path>`, web composer), workspace context
   files `AGENTS.md`, MCP client over stdio and streamable HTTP (`mcp.json`, tools
   `mcp_<server>_<tool>`; tools only — no resources/prompts/sampling, no legacy HTTP+SSE), OpenCode Go provider
@@ -538,7 +541,7 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 | `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` | local web UI (`127.0.0.1:5887`) |
 | `ares run "<task>" [flags]` | headless run: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>` (or `ares run -` — task from stdin), `--project <name>` (repeatable), `--mode text\|json`, `--tools <list>`, `--session-dir <dir>`, `--models <list>` |
 | `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai\|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` | JSONL RPC mode (stdin/stdout) |
-| `ares sessions list\|show\|attach\|detach` | view/link sessions (workspace, project, task) |
+| `ares sessions list\|show\|attach\|detach\|import` | view/link/import sessions (workspace, project, task; Pi, OpenCode) |
 | `ares projects add\|list\|show\|remove` | project registry |
 | `ares favorites add\|remove\|list` | favorite directories |
 | `ares roles [--json]` | agents/roles: mode, models, tools, delegation |

@@ -8,9 +8,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"ares/internal/config"
+	"ares/internal/roles"
 	"ares/internal/security"
+	"ares/internal/sessionimport"
 	"ares/internal/storage"
 )
 
@@ -317,9 +320,82 @@ func runSessions(args []string, rootDir, settingsDir string) int {
 		return runSessionsAttach(store, rest, fail, unknown)
 	case "detach":
 		return runSessionsDetach(store, rest, fail, unknown)
+	case "import":
+		return runSessionsImport(store, rest, rootDir, settingsDir, fail, unknown)
 	default:
 		return unknown(sub)
 	}
+}
+
+// cliImportRoles возвращает primary-роль по умолчанию и проверку primary-роли для
+// подсказок RoleHint внешних сессий (ошибка загрузки ролей → встроенный дефолт).
+func cliImportRoles(rootDir, settingsDir string) (string, func(string) bool) {
+	rootDir, settingsDir = ensureSettings(rootDir, settingsDir)
+	if err := config.LoadSettings(settingsDir, rootDir); err != nil {
+		fmt.Fprintf(os.Stderr, t("cli.warn.prefix")+"\n", security.Redact(err.Error()))
+	}
+	env := config.OSEnv()
+	cfg := config.LoadConfig(env, settingsDir)
+	rolesCfg, err := roles.Load(&cfg, settingsDir, env, roles.ToolNames(buildTools()))
+	if err == nil && rolesCfg != nil {
+		return rolesCfg.Primary, rolesCfg.IsPrimaryRole
+	}
+	return "orchestrator_smart", func(name string) bool {
+		switch strings.TrimSpace(name) {
+		case "orchestrator_smart", "orchestrator", "build", "plan":
+			return true
+		}
+		return false
+	}
+}
+
+// runSessionsImport — `ares sessions import <path>`: ARES JSONL (прежний импорт) либо
+// внешняя сессия (Pi JSONL/каталог Pi-сессий, OpenCode SQLite только чтение). Роль —
+// default primary (или подсказка RoleHint, если это primary-роль ARES).
+func runSessionsImport(store *storage.Store, rest []string, rootDir, settingsDir string, fail func(error) int, unknown func(string) int) int {
+	if len(rest) != 1 {
+		return fail(errors.New(t("sessions.usage")))
+	}
+	path := strings.TrimSpace(rest[0])
+	if path == "" || strings.HasPrefix(path, "--") {
+		return fail(errors.New(t("sessions.usage")))
+	}
+	_, sessions, perr := sessionimport.ParseFile(path)
+	if perr != nil {
+		if !errors.Is(perr, sessionimport.ErrNotExternal) && !errors.Is(perr, os.ErrNotExist) {
+			return fail(perr)
+		}
+		s, err := store.ImportSessionFromJSONL(path)
+		if err != nil {
+			return fail(err)
+		}
+		count := 0
+		if msgs, err := store.GetMessages(s.ID); err == nil {
+			count = len(msgs)
+		}
+		fmt.Println(t("sessions.imported", s.ID, s.Title, s.Role, count))
+		return 0
+	}
+	if len(sessions) == 0 {
+		return fail(errors.New(t("sessions.importEmpty")))
+	}
+	defaultRole, isPrimary := cliImportRoles(rootDir, settingsDir)
+	for _, sess := range sessions {
+		role := defaultRole
+		if hint := strings.TrimSpace(sess.RoleHint); hint != "" && isPrimary(hint) {
+			role = hint
+		}
+		header := storage.ImportHeader{Title: sess.Title, Role: role, Workspaces: sess.Workspaces}
+		if !sess.CreatedAt.IsZero() {
+			header.CreatedAt = sess.CreatedAt.UTC().Format(time.RFC3339Nano)
+		}
+		s, err := store.ImportSessionData(header, sess.Messages)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Println(t("sessions.imported", s.ID, s.Title, s.Role, len(sess.Messages)))
+	}
+	return 0
 }
 
 // appendUniqueCLI добавляет значения в список без дублей, сохраняя порядок.
