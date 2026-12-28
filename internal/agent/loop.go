@@ -33,6 +33,7 @@ type StopReason string
 const (
 	StopFinal    StopReason = "final"
 	StopMaxSteps StopReason = "max_steps"
+	StopBudget   StopReason = "budget"
 )
 
 // Типы событий цикла агента.
@@ -146,6 +147,10 @@ type RunAgentOptions struct {
 	Ctx          tools.ToolContext
 	SystemPrompt string
 	MaxSteps     int
+	// MaxCostUSD — лимит суммарной стоимости хода в USD по данным Usage.CostUSD ответов LLM
+	// (включая делегированных субагентов при общем ctx). 0 — без лимита.
+	// При наследовании существующего трекера из ctx лимит уже созданного трекера сохраняется.
+	MaxCostUSD float64
 	// History — прошлые сообщения сессии (без system).
 	History []llm.Message
 	// Images — изображения первого user-сообщения этого запуска (не наследуются очередью).
@@ -576,6 +581,13 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// Общий трекер стоимости хода: существующий (от родительского хода) наследуется субагентом
+	// как есть — лимит всего дерева задаёт корневой ход; новый создаётся только при его отсутствии.
+	budget := costTrackerFromContext(ctx)
+	if budget == nil && opts.MaxCostUSD > 0 {
+		budget = &costTracker{limit: opts.MaxCostUSD}
+		ctx = context.WithValue(ctx, costTrackerCtxKey{}, budget)
+	}
 	role := opts.Role
 	lang := strings.TrimSpace(opts.Lang)
 	if lang == "" {
@@ -733,6 +745,12 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 	}
 
 	for maxSteps <= 0 || steps < maxSteps {
+		// Бюджет исчерпан (возможно, субагентом на предыдущем шаге) — мягкая остановка до
+		// steps++/PrepareRequest/LLM-вызова; история уже содержит парные tool-результаты.
+		if budget != nil && budget.overBudget() {
+			emit(AgentEvent{Type: EventDone, Role: role, Steps: steps, StopReason: StopBudget})
+			return &RunAgentResult{Messages: added, StopReason: StopBudget, Steps: steps}, nil
+		}
 		steps++
 		if err := prepareRequest(); err != nil {
 			return nil, err
@@ -799,6 +817,9 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			}
 			emit(AgentEvent{Type: EventError, Role: role, Message: security.Redact(err.Error())})
 			return nil, err
+		}
+		if budget != nil && response.Usage != nil {
+			budget.add(response.Usage.CostUSD)
 		}
 		if opts.OnUsage != nil {
 			rec := llm.UsageRecord{

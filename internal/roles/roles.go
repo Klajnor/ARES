@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -124,7 +125,10 @@ type RoleConfig struct {
 	CanDelegate     bool
 	DelegateTo      []string
 	MaxSteps        int
-	Builtin         bool
+	// MaxCostUSD — лимит суммарной стоимости корневого хода в USD включая делегированных
+	// субагентов (agents.json max_cost_usd); 0 — без лимита (по умолчанию).
+	MaxCostUSD float64
+	Builtin    bool
 }
 
 // Config — итоговая конфигурация агентов/ролей.
@@ -420,6 +424,7 @@ type fileAgent struct {
 	DelegateTo  *[]string       `json:"delegate_to"`
 	MaxSteps    *int            `json:"max_steps"`
 	Steps       *int            `json:"steps"`
+	MaxCostUSD  *float64        `json:"max_cost_usd,omitempty"`
 	Provider    *string         `json:"provider"`
 	BaseURL     *string         `json:"base_url"`
 	APIKeyEnv   *string         `json:"api_key_env"`
@@ -832,6 +837,7 @@ type agentFieldMask struct {
 	canDelegate bool
 	delegateTo  bool
 	maxSteps    bool
+	maxCostUSD  bool
 }
 
 // applyFileAgent применяет поля записи agents.json к RoleConfig (модель резолвится по пресетам)
@@ -965,6 +971,13 @@ func applyFileAgent(rc *RoleConfig, fa fileAgent, presets []providers.Provider, 
 		}
 		rc.MaxSteps = *steps
 		mask.maxSteps = true
+	}
+	if fa.MaxCostUSD != nil {
+		if *fa.MaxCostUSD < 0 || math.IsNaN(*fa.MaxCostUSD) || math.IsInf(*fa.MaxCostUSD, 0) {
+			return errors.New(i18n.T(lang, "roles.error.maxCostUSD", rc.Name))
+		}
+		rc.MaxCostUSD = *fa.MaxCostUSD
+		mask.maxCostUSD = true
 	}
 	if fa.Hidden != nil {
 		rc.Hidden = *fa.Hidden
