@@ -18,6 +18,10 @@ type PromptOptions struct {
 	TaskInfo string
 	// ExtraLines — дополнительные локализованные строки runtime-блока (например, статус Go SDK).
 	ExtraLines []string
+	// VolatileLines — волатильные строки хода (например статус эволюции); печатаются в самом конце
+	// системного промпта после стабильных ExtraPrompts (AGENTS.md) вместе с RepoInfo/TaskInfo,
+	// чтобы сохранять общий префикс под prompt cache.
+	VolatileLines []string
 	// Lang — язык дефолтного промпта: "en" (default) | "ru". Пользовательский system_prompt не переводится.
 	Lang string
 	// ExtraPrompts — дополнительные системные промпты (например, от интеграций).
@@ -54,12 +58,6 @@ func contextLines(c *Config, role string, opts PromptOptions) []string {
 			)
 		}
 		lines = append(lines, "- Хранилище знаний: "+opts.KnowledgeDir)
-		if strings.TrimSpace(opts.RepoInfo) != "" {
-			lines = append(lines, "- "+opts.RepoInfo)
-		}
-		if block := strings.TrimSpace(opts.TaskInfo); block != "" {
-			lines = append(lines, strings.Split(block, "\n")...)
-		}
 		for _, extra := range opts.ExtraLines {
 			if trimmed := strings.TrimSpace(extra); trimmed != "" {
 				lines = append(lines, trimmed)
@@ -81,12 +79,6 @@ func contextLines(c *Config, role string, opts PromptOptions) []string {
 		)
 	}
 	lines = append(lines, "- Knowledge store: "+opts.KnowledgeDir)
-	if strings.TrimSpace(opts.RepoInfo) != "" {
-		lines = append(lines, "- "+opts.RepoInfo)
-	}
-	if block := strings.TrimSpace(opts.TaskInfo); block != "" {
-		lines = append(lines, strings.Split(block, "\n")...)
-	}
 	for _, extra := range opts.ExtraLines {
 		if trimmed := strings.TrimSpace(extra); trimmed != "" {
 			lines = append(lines, trimmed)
@@ -563,12 +555,35 @@ func BuildSystemPrompt(c *Config, role string, opts PromptOptions) string {
 			extras = append(extras, trimmed)
 		}
 	}
-	if len(extras) == 0 {
-		return base
+	stable := base
+	if len(extras) > 0 {
+		header := "\n\nAdditional instructions (integrations):\n"
+		if promptLang(opts) == i18n.LangRU {
+			header = "\n\nДополнительные инструкции (интеграции):\n"
+		}
+		stable = stable + header + strings.Join(extras, "\n\n")
 	}
-	header := "\n\nAdditional instructions (integrations):\n"
+	// Волатильные строки хода — строго в конец системного промпта (после ExtraPrompts/AGENTS.md),
+	// чтобы длинная стабильная часть (инструкции, правила, AGENTS.md) оставалась общим префиксом
+	// между ходами под prompt cache провайдеров.
+	volatile := make([]string, 0, 4)
+	if strings.TrimSpace(opts.RepoInfo) != "" {
+		volatile = append(volatile, "- "+opts.RepoInfo)
+	}
+	if block := strings.TrimSpace(opts.TaskInfo); block != "" {
+		volatile = append(volatile, strings.Split(block, "\n")...)
+	}
+	for _, extra := range opts.VolatileLines {
+		if trimmed := strings.TrimSpace(extra); trimmed != "" {
+			volatile = append(volatile, trimmed)
+		}
+	}
+	if len(volatile) == 0 {
+		return stable
+	}
+	vTitle := "Current turn context (may change between turns):"
 	if promptLang(opts) == i18n.LangRU {
-		header = "\n\nДополнительные инструкции (интеграции):\n"
+		vTitle = "Контекст текущего хода (может меняться между ходами):"
 	}
-	return base + header + strings.Join(extras, "\n\n")
+	return strings.TrimRight(stable, "\n") + "\n\n" + vTitle + "\n" + strings.Join(volatile, "\n")
 }

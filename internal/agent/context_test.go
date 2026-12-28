@@ -10,6 +10,20 @@ import (
 	"unicode/utf8"
 )
 
+// volatileSectionIndex возвращает индекс начала волатильной секции хода («Контекст текущего
+// хода…» после ExtraPrompts/AGENTS.md) или len(prompt), если её нет.
+func volatileSectionIndex(prompt string) int {
+	for _, title := range []string{
+		"\n\nCurrent turn context (may change between turns):\n",
+		"\n\nКонтекст текущего хода (может меняться между ходами):\n",
+	} {
+		if i := strings.Index(prompt, title); i >= 0 {
+			return i
+		}
+	}
+	return len(prompt)
+}
+
 func contextPrompt(t *testing.T, lang string, workspaces []string, extra []string) string {
 	t.Helper()
 	scripts := map[RoleName][]fakeStep{
@@ -162,7 +176,8 @@ func TestContextFilesTruncationAndTotalCap(t *testing.T) {
 	if idx < 0 {
 		t.Fatalf("нет заголовка %q", header)
 	}
-	section := prompt[idx+len(header)+1:]
+	// Контекстный блок AGENTS.md заканчивается перед волатильной секцией хода.
+	section := prompt[idx+len(header)+1 : volatileSectionIndex(prompt)]
 	if !strings.HasSuffix(section, contextTruncatedMarker) {
 		t.Errorf("усечённый файл должен заканчиваться маркером, section len=%d", len(section))
 	}
@@ -217,14 +232,15 @@ func TestContextFilesTruncationAndTotalCap(t *testing.T) {
 // и сохранение порядка путей в промпте.
 func sumContextBlocks(prompt, headerPrefix string, paths []string) (found, total int, orderOK bool) {
 	orderOK = true
+	limit := volatileSectionIndex(prompt)
 	last := -1
 	for _, p := range paths {
 		start := strings.Index(prompt, headerPrefix+p)
 		if start < 0 {
 			continue
 		}
-		end := len(prompt)
-		if next := strings.Index(prompt[start+1:], "\n\n"+headerPrefix); next >= 0 {
+		end := limit
+		if next := strings.Index(prompt[start+1:], "\n\n"+headerPrefix); next >= 0 && start+1+next < limit {
 			end = start + 1 + next
 		}
 		found++
