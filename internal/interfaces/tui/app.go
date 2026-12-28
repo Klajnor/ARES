@@ -108,6 +108,12 @@ type fsApp struct {
 	dlgDone func(DialogResult) // обработчик результата закрытого диалога
 	dlgRect dialogRect         // прямоугольник диалога на экране (для мыши)
 
+	// Контекстная справка по клавишам (F1 / Alt+7, см. help.go): при открытии
+	// поверх диалога запоминает его и возвращает при закрытии.
+	helpOpen     bool
+	helpPrevDlg  Dialog
+	helpPrevDone func(DialogResult)
+
 	// Кэш размера терминала: на Unix term.Size — это fork+exec stty, а кадр
 	// рисуется на каждое нажатие и на каждый тик спиннера (см. sizePollInterval).
 	sizeW, sizeH int
@@ -195,6 +201,8 @@ type fsApp struct {
 	// Обновление, найденное на старте (ожидает ответа в диалоге).
 	pendingUpdate *updater.Update
 	updateRepo    string
+	// updateCh — результат фоновой стартовой проверки обновлений (буфер 1).
+	updateCh chan updateCheckResult
 	// updateReplace — замена бинарника при обновлении (nil — updater.ReplaceExecutable); подменяется в тестах.
 	updateReplace func([]byte) error
 
@@ -249,6 +257,7 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		events:       make(chan sessionEvent, 1024),
 		done:         make(chan sessionDone, 4),
 		quitCh:       make(chan struct{}),
+		updateCh:     make(chan updateCheckResult, 1),
 	}
 	a.ed = NewEditor(th)
 	a.templates = loadTemplates(rt)
@@ -256,7 +265,6 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	w, h := t.Size()
 	a.scr = NewScreen(w, h)
 	a.updateReplace = opts.UpdateReplace
-	a.pendingUpdate, a.updateRepo = checkStartupUpdate(rt, env, 2*time.Second)
 	if rt != nil {
 		t.SetMouse(rt.Config.Mouse)
 	}
@@ -294,11 +302,22 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	if a.current == nil && a.dlg == nil {
 		a.ensureSession()
 	}
-	a.promptTrialStartupIfNeeded()
-	if a.pendingUpdate != nil && a.dlg == nil {
-		a.promptUpdate()
+	a.addBlock(block{kind: blockLogo})
+	if a.status == "" {
+		a.status = a.tr("tui.help.startupHint")
 	}
+	a.promptTrialStartupIfNeeded()
 	a.draw()
+	// Проверка обновлений — в фоне: вход в TUI и первый кадр не ждут сеть.
+	if updater.CheckEnabled(envGetter(env)) {
+		go func() {
+			u, repo := checkStartupUpdate(rt, env, 10*time.Second)
+			select {
+			case a.updateCh <- updateCheckResult{u: u, repo: repo}:
+			case <-a.quitCh:
+			}
+		}()
+	}
 	for !a.quit {
 		select {
 		case km := <-a.keys:
@@ -314,6 +333,8 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		case pe := <-a.permRequests:
 			a.drainAgentEvents()
 			a.handlePermissionEvent(pe)
+		case ur := <-a.updateCh:
+			a.onStartupUpdateChecked(ur)
 		case <-ticker.C:
 			activityChanged := a.refreshExternalActivity(false)
 			if a.anyRunning() {
@@ -348,8 +369,8 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		// свободен (например, после закрытия пикера --resume).
 		a.promptTrialStartupIfNeeded()
 		// Отложенное обновление показываем, как только слой диалога свободен
-		// (например, после закрытия пикера --resume).
-		if a.pendingUpdate != nil && a.dlg == nil {
+		// (например, после закрытия пикера --resume) и не идёт ход/обновление.
+		if a.pendingUpdate != nil && a.dlg == nil && !a.running {
 			a.promptUpdate()
 		}
 		a.draw()
@@ -954,6 +975,12 @@ func (a *fsApp) handleKeyMsg(km keyMsg) {
 func (a *fsApp) handleKey(k term.Key) {
 	if k.Kind == term.KeyMouse {
 		a.handleMouse(k)
+		return
+	}
+	// F1 / Alt+7 — контекстная справка по клавишам в любом окне и в любой
+	// момент (включая открытый диалог и строку поиска); до проверки a.dlg.
+	if isHelpKey(k) {
+		a.toggleContextHelp()
 		return
 	}
 	if a.dlg != nil {

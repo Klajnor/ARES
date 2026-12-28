@@ -188,10 +188,11 @@ func setupTUIEnv(t *testing.T, lang string) (root, dataDir, ws string, env map[s
 		"ARES_DATA_DIR": dataDir,
 		// ARES_HOME изолирует каталог настроек от реального ~/.ares: иначе перенос старых
 		// настроек читал бы .env разработчика и писал в его домашний каталог.
-		"ARES_HOME":     filepath.Join(t.TempDir(), "ares-home"),
-		"ARES_LANG":     lang,
-		"ARES_MODEL":    "test-model",
-		"ARES_BASE_URL": "http://127.0.0.1:1", // LLM только через LLMFactory
+		"ARES_HOME":         filepath.Join(t.TempDir(), "ares-home"),
+		"ARES_LANG":         lang,
+		"ARES_MODEL":        "test-model",
+		"ARES_BASE_URL":     "http://127.0.0.1:1", // LLM только через LLMFactory
+		"ARES_UPDATE_CHECK": "0",                  // тесты офлайн; тесты обновлений включают явно
 	}
 	return root, dataDir, ws, env
 }

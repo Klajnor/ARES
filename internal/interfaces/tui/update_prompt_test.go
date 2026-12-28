@@ -91,6 +91,7 @@ func startFullscreenUpdate(t *testing.T, root, ws string, env map[string]string,
 func TestFullscreenUpdateDeclineAndCache(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_UPDATE_CHECK"] = ""
 	setTUIUpdateBuild(t, "v0.0.0.1", "o/r")
 	srv, hits := newTUIUpdateServer(t, "v0.0.0.99", []byte("binary-v99"), false)
 	t.Setenv("ARES_UPDATE_API_URL", srv.URL)
@@ -143,6 +144,7 @@ func TestFullscreenUpdateDeclineAndCache(t *testing.T) {
 func TestFullscreenUpdateAcceptInstalls(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_UPDATE_CHECK"] = ""
 	setTUIUpdateBuild(t, "v0.0.0.1", "o/r")
 	binary := []byte("new-binary-bytes")
 	srv, hits := newTUIUpdateServer(t, "v0.0.0.99", binary, false)
@@ -170,6 +172,7 @@ func TestFullscreenUpdateAcceptInstalls(t *testing.T) {
 func TestFullscreenUpdateBadChecksum(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_UPDATE_CHECK"] = ""
 	setTUIUpdateBuild(t, "v0.0.0.1", "o/r")
 	srv, _ := newTUIUpdateServer(t, "v0.0.0.99", []byte("binary"), true)
 	t.Setenv("ARES_UPDATE_API_URL", srv.URL)
@@ -214,6 +217,7 @@ func TestFullscreenUpdateDisabledNoRequests(t *testing.T) {
 func TestFullscreenUpdateDevVersionNoRequests(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_UPDATE_CHECK"] = ""
 	setTUIUpdateBuild(t, "dev", "o/r")
 	srv, hits := newTUIUpdateServer(t, "v0.0.0.99", []byte("binary"), false)
 	t.Setenv("ARES_UPDATE_API_URL", srv.URL)
@@ -285,6 +289,7 @@ func TestFullscreenUpdateStartAndFinishTurn(t *testing.T) {
 func TestLineUpdateNoticeDoesNotConsumeInput(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	env["ARES_UPDATE_CHECK"] = ""
 	setTUIUpdateBuild(t, "v0.0.0.1", "o/r")
 	srv, hits := newTUIUpdateServer(t, "v0.0.0.99", []byte("binary"), false)
 	t.Setenv("ARES_UPDATE_API_URL", srv.URL)
@@ -370,6 +375,7 @@ func TestFullscreenUpdateAfterResumeDialog(t *testing.T) {
 	if _, err := store.CreateSession("picked-later", "orchestrator_smart", ""); err != nil {
 		t.Fatal(err)
 	}
+	env["ARES_UPDATE_CHECK"] = ""
 	setTUIUpdateBuild(t, "v0.0.0.1", "o/r")
 	srv, _ := newTUIUpdateServer(t, "v0.0.0.99", []byte("binary"), false)
 	t.Setenv("ARES_UPDATE_API_URL", srv.URL)
@@ -453,6 +459,7 @@ func TestFullscreenUpdateCancelShowsCanceled(t *testing.T) {
 func TestLineUpdateNoticeBeforeResumeList(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, dataDir, ws, env := setupTUIEnv(t, "en")
+	env["ARES_UPDATE_CHECK"] = ""
 	store := storage.New(dataDir)
 	if _, err := store.CreateSession("resume-order-session", "orchestrator_smart", ""); err != nil {
 		t.Fatal(err)
@@ -486,6 +493,108 @@ func TestLineUpdateNoticeBeforeResumeList(t *testing.T) {
 	if llmFake.calls != 1 {
 		t.Errorf("LLM вызовов = %d, want 1 (ввод не должен теряться)", llmFake.calls)
 	}
+}
+
+// startBlockedUpdateServer — сервер обновлений, который отвечает на запрос
+// релиза только после close(release): проверка идёт в фоне и не блокирует TUI.
+func startBlockedUpdateServer(t *testing.T, tag string, binary []byte) (*httptest.Server, chan struct{}, *tuiUpdateHits) {
+	t.Helper()
+	asset := updater.AssetName(tag, runtime.GOOS, runtime.GOARCH)
+	sum := sha256.Sum256(binary)
+	hexSum := hex.EncodeToString(sum[:])
+	hits := &tuiUpdateHits{}
+	release := make(chan struct{})
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/o/r/releases/latest", func(w http.ResponseWriter, r *http.Request) {
+		hits.api.Add(1)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tag_name": tag,
+			"assets": []map[string]any{
+				{"name": asset, "browser_download_url": srv.URL + "/assets/" + asset, "size": len(binary)},
+				{"name": "checksums.txt", "browser_download_url": srv.URL + "/assets/checksums.txt", "size": 100},
+			},
+		})
+	})
+	mux.HandleFunc("/assets/checksums.txt", func(w http.ResponseWriter, r *http.Request) {
+		hits.checksums.Add(1)
+		_, _ = w.Write([]byte(hexSum + "  " + asset + "\n"))
+	})
+	mux.HandleFunc("/assets/"+asset, func(w http.ResponseWriter, r *http.Request) {
+		hits.asset.Add(1)
+		_, _ = w.Write(binary)
+	})
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, release, hits
+}
+
+// TestStartupUpdateCheckAsyncShowsPrompt: стартовая проверка обновлений идёт в
+// фоне — TUI рисуется и принимает ввод до ответа API; после ответа сам
+// появляется диалог «Update available», отказ/согласие работают как раньше.
+func TestStartupUpdateCheckAsyncShowsPrompt(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+
+	t.Run("decline", func(t *testing.T) {
+		root, _, ws, env := setupTUIEnv(t, "en")
+		env["ARES_UPDATE_CHECK"] = ""
+		setTUIUpdateBuild(t, "v0.0.0.1", "o/r")
+		srv, release, hits := startBlockedUpdateServer(t, "v0.0.0.99", []byte("binary-v99"))
+		t.Setenv("ARES_UPDATE_API_URL", srv.URL)
+		replaceCalled := false
+		tr, pw, codeCh, errOut := startFullscreenUpdate(t, root, ws, env, func([]byte) error {
+			replaceCalled = true
+			return nil
+		})
+		// API ещё не ответил, а первый кадр и ввод уже работают.
+		waitOutput(t, tr, "ARES v0.0.0.1", 5*time.Second)
+		waitOutput(t, tr, "Press F1 or Alt+7", 5*time.Second)
+		feed(t, pw, "/hel")
+		waitOutput(t, tr, "show this help", 5*time.Second)
+		if strings.Contains(tr.out.String(), "Update available") {
+			t.Fatal("диалог обновления появился до ответа API")
+		}
+		waitUntil(t, "фоновая проверка дошла до API", 5*time.Second, func() bool { return hits.api.Load() == 1 })
+		close(release)
+		waitOutput(t, tr, "Update available", 5*time.Second)
+		waitOutput(t, tr, "v0.0.0.99", 3*time.Second)
+		feed(t, pw, "n")
+		waitOutput(t, tr, "update skipped", 3*time.Second)
+		_ = pw.Close()
+		waitExit(t, codeCh, errOut)
+		if replaceCalled {
+			t.Error("replace не должен вызываться при отказе")
+		}
+	})
+
+	t.Run("accept", func(t *testing.T) {
+		root, _, ws, env := setupTUIEnv(t, "en")
+		env["ARES_UPDATE_CHECK"] = ""
+		setTUIUpdateBuild(t, "v0.0.0.1", "o/r")
+		binary := []byte("async-new-binary")
+		srv, release, _ := startBlockedUpdateServer(t, "v0.0.0.99", binary)
+		t.Setenv("ARES_UPDATE_API_URL", srv.URL)
+		var got []byte
+		tr, pw, codeCh, errOut := startFullscreenUpdate(t, root, ws, env, func(b []byte) error {
+			got = append([]byte(nil), b...)
+			return nil
+		})
+		waitOutput(t, tr, "ARES v0.0.0.1", 5*time.Second)
+		close(release)
+		waitOutput(t, tr, "Update available", 5*time.Second)
+		feed(t, pw, "y")
+		waitOutput(t, tr, "ARES updated to v0.0.0.99", 5*time.Second)
+		_ = pw.Close()
+		waitExit(t, codeCh, errOut)
+		if string(got) != string(binary) {
+			t.Errorf("replace получил %q, want %q", got, binary)
+		}
+	})
 }
 
 func TestUpdateAcceptedAnswers(t *testing.T) {

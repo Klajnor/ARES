@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"ares/internal/agent"
+	"ares/internal/buildinfo"
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/tools"
@@ -27,6 +28,7 @@ const (
 	blockUsage
 	blockQuestion
 	blockDiff
+	blockLogo
 )
 
 // block — элемент транскрипта. Хранит исходные данные, а в строки кадра
@@ -142,6 +144,8 @@ func (r *renderer) BlockLines(b block) []string {
 		return r.questionLines(b.text, b.options)
 	case blockDiff:
 		return r.diffBlockLines(b.role, b.name, b.text, r.verboseTools)
+	case blockLogo:
+		return r.logoLines()
 	default:
 		return r.plainLines(b.text, RoleText)
 	}
@@ -506,6 +510,36 @@ func (r *renderer) errorLines(text string) []string {
 		out = append(out, bar+" "+r.th.Style(ln, RoleError))
 	}
 	return append(out, "")
+}
+
+// asciiLogoWidth — ширина арта asciiLogo (колонок); на более узком терминале
+// показывается компактный вариант.
+const asciiLogoWidth = 32
+
+// asciiLogo — стартовый логотип ARES (32×6, блочные символы).
+var asciiLogo = []string{
+	" █████╗ ██████╗ ███████╗███████╗",
+	"██╔══██╗██╔══██╗██╔════╝██╔════╝",
+	"███████║██████╔╝█████╗  ███████╗",
+	"██╔══██║██╔══██╗██╔══╝  ╚════██║",
+	"██║  ██║██║  ██║███████╗███████║",
+	"╚═╝  ╚═╝╚═╝  ╚═╝╚══════╝╚══════╝",
+}
+
+// logoLines — стартовый баннер: ASCII-лого (или компактное «ARES» на узком
+// терминале), tagline с версией и пустая строка-отбивка.
+func (r *renderer) logoLines() []string {
+	art := asciiLogo
+	if r.width < asciiLogoWidth {
+		art = []string{"ARES"}
+	}
+	out := make([]string, 0, len(art)+2)
+	for _, ln := range art {
+		out = append(out, r.th.Style(ln, RoleAccent))
+	}
+	tag := r.tr("tui.logo.tagline") + " · " + displayVersion(buildinfo.Version)
+	out = append(out, r.th.Style(Truncate(tag, r.width), RoleDim), "")
+	return out
 }
 
 // plainLines — произвольный текст (вывод команд, сводка usage).
