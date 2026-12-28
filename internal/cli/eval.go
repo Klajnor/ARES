@@ -198,8 +198,38 @@ func evalModelNeedsKey(presets []providers.Provider, rc roles.RoleConfig) bool {
 	return found && preset.NeedsKey
 }
 
-// cloneRolesWithModel копирует конфиг ролей и подменяет модель/ключ агента agentName,
-// не мутируя исходный снимок рантайма.
+// evalExcludedToolNames — инструменты, исключаемые из прогонов `ares eval`:
+//   - self_config: работает через Runtime-замыкание на пользовательский settingsDir/ares.db;
+//   - go_sdk, evolution_setup: ставят Go SDK/исходники глобально вне evalRoot;
+//   - self_trial: собирает/ставит trial-бинарники и управляет процессами;
+//   - shell_exec: произвольные команды в обход path guards (проверку кода делает харнесс
+//     напрямую через `go test` после хода, модели shell для сценариев не нужен).
+var evalExcludedToolNames = map[string]bool{
+	"self_config":     true,
+	"go_sdk":          true,
+	"evolution_setup": true,
+	"self_trial":      true,
+	"shell_exec":      true,
+}
+
+// evalFilteredTools возвращает новый слайс инструментов без evalExcludedToolNames.
+// Исходный слайс не мутируется; AgentSystem.Run регистрирует в registry хода только
+// ToolsForRole(role, filtered), поэтому исключённые тулы модели вообще не видны.
+func evalFilteredTools(all []tools.Tool) []tools.Tool {
+	out := make([]tools.Tool, 0, len(all))
+	for _, tl := range all {
+		if evalExcludedToolNames[tl.Name] {
+			continue
+		}
+		out = append(out, tl)
+	}
+	return out
+}
+
+// cloneRolesWithModel копирует конфиг ролей, подменяет модель/ключ агента agentName и
+// отключает делегирование у ВСЕХ ролей копии (CanDelegate=false, DelegateTo=nil): в eval
+// нет субагентов — ни дочерних Run без RootDir (upgradeRootDir увёл бы их вне scenarioDir),
+// ни примеси другой модели в model_spec/cost_usd. Исходный rt.Roles не мутируется.
 func cloneRolesWithModel(rc *roles.Config, agentName string, modelRC roles.RoleConfig) *roles.Config {
 	if rc == nil {
 		return nil
@@ -211,11 +241,32 @@ func cloneRolesWithModel(rc *roles.Config, agentName string, modelRC roles.RoleC
 			continue
 		}
 		roleCopy := *r
+		roleCopy.CanDelegate = false
+		roleCopy.DelegateTo = nil
 		cp.Roles[name] = &roleCopy
 	}
 	m := modelRC
+	m.CanDelegate = false
+	m.DelegateTo = nil
 	cp.Roles[agentName] = &m
 	return &cp
+}
+
+// evalRunToolContext собирает ToolContext одного прогона `ares eval`: все пути (включая
+// SettingsDir) лежат внутри evalRoot/scenarioDir; пользовательский settingsDir в
+// инструменты прогона не передаётся (он нужен только Runtime на старте для чтения
+// настроек/ключей и ResolveRoleAPIKey).
+func evalRunToolContext(scenarioDir, evalRoot, roleName string) tools.ToolContext {
+	return tools.ToolContext{
+		RootDir:       scenarioDir,
+		WorkspaceDir:  scenarioDir,
+		WorkspaceDirs: []string{scenarioDir},
+		DataDir:       filepath.Join(evalRoot, "tctx_data"),
+		SessionsDir:   filepath.Join(evalRoot, "store", "sessions"),
+		KnowledgeDir:  filepath.Join(evalRoot, "tctx_knowledge"),
+		SettingsDir:   filepath.Join(evalRoot, "tctx_settings"),
+		Role:          roleName,
+	}
 }
 
 // reviewFilesUnchanged проверяет, что все файлы фикстуры ревью на месте и их текст не
@@ -366,8 +417,14 @@ func executeEval(ctx context.Context, opts evalOptions, rootDir, settingsDir str
 	}
 	defer os.RemoveAll(evalRoot)
 	isolatedStore := storage.New(filepath.Join(evalRoot, "store"))
-	tctxDataDir := filepath.Join(evalRoot, "tctx_data")
-	tctxKnowledgeDir := filepath.Join(evalRoot, "tctx_knowledge")
+	// Тулзы без глобальных/shell/конфиг-побочек (см. evalExcludedToolNames).
+	evalTools := evalFilteredTools(rt.Tools)
+	envCopy := make(map[string]string, len(snap.Env))
+	for k, v := range snap.Env {
+		envCopy[k] = v
+	}
+	// Защитный слой: в eval не ищем исходники АРЭС (роли уже переданы явно).
+	delete(envCopy, "ARES_SRC_DIR")
 
 	report := &evalReport{
 		Version:     1,
@@ -445,21 +502,12 @@ modelLoop:
 				scopedRoles := cloneRolesWithModel(snap.Roles, opts.agent, modelRC)
 				cfgCopy := snap.Config
 				sys, nerr := agent.NewAgentSystem(agent.AgentSystemOptions{
-					Config:  &cfgCopy,
-					Storage: isolatedStore,
-					Tools:   rt.Tools,
-					Roles:   scopedRoles,
-					Env:     snap.Env,
-					Ctx: tools.ToolContext{
-						RootDir:       scenarioDir,
-						WorkspaceDir:  scenarioDir,
-						WorkspaceDirs: []string{scenarioDir},
-						DataDir:       tctxDataDir,
-						SessionsDir:   filepath.Join(evalRoot, "store", "sessions"),
-						KnowledgeDir:  tctxKnowledgeDir,
-						SettingsDir:   settingsDir,
-						Role:          opts.agent,
-					},
+					Config:        &cfgCopy,
+					Storage:       isolatedStore,
+					Tools:         evalTools,
+					Roles:         scopedRoles,
+					Env:           envCopy,
+					Ctx:           evalRunToolContext(scenarioDir, evalRoot, opts.agent),
 					LLMFactory:    deps.llmFactory,
 					Providers:     presets,
 					ResolveAPIKey: rt.ResolveRoleAPIKey,

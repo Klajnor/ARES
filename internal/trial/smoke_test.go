@@ -45,6 +45,8 @@ func TestAcceptSmokeFailureKeepsOldProduction(t *testing.T) {
 		{"roles exit 1", fakeGoOpts{rolesFail: true}, true, 2},
 		{"roles not-json", fakeGoOpts{rolesOut: "not-json"}, true, 2},
 		{"roles null", fakeGoOpts{rolesOut: "null"}, true, 2},
+		{"roles scalar number", fakeGoOpts{rolesOut: "123"}, true, 2},
+		{"roles scalar string", fakeGoOpts{rolesOut: `"hello"`}, true, 2},
 		{"doctor empty version", fakeGoOpts{doctorOut: `{"version":""}`}, true, 3},
 		{"doctor not-json", fakeGoOpts{doctorOut: "not-json"}, true, 3},
 		{"doctor exit 2 with valid json", fakeGoOpts{doctorOut: `{"version":"test"}`, doctorExit: 2}, true, 3},
@@ -243,6 +245,9 @@ func main() {
 		case "roles_null":
 			fmt.Println("null")
 			os.Exit(0)
+		case "roles_scalar":
+			fmt.Println("123")
+			os.Exit(0)
 		case "roles_nonzero":
 			fmt.Println(` + "`" + `[{"name":"worker"}]` + "`" + `)
 			os.Exit(1)
@@ -412,6 +417,7 @@ func TestSmokeTestCandidateRealProcess(t *testing.T) {
 		{"version_sleep", "version_sleep", 1, 2 * time.Second},
 		{"roles_bad_json", "roles_bad_json", 2, 0},
 		{"roles_null", "roles_null", 2, 0},
+		{"roles_scalar", "roles_scalar", 2, 0},
 		{"roles_nonzero", "roles_nonzero", 2, 0},
 		{"doctor_empty_version", "doctor_empty_version", 3, 0},
 		{"doctor_exit2", "doctor_exit2", 3, 0},

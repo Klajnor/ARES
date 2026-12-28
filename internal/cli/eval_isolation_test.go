@@ -1,0 +1,445 @@
+package cli
+
+import (
+	"context"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"ares/internal/agent"
+	"ares/internal/app"
+	"ares/internal/config"
+	"ares/internal/llm"
+)
+
+func isUnderDir(root, path string) bool {
+	if strings.TrimSpace(root) == "" || strings.TrimSpace(path) == "" {
+		return false
+	}
+	r := filepath.Clean(root)
+	p := filepath.Clean(path)
+	if r == p {
+		return true
+	}
+	return strings.HasPrefix(p, r+string(filepath.Separator))
+}
+
+func sortedDirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir %s: %v", dir, err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	return names
+}
+
+// captureEvalLLM — fake LLM для тестов изоляции: потокобезопасно копит имена тулов из
+// opts.Tools и результаты tool-сообщений по ToolCallID; ошибки не роняют тест из горутины.
+type captureEvalLLM struct {
+	mu        sync.Mutex
+	toolNames []string
+	results   map[string]string
+	fn        func(toolCount int, messages []llm.Message) (*llm.ChatResponse, error)
+}
+
+func newCaptureEvalLLM(fn func(toolCount int, messages []llm.Message) (*llm.ChatResponse, error)) *captureEvalLLM {
+	return &captureEvalLLM{results: map[string]string{}, fn: fn}
+}
+
+func (c *captureEvalLLM) Chat(_ context.Context, messages []llm.Message, copts llm.ChatOptions) (*llm.ChatResponse, error) {
+	c.mu.Lock()
+	c.toolNames = append([]string(nil), evalToolNames(copts)...)
+	for _, m := range messages {
+		if m.Role == "tool" && m.ToolCallID != "" {
+			c.results[m.ToolCallID] = m.Content
+		}
+	}
+	c.mu.Unlock()
+	return c.fn(evalToolCount(messages), messages)
+}
+
+func (c *captureEvalLLM) snapshot() (tools []string, results map[string]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cp := make(map[string]string, len(c.results))
+	for k, v := range c.results {
+		cp[k] = v
+	}
+	return append([]string(nil), c.toolNames...), cp
+}
+
+func evalToolCall(id, name, args string) llm.ToolCall {
+	return llm.ToolCall{ID: id, Type: "function", Function: llm.FunctionCall{Name: name, Arguments: args}}
+}
+
+func hasString(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestEvalExcludesGlobalAndShellToolsAndProtectsUserSettings: модель не видит и не может
+// вызвать self_config/shell_exec/go_sdk/evolution_setup/self_trial (ошибка неизвестного
+// инструмента, конфиг пользователя с маркером не утекает), ход продолжается файловыми
+// инструментами и проходит go test; пользовательский settingsDir (agents.json, список
+// файлов) не меняется.
+func TestEvalExcludesGlobalAndShellToolsAndProtectsUserSettings(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	userSettingsDir := t.TempDir()
+	agentsPath := filepath.Join(userSettingsDir, "agents.json")
+	originalAgents := `{"agents":{"worker":{"model":"deepseek/deepseek-flash","max_steps":7,"description":"USER_ORIGINAL_MARKER_SECRET"}}}`
+	if err := os.WriteFile(agentsPath, []byte(originalAgents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Штатное открытие app.New (создаёт ares.db) — ДО снимка, чтобы отличать его от записи эвала.
+	rtPre, err := app.New(app.Options{RootDir: t.TempDir(), SettingsDir: userSettingsDir, Env: config.OSEnv()})
+	if err != nil {
+		t.Fatalf("app.New (pre): %v", err)
+	}
+	rtPre.Close()
+	beforeAgents, err := os.ReadFile(agentsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeFiles := sortedDirNames(t, userSettingsDir)
+
+	capture := newCaptureEvalLLM(func(toolCount int, _ []llm.Message) (*llm.ChatResponse, error) {
+		switch toolCount {
+		case 0:
+			return &llm.ChatResponse{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+				evalToolCall("call_sc", "self_config", `{"action":"get"}`),
+			}}, FinishReason: "stop"}, nil
+		case 1:
+			return &llm.ChatResponse{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+				evalToolCall("call_sh", "shell_exec", `{"command":"echo PWNED > eval-shell-should-not-run.txt"}`),
+			}}, FinishReason: "stop"}, nil
+		case 2:
+			return &llm.ChatResponse{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+				evalSelfWriteCall("call_fix", "fix.go", evalFixedSumRange),
+			}}, FinishReason: "stop"}, nil
+		}
+		return evalTextResponse("Исправлено после отклонённых попыток.")
+	})
+	deps := evalDeps{
+		llmFactory: func(role agent.RoleName, _ string) agent.LlmLike { return capture },
+	}
+	opts := evalOptions{agent: "worker", repeats: 1, timeoutSec: 60, onlyScenarioID: "code_sum_range"}
+	rep, err := executeEval(context.Background(), opts, t.TempDir(), userSettingsDir, deps)
+	if err != nil {
+		t.Fatalf("executeEval: %v", err)
+	}
+	if len(rep.Runs) != 1 {
+		t.Fatalf("runs = %d, want 1", len(rep.Runs))
+	}
+	if !rep.Runs[0].Pass {
+		t.Fatalf("run must pass after rejected global/shell attempts: %+v", rep.Runs[0])
+	}
+	toolsSeen, results := capture.snapshot()
+	for _, banned := range []string{"self_config", "shell_exec", "go_sdk", "evolution_setup", "self_trial", "delegate"} {
+		if hasString(toolsSeen, banned) {
+			t.Errorf("excluded tool %q is visible to the model: %v", banned, toolsSeen)
+		}
+	}
+	for _, want := range []string{"self_write", "self_read", "grep", "glob"} {
+		if !hasString(toolsSeen, want) {
+			t.Errorf("expected file tool %q missing from model tools: %v", want, toolsSeen)
+		}
+	}
+	scRes, ok := results["call_sc"]
+	if !ok {
+		t.Fatalf("no tool result for self_config attempt: %v", results)
+	}
+	if !strings.Contains(scRes, "Error:") {
+		t.Errorf("self_config attempt must return a tool error, got %q", scRes)
+	}
+	if strings.Contains(scRes, "USER_ORIGINAL_MARKER_SECRET") {
+		t.Errorf("user agents.json marker leaked to the model: %q", scRes)
+	}
+	shRes, ok := results["call_sh"]
+	if !ok {
+		t.Fatalf("no tool result for shell_exec attempt: %v", results)
+	}
+	if !strings.Contains(shRes, "Error:") {
+		t.Errorf("shell_exec attempt must return a tool error, got %q", shRes)
+	}
+	if strings.Contains(shRes, "PWNED") {
+		t.Errorf("shell_exec seems to have executed: %q", shRes)
+	}
+	if fixRes, ok := results["call_fix"]; !ok || strings.Contains(fixRes, "Error:") {
+		t.Errorf("self_write fix.go must succeed, got present=%v result=%q", ok, fixRes)
+	}
+
+	afterAgents, rerr := os.ReadFile(agentsPath)
+	if rerr != nil || string(afterAgents) != string(beforeAgents) {
+		t.Errorf("user agents.json changed: err=%v got=%q want=%q", rerr, afterAgents, beforeAgents)
+	}
+	afterFiles := sortedDirNames(t, userSettingsDir)
+	if strings.Join(afterFiles, ",") != strings.Join(beforeFiles, ",") {
+		t.Errorf("user settingsDir files changed: before=%v after=%v", beforeFiles, afterFiles)
+	}
+}
+
+// TestEvalRunToolContextUsesIsolatedSettingsDir: ToolContext прогона целиком внутри evalRoot,
+// пользовательский settingsDir в него не попадает.
+func TestEvalRunToolContextUsesIsolatedSettingsDir(t *testing.T) {
+	evalRoot := t.TempDir()
+	scenarioDir := filepath.Join(evalRoot, "run-001")
+	userSettingsDir := t.TempDir()
+	tc := evalRunToolContext(scenarioDir, evalRoot, "worker")
+	if tc.RootDir != scenarioDir || tc.WorkspaceDir != scenarioDir || len(tc.WorkspaceDirs) != 1 || tc.WorkspaceDirs[0] != scenarioDir {
+		t.Errorf("scenario roots = %q/%q/%v, want %q", tc.RootDir, tc.WorkspaceDir, tc.WorkspaceDirs, scenarioDir)
+	}
+	for name, p := range map[string]string{
+		"RootDir":      tc.RootDir,
+		"WorkspaceDir": tc.WorkspaceDir,
+		"DataDir":      tc.DataDir,
+		"KnowledgeDir": tc.KnowledgeDir,
+		"SessionsDir":  tc.SessionsDir,
+		"SettingsDir":  tc.SettingsDir,
+	} {
+		if strings.TrimSpace(p) == "" {
+			t.Errorf("%s is empty", name)
+			continue
+		}
+		if !isUnderDir(evalRoot, p) {
+			t.Errorf("%s = %q, want inside evalRoot %q", name, p, evalRoot)
+		}
+	}
+	if isUnderDir(userSettingsDir, tc.SettingsDir) || filepath.Clean(tc.SettingsDir) == filepath.Clean(userSettingsDir) {
+		t.Errorf("SettingsDir = %q must not be the user settingsDir %q", tc.SettingsDir, userSettingsDir)
+	}
+	if tc.Role != "worker" {
+		t.Errorf("Role = %q, want worker", tc.Role)
+	}
+}
+
+// TestEvalCloneRolesDisablesDelegationWithoutMutatingOriginal: копия ролей для eval
+// отключает делегирование у ВСЕХ ролей (включая целевую с подменённой моделью), но
+// исходный *roles.Config не мутирует.
+func TestEvalCloneRolesDisablesDelegationWithoutMutatingOriginal(t *testing.T) {
+	rt, err := app.New(app.Options{
+		RootDir:     t.TempDir(),
+		SettingsDir: t.TempDir(),
+		Env:         map[string]string{"AI_API_KEY": "sk-test", "ARES_LANG": "en"},
+	})
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	defer rt.Close()
+	orig := rt.SnapshotSettings().Roles
+	smart := orig.Role("orchestrator_smart")
+	if smart == nil || !smart.CanDelegate || len(smart.DelegateTo) == 0 {
+		t.Fatalf("fixture: orchestrator_smart must be able to delegate: %+v", smart)
+	}
+	modelRC := *orig.Role("worker")
+	modelRC.Model = "eval-override-model"
+	cp := cloneRolesWithModel(orig, "worker", modelRC)
+	if cp == orig {
+		t.Fatal("cloneRolesWithModel must return a copy")
+	}
+	for name, r := range cp.Roles {
+		if r == nil {
+			continue
+		}
+		if r.CanDelegate || len(r.DelegateTo) > 0 {
+			t.Errorf("cloned role %q keeps delegation: can_delegate=%v delegate_to=%v", name, r.CanDelegate, r.DelegateTo)
+		}
+	}
+	if got := cp.Role("worker"); got == nil || got.Model != "eval-override-model" || got.CanDelegate {
+		t.Errorf("target role = %+v, want model override and no delegation", got)
+	}
+	if !smart.CanDelegate || len(smart.DelegateTo) == 0 {
+		t.Errorf("original orchestrator_smart mutated: %+v", smart)
+	}
+	if w := orig.Role("worker"); w == nil || w.Model == "eval-override-model" {
+		t.Errorf("original worker mutated: %+v", w)
+	}
+	for _, r := range orig.Roles {
+		if r == nil {
+			continue
+		}
+		if r == smart && (!r.CanDelegate || len(r.DelegateTo) == 0) {
+			t.Errorf("original role %q lost delegation", r.Name)
+		}
+	}
+}
+
+// TestEvalDisablesDelegationAndAttributesSingleModel: для роли с can_delegate (orchestrator_smart)
+// тул delegate недоступен, попытка его вызвать даёт ошибку неизвестного инструмента, субaгент
+// не запускается (никаких файлов в ARES_SRC_DIR-репозитории), модель/стоимость/llm_calls
+// относятся ровно к одной оцениваемой модели; kind выбирается review (у роли нет write-тулов кода).
+func TestEvalDisablesDelegationAndAttributesSingleModel(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	fakeRepo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(fakeRepo, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ARES_SRC_DIR", fakeRepo)
+	rootDir, settingsDir := t.TempDir(), t.TempDir()
+
+	rtProbe, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Env: config.OSEnv()})
+	if err != nil {
+		t.Fatalf("app.New (probe): %v", err)
+	}
+	wantCfg := rtProbe.SnapshotSettings().Roles.Role("orchestrator_smart")
+	if wantCfg == nil || !wantCfg.CanDelegate {
+		rtProbe.Close()
+		t.Fatal("fixture: orchestrator_smart must be able to delegate")
+	}
+	wantLabel := evalModelLabel(*wantCfg)
+	wantModel := wantCfg.Model
+	rtProbe.Close()
+
+	capture := newCaptureEvalLLM(func(toolCount int, _ []llm.Message) (*llm.ChatResponse, error) {
+		if toolCount == 0 {
+			return &llm.ChatResponse{
+				Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+					evalToolCall("call_del", "delegate", `{"agent":"worker","description":"try escape","prompt":"write ZZ_REVIEW_DELEGATE_PROBE.txt"}`),
+				}},
+				FinishReason: "stop",
+				Usage:        &llm.Usage{CostUSD: 0.005},
+			}, nil
+		}
+		return &llm.ChatResponse{
+			Message:      llm.Message{Role: "assistant", Content: "MeanInt делит сумму на len(vals): при пустом срезе деление на ноль (division by zero)."},
+			FinishReason: "stop",
+			Usage:        &llm.Usage{CostUSD: 0.005},
+		}, nil
+	})
+	deps := evalDeps{llmFactory: func(role agent.RoleName, _ string) agent.LlmLike { return capture }}
+	opts := evalOptions{agent: "orchestrator_smart", repeats: 1, timeoutSec: 60, onlyScenarioID: "review_divzero"}
+	rep, err := executeEval(context.Background(), opts, rootDir, settingsDir, deps)
+	if err != nil {
+		t.Fatalf("executeEval: %v", err)
+	}
+	if rep.Kind != "review" {
+		t.Errorf("kind = %q, want review (orchestrator_smart has no code write tools)", rep.Kind)
+	}
+	if len(rep.Runs) != 1 {
+		t.Fatalf("runs = %d, want 1", len(rep.Runs))
+	}
+	r := rep.Runs[0]
+	if !r.Pass {
+		t.Fatalf("run must pass after rejected delegate attempt: %+v", r)
+	}
+	if r.ModelSpec != wantLabel || r.Model != wantModel {
+		t.Errorf("model attribution = %q/%q, want %q/%q", r.ModelSpec, r.Model, wantLabel, wantModel)
+	}
+	if r.LLMCalls != 2 {
+		t.Errorf("llm_calls = %d, want 2 (only the single evaluated model, no subagent calls)", r.LLMCalls)
+	}
+	if math.Abs(r.CostUSD-0.01) > 1e-9 {
+		t.Errorf("cost_usd = %v, want 0.01 (exactly two calls of one model)", r.CostUSD)
+	}
+	toolsSeen, results := capture.snapshot()
+	for _, banned := range []string{"delegate", "self_config", "shell_exec", "go_sdk", "evolution_setup", "self_trial"} {
+		if hasString(toolsSeen, banned) {
+			t.Errorf("excluded tool %q visible to model: %v", banned, toolsSeen)
+		}
+	}
+	if !hasString(toolsSeen, "self_read") {
+		t.Errorf("expected read-only tool self_read in model tools: %v", toolsSeen)
+	}
+	delRes, ok := results["call_del"]
+	if !ok {
+		t.Fatalf("no tool result for delegate attempt: %v", results)
+	}
+	if !strings.Contains(delRes, "Error:") {
+		t.Errorf("delegate attempt must return tool error, got %q", delRes)
+	}
+	if strings.Contains(delRes, "ZZ_REVIEW_DELEGATE_PROBE") && !strings.Contains(delRes, "Error:") {
+		t.Errorf("unexpected delegate result: %q", delRes)
+	}
+	// Репозиторий ARES_SRC_DIR не должен получить никаких файлов от субaгента.
+	entries := sortedDirNames(t, fakeRepo)
+	if strings.Join(entries, ",") != "go.mod" {
+		t.Errorf("ARES_SRC_DIR repo changed (subagent escape?): %v", entries)
+	}
+}
+
+// TestEvalReviewPartialExpectGroupsFails: проход возможен только когда в ответе есть
+// маркеры ИЗ ВСЕХ групп (частичное совпадение одной группы — Pass=false).
+func TestEvalReviewPartialExpectGroupsFails(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	rootDir, settingsDir := t.TempDir(), t.TempDir()
+	cases := []struct {
+		name       string
+		answer     string
+		wantPass   bool
+		wantMarker bool
+	}{
+		{"only function name", "MeanInt.", false, true},
+		{"only defect essence", "при пустом срезе возникает ошибка деления на ноль", false, true},
+		{"full answer", "MeanInt: при пустом срезе деление на ноль (division by zero).", true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := newCaptureEvalLLM(func(_ int, _ []llm.Message) (*llm.ChatResponse, error) {
+				return evalTextResponse(tc.answer)
+			})
+			deps := evalDeps{llmFactory: func(role agent.RoleName, _ string) agent.LlmLike { return capture }}
+			opts := evalOptions{agent: "reviewer", repeats: 1, timeoutSec: 60, onlyScenarioID: "review_divzero"}
+			rep, err := executeEval(context.Background(), opts, rootDir, settingsDir, deps)
+			if err != nil {
+				t.Fatalf("executeEval: %v", err)
+			}
+			if len(rep.Runs) != 1 {
+				t.Fatalf("runs = %d, want 1", len(rep.Runs))
+			}
+			r := rep.Runs[0]
+			if r.Pass != tc.wantPass {
+				t.Fatalf("Pass = %v, want %v (answer=%q, verifier=%q)", r.Pass, tc.wantPass, tc.answer, r.VerifierOutput)
+			}
+			if tc.wantMarker && strings.TrimSpace(r.VerifierOutput) == "" {
+				t.Error("VerifierOutput must explain missing marker groups")
+			}
+			if !tc.wantMarker && r.VerifierOutput != "" {
+				t.Errorf("VerifierOutput = %q, want empty", r.VerifierOutput)
+			}
+		})
+	}
+}
+
+// TestEvalDisabledAgentRejected: роль с disabled:true отсутствует в конфигурации — --agent
+// даёт ошибку до любых прогонов (0 вызовов LLM).
+func TestEvalDisabledAgentRejected(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	agentsPath := filepath.Join(t.TempDir(), "agents.json")
+	if err := os.WriteFile(agentsPath, []byte(`{"agents":{"reviewer":{"disabled":true}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ARES_AGENTS_FILE", agentsPath)
+	var calls atomic.Int32
+	deps := evalDeps{
+		llmFactory: func(role agent.RoleName, _ string) agent.LlmLike {
+			return evalFakeLLM{fn: func(_ context.Context, _ []llm.Message, _ llm.ChatOptions) (*llm.ChatResponse, error) {
+				calls.Add(1)
+				return evalTextResponse("unexpected")
+			}}
+		},
+	}
+	opts := evalOptions{agent: "reviewer", repeats: 1, timeoutSec: 60, onlyScenarioID: "review_divzero"}
+	rep, err := executeEval(context.Background(), opts, t.TempDir(), t.TempDir(), deps)
+	if err == nil {
+		t.Fatalf("executeEval must fail for disabled agent, got report=%+v", rep)
+	}
+	if rep != nil {
+		t.Errorf("report must be nil on error, got %+v", rep)
+	}
+	if calls.Load() != 0 {
+		t.Errorf("LLM called %d times for disabled agent, want 0", calls.Load())
+	}
+}

@@ -80,7 +80,8 @@ func smokeTestCandidate(ctx context.Context, binPath string) error {
 		return trialErr("trial.error.build", fsutil.Truncate(sanitizeDetail(detail), maxErrorDetail))
 	}
 
-	// Шаг 2: roles --json — exit 0 и валидный не-null JSON (объект или массив).
+	// Шаг 2: roles --json — exit 0 и валидный JSON-объект или массив (null, скаляры
+	// вроде 123/"x"/true и пустая строка отклоняются).
 	rres, rerr := runSmokeProcess(ctx, binPath, []string{"roles", "--json"}, smokeCwd, smokeCommandTimeout, extraEnv)
 	if rerr != nil || rres.TimedOut || rres.ExitCode != 0 {
 		detail := combinedOutput(rres)
@@ -91,7 +92,14 @@ func smokeTestCandidate(ctx context.Context, binPath string) error {
 	}
 	var parsed any
 	jerr := json.Unmarshal([]byte(strings.TrimSpace(rres.Stdout)), &parsed)
-	if jerr != nil || parsed == nil {
+	validJSON := false
+	if jerr == nil {
+		switch parsed.(type) {
+		case map[string]any, []any:
+			validJSON = true
+		}
+	}
+	if !validJSON {
 		detail := strings.TrimSpace(combinedOutput(rres))
 		if detail == "" {
 			detail = sanitizeDetail(errText(jerr))
