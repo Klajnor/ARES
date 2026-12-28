@@ -41,14 +41,14 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   the busy status. New sessions still use the default agent (`rt.Primary`). Legacy sessions with role
   `orchestrator` remain usable as the simple orchestrator.
 - **Session-level model and thinking**: when a session is active, `/model`, `/thinking` and the `/settings`
-  "Provider connection" wizard still
+  Providers → Connect flow still
   persist the global default (as before) and additionally append the corresponding entry (`model_change` or
   `thinking_level_change`) to the current session's active branch; `/session name` appends `session_info`
   (the
   session title is updated too). The `model_change` entry written by `/model` gets the resolved primary-role
   values (provider, model, base URL from `Roles.PrimaryRole()` — including the provider default base URL and a
-  role-level base URL from env/`agents.json`/`roles.json`); the provider connection wizard records the values chosen in the
-  wizard. Agent turns of
+  role-level base URL from env/`agents.json`/`roles.json`); the Connect flow records the values chosen in it.
+  Agent turns of
   that session use the session override — provider, model,
   base URL and reasoning effort from the latest entries on the active branch (usage records reflect them;
   context compaction and abandoned-branch summaries also go through the session's model). A `model_change`

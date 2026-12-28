@@ -55,16 +55,16 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   `/evolution` (start an evolution session for ARES itself: in a release creates a new primary session
   titled "ARES evolution" and switches to it; in a trial build opens the recorded evolution session — see
   the "/evolution" section below), `/settings`
-  (fullscreen settings menu incl. the
-  "Provider connection" wizard, "Projects" and "Workspaces" registry managers, "API keys" manager, and
-  "Log out (delete API key)"; line mode prints a hint), `/quit` (`exit`
+  (fullscreen settings menu: "Providers" — Connect/List/Models, "Agents" — per-agent model/effort
+  settings, "Projects" and "Workspaces" registry managers, limits, language, permissions; line mode
+  prints a hint), `/quit` (`exit`
   alias; Ctrl+C/Ctrl+D) — details in the "Settings, models and provider connect" section below (session
   picker/management and import are described in [sessions.md](sessions.md)). The old commands `/new`,
   `/import`, `/use`, `/resume`, `/name`, `/task`, `/clone`, `/fork`, `/compact`, `/export`, `/copy`,
   `/projects`, `/favorite`, `/login`, `/logout`, `/hotkeys` were moved: typing one prints the localized
   hint `/%s was moved: use %s` pointing at the new command (see the table below); the moved names are also
   reserved, so prompt templates cannot shadow the hint;
-  when a session is active, `/model`, `/thinking` and the `/settings` "Provider connection" wizard also
+  when a session is active, `/model`, `/thinking` and the `/settings` Providers → Connect flow also
   record a model/thinking change entry in the session's active branch and `/session name` records
   `session_info` (see "Session-level model and thinking");
   `/session clone`, `/session fork` and `/sessions import` switch to the new session;
@@ -448,11 +448,12 @@ and tests keep the line-based mode.
   switch, or "Agent settings…" → agent list → actions "Model and effort…" / "Reset to default model" /
   "Back" → model picker → effort picker; see "/agent" below), `/sessions new` with an active session,
   `/session fork` (pick a user message to copy the branch up to), `/tree` (session tree: pick an entry →
-  action menu), `/settings` (list → nested lists and input fields; "Provider connection" is the provider
-  connect wizard; "Projects" / "Workspaces" open the registry managers: lists, add/edit paths prompts,
-  rename/description inputs, archive/restore apply immediately without confirm dialogs; "API keys" opens
-  the provider picker → keys manager: add/make active/update/rename/delete (delete is a confirmation);
-  "Log out (delete API key)" is a confirmation),
+  action menu), `/settings` (list → nested lists and input fields; "Providers" opens the Connect/List/Models
+  submenu: Connect = provider picker → masked key → Base URL → model → background probe; List = connected
+  providers → actions menu; Models = connected providers → model visibility; "Agents" opens the agent
+  settings list → agent actions → model picker → effort picker with Back returning to `/settings`;
+  "Projects" / "Workspaces" open the registry managers: lists, add/edit paths prompts, rename/description
+  inputs, archive/restore apply immediately without confirm dialogs),
   `/model` and `/thinking` (pickers), `/session` (management menu without an argument, details info dialog;
   Rename…/Projects… (the project toggle picker)/Add workspace…/Remove workspace…/Link tracker task…
   sub-dialogs), `/detail` (full session usage info dialog: session/id/role/sessions count, tokens with cache
@@ -618,27 +619,30 @@ Primary role override warning: the menu writes global `ARES_*` keys, while a rol
 precedence per-role env (`ARES_<ROLE>_*`) > `roles.json` > global settings. If the primary role still
 resolves a different value (model, provider, base URL, reasoning effort, `llm_timeout`), a localized
 "primary role override active: …" warning with the role's effective value is appended to the command status
-(`/model`, `/thinking`, the `/settings` "Provider connection" wizard, base URL and timeout in `/settings`;
+(`/model`, `/thinking`, the `/settings` Providers → Connect flow, timeout in `/settings`;
 URL credentials are masked). URLs and
 credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TUI errors (plus `/model` and
 `/session export` errors in line mode) additionally mask URLs (`MaskURLs`).
 - **`/settings`** (fullscreen mode): settings menu; Esc closes the menu, every item returns to the menu.
-  Items and what they persist:
-  - "Provider connection" — the provider connect wizard (the old `/login`; see below);
-  - "Providers" — the provider menu (description `connected N of M`; see below);
+  Exactly 12 items in this order: "Providers", "Agents", "Language", "Projects", "Workspaces", "LLM
+  timeout", "Context window", "Compaction reserve", "Compaction keep tokens", "Queue mode", "Context
+  line", "Permissions". The old items "Provider connection", "Model", "Thinking", "Base URL", "API keys"
+  and "Log out" were removed: the current session's model/effort are changed with the `/model` and
+  `/thinking` slash commands (still 14 built-in commands), the agent model/effort via `/settings` →
+  "Agents" (the same editor as `/agent` → agent settings, Back returns to `/settings`), and provider
+  keys/Base URL via "Providers". Items and what they persist:
+  - "Providers" — submenu with exactly three actions plus "Back" (see "Providers menu" below):
+    "Connect" (connect to a provider with the key tested before saving, incl. `custom` and the
+    `opencode.json` import), "List" (connected providers only → actions), "Models" (model visibility of
+    connected providers only); description `connected N of M` (visible providers with a key in the DB/env);
+  - "Agents" — per-agent model/effort editor (`agents.json`), the same screens as `/agent` → "Agent
+    settings…": list of all configured agents → agent actions "Model and effort…" / "Reset to default
+    model" → model picker → effort picker; Esc/Back at any step returns to the previous screen and
+    finally to `/settings` (never to the `/agent` dialog); description `%d agents · default %s` (from
+    `rt.Roles.Order` and `rt.Primary`; empty when roles are not loaded);
   - "Projects" — the projects registry manager (description `%d active, %d archived`, see below);
   - "Workspaces" — the named workspaces registry manager (description `%d active, %d archived`, see
     below);
-  - "Model" — the `/model` picker (the row description shows the effective `provider/model` of the current
-    session's selected agent);
-  - "Thinking (reasoning effort)" — the `/thinking` picker;
-  - "Base URL" — URL input: an empty value deletes `ARES_BASE_URL` (reset to the default); otherwise the
-    value is parsed as a URL (`http`/`https` scheme and a non-empty host; `https://` without a host is
-    rejected — an error in the transcript, the setting stays unchanged and the menu reopens), a trailing `/`
-    is stripped; the current URL is shown masked in the list and in the input field, and an unchanged masked
-    value keeps the original raw URL;
-  - "API keys" — the named provider key manager (replaces the old single "API key" item; description
-    `no keys` or `N keys · M providers`; see below);
   - "Language" — English/Русский → `ARES_LANG` (labels change after a restart);
   - "LLM timeout" — a positive integer, seconds → `ARES_LLM_TIMEOUT`;
   - "Context window" → `ARES_CONTEXT_WINDOW` (an explicit value is used when the provider does not report a window),
@@ -656,10 +660,7 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     (`Allow` / `Ask` / `Deny` / `Clear basic rule`; specific rules with `match`/`role` are kept) and "Back".
     Every change is validated, written to `ares.db` and applied live (the next tool preflight, even in a
     running turn, sees it); errors show a localized message and reopen the menu. No new slash command is added
-    — the built-in command count stays 14;
-  - "Log out (delete API key)" — confirmation (`No` by default); deletes all stored named keys of the
-    current endpoint bucket (the matched preset or `custom`; plus legacy `AI_API_KEY`/`ARES_API_KEY` rows)
-    and refreshes the runtime; provider, model and base URL stay (the old `/logout`).
+    — the built-in command count stays 14.
 - **Tool permission dialog** (fullscreen mode; policy `ask` rules, see [config.md](config.md) "Tool
   permissions (`permissions_policy`)"): when the policy evaluates a tool call to `ask` during a turn with an
   interactive callback, a modal select dialog opens (one at a time; requests from parallel/background sessions
@@ -679,51 +680,84 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   single modal layer in the main loop: whichever can open first takes it, the other waits for the next loop
   iteration after it closes; permission requests are accepted only in the main `select` (never in
   `drain`/`flushEvents`).
-- **API keys manager** (`/settings` → "API keys", fullscreen mode; keys are stored encrypted in the
-  `provider_keys` table of `ares.db`, see [config.md](config.md) "API keys (named, encrypted)"):
-  the provider picker lists providers with a non-empty base URL and not `custom` (description `no keys` or
-  `N keys · active: name`) plus "Back". Choosing a provider opens its keys manager: rows for each key
-  (`[active] name`, description `…<last4> · updated <timestamp>`) and the rows "＋ Add key…", "Rename…",
-  "Delete…", "Back". Selecting a key opens its actions: "Make active", "Update secret…", "Rename…",
-  "Delete…" (confirmation, default No); "Rename…"/"Delete…" in the manager first ask which key.
-  "Add key…" asks for a key name (prefilled `default`) and then the secret (masked input); the secret is
-  never shown — only the hint. Every mutation calls `RefreshProviderKeys`, so the active key takes effect
-  immediately. Esc/Back walks back up the dialog chain to the settings menu. Read paths (the `/settings`
-  item description and the provider/key pickers) open an existing `ares.db` only and never create it; the
-  key writes here are plain key-table mutations (no settings transaction involved).
-- **Providers menu** (`/settings` → "Providers", fullscreen mode): lists providers with a non-empty base URL
-  and not `custom`; connected providers (key in the DB or non-empty `KeyEnvList()` env var) are sorted on
-  top. The label is the provider name; the description starts with `✓ Connected · key <name> <hint>` for a
-  stored key (only the name and the `…last4` hint — never the secret), `✓ Connected · env <VAR>` for an env
-  key (only the variable name, never its value), `Local · no key required` for local providers without a key
-  or `— Not connected`. The provider connection wizard list also prefixes connected providers' description
-  with `✓ connected`. Selecting a provider opens its actions:
-  - "Connect / change key" — masked secret input; saves the key as the provider's active key (updates the
-    active stored key, otherwise adds `default`) via `Runtime.SaveProviderKey(provider, "", secret)` (empty
-    secret rejected), shows `✓ Provider X: key saved (…last4)` (never the secret) and reopens the actions;
-  - "Check connection…" — pick a model of the provider (default first; if `Models` is empty the default model
-    is probed directly), then a background live probe (`Runtime.ProbeProvider`) runs without freezing the UI:
-    the waiting dialog has "Cancel check" and Esc cancels the HTTP request (seq invalidates a late result);
-    the idle main loop keeps polling the probe channel each tick, so the result appears by itself without
-    extra key presses; the probe applies the model's `models.json` runtime settings (`headers`, `bearerAuth`,
-    `maxTokensField`, so header-only auth providers probe OK); the result info dialog shows Connection OK /
-    Connection failed, model, latency ms, key source without
-    secrets (`key <name> …last4 (provider_keys)`, `environment variable <VAR>`, `not required (local
-    provider)` or `no key found`), masked base URL and the sanitized error (no secret values/URLs);
-  - "Choose active key…" — shown only when the provider has more than one stored key; lists key names (the
-    active marked `[active]`) with the `…last4` hint, `Runtime.SetActiveProviderKeyFor`;
-  - "Provider models visibility" — model list with per-model hide/show and "Hide all provider models" /
-    "Show all provider models" (`Runtime.SetProviderModelsHidden`, stored in `settings` key
-    `ui_hidden_models`); a model with `hidden: true` in `models.json` is shown as hidden by the file and is
-    not toggled from the UI (a status note explains it);
-  - "Use in current session" — pick a visible model of this provider (all models if none visible) and apply
-    it like `/model`: `PersistSettings` + `model_change` in the current session's branch, so provider, base
-    URL, model and role key switch together; busy during a turn;
-  - "Disconnect provider" — deletes ALL stored keys of this provider only in one transaction
-    (`Runtime.DisconnectProvider` → `settings.DB.DeleteProviderKeys` → `RefreshProviderKeys`; other
-    providers' keys and roles stay); with confirmation showing the key count; when only an env key exists, a
-    note says to unset the environment variable; when no keys exist, `Provider is not connected (no stored
-    keys)`. Esc/Back returns to the providers list and then to the settings menu.
+- **Named keys manager** (code in `providerkeys.go`; fullscreen dialogs, no `/settings` entry anymore —
+  provider keys are entered/renamed via "Providers" → "Connect"/"List" actions; the named-keys screens stay
+  as code with direct unit tests; keys are stored encrypted in the `provider_keys` table of `ares.db`, see
+  [config.md](config.md) "API keys (named, encrypted)"): the provider picker lists providers with a
+  non-empty base URL and not `custom` (description `no keys` or `N keys · active: name`) plus "Back".
+  Choosing a provider opens its keys manager: rows for each key (`[active] name`, description
+  `…<last4> · updated <timestamp>`) and the rows "＋ Add key…", "Rename…", "Delete…", "Back". Selecting a
+  key opens its actions: "Make active", "Update secret…", "Rename…", "Delete…" (confirmation, default No);
+  "Rename…"/"Delete…" in the manager first ask which key. "Add key…" asks for a key name (prefilled
+  `default`) and then the secret (masked input); the secret is never shown — only the hint. Every mutation
+  calls `RefreshProviderKeys`, so the active key takes effect immediately. Read paths open an existing
+  `ares.db` only and never create it; key writes are plain key-table mutations (no settings transaction).
+- **Providers menu** (`/settings` → "Providers", fullscreen mode): a submenu with exactly three actions plus
+  "Back": "Connect" (test key before saving), "List" (connected providers only), "Models" (enable/hide
+  models of connected providers). Esc/Back returns to the `/settings` menu.
+  - **Connect** — picker of ALL providers with a non-empty base URL, including `custom`; connected providers
+    (key in the DB or non-empty `KeyEnvList()` env var) are sorted on top and prefixed `✓ `; the label is
+    the provider name; the description starts with `✓ Connected · key <name> <hint>` for a stored key (only
+    the name and the `…last4` hint — never the secret), `✓ Connected · env <VAR>` for an env key (only the
+    variable name), `Local · no key required` for local providers without a key or `— Not connected`. The
+    last rows are "Import from OpenCode (opencode.json)…" and "Back". Steps after choosing a provider:
+    1. API key — masked input (always shown; an empty value keeps the current stored/env key, or uses the
+       provider's `apiKey` from `models.json` when non-empty, or no key for local providers); the prompt
+       shows the safe current status (`…last4`/env name) and the key hint; for `opencode-go` it says to
+       create a Personal API key (`oc_sk_...`) in OpenCode Console → API keys (`Expiration: Never`,
+       `Models only`).
+    2. Base URL — prefilled from the preset/`models.json` (shown masked when it contains userinfo; an
+       unchanged masked value keeps the original raw URL); empty keeps the preset URL, required for
+       `custom`; validated by URL parsing (`http`/`https` scheme and a non-empty host, `https://` without a
+       host is rejected — an error in the transcript and the step reopens with the typed value so it can be
+       fixed); a trailing `/` is stripped.
+    3. Model — the preset model list filtered by `ARES_SCOPED_MODELS`/`--models` for this preset id (default
+       marked "default"), plus "custom…" with an id input prefilled with the default model; when zero
+       models are in scope the id input is shown directly; an empty id is rejected.
+    4. Probe (async, no UI freeze) — the candidate key (typed key, else the provider `apiKey` from
+       `models.json`, else the current stored/env key) is tested against the entered Base URL via
+       `Runtime.ProbeProviderWithKeyAt` BEFORE anything is saved. The waiting dialog has "Cancel check";
+       Esc/cancel cancels the HTTP request, invalidates the late result and returns to the key step; the
+       idle main loop keeps polling the probe channel each tick, so the result appears without extra key
+       presses. On failure NOTHING is written (stored keys, settings and session stay untouched, the old key
+       is kept); the error (with `401`/`403` reason, secrets and URL secrets masked) is shown as an error
+       block, the status says `Provider X: connection failed` and the key input reopens with an empty field
+       for a retry (`Esc` exits to the provider picker). On success the key (if typed, or the provider
+       `apiKey` from `models.json`), `ARES_PROVIDER`, `ARES_BASE_URL` and `ARES_MODEL` are saved atomically
+       with best-effort key rollback on failure: the key goes to the bucket of the final endpoint (matched
+       preset, or `custom` when the edited base URL no longer matches a preset) via
+       `Runtime.SaveProviderKey(provider, "", secret)` (active `default`, legacy rows deleted) inside
+       `applyProviderKeyThenPersist`; with no key to store only `PersistSettings` runs. Then a
+       `model_change` entry is written to the active session branch, the status/transcript shows
+       `Connected and verified: <provider> · <model>` (plus the role override warning when present) and the
+       Providers submenu reopens (the `connected N of M` counter in `/settings` and the List/Models pickers
+       include the new provider immediately).
+  - **List** — shows ONLY connected providers (stored key in the DB or non-empty `KeyEnvList()` env var) in
+    catalog order; label is the provider name, description is the safe key status (`…last4`/env name, never
+    the secret). When no provider is connected it sets the status `No connected providers yet — use Connect
+    first` and returns to the Providers submenu. Choosing a provider (`lp:<id>`) opens its actions menu:
+    "Connect / change key" (masked secret → `Runtime.SaveProviderKey`, reopens actions), "Check connection…"
+    (model picker → background probe via `Runtime.ProbeProvider`; the probe sends `x-opencode-session`,
+    applies the model's `models.json` runtime settings and shows the safe result dialog), "Choose active
+    key…" (only when more than one stored key), "Provider models visibility" (per-model hide/show + Hide
+    all/Show all, `Runtime.SetProviderModelsHidden`, `ui_hidden_models`; `hidden: true` from `models.json`
+    stays file-hidden), "Use in current session" (pick a model → `PersistSettings` + `model_change`),
+    "Disconnect provider" (deletes ALL stored keys of this provider only: `Runtime.DisconnectProvider` →
+    `DeleteProviderKeys` → `RefreshProviderKeys`, with confirmation; an env-only key shows a note to unset
+    the env variable; no keys → `Provider is not connected (no stored keys)`). Esc/Back from actions returns
+    to List (a disconnected provider disappears from it) and then to the Providers submenu.
+  - **Models** — lists ONLY connected providers; choosing one (`mp:<id>`) opens the model visibility screen
+    (per-model toggle, "Hide all provider models" / "Show all provider models"; `hidden: true` in
+    `models.json` is shown as hidden by the file and is not toggled from the UI); when no provider is
+    connected the status `No connected providers yet — use Connect first` is shown and the Providers
+    submenu reopens. Esc/Back returns to Models and then to the Providers submenu.
+  - OpenCode Go (`opencode-go`): the probe first performs a free `GET <base>/inference/go/v1/usage` (with the
+    candidate key, `User-Agent` and `x-opencode-session`): `401` fails immediately with a localized
+    "invalid/expired/revoked/copied incompletely" message (no chat request, no tokens spent), `403` fails
+    with the server message (key valid, no Go subscription), any other status (200, 404 on a proxy, ...) or
+    a network error falls back to the regular minimal chat probe. Chat probes send `x-opencode-session`
+    (`ses_probe_<hex>` unless the model has an explicit header), because OpenCode Go rejects requests
+    without it (`400 MissingSessionID`) before checking the key.
   - "Import from OpenCode (opencode.json)…" — input path (prefilled with an existing
     `<workspace>/opencode.json`, `<rootDir>/opencode.json` or `~/.config/opencode/opencode.json`); the preview
     dialog lists "Import" with the summary (providers, keys to store, warnings), each provider (name, target
@@ -734,7 +768,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     changes nothing; "Import" applies only
     if the source file is unchanged since preview, writes `models.json` atomically after validating the
     merged file, stores literal keys encrypted in `provider_keys` for the target bucket and refreshes the
-    provider list/role keys immediately. See [config.md](config.md) for the full mapping.
+    provider list/role keys immediately (the Connect picker reopens). See [config.md](config.md) for the
+    full mapping.
 - **Projects and Workspaces managers** (`/settings` → "Projects" / "Workspaces", fullscreen mode; replace
   delete with archive):
   - "Projects": a list of active projects (`name` + VCS/paths description), "＋ Add project…" (three
@@ -830,7 +865,9 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     appended with the `(hidden)` tag and a last row "Hide hidden models" (does not change the agent model);
     hidden rows still go through the model → effort flow when chosen. Choosing a model opens the effort
     picker: "Default (not set)", minimal, low, medium, high, xhigh, max (the current level is marked). Esc in
-    either picker cancels the whole change without writing.
+    either picker cancels the whole change without writing. The same screens are reachable from `/settings`
+    → "Agents"; there Esc/Back at every step returns to the previous screen and finally to `/settings`
+    (never to the `/agent` dialog), while the `/agent` entry keeps returning to the agent dialog.
   - Saving writes `agents.json`: `agents.<id>.model = "preset/model"` and, when not default,
     `agents.<id>.thinking = <effort>`. "Default (inherit)" in the model picker and "Reset to default model"
     remove `model` and `thinking` from the agent entry (an agent entry that becomes empty is removed). After
@@ -897,13 +934,13 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   again (a newer `BuiltAt` is offered again). Old/equal `BuiltAt` timestamps, phase `running`, invalid timestamps and running from the trial
   binary never trigger the offer. Line mode prints a one-time notice after the turn (no prompt) telling the
   user to restart ARES to try the build and use `/evolution` in the trial.
-- **Provider connection wizard** (the `/settings` item "Provider connection", fullscreen mode; the old
-  `/login`):
-  quick provider connect using the presets in `internal/providers` and providers from `models.json` (see
+- **Provider presets reference** (used by `/settings` → Providers → Connect, fullscreen mode; the old
+  `/login` wizard is replaced by the Connect flow described in "Providers menu" above):
+  providers come from the presets in `internal/providers` and `models.json` (see
   [config.md](config.md); presets and `models.json` are lookup data only — endpoint, key hint, model
   list — not a live catalog):
 
-  | id | API | Base URL | Models in the list | Key step |
+  | id | API | Base URL | Models in the list | Key hint |
   |----|-----|----------|--------------------|----------|
   | `deepseek` | openai | `https://api.deepseek.com` | deepseek-flash, deepseek-chat, deepseek-reasoner | required (https://platform.deepseek.com/api_keys) |
   | `openai` | openai | `https://api.openai.com/v1` | gpt-4o-mini (fast), gpt-4o, gpt-4.1-mini, gpt-4.1, o4-mini (reasoning), o3 (reasoning) | required (https://platform.openai.com/api-keys) |
@@ -914,42 +951,21 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   | `mistral` | openai | `https://api.mistral.ai/v1` | mistral-large-latest, mistral-small-latest (fast), codestral-latest (code) | required (https://console.mistral.ai/api-keys) |
   | `xai` | openai | `https://api.x.ai/v1` | grok-3, grok-3-mini (fast), grok-4 | required (https://console.x.ai) |
   | `opencode-go` | openai | `https://opencode.ai/inference/go/openai/v1` | kimi-k3 (default, 1M ctx, thinking), kimi-k3.1-pro, kimi-k3.2-flash (fast), glm-5.4, glm-5.3, deepseek-v4.1-flash (fast), deepseek-v4-pro, claude-haiku-5-5 (fast), gpt-6-luna, minimax-m4, qwen3.8-max (smart), muse-ember-1.1 | required (https://opencode.ai/console; `OPENCODE_API_KEY` runtime fallback via KeyEnv, not saved to DB) |
-  | `ollama` | openai | `http://localhost:11434/v1` | llama3.2, qwen2.5-coder, mistral | skipped (no key needed) |
-  | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | skipped (no key needed) |
-  | `custom` | openai | typed in by hand | typed in by hand | skipped (no key needed) |
+  | `ollama` | openai | `http://localhost:11434/v1` | llama3.2, qwen2.5-coder, mistral | not needed (local) |
+  | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | not needed (local) |
+  | `custom` | openai | typed in by hand | typed in by hand | not needed |
 
-  Wizard steps: provider (a list with the base URL and the key hint) → API key (only for providers with `NeedsKey=true`:
-  deepseek, openai, anthropic, openrouter, google, groq, mistral, xai, opencode-go, and `models.json` providers with
-  `needsKey: true` (the default); skipped for `ollama`/`lmstudio`/`custom` and `models.json` providers with
-  `needsKey: false`; masked input: Enter (empty) — the provider's `apiKey` from `models.json` when non-empty
-  (stored as the active `default` key of the final endpoint bucket in `provider_keys`, legacy rows
-  deleted), otherwise keeps the current keys; `-` deletes the `default` key (and legacy rows) — other named
-  keys stay; a typed value is stored as the active `default` key and wins over the provider key; the runtime
-  is refreshed after the change; if a key is required, the input is
-  empty, there is no provider `apiKey` and no key is configured — the "Connected" status gets the warning
-  "API key not set — requests may
-  fail") → Base URL (the field shows the masked current/preset URL; an unchanged value keeps the original
-  URL; empty keeps the preset URL, required for `custom`; validated by URL parsing: `http`/`https` scheme
-  and a non-empty host, `https://` without a host is rejected, otherwise an error and the step repeats; a
-  trailing `/` is stripped) → model (the preset model list filtered by `ARES_SCOPED_MODELS`/`--models` for
-  this preset id, with the default marked "default" + "custom…" with an id input prefilled with the default
-  model; when zero models are in scope the list is skipped and the id input is shown directly; for `custom`
-  an id is required). At the end `ARES_PROVIDER` = the preset API, `ARES_BASE_URL`, `ARES_MODEL` are
-  persisted by `PersistSettings`; the key is written first to the bucket of the wizard's finally edited
-  provider/base URL (the matched preset, or `custom` when the edited base URL no longer matches a preset):
-  a typed value → stored as the active `default` key, `-` → the `default` key deleted (other named keys
-  stay), Enter → the provider's `apiKey` from `models.json` stored as `default` (if non-empty) or unchanged;
-  legacy `AI_API_KEY`/`ARES_API_KEY` rows are deleted. The key write and `PersistSettings` are not one DB
-  transaction: if `PersistSettings` fails, the prior provider keys are restored best-effort. For a
-  `needsKey: false` provider the key step is skipped, but a non-empty provider `apiKey` from `models.json`
-  is still applied at the end. The runtime is refreshed after the change.
-  Note: keys are per endpoint bucket — the wizard changes only the bucket of its final provider/base URL;
-  an empty key input keeps its keys. For `opencode-go` the `OPENCODE_API_KEY` env fallback is used only
-  when no explicit key and no stored named key exist for that provider. The "Connected"
-  status also gets the role override warning when there is one. When a session is active, a `model_change`
-  with the applied provider, model and base URL is written to its active branch. Esc on any step cancels the
-  whole wizard. If `models.json` fails to load, a localized error is shown and the wizard works on built-in
-  presets. The wizard is fullscreen-only: in line mode `/settings` prints a hint.
+  Connect steps (provider → API key → Base URL → model → background probe) and the save/rollback rules are
+  described in "Providers menu" above. Notes: the API key input is always shown (empty = keep the current
+  stored/env key, or the provider `apiKey` from `models.json` when non-empty, or no key for local
+  providers); keys are per endpoint bucket — Connect writes only the bucket of its final provider/base URL
+  (the matched preset, or `custom` when the edited base URL no longer matches a preset), and an empty key
+  input keeps the existing keys. For `opencode-go` the `OPENCODE_API_KEY` env fallback is used only when no
+  explicit key and no stored named key exist for that provider; the key must be a Personal API key from
+  OpenCode Console (`oc_sk_...`), not an OAuth login token — an invalid/expired/revoked key gets `401` and a
+  valid key without an active Go subscription gets `403` (distinguished by the free usage pre-check before
+  the chat probe). If `models.json` fails to load, a localized error is shown and the menu works on built-in
+  presets. `/settings` is fullscreen-only: in line mode it prints a hint.
 - **`/session [details|name|project|workspace|task|clone|fork|compact|export|copy]`**: without an argument
   in fullscreen mode — the session management menu: Details, Rename…, Projects…, Add workspace…, Remove
   workspace…, Link tracker task…, Clone, Fork…, Compact, Export, Copy last answer, Revert file edits…,
@@ -1037,8 +1053,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   | `/copy` | `/session copy` |
   | `/projects` | `/project` |
   | `/favorite [add\|rm <dir>]` | `/workspace favorite` |
-  | `/login [provider]` | `/settings` |
-  | `/logout` | `/settings` |
+  | `/login [provider]` | `/settings (Providers -> Connect)` |
+  | `/logout` | `/settings (Providers -> List)` |
   | `/hotkeys` | `/help` |
 - **`/project [list | <name> | rm <name> | none]`**: a session may link several projects. Without an
   argument in fullscreen — a toggle picker over active projects plus projects already linked to the

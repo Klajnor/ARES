@@ -32,7 +32,8 @@
   внешний редактор, диалоги, markdown, санитизация), JSONL-хранилище сессий как дерево записей
   (`/tree`, `/session fork`, `/session clone`, метки), сжатие контекста, JSON-поток событий (`run --mode json`), RPC-режим
   и флаги `run --continue/--fork/--name/--no-session`, skills, шаблоны промптов, меню провайдеров/моделей
-  и настроек (`/settings` с мастером подключения, `/model`, `/thinking`, `models.json`), пикер `/sessions`
+  и настроек (`/settings`: «Провайдеры» — Подключиться/Список подключённых/Модели, «Агенты», лимиты;
+  `/model`, `/thinking`, `models.json`), пикер `/sessions`
   (`/sessions new`, `/sessions import`), копирование `/session copy`, вложения изображений в сообщениях
   пользователя (png/jpeg/gif/webp, до 4 × 5 МиБ: `--image`, `@<path>`, веб-композер),
   контекстные файлы `AGENTS.md`, MCP-клиент по stdio и streamable HTTP (`mcp.json`,
@@ -79,15 +80,16 @@
   пресетов); явный env-ключ важнее и в переопределениях роли; сохранённый ключ одного провайдера не
   подставляется роли другого провайдера/endpoint (пустой ключ вместо чужого), а `model_change` на другого
   провайдера пересчитывает ключ; `provider` в `agents.json` принимает и id провайдера (`alibaba` и др.);
-  legacy-строка `AI_API_KEY` переносится автоматически; управление — `/settings` → «Провайдеры» (статусы
-  без секретов, ключ, активный ключ, отключение только одного провайдера, модель в сессии, скрытие моделей,
-  проверка подключения живым запросом с задержкой и безопасной ошибкой (учитывает `headers`/`bearerAuth` из
-  `models.json`), импорт провайдеров/моделей/ключей из `opencode.json` с превью и сохранением литеральных
-  ключей только в `provider_keys`; ключи из `{env:VAR}` переносятся как `keyEnvs`, литеральные секретные
-  заголовки (`authorization`/`api-key`/`api_key`/`token`/`secret`/`cookie`/`password` и др.) не пишутся в
-  `models.json`)
-  и «API-ключи», мастер подключения, `ares setup`, веб-API; `ares doctor` показывает наличие ключа
-  (`has_api_key`).
+  legacy-строка `AI_API_KEY` переносится автоматически; управление — `/settings` → «Провайдеры» (подменю
+  «Подключиться» — ключ проверяется пробой ДО сохранения, при ошибке ничего не меняется, импорт
+  `opencode.json` с превью и сохранением литеральных ключей только в `provider_keys`, ключи из `{env:VAR}`
+  переносятся как `keyEnvs`, литеральные секретные заголовки (`authorization`/`api-key`/`api_key`/`token`/
+  `secret`/`cookie`/`password` и др.) не пишутся в `models.json`; «Список подключённых» — только
+  подключённые провайдеры: статусы без секретов, ключ, активный ключ, отключение только одного
+  провайдера, модель в сессии, проверка подключения живым запросом с задержкой и безопасной ошибкой
+  (учитывает `headers`/`bearerAuth` из `models.json`); «Модели» — скрытие моделей только подключённых),
+  «Агенты» (модель/усилие агента с возвратом в `/settings`), `ares setup`, веб-API; `ares doctor`
+  показывает наличие ключа (`has_api_key`).
 - **Резервные модели (`fallback`)**: в `agents.json` у агента можно задать `"fallback": ["alibaba/qwen4-max", …]`
   (до 8 строк `"пресет/модель[#effort]"` или `"модель"`); при сбое основного провайдера (429/5xx/сеть/таймаут/
   401/403/404) после ретраев ход пробует кандидатов по порядку с key/endpoint каждого: кандидат на том же
@@ -110,10 +112,13 @@
   дереве сохраняется. Правки через `shell_exec`/MCP и внешние программы не отслеживаются. В полноэкранном
   TUI после правок показывается подсвеченный diff (`+`/`-`, `Ctrl+O` — полностью).
 - **OpenCode Go**: подписка OpenCode Go (пресет `opencode-go`, ключ из `OPENCODE_API_KEY` как рантайм-fallback
-  без записи в базу, или ключ в `/settings` → «API-ключи» / мастер подключения; base URL
+  без записи в базу, или ключ, сохранённый в `/settings` → «Провайдеры» → «Подключиться»; base URL
   `https://opencode.ai/inference/go/openai/v1`, модель по
-  умолчанию `kimi-k3`, статичный снимок Go-моделей); АРЭС шлёт `User-Agent: ares/<версия>` и стабильный
-  `x-opencode-session: ses_<сессия>`.
+  умолчанию `kimi-k3`, статичный снимок Go-моделей); ключ — персональный ключ API OpenCode Console
+  (`oc_sk_...`, API keys → Create API key, Expiration: Never, Models only), не OAuth-токен; АРЭС шлёт
+  `User-Agent: ares/<версия>` и стабильный `x-opencode-session: ses_<сессия>` (в разговорах и пробах),
+  а проба ключа сначала бесплатно проверяет `GET /inference/go/v1/usage` (401 — невалидный/истёкший/
+  отозванный ключ, 403 — нет подписки Go) до chat-запроса.
 - **Политика разрешений инструментов**: `/settings` → «Разрешения» — правила `allow`/`ask`/`deny` по
   инструменту/роли/`match` (`command` для `shell_exec`, `path` для файловых тулов; wildcard `*`/`?`,
   побеждает последнее подошедшее правило), `simple_only` для `shell_exec` против обхода `go test*; ...`,
@@ -130,10 +135,11 @@
   (именованные воркспейсы, каталоги, `favorite`), `/knowledge`, `/model`, `/thinking`,
   `/agent` (выбор агента сессии и правка модели/размышлений агентов в `agents.json`; в полноэкранном
   режиме также `Shift+Tab`), `/evolution` (сессия эволюции АРЭС: в release — новая, в пробной сборке —
-  записанная сессия эволюции), `/settings` (подключение провайдера, «Провайдеры» — статусы/ключи/скрытие
-  моделей/проверка подключения/импорт из OpenCode, «API-ключи», «Разрешения» — политика allow/ask/deny с
-  безопасным пресетом, менеджеры реестров «Проекты»/«Воркспейсы»,
-  выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
+  записанная сессия эволюции), `/settings` («Провайдеры» — подменю «Подключиться» (проверка ключа до
+  сохранения, импорт из OpenCode), «Список подключённых» (статусы/ключи/отключение/проверка подключения/
+  модель в сессии), «Модели» (скрытие моделей), «Агенты» — модель/усилие агента с возвратом в `/settings`,
+  «Разрешения» — политика allow/ask/deny с безопасным пресетом, менеджеры реестров
+  «Проекты»/«Воркспейсы», язык, лимиты), `/quit`; старые команды (`/new`, `/import`, `/login`,
   `/logout`, `/copy` и др.) дают подсказку с новой формой; `@file`-подсказки, `!<команда>`, двойной Esc,
   Ctrl+G, шаблоны промптов, skills. Полноэкранный TUI поддерживает параллельные сессии: фоновые ходы
   продолжаются при переключении сессий, бейдж `● N running` в футере и маркер `● ` в `/sessions`,
@@ -322,7 +328,8 @@ English).
   Ctrl+G external editor, dialogs, markdown, sanitization), JSONL session storage as an entry tree
   (`/tree`, `/session fork`, `/session clone`, labels), context compaction, JSON event stream (`run --mode json`), RPC mode
   and `run --continue/--fork/--name/--no-session` flags, skills, prompt templates, provider/model and
-  settings menus (`/settings` with the connect wizard, `/model`, `/thinking`, `models.json`), session
+  settings menus (`/settings`: Providers — Connect/List/Models, Agents, limits; `/model`, `/thinking`,
+  `models.json`), session
   picker `/sessions` (`/sessions new`, `/sessions import`), copy via `/session copy`, image attachments in
   user messages (png/jpeg/gif/webp, up to 4 × 5 MiB: `--image`, `@<path>`, web composer), workspace context
   files `AGENTS.md`, MCP client over stdio and streamable HTTP (`mcp.json`, tools
@@ -369,12 +376,14 @@ English).
   a stored key of one provider is never substituted for a role on another provider/endpoint (empty key
   instead), and a `model_change` to another provider re-resolves the key; `provider` in `agents.json` also
   accepts a provider id (`alibaba`, ...); the legacy `AI_API_KEY` row is migrated automatically;
-  managed in `/settings` → "Providers" (statuses without secrets, set/change key, active key, disconnect only
-  one provider, use a provider model in the session, model visibility, live connection check with latency and
-  sanitized errors that honors `models.json` `headers`/`bearerAuth`, import of providers/models/keys from
-  `opencode.json` with preview and literal keys stored only in `provider_keys`; `{env:VAR}` keys become
-  `keyEnvs`, literal secret headers (`authorization`/`api-key`/`api_key`/`token`/`secret`/`cookie`/`password`
-  etc.) are not written to `models.json`) and "API keys", the connect wizard, `ares setup` and the web API.
+  managed in `/settings` → "Providers": Connect (the key is probed BEFORE saving; on failure nothing changes;
+  import of providers/models/keys from `opencode.json` with preview and literal keys stored only in
+  `provider_keys`; `{env:VAR}` keys become `keyEnvs`, literal secret headers
+  (`authorization`/`api-key`/`api_key`/`token`/`secret`/`cookie`/`password` etc.) are not written to
+  `models.json`), List (connected providers only: statuses without secrets, set/change key, active key,
+  disconnect only one provider, use a provider model in the session, live connection check with latency and
+  sanitized errors that honors `models.json` `headers`/`bearerAuth`), Models (visibility of connected
+  providers), Agents (per-agent model/effort, Back returns to `/settings`), `ares setup` and the web API.
 - **Fallback models**: `agents.json` accepts `"fallback": ["alibaba/qwen4-max", ...]` (up to 8 specs
   `"preset/model[#effort]"` or `"model"`); when the primary provider fails (429/5xx/network/timeout/401/403/404)
   after retries, the turn tries the candidates in order with each candidate's key and endpoint: a candidate on
@@ -399,10 +408,13 @@ English).
   programs are not tracked. The fullscreen TUI shows a highlighted diff after tool writes (`+`/`-`, `Ctrl+O`
   for full).
 - **OpenCode Go**: OpenCode Go subscription (preset `opencode-go`, key from `OPENCODE_API_KEY` as a runtime
-  fallback not saved to the DB, or `/settings` → "API keys" / the connect wizard; base URL
+  fallback not saved to the DB, or a key stored via `/settings` → "Providers" → "Connect"; base URL
   `https://opencode.ai/inference/go/openai/v1`, default
-  model `kimi-k3`, static Go model snapshot); ARES sends `User-Agent: ares/<version>` and a stable
-  `x-opencode-session: ses_<session>`.
+  model `kimi-k3`, static Go model snapshot); the key is a Personal API key from OpenCode Console
+  (`oc_sk_...`, API keys → Create API key, Expiration: Never, Models only), not an OAuth token; ARES sends
+  `User-Agent: ares/<version>` and a stable `x-opencode-session: ses_<session>` (chats and probes), and the
+  key probe first checks `GET /inference/go/v1/usage` for free (401 — invalid/expired/revoked key, 403 — no
+  Go subscription) before any chat request.
 - **Tool permission policy**: `/settings` → "Permissions" — `allow`/`ask`/`deny` rules by tool/role/`match`
   (`command` for `shell_exec`, `path` for file tools; `*`/`?` wildcards, last matching rule wins), `simple_only`
   for `shell_exec` against `go test*; ...` bypasses, a safe preset (`self_reset` denied, simple go/git checks
@@ -419,10 +431,10 @@ English).
   (multi-project toggle for the session), `/workspace` (named workspaces, directories, `favorite`),
   `/knowledge`, `/model`, `/thinking`, `/agent` (session agent picker and per-agent model/effort editing in
   `agents.json`; also `Shift+Tab` in fullscreen), `/evolution` (ARES evolution session: new in release,
-  recorded evolution session in a trial build), `/settings` (provider connect, "Providers" - statuses/keys/
-  model visibility/connection probe/OpenCode import, "API keys", "Permissions" - allow/ask/deny policy with a
-  safe preset, "Projects"/"Workspaces" registry managers,
-  logout), `/quit`; old commands (`/new`, `/import`, `/login`,
+  recorded evolution session in a trial build), `/settings` ("Providers" - submenu Connect (key probed before
+  saving, OpenCode import), List (statuses/keys/disconnect/connection probe/model in session), Models (model
+  visibility), "Agents" - per-agent model/effort with Back to `/settings`, "Permissions" - allow/ask/deny
+  policy with a safe preset, "Projects"/"Workspaces" registry managers, language, limits), `/quit`; old commands (`/new`, `/import`, `/login`,
   `/logout`, `/copy` etc.) print a hint with
   the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills. The
   fullscreen TUI supports parallel sessions: background turns keep running across session switches, a

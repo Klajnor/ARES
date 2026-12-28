@@ -119,7 +119,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   a provider: the wizard asks for provider, base URL, model, API key (may be skipped) and reasoning effort
   and writes settings to the SQLite DB `~/.ares/ares.db` (`%USERPROFILE%\.ares\ares.db` on Windows; the
   settings dir is overridden by `ARES_HOME`). The step is optional: decline (Enter/`n`) and connect later
-  via `ares setup` or, in the TUI, `/settings` → "Provider connection". Non-interactive mode prints a hint
+  via `ares setup` or, in the TUI, `/settings` → "Providers" → "Connect". Non-interactive mode prints a hint
   to stderr (not an error); JSON mode stdout stays clean. `ares setup`
   works interactively or with flags (`--provider`, `--base-url`, `--model`, `--api-key`,
   `--reasoning-effort minimal|low|medium|high|xhigh|max` (empty clears), `--lang`, `--yes`), writes to the
@@ -197,9 +197,9 @@ encrypted API keys) is the settings file to back up. Process environment variabl
 stored settings. A legacy `.env` (first `<settings dir>/.env`, then the ARES repo root `.env`; settings dir
 values win) is imported once into the DB while the `settings` table has no rows and no named keys exist;
 afterwards `.env` is ignored
-and `ares setup` neither creates nor updates it. Settings keys are written by the TUI menu (`/settings`,
-including the "Provider connection" wizard, "API keys" manager and "Log out (delete API key)" item, plus
-`/model`, `/thinking`) and applied immediately for roles without overrides (except the
+and `ares setup` neither creates nor updates it. Settings keys are written by the TUI menu (`/settings`:
+"Providers" → "Connect"/"List"/"Models", "Agents", limits, language, permissions; plus `/model`,
+`/thinking`) and applied immediately for roles without overrides (except the
 language — after a restart; when `roles.json` or a per-role env sets its own value, the menu shows a warning
 with the effective value).
 
@@ -219,8 +219,8 @@ with the effective value).
   another machine with an explicit, localized error (`settings.keys.decryptFailed`) that never contains the
   secret or ciphertext; re-enter the key in that case. Moving a backup to another machine therefore loses the
   stored keys (other settings are unaffected). On non-Windows an empty machine id fails closed (explicit
-  encryption/decryption error, no plaintext is written). Read-only paths (the `/settings` "API keys"
-  descriptions, key pickers, `GET /api/settings`, `ares doctor`) open an existing `ares.db` without creating
+  encryption/decryption error, no plaintext is written). Read-only paths (provider statuses in `/settings` →
+  "Providers", key pickers, `GET /api/settings`, `ares doctor`) open an existing `ares.db` without creating
   it when the file is absent.
 - **Precedence at runtime** (`app.providerKeyResolver` in `app.New`, `PersistSettings`,
   `RefreshProviderKeys`): explicit environment key (`AI_API_KEY`/`ARES_API_KEY`, and for a role
@@ -292,9 +292,9 @@ with the effective value).
   `{file:...}` key refs not copied (warning), existing
   `models.json` fields preserved via
   `providers.BuildMergedModelsJSON` field-by-field merge + validation through the same `Load` path, atomic
-  `models.json` write (0600, rollback on failure) and live `RefreshProviderKeys`), the provider connection wizard,
-  `/model` key prompt and `/settings` "Log out (delete API key)" (deletes all keys of the current endpoint
-  bucket — matched preset or `custom`), the web settings API `api_key` field (see [web.md](web.md)), and
+  `models.json` write (0600, rollback on failure) and live `RefreshProviderKeys`), `/settings` → Providers →
+  Connect (key probed before saving), the `/model` key prompt and the List action "Disconnect provider"
+  (deletes all keys of that provider only), the web settings API `api_key` field (see [web.md](web.md)), and
   `ares setup`. `models.json`
   `apiKey`/`keyEnv` behavior is unchanged (see "Custom providers and models"). `roles.json`, the optional `<settings dir>/models.json` (custom providers/models
 for the TUI menus, see above) and the optional `<settings dir>/mcp.json` (MCP stdio and streamable HTTP
@@ -416,7 +416,7 @@ with `/` is matched against `providerID/modelID` (preset id or `models.json` pro
 contain `/`, like OpenRouter's, need `openrouter/*` or the full path such as `openrouter/openai/gpt-4o-mini`);
 a pattern without `/` matches only the model id. Scoping limits only the offered lists: the TUI `/model`
 picker (a provider with no in-scope models contributes no preset rows; the current model row is kept and no
-duplicate is added; "custom…" is always present), the model step of the `/settings` "Provider connection" wizard (zero
+duplicate is added; "custom…" is always present), the model step of `/settings` → Providers → Connect (zero
 in-scope models skip the
 list and go straight to the model id input prefilled with the default model) and the web settings model
 list (`GET /api/settings` `providers[].models` is filtered per provider; provider entries stay even when
@@ -443,11 +443,13 @@ encrypted)") > the `KeyEnv` environment variable `OPENCODE_API_KEY` when the pro
 config (or for a role's own provider/base URL override) has `KeyEnv` set and the variable is non-empty. The
 env fallback is used for requests (all interfaces: `run`, `rpc`, `tui`, `web`) WITHOUT writing it into
 `ares.db` or the process env. Selecting the `opencode-go` preset/model in the TUI (`/model`, the `/settings`
-connect wizard with an empty key input) does not persist `OPENCODE_API_KEY` elsewhere; the DB gets a key
-only when the user types one, the wizard applies a `models.json` explicit `apiKey`, or a stored named key is
-added in `/settings` → "API keys". Rotating `OPENCODE_API_KEY` in the environment takes effect on the next
-start/reload; the key can alternatively be stored via the `/settings` "Provider connection" wizard, the
-"API keys" manager or `AI_API_KEY`.
+→ "Providers" → "Connect" flow with an empty key input) does not persist `OPENCODE_API_KEY` elsewhere; the
+DB gets a key only when the user types one, Connect applies a `models.json` explicit `apiKey`, or a named
+key is stored via `/settings` → "Providers" → "List" → actions. Rotating `OPENCODE_API_KEY` in the
+environment takes effect on the next start/reload; the key can alternatively be stored via `/settings` →
+"Providers" → "Connect" (or a List action) or `AI_API_KEY`. The key must be a Personal API key created in
+OpenCode Console → API keys → Create API key (`oc_sk_...`, Expiration: Never, Models only), not an OAuth
+login token.
 Subscription plans (Go $10/mo, Go Plus, Go Teams; the shared monthly allowance with 5-hour = 20% and weekly
 = 50% windows — see the Console/docs). Authentication: `Authorization: Bearer <Console API key oc_sk_...>`.
 
@@ -456,13 +458,20 @@ Client requirements ARES follows (required by OpenCode Go for routing/prompt cac
   the leading `v`, empty → `ares/dev`);
 - stable `x-opencode-session: ses_<session>` per conversation — the same id for compaction and branch
   summaries of the session; subagents use their own `ses_<childID>`; ephemeral runs (`--no-session`) get a
-  random `ses_...` that stays stable for the run.
+  random `ses_...` that stays stable for the run. Key probes (`self_config` validate and
+  `Runtime.ProbeProvider`/`ProbeProviderWithKey`/`ProbeProviderWithKeyAt`) also send it (`ses_probe_<hex>`
+  unless the model has an explicit `x-opencode-session` header from `models.json`) — OpenCode Go answers
+  `400 MissingSessionID` otherwise, before checking the key.
 
-Error notes: 401 — invalid/expired key; 403 `EntitlementError` ("OpenCode Go subscription required") when
-the workspace has no active Go subscription; free-tier chat models return 403 for third-party clients (use
-paid/Go models); workspace privacy/region settings may restrict some models (Global region / training
-opt-in — set in the Console). Usage/limits endpoint: `https://opencode.ai/inference/go/v1/usage` (not used
-by ARES).
+Error notes: 401 — invalid/expired/revoked/incompletely copied key; 403 `EntitlementError` ("OpenCode Go
+subscription required") when the workspace has no active Go subscription; free-tier chat models return 403
+for third-party clients (use paid/Go models); workspace privacy/region settings may restrict some models
+(Global region / training opt-in — set in the Console). Usage/limits endpoint:
+`https://opencode.ai/inference/go/v1/usage` — a free `GET` with `Authorization: Bearer <key>` that does not
+spend generation/limits; key probes use it as a pre-check: `401` fails immediately with a localized
+"invalid/expired/revoked" message and `403` fails with the server message (key valid, no Go subscription),
+both without a chat request; other statuses or network errors fall back to the minimal chat probe. The
+`401`/`403` chat error hint is localized (`en`/`ru`) and points to the Providers menu / `AI_API_KEY` / env.
 
 ### Agents (`agents.json`)
 Lookup: `ARES_AGENTS_FILE` (must exist; a relative path resolves against the settings dir) →
@@ -776,11 +785,11 @@ Notes:
 ### Custom providers and models (`models.json`)
 The optional `<settings dir>/models.json` file (usually `~/.ares/models.json`; the settings dir is
 overridden by `ARES_HOME`) adds and overrides providers and models for the TUI menus: the `/model` picker
-and arguments, the `/settings` "Provider connection" wizard (provider list, models, base URL, key hint,
+and arguments, the `/settings` → Providers → Connect flow (provider list, models, base URL, key hint,
 `apiKey`). It is static
 lookup data — no live model catalog is fetched (the built-in presets are a shipped snapshot of models.dev,
 see "Built-in provider presets"); by itself the file does not change
-`ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (choose via `/model` or the `/settings` connect wizard, env or
+`ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (choose via `/model`, the `/settings` Providers → Connect flow, env or
 the settings DB). Besides providers/models, it can configure HTTP headers, extra key env names, the
 `max_tokens` field, reasoning effort suppression, Anthropic Bearer auth / prompt caching and model prices.
 Schema:
@@ -954,7 +963,7 @@ Merge and validation rules:
 - invalid JSON, a bad id, an `api` other than `openai`/`anthropic`, a new provider without `baseUrl` or an
   invalid model context window (`context`) —
   a load error: the TUI shows a localized error (`tui.providers.loadError`: "cannot load provider config
-  models.json: … (using built-in presets)", the error is masked), and the menus (the `/settings` connect wizard and
+  models.json: … (using built-in presets)", the error is masked), and the menus (`/settings` → Providers → Connect and
 the fullscreen menus, `/model` and `/model <arg>` in both modes) work on built-in presets; unknown JSON fields are ignored;
   a missing file, `{}`, an empty `providers` or a top-level `null` means built-in presets without an error.
 
@@ -979,15 +988,17 @@ anymore, legacy rows are migrated/removed):
   from the list) provider has a non-empty `models.json` `apiKey` stores it as the active `default` key of
   that preset (and deletes legacy `AI_API_KEY`/`ARES_API_KEY` rows) and refreshes the runtime; "custom…"
   (`persistModelOnly`) writes only `ARES_MODEL` and leaves the key unchanged;
-- the `/settings` "Provider connection" wizard (the old `/login`): a typed key (or a non-empty `models.json`
-  provider `apiKey` when the input is empty) is stored as the active `default` key of the preset; `-` deletes
-  the `default` key (and legacy rows) — other named keys stay; an empty input with no provider `apiKey`
-  keeps the current keys; for `needsKey: false` the key step is skipped, but a non-empty provider `apiKey` is
-  still applied at the end; the runtime is refreshed after the change;
+- the `/settings` → Providers → Connect flow (the old `/login` wizard): the candidate key (typed key, or a
+  non-empty `models.json` provider `apiKey` when the input is empty, or the current stored/env key) is probed
+  before saving; only after a successful probe the key is stored as the active `default` key of the bucket
+  of the final provider/base URL (`SaveProviderKey` via `applyProviderKeyThenPersist`) together with
+  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`; on failure nothing is written and the old key stays; an
+  empty input with no provider `apiKey` keeps the current keys and probes them; a failed probe reopens the
+  key input; the runtime is refreshed after the change;
 - the `/model` picker shows `models.json` provider models with the "current"/"default" markers; picker rows
   exist only for providers with a non-empty `baseUrl` and not `custom` (a provider without `models` or an
   overridden `custom` with `models` creates no picker rows; use `/model <model>` or "custom…" for a model of
-  the current provider, the `/settings` connect wizard or `/model provider/model` for a new provider), and choosing a preset from
+  the current provider, `/settings` → Providers → Connect or `/model provider/model` for a new provider), and choosing a preset from
   the picker for `custom`/an empty `baseUrl` is rejected with an error and changes nothing; the
   `/model <arg>` rules (match with a model of the current provider, `preset/model`, else a model for the
   current provider) work on the loaded list, the preset id is looked up case-insensitively.
