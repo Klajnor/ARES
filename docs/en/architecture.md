@@ -1828,6 +1828,32 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestRuntimeAppliesAgentsJSONModelAndEffort`); CLI `ares roles`
   text/JSON prints `mode` (and `hidden` in JSON; `roles.providerLine`, `roles.modelLine`,
   `roles.list.header`, `roles.primary.label`).
+- Per-turn cost budget, prompt-cache prefix and knowledge auto-context (`internal/agent/budget.go`,
+  `internal/agent/knowledge_context.go`, `internal/agent/loop.go`, `internal/agent/system.go`,
+  `internal/roles/prompts.go`, `internal/knowledge/relevant.go`): `StopBudget StopReason = "budget"`;
+  private `costTracker{mu, limit, spent}` in `context.Context` under `costTrackerCtxKey{}` — created at
+  the top of `RunAgent` when `RunAgentOptions.MaxCostUSD > 0` and no tracker is inherited, otherwise the
+  inherited tracker is reused as is (delegated subagents share the root turn budget through `ctx`, their
+  own `MaxCostUSD` is ignored while inherited; a new root `Run` gets a fresh tracker). `response.Usage.CostUSD`
+  is added to the tracker after each successful LLM response, independently of `OnUsage`; the budget check
+  `budget.overBudget()` sits at the very top of the `for` loop, before `steps++` and `prepareRequest()`
+  (no extra LLM call/compaction after the limit), emits a single `EventDone` with `StopReason: StopBudget`
+  and returns `&RunAgentResult{..., StopReason: StopBudget, Steps: steps}, nil`; `Run` returns
+  `(&RunOutcome{StopReason: StopBudget}, nil)` (soft stop). `AgentSystem.Run` picks
+  `roleCfg.MaxCostUSD` else `Config.MaxCostUSD` (`ARES_MAX_COST_USD`, `nonNegativeFloat`); `fileAgent`/
+  `RoleConfig` carry `MaxCostUSD` (`max_cost_usd`), validated in `applyFileAgent` (`< 0`/NaN/Inf →
+  `roles.error.maxCostUSD`), shared by `Load`/`ValidateAgentsContent`. `delegateTool` returns the localized
+  `agent.subagentBudgetNote` on `StopBudget`; `cli.go` prints `event.doneBudget`/`event.subagentEndBudget`,
+  `tui/format.go` prints `tui.doneBudget`/`tui.subagentEndBudget`; `ares run` exits `2` for non-`StopFinal`.
+  `PromptOptions.VolatileLines` + `RepoInfo`/`TaskInfo` are rendered last in `BuildSystemPrompt`, after
+  `ExtraPrompts`/`AGENTS.md`, under the localized `Current turn context (may change between turns):` header
+  (`AgentSystem.Run` passes `evolutionPromptLine()` as `VolatileLines`) — stable common prefix across turns;
+  then `Run` appends `<knowledge-context>` (if `Config.KnowledgeAutoContext`, `depth == 0`, not ephemeral,
+  non-empty `KnowledgeDir`/`input`) built by `buildKnowledgeContextBlock` from
+  `knowledge.Store.SearchRelevant(input, 3)` (BM25-lite, RU/EN stop words, `matched >= 2` or single long
+  term; scan cap 300 notes/4 MiB; ≤3 notes; ≤1500 runes; `security.Redact`, service tags stripped; never
+  written to `Storage`). Config env: `ARES_MAX_COST_USD` (0 = off), `ARES_KNOWLEDGE_AUTO_CONTEXT` (default on;
+  `0`/`false`/`off`/`no` off).
 - `internal/agent/` — `loop.go` (LLM↔tools loop, events, `MakeSessionTitle`, usage recording incl. per-call
   `CostUSD` from the response usage; each executed tool is timed around `Registry.Execute` and reported via
   `AgentEvent.DurationMs` on `EventToolResult` plus a usage record `{kind:"tool", tool:<name>, duration_ms}`

@@ -5,6 +5,76 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Бюджет стоимости хода, стабильный префикс системного промпта под prompt cache и авто-память знаний
+## 2026-12-28 — Per-turn cost budget, stable system prompt prefix for prompt caching, and knowledge auto-memory
+
+### Русский
+- **Бюджет стоимости хода (`max_cost_usd` / `ARES_MAX_COST_USD` → `StopBudget`)**: `RoleConfig.MaxCostUSD`
+  (`agents.json` `max_cost_usd`, строгий JSON, число `>= 0`, дефолт `0` = без лимита; отрицательное/NaN/Inf —
+  локализованная ошибка `roles.error.maxCostUSD`; поле сохраняется при правке модели через
+  `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent`, та же схема в `Load` и `ValidateAgentsContent`) или
+  глобальный `ARES_MAX_COST_USD` (дефолт `0`; env или запись `settings` в `ares.db`); приоритет
+  `max_cost_usd` роли > глобального. На ход создаётся общий трекер (`costTracker` в `context.Context`),
+  делегированные субагенты наследуют его через `ctx` (расход суммируется, потолок — лимит корневого хода;
+  новый ход пользователя получает свежий трекер). Учитывается `Usage.CostUSD` успешных LLM-ответов (та же
+  величина, что в usage/`/detail`); проверка `spent >= limit` — в начале итерации цикла **до** `steps++` и
+  `PrepareRequest`, поэтому компакция и лишний LLM-вызов после лимита не запускаются, а история остаётся
+  валидной (парные `tool_call` → `tool`). Остановка мягкая: `StopBudget` (`"budget"`), `err == nil`, один
+  `EventDone`; `ares run` возвращает exit `2`, TUI и `ares run` печатают локализованное уведомление
+  (`event.doneBudget`/`tui.doneBudget`, `event.subagentEndBudget`/`tui.subagentEndBudget`), субагент
+  возвращает родителю заметку `agent.subagentBudgetNote`. Подробнее: `docs/*/config.md`, «Бюджет стоимости хода».
+- **Стабильный префикс системного промпта под prompt cache**: `PromptOptions.VolatileLines`; волатильные
+  строки хода (`RepoInfo` — коммит/ветка, `TaskInfo`, статус эволюции из `evolutionPromptLine`) перенесены
+  в самый конец `BuildSystemPrompt` — после длинных правил, `ExtraPrompts` интеграций и `AGENTS.md`
+  (`# Workspace instructions`), под локализованным заголовком «Контекст текущего хода (может меняться между
+  ходами):». Смена коммита/задачи/статуса меняет только хвост — общий префикс между ходами сохраняется под
+  кэш провайдеров, кэширующих по общему префиксу; внутри хода промпт фиксирован. Тексты и форматы строк не
+  менялись. Anthropic `cache_control` (`llm/client.go`) не менялся.
+- **Авто-память `knowledge` (`<knowledge-context>`)**: локальный отбор (`knowledge.Store.SearchRelevant`,
+  BM25-lite без сети и эмбеддингов, стоп-слова RU/EN, порог ≥2 разных содержательных токена или один длинный
+  термин ≥6 рун в заголовке/повторе, кап сканирования 300 заметок / 4 MiB) до 3 релевантных заметок в
+  справочный блок ≤1500 рун в конце системного промпта корневого не-ephemeral хода (текст заметок проходит
+  `security.Redact`, служебные теги вырезаются; блок никогда не пишется в историю сообщений и не даётся
+  субагентам; пустая/несуществующая папка знаний ничего не добавляет и не создаётся). Настройка
+  `ARES_KNOWLEDGE_AUTO_CONTEXT` (по умолчанию включено; `0`/`false`/`off`/`no` отключает).
+- **Документация и конфиг**: `.env.example` (закомментированные `ARES_MAX_COST_USD`, `ARES_KNOWLEDGE_AUTO_CONTEXT`),
+  `readme.md` (RU+EN), `docs/*/config.md`, `docs/*/sessions.md`, `docs/*/cli-rpc.md`, `docs/en/agent.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `AGENTS.md`.
+
+### English
+- **Per-turn cost budget (`max_cost_usd` / `ARES_MAX_COST_USD` → `StopBudget`)**: `RoleConfig.MaxCostUSD`
+  (`agents.json` `max_cost_usd`, strict JSON, number `>= 0`, default `0` = no limit; negative/NaN/Inf →
+  localized `roles.error.maxCostUSD`; preserved by `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent`;
+  same schema in `Load` and `ValidateAgentsContent`) or global `ARES_MAX_COST_USD` (default `0`; env or a
+  `settings` row in `ares.db`); role `max_cost_usd` wins over global. One shared tracker per turn
+  (`costTracker` in `context.Context`); delegated subagents inherit it through `ctx` (spending adds up, the
+  ceiling is the root turn limit; a new user turn gets a fresh tracker). `Usage.CostUSD` of successful LLM
+  responses is counted (same value as in usage/`/detail`); `spent >= limit` is checked at the start of the
+  loop iteration **before** `steps++` and `PrepareRequest`, so no compaction or extra LLM call happens after
+  the limit and the history stays valid (paired `tool_call` → `tool`). Soft stop: `StopBudget` (`"budget"`),
+  `err == nil`, one `EventDone`; `ares run` exits `2`, TUI and `ares run` print a localized notice
+  (`event.doneBudget`/`tui.doneBudget`, `event.subagentEndBudget`/`tui.subagentEndBudget`), a subagent
+  returns the `agent.subagentBudgetNote` to the parent. Details: `docs/*/config.md`, "Per-turn cost budget".
+- **Stable system prompt prefix for prompt caching**: `PromptOptions.VolatileLines`; volatile turn lines
+  (`RepoInfo` — commit/branch, `TaskInfo`, evolution status from `evolutionPromptLine`) moved to the very end
+  of `BuildSystemPrompt` — after the long rules, integration `ExtraPrompts` and `AGENTS.md`
+  (`# Workspace instructions`), under the localized "Current turn context (may change between turns):"
+  header. A new commit/task/status changes only the tail — the common prefix across turns is kept for
+  providers that cache by common prefix; within a turn the prompt is fixed. Texts and line formats are
+  unchanged. Anthropic `cache_control` (`llm/client.go`) is unchanged.
+- **`knowledge` auto-memory (`<knowledge-context>`)**: local selection (`knowledge.Store.SearchRelevant`,
+  BM25-lite, no network/embeddings, RU/EN stop words, threshold ≥2 different meaningful tokens or a single
+  long ≥6-rune term in the title/repeated, scan cap 300 notes / 4 MiB) of up to 3 relevant notes into a
+  ≤1500-rune reference block at the end of the root non-ephemeral turn system prompt (note text passes
+  `security.Redact`, service tags stripped; never written to the message history, never given to subagents;
+  an empty/missing knowledge dir adds nothing and is not created). Setting `ARES_KNOWLEDGE_AUTO_CONTEXT`
+  (default on; `0`/`false`/`off`/`no` disables).
+- **Docs and config**: `.env.example` (commented `ARES_MAX_COST_USD`, `ARES_KNOWLEDGE_AUTO_CONTEXT`),
+  `readme.md` (RU+EN), `docs/*/config.md`, `docs/*/sessions.md`, `docs/*/cli-rpc.md`, `docs/en/agent.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `AGENTS.md`.
+
+---
+
 ## 2026-12-28 — Команда `ares eval`, smoke-гейт рабочего бинарника перед принятием эволюции и защита семафора вложенной делегации
 ## 2026-12-28 — `ares eval` command, production binary smoke gate before evolution accept, and nested delegation semaphore guard
 

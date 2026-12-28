@@ -46,7 +46,10 @@
 - **JSON-поток событий и RPC**: `ares run --mode text|json` (`text` по умолчанию; `json` печатает события
   хода в stdout как строгий JSONL: строку сессии `session`, события и при сбое одну терминальную запись
   `{"type":"error","role":...,"message":...}` — в том числе для ранних ошибок, до/без какого-либо события;
-  диагностика и мастер идут в stderr). `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>]
+  диагностика и мастер идут в stderr). Терминальное событие `done` несёт `stop_reason`: `"final"` (обычный
+  ответ), `"max_steps"` (лимит шагов) или `"budget"` (достигнут бюджет стоимости; текстовый режим печатает
+  `event.doneBudget`, TUI — `tui.doneBudget`); `subagent_end` несёт те же значения `stop_reason` для
+  субагента (`event.subagentEndBudget` / `tui.subagentEndBudget`). `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>]
   [--model <m>] [--provider openai|anthropic]` — RPC-режим с JSONL-командами `prompt`, `abort`, `get_state`,
   `new_session`, `set_model`, `set_thinking_level`, `compact`, `get_messages`, `clone`, `fork`, `shutdown`
   (подробности — в разделе «RPC-режим (`ares rpc`)» ниже; события — также JSONL; `abort` отвечает после
@@ -247,7 +250,8 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   `assistant`-сообщением (секреты замаскированы, без `tool_calls` и без thinking `RawContent`; при
   `--no-session` не пишется), цикл корректно завершается через `defer`, а `ares run` выходит с кодом `1`
   и ошибкой отмены (в `--mode json` ошибка выводится как обычно). Коды выхода: `0` — финальный ответ
-  (`StopFinal`), `1` — ошибка/отмена, `2` — иная причина остановки (например, лимит шагов).
+  (`StopFinal`), `1` — ошибка/отмена, `2` — иная причина остановки: лимит шагов (`stop_reason: "max_steps"`)
+  или достигнут бюджет стоимости (`stop_reason: "budget"`, см. [config.md](config.md), «Бюджет стоимости хода»).
 - **Usage-сводка в текстовом режиме**: после сессионного прогона (не `--no-session`) `ares run` печатает
   строку `cli.summary` и при ненулевых значениях дописывает ` · кэш: read=R write=W`,
   ` · инструменты: N · X с`, ` · цена: $0.0000` (те же агрегаты, что у `usage_stats`, субагент-сессии
@@ -396,7 +400,8 @@ usage. Это только CLI-подкоманда (не слэш-команд�
 `review_inverted_expiry` (`IsExpired` возвращает `now.Before(expiresAt)` вместо `After`).
 
 Каждый прогон получает свою свежую временную папку (`<evalRoot>/run-NNN`) с копией файлов фикстуры
-(`go.mod` (`module scen`) + `fix.go` для code, только `fix.go` для review); модель работает под
+(`go.mod` (`module scen`) + `fix.go` для code, только `fix.go` для review); папка сценария не содержит
+git-репозитория, поэтому оставшиеся git-инструменты завершаются локально без сети; модель работает под
 выбранной ролью с её системным промптом и инструментами. Кодовые сценарии оцениваются **только
 настоящим `go test -count=1 ./...`**: скрытый `zz_verify_test.go` записывает харнесс **строго после**
 завершения хода модели (модель его не видит и не может перезаписать до проверки), а `go test` идёт
