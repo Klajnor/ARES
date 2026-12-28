@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"ares/internal/agent"
 	"ares/internal/fsutil"
 	"ares/internal/llm"
 	"ares/internal/snapshots"
@@ -305,24 +307,24 @@ func TestRevertCorruptBlobRefusedBeforeAnyWrite(t *testing.T) {
 	}
 	list, _ := store.List(sess.ID)
 	meta := list[0]
-	// Подменяем блоб f1 на другой gzip той же длины распаковки (5 байт), но с неверным sha256.
-	for _, fm := range meta.Files {
-		if fm.Rel == "f1.txt" {
-			var buf bytes.Buffer
-			gz := gzip.NewWriter(&buf)
-			_, _ = gz.Write([]byte("wrong"))
-			_ = gz.Close()
-			blobPath := filepath.Join(rt.Tctx.DataDir, "snapshots", sess.ID, "turn-"+turnID, fm.Blob)
-			if err := os.WriteFile(blobPath, buf.Bytes(), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
+	if len(meta.Files) != 2 || meta.Files[0].Rel != "f1.txt" || meta.Files[1].Rel != "f2.txt" {
+		t.Fatalf("meta.Files order = %+v, want [f1.txt, f2.txt]", meta.Files)
+	}
+	// Портим блоб ВТОРОГО файла: первый валиден и уже изменён на диске, но не должен
+	// быть восстановлен, пока не проверены все блобы.
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	_, _ = gz.Write([]byte("wrong"))
+	_ = gz.Close()
+	blobPath := filepath.Join(rt.Tctx.DataDir, "snapshots", sess.ID, "turn-"+turnID, meta.Files[1].Blob)
+	if err := os.WriteFile(blobPath, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	_, err = rt.RevertSessionCheckpoint(sess.ID, turnID)
 	if err == nil {
-		t.Fatal("revert with corrupted blob sha256 must fail")
+		t.Fatal("revert with corrupted second blob sha256 must fail")
 	}
-	// Второй файл НЕ должен быть тронут: все блобы проверяются до первой записи.
+	// Первый файл НЕ должен быть тронут: все блобы проверяются до первой записи.
 	if got, _ := os.ReadFile(f1); string(got) != "new1-xx" {
 		t.Errorf("f1 changed on refused revert: %q", got)
 	}
@@ -431,5 +433,299 @@ func TestListCheckpointsEmptyAndInvalid(t *testing.T) {
 	}
 	if _, err := rt.ListSessionCheckpoints("../evil"); err == nil {
 		t.Error("List(invalid id) must error")
+	}
+}
+
+// workspace_write разрешает <workspace>/data/note.txt (первый сегмент data — не запрет
+// для workspace_write), поэтому и откат обязан его принимать; .git и реальный dataDir —
+// по-прежнему запрещены.
+func TestRevertWorkspaceDataSubfolderAndForbiddenAgreement(t *testing.T) {
+	rt, _, ws := newRevertTestRuntime(t)
+	sess, err := rt.Storage.CreateSession("ws data sub", "orchestrator_smart", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turnID := "7777777777777777"
+	tctx := rt.Tctx
+	tctx.RootDir = ws
+	tctx.WorkspaceDir = ws
+	tctx.WorkspaceDirs = []string{ws}
+	tctx.RootSessionID = sess.ID
+	tctx.TurnID = turnID
+
+	note := filepath.Join(ws, "data", "note.txt")
+	if err := os.MkdirAll(filepath.Dir(note), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(note, []byte("before\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wsWrite := revertToolByName(t, builtin.WorkspaceTools(), "workspace_write")
+	mustRevertTool(t, wsWrite, map[string]any{"path": "data/note.txt", "content": "mid\n"}, tctx)
+	if err := os.WriteFile(note, []byte("after\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	list, err := rt.ListSessionCheckpoints(sess.ID)
+	if err != nil || len(list) != 1 || len(list[0].Files) != 1 || list[0].Files[0].Rel != "data/note.txt" || !list[0].Files[0].Existed {
+		t.Fatalf("checkpoints = %+v, %v", list, err)
+	}
+	res, err := rt.RevertSessionCheckpoint(sess.ID, turnID)
+	if err != nil {
+		t.Fatalf("Revert(data/note.txt): %v", err)
+	}
+	if res.FilesRestored != 1 || res.FilesRemoved != 0 {
+		t.Errorf("result = %+v", res)
+	}
+	if got, _ := os.ReadFile(note); string(got) != "before\n" {
+		t.Errorf("note.txt = %q, want before", got)
+	}
+
+	// .git/config в подделанной мете по-прежнему отвергается.
+	metaPath := filepath.Join(rt.Tctx.DataDir, "snapshots", sess.ID, "turn-"+turnID, "meta.json")
+	raw, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta snapshots.Meta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	gitCfg := filepath.Join(ws, ".git", "config")
+	meta.Files[0].Abs = gitCfg
+	meta.Files[0].Rel = ".git/config"
+	b, _ := json.MarshalIndent(&meta, "", "  ")
+	if err := fsutil.WriteFileAtomic(metaPath, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.RevertSessionCheckpoint(sess.ID, turnID); err == nil {
+		t.Fatal("revert into .git/config via tampered meta must be refused")
+	}
+	if _, err := os.Stat(gitCfg); !os.IsNotExist(err) {
+		t.Errorf(".git/config must not be created: %v", err)
+	}
+}
+
+// Реальный dataDir (даже с именем, не равным "data", и внутри workspace) защищён
+// отдельной проверкой IsInsideDir и откатом по-прежнему отвергается.
+func TestRevertRefusesRealDataDirInsideWorkspace(t *testing.T) {
+	rootDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(rootDir, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ws := t.TempDir()
+	dataDir := filepath.Join(ws, "mydata")
+	settingsDir := t.TempDir()
+	env := map[string]string{"ARES_LANG": "en", "ARES_HOME": settingsDir, "ARES_DATA_DIR": dataDir}
+	rt, err := New(Options{RootDir: rootDir, Workspace: ws, SettingsDir: settingsDir, Env: env})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(rt.Close)
+	sess, err := rt.Storage.CreateSession("real data dir", "orchestrator_smart", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turnID := "8888888888888888"
+	victim := filepath.Join(dataDir, "victim.txt")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(victim, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := snapshots.GetStore(rt.Tctx.DataDir)
+	if !store.Capture(sess.ID, turnID, "", victim, ws, 0o644, []byte("orig"), true) {
+		t.Fatal("Capture failed")
+	}
+	_, err = rt.RevertSessionCheckpoint(sess.ID, turnID)
+	if err == nil {
+		t.Fatal("revert into real dataDir must be refused")
+	}
+	if !strings.Contains(err.Error(), "data") {
+		t.Errorf("error = %v, want dataPath refusal", err)
+	}
+	if got, _ := os.ReadFile(victim); string(got) != "keep" {
+		t.Errorf("victim changed: %q", got)
+	}
+}
+
+func TestRevertBadBaseLeafRefusedBeforeAnyWrite(t *testing.T) {
+	rt, _, ws := newRevertTestRuntime(t)
+	sess, err := rt.Storage.CreateSession("bad base leaf", "orchestrator_smart", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Storage.AddMessage(sess.ID, llm.Message{Role: "user", Content: "q"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Storage.AddMessage(sess.ID, llm.Message{Role: "assistant", Content: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := rt.Storage.GetSession(sess.ID)
+	baseLeaf := before.LeafID
+	if baseLeaf == "" {
+		t.Fatal("base leaf empty")
+	}
+	turnID := "9999999999999999"
+	f := filepath.Join(ws, "x.txt")
+	if err := os.WriteFile(f, []byte("orig"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tctx := rt.Tctx
+	tctx.RootDir = ws
+	tctx.WorkspaceDir = ws
+	tctx.WorkspaceDirs = []string{ws}
+	tctx.RootSessionID = sess.ID
+	tctx.TurnID = turnID
+	tctx.TurnBaseLeafID = baseLeaf
+	wsWrite := revertToolByName(t, builtin.WorkspaceTools(), "workspace_write")
+	mustRevertTool(t, wsWrite, map[string]any{"path": "x.txt", "content": "new"}, tctx)
+
+	metaPath := filepath.Join(rt.Tctx.DataDir, "snapshots", sess.ID, "turn-"+turnID, "meta.json")
+	raw, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta snapshots.Meta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	meta.BaseLeafID = "no-such-entry-id"
+	b, _ := json.MarshalIndent(&meta, "", "  ")
+	if err := fsutil.WriteFileAtomic(metaPath, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.RevertSessionCheckpoint(sess.ID, turnID)
+	if err == nil {
+		t.Fatal("revert with unknown BaseLeafID must fail")
+	}
+	if strings.Contains(err.Error(), "no-such-entry-id") {
+		t.Errorf("error should not expose forged entry id: %v", err)
+	}
+	// Файл на диске не тронут, ветка сессии прежняя.
+	if got, _ := os.ReadFile(f); string(got) != "new" {
+		t.Errorf("x.txt changed on bad base leaf revert: %q", got)
+	}
+	after, _ := rt.Storage.GetSession(sess.ID)
+	if after == nil || after.LeafID != baseLeaf {
+		t.Errorf("session leaf = %+v, want %q", after, baseLeaf)
+	}
+}
+
+type revertScriptedLLM struct {
+	role agent.RoleName
+	mu   sync.Mutex
+	step int
+}
+
+func (l *revertScriptedLLM) Chat(_ context.Context, _ []llm.Message, _ llm.ChatOptions) (*llm.ChatResponse, error) {
+	l.mu.Lock()
+	step := l.step
+	l.step++
+	l.mu.Unlock()
+	if l.role == agent.RoleBuild && step == 0 {
+		return &llm.ChatResponse{
+			Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+				{ID: "w1", Type: "function", Function: llm.FunctionCall{Name: "self_write", Arguments: `{"path":"A.txt","content":"newA\n"}`}},
+				{ID: "w2", Type: "function", Function: llm.FunctionCall{Name: "self_write", Arguments: `{"path":"B.txt","content":"newB\n"}`}},
+			}},
+			FinishReason: "stop",
+		}, nil
+	}
+	return &llm.ChatResponse{Message: llm.Message{Role: "assistant", Content: "done"}, FinishReason: "stop"}, nil
+}
+
+// Откат первого хода новой сессии (BaseLeafID == ""): end-to-end Run → снапшот → Revert.
+func TestRevertFirstTurnNewSessionEndToEnd(t *testing.T) {
+	rootDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(rootDir, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	settingsDir := t.TempDir()
+	env := map[string]string{
+		"ARES_LANG":      "en",
+		"ARES_HOME":      settingsDir,
+		"ARES_DATA_DIR":  filepath.Join(t.TempDir(), "data"),
+		"AI_API_KEY":     "sk-test",
+		"ARES_MAX_STEPS": "10",
+	}
+	rt, err := New(Options{
+		RootDir: rootDir, Workspace: rootDir, SettingsDir: settingsDir, Env: env,
+		LLMFactory: func(role agent.RoleName, _ string) agent.LlmLike { return &revertScriptedLLM{role: role} },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(rt.Close)
+	sess, err := rt.Storage.CreateSession("first turn", "build", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.LeafID != "" {
+		t.Fatalf("new session leaf = %q, want empty", sess.LeafID)
+	}
+	aPath := filepath.Join(rootDir, "A.txt")
+	if err := os.WriteFile(aPath, []byte("origA\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bPath := filepath.Join(rootDir, "B.txt")
+	sys, err := rt.NewAgentSystem(nil)
+	if err != nil {
+		t.Fatalf("NewAgentSystem: %v", err)
+	}
+	out, err := sys.Run(context.Background(), agent.RoleBuild, "change files", agent.RunOptions{SessionID: sess.ID})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if out == nil || out.Text != "done" {
+		t.Fatalf("outcome = %+v", out)
+	}
+	if got, _ := os.ReadFile(aPath); string(got) != "newA\n" {
+		t.Fatalf("A.txt after run = %q", got)
+	}
+	if got, _ := os.ReadFile(bPath); string(got) != "newB\n" {
+		t.Fatalf("B.txt after run = %q", got)
+	}
+	list, err := rt.ListSessionCheckpoints(sess.ID)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("checkpoints = %+v, %v", list, err)
+	}
+	cp := list[0]
+	if cp.BaseLeafID != "" || len(cp.Files) != 2 {
+		t.Fatalf("checkpoint = %+v", cp)
+	}
+	entriesBefore, err := rt.Storage.GetEntries(sess.ID)
+	if err != nil || len(entriesBefore) == 0 {
+		t.Fatalf("entries before revert = %d, %v", len(entriesBefore), err)
+	}
+
+	res, err := rt.RevertSessionCheckpoint(sess.ID, cp.ID)
+	if err != nil {
+		t.Fatalf("Revert: %v", err)
+	}
+	if res.BaseLeafID != "" || res.FilesRestored != 1 || res.FilesRemoved != 1 {
+		t.Errorf("result = %+v", res)
+	}
+	if got, _ := os.ReadFile(aPath); string(got) != "origA\n" {
+		t.Errorf("A.txt after revert = %q, want origA", got)
+	}
+	if _, err := os.Stat(bPath); !os.IsNotExist(err) {
+		t.Errorf("B.txt must be removed after revert: %v", err)
+	}
+	after, _ := rt.Storage.GetSession(sess.ID)
+	if after == nil || after.LeafID != "" || !after.LeafCleared {
+		t.Errorf("session after revert = %+v, want LeafID=\"\" LeafCleared=true", after)
+	}
+	msgs, err := rt.Storage.GetMessages(sess.ID)
+	if err != nil || len(msgs) != 0 {
+		t.Errorf("messages after revert = %d, %v; want 0", len(msgs), err)
+	}
+	entriesAfter, err := rt.Storage.GetEntries(sess.ID)
+	if err != nil || len(entriesAfter) != len(entriesBefore) {
+		t.Errorf("entries after revert = %d, want %d preserved", len(entriesAfter), len(entriesBefore))
+	}
+	found, err := rt.LatestCheckpointByBaseLeaf(sess.ID, "")
+	if err != nil || found == nil || found.ID != cp.ID {
+		t.Errorf("LatestCheckpointByBaseLeaf(\"\") = %+v, %v; want %s", found, err, cp.ID)
 	}
 }

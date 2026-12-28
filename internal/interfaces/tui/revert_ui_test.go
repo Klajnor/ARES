@@ -274,6 +274,29 @@ func TestTreeEntryRevertItemOnlyWithCheckpoint(t *testing.T) {
 	}
 }
 
+func TestOpenRevertConfirmByIDNotFoundShowsStatus(t *testing.T) {
+	a, root, ws, sessionID, baseLeaf := newRevertTestFSApp(t)
+	turnID := "cccccccccccccccc"
+	addRevertCheckpoint(t, a, root, ws, sessionID, baseLeaf, turnID)
+	before, _ := a.rt.Storage.GetSession(sessionID)
+	a.openRevertConfirmByID(sessionID, "ffffffffffffffff")
+	want := i18n.T("en", "tui.revert.notFound")
+	if a.status != want {
+		t.Errorf("status = %q, want %q", a.status, want)
+	}
+	if a.dlg != nil {
+		t.Fatalf("missing checkpoint must not open dialog, got %T", a.dlg)
+	}
+	// Откат не выполнялся: файл на месте, ветка не изменилась.
+	if got, _ := os.ReadFile(filepath.Join(ws, "a.txt")); string(got) != "created in turn\n" {
+		t.Errorf("file changed by missing-checkpoint call: %q", got)
+	}
+	after, _ := a.rt.Storage.GetSession(sessionID)
+	if before == nil || after == nil || after.LeafID != before.LeafID {
+		t.Errorf("session leaf changed: before=%+v after=%+v", before, after)
+	}
+}
+
 func TestLoadSessionTranscriptDoesNotRebuildDiffBlocks(t *testing.T) {
 	a, _, _, sessionID, _ := newRevertTestFSApp(t)
 	// Diff-событие эфемерно: в Storage его нет, loadSessionTranscript строит блоки только из сообщений.
