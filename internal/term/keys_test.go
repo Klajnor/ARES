@@ -139,6 +139,14 @@ var keyCases = []struct {
 	{"alt+up", "\x1b[1;3A", []Key{{Kind: KeyUp, Alt: true}}},
 	{"ctrl+delete", "\x1b[3;5~", []Key{{Kind: KeyDelete, Ctrl: true}}},
 	{"alt+x", "\x1bx", []Key{{Kind: KeyRune, Rune: 'x', Alt: true}}},
+	// F1: SS3, CSI 11~, kitty CSI u и xterm modifyOtherKeys; Alt+7 — руна с Alt.
+	{"F1 SS3", "\x1bOP", []Key{{Kind: KeyF1}}},
+	{"F1 CSI 11~", "\x1b[11~", []Key{{Kind: KeyF1}}},
+	{"F1 CSI 11;2~", "\x1b[11;2~", []Key{{Kind: KeyF1, Shift: true}}},
+	{"F1 CSI P shift", "\x1b[1;2P", []Key{{Kind: KeyF1, Shift: true}}},
+	{"F1 kitty CSI u", "\x1b[57364u", []Key{{Kind: KeyF1}}},
+	{"F1 modifyOtherKeys", "\x1b[27;1;57364~", []Key{{Kind: KeyF1}}},
+	{"alt+7", "\x1b7", []Key{{Kind: KeyRune, Rune: '7', Alt: true}}},
 
 	// Bracketed paste с переводом строки внутри.
 	{"paste", "\x1b[200~привет\nмир\x1b[201~",
@@ -289,8 +297,13 @@ func TestKittyFunctionalKeyCodes(t *testing.T) {
 		kc{1103, Key{Kind: KeyRune, Rune: 'я'}},
 		kc{19968, Key{Kind: KeyRune, Rune: '一'}},
 	)
-	// Lock/function keys (CAPS_LOCK..F35) и media/modifier keys без руны.
+	// F1 (57364) декодируется в KeyF1; остальные lock/function keys
+	// (CAPS_LOCK..F35) и media/modifier keys без руны — KeyOther.
+	cases = append(cases, kc{57364, Key{Kind: KeyF1}})
 	for code := 57358; code <= 57398; code++ {
+		if code == 57364 {
+			continue
+		}
 		cases = append(cases, kc{code, Key{Kind: KeyOther}})
 	}
 	for code := 57428; code <= 57454; code++ {
