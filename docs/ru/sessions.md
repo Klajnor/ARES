@@ -243,6 +243,30 @@
   workspace сессии, если runtime workspace не задан явно, иначе runtime workspace), абсолютный — как есть.
   Если роль импортированной сессии primary-capable (`IsPrimaryRole`), она становится текущей; иначе
   сессия создаётся без переключения (в статусе указывается роль). Работает в обоих режимах TUI.
+- **Внешние сессии (Pi JSONL, OpenCode SQLite)**: `ares sessions import <path>` и `/sessions import <path>`
+  также принимают сессии Pi (файл `.jsonl` или каталог вроде `~/.pi/agent/sessions`; `*.jsonl` собираются
+  рекурсивно до глубины 4) и `opencode.db` OpenCode (SQLite, открывается только на чтение: `mode=ro` +
+  `query_only`; каталог с `opencode.db` тоже работает). Формат определяется по содержимому: магия SQLite →
+  OpenCode; первая JSON-строка `{"type":"session"}` с числовым `version` или строковым `cwd` → Pi; иначе
+  работает импорт ARES JSONL выше. Схема OpenCode — по `sqlite_master`: `session_v2` + `session_message` →
+  v2, `session` + `message` + `part` → v1; импортируются только корневые сессии (пустой `parent_id`;
+  дочерние сессии субагентов пропускаются). Маппинг Pi: `message` user/assistant/toolResult →
+  `user`/`assistant`/`tool` (текстовые блоки склеиваются, `toolCall` → `ToolCalls`, аргументы — компактная
+  JSON-строка, `thinking` пропускается, результаты с `isError` получают префикс `Error: `); лист — последняя
+  запись, ветка — вверх по `parentId` (v1 без id — линейный порядок); `session_info.name` (или первый текст
+  user, иначе имя файла) → заголовок; `cwd` → workspace; `timestamp` заголовка → `created_at`. OpenCode:
+  `user` (`data.text`), части assistant `text`/`tool` → сообщение assistant и парные `tool`-сообщения
+  (input — JSON-строка, content/output из state, `status:"error"` → `Error: ...`), `reasoning`/`synthetic`/
+  `system`/`idle`/`compaction`/`model-switched`/`agent-switched` пропускаются; `title`/`directory`/
+  `time_created` → заголовок; `agent` → роль, только если это существующая primary-capable роль ARES, иначе
+  роль по умолчанию. Все сообщения пишутся через `storage.ImportSessionData` (плоская цепочка, сообщения с
+  пустой ролью пропускаются). Одна импортированная primary-сессия становится текущей; несколько (каталог/БД)
+  создаются все без переключения, статус показывает «Импортировано сессий: %d» и до 5 id/заголовков.
+  Ограничения: смена модели, thinking, usage, изображения и compaction/branch-сводки не переносятся;
+  вложения OpenCode не копируются; дочерние сессии пропускаются. Ошибки (неподдерживаемая схема, битая
+  строка Pi, нечитаемая БД) локализованы и ничего не создают. Работает в обоих режимах TUI; CLI печатает по
+  строке `Импортирована сессия <id> — <заголовок> [<роль>] · сообщений: <n>` на сессию (`sessions.imported`);
+  роль CLI по умолчанию — primary-роль (`roles.Load`), ARES JSONL в CLI идёт через `ImportSessionFromJSONL`.
 - **`/session copy`**: копирует последний непустой ответ ассистента текущей сессии в системный буфер обмена
   (Windows — `cmd /c clip`, macOS — `pbcopy`, Linux — `wl-copy`, `xclip -selection clipboard` или
   `xsel --clipboard --input` из найденных). Без активной сессии или без ответа ассистента — локализованная

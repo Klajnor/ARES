@@ -5,6 +5,51 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-29 — Обновление моделей провайдера, импорт сессий Pi и OpenCode, примеры внешнего редактора
+## 2026-12-29 — Provider models refresh, Pi and OpenCode session import, external editor examples
+
+### Русский
+- **«Обновить модели провайдера»** (`/settings` → «Провайдеры» → «Модели»): первый пункт экрана видимости
+  моделей запрашивает `GET <base>/models` в фоне с ключом своего бакета, фильтрует chat-модели
+  (`embedding`/`decision` и дубли исключаются), показывает диалог подтверждения со сводкой
+  «найдено / новых / обновлено / отсутствуют» и по согласию сливает результат в `models.json`
+  (`Runtime.FetchProviderModels`/`RefreshProviderModels`/`ApplyProviderModelsRefresh`): существующие поля
+  моделей (`desc`, `cost`, `thinkingLevelMap`, hidden, ...) сохраняются, обновляются только
+  `context`/`maxTokens`, новые модели добавляются, отсутствующие в API и другие провайдеры не удаляются;
+  запись атомарная, ошибки маскируются, отказ/ошибка ничего не пишут.
+- **Импорт сессий Pi и OpenCode**: `/sessions import <path>` и новая CLI-команда `ares sessions import
+  <path>` принимают дополнительно Pi JSONL (файл или каталог `*.jsonl` до глубины 4; дерево по
+  `parentId`, v1 линейно; `toolCall` → `ToolCalls`, `toolResult` → роль `tool`), `opencode.db` SQLite
+  (схемы v2 и v1, только чтение `mode=ro`+`query_only`, корневые сессии, части `text`/`tool`) и прежний
+  ARES JSONL. Новый пакет `internal/sessionimport`; общий путь записи — `storage.ImportSessionData`;
+  OpenCode `agent` используется как роль только если это primary-роль ARES. Не переносятся смена модели,
+  thinking, usage, изображения и compaction; дочерние сессии OpenCode пропускаются.
+- **Документация**: `docs/en|ru/tui.md` — как назначить внешний редактор (`VISUAL`/`EDITOR`, примеры для
+  PowerShell/bash, `Ctrl+G`), форматы импорта и обновление моделей; `docs/en|ru/sessions.md`,
+  `docs/en|ru/cli-rpc.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`.
+
+### English
+- **Refresh provider models** (`/settings` → Providers → Models): the first row of the model visibility
+  screen fetches `GET <base>/models` in the background with the provider's own key bucket, keeps chat
+  models only (`embedding`/`decision` and duplicates filtered out), shows a confirmation summary
+  "found / new / updated / missing" and on confirm merges into `models.json` via
+  `Runtime.FetchProviderModels`/`RefreshProviderModels`/`ApplyProviderModelsRefresh`: existing model fields
+  (`desc`, `cost`, `thinkingLevelMap`, hidden, ...) are preserved, only `context`/`maxTokens` are updated,
+  new models are appended, models missing from the API and other providers are never deleted; the write is
+  atomic, errors are redacted, decline/error writes nothing.
+- **Pi and OpenCode session import**: `/sessions import <path>` and the new CLI command `ares sessions
+  import <path>` also accept Pi JSONL (a file or a directory of `*.jsonl` up to depth 4; `parentId` tree,
+  v1 linear; `toolCall` → `ToolCalls`, `toolResult` → role `tool`), `opencode.db` SQLite (schemas v2 and
+  v1, read-only `mode=ro`+`query_only`, root sessions only, `text`/`tool` parts) and the existing ARES
+  JSONL. New package `internal/sessionimport`; the shared write path is `storage.ImportSessionData`;
+  OpenCode `agent` becomes the role only when it is a primary ARES role. Model changes, thinking, usage,
+  images and compaction are not transferred; OpenCode child sessions are skipped.
+- **Docs**: `docs/en|ru/tui.md` — how to configure the external editor (`VISUAL`/`EDITOR`, PowerShell/bash
+  examples, `Ctrl+G`), import formats and model refresh; `docs/en|ru/sessions.md`,
+  `docs/en|ru/cli-rpc.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`.
+
+---
+
 ## 2026-12-29 — Контекстная справка F1/Alt+7, ASCII-лого ARES и фоновая проверка обновлений при старте
 ## 2026-12-29 — F1/Alt+7 context help, ARES ASCII logo and background startup update check
 

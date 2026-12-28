@@ -129,6 +129,7 @@ JSONL-потоке), `--tools <list>`,
 [--project <имя>]... [--workspace-name <имя>]... [--task-source <s> --task-ref <r> [--task-title <t>]
 [--task-desc <d>]]`,
 `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
+`ares sessions import <path>` (ARES JSONL, Pi JSONL/каталог, OpenCode SQLite только чтение),
 `ares favorites add|remove|list [--json]`.
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]... [--line] [--theme dark|light|mono]
 [--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]`; веб: `ares web [--port <n>] [--host <h>]
@@ -286,6 +287,16 @@ JSONL сессии (поле `images`) для сессионных прогон�
   `detach --workspace <dir>`). `ares sessions detach <id>`
   принимает только `--workspace <dir>`..., `--project` и `--task` (без имён отвязываются все
   проекты / связь с задачей трекера).
+- `ares sessions import <path>`: импортирует одну сессию из экспорта ARES JSONL (те же правила, что у TUI
+  `/sessions import`) или внешние сессии из Pi (файл `.jsonl` или каталог сессий Pi) и OpenCode
+  (`opencode.db`, SQLite схемы v2/v1, открывается только на чтение — `mode=ro` + `query_only`; только
+  корневые сессии). Формат определяется по содержимому (магия SQLite → OpenCode; заголовок Pi
+  `type:"session"` с `version`/`cwd` → Pi; иначе ARES JSONL). Каждая импортированная сессия печатается как
+  `Импортирована сессия <id> — <заголовок> [<роль>] · сообщений: <n>`; роль — настроенная primary-роль
+  (`roles.Load`) либо подсказка `agent` OpenCode, если это существующая primary-capable роль ARES. Ошибки
+  (отсутствующий/неподдерживаемый файл, битая строка Pi, незнакомая схема БД, нет пути) печатаются в stderr
+  и дают exit 1 без создания сессии. Подробности и ограничения: [sessions.md](sessions.md), «Внешние
+  сессии».
 - Объекты сессий в `ares sessions list --json` и `show <id> --json` несут `projects` (все привязанные имена
   проектов) и `workspace_names` (привязанные именованные воркспейсы) наряду с legacy-зеркалом `project`
   (первое имя), `workspaces` (явные каталоги) и `effective_projects`/`effective_workspaces`; текстовый вывод

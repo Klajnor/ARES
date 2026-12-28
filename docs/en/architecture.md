@@ -294,6 +294,30 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   and returns to provider actions; the import path prefills an existing `<workspace|root>/opencode.json` or
   `~/.config/opencode/opencode.json`, shows a secret-free preview (`openSelect`, full line in `Label` with
   the provider/header name first) and applies synchronously, reopening the providers list.
+- Provider models refresh (`internal/app/provider_models_refresh.go`): `Runtime.FetchProviderModels(ctx,
+  providerID, baseURL)` loads `providers.Load`, finds the provider by ID (`EqualFold`), resolves its own key
+  via `ResolveRoleAPIKey` (`"probe"` role config) + `RegisterSecret`, calls `llm.FetchProviderModels`
+  (timeout `min(LLMTimeout, 30 s)`, `httpClient`) and keeps chat models only (`Type` not
+  `embedding`/`decision`, empty `Type` kept, empty IDs/duplicates removed, API order preserved; an empty
+  result is the localized `tui.providers.modelsRefreshEmpty` error; errors pass `Redact`+`MaskURLSecrets`).
+  `RefreshProviderModels` is a dry-run summary `ProviderModelsRefresh{ProviderID, Fetched, Added, Updated,
+  Missing}`: Added = API ids absent from `p.Models`, Updated = existing ids with a positive API
+  `ContextWindow`/`MaxOutput` differing from `Context`/`MaxTokens`, Missing = current ids absent from the API
+  (reported only, never deleted). `ApplyProviderModelsRefresh(providerID, fetched)` merges into
+  `models.json` via `providers.ExistingProviderFields` + `providers.BuildMergedModelsJSON`: existing models
+  keep raw fields (`desc`, `cost`, `thinkingLevelMap`, `noReasoningEffort`, `hidden`, unknown keys; preset
+  models are materialized with all their fields when no patch exists yet), only `context` (alternative
+  context keys removed) / `maxTokens` are updated, new models are appended with `id`, optional `desc`
+  (Name/Description/Family), `context`, `maxTokens`; other providers and missing models are untouched;
+  patch for a built-in preset contains only `models`, a non-preset fallback adds api/baseUrl/name/
+  defaultModel/needsKey; the write is atomic (`fsutil.WriteFileAtomic` 0600) with rollback on load error;
+  returns `(added, updated)`; a second identical Apply is a no-op. TUI: the first row "Refresh provider
+  models" in `openProviderModelsVisibility` starts `startProviderModelsRefresh` (goroutine with local copies
+  and a buffered `providerModelsRefreshCh`, `pollProviderModelsRefresh` in the main loop, deferred
+  `cancelProviderModelsRefresh`), then a confirm dialog with the summary; Yes applies in the main goroutine,
+  calls `refreshContextStats` (also invalidates `provRefKey`) and reopens the visibility screen with the
+  updated models; No/Esc/errors write nothing (errors are redacted) and reopen the screen. Tests:
+  `internal/app/provider_models_refresh_test.go`, `internal/interfaces/tui/providers_models_refresh_test.go`.
 - `internal/interfaces/tui/` — TUI with two modes sharing one runtime:
   - `parallel.go` — parallel sessions (background turns) in the fullscreen TUI: `sessionEvent{sid, ev}` and
     `sessionDone{sid, res}` route agent events and turn results by session id through the main-loop
@@ -1020,7 +1044,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `importSessionFile(rt, current, arg, lang)`: `resolveImportPath` (empty arg → `tui.import.usage`;
     absolute → `filepath.Clean`; relative → joined to `defaultImportDir`: the session's first effective
     workspace unless `Tctx.WorkspaceExplicit`, else runtime workspace, else `tui.import.noWorkspace`) →
-    `Storage.ImportSessionFromJSONL`, then returns the session to switch to only when its role equals
+    `sessionimport.ParseFile` (external Pi JSONL/directory and OpenCode SQLite v2/v1, read-only) →
+    `importExternalSessions` (`storage.ImportSessionData` per session; role = `rt.Primary` or the
+    `RoleHint` when `IsPrimaryRole`; one session switches with `tui.import.done`, several show
+    `tui.import.multiDone` with up to 5 ids/titles and do not switch) or, when the file is not external
+    (`ErrNotExternal`/missing), the ARES JSONL path `Storage.ImportSessionFromJSONL`, then returns the
+    session to switch to only when its role equals
     `rt.Primary` (`tui.import.done`), otherwise prints `tui.import.doneOtherRole` with the role and does
     not switch (`cmdImport` sets `a.current` when non-nil); `/session copy` (`cmdCopy`) → `requireSession`
     (`tui.copy.noSession`) → `GetMessages` → `lastAssistantMessage` (last `assistant` message with
@@ -2287,12 +2316,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `ForkSession(id, fromEntryID, title)` copies the active branch up to that entry into a new session
   (`ParentSessionID`/`TaskID` empty, title ` (fork)` suffix), `CloneSession` copies the whole active branch
   (` (clone)` suffix), source unchanged; both copy only labels of the copied entries),
-  `import.go`: `ImportSessionFromJSONL(path)` reads an ARES JSONL export — the first non-blank line must be
+  `import.go`: the shared `ImportSessionData(ImportHeader, []llm.Message)` holds the whole creation path
+  below (empty-role messages skipped; `ImportHeader` is the exported header struct); `ImportSessionFromJSONL(path)`
+  reads an ARES JSONL export — the first non-blank line must be
   a header with `type:"session"` (`id`, `title`, `role`, `project`, `projects`, `workspaces`,
   `workspace_names`, `created_at`; otherwise
   `storage.session.importHeader`; read errors `storage.session.importRead`), subsequent lines are parsed as
   `llm.Message`; broken lines and JSON lines with an empty/missing role (`null`, `{}`) are skipped, zero
-  messages allowed; `id` is preserved when `validID` and no file exists for it — the collision check
+  messages allowed, then it delegates to `ImportSessionData`; `id` is preserved when `validID` and no file exists for it — the collision check
   (`idTaken`) covers the session metadata plus orphan `<id>.jsonl`/`<id>.usage.jsonl` — otherwise a fresh
   `fsutil.RandomHex(16)` id; title trimmed (empty → `Новая сессия`) and cut to 200 runes; role trimmed,
   default `orchestrator`; `created_at` kept or now;
@@ -2439,6 +2470,28 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   workspace and absolute paths inside any root (same `.git`/`.env*`/data-dir/symlink/junction protections).
   Shared path helpers in `builtin/self.go` (`RealpathOfNearestExisting` — component-wise symlink/junction
   resolution, `IsOutside`, `IsInsideDir`) are also used by the TUI `/session export` guard.
+- `internal/sessionimport/` — external session import (`ParseFile`, `ParsePiFile`, `ParseOpenCodeDB`, types
+  `Format`/`Session`, sentinel `ErrNotExternal`): format detection by content (SQLite
+  magic or `.db`/`.sqlite` extension → OpenCode; directory with `opencode.db` → OpenCode, else recursive
+  `*.jsonl` up to depth 4 → Pi; Pi header `{"type":"session"}` with numeric `version` or `cwd` → Pi; else
+  `ErrNotExternal` so callers fall back to ARES JSONL). Pi v3/v2: header `version`/`id`/`timestamp`/`cwd`,
+  entries form a tree via `id`/`parentId` (leaf = last entry, branch walks `parentId` up, dead branches
+  skipped), v1 without ids is linear; `message` user/assistant/toolResult → `llm.Message`
+  (`user`/`assistant` with `ToolCalls` from `toolCall` blocks, arguments as compact JSON string, `thinking`
+  skipped; `toolResult` → role `tool` with `ToolCallID`/`Name`, `isError` → `Error: ` prefix),
+  `session_info.name` → title (fallback first user text ≤80 runes, else file name), absolute `cwd` →
+  workspace, header timestamp → `CreatedAt`; system/custom/model_change/compaction etc. skipped.
+  OpenCode: SQLite opened strictly read-only (`file:` DSN with `mode=ro`, `_pragma=query_only(1)`,
+  `_pragma=busy_timeout(3000)`; path segments percent-escaped); schema from `sqlite_master`: `session_v2` +
+  `session_message` → v2 (`session_part`, `session_message` ordered by `seq`), `session` + `message` +
+  `part` → v1 (best effort, optional columns via `PRAGMA table_info`); root sessions only (`parent_id`
+  empty, child/subagent sessions skipped); v2 `user` (`data.text`), assistant `text`/`tool` parts → one
+  assistant message + paired `tool` messages (input JSON string, state content/output, error status →
+  `Error: ...`), `reasoning`/`synthetic`/`system`/`idle`/`compaction`/`model-switched`/`agent-switched`
+  skipped; v1 `data.role`, text parts, tool parts with `callID`/`tool`/`state`; `title`/`directory`/
+  `time_created` (ms) → header and `agent` → `RoleHint`; unsupported schema → error. Tests:
+  `internal/sessionimport/sessionimport_test.go` (Pi tree/branching/v1/titles/detection errors, OpenCode
+  v2/v1 root filter/parts/order/skip list/read-only unchanged file, unsupported schema, directory detection).
 - `internal/skills/` — Pi-style skills: recursive `SKILL.md` discovery in `<settingsDir>/skills` (user) and
   `<workspace>/.ares/skills` + `<workspace>/.agents/skills` (project; project overrides user by name,
   case-insensitive); symlinks/junctions and `.git`/`node_modules` skipped; frontmatter `name`/`description`

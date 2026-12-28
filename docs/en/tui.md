@@ -22,7 +22,8 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   without `--` is parsed as a filter and invalid filter syntax is a filter parse error; `/sessions new`
   starts a new session — fullscreen asks confirmation with an active session, clears the transcript and
   starts a fresh active session, line mode creates and prints it; `/sessions import <path>` imports a
-  session from a JSONL export, bare `import` prints the usage), `/session
+  session from an ARES JSONL export or an external Pi JSONL / OpenCode SQLite session (see
+  [sessions.md](sessions.md), "External sessions"), bare `import` prints the usage), `/session
   [details|name|project|workspace|task|clone|fork|compact|export|copy]` (session details and management:
   without an argument in fullscreen — the management menu Details, Rename…, Projects…, Add
   workspace…, Remove workspace…, Link tracker task…, Clone, Fork…, Compact, Export, Copy last answer,
@@ -417,6 +418,10 @@ and tests keep the line-based mode.
   Ctrl+L redraw · Ctrl+C cancels the active turn, else clears non-empty input, else asks to confirm the
   exit · Ctrl+D exit (also from an open dialog). Alt+Enter is not used (on Windows it opens the fullscreen
   terminal).
+- **Configuring the external editor**: set `VISUAL` (checked first) or `EDITOR`, e.g. in PowerShell
+  `$env:VISUAL = "code --wait"` (current session only) or `setx VISUAL "notepad"` (persistent); in bash
+  `export VISUAL="code --wait"`. `Ctrl+G` in the fullscreen TUI opens the current message text in that
+  editor (see the key list above).
 - **Input while a turn runs (queue/steer)**: input is not blocked while the agent is working. In `queue`
   mode ("queue", the default) a submitted message is queued as a user message and starts automatically as
   the next turn after the current one finishes (also after cancel; messages that did not make it into the
@@ -773,7 +778,15 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     to List (a disconnected provider disappears from it) and then to the Providers submenu.
   - **Models** — lists ONLY connected providers; choosing one (`mp:<id>`) opens the model visibility screen
     (per-model toggle, "Hide all provider models" / "Show all provider models"; `hidden: true` in
-    `models.json` is shown as hidden by the file and is not toggled from the UI); when no provider is
+    `models.json` is shown as hidden by the file and is not toggled from the UI; the first row "Refresh
+    provider models" runs `Runtime.RefreshProviderModels` in the background — `GET <base>/models` with the
+    provider's own key bucket, chat models only (embedding/decision filtered out, duplicates removed); the
+    confirm dialog shows the summary "Found N models: new N, updated N, missing N" and applies only on
+    confirm via `Runtime.ApplyProviderModelsRefresh`: existing models keep their fields (`desc`, `cost`,
+    `thinkingLevelMap`, hidden, ...), only `context`/`maxTokens` are updated from the API, new models are
+    appended with id/desc/context/maxTokens, missing models and other providers are never deleted, the
+    write is atomic and validated (`providers.BuildMergedModelsJSON`); No/Esc writes nothing; errors are
+    shown redacted without the key); when no provider is
     connected the status `No connected providers yet — use Connect first` is shown and the Providers
     submenu reopens. Esc/Back returns to Models and then to the Providers submenu.
   - OpenCode Go (`opencode-go`): the probe first performs a free `GET <base>/inference/go/v1/usage` (with the
