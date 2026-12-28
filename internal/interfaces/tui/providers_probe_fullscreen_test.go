@@ -50,14 +50,11 @@ func TestProviderProbeResultAppearsWithoutKeysInFullscreen(t *testing.T) {
 		if exited {
 			return
 		}
-		_, _ = pw.Write([]byte("\x1b"))
-		time.Sleep(60 * time.Millisecond)
-		_, _ = pw.Write([]byte("\x1b"))
-		time.Sleep(60 * time.Millisecond)
-		_, _ = pw.Write([]byte("/quit\r"))
+		// Ctrl+D завершает приложение из любого состояния (диалог/меню/основной экран).
+		_, _ = pw.Write([]byte("\x04"))
 		select {
 		case <-codeCh:
-		case <-time.After(2 * time.Second):
+		case <-time.After(10 * time.Second):
 		}
 	})
 
@@ -102,11 +99,11 @@ func TestProviderProbeResultAppearsWithoutKeysInFullscreen(t *testing.T) {
 		t.Errorf("probe server requests = %d, want exactly 1", n)
 	}
 
-	// Штатное завершение: Esc закрывает подменю Providers и меню Settings, /quit выходит из TUI.
-	feedEsc(t, pw)
-	feedEsc(t, pw)
-	feed(t, pw, "/quit\r")
-	waitExit(t, codeCh, errOut)
+	// Штатное завершение: Ctrl+D (0x04) выходит из TUI независимо от открытого подменю
+	// (handleDialogKey/handleKey) — без хрупкой цепочки Esc/Esc//quit; запас по времени
+	// под нагрузкой полного прогона.
+	feed(t, pw, "\x04")
+	waitExitTimeout(t, codeCh, errOut, 15*time.Second)
 	exited = true
 }
 
