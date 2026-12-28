@@ -155,14 +155,17 @@ Default tool matrix:
   web UI via its `app.js` `retry` branch (localized `state.t.retry` label, `#attempt`, redacted message).
 - The agent system may auto-compact the session before a turn AND between steps of a long turn (through
   `PrepareRequest`, just before each LLM request; stored sessions only, not `--no-session`; at most 3
-  mid-turn compactions per run plus the pre-turn one; best effort — errors never fail the turn; mid-turn
-  is checked from the second request of a turn and re-fires only when the request estimate (messages
-  including the system prompt + tool schemas) has grown again above its post-compaction value and is still
-  over the threshold). Code-side, all roles: assistant turns and
-  delegated subagents alike; see `internal/agent/compaction.go`. The estimate includes the system prompt,
-  history, `RawContent` (Anthropic thinking blocks) and tool JSON schemas; `first_kept_id` is aligned to the
-  start of a tool batch so the kept history never begins with an orphan `role:"tool"` message. Not driven by
-  prompts.
+  mid-turn compaction attempts per run including failed summaries — a failing summary LLM never fails the
+  turn (best effort) but still spends one of the 3 attempts, so a broken summary model cannot fire on
+  every step; plus the pre-turn one; mid-turn is checked from the second request of a turn and re-fires
+  only when the request estimate (messages including the system prompt + tool schemas) has grown again
+  above its value right after the previous successful compaction and is still over the threshold).
+  Code-side, all roles: assistant turns and delegated subagents alike; see `internal/agent/compaction.go`.
+  The estimate includes the system prompt, history, `RawContent` (Anthropic thinking blocks) and tool JSON
+  schemas; `estimateTextTokens` is a stdlib heuristic: pure ASCII `(len+3)/4` (≈1 token per 4 runes, as
+  before), CJK/emoji ≈1 token/rune, other non-ASCII (Cyrillic etc.) ≈0.6 token/rune — text without any
+  non-ASCII bytes keeps the old result exactly; `first_kept_id` is aligned to the start of a tool batch so
+  the kept history never begins with an orphan `role:"tool"` message. Not driven by prompts.
 
 ### Configurable agents (`agents.json`) and legacy `roles.json`
 - Lookup: `ARES_AGENTS_FILE` (must exist; relative to the settings dir) → `<settings dir>/agents.json` →

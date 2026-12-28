@@ -594,6 +594,17 @@ kept), `TestCrossProcTurnLockBusyAndKilledProcessReleases` (helper holds turn lo
 (100 ms timeout → `storage.lockTimeout`), `TestReadSessionWithEntryOver32MiB` (33 MiB `AddMessage` entry +
 next message read back by `GetMessages`/`GetEntries`; old 32 MiB scanner failed with `ErrTooLong`),
 `TestForEachLine` (no trailing newline, empty lines, 5 MiB line, callback error stops reading);
+fast leaf appends (`internal/storage/fast_append_test.go`, `bench_test.go`): `TestFastAppendZeroFullReads`
+(2000-message session; 200 `AddMessage` + marker appends + cleared-leaf append make zero full
+`readEntriesLocked` scans per the package `fullEntriesReads` counter), `TestFastAppendEquivalence`
+(`ParentID`/`LeafID`/history projection through messages and all marker kinds), `TestFastAppendLeafInAndOutOfTailWindow`
+(leaf inside the 256 KiB tail → fast path; stale leaf outside → exact fallback), `TestFastAppendLeafIDEmptyOnEnvelopeFile`,
+`TestFastAppendLegacyFallback`, `TestFastAppendFallbackEdgeCases` (missing/empty jsonl, dangling `LeafID`,
+unknown `type`, empty id, malformed envelope), `TestFastAppendHugeLastLineFallsBack` (last line > window),
+`TestCrossProcAddMessageNoLostUpdates` (3 helper processes × 20 concurrent `AddMessage` on one session:
+all 60 entries, linear `ParentID` chain, unique ids, every raw JSONL line valid JSON); benchmark
+`BenchmarkAddMessageScaling` (`N=1000/10000/30000` seeded sessions, `-run=^$ -bench . -benchmem`, not run
+by plain `go test`);
 agent turn lock (`internal/agent/turnlock_test.go`): `TestRunTurnLockRejectsSecondRunSameSession` (while a
 blocking first `Run` is in flight, a second `AgentSystem`/`Store` on the same dataDir gets
 `storage.sessionBusy`, LLM is not called again, the activity mark stays; after completion the lock is

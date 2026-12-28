@@ -5,6 +5,92 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Быстрый листовой append в хранилище (без O(N²) перечитывания JSONL), лимит попыток межшаговой компакции и оценка токенов кириллицы/CJK
+## 2026-12-28 — Fast leaf append in storage (no O(N²) JSONL rereads), mid-turn compaction attempt cap and Cyrillic/CJK token estimate
+
+### Русский
+- **Хранилище (`internal/storage`)**: горячие листовые append (`AddMessage`, `AddBranchSummary`,
+  `AddModelChange`, `AddThinkingLevelChange`, `AddSessionInfo`, `ResetSessionModelOverrides`,
+  `SwitchSessionRole`) больше не читают `.jsonl` целиком: `ParentID` и множество занятых ID берутся из
+  меты сессии (`LeafID`/`LeafCleared`) и хвоста `.jsonl` не длиннее 256 КиБ (`appendTailWindow`,
+  `fastLeafParentLocked` / `appendLeafEntryFastLocked`), без полного `readEntriesLocked`; новый ID —
+  `newEntryID` по занятым ID хвоста. Любой нештатный случай (старый лист вне окна, legacy-строки,
+  неизвестный `type`, пустой id, битая/невалидная строка, последняя строка длиннее окна, отсутствие
+  полной строки в окне) уходит в точный fallback на прежний `readEntriesLocked` + `currentLeafID`, так что
+  семантика `ParentID` идентична. Валидация существующих ID и чтения ветки (`SetSessionLeaf`,
+  `SetEntryLabel`, `AddCompaction` с проверкой `first_kept_id`, fork/clone, `GetEntries`/
+  `GetBranchEntries`/`GetMessages`) по-прежнему читают весь JSONL. Формат `.jsonl`/`.json`, `Sync()`/
+  `fsync`, порядок локов `s.mu` → `storage.lock` и отсутствие побочных файлов не изменились.
+  Счётчик `fullEntriesReads` (atomic) позволяет тестам детерминированно проверять «ноль полных чтений»
+  на горячем пути. Локальный бенчмарк `BenchmarkAddMessageScaling` (Windows, AMD Ryzen 7 5800H, Go 1.27,
+  предзаполненная сессия из N сообщений): на N=30000 — с ~242 мс до ~25 мс на `AddMessage` (≈10×) и с
+  ~85 МБ до ~0,28 МБ аллокаций на запись; на N=10000 — ~100 мс → ~25 мс; на N=1000 — ~40 мс → ~31 мс
+  (остаток — фиксированная цена `Sync()` JSONL и атомарной записи меты). Тесты:
+  `fast_append_test.go` (ноль полных чтений, эквивалентность `ParentID`/истории, лист внутри/вне окна,
+  legacy, пустой/битый `LeafID`, неизвестный `type`, пустой id, битый envelope, сообщение > окна),
+  `TestCrossProcAddMessageNoLostUpdates` (3 процесса × 20 `AddMessage` в одну сессию через `storage.lock`:
+  все 60 записей, линейная цепочка `ParentID`, уникальные ID, каждая строка JSONL валидна),
+  `bench_test.go` (`BenchmarkAddMessageScaling`, обычным `go test` не запускается).
+- **Межшаговая авто-компакция (`internal/agent/system.go`)**: в `midTurnPrepare` добавлен счётчик попыток
+  `midTurnAttempts` — не больше 3 попыток межшагового сжатия за ход в сумме, включая неудачные сводки
+  (раньше лимит считал только успешные сжатия, и при сломанной модели сводки падающий summary-вызов
+  повторялся на каждом шаге). Ошибка сводки по-прежнему best-effort и не валит ход; условие повторного
+  сжатия по росту контекста (`used > lastCompactTokens`) и лимит успешных сжатий сохранены. Тест
+  `TestMidTurnAutoCompactionFailureAttemptsCapped`: ход из 12 шагов не падает, `StopMaxSteps`, ровно 3
+  summary-вызова, 0 compaction-записей, полная несжатая история и парные tool-результаты.
+- **Оценка токенов (`internal/agent/compaction.go`)**: `estimateTextTokens` — stdlib-эвристика без
+  внешних токенизаторов: для чистого ASCII результат ровно прежний `(len+3)/4` (проверка байтов
+  `>= 0x80`); для строк с non-ASCII — ASCII-часть по прежней формуле, CJK (Han/хирагана/катакана/
+  хангыль) и эмодзи ≈1 токен/символ, прочий non-ASCII (кириллица и т.п.) ≈0,6 токена/символ,
+  целочисленно в десятых долях токена, монотонно. Раньше кириллица занижалась в ~2.4 раза и компакция
+  срабатывала поздно. Тесты `token_estimate_test.go` (ASCII, кириллица, CJK/эмодзи, смешанный текст и
+  монотонность); существующие тесты `internal/agent` не изменялись и проходят.
+- **Документация**: `AGENTS.md` (горячий append, лимит попыток компакции, оценка токенов; размер
+  ≤ 32550 байт), `docs/en/architecture.md`, `docs/en|ru/sessions.md`, `docs/en/agent.md`,
+  `docs/en/testing.md`, `changelog.md`.
+
+### English
+- **Storage (`internal/storage`)**: hot leaf appends (`AddMessage`, `AddBranchSummary`, `AddModelChange`,
+  `AddThinkingLevelChange`, `AddSessionInfo`, `ResetSessionModelOverrides`, `SwitchSessionRole`) no longer
+  read the whole `.jsonl`: `ParentID` and the occupied-ID set come from session metadata (`LeafID`/
+  `LeafCleared`) and at most the last 256 KiB of `.jsonl` (`appendTailWindow`, `fastLeafParentLocked` /
+  `appendLeafEntryFastLocked`), with no full `readEntriesLocked`; the fresh ID is `newEntryID` over the
+  tail IDs. Any non-standard case (stale leaf outside the window, legacy lines, unknown `type`, empty id,
+  broken/invalid line, last line longer than the window, no complete line in the window) falls back to the
+  exact old `readEntriesLocked` + `currentLeafID`, so `ParentID` semantics are identical. Existing-ID
+  validation and branch reads (`SetSessionLeaf`, `SetEntryLabel`, `AddCompaction` `first_kept_id` check,
+  fork/clone, `GetEntries`/`GetBranchEntries`/`GetMessages`) still read the whole JSONL. `.jsonl`/`.json`
+  formats, `Sync()`/`fsync`, lock order `s.mu` → `storage.lock` and the absence of sidecar files are
+  unchanged. The atomic `fullEntriesReads` counter lets tests assert zero full reads on the hot path.
+  Local benchmark `BenchmarkAddMessageScaling` (Windows, AMD Ryzen 7 5800H, Go 1.27, session seeded with
+  N messages): at N=30000 ~242 ms → ~25 ms per `AddMessage` (≈10×) and ~85 MB → ~0.28 MB allocations per
+  call; at N=10000 ~100 ms → ~25 ms; at N=1000 ~40 ms → ~31 ms (the rest is the fixed cost of JSONL
+  `Sync()` and the atomic meta write). Tests: `fast_append_test.go` (zero full reads, identical
+  `ParentID`/history, leaf inside/outside the window, legacy, empty/broken `LeafID`, unknown `type`, empty
+  id, malformed envelope, message larger than the window), `TestCrossProcAddMessageNoLostUpdates` (3
+  processes × 20 `AddMessage` into one session via `storage.lock`: all 60 entries, linear `ParentID`
+  chain, unique IDs, every JSONL line valid), `bench_test.go` (`BenchmarkAddMessageScaling`, not run by
+  plain `go test`).
+- **Mid-turn auto-compaction (`internal/agent/system.go`)**: `midTurnPrepare` gains an attempt counter
+  `midTurnAttempts` — at most 3 mid-turn compaction attempts per run in total, including failed summaries
+  (previously only successful compactions counted, so a broken summary model retried the failing summary
+  call on every step). Summary errors stay best-effort and never fail the turn; the growth re-fire
+  condition (`used > lastCompactTokens`) and the successful-compaction cap are kept. Test
+  `TestMidTurnAutoCompactionFailureAttemptsCapped`: a 12-step turn succeeds (`StopMaxSteps`), exactly 3
+  summary calls, 0 compaction entries, full uncompacted history with paired tool results.
+- **Token estimate (`internal/agent/compaction.go`)**: `estimateTextTokens` is a stdlib heuristic with no
+  external tokenizer: for pure ASCII the result is exactly the old `(len+3)/4` (checks bytes `>= 0x80`);
+  for strings with non-ASCII — the ASCII part by the old formula, CJK (Han/hiragana/katakana/Hangul) and
+  emoji ≈1 token/rune, other non-ASCII (Cyrillic etc.) ≈0.6 token/rune, integer arithmetic in tenths of a
+  token, monotonic. Cyrillic used to be underestimated ~2.4× so compaction fired too late. Tests in
+  `token_estimate_test.go` (ASCII, Cyrillic, CJK/emoji, mixed text and monotonicity); existing
+  `internal/agent` tests are unchanged and pass.
+- **Docs**: `AGENTS.md` (hot append, compaction attempt cap, token estimate; size ≤ 32550 bytes),
+  `docs/en/architecture.md`, `docs/en|ru/sessions.md`, `docs/en/agent.md`, `docs/en/testing.md`,
+  `changelog.md`.
+
+---
+
 ## 2026-12-28 — Снимки настроек в RPC/TUI, `Retry-After` и джиттер ретраев, компакция с тулами и между шагами, отмена поиска и `ares run -`
 ## 2026-12-28 — Settings snapshots in RPC/TUI, `Retry-After` and retry jitter, tool-aware and mid-turn compaction, search cancellation and `ares run -`
 
