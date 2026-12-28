@@ -25,6 +25,7 @@ import (
 	"ares/internal/prompttpl"
 	"ares/internal/providers"
 	"ares/internal/security"
+	"ares/internal/sessionimport"
 	"ares/internal/settings"
 	"ares/internal/storage"
 	"ares/internal/term"
@@ -143,6 +144,10 @@ type fsApp struct {
 	// connectProbe — активная проба потока Connect (Providers → Connect): при успехе
 	// сохраняет ключ/настройки, при ошибке не пишет ничего; nil — обычная проба.
 	connectProbe *connectProbeRequest
+	// Фоновое обновление каталога моделей провайдера (Providers → Models → Refresh):
+	// канал с буфером 1; поля трогает только главная горутина.
+	providerModelsRefreshCh     chan providerModelsRefreshOutcome
+	providerModelsRefreshCancel context.CancelFunc
 
 	current   *storage.Session
 	autoTitle bool // сессия создана автоматически и ещё не названа (первое сообщение задаст имя)
@@ -276,6 +281,7 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	// LIFO: при любом выходе сначала отменяем фоновый trial.Accept и ждём отката merge.
 	defer a.shutdownTrialAccept()
 	defer a.cancelProviderProbe()
+	defer a.cancelProviderModelsRefresh()
 
 	a.dec = term.NewDecoder(t.In())
 	a.requestKey()
@@ -346,12 +352,13 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 			// другого процесса (опрос не чаще activityPollInterval) или завершиться
 			// фоновая проба провайдера (providerProbeCh != nil): перерисовываем
 			// только при реальном изменении/активной пробе.
-			if !a.pollSize() && !activityChanged && !a.trialBusy && a.providerProbeCh == nil {
+			if !a.pollSize() && !activityChanged && !a.trialBusy && a.providerProbeCh == nil && a.providerModelsRefreshCh == nil {
 				continue
 			}
 		}
 		a.pollTrialAccept()
 		a.pollProviderProbe()
+		a.pollProviderModelsRefresh()
 		a.drain()
 		if a.quit {
 			break
@@ -3086,13 +3093,20 @@ func resolveImportPath(store *storage.Store, s *storage.Session, workspace strin
 	return filepath.Join(dir, arg), nil
 }
 
-// importSessionFile импортирует сессию из JSONL; возвращает импортированную
-// сессию (только для основной роли — для переключения) и текст статуса.
+// importSessionFile импортирует сессию из ARES JSONL или внешнего формата (Pi JSONL,
+// каталог Pi-сессий, OpenCode SQLite только чтение); возвращает импортированную
+// сессию (только для основной роли и ровно одну — для переключения) и текст статуса.
 func importSessionFile(rt *app.Runtime, current *storage.Session, arg, lang string) (*storage.Session, string, error) {
 	path, err := resolveImportPath(rt.Storage, current, rt.Workspace, rt.Tctx.WorkspaceExplicit, arg, lang)
 	if err != nil {
 		return nil, "", err
 	}
+	if _, sessions, perr := sessionimport.ParseFile(path); perr == nil {
+		return importExternalSessions(rt, sessions, lang)
+	} else if !errors.Is(perr, sessionimport.ErrNotExternal) && !errors.Is(perr, fs.ErrNotExist) {
+		return nil, "", perr
+	}
+	// ARES JSONL (прежний путь) — и для отсутствующего файла, чтобы сохранить текст ошибки чтения.
 	imported, err := rt.Storage.ImportSessionFromJSONL(path)
 	if err != nil {
 		return nil, "", err
@@ -3105,7 +3119,55 @@ func importSessionFile(rt *app.Runtime, current *storage.Session, arg, lang stri
 	return nil, i18n.T(lang, "tui.import.doneOtherRole", title, importedID, cleanSingleLine(imported.Role)), nil
 }
 
-// cmdImport импортирует сессию из JSONL-файла; основная роль становится текущей.
+// importExternalSessions записывает разобранные внешние сессии через
+// storage.ImportSessionData: роль — primary-роль ARES (default из Runtime.Primary или
+// подсказка RoleHint, если это существующая primary-роль). Одна сессия → переключаемся;
+// несколько → статус со списком без переключения.
+func importExternalSessions(rt *app.Runtime, sessions []sessionimport.Session, lang string) (*storage.Session, string, error) {
+	if len(sessions) == 0 {
+		return nil, "", errors.New(i18n.T(lang, "tui.import.empty"))
+	}
+	rs := rt.SnapshotSettings()
+	defaultRole := strings.TrimSpace(rs.Primary)
+	if defaultRole == "" {
+		defaultRole = "orchestrator_smart"
+	}
+	imported := make([]*storage.Session, 0, len(sessions))
+	for _, sess := range sessions {
+		role := defaultRole
+		if hint := strings.TrimSpace(sess.RoleHint); hint != "" && rs.Roles != nil && rs.Roles.IsPrimaryRole(hint) {
+			role = hint
+		}
+		header := storage.ImportHeader{Title: sess.Title, Role: role, Workspaces: sess.Workspaces}
+		if !sess.CreatedAt.IsZero() {
+			header.CreatedAt = sess.CreatedAt.UTC().Format(time.RFC3339Nano)
+		}
+		got, err := rt.Storage.ImportSessionData(header, sess.Messages)
+		if err != nil {
+			return nil, "", err
+		}
+		imported = append(imported, got)
+	}
+	if len(imported) == 1 {
+		got := imported[0]
+		title := cleanSingleLine(got.Title)
+		importedID := cleanSingleLine(got.ID)
+		if rs.Roles == nil || rs.Roles.IsPrimaryRole(got.Role) {
+			return got, i18n.T(lang, "tui.import.done", title, importedID), nil
+		}
+		return nil, i18n.T(lang, "tui.import.doneOtherRole", title, importedID, cleanSingleLine(got.Role)), nil
+	}
+	lines := []string{i18n.T(lang, "tui.import.multiDone", len(imported))}
+	for i, got := range imported {
+		if i >= 5 {
+			break
+		}
+		lines = append(lines, "  "+cleanSingleLine(got.ID)+" — "+cleanSingleLine(got.Title))
+	}
+	return nil, strings.Join(lines, "\n"), nil
+}
+
+// cmdImport импортирует сессию из JSONL-файла (ARES, Pi) или OpenCode DB; основная роль становится текущей.
 func (a *fsApp) cmdImport(arg string) {
 	imported, text, err := importSessionFile(a.rt, a.current, arg, a.lang)
 	if err != nil {

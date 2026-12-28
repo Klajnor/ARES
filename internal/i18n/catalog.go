@@ -72,6 +72,7 @@ Usage:
                                          project registry (source folders for tasks; $ARES_DATA_DIR/projects.json)
   ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json]
   ares sessions show <id> [--json] | attach <id> ... | detach <id> ...
+  ares sessions import <path>            import an ARES JSONL export or a Pi/OpenCode session
                                          session links and search: workspaces, project, tracker task
   ares favorites add <dir> | remove <dir> | list [--json]
                                          favorite directories for quick workspace attachment
@@ -230,7 +231,9 @@ All runs use isolated temporary storage/workspaces; user sessions and data are n
 		"projects.empty":                     "No projects registered.",
 		"projects.archivedTag":               "%s (archived)",
 		"projects.usage":                     "usage: ares projects add <name> --path <dir> [--path <dir>...] [--description <text>] | list [--json] | show <name> | remove <name>",
-		"sessions.usage":                     "usage: ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json] | show <id> [--json] | attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>]... [--workspace-name <name>]... [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]] | detach <id> [--workspace <dir>]... [--project] [--task]",
+		"sessions.usage":                     "usage: ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json] | show <id> [--json] | attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <name>]... [--workspace-name <name>]... [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]] | detach <id> [--workspace <dir>]... [--project] [--task] | import <path>",
+		"sessions.imported":                  "Imported session %s — %s [%s] · messages: %d",
+		"sessions.importEmpty":               "No sessions found to import.",
 		"sessions.empty":                     "No sessions found.",
 		"sessions.none":                      "—",
 		"sessions.line":                      "- %s — %s [%s] · project: %s · task: %s · workspaces: %d",
@@ -928,6 +931,15 @@ All runs use isolated temporary storage/workspaces; user sessions and data are n
 		"tui.providers.modelHidden":            "Hidden",
 		"tui.providers.modelHiddenInFile":      "Hidden (models.json hidden)",
 		"tui.providers.modelHiddenFileNote":    "This model is hidden by hidden: true in models.json — edit the file to show it",
+		"tui.providers.modelsRefresh":          "Refresh provider models",
+		"tui.providers.modelsRefreshDesc":      "fetch the current model list from the provider and update models.json",
+		"tui.providers.modelsRefreshing":       "Refreshing models of %s…",
+		"tui.providers.modelsRefreshTitle":     "Refresh provider models: %s",
+		"tui.providers.modelsRefreshEmpty":     "The provider returned no chat models",
+		"tui.providers.modelsRefreshSummary":   "Found %d models: new %d, updated %d, missing %d. Models missing from the API are kept. Apply to models.json?",
+		"tui.providers.modelsRefreshed":        "Provider models updated: %d added, %d updated",
+		"tui.providers.modelsRefreshFailed":    "Failed to refresh models of %s: %s",
+		"tui.providers.modelsRefreshFail":      "Model refresh failed: %s",
 		"tui.agent.hiddenModels":               "Show hidden models (%d)",
 		"tui.agent.hideHiddenModels":           "Hide hidden models",
 		"tui.agent.hiddenTag":                  "(hidden)",
@@ -1101,6 +1113,8 @@ All runs use isolated temporary storage/workspaces; user sessions and data are n
 		"tui.import.noWorkspace":               "no workspace to resolve the import path",
 		"tui.import.done":                      "Imported session: %s (%s)",
 		"tui.import.doneOtherRole":             "Imported session: %s (%s) — role %s (not switched)",
+		"tui.import.multiDone":                 "Imported %d sessions",
+		"tui.import.empty":                     "No sessions found to import",
 		"tui.copy.noSession":                   "No active session",
 		"tui.copy.empty":                       "no assistant message to copy",
 		"tui.copy.done":                        "Copied to clipboard",
@@ -1464,6 +1478,7 @@ Examples:
                                          реестр проектов (папки с исходниками для задач; $ARES_DATA_DIR/projects.json)
   ares sessions list [--workspace <dir>] [--project <имя>] [--task <запрос>] [--json]
   ares sessions show <id> [--json] | attach <id> ... | detach <id> ...
+  ares sessions import <path>            импорт ARES JSONL, сессии Pi или OpenCode
                                          ссылки и поиск сессий: workspaces, проект, задача-трекер
   ares favorites add <dir> | remove <dir> | list [--json]
                                          избранные каталоги для быстрой привязки workspace
@@ -1623,7 +1638,9 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"projects.empty":                     "Проекты не зарегистрированы.",
 		"projects.archivedTag":               "%s (в архиве)",
 		"projects.usage":                     "использование: ares projects add <имя> --path <dir> [--path <dir>...] [--description <текст>] | list [--json] | show <имя> | remove <имя>",
-		"sessions.usage":                     "использование: ares sessions list [--workspace <dir>] [--project <имя>] [--task <запрос>] [--json] | show <id> [--json] | attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <имя>]... [--workspace-name <имя>]... [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]] | detach <id> [--workspace <dir>]... [--project] [--task]",
+		"sessions.usage":                     "использование: ares sessions list [--workspace <dir>] [--project <имя>] [--task <запрос>] [--json] | show <id> [--json] | attach <id> [--workspace <dir>]... [--favorite <dir>]... [--project <имя>]... [--workspace-name <имя>]... [--task-source <s> --task-ref <r> [--task-title <t>] [--task-desc <d>]] | detach <id> [--workspace <dir>]... [--project] [--task] | import <путь>",
+		"sessions.imported":                  "Импортирована сессия %s — %s [%s] · сообщений: %d",
+		"sessions.importEmpty":               "Не найдено сессий для импорта.",
 		"sessions.empty":                     "Сессии не найдены.",
 		"sessions.none":                      "—",
 		"sessions.line":                      "- %s — %s [%s] · проект: %s · задача: %s · workspaces: %d",
@@ -2321,6 +2338,15 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"tui.providers.modelHidden":            "Скрыта",
 		"tui.providers.modelHiddenInFile":      "Скрыта (hidden в models.json)",
 		"tui.providers.modelHiddenFileNote":    "Модель скрыта полем hidden: true в models.json — измените файл, чтобы показать её",
+		"tui.providers.modelsRefresh":          "Обновить модели провайдера",
+		"tui.providers.modelsRefreshDesc":      "запросить актуальный список моделей у провайдера и обновить models.json",
+		"tui.providers.modelsRefreshing":       "Обновление моделей провайдера %s…",
+		"tui.providers.modelsRefreshTitle":     "Обновление моделей провайдера: %s",
+		"tui.providers.modelsRefreshEmpty":     "Провайдер не вернул ни одной chat-модели",
+		"tui.providers.modelsRefreshSummary":   "Найдено моделей: %d (новых %d, обновлено %d, отсутствуют %d). Отсутствующие в API модели сохраняются. Применить и обновить models.json?",
+		"tui.providers.modelsRefreshed":        "Модели провайдера обновлены: добавлено %d, обновлено %d",
+		"tui.providers.modelsRefreshFailed":    "Не удалось обновить модели провайдера %s: %s",
+		"tui.providers.modelsRefreshFail":      "Ошибка обновления моделей: %s",
 		"tui.agent.hiddenModels":               "Показать скрытые модели (%d)",
 		"tui.agent.hideHiddenModels":           "Скрыть скрытые модели",
 		"tui.agent.hiddenTag":                  "(скрыта)",
@@ -2494,6 +2520,8 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"tui.import.noWorkspace":               "нет workspace для вычисления пути импорта",
 		"tui.import.done":                      "Сессия импортирована: %s (%s)",
 		"tui.import.doneOtherRole":             "Сессия импортирована: %s (%s) — роль %s (не переключено)",
+		"tui.import.multiDone":                 "Импортировано сессий: %d",
+		"tui.import.empty":                     "Не найдено сессий для импорта",
 		"tui.copy.noSession":                   "Нет активной сессии",
 		"tui.copy.empty":                       "нет ответа ассистента для копирования",
 		"tui.copy.done":                        "Скопировано в буфер обмена",
