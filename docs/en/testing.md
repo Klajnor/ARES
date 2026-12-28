@@ -35,8 +35,10 @@ Test speed and environment isolation:
   tests for cost formatting (`fsutil.FormatCostUSD`, TUI, CLI), `ares roles` unlimited steps,
   `internal/term` extended mouse buttons (`b&128`), and terminal OSC 0 title / OSC 9;4 progress / bell
   (`terminal_osc_test.go`).
-- CI (`.github/workflows/ci.yml`): `test-ubuntu` runs Build, Vet, `Gofmt` (`gofmt -l .` — `.git` and other
-  dot-dirs are skipped by gofmt) and Test; `test-windows` runs Build, Vet, Test; both with `CGO_ENABLED=0`.
+- CI (`.github/workflows/ci.yml`): `test-ubuntu` runs Build, Vet, `Gofmt` (`gofmt -l .` recursively checks
+  every `.go` file in the checkout working tree; gofmt does not skip dot-directories, but `.git` is absent
+  from a checkout, so all tracked `.go` files are checked and empty output means clean formatting) and
+  Test; `test-windows` runs Build, Vet, Test; both with `CGO_ENABLED=0`.
   `test-race` on `ubuntu-latest` builds with `CGO_ENABLED=0` and runs `go test -race -count=1 ./...` with
   `CGO_ENABLED=1` (race needs cgo; still no `-race` locally on Windows). `.gitattributes` pins
   `*.go text eol=lf`, so gofmt on Linux sees LF blobs (a CRLF Windows working tree makes local `gofmt -l .`
@@ -57,6 +59,15 @@ Test speed and environment isolation:
   `TestVerboseToolResultSanitizesANSI`, `TestVerboseToolResultLimitInVerboseMode`,
   `TestLoadSessionTranscriptFullToolTextAndVerbose`, `TestRunWithSignalCancel`,
   `TestRunTurnWithSignalsNormalTurn`); `internal/roles` (`TestNewEditAndSearchToolsInRoleMatrix`).
+- Race-detector regressions (found by CI `test-race`): `internal/agent/ctxsync_test.go`
+  `TestConcurrentRunUpgradeRootDirSnapshot` (parallel `Run` on different sessions + direct
+  `upgradeRootDir()`/cache/snapshot reads on one `AgentSystem` with non-repo `RootDir` and a stubbed
+  `resolveRootDir`, implicit and explicit workspace branches; no `t.Parallel`) covers the
+  `upgradeRootDir`/`s.Ctx` race; `internal/interfaces/web/settings_concurrent_test.go`
+  `TestSettingsEnvConcurrentReadsWrites` (8 goroutines × 25 iterations of parallel HTTP `GET /api/settings`,
+  `/api/knowledge`, `GET`/`POST /api/sessions` and `POST /api/settings` changing `ARES_MODEL`/
+  `ARES_REASONING_EFFORT`; no `t.Parallel`) covers reading the `rt.Env` map in `settingsResponse` vs
+  `PersistSettings` writing it. Existing `TestSettingsGetConcurrentWithPost` stays unchanged.
 
 `*_test.go` with `testing`, no network (httptest/temp dirs; local git/go; the `internal/tools/builtin` helper
 `newGoRepo` creates a test repo whose `.gitignore` ignores `example`): settings DB (`internal/settings`:

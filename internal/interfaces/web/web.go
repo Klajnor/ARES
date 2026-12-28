@@ -25,6 +25,7 @@ import (
 	"ares/internal/knowledge"
 	"ares/internal/llm"
 	"ares/internal/providers"
+	"ares/internal/roles"
 	"ares/internal/security"
 	"ares/internal/settings"
 	"ares/internal/storage"
@@ -52,11 +53,12 @@ type Server struct {
 	mu        sync.Mutex
 	turnLocks map[string]*sessionTurn
 	// settingsMu сериализует запись настроек (PersistSettings + записи в сессию) и защищает
-	// activeTurns и снимок изменяемых полей рантайма (rt.Config/rt.Roles/rt.Primary/rt.Workspace).
-	// Инвариант: запись настроек и активные ходы взаимоисключающие — при activeTurns > 0
-	// POST /api/settings отвечает 409 busy; код вне хода читает rt.* только через
-	// settingsSnapshot() (короткий снимок под settingsMu, лок не держится во время storage/FS-работы),
-	// а код хода — после beginTurn() (до endTurn() писатель не может стартовать).
+	// activeTurns и снимок изменяемых полей рантайма (rt.Config/rt.Roles/rt.Primary/rt.Workspace
+	// и копию карты rt.Env). Инвариант: запись настроек и активные ходы взаимоисключающие — при
+	// activeTurns > 0 POST /api/settings отвечает 409 busy; код вне хода читает rt.* только через
+	// settingsSnapshot() (короткий снимок под settingsMu: Config/Roles/Primary/Workspace и новая
+	// map-копия Env; сам лок не держится во время storage/FS-работы), а код хода — после
+	// beginTurn() (до endTurn() писатель не может стартовать).
 	// GET /api/settings берёт только краткий снимок (разрешён во время хода, ложного 409 нет).
 	settingsMu  sync.Mutex
 	activeTurns int
@@ -553,6 +555,12 @@ type runtimeSnapshot struct {
 	roleProvider string
 	roleBaseURL  string
 	roleModel    string
+	// env — копия карты rt.Env (новая map), снятая под settingsMu: PersistSettings
+	// мутирует r.Env под тем же локом, поэтому снимок читается уже без гонок.
+	env map[string]string
+	// roles — указатель на сменяемый rt.Roles; снят под settingsMu (PersistSettings
+	// заменяет указатель целиком, старый объект не мутируется).
+	roles *roles.Config
 }
 
 func (s *Server) settingsSnapshot() runtimeSnapshot {
@@ -570,6 +578,13 @@ func (s *Server) snapshotLocked() runtimeSnapshot {
 		roleProvider: s.rt.Config.Provider,
 		roleBaseURL:  s.rt.Config.BaseURL,
 		roleModel:    s.rt.Config.Model,
+		roles:        s.rt.Roles,
+	}
+	if s.rt.Env != nil {
+		snap.env = make(map[string]string, len(s.rt.Env))
+		for k, v := range s.rt.Env {
+			snap.env[k] = v
+		}
 	}
 	if s.rt.Roles != nil {
 		if pc := s.rt.Roles.PrimaryRole(); pc != nil {
@@ -626,7 +641,7 @@ func (s *Server) settingsResponse(snap runtimeSnapshot) map[string]any {
 		hasKey := p.APIKey != ""
 		if !hasKey {
 			for _, name := range p.KeyEnvList() {
-				v := s.rt.Env[name]
+				v := snap.env[name]
 				if strings.TrimSpace(v) == "" {
 					v = os.Getenv(name)
 				}
@@ -1052,8 +1067,11 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 		s.writeError(w, http.StatusNotFound, s.tr("web.error.sessionNotFound"))
 		return
 	}
-	primaryRole := s.settingsSnapshot().primary
-	if !s.rt.Roles.IsPrimaryRole(session.Role) {
+	snap := s.settingsSnapshot()
+	primaryRole := snap.primary
+	// snap.roles снят под settingsMu: PersistSettings заменяет rt.Roles указателем,
+	// поэтому проверка не гоняется с POST /api/settings.
+	if !snap.roles.IsPrimaryRole(session.Role) {
 		s.writeError(w, http.StatusBadRequest, s.tr("web.error.sessionRole", session.Role, primaryRole))
 		return
 	}

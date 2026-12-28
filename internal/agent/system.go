@@ -150,10 +150,22 @@ var resolveRootDir = func(env map[string]string) string {
 	return config.ResolveRootDir(env)
 }
 
+// toolContextSnapshot возвращает согласованную копию ToolContext под s.mu:
+// upgradeRootDir может менять RootDir/WorkspaceDir параллельно с ходами других сессий.
+func (s *AgentSystem) toolContextSnapshot() tools.ToolContext {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Ctx
+}
+
 // upgradeRootDir переключает RootDir с не-repo каталога на репозиторий ARES,
 // если он появился (evolution_setup install sources), и сбрасывает ленивые
 // кэши промпта. Явный repo-root и не-repo → не-repo не меняются.
+// Весь доступ к s.Ctx и кэшам — под одним s.mu (IsRepoDir/resolveRootDir — локальные
+// FS-проверки и s.mu не берут); параллельные Run видят согласованный снимок.
 func (s *AgentSystem) upgradeRootDir() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if config.IsRepoDir(s.Ctx.RootDir) {
 		return
 	}
@@ -162,7 +174,6 @@ func (s *AgentSystem) upgradeRootDir() {
 		return
 	}
 	old := s.Ctx.RootDir
-	s.mu.Lock()
 	s.Ctx.RootDir = root
 	if s.Ctx.WorkspaceDir == "" && old != "" {
 		// Неявный workspace по умолчанию (cwd) не должен переезжать в каталог исходников.
@@ -170,7 +181,6 @@ func (s *AgentSystem) upgradeRootDir() {
 	}
 	s.repoDone, s.repoInfo = false, ""
 	s.evolveDone, s.evolveLine = false, ""
-	s.mu.Unlock()
 }
 
 // evolutionPromptLine — строка о готовности к пересборке (исходники ARES в ~/.ares/src и Go SDK
@@ -295,12 +305,15 @@ func (s *AgentSystem) taskPromptInfo(sessionID string) string {
 // skillsPromptLine — строка о доступных навыках (skills) для runtime-блока промпта.
 // Поиск выполняется на каждый запуск (навыки зависят от workspace).
 func (s *AgentSystem) skillsPromptLine(workspace string) string {
+	s.mu.Lock()
 	settingsDir := strings.TrimSpace(s.Ctx.SettingsDir)
+	rootDir := s.Ctx.RootDir
+	s.mu.Unlock()
 	if settingsDir == "" {
 		settingsDir = strings.TrimSpace(s.Config.SettingsDir)
 	}
 	if settingsDir == "" {
-		settingsDir = s.Ctx.RootDir
+		settingsDir = rootDir
 	}
 	found := skills.Discover(settingsDir, workspace)
 	if len(found) == 0 {
@@ -646,7 +659,7 @@ func dedupeWorkspaces(list []string) []string {
 // effectiveWorkspaces определяет рабочие корни хода: RunOptions.WorkspaceDirs (список родителя при
 // делегировании) → иначе EffectiveWorkspaces сессии, причём явный workspace (--workspace/ARES_WORKSPACE)
 // ставится первым и хранилище дополняет его → fallback (WorkspaceDir/RootDir).
-func (s *AgentSystem) effectiveWorkspaces(optsDirs []string, sessionID, fallback string) []string {
+func (s *AgentSystem) effectiveWorkspaces(optsDirs []string, sessionID, fallback string, workspaceExplicit bool) []string {
 	if list := dedupeWorkspaces(optsDirs); len(list) > 0 {
 		return list
 	}
@@ -658,7 +671,7 @@ func (s *AgentSystem) effectiveWorkspaces(optsDirs []string, sessionID, fallback
 	}
 	var list []string
 	switch {
-	case s.Ctx.WorkspaceExplicit:
+	case workspaceExplicit:
 		list = dedupeWorkspaces(append([]string{fallback}, stored...))
 	case len(stored) > 0:
 		list = stored
@@ -883,11 +896,14 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		}
 	}
 
-	fallbackWorkspace := s.Ctx.WorkspaceDir
+	// Один согласованный снимок ToolContext на весь ход: upgradeRootDir() следующего
+	// параллельного Run не меняет RootDir/WorkspaceDir под руками текущего хода.
+	ctxSnap := s.toolContextSnapshot()
+	fallbackWorkspace := ctxSnap.WorkspaceDir
 	if strings.TrimSpace(fallbackWorkspace) == "" {
-		fallbackWorkspace = s.Ctx.RootDir
+		fallbackWorkspace = ctxSnap.RootDir
 	}
-	workspaces := s.effectiveWorkspaces(opts.WorkspaceDirs, session.ID, fallbackWorkspace)
+	workspaces := s.effectiveWorkspaces(opts.WorkspaceDirs, session.ID, fallbackWorkspace, ctxSnap.WorkspaceExplicit)
 	effectiveWorkspace := workspaces[0]
 
 	registry := tools.NewRegistry()
@@ -909,9 +925,9 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	extraPrompts := append([]string(nil), s.extraPrompts...)
 	extraPrompts = append(extraPrompts, contextFilePromptBlocks(workspaces, s.Config.Lang)...)
 	systemPrompt := roles.BuildSystemPrompt(s.Roles, string(role), roles.PromptOptions{
-		RootDir:      s.Ctx.RootDir,
+		RootDir:      ctxSnap.RootDir,
 		WorkspaceDir: effectiveWorkspace,
-		KnowledgeDir: s.Ctx.KnowledgeDir,
+		KnowledgeDir: ctxSnap.KnowledgeDir,
 		RepoInfo:     s.repoPromptLine(ctx),
 		TaskInfo:     s.taskPromptInfo(session.ID),
 		ExtraLines:   extraLines,
@@ -955,7 +971,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		}
 	}
 
-	runCtx := s.Ctx
+	runCtx := ctxSnap
 	runCtx.Role = string(role)
 	runCtx.SessionID = session.ID
 	runCtx.WorkspaceDir = effectiveWorkspace

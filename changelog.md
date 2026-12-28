@@ -45,6 +45,16 @@ Newest entries first. Every entry is bilingual RU + EN.
   `ubuntu-latest` (`CGO_ENABLED=1` для `go test -race -count=1 ./...`). Обновлены `AGENTS.md`, `docs/`
   (RU/EN), `readme.md`; добавлены тесты (`edit_test.go`, `search_test.go`, `buffer_test.go`,
   `partial_cancel_test.go`, `verbose_tools_test.go`, матрица ролей, пагинация `self_test.go`).
+- **Исправления по `-race`**: включённый в CI race detector нашёл и помог исправить две существующие
+  гонки. (1) `AgentSystem`: `upgradeRootDir` читал/писал `s.Ctx.RootDir`/`WorkspaceDir` не целиком под
+  `s.mu`, а параллельные `Run` читали `s.Ctx` без лока — теперь `upgradeRootDir` целиком под `s.mu`,
+  чтения `s.Ctx` в `skillsPromptLine`/`Run` идут под локом или через единый согласованный снимок
+  `toolContextSnapshot()` (кэши `repoDone`/`evolveDone`/`llms` — под `s.mu`); регрессия
+  `internal/agent/ctxsync_test.go`. (2) Web: `settingsResponse` читал карту `s.rt.Env` уже ПОСЛЕ
+  освобождения `settingsMu`, пока `PersistSettings` писал в неё — теперь снимок
+  `runtimeSnapshot` под `settingsMu` копирует `Env` (и захватывает указатель `Roles`), а
+  `settingsResponse`/проверка роли в `handleMessages` читают только снимок; регрессия
+  `internal/interfaces/web/settings_concurrent_test.go`.
 
 ### English
 - **New built-in tools (`internal/tools/builtin`, `internal/roles`, `internal/app`)**: `edit` (targeted
@@ -82,6 +92,16 @@ Newest entries first. Every entry is bilingual RU + EN.
   `ubuntu-latest` (`CGO_ENABLED=1` for `go test -race -count=1 ./...`). Updated `AGENTS.md`, `docs/`
   (RU/EN) and `readme.md`; added tests (`edit_test.go`, `search_test.go`, `buffer_test.go`,
   `partial_cancel_test.go`, `verbose_tools_test.go`, role matrix, `self_test.go` paging).
+- **Race-detector fixes**: the CI race detector surfaced two pre-existing races, now fixed.
+  (1) `AgentSystem`: `upgradeRootDir` read/wrote `s.Ctx.RootDir`/`WorkspaceDir` outside one full `s.mu`
+  critical section while parallel `Run` calls read `s.Ctx` unlocked — `upgradeRootDir` now holds `s.mu`
+  for the whole body, `skillsPromptLine`/`Run` read `s.Ctx` under the lock or via one coherent
+  `toolContextSnapshot()` snapshot (caches `repoDone`/`evolveDone`/`llms` under `s.mu`); regression
+  `internal/agent/ctxsync_test.go`. (2) Web: `settingsResponse` read the `s.rt.Env` map after
+  `settingsMu` was released while `PersistSettings` wrote it — `runtimeSnapshot` now copies `Env` and
+  captures the `Roles` pointer under `settingsMu`, and `settingsResponse`/the `handleMessages` role
+  check read only the snapshot; regression
+  `internal/interfaces/web/settings_concurrent_test.go`.
 
 ---
 

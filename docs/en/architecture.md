@@ -14,7 +14,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `$env:Path = "C:\Program Files\Go\bin;$env:Path"`.
 - `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .`.
   `.gitattributes` pins `*.go text eol=lf`. CI (`.github/workflows/ci.yml`): `test-ubuntu` runs Build, Vet,
-  `Gofmt` (`gofmt -l .` must be empty, `.git`/dot-dirs skipped) and Test; `test-windows` runs Build, Vet, Test
+  `Gofmt` (`gofmt -l .` recursively checks every `.go` file in the checkout working tree — `gofmt` does not
+  skip dot-directories, but `.git` is not checked out there, so all tracked `.go` files are checked; empty
+  output means formatting is clean) and Test; `test-windows` runs Build, Vet, Test
   (both with `CGO_ENABLED=0`); `test-race` on `ubuntu-latest` builds with `CGO_ENABLED=0` and runs
   `go test -race -count=1 ./...` with `CGO_ENABLED=1` (`-race` needs cgo; not run locally on Windows).
   Single test: `go test ./internal/... -run TestName`.
@@ -1108,12 +1110,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`; `/api/settings` (`GET`/`POST`; other
   methods → 405 `Allow: GET, POST`): concurrency scheme — `Server.settingsMu` (mutex) serializes writes and
   protects `activeTurns` plus short snapshots of mutable runtime fields
-  (`runtimeSnapshot{cfg, primary, workspace, roleProvider, roleBaseURL, roleModel}`, where `role*` are
-  resolved from `Roles.PrimaryRole()` with a `Config` fallback) via `settingsSnapshot()`/`snapshotLocked()`;
-  the lock is not held during storage/FS work. Outside a turn, `rt.*` is read only via `settingsSnapshot()`:
-  `GET /api/settings` and the `POST` response (`settingsResponse(snap)`), `/api/knowledge[/:id]`
-  (`cfg.KnowledgeDir`), `createSession` (`snap.primary`/`snap.workspace`) and the `handleMessages` role check
-  (`snap.primary`). `handleMessages` calls `beginTurn()`/`defer endTurn()` right after
+  (`runtimeSnapshot{cfg, primary, workspace, roleProvider, roleBaseURL, roleModel, env, roles}`, where
+  `role*` are resolved from `Roles.PrimaryRole()` with a `Config` fallback, `env` is a fresh copy of
+  `rt.Env` made under `settingsMu` — `PersistSettings` mutates `r.Env` in place under the same lock, and
+  `roles` is the current `rt.Roles` pointer captured under `settingsMu` since `PersistSettings` replaces
+  the pointer wholesale) via `settingsSnapshot()`/`snapshotLocked()`; the lock is not held during storage/FS
+  work. Outside a turn, `rt.*` is read only via `settingsSnapshot()`: `GET /api/settings` and the `POST`
+  response (`settingsResponse(snap)` reads `snap.env[name]` for provider key presence, never `rt.Env`),
+  `/api/knowledge[/:id]` (`cfg.KnowledgeDir`), `createSession` (`snap.primary`/`snap.workspace`) and the
+  `handleMessages` role check (`snap.roles.IsPrimaryRole`). `handleMessages` calls `beginTurn()`/`defer endTurn()` right after
   `acquireTurn(sessionID)` (a global active-turn counter; from then until return `PersistSettings` cannot
   start, so in-turn `rt.*` reads are safe); `GET` takes only a short snapshot (allowed during turns, no
   false 409); `POST` validates decode/fields/session first (400/413/404), then under `settingsMu` checks
@@ -1827,7 +1832,19 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   client, `llmForSession(role, sessionID)` = cached client when no override else `buildLLM` with the override
   — `Run` picks `runCfg`/client via `applySessionSettings` (before history loading and auto-compaction)
   and passes the overridden provider/model/reasoning effort into `RunAgent` (usage records and events
-  reflect the session override). Effective context window priority: `AgentSystemOptions.ContextWindowLookup`
+  reflect the session override). Synchronization across parallel `Run` calls (different sessions on one
+  `AgentSystem`): `s.mu` guards `s.Ctx` (mutated by `upgradeRootDir`), the lazy prompt caches
+  `repoDone`/`repoInfo`/`evolveDone`/`evolveLine` and the `s.llms` map. `upgradeRootDir` holds `s.mu` for
+  its whole body (`config.IsRepoDir`/`resolveRootDir` are local FS checks and never take `s.mu`);
+  `repoPromptLine`/`evolutionPromptLine` read `s.Ctx.RootDir` under `s.mu`; `skillsPromptLine` copies
+  `SettingsDir`/`RootDir` under `s.mu`; `Run` takes one coherent `ctxSnap := s.toolContextSnapshot()` after
+  `upgradeRootDir()` and uses it for the fallback workspace, `effectiveWorkspaces(...,
+  ctxSnap.WorkspaceExplicit)`, prompt `RootDir`/`KnowledgeDir` and `runCtx`, so a concurrent upgrade never
+  mutates the context mid-turn. `llmFor` reads/writes `s.llms` under `s.mu` (`buildLLM` is called under
+  it; `llmForSession` uses `llmFor` or `buildLLM` without map access); `s.llmFactory`/`s.Roles`/`s.Config`
+  pointers are immutable in `AgentSystem`. Regression stress test: `internal/agent/ctxsync_test.go`
+  (`TestConcurrentRunUpgradeRootDirSnapshot`, parallel `Run` + `upgradeRootDir` + caches with a stubbed
+  `resolveRootDir`; no `t.Parallel`). Effective context window priority: `AgentSystemOptions.ContextWindowLookup`
   (app wires `Runtime.contextWindowLookup` → `llm.DetectModelContextWindow` with a 2 s timeout) supplies the
   provider model window and overrides everything; else `AgentSystemOptions.ContextWindowFallback` (app wires
   `Runtime.contextWindowFallback`: explicit `ARES_CONTEXT_WINDOW`, else the model window from the catalog —
