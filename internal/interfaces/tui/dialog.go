@@ -897,8 +897,11 @@ func (d *infoDialog) Render(width int) []string {
 // ---------------- оверлей поверх кадра ----------------
 
 // overlayDialog рисует строки диалога поверх кадра: по центру по горизонтали и
-// вертикали, максимум ~85% высоты терминала (см. overlayMaxRows); за пределами
-// диалога кадр остаётся видимым.
+// вертикали, максимум ~85% высоты терминала (см. overlayMaxRows); строки вне
+// диалога остаются из кадра. Строки, занятые диалогом, непрозрачны на всю ширину
+// терминала (см. overlayFrameLine): фон под ними на кадр не влияет, поэтому при
+// неизменном диалоге они не меняются и дифференциальный рендер их не переотправляет
+// (даже если транскрипт/спиннер под диалогом обновляются).
 func overlayDialog(frame, lines []string, termW, termH int, th *Theme) []string {
 	if len(lines) == 0 {
 		return frame
@@ -931,62 +934,26 @@ func overlayDialog(frame, lines []string, termW, termH int, th *Theme) []string 
 		if row >= len(out) {
 			break
 		}
-		out[row] = overlayFrameLine(out[row], ln, x, reset)
+		out[row] = overlayFrameLine(ln, x, termW, reset)
 	}
 	return out
 }
 
-// cutAtoms ищет границу разреза строки на колонке x: индекс первого атома,
-// уходящего в остаток, и число пробелов, которыми добирается префикс.
-func cutAtoms(atoms []atom, x int) (idx, pad int) {
-	w := 0
-	for i, a := range atoms {
-		if a.kind == atomEsc {
-			continue
-		}
-		if w+a.width > x {
-			if w < x {
-				// Широкий символ не влез в префикс — исключаем его из префикса:
-				// пробелы добирают префикс ровно до колонки x (включать широкий
-				// атом и добавлять пробелы нельзя — префикс стал бы шире на 2).
-				return i, x - w
-			}
-			return i, 0
-		}
-		w += a.width
+// overlayFrameLine — непрозрачная строка диалога patch на всю ширину терминала
+// termW: пробелы до колонки x, patch, сброс стиля и пробелы до termW. Не зависит
+// от фоновой строки кадра — при неизменном диалоге строка кадра стабильна.
+func overlayFrameLine(patch string, x, termW int, reset string) string {
+	if termW < 0 {
+		termW = 0
 	}
-	if w < x {
-		return len(atoms), x - w
+	if x < 0 {
+		x = 0
 	}
-	return len(atoms), 0
-}
-
-// activeSGR возвращает активный SGR-префикс после первых n атомов.
-func activeSGR(atoms []atom, n int) string {
-	cur := ""
-	for i := 0; i < n && i < len(atoms); i++ {
-		if atoms[i].kind == atomEsc {
-			cur = applySGR(cur, atoms[i].text)
-		}
+	if x > termW {
+		x = termW
 	}
-	return cur
-}
-
-// overlayFrameLine вставляет строку диалога patch в строку кадра base начиная
-// с колонки x; стиль кадра до и после диалога сохраняется, ширина строки — та же.
-func overlayFrameLine(base, patch string, x int, reset string) string {
-	patchW := StringWidth(patch)
-	atoms := splitAtoms(base)
-	preIdx, pad := cutAtoms(atoms, x)
-	restIdx, _ := cutAtoms(atoms, x+patchW)
-	baseW := StringWidth(base)
 	var b strings.Builder
-	for i := 0; i < preIdx; i++ {
-		b.WriteString(atoms[i].text)
-	}
-	if pad > 0 {
-		b.WriteString(strings.Repeat(" ", pad))
-	}
+	b.WriteString(strings.Repeat(" ", x))
 	if reset != "" {
 		b.WriteString(reset)
 	}
@@ -994,31 +961,8 @@ func overlayFrameLine(base, patch string, x int, reset string) string {
 	if reset != "" {
 		b.WriteString(reset)
 	}
-	// Правая часть кадра: ровно столько колонок, сколько осталось у base.
-	// Широкий атом на границе разреза не влезает целиком — его колонки
-	// добираются пробелами, иначе строка кадра вылезет за ширину терминала.
-	budget := baseW - (x + patchW)
-	if budget < 0 {
-		budget = 0
-	}
-	if restIdx < len(atoms) {
-		if st := activeSGR(atoms, restIdx); st != "" {
-			b.WriteString(st)
-		}
-		w := 0
-		for i := restIdx; i < len(atoms); i++ {
-			a := atoms[i]
-			if a.kind != atomEsc {
-				if w+a.width > budget {
-					break
-				}
-				w += a.width
-			}
-			b.WriteString(a.text)
-		}
-		if w < budget {
-			b.WriteString(strings.Repeat(" ", budget-w))
-		}
+	if used := x + StringWidth(patch); used < termW {
+		b.WriteString(strings.Repeat(" ", termW-used))
 	}
 	return b.String()
 }

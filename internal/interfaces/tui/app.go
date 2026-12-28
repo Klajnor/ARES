@@ -893,7 +893,7 @@ func (a *fsApp) handleMouse(k term.Key) {
 }
 
 // handleMainMouse — мышь на основном экране: колесо прокручивает транскрипт
-// (по 3 строки), правая кнопка работает как Esc, левая — no-op; отпускание
+// (по 3 строки); правая и левая кнопки — no-op (ПКМ не отменяет), отпускание
 // кнопок игнорируется (drag не поддержан).
 func (a *fsApp) handleMainMouse(k term.Key) {
 	if k.MouseRelease {
@@ -904,20 +904,18 @@ func (a *fsApp) handleMainMouse(k term.Key) {
 		a.scrollBy(3)
 	case term.MouseWheelDown:
 		a.scrollBy(-3)
-	case term.MouseRight:
-		a.handleKey(term.Key{Kind: term.KeyEsc})
 	}
 }
 
 // handleDialogMouse — мышь в открытом диалоге. Клик вне прямоугольника диалога
-// игнорируется; ПКМ (press) в любом диалоге работает как Esc; остальное
-// отдаётся диалогу, если он поддерживает мышь.
+// игнорируется; ПКМ не отменяет диалог и диалогу не передаётся (no-op), как и
+// прочие кнопки, которые диалог не обрабатывает; остальное отдаётся диалогу,
+// если он поддерживает мышь.
 func (a *fsApp) handleDialogMouse(k term.Key) {
 	if k.MouseRelease {
 		return
 	}
 	if k.MouseButton == term.MouseRight {
-		a.handleDialogKey(term.Key{Kind: term.KeyEsc})
 		return
 	}
 	rect := a.dlgRect
