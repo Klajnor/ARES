@@ -25,7 +25,7 @@ func GoSDKTool() tools.Tool {
 	return tools.Tool{
 		Name:          "go_sdk",
 		ExecutionMode: "sequential",
-		Description:   `Manage the Go SDK used for ARES self-evolution. action "status": JSON {found, suitable, required, path, version, source, expected_dir, expected_sdk_dir, expected_binary}. action "install": download and configure the Go SDK from go.dev/dl with SHA256 verification and add it to the user PATH (optional "version", e.g. "1.27.5"; default — the version required by go.mod). IMPORTANT: get the user's explicit consent before calling "install" (the agent suggests it; the user agrees). Read-only roles (reviewer, plan) may only use "status".`,
+		Description:   `Manage the Go SDK used for ARES self-evolution. action "status": JSON {found, suitable, required, path, version, source, expected_dir, expected_sdk_dir, expected_binary}. action "install": download and configure the Go SDK from go.dev/dl with SHA256 verification and add it to the user PATH (optional "version", e.g. "1.27.5"; default — the version required by go.mod). IMPORTANT: get the user's explicit consent before calling "install" (the agent suggests it; the user agrees). Read-only roles (reviewer, plan, explore) may only use "status".`,
 		Parameters:    []byte(`{"type":"object","properties":{"action":{"type":"string","enum":["status","install"],"description":"status or install"},"version":{"type":"string","description":"Go version to install (optional, default latest stable or the version required by go.mod)"}},"required":["action"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			lang := i18n.Lang()

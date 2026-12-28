@@ -175,3 +175,67 @@ func TestRunUpgradeKeepsExplicitWorkspaceDirs(t *testing.T) {
 		t.Fatalf("явный workspace перетёрт: %q / %v, want %q", tctx.WorkspaceDir, tctx.WorkspaceDirs, wsDir)
 	}
 }
+
+// TestRunExplicitRootDirSkipsUpgrade: явный RunOptions.RootDir отключает upgradeRootDir
+// (s.Ctx не мутируется) и направляет инструменты (self_write) в указанный корень, а не
+// в репозиторий, который вернул бы resolveRootDir.
+func TestRunExplicitRootDirSkipsUpgrade(t *testing.T) {
+	fakeRepo := makeRepoDir(t)
+	scenario := t.TempDir()
+	stubResolveRootDir(t, fakeRepo)
+
+	// Контроль: без RunOptions.RootDir upgradeRootDir действительно переключил бы корень.
+	control, _, _ := newRootDirSystem(t, scenario)
+	if _, err := control.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{}); err != nil {
+		t.Fatalf("control Run: %v", err)
+	}
+	if control.Ctx.RootDir != fakeRepo {
+		t.Fatalf("контроль: RootDir = %q, want repo %q", control.Ctx.RootDir, fakeRepo)
+	}
+
+	settings := t.TempDir()
+	envMap := map[string]string{"AI_API_KEY": "sk-test", "ARES_DATA_DIR": "./data", "ARES_LANG": "en"}
+	cfg := config.LoadConfig(envMap, settings)
+	store := storage.New(cfg.DataDir)
+	log := &[]recordedCall{}
+	system, err := NewAgentSystem(AgentSystemOptions{
+		Config: &cfg,
+		Ctx: tools.ToolContext{
+			RootDir: scenario, WorkspaceDir: scenario, WorkspaceDirs: []string{scenario},
+			DataDir: cfg.DataDir, KnowledgeDir: cfg.KnowledgeDir,
+		},
+		Storage: store,
+		Tools:   allTools(),
+		Env:     envMap,
+		LLMFactory: scriptedFactory(map[RoleName][]fakeStep{
+			RoleWorker: {
+				{Calls: []fakeCall{{Name: "self_write", Args: map[string]any{"path": "fix.go", "content": "package scen\n"}}}},
+				{Text: "ok"},
+			},
+		}, log),
+	})
+	if err != nil {
+		t.Fatalf("NewAgentSystem: %v", err)
+	}
+	sess, err := store.CreateSession("explicit root", "worker", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := system.Run(context.Background(), RoleWorker, "write fix.go", RunOptions{
+		SessionID:     sess.ID,
+		WorkspaceDirs: []string{scenario},
+		RootDir:       scenario,
+	}); err != nil {
+		t.Fatalf("Run explicit RootDir: %v", err)
+	}
+	if system.Ctx.RootDir != scenario {
+		t.Fatalf("s.Ctx.RootDir изменён: %q, want %q", system.Ctx.RootDir, scenario)
+	}
+	data, rerr := os.ReadFile(filepath.Join(scenario, "fix.go"))
+	if rerr != nil || string(data) != "package scen\n" {
+		t.Fatalf("self_write в scenarioDir: data=%q err=%v", data, rerr)
+	}
+	if _, serr := os.Stat(filepath.Join(fakeRepo, "fix.go")); !os.IsNotExist(serr) {
+		t.Fatalf("self_write попал в fakeRepo: err=%v", serr)
+	}
+}

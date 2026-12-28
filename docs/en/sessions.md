@@ -306,8 +306,11 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
      until the revert completes (lock order: turn lock → `Storage` methods, same as a turn);
   3. trusts only the session's **current** roots: effective session workspaces (`Storage.EffectiveWorkspaces`
      + explicit/default workspace) and ARES `RootDir` — never `fm.Root` from `meta.json`; every path is
-     re-resolved inside a trusted root and re-checked against write guards (`IsWriteForbidden`:
-     `.git`/`.env*`/`node_modules`/`data`; actual `DataDir`/`KnowledgeDir` are refused too);
+     re-resolved inside a trusted root and re-checked against write guards (`IsWriteForbidden` and
+     `IsWorkspaceWriteForbidden`: only paths forbidden by the **union** of the allowed write sets of
+     `edit`/`self_write` and `workspace_write` are refused, so `data/`/`node_modules` dirs inside an allowed
+     workspace written by `workspace_write` revert consistently with it; `.git`, `.env*` and paths outside
+     trusted roots are always refused; actual `DataDir`/`KnowledgeDir` are refused too);
   4. reads and verifies **all** blobs (gzip, exact size and sha256; blob name must match
      `blob-<64hex>.gz`) and all paths **before** changing any file — a missing/corrupt blob or a path outside
      the trusted roots aborts the whole revert with an error and touches nothing;
