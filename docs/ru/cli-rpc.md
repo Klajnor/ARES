@@ -215,6 +215,13 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   Несовместим с `--session`, `--continue`, `--fork`, `--name`. Пустой/пробельный текст задачи (включая
   пустой `--task-file`) — ошибка `cli.error.taskRequired`. `--no-session` не создаёт задачу, поэтому
   `task_current`/проекты задачи в промпт не попадают.
+- **Ctrl+C / SIGTERM**: `ares run` выполняет ход под `signal.NotifyContext(context.Background(),
+  os.Interrupt, syscall.SIGTERM)`; прерывание/завершение отменяет контекст хода, а не убивает процесс
+  посреди записи. Уже сгенерированный текст отменённого хода сохраняется в историю сессии обычным
+  `assistant`-сообщением (секреты замаскированы, без `tool_calls` и без thinking `RawContent`; при
+  `--no-session` не пишется), цикл корректно завершается через `defer`, а `ares run` выходит с кодом `1`
+  и ошибкой отмены (в `--mode json` ошибка выводится как обычно). Коды выхода: `0` — финальный ответ
+  (`StopFinal`), `1` — ошибка/отмена, `2` — иная причина остановки (например, лимит шагов).
 - **Usage-сводка в текстовом режиме**: после сессионного прогона (не `--no-session`) `ares run` печатает
   строку `cli.summary` и при ненулевых значениях дописывает ` · кэш: read=R write=W`,
   ` · инструменты: N · X с`, ` · цена: $0.0000` (те же агрегаты, что у `usage_stats`, субагент-сессии
@@ -324,6 +331,11 @@ Authentication Fails... (request_id: ...) (url: https://api.deepseek.com/chat/co
 `roles.json`). Встроенные (по порядку): `orchestrator_smart` (основной по умолчанию), `orchestrator`,
 `build`, `plan`, `worker`, `reviewer`, `worker-very-smart`; env роли `ARES_<ROLE>_*` (например
 `ARES_ORCHESTRATOR_SMART_MODEL`) > `agents.json` > legacy `roles.json` > встроенные дефолты.
+Встроенные тулы поиска/правки `grep`, `glob` (только чтение, все роли включая `plan`/`reviewer`) и
+`edit` (точечная замена в существующем файле; у `worker`/`worker-very-smart`/`build`, в коде запрещён
+`isReadOnlyRole`-ролям `plan`/`reviewer` даже при явном `tools` в `agents.json`) входят в
+`BuiltinToolNames`: явный `tools` в `agents.json` остаётся строгим allowlist и не подмешивает
+интеграционные тулы.
 `ares roles [--json]` печатает итоговый `mode` агента (строка `mode: … | provider: … | reasoning_effort:
 …`, в JSON ещё `hidden`), источник, primary, модель/base URL/таймаут, тулы и делегирование. Сохранённая
 роль сессии — это её агент; команда TUI `/agent` (или `Shift+Tab` в полноэкранном TUI) переключает его на

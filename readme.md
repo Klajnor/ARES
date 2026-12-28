@@ -99,6 +99,10 @@
   Ctrl+G, шаблоны промптов, skills. Полноэкранный TUI поддерживает параллельные сессии: фоновые ходы
   продолжаются при переключении сессий, бейдж `● N running` в футере и маркер `● ` в `/sessions`,
   Ctrl+C/Esc отменяют только активный ход, выход отменяет все ходы (построчный режим — последовательный).
+  В полноэкранном TUI `Ctrl+O` переключает подробный вывод инструментов (полные аргументы/результаты вместо
+  свёрнутых), тул-блоки субагентов помечаются `[role]` (например `[worker]`/`[reviewer]`); в `ares run` и в
+  построчном TUI `Ctrl+C` штатно отменяет контекст текущего хода и сохраняет уже сгенерированный текст
+  ответа в историю сессии.
   Агент может задать вопрос через `ask_user`: блок вопроса и ответ в транскрипте сессии, бейдж `? M waiting`
   и маркер `? ` в `/sessions`, ответ — любой невстроенный ввод в том же ходе; с `options` открывается
   select-диалог вариантов (Enter — выбрать, Ctrl+E — дополнить, «✎ Свой ответ…»/Esc — свободный ввод);
@@ -126,8 +130,13 @@
 - **MCP**: stdio-клиент (`~/.ares/mcp.json`), инструменты `mcp_<server>_<tool>` для всех ролей без явного
   `tools` в `agents.json` (явный список — строгий allowlist с точными `mcp_*` и шаблонами `mcp_<prefix>*`);
   только tools (без resources/prompts/sampling, HTTP/SSE и OAuth); ошибки конфигурации/серверов — предупреждения при старте.
+- **Инструменты**: `self_*`, `workspace_*`, `shell_exec` (таймаут с `timeout_ms` в ошибке, вывод до 30 000
+  символов, ограниченный буфер процесса ~4 МиБ и убийство группы процессов на Unix), `edit` (точечная
+  замена в существующем файле, только у `worker`/`worker-very-smart`/`build`; `reviewer`/`plan` запрещены в
+  коде), `grep`/`glob` (поиск по коду без shell, все роли), чтение файлов страницами до 1000 строк/30 000
+  символов с продолжением `start_line`; `edit`/`self_write`/`workspace_write` сохраняют права файла.
 - **Самообновление**: ветки `evolution/<фича>`, `self_*`-инструменты (`self_push` не пушит `main`/`master` —
-  только `self_merge`), пробный запуск `self_trial`
+  только `self_merge`; `self_reset` запрещён на `main`/`master` — откат только в ветке эволюции), пробный запуск `self_trial`
   (состояние помнит `session_id`, `accepted_at`, `reworked_at`; ядро `Accept`/`Rework`/`Cleanup` — merge
   `--no-ff --no-commit`, проверки `go build/vet/test` до merge-коммита, откат при красных, пересборка
   `bin/ares(.exe)` до push ветки и `main`, доработка и очистка на старте; плавный перезапуск нового
@@ -319,7 +328,9 @@ English).
   the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills. The
   fullscreen TUI supports parallel sessions: background turns keep running across session switches, a
   `● N running` footer badge and `● ` markers in `/sessions`, Ctrl+C/Esc cancel only the active turn,
-  exiting cancels all turns (line mode stays sequential). Agents can ask questions with `ask_user`: a
+  exiting cancels all turns (line mode stays sequential; its Ctrl+C during a turn cancels the turn context
+  and saves the partial text). Fullscreen `Ctrl+O` toggles verbose tool output (full args/results instead of
+  truncated), tool blocks carry `[role]` tags (e.g. `[worker]`/`[reviewer]`). Agents can ask questions with `ask_user`: a
   question block and the answer in the session transcript, a `? M waiting` badge and `? ` markers in
   `/sessions`, the answer is any non-builtin input in the same turn; with `options` a select dialog of
   suggested answers opens (Enter — pick, Ctrl+E — add details, `✎ Custom answer…`/Esc — free typing);
@@ -346,8 +357,14 @@ English).
 - **MCP**: stdio client (`~/.ares/mcp.json`), tools `mcp_<server>_<tool>` for all roles without an explicit
   `tools` in `agents.json` (an explicit list is a strict allowlist with exact `mcp_*` names and
   `mcp_<prefix>*` patterns); tools only (no resources/prompts/sampling, HTTP/SSE or OAuth); config/server errors are startup warnings.
+- **Tools**: `self_*`, `workspace_*`, `shell_exec` (timeout error states `timeout_ms`, output capped at
+  30 000 runes, bounded ~4 MiB process stream buffer and Unix process-group kill), `edit` (targeted fragment
+  replacement in an existing file; only `worker`/`worker-very-smart`/`build`, denied in code for
+  `reviewer`/`plan`), `grep`/`glob` (code search without a shell, all roles), paged file reads up to
+  1000 lines / 30 000 chars with `start_line` continuation; `edit`/`self_write`/`workspace_write` preserve
+  the existing file permissions.
 - **Self-update**: `evolution/<feature>` branches, `self_*` tools (`self_push` refuses `main`/`master` — use
-  `self_merge`), `self_trial` (state records `session_id`,
+  `self_merge`; `self_reset` is refused on `main`/`master` — roll back only in the evolution branch), `self_trial` (state records `session_id`,
   `accepted_at`, `reworked_at`; core `Accept`/`Rework`/`Cleanup` merge `--no-ff --no-commit`, checks
   `go build/vet/test` before the merge commit, rollback on red checks, rebuild `bin/ares(.exe)` before
   pushing the branch and `main`, rework and startup cleanup; smooth restart of the new process keeping the session via `ARES_OPEN_SESSION`),

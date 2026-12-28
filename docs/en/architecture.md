@@ -13,6 +13,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 - On this machine Go lives in `C:\Program Files\Go\bin` (not always in PATH):
   `$env:Path = "C:\Program Files\Go\bin;$env:Path"`.
 - `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .`.
+  `.gitattributes` pins `*.go text eol=lf`. CI (`.github/workflows/ci.yml`): `test-ubuntu` runs Build, Vet,
+  `Gofmt` (`gofmt -l .` must be empty, `.git`/dot-dirs skipped) and Test; `test-windows` runs Build, Vet, Test
+  (both with `CGO_ENABLED=0`); `test-race` on `ubuntu-latest` builds with `CGO_ENABLED=0` and runs
+  `go test -race -count=1 ./...` with `CGO_ENABLED=1` (`-race` needs cgo; not run locally on Windows).
   Single test: `go test ./internal/... -run TestName`.
   Interactive TUI: `ares` or `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]`
   (fullscreen on a real terminal, line-based otherwise; `--line` / `ARES_TUI=line` force the line mode).
@@ -229,7 +233,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `openSessionByID`, `/session fork`/`clone`, `/sessions import`, `/evolution`; `resetSession` starts
     with `detachActiveRun`); `handleSessionEvent(sev)` applies events to the active blocks (with
     `invalidateFrom`) or silently to the background runtime (`applyAgentEvent`: streaming deltas/text,
-    tool start/result, errors; a cancelled turn's cancel error is suppressed); `launchAgentTurn(sid, prep,
+    tool start/result, errors; a cancelled turn's cancel error is suppressed; tool blocks keep full data —
+    `args: jsonArgs(ev.Arguments)`, `text: ev.Result`, `role: ev.Role` — truncation happens at render time;
+    `loadSessionTranscript` stores full `m.Content` for `role:"tool"` with the session role;
+    `fsApp.verboseTools` (Ctrl+O) toggles verbose tool rendering and resets the transcript line cache
+    (`lines`/`linesOff`/`linesN`/`linesInit`) so existing blocks re-render; `newFrameRenderer(width)`
+    applies the flag; in dialogs Ctrl+O is consumed by the dialog — `treedlg.go` keeps its filter-cycle
+    meaning); `launchAgentTurn(sid, prep,
     role, images, st)` builds the agent system/context/`MessageQueue`/`answerCh` (buffered 1), sets
     `st.running`, resets the question state, passes `AskUser: a.makeAskUser(sid, answerCh)` in
     `agent.RunOptions`, emits `sessionEvent`s and sends `sessionDone{sid, turnResult}` on `a.done`;
@@ -662,7 +672,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     сессии (диалог)» and `Ctrl+G — edit the message in $VISUAL/$EDITOR` / «Ctrl+G — редактировать сообщение во
     внешнем редакторе ($VISUAL/$EDITOR)»;
     `runShellCommand(ctx, command, cwd)` — PowerShell `-NoProfile -NonInteractive -Command` with
-    `[Console]::OutputEncoding = UTF8` prefix on Windows, `sh -c` elsewhere, via `selfupdate.RunProcess`,
+    `[Console]::OutputEncoding = UTF8; $ProgressPreference='SilentlyContinue';` prefix on Windows, `sh -c` elsewhere, via `selfupdate.RunProcess`,
     output = trimmed `Stdout+Stderr`; `formatShellResult(output, err, lang)` — success: trimmed output or
     `tui.shell.empty`, redacted + `fsutil.TruncateLang(..., shellBangMaxOutput, lang)`; failure:
     `tui.shell.exitCode` with `ExitError.Code` or `tui.shell.noExitCode`; an `*selfupdate.ExitError` with an
@@ -671,7 +681,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `err.Error()` as the body; otherwise exit-code line + newline + output, redacted + `TruncateLang`;
     `shellWorkingDir(workspace, rootDir)` = runtime workspace else RootDir; `fsApp.shellCwd()` /
     `shellRunnerFor()` with test override `Options.ShellRunner`/`fsApp.shellRunner`),
-    `render.go` (header, user/assistant/tool/event blocks, markdown minimum, spinner), `dialog.go` (modal
+    `render.go` (header, user/assistant/tool/event blocks, markdown minimum, spinner; `renderer.verboseTools`
+    makes `toolStartLines`/`toolResultLines` (now taking `role`) show full args (JSON `json.Indent` when valid)
+    and results capped at `verboseToolBlockLimit = 20000` runes; collapsed keeps 200/400 rune `TruncateLang`;
+    `[role]` tags prefix tool blocks when `role != ""` (subagents, reloaded history); `Ctrl+O` toggles
+    `verboseTools` with status `tui.fs.verboseOn`/`verboseOff`), `dialog.go` (modal
     dialogs: the `Dialog` interface — `Title()`, `Render(width)`, `HandleKey(k) DialogResult` — plus
     `selectDialog` (fuzzy filter, N/M counter, scroll window, `selectedBg` highlight, `searchHint`/
     `onCtrlF`, `setItems`/`selectValue`/`enterSearchMode`: Ctrl+F (`k.Ctrl && !k.Alt`, rune `f`/`F`)
@@ -1760,6 +1774,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`Error: tool call not executed: model response hit the length/max_tokens output limit ...`), then the loop
   continues; three consecutive such responses emit `EventError` (`agent.lengthToolLoop`) and return an error
   after recording the paired results; detection is string-heuristic),
+  partial answer on cancel: `RunAgent` accumulates raw streamed `delta.Text` in `streamedText`
+  (reset at the start of every `callLLM`); when `ctx.Err() != nil` and the trimmed text is non-empty, the
+  message is saved via `push(llm.Message{Role: "assistant", Content: security.Redact(streamedText.String())})`
+  BEFORE the `EventError` — strictly text only (no `ToolCalls`, no `RawContent`, no duplicate
+  `EventAssistantText`; redaction runs after all deltas are concatenated so a secret split across deltas is
+  still masked); an empty stream or a cancel before the first delta saves nothing; tests:
+  `internal/agent/partial_cancel_test.go` (`TestPartialAssistantTextSavedOnCancel`,
+  `TestCancelBeforeFirstDeltaSavesNothing`, `TestCancelDiscardsPartialToolCalls`),
   request/turn hooks: `RunAgentOptions.PrepareRequest` (`PrepareRequestFunc(ctx, messages) ([]llm.Message, error)`)
   runs once per step, before the `callLLM` retry loop and after queue injection; transient retries within a
   step reuse the already-prepared messages and do not re-run the hook; it re-runs after an overflow recovery
@@ -2047,8 +2069,21 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (trial.go); read-only `self_list`/`self_read`/`self_log`/`self_diff` are parallel; also `go_sdk` and
   `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `self_config` lives in
   `app/selfconfig.go` as a runtime-bound tool; `knowledge_write` is sequential, other `knowledge_*` are
-  parallel; `delegate` is registered sequential in `agent/system.go`), shell
-  (`shell_exec`), workspace (`workspace_*`), projects/tasks (`projects.go`: `projects_list`, `project_get`
+  parallel; `delegate` is registered sequential in `agent/system.go`), edit (`edit.go` `EditTool`:
+  parallel with a package `fileEditLocks sync.Map` per cleaned path (lowercased on Windows) held around
+  Lstat/read/check/write; root order default workspace → other workspace roots → ARES root; existing file
+  only, >16 MiB/binary rejected, CRLF/LF normalized and file EOL + permissions preserved, `old_string`
+  unique unless `replace_all`, `isReadOnlyRole` denied; tests `edit_test.go`), search (`search.go`
+  `SearchTools`: `grep` Go `regexp` line scan, `glob` filter, skips `.git`/`node_modules`/NUL binaries/
+  >8 MiB files, `path:line: text` with 300-rune line cap, default `max_results` 100 clamp 1..500, zero
+  matches not an error; `glob` with `**` segment matcher (memoized recursion, `**` matches 0+ segments),
+  `*.go` without `/` matches base name at any depth, default 200 clamp 1..1000; `errSearchLimit` stops the
+  walk and appends a truncation note; tests `search_test.go`), shell
+  (`shell_exec`: `maxShellOutput = 30000`, timeout error includes `timeout_ms=<N>`, cancel marked, Windows
+  `$ProgressPreference='SilentlyContinue'`; `shellCommandArgs` unit-tested), workspace (`workspace_*`; reads
+  streamed via `bufio` — at most 1000 lines / 30 000 runes of body per call with a `start_line`
+  continuation hint and NUL-binary rejection; writes preserve existing file permissions, new files 0644),
+  projects/tasks (`projects.go`: `projects_list`, `project_get`
   mark archived projects `(archived)` via `projects.archivedTag`; `task_current`; `task_set_projects`
   rejects archived projects for new links (`storage.project.archived`) while an existing archived link stays
   updatable; `task_set_status`; tests: `internal/tools/builtin/projects_test.go`
@@ -2116,7 +2151,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestRuntimeMCPExplicitRoleToolWithConfigError`, `TestRuntimeMCPServerFailureWarning`) and
   `internal/cli/modes_test.go` (`TestBuildRuntimePrintsMCPWarningsToStderr`, separate stdout/stderr buffers).
 - `internal/selfupdate/` — git wrappers (60 s timeout), branch ops, push, process runner with timeout and
-  process-tree kill.
+  process-tree kill. `Manager.Reset` refuses `main`/`master` (same guard as `Manager.Commit`, detached
+  HEAD allowed). Process runner (`process.go`, `buffer.go`, `pgid_unix.go`/`pgid_windows.go`):
+  `RunProcessEnv` captures stdout/stderr in `boundedStreamBuffer` (thread-safe `io.Writer`, always returns
+  `(len(p), nil)`: first 512 KiB + ring buffer of last 3.5 MiB = 4 MiB per stream, truncation note with
+  total bytes); Unix sets `Setpgid: true`, `kill_other.go` kills the `-pid` group plus `p.Kill()` with a
+  `ProcessAlive` fallback (safe for `KillPID` processes without their own group); Windows keeps
+  `taskkill /T /F`; tests `buffer_test.go` (`TestBoundedStreamBufferDirect`, `TestRunProcessBoundedOutput`
+  via helper subprocess, `TestRunProcessTimeoutKillsUnixProcessGroup`).
 - `internal/buildinfo/` — build provenance (Repository/Upstream/Version/Commit via ldflags `-X`;
   fallback: `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` → buildinfo → git remotes; version → `git describe --tags --always` (release tags `v0.0.0.N`) → `dev`;
   commit → `git rev-parse --short HEAD`). `PromptLine(lang)` masks URL userinfo; `Info` fields stay raw for push.
@@ -2567,8 +2609,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 
 
 ## Self-update, evolution branches, push and merge
-1. Only worker / worker-very-smart / build edit ARES code: `self_branch` → `self_write` → `self_checks` →
-   `self_commit`. Green checks → commit; red → fix or `self_reset`. Never commit broken code.
+1. Only worker / worker-very-smart / build edit ARES code: `self_branch` → `self_write`/`edit` → `self_checks` →
+   `self_commit`. Green checks → commit; red → fix or `self_reset` (only on the evolution branch:
+   `Manager.Reset`/`self_reset` is denied on `main`/`master`, detached HEAD not blocked — same rule as
+   `Manager.Commit`; test `TestManagerResetDeniedOnMain`/`TestManagerResetDeniedOnMaster`). Never commit broken code.
 2. Evolution goes only through an evolution branch named with a clear short feature name:
    `evolution/<short-feature-name>` (e.g. `evolution/tree-navigation`, `evolution/release-automation`).
    `self_branch create` requires `name` (missing → error); any name not starting with `evolution/` gets the

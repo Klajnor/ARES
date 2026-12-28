@@ -5,6 +5,86 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Инструменты `edit`/`grep`/`glob`, пагинация чтения, защита shell/процессов, Ctrl+C Ctrl+O и CI `gofmt` + `-race`
+## 2026-12-28 — `edit`/`grep`/`glob` tools, paged reads, shell/process hardening, Ctrl+C Ctrl+O and `gofmt` + `-race` CI
+
+### Русский
+- **Новые встроенные инструменты (`internal/tools/builtin`, `internal/roles`, `internal/app`)**: `edit`
+  (точечная замена `old_string`/`new_string` в существующем файле; уникальность или `replace_all`;
+  CRLF/LF и права файла сохраняются; бинарники и файлы >16 МиБ отклоняются; мьютекс на путь — разные
+  файлы правятся параллельно, один файл — последовательно; корни: workspace → остальные workspace →
+  корень ARES; тот же path guards) и `grep`/`glob` (только чтение, Go regexp и glob с `**`, пропуск
+  `.git`/`node_modules`/бинарников/>8 МиБ, `max_results` с пометкой лимита, 0 совпадений — не ошибка).
+  `BuiltinToolNames` дополнен `edit`/`grep`/`glob`; `readTools` += `grep`/`glob`, `workerTools` += `edit`;
+  `isReadOnlyRole` (`plan`/`reviewer`) запрещает `edit` в коде. Промпты ролей (RU/EN) подсказывают
+  `edit`/`grep`/`glob` вместо перезаписи целых файлов и поиска через shell; `self_reset` — только в
+  ветке эволюции.
+- **Чтение и запись (`self_read`/`workspace_read`, `self_write`/`workspace_write`, `edit`)**: чтение
+  потоковое, до 1000 строк / 30 000 символов тела за вызов, продолжение `start_line`, без ошибки
+  «диапазон слишком большой»; NUL-бинарники отклоняются; запись сохраняет права существующего файла
+  (новые — 0644).
+- **Shell и процессы (`shell_exec`, `internal/selfupdate`)**: `maxShellOutput` = 30 000; ошибка таймаута
+  явно содержит `timeout_ms` и вывод; отмена помечается; PowerShell на Windows отключает прогресс-бары
+  (`$ProgressPreference='SilentlyContinue'`); буфер stdout/stderr ограничен 4 МиБ на поток (первые
+  512 КиБ + последние 3.5 МиБ) — защита от OOM; на Unix процессы запускаются в своей группе (`Setpgid`)
+  и таймаут/отмена убивают всю группу с fallback `p.Kill()`. `self_reset`/`Manager.Reset` запрещены на
+  `main`/`master` (detached HEAD разрешён).
+- **Отмена и частичный ответ (`internal/agent`, `internal/cli`, TUI)**: при отмене хода `RunAgent`
+  сохраняет уже сгенерированный текст обычным `assistant`-сообщением (через `security.Redact` после
+  склейки дельт, без `ToolCalls` и `RawContent`, без дубля события) — следующий ход продолжает с
+  осмысленной историей. `ares run` использует `signal.NotifyContext` (Ctrl+C/SIGTERM → штатная отмена,
+  exit code 1); построчный TUI отменяет Ctrl+C/SIGTERM только текущий ход (свежий контекст на
+  следующий), вне хода Ctrl+C завершает как раньше.
+- **Полноэкранный TUI (`render.go`, `app.go`, `parallel.go`)**: тул-блоки хранят полные аргументы и
+  результаты и помечаются `[role]`; `Ctrl+O` переключает подробный вывод (полные аргументы с
+  pretty-print JSON и результаты, до 20 000 рун на блок с пометкой, в свёрнутом режиме — прежние
+  200/400 рун; escape-последовательности чистятся в обоих режимах; в диалогах `Ctrl+O` не переключает,
+  в дереве сессий сохраняет фильтр). Число встроенных команд TUI остаётся 14.
+- **CI и репозиторий**: `.gitattributes` (`*.go text eol=lf`); в `test-ubuntu` добавлен шаг `gofmt -l .`
+  (базовая неформатированность `internal/cli/trial_test.go` исправлена), новая джоба `test-race` на
+  `ubuntu-latest` (`CGO_ENABLED=1` для `go test -race -count=1 ./...`). Обновлены `AGENTS.md`, `docs/`
+  (RU/EN), `readme.md`; добавлены тесты (`edit_test.go`, `search_test.go`, `buffer_test.go`,
+  `partial_cancel_test.go`, `verbose_tools_test.go`, матрица ролей, пагинация `self_test.go`).
+
+### English
+- **New built-in tools (`internal/tools/builtin`, `internal/roles`, `internal/app`)**: `edit` (targeted
+  `old_string`/`new_string` replacement in an existing file; unique match or `replace_all`; CRLF/LF and file
+  permissions preserved; binaries and files >16 MiB rejected; per-path mutex — different files edit in
+  parallel, one file is serialized; roots: workspace → other workspaces → ARES root; same path guards) and
+  `grep`/`glob` (read-only; Go regexp and glob with `**`; skips `.git`/`node_modules`/binaries/>8 MiB;
+  `max_results` with a limit note; zero matches are not an error). `BuiltinToolNames` gained
+  `edit`/`grep`/`glob`; `readTools` += `grep`/`glob`, `workerTools` += `edit`; `isReadOnlyRole`
+  (`plan`/`reviewer`) denies `edit` in code. Role prompts (RU/EN) point to `edit`/`grep`/`glob` instead of
+  full-file rewrites and shell search; `self_reset` — evolution branch only.
+- **Reads and writes (`self_read`/`workspace_read`, `self_write`/`workspace_write`, `edit`)**: reads are
+  streamed, up to 1000 lines / 30 000 characters of body per call with `start_line` continuation, no
+  "range too large" error; NUL binaries are rejected; writes preserve the existing file's permissions
+  (new files 0644).
+- **Shell and processes (`shell_exec`, `internal/selfupdate`)**: `maxShellOutput` = 30 000; timeout errors
+  explicitly include `timeout_ms` and output; cancellations are marked; Windows PowerShell disables progress
+  bars (`$ProgressPreference='SilentlyContinue'`); stdout/stderr buffers are capped at 4 MiB per stream
+  (first 512 KiB + last 3.5 MiB) against OOM; on Unix children run in their own group (`Setpgid`) and a
+  timeout/cancel kills the whole group with a `p.Kill()` fallback. `self_reset`/`Manager.Reset` are refused
+  on `main`/`master` (detached HEAD allowed).
+- **Cancellation and partial answer (`internal/agent`, `internal/cli`, TUI)**: on a cancelled turn
+  `RunAgent` saves the already streamed text as a plain `assistant` message (through `security.Redact`
+  after concatenating deltas, no `ToolCalls`/`RawContent`, no duplicate event) — the next turn continues
+  from meaningful history. `ares run` uses `signal.NotifyContext` (Ctrl+C/SIGTERM → clean cancel, exit
+  code 1); the line TUI cancels only the current turn on Ctrl+C/SIGTERM (fresh context next turn); outside
+  a turn Ctrl+C exits as before.
+- **Fullscreen TUI (`render.go`, `app.go`, `parallel.go`)**: tool blocks keep full arguments/results and
+  carry `[role]` tags; `Ctrl+O` toggles verbose output (full arguments with JSON pretty-print and full
+  results, up to 20 000 runes per block with a note; collapsed keeps the old 200/400 runes; escape sequences
+  are sanitized in both modes; dialogs ignore `Ctrl+O`, the tree dialog keeps its filter cycle). The TUI
+  built-in command count stays 14.
+- **CI and repository**: `.gitattributes` (`*.go text eol=lf`); `test-ubuntu` gains a `gofmt -l .` step
+  (the baseline unformatted `internal/cli/trial_test.go` is fixed) and a new `test-race` job on
+  `ubuntu-latest` (`CGO_ENABLED=1` for `go test -race -count=1 ./...`). Updated `AGENTS.md`, `docs/`
+  (RU/EN) and `readme.md`; added tests (`edit_test.go`, `search_test.go`, `buffer_test.go`,
+  `partial_cancel_test.go`, `verbose_tools_test.go`, role matrix, `self_test.go` paging).
+
+---
+
 ## 2026-12-28 — Ключи по провайдеру и изоляция чужих ключей, модель выбранного агента, меню «Провайдеры» и скрытие моделей
 ## 2026-12-28 — Per-provider keys and foreign-key isolation, selected-agent model, Providers menu and hidden models
 

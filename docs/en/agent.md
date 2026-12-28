@@ -20,7 +20,7 @@ unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool 
 |-------|------|-------|------------|----------------|
 | `orchestrator_smart` (default) | primary | orchestratorTools | `can_delegate`; `worker`, `reviewer`, `worker-very-smart` | planning, delegation, escalation to `worker-very-smart` |
 | `orchestrator` | primary | orchestratorTools | `can_delegate`; `worker`, `reviewer` only | simple orchestration: worker ≤ 2 rounds, then report to the user (no `worker-very-smart`) |
-| `build` | primary | workerTools (write/checks/`self_*`/push/merge/trial/`workspace_write`/`knowledge_write`/`task_set_*`) + `ask_user` | no | concise coding-agent prompt (EN/RU), inspired by the Pi/OpenCode build agents, with the shared ARES safety/evolution rules (evolution branch only, no direct main/master commits, never commit broken code, push/merge only after reviewer acceptance and explicit user consent, clean tree/no force-push, docs/changelog updates, secrets rule, AGENTS.md); edits code and runs checks |
+| `build` | primary | workerTools (write/edit/checks/`self_*`/push/merge/trial/`workspace_write`/`knowledge_write`/`task_set_*`) + `ask_user` | no | concise coding-agent prompt (EN/RU), inspired by the Pi/OpenCode build agents, with the shared ARES safety/evolution rules (evolution branch only, no direct main/master commits, never commit broken code, push/merge only after reviewer acceptance and explicit user consent, clean tree/no force-push, docs/changelog updates, secrets rule, AGENTS.md); edits code and runs checks |
 | `plan` | primary | reviewerTools (read-only) + `ask_user` | no | read-only planner: studies the task and produces a step-by-step plan; never modifies files/settings or runs state-changing commands (read-only also enforced in code via `isReadOnlyRole`, see below) |
 | `worker` | subagent | workerTools | — | existing executor prompt |
 | `reviewer` | subagent | reviewerTools | — | existing critic/acceptance prompt |
@@ -28,26 +28,47 @@ unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool 
 
 Default tool matrix:
 - `orchestrator_smart`, `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge,
-  self_config (get/validate/apply), workspace_list/read,
+  self_config (get/validate/apply), workspace_list/read, grep, glob,
   usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, task_set_status,
   go_sdk (status+install), evolution_setup (status+install), skill_read, knowledge_read/search/list/write,
-  integrations_list, shell_exec (read-only use), `ask_user`, `delegate`. No self_write/self_commit/self_reset;
-  self_branch only current/list.
-- `build`, `worker`, `worker-very-smart`: all read tools above (incl. `go_sdk` and `evolution_setup` with install,
-  `skill_read`, `self_config` with all actions) + self_write/commit/reset, workspace_write, task_set_projects, task_set_status,
+  integrations_list, shell_exec (read-only use), `ask_user`, `delegate`. No self_write/self_commit/self_reset
+  and no `edit`; self_branch only current/list.
+- `build`, `worker`, `worker-very-smart`: all read tools above (incl. `grep`/`glob`, `go_sdk` and `evolution_setup` with install,
+  `skill_read`, `self_config` with all actions) + self_write/commit/reset, `edit`, workspace_write, task_set_projects, task_set_status,
   knowledge_write, self_push/self_merge, self_branch (all actions). No delegate by default (`build` has none).
   `build` additionally has `ask_user`; `worker` and `worker-very-smart` do not.
 - `plan`, `reviewer`: read tools (`readTools` + `knowReadTools`: self_list/read/log/diff/checks/branch,
-  self_config (get/validate only — `apply` is denied), workspace_list/read, usage_stats, web_fetch,
+  self_config (get/validate only — `apply` is denied), workspace_list/read, `grep`, `glob`, usage_stats, web_fetch,
   projects_list, project_get, task_current, go_sdk,
   evolution_setup, shell_exec, integrations_list, skill_read, knowledge_read/search/list). No write tools,
-  task_set_projects, task_set_status, self_push/self_merge, delegate. `plan` and `reviewer` are read-only
+  `edit`, task_set_projects, task_set_status, self_push/self_merge, delegate. `plan` and `reviewer` are read-only
   roles enforced in code (`internal/tools/builtin/readonly.go` `isReadOnlyRole`): the `install` action of
   `go_sdk`/`evolution_setup` is denied (`go_sdk.error.readOnly`/`evolution_setup.error.readOnly`),
   `self_config` `apply` is denied (`self_config: role %q is read-only; apply is not allowed`),
   `task_set_projects`/`task_set_status` are denied, and `self_branch` allows only `current`/`list`
-  (create/switch denied); `shell_exec`/`self_checks` remain prompt-governed as before. `plan` additionally
+  (create/switch denied); `shell_exec`/`self_checks` remain prompt-governed as before. `edit` is denied in
+  code for `isReadOnlyRole` even if explicitly listed in `agents.json` `tools`. `plan` additionally
   has `ask_user` (the read-only guard does not block it); `reviewer` does not.
+
+### Search/edit tools and read limits
+- `BuiltinToolNames` includes `edit`, `grep`, `glob` (plus every other built-in tool), so they are never
+  treated as integration tools; an explicit `tools` allowlist in `agents.json` stays strict.
+- `grep({pattern, path?, glob?, max_results?, case_insensitive?})` (read-only, all roles): Go `regexp`/RE2
+  line search without shell/`rg`; output `path:line: text` relative to the search base (single file →
+  file name), lines truncated to 300 runes, default `max_results` 100 (1..500) with a truncation note,
+  zero matches → `(no matches)` (not an error). Always skips `.git` and `node_modules` directories, binary
+  files (NUL in the first 8192 bytes) and files > 8 MiB; `glob` filters file names (`*.go`) or paths (`dir/*.go`).
+- `glob({pattern, path?, max_results?})` (read-only, all roles): file paths only, `**` matches zero or more
+  segments (`**/*.go` matches root `a.go` too), `*.go` without `/` matches the base name at any depth;
+  skips `.git`/`node_modules`; default `max_results` 200 (1..1000); lists files, not directories.
+- `edit({path, old_string, new_string, replace_all?})` (`ExecutionMode` parallel, per-path mutex so
+  concurrent edits of one file in a batch are serialized while different files edit in parallel): replaces an
+  exact fragment in an existing file (never creates files); `old_string` must be unique unless
+  `replace_all: true`, `new_string: ""` deletes, `old_string == new_string` is an error, CRLF/LF is
+  normalized and the file's own EOL (and permissions) is preserved; files > 16 MiB and binary files are
+  rejected. Root resolution order: default workspace → other workspace roots → ARES root (the first root
+  where the path exists wins). Same path guards as `self_write`/`workspace_write` (`.git`, `.env*`,
+  `node_modules`, `data` first segment, real dataDir/knowledgeDir, symlink targets, escapes).
 - `ask_user({question, options?})`: asks the interactive user a question and waits for the answer
   (`ExecutionMode: "sequential"`; parameter `question` — non-empty string, required; optional `options` —
   array of `{label, description?}` suggested answers: `label` is a non-empty trimmed string, `description`
@@ -239,9 +260,18 @@ Default tool matrix:
   `workspace_write` (workers only) are restricted to the workspace (lexical + real path; symlink/junction
   escapes denied; Windows case-insensitive); write forbidden to `.git`, `.env*` (any name starting with
   `.env`) and the actual dataDir/knowledgeDir (real paths, including junction intersections); atomic writes,
-  parent dirs created. `shell_exec` runs in the workspace by default; explicit `cwd` must exist and be inside
+  parent dirs created. `self_write`/`workspace_write`/`edit` preserve the existing file's permission bits
+  (new files 0644). `self_read`/`workspace_read` stream the file line by line and return at most 1000 lines
+  and 30 000 characters of body per call (whole lines only), with a continuation hint
+  `start_line=<next>`; there is no "range too large" error — pass `start_line` to page through; NUL-binary
+  files are rejected. `shell_exec` runs in the workspace by default; explicit `cwd` must exist and be inside
   the workspace OR the ARES root (guards as above); a non-zero exit code or timeout is a tool error
-  (`Error: exit code: ...`, `isError: true`) with redacted/masked output.
+  (`Error: exit code: ...`, `isError: true`) with redacted/masked output; output is capped at 30 000 runes
+  (head 25% + tail 75%); timeout errors explicitly include `timeout_ms=<N>`; cancelled runs are marked as
+  cancelled; on Windows PowerShell runs with UTF-8 output and `$ProgressPreference='SilentlyContinue'`.
+  Process output buffers are bounded (4 MiB per stream: first 512 KiB + last 3.5 MiB); on Unix the child is
+  started in its own process group (`Setpgid`) and a timeout/cancel kills the whole group (plus a direct
+  `Kill` fallback for processes not started in their own group).
 - Usage: every successful LLM call appends a record to `$ARES_DATA_DIR/sessions/<sessionID>.usage.jsonl`
   (session_id, role, provider, model, reasoning_effort, prompt/completion/reasoning/total tokens, duration_ms,
   timestamp, cache fields). `usage_stats({})` (all roles, read-only) returns compact JSON aggregated over the

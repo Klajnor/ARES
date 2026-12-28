@@ -35,6 +35,28 @@ Test speed and environment isolation:
   tests for cost formatting (`fsutil.FormatCostUSD`, TUI, CLI), `ares roles` unlimited steps,
   `internal/term` extended mouse buttons (`b&128`), and terminal OSC 0 title / OSC 9;4 progress / bell
   (`terminal_osc_test.go`).
+- CI (`.github/workflows/ci.yml`): `test-ubuntu` runs Build, Vet, `Gofmt` (`gofmt -l .` — `.git` and other
+  dot-dirs are skipped by gofmt) and Test; `test-windows` runs Build, Vet, Test; both with `CGO_ENABLED=0`.
+  `test-race` on `ubuntu-latest` builds with `CGO_ENABLED=0` and runs `go test -race -count=1 ./...` with
+  `CGO_ENABLED=1` (race needs cgo; still no `-race` locally on Windows). `.gitattributes` pins
+  `*.go text eol=lf`, so gofmt on Linux sees LF blobs (a CRLF Windows working tree makes local `gofmt -l .`
+  noisy — verify blobs via `git cat-file blob HEAD:<path>` before committing).
+- New tools/UX tests: `internal/tools/builtin/edit_test.go` (`TestEditUniqueReplaceAndRootPriority`,
+  `TestEditCRLFAndLFPreserved`, `TestEditErrorsAndNoChange`, `TestEditGuards`, `TestEditReadOnlyRolesDenied`,
+  `TestEditParallelFileLock`, `TestEditPreservesFilePermissions`), `search_test.go`
+  (`TestGrepMatchesSkipsAndFormat`, `TestGlobPatternsAndLimits`, `TestMatchGlobEdgeCases`), `self_test.go`
+  paging of `big.txt` (`start_line=1001`), binary/long-line/20 MB file; `shell_test.go`
+  (`TestShellCommandArgs`, `TestShellExecTimeoutWithOutput`, `TestShellExecOutputLimitKeepsHeadAndTail`);
+  `internal/selfupdate/buffer_test.go` (`TestBoundedStreamBufferDirect`, `TestRunProcessBoundedOutput`,
+  `TestRunProcessTimeoutKillsUnixProcessGroup` — Unix-only at runtime), `manager_test.go`
+  (`TestManagerResetDeniedOnMain`/`TestManagerResetDeniedOnMaster`); `internal/agent/partial_cancel_test.go`
+  (`TestPartialAssistantTextSavedOnCancel`, `TestCancelBeforeFirstDeltaSavesNothing`,
+  `TestCancelDiscardsPartialToolCalls`); `internal/interfaces/tui/verbose_tools_test.go`
+  (`TestVerboseToolsToggleCtrlO`, `TestVerboseToolsCtrlODuringRunAndLegacyKey`,
+  `TestVerboseToolsCtrlOIgnoredInDialog`, `TestToolBlocksShowRoleTags`,
+  `TestVerboseToolResultSanitizesANSI`, `TestVerboseToolResultLimitInVerboseMode`,
+  `TestLoadSessionTranscriptFullToolTextAndVerbose`, `TestRunWithSignalCancel`,
+  `TestRunTurnWithSignalsNormalTurn`); `internal/roles` (`TestNewEditAndSearchToolsInRoleMatrix`).
 
 `*_test.go` with `testing`, no network (httptest/temp dirs; local git/go; the `internal/tools/builtin` helper
 `newGoRepo` creates a test repo whose `.gitignore` ignores `example`): settings DB (`internal/settings`:
