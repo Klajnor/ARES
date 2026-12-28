@@ -37,7 +37,7 @@ func TestFullscreenSessionManagement(t *testing.T) {
 	if d.Title() != "Session management" {
 		t.Errorf("заголовок меню /session = %q", d.Title())
 	}
-	wantLabels := []string{"Details", "Rename…", "Projects…", "Add workspace…", "Remove workspace…", "Link tracker task…", "Clone", "Fork…", "Compact", "Export", "Copy last answer", "Close"}
+	wantLabels := []string{"Details", "Rename…", "Projects…", "Add workspace…", "Remove workspace…", "Link tracker task…", "Clone", "Fork…", "Compact", "Export", "Copy last answer", "Revert file edits…", "Close"}
 	if len(d.items) != len(wantLabels) {
 		t.Fatalf("пунктов = %d, want %d", len(d.items), len(wantLabels))
 	}

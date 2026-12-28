@@ -479,6 +479,9 @@ func (a *fsApp) applyAgentEvent(blocks *[]block, streamIdx *int, cancelled bool,
 	case agent.EventToolResult:
 		// Полный результат (уже замаскирован security.Redact в loop.go) + роль.
 		*blocks = append(*blocks, block{kind: blockToolResult, role: ev.Role, name: ev.Name, text: ev.Result})
+	case agent.EventFileDiff:
+		// Эфемерный UI-блок diff (в Storage/историю модели не пишется).
+		*blocks = append(*blocks, block{kind: blockDiff, role: ev.Role, name: ev.Name, text: ev.Result})
 	case agent.EventError:
 		// Ошибку отменённого хода не показываем: вместо неё — сообщение об отмене.
 		if cancelled && isCancelMessage(ev.Message) {

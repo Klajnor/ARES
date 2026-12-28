@@ -1957,9 +1957,17 @@ func (a *fsApp) cmdTree() {
 
 // openTreeEntryAction открывает действия для выбранной записи дерева.
 func (a *fsApp) openTreeEntryAction(sid string, entry storage.Entry) {
-	items := make([]selectItem, 0, 5)
+	items := make([]selectItem, 0, 6)
+	revertCpID := ""
 	if entry.Kind == "message" && entry.Message.Role == "user" {
 		items = append(items, selectItem{Label: a.tr("tui.tree.action.edit"), Value: "edit"})
+		// Пункт отката появляется ТОЛЬКО если для хода этого user-сообщения есть
+		// чекпоинт (BaseLeafID == ParentID записи): у записей без снапшота список
+		// действий и индексы остаются прежними.
+		if cp, err := a.rt.LatestCheckpointByBaseLeaf(sid, entry.ParentID); err == nil && cp != nil {
+			revertCpID = cp.ID
+			items = append(items, selectItem{Label: a.tr("tui.tree.action.revert"), Value: "revert_turn"})
+		}
 	}
 	items = append(items,
 		selectItem{Label: a.tr("tui.tree.action.switch"), Value: "switch"},
@@ -1975,6 +1983,10 @@ func (a *fsApp) openTreeEntryAction(sid string, entry storage.Entry) {
 		switch res.Value {
 		case "edit":
 			a.treeEditEntry(sid, entry)
+		case "revert_turn":
+			if revertCpID != "" {
+				a.openRevertConfirmByID(sid, revertCpID)
+			}
 		case "switch":
 			a.treeSwitchLeaf(sid, entry.ID)
 		case "summarize":

@@ -209,6 +209,9 @@ func printEvent(event agent.AgentEvent) {
 		fmt.Printf(t("event.retry")+"\n", tag, event.Attempt, event.Message)
 	case agent.EventFallback:
 		fmt.Printf(t("event.fallback")+"\n", tag, event.Message)
+	case agent.EventFileDiff:
+		// text-режим ares run сохраняет прежний краткий вывод; diff-событие видно
+		// в JSON-потоке (--mode json / RPC) и в полноэкранном TUI.
 	case agent.EventError:
 		fmt.Fprintf(os.Stderr, t("event.error")+"\n", tag, event.Message)
 	}

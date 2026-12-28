@@ -26,6 +26,7 @@ const (
 	blockError
 	blockUsage
 	blockQuestion
+	blockDiff
 )
 
 // block — элемент транскрипта. Хранит исходные данные, а в строки кадра
@@ -139,9 +140,57 @@ func (r *renderer) BlockLines(b block) []string {
 		return r.plainLines(b.text, RoleDim)
 	case blockQuestion:
 		return r.questionLines(b.text, b.options)
+	case blockDiff:
+		return r.diffBlockLines(b.role, b.name, b.text, r.verboseTools)
 	default:
 		return r.plainLines(b.text, RoleText)
 	}
+}
+
+// verboseCollapsedDiffLines — сколько строк diff показывается без Ctrl+O.
+const verboseCollapsedDiffLines = 40
+
+// diffBlockLines рисует блок изменений файла: заголовок «[role] ● diff <путь>»
+// и тело diff с подсветкой + (RoleSuccess), - (RoleError), @@ (RoleMuted).
+// В обычном режиме показываются первые 40 строк diff + пометка, в verboseTools
+// (Ctrl+O) — все строки (они уже ограничены лимитами buildLineDiff).
+func (r *renderer) diffBlockLines(role agent.RoleName, name, text string, verbose bool) []string {
+	tag := r.toolRoleTag(role)
+	title := tag + r.th.Style("●", RoleToolTitle) + " " + r.th.Style("diff "+name, RoleToolTitle)
+	out := WordWrap(title, r.width)
+	body := strings.TrimSuffix(text, "\n")
+	if body == "" {
+		return out
+	}
+	lines := strings.Split(body, "\n")
+	omitted := 0
+	if !verbose && len(lines) > verboseCollapsedDiffLines {
+		omitted = len(lines) - verboseCollapsedDiffLines
+		lines = lines[:verboseCollapsedDiffLines]
+	}
+	indent := "  "
+	wrapW := maxInt(4, r.width-len(indent))
+	for _, ln := range lines {
+		style := RoleToolOutput
+		switch {
+		case strings.HasPrefix(ln, "+"):
+			style = RoleSuccess
+		case strings.HasPrefix(ln, "-"):
+			style = RoleError
+		case strings.HasPrefix(ln, "@@"):
+			style = RoleMuted
+		}
+		for _, w := range WordWrap(ln, wrapW) {
+			out = append(out, indent+r.th.Style(w, style))
+		}
+	}
+	if omitted > 0 {
+		more := r.tr("tui.diff.more", omitted)
+		for _, w := range WordWrap(more, wrapW) {
+			out = append(out, indent+r.th.Style(w, RoleMuted))
+		}
+	}
+	return out
 }
 
 // questionLines — вопрос ask_user: локализованный префикс «? Agent asks: …»,
