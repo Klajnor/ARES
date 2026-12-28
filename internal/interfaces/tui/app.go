@@ -198,6 +198,13 @@ type fsApp struct {
 	events    chan sessionEvent
 	done      chan sessionDone
 	quitCh    chan struct{}
+
+	// Запросы подтверждения инструментов (политика ask): канал принимается только в
+	// главном select, очередь обслуживается по одному модальному диалогу.
+	permRequests chan permissionEvent
+	permQueue    []permissionEvent
+	permDlg      *selectDialog
+	permDlgSid   string
 	// wg — горутины ходов/операций, которые пишут в хранилище; Run ждёт их
 	// завершения после отмены, чтобы выход не гонялся с записью сессии.
 	wg sync.WaitGroup
@@ -215,23 +222,24 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	}
 	th := NewTheme(opts.Theme, env)
 	a := &fsApp{
-		rt:          rt,
-		term:        t,
-		th:          th,
-		lang:        lang,
-		errOut:      errOut,
-		tr:          func(key string, args ...any) string { return i18n.T(lang, key, args...) },
-		sg:          NewSuggest(),
-		queueMode:   config.NormalizeQueueMode(rt.Config.QueueMode),
-		shellRunner: opts.ShellRunner,
-		nowFn:       time.Now,
-		startedAt:   trialNowFn(),
-		runs:        make(map[string]*sessionRuntime),
-		questions:   make(chan questionEvent, 64),
-		keys:        make(chan keyMsg, 64),
-		events:      make(chan sessionEvent, 1024),
-		done:        make(chan sessionDone, 4),
-		quitCh:      make(chan struct{}),
+		rt:           rt,
+		term:         t,
+		th:           th,
+		lang:         lang,
+		errOut:       errOut,
+		tr:           func(key string, args ...any) string { return i18n.T(lang, key, args...) },
+		sg:           NewSuggest(),
+		queueMode:    config.NormalizeQueueMode(rt.Config.QueueMode),
+		shellRunner:  opts.ShellRunner,
+		nowFn:        time.Now,
+		startedAt:    trialNowFn(),
+		runs:         make(map[string]*sessionRuntime),
+		questions:    make(chan questionEvent, 64),
+		permRequests: make(chan permissionEvent, 32),
+		keys:         make(chan keyMsg, 64),
+		events:       make(chan sessionEvent, 1024),
+		done:         make(chan sessionDone, 4),
+		quitCh:       make(chan struct{}),
 	}
 	a.ed = NewEditor(th)
 	a.templates = loadTemplates(rt)
@@ -294,6 +302,9 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		case qe := <-a.questions:
 			a.drainAgentEvents()
 			a.handleQuestion(qe)
+		case pe := <-a.permRequests:
+			a.drainAgentEvents()
+			a.handlePermissionEvent(pe)
 		case <-ticker.C:
 			activityChanged := a.refreshExternalActivity(false)
 			if a.anyRunning() {
@@ -318,6 +329,7 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 		// Вопрос с вариантами, пришедший/ставший активным, пока слой диалога
 		// был занят (например, пикером /sessions), открывает свой диалог здесь.
 		a.maybeOpenQuestionDialog()
+		a.pumpPermissionDialog()
 		// При --resume стартовая сессия создаётся один раз после закрытия
 		// пикера, если сессия так и не выбрана (ensureSession идемпотентна).
 		if a.current == nil && a.dlg == nil {
@@ -3285,5 +3297,6 @@ func (a *fsApp) cancelTurn() {
 	a.cancelled = true
 	a.cancel()
 	a.clearActiveQuestion()
+	a.rejectSessionPermissions(a.sessionID())
 	a.status = a.tr("tui.status.turnCancelled")
 }
