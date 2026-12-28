@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"ares/internal/config"
@@ -32,12 +33,41 @@ const (
 	compactionTotalRunes   = 60000
 )
 
-// estimateTextTokens — грубая оценка токенов текста (≈ 1 токен на 4 руны).
+// estimateTextTokens — грубая stdlib-эвристика токенов без tiktoken (намеренно приближённая,
+// для порогов авто-компакции и бюджетов): чистый ASCII — ровно (len+3)/4 (≈4 символа/токен,
+// как раньше); CJK и эмодзи ≈1 токен/символ; прочий non-ASCII (кириллица и т.п.) ≈0.6
+// токена/символ — иначе русский текст занижался в ~2.4 раза и компакция срабатывала поздно.
 func estimateTextTokens(s string) int {
 	if s == "" {
 		return 0
 	}
-	return (utf8.RuneCountInString(s) + 3) / 4
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return estimateNonASCIITokens(s)
+		}
+	}
+	return (len(s) + 3) / 4
+}
+
+// estimateNonASCIITokens считает токены строки с не-ASCII рунами: ASCII-часть по прежней
+// формуле, остальное — в десятых долях токена (CJK/эмодзи 10, прочий non-ASCII 6).
+func estimateNonASCIITokens(s string) int {
+	ascii, tenths := 0, 0
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		switch {
+		case r < utf8.RuneSelf:
+			ascii++
+		case unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) ||
+			unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r) ||
+			(r >= 0x1F300 && r <= 0x1FAFF):
+			tenths += 10
+		default:
+			tenths += 6
+		}
+	}
+	return (ascii+3)/4 + (tenths+5)/10
 }
 
 // estimateMessageTokens — оценка токенов сообщения (4 на служебные поля + текст/вызовы/результаты

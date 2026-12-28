@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -234,6 +235,7 @@ type midTurnFakeLLM struct {
 	requests     [][]llm.Message
 	alwaysTool   bool
 	toolsTokens  int
+	summaryErr   error
 }
 
 func (f *midTurnFakeLLM) Chat(_ context.Context, messages []llm.Message, opts llm.ChatOptions) (*llm.ChatResponse, error) {
@@ -241,7 +243,11 @@ func (f *midTurnFakeLLM) Chat(_ context.Context, messages []llm.Message, opts ll
 	if len(opts.Tools) == 0 {
 		// Вызов сводки компакции (без схем инструментов).
 		f.summaryCalls++
+		summaryErr := f.summaryErr
 		f.mu.Unlock()
+		if summaryErr != nil {
+			return nil, summaryErr
+		}
 		return &llm.ChatResponse{Message: llm.Message{Role: "assistant", Content: "SUMMARY-OLD-CONTEXT"}, FinishReason: "stop"}, nil
 	}
 	f.mainCalls++
@@ -386,6 +392,72 @@ func TestMidTurnAutoCompactionBounded(t *testing.T) {
 	entries, _ := store.GetEntries(outcome.SessionID)
 	if got := countCompactions(entries); got != 3 {
 		t.Errorf("compaction entries = %d, want 3 (midTurnCompacts < 3)", got)
+	}
+}
+
+// TestMidTurnAutoCompactionFailureAttemptsCapped: сбойная сводка (LLM отвечает ошибкой на
+// каждом summary-запросе) не валит ход, но тоже тратит лимит: не больше 3 попыток
+// межшагового сжатия за ход, а не падающий summary-вызов на каждом шаге.
+func TestMidTurnAutoCompactionFailureAttemptsCapped(t *testing.T) {
+	fake := &midTurnFakeLLM{alwaysTool: true, summaryErr: errors.New("summary provider unavailable")}
+	const maxSteps = 12
+	system, store, _ := newMidTurnSystem(t, maxSteps, fake)
+	system.Config.ContextWindow = 100
+	system.Config.ContextWindowExplicit = true
+	system.Config.CompactReserve = 90
+	system.Config.CompactKeepTokens = 1500
+	system.Config.ModelContextDetect = false
+
+	outcome, err := system.Run(context.Background(), RoleOrchestrator, "hi", RunOptions{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if outcome.StopReason != StopMaxSteps {
+		t.Errorf("StopReason = %q, want StopMaxSteps", outcome.StopReason)
+	}
+	fake.mu.Lock()
+	summaryCalls := fake.summaryCalls
+	mainCalls := fake.mainCalls
+	fake.mu.Unlock()
+	if mainCalls != maxSteps {
+		t.Errorf("main LLM calls = %d, want %d", mainCalls, maxSteps)
+	}
+	// Стартовая компакция на пустой истории не срабатывает (nonSummary < 2), поэтому все
+	// summary-запросы межшаговые: 3 неудачные попытки (запросы 2, 3, 4), затем лимит.
+	if summaryCalls != 3 {
+		t.Errorf("summaryCalls = %d, want 3 (лимит попыток включает неудачные сводки)", summaryCalls)
+	}
+	entries, err := store.GetEntries(outcome.SessionID)
+	if err != nil {
+		t.Fatalf("GetEntries: %v", err)
+	}
+	if got := countCompactions(entries); got != 0 {
+		t.Errorf("compaction entries = %d, want 0 (все сводки упали)", got)
+	}
+	msgs, err := store.GetMessages(outcome.SessionID)
+	if err != nil {
+		t.Fatalf("GetMessages: %v", err)
+	}
+	// Полная несжатая история хода: user "hi" + 12 пар assistant(tool_call)/tool.
+	wantMsgs := 1 + 2*maxSteps
+	if len(msgs) != wantMsgs {
+		t.Fatalf("messages = %d, want %d (история не должна теряться при сбое сводки)", len(msgs), wantMsgs)
+	}
+	if msgs[0].Role != "user" || msgs[0].Content != "hi" {
+		t.Errorf("msgs[0] = %+v, want user hi", msgs[0])
+	}
+	assertNoOrphanToolResults(t, "GetMessages", msgs)
+	calls, results := 0, 0
+	for _, m := range msgs {
+		if m.Role == "assistant" && len(m.ToolCalls) == 1 {
+			calls++
+		}
+		if m.Role == "tool" {
+			results++
+		}
+	}
+	if calls != maxSteps || results != maxSteps {
+		t.Errorf("tool_calls = %d, tool results = %d, want %d/%d", calls, results, maxSteps, maxSteps)
 	}
 }
 
