@@ -97,7 +97,7 @@ func TestCaptureRejectsInvalidComponentsAndPaths(t *testing.T) {
 			t.Errorf("GetMeta with bad checkpointID %q must error", id)
 		}
 	}
-	if _, err := store.GetMeta(idOr("sess", "../evil"), "0123456789abcdef"); err == nil {
+	if _, err := store.GetMeta("../evil", "0123456789abcdef"); err == nil {
 		t.Error("GetMeta with bad rootSessionID must error")
 	}
 	// Ничего не создано вне baseDir / вообще не создано.
@@ -110,8 +110,6 @@ func TestCaptureRejectsInvalidComponentsAndPaths(t *testing.T) {
 		t.Error("Capture with abs outside root must be ignored")
 	}
 }
-
-func idOr(a, b string) string { return b }
 
 func TestListReadOnlyAndDeepCopyAndSort(t *testing.T) {
 	dataDir, root := testRoot(t)

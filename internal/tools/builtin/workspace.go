@@ -96,6 +96,10 @@ func isWorkspaceWriteForbidden(rel string) bool {
 	return strings.HasPrefix(parts[len(parts)-1], ".env")
 }
 
+// IsWorkspaceWriteForbidden — экспортированная обёртка для согласования правил
+// write-forbidden с откатом (те же пути, что запрещает workspace_write).
+func IsWorkspaceWriteForbidden(rel string) bool { return isWorkspaceWriteForbidden(rel) }
+
 // WorkspaceTools возвращает инструменты для папки задания: workspace_list/workspace_read/workspace_write.
 // Все пути — только внутри разрешённых workspace-корней (WorkspaceDirs, иначе WorkspaceDir; лексически и по реальному пути: symlink/junction наружу запрещены).
 func WorkspaceTools() []tools.Tool {

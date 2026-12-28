@@ -242,7 +242,7 @@ func TestEditReadOnlyRolesDenied(t *testing.T) {
 	ws := t.TempDir()
 	path := filepath.Join(ws, "a.txt")
 	writeTestFile(t, path, "hello\n")
-	for _, role := range []string{"reviewer", "plan"} {
+	for _, role := range []string{"reviewer", "plan", "explore"} {
 		tctx := editCtx(root, ws)
 		tctx.Role = role
 		if _, err := runEdit(t, tctx, map[string]any{"path": "a.txt", "old_string": "hello", "new_string": "bye"}); err == nil {

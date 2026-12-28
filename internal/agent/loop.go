@@ -181,6 +181,11 @@ type RunAgentOptions struct {
 	FollowUpMode string
 	// ToolExecution — режим выполнения батча инструментов: "parallel" (по умолчанию) | "sequential".
 	ToolExecution string
+	// ParallelSafeCall — опциональный предикат, разрешающий параллельное исполнение
+	// конкретного вызова тула с ExecutionMode == "sequential" (например delegate на
+	// read-only роль). Вызывается синхронно в горутине цикла до старта батча.
+	// Nil — прежнее поведение (любой sequential тул делает батч последовательным).
+	ParallelSafeCall func(call llm.ToolCall) bool
 	// BeforeToolCall/AfterToolCall — хуки вызова инструмента (nil — без хука).
 	BeforeToolCall BeforeToolCallFunc
 	AfterToolCall  AfterToolCallFunc
@@ -298,8 +303,10 @@ type toolCallAttempt struct {
 	terminate bool
 }
 
-// toolExecutionSequential: режим "sequential" глобально или хотя бы один тул батча требует sequential.
-func toolExecutionSequential(registry *tools.Registry, mode string, calls []llm.ToolCall) bool {
+// toolExecutionSequential: батч последовательный при глобальном режиме "sequential"
+// (предикат не вызывается) или если хотя бы один вызов тула с ExecutionMode ==
+// "sequential" не одобрен parallelSafe. Неизвестный тул не делает батч sequential.
+func toolExecutionSequential(registry *tools.Registry, mode string, calls []llm.ToolCall, parallelSafe func(call llm.ToolCall) bool) bool {
 	if strings.EqualFold(strings.TrimSpace(mode), "sequential") {
 		return true
 	}
@@ -307,7 +314,11 @@ func toolExecutionSequential(registry *tools.Registry, mode string, calls []llm.
 		return false
 	}
 	for _, call := range calls {
-		if tool, ok := registry.Get(call.Function.Name); ok && strings.EqualFold(strings.TrimSpace(tool.ExecutionMode), "sequential") {
+		tool, ok := registry.Get(call.Function.Name)
+		if !ok || !strings.EqualFold(strings.TrimSpace(tool.ExecutionMode), "sequential") {
+			continue
+		}
+		if parallelSafe == nil || !parallelSafe(call) {
 			return true
 		}
 	}
@@ -875,7 +886,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			}
 		} else if len(toolCalls) > 0 {
 			allTerminate := true
-			if toolExecutionSequential(opts.Registry, opts.ToolExecution, toolCalls) {
+			if toolExecutionSequential(opts.Registry, opts.ToolExecution, toolCalls, opts.ParallelSafeCall) {
 				for _, call := range toolCalls {
 					attempt := preflightToolCall(ctx, call, opts, emit)
 					if attempt.executable {

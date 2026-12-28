@@ -5,8 +5,8 @@ Navigation: [Documentation index](../README.md) · [Architecture](architecture.m
 Agent loop, role configuration, delegation, tools, workspaces, context files, usage, projects/tasks/session links and settings precedence.
 
 ## Agents and orchestration
-Built-in agents (order): `orchestrator_smart` (default), `orchestrator`, `build`, `plan`, `worker`,
-`reviewer`, `worker-very-smart`; the agent set, tools, prompts, models, per-agent thinking and delegation are
+Built-in agents (order, 8 total): `orchestrator_smart` (default), `orchestrator`, `build`, `plan`, `worker`,
+`reviewer`, `worker-very-smart`, `explore`; the agent set, tools, prompts, models, per-agent thinking and delegation are
 configured by `agents.json` (or legacy `roles.json`). Non-builtin tools — integration tools and MCP tools
 `mcp_<server>_<tool>` from `<settings dir>/mcp.json` (see [mcp.md](mcp.md)) — are available automatically
 to roles without an explicit `tools` list in `agents.json` (built-ins, legacy `roles.json`) and with
@@ -18,13 +18,14 @@ unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool 
 
 | agent | mode | tools | delegation | prompt purpose |
 |-------|------|-------|------------|----------------|
-| `orchestrator_smart` (default) | primary | orchestratorTools | `can_delegate`; `worker`, `reviewer`, `worker-very-smart` | planning, delegation, escalation to `worker-very-smart` |
+| `orchestrator_smart` (default) | primary | orchestratorTools | `can_delegate`; `worker`, `reviewer`, `worker-very-smart`, `explore` | planning, delegation, escalation to `worker-very-smart`; parallel read-only search via `explore` |
 | `orchestrator` | primary | orchestratorTools | `can_delegate`; `worker`, `reviewer` only | simple orchestration: worker ≤ 2 rounds, then report to the user (no `worker-very-smart`) |
 | `build` | primary | workerTools (write/edit/checks/`self_*`/push/merge/trial/`workspace_write`/`knowledge_write`/`task_set_*`) + `ask_user` | no | concise coding-agent prompt (EN/RU), inspired by the Pi/OpenCode build agents, with the shared ARES safety/evolution rules (evolution branch only, no direct main/master commits, never commit broken code, push/merge only after reviewer acceptance and explicit user consent, clean tree/no force-push, docs/changelog updates, secrets rule, AGENTS.md); edits code and runs checks |
 | `plan` | primary | reviewerTools (read-only) + `ask_user` | no | read-only planner: studies the task and produces a step-by-step plan; never modifies files/settings or runs state-changing commands (read-only also enforced in code via `isReadOnlyRole`, see below) |
 | `worker` | subagent | workerTools | — | existing executor prompt |
 | `reviewer` | subagent | reviewerTools | — | existing critic/acceptance prompt |
 | `worker-very-smart` | subagent | workerTools | — | existing stronger executor prompt (escalation) |
+| `explore` | subagent | exploreTools (`grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`, `self_diff`) | no (`can_delegate` false; not a primary role, not in `/agent` primary pickers) | fast read-only code search subagent: finds files/symbols/line ranges and returns a compact `path:line` summary; no `shell_exec`, no write/config/branch tools; parallel-safe target for `delegate` |
 
 Default tool matrix:
 - `orchestrator_smart`, `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge,
@@ -49,6 +50,19 @@ Default tool matrix:
   (create/switch denied); `shell_exec`/`self_checks` remain prompt-governed as before. `edit` is denied in
   code for `isReadOnlyRole` even if explicitly listed in `agents.json` `tools`. `plan` additionally
   has `ask_user` (the read-only guard does not block it); `reviewer` does not.
+- `explore`: exactly `exploreTools` (`grep`, `glob`, `self_list`, `self_read`, `workspace_list`,
+  `workspace_read`, `self_log`, `self_diff`) — all parallel read-only tools, no `shell_exec`, `self_config`,
+  `self_branch`, `self_checks`, `go_sdk`, `evolution_setup`, `usage_stats`, `web_fetch`, `skill_read`,
+  `ask_user`, write/commit/push tools or `delegate`. `explore` is also in `isReadOnlyRole`
+  (`internal/tools/builtin/readonly.go`, `internal/app/selfconfig.go`): if a user explicitly adds `edit`,
+  `self_config`, `task_set_*` or `self_branch` to its `tools` in `agents.json`, those mutating actions are
+  still denied in code (defense in depth). `explore` is a `subagent`, not primary-capable, so it is absent
+  from `PrimaryAgents()` and `/agent` primary pickers; it is callable via `delegate` (default `delegate_to`
+  of `orchestrator_smart` ends with `explore`; simple `orchestrator` stays `worker`, `reviewer` only).
+  Default `delegate_to` lists are filtered when a target is disabled in `agents.json`
+  (`{"agents":{"explore":{"disabled":true}}}` loads cleanly and drops `explore` from
+  `orchestrator_smart`'s default list); an explicit user `delegate_to` pointing at a disabled role is still
+  the `roles.error.delegateToDisabled` validation error.
 
 ### Search/edit tools and read limits
 - `BuiltinToolNames` includes `edit`, `grep`, `glob` (plus every other built-in tool), so they are never
@@ -79,7 +93,7 @@ Default tool matrix:
   is trimmed, at most 20 options; items with an empty/non-string `label` and non-object items are dropped,
   non-array `options` is treated as absent). Available only to primary agents:
   `orchestrator_smart`, `orchestrator`, `build`, `plan` (orchestratorTools/buildTools/planTools include
-  it; `worker`, `reviewer`, `worker-very-smart` do not have it). It calls `ToolContext.AskUser(ctx,
+  it; `worker`, `reviewer`, `worker-very-smart`, `explore` do not have it). It calls `ToolContext.AskUser(ctx,
   tools.AskUserRequest{Question, Options})` (`AskUserOption{Label, Description}`; filled from
   `RunOptions.AskUser`; the fullscreen TUI sets it per turn, subagents never inherit it; direct
   `RunAgent` callers pass `ToolContext.AskUser`) and returns the trimmed user answer as the tool result —
@@ -114,9 +128,9 @@ Default tool matrix:
   no-callback denial, delegate isolation, SafePreset chain blocking, secret masking in Summary and empty-policy
   allow-all.
 - `self_trial`: available to `orchestrator_smart`, `orchestrator`, `build`, `worker`, `worker-very-smart`; not
-  available to `plan`, `reviewer`.
+  available to `plan`, `reviewer`, `explore`.
 - `self_config({action, config?, settings?})`: self-configuration on user request, `ExecutionMode:
-  "sequential"`; available to all 7 built-in agents via `readTools`. `action` is required: `get` returns the
+  "sequential"`; available to all built-in agents with `readTools` (not `explore`). `action` is required: `get` returns the
   current `agents.json` file info (`path`, `exists`, `content` — the JSON object or `null`, `content_masked`,
   `warnings`), effective `default_agent`, effective agents (disabled omitted; `base_url` masked) and
   effective global settings — never API keys or secrets. Masking applies only to actual URL strings with
@@ -147,24 +161,57 @@ Default tool matrix:
   lookup) and/or applies `settings` via `PersistSettings`, reloads runtime roles/config and returns
   `{ok, applied:{agents_file?, settings, probed}, default_agent, note}` (changes take effect from the next
   turn). Any failure after the first mutation rolls back best-effort (restores/removes `agents.json`,
-  restores DB settings and process/runtime env snapshots, reloads). `plan`/`reviewer` may use `get`/`validate`
+  restores DB settings and process/runtime env snapshots, reloads). `plan`/`reviewer`/`explore` may use `get`/`validate`
   only; `apply` is denied. API keys are not managed by `self_config` (use `/settings` → API keys or env).
   Examples: `{"action":"get"}`; `{"action":"validate","config":{"default_agent":"build","agents":{"worker":
   {"model":"openai/gpt-4o-mini","thinking":"high"}}}}`; `{"action":"apply","settings":{"ARES_MODEL":
   "deepseek-chat","ARES_REASONING_EFFORT":"high"}}`; `{"action":"apply","config":{...full document...},
   "settings":{...}}`.
-- `delegate({agent, description, prompt})`: available to a role with `can_delegate: true` only at
+- `delegate({agent, description, prompt})`: `ExecutionMode: "sequential"` on the tool itself (the tool
+  matrix contract does not change); available to a role with `can_delegate: true` only at
   `depth < max_delegation_depth` (default 1 = only the root primary role delegates; 2+ = nested allowed)
   and only to roles from `delegate_to` (dynamic enum). Subagent gets a clean context (its system prompt + prompt),
   its own max steps (`max_steps`, default `ARES_MAX_STEPS`; `0` = unlimited), its own provider/model/endpoint/key, its own session
   with `role` and `parent_session_id`; subagent errors return `Error: ...` text and never crash the parent.
+- Parallel read-only delegation: the batch scheduler (`internal/agent/loop.go` `toolExecutionSequential` +
+  optional `RunAgentOptions.ParallelSafeCall`) runs a batch in parallel only when `ToolExecution` is not
+  `"sequential"` (`ARES_TOOL_EXECUTION=sequential` disables parallel delegation completely) AND every call
+  whose tool has `ExecutionMode: "sequential"` is approved by the predicate. `AgentSystem.Run` precomputes an
+  immutable map of parallel-safe targets (`buildParallelSafeDelegatePredicate` in `internal/agent/system.go`)
+  once per run; the predicate synchronously parses the `delegate` JSON arguments and reads only that local
+  map (no mutable `AgentSystem` fields). A target is parallel-safe only if: it exists/enabled, is in the
+  caller's `delegate_to`, has mode `subagent`/`all`, `can_delegate == false`, and ALL its effective
+  `Roles.ToolsForRole` tools are inside the strict read-only allowlist:
+  `grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`, `self_diff`,
+  `knowledge_read`, `knowledge_search`, `knowledge_list`, `usage_stats`, `web_fetch`, `projects_list`,
+  `project_get`, `task_current`, `skill_read`, `integrations_list` (18 names; no `shell_exec`, `self_branch`,
+  `self_config`, `self_checks`, `go_sdk`, `evolution_setup`, `mcp_*`, write/commit/push or unknown tools).
+  Built-in `reviewer` has `shell_exec` in its effective tools and is therefore intentionally NOT
+  parallel-safe; `explore` and custom read-only subagents without `shell_exec`/`mcp_*` are. A mixed batch
+  (`explore` + `worker`/`reviewer`/`self_write` etc.) and any batch with a non-approved sequential call
+  executes entirely sequentially as before. `preflightToolCall` (including `BeforeToolCall` and
+  `permissions.Manager` checks) always runs sequentially in the loop goroutine before tool goroutines
+  start; `role:"tool"` messages are appended strictly in the original `ToolCalls` order regardless of
+  completion order. Subagent concurrency is capped by an `AgentSystem` semaphore (`subSem`, capacity 4)
+  acquired before `Storage.CreateSession` and held for the whole child `Run`: a pre-canceled `ctx` returns
+  `ctx.Err()` and creates no child session. Subagent events stay serialized by `eventMu`; fullscreen TUI
+  receives them through its `events` channel in the main loop. Streaming `assistant_delta` events from
+  subagents (`Depth > 0`) are filtered out in `AgentSystem.Run`'s `emit` before `eventMu` — the TUI has a
+  single `streamIdx` per session, so parallel subagent deltas would otherwise glue into each other's
+  blocks. Subagents still stream inside `RunAgent`, but their complete answers and intermediate replies
+  reach UI/events as atomic `assistant_text` events with the subagent `Role` (and tools as
+  `tool_start`/`tool_result` with that role), so each subagent answer renders as its own block and is never
+  overwritten by another subagent's deltas or split by foreign tool events. Direct `RunAgent` callers and
+  root turns (`Depth == 0`) stream `assistant_delta` unchanged.
 - Workflow (`orchestrator_smart` prompt): plan → worker → reviewer → up to 2 worker revision rounds → escalate
   to worker-very-smart (up to 2 rounds) → otherwise return to the user with exact file/line, blocking finding
-  and reason. The simple `orchestrator` prompt has no escalation: worker ≤ 2 rounds, then report to the user.
+  and reason. The smart prompt also tells the orchestrator to delegate broad read-only code search to `explore`
+  (independent `explore` assignments can be batched in parallel; writing subagents run sequentially). The simple
+  `orchestrator` prompt has no escalation and no `explore`: worker ≤ 2 rounds, then report to the user.
 - Round limits and escalation live only in the orchestrator prompts (LLM-driven). Enforced in code:
   path guards and write-protected dirs (not configurable), delegate target/depth/role checks,
-  `self_branch` create/switch role restriction (`orchestrator_smart`, `orchestrator`, `plan` and
-  `reviewer` can only use `current`/`list`), `self_commit` refuses direct commits on `main`/`master`,
+  `self_branch` create/switch role restriction (`orchestrator_smart`, `orchestrator`, `plan`, `reviewer`
+  and `explore` can only use `current`/`list`), `self_commit` refuses direct commits on `main`/`master`,
   `self_merge` runs checks on the merged tree before the merge commit (aborts on conflict/red checks),
   `knowledge_write` is sequential, per-role max_steps.
 - Events with `role`: `assistant_delta` (streaming text chunks before the final answer), `assistant_text`,
@@ -527,7 +574,7 @@ before auto-compaction, default 16384), `ARES_COMPACT_KEEP_TOKENS` (recent histo
 default 20000; all three positive ints via `positiveInt`, invalid → default),
 `ARES_LANG` (`en` default | `ru`),
 `ARES_WORKER_MODEL` / `ARES_REVIEWER_MODEL` / `ARES_VERY_SMART_MODEL`,
-`ARES_<ORCHESTRATOR_SMART|ORCHESTRATOR|BUILD|PLAN|WORKER|REVIEWER|VERY_SMART>_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_REASONING_EFFORT` / `_LLM_TIMEOUT`
+`ARES_<ORCHESTRATOR_SMART|ORCHESTRATOR|BUILD|PLAN|WORKER|REVIEWER|VERY_SMART|EXPLORE>_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_REASONING_EFFORT` / `_LLM_TIMEOUT`
 (fallback to globals; custom agents use `ARES_<UPPER_NAME>_*`), `ARES_AGENTS_FILE`, `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited; default 0), `ARES_PORT` (5887),
 `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,

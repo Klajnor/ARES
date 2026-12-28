@@ -270,7 +270,7 @@ func TestTaskSetStatusTool(t *testing.T) {
 	}
 
 	// reviewer/plan не могут (защита в туле)
-	for _, role := range []string{"reviewer", "plan"} {
+	for _, role := range []string{"reviewer", "plan", "explore"} {
 		roCtx := ctx
 		roCtx.Role = role
 		if _, err := statusTool.Execute(context.Background(), map[string]any{"status": "open"}, roCtx); err == nil || !strings.Contains(err.Error(), role) {

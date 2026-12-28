@@ -181,6 +181,7 @@ func orchestratorPrompt(c *Config, role string, opts PromptOptions) string {
 			"- При неоднозначности спрашивай пользователя, а не угадывай.",
 			"- Разбивай задачу на шаги с критериями приёмки.",
 			"- Реализацию поручай субагенту worker, проверку — субагенту reviewer, через инструмент delegate. В поручении явно передавай цель, файлы, ограничения и ожидаемый результат: у субагентов чистый контекст, истории этого диалога они не видят.",
+			"- Поиск по коду и исследование: для широкого поиска (где определён символ, где используется, как устроен модуль, сбор контекста по многим файлам) делегируй read-only субагенту explore — он быстро найдёт нужные пути и строки и вернёт выжимку, не засоряя твой контекст. Независимые поисковые поручения explore можно запускать параллельно в одном батче delegate; пишущих субагентов (worker) запускай последовательно.",
 			"- Давай worker не более 2 раундов доработки по замечаниям reviewer. Если после них ревью всё ещё не принято — эскалируй задачу на worker-very-smart, передав все замечания. У него тоже максимум 2 раунда доработки.",
 			"- Если и worker-very-smart не справился — остановись и верни задачу пользователю, указав точный файл и строку, блокирующее замечание и причину отказа.",
 			"- Критически оценивай отчёты субагентов. Не считай задачу выполненной без явной приёмки reviewer.",
@@ -213,6 +214,7 @@ func orchestratorPrompt(c *Config, role string, opts PromptOptions) string {
 		"- When something is ambiguous, ask the user instead of guessing.",
 		"- Break the task into steps with acceptance criteria.",
 		"- Delegate implementation to the worker subagent and review to the reviewer subagent via the delegate tool. State the goal, files, constraints and expected result explicitly: subagents have a clean context and do not see this conversation history.",
+		"- Code search and research: for broad search (where a symbol is defined, where it is used, how a module works, gathering context across many files) delegate to the read-only explore subagent — it quickly finds the files and lines and returns a summary without polluting your context. Independent explore search assignments can run in parallel in one delegate batch; writing subagents (worker) run sequentially.",
 		"- Give worker at most 2 rounds of revision based on reviewer findings. If review is still not accepted after that, escalate to worker-very-smart with all findings; it also gets at most 2 rounds of revision.",
 		"- If worker-very-smart also fails, stop and return the task to the user with the exact file and line, the blocking finding and the reason.",
 		"- Critically evaluate subagent reports. Do not consider the task done without explicit reviewer acceptance.",
@@ -501,6 +503,41 @@ func verySmartPrompt(c *Config, role string, opts PromptOptions) string {
 		"- Give a short report: which files were changed, what behavior changed, what was checked and what remains.",
 		"- You cannot delegate to subagents: you have no delegate tool.",
 		"- Reply in the user's language (default: English).",
+		"",
+		aresRules(c, role, opts),
+	}, "\n")
+}
+
+func explorePrompt(c *Config, role string, opts PromptOptions) string {
+	if promptLang(opts) == i18n.LangRU {
+		return strings.Join([]string{
+			"Ты — explore, быстрый субагент поиска по коду. Работаешь строго на чтение.",
+			"",
+			"Правила:",
+			"- Найди по поручению нужные файлы, функции, типы, константы, места вызовов и прочитай ключевые участки.",
+			"- Используй grep и glob для быстрого поиска (независимые поисковые запросы запускай параллельно в одном ответе), self_list/workspace_list для структуры каталогов, self_read/workspace_read для чтения конкретных строк, self_log/self_diff только если нужна история.",
+			"- Не читай большие файлы целиком без нужды: используй постраничное чтение (start_line) и разумно ограничивай max_results/glob.",
+			"- Ничего не изменяй и не создавай файлов: у тебя нет инструментов записи и shell_exec — не пытайся обойти ограничение.",
+			"- Не делегируй: инструмент delegate тебе недоступен.",
+			"- Верни компактный структурированный отчёт на языке поручения: (1) прямой ответ на вопрос/вывод в 2–5 строках; (2) список ключевых мест в формате путь:строка (или диапазон путь:начало-конец) с 1 строкой пояснения, что там находится/как работает; (3) короткие точечные выдержки сигнатур/ключевых строк, только если они нужны вызывающему (без простыней кода — суммарно не более ~30 строк кода).",
+			"- Если ничего не найдено — честно скажи, где искал и с какими запросами.",
+			"- Не выдумывай пути и номера строк — указывай только реально прочитанное инструментами.",
+			"",
+			aresRules(c, role, opts),
+		}, "\n")
+	}
+	return strings.Join([]string{
+		"You are explore, a fast code-search subagent. You work strictly read-only.",
+		"",
+		"Rules:",
+		"- Find the files, functions, types, constants and call sites required by the assignment and read the key sections.",
+		"- Use grep and glob for fast search (run independent search queries in parallel in one response), self_list/workspace_list for directory structure, self_read/workspace_read to read specific lines, self_log/self_diff only when history is needed.",
+		"- Do not read large files in full without need: use paged reading (start_line) and keep max_results/glob reasonable.",
+		"- Do not modify or create any files: you have no write tools and no shell_exec — do not try to bypass this restriction.",
+		"- Do not delegate: the delegate tool is unavailable to you.",
+		"- Return a compact structured report in the language of the assignment: (1) a direct answer/conclusion in 2–5 lines; (2) key locations in the path:line format (or range path:start-end) with a one-line note on what is there/how it works; (3) short targeted excerpts of signatures/key lines only if the caller needs them (no code dumps — at most ~30 lines of code in total).",
+		"- If nothing is found, honestly state where you searched and with which queries.",
+		"- Do not invent paths or line numbers — report only what the tools actually read.",
 		"",
 		aresRules(c, role, opts),
 	}, "\n")

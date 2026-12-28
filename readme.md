@@ -49,10 +49,13 @@
   интеграции, веб-интерфейс, настройка Go SDK/готовность пересборки, пробные сборки.
 
 ### Возможности
-- **Агенты и оркестрация**: встроенные агенты — `orchestrator_smart` (по умолчанию: планирует, делегирует,
+- **Агенты и оркестрация** (8 встроенных агентов): `orchestrator_smart` (по умолчанию: планирует, делегирует,
   эскалирует), `orchestrator` (простой), `build` (правит код и запускает проверки), `plan` (только чтение,
-  составляет план), субагенты `worker`/`reviewer`/`worker-very-smart`; агенты и их модели/thinking
-  настраиваются в `agents.json` (legacy `roles.json` поддержан).
+  составляет план), субагенты `worker`/`reviewer`/`worker-very-smart` и `explore` — быстрый read-only поиск
+  по коду с компактным отчётом `путь:строка` (без `shell_exec`); `orchestrator_smart` может запускать
+  несколько независимых read-only делегаций `explore` параллельно (до 4 одновременно; смешанные батчи и
+  `ARES_TOOL_EXECUTION=sequential` — последовательно); агенты и их модели/thinking настраиваются в
+  `agents.json` (legacy `roles.json` поддержан).
 - **Провайдеры LLM**: OpenAI-совместимый API и Anthropic Messages API; встроенные пресеты — базовые
   (DeepSeek, OpenAI, Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama,
   LM Studio, custom) и расширенный статичный каталог из models.dev/Pi (Cerebras, Together, Fireworks,
@@ -307,10 +310,13 @@ English).
   integrations, the web UI, Go SDK setup/rebuild readiness, trial builds.
 
 ### Features
-- **Agents and orchestration**: built-in agents — `orchestrator_smart` (default: plans, delegates,
+- **Agents and orchestration** (8 built-in agents): `orchestrator_smart` (default: plans, delegates,
   escalates), `orchestrator` (simple), `build` (edits code and runs checks), `plan` (read-only planner),
-  subagents `worker`/`reviewer`/`worker-very-smart`; agents and their model/thinking are configured in
-  `agents.json` (legacy `roles.json` supported).
+  subagents `worker`/`reviewer`/`worker-very-smart` and `explore` — fast read-only code search with a
+  compact `path:line` report (no `shell_exec`); `orchestrator_smart` can run several independent read-only
+  `explore` delegations in parallel (up to 4 at once; mixed batches and `ARES_TOOL_EXECUTION=sequential`
+  stay sequential); agents and their model/thinking are configured in `agents.json` (legacy `roles.json`
+  supported).
 - **LLM providers**: OpenAI-compatible API and Anthropic Messages API; built-in presets — original ones
   (DeepSeek, OpenAI, Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama,
   LM Studio, custom) and an expanded static catalog from models.dev/Pi (Cerebras, Together, Fireworks,

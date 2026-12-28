@@ -134,6 +134,8 @@ func (a *fsApp) openRevertConfirmByID(sessionID, checkpointID string) {
 			return
 		}
 	}
+	a.status = a.tr("tui.revert.notFound")
+	a.scr.Invalidate()
 }
 
 // confirmRevertCheckpoint — диалог подтверждения с bodyLines и двумя пунктами:

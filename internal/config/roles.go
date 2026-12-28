@@ -13,15 +13,16 @@ const (
 	RoleWorker            RoleName = "worker"
 	RoleReviewer          RoleName = "reviewer"
 	RoleWorkerVerySmart   RoleName = "worker-very-smart"
+	RoleExplore           RoleName = "explore"
 )
 
 // RoleNames — все встроенные роли в порядке объявления.
-var RoleNames = []RoleName{RoleOrchestratorSmart, RoleOrchestrator, RoleBuild, RolePlan, RoleWorker, RoleReviewer, RoleWorkerVerySmart}
+var RoleNames = []RoleName{RoleOrchestratorSmart, RoleOrchestrator, RoleBuild, RolePlan, RoleWorker, RoleReviewer, RoleWorkerVerySmart, RoleExplore}
 
-// IsSubagentRole сообщает, что роль — встроенный субагент (worker/reviewer/worker-very-smart).
+// IsSubagentRole сообщает, что роль — встроенный субагент (worker/reviewer/worker-very-smart/explore).
 func IsSubagentRole(role RoleName) bool {
 	switch role {
-	case RoleWorker, RoleReviewer, RoleWorkerVerySmart:
+	case RoleWorker, RoleReviewer, RoleWorkerVerySmart, RoleExplore:
 		return true
 	}
 	return false

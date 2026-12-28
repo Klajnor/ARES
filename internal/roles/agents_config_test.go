@@ -154,7 +154,7 @@ func TestAgentsJSONCustomAgentDefaultsAndDisable(t *testing.T) {
 		t.Errorf("researcher tools = %v", res.Tools)
 	}
 	// can_delegate без delegate_to → все остальные агенты с mode subagent|all
-	if strings.Join(res.DelegateTo, ",") != "worker,reviewer,worker-very-smart" {
+	if strings.Join(res.DelegateTo, ",") != "worker,reviewer,worker-very-smart,explore" {
 		t.Errorf("researcher default delegate_to = %v", res.DelegateTo)
 	}
 	// hidden остаётся в Roles, но не в PrimaryAgents
@@ -170,7 +170,7 @@ func TestAgentsJSONCustomAgentDefaultsAndDisable(t *testing.T) {
 			t.Error("hidden agent must not be in PrimaryAgents")
 		}
 	}
-	wantOrder := []string{"orchestrator_smart", "orchestrator", "plan", "worker", "reviewer", "worker-very-smart", "hidden_helper", "researcher"}
+	wantOrder := []string{"orchestrator_smart", "orchestrator", "plan", "worker", "reviewer", "worker-very-smart", "explore", "hidden_helper", "researcher"}
 	if strings.Join(rc.Order, ",") != strings.Join(wantOrder, ",") {
 		t.Errorf("Order = %v, want %v", rc.Order, wantOrder)
 	}
@@ -465,7 +465,7 @@ func TestBuildAndPlanAgents(t *testing.T) {
 			t.Errorf("%s tools missing ask_user", role)
 		}
 	}
-	for _, role := range []string{"worker", "reviewer", "worker-very-smart"} {
+	for _, role := range []string{"worker", "reviewer", "worker-very-smart", "explore"} {
 		if containsString(rc.Role(role).Tools, "ask_user") {
 			t.Errorf("%s must not have ask_user", role)
 		}

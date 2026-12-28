@@ -45,7 +45,10 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [Web UI](web
   responds after the current turn has actually stopped; `new_session` redacts secrets and length-limits the
   title like the web UI; `get_state` returns `{session_id, title, model, provider, reasoning_effort,
   workspace, is_streaming}`). The event
-  stream also includes `assistant_delta` (before the final `assistant_text`); everything else is unchanged.
+  stream also includes `assistant_delta` for the root turn agent (`Depth == 0`, before the final
+  `assistant_text`); delegated subagents do not emit `assistant_delta` — their complete replies arrive as
+  `assistant_text` with the subagent `role` (with `subagent_start`/`subagent_end` and tool events carrying
+  that role); everything else is unchanged.
   When a role has `agents.json` `fallback`, a successful switch emits `{"type":"fallback","role":...,"message":"preset/model"}` (no secrets); the fallback attempt's `usage`/`assistant_text` carry the fallback provider/model.
   After a successful `edit`/`self_write`/`workspace_write` the stream also includes an informational
   `{"type":"file_diff","role":...,"name":"<path>","result":"<diff>","ok":true}` event (redacted; `name` is the
@@ -330,7 +333,8 @@ Agent set, default agent, per-agent `model`/`thinking`, prompts, tools and deleg
 `agents.json` (lookup: `ARES_AGENTS_FILE` — must exist, relative to the settings dir → `<settings dir>/agents.json`
 → `<ARES_DATA_DIR>/agents.json`; absent → built-in agents + legacy `roles.json`). Built-ins (order):
 `orchestrator_smart` (default primary), `orchestrator`, `build`, `plan`, `worker`, `reviewer`,
-`worker-very-smart`; per-role env `ARES_<ROLE>_*` (e.g. `ARES_ORCHESTRATOR_SMART_MODEL`) > `agents.json` >
+`worker-very-smart`, `explore` (read-only search subagent, `subagent` mode, not in primary pickers);
+per-role env `ARES_<ROLE>_*` (e.g. `ARES_ORCHESTRATOR_SMART_MODEL`, `ARES_EXPLORE_MODEL`) > `agents.json` >
 legacy `roles.json` > built-in defaults. Search/edit built-ins `grep`, `glob` (read-only, all roles
 including `plan`/`reviewer`) and `edit` (targeted replacement in an existing file; given to
 `worker`/`worker-very-smart`/`build`, denied in code to `isReadOnlyRole` roles `plan`/`reviewer` even if

@@ -46,8 +46,10 @@
   (подробности — в разделе «RPC-режим (`ares rpc`)» ниже; события — также JSONL; `abort` отвечает после
   фактической остановки текущего хода; `new_session` редактирует секреты и ограничивает заголовок по длине,
   как веб-интерфейс; `get_state` возвращает `{session_id, title, model, provider, reasoning_effort,
-  workspace, is_streaming}`). В поток событий входят и `assistant_delta` (до финального `assistant_text`),
-  остальное без изменений. При `agents.json` `fallback` у роли успешное переключение даёт событие
+  workspace, is_streaming}`). В поток событий входят и `assistant_delta` для основного агента хода
+  (`Depth == 0`, до финального `assistant_text`); делегированные субагенты `assistant_delta` не шлют — их
+  полные ответы приходят событием `assistant_text` с ролью субагента (а также `subagent_start`/
+  `subagent_end` и события тулов с этой ролью); остальное без изменений. При `agents.json` `fallback` у роли успешное переключение даёт событие
   `{"type":"fallback","role":...,"message":"пресет/модель"}` (без секретов); `usage`/`assistant_text` этого
   хода относятся к модели-кандидату. После успешной записи `edit`/`self_write`/`workspace_write` в поток
   также попадает информационное событие
@@ -347,7 +349,8 @@ Authentication Fails... (request_id: ...) (url: https://api.deepseek.com/chat/co
 `agents.json` (поиск: `ARES_AGENTS_FILE` — обязан существовать, относительный путь — от каталога настроек →
 `<каталог настроек>/agents.json` → `<ARES_DATA_DIR>/agents.json`; нет файла → встроенные агенты + legacy
 `roles.json`). Встроенные (по порядку): `orchestrator_smart` (основной по умолчанию), `orchestrator`,
-`build`, `plan`, `worker`, `reviewer`, `worker-very-smart`; env роли `ARES_<ROLE>_*` (например
+`build`, `plan`, `worker`, `reviewer`, `worker-very-smart`, `explore` (read-only субагент поиска, режим
+`subagent`, не в переключателе основных агентов); env роли `ARES_<ROLE>_*` (например
 `ARES_ORCHESTRATOR_SMART_MODEL`) > `agents.json` > legacy `roles.json` > встроенные дефолты.
 Встроенные тулы поиска/правки `grep`, `glob` (только чтение, все роли включая `plan`/`reviewer`) и
 `edit` (точечная замена в существующем файле; у `worker`/`worker-very-smart`/`build`, в коде запрещён

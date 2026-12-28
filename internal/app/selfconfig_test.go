@@ -257,7 +257,7 @@ func TestSelfConfigGetNoSecrets(t *testing.T) {
 		t.Errorf("default_agent = %v", res["default_agent"])
 	}
 	agents, ok := res["agents"].([]any)
-	if !ok || len(agents) != 7 {
+	if !ok || len(agents) != 8 {
 		t.Fatalf("agents = %#v", res["agents"])
 	}
 	first := agents[0].(map[string]any)
@@ -325,7 +325,7 @@ func TestSelfConfigValidateProbeSuccess(t *testing.T) {
 	if !res.OK || len(res.Errors) != 0 {
 		t.Fatalf("validate res = %+v", res)
 	}
-	if res.DefaultAgent != "coder" || res.AgentsCount != 8 {
+	if res.DefaultAgent != "coder" || res.AgentsCount != 9 {
 		t.Errorf("default_agent=%q agents_count=%d", res.DefaultAgent, res.AgentsCount)
 	}
 	if len(res.Probed) != 2 {
@@ -948,7 +948,7 @@ func TestSelfConfigAnthropicProbe(t *testing.T) {
 
 func TestSelfConfigReadOnlyRoleDeniesApply(t *testing.T) {
 	scIsolateEnv(t)
-	for _, role := range []string{"reviewer", "plan"} {
+	for _, role := range []string{"reviewer", "plan", "explore"} {
 		t.Run(role, func(t *testing.T) {
 			settingsDir := t.TempDir()
 			server := newSCProbeServer(t, nil)

@@ -56,11 +56,11 @@ func TestLoadDefaultsNoFile(t *testing.T) {
 	if rc.Primary != "orchestrator_smart" || rc.MaxDelegationDepth != 1 {
 		t.Errorf("primary/depth = %q/%d", rc.Primary, rc.MaxDelegationDepth)
 	}
-	if strings.Join(rc.Order, ",") != "orchestrator_smart,orchestrator,build,plan,worker,reviewer,worker-very-smart" {
+	if strings.Join(rc.Order, ",") != "orchestrator_smart,orchestrator,build,plan,worker,reviewer,worker-very-smart,explore" {
 		t.Errorf("Order = %v", rc.Order)
 	}
 	smart := rc.Role("orchestrator_smart")
-	if !smart.CanDelegate || strings.Join(smart.DelegateTo, ",") != "worker,reviewer,worker-very-smart" || smart.Mode != ModePrimary {
+	if !smart.CanDelegate || strings.Join(smart.DelegateTo, ",") != "worker,reviewer,worker-very-smart,explore" || smart.Mode != ModePrimary {
 		t.Errorf("orchestrator_smart = %+v", smart)
 	}
 	if orch := rc.Role("orchestrator"); !orch.CanDelegate || strings.Join(orch.DelegateTo, ",") != "worker,reviewer" || orch.Mode != ModePrimary {
@@ -69,7 +69,7 @@ func TestLoadDefaultsNoFile(t *testing.T) {
 	if smart.Model != "deepseek-flash" || smart.BaseURL != "https://api.deepseek.com" || smart.APIKey != "sk-global" || smart.MaxSteps != 25 {
 		t.Errorf("orchestrator_smart resolved = %+v", smart)
 	}
-	for _, name := range []string{"build", "plan", "worker", "reviewer", "worker-very-smart"} {
+	for _, name := range []string{"build", "plan", "worker", "reviewer", "worker-very-smart", "explore"} {
 		if rc.Role(name).CanDelegate {
 			t.Errorf("%s can_delegate по умолчанию должен быть false", name)
 		}
@@ -79,10 +79,13 @@ func TestLoadDefaultsNoFile(t *testing.T) {
 			t.Errorf("%s mode = %q, want primary", name, rc.Role(name).Mode)
 		}
 	}
-	for _, name := range []string{"worker", "reviewer", "worker-very-smart"} {
+	for _, name := range []string{"worker", "reviewer", "worker-very-smart", "explore"} {
 		if rc.Role(name).Mode != ModeSubagent {
 			t.Errorf("%s mode = %q, want subagent", name, rc.Role(name).Mode)
 		}
+	}
+	if rc.IsPrimaryRole("explore") {
+		t.Error("explore must not be a primary role")
 	}
 	if rc.Role("worker").SystemPrompt != "" || rc.Role("orchestrator_smart").SystemPrompt != "" {
 		t.Error("у дефолтных ролей не должно быть пользовательского system_prompt")
@@ -123,7 +126,7 @@ func TestMergePartialOverride(t *testing.T) {
 	if rc.Source != filepath.Join(dir, "roles.json") {
 		t.Errorf("Source = %q", rc.Source)
 	}
-	if rc.Primary != "orchestrator_smart" || len(rc.Order) != 7 {
+	if rc.Primary != "orchestrator_smart" || len(rc.Order) != 8 {
 		t.Errorf("merge не должен менять primary/набор ролей: %q %v", rc.Primary, rc.Order)
 	}
 	worker := rc.Role("worker")
@@ -205,7 +208,7 @@ func TestNewCustomRolePrimaryAndDelegation(t *testing.T) {
 	if helper := rc.Role("helper"); helper == nil || len(helper.DelegateTo) != 0 || helper.Mode != ModePrimary {
 		t.Fatalf("helper = %+v", helper)
 	}
-	if strings.Join(rc.Order, ",") != "orchestrator_smart,orchestrator,build,plan,worker,reviewer,worker-very-smart,helper,researcher" {
+	if strings.Join(rc.Order, ",") != "orchestrator_smart,orchestrator,build,plan,worker,reviewer,worker-very-smart,explore,helper,researcher" {
 		t.Errorf("Order = %v", rc.Order)
 	}
 	prompt := BuildSystemPrompt(rc, "researcher", PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru"})
@@ -462,11 +465,11 @@ func TestDelegateToExplicitEmptyMeansNobody(t *testing.T) {
 	if strings.Join(rc.Role("orchestrator").DelegateTo, ",") != "worker,reviewer" {
 		t.Errorf("orchestrator delegate_to по умолчанию = %v", rc.Role("orchestrator").DelegateTo)
 	}
-	if smart := rc.Role("orchestrator_smart"); strings.Join(smart.DelegateTo, ",") != "worker,reviewer,worker-very-smart" {
+	if smart := rc.Role("orchestrator_smart"); strings.Join(smart.DelegateTo, ",") != "worker,reviewer,worker-very-smart,explore" {
 		t.Errorf("orchestrator_smart delegate_to по умолчанию = %v", smart.DelegateTo)
 	}
 	helper := rc.Role("helper")
-	if strings.Join(helper.DelegateTo, ",") != "worker,reviewer,worker-very-smart" {
+	if strings.Join(helper.DelegateTo, ",") != "worker,reviewer,worker-very-smart,explore" {
 		t.Errorf("helper delegate_to по умолчанию = %v", helper.DelegateTo)
 	}
 
@@ -735,7 +738,7 @@ func TestTrialToolInRoleMatrix(t *testing.T) {
 			t.Errorf("%s: нет self_trial (tools=%v)", role, rc.Role(role).Tools)
 		}
 	}
-	for _, role := range []string{"reviewer", "plan"} {
+	for _, role := range []string{"reviewer", "plan", "explore"} {
 		if has(role, "self_trial") {
 			t.Errorf("%s не должен иметь self_trial (tools=%v)", role, rc.Role(role).Tools)
 		}
@@ -809,6 +812,10 @@ func TestSkillReadToolInRoleMatrix(t *testing.T) {
 		t.Error("skill_read должен быть в BuiltinToolNames (иначе считается интеграционным тулом и попадёт всем ролям)")
 	}
 	rc := load(t, t.TempDir(), map[string]string{})
+	// explore намеренно ограничен exploreTools (без skill_read).
+	if rc.Role("explore") == nil {
+		t.Fatal("explore role missing")
+	}
 	for _, role := range []string{"orchestrator_smart", "orchestrator", "build", "plan", "worker", "reviewer", "worker-very-smart"} {
 		found := false
 		for _, name := range rc.Role(role).Tools {

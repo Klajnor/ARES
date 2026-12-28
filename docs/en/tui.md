@@ -233,8 +233,8 @@ and tests keep the line-based mode.
 - **Agent questions (`ask_user`, fullscreen)**: the `ask_user({question, options?})` tool (`question` —
   string, required; optional `options` — array of `{label, description?}` suggested answers, `label`
   required, at most 20; `ExecutionMode: "sequential"`) is available to primary agents that have it — built-in
-  `orchestrator_smart`, `orchestrator`, `build`, `plan` (`worker`, `reviewer`, `worker-very-smart` do not
-  have it; `plan`'s read-only guard does not block it); the agent waits for the answer, receives it as
+  `orchestrator_smart`, `orchestrator`, `build`, `plan` (`worker`, `reviewer`, `worker-very-smart`, `explore`
+  do not have it; `plan`'s read-only guard does not block it); the agent waits for the answer, receives it as
   the `ask_user` tool result and continues the same turn. When an agent calls `ask_user`, a question
   block `? Agent asks: <question>` (RU `? Агент спрашивает: …`) is added to that session's transcript;
   for the active session the status hint "Waiting for your answer — type it and press Enter" (RU «Жду
@@ -286,6 +286,13 @@ and tests keep the line-based mode.
   question in your final reply instead" (RU «в этом запуске нет интерактивного пользователя; задайте
   вопрос в финальном ответе»), and the agent continues/asks the question in its final reply. Custom
   agents get `ask_user` only if listed in their `tools`. Limitation: line mode has no question UI.
+- **Read-only `explore` subagent and parallel subagent blocks**: the built-in `explore` agent is a `subagent`
+  (mode `subagent`, not primary-capable), so it does not appear in `/agent` primary pickers or `Shift+Tab`
+  switching — only the primary agents do. `orchestrator_smart` can issue several `delegate` calls to
+  `explore` in one response: independent read-only `explore` delegations run in parallel (up to 4 at a time)
+  and their subagent blocks/events arrive through the TUI event channel in the main loop (background turns
+  and the active turn both keep working; history order follows the original tool call order). Mixed batches
+  with writing subagents (`worker`) or a globally sequential `ARES_TOOL_EXECUTION=sequential` stay sequential.
 - **Session switcher (`Alt+S`, fullscreen)**: `Alt+S` (decoded from `ESC s`, listed in `/help` keys and
   both fullscreen footer hints — idle and running turn) opens the session switcher; it is ignored inside dialogs and works while the
   active turn runs or waits for an `ask_user` answer — switching goes through the normal session switch

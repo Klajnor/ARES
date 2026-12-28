@@ -111,8 +111,8 @@ func TestEvolutionSetupToolStatusJSON(t *testing.T) {
 		t.Error("missing должен быть массивом (не nil)")
 	}
 
-	// reviewer/plan могут status, но не install
-	for _, role := range []string{"reviewer", "plan"} {
+	// reviewer/plan/explore могут status, но не install
+	for _, role := range []string{"reviewer", "plan", "explore"} {
 		ro := tctx
 		ro.Role = role
 		if _, err := tool.Execute(ctx, map[string]any{"action": "status"}, ro); err != nil {

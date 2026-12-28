@@ -180,10 +180,26 @@ func (r *Runtime) RevertSessionCheckpoint(sessionID, checkpointID string) (*Reve
 		return nil, gerr
 	} else if fresh == nil {
 		return nil, errors.New(i18n.T(lang, "app.revert.sessionNotFound", security.Redact(sessionID)))
-	} else {
-		sess = fresh
 	}
-	_ = sess
+
+	// BaseLeafID проверяется до любых изменений файлов на диске: иначе SetSessionLeaf
+	// упал бы уже после восстановления файлов.
+	if meta.BaseLeafID != "" {
+		entries, eerr := r.Storage.GetEntries(sessionID)
+		if eerr != nil {
+			return nil, errors.New(i18n.T(lang, "app.revert.checkpointFailed", security.Redact(checkpointID), eerr.Error()))
+		}
+		found := false
+		for i := range entries {
+			if entries[i].ID == meta.BaseLeafID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, errors.New(i18n.T(lang, "app.revert.badBaseLeaf", security.Redact(checkpointID)))
+		}
+	}
 
 	trustedRoots := r.revertTrustedRoots(sessionID)
 	if len(trustedRoots) == 0 {
@@ -215,7 +231,13 @@ func (r *Runtime) RevertSessionCheckpoint(sessionID, checkpointID string) (*Reve
 		if !found {
 			return nil, errors.New(i18n.T(lang, "app.revert.unsafePath", displayRel))
 		}
-		if resolved.Rel == "" || builtin.IsWriteForbidden(resolved.Rel) || builtin.IsWriteForbidden(resolved.RealRel) {
+		// Запрещён только путь, запрещённый ОБОИМИ инструментами записи сессии
+		// (self_*/edit: IsWriteForbidden; workspace_write: isWorkspaceWriteForbidden):
+		// ровно такие пути могли быть записаны и попасть в снапшот. .git/.env* запрещены
+		// обоими, dataDir/knowledgeDir по-прежнему отсекаются ниже по реальному пути.
+		if resolved.Rel == "" ||
+			(builtin.IsWriteForbidden(resolved.Rel) && builtin.IsWorkspaceWriteForbidden(resolved.Rel)) ||
+			(builtin.IsWriteForbidden(resolved.RealRel) && builtin.IsWorkspaceWriteForbidden(resolved.RealRel)) {
 			return nil, errors.New(i18n.T(lang, "app.revert.forbiddenPath", security.Redact(resolved.Rel)))
 		}
 		if builtin.IsInsideDir(resolved.Real, dataDir) ||
