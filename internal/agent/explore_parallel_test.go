@@ -988,6 +988,138 @@ func TestOrchestratorCannotDelegateExploreEndToEnd(t *testing.T) {
 	}
 }
 
+// streamBarrierSubLLM — потоковый fake субагентов: оба стрима входят одновременно
+// (барьер), затем шлют дельты с паузой 8 мс, чтобы при отсутствии подавления дельт
+// в общем OnEvent они гарантированно переплелись.
+type streamBarrierSubLLM struct {
+	mu          sync.Mutex
+	streamCalls int
+	chatCalls   int
+	entered     int
+	both        chan struct{}
+	once        sync.Once
+}
+
+func newStreamBarrierSubLLM() *streamBarrierSubLLM {
+	return &streamBarrierSubLLM{both: make(chan struct{})}
+}
+
+func (l *streamBarrierSubLLM) stats() (streamCalls, chatCalls int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.streamCalls, l.chatCalls
+}
+
+func (l *streamBarrierSubLLM) waitBoth(ctx context.Context) error {
+	l.mu.Lock()
+	l.entered++
+	if l.entered >= 2 {
+		l.once.Do(func() { close(l.both) })
+	}
+	l.mu.Unlock()
+	select {
+	case <-l.both:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(2 * time.Second):
+		return nil
+	}
+}
+
+func (l *streamBarrierSubLLM) Chat(_ context.Context, messages []llm.Message, _ llm.ChatOptions) (*llm.ChatResponse, error) {
+	l.mu.Lock()
+	l.chatCalls++
+	l.mu.Unlock()
+	content := "AAA-BBB-CCC"
+	if strings.Contains(lastUserText(messages), "find-target-B") {
+		content = "xxx-yyy-zzz"
+	}
+	return &llm.ChatResponse{Message: llm.Message{Role: "assistant", Content: content}, FinishReason: "stop"}, nil
+}
+
+func (l *streamBarrierSubLLM) ChatStream(ctx context.Context, messages []llm.Message, _ llm.ChatOptions, onDelta func(llm.StreamDelta)) (*llm.ChatResponse, error) {
+	l.mu.Lock()
+	l.streamCalls++
+	l.mu.Unlock()
+	if err := l.waitBoth(ctx); err != nil {
+		return nil, err
+	}
+	deltas := []string{"AAA-", "BBB-", "CCC"}
+	full := "AAA-BBB-CCC"
+	if strings.Contains(lastUserText(messages), "find-target-B") {
+		deltas = []string{"xxx-", "yyy-", "zzz"}
+		full = "xxx-yyy-zzz"
+	}
+	for _, d := range deltas {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(8 * time.Millisecond):
+		}
+		onDelta(llm.StreamDelta{Type: "text_delta", Text: d})
+	}
+	return &llm.ChatResponse{Message: llm.Message{Role: "assistant", Content: full}, FinishReason: "stop"}, nil
+}
+
+// TestExploreParallelStreamsSuppressSubagentDeltas: при параллельных стримящих explore
+// субагенты реально идут через ChatStream, но их EventAssistantDelta не доходят до
+// общего OnEvent; полные тексты приходят атомарными EventAssistantText с Role=explore.
+func TestExploreParallelStreamsSuppressSubagentDeltas(t *testing.T) {
+	sub := newStreamBarrierSubLLM()
+	parent := &parentScriptLLM{
+		first: []llm.ToolCall{
+			delegateToolCall("call_a", "explore", "find-target-A"),
+			delegateToolCall("call_b", "explore", "find-target-B"),
+		},
+		final: "done stream",
+	}
+	factory := func(role RoleName, _ string) LlmLike {
+		if role == RoleExplore {
+			return sub
+		}
+		return parent
+	}
+	env := newExploreTestEnv(t, "", factory, config.ToolExecutionParallel)
+	sess, err := env.store.CreateSession("stream", "orchestrator_smart", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := env.system.Run(ctx, RoleOrchestratorSmart, "stream both", RunOptions{SessionID: sess.ID})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if out == nil || !strings.Contains(out.Text, "done stream") {
+		t.Fatalf("outcome = %+v", out)
+	}
+	streamCalls, chatCalls := sub.stats()
+	if streamCalls < 2 || chatCalls != 0 {
+		t.Fatalf("streamCalls=%d chatCalls=%d, want >=2 and 0 (streaming path must be used)", streamCalls, chatCalls)
+	}
+	events := env.events.snapshot()
+	exploreDeltas := 0
+	texts := map[string]int{}
+	for _, ev := range events {
+		if ev.Role != "explore" {
+			continue
+		}
+		switch ev.Type {
+		case EventAssistantDelta:
+			exploreDeltas++
+		case EventAssistantText:
+			texts[ev.Text]++
+		}
+	}
+	if exploreDeltas != 0 {
+		t.Fatalf("explore EventAssistantDelta = %d, want 0 (subagent deltas must be suppressed in Run.emit)", exploreDeltas)
+	}
+	if texts["AAA-BBB-CCC"] != 1 || texts["xxx-yyy-zzz"] != 1 || len(texts) != 2 {
+		t.Fatalf("explore assistant_text events = %v, want exactly one of each full text", texts)
+	}
+}
+
 // TestCustomFinderPureParallelAndShellSequential: параллельность по честному правилу
 // тулов — кастомный finder_pure (grep/glob/self_read) идёт параллельно, finder_sh с
 // shell_exec — последовательно.

@@ -45,7 +45,10 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [Web UI](web
   responds after the current turn has actually stopped; `new_session` redacts secrets and length-limits the
   title like the web UI; `get_state` returns `{session_id, title, model, provider, reasoning_effort,
   workspace, is_streaming}`). The event
-  stream also includes `assistant_delta` (before the final `assistant_text`); everything else is unchanged.
+  stream also includes `assistant_delta` for the root turn agent (`Depth == 0`, before the final
+  `assistant_text`); delegated subagents do not emit `assistant_delta` — their complete replies arrive as
+  `assistant_text` with the subagent `role` (with `subagent_start`/`subagent_end` and tool events carrying
+  that role); everything else is unchanged.
   When a role has `agents.json` `fallback`, a successful switch emits `{"type":"fallback","role":...,"message":"preset/model"}` (no secrets); the fallback attempt's `usage`/`assistant_text` carry the fallback provider/model.
   After a successful `edit`/`self_write`/`workspace_write` the stream also includes an informational
   `{"type":"file_diff","role":...,"name":"<path>","result":"<diff>","ok":true}` event (redacted; `name` is the

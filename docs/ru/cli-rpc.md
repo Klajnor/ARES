@@ -46,8 +46,10 @@
   (подробности — в разделе «RPC-режим (`ares rpc`)» ниже; события — также JSONL; `abort` отвечает после
   фактической остановки текущего хода; `new_session` редактирует секреты и ограничивает заголовок по длине,
   как веб-интерфейс; `get_state` возвращает `{session_id, title, model, provider, reasoning_effort,
-  workspace, is_streaming}`). В поток событий входят и `assistant_delta` (до финального `assistant_text`),
-  остальное без изменений. При `agents.json` `fallback` у роли успешное переключение даёт событие
+  workspace, is_streaming}`). В поток событий входят и `assistant_delta` для основного агента хода
+  (`Depth == 0`, до финального `assistant_text`); делегированные субагенты `assistant_delta` не шлют — их
+  полные ответы приходят событием `assistant_text` с ролью субагента (а также `subagent_start`/
+  `subagent_end` и события тулов с этой ролью); остальное без изменений. При `agents.json` `fallback` у роли успешное переключение даёт событие
   `{"type":"fallback","role":...,"message":"пресет/модель"}` (без секретов); `usage`/`assistant_text` этого
   хода относятся к модели-кандидату. После успешной записи `edit`/`self_write`/`workspace_write` в поток
   также попадает информационное событие

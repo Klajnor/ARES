@@ -1167,6 +1167,12 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	ctx = withLLMSession(ctx, session.ID)
 
 	emit := func(event AgentEvent) {
+		// Субагенты не шлют потоковые дельты в общий UI-поток родителя: в TUI один streamIdx
+		// на сессию, и параллельные субагенты склеили бы дельты в чужие блоки. Полный текст
+		// каждого ответа субагента доставляется атомарным EventAssistantText (loop.go).
+		if depth > 0 && event.Type == EventAssistantDelta {
+			return
+		}
 		s.eventMu.Lock()
 		defer s.eventMu.Unlock()
 		if s.onEvent != nil {

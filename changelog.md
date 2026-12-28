@@ -45,6 +45,12 @@ Newest entries first. Every entry is bilingual RU + EN.
   по-прежнему защищены отдельно); `BaseLeafID` из `meta.json` проверяется до любых изменений файлов на
   диске (локализованная ошибка `app.revert.badBaseLeaf` при отсутствии записи в дереве); TUI
   `openRevertConfirmByID` при отсутствии чекпоинта показывает `tui.revert.notFound` вместо тихого no-op.
+- **Разделение блоков ответов параллельных субагентов в TUI**: `AgentSystem.Run`'s `emit` отбрасывает
+  потоковые `EventAssistantDelta` дочерних субагентов (`Depth > 0`) до `eventMu` — в TUI один `streamIdx`
+  на сессию, поэтому дельты параллельных `explore` больше не склеиваются в чужой блок и не дробятся чужими
+  событиями; полные и промежуточные ответы субагентов приходят атомарными `EventAssistantText` с ролью
+  субагента и показываются отдельными блоками (тулы — `EventToolStart`/`EventToolResult` с тегом роли).
+  Корневой ход (`Depth == 0`) и прямые вызовы `RunAgent` по-прежнему стримят `assistant_delta`.
 
 ### English
 - **Built-in `explore` subagent (8th built-in agent, `internal/roles`)**: fast read-only code search with a
@@ -83,6 +89,12 @@ Newest entries first. Every entry is bilingual RU + EN.
   `BaseLeafID` from `meta.json` is checked before any file changes on disk (localized
   `app.revert.badBaseLeaf` when the entry is absent from the tree); TUI `openRevertConfirmByID` shows
   `tui.revert.notFound` instead of a silent no-op when the checkpoint is missing.
+- **Separate answer blocks for parallel subagents in the TUI**: `AgentSystem.Run`'s `emit` drops streaming
+  `EventAssistantDelta` events of child subagents (`Depth > 0`) before `eventMu` — the TUI has a single
+  `streamIdx` per session, so parallel `explore` deltas no longer glue into foreign blocks or get split by
+  other events; complete and intermediate subagent replies arrive as atomic `EventAssistantText` with the
+  subagent role and render as separate blocks (tools as `EventToolStart`/`EventToolResult` tagged with the
+  role). Root turns (`Depth == 0`) and direct `RunAgent` calls keep streaming `assistant_delta`.
 
 ---
 

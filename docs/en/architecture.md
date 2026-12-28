@@ -1865,6 +1865,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   parallel mode (must be goroutine-safe); its `isError` argument is the heuristic `strings.HasPrefix(result,
   "Error:")` for executed calls (Registry.Execute encodes tool errors as `Error: ...` result strings) and
   the hook cannot change `isError`; hook panics are not recovered (tool panics are recovered by
+  `Registry.Execute`); `AgentSystem.Run`'s `emit` drops `EventAssistantDelta` when `depth > 0` before
+  taking `eventMu`, because the TUI has one `streamIdx` per session and parallel subagent deltas would
+  otherwise mix into foreign blocks; subagents' full/intermediate replies arrive as atomic
+  `EventAssistantText` with their `Role` (tools as `EventToolStart`/`EventToolResult` with that role),
+  while root turns and direct `RunAgent` calls keep streaming deltas;
   `Registry.Execute`); hooks: `ToolCallInfo{ID, Name, Arguments, Parsed}`,
   `BeforeToolCallFunc(ctx, call, tctx) (block bool, reason string, terminate bool)` — block turns the result
   into `Error: Blocked: <reason>` (or `Error: Blocked` when empty; reason redacted, isError=true); the

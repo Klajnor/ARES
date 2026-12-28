@@ -195,7 +195,14 @@ Default tool matrix:
   completion order. Subagent concurrency is capped by an `AgentSystem` semaphore (`subSem`, capacity 4)
   acquired before `Storage.CreateSession` and held for the whole child `Run`: a pre-canceled `ctx` returns
   `ctx.Err()` and creates no child session. Subagent events stay serialized by `eventMu`; fullscreen TUI
-  receives them through its `events` channel in the main loop.
+  receives them through its `events` channel in the main loop. Streaming `assistant_delta` events from
+  subagents (`Depth > 0`) are filtered out in `AgentSystem.Run`'s `emit` before `eventMu` — the TUI has a
+  single `streamIdx` per session, so parallel subagent deltas would otherwise glue into each other's
+  blocks. Subagents still stream inside `RunAgent`, but their complete answers and intermediate replies
+  reach UI/events as atomic `assistant_text` events with the subagent `Role` (and tools as
+  `tool_start`/`tool_result` with that role), so each subagent answer renders as its own block and is never
+  overwritten by another subagent's deltas or split by foreign tool events. Direct `RunAgent` callers and
+  root turns (`Depth == 0`) stream `assistant_delta` unchanged.
 - Workflow (`orchestrator_smart` prompt): plan → worker → reviewer → up to 2 worker revision rounds → escalate
   to worker-very-smart (up to 2 rounds) → otherwise return to the user with exact file/line, blocking finding
   and reason. The smart prompt also tells the orchestrator to delegate broad read-only code search to `explore`
