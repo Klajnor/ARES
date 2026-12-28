@@ -45,6 +45,7 @@ const (
 	EventSubagentEnd    = "subagent_end"
 	EventRetry          = "retry"
 	EventFallback       = "fallback"
+	EventFileDiff       = "file_diff"
 	EventDone           = "done"
 	EventError          = "error"
 )

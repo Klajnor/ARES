@@ -43,6 +43,8 @@ type ResolvedPath struct {
 	Rel string
 	// RealRel — реальный путь относительно реального корня (раскрывает junction/symlink внутри корня).
 	RealRel string
+	// Root — очищенный абсолютный корень, относительно которого вычислены Abs/Rel.
+	Root string
 }
 
 // RealpathOfNearestExisting резолвит symlink/junction в существующих компонентах пути,
@@ -158,6 +160,7 @@ func ResolveInsideRoot(rootDir, relPath string) (ResolvedPath, error) {
 		Real:    realTarget,
 		Rel:     filepath.ToSlash(rel),
 		RealRel: filepath.ToSlash(realRel),
+		Root:    rootAbs,
 	}, nil
 }
 
@@ -535,25 +538,49 @@ func SelfTools() []tools.Tool {
 				if !ok {
 					return "", errors.New("self_write: требуется content (строка)")
 				}
-				perm := os.FileMode(0o644)
-				if existing, err := os.Lstat(resolved.Abs); err == nil {
-					if existing.Mode()&os.ModeSymlink != 0 {
-						return "", fmt.Errorf("Запись в символическую ссылку запрещена: %s", resolved.Rel)
+				var result, oldText, diffPath string
+				diffOK := true
+				err = withPathWriteLock(resolved.Abs, func() error {
+					perm := os.FileMode(0o644)
+					existed := false
+					var info os.FileInfo
+					if existing, statErr := os.Lstat(resolved.Abs); statErr == nil {
+						if existing.Mode()&os.ModeSymlink != 0 {
+							return fmt.Errorf("Запись в символическую ссылку запрещена: %s", resolved.Rel)
+						}
+						if existing.IsDir() {
+							return fmt.Errorf("Это каталог: %s", resolved.Rel)
+						}
+						existed = true
+						info = existing
+						if p := existing.Mode().Perm(); p != 0 {
+							perm = p
+						}
+					} else if !os.IsNotExist(statErr) {
+						return statErr
 					}
-					if existing.IsDir() {
-						return "", fmt.Errorf("Это каталог: %s", resolved.Rel)
+					var oldBytes []byte
+					if existed {
+						oldBytes, diffOK = readWritePreimage(tctx, resolved, info, true)
 					}
-					if p := existing.Mode().Perm(); p != 0 {
-						perm = p
+					recordWriteSnapshot(tctx, resolved, perm, oldBytes, existed)
+					if err := os.MkdirAll(filepath.Dir(resolved.Abs), 0o755); err != nil {
+						return err
 					}
-				}
-				if err := os.MkdirAll(filepath.Dir(resolved.Abs), 0o755); err != nil {
+					if err := fsutil.WriteFileAtomic(resolved.Abs, []byte(content), perm); err != nil {
+						return err
+					}
+					result = fmt.Sprintf("Записано: %s (%d байт)", resolved.Rel, len(content))
+					oldText, diffPath = string(oldBytes), resolved.Rel
+					return nil
+				})
+				if err != nil {
 					return "", err
 				}
-				if err := fsutil.WriteFileAtomic(resolved.Abs, []byte(content), perm); err != nil {
-					return "", err
+				if diffOK {
+					emitWriteDiff(tctx, "self_write", diffPath, oldText, content)
 				}
-				return fmt.Sprintf("Записано: %s (%d байт)", resolved.Rel, len(content)), nil
+				return result, nil
 			},
 		},
 		{

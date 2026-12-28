@@ -39,6 +39,16 @@ type ToolContext struct {
 	// AskPermission — колбэк интерактивного подтверждения инструмента (политика ask);
 	// nil — неинтерактивный запуск/субагент (ask → deny).
 	AskPermission func(ctx context.Context, req PermissionRequest) (PermissionDecision, error)
+	// RootSessionID/TurnID/TurnBaseLeafID — группа снапшотов файлов корневого хода
+	// сессии (заполняет AgentSystem.Run; пусто — снапшоты выключены, например ephemeral
+	// --no-session или прямой вызов инструмента в тестах). TurnBaseLeafID — лист
+	// корневой сессии до user-сообщения хода.
+	RootSessionID  string
+	TurnID         string
+	TurnBaseLeafID string
+	// ReportDiff — колбэк для UI-события file_diff после успешной записи файла;
+	// nil — diff не отправляется. Модель получает только прежний краткий результат тула.
+	ReportDiff func(FileDiffReport)
 }
 
 // AskUserOption — предложенный вариант ответа на вопрос ask_user.
