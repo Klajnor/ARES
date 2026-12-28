@@ -2,11 +2,18 @@
 
 Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC](cli-rpc.md) · [Web UI](web.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
 
-- **Agents and orchestration**: built-in agents — primary `orchestrator_smart` (default; plans, delegates and
-  escalates to `worker-very-smart`), `orchestrator` (simple: delegates to `worker`/`reviewer` only), `build`
-  (coding agent: edits files, runs checks), `plan` (read-only planner: produces a plan, never modifies files
-  or settings), plus subagents `worker`, `reviewer`, `worker-very-smart`. Subagents get
-  a clean context, their own session, model/provider and step limit.
+- **Agents and orchestration** (8 built-in agents): primary `orchestrator_smart` (default; plans, delegates and
+  escalates to `worker-very-smart`, and can delegate read-only code search to `explore`), `orchestrator`
+  (simple: delegates to `worker`/`reviewer` only), `build` (coding agent: edits files, runs checks), `plan`
+  (read-only planner: produces a plan, never modifies files or settings), plus subagents `worker`,
+  `reviewer`, `worker-very-smart` and `explore` (fast read-only code search subagent: returns a compact
+  `path:line` summary; tools `grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`,
+  `self_log`, `self_diff`; no `shell_exec`, no writes, `can_delegate` false; not a primary agent, so it is
+  not in `/agent` primary pickers; configurable/disableable via `agents.json`). Subagents get
+  a clean context, their own session, model/provider and step limit. Independent read-only `explore`
+  delegations (and other parallel-safe read-only subagents without `shell_exec`/`mcp_*`) may run in
+  parallel — up to 4 at once; mixed batches with writers and `ARES_TOOL_EXECUTION=sequential` stay
+  sequential (see [agent.md](agent.md), "Parallel read-only delegation").
 - **Configurable agents**: `agents.json` (the modern format; schema below) configures the agent map, the
   default agent, per-agent `model`/`thinking` (`"preset/model#effort"` or object), prompts, tools,
   delegation and `hidden`/`disabled`; legacy `roles.json` (example — `roles.example.json`) still works —
@@ -463,7 +470,7 @@ and `agents` — a map `id → agent`. Agent fields:
 | `system` | system prompt (required, non-empty, for a new custom agent) |
 | `tools` | `"*"` or a list of tool names (required for a new custom agent; `delegate` is forbidden here) |
 | `can_delegate` | allow the `delegate` tool |
-| `delegate_to` | list of agent ids; `[]` = nobody; default for a delegating custom agent = all other non-hidden `subagent`/`all` agents |
+| `delegate_to` | list of agent ids; `[]` = nobody; default for a delegating custom agent = all other non-hidden `subagent`/`all` agents; default lists (incl. `orchestrator_smart`'s `worker`, `reviewer`, `worker-very-smart`, `explore`) are filtered when a target is `disabled`, while an explicit `delegate_to` to a disabled role is a validation error |
 | `max_steps` (alias `steps`) | per-agent step limit; `0` = unlimited; default inherits `ARES_MAX_STEPS` |
 | `provider` | `openai` \| `anthropic` |
 | `base_url` | explicit endpoint |
@@ -522,7 +529,10 @@ ignored. Without `agents.json` the legacy `roles.json` semantics are preserved.
 Validation: a new custom agent needs a non-empty `system` and `tools`; ids must not contain whitespace or
 `/`; `default_agent` must exist, not be disabled or hidden, and have mode `primary` or `all`; every
 `delegate_to` target must exist, not be disabled, and have mode `subagent` or `all` (a `primary`-only agent
-cannot be delegated to; a `subagent`-only agent cannot be the default primary); tools are checked against
+cannot be delegated to; a `subagent`-only agent cannot be the default primary; an explicit `delegate_to` to a
+disabled role is an error, while inherited built-in/generated default lists automatically drop disabled
+targets, e.g. `{"agents":{"explore":{"disabled":true}}}` loads and removes `explore` from
+`orchestrator_smart`'s default list); tools are checked against
 the available tools (`mcp_*` names are tolerated; `delegate` is forbidden in `tools`). An explicit `tools`
 list in `agents.json` (without `"*"`) is a strict allowlist (`RoleConfig.ToolsStrict`): besides the listed
 built-in tools it enables only exact `mcp_*` names from the list and prefix patterns `mcp_<prefix>*` (the
@@ -572,7 +582,7 @@ semantics to `agents.json` precedence rules above.
 
 ### Self-reconfiguration (`self_config`)
 The `self_config` agent tool lets an agent reconfigure ARES on the user's request with validation before
-any change; it is available to all 7 built-in agents via `readTools` and is `ExecutionMode: "sequential"`.
+any change; it is available to all built-in agents with `readTools` (not `explore`) and is `ExecutionMode: "sequential"`.
 Actions (required `action`): `get` (current `agents.json` `path`/`exists`/`content` plus
 `content_masked`, effective `default_agent`, effective agents with disabled omitted and `base_url` masked,
 effective global settings, and `warnings` — never API keys or secrets; masking applies only to actual URL

@@ -5,6 +5,87 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Встроенный read-only субагент `explore`, параллельная делегация read-only субагентов и надёжность отката
+## 2026-12-28 — Built-in read-only `explore` subagent, parallel read-only subagent delegation and revert reliability
+
+### Русский
+- **Встроенный субагент `explore` (8-й встроенный агент, `internal/roles`)**: быстрый поиск по коду только на
+  чтение с компактным структурированным отчётом (`путь:строка`, ключевые выдержки ≤ ~30 строк). Тулы —
+  ровно `exploreTools`: `grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`,
+  `self_log`, `self_diff` (все параллельные read-only); нет `shell_exec`, `self_config`, `self_branch`,
+  `go_sdk`, `evolution_setup`, write-тулов, `ask_user` и `delegate`; `mode: "subagent"`, `can_delegate: false`,
+  не primary (в пикеры основных агентов `/agent` не попадает). `explore` добавлен в `isReadOnlyRole`
+  (`internal/tools/builtin/readonly.go`, `internal/app/selfconfig.go`) — защита в глубину: даже при явном
+  расширении `tools` в `agents.json` `edit`, `self_branch` create/switch, `self_config apply`,
+  `task_set_*`, `go_sdk`/`evolution_setup` install и `edit` роли `explore` запрещены. `orchestrator_smart`
+  по умолчанию делегирует `worker`, `reviewer`, `worker-very-smart`, `explore` (в конец списка) и в промпте
+  (RU/EN) получил правило делегировать широкий поиск `explore`; простой `orchestrator` по-прежнему только
+  `worker`/`reviewer`. Дефолтные списки `delegate_to` фильтруются при `disabled` цели
+  (`{"agents":{"explore":{"disabled":true}}}` загружается без ошибки и убирает `explore` из списка
+  `orchestrator_smart`), а явный `delegate_to` на disabled-роль остаётся ошибкой валидации
+  `roles.error.delegateToDisabled`. `agents.json` позволяет задать `explore` модель/thinking/`disabled`.
+- **Параллельная делегация read-only субагентов (`internal/agent`)**: тул `delegate` по-прежнему имеет
+  `ExecutionMode: "sequential"`. Планировщик батча (`toolExecutionSequential` + опциональный
+  `RunAgentOptions.ParallelSafeCall`) запускает батч параллельно, только если `ToolExecution` не
+  `"sequential"` (`ARES_TOOL_EXECUTION=sequential` полностью отключает параллельную делегацию) и КАЖДЫЙ
+  sequential-вызов одобрен предикатом; предикат предвычисляет неизменяемую map параллельно-безопасных целей
+  (`buildParallelSafeDelegatePredicate`): цель в `delegate_to`, включена, `can_delegate: false`, режим
+  `subagent`/`all`, и ВСЕ её эффективные тулы `ToolsForRole` входят в строгий read-only белый список из 18
+  имён без `shell_exec`/`self_branch`/`self_config`/`mcp_*`/write-тулов. Поэтому `explore` и кастомные
+  read-only субагенты без `shell_exec` параллелятся, а встроенный `reviewer` (в его тулах есть `shell_exec`)
+  и смешанные батчи (`explore` + `worker`/`reviewer`/`self_write`) исполняются последовательно как раньше.
+  `preflightToolCall` (включая `BeforeToolCall` и проверки `permissions`) остаётся последовательным до
+  старта горутин; `role:"tool"` сообщения пишутся строго в исходном порядке `ToolCalls`. Семафор
+  `AgentSystem.subSem` (ёмкость 4) берёт слот до `Storage.CreateSession` и держит весь дочерний `Run`;
+  при уже отменённом `ctx` возвращается `ctx.Err()` и пустая дочерняя сессия не создаётся. События
+  субагентов сериализуются `eventMu`; полноэкранный TUI получает их через канал в главный цикл.
+- **Надёжность отката (ревью `v0.0.0.53`)**: `RevertSessionCheckpoint` согласован с правилами
+  `workspace_write` — путь запрещён, только если его запрещают ОБА инструмента записи (`.git`/`.env*`
+  запрещены обоими, а `<workspace>/data/note.txt` откатывается; реальные `dataDir`/`knowledgeDir`
+  по-прежнему защищены отдельно); `BaseLeafID` из `meta.json` проверяется до любых изменений файлов на
+  диске (локализованная ошибка `app.revert.badBaseLeaf` при отсутствии записи в дереве); TUI
+  `openRevertConfirmByID` при отсутствии чекпоинта показывает `tui.revert.notFound` вместо тихого no-op.
+
+### English
+- **Built-in `explore` subagent (8th built-in agent, `internal/roles`)**: fast read-only code search with a
+  compact structured report (`path:line`, key excerpts ≤ ~30 lines). Tools are exactly `exploreTools`:
+  `grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`, `self_diff` (all
+  parallel read-only); no `shell_exec`, `self_config`, `self_branch`, `go_sdk`, `evolution_setup`, write
+  tools, `ask_user` or `delegate`; `mode: "subagent"`, `can_delegate: false`, not primary (absent from
+  `/agent` primary pickers). `explore` is added to `isReadOnlyRole` (`internal/tools/builtin/readonly.go`,
+  `internal/app/selfconfig.go`) as defense in depth: even if `tools` is explicitly expanded in `agents.json`,
+  `edit`, `self_branch` create/switch, `self_config apply`, `task_set_*`, `go_sdk`/`evolution_setup` install
+  and `edit` are denied for `explore`. `orchestrator_smart` delegates by default to `worker`, `reviewer`,
+  `worker-very-smart`, `explore` (appended last) and its RU/EN prompt gained a rule to delegate broad search
+  to `explore`; simple `orchestrator` stays `worker`/`reviewer` only. Default `delegate_to` lists drop
+  disabled targets (`{"agents":{"explore":{"disabled":true}}}` loads cleanly and removes `explore` from
+  `orchestrator_smart`'s list), while an explicit `delegate_to` to a disabled role still fails with
+  `roles.error.delegateToDisabled`. `agents.json` can set `explore` model/thinking/`disabled`.
+- **Parallel read-only subagent delegation (`internal/agent`)**: the `delegate` tool keeps
+  `ExecutionMode: "sequential"`. The batch scheduler (`toolExecutionSequential` + optional
+  `RunAgentOptions.ParallelSafeCall`) runs a batch in parallel only when `ToolExecution` is not `"sequential"`
+  (`ARES_TOOL_EXECUTION=sequential` disables parallel delegation completely) and EVERY sequential call is
+  approved by the predicate; the predicate precomputes an immutable map of parallel-safe targets
+  (`buildParallelSafeDelegatePredicate`): target in `delegate_to`, enabled, `can_delegate: false`,
+  `subagent`/`all` mode, and ALL its effective `ToolsForRole` tools inside a strict 18-name read-only
+  allowlist without `shell_exec`/`self_branch`/`self_config`/`mcp_*`/write tools. Thus `explore` and custom
+  read-only subagents without `shell_exec` run in parallel, while built-in `reviewer` (its tools include
+  `shell_exec`) and mixed batches (`explore` + `worker`/`reviewer`/`self_write`) stay sequential as before.
+  `preflightToolCall` (including `BeforeToolCall` and `permissions` checks) remains sequential before tool
+  goroutines start; `role:"tool"` messages are appended strictly in the original `ToolCalls` order. The
+  `AgentSystem.subSem` semaphore (capacity 4) acquires a slot before `Storage.CreateSession` and holds it
+  for the whole child `Run`; with an already canceled `ctx` it returns `ctx.Err()` and creates no empty child
+  session. Subagent events are serialized by `eventMu`; the fullscreen TUI receives them via a channel in its
+  main loop.
+- **Revert reliability (v0.0.0.53 review)**: `RevertSessionCheckpoint` now agrees with `workspace_write` rules
+  — a path is forbidden only when BOTH write tools forbid it (`.git`/`.env*` are forbidden by both, while
+  `<workspace>/data/note.txt` is revertible; real `dataDir`/`knowledgeDir` stay protected separately);
+  `BaseLeafID` from `meta.json` is checked before any file changes on disk (localized
+  `app.revert.badBaseLeaf` when the entry is absent from the tree); TUI `openRevertConfirmByID` shows
+  `tui.revert.notFound` instead of a silent no-op when the checkpoint is missing.
+
+---
+
 ## 2026-12-28 — Снапшоты файлов хода, откат к точке дерева вместе с файлами и diff правок в TUI
 ## 2026-12-28 — Per-turn file snapshots, tree-point revert with files and edit diff in the TUI
 

@@ -194,12 +194,28 @@ including the `ask_user` matrix — `orchestrator_smart`/`orchestrator`/`build`/
 (hidden agent excluded from default `delegate_to` lists but delegable by explicit name),
 `TestAgentsJSONCustomAgentLegacyRolesOverridePrecedence` (legacy `roles.json` may override fields of a
 custom agent from `agents.json`, only fields `agents.json` did not set; env still wins),
-`TestAgentsDefaultPrimaryIsSmart` (default `orchestrator_smart`); read-only roles `plan`/`reviewer`
+`TestAgentsDefaultPrimaryIsSmart` (default `orchestrator_smart`); read-only roles `plan`/`reviewer`/`explore`
 enforced in tools (`internal/tools/builtin/readonly.go` `isReadOnlyRole`; covered in `go_sdk_test.go`,
-`evolution_setup_test.go`, `projects_test.go`, `evolution_test.go` — `install` of `go_sdk`/
+`evolution_setup_test.go`, `projects_test.go`, `evolution_test.go`, `edit_test.go` — `install` of `go_sdk`/
 `evolution_setup` denied, `task_set_projects`/`task_set_status` denied, `self_branch` create/switch denied
-while `current`/`list` allowed; `TestSelfBranchTool` loops over `orchestrator_smart`, `orchestrator`,
-`reviewer` and `plan`); primary-capable sessions (any role with mode `primary`|`all`, incl. legacy
+while `current`/`list` allowed, `edit` denied; `TestSelfBranchTool` loops over `orchestrator_smart`,
+`orchestrator`, `reviewer`, `plan` and `explore`); built-in `explore` role tests
+(`internal/roles/explore_test.go`: role properties, `builtinOrder` once, `orchestrator_smart` default
+delegate list ends with `explore`, simple `orchestrator` stays `worker`/`reviewer` only, real builtin
+`ToolsForRole` = 8 parallel read-only `exploreTools`, RU/EN prompts and orchestrator prompt rule,
+`agents.json` model override, `disabled: true` filtered from the default `delegate_to`, explicit
+`delegate_to` to disabled still errors); `internal/app/explore_guard_test.go` expands `explore` `tools` in
+`agents.json` and proves `edit`/`self_branch` create/`self_config` apply/`task_set_status` are still denied;
+parallel delegation (`internal/agent/explore_parallel_test.go`): `toolExecutionSequential` unit cases
+(global sequential never calls the predicate, all/any approved, nil predicate, unknown tool),
+`buildParallelSafeDelegatePredicate` unit cases (`explore`/custom read-only yes; `worker`/`reviewer`
+with `shell_exec`/custom `shell_exec`/`mcp_*`/ghost/invalid JSON no), barrier end-to-end test proving two
+`explore` delegations actually overlap (`maxSeen == 2`, `role:"tool"` order `call_a`,`call_b`, distinct child
+sessions, two subagent start/end OK events), non-overlap tests for mixed batches (`explore`+`worker`,
+`explore`+`reviewer`, `explore`+`self_write`) and `ARES_TOOL_EXECUTION=sequential` (`maxSeen == 1`),
+semaphore limit test (6 parallel `explore` → `maxSeen <= 4` and `>= 2`, 6 ordered results/events),
+canceled-context `delegate` creates no child session, ghost/explore and orchestrator-explore denial batches,
+custom `finder_pure` parallel vs `finder_sh` sequential; primary-capable sessions (any role with mode `primary`|`all`, incl. legacy
 `orchestrator`, run under their own saved role): `internal/app/agents_config_test.go`
 `TestPrepareRunAcceptsLegacyOrchestratorSession` and `TestRuntimeAppliesAgentsJSONModelAndEffort`
 (runtime uses the agents.json model/base URL/effort), CLI `internal/cli/legacy_session_test.go`
@@ -222,8 +238,8 @@ fields/agents, reset of an agent whose entry becomes empty deletes the entry, re
 a no-op), `TestSetAgentModelCreatesFileAndRejectsInvalid`
 (file/parent dirs created; empty model/agent/path and invalid effort rejected);
 self-configuration (`internal/app/selfconfig_test.go`): `TestSelfConfigToolRegistrationAndRoleMatrix`
-(`self_config` registered with `ExecutionMode: "sequential"`, actions get/validate/apply, available to all
-7 built-in agents via `readTools`/tool matrix), `TestSelfConfigGetNoSecrets` (agents_file path/exists/content,
+(`self_config` registered with `ExecutionMode: "sequential"`, actions get/validate/apply, available to
+built-in agents with `readTools` (not `explore`) / tool matrix), `TestSelfConfigGetNoSecrets` (agents_file path/exists/content,
 effective default agent/agents/settings, base_url masked, no API keys/secrets), `TestSelfConfigGetMasksUserinfoInFileContent`
 (`agents_file.content` stays valid JSON with userinfo in `base_url` masked, `content_masked: true`, warning,
 password not leaked), `TestSelfConfigGetDoesNotMaskNonURLStrings` (system prompt containing `x:y@` and a

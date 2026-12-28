@@ -230,9 +230,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   rollback (`mutatedFile`/`mutatedSettings`/`runtimeTouched`) — restore old file bytes or remove the newly
   created file, restore DB settings via `PersistSettings` plus env snapshots, call `PersistSettings(nil,
   nil)` only when the runtime was touched — and returns the sanitized error). Read-only
-  roles (`isReadOnlyRole` = `plan`/`reviewer`) may call `get`/`validate`; `apply` returns
+  roles (`isReadOnlyRole` = `plan`/`reviewer`/`explore`) may call `get`/`validate`; `apply` returns
   `self_config: role %q is read-only; apply is not allowed`. Tests: `internal/app/selfconfig_test.go`
-  (`TestSelfConfigToolRegistrationAndRoleMatrix` — all 7 built-in agents get it via `readTools`, sequential,
+  (`TestSelfConfigToolRegistrationAndRoleMatrix` — built-in agents with `readTools` get it (not `explore`), sequential,
   registration; `TestSelfConfigGetNoSecrets`; `TestSelfConfigValidateSchemaErrorsNoNetwork`;
   `TestSelfConfigValidateProbeSuccess` — httptest probe, distinct models, no secret leaks;
   `TestSelfConfigProbeFailureBlocksApply`; `TestSelfConfigApplyConfigWritesCanonicalAndReloads`;
@@ -1706,7 +1706,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   and validation before write.
 - `internal/roles/` — configurable agents: built-in defaults (tools, prompts, delegation) for
   `orchestrator_smart` (default primary), `orchestrator`, `build`, `plan`, `worker`, `reviewer`,
-  `worker-very-smart`; `agents.json` loading/merging/validation and legacy `roles.json` compatibility;
+  `worker-very-smart`, `explore` (8 total; `explore` is a read-only search subagent with `exploreTools`:
+  `grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`, `self_diff`;
+  `can_delegate` false, not primary); `agents.json` loading/merging/validation and legacy `roles.json` compatibility;
   per-role tool selection; default system prompts (EN primary, RU translation; custom system prompts are
   never translated) + runtime context block. Lookup: `findAgentsFile` — `ARES_AGENTS_FILE` (must exist;
   relative to settings dir) → `<settingsDir>/agents.json` → `<dataDir>/agents.json` (`""` = absent);
@@ -1714,11 +1716,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `ask_user` support: listed in `BuiltinToolNames`; `orchestratorTools` (and `buildTools` =
   `workerTools` + `ask_user`, `planTools` = `reviewerTools` + `ask_user`) include it, so
   `orchestrator_smart`, `orchestrator`, `build`, `plan` have it while `worker`, `reviewer`,
-  `worker-very-smart` do not; `plan`'s read-only guard (`isReadOnlyRole`) does not block it; tests:
+  `worker-very-smart`, `explore` do not; `plan`'s read-only guard (`isReadOnlyRole`) does not block it; tests:
   `internal/roles/agents_config_test.go` `TestBuildAndPlanAgents` (plan has `ask_user`, primary agents
   have it, subagents do not, `BuiltinToolNames["ask_user"]`).
-  `self_config` support: `self_config` is listed in `BuiltinToolNames` and in `readTools` (so all 7
-  built-in agents get it; `plan`/`reviewer` get/validate only — `apply` is denied in `app/selfconfig.go`);
+  `self_config` support: `self_config` is listed in `BuiltinToolNames` and in `readTools` (so built-in
+  agents with `readTools` get it — not `explore`; `plan`/`reviewer`/`explore` get/validate only — `apply` is denied in `app/selfconfig.go`);
   `ValidateAgentsContent(cfg, settingsDir, env, availableTools, content)` parses candidate `agents.json`
   content strictly and runs the same merge/validation path as `Load` (built-in agents + legacy `roles.json`
   merge via `buildConfig`, tool validation, presets from `providers.Load`); it resolves the source through
@@ -1770,13 +1772,21 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   Validation: new custom agent requires non-empty `system` + `tools`, ids without whitespace/`/`,
   `default_agent` must exist, be non-disabled, non-hidden and mode `primary`|`all`, `delegate_to` targets
   must exist, be non-disabled and mode `subagent`|`all` (default `delegate_to` for a delegating custom
-  agent = all other non-hidden `subagent`/`all` agents; a `hidden: true` agent is excluded from default
+  agent = all other non-hidden `subagent`/`all` agents; built-in default lists and generated defaults are
+  filtered against `disabled` targets before validation, so `{"agents":{"explore":{"disabled":true}}}` loads
+  and drops `explore` from `orchestrator_smart`'s default list, while an explicit user `delegate_to` to a
+  disabled role still fails with `roles.error.delegateToDisabled`); `orchestrator_smart` default list is
+  `worker`, `reviewer`, `worker-very-smart`, `explore`; `orchestrator` stays `worker`, `reviewer`; a
+  `hidden: true` agent is excluded from default
   lists but stays delegable by explicit name; test `TestHiddenSubagentExcludedFromDefaultDelegateTo`,
   `TestAgentsJSONCustomAgentLegacyRolesOverridePrecedence`), tools validated against available tools
   (`mcp_*` excepted, `delegate` forbidden); legacy mode/hidden fields accepted in `roles.json` too.
-  Prompts (`prompts.go`): `orchestratorPrompt` (smart escalation; shared rules list `self_branch` current/
-  list restriction for `orchestrator_smart`, `orchestrator`, `plan` and `reviewer`),
-  `simpleOrchestratorPrompt` (worker/reviewer only, ≤ 2 rounds, no `worker-very-smart`), `buildPrompt`
+  Prompts (`prompts.go`): `orchestratorPrompt` (smart escalation plus the rule to delegate broad read-only
+  search to `explore`, independent explore assignments can run in one parallel delegate batch; shared rules
+  list `self_branch` current/list restriction for `orchestrator_smart`, `orchestrator`, `plan`, `reviewer`),
+  `simpleOrchestratorPrompt` (worker/reviewer only, ≤ 2 rounds, no `worker-very-smart`, no `explore`),
+  `explorePrompt` (RU/EN read-only search subagent: compact structured report with `path:line`,
+  parallel `grep`/`glob`, no writes/`shell_exec`, no delegation, max ~30 lines of excerpts), `buildPrompt`
   (concise coding-agent prompt, EN/RU, inspired by Pi/OpenCode build agents, with the shared ARES safety/
   evolution rules: evolution branch only, no direct main/master commits, never commit broken code,
   push/merge only after reviewer acceptance and explicit user consent, clean tree/no force-push,
@@ -1831,8 +1841,23 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   parse args, emit `tool_start`, check the registry, `BeforeToolCall` hook; unparseable/unknown/blocked
   calls get an `Error: ...` result without running (isError=true, hooks skip the after hook); `executable`
   calls run in parallel by default (goroutines) or sequentially — `RunAgentOptions.ToolExecution`
-  ("parallel" default | "sequential", compared case-insensitively) or any tool in the batch with
-  `Tool.ExecutionMode == "sequential"` forces the whole batch sequential; parallel `tool_result` events come
+  ("parallel" default | "sequential", compared case-insensitively); global `"sequential"` always forces the
+  batch sequential without calling the predicate; otherwise any tool in the batch with
+  `Tool.ExecutionMode == "sequential"` forces the whole batch sequential UNLESS the optional
+  `RunAgentOptions.ParallelSafeCall(call llm.ToolCall) bool` predicate approves that call (called
+  synchronously in the loop goroutine before tool goroutines start; `nil` = old behavior). `AgentSystem.Run`
+  precomputes an immutable `parallelSafeTargets` map (`buildParallelSafeDelegatePredicate` in
+  `internal/agent/system.go`) and passes a closure that only parses the `delegate` JSON args and reads that
+  local map (no mutable `AgentSystem` fields). A target is parallel-safe iff it is in the caller's
+  `delegate_to`, exists/enabled, is `subagent`/`all`, `can_delegate == false`, and ALL effective
+  `Roles.ToolsForRole` tools are in the strict read-only allowlist (`parallelSafeDelegateToolNames`, 18
+  names: `grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`,
+  `self_diff`, `knowledge_read`, `knowledge_search`, `knowledge_list`, `usage_stats`, `web_fetch`,
+  `projects_list`, `project_get`, `task_current`, `skill_read`, `integrations_list`); `shell_exec`,
+  `self_branch`, `self_config`, `self_checks`, `go_sdk`, `evolution_setup`, `mcp_*` and unknown/write tools
+  are excluded — built-in `reviewer` has `shell_exec` and stays sequential, `explore` and custom read-only
+  subagents are parallel-safe. `delegate` keeps `ExecutionMode: "sequential"` on the tool; `preflight`
+  (`BeforeToolCall`/permissions) stays sequential before goroutines; parallel `tool_result` events come
   in completion order while history/tool messages are pushed in assistant source order; `RunAgent`'s emit
   mutex serializes `OnEvent` calls of that run, and `AgentSystem` has a shared `eventMu`/`emitEvent` mutex
   serializing all `s.onEvent` calls (Run emit, delegate start/end, child runs); `AfterToolCall` runs after
@@ -2002,7 +2027,16 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `s.CompactSession(ctx, session.ID, overflowRecoveryInstructions(s.Config.Lang))` (localized RU/EN recovery
   instruction from `overflowRecoveryInstructions`) and returns `s.Storage.GetMessages(session.ID)`;
   the `delegate` tool is registered with
-  `ExecutionMode: "sequential"` (forces its whole batch sequential); `RunOptions.AskUser` (`func(ctx
+  `ExecutionMode: "sequential"` (its batch is parallel only through `ParallelSafeCall` for read-only
+  targets, see above); `AgentSystem.subSem` is a semaphore channel of capacity `maxConcurrentSubagents` (4,
+  initialized in `NewAgentSystem`, lazy fallback under `s.mu`): `acquireSubagentSem(ctx)` checks `ctx.Err()`
+  before `select`, takes/releases `s.mu` only around the semaphore lookup (no wait under `s.mu`; lock order
+  `subSem` → `s.mu` is never nested), and `delegateTool.Execute` acquires a slot after the depth check and
+  BEFORE `Storage.CreateSession`, holding it for the whole child `Run` (`defer release`); a pre-canceled
+  `ctx` returns `ctx.Err()` and creates no child session. All shared `AgentSystem` fields (`s.Ctx`,
+  `repoInfo`/`repoDone`, `evolveLine`/`evolveDone`, `llms`) are read/written under `s.mu`
+  (`upgradeRootDir`, `repoPromptLine`, `evolutionPromptLine`, `llmFor`, `toolContextSnapshot`);
+  `RunOptions.AskUser` (`func(ctx
   context.Context, question string) (string, error)`) is passed as `runCtx.AskUser` for the root run
   only — delegated subagents never inherit it (they have no `ask_user` tool); direct `RunAgent` callers
   pass `ToolContext.AskUser` via `RunAgentOptions.Ctx`; tests `internal/agent/askuser_test.go`:
@@ -2280,15 +2314,16 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   mark archived projects `(archived)` via `projects.archivedTag`; `task_current`; `task_set_projects`
   rejects archived projects for new links (`storage.project.archived`) while an existing archived link stays
   updatable; `task_set_status`; tests: `internal/tools/builtin/projects_test.go`
-  `TestArchivedProjectsMarkersAndTaskLinks`), readonly roles (`readonly.go` `isReadOnlyRole(role)` = `plan`
-  or `reviewer`): `go_sdk`/`evolution_setup` `install` denied (`go_sdk.error.readOnly`/
+  `TestArchivedProjectsMarkersAndTaskLinks`), readonly roles (`readonly.go` `isReadOnlyRole(role)` = `plan`,
+  `reviewer`, or `explore`): `go_sdk`/`evolution_setup` `install` denied (`go_sdk.error.readOnly`/
   `evolution_setup.error.readOnly`), `task_set_projects`/`task_set_status` denied (`role %s cannot change
   the task (read-only)`), `self_branch` create/switch denied (`evolution.go`: only `current`/`list` — for
   `orchestrator_smart` and `orchestrator` too, in addition to `isReadOnlyRole`); `self_config` `apply` denied
-  for `plan`/`reviewer` in `app/selfconfig.go` (get/validate allowed); `shell_exec`/`self_checks`
+  for `plan`/`reviewer`/`explore` in `app/selfconfig.go` (get/validate allowed); `shell_exec`/`self_checks`
   remain prompt-governed; tests: `go_sdk_test.go`, `evolution_setup_test.go`, `projects_test.go`,
-  `evolution_test.go` (loops over `reviewer` and `plan`; `TestSelfBranchTool` covers
-  `orchestrator`/`orchestrator_smart`/`reviewer`/`plan`)),
+  `evolution_test.go` (loops over `reviewer`, `plan` and `explore`; `TestSelfBranchTool` covers
+  `orchestrator`/`orchestrator_smart`/`reviewer`/`plan`/`explore`); `internal/app/explore_guard_test.go`
+  expands `explore` tools in `agents.json` and proves mutating actions are still denied),
   usage (`usage_stats`; `usage.go` reads via
   `storage.NewWithSessionsDir(tctx.DataDir, tctx.SessionsDir)` when `tctx.SessionsDir` is non-empty, so it
   follows `--session-dir`; JSON `UsageStats` includes cache/cost aggregates and tool time/breakdown), web (`web_fetch`),
@@ -2820,8 +2855,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
    enforced in code (`Manager.Commit`/`self_commit` returns an error; detached HEAD is not blocked);
    `self_push` refuses `main`/`master` (explicit or the current branch) before calling `Push` — those go
    only through `self_merge`.
-   `self_branch` create/switch is denied in code for `orchestrator_smart`, `orchestrator`, `plan` and
-   `reviewer` (only `current`/`list`).
+   `self_branch` create/switch is denied in code for `orchestrator_smart`, `orchestrator`, `plan`,
+   `reviewer` and `explore` (only `current`/`list`).
 3. No task is done without explicit reviewer acceptance; reviewer never modifies files.
 4. Finalization after explicit reviewer acceptance and green checks, only on explicit user request/consent:
    `self_push({target, branch: <evolution branch>})` → `self_merge({branch, push_target: <target>})`.

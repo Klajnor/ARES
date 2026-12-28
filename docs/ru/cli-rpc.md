@@ -347,7 +347,8 @@ Authentication Fails... (request_id: ...) (url: https://api.deepseek.com/chat/co
 `agents.json` (поиск: `ARES_AGENTS_FILE` — обязан существовать, относительный путь — от каталога настроек →
 `<каталог настроек>/agents.json` → `<ARES_DATA_DIR>/agents.json`; нет файла → встроенные агенты + legacy
 `roles.json`). Встроенные (по порядку): `orchestrator_smart` (основной по умолчанию), `orchestrator`,
-`build`, `plan`, `worker`, `reviewer`, `worker-very-smart`; env роли `ARES_<ROLE>_*` (например
+`build`, `plan`, `worker`, `reviewer`, `worker-very-smart`, `explore` (read-only субагент поиска, режим
+`subagent`, не в переключателе основных агентов); env роли `ARES_<ROLE>_*` (например
 `ARES_ORCHESTRATOR_SMART_MODEL`) > `agents.json` > legacy `roles.json` > встроенные дефолты.
 Встроенные тулы поиска/правки `grep`, `glob` (только чтение, все роли включая `plan`/`reviewer`) и
 `edit` (точечная замена в существующем файле; у `worker`/`worker-very-smart`/`build`, в коде запрещён

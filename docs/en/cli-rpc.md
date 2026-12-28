@@ -330,7 +330,8 @@ Agent set, default agent, per-agent `model`/`thinking`, prompts, tools and deleg
 `agents.json` (lookup: `ARES_AGENTS_FILE` — must exist, relative to the settings dir → `<settings dir>/agents.json`
 → `<ARES_DATA_DIR>/agents.json`; absent → built-in agents + legacy `roles.json`). Built-ins (order):
 `orchestrator_smart` (default primary), `orchestrator`, `build`, `plan`, `worker`, `reviewer`,
-`worker-very-smart`; per-role env `ARES_<ROLE>_*` (e.g. `ARES_ORCHESTRATOR_SMART_MODEL`) > `agents.json` >
+`worker-very-smart`, `explore` (read-only search subagent, `subagent` mode, not in primary pickers);
+per-role env `ARES_<ROLE>_*` (e.g. `ARES_ORCHESTRATOR_SMART_MODEL`, `ARES_EXPLORE_MODEL`) > `agents.json` >
 legacy `roles.json` > built-in defaults. Search/edit built-ins `grep`, `glob` (read-only, all roles
 including `plan`/`reviewer`) and `edit` (targeted replacement in an existing file; given to
 `worker`/`worker-very-smart`/`build`, denied in code to `isReadOnlyRole` roles `plan`/`reviewer` even if
