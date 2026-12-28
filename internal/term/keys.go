@@ -42,6 +42,7 @@ const (
 	KeyPaste
 	KeyMouse
 	KeyOther
+	KeyF1
 )
 
 // Кнопки SGR-мыши для Key.MouseButton (как в xterm: код кнопки SGR).
@@ -394,6 +395,9 @@ func (d *Decoder) dispatchSeq(final byte, params string) Key {
 	case 'A', 'B', 'C', 'D', 'H', 'F':
 		// Например ESC [ A или ESC [ 1 ; 3 A (Alt+Up).
 		return withMods(Key{Kind: seqCursorKind(final)}, paramAt(ps, 1))
+	case 'P':
+		// SS3 F1 (ESC O P) и CSI F1 с модификаторами (ESC [ 1 ; 2 P).
+		return withMods(Key{Kind: KeyF1}, paramAt(ps, 1))
 	case '~':
 		switch paramAt(ps, 0) {
 		case 27:
@@ -405,6 +409,8 @@ func (d *Decoder) dispatchSeq(final byte, params string) Key {
 			return normalizeModKeys(withMods(k, paramAt(ps, 1)))
 		case 200:
 			return Key{Kind: KeyPaste, Paste: d.readPaste()}
+		case 11:
+			return withMods(Key{Kind: KeyF1}, paramAt(ps, 1))
 		case 1, 7:
 			return withMods(Key{Kind: KeyHome}, paramAt(ps, 1))
 		case 4, 8:
@@ -564,6 +570,8 @@ func keyFromCode(code int) Key {
 		return Key{Kind: KeyEnd}
 	case 57426:
 		return Key{Kind: KeyDelete}
+	case 57364:
+		return Key{Kind: KeyF1}
 	}
 	// Служебные клавиши kitty (lock/function/media/modifier, KP_INSERT/KP_BEGIN
 	// и прочие коды Private Use Area 0xE000..0xF8FF) — без руны-«тофу».

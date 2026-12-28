@@ -11,6 +11,7 @@ import (
 
 	"ares/internal/agent"
 	"ares/internal/app"
+	"ares/internal/buildinfo"
 	"ares/internal/config"
 	"ares/internal/i18n"
 	"ares/internal/knowledge"
@@ -174,6 +175,10 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 		if current != nil {
 			sessionLabel = current.ID
 		}
+		for _, ln := range asciiLogo {
+			fmt.Fprintln(out, paint(ln, ansiCyan+ansiBold, color))
+		}
+		fmt.Fprintln(out, paint(tr("tui.logo.tagline")+" · "+displayVersion(buildinfo.Version), ansiBold, color))
 		fmt.Fprintln(out, paint("═══ "+tr("tui.welcome", rt.Primary, rt.Workspace, sessionLabel)+" ═══", ansiBold, color))
 	}
 	printResume := func() {
@@ -190,10 +195,11 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 		fmt.Fprintln(out, tr("tui.resume.lineHint"))
 	}
 	printWelcome()
+	fmt.Fprintln(out, tr("tui.help.startupHintLine"))
 	// Предложение обновления — до списка --resume и до цикла ввода: ответ y/N
 	// читается из того же reader и не должен съедать первую введённую строку.
 	reader := bufio.NewReader(in)
-	if u, repo := checkStartupUpdate(rt, env, 2*time.Second); u != nil {
+	if u, repo := checkStartupUpdate(rt, env, 5*time.Second); u != nil {
 		if isTerminalReader(in) {
 			fmt.Fprint(out, tr("tui.update.available", u.Latest, u.Current)+" [y/N] ")
 			line, _ := reader.ReadString('\n')

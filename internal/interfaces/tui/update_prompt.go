@@ -52,6 +52,26 @@ func checkStartupUpdate(rt *app.Runtime, env map[string]string, timeout time.Dur
 	return u, repo
 }
 
+// updateCheckResult — итог фоновой стартовой проверки обновлений для главного цикла.
+type updateCheckResult struct {
+	u    *updater.Update
+	repo string
+}
+
+// onStartupUpdateChecked принимает результат фоновой проверки: при доступном
+// обновлении спрашивает пользователя, если слой диалога свободен и не идёт ход
+// (иначе предложение покажется после закрытия диалога/завершения хода).
+func (a *fsApp) onStartupUpdateChecked(ur updateCheckResult) {
+	if ur.u == nil {
+		return
+	}
+	a.pendingUpdate = ur.u
+	a.updateRepo = ur.repo
+	if a.dlg == nil && !a.running {
+		a.promptUpdate()
+	}
+}
+
 // updateAccepted: ответ y/yes/д/да (без учёта регистра и пробелов).
 func updateAccepted(line string) bool {
 	switch strings.ToLower(strings.TrimSpace(line)) {

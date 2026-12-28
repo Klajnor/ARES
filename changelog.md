@@ -5,6 +5,40 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-29 — Контекстная справка F1/Alt+7, ASCII-лого ARES и фоновая проверка обновлений при старте
+## 2026-12-29 — F1/Alt+7 context help, ARES ASCII logo and background startup update check
+
+### Русский
+- **Контекстная справка по клавишам (`F1` / `Alt+7`)**: открывается в любом окне и в любой момент —
+  основной экран (idle и во время хода), любой диалог (select/confirm/input/info/tree и др.) и строка
+  поиска `Ctrl+F`; первая строка называет текущий контекст, закрытие (`Esc`/`Enter` или повторный
+  `F1`/`Alt+7`) возвращает тот же диалог с сохранёнными фильтром, вводом и выделением. Декодер
+  `internal/term` получил `KeyF1` (SS3 `ESC O P`, CSI `11~`, kitty `CSI 57364 u`, xterm
+  modifyOtherKeys). Список хоткеев `tui.help.keys` переписан многострочно — одна строка на хоткей; при
+  старте показывается подсказка про `F1`/`Alt+7` и `/help`.
+- **ASCII-лого ARES при старте**: блочный логотип с tagline и версией в полноэкранном TUI (компактный
+  `ARES` на терминале уже 32 колонок) и в построчном режиме; баннер — только UI, в Storage не пишется.
+- **Стартовая проверка обновлений в фоне**: полноэкранный TUI открывается и принимает ввод сразу, проверка
+  идёт в фоне (таймаут 10 с) и при доступном обновлении показывает диалог «Доступно обновление» с
+  предложением обновиться (ждёт закрытия другого диалога или завершения хода); в построчном режиме —
+  синхронная проверка с таймаутом 5 с.
+
+### English
+- **Context key help (`F1` / `Alt+7`)**: opens in any window at any moment — main screen (idle or during
+  a turn), any dialog (select/confirm/input/info/tree etc.) and the `Ctrl+F` search line; the first line
+  names the current context, closing (`Esc`/`Enter` or `F1`/`Alt+7` again) restores the exact same dialog
+  with its filter, input text and selection. The `internal/term` decoder now understands `KeyF1` (SS3
+  `ESC O P`, CSI `11~`, kitty `CSI 57364 u`, xterm modifyOtherKeys). The `tui.help.keys` list is now
+  multiline — one hotkey per line; startup shows an `F1`/`Alt+7` and `/help` hint.
+- **ARES ASCII logo at startup**: block-letter logo with tagline and version in the fullscreen TUI
+  (compact `ARES` on terminals narrower than 32 columns) and in line mode; the banner is UI-only and
+  never written to Storage.
+- **Background startup update check**: the fullscreen TUI opens and accepts input immediately, the check
+  runs in the background (10 s timeout) and offers the available update via the "Update available" confirm
+  dialog (waits for another dialog to close or the turn to finish); line mode keeps a synchronous 5 s check.
+
+---
+
 ## 2026-12-28 — Лимиты модели `limit.context`/`limit.output`, стабильные диалоги поверх чата, ПКМ больше не отменяет
 ## 2026-12-28 — Model limits `limit.context`/`limit.output`, stable dialogs over a running chat, right mouse no longer cancels
 

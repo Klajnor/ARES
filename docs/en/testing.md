@@ -485,7 +485,19 @@ lock `57358` → `KeyOther`, unknown PUA `57499` → `KeyOther`, Shift+Tab `CSI 
 `9;2u` and modifyOtherKeys `27;2;9~` → `KeyTab` with `Shift: true` (plain Tab stays without Shift); TUI
 `internal/interfaces/tui/numpad_test.go`
 `TestFullscreenNumpadEnter`: fullscreen KP_ENTER in an empty editor sends nothing, after typing `hello` it
-sends like Enter and no private-use rune U+E046 appears in the output); mouse (`internal/term/keys_test.go`
+sends like Enter and no private-use rune U+E046 appears in the output); F1/Alt+7 (`internal/term/keys_test.go`
+`TestDecoderKeys`: F1 SS3 `\x1bOP`, CSI `\x1b[11~`, `\x1b[11;2~`, `\x1b[1;2P`, kitty `\x1b[57364u`,
+modifyOtherKeys `\x1b[27;1;57364~` → `KeyF1`; `\x1b7` → `KeyRune '7'` with `Alt: true`;
+`TestKittyFunctionalKeyCodes` `57364` → `KeyF1`; TUI `help_test.go`: `TestHelpKeyOpensContextHelpEverywhere`
+— F1/Alt+7 in main idle/running, select/confirm/input/info/tree dialogs and search mode opens the info
+help with context-specific text, Esc/repeat closes it and restores the same dialog/filter/input/query
+(confirm not answered by help), `TestHelpKeysMultilineOneHotkeyPerLine` — multiline `tui.help.keys` en/ru,
+at most one ` — ` per line, required substrings, `TestStartupHelpHintShown` — startup hint in fullscreen
+footer and line mode; `logo_test.go`: `TestFullscreenLogoStartupBanner` — ASCII logo + tagline in the
+first frames and 0 Storage messages, `TestLogoNarrowAndWideRendering` — compact `< 32` columns and widths
+bounded, `TestFullscreenLogoNarrowTerminal`, `TestLineLogoAndWelcome`; `update_prompt_test.go`
+`TestStartupUpdateCheckAsyncShowsPrompt` — blocked API server, TUI draws and takes input before the answer,
+then asks and decline/accept work); mouse (`internal/term/keys_test.go`
 `TestDecoderKeys`: SGR press/release/wheel/buttons/modifiers/coordinates, motion and malformed/truncated
 sequences → `KeyOther`, ordinary `M`/`m` runes and neighboring CSI/paste unaffected;
 `internal/config/config_test.go` `TestLoadConfigMouse`: `ARES_MOUSE` default on, `0`/`false`/`off`/`no`

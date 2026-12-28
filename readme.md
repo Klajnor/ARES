@@ -158,7 +158,10 @@
   (полноэкранный режим): ожидающие → выполняющиеся → недавние, текущая помечена, область «текущий
   проект/папка ↔ все» переключается `Ctrl+F`; `Ctrl+F` в диалогах выбора очищает фильтр и включает
   поиск. После каждого хода печатается строка-итог usage (токены с кэшем, время LLM, время инструментов,
-  цена если есть, модели).
+  цена если есть, модели). Контекстная справка по клавишам открывается `F1` или `Alt+7` в любом окне
+  (основной экран, диалог, строка поиска) и при закрытии возвращает предыдущий диалог; при старте
+  показываются ASCII-лого ARES и подсказка о справке, а проверка обновлений в полноэкранном TUI идёт в
+  фоне (TUI открывается сразу) и при доступном обновлении предлагает обновиться.
 - **Веб-интерфейс**: локальный SPA-чат с SSE, поиск/переименование/удаление сессий, панель настроек
   провайдера/модели/размышлений, Knowledge/Projects; защита от DNS rebinding (`Host` только loopback на
   loopback-бинде) и CSRF (`Origin` same-origin), на не-loopback бинде API закрыт Bearer-токеном
@@ -444,7 +447,10 @@ English).
   truncated), tool blocks carry `[role]` tags (e.g. `[worker]`/`[reviewer]`). `Ctrl+F` (fullscreen, outside
   dialogs) opens transcript search: a search line in the footer with a `(k/N)` counter, Enter/Up/Down to
   navigate matches, and Esc/Ctrl+C/Ctrl+D closing only the search without cancelling the turn or quitting
-  ARES; the 14 built-in slash commands are unchanged. Agents can ask questions with `ask_user`: a
+  ARES; the 14 built-in slash commands are unchanged. Context key help opens with `F1` or `Alt+7` in any
+  window (main screen, dialogs, search line) and closing it restores the previous dialog; startup shows an
+  ARES ASCII logo and a key-help hint, and the fullscreen startup update check runs in the background (the
+  TUI opens immediately) offering to update when a newer release is available. Agents can ask questions with `ask_user`: a
   question block and the answer in the session transcript, a `? M waiting` badge and `? ` markers in
   `/sessions`, the answer is any non-builtin input in the same turn; with `options` a select dialog of
   suggested answers opens (Enter — pick, Ctrl+E — add details, `✎ Custom answer…`/Esc — free typing);
