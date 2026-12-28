@@ -1,17 +1,27 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"ares/internal/config"
 	"ares/internal/fsutil"
 	"ares/internal/llm"
 )
+
+// appendTailWindow — максимальный хвост .jsonl, который просматривает горячий листовой
+// append (ParentID и занятые ID) вместо полного readEntriesLocked.
+const appendTailWindow = 256 * 1024
+
+// fullEntriesReads — число полных сканирований .jsonl в readEntriesLocked (тесты
+// детерминированно проверяют, что горячий append не делает полных чтений).
+var fullEntriesReads atomic.Int64
 
 // CompactionSummaryPrefix — префикс сообщения-сводки, подставляемого вместо сжатой истории.
 const CompactionSummaryPrefix = "[Summary of earlier conversation]\n"
@@ -179,6 +189,7 @@ func newEntryID(existing map[string]bool) string {
 // readEntriesLocked читает все записи сессии в порядке файла (без фильтра по ветке).
 // Голые строки llm.Message (старый формат) становятся записями legacy-<n> с цепочкой parent_id.
 func (s *Store) readEntriesLocked(sessionID string) ([]Entry, error) {
+	fullEntriesReads.Add(1)
 	if !validID(sessionID) {
 		return nil, nil
 	}
@@ -701,23 +712,199 @@ func (s *Store) SetSessionLeaf(sessionID, entryID string) (*Session, error) {
 	return session, nil
 }
 
-// appendLeafEntryLocked дописывает entry в JSONL (parent = текущий лист, свежий id) и делает его листом сессии.
-// Мету сессии записывает вызывающий.
+// isLeafEntryKind — типы envelope-записей, которые readEntriesLocked добавляет в entries.
+func isLeafEntryKind(typ string) bool {
+	switch typ {
+	case "message", "compaction", "branch_summary", "model_change", "thinking_level_change", "session_info":
+		return true
+	}
+	return false
+}
+
+// tailEnvelopeValid проверяет строку тем же разбором, что readEntriesLocked для её type:
+// битая строка в полном чтении пропускается, значит хвост нештатный и нужен fallback.
+func tailEnvelopeValid(typ string, line []byte) bool {
+	switch typ {
+	case "message":
+		var env rawMessageEnvelope
+		return json.Unmarshal(line, &env) == nil && env.Message != nil
+	case "compaction":
+		var env compactionEnvelope
+		return json.Unmarshal(line, &env) == nil
+	case "branch_summary":
+		var env branchSummaryEnvelope
+		return json.Unmarshal(line, &env) == nil
+	case "model_change":
+		var env modelChangeEnvelope
+		return json.Unmarshal(line, &env) == nil
+	case "thinking_level_change":
+		var env thinkingLevelChangeEnvelope
+		return json.Unmarshal(line, &env) == nil
+	case "session_info":
+		var env sessionInfoEnvelope
+		return json.Unmarshal(line, &env) == nil
+	}
+	return false
+}
+
+// fastLeafParentLocked вычисляет ParentID следующей листовой записи и множество занятых ID
+// по мете сессии и последним ≤ appendTailWindow байтам .jsonl, не читая файл целиком.
+// okFast=false — нужен точный fallback на readEntriesLocked+currentLeafID (старый лист вне
+// окна, legacy-only/legacy в хвосте, последняя строка длиннее окна, неизвестный type,
+// пустой id или битая строка). Вызывается под s.mu и storage.lock; файлов не создаёт.
+func (s *Store) fastLeafParentLocked(session *Session) (string, map[string]bool, bool, error) {
+	if session == nil {
+		return "", nil, false, nil
+	}
+	if session.LeafCleared {
+		// currentLeafID при LeafCleared всегда "" независимо от записей.
+		return "", map[string]bool{}, true, nil
+	}
+	f, err := os.Open(s.messagesFile(session.ID))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// Записей нет: currentLeafID возвращает "" и при пустом, и при непустом LeafID.
+			return "", map[string]bool{}, true, nil
+		}
+		return "", nil, false, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", nil, false, err
+	}
+	size := info.Size()
+	if size == 0 {
+		return "", map[string]bool{}, true, nil
+	}
+	start := size - appendTailWindow
+	if start < 0 {
+		start = 0
+	}
+	buf := make([]byte, size-start)
+	if _, err := f.ReadAt(buf, start); err != nil {
+		return "", nil, false, err
+	}
+	if start > 0 {
+		// Первый сегмент окна — хвост строки, начавшейся раньше окна: отбрасываем до '\n'.
+		idx := bytes.IndexByte(buf, '\n')
+		if idx < 0 {
+			// Ни одной полной строки в окне (последняя строка длиннее окна) — точный fallback.
+			return "", nil, false, nil
+		}
+		buf = buf[idx+1:]
+	}
+	tailIDs := make(map[string]bool)
+	for len(buf) > 0 {
+		var seg []byte
+		if i := bytes.LastIndexByte(buf, '\n'); i >= 0 {
+			seg = buf[i+1:]
+			buf = buf[:i]
+		} else {
+			seg = buf
+			buf = nil
+		}
+		line := bytes.TrimSpace(seg)
+		if len(line) == 0 {
+			continue
+		}
+		var probe struct {
+			Type json.RawMessage `json:"type"`
+			ID   string          `json:"id"`
+		}
+		if err := json.Unmarshal(line, &probe); err != nil {
+			return "", nil, false, nil
+		}
+		var typ string
+		if len(probe.Type) == 0 || json.Unmarshal(probe.Type, &typ) != nil || !isLeafEntryKind(typ) || probe.ID == "" {
+			// Legacy-строка (нет type), неизвестный type, пустой id (fallback entry-<lineNo>)
+			// или битая строка — решение о них отдаём полному readEntriesLocked.
+			return "", nil, false, nil
+		}
+		if session.LeafID != "" {
+			if probe.ID == session.LeafID {
+				if !tailEnvelopeValid(typ, line) {
+					return "", nil, false, nil
+				}
+				tailIDs[probe.ID] = true
+				return probe.ID, tailIDs, true, nil
+			}
+			// Не искомая запись: для множества занятых ID достаточно type+id.
+			tailIDs[probe.ID] = true
+			continue
+		}
+		// LeafID == "" и !LeafCleared: currentLeafID вернёт "" (строка 366), если в файле есть
+		// хоть одна не-legacy запись. Валидный envelope последней непустой строки хвоста —
+		// именно такая запись, дальше по файлу искать не нужно.
+		if !tailEnvelopeValid(typ, line) {
+			return "", nil, false, nil
+		}
+		tailIDs[probe.ID] = true
+		return "", tailIDs, true, nil
+	}
+	// Хвост пуст (только пустые строки) или LeafID не найден среди его записей — точный fallback.
+	return "", nil, false, nil
+}
+
+// writeLeafEntryLocked сериализует entry и дописывает его в .jsonl, затем обновляет
+// LeafID/LeafCleared/UpdatedAt в памяти (мету сессии пишет вызывающий). Под s.mu и storage.lock.
+func (s *Store) writeLeafEntryLocked(session *Session, entry Entry, now string) error {
+	line, err := encodeEntry(entry)
+	if err != nil {
+		return fmt.Errorf("не удалось сериализовать %s: %w", entry.Kind, err)
+	}
+	if err := s.appendJSONLine(s.messagesFile(session.ID), line); err != nil {
+		return err
+	}
+	session.LeafID = entry.ID
+	session.LeafCleared = false
+	session.UpdatedAt = now
+	return nil
+}
+
+// appendLeafEntryLocked дописывает entry в JSONL (parent = текущий лист, свежий id) по уже
+// прочитанным entries и делает его листом сессии. Мету сессии записывает вызывающий.
 func (s *Store) appendLeafEntryLocked(session *Session, entries []Entry, entry Entry) (Entry, error) {
 	now := nowStamp()
 	entry.ID = newEntryID(entryIDSet(entries))
 	entry.ParentID = currentLeafID(session, entries)
 	entry.Timestamp = now
-	line, err := encodeEntry(entry)
-	if err != nil {
-		return Entry{}, fmt.Errorf("не удалось сериализовать %s: %w", entry.Kind, err)
-	}
-	if err := s.appendJSONLine(s.messagesFile(session.ID), line); err != nil {
+	if err := s.writeLeafEntryLocked(session, entry, now); err != nil {
 		return Entry{}, err
 	}
-	session.LeafID = entry.ID
-	session.LeafCleared = false
-	session.UpdatedAt = now
+	return entry, nil
+}
+
+// appendLeafEntryFastLocked — горячий путь appendLeafEntryLocked без полного чтения .jsonl:
+// ParentID и занятые ID берутся из fastLeafParentLocked, при okFast=false — точный fallback
+// на readEntriesLocked+currentLeafID. now — общий штамп записи (AddMessage ставит его же в
+// message.CreatedAt). Вызывается под s.mu и storage.lock.
+func (s *Store) appendLeafEntryFastLocked(session *Session, entry Entry, now string) (Entry, error) {
+	parentID, existing, okFast, err := s.fastLeafParentLocked(session)
+	if err != nil {
+		return Entry{}, err
+	}
+	if !okFast {
+		entries, err := s.readEntriesLocked(session.ID)
+		if err != nil {
+			return Entry{}, err
+		}
+		existing = entryIDSet(entries)
+		parentID = currentLeafID(session, entries)
+	}
+	if existing == nil {
+		existing = make(map[string]bool)
+	}
+	if parentID != "" {
+		// Новый id не должен совпасть с parent (и с LeafID).
+		existing[parentID] = true
+	}
+	entry.ID = newEntryID(existing)
+	entry.ParentID = parentID
+	entry.Timestamp = now
+	if err := s.writeLeafEntryLocked(session, entry, now); err != nil {
+		return Entry{}, err
+	}
 	return entry, nil
 }
 
@@ -738,15 +925,11 @@ func (s *Store) AddBranchSummary(sessionID, summary, fromID string) (Entry, erro
 	if summary == "" {
 		return Entry{}, storageErr("storage.session.summaryRequired")
 	}
-	entries, err := s.readEntriesLocked(sessionID)
-	if err != nil {
-		return Entry{}, err
-	}
-	entry, err := s.appendLeafEntryLocked(session, entries, Entry{
+	entry, err := s.appendLeafEntryFastLocked(session, Entry{
 		Kind:    "branch_summary",
 		Summary: summary,
 		FromID:  fromID,
-	})
+	}, nowStamp())
 	if err != nil {
 		return Entry{}, err
 	}
@@ -778,16 +961,12 @@ func (s *Store) AddModelChange(sessionID, provider, model, baseURL string) (Entr
 		return Entry{}, storageErr("storage.session.modelRequired")
 	}
 	baseURL = strings.TrimSpace(baseURL)
-	entries, err := s.readEntriesLocked(sessionID)
-	if err != nil {
-		return Entry{}, err
-	}
-	entry, err := s.appendLeafEntryLocked(session, entries, Entry{
+	entry, err := s.appendLeafEntryFastLocked(session, Entry{
 		Kind:     "model_change",
 		Provider: provider,
 		Model:    model,
 		BaseURL:  baseURL,
-	})
+	}, nowStamp())
 	if err != nil {
 		return Entry{}, err
 	}
@@ -812,14 +991,10 @@ func (s *Store) ResetSessionModelOverrides(sessionID string) error {
 	if err != nil {
 		return err
 	}
-	entries, err := s.readEntriesLocked(sessionID)
-	if err != nil {
-		return err
-	}
-	if _, err := s.appendLeafEntryLocked(session, entries, Entry{
+	if _, err := s.appendLeafEntryFastLocked(session, Entry{
 		Kind:  "model_change",
 		Reset: true,
-	}); err != nil {
+	}, nowStamp()); err != nil {
 		return err
 	}
 	return s.writeSessionLocked(*session)
@@ -848,11 +1023,7 @@ func (s *Store) SwitchSessionRole(sessionID, role string) error {
 	if session.Role == role {
 		return nil
 	}
-	entries, err := s.readEntriesLocked(sessionID)
-	if err != nil {
-		return err
-	}
-	if _, err := s.appendLeafEntryLocked(session, entries, Entry{Kind: "model_change", Reset: true}); err != nil {
+	if _, err := s.appendLeafEntryFastLocked(session, Entry{Kind: "model_change", Reset: true}, nowStamp()); err != nil {
 		return err
 	}
 	session.Role = role
@@ -876,14 +1047,10 @@ func (s *Store) AddThinkingLevelChange(sessionID, level string) (Entry, error) {
 	if level != "" && !config.ValidReasoningEffort(level) {
 		return Entry{}, storageErr("storage.session.badThinkingLevel", level)
 	}
-	entries, err := s.readEntriesLocked(sessionID)
-	if err != nil {
-		return Entry{}, err
-	}
-	entry, err := s.appendLeafEntryLocked(session, entries, Entry{
+	entry, err := s.appendLeafEntryFastLocked(session, Entry{
 		Kind:  "thinking_level_change",
 		Level: level,
-	})
+	}, nowStamp())
 	if err != nil {
 		return Entry{}, err
 	}
@@ -913,14 +1080,10 @@ func (s *Store) AddSessionInfo(sessionID, name string) (Entry, error) {
 	if utf8.RuneCountInString(name) > 200 {
 		return Entry{}, storageErr("storage.session.nameTooLong", 200)
 	}
-	entries, err := s.readEntriesLocked(sessionID)
-	if err != nil {
-		return Entry{}, err
-	}
-	entry, err := s.appendLeafEntryLocked(session, entries, Entry{
+	entry, err := s.appendLeafEntryFastLocked(session, Entry{
 		Kind: "session_info",
 		Name: name,
-	})
+	}, nowStamp())
 	if err != nil {
 		return Entry{}, err
 	}

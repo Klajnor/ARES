@@ -3,6 +3,7 @@ package storage
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ares/internal/llm"
 )
 
 const crossProcTestTimeout = 20 * time.Second
@@ -53,6 +56,19 @@ func TestCrossProcLockHelper(t *testing.T) {
 			path := filepath.Join(root, fmt.Sprintf("helper-%d", i))
 			if _, err := st.AddFavorite(path); err != nil {
 				t.Fatalf("helper AddFavorite %d: %v", i, err)
+			}
+		}
+	case "append-messages":
+		count := 0
+		_, _ = fmt.Sscanf(os.Getenv("ARES_TEST_STORAGE_COUNT"), "%d", &count)
+		tag := os.Getenv("ARES_TEST_STORAGE_TAG")
+		st := New(dataDir)
+		_, _ = fmt.Fprintln(os.Stdout, "READY")
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		for i := 0; i < count; i++ {
+			msg := llm.Message{Role: "user", Content: fmt.Sprintf("helper %s #%d", tag, i)}
+			if err := st.AddMessage(sessionID, msg); err != nil {
+				t.Fatalf("helper AddMessage %d: %v", i, err)
 			}
 		}
 	default:
@@ -219,6 +235,103 @@ func TestCrossProcFavoritesNoLostUpdates(t *testing.T) {
 	}
 	if len(favs) != 2*n || len(unique) != 2*n {
 		t.Fatalf("favorites = %d (unique %d), want %d unique entries", len(favs), len(unique), 2*n)
+	}
+}
+
+// TestCrossProcAddMessageNoLostUpdates: несколько процессов одновременно дописывают
+// сообщения в одну сессию через быстрый листовой append (общий storage.lock сериализует):
+// ни одно сообщение не теряется, строки JSONL не склеиваются, цепочка ParentID линейна.
+func TestCrossProcAddMessageNoLostUpdates(t *testing.T) {
+	const helpers = 3
+	const perHelper = 20
+	dir := t.TempDir()
+	st := New(dir)
+	sess, err := st.CreateSession("cross", "orchestrator", "")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if err := st.AddMessage(sess.ID, llm.Message{Role: "user", Content: "start"}); err != nil {
+		t.Fatalf("AddMessage start: %v", err)
+	}
+	type helperProc struct {
+		stdin io.WriteCloser
+		wait  func() error
+	}
+	procs := make([]helperProc, 0, helpers)
+	for i := 0; i < helpers; i++ {
+		_, stdin, wait := startCrossProcHelper(t, "append-messages",
+			"ARES_TEST_STORAGE_DIR="+dir,
+			"ARES_TEST_STORAGE_SESSION="+sess.ID,
+			fmt.Sprintf("ARES_TEST_STORAGE_COUNT=%d", perHelper),
+			fmt.Sprintf("ARES_TEST_STORAGE_TAG=h%d", i),
+		)
+		procs = append(procs, helperProc{stdin: stdin, wait: wait})
+	}
+	for _, p := range procs {
+		_ = p.stdin.Close()
+	}
+	for i, p := range procs {
+		if err := p.wait(); err != nil {
+			t.Fatalf("helper %d exit: %v", i, err)
+		}
+	}
+	want := 1 + helpers*perHelper
+	entries, err := st.GetEntries(sess.ID)
+	if err != nil {
+		t.Fatalf("GetEntries: %v", err)
+	}
+	if len(entries) != want {
+		t.Fatalf("entries = %d, want %d (ни одно сообщение не потеряно)", len(entries), want)
+	}
+	seen := make(map[string]bool, want)
+	for i, e := range entries {
+		if e.ID == "" || seen[e.ID] {
+			t.Fatalf("entry[%d]: пустой или дублирующийся id %q", i, e.ID)
+		}
+		seen[e.ID] = true
+		if e.Kind != "message" {
+			t.Fatalf("entry[%d]: kind = %q, want message", i, e.Kind)
+		}
+		wantParent := ""
+		if i > 0 {
+			wantParent = entries[i-1].ID
+		}
+		if e.ParentID != wantParent {
+			t.Fatalf("entry[%d]: ParentID = %q, want %q (линейная цепочка без потерь)", i, e.ParentID, wantParent)
+		}
+	}
+	branch, err := st.GetBranchEntries(sess.ID)
+	if err != nil {
+		t.Fatalf("GetBranchEntries: %v", err)
+	}
+	if len(branch) != want {
+		t.Fatalf("branch = %d, want %d", len(branch), want)
+	}
+	msgs, err := st.GetMessages(sess.ID)
+	if err != nil {
+		t.Fatalf("GetMessages: %v", err)
+	}
+	if len(msgs) != want {
+		t.Fatalf("messages = %d, want %d", len(msgs), want)
+	}
+	// Сырой JSONL: каждая непустая строка — самостоятельный валидный JSON (ничего не склеено).
+	raw, err := os.ReadFile(st.messagesFile(sess.ID))
+	if err != nil {
+		t.Fatalf("ReadFile jsonl: %v", err)
+	}
+	lines := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		lines++
+		if !json.Valid([]byte(line)) {
+			t.Fatalf("строка %d в .jsonl — не валидный JSON (склеены записи?): %.120q", lines, line)
+		}
+	}
+	if lines != want {
+		t.Fatalf("строк в .jsonl = %d, want %d", lines, want)
 	}
 }
 
