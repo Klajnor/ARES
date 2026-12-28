@@ -237,6 +237,26 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestSelfConfigAnthropicProbe` — Anthropic agent probed twice (validate + apply) via `x-api-key` on
   `/v1/messages`; `TestSelfConfigReadOnlyRoleDeniesApply` — `plan`/`reviewer` get/validate allowed, apply
   denied, nothing written).
+- Provider probe/import (`internal/app/provider_probe.go`, `opencode_import.go`,
+  `internal/providers/models_file_write.go`): `Runtime.ProbeProvider(ctx, providerID, model)` loads
+  `providers.Load`, resolves the probed provider's own key via `ResolveRoleAPIKey` (`"probe"` role config),
+  calls `probeSelfConfigModel` (timeout ≤60 s) and returns
+  `ProviderProbeResult{ProviderID, Provider, Model, BaseURL, OK, LatencyMs, Error, KeySource, KeyName,
+  KeyHint}` with `MaskURLSecrets`/`Redact` on URL/error and only `db` key name/hint, env var name, `local`
+  or `none` (never the secret). `PreviewOpenCodeImport(path)` parses JSONC (`stripJSONC`: comments and
+  trailing commas outside strings, 8 MiB limit, regular file) into an `OpenCodeImportPlan` (provider previews,
+  warnings, source sha256, private patches/keys) without writing; `ApplyOpenCodeImport(plan)` rejects a
+  changed source, merges via `providers.BuildMergedModelsJSON` (field-by-field over raw `models.json`
+  objects, unknown fields/top-level keys preserved, validation through `applyModelsData` — the same path as
+  `Load`), writes `models.json` atomically 0600 with rollback on failure, stores literal `apiKey` values
+  via `SaveProviderKey` (never in `models.json`) and calls `RefreshProviderKeys`. `{env:VAR}` keys merge into
+  `keyEnvs`; headers `{env:VAR}` become `${VAR}`; literal secret headers (`Authorization`, `api-key`,
+  `apikey`, `x-api-key`) and `{file:...}` refs are skipped with warnings; `cost` is copied as USD per 1M
+  tokens. TUI menu: probe runs in a goroutine over a buffered channel (`providerProbeCh`) with
+  `providerProbeSeq` invalidation and `pollProviderProbe` in the main loop (`defer cancelProviderProbe`);
+  Esc/cancel cancels the HTTP request and returns to provider actions; the import path prefills an existing
+  `<workspace|root>/opencode.json` or `~/.config/opencode/opencode.json`, shows a secret-free preview
+  (`openSelect`) and applies synchronously, reopening the providers list.
 - `internal/interfaces/tui/` — TUI with two modes sharing one runtime:
   - `parallel.go` — parallel sessions (background turns) in the fullscreen TUI: `sessionEvent{sid, ev}` and
     `sessionDone{sid, res}` route agent events and turn results by session id through the main-loop
@@ -1633,6 +1653,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `internal/providers/load_test.go` (`TestNewPresetsSanity`, `TestLoadMissingFileEqualsPresets`,
   `TestLoadOverridesBuiltin` incl. `keyEnv` merge, `TestLoadAPIKeyInterpolation`, `TestLoadReturnsFreshCopy`,
   `keyEnv` tests showing `Load` keeps `Provider.APIKey` unchanged/empty and preserves `KeyEnv` metadata).
+  `models_file_write.go`: `BuildMergedModelsJSON(settingsDir, patches)` merges patch maps field-by-field
+  into raw `models.json` objects (unknown fields/top-level keys kept), validates the result with
+  `applyModelsData` (shared with `Load`) and returns formatted JSON without writing; `ExistingProviderFields`
+  and `ValidProviderID` are exported for the importer. `models_file_write_test.go` covers merge/preservation
+  and validation before write.
 - `internal/roles/` — configurable agents: built-in defaults (tools, prompts, delegation) for
   `orchestrator_smart` (default primary), `orchestrator`, `build`, `plan`, `worker`, `reviewer`,
   `worker-very-smart`; `agents.json` loading/merging/validation and legacy `roles.json` compatibility;
@@ -1812,6 +1837,19 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`Error: tool call not executed: model response hit the length/max_tokens output limit ...`), then the loop
   continues; three consecutive such responses emit `EventError` (`agent.lengthToolLoop`) and return an error
   after recording the paired results; detection is string-heuristic),
+  fallback models (`RunAgentOptions.Fallbacks` built by `AgentSystem.buildFallbackLLMs` from
+  `roles.ResolveFallbackModels` when the role has `FallbackModels`; candidate equal to primary or
+  `NeedsKey` without key skipped; each candidate key via `s.resolveAPIKey` — own provider bucket, without a
+  resolver only the same endpoint inherits the role key — and `RegisterSecret`): `callWithLLM(client,
+  definitions, retryCap)` returns `(resp, dur, err, emittedAny)`; after the primary retry/overflow-recovery
+  path fails with `err != nil`, `!fallbackSwitched`, `len(Fallbacks) > 0`, `ctx.Err() == nil`,
+  `!primaryEmitted` and `isFallbackEligibleError(err)` (transient per `isTransientLLMError` or HTTP
+  401/403/404), each candidate is tried with at most `min(MaxRetries, 2)` retries; the first success sets
+  `activeLLM/Provider/Model/Effort` for the rest of the turn, emits `EventFallback` (`Type: "fallback"`,
+  `Message` = redacted label, `OK: true`) and `OnUsage` records the active provider/model/effort; if all
+  fail the original primary error is returned; `fallbackSwitched` prevents a second switch and
+  `emittedAny`/`primaryEmitted` stop fallback after streamed deltas (no duplicated text); overflow recovery
+  is not a fallback trigger,
   partial answer on cancel: `RunAgent` accumulates raw streamed `delta.Text` in `streamedText`
   (reset at the start of every `callLLM`); when `ctx.Err() != nil` and the trimmed text is non-empty, the
   message is saved via `push(llm.Message{Role: "assistant", Content: security.Redact(streamedText.String())})`
@@ -2021,7 +2059,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (when the file is larger than the window, the first partial line of the window is dropped) — with no
   full `readEntriesLocked` call. Fast-path equivalence with `currentLeafID`: `LeafCleared` → `""`;
   missing/empty file → `""` (also `""` for a dangling `LeafID`); `LeafID == ""` and the last non-empty
-  tail line is a valid envelope → `""` (a non-legacy entry exists, so `legacyOnlyEntries` is false);
+  tail line is a valid non-legacy envelope entry (`id` without a `legacy-` prefix) → `parentID = ""`
+  (`legacyOnlyEntries` is false); any `legacy-` ID prefix or non-envelope line falls back to the exact
+  full read;
   `LeafID != ""` found among tail envelope ids (that line fully validated with the same envelope structs)
   → `LeafID`; anything else — legacy line (no `type`), unknown `type`, empty `id` (line-number `entry-<n>`
   fallback), broken/malformed line, `LeafID` not found in the tail, or a last line longer than the window
@@ -2440,6 +2480,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `custom` (a `models.json` override of `custom` with `models` yields no picker rows), and
     `persistModelPreset` refuses `custom`/empty `baseUrl` (`tui.login.baseInvalid`, nothing written); provider
     default model is marked "default" and prefills custom/free-form inputs.
+    The Providers menu actions (per provider) include "Check connection…" (`providers_probe_tui.go`: model
+    picker → background `Runtime.ProbeProvider`, waiting dialog with Esc/cancel, result `infoDialog` with
+    sanitized fields, stale results dropped by seq) and "Import from OpenCode (opencode.json)…"
+    (`providers_import_tui.go`: path input → `PreviewOpenCodeImport` preview without secrets → apply →
+    `openProvidersList` with the refreshed list).
     the connect wizard is over the loaded list: API key step skipped when
     `NeedsKey=false` (a non-empty provider `APIKey` is still stored as `default` in `finishLogin`), empty key
     input uses the provider `APIKey` if any (else keys unchanged), `-` deletes the `default` key (other

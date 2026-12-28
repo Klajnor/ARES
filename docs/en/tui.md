@@ -633,6 +633,12 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   - "Connect / change key" — masked secret input; saves the key as the provider's active key (updates the
     active stored key, otherwise adds `default`) via `Runtime.SaveProviderKey(provider, "", secret)` (empty
     secret rejected), shows `✓ Provider X: key saved (…last4)` (never the secret) and reopens the actions;
+  - "Check connection…" — pick a model of the provider (default first; if `Models` is empty the default model
+    is probed directly), then a background live probe (`Runtime.ProbeProvider`) runs without freezing the UI:
+    the waiting dialog has "Cancel check" and Esc cancels the HTTP request (seq invalidates a late result);
+    the result info dialog shows Connection OK / Connection failed, model, latency ms, key source without
+    secrets (`key <name> …last4 (provider_keys)`, `environment variable <VAR>`, `not required (local
+    provider)` or `no key found`), masked base URL and the sanitized error (no secret values/URLs);
   - "Choose active key…" — shown only when the provider has more than one stored key; lists key names (the
     active marked `[active]`) with the `…last4` hint, `Runtime.SetActiveProviderKeyFor`;
   - "Provider models visibility" — model list with per-model hide/show and "Hide all provider models" /
@@ -647,6 +653,14 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     providers' keys and roles stay); with confirmation showing the key count; when only an env key exists, a
     note says to unset the environment variable; when no keys exist, `Provider is not connected (no stored
     keys)`. Esc/Back returns to the providers list and then to the settings menu.
+  - "Import from OpenCode (opencode.json)…" — input path (prefilled with an existing
+    `<workspace>/opencode.json`, `<rootDir>/opencode.json` or `~/.config/opencode/opencode.json`); the preview
+    dialog lists "Import" with the summary (providers, keys to store, warnings), each provider (name, target
+    id, model count, key kind: stored in provider_keys / env VAR / already saved / none) and warnings; no
+    secret value ever appears in the preview or errors. "Cancel"/Esc changes nothing; "Import" applies only
+    if the source file is unchanged since preview, writes `models.json` atomically after validating the
+    merged file, stores literal keys encrypted in `provider_keys` for the target bucket and refreshes the
+    provider list/role keys immediately. See [config.md](config.md) for the full mapping.
 - **Projects and Workspaces managers** (`/settings` → "Projects" / "Workspaces", fullscreen mode; replace
   delete with archive):
   - "Projects": a list of active projects (`name` + VCS/paths description), "＋ Add project…" (three

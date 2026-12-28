@@ -253,7 +253,17 @@ with the effective value).
   key when several exist, disconnect = delete only that provider's keys in one transaction, use a provider
   model in the current session, model visibility; `Runtime.SaveProviderKey`/`SetActiveProviderKeyFor`/
   `DisconnectProvider`/`ProviderKeySummaries`/`ProviderKeyStatus`, `settings.DB.DeleteProviderKeys`, live
-  `RefreshProviderKeys`), the provider connection wizard,
+  `RefreshProviderKeys`; "Check connection…" via `Runtime.ProbeProvider` — a live minimal request reusing the
+  `self_config` probe client (`MaxTokens: 8`, timeout ≤60 s), key resolved for the probed provider through
+  `ResolveRoleAPIKey` (never another provider's key), result `OK`/latency ms/key source (`db` name + `…last4`,
+  env var name only, local, none)/masked URL/error sanitized with `Redact`+`MaskURLSecrets`; "Import from
+  OpenCode (opencode.json)…" via `PreviewOpenCodeImport` → `ApplyOpenCodeImport` — JSONC parser (comments,
+  trailing commas, 8 MiB limit), preview without secrets, sha256 check that the file did not change between
+  preview and apply, literal OpenCode `apiKey` values stored only encrypted in `provider_keys` (never in
+  `models.json`), `{env:VAR}` → `keyEnvs`/`${VAR}` headers, literal secret headers not copied (warning),
+  `{file:...}` key refs not copied (warning), existing `models.json` fields preserved via
+  `providers.BuildMergedModelsJSON` field-by-field merge + validation through the same `Load` path, atomic
+  `models.json` write (0600, rollback on failure) and live `RefreshProviderKeys`), the provider connection wizard,
   `/model` key prompt and `/settings` "Log out (delete API key)" (deletes all keys of the current endpoint
   bucket — matched preset or `custom`), the web settings API `api_key` field (see [web.md](web.md)), and
   `ares setup`. `models.json`
@@ -388,6 +398,7 @@ and `agents` — a map `id → agent`. Agent fields:
 | `description` | human-readable description |
 | `mode` | `primary` \| `subagent` \| `all` (default `primary` for a new custom agent) |
 | `model` | string `"presetID/modelID#effort"` (or just `"modelID"`), object `{"preset", "model", "thinking"}`, or `null` |
+| `fallback` | ordered list (max 8) of backup model specs `"preset/model[#effort]"` or `"model[#effort]"` tried when the primary provider fails (429/5xx/network/timeout/401/403/404) |
 | `thinking` | `minimal`\|`low`\|`medium`\|`high`\|`xhigh`\|`max`; overrides `#effort` from `model` |
 | `system` | system prompt (required, non-empty, for a new custom agent) |
 | `tools` | `"*"` or a list of tool names (required for a new custom agent; `delegate` is forbidden here) |
@@ -416,6 +427,24 @@ without `base_url`, takes the preset's base URL (it is NOT cleared); an explicit
 set it explicitly. A model without `/` is used as the model name with defaults; an unknown preset or invalid
 effort is a localized error. Per-role env `ARES_<ROLE>_PROVIDER` (API type) overrides explicit `provider` and
 clears `ProviderID`.
+
+Fallback models (`agents.json` `"fallback": ["alibaba/qwen4-max", ...]`): up to 8 specs, each parsed like
+`model` (`"preset/model[#effort]"`, or `"model[#effort]"` which keeps the role's provider/base URL/`ProviderID`);
+an unknown preset or invalid `#effort` is a localized `agents.json` load error (`roles.error.presetNotFound`
+/ `roles.error.agentThinking`), more than 8 gives `roles.error.agentFallbackTooLong`; no nested fallback. The
+list is preserved by `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent` and exposed as
+`RoleConfig.FallbackModels`. At runtime `AgentSystem.Run` resolves candidates with
+`roles.ResolveFallbackModels`, skips a candidate equal to the primary model, resolves each candidate's own API
+key through the same role-key resolver (its own `ProviderID`/`MatchIn`/`KeyEnvList` bucket — never the failed
+provider's key), and skips a candidate whose preset has `needsKey: true` but no key (when no `LLMFactory`). A
+fallback is tried inside the current turn only after primary retries are exhausted or on 401/403/404, and only
+when the failure is a provider/network/timeout/auth/not-found error — never on context cancel (Esc/Ctrl+C),
+never when the primary already streamed text deltas (no duplicated output), and never on context overflow
+(that path stays with the existing `RecoverOverflow`/compaction). The first working candidate becomes the active
+LLM for the rest of the turn (later tool-call steps use it without re-calling the failed primary; the next turn
+starts from the role's primary model again); usage records use the fallback provider/model/effort and a
+`fallback` event (`type: "fallback"`, `message: "preset/model"`, no secrets) is emitted; if all candidates fail
+the original primary error is returned. Without `fallback` behavior is unchanged.
 
 Merge and precedence: per-role env `ARES_<ROLE>_*` (uppercase prefix: letters/digits kept, other characters
 → `_`; `worker-very-smart` → `VERY_SMART`, `orchestrator_smart` → `ORCHESTRATOR_SMART`, custom agent `foo`

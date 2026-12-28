@@ -77,9 +77,18 @@
   подставляется роли другого провайдера/endpoint (пустой ключ вместо чужого), а `model_change` на другого
   провайдера пересчитывает ключ; `provider` в `agents.json` принимает и id провайдера (`alibaba` и др.);
   legacy-строка `AI_API_KEY` переносится автоматически; управление — `/settings` → «Провайдеры» (статусы
-  без секретов, ключ, активный ключ, отключение только одного провайдера, модель в сессии, скрытие моделей)
+  без секретов, ключ, активный ключ, отключение только одного провайдера, модель в сессии, скрытие моделей,
+  проверка подключения живым запросом с задержкой и безопасной ошибкой, импорт провайдеров/моделей/ключей из
+  `opencode.json` с превью и сохранением литеральных ключей только в `provider_keys`; ключи из `{env:VAR}`
+  переносятся как `keyEnvs`, литеральные секретные заголовки не пишутся в `models.json`)
   и «API-ключи», мастер подключения, `ares setup`, веб-API; `ares doctor` показывает наличие ключа
   (`has_api_key`).
+- **Резервные модели (`fallback`)**: в `agents.json` у агента можно задать `"fallback": ["alibaba/qwen4-max", …]`
+  (до 8 строк `"пресет/модель[#effort]"` или `"модель"`); при сбое основного провайдера (429/5xx/сеть/таймаут/
+  401/403/404) после ретраев ход пробует кандидатов по порядку с ключом и endpoint каждого кандидата (не ключом
+  упавшего провайдера), без дублирования сообщения пользователя и без повтора после уже отправленных дельт
+  стрима; успешный кандидат используется до конца хода, usage пишется на него, в событиях — `fallback`. Без
+  `fallback` поведение прежнее.
 - **OpenCode Go**: подписка OpenCode Go (пресет `opencode-go`, ключ из `OPENCODE_API_KEY` как рантайм-fallback
   без записи в базу, или ключ в `/settings` → «API-ключи» / мастер подключения; base URL
   `https://opencode.ai/inference/go/openai/v1`, модель по
@@ -94,7 +103,8 @@
   `/agent` (выбор агента сессии и правка модели/размышлений агентов в `agents.json`; в полноэкранном
   режиме также `Shift+Tab`), `/evolution` (сессия эволюции АРЭС: в release — новая, в пробной сборке —
   записанная сессия эволюции), `/settings` (подключение провайдера, «Провайдеры» — статусы/ключи/скрытие
-  моделей, «API-ключи», менеджеры реестров «Проекты»/«Воркспейсы», выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
+  моделей/проверка подключения/импорт из OpenCode, «API-ключи», менеджеры реестров «Проекты»/«Воркспейсы»,
+  выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
   `/logout`, `/copy` и др.) дают подсказку с новой формой; `@file`-подсказки, `!<команда>`, двойной Esc,
   Ctrl+G, шаблоны промптов, skills. Полноэкранный TUI поддерживает параллельные сессии: фоновые ходы
   продолжаются при переключении сессий, бейдж `● N running` в футере и маркер `● ` в `/sessions`,
@@ -307,8 +317,16 @@ English).
   instead), and a `model_change` to another provider re-resolves the key; `provider` in `agents.json` also
   accepts a provider id (`alibaba`, ...); the legacy `AI_API_KEY` row is migrated automatically;
   managed in `/settings` → "Providers" (statuses without secrets, set/change key, active key, disconnect only
-  one provider, use a provider model in the session, model visibility) and "API keys", the connect wizard,
-  `ares setup` and the web API.
+  one provider, use a provider model in the session, model visibility, live connection check with latency and
+  sanitized errors, import of providers/models/keys from `opencode.json` with preview and literal keys stored
+  only in `provider_keys`; `{env:VAR}` keys become `keyEnvs`, literal secret headers are not written to
+  `models.json`) and "API keys", the connect wizard, `ares setup` and the web API.
+- **Fallback models**: `agents.json` accepts `"fallback": ["alibaba/qwen4-max", ...]` (up to 8 specs
+  `"preset/model[#effort]"` or `"model"`); when the primary provider fails (429/5xx/network/timeout/401/403/404)
+  after retries, the turn tries the candidates in order with each candidate's own key and endpoint (never the
+  failed provider's key), without duplicating the user message and without switching after streamed deltas; the
+  first working candidate is used for the rest of the turn, usage is recorded for it and a `fallback` event is
+  emitted. Without `fallback` behavior is unchanged.
 - **OpenCode Go**: OpenCode Go subscription (preset `opencode-go`, key from `OPENCODE_API_KEY` as a runtime
   fallback not saved to the DB, or `/settings` → "API keys" / the connect wizard; base URL
   `https://opencode.ai/inference/go/openai/v1`, default
@@ -322,8 +340,9 @@ English).
   (multi-project toggle for the session), `/workspace` (named workspaces, directories, `favorite`),
   `/knowledge`, `/model`, `/thinking`, `/agent` (session agent picker and per-agent model/effort editing in
   `agents.json`; also `Shift+Tab` in fullscreen), `/evolution` (ARES evolution session: new in release,
-  recorded evolution session in a trial build), `/settings` (provider connect, "Providers" — statuses/keys/
-  model visibility, "API keys", "Projects"/"Workspaces" registry managers, logout), `/quit`; old commands (`/new`, `/import`, `/login`,
+  recorded evolution session in a trial build), `/settings` (provider connect, "Providers" - statuses/keys/
+  model visibility/connection probe/OpenCode import, "API keys", "Projects"/"Workspaces" registry managers,
+  logout), `/quit`; old commands (`/new`, `/import`, `/login`,
   `/logout`, `/copy` etc.) print a hint with
   the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills. The
   fullscreen TUI supports parallel sessions: background turns keep running across session switches, a

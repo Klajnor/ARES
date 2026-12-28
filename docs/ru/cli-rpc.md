@@ -47,7 +47,9 @@
   фактической остановки текущего хода; `new_session` редактирует секреты и ограничивает заголовок по длине,
   как веб-интерфейс; `get_state` возвращает `{session_id, title, model, provider, reasoning_effort,
   workspace, is_streaming}`). В поток событий входят и `assistant_delta` (до финального `assistant_text`),
-  остальное без изменений. У `ares run` также есть `--continue`, `--name <title>`, `--fork <id>` и
+  остальное без изменений. При `agents.json` `fallback` у роли успешное переключение даёт событие
+  `{"type":"fallback","role":...,"message":"пресет/модель"}` (без секретов); `usage`/`assistant_text` этого
+  хода относятся к модели-кандидату. У `ares run` также есть `--continue`, `--name <title>`, `--fork <id>` и
   `--no-session` (см. «Запуск: `--continue`, `--name`, `--fork`, `--no-session`» ниже).
 
 ### Требования
