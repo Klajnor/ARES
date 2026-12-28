@@ -264,8 +264,12 @@ with the effective value).
   preview and apply, literal OpenCode `apiKey` values stored only encrypted in `provider_keys` (never in
   `models.json`), `{env:VAR}` → `keyEnvs`/`${VAR}` headers, literal secret headers not copied (warning) — any
   header name containing `authorization`/`api-key`/`api_key`/`apikey`/`token`/`secret`/`cookie`/`password`/
-  `private-key`/`privatekey` (e.g. `X-Goog-Api-Key`, `Proxy-Authorization`, `Cookie`, `X-Auth-Token`);
-  templated `${VAR}`/`{apiKey}` values are kept, `{file:...}` key refs not copied (warning), existing
+  `private-key`/`privatekey`/`subscription-key`/`functions-key`/`rapidapi-key` (e.g. `X-Goog-Api-Key`,
+  `Proxy-Authorization`, `Cookie`, `X-Auth-Token`, `Ocp-Apim-Subscription-Key`);
+  pure template values (only `${VAR}`/`{apiKey}`/`{env:VAR}`, optionally with scheme prefixes like `Bearer`
+  and no leftover literal token of 16+ `[A-Za-z0-9_-]` chars) are kept, mixed values such as
+  `Bearer sk-literal-123456789 ${TOKEN}` are treated as containing a literal secret and skipped (warning),
+  `{file:...}` key refs not copied (warning), existing
   `models.json` fields preserved via
   `providers.BuildMergedModelsJSON` field-by-field merge + validation through the same `Load` path, atomic
   `models.json` write (0600, rollback on failure) and live `RefreshProviderKeys`), the provider connection wizard,
@@ -332,6 +336,46 @@ against it. On startup (CLI/TUI/web) `.env`, `roles.json` and `data/` missing in
 there from the ARES repo root; the originals are left untouched, and on an adopt error ARES keeps working in
 the repo root. The settings DB `ares.db` is loaded at startup in CLI/TUI/web (including `--help`, so
 `ARES_LANG` from it affects the help); existing process env is never overridden.
+
+### Tool permissions (`permissions_policy`)
+Tool calls may be gated by an allow/ask/deny policy stored in the SQLite `settings` table under key
+`permissions_policy` as JSON `{"rules":[{"tool","role","match","action","simple_only"}],"read_only_shell":"ask|deny"}`.
+It is edited in fullscreen TUI `/settings` → "Permissions" (no new slash command: 14 built-in commands stay);
+`Runtime.LoadPermissionsPolicy`/`SavePermissionsPolicy` read/write it (reads open an existing `ares.db` only and
+never create it; an empty/absent policy = allow all, 100% backward compatible). Saving validates first
+(`permissions.Policy.Validate`: ≤200 rules, non-empty `tool`, `action` ∈ allow/ask/deny, `simple_only` only for
+`shell_exec`, `read_only_shell` ∈ allow/ask/deny) and then writes the DB and applies the policy to the shared
+thread-safe `permissions.Manager` on `Runtime` immediately — the next tool preflight of an already running turn
+sees the new policy. Corrupt JSON/invalid policy in the DB makes `LoadPermissionsPolicy` return an error while
+`permissionManager` degrades to an empty (allow-all) policy without failing startup.
+- Matching (`permissions.Policy.Evaluate`): initial decision is `allow`; for `shell_exec` of a read-only role
+  (`reviewer`, `plan`, `explore`, case-insensitive) a non-empty `read_only_shell` (`ask`/`deny`; `allow` = default)
+  sets the initial decision. Then `rules` are checked in order and the **last matching rule wins** (put specific
+  `allow` rules AFTER broad `ask` ones). `tool` (required) and `role` (optional) are wildcards: `*` — any run,
+  including `/` and `\`; `?` — one rune. `match` (optional) is matched against the call subject: `command` for
+  `shell_exec`, `path` for any tool with a string `path` argument (empty subject matches only a pattern that
+  matches an empty string, e.g. `*`). An explicit rule (e.g. with `role`) always overrides the initial
+  `read_only_shell` decision. `simple_only: true` (only allowed on `shell_exec` rules) makes the rule skip
+  commands containing shell control operators `;`, `|`, `&`, `>`, `<`, `` ` ``, `\n`, `\r` or `$(` — so a whitelist
+  `go test*` cannot be bypassed by `go test ./...; Remove-Item ...` (such a command falls through to later
+  rules/ask). Rules without `simple_only` match the raw command string.
+- "Allow on this session" (`PermissionSession`) is remembered in memory in the `permissions.Manager` keyed by
+  `sessionID` and the exact command (`shell_exec`) / exact call (`path` or marshaled args): it survives turns
+  (new `AgentSystem`s of the same `Runtime` remember it), is **never written to the DB**, is lost on restart,
+  never overrides a `deny` rule, and is capped at 2000 grants per session; `/settings` → "Permissions" →
+  "Clear remembered session grants" clears them immediately.
+- Interactive confirmation is provided only by the primary turn in the fullscreen TUI (`AskPermission` callback);
+  line TUI, `ares run`, RPC, web and **all subagents** have no callback: `ask` is safely declined immediately
+  (paired tool result `Error: Blocked: ...`, the turn continues and the model sees the reason; nothing hangs, no
+  modal dialogs from background goroutines). In the fullscreen dialog Esc and Ctrl+C mean **deny** (never allow);
+  the summary is redacted (`security.MaskURLSecrets`) and truncated. Permission decisions never weaken built-in
+  path guards (`.git`, `.env*`, `data`, symlink/workspace checks still apply to allowed tools).
+- Safe preset (`permissions.SafePreset`, `/settings` → "Permissions" → "Apply safe preset"): `self_reset` →
+  `deny`; all `shell_exec` → `ask` by default, but simple `go build*`/`go vet*`/`go test*`/`go list*`/`git
+  status*`/`git diff*`/`git log*`/`git show*` commands without shell control operators → `allow` (so simple
+  checks work for subagents too, while chained/redirected commands are blocked for them and asked in the main
+  TUI); `edit`/`self_write`/`workspace_write`/`mcp_*` remain `allow` (path-guarded as before). "Reset to default"
+  saves an empty allow-all policy.
 
 ### Scoped model lists (`ARES_SCOPED_MODELS`)
 `ARES_SCOPED_MODELS` — comma-separated model patterns limiting which models are offered in the selection

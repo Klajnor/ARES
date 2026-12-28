@@ -608,9 +608,37 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   - "Queue mode" — queue/steer → `ARES_QUEUE_MODE` (the mode changes immediately);
   - "Context line" — on/off → `ARES_STATUS_CONTEXT` (the context usage line above the footer is shown/hidden
     immediately);
+  - "Permissions" — the tool permission policy menu (description `%d rules · read-only shell: allow|ask|deny`;
+    stored in the `settings` DB key `permissions_policy`, full description in [config.md](config.md) "Tool
+    permissions (`permissions_policy`)"): "Apply safe preset", "Reset to default (allow all)", "Shell for
+    read-only roles (reviewer/plan)" (submenu: Default / Ask / Deny), "Clear remembered session grants", quick
+    basic-rule toggles for `shell_exec`, `edit`, `self_write`, `workspace_write`, `self_reset`, `mcp_*`
+    (`Allow` / `Ask` / `Deny` / `Clear basic rule`; specific rules with `match`/`role` are kept) and "Back".
+    Every change is validated, written to `ares.db` and applied live (the next tool preflight, even in a
+    running turn, sees it); errors show a localized message and reopen the menu. No new slash command is added
+    — the built-in command count stays 14;
   - "Log out (delete API key)" — confirmation (`No` by default); deletes all stored named keys of the
     current endpoint bucket (the matched preset or `custom`; plus legacy `AI_API_KEY`/`ARES_API_KEY` rows)
     and refreshes the runtime; provider, model and base URL stay (the old `/logout`).
+- **Tool permission dialog** (fullscreen mode; policy `ask` rules, see [config.md](config.md) "Tool
+  permissions (`permissions_policy`)"): when the policy evaluates a tool call to `ask` during a turn with an
+  interactive callback, a modal select dialog opens (one at a time; requests from parallel/background sessions
+  are queued in `permQueue` and served one by one through the main event loop — answers never cross between
+  sessions). The title shows the tool and role (e.g. `Permission required: shell_exec [worker]`); the body
+  above the choices shows the sanitized, word-wrapped call summary (shell command masked/truncated to 600
+  runes, `path: ...` for file tools, redacted JSON arguments otherwise; up to 8 lines, control sequences
+  stripped). Choices: "Allow once" (default, first item), "Allow on this session" (remembers this exact
+  command/call in memory until restart, never overrides `deny`), "Deny". Enter confirms the selected item;
+  **Esc and Ctrl+C mean deny** (never allow); any unknown dialog result is also deny. The dialog closes and
+  the status line reports the decision. Stale requests from a finished/cancelled turn are denied immediately
+  without opening a dialog; `cancelTurn` closes the active session's permission dialog and rejects its queued
+  requests (`finishSessionTurn` rejects leftovers too), while background sessions keep their own queued
+  requests. The callback goroutine never touches mutable UI fields (only channel snapshots), so it is
+  race-free; line TUI/headless/RPC/web/subagents have no callback and treat `ask` as deny with a paired
+  `Error: Blocked` tool result. The separate `ask_user` question dialog and the permission dialog share the
+  single modal layer in the main loop: whichever can open first takes it, the other waits for the next loop
+  iteration after it closes; permission requests are accepted only in the main `select` (never in
+  `drain`/`flushEvents`).
 - **API keys manager** (`/settings` → "API keys", fullscreen mode; keys are stored encrypted in the
   `provider_keys` table of `ares.db`, see [config.md](config.md) "API keys (named, encrypted)"):
   the provider picker lists providers with a non-empty base URL and not `custom` (description `no keys` or

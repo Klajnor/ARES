@@ -5,6 +5,97 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Политика разрешений инструментов (`allow`/`ask`/`deny`), меню «Разрешения» и диалог подтверждения в TUI; добор секретных заголовков импорта OpenCode
+## 2026-12-28 — Tool permission policy (`allow`/`ask`/`deny`), "Permissions" settings menu and TUI confirmation dialog; OpenCode import secret-header follow-up
+
+### Русский
+- **Пакет `internal/permissions` (stdlib only)**: `Policy{Rules []Rule, ReadOnlyShell}` c полями правила
+  `tool`/`role`/`match`/`action`/`simple_only`; `Validate` (≤200 правил, непустой `tool`, `action` ∈
+  allow/ask/deny, `simple_only` только для `shell_exec`, `read_only_shell` ∈ allow/ask/deny); `Evaluate` —
+  стартовое `allow` (для `shell_exec` у `reviewer`/`plan`/`explore` — `read_only_shell`), затем правила по
+  порядку с победой последнего подошедшего; wildcard `*` (любые руны, включая `/`) и `?` (одна руна) с
+  линейным жадным алгоритмом (исчерпывающий property-тест против рекурсивного эталона — 85 995 пар);
+  `simple_only` отсекает команды с `; | & > <` `` ` `` переносами строк и `$(`. `Manager` (потокобезопасный,
+  один на `Runtime`): сессионные гранты в памяти по `sessionID`+точному вызову, никогда не перекрывают `deny`,
+  кап 2000 грантов на сессию, `ClearSessionGrants`; `SafePreset` (`self_reset` deny, `shell_exec` ask, простые
+  `go build/vet/test/list*` и `git status/diff/log/show*` с `simple_only` allow, файловые тулы/mcp allow).
+- **Интеграция (`internal/tools`, `internal/agent`, `internal/app`)**: `ToolContext.AskPermission` +
+  `PermissionRequest`/`PermissionDecision` (`once`/`session`/`deny`); `RunOptions.AskPermission` (только
+  primary-ход полноэкранного TUI; `delegate` детям не передаёт); `composePermissionHook` оборачивает внешний
+  `BeforeToolCall` (allow вызывает его; deny блокирует с `terminate=false`; ask без колбэка — безопасный
+  `Error: Blocked` с локализованной причиной; ask с колбэком — сводка без секретов через
+  `security.MaskURLSecrets` + усечение, `once`/`session`/`deny`, ошибка/неизвестный ответ/отмена = deny;
+  `session` вызывает `Manager.GrantSession`). Ключ `permissions_policy` в `settings`:
+  `Runtime.LoadPermissionsPolicy`/`SavePermissionsPolicy` (чтение только существующей `ares.db`, пусто = allow
+  all; валидация до записи; живое применение к общему `Manager`, включая уже идущий ход; битый JSON →
+  `Load` возвращает ошибку, менеджер деградирует в пустую политику), `Runtime.NewAgentSystem` передаёт
+  `Permissions`. Новые i18n-ключи `agent.perm*`/`tui.perm.*` в en и ru.
+- **Полноэкранный TUI (`permission_ui.go`, `permissions_menu.go`, `dialog.go`, `app.go`, `parallel.go`)**:
+  канал `permRequests` принимается только в главном `select` (не в `drain`/`flushEvents`), очередь
+  `permQueue` обслуживается по одному модальному `selectDialog` через `pumpPermissionDialog` (вызывается
+  также каждый виток главного цикла рядом с `maybeOpenQuestionDialog`); сводка вызова показывается в новом
+  поле `selectDialog.bodyLines` (перенос по ширине, до 8 строк, `sanitizeText`; при `nil` рендер прежний);
+  пункты «Разрешить один раз» (по умолчанию), «Разрешить на эту сессию», «Запретить»; Esc и Ctrl+C = запрет;
+  устаревшие запросы завершённых/неизвестных ходов сразу получают deny без диалога; `cancelTurn`/
+  `finishSessionTurn` отклоняют очередь сессии и закрывают её открытый диалог; горутина колбэка работает
+  только с локальными копиями каналов (без гонок). `/settings` → «Разрешения»: безопасный пресет, сброс по
+  умолчанию, `read_only_shell` (reviewer/plan), сброс запомненных грантов, быстрые базовые правила для
+  `shell_exec`, `edit`, `self_write`, `workspace_write`, `self_reset`, `mcp_*`. Новых слэш-команд нет —
+  встроенных по-прежнему 14; число встроенных агентов — 7.
+- **Импорт OpenCode (`internal/app/opencode_import.go`)**: новые секретные маркеры имён заголовков
+  `subscription-key`/`functions-key`/`rapidapi-key`; значение считается чистым шаблоном только если после
+  вырезания `${...}`/`{env:...}`/`{apiKey}` не осталось литерального токена из 16+ символов
+  `[A-Za-z0-9_-]` — смешанные значения вроде `Bearer sk-literal-123456789 ${TOKEN}` пропускаются с
+  предупреждением и не попадают в `models.json`/превью.
+- **Тесты и документация**: `internal/permissions/{policy,manager}_test.go`,
+  `internal/agent/permission_hook_test.go`, `internal/app/{permissions_runtime,opencode_import_mixed}_test.go`,
+  `internal/interfaces/tui/permission_ui_test.go`; обновлены `docs/en|ru/{config,tui,cli-rpc}.md`,
+  `docs/en/{agent,architecture,testing}.md`, `readme.md`, `AGENTS.md`.
+
+### English
+- **`internal/permissions` package (stdlib only)**: `Policy{Rules []Rule, ReadOnlyShell}` with rule fields
+  `tool`/`role`/`match`/`action`/`simple_only`; `Validate` (≤200 rules, non-empty `tool`, `action` ∈
+  allow/ask/deny, `simple_only` only on `shell_exec`, `read_only_shell` ∈ allow/ask/deny); `Evaluate` — initial
+  `allow` (`read_only_shell` for `shell_exec` of `reviewer`/`plan`/`explore`), then rules in order with the
+  last match winning; wildcards `*` (any runes including `/`) and `?` (one rune) via a linear greedy matcher
+  (exhaustive property test against the recursive reference — 85,995 pairs); `simple_only` rejects commands
+  containing `; | & > <` backtick, newlines or `$(`. `Manager` (thread-safe, one per `Runtime`): in-memory
+  session grants keyed by `sessionID` + exact call, never override `deny`, capped at 2000 grants per session,
+  `ClearSessionGrants`; `SafePreset` (`self_reset` deny, `shell_exec` ask, simple
+  `go build/vet/test/list*` and `git status/diff/log/show*` with `simple_only` allow, file tools/mcp allow).
+- **Integration (`internal/tools`, `internal/agent`, `internal/app`)**: `ToolContext.AskPermission` +
+  `PermissionRequest`/`PermissionDecision` (`once`/`session`/`deny`); `RunOptions.AskPermission` (primary
+  fullscreen TUI turn only; `delegate` children never get it); `composePermissionHook` wraps the external
+  `BeforeToolCall` (allow calls it; deny blocks with `terminate=false`; ask without a callback gives a safe
+  `Error: Blocked` with a localized reason; ask with a callback sends a secret-free summary via
+  `security.MaskURLSecrets` + truncation and handles `once`/`session`/`deny`, error/unknown/cancel = deny;
+  `session` calls `Manager.GrantSession`). `settings` key `permissions_policy`:
+  `Runtime.LoadPermissionsPolicy`/`SavePermissionsPolicy` (reads an existing `ares.db` only, empty = allow
+  all; validation before write; live apply to the shared `Manager`, including a running turn; corrupt JSON →
+  `Load` returns an error while the manager degrades to an empty policy), `Runtime.NewAgentSystem` passes
+  `Permissions`. New i18n keys `agent.perm*`/`tui.perm.*` in en and ru.
+- **Fullscreen TUI (`permission_ui.go`, `permissions_menu.go`, `dialog.go`, `app.go`, `parallel.go`)**:
+  `permRequests` is accepted only in the main `select` (never in `drain`/`flushEvents`); `permQueue` is served
+  one modal `selectDialog` at a time via `pumpPermissionDialog` (also called every main-loop iteration next to
+  `maybeOpenQuestionDialog`); the call summary is shown in the new `selectDialog.bodyLines` field
+  (word-wrapped, up to 8 lines, `sanitizeText`; `nil` keeps the old render); choices "Allow once" (default),
+  "Allow on this session", "Deny"; Esc and Ctrl+C mean deny; stale requests of finished/unknown turns are
+  denied immediately without a dialog; `cancelTurn`/`finishSessionTurn` reject that session's queue and close
+  its open dialog; the callback goroutine uses only local channel snapshots (race-free). `/settings` →
+  "Permissions": safe preset, reset to default, `read_only_shell` (reviewer/plan), clear remembered grants,
+  quick basic rules for `shell_exec`, `edit`, `self_write`, `workspace_write`, `self_reset`, `mcp_*`. No new
+  slash commands — 14 built-ins stay; built-in agents stay at 7.
+- **OpenCode import (`internal/app/opencode_import.go`)**: new secret header markers
+  `subscription-key`/`functions-key`/`rapidapi-key`; a value is a pure template only if removing
+  `${...}`/`{env:...}`/`{apiKey}` leaves no literal token of 16+ `[A-Za-z0-9_-]` chars — mixed values like
+  `Bearer sk-literal-123456789 ${TOKEN}` are skipped with a warning and never reach `models.json`/preview.
+- **Tests and docs**: `internal/permissions/{policy,manager}_test.go`,
+  `internal/agent/permission_hook_test.go`, `internal/app/{permissions_runtime,opencode_import_mixed}_test.go`,
+  `internal/interfaces/tui/permission_ui_test.go`; updated `docs/en|ru/{config,tui,cli-rpc}.md`,
+  `docs/en/{agent,architecture,testing}.md`, `readme.md`, `AGENTS.md`.
+
+---
+
 ## 2026-12-28 — Проверка подключения провайдера, импорт opencode.json, резервные модели (`fallback`) и правки ревью v0.0.0.50
 ## 2026-12-28 — Provider connection probe, opencode.json import, fallback models and v0.0.0.50 review fixes
 

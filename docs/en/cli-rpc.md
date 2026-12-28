@@ -119,6 +119,11 @@ see [web.md](web.md)). See "Extra flags: `--tools`, `--session-dir`, `--models`,
 (text/json), `ares rpc`, `ares web` and line-mode TUI (`--line`) have no interactive question UI — the tool
 returns an error result (`ask_user: no interactive user is available in this run; ask the question in your
 final reply instead`) and the agent continues/asks the question in its final reply.
+The tool permission policy (`permissions_policy`, see [config.md](config.md) "Tool permissions") applies to
+headless runs too: `deny` always blocks the tool; `ask` has no interactive confirmation callback in `ares run`
+(text/json), `ares rpc`, `ares web` and line-mode TUI, so the call is safely declined immediately with a paired
+`Error: Blocked: <localized reason>` tool result and the agent continues — headless runs never wait for
+terminal input. Configure explicit `allow`/`deny` rules for unattended scripts.
 Update: `ares update [--check] [--yes]` (also `-h`/`--help` for help) — self-update of the binary from
 published GitHub releases: performs an explicit fresh check (ignores cache freshness; cache
 `<settings dir>/update-check.json`), `--check` only prints whether a newer release is available (downloads
