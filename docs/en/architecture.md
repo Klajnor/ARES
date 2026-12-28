@@ -260,10 +260,23 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `providers.Load`, resolves the probed provider's own key via `ResolveRoleAPIKey` (`"probe"` role config),
   passes the model's `providers.ResolveModelRuntimeSettings` (`Runtime` field of `selfConfigProbeTarget`:
   `headers`/`bearerAuth`/`maxTokensField`/`disableReasoningEffort`/`ThinkingLevelMap`/`PromptCaching`, probe
-  limit stays 8) to `probeSelfConfigModel` (timeout ≤60 s) and returns
+  limit stays 8) to `probeSelfConfigModel` (timeout ≤60 s; it always sets `llm.WithSessionID` — target
+  `SessionID` or a fresh `"ses_probe_"+fsutil.RandomHex(8)` — so probes carry `x-opencode-session` unless
+  `models.json` sets the header explicitly) and returns
   `ProviderProbeResult{ProviderID, Provider, Model, BaseURL, OK, LatencyMs, Error, KeySource, KeyName,
   KeyHint}` with `MaskURLSecrets`/`Redact` on URL/error and only `db` key name/hint, env var name, `local`
-  or `none` (never the secret). `PreviewOpenCodeImport(path)` parses JSONC (`stripJSONC`: comments and
+  or `none` (never the secret). `ProbeProviderWithKey(ctx, providerID, model, apiKey)` shares
+  `probeProviderInternal(..., candidateKey)`: a non-empty trimmed candidate is used instead of
+  `ResolveRoleAPIKey`, registered via `security.RegisterSecret` before any request/error text, reported as
+  `KeySource: "candidate"` (no name/hint) and never saved; empty candidate delegates to `ProbeProvider`.
+  `ProbeProviderWithKeyAt(ctx, providerID, model, baseURL, apiKey)` adds an explicit Base URL override (used
+  by the TUI Connect flow to probe exactly the entered endpoint before saving). For OpenCode Go
+  (`p.ID == "opencode-go"` or `opencode.ai` + `/inference/go` path) the shared helper first calls the free
+  `GET <prefix>/inference/go/v1/usage` (`openCodeGoUsageURL`, timeout `min(LLMTimeout, 15 s)`, Bearer key,
+  `User-Agent`, `x-opencode-session`): `401` → immediate `OK=false` with localized `app.probe.go401`, `403` →
+  `OK=false` with `app.probe.go403` + masked server message excerpt (`CutRunes(300)`), both without a chat
+  request; other statuses/network errors fall back to the chat probe (`checkOpenCodeGoUsage`).
+  `PreviewOpenCodeImport(path)` parses JSONC (`stripJSONC`: comments and
   trailing commas outside strings, 8 MiB limit, regular file) into an `OpenCodeImportPlan` (provider previews,
   warnings, source sha256, private patches/keys) without writing; `ApplyOpenCodeImport(plan)` rejects a
   changed source, merges via `providers.BuildMergedModelsJSON` (field-by-field over raw `models.json`
@@ -685,7 +698,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     use→`/sessions <id>`, resume→`/sessions`, name→`/session name <title>`, task→`/session task <source>
     <ref> [title...]`, clone→`/session clone`, fork→`/session fork`, compact→`/session compact
     [instructions]`, export→`/session export [path]`, copy→`/session copy`, projects→`/project`,
-    favorite→`/workspace favorite`, login→`/settings`, logout→`/settings`, hotkeys→`/help`;
+    favorite→`/workspace favorite`, login→`/settings (Providers -> Connect)`, logout→`/settings (Providers
+    -> List)`, hotkeys→`/help`;
     `movedCommandUsage(name)` (trimmed, lowercased) returns the new form; `reservedTemplateName` in `app.go`
     returns true for `isBuiltinCommandName(name)` (registry names + `exit`) or `movedCommandUsage(name)`, so
     `loadTemplates` skips prompt templates with any built-in or moved name (templates can never shadow a
@@ -708,8 +722,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `/workspace favorite add|rm|list` and `/workspace` includes favorites;
     `TestFullscreenWorkspaceFavorites` — `favorite add` without a session, `favorite` list info dialog,
     `/workspace` info with favorites, the `favorites rm` alias, repeat `rm` → not in favorites, missing
-    path → usage, `bogus` → usage; `TestSettingsMenuContainsLogout` — the "Log out (delete API key)" item
-    exists in `/settings` and opens the delete-key confirmation (`API key removed`);
+    path → usage, `bogus` → usage; `TestSettingsMenuHasNoLogoutItem` — `/settings` has no "logout" item;
+    disconnect lives in `/settings` → Providers → List → actions → "Disconnect provider" (confirm → keys
+    deleted, `Provider disconnected: X`);
     `TestFullscreenMovedHintRussian` — a moved command (`clone`) prints the localized RU hint in the
     fullscreen TUI); `internal/interfaces/tui/instant_commands_test.go` (`TestImmediateCommandFlags` —
     flags table: immediate dialog/menu/info commands vs non-immediate `quit`, propagation through
@@ -790,28 +805,49 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     input with cursor, editing keys, paste cleaned via `cleanSingleLine`, masked mode showing `*` per rune),
     overlay composition over the frame),
     `menu.go` (menu commands, all persisting through `app.Runtime.PersistSettings`: `/settings` chain —
-    provider connection (the connect wizard, the old `/login`), model → `/model`, thinking → `/thinking`,
-    base URL (masked display, empty
-    deletes `ARES_BASE_URL`, else `validHTTPURL`: `url.Parse`, scheme `http`/`https` + non-empty host, trailing
-    `/` stripped; an unchanged masked value restores the raw URL via `promptURLSetting`), "API keys"
-    (`tui.settings.item.apikeys`; desc `providerKeysSettingsDesc`: `tui.settings.keysNoKeys` or
-    `tui.settings.keysSummary` `%d keys · %d providers`; opens `openAPIKeysPicker`, the old single
-    "API key" item is gone), language, LLM timeout, context window, compaction reserve/keep tokens, queue
-    mode → `ARES_QUEUE_MODE`,
-    "Log out (delete API key)" → `logoutFlow(back)` (confirm, `tui.logout.question`/`tui.logout.done`,
-    `deleteAllProviderKeys` for the current endpoint bucket
-    (`providerPresetIDForEndpoint` — matched preset or `custom`) + legacy `AI_API_KEY`/`ARES_API_KEY`
-    rows, `PersistSettings`/`RefreshProviderKeys`, reopens the menu; the old `/logout`);
-    `providerkeys.go` (named key manager): `openKeysDBRead(rt)` opens an existing `ares.db` read-only
-    (`ok=false` when the file is absent — read paths (`providerKeysSettingsDesc`, `openAPIKeysPicker`,
+    12 items: "Providers" (`openProvidersList(back)` — submenu `connect`/`list`/`models` + Back, see
+    `providers_menu.go`/`providers_connect.go`), "Agents" (`openAgentSettingsListBack(back)` — per-agent
+    model/effort editor with Back returning to `/settings`; the old `/agent` wrappers keep their
+    behaviour), language, projects, workspaces, LLM timeout, context window, compaction reserve/keep
+    tokens, queue mode → `ARES_QUEUE_MODE`, "Context line", "Permissions"; the old `/settings` items
+    `login`, `model`, `thinking`, `baseurl`, `apikeys`, `logout` and `promptURLSetting` are removed — model
+    and thinking stay as the `/model` and `/thinking` commands);
+    `providers_menu.go` (provider menus over `loadProviderList`: `visibleProviders`, `sortProvidersByConnected`,
+    `providerStatusDesc` (safe hint only), `providersConnectedSummary`; `openProvidersList` submenu with
+    `back` → `/settings`; `openProviderActions(id, backToList)` — "Connect / change key" (masked →
+    `Runtime.SaveProviderKey`), "Check connection…" (`providers_probe_tui.go`), "Choose active key…" (>1
+    stored key), "Provider models visibility" (`openProviderModelsVisibility`,
+    `SetProviderModelsHidden`/`HiddenModelsSet`), "Use in current session" (`persistModelPreset` +
+    `recordModelChangeValues`), "Disconnect provider" (`Runtime.DisconnectProvider`, confirm, env-only note,
+    "not connected" status); `backToList` reopens the caller's picker);
+    `providers_connect.go` (Connect flow: `connectFlow{p, secret, baseURL, model}` copied by value;
+    `openConnectProviderPicker` (all providers with base URL incl. `custom`, connected on top with `✓ `,
+    `cp:<id>`, `import_opencode` → `openOpenCodeImportPath` back into the picker) → `openConnectKeyStep`
+    (masked `promptSecretInput`, empty = current/env/`models.json` `apiKey`, prompt with safe status + key
+    hint, `goKeyHint` for `opencode-go`, candidate registered with `RegisterSecret`) → `openConnectBaseStep`
+    (masked initial, unchanged keeps raw URL, empty = preset, `validHTTPURL`, error reopens with the typed
+    value) → `openConnectModelStep` (scoped models `m:<id>`, `__custom` input, back to base) →
+    `startConnectProbe` (async probe via `Runtime.ProbeProviderWithKeyAt(ctx, id, model, st.baseURL, secret)`,
+    waiting dialog "Cancel check", `cancelProviderProbe` clears `connectProbe` and bumps seq, late results
+    dropped) → `finishConnectProbe` (main goroutine only: failure saves NOTHING, error block with masked
+    reason + status, reopens key step with empty field; success: `applyProviderKeyThenPersist` with
+    `SaveProviderKey(providerID,"",candidate)` when a key is present else `PersistSettings`,
+    `providerID = providerPresetIDForEndpointList(list, api, baseURL)`, then `recordModelChangeValues`,
+    `Connected and verified` status/block + `withRoleWarning`, reopens `openProvidersList(back)`);
+    `openConnectedProvidersPicker`/`openModelsProviderPicker` (only `Connected` visible providers in catalog
+    order, `lp:<id>`/`mp:<id>`, empty → `noneConnected` status + back to the Providers submenu);
+    `fsApp.connectProbe *connectProbeRequest` read/written only in the main goroutine and cleared by
+    `cancelProviderProbe`); `providerkeys.go` (named key manager code, no `/settings` entry anymore; direct
+    tests): `openKeysDBRead(rt)` opens an existing `ares.db` read-only
+    (`ok=false` when the file is absent — read paths (`openAPIKeysPicker`,
     `openProviderKeysManager`, `openProviderKeyChooser`) never create the DB), `openKeysDB` for writes;
     `storeDefaultProviderKey(rt, providerID, secret)` (update or add
-    key `default`, make it active, delete legacy `AI_API_KEY`/`ARES_API_KEY` rows), `deleteDefaultProviderKey`,
-    `deleteAllProviderKeys`, `refreshProviderKeys()` (`rt.RefreshProviderKeys`, errors via `addError`);
-    `applyProviderKeyThenPersist(rt, providerID, mutate, updates, deletes)` (wizard `/model` key writes):
+    key `default`, make it active, delete legacy `AI_API_KEY`/`ARES_API_KEY` rows),
+    `refreshProviderKeys()` (`rt.RefreshProviderKeys`, errors via `addError`);
+    `applyProviderKeyThenPersist(rt, providerID, mutate, updates, deletes)` (Connect/`/model` key writes):
     takes `snapshotProviderKeys` (secrets + active name) of the bucket, runs the key mutation, then
-    `PersistSettings`; if `PersistSettings` fails the prior keys are restored best-effort (`restore`) —
-    the key write and the settings write are NOT one DB transaction; the wizard buckets the key by its
+    `PersistSettings`; if either fails the prior keys are restored best-effort (`restore`) —
+    the key write and the settings write are NOT one DB transaction; Connect buckets the key by its
     finally edited provider/base URL (`providerPresetIDForEndpointList` — matched preset or `custom`);
     `openAPIKeysPicker(back)` — provider picker over the loaded list skipping `custom` and empty `BaseURL`
     (desc `tui.keys.providerNone` `no keys` or `tui.keys.providerSummary` `%d keys · active: %s`) + Back →
@@ -825,9 +861,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     every mutation calls `refreshProviderKeys` and reopens the manager; secrets are never shown (only the
     hint); every successful mutation shows a status line (`tui.keys.added`/`updated`/`renamed`/`deleted`/
     `activated`); tests: `internal/interfaces/tui/providerkeys_test.go` (`TestAPIKeysManager`,
-    `TestAPIKeysManagerRussian`, `TestLoginWizardEditedBaseURLStoresCustomKey`,
-    `TestSettingsReadDoesNotCreateDB`, `TestLoginKeyRollbackOnPersistFailure`) plus adapted
-    menu/providers_config tests;
+    `TestAPIKeysManagerRussian`, `TestConnectEditedBaseURLStoresCustomKey`,
+    `TestSettingsReadDoesNotCreateDB`, `TestConnectKeyRollbackOnPersistFailure`) plus
+    `providers_connect_test.go` and adapted menu/providers_config tests;
     provider list for menus: `loadProviderList(rt)` → `providers.Load(rt.SettingsDir)` (on error returns
     `providers.Presets()` + the error); `fsApp.providerList()` shows a localized
     `tui.providers.loadError` (error text masked via `security.MaskURLs(security.Redact(...))`) in the
@@ -853,24 +889,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     model); `persistModelPreset` refuses `p.ID == "custom"` or an empty/whitespace `BaseURL`
     (`tui.login.baseInvalid` error, nothing written); `/thinking [minimal|low|medium|high|xhigh|max|off]` — picker
     unset/minimal/low/medium/high/xhigh/max, `off`/`none`/`unset` deletes
-    `ARES_REASONING_EFFORT`; the `/settings` "Provider connection" wizard (the old `/login`) — wizard over
-    the loaded list (provider picker via
-    `findProvider`, unknown → `tui.login.unknownProvider`): provider → API
-    key (only when `NeedsKey`, skipped for ollama/lmstudio/custom and `models.json` `needsKey: false`;
-    warning `tui.login.noKeyWarning` when a key is required, the input was empty, the provider has no
-    `APIKey` and no key is configured) → base URL (masked initial, unchanged
-    masked value restores the raw URL, empty keeps the preset URL, `custom` requires a value, `validHTTPURL`)
-    → model list filtered by scope for this preset id (`providers.FilterModels(cfg.ScopedModels, st.preset.ID,
-    st.preset.Models)`, default marker) + custom input (prefilled with the preset default; `custom` requires
-    an id); when zero models are in scope the list is skipped and the custom input is shown directly, one
-    `PersistSettings` transaction at the end plus a `model_change` entry in the active branch of the
-    current session (when a session is active); `finishLogin` API key rules: empty input → the preset
-    `APIKey` (`models.json`) if non-empty → stored as active `default`, else keys unchanged; `-` →
-    `deleteDefaultProviderKey` + `RefreshProviderKeys` (other named keys stay); any other value →
-    `storeDefaultProviderKey` as active `default`; a `needsKey: false` provider has no key step but its
-    non-empty `APIKey` is still stored as `default` at the end; `RefreshProviderKeys` runs after the change;
-    `logoutFlow` deletes all named keys of the matched provider; `cmdProjects`/`cmdLogin`/`cmdHotkeys` are removed (absorbed by `/project`, the
-    `/settings` wizard, `/help`);
+    `ARES_REASONING_EFFORT`; Connect (`providers_connect.go`) replaced the old `/settings` "Provider
+    connection" wizard and `logoutFlow`: `finishConnectProbe` is the only place that writes keys/settings
+    (after a successful probe; candidate key from `st.secret`, else the provider `apiKey` from
+    `models.json`, else no key — stored as active `default` via `SaveProviderKey(providerID, "", secret)`
+    where `providerID = providerPresetIDForEndpointList(list, api, st.baseURL)`; `PersistSettings` with
+    `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`, plus `recordModelChangeValues` and a `Connected and
+    verified` status with `withRoleWarning`); a failed probe writes nothing and reopens the key step;
+    `cmdProjects`/`cmdLogin`/`cmdHotkeys` are removed (absorbed by `/project`, the `/settings` Providers →
+    Connect flow, `/help`);
     `/session` (`menu.go` `cmdSession`): without an argument — the "Session management" action menu
     (`tui.dlg.session.actions.title`) with Details (`FormatSessionDetails` info; also adds "session model:
     provider/model · masked base URL" and "session thinking: <level|(unset)>" lines when
@@ -893,7 +920,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (write the entry, show the error and keep the global setting on failure, then `reloadCurrent`);
     `recordModelChange` uses the resolved primary-role provider/model/base URL (`Roles.PrimaryRole()`, fallback
     `rt.Config`), so `/model` (arg or picker choice) records the provider default base URL / role-level base URL
-    from env/`agents.json`/`roles.json`, while the `/settings` connect wizard records its applied values via
+    from env/`agents.json`/`roles.json`, while the `/settings` Providers → Connect flow records its applied values via
     `recordModelChangeValues` — also called after `/thinking` (arg or picker) and `/session name`
     (`AddSessionInfo`); `/session export [path]`
     — `ExportSession(store, s, workspace, workspaceExplicit, rootDir, dataDir, knowledgeDir, arg, lang)`:
@@ -910,7 +937,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (`security.MaskURL`), fullscreen `addError` applies `security.MaskURLs`, and line-mode
     `/model`/`/session export`
     errors use `security.MaskURLs(security.Redact(...))`),
-    `roleOverrideWarning`/`withRoleWarning` — after `/model`, `/thinking`, the `/settings` connect wizard,
+    `roleOverrideWarning`/`withRoleWarning` — after `/model`, `/thinking`, the Connect flow,
     base URL and timeout in
     `/settings` (also line-mode `/model`/`/thinking` via `withRoleWarningText`) a warning with the primary
     role's effective value is appended to the status when the role still differs from the global config
@@ -1106,11 +1133,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `/sessions new` with an active session (confirm), `/session` management menu
     (select → Details / Rename… / Projects… (toggle picker) / Add workspace… / Remove workspace… /
     Link tracker task… / Clone / Fork… / Compact / Export / Copy last answer / Close), `/session fork`
-    (select a user message), `/tree` (session tree), `/settings` "Provider connection" (connect wizard),
-    "Projects"/"Workspaces" (registry managers: lists, add/edit prompts; archive/restore apply immediately
-    without confirm dialogs),
-    "Log out (delete API key)"
-    (confirm), Ctrl+C on an empty editor (confirm exit; `Yes` leaves with `Leave()` and code 0).
+    (select a user message), `/tree` (session tree), `/settings` "Providers" (submenu Connect/List/Models:
+    Connect = provider picker → masked key → Base URL → model → background probe; List = connected providers
+    → actions menu incl. Disconnect confirm; Models = connected providers → model visibility), "Agents"
+    (agent list → actions → model picker → effort picker, Back returns to `/settings`), "Projects"/"Workspaces"
+    (registry managers: lists, add/edit prompts; archive/restore apply immediately without confirm
+    dialogs), Ctrl+C on an empty editor (confirm exit; `Yes` leaves with `Leave()` and code 0).
   - commands (registry `commandSpecs` in `suggest.go`, 13 builtins: the list feeds the popup, `/help` and
     argument hints; static `tui.help` must list all registry commands — `TestStaticHelpListsAllCommands`;
     the 16 moved commands are not registered and are answered by the localized `tui.cmdMoved` hint in
@@ -1139,7 +1167,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `tui.evolution.sessionTitle`, clear transcript, switch, autoTitle false, status/block hint; trial
     (`RunningFrom == "trial"`) → open recorded `session_id` if primary-capable else localized error
     `tui.evolution.noSession`, no new session; busy while running), `/settings` (fullscreen
-    settings menu incl. the connect wizard and the logout item), `/quit` (`exit` is an alias); `agent.go`
+    settings menu: Providers (Connect/List/Models) + Agents + system items; `/model` and `/thinking`
+    remain as commands), `/quit` (`exit` is an alias); `agent.go`
     (i18n keys `tui.cmd.agent.desc`, `tui.agent.*` incl. `tui.agent.reloadLostRole`, `tui.dlg.agent.*`;
     `Shift+Tab` is also listed in `tui.help.keys`; tests
     `internal/interfaces/tui/agent_command_test.go`: `TestFullscreenAgentDialog`,
@@ -1149,13 +1178,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `resolveAgentRole`; `agentModelEffortText`;
     `switchSessionAgent` switches `Session.Role` via `UpdateSession` after `IsPrimaryRole` check; fullscreen
     `/agent`/`Shift+Tab` busy check `tui.fs.busy` and no dialog while a turn runs; `openAgentDialog`
-    (non-hidden `PrimaryAgents()`, `✓ ` current, "Agent settings…", "Close"), `openAgentSettingsList` (all
-    `rt.Roles.Order` incl. hidden/subagent, disabled absent), `openAgentActions` ("Model and effort…",
-    "Reset to default model", "Back"), `openAgentModelPicker` (`providerList()` like `/model`, skips `custom`
+    (non-hidden `PrimaryAgents()`, `✓ ` current, "Agent settings…", "Close"), `openAgentSettingsList` →
+    `openAgentSettingsListBack(back)` (all `rt.Roles.Order` incl. hidden/subagent, disabled absent; Back →
+    `back`, old wrapper → `openAgentDialog`), `openAgentActions` → `openAgentActionsBack(name, backToList)`
+    ("Model and effort…", "Reset to default model", "Back"; model/reset reopen these actions),
+    `openAgentModelPicker` → `openAgentModelPickerModeBack` (`providerList()` like `/model`, skips `custom`
     and empty `BaseURL`, applies `providers.FilterModels`/`ScopedModels`, first item "Default (inherit)"),
-    `openAgentEffortPicker` ("Default (not set)" + minimal..max, current marked; Esc cancels without
-    writing), `agentsFilePath` (process env priority over `rt.Env` → `roles.AgentsFilePath`), backup/restore
-    of the previous file content (a backup-read error aborts before writing), `saveAgentModel`
+    `openAgentEffortPicker` → `openAgentEffortPickerBack` ("Default (not set)" + minimal..max, current
+    marked; Esc cancels without writing), `agentsFilePath` (process env priority over `rt.Env` →
+    `roles.AgentsFilePath`), backup/restore of the previous file content (a backup-read error aborts before
+    writing), `saveAgentModel` → `saveAgentModelBack(..., backToActions)` (`/settings` → Agents passes a
+    Back chain ending in `openSettingsMenu`; the `/agent` wrappers keep `openAgentDialog`)
     (`roles.SetAgentModel`/`ResetAgentModel` → `PersistSettings(nil, nil)`; a reload failure restores the
     previous content or removes a newly created file, shows the error and leaves runtime roles unchanged;
     after a successful reload, if the active session's role is no longer primary-capable, the previous file is
@@ -2585,8 +2618,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `Shift+Tab` opens the agent dialog — session agent switch plus "Agent settings…" per-agent model/effort
   editor writing `agents.json`; line mode prints the agent list / switches the session agent),
   `/evolution` (release: new "ARES evolution" primary session; trial: opens the recorded evolution session
-  or shows `tui.evolution.noSession`), `/settings` (fullscreen menu incl. the provider
-  connect wizard, the "Projects" and "Workspaces" registry managers and "Log out (delete API key)"),
+  or shows `tui.evolution.noSession`), `/settings` (fullscreen menu: Providers (Connect/List/Models),
+  Agents, Projects/Workspaces registry managers, limits, language, permissions),
   `/quit` (`exit` alias), plus prompt-template
   slash commands (`internal/prompttpl`: `<settingsDir>/prompts/*.md`
   and `<workspace>/.ares/prompts/*.md`, builtin and moved names win, shown in the suggestion popup and
@@ -2648,17 +2681,18 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     go through `app.Runtime.PersistSettings` — validated config/roles, env updated with rollback, SQLite DB
     written in one transaction, then `Config`/`Roles`/`Primary` reassigned (NewAgentSystem is built per turn
     from `rt`, the header reads `rt.Config`; TUI labels use the startup `lang`, so the language item says
-    "restart to apply"). `/settings` list: provider connection (the connect wizard), projects
-    (`openProjectsManager`), workspaces (`openWorkspacesManager`), model, thinking, base
-    URL, API keys (`openAPIKeysPicker` — provider picker → per-provider keys manager, see the Layout
-    bullet), language,
-    LLM timeout, context window, compaction reserve/keep tokens (positive ints), queue mode, "Log out
-    (delete API key)" (`logoutFlow`: confirm, deletes all named keys of the current matched provider + legacy
-    rows, refreshes, the old `/logout`).
+    "restart to apply"). `/settings` list (12 items): Providers (`openProvidersList` — submenu Connect
+    (key probe before saving, see `providers_connect.go` in the Layout bullet), List (connected only →
+    `openProviderActions`), Models (connected only → `openProviderModelsVisibility`)), Agents
+    (`openAgentSettingsListBack` → `openAgentActionsBack` → model/effort pickers → `saveAgentModelBack`),
+    language, projects (`openProjectsManager`), workspaces (`openWorkspacesManager`), LLM timeout, context
+    window, compaction reserve/keep tokens (positive ints), queue mode, "Context line", permissions; the
+    old items login/model/thinking/baseurl/apikeys/logout are gone (`/model` and `/thinking` stay as
+    commands; the named-keys manager in `providerkeys.go` has no `/settings` entry, only direct tests).
     URL input in
-    `/settings` and the connect wizard uses `validHTTPURL` (http/https scheme + non-empty host) and is shown
+    the Connect Base URL step uses `validHTTPURL` (http/https scheme + non-empty host) and is shown
     masked;
-    `a.addError` masks URLs (`security.MaskURLs`). Provider menus (`/model`, the connect wizard, settings
+    `a.addError` masks URLs (`security.MaskURLs`). Provider menus (`/model`, the Connect flow, settings
     model item)
     use `providerList()`/`loadProviderList` over built-in presets + `models.json` and apply the scope filter
     `providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)` (the settings model item uses the same
@@ -2675,17 +2709,21 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     default model is marked "default" and prefills custom/free-form inputs.
     The Providers menu actions (per provider) include "Check connection…" (`providers_probe_tui.go`: model
     picker → background `Runtime.ProbeProvider`, waiting dialog with Esc/cancel, result `infoDialog` with
-    sanitized fields, stale results dropped by seq) and "Import from OpenCode (opencode.json)…"
-    (`providers_import_tui.go`: path input → `PreviewOpenCodeImport` preview without secrets → apply →
-    `openProvidersList` with the refreshed list).
-    the connect wizard is over the loaded list: API key step skipped when
-    `NeedsKey=false` (a non-empty provider `APIKey` is still stored as `default` in `finishLogin`), empty key
-    input uses the provider `APIKey` if any (else keys unchanged), `-` deletes the `default` key (other
-    named keys stay), a typed key is stored as active `default` and wins; warning `tui.login.noKeyWarning`
-    in the status when a required key is missing (and the provider has no `APIKey`).
+    sanitized fields, stale results dropped by seq; probes send `x-opencode-session`) and "Import from
+    OpenCode (opencode.json)…" (`providers_import_tui.go`: path input → `PreviewOpenCodeImport` preview
+    without secrets → apply → back to the caller picker, i.e. the Connect picker).
+    Connect (`providers_connect.go`): provider picker (`cp:<id>` incl. `custom`, connected first with `✓ `,
+    `import_opencode`) → masked API key (always shown; empty keeps the current/env key or uses the
+    `models.json` `apiKey`) → Base URL → model (scoped) → async probe via
+    `Runtime.ProbeProviderWithKeyAt` (candidate key, entered base URL; `connectProbe` pointer + channel +
+    seq, `cancelProviderProbe` clears it, late results dropped). Failure saves nothing; success persists
+    the key (when present) and `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` via
+    `applyProviderKeyThenPersist` + `PersistSettings`, records `model_change` and reopens
+    `openProvidersList(back)`. List/Models show only providers with `ProviderKeyStatus.Connected`; empty →
+    `tui.providers.noneConnected` status + back to the submenu.
     `/session name`:
     `sanitizeSessionTitle` (redact + 200 runes, empty rejected) then `AddSessionInfo` (`session_info` entry +
-    session `Title`). `/model`, `/thinking` and the connect wizard record a session entry after the global
+    session `Title`). `/model`, `/thinking` and the Connect flow record a session entry after the global
     persist
     (`recordModelChange`/`recordModelChangeValues`/`recordThinkingChange`; `/model` records resolved
     primary-role provider/model/base URL, the wizard its applied values); a recording error is shown and
@@ -2699,9 +2737,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     lists dialog/input keys, `Ctrl+F — search/filter in dialogs` / «Ctrl+F — поиск/фильтр в диалогах»,
     `Shift+Tab` and `Alt+S` for the session switcher; the static `tui.help`
     catalog is checked against the command registry by `TestStaticHelpListsAllCommands`). Role override
-    warnings (`roleOverrideWarning`) are appended to the statuses of `/model`, `/thinking`, the connect
-    wizard, base URL
-    and timeout in `/settings`, and to line-mode `/model`/`/thinking` output.
+    warnings (`roleOverrideWarning`) are appended to the statuses of `/model`, `/thinking`, the Connect
+    flow and timeout in `/settings`, and to line-mode `/model`/`/thinking` output.
   - Mode selection: fullscreen when stdin and stdout are a real terminal and neither `--line` nor
     `ARES_TUI=line` is set (`ARES_TUI=full|auto` accepted); otherwise the line-based mode (pipes, files, NUL,
     tests). Line mode colors only on a real TTY without `NO_COLOR`.
@@ -2814,8 +2851,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (`TestFullscreenSessionsDialog`, `TestFullscreenSessionsPickerUse`, `TestFullscreenSessionsFilter`,
     `TestLineModeSessionLinks`, `session_cmds`/`resume_flag` scenarios now use `/sessions`); see also
     `menu_minimize_test.go` and `instant_commands_test.go` above and `internal/interfaces/tui/menu_test.go`
-    (`TestLogoutConfirm`, `TestHelpDialogWithKeys`, moved `/login`/`/logout` hints in line mode, the
-    connect wizard via the `/settings` item). Projects/workspaces managers and link commands:
+    (`TestConnectWizardDeepSeek`, `TestConnectCustomProvider`, `TestConnectCancelAndInvalidPickerValue`,
+    `TestLogoutConfirm`, `TestDisconnectProviderClearsCurrentKey`, `TestHelpDialogWithKeys`, moved
+    `/login`/`/logout` hints in line mode; new `providers_connect_test.go`:
+    `TestSettingsMenuSimplifiedHasProvidersAndAgents`, `TestConnectProbesBeforeSavingSuccessAndModelChange`,
+    `TestConnectFailedProbeKeepsOldKeySettingsAndHidesSecret`, `TestConnectCancelProbeIgnoresLateResult`,
+    `TestProvidersListShowsOnlyConnectedAndActionsDisconnect`, `TestProvidersModelsOnlyConnectedAndToggle`,
+    `TestAgentsSettingsFromSettingsMenuBackAndSave`, `TestAgentSettingsListLegacyAgentEntry`).
+    Projects/workspaces managers and link commands:
     `internal/interfaces/tui/projects_workspaces_test.go` (`TestSettingsProjectsManager` — add project
     (name → `;`-separated paths → description), edit description, paths add/remove, rename, archive,
     archived list → restore, back to settings; `TestSettingsWorkspacesManager` — add workspace (name → path
@@ -2847,7 +2890,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     Ctrl+U clear filter, Up/Down, PgUp/PgDn, Home/End, Enter select (empty list → nothing), Esc cancel;
     confirm — Left/Right/Tab toggle, Enter confirm the selected button, Esc cancel, y/n (the Russian-layout
     keys for y/n work too); info — PgUp/PgDn/Up/Down/Home/End scroll, Enter/Esc close; input (`inputDialog`,
-    used by `/settings` fields, the connect wizard, custom model id) — printable runes, bracketed paste cleaned by
+    used by `/settings` fields, the Connect flow, custom model id) — printable runes, bracketed paste cleaned by
     `cleanSingleLine`, Backspace/Delete, Left/Right, Home/End, Ctrl+A/E/U/K/W, Enter accept (Value), Esc or
     Ctrl+C cancel; masked mode displays `*` per rune, horizontal scroll window around the cursor. Key hints
     are printed in the bottom border row of the dialog.

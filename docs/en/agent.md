@@ -162,7 +162,8 @@ Default tool matrix:
   `{ok, applied:{agents_file?, settings, probed}, default_agent, note}` (changes take effect from the next
   turn). Any failure after the first mutation rolls back best-effort (restores/removes `agents.json`,
   restores DB settings and process/runtime env snapshots, reloads). `plan`/`reviewer`/`explore` may use `get`/`validate`
-  only; `apply` is denied. API keys are not managed by `self_config` (use `/settings` → API keys or env).
+  only; `apply` is denied. API keys are not managed by `self_config` (use `/settings` → Providers →
+  Connect/List or env).
   Examples: `{"action":"get"}`; `{"action":"validate","config":{"default_agent":"build","agents":{"worker":
   {"model":"openai/gpt-4o-mini","thinking":"high"}}}}`; `{"action":"apply","settings":{"ARES_MODEL":
   "deepseek-chat","ARES_REASONING_EFFORT":"high"}}`; `{"action":"apply","config":{...full document...},
@@ -324,7 +325,25 @@ Default tool matrix:
   `probeSelfConfigModel` (minimal `MaxTokens: 8`, timeout ≤60 s; `self_config` probes keep `Runtime == nil`);
   returns `ProviderProbeResult{ProviderID, Provider, Model, BaseURL, OK,
   LatencyMs, Error, KeySource, KeyName, KeyHint}` with `Redact`+`MaskURLSecrets` on URL/error and only safe key
-  name/`…last4`/env name (never the secret). `PreviewOpenCodeImport(path)` parses JSONC (`stripJSONC`: comments
+  name/`…last4`/env name (never the secret). `probeSelfConfigModel` always attaches `llm.WithSessionID`
+  (`SessionID` from the target, else a fresh `"ses_probe_"+fsutil.RandomHex(8)`), so every probe sends
+  `x-opencode-session`; an explicit `x-opencode-session` header from `models.json` is not overwritten
+  (`llm.Client` sets the header only when absent). `Runtime.ProbeProviderWithKey(ctx, providerID, model,
+  apiKey)` probes a candidate key (trimmed; empty delegates to `ProbeProvider`): the candidate is used
+  instead of `ResolveRoleAPIKey`, registered with `security.RegisterSecret` before any request/error text,
+  returns `KeySource: "candidate"` (empty `KeyName`/`KeyHint`) and is NEVER stored in the DB or settings.
+  `Runtime.ProbeProviderWithKeyAt(ctx, providerID, model, baseURL, apiKey)` is the same with an explicit Base
+  URL (the Connect flow checks the endpoint typed on its Base URL step before saving). For OpenCode Go
+  (`p.ID == "opencode-go"` or an `opencode.ai` URL with `/inference/go` in the path) the shared probe helper
+  first performs a free `GET <prefix>/inference/go/v1/usage` (built from the Base URL by
+  `openCodeGoUsageURL`, timeout `min(LLMTimeout, 15 s)`, `Authorization: Bearer <key>`, `User-Agent`,
+  `x-opencode-session`): `401` returns `OK=false` with the localized `app.probe.go401` message immediately,
+  `403` returns `OK=false` with `app.probe.go403` plus the server message excerpt (JSON `error.message`/
+  `message`, `Redact`+`MaskURLs` first, then `CutRunes(300)`); both skip the chat probe (no tokens spent).
+  Any other status (200, 404 on a proxy, ...) or a network error falls back to the chat probe. The 401/403
+  chat error hint from `llm.newHTTPError` is localized by `ARES_LANG` (`llm.authKeyHint*`, always contains the
+  literal `AI_API_KEY` and points to the Providers menu / provider env / `x-api-key` for anthropic).
+  `PreviewOpenCodeImport(path)` parses JSONC (`stripJSONC`: comments
   and trailing commas outside strings, 8 MiB limit, regular file) and returns an `OpenCodeImportPlan`
   (provider previews + warnings + private patches/keys, sha256 of source) without writing anything;
   `ApplyOpenCodeImport(plan)` rejects a changed source, rebuilds and validates merged `models.json` through
@@ -664,9 +683,9 @@ Default tool matrix:
 ## Settings DB and environment (see `.env.example`)
 Settings are stored in the SQLite DB `<settings dir>/ares.db` (`~/.ares/ares.db`; `ARES_HOME` overrides the
 settings dir; `config.SettingsDBPath`), table `settings(key, value)`; `ares setup`/the wizard writes there;
-the fullscreen TUI menu (`/settings` — incl. the "Provider connection" wizard, the "Providers" menu (keys,
-statuses without secrets, model visibility, disconnect per provider) and the "Log out (delete API
-key)" item — plus `/model`, `/thinking`) writes the same keys via
+the fullscreen TUI menu (`/settings` — "Providers" (Connect with a probe before saving, List of connected
+providers with actions, Models visibility), "Agents" (per-agent model/effort via `agents.json`, Back returns
+to `/settings`), limits, language, permissions — plus `/model`, `/thinking`) writes the same keys via
 `app.Runtime.PersistSettings` (validated before any change; env rolled back on DB error) and applies them
 live for roles without overrides (language after restart; the menu warns when the primary role keeps its own
 `roles.json`/per-role env value); `ares.db` is the settings file
@@ -696,10 +715,11 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 via its `keyEnv` — used by `app.providerKeyResolver` only after an explicit `AI_API_KEY`/`ARES_API_KEY`
 env key and the active stored named key for the matched provider preset; never persisted — role-level
 provider/base URL overrides resolve their own preset's keys the same way; see [config.md](config.md)
-"API keys (named, encrypted)" and "OpenCode Go"; alternatively store a named key via the `/settings`
-"Provider connection" wizard / "API keys" manager or `ares setup`),
+"API keys (named, encrypted)" and "OpenCode Go"; alternatively store a provider key via `/settings` →
+Providers → Connect (or a List action) or `ares setup` — it is saved in `provider_keys` as the provider's
+active key (created as `default` when no key exists yet)),
 `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists — TUI `/model` picker,
-the `/settings` "Provider connection" wizard's model step, web settings; the CLI `--models <list>` overrides it for the process and survives
+the `/settings` Providers → Connect model step, web settings; the CLI `--models <list>` overrides it for the process and survives
 `PersistSettings`; explicit `/model <arg>`/`--model`/role models are unaffected; matching rules in
 [config.md](config.md) "Scoped model lists"), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI
 startup update check; default on), `ARES_UPDATE_API_URL` (GitHub API base for update checks; default
@@ -708,7 +728,12 @@ LLM request headers: `User-Agent: ares/<version>` on every LLM request (all prov
 `buildinfo.Version` without leading `v`, empty → `ares/dev`) and a stable `x-opencode-session:
 ses_<sessionID>` per conversation (OpenCode Go requirement: the same id covers the run, auto-compaction and
 compaction/branch summaries; subagents use their own `ses_<childID>`; ephemeral `--no-session` runs get a
-random `ses_...` stable for the run).
+random `ses_...` stable for the run; probes (`probeSelfConfigModel` via `llm.WithSessionID`) send
+`ses_probe_<hex>` unless `models.json` sets the header explicitly — OpenCode Go returns `400` otherwise).
+`/agent` settings (model/effort editor) are also reachable from `/settings` → "Agents" through the Back-parametrized
+screens (`openAgentSettingsListBack`/`openAgentActionsBack`/`openAgentModelPickerModeBack`/
+`openAgentEffortPickerBack`/`saveAgentModelBack`); the old wrappers keep the `/agent` behaviour (Back →
+agent dialog).
 `ARES_QUEUE_MODE` (`queue` default | `steer` — fullscreen TUI message submission while a turn runs; stored
 in `ares.db`, toggled and persisted by Ctrl+Enter in the TUI; unknown → `queue`),
 `ARES_TOOL_EXECUTION` (`parallel` default | `sequential` — tool batch execution mode; unknown → `parallel`;

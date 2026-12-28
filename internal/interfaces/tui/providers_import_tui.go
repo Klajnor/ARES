@@ -147,6 +147,10 @@ func (a *fsApp) openOpenCodeImportPreview(plan *app.OpenCodeImportPlan, back fun
 		}
 		a.status = a.tr("tui.providers.importDone", result.Imported, result.KeyStoredCount)
 		a.refreshContextStats()
-		a.openProvidersList(back)
+		if back != nil {
+			back()
+		} else {
+			a.openProvidersList(nil)
+		}
 	})
 }

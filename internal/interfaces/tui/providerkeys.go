@@ -175,58 +175,10 @@ func storeDefaultProviderKey(rt *app.Runtime, providerID, secret string) error {
 	return db.Apply(nil, []string{"AI_API_KEY", "ARES_API_KEY"})
 }
 
-// deleteDefaultProviderKey удаляет ключ "default" провайдера (если есть).
-func deleteDefaultProviderKey(rt *app.Runtime, providerID string) error {
-	db, err := openKeysDB(rt)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	_, err = db.DeleteProviderKey(providerID, defaultProviderKeyName)
-	return err
-}
-
-// deleteAllProviderKeys удаляет все именованные ключи провайдера и legacy-строки в БД.
-func deleteAllProviderKeys(rt *app.Runtime, providerID string) error {
-	db, err := openKeysDB(rt)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	keys, err := db.ListProviderKeys(providerID)
-	if err != nil {
-		return err
-	}
-	for _, k := range keys {
-		if _, err := db.DeleteProviderKey(providerID, k.Name); err != nil {
-			return err
-		}
-	}
-	return db.Apply(nil, []string{"AI_API_KEY", "ARES_API_KEY"})
-}
-
 func (a *fsApp) refreshProviderKeys() {
 	if err := a.rt.RefreshProviderKeys(); err != nil {
 		a.addError(err)
 	}
-}
-
-// providerKeysSettingsDesc — описание пункта «API keys» в /settings.
-func (a *fsApp) providerKeysSettingsDesc() string {
-	db, ok, err := openKeysDBRead(a.rt)
-	if err != nil || !ok || db == nil {
-		return a.tr("tui.settings.keysNoKeys")
-	}
-	defer func() { _ = db.Close() }()
-	keys, err := db.ListProviderKeys("")
-	if err != nil || len(keys) == 0 {
-		return a.tr("tui.settings.keysNoKeys")
-	}
-	provs := make(map[string]bool, len(keys))
-	for _, k := range keys {
-		provs[k.Provider] = true
-	}
-	return a.tr("tui.settings.keysSummary", len(keys), len(provs))
 }
 
 // providerKeyProviderDesc — описание провайдера в пикере ключей.

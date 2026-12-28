@@ -139,7 +139,10 @@ xhigh 16384 / max 32768, no thinking when unset; `anthropicTokenPlan`: default `
 8192 (no thinking) / 9216 / 9216 / 12288 / 16384 / 24576 / 40960 (thinking target `budget + 8192`), limit clamp
 (e.g. limit 12000 → max_tokens 12000, budget 7904; limit 1000 → thinking off), probe 8 stays 8; new
 `features_test.go` covers max_tokens fields, headers, reasoning map, prompt caching, BearerAuth, CostRates
-and `errors_url_test.go` covers URL in errors/redirect/secret masking), storage
+and `errors_url_test.go` covers URL in errors/redirect/secret masking; `auth_hint_test.go`
+(`TestAuthHTTPErrorHintLocalized`) checks the 401/403 key hint is localized by `ARES_LANG` (EN has no
+Russian text, still contains `AI_API_KEY`/`Providers`, anthropic adds `x-api-key`), while the older
+`AI_API_KEY` substring assertions stay untouched), storage
 (sessions/messages/cascade/broken lines/
 large lines/usage; entry tree: message envelope round-trip, legacy bare-message compatibility, branch walk via
 `leaf_id`/`parent_id`, compaction projection, fork/clone; `tree_nav_test.go`: `SetSessionLeaf` (prefix,
@@ -262,7 +265,7 @@ normal `base_url` without userinfo stay unchanged, `content_masked: false`, empt
 (schema errors for validate/apply return `ok:false` with no probe requests), `TestSelfConfigValidateProbeSuccess`
 (httptest probe server; distinct effective models probed, secrets not leaked), `TestSelfConfigProbeDedupeIncludesAPIKey`
 (same endpoint/model with good/bad API keys probed separately — 2 probes, one ok, one failed, both keys
-sent), `TestSelfConfigAnthropicProbe` (Anthropic agent probed via `x-api-key` on `/v1/messages`, no
+sent; probes now send `x-opencode-session` via `llm.WithSessionID`), `TestSelfConfigAnthropicProbe` (Anthropic agent probed via `x-api-key` on `/v1/messages`, no
 Authorization header; validate + apply), `TestSelfConfigInvalidBaseURLMasksUserinfo` (invalid `ARES_BASE_URL`
 with userinfo: errors/output do not leak the password, no probe), `TestSelfConfigValidateMissingAgentsFileNoProbe`
 (missing `ARES_AGENTS_FILE` → `ok:false` error naming it, zero probes), `TestSelfConfigProbeFailureBlocksApply`
@@ -594,7 +597,7 @@ cycle (all/no tools/user only/labeled), Enter → action dialog, empty session a
 `TestSessionModelOverrideThinkingUnset`, `TestSessionModelOverrideAnthropic` — the turn uses the session
 provider/model/base URL/effort, branch switch changes the override, empty level clears the role's reasoning
 effort, usage records reflect the override; `tui/session_settings_test.go`: `TestModelChangeEntries`,
-`TestThinkingChangeEntries`, `TestLoginRecordsModelChange`, `TestNameSessionInfoEntry`,
+`TestThinkingChangeEntries`, `TestConnectRecordsModelChange`, `TestNameSessionInfoEntry`,
 `TestSessionInfoShowsSessionSettings` incl. masked URL, `TestTreeSessionEntryPreviews`,
 `TestLineModeSessionEntries`); `tui/session_cmds_test.go` (test names predate the `/sessions` consolidation;
 the flows now run through `/sessions`): `TestResumePickerUseAndCancel` (`/sessions` picker items
@@ -707,15 +710,24 @@ OR a non-empty `keyEnv` env var, OR stored `provider_keys`; web settings key API
 `TestSettingsPostAPIKeyRollbackOnPersistFailure` and `TestSettingsPostAPIKeyClearRollbackRestoresKeys` —
 key writes happen before `PersistSettings` and prior keys are restored best-effort on failure: non-empty
 `api_key` stored as active `default`, `-`/empty deletes all provider keys for the bucket,
-no `AI_API_KEY` row, no secret in the response, `has_key` reflects stored keys); TUI `/model` / the
-`/settings` connect wizard selection of `opencode-go` with an empty key input does not persist
+no `AI_API_KEY` row, no secret in the response, `has_key` reflects stored keys); TUI `/model` /
+`/settings` → Providers → Connect selection of `opencode-go` with an empty key input does not persist
 `OPENCODE_API_KEY` (`provider_keys` gets a key only from a `models.json` explicit `apiKey` or a typed
-one)), TUI
+one)), `internal/app/provider_probe_go_test.go` (`TestProbeSendsSessionIDHeader` — probe sends a non-empty
+`ses_...` `x-opencode-session` and Bearer key, DB unchanged, server answers 400 without the header;
+`TestProbeProviderWithKeyUsesCandidateAndDoesNotSave` — candidate key passes/fails (401 with echoed
+candidate masked via `RegisterSecret`+`Redact`), `KeySource: "candidate"`, stored key never overwritten;
+`TestProbeProviderWithKeyAtOverridesBaseURL` — explicit Base URL override probed without saving;
+`TestProbeOpenCodeGoUsagePrecheck` — local `opencode-go` base URL override: `/inference/go/v1/usage` 401 →
+`app.probe.go401` with `chatHits == 0`, 403 → `app.probe.go403` + server message with `chatHits == 0`,
+200 → chat probe `chatHits == 1`, 404 → fallback chat probe), TUI
 `providers_config_test.go` (`TestModelPickerCustomProviderFromModelsJSON` — picker items/descriptions,
 the key is stored as `default` active in `provider_keys` (legacy rows deleted), `model_change` recorded,
 `/model preset/model` arg too;
-`TestLoginCustomProviderAPIKey` — empty input uses provider key, `-` deletes the `default` key, typed key
-wins (stored in `provider_keys`); `TestModelsJSONOverrideBuiltinBaseURL` — overridden built-in base URL in
+`TestConnectCustomProviderAPIKey` — empty input uses the `models.json` provider key and probes with it,
+Disconnect removes the stored key (empty List → `noneConnected`), typed key wins and is used by the probe;
+`TestConnectNoKeyProviderStillAppliesAPIKey` — `needsKey: false` provider still stores its non-empty
+`models.json` `apiKey` after a verified probe; `TestModelsJSONOverrideBuiltinBaseURL` — overridden built-in base URL in
 picker, empty key stores nothing; `TestInvalidModelsJSONShowsErrorAndFallsBack` — localized error in fullscreen and line mode,
 built-in presets still work; `TestResolveModelArgWithLoadedList` — rules (a)/(b), empty rest error, fallback
 after baseUrl error), `app.Runtime.PersistSettings` (DB +
@@ -726,21 +738,30 @@ cleaning, narrow width), TUI menu flows (`menu_test.go`: `/model` picker/args/cu
 `TestModelArgResolution` — current-preset model with a slash vs `presetID/model` vs `custom/foo` vs
 `deepseek/` error vs picker "custom…", `TestDefaultModelMarkersAndPrefill`, `/thinking` picker
 (`TestThinkingPickerAndArgs`: item order none, minimal, low, medium, high, xhigh, max) and args incl.
-`" XHIGH "` accepted, invalid arg error leaving the setting unchanged, the `/settings` connect wizard
-deepseek + custom + key clear + unknown provider + base URL cancel (the wizard tests keep their
-`TestLogin*` names),
-`TestLoginOllamaSkipsKeyAndNoKeyWarning` incl. host-less `https://` rejection,
-`TestURLValidationMaskingAndAddError`, `TestLoginBaseURLMaskedDisplayAndRestore`, the `/settings`
-"Log out (delete API key)" item (`TestLogoutConfirm`; deletes all named keys of the matched provider),
-`/settings` "API keys" manager (`internal/interfaces/tui/providerkeys_test.go`: `TestAPIKeysManager` —
-provider picker descriptions (`no keys` / `N keys · active: name`), add key (name + masked secret, first
-key auto-active), Make active, Update secret, Rename, Delete with confirmation, hint shown and secret never
-shown, every mutation refreshes the runtime; `TestAPIKeysManagerRussian` — RU labels/statuses;
-`TestLoginWizardEditedBaseURLStoresCustomKey` — the wizard buckets the key by the edited base URL
-(`custom`); `TestSettingsReadDoesNotCreateDB` — `/settings` descriptions/pickers never create `ares.db`;
-`TestLoginKeyRollbackOnPersistFailure` — a `PersistSettings` failure after the key write restores prior
+`" XHIGH "` accepted, invalid arg error leaving the setting unchanged, the Connect flow
+(`TestConnectWizardDeepSeek` — deepseek key → base URL → model → async probe → save, status
+`Connected and verified`; `TestConnectCustomProvider` — custom empty/ftp URL rejected, base step reopens
+with the typed value, empty model rejected, verified probe with empty key; `TestConnectCancelAndInvalidPickerValue`
+— Esc chain through key/base/Connect/Providers/Settings, unknown `cp:nope` safely reopens the Connect
+picker, cancel writes nothing; `TestConnectLocalNoKeyAndValidation` — `needsKey:false` provider, default
+model marker, empty key with no current key → 401 error block and retry input without writes, host-less
+`https://` rejected),
+`TestURLValidationMaskingAndAddError` (Connect Base URL masked display, unchanged value keeps the raw URL,
+invalid URL reopens with masked typed value, no userinfo leak in status/error),
+`TestConnectBaseURLMaskedDisplayAndRestore`, `TestLogoutConfirm` / `TestDisconnectProviderClearsCurrentKey`
+(Disconnect via List → actions → confirm: No keeps keys, Yes deletes only that provider's keys and the
+provider disappears from List; current key cleared; empty List → `noneConnected`),
+`/settings` → Providers → List/Models (`providers_connect_test.go`: `TestProvidersListShowsOnlyConnectedAndActionsDisconnect`,
+`TestProvidersModelsOnlyConnectedAndToggle`), named-keys manager code
+(`internal/interfaces/tui/providerkeys_test.go`: `TestAPIKeysManager` opened directly via
+`openAPIKeysPicker` — provider picker descriptions (`no keys` / `N keys · active: name`), add key (name +
+masked secret, first key auto-active), Make active, Update secret, Rename, Delete with confirmation, hint
+shown and secret never shown, every mutation refreshes the runtime; `TestAPIKeysManagerRussian` — RU
+labels/statuses; `TestConnectEditedBaseURLStoresCustomKey` — Connect buckets the key by the edited base
+URL (`custom`); `TestSettingsReadDoesNotCreateDB` — `/settings` descriptions/pickers never create
+`ares.db`; `TestConnectKeyRollbackOnPersistFailure` — a failed save/reload after the probe restores prior
 keys best-effort),
-`/settings` queue/timeout and language/context/base URL items with DB persistence,
+`/settings` queue/timeout and language/context items with DB persistence (Base URL moved to Connect),
 `TestNameRedactionAndLimit` (`/session name`), `/session`, `/session export` HTML/JSONL/path guards +
 effective default workspace +
 ancestor `.env-backups` allowed + dataDir protected + symlink/junction escapes (`TestExportSymlinkGuards`),
@@ -996,10 +1017,9 @@ Link tracker task…, Clone, Fork…, Export, Copy last answer, Compact; no-sess
 `TestFullscreenWorkspaceFavorites` (`/workspace favorite add` works without a session, `favorite` opens the
 Favorites info dialog, `/workspace` info includes favorites, `favorites rm` alias, repeated `rm` → "not in
 favorites", missing path → `tui.favorite.usage`, `bogus` → `tui.workspace.usage`),
-`TestSettingsMenuContainsLogout` (the `/settings` list has "Log out (delete API key)" / "remove stored
-API keys for the current provider"; choosing it opens the Logout confirmation with default No; confirming
-(Yes) deletes the provider's stored named keys + legacy `AI_API_KEY` row and sets the status "API key
-removed"),
+`TestSettingsMenuHasNoLogoutItem` (the `/settings` list has no "logout" item; disconnect is reached via
+Providers → List → actions → "Disconnect provider", confirm default No; Yes deletes the provider's keys
+and sets the status "Provider disconnected: X"),
 `TestFullscreenMovedHintRussian` (a moved command (`clone`) prints the localized RU `tui.cmdMoved` hint in
 the fullscreen TUI).
 TUI projects/workspaces managers and link commands (`internal/interfaces/tui/projects_workspaces_test.go`):

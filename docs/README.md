@@ -9,7 +9,7 @@ concise.
 ## Русский
 
 Пользовательские руководства (RU, синхронизированы с EN):
-- [TUI: полноэкранный и построчный режимы](ru/tui.md) — клавиши, слеш-команды, диалоги, меню настроек в `/settings` (подключение провайдера, выход), `/model`, `models.json`, шаблоны промптов, `@file`, `!command`, двойной Esc, Ctrl+G, темы, санитизация.
+- [TUI: полноэкранный и построчный режимы](ru/tui.md) — клавиши, слеш-команды, диалоги, меню настроек в `/settings` (Провайдеры: Подключиться/Список подключённых/Модели; Агенты; лимиты; разрешения), `/model`, `models.json`, шаблоны промптов, `@file`, `!command`, двойной Esc, Ctrl+G, темы, санитизация.
 - [CLI, запуск и RPC-режим](ru/cli-rpc.md) — `run` и его флаги (`--continue`, `--name`, `--fork`, `--no-session`, `--mode json`, `--task-file`, `--project`, `--workspace`, `--model`, `--provider`, `--session`), JSON-поток событий, протокол `rpc`, `doctor`, `setup*`, `sessions`, `projects`, `favorites`, `trial`, `roles`, `web`, `tui`.
 - [Веб-интерфейс и HTTP API](ru/web.md) — панели/поиск/переименование/настройки, `/api/health`, `/api/sessions*`, `/api/settings`, `/api/knowledge*`, `/api/projects`, `/api/task`, SSE, security-заголовки и лимиты.
 - [Конфигурация, агенты, провайдеры и расширения](ru/config.md) — база настроек, переменные окружения, пресеты и `models.json`, `agents.json` (встроенные агенты `orchestrator_smart`/`orchestrator`/`build`/`plan`, субагенты, модели/thinking, режимы, делегирование) и приоритеты, legacy `roles.json`, промпты/контекст, skills, шаблоны промптов, `AGENTS.md`-контекст, интеграции, i18n.
@@ -24,7 +24,7 @@ concise.
 ## English
 
 User guides (EN, kept in sync with RU):
-- [TUI: fullscreen and line modes](en/tui.md) — keys, slash commands, dialogs, settings menu in `/settings` (provider connection, logout), `/model`, `models.json`, prompt templates, `@file`, `!command`, double-Esc, Ctrl+G, themes, sanitization.
+- [TUI: fullscreen and line modes](en/tui.md) — keys, slash commands, dialogs, settings menu in `/settings` (Providers: Connect/List/Models; Agents; limits; permissions), `/model`, `models.json`, prompt templates, `@file`, `!command`, double-Esc, Ctrl+G, themes, sanitization.
 - [CLI, run flags and RPC mode](en/cli-rpc.md) — `run` and its flags (`--continue`, `--name`, `--fork`, `--no-session`, `--mode json`, `--task-file`, `--project`, `--workspace`, `--model`, `--provider`, `--session`), JSON event stream, `rpc` protocol, `doctor`, `setup*`, `sessions`, `projects`, `favorites`, `trial`, `roles`, `web`, `tui`.
 - [Web UI and HTTP API](en/web.md) — panels/search/rename/settings, `/api/health`, `/api/sessions*`, `/api/settings`, `/api/knowledge*`, `/api/projects`, `/api/task`, SSE, security headers and limits.
 - [Configuration, agents, providers and extensions](en/config.md) — settings DB, environment variables, presets and `models.json`, `agents.json` (built-in agents `orchestrator_smart`/`orchestrator`/`build`/`plan`, subagents, model/thinking, modes, delegation) and precedence, legacy `roles.json`, prompts/context, skills, prompt templates, `AGENTS.md` context, integrations, i18n.

@@ -215,54 +215,37 @@ func findModel(p providers.Provider, id string) (providers.ModelInfo, bool) {
 	return providers.ModelInfo{}, false
 }
 
-// openProvidersList — меню «Провайдеры» в /settings: статусы, подключение/смена ключа,
-// выбор активного ключа, разлогин (удаление ключей только этого провайдера),
-// использование модели провайдера в текущей сессии и видимость моделей.
+// openProvidersList — подменю «Providers» в /settings: Connect (подключение с проверкой
+// ключа до сохранения), List (только подключённые провайдеры и их действия), Models
+// (видимость моделей только подключённых провайдеров). Esc/Back → back (меню настроек).
 func (a *fsApp) openProvidersList(back func()) {
-	list := a.visibleProviders(a.providerList())
-	type row struct {
-		p      providers.Provider
-		status app.ProviderKeyStatus
-		desc   string
+	backToMenu := func() {
+		if back != nil {
+			back()
+		}
 	}
-	statuses := a.rt.ProviderKeyStatuses(list)
-	rows := make([]row, 0, len(list))
-	for _, p := range list {
-		st := statuses[p.ID]
-		rows = append(rows, row{p: p, status: st, desc: a.providerStatusDesc(st)})
+	nav := a.connectNavFor(back)
+	items := []selectItem{
+		{Label: a.tr("tui.providers.menu.connect"), Desc: a.tr("tui.providers.menu.connectDesc"), Value: "connect"},
+		{Label: a.tr("tui.providers.menu.list"), Desc: a.tr("tui.providers.menu.listDesc"), Value: "list"},
+		{Label: a.tr("tui.providers.menu.models"), Desc: a.tr("tui.providers.menu.modelsDesc"), Value: "models"},
+		a.backItem(),
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].status.Connected && !rows[j].status.Connected })
-	items := make([]selectItem, 0, len(rows)+2)
-	for _, r := range rows {
-		items = append(items, selectItem{Label: r.p.Name, Desc: r.desc, Value: "prov:" + r.p.ID})
-	}
-	items = append(items, selectItem{Label: a.tr("tui.providers.importOpenCode"), Desc: a.tr("tui.providers.importOpenCodeDesc"), Value: "import_opencode"})
-	items = append(items, a.backItem())
 	a.openSelect(a.tr("tui.settings.item.providers"), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" || res.Value == "back" {
-			if back != nil {
-				back()
-			}
+			backToMenu()
 			return
 		}
-		if res.Value == "import_opencode" {
-			a.openOpenCodeImportPath(func() { a.openProvidersList(back) })
-			return
+		switch res.Value {
+		case "connect":
+			a.openConnectProviderPicker(nav)
+		case "list":
+			a.openConnectedProvidersPicker(nav.toMenu)
+		case "models":
+			a.openModelsProviderPicker(nav.toMenu)
+		default:
+			backToMenu()
 		}
-		id, ok := strings.CutPrefix(res.Value, "prov:")
-		if !ok {
-			if back != nil {
-				back()
-			}
-			return
-		}
-		if _, found := findProvider(a.providerList(), id); !found {
-			if back != nil {
-				back()
-			}
-			return
-		}
-		a.openProviderActions(id, func() { a.openProvidersList(back) })
 	})
 }
 

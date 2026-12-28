@@ -242,7 +242,13 @@ func (a *fsApp) openAgentDialog() {
 }
 
 // openAgentSettingsList — все настроенные агенты (включая hidden/subagent).
+// Вход из /agent: возврат по Back открывает диалог агента сессии.
 func (a *fsApp) openAgentSettingsList() {
+	a.openAgentSettingsListBack(func() { a.openAgentDialog() })
+}
+
+// openAgentSettingsListBack — список агентов с произвольным возвратом (из /settings → Agents).
+func (a *fsApp) openAgentSettingsListBack(back func()) {
 	if a.rt == nil || a.rt.Roles == nil {
 		a.addBlock(block{kind: blockError, text: a.tr("tui.agent.none")})
 		return
@@ -263,17 +269,25 @@ func (a *fsApp) openAgentSettingsList() {
 	items = append(items, a.backItem())
 	a.openSelect(a.tr("tui.dlg.agent.settings.title"), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" || res.Value == "back" {
-			a.openAgentDialog()
+			if back != nil {
+				back()
+			}
 			return
 		}
 		if name, ok := strings.CutPrefix(res.Value, "agent:"); ok {
-			a.openAgentActions(name)
+			a.openAgentActionsBack(name, func() { a.openAgentSettingsListBack(back) })
 		}
 	})
 }
 
 // openAgentActions — действия над агентом в настройках.
 func (a *fsApp) openAgentActions(agentName string) {
+	a.openAgentActionsBack(agentName, func() { a.openAgentSettingsList() })
+}
+
+// openAgentActionsBack — действия над агентом с произвольным возвратом к списку.
+func (a *fsApp) openAgentActionsBack(agentName string, backToList func()) {
+	reopen := func() { a.openAgentActionsBack(agentName, backToList) }
 	items := []selectItem{
 		{Label: a.tr("tui.agent.modelEffort"), Desc: a.tr("tui.agent.modelEffortDesc"), Value: "model"},
 		{Label: a.tr("tui.agent.resetModel"), Desc: a.tr("tui.agent.resetModelDesc"), Value: "reset"},
@@ -281,14 +295,16 @@ func (a *fsApp) openAgentActions(agentName string) {
 	}
 	a.openSelect(a.tr("tui.dlg.agent.actions.title", agentName), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" || res.Value == "back" {
-			a.openAgentSettingsList()
+			if backToList != nil {
+				backToList()
+			}
 			return
 		}
 		switch res.Value {
 		case "model":
-			a.openAgentModelPicker(agentName)
+			a.openAgentModelPickerModeBack(agentName, false, reopen)
 		case "reset":
-			a.saveAgentModel(agentName, "", "")
+			a.saveAgentModelBack(agentName, "", "", reopen)
 		}
 	})
 }
@@ -344,33 +360,47 @@ func (a *fsApp) openAgentModelPicker(agentName string) {
 }
 
 func (a *fsApp) openAgentModelPickerMode(agentName string, showHidden bool) {
+	a.openAgentModelPickerModeBack(agentName, showHidden, func() { a.openAgentActions(agentName) })
+}
+
+// openAgentModelPickerModeBack — пикер модели с произвольным возвратом к действиям агента.
+func (a *fsApp) openAgentModelPickerModeBack(agentName string, showHidden bool, backToActions func()) {
 	items, _ := a.agentModelPickerItems(agentName, showHidden)
 	a.openSelect(a.tr("tui.dlg.agent.model.title", agentName), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" {
-			a.openAgentActions(agentName)
+			if backToActions != nil {
+				backToActions()
+			}
 			return
 		}
 		if res.Value == "toggle_hidden" {
-			a.openAgentModelPickerMode(agentName, !showHidden)
+			a.openAgentModelPickerModeBack(agentName, !showHidden, backToActions)
 			return
 		}
 		if res.Value == "inherit" {
-			a.saveAgentModel(agentName, "", "")
+			a.saveAgentModelBack(agentName, "", "", backToActions)
 			return
 		}
 		rest := strings.TrimPrefix(res.Value, "preset/")
 		pid, modelID, ok := strings.Cut(rest, "/")
 		if !ok || strings.TrimSpace(pid) == "" || strings.TrimSpace(modelID) == "" {
-			a.openAgentActions(agentName)
+			if backToActions != nil {
+				backToActions()
+			}
 			return
 		}
-		a.openAgentEffortPicker(agentName, pid+"/"+modelID)
+		a.openAgentEffortPickerBack(agentName, pid+"/"+modelID, backToActions)
 	})
 }
 
 // openAgentEffortPicker — выбор reasoning effort для выбранной модели агента.
 // Esc отменяет всё изменение без записи.
 func (a *fsApp) openAgentEffortPicker(agentName, modelSpec string) {
+	a.openAgentEffortPickerBack(agentName, modelSpec, func() { a.openAgentActions(agentName) })
+}
+
+// openAgentEffortPickerBack — пикер усилия с произвольным возвратом к действиям агента.
+func (a *fsApp) openAgentEffortPickerBack(agentName, modelSpec string, backToActions func()) {
 	cur := ""
 	if rc := a.rt.Roles.Role(agentName); rc != nil {
 		cur = strings.ToLower(strings.TrimSpace(rc.ReasoningEffort))
@@ -398,14 +428,16 @@ func (a *fsApp) openAgentEffortPicker(agentName, modelSpec string) {
 	}
 	a.openSelect(a.tr("tui.dlg.agent.effort.title"), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" {
-			a.openAgentActions(agentName)
+			if backToActions != nil {
+				backToActions()
+			}
 			return
 		}
 		effort := ""
 		if res.Value != "default" {
 			effort = res.Value
 		}
-		a.saveAgentModel(agentName, modelSpec, effort)
+		a.saveAgentModelBack(agentName, modelSpec, effort, backToActions)
 	})
 }
 
@@ -449,16 +481,26 @@ func (b agentsFileBackup) restore() {
 // saveAgentModel сохраняет/сбрасывает model+thinking в agents.json, перезагружает
 // роли (PersistSettings(nil,nil)) и при ошибке перезагрузки откатывает файл.
 func (a *fsApp) saveAgentModel(agentName, modelSpec, effort string) {
+	a.saveAgentModelBack(agentName, modelSpec, effort, func() { a.openAgentActions(agentName) })
+}
+
+// saveAgentModelBack — сохранение модели агента с произвольным возвратом после успеха/ошибки.
+func (a *fsApp) saveAgentModelBack(agentName, modelSpec, effort string, backToActions func()) {
+	back := func() {
+		if backToActions != nil {
+			backToActions()
+		}
+	}
 	path, err := a.agentsFilePath()
 	if err != nil {
 		a.addError(err)
-		a.openAgentActions(agentName)
+		back()
 		return
 	}
 	backup, berr := backupAgentsFile(path)
 	if berr != nil {
 		a.addError(berr)
-		a.openAgentActions(agentName)
+		back()
 		return
 	}
 	var writeErr error
@@ -469,13 +511,13 @@ func (a *fsApp) saveAgentModel(agentName, modelSpec, effort string) {
 	}
 	if writeErr != nil {
 		a.addError(writeErr)
-		a.openAgentActions(agentName)
+		back()
 		return
 	}
 	if err := a.rt.PersistSettings(nil, nil); err != nil {
 		backup.restore()
 		a.addError(err)
-		a.openAgentActions(agentName)
+		back()
 		return
 	}
 	if a.current != nil {
@@ -486,7 +528,7 @@ func (a *fsApp) saveAgentModel(agentName, modelSpec, effort string) {
 				a.addError(rerr)
 			}
 			a.addError(errors.New(a.tr("tui.agent.reloadLostRole", role)))
-			a.openAgentActions(agentName)
+			back()
 			return
 		}
 	}
@@ -506,5 +548,5 @@ func (a *fsApp) saveAgentModel(agentName, modelSpec, effort string) {
 		summary := agentModelEffortText(a.rt.Roles.Role(agentName), agentProviderList(a.rt), a.lang)
 		a.manageStatusOK(a.tr("tui.agent.saved", agentName, summary))
 	}
-	a.openAgentActions(agentName)
+	back()
 }

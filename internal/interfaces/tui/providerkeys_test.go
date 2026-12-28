@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"ares/internal/config"
 	"ares/internal/i18n"
@@ -13,44 +15,51 @@ import (
 	"ares/internal/term"
 )
 
-// TestLoginWizardEditedBaseURLStoresCustomKey: мастер /login с изменённым base URL
-// сохраняет ключ в корзине custom (не в пресете), RefreshProviderKeys его подхватывает.
-func TestLoginWizardEditedBaseURLStoresCustomKey(t *testing.T) {
+// TestConnectEditedBaseURLStoresCustomKey: Connect с изменённым base URL сохраняет
+// ключ в корзине custom (не в пресете), RefreshProviderKeys его подхватывает.
+func TestConnectEditedBaseURLStoresCustomKey(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	pickValue(t, a, "deepseek")
-	in := openInputDialog(t, a)
-	typeKeys(in, "sk-proxy-wizard-1234")
+	const secret = "sk-proxy-wizard-1234"
+	srv, rec := newUIChatServer(t, func(r *http.Request) (int, string) {
+		if r.Header.Get("Authorization") == "Bearer "+secret {
+			return 0, ""
+		}
+		return http.StatusUnauthorized, `{"error":{"message":"bad key"}}`
+	})
+	in := uiStartConnect(t, a, "deepseek")
+	typeKeys(in, secret)
 	a.handleKey(kKind(term.KeyEnter))
-	base := openInputDialog(t, a)
-	base.HandleKey(kKind(term.KeyCtrlU))
-	typeKeys(base, "https://proxy.example/v1")
-	a.handleKey(kKind(term.KeyEnter))
+	uiSubmitInput(t, a, srv.URL)
 	openSelectDialog(t, a)
-	pickValue(t, a, "deepseek-chat")
-	if title := openSelectDialog(t, a).Title(); title != "Settings" {
-		t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+	pickValue(t, a, "m:deepseek-chat")
+	waitUIProbe(t, a, 5*time.Second)
+	if title := openSelectDialog(t, a).Title(); title != "Providers" {
+		t.Fatalf("после connect ожидалось подменю Providers, получено %q", title)
 	}
 	a.handleKey(kKind(term.KeyEsc))
+	a.handleKey(kKind(term.KeyEsc))
 
-	if secret, name, ok := activeKeyFor(t, dir, "custom"); !ok || name != "default" || secret != "sk-proxy-wizard-1234" {
-		t.Errorf("ActiveProviderKey(custom) = %q/%q/%v; want default sk-proxy-wizard-1234", secret, name, ok)
+	if secretDB, name, ok := activeKeyFor(t, dir, "custom"); !ok || name != "default" || secretDB != secret {
+		t.Errorf("ActiveProviderKey(custom) = %q/%q/%v; want default candidate key", secretDB, name, ok)
 	}
 	if n := keysCountFor(t, dir, "deepseek"); n != 0 {
 		t.Errorf("deepseek keys = %d, want 0 (key belongs to custom endpoint)", n)
 	}
-	if a.rt.Config.BaseURL != "https://proxy.example/v1" || a.rt.Config.APIKey != "sk-proxy-wizard-1234" {
-		t.Errorf("rt.Config = %+v, want proxy base URL + custom key", a.rt.Config)
+	if a.rt.Config.BaseURL != srv.URL || a.rt.Config.APIKey != secret {
+		t.Errorf("rt.Config = base %q (key set=%v), want proxy base URL + custom key", a.rt.Config.BaseURL, a.rt.Config.APIKey != "")
 	}
-	if p := a.rt.Roles.PrimaryRole(); p == nil || p.APIKey != "sk-proxy-wizard-1234" {
-		t.Errorf("PrimaryRole = %+v, want custom key", p)
+	if p := a.rt.Roles.PrimaryRole(); p == nil || p.APIKey != secret {
+		t.Errorf("PrimaryRole = nil or wrong key, want custom key")
+	}
+	hits, sessions, _ := rec.snapshot()
+	if hits != 1 || !strings.HasPrefix(sessions[0], "ses_") {
+		t.Errorf("probe requests = hits %d sessions=%v", hits, sessions)
 	}
 }
 
-// TestSettingsReadDoesNotCreateDB: чтение описания /settings и пикера ключей
+// TestSettingsReadDoesNotCreateDB: чтение /settings и пикера ключей
 // на свежем каталоге настроек не создаёт ares.db.
 func TestSettingsReadDoesNotCreateDB(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
@@ -61,13 +70,16 @@ func TestSettingsReadDoesNotCreateDB(t *testing.T) {
 		t.Fatalf("precondition: ares.db already exists: %v", err)
 	}
 	a.runCommand(Command{Name: "settings"})
-	if item := selectItemByValue(t, a, "apikeys"); item.Desc != "no keys" {
-		t.Errorf("apikeys desc = %q, want no keys", item.Desc)
+	if item := selectItemByValue(t, a, "providers"); !strings.Contains(item.Desc, "connected 0 of") {
+		t.Errorf("providers desc = %q, want connected summary", item.Desc)
 	}
 	if _, err := os.Stat(dbPath); !os.IsNotExist(err) {
 		t.Errorf("reading /settings created ares.db: %v", err)
 	}
-	pickValue(t, a, "apikeys")
+	a.openAPIKeysPicker(func() { a.openSettingsMenu() })
+	if item := selectItemByValue(t, a, "provider:deepseek"); item.Desc != "no keys" {
+		t.Errorf("provider:deepseek desc = %q, want no keys", item.Desc)
+	}
 	if _, err := os.Stat(dbPath); !os.IsNotExist(err) {
 		t.Errorf("API keys picker created ares.db: %v", err)
 	}
@@ -122,11 +134,9 @@ func TestAPIKeysManager(t *testing.T) {
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
 
 	a.runCommand(Command{Name: "settings"})
-	item := selectItemByValue(t, a, "apikeys")
-	if item.Label != "API keys" || item.Desc != "no keys" {
-		t.Fatalf("settings apikeys item = %+v", item)
-	}
-	pickValue(t, a, "apikeys")
+	// Отдельного пункта API keys в /settings нет — менеджер именованных ключей
+	// открывается прямым вызовом openAPIKeysPicker (back возвращает в /settings).
+	a.openAPIKeysPicker(func() { a.openSettingsMenu() })
 	if d := openSelectDialog(t, a); d.Title() != "API keys" {
 		t.Fatalf("providers picker title = %q", d.Title())
 	}
@@ -146,7 +156,7 @@ func TestAPIKeysManager(t *testing.T) {
 	}
 
 	// Провайдер → менеджер ключей.
-	pickValue(t, a, "apikeys")
+	a.openAPIKeysPicker(func() { a.openSettingsMenu() })
 	pickValue(t, a, "provider:deepseek")
 	if d := openSelectDialog(t, a); d.Title() != "API keys: DeepSeek" {
 		t.Fatalf("keys manager title = %q", d.Title())
@@ -384,17 +394,17 @@ func TestAPIKeysManager(t *testing.T) {
 		t.Fatalf("Esc в секрете: ожидался менеджер, получено %q", d.Title())
 	}
 
-	// Back/Esc: менеджер → пикер → /settings; счётчик обновлён.
+	// Back/Esc: менеджер → пикер → /settings; описание провайдера в пикере обновлено.
 	pickValue(t, a, "back")
 	if d := openSelectDialog(t, a); d.Title() != "API keys" {
 		t.Fatalf("Back из менеджера: ожидался пикер, получено %q", d.Title())
 	}
+	if item := selectItemByValue(t, a, "provider:deepseek"); item.Desc != "no keys" {
+		t.Errorf("picker deepseek desc = %q, want no keys", item.Desc)
+	}
 	pickValue(t, a, "back")
 	if d := openSelectDialog(t, a); d.Title() != "Settings" {
 		t.Fatalf("Back из пикера: ожидались Settings, получено %q", d.Title())
-	}
-	if item := selectItemByValue(t, a, "apikeys"); item.Desc != "no keys" {
-		t.Errorf("settings keys desc = %q", item.Desc)
 	}
 }
 
@@ -411,13 +421,12 @@ func TestAPIKeysManagerRussian(t *testing.T) {
 	a.tr = func(key string, args ...any) string { return i18n.T("ru", key, args...) }
 
 	a.runCommand(Command{Name: "settings"})
-	item := selectItemByValue(t, a, "apikeys")
-	if item.Label != "API-ключи" || item.Desc != "нет ключей" {
-		t.Fatalf("RU settings item = %+v", item)
-	}
-	pickValue(t, a, "apikeys")
+	a.openAPIKeysPicker(func() { a.openSettingsMenu() })
 	if d := openSelectDialog(t, a); d.Title() != "API-ключи" {
 		t.Fatalf("RU picker title = %q", d.Title())
+	}
+	if it := selectItemByValue(t, a, "provider:deepseek"); it.Desc != "нет ключей" {
+		t.Errorf("RU provider desc = %q, want нет ключей", it.Desc)
 	}
 	pickValue(t, a, "provider:deepseek")
 	if d := openSelectDialog(t, a); d.Title() != "API-ключи: DeepSeek" {
@@ -445,34 +454,50 @@ func TestAPIKeysManagerRussian(t *testing.T) {
 	}
 }
 
-// TestLoginKeyRollbackOnPersistFailure: при ошибке PersistSettings после сохранения
-// ключа мастера ключ best-effort откатывается (не остаётся сохранённым).
-func TestLoginKeyRollbackOnPersistFailure(t *testing.T) {
+// TestConnectKeyRollbackOnPersistFailure: при ошибке сохранения/перезагрузки после
+// успешной пробы ключ best-effort откатывается (не остаётся сохранённым).
+func TestConnectKeyRollbackOnPersistFailure(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	const secret = "sk-rollback-tui-1234"
+	srv, _ := newUIChatServer(t, func(r *http.Request) (int, string) {
+		if r.Header.Get("Authorization") == "Bearer "+secret {
+			return 0, ""
+		}
+		return http.StatusUnauthorized, `{"error":{"message":"bad key"}}`
+	})
+	writeTUImodelsJSON(t, dir, `{"providers": {"deepseek": {"baseUrl": `+jsonQuoteTUI(srv.URL)+`}}}`)
 	if err := os.WriteFile(filepath.Join(dir, "roles.json"), []byte("{broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	pickValue(t, a, "deepseek")
-	typeKeys(openInputDialog(t, a), "sk-rollback-tui-1234")
+	in := uiStartConnect(t, a, "deepseek")
+	typeKeys(in, secret)
 	a.handleKey(kKind(term.KeyEnter))
-	a.handleKey(kKind(term.KeyEnter)) // base URL пресета
-	openSelectDialog(t, a)
-	pickValue(t, a, "deepseek-chat")
+	uiAcceptInput(t, a) // base URL = srv.URL (из models.json)
+	pickValue(t, a, "m:deepseek-chat")
+	waitUIProbe(t, a, 5*time.Second)
 	if keysCountFor(t, dir, "deepseek") != 0 {
-		t.Errorf("key must be rolled back after PersistSettings failure")
+		t.Errorf("key must be rolled back after persist/reload failure")
 	}
 	if a.rt.Config.APIKey != "" {
-		t.Errorf("rt.Config.APIKey = %q, want unchanged empty", a.rt.Config.APIKey)
+		t.Errorf("rt.Config.APIKey changed after failed save")
 	}
 	if kind, _ := lastBlockText(a); kind != blockError {
-		t.Errorf("expected error block after failed login, got %v", kind)
+		t.Errorf("expected error block after failed connect save, got %v", kind)
+	}
+	// После ошибки снова открыт ввод ключа; Esc выходит по цепочке без сохранения.
+	if in2 := openInputDialog(t, a); !in2.masked {
+		t.Errorf("after failed save expected key input")
 	}
 	a.handleKey(kKind(term.KeyEsc))
+	a.handleKey(kKind(term.KeyEsc))
+	a.handleKey(kKind(term.KeyEsc))
+	a.handleKey(kKind(term.KeyEsc))
+	if a.dlg != nil {
+		t.Fatalf("Esc не закрыл: %T", a.dlg)
+	}
 }

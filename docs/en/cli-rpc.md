@@ -312,7 +312,7 @@ and body-read errors append `(url: <safe URL>)` to the message (the final URL af
 `apikey`, `api-key`, `token`, `access_token`, `auth_token`, `authorization`, `password`, `secret`, `sig`,
 `signature`) and all `security.Redact` secrets (registered keys, env secrets) are masked; non-secret query
 parameters such as `api-version` stay visible. Example: `LLM: HTTP 401 Unauthorized: Authentication Fails...
-(request_id: ...) (url: https://api.deepseek.com/chat/completions) (проверьте ключ AI_API_KEY; ...)`.
+(request_id: ...) (url: https://api.deepseek.com/chat/completions) (check this provider's API key in the Providers menu, provider env or AI_API_KEY — key may be invalid, expired or revoked; for keyless local endpoints leave the key empty)` (the 401/403 hint is localized by `ARES_LANG`; RU uses «проверьте API-ключ этого провайдера в меню Providers, env провайдера или AI_API_KEY — …»)..
 
 ### Trial builds (`ares trial`)
 `ares trial status|build|start|rollback` operates on the trial binary `bin/ares-trial(.exe)` and state file
@@ -525,7 +525,7 @@ Shared flags of `ares run`, `ares rpc`, `ares tui` and `ares web` (values: `--fl
   `ARES_SCOPED_MODELS` for the process (`Runtime.ScopedModelsOverride`, normalized by
   `config.ParseScopedModels`) and the override is kept after settings changes (`PersistSettings` re-applies it
   even if `ARES_SCOPED_MODELS` changes in the settings DB/env). Scoping limits only the offered model lists
-  (TUI `/model` picker, the model step of the `/settings` "Provider connection" wizard, web settings model
+  (TUI `/model` picker, the model step of `/settings` → Providers → Connect, web settings model
   list); matching rules and scope behavior are
   described in [config.md](config.md) ("Scoped model lists"). Explicit selection — `/model <arg>`, `--model`,
   role/agent models (`agents.json`/`roles.json`/env) and the custom model input — is not restricted.

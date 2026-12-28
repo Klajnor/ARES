@@ -404,6 +404,8 @@ type selfConfigProbeTarget struct {
 	// Runtime — рантайм-настройки модели из models.json (headers/bearerAuth/
 	// maxTokensField/disableReasoningEffort/...); nil — прежнее поведение self_config.
 	Runtime *providers.ModelRuntimeSettings
+	// SessionID — x-opencode-session для пробы (пусто — свежий "ses_probe_"+hex).
+	SessionID string
 }
 
 type selfConfigProbeResult struct {
@@ -512,6 +514,13 @@ func (r *Runtime) probeSelfConfigModel(ctx context.Context, t selfConfigProbeTar
 	}
 	pctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
+	// OpenCode Go rejects requests without x-opencode-session (400) before checking the
+	// key; the session id goes through context so an explicit header from models.json wins.
+	sid := strings.TrimSpace(t.SessionID)
+	if sid == "" {
+		sid = "ses_probe_" + fsutil.RandomHex(8)
+	}
+	pctx = llm.WithSessionID(pctx, sid)
 	if strings.TrimSpace(t.APIKey) != "" {
 		security.RegisterSecret(t.APIKey)
 	}

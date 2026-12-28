@@ -134,6 +134,9 @@ type fsApp struct {
 	providerProbeCh     chan providerProbeOutcome
 	providerProbeCancel context.CancelFunc
 	providerProbeSeq    uint64
+	// connectProbe — активная проба потока Connect (Providers → Connect): при успехе
+	// сохраняет ключ/настройки, при ошибке не пишет ничего; nil — обычная проба.
+	connectProbe *connectProbeRequest
 
 	current   *storage.Session
 	autoTitle bool // сессия создана автоматически и ещё не названа (первое сообщение задаст имя)

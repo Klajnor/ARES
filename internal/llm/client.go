@@ -17,6 +17,7 @@ import (
 
 	"ares/internal/buildinfo"
 	"ares/internal/fsutil"
+	"ares/internal/i18n"
 	"ares/internal/security"
 )
 
@@ -318,9 +319,9 @@ func newHTTPError(provider string, status int, text []byte, url, retryAfterHdr s
 	msg := fmt.Sprintf("LLM: HTTP %d %s: %s%s", status, http.StatusText(status), detail, urlSuffix(url))
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		if provider == "anthropic" {
-			msg += " (проверьте ключ AI_API_KEY / заголовок x-api-key; для локальных endpoint'ов без ключа оставьте ключ пустым)"
+			msg += i18n.T(i18n.Lang(), "llm.authKeyHintAnthropic")
 		} else {
-			msg += " (проверьте ключ AI_API_KEY; для локальных endpoint'ов без ключа оставьте ключ пустым)"
+			msg += i18n.T(i18n.Lang(), "llm.authKeyHint")
 		}
 	}
 	return &HTTPError{StatusCode: status, RetryAfter: retryAfterDuration(retryAfterHdr, time.Now()), msg: msg}

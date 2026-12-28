@@ -574,35 +574,38 @@ func TestFullscreenWorkspaceFavorites(t *testing.T) {
 	}
 }
 
-// TestSettingsMenuContainsLogout: пункт «Log out (delete API key)» есть в меню
-// /settings и запускает подтверждение удаления ключа.
-func TestSettingsMenuContainsLogout(t *testing.T) {
+// TestSettingsMenuHasNoLogoutItem: пункта «Log out» в /settings больше нет;
+// отключение провайдера — через Providers → List → действия → Disconnect (подтверждение).
+func TestSettingsMenuHasNoLogoutItem(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
 	db, err := settings.Open(config.SettingsDBPath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = db.Set("AI_API_KEY", "old")
-	_ = db.Close()
-	t.Setenv("AI_API_KEY", "old")
-	a.runCommand(Command{Name: "settings"})
-	item := selectItemByValue(t, a, "logout")
-	if item.Label != "Log out (delete API key)" || item.Desc != "remove stored API keys for the current provider" {
-		t.Errorf("logout item = %+v", item)
+	if _, err := db.AddProviderKey("deepseek", "default", "sk-old-1111"); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
 	}
+	_ = db.Close()
+	a.runCommand(Command{Name: "settings"})
+	d := openSelectDialog(t, a)
+	if _, ok := findSelectItem(d.items, "logout"); ok {
+		t.Errorf("settings menu still has logout item: %v", matchedValues(d))
+	}
+	pickValue(t, a, "providers")
+	pickValue(t, a, "list")
+	pickValue(t, a, "lp:deepseek")
 	pickValue(t, a, "logout")
 	cd, ok := a.dlg.(*confirmDialog)
-	if !ok || cd.Title() != "Logout" || cd.Selected() != "no" {
+	if !ok || cd.Title() != "Disconnect provider" || cd.Selected() != "no" {
 		t.Fatalf("confirm logout: %T", a.dlg)
 	}
-	feed := kKind(term.KeyRight)
-	a.handleKey(feed)
-	a.handleKey(kKind(term.KeyEnter))
-	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
-		t.Error("AI_API_KEY должен быть удалён")
+	a.handleKey(kRune('y'))
+	if keys, _ := a.rt.ProviderKeySummaries("deepseek"); len(keys) != 0 {
+		t.Errorf("deepseek keys after disconnect = %d", len(keys))
 	}
-	if !strings.Contains(a.status, "API key removed") {
+	if !strings.Contains(a.status, "Provider disconnected: DeepSeek") {
 		t.Errorf("статус = %q", a.status)
 	}
 }

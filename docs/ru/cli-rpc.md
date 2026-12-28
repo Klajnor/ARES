@@ -325,7 +325,9 @@ HTTP-редиректов из `resp.Request.URL`, иначе URL запроса
 `signature`) и все секреты `security.Redact` (зарегистрированные ключи, env-секреты) маскируются;
 несекретные query-параметры вроде `api-version` остаются видимыми. Пример: `LLM: HTTP 401 Unauthorized:
 Authentication Fails... (request_id: ...) (url: https://api.deepseek.com/chat/completions) (проверьте
-ключ AI_API_KEY; ...)`.
+API-ключ этого провайдера в меню Providers, env провайдера или AI_API_KEY — ключ может быть неверным,
+истёкшим или отозванным; для локальных endpoint'ов без ключа оставьте ключ пустым)` (подсказка 401/403
+локализуется по `ARES_LANG`).
 
 ### Пробные сборки (`ares trial`)
 `ares trial status|build|start|rollback` работает с тестовым бинарником `bin/ares-trial(.exe)` и файлом
@@ -549,7 +551,7 @@ ares eval --agent reviewer --json --out review-eval.json
   дедуплицирует с учётом регистра). Переопределяет `ARES_SCOPED_MODELS` для процесса (`Runtime.ScopedModelsOverride`,
   нормализуется `config.ParseScopedModels`); override сохраняется после смены настроек (`PersistSettings`
   применяет его заново, даже если `ARES_SCOPED_MODELS` изменился в базе/env). Ограничение действует только
-  на предлагаемые списки моделей (пикер `/model` в TUI, шаг модели в мастере «Подключение провайдера»
+  на предлагаемые списки моделей (пикер `/model` в TUI, шаг модели в потоке «Провайдеры» → «Подключиться»
   (`/settings`), список моделей в веб-настройках); правила сопоставления и поведение — в [config.md](config.md) («Ограничение списков
   моделей»). Явный выбор — `/model <arg>`, `--model`, модели ролей/агентов (`agents.json`/`roles.json`/env) и ручной ввод «своя
   модель…» — не ограничивается.

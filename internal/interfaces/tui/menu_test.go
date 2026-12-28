@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -284,30 +285,38 @@ func TestThinkingPickerAndArgs(t *testing.T) {
 	}
 }
 
-// TestLoginWizardDeepSeek: провайдер → ключ → base URL (по умолчанию) → модель.
-func TestLoginWizardDeepSeek(t *testing.T) {
+// TestConnectWizardDeepSeek: /settings → Providers → Connect → провайдер → ключ →
+// base URL → модель → асинхронная проба → только при успехе сохранение ключа/настроек.
+func TestConnectWizardDeepSeek(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	openSelectDialog(t, a)
-	pickValue(t, a, "deepseek")
-	in := openInputDialog(t, a)
-	if !in.masked {
-		t.Error("ввод API-ключа должен быть маскирован")
-	}
-	typeKeys(in, "sk-test")
+	const secret = "sk-test"
+	srv, _ := newUIChatServer(t, func(r *http.Request) (int, string) {
+		if r.Header.Get("Authorization") == "Bearer "+secret {
+			return 0, ""
+		}
+		return http.StatusUnauthorized, `{"error":{"message":"bad key"}}`
+	})
+	// Пресет deepseek переопределён на локальный сервер (тесты офлайн).
+	writeTUImodelsJSON(t, dir, `{"providers": {"deepseek": {"baseUrl": `+jsonQuoteTUI(srv.URL)+`}}}`)
+	in := uiStartConnect(t, a, "deepseek")
+	typeKeys(in, secret)
 	a.handleKey(kKind(term.KeyEnter))
 	base := openInputDialog(t, a)
-	if base.masked || base.Value() != "https://api.deepseek.com" {
+	if base.masked || base.Value() != srv.URL {
 		t.Fatalf("base URL шаг: masked=%v value=%q", base.masked, base.Value())
 	}
-	a.handleKey(kKind(term.KeyEnter)) // пусто → base URL пресета
+	a.handleKey(kKind(term.KeyEnter))
 	openSelectDialog(t, a)
-	pickValue(t, a, "deepseek-chat")
-	// После мастера меню настроек переоткрывается; Esc закрывает его.
+	pickValue(t, a, "m:deepseek-chat")
+	waitUIProbe(t, a, 5*time.Second)
+	// После успеха открыто подменю Providers; Esc → Settings, Esc закрывает.
+	if title := openSelectDialog(t, a).Title(); title != "Providers" {
+		t.Fatalf("после connect ожидалось подменю Providers, получено %q", title)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 	if title := openSelectDialog(t, a).Title(); title != "Settings" {
-		t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+		t.Fatalf("после connect ожидалось меню настроек, получено %q", title)
 	}
 	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
@@ -315,7 +324,7 @@ func TestLoginWizardDeepSeek(t *testing.T) {
 	}
 	want := map[string]string{
 		"ARES_PROVIDER": "openai",
-		"ARES_BASE_URL": "https://api.deepseek.com",
+		"ARES_BASE_URL": srv.URL,
 		"ARES_MODEL":    "deepseek-chat",
 	}
 	for k, w := range want {
@@ -328,76 +337,93 @@ func TestLoginWizardDeepSeek(t *testing.T) {
 			t.Errorf("%s не должен писаться в settings", k)
 		}
 	}
-	db, err := settings.Open(config.SettingsDBPath(dir))
-	if err != nil {
-		t.Fatal(err)
+	secretDB, keyName, hasKey, err := func() (string, string, bool, error) {
+		db, err := settings.Open(config.SettingsDBPath(dir))
+		if err != nil {
+			return "", "", false, err
+		}
+		defer func() { _ = db.Close() }()
+		return db.ActiveProviderKey("deepseek")
+	}()
+	if err != nil || !hasKey || keyName != "default" || secretDB != secret {
+		t.Errorf("ActiveProviderKey(deepseek) = %q/%q/%v/%v", secretDB, keyName, hasKey, err)
 	}
-	secret, keyName, hasKey, err := db.ActiveProviderKey("deepseek")
-	_ = db.Close()
-	if err != nil || !hasKey || keyName != "default" || secret != "sk-test" {
-		t.Errorf("ActiveProviderKey(deepseek) = %q/%q/%v/%v", secret, keyName, hasKey, err)
+	if a.rt.Config.Provider != "openai" || a.rt.Config.Model != "deepseek-chat" || a.rt.Config.BaseURL != srv.URL || a.rt.Config.APIKey != secret {
+		t.Errorf("rt.Config = provider %q base %q model %q (key set=%v)", a.rt.Config.Provider, a.rt.Config.BaseURL, a.rt.Config.Model, a.rt.Config.APIKey != "")
 	}
-	if a.rt.Config.Provider != "openai" || a.rt.Config.Model != "deepseek-chat" || a.rt.Config.BaseURL != "https://api.deepseek.com" || a.rt.Config.APIKey != "sk-test" {
-		t.Errorf("rt.Config = %+v", a.rt.Config)
-	}
-	if !strings.Contains(a.status, "Connected: DeepSeek · deepseek-chat") {
+	if !strings.Contains(a.status, "Connected and verified: DeepSeek · deepseek-chat") {
 		t.Errorf("статус = %q", a.status)
 	}
 }
 
-// TestLoginKeyClear: «-» удаляет оба алиаса ключа.
-func TestLoginKeyClear(t *testing.T) {
+// TestDisconnectProviderClearsCurrentKey: отключение текущего провайдера через
+// /settings → Providers → List → действия → Disconnect удаляет его ключи, очищает
+// rt.Config.APIKey; при пустом List ставится статус noneConnected и открывается
+// подменю Providers.
+func TestDisconnectProviderClearsCurrentKey(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
 	db, err := settings.Open(config.SettingsDBPath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Set("AI_API_KEY", "old"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Set("ARES_API_KEY", "alias"); err != nil {
+	if _, err := db.AddProviderKey("deepseek", "default", "sk-cur-old-1111"); err != nil {
+		_ = db.Close()
 		t.Fatal(err)
 	}
 	_ = db.Close()
-	t.Setenv("AI_API_KEY", "old")
-	t.Setenv("ARES_API_KEY", "alias")
+	if err := a.rt.PersistSettings(map[string]string{
+		"ARES_PROVIDER": "openai",
+		"ARES_BASE_URL": "https://api.deepseek.com",
+		"ARES_MODEL":    "deepseek-chat",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a.rt.Config.APIKey != "sk-cur-old-1111" {
+		t.Fatalf("precondition: rt.Config.APIKey not set from stored key")
+	}
 	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	pickValue(t, a, "deepseek")
-	in := openInputDialog(t, a)
-	if !in.masked {
-		t.Error("ключ должен быть маскирован")
+	pickValue(t, a, "providers")
+	pickValue(t, a, "list")
+	pickValue(t, a, "lp:deepseek")
+	pickValue(t, a, "logout")
+	if _, ok := a.dlg.(*confirmDialog); !ok {
+		t.Fatalf("expected confirm dialog, got %T", a.dlg)
 	}
-	typeKeys(in, "-")
-	a.handleKey(kKind(term.KeyEnter))
-	a.handleKey(kKind(term.KeyEnter)) // base URL пресета
-	openSelectDialog(t, a)
-	pickValue(t, a, "deepseek-chat")
-	for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
-		if _, ok := dbValue(t, dir, k); ok {
-			t.Errorf("%s должен быть удалён", k)
-		}
-	}
-	if _, ok := os.LookupEnv("AI_API_KEY"); ok {
-		t.Error("AI_API_KEY остался в окружении процесса")
+	a.handleKey(kRune('y'))
+	if keys, _ := a.rt.ProviderKeySummaries("deepseek"); len(keys) != 0 {
+		t.Errorf("deepseek keys after disconnect = %d, want 0", len(keys))
 	}
 	if a.rt.Config.APIKey != "" {
-		t.Errorf("rt.Config.APIKey = %q", a.rt.Config.APIKey)
+		t.Errorf("rt.Config.APIKey after disconnect must be empty")
+	}
+	// После disconnect открыто меню действий; Esc → List пуст → статус noneConnected и Providers.
+	if d := openSelectDialog(t, a); d.Title() != "Provider: DeepSeek" {
+		t.Fatalf("after disconnect title = %q", d.Title())
+	}
+	a.handleKey(kKind(term.KeyEsc))
+	if a.status != i18n.T("en", "tui.providers.noneConnected") {
+		t.Errorf("empty List status = %q", a.status)
+	}
+	if d := openSelectDialog(t, a); d.Title() != "Providers" {
+		t.Errorf("empty List did not return to Providers submenu: %q", d.Title())
 	}
 }
 
-// TestLoginCustomProvider: custom требует http(s) URL и модель непустыми.
-func TestLoginCustomProvider(t *testing.T) {
+// TestConnectCustomProvider: custom требует http(s) URL и модель непустыми; пустой ключ
+// допустим, проба проходит по локальному endpoint'у.
+func TestConnectCustomProvider(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	pickValue(t, a, "custom")
-	// custom не требует ключа — шаг API-ключа пропускается.
+	srv, _ := newUIChatServer(t, nil)
+	in := uiStartConnect(t, a, "custom")
+	if !in.masked {
+		t.Error("шаг API-ключа должен быть маскирован")
+	}
+	a.handleKey(kKind(term.KeyEnter)) // пусто — ключ не нужен
 	base := openInputDialog(t, a)
 	if base.masked {
-		t.Error("шаг API-ключа не должен открываться для custom")
+		t.Fatal("шаг Base URL не должен быть маскирован")
 	}
 	if base.Value() != "" {
 		t.Fatalf("initial base URL custom = %q", base.Value())
@@ -408,14 +434,20 @@ func TestLoginCustomProvider(t *testing.T) {
 		t.Errorf("ошибка base URL = %v %q", kind, text)
 	}
 	base = openInputDialog(t, a)
+	if base.Value() != "" {
+		t.Errorf("повторный ввод base URL после пустого = %q, want empty", base.Value())
+	}
 	typeKeys(base, "ftp://bad")
 	a.handleKey(kKind(term.KeyEnter))
 	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "invalid base URL") {
 		t.Errorf("ftp URL должен отклоняться: %v %q", kind, text)
 	}
 	base = openInputDialog(t, a)
+	if base.Value() != "ftp://bad" {
+		t.Errorf("base URL после ошибки = %q, want введённый ftp://bad для правки", base.Value())
+	}
 	base.HandleKey(kKind(term.KeyCtrlU))
-	typeKeys(base, "https://my.endpoint/v1")
+	typeKeys(base, srv.URL)
 	a.handleKey(kKind(term.KeyEnter))
 	model := openInputDialog(t, a)
 	a.handleKey(kKind(term.KeyEnter)) // пустая модель → ошибка и повтор
@@ -425,8 +457,13 @@ func TestLoginCustomProvider(t *testing.T) {
 	model = openInputDialog(t, a)
 	typeKeys(model, "my-model")
 	a.handleKey(kKind(term.KeyEnter))
+	waitUIProbe(t, a, 5*time.Second)
+	if title := openSelectDialog(t, a).Title(); title != "Providers" {
+		t.Fatalf("после connect ожидалось подменю Providers, получено %q", title)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 	if title := openSelectDialog(t, a).Title(); title != "Settings" {
-		t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+		t.Fatalf("после connect ожидалось меню настроек, получено %q", title)
 	}
 	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
@@ -434,7 +471,7 @@ func TestLoginCustomProvider(t *testing.T) {
 	}
 	want := map[string]string{
 		"ARES_PROVIDER": "openai",
-		"ARES_BASE_URL": "https://my.endpoint/v1",
+		"ARES_BASE_URL": srv.URL,
 		"ARES_MODEL":    "my-model",
 	}
 	for k, w := range want {
@@ -445,53 +482,69 @@ func TestLoginCustomProvider(t *testing.T) {
 	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
 		t.Error("пустой ключ не должен записывать AI_API_KEY")
 	}
+	if keys, _ := a.rt.ProviderKeySummaries("custom"); len(keys) != 0 {
+		t.Errorf("пустой ключ не должен сохраняться: %d keys", len(keys))
+	}
 	if !strings.Contains(a.status, "Custom (OpenAI-compatible)") || !strings.Contains(a.status, "my-model") {
 		t.Errorf("статус = %q", a.status)
 	}
 }
 
-// TestLoginArgUnknownAndBaseCancel: аргумент-провайдер пропускает выбор,
-// неизвестный — ошибка, неверный URL переспрашивается, Esc отменяет без записи.
-func TestLoginArgUnknownAndBaseCancel(t *testing.T) {
+// TestConnectCancelAndInvalidPickerValue: Esc на шагах возвращает назад по цепочке
+// (ключ → Connect → Providers → Settings → закрыто), невалидный cp:nope не паникует и
+// оставляет пикер Connect, неверный URL переспрашивается с введённым значением,
+// отмена не пишет настройки.
+func TestConnectCancelAndInvalidPickerValue(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	pickValue(t, a, "deepseek")
-	in := openInputDialog(t, a)
+	uiStartConnect(t, a, "deepseek")
 	a.handleKey(kKind(term.KeyEsc))
-	// Esc в мастере возвращает в меню настроек; Esc закрывает и его.
+	if title := openSelectDialog(t, a).Title(); title != "Connect" {
+		t.Fatalf("Esc из ключа: ожидался Connect, получено %q", title)
+	}
+	// Невалидный cp:nope — без паники, остаётся пикер Connect.
+	a.finishDialog(DialogResult{Closed: true, Accepted: true, Value: "cp:nope"})
+	if d := openSelectDialog(t, a); d.Title() != "Connect" {
+		t.Fatalf("cp:nope: ожидался Connect, получено %q", d.Title())
+	}
+	a.handleKey(kKind(term.KeyEsc))
+	if title := openSelectDialog(t, a).Title(); title != "Providers" {
+		t.Fatalf("Esc из Connect: ожидалось Providers, получено %q", title)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 	if title := openSelectDialog(t, a).Title(); title != "Settings" {
-		t.Fatalf("Esc в login: ожидалось меню настроек, получено %q", title)
+		t.Fatalf("Esc из Providers: ожидалось Settings, получено %q", title)
 	}
 	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
 		t.Fatalf("Esc не закрыл: %T", a.dlg)
 	}
-	a.startLogin("nope", nil)
-	if a.dlg != nil {
-		t.Fatalf("неожиданный диалог: %T", a.dlg)
-	}
-	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "unknown provider") {
-		t.Errorf("ошибка = %v %q", kind, text)
-	}
-	// /login deepseek: пустой ключ → base URL → неверный URL → отмена.
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	pickValue(t, a, "deepseek")
-	in = openInputDialog(t, a)
-	_ = in
+
+	// Пустой ключ → base URL → неверный URL → повтор с введённым значением → отмена.
+	uiStartConnect(t, a, "deepseek")
 	a.handleKey(kKind(term.KeyEnter)) // ключ пустой
 	base := openInputDialog(t, a)
 	base.HandleKey(kKind(term.KeyCtrlU))
 	typeKeys(base, "ftp://x")
 	a.handleKey(kKind(term.KeyEnter))
-	openInputDialog(t, a)
-	a.handleKey(kKind(term.KeyEsc))
-	if title := openSelectDialog(t, a).Title(); title != "Settings" {
-		t.Fatalf("Esc в login: ожидалось меню настроек, получено %q", title)
+	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "invalid base URL") {
+		t.Errorf("ftp URL должен отклоняться: %v %q", kind, text)
 	}
-	a.handleKey(kKind(term.KeyEsc))
+	base = openInputDialog(t, a)
+	if base.Value() != "ftp://x" {
+		t.Errorf("base URL после ошибки = %q, want ftp://x", base.Value())
+	}
+	a.handleKey(kKind(term.KeyEsc)) // назад к ключу
+	if in := openInputDialog(t, a); !in.masked {
+		t.Errorf("Esc из base URL должен вернуть к вводу ключа")
+	}
+	a.handleKey(kKind(term.KeyEsc)) // назад в Connect
+	if title := openSelectDialog(t, a).Title(); title != "Connect" {
+		t.Fatalf("Esc из ключа: ожидался Connect, получено %q", title)
+	}
+	a.handleKey(kKind(term.KeyEsc)) // Providers
+	a.handleKey(kKind(term.KeyEsc)) // Settings
+	a.handleKey(kKind(term.KeyEsc)) // закрыто
 	if a.dlg != nil {
 		t.Fatalf("Esc не закрыл: %T", a.dlg)
 	}
@@ -502,75 +555,83 @@ func TestLoginArgUnknownAndBaseCancel(t *testing.T) {
 	}
 }
 
-// TestLogoutConfirm: отмена (No по умолчанию) сохраняет ключи, Yes удаляет
-// все сохранённые ключи текущего провайдера и legacy-строки AI_API_KEY/ARES_API_KEY.
+// TestLogoutConfirm: подтверждение Disconnect (кнопка «Нет» по умолчанию сохраняет
+// ключи, «Да» удаляет все сохранённые ключи выбранного провайдера).
 func TestLogoutConfirm(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	seed := func() {
-		db, err := settings.Open(config.SettingsDBPath(dir))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = db.Set("AI_API_KEY", "old")
-		_ = db.Set("ARES_API_KEY", "alias")
-		if _, err := db.AddProviderKey("custom", "main", "sk-stored-custom"); err != nil {
-			t.Fatal(err)
-		}
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddProviderKey("deepseek", "main", "sk-stored-main"); err != nil {
 		_ = db.Close()
-		t.Setenv("AI_API_KEY", "old")
-		t.Setenv("ARES_API_KEY", "alias")
+		t.Fatal(err)
 	}
-	seed()
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "logout")
-	a.handleKey(kKind(term.KeyEnter)) // безопасная кнопка «Нет»
-	if _, ok := dbValue(t, dir, "AI_API_KEY"); !ok {
-		t.Fatal("No не должен удалять ключ")
+	if _, err := db.AddProviderKey("deepseek", "default", "sk-stored-default"); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
 	}
-	if has, _ := func() (bool, error) {
-		db, err := settings.Open(config.SettingsDBPath(dir))
-		if err != nil {
-			return false, err
+	_ = db.Close()
+	openLogout := func() {
+		t.Helper()
+		a.runCommand(Command{Name: "settings"})
+		pickValue(t, a, "providers")
+		pickValue(t, a, "list")
+		if d := openSelectDialog(t, a); d.Title() != "List" {
+			t.Fatalf("expected List, got %q", d.Title())
 		}
-		defer db.Close()
-		return db.HasProviderKeys("custom")
-	}(); !has {
-		t.Fatal("No не должен удалять сохранённые ключи")
+		pickValue(t, a, "lp:deepseek")
+		pickValue(t, a, "logout")
 	}
-	// После отказа меню настроек переоткрывается; Esc закрывает его.
-	if title := openSelectDialog(t, a).Title(); title != "Settings" {
-		t.Fatalf("после отказа ожидалось меню настроек, получено %q", title)
+
+	openLogout()
+	cd, ok := a.dlg.(*confirmDialog)
+	if !ok || cd.Title() != "Disconnect provider" || cd.Selected() != "no" {
+		t.Fatalf("confirm logout: %T", a.dlg)
+	}
+	a.handleKey(kKind(term.KeyEnter)) // безопасная кнопка «Нет»
+	if keys, _ := a.rt.ProviderKeySummaries("deepseek"); len(keys) != 2 {
+		t.Fatalf("No не должен удалять сохранённые ключи: %d", len(keys))
+	}
+	// После отказа меню действий переоткрывается; Esc → List → Providers → Settings.
+	if d := openSelectDialog(t, a); d.Title() != "Provider: DeepSeek" {
+		t.Fatalf("после отказа ожидались действия провайдера, получено %q", d.Title())
+	}
+	a.handleKey(kKind(term.KeyEsc))
+	if d := openSelectDialog(t, a); d.Title() != "List" {
+		t.Fatalf("Esc из действий: ожидался List, получено %q", d.Title())
+	}
+	a.handleKey(kKind(term.KeyEsc))
+	a.handleKey(kKind(term.KeyEsc))
+	if d := openSelectDialog(t, a); d.Title() != "Settings" {
+		t.Fatalf("после отказа ожидалось меню настроек, получено %q", d.Title())
 	}
 	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
 		t.Fatalf("меню не закрыто: %T", a.dlg)
 	}
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "logout")
+
+	openLogout()
 	a.handleKey(kKind(term.KeyRight))
 	a.handleKey(kKind(term.KeyEnter))
-	for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
-		if _, ok := dbValue(t, dir, k); ok {
-			t.Errorf("%s должен быть удалён", k)
-		}
+	if keys, _ := a.rt.ProviderKeySummaries("deepseek"); len(keys) != 0 {
+		t.Errorf("Yes должен удалить все ключи провайдера: %d", len(keys))
 	}
-	db, err := settings.Open(config.SettingsDBPath(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	hasKeys, err := db.HasProviderKeys("custom")
-	_ = db.Close()
-	if err != nil || hasKeys {
-		t.Errorf("HasProviderKeys(custom) = %v, %v; want false", hasKeys, err)
-	}
-	if !strings.Contains(a.status, "API key removed") {
+	if !strings.Contains(a.status, "Provider disconnected: DeepSeek") {
 		t.Errorf("статус = %q", a.status)
 	}
-	if title := openSelectDialog(t, a).Title(); title != "Settings" {
-		t.Fatalf("после выхода ожидалось меню настроек, получено %q", title)
+	// После удаления открыто меню действий; Esc → пустой List → noneConnected + Providers.
+	if d := openSelectDialog(t, a); d.Title() != "Provider: DeepSeek" {
+		t.Fatalf("после disconnect ожидались действия, получено %q", d.Title())
 	}
 	a.handleKey(kKind(term.KeyEsc))
+	if a.status != i18n.T("en", "tui.providers.noneConnected") {
+		t.Errorf("статус пустого List = %q", a.status)
+	}
+	if d := openSelectDialog(t, a); d.Title() != "Providers" {
+		t.Fatalf("после пустого List ожидалось Providers, получено %q", d.Title())
+	}
 }
 
 // TestSettingsMenuQueueAndTimeout: меню настроек переоткрывается после
@@ -630,14 +691,14 @@ func TestSettingsMenuQueueAndTimeout(t *testing.T) {
 	if a.dlg == nil {
 		t.Fatal("меню настроек закрылось после сохранения")
 	}
-	// «Provider connection» запускает /login; Esc возвращает в меню настроек.
-	pickValue(t, a, "login")
-	if title := openSelectDialog(t, a).Title(); title != "Connect LLM provider" {
-		t.Errorf("после Provider connection диалог %q", title)
+	// «Providers» открывает подменю Connect/List/Models; Esc возвращает в меню настроек.
+	pickValue(t, a, "providers")
+	if title := openSelectDialog(t, a).Title(); title != "Providers" {
+		t.Errorf("после Providers диалог %q", title)
 	}
 	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg == nil {
-		t.Fatal("Esc из /login закрыл цепочку вместо возврата в настройки")
+		t.Fatal("Esc из Providers закрыл цепочку вместо возврата в настройки")
 	}
 	if title := openSelectDialog(t, a).Title(); title != "Settings" {
 		t.Errorf("ожидалось меню настроек, получено %q", title)
@@ -683,9 +744,9 @@ func TestSettingsMenuStatusContext(t *testing.T) {
 	a.handleKey(kKind(term.KeyEsc))
 }
 
-// TestSettingsMenuLanguageContextBaseURLAPIKey: язык, окно контекста, base URL
-// (включая сброс), API-ключ (сохранение/очистка/пустой).
-func TestSettingsMenuLanguageContextBaseURLAPIKey(t *testing.T) {
+// TestSettingsMenuLanguageContextAPIKeys: язык, окно контекста, менеджер именованных
+// API-ключей (отдельного пункта в /settings больше нет — прямой вход openAPIKeysPicker).
+func TestSettingsMenuLanguageContextAPIKeys(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
 	a.runCommand(Command{Name: "settings"})
@@ -716,34 +777,13 @@ func TestSettingsMenuLanguageContextBaseURLAPIKey(t *testing.T) {
 		t.Errorf("ContextWindow = %d", a.rt.Config.ContextWindow)
 	}
 
-	// Base URL: задать и сбросить (пусто → delete).
-	pickValue(t, a, "baseurl")
-	in = openInputDialog(t, a)
-	in.HandleKey(kKind(term.KeyCtrlU))
-	typeKeys(in, "https://example.test/v1")
-	a.handleKey(kKind(term.KeyEnter))
-	if v, ok := dbValue(t, dir, "ARES_BASE_URL"); !ok || v != "https://example.test/v1" {
-		t.Errorf("ARES_BASE_URL = %q, %v", v, ok)
-	}
-	if a.rt.Config.BaseURL != "https://example.test/v1" {
-		t.Errorf("BaseURL = %q", a.rt.Config.BaseURL)
-	}
-	pickValue(t, a, "baseurl")
-	in = openInputDialog(t, a)
-	if in.Value() != "https://example.test/v1" {
-		t.Errorf("initial base URL = %q", in.Value())
-	}
-	in.HandleKey(kKind(term.KeyCtrlU))
-	a.handleKey(kKind(term.KeyEnter))
-	if v, ok := dbValue(t, dir, "ARES_BASE_URL"); ok {
-		t.Errorf("пустой base URL должен удалять ключ: %q", v)
-	}
-	if a.rt.Config.BaseURL != "https://api.deepseek.com" {
-		t.Errorf("BaseURL после сброса = %q", a.rt.Config.BaseURL)
+	// Текущий endpoint — DeepSeek, чтобы RefreshProviderKeys применил ключ к конфигу.
+	if err := a.rt.PersistSettings(map[string]string{"ARES_BASE_URL": "https://api.deepseek.com"}, nil); err != nil {
+		t.Fatal(err)
 	}
 
-	// API-ключи: менеджер провайдеров (/settings → API keys).
-	pickValue(t, a, "apikeys")
+	// API-ключи: менеджер именованных ключей (back возвращает в меню настроек).
+	a.openAPIKeysPicker(func() { a.openSettingsMenu() })
 	if d := openSelectDialog(t, a); d.Title() != "API keys" {
 		t.Fatalf("keys picker title = %q", d.Title())
 	}
@@ -1038,8 +1078,8 @@ func TestLineModeMenuCommands(t *testing.T) {
 		"Session exported: " + filepath.Join(ws, "out.jsonl"),
 		"Ctrl+D",
 		"/settings is available only in the fullscreen TUI (ares tui)",
-		i18n.T("en", "tui.cmdMoved", "login", "/settings"),
-		i18n.T("en", "tui.cmdMoved", "logout", "/settings"),
+		i18n.T("en", "tui.cmdMoved", "login", "/settings (Providers -> Connect)"),
+		i18n.T("en", "tui.cmdMoved", "logout", "/settings (Providers -> List)"),
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("вывод line-режима без %q:\n%s", want, text)
@@ -1211,60 +1251,69 @@ func TestDefaultModelMarkersAndPrefill(t *testing.T) {
 	}
 	a.handleKey(kKind(term.KeyEsc))
 
+	// Connect: модель по умолчанию помечена в списке, «custom…» предзаполнен ею.
 	b, _ := newMenuApp(t)
-	b.runCommand(Command{Name: "settings"})
-	pickValue(t, b, "login")
-	pickValue(t, b, "deepseek")
+	uiStartConnect(t, b, "deepseek")
 	b.handleKey(kKind(term.KeyEnter)) // ключ: пусто
 	b.handleKey(kKind(term.KeyEnter)) // base URL: пресет
 	d2 := openSelectDialog(t, b)
-	loginDesc := ""
+	connectDesc := ""
 	for _, it := range d2.items {
-		if it.Value == "deepseek-flash" {
-			loginDesc = it.Desc
+		if it.Value == "m:deepseek-flash" {
+			connectDesc = it.Desc
 		}
 	}
-	if !strings.Contains(loginDesc, "default") {
-		t.Errorf("login default desc = %q", loginDesc)
+	if !strings.Contains(connectDesc, "default") {
+		t.Errorf("connect default desc = %q", connectDesc)
 	}
 	pickValue(t, b, "__custom")
 	in2 := openInputDialog(t, b)
 	if in2.Value() != "deepseek-flash" {
-		t.Errorf("/login custom prefill = %q, want deepseek-flash", in2.Value())
+		t.Errorf("connect custom prefill = %q, want deepseek-flash", in2.Value())
 	}
-	b.handleKey(kKind(term.KeyEsc))
+	b.handleKey(kKind(term.KeyEsc)) // custom → назад к списку моделей
+	if d3 := openSelectDialog(t, b); d3.Title() != "Connect LLM provider" {
+		t.Errorf("Esc из custom: ожидался список моделей, получено %q", d3.Title())
+	}
 }
 
-// TestLoginOllamaSkipsKeyAndWarnings: ollama без шага ключа; пустой ключ при
-// NeedsKey без текущего ключа даёт предупреждение; «https://» без хоста отклоняется.
-func TestLoginOllamaSkipsKeyAndNoKeyWarning(t *testing.T) {
+// TestConnectLocalNoKeyAndValidation: провайдер без ключа (needsKey:false) — пустой ключ,
+// base URL из models.json, пометка default у модели по умолчанию, проба и сохранение без
+// AI_API_KEY; пустой ключ при NeedsKey без текущего ключа → ошибка пробы и повтор ввода;
+// «https://» без хоста отклоняется.
+func TestConnectLocalNoKeyAndValidation(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	pickValue(t, a, "ollama")
+	srv, _ := newUIChatServer(t, nil)
+	writeTUImodelsJSON(t, dir, `{"providers": {
+		"nokey": {"name": "No Key", "api": "openai", "baseUrl": `+jsonQuoteTUI(srv.URL)+`, "needsKey": false, "defaultModel": "n1", "models": [{"id": "n1"}, {"id": "n2"}]}
+	}}`)
+	uiStartConnect(t, a, "nokey")
+	a.handleKey(kKind(term.KeyEnter)) // local: ключ не нужен — пусто
 	base := openInputDialog(t, a)
 	if base.masked {
-		t.Error("ollama: шаг ключа не должен открываться")
+		t.Fatal("base URL не должен быть маскирован")
 	}
-	if base.Value() != "http://localhost:11434/v1" {
-		t.Errorf("base initial = %q", base.Value())
+	if base.Value() != srv.URL {
+		t.Errorf("base initial = %q, want %q", base.Value(), srv.URL)
 	}
 	a.handleKey(kKind(term.KeyEnter))
 	d := openSelectDialog(t, a)
 	markedDefault := false
 	for _, it := range d.items {
-		if it.Value == "llama3.2" && strings.Contains(it.Desc, "default") {
+		if it.Value == "m:n1" && strings.Contains(it.Desc, "default") {
 			markedDefault = true
 		}
 	}
 	if !markedDefault {
 		t.Errorf("нет пометки default у модели по умолчанию: %+v", d.items)
 	}
-	pickValue(t, a, "llama3.2")
-	if title := openSelectDialog(t, a).Title(); title != "Settings" {
-		t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+	pickValue(t, a, "m:n1")
+	waitUIProbe(t, a, 5*time.Second)
+	if title := openSelectDialog(t, a).Title(); title != "Providers" {
+		t.Fatalf("после connect ожидалось подменю Providers, получено %q", title)
 	}
+	a.handleKey(kKind(term.KeyEsc))
 	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
 		t.Fatalf("диалог не закрыт: %T", a.dlg)
@@ -1272,39 +1321,61 @@ func TestLoginOllamaSkipsKeyAndNoKeyWarning(t *testing.T) {
 	if v, _ := dbValue(t, dir, "ARES_PROVIDER"); v != "openai" {
 		t.Errorf("ARES_PROVIDER = %q", v)
 	}
-	if v, _ := dbValue(t, dir, "ARES_BASE_URL"); v != "http://localhost:11434/v1" {
+	if v, _ := dbValue(t, dir, "ARES_BASE_URL"); v != srv.URL {
 		t.Errorf("ARES_BASE_URL = %q", v)
 	}
-	if v, _ := dbValue(t, dir, "ARES_MODEL"); v != "llama3.2" {
+	if v, _ := dbValue(t, dir, "ARES_MODEL"); v != "n1" {
 		t.Errorf("ARES_MODEL = %q", v)
 	}
 	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
-		t.Error("ollama не должен писать AI_API_KEY")
+		t.Error("локальный провайдер не должен писать AI_API_KEY")
 	}
-	if !strings.Contains(a.status, "Connected: Ollama · llama3.2") || strings.Contains(a.status, "API key not set") {
+	if keys, _ := a.rt.ProviderKeySummaries("nokey"); len(keys) != 0 {
+		t.Errorf("локальный провайдер не должен сохранять ключи: %d", len(keys))
+	}
+	if !strings.Contains(a.status, "Connected and verified: No Key · n1") || strings.Contains(a.status, "API key not set") {
 		t.Errorf("статус = %q", a.status)
 	}
 
-	// deepseek: пустой ключ и нет текущего ключа → предупреждение в статусе.
-	b, _ := newMenuApp(t)
-	b.runCommand(Command{Name: "settings"})
-	pickValue(t, b, "login")
-	pickValue(t, b, "deepseek")
-	b.handleKey(kKind(term.KeyEnter)) // ключ: пусто — оставить
-	b.handleKey(kKind(term.KeyEnter)) // base URL: пресет
-	pickValue(t, b, "deepseek-chat")
-	if !strings.Contains(b.status, "Connected: DeepSeek · deepseek-chat") || !strings.Contains(b.status, "API key not set") {
-		t.Errorf("статус = %q", b.status)
+	// keyprov: пустой ключ и нет текущего ключа → 401 пробы, ошибка, повтор ввода, без записи.
+	b, envB := newMenuApp(t)
+	dirB := envB["ARES_HOME"]
+	srv401, _ := newUIChatServer(t, func(r *http.Request) (int, string) {
+		return http.StatusUnauthorized, `{"error":{"message":"missing key"}}`
+	})
+	writeTUImodelsJSON(t, dirB, `{"providers": {
+		"keyprov": {"name": "Key Prov", "api": "openai", "baseUrl": `+jsonQuoteTUI(srv401.URL)+`, "defaultModel": "km", "models": [{"id": "km"}]}
+	}}`)
+	uiStartConnect(t, b, "keyprov")
+	b.handleKey(kKind(term.KeyEnter)) // ключ: пусто — текущего ключа нет
+	b.handleKey(kKind(term.KeyEnter)) // base URL: models.json
+	pickValue(t, b, "m:km")
+	waitUIProbe(t, b, 5*time.Second)
+	if kind, text := lastBlockText(b); kind != blockError || !strings.Contains(text, "401") {
+		t.Errorf("пустой ключ без текущего: ошибка пробы = %v %q", kind, text)
 	}
-	if b.rt.Config.APIKey != "" {
-		t.Errorf("APIKey = %q", b.rt.Config.APIKey)
+	if in2 := openInputDialog(t, b); !in2.masked {
+		t.Errorf("после неудачной пробы ожидался повтор ввода ключа")
+	}
+	b.handleKey(kKind(term.KeyEsc)) // Connect
+	b.handleKey(kKind(term.KeyEsc)) // Providers
+	b.handleKey(kKind(term.KeyEsc)) // Settings
+	b.handleKey(kKind(term.KeyEsc)) // закрыто
+	if b.dlg != nil {
+		t.Fatalf("Esc не закрыл: %T", b.dlg)
+	}
+	for _, k := range []string{"ARES_PROVIDER", "ARES_MODEL", "ARES_BASE_URL"} {
+		if _, ok := dbValue(t, dirB, k); ok {
+			t.Errorf("неудачная проба не должна писать %s", k)
+		}
+	}
+	if keys, _ := b.rt.ProviderKeySummaries("keyprov"); len(keys) != 0 {
+		t.Errorf("неудачная проба не должна писать ключи: %d", len(keys))
 	}
 
 	// «https://» без хоста отклоняется.
 	c, _ := newMenuApp(t)
-	c.runCommand(Command{Name: "settings"})
-	pickValue(t, c, "login")
-	pickValue(t, c, "deepseek")
+	uiStartConnect(t, c, "custom")
 	c.handleKey(kKind(term.KeyEnter)) // ключ: пусто
 	base2 := openInputDialog(t, c)
 	base2.HandleKey(kKind(term.KeyCtrlU))
@@ -1313,38 +1384,41 @@ func TestLoginOllamaSkipsKeyAndNoKeyWarning(t *testing.T) {
 	if kind, text := lastBlockText(c); kind != blockError || !strings.Contains(text, "invalid base URL") {
 		t.Errorf("https:// принят: %v %q", kind, text)
 	}
-	openInputDialog(t, c) // повторный вопрос
-	c.handleKey(kKind(term.KeyEsc))
-	if title := openSelectDialog(t, c).Title(); title != "Settings" {
-		t.Fatalf("Esc в login: ожидалось меню настроек, получено %q", title)
+	base2 = openInputDialog(t, c) // повторный вопрос с введённым значением
+	if base2.Value() != "https://" {
+		t.Errorf("повторный base URL = %q, want https://", base2.Value())
 	}
-	c.handleKey(kKind(term.KeyEsc))
+	c.handleKey(kKind(term.KeyEsc)) // назад к ключу
+	if in := openInputDialog(t, c); !in.masked {
+		t.Errorf("Esc из base URL: ожидался ввод ключа")
+	}
+	c.handleKey(kKind(term.KeyEsc)) // Connect
+	c.handleKey(kKind(term.KeyEsc)) // Providers
+	c.handleKey(kKind(term.KeyEsc)) // Settings
+	c.handleKey(kKind(term.KeyEsc)) // закрыто
 	if c.dlg != nil {
 		t.Fatalf("Esc не закрыл: %T", c.dlg)
 	}
 }
 
-// TestURLValidationMaskingAndAddError: base URL в настройках валидируется,
-// URL в описаниях/ошибках маскируются, addError маскирует URL.
+// TestURLValidationMaskingAndAddError: base URL на шаге Base URL Connect маскируется в
+// показе, неизменный ввод сохраняет исходный URL; неверный URL переспрашивается без
+// утечки userinfo; addError и /model маскируют URL.
 func TestURLValidationMaskingAndAddError(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	credsURL := "https://user:pass@example.test/v1"
+	srv, _ := newUIChatServer(t, nil)
+	credsURL := strings.Replace(srv.URL, "http://", "http://user:pass@", 1) + "/v1"
+	writeTUImodelsJSON(t, dir, `{"providers": {"credprov": {"name": "Cred Prov", "api": "openai", "baseUrl": `+jsonQuoteTUI(credsURL)+`, "defaultModel": "cm", "models": [{"id": "cm"}]}}}`)
 	if err := a.rt.PersistSettings(map[string]string{"ARES_BASE_URL": credsURL}, nil); err != nil {
 		t.Fatal(err)
 	}
-	a.runCommand(Command{Name: "settings"})
-	item := selectItemByValue(t, a, "baseurl")
-	if strings.Contains(item.Desc, "user:pass") || !strings.Contains(item.Desc, "https://***@example.test/v1") {
-		t.Errorf("settings base URL desc = %q", item.Desc)
-	}
-	a.handleKey(kKind(term.KeyEsc))
 	a.runCommand(Command{Name: "model"})
 	d := openSelectDialog(t, a)
 	if len(d.items) == 0 || d.items[0].Value != "current" {
 		t.Fatalf("текущая модель не первая: %+v", d.items)
 	}
-	if strings.Contains(d.items[0].Desc, "user:pass") || !strings.Contains(d.items[0].Desc, "https://***@example.test/v1") {
+	if strings.Contains(d.items[0].Desc, "user:pass") || !strings.Contains(d.items[0].Desc, "***@127.0.0.1") {
 		t.Errorf("model picker desc = %q", d.items[0].Desc)
 	}
 	a.handleKey(kKind(term.KeyEsc))
@@ -1355,59 +1429,78 @@ func TestURLValidationMaskingAndAddError(t *testing.T) {
 		t.Errorf("addError не замаскировал URL: %v %q", kind, text)
 	}
 
-	// Неверный URL в /settings: ошибка, меню переоткрыто, настройка не изменена.
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "baseurl")
-	in := openInputDialog(t, a)
-	if in.Value() != "https://***@example.test/v1" {
-		t.Errorf("initial base URL display = %q", in.Value())
-	}
-	in.HandleKey(kKind(term.KeyCtrlU))
-	typeKeys(in, "ftp://user:pass@host/x")
+	// Connect: base URL показывается маскированным; неизменный ввод сохраняет исходный URL.
+	in := uiStartConnect(t, a, "credprov")
+	typeKeys(in, "sk-cred-key-1234")
 	a.handleKey(kKind(term.KeyEnter))
-	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "invalid base URL") ||
-		strings.Contains(text, "user:pass") {
+	base := openInputDialog(t, a)
+	if strings.Contains(base.Value(), "user:pass") || !strings.Contains(base.Value(), "***@127.0.0.1") {
+		t.Errorf("base URL display = %q, want masked userinfo", base.Value())
+	}
+	a.handleKey(kKind(term.KeyEnter)) // без изменений → исходный URL
+	pickValue(t, a, "m:cm")
+	waitUIProbe(t, a, 5*time.Second)
+	if v, ok := dbValue(t, dir, "ARES_BASE_URL"); !ok || v != credsURL {
+		t.Errorf("ARES_BASE_URL = %q, %v; want raw URL with userinfo", v, ok)
+	}
+	if strings.Contains(a.status, "user:pass") {
+		t.Errorf("status leaks URL userinfo: %q", a.status)
+	}
+	a.handleKey(kKind(term.KeyEsc)) // Providers
+	a.handleKey(kKind(term.KeyEsc)) // Settings
+	if a.dlg != nil {
+		t.Fatalf("Esc не закрыл: %T", a.dlg)
+	}
+
+	// Неверный URL в Connect: ошибка без userinfo, повтор с введённым значением (маскированным).
+	b, envB := newMenuApp(t)
+	dirB := envB["ARES_HOME"]
+	writeTUImodelsJSON(t, dirB, `{"providers": {"credprov": {"api": "openai", "baseUrl": `+jsonQuoteTUI(credsURL)+`, "defaultModel": "cm", "models": [{"id": "cm"}]}}}`)
+	uiStartConnect(t, b, "credprov")
+	b.handleKey(kKind(term.KeyEnter)) // ключ пусто
+	uiSubmitInput(t, b, "ftp://user:pass@host/x")
+	if kind, text := lastBlockText(b); kind != blockError || !strings.Contains(text, "invalid base URL") || strings.Contains(text, "user:pass") {
 		t.Errorf("ошибка URL = %v %q", kind, text)
 	}
-	if title := openSelectDialog(t, a).Title(); title != "Settings" {
-		t.Errorf("меню не переоткрыто: %q", title)
+	baseB := openInputDialog(t, b)
+	if strings.Contains(baseB.Value(), "user:pass") || !strings.Contains(baseB.Value(), "***@host/x") {
+		t.Errorf("повторный base URL display = %q, want masked", baseB.Value())
 	}
-	if v, ok := dbValue(t, dir, "ARES_BASE_URL"); !ok || v != credsURL {
-		t.Errorf("ARES_BASE_URL = %q, %v", v, ok)
+	b.handleKey(kKind(term.KeyEsc)) // key step
+	b.handleKey(kKind(term.KeyEsc)) // Connect
+	b.handleKey(kKind(term.KeyEsc)) // Providers
+	b.handleKey(kKind(term.KeyEsc)) // Settings
+	b.handleKey(kKind(term.KeyEsc)) // closed
+	if b.dlg != nil {
+		t.Fatalf("Esc не закрыл: %T", b.dlg)
 	}
-	// https:// без хоста — невалиден.
-	pickValue(t, a, "baseurl")
-	in = openInputDialog(t, a)
-	in.HandleKey(kKind(term.KeyCtrlU))
-	typeKeys(in, "https://")
-	a.handleKey(kKind(term.KeyEnter))
-	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "invalid base URL") {
-		t.Errorf("https:// принят: %v %q", kind, text)
+	if v, ok := dbValue(t, dirB, "ARES_BASE_URL"); ok {
+		t.Errorf("неверный URL записал ARES_BASE_URL = %q", v)
 	}
-	if v, _ := dbValue(t, dir, "ARES_BASE_URL"); v != credsURL {
-		t.Errorf("ARES_BASE_URL изменился: %q", v)
-	}
-	a.handleKey(kKind(term.KeyEsc))
 }
 
-// TestLoginBaseURLMaskedDisplayAndRestore: начальный URL в /login показывается
-// маскированным, но неизменный ввод сохраняет исходный URL.
-func TestLoginBaseURLMaskedDisplayAndRestore(t *testing.T) {
+// TestConnectBaseURLMaskedDisplayAndRestore: начальный URL в шаге Base URL Connect
+// показывается маскированным, но неизменный ввод сохраняет исходный URL.
+func TestConnectBaseURLMaskedDisplayAndRestore(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	preset := providers.Provider{
-		ID: "p", Name: "P", API: "openai", BaseURL: "https://u:p@host/v1",
-		DefaultModel: "m", Models: []providers.ModelInfo{{ID: "m"}},
+	srv, _ := newUIChatServer(t, nil)
+	rawURL := strings.Replace(srv.URL, "http://", "http://u:p@", 1) + "/v1"
+	writeTUImodelsJSON(t, dir, `{"providers": {"deepseek": {"baseUrl": `+jsonQuoteTUI(rawURL)+`}}}`)
+	preset, ok := findProvider(a.providerList(), "deepseek")
+	if !ok {
+		t.Fatal("deepseek preset missing")
 	}
-	a.loginBaseStep(loginState{preset: preset}, nil, preset.BaseURL)
+	a.openConnectBaseStep(connectFlow{p: preset}, a.connectNavFor(func() {}))
 	in := openInputDialog(t, a)
-	if in.Value() != "https://***@host/v1" {
-		t.Errorf("login base display = %q", in.Value())
+	if strings.Contains(in.Value(), "u:p") || !strings.Contains(in.Value(), "***@127.0.0.1") {
+		t.Errorf("connect base display = %q", in.Value())
 	}
 	a.handleKey(kKind(term.KeyEnter))
-	pickValue(t, a, "m")
-	if v, ok := dbValue(t, dir, "ARES_BASE_URL"); !ok || v != preset.BaseURL {
-		t.Errorf("ARES_BASE_URL = %q, %v; want raw %q", v, ok, preset.BaseURL)
+	pickValue(t, a, "m:deepseek-chat")
+	waitUIProbe(t, a, 5*time.Second)
+	if v, ok := dbValue(t, dir, "ARES_BASE_URL"); !ok || v != rawURL {
+		t.Errorf("ARES_BASE_URL = %q, %v; want raw %q", v, ok, rawURL)
 	}
 }
 

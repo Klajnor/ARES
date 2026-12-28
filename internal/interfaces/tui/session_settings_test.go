@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"ares/internal/agent"
 	"ares/internal/llm"
@@ -200,36 +201,43 @@ func TestThinkingChangeEntries(t *testing.T) {
 	}
 }
 
-// TestLoginRecordsModelChange: /login с активной сессией пишет model_change
-// с провайдером, base URL и моделью пресета.
-func TestLoginRecordsModelChange(t *testing.T) {
-	a, _ := newMenuApp(t)
+// TestConnectRecordsModelChange: Connect с активной сессией пишет model_change
+// с провайдером, base URL и моделью после успешной пробы.
+func TestConnectRecordsModelChange(t *testing.T) {
+	a, env := newMenuApp(t)
 	store := a.rt.Storage
 	s, err := store.CreateSession("sess", "orchestrator_smart", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.current = &s
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	pickValue(t, a, "ollama")
-	openInputDialog(t, a) // base URL
-	a.handleKey(kKind(term.KeyEnter))
-	pickValue(t, a, "llama3.2")
-	// После завершения мастера меню настроек переоткрывается; Esc закрывает его.
+	srv, _ := newUIChatServer(t, nil)
+	writeTUImodelsJSON(t, env["ARES_HOME"], `{"providers": {"localprov": {
+		"name": "Local Prov", "api": "openai", "baseUrl": `+jsonQuoteTUI(srv.URL)+`, "needsKey": false, "defaultModel": "lm", "models": [{"id": "lm"}]
+	}}}`)
+	uiStartConnect(t, a, "localprov")
+	a.handleKey(kKind(term.KeyEnter)) // ключ пусто
+	a.handleKey(kKind(term.KeyEnter)) // base URL из models.json
+	pickValue(t, a, "m:lm")
+	waitUIProbe(t, a, 5*time.Second)
+	// После успеха открыто подменю Providers; Esc → Settings, Esc закрывает.
+	if title := openSelectDialog(t, a).Title(); title != "Providers" {
+		t.Fatalf("после connect ожидалось подменю Providers, получено %q", title)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 	if title := openSelectDialog(t, a).Title(); title != "Settings" {
-		t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+		t.Fatalf("после connect ожидалось меню настроек, получено %q", title)
 	}
 	a.handleKey(kKind(term.KeyEsc))
 	if a.dlg != nil {
 		t.Fatalf("диалог не закрыт: %T", a.dlg)
 	}
 	ss, err := store.ActiveSessionSettings(s.ID)
-	if err != nil || !ss.HasModel || ss.Provider != "openai" || ss.Model != "llama3.2" || ss.BaseURL != "http://localhost:11434/v1" {
-		t.Errorf("после /login: %+v, %v", ss, err)
+	if err != nil || !ss.HasModel || ss.Provider != "openai" || ss.Model != "lm" || ss.BaseURL != srv.URL {
+		t.Errorf("после connect: %+v, %v", ss, err)
 	}
 	e, ok := lastSessionEntry(t, store, s.ID, "model_change")
-	if !ok || e.Provider != "openai" || e.Model != "llama3.2" || e.BaseURL != "http://localhost:11434/v1" {
+	if !ok || e.Provider != "openai" || e.Model != "lm" || e.BaseURL != srv.URL {
 		t.Errorf("запись model_change = %+v, %v", e, ok)
 	}
 }
