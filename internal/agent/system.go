@@ -21,6 +21,7 @@ import (
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/llm"
+	"ares/internal/permissions"
 	"ares/internal/providers"
 	"ares/internal/roles"
 	"ares/internal/security"
@@ -72,6 +73,9 @@ type AgentSystemOptions struct {
 	// ResolveFallbackKey — ключ fallback-кандидата роли с учётом endpoint базовой роли
 	// (nil — старый путь через ResolveAPIKey/тот же endpoint).
 	ResolveFallbackKey func(role string, fb roles.RoleConfig, baseAPIKey, baseProvider, baseBaseURL string) string
+	// Permissions — общий потокобезопасный менеджер политики разрешений инструментов
+	// (обычно один на Runtime); nil — политика выключена (allow all, как раньше).
+	Permissions *permissions.Manager
 }
 
 // RunOptions — параметры запуска роли.
@@ -96,6 +100,9 @@ type RunOptions struct {
 	// AskUser — колбэк вопроса интерактивному пользователю (тул ask_user); nil — неинтерактивный запуск.
 	// Субагентам не передаётся (у них нет ask_user).
 	AskUser func(ctx context.Context, req tools.AskUserRequest) (string, error)
+	// AskPermission — колбэк подтверждения инструмента (политика ask); передаёт только
+	// primary-ход из полноэкранного TUI. Субагентам/headless не передаётся (ask → deny).
+	AskPermission func(ctx context.Context, req tools.PermissionRequest) (tools.PermissionDecision, error)
 }
 
 // RunOutcome — результат запуска роли.
@@ -135,6 +142,8 @@ type AgentSystem struct {
 	resolveAPIKey func(role string, rc roles.RoleConfig) string
 	// resolveFallbackKey — ключ fallback-кандидата (nil — старый путь).
 	resolveFallbackKey func(role string, fb roles.RoleConfig, baseAPIKey, baseProvider, baseBaseURL string) string
+	// permissions — политика разрешений инструментов (nil — выключена, allow all).
+	permissions *permissions.Manager
 	// eventMu сериализует все вызовы OnEvent: события цикла, delegate и субагентов идут в одном потоке.
 	eventMu    sync.Mutex
 	mu         sync.Mutex
@@ -264,6 +273,7 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 		providers:             opts.Providers,
 		resolveAPIKey:         opts.ResolveAPIKey,
 		resolveFallbackKey:    opts.ResolveFallbackKey,
+		permissions:           opts.Permissions,
 		llms:                  map[RoleName]LlmLike{},
 	}, nil
 }
@@ -1107,6 +1117,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	runCtx.WorkspaceDir = effectiveWorkspace
 	runCtx.WorkspaceDirs = append([]string(nil), workspaces...)
 	runCtx.AskUser = opts.AskUser
+	runCtx.AskPermission = opts.AskPermission
 	onMessage := func(message llm.Message) error {
 		return s.Storage.AddMessage(session.ID, message)
 	}
@@ -1183,7 +1194,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		SteeringMode:    config.NormalizeQueuePollMode(s.Config.SteeringMode),
 		FollowUpMode:    config.NormalizeQueuePollMode(s.Config.FollowUpMode),
 		ToolExecution:   config.NormalizeToolExecution(s.Config.ToolExecution),
-		BeforeToolCall:  s.beforeToolCall,
+		BeforeToolCall:  s.composePermissionHook(role, roleCfg),
 		AfterToolCall:   s.afterToolCall,
 		PrepareRequest:  midTurnPrepare,
 		FinishTurn:      s.finishTurn,

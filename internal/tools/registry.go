@@ -36,6 +36,9 @@ type ToolContext struct {
 	SettingsDir string
 	// AskUser — колбэк вопроса интерактивному пользователю (ask_user); nil в неинтерактивных запусках.
 	AskUser func(ctx context.Context, req AskUserRequest) (string, error)
+	// AskPermission — колбэк интерактивного подтверждения инструмента (политика ask);
+	// nil — неинтерактивный запуск/субагент (ask → deny).
+	AskPermission func(ctx context.Context, req PermissionRequest) (PermissionDecision, error)
 }
 
 // AskUserOption — предложенный вариант ответа на вопрос ask_user.
