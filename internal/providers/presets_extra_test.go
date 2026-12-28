@@ -192,13 +192,22 @@ func TestPresetsExtraCatalog(t *testing.T) {
 			t.Errorf("%s KeyEnvList = %v, want %v", id, got, want)
 		}
 	}
-	// Дополнения к базовым пресетам идут в конец и не меняют исходный порядок моделей.
+	// Дополнения к базовым пресетам: существующие id обновляются (порядок сохраняется),
+	// новые идут в конец списка.
 	ds := presetByID(t, list, "deepseek")
-	if len(ds.Models) <= 3 || ds.Models[0].ID != "deepseek-flash" || ds.Models[1].ID != "deepseek-chat" || ds.Models[2].ID != "deepseek-reasoner" {
-		t.Errorf("deepseek: исходные модели/порядок изменены: %+v", modelIDs(ds.Models))
+	if len(ds.Models) != 2 || ds.Models[0].ID != "deepseek-flash" || ds.Models[1].ID != "deepseek-v4-pro" {
+		t.Errorf("deepseek: модели/порядок = %+v, want [deepseek-flash deepseek-v4-pro]", modelIDs(ds.Models))
 	}
-	if ds.Models[0].Context != 1000000 {
-		t.Errorf("deepseek-flash Context = %d, want 1000000 (исходная модель не тронута)", ds.Models[0].Context)
+	// deepseek-flash обновлён дополнением из existingModelAdditions (не пропущен как дубликат).
+	dsFlash := ds.Models[0]
+	if dsFlash.Context != 1048576 || dsFlash.MaxTokens != 393216 {
+		t.Errorf("deepseek-flash Context/MaxTokens = %d/%d, want 1048576/393216", dsFlash.Context, dsFlash.MaxTokens)
+	}
+	if dsFlash.Cost.Input != 0.15 || dsFlash.Cost.Output != 0.6 || dsFlash.Cost.CacheRead != 0.003 {
+		t.Errorf("deepseek-flash Cost = %+v, want input 0.15/output 0.6/cacheRead 0.003", dsFlash.Cost)
+	}
+	if dsFlash.Desc != "reasoning" || len(dsFlash.ThinkingLevelMap) == 0 {
+		t.Errorf("deepseek-flash Desc/ThinkingLevelMap = %q/%v, want reasoning + map", dsFlash.Desc, dsFlash.ThinkingLevelMap)
 	}
 	// У дополненной модели есть MaxTokens/Cost/ThinkingLevelMap.
 	var dsPro *providers.ModelInfo
@@ -207,8 +216,16 @@ func TestPresetsExtraCatalog(t *testing.T) {
 			dsPro = &ds.Models[i]
 		}
 	}
-	if dsPro == nil || dsPro.MaxTokens <= 0 || dsPro.Cost.Input <= 0 || len(dsPro.ThinkingLevelMap) == 0 {
+	if dsPro == nil || dsPro.MaxTokens != 393216 || dsPro.Cost.Input <= 0 || len(dsPro.ThinkingLevelMap) == 0 {
 		t.Errorf("deepseek-v4-pro = %+v, want заполненные maxTokens/cost/thinkingLevelMap", dsPro)
+	}
+	// Существующая модель mistral-large-latest тоже обновляется дополнением.
+	ms := presetByID(t, list, "mistral")
+	if ms.Models[0].ID != "mistral-large-latest" {
+		t.Fatalf("mistral: порядок изменён: %v", modelIDs(ms.Models))
+	}
+	if ms.Models[0].Context != 1048576 || ms.Models[0].MaxTokens != 262144 || ms.Models[0].Cost.Input != 0.7 {
+		t.Errorf("mistral-large-latest = %+v, want Context 1048576/MaxTokens 262144/Cost.Input 0.7", ms.Models[0])
 	}
 	op := presetByID(t, list, "openai")
 	if len(op.Models) <= 6 || op.Models[0].ID != "gpt-4o-mini" || op.Models[5].ID != "o3" {

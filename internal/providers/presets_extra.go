@@ -24,8 +24,9 @@ type presetsExtraFile struct {
 	ExistingModelAdditions map[string][]modelFile `json:"existingModelAdditions"`
 }
 
-// init дополняет базовые пресеты моделями из existingModelAdditions (только новые id,
-// в конец списка) и добавляет новые пресеты перед "custom" (он всегда последний).
+// init дополняет базовые пресеты моделями из existingModelAdditions: существующие id
+// обновляются заданными в дополнении полями (порядок и id сохраняются), новые — в конец
+// списка; новые пресеты добавляются перед "custom" (он всегда последний).
 func init() {
 	var extra presetsExtraFile
 	if err := json.Unmarshal(presetsExtraJSON, &extra); err != nil {
@@ -40,19 +41,23 @@ func init() {
 		if !ok || id == "custom" {
 			panic(fmt.Sprintf("providers: presets_extra.json: unknown existing preset %q", id))
 		}
-		existing := make(map[string]bool, len(presets[idx].Models))
-		for _, m := range presets[idx].Models {
-			existing[m.ID] = true
+		existing := make(map[string]int, len(presets[idx].Models))
+		for i, m := range presets[idx].Models {
+			existing[m.ID] = i
 		}
 		for _, mf := range models {
 			mi, err := modelInfoFromFile(mf)
 			if err != nil {
 				panic(fmt.Sprintf("providers: presets_extra.json: %s model %q: %v", id, strings.TrimSpace(mf.ID), err))
 			}
-			if mi.ID == "" || existing[mi.ID] {
+			if mi.ID == "" {
 				continue
 			}
-			existing[mi.ID] = true
+			if i, ok := existing[mi.ID]; ok {
+				mergeModelAddition(&presets[idx].Models[i], mi, mf)
+				continue
+			}
+			existing[mi.ID] = len(presets[idx].Models)
 			presets[idx].Models = append(presets[idx].Models, mi)
 		}
 	}
@@ -87,4 +92,31 @@ func init() {
 	}
 	base = append(base, presets[len(presets)-1]) // custom — всегда последний
 	presets = base
+}
+
+// mergeModelAddition обновляет существующую модель пресета полями дополнения из
+// existingModelAdditions: только явно заданные в modelFile непустые значения не затирают
+// уже заполненное (id и позиция в списке сохраняются).
+func mergeModelAddition(dst *ModelInfo, src ModelInfo, mf modelFile) {
+	if src.Desc != "" {
+		dst.Desc = src.Desc
+	}
+	if src.Context > 0 {
+		dst.Context = src.Context
+	}
+	if src.MaxTokens > 0 {
+		dst.MaxTokens = src.MaxTokens
+	}
+	if mf.Reasoning != nil || mf.NoReasoningEffort {
+		dst.NoReasoningEffort = src.NoReasoningEffort
+	}
+	if src.ThinkingLevelMap != nil {
+		dst.ThinkingLevelMap = src.ThinkingLevelMap
+	}
+	if mf.Cost != nil {
+		dst.Cost = src.Cost
+	}
+	if src.Hidden {
+		dst.Hidden = true
+	}
 }

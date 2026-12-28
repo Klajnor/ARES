@@ -129,8 +129,8 @@ func TestModelChangeEntries(t *testing.T) {
 	// Ошибка записи в сессию показывается, но глобальная настройка остаётся.
 	a.current = &storage.Session{ID: "missing-session"}
 	before := len(a.blocks)
-	a.runCommand(Command{Name: "model", Arg: "deepseek/deepseek-reasoner"})
-	if a.rt.Config.Model != "deepseek-reasoner" {
+	a.runCommand(Command{Name: "model", Arg: "deepseek/deepseek-v4-pro"})
+	if a.rt.Config.Model != "deepseek-v4-pro" {
 		t.Errorf("ошибка записи откатила настройку: %q", a.rt.Config.Model)
 	}
 	if !hasBlockKind(a, before, blockError) {

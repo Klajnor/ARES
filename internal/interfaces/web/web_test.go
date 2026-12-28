@@ -1762,7 +1762,7 @@ func providerModels(t *testing.T, body map[string]any, id string) ([]string, boo
 
 func TestSettingsScopedModels(t *testing.T) {
 	t.Run("deepseek model only", func(t *testing.T) {
-		env := newTestEnvWithVars(t, "en", defaultScripts(), map[string]string{"ARES_SCOPED_MODELS": "deepseek/deepseek-chat"})
+		env := newTestEnvWithVars(t, "en", defaultScripts(), map[string]string{"ARES_SCOPED_MODELS": "deepseek/deepseek-v4-pro"})
 		srv := httptest.NewServer(NewServer(env.rt).Handler())
 		defer srv.Close()
 		resp, body := doJSON(t, http.MethodGet, srv.URL+"/api/settings", nil)
@@ -1770,8 +1770,8 @@ func TestSettingsScopedModels(t *testing.T) {
 			t.Fatalf("GET /api/settings = %d %v", resp.StatusCode, body)
 		}
 		got, ok := providerModels(t, body, "deepseek")
-		if !ok || len(got) != 1 || got[0] != "deepseek-chat" {
-			t.Errorf("deepseek.models = %v (present=%v), want [deepseek-chat]", got, ok)
+		if !ok || len(got) != 1 || got[0] != "deepseek-v4-pro" {
+			t.Errorf("deepseek.models = %v (present=%v), want [deepseek-v4-pro]", got, ok)
 		}
 		for _, id := range []string{"openai", "anthropic", "ollama", "lmstudio"} {
 			models, present := providerModels(t, body, id)
@@ -1789,10 +1789,10 @@ func TestSettingsScopedModels(t *testing.T) {
 		srv := httptest.NewServer(NewServer(env.rt).Handler())
 		defer srv.Close()
 		_, body := doJSON(t, http.MethodGet, srv.URL+"/api/settings", nil)
-		// Встроенные модели идут первыми; следом могут идти дополнения из каталога.
-		if got, ok := providerModels(t, body, "deepseek"); !ok || len(got) < 3 ||
-			got[0] != "deepseek-flash" || got[1] != "deepseek-chat" || got[2] != "deepseek-reasoner" {
-			t.Errorf("deepseek.models = %v, want builtin list first", got)
+		// Встроенная модель идёт первой; следом — дополнения из каталога (deepseek-v4-pro).
+		if got, ok := providerModels(t, body, "deepseek"); !ok || len(got) != 2 ||
+			got[0] != "deepseek-flash" || got[1] != "deepseek-v4-pro" {
+			t.Errorf("deepseek.models = %v, want [deepseek-flash deepseek-v4-pro]", got)
 		}
 		if got, ok := providerModels(t, body, "openai"); !ok || len(got) < 6 ||
 			got[0] != "gpt-4o-mini" || got[5] != "o3" {

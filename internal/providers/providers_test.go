@@ -191,12 +191,17 @@ func TestDefaultsMatchARESDefaults(t *testing.T) {
 // TestPresetContextWindows: окна контекста моделей встроенных пресетов.
 func TestPresetContextWindows(t *testing.T) {
 	want := map[string]map[string]int{
-		"deepseek":   {"deepseek-flash": 1000000, "deepseek-chat": 0, "deepseek-reasoner": 0},
+		"deepseek":   {"deepseek-flash": 1048576, "deepseek-v4-pro": 1048576},
 		"openai":     {"gpt-4o-mini": 128000, "gpt-4o": 128000, "gpt-4.1-mini": 1047576, "gpt-4.1": 1047576, "o4-mini": 200000, "o3": 200000},
 		"anthropic":  {"claude-sonnet-4-5": 200000, "claude-haiku-4-5": 200000, "claude-opus-4-1": 200000},
 		"openrouter": {"openai/gpt-4o-mini": 128000, "anthropic/claude-sonnet-4.5": 200000, "deepseek/deepseek-chat": 128000, "google/gemini-2.5-flash": 1048576},
 		"google":     {"gemini-2.5-flash": 1048576, "gemini-2.5-pro": 1048576, "gemini-2.5-flash-lite": 1048576},
 		"groq":       {"llama-3.3-70b-versatile": 131072, "llama-3.1-8b-instant": 131072, "deepseek-r1-distill-llama-70b": 131072},
+		"opencode-go": {
+			"kimi-k3": 1048576, "deepseek-v4.1-flash": 1000000, "deepseek-v4-pro": 1000000,
+			"glm-5.3": 1000000, "grok-4.7": 500000, "gpt-6-luna": 1050000, "claude-haiku-5-5": 1000000,
+			"qwen3.8-max": 1000000, "muse-ember-1.1": 1048576, "subq-savant-1.5": 4194304,
+		},
 	}
 	for id, models := range want {
 		p, ok := providers.Find(id)
@@ -213,7 +218,32 @@ func TestPresetContextWindows(t *testing.T) {
 			}
 		}
 	}
-	for _, id := range []string{"opencode-go", "ollama", "lmstudio"} {
+	// deepseek: алиасы deepseek-chat/deepseek-reasoner удалены, deepseek-flash обновлён дополнением.
+	ds, _ := providers.Find("deepseek")
+	if len(ds.Models) != 2 {
+		t.Errorf("deepseek models = %v, want [deepseek-flash deepseek-v4-pro]", ds.Models)
+	}
+	for _, m := range ds.Models {
+		if m.ID == "deepseek-chat" || m.ID == "deepseek-reasoner" {
+			t.Errorf("deepseek содержит удалённый алиас %q", m.ID)
+		}
+	}
+	for _, m := range ds.Models {
+		if m.ID == "deepseek-flash" && (m.Context != 1048576 || m.MaxTokens != 393216) {
+			t.Errorf("deepseek-flash = Context %d MaxTokens %d, want 1048576/393216", m.Context, m.MaxTokens)
+		}
+	}
+	// opencode-go: полный список 34 chat-моделей из API, у всех заданы окно и лимит вывода.
+	og, _ := providers.Find("opencode-go")
+	if len(og.Models) != 34 {
+		t.Errorf("opencode-go models = %d, want 34", len(og.Models))
+	}
+	for _, m := range og.Models {
+		if m.Context <= 0 || m.MaxTokens <= 0 {
+			t.Errorf("opencode-go/%s Context=%d MaxTokens=%d, want > 0", m.ID, m.Context, m.MaxTokens)
+		}
+	}
+	for _, id := range []string{"ollama", "lmstudio"} {
 		p, ok := providers.Find(id)
 		if !ok {
 			t.Fatalf("Find(%q) = false", id)
@@ -226,7 +256,7 @@ func TestPresetContextWindows(t *testing.T) {
 	}
 	// Исходные модели mistral/xai сохраняют Context 0 (дополненные из каталога — со своими окнами).
 	origZero := map[string][]string{
-		"mistral": {"mistral-large-latest", "mistral-small-latest", "codestral-latest"},
+		"mistral": {"mistral-small-latest", "codestral-latest"},
 		"xai":     {"grok-3", "grok-3-mini", "grok-4"},
 	}
 	for id, mids := range origZero {
@@ -257,9 +287,13 @@ func TestModelContextWindow(t *testing.T) {
 		want             int
 		ok               bool
 	}{
-		{"openai", "https://api.deepseek.com", "deepseek-flash", 1000000, true},
-		{"openai", "https://api.deepseek.com/", "DeepSeek-Flash", 1000000, true},
+		{"openai", "https://api.deepseek.com", "deepseek-flash", 1048576, true},
+		{"openai", "https://api.deepseek.com/", "DeepSeek-Flash", 1048576, true},
+		{"openai", "https://api.deepseek.com", "deepseek-v4-pro", 1048576, true},
 		{"openai", "https://api.deepseek.com", "deepseek-chat", 0, false},
+		{"openai", "https://api.deepseek.com", "deepseek-reasoner", 0, false},
+		{"openai", "https://opencode.ai/inference/go/openai/v1", "deepseek-v4.1-flash", 1000000, true},
+		{"openai", "https://opencode.ai/inference/go/openai/v1", "kimi-k3", 1048576, true},
 		{"openai", "https://api.openai.com/v1", "gpt-4o-mini", 128000, true},
 		{"openai", "https://api.openai.com/v1", "gpt-4.1", 1047576, true},
 		{"anthropic", "https://api.anthropic.com", "claude-sonnet-4-5", 200000, true},

@@ -422,7 +422,7 @@ func TestInvalidModelsJSONShowsErrorAndFallsBack(t *testing.T) {
 	d := openSelectDialog(t, a)
 	hasBuiltin := false
 	for _, it := range d.items {
-		if it.Value == "preset/deepseek/deepseek-chat" {
+		if it.Value == "preset/deepseek/deepseek-v4-pro" {
 			hasBuiltin = true
 		}
 		if strings.HasPrefix(it.Value, "preset/nobase/") {
@@ -443,7 +443,7 @@ func TestInvalidModelsJSONShowsErrorAndFallsBack(t *testing.T) {
 	}
 	var out, errOut bytes.Buffer
 	code := Run(Options{
-		RootDir: root, Workspace: ws, In: strings.NewReader("/model deepseek/deepseek-chat\n/model\n/quit\n"),
+		RootDir: root, Workspace: ws, In: strings.NewReader("/model deepseek/deepseek-v4-pro\n/model\n/quit\n"),
 		Out: &out, Err: &errOut, Env: lenv,
 		LLMFactory: func(role agent.RoleName, model string) agent.LlmLike { return &fakeLLM{reply: "pong"} },
 	})
@@ -454,7 +454,7 @@ func TestInvalidModelsJSONShowsErrorAndFallsBack(t *testing.T) {
 	if !strings.Contains(text, "не удалось загрузить models.json") {
 		t.Errorf("line-режим без ошибки загрузки:\n%s", text)
 	}
-	if !strings.Contains(text, "Модель: DeepSeek · deepseek-chat") {
+	if !strings.Contains(text, "Модель: DeepSeek · deepseek-v4-pro") {
 		t.Errorf("line-режим не применил встроенный пресет:\n%s", text)
 	}
 }
