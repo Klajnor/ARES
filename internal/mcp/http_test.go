@@ -1141,8 +1141,8 @@ func TestStreamableHTTPSecretsAndRedirects(t *testing.T) {
 		if strings.Contains(err.Error(), redirectSecret) {
 			t.Fatalf("redirect error leaks Location secret: %v", err)
 		}
-		if !strings.Contains(err.Error(), "redirect") {
-			t.Fatalf("unexpected error: %v", err)
+		if err.Error() != "mcp redir: tools/call: redirect to another origin is not allowed" {
+			t.Fatalf("unexpected error = %q", err.Error())
 		}
 	})
 
@@ -1272,6 +1272,253 @@ func TestStreamableHTTPSecretsAndRedirects(t *testing.T) {
 			t.Fatal("same-origin 307 was not followed with the original POST body and headers")
 		}
 	})
+}
+
+func TestStreamableHTTPSessionless404NoReinit(t *testing.T) {
+	var mu sync.Mutex
+	initCount, callAttempts := 0, 0
+	notFound := true
+	var sessionHeaders []string
+	st := &httpTestState{}
+	srv := httpTestServe(t, st, func(_ <-chan struct{}) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			req, ok := httpTestParseRequest(w, r, st)
+			if !ok {
+				return
+			}
+			switch req.Method {
+			case "initialize":
+				if got := r.Header.Get("Mcp-Session-Id"); got != "" {
+					st.fail("initialize carried Mcp-Session-Id %q", got)
+					http.Error(w, "bad session", http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				initCount++
+				mu.Unlock()
+				// Бес-сессионный сервер: заголовок Mcp-Session-Id не выдаётся.
+				httpTestWriteJSON(w, req.ID, map[string]any{
+					"protocolVersion": "2025-03-26",
+					"capabilities":    map[string]any{"tools": map[string]any{}},
+					"serverInfo":      map[string]any{"name": "sessionless", "version": "1"},
+				})
+			case "notifications/initialized":
+				w.WriteHeader(http.StatusAccepted)
+			case "tools/list":
+				httpTestWriteJSON(w, req.ID, map[string]any{"tools": []any{map[string]any{"name": "echo_text"}}})
+			case "tools/call":
+				mu.Lock()
+				callAttempts++
+				sessionHeaders = append(sessionHeaders, r.Header.Get("Mcp-Session-Id"))
+				is404 := notFound
+				mu.Unlock()
+				if is404 {
+					http.Error(w, "not found", http.StatusNotFound)
+					return
+				}
+				var p struct {
+					Arguments map[string]any `json:"arguments"`
+				}
+				_ = json.Unmarshal(req.Params, &p)
+				tag, _ := p.Arguments["tag"].(string)
+				httpTestWriteJSON(w, req.ID, map[string]any{
+					"content": []any{map[string]any{"type": "text", "text": "echo:" + tag}},
+					"isError": false,
+				})
+			default:
+				st.fail("unexpected method %q", req.Method)
+				http.Error(w, "bad method", http.StatusBadRequest)
+			}
+		}
+	})
+	c, infos, err := connectHTTP(context.Background(), Options{
+		Name:    "nosess",
+		Config:  ServerConfig{Type: "http", URL: srv.URL + "/mcp", Timeout: 10},
+		Version: "1",
+	})
+	if err != nil {
+		t.Fatalf("connectHTTP: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if len(infos) != 1 || infos[0].Name != "echo_text" {
+		t.Fatalf("infos = %+v, want one echo_text", infos)
+	}
+	mu.Lock()
+	gotInit := initCount
+	mu.Unlock()
+	if gotInit != 1 {
+		t.Fatalf("initCount after connect = %d, want 1", gotInit)
+	}
+
+	// 404 при пустой сессии: реинита и повтора быть не должно.
+	text, isErr, err := c.CallTool(context.Background(), "echo_text", map[string]any{"tag": "first"})
+	if err == nil || text != "" || isErr {
+		t.Fatalf("CallTool = %q, %v, %v; want error", text, isErr, err)
+	}
+	if !strings.Contains(err.Error(), "http 404") {
+		t.Fatalf("err = %v, want http 404 surfaced", err)
+	}
+	mu.Lock()
+	gotInit, gotCalls := initCount, callAttempts
+	mu.Unlock()
+	if gotInit != 1 {
+		t.Fatalf("sessionless 404 triggered reinit: initCount = %d, want 1", gotInit)
+	}
+	if gotCalls != 1 {
+		t.Fatalf("tools/call attempts after sessionless 404 = %d, want 1 (no retry)", gotCalls)
+	}
+
+	// Сервер начал отвечать нормально: бес-сессионный клиент работает дальше без реинита.
+	mu.Lock()
+	notFound = false
+	mu.Unlock()
+	text, isErr, err = c.CallTool(context.Background(), "echo_text", map[string]any{"tag": "second"})
+	if err != nil || isErr || text != "echo:second" {
+		t.Fatalf("CallTool after 404 cleared = %q, %v, %v; want echo:second", text, isErr, err)
+	}
+	mu.Lock()
+	gotInit, gotCalls = initCount, callAttempts
+	hdrs := append([]string(nil), sessionHeaders...)
+	mu.Unlock()
+	if gotInit != 1 {
+		t.Fatalf("initCount after second call = %d, want 1 (no session reinit)", gotInit)
+	}
+	if gotCalls != 2 {
+		t.Fatalf("tools/call attempts = %d, want 2", gotCalls)
+	}
+	for _, h := range hdrs {
+		if h != "" {
+			t.Fatalf("Mcp-Session-Id sent on sessionless server: %q", h)
+		}
+	}
+}
+
+func TestStreamableHTTPJSONRPCError(t *testing.T) {
+	st := &httpTestState{}
+	srv := httpTestServe(t, st, func(_ <-chan struct{}) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			req, ok := httpTestParseRequest(w, r, st)
+			if !ok {
+				return
+			}
+			switch req.Method {
+			case "initialize":
+				httpTestWriteJSON(w, req.ID, map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "errsrv", "version": "1"}})
+			case "notifications/initialized":
+				w.WriteHeader(http.StatusAccepted)
+			case "tools/list":
+				httpTestWriteJSON(w, req.ID, map[string]any{"tools": []any{
+					map[string]any{"name": "echo_text"},
+					map[string]any{"name": "fail_code"},
+				}})
+			case "tools/call":
+				var p struct {
+					Name string `json:"name"`
+				}
+				_ = json.Unmarshal(req.Params, &p)
+				rpcErr := map[string]any{"code": -32000, "message": "bad rpc"}
+				if p.Name == "fail_code" {
+					// Пустое message → fallback "error <code>", как в stdio client.go.
+					rpcErr = map[string]any{"code": -32001, "message": ""}
+				}
+				data, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": rpcErr})
+				if err != nil {
+					st.fail("marshal: %v", err)
+					http.Error(w, "marshal", http.StatusInternalServerError)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(data)
+			default:
+				st.fail("unexpected method %q", req.Method)
+				http.Error(w, "bad method", http.StatusBadRequest)
+			}
+		}
+	})
+	c, _, err := connectHTTP(context.Background(), Options{
+		Name:    "errsrv",
+		Config:  ServerConfig{Type: "http", URL: srv.URL + "/mcp", Timeout: 10},
+		Version: "1",
+	})
+	if err != nil {
+		t.Fatalf("connectHTTP: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+
+	text, isErr, err := c.CallTool(context.Background(), "echo_text", nil)
+	if err == nil || text != "" || isErr {
+		t.Fatalf("CallTool = %q, %v, %v; want JSON-RPC error", text, isErr, err)
+	}
+	if err.Error() != "mcp errsrv: bad rpc" {
+		t.Fatalf("err = %q, want %q", err.Error(), "mcp errsrv: bad rpc")
+	}
+
+	text, isErr, err = c.CallTool(context.Background(), "fail_code", nil)
+	if err == nil || text != "" || isErr {
+		t.Fatalf("CallTool(fail_code) = %q, %v, %v; want JSON-RPC error", text, isErr, err)
+	}
+	if err.Error() != "mcp errsrv: error -32001" {
+		t.Fatalf("err = %q, want %q", err.Error(), "mcp errsrv: error -32001")
+	}
+}
+
+func TestStreamableHTTPToolsListCursorLoop(t *testing.T) {
+	st := &httpTestState{}
+	srv := httpTestServe(t, st, func(_ <-chan struct{}) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			req, ok := httpTestParseRequest(w, r, st)
+			if !ok {
+				return
+			}
+			switch req.Method {
+			case "initialize":
+				httpTestWriteJSON(w, req.ID, map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "looper", "version": "1"}})
+			case "notifications/initialized":
+				w.WriteHeader(http.StatusAccepted)
+			case "tools/list":
+				var p struct {
+					Cursor string `json:"cursor"`
+				}
+				_ = json.Unmarshal(req.Params, &p)
+				toolName := "echo_text"
+				if p.Cursor == "A" {
+					toolName = "other_text"
+				}
+				// Всегда отдаёт nextCursor "A": вторая страница замыкает цикл A → A.
+				httpTestWriteJSON(w, req.ID, map[string]any{
+					"tools":      []any{map[string]any{"name": toolName}},
+					"nextCursor": "A",
+				})
+			default:
+				st.fail("unexpected method %q", req.Method)
+				http.Error(w, "bad method", http.StatusBadRequest)
+			}
+		}
+	})
+	dir := t.TempDir()
+	writeConfigFile(t, dir, Config{Servers: map[string]ServerConfig{
+		"looper": {Type: "http", URL: srv.URL + "/mcp", Timeout: 10},
+	}})
+	mgr, warnings, err := ConnectAll(context.Background(), dir, "1.0")
+	if err != nil {
+		t.Fatalf("ConnectAll: %v", err)
+	}
+	if mgr == nil {
+		t.Fatal("ConnectAll returned nil manager")
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "pagination cursor loop") || !strings.Contains(warnings[0], "looper") {
+		t.Fatalf("warnings = %v, want one cursor-loop warning for looper", warnings)
+	}
+	if n := len(mgr.Tools()); n != 0 {
+		t.Fatalf("tools = %d (%v), want 0 (incomplete pagination must export nothing)", n, mgr.Tools())
+	}
+	if err := mgr.Close(); err != nil {
+		t.Fatalf("Manager.Close: %v", err)
+	}
+	if err := mgr.Close(); err != nil {
+		t.Fatalf("second Manager.Close: %v", err)
+	}
 }
 
 func TestStreamableHTTPMixedAndPartialFailure(t *testing.T) {

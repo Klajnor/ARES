@@ -179,12 +179,12 @@ func unwrapURLError(err error) error {
 
 func (c *httpClient) checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxHTTPRedirects {
-		return c.errf("redirect limit exceeded")
+		return errors.New("redirect limit exceeded")
 	}
 	orig := via[0].URL
 	if !strings.EqualFold(req.URL.Scheme, orig.Scheme) || !strings.EqualFold(req.URL.Host, orig.Host) ||
 		(req.URL.Scheme != "http" && req.URL.Scheme != "https") {
-		return c.errf("redirect to another origin is not allowed")
+		return errors.New("redirect to another origin is not allowed")
 	}
 	return nil
 }
@@ -210,7 +210,7 @@ func (c *httpClient) doOnce(ctx context.Context, method string, params any, allo
 	// bytes.Reader даёт http.NewRequest готовый GetBody: 307/308 повторяют POST с тем же телом.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return nil, c.errf("%s: build request: %v", method, err)
+		return nil, c.errf("%s: build request: %v", method, security.MaskURLSecrets(fmt.Sprint(unwrapURLError(err))))
 	}
 	c.applyHeaders(req)
 	if method == "initialize" {
