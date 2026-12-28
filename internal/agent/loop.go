@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"regexp"
 	"strings"
 	"sync"
@@ -425,6 +426,9 @@ func isTransientLLMError(err error) bool {
 		"http 429", "http 5", "rate limit", "too many requests", "overloaded",
 		"temporarily", "timeout", "таймаут", "connection reset", "connection refused",
 		"unexpected eof", "no such host",
+		"rate_limit_error", "overloaded_error", "bad gateway", "service unavailable",
+		"service_unavailable", "internal server error", "upstream error", "upstream connect",
+		"econnreset", "socket hang up", "tls handshake timeout", "i/o timeout",
 	} {
 		if strings.Contains(msg, needle) {
 			return true
@@ -456,6 +460,49 @@ func isContextOverflowError(err error) bool {
 func isLengthFinishReason(reason string) bool {
 	r := strings.ToLower(strings.TrimSpace(reason))
 	return r == "length" || r == "max_tokens"
+}
+
+const (
+	retryBackoffCap  = 30 * time.Second
+	retryDelayCap    = 120 * time.Second
+	retryJitterFrac  = 0.2
+	defaultRetryBase = 500 * time.Millisecond
+)
+
+// computeRetryDelay — экспоненциальный backoff с положительным джиттером (0..20% сверху)
+// и паузой Retry-After от сервера. attempt — номер повтора (1-based: 1 → baseDelay,
+// 2 → 2*baseDelay, …; базовый backoff ограничен retryBackoffCap=30 с). jitterUnit в [0,1)
+// передаётся параметром для детерминированных тестов (в цикле — rand.Float64()).
+// Если Retry-After больше рассчитанной задержки, берётся Retry-After (без лишнего джиттера);
+// итоговая задержка всегда ограничена retryDelayCap=120 с.
+func computeRetryDelay(attempt int, baseDelay, retryAfter time.Duration, jitterUnit float64) time.Duration {
+	if baseDelay <= 0 {
+		baseDelay = defaultRetryBase
+	}
+	if attempt < 1 {
+		attempt = 1
+	}
+	delay := baseDelay
+	for i := 1; i < attempt && delay < retryBackoffCap; i++ {
+		delay *= 2
+	}
+	if delay > retryBackoffCap {
+		delay = retryBackoffCap
+	}
+	if jitterUnit < 0 {
+		jitterUnit = 0
+	}
+	if jitterUnit > 1 {
+		jitterUnit = 1
+	}
+	delay += time.Duration(jitterUnit * retryJitterFrac * float64(delay))
+	if retryAfter > delay {
+		delay = retryAfter
+	}
+	if delay > retryDelayCap {
+		delay = retryDelayCap
+	}
+	return delay
 }
 
 // sleepWithContext ждёт d или отмену ctx; false — контекст отменён.
@@ -540,7 +587,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		streamedText.Reset()
 		baseDelay := opts.RetryDelay
 		if baseDelay <= 0 {
-			baseDelay = 500 * time.Millisecond
+			baseDelay = defaultRetryBase
 		}
 		maxRetries := opts.MaxRetries
 		if maxRetries < 0 {
@@ -575,10 +622,13 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			retryNum := attempt + 1
 			// retry-событие перед повтором: Attempt — номер повтора (1-based), Message — причина (redacted).
 			emit(AgentEvent{Type: EventRetry, Role: role, Attempt: retryNum, Message: security.Redact(err.Error())})
-			delay := baseDelay
-			for i := 1; i < retryNum && delay < 30*time.Second; i++ {
-				delay *= 2
+			// Пауза из Retry-After (если провайдер прислал заголовок) учитывается в задержке повтора.
+			var retryAfter time.Duration
+			var httpErr *llm.HTTPError
+			if errors.As(err, &httpErr) && httpErr != nil {
+				retryAfter = httpErr.RetryAfter
 			}
+			delay := computeRetryDelay(retryNum, baseDelay, retryAfter, rand.Float64())
 			if !sleepWithContext(ctx, delay) {
 				return nil, 0, ctx.Err()
 			}

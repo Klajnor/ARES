@@ -93,7 +93,10 @@ powershell -File scripts/release.ps1            # следующий тег ре
 (повторяемый), `--image <path>` (повторяемый), `--mode text|json` (`text` по умолчанию, `json` — события в
 JSONL-потоке), `--tools <list>`,
 `--session-dir <dir>`, `--models <list>`; значения флагов принимаются и как `--flag value`, и как
-`--flag=value`. `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>]
+`--flag=value`. `ares run -` (ровно один позиционный `-`, без `--task-file`) читает текст задачи из stdin —
+для пайпов вида `git diff | ares run -`; ввод обрезается по краям, лимит 16 МиБ (`cli.error.stdinTooLarge`,
+ошибки чтения → `cli.error.stdinRead`), пустой/пробельный ввод — `cli.error.taskRequired`.
+`ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>]
 [--provider openai|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` — JSONL RPC-режим
 (`prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/
 `clone`/`fork`/`shutdown`; см. «RPC-режим (`ares rpc`)» ниже). `ares run --model`/`--provider`/`--tools` и
@@ -213,7 +216,7 @@ JSON-строками. Новый `AgentSystem` создаётся на кажд
   текстовом режиме баннер показывает `-` вместо id и заголовка сессии и сводка usage не печатается; в
   `--mode json` строка `session` выходит с пустыми `id`/`title`/`timestamp` и ролью основной роли.
   Несовместим с `--session`, `--continue`, `--fork`, `--name`. Пустой/пробельный текст задачи (включая
-  пустой `--task-file`) — ошибка `cli.error.taskRequired`. `--no-session` не создаёт задачу, поэтому
+  пустой `--task-file` или пустой stdin для `ares run -`) — ошибка `cli.error.taskRequired`. `--no-session` не создаёт задачу, поэтому
   `task_current`/проекты задачи в промпт не попадают.
 - **Ctrl+C / SIGTERM**: `ares run` выполняет ход под `signal.NotifyContext(context.Background(),
   os.Interrupt, syscall.SIGTERM)`; прерывание/завершение отменяет контекст хода, а не убивает процесс

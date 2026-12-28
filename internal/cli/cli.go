@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strconv"
@@ -34,6 +35,37 @@ func helpText() string {
 
 func t(key string, args ...any) string {
 	return i18n.T(i18n.Lang(), key, args...)
+}
+
+// maxStdinTaskBytes — лимит размера задачи из stdin (`ares run -`): защита от случайного
+// многогигабайтного дампа в pipe.
+const maxStdinTaskBytes = 16 << 20
+
+// errStdinTaskTooLarge — ввод в stdin превысил лимит maxStdinTaskBytes.
+var errStdinTaskTooLarge = errors.New("stdin task too large")
+
+// runStdinReader подменяется в тестах `ares run -` (nil → os.Stdin); тесты с подменой
+// не параллельны и сбрасывают переменную в t.Cleanup.
+var runStdinReader io.Reader
+
+// readTaskFromStdin читает задачу из r целиком с лимитом maxBytes (≤0 → maxStdinTaskBytes).
+// Пустой/пробельный ввод возвращает "" и nil (дальше штатная ошибка cli.error.taskRequired);
+// превышение лимита → errStdinTaskTooLarge; ошибка чтения пробрасывается.
+func readTaskFromStdin(r io.Reader, maxBytes int64) (string, error) {
+	if r == nil {
+		return "", nil
+	}
+	if maxBytes <= 0 {
+		maxBytes = maxStdinTaskBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if int64(len(data)) > maxBytes {
+		return "", errStdinTaskTooLarge
+	}
+	return strings.TrimSpace(string(data)), nil
 }
 
 // resolveSettings определяет каталог настроек (обычно ~/.ares), переносит туда старые настройки
@@ -440,6 +472,22 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		nameTitle = fsutil.CutRunes(security.Redact(nameFlag), maxSessionTitleLen)
 	}
 	positionalTask := strings.TrimSpace(strings.Join(taskParts, " "))
+	// `ares run -`: задача читается из stdin (для пайпов вида `git diff | ares run -`).
+	// Только при отсутствии --task-file и ровно одном позиционном аргументе "-".
+	if taskFileFlag == "" && len(taskParts) == 1 && taskParts[0] == "-" {
+		stdin := runStdinReader
+		if stdin == nil {
+			stdin = os.Stdin
+		}
+		stdinTask, err := readTaskFromStdin(stdin, maxStdinTaskBytes)
+		if err != nil {
+			if errors.Is(err, errStdinTaskTooLarge) {
+				return fail(t("cli.error.stdinTooLarge", maxStdinTaskBytes>>20))
+			}
+			return fail(t("cli.error.stdinRead", security.Redact(err.Error())))
+		}
+		positionalTask = stdinTask
+	}
 	if positionalTask == "" && taskFileFlag == "" {
 		return fail(t("cli.error.taskRequired"))
 	}

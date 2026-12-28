@@ -92,12 +92,15 @@ func (s *rpcServer) state() rpcState {
 	sessionID := s.sessionID
 	streaming := s.streaming
 	s.mu.Unlock()
-	primaryRole := s.rt.Roles.PrimaryRole()
+	// Один согласованный снимок настроек Runtime на весь ответ state (Roles/Config/Workspace/Primary):
+	// не пересекается с параллельным self_config apply/PersistSettings (Runtime.settingsMu).
+	rs := s.rt.SnapshotSettings()
+	primaryRole := rs.Roles.PrimaryRole()
 	title := ""
 	if sessionID != "" {
 		if sess, err := s.rt.Storage.GetSession(sessionID); err == nil && sess != nil {
 			title = sess.Title
-			if rc := s.rt.Roles.Role(sess.Role); rc != nil && s.rt.Roles.IsPrimaryRole(sess.Role) {
+			if rc := rs.Roles.Role(sess.Role); rc != nil && rs.Roles.IsPrimaryRole(sess.Role) {
 				primaryRole = rc
 			}
 		}
@@ -111,7 +114,7 @@ func (s *rpcServer) state() rpcState {
 		Model:           primaryRole.Model,
 		Provider:        primaryRole.Provider,
 		ReasoningEffort: primaryRole.ReasoningEffort,
-		Workspace:       s.rt.Workspace,
+		Workspace:       rs.Workspace,
 		IsStreaming:     streaming,
 	}
 }
@@ -190,8 +193,9 @@ func (s *rpcServer) handleSetModel(req rpcRequest) {
 	}
 	// Эффективная конфигурация primary-роли: Config.BaseURL всегда дефолтится в deepseek,
 	// а роль резолвит дефолт провайдера (anthropic) или role-level base URL из env/roles.json.
-	provider, baseURL := s.rt.Config.Provider, s.rt.Config.BaseURL
-	if pc := s.rt.Roles.PrimaryRole(); pc != nil {
+	rs := s.rt.SnapshotSettings()
+	provider, baseURL := rs.Config.Provider, rs.Config.BaseURL
+	if pc := rs.Roles.PrimaryRole(); pc != nil {
 		provider, baseURL = pc.Provider, pc.BaseURL
 	}
 	sessionEntry := false
@@ -387,7 +391,7 @@ func (s *rpcServer) handleFork(req rpcRequest) {
 func (s *rpcServer) sessionTitle(raw string) string {
 	title := strings.TrimSpace(raw)
 	if title == "" {
-		if i18n.Normalize(s.rt.Config.Lang) == i18n.LangRU {
+		if i18n.Normalize(s.rt.SnapshotSettings().Config.Lang) == i18n.LangRU {
 			title = "Новая сессия"
 		} else {
 			title = "New session"
@@ -404,12 +408,13 @@ func (s *rpcServer) sessionTitle(raw string) string {
 const maxSessionTitleLen = 200
 
 func (s *rpcServer) handleNewSession(req rpcRequest) {
-	sess, err := s.rt.Storage.CreateSession(s.sessionTitle(req.Title), s.rt.Primary, "")
+	rs := s.rt.SnapshotSettings()
+	sess, err := s.rt.Storage.CreateSession(s.sessionTitle(req.Title), rs.Primary, "")
 	if err != nil {
 		s.respond(req, false, nil, security.Redact(err.Error()))
 		return
 	}
-	if ws := strings.TrimSpace(s.rt.Workspace); ws != "" {
+	if ws := strings.TrimSpace(rs.Workspace); ws != "" {
 		if updated, wsErr := s.rt.Storage.SetSessionWorkspaces(sess.ID, []string{ws}); wsErr == nil && updated != nil {
 			sess = *updated
 		}
@@ -489,7 +494,7 @@ func (s *rpcServer) handlePrompt(req rpcRequest) {
 			s.mu.Unlock()
 			runRole := agent.RoleName(prep.Session.Role)
 			if runRole == "" {
-				runRole = agent.RoleName(s.rt.Primary)
+				runRole = agent.RoleName(s.rt.SnapshotSettings().Primary)
 			}
 			outcome, runErr := system.Run(ctx, runRole, prep.Input, agent.RunOptions{SessionID: prep.Session.ID})
 			if runErr != nil {
@@ -708,12 +713,13 @@ func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, std
 		if sess == nil {
 			return fail(t("cli.error.sessionNotFound", sessionID))
 		}
-		if !rt.Roles.IsPrimaryRole(sess.Role) {
-			return fail(t("cli.error.sessionRole", sess.ID, sess.Role, rt.Primary))
+		rs := rt.SnapshotSettings()
+		if rs.Roles == nil || !rs.Roles.IsPrimaryRole(sess.Role) {
+			return fail(t("cli.error.sessionRole", sess.ID, sess.Role, rs.Primary))
 		}
 		// --model/--provider и --tools должны действовать на роль сессии, а не только rt.Primary.
 		if modelFlag != "" || providerFlag != "" {
-			if err := applyPrimaryOverrides(rt, sess.Role, rt.Roles.Role(sess.Role), modelFlag, providerFlag); err != nil {
+			if err := applyPrimaryOverrides(rt, sess.Role, rs.Roles.Role(sess.Role), modelFlag, providerFlag); err != nil {
 				return fail(security.Redact(err.Error()))
 			}
 		}

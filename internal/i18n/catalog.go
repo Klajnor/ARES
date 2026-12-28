@@ -38,6 +38,7 @@ Usage:
              [--task-file <path>] [--project <name>]... [--mode text|json]
              [--image <path>]... [--session-dir <dir>] [--tools <list>] [--models <list>]
                                          headless run (role orchestration); --task-file reads the task text,
+                                         "ares run -" reads the task from stdin (for pipes, up to 16 MiB),
                                          --project attaches registered projects (repeatable);
                                          --image attaches an image (png/jpeg/gif/webp, up to 4; repeatable),
                                          --continue continues the most recent session of the primary role,
@@ -136,6 +137,8 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"cli.error.unknownCommand":           "Unknown command: %s",
 		"cli.error.unknownArg":               "Unknown argument %q (usage: %s)",
 		"cli.error.taskRequired":             `no task given. Example: ares run "Check project status"`,
+		"cli.error.stdinRead":                "cannot read the task from stdin: %s",
+		"cli.error.stdinTooLarge":            "task from stdin is too large (max %d MiB)",
 		"cli.error.sessionMissing":           "the session id is required after --session",
 		"cli.error.flagValue":                "a value is required after %s",
 		"cli.error.theme":                    "unknown theme %q (dark|light|mono)",
@@ -1193,7 +1196,8 @@ Examples:
              [--task-file <path>] [--project <name>]... [--mode text|json]
              [--image <path>]... [--session-dir <dir>] [--tools <list>] [--models <list>]
                                          автономный headless-прогон (оркестрация по ролям); --task-file читает
-                                         текст задачи из файла, --project привязывает проекты (можно повторять);
+                                         текст задачи из файла, "ares run -" читает задачу из stdin (для пайпов, до 16 МиБ),
+                                         --project привязывает проекты (можно повторять);
                                          --image прикрепляет изображение (png/jpeg/gif/webp, до 4; можно повторять),
                                          --continue продолжает последнюю сессию основной роли,
                                          --fork <id> клонирует сессию и работает в клоне,
@@ -1292,6 +1296,8 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 		"cli.error.unknownCommand":           "Неизвестная команда: %s",
 		"cli.error.unknownArg":               "Неизвестный аргумент %q (использование: %s)",
 		"cli.error.taskRequired":             `не указана задача. Пример: ares run "Проверь статус проекта"`,
+		"cli.error.stdinRead":                "не удалось прочитать задачу из stdin: %s",
+		"cli.error.stdinTooLarge":            "задача из stdin слишком большая (максимум %d МиБ)",
 		"cli.error.sessionMissing":           "после --session нужен id сессии",
 		"cli.error.flagValue":                "после %s нужно значение",
 		"cli.error.theme":                    "неизвестная тема %q (dark|light|mono)",

@@ -40,13 +40,35 @@ func estimateTextTokens(s string) int {
 	return (utf8.RuneCountInString(s) + 3) / 4
 }
 
-// estimateMessageTokens — оценка токенов сообщения (4 на служебные поля + текст/вызовы/результаты).
+// estimateMessageTokens — оценка токенов сообщения (4 на служебные поля + текст/вызовы/результаты
+// + RawContent: thinking/контент-блоки Anthropic реально уходят в следующий запрос API; Content
+// сериализуется отдельно и в RawContent не дублируется).
 func estimateMessageTokens(m llm.Message) int {
-	total := 4 + estimateTextTokens(m.Content) + estimateTextTokens(m.Name)
+	total := 4 + estimateTextTokens(m.Content) + estimateTextTokens(m.Name) + estimateTextTokens(string(m.RawContent))
 	for _, call := range m.ToolCalls {
 		total += estimateTextTokens(call.Function.Name) + estimateTextTokens(call.Function.Arguments)
 	}
 	return total
+}
+
+// estimateToolDefsTokens — оценка токенов JSON-схем инструментов, отправляемых модели
+// (name + description + parameters + 8 на обёртку type:function).
+func estimateToolDefsTokens(defs []llm.ToolDefinition) int {
+	total := 0
+	for _, d := range defs {
+		total += 8 + estimateTextTokens(d.Function.Name) + estimateTextTokens(d.Function.Description) + estimateTextTokens(string(d.Function.Parameters))
+	}
+	return total
+}
+
+// autoCompactThreshold — порог автокомпакции: window - CompactReserve (при неположительном —
+// половина окна). Единая формула для maybeAutoCompact и межшаговой компакции в RunAgent-хуке.
+func autoCompactThreshold(window, compactReserve int) int {
+	threshold := window - compactReserve
+	if threshold <= 0 {
+		threshold = window / 2
+	}
+	return threshold
 }
 
 // estimateHistoryTokens — суммарная оценка токенов истории.
@@ -216,6 +238,28 @@ func (s *AgentSystem) CompactSession(ctx context.Context, sessionID string, inst
 	if cutIdx < 0 {
 		return nil, errors.New("нечего сжимать: история слишком короткая")
 	}
+	// Целостность first_kept_id: сохранённая история не должна начинаться с role:"tool" без
+	// предшествующего assistant с tool_calls (иначе OpenAI/Anthropic 400 или sanitizeHistory
+	// выкинет результат). Сдвигаем границу назад до начала tool-батча (пропуская не-message
+	// branch-ноды), а если упёрлись в walkStart на битом хвосте — вперёд до первой message-
+	// записи с Role != "tool", чтобы весь батч остался целым по одну сторону границы.
+	if branch[cutIdx].Kind == "message" && branch[cutIdx].Message.Role == "tool" {
+		for cutIdx > walkStart {
+			k := branch[cutIdx]
+			if k.Kind == "message" && k.Message.Role != "tool" {
+				break
+			}
+			cutIdx--
+		}
+		if branch[cutIdx].Kind != "message" || branch[cutIdx].Message.Role == "tool" {
+			for cutIdx < len(branch) && (branch[cutIdx].Kind != "message" || branch[cutIdx].Message.Role == "tool") {
+				cutIdx++
+			}
+			if cutIdx >= len(branch) {
+				return nil, errors.New("нечего сжимать: история слишком короткая")
+			}
+		}
+	}
 	olderEntries := make([]storage.Entry, 0, cutIdx)
 	olderMessages := 0
 	for i := start; i < cutIdx; i++ {
@@ -310,23 +354,27 @@ func (s *AgentSystem) CompactSession(ctx context.Context, sessionID string, inst
 	}, nil
 }
 
-// maybeAutoCompact сжимает историю перед запуском агента, если system prompt + история
-// превышают window - CompactReserve (window — эффективное окно: окно модели у провайдера
-// главнее явного ARES_CONTEXT_WINDOW, иначе окно из справочника моделей (пресеты + models.json);
-// <=0 → Config.ContextWindow). Ошибки сжатия игнорируются (best effort); возвращается только
-// ошибка перечитывания истории после успешного сжатия.
-func (s *AgentSystem) maybeAutoCompact(ctx context.Context, sessionID, systemPrompt string, history []llm.Message, window int) ([]llm.Message, error) {
+// maybeAutoCompact сжимает историю перед запуском агента (и между шагами хода), если
+// system prompt + история + extraTokens (например, схемы инструментов) превышают
+// window - CompactReserve (window — эффективное окно: окно модели у провайдера главнее
+// явного ARES_CONTEXT_WINDOW, иначе окно из справочника моделей (пресеты + models.json);
+// <=0 → Config.ContextWindow). Ошибки сжатия игнорируются (best effort); возвращается
+// только ошибка перечитывания истории после успешного сжатия.
+func (s *AgentSystem) maybeAutoCompact(ctx context.Context, sessionID, systemPrompt string, history []llm.Message, window int, extraTokens ...int) ([]llm.Message, error) {
 	if window <= 0 {
 		window = s.Config.ContextWindow
 	}
 	if window <= 0 {
 		return history, nil
 	}
-	threshold := window - s.Config.CompactReserve
-	if threshold <= 0 {
-		threshold = window / 2
+	extra := 0
+	for _, e := range extraTokens {
+		if e > 0 {
+			extra += e
+		}
 	}
-	if estimateTextTokens(systemPrompt)+estimateHistoryTokens(history) <= threshold {
+	threshold := autoCompactThreshold(window, s.Config.CompactReserve)
+	if estimateTextTokens(systemPrompt)+estimateHistoryTokens(history)+extra <= threshold {
 		return history, nil
 	}
 	nonSummary := 0

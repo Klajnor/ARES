@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -259,35 +260,57 @@ func (c *Client) requestError(ctx, reqCtx context.Context, url string, err error
 	return fmt.Errorf("LLM: не удалось выполнить запрос%s: %s", suffix, security.MaskURLs(err.Error()))
 }
 
-// postJSONWithURL отправляет JSON-запрос и возвращает HTTP-статус, тело и фактический
-// конечный URL (после редиректов); сетевые ошибки/таймаут — понятные ошибки по-русски.
-func (c *Client) postJSONWithURL(ctx context.Context, url string, headers map[string]string, payload []byte) (int, []byte, string, error) {
-	resp, reqCtx, cancel, err := c.doPost(ctx, url, headers, payload)
-	if err != nil {
-		return 0, nil, url, err
-	}
-	defer cancel()
-	defer resp.Body.Close()
-	finalURL := requestURL(resp, url)
-
-	// Таймаут действует и на чтение тела, а не только на заголовки.
-	text, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0, nil, finalURL, c.requestError(ctx, reqCtx, finalURL, err, c.timeout(), true)
-	}
-	return resp.StatusCode, text, finalURL, nil
+// HTTPError — ошибка не-2xx ответа LLM API (текст совпадает с прежним форматом apiError).
+// Указатель *HTTPError можно достать через errors.As и учесть RetryAfter в ретраях агента.
+type HTTPError struct {
+	StatusCode int
+	// RetryAfter — пауза из заголовка Retry-After (0, если не задан/невалиден; кап 120 с).
+	RetryAfter time.Duration
+	msg        string
 }
 
-// postJSON отправляет JSON-запрос с таймаутом на весь запрос (включая чтение тела).
-// Возвращает HTTP-статус, текст статуса и тело; сетевые ошибки/таймаут — понятные ошибки по-русски.
-func (c *Client) postJSON(ctx context.Context, url string, headers map[string]string, payload []byte) (int, []byte, error) {
-	status, text, _, err := c.postJSONWithURL(ctx, url, headers, payload)
-	return status, text, err
+func (e *HTTPError) Error() string { return e.msg }
+
+// NewHTTPError создаёт HTTPError с заданным текстом (для тестов и повторного использования).
+func NewHTTPError(status int, msg string, retryAfter time.Duration) *HTTPError {
+	return &HTTPError{StatusCode: status, RetryAfter: retryAfter, msg: msg}
 }
 
-// apiError формирует ошибку не-2xx HTTP-ответа: статус, текст провайдера, фактический URL
-// запроса (с маскированием секретов) и подсказка по ключу для 401/403.
-func apiError(provider string, status int, text []byte, url string) error {
+// maxRetryAfter — верхний кап паузы Retry-After (и итоговой задержки ретрая).
+const maxRetryAfter = 120 * time.Second
+
+// retryAfterDuration парсит заголовок Retry-After: секунды (целое > 0) или HTTP-дату.
+// Всё невалидное/неположительное → 0; сверху ограничено maxRetryAfter (120 с);
+// переполнение int64 при разборе огромного числа безопасно даёт 0.
+func retryAfterDuration(h string, now time.Time) time.Duration {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return 0
+	}
+	if sec, err := strconv.ParseInt(h, 10, 64); err == nil {
+		if sec <= 0 {
+			return 0
+		}
+		if sec > int64(maxRetryAfter/time.Second) {
+			return maxRetryAfter
+		}
+		return time.Duration(sec) * time.Second
+	}
+	if t, err := http.ParseTime(h); err == nil {
+		d := t.Sub(now)
+		if d <= 0 {
+			return 0
+		}
+		if d > maxRetryAfter {
+			return maxRetryAfter
+		}
+		return d
+	}
+	return 0
+}
+
+// newHTTPError формирует *HTTPError не-2xx ответа тем же текстом, что прежний apiError.
+func newHTTPError(provider string, status int, text []byte, url, retryAfterHdr string) *HTTPError {
 	detail := security.MaskURLs(security.Redact(extractErrorMessage(string(text))))
 	if detail == "" {
 		detail = "пустой ответ"
@@ -300,7 +323,40 @@ func apiError(provider string, status int, text []byte, url string) error {
 			msg += " (проверьте ключ AI_API_KEY; для локальных endpoint'ов без ключа оставьте ключ пустым)"
 		}
 	}
-	return errors.New(msg)
+	return &HTTPError{StatusCode: status, RetryAfter: retryAfterDuration(retryAfterHdr, time.Now()), msg: msg}
+}
+
+// postJSONWithURL отправляет JSON-запрос и возвращает HTTP-статус, тело, фактический
+// конечный URL (после редиректов) и заголовок Retry-After; сетевые ошибки/таймаут — понятные ошибки по-русски.
+func (c *Client) postJSONWithURL(ctx context.Context, url string, headers map[string]string, payload []byte) (int, []byte, string, string, error) {
+	resp, reqCtx, cancel, err := c.doPost(ctx, url, headers, payload)
+	if err != nil {
+		return 0, nil, url, "", err
+	}
+	defer cancel()
+	defer resp.Body.Close()
+	finalURL := requestURL(resp, url)
+	retryAfterHdr := resp.Header.Get("Retry-After")
+
+	// Таймаут действует и на чтение тела, а не только на заголовки.
+	text, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, nil, finalURL, "", c.requestError(ctx, reqCtx, finalURL, err, c.timeout(), true)
+	}
+	return resp.StatusCode, text, finalURL, retryAfterHdr, nil
+}
+
+// postJSON отправляет JSON-запрос с таймаутом на весь запрос (включая чтение тела).
+// Возвращает HTTP-статус, текст статуса и тело; сетевые ошибки/таймаут — понятные ошибки по-русски.
+func (c *Client) postJSON(ctx context.Context, url string, headers map[string]string, payload []byte) (int, []byte, error) {
+	status, text, _, _, err := c.postJSONWithURL(ctx, url, headers, payload)
+	return status, text, err
+}
+
+// apiError формирует ошибку не-2xx HTTP-ответа: статус, текст провайдера, фактический URL
+// запроса (с маскированием секретов), подсказка по ключу для 401/403 и Retry-After.
+func apiError(provider string, status int, text []byte, url, retryAfterHdr string) error {
+	return newHTTPError(provider, status, text, url, retryAfterHdr)
 }
 
 // Chat отправляет сообщения в LLM и возвращает ответ (с нормализованными tool_calls).
@@ -595,12 +651,12 @@ func (c *Client) chatOpenAI(ctx context.Context, messages []Message, opts ChatOp
 	if err != nil {
 		return nil, err
 	}
-	status, text, finalURL, err := c.postJSONWithURL(ctx, Endpoint(c.BaseURL), c.openAIHeaders(), payload)
+	status, text, finalURL, retryAfter, err := c.postJSONWithURL(ctx, Endpoint(c.BaseURL), c.openAIHeaders(), payload)
 	if err != nil {
 		return nil, err
 	}
 	if status < 200 || status >= 300 {
-		return nil, apiError("openai", status, text, finalURL)
+		return nil, apiError("openai", status, text, finalURL, retryAfter)
 	}
 	resp, err := parseOpenAIResponse(text)
 	if err != nil {
@@ -666,7 +722,7 @@ func (c *Client) chatOpenAIStream(ctx context.Context, messages []Message, opts 
 		if readErr != nil {
 			return nil, c.requestError(ctx, reqCtx, finalURL, readErr, c.timeout(), true)
 		}
-		return nil, apiError("openai", resp.StatusCode, text, finalURL)
+		return nil, apiError("openai", resp.StatusCode, text, finalURL, resp.Header.Get("Retry-After"))
 	}
 
 	var (
@@ -1275,12 +1331,12 @@ func (c *Client) chatAnthropic(ctx context.Context, messages []Message, opts Cha
 	if err != nil {
 		return nil, err
 	}
-	status, text, finalURL, err := c.postJSONWithURL(ctx, AnthropicEndpoint(c.BaseURL), c.anthropicHeaders(), payload)
+	status, text, finalURL, retryAfter, err := c.postJSONWithURL(ctx, AnthropicEndpoint(c.BaseURL), c.anthropicHeaders(), payload)
 	if err != nil {
 		return nil, err
 	}
 	if status < 200 || status >= 300 {
-		return nil, apiError("anthropic", status, text, finalURL)
+		return nil, apiError("anthropic", status, text, finalURL, retryAfter)
 	}
 	resp, err := parseAnthropicResponse(text)
 	if err != nil {
@@ -1372,7 +1428,7 @@ func (c *Client) chatAnthropicStream(ctx context.Context, messages []Message, op
 		if readErr != nil {
 			return nil, c.requestError(ctx, reqCtx, finalURL, readErr, c.timeout(), true)
 		}
-		return nil, apiError("anthropic", resp.StatusCode, text, finalURL)
+		return nil, apiError("anthropic", resp.StatusCode, text, finalURL, resp.Header.Get("Retry-After"))
 	}
 
 	var (

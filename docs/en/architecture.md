@@ -25,7 +25,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   Web UI: `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...` (default `http://127.0.0.1:5887`).
   Diagnostics: `ares doctor [--json]`; rebuild prep: `ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]`
   (Go SDK into `~/.ares/go`, version from `go.mod`) and `ares setup-src [--dir <dir>]` (ARES sources into `~/.ares/src`).
-  Run: `go run ./cmd/ares run "<task>" [--session <id> | --continue | --fork <session-id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--image <path>]... [--mode text|json]` (value flags accept `--flag value` and `--flag=value`; `--continue` continues the most recently updated primary-capable session (`IsPrimaryRole`) and errors when none exists; `--fork <session-id>` clones a primary-capable session via `CloneSession` (the clone keeps the source's role) and runs in the clone with a new task, unknown/subagent-only role → error; `--name <title>` sets the title of a new session/clone and its task (trim, `security.Redact`, 200 runes); `--no-session` runs ephemerally via `RunOptions.Ephemeral` (no session/task/messages/usage written; text banner shows `-` for id/title and no usage summary; JSON emits a `session` header with empty id/title/timestamp); conflicts: `--continue`/`--fork`/`--name` vs `--session`, `--fork` and `--name` vs `--continue`, `--no-session` vs `--session`/`--continue`/`--fork`/`--name`, `--name` + `--fork` allowed; `--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
+  Run: `go run ./cmd/ares run "<task>" [--session <id> | --continue | --fork <session-id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--image <path>]... [--mode text|json]` (value flags accept `--flag value` and `--flag=value`; exactly one positional `-` and no `--task-file` → `ares run -` reads the task from stdin via `readTaskFromStdin`, trimmed, max 16 MiB (`cli.error.stdinTooLarge` / `cli.error.stdinRead`), empty stdin → `cli.error.taskRequired`; `--continue` continues the most recently updated primary-capable session (`IsPrimaryRole`) and errors when none exists; `--fork <session-id>` clones a primary-capable session via `CloneSession` (the clone keeps the source's role) and runs in the clone with a new task, unknown/subagent-only role → error; `--name <title>` sets the title of a new session/clone and its task (trim, `security.Redact`, 200 runes); `--no-session` runs ephemerally via `RunOptions.Ephemeral` (no session/task/messages/usage written; text banner shows `-` for id/title and no usage summary; JSON emits a `session` header with empty id/title/timestamp); conflicts: `--continue`/`--fork`/`--name` vs `--session`, `--fork` and `--name` vs `--continue`, `--no-session` vs `--session`/`--continue`/`--fork`/`--name`, `--name` + `--fork` allowed; `--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
   RPC: `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]` — long-lived JSONL on stdin/stdout: requests `{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}` with `type` = `prompt` | `abort` | `get_state` | `new_session` | `set_model` | `set_thinking_level` | `compact` | `get_messages` | `clone` | `fork` | `shutdown`; replies `{id?, type:"response", command, success, data?, error?}` plus agent events as separate JSON lines; a new `AgentSystem` is built for every `prompt` (so `set_model`/`set_thinking_level` apply from the next turn); `get_state` data includes `reasoning_effort`; while a prompt turn streams, `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` and `get_state`/`get_messages` are allowed; `shutdown` ends the process.
   Projects: `ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects remove <name>` (`list`/`show` mark archived projects `(archived)` via `projects.archivedTag`; `remove` refuses a project used by any session or task with `storage.project.inUse`; project JSON keeps `archived`).
   Sessions CLI (`internal/cli/sessions.go`): `ares sessions attach <id>` takes repeatable `--project <name>`... (additive: existing session project links are kept, new names appended, duplicates ignored; all names validated atomically before any change — unknown → `projects.notFound`, archived unless already linked → `storage.project.archived`) and repeatable `--workspace-name <name>`... (additive; unknown → `storage.workspace.notFound`, archived unless already linked → `storage.workspace.archived`), alongside `--workspace`/`--favorite` (attaches a favorite directory as a raw session workspace, detached with `detach --workspace`)/`--task-source`/`--task-ref`/`--task-title`/`--task-desc`; `detach` accepts only `--workspace`/`--project`/`--task` (without names it detaches all project links / the task link); `list --json`/`show --json` session views carry `projects` and `workspace_names` next to the legacy `project` mirror, `workspaces`, `effective_projects`/`effective_workspaces`; text output prints joined projects and a `workspace names:` line in `show`.
@@ -1780,13 +1780,20 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (0 = no retries; negative treated as 0), `RetryDelay` (base, default 500 ms when <= 0) and `RecoverOverflow`;
   `callLLM` retries a failed call only while no non-empty streaming text delta was emitted (`emitted`), ctx is
   not canceled, the error matches `isTransientLLMError` and `attempt < MaxRetries`; `isTransientLLMError` is a
-  text heuristic (lowercased error contains `http 429`, `http 5`, `rate limit`, `too many requests`,
-  `overloaded`, `temporarily`, `timeout`, `таймаут`, `connection reset`, `connection refused`, `unexpected eof`,
-  `no such host`, or ends with `eof`; errors containing `context canceled`/`context deadline exceeded` are not
+  text heuristic (lowercased error contains `http 429`, `http 5`, `rate limit`, `rate_limit_error`,
+  `too many requests`, `overloaded`, `overloaded_error`, `temporarily`, `timeout`, `таймаут`, `i/o timeout`,
+  `tls handshake timeout`, `connection reset`, `connection refused`, `econnreset`, `socket hang up`,
+  `unexpected eof`, `no such host`, `bad gateway`, `service unavailable`, `service_unavailable`,
+  `internal server error`, `upstream error`, `upstream connect`, or ends with `eof`; errors containing
+  `context canceled`/`context deadline exceeded` are not
   transient — the llm client's per-request timeout text contains `таймаут`, so it is retried); before each
   retry emits `EventRetry` (`"retry"`, `AgentEvent.Attempt` = retry number 1-based, `Message` = redacted error)
-  and waits `RetryDelay*2^(retry-1)` via `sleepWithContext` (doubling stops once the delay is >= 30 s, so a
-  doubling step can overshoot, e.g. 16 s → 32 s; ctx cancel ends the wait and returns `ctx.Err()`); retries
+  and waits `computeRetryDelay(attempt, RetryDelay, RetryAfter, rand.Float64())` via `sleepWithContext`:
+  `RetryDelay*2^(attempt-1)` (base default 500 ms when <= 0; doubling stops once the delay is >= 30 s, so a
+  doubling step can overshoot, e.g. 16 s → 32 s) plus 0..20% jitter; a `*llm.HTTPError` `RetryAfter`
+  (from the `Retry-After` header: delta seconds or HTTP date, capped at 120 s; parsed in `llm.client.go`
+  `retryAfterDuration`) wins over a smaller backoff and is used without extra jitter; the total retry delay is
+  capped at 120 s; ctx cancel ends the wait and returns `ctx.Err()`); retries
   happen inside one step (do not grow `Steps`); failed attempts skip `OnUsage` (usage is recorded only after a
   successful call); one-time recovery per run (`recoveryUsed`, shared by both paths): if the call error (ctx not
   canceled) matches `isContextOverflowError` (text heuristic: `context length`, `context window`,
@@ -1943,9 +1950,21 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `effectiveRoleConfig`; RU/EN prompt, `instructions` supported, old context truncated; `compaction` entries as
   `[summary] …`, `branch_summary` entries as `[branch summary] …`), records usage best-effort,
   appends a compaction entry via `Storage.AddCompaction`; `maybeAutoCompact(ctx, sessionID, systemPrompt,
-  history, window)` triggers when estimated system prompt + history exceed `window - CompactReserve`
+  history, window, extraTokens...)` triggers when estimated system prompt + history + `extraTokens`
+  (tool JSON schemas via `estimateToolDefsTokens`) exceed `window - CompactReserve`
   (window ≤ 0 → `Config.ContextWindow`) and at least two non-summary messages exist,
-  compaction errors are ignored; `CompactionResult`),
+  compaction errors are ignored; token estimate includes `Message.RawContent` (Anthropic thinking);
+  `cutIdx` is aligned back to the assistant `tool_calls` message when it lands on `role:"tool"` (so
+  `first_kept_id` never keeps an orphan tool result; if the walk hits its start, it aligns forward to the
+  first non-tool message or errors `нечего сжимать`); mid-turn compaction is driven by `AgentSystem.Run`'s
+  `PrepareRequest` (`system.go`): for stored sessions (`!Ephemeral`, non-empty `session.ID`, non-nil
+  `Storage`) before each LLM request from the second one of the turn (`prepRequests > 1`) it measures the
+  request messages including the system prompt plus `toolsTokens` (`measure`), fires while above the
+  threshold and either first time or when the estimate grew again past `lastCompactTokens` (the `measure`
+  of the `[system] + sanitizeHistory(newHist)` list returned after the previous compaction; anti-loop; at
+  most 3 mid-turn compactions per run, errors ignored) and rebuilds that list; `midTurnCompacts` increments
+  only when history actually changed;
+  `CompactionResult`),
   `branch.go` (`SwitchBranch(ctx, sessionID, targetEntryID, summarizeOld)`: validates session/entry, errors
   localized via `i18n.T` (`ARES_LANG`: `agent.notReady`, `agent.branch.*`), returns nil on the same-leaf
   no-op; the old branch comes from `GetBranchEntries`, so legacy sessions with an empty `leaf_id` take the

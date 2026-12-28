@@ -69,7 +69,13 @@ func truncateGrepLine(line string, max int) string {
 }
 
 // grepScanFile сканирует один файл построчно: NUL-бинарники и большие файлы пропускаются.
-func grepScanFile(filePath, rel string, re *regexp.Regexp, matches *[]string, maxResults int) error {
+// Отмена ctx проверяется до открытия, каждые 64 строки и при попытке добавить совпадение сверх лимита.
+// errSearchLimit возвращается только при РЕАЛЬНОМ превышении maxResults (есть (maxResults+1)-е совпадение),
+// поэтому ровно maxResults совпадений не дают ложной пометки об усечении.
+func grepScanFile(ctx context.Context, filePath, rel string, re *regexp.Regexp, matches *[]string, maxResults int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	info, err := os.Stat(filePath)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxSearchFileBytes {
 		return nil
@@ -93,13 +99,18 @@ func grepScanFile(filePath, rel string, re *regexp.Regexp, matches *[]string, ma
 			break
 		}
 		lineNo++
+		if lineNo&63 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		line := strings.TrimSuffix(raw, "\n")
 		line = strings.TrimSuffix(line, "\r")
 		if re.MatchString(line) {
-			*matches = append(*matches, fmt.Sprintf("%s:%d: %s", rel, lineNo, truncateGrepLine(line, maxGrepLineRunes)))
 			if len(*matches) >= maxResults {
 				return errSearchLimit
 			}
+			*matches = append(*matches, fmt.Sprintf("%s:%d: %s", rel, lineNo, truncateGrepLine(line, maxGrepLineRunes)))
 		}
 		if rerr == io.EOF {
 			break
@@ -146,10 +157,13 @@ func GrepTool() tools.Tool {
 		Name:        "grep",
 		Description: `Поиск по файлам без shell/rg: Go-регулярное выражение (RE2, синтаксис regexp) построчно. Формат результата: "путь:номер_строки: текст" (путь относительно базы поиска; строки длиннее 300 символов обрезаются). Обход пропускает каталоги .git и node_modules, бинарные файлы (NUL) и файлы больше 8 МиБ. path — файл или каталог (по умолчанию "."); glob — фильтр имён ("*.go") или путей с "/" ("internal/**/*.go"); 0 совпадений — не ошибка. Используйте вместо findstr/Select-String через shell_exec.`,
 		Parameters:  []byte(`{"type":"object","properties":{"pattern":{"type":"string","description":"Go regexp (RE2) для поиска в строках файлов"},"path":{"type":"string","description":"Файл или каталог для поиска (относительно workspace или корня ARES; по умолчанию \".\")"},"glob":{"type":"string","description":"Фильтр файлов: \"*.go\" (имя файла) или \"dir/*.go\" / \"**/*.go\" (путь с /)"},"max_results":{"type":"integer","description":"Максимум совпадений (по умолчанию 100, от 1 до 500)"},"case_insensitive":{"type":"boolean","description":"Игнорировать регистр"}},"required":["pattern"]}`),
-		Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			pattern, ok := tools.StringArg(args, "pattern")
 			if !ok || pattern == "" {
 				return "", errors.New("grep: требуется pattern (Go regexp)")
+			}
+			if err := ctx.Err(); err != nil {
+				return "", err
 			}
 			caseInsensitive := false
 			if v, ok := args["case_insensitive"].(bool); ok {
@@ -191,9 +205,12 @@ func GrepTool() tools.Tool {
 			matches := make([]string, 0, maxResults)
 			var walkErr error
 			if !info.IsDir() {
-				walkErr = grepScanFile(resolved.Abs, filepath.Base(resolved.Abs), re, &matches, maxResults)
+				walkErr = grepScanFile(ctx, resolved.Abs, filepath.Base(resolved.Abs), re, &matches, maxResults)
 			} else {
 				walkErr = filepath.WalkDir(resolved.Abs, func(p string, d fs.DirEntry, werr error) error {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
 					if werr != nil {
 						return nil
 					}
@@ -214,8 +231,11 @@ func GrepTool() tools.Tool {
 					if globNorm != "" && !grepMatchGlob(globNorm, slashRel, d.Name()) {
 						return nil
 					}
-					return grepScanFile(p, slashRel, re, &matches, maxResults)
+					return grepScanFile(ctx, p, slashRel, re, &matches, maxResults)
 				})
+			}
+			if ctx.Err() != nil {
+				return "", ctx.Err()
 			}
 			limitReached := errors.Is(walkErr, errSearchLimit)
 			if walkErr != nil && !limitReached {
@@ -295,10 +315,13 @@ func GlobTool() tools.Tool {
 		Name:        "glob",
 		Description: `Поиск путей файлов по glob-шаблону (не каталогов): "*.go" — имя файла на любой глубине; "internal/**/*.go" — с "/" и "**" (0 или более сегментов). Обход пропускает .git и node_modules; порядок лексический; 0 файлов — не ошибка. Используйте вместо поиска файлов через shell_exec.`,
 		Parameters:  []byte(`{"type":"object","properties":{"pattern":{"type":"string","description":"Glob-шаблон, например \"*.go\", \"internal/**/*.go\", \"**/*_test.go\""},"path":{"type":"string","description":"Базовый каталог поиска (относительно workspace или корня ARES; по умолчанию \".\")"},"max_results":{"type":"integer","description":"Максимум файлов (по умолчанию 200, от 1 до 1000)"}},"required":["pattern"]}`),
-		Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			pattern, ok := tools.StringArg(args, "pattern")
 			if !ok || strings.TrimSpace(pattern) == "" {
 				return "", errors.New("glob: требуется pattern")
+			}
+			if err := ctx.Err(); err != nil {
+				return "", err
 			}
 			pattern = strings.TrimSpace(pattern)
 			if err := validGlobSyntax(pattern); err != nil {
@@ -328,6 +351,9 @@ func GlobTool() tools.Tool {
 			}
 			matches := make([]string, 0, maxResults)
 			walkErr := filepath.WalkDir(resolved.Abs, func(p string, d fs.DirEntry, werr error) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				if werr != nil {
 					return nil
 				}
@@ -348,12 +374,20 @@ func GlobTool() tools.Tool {
 				if !matchGlob(pattern, slashRel) {
 					return nil
 				}
-				matches = append(matches, slashRel)
+				// errSearchLimit — только если есть (maxResults+1)-й файл (реальное превышение),
+				// а не сразу после добавления ровно maxResults-го.
 				if len(matches) >= maxResults {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
 					return errSearchLimit
 				}
+				matches = append(matches, slashRel)
 				return nil
 			})
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
 			limitReached := errors.Is(walkErr, errSearchLimit)
 			if walkErr != nil && !limitReached {
 				return "", walkErr

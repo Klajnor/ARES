@@ -36,13 +36,14 @@ func (a *fsApp) effectiveRoleConfigForSession() (roles.RoleConfig, string) {
 	return rc, sid
 }
 
-// sessionEffectiveRoleFor — эффективный RoleConfig выбранного агента сессии
-// (session-level override активной ветки). nil-safe.
-func sessionEffectiveRoleFor(rt *app.Runtime, sess *storage.Session) roles.RoleConfig {
-	if rt == nil || rt.Roles == nil {
+// sessionEffectiveRoleForSnapshot — эффективный RoleConfig выбранного агента сессии
+// по уже снятому согласованному снимку настроек Runtime (session-level override
+// активной ветки). nil-safe.
+func sessionEffectiveRoleForSnapshot(rs app.RuntimeSettingsSnapshot, sess *storage.Session, store *storage.Store) roles.RoleConfig {
+	if rs.Roles == nil {
 		return roles.RoleConfig{}
 	}
-	role := rt.Primary
+	role := rs.Primary
 	sid := ""
 	if sess != nil {
 		if strings.TrimSpace(sess.Role) != "" {
@@ -50,7 +51,17 @@ func sessionEffectiveRoleFor(rt *app.Runtime, sess *storage.Session) roles.RoleC
 		}
 		sid = sess.ID
 	}
-	return agent.EffectiveRoleConfig(rt.Roles, rt.Storage, agent.RoleName(role), sid)
+	return agent.EffectiveRoleConfig(rs.Roles, store, agent.RoleName(role), sid)
+}
+
+// sessionEffectiveRoleFor — эффективный RoleConfig выбранного агента сессии
+// (session-level override активной ветки). nil-safe; настройки Runtime читаются
+// согласованным снимком SnapshotSettings (не пересекается с self_config apply/PersistSettings).
+func sessionEffectiveRoleFor(rt *app.Runtime, sess *storage.Session) roles.RoleConfig {
+	if rt == nil {
+		return roles.RoleConfig{}
+	}
+	return sessionEffectiveRoleForSnapshot(rt.SnapshotSettings(), sess, rt.Storage)
 }
 
 // sessionEffectiveModelFor — идентификатор провайдера и модель выбранного агента
@@ -60,12 +71,13 @@ func sessionEffectiveModelFor(rt *app.Runtime, sess *storage.Session) (ref, mode
 	if rt == nil {
 		return "", ""
 	}
+	rs := rt.SnapshotSettings()
 	list := agentProviderList(rt)
-	rc := sessionEffectiveRoleFor(rt, sess)
+	rc := sessionEffectiveRoleForSnapshot(rs, sess, rt.Storage)
 	if m := strings.TrimSpace(rc.Model); m != "" {
 		return providerRefForConfig(list, &rc), m
 	}
-	return providers.Ref(list, rt.Config.Provider, rt.Config.BaseURL), rt.Config.Model
+	return providers.Ref(list, rs.Config.Provider, rs.Config.BaseURL), rs.Config.Model
 }
 
 // sessionModelLabelFor — строка «провайдер/модель» выбранного агента сессии
@@ -87,10 +99,11 @@ func sessionProviderDisplayFor(rt *app.Runtime, sess *storage.Session) string {
 	if rt == nil {
 		return ""
 	}
+	rs := rt.SnapshotSettings()
 	list := agentProviderList(rt)
-	rc := sessionEffectiveRoleFor(rt, sess)
+	rc := sessionEffectiveRoleForSnapshot(rs, sess, rt.Storage)
 	if strings.TrimSpace(rc.Model) == "" {
-		return providerDisplayName(list, rt.Config.Provider, rt.Config.BaseURL)
+		return providerDisplayName(list, rs.Config.Provider, rs.Config.BaseURL)
 	}
 	if id := strings.TrimSpace(rc.ProviderID); id != "" {
 		if p, ok := findProvider(list, id); ok {
@@ -106,15 +119,17 @@ func (a *fsApp) sessionEffectiveModel() (string, string) {
 	if a == nil || a.rt == nil {
 		return "", ""
 	}
-	rolesKey := fmt.Sprintf("%p", a.rt.Roles)
-	key := a.rt.Primary + "||" + rolesKey
+	// Один согласованный снимок настроек на кадр (не пересекается с self_config apply/PersistSettings).
+	rs := a.rt.SnapshotSettings()
+	rolesKey := fmt.Sprintf("%p", rs.Roles)
+	key := rs.Primary + "||" + rolesKey
 	if a.current != nil {
 		key = a.current.ID + "|" + a.current.Role + "|" + a.current.LeafID + "|" + rolesKey
 	}
 	if a.effModelKey == key && a.effModelSet {
 		return a.effModelRef, a.effModelName
 	}
-	rc, _ := a.effectiveRoleConfigForSession()
+	rc := sessionEffectiveRoleForSnapshot(rs, a.current, a.rt.Storage)
 	ref := ""
 	if strings.TrimSpace(rc.Model) != "" {
 		if id := strings.TrimSpace(rc.ProviderID); id != "" {
@@ -123,7 +138,7 @@ func (a *fsApp) sessionEffectiveModel() (string, string) {
 			ref = a.providerRefFor(rc.Provider, rc.BaseURL)
 		}
 	} else {
-		ref = a.providerRefFor(a.rt.Config.Provider, a.rt.Config.BaseURL)
+		ref = a.providerRefFor(rs.Config.Provider, rs.Config.BaseURL)
 	}
 	a.effModelKey, a.effModelRef, a.effModelName, a.effModelSet = key, ref, rc.Model, true
 	return ref, rc.Model
@@ -396,7 +411,7 @@ func (a *fsApp) useProviderInSession(p providers.Provider, backToList func()) {
 		a.status = a.tr("tui.session.noSession")
 		return
 	}
-	models := providers.FilterModels(a.rt.Config.ScopedModels, p.ID, p.Models)
+	models := providers.FilterModels(a.rt.SnapshotSettings().Config.ScopedModels, p.ID, p.Models)
 	hidden := a.rt.HiddenModelsSet()
 	items := make([]selectItem, 0, len(models))
 	for _, m := range models {

@@ -55,12 +55,16 @@ Default tool matrix:
   treated as integration tools; an explicit `tools` allowlist in `agents.json` stays strict.
 - `grep({pattern, path?, glob?, max_results?, case_insensitive?})` (read-only, all roles): Go `regexp`/RE2
   line search without shell/`rg`; output `path:line: text` relative to the search base (single file →
-  file name), lines truncated to 300 runes, default `max_results` 100 (1..500) with a truncation note,
+  file name), lines truncated to 300 runes, default `max_results` 100 (1..500) with a truncation note
+  only when results actually exceed `max_results` (exactly N matches show all N without a warning),
   zero matches → `(no matches)` (not an error). Always skips `.git` and `node_modules` directories, binary
   files (NUL in the first 8192 bytes) and files > 8 MiB; `glob` filters file names (`*.go`) or paths (`dir/*.go`).
+  Long searches honor `ctx` cancellation (checked per file and every 64 lines of a file) — Esc/Ctrl+C stops
+  the walk promptly.
 - `glob({pattern, path?, max_results?})` (read-only, all roles): file paths only, `**` matches zero or more
   segments (`**/*.go` matches root `a.go` too), `*.go` without `/` matches the base name at any depth;
-  skips `.git`/`node_modules`; default `max_results` 200 (1..1000); lists files, not directories.
+  skips `.git`/`node_modules`; default `max_results` 200 (1..1000); lists files, not directories; the
+  truncation note appears only when more than `max_results` files match; the walk stops on `ctx` cancel.
 - `edit({path, old_string, new_string, replace_all?})` (`ExecutionMode` parallel, per-path mutex so
   concurrent edits of one file in a batch are serialized while different files edit in parallel): replaces an
   exact fragment in an existing file (never creates files); `old_string` must be unique unless
@@ -149,8 +153,16 @@ Default tool matrix:
   (deltas ignored) plus `retry` lines (`event.retry`) and a final usage summary; `--mode json` and RPC emit
   `assistant_delta` and `retry` too; TUI shows retries via `tui.eventRetry` (`eventText` retry case) and the
   web UI via its `app.js` `retry` branch (localized `state.t.retry` label, `#attempt`, redacted message).
-- Before each turn the agent system may auto-compact the session (code-side, all roles: assistant turns and
-  delegated subagents alike; see `internal/agent/compaction.go`), not driven by prompts.
+- The agent system may auto-compact the session before a turn AND between steps of a long turn (through
+  `PrepareRequest`, just before each LLM request; stored sessions only, not `--no-session`; at most 3
+  mid-turn compactions per run plus the pre-turn one; best effort — errors never fail the turn; mid-turn
+  is checked from the second request of a turn and re-fires only when the request estimate (messages
+  including the system prompt + tool schemas) has grown again above its post-compaction value and is still
+  over the threshold). Code-side, all roles: assistant turns and
+  delegated subagents alike; see `internal/agent/compaction.go`. The estimate includes the system prompt,
+  history, `RawContent` (Anthropic thinking blocks) and tool JSON schemas; `first_kept_id` is aligned to the
+  start of a tool batch so the kept history never begins with an orphan `role:"tool"` message. Not driven by
+  prompts.
 
 ### Configurable agents (`agents.json`) and legacy `roles.json`
 - Lookup: `ARES_AGENTS_FILE` (must exist; relative to the settings dir) → `<settings dir>/agents.json` →
@@ -293,6 +305,8 @@ Default tool matrix:
   `status` (`open` | `in_progress` | `done`), `created_at`/`updated_at`, `session_ids`. Sessions carry
   `task_id` (omitted when empty). `ares run`: `--task-file <path>` reads task text from a file (source
   `file`, `source_ref` = absolute path; positional `<task>` then optional and appended as clarification);
+  `ares run -` (single positional `-`, no `--task-file`) reads the task from stdin (`manual`, trimmed, max
+  16 MiB; empty → `cli.error.taskRequired`);
   `--project <name>` (repeatable) attaches projects; without `--project`, a registered project whose path
   equals the workspace is attached automatically. Workspace priority: explicit `--workspace` /
   `ARES_WORKSPACE` > stored effective workspaces of the session (explicit session workspaces + linked

@@ -956,6 +956,8 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	if roleCfg.CanDelegate && depth < s.Roles.MaxDelegationDepth {
 		_ = registry.Register(s.delegateTool(session.ID, depth, role, workspaces))
 	}
+	// Токены JSON-схем инструментов, реально отправляемых модели (учитываются в авто-компакции).
+	toolsTokens := estimateToolDefsTokens(registry.Definitions())
 
 	extraLines := []string{s.evolutionPromptLine()}
 	if line := extraWorkspacesPromptLine(workspaces, s.Config.Lang); line != "" {
@@ -1007,7 +1009,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		if err != nil {
 			return nil, err
 		}
-		history, err = s.maybeAutoCompact(ctx, session.ID, systemPrompt, history, contextWindow)
+		history, err = s.maybeAutoCompact(ctx, session.ID, systemPrompt, history, contextWindow, toolsTokens)
 		if err != nil {
 			return nil, err
 		}
@@ -1028,6 +1030,47 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	if opts.Ephemeral {
 		onMessage = func(llm.Message) error { return nil }
 		onUsage = func(llm.UsageRecord) {}
+	}
+	// Межшаговая авто-компакция: PrepareRequest вызывается loop.go перед каждым LLM-запросом
+	// (в т.ч. между шагами одного хода). Счётчики локальны для Run (не поля AgentSystem —
+	// параллельные сессии не пересекаются). Не больше 3 сжатий за ход; повторное сжатие —
+	// только когда контекст снова вырос относительно оценки после прошлого сжатия
+	// (used > lastCompactTokens) и снова выше порога. Best-effort: ошибки сжатия/
+	// перечитывания истории не валят ход.
+	measure := func(ms []llm.Message) int { return estimateHistoryTokens(ms) + toolsTokens }
+	lastCompactTokens := 0
+	midTurnCompacts := 0
+	prepRequests := 0
+	midTurnPrepare := func(prepCtx context.Context, messages []llm.Message) ([]llm.Message, error) {
+		baseMsgs := messages
+		prepRequests++
+		// Первый запрос хода уже прошёл предшаговую компакцию — межшаговая только после шага.
+		if prepRequests > 1 && !opts.Ephemeral && strings.TrimSpace(session.ID) != "" && s.Storage != nil && midTurnCompacts < 3 && contextWindow > 0 {
+			threshold := autoCompactThreshold(contextWindow, s.Config.CompactReserve)
+			used := measure(messages)
+			if threshold > 0 && used > threshold && (lastCompactTokens == 0 || used > lastCompactTokens) {
+				if hist, histErr := s.Storage.GetMessages(session.ID); histErr == nil {
+					newHist, compactErr := s.maybeAutoCompact(prepCtx, session.ID, systemPrompt, hist, contextWindow, toolsTokens)
+					compacted := compactErr == nil && (len(newHist) != len(hist) ||
+						(len(newHist) > 0 && len(hist) > 0 && newHist[0].Content != hist[0].Content))
+					if compacted {
+						midTurnCompacts++
+						baseMsgs = append([]llm.Message{{Role: "system", Content: systemPrompt}}, sanitizeHistory(newHist)...)
+						lastCompactTokens = measure(baseMsgs)
+					}
+				}
+			}
+		}
+		if s.prepareRequest != nil {
+			next, err := s.prepareRequest(prepCtx, baseMsgs)
+			if err != nil {
+				return nil, err
+			}
+			if next != nil {
+				return next, nil
+			}
+		}
+		return baseMsgs, nil
 	}
 	result, err := RunAgent(ctx, RunAgentOptions{
 		Role:            role,
@@ -1052,7 +1095,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		ToolExecution:   config.NormalizeToolExecution(s.Config.ToolExecution),
 		BeforeToolCall:  s.beforeToolCall,
 		AfterToolCall:   s.afterToolCall,
-		PrepareRequest:  s.prepareRequest,
+		PrepareRequest:  midTurnPrepare,
 		FinishTurn:      s.finishTurn,
 		MaxRetries:      s.Config.LLMRetries,
 		RecoverOverflow: func(ctx context.Context) ([]llm.Message, error) {

@@ -318,7 +318,14 @@ func formatProjectChecksReport(checks []checkOutcome) (bool, string) {
 // readFileTool читает файл с нумерацией строк (общая логика self_read и workspace_read).
 // Потоковое чтение: за вызов отдаётся до readLinesLimit строк и maxReadChars рун тела;
 // хвост файла после набранной страницы не читается, продолжение — через start_line.
-func readFileTool(resolved ResolvedPath, args map[string]any) (string, error) {
+// Долгое чтение/пропуск строк отменяется по ctx (проверка каждые 64 строки); nil ctx → Background.
+func readFileTool(ctx context.Context, resolved ResolvedPath, args map[string]any) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	info, err := os.Stat(resolved.Abs)
 	if err != nil {
 		return "", fmt.Errorf("Файл не найден: %s", resolved.Rel)
@@ -366,6 +373,11 @@ func readFileTool(resolved ResolvedPath, args map[string]any) (string, error) {
 		s := strings.TrimSuffix(rawLine, "\n")
 		s = strings.TrimSuffix(s, "\r")
 		lineNo++
+		if lineNo&63 == 0 {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+		}
 		if lineNo < start {
 			if atEOF {
 				eofReached = true
@@ -480,13 +492,13 @@ func SelfTools() []tools.Tool {
 			Name:        "self_read",
 			Description: `Прочитать файл внутри корня ARES (с нумерацией строк). Возвращает до 1000 строк / 30 000 символов за вызов; для продолжения передайте start_line; бинарные файлы (NUL-байты) отклоняются.`,
 			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно корня ARES"},"start_line":{"type":"integer","description":"Первая строка (с 1)"},"end_line":{"type":"integer","description":"Последняя строка (включительно)"}},"required":["path"]}`),
-			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+			Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				relPath, _ := tools.StringArg(args, "path")
 				resolved, err := ResolveInsideRoot(tctx.RootDir, relPath)
 				if err != nil {
 					return "", err
 				}
-				return readFileTool(resolved, args)
+				return readFileTool(ctx, resolved, args)
 			},
 		},
 		{

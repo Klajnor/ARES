@@ -5,6 +5,85 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Снимки настроек в RPC/TUI, `Retry-After` и джиттер ретраев, компакция с тулами и между шагами, отмена поиска и `ares run -`
+## 2026-12-28 — Settings snapshots in RPC/TUI, `Retry-After` and retry jitter, tool-aware and mid-turn compaction, search cancellation and `ares run -`
+
+### Русский
+- **Снимки настроек (RPC/TUI)**: `rpc.go` (`state`, `handleSetModel`, `sessionTitle`, `handleNewSession`,
+  `handlePrompt`, `runRPCWith`), `modes.go` (`buildRuntime`) и горячие чтения TUI (`providers_menu.go`,
+  `app.go`, `context.go`, `agent.go`) берут один `Runtime.SnapshotSettings()` вместо прямых
+  `rt.Config`/`rt.Roles`/`rt.Primary`/`rt.Env`; в `providers_menu.go` добавлен
+  `sessionEffectiveRoleForSnapshot`, кэш `sessionEffectiveModel` ключуется по указателям
+  `rs.Roles`/`rs.Primary`. Диалоги TUI (`menu.go`, `trial_ui.go`, большая часть `agent.go`) не менялись.
+- **Ретраи LLM (`internal/llm`, `internal/agent`)**: `llm.HTTPError` экспортирует `StatusCode` и
+  `RetryAfter` (плюс `NewHTTPError`), `Retry-After` парсится из секунд или HTTP-даты
+  (`retryAfterDuration`, кап 120 с; невалид/прошлое/переполнение → 0); прежний текст
+  `LLM: HTTP ...` и маскирование URL/секретов сохранены для всех 4 путей (OpenAI/Anthropic × Chat/Stream).
+  Задержка повтора — `computeRetryDelay`: экспонента от `RetryDelay` (кап 30 с) + джиттер 0..20%;
+  `Retry-After` больше backoff побеждает (без лишнего джиттера), общий кап 120 с; отмена контекста
+  мгновенно прерывает ожидание. `isTransientLLMError` дополнительно распознаёт `rate_limit_error`,
+  `overloaded_error`, `bad gateway`, `service unavailable`/`service_unavailable`, `internal server error`,
+  `upstream error`/`upstream connect`, `econnreset`, `socket hang up`, `tls handshake timeout`,
+  `i/o timeout`; ошибки контекста по-прежнему не ретраятся.
+- **Компакция (`internal/agent`)**: оценка истории учитывает `Message.RawContent`; `maybeAutoCompact(...,
+  extraTokens...)` и `estimateToolDefsTokens` учитывают JSON-схемы тулов. `CompactSession` выравнивает
+  `cutIdx` назад к assistant с `tool_calls`, если граница `first_kept_id` попадала на `role:"tool"`
+  (или вперёд, если упёрлась в начало) — сохранённая история не начинается с осиротевшего tool-результата.
+  Межшаговая авто-компакция в `AgentSystem.Run` через `PrepareRequest` (`midTurnPrepare`): для сессий
+  хранилища, со второго запроса хода, при оценке сообщений запроса с system prompt и схемами тулов
+  выше порога; повторно — только когда оценка снова выросла относительно значения сразу после
+  прошлого сжатия, но не больше 3 сжатий за ход; ошибки не валят ход.
+- **Поиск и чтение (`internal/tools/builtin`)**: `grep`/`glob` проверяют `ctx` (в начале, на каждом файле,
+  каждые 64 строки и после обхода) и возвращают `context.Canceled`; `readFileTool` принимает `ctx` и тоже
+  проверяет отмену (`self_read`/`workspace_read`). Пометка `max_results` появляется только при реальном
+  превышении лимита: ровно N результатов выводятся без пометки, (N+1)-е — с пометкой и не выводятся.
+- **CLI (`internal/cli`)**: `ares run -` (ровно один позиционный `-`, без `--task-file`) читает задачу из
+  stdin (`readTaskFromStdin`, trim, лимит 16 МиБ; превышение — `cli.error.stdinTooLarge`, ошибка чтения —
+  `cli.error.stdinRead`, пустой ввод — `cli.error.taskRequired`); обновлены `cli.help` и справка.
+- **Тесты и документация**: `internal/llm/retry_after_test.go`, `internal/agent/retry_delay_test.go`,
+  `internal/agent/context_compaction_test.go`, `internal/tools/builtin/search_ctx_test.go`,
+  `internal/cli/stdin_task_test.go`; обновлены `docs/en|ru/{agent,config,sessions,cli-rpc}.md`,
+  `docs/en/architecture.md`, `readme.md`, `AGENTS.md`.
+
+### English
+- **Settings snapshots (RPC/TUI)**: `rpc.go` (`state`, `handleSetModel`, `sessionTitle`, `handleNewSession`,
+  `handlePrompt`, `runRPCWith`), `modes.go` (`buildRuntime`) and TUI hot reads (`providers_menu.go`,
+  `app.go`, `context.go`, `agent.go`) take one `Runtime.SnapshotSettings()` instead of raw
+  `rt.Config`/`rt.Roles`/`rt.Primary`/`rt.Env`; `providers_menu.go` adds `sessionEffectiveRoleForSnapshot`
+  and the `sessionEffectiveModel` cache is keyed by the `rs.Roles`/`rs.Primary` pointers. TUI dialogs
+  (`menu.go`, `trial_ui.go`, most of `agent.go`) are untouched.
+- **LLM retries (`internal/llm`, `internal/agent`)**: `llm.HTTPError` exports `StatusCode` and `RetryAfter`
+  (plus `NewHTTPError`); `Retry-After` is parsed from seconds or an HTTP date (`retryAfterDuration`, cap
+  120 s; invalid/past/overflow → 0); the old `LLM: HTTP ...` text and URL/secret masking are preserved for
+  all 4 paths (OpenAI/Anthropic × Chat/Stream). Retry delay — `computeRetryDelay`: `RetryDelay` exponential
+  backoff (cap 30 s) + 0..20% jitter; a larger `Retry-After` wins (no extra jitter), overall cap 120 s;
+  context cancel interrupts the wait immediately. `isTransientLLMError` also recognizes `rate_limit_error`,
+  `overloaded_error`, `bad gateway`, `service unavailable`/`service_unavailable`, `internal server error`,
+  `upstream error`/`upstream connect`, `econnreset`, `socket hang up`, `tls handshake timeout`,
+  `i/o timeout`; context errors are still never retried.
+- **Compaction (`internal/agent`)**: the history estimate now counts `Message.RawContent`;
+  `maybeAutoCompact(..., extraTokens...)` and `estimateToolDefsTokens` count tool JSON schemas.
+  `CompactSession` aligns `cutIdx` back to the `assistant` with `tool_calls` when the `first_kept_id`
+  boundary landed on `role:"tool"` (or forward if the walk hits its start) — kept history never begins with
+  an orphan tool result. Mid-turn auto-compaction in `AgentSystem.Run` via `PrepareRequest`
+  (`midTurnPrepare`): stored sessions only, from the second request of a turn, when the request messages
+  estimate including the system prompt and tool schemas exceeds the threshold; it repeats only when the
+  estimate has grown again past its post-compaction value, at most 3 compactions per turn; errors never
+  fail the turn.
+- **Search and reads (`internal/tools/builtin`)**: `grep`/`glob` check `ctx` (at entry, per file, every 64
+  lines and after the walk) and return `context.Canceled`; `readFileTool` takes `ctx` and checks
+  cancellation too (`self_read`/`workspace_read`). The `max_results` note appears only on actual overflow:
+  exactly N results print without a note, the (N+1)-th triggers the note and is not printed.
+- **CLI (`internal/cli`)**: `ares run -` (exactly one positional `-`, no `--task-file`) reads the task from
+  stdin (`readTaskFromStdin`, trimmed, cap 16 MiB; overflow → `cli.error.stdinTooLarge`, read errors →
+  `cli.error.stdinRead`, empty input → `cli.error.taskRequired`); `cli.help` and usage updated.
+- **Tests and docs**: `internal/llm/retry_after_test.go`, `internal/agent/retry_delay_test.go`,
+  `internal/agent/context_compaction_test.go`, `internal/tools/builtin/search_ctx_test.go`,
+  `internal/cli/stdin_task_test.go`; updated `docs/en|ru/{agent,config,sessions,cli-rpc}.md`,
+  `docs/en/architecture.md`, `readme.md`, `AGENTS.md`.
+
+---
+
 ## 2026-12-28 — Инструменты `edit`/`grep`/`glob`, пагинация чтения, защита shell/процессов, Ctrl+C Ctrl+O и CI `gofmt` + `-race`
 ## 2026-12-28 — `edit`/`grep`/`glob` tools, paged reads, shell/process hardening, Ctrl+C Ctrl+O and `gofmt` + `-race` CI
 

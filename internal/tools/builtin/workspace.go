@@ -146,13 +146,13 @@ func WorkspaceTools() []tools.Tool {
 			Name:        "workspace_read",
 			Description: `Прочитать файл внутри workspace (с нумерацией строк). Возвращает до 1000 строк / 30 000 символов за вызов; для продолжения передайте start_line; бинарные файлы (NUL-байты) отклоняются. Относительный путь — от workspace по умолчанию; абсолютный путь внутри любого разрешённого workspace-корня сессии тоже принимается.`,
 			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно workspace по умолчанию или абсолютный путь внутри любого разрешённого workspace-корня сессии"},"start_line":{"type":"integer","description":"Первая строка (с 1)"},"end_line":{"type":"integer","description":"Последняя строка (включительно)"}},"required":["path"]}`),
-			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+			Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				relPath, _ := tools.StringArg(args, "path")
 				resolved, err := resolveWorkspacePath(tctx, relPath)
 				if err != nil {
 					return "", err
 				}
-				return readFileTool(resolved, args)
+				return readFileTool(ctx, resolved, args)
 			},
 		},
 		{
