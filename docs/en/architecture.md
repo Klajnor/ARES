@@ -1497,7 +1497,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`Decoder`: runes/UTF-8, Ctrl bytes, CSI/SS3 arrows and Home/End/PgUp/PgDn/Delete, xterm modifiers,
   kitty `CSI u` (key code + modifier, e.g. `13;2u` Shift+Enter, `13;5u` Ctrl+Enter), xterm modifyOtherKeys
   (`CSI 27;mod;code~`, e.g. `27;2;13~` Shift+Enter), CSI Z (`ESC[Z`) → `KeyTab` with `Shift: true`, also
-  kitty `9;2u` and xterm modifyOtherKeys `27;2;9~` — plain Tab stays `KeyTab` without Shift; bracketed
+  kitty `9;2u` and xterm modifyOtherKeys `27;2;9~` — plain Tab stays `KeyTab` without Shift; F1 (`KeyF1`)
+  is decoded from SS3 `ESC O P`/`CSI 1;2P` (modifiers via `withMods`), `CSI 11~` and `CSI 27;m;57364~`,
+  kitty `CSI 57364 u`; `Alt+7` arrives as `KeyRune '7'` with `Alt: true`; bracketed
   paste; Enter arrives as CR, LF is Ctrl+J).
   SGR mouse (normal tracking `?1000h` + SGR format `?1006h`): `CSI < b ; x ; y M` (press) / `m` (release)
   → `KeyMouse` with `MouseButton` (`MouseLeft` 0, `MouseMiddle` 1, `MouseRight` 2, `MouseWheelUp` 64,
@@ -1510,7 +1512,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `13` and `KP_ENTER` `57414` → Enter (modifiers preserved, so numpad Ctrl+Enter toggles queue/steer like
   Ctrl+Enter); KP navigation `57417`–`57424`/`57426` → Left/Right/Up/Down/PgUp/PgDn/Home/End/Delete
   (`57425` KP_INSERT and `57427` KP_BEGIN → `KeyOther`); KP digits/operators `57399`–`57416` → runes
-  `0`–`9` and `.`, `/`, `*`, `-`, `+`, `=`, `,` (57414 is KP_ENTER); lock/F1–F35/media/modifier codes and
+  `0`–`9` and `.`, `/`, `*`, `-`, `+`, `=`, `,` (57414 is KP_ENTER); `57364` → `KeyF1`; the other
+  lock/F2–F35/media/modifier codes and
   any other unknown Private Use Area code (`0xE000`–`0xF8FF`, 57344–63743) → `KeyOther` (never emitted as a
   PUA "tofu" rune; also `code <= 0`, control codes < 32 and invalid runes → `KeyOther`).
   The decoder is demand-driven (public API unchanged: `NewDecoder`/`Next`/`Pending`): no pump goroutine;
@@ -2679,13 +2682,16 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `--tools`/`--session-dir`/`--models`
   are passed through `Options.Tools`/`Options.SessionsDir`/`Options.ScopedModels` to `app.New`.
   Startup update offer (`update_prompt.go`): `envGetter(env)` (map value else `os.Getenv`),
-  `checkStartupUpdate(rt, env, 2s)` (returns nil on `ARES_UPDATE_CHECK` disabled or any error; passes
+  `checkStartupUpdate(rt, env, timeout)` (returns nil on `ARES_UPDATE_CHECK` disabled or any error; passes
   `ARES_UPDATE_API_URL` as `APIBase`; `updater.CheckStartup`), `updateAccepted` (`y`/`yes`/`д`/`да`,
-  case-insensitive trimmed). Fullscreen: `runFullscreen` calls `checkStartupUpdate` BEFORE `t.Enter()` into
-  `a.pendingUpdate`/`a.updateRepo`; `promptUpdate()` clears `pendingUpdate` first and is called after
-  `Enter`/`--resume` when a dialog is not already open — with `--resume` the `/sessions` picker is shown first
-  and the pending update dialog appears after the picker closes (also checked at the end of each main-loop
-  iteration while `pendingUpdate != nil && dlg == nil`); confirm dialog `tui.update.title`/
+  case-insensitive trimmed). Fullscreen: `runFullscreen` launches a background goroutine after the first
+  `draw()` (only when `updater.CheckEnabled`, `10 s` timeout; sends `updateCheckResult{u, repo}` into the
+  buffered-1 `a.updateCh` or exits on `quitCh`; never touches `fsApp` fields) — the TUI opens and accepts
+  input immediately. The main `select` receives `ur := <-a.updateCh` → `onStartupUpdateChecked(ur)`: sets
+  `a.pendingUpdate`/`a.updateRepo` and calls `promptUpdate()` when `dlg == nil && !running`, otherwise the
+  pending update waits until the dialog closes / the turn finishes (end-of-iteration check
+  `pendingUpdate != nil && dlg == nil && !running`; `--resume` picker shows first). `promptUpdate()` clears
+  `pendingUpdate` first; confirm dialog `tui.update.title`/
   `tui.update.available`, default No → `MarkSkipped` + `tui.update.declined`; Yes → `startUpdate`: sets
   `running`, `status = tui.update.downloading`, 5 min timeout context stored in `a.cancel`, goroutine
   `updater.Install(ctx, u, nil, a.updateReplace)` → `done` channel
@@ -2695,8 +2701,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   real errors → error block `tui.update.failed`, success → plain block `tui.update.done`; only the active
   session also updates `a.status`.
   `Options.UpdateReplace` is the test hook for replacing the binary. Line mode (`runLine(...,
-  updateReplace)`): `checkStartupUpdate` runs after the welcome output and BEFORE the `--resume` session list
-  block; interactive stdin → `tui.update.available` + ` [y/N] ` prompt read from the same bufio reader
+  updateReplace)`): `checkStartupUpdate` (5 s timeout) runs after the welcome output and BEFORE the
+  `--resume` session list block; interactive stdin → `tui.update.available` + ` [y/N] ` prompt read from the
+  same bufio reader
   (accept → synchronous 5 min `updater.Install`, done to out / failed to errOut; decline → `MarkSkipped` +
   `tui.update.declined`); non-terminal stdin → one-line `tui.update.notice` without reading input. i18n keys
   `update.*` and `tui.update.*` (EN/RU). Tests:
@@ -2705,7 +2712,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestFullscreenUpdateDisabledNoRequests`, `TestFullscreenUpdateDevVersionNoRequests`,
   `TestFullscreenUpdateStartAndFinishTurn`, `TestFullscreenUpdateAfterResumeDialog`,
   `TestFullscreenUpdateCancelShowsCanceled`, `TestLineUpdateNoticeDoesNotConsumeInput`,
-  `TestLineUpdateDisabledNoNotice`, `TestLineUpdateNoticeBeforeResumeList`, `TestUpdateAcceptedAnswers`).
+  `TestLineUpdateDisabledNoNotice`, `TestLineUpdateNoticeBeforeResumeList`, `TestUpdateAcceptedAnswers`,
+  `TestStartupUpdateCheckAsyncShowsPrompt` — blocked API server: first frame and input work before the API
+  answers, then the prompt appears and decline/accept work).
   - Settings/models/providers menu (fullscreen, `menu.go`; details in the Layout bullet above): all mutations
     go through `app.Runtime.PersistSettings` — validated config/roles, env updated with rollback, SQLite DB
     written in one transaction, then `Config`/`Roles`/`Primary` reassigned (NewAgentSystem is built per turn
@@ -2762,15 +2771,32 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     keys `tui.tree.role.model`/`thinking`/`session`, `tui.session.field.sessionModel`/`sessionThinking`).
     `/session export`: real-path guard as described in
     the Layout bullet, default directory = first effective workspace unless the runtime workspace is explicit.
-    `/help`: info dialog with the command lines and the `tui.help.keys` section (the old `/hotkeys`; now also
-    lists dialog/input keys, `Ctrl+F — search/filter in dialogs` / «Ctrl+F — поиск/фильтр в диалогах»,
-    `Shift+Tab` and `Alt+S` for the session switcher; the static `tui.help`
+    `/help`: info dialog with the command lines and the multiline `tui.help.keys` section (the old
+    `/hotkeys`; one hotkey per line, no ` · ` separators: main-screen keys, select/confirm/input/info dialog
+    keys, `Ctrl+F — search/filter in dialogs` / «Ctrl+F — поиск/фильтр в диалогах»,
+    `Shift+Tab`, `Alt+S` for the session switcher, `F1 / Alt+7 — context help`; the static `tui.help`
     catalog is checked against the command registry by `TestStaticHelpListsAllCommands`). Role override
     warnings (`roleOverrideWarning`) are appended to the statuses of `/model`, `/thinking`, the Connect
     flow and timeout in `/settings`, and to line-mode `/model`/`/thinking` output.
   - Mode selection: fullscreen when stdin and stdout are a real terminal and neither `--line` nor
     `ARES_TUI=line` is set (`ARES_TUI=full|auto` accepted); otherwise the line-based mode (pipes, files, NUL,
     tests). Line mode colors only on a real TTY without `NO_COLOR`.
+  - Context help (`help.go`): `isHelpKey(k)` = `KeyF1` or `Alt+7` (`k.Alt && !k.Ctrl && Rune == '7'`);
+    handled in `handleKey` right after `KeyMouse` and BEFORE the `a.dlg` check, so it works on the main screen
+    (idle/running), in every dialog and in the search line. `toggleContextHelp()` stores `helpPrevDlg`/
+    `helpPrevDone`, builds `contextHelpContent()` (localized `tui.help.now.*` context header, then
+    `tui.help.keys` for the main screen (+ `tui.help.ctx.runningCancel` while running), `tui.help.ctx.search`
+    in search mode, or the dialog-specific `tui.help.ctx.select|tree|confirm|input|info|dialog`, then
+    `tui.help.close`), opens `newInfoDialog(tui.help.hotkeys.title, ...)` with `helpOpen = true`; closing
+    (`Esc`/`Enter` or `F1`/`Alt+7` again) calls `finishDialog` → `restoreContextHelp()` which resets
+    `helpOpen` and puts back the exact previous `dlg`/`dlgDone` (same object: filter, input text, selection
+    survive; `dlgRect` reset; search mode/query untouched); `Ctrl+D` quits as in any dialog. Start hint:
+    `a.status = tui.help.startupHint` at startup in `runFullscreen` unless a status is already set; line
+    mode prints `tui.help.startupHintLine` after the welcome.
+  - Startup logo: `blockLogo` (non-persistent UI block, appended at startup in `runFullscreen`, never in
+    Storage) renders `logoLines()`: 32×6 ASCII art (`asciiLogo`, accent) or compact `ARES` when
+    `width < asciiLogoWidth`, plus `tui.logo.tagline` · version; line mode prints the same art/tagline in
+    `printWelcome`.
   - Fullscreen mode: alt-screen + raw mode + bracketed paste, header template (`tui.fs.header`:
     `ARES %s · provider/model · workspace: %s · session: %s` / RU `АРЭС %s · …`), where the version comes
     from `displayVersion(buildinfo.Version)`: trimmed; empty → `dev`; starts with a digit → `v` + value;
@@ -2801,7 +2827,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     modifyOtherKeys; while a turn runs shows `tui.fs.busy` and does nothing; plain Tab stays completion) ·
     Alt+S — session switcher (`openSessionSwitcher`; `k.Alt && !k.Ctrl && Rune s/S`, decoded from `ESC s`
     in `term/keys.go`; handled in `handleKey` after the dialog check — ignored inside dialogs, works
-    while the active turn runs or awaits an `ask_user` answer) · Esc close
+    while the active turn runs or awaits an `ask_user` answer) · F1 / Alt+7 context help (`help.go`,
+    before the dialog check, works everywhere) · Esc close
     popup / cancel turn ·
     PgUp/PgDn scroll · Home/End, Left/Right/Up/Down (history when the cursor is on the first/last row and no
     popup is open), Ctrl+A/Ctrl+E start/end of text, Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete
