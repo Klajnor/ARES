@@ -232,16 +232,21 @@ func (a *fsApp) openProvidersList(back func()) {
 		rows = append(rows, row{p: p, status: st, desc: a.providerStatusDesc(st)})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].status.Connected && !rows[j].status.Connected })
-	items := make([]selectItem, 0, len(rows)+1)
+	items := make([]selectItem, 0, len(rows)+2)
 	for _, r := range rows {
 		items = append(items, selectItem{Label: r.p.Name, Desc: r.desc, Value: "prov:" + r.p.ID})
 	}
+	items = append(items, selectItem{Label: a.tr("tui.providers.importOpenCode"), Desc: a.tr("tui.providers.importOpenCodeDesc"), Value: "import_opencode"})
 	items = append(items, a.backItem())
 	a.openSelect(a.tr("tui.settings.item.providers"), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" || res.Value == "back" {
 			if back != nil {
 				back()
 			}
+			return
+		}
+		if res.Value == "import_opencode" {
+			a.openOpenCodeImportPath(func() { a.openProvidersList(back) })
 			return
 		}
 		id, ok := strings.CutPrefix(res.Value, "prov:")
@@ -274,6 +279,7 @@ func (a *fsApp) openProviderActions(providerID string, backToList func()) {
 	status := a.rt.ProviderKeyStatus(p)
 	items := []selectItem{
 		{Label: a.tr("tui.providers.setKey"), Desc: a.tr("tui.providers.setKeyDesc", a.providerStatusDesc(status)), Value: "key"},
+		{Label: a.tr("tui.providers.probe"), Desc: a.tr("tui.providers.probeDesc"), Value: "probe"},
 	}
 	keys, err := a.rt.ProviderKeySummaries(p.ID)
 	if err != nil {
@@ -313,6 +319,8 @@ func (a *fsApp) openProviderActions(providerID string, backToList func()) {
 				a.status = a.tr("tui.providers.keySaved", p.Name, hint)
 				reopen()
 			}, reopen)
+		case "probe":
+			a.openProviderProbeModelPicker(p.ID, reopen)
 		case "active":
 			a.openProviderActiveKeyPicker(p, reopen)
 		case "models":

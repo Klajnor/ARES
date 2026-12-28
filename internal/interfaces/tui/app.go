@@ -123,6 +123,11 @@ type fsApp struct {
 	trialBusy          bool               // фоновый trial.Accept выполняется (UI не блокируется)
 	trialAcceptCh      chan error         // результат фонового trial.Accept
 	trialCancel        context.CancelFunc // отмена ctx фонового trial.Accept (выход/завершение)
+	// Фоновая проба подключения провайдера (меню «Провайдеры»): канал с буфером 1,
+	// seq-инвалидация отменённых/устаревших результатов; поля трогает только главная горутина.
+	providerProbeCh     chan providerProbeOutcome
+	providerProbeCancel context.CancelFunc
+	providerProbeSeq    uint64
 
 	current   *storage.Session
 	autoTitle bool // сессия создана автоматически и ещё не названа (первое сообщение задаст имя)
@@ -245,6 +250,7 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 	defer t.Leave()
 	// LIFO: при любом выходе сначала отменяем фоновый trial.Accept и ждём отката merge.
 	defer a.shutdownTrialAccept()
+	defer a.cancelProviderProbe()
 
 	a.dec = term.NewDecoder(t.In())
 	a.requestKey()
@@ -303,6 +309,7 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 			}
 		}
 		a.pollTrialAccept()
+		a.pollProviderProbe()
 		a.drain()
 		if a.quit {
 			break

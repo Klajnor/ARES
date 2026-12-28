@@ -436,6 +436,12 @@ func modelContextWindowIn(models []ModelInfo, model string) (int, bool) {
 
 // matchWild сопоставляет строку с шаблоном без учёта регистра ('*' — любая последовательность рун,
 // включая '/', '?' — одна руна). Строки уже приведены к нижнему регистру.
+// ValidProviderID сообщает, что id провайдера допустим в models.json/provider_keys
+// (slug ^[a-z0-9][a-z0-9_-]{0,63}$).
+func ValidProviderID(id string) bool {
+	return validProviderID.MatchString(id)
+}
+
 func matchWild(pattern, s string) bool {
 	p, t := []rune(pattern), []rune(s)
 	pi, si := 0, 0
@@ -900,6 +906,12 @@ func Load(settingsDir string) ([]Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("providers: read models.json: %w", err)
 	}
+	return applyModelsData(list, data)
+}
+
+// applyModelsData применяет содержимое models.json к копии списка пресетов (валидация
+// всех провайдеров/моделей та же, что у Load). Используется Load и BuildMergedModelsJSON.
+func applyModelsData(list []Provider, data []byte) ([]Provider, error) {
 	var file modelsFile
 	if err := json.Unmarshal(data, &file); err != nil {
 		return nil, fmt.Errorf("providers: invalid models.json: %w", err)
