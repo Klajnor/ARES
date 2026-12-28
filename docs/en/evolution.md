@@ -95,9 +95,25 @@ via the trial startup choice and `/evolution` — see "TUI flow" below; the CLI 
   `already_merged` path (a retry or recovery) ALSO runs the accept checks once before the production build
   and before any push: red checks return the error without building or pushing (the local merge commit
   stays on local `main`, nothing goes to `origin`); `acceptChecks` runs exactly once per `Accept` call on
-  each path. Next, for both paths, the production binary `bin/ares(.exe)` is rebuilt (build to
-  `bin/ares.new`, verify `--version`, then `updater.ReplaceFile`; the old binary stays untouched until the
-  new one is verified) — nothing is pushed before this succeeds. Only then, for a recorded evolution
+  each path. Next, for both paths, the production binary `bin/ares(.exe)` is rebuilt: `go build` into the
+  temporary `bin/ares.new(.exe)`, then the **smoke gate** of the candidate, then `updater.ReplaceFile`; the
+  old binary stays untouched until the smoke gate passes. The smoke gate (`smokeTestCandidate`) runs the
+  candidate in an isolated temporary environment (`os.MkdirTemp("", "ares-smoke-*")`, removed on exit):
+  `ARES_HOME`, `ARES_SRC_DIR`, `ARES_DATA_DIR`, `ARES_KNOWLEDGE_DIR` point inside that temp dir, a valid
+  empty `agents.json` is passed via `ARES_AGENTS_FILE` (and `ARES_ROLES_FILE` is cleared), the cwd is a
+  temp folder inside it with a `go.mod` marker (`module ares`) so the child's `ResolveRootDir` never sees
+  the real ARES repository or user settings, `ARES_UPDATE_CHECK=0` and `ARES_MODEL_CONTEXT_DETECT=0` are
+  set, and `HTTP_PROXY`/`HTTPS_PROXY` point to `http://127.0.0.1:1` (no network). Three fail-fast checks:
+  (1) `--version` — exit 0, no timeout (30 s), stdout contains `Version:` (the previous contract);
+  (2) `roles --json` — exit 0, no timeout (60 s), stdout is valid non-null JSON (object or array; `null`
+  and non-JSON are rejected); (3) `doctor --json` — exit 0 or 1 allowed (exit 1 is normal when the isolated
+  environment lacks sources/SDK but the report works), no timeout (60 s), valid JSON with a non-empty
+  `version` field (same `verifyDoctorJSON` as the trial build health check). Errors are localized
+  (`trial.error.build`), sanitized and truncated. On any failure the temp `bin/ares.new` is removed,
+  `updater.ReplaceFile` is NOT called, `bin/ares(.exe)` stays untouched and the state stays at phase
+  `built` (no `accepted_at`) — the trial can be fixed and accepted again. The trial binary's own
+  `Build` health check (`--version` + `doctor --json`) is unchanged; the smoke gate applies only to the
+  production binary rebuild in `Accept`/`buildProductionBinary` — nothing is pushed before this succeeds. Only then, for a recorded evolution
   branch, if `origin` exists it pushes the branch and then `main` (the same common step for fresh and
   `already_merged` retries: a push-branch failure keeps the local merge without push notes, a push-main
   failure adds note `trial.note.local_merge_kept`; a retry re-runs checks, rebuilds and re-pushes both),
