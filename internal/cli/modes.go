@@ -118,9 +118,10 @@ func buildRuntime(rootDir, settingsDir string, p runtimeParams) (*app.Runtime, *
 			fmt.Fprintln(p.Stderr, w)
 		}
 	}
-	primaryRole := rt.Roles.Role(rt.Primary)
+	rs := rt.SnapshotSettings()
+	primaryRole := rs.Roles.Role(rs.Primary)
 	if p.Model != "" || p.Provider != "" {
-		if err := applyPrimaryOverrides(rt, rt.Primary, primaryRole, p.Model, p.Provider); err != nil {
+		if err := applyPrimaryOverrides(rt, rs.Primary, primaryRole, p.Model, p.Provider); err != nil {
 			rt.Close()
 			return nil, nil, err
 		}

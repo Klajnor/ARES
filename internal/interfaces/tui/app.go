@@ -594,12 +594,13 @@ func (a *fsApp) headerLine(r *renderer) string {
 		session = a.current.ID
 	}
 	version := displayVersion(buildinfo.Version)
+	rs := a.rt.SnapshotSettings()
 	provider, model := a.sessionEffectiveModel()
 	if strings.TrimSpace(model) == "" {
-		provider = a.providerRefFor(a.rt.Config.Provider, a.rt.Config.BaseURL)
-		model = a.rt.Config.Model
+		provider = a.providerRefFor(rs.Config.Provider, rs.Config.BaseURL)
+		model = rs.Config.Model
 	}
-	return r.headerLine(version, provider, model, a.rt.Workspace, session)
+	return r.headerLine(version, provider, model, rs.Workspace, session)
 }
 
 // viewportLines — видимая часть транскрипта (прижата к низу) и, во время хода,
@@ -844,7 +845,7 @@ type mouseResultDialog interface {
 // его прямоугольника), иначе — основному экрану. В обычные клавиши мышь не
 // попадает (не пишется в редактор/фильтр/поиск).
 func (a *fsApp) handleMouse(k term.Key) {
-	if a.rt == nil || !a.rt.Config.Mouse {
+	if a.rt == nil || !a.rt.SnapshotSettings().Config.Mouse {
 		return // ARES_MOUSE=0: мышиные события игнорируются полностью
 	}
 	if a.dlg != nil {
@@ -1240,8 +1241,9 @@ func (a *fsApp) argCandidates(cmd, arg string) []ArgItem {
 			return nil
 		}
 		primary := make([]storage.Session, 0, len(sessions))
+		rsSessions := a.rt.SnapshotSettings()
 		for _, s := range sessions {
-			if a.rt.Roles.IsPrimaryRole(s.Role) {
+			if rsSessions.Roles.IsPrimaryRole(s.Role) {
 				primary = append(primary, s)
 			}
 		}
@@ -1256,7 +1258,7 @@ func (a *fsApp) argCandidates(cmd, arg string) []ArgItem {
 		if trimmed == "" {
 			return nil
 		}
-		store := knowledge.New(a.rt.Config.KnowledgeDir)
+		store := knowledge.New(a.rt.SnapshotSettings().Config.KnowledgeDir)
 		notes, err := store.List()
 		if err != nil {
 			return nil
@@ -1559,13 +1561,14 @@ func (a *fsApp) sessionID() string {
 // createActiveSession создаёт новую пустую сессию основной роли с
 // локализованным названием по умолчанию и привязкой начального workspace.
 func createActiveSession(rt *app.Runtime, lang string) (*storage.Session, error) {
-	created, err := rt.Storage.CreateSession(i18n.T(lang, "tui.session.defaultTitle"), rt.Primary, "")
+	rs := rt.SnapshotSettings()
+	created, err := rt.Storage.CreateSession(i18n.T(lang, "tui.session.defaultTitle"), rs.Primary, "")
 	if err != nil {
 		return nil, err
 	}
 	s := created
-	if strings.TrimSpace(rt.Workspace) != "" {
-		linked, linkErr := rt.Storage.SetSessionWorkspaces(s.ID, []string{rt.Workspace})
+	if strings.TrimSpace(rs.Workspace) != "" {
+		linked, linkErr := rt.Storage.SetSessionWorkspaces(s.ID, []string{rs.Workspace})
 		if linkErr != nil {
 			return nil, linkErr
 		}
@@ -1627,7 +1630,7 @@ func (a *fsApp) loadSessionTranscript(sessionID string) {
 		a.addError(err)
 		return
 	}
-	role := agent.RoleName(a.rt.Primary)
+	role := agent.RoleName(a.rt.SnapshotSettings().Primary)
 	if found, err := a.rt.Storage.GetSession(sessionID); err == nil && found != nil && found.Role != "" {
 		role = agent.RoleName(found.Role)
 	}
@@ -2320,7 +2323,7 @@ func (a *fsApp) showProjectLinks(id string) {
 		return
 	}
 	if s == nil {
-		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.SnapshotSettings().Primary)))
 		return
 	}
 	a.current = s
@@ -2336,7 +2339,7 @@ func (a *fsApp) openProjectTogglePicker(id string) {
 		return
 	}
 	if s == nil {
-		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.SnapshotSettings().Primary)))
 		return
 	}
 	a.current = s
@@ -2579,7 +2582,7 @@ func (a *fsApp) openWorkspaceTogglePicker(id string) {
 		return
 	}
 	if session == nil {
-		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.SnapshotSettings().Primary)))
 		return
 	}
 	a.current = session
@@ -2830,8 +2833,9 @@ func (a *fsApp) useSession(id string) {
 		a.addError(err)
 		return
 	}
-	if found == nil || !a.rt.Roles.IsPrimaryRole(found.Role) {
-		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+	rs := a.rt.SnapshotSettings()
+	if found == nil || rs.Roles == nil || !rs.Roles.IsPrimaryRole(found.Role) {
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, rs.Primary)))
 		return
 	}
 	a.switchToSession(found, false)
@@ -2848,7 +2852,7 @@ func (a *fsApp) openSessionActions(id string) {
 		return
 	}
 	if found == nil {
-		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.SnapshotSettings().Primary)))
 		return
 	}
 	title := a.tr("tui.dlg.resume.actions.title", found.Title, found.ID)
@@ -2928,7 +2932,7 @@ func (a *fsApp) deleteSession(id string) {
 		}
 	}
 	if !deleted {
-		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.Primary)))
+		a.addError(fmt.Errorf("%s", a.tr("tui.sessionNotFound", id, a.rt.SnapshotSettings().Primary)))
 		return
 	}
 	// Удалённая сессия не должна продолжать работать в фоне.
@@ -3006,7 +3010,7 @@ func importSessionFile(rt *app.Runtime, current *storage.Session, arg, lang stri
 	}
 	title := cleanSingleLine(imported.Title)
 	importedID := cleanSingleLine(imported.ID)
-	if rt.Roles.IsPrimaryRole(imported.Role) {
+	if rt.SnapshotSettings().Roles.IsPrimaryRole(imported.Role) {
 		return imported, i18n.T(lang, "tui.import.done", title, importedID), nil
 	}
 	return nil, i18n.T(lang, "tui.import.doneOtherRole", title, importedID, cleanSingleLine(imported.Role)), nil
@@ -3110,7 +3114,7 @@ func (a *fsApp) cmdCopy() {
 
 // cmdKnowledge открывает список заметок или результаты поиска в select-диалоге.
 func (a *fsApp) cmdKnowledge(arg string) {
-	store := knowledge.New(a.rt.Config.KnowledgeDir)
+	store := knowledge.New(a.rt.SnapshotSettings().Config.KnowledgeDir)
 	if arg == "" {
 		notes, err := store.List()
 		if err != nil {
@@ -3157,7 +3161,7 @@ func (a *fsApp) onNotePicked(res DialogResult) {
 	if res.Value == "" {
 		return
 	}
-	store := knowledge.New(a.rt.Config.KnowledgeDir)
+	store := knowledge.New(a.rt.SnapshotSettings().Config.KnowledgeDir)
 	note, err := store.Read(res.Value)
 	if err != nil {
 		a.addError(err)
@@ -3216,7 +3220,7 @@ func (a *fsApp) startTurnWith(text string, showUser bool, images []llm.Image, im
 		}
 		a.autoTitle = false
 	}
-	runRole := agent.RoleName(a.rt.Primary)
+	runRole := agent.RoleName(a.rt.SnapshotSettings().Primary)
 	if a.current != nil && a.current.Role != "" {
 		runRole = agent.RoleName(a.current.Role)
 	}

@@ -707,6 +707,8 @@ func applyToolFilter(rolesCfg *roles.Config, filter, available []string, lang st
 
 // RestrictRoleTools применяет --tools (r.ToolFilter) к указанной роли — нужно, когда
 // сессия выполняется под собственной primary-capable ролью, отличной от rt.Primary.
+// Вызывается только на старте до создания AgentSystem/параллельных читателей: мутирует
+// r.Roles in-place (под r.settingsMu).
 func (r *Runtime) RestrictRoleTools(role string) error {
 	if r == nil || len(r.ToolFilter) == 0 {
 		return nil

@@ -19,7 +19,7 @@ func currentSessionRole(rt *app.Runtime, current *storage.Session) string {
 		return current.Role
 	}
 	if rt != nil {
-		return rt.Primary
+		return rt.SnapshotSettings().Primary
 	}
 	return ""
 }

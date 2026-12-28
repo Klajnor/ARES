@@ -17,7 +17,7 @@ import (
 // statusContextVisible сообщает, показывать ли строку контекста при высоте h.
 // На низком терминале (h < 7) строка не помещается вместе с рамками и футером.
 func (a *fsApp) statusContextVisible(h int) bool {
-	return a.rt != nil && a.rt.Config.StatusContext && h >= 7
+	return a.rt != nil && a.rt.SnapshotSettings().Config.StatusContext && h >= 7
 }
 
 // refreshContextStats перечитывает последнюю usage-запись активной сессии и
@@ -70,7 +70,7 @@ func (a *fsApp) contextWindow() int {
 	if a.ctxWindow > 0 {
 		return a.ctxWindow
 	}
-	if w := a.rt.Config.ContextWindow; w > 0 {
+	if w := a.rt.SnapshotSettings().Config.ContextWindow; w > 0 {
 		return w
 	}
 	return config.DefaultContextWindow
@@ -91,7 +91,7 @@ func (a *fsApp) contextStats() (used, cache, window int) {
 // contextLine — строка статистики контекста для футера (тусклый стиль как
 // подсказка клавиш); пустая строка, если показ отключён настройкой.
 func (a *fsApp) contextLine(w int) string {
-	if a.rt == nil || !a.rt.Config.StatusContext {
+	if a.rt == nil || !a.rt.SnapshotSettings().Config.StatusContext {
 		return ""
 	}
 	used, cache, window := a.contextStats()
