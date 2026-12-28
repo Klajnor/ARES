@@ -240,7 +240,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 - Provider probe/import (`internal/app/provider_probe.go`, `opencode_import.go`,
   `internal/providers/models_file_write.go`): `Runtime.ProbeProvider(ctx, providerID, model)` loads
   `providers.Load`, resolves the probed provider's own key via `ResolveRoleAPIKey` (`"probe"` role config),
-  calls `probeSelfConfigModel` (timeout ≤60 s) and returns
+  passes the model's `providers.ResolveModelRuntimeSettings` (`Runtime` field of `selfConfigProbeTarget`:
+  `headers`/`bearerAuth`/`maxTokensField`/`disableReasoningEffort`/`ThinkingLevelMap`/`PromptCaching`, probe
+  limit stays 8) to `probeSelfConfigModel` (timeout ≤60 s) and returns
   `ProviderProbeResult{ProviderID, Provider, Model, BaseURL, OK, LatencyMs, Error, KeySource, KeyName,
   KeyHint}` with `MaskURLSecrets`/`Redact` on URL/error and only `db` key name/hint, env var name, `local`
   or `none` (never the secret). `PreviewOpenCodeImport(path)` parses JSONC (`stripJSONC`: comments and
@@ -250,13 +252,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   objects, unknown fields/top-level keys preserved, validation through `applyModelsData` — the same path as
   `Load`), writes `models.json` atomically 0600 with rollback on failure, stores literal `apiKey` values
   via `SaveProviderKey` (never in `models.json`) and calls `RefreshProviderKeys`. `{env:VAR}` keys merge into
-  `keyEnvs`; headers `{env:VAR}` become `${VAR}`; literal secret headers (`Authorization`, `api-key`,
-  `apikey`, `x-api-key`) and `{file:...}` refs are skipped with warnings; `cost` is copied as USD per 1M
-  tokens. TUI menu: probe runs in a goroutine over a buffered channel (`providerProbeCh`) with
-  `providerProbeSeq` invalidation and `pollProviderProbe` in the main loop (`defer cancelProviderProbe`);
-  Esc/cancel cancels the HTTP request and returns to provider actions; the import path prefills an existing
-  `<workspace|root>/opencode.json` or `~/.config/opencode/opencode.json`, shows a secret-free preview
-  (`openSelect`) and applies synchronously, reopening the providers list.
+  `keyEnvs`; headers `{env:VAR}` become `${VAR}`; literal secret headers (`isSecretHeaderName`: name contains
+  `authorization`/`api-key`/`api_key`/`apikey`/`token`/`secret`/`cookie`/`password`/`private-key`/
+  `privatekey`) and `{file:...}` refs are skipped with warnings naming only the header; templated
+  `${VAR}`/`{apiKey}` values are kept; `OpenCodeImportPlan.String()`/`GoString()` never print `dbKeys`;
+  `cost` is copied as USD per 1M tokens. TUI menu: probe runs in a goroutine over a buffered channel
+  (`providerProbeCh`) with `providerProbeSeq` invalidation and `pollProviderProbe` in the main loop
+  (`defer cancelProviderProbe`); the idle ticker path does NOT `continue` while `providerProbeCh != nil`, so
+  the result is polled and redrawn each tick without extra key presses; Esc/cancel cancels the HTTP request
+  and returns to provider actions; the import path prefills an existing `<workspace|root>/opencode.json` or
+  `~/.config/opencode/opencode.json`, shows a secret-free preview (`openSelect`, full line in `Label` with
+  the provider/header name first) and applies synchronously, reopening the providers list.
 - `internal/interfaces/tui/` — TUI with two modes sharing one runtime:
   - `parallel.go` — parallel sessions (background turns) in the fullscreen TUI: `sessionEvent{sid, ev}` and
     `sessionDone{sid, res}` route agent events and turn results by session id through the main-loop
@@ -1838,9 +1844,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   continues; three consecutive such responses emit `EventError` (`agent.lengthToolLoop`) and return an error
   after recording the paired results; detection is string-heuristic),
   fallback models (`RunAgentOptions.Fallbacks` built by `AgentSystem.buildFallbackLLMs` from
-  `roles.ResolveFallbackModels` when the role has `FallbackModels`; candidate equal to primary or
-  `NeedsKey` without key skipped; each candidate key via `s.resolveAPIKey` — own provider bucket, without a
-  resolver only the same endpoint inherits the role key — and `RegisterSecret`): `callWithLLM(client,
+  `roles.ResolveFallbackModels` when the role has `FallbackModels`, candidate `APIKeyEnv` cleared; candidate
+  equal to primary or `NeedsKey` without key skipped; each candidate key via
+  `AgentSystemOptions.ResolveFallbackKey` → `Runtime.ResolveFallbackKey(role, fb, baseAPIKey, baseProvider,
+  baseBaseURL)`: same provider/endpoint as the base role inherits `runCfg.APIKey` (including role
+  `api_key_env`/`ARES_<ROLE>_API_KEY`), another endpoint resolves with `resolveRoleKeyOpts(...,
+  useRoleKeyEnv=false)` (global env/bucket/`KeyEnvList()`, never role env key, fail-closed), then
+  `RegisterSecret`; bare systems without it keep `ResolveAPIKey`): `callWithLLM(client,
   definitions, retryCap)` returns `(resp, dur, err, emittedAny)`; after the primary retry/overflow-recovery
   path fails with `err != nil`, `!fallbackSwitched`, `len(Fallbacks) > 0`, `ctx.Err() == nil`,
   `!primaryEmitted` and `isFallbackEligibleError(err)` (transient per `isTransientLLMError` or HTTP

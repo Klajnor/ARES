@@ -219,12 +219,19 @@ Default tool matrix:
 - Fallback models (`agents.json` `"fallback": ["preset/model#effort", ...]`, max 8, validated at load against
   preset ids/effort; localized `roles.error.agentFallbackTooLong`/`presetNotFound`/`agentThinking`, no nested
   fallback; preserved by `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent`; `RoleConfig.FallbackModels`):
-  `roles.ResolveFallbackModels(list, base, lang)` returns candidate `RoleConfig`s (keys cleared; `"model"`
-  keeps the base provider/base URL/`ProviderID`). `AgentSystem.Run` builds `[]FallbackLLM{Provider, Model,
-  ReasoningEffort, Label, LLM}` for the effective run config: skips a candidate equal to the primary model,
-  resolves each candidate's own key via `ResolveAPIKey` (own `ProviderID`/`MatchIn`/`KeyEnvList` bucket; without
-  a resolver only the same endpoint inherits the role key, otherwise `""`), registers the key, skips a candidate
-  whose preset has `NeedsKey` without a key (when no `LLMFactory`); `Label` is `preset-or-ProviderID/model`
+  `roles.ResolveFallbackModels(list, base, lang)` returns candidate `RoleConfig`s (`APIKey`/`APIKeyEnv`/nested
+  fallback cleared; `"model"` keeps the base provider/base URL/`ProviderID`). `AgentSystem.Run` builds
+  `[]FallbackLLM{Provider, Model, ReasoningEffort, Label, LLM}` for the effective run config (`runCfg` after
+  session overrides): skips a candidate equal to the primary model, resolves each candidate's key via
+  `AgentSystemOptions.ResolveFallbackKey` (wired by `Runtime.NewAgentSystem` to
+  `Runtime.ResolveFallbackKey(role, fb, baseAPIKey, baseProvider, baseBaseURL)`): a candidate on the SAME
+  provider/endpoint as the base role inherits the base role's resolved key (`runCfg.APIKey`, including
+  `api_key_env`/`ARES_<ROLE>_API_KEY`); a candidate on ANOTHER endpoint uses
+  `resolveRoleKeyOpts(..., useRoleKeyEnv=false)` — global `AI_API_KEY`/`ARES_API_KEY`, its own
+  `ProviderID`/`MatchIn`/`KeyEnvList()` bucket, never role-level `api_key_env`/`ARES_<ROLE>_API_KEY`
+  (fail-closed `""` on resolver errors). Without `ResolveFallbackKey` (bare `AgentSystem` tests) the old path
+  is kept (`ResolveAPIKey`, or the same endpoint inherits `runCfg.APIKey`). The key is registered and a
+  candidate whose preset has `NeedsKey` without a key is skipped (when no `LLMFactory`); `Label` is `preset-or-ProviderID/model`
   (`security.Redact`). `RunAgent` switches inside the same turn (no second user message): `callWithLLM` is
   parameterized by client; fallback is tried only when `!primaryEmitted`, `ctx.Err()==nil`,
   `isFallbackEligibleError` (429/5xx/network/timeout via `isTransientLLMError` or HTTP 401/403/404; not 400,
@@ -237,8 +244,11 @@ Default tool matrix:
   `fallback` event via `tui.eventFallback`/`event.fallback`.
 - Provider probe/import (`internal/app/provider_probe.go`, `opencode_import.go`, `internal/providers/
   models_file_write.go`): `Runtime.ProbeProvider(ctx, providerID, model)` loads `providers.Load`, resolves the
-  provider's own key via `ResolveRoleAPIKey` (registers secret) and reuses `probeSelfConfigModel` (Minimal
-  `MaxTokens: 8`, timeout ≤60 s); returns `ProviderProbeResult{ProviderID, Provider, Model, BaseURL, OK,
+  provider's own key via `ResolveRoleAPIKey` (registers secret), applies the model's runtime settings from
+  `providers.ResolveModelRuntimeSettings` (`headers`/`bearerAuth`/`maxTokensField`/`disableReasoningEffort`/
+  `ThinkingLevelMap`/`PromptCaching`, headers already `${VAR}`-interpolated by `Load`) and reuses
+  `probeSelfConfigModel` (minimal `MaxTokens: 8`, timeout ≤60 s; `self_config` probes keep `Runtime == nil`);
+  returns `ProviderProbeResult{ProviderID, Provider, Model, BaseURL, OK,
   LatencyMs, Error, KeySource, KeyName, KeyHint}` with `Redact`+`MaskURLSecrets` on URL/error and only safe key
   name/`…last4`/env name (never the secret). `PreviewOpenCodeImport(path)` parses JSONC (`stripJSONC`: comments
   and trailing commas outside strings, 8 MiB limit, regular file) and returns an `OpenCodeImportPlan`
@@ -251,8 +261,11 @@ Default tool matrix:
   `RefreshProviderKeys`; `NewAgentSystem` reads `providers.Load` per creation so imported providers apply
   immediately. Mapping: `npm` containing `anthropic` (or id `anthropic`) → `api: anthropic` else `openai`;
   `options.baseURL` (fallback `baseUrl`), trimmed preset base URL when absent; `{env:VAR}` key → `keyEnvs`
-  merge; headers `{env:VAR}` → `${VAR}` (ARES `Load` interpolation); literal secret headers
-  (`Authorization`/`api-key`/`apikey`/`x-api-key`) skipped with warning; `{file:...}` key refs and disabled
+  merge; headers `{env:VAR}` → `${VAR}` (ARES `Load` interpolation); literal secret headers skipped with a
+  warning naming only the header (`isSecretHeaderName`: header name contains `authorization`/`api-key`/
+  `api_key`/`apikey`/`token`/`secret`/`cookie`/`password`/`private-key`/`privatekey`, e.g. `X-Goog-Api-Key`,
+  `Proxy-Authorization`, `Cookie`, `X-Auth-Token`), while templated `${VAR}`/`{apiKey}` values are kept;
+  `OpenCodeImportPlan.String()`/`GoString()` never print `dbKeys`; `{file:...}` key refs and disabled
   providers/new providers without base URL/models skipped with warnings; models get `context`/`maxTokens`/
   `cost` (`input`/`output`/`cacheRead`/`cacheWrite`, USD per 1M tokens — OpenCode/models.dev units) copied
   as-is; `defaultModel` from top-level `"model": "<ocID>/<model>"` or the first sorted model (existing/builtin

@@ -254,14 +254,19 @@ with the effective value).
   model in the current session, model visibility; `Runtime.SaveProviderKey`/`SetActiveProviderKeyFor`/
   `DisconnectProvider`/`ProviderKeySummaries`/`ProviderKeyStatus`, `settings.DB.DeleteProviderKeys`, live
   `RefreshProviderKeys`; "Check connection…" via `Runtime.ProbeProvider` — a live minimal request reusing the
-  `self_config` probe client (`MaxTokens: 8`, timeout ≤60 s), key resolved for the probed provider through
+  `self_config` probe client (`MaxTokens: 8`, timeout ≤60 s) with the model's runtime settings from
+  `providers.ResolveModelRuntimeSettings` (`headers`/`bearerAuth`/`maxTokensField`/`disableReasoningEffort`;
+  providers with header-only auth probe OK), key resolved for the probed provider through
   `ResolveRoleAPIKey` (never another provider's key), result `OK`/latency ms/key source (`db` name + `…last4`,
   env var name only, local, none)/masked URL/error sanitized with `Redact`+`MaskURLSecrets`; "Import from
   OpenCode (opencode.json)…" via `PreviewOpenCodeImport` → `ApplyOpenCodeImport` — JSONC parser (comments,
   trailing commas, 8 MiB limit), preview without secrets, sha256 check that the file did not change between
   preview and apply, literal OpenCode `apiKey` values stored only encrypted in `provider_keys` (never in
-  `models.json`), `{env:VAR}` → `keyEnvs`/`${VAR}` headers, literal secret headers not copied (warning),
-  `{file:...}` key refs not copied (warning), existing `models.json` fields preserved via
+  `models.json`), `{env:VAR}` → `keyEnvs`/`${VAR}` headers, literal secret headers not copied (warning) — any
+  header name containing `authorization`/`api-key`/`api_key`/`apikey`/`token`/`secret`/`cookie`/`password`/
+  `private-key`/`privatekey` (e.g. `X-Goog-Api-Key`, `Proxy-Authorization`, `Cookie`, `X-Auth-Token`);
+  templated `${VAR}`/`{apiKey}` values are kept, `{file:...}` key refs not copied (warning), existing
+  `models.json` fields preserved via
   `providers.BuildMergedModelsJSON` field-by-field merge + validation through the same `Load` path, atomic
   `models.json` write (0600, rollback on failure) and live `RefreshProviderKeys`), the provider connection wizard,
   `/model` key prompt and `/settings` "Log out (delete API key)" (deletes all keys of the current endpoint
@@ -434,9 +439,13 @@ an unknown preset or invalid `#effort` is a localized `agents.json` load error (
 / `roles.error.agentThinking`), more than 8 gives `roles.error.agentFallbackTooLong`; no nested fallback. The
 list is preserved by `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent` and exposed as
 `RoleConfig.FallbackModels`. At runtime `AgentSystem.Run` resolves candidates with
-`roles.ResolveFallbackModels`, skips a candidate equal to the primary model, resolves each candidate's own API
-key through the same role-key resolver (its own `ProviderID`/`MatchIn`/`KeyEnvList` bucket — never the failed
-provider's key), and skips a candidate whose preset has `needsKey: true` but no key (when no `LLMFactory`). A
+`roles.ResolveFallbackModels` (clears the candidate's `APIKey`/`APIKeyEnv`/nested fallback), skips a candidate
+equal to the primary model, resolves each candidate's API key via `Runtime.ResolveFallbackKey`: a candidate on
+the SAME provider/endpoint as the base role inherits the base role's resolved key (`runCfg.APIKey`, including
+a key from the role's `api_key_env`/`ARES_<ROLE>_API_KEY`); a candidate on ANOTHER endpoint gets only the
+global `AI_API_KEY`/`ARES_API_KEY`, the active key of its own `ProviderID`/`MatchIn` bucket or its
+`KeyEnvList()` — never the role's `api_key_env`/`ARES_<ROLE>_API_KEY` (fail-closed on resolver errors) — and
+skips a candidate whose preset has `needsKey: true` but no key (when no `LLMFactory`). A
 fallback is tried inside the current turn only after primary retries are exhausted or on 401/403/404, and only
 when the failure is a provider/network/timeout/auth/not-found error — never on context cancel (Esc/Ctrl+C),
 never when the primary already streamed text deltas (no duplicated output), and never on context overflow

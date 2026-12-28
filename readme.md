@@ -78,15 +78,18 @@
   провайдера пересчитывает ключ; `provider` в `agents.json` принимает и id провайдера (`alibaba` и др.);
   legacy-строка `AI_API_KEY` переносится автоматически; управление — `/settings` → «Провайдеры» (статусы
   без секретов, ключ, активный ключ, отключение только одного провайдера, модель в сессии, скрытие моделей,
-  проверка подключения живым запросом с задержкой и безопасной ошибкой, импорт провайдеров/моделей/ключей из
-  `opencode.json` с превью и сохранением литеральных ключей только в `provider_keys`; ключи из `{env:VAR}`
-  переносятся как `keyEnvs`, литеральные секретные заголовки не пишутся в `models.json`)
+  проверка подключения живым запросом с задержкой и безопасной ошибкой (учитывает `headers`/`bearerAuth` из
+  `models.json`), импорт провайдеров/моделей/ключей из `opencode.json` с превью и сохранением литеральных
+  ключей только в `provider_keys`; ключи из `{env:VAR}` переносятся как `keyEnvs`, литеральные секретные
+  заголовки (`authorization`/`api-key`/`api_key`/`token`/`secret`/`cookie`/`password` и др.) не пишутся в
+  `models.json`)
   и «API-ключи», мастер подключения, `ares setup`, веб-API; `ares doctor` показывает наличие ключа
   (`has_api_key`).
 - **Резервные модели (`fallback`)**: в `agents.json` у агента можно задать `"fallback": ["alibaba/qwen4-max", …]`
   (до 8 строк `"пресет/модель[#effort]"` или `"модель"`); при сбое основного провайдера (429/5xx/сеть/таймаут/
-  401/403/404) после ретраев ход пробует кандидатов по порядку с ключом и endpoint каждого кандидата (не ключом
-  упавшего провайдера), без дублирования сообщения пользователя и без повтора после уже отправленных дельт
+  401/403/404) после ретраев ход пробует кандидатов по порядку с key/endpoint каждого: кандидат на том же
+  endpoint наследует ключ роли (включая `api_key_env`/`ARES_<ROLE>_API_KEY`), на другом — ключ своего бакета
+  `ProviderID`/`KeyEnvList()` или глобальный `AI_API_KEY` (без ролевого env-ключа), без дублирования сообщения пользователя и без повтора после уже отправленных дельт
   стрима; успешный кандидат используется до конца хода, usage пишется на него, в событиях — `fallback`. Без
   `fallback` поведение прежнее.
 - **OpenCode Go**: подписка OpenCode Go (пресет `opencode-go`, ключ из `OPENCODE_API_KEY` как рантайм-fallback
@@ -318,13 +321,16 @@ English).
   accepts a provider id (`alibaba`, ...); the legacy `AI_API_KEY` row is migrated automatically;
   managed in `/settings` → "Providers" (statuses without secrets, set/change key, active key, disconnect only
   one provider, use a provider model in the session, model visibility, live connection check with latency and
-  sanitized errors, import of providers/models/keys from `opencode.json` with preview and literal keys stored
-  only in `provider_keys`; `{env:VAR}` keys become `keyEnvs`, literal secret headers are not written to
-  `models.json`) and "API keys", the connect wizard, `ares setup` and the web API.
+  sanitized errors that honors `models.json` `headers`/`bearerAuth`, import of providers/models/keys from
+  `opencode.json` with preview and literal keys stored only in `provider_keys`; `{env:VAR}` keys become
+  `keyEnvs`, literal secret headers (`authorization`/`api-key`/`api_key`/`token`/`secret`/`cookie`/`password`
+  etc.) are not written to `models.json`) and "API keys", the connect wizard, `ares setup` and the web API.
 - **Fallback models**: `agents.json` accepts `"fallback": ["alibaba/qwen4-max", ...]` (up to 8 specs
   `"preset/model[#effort]"` or `"model"`); when the primary provider fails (429/5xx/network/timeout/401/403/404)
-  after retries, the turn tries the candidates in order with each candidate's own key and endpoint (never the
-  failed provider's key), without duplicating the user message and without switching after streamed deltas; the
+  after retries, the turn tries the candidates in order with each candidate's key and endpoint: a candidate on
+  the same endpoint inherits the role key (including `api_key_env`/`ARES_<ROLE>_API_KEY`), another endpoint
+  uses its own `ProviderID`/`KeyEnvList()` bucket or global `AI_API_KEY` (never the role env key), without
+  duplicating the user message and without switching after streamed deltas; the
   first working candidate is used for the rest of the turn, usage is recorded for it and a `fallback` event is
   emitted. Without `fallback` behavior is unchanged.
 - **OpenCode Go**: OpenCode Go subscription (preset `opencode-go`, key from `OPENCODE_API_KEY` as a runtime

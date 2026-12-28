@@ -64,9 +64,20 @@ Newest entries first. Every entry is bilingual RU + EN.
   Тесты `internal/roles/fallback_test.go`, `internal/agent/fallback_test.go`,
   `internal/app/fallback_e2e_test.go` (2 httptest-сервера: A всегда 503, B SSE-текст; проверка ключей
   каждого провайдера, одного user-сообщения, пропуска кандидата без ключа при `needsKey: true`).
+- **Доработка раунда 1 (B1–B3, ревью)**: TUI-цикл не уходит в `continue` при `providerProbeCh != nil`, поэтому
+  результат фоновой пробы появляется без нажатий (e2e `TestProviderProbeResultAppearsWithoutKeysInFullscreen`);
+  ключ `fallback` резолвится `Runtime.ResolveFallbackKey`/`resolveRoleKeyOpts`: `ResolveFallbackModels` очищает
+  `APIKeyEnv`, кандидат на том же endpoint наследует ключ роли (включая `api_key_env`/`ARES_<ROLE>_API_KEY`),
+  на другом — глобальный env/свой бакет/`KeyEnvList()` без ролевого env-ключа (`fallback_key_e2e_test.go`);
+  литеральные секретные заголовки определяет `isSecretHeaderName` (подстроки `authorization`/`api-key`/
+  `api_key`/`apikey`/`token`/`secret`/`cookie`/`password`/`private-key`/`privatekey`, шаблоны
+  `${VAR}`/`{apiKey}` разрешены); `OpenCodeImportPlan.String()`/`GoString()` не печатают `dbKeys`; превью
+  импорта выводит имя провайдера/заголовка в начале полной строки `Label` (читаемо на ширине 100); проба
+  применяет `providers.ResolveModelRuntimeSettings` (`headers`/`bearerAuth`/`maxTokensField`/...) — провайдеры
+  с авторизацией только через заголовок проходят пробу; web `app.js` показывает событие `fallback`.
 - **Документация**: `docs/en/config.md`, `docs/ru/config.md`, `docs/en/tui.md`, `docs/ru/tui.md`,
   `docs/en/cli-rpc.md`, `docs/ru/cli-rpc.md`, `docs/en/agent.md`, `docs/en/architecture.md`, `readme.md`,
-  `AGENTS.md` (сокращён под бюджет: 32 486 байт blob ≤ 32 500, все прежние backtick-токены сохранены).
+  `AGENTS.md` (сокращён под бюджет: LF-blob ≤ 32 500 байт, все прежние backtick-токены сохранены).
 
 ### English
 - **Storage (`internal/storage`)**: with an empty `LeafID`, `fastLeafParentLocked` accepts an envelope only
@@ -119,9 +130,21 @@ Newest entries first. Every entry is bilingual RU + EN.
   (`tui.eventFallback`) and CLI (`event.fallback`), RU/EN i18n keys. Tests `internal/roles/fallback_test.go`,
   `internal/agent/fallback_test.go`, `internal/app/fallback_e2e_test.go` (two httptest servers: A always 503,
   B SSE text; per-provider key checks, one user message, keyless `needsKey: true` candidate skipped).
+- **Round 1 fixes (B1–B3, review)**: the TUI loop no longer `continue`s while `providerProbeCh != nil`, so the
+  background probe result appears without key presses
+  (`TestProviderProbeResultAppearsWithoutKeysInFullscreen`); the fallback key is resolved by
+  `Runtime.ResolveFallbackKey`/`resolveRoleKeyOpts`: `ResolveFallbackModels` clears `APIKeyEnv`, a candidate on
+  the same endpoint inherits the role key (including `api_key_env`/`ARES_<ROLE>_API_KEY`), another endpoint
+  uses global env/its own bucket/`KeyEnvList()` without the role env key (`fallback_key_e2e_test.go`); literal
+  secret headers are detected by `isSecretHeaderName` (substrings `authorization`/`api-key`/`api_key`/
+  `apikey`/`token`/`secret`/`cookie`/`password`/`private-key`/`privatekey`, templated `${VAR}`/`{apiKey}`
+  kept); `OpenCodeImportPlan.String()`/`GoString()` never print `dbKeys`; import preview puts the
+  provider/header name first in the full `Label` line (readable at width 100); the probe applies
+  `providers.ResolveModelRuntimeSettings` (`headers`/`bearerAuth`/`maxTokensField`/...), so header-only auth
+  providers probe OK; web `app.js` shows the `fallback` event.
 - **Docs**: `docs/en/config.md`, `docs/ru/config.md`, `docs/en/tui.md`, `docs/ru/tui.md`,
   `docs/en/cli-rpc.md`, `docs/ru/cli-rpc.md`, `docs/en/agent.md`, `docs/en/architecture.md`, `readme.md`,
-  `AGENTS.md` (trimmed under budget: 32 486-byte blob ≤ 32 500, all previous backtick tokens preserved).
+  `AGENTS.md` (trimmed under budget: LF blob ≤ 32 500 bytes, all previous backtick tokens preserved).
 
 ## 2026-12-28 — Быстрый листовой append в хранилище (без O(N²) перечитывания JSONL), лимит попыток межшаговой компакции и оценка токенов кириллицы/CJK
 ## 2026-12-28 — Fast leaf append in storage (no O(N²) JSONL rereads), mid-turn compaction attempt cap and Cyrillic/CJK token estimate

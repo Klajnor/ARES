@@ -252,15 +252,20 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
   `Runtime.SaveProviderKey`/`SetActiveProviderKeyFor`/`DisconnectProvider`/`ProviderKeySummaries`/
   `ProviderKeyStatus`, `settings.DB.DeleteProviderKeys`, живое обновление `RefreshProviderKeys`;
   «Проверить подключение…» через `Runtime.ProbeProvider` — живой минимальный запрос, переиспользующий
-  клиент пробы `self_config` (`MaxTokens: 8`, таймаут ≤60 с), ключ проверяемого провайдера через
+  клиент пробы `self_config` (`MaxTokens: 8`, таймаут ≤60 с) с рантайм-настройками модели из
+  `providers.ResolveModelRuntimeSettings` (`headers`/`bearerAuth`/`maxTokensField`/`disableReasoningEffort`;
+  провайдеры с авторизацией только через заголовок проходят пробу), ключ проверяемого провайдера через
   `ResolveRoleAPIKey` (никогда ключ другого провайдера), результат `OK`/задержка мс/источник ключа (`db` —
   имя + `…last4`, env — только имя переменной, локальный, нет)/маскированный URL/ошибка с
   `Redact`+`MaskURLSecrets`; «Импорт из OpenCode (opencode.json)…» через `PreviewOpenCodeImport` →
   `ApplyOpenCodeImport` — JSONC-парсер (комментарии, висячие запятые, лимит 8 МиБ), превью без секретов,
   sha256-проверка неизменности файла между превью и применением, литеральные `apiKey` из OpenCode хранятся
   только зашифрованно в `provider_keys` (никогда в `models.json`), `{env:VAR}` → `keyEnvs`/заголовки
-  `${VAR}`, литеральные секретные заголовки не переносятся (предупреждение), ссылки `{file:...}` не
-  переносятся (предупреждение), поля существующего `models.json` сохраняются поле-в-поле через
+  `${VAR}`, литеральные секретные заголовки не переносятся (предупреждение) — любое имя заголовка с
+  `authorization`/`api-key`/`api_key`/`apikey`/`token`/`secret`/`cookie`/`password`/`private-key`/
+  `privatekey` (например `X-Goog-Api-Key`, `Proxy-Authorization`, `Cookie`, `X-Auth-Token`); шаблонные
+  значения `${VAR}`/`{apiKey}` сохраняются, ссылки `{file:...}` не переносятся (предупреждение), поля
+  существующего `models.json` сохраняются поле-в-поле через
   `providers.BuildMergedModelsJSON` с валидацией тем же путём `Load`, атомарная запись `models.json` (0600,
   откат при ошибке) и живое обновление `RefreshProviderKeys`),
   мастер подключения провайдера, ввод ключа в `/model` и пункт `/settings` «Выйти (удалить API-ключ)»
@@ -438,10 +443,14 @@ CLI-прогонов) и `agents` — карта `id → агент`. Поля �
 (`roles.error.presetNotFound` / `roles.error.agentThinking`), больше 8 — `roles.error.agentFallbackTooLong`;
 вложенных fallback нет. Список сохраняется при `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent` и
 доступен как `RoleConfig.FallbackModels`. В рантайме `AgentSystem.Run` резолвит кандидатов через
-`roles.ResolveFallbackModels`, пропускает кандидата, совпадающего с основной моделью, резолвит ключ каждого
-кандидата тем же резолвером ключей роли (его собственная корзина `ProviderID`/`MatchIn`/`KeyEnvList` — никогда
-ключ упавшего провайдера) и пропускает кандидата с пресетом `needsKey: true` без ключа (если нет
-`LLMFactory`). Fallback пробуется внутри текущего хода только после исчерпания ретраев основной модели или
+`roles.ResolveFallbackModels` (очищает у кандидата `APIKey`/`APIKeyEnv`/вложенный fallback), пропускает
+кандидата, совпадающего с основной моделью, резолвит ключ каждого кандидата через `Runtime.ResolveFallbackKey`:
+кандидат на ТОМ ЖЕ провайдере/endpoint, что базовая роль, наследует разрешённый ключ базовой роли
+(`runCfg.APIKey`, включая ключ из `api_key_env`/`ARES_<ROLE>_API_KEY` роли); кандидат на ДРУГОМ endpoint
+получает только глобальный `AI_API_KEY`/`ARES_API_KEY`, активный ключ своего бакета `ProviderID`/`MatchIn`
+или `KeyEnvList()` — никогда ролевой `api_key_env`/`ARES_<ROLE>_API_KEY` (fail-closed при ошибке
+резолвера), и пропускает кандидата с пресетом `needsKey: true` без ключа (если нет `LLMFactory`). Fallback
+пробуется внутри текущего хода только после исчерпания ретраев основной модели или
 при 401/403/404, и только для ошибки провайдера/сети/таймаута/авторизации/404 — не при отмене контекста
 (Esc/Ctrl+C), не после уже отправленных дельт стрима основной модели (без дублирования текста) и не при
 переполнении контекста (этот путь остаётся за существующим `RecoverOverflow`/компакцией). Первый сработавший

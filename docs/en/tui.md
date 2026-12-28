@@ -636,7 +636,10 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   - "Check connection…" — pick a model of the provider (default first; if `Models` is empty the default model
     is probed directly), then a background live probe (`Runtime.ProbeProvider`) runs without freezing the UI:
     the waiting dialog has "Cancel check" and Esc cancels the HTTP request (seq invalidates a late result);
-    the result info dialog shows Connection OK / Connection failed, model, latency ms, key source without
+    the idle main loop keeps polling the probe channel each tick, so the result appears by itself without
+    extra key presses; the probe applies the model's `models.json` runtime settings (`headers`, `bearerAuth`,
+    `maxTokensField`, so header-only auth providers probe OK); the result info dialog shows Connection OK /
+    Connection failed, model, latency ms, key source without
     secrets (`key <name> …last4 (provider_keys)`, `environment variable <VAR>`, `not required (local
     provider)` or `no key found`), masked base URL and the sanitized error (no secret values/URLs);
   - "Choose active key…" — shown only when the provider has more than one stored key; lists key names (the
@@ -656,8 +659,11 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   - "Import from OpenCode (opencode.json)…" — input path (prefilled with an existing
     `<workspace>/opencode.json`, `<rootDir>/opencode.json` or `~/.config/opencode/opencode.json`); the preview
     dialog lists "Import" with the summary (providers, keys to store, warnings), each provider (name, target
-    id, model count, key kind: stored in provider_keys / env VAR / already saved / none) and warnings; no
-    secret value ever appears in the preview or errors. "Cancel"/Esc changes nothing; "Import" applies only
+    id, model count, key kind: stored in provider_keys / env VAR / already saved / none) and warnings; each
+    preview line is one full label with the provider/header name and the essence first (the warnings start
+    with the header name, e.g. `X-Goog-Api-Key: literal header secret skipped`), so it stays readable on
+    narrow terminals; no secret value ever appears in the preview or errors (only header names). "Cancel"/Esc
+    changes nothing; "Import" applies only
     if the source file is unchanged since preview, writes `models.json` atomically after validating the
     merged file, stores literal keys encrypted in `provider_keys` for the target bucket and refreshes the
     provider list/role keys immediately. See [config.md](config.md) for the full mapping.
