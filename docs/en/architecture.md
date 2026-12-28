@@ -1958,9 +1958,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `first_kept_id` never keeps an orphan tool result; if the walk hits its start, it aligns forward to the
   first non-tool message or errors `нечего сжимать`); mid-turn compaction is driven by `AgentSystem.Run`'s
   `PrepareRequest` (`system.go`): for stored sessions (`!Ephemeral`, non-empty `session.ID`, non-nil
-  `Storage`) before each LLM request it estimates `history + toolsTokens` against the same threshold, fires
-  only when the estimate dropped since the last mid-turn compaction (anti-loop; at most 3 mid-turn
-  compactions per run, errors ignored) and rebuilds `[system] + sanitizeHistory(newHist)`;
+  `Storage`) before each LLM request from the second one of the turn (`prepRequests > 1`) it measures the
+  request messages including the system prompt plus `toolsTokens` (`measure`), fires while above the
+  threshold and either first time or when the estimate grew again past `lastCompactTokens` (the `measure`
+  of the `[system] + sanitizeHistory(newHist)` list returned after the previous compaction; anti-loop; at
+  most 3 mid-turn compactions per run, errors ignored) and rebuilds that list; `midTurnCompacts` increments
+  only when history actually changed;
   `CompactionResult`),
   `branch.go` (`SwitchBranch(ctx, sessionID, targetEntryID, summarizeOld)`: validates session/entry, errors
   localized via `i18n.T` (`ARES_LANG`: `agent.notReady`, `agent.branch.*`), returns nil on the same-leaf

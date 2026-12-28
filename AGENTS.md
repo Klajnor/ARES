@@ -200,21 +200,20 @@ code). MIT (`LICENSE`); `readme.md` keeps honest Pi + OpenCode attribution (RU+E
   `contextWindow`/`context_window`/`contextLength`/`context_length`; `providers.ModelContextWindow`, no
   network) > 128000; `models.json` also sets runtime LLM options (`headers`, `keyEnvs`, `maxTokensField`,
   `disableReasoningEffort`, `bearerAuth`, `promptCaching`, model `maxTokens`/`noReasoningEffort`/
-  `thinkingLevelMap`/`cost`/`hidden`) via `providers.ResolveModelRuntimeSettings` in
-  `AgentSystem.buildLLM`. `llm.DetectModelContextWindow` caches per `provider|endpoint|model` (12 h / 5
-  min), `CachedModelContextWindow` cache-only for TUI; `ARES_MODEL_CONTEXT_DETECT` (default on;
-  `0`/`false`/`off`/`no` disables detection only; skipped for `LLMFactory`/ephemeral runs);
+  `thinkingLevelMap`/`cost`/`hidden`) via `providers.ResolveModelRuntimeSettings` (`buildLLM`).
+  `llm.DetectModelContextWindow` caches per `provider|endpoint|model` (12h/5min),
+  `CachedModelContextWindow` cache-only for TUI; `ARES_MODEL_CONTEXT_DETECT` (default on;
+  `0`/`false`/`off`/`no` off; skipped with `LLMFactory`/ephemeral);
   auto-compaction threshold `window - CompactReserve`; estimate counts `RawContent` + tool schemas;
-  mid-turn auto-compaction via `PrepareRequest` (stored sessions, ≤3/run); `first_kept_id` aligns to
-  tool-batch start.
+  mid-turn auto-compaction via `PrepareRequest` (stored sessions, req>1, `msgs+tools` incl. system,
+  ≤3/run; repeats only on `> lastCompactTokens` while > threshold); `first_kept_id` aligns to tool-batch start.
 - "provider/model" strings (TUI header, agent dialog, session details, CLI banner) show the
-  effective model of the session's selected agent (incl. session overrides; TUI header updates on agent/
-  session switch), provider = `ProviderID` or preset id by `(api, baseURL)` (`providers.Ref`:
+  effective model of the session's selected agent (incl. overrides; header follows agent/session
+  switch), provider = `ProviderID` or preset id by `(api, baseURL)` (`providers.Ref`:
   `deepseek/deepseek-flash`), else API type.
 - Recording a `model_change` (TUI/line `/model`, RPC `set_model`, web `POST /api/settings`) uses the
   resolved primary-role config (`Roles.PrimaryRole()`: provider/base URL incl. default base URL and role
-  env/`agents.json`/`roles.json`, else `Config`); `/settings` "Provider connection" wizard records its
-  values.
+  env/`agents.json`/`roles.json`, else `Config`); `/settings` wizard records them.
 - TUI/web provider menus use presets + `models.json` (overrides built-ins, new providers before `custom`,
   validation/fallback to presets, `apiKey` never shown; `custom`/empty base URL never picked
   in web; `persistModelPreset` refuses them). `/settings` → Providers: statuses without secrets (DB key

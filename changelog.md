@@ -30,8 +30,9 @@ Newest entries first. Every entry is bilingual RU + EN.
   `cutIdx` назад к assistant с `tool_calls`, если граница `first_kept_id` попадала на `role:"tool"`
   (или вперёд, если упёрлась в начало) — сохранённая история не начинается с осиротевшего tool-результата.
   Межшаговая авто-компакция в `AgentSystem.Run` через `PrepareRequest` (`midTurnPrepare`): для сессий
-  хранилища, со второго запроса хода, при `история + toolsTokens > порог`, только если оценка
-  уменьшилась с прошлого сжатия и не больше 3 сжатий за ход; ошибки не валят ход.
+  хранилища, со второго запроса хода, при оценке сообщений запроса с system prompt и схемами тулов
+  выше порога; повторно — только когда оценка снова выросла относительно значения сразу после
+  прошлого сжатия, но не больше 3 сжатий за ход; ошибки не валят ход.
 - **Поиск и чтение (`internal/tools/builtin`)**: `grep`/`glob` проверяют `ctx` (в начале, на каждом файле,
   каждые 64 строки и после обхода) и возвращают `context.Canceled`; `readFileTool` принимает `ctx` и тоже
   проверяет отмену (`self_read`/`workspace_read`). Пометка `max_results` появляется только при реальном
@@ -65,9 +66,10 @@ Newest entries first. Every entry is bilingual RU + EN.
   `CompactSession` aligns `cutIdx` back to the `assistant` with `tool_calls` when the `first_kept_id`
   boundary landed on `role:"tool"` (or forward if the walk hits its start) — kept history never begins with
   an orphan tool result. Mid-turn auto-compaction in `AgentSystem.Run` via `PrepareRequest`
-  (`midTurnPrepare`): stored sessions only, from the second request of a turn, when `history + toolsTokens >
-  threshold`, only if the estimate dropped since the previous compaction and at most 3 compactions per
-  turn; errors never fail the turn.
+  (`midTurnPrepare`): stored sessions only, from the second request of a turn, when the request messages
+  estimate including the system prompt and tool schemas exceeds the threshold; it repeats only when the
+  estimate has grown again past its post-compaction value, at most 3 compactions per turn; errors never
+  fail the turn.
 - **Search and reads (`internal/tools/builtin`)**: `grep`/`glob` check `ctx` (at entry, per file, every 64
   lines and after the walk) and return `context.Canceled`; `readFileTool` takes `ctx` and checks
   cancellation too (`self_read`/`workspace_read`). The `max_results` note appears only on actual overflow:

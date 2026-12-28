@@ -1033,9 +1033,11 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	}
 	// Межшаговая авто-компакция: PrepareRequest вызывается loop.go перед каждым LLM-запросом
 	// (в т.ч. между шагами одного хода). Счётчики локальны для Run (не поля AgentSystem —
-	// параллельные сессии не пересекаются). Не больше 3 сжатий за ход; повторное сжатие без
-	// уменьшения контекста не запускается (lastCompactTokens). Best-effort: ошибки сжатия/
+	// параллельные сессии не пересекаются). Не больше 3 сжатий за ход; повторное сжатие —
+	// только когда контекст снова вырос относительно оценки после прошлого сжатия
+	// (used > lastCompactTokens) и снова выше порога. Best-effort: ошибки сжатия/
 	// перечитывания истории не валят ход.
+	measure := func(ms []llm.Message) int { return estimateHistoryTokens(ms) + toolsTokens }
 	lastCompactTokens := 0
 	midTurnCompacts := 0
 	prepRequests := 0
@@ -1045,16 +1047,16 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		// Первый запрос хода уже прошёл предшаговую компакцию — межшаговая только после шага.
 		if prepRequests > 1 && !opts.Ephemeral && strings.TrimSpace(session.ID) != "" && s.Storage != nil && midTurnCompacts < 3 && contextWindow > 0 {
 			threshold := autoCompactThreshold(contextWindow, s.Config.CompactReserve)
-			used := estimateHistoryTokens(messages) + toolsTokens
-			if threshold > 0 && used > threshold && (lastCompactTokens == 0 || used < lastCompactTokens) {
+			used := measure(messages)
+			if threshold > 0 && used > threshold && (lastCompactTokens == 0 || used > lastCompactTokens) {
 				if hist, histErr := s.Storage.GetMessages(session.ID); histErr == nil {
 					newHist, compactErr := s.maybeAutoCompact(prepCtx, session.ID, systemPrompt, hist, contextWindow, toolsTokens)
 					compacted := compactErr == nil && (len(newHist) != len(hist) ||
 						(len(newHist) > 0 && len(hist) > 0 && newHist[0].Content != hist[0].Content))
 					if compacted {
 						midTurnCompacts++
-						lastCompactTokens = estimateHistoryTokens(newHist) + toolsTokens
 						baseMsgs = append([]llm.Message{{Role: "system", Content: systemPrompt}}, sanitizeHistory(newHist)...)
+						lastCompactTokens = measure(baseMsgs)
 					}
 				}
 			}

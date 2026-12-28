@@ -233,6 +233,7 @@ type midTurnFakeLLM struct {
 	summaryCalls int
 	requests     [][]llm.Message
 	alwaysTool   bool
+	toolsTokens  int
 }
 
 func (f *midTurnFakeLLM) Chat(_ context.Context, messages []llm.Message, opts llm.ChatOptions) (*llm.ChatResponse, error) {
@@ -246,6 +247,9 @@ func (f *midTurnFakeLLM) Chat(_ context.Context, messages []llm.Message, opts ll
 	f.mainCalls++
 	n := f.mainCalls
 	f.requests = append(f.requests, append([]llm.Message(nil), messages...))
+	if f.toolsTokens == 0 {
+		f.toolsTokens = estimateToolDefsTokens(opts.Tools)
+	}
 	always := f.alwaysTool
 	f.mu.Unlock()
 	if always || n == 1 {
@@ -347,7 +351,9 @@ func TestMidTurnAutoCompaction(t *testing.T) {
 }
 
 // TestMidTurnAutoCompactionBounded: при микроскопическом окне и постоянных tool_calls
-// межшаговая компакция не зацикливается: ход завершается по MaxSteps, сводок <= 4.
+// каждый шаг добавляет новый тяжёлый tool-результат (used > lastCompactTokens), поэтому
+// межшаговые сжатия достигают жёсткого лимита ровно в 3 (запросы 2, 3, 4), дальше лимит
+// держит ход, и он завершается по MaxSteps без зависания.
 func TestMidTurnAutoCompactionBounded(t *testing.T) {
 	fake := &midTurnFakeLLM{alwaysTool: true}
 	const maxSteps = 12
@@ -372,14 +378,111 @@ func TestMidTurnAutoCompactionBounded(t *testing.T) {
 	if mainCalls != maxSteps {
 		t.Errorf("main LLM calls = %d, want %d", mainCalls, maxSteps)
 	}
-	if summaryCalls < 1 {
-		t.Errorf("summaryCalls = %d, want >= 1 (компакция должна была сработать хотя бы раз)", summaryCalls)
-	}
-	if summaryCalls > 4 {
-		t.Errorf("summaryCalls = %d, want <= 4 (защита от лупа межшаговой компакции)", summaryCalls)
+	// Стартовая компакция на пустой истории не срабатывает (nonSummary < 2), поэтому все
+	// summary-запросы здесь — межшаговые; при росте каждый шаг лимит достигается ровно в 3.
+	if summaryCalls != 3 {
+		t.Errorf("summaryCalls = %d, want 3 (midTurnCompacts < 3: сжатия на запросах 2, 3, 4)", summaryCalls)
 	}
 	entries, _ := store.GetEntries(outcome.SessionID)
-	if got := countCompactions(entries); got < 1 || got > 3 {
-		t.Errorf("compaction entries = %d, want 1..3 (midTurnCompacts < 3)", got)
+	if got := countCompactions(entries); got != 3 {
+		t.Errorf("compaction entries = %d, want 3 (midTurnCompacts < 3)", got)
+	}
+}
+
+// probeMidTurnRequestMeasure измеряет первый запрос хода тем же способом, что и Run
+// (measure = estimateHistoryTokens(messages) + toolsTokens), на отдельной сессии с
+// огромным окном (без компакции).
+func probeMidTurnRequestMeasure(t *testing.T) int {
+	t.Helper()
+	probeFake := &midTurnFakeLLM{}
+	probe, _, _ := newMidTurnSystem(t, 1, probeFake)
+	probe.Config.ContextWindow = 1_000_000
+	probe.Config.ContextWindowExplicit = true
+	probe.Config.CompactReserve = 1000
+	probe.Config.CompactKeepTokens = 1
+	probe.Config.ModelContextDetect = false
+	if _, err := probe.Run(context.Background(), RoleOrchestrator, "hi", RunOptions{}); err != nil {
+		t.Fatalf("probe Run: %v", err)
+	}
+	probeFake.mu.Lock()
+	defer probeFake.mu.Unlock()
+	if len(probeFake.requests) == 0 {
+		t.Fatal("probe: LLM не получил ни одного запроса")
+	}
+	return estimateHistoryTokens(probeFake.requests[0]) + probeFake.toolsTokens
+}
+
+// TestMidTurnAutoCompactionRepeatsOnGrowth: при повторном росте контекста за один ход
+// срабатывает несколько межшаговых компакций (не одна), вплоть до лимита 3.
+// Размеры выводятся из тех же estimate-функций, что и в коде, поэтому число компакций
+// детерминировано и не зависит от таймингов:
+//   - O = оценка первого запроса (system + "hi" + схемы тулов);
+//   - g = прирост шага: assistant(tool_call) + role:tool с bigResult;
+//   - threshold T = O + 2*g + 200 (window=2T, reserve=T → autoCompactThreshold = T);
+//   - CompactKeepTokens = g/2 < g → после сжатия остаётся только последняя пара
+//     assistant+tool: оценка L ≈ O + g + summary < T.
+//
+// После сжатия один шаг даёт L + g < T, второй — L + 2g > T, значит сжатия идут ровно
+// на запросах 4, 6, 8 (первый запрос хода пропускается, стартовая компакция на пустой
+// истории не срабатывает): summaryCalls == 3, затем лимит.
+func TestMidTurnAutoCompactionRepeatsOnGrowth(t *testing.T) {
+	fake := &midTurnFakeLLM{alwaysTool: true}
+	const maxSteps = 12
+	system, store, bigResult := newMidTurnSystem(t, maxSteps, fake)
+	sampleAssistant := llm.Message{
+		Role: "assistant",
+		ToolCalls: []llm.ToolCall{{
+			ID:       "call_1",
+			Type:     "function",
+			Function: llm.FunctionCall{Name: "test_big_tool", Arguments: "{}"},
+		}},
+	}
+	sampleTool := llm.Message{Role: "tool", ToolCallID: "call_1", Content: bigResult}
+	growth := estimateMessageTokens(sampleAssistant) + estimateMessageTokens(sampleTool)
+	if growth <= 200 {
+		t.Fatalf("рост шага слишком мал для фикстуры: g=%d", growth)
+	}
+	overhead := probeMidTurnRequestMeasure(t)
+	const margin = 200 // запас на summary-сообщение и различия оценки system/user
+	threshold := overhead + 2*growth + margin
+	system.Config.ContextWindow = 2 * threshold
+	system.Config.ContextWindowExplicit = true
+	system.Config.CompactReserve = threshold
+	system.Config.CompactKeepTokens = growth / 2
+	system.Config.ModelContextDetect = false
+
+	outcome, err := system.Run(context.Background(), RoleOrchestrator, "hi", RunOptions{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if outcome.StopReason != StopMaxSteps {
+		t.Errorf("StopReason = %q, want StopMaxSteps", outcome.StopReason)
+	}
+	fake.mu.Lock()
+	reqs := append([][]llm.Message(nil), fake.requests...)
+	summaryCalls := fake.summaryCalls
+	mainCalls := fake.mainCalls
+	fake.mu.Unlock()
+	if mainCalls != maxSteps {
+		t.Fatalf("main LLM calls = %d, want %d", mainCalls, maxSteps)
+	}
+	if summaryCalls < 2 {
+		t.Fatalf("межшаговых сжатий = %d, want >= 2 (повторные сжатия при новом росте контекста не срабатывают)", summaryCalls)
+	}
+	if summaryCalls != 3 {
+		t.Errorf("межшаговых сжатий = %d, want 3 (сжатия на запросах 4, 6, 8; затем лимит midTurnCompacts < 3)", summaryCalls)
+	}
+	for i, msgs := range reqs {
+		if len(msgs) == 0 || msgs[0].Role != "system" || strings.TrimSpace(msgs[0].Content) == "" {
+			t.Errorf("request[%d]: первое сообщение не system-промпт: %+v", i, msgs)
+		}
+		assertNoOrphanToolResults(t, fmt.Sprintf("request[%d]", i), msgs)
+	}
+	entries, err := store.GetEntries(outcome.SessionID)
+	if err != nil {
+		t.Fatalf("GetEntries: %v", err)
+	}
+	if got := countCompactions(entries); got != 3 {
+		t.Errorf("compaction entries = %d, want 3", got)
 	}
 }

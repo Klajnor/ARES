@@ -155,8 +155,10 @@ Default tool matrix:
   web UI via its `app.js` `retry` branch (localized `state.t.retry` label, `#attempt`, redacted message).
 - The agent system may auto-compact the session before a turn AND between steps of a long turn (through
   `PrepareRequest`, just before each LLM request; stored sessions only, not `--no-session`; at most 3
-  mid-turn compactions per run plus the pre-turn one; best effort — errors never fail the turn; a repeated
-  compaction without reducing the estimated context is skipped). Code-side, all roles: assistant turns and
+  mid-turn compactions per run plus the pre-turn one; best effort — errors never fail the turn; mid-turn
+  is checked from the second request of a turn and re-fires only when the request estimate (messages
+  including the system prompt + tool schemas) has grown again above its post-compaction value and is still
+  over the threshold). Code-side, all roles: assistant turns and
   delegated subagents alike; see `internal/agent/compaction.go`. The estimate includes the system prompt,
   history, `RawContent` (Anthropic thinking blocks) and tool JSON schemas; `first_kept_id` is aligned to the
   start of a tool batch so the kept history never begins with an orphan `role:"tool"` message. Not driven by

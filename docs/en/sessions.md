@@ -66,7 +66,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   thinking lines when overridden; `/tree` shows previews for the new entry kinds.
 - **Context compaction**: manual `/session compact [instructions]` in the TUI and automatic before an agent turn
   (and between steps of a long turn, via `PrepareRequest`, for stored sessions; at most 3 mid-turn
-  compactions per run, skipped when a previous compaction did not reduce the estimate) when the estimate of
+  compactions per run, re-fired only when the request estimate including the system prompt grew past its
+  value right after the previous compaction and is still above the threshold) when the estimate of
   "system prompt + history + `RawContent` + tool JSON schemas" (≈1 token per 4 runes) exceeds
   `ContextWindow − CompactReserve`. The summary is produced by the LLM and stored as a compaction entry in
   the same tree; subsequent requests replace older messages with that summary while the original entries
