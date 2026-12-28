@@ -835,8 +835,9 @@ func (s *Store) fastLeafParentLocked(session *Session) (string, map[string]bool,
 		}
 		// LeafID == "" и !LeafCleared: currentLeafID вернёт "" (строка 366), если в файле есть
 		// хоть одна не-legacy запись. Валидный envelope последней непустой строки хвоста —
-		// именно такая запись, дальше по файлу искать не нужно.
-		if !tailEnvelopeValid(typ, line) {
+		// именно такая запись, дальше по файлу искать не нужно. ID с префиксом legacy-
+		// legacyOnlyEntries считает legacy-записью → отдаём решение точному fallback.
+		if strings.HasPrefix(probe.ID, "legacy-") || !tailEnvelopeValid(typ, line) {
 			return "", nil, false, nil
 		}
 		tailIDs[probe.ID] = true
@@ -851,7 +852,11 @@ func (s *Store) fastLeafParentLocked(session *Session) (string, map[string]bool,
 func (s *Store) writeLeafEntryLocked(session *Session, entry Entry, now string) error {
 	line, err := encodeEntry(entry)
 	if err != nil {
-		return fmt.Errorf("не удалось сериализовать %s: %w", entry.Kind, err)
+		label := entry.Kind
+		if entry.Kind == "message" {
+			label = "сообщение"
+		}
+		return fmt.Errorf("не удалось сериализовать %s: %w", label, err)
 	}
 	if err := s.appendJSONLine(s.messagesFile(session.ID), line); err != nil {
 		return err
