@@ -5,6 +5,57 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Меню провайдеров в /settings, настройка агентов и исправление проверки ключей OpenCode Go
+## 2026-12-28 — Providers menu in /settings, Agents settings and OpenCode Go key checks
+
+### Русский
+- **Меню `/settings` упрощено**: вместо отдельных пунктов `Login`, `Providers`, `Model`, `Thinking`,
+  `Base URL`, `API keys`, `Logout` оставлен один пункт **`Providers`** с тремя действиями — **`Connect`**
+  (подключение провайдера с проверкой ключа в фоне **до** сохранения и импортом `opencode.json`), **`List`**
+  (только подключённые провайдеры с действиями смены/выбора ключа, проверки, использования модели в сессии
+  и отключения) и **`Models`** (включение/скрытие моделей только подключённых провайдеров). При ошибке
+  проверки ключ, настройки и сессия не меняются, причина показывается с маскированием секретов, открывается
+  повторный ввод ключа; отмена проверки отменяет запрос и игнорирует поздний ответ. В `/settings` добавлен
+  пункт **`Agents`** — настройка модели и reasoning effort агентов (`agents.json`) с возвратом обратно в
+  `/settings`. Модель и усилие текущей сессии по-прежнему выбираются командами `/model` и `/thinking` —
+  встроенных слэш-команд по-прежнему 14. Подсказки перенесённых команд `/login` и `/logout` ведут в новые
+  разделы: `/settings (Providers -> Connect)` и `/settings (Providers -> List)`.
+- **Исправлена проверка API-ключей (`ProbeProvider` и проверки `self_config`)**: проба теперь отправляет
+  заголовок `x-opencode-session`, который требует OpenCode Go, поэтому тест больше не падает с
+  `400 MissingSessionID` до проверки ключа. Для OpenCode Go добавлена предварительная бесплатная проверка
+  `GET /inference/go/v1/usage`, которая до тратящего токены запроса точно различает
+  недействительный/истёкший/отозванный ключ (`401`) и отсутствие активной подписки Go (`403`), с понятной
+  локализованной подсказкой, где выпустить персональный ключ (`oc_sk_...`, Console → API keys, Expiration:
+  Never, Models only). Добавлен `ProbeProviderWithKey` (кандидатный ключ проверяется без чтения и записи
+  БД) и `ProbeProviderWithKeyAt` (проба на введённом Base URL).
+- **Исправлен текст ошибки `401/403`**: убрана жёстко зашитая русская подсказка «проверьте ключ
+  `AI_API_KEY`» — теперь сообщение локализовано (`en`/`ru`) и указывает и на меню `Providers`, и на env
+  ключи (`AI_API_KEY`, env провайдера), упоминая возможность истечения или отзыва ключа.
+
+### English
+- **Simplified `/settings` menu**: instead of separate `Login`, `Providers`, `Model`, `Thinking`,
+  `Base URL`, `API keys`, `Logout` items there is one **`Providers`** item with three actions — **`Connect`**
+  (connect to a provider with a background key probe **before** saving, plus `opencode.json` import),
+  **`List`** (connected providers only: change/choose key, probe, use a model in the session, disconnect) and
+  **`Models`** (enable/hide models of connected providers only). A failed probe changes no key, settings or
+  session, shows the masked reason and reopens the key input; cancelling a probe aborts the request and
+  ignores a late result. `/settings` gains an **`Agents`** item — per-agent model and reasoning effort
+  settings (`agents.json`) returning to `/settings`. The current session's model and effort are still chosen
+  with `/model` and `/thinking` — still 14 built-in slash commands. Moved `/login` and `/logout` hints point
+  to the new sections: `/settings (Providers -> Connect)` and `/settings (Providers -> List)`.
+- **Fixed API key probes (`ProbeProvider` and `self_config` checks)**: probes now send the
+  `x-opencode-session` header required by OpenCode Go, so the check no longer fails with
+  `400 MissingSessionID` before checking the key. For OpenCode Go a free `GET /inference/go/v1/usage`
+  pre-check now distinguishes an invalid/expired/revoked key (`401`) from a missing Go subscription (`403`)
+  before any token-spending request, with a localized hint where to create a Personal API key
+  (`oc_sk_...`, Console → API keys, Expiration: Never, Models only). Added `ProbeProviderWithKey` (probes a
+  candidate key without reading or writing the DB) and `ProbeProviderWithKeyAt` (probes the entered Base URL).
+- **Fixed the `401/403` error text**: the hardcoded Russian «проверьте ключ `AI_API_KEY`» hint is gone — the
+  message is now localized (`en`/`ru`) and points to the `Providers` menu, provider env and `AI_API_KEY`,
+  mentioning that the key may be expired or revoked.
+
+---
+
 ## 2026-12-28 — Удалённые MCP-серверы по streamable HTTP (JSON и SSE)
 ## 2026-12-28 — Remote MCP servers over streamable HTTP (JSON and SSE)
 
