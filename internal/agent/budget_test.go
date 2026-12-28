@@ -102,7 +102,7 @@ func TestToolCallsPairedHelperNonVacuous(t *testing.T) {
 	if toolCallsPaired(broken) {
 		t.Fatal("toolCallsPaired must reject unpaired tool_call")
 	}
-	fixed := append([]llm.Message{broken[0], {Role: "tool", ToolCallID: "x1", Content: "ok"}})
+	fixed := append([]llm.Message{broken[0]}, llm.Message{Role: "tool", ToolCallID: "x1", Content: "ok"})
 	if !toolCallsPaired(fixed) {
 		t.Fatal("toolCallsPaired must accept paired tool_call")
 	}
