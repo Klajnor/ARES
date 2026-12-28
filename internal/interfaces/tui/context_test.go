@@ -285,7 +285,7 @@ func TestContextStatsDetectDisabledUsesExplicit(t *testing.T) {
 
 // TestContextStatsDetectDisabledUsesModelCatalog: при ARES_MODEL_CONTEXT_DETECT=0 сетевой
 // детект отключается, но справочник моделей продолжает работать: без явного
-// ARES_CONTEXT_WINDOW для deepseek-flash (https://api.deepseek.com) окно = 1 000 000,
+// ARES_CONTEXT_WINDOW для deepseek-flash (https://api.deepseek.com) окно = 1 048 576,
 // а не дефолтные 128 000.
 func TestContextStatsDetectDisabledUsesModelCatalog(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
@@ -302,13 +302,13 @@ func TestContextStatsDetectDisabledUsesModelCatalog(t *testing.T) {
 		t.Fatal("ARES_MODEL_CONTEXT_DETECT=0 не применился")
 	}
 	a.ensureSession()
-	if _, _, window := a.contextStats(); window != 1000000 {
-		t.Errorf("detect off: window=%d, want 1000000 (справочник моделей)", window)
+	if _, _, window := a.contextStats(); window != 1048576 {
+		t.Errorf("detect off: window=%d, want 1048576 (справочник моделей)", window)
 	}
 }
 
 // TestContextStatsCatalogWindowWithoutCache: детект включён, но кэш окна модели пуст —
-// окно всё равно берётся из справочника моделей (deepseek-flash → 1 000 000).
+// окно всё равно берётся из справочника моделей (deepseek-flash → 1 048 576).
 func TestContextStatsCatalogWindowWithoutCache(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	llm.ResetModelContextCache()
@@ -326,8 +326,8 @@ func TestContextStatsCatalogWindowWithoutCache(t *testing.T) {
 		t.Fatalf("кэш окна модели должен быть пуст, получено %d", w)
 	}
 	a.ensureSession()
-	if _, _, window := a.contextStats(); window != 1000000 {
-		t.Errorf("detect on без кэша: window=%d, want 1000000 (справочник моделей)", window)
+	if _, _, window := a.contextStats(); window != 1048576 {
+		t.Errorf("detect on без кэша: window=%d, want 1048576 (справочник моделей)", window)
 	}
 }
 

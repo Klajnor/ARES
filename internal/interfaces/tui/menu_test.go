@@ -119,7 +119,7 @@ func TestModelPickerPreset(t *testing.T) {
 	a, env := newMenuApp(t)
 	a.runCommand(Command{Name: "model"})
 	openSelectDialog(t, a)
-	pickValue(t, a, "preset/deepseek/deepseek-chat")
+	pickValue(t, a, "preset/deepseek/deepseek-v4-pro")
 	if a.dlg != nil {
 		t.Fatalf("диалог не закрыт: %T", a.dlg)
 	}
@@ -130,20 +130,20 @@ func TestModelPickerPreset(t *testing.T) {
 	if v, ok := dbValue(t, dir, "ARES_BASE_URL"); !ok || v != "https://api.deepseek.com" {
 		t.Errorf("ARES_BASE_URL = %q, %v", v, ok)
 	}
-	if v, ok := dbValue(t, dir, "ARES_MODEL"); !ok || v != "deepseek-chat" {
+	if v, ok := dbValue(t, dir, "ARES_MODEL"); !ok || v != "deepseek-v4-pro" {
 		t.Errorf("ARES_MODEL = %q, %v", v, ok)
 	}
-	if a.rt.Config.Provider != "openai" || a.rt.Config.BaseURL != "https://api.deepseek.com" || a.rt.Config.Model != "deepseek-chat" {
+	if a.rt.Config.Provider != "openai" || a.rt.Config.BaseURL != "https://api.deepseek.com" || a.rt.Config.Model != "deepseek-v4-pro" {
 		t.Errorf("rt.Config = %+v", a.rt.Config)
 	}
-	if role := a.rt.Roles.Role(a.rt.Primary); role == nil || role.Model != "deepseek-chat" {
+	if role := a.rt.Roles.Role(a.rt.Primary); role == nil || role.Model != "deepseek-v4-pro" {
 		t.Errorf("роль primary не обновлена: %+v", role)
 	}
 	hdr := stripSGR(a.headerLine(newRenderer(a.th, a.lang, 100)))
-	if !strings.Contains(hdr, "deepseek-chat") {
+	if !strings.Contains(hdr, "deepseek-v4-pro") {
 		t.Errorf("шапка не обновилась: %q", hdr)
 	}
-	if !strings.Contains(a.status, "deepseek-chat") {
+	if !strings.Contains(a.status, "deepseek-v4-pro") {
 		t.Errorf("статус = %q", a.status)
 	}
 }
@@ -152,7 +152,7 @@ func TestModelPickerPreset(t *testing.T) {
 func TestModelArgDirect(t *testing.T) {
 	a, env := newMenuApp(t)
 	dir := env["ARES_HOME"]
-	a.runCommand(Command{Name: "model", Arg: "deepseek/deepseek-chat"})
+	a.runCommand(Command{Name: "model", Arg: "deepseek/deepseek-v4-pro"})
 	if a.dlg != nil {
 		t.Fatalf("неожиданный диалог: %T", a.dlg)
 	}
@@ -162,10 +162,10 @@ func TestModelArgDirect(t *testing.T) {
 	if v, _ := dbValue(t, dir, "ARES_BASE_URL"); v != "https://api.deepseek.com" {
 		t.Errorf("ARES_BASE_URL = %q", v)
 	}
-	if v, _ := dbValue(t, dir, "ARES_MODEL"); v != "deepseek-chat" {
+	if v, _ := dbValue(t, dir, "ARES_MODEL"); v != "deepseek-v4-pro" {
 		t.Errorf("ARES_MODEL = %q", v)
 	}
-	if a.rt.Config.Model != "deepseek-chat" {
+	if a.rt.Config.Model != "deepseek-v4-pro" {
 		t.Errorf("rt.Config.Model = %q", a.rt.Config.Model)
 	}
 	// Свободная модель — только ARES_MODEL, провайдер и base URL прежние.
@@ -308,7 +308,7 @@ func TestConnectWizardDeepSeek(t *testing.T) {
 	}
 	a.handleKey(kKind(term.KeyEnter))
 	openSelectDialog(t, a)
-	pickValue(t, a, "m:deepseek-chat")
+	pickValue(t, a, "m:deepseek-v4-pro")
 	waitUIProbe(t, a, 5*time.Second)
 	// После успеха открыто подменю Providers; Esc → Settings, Esc закрывает.
 	if title := openSelectDialog(t, a).Title(); title != "Providers" {
@@ -325,7 +325,7 @@ func TestConnectWizardDeepSeek(t *testing.T) {
 	want := map[string]string{
 		"ARES_PROVIDER": "openai",
 		"ARES_BASE_URL": srv.URL,
-		"ARES_MODEL":    "deepseek-chat",
+		"ARES_MODEL":    "deepseek-v4-pro",
 	}
 	for k, w := range want {
 		if v, ok := dbValue(t, dir, k); !ok || v != w {
@@ -348,10 +348,10 @@ func TestConnectWizardDeepSeek(t *testing.T) {
 	if err != nil || !hasKey || keyName != "default" || secretDB != secret {
 		t.Errorf("ActiveProviderKey(deepseek) = %q/%q/%v/%v", secretDB, keyName, hasKey, err)
 	}
-	if a.rt.Config.Provider != "openai" || a.rt.Config.Model != "deepseek-chat" || a.rt.Config.BaseURL != srv.URL || a.rt.Config.APIKey != secret {
+	if a.rt.Config.Provider != "openai" || a.rt.Config.Model != "deepseek-v4-pro" || a.rt.Config.BaseURL != srv.URL || a.rt.Config.APIKey != secret {
 		t.Errorf("rt.Config = provider %q base %q model %q (key set=%v)", a.rt.Config.Provider, a.rt.Config.BaseURL, a.rt.Config.Model, a.rt.Config.APIKey != "")
 	}
-	if !strings.Contains(a.status, "Connected and verified: DeepSeek · deepseek-chat") {
+	if !strings.Contains(a.status, "Connected and verified: DeepSeek · deepseek-v4-pro") {
 		t.Errorf("статус = %q", a.status)
 	}
 }
@@ -375,7 +375,7 @@ func TestDisconnectProviderClearsCurrentKey(t *testing.T) {
 	if err := a.rt.PersistSettings(map[string]string{
 		"ARES_PROVIDER": "openai",
 		"ARES_BASE_URL": "https://api.deepseek.com",
-		"ARES_MODEL":    "deepseek-chat",
+		"ARES_MODEL":    "deepseek-v4-pro",
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -1032,7 +1032,7 @@ func TestLineModeMenuCommands(t *testing.T) {
 	}
 	input := strings.Join([]string{
 		"hello",
-		"/model deepseek/deepseek-chat",
+		"/model deepseek/deepseek-v4-pro",
 		"/model",
 		"/thinking high",
 		"/thinking",
@@ -1066,7 +1066,7 @@ func TestLineModeMenuCommands(t *testing.T) {
 	sid := sessions[0].ID
 	for _, want := range []string{
 		"pong",
-		"Model: DeepSeek · deepseek-chat",
+		"Model: DeepSeek · deepseek-v4-pro",
 		"fullscreen TUI to pick a model",
 		"Thinking: high",
 		"Thinking: (unset)",
@@ -1095,7 +1095,7 @@ func TestLineModeMenuCommands(t *testing.T) {
 		t.Errorf("сессия не переименована: %+v", stored)
 	}
 	dir := env["ARES_HOME"]
-	if v, ok := dbValue(t, dir, "ARES_MODEL"); !ok || v != "deepseek-chat" {
+	if v, ok := dbValue(t, dir, "ARES_MODEL"); !ok || v != "deepseek-v4-pro" {
 		t.Errorf("ARES_MODEL = %q, %v", v, ok)
 	}
 	if _, ok := dbValue(t, dir, "ARES_REASONING_EFFORT"); ok {
@@ -1112,12 +1112,12 @@ func TestFullscreenModelCommandE2E(t *testing.T) {
 		t.Setenv(k, env[k])
 	}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
-	feed(t, pw, "/model deepseek/deepseek-chat\r")
-	waitOutput(t, tr, "deepseek-chat", 3*time.Second)
+	feed(t, pw, "/model deepseek/deepseek-v4-pro\r")
+	waitOutput(t, tr, "deepseek-v4-pro", 3*time.Second)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 	dir := env["ARES_HOME"]
-	if v, ok := dbValue(t, dir, "ARES_MODEL"); !ok || v != "deepseek-chat" {
+	if v, ok := dbValue(t, dir, "ARES_MODEL"); !ok || v != "deepseek-v4-pro" {
 		t.Errorf("ARES_MODEL = %q, %v", v, ok)
 	}
 	if v, ok := dbValue(t, dir, "ARES_PROVIDER"); !ok || v != "openai" {
@@ -1168,7 +1168,7 @@ func TestModelArgResolution(t *testing.T) {
 	// DeepSeek: openai/gpt-4o-mini не модель deepseek → переключение на пресет OpenAI.
 	b, env2 := newMenuApp(t)
 	dir2 := env2["ARES_HOME"]
-	b.runCommand(Command{Name: "model", Arg: "deepseek/deepseek-chat"})
+	b.runCommand(Command{Name: "model", Arg: "deepseek/deepseek-v4-pro"})
 	b.runCommand(Command{Name: "model", Arg: "openai/gpt-4o-mini"})
 	if v, _ := dbValue(t, dir2, "ARES_PROVIDER"); v != "openai" {
 		t.Errorf("ARES_PROVIDER = %q", v)
@@ -1212,9 +1212,9 @@ func TestModelArgResolution(t *testing.T) {
 	pickValue(t, e, "custom")
 	in := openInputDialog(t, e)
 	in.HandleKey(kKind(term.KeyCtrlU))
-	typeKeys(in, "deepseek/deepseek-chat")
+	typeKeys(in, "deepseek/deepseek-v4-pro")
 	e.handleKey(kKind(term.KeyEnter))
-	if v, _ := dbValue(t, dir5, "ARES_MODEL"); v != "deepseek/deepseek-chat" {
+	if v, _ := dbValue(t, dir5, "ARES_MODEL"); v != "deepseek/deepseek-v4-pro" {
 		t.Errorf("ARES_MODEL = %q", v)
 	}
 	if v, ok := dbValue(t, dir5, "ARES_PROVIDER"); ok {
@@ -1497,7 +1497,7 @@ func TestConnectBaseURLMaskedDisplayAndRestore(t *testing.T) {
 		t.Errorf("connect base display = %q", in.Value())
 	}
 	a.handleKey(kKind(term.KeyEnter))
-	pickValue(t, a, "m:deepseek-chat")
+	pickValue(t, a, "m:deepseek-v4-pro")
 	waitUIProbe(t, a, 5*time.Second)
 	if v, ok := dbValue(t, dir, "ARES_BASE_URL"); !ok || v != rawURL {
 		t.Errorf("ARES_BASE_URL = %q, %v; want raw %q", v, ok, rawURL)
@@ -1670,7 +1670,7 @@ func TestExportSymlinkGuards(t *testing.T) {
 // и показывает эффективное значение роли.
 func TestRoleOverrideWarning(t *testing.T) {
 	a, env := newMenuApp(t)
-	a.runCommand(Command{Name: "model", Arg: "deepseek/deepseek-chat"})
+	a.runCommand(Command{Name: "model", Arg: "deepseek/deepseek-v4-pro"})
 	if strings.Contains(a.status, "primary role override active") {
 		t.Errorf("ложное предупреждение: %q", a.status)
 	}

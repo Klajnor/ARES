@@ -490,7 +490,7 @@ guards инструментов (`.git`/`.env*`, symlink-выходы, огра�
 
 Пример:
 ```powershell
-ares eval --agent worker --models deepseek/deepseek-chat,alibaba/qwen4-max --repeats 2 --max-cost-usd 1.5 --out eval-report.json
+ares eval --agent worker --models deepseek/deepseek-v4-pro,alibaba/qwen4-max --repeats 2 --max-cost-usd 1.5 --out eval-report.json
 ares eval --agent reviewer --json --out review-eval.json
 ```
 

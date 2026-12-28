@@ -1041,13 +1041,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     the external editor own stdin); Ctrl+G → `openExternalEditor()` (test hook `externalEditor`);
     mouse: `handleKey` intercepts `KeyMouse` before dialogs/editor and calls `handleMouse`; with a dialog
     open, `handleDialogMouse` ignores clicks outside `dlgRect` (the dialog rectangle saved by
-    `overlayDialog`/`layoutDialog`), treats right press as Esc (`handleDialogKey`), and delegates to an
+    `overlayDialog`/`layoutDialog`, computed from the same centered opaque overlay rows), ignores the right
+    button (no-op: it is not Esc, does not close/cancel and is not passed to dialogs), and delegates to an
     optional `mouseDialog` interface (`HandleMouse(k, relCol, relRow, w, h) bool`) implemented by
     select/confirm/info/input/tree dialogs; dialogs that can finish from a click (repeat click on the
     selected row, confirm button) return a pending `DialogResult` via `takeMouseResult` (`mouseResultDialog`)
     and `finishDialog` closes them; release events are ignored (no drag); on the main screen wheel scrolls
-    the transcript by 3 lines (`scrollBy`), right press behaves as Esc (`handleKey(KeyEsc)`), left click is
-    a no-op;
+    the transcript by 3 lines (`scrollBy`), right and left clicks are no-ops (right no longer acts as Esc);
     `submit()` handles shell mode before the busy
     check and command parsing: a trimmed text starting with `\!` strips the backslash and continues as a
     normal message, `!` calls `submitShell`: when `a.running` it sets `tui.fs.busy` and keeps the editor
@@ -1121,7 +1121,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   - stage 2b (done): modal dialogs are a separate overlay layer — centered, ~85% of the terminal width
     (`dialogWidth`: never narrower than 72 columns on terminals of ~85+ columns, never wider than
     `terminal − 2`, min 20), at most ~85% of the terminal height (`overlayMaxRows`, min 3 rows), drawn
-    after the frame so the frame stays visible around them; all dialog lines are exactly frame-wide. While
+    after the frame so the frame stays visible around them; all dialog lines are exactly frame-wide.
+    Rows covered by a dialog are opaque across the full terminal width (`overlayFrameLine` = blank spaces
+    up to `x` + dialog line + reset + blank spaces to `termW`), independent of the background frame: while
+    the dialog itself is unchanged those frame rows are identical between draws, so `Screen.Render`'s diff
+    skips them even when the transcript/spinner under the dialog changes (open dialogs do not flicker or
+    drift during a running turn; `dialog_stream_test.go` checks this with a virtual screen); closing or
+    changing the dialog repaints those rows (background returns). While
     a dialog is open it captures all keyboard input (editor, suggestion
     popup and transcript scrolling are unavailable) and only one dialog can be open; Ctrl+C inside a dialog
     behaves as Esc. Commands on dialogs: `/help` (info with commands + `tui.help.keys`), `/sessions` (select →
@@ -1643,24 +1649,36 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `SessionIDFromContext(ctx)` attach a stable conversation id; `doPost` (shared by OpenAI and Anthropic,
   sync and streaming) sets `User-Agent` after all provider headers (always `ares/<version>`) and sets
   `x-opencode-session` from the context unless the request header already has it (OpenCode Go requirement).
-  Context window detection (`models.go`): `ModelsEndpoint(baseURL, provider)` → OpenAI-compatible
+  Context/output limit detection (`models.go`): `ModelsEndpoint(baseURL, provider)` → OpenAI-compatible
   `<base>/models` (trailing `/` trimmed, `/chat/completions` stripped; empty base URL → "", no detection)
   and Anthropic `<base>/v1/models` (default `https://api.anthropic.com/v1/models`; `/v1/messages` and
-  `/messages` stripped). `DetectModelContextWindow(ctx, httpClient, provider, baseURL, apiKey, model,
-  timeout)` sends GET with `User-Agent: ares/<version>`, `Authorization: Bearer <key>` (OpenAI-compatible,
-  non-empty key) or `x-api-key` + `anthropic-version` (Anthropic), accepts only 2xx, caps the body at
-  4 MiB and defaults the timeout to 3 s. Parses top-level `data`/`models` arrays (or a bare array); entry
-  id from `id`/`name`/`model`; window = first positive int from `context_length`, `context_window`,
-  `max_context_length`, `max_model_len`, `max_input_tokens`, `input_token_limit`, else OpenRouter
-  `top_provider.context_length` (JSON floats/numeric strings accepted); matching exact id →
-  case-insensitive → last `/` segment in either direction (entry `vendor/model` ↔ `model`), conflicting
-  windows within a tier → false. In-memory cache (mutex map, key `provider|endpoint|model`, no api key):
-  positive TTL 12 h, negative (network/HTTP/parse/timeout) 5 min; `ResetModelContextCache()`,
-  `CachedModelContextWindow` reads the cache only (no network; used by the TUI context line). Tests:
+  `/messages` stripped). `DetectModelLimits(ctx, httpClient, provider, baseURL, apiKey, model, timeout)
+  (ModelLimits, bool)` returns `ModelLimits{ContextWindow, MaxOutput}` from one GET (the compatibility
+  wrapper `DetectModelContextWindow` returns only the context window); it sends `User-Agent:
+  ares/<version>`, `Authorization: Bearer <key>` (OpenAI-compatible, non-empty key) or `x-api-key` +
+  `anthropic-version` (Anthropic), accepts only 2xx, caps the body at 4 MiB and defaults the timeout to
+  3 s. Parses top-level `data`/`models` arrays (or a bare array); entry id from `id`/`name`/`model`.
+  Context = first positive int from `context_length`, `context_window`, `max_context_length`,
+  `max_model_len`, `max_input_tokens`, `input_token_limit`, nested `limit.context`, then the same fields
+  / `limit.context` inside `top_provider` (OpenRouter); output = first positive int from
+  `max_output_tokens`, `max_completion_tokens`, `output_token_limit`, nested `limit.output`, then
+  `top_provider` variants (JSON floats/numeric strings accepted). Matching exact id → case-insensitive →
+  last `/` segment in either direction (entry `vendor/model` ↔ `model`); context and output resolve
+  independently, a conflicting value within a tier zeroes only that value; `ok` = at least one limit > 0.
+  In-memory cache (mutex map, key `provider|endpoint|model`, no api key): positive TTL 12 h, negative
+  (network/HTTP/parse/timeout) 5 min, 401/403 not cached; `ResetModelContextCache()`,
+  `CachedModelLimits(provider, baseURL, model)` / `CachedModelContextWindow` read the cache only (no
+  network; the TUI context line uses the window, `AgentSystem.buildLLM` uses cached `MaxOutput` when
+  `ModelContextDetect` is on). `FetchProviderModels(ctx, httpClient, provider, baseURL, apiKey, timeout)
+  ([]RemoteModel, error)` returns `{ID, ContextWindow, MaxOutput, Type, Family, Name, Description}` from
+  the same endpoint/headers/body cap (no cache; errors never include the response body). Tests:
   `internal/llm/models_test.go` (`TestModelsEndpoint`, `TestDetectModelContextWindowOpenAIFormats`,
   `TestDetectModelContextWindowAnthropicHeadersAndFormats`, `TestDetectModelContextWindowTopLevelArrayAndModelsKey`,
   `TestDetectModelContextWindowModelMatching`, `TestDetectModelContextWindowErrors`,
-  `TestDetectModelContextWindowCache`).
+  `TestDetectModelContextWindowCache`) and `internal/llm/models_limits_test.go`
+  (`TestDetectModelLimitsOpenCodeNestedLimit`, `TestDetectModelLimitsFlatFieldsAndTopProvider`,
+  `TestDetectModelLimitsIndependentResolution`, `TestFetchProviderModels`,
+  `TestFetchProviderModelsErrors`, `TestDetectModelLimitsCacheBothValues`).
   Images (`images.go`): `Image{MediaType, Data}` (`data` is standard base64 without the `data:` prefix;
   JSON `media_type`/`data,omitempty` — an empty `data` is omitted), `MaxImageBytes = 5 MiB` (decoded),
   `MaxImagesPerMessage = 4`, supported
@@ -1695,15 +1713,19 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `KeyHint`, `KeyEnv`/`KeyEnvs` (`KeyEnvList()` = `KeyEnv` then `KeyEnvs`, no empty/duplicate) as metadata
   for the runtime `providerKeyResolver` fallback, `Headers`, `DisableReasoningEffort`, `MaxTokensField`,
   `BearerAuth`, `PromptCaching`; `presets_extra.go` embeds `presets_extra.json` (`go:embed`, generated from
-  models.dev/Pi: 24 extra presets + `existingModelAdditions` appended to base presets without changing
-  existing order, duplicates skipped; `Presets()`/`Find()` deep-copy maps/slices/pointers;
-  `ResolveModelRuntimeSettings`/`ModelRuntimeSettings` resolve provider+model runtime settings for
-  `AgentSystem.buildLLM`); the `opencode-go` preset:
+  models.dev/Pi: 24 extra presets + `existingModelAdditions`: an existing model id is updated in place
+  (`mergeModelAddition`: only explicitly set Context/MaxTokens/Desc/Cost/ThinkingLevelMap/NoReasoningEffort/Hidden
+  replace values, id and order preserved — e.g. `deepseek-flash` gets 1,048,576/393,216 + cost/map,
+  `mistral-large-latest` updated), new ids are appended; `Presets()`/`Find()` deep-copy
+  maps/slices/pointers; `ResolveModelRuntimeSettings`/`ModelRuntimeSettings` resolve provider+model
+  runtime settings for `AgentSystem.buildLLM`); the `opencode-go` preset:
   `Name: "OpenCode Go"`, `API: "openai"`, `BaseURL:
   "https://opencode.ai/inference/go/openai/v1"`, `DefaultModel: "kimi-k3"`, `NeedsKey: true`, `KeyHint:
-  "https://opencode.ai/console"`, `KeyEnv: "OPENCODE_API_KEY"`, static 12-model snapshot (kimi-k3 first, then
-  kimi-k3.1-pro, kimi-k3.2-flash, glm-5.4, glm-5.3, deepseek-v4.1-flash, deepseek-v4-pro, claude-haiku-5-5,
-  gpt-6-luna, minimax-m4, qwen3.8-max, muse-ember-1.1 with brief descs);
+  "https://opencode.ai/console"`, `KeyEnv: "OPENCODE_API_KEY"`, static snapshot of all 34 chat models
+  from `GET https://opencode.ai/inference/go/openai/v1/models` (kimi-k3 first; `limit.context` →
+  `Context`, `limit.output` → `MaxTokens`, `cost.text` → `Cost`, model `name` → `Desc`); the `deepseek`
+  preset lists `deepseek-flash` (1,048,576/393,216) and `deepseek-v4-pro` (the `deepseek-chat` /
+  `deepseek-reasoner` aliases are removed — not listed by the provider API);
   `Presets()` returns a copy in order (static, no env resolution), `Find(id)` (case-insensitive), `Match`/`MatchIn(list, api, baseURL)`
   (case-insensitive, trailing `/` ignored, empty URL and `custom` never match), `ModelsFor`/
   `ModelsForIn(list, api, baseURL)`. `Load(settingsDir)` reads the optional `<settingsDir>/models.json`
@@ -2046,7 +2068,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   unchanged; `effectiveRoleConfig(role, sessionID)` = role config + overrides (used for usage records in
   compaction/branch summaries); `EffectiveRoleConfig(rolesCfg, store, roleName, sessionID)` exposes the
   same without an `AgentSystem`; `buildLLM(role, roleConfig)` builds the LLM client from a role config (factory
-  hook or `llm.NewClient` with provider/effort/timeout/max tokens/http client); `llmFor(role)` cached base
+  hook or `llm.NewClient` with provider/effort/timeout/max tokens/http client); output limit =
+  `ResolveModelRuntimeSettings.MaxTokens` (catalog), overridden by `llm.CachedModelLimits(...).MaxOutput`
+  when `Config.ModelContextDetect` is on (no network in `buildLLM`: cache only) and applied to
+  `MaxTokensLimit` and the `OpenAIMaxTokens` clamp (default 16384 or explicit `Config.MaxTokens`);
+  `llmFor(role)` cached base
   client, `llmForSession(role, sessionID)` = cached client when no override else `buildLLM` with the override
   — `Run` picks `runCfg`/client via `applySessionSettings` (before history loading and auto-compaction)
   and passes the overridden provider/model/reasoning effort into `RunAgent` (usage records and events
@@ -2071,16 +2097,19 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `internal/agent/ctxsync_test.go` (`TestConcurrentRunUpgradeRootDirSnapshot`, parallel `Run` +
   `upgradeRootDir` + caches with a stubbed `resolveRootDir`; `TestNewAgentSystemCopiesEnvMap`; no
   `t.Parallel`). Effective context window priority: `AgentSystemOptions.ContextWindowLookup`
-  (app wires `Runtime.contextWindowLookup` → `llm.DetectModelContextWindow` with a 2 s timeout) supplies the
+  (app wires `Runtime.contextWindowLookup` → `llm.DetectModelLimits` with a 2 s timeout and takes
+  `ContextWindow`; the same request fills the cache with both limits) supplies the
   provider model window and overrides everything; else `AgentSystemOptions.ContextWindowFallback` (app wires
   `Runtime.contextWindowFallback`: explicit `ARES_CONTEXT_WINDOW`, else the model window from the catalog —
   `providers.ModelContextWindow` over built-in presets + `models.json` `ModelInfo.Context`, no network); else
   `Config.ContextWindow` (explicit `ARES_CONTEXT_WINDOW`, 128000 default). Lookup is skipped when
   `Config.ModelContextDetect` is false (`ARES_MODEL_CONTEXT_DETECT=0`/`false`/`off`/`no`; the fallback still
-  applies), `LLMFactory` is set or the run is `Ephemeral`.
+  applies), `LLMFactory` is set or the run is `Ephemeral`. In `Run` the lookup runs BEFORE `llmFor`/
+  `buildLLM`, so a session-overridden client built afterwards already sees the cached output limit.
   `Runtime.ContextWindowFor(role, sessionID)` is cache-only: when `ModelContextDetect` is on,
   `llm.CachedModelContextWindow` on `EffectiveRoleConfig` wins; else `contextWindowFallback` (explicit
-  `ARES_CONTEXT_WINDOW` > catalog window); else 128000;
+  `ARES_CONTEXT_WINDOW` > catalog window); else 128000 (nested OpenCode Go `limit.context` now yields
+  1,000,000 instead of falling back to 128,000);
   used by the TUI context line. All `s.onEvent` calls
   (Run emit, delegate `subagent_start`/`subagent_end`, child runs) go through the shared `eventMu` mutex
   (`emitEvent`), so the caller's `OnEvent` is serialized across runs; `AgentSystemOptions.
@@ -2776,11 +2805,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     popup / cancel turn ·
     PgUp/PgDn scroll · Home/End, Left/Right/Up/Down (history when the cursor is on the first/last row and no
     popup is open), Ctrl+A/Ctrl+E start/end of text, Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete
-    word · mouse (fullscreen, `ARES_MOUSE` default on): wheel scrolls the transcript by 3 lines, right
-    press = Esc, left click is a no-op on the main screen; in dialogs wheel moves the selection (select,
+    word · mouse (fullscreen, `ARES_MOUSE` default on): wheel scrolls the transcript by 3 lines, left click
+    is a no-op on the main screen, right press/release is ignored (no-op) on the main screen and in dialogs
+    (it does not act as Esc, cancel a turn or close a dialog); in dialogs wheel moves the selection (select,
     tree) or scrolls (info), left click selects/activates a row (select, tree: repeat click on the selected
-    row = Enter), activates a confirm button, places the input-dialog cursor by column, right press = Esc
-    in any dialog · Ctrl+L full redraw · Ctrl+C cancel the turn, else clear non-empty input, else confirm the exit ·
+    row = Enter), activates a confirm button, places the input-dialog cursor by column · Ctrl+L full redraw ·
+    Ctrl+C cancel the turn, else clear non-empty input, else confirm the exit ·
     Ctrl+D exit (also from an open dialog: the dialog is closed without applying its result).
     `@`-token popup (`suggestFiles`): typing/updating text recomputes it for the cursor position; Up/Down move
     the selection, Enter/Tab apply `@<path> ` (Enter with an open popup does not send the turn; the whole
@@ -2902,7 +2932,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     results, events, notes, projects, list labels, the header) is sanitized before it reaches the frame —
     only SGR sequences (`ESC[…m`) survive, other escape sequences are dropped and C0/C1 controls become
     spaces; editor paste is cleaned entirely and list filters reject control runes. Overlay/render maths
-    account for wide (2-column) runes: `cutAtoms`/`overlayFrameLine` keep the frame line width, the popup
+    account for wide (2-column) runes: `overlayFrameLine` pads the opaque full-width dialog row (spaces +
+    dialog line + spaces) to exactly `termW` columns and the dialog line itself is fitted with
+    `fitCellStyled`, so wide runes never shift the frame; the popup
     scroll marker replaces a wide atom with "marker + space".
 - Web (`ares web`): static SPA from `embed` (no CDN), dark responsive theme, both en/ru dictionaries;
   sessions list/new/select with sidebar search (`#session-search`, 250 ms debounce → `GET /api/sessions?q=`)

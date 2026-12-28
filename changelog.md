@@ -5,6 +5,69 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Лимиты модели `limit.context`/`limit.output`, стабильные диалоги поверх чата, ПКМ больше не отменяет
+## 2026-12-28 — Model limits `limit.context`/`limit.output`, stable dialogs over a running chat, right mouse no longer cancels
+
+### Русский
+- **Детект лимитов модели (`internal/llm/models.go`)**: разбор списка моделей провайдера теперь читает
+  вложенные `limit.context` и `limit.output` (OpenCode Go), а также `max_output_tokens` (DeepSeek),
+  `max_completion_tokens`, `output_token_limit` и варианты внутри `top_provider`; окно и лимит вывода
+  разрешаются независимо, конфликт одного значения обнуляет только его. Новые публичные API:
+  `ModelLimits{ContextWindow, MaxOutput}`, `DetectModelLimits` (один HTTP-запрос, кэш обоих лимитов),
+  `CachedModelLimits`, `FetchProviderModels` (список `RemoteModel` для будущего обновления каталога);
+  `DetectModelContextWindow`/`CachedModelContextWindow` сохранены как совместимые обёртки, 401/403
+  по-прежнему не кэшируются. `limit.context` починил окно OpenCode Go (1 000 000 вместо 128 000).
+- **Лимит вывода применяется как `maxTokens`**: при включённом `ARES_MODEL_CONTEXT_DETECT` закэшированный
+  `limit.output` провайдера важнее каталога — ставит `MaxTokensLimit` (Anthropic) и клампит
+  `OpenAIMaxTokens` (дефолт 16384 и явный `ARES_MAX_TOKENS`); в `Run` детект идёт до `buildLLM`/`llmFor`.
+- **Пресеты обновлены**: `opencode-go` — все 34 chat-модели из API (окно, лимит вывода, цена, имя);
+  `deepseek-flash` получил 1 048 576 контекста и 393 216 вывода (цена, thinkingLevelMap); из `deepseek`
+  удалены устаревшие алиасы `deepseek-chat`/`deepseek-reasoner`; `existingModelAdditions` теперь
+  обновляет существующие модели на месте (объединяя явно заданные поля, сохраняя порядок и id), а не
+  пропускает дубликаты (`deepseek-flash`, `mistral-large-latest`).
+- **Диалоги поверх активного чата больше не «плывут»**: строки, занятые диалогом, стали непрозрачными на
+  всю ширину терминала и не зависят от фона, поэтому при неизменном диалоге дифференциальный рендер не
+  переотправляет их, даже когда транскрипт/спиннер/статус под ним меняются; при закрытии диалога фон
+  восстанавливается. Регрессионный тест с виртуальным экраном (`dialog_stream_test.go`).
+- **Правая кнопка мыши больше не отменяет**: ПКМ — no-op и на основном экране (не отменяет ход, не
+  сбрасывает подсказки), и в любом диалоге (не закрывает и не передаётся диалогу); Esc/Ctrl+C работают.
+- **Мелкие исправления**: `scripts/release.ps1` не падает от stderr git под PowerShell 5.1; граница
+  сегмента `/inference/go` в проверке OpenCode Go (`/inference/go-something` не матчится); код возврата
+  фонового процесса при `exec.ErrWaitDelay` берётся из `ProcessState`; `initMu` в MCP HTTP отпускается
+  до ретрая. Добавлены постоянные CI-тесты гигиены: паритет i18n `en`/`ru` (ключи и `%`-глаголы) и
+  размер/якоря `AGENTS.md`.
+
+### English
+- **Model limit detection (`internal/llm/models.go`)**: the provider model list parser now reads nested
+  `limit.context` and `limit.output` (OpenCode Go), plus `max_output_tokens` (DeepSeek),
+  `max_completion_tokens`, `output_token_limit` and the `top_provider` variants; the context window and
+  the output limit resolve independently, a conflict for one value zeroes only that value. New public API:
+  `ModelLimits{ContextWindow, MaxOutput}`, `DetectModelLimits` (one HTTP request, caches both limits),
+  `CachedModelLimits`, `FetchProviderModels` (`RemoteModel` list for the future catalog refresh);
+  `DetectModelContextWindow`/`CachedModelContextWindow` stay as compatible wrappers, 401/403 are still not
+  cached. `limit.context` fixed the OpenCode Go window (1,000,000 instead of 128,000).
+- **The output limit is applied as `maxTokens`**: with `ARES_MODEL_CONTEXT_DETECT` on, the cached provider
+  `limit.output` wins over the catalog — it sets `MaxTokensLimit` (Anthropic) and clamps `OpenAIMaxTokens`
+  (default 16384 and explicit `ARES_MAX_TOKENS`); in `Run` detection now happens before `buildLLM`/`llmFor`.
+- **Presets updated**: `opencode-go` — all 34 chat models from the API (context, output limit, cost,
+  name); `deepseek-flash` got 1,048,576 context and 393,216 output (cost, thinkingLevelMap); obsolete
+  aliases `deepseek-chat`/`deepseek-reasoner` were removed from `deepseek`; `existingModelAdditions` now
+  merges into existing models in place (explicitly set fields only, order and id preserved) instead of
+  skipping duplicates (`deepseek-flash`, `mistral-large-latest`).
+- **Dialogs over a running chat no longer drift**: rows covered by a dialog are opaque across the whole
+  terminal width and independent of the background, so while the dialog itself is unchanged the
+  differential renderer does not re-send them even when the transcript/spinner/status underneath changes;
+  closing the dialog restores the background. Regression test with a virtual screen (`dialog_stream_test.go`).
+- **The right mouse button no longer cancels**: right click is a no-op on the main screen (no turn cancel,
+  no popup dismiss) and in every dialog (no close/cancel, not passed to dialogs); Esc/Ctrl+C still work.
+- **Small fixes**: `scripts/release.ps1` no longer dies on git stderr under PowerShell 5.1;
+  `/inference/go` segment boundary in the OpenCode Go check (`/inference/go-something` no longer matches);
+  background process exit code on `exec.ErrWaitDelay` comes from `ProcessState`; MCP HTTP releases `initMu`
+  before the retry. Permanent CI hygiene tests added: i18n `en`/`ru` parity (keys and `%` verbs) and
+  `AGENTS.md` size/anchors.
+
+---
+
 ## 2026-12-28 — Меню провайдеров в /settings, настройка агентов и исправление проверки ключей OpenCode Go
 ## 2026-12-28 — Providers menu in /settings, Agents settings and OpenCode Go key checks
 

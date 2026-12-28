@@ -309,14 +309,20 @@ See `.env.example` (a reference of environment variable names). Key variables: `
 (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`, `ARES_MAX_TOKENS` (8192 for Anthropic; explicit positive value for OpenAI-compatible too — see "Custom providers and models"; default request limit for OpenAI-compatible is 16384, clamped by the model output limit),
 `ARES_REASONING_EFFORT` (`minimal|low|medium|high|xhigh|max`; empty = unset), `ARES_LLM_TIMEOUT` (seconds, 120), `ARES_LLM_RETRIES` (retries
 for transient LLM errors, default 2; `0` disables; invalid/negative → 2), `ARES_CONTEXT_WINDOW`
-(explicit model context window in tokens; priority: the provider model list window — `GET <base>/models`,
-fields `context_length`/`context_window`/`max_context_length`/`max_model_len`/`max_input_tokens`/
-`input_token_limit`, OpenRouter `top_provider.context_length` — > explicit `ARES_CONTEXT_WINDOW` > the
+(explicit model context window in tokens; priority: the provider model list — `GET <base>/models`,
+context fields `context_length`/`context_window`/`max_context_length`/`max_model_len`/`max_input_tokens`/
+`input_token_limit` and the nested `limit.context` (plus the same fields and `limit.context` inside
+`top_provider`, e.g. OpenRouter), output fields `max_output_tokens`/`max_completion_tokens`/
+`output_token_limit` and the nested `limit.output` (plus `top_provider.*`) — > explicit
+`ARES_CONTEXT_WINDOW` > the
 model window from the model catalog (built-in provider presets and the `context` model field in
 `models.json`, no network request) > 128000; the explicit limit is used when the provider does not report
-a window), `ARES_MODEL_CONTEXT_DETECT`
-(`0`/`false`/`off`/`no` disables provider window auto-detection; default on; when disabled the explicit
-`ARES_CONTEXT_WINDOW`, the model catalog window, otherwise 128000 apply), `ARES_COMPACT_RESERVE` (16384),
+a window). One request fills both limits (`llm.DetectModelLimits`/`CachedModelLimits`): the detected
+`limit.output`/`max_output_tokens` is applied as the model's `maxTokens` (sets the Anthropic planner
+`MaxTokensLimit` and clamps `OpenAIMaxTokens`/`Config.MaxTokens`) while detection is on. `ARES_MODEL_CONTEXT_DETECT`
+(`0`/`false`/`off`/`no` disables provider window/output auto-detection; default on; when disabled the explicit
+`ARES_CONTEXT_WINDOW`, the model catalog window, otherwise 128000 apply, and `maxTokens` comes from the catalog
+only), `ARES_COMPACT_RESERVE` (16384),
 `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
 `ARES_DATA_DIR` (`<settings dir>/data`),
@@ -434,10 +440,13 @@ flag (`run`/`tui`/`web`/`rpc`) overrides the variable for the process and is kep
 Chat Completions base URL `https://opencode.ai/inference/go/openai/v1` (the gateway translates every Go text
 model to the requested API family; an Anthropic-compatible alternative base URL
 `https://opencode.ai/inference/go/anthropic` can be set via a `models.json` override), default model
-`kimi-k3`. The bundled model list is a static snapshot of popular Go models (first `kimi-k3`, then
-`kimi-k3.1-pro`, `kimi-k3.2-flash`, `glm-5.4`, `glm-5.3`, `deepseek-v4.1-flash`, `deepseek-v4-pro`,
-`claude-haiku-5-5`, `gpt-6-luna`, `minimax-m4`, `qwen3.8-max`, `muse-ember-1.1`); the live list at
-https://opencode.ai/inference/go/v1/models changes over time — override or add models via `models.json`.
+`kimi-k3`. The bundled model list is a static snapshot of all 34 chat models from
+`GET https://opencode.ai/inference/go/openai/v1/models` (`type: "chat"` only, `decision`/`embedding`
+excluded): `limit.context` → context window, `limit.output` → `maxTokens`, `cost.text` → prices,
+model `name` → `desc` (e.g. `kimi-k3`, `deepseek-v4.1-flash`, `deepseek-v4-pro`, `glm-5.4`, `glm-5.3`,
+`grok-4.7`, `gpt-6-luna`, `claude-haiku-5-5`, `qwen3.8-max`, `muse-ember-1.1`, `subq-savant-1.5`, …).
+The live list at https://opencode.ai/inference/go/v1/models changes over time — override or add models
+via `models.json`.
 The preset declares `KeyEnv: "OPENCODE_API_KEY"` (metadata; `providers.Load` does not copy it into
 `Provider.APIKey`). At runtime the key is resolved by `app.providerKeyResolver` (`app.New`, `PersistSettings`,
 `RefreshProviderKeys`): explicit env `AI_API_KEY`/`ARES_API_KEY` (or a role's `ARES_<ROLE>_API_KEY`/
@@ -579,7 +588,7 @@ Examples:
     "researcher": {
       "description": "Read-only researcher",
       "mode": "subagent",
-      "model": { "preset": "deepseek", "model": "deepseek-chat", "thinking": "medium" },
+      "model": { "preset": "deepseek", "model": "deepseek-v4-pro", "thinking": "medium" },
       "system": "You research the codebase and report findings.",
       "tools": ["workspace_read", "workspace_list", "knowledge_search", "knowledge_read", "knowledge_list"]
     }
@@ -726,7 +735,12 @@ Besides the original presets (`deepseek`, `openai`, `anthropic`, `openrouter`, `
 the public [models.dev](https://models.dev) catalog (`api.json`) and Pi base URLs. Every preset has a static
 `baseUrl`, `api`, key env names, default model and up to 6 of the newest tool-calling text models (context
 window, output limit, prices in USD per 1M tokens where known). Nothing is fetched at runtime. The original
-presets keep their first models and get new models appended to the end (existing ids are not duplicated).
+presets keep their first models and get new models appended to the end. An `existingModelAdditions` entry
+whose id already exists updates that model in place (context/MaxTokens/desc/cost/thinkingLevelMap are
+merged when explicitly set, order and id are preserved — e.g. `deepseek-flash` gets 1,048,576 context,
+393,216 output and its cost/thinkingLevelMap); other entries are appended. The DeepSeek preset contains
+`deepseek-flash` and `deepseek-v4-pro`; the old aliases `deepseek-chat`/`deepseek-reasoner` were removed
+(the provider `/models` no longer lists them).
 
 | `id` | Name | api | baseUrl | keyEnv / keyEnvs | defaultModel |
 | --- | --- | --- | --- | --- | --- |
@@ -840,7 +854,8 @@ The optional model context window is accepted under any of the keys `context`, `
 numeric string, an integer >= 0 and at most `1<<40`; `0` or a missing field means an unknown window; a
 negative, non-numeric or too large value is a load error `providers: provider %q model %q: invalid context`).
 The catalog window is used when the provider does not report a window in `GET <base>/models` (for example
-DeepSeek: `deepseek-flash` — 1,000,000 tokens) and yields to an explicit `ARES_CONTEXT_WINDOW`.
+DeepSeek: `deepseek-flash` — 1,048,576 tokens, output limit 393,216; the same values come from the
+provider list) and yields to an explicit `ARES_CONTEXT_WINDOW`.
 
 Additional provider fields (`providerFile`):
 - `keyEnvs` — array of extra environment variable names for the key; every non-empty entry must match
@@ -875,7 +890,9 @@ For an override of a built-in preset these fields replace the built-in values wh
 Additional model fields:
 - `maxTokens` — integer output limit (`limit.output`); `0`/absent = unknown; negative (or absurdly large) is a
   load error `providers: provider %q model %q: invalid maxTokens`. Used for the OpenAI-compatible
-  `max_tokens`/`max_completion_tokens` default clamp and the Anthropic `max_tokens` clamp.
+  `max_tokens`/`max_completion_tokens` default clamp and the Anthropic `max_tokens` clamp. With
+  `ARES_MODEL_CONTEXT_DETECT` on, a provider-reported `limit.output`/`max_output_tokens` cached for the
+  model takes priority over the catalog `maxTokens` (both clamps use it).
 - `reasoning` — boolean; `false` is a shorthand for `noReasoningEffort: true` (do not send `reasoning_effort`
   for this model); `noReasoningEffort` — boolean with the same effect.
 - `thinkingLevelMap` — object mapping a level (`minimal`|`low`|`medium`|`high`|`xhigh`|`max`) to the

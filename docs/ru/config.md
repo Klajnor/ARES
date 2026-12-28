@@ -264,8 +264,8 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
 - **Управление**: менеджер именованных ключей в коде `providerkeys.go` (экраны пикер провайдера → список
   ключей: добавить, сделать активным, обновить секрет, переименовать, удалить с подтверждением; прямые
   unit-тесты, входа из `/settings` больше нет — см. [tui.md](tui.md)),
-  меню `/settings` → «Провайдеры» (статус каждого провайдера без секретов, подключить/сменить ключ как
-  активный или `default`, выбрать активный ключ при нескольких, отключить = удалить ключи только этого
+  меню `/settings` → «Провайдеры» (потоки «Подключиться» и «Список подключённых»: статус каждого
+  провайдера без секретов, подключить/сменить ключ как активный или `default`, выбрать активный ключ при нескольких, отключить = удалить ключи только этого
   провайдера одной транзакцией, использовать модель провайдера в текущей сессии, видимость моделей;
   `Runtime.SaveProviderKey`/`SetActiveProviderKeyFor`/`DisconnectProvider`/`ProviderKeySummaries`/
   `ProviderKeyStatus`, `settings.DB.DeleteProviderKeys`, живое обновление `RefreshProviderKeys`;
@@ -308,15 +308,20 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
 `ARES_PROVIDER` (`openai`|`anthropic`), `ARES_MODEL` (`deepseek-flash`), `ARES_BASE_URL`,
 `ARES_MAX_TOKENS` (8192 для Anthropic; явное положительное значение действует и для OpenAI-совместимых — см. «Свои провайдеры и модели»; дефолтный лимит запроса для OpenAI-совместимых — 16384, клампится лимитом вывода модели), `ARES_REASONING_EFFORT` (`minimal|low|medium|high|xhigh|max`; пусто = не задан), `ARES_LLM_TIMEOUT` (секунды, 120),
 `ARES_LLM_RETRIES` (повторы временных ошибок LLM, по умолчанию 2; `0` отключает; невалидное/отрицательное → 2),
-`ARES_CONTEXT_WINDOW` (явное окно контекста модели в токенах; приоритет: окно из списка моделей
-провайдера — `GET <base>/models`, поля `context_length`/`context_window`/`max_context_length`/
-`max_model_len`/`max_input_tokens`/`input_token_limit`, у OpenRouter `top_provider.context_length` — >
-явный `ARES_CONTEXT_WINDOW` > окно модели из справочника моделей (встроенные пресеты провайдеров и
+`ARES_CONTEXT_WINDOW` (явное окно контекста модели в токенах; приоритет: список моделей провайдера —
+`GET <base>/models`, поля окна `context_length`/`context_window`/`max_context_length`/
+`max_model_len`/`max_input_tokens`/`input_token_limit` и вложенный `limit.context` (а также те же поля
+и `limit.context` внутри `top_provider`, напр. OpenRouter), поля лимита вывода `max_output_tokens`/
+`max_completion_tokens`/`output_token_limit` и вложенный `limit.output` (и `top_provider.*`) — > явный
+`ARES_CONTEXT_WINDOW` > окно модели из справочника моделей (встроенные пресеты провайдеров и
 поле `context` у модели в `models.json`, без обращения к сети) > 128000; явный лимит используется,
-если провайдер окно не сообщил),
-`ARES_MODEL_CONTEXT_DETECT` (`0`/`false`/`off`/`no` отключает автоопределение окна у провайдера;
-по умолчанию включено; при отключении остаются явный `ARES_CONTEXT_WINDOW`, окно из справочника
-моделей, иначе 128000),
+если провайдер окно не сообщил). Один запрос заполняет оба лимита (`llm.DetectModelLimits`/
+`CachedModelLimits`): обнаруженный `limit.output`/`max_output_tokens` применяется как `maxTokens`
+модели (ставит `MaxTokensLimit` Anthropic-планировщика и клампит `OpenAIMaxTokens`/`Config.MaxTokens`),
+пока детект включён. `ARES_MODEL_CONTEXT_DETECT` (`0`/`false`/`off`/`no` отключает автоопределение
+окна/лимита вывода у провайдера; по умолчанию включено; при отключении остаются явный
+`ARES_CONTEXT_WINDOW`, окно из справочника моделей, иначе 128000, а `maxTokens` берётся только из
+справочника),
 `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000),
 `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
@@ -440,9 +445,11 @@ preflight инструмента уже идущего хода видит но�
 `https://opencode.ai/inference/go/openai/v1` (шлюз переводит каждую Go-модель в запрошенное семейство API;
 Anthropic-совместимый альтернативный base URL `https://opencode.ai/inference/go/anthropic` можно задать
 переопределением в `models.json`), модель по умолчанию `kimi-k3`. Встроенный список моделей — статичный
-снимок популярных Go-моделей (сначала `kimi-k3`, затем `kimi-k3.1-pro`, `kimi-k3.2-flash`, `glm-5.4`,
-`glm-5.3`, `deepseek-v4.1-flash`, `deepseek-v4-pro`, `claude-haiku-5-5`, `gpt-6-luna`, `minimax-m4`,
-`qwen3.8-max`, `muse-ember-1.1`); живой список на https://opencode.ai/inference/go/v1/models со временем
+снимок всех 34 chat-моделей из `GET https://opencode.ai/inference/go/openai/v1/models` (только
+`type: "chat"`, без `decision`/`embedding`): `limit.context` → окно контекста, `limit.output` →
+`maxTokens`, `cost.text` → цены, `name` модели → `desc` (например, `kimi-k3`, `deepseek-v4.1-flash`,
+`deepseek-v4-pro`, `glm-5.4`, `glm-5.3`, `grok-4.7`, `gpt-6-luna`, `claude-haiku-5-5`, `qwen3.8-max`,
+`muse-ember-1.1`, `subq-savant-1.5`, …); живой список на https://opencode.ai/inference/go/v1/models со временем
 меняется — переопределяйте/добавляйте модели через `models.json`. У пресета `KeyEnv: "OPENCODE_API_KEY"` (метаданные; `providers.Load` не копирует его в `Provider.APIKey`).
 Во время работы ключ разрешает `app.providerKeyResolver` (`app.New`, `PersistSettings`,
 `RefreshProviderKeys`): явный env `AI_API_KEY`/`ARES_API_KEY` (или `ARES_<ROLE>_API_KEY`/`api_key_env` роли)
@@ -587,7 +594,7 @@ MCP- и интеграционные тулы автоматически не д
     "researcher": {
       "description": "Read-only researcher",
       "mode": "subagent",
-      "model": { "preset": "deepseek", "model": "deepseek-chat", "thinking": "medium" },
+      "model": { "preset": "deepseek", "model": "deepseek-v4-pro", "thinking": "medium" },
       "system": "You research the codebase and report findings.",
       "tools": ["workspace_read", "workspace_list", "knowledge_search", "knowledge_read", "knowledge_list"]
     }
@@ -747,7 +754,12 @@ applied:{agents_file?, settings, probed}, default_agent, note}` — измене
 У каждого пресета статичные `baseUrl`, `api`, имена env-переменных ключа, модель по умолчанию и до 6 самых
 свежих текстовых моделей с `tool_call` (окно контекста, лимит вывода, цены в USD за 1 млн токенов, где
 известны). В рантайме сеть не используется. Исходные пресеты сохраняют первые модели, новые дописываются
-в конец (уже существующие id не дублируются).
+в конец. Дополнение `existingModelAdditions` с уже существующим id обновляет модель на месте
+(объединение context/MaxTokens/desc/cost/thinkingLevelMap только по явно заданным полям, порядок и id
+сохраняются — например `deepseek-flash` получает 1 048 576 контекста, 393 216 вывода, цену и
+thinkingLevelMap); прочие дополнения дописываются. Пресет DeepSeek содержит `deepseek-flash` и
+`deepseek-v4-pro`; старые алиасы `deepseek-chat`/`deepseek-reasoner` удалены (провайдер `/models`
+их больше не отдаёт).
 
 | `id` | Name | api | baseUrl | keyEnv / keyEnvs | defaultModel |
 | --- | --- | --- | --- | --- | --- |
@@ -862,7 +874,8 @@ Anthropic и цены моделей.
 строка, целое >= 0, не больше `1<<40`; `0` или отсутствие — окно неизвестно; отрицательное,
 нечисловое или слишком большое — ошибка загрузки `providers: provider %q model %q: invalid context`).
 Окно из справочника используется, когда провайдер не сообщает окно в `GET <base>/models` (например,
-DeepSeek: `deepseek-flash` — 1 000 000 токенов), и уступает явному `ARES_CONTEXT_WINDOW`.
+DeepSeek: `deepseek-flash` — 1 048 576 токенов, лимит вывода 393 216; те же значения приходят из
+списка провайдера), и уступает явному `ARES_CONTEXT_WINDOW`.
 
 Дополнительные поля провайдера (`providerFile`):
 - `keyEnvs` — массив дополнительных имён переменных окружения для ключа; каждое непустое имя должно
@@ -899,7 +912,8 @@ DeepSeek: `deepseek-flash` — 1 000 000 токенов), и уступает я
 - `maxTokens` — целочисленный лимит вывода (`limit.output`); `0`/отсутствие = неизвестно; отрицательное
   (или абсурдно большое) — ошибка загрузки `providers: provider %q model %q: invalid maxTokens`.
   Используется для клампа дефолтного `max_tokens`/`max_completion_tokens` (OpenAI-совместимые) и
-  `max_tokens` (Anthropic).
+  `max_tokens` (Anthropic). При включённом `ARES_MODEL_CONTEXT_DETECT` закэшированный провайдерский
+  `limit.output`/`max_output_tokens` модели важнее `maxTokens` справочника (оба клампа используют его).
 - `reasoning` — булево; `false` — синоним `noReasoningEffort: true` (не слать `reasoning_effort` для
   модели); `noReasoningEffort` — булево с тем же эффектом.
 - `thinkingLevelMap` — объект, отображающий уровень (`minimal`|`low`|`medium`|`high`|`xhigh`|`max`) в

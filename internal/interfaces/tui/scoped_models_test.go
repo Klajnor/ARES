@@ -45,15 +45,15 @@ func containsValue(vals []string, want string) bool {
 
 func TestScopedModelPicker(t *testing.T) {
 	t.Run("provider and model pattern", func(t *testing.T) {
-		a, _ := newScopedMenuApp(t, "deepseek/deepseek-chat")
+		a, _ := newScopedMenuApp(t, "deepseek/deepseek-v4-pro")
 		vals := pickerValues(t, a)
-		for _, want := range []string{"current", "preset/deepseek/deepseek-chat", "custom"} {
+		for _, want := range []string{"current", "preset/deepseek/deepseek-v4-pro", "custom"} {
 			if !containsValue(vals, want) {
 				t.Errorf("нет %q в %v", want, vals)
 			}
 		}
 		for _, v := range vals {
-			if strings.HasPrefix(v, "preset/") && v != "preset/deepseek/deepseek-chat" {
+			if strings.HasPrefix(v, "preset/") && v != "preset/deepseek/deepseek-v4-pro" {
 				t.Errorf("лишняя модель в scope: %q (%v)", v, vals)
 			}
 		}
@@ -63,7 +63,7 @@ func TestScopedModelPicker(t *testing.T) {
 		a, _ := newScopedMenuApp(t, "deepseek/*")
 		vals := pickerValues(t, a)
 		for _, want := range []string{
-			"preset/deepseek/deepseek-flash", "preset/deepseek/deepseek-chat", "preset/deepseek/deepseek-reasoner",
+			"preset/deepseek/deepseek-flash", "preset/deepseek/deepseek-v4-pro",
 		} {
 			if !containsValue(vals, want) {
 				t.Errorf("нет %q в %v", want, vals)
@@ -145,7 +145,7 @@ func TestScopedConnectModelList(t *testing.T) {
 	})
 
 	t.Run("zero scoped models goes to input", func(t *testing.T) {
-		a, env := newScopedMenuApp(t, "deepseek/deepseek-chat")
+		a, env := newScopedMenuApp(t, "deepseek/deepseek-v4-pro")
 		srv, _ := newUIChatServer(t, nil)
 		writeTUImodelsJSON(t, env["ARES_HOME"], `{"providers": {"openai": {"baseUrl": `+jsonQuoteTUI(srv.URL)+`}}}`)
 		uiStartConnect(t, a, "openai")
@@ -159,7 +159,7 @@ func TestScopedConnectModelList(t *testing.T) {
 }
 
 func TestScopedExplicitModelArgStillAllowed(t *testing.T) {
-	a, env := newScopedMenuApp(t, "deepseek/deepseek-chat")
+	a, env := newScopedMenuApp(t, "deepseek/deepseek-v4-pro")
 	a.runCommand(Command{Name: "model", Arg: "openai/gpt-4o-mini"})
 	if kind, text := lastBlockText(a); kind != blockPlain || !strings.Contains(text, "gpt-4o-mini") {
 		t.Fatalf("ошибка явного /model: %v %q", kind, text)

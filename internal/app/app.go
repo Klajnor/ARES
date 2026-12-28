@@ -1066,13 +1066,18 @@ func (r *Runtime) ProjectNames() []string {
 // contextWindowDetectTimeout — таймаут запроса списка моделей провайдера.
 const contextWindowDetectTimeout = 2 * time.Second
 
-// contextWindowLookup запрашивает окно контекста модели у провайдера (GET <base>/models);
-// результат кэшируется в пакете llm (положительный — 12 ч, отрицательный — 5 мин).
+// contextWindowLookup запрашивает лимиты модели у провайдера (GET <base>/models: окно
+// контекста и лимит вывода за один запрос); результат кэшируется в пакете llm
+// (положительный — 12 ч, отрицательный — 5 мин). Колбэк отдаёт только окно контекста.
 func (r *Runtime) contextWindowLookup(ctx context.Context, provider, baseURL, apiKey, model string) (int, bool) {
 	if r == nil || strings.TrimSpace(model) == "" {
 		return 0, false
 	}
-	return llm.DetectModelContextWindow(ctx, r.httpClient, provider, baseURL, apiKey, model, contextWindowDetectTimeout)
+	lim, ok := llm.DetectModelLimits(ctx, r.httpClient, provider, baseURL, apiKey, model, contextWindowDetectTimeout)
+	if !ok || lim.ContextWindow <= 0 {
+		return 0, false
+	}
+	return lim.ContextWindow, true
 }
 
 // PresetContextWindow возвращает окно контекста модели из справочника моделей

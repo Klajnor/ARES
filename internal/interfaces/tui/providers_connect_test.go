@@ -694,7 +694,7 @@ func TestAgentsSettingsFromSettingsMenuBackAndSave(t *testing.T) {
 	pickValue(t, a, "agents")
 	pickValue(t, a, "agent:worker")
 	pickValue(t, a, "model")
-	pickValue(t, a, "preset/deepseek/deepseek-chat")
+	pickValue(t, a, "preset/deepseek/deepseek-v4-pro")
 	effort := openSelectDialog(t, a)
 	if effort.Title() != "Reasoning effort" {
 		t.Fatalf("effort picker title = %q", effort.Title())
@@ -704,7 +704,7 @@ func TestAgentsSettingsFromSettingsMenuBackAndSave(t *testing.T) {
 		t.Errorf("saved status = %v %q", kind, text)
 	}
 	rc := a.rt.Roles.Role("worker")
-	if rc == nil || rc.Model != "deepseek-chat" || rc.ReasoningEffort != "high" {
+	if rc == nil || rc.Model != "deepseek-v4-pro" || rc.ReasoningEffort != "high" {
 		t.Errorf("runtime worker after save = %+v", rc)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "agents.json")); err != nil {

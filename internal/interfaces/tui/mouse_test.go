@@ -61,7 +61,7 @@ func clickAt(a *fsApp, button, relCol, relRow int) term.Key {
 
 // TestMouseSelectDialog: клик выделяет строку, повторный клик по выделенной
 // активирует, колесо двигает выбор с clamp, клик вне/по фильтру и отпускание
-// игнорируются, ПКМ = Esc, мышь не попадает в фильтр.
+// игнорируются, ПКМ — no-op (не закрывает), мышь не попадает в фильтр.
 func TestMouseSelectDialog(t *testing.T) {
 	var got DialogResult
 	closed := 0
@@ -133,17 +133,20 @@ func TestMouseSelectDialog(t *testing.T) {
 		t.Fatal("после закрытия диалог/прямоугольник не сброшены")
 	}
 
-	// ПКМ = Esc: закрывает без принятия.
+	// ПКМ больше не Esc: select остаётся открыт, без результата.
 	got = DialogResult{}
 	closed = 0
 	a.openSelect("Pick", selectItems(3), done)
 	a.draw()
 	a.handleKey(clickAt(a, term.MouseRight, 5, 3))
-	if closed != 1 || !got.Closed || got.Accepted {
-		t.Fatalf("ПКМ в select: closed=%d res=%+v", closed, got)
+	if closed != 0 || a.dlg == nil || got.Closed {
+		t.Fatalf("ПКМ в select не no-op: closed=%d res=%+v dlg=%T", closed, got, a.dlg)
 	}
-	// Отпускание ПКМ не даёт второго срабатывания (диалог уже закрыт, Esc в основном экране).
+	// Отпускание ПКМ — тоже no-op.
 	a.handleKey(kMouseUp(term.MouseRight, 1, 1))
+	if closed != 0 || a.dlg == nil {
+		t.Fatalf("отпускание ПКМ в select не no-op: closed=%d dlg=%T", closed, a.dlg)
+	}
 }
 
 // TestMouseSelectClickThenType: после клика мыши ввод с клавиатуры идёт в фильтр
@@ -166,7 +169,7 @@ func TestMouseSelectClickThenType(t *testing.T) {
 // ---------------- treeDialog ----------------
 
 // TestMouseTreeDialog: клик выделяет/активирует запись дерева, колесо двигает
-// выбор с clamp, ПКМ = Esc (сначала очищает поиск, как Esc).
+// выбор с clamp, ПКМ — no-op (не очищает поиск и не закрывает).
 func TestMouseTreeDialog(t *testing.T) {
 	entries, active, labels := treeSample()
 	mk := func() (*fsApp, *treeDialog, *DialogResult, *int) {
@@ -228,26 +231,26 @@ func TestMouseTreeDialog(t *testing.T) {
 		t.Fatalf("мышь попала в поиск: %q", d.Query())
 	}
 
-	// ПКМ = Esc: при непустом поиске очищает его, второй ПКМ закрывает.
+	// ПКМ больше не Esc: поиск не очищается, диалог не закрывается.
 	a, d, got, closed = mk()
 	a.handleKey(kRune('h'))
 	if d.Query() != "h" {
 		t.Fatalf("query = %q", d.Query())
 	}
 	a.handleKey(clickAt(a, term.MouseRight, 5, 2))
-	if d.Query() != "" || *closed != 0 {
-		t.Fatalf("ПКМ должен очистить поиск: query=%q closed=%d", d.Query(), *closed)
+	if d.Query() != "h" || *closed != 0 || a.dlg == nil {
+		t.Fatalf("ПКМ в дереве не no-op: query=%q closed=%d dlg=%T", d.Query(), *closed, a.dlg)
 	}
 	a.handleKey(clickAt(a, term.MouseRight, 5, 2))
-	if *closed != 1 || got.Accepted {
-		t.Fatalf("второй ПКМ должен закрыть без принятия: closed=%d res=%+v", *closed, *got)
+	if *closed != 0 || got.Closed || a.dlg == nil {
+		t.Fatalf("повторный ПКМ в дереве не no-op: closed=%d res=%+v dlg=%T", *closed, *got, a.dlg)
 	}
 }
 
 // ---------------- confirmDialog ----------------
 
 // TestMouseConfirmDialog: клик по кнопке активирует именно её, колесо и клик
-// мимо кнопок игнорируются, ПКМ = отмена.
+// мимо кнопок игнорируются, ПКМ — no-op (не отменяет).
 func TestMouseConfirmDialog(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -300,15 +303,19 @@ func TestMouseConfirmDialog(t *testing.T) {
 		})
 	}
 
-	// ПКМ = Esc (закрыть без принятия).
+	// ПКМ больше не отменяет: confirm остаётся открыт.
 	var got DialogResult
 	closed := 0
 	a := newMouseApp(nil, nil)
 	a.openConfirm("Confirm", "Start?", func(res DialogResult) { got = res; closed++ })
 	a.draw()
 	a.handleKey(clickAt(a, term.MouseRight, 5, 1))
-	if closed != 1 || !got.Closed || got.Accepted {
-		t.Fatalf("ПКМ в confirm: closed=%d res=%+v", closed, got)
+	if closed != 0 || got.Closed || a.dlg == nil {
+		t.Fatalf("ПКМ в confirm не no-op: closed=%d res=%+v dlg=%T", closed, got, a.dlg)
+	}
+	a.handleKey(kMouseUp(term.MouseRight, a.dlgRect.x+6, a.dlgRect.y+2))
+	if closed != 0 || a.dlg == nil {
+		t.Fatalf("отпускание ПКМ в confirm не no-op: closed=%d dlg=%T", closed, a.dlg)
 	}
 }
 
@@ -334,8 +341,8 @@ func buttonColOf(t *testing.T, plain, label string) (int, int) {
 
 // ---------------- infoDialog ----------------
 
-// TestMouseInfoDialog: колесо прокручивает текст по 3 строки с clamp, клик и
-// отпускание игнорируются, ПКМ закрывает.
+// TestMouseInfoDialog: колесо прокручивает текст по 3 строки с clamp, клик,
+// отпускание и ПКМ игнорируются (ПКМ не закрывает).
 func TestMouseInfoDialog(t *testing.T) {
 	var got DialogResult
 	closed := 0
@@ -369,15 +376,15 @@ func TestMouseInfoDialog(t *testing.T) {
 		t.Fatalf("клик в info изменил состояние: closed=%d offset=%d", closed, d.Offset())
 	}
 	a.handleKey(clickAt(a, term.MouseRight, 3, 3))
-	if closed != 1 || !got.Closed {
-		t.Fatalf("ПКМ в info: closed=%d res=%+v", closed, got)
+	if closed != 0 || got.Closed || a.dlg == nil || d.Offset() != maxOff {
+		t.Fatalf("ПКМ в info не no-op: closed=%d res=%+v dlg=%T offset=%d", closed, got, a.dlg, d.Offset())
 	}
 }
 
 // ---------------- inputDialog ----------------
 
 // TestMouseInputDialog: клик по строке ввода ставит курсор по колонке (с
-// учётом маски и широких рун), остальное — игнор; ПКМ = Esc.
+// учётом маски и широких рун), остальное — игнор; ПКМ — no-op.
 func TestMouseInputDialog(t *testing.T) {
 	open := func(initial string, masked bool) (*fsApp, *inputDialog) {
 		a := newMouseApp(nil, nil)
@@ -439,22 +446,22 @@ func TestMouseInputDialog(t *testing.T) {
 		}
 	}
 
-	// ПКМ = Esc: закрывает без принятия.
+	// ПКМ больше не Esc: input остаётся открыт, значение не меняется.
 	var got DialogResult
 	closed := 0
 	a, d = open("abc", false)
 	a.dlgDone = func(res DialogResult) { got = res; closed++ }
 	a.handleKey(clickAt(a, term.MouseRight, 3, 1))
-	if closed != 1 || !got.Closed || got.Accepted {
-		t.Fatalf("ПКМ в input: closed=%d res=%+v", closed, got)
+	if closed != 0 || got.Closed || a.dlg == nil || d.Value() != "abc" {
+		t.Fatalf("ПКМ в input не no-op: closed=%d res=%+v dlg=%T value=%q", closed, got, a.dlg, d.Value())
 	}
 }
 
 // ---------------- основной экран ----------------
 
 // TestMouseMainScreen: колесо прокручивает транскрипт по 3 строки с clamp,
-// ПКМ = Esc (отмена хода), левая кнопка и отпускания — no-op, мышь не пишется
-// в редактор.
+// ПКМ — no-op (не отменяет ход и не сбрасывает попап), левая кнопка и
+// отпускания — no-op, мышь не пишется в редактор.
 func TestMouseMainScreen(t *testing.T) {
 	a := newMouseApp(nil, nil)
 	a.blocks = []block{{kind: blockPlain, text: strings.Repeat("row\n", 40)}}
@@ -496,28 +503,28 @@ func TestMouseMainScreen(t *testing.T) {
 		t.Fatalf("колесо вверх x200: scroll=%d, ожидалось len(lines)=%d", a.scroll, len(a.lines))
 	}
 
-	// ПКМ = Esc во время хода: отменяет ход.
+	// ПКМ во время хода больше не Esc: ход не отменяется.
 	cancelled := 0
 	a.running = true
 	a.cancel = func() { cancelled++ }
 	a.handleKey(kMouse(term.MouseRight, 10, 10))
-	if cancelled != 1 || !a.cancelled {
-		t.Fatalf("ПКМ не отменил ход: cancelled=%d", cancelled)
+	if cancelled != 0 || a.cancelled || !a.running {
+		t.Fatalf("ПКМ отменил ход: cancelled=%d a.cancelled=%v running=%v", cancelled, a.cancelled, a.running)
 	}
 	// Колесо во время хода не мешает: только скролл, отмены нет.
 	a.scroll = 0
-	cancelled = 0
 	a.handleKey(kMouse(term.MouseWheelUp, 10, 10))
 	if a.scroll != 3 || cancelled != 0 {
 		t.Fatalf("колесо при running: scroll=%d cancelled=%d", a.scroll, cancelled)
 	}
-	// Отпускание ПКМ не даёт второго Esc (отмены).
+	// Отпускание ПКМ — no-op.
 	a.handleKey(kMouseUp(term.MouseRight, 10, 10))
-	if cancelled != 0 {
-		t.Fatalf("отпускание ПКМ сработало как Esc: cancelled=%d", cancelled)
+	a.handleKey(kMouseUp(term.MouseRight, 10, 10))
+	if cancelled != 0 || a.cancelled || !a.running {
+		t.Fatalf("отпускание ПКМ сработало: cancelled=%d a.cancelled=%v running=%v", cancelled, a.cancelled, a.running)
 	}
 
-	// ПКМ в простое — как Esc: сбрасывает попап подсказок.
+	// ПКМ в простое — no-op: попап подсказок остаётся.
 	a.running = false
 	a.ed.SetText("/he")
 	a.updateSuggest()
@@ -525,8 +532,11 @@ func TestMouseMainScreen(t *testing.T) {
 		t.Fatal("подсказка не показана")
 	}
 	a.handleKey(kMouse(term.MouseRight, 10, 10))
-	if a.sg.Visible() {
-		t.Fatal("ПКМ не сбросил подсказку (Esc)")
+	if !a.sg.Visible() {
+		t.Fatal("ПКМ сбросил подсказку (больше не Esc)")
+	}
+	if a.ed.Text() != "/he" || a.quit {
+		t.Fatalf("ПКМ изменил состояние: text=%q quit=%v", a.ed.Text(), a.quit)
 	}
 }
 
@@ -660,7 +670,7 @@ func TestTerminalLeaveDisablesMouseAfterSetMouseFalse(t *testing.T) {
 }
 
 // TestMouseIgnoredWhenDisabledInConfig: ARES_MOUSE=0 — мышиные события не
-// обрабатываются совсем (ни скролл, ни ПКМ=Esc, ни клики в диалоге).
+// обрабатываются совсем (ни скролл, ни ПКМ, ни клики в диалоге).
 func TestMouseIgnoredWhenDisabledInConfig(t *testing.T) {
 	a := newMouseApp(nil, nil)
 	a.rt.Config.Mouse = false

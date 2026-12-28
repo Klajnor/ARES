@@ -640,11 +640,14 @@ func TestContextWindowForPresets(t *testing.T) {
 	}
 
 	rt := newRT(t, nil, "")
-	if want, ok := rt.PresetContextWindow("openai", "https://api.deepseek.com", "deepseek-flash"); !ok || want != 1000000 {
-		t.Errorf("PresetContextWindow(deepseek-flash) = (%d,%v), want (1000000,true)", want, ok)
+	if want, ok := rt.PresetContextWindow("openai", "https://api.deepseek.com", "deepseek-flash"); !ok || want != 1048576 {
+		t.Errorf("PresetContextWindow(deepseek-flash) = (%d,%v), want (1048576,true)", want, ok)
 	}
-	if w, ok := rt.ContextWindowFor(rt.Primary, ""); !ok || w != 1000000 {
-		t.Errorf("пресет deepseek-flash: (%d,%v), want (1000000,true)", w, ok)
+	if want, ok := rt.PresetContextWindow("openai", "https://api.deepseek.com", "deepseek-v4-pro"); !ok || want != 1048576 {
+		t.Errorf("PresetContextWindow(deepseek-v4-pro) = (%d,%v), want (1048576,true)", want, ok)
+	}
+	if w, ok := rt.ContextWindowFor(rt.Primary, ""); !ok || w != 1048576 {
+		t.Errorf("пресет deepseek-flash: (%d,%v), want (1048576,true)", w, ok)
 	}
 
 	// Явный ARES_CONTEXT_WINDOW важнее справочника моделей.
@@ -655,8 +658,8 @@ func TestContextWindowForPresets(t *testing.T) {
 
 	// ARES_MODEL_CONTEXT_DETECT=0: провайдера не опрашиваем, но справочник работает.
 	rtOff := newRT(t, map[string]string{"ARES_MODEL_CONTEXT_DETECT": "0"}, "")
-	if w, ok := rtOff.ContextWindowFor(rtOff.Primary, ""); !ok || w != 1000000 {
-		t.Errorf("detect off + пресет: (%d,%v), want (1000000,true)", w, ok)
+	if w, ok := rtOff.ContextWindowFor(rtOff.Primary, ""); !ok || w != 1048576 {
+		t.Errorf("detect off + пресет: (%d,%v), want (1048576,true)", w, ok)
 	}
 
 	// models.json: окно модели кастомного провайдера учитывается.

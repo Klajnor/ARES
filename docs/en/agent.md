@@ -166,7 +166,7 @@ Default tool matrix:
   Connect/List or env).
   Examples: `{"action":"get"}`; `{"action":"validate","config":{"default_agent":"build","agents":{"worker":
   {"model":"openai/gpt-4o-mini","thinking":"high"}}}}`; `{"action":"apply","settings":{"ARES_MODEL":
-  "deepseek-chat","ARES_REASONING_EFFORT":"high"}}`; `{"action":"apply","config":{...full document...},
+  "deepseek-v4-pro","ARES_REASONING_EFFORT":"high"}}`; `{"action":"apply","config":{...full document...},
   "settings":{...}}`.
 - `delegate({agent, description, prompt})`: `ExecutionMode: "sequential"` on the tool itself (the tool
   matrix contract does not change); available to a role with `can_delegate: true` only at
@@ -334,7 +334,8 @@ Default tool matrix:
   returns `KeySource: "candidate"` (empty `KeyName`/`KeyHint`) and is NEVER stored in the DB or settings.
   `Runtime.ProbeProviderWithKeyAt(ctx, providerID, model, baseURL, apiKey)` is the same with an explicit Base
   URL (the Connect flow checks the endpoint typed on its Base URL step before saving). For OpenCode Go
-  (`p.ID == "opencode-go"` or an `opencode.ai` URL with `/inference/go` in the path) the shared probe helper
+  (`p.ID == "opencode-go"` or an `opencode.ai` URL with the path segment `/inference/go` — exactly
+  `/inference/go` or `/inference/go/...`, not `/inference/go-something`) the shared probe helper
   first performs a free `GET <prefix>/inference/go/v1/usage` (built from the Base URL by
   `openCodeGoUsageURL`, timeout `min(LLMTimeout, 15 s)`, `Authorization: Bearer <key>`, `User-Agent`,
   `x-opencode-session`): `401` returns `OK=false` with the localized `app.probe.go401` message immediately,
@@ -698,9 +699,16 @@ no rows and ignored afterwards; `agents.json`/`roles.json` remain files, `data`/
 `ARES_LLM_RETRIES` (retries for transient LLM errors, default `DefaultLLMRetries` = 2; `0` disables;
 non-negative int via `nonNegativeInt`, invalid/negative → 2),
 `ARES_CONTEXT_WINDOW` (explicit model context window, default 128000; priority: provider model list
-`GET <base>/models` window — `context_length`/`context_window`/`max_input_tokens`/… fields — > explicit
-value > model catalog window (preset `ModelInfo.Context`/`models.json` model `context`) > 128000;
-`ARES_MODEL_CONTEXT_DETECT=0`/`false`/`off`/`no` disables provider detection only), `ARES_COMPACT_RESERVE` (tokens reserved
+`GET <base>/models` — context fields `context_length`/`context_window`/`max_context_length`/
+`max_model_len`/`max_input_tokens`/`input_token_limit` and nested `limit.context` (plus `top_provider`
+variants); output fields `max_output_tokens`/`max_completion_tokens`/`output_token_limit` and nested
+`limit.output` — > explicit value > model catalog window (preset `ModelInfo.Context`/`models.json` model
+`context`) > 128000; the detected output limit is applied as `maxTokens` — `MaxTokensLimit` and the
+`OpenAIMaxTokens` clamp — while detection is on; `llm.DetectModelLimits` caches both limits from one
+request, `llm.FetchProviderModels` exposes the raw model list. This fixed OpenCode Go's nested
+`limit.context` (1,000,000 instead of the 128,000 fallback) and DeepSeek `max_output_tokens` (393,216);
+`ARES_MODEL_CONTEXT_DETECT=0`/`false`/`off`/`no` disables provider detection (window and output limit;
+catalog only)), `ARES_COMPACT_RESERVE` (tokens reserved
 before auto-compaction, default 16384), `ARES_COMPACT_KEEP_TOKENS` (recent history kept on compaction,
 default 20000; all three positive ints via `positiveInt`, invalid → default),
 `ARES_LANG` (`en` default | `ru`),

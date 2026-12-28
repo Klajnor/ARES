@@ -441,7 +441,11 @@
 - **Диалоги**: модальные окна поверх кадра (по центру, `dialogWidth`: ~85% ширины терминала, не уже
   72 колонок на терминалах от ~85 колонок и не шире `терминал − 2`, минимум 20; высота — не выше ~85%
   высоты терминала (`overlayMaxRows`), минимум 3 строки; остальной кадр остаётся видимым); пока диалог
-  открыт, он забирает всё управление.
+  открыт, он забирает всё управление. Строки, занятые диалогом, непрозрачны на всю ширину терминала
+  (слева и справа от рамки — пустые пробелы темы), поэтому прямоугольник диалога не зависит от
+  транскрипта, спиннера и статуса под ним: пока сам диалог не меняется, его строки кадр от кадра
+  идентичны и дифференциальный рендер (`Screen.Render`) не переотправляет их даже во время активного
+  хода (без мерцания и «плывущего» диалога); при закрытии диалога фон перерисовывается.
   Список с фильтром: печать — в фильтр (fuzzy по названию и описанию), Backspace, Up/Down, PgUp/PgDn,
   Home/End, Enter — выбрать, Esc — отмена, Ctrl+F очищает фильтр и включает явный режим поиска
   (подсказка «Ввод — фильтр · Enter — выбрать · Esc — закрыть»), Ctrl+U очищает фильтр, счётчик «N/M» и
@@ -550,12 +554,12 @@
   `ARES_MOUSE=0`/`false`/`off`/`no`: тогда последовательности не отправляются, терминал сам делает
   нативное выделение текста, а мышиные события игнорируются полностью. Line-режим и не-TTY мышь не используют.
 - **Основной экран** (диалог не открыт): колесо вверх/вниз — прокрутка транскрипта по 3 строки (с
-  ограничением по границам, не мешает активному ходу и вводу); правая кнопка — как `Esc` (отменить
-  активный ход, сбросить подсказки; два быстрых нажатия — как двойной `Esc`, т.е. `/tree`); левая
-  кнопка — ничего. Отпускание кнопок игнорируется (перетаскивания нет).
-- **Диалоги**: клик вне прямоугольника диалога игнорируется; правая кнопка в любом диалоге — как `Esc`
-  (закрыть/отменить, в дереве — очистить поиск, затем закрыть; из диалога ввода по Ctrl+E — возврат к
-  списку). Списки (`selectDialog`) и дерево (`/tree`): колесо — выделение вверх/вниз по строке (на
+  ограничением по границам, не мешает активному ходу и вводу); левая и правая кнопки — ничего (правая
+  больше не работает как `Esc`: не отменяет активный ход и не сбрасывает подсказки). Отпускание кнопок
+  игнорируется (перетаскивания нет).
+- **Диалоги**: клик вне прямоугольника диалога игнорируется; правая кнопка в любом диалоге — ничего
+  (больше не работает как `Esc`: не закрывает и не отменяет диалог, диалогу не передаётся). Списки
+  (`selectDialog`) и дерево (`/tree`): колесо — выделение вверх/вниз по строке (на
   границах без обёртки); левый клик по строке — выделить её, повторный клик по уже выделенной —
   активировать (как `Enter`). Подтверждение «Да/Нет»: левый клик по кнопке активирует её. Info-диалоги
   (`/help`, `/detail`, заметки): колесо — прокрутка по 3 строки. Диалог ввода: левый клик по строке
@@ -709,7 +713,7 @@
   подключённых»/«Модели»), «Агенты» и системные пункты; пункта «API-ключи» нет. «Провайдеры» дают только
   ввод/смену ключа провайдера (сохраняется как активный ключ или `default`; в «Подключиться» проверяется
   пробой до сохранения) и выбор активного сохранённого ключа при нескольких («Список подключённых» →
-  провайдер → действия); создание/переименование/удаление именованных ключей из меню НЕдоступно.
+  провайдер → действия); создание/переименование/удаление именованных ключей из меню недоступно.
   Менеджер (как код): пикер провайдеров показывает провайдеров с непустым base URL
   и не `custom` (описание «нет ключей» или «N ключей · активный: имя») плюс «Назад». Выбор провайдера
   открывает его менеджер ключей: строки ключей (`[активный] имя`, описание `…<последние4> · обновлено
@@ -983,7 +987,7 @@
 
   | id | API | Base URL | Модели в списке | Подсказка о ключе |
   |----|-----|----------|-----------------|-----------|
-  | `deepseek` | openai | `https://api.deepseek.com` | deepseek-flash, deepseek-chat, deepseek-reasoner | нужен (https://platform.deepseek.com/api_keys) |
+  | `deepseek` | openai | `https://api.deepseek.com` | deepseek-flash (1 048 576 ctx / 393 216 out), deepseek-v4-pro (1 048 576 / 393 216) | нужен (https://platform.deepseek.com/api_keys) |
   | `openai` | openai | `https://api.openai.com/v1` | gpt-4o-mini (fast), gpt-4o, gpt-4.1-mini, gpt-4.1, o4-mini (reasoning), o3 (reasoning) | нужен (https://platform.openai.com/api-keys) |
   | `anthropic` | anthropic | `https://api.anthropic.com` | claude-sonnet-4-5, claude-haiku-4-5, claude-opus-4-1 | нужен (https://console.anthropic.com/settings/keys) |
   | `openrouter` | openai | `https://openrouter.ai/api/v1` | openai/gpt-4o-mini, anthropic/claude-sonnet-4.5, deepseek/deepseek-chat, google/gemini-2.5-flash | нужен (https://openrouter.ai/keys) |
@@ -991,7 +995,7 @@
   | `groq` | openai | `https://api.groq.com/openai/v1` | llama-3.3-70b-versatile, llama-3.1-8b-instant (fast), deepseek-r1-distill-llama-70b (reasoning) | нужен (https://console.groq.com/keys) |
   | `mistral` | openai | `https://api.mistral.ai/v1` | mistral-large-latest, mistral-small-latest (fast), codestral-latest (code) | нужен (https://console.mistral.ai/api-keys) |
   | `xai` | openai | `https://api.x.ai/v1` | grok-3, grok-3-mini (fast), grok-4 | нужен (https://console.x.ai) |
-  | `opencode-go` | openai | `https://opencode.ai/inference/go/openai/v1` | kimi-k3 (по умолчанию, 1M ctx, thinking), kimi-k3.1-pro, kimi-k3.2-flash (fast), glm-5.4, glm-5.3, deepseek-v4.1-flash (fast), deepseek-v4-pro, claude-haiku-5-5 (fast), gpt-6-luna, minimax-m4, qwen3.8-max (smart), muse-ember-1.1 | нужен (https://opencode.ai/console; `OPENCODE_API_KEY` — рантайм-fallback через KeyEnv, не сохраняется в базу) |
+  | `opencode-go` | openai | `https://opencode.ai/inference/go/openai/v1` | 34 chat-модели из API провайдера с `limit.context`/`limit.output` и ценой: kimi-k3 (по умолчанию), deepseek-v4.1-flash, deepseek-v4-pro, deepseek-v4.1-flash-fast, glm-5.4, glm-5.3, glm-5.3-flash, glm-5.3-fast, gpt-6-luna, gpt-5.6-luna, claude-haiku-5-5, grok-4.7, mimo-v2.6-flash, mimo-v2.6-pro, minimax-m4, minimax-m3.1-flash, minimax-m3, qwen4-max, qwen3.8-max, qwen3.8-flash, qwen3.7-plus, kimi-k3.1-pro, kimi-k3.1-pro-fast, kimi-k3.2-flash, gemini-4-argon, hy4, hy4-flash, longcat-2.5, step-5, muse-ember-1.1, subq-savant-1.5, subq-savant-1.4, iceman-contributor-free, beam-contributor | нужен (https://opencode.ai/console; `OPENCODE_API_KEY` — рантайм-fallback через KeyEnv, не сохраняется в базу) |
   | `ollama` | openai | `http://localhost:11434/v1` | llama3.2, qwen2.5-coder, mistral | не нужен (локальный) |
   | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | не нужен (локальный) |
   | `custom` | openai | вводится вручную | вводится вручную | не нужен |

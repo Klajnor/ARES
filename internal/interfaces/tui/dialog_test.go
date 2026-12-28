@@ -526,21 +526,33 @@ func TestDialogOverlayLayout(t *testing.T) {
 				t.Errorf("%s: строка %d вне диалога изменилась: %q", tc.name, i, ln)
 			}
 		}
-		// В строках диалога кадр виден слева и справа от рамки.
+		// Строки диалога непрозрачны на всю ширину терминала: слева/справа от
+		// рамки — пробелы (фон кадра не просвечивает), диалог — в колонках x..x+dw.
 		dlgLines := a.dlg.Render(dw)
 		if len(dlgLines) > rows {
 			dlgLines = dlgLines[:rows]
 		}
 		for i, dl := range dlgLines {
 			row := out[y+i]
-			if got := rowText(row, 0, x); got != rowText(frame[y+i], 0, x) {
-				t.Errorf("%s: строка %d — левая часть кадра изменилась: %q", tc.name, y+i, got)
+			if got := rowText(row, 0, x); strings.TrimSpace(got) != "" {
+				t.Errorf("%s: строка %d — слева от диалога не пробелы: %q", tc.name, y+i, got)
 			}
 			if got := rowText(row, x, x+dw); got != stripSGR(dl) {
 				t.Errorf("%s: строка %d — диалог не совпал: %q", tc.name, y+i, got)
 			}
-			if got := rowText(row, x+dw, tc.w); got != rowText(frame[y+i], x+dw, tc.w) {
-				t.Errorf("%s: строка %d — правая часть кадра изменилась: %q", tc.name, y+i, got)
+			if got := rowText(row, x+dw, tc.w); strings.TrimSpace(got) != "" {
+				t.Errorf("%s: строка %d — справа от диалога не пробелы: %q", tc.name, y+i, got)
+			}
+		}
+		// Строки диалога не зависят от фона: другой кадр даёт те же строки диалога.
+		other := make([]string, tc.h)
+		for i := range other {
+			other[i] = strings.Repeat("x", tc.w)
+		}
+		outOther := a.overlayDialog(other, tc.w, tc.h)
+		for i := 0; i < rows; i++ {
+			if outOther[y+i] != out[y+i] {
+				t.Errorf("%s: строка %d диалога зависит от фона:\n %q\n %q", tc.name, y+i, out[y+i], outOther[y+i])
 			}
 		}
 		// Нижняя строка рамки — последняя строка диалога.
@@ -551,16 +563,12 @@ func TestDialogOverlayLayout(t *testing.T) {
 	}
 }
 
-// TestOverlayFrameLine: оверлей сохраняет стиль кадра до и после диалога и
-// общую ширину строки.
+// TestOverlayFrameLine: строка диалога непрозрачна на всю ширину терминала —
+// пробелы до x, patch, сброс стиля и пробелы до termW (не зависит от кадра).
 func TestOverlayFrameLine(t *testing.T) {
 	const w = 40
-	var base strings.Builder
-	for i := 0; i < w; i++ {
-		base.WriteByte(byte('a' + i%26))
-	}
 	patch := "[DIALOG]"
-	out := overlayFrameLine(base.String(), patch, 5, "\x1b[0m")
+	out := overlayFrameLine(patch, 5, w, "\x1b[0m")
 	if got := StringWidth(out); got != w {
 		t.Errorf("ширина строки = %d, ожидалось %d", got, w)
 	}
@@ -568,16 +576,20 @@ func TestOverlayFrameLine(t *testing.T) {
 	if plain[5:13] != patch {
 		t.Errorf("диалог не в колонке 5: %q", plain)
 	}
-	if plain[:5] != base.String()[:5] || plain[13:] != base.String()[13:] {
-		t.Errorf("кадр вокруг диалога изменился: %q", plain)
+	if plain[:5] != strings.Repeat(" ", 5) || plain[13:] != strings.Repeat(" ", w-13) {
+		t.Errorf("вокруг диалога не пробелы: %q", plain)
 	}
-	// Строка кадра короче колонки вставки — префикс добирается пробелами.
-	out2 := overlayFrameLine("ab", "[X]", 5, "")
+	// Короткая строка диалога: всё равно ровно termW колонок.
+	out2 := overlayFrameLine("[X]", 5, 8, "")
 	if got := StringWidth(out2); got != 8 {
 		t.Errorf("ширина короткой строки = %d, ожидалось 8 (%q)", got, out2)
 	}
-	if out2 != "ab   [X]" {
-		t.Errorf("короткая строка = %q, ожидалось %q", out2, "ab   [X]")
+	if out2 != "     [X]" {
+		t.Errorf("короткая строка = %q, ожидалось %q", out2, "     [X]")
+	}
+	// Разные кадры дают одинаковую строку диалога.
+	if overlayFrameLine(patch, 5, w, "\x1b[0m") != out {
+		t.Error("строка диалога нестабильна")
 	}
 }
 
@@ -598,40 +610,30 @@ func colSlice(s string, from, to int) string {
 	return b.String()
 }
 
-// TestOverlayFrameLineWideRune: широкая руна, начинающаяся на колонке x−1, не
-// попадает в префикс и не раздвигает строку кадра: префикс ровно x колонок,
-// patch начинается в колонке x, ширина строки равна ширине base.
+// TestOverlayFrameLineWideRune: широкая руна в строке диалога не раздвигает
+// строку кадра: префикс ровно x колонок, patch начинается в колонке x, ширина
+// строки равна termW; широкая руна в фоновой строке на overlay не влияет.
 func TestOverlayFrameLineWideRune(t *testing.T) {
 	const termW = 80
 	x := (termW - dialogWidth(termW)) / 2 // 72-колоночный диалог по центру терминала 80
 	if x != 4 {
 		t.Fatalf("ожидалось x = 4 при терминале %d, получено %d", termW, x)
 	}
-	// Широкая руна 😀 начинается в колонке x−1 = 3 и занимает колонки 3 и 4.
-	base := "▌ a😀" + strings.Repeat("b", termW-5)
-	if w := StringWidth(base); w != termW {
-		t.Fatalf("ширина base = %d, ожидалось %d", w, termW)
-	}
-	patch := PadRight("PATCH", dialogWidth(termW))
-	out := overlayFrameLine(base, patch, x, "\x1b[0m")
+	// Широкая руна 😀 в patch (занимает 2 колонки) — строка всё равно termW.
+	patch := PadRight("😀PATCH", dialogWidth(termW))
+	out := overlayFrameLine(patch, x, termW, "\x1b[0m")
 
-	if got := StringWidth(out); got != StringWidth(base) {
-		t.Errorf("ширина строки кадра = %d, ожидалось %d (%q)", got, StringWidth(base), stripSGR(out))
+	if got := StringWidth(out); got != termW {
+		t.Errorf("ширина строки = %d, ожидалось %d (%q)", got, termW, stripSGR(out))
 	}
-	if got := StringWidth(out); got > termW {
-		t.Errorf("строка кадра шире терминала: %d > %d", got, termW)
-	}
-	if got, want := colSlice(out, 0, x-1), colSlice(base, 0, x-1); got != want {
-		t.Errorf("префикс до колонки %d изменился: %q, ожидалось %q", x-1, got, want)
-	}
-	if got := colSlice(out, x-1, x); got != " " {
-		t.Errorf("колонка %d = %q, ожидался пробел (широкий символ исключён из префикса)", x-1, got)
+	if got := colSlice(out, 0, x); got != strings.Repeat(" ", x) {
+		t.Errorf("префикс до колонки %d = %q, ожидались пробелы", x, got)
 	}
 	if got := colSlice(out, x, x+StringWidth(patch)); got != patch {
 		t.Errorf("patch не в колонке %d: %q", x, got)
 	}
-	if got, want := colSlice(out, x+StringWidth(patch), termW), colSlice(base, x+StringWidth(patch), termW); got != want {
-		t.Errorf("правая часть кадра изменилась: %q, ожидалось %q", got, want)
+	if got, want := colSlice(out, x+StringWidth(patch), termW), strings.Repeat(" ", termW-x-StringWidth(patch)); got != want {
+		t.Errorf("правая часть = %q, ожидались пробелы (%d колонок)", got, len(want))
 	}
 }
 

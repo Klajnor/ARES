@@ -33,7 +33,7 @@ func TestConnectEditedBaseURLStoresCustomKey(t *testing.T) {
 	a.handleKey(kKind(term.KeyEnter))
 	uiSubmitInput(t, a, srv.URL)
 	openSelectDialog(t, a)
-	pickValue(t, a, "m:deepseek-chat")
+	pickValue(t, a, "m:deepseek-v4-pro")
 	waitUIProbe(t, a, 5*time.Second)
 	if title := openSelectDialog(t, a).Title(); title != "Providers" {
 		t.Fatalf("после connect ожидалось подменю Providers, получено %q", title)
@@ -126,7 +126,7 @@ func TestAPIKeysManager(t *testing.T) {
 	}
 	root, _, ws, env := setupTUIEnv(t, "en")
 	env["ARES_BASE_URL"] = "https://api.deepseek.com"
-	env["ARES_MODEL"] = "deepseek-chat"
+	env["ARES_MODEL"] = "deepseek-v4-pro"
 	for _, k := range menuEnvKeys {
 		t.Setenv(k, env[k])
 	}
@@ -478,7 +478,7 @@ func TestConnectKeyRollbackOnPersistFailure(t *testing.T) {
 	typeKeys(in, secret)
 	a.handleKey(kKind(term.KeyEnter))
 	uiAcceptInput(t, a) // base URL = srv.URL (из models.json)
-	pickValue(t, a, "m:deepseek-chat")
+	pickValue(t, a, "m:deepseek-v4-pro")
 	waitUIProbe(t, a, 5*time.Second)
 	if keysCountFor(t, dir, "deepseek") != 0 {
 		t.Errorf("key must be rolled back after persist/reload failure")

@@ -334,18 +334,18 @@ func TestAgentModelPickerHiddenModels(t *testing.T) {
 	if hidden != 0 {
 		t.Errorf("initial hidden count = %d, want 0", hidden)
 	}
-	if _, ok := findSelectItem(items, "preset/deepseek/deepseek-chat"); !ok {
-		t.Fatalf("deepseek-chat missing initially: %v", itemLabels(items))
+	if _, ok := findSelectItem(items, "preset/deepseek/deepseek-v4-pro"); !ok {
+		t.Fatalf("deepseek-v4-pro missing initially: %v", itemLabels(items))
 	}
 
-	if err := a.rt.SetProviderModelsHidden("deepseek", []string{"deepseek-chat"}, true); err != nil {
+	if err := a.rt.SetProviderModelsHidden("deepseek", []string{"deepseek-v4-pro"}, true); err != nil {
 		t.Fatal(err)
 	}
 	items, hidden = a.agentModelPickerItems("worker", false)
 	if hidden != 1 {
 		t.Errorf("hidden count = %d, want 1", hidden)
 	}
-	if _, ok := findSelectItem(items, "preset/deepseek/deepseek-chat"); ok {
+	if _, ok := findSelectItem(items, "preset/deepseek/deepseek-v4-pro"); ok {
 		t.Error("UI-hidden model must not be in default picker")
 	}
 	toggle, ok := findSelectItem(items, "toggle_hidden")
@@ -354,7 +354,7 @@ func TestAgentModelPickerHiddenModels(t *testing.T) {
 	}
 
 	items, _ = a.agentModelPickerItems("worker", true)
-	hiddenItem, ok := findSelectItem(items, "preset/deepseek/deepseek-chat")
+	hiddenItem, ok := findSelectItem(items, "preset/deepseek/deepseek-v4-pro")
 	if !ok || !strings.Contains(hiddenItem.Desc, "(hidden)") {
 		t.Errorf("showHidden must include hidden model with tag: %+v ok=%v", hiddenItem, ok)
 	}
@@ -371,7 +371,7 @@ func TestAgentModelPickerHiddenModels(t *testing.T) {
 	}
 	pickValue(t, a, "toggle_hidden")
 	d = openSelectDialog(t, a)
-	if _, ok := findSelectItem(d.items, "preset/deepseek/deepseek-chat"); !ok {
+	if _, ok := findSelectItem(d.items, "preset/deepseek/deepseek-v4-pro"); !ok {
 		t.Error("toggle_hidden must reopen picker with hidden models visible")
 	}
 
@@ -391,22 +391,22 @@ func TestAgentModelPickerHiddenModels(t *testing.T) {
 			t.Errorf("after hide_all deepseek model still in picker: %q", it.Value)
 		}
 	}
-	if hidden < 3 {
-		t.Errorf("after hide_all hidden count = %d, want >= 3 (all deepseek models)", hidden)
+	if hidden < 2 {
+		t.Errorf("after hide_all hidden count = %d, want >= 2 (all deepseek models)", hidden)
 	}
 	pickValue(t, a, "show_all")
 	items, hidden = a.agentModelPickerItems("worker", false)
 	if hidden != 0 {
 		t.Errorf("after show_all hidden = %d, want 0", hidden)
 	}
-	if _, ok := findSelectItem(items, "preset/deepseek/deepseek-chat"); !ok {
-		t.Error("after show_all deepseek-chat must be visible again")
+	if _, ok := findSelectItem(items, "preset/deepseek/deepseek-v4-pro"); !ok {
+		t.Error("after show_all deepseek-v4-pro must be visible again")
 	}
 
 	// models.json hidden: true тоже скрывает модель из пикера.
 	writeTUImodelsJSON(t, a.rt.SettingsDir, `{"providers": {"deepseek": {
 		"api": "openai", "baseUrl": "https://api.deepseek.com",
-		"models": [{"id": "deepseek-chat"}, {"id": "secret-model", "hidden": true}]
+		"models": [{"id": "deepseek-v4-pro"}, {"id": "secret-model", "hidden": true}]
 	}}}`)
 	items, hidden = a.agentModelPickerItems("worker", false)
 	if _, ok := findSelectItem(items, "preset/deepseek/secret-model"); ok {
@@ -441,7 +441,7 @@ func TestAgentModelPickerHiddenModels(t *testing.T) {
 // ui_hidden_models хранится в settings (ares.db), а не в env.
 func TestProviderDBFileDoesNotStoreHiddenModelsInEnv(t *testing.T) {
 	a, _ := newMenuApp(t)
-	if err := a.rt.SetProviderModelsHidden("deepseek", []string{"deepseek-chat"}, true); err != nil {
+	if err := a.rt.SetProviderModelsHidden("deepseek", []string{"deepseek-v4-pro"}, true); err != nil {
 		t.Fatal(err)
 	}
 	db, err := settings.Open(filepath.Join(a.rt.SettingsDir, "ares.db"))
@@ -450,7 +450,7 @@ func TestProviderDBFileDoesNotStoreHiddenModelsInEnv(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	raw, ok, err := db.Get("ui_hidden_models")
-	if err != nil || !ok || !strings.Contains(raw, "deepseek/deepseek-chat") {
+	if err != nil || !ok || !strings.Contains(raw, "deepseek/deepseek-v4-pro") {
 		t.Errorf("ui_hidden_models = %q ok=%v err=%v", raw, ok, err)
 	}
 }

@@ -61,14 +61,33 @@ func (r *Runtime) ProbeProviderWithKeyAt(ctx context.Context, providerID, model,
 	return r.probeProviderInternal(ctx, providerID, model, baseURL, ptr)
 }
 
+// openCodeGoPathIndex ищет сегмент /inference/go в пути URL: после него должен
+// идти конец пути или "/", иначе /inference/go-something не считается (граница сегмента).
+func openCodeGoPathIndex(path string) int {
+	const seg = "/inference/go"
+	from := 0
+	for {
+		i := strings.Index(path[from:], seg)
+		if i < 0 {
+			return -1
+		}
+		i += from
+		end := i + len(seg)
+		if end == len(path) || path[end] == '/' {
+			return i
+		}
+		from = i + 1
+	}
+}
+
 // openCodeGoUsageURL строит бесплатный GET <go base>/inference/go/v1/usage из Base URL
-// пресета opencode-go (или совместимого endpoint'а с /inference/go в пути).
+// пресета opencode-go (или совместимого endpoint'а с сегментом /inference/go в пути).
 func openCodeGoUsageURL(baseURL string) (string, bool) {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || u == nil {
 		return "", false
 	}
-	idx := strings.Index(u.Path, "/inference/go")
+	idx := openCodeGoPathIndex(u.Path)
 	if idx < 0 {
 		return "", false
 	}
@@ -82,7 +101,8 @@ func openCodeGoUsageURL(baseURL string) (string, bool) {
 	return u2.String(), true
 }
 
-// isOpenCodeGoPresetOrURL — провайдер OpenCode Go по ID пресета или по endpoint'у.
+// isOpenCodeGoPresetOrURL — провайдер OpenCode Go по ID пресета или по endpoint'у
+// (сегмент /inference/go в пути, не префикс /inference/go-something).
 func isOpenCodeGoPresetOrURL(p providers.Provider, baseURL string) bool {
 	if strings.EqualFold(strings.TrimSpace(p.ID), "opencode-go") {
 		return true
@@ -91,7 +111,7 @@ func isOpenCodeGoPresetOrURL(p providers.Provider, baseURL string) bool {
 	if err != nil || u == nil {
 		return false
 	}
-	return strings.EqualFold(u.Hostname(), "opencode.ai") && strings.Contains(u.Path, "/inference/go")
+	return strings.EqualFold(u.Hostname(), "opencode.ai") && openCodeGoPathIndex(u.Path) >= 0
 }
 
 // openCodeGoErrorMessage достаёт message из тела ответа ({"error":{"message":...}},

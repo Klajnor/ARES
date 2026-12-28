@@ -665,10 +665,19 @@ func (s *AgentSystem) buildLLM(role RoleName, roleConfig roles.RoleConfig) LlmLi
 		list = providers.Presets()
 	}
 	rs := providers.ResolveModelRuntimeSettings(list, roleConfig.Provider, roleConfig.BaseURL, roleConfig.Model)
+	// Лимит вывода: каталог (models.json/пресеты), а при включённом детекте — закэшированный
+	// провайдерский limit.output (главнее каталога, как и окно контекста). Сети здесь нет:
+	// кэш заполняет contextWindowLookup в Run до вызова buildLLM.
+	limit := rs.MaxTokens
+	if s.Config.ModelContextDetect {
+		if m, ok := llm.CachedModelLimits(roleConfig.Provider, roleConfig.BaseURL, roleConfig.Model); ok && m.MaxOutput > 0 {
+			limit = m.MaxOutput
+		}
+	}
 	c.Headers = rs.Headers
 	c.BearerAuth = rs.AnthropicBearerAuth
 	c.MaxTokensField = rs.MaxTokensField
-	c.MaxTokensLimit = rs.MaxTokens
+	c.MaxTokensLimit = limit
 	c.DisableReasoningEffort = rs.DisableReasoningEffort
 	c.ReasoningEffortMap = rs.ThinkingLevelMap
 	c.CostRates = llm.CostRates{Input: rs.Cost.Input, Output: rs.Cost.Output, CacheRead: rs.Cost.CacheRead, CacheWrite: rs.Cost.CacheWrite}
@@ -678,8 +687,8 @@ func (s *AgentSystem) buildLLM(role RoleName, roleConfig roles.RoleConfig) LlmLi
 		if s.Config.MaxTokensExplicit && s.Config.MaxTokens > 0 {
 			want = s.Config.MaxTokens
 		}
-		if rs.MaxTokens > 0 && want > rs.MaxTokens {
-			want = rs.MaxTokens
+		if limit > 0 && want > limit {
+			want = limit
 		}
 		c.OpenAIMaxTokens = want
 	}
@@ -1289,16 +1298,13 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	}
 
 	runCfg, overridden := s.applySessionSettings(role, *roleCfg, session.ID)
-	llmClient := s.llmFor(role)
-	if overridden {
-		llmClient = s.buildLLM(role, runCfg)
-	}
 
 	// Эффективное окно контекста: окно модели у провайдера (ContextWindowLookup) главнее всего;
 	// без него — ContextWindowFallback (явный ARES_CONTEXT_WINDOW или окно модели из справочника:
 	// встроенные пресеты + models.json), иначе Config.ContextWindow (явное или 128000).
 	// Провайдера не опрашиваем при выключенном ARES_MODEL_CONTEXT_DETECT, LLMFactory (тесты)
-	// и ephemeral-ходе.
+	// и ephemeral-ходе. Детект идёт ДО buildLLM: он заполняет кэш лимитов (context+output),
+	// которым buildLLM клампит maxTokens.
 	contextWindow := s.Config.ContextWindow
 	if s.contextWindowFallback != nil {
 		if w := s.contextWindowFallback(runCfg.Provider, runCfg.BaseURL, runCfg.Model); w > 0 {
@@ -1309,6 +1315,11 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		if w, ok := s.contextWindowLookup(ctx, runCfg.Provider, runCfg.BaseURL, runCfg.APIKey, runCfg.Model); ok && w > 0 {
 			contextWindow = w
 		}
+	}
+
+	llmClient := s.llmFor(role)
+	if overridden {
+		llmClient = s.buildLLM(role, runCfg)
 	}
 
 	var history []llm.Message
