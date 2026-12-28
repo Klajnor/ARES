@@ -355,6 +355,15 @@ line mode on non-TTY; stage 2b: dialog select navigation/filter/scroll/accept/ca
 button toggle + y/n + Esc, info scroll/close, overlay centering/border/width/height incl. 30x10 with every
 line exactly frame-wide, app-level /sessions picker → actions menu, /sessions <id> primary-only switch, /help + Esc (typing never reaches
 the editor), /project info dialog, /knowledge note + empty search, `/sessions new` confirm, Ctrl+C exit confirm n/y),
+dialog overlay stability (`internal/interfaces/tui/dialog_stream_test.go` `TestDialogRowsStableWhileTranscriptStreams`:
+virtual screen emulator (CUP/`ESC[2J`, SGR/OSC ignored) with `running=true`, >30 transcript lines and an open
+confirm dialog; after streaming `EventAssistantDelta` deltas (growing transcript), `a.spin++`,
+`EventToolStart` and `EventAssistantText` each `draw()` keeps the `dlgRect` rectangle/content exact on
+screen, `dlgRect.y/x` unchanged, and no CUP is emitted for dialog rows while the dialog itself did not
+change (old code fails: background rows re-sent together with the dialog); closing the dialog repaints
+the background; `dialog_test.go` `TestOverlayFrameLine*`/`TestDialogOverlayLayout`/`TestDialogOverlayWideRuneInFrame`
+check opaque full-width rows: spaces left/right of the dialog, identical dialog rows for a different
+background frame, wide runes never change `termW`),
 web (embed static, health, sessions CRUD/cascade, SSE
 turn with delegate→worker→answer, task creation, API validation/404/405, path traversal, knowledge/projects/
 task API, ru localization, real server on ephemeral port with graceful shutdown; `TestRenameSessionAPI` —
@@ -482,7 +491,8 @@ sequences → `KeyOther`, ordinary `M`/`m` runes and neighboring CSI/paste unaff
 `internal/config/config_test.go` `TestLoadConfigMouse`: `ARES_MOUSE` default on, `0`/`false`/`off`/`no`
 off; TUI `internal/interfaces/tui/mouse_test.go`: select/tree click selects and repeat click activates,
 wheel moves/clamps, confirm button click, info wheel scroll, input cursor by column (wide runes, mask),
-right click = Esc in dialogs and on the main screen, click outside a dialog ignored, main-screen wheel
+right click is a no-op in every dialog and on the main screen (dialog stays open, turn is not cancelled,
+popup/search/dialog state unchanged; right release too), click outside a dialog ignored, main-screen wheel
 scrolls the transcript with clamp, mouse never leaks into editor/filter/search, `TestTerminalMouseSequences`
 (memTerminal Enter/Leave sequences on/off), `TestFullscreenMouseEnabledByDefault` (Enter/Leave sequences,
 mouse events do not leak into the sent message), `TestFullscreenMouseDisabledByConfig` (`ARES_MOUSE=0` — no
@@ -530,7 +540,23 @@ callback with a delegate + tool batch);
 `agent/system_hooks_modes_test.go` (`TestAgentSystemPrepareRequestAndFinishTurnHooks`: `PrepareRequest`/
 `FinishTurn` pass-through from `AgentSystemOptions`; `TestAgentSystemQueueModesFromConfig`: steering/follow-up
 `all`/default/invalid from config);
-LLM headers (`internal/llm/headers_test.go`): `TestDefaultUserAgent` — `v0.0.0.25`/`0.0.0.25`/` V1.2.3 `/
+LLM model limits (`internal/llm/models_limits_test.go`, `internal/llm/models_test.go`):
+`TestDetectModelLimitsOpenCodeNestedLimit` (nested `limit.{context,output}` → both limits; context-only/
+output-only candidates; `DetectModelContextWindow` compatibility returns only the window; `CachedModelLimits`),
+`TestDetectModelLimitsFlatFieldsAndTopProvider` (DeepSeek `context_window`+`max_output_tokens`, old
+`context_length`, `max_completion_tokens`/`output_token_limit`, `top_provider` flat/`limit`, flat wins over
+`limit`), `TestDetectModelLimitsIndependentResolution` (context/output resolved independently; ambiguity
+zeroes only that value; candidate without output keeps the window), `TestFetchProviderModels` (all entries
+with id/type/family/name/description/limits, `/models` path, Bearer, UA), `TestFetchProviderModelsErrors`
+(401/403/500, bad JSON, >4 MiB, timeout, empty base URL; body never leaks into the error),
+`TestDetectModelLimitsCacheBothValues` (401/403 not cached, success caches both values, cached read does
+not hit the network); `internal/agent/runtime_settings_test.go` `TestBuildLLMAppliesDetectedOutputLimit`
+(detected `limit.output` 4096 clamps default 16384 and explicit `ARES_MAX_TOKENS`; 100000 keeps
+`OpenAIMaxTokens` 16384 and sets `MaxTokensLimit` 100000; Anthropic `MaxTokensLimit` 8192; detection off
+uses the catalog only); `internal/i18n/catalog_parity_test.go` `TestCatalogParityENRU` (identical key
+sets, equal `%` verb count and order per key); `internal/buildinfo/agents_doc_test.go`
+`TestAgentsDocSizeAndAnchors` (AGENTS.md LF size < 32 KiB, 10 anchor phrases).
+LLM headers (`internal/llm/headers_test.go`): `TestDefaultUserAgent` - `v0.0.0.25`/`0.0.0.25`/` V1.2.3 `/
 `vv1.0` → `ares/<version>`, empty/spaces/`v` → `ares/dev`; `TestWithSessionIDContext` — empty context and
 blank id ignored, trimmed value stored, nested `WithSessionID` override, empty replacement keeps the inner
 id; `TestUserAgentAndSessionHeaderAllRequests` — `User-Agent` and `x-opencode-session` on OpenAI `Chat`,
@@ -674,9 +700,12 @@ providers package (`providers_test.go`: `TestPresetsOrderedUniqueAndComplete` �
 completeness incl. `google`/`groq`/`mistral`/`xai`/`opencode-go` before `ollama`/`lmstudio`/`custom`,
 `TestOpenCodeGoPreset` — Name "OpenCode Go", API openai, base URL
 `https://opencode.ai/inference/go/openai/v1`, default model `kimi-k3` (first in `Models` and present),
-`NeedsKey`, KeyHint `https://opencode.ai/console`, `KeyEnv "OPENCODE_API_KEY"`; `Find`, `Match`
+`NeedsKey`, KeyHint `https://opencode.ai/console`, `KeyEnv "OPENCODE_API_KEY"`, 34 chat models (all with
+`Context`/`MaxTokens > 0`); `TestPresetContextWindows` — `deepseek` = `deepseek-flash`/`deepseek-v4-pro`
+(1,048,576, aliases `deepseek-chat`/`deepseek-reasoner` absent), `opencode-go` windows (e.g. `kimi-k3`
+1,048,576, `deepseek-v4.1-flash` 1,000,000, `grok-4.7` 500,000, `subq-savant-1.5` 4,194,304); `Find`, `Match`
 normalization and rejection of unknown/empty/`custom`, `ModelsFor`, defaults matching ARES defaults;
-`presets_extra_test.go`: built-in expanded catalog sanity/order/deep copy, `KeyEnvList`, new `models.json` fields and negative validation, `ResolveModelRuntimeSettings`; `load_test.go`: `TestNewPresetsSanity`,
+`presets_extra_test.go`: built-in expanded catalog sanity/order/deep copy, `KeyEnvList`, new `models.json` fields and negative validation, `ResolveModelRuntimeSettings`, `existingModelAdditions` merge (`deepseek-flash` Context 1048576/MaxTokens 393216/Cost 0.15/0.6/0.003/ThinkingLevelMap, order kept; `deepseek-v4-pro` appended; `mistral-large-latest` updated); `load_test.go`: `TestNewPresetsSanity`,
 `TestLoadMissingFileEqualsPresets`, `TestLoadInvalidJSON`, `TestLoadInvalidProviderID`,
 `TestLoadInvalidAPI`, `TestLoadNewProviderMissingBaseURL`, `TestLoadEmptyProvidersIsBuiltins`,
 `TestLoadOverridesBuiltin` (non-empty overrides/empty keeps built-in, `needsKey` only when present, non-empty
@@ -720,7 +749,10 @@ candidate masked via `RegisterSecret`+`Redact`), `KeySource: "candidate"`, store
 `TestProbeProviderWithKeyAtOverridesBaseURL` — explicit Base URL override probed without saving;
 `TestProbeOpenCodeGoUsagePrecheck` — local `opencode-go` base URL override: `/inference/go/v1/usage` 401 →
 `app.probe.go401` with `chatHits == 0`, 403 → `app.probe.go403` + server message with `chatHits == 0`,
-200 → chat probe `chatHits == 1`, 404 → fallback chat probe), TUI
+200 → chat probe `chatHits == 1`, 404 → fallback chat probe; `TestOpenCodeGoSegmentBoundary` —
+`/inference/go` only matches as a path segment: `/inference/go`, `/inference/go/...`,
+`/proxy/inference/go/...` match; `/inference/go-something/...` and `/inference/go2/...` do not for either
+`isOpenCodeGoPresetOrURL` or `openCodeGoUsageURL`), TUI
 `providers_config_test.go` (`TestModelPickerCustomProviderFromModelsJSON` — picker items/descriptions,
 the key is stored as `default` active in `provider_keys` (legacy rows deleted), `model_change` recorded,
 `/model preset/model` arg too;
@@ -1246,7 +1278,7 @@ spelling; errors for empty/blank/double-or-trailing comma naming `--models`), `T
 scope unchanged; no match keeps `[current, custom]`), `TestScopedLoginModelList` (filtered model list +
 `custom`; zero scoped models go straight to the input prefilled with `gpt-4o-mini`),
 `TestScopedExplicitModelArgStillAllowed` (`/model openai/gpt-4o-mini` out of scope still persists
-provider/base URL/model); web `TestSettingsScopedModels` (`deepseek/deepseek-chat` scope leaves one model for
+provider/base URL/model); web `TestSettingsScopedModels` (`deepseek/deepseek-v4-pro` scope leaves one model for
 deepseek while other providers stay present with empty `models`; empty scope unchanged; `models.json` provider
 id `secure/sec-1` filters that provider).
 - Snapshots/revert/diff: `internal/snapshots/store_test.go` (first-touch dedup, invalid IDs/path traversal,

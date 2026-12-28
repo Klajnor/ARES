@@ -431,7 +431,11 @@ and tests keep the line-based mode.
 - **Dialogs**: modal windows over the frame (centered, `dialogWidth`: ~85% of the terminal width, never
   narrower than 72 columns on terminals of ~85+ columns and never wider than `terminal − 2`, minimum 20;
   at most ~85% of the terminal height (`overlayMaxRows`), minimum 3 rows; the rest of the frame stays
-  visible); an open dialog captures all input. Filterable
+  visible); an open dialog captures all input. Dialog rows are opaque across the whole terminal width
+  (blank theme spaces left/right of the box), so the dialog rectangle is independent of the transcript,
+  spinner or status underneath: while the dialog itself does not change, its rows are identical frame to
+  frame and the differential renderer (`Screen.Render`) does not re-send them even during a running turn
+  (no flicker/drift); closing the dialog repaints the background. Filterable
   list: typing filters (fuzzy over label and description), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter
   selects, Esc cancels, Ctrl+F clears the filter and enters explicit search mode (hint "Type to filter ·
   Enter — select · Esc — close"), Ctrl+U clears the filter, an "N/M" counter and a "nothing found" row
@@ -531,12 +535,12 @@ and tests keep the line-based mode.
   `ARES_MOUSE=0`/`false`/`off`/`no`: the sequences are not sent, so the terminal keeps its native text
   selection, and mouse events are ignored completely. Line mode and non-TTY input do not use the mouse.
 - **Main screen** (no dialog open): wheel up/down scrolls the transcript by 3 lines (clamped, does not
-  disturb a running turn or input); right button acts as `Esc` (cancel the active turn, dismiss popups;
-  two quick clicks act as a double `Esc`, i.e. `/tree`); left button is a no-op. Button releases are
-  ignored (no dragging).
-- **Dialogs**: clicks outside the dialog rectangle are ignored; right button in any dialog acts as `Esc`
-  (close/cancel; in the tree dialog clear the search first, then close; from the Ctrl+E input dialog it
-  returns to the list). Lists (`selectDialog`) and the tree (`/tree`): wheel moves the selection up/down
+  disturb a running turn or input); left and right buttons are no-ops (the right button no longer acts
+  as `Esc`: it does not cancel the active turn or dismiss popups). Button releases are ignored (no
+  dragging).
+- **Dialogs**: clicks outside the dialog rectangle are ignored; the right button is a no-op in every
+  dialog (it no longer acts as `Esc`: it does not close/cancel the dialog and is not passed to dialogs).
+  Lists (`selectDialog`) and the tree (`/tree`): wheel moves the selection up/down
   by one row (clamped, no wrap); left click on a row selects it, a repeated click on the already selected
   row activates it (like `Enter`). Yes/No confirmation: left click on a button activates that button.
   Info dialogs (`/help`, `/detail`, notes): wheel scrolls by 3 lines. Input dialog: left click on the
@@ -946,7 +950,7 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
 
   | id | API | Base URL | Models in the list | Key hint |
   |----|-----|----------|--------------------|----------|
-  | `deepseek` | openai | `https://api.deepseek.com` | deepseek-flash, deepseek-chat, deepseek-reasoner | required (https://platform.deepseek.com/api_keys) |
+  | `deepseek` | openai | `https://api.deepseek.com` | deepseek-flash (1 048 576 ctx / 393 216 out), deepseek-v4-pro (1 048 576 / 393 216) | required (https://platform.deepseek.com/api_keys) |
   | `openai` | openai | `https://api.openai.com/v1` | gpt-4o-mini (fast), gpt-4o, gpt-4.1-mini, gpt-4.1, o4-mini (reasoning), o3 (reasoning) | required (https://platform.openai.com/api-keys) |
   | `anthropic` | anthropic | `https://api.anthropic.com` | claude-sonnet-4-5, claude-haiku-4-5, claude-opus-4-1 | required (https://console.anthropic.com/settings/keys) |
   | `openrouter` | openai | `https://openrouter.ai/api/v1` | openai/gpt-4o-mini, anthropic/claude-sonnet-4.5, deepseek/deepseek-chat, google/gemini-2.5-flash | required (https://openrouter.ai/keys) |
@@ -954,7 +958,7 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   | `groq` | openai | `https://api.groq.com/openai/v1` | llama-3.3-70b-versatile, llama-3.1-8b-instant (fast), deepseek-r1-distill-llama-70b (reasoning) | required (https://console.groq.com/keys) |
   | `mistral` | openai | `https://api.mistral.ai/v1` | mistral-large-latest, mistral-small-latest (fast), codestral-latest (code) | required (https://console.mistral.ai/api-keys) |
   | `xai` | openai | `https://api.x.ai/v1` | grok-3, grok-3-mini (fast), grok-4 | required (https://console.x.ai) |
-  | `opencode-go` | openai | `https://opencode.ai/inference/go/openai/v1` | kimi-k3 (default, 1M ctx, thinking), kimi-k3.1-pro, kimi-k3.2-flash (fast), glm-5.4, glm-5.3, deepseek-v4.1-flash (fast), deepseek-v4-pro, claude-haiku-5-5 (fast), gpt-6-luna, minimax-m4, qwen3.8-max (smart), muse-ember-1.1 | required (https://opencode.ai/console; `OPENCODE_API_KEY` runtime fallback via KeyEnv, not saved to DB) |
+  | `opencode-go` | openai | `https://opencode.ai/inference/go/openai/v1` | 34 chat models from the provider API with `limit.context`/`limit.output` and cost: kimi-k3 (default), deepseek-v4.1-flash, deepseek-v4-pro, deepseek-v4.1-flash-fast, glm-5.4, glm-5.3, glm-5.3-flash, glm-5.3-fast, gpt-6-luna, gpt-5.6-luna, claude-haiku-5-5, grok-4.7, mimo-v2.6-flash, mimo-v2.6-pro, minimax-m4, minimax-m3.1-flash, minimax-m3, qwen4-max, qwen3.8-max, qwen3.8-flash, qwen3.7-plus, kimi-k3.1-pro, kimi-k3.1-pro-fast, kimi-k3.2-flash, gemini-4-argon, hy4, hy4-flash, longcat-2.5, step-5, muse-ember-1.1, subq-savant-1.5, subq-savant-1.4, iceman-contributor-free, beam-contributor | required (https://opencode.ai/console; `OPENCODE_API_KEY` runtime fallback via KeyEnv, not saved to DB) |
   | `ollama` | openai | `http://localhost:11434/v1` | llama3.2, qwen2.5-coder, mistral | not needed (local) |
   | `lmstudio` | openai | `http://localhost:1234/v1` | local-model | not needed (local) |
   | `custom` | openai | typed in by hand | typed in by hand | not needed |
