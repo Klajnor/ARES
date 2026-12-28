@@ -208,15 +208,18 @@ prompt lines; an explicit repo root is never replaced. Trial-UI hints/offers and
 A separate binary update from published GitHub releases (the git-based `self_*` evolution, `self_trial` and
 `evolution_setup` above are unchanged).
 
-- **When the check runs**: on TUI startup (fullscreen before entering the alt-screen, line mode after the
-  welcome output but BEFORE the `--resume` session list, so a `y/N` answer is read from the same input
-  reader before the list is printed) and on the explicit `ares update` command. `ares run`, `rpc`, `web` and
+- **When the check runs**: on TUI startup (fullscreen: a background check after the first frame — the TUI
+  opens and accepts input immediately; line mode: a synchronous check after the welcome output but BEFORE
+  the `--resume` session list, so a `y/N` answer is read from the same input reader before the list is
+  printed) and on the explicit `ares update` command. `ares run`, `rpc`, `web` and
   other commands do not run the startup check. Skipped when `ARES_UPDATE_CHECK` is `0`, `false`, `off` or
-  `no` (case-insensitive; default on), when the current version is empty, `dev` or not parseable (numeric
+  `no` (case-insensitive; default on; when disabled, the fullscreen background goroutine and network
+  request are not started), when the current version is empty, `dev` or not parseable (numeric
   `vX.Y.Z`-style with 2–4 components; release tags are `v0.0.0.N`), or when no GitHub repository is known.
 - **Repository and API**: the repo is `buildinfo.Repository`, else resolved from git/`ARES_GITHUB_REPO`
-  (`buildinfo.Resolve`); the check is `GET <apiBase>/repos/<owner>/<repo>/releases/latest` with a 2 s
-  context timeout; network/API errors are ignored silently. `ARES_UPDATE_API_URL` overrides the API base
+  (`buildinfo.Resolve`); the check is `GET <apiBase>/repos/<owner>/<repo>/releases/latest` with a 10 s
+  context timeout in the fullscreen TUI (background) and 5 s in line mode (synchronous); network/API
+  errors are ignored silently. `ARES_UPDATE_API_URL` overrides the API base
   (mirror/tests; default `https://api.github.com`). URL safety: update URLs must use `https`; `http` is
   allowed only for loopback hosts — `localhost`, `127.0.0.0/8` and `::1` — for local mirrors/tests. An
   invalid or insecure URL fails with an error (mentioning only scheme and host, no path/query) without making
@@ -230,17 +233,22 @@ A separate binary update from published GitHub releases (the git-based `self_*` 
   linux/amd64, darwin/amd64, darwin/arm64; other platforms get no offer). When the release is newer but has
   no asset/checksums for this platform, the check still caches the tag (without asset URLs), so a fresh cache
   returns no offer without a repeated network request on every start.
-- **Fullscreen TUI**: the update is checked before entering fullscreen; a confirm dialog "Update available"
-  ("ARES <latest> is available (current <current>). Update now?") opens before the first draw with the safe
-  default **No**. With `--resume` the `/sessions` picker opens first and the update dialog is shown after the
-  picker closes (the pending update is kept until then). No → the tag is remembered as `skipped_tag` in the
+- **Fullscreen TUI**: the update is checked in a background goroutine after the first frame (10 s timeout;
+  only when the check is enabled), so the TUI opens and accepts input immediately. When a newer release is
+  found, `onStartupUpdateChecked` stores the pending update and opens a confirm dialog "Update available"
+  ("ARES <latest> is available (current <current>). Update now?") only if no dialog is open and no
+  turn/update is running (`dlg == nil && !running`); otherwise the offer waits and is shown after the dialog
+  closes or the turn finishes (with `--resume` the `/sessions` picker opens first and the update dialog is
+  shown after the picker closes — the pending update is kept until then). The dialog has the safe
+  default **No**. No → the tag is remembered as `skipped_tag` in the
   cache and the status shows "update skipped" (the same tag is not offered again from a fresh cache;
   `ares update` still checks explicitly). Yes → asynchronous install (status "downloading update:", input
   locked, 5 min timeout): download, sha256 verification, binary replacement; success adds "ARES updated to
   <latest>. Restart ARES.", real failures an error block "update failed: …" (secrets redacted, URLs masked).
   Esc/Ctrl+C cancels the download/replace and shows the canceled status/plain block instead of an error. The
   new version runs after a restart.
-- **Line-mode TUI**: the update offer comes before the `--resume` session list. With an interactive terminal
+- **Line-mode TUI**: the check is synchronous with a 5 s timeout after the welcome output; the update offer
+  comes before the `--resume` session list. With an interactive terminal
   a `y/N` prompt is shown ("ARES <latest> is available (current <current>). Update now? [y/N] ", accepts `y`,
   `yes`, `д`, `да`, case-insensitive); decline marks the tag skipped ("update skipped"), accept installs
   synchronously (success/skipped/failed text). With a non-terminal stdin (pipes) only a one-line notice is
