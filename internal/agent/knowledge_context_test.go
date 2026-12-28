@@ -208,3 +208,32 @@ func TestAgentSystemKnowledgeAutoContext(t *testing.T) {
 		t.Errorf("чтение знаний не должно создавать каталог (stat err=%v)", statErr)
 	}
 }
+
+// TestBuildKnowledgeContextBlockSkipsTooLongTitleContinues: заметка с длинным
+// заголовком, которой не хватает остатка бюджета рун (< 80 после заголовка),
+// пропускается, и следующие кандидаты с коротким заголовком всё ещё попадают в блок.
+func TestBuildKnowledgeContextBlockSkipsTooLongTitleContinues(t *testing.T) {
+	notes := []knowledge.Note{
+		{ID: "long-title", Title: strings.Repeat("Д", 120), Content: "FIRST_SNIPPET_MARK " + strings.Repeat("a", 100)},
+		{ID: "short-title", Title: "S2", Content: "SECOND_SNIPPET_MARK " + strings.Repeat("b", 100)},
+	}
+	found := false
+	for m := 150; m <= 1200; m++ {
+		b := buildKnowledgeContextBlock(notes, "en", m)
+		if got := utf8.RuneCountInString(b); got > m {
+			t.Fatalf("maxRunes=%d: длина блока %d рун > лимита", m, got)
+		}
+		if b == "" {
+			continue
+		}
+		if !strings.HasPrefix(b, "<knowledge-context>") || !strings.HasSuffix(b, "</knowledge-context>") || strings.Count(b, "</knowledge-context>") != 1 {
+			t.Fatalf("maxRunes=%d: невалидные теги: %q", m, b)
+		}
+		if strings.Contains(b, "SECOND_SNIPPET_MARK") && !strings.Contains(b, "FIRST_SNIPPET_MARK") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("ни при одном maxRunes 150..1200 нет блока со второй заметкой без первой: при rem < 80 первая должна пропускаться (continue), а не обрывать цикл (break)")
+	}
+}

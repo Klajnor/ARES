@@ -25,14 +25,14 @@ unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool 
 | `worker` | subagent | workerTools | — | existing executor prompt |
 | `reviewer` | subagent | reviewerTools | — | existing critic/acceptance prompt |
 | `worker-very-smart` | subagent | workerTools | — | existing stronger executor prompt (escalation) |
-| `explore` | subagent | exploreTools (`grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`, `self_diff`) | no (`can_delegate` false; not a primary role, not in `/agent` primary pickers) | fast read-only code search subagent: finds files/symbols/line ranges and returns a compact `path:line` summary; no `shell_exec`, no write/config/branch tools; parallel-safe target for `delegate` |
+| `explore` | subagent | exploreTools (`grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`, `self_diff`) | no (`can_delegate` false; not a primary role, not in `/agent` primary pickers) | fast read-only code search subagent: finds files/symbols/line ranges and returns a compact `path:line` summary; no `shell_exec`/`shell_process`, no write/config/branch tools; parallel-safe target for `delegate` |
 
 Default tool matrix:
 - `orchestrator_smart`, `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge,
   self_config (get/validate/apply), workspace_list/read, grep, glob,
   usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, task_set_status,
   go_sdk (status+install), evolution_setup (status+install), skill_read, knowledge_read/search/list/write,
-  integrations_list, shell_exec (read-only use), `ask_user`, `delegate`. No self_write/self_commit/self_reset
+  integrations_list, shell_exec (read-only use), shell_process, `ask_user`, `delegate`. No self_write/self_commit/self_reset
   and no `edit`; self_branch only current/list.
 - `build`, `worker`, `worker-very-smart`: all read tools above (incl. `grep`/`glob`, `go_sdk` and `evolution_setup` with install,
   `skill_read`, `self_config` with all actions) + self_write/commit/reset, `edit`, workspace_write, task_set_projects, task_set_status,
@@ -41,7 +41,7 @@ Default tool matrix:
 - `plan`, `reviewer`: read tools (`readTools` + `knowReadTools`: self_list/read/log/diff/checks/branch,
   self_config (get/validate only — `apply` is denied), workspace_list/read, `grep`, `glob`, usage_stats, web_fetch,
   projects_list, project_get, task_current, go_sdk,
-  evolution_setup, shell_exec, integrations_list, skill_read, knowledge_read/search/list). No write tools,
+  evolution_setup, shell_exec, shell_process, integrations_list, skill_read, knowledge_read/search/list). No write tools,
   `edit`, task_set_projects, task_set_status, self_push/self_merge, delegate. `plan` and `reviewer` are read-only
   roles enforced in code (`internal/tools/builtin/readonly.go` `isReadOnlyRole`): the `install` action of
   `go_sdk`/`evolution_setup` is denied (`go_sdk.error.readOnly`/`evolution_setup.error.readOnly`),
@@ -51,7 +51,7 @@ Default tool matrix:
   code for `isReadOnlyRole` even if explicitly listed in `agents.json` `tools`. `plan` additionally
   has `ask_user` (the read-only guard does not block it); `reviewer` does not.
 - `explore`: exactly `exploreTools` (`grep`, `glob`, `self_list`, `self_read`, `workspace_list`,
-  `workspace_read`, `self_log`, `self_diff`) — all parallel read-only tools, no `shell_exec`, `self_config`,
+  `workspace_read`, `self_log`, `self_diff`) — all parallel read-only tools, no `shell_exec`/`shell_process`, `self_config`,
   `self_branch`, `self_checks`, `go_sdk`, `evolution_setup`, `usage_stats`, `web_fetch`, `skill_read`,
   `ask_user`, write/commit/push tools or `delegate`. `explore` is also in `isReadOnlyRole`
   (`internal/tools/builtin/readonly.go`, `internal/app/selfconfig.go`): if a user explicitly adds `edit`,
@@ -479,7 +479,10 @@ Default tool matrix:
   (Background from the caller) → a fresh tracker with `spent = 0`.
 - **Accounting**: on every successful LLM response the loop adds `response.Usage.CostUSD` to the tracker
   (`if budget != nil && response.Usage != nil { budget.add(...) }`), independently of `opts.OnUsage` — the
-  same `CostUSD` that is recorded to `Storage.AddUsage` (so the tracker total matches `UsageStats` cost).
+  same `CostUSD` that is recorded to `Storage.AddUsage` for the main steps of the `RunAgent` loop and its
+  subagents. Summary calls made by auto-compaction outside that loop (`compaction.go` records them via
+  `Storage.AddUsage` directly) are **not** added to the tracker, so after an auto-compaction
+  `UsageStats.Totals.CostUSD` can exceed the tracker `spent` by the cost of those summary calls.
 - **Stop**: at the top of each `for` iteration in `RunAgent`, **before** `steps++` and `prepareRequest()`
   (mid-turn auto-compaction), `if budget != nil && budget.overBudget()` emits one
   `AgentEvent{Type: EventDone, Role: role, Steps: steps, StopReason: StopBudget}` and returns
@@ -531,6 +534,41 @@ Default tool matrix:
   Process output buffers are bounded (4 MiB per stream: first 512 KiB + last 3.5 MiB); on Unix the child is
   started in its own process group (`Setpgid`) and a timeout/cancel kills the whole group (plus a direct
   `Kill` fallback for processes not started in their own group).
+- **Background shell (`shell_exec(background: true)`) and `shell_process`**: `shell_exec` accepts an
+  optional boolean `background` (default `false`). `background: true` validates `command` and `cwd` with
+  the same `resolveShellCwd` guards and the same `shellCommandArgs` shell as the normal mode, but starts
+  the command in the background without waiting and returns `background process started (id: <hex>)`
+  (16 hex chars). `timeout_ms` is ignored for background runs; an already cancelled turn context returns
+  an error without starting anything, and a missing `ToolContext.BgShells` returns an error. The turn
+  context after the start does **not** own the process: commands use `exec.Command`, not
+  `exec.CommandContext`, so cancelling one turn does not kill a background process. `shell_process({id,
+  action?})`: `id` is required, `action` is `"output"` (default) or `"stop"`. `output` returns the first
+  line `status: running` or `status: exited (exit code: N)` plus the recent combined stdout+stderr tail
+  (secrets masked with `security.Redact(security.MaskURLs(...))` before truncation, output capped at
+  30 000 runes plus a short truncation note with head 25% + tail 75%) — reading a running or already
+  finished process (including a non-zero exit code) is a **successful** result with the status in the
+  text. `stop` terminates the process tree/group (`killProcessTree`: `taskkill /T /F` on Windows,
+  `Kill(-pid, SIGKILL)` + `Kill()` on Unix) and returns the exited status; it is idempotent for an
+  already finished process. Tool errors (`isError: true`) are returned only for an empty/unknown `id`,
+  an unknown `action` or an unavailable manager. `ExecutionMode` is empty (parallel; the manager is
+  mutex-protected). **Lifecycle** (`internal/selfupdate/bgproc.go`): each `Runtime` owns one
+  `*selfupdate.BgManager` exposed as `ToolContext.BgShells` (`tools.BgShellRunner` interface; `tools`
+  does not import `selfupdate` and vice versa; `toolContextSnapshot` copies the whole `ToolContext`
+  value, so agents and subagents share the same manager). Limits are internal constants (no new env
+  variables): at most 16 simultaneously running processes per manager (limit check and `cmd.Start()` are
+  atomic under the manager mutex), at most 128 retained records (oldest already-exited records are
+  evicted first, live ones are never removed), one shared 4 MiB ring buffer for stdout+stderr (fixed
+  memory, chronological tail) and exactly one `cmd.Wait()` in a goroutine (`exited`/`exitCode` are
+  written under the record mutex before `done` is closed). `Runtime.Close()` calls the idempotent
+  `BgManager.CloseAll()` (`sync.Once`): it closes the manager for new starts and kills all live
+  processes in parallel with a common wait timeout. `Runtime.Close` is called by every interface (TUI,
+  `run`, RPC, web), so a normal ARES exit stops all background processes; a hard kill of the ARES
+  process itself (`SIGKILL`/Task Manager) cannot run `CloseAll`, so the OS may keep its children alive.
+  `shell_process` is in `roles.BuiltinToolNames` and `readTools`, available to the roles that have
+  `shell_exec` (`build`/`worker`/`worker-very-smart` get both via read tools and their own lists;
+  `plan`/`reviewer` read-only prompt-governed like `shell_exec`) and **not** to `explore`; it is
+  excluded from `ares eval` together with `shell_exec`; permission rules address it by tool name
+  `shell_process` (or `*`).
 - Usage: every successful LLM call appends a record to `$ARES_DATA_DIR/sessions/<sessionID>.usage.jsonl`
   (session_id, role, provider, model, reasoning_effort, prompt/completion/reasoning/total tokens, duration_ms,
   timestamp, cache fields). `usage_stats({})` (all roles, read-only) returns compact JSON aggregated over the

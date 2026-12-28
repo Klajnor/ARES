@@ -1217,3 +1217,23 @@ id `secure/sec-1` filters that provider).
   — smoke gate with a fake `runSmokeProcess`, isolated-env assertions on `Accept`, and a real compiled
   stub binary exercising `--version`/`roles --json`/`doctor --json` (incl. `null` JSON, non-zero exits,
   timeout, canceled ctx, untouched user `ARES_HOME`).
+- TUI `Ctrl+F` transcript search (`internal/interfaces/tui/search_test.go` — `TestTranscriptSearch*`):
+  opening the search line without touching the editor draft, case-insensitive SGR-stripped matching
+  against an independent `splitAtoms` scan, `(k/N)` counter, cyclic Enter/Down/Shift+Enter/Up navigation
+  with viewport visibility via `viewportLines`, `Backspace` on Cyrillic runes, `Ctrl+U`, empty result
+  without scroll changes, Esc/Ctrl+C/Ctrl+D closing only the search while a turn runs (`cancelled` stays
+  false, `quit` stays false), dialogs keeping their own `Ctrl+F`, reset on `switchToSession`, live
+  recompute on new blocks and an actual `draw()` frame keeping the geometry.
+- Background shell (`internal/selfupdate/bgproc_test.go`: `TestBgRingBuffer` — 64-byte ring wrap/huge
+  write/parallel writers with a fixed `len(buf)`; `TestBgManagerLimitStopAndClose`,
+  `TestBgManagerLargeOutputAndRedaction` (> 6 MB output capped to ~30 000 runes, secret masked, fast
+  stop), `TestBgManagerEvictRetainedEntries`; `internal/tools/builtin/shell_bg_test.go`:
+  `TestShellBackgroundStartOutputStopAndCleanup` — non-blocking start, marker in log, `stop` kills the
+  process tree/group well under 5 s, idempotent stop; `TestShellBackgroundSurvivesTurnContextCancel` —
+  process stays `status: running` after cancelling the turn context; `TestShellBackgroundGuardsErrorsAndExitCodes`
+  — the same cwd/command guards as normal `shell_exec`, cancelled context does not start, nil manager
+  errors, empty/unknown id and unknown action errors, non-zero exit code read as a normal result;
+  `TestShellProcessMasksSecretAndCapsOutput`; `TestShellToolSchemasValid`; `internal/app/bg_close_test.go` —
+  `TestBuildToolsUniqueNamesAndShellProcess`, `TestRuntimeCloseStopsBackgroundProcesses` (Close kills live
+  processes synchronously, repeated Close is safe), `TestAgentRunDeliversBgShellsAndTools` (fake LLM:
+  `shell_exec(background:true)` then `shell_process output` through a real `AgentSystem.Run`).

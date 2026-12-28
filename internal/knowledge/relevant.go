@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"math"
+	"os"
 	"sort"
 	"strings"
 	"unicode"
@@ -9,12 +10,14 @@ import (
 )
 
 // Защитные капы локального отбора релевантных заметок (без сети и эмбеддингов):
-// не больше 300 заметок и 4 MiB индексируемого текста на один запрос.
+// не больше 300 заметок и 4 MiB индексируемого текста на один запрос; одна заметка
+// больше 1 MiB (и symlink/не-обычный файл) пропускается до чтения в память.
 const (
-	maxRelevantScanNotes = 300
-	maxRelevantScanBytes = 4 << 20
-	bm25K1               = 1.5
-	bm25B                = 0.75
+	maxRelevantScanNotes       = 300
+	maxRelevantScanBytes       = 4 << 20
+	maxRelevantSingleFileBytes = 1 << 20
+	bm25K1                     = 1.5
+	bm25B                      = 0.75
 )
 
 func makeStopSet(words []string) map[string]bool {
@@ -114,6 +117,18 @@ func (s *Store) SearchRelevant(query string, maxNotes int) ([]Note, error) {
 	for _, id := range ids {
 		if len(docs) >= maxRelevantScanNotes || scannedBytes >= maxRelevantScanBytes {
 			break
+		}
+		// Per-file кап до чтения: гигантский файл и symlink/не-обычный файл не читаются в память.
+		path, perr := s.file(id)
+		if perr != nil {
+			continue
+		}
+		fi, lerr := os.Lstat(path)
+		if lerr != nil {
+			continue
+		}
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() || fi.Size() > maxRelevantSingleFileBytes {
+			continue
 		}
 		note, rerr := s.readFile(id)
 		if rerr != nil || note == nil {

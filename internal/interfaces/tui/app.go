@@ -98,6 +98,12 @@ type fsApp struct {
 	streamIdx    int  // 1-based индекс потокового блока ассистента; 0 — нет
 	verboseTools bool // Ctrl+O: подробный вывод инструментов (полные аргументы/результаты)
 
+	// Поиск по транскрипту (Ctrl+F, см. search.go).
+	searchMode    bool   // строка поиска активна (фокус клавиатуры на ней)
+	searchQuery   string // текущий запрос поиска
+	searchMatches []int  // индексы строк transcriptLines с совпадением
+	searchIdx     int    // индекс текущего совпадения в searchMatches
+
 	dlg     Dialog             // открытый модальный диалог (nil — обычный режим)
 	dlgDone func(DialogResult) // обработчик результата закрытого диалога
 	dlgRect dialogRect         // прямоугольник диалога на экране (для мыши)
@@ -466,6 +472,10 @@ func (a *fsApp) draw() {
 	}
 	a.bodyH = bodyH
 
+	if a.searchMode && a.dlg == nil {
+		// Новые блоки хода могли добавиться: обновляем совпадения без прыжка скролла.
+		a.recomputeSearchMatches(false)
+	}
 	frame := make([]string, 0, h)
 	frame = append(frame, a.headerLine(r))
 	frame = append(frame, a.viewportLines(r, bodyH)...)
@@ -474,7 +484,11 @@ func (a *fsApp) draw() {
 	if ctxH > 0 {
 		frame = append(frame, a.contextLine(w))
 	}
-	frame = append(frame, a.footerLine(r, w))
+	if a.searchMode {
+		frame = append(frame, a.searchBarLine(r, w))
+	} else {
+		frame = append(frame, a.footerLine(r, w))
+	}
 	if a.dlg != nil {
 		frame = a.overlayDialog(frame, w, h)
 	}
@@ -943,6 +957,21 @@ func (a *fsApp) handleKey(k term.Key) {
 	}
 	if a.dlg != nil {
 		a.handleDialogKey(k)
+		return
+	}
+	// Строка поиска по транскрипту (Ctrl+F, только вне диалогов): перехватывает ввод
+	// раньше глобальных клавиш (Esc/Ctrl+C/Ctrl+D закрывают поиск, а не ход/выход).
+	if a.searchMode {
+		a.handleSearchKey(k)
+		return
+	}
+	// Ctrl+F — открыть поиск по транскрипту (работает и во время хода/вопроса; диалоги выше).
+	if k.Ctrl && !k.Alt && (k.Rune == 'f' || k.Rune == 'F') {
+		a.searchMode = true
+		a.recomputeSearchMatches(false)
+		if a.scr != nil {
+			a.scr.Invalidate()
+		}
 		return
 	}
 	// Alt+S — переключатель сессий (только полноэкранный TUI; в диалогах и

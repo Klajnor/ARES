@@ -31,49 +31,70 @@ func shellCommandArgs(command string) (string, []string) {
 	return "sh", []string{"-c", command}
 }
 
+// resolveShellCwd разрешает cwd для shell_exec (обычного и фонового режима):
+// по умолчанию — workspace по умолчанию, иначе корень ARES; переданный cwd
+// разрешён внутри любого workspace-корня (WorkspaceDirs/WorkspaceDir) ИЛИ внутри
+// корня ARES; guard'ы проверяют и реальный путь (symlink/junction наружу запрещён).
+func resolveShellCwd(tctx tools.ToolContext, rawCwd string) (string, error) {
+	cwd := workspaceDir(tctx)
+	if strings.TrimSpace(rawCwd) == "" {
+		return cwd, nil
+	}
+	roots := append(workspaceAllowedRoots(tctx), tctx.RootDir)
+	candidates := make([]ResolvedPath, 0, len(roots))
+	var firstErr error
+	for _, root := range roots {
+		resolved, err := ResolveInsideRoot(root, rawCwd)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		candidates = append(candidates, resolved)
+	}
+	if len(candidates) == 0 {
+		return "", firstErr
+	}
+	for _, candidate := range candidates {
+		if info, statErr := os.Stat(candidate.Abs); statErr == nil && info.IsDir() {
+			return candidate.Abs, nil
+		}
+	}
+	return "", fmt.Errorf("shell_exec: cwd %q не найден или не является каталогом", rawCwd)
+}
+
 // ShellTool возвращает инструмент shell_exec.
 func ShellTool() tools.Tool {
 	return tools.Tool{
 		Name:        "shell_exec",
-		Description: `Run a shell command (Windows: powershell -NoProfile -NonInteractive -Command; otherwise sh -c). Default working directory: the task workspace (or the ARES root when no workspace is set); cwd must exist and be inside any session workspace or the ARES root. Returns the exit code and output (truncated, secrets redacted); a non-zero exit code or timeout (error states timeout_ms) is returned as a tool error.`,
-		Parameters:  []byte(`{"type":"object","properties":{"command":{"type":"string","description":"Command to run"},"cwd":{"type":"string","description":"Working directory relative to a session workspace or ARES root (default: default workspace, else ARES root); must exist and be inside a session workspace or ARES root"},"timeout_ms":{"type":"integer","description":"Timeout in ms (default 60000, max 600000)"}},"required":["command"]}`),
+		Description: `Run a shell command (Windows: powershell -NoProfile -NonInteractive -Command; otherwise sh -c). Default working directory: the task workspace (or the ARES root when no workspace is set); cwd must exist and be inside any session workspace or the ARES root. Returns the exit code and output (truncated, secrets redacted); a non-zero exit code or timeout (error states timeout_ms) is returned as a tool error. With background: true, starts the command in the background without waiting and returns a process id (timeout_ms is ignored for background runs); use shell_process to read its output or stop it. Background processes are stopped when ARES exits.`,
+		Parameters:  []byte(`{"type":"object","properties":{"command":{"type":"string","description":"Command to run"},"cwd":{"type":"string","description":"Working directory relative to a session workspace or ARES root (default: default workspace, else ARES root); must exist and be inside a session workspace or ARES root"},"timeout_ms":{"type":"integer","description":"Timeout in ms (default 60000, max 600000)"},"background":{"type":"boolean","description":"Run command in background without waiting and return a process id (default false; timeout_ms is ignored)"}},"required":["command"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			command, _ := tools.StringArg(args, "command")
 			if strings.TrimSpace(command) == "" {
 				return "", errors.New("shell_exec: требуется command")
 			}
-			// По умолчанию cwd — workspace по умолчанию, иначе корень ARES.
-			// cwd разрешён внутри любого workspace-корня (WorkspaceDirs/WorkspaceDir) ИЛИ внутри корня ARES;
-			// guard'ы проверяют и реальный путь (symlink/junction наружу запрещён).
-			cwd := workspaceDir(tctx)
-			if rawCwd, ok := tools.StringArg(args, "cwd"); ok && strings.TrimSpace(rawCwd) != "" {
-				roots := append(workspaceAllowedRoots(tctx), tctx.RootDir)
-				candidates := make([]ResolvedPath, 0, len(roots))
-				var firstErr error
-				for _, root := range roots {
-					resolved, err := ResolveInsideRoot(root, rawCwd)
-					if err != nil {
-						if firstErr == nil {
-							firstErr = err
-						}
-						continue
-					}
-					candidates = append(candidates, resolved)
+			// Те же проверки command/cwd, что и для обычного режима (общий хелпер).
+			rawCwd, _ := tools.StringArg(args, "cwd")
+			cwd, err := resolveShellCwd(tctx, rawCwd)
+			if err != nil {
+				return "", err
+			}
+			if bg, _ := args["background"].(bool); bg {
+				// Отменённый контекст хода не запускает фоновый процесс.
+				if err := ctx.Err(); err != nil {
+					return "", err
 				}
-				if len(candidates) == 0 {
-					return "", firstErr
+				if tctx.BgShells == nil {
+					return "", errors.New("shell_exec: фоновый режим недоступен (менеджер фоновых процессов не настроен)")
 				}
-				found := false
-				for _, candidate := range candidates {
-					if info, statErr := os.Stat(candidate.Abs); statErr == nil && info.IsDir() {
-						cwd = candidate.Abs
-						found = true
-						break
-					}
+				shell, shellArgs := shellCommandArgs(command)
+				id, serr := tctx.BgShells.Start(ctx, shell, shellArgs, cwd)
+				if serr != nil {
+					return "", serr
 				}
-				if !found {
-					return "", fmt.Errorf("shell_exec: cwd %q не найден или не является каталогом", rawCwd)
-				}
+				return fmt.Sprintf("background process started (id: %s)\nUse shell_process with action \"output\" (or default) to read logs and \"stop\" to terminate it. timeout_ms does not apply to background processes.", id), nil
 			}
 			timeoutMs := defaultShellTimeoutMs
 			if v, ok := tools.IntArg(args, "timeout_ms"); ok {

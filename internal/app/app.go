@@ -24,6 +24,7 @@ import (
 	"ares/internal/providers"
 	"ares/internal/roles"
 	"ares/internal/security"
+	"ares/internal/selfupdate"
 	"ares/internal/settings"
 	"ares/internal/storage"
 	"ares/internal/tools"
@@ -38,6 +39,7 @@ func BuildTools() []tools.Tool {
 	list = append(list, builtin.EditTool())
 	list = append(list, builtin.SearchTools()...)
 	list = append(list, builtin.ShellTool())
+	list = append(list, builtin.ShellProcessTool())
 	list = append(list, builtin.WorkspaceTools()...)
 	list = append(list, builtin.UsageStatsTool())
 	list = append(list, builtin.WebFetchTool())
@@ -467,6 +469,10 @@ type Runtime struct {
 	permLoaded bool
 	permMgr    *permissions.Manager
 
+	// bgShells — общий менеджер фоновых shell-процессов (shell_exec background:true /
+	// shell_process); закрывается в Close (идемпотентный CloseAll убивает живые процессы).
+	bgShells *selfupdate.BgManager
+
 	// settingsMu защищает поля настроек, которые меняют PersistSettings/RefreshProviderKeys/
 	// self_config apply (Env, Config, Roles, Primary). Захватывается только на короткие
 	// in-memory чтения/копии/присваивания; внутри лока нельзя вызывать методы Runtime,
@@ -483,6 +489,9 @@ func (r *Runtime) Close() {
 	if r.MCP != nil {
 		_ = r.MCP.Close()
 		r.MCP = nil
+	}
+	if r.bgShells != nil {
+		r.bgShells.CloseAll()
 	}
 }
 
@@ -631,6 +640,7 @@ func New(opts Options) (*Runtime, error) {
 		}
 	}
 
+	bgMgr := selfupdate.NewBgManager(16)
 	tctx := tools.ToolContext{
 		RootDir:           rootDir,
 		DataDir:           cfg.DataDir,
@@ -639,6 +649,7 @@ func New(opts Options) (*Runtime, error) {
 		WorkspaceDir:      workspace,
 		WorkspaceExplicit: explicitWorkspace,
 		SettingsDir:       settingsDir,
+		BgShells:          bgMgr,
 	}
 	rt = &Runtime{
 		RootDir:              rootDir,
@@ -653,6 +664,7 @@ func New(opts Options) (*Runtime, error) {
 		Tctx:                 tctx,
 		Primary:              rolesCfg.Primary,
 		MCP:                  mcpMgr,
+		bgShells:             bgMgr,
 		Warnings:             warnings,
 		ToolFilter:           toolFilter,
 		ScopedModelsOverride: scopedOverride,
