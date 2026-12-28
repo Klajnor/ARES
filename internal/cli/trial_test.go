@@ -207,6 +207,7 @@ func TestTrialI18nUsage(t *testing.T) {
 		}
 	}
 }
+
 // captureStderr перехватывает вывод в os.Stderr на время fn.
 func captureStderr(t *testing.T, fn func()) string {
 	t.Helper()
