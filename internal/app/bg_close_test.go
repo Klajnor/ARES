@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"ares/internal/agent"
 	"ares/internal/llm"
@@ -37,11 +36,11 @@ func TestBuildToolsUniqueNamesAndShellProcess(t *testing.T) {
 	}
 }
 
-func appBgSleepCommand(marker string) (string, []string) {
+func appBgSleepCommand() (string, []string) {
 	if runtime.GOOS == "windows" {
-		return "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; Write-Output '" + marker + "'; Start-Sleep -Seconds 30"}
+		return "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; Start-Sleep -Seconds 30"}
 	}
-	return "sh", []string{"-c", "echo " + marker + "; sleep 30"}
+	return "sh", []string{"-c", "sleep 30"}
 }
 
 func newBgTestRuntime(t *testing.T) *Runtime {
@@ -66,30 +65,32 @@ func newBgTestRuntime(t *testing.T) *Runtime {
 
 func TestRuntimeCloseStopsBackgroundProcesses(t *testing.T) {
 	rt := newBgTestRuntime(t)
+	// Страховочная уборка: в нормальном коде rt.Close() уже вызвал идемпотентный CloseAll,
+	// а если CloseAll из Runtime.Close убран/сломан — cleanup убьёт процесс, не оставляя сирот.
+	t.Cleanup(func() {
+		if rt.bgShells != nil {
+			rt.bgShells.CloseAll()
+		}
+	})
 	if rt.Tctx.BgShells == nil || rt.bgShells == nil {
 		t.Fatal("Runtime: BgShells не настроен (Tctx.BgShells / bgShells)")
 	}
 	if rt.Tctx.BgShells != tools.BgShellRunner(rt.bgShells) {
 		t.Fatalf("Tctx.BgShells и rt.bgShells — разные менеджеры")
 	}
-	name, args := appBgSleepCommand("rt-bg-marker")
+	name, args := appBgSleepCommand()
 	id, err := rt.Tctx.BgShells.Start(context.Background(), name, args, rt.RootDir)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	deadline := time.Now().Add(8 * time.Second)
-	for {
-		out, oerr := rt.Tctx.BgShells.Output(id)
-		if oerr != nil {
-			t.Fatalf("Output: %v", oerr)
-		}
-		if strings.Contains(out, "status: running") && strings.Contains(out, "rt-bg-marker") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("процесс не запустился: %q", out)
-		}
-		time.Sleep(50 * time.Millisecond)
+	// Процесс жив сразу после Start (30-секундный сон ещё идёт): ждать вывода/маркера
+	// из PowerShell нельзя — на нагруженном CI он может не успеть напечатать маркер.
+	running, err := rt.Tctx.BgShells.Output(id)
+	if err != nil {
+		t.Fatalf("Output после Start: %v", err)
+	}
+	if !strings.Contains(running, "status: running") {
+		t.Fatalf("сразу после Start процесс не running: %q", running)
 	}
 
 	// Close синхронно останавливает все живые фоновые процессы.

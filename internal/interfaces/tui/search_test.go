@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"ares/internal/agent"
+	"ares/internal/i18n"
 	"ares/internal/term"
 )
 
@@ -277,67 +278,65 @@ func TestTranscriptSearchEmptyResultAndNoScrollChange(t *testing.T) {
 
 func TestTranscriptSearchEscCtrlCCtrlDCloseOnly(t *testing.T) {
 	// a) простой режим: Esc закрывает поиск, печать снова идёт в редактор, /tree не открыт.
-	a := newSearchTestApp(t)
-	a.bodyH = 10
-	a.ed.SetText("draft-keep")
-	a.handleKey(term.Key{Kind: term.KeyRune, Rune: 'f', Ctrl: true})
-	typeSearchRunes(a, "needle")
-	a.handleKey(term.Key{Kind: term.KeyEsc})
-	if a.searchMode || a.searchQuery != "" || len(a.searchMatches) != 0 {
-		t.Fatalf("Esc не закрыл поиск: mode=%v query=%q matches=%v", a.searchMode, a.searchQuery, a.searchMatches)
-	}
-	if a.dlg != nil {
-		t.Fatalf("одиночный Esc в поиске не должен открывать диалог: %v", a.dlg)
-	}
-	a.handleKey(term.Key{Kind: term.KeyEsc}) // первый «холостой» Esc после поиска — не /tree
-	if a.dlg != nil {
-		t.Fatalf("Esc после закрытия поиска не должен открывать /tree: %v", a.dlg)
-	}
-	typeSearchRunes(a, "abc")
-	if a.ed.Text() != "draft-keepabc" {
-		t.Fatalf("после закрытия поиска буквы должны идти в редактор: %q", a.ed.Text())
-	}
-
-	// b) идёт ход: Esc/Ctrl+C/Ctrl+D в строке поиска не отменяют ход и не завершают приложение.
-	a2 := newSearchTestApp(t)
-	a2.bodyH = 10
-	cancelCalls := 0
-	a2.running = true
-	a2.cancel = func() { cancelCalls++ }
-	openAndType := func() {
-		t.Helper()
-		a2.handleKey(term.Key{Kind: term.KeyRune, Rune: 'f', Ctrl: true})
-		if !a2.searchMode {
-			t.Fatal("Ctrl+F должен работать во время хода")
+	t.Run("esc_idle_typing_and_no_tree", func(t *testing.T) {
+		a := newSearchTestApp(t)
+		a.bodyH = 10
+		a.ed.SetText("draft-keep")
+		a.handleKey(term.Key{Kind: term.KeyRune, Rune: 'f', Ctrl: true})
+		typeSearchRunes(a, "needle")
+		a.handleKey(term.Key{Kind: term.KeyEsc})
+		if a.searchMode || a.searchQuery != "" || len(a.searchMatches) != 0 {
+			t.Fatalf("Esc не закрыл поиск: mode=%v query=%q matches=%v", a.searchMode, a.searchQuery, a.searchMatches)
 		}
-		typeSearchRunes(a2, "needle")
-	}
-	openAndType()
-	a2.handleKey(term.Key{Kind: term.KeyEsc})
-	if a2.searchMode {
-		t.Error("Esc не закрыл поиск во время хода")
-	}
-	if a2.cancelled || cancelCalls != 0 || !a2.running {
-		t.Errorf("Esc в поиске отменил ход: cancelled=%v cancelCalls=%d running=%v", a2.cancelled, cancelCalls, a2.running)
-	}
-	openAndType()
-	a2.handleKey(term.Key{Kind: term.KeyCtrlC})
-	if a2.searchMode {
-		t.Error("Ctrl+C не закрыл поиск во время хода")
-	}
-	if a2.cancelled || cancelCalls != 0 || !a2.running {
-		t.Errorf("Ctrl+C в поиске отменил ход: cancelled=%v cancelCalls=%d running=%v", a2.cancelled, cancelCalls, a2.running)
-	}
-	openAndType()
-	a2.handleKey(term.Key{Kind: term.KeyCtrlD})
-	if a2.searchMode {
-		t.Error("Ctrl+D не закрыл поиск")
-	}
-	if a2.quit {
-		t.Error("Ctrl+D в строке поиска завершил приложение (quit=true)")
-	}
-	if a2.cancelled || cancelCalls != 0 || !a2.running {
-		t.Errorf("Ctrl+D в поиске повлиял на ход: cancelled=%v cancelCalls=%d running=%v", a2.cancelled, cancelCalls, a2.running)
+		if a.dlg != nil {
+			t.Fatalf("одиночный Esc в поиске не должен открывать диалог: %v", a.dlg)
+		}
+		a.handleKey(term.Key{Kind: term.KeyEsc}) // первый «холостой» Esc после поиска — не /tree
+		if a.dlg != nil {
+			t.Fatalf("Esc после закрытия поиска не должен открывать /tree: %v", a.dlg)
+		}
+		typeSearchRunes(a, "abc")
+		if a.ed.Text() != "draft-keepabc" {
+			t.Fatalf("после закрытия поиска буквы должны идти в редактор: %q", a.ed.Text())
+		}
+	})
+
+	// b) идёт ход: каждая из клавиш Esc/Ctrl+C/Ctrl+D в строке поиска проверяется
+	// независимо (свежий поиск), чтобы поломка одной не скрывала остальные.
+	for _, tc := range []struct {
+		name string
+		key  term.Key
+	}{
+		{"esc_during_turn", term.Key{Kind: term.KeyEsc}},
+		{"ctrl_c_during_turn", term.Key{Kind: term.KeyCtrlC}},
+		{"ctrl_d_during_turn", term.Key{Kind: term.KeyCtrlD}},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			a := newSearchTestApp(t)
+			a.bodyH = 10
+			cancelCalls := 0
+			a.running = true
+			a.cancel = func() { cancelCalls++ }
+			a.handleKey(term.Key{Kind: term.KeyRune, Rune: 'f', Ctrl: true})
+			if !a.searchMode {
+				t.Fatal("Ctrl+F должен работать во время хода")
+			}
+			typeSearchRunes(a, "needle")
+			a.handleKey(tc.key)
+			if a.searchMode {
+				t.Errorf("%s не закрыл поиск", tc.name)
+			}
+			if a.searchQuery != "" || len(a.searchMatches) != 0 {
+				t.Errorf("%s не сбросил запрос/совпадения: query=%q matches=%v", tc.name, a.searchQuery, a.searchMatches)
+			}
+			if a.cancelled || cancelCalls != 0 || !a.running {
+				t.Errorf("%s в поиске отменил ход: cancelled=%v cancelCalls=%d running=%v", tc.name, a.cancelled, cancelCalls, a.running)
+			}
+			if a.quit {
+				t.Errorf("%s в строке поиска завершил приложение (quit=true)", tc.name)
+			}
+		})
 	}
 }
 
@@ -355,12 +354,22 @@ func TestTranscriptSearchDialogKeepsOwnCtrlF(t *testing.T) {
 	if a.dlg == nil {
 		t.Fatal("диалог должен остаться открытым")
 	}
+	d, ok := a.dlg.(*selectDialog)
+	if !ok {
+		t.Fatalf("открытый диалог не selectDialog: %T", a.dlg)
+	}
+	if d.hint != i18n.T("en", "tui.dlg.hint.search") {
+		t.Errorf("selectDialog не вошёл в свой режим поиска по Ctrl+F: hint=%q", d.hint)
+	}
 	typeSearchRunes(a, "al")
 	if a.searchQuery != "" {
 		t.Fatalf("буквы при открытом диалоге попали в строку поиска транскрипта: %q", a.searchQuery)
 	}
 	if a.searchMatches != nil {
 		t.Fatalf("совпадения поиска транскрипта не должны считаться под диалогом: %v", a.searchMatches)
+	}
+	if d.Filter() != "al" || d.ItemCount() != 1 {
+		t.Errorf("фильтр selectDialog: filter=%q items=%d, want al/1 (Alpha)", d.Filter(), d.ItemCount())
 	}
 	a.handleKey(term.Key{Kind: term.KeyEsc})
 	if a.dlg != nil || a.searchMode {

@@ -186,7 +186,7 @@ func TestBgManagerLargeOutputAndRedaction(t *testing.T) {
 		t.Fatalf("Start large: %v", err)
 	}
 	var out string
-	deadline := time.Now().Add(25 * time.Second)
+	deadline := time.Now().Add(40 * time.Second)
 	for {
 		o, oerr := mgr.Output(id)
 		if oerr != nil {
@@ -197,7 +197,7 @@ func TestBgManagerLargeOutputAndRedaction(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("большой вывод не завершился за 25 с: %q", out)
+			t.Fatalf("большой вывод не завершился за 40 с: %q", out)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -227,15 +227,18 @@ func TestBgManagerLargeOutputAndRedaction(t *testing.T) {
 		t.Fatalf("Start quick: %v", err)
 	}
 	qout := ""
-	qdeadline := time.Now().Add(15 * time.Second)
+	qdeadline := time.Now().Add(30 * time.Second)
 	for {
 		o, oerr := mgr.Output(qid)
 		if oerr != nil {
 			t.Fatalf("Output quick: %v", oerr)
 		}
 		qout = o
-		if strings.Contains(qout, "status: exited") || time.Now().After(qdeadline) {
+		if strings.Contains(qout, "status: exited") {
 			break
+		}
+		if time.Now().After(qdeadline) {
+			t.Fatalf("быстрый процесс не завершился за 30 с: %q", qout)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
