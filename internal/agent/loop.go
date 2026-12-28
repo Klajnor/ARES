@@ -531,8 +531,13 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 	recoveryUsed := false
 	consecutiveLengthToolSkips := 0
 
+	// streamedText — сырой текст текущего вызова callLLM (только для сохранения частичного
+	// ответа при отмене хода; сбрасывается в начале каждого callLLM).
+	var streamedText strings.Builder
+
 	// callLLM — вызов LLM с повторами при временных ошибках (только если в неудачной попытке не было streaming-дельт).
 	callLLM := func(definitions []llm.ToolDefinition) (*llm.ChatResponse, int64, error) {
+		streamedText.Reset()
 		baseDelay := opts.RetryDelay
 		if baseDelay <= 0 {
 			baseDelay = 500 * time.Millisecond
@@ -554,6 +559,7 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 					if delta.Text == "" {
 						return
 					}
+					streamedText.WriteString(delta.Text)
 					emitted = true
 					emit(AgentEvent{Type: EventAssistantDelta, Role: role, Text: security.Redact(delta.Text)})
 				})
@@ -638,6 +644,13 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			}
 		}
 		if err != nil {
+			// Отмена хода (Esc/Ctrl+C): сохраняем уже сгенерированный текст как обычное
+			// assistant-сообщение — строго без ToolCalls и RawContent (thinking-блоки и
+			// незавершённые tool_calls без парных tool-результатов ломают следующий запрос).
+			if ctx.Err() != nil && strings.TrimSpace(streamedText.String()) != "" {
+				partial := llm.Message{Role: "assistant", Content: security.Redact(streamedText.String())}
+				_ = push(partial)
+			}
 			emit(AgentEvent{Type: EventError, Role: role, Message: security.Redact(err.Error())})
 			return nil, err
 		}

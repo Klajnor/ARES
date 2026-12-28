@@ -42,5 +42,12 @@ func killProcessTree(p *os.Process) error {
 	if p == nil {
 		return nil
 	}
-	return p.Kill()
+	// Убиваем и группу (процесс запущен лидером группы через Setpgid),
+	// и сам процесс напрямую (для процессов без своей группы — KillPID).
+	_ = syscall.Kill(-p.Pid, syscall.SIGKILL)
+	err := p.Kill()
+	if err != nil && ProcessAlive(p.Pid) {
+		return err
+	}
+	return nil
 }

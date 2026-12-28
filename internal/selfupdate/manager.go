@@ -162,6 +162,10 @@ func (m *Manager) Reset(ctx context.Context) (string, error) {
 	if err := m.EnsureRepo(ctx); err != nil {
 		return "", err
 	}
+	// Detached HEAD не блокируем: запрещены только явные main/master.
+	if branch, branchErr := m.CurrentBranch(ctx); branchErr == nil && (branch == "main" || branch == "master") {
+		return "", fmt.Errorf("self_reset: откат в %q запрещён (main/master); переключитесь на ветку evolution/<name>", branch)
+	}
 	out1, err := m.Git(ctx, "reset", "--hard", "HEAD")
 	if err != nil {
 		return "", err

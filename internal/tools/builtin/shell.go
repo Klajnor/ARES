@@ -18,14 +18,24 @@ import (
 const (
 	defaultShellTimeoutMs = 60_000
 	maxShellTimeoutMs     = 600_000
-	maxShellOutput        = 8000
+	maxShellOutput        = 30000
 )
+
+// shellCommandArgs собирает команду и аргументы shell для текущей ОС.
+func shellCommandArgs(command string) (string, []string) {
+	if runtime.GOOS == "windows" {
+		// PowerShell 5.1 иначе отдаёт вывод в OEM-кодировке (кириллица превращается в мусор)
+		// и печатает прогресс-бары (CLIXML/ANSI полосы); отключаем прогресс и задаём UTF-8.
+		return "powershell", []string{"-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; " + command}
+	}
+	return "sh", []string{"-c", command}
+}
 
 // ShellTool возвращает инструмент shell_exec.
 func ShellTool() tools.Tool {
 	return tools.Tool{
 		Name:        "shell_exec",
-		Description: `Run a shell command (Windows: powershell -NoProfile -NonInteractive -Command; otherwise sh -c). Default working directory: the task workspace (or the ARES root when no workspace is set); cwd must exist and be inside any session workspace or the ARES root. Returns the exit code and output (truncated, secrets redacted); a non-zero exit code or timeout is returned as a tool error.`,
+		Description: `Run a shell command (Windows: powershell -NoProfile -NonInteractive -Command; otherwise sh -c). Default working directory: the task workspace (or the ARES root when no workspace is set); cwd must exist and be inside any session workspace or the ARES root. Returns the exit code and output (truncated, secrets redacted); a non-zero exit code or timeout (error states timeout_ms) is returned as a tool error.`,
 		Parameters:  []byte(`{"type":"object","properties":{"command":{"type":"string","description":"Command to run"},"cwd":{"type":"string","description":"Working directory relative to a session workspace or ARES root (default: default workspace, else ARES root); must exist and be inside a session workspace or ARES root"},"timeout_ms":{"type":"integer","description":"Timeout in ms (default 60000, max 600000)"}},"required":["command"]}`),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			command, _ := tools.StringArg(args, "command")
@@ -77,13 +87,7 @@ func ShellTool() tools.Tool {
 			}
 			timeout := time.Duration(timeoutMs) * time.Millisecond
 
-			shell := "sh"
-			shellArgs := []string{"-c", command}
-			if runtime.GOOS == "windows" {
-				shell = "powershell"
-				// PowerShell 5.1 иначе отдаёт вывод в OEM-кодировке и кириллица превращается в мусор.
-				shellArgs = []string{"-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + command}
-			}
+			shell, shellArgs := shellCommandArgs(command)
 			res, err := selfupdate.RunProcess(ctx, shell, shellArgs, cwd, timeout)
 			output := strings.TrimSpace(res.Stdout + res.Stderr)
 			if err == nil {
@@ -101,7 +105,16 @@ func ShellTool() tools.Tool {
 			if output == "" {
 				output = err.Error()
 			}
-			s := fmt.Sprintf("exit code: %s\n%s", codeText, output)
+			prefix := fmt.Sprintf("exit code: %s\n", codeText)
+			switch {
+			case errors.Is(err, selfupdate.ErrTimeout) || res.TimedOut:
+				// Таймаут виден модели явно, с значением timeout_ms (пометка идёт в начале,
+				// чтобы fsutil.Truncate не отрезал её).
+				prefix = fmt.Sprintf("таймаут выполнения команды: превышен timeout_ms=%d мс (команда остановлена; увеличьте timeout_ms — максимум %d — или разбейте задачу на шаги)\nexit code: %s\n", timeoutMs, maxShellTimeoutMs, codeText)
+			case ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled):
+				prefix = fmt.Sprintf("выполнение прервано (отменено)\nexit code: %s\n", codeText)
+			}
+			s := prefix + output
 			s = fsutil.Truncate(security.Redact(security.MaskURLs(s)), maxShellOutput)
 			return "", errors.New(s)
 		},

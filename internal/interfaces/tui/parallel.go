@@ -473,9 +473,12 @@ func (a *fsApp) applyAgentEvent(blocks *[]block, streamIdx *int, cancelled bool,
 		}
 		*blocks = append(*blocks, block{kind: blockAssistant, role: ev.Role, text: ev.Text})
 	case agent.EventToolStart:
-		*blocks = append(*blocks, block{kind: blockToolStart, name: ev.Name, args: toolArgsText(ev.Arguments, a.lang)})
+		// Полные аргументы (без усечения) и роль: усечение — только на этапе отрисовки,
+		// чтобы Ctrl+O мог показать подробности без потери данных.
+		*blocks = append(*blocks, block{kind: blockToolStart, role: ev.Role, name: ev.Name, args: jsonArgs(ev.Arguments)})
 	case agent.EventToolResult:
-		*blocks = append(*blocks, block{kind: blockToolResult, text: toolResultText(ev.Result, a.lang)})
+		// Полный результат (уже замаскирован security.Redact в loop.go) + роль.
+		*blocks = append(*blocks, block{kind: blockToolResult, role: ev.Role, name: ev.Name, text: ev.Result})
 	case agent.EventError:
 		// Ошибку отменённого хода не показываем: вместо неё — сообщение об отмене.
 		if cancelled && isCancelMessage(ev.Message) {
