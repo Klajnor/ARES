@@ -124,6 +124,8 @@ func Run(args []string) int {
 		return runWeb(args[1:], rootDir, settingsDir)
 	case "doctor":
 		return runDoctor(args[1:], rootDir, settingsDir)
+	case "eval":
+		return runEval(args[1:], rootDir, settingsDir)
 	case "setup-go":
 		return runSetupGo(args[1:], rootDir)
 	case "setup-src":

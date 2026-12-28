@@ -56,6 +56,10 @@ Usage:
            [--session-dir <dir>] [--tools <list>] [--models <list>]
                                          local web interface (default http://127.0.0.1:5887)
   ares doctor [--json]                   diagnostics: Go SDK, git, config, roles, workspace, data dirs
+  ares eval [--agent <name>] [--models <m1,m2,...>] [--repeats N] [--timeout-sec S]
+            [--max-cost-usd X] [--out <file>] [--json]
+                                         offline-verified model evaluation scenarios (code + review);
+                                         isolated temporary storage/workspaces, user data untouched
   ares trial status|build|start|rollback  trial build, launch and rollback of a new ARES build
                                           (the production binary is never modified)
   ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]
@@ -126,33 +130,72 @@ Roles are configured by roles.json (ARES_ROLES_FILE → <settingsDir>/roles.json
 Legacy settings (.env, roles.json, data) found in the ARES repository root are copied into the
 settings dir on first run (only items missing there); a legacy .env is imported into the DB once
 when the DB has no rows (settings dir values win over the repository root).`,
-		"util.truncated":                     "… (truncated %d chars) …",
-		"cli.error.prefix":                   "Error: %s",
-		"cli.error.restart":                  "Cannot restart ARES: %v",
-		"cli.warn.prefix":                    "Warning: %s",
-		"mcp.warn.config":                    "MCP config error: %s",
-		"mcp.warn.server":                    "MCP: %s",
-		"cli.notice.settingsAdopted":         "Settings copied to %s from %s: %s",
-		"cli.warn.settingsAdopt":             "Warning: could not copy legacy settings to %s: %s",
-		"cli.error.unknownCommand":           "Unknown command: %s",
-		"cli.error.unknownArg":               "Unknown argument %q (usage: %s)",
-		"cli.error.taskRequired":             `no task given. Example: ares run "Check project status"`,
-		"cli.error.stdinRead":                "cannot read the task from stdin: %s",
-		"cli.error.stdinTooLarge":            "task from stdin is too large (max %d MiB)",
-		"cli.error.sessionMissing":           "the session id is required after --session",
-		"cli.error.flagValue":                "a value is required after %s",
-		"cli.error.theme":                    "unknown theme %q (dark|light|mono)",
-		"cli.tui.usage":                      "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono] [--resume] [--session-dir <dir>] [--tools <list>] [--models <list>]",
-		"cli.error.emptyModel":               "empty value for --model",
-		"cli.error.mode":                     "unknown mode %q (text|json)",
-		"cli.error.sessionNotFound":          "session %q not found",
-		"cli.error.sessionRole":              "session %q belongs to role %q; run can only continue sessions of role %q",
-		"cli.error.conflict":                 "conflicting flags: %s cannot be used together with %s",
-		"cli.error.continueNone":             "no previous session to continue for role %q",
-		"cli.error.emptySession":             "session has no entries to fork",
-		"cli.error.imageLoad":                "cannot attach image %s: %s",
-		"cli.error.imageTooMany":             "too many images: max %d",
-		"cli.update.usage":                   "ares update [--check] [--yes]",
+		"util.truncated":             "… (truncated %d chars) …",
+		"cli.error.prefix":           "Error: %s",
+		"cli.error.restart":          "Cannot restart ARES: %v",
+		"cli.warn.prefix":            "Warning: %s",
+		"mcp.warn.config":            "MCP config error: %s",
+		"mcp.warn.server":            "MCP: %s",
+		"cli.notice.settingsAdopted": "Settings copied to %s from %s: %s",
+		"cli.warn.settingsAdopt":     "Warning: could not copy legacy settings to %s: %s",
+		"cli.error.unknownCommand":   "Unknown command: %s",
+		"cli.error.unknownArg":       "Unknown argument %q (usage: %s)",
+		"cli.error.taskRequired":     `no task given. Example: ares run "Check project status"`,
+		"cli.error.stdinRead":        "cannot read the task from stdin: %s",
+		"cli.error.stdinTooLarge":    "task from stdin is too large (max %d MiB)",
+		"cli.error.sessionMissing":   "the session id is required after --session",
+		"cli.error.flagValue":        "a value is required after %s",
+		"cli.error.theme":            "unknown theme %q (dark|light|mono)",
+		"cli.tui.usage":              "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono] [--resume] [--session-dir <dir>] [--tools <list>] [--models <list>]",
+		"cli.error.emptyModel":       "empty value for --model",
+		"cli.error.mode":             "unknown mode %q (text|json)",
+		"cli.error.sessionNotFound":  "session %q not found",
+		"cli.error.sessionRole":      "session %q belongs to role %q; run can only continue sessions of role %q",
+		"cli.error.conflict":         "conflicting flags: %s cannot be used together with %s",
+		"cli.error.continueNone":     "no previous session to continue for role %q",
+		"cli.error.emptySession":     "session has no entries to fork",
+		"cli.error.imageLoad":        "cannot attach image %s: %s",
+		"cli.error.imageTooMany":     "too many images: max %d",
+		"cli.update.usage":           "ares update [--check] [--yes]",
+		"cli.eval.usage": `ares eval [--agent <name>] [--models <m1,m2,...>] [--repeats N] [--timeout-sec S]
+                  [--max-cost-usd X] [--out <file>] [--json]
+
+Run built-in offline-verified evaluation scenarios against the selected models:
+  --agent <name>       configured role (default: worker); a role with edit/self_write/workspace_write
+                       runs 4 code scenarios (real go test verifier), other roles run 2 code-review scenarios
+  --models <list>      comma-separated model specs "preset/model[#effort]" (default: the agent's current
+                       model); role fallback chains are disabled in eval runs
+  --repeats N          repeats per scenario per model, 1..5 (default: 1)
+  --timeout-sec S      timeout of one run in seconds, 10..900 (default: 180)
+  --max-cost-usd X     stop starting new runs once recorded cost >= X (default: 0 = no limit)
+  --out <file>         write the JSON report to this file
+  --json               print only the JSON report to stdout
+  --help               show this help
+All runs use isolated temporary storage/workspaces; user sessions and data are not modified.`,
+		"cli.eval.reportTitle":               "ares eval — role %s, kind %s",
+		"cli.eval.pass":                      "PASS",
+		"cli.eval.fail":                      "FAIL",
+		"cli.eval.runLine":                   "%s (repeat %d) %s: %s · steps=%d · llm=%d · tools=%d · %s · cost=%s",
+		"cli.eval.summaryLine":               "%s: %d/%d passed (%.1f%%) · avg %s · avg steps %.1f · cost %s",
+		"cli.eval.stoppedByBudget":           "stopped by --max-cost-usd: %d of %d planned runs completed",
+		"cli.eval.totalCost":                 "total cost: %s",
+		"cli.eval.errorDetail":               "  error: %s",
+		"cli.eval.verifierDetail":            "  verifier: %s",
+		"cli.eval.timeoutMsg":                "scenario timed out after %s",
+		"cli.eval.fixtureModified":           "review fixture file %s was modified by the model",
+		"cli.eval.markersMissing":            "expected review markers missing in the final answer (group %d: one of %s)",
+		"cli.eval.error.unknownArg":          "unknown argument %q (usage: %s)",
+		"cli.eval.error.flagValue":           "a value is required after %s",
+		"cli.eval.error.agentEmpty":          "--agent must not be empty",
+		"cli.eval.error.repeats":             "--repeats must be an integer from 1 to 5 (got %q)",
+		"cli.eval.error.timeoutSec":          "--timeout-sec must be an integer from 10 to 900 (got %q)",
+		"cli.eval.error.maxCost":             "--max-cost-usd must be a finite number >= 0 (got %q)",
+		"cli.eval.error.agentUnknown":        "role %q is not configured or disabled (available: %s)",
+		"cli.eval.error.badModels":           "--models contains an empty model spec",
+		"cli.eval.error.badModelSpec":        "invalid model spec %q: %s",
+		"cli.eval.error.missingKey":          "no API key for model %s (provider %s); configure a key or pass --models",
+		"cli.eval.error.goMissing":           "Go toolchain not found: code eval scenarios require go test",
+		"cli.eval.error.outWrite":            "cannot write report to %s: %s",
 		"update.devVersion":                  "current version %q cannot be checked (dev build)",
 		"update.noRepo":                      "cannot determine the GitHub repository for updates",
 		"update.upToDate":                    "ARES is up to date (%s)",
@@ -1357,6 +1400,10 @@ Examples:
            [--session-dir <dir>] [--tools <list>] [--models <list>]
                                          локальный веб-интерфейс (по умолчанию http://127.0.0.1:5887)
   ares doctor [--json]                   диагностика: Go SDK, git, конфиг, роли, workspace, каталоги данных
+  ares eval [--agent <имя>] [--models <m1,m2,...>] [--repeats N] [--timeout-sec S]
+            [--max-cost-usd X] [--out <файл>] [--json]
+                                         офлайн-проверяемые сценарии оценки моделей (код + ревью);
+                                         изолированные временные хранилища, данные пользователя не трогаются
   ares trial status|build|start|rollback  пробная сборка, запуск и откат новой сборки ARES
                                           (рабочий бинарник при этом не меняется)
   ares setup-go [--version <v>] [--dir <dir>] [--no-path] [--force] [--yes]
@@ -1428,33 +1475,72 @@ ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки хранятся в S
 (.env, roles.json, data), найденные в корне репозитория АРЭС, копируются в каталог настроек при
 первом запуске (только отсутствующие там элементы); legacy .env один раз импортируется в базу
 настроек, пока в ней нет строк (значения из каталога настроек важнее корня репозитория).`,
-		"util.truncated":                     "… (усечено %d симв.) …",
-		"cli.error.prefix":                   "Ошибка: %s",
-		"cli.error.restart":                  "Не удалось перезапустить ARES: %v",
-		"cli.warn.prefix":                    "Предупреждение: %s",
-		"mcp.warn.config":                    "Ошибка конфигурации MCP: %s",
-		"mcp.warn.server":                    "MCP: %s",
-		"cli.notice.settingsAdopted":         "Настройки скопированы в %s из %s: %s",
-		"cli.warn.settingsAdopt":             "Предупреждение: не удалось скопировать старые настройки в %s: %s",
-		"cli.error.unknownCommand":           "Неизвестная команда: %s",
-		"cli.error.unknownArg":               "Неизвестный аргумент %q (использование: %s)",
-		"cli.error.taskRequired":             `не указана задача. Пример: ares run "Проверь статус проекта"`,
-		"cli.error.stdinRead":                "не удалось прочитать задачу из stdin: %s",
-		"cli.error.stdinTooLarge":            "задача из stdin слишком большая (максимум %d МиБ)",
-		"cli.error.sessionMissing":           "после --session нужен id сессии",
-		"cli.error.flagValue":                "после %s нужно значение",
-		"cli.error.theme":                    "неизвестная тема %q (dark|light|mono)",
-		"cli.tui.usage":                      "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono] [--resume] [--session-dir <dir>] [--tools <list>] [--models <list>]",
-		"cli.error.emptyModel":               "пустое значение --model",
-		"cli.error.mode":                     "неизвестный режим %q (text|json)",
-		"cli.error.sessionNotFound":          "сессия %q не найдена",
-		"cli.error.sessionRole":              "сессия %q принадлежит роли %q; продолжать через run можно только сессии роли %q",
-		"cli.error.conflict":                 "конфликтующие флаги: %s нельзя сочетать с %s",
-		"cli.error.continueNone":             "нет предыдущей сессии для продолжения роли %q",
-		"cli.error.emptySession":             "в сессии нет записей для ветвления",
-		"cli.error.imageLoad":                "не удалось прикрепить изображение %s: %s",
-		"cli.error.imageTooMany":             "слишком много изображений: максимум %d",
-		"cli.update.usage":                   "ares update [--check] [--yes]",
+		"util.truncated":             "… (усечено %d симв.) …",
+		"cli.error.prefix":           "Ошибка: %s",
+		"cli.error.restart":          "Не удалось перезапустить ARES: %v",
+		"cli.warn.prefix":            "Предупреждение: %s",
+		"mcp.warn.config":            "Ошибка конфигурации MCP: %s",
+		"mcp.warn.server":            "MCP: %s",
+		"cli.notice.settingsAdopted": "Настройки скопированы в %s из %s: %s",
+		"cli.warn.settingsAdopt":     "Предупреждение: не удалось скопировать старые настройки в %s: %s",
+		"cli.error.unknownCommand":   "Неизвестная команда: %s",
+		"cli.error.unknownArg":       "Неизвестный аргумент %q (использование: %s)",
+		"cli.error.taskRequired":     `не указана задача. Пример: ares run "Проверь статус проекта"`,
+		"cli.error.stdinRead":        "не удалось прочитать задачу из stdin: %s",
+		"cli.error.stdinTooLarge":    "задача из stdin слишком большая (максимум %d МиБ)",
+		"cli.error.sessionMissing":   "после --session нужен id сессии",
+		"cli.error.flagValue":        "после %s нужно значение",
+		"cli.error.theme":            "неизвестная тема %q (dark|light|mono)",
+		"cli.tui.usage":              "ares [tui] [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono] [--resume] [--session-dir <dir>] [--tools <list>] [--models <list>]",
+		"cli.error.emptyModel":       "пустое значение --model",
+		"cli.error.mode":             "неизвестный режим %q (text|json)",
+		"cli.error.sessionNotFound":  "сессия %q не найдена",
+		"cli.error.sessionRole":      "сессия %q принадлежит роли %q; продолжать через run можно только сессии роли %q",
+		"cli.error.conflict":         "конфликтующие флаги: %s нельзя сочетать с %s",
+		"cli.error.continueNone":     "нет предыдущей сессии для продолжения роли %q",
+		"cli.error.emptySession":     "в сессии нет записей для ветвления",
+		"cli.error.imageLoad":        "не удалось прикрепить изображение %s: %s",
+		"cli.error.imageTooMany":     "слишком много изображений: максимум %d",
+		"cli.update.usage":           "ares update [--check] [--yes]",
+		"cli.eval.usage": `ares eval [--agent <имя>] [--models <m1,m2,...>] [--repeats N] [--timeout-sec S]
+                  [--max-cost-usd X] [--out <файл>] [--json]
+
+Встроенные офлайн-проверяемые сценарии оценки выбранных моделей:
+  --agent <имя>        роль из конфигурации АРЭС (по умолчанию: worker); роль с edit/self_write/workspace_write
+                       запускает 4 кодовых сценария (верификатор — настоящий go test), остальные роли — 2 сценария ревью кода
+  --models <список>    спек-ы моделей через запятую "preset/model[#effort]" (по умолчанию: текущая модель
+                       агента); цепочки fallback роли в прогонах eval отключаются
+  --repeats N          число повторов каждого сценария на модель, 1..5 (по умолчанию: 1)
+  --timeout-sec S      таймаут одного прогона в секундах, 10..900 (по умолчанию: 180)
+  --max-cost-usd X     не запускать новые прогоны, когда записанная стоимость >= X (по умолчанию: 0 = без лимита)
+  --out <файл>         записать JSON-отчёт в файл
+  --json               печатать в stdout только JSON-отчёт
+  --help               эта справка
+Все прогоны идут во временных изолированных хранилищах и папках; сессии и данные пользователя не изменяются.`,
+		"cli.eval.reportTitle":               "ares eval — роль %s, вид %s",
+		"cli.eval.pass":                      "УСПЕХ",
+		"cli.eval.fail":                      "ПРОВАЛ",
+		"cli.eval.runLine":                   "%s (повтор %d) %s: %s · шаги=%d · llm=%d · инструменты=%d · %s · стоимость=%s",
+		"cli.eval.summaryLine":               "%s: пройдено %d/%d (%.1f%%) · среднее %s · средние шаги %.1f · стоимость %s",
+		"cli.eval.stoppedByBudget":           "остановлено по --max-cost-usd: выполнено %d из %d запланированных прогонов",
+		"cli.eval.totalCost":                 "итоговая стоимость: %s",
+		"cli.eval.errorDetail":               "  ошибка: %s",
+		"cli.eval.verifierDetail":            "  верификатор: %s",
+		"cli.eval.timeoutMsg":                "таймаут сценария: превышено время %s",
+		"cli.eval.fixtureModified":           "модель изменила файл фикстуры %s в сценарии ревью",
+		"cli.eval.markersMissing":            "в финальном ответе не найдены ожидаемые признаки найденного дефекта (группа %d: одно из %s)",
+		"cli.eval.error.unknownArg":          "неизвестный аргумент %q (использование: %s)",
+		"cli.eval.error.flagValue":           "после %s нужно значение",
+		"cli.eval.error.agentEmpty":          "--agent не должен быть пустым",
+		"cli.eval.error.repeats":             "--repeats должно быть целым числом от 1 до 5 (получено %q)",
+		"cli.eval.error.timeoutSec":          "--timeout-sec должно быть целым числом от 10 до 900 (получено %q)",
+		"cli.eval.error.maxCost":             "--max-cost-usd должно быть конечным числом >= 0 (получено %q)",
+		"cli.eval.error.agentUnknown":        "роль %q не настроена или отключена (доступны: %s)",
+		"cli.eval.error.badModels":           "--models содержит пустой спек модели",
+		"cli.eval.error.badModelSpec":        "некорректный спек модели %q: %s",
+		"cli.eval.error.missingKey":          "нет API-ключа для модели %s (провайдер %s); настройте ключ или укажите --models",
+		"cli.eval.error.goMissing":           "Go toolchain не найден: кодовым сценариям eval нужен go test",
+		"cli.eval.error.outWrite":            "не удалось записать отчёт в %s: %s",
 		"update.devVersion":                  "текущая версия %q не может быть проверена (dev-сборка)",
 		"update.noRepo":                      "не удалось определить GitHub-репозиторий для обновлений",
 		"update.upToDate":                    "Установлена последняя версия АРЭС (%s)",
