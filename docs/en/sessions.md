@@ -266,7 +266,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   primary session becomes current; several (directory/DB) are all created without switching and the status
   shows `Imported %d sessions` plus up to 5 ids/titles. Limitations: model changes, thinking, usage, images
   and compaction/branch summaries are not transferred; OpenCode attachments are not copied; child sessions
-  are skipped. Errors (unsupported schema, broken Pi line, unreadable DB) are localized and create nothing.
+  are skipped. Errors (unsupported schema, broken Pi line, unreadable DB) come from `sessionimport` in
+  English (details are masked by `security.Redact`/`MaskURLs` in the UI) and create nothing.
   Works in both TUI modes; CLI prints one `Imported session <id> — <title> [<role>] · messages: <n>` line per
   session (`sessions.imported`); the CLI default role is the primary role (`roles.Load`) and the CLI also
   routes ARES JSONL through `ImportSessionFromJSONL`.

@@ -72,8 +72,8 @@ Usage:
                                          project registry (source folders for tasks; $ARES_DATA_DIR/projects.json)
   ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json]
   ares sessions show <id> [--json] | attach <id> ... | detach <id> ...
-  ares sessions import <path>            import an ARES JSONL export or a Pi/OpenCode session
                                          session links and search: workspaces, project, tracker task
+  ares sessions import <path>            import an ARES JSONL export or a Pi/OpenCode session
   ares favorites add <dir> | remove <dir> | list [--json]
                                          favorite directories for quick workspace attachment
   ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K]
@@ -1478,8 +1478,8 @@ Examples:
                                          реестр проектов (папки с исходниками для задач; $ARES_DATA_DIR/projects.json)
   ares sessions list [--workspace <dir>] [--project <имя>] [--task <запрос>] [--json]
   ares sessions show <id> [--json] | attach <id> ... | detach <id> ...
-  ares sessions import <path>            импорт ARES JSONL, сессии Pi или OpenCode
                                          ссылки и поиск сессий: workspaces, проект, задача-трекер
+  ares sessions import <path>            импорт ARES JSONL, сессии Pi или OpenCode
   ares favorites add <dir> | remove <dir> | list [--json]
                                          избранные каталоги для быстрой привязки workspace
   ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K]

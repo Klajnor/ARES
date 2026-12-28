@@ -23,7 +23,7 @@ ARES (АРЭС) — self-evolving agent (email, trackers, Git/SVN, files); UIs: 
 
 ## Commands
 - Checks: `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .`.
-- Main: `ares` | `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono] [--resume]`; `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...`; `ares run "<task>" [--session <id> | --continue | --fork <id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--mode text|json]`; `ares rpc`; `tui`/`web`/`rpc` accept `[--tools <list>]`, `[--session-dir <dir>] [--models <list>]`; `ares doctor [--json]`; `ares setup [--provider ...] [--yes]`; `ares setup-go`/`setup-src`; `ares roles [--json]`; `ares eval`; `ares projects add|list|show|remove`; `ares sessions list|show|attach|detach`; `ares favorites add|remove|list`; `ares trial status|build|start|rollback`; `ares update [--check] [--yes]`; `ares version` / `--version`.
+- Main: `ares` | `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono] [--resume]`; `ares web [--port <n>] [--host <h>] [--workspace <dir>] [--project <name>]...`; `ares run "<task>" [--session <id> | --continue | --fork <id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--mode text|json]`; `ares rpc`; `tui`/`web`/`rpc` accept `[--tools <list>]`, `[--session-dir <dir>] [--models <list>]`; `ares doctor [--json]`; `ares setup [--provider ...] [--yes]`; `ares setup-go`/`setup-src`; `ares roles [--json]`; `ares eval`; `ares projects add|list|show|remove`; `ares sessions list|show|attach|detach|import`; `ares favorites add|remove|list`; `ares trial status|build|start|rollback`; `ares update [--check] [--yes]`; `ares version`/`--version`.
 - Build/release: `scripts/build.ps1` → `bin/ares.exe`; `scripts/release.ps1` tags next `v0.0.0.N` + pushes.
 
 ## Workflow
@@ -69,7 +69,7 @@ ARES (АРЭС) — self-evolving agent (email, trackers, Git/SVN, files); UIs: 
 
 ## Repository map
 - `cmd/ares` (imports `_ "ares/integrations"`); `integrations` (`integrations/README.md`).
-- `internal/cli` — `run`, `rpc`, `web`, `doctor`, `setup*`, `roles`, `projects`, `sessions`, `favorites`, `trial`.
+- `internal/cli` — `run`, `rpc`, `web`, `doctor`, `setup*`, `roles`, `projects`, `sessions` (`ares sessions list|show|attach|detach` + import), `favorites`, `trial`.
 - `internal/app` `PrepareRun`, `Runtime.PersistSettings`; `internal/interfaces/tui` TUI; `internal/interfaces/web` SPA/API; `internal/term` terminal/raw mode/keys.
 - `internal/storage` sessions/projects/tasks/favorites/usage; `internal/settings` SQLite; `internal/config` env/DB; `internal/providers` presets (+`presets_extra.json`) + `models.json`; `internal/roles` roles.
 - `internal/agent` loop/system; `internal/tools` built-ins; `internal/skills`, `internal/prompttpl`, `internal/knowledge`; `internal/mcp` stdio+HTTP client (`mcp.json`).
