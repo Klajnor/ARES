@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"ares/internal/config"
+	"ares/internal/providers"
 	"ares/internal/settings"
 )
 
@@ -385,4 +386,47 @@ func TestProbeOpenCodeGoUsagePrecheck(t *testing.T) {
 			t.Errorf("chat requests = %d, want 1", got)
 		}
 	})
+}
+
+// TestOpenCodeGoSegmentBoundary: /inference/go матчится только как сегмент пути
+// (конец пути или "/" после него), не как префикс /inference/go-something.
+func TestOpenCodeGoSegmentBoundary(t *testing.T) {
+	usageCases := []struct {
+		base string
+		want string
+		ok   bool
+	}{
+		{"https://opencode.ai/inference/go/openai/v1", "https://opencode.ai/inference/go/v1/usage", true},
+		{"https://opencode.ai/inference/go", "https://opencode.ai/inference/go/v1/usage", true},
+		{"https://opencode.ai/inference/go/", "https://opencode.ai/inference/go/v1/usage", true},
+		{"https://opencode.ai/proxy/inference/go/openai/v1", "https://opencode.ai/proxy/inference/go/v1/usage", true},
+		{"https://opencode.ai/inference/go-something/openai/v1", "", false},
+		{"https://opencode.ai/inference/go2/openai/v1", "", false},
+		{"https://opencode.ai/v1", "", false},
+	}
+	for _, tc := range usageCases {
+		got, ok := openCodeGoUsageURL(tc.base)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("openCodeGoUsageURL(%q) = (%q,%v), want (%q,%v)", tc.base, got, ok, tc.want, tc.ok)
+		}
+	}
+	detectCases := []struct {
+		base string
+		want bool
+	}{
+		{"https://opencode.ai/inference/go/openai/v1", true},
+		{"https://opencode.ai/inference/go", true},
+		{"https://opencode.ai/inference/go-something/openai/v1", false},
+		{"https://opencode.ai/inference/go2/openai/v1", false},
+		{"https://opencode.ai/openai/v1", false},
+		{"https://example.test/inference/go/openai/v1", false},
+	}
+	for _, tc := range detectCases {
+		if got := isOpenCodeGoPresetOrURL(providers.Provider{}, tc.base); got != tc.want {
+			t.Errorf("isOpenCodeGoPresetOrURL(%q) = %v, want %v", tc.base, got, tc.want)
+		}
+	}
+	if !isOpenCodeGoPresetOrURL(providers.Provider{ID: "opencode-go"}, "https://example.test/v1") {
+		t.Error("preset id opencode-go must match regardless of URL")
+	}
 }

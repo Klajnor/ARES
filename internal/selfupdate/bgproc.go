@@ -208,9 +208,14 @@ func (m *BgManager) Start(ctx context.Context, name string, args []string, cwd s
 		code := 0
 		if waitErr != nil {
 			var exitErr *exec.ExitError
-			if errors.As(waitErr, &exitErr) {
+			switch {
+			case errors.As(waitErr, &exitErr):
 				code = exitErr.ExitCode()
-			} else {
+			case cmd.ProcessState != nil:
+				// exec.ErrWaitDelay: процесс уже вышел (например, внук держит пайп) —
+				// берём код возврата из ProcessState, а не -1 (на Unix сигнал → -1).
+				code = cmd.ProcessState.ExitCode()
+			default:
 				code = -1
 			}
 		}

@@ -14,11 +14,30 @@ function Fail([string]$msg) {
     exit 1
 }
 
-$branch = ((git rev-parse --abbrev-ref HEAD 2>$null) | Select-Object -First 1)
-if ($branch -ne 'main') { Fail "need a clean 'main' branch (current: $branch)" }
-if (((git status --porcelain 2>$null) | Out-String).Trim()) { Fail 'working tree is dirty' }
+# Run git with stderr captured: under Windows PowerShell 5.1 with
+# $ErrorActionPreference='Stop', native command stderr (warnings, progress, errors)
+# becomes a terminating NativeCommandError before $LASTEXITCODE can be checked.
+# Sets $script:GitExitCode and returns stdout lines.
+function Invoke-Git {
+    param([string[]]$GitArgs)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = & git @GitArgs 2>&1 | ForEach-Object { "$_" }
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    $script:GitExitCode = $code
+    return $lines
+}
 
-$latest = ((git tag --list 'v*' --sort=-v:refname 2>$null) | Select-Object -First 1)
+$branch = ((Invoke-Git @('rev-parse', '--abbrev-ref', 'HEAD')) | Select-Object -First 1)
+if ($script:GitExitCode -ne 0) { Fail 'git rev-parse failed' }
+if ($branch -ne 'main') { Fail "need a clean 'main' branch (current: $branch)" }
+if (((Invoke-Git @('status', '--porcelain')) | Out-String).Trim()) { Fail 'working tree is dirty' }
+
+$latest = ((Invoke-Git @('tag', '--list', 'v*', '--sort=-v:refname')) | Select-Object -First 1)
 if ($Version) {
     $ver = $Version.Trim()
     if ($ver -match '^[vV]') { $ver = $ver.Substring(1) }
@@ -31,19 +50,19 @@ if ($Version) {
 if ($ver -notmatch '^\d+\.\d+\.\d+\.\d+$') { Fail "version '$ver' must match X.Y.Z.W" }
 $tag = "v$ver"
 
-if ((git tag --list $tag 2>$null)) { Fail "tag $tag already exists" }
+if ((Invoke-Git @('tag', '--list', $tag))) { Fail "tag $tag already exists" }
 
 if ($DryRun) {
     Write-Host "Would tag $tag and push to $Remote"
     exit 0
 }
 
-git tag -a $tag -m "ARES $tag"
-if ($LASTEXITCODE -ne 0) { Fail "failed to create tag $tag" }
-git push $Remote $tag
-if ($LASTEXITCODE -ne 0) {
+Invoke-Git @('tag', '-a', $tag, '-m', "ARES $tag") | Out-Null
+if ($script:GitExitCode -ne 0) { Fail "failed to create tag $tag" }
+Invoke-Git @('push', $Remote, $tag) | Out-Null
+if ($script:GitExitCode -ne 0) {
     # Remove the local tag so the next run computes the same version.
-    git tag -d $tag | Out-Null
+    Invoke-Git @('tag', '-d', $tag) | Out-Null
     Fail "failed to push $tag to $Remote (local tag removed)"
 }
 Write-Host "Pushed $tag to $Remote. GitHub Actions will build and publish the release."

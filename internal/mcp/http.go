@@ -386,11 +386,12 @@ func (c *httpClient) rpc(ctx context.Context, method string, params any) (json.R
 		return raw, err
 	}
 	c.initMu.Lock()
-	defer c.initMu.Unlock()
 	if c.isClosed() {
+		c.initMu.Unlock()
 		return nil, c.errf("client closed")
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
+		c.initMu.Unlock()
 		return nil, c.ctxErr(method, ctxErr)
 	}
 	if c.getSessionGen() == genBefore {
@@ -401,12 +402,16 @@ func (c *httpClient) rpc(ctx context.Context, method string, params any) (json.R
 		stopLife()
 		initCancel()
 		if initErr != nil {
+			c.initMu.Unlock()
 			if errors.Is(initErr, errTimeout) {
 				return nil, c.errf("timeout re-initializing session for %s", method)
 			}
 			return nil, initErr
 		}
 	}
+	// Ретрай идёт без initMu: медленный повторный запрос не блокирует остальные вызовы;
+	// шторм 404 ограничен проверкой sessionGen (реинициализация один раз за поколение).
+	c.initMu.Unlock()
 	return c.doOnce(ctx, method, params, false)
 }
 
