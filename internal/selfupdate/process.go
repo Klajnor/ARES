@@ -1,7 +1,6 @@
 package selfupdate
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -72,10 +71,11 @@ func RunProcessEnv(ctx context.Context, name string, args []string, cwd string, 
 
 	cmd := exec.Command(name, args...)
 	cmd.Dir = cwd
+	setProcessGroupAttr(cmd)
 	if len(extraEnv) > 0 {
 		cmd.Env = append(os.Environ(), extraEnv...)
 	}
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr boundedStreamBuffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	// Если после убийства остались внуки, держащие пайпы, не ждём их бесконечно.

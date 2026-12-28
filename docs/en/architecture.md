@@ -13,6 +13,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 - On this machine Go lives in `C:\Program Files\Go\bin` (not always in PATH):
   `$env:Path = "C:\Program Files\Go\bin;$env:Path"`.
 - `go build ./...`, `go vet ./...`, `go test ./...`, `gofmt -w .`.
+  `.gitattributes` pins `*.go text eol=lf`. CI (`.github/workflows/ci.yml`): `test-ubuntu` runs Build, Vet,
+  `Gofmt` (`gofmt -l .` recursively checks every `.go` file in the checkout working tree — `gofmt` does not
+  skip dot-directories, but `.git` is not checked out there, so all tracked `.go` files are checked; empty
+  output means formatting is clean) and Test; `test-windows` runs Build, Vet, Test
+  (both with `CGO_ENABLED=0`); `test-race` on `ubuntu-latest` builds with `CGO_ENABLED=0` and runs
+  `go test -race -count=1 ./...` with `CGO_ENABLED=1` (`-race` needs cgo; not run locally on Windows).
   Single test: `go test ./internal/... -run TestName`.
   Interactive TUI: `ares` or `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]`
   (fullscreen on a real terminal, line-based otherwise; `--line` / `ARES_TUI=line` force the line mode).
@@ -148,6 +154,27 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   DB in one transaction (`settings.DB.Apply`; rolls the env back and returns the error if open/Apply fails);
   only after that reassigns `Config`/`Roles`/`Primary` so the new settings apply live (header and next
   turns; roles without per-role overrides).
+  Settings synchronization (`settings_snapshot.go`, `Runtime.settingsMu sync.Mutex`): `Runtime.settingsMu`
+  guards the settings fields mutated by `PersistSettings`/`RefreshProviderKeys`/`self_config` rollback
+  (`Env`, `Config`, `Roles`, `Primary`). It is held only for short in-memory copies/assignments and never
+  while calling other `Runtime` methods that could take it again: `runtimeEnv()` copies `r.Env` under the
+  lock (`envCopy`) and does process-env/SQLite reads outside it; `PersistSettings` validates
+  `config.LoadConfig`/`roles.Load` outside the lock and wraps only its commit block (env snapshot, `os.Setenv`/
+  `Unsetenv`, `settings.Open`/`db.Apply`/`db.Close`, `r.Env`/`Config`/`Roles`/`Primary` writes and the local
+  `restore` closure) in `r.settingsMu`; `RefreshProviderKeys` takes it only for the final
+  `Config`/`Roles`/`Primary` assignments; `RestrictRoleTools` holds it around reading/mutating role tools;
+  `self_config` rollback mutates `r.Env` under it. `SnapshotSettings()` returns a coherent
+  `RuntimeSettingsSnapshot{Config (by value), Roles (*roles.Config pointer, replaced wholesale and never
+  mutated after build), Primary, Workspace, Env (fresh map copy)}` under `r.settingsMu` (nil-safe).
+  `NewAgentSystem` uses that snapshot: it passes its own `&cfgCopy` (never `&r.Config`) and the copied
+  `Env` map to `agent.NewAgentSystem` (which also defensively copies `Env`), so `PersistSettings`/
+  `RefreshProviderKeys`/`self_config apply` from a parallel turn never mutate the config/env of a running
+  turn; new settings apply to the next `NewAgentSystem` (next turn). `PrepareRun`/`ContextWindowFor`/
+  `contextWindowFallback`/`SwitchSessionAgent`/`selfConfigGet`/`selfConfigApply` read `Runtime` settings via
+  `SnapshotSettings()`. Tests: `internal/app/settings_snapshot_test.go`
+  (`TestSnapshotSettingsIsolatedFromPersist`, `TestNewAgentSystemIsolatedFromPersist`,
+  `TestParallelSelfConfigApplyAndSnapshots` — real `self_config apply` on a local `httptest` probe parallel
+  with `SnapshotSettings`/`NewAgentSystem`/`runtimeEnv`).
   `selfconfig.go` (`self_config` tool, `ExecutionMode: "sequential"`; placeholder appended in `BuildTools`,
   replaced in `New` by the runtime-bound closure `selfConfigTool(func() *Runtime { return rt })`; runtime
   test hook `selfConfigHook func(stage string) error` for stages `write`/`settings`/`reload`): actions
@@ -229,7 +256,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `openSessionByID`, `/session fork`/`clone`, `/sessions import`, `/evolution`; `resetSession` starts
     with `detachActiveRun`); `handleSessionEvent(sev)` applies events to the active blocks (with
     `invalidateFrom`) or silently to the background runtime (`applyAgentEvent`: streaming deltas/text,
-    tool start/result, errors; a cancelled turn's cancel error is suppressed); `launchAgentTurn(sid, prep,
+    tool start/result, errors; a cancelled turn's cancel error is suppressed; tool blocks keep full data —
+    `args: jsonArgs(ev.Arguments)`, `text: ev.Result`, `role: ev.Role` — truncation happens at render time;
+    `loadSessionTranscript` stores full `m.Content` for `role:"tool"` with the session role;
+    `fsApp.verboseTools` (Ctrl+O) toggles verbose tool rendering and resets the transcript line cache
+    (`lines`/`linesOff`/`linesN`/`linesInit`) so existing blocks re-render; `newFrameRenderer(width)`
+    applies the flag; in dialogs Ctrl+O is consumed by the dialog — `treedlg.go` keeps its filter-cycle
+    meaning); `launchAgentTurn(sid, prep,
     role, images, st)` builds the agent system/context/`MessageQueue`/`answerCh` (buffered 1), sets
     `st.running`, resets the question state, passes `AskUser: a.makeAskUser(sid, answerCh)` in
     `agent.RunOptions`, emits `sessionEvent`s and sends `sessionDone{sid, turnResult}` on `a.done`;
@@ -662,7 +695,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     сессии (диалог)» and `Ctrl+G — edit the message in $VISUAL/$EDITOR` / «Ctrl+G — редактировать сообщение во
     внешнем редакторе ($VISUAL/$EDITOR)»;
     `runShellCommand(ctx, command, cwd)` — PowerShell `-NoProfile -NonInteractive -Command` with
-    `[Console]::OutputEncoding = UTF8` prefix on Windows, `sh -c` elsewhere, via `selfupdate.RunProcess`,
+    `[Console]::OutputEncoding = UTF8; $ProgressPreference='SilentlyContinue';` prefix on Windows, `sh -c` elsewhere, via `selfupdate.RunProcess`,
     output = trimmed `Stdout+Stderr`; `formatShellResult(output, err, lang)` — success: trimmed output or
     `tui.shell.empty`, redacted + `fsutil.TruncateLang(..., shellBangMaxOutput, lang)`; failure:
     `tui.shell.exitCode` with `ExitError.Code` or `tui.shell.noExitCode`; an `*selfupdate.ExitError` with an
@@ -671,7 +704,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `err.Error()` as the body; otherwise exit-code line + newline + output, redacted + `TruncateLang`;
     `shellWorkingDir(workspace, rootDir)` = runtime workspace else RootDir; `fsApp.shellCwd()` /
     `shellRunnerFor()` with test override `Options.ShellRunner`/`fsApp.shellRunner`),
-    `render.go` (header, user/assistant/tool/event blocks, markdown minimum, spinner), `dialog.go` (modal
+    `render.go` (header, user/assistant/tool/event blocks, markdown minimum, spinner; `renderer.verboseTools`
+    makes `toolStartLines`/`toolResultLines` (now taking `role`) show full args (JSON `json.Indent` when valid)
+    and results capped at `verboseToolBlockLimit = 20000` runes; collapsed keeps 200/400 rune `TruncateLang`;
+    `[role]` tags prefix tool blocks when `role != ""` (subagents, reloaded history); `Ctrl+O` toggles
+    `verboseTools` with status `tui.fs.verboseOn`/`verboseOff`), `dialog.go` (modal
     dialogs: the `Dialog` interface — `Title()`, `Render(width)`, `HandleKey(k) DialogResult` — plus
     `selectDialog` (fuzzy filter, N/M counter, scroll window, `selectedBg` highlight, `searchHint`/
     `onCtrlF`, `setItems`/`selectValue`/`enterSearchMode`: Ctrl+F (`k.Ctrl && !k.Alt`, rune `f`/`F`)
@@ -1092,19 +1129,27 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   routes), static composer
   markers in `TestStaticHealthAndTraversal`),
   `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`; `/api/settings` (`GET`/`POST`; other
-  methods → 405 `Allow: GET, POST`): concurrency scheme — `Server.settingsMu` (mutex) serializes writes and
-  protects `activeTurns` plus short snapshots of mutable runtime fields
-  (`runtimeSnapshot{cfg, primary, workspace, roleProvider, roleBaseURL, roleModel}`, where `role*` are
-  resolved from `Roles.PrimaryRole()` with a `Config` fallback) via `settingsSnapshot()`/`snapshotLocked()`;
-  the lock is not held during storage/FS work. Outside a turn, `rt.*` is read only via `settingsSnapshot()`:
-  `GET /api/settings` and the `POST` response (`settingsResponse(snap)`), `/api/knowledge[/:id]`
-  (`cfg.KnowledgeDir`), `createSession` (`snap.primary`/`snap.workspace`) and the `handleMessages` role check
-  (`snap.primary`). `handleMessages` calls `beginTurn()`/`defer endTurn()` right after
-  `acquireTurn(sessionID)` (a global active-turn counter; from then until return `PersistSettings` cannot
-  start, so in-turn `rt.*` reads are safe); `GET` takes only a short snapshot (allowed during turns, no
-  false 409); `POST` validates decode/fields/session first (400/413/404), then under `settingsMu` checks
-  `activeTurns > 0` → 409 `web.error.busy`, runs `PersistSettings`, appends session entries (using
-  `snapshotLocked()`), unlocks, then responds with `settingsResponse(s.settingsSnapshot())`.
+  methods → 405 `Allow: GET, POST`): concurrency scheme — `Server.settingsMu` (mutex) serializes web writes
+  and protects `activeTurns`; mutable `Runtime` settings fields are copied through `rt.SnapshotSettings()`
+  under the Runtime's own `Runtime.settingsMu`. Lock order is always `web.settingsMu` →
+  `Runtime.settingsMu` (inside `snapshotLocked`, released before it returns); `Runtime` never takes
+  `web.settingsMu`, so there is no lock cycle. `runtimeSnapshot{cfg, primary, workspace, roleProvider,
+  roleBaseURL, roleModel, env, roles}` is built by `snapshotLocked()` from `rt.SnapshotSettings()` (`cfg`
+  copied by value, `env` is the fresh map copy, `roles` the captured pointer; `role*` are resolved from
+  `Roles.PrimaryRole()` with a `Config` fallback); the lock is not held during storage/FS work. This is
+  required because `self_config apply` inside a turn calls `Runtime.PersistSettings` directly without
+  `web.settingsMu`. Outside a turn, `rt.*` is read only via `settingsSnapshot()`: `GET /api/settings` and
+  the `POST` response (`settingsResponse(snap)` reads `snap.env[name]` for provider key presence, never
+  `rt.Env`), `/api/knowledge[/:id]` (`cfg.KnowledgeDir`), `createSession` (`snap.primary`/`snap.workspace`),
+  the `handleMessages` role check (`snap.roles`) and `updateSettings`' api_key endpoint fallback
+  (`rt.SnapshotSettings().Config.Provider/BaseURL`; no direct `s.rt.Config/Roles/Env/Primary` reads remain
+  in web). `handleMessages` calls `beginTurn()`/`defer endTurn()` right after
+  `acquireTurn(sessionID)` (a global active-turn counter; from then until return a web `POST /api/settings`
+  cannot start, though `self_config apply` inside the running turn still mutates Runtime under
+  `Runtime.settingsMu`); `GET` takes only a short snapshot (allowed during turns, no false 409); `POST`
+  validates decode/fields/session first (400/413/404), then under `settingsMu` checks `activeTurns > 0` →
+  409 `web.error.busy`, runs `PersistSettings`, appends session entries (using `snapshotLocked()`), unlocks,
+  then responds with `settingsResponse(s.settingsSnapshot())`.
   `settingsResponse(snap)`: `{provider, model, base_url (security.MaskURL), reasoning_effort, primary,
   preset_id, providers: [{id, name, api, base_url (MaskURL), default_model, needs_key, has_key
   (true when the provider has an explicit `models.json` `APIKey` OR its `KeyEnv` env var is non-empty in
@@ -1760,6 +1805,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`Error: tool call not executed: model response hit the length/max_tokens output limit ...`), then the loop
   continues; three consecutive such responses emit `EventError` (`agent.lengthToolLoop`) and return an error
   after recording the paired results; detection is string-heuristic),
+  partial answer on cancel: `RunAgent` accumulates raw streamed `delta.Text` in `streamedText`
+  (reset at the start of every `callLLM`); when `ctx.Err() != nil` and the trimmed text is non-empty, the
+  message is saved via `push(llm.Message{Role: "assistant", Content: security.Redact(streamedText.String())})`
+  BEFORE the `EventError` — strictly text only (no `ToolCalls`, no `RawContent`, no duplicate
+  `EventAssistantText`; redaction runs after all deltas are concatenated so a secret split across deltas is
+  still masked); an empty stream or a cancel before the first delta saves nothing; tests:
+  `internal/agent/partial_cancel_test.go` (`TestPartialAssistantTextSavedOnCancel`,
+  `TestCancelBeforeFirstDeltaSavesNothing`, `TestCancelDiscardsPartialToolCalls`),
   request/turn hooks: `RunAgentOptions.PrepareRequest` (`PrepareRequestFunc(ctx, messages) ([]llm.Message, error)`)
   runs once per step, before the `callLLM` retry loop and after queue injection; transient retries within a
   step reuse the already-prepared messages and do not re-run the hook; it re-runs after an overflow recovery
@@ -1805,7 +1858,27 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   client, `llmForSession(role, sessionID)` = cached client when no override else `buildLLM` with the override
   — `Run` picks `runCfg`/client via `applySessionSettings` (before history loading and auto-compaction)
   and passes the overridden provider/model/reasoning effort into `RunAgent` (usage records and events
-  reflect the session override). Effective context window priority: `AgentSystemOptions.ContextWindowLookup`
+  reflect the session override). Synchronization across parallel `Run` calls (different sessions on one
+  `AgentSystem`): `s.mu` guards `s.Ctx` (mutated by `upgradeRootDir`), the lazy prompt caches
+  `repoDone`/`repoInfo`/`evolveDone`/`evolveLine` and the `s.llms` map. `upgradeRootDir` holds `s.mu` for
+  its whole body (`config.IsRepoDir`/`resolveRootDir` are local FS checks and never take `s.mu`);
+  `repoPromptLine`/`evolutionPromptLine` use double-checked caching: quick cache hit under `s.mu`, then
+  `buildinfo.Resolve`/`evolve.Check` (git subprocesses) run OUTSIDE `s.mu`, and the result is cached under
+  `s.mu` only if `s.Ctx.RootDir` did not change meanwhile (otherwise the stale line is returned for that
+  call and not cached); `skillsPromptLine` copies `SettingsDir`/`RootDir` under `s.mu`; `Run` takes one
+  coherent `ctxSnap := s.toolContextSnapshot()` after `upgradeRootDir()` and uses it for the fallback
+  workspace, `effectiveWorkspaces(..., ctxSnap.WorkspaceExplicit)`, prompt `RootDir`/`KnowledgeDir` and
+  `runCtx`, so a concurrent upgrade never mutates the context mid-turn. `llmFor` reads/writes `s.llms`
+  under `s.mu` (`buildLLM` is called under it; `llmForSession` uses `llmFor` or `buildLLM` without map
+  access). `s.llmFactory`/`s.extraPrompts`/hooks are immutable in `AgentSystem`; `s.Config` and `s.Roles`
+  are not mutated after construction: `Runtime.NewAgentSystem` passes its own copy `&cfgCopy` (not
+  `&r.Config`), the copied `Env` map and a `Roles` pointer that `PersistSettings`/`RefreshProviderKeys`
+  replace wholesale (never mutate the old object) — `agent.NewAgentSystem` also defensively copies
+  `opts.Env`, so later `PersistSettings`/`self_config apply` from a parallel turn cannot change a running
+  turn's config/env (changes apply from the next `NewAgentSystem`). Regression stress tests:
+  `internal/agent/ctxsync_test.go` (`TestConcurrentRunUpgradeRootDirSnapshot`, parallel `Run` +
+  `upgradeRootDir` + caches with a stubbed `resolveRootDir`; `TestNewAgentSystemCopiesEnvMap`; no
+  `t.Parallel`). Effective context window priority: `AgentSystemOptions.ContextWindowLookup`
   (app wires `Runtime.contextWindowLookup` → `llm.DetectModelContextWindow` with a 2 s timeout) supplies the
   provider model window and overrides everything; else `AgentSystemOptions.ContextWindowFallback` (app wires
   `Runtime.contextWindowFallback`: explicit `ARES_CONTEXT_WINDOW`, else the model window from the catalog —
@@ -2047,8 +2120,21 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (trial.go); read-only `self_list`/`self_read`/`self_log`/`self_diff` are parallel; also `go_sdk` and
   `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `self_config` lives in
   `app/selfconfig.go` as a runtime-bound tool; `knowledge_write` is sequential, other `knowledge_*` are
-  parallel; `delegate` is registered sequential in `agent/system.go`), shell
-  (`shell_exec`), workspace (`workspace_*`), projects/tasks (`projects.go`: `projects_list`, `project_get`
+  parallel; `delegate` is registered sequential in `agent/system.go`), edit (`edit.go` `EditTool`:
+  parallel with a package `fileEditLocks sync.Map` per cleaned path (lowercased on Windows) held around
+  Lstat/read/check/write; root order default workspace → other workspace roots → ARES root; existing file
+  only, >16 MiB/binary rejected, CRLF/LF normalized and file EOL + permissions preserved, `old_string`
+  unique unless `replace_all`, `isReadOnlyRole` denied; tests `edit_test.go`), search (`search.go`
+  `SearchTools`: `grep` Go `regexp` line scan, `glob` filter, skips `.git`/`node_modules`/NUL binaries/
+  >8 MiB files, `path:line: text` with 300-rune line cap, default `max_results` 100 clamp 1..500, zero
+  matches not an error; `glob` with `**` segment matcher (memoized recursion, `**` matches 0+ segments),
+  `*.go` without `/` matches base name at any depth, default 200 clamp 1..1000; `errSearchLimit` stops the
+  walk and appends a truncation note; tests `search_test.go`), shell
+  (`shell_exec`: `maxShellOutput = 30000`, timeout error includes `timeout_ms=<N>`, cancel marked, Windows
+  `$ProgressPreference='SilentlyContinue'`; `shellCommandArgs` unit-tested), workspace (`workspace_*`; reads
+  streamed via `bufio` — at most 1000 lines / 30 000 runes of body per call with a `start_line`
+  continuation hint and NUL-binary rejection; writes preserve existing file permissions, new files 0644),
+  projects/tasks (`projects.go`: `projects_list`, `project_get`
   mark archived projects `(archived)` via `projects.archivedTag`; `task_current`; `task_set_projects`
   rejects archived projects for new links (`storage.project.archived`) while an existing archived link stays
   updatable; `task_set_status`; tests: `internal/tools/builtin/projects_test.go`
@@ -2116,7 +2202,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestRuntimeMCPExplicitRoleToolWithConfigError`, `TestRuntimeMCPServerFailureWarning`) and
   `internal/cli/modes_test.go` (`TestBuildRuntimePrintsMCPWarningsToStderr`, separate stdout/stderr buffers).
 - `internal/selfupdate/` — git wrappers (60 s timeout), branch ops, push, process runner with timeout and
-  process-tree kill.
+  process-tree kill. `Manager.Reset` refuses `main`/`master` (same guard as `Manager.Commit`, detached
+  HEAD allowed). Process runner (`process.go`, `buffer.go`, `pgid_unix.go`/`pgid_windows.go`):
+  `RunProcessEnv` captures stdout/stderr in `boundedStreamBuffer` (thread-safe `io.Writer`, always returns
+  `(len(p), nil)`: first 512 KiB + ring buffer of last 3.5 MiB = 4 MiB per stream, truncation note with
+  total bytes); Unix sets `Setpgid: true`, `kill_other.go` kills the `-pid` group plus `p.Kill()` with a
+  `ProcessAlive` fallback (safe for `KillPID` processes without their own group); Windows keeps
+  `taskkill /T /F`; tests `buffer_test.go` (`TestBoundedStreamBufferDirect`, `TestRunProcessBoundedOutput`
+  via helper subprocess, `TestRunProcessTimeoutKillsUnixProcessGroup`).
 - `internal/buildinfo/` — build provenance (Repository/Upstream/Version/Commit via ldflags `-X`;
   fallback: `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` → buildinfo → git remotes; version → `git describe --tags --always` (release tags `v0.0.0.N`) → `dev`;
   commit → `git rev-parse --short HEAD`). `PromptLine(lang)` masks URL userinfo; `Info` fields stay raw for push.
@@ -2567,8 +2660,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 
 
 ## Self-update, evolution branches, push and merge
-1. Only worker / worker-very-smart / build edit ARES code: `self_branch` → `self_write` → `self_checks` →
-   `self_commit`. Green checks → commit; red → fix or `self_reset`. Never commit broken code.
+1. Only worker / worker-very-smart / build edit ARES code: `self_branch` → `self_write`/`edit` → `self_checks` →
+   `self_commit`. Green checks → commit; red → fix or `self_reset` (only on the evolution branch:
+   `Manager.Reset`/`self_reset` is denied on `main`/`master`, detached HEAD not blocked — same rule as
+   `Manager.Commit`; test `TestManagerResetDeniedOnMain`/`TestManagerResetDeniedOnMaster`). Never commit broken code.
 2. Evolution goes only through an evolution branch named with a clear short feature name:
    `evolution/<short-feature-name>` (e.g. `evolution/tree-navigation`, `evolution/release-automation`).
    `self_branch create` requires `name` (missing → error); any name not starting with `evolution/` gets the

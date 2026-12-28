@@ -438,7 +438,7 @@ func TestBuildAndPlanAgents(t *testing.T) {
 	if plan == nil || plan.CanDelegate || plan.Mode != ModePrimary || len(plan.DelegateTo) != 0 {
 		t.Fatalf("plan config = %+v", plan)
 	}
-	for _, forbidden := range []string{"self_write", "workspace_write", "self_commit", "self_push", "self_merge", "self_trial", "task_set_projects", "task_set_status", "knowledge_write", "delegate"} {
+	for _, forbidden := range []string{"self_write", "workspace_write", "edit", "self_commit", "self_push", "self_merge", "self_trial", "task_set_projects", "task_set_status", "knowledge_write", "delegate"} {
 		if containsString(plan.Tools, forbidden) {
 			t.Errorf("plan must not have %s (tools=%v)", forbidden, plan.Tools)
 		}

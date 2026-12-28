@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"bytes"
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -46,6 +48,9 @@ type renderer struct {
 	th    *Theme
 	lang  string
 	width int
+	// verboseTools — подробный вывод тулов (Ctrl+O): полные аргументы и результаты
+	// (до verboseToolBlockLimit рун на блок) вместо свёрнутых 200/400 рун.
+	verboseTools bool
 }
 
 // newRenderer создаёт рендерер для заданной ширины кадра.
@@ -123,9 +128,9 @@ func (r *renderer) BlockLines(b block) []string {
 	case blockAssistant:
 		return r.assistantLines(b.role, b.text)
 	case blockToolStart:
-		return r.toolStartLines(b.name, b.args)
+		return r.toolStartLines(b.role, b.name, b.args)
 	case blockToolResult:
-		return r.toolResultLines(b.text)
+		return r.toolResultLines(b.role, b.text)
 	case blockEvent:
 		return r.eventLines(b.ev)
 	case blockError:
@@ -340,30 +345,93 @@ func bulletText(s string) (string, bool) {
 	return "", false
 }
 
-// toolStartLines — вызов инструмента: «● <name> <args>».
-func (r *renderer) toolStartLines(name, args string) []string {
-	body := r.th.Style("●", RoleToolTitle) + " " + r.th.Style(name, RoleToolTitle)
-	if strings.TrimSpace(args) != "" {
-		body += " " + r.th.Style(args, RoleMuted)
+// verboseToolBlockLimit — предел текста одного тул-блока в подробном режиме (Ctrl+O).
+const verboseToolBlockLimit = 20000
+
+// toolRoleTag — подпись роли «[worker] » для тул-блоков (пусто, если роль не задана).
+func (r *renderer) toolRoleTag(role agent.RoleName) string {
+	if role == "" {
+		return ""
 	}
-	return WordWrap(body, r.width)
+	return r.th.Style("["+string(role)+"]", RoleAccent) + " "
 }
 
-// toolResultLines — результат инструмента: «  ↳ <result>» цветом toolOutput.
-func (r *renderer) toolResultLines(text string) []string {
-	arrow := r.th.Style("↳", RoleToolOutput)
-	var out []string
-	for i, ln := range strings.Split(text, "\n") {
-		prefix := "  " + arrow + " "
-		if i > 0 {
-			prefix = "    "
+// prettyToolArgs пытается отформатировать JSON аргументов; при ошибке возвращает текст как есть.
+func prettyToolArgs(args string) string {
+	trimmed := strings.TrimSpace(args)
+	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return args
+	}
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, []byte(args), "", "  "); err != nil {
+		return args
+	}
+	return buf.String()
+}
+
+// toolStartLines — вызов инструмента: «[role] ● <name> <args>» (свёрнуто: аргументы до
+// 200 рун в строке) или «[role] ● <name>» + полные аргументы ниже (verboseTools).
+func (r *renderer) toolStartLines(role agent.RoleName, name, args string) []string {
+	tag := r.toolRoleTag(role)
+	if !r.verboseTools {
+		body := tag + r.th.Style("●", RoleToolTitle) + " " + r.th.Style(name, RoleToolTitle)
+		if strings.TrimSpace(args) != "" {
+			shown := strings.ReplaceAll(fsutil.TruncateLang(args, 200, r.lang), "\n", " ")
+			body += " " + r.th.Style(shown, RoleMuted)
 		}
-		for _, w := range WordWrap(ln, maxInt(4, r.width-6)) {
+		return WordWrap(body, r.width)
+	}
+	out := WordWrap(tag+r.th.Style("●", RoleToolTitle)+" "+r.th.Style(name, RoleToolTitle), r.width)
+	if strings.TrimSpace(args) == "" {
+		return out
+	}
+	prefix := strings.Repeat(" ", StringWidth(tag)+2)
+	avail := r.width - StringWidth(prefix)
+	if avail < 4 {
+		prefix = " "
+		avail = maxInt(1, r.width-1)
+	}
+	for _, ln := range strings.Split(prettyToolArgs(fsutil.Truncate(args, verboseToolBlockLimit)), "\n") {
+		if strings.TrimSpace(ln) == "" {
+			out = append(out, "")
+			continue
+		}
+		for _, w := range WordWrap(ln, avail) {
+			out = append(out, prefix+r.th.Style(w, RoleMuted))
+		}
+	}
+	return out
+}
+
+// toolResultLines — результат инструмента: «  [role] ↳ <result>» цветом toolOutput.
+// Свёрнуто (по умолчанию) текст обрезается до 400 рун; в verboseTools — до 20000 рун.
+func (r *renderer) toolResultLines(role agent.RoleName, text string) []string {
+	tag := r.toolRoleTag(role)
+	shown := fsutil.TruncateLang(text, 400, r.lang)
+	if r.verboseTools {
+		shown = fsutil.Truncate(text, verboseToolBlockLimit)
+	}
+	arrow := r.th.Style("↳", RoleToolOutput)
+	firstPrefix := "  " + tag + arrow + " "
+	if StringWidth(firstPrefix) > r.width-4 {
+		firstPrefix = "  " + arrow + " "
+	}
+	firstWrap := maxInt(4, r.width-6-StringWidth(tag))
+	var out []string
+	lines := strings.Split(shown, "\n")
+	for i, ln := range lines {
+		prefix := "    "
+		wrap := maxInt(4, r.width-6)
+		if i == 0 {
+			prefix = firstPrefix
+			wrap = firstWrap
+		}
+		for _, w := range WordWrap(ln, wrap) {
 			out = append(out, prefix+r.th.Style(w, RoleToolOutput))
 		}
 	}
 	if len(out) == 0 {
-		out = append(out, "  "+arrow)
+		out = append(out, strings.TrimSuffix(firstPrefix, " "))
 	}
 	return out
 }

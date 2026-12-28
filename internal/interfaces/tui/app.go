@@ -95,7 +95,8 @@ type fsApp struct {
 	linesN    int
 	linesInit bool
 
-	streamIdx int // 1-based индекс потокового блока ассистента; 0 — нет
+	streamIdx    int  // 1-based индекс потокового блока ассистента; 0 — нет
+	verboseTools bool // Ctrl+O: подробный вывод инструментов (полные аргументы/результаты)
 
 	dlg     Dialog             // открытый модальный диалог (nil — обычный режим)
 	dlgDone func(DialogResult) // обработчик результата закрытого диалога
@@ -412,13 +413,21 @@ func (a *fsApp) flushEvents() {
 
 // ---------------- отрисовка ----------------
 
+// newFrameRenderer создаёт рендерер кадра с текущими настройками отображения
+// (включая подробный вывод инструментов Ctrl+O).
+func (a *fsApp) newFrameRenderer(width int) *renderer {
+	r := newRenderer(a.th, a.lang, width)
+	r.verboseTools = a.verboseTools
+	return r
+}
+
 // draw собирает кадр слоями и выводит его в терминал.
 func (a *fsApp) draw() {
 	a.syncTerminalTitle()
 	a.syncTerminalProgress()
 	w, h := a.termSize()
 	a.scr.Resize(w, h)
-	r := newRenderer(a.th, a.lang, w)
+	r := a.newFrameRenderer(w)
 
 	// Высота редактора ограничена терминалом: шапка (1) + рамка редактора (2)
 	// + строка контекста (ctxH) + футер (1) + строки ввода + запас под
@@ -731,6 +740,24 @@ func (a *fsApp) transcriptLines(r *renderer) []string {
 	return a.lines
 }
 
+// toggleVerboseTools переключает подробный вывод инструментов (Ctrl+O) и сбрасывает
+// кэш транскрипта, чтобы все тул-блоки перерисовались в новом режиме.
+func (a *fsApp) toggleVerboseTools() {
+	a.verboseTools = !a.verboseTools
+	a.lines = nil
+	a.linesOff = a.linesOff[:0]
+	a.linesN = 0
+	a.linesInit = false
+	if a.scr != nil {
+		a.scr.Invalidate()
+	}
+	if a.verboseTools {
+		a.status = a.tr("tui.fs.verboseOn")
+	} else {
+		a.status = a.tr("tui.fs.verboseOff")
+	}
+}
+
 // invalidateFrom сбрасывает кэш транскрипта начиная с блока idx (например,
 // потоковый блок ассистента обновился и должен переразвернуться).
 func (a *fsApp) invalidateFrom(idx int) {
@@ -906,6 +933,12 @@ func (a *fsApp) handleKey(k term.Key) {
 	// Alt+D — детали сессии (полноэкранный TUI; работает и во время хода/вопроса).
 	if k.Alt && !k.Ctrl && (k.Rune == 'd' || k.Rune == 'D') {
 		a.cmdDetail()
+		return
+	}
+	// Ctrl+O — переключить подробный вывод инструментов (работает и во время хода/вопроса;
+	// в диалогах не срабатывает — диалог обработал клавишу выше).
+	if k.Kind == term.KeyCtrlO || (k.Ctrl && !k.Alt && (k.Rune == 'o' || k.Rune == 'O')) {
+		a.toggleVerboseTools()
 		return
 	}
 	switch k.Kind {
@@ -1609,7 +1642,7 @@ func (a *fsApp) loadSessionTranscript(sessionID string) {
 		case "assistant":
 			blocks = append(blocks, block{kind: blockAssistant, role: role, text: m.Content})
 		case "tool":
-			blocks = append(blocks, block{kind: blockToolResult, text: toolResultText(m.Content, a.lang)})
+			blocks = append(blocks, block{kind: blockToolResult, role: role, text: m.Content})
 		}
 	}
 	a.clearTranscript()

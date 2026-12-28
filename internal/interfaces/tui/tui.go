@@ -1073,7 +1073,12 @@ func runLine(rt *app.Runtime, lang string, env map[string]string, in io.Reader, 
 				if current != nil && current.Role != "" {
 					runRole = agent.RoleName(current.Role)
 				}
-				outcome, runErr := system.Run(context.Background(), runRole, prep.Input, agent.RunOptions{SessionID: current.ID, Images: images})
+				var outcome *agent.RunOutcome
+				runErr := runTurnWithSignals(context.Background(), func(turnCtx context.Context) error {
+					var err error
+					outcome, err = system.Run(turnCtx, runRole, prep.Input, agent.RunOptions{SessionID: current.ID, Images: images})
+					return err
+				})
 				if runErr != nil && !sawError {
 					// Событие error обычно уже напечатано циклом (emit); TUI продолжает работу.
 					fmt.Fprintln(errOut, paint(tr("tui.error", security.Redact(runErr.Error())), ansiRed, color))

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"ares/internal/agent"
 	"ares/internal/app"
@@ -626,7 +628,11 @@ func runHeadless(rest []string, rootDir, settingsDir string) int {
 		)
 	}
 
-	outcome, err := system.Run(context.Background(), runRole, input, agent.RunOptions{SessionID: session.ID, Ephemeral: noSessionFlag, Images: images})
+	// Ctrl+C/SIGTERM штатно отменяют контекст хода: цикл сохраняет частичный ответ
+	// (кроме --no-session) и возвращает exit code 1, не убивая процесс посреди записи.
+	runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	outcome, err := system.Run(runCtx, runRole, input, agent.RunOptions{SessionID: session.ID, Ephemeral: noSessionFlag, Images: images})
 	if !jsonMode && !noSessionFlag && err == nil && outcome != nil {
 		if stats, statsErr := rt.Storage.UsageStats(session.ID); statsErr == nil {
 			fmt.Println(formatUsageSummary(stats))

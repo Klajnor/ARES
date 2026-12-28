@@ -31,11 +31,14 @@
   которая не меняется; см. «Обновление из GitHub-релизов» ниже.
 
 ### Самообновление и форки
-Эволюция идёт через ветку: `self_branch(create)` → правки (`self_write`) → `self_checks`
+Эволюция идёт через ветку: `self_branch(create)` → правки (`self_write` или `edit` для точечной замены
+фрагмента; поиск по коду — `grep`/`glob`) → `self_checks`
 (`go build/vet/test`) → `self_commit` → приёмка reviewer → `self_push({target, branch})` →
 `self_merge({branch, push_target})` (мердж в main/master через `--no-ff`, проверки на смерженном дереве до
 merge-коммита, затем push; уже влитая ветка не создаёт пустой merge-коммит). `self_commit` запрещает прямой
-коммит в `main`/`master`; `self_push` запрещает пушить `main`/`master` (явно или текущую ветку) — это
+коммит в `main`/`master`; `self_reset` (быстрый откат `git reset --hard` + `git clean -fd`) на
+`main`/`master` тоже запрещён (detached HEAD разрешён) — откатывайтесь только в ветке эволюции;
+`self_push` запрещает пушить `main`/`master` (явно или текущую ветку) — это
 только через `self_merge`. `target`:
 `distribution` (откуда собран АРЭС), `origin`, `owner/repo`, git URL, `file://` или локальный путь.
 Ветка эволюции называется по короткому имени фичи: `evolution/<фича>` (например,

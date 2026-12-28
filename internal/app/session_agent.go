@@ -15,7 +15,8 @@ func (r *Runtime) SwitchSessionAgent(sessionID, agentName string) (*storage.Sess
 	if r == nil || r.Storage == nil {
 		return nil, errors.New("app: нет хранилища")
 	}
-	lang := i18n.Normalize(r.Config.Lang)
+	snap := r.SnapshotSettings()
+	lang := i18n.Normalize(snap.Config.Lang)
 	if lang == "" {
 		lang = i18n.Lang()
 	}
@@ -26,8 +27,8 @@ func (r *Runtime) SwitchSessionAgent(sessionID, agentName string) (*storage.Sess
 	if sess == nil {
 		return nil, errors.New(i18n.T(lang, "cli.error.sessionNotFound", sessionID))
 	}
-	if r.Roles == nil || !r.Roles.IsPrimaryRole(agentName) {
-		return nil, errors.New(i18n.T(lang, "cli.error.sessionRole", sessionID, agentName, r.Primary))
+	if snap.Roles == nil || !snap.Roles.IsPrimaryRole(agentName) {
+		return nil, errors.New(i18n.T(lang, "cli.error.sessionRole", sessionID, agentName, snap.Primary))
 	}
 	if sess.Role == agentName {
 		return sess, nil

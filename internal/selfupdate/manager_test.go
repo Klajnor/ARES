@@ -123,7 +123,7 @@ func TestManagerCommitLogDiffReset(t *testing.T) {
 		t.Fatalf("Diff = %q, %v", diff, err)
 	}
 
-	// reset: правки откатываются, untracked удаляется, ignored остаётся
+	// reset (на ветке эволюции): правки откатываются, untracked удаляется, ignored остаётся.
 	if _, err := m.Reset(ctx); err != nil {
 		t.Fatalf("Reset: %v", err)
 	}
@@ -139,6 +139,43 @@ func TestManagerCommitLogDiffReset(t *testing.T) {
 	status, _ = m.Status(ctx)
 	if status != "Рабочее дерево чистое" {
 		t.Errorf("Status после reset = %q", status)
+	}
+}
+
+func TestManagerResetDeniedOnMain(t *testing.T) {
+	ctx := context.Background()
+	dir := initRepo(t)
+	writeFile(t, filepath.Join(dir, "a.txt"), "one\n")
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-m", "init")
+	writeFile(t, filepath.Join(dir, "a.txt"), "dirty\n")
+	writeFile(t, filepath.Join(dir, "b.txt"), "new\n")
+	m := New(dir)
+	if _, err := m.Reset(ctx); err == nil || !strings.Contains(err.Error(), "запрещён") || !strings.Contains(err.Error(), "main") {
+		t.Fatalf("Reset на main должен быть запрещён: %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "a.txt")); strings.TrimSpace(string(data)) != "dirty" {
+		t.Errorf("отказ Reset на main не должен трогать a.txt: %q", data)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "b.txt")); err != nil {
+		t.Error("отказ Reset на main не должен удалять untracked b.txt")
+	}
+}
+
+func TestManagerResetDeniedOnMaster(t *testing.T) {
+	ctx := context.Background()
+	dir := initRepo(t)
+	runGit(t, dir, "branch", "-m", "main", "master")
+	writeFile(t, filepath.Join(dir, "a.txt"), "one\n")
+	runGit(t, dir, "add", "a.txt")
+	runGit(t, dir, "commit", "-m", "init")
+	writeFile(t, filepath.Join(dir, "a.txt"), "dirty\n")
+	m := New(dir)
+	if _, err := m.Reset(ctx); err == nil || !strings.Contains(err.Error(), "master") {
+		t.Fatalf("Reset на master должен быть запрещён: %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "a.txt")); strings.TrimSpace(string(data)) != "dirty" {
+		t.Errorf("отказ Reset на master изменил файл: %q", data)
 	}
 }
 

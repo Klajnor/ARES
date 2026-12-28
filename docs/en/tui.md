@@ -190,7 +190,8 @@ and tests keep the line-based mode.
 - **Parallel sessions (background turns, fullscreen)**: each session has its own runtime keyed by session
   id (blocks/streaming state, running turn or operation with its goroutine/context/cancel, message queue
   and pending queue); several sessions can run turns at the same time. Line mode stays sequential (one
-  turn at a time). Switching sessions (`/sessions <id>`, the `/sessions` picker → Use session,
+  turn at a time) and its Ctrl+C/SIGTERM cancel only the current turn's context, saving the partial text
+  answer. Switching sessions (`/sessions <id>`, the `/sessions` picker → Use session,
   `/sessions new`, `/sessions import <path>`, `/session fork`, `/session clone`, `/evolution`, `--resume`
   and `ARES_OPEN_SESSION` at startup) saves the live state of the session being left and never stops its
   turn: a background turn's events (assistant deltas/text, tool starts/results, errors) accumulate in that
@@ -460,6 +461,19 @@ and tests keep the line-based mode.
   plus `cache_write=…` (when >0), `tools: N · Xs` (when tool calls > 0), `cost: $…` (when the provider
   returned a price; positive amounts below `$0.0001` show as `<$0.0001`) and `models: …`; subagent calls are included (recursive usage stats); slash commands and errors write into the transcript. `/session compact [instructions]` compacts the
   current session history; `/session clone` copies the active branch into a new session.
+- **Tool blocks, roles and Ctrl+O**: tool calls/results render as `● name args` / `↳ result`; blocks that
+  carry a role (subagent events for `worker`/`reviewer`/`worker-very-smart`, also after reloading a session's
+  history) are prefixed with a `[role]` tag. Collapsed (default) arguments are truncated to 200 runes and
+  results to 400 runes (head 25% + tail 75%); `Ctrl+O` toggles verbose tool output — works during a turn and
+  while idle, never types `o` into the editor, and is ignored in dialogs (in the session tree dialog
+  `Ctrl+O` keeps its filter-cycle meaning). Verbose mode shows full arguments (JSON pretty-printed when
+  valid) and full results, each block capped at 20 000 runes with a truncation note; escape sequences are
+  sanitized in both modes. Transcript blocks keep the full tool arguments/results (from events and from
+  reloaded session history), so toggling re-renders existing blocks; the footer status reads
+  "Verbose tool output: on/off (Ctrl+O)".
+- **Line mode Ctrl+C**: during a turn Ctrl+C (or `SIGTERM`) cancels only the current turn's context — the
+  TUI keeps running and the next turn gets a fresh context; Ctrl+C at an empty prompt outside a turn exits
+  as before.
 - **Output hygiene**: model text, tool results, events, notes and projects are sanitized before rendering —
   only SGR sequences (theme colors) reach the frame; other escape sequences (screen clear, cursor movement,
   OSC) are dropped and control characters become spaces; editor paste is cleaned the same way, so foreign

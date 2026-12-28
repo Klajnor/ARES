@@ -100,6 +100,88 @@ func TestShellExecCwdGuard(t *testing.T) {
 	}
 }
 
+func TestShellCommandArgs(t *testing.T) {
+	shell, args := shellCommandArgs("echo hi")
+	if runtime.GOOS == "windows" {
+		if shell != "powershell" || len(args) != 4 || args[0] != "-NoProfile" || args[1] != "-NonInteractive" || args[2] != "-Command" {
+			t.Fatalf("windows shell args = %q %v", shell, args)
+		}
+		last := args[3]
+		if !strings.Contains(last, "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;") {
+			t.Errorf("нет настройки OutputEncoding: %q", last)
+		}
+		if !strings.Contains(last, "$ProgressPreference='SilentlyContinue';") {
+			t.Errorf("нет отключения прогресс-баров PowerShell: %q", last)
+		}
+		if !strings.HasSuffix(last, "echo hi") {
+			t.Errorf("команда не в конце аргумента: %q", last)
+		}
+		return
+	}
+	if shell != "sh" || len(args) != 2 || args[0] != "-c" || args[1] != "echo hi" {
+		t.Errorf("unix shell args = %q %v", shell, args)
+	}
+}
+
+func TestShellExecTimeoutWithOutput(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	tctx := defaultCtx(root)
+	shell := ShellTool()
+	cmd := shellTestCommand(
+		`[Console]::Out.WriteLine('started'); Start-Sleep -Seconds 5`,
+		`echo started; sleep 5`,
+	)
+	begin := time.Now()
+	out, err := shell.Execute(context.Background(), map[string]any{"command": cmd, "timeout_ms": 1000.0}, tctx)
+	if err == nil {
+		t.Fatal("таймаут должен возвращать ошибку инструмента")
+	}
+	if out != "" {
+		t.Errorf("при таймауте результат должен быть пуст: %q", out)
+	}
+	if elapsed := time.Since(begin); elapsed > 12*time.Second {
+		t.Errorf("таймаут не убил процесс вовремя: %v", elapsed)
+	}
+	msg := err.Error()
+	for _, want := range []string{"таймаут", "1000", "started", "exit code:"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("ошибка таймаута без %q: %q", want, msg)
+		}
+	}
+}
+
+func TestShellExecOutputLimitKeepsHeadAndTail(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	tctx := defaultCtx(root)
+	shell := ShellTool()
+	cmd := shellTestCommand(
+		`[Console]::Out.Write('BEGIN_HEAD_MARK'); [Console]::Out.Write(('x' * 40000)); [Console]::Out.Write('END_TAIL_MARK')`,
+		`printf 'BEGIN_HEAD_MARK'; yes x | head -c 40000; printf 'END_TAIL_MARK'`,
+	)
+	out, err := shell.Execute(context.Background(), map[string]any{"command": cmd}, tctx)
+	if err != nil {
+		t.Fatalf("shell_exec вывода: %v", err)
+	}
+	if !strings.Contains(out, "exit code: 0") || !strings.Contains(out, "BEGIN_HEAD_MARK") || !strings.Contains(out, "END_TAIL_MARK") {
+		t.Errorf("лимит вывода потерял начало/конец: %.200q ... %.200q", out[:minInt(len(out), 200)], out[maxInt(0, len(out)-200):])
+	}
+	if n := len([]rune(out)); n > maxShellOutput+200 {
+		t.Errorf("вывод не ограничен: %d рун > %d+200", n, maxShellOutput)
+	}
+	if maxShellOutput != 30000 {
+		t.Errorf("maxShellOutput = %d, want 30000", maxShellOutput)
+	}
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
 func TestShellExecTimeout(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

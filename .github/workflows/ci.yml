@@ -26,6 +26,14 @@ jobs:
         run: go build ./...
       - name: Vet
         run: go vet ./...
+      - name: Gofmt
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "gofmt needed for:"
+            echo "$out"
+            exit 1
+          fi
       - name: Test
         run: go test -count=1 ./...
 
@@ -46,3 +54,21 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -count=1 ./...
+
+  test-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        run: go build ./...
+        env:
+          CGO_ENABLED: "0"
+      - name: Test with race detector
+        run: go test -race -count=1 ./...
+        env:
+          CGO_ENABLED: "1"

@@ -32,11 +32,14 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   "Self-update from GitHub releases" below.
 
 ### Self-update and forks
-Evolution goes through a branch: `self_branch(create)` → edits (`self_write`) → `self_checks`
+Evolution goes through a branch: `self_branch(create)` → edits (`self_write`, or `edit` for targeted
+fragment replacements / `grep`/`glob` to search code) → `self_checks`
 (`go build/vet/test`) → `self_commit` → reviewer acceptance → `self_push({target, branch})` →
 `self_merge({branch, push_target})` (merge into main/master with `--no-ff`, checks on the merged tree before
 the merge commit, then push). `self_merge` does not create a merge commit when the branch is already merged.
-`self_commit` refuses direct commits on `main`/`master`; `self_push` refuses pushing `main`/`master`
+`self_commit` refuses direct commits on `main`/`master`; `self_reset` (lightweight `git reset --hard` +
+`git clean -fd` rollback) is also refused on `main`/`master` (detached HEAD is allowed) — roll back only in
+the evolution branch; `self_push` refuses pushing `main`/`master`
 (explicit or current branch) — those go only through `self_merge`. `target`:
 `distribution` (where ARES was built from), `origin`, `owner/repo`, git URL, `file://` or local path.
 An evolution branch is named after a short feature name: `evolution/<feature>` (e.g.

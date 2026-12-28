@@ -208,6 +208,13 @@ banner shows the run role's provider/model):
   `timestamp` and the primary role. Conflicts with `--session`, `--continue`, `--fork`, `--name`. An
   empty/whitespace task text (including an empty `--task-file`) is `cli.error.taskRequired`.
   `--no-session` creates no task, so `task_current`/task projects do not appear in the prompt.
+- **Ctrl+C / SIGTERM**: `ares run` runs the turn under `signal.NotifyContext(context.Background(),
+  os.Interrupt, syscall.SIGTERM)`; an interrupt or termination cancels the turn context instead of killing
+  the process mid-write. The already generated text of a cancelled turn is saved to session history as a
+  plain `assistant` message (redacted, no `tool_calls` and no thinking `RawContent`; skipped with
+  `--no-session`), the loop unwinds through `defer`, and `ares run` exits with code `1` and the cancel error
+  (in `--mode json` a JSON error event/line is emitted as usual). Exit codes: `0` — final answer
+  (`StopFinal`), `1` — error/cancel, `2` — other stop reason (e.g. step limit).
 - **Usage summary in text mode**: after a session run (not `--no-session`) `ares run` prints the
   `cli.summary` line and, when non-zero, appends ` · cache: read=R write=W`, ` · tools: N · X s` and
   ` · cost: $0.0000` (same aggregates as `usage_stats`, subagent sessions included). The `usage_stats` tool
@@ -308,7 +315,11 @@ Agent set, default agent, per-agent `model`/`thinking`, prompts, tools and deleg
 → `<ARES_DATA_DIR>/agents.json`; absent → built-in agents + legacy `roles.json`). Built-ins (order):
 `orchestrator_smart` (default primary), `orchestrator`, `build`, `plan`, `worker`, `reviewer`,
 `worker-very-smart`; per-role env `ARES_<ROLE>_*` (e.g. `ARES_ORCHESTRATOR_SMART_MODEL`) > `agents.json` >
-legacy `roles.json` > built-in defaults. `ares roles [--json]` prints each agent's resolved `mode` (text
+legacy `roles.json` > built-in defaults. Search/edit built-ins `grep`, `glob` (read-only, all roles
+including `plan`/`reviewer`) and `edit` (targeted replacement in an existing file; given to
+`worker`/`worker-very-smart`/`build`, denied in code to `isReadOnlyRole` roles `plan`/`reviewer` even if
+listed explicitly in `agents.json` `tools`) are in `BuiltinToolNames`: an explicit `tools` list in
+`agents.json` stays a strict allowlist and does not add integration tools. `ares roles [--json]` prints each agent's resolved `mode` (text
 line `mode: … | provider: … | reasoning_effort: …`, plus `hidden` in JSON), source, primary, model/base
 URL/timeout, tools and delegation. A session's saved role is its agent; the TUI `/agent` command (or
 `Shift+Tab` in the fullscreen TUI) switches it to another primary-capable agent and edits per-agent

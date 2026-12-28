@@ -144,7 +144,7 @@ func WorkspaceTools() []tools.Tool {
 		},
 		{
 			Name:        "workspace_read",
-			Description: `Прочитать файл внутри workspace (с нумерацией строк). Можно указать диапазон строк. Относительный путь — от workspace по умолчанию; абсолютный путь внутри любого разрешённого workspace-корня сессии тоже принимается.`,
+			Description: `Прочитать файл внутри workspace (с нумерацией строк). Возвращает до 1000 строк / 30 000 символов за вызов; для продолжения передайте start_line; бинарные файлы (NUL-байты) отклоняются. Относительный путь — от workspace по умолчанию; абсолютный путь внутри любого разрешённого workspace-корня сессии тоже принимается.`,
 			Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь относительно workspace по умолчанию или абсолютный путь внутри любого разрешённого workspace-корня сессии"},"start_line":{"type":"integer","description":"Первая строка (с 1)"},"end_line":{"type":"integer","description":"Последняя строка (включительно)"}},"required":["path"]}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				relPath, _ := tools.StringArg(args, "path")
@@ -186,6 +186,7 @@ func WorkspaceTools() []tools.Tool {
 				if !ok {
 					return "", errors.New("workspace_write: требуется content (строка)")
 				}
+				perm := os.FileMode(0o644)
 				if existing, err := os.Lstat(resolved.Abs); err == nil {
 					if existing.Mode()&os.ModeSymlink != 0 {
 						return "", fmt.Errorf("Запись в символическую ссылку запрещена: %s", resolved.Rel)
@@ -193,11 +194,14 @@ func WorkspaceTools() []tools.Tool {
 					if existing.IsDir() {
 						return "", fmt.Errorf("Это каталог: %s", resolved.Rel)
 					}
+					if p := existing.Mode().Perm(); p != 0 {
+						perm = p
+					}
 				}
 				if err := os.MkdirAll(filepath.Dir(resolved.Abs), 0o755); err != nil {
 					return "", err
 				}
-				if err := fsutil.WriteFileAtomic(resolved.Abs, []byte(content), 0o644); err != nil {
+				if err := fsutil.WriteFileAtomic(resolved.Abs, []byte(content), perm); err != nil {
 					return "", err
 				}
 				return fmt.Sprintf("Записано: %s (%d байт)", resolved.Rel, len(content)), nil

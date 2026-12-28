@@ -35,6 +35,48 @@ Test speed and environment isolation:
   tests for cost formatting (`fsutil.FormatCostUSD`, TUI, CLI), `ares roles` unlimited steps,
   `internal/term` extended mouse buttons (`b&128`), and terminal OSC 0 title / OSC 9;4 progress / bell
   (`terminal_osc_test.go`).
+- CI (`.github/workflows/ci.yml`): `test-ubuntu` runs Build, Vet, `Gofmt` (`gofmt -l .` recursively checks
+  every `.go` file in the checkout working tree; gofmt does not skip dot-directories, but `.git` is absent
+  from a checkout, so all tracked `.go` files are checked and empty output means clean formatting) and
+  Test; `test-windows` runs Build, Vet, Test; both with `CGO_ENABLED=0`.
+  `test-race` on `ubuntu-latest` builds with `CGO_ENABLED=0` and runs `go test -race -count=1 ./...` with
+  `CGO_ENABLED=1` (race needs cgo; still no `-race` locally on Windows). `.gitattributes` pins
+  `*.go text eol=lf`, so gofmt on Linux sees LF blobs (a CRLF Windows working tree makes local `gofmt -l .`
+  noisy — verify blobs via `git cat-file blob HEAD:<path>` before committing).
+- New tools/UX tests: `internal/tools/builtin/edit_test.go` (`TestEditUniqueReplaceAndRootPriority`,
+  `TestEditCRLFAndLFPreserved`, `TestEditErrorsAndNoChange`, `TestEditGuards`, `TestEditReadOnlyRolesDenied`,
+  `TestEditParallelFileLock`, `TestEditPreservesFilePermissions`), `search_test.go`
+  (`TestGrepMatchesSkipsAndFormat`, `TestGlobPatternsAndLimits`, `TestMatchGlobEdgeCases`), `self_test.go`
+  paging of `big.txt` (`start_line=1001`), binary/long-line/20 MB file; `shell_test.go`
+  (`TestShellCommandArgs`, `TestShellExecTimeoutWithOutput`, `TestShellExecOutputLimitKeepsHeadAndTail`);
+  `internal/selfupdate/buffer_test.go` (`TestBoundedStreamBufferDirect`, `TestRunProcessBoundedOutput`,
+  `TestRunProcessTimeoutKillsUnixProcessGroup` — Unix-only at runtime), `manager_test.go`
+  (`TestManagerResetDeniedOnMain`/`TestManagerResetDeniedOnMaster`); `internal/agent/partial_cancel_test.go`
+  (`TestPartialAssistantTextSavedOnCancel`, `TestCancelBeforeFirstDeltaSavesNothing`,
+  `TestCancelDiscardsPartialToolCalls`); `internal/interfaces/tui/verbose_tools_test.go`
+  (`TestVerboseToolsToggleCtrlO`, `TestVerboseToolsCtrlODuringRunAndLegacyKey`,
+  `TestVerboseToolsCtrlOIgnoredInDialog`, `TestToolBlocksShowRoleTags`,
+  `TestVerboseToolResultSanitizesANSI`, `TestVerboseToolResultLimitInVerboseMode`,
+  `TestLoadSessionTranscriptFullToolTextAndVerbose`, `TestRunWithSignalCancel`,
+  `TestRunTurnWithSignalsNormalTurn`); `internal/roles` (`TestNewEditAndSearchToolsInRoleMatrix`).
+- Race-detector regressions (found by CI `test-race`): `internal/agent/ctxsync_test.go`
+  `TestConcurrentRunUpgradeRootDirSnapshot` (parallel `Run` on different sessions + direct
+  `upgradeRootDir()`/cache/snapshot reads on one `AgentSystem` with non-repo `RootDir` and a stubbed
+  `resolveRootDir`, implicit and explicit workspace branches; no `t.Parallel`) covers the
+  `upgradeRootDir`/`s.Ctx` race; `internal/interfaces/web/settings_concurrent_test.go`
+  `TestSettingsEnvConcurrentReadsWrites` (8 goroutines × 25 iterations of parallel HTTP `GET /api/settings`,
+  `/api/knowledge`, `GET`/`POST /api/sessions` and `POST /api/settings` changing `ARES_MODEL`/
+  `ARES_REASONING_EFFORT`; no `t.Parallel`) covers reading the `rt.Env` map in `settingsResponse` vs
+  `PersistSettings` writing it; `TestSettingsGetConcurrentWithSelfConfigApply` (parallel `GET /api/settings`
+  + `/api/knowledge` while the real `self_config` tool runs `action:"apply"` with a local `httptest` model
+  probe; asserts `ok:true` applies and probe calls > 0) covers `self_config apply` inside a turn racing with
+  web snapshots. `internal/app/settings_snapshot_test.go`: `TestSnapshotSettingsIsolatedFromPersist`
+  (`Config` by value + `Env` map copy isolated from `PersistSettings`),
+  `TestNewAgentSystemIsolatedFromPersist` (own `&cfgCopy`, never `&r.Config`) and
+  `TestParallelSelfConfigApplyAndSnapshots` (real `self_config apply` on a local `httptest` probe parallel
+  with `SnapshotSettings`/`NewAgentSystem`/`runtimeEnv`; asserts `ok:true` and probe calls > 0).
+  `internal/agent` `TestNewAgentSystemCopiesEnvMap` (defensive `Env` copy). Existing
+  `TestSettingsGetConcurrentWithPost` stays unchanged.
 
 `*_test.go` with `testing`, no network (httptest/temp dirs; local git/go; the `internal/tools/builtin` helper
 `newGoRepo` creates a test repo whose `.gitignore` ignores `example`): settings DB (`internal/settings`:

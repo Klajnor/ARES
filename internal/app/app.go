@@ -34,6 +34,8 @@ func BuildTools() []tools.Tool {
 	list := make([]tools.Tool, 0, 24)
 	list = append(list, builtin.KnowledgeTools()...)
 	list = append(list, builtin.SelfTools()...)
+	list = append(list, builtin.EditTool())
+	list = append(list, builtin.SearchTools()...)
 	list = append(list, builtin.ShellTool())
 	list = append(list, builtin.WorkspaceTools()...)
 	list = append(list, builtin.UsageStatsTool())
@@ -446,6 +448,13 @@ type Runtime struct {
 	hiddenMu     sync.Mutex
 	hiddenLoaded bool
 	hiddenModels map[string]bool
+
+	// settingsMu защищает поля настроек, которые меняют PersistSettings/RefreshProviderKeys/
+	// self_config apply (Env, Config, Roles, Primary). Захватывается только на короткие
+	// in-memory чтения/копии/присваивания; внутри лока нельзя вызывать методы Runtime,
+	// которые сами берут settingsMu (runtimeEnv/SnapshotSettings/RefreshProviderKeys/...).
+	// Порядок с web: web.settingsMu → r.settingsMu (внутри SnapshotSettings); обратного пути нет.
+	settingsMu sync.Mutex
 }
 
 // Close закрывает MCP-подключения рантайма; безопасно вызывать повторно и на nil.
@@ -699,7 +708,12 @@ func applyToolFilter(rolesCfg *roles.Config, filter, available []string, lang st
 // RestrictRoleTools применяет --tools (r.ToolFilter) к указанной роли — нужно, когда
 // сессия выполняется под собственной primary-capable ролью, отличной от rt.Primary.
 func (r *Runtime) RestrictRoleTools(role string) error {
-	if r == nil || len(r.ToolFilter) == 0 || r.Roles == nil {
+	if r == nil || len(r.ToolFilter) == 0 {
+		return nil
+	}
+	r.settingsMu.Lock()
+	defer r.settingsMu.Unlock()
+	if r.Roles == nil {
 		return nil
 	}
 	rc := r.Roles.Role(role)
@@ -723,7 +737,9 @@ func (r *Runtime) RestrictRoleTools(role string) error {
 // r.Env — важнее строк таблицы settings в ares.db (если файл базы есть).
 func (r *Runtime) runtimeEnv() map[string]string {
 	env := config.OSEnv()
-	for k, v := range r.Env {
+	// Копия r.Env под коротким r.settingsMu: дальше работаем только с локальной map,
+	// не удерживая лок во время os.LookupEnv и SQLite I/O ниже.
+	for k, v := range r.envCopy() {
 		if _, exists := os.LookupEnv(k); !exists {
 			env[k] = v
 		}
@@ -813,9 +829,12 @@ func (r *Runtime) RefreshProviderKeys() error {
 	if err := applyToolFilter(rolesCfg, r.ToolFilter, roles.ToolNames(r.Tools), lang); err != nil {
 		return err
 	}
+	// Короткий коммит in-memory полей: под r.settingsMu только присваивания (без вызовов методов Runtime).
+	r.settingsMu.Lock()
 	r.Config = cfg
 	r.Roles = rolesCfg
 	r.Primary = rolesCfg.Primary
+	r.settingsMu.Unlock()
 	return nil
 }
 
@@ -859,85 +878,95 @@ func (r *Runtime) PersistSettings(updates map[string]string, deletes []string) e
 		return err
 	}
 
-	type oldVal struct {
-		value   string
-		existed bool
-	}
-	affected := make([]string, 0, len(deletes)+len(updates))
-	seen := make(map[string]bool, len(deletes)+len(updates))
-	for _, k := range deletes {
-		if !seen[k] {
-			seen[k] = true
-			affected = append(affected, k)
+	// Короткий коммит под r.settingsMu: внутри только os.LookupEnv/Setenv/Unsetenv,
+	// settings.Open/db.Apply/db.Close и запись r.Env/Config/Roles/Primary — никаких вызовов
+	// методов Runtime, которые могли бы повторно взять r.settingsMu.
+	if err := func() error {
+		r.settingsMu.Lock()
+		defer r.settingsMu.Unlock()
+		type oldVal struct {
+			value   string
+			existed bool
 		}
-	}
-	for k := range updates {
-		if !seen[k] {
-			seen[k] = true
-			affected = append(affected, k)
+		affected := make([]string, 0, len(deletes)+len(updates))
+		seen := make(map[string]bool, len(deletes)+len(updates))
+		for _, k := range deletes {
+			if !seen[k] {
+				seen[k] = true
+				affected = append(affected, k)
+			}
 		}
-	}
-	oldProc := make(map[string]oldVal, len(affected))
-	oldRuntime := make(map[string]oldVal, len(affected))
-	for _, k := range affected {
-		v, ok := os.LookupEnv(k)
-		oldProc[k] = oldVal{v, ok}
-		if r.Env != nil {
-			v, ok := r.Env[k]
-			oldRuntime[k] = oldVal{v, ok}
+		for k := range updates {
+			if !seen[k] {
+				seen[k] = true
+				affected = append(affected, k)
+			}
 		}
-	}
-	restore := func() {
+		oldProc := make(map[string]oldVal, len(affected))
+		oldRuntime := make(map[string]oldVal, len(affected))
 		for _, k := range affected {
-			if o := oldProc[k]; o.existed {
-				_ = os.Setenv(k, o.value)
-			} else {
-				_ = os.Unsetenv(k)
+			v, ok := os.LookupEnv(k)
+			oldProc[k] = oldVal{v, ok}
+			if r.Env != nil {
+				v, ok := r.Env[k]
+				oldRuntime[k] = oldVal{v, ok}
 			}
-			if r.Env == nil {
-				continue
+		}
+		restore := func() {
+			for _, k := range affected {
+				if o := oldProc[k]; o.existed {
+					_ = os.Setenv(k, o.value)
+				} else {
+					_ = os.Unsetenv(k)
+				}
+				if r.Env == nil {
+					continue
+				}
+				if o := oldRuntime[k]; o.existed {
+					r.Env[k] = o.value
+				} else {
+					delete(r.Env, k)
+				}
 			}
-			if o := oldRuntime[k]; o.existed {
-				r.Env[k] = o.value
-			} else {
+		}
+
+		for _, k := range deletes {
+			if err := os.Unsetenv(k); err != nil {
+				restore()
+				return err
+			}
+			if r.Env != nil {
 				delete(r.Env, k)
 			}
 		}
-	}
-
-	for _, k := range deletes {
-		if err := os.Unsetenv(k); err != nil {
+		for k, v := range updates {
+			if err := os.Setenv(k, v); err != nil {
+				restore()
+				return err
+			}
+			if r.Env != nil {
+				r.Env[k] = v
+			}
+		}
+		db, err := settings.Open(config.SettingsDBPath(r.SettingsDir))
+		if err != nil {
 			restore()
 			return err
 		}
-		if r.Env != nil {
-			delete(r.Env, k)
-		}
-	}
-	for k, v := range updates {
-		if err := os.Setenv(k, v); err != nil {
+		if err := db.Apply(updates, deletes); err != nil {
+			_ = db.Close()
 			restore()
 			return err
 		}
-		if r.Env != nil {
-			r.Env[k] = v
-		}
-	}
-	db, err := settings.Open(config.SettingsDBPath(r.SettingsDir))
-	if err != nil {
-		restore()
-		return err
-	}
-	if err := db.Apply(updates, deletes); err != nil {
 		_ = db.Close()
-		restore()
+
+		r.Config = cfg
+		r.Roles = rolesCfg
+		r.Primary = rolesCfg.Primary
+		return nil
+	}(); err != nil {
 		return err
 	}
-	_ = db.Close()
-
-	r.Config = cfg
-	r.Roles = rolesCfg
-	r.Primary = rolesCfg.Primary
 	return nil
 }
 
@@ -982,14 +1011,15 @@ func (r *Runtime) contextWindowFallback(provider, baseURL, model string) int {
 	if r == nil {
 		return 0
 	}
-	if r.Config.ContextWindowExplicit && r.Config.ContextWindow > 0 {
-		return r.Config.ContextWindow
+	cfg := r.SnapshotSettings().Config
+	if cfg.ContextWindowExplicit && cfg.ContextWindow > 0 {
+		return cfg.ContextWindow
 	}
 	if w, ok := r.PresetContextWindow(provider, baseURL, model); ok && w > 0 {
 		return w
 	}
-	if r.Config.ContextWindow > 0 {
-		return r.Config.ContextWindow
+	if cfg.ContextWindow > 0 {
+		return cfg.ContextWindow
 	}
 	return config.DefaultContextWindow
 }
@@ -1003,8 +1033,9 @@ func (r *Runtime) ContextWindowFor(roleName, sessionID string) (int, bool) {
 	if r == nil {
 		return 0, false
 	}
-	rc := agent.EffectiveRoleConfig(r.Roles, r.Storage, agent.RoleName(roleName), sessionID)
-	if r.Config.ModelContextDetect {
+	snap := r.SnapshotSettings()
+	rc := agent.EffectiveRoleConfig(snap.Roles, r.Storage, agent.RoleName(roleName), sessionID)
+	if snap.Config.ModelContextDetect {
 		if model := strings.TrimSpace(rc.Model); model != "" {
 			if w, ok := llm.CachedModelContextWindow(rc.Provider, rc.BaseURL, model); ok && w > 0 {
 				return w, true
@@ -1015,18 +1046,23 @@ func (r *Runtime) ContextWindowFor(roleName, sessionID string) (int, bool) {
 }
 
 // NewAgentSystem создаёт AgentSystem с колбэком событий для данного интерфейса.
+// Настройки берутся согласованным снимком под r.settingsMu: Config — собственная копия
+// (не &r.Config), Env — копия map. Последующие PersistSettings/RefreshProviderKeys/
+// self_config apply (в т.ч. из параллельного хода) не мутируют конфиг этого AgentSystem.
 func (r *Runtime) NewAgentSystem(onEvent func(agent.AgentEvent)) (*agent.AgentSystem, error) {
 	list, err := providers.Load(r.SettingsDir)
 	if err != nil {
 		list = providers.Presets()
 	}
+	snap := r.SnapshotSettings()
+	cfgCopy := snap.Config
 	return agent.NewAgentSystem(agent.AgentSystemOptions{
-		Config:              &r.Config,
+		Config:              &cfgCopy,
 		Ctx:                 r.Tctx,
 		Storage:             r.Storage,
 		Tools:               r.Tools,
-		Roles:               r.Roles,
-		Env:                 r.Env,
+		Roles:               snap.Roles,
+		Env:                 snap.Env,
 		ExtraPrompts:        r.extraPrompts,
 		OnEvent:             onEvent,
 		HTTPClient:          r.httpClient,
@@ -1052,11 +1088,14 @@ type Prepared struct {
 // sourceRef, title из текста), привязывает проекты (projectOverride — явные --project), связывает
 // сессию с задачей (session.task_id, task.session_ids) и возвращает текст хода.
 func (r *Runtime) PrepareRun(sessionID, text, source, sourceRef, title string, projectOverride []string) (*Prepared, error) {
-	lang := i18n.Normalize(r.Config.Lang)
+	// Согласованный снимок настроечных полей на весь PrepareRun (без удержания лока
+	// во время storage-операций ниже).
+	snap := r.SnapshotSettings()
+	lang := i18n.Normalize(snap.Config.Lang)
 	if lang == "" {
 		lang = i18n.Lang()
 	}
-	primary := r.Primary
+	primary := snap.Primary
 	safeText := security.Redact(text)
 	if strings.TrimSpace(title) == "" && strings.TrimSpace(safeText) != "" {
 		title = agent.MakeSessionTitle(safeText, 60)
@@ -1071,7 +1110,7 @@ func (r *Runtime) PrepareRun(sessionID, text, source, sourceRef, title string, p
 		if found == nil {
 			return nil, errors.New(i18n.T(lang, "cli.error.sessionNotFound", sessionID))
 		}
-		if !r.Roles.IsPrimaryRole(found.Role) {
+		if !snap.Roles.IsPrimaryRole(found.Role) {
 			return nil, errors.New(i18n.T(lang, "cli.error.sessionRole", found.ID, found.Role, primary))
 		}
 		session = found
@@ -1117,8 +1156,8 @@ func (r *Runtime) PrepareRun(sessionID, text, source, sourceRef, title string, p
 			return nil, err
 		}
 		// Новая сессия запоминает рабочую папку запуска; у существующих сессий её ссылки не трогаем.
-		if strings.TrimSpace(r.Workspace) != "" {
-			linked, linkErr := r.Storage.SetSessionWorkspaces(created.ID, []string{r.Workspace})
+		if strings.TrimSpace(snap.Workspace) != "" {
+			linked, linkErr := r.Storage.SetSessionWorkspaces(created.ID, []string{snap.Workspace})
 			if linkErr != nil {
 				return nil, linkErr
 			}
