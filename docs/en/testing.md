@@ -59,6 +59,20 @@ Test speed and environment isolation:
   `TestVerboseToolResultSanitizesANSI`, `TestVerboseToolResultLimitInVerboseMode`,
   `TestLoadSessionTranscriptFullToolTextAndVerbose`, `TestRunWithSignalCancel`,
   `TestRunTurnWithSignalsNormalTurn`); `internal/roles` (`TestNewEditAndSearchToolsInRoleMatrix`).
+- Tool permissions tests: `internal/permissions` (`policy_test.go`: `TestWildcardMatchExhaustive` —
+  exhaustive greedy-vs-recursive wildcard comparison over all patterns of length ≤5 from `{a,b,*,?}` ×
+  strings of length ≤5 from `{a,b}`, plus validation/last-match-wins/`simple_only`/`read_only_shell`/
+  `SafePreset`/`GrantKey`; `manager_test.go`: grants isolation, deny never overridden, grant cap, concurrent
+  `Decide`/`GrantSession`/`SetPolicy` for `-race`); `internal/agent/permission_hook_test.go`
+  (`TestPermission*`: deny blocks with paired `Error: Blocked`, once is not remembered, session grant spans
+  new `AgentSystem`s and is session-scoped, live deny over a grant, no-callback denial, delegate isolation,
+  SafePreset chain block, secret masking in Summary, empty-policy allow-all + external `BeforeToolCall`
+  preserved); `internal/app/permissions_runtime_test.go` (DB persistence/validation, corrupt JSON fallback,
+  live update on an existing `AgentSystem`, shared grants across `NewAgentSystem`, empty policy no callback)
+  and `opencode_import_mixed_test.go` (mixed literal+template secret headers and new secret markers);
+  `internal/interfaces/tui/permission_ui_test.go` (Esc/Ctrl+C = deny, once/session picks, sanitized wrapped
+  summary in dialog, two-session queue without cross-talk, stale request denied without dialog, cancel closes
+  dialog/rejects queue, `/settings` → "Permissions" preset and `read_only_shell`, clear grants).
 - Race-detector regressions (found by CI `test-race`): `internal/agent/ctxsync_test.go`
   `TestConcurrentRunUpgradeRootDirSnapshot` (parallel `Run` on different sessions + direct
   `upgradeRootDir()`/cache/snapshot reads on one `AgentSystem` with non-repo `RootDir` and a stubbed

@@ -538,10 +538,11 @@ func (a *fsApp) launchAgentTurn(sid string, prep *app.Prepared, runRole agent.Ro
 	go func() {
 		defer a.wg.Done()
 		outcome, runErr := system.Run(ctx, runRole, input, agent.RunOptions{
-			SessionID: sid,
-			Queue:     queue,
-			Images:    images,
-			AskUser:   a.makeAskUser(sid, answerCh),
+			SessionID:     sid,
+			Queue:         queue,
+			Images:        images,
+			AskUser:       a.makeAskUser(sid, answerCh),
+			AskPermission: a.makeAskPermission(sid),
 		})
 		res := turnResult{outcome: outcome, err: runErr, sawErr: sawErr}
 		select {
@@ -625,6 +626,7 @@ func (a *fsApp) finishSessionTurn(sd sessionDone) {
 	*st.qOptions = nil
 	*st.qDlgDismissed = false
 	*st.answerCh = nil
+	a.rejectSessionPermissions(sid)
 	if res.shell != nil {
 		a.finishShellFor(sid, active, st, res.shell)
 	} else if res.update != nil {

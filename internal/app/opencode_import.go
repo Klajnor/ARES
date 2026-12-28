@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
@@ -25,7 +26,17 @@ const maxOpenCodeFileSize = 8 << 20
 var (
 	ocKeyEnvRe = regexp.MustCompile(`^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$`)
 	ocEnvAnyRe = regexp.MustCompile(`\{env:([A-Za-z_][A-Za-z0-9_]*)\}`)
+	// Шаблоны-подстановки в значениях заголовков: ${VAR} (формат ARES) и {env:VAR}
+	// (формат OpenCode, на случай проверки до конвертации).
+	ocHeaderTemplateRe = regexp.MustCompile(`\$\{[^}]*\}|\{env:[^}]*\}`)
 )
+
+// ocAuthSchemeWords — общеизвестные префиксы схем авторизации: сами по себе не являются
+// литеральным секретом рядом с шаблоном ("Bearer ${TOKEN}" — чистый шаблон).
+var ocAuthSchemeWords = map[string]bool{
+	"bearer": true, "basic": true, "token": true,
+	"digest": true, "negotiate": true, "ntlm": true,
+}
 
 // ocSecretHeaderMarkers — подстроки имён заголовков, которые могут нести литеральный
 // секрет (authorization/proxy-authorization, x-api-key/x-goog-api-key, x-auth-token,
@@ -33,6 +44,37 @@ var (
 var ocSecretHeaderMarkers = []string{
 	"authorization", "api-key", "api_key", "apikey", "token", "secret",
 	"cookie", "password", "private-key", "privatekey",
+	"subscription-key", "functions-key", "rapidapi-key",
+}
+
+// headerValueHasLiteralSecret сообщает, остался ли в значении заголовка после вырезания
+// шаблонов (${...}, {env:...}, {apiKey}) и отбрасывания пробелов/разделителей и
+// общеизвестных префиксов схем авторизации (Bearer/Basic/Token/Digest/Negotiate/NTLM)
+// хоть один непустой фрагмент. Любой такой остаток — явный литерал (в т.ч. короткий
+// "sk-short" в "Bearer ${TOKEN} sk-short").
+func headerValueHasLiteralSecret(val string) bool {
+	rest := ocHeaderTemplateRe.ReplaceAllString(val, "")
+	rest = strings.ReplaceAll(rest, "{apiKey}", "")
+	for _, tok := range strings.FieldsFunc(rest, func(r rune) bool {
+		return unicode.IsSpace(r) || r == ':' || r == '=' || r == ',' || r == ';'
+	}) {
+		if tok == "" || ocAuthSchemeWords[strings.ToLower(tok)] {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// headerValueIsPureTemplate: значение содержит шаблон и после его вырезания не остаётся
+// ничего кроме пробелов/разделителей и префиксов схем авторизации. Значение без
+// шаблонов чистым шаблоном не считается (даже короткий литерал в секретном заголовке
+// не пишется в models.json).
+func headerValueIsPureTemplate(val string) bool {
+	if !strings.Contains(val, "${") && !strings.Contains(val, "{apiKey}") && !strings.Contains(val, "{env:") {
+		return false
+	}
+	return !headerValueHasLiteralSecret(val)
 }
 
 // isSecretHeaderName сообщает, похоже ли имя заголовка на носитель секрета.
@@ -390,7 +432,7 @@ func (r *Runtime) PreviewOpenCodeImport(path string) (*OpenCodeImportPlan, error
 			if strings.TrimSpace(val) == "" {
 				continue
 			}
-			if isSecretHeaderName(hname) && !strings.Contains(val, "${") && !strings.Contains(val, "{apiKey}") {
+			if isSecretHeaderName(hname) && !headerValueIsPureTemplate(val) {
 				plan.Warnings = append(plan.Warnings, i18n.T(lang, "tui.providers.importWarnHeaderSecret", hname, ocID))
 				continue
 			}

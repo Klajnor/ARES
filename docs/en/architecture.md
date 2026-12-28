@@ -175,6 +175,21 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`TestSnapshotSettingsIsolatedFromPersist`, `TestNewAgentSystemIsolatedFromPersist`,
   `TestParallelSelfConfigApplyAndSnapshots` — real `self_config apply` on a local `httptest` probe parallel
   with `SnapshotSettings`/`NewAgentSystem`/`runtimeEnv`).
+  Tool permission policy (`internal/app/permissions.go`): `permissionsSettingKey = "permissions_policy"` in the
+  `settings` DB table; `Runtime.LoadPermissionsPolicy()` reads it from an existing `ares.db` via
+  `openSettingsDBRead` (never creates the file; absent key/file → empty allow-all `permissions.Policy`) and
+  returns JSON/validation errors; `Runtime.SavePermissionsPolicy(p)` normalizes + validates (`p.Validate`)
+  BEFORE writing, stores canonical JSON via `settings.Open` + `db.Set`, and only then applies the policy to
+  `r.permissionManager().SetPolicy` (live for already running turns); `Runtime.permissionManager()` lazily
+  creates one shared `*permissions.Manager` under `r.permMu` (corrupt stored JSON → empty allow-all, no panic),
+  and `Runtime.NewAgentSystem` passes it as `AgentSystemOptions.Permissions` (and `New` loads it eagerly);
+  `Runtime.PermissionManager()` exposes it for the TUI menu (clear session grants). Tests
+  `internal/app/permissions_runtime_test.go`: `TestPermissionsPolicyRuntimePersistenceAndValidation` (default
+  allow-all, invalid save rejected without write/change, normalization, live ask + SafePreset, corrupt JSON
+  error + degraded allow-all, `ares.db` created only by save),
+  `TestPermissionsRuntimeLiveAndSharedAcrossAgentSystems` (session grant survives a new `AgentSystem`, live
+  `SavePermissionsPolicy` deny overrides a grant on the same system, other session still asks, clear grants),
+  `TestPermissionsRuntimeEmptyPolicyNoCallback` (empty policy allows all without asking).
   `selfconfig.go` (`self_config` tool, `ExecutionMode: "sequential"`; placeholder appended in `BuildTools`,
   replaced in `New` by the runtime-bound closure `selfConfigTool(func() *Runtime { return rt })`; runtime
   test hook `selfConfigHook func(stage string) error` for stages `write`/`settings`/`reload`): actions
@@ -290,8 +305,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     applies the flag; in dialogs Ctrl+O is consumed by the dialog — `treedlg.go` keeps its filter-cycle
     meaning); `launchAgentTurn(sid, prep,
     role, images, st)` builds the agent system/context/`MessageQueue`/`answerCh` (buffered 1), sets
-    `st.running`, resets the question state, passes `AskUser: a.makeAskUser(sid, answerCh)` in
-    `agent.RunOptions`, emits `sessionEvent`s and sends `sessionDone{sid, turnResult}` on `a.done`;
+    `st.running`, resets the question state, passes `AskUser: a.makeAskUser(sid, answerCh)` and
+    `AskPermission: a.makeAskPermission(sid)` in `agent.RunOptions`, emits `sessionEvent`s and sends
+    `sessionDone{sid, turnResult}` on `a.done`;
     `startBackgroundTurn(sid, text,
     showUser, images, imageNames)` runs the next/queued turn of a background session (user block,
     `PrepareRun`, background auto-title via `RenameSession`, `launchAgentTurn`) without making it active;
@@ -309,8 +325,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     runtimes whose session ids are no longer in storage (cascade-deleted sessions) and
     `dropActiveRunForDeleted()` cancels the active turn and resets the active turn fields so a deleted
     active/cascade-deleted runtime is not saved into `runs`; `cancelTurn()` on Esc/Ctrl+C cancels the
-    active turn only and calls `clearActiveQuestion()`. `app.go` main loop/`drain()`/`flushEvents()`
-    select on `a.questions chan questionEvent` (with `drainAgentEvents()` then `handleQuestion(qe)`);
+    active turn only, calls `clearActiveQuestion()` and `rejectSessionPermissions(sid)` (closes that session's
+    open permission dialog and denies its queued requests); `finishSessionTurn` also calls
+    `rejectSessionPermissions(sid)`. `app.go` main loop/`drain()`/`flushEvents()` select on
+    `a.questions chan questionEvent` (with `drainAgentEvents()` then `handleQuestion(qe)`); the main `select`
+    also accepts `a.permRequests chan permissionEvent` (`drainAgentEvents()` then `handlePermissionEvent(pe)`;
+    never in `drain`/`flushEvents`), and each main-loop iteration calls `pumpPermissionDialog()` next to
+    `maybeOpenQuestionDialog()`;
     ticker uses `anyRunning()` for the spinner; `footerLine` prepends the badges joined with ` · `:
     `tui.sessions.runningBadge` (`● N running`/`● N в работе`, spinner frame when the active turn is idle)
     and `tui.sessions.waitingBadge` (`? M waiting`/`? M в ожидании`); `/sessions` picker rows use
@@ -440,6 +461,25 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     is a no-op), `TestAskUserOptionsBackground` (background question stores options, no dialog; switch
     opens the dialog; pick answers the channel), `TestAskUserOptionsRussian` (RU i18n), and
     `TestAskUserNoOptionsNoDialog` (no options → no dialog, old flow).
+  - `permission_ui.go` / `permissions_menu.go` — tool permission confirmations and `/settings` →
+    "Permissions": `permissionEvent{sid, req tools.PermissionRequest, answer chan tools.PermissionDecision}`
+    (answer buffered 1, fresh per call); `makeAskPermission(sid)` snapshots `a.permRequests`/`a.quitCh`
+    (nil channel → immediate deny for test literals) and only sends/selects on channels from the request
+    goroutine (no mutable `fsApp` fields → race-free); `handlePermissionEvent` drops stale requests (session not
+    running/unknown) with an immediate non-blocking `deny`, else queues `permQueue` and calls
+    `pumpPermissionDialog` (also called every main-loop iteration); one modal `selectDialog` opens at a time
+    with three items (`once` default, `session`, `deny`) and sanitized `WordWrap` summary in `selectDialog.
+    bodyLines` (new optional field; `nil` = pixel-identical old render, list rows/mouse offset subtract body
+    lines); Esc/Ctrl+C/unknown value = deny; `onPermissionPicked` replies non-blocking, updates `a.status` and
+    pumps the next queued request; `rejectSessionPermissions(sid)` (from `cancelTurn`/`finishSessionTurn`)
+    denies queued events of that session and closes its open dialog without callback;
+    `permissions_menu.go` edits `Runtime.LoadPermissionsPolicy`/`SavePermissionsPolicy` (safe preset, reset,
+    `read_only_shell`, quick tool basic rules, clear remembered grants) and reopens the menu. Tests
+    `permission_ui_test.go`: `TestPermissionDialogEscIsDeny`, `TestPermissionDialogCtrlCIsDeny`,
+    `TestPermissionDialogEnterOnceAndDownEnterSession`, `TestPermissionDialogSummarySanitizedAndVisible`,
+    `TestPermissionQueueTwoSessionsNoCrossTalk`, `TestPermissionStaleRequestDeniedWithoutDialog`,
+    `TestPermissionCancelTurnClosesDialogAndRejectsQueue`, `TestPermissionSettingsMenuSafePresetAndReadOnlyShell`,
+    `TestPermissionClearGrantsMenuItem`.
   - `switcher.go` — fullscreen TUI session switcher (`Alt+S`) and shared switcher ordering/scope:
     `sessionSwitcherScope{all, kind "project"|"folder", projects, roots}`; `switcherNormPath` (Clean,
     lower-case on Windows), `switcherPathWithin` (equal or `filepath.Rel` inside, no `..` prefix),
@@ -1802,7 +1842,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   the hook cannot change `isError`; hook panics are not recovered (tool panics are recovered by
   `Registry.Execute`); hooks: `ToolCallInfo{ID, Name, Arguments, Parsed}`,
   `BeforeToolCallFunc(ctx, call, tctx) (block bool, reason string, terminate bool)` — block turns the result
-  into `Error: Blocked: <reason>` (or `Error: Blocked` when empty; reason redacted, isError=true),
+  into `Error: Blocked: <reason>` (or `Error: Blocked` when empty; reason redacted, isError=true); the
+  permission policy (`internal/agent/permissions.go` `composePermissionHook`, when `AgentSystem.permissions`
+  is non-nil) wraps the external `BeforeToolCall`: `allow` calls the external hook, `deny` blocks without
+  asking, `ask` asks `ToolContext.AskPermission` (nil → safe deny, never hangs; `PermissionOnce`/`PermissionSession`
+  allow and the latter grants `permissions.GrantKey` in the shared `Manager`, `PermissionDeny`/error/unknown/cancel
+  block with `terminate=false`), docs [agent.md](agent.md) "Tool permissions";
   `AfterToolCallFunc(ctx, call, result, isError) (newResult string, terminate bool)`; `terminate` is a
   per-call hint OR-ed from `BeforeToolCall` (even when it does not block) and `AfterToolCall`, and when
   every finalized result in the non-empty batch has terminate=true the run ends right after the batch
@@ -1947,7 +1992,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   used by the TUI context line. All `s.onEvent` calls
   (Run emit, delegate `subagent_start`/`subagent_end`, child runs) go through the shared `eventMu` mutex
   (`emitEvent`), so the caller's `OnEvent` is serialized across runs; `AgentSystemOptions.
-  BeforeToolCall`/`AfterToolCall`/`PrepareRequest`/`FinishTurn` are passed through to `RunAgent` (`ToolExecution`
+  Permissions` (`*permissions.Manager`, from `Runtime.permissionManager()`) composes a permission hook around
+  `BeforeToolCall` in `Run` (`composePermissionHook`; nil manager = old hook unchanged); `RunOptions.
+  AskPermission` is copied into `runCtx.AskPermission` for the root run only (delegate child runs pass nil, so
+  `ask` is denied there); `BeforeToolCall`/`AfterToolCall`/`PrepareRequest`/`FinishTurn` are passed through to `RunAgent` (`ToolExecution`
   normalized from `s.Config` via `config.NormalizeToolExecution`; `SteeringMode`/`FollowUpMode` normalized
   from `s.Config` via `config.NormalizeQueuePollMode` on every run); `Run` passes `MaxRetries: s.Config.LLMRetries`
   and a `RecoverOverflow` callback that rejects an empty session id, runs
@@ -2193,9 +2241,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   import keeps known `projects`/`workspace_names` only).
 - `internal/tools/` — `registry.go` (`Tool` incl. `ExecutionMode` — "parallel" default or "sequential" for
   the whole batch, `ToolContext{RootDir, DataDir, KnowledgeDir, Role,
-  WorkspaceDir, WorkspaceDirs, WorkspaceExplicit, SessionID, SettingsDir, SessionsDir, AskUser}` (`AskUser
-  func(ctx context.Context, question string) (string, error)` — interactive question callback for
-  `ask_user`; nil in non-interactive runs), panic/error → `Error: ...`), `builtin/`: knowledge, ask_user
+  WorkspaceDir, WorkspaceDirs, WorkspaceExplicit, SessionID, SettingsDir, SessionsDir, AskUser, AskPermission}`
+  (`AskUser` — interactive question callback for `ask_user`; `AskPermission func(ctx, PermissionRequest)
+  (PermissionDecision, error)` from `permission.go` with `PermissionRequest{Tool, Role, Summary}` and
+  `PermissionOnce`/`PermissionSession`/`PermissionDeny` — interactive tool confirmation for the `ask` policy;
+  both nil in non-interactive runs/subagents), panic/error → `Error: ...`), `builtin/`: knowledge, ask_user
   (`askuser.go` `AskUserTool`: schema `{"question": string}` required, `ExecutionMode: "sequential"`;
   trims the question, empty/missing/non-string → `ask_user: question is required` (callback not called);
   nil `AskUser` → localized `ask_user: no interactive user is available in this run; ask the question in

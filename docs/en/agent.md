@@ -93,6 +93,26 @@ Default tool matrix:
   `{"question":"Use option B?","options":[{"label":"Yes","description":"apply the change"},{"label":"No"}]}`.
   TUI question flow (select dialog with options, `✎ Custom answer…`, `Ctrl+E`, Esc): see [tui.md](tui.md),
   "Agent questions (`ask_user`)".
+- Tool permissions (`permissions.Manager`, `ToolContext.AskPermission`, `RunOptions.AskPermission`): when
+  `AgentSystemOptions.Permissions` is a non-nil `*permissions.Manager` (set by `app.Runtime.NewAgentSystem` from
+  the shared `Runtime` manager; `nil` = policy disabled, allow all), `AgentSystem.Run` composes the tool hook
+  `internal/agent/permissions.go` `composePermissionHook` around the external `BeforeToolCall`. Policy
+  (`allow`/`ask`/`deny`, rules, `simple_only`, `read_only_shell`, session grants, safe preset) is documented in
+  [config.md](config.md), "Tool permissions (`permissions_policy`)". Per tool call (`preflightToolCall`, before any
+  tool of the batch starts): `deny` blocks with localized reason `agent.permDenied` (no callback), `ask` with no
+  `ToolContext.AskPermission` blocks with `agent.permNoInteractive` (safe deny for line TUI, `ares run`, RPC, web
+  and all subagents — the turn continues, the model sees the paired `role:"tool"` result
+  `Error: Blocked: <reason>`), `ask` with a callback builds `tools.PermissionRequest{Tool, Role, Summary}`
+  (summary: shell command masked/truncated to 600 runes, `path: ...` for file tools, otherwise redacted JSON
+  arguments; `security.MaskURLSecrets`) and maps `PermissionOnce` → allow this call, `PermissionSession` → allow
+  plus in-memory `Manager.GrantSession(sessionID, permissions.GrantKey(tool, args))`, `PermissionDeny`/error/
+  unknown/cancel → block (`agent.permDeniedByUser` / `agent.permInterrupted`, `terminate=false`). `allow` (or an
+  approved `ask`) still calls the external `BeforeToolCall` when present — its block is never lost. The callback
+  is set only by the primary fullscreen TUI turn (`RunOptions.AskPermission`; `runCtx.AskPermission =
+  opts.AskPermission`); `delegate` child runs never pass it. `TestPermission*` in
+  `internal/agent/permission_hook_test.go` cover deny pairing, once/session grants, live deny over a grant,
+  no-callback denial, delegate isolation, SafePreset chain blocking, secret masking in Summary and empty-policy
+  allow-all.
 - `self_trial`: available to `orchestrator_smart`, `orchestrator`, `build`, `worker`, `worker-very-smart`; not
   available to `plan`, `reviewer`.
 - `self_config({action, config?, settings?})`: self-configuration on user request, `ExecutionMode:

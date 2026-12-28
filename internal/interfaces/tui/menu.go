@@ -464,6 +464,7 @@ func (a *fsApp) openSettingsMenu() {
 		{Label: a.tr("tui.settings.item.queue"), Desc: queueText, Value: "queue"},
 		{Label: a.tr("tui.settings.item.statusContext"), Desc: contextText, Value: "statuscontext"},
 		{Label: a.tr("tui.settings.item.logout"), Desc: a.tr("tui.settings.item.logoutDesc"), Value: "logout"},
+		{Label: a.tr("tui.settings.item.permissions"), Desc: a.permissionsSummaryDesc(), Value: "permissions"},
 	}
 	a.openSelect(a.tr("tui.dlg.settings.title"), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" {
@@ -480,6 +481,8 @@ func (a *fsApp) settingsPick(value string) {
 		a.startLogin("", back)
 	case "providers":
 		a.openProvidersList(back)
+	case "permissions":
+		a.openPermissionsMenu(back)
 	case "model":
 		a.openModelPicker(back)
 	case "thinking":

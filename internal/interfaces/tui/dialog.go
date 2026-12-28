@@ -184,6 +184,9 @@ type selectDialog struct {
 	onCtrlF    func(*selectDialog) // кастомный обработчик Ctrl+F (напр. switcher)
 	onCtrlE    func(*selectDialog) // кастомный обработчик Ctrl+E (напр. дополнить ответ ask_user)
 	mouseRes   *DialogResult       // результат, выставленный мышью (двойной клик)
+	// bodyLines — заранее очищенные/перенесённые строки под заголовком над списком
+	// (например, сводка вызова в диалоге разрешения); nil — рендер без изменений.
+	bodyLines []string
 }
 
 // takeMouseResult отдаёт результат, выставленный мышью (см. mouseResultDialog).
@@ -205,10 +208,10 @@ func (d *selectDialog) HandleMouse(k term.Key, relCol, relRow, w, h int) bool {
 		d.move(1)
 		return true
 	case term.MouseLeft:
-		if len(d.matched) == 0 || relRow < 2 {
+		if len(d.matched) == 0 || relRow < 2+len(d.bodyLines) {
 			return false
 		}
-		idx := relRow - 2
+		idx := relRow - 2 - len(d.bodyLines)
 		if idx >= d.listRows() || d.offset+idx >= len(d.matched) {
 			return false
 		}
@@ -341,6 +344,7 @@ func (d *selectDialog) listRows() int {
 	if d.maxRows > 0 {
 		avail = d.maxRows - 3
 	}
+	avail -= len(d.bodyLines)
 	if avail < 1 {
 		avail = 1
 	}
@@ -514,6 +518,9 @@ func (d *selectDialog) Render(width int) []string {
 	out := make([]string, 0, rows+3)
 	out = append(out, dialogBorder("╭", "╮", d.title, width, d.th))
 	out = append(out, dialogRow(d.filterCell(cw), d.th))
+	for _, line := range d.bodyLines {
+		out = append(out, dialogRow(d.th.Style(fitCell(line, cw), RoleText), d.th))
+	}
 	if len(d.matched) == 0 {
 		out = append(out, dialogRow(d.th.Style(fitCell(d.emptyText, cw), RoleDim), d.th))
 	} else {

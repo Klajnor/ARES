@@ -97,6 +97,14 @@
   `https://opencode.ai/inference/go/openai/v1`, модель по
   умолчанию `kimi-k3`, статичный снимок Go-моделей); АРЭС шлёт `User-Agent: ares/<версия>` и стабильный
   `x-opencode-session: ses_<сессия>`.
+- **Политика разрешений инструментов**: `/settings` → «Разрешения» — правила `allow`/`ask`/`deny` по
+  инструменту/роли/`match` (`command` для `shell_exec`, `path` для файловых тулов; wildcard `*`/`?`,
+  побеждает последнее подошедшее правило), `simple_only` для `shell_exec` против обхода `go test*; ...`,
+  безопасный пресет (`self_reset` запрещён, простые go/git проверки разрешены, остальной shell спрашивает),
+  `read_only_shell` для `reviewer`/`plan`/`explore`, разрешение «на эту сессию» в памяти (не перекрывает
+  `deny`, не пишется в БД); пустая политика = всё как раньше. В полноэкранном TUI `ask` открывает диалог из
+  трёх действий (Esc/Ctrl+C = запрет, сводка без секретов); в line/headless/RPC/web и у субагентов `ask`
+  отклоняется сразу без зависаний. Число встроенных слэш-команд — 14.
 - **TUI**: полноэкранный (pi-style) и построчный режимы, 14 встроенных команд — `/help` (команды и
   клавиши), `/sessions` (список/поиск/переключение/`new`/`import`, переименование и удаление),
   `/session` (сведения и управление: `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`,
@@ -106,7 +114,8 @@
   `/agent` (выбор агента сессии и правка модели/размышлений агентов в `agents.json`; в полноэкранном
   режиме также `Shift+Tab`), `/evolution` (сессия эволюции АРЭС: в release — новая, в пробной сборке —
   записанная сессия эволюции), `/settings` (подключение провайдера, «Провайдеры» — статусы/ключи/скрытие
-  моделей/проверка подключения/импорт из OpenCode, «API-ключи», менеджеры реестров «Проекты»/«Воркспейсы»,
+  моделей/проверка подключения/импорт из OpenCode, «API-ключи», «Разрешения» — политика allow/ask/deny с
+  безопасным пресетом, менеджеры реестров «Проекты»/«Воркспейсы»,
   выход), `/quit`; старые команды (`/new`, `/import`, `/login`,
   `/logout`, `/copy` и др.) дают подсказку с новой формой; `@file`-подсказки, `!<команда>`, двойной Esc,
   Ctrl+G, шаблоны промптов, skills. Полноэкранный TUI поддерживает параллельные сессии: фоновые ходы
@@ -338,6 +347,14 @@ English).
   `https://opencode.ai/inference/go/openai/v1`, default
   model `kimi-k3`, static Go model snapshot); ARES sends `User-Agent: ares/<version>` and a stable
   `x-opencode-session: ses_<session>`.
+- **Tool permission policy**: `/settings` → "Permissions" — `allow`/`ask`/`deny` rules by tool/role/`match`
+  (`command` for `shell_exec`, `path` for file tools; `*`/`?` wildcards, last matching rule wins), `simple_only`
+  for `shell_exec` against `go test*; ...` bypasses, a safe preset (`self_reset` denied, simple go/git checks
+  allowed, other shell asks), `read_only_shell` for `reviewer`/`plan`/`explore`, in-memory "allow on this
+  session" grants (never override `deny`, never written to the DB); an empty policy behaves exactly as before.
+  In the fullscreen TUI `ask` opens a three-choice dialog (Esc/Ctrl+C = deny, summary without secrets); in
+  line/headless/RPC/web and all subagents `ask` is declined immediately without hanging. Built-in slash
+  commands stay at 14.
 - **TUI**: fullscreen (pi-style) and line modes, 14 built-in commands — `/help` (commands and keys),
   `/sessions` (list/search/switch/`new`/`import`, rename and delete), `/session` (details and management:
   `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`, `export`, `copy`), `/detail` (full
@@ -347,7 +364,8 @@ English).
   `/knowledge`, `/model`, `/thinking`, `/agent` (session agent picker and per-agent model/effort editing in
   `agents.json`; also `Shift+Tab` in fullscreen), `/evolution` (ARES evolution session: new in release,
   recorded evolution session in a trial build), `/settings` (provider connect, "Providers" - statuses/keys/
-  model visibility/connection probe/OpenCode import, "API keys", "Projects"/"Workspaces" registry managers,
+  model visibility/connection probe/OpenCode import, "API keys", "Permissions" - allow/ask/deny policy with a
+  safe preset, "Projects"/"Workspaces" registry managers,
   logout), `/quit`; old commands (`/new`, `/import`, `/login`,
   `/logout`, `/copy` etc.) print a hint with
   the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills. The

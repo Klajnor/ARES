@@ -20,6 +20,7 @@ import (
 	"ares/internal/i18n"
 	"ares/internal/llm"
 	"ares/internal/mcp"
+	"ares/internal/permissions"
 	"ares/internal/providers"
 	"ares/internal/roles"
 	"ares/internal/security"
@@ -456,6 +457,12 @@ type Runtime struct {
 	hiddenLoaded bool
 	hiddenModels map[string]bool
 
+	// Политика разрешений инструментов (settings "permissions_policy"): общий Manager
+	// для всех AgentSystem рантайма; гранты сессий живут только в памяти.
+	permMu     sync.Mutex
+	permLoaded bool
+	permMgr    *permissions.Manager
+
 	// settingsMu защищает поля настроек, которые меняют PersistSettings/RefreshProviderKeys/
 	// self_config apply (Env, Config, Roles, Primary). Захватывается только на короткие
 	// in-memory чтения/копии/присваивания; внутри лока нельзя вызывать методы Runtime,
@@ -645,6 +652,9 @@ func New(opts Options) (*Runtime, error) {
 		httpClient:           opts.HTTPClient,
 		extraPrompts:         integrations.Prompts(),
 	}
+	// Загружаем политику разрешений сразу (битый JSON/ошибка чтения → пустая политика,
+	// не ломаем старт; LoadPermissionsPolicy вернёт ошибку вызывающему).
+	rt.permissionManager()
 	ok = true
 	return rt, nil
 }
@@ -1130,6 +1140,8 @@ func (r *Runtime) NewAgentSystem(onEvent func(agent.AgentEvent)) (*agent.AgentSy
 		ResolveAPIKey: r.ResolveRoleAPIKey,
 		// Ключ fallback-кандидата: тот же endpoint — ключ роли, другой — бакет кандидата.
 		ResolveFallbackKey: r.ResolveFallbackKey,
+		// Общий на Runtime менеджер политики разрешений инструментов.
+		Permissions: r.permissionManager(),
 	})
 }
 

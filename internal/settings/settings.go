@@ -8,9 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
+
+// openDDLmu сериализует инициализацию схемы в Open внутри процесса: одновременное
+// открытие нового ares.db из нескольких горутин иначе ловит SQLITE_BUSY на переходе
+// в WAL / CREATE TABLE. Межпроцессные гонки дополнительно закрывает retry в execInitDDL.
+var openDDLmu sync.Mutex
 
 // DB — открытая SQLite-база настроек (таблица settings, key→value).
 type DB struct {
@@ -39,6 +46,8 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("settings: создать файл %s: %w", path, err)
 	}
 
+	openDDLmu.Lock()
+	defer openDDLmu.Unlock()
 	// modernc splits the DSN at '?' and passes a non-"file:" name to SQLite literally
 	// (no percent-decoding), so '%' and '#' stay as-is; '?' is rejected above.
 	db, err := sql.Open("sqlite", filepath.ToSlash(path)+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
@@ -46,11 +55,20 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("settings: открыть базу: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+	if err := execInitDDL(db); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("settings: создать таблицу settings: %w", err)
+		return nil, err
 	}
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS provider_keys (
+	return &DB{db: db, path: path}, nil
+}
+
+// execInitDDL выполняет идемпотентные CREATE TABLE IF NOT EXISTS с повтором на
+// межпроцессную гонку SQLITE_BUSY/"database is locked" (до 8 попыток, паузы
+// 25/50/…/175 мс, без паузы при успехе); прочие ошибки возвращаются сразу.
+// Тексты обёрток сохранены прежними.
+func execInitDDL(db *sql.DB) error {
+	const settingsDDL = `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`
+	const keysDDL = `CREATE TABLE IF NOT EXISTS provider_keys (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		provider TEXT NOT NULL,
 		name TEXT NOT NULL,
@@ -60,11 +78,34 @@ func Open(path string) (*DB, error) {
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL,
 		UNIQUE(provider, name)
-	)`); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("settings: создать таблицу provider_keys: %w", err)
+	)`
+	const maxAttempts = 8
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if _, err := db.Exec(settingsDDL); err != nil {
+			if isSQLiteBusy(err) && attempt < maxAttempts-1 {
+				time.Sleep(time.Duration(attempt+1) * 25 * time.Millisecond)
+				continue
+			}
+			return fmt.Errorf("settings: создать таблицу settings: %w", err)
+		}
+		if _, err := db.Exec(keysDDL); err != nil {
+			if isSQLiteBusy(err) && attempt < maxAttempts-1 {
+				time.Sleep(time.Duration(attempt+1) * 25 * time.Millisecond)
+				continue
+			}
+			return fmt.Errorf("settings: создать таблицу provider_keys: %w", err)
+		}
+		return nil
 	}
-	return &DB{db: db, path: path}, nil
+	return nil
+}
+
+func isSQLiteBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "sqlite_busy") || strings.Contains(msg, "database is locked")
 }
 
 // Close закрывает базу.
