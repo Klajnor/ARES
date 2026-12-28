@@ -91,14 +91,17 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
 - **Startup update offer**: both TUI modes check for a newer ARES release from GitHub on startup (disabled
   with `ARES_UPDATE_CHECK=0`/`false`/`off`/`no`; skipped for dev/unparseable versions, no known repository,
   no newer matching platform asset, or a fresh skip); details and limits in [evolution.md](evolution.md),
-  "Self-update from GitHub releases". Fullscreen: a confirm dialog "Update available" before the first draw
-  (safe default No): Yes downloads/verifies/replaces the binary asynchronously with the status "downloading
-  update:" and locked input (Esc/Ctrl+C cancels; 5 min timeout), then "ARES updated to <latest>. Restart
-  ARES."; No/decline remembers the tag as skipped and shows "update skipped". Line mode: with an interactive
-  terminal a `y/N` prompt (`y`/`yes`/`д`/`да`); decline → "update skipped", accept → synchronous install
-  and result text; with a non-terminal stdin (pipes) only a one-line notice "ARES <latest> is available
-  (current <current>) - run 'ares update'" is printed, without consuming input. The new version runs after
-  ARES is restarted.
+  "Self-update from GitHub releases". Fullscreen: the check runs in the background (10 s timeout) after the
+  first frame — the TUI opens and accepts input immediately; when a newer release is found a confirm dialog
+  "Update available" appears (safe default No) as soon as no other dialog is open and no turn/update is
+  running (otherwise it waits and is shown after the dialog closes / turn finishes): Yes
+  downloads/verifies/replaces the binary asynchronously with the status "downloading update:" and locked
+  input (Esc/Ctrl+C cancels; 5 min timeout), then "ARES updated to <latest>. Restart ARES."; No/decline
+  remembers the tag as skipped and shows "update skipped". Line mode: a synchronous check (5 s timeout);
+  with an interactive terminal a `y/N` prompt (`y`/`yes`/`д`/`да`); decline → "update skipped", accept →
+  synchronous install and result text; with a non-terminal stdin (pipes) only a one-line notice
+  "ARES <latest> is available (current <current>) - run 'ares update'" is printed, without consuming
+  input. The new version runs after ARES is restarted.
 
 ### Fullscreen TUI (pi-style)
 Enabled automatically on a real terminal (alt-screen, raw mode, hidden cursor, bracketed paste); pipes, files
@@ -107,6 +110,12 @@ and tests keep the line-based mode.
   fullscreen one (unknown values are treated as `auto`); `--theme dark|light|mono` or `ARES_THEME` (`dark` by
   default), a non-empty `NO_COLOR` forces `mono`; truecolor when `COLORTERM` contains `truecolor`/`24bit`,
   otherwise the 256-color palette.
+- **Startup banner and hint**: on startup the transcript begins with a non-persistent ASCII logo block
+  (`ARES`, 32×6 block letters, accent color, tagline + version; on terminals narrower than 32 columns a
+  compact `ARES` line is shown) — it lives only in the UI transcript and is never written to Storage. The
+  footer status shows the localized hint `Press F1 or Alt+7 for key help · /help — commands` (not
+  overwritten if a status is already set); line mode prints the same logo, tagline and a `/help` hint line
+  after the welcome banner.
 - **Screen**: header (`ARES v0.0.0.23 · provider/model · workspace · session`; the model/provider are the
   effective model of the current session's selected agent — including a session-level `/model` override;
   the provider is the role's `ProviderID` when set, else the preset id
@@ -327,8 +336,16 @@ and tests keep the line-based mode.
   before (case-insensitive fuzzy over label/description); Backspace/Ctrl+U edit/clear the filter; Enter
   selects; Esc still closes the dialog (even with a non-empty filter; Ctrl+U clears the filter). The
   session switcher overrides `Ctrl+F` for its scope toggle. Dialog hints are drawn in the bottom border
-  and clipped to the dialog width (narrow terminals may cut the hint tail). The `/help` dialog keys line
-  also lists `Ctrl+F — search/filter in dialogs` (RU «Ctrl+F — поиск/фильтр в диалогах»).
+  and clipped to the dialog width (narrow terminals may cut the hint tail). The `/help` dialog keys
+  section also lists `Ctrl+F — search/filter in dialogs` (RU «Ctrl+F — поиск/фильтр в диалогах»).
+- **Context help (`F1` / `Alt+7`, fullscreen)**: `F1` (`ESC O P`, `ESC [ 11~`, kitty `CSI 57364 u`,
+  modifyOtherKeys `CSI 27;1;57364~`) or `Alt+7` opens a key-help info dialog at any moment and in any
+  window: main screen (idle or during a turn, with an extra line about cancelling the turn), any dialog
+  (select/confirm/input/info/tree and others) and the `Ctrl+F` transcript search line. The first line
+  names the current context (`Now: ...`), followed by one hotkey per line. Opening it over a dialog keeps
+  that dialog; closing the help (`Esc`/`Enter` or `F1`/`Alt+7` again) restores the exact same dialog with
+  its filter, input text and selection intact (for search mode the query stays). `Ctrl+D` in the help
+  quits as in any dialog. Hotkeys never use `?` — only `F1`/`Alt+7`.
 - **`@file` references with autocomplete**: typing `@` at the start of a word (anywhere in the text, including
   multiline input) opens a popup with files from the workspaces: the explicit runtime workspace
   (`--workspace`/`ARES_WORKSPACE`) first, then the session's effective workspaces (deduplicated; with no
@@ -1036,12 +1053,12 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   works while a turn runs or an `ask_user` answer is pending, taking a fresh snapshot of the session and
   its subagent sessions from the usage file; line mode prints the same text.
 - **`/help`**: in fullscreen mode an info dialog with the command list (14 built-ins and prompt templates,
-  the `tui.help` block) and the keys section (`tui.help.keys`, the old `/hotkeys`, including `Shift+Tab`
-  for the agent dialog, `Alt+S` for the session switcher, `Alt+D` for the session details and `Ctrl+F — search/filter in dialogs`):
-  dialog and input-field
-  keys, the `!<command>` shell mode (`\!` sends literal text), double Esc (open the session tree dialog)
-  and Ctrl+G (external editor `$VISUAL`/`$EDITOR`); in line mode the command list, templates and the keys
-  text are printed.
+  the `tui.help` block) and the multiline keys section (`tui.help.keys`, the old `/hotkeys`, one hotkey
+  per line: main-screen keys including `Shift+Tab` for the agent dialog, `Alt+S` for the session
+  switcher, `Alt+D` for the session details and `Ctrl+F — search/filter in dialogs`, plus select/confirm/
+  input/info dialog keys, the `!<command>` shell mode (`\!` sends literal text), double Esc (open the
+  session tree dialog), Ctrl+G (external editor `$VISUAL`/`$EDITOR`) and `F1 / Alt+7 — context help`);
+  in line mode the command list, templates and the keys text are printed.
 - **Moved commands** (typing one prints `/%s was moved: use %s` — `/name was moved: use /session name
   <title>`, etc.; both TUI modes; the 16 old names are also reserved, so a prompt template with such a
   name is ignored):
