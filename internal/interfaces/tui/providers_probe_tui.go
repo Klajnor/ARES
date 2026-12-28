@@ -27,6 +27,7 @@ func (a *fsApp) cancelProviderProbe() {
 	a.providerProbeCancel = nil
 	a.providerProbeCh = nil
 	a.providerProbeSeq++
+	a.connectProbe = nil
 }
 
 // openProviderProbeModelPicker предлагает выбрать модель провайдера и запустить пробу.
@@ -138,6 +139,11 @@ func (a *fsApp) pollProviderProbe() {
 		if a.providerProbeCancel != nil {
 			a.providerProbeCancel()
 			a.providerProbeCancel = nil
+		}
+		if cs := a.connectProbe; cs != nil {
+			a.connectProbe = nil
+			a.finishConnectProbe(*cs, out)
+			return
 		}
 		a.finishProviderProbe(out)
 	default:

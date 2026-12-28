@@ -2,13 +2,16 @@ package tui
 
 import (
 	"bytes"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"ares/internal/agent"
 	"ares/internal/config"
+	"ares/internal/i18n"
 	"ares/internal/providers"
 	"ares/internal/settings"
 	"ares/internal/term"
@@ -166,51 +169,84 @@ func TestOpenCodeGoKeyEnvNotPersistedToDB(t *testing.T) {
 		t.Errorf("rt.Config.APIKey = %q, want oc_sk_x", a.rt.Config.APIKey)
 	}
 
-	// /login opencode-go с пустым вводом ключа не копирует env-ключ в БД.
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	pickValue(t, a, "opencode-go")
-	in := openInputDialog(t, a)
-	if !in.masked {
-		t.Error("ввод API-ключа должен быть маскирован")
+	// Connect opencode-go с пустым вводом ключа не копирует env-ключ в БД (локальный
+	// endpoint вместо реального opencode.ai — тесты офлайн).
+	t.Setenv("OPENCODE_API_KEY", "oc_sk_x")
+	root2, _, ws2, env2 := setupTUIEnv(t, "en")
+	env2["OPENCODE_API_KEY"] = "oc_sk_x"
+	for _, k := range menuEnvKeys {
+		t.Setenv(k, env2[k])
 	}
-	a.handleKey(kKind(term.KeyEnter)) // пусто → без записи ключа
-	a.handleKey(kKind(term.KeyEnter)) // base URL пресета
-	pickValue(t, a, "kimi-k3")
-	if title := openSelectDialog(t, a).Title(); title != "Settings" {
-		t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+	t.Setenv("OPENCODE_API_KEY", "oc_sk_x")
+	b := newTestFSApp(t, root2, ws2, env2, &fakeLLM{reply: "pong"})
+	dir2 := env2["ARES_HOME"]
+	srv, rec := newUIChatServer(t, func(r *http.Request) (int, string) {
+		if r.Header.Get("Authorization") == "Bearer oc_sk_x" {
+			return 0, ""
+		}
+		return http.StatusUnauthorized, `{"error":{"message":"bad key"}}`
+	})
+	writeTUImodelsJSON(t, dir2, `{"providers": {"opencode-go": {"baseUrl": `+jsonQuoteTUI(srv.URL+"/inference/go/openai/v1")+`}}}`)
+	in := uiStartConnect(t, b, "opencode-go")
+	if !strings.Contains(in.prompt, "oc_sk_...") || !strings.Contains(in.prompt, "Personal API key") {
+		t.Errorf("opencode-go key prompt missing personal-key hint: %q", in.prompt)
 	}
-	a.handleKey(kKind(term.KeyEsc))
-	if a.dlg != nil {
-		t.Fatalf("диалог не закрыт: %T", a.dlg)
+	b.handleKey(kKind(term.KeyEnter)) // пусто → текущий env-ключ, без записи в БД
+	base := openInputDialog(t, b)
+	if base.Value() != srv.URL+"/inference/go/openai/v1" {
+		t.Fatalf("base initial = %q", base.Value())
 	}
-	if v, ok := dbValue(t, dir, "AI_API_KEY"); ok {
-		t.Errorf("AI_API_KEY persisted to DB after /login: %q", v)
+	b.handleKey(kKind(term.KeyEnter))
+	pickValue(t, b, "m:kimi-k3")
+	waitUIProbe(t, b, 5*time.Second)
+	if title := openSelectDialog(t, b).Title(); title != "Providers" {
+		t.Fatalf("после connect ожидалось подменю Providers, получено %q", title)
 	}
-	if _, ok := dbValue(t, dir, "ARES_API_KEY"); ok {
+	b.handleKey(kKind(term.KeyEsc))
+	b.handleKey(kKind(term.KeyEsc))
+	if b.dlg != nil {
+		t.Fatalf("диалог не закрыт: %T", b.dlg)
+	}
+	if v, ok := dbValue(t, dir2, "AI_API_KEY"); ok {
+		t.Errorf("AI_API_KEY persisted to DB after Connect: %q", v)
+	}
+	if _, ok := dbValue(t, dir2, "ARES_API_KEY"); ok {
 		t.Error("ARES_API_KEY must not be written")
 	}
-	if a.rt.Config.APIKey != "oc_sk_x" {
-		t.Errorf("rt.Config.APIKey after /login = %q, want oc_sk_x", a.rt.Config.APIKey)
+	if keys, _ := b.rt.ProviderKeySummaries("opencode-go"); len(keys) != 0 {
+		t.Errorf("env key copied into provider_keys: %d keys", len(keys))
+	}
+	if b.rt.Config.APIKey != "oc_sk_x" {
+		t.Errorf("rt.Config.APIKey after Connect = %q, want oc_sk_x", b.rt.Config.APIKey)
+	}
+	hits, sessions, auths := rec.snapshot()
+	if hits == 0 || auths[0] != "Bearer oc_sk_x" || !strings.HasPrefix(sessions[0], "ses_") {
+		t.Errorf("probe requests = hits %d, authOK=%v, sessions=%v", hits, len(auths) > 0 && auths[0] == "Bearer oc_sk_x", sessions)
 	}
 }
 
-// TestLoginCustomProviderAPIKey: /login с провайдером из models.json —
-// пустой ввод ключа берёт provider.APIKey, «-» очищает оба алиаса,
-// непустой ввод перекрывает ключ провайдера.
-func TestLoginCustomProviderAPIKey(t *testing.T) {
+// TestConnectCustomProviderAPIKey: Connect с провайдером из models.json —
+// пустой ввод ключа берёт provider.APIKey и проверяет его до сохранения,
+// Disconnect удаляет сохранённые ключи, непустой ввод перекрывает ключ провайдера.
+func TestConnectCustomProviderAPIKey(t *testing.T) {
 	t.Run("picker and empty key uses provider key", func(t *testing.T) {
 		a, env := newMenuApp(t)
 		t.Setenv("MY_KEY", "sk-my-key")
 		dir := env["ARES_HOME"]
-		writeTUImodelsJSON(t, dir, myProxyModelsJSON)
+		srv, rec := newUIChatServer(t, func(r *http.Request) (int, string) {
+			if r.Header.Get("Authorization") == "Bearer sk-my-key" {
+				return 0, ""
+			}
+			return http.StatusUnauthorized, `{"error":{"message":"bad key"}}`
+		})
+		writeTUImodelsJSON(t, dir, `{"providers": {
+			"myproxy": {"name": "My Proxy", "baseUrl": `+jsonQuoteTUI(srv.URL)+`, "apiKey": "$MY_KEY", "defaultModel": "m1", "models": [{"id": "m1"}]}
+		}}`)
 
-		a.runCommand(Command{Name: "settings"})
-		pickValue(t, a, "login")
-		d := openSelectDialog(t, a)
+		d := uiOpenConnect(t, a)
 		found := false
 		for _, it := range d.items {
-			if it.Value == "myproxy" {
+			if it.Value == "cp:myproxy" {
 				found = true
 				if it.Label != "My Proxy" {
 					t.Errorf("label = %q", it.Label)
@@ -218,30 +254,32 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("в списке /login нет myproxy: %+v", matchedValues(d))
+			t.Fatalf("в Connect нет myproxy: %+v", matchedValues(d))
 		}
-		pickValue(t, a, "myproxy")
+		pickValue(t, a, "cp:myproxy")
 		in := openInputDialog(t, a)
 		if !in.masked {
 			t.Error("ввод API-ключа должен быть маскирован")
 		}
-		a.handleKey(kKind(term.KeyEnter)) // пусто → ключ провайдера
+		a.handleKey(kKind(term.KeyEnter)) // пусто → ключ провайдера (models.json apiKey)
 		base := openInputDialog(t, a)
-		if base.Value() != "http://127.0.0.1:9999/v1" {
+		if base.Value() != srv.URL {
 			t.Fatalf("base initial = %q", base.Value())
 		}
 		a.handleKey(kKind(term.KeyEnter))
-		pickValue(t, a, "m1")
-		if title := openSelectDialog(t, a).Title(); title != "Settings" {
-			t.Fatalf("после login ожидалось меню настроек, получено %q", title)
+		pickValue(t, a, "m:m1")
+		waitUIProbe(t, a, 5*time.Second)
+		if title := openSelectDialog(t, a).Title(); title != "Providers" {
+			t.Fatalf("после connect ожидалось подменю Providers, получено %q", title)
 		}
+		a.handleKey(kKind(term.KeyEsc))
 		a.handleKey(kKind(term.KeyEsc))
 		if a.dlg != nil {
 			t.Fatalf("диалог не закрыт: %T", a.dlg)
 		}
 		for k, w := range map[string]string{
 			"ARES_PROVIDER": "openai",
-			"ARES_BASE_URL": "http://127.0.0.1:9999/v1",
+			"ARES_BASE_URL": srv.URL,
 			"ARES_MODEL":    "m1",
 		} {
 			if v, ok := dbValue(t, dir, k); !ok || v != w {
@@ -253,53 +291,42 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 				t.Errorf("%s не должен писаться в settings", k)
 			}
 		}
-		db, err := settings.Open(config.SettingsDBPath(dir))
-		if err != nil {
-			t.Fatal(err)
-		}
-		secret, keyName, hasKey, err := db.ActiveProviderKey("myproxy")
-		_ = db.Close()
+		secret, keyName, hasKey, err := func() (string, string, bool, error) {
+			db, err := settings.Open(config.SettingsDBPath(dir))
+			if err != nil {
+				return "", "", false, err
+			}
+			defer func() { _ = db.Close() }()
+			return db.ActiveProviderKey("myproxy")
+		}()
 		if err != nil || !hasKey || keyName != "default" || secret != "sk-my-key" {
 			t.Errorf("ActiveProviderKey(myproxy) = %q/%q/%v/%v", secret, keyName, hasKey, err)
 		}
+		hits, sessions, auths := rec.snapshot()
+		if hits != 1 || auths[0] != "Bearer sk-my-key" || !strings.HasPrefix(sessions[0], "ses_") {
+			t.Errorf("probe requests = hits %d authOK=%v sessions=%v", hits, len(auths) > 0 && auths[0] == "Bearer sk-my-key", sessions)
+		}
 	})
 
-	t.Run("dash clears both aliases", func(t *testing.T) {
+	t.Run("disconnect removes stored key", func(t *testing.T) {
 		a, env := newMenuApp(t)
-		t.Setenv("MY_KEY", "sk-my-key")
 		dir := env["ARES_HOME"]
-		writeTUImodelsJSON(t, dir, myProxyModelsJSON)
-		db, err := settings.Open(config.SettingsDBPath(dir))
-		if err != nil {
+		writeTUImodelsJSON(t, dir, `{"providers": {
+			"myproxy": {"name": "My Proxy", "baseUrl": "http://127.0.0.1:9999/v1", "defaultModel": "m1", "models": [{"id": "m1"}]}
+		}}`)
+		if _, err := a.rt.SaveProviderKey("myproxy", "default", "sk-stored-old"); err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Set("AI_API_KEY", "old"); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Set("ARES_API_KEY", "alias"); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("AI_API_KEY", "old")
-		t.Setenv("ARES_API_KEY", "alias")
-		if _, err := db.AddProviderKey("myproxy", "default", "sk-stored-old"); err != nil {
-			t.Fatal(err)
-		}
-		_ = db.Close()
-
 		a.runCommand(Command{Name: "settings"})
-		pickValue(t, a, "login")
-		pickValue(t, a, "myproxy")
-		in := openInputDialog(t, a)
-		typeKeys(in, "-")
-		a.handleKey(kKind(term.KeyEnter))
-		a.handleKey(kKind(term.KeyEnter)) // base URL пресета
-		pickValue(t, a, "m1")
-		for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
-			if _, ok := dbValue(t, dir, k); ok {
-				t.Errorf("%s должен быть удалён", k)
-			}
+		pickValue(t, a, "providers")
+		pickValue(t, a, "list")
+		pickValue(t, a, "lp:myproxy")
+		pickValue(t, a, "logout")
+		if _, ok := a.dlg.(*confirmDialog); !ok {
+			t.Fatalf("expected confirm dialog, got %T", a.dlg)
 		}
-		db, err = settings.Open(config.SettingsDBPath(dir))
+		a.handleKey(kRune('y'))
+		db, err := settings.Open(config.SettingsDBPath(dir))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -308,8 +335,9 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 		if err != nil || hasKey {
 			t.Errorf("ActiveProviderKey(myproxy) = %v, %v; want none", hasKey, err)
 		}
-		if a.rt.Config.APIKey != "" {
-			t.Errorf("rt.Config.APIKey = %q", a.rt.Config.APIKey)
+		a.handleKey(kKind(term.KeyEsc))
+		if a.status != i18n.T("en", "tui.providers.noneConnected") {
+			t.Errorf("empty list status = %q", a.status)
 		}
 	})
 
@@ -317,29 +345,40 @@ func TestLoginCustomProviderAPIKey(t *testing.T) {
 		a, env := newMenuApp(t)
 		t.Setenv("MY_KEY", "sk-my-key")
 		dir := env["ARES_HOME"]
-		writeTUImodelsJSON(t, dir, myProxyModelsJSON)
-
-		a.runCommand(Command{Name: "settings"})
-		pickValue(t, a, "login")
-		pickValue(t, a, "myproxy")
-		in := openInputDialog(t, a)
+		srv, rec := newUIChatServer(t, func(r *http.Request) (int, string) {
+			if r.Header.Get("Authorization") == "Bearer sk-user" {
+				return 0, ""
+			}
+			return http.StatusUnauthorized, `{"error":{"message":"bad key"}}`
+		})
+		writeTUImodelsJSON(t, dir, `{"providers": {
+			"myproxy": {"name": "My Proxy", "baseUrl": `+jsonQuoteTUI(srv.URL)+`, "apiKey": "$MY_KEY", "defaultModel": "m1", "models": [{"id": "m1"}]}
+		}}`)
+		in := uiStartConnect(t, a, "myproxy")
 		typeKeys(in, "sk-user")
 		a.handleKey(kKind(term.KeyEnter))
-		a.handleKey(kKind(term.KeyEnter)) // base URL пресета
-		pickValue(t, a, "m1")
+		uiAcceptInput(t, a) // base URL из models.json
+		pickValue(t, a, "m:m1")
+		waitUIProbe(t, a, 5*time.Second)
 		for _, k := range []string{"AI_API_KEY", "ARES_API_KEY"} {
 			if _, ok := dbValue(t, dir, k); ok {
 				t.Errorf("%s не должен писаться в settings", k)
 			}
 		}
-		db, err := settings.Open(config.SettingsDBPath(dir))
-		if err != nil {
-			t.Fatal(err)
-		}
-		secret, keyName, hasKey, err := db.ActiveProviderKey("myproxy")
-		_ = db.Close()
+		secret, keyName, hasKey, err := func() (string, string, bool, error) {
+			db, err := settings.Open(config.SettingsDBPath(dir))
+			if err != nil {
+				return "", "", false, err
+			}
+			defer func() { _ = db.Close() }()
+			return db.ActiveProviderKey("myproxy")
+		}()
 		if err != nil || !hasKey || keyName != "default" || secret != "sk-user" {
 			t.Errorf("ActiveProviderKey(myproxy) = %q/%q/%v/%v", secret, keyName, hasKey, err)
+		}
+		hits, _, auths := rec.snapshot()
+		if hits != 1 || auths[0] != "Bearer sk-user" {
+			t.Errorf("probe must use candidate key: hits=%d authOK=%v", hits, len(auths) > 0 && auths[0] == "Bearer sk-user")
 		}
 	})
 }
@@ -490,46 +529,58 @@ func TestModelPickerSkipsCustomAndEmptyBaseURLProviders(t *testing.T) {
 	}
 }
 
-// TestLoginNoKeyProviderStillAppliesAPIKey: провайдер с needsKey:false не
-// спрашивает ключ, но его непустой apiKey из models.json применяется в конце.
-func TestLoginNoKeyProviderStillAppliesAPIKey(t *testing.T) {
+// TestConnectNoKeyProviderStillAppliesAPIKey: провайдер с needsKey:false проходит
+// Connect с пустым ключом, но его непустой apiKey из models.json применяется при сохранении.
+func TestConnectNoKeyProviderStillAppliesAPIKey(t *testing.T) {
 	a, env := newMenuApp(t)
 	t.Setenv("MY_KEY", "sk-nokey")
 	dir := env["ARES_HOME"]
+	srv, rec := newUIChatServer(t, func(r *http.Request) (int, string) {
+		if r.Header.Get("Authorization") == "Bearer sk-nokey" {
+			return 0, ""
+		}
+		return http.StatusUnauthorized, `{"error":{"message":"bad key"}}`
+	})
 	writeTUImodelsJSON(t, dir, `{"providers": {"nokey": {
 		"name": "No Key",
-		"baseUrl": "http://127.0.0.1:8888/v1",
+		"baseUrl": `+jsonQuoteTUI(srv.URL)+`,
 		"apiKey": "$MY_KEY",
 		"needsKey": false,
 		"models": [{"id": "n1"}]
 	}}}`)
 
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	pickValue(t, a, "nokey")
+	uiStartConnect(t, a, "nokey")
+	a.handleKey(kKind(term.KeyEnter)) // пусто — ключ берётся из models.json apiKey
 	base := openInputDialog(t, a)
 	if base.masked {
-		t.Error("needsKey:false не должен спрашивать API-ключ")
+		t.Fatal("Base URL не должен быть маскирован")
 	}
-	if base.Value() != "http://127.0.0.1:8888/v1" {
+	if base.Value() != srv.URL {
 		t.Fatalf("base initial = %q", base.Value())
 	}
 	a.handleKey(kKind(term.KeyEnter))
-	pickValue(t, a, "n1")
+	pickValue(t, a, "m:n1")
+	waitUIProbe(t, a, 5*time.Second)
 	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
 		t.Error("AI_API_KEY не должен писаться в settings")
 	}
-	db, err := settings.Open(config.SettingsDBPath(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	secret, keyName, hasKey, err := db.ActiveProviderKey("nokey")
-	_ = db.Close()
+	secret, keyName, hasKey, err := func() (string, string, bool, error) {
+		db, err := settings.Open(config.SettingsDBPath(dir))
+		if err != nil {
+			return "", "", false, err
+		}
+		defer func() { _ = db.Close() }()
+		return db.ActiveProviderKey("nokey")
+	}()
 	if err != nil || !hasKey || keyName != "default" || secret != "sk-nokey" {
 		t.Errorf("ActiveProviderKey(nokey) = %q/%q/%v/%v", secret, keyName, hasKey, err)
 	}
-	if v, _ := dbValue(t, dir, "ARES_BASE_URL"); v != "http://127.0.0.1:8888/v1" {
+	if v, _ := dbValue(t, dir, "ARES_BASE_URL"); v != srv.URL {
 		t.Errorf("ARES_BASE_URL = %q", v)
+	}
+	hits, _, auths := rec.snapshot()
+	if hits != 1 || auths[0] != "Bearer sk-nokey" {
+		t.Errorf("probe must use models.json apiKey: hits=%d authOK=%v", hits, len(auths) > 0 && auths[0] == "Bearer sk-nokey")
 	}
 }
 
@@ -541,17 +592,16 @@ func TestModelArgCurrentProviderAPIKeyPersistence(t *testing.T) {
 	dir := env["ARES_HOME"]
 	writeTUImodelsJSON(t, dir, myProxyModelsJSON)
 
-	// Вход в провайдера с очисткой ключей («-»).
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "login")
-	pickValue(t, a, "myproxy")
-	in := openInputDialog(t, a)
-	typeKeys(in, "-")
-	a.handleKey(kKind(term.KeyEnter))
-	a.handleKey(kKind(term.KeyEnter)) // base URL пресета
-	pickValue(t, a, "m1")
+	// Текущий провайдер — myproxy (models.json), сохранённые ключи очищены.
+	a.runCommand(Command{Name: "model", Arg: "myproxy/m1"})
+	if v, _ := dbValue(t, dir, "ARES_BASE_URL"); v != "http://127.0.0.1:9999/v1" {
+		t.Fatalf("ARES_BASE_URL = %q", v)
+	}
+	if _, err := a.rt.DisconnectProvider("myproxy"); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := dbValue(t, dir, "AI_API_KEY"); ok {
-		t.Fatal("ключ должен быть очищен после '-'")
+		t.Fatal("AI_API_KEY не должен писаться")
 	}
 	activeKey := func(provider string) (string, bool) {
 		t.Helper()
@@ -567,7 +617,7 @@ func TestModelArgCurrentProviderAPIKeyPersistence(t *testing.T) {
 		return secret, ok
 	}
 	if _, ok := activeKey("myproxy"); ok {
-		t.Fatal("ключ должен быть очищен после '-'")
+		t.Fatal("ключ должен быть очищен")
 	}
 
 	// (a) модель текущего провайдера → ARES_MODEL + ключ провайдера.

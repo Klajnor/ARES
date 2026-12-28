@@ -59,8 +59,8 @@ var movedCommands = map[string]string{
 	"copy":     "/session copy",
 	"projects": "/project",
 	"favorite": "/workspace favorite",
-	"login":    "/settings",
-	"logout":   "/settings",
+	"login":    "/settings (Providers -> Connect)",
+	"logout":   "/settings (Providers -> List)",
 	"hotkeys":  "/help",
 }
 

@@ -18,8 +18,8 @@ func findSelectItem(items []selectItem, value string) (selectItem, bool) {
 	return selectItem{}, false
 }
 
-// TestSettingsMenuHasProvidersItem: в /settings есть отдельный пункт «Провайдеры»
-// (без новой слэш-команды), старые пункты на месте.
+// TestSettingsMenuHasProvidersItem: /settings содержит ровно 12 пунктов —
+// providers (первым), agents (вторым) и 10 системных; старые пункты удалены.
 func TestSettingsMenuHasProvidersItem(t *testing.T) {
 	a, _ := newMenuApp(t)
 	a.runCommand(Command{Name: "settings"})
@@ -31,26 +31,39 @@ func TestSettingsMenuHasProvidersItem(t *testing.T) {
 	if !ok {
 		t.Fatalf("settings menu missing providers item: %v", matchedValues(d))
 	}
+	if d.items[0].Value != "providers" {
+		t.Errorf("first settings item = %q, want providers", d.items[0].Value)
+	}
 	if providersItem.Label != "Providers" {
 		t.Errorf("providers label = %q", providersItem.Label)
 	}
 	if !strings.Contains(providersItem.Desc, "connected 0 of") {
 		t.Errorf("providers desc = %q, want connected summary", providersItem.Desc)
 	}
-	for _, want := range []string{"login", "model", "thinking", "baseurl", "apikeys", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "logout"} {
-		if _, ok := findSelectItem(d.items, want); !ok {
-			t.Errorf("settings menu lost item %q", want)
+	if len(d.items) != 12 {
+		t.Errorf("settings items = %d, want 12", len(d.items))
+	}
+	want := []string{"providers", "agents", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "permissions"}
+	for i, w := range want {
+		if i >= len(d.items) || d.items[i].Value != w {
+			t.Errorf("settings item[%d] = %+v, want value %q", i, d.items[i], w)
 		}
 	}
-	// Пункт model показывает эффективную модель выбранного агента (провайдер/модель).
-	modelItem, _ := findSelectItem(d.items, "model")
-	if !strings.Contains(modelItem.Desc, "/") {
-		t.Errorf("model desc = %q, want provider/model", modelItem.Desc)
+	for _, removed := range []string{"login", "model", "thinking", "baseurl", "apikeys", "logout"} {
+		if _, ok := findSelectItem(d.items, removed); ok {
+			t.Errorf("settings menu still has removed item %q", removed)
+		}
+	}
+	// Пункт agents показывает число агентов и дефолтного primary.
+	agentsItem, ok := findSelectItem(d.items, "agents")
+	if !ok || agentsItem.Label != "Agents" || !strings.Contains(agentsItem.Desc, "8 agents") || !strings.Contains(agentsItem.Desc, "orchestrator_smart") {
+		t.Errorf("agents item = %+v (ok=%v)", agentsItem, ok)
 	}
 }
 
-// TestProvidersListStatusesAndNoSecrets: список провайдеров показывает подключённые
-// сверху, статус с хвостом …last4 и БЕЗ полного секрета; env-ключ — только имя переменной.
+// TestProvidersListStatusesAndNoSecrets: Connect-пикер показывает подключённые сверху,
+// статус с хвостом …last4 и БЕЗ полного секрета; List — только подключённые;
+// env-ключ — только имя переменной.
 func TestProvidersListStatusesAndNoSecrets(t *testing.T) {
 	t.Setenv("DASHSCOPE_API_KEY", "")
 	t.Setenv("OPENROUTER_API_KEY", "")
@@ -65,15 +78,16 @@ func TestProvidersListStatusesAndNoSecrets(t *testing.T) {
 	}
 	a.runCommand(Command{Name: "settings"})
 	pickValue(t, a, "providers")
+	pickValue(t, a, "connect")
 	d := openSelectDialog(t, a)
-	if d.Title() != "Providers" {
+	if d.Title() != "Connect" {
 		t.Fatalf("title = %q", d.Title())
 	}
 	// Подключённые провайдеры — первыми (deepseek, openrouter), остальные после.
 	firstConnected := -1
 	firstUnconnected := -1
 	for i, it := range d.items {
-		if it.Value == "back" {
+		if !strings.HasPrefix(it.Value, "cp:") {
 			continue
 		}
 		if strings.HasPrefix(it.Desc, "✓") {
@@ -92,15 +106,15 @@ func TestProvidersListStatusesAndNoSecrets(t *testing.T) {
 	if firstConnected != 0 || firstUnconnected < 0 || firstUnconnected <= firstConnected {
 		t.Errorf("sorting: firstConnected=%d firstUnconnected=%d", firstConnected, firstUnconnected)
 	}
-	deepseek, _ := findSelectItem(d.items, "prov:deepseek")
+	deepseek, _ := findSelectItem(d.items, "cp:deepseek")
 	if !strings.Contains(deepseek.Desc, "Connected") || !strings.Contains(deepseek.Desc, "…1111") {
 		t.Errorf("deepseek desc = %q", deepseek.Desc)
 	}
-	openrouter, _ := findSelectItem(d.items, "prov:openrouter")
+	openrouter, _ := findSelectItem(d.items, "cp:openrouter")
 	if !strings.Contains(openrouter.Desc, "Connected") || !strings.Contains(openrouter.Desc, "…2222") {
 		t.Errorf("openrouter desc = %q", openrouter.Desc)
 	}
-	openai, _ := findSelectItem(d.items, "prov:openai")
+	openai, _ := findSelectItem(d.items, "cp:openai")
 	if openai.Desc != "— Not connected" {
 		t.Errorf("openai desc = %q, want not connected", openai.Desc)
 	}
@@ -112,13 +126,44 @@ func TestProvidersListStatusesAndNoSecrets(t *testing.T) {
 			}
 		}
 	}
+	// Esc: Connect → Providers submenu → Settings.
+	a.handleKey(kKind(term.KeyEsc))
+	if pd := openSelectDialog(t, a); pd.Title() != "Providers" {
+		t.Fatalf("Esc из Connect: title = %q, want Providers", pd.Title())
+	}
+	// List показывает только подключённых (без неподключённого openai).
+	pickValue(t, a, "list")
+	ld := openSelectDialog(t, a)
+	if ld.Title() != "List" {
+		t.Fatalf("list title = %q", ld.Title())
+	}
+	if _, ok := findSelectItem(ld.items, "lp:deepseek"); !ok {
+		t.Errorf("List missing lp:deepseek: %v", matchedValues(ld))
+	}
+	if _, ok := findSelectItem(ld.items, "lp:openrouter"); !ok {
+		t.Errorf("List missing lp:openrouter: %v", matchedValues(ld))
+	}
+	if _, ok := findSelectItem(ld.items, "lp:openai"); ok {
+		t.Errorf("List shows unconnected openai: %v", matchedValues(ld))
+	}
+	for _, it := range ld.items {
+		for _, secret := range []string{secretA, secretB} {
+			if strings.Contains(it.Label, secret) || strings.Contains(it.Desc, secret) {
+				t.Errorf("List leaks secret: %+v", it)
+			}
+		}
+	}
+	a.handleKey(kKind(term.KeyEsc))
+	if pd := openSelectDialog(t, a); pd.Title() != "Providers" {
+		t.Errorf("after Esc title = %q, want Providers", pd.Title())
+	}
 	a.handleKey(kKind(term.KeyEsc))
 	if d := openSelectDialog(t, a); d.Title() != "Settings" {
 		t.Errorf("after Esc title = %q, want Settings", d.Title())
 	}
+	a.handleKey(kKind(term.KeyEsc))
 
 	// env-ключ: только имя переменной, не значение.
-	a.handleKey(kKind(term.KeyEsc))
 	envSecret := "sk-env-only-NEVER-SHOW"
 	t.Setenv("OPENROUTER_API_KEY", envSecret)
 	if _, err := a.rt.DisconnectProvider("openrouter"); err != nil {
@@ -126,8 +171,9 @@ func TestProvidersListStatusesAndNoSecrets(t *testing.T) {
 	}
 	a.runCommand(Command{Name: "settings"})
 	pickValue(t, a, "providers")
+	pickValue(t, a, "list")
 	d = openSelectDialog(t, a)
-	openrouter, _ = findSelectItem(d.items, "prov:openrouter")
+	openrouter, _ = findSelectItem(d.items, "lp:openrouter")
 	if !strings.Contains(openrouter.Desc, "✓") || !strings.Contains(openrouter.Desc, "OPENROUTER_API_KEY") {
 		t.Errorf("env status desc = %q, want env var name", openrouter.Desc)
 	}
@@ -137,17 +183,15 @@ func TestProvidersListStatusesAndNoSecrets(t *testing.T) {
 	a.handleKey(kKind(term.KeyEsc))
 }
 
-// TestProvidersConnectKeyThroughUI: подключение ключа через /settings → Провайдеры →
-// провайдер → «Подключить / сменить ключ»: ключ сохраняется в provider_keys под ID
-// провайдера, статус становится подключён, полный секрет не попадает в диалог/статус.
+// TestProvidersConnectKeyThroughUI: действие «Connect / change key» в меню действий
+// провайдера сохраняет ключ в provider_keys под ID провайдера, статус становится
+// подключён, полный секрет не попадает в диалог/статус.
 func TestProvidersConnectKeyThroughUI(t *testing.T) {
 	t.Setenv("DASHSCOPE_API_KEY", "")
 	t.Setenv("OPENROUTER_API_KEY", "")
 	a, _ := newMenuApp(t)
 	const secret = "sk-ui-connected-9876"
-	a.runCommand(Command{Name: "settings"})
-	pickValue(t, a, "providers")
-	pickValue(t, a, "prov:deepseek")
+	a.openProviderActions("deepseek", func() { a.openProvidersList(func() {}) })
 	if d := openSelectDialog(t, a); d.Title() != "Provider: DeepSeek" {
 		t.Fatalf("actions title = %q", d.Title())
 	}
@@ -177,16 +221,20 @@ func TestProvidersConnectKeyThroughUI(t *testing.T) {
 	if err != nil || len(keys) != 1 || keys[0].Provider != "deepseek" || keys[0].Hint != "…9876" {
 		t.Fatalf("provider_keys(deepseek) = %+v, %v", keys, err)
 	}
-	// Полный секрет отсутствует во всех строках обоих диалогов.
+	// Полный секрет отсутствует во всех строках диалога.
 	for _, it := range d.items {
 		if strings.Contains(it.Label, secret) || strings.Contains(it.Desc, secret) {
 			t.Errorf("dialog leaks full secret: %+v", it)
 		}
 	}
+	// Esc → подменю Providers (back из openProviderActions).
+	a.handleKey(kKind(term.KeyEsc))
+	if pd := openSelectDialog(t, a); pd.Title() != "Providers" {
+		t.Fatalf("after Esc title = %q, want Providers", pd.Title())
+	}
 
-	// Второй ключ у другого провайдера: оба подключены одновременно.
-	a.handleKey(kKind(term.KeyEsc)) // назад к списку провайдеров
-	pickValue(t, a, "prov:openrouter")
+	// Второй ключ у другого провайдера: оба подключены одновременно и видны в List.
+	a.openProviderActions("openrouter", func() { a.openProvidersList(func() {}) })
 	pickValue(t, a, "key")
 	in = openInputDialog(t, a)
 	typeKeys(in, "sk-open-ui-5555")
@@ -201,18 +249,23 @@ func TestProvidersConnectKeyThroughUI(t *testing.T) {
 	if d.Title() != "Providers" {
 		t.Fatalf("after Esc title = %q, want Providers", d.Title())
 	}
-	deepseekItem, _ := findSelectItem(d.items, "prov:deepseek")
-	if !strings.Contains(deepseekItem.Desc, "✓") {
-		t.Errorf("deepseek should still be connected: %q", deepseekItem.Desc)
+	pickValue(t, a, "list")
+	ld := openSelectDialog(t, a)
+	if ld.Title() != "List" {
+		t.Fatalf("list title = %q", ld.Title())
 	}
-	openrouterItem, _ := findSelectItem(d.items, "prov:openrouter")
-	if !strings.Contains(openrouterItem.Desc, "✓") {
+	deepseekItem, _ := findSelectItem(ld.items, "lp:deepseek")
+	if !strings.HasPrefix(deepseekItem.Desc, "✓") {
+		t.Errorf("deepseek should be connected: %q", deepseekItem.Desc)
+	}
+	openrouterItem, _ := findSelectItem(ld.items, "lp:openrouter")
+	if !strings.HasPrefix(openrouterItem.Desc, "✓") {
 		t.Errorf("openrouter should be connected: %q", openrouterItem.Desc)
 	}
 }
 
-// TestProvidersLogoutRemovesOnlyOneProvider: «Отключить провайдер» с подтверждением
-// удаляет ключи только выбранного провайдера; у второго ключи остаются.
+// TestProvidersLogoutRemovesOnlyOneProvider: «Disconnect provider» с подтверждением
+// удаляет ключи только выбранного провайдера; у второго ключи остаются и он виден в List.
 func TestProvidersLogoutRemovesOnlyOneProvider(t *testing.T) {
 	t.Setenv("DASHSCOPE_API_KEY", "")
 	t.Setenv("OPENROUTER_API_KEY", "")
@@ -225,7 +278,8 @@ func TestProvidersLogoutRemovesOnlyOneProvider(t *testing.T) {
 	}
 	a.runCommand(Command{Name: "settings"})
 	pickValue(t, a, "providers")
-	pickValue(t, a, "prov:deepseek")
+	pickValue(t, a, "list")
+	pickValue(t, a, "lp:deepseek")
 	pickValue(t, a, "logout")
 	// Подтверждение: 'y' = да.
 	if _, ok := a.dlg.(*confirmDialog); !ok {
@@ -246,20 +300,22 @@ func TestProvidersLogoutRemovesOnlyOneProvider(t *testing.T) {
 	if !strings.Contains(keyItem.Desc, "Not connected") {
 		t.Errorf("deepseek status after logout = %q, want not connected", keyItem.Desc)
 	}
-	// Возврат в список: deepseek теперь без ✓, openrouter — с ✓.
+	// Возврат в List: deepseek отключён и исчез из списка, openrouter остался.
 	a.handleKey(kKind(term.KeyEsc))
 	d = openSelectDialog(t, a)
-	deepseekItem, _ := findSelectItem(d.items, "prov:deepseek")
-	if strings.HasPrefix(deepseekItem.Desc, "✓") {
-		t.Errorf("deepseek still connected: %q", deepseekItem.Desc)
+	if d.Title() != "List" {
+		t.Fatalf("after Esc title = %q, want List", d.Title())
 	}
-	openrouterItem, _ := findSelectItem(d.items, "prov:openrouter")
-	if !strings.HasPrefix(openrouterItem.Desc, "✓") {
-		t.Errorf("openrouter lost connection: %q", openrouterItem.Desc)
+	if _, ok := findSelectItem(d.items, "lp:deepseek"); ok {
+		t.Errorf("disconnected deepseek still in List: %v", matchedValues(d))
+	}
+	openrouterItem, ok := findSelectItem(d.items, "lp:openrouter")
+	if !ok || !strings.HasPrefix(openrouterItem.Desc, "✓") {
+		t.Errorf("openrouter lost connection in List: %+v (ok=%v)", openrouterItem, ok)
 	}
 
 	// Повторный logout без сохранённых ключей: статус «не подключён», без удаления.
-	pickValue(t, a, "prov:deepseek")
+	a.openProviderActions("deepseek", func() {})
 	pickValue(t, a, "logout")
 	if a.status != "Provider is not connected (no stored keys)" {
 		t.Errorf("logout when not connected status = %q", a.status)

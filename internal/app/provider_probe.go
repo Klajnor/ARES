@@ -36,7 +36,7 @@ type ProviderProbeResult struct {
 // выбранному провайдеру с ключом именно его бакета (ResolveRoleAPIKey). Секреты и URL в
 // результате/ошибках маскируются (Redact + MaskURLSecrets); сам ключ нигде не возвращается.
 func (r *Runtime) ProbeProvider(ctx context.Context, providerID, model string) (ProviderProbeResult, error) {
-	return r.probeProviderInternal(ctx, providerID, model, nil)
+	return r.probeProviderInternal(ctx, providerID, model, "", nil)
 }
 
 // ProbeProviderWithKey проверяет указанный кандидатный ключ провайдера, не читая его из БД и НЕ сохраняя его.
@@ -46,7 +46,19 @@ func (r *Runtime) ProbeProviderWithKey(ctx context.Context, providerID, model, a
 	if cand == "" {
 		return r.ProbeProvider(ctx, providerID, model)
 	}
-	return r.probeProviderInternal(ctx, providerID, model, &cand)
+	return r.probeProviderInternal(ctx, providerID, model, "", &cand)
+}
+
+// ProbeProviderWithKeyAt — то же, но с явным Base URL (пусто — Base URL провайдера из
+// каталога): поток Connect проверяет именно тот endpoint, который пользователь ввёл на
+// шаге Base URL, до сохранения настроек.
+func (r *Runtime) ProbeProviderWithKeyAt(ctx context.Context, providerID, model, baseURL, apiKey string) (ProviderProbeResult, error) {
+	cand := strings.TrimSpace(apiKey)
+	var ptr *string
+	if cand != "" {
+		ptr = &cand
+	}
+	return r.probeProviderInternal(ctx, providerID, model, baseURL, ptr)
 }
 
 // openCodeGoUsageURL строит бесплатный GET <go base>/inference/go/v1/usage из Base URL
@@ -153,7 +165,7 @@ func (r *Runtime) checkOpenCodeGoUsage(ctx context.Context, usageURL, key, sessi
 	return resp.StatusCode, excerpt, nil
 }
 
-func (r *Runtime) probeProviderInternal(ctx context.Context, providerID, model string, candidateKey *string) (ProviderProbeResult, error) {
+func (r *Runtime) probeProviderInternal(ctx context.Context, providerID, model, baseURLOverride string, candidateKey *string) (ProviderProbeResult, error) {
 	if r == nil {
 		return ProviderProbeResult{}, errors.New("app: нет рантайма")
 	}
@@ -179,6 +191,9 @@ func (r *Runtime) probeProviderInternal(ctx context.Context, providerID, model s
 		return ProviderProbeResult{}, errors.New(i18n.T(lang, "tui.providers.unknown", providerID))
 	}
 	baseURL := strings.TrimSpace(p.BaseURL)
+	if ov := strings.TrimSpace(baseURLOverride); ov != "" {
+		baseURL = ov
+	}
 	if baseURL == "" {
 		return ProviderProbeResult{}, errors.New(i18n.T(lang, "tui.providers.noBaseURL", p.Name))
 	}

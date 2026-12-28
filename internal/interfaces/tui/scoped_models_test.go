@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"ares/internal/term"
 )
@@ -114,37 +115,42 @@ func TestScopedModelPicker(t *testing.T) {
 	})
 }
 
-func TestScopedLoginModelList(t *testing.T) {
+func TestScopedConnectModelList(t *testing.T) {
 	t.Run("filtered list and custom", func(t *testing.T) {
 		a, env := newScopedMenuApp(t, "openai/gpt-4o*")
-		a.runCommand(Command{Name: "settings"})
-		pickValue(t, a, "login")
-		pickValue(t, a, "openai")
-		openInputDialog(t, a) // ключ
-		a.handleKey(kKind(term.KeyEnter))
-		a.handleKey(kKind(term.KeyEnter)) // base URL пресета
+		srv, _ := newUIChatServer(t, nil)
+		writeTUImodelsJSON(t, env["ARES_HOME"], `{"providers": {"openai": {"baseUrl": `+jsonQuoteTUI(srv.URL)+`}}}`)
+		uiStartConnect(t, a, "openai")
+		a.handleKey(kKind(term.KeyEnter)) // ключ пусто
+		a.handleKey(kKind(term.KeyEnter)) // base URL из models.json (srv.URL)
 		d := openSelectDialog(t, a)
 		seen := map[string]bool{}
 		for _, it := range d.items {
 			seen[it.Value] = true
 		}
-		if len(seen) != 3 || !seen["gpt-4o-mini"] || !seen["gpt-4o"] || !seen["__custom"] {
-			t.Fatalf("список моделей /login = %v", seen)
+		want := map[string]bool{"m:gpt-4o-mini": true, "m:gpt-4o": true, "__custom": true, "back": true}
+		if len(seen) != len(want) {
+			t.Fatalf("список моделей Connect = %v, want %v", seen, want)
 		}
-		pickValue(t, a, "gpt-4o-mini")
+		for v := range want {
+			if !seen[v] {
+				t.Fatalf("в списке моделей Connect нет %q: %v", v, seen)
+			}
+		}
+		pickValue(t, a, "m:gpt-4o-mini")
+		waitUIProbe(t, a, 5*time.Second)
 		if v, ok := dbValue(t, env["ARES_HOME"], "ARES_MODEL"); !ok || v != "gpt-4o-mini" {
 			t.Errorf("ARES_MODEL = %q, %v", v, ok)
 		}
 	})
 
 	t.Run("zero scoped models goes to input", func(t *testing.T) {
-		a, _ := newScopedMenuApp(t, "deepseek/deepseek-chat")
-		a.runCommand(Command{Name: "settings"})
-		pickValue(t, a, "login")
-		pickValue(t, a, "openai")
-		openInputDialog(t, a) // ключ
-		a.handleKey(kKind(term.KeyEnter))
-		a.handleKey(kKind(term.KeyEnter)) // base URL пресета
+		a, env := newScopedMenuApp(t, "deepseek/deepseek-chat")
+		srv, _ := newUIChatServer(t, nil)
+		writeTUImodelsJSON(t, env["ARES_HOME"], `{"providers": {"openai": {"baseUrl": `+jsonQuoteTUI(srv.URL)+`}}}`)
+		uiStartConnect(t, a, "openai")
+		a.handleKey(kKind(term.KeyEnter)) // ключ
+		a.handleKey(kKind(term.KeyEnter)) // base URL из models.json
 		in := openInputDialog(t, a)
 		if in.Value() != "gpt-4o-mini" {
 			t.Errorf("initial = %q, want default model gpt-4o-mini", in.Value())

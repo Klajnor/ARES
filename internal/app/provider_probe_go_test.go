@@ -192,6 +192,53 @@ func TestProbeProviderWithKeyUsesCandidateAndDoesNotSave(t *testing.T) {
 	}
 }
 
+// TestProbeProviderWithKeyAtOverridesBaseURL: явный Base URL пробы (шаг Connect)
+// проверяется именно он, а не endpoint пресета; ключ кандидата не сохраняется.
+func TestProbeProviderWithKeyAtOverridesBaseURL(t *testing.T) {
+	clearProviderKeyEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("x-opencode-session") == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"MissingSessionID","message":"missing x-opencode-session"}}`)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer override-cand-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"message":"bad key"}}`)
+			return
+		}
+		if r.URL.Path != "/custom/base/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, probeTestChatOK)
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	modelsJSON := `{"providers": {
+		"deepseek": {"baseUrl": "https://api.deepseek.com"}
+	}}`
+	rt := probeTestNewRuntime(t, dir, modelsJSON)
+	if _, err := rt.SaveProviderKey("deepseek", "", "saved-old-key"); err != nil {
+		t.Fatalf("SaveProviderKey: %v", err)
+	}
+	res, err := rt.ProbeProviderWithKeyAt(context.Background(), "deepseek", "deepseek-chat", srv.URL+"/custom/base", "override-cand-key")
+	if err != nil {
+		t.Fatalf("ProbeProviderWithKeyAt: %v", err)
+	}
+	if !res.OK || res.BaseURL != srv.URL+"/custom/base" {
+		t.Fatalf("probe with base URL override = ok %v base %q err %q", res.OK, res.BaseURL, res.Error)
+	}
+	if res.KeySource != "candidate" {
+		t.Errorf("KeySource = %q, want candidate", res.KeySource)
+	}
+	if secret, ok := probeTestActiveKey(t, dir, "deepseek"); !ok || secret != "saved-old-key" {
+		t.Errorf("probe with override changed stored key (ok=%v)", ok)
+	}
+}
+
 // TestProbeOpenCodeGoUsagePrecheck: для opencode-go бесплатный GET /inference/go/v1/usage
 // решает 401/403 до chat-запроса; прочие статусы и 200 → обычная chat-проба.
 func TestProbeOpenCodeGoUsagePrecheck(t *testing.T) {

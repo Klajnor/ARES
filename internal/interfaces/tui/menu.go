@@ -409,16 +409,10 @@ func (a *fsApp) cmdSettings() { a.openSettingsMenu() }
 
 func (a *fsApp) openSettingsMenu() {
 	cfg := a.rt.Config
-	effort := thinkingLabel(cfg.ReasoningEffort, a.lang)
-	keysText := a.providerKeysSettingsDesc()
 	queueText := a.queueModeLabel()
 	contextText := a.tr("tui.settings.off")
 	if cfg.StatusContext {
 		contextText = a.tr("tui.settings.on")
-	}
-	baseURL := displayURL(cfg.BaseURL)
-	if baseURL == "" {
-		baseURL = a.tr("tui.field.none")
 	}
 	lang := i18n.Normalize(cfg.Lang)
 	list := a.providerList()
@@ -443,17 +437,17 @@ func (a *fsApp) openSettingsMenu() {
 		}
 	}
 	connectedProviders, totalProviders := a.providersConnectedSummary(list)
-	modelDesc := a.sessionModelLabel()
-	if modelDesc == "" {
-		modelDesc = providerDisplayName(list, cfg.Provider, cfg.BaseURL) + " · " + cfg.Model
+	agentsDesc := ""
+	if a.rt.Roles != nil {
+		def := strings.TrimSpace(a.rt.Primary)
+		if def == "" {
+			def = strings.TrimSpace(a.rt.Roles.Primary)
+		}
+		agentsDesc = a.tr("tui.settings.agentsDesc", len(a.rt.Roles.Order), def)
 	}
 	items := []selectItem{
-		{Label: a.tr("tui.settings.item.login"), Desc: a.tr("tui.settings.item.loginDesc"), Value: "login"},
 		{Label: a.tr("tui.settings.item.providers"), Desc: a.tr("tui.settings.providersConnected", connectedProviders, totalProviders), Value: "providers"},
-		{Label: a.tr("tui.settings.item.model"), Desc: modelDesc, Value: "model"},
-		{Label: a.tr("tui.settings.item.thinking"), Desc: effort, Value: "thinking"},
-		{Label: a.tr("tui.settings.item.baseurl"), Desc: baseURL, Value: "baseurl"},
-		{Label: a.tr("tui.settings.item.apikeys"), Desc: keysText, Value: "apikeys"},
+		{Label: a.tr("tui.settings.item.agents"), Desc: agentsDesc, Value: "agents"},
 		{Label: a.tr("tui.settings.item.language"), Desc: lang, Value: "language"},
 		{Label: a.tr("tui.settings.item.projects"), Desc: a.tr("tui.settings.itemsCount", projectActive, projectArchived), Value: "projects"},
 		{Label: a.tr("tui.settings.item.workspaces"), Desc: a.tr("tui.settings.itemsCount", workspaceActive, workspaceArchived), Value: "workspaces"},
@@ -463,7 +457,6 @@ func (a *fsApp) openSettingsMenu() {
 		{Label: a.tr("tui.settings.item.keep"), Desc: strconv.Itoa(cfg.CompactKeepTokens), Value: "keep"},
 		{Label: a.tr("tui.settings.item.queue"), Desc: queueText, Value: "queue"},
 		{Label: a.tr("tui.settings.item.statusContext"), Desc: contextText, Value: "statuscontext"},
-		{Label: a.tr("tui.settings.item.logout"), Desc: a.tr("tui.settings.item.logoutDesc"), Value: "logout"},
 		{Label: a.tr("tui.settings.item.permissions"), Desc: a.permissionsSummaryDesc(), Value: "permissions"},
 	}
 	a.openSelect(a.tr("tui.dlg.settings.title"), items, func(res DialogResult) {
@@ -477,38 +470,12 @@ func (a *fsApp) openSettingsMenu() {
 func (a *fsApp) settingsPick(value string) {
 	back := func() { a.openSettingsMenu() }
 	switch value {
-	case "login":
-		a.startLogin("", back)
 	case "providers":
 		a.openProvidersList(back)
+	case "agents":
+		a.openAgentSettingsListBack(back)
 	case "permissions":
 		a.openPermissionsMenu(back)
-	case "model":
-		a.openModelPicker(back)
-	case "thinking":
-		a.openThinkingPicker(back)
-	case "baseurl":
-		a.promptURLSetting(back, a.tr("tui.settings.item.baseurl"), a.tr("tui.settings.baseurlPrompt"),
-			a.rt.Config.BaseURL, func(v string) error {
-				value := strings.TrimSpace(v)
-				if value != "" && !validHTTPURL(value) {
-					return errors.New(a.tr("tui.settings.baseInvalid"))
-				}
-				var err error
-				if value == "" {
-					err = a.rt.PersistSettings(nil, []string{"ARES_BASE_URL"})
-				} else {
-					err = a.rt.PersistSettings(map[string]string{"ARES_BASE_URL": strings.TrimRight(value, "/")}, nil)
-				}
-				if err != nil {
-					return err
-				}
-				a.refreshContextStats()
-				a.status = a.withRoleWarning(a.tr("tui.settings.saved", "ARES_BASE_URL"), "base_url")
-				return nil
-			})
-	case "apikeys":
-		a.openAPIKeysPicker(back)
 	case "projects":
 		a.openProjectsManager()
 	case "workspaces":
@@ -559,8 +526,6 @@ func (a *fsApp) settingsPick(value string) {
 			"ARES_COMPACT_KEEP_TOKENS", a.rt.Config.CompactKeepTokens, func(int) {
 				a.status = a.tr("tui.settings.saved", "ARES_COMPACT_KEEP_TOKENS")
 			})
-	case "logout":
-		a.logoutFlow(back)
 	case "queue":
 		cur := config.NormalizeQueueMode(a.queueMode)
 		mark := func(mode string) string {
@@ -634,31 +599,6 @@ func (a *fsApp) promptSettingInput(back func(), title, promptText, initial strin
 			return
 		}
 		if err := apply(strings.TrimSpace(res.Value)); err != nil {
-			a.addError(err)
-		}
-		if back != nil {
-			back()
-		}
-	})
-}
-
-// promptURLSetting — input-диалог URL: начальное значение показывается
-// маскированным (учётные данные), но при неизменном вводе сохраняется исходный
-// URL, а не маска.
-func (a *fsApp) promptURLSetting(back func(), title, promptText, initial string, apply func(string) error) {
-	shown := security.MaskURL(strings.TrimSpace(initial))
-	a.openDialog(newInputDialog(title, promptText, shown, false, a.th, a.lang), func(res DialogResult) {
-		if !res.Accepted {
-			if back != nil {
-				back()
-			}
-			return
-		}
-		v := strings.TrimSpace(res.Value)
-		if shown != "" && v == shown && shown != strings.TrimSpace(initial) {
-			v = strings.TrimSpace(initial)
-		}
-		if err := apply(v); err != nil {
 			a.addError(err)
 		}
 		if back != nil {
@@ -876,276 +816,6 @@ func (a *fsApp) openThinkingPicker(back func()) {
 		}
 		a.recordThinkingChange(value)
 		text := a.withRoleWarning(a.tr("tui.thinking.status", thinkingLabel(value, a.lang)), "reasoning_effort")
-		a.status = text
-		a.addBlock(block{kind: blockPlain, text: text})
-		if back != nil {
-			back()
-		}
-	})
-}
-
-// ---------------- /login, /logout ----------------
-
-// loginState — состояние мастера подключения провайдера (применяется одной
-// транзакцией PersistSettings в конце).
-type loginState struct {
-	preset   providers.Provider
-	keyValue string // "" — оставить текущий ключ, "-" — удалить, иначе новый ключ
-	baseURL  string
-	model    string
-}
-
-func loginProviderDesc(p providers.Provider, lang string) string {
-	base := displayURL(p.BaseURL)
-	if base == "" {
-		base = i18n.T(lang, "tui.login.customUrl")
-	}
-	if !p.NeedsKey {
-		return base + " · " + i18n.T(lang, "tui.login.noKeyNeeded")
-	}
-	if p.KeyHint != "" {
-		return base + " · " + i18n.T(lang, "tui.login.keyHint", displayURL(p.KeyHint))
-	}
-	return base + " · " + i18n.T(lang, "tui.login.keyRequired")
-}
-
-func (a *fsApp) loginBack(back func()) {
-	if back != nil {
-		back()
-	}
-}
-
-// loginAfterProvider: провайдеры без ключа (ollama/lmstudio/custom) сразу
-// переходят к base URL, остальные — к вводу API-ключа.
-func (a *fsApp) loginAfterProvider(p providers.Provider, back func()) {
-	st := loginState{preset: p}
-	if !p.NeedsKey {
-		a.loginBaseStep(st, back, p.BaseURL)
-		return
-	}
-	a.loginKeyStep(st, back)
-}
-
-func (a *fsApp) startLogin(arg string, back func()) {
-	list := a.providerList()
-	arg = strings.TrimSpace(arg)
-	if arg != "" {
-		p, ok := findProvider(list, arg)
-		if !ok {
-			a.addError(fmt.Errorf("%s", a.tr("tui.login.unknownProvider", arg)))
-			a.loginBack(back)
-			return
-		}
-		a.loginAfterProvider(p, back)
-		return
-	}
-	items := make([]selectItem, 0, len(list))
-	statuses := a.rt.ProviderKeyStatuses(list)
-	for _, p := range list {
-		desc := loginProviderDesc(p, a.lang)
-		if p.ID != "custom" && strings.TrimSpace(p.BaseURL) != "" && statuses[p.ID].Connected {
-			desc = "✓ " + a.tr("tui.providers.connectedShort") + " · " + desc
-		}
-		items = append(items, selectItem{
-			Label: p.Name,
-			Desc:  desc,
-			Value: p.ID,
-		})
-	}
-	a.openSelect(a.tr("tui.dlg.login.title"), items, func(res DialogResult) {
-		if !res.Accepted || res.Value == "" {
-			a.loginBack(back)
-			return
-		}
-		p, ok := findProvider(list, res.Value)
-		if !ok {
-			a.loginBack(back)
-			return
-		}
-		a.loginAfterProvider(p, back)
-	})
-}
-
-func (a *fsApp) loginKeyStep(st loginState, back func()) {
-	prompt := a.tr("tui.login.keyPrompt", st.preset.Name)
-	a.openDialog(newInputDialog(a.tr("tui.dlg.login.title"), prompt, "", true, a.th, a.lang), func(res DialogResult) {
-		if !res.Accepted {
-			a.loginBack(back)
-			return
-		}
-		st.keyValue = strings.TrimSpace(res.Value)
-		a.loginBaseStep(st, back, st.preset.BaseURL)
-	})
-}
-
-func (a *fsApp) loginBaseStep(st loginState, back func(), initial string) {
-	initial = strings.TrimSpace(initial)
-	shown := security.MaskURL(initial)
-	a.openDialog(newInputDialog(a.tr("tui.dlg.login.title"), a.tr("tui.login.basePrompt"), shown, false, a.th, a.lang), func(res DialogResult) {
-		if !res.Accepted {
-			a.loginBack(back)
-			return
-		}
-		val := strings.TrimSpace(res.Value)
-		if shown != "" && val == shown && shown != initial {
-			val = initial
-		}
-		if val == "" {
-			if st.preset.ID == "custom" || st.preset.BaseURL == "" {
-				a.addError(errors.New(a.tr("tui.login.baseInvalid")))
-				a.loginBaseStep(st, back, val)
-				return
-			}
-			val = st.preset.BaseURL
-		}
-		if !validHTTPURL(val) {
-			a.addError(errors.New(a.tr("tui.login.baseInvalid")))
-			a.loginBaseStep(st, back, val)
-			return
-		}
-		st.baseURL = strings.TrimRight(val, "/")
-		a.loginModelStep(st, back)
-	})
-}
-
-func (a *fsApp) loginModelStep(st loginState, back func()) {
-	models := providers.FilterModels(a.rt.Config.ScopedModels, st.preset.ID, st.preset.Models)
-	if len(models) > 0 {
-		items := make([]selectItem, 0, len(models)+1)
-		for _, m := range models {
-			items = append(items, selectItem{
-				Label: m.ID,
-				Desc:  modelItemDesc(a.lang, "", st.preset, m, false),
-				Value: m.ID,
-			})
-		}
-		items = append(items, selectItem{Label: a.tr("tui.dlg.model.custom"), Value: "__custom"})
-		a.openSelect(a.tr("tui.dlg.login.title"), items, func(res DialogResult) {
-			if !res.Accepted || res.Value == "" {
-				a.loginBack(back)
-				return
-			}
-			if res.Value == "__custom" {
-				a.loginModelInput(st, back, st.preset.DefaultModel)
-				return
-			}
-			st.model = res.Value
-			a.finishLogin(st, back)
-		})
-		return
-	}
-	a.loginModelInput(st, back, st.preset.DefaultModel)
-}
-
-func (a *fsApp) loginModelInput(st loginState, back func(), initial string) {
-	a.openDialog(newInputDialog(a.tr("tui.dlg.login.title"), a.tr("tui.login.modelPrompt"), initial, false, a.th, a.lang), func(res DialogResult) {
-		if !res.Accepted {
-			a.loginBack(back)
-			return
-		}
-		m := strings.TrimSpace(res.Value)
-		if m == "" {
-			a.addError(fmt.Errorf("%s", a.tr("tui.login.modelRequired")))
-			a.loginModelInput(st, back, initial)
-			return
-		}
-		st.model = m
-		a.finishLogin(st, back)
-	})
-}
-
-func (a *fsApp) finishLogin(st loginState, back func()) {
-	updates := map[string]string{
-		"ARES_PROVIDER": st.preset.API,
-		"ARES_BASE_URL": st.baseURL,
-		"ARES_MODEL":    st.model,
-	}
-	var deletes []string
-	if st.keyValue == "-" {
-		deletes = append(deletes, "AI_API_KEY", "ARES_API_KEY")
-	}
-	secretToStore := ""
-	switch st.keyValue {
-	case "":
-		// ключ не введён: ключ провайдера из models.json или оставить текущий
-		if st.preset.APIKey != "" {
-			secretToStore = st.preset.APIKey
-		}
-	case "-":
-		// очистка ключа "default" ниже
-	default:
-		secretToStore = st.keyValue
-	}
-	// Эффективный провайдер для provider_keys — по финальному endpoint мастера
-	// (изменённый base URL может не совпадать с пресетом → "custom").
-	providerID := providerPresetIDForEndpointList(a.providerList(), st.preset.API, st.baseURL)
-	var persistErr error
-	keyChanged := false
-	switch {
-	case st.keyValue == "-":
-		keyChanged = true
-		persistErr = applyProviderKeyThenPersist(a.rt, providerID, func() error {
-			return deleteDefaultProviderKey(a.rt, providerID)
-		}, updates, deletes)
-	case secretToStore != "":
-		keyChanged = true
-		persistErr = applyProviderKeyThenPersist(a.rt, providerID, func() error {
-			return storeDefaultProviderKey(a.rt, providerID, secretToStore)
-		}, updates, deletes)
-	default:
-		persistErr = a.rt.PersistSettings(updates, deletes)
-	}
-	if persistErr != nil {
-		a.addError(persistErr)
-		a.loginBack(back)
-		return
-	}
-	if keyChanged {
-		if err := a.rt.RefreshProviderKeys(); err != nil {
-			a.addError(err)
-			a.loginBack(back)
-			return
-		}
-	}
-	a.recordModelChangeValues(st.preset.API, st.model, st.baseURL)
-	text := a.tr("tui.login.connected", st.preset.Name, st.model)
-	if st.preset.NeedsKey && strings.TrimSpace(a.rt.Config.APIKey) == "" {
-		text += " · " + a.tr("tui.login.noKeyWarning")
-	}
-	text = a.withRoleWarning(text, "model", "provider", "base_url")
-	a.status = text
-	a.addBlock(block{kind: blockPlain, text: text})
-	a.loginBack(back)
-}
-
-// logoutFlow — подтверждение и удаление сохранённого API-ключа (пункт меню
-// /settings; back переоткрывает меню настроек).
-func (a *fsApp) logoutFlow(back func()) {
-	a.openConfirm(a.tr("tui.dlg.logout.title"), a.tr("tui.logout.question"), func(res DialogResult) {
-		if res.Value != "yes" {
-			if back != nil {
-				back()
-			}
-			return
-		}
-		providerID := providerPresetIDForEndpoint(a.rt, a.rt.Config.Provider, a.rt.Config.BaseURL)
-		if err := applyProviderKeyThenPersist(a.rt, providerID, func() error {
-			return deleteAllProviderKeys(a.rt, providerID)
-		}, nil, []string{"AI_API_KEY", "ARES_API_KEY"}); err != nil {
-			a.addError(err)
-			if back != nil {
-				back()
-			}
-			return
-		}
-		if err := a.rt.RefreshProviderKeys(); err != nil {
-			a.addError(err)
-			if back != nil {
-				back()
-			}
-			return
-		}
-		text := a.tr("tui.logout.done")
 		a.status = text
 		a.addBlock(block{kind: blockPlain, text: text})
 		if back != nil {

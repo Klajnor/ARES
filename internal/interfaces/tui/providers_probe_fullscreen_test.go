@@ -51,7 +51,9 @@ func TestProviderProbeResultAppearsWithoutKeysInFullscreen(t *testing.T) {
 			return
 		}
 		_, _ = pw.Write([]byte("\x1b"))
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(60 * time.Millisecond)
+		_, _ = pw.Write([]byte("\x1b"))
+		time.Sleep(60 * time.Millisecond)
 		_, _ = pw.Write([]byte("/quit\r"))
 		select {
 		case <-codeCh:
@@ -59,27 +61,29 @@ func TestProviderProbeResultAppearsWithoutKeysInFullscreen(t *testing.T) {
 		}
 	})
 
-	// /settings → «Providers» (второй пункт: Down, Enter).
+	// /settings → «Providers» (первый пункт) → «Connect» (первый пункт подменю).
 	feed(t, pw, "/settings\r")
-	waitOutput(t, tr, "Provider connection", 3*time.Second)
-	feed(t, pw, "\x1b[B")
+	waitOutput(t, tr, "connected 0 of", 3*time.Second)
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "Providers", 3*time.Second)
-	// Фильтр по имени провайдера → единственный пункт → Enter.
+	waitOutput(t, tr, "Connect", 3*time.Second)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "— Not connected", 3*time.Second)
+	// Фильтр по имени провайдера → единственный пункт → Enter → шаг ключа.
 	feed(t, pw, "e2e")
 	waitOutput(t, tr, "1/1", 3*time.Second)
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "Provider: Probe E2E", 3*time.Second)
-	// Действия провайдера: «Connect / change key» (первый), «Check connection:» (второй).
-	feed(t, pw, "\x1b[B")
+	waitOutput(t, tr, "API key: Probe E2E", 3*time.Second)
+	// Ключ пустой (локальный/без ключа) → Enter; Base URL предзаполнен → Enter.
 	feed(t, pw, "\r")
-	waitOutput(t, tr, "Check model: Probe E2E", 3*time.Second)
-	// Выбор модели (первый пункт — default/модель провайдера).
+	waitOutput(t, tr, "Base URL", 3*time.Second)
+	feed(t, pw, "\r")
+	waitOutput(t, tr, "probe-model-1", 3*time.Second)
+	// Выбор модели (первый пункт — default/модель провайдера) → фоновая проба.
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Checking Probe E2E", 3*time.Second)
 
 	// ВАЖНО: с этого момента никаких клавиш не отправляем — ждём, что главный
-	// цикл сам заберёт результат из канала пробы и перерисует кадр с openInfo.
+	// цикл сам заберёт результат из канала пробы и покажет подтверждение подключения.
 	mark := outputMark(tr)
 	waitUntil(t, "probe result shown without any key presses", 6*time.Second, func() bool {
 		out := tr.out.String()
@@ -87,11 +91,9 @@ func TestProviderProbeResultAppearsWithoutKeysInFullscreen(t *testing.T) {
 			return false
 		}
 		tail := out[mark:]
-		return strings.Contains(tail, "Provider check: Probe E2E") &&
-			strings.Contains(tail, "Connection OK") &&
-			strings.Contains(tail, "Model: probe-model-1") &&
-			strings.Contains(tail, "Latency:") &&
-			strings.Contains(tail, "ms")
+		return strings.Contains(tail, "Connected and verified") &&
+			strings.Contains(tail, "Probe E2E") &&
+			strings.Contains(tail, "probe-model-1")
 	})
 	mu.Lock()
 	n := requests
@@ -100,7 +102,8 @@ func TestProviderProbeResultAppearsWithoutKeysInFullscreen(t *testing.T) {
 		t.Errorf("probe server requests = %d, want exactly 1", n)
 	}
 
-	// Штатное завершение: Esc закрывает окно результата, /quit выходит из TUI.
+	// Штатное завершение: Esc закрывает подменю Providers и меню Settings, /quit выходит из TUI.
+	feedEsc(t, pw)
 	feedEsc(t, pw)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)

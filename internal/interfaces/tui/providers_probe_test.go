@@ -202,19 +202,20 @@ func TestProvidersListHasImportOpenCodeAndImportFlow(t *testing.T) {
 	}
 	modelsPath := filepath.Join(a.rt.SettingsDir, "models.json")
 	a.openProvidersList(func() {})
+	pickValue(t, a, "connect")
 	d := openSelectDialog(t, a)
 	if _, ok := findSelectItem(d.items, "import_opencode"); !ok {
-		t.Fatalf("providers list missing import item: %v", itemLabels(d.items))
+		t.Fatalf("Connect picker missing import item: %v", itemLabels(d.items))
 	}
-	// Открываем ввод пути, отменяем (Esc) — ничего не создано.
+	// Открываем ввод пути, отменяем (Esc) — ничего не создано; возврат в Connect-пикер.
 	pickValue(t, a, "import_opencode")
 	in := openInputDialog(t, a)
 	if strings.TrimSpace(in.Value()) == "" {
 		t.Error("import path initial value is empty")
 	}
 	a.handleKey(kKind(term.KeyEsc))
-	if dd, ok := a.dlg.(*selectDialog); !ok || dd.Title() != "Providers" {
-		t.Fatalf("after Esc expected providers list, got %T", a.dlg)
+	if dd, ok := a.dlg.(*selectDialog); !ok || dd.Title() != "Connect" {
+		t.Fatalf("after Esc expected Connect picker, got %T", a.dlg)
 	}
 	if _, err := os.Stat(modelsPath); !os.IsNotExist(err) {
 		t.Errorf("Esc created models.json: %v", err)
@@ -251,8 +252,8 @@ func TestProvidersListHasImportOpenCodeAndImportFlow(t *testing.T) {
 		t.Fatalf("preview missing apply item: %v", itemLabels(preview.items))
 	}
 	pickValue(t, a, "cancel")
-	if dd, ok := a.dlg.(*selectDialog); !ok || dd.Title() != "Providers" {
-		t.Fatalf("after preview cancel expected providers list, got %T", a.dlg)
+	if dd, ok := a.dlg.(*selectDialog); !ok || dd.Title() != "Connect" {
+		t.Fatalf("after preview cancel expected Connect picker, got %T", a.dlg)
 	}
 	if _, err := os.Stat(modelsPath); !os.IsNotExist(err) {
 		t.Errorf("preview cancel created models.json: %v", err)
@@ -269,11 +270,14 @@ func TestProvidersListHasImportOpenCodeAndImportFlow(t *testing.T) {
 	a.handleKey(kKind(term.KeyEnter))
 	openSelectDialog(t, a)
 	pickValue(t, a, "apply")
-	// После Apply возвращаемся в обновлённый список провайдеров; импортированный виден подключённым.
+	// После Apply возвращаемся в обновлённый Connect-пикер; импортированный виден подключённым.
 	listDlg := openSelectDialog(t, a)
-	item, ok := findSelectItem(listDlg.items, "prov:imp-tui")
+	if listDlg.Title() != "Connect" {
+		t.Fatalf("after apply dialog = %q, want Connect", listDlg.Title())
+	}
+	item, ok := findSelectItem(listDlg.items, "cp:imp-tui")
 	if !ok {
-		t.Fatalf("imported provider missing from providers list: %v", itemLabels(listDlg.items))
+		t.Fatalf("imported provider missing from Connect picker: %v", itemLabels(listDlg.items))
 	}
 	if !strings.HasPrefix(item.Desc, "✓") {
 		t.Errorf("imported provider desc = %q, want connected marker", item.Desc)
