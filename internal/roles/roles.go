@@ -272,6 +272,10 @@ var knowReadTools = []string{"knowledge_read", "knowledge_search", "knowledge_li
 var pushTools = []string{"self_push", "self_merge"}
 var trialTools = []string{"self_trial"}
 
+// exploreTools — строгий read-only набор субагента explore: только параллельные тулы
+// чтения/поиска, без shell_exec/self_config/self_branch/go_sdk и любых write-тулов.
+var exploreTools = []string{"grep", "glob", "self_list", "self_read", "workspace_list", "workspace_read", "self_log", "self_diff"}
+
 func concat(parts ...[]string) []string {
 	out := []string{}
 	for _, part := range parts {
@@ -300,7 +304,7 @@ type builtinDef struct {
 	prompt        func(c *Config, role string, opts PromptOptions) string
 }
 
-var builtinOrder = []string{"orchestrator_smart", "orchestrator", "build", "plan", "worker", "reviewer", "worker-very-smart"}
+var builtinOrder = []string{"orchestrator_smart", "orchestrator", "build", "plan", "worker", "reviewer", "worker-very-smart", "explore"}
 
 func builtinDefs() map[string]builtinDef {
 	return map[string]builtinDef{
@@ -311,7 +315,7 @@ func builtinDefs() map[string]builtinDef {
 			mode:          ModePrimary,
 			tools:         orchestratorTools,
 			canDelegate:   true,
-			delegateTo:    []string{"worker", "reviewer", "worker-very-smart"},
+			delegateTo:    []string{"worker", "reviewer", "worker-very-smart", "explore"},
 			prompt:        orchestratorPrompt,
 		},
 		"orchestrator": {
@@ -363,6 +367,15 @@ func builtinDefs() map[string]builtinDef {
 			mode:          ModeSubagent,
 			tools:         workerTools,
 			prompt:        verySmartPrompt,
+		},
+		"explore": {
+			name:          "explore",
+			description:   "Fast read-only code search: finds relevant files, symbols and line ranges and returns a compact summary",
+			descriptionRU: "Быстрый поиск по коду (только чтение): находит нужные файлы, символы и строки и возвращает краткую выжимку",
+			mode:          ModeSubagent,
+			tools:         exploreTools,
+			canDelegate:   false,
+			prompt:        explorePrompt,
 		},
 	}
 }
@@ -1111,6 +1124,10 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, raw
 	// запоминаются в mask — они имеют приоритет над legacy roles.json.
 	disabled := map[string]bool{}
 	masks := map[string]*agentFieldMask{}
+	// explicitDelegateTo: delegate_to задан пользователем явно (agents.json/roles.json).
+	// Дефолтный список (встроенный или собранный из subagent-ролей) фильтруется от
+	// disabled-целей; явный delegate_to на disabled роль остаётся ошибкой валидации.
+	explicitDelegateTo := map[string]bool{}
 	if hasAgents {
 		names := make([]string, 0, len(rawAgents.Agents))
 		for name := range rawAgents.Agents {
@@ -1143,6 +1160,9 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, raw
 				order = append(order, name)
 			}
 			mask := &agentFieldMask{}
+			if fa.DelegateTo != nil {
+				explicitDelegateTo[name] = true
+			}
 			if err := applyFileAgent(rc, fa, presets, lang, mask); err != nil {
 				return nil, err
 			}
@@ -1173,6 +1193,9 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, raw
 				if !exists {
 					continue
 				}
+				if fr.DelegateTo != nil && (masks[name] == nil || !masks[name].delegateTo) {
+					explicitDelegateTo[name] = true
+				}
 				if err := applyLegacyRole(rc, fr, masks[name], lang); err != nil {
 					return nil, err
 				}
@@ -1189,6 +1212,9 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, raw
 				rc = &RoleConfig{Name: name, Mode: ModePrimary, MaxSteps: cfg.MaxSteps, LLMTimeout: defaultLLMTimeout}
 				out.Roles[name] = rc
 				order = append(order, name)
+			}
+			if fr.DelegateTo != nil {
+				explicitDelegateTo[name] = true
 			}
 			if err := applyLegacyRole(rc, fr, nil, lang); err != nil {
 				return nil, err
@@ -1223,6 +1249,25 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, raw
 			}
 		}
 		rc.DelegateTo = targets
+	}
+
+	// Унаследованный дефолтный delegate_to не должен ломать загрузку при disabled-цели.
+	for _, name := range order {
+		if explicitDelegateTo[name] {
+			continue
+		}
+		rc := out.Roles[name]
+		if len(rc.DelegateTo) == 0 {
+			continue
+		}
+		kept := make([]string, 0, len(rc.DelegateTo))
+		for _, target := range rc.DelegateTo {
+			if disabled[target] {
+				continue
+			}
+			kept = append(kept, target)
+		}
+		rc.DelegateTo = kept
 	}
 
 	for _, name := range order {

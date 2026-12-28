@@ -91,7 +91,7 @@ func TestSelfBranchTool(t *testing.T) {
 	}
 
 	// ограничения ролей: orchestrator_smart/orchestrator/reviewer/plan — только current/list
-	for _, role := range []string{"orchestrator_smart", "orchestrator", "reviewer", "plan"} {
+	for _, role := range []string{"orchestrator_smart", "orchestrator", "reviewer", "plan", "explore"} {
 		ro := tctx
 		ro.Role = role
 		if _, err := branchTool.Execute(ctx, map[string]any{"action": "current"}, ro); err != nil {

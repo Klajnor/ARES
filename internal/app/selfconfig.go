@@ -28,7 +28,7 @@ const selfConfigDescription = `Self-configuration of ARES (agents/orchestration 
 action=get: return current agents.json path/content (raw JSON object or null) as agents_file{path, exists, content, content_masked}, effective default_agent, effective agents (name, mode, hidden, description, provider, model, base_url, reasoning_effort, can_delegate, delegate_to, max_steps; disabled agents omitted), effective global settings, and warnings; never includes API keys or secrets. URL userinfo inside agents_file.content is masked recursively (content remains valid JSON; content_masked: true plus a warning when masking occurred; credentials in base_url must be re-entered when editing).
 action=validate: validate candidate config (full agents.json document: default_agent, agents map) and/or settings (allowed global keys only) without writing anything. Validation includes schema checks (same merge/validation path as agents.json loading) AND a live model health probe: minimal real chat request to every distinct effective (provider, base_url, model, resolved API key) — different keys are probed separately — supporting OpenAI-compatible and Anthropic endpoints (validate performs real network calls). Error text and URLs are sanitized (Redact + MaskURLs). Missing/invalid ARES_AGENTS_FILE or schema errors return ok:false before any probe (no network). Returns JSON {ok, errors, warnings, probed, default_agent, agents_count}.
 action=apply: run the same validation + health probe; if any error or probe failure nothing is written. Only when everything passes: write canonical agents.json (if config given) and/or update global settings, reload runtime; changes take effect from the next turn. Any failure after the first mutation rolls back best-effort; a failed apply before the first mutation creates neither agents.json nor ares.db. Returns JSON {ok, applied, default_agent, note}.
-Read-only roles (plan, reviewer) may only use get and validate; apply is denied.`
+Read-only roles (plan, reviewer, explore) may only use get and validate; apply is denied.`
 
 const selfConfigParameters = `{"type":"object","properties":{"action":{"type":"string","enum":["get","validate","apply"],"description":"Action: get current config, validate candidate with live model probe (no writes), apply validated changes with rollback on failure"},"config":{"type":"object","description":"Full agents.json document (default_agent, agents map) with the same schema as agents.json"},"settings":{"type":"object","additionalProperties":{"type":"string"},"description":"Global settings overrides. Allowed keys: ARES_PROVIDER, ARES_MODEL, ARES_BASE_URL, ARES_REASONING_EFFORT, ARES_LANG, ARES_LLM_TIMEOUT, ARES_CONTEXT_WINDOW, ARES_COMPACT_RESERVE, ARES_COMPACT_KEEP_TOKENS, ARES_QUEUE_MODE, ARES_STEERING_MODE, ARES_FOLLOWUP_MODE, ARES_TOOL_EXECUTION"}},"required":["action"]}`
 
@@ -57,7 +57,7 @@ var selfConfigAllowedSettings = func() map[string]bool {
 }()
 
 func isReadOnlyRole(role string) bool {
-	return role == "reviewer" || role == "plan"
+	return role == "reviewer" || role == "plan" || role == "explore"
 }
 
 // sanitizeSelfConfigText маскирует userinfo в URL и зарегистрированные секреты.

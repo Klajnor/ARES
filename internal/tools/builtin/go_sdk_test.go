@@ -44,8 +44,8 @@ func TestGoSDKToolStatusAndRoleChecks(t *testing.T) {
 		t.Errorf("status без поля required: %v", status)
 	}
 
-	// reviewer/plan могут status, но не install
-	for _, role := range []string{"reviewer", "plan"} {
+	// reviewer/plan/explore могут status, но не install
+	for _, role := range []string{"reviewer", "plan", "explore"} {
 		roCtx := tctx
 		roCtx.Role = role
 		if _, err := tool.Execute(ctx, map[string]any{"action": "status"}, roCtx); err != nil {

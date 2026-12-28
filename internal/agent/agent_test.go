@@ -906,6 +906,8 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 			return "worker"
 		case strings.HasPrefix(system, "Ты — reviewer"):
 			return "reviewer"
+		case strings.HasPrefix(system, "Ты — explore"):
+			return "explore"
 		}
 		return "unknown"
 	}
@@ -941,8 +943,8 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 			mu.Unlock()
 
 			w.Header().Set("Content-Type", "application/json")
-			if role == "orchestrator" && n <= 3 {
-				targets := []string{"worker", "reviewer", "worker-very-smart"}
+			if role == "orchestrator" && n <= 4 {
+				targets := []string{"worker", "reviewer", "worker-very-smart", "explore"}
 				target := targets[n-1]
 				args, _ := json.Marshal(map[string]any{"agent": target, "description": "-> " + target, "prompt": "поручение " + target})
 				_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c%d","type":"function","function":{"name":"delegate","arguments":%q}}]},"finish_reason":"tool_calls"}]}`, n, string(args))
@@ -986,17 +988,17 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if outcome.StopReason != StopFinal || outcome.Text != "ответ orchestrator" || outcome.Steps != 4 {
+	if outcome.StopReason != StopFinal || outcome.Text != "ответ orchestrator" || outcome.Steps != 5 {
 		t.Fatalf("outcome = %+v", outcome)
 	}
-	if len(requests) != 7 {
-		t.Fatalf("запросов = %d, want 7", len(requests))
+	if len(requests) != 8 {
+		t.Fatalf("запросов = %d, want 8", len(requests))
 	}
 	byRole := map[string][]requestInfo{}
 	for _, req := range requests {
 		byRole[roleFromSystem(req.System)] = append(byRole[roleFromSystem(req.System)], req)
 	}
-	if len(byRole["orchestrator"]) != 4 {
+	if len(byRole["orchestrator"]) != 5 {
 		t.Fatalf("orchestrator запросов = %d", len(byRole["orchestrator"]))
 	}
 	for _, req := range byRole["orchestrator"] {
@@ -1029,6 +1031,20 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 	smartReq := byRole["worker-very-smart"][0]
 	if smartReq.Model != "smart-model" || smartReq.URL != globalSrv.URL+"/chat/completions" || smartReq.Auth != "Bearer sk-global" || !contains(smartReq.Tools, "self_write") || contains(smartReq.Tools, "delegate") {
 		t.Errorf("very-smart request = %+v", smartReq)
+	}
+	exploreReq := byRole["explore"][0]
+	if exploreReq.Model != "orch-model" || exploreReq.URL != globalSrv.URL+"/chat/completions" || exploreReq.Auth != "Bearer sk-global" {
+		t.Errorf("explore request = %+v", exploreReq)
+	}
+	for _, forbidden := range []string{"delegate", "shell_exec", "self_write", "edit", "self_config", "self_branch", "ask_user"} {
+		if contains(exploreReq.Tools, forbidden) {
+			t.Errorf("explore tools содержат %s", forbidden)
+		}
+	}
+	for _, want := range []string{"grep", "glob", "self_read", "workspace_read"} {
+		if !contains(exploreReq.Tools, want) {
+			t.Errorf("explore tools не содержат %s", want)
+		}
 	}
 }
 

@@ -272,7 +272,7 @@ func TestAgentSettingsModelEffort(t *testing.T) {
 		t.Fatalf("settings list title = %q", d.Title())
 	}
 	// Все настроенные агенты (включая subagent/hidden-порядок) в списке.
-	for _, name := range []string{"orchestrator_smart", "orchestrator", "build", "plan", "worker", "reviewer", "worker-very-smart"} {
+	for _, name := range []string{"orchestrator_smart", "orchestrator", "build", "plan", "worker", "reviewer", "worker-very-smart", "explore"} {
 		it := selectItemByValue(t, a, "agent:"+name)
 		if it.Label != name {
 			t.Errorf("settings item %s label = %q", name, it.Label)
