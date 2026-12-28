@@ -2,10 +2,16 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
+	"ares/internal/buildinfo"
+	"ares/internal/fsutil"
 	"ares/internal/i18n"
 	"ares/internal/providers"
 	"ares/internal/roles"
@@ -21,7 +27,7 @@ type ProviderProbeResult struct {
 	OK         bool   `json:"ok"`
 	LatencyMs  int64  `json:"latency_ms"`
 	Error      string `json:"error,omitempty"`
-	KeySource  string `json:"key_source"`         // db | env | none | local
+	KeySource  string `json:"key_source"`         // db | env | none | local | candidate
 	KeyName    string `json:"key_name,omitempty"` // имя ключа в БД или имя env-переменной (безопасно)
 	KeyHint    string `json:"key_hint,omitempty"` // …last4 только для ключа из БД (безопасно)
 }
@@ -30,6 +36,124 @@ type ProviderProbeResult struct {
 // выбранному провайдеру с ключом именно его бакета (ResolveRoleAPIKey). Секреты и URL в
 // результате/ошибках маскируются (Redact + MaskURLSecrets); сам ключ нигде не возвращается.
 func (r *Runtime) ProbeProvider(ctx context.Context, providerID, model string) (ProviderProbeResult, error) {
+	return r.probeProviderInternal(ctx, providerID, model, nil)
+}
+
+// ProbeProviderWithKey проверяет указанный кандидатный ключ провайдера, не читая его из БД и НЕ сохраняя его.
+// Пустой apiKey — эквивалент проверки текущего ключа (ProbeProvider).
+func (r *Runtime) ProbeProviderWithKey(ctx context.Context, providerID, model, apiKey string) (ProviderProbeResult, error) {
+	cand := strings.TrimSpace(apiKey)
+	if cand == "" {
+		return r.ProbeProvider(ctx, providerID, model)
+	}
+	return r.probeProviderInternal(ctx, providerID, model, &cand)
+}
+
+// openCodeGoUsageURL строит бесплатный GET <go base>/inference/go/v1/usage из Base URL
+// пресета opencode-go (или совместимого endpoint'а с /inference/go в пути).
+func openCodeGoUsageURL(baseURL string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || u == nil {
+		return "", false
+	}
+	idx := strings.Index(u.Path, "/inference/go")
+	if idx < 0 {
+		return "", false
+	}
+	u2 := *u
+	u2.Path = u.Path[:idx] + "/inference/go/v1/usage"
+	u2.RawPath = ""
+	u2.RawQuery = ""
+	u2.ForceQuery = false
+	u2.Fragment = ""
+	u2.User = nil
+	return u2.String(), true
+}
+
+// isOpenCodeGoPresetOrURL — провайдер OpenCode Go по ID пресета или по endpoint'у.
+func isOpenCodeGoPresetOrURL(p providers.Provider, baseURL string) bool {
+	if strings.EqualFold(strings.TrimSpace(p.ID), "opencode-go") {
+		return true
+	}
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || u == nil {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), "opencode.ai") && strings.Contains(u.Path, "/inference/go")
+}
+
+// openCodeGoErrorMessage достаёт message из тела ответа ({"error":{"message":...}},
+// {"error":"..."}, {"message":...}), иначе возвращает сырое тело.
+func openCodeGoErrorMessage(text string) string {
+	var data struct {
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(text), &data); err == nil {
+		trimmed := []byte(strings.TrimSpace(string(data.Error)))
+		if len(trimmed) > 0 && trimmed[0] == '"' {
+			var s string
+			if json.Unmarshal(trimmed, &s) == nil && strings.TrimSpace(s) != "" {
+				return s
+			}
+		}
+		if len(trimmed) > 0 {
+			var nested struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(trimmed, &nested) == nil && strings.TrimSpace(nested.Message) != "" {
+				return nested.Message
+			}
+		}
+		if strings.TrimSpace(data.Message) != "" {
+			return data.Message
+		}
+	}
+	return text
+}
+
+// checkOpenCodeGoUsage — бесплатный GET /inference/go/v1/usage: 401 = невалидный/истёкший/
+// отозванный ключ, 403 = ключ валиден, но нет подписки Go. Прочие статусы и сетевые ошибки
+// не прерывают пробу (fallback на chat-пробу). Секрет не возвращается и не логируется.
+func (r *Runtime) checkOpenCodeGoUsage(ctx context.Context, usageURL, key, sessionID string, timeout int) (int, string, error) {
+	d := 15 * time.Second
+	if t := time.Duration(timeout) * time.Second; t > 0 && t < d {
+		d = t
+	}
+	gctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	req, err := http.NewRequestWithContext(gctx, http.MethodGet, usageURL, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	ver := strings.TrimLeft(strings.TrimSpace(buildinfo.Version), "vV")
+	if ver == "" {
+		ver = "dev"
+	}
+	req.Header.Set("User-Agent", "ares/"+ver)
+	req.Header.Set("x-opencode-session", sessionID)
+	hc := r.httpClient
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, 32<<10))
+	if rerr != nil {
+		body = nil
+	}
+	excerpt := strings.TrimSpace(openCodeGoErrorMessage(string(body)))
+	// Маскируем ДО обрезки, чтобы секрет на границе не утёк.
+	excerpt = security.Redact(security.MaskURLs(excerpt))
+	excerpt = fsutil.CutRunes(excerpt, 300)
+	return resp.StatusCode, excerpt, nil
+}
+
+func (r *Runtime) probeProviderInternal(ctx context.Context, providerID, model string, candidateKey *string) (ProviderProbeResult, error) {
 	if r == nil {
 		return ProviderProbeResult{}, errors.New("app: нет рантайма")
 	}
@@ -71,19 +195,25 @@ func (r *Runtime) ProbeProvider(ctx context.Context, providerID, model string) (
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	status := r.ProviderKeyStatus(p)
 	res := ProviderProbeResult{
 		ProviderID: p.ID,
 		Provider:   p.Name,
 		Model:      m,
 		BaseURL:    security.MaskURLSecrets(baseURL),
-		KeySource:  status.Source,
 	}
-	if status.Source == "db" {
-		res.KeyName = status.KeyName
-		res.KeyHint = status.Hint
-	} else if status.Source == "env" {
-		res.KeyName = status.EnvName
+	var key string
+	if candidateKey != nil {
+		key = strings.TrimSpace(*candidateKey)
+		res.KeySource = "candidate"
+	} else {
+		status := r.ProviderKeyStatus(p)
+		res.KeySource = status.Source
+		if status.Source == "db" {
+			res.KeyName = status.KeyName
+			res.KeyHint = status.Hint
+		} else if status.Source == "env" {
+			res.KeyName = status.EnvName
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		res.Error = security.MaskURLSecrets(err.Error())
@@ -96,7 +226,9 @@ func (r *Runtime) ProbeProvider(ctx context.Context, providerID, model string) (
 		Model:      m,
 		BaseURL:    baseURL,
 	}
-	key := r.ResolveRoleAPIKey("probe", probeRC)
+	if candidateKey == nil {
+		key = r.ResolveRoleAPIKey("probe", probeRC)
+	}
 	if strings.TrimSpace(key) != "" {
 		security.RegisterSecret(key)
 	}
@@ -105,17 +237,40 @@ func (r *Runtime) ProbeProvider(ctx context.Context, providerID, model string) (
 		timeout = 60
 	}
 	start := time.Now()
+	sessionID := "ses_probe_" + fsutil.RandomHex(8)
+	// OpenCode Go: сначала бесплатная проверка ключа на /inference/go/v1/usage, чтобы 401/403
+	// вернуть сразу (без тратящего токены chat-запроса) и с точной причиной.
+	if strings.TrimSpace(key) != "" && isOpenCodeGoPresetOrURL(p, baseURL) {
+		if usageURL, ok := openCodeGoUsageURL(baseURL); ok {
+			code, excerpt, uerr := r.checkOpenCodeGoUsage(ctx, usageURL, key, sessionID, timeout)
+			if uerr == nil {
+				switch code {
+				case http.StatusUnauthorized:
+					res.LatencyMs = time.Since(start).Milliseconds()
+					res.OK = false
+					res.Error = i18n.T(lang, "app.probe.go401")
+					return res, nil
+				case http.StatusForbidden:
+					res.LatencyMs = time.Since(start).Milliseconds()
+					res.OK = false
+					res.Error = i18n.T(lang, "app.probe.go403", excerpt)
+					return res, nil
+				}
+			}
+		}
+	}
 	// Заголовки/bearerAuth/maxTokensField и прочие рантайм-настройки models.json —
 	// как у AgentSystem.buildLLM, иначе провайдеры с авторизацией через header
 	// падают с 401 на пробе, хотя реальный агент работает.
 	rs := providers.ResolveModelRuntimeSettings(list, p.API, baseURL, m)
 	pr := r.probeSelfConfigModel(ctx, selfConfigProbeTarget{
-		Provider: p.API,
-		BaseURL:  baseURL,
-		Model:    m,
-		APIKey:   key,
-		Timeout:  timeout,
-		Runtime:  &rs,
+		Provider:  p.API,
+		BaseURL:   baseURL,
+		Model:     m,
+		APIKey:    key,
+		Timeout:   timeout,
+		Runtime:   &rs,
+		SessionID: sessionID,
 	})
 	res.LatencyMs = time.Since(start).Milliseconds()
 	res.OK = pr.OK
