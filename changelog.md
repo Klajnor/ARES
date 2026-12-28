@@ -54,7 +54,15 @@ Newest entries first. Every entry is bilingual RU + EN.
   освобождения `settingsMu`, пока `PersistSettings` писал в неё — теперь снимок
   `runtimeSnapshot` под `settingsMu` копирует `Env` (и захватывает указатель `Roles`), а
   `settingsResponse`/проверка роли в `handleMessages` читают только снимок; регрессия
-  `internal/interfaces/web/settings_concurrent_test.go`.
+  `internal/interfaces/web/settings_concurrent_test.go`. Дополнительно синхронизация настроек `Runtime`
+  вынесена в собственный `Runtime.settingsMu` и снимок `Runtime.SnapshotSettings()` (копия `Config` по
+  значению, копия map `Env`, указатель `Roles`): `PersistSettings`/`RefreshProviderKeys`/`self_config`
+  rollback пишут поля только под ним, а `NewAgentSystem` получает собственную `&cfgCopy` и копию `Env`
+  (не `&r.Config`/`r.Env`) — закрывает гонку с `self_config apply` внутри параллельного хода и с
+  web-снимками (`TestSettingsGetConcurrentWithSelfConfigApply`,
+  `TestParallelSelfConfigApplyAndSnapshots`, `TestSnapshotSettingsIsolatedFromPersist`,
+  `TestNewAgentSystemIsolatedFromPersist`); `repoPromptLine`/`evolutionPromptLine` больше не держат
+  `s.mu` во время git-подпроцессов (double-check по неизменности `RootDir`).
 
 ### English
 - **New built-in tools (`internal/tools/builtin`, `internal/roles`, `internal/app`)**: `edit` (targeted
@@ -101,7 +109,15 @@ Newest entries first. Every entry is bilingual RU + EN.
   `settingsMu` was released while `PersistSettings` wrote it — `runtimeSnapshot` now copies `Env` and
   captures the `Roles` pointer under `settingsMu`, and `settingsResponse`/the `handleMessages` role
   check read only the snapshot; regression
-  `internal/interfaces/web/settings_concurrent_test.go`.
+  `internal/interfaces/web/settings_concurrent_test.go`. In addition, `Runtime` settings synchronization
+  moved to its own `Runtime.settingsMu` and `Runtime.SnapshotSettings()` (Config by value, Env map copy,
+  Roles pointer): `PersistSettings`/`RefreshProviderKeys`/`self_config` rollback write those fields only
+  under it, and `NewAgentSystem` receives its own `&cfgCopy` and Env copy (not `&r.Config`/`r.Env`) —
+  closing the race with `self_config apply` inside a parallel turn and with web snapshots
+  (`TestSettingsGetConcurrentWithSelfConfigApply`, `TestParallelSelfConfigApplyAndSnapshots`,
+  `TestSnapshotSettingsIsolatedFromPersist`, `TestNewAgentSystemIsolatedFromPersist`); `repoPromptLine`/
+  `evolutionPromptLine` no longer hold `s.mu` during git subprocesses (double-check that `RootDir` did
+  not change).
 
 ---
 

@@ -67,7 +67,16 @@ Test speed and environment isolation:
   `TestSettingsEnvConcurrentReadsWrites` (8 goroutines × 25 iterations of parallel HTTP `GET /api/settings`,
   `/api/knowledge`, `GET`/`POST /api/sessions` and `POST /api/settings` changing `ARES_MODEL`/
   `ARES_REASONING_EFFORT`; no `t.Parallel`) covers reading the `rt.Env` map in `settingsResponse` vs
-  `PersistSettings` writing it. Existing `TestSettingsGetConcurrentWithPost` stays unchanged.
+  `PersistSettings` writing it; `TestSettingsGetConcurrentWithSelfConfigApply` (parallel `GET /api/settings`
+  + `/api/knowledge` while the real `self_config` tool runs `action:"apply"` with a local `httptest` model
+  probe; asserts `ok:true` applies and probe calls > 0) covers `self_config apply` inside a turn racing with
+  web snapshots. `internal/app/settings_snapshot_test.go`: `TestSnapshotSettingsIsolatedFromPersist`
+  (`Config` by value + `Env` map copy isolated from `PersistSettings`),
+  `TestNewAgentSystemIsolatedFromPersist` (own `&cfgCopy`, never `&r.Config`) and
+  `TestParallelSelfConfigApplyAndSnapshots` (real `self_config apply` on a local `httptest` probe parallel
+  with `SnapshotSettings`/`NewAgentSystem`/`runtimeEnv`; asserts `ok:true` and probe calls > 0).
+  `internal/agent` `TestNewAgentSystemCopiesEnvMap` (defensive `Env` copy). Existing
+  `TestSettingsGetConcurrentWithPost` stays unchanged.
 
 `*_test.go` with `testing`, no network (httptest/temp dirs; local git/go; the `internal/tools/builtin` helper
 `newGoRepo` creates a test repo whose `.gitignore` ignores `example`): settings DB (`internal/settings`:

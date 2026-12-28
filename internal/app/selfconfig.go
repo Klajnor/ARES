@@ -270,7 +270,11 @@ type selfConfigAgent struct {
 
 func (r *Runtime) selfConfigGet() (string, error) {
 	env := r.runtimeEnv()
-	path, exists, err := roles.AgentsFilePath(r.SettingsDir, r.Config.DataDir, env)
+	snap := r.SnapshotSettings()
+	if snap.Roles == nil {
+		return "", errors.New("self_config: roles are not loaded")
+	}
+	path, exists, err := roles.AgentsFilePath(r.SettingsDir, snap.Config.DataDir, env)
 	if err != nil {
 		return "", fmt.Errorf("self_config: %w", err)
 	}
@@ -291,9 +295,9 @@ func (r *Runtime) selfConfigGet() (string, error) {
 			}
 		}
 	}
-	agents := make([]selfConfigAgent, 0, len(r.Roles.Order))
-	for _, name := range r.Roles.Order {
-		rc := r.Roles.Role(name)
+	agents := make([]selfConfigAgent, 0, len(snap.Roles.Order))
+	for _, name := range snap.Roles.Order {
+		rc := snap.Roles.Role(name)
 		if rc == nil {
 			continue
 		}
@@ -312,20 +316,21 @@ func (r *Runtime) selfConfigGet() (string, error) {
 			MaxSteps:        rc.MaxSteps,
 		})
 	}
+	cfg := snap.Config
 	settingsOut := map[string]string{
-		"ARES_PROVIDER":            r.Config.Provider,
-		"ARES_MODEL":               r.Config.Model,
-		"ARES_BASE_URL":            security.MaskURL(r.Config.BaseURL),
-		"ARES_REASONING_EFFORT":    r.Config.ReasoningEffort,
-		"ARES_LANG":                r.Config.Lang,
-		"ARES_LLM_TIMEOUT":         strconv.Itoa(r.Config.LLMTimeout),
-		"ARES_CONTEXT_WINDOW":      strconv.Itoa(r.Config.ContextWindow),
-		"ARES_COMPACT_RESERVE":     strconv.Itoa(r.Config.CompactReserve),
-		"ARES_COMPACT_KEEP_TOKENS": strconv.Itoa(r.Config.CompactKeepTokens),
-		"ARES_QUEUE_MODE":          r.Config.QueueMode,
-		"ARES_STEERING_MODE":       r.Config.SteeringMode,
-		"ARES_FOLLOWUP_MODE":       r.Config.FollowUpMode,
-		"ARES_TOOL_EXECUTION":      r.Config.ToolExecution,
+		"ARES_PROVIDER":            cfg.Provider,
+		"ARES_MODEL":               cfg.Model,
+		"ARES_BASE_URL":            security.MaskURL(cfg.BaseURL),
+		"ARES_REASONING_EFFORT":    cfg.ReasoningEffort,
+		"ARES_LANG":                cfg.Lang,
+		"ARES_LLM_TIMEOUT":         strconv.Itoa(cfg.LLMTimeout),
+		"ARES_CONTEXT_WINDOW":      strconv.Itoa(cfg.ContextWindow),
+		"ARES_COMPACT_RESERVE":     strconv.Itoa(cfg.CompactReserve),
+		"ARES_COMPACT_KEEP_TOKENS": strconv.Itoa(cfg.CompactKeepTokens),
+		"ARES_QUEUE_MODE":          cfg.QueueMode,
+		"ARES_STEERING_MODE":       cfg.SteeringMode,
+		"ARES_FOLLOWUP_MODE":       cfg.FollowUpMode,
+		"ARES_TOOL_EXECUTION":      cfg.ToolExecution,
 	}
 	out := map[string]any{
 		"agents_file": map[string]any{
@@ -334,7 +339,7 @@ func (r *Runtime) selfConfigGet() (string, error) {
 			"content":        content,
 			"content_masked": contentMasked,
 		},
-		"default_agent": r.Roles.Primary,
+		"default_agent": snap.Roles.Primary,
 		"agents":        agents,
 		"settings":      settingsOut,
 		"warnings":      warnings,
@@ -575,11 +580,12 @@ func (r *Runtime) selfConfigApply(ctx context.Context, args map[string]any) (str
 	}
 
 	env := r.runtimeEnv()
+	snap := r.SnapshotSettings()
 	agentsPath := ""
 	var oldBytes []byte
 	oldFileExists := false
 	if req.configProvided {
-		path, exists, err := roles.AgentsFilePath(r.SettingsDir, r.Config.DataDir, env)
+		path, exists, err := roles.AgentsFilePath(r.SettingsDir, snap.Config.DataDir, env)
 		if err != nil {
 			return "", fmt.Errorf("self_config: %w", err)
 		}
@@ -608,11 +614,15 @@ func (r *Runtime) selfConfigApply(ctx context.Context, args map[string]any) (str
 		for k := range cand.updates {
 			v, ok := os.LookupEnv(k)
 			oldProcEnv[k] = envSnapshot{value: v, exists: ok}
+		}
+		r.settingsMu.Lock()
+		for k := range cand.updates {
 			if r.Env != nil {
 				v, ok := r.Env[k]
 				oldRuntimeEnv[k] = envSnapshot{value: v, exists: ok}
 			}
 		}
+		r.settingsMu.Unlock()
 	}
 
 	mutatedFile := false
@@ -637,6 +647,8 @@ func (r *Runtime) selfConfigApply(ctx context.Context, args map[string]any) (str
 				}
 			}
 			_ = r.PersistSettings(restoreUpdates, restoreDeletes)
+			// Откат process env и r.Env — под r.settingsMu (PersistSettings выше уже отпустил лок).
+			r.settingsMu.Lock()
 			for k := range cand.updates {
 				if o := oldProcEnv[k]; o.exists {
 					_ = os.Setenv(k, o.value)
@@ -651,6 +663,7 @@ func (r *Runtime) selfConfigApply(ctx context.Context, args map[string]any) (str
 					}
 				}
 			}
+			r.settingsMu.Unlock()
 		}
 		if runtimeTouched || mutatedSettings {
 			_ = r.PersistSettings(nil, nil)
@@ -683,7 +696,8 @@ func (r *Runtime) selfConfigApply(ctx context.Context, args map[string]any) (str
 		rollback()
 		return "", err
 	}
-	if r.Roles == nil || r.Roles.Primary == "" || r.Roles.PrimaryRole() == nil {
+	reloaded := r.SnapshotSettings()
+	if reloaded.Roles == nil || reloaded.Roles.Primary == "" || reloaded.Roles.PrimaryRole() == nil {
 		rollback()
 		return "", errors.New("self_config: reloaded roles are invalid")
 	}
@@ -706,7 +720,7 @@ func (r *Runtime) selfConfigApply(ctx context.Context, args map[string]any) (str
 	out := map[string]any{
 		"ok":            true,
 		"applied":       applied,
-		"default_agent": r.Primary,
+		"default_agent": reloaded.Primary,
 		"note":          "changes take effect from the next turn",
 	}
 	return marshalSelfConfigJSON(out)

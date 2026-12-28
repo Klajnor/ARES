@@ -52,14 +52,16 @@ type Server struct {
 	lang      string
 	mu        sync.Mutex
 	turnLocks map[string]*sessionTurn
-	// settingsMu сериализует запись настроек (PersistSettings + записи в сессию) и защищает
-	// activeTurns и снимок изменяемых полей рантайма (rt.Config/rt.Roles/rt.Primary/rt.Workspace
-	// и копию карты rt.Env). Инвариант: запись настроек и активные ходы взаимоисключающие — при
-	// activeTurns > 0 POST /api/settings отвечает 409 busy; код вне хода читает rt.* только через
-	// settingsSnapshot() (короткий снимок под settingsMu: Config/Roles/Primary/Workspace и новая
-	// map-копия Env; сам лок не держится во время storage/FS-работы), а код хода — после
-	// beginTurn() (до endTurn() писатель не может стартовать).
-	// GET /api/settings берёт только краткий снимок (разрешён во время хода, ложного 409 нет).
+	// settingsMu сериализует запись настроек web-сервером (POST /api/settings: PersistSettings +
+	// записи в сессию) и учитывает активные ходы (activeTurns): при activeTurns > 0 POST
+	// /api/settings отвечает 409 busy (исключение — self_config apply ВНУТРИ самого хода: он
+	// вызывает Runtime.PersistSettings напрямую, не через web.settingsMu). Поэтому
+	// консистентность полей Runtime (Env/Config/Roles/Primary) обеспечивает собственный
+	// Runtime.settingsMu и снимок rt.SnapshotSettings(); web.settingsSnapshot()/snapshotLocked()
+	// вызывают его под web.settingsMu. Порядок захвата: web.settingsMu → r.settingsMu (внутри
+	// SnapshotSettings, лок r отпускается до возврата); Runtime никогда не берёт web.settingsMu
+	// → цикла блокировок нет. GET /api/settings берёт только краткий снимок (разрешён во время
+	// хода, ложного 409 нет); self лок не держится во время storage/FS-работы.
 	settingsMu  sync.Mutex
 	activeTurns int
 	// bindLoopback — сервер слушает петлю: Host обязан быть loopback-именем (защита от DNS rebinding).
@@ -545,7 +547,9 @@ func (s *Server) deleteSession(w http.ResponseWriter, id string) {
 }
 
 // runtimeSnapshot — согласованный снимок изменяемых PersistSettings полей рантайма
-// (берётся под settingsMu; сам лок не удерживается во время storage/FS-работы).
+// (берётся под web.settingsMu; поля Runtime копируются коротким снимком
+// rt.SnapshotSettings() под собственным Runtime.settingsMu; сам лок не удерживается
+// во время storage/FS-работы).
 // roleProvider/roleBaseURL/roleModel — резолв primary-роли (дефолт провайдера/roles.json/роль-env),
 // как в RPC set_model; fallback на глобальный Config.
 type runtimeSnapshot struct {
@@ -555,11 +559,12 @@ type runtimeSnapshot struct {
 	roleProvider string
 	roleBaseURL  string
 	roleModel    string
-	// env — копия карты rt.Env (новая map), снятая под settingsMu: PersistSettings
-	// мутирует r.Env под тем же локом, поэтому снимок читается уже без гонок.
+	// env — новая map-копия rt.Env из Runtime.SnapshotSettings (Runtime.settingsMu):
+	// PersistSettings/self_config apply мутируют r.Env под тем же Runtime.settingsMu,
+	// поэтому снимок читается уже без гонок.
 	env map[string]string
-	// roles — указатель на сменяемый rt.Roles; снят под settingsMu (PersistSettings
-	// заменяет указатель целиком, старый объект не мутируется).
+	// roles — указатель на сменяемый rt.Roles из Runtime.SnapshotSettings (PersistSettings/
+	// RefreshProviderKeys заменяют указатель целиком, старый объект не мутируется).
 	roles *roles.Config
 }
 
@@ -569,25 +574,23 @@ func (s *Server) settingsSnapshot() runtimeSnapshot {
 	return s.snapshotLocked()
 }
 
-// snapshotLocked — то же, но под уже взятым settingsMu.
+// snapshotLocked — то же, но под уже взятым web.settingsMu.
+// Внутри вызывается rt.SnapshotSettings() (берёт Runtime.settingsMu и сразу отпускает);
+// порядок захвата всегда web.settingsMu → Runtime.settingsMu, обратного пути нет.
 func (s *Server) snapshotLocked() runtimeSnapshot {
+	rs := s.rt.SnapshotSettings()
 	snap := runtimeSnapshot{
-		cfg:          s.rt.Config,
-		primary:      s.rt.Primary,
-		workspace:    s.rt.Workspace,
-		roleProvider: s.rt.Config.Provider,
-		roleBaseURL:  s.rt.Config.BaseURL,
-		roleModel:    s.rt.Config.Model,
-		roles:        s.rt.Roles,
+		cfg:          rs.Config,
+		primary:      rs.Primary,
+		workspace:    rs.Workspace,
+		roleProvider: rs.Config.Provider,
+		roleBaseURL:  rs.Config.BaseURL,
+		roleModel:    rs.Config.Model,
+		env:          rs.Env,
+		roles:        rs.Roles,
 	}
-	if s.rt.Env != nil {
-		snap.env = make(map[string]string, len(s.rt.Env))
-		for k, v := range s.rt.Env {
-			snap.env[k] = v
-		}
-	}
-	if s.rt.Roles != nil {
-		if pc := s.rt.Roles.PrimaryRole(); pc != nil {
+	if rs.Roles != nil {
+		if pc := rs.Roles.PrimaryRole(); pc != nil {
 			snap.roleProvider = pc.Provider
 			snap.roleBaseURL = pc.BaseURL
 			snap.roleModel = pc.Model
@@ -856,8 +859,10 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if apiKeyProvided {
 			// Эффективный endpoint после этого запроса → корзина provider_keys.
-			effProvider := s.rt.Config.Provider
-			effBaseURL := s.rt.Config.BaseURL
+			// Текущие настройки — согласованным снимком Runtime (Runtime.settingsMu).
+			rs := s.rt.SnapshotSettings()
+			effProvider := rs.Config.Provider
+			effBaseURL := rs.Config.BaseURL
 			if v, ok := updates["ARES_PROVIDER"]; ok {
 				effProvider = v
 			}
@@ -1069,9 +1074,10 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 	}
 	snap := s.settingsSnapshot()
 	primaryRole := snap.primary
-	// snap.roles снят под settingsMu: PersistSettings заменяет rt.Roles указателем,
-	// поэтому проверка не гоняется с POST /api/settings.
-	if !snap.roles.IsPrimaryRole(session.Role) {
+	// snap.roles снят через Runtime.SnapshotSettings под Runtime.settingsMu: PersistSettings
+	// заменяет rt.Roles указателем, поэтому проверка не гоняется с POST /api/settings и
+	// self_config apply из параллельного хода.
+	if snap.roles == nil || !snap.roles.IsPrimaryRole(session.Role) {
 		s.writeError(w, http.StatusBadRequest, s.tr("web.error.sessionRole", session.Role, primaryRole))
 		return
 	}
@@ -1141,7 +1147,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 	sawDone, sawError := false, false
 	primary := agent.RoleName(session.Role)
 	if primary == "" {
-		primary = agent.RoleName(s.rt.Primary)
+		primary = agent.RoleName(snap.primary)
 	}
 	emit := func(event agent.AgentEvent) {
 		// Терминальные события учитываем только для собственного (primary) прогона,

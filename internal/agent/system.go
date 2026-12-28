@@ -184,12 +184,30 @@ func (s *AgentSystem) upgradeRootDir() {
 }
 
 // evolutionPromptLine — строка о готовности к пересборке (исходники ARES в ~/.ares/src и Go SDK
-// в ~/.ares/go с версией из go.mod) для runtime-блока промптов (резолвится один раз).
+// в ~/.ares/go с версией из go.mod) для runtime-блока промптов (резолвится один раз на RootDir).
+// Долгий evolve.Check (git-подпроцессы) выполняется ВНЕ s.mu; кэш обновляется под s.mu только
+// если s.Ctx.RootDir не сменился (upgradeRootDir) за время вычисления.
 func (s *AgentSystem) evolutionPromptLine() string {
 	s.mu.Lock()
+	if s.evolveDone {
+		line := s.evolveLine
+		s.mu.Unlock()
+		return line
+	}
+	rootDir := s.Ctx.RootDir
+	lang := s.Config.Lang
+	s.mu.Unlock()
+
+	line := evolve.Check(context.Background(), rootDir).PromptLine(lang)
+
+	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.Ctx.RootDir != rootDir {
+		// Корень сменился, пока шёл Check: не кэшируем устаревшую строку.
+		return line
+	}
 	if !s.evolveDone {
-		s.evolveLine = evolve.Check(context.Background(), s.Ctx.RootDir).PromptLine(s.Config.Lang)
+		s.evolveLine = line
 		s.evolveDone = true
 	}
 	return s.evolveLine
@@ -215,13 +233,19 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 		}
 		rolesCfg = loaded
 	}
+	// Собственная копия карты Env: напрямую переданная вызывающим map может мутироваться
+	// (например Runtime.PersistSettings) и не должна менять окружение этого AgentSystem.
+	envCopy := make(map[string]string, len(opts.Env))
+	for k, v := range opts.Env {
+		envCopy[k] = v
+	}
 	return &AgentSystem{
 		Config:                opts.Config,
 		Ctx:                   opts.Ctx,
 		Storage:               opts.Storage,
 		Tools:                 opts.Tools,
 		Roles:                 rolesCfg,
-		env:                   opts.Env,
+		env:                   envCopy,
 		extraPrompts:          opts.ExtraPrompts,
 		onEvent:               opts.OnEvent,
 		httpClient:            opts.HTTPClient,
@@ -350,12 +374,30 @@ func (s *AgentSystem) skillsPromptLine(workspace string) string {
 	return b.String()
 }
 
-// repoPromptLine — строка о происхождении сборки для системного промпта (резолвится один раз).
+// repoPromptLine — строка о происхождении сборки для системного промпта (резолвится один раз
+// на RootDir). Долгий buildinfo.Resolve (git-подпроцессы) идёт ВНЕ s.mu; кэш обновляется под
+// s.mu только если s.Ctx.RootDir не сменился (upgradeRootDir) за время вычисления.
 func (s *AgentSystem) repoPromptLine(ctx context.Context) string {
 	s.mu.Lock()
+	if s.repoDone {
+		line := s.repoInfo
+		s.mu.Unlock()
+		return line
+	}
+	rootDir := s.Ctx.RootDir
+	lang := s.Config.Lang
+	s.mu.Unlock()
+
+	line := buildinfo.Resolve(ctx, rootDir).PromptLine(lang)
+
+	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.Ctx.RootDir != rootDir {
+		// Корень сменился, пока шёл Resolve: не кэшируем устаревшую строку.
+		return line
+	}
 	if !s.repoDone {
-		s.repoInfo = buildinfo.Resolve(ctx, s.Ctx.RootDir).PromptLine(s.Config.Lang)
+		s.repoInfo = line
 		s.repoDone = true
 	}
 	return s.repoInfo

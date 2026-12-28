@@ -58,6 +58,39 @@ func newCtxUpgradeSystem(t *testing.T, rootDir, workspaceDir, srvURL string) (*A
 	return system, store
 }
 
+// TestNewAgentSystemCopiesEnvMap: NewAgentSystem копирует переданную map Env — последующие
+// мутации исходной map (например Runtime.PersistSettings) не меняют s.env этого AgentSystem.
+func TestNewAgentSystemCopiesEnvMap(t *testing.T) {
+	env := map[string]string{
+		"AI_API_KEY":    "sk-test",
+		"ARES_MODEL":    "before",
+		"ARES_DATA_DIR": "./data",
+		"ARES_LANG":     "en",
+	}
+	dir := t.TempDir()
+	cfg := config.LoadConfig(env, dir)
+	store := storage.New(cfg.DataDir)
+	sys, err := NewAgentSystem(AgentSystemOptions{
+		Config:  &cfg,
+		Ctx:     tools.ToolContext{RootDir: dir, DataDir: cfg.DataDir, KnowledgeDir: cfg.KnowledgeDir},
+		Storage: store,
+		Tools:   allTools(),
+		Env:     env,
+	})
+	if err != nil {
+		t.Fatalf("NewAgentSystem: %v", err)
+	}
+	env["ARES_MODEL"] = "after"
+	env["ARES_NEW_KEY"] = "new"
+	sys.mu.Lock()
+	gotModel := sys.env["ARES_MODEL"]
+	_, hasNew := sys.env["ARES_NEW_KEY"]
+	sys.mu.Unlock()
+	if gotModel != "before" || hasNew {
+		t.Errorf("s.env алиасит исходную map: ARES_MODEL=%q hasNew=%v", gotModel, hasNew)
+	}
+}
+
 // TestConcurrentRunUpgradeRootDirSnapshot — регрессия на гонку upgradeRootDir/чтения s.Ctx:
 // параллельные Run разных сессий одного AgentSystem вызывают upgradeRootDir (RootDir
 // переключается с не-repo на repo) и одновременно читают RootDir/WorkspaceDir, кэши

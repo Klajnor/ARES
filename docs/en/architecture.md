@@ -154,6 +154,27 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   DB in one transaction (`settings.DB.Apply`; rolls the env back and returns the error if open/Apply fails);
   only after that reassigns `Config`/`Roles`/`Primary` so the new settings apply live (header and next
   turns; roles without per-role overrides).
+  Settings synchronization (`settings_snapshot.go`, `Runtime.settingsMu sync.Mutex`): `Runtime.settingsMu`
+  guards the settings fields mutated by `PersistSettings`/`RefreshProviderKeys`/`self_config` rollback
+  (`Env`, `Config`, `Roles`, `Primary`). It is held only for short in-memory copies/assignments and never
+  while calling other `Runtime` methods that could take it again: `runtimeEnv()` copies `r.Env` under the
+  lock (`envCopy`) and does process-env/SQLite reads outside it; `PersistSettings` validates
+  `config.LoadConfig`/`roles.Load` outside the lock and wraps only its commit block (env snapshot, `os.Setenv`/
+  `Unsetenv`, `settings.Open`/`db.Apply`/`db.Close`, `r.Env`/`Config`/`Roles`/`Primary` writes and the local
+  `restore` closure) in `r.settingsMu`; `RefreshProviderKeys` takes it only for the final
+  `Config`/`Roles`/`Primary` assignments; `RestrictRoleTools` holds it around reading/mutating role tools;
+  `self_config` rollback mutates `r.Env` under it. `SnapshotSettings()` returns a coherent
+  `RuntimeSettingsSnapshot{Config (by value), Roles (*roles.Config pointer, replaced wholesale and never
+  mutated after build), Primary, Workspace, Env (fresh map copy)}` under `r.settingsMu` (nil-safe).
+  `NewAgentSystem` uses that snapshot: it passes its own `&cfgCopy` (never `&r.Config`) and the copied
+  `Env` map to `agent.NewAgentSystem` (which also defensively copies `Env`), so `PersistSettings`/
+  `RefreshProviderKeys`/`self_config apply` from a parallel turn never mutate the config/env of a running
+  turn; new settings apply to the next `NewAgentSystem` (next turn). `PrepareRun`/`ContextWindowFor`/
+  `contextWindowFallback`/`SwitchSessionAgent`/`selfConfigGet`/`selfConfigApply` read `Runtime` settings via
+  `SnapshotSettings()`. Tests: `internal/app/settings_snapshot_test.go`
+  (`TestSnapshotSettingsIsolatedFromPersist`, `TestNewAgentSystemIsolatedFromPersist`,
+  `TestParallelSelfConfigApplyAndSnapshots` — real `self_config apply` on a local `httptest` probe parallel
+  with `SnapshotSettings`/`NewAgentSystem`/`runtimeEnv`).
   `selfconfig.go` (`self_config` tool, `ExecutionMode: "sequential"`; placeholder appended in `BuildTools`,
   replaced in `New` by the runtime-bound closure `selfConfigTool(func() *Runtime { return rt })`; runtime
   test hook `selfConfigHook func(stage string) error` for stages `write`/`settings`/`reload`): actions
@@ -1108,22 +1129,27 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   routes), static composer
   markers in `TestStaticHealthAndTraversal`),
   `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`; `/api/settings` (`GET`/`POST`; other
-  methods → 405 `Allow: GET, POST`): concurrency scheme — `Server.settingsMu` (mutex) serializes writes and
-  protects `activeTurns` plus short snapshots of mutable runtime fields
-  (`runtimeSnapshot{cfg, primary, workspace, roleProvider, roleBaseURL, roleModel, env, roles}`, where
-  `role*` are resolved from `Roles.PrimaryRole()` with a `Config` fallback, `env` is a fresh copy of
-  `rt.Env` made under `settingsMu` — `PersistSettings` mutates `r.Env` in place under the same lock, and
-  `roles` is the current `rt.Roles` pointer captured under `settingsMu` since `PersistSettings` replaces
-  the pointer wholesale) via `settingsSnapshot()`/`snapshotLocked()`; the lock is not held during storage/FS
-  work. Outside a turn, `rt.*` is read only via `settingsSnapshot()`: `GET /api/settings` and the `POST`
-  response (`settingsResponse(snap)` reads `snap.env[name]` for provider key presence, never `rt.Env`),
-  `/api/knowledge[/:id]` (`cfg.KnowledgeDir`), `createSession` (`snap.primary`/`snap.workspace`) and the
-  `handleMessages` role check (`snap.roles.IsPrimaryRole`). `handleMessages` calls `beginTurn()`/`defer endTurn()` right after
-  `acquireTurn(sessionID)` (a global active-turn counter; from then until return `PersistSettings` cannot
-  start, so in-turn `rt.*` reads are safe); `GET` takes only a short snapshot (allowed during turns, no
-  false 409); `POST` validates decode/fields/session first (400/413/404), then under `settingsMu` checks
-  `activeTurns > 0` → 409 `web.error.busy`, runs `PersistSettings`, appends session entries (using
-  `snapshotLocked()`), unlocks, then responds with `settingsResponse(s.settingsSnapshot())`.
+  methods → 405 `Allow: GET, POST`): concurrency scheme — `Server.settingsMu` (mutex) serializes web writes
+  and protects `activeTurns`; mutable `Runtime` settings fields are copied through `rt.SnapshotSettings()`
+  under the Runtime's own `Runtime.settingsMu`. Lock order is always `web.settingsMu` →
+  `Runtime.settingsMu` (inside `snapshotLocked`, released before it returns); `Runtime` never takes
+  `web.settingsMu`, so there is no lock cycle. `runtimeSnapshot{cfg, primary, workspace, roleProvider,
+  roleBaseURL, roleModel, env, roles}` is built by `snapshotLocked()` from `rt.SnapshotSettings()` (`cfg`
+  copied by value, `env` is the fresh map copy, `roles` the captured pointer; `role*` are resolved from
+  `Roles.PrimaryRole()` with a `Config` fallback); the lock is not held during storage/FS work. This is
+  required because `self_config apply` inside a turn calls `Runtime.PersistSettings` directly without
+  `web.settingsMu`. Outside a turn, `rt.*` is read only via `settingsSnapshot()`: `GET /api/settings` and
+  the `POST` response (`settingsResponse(snap)` reads `snap.env[name]` for provider key presence, never
+  `rt.Env`), `/api/knowledge[/:id]` (`cfg.KnowledgeDir`), `createSession` (`snap.primary`/`snap.workspace`),
+  the `handleMessages` role check (`snap.roles`) and `updateSettings`' api_key endpoint fallback
+  (`rt.SnapshotSettings().Config.Provider/BaseURL`; no direct `s.rt.Config/Roles/Env/Primary` reads remain
+  in web). `handleMessages` calls `beginTurn()`/`defer endTurn()` right after
+  `acquireTurn(sessionID)` (a global active-turn counter; from then until return a web `POST /api/settings`
+  cannot start, though `self_config apply` inside the running turn still mutates Runtime under
+  `Runtime.settingsMu`); `GET` takes only a short snapshot (allowed during turns, no false 409); `POST`
+  validates decode/fields/session first (400/413/404), then under `settingsMu` checks `activeTurns > 0` →
+  409 `web.error.busy`, runs `PersistSettings`, appends session entries (using `snapshotLocked()`), unlocks,
+  then responds with `settingsResponse(s.settingsSnapshot())`.
   `settingsResponse(snap)`: `{provider, model, base_url (security.MaskURL), reasoning_effort, primary,
   preset_id, providers: [{id, name, api, base_url (MaskURL), default_model, needs_key, has_key
   (true when the provider has an explicit `models.json` `APIKey` OR its `KeyEnv` env var is non-empty in
@@ -1836,15 +1862,23 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `AgentSystem`): `s.mu` guards `s.Ctx` (mutated by `upgradeRootDir`), the lazy prompt caches
   `repoDone`/`repoInfo`/`evolveDone`/`evolveLine` and the `s.llms` map. `upgradeRootDir` holds `s.mu` for
   its whole body (`config.IsRepoDir`/`resolveRootDir` are local FS checks and never take `s.mu`);
-  `repoPromptLine`/`evolutionPromptLine` read `s.Ctx.RootDir` under `s.mu`; `skillsPromptLine` copies
-  `SettingsDir`/`RootDir` under `s.mu`; `Run` takes one coherent `ctxSnap := s.toolContextSnapshot()` after
-  `upgradeRootDir()` and uses it for the fallback workspace, `effectiveWorkspaces(...,
-  ctxSnap.WorkspaceExplicit)`, prompt `RootDir`/`KnowledgeDir` and `runCtx`, so a concurrent upgrade never
-  mutates the context mid-turn. `llmFor` reads/writes `s.llms` under `s.mu` (`buildLLM` is called under
-  it; `llmForSession` uses `llmFor` or `buildLLM` without map access); `s.llmFactory`/`s.Roles`/`s.Config`
-  pointers are immutable in `AgentSystem`. Regression stress test: `internal/agent/ctxsync_test.go`
-  (`TestConcurrentRunUpgradeRootDirSnapshot`, parallel `Run` + `upgradeRootDir` + caches with a stubbed
-  `resolveRootDir`; no `t.Parallel`). Effective context window priority: `AgentSystemOptions.ContextWindowLookup`
+  `repoPromptLine`/`evolutionPromptLine` use double-checked caching: quick cache hit under `s.mu`, then
+  `buildinfo.Resolve`/`evolve.Check` (git subprocesses) run OUTSIDE `s.mu`, and the result is cached under
+  `s.mu` only if `s.Ctx.RootDir` did not change meanwhile (otherwise the stale line is returned for that
+  call and not cached); `skillsPromptLine` copies `SettingsDir`/`RootDir` under `s.mu`; `Run` takes one
+  coherent `ctxSnap := s.toolContextSnapshot()` after `upgradeRootDir()` and uses it for the fallback
+  workspace, `effectiveWorkspaces(..., ctxSnap.WorkspaceExplicit)`, prompt `RootDir`/`KnowledgeDir` and
+  `runCtx`, so a concurrent upgrade never mutates the context mid-turn. `llmFor` reads/writes `s.llms`
+  under `s.mu` (`buildLLM` is called under it; `llmForSession` uses `llmFor` or `buildLLM` without map
+  access). `s.llmFactory`/`s.extraPrompts`/hooks are immutable in `AgentSystem`; `s.Config` and `s.Roles`
+  are not mutated after construction: `Runtime.NewAgentSystem` passes its own copy `&cfgCopy` (not
+  `&r.Config`), the copied `Env` map and a `Roles` pointer that `PersistSettings`/`RefreshProviderKeys`
+  replace wholesale (never mutate the old object) — `agent.NewAgentSystem` also defensively copies
+  `opts.Env`, so later `PersistSettings`/`self_config apply` from a parallel turn cannot change a running
+  turn's config/env (changes apply from the next `NewAgentSystem`). Regression stress tests:
+  `internal/agent/ctxsync_test.go` (`TestConcurrentRunUpgradeRootDirSnapshot`, parallel `Run` +
+  `upgradeRootDir` + caches with a stubbed `resolveRootDir`; `TestNewAgentSystemCopiesEnvMap`; no
+  `t.Parallel`). Effective context window priority: `AgentSystemOptions.ContextWindowLookup`
   (app wires `Runtime.contextWindowLookup` → `llm.DetectModelContextWindow` with a 2 s timeout) supplies the
   provider model window and overrides everything; else `AgentSystemOptions.ContextWindowFallback` (app wires
   `Runtime.contextWindowFallback`: explicit `ARES_CONTEXT_WINDOW`, else the model window from the catalog —
