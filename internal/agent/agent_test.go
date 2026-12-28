@@ -255,10 +255,10 @@ func TestRoleToolMatrix(t *testing.T) {
 		}
 	}
 
-	if !rc.Role("orchestrator_smart").CanDelegate || !rc.Role("orchestrator").CanDelegate || rc.Role("build").CanDelegate || rc.Role("plan").CanDelegate || rc.Role("worker").CanDelegate || rc.Role("reviewer").CanDelegate || rc.Role("worker-very-smart").CanDelegate {
+	if !rc.Role("orchestrator_smart").CanDelegate || !rc.Role("orchestrator").CanDelegate || rc.Role("build").CanDelegate || rc.Role("plan").CanDelegate || rc.Role("worker").CanDelegate || rc.Role("reviewer").CanDelegate || rc.Role("worker-very-smart").CanDelegate || rc.Role("explore").CanDelegate {
 		t.Error("can_delegate по умолчанию должен быть только у orchestrator_smart и orchestrator")
 	}
-	if strings.Join(rc.Role("orchestrator_smart").DelegateTo, ",") != "worker,reviewer,worker-very-smart" {
+	if strings.Join(rc.Role("orchestrator_smart").DelegateTo, ",") != "worker,reviewer,worker-very-smart,explore" {
 		t.Errorf("orchestrator_smart delegate_to = %v", rc.Role("orchestrator_smart").DelegateTo)
 	}
 	if strings.Join(rc.Role("orchestrator").DelegateTo, ",") != "worker,reviewer" {
@@ -991,8 +991,8 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 	if outcome.StopReason != StopFinal || outcome.Text != "ответ orchestrator" || outcome.Steps != 5 {
 		t.Fatalf("outcome = %+v", outcome)
 	}
-	if len(requests) != 8 {
-		t.Fatalf("запросов = %d, want 8", len(requests))
+	if len(requests) != 9 {
+		t.Fatalf("запросов = %d, want 9", len(requests))
 	}
 	byRole := map[string][]requestInfo{}
 	for _, req := range requests {

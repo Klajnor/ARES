@@ -16,4 +16,5 @@ const (
 	RoleWorker            = config.RoleWorker
 	RoleReviewer          = config.RoleReviewer
 	RoleWorkerVerySmart   = config.RoleWorkerVerySmart
+	RoleExplore           = config.RoleExplore
 )

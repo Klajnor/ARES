@@ -157,13 +157,127 @@ type AgentSystem struct {
 	// permissions — политика разрешений инструментов (nil — выключена, allow all).
 	permissions *permissions.Manager
 	// eventMu сериализует все вызовы OnEvent: события цикла, delegate и субагентов идут в одном потоке.
-	eventMu    sync.Mutex
+	eventMu sync.Mutex
+	// subSem — семафор одновременно работающих субагентов (ёмкость maxConcurrentSubagents);
+	// слот берётся до Storage.CreateSession дочерней сессии и держится весь дочерний Run.
+	subSem     chan struct{}
 	mu         sync.Mutex
 	llms       map[RoleName]LlmLike
 	repoDone   bool
 	repoInfo   string
 	evolveDone bool
 	evolveLine string
+}
+
+// maxConcurrentSubagents — предел одновременно выполняемых субагентов на один AgentSystem.
+const maxConcurrentSubagents = 4
+
+// parallelSafeDelegateToolNames — строгий белый список read-only тулов, при котором
+// делегация считается parallel-safe. Намеренно НЕ включает shell_exec, self_branch,
+// self_config, self_checks, go_sdk, evolution_setup, mcp_* и любые write/commit/push-тулы:
+// поэтому встроенный reviewer (в его ToolsForRole есть shell_exec) остаётся последовательным.
+var parallelSafeDelegateToolNames = map[string]bool{
+	"grep":              true,
+	"glob":              true,
+	"self_list":         true,
+	"self_read":         true,
+	"workspace_list":    true,
+	"workspace_read":    true,
+	"self_log":          true,
+	"self_diff":         true,
+	"knowledge_read":    true,
+	"knowledge_search":  true,
+	"knowledge_list":    true,
+	"usage_stats":       true,
+	"web_fetch":         true,
+	"projects_list":     true,
+	"project_get":       true,
+	"task_current":      true,
+	"skill_read":        true,
+	"integrations_list": true,
+}
+
+// acquireSubagentSem занимает слот субагента. Проверка ctx.Err() ДО select делает
+// отмену детерминированной даже при свободном семафоре. s.mu берётся до select и
+// сразу отпускается — ожидания семафора под s.mu нет (порядок subSem → s.mu без вложенности).
+func (s *AgentSystem) acquireSubagentSem(ctx context.Context) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	if s.subSem == nil {
+		s.subSem = make(chan struct{}, maxConcurrentSubagents)
+	}
+	sem := s.subSem
+	s.mu.Unlock()
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// isParallelSafeDelegateTarget сообщает, можно ли делегировать этой роли параллельно:
+// роль включена, входит в delegate_to caller'а, subagent|all, не делегирует сама и ВСЕ
+// её эффективные инструменты входят в strict read-only белый список.
+func isParallelSafeDelegateTarget(target string, callerCfg *roles.RoleConfig, rolesCfg *roles.Config, allTools []tools.Tool) bool {
+	if callerCfg == nil || !callerCfg.CanDelegate || target == callerCfg.Name {
+		return false
+	}
+	allowed := false
+	for _, name := range callerCfg.DelegateTo {
+		if name == target {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return false
+	}
+	targetCfg := rolesCfg.Role(target)
+	if targetCfg == nil || targetCfg.CanDelegate {
+		return false
+	}
+	if targetCfg.Mode != roles.ModeSubagent && targetCfg.Mode != roles.ModeAll {
+		return false
+	}
+	for _, tl := range rolesCfg.ToolsForRole(target, allTools) {
+		if !parallelSafeDelegateToolNames[tl.Name] {
+			return false
+		}
+	}
+	return true
+}
+
+// buildParallelSafeDelegatePredicate предвычисляет неизменяемую map допустимых для
+// параллельной делегации целей и возвращает предикат для RunAgentOptions.ParallelSafeCall.
+// Замыкание читает только локальную map и не обращается к мутируемым полям AgentSystem.
+func buildParallelSafeDelegatePredicate(caller RoleName, rolesCfg *roles.Config, allTools []tools.Tool) func(call llm.ToolCall) bool {
+	targets := map[string]bool{}
+	if rolesCfg == nil {
+		return func(llm.ToolCall) bool { return false }
+	}
+	callerCfg := rolesCfg.Role(string(caller))
+	if callerCfg != nil && callerCfg.CanDelegate {
+		for _, target := range callerCfg.DelegateTo {
+			if isParallelSafeDelegateTarget(target, callerCfg, rolesCfg, allTools) {
+				targets[target] = true
+			}
+		}
+	}
+	return func(call llm.ToolCall) bool {
+		if call.Function.Name != roles.DelegateToolName || len(targets) == 0 {
+			return false
+		}
+		var args struct {
+			Agent string `json:"agent"`
+		}
+		if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
+			return false
+		}
+		return args.Agent != "" && targets[args.Agent]
+	}
 }
 
 // resolveRootDir ищет корень репозитория ARES заново (например, после установки
@@ -286,6 +400,7 @@ func NewAgentSystem(opts AgentSystemOptions) (*AgentSystem, error) {
 		resolveAPIKey:         opts.ResolveAPIKey,
 		resolveFallbackKey:    opts.ResolveFallbackKey,
 		permissions:           opts.Permissions,
+		subSem:                make(chan struct{}, maxConcurrentSubagents),
 		llms:                  map[RoleName]LlmLike{},
 	}, nil
 }
@@ -699,7 +814,8 @@ func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller Rol
 		Name:          roles.DelegateToolName,
 		ExecutionMode: "sequential",
 		Description: fmt.Sprintf("Запустить субагента с чистым контекстом и вернуть его финальный отчёт. Доступные роли: %s. "+
-			"В prompt передай полное самодостаточное поручение: цель, файлы, ограничения, ожидаемый результат.", allowedText),
+			"В prompt передай полное самодостаточное поручение: цель, файлы, ограничения, ожидаемый результат. "+
+			"Независимые поручения read-only субагентам без shell_exec (например explore) можно вызывать несколькими вызовами delegate в одном ответе — они выполняются параллельно (не более 4 одновременно).", allowedText),
 		Parameters: []byte(parameters),
 		Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			agentArg, _ := tools.StringArg(args, "agent")
@@ -732,6 +848,13 @@ func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller Rol
 			if depth >= s.Roles.MaxDelegationDepth {
 				return "", fmt.Errorf("delegate: превышена максимальная глубина делегирования (%d)", s.Roles.MaxDelegationDepth)
 			}
+			// Слот субагента занимается ДО CreateSession: при отмене ctx ожидание не
+			// оставляет пустых дочерних сессий в Storage.
+			releaseSem, semErr := s.acquireSubagentSem(ctx)
+			if semErr != nil {
+				return "", semErr
+			}
+			defer releaseSem()
 
 			childRole := RoleName(agentArg)
 			safeDescription := security.Redact(description)
@@ -1236,32 +1359,33 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		return baseMsgs, nil
 	}
 	result, err := RunAgent(ctx, RunAgentOptions{
-		Role:            role,
-		Lang:            s.Config.Lang,
-		LLM:             llmClient,
-		Fallbacks:       s.buildFallbackLLMs(role, runCfg),
-		Registry:        registry,
-		Ctx:             runCtx,
-		SystemPrompt:    systemPrompt,
-		MaxSteps:        roleCfg.MaxSteps,
-		History:         history,
-		Images:          opts.Images,
-		SessionID:       session.ID,
-		Provider:        runCfg.Provider,
-		Model:           runCfg.Model,
-		ReasoningEffort: runCfg.ReasoningEffort,
-		OnEvent:         emit,
-		OnMessage:       onMessage,
-		OnUsage:         onUsage,
-		Queue:           opts.Queue,
-		SteeringMode:    config.NormalizeQueuePollMode(s.Config.SteeringMode),
-		FollowUpMode:    config.NormalizeQueuePollMode(s.Config.FollowUpMode),
-		ToolExecution:   config.NormalizeToolExecution(s.Config.ToolExecution),
-		BeforeToolCall:  s.composePermissionHook(role, roleCfg),
-		AfterToolCall:   s.afterToolCall,
-		PrepareRequest:  midTurnPrepare,
-		FinishTurn:      s.finishTurn,
-		MaxRetries:      s.Config.LLMRetries,
+		Role:             role,
+		Lang:             s.Config.Lang,
+		LLM:              llmClient,
+		Fallbacks:        s.buildFallbackLLMs(role, runCfg),
+		Registry:         registry,
+		Ctx:              runCtx,
+		SystemPrompt:     systemPrompt,
+		MaxSteps:         roleCfg.MaxSteps,
+		History:          history,
+		Images:           opts.Images,
+		SessionID:        session.ID,
+		Provider:         runCfg.Provider,
+		Model:            runCfg.Model,
+		ReasoningEffort:  runCfg.ReasoningEffort,
+		OnEvent:          emit,
+		OnMessage:        onMessage,
+		OnUsage:          onUsage,
+		Queue:            opts.Queue,
+		SteeringMode:     config.NormalizeQueuePollMode(s.Config.SteeringMode),
+		FollowUpMode:     config.NormalizeQueuePollMode(s.Config.FollowUpMode),
+		ToolExecution:    config.NormalizeToolExecution(s.Config.ToolExecution),
+		ParallelSafeCall: buildParallelSafeDelegatePredicate(role, s.Roles, s.Tools),
+		BeforeToolCall:   s.composePermissionHook(role, roleCfg),
+		AfterToolCall:    s.afterToolCall,
+		PrepareRequest:   midTurnPrepare,
+		FinishTurn:       s.finishTurn,
+		MaxRetries:       s.Config.LLMRetries,
 		RecoverOverflow: func(ctx context.Context) ([]llm.Message, error) {
 			if strings.TrimSpace(session.ID) == "" {
 				return nil, errors.New(i18n.T(i18n.Normalize(s.Config.Lang), "agent.recovery.noSession"))
