@@ -139,7 +139,10 @@
   продолжаются при переключении сессий, бейдж `● N running` в футере и маркер `● ` в `/sessions`,
   Ctrl+C/Esc отменяют только активный ход, выход отменяет все ходы (построчный режим — последовательный).
   В полноэкранном TUI `Ctrl+O` переключает подробный вывод инструментов (полные аргументы/результаты вместо
-  свёрнутых), тул-блоки субагентов помечаются `[role]` (например `[worker]`/`[reviewer]`); в `ares run` и в
+  свёрнутых), тул-блоки субагентов помечаются `[role]` (например `[worker]`/`[reviewer]`). Поиск по тексту
+  транскрипта открывается `Ctrl+F` (вне диалогов, когда открыт диалог — работает его собственный `Ctrl+F`):
+  строка поиска в футере со счётчиком `(k/N)`, Enter/↑/↓ — навигация по совпадениям, Esc/Ctrl+C/Ctrl+D
+  закрывают только поиск, не отменяя ход и не выходя из АРЭС; 14 встроенных слэш-команд не меняются. В `ares run` и в
   построчном TUI `Ctrl+C` штатно отменяет контекст текущего хода и сохраняет уже сгенерированный текст
   ответа в историю сессии.
   Агент может задать вопрос через `ask_user`: блок вопроса и ответ в транскрипте сессии, бейдж `? M waiting`
@@ -170,7 +173,11 @@
   `tools` в `agents.json` (явный список — строгий allowlist с точными `mcp_*` и шаблонами `mcp_<prefix>*`);
   только tools (без resources/prompts/sampling, HTTP/SSE и OAuth); ошибки конфигурации/серверов — предупреждения при старте.
 - **Инструменты**: `self_*`, `workspace_*`, `shell_exec` (таймаут с `timeout_ms` в ошибке, вывод до 30 000
-  символов, ограниченный буфер процесса ~4 МиБ и убийство группы процессов на Unix), `edit` (точечная
+  символов, ограниченный буфер процесса ~4 МиБ и убийство группы процессов на Unix; `background: true`
+  запускает длительную команду в фоне и возвращает `id`, не привязываясь к ходу), `shell_process`
+  (`output`/`stop`: чтение логов и статуса фонового процесса с маскировкой секретов и остановка его
+  дерева/группы; процессы переживают отмену хода и останавливаются при выходе АРЭС; доступен ролям с
+  `shell_exec`, не `explore`; исключён в `ares eval`), `edit` (точечная
   замена в существующем файле, только у `worker`/`worker-very-smart`/`build`; `reviewer`/`plan` запрещены в
   коде), `grep`/`glob` (поиск по коду без shell, все роли), чтение файлов страницами до 1000 строк/30 000
   символов с продолжением `start_line`; `edit`/`self_write`/`workspace_write` сохраняют права файла.
@@ -421,7 +428,10 @@ English).
   `● N running` footer badge and `● ` markers in `/sessions`, Ctrl+C/Esc cancel only the active turn,
   exiting cancels all turns (line mode stays sequential; its Ctrl+C during a turn cancels the turn context
   and saves the partial text). Fullscreen `Ctrl+O` toggles verbose tool output (full args/results instead of
-  truncated), tool blocks carry `[role]` tags (e.g. `[worker]`/`[reviewer]`). Agents can ask questions with `ask_user`: a
+  truncated), tool blocks carry `[role]` tags (e.g. `[worker]`/`[reviewer]`). `Ctrl+F` (fullscreen, outside
+  dialogs) opens transcript search: a search line in the footer with a `(k/N)` counter, Enter/Up/Down to
+  navigate matches, and Esc/Ctrl+C/Ctrl+D closing only the search without cancelling the turn or quitting
+  ARES; the 14 built-in slash commands are unchanged. Agents can ask questions with `ask_user`: a
   question block and the answer in the session transcript, a `? M waiting` badge and `? ` markers in
   `/sessions`, the answer is any non-builtin input in the same turn; with `options` a select dialog of
   suggested answers opens (Enter — pick, Ctrl+E — add details, `✎ Custom answer…`/Esc — free typing);
@@ -449,7 +459,11 @@ English).
   `tools` in `agents.json` (an explicit list is a strict allowlist with exact `mcp_*` names and
   `mcp_<prefix>*` patterns); tools only (no resources/prompts/sampling, HTTP/SSE or OAuth); config/server errors are startup warnings.
 - **Tools**: `self_*`, `workspace_*`, `shell_exec` (timeout error states `timeout_ms`, output capped at
-  30 000 runes, bounded ~4 MiB process stream buffer and Unix process-group kill), `edit` (targeted fragment
+  30 000 runes, bounded ~4 MiB process stream buffer and Unix process-group kill; `background: true` starts
+  a long-running command in the background and returns an `id`, independent of the turn), `shell_process`
+  (`output`/`stop`: reads status and logs of a background process with secrets masked and stops its
+  process tree/group; processes survive turn cancellation and are stopped when ARES exits; available to
+  roles with `shell_exec`, never to `explore`; excluded in `ares eval`), `edit` (targeted fragment
   replacement in an existing file; only `worker`/`worker-very-smart`/`build`, denied in code for
   `reviewer`/`plan`), `grep`/`glob` (code search without a shell, all roles), paged file reads up to
   1000 lines / 30 000 chars with `start_line` continuation; `edit`/`self_write`/`workspace_write` preserve

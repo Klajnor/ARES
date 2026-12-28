@@ -388,8 +388,8 @@ never sees it and cannot overwrite it before verification), and `go test` runs o
 `GOSUMDB=off`, `GOTOOLCHAIN=local`, `CGO_ENABLED=0`, 120 s timeout; the Go build cache is shared). The
 verifier runs only when the turn finished cleanly (no run error, no timeout). A Go toolchain is required
 for code scenarios (otherwise `cli.eval.error.goMissing`, exit 1 before runs). Task prompts tell the model
-to edit `fix.go` and not to use git (`shell_exec`, `web_fetch` and MCP tools are excluded from eval runs
-altogether, see Isolation); the score comes only from the independent verifier.
+to edit `fix.go` and not to use git (`shell_exec`, `shell_process`, `web_fetch` and MCP tools are excluded
+from eval runs altogether, see Isolation); the score comes only from the independent verifier.
 Review scenarios pass when (a) every fixture file is still present and unchanged (CRLF→LF normalised; a
 deleted file counts as changed → `cli.eval.fixtureModified` in `verifier_output`) and (b) the final model
 text (`RunOutcome.Text`) contains at least one synonym from each expected marker group (case-insensitive:
@@ -404,7 +404,9 @@ things are excluded from every eval run so that nothing can escape the isolated 
   (has a direct Runtime binding to the user's `settingsDir`/`ares.db` and could rewrite `agents.json`/the
   settings DB outside `evalRoot`), `go_sdk` and `evolution_setup` (install the Go SDK/sources globally and
   change the user PATH), `self_trial` (builds/launches trial binaries and manages processes/state outside
-  the scenario), `shell_exec` (runs arbitrary shell commands that file path guards cannot contain) and
+  the scenario), `shell_exec` (runs arbitrary shell commands that file path guards cannot contain),
+  `shell_process` (reads/stops processes started by the background shell, which is disabled in eval runs;
+  `ToolContext.BgShells` is not set there anyway) and
   `web_fetch` (makes arbitrary HTTP(S) GET requests chosen by the model, which would make the model
   comparison depend on external sites and let the model reach local HTTP services of the machine; network
   in `ares eval` is used only by the LLM client to call the evaluated model's API, and the `go test`
@@ -438,8 +440,8 @@ built-in file/reading tools (e.g. `edit`, `self_write`, `workspace_write`, `self
 `workspace_*` and the other standard built-in tools left after the filter) plus role service tools that
 are bound solely to the isolated `ToolContext` paths (`knowledge_*` → isolated `KnowledgeDir`, `task_*`/
 `projects_*`/`usage_stats` → isolated `DataDir`, `skill_read` → isolated `SettingsDir`) — all of them are
-bounded by the regular path guards of those temporary roots. No `shell_exec`, `mcp_*`, `self_config`,
-`web_fetch`, `go_sdk`, `evolution_setup`, `self_trial` or `delegate` is available. Threat-model note:
+bounded by the regular path guards of those temporary roots. No `shell_exec`, `shell_process`, `mcp_*`,
+`self_config`, `web_fetch`, `go_sdk`, `evolution_setup`, `self_trial` or `delegate` is available. Threat-model note:
 eval runs are not a container/OS sandbox, but every tool available to the model is rooted in the
 temporary `evalRoot`/scenario folders and makes no network requests.
 

@@ -8,7 +8,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   (read-only planner: produces a plan, never modifies files or settings), plus subagents `worker`,
   `reviewer`, `worker-very-smart` and `explore` (fast read-only code search subagent: returns a compact
   `path:line` summary; tools `grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`,
-  `self_log`, `self_diff`; no `shell_exec`, no writes, `can_delegate` false; not a primary agent, so it is
+  `self_log`, `self_diff`; no `shell_exec`/`shell_process`, no writes, `can_delegate` false; not a primary agent, so it is
   not in `/agent` primary pickers; configurable/disableable via `agents.json`). Subagents get
   a clean context, their own session, model/provider and step limit. Independent read-only `explore`
   delegations (and other parallel-safe read-only subagents without `shell_exec`/`mcp_*`) may run in
@@ -141,7 +141,17 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
 - **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
   `task_set_projects`/`task_set_status`, `shell_exec` (output truncated and `Redact`+`MaskURLs` sanitized;
   a non-zero exit code or timeout is a tool error — `Error: exit code: ...`, `isError: true`, with the same
-  code/output text for the model), `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
+  code/output text for the model; optional `background: true` starts the command in the background via the
+  Runtime's `BgManager`, returns `background process started (id: <hex>)`, ignores `timeout_ms`, is not
+  bound to the turn context and is stopped on ARES exit or via `shell_process`), `shell_process`
+  (`{id, action?}`: `output` (default) returns `status: running` or `status: exited (exit code: N)` plus
+  the masked log tail — a normal result even for a non-zero exit code; `stop` kills the process tree/group
+  and is idempotent; tool errors only for an empty/unknown id, unknown action or unavailable manager;
+  a normal ARES exit (`Runtime.Close` → `CloseAll`) stops all background processes, while a hard kill
+  (`SIGKILL`) of the ARES process itself may leave them alive;
+  available to roles with `shell_exec`, never to `explore`; excluded from `ares eval`; limits: ≤16 running
+  processes, 4 MiB shared ring buffer, ≤128 retained records, no new env variables),
+  `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
   `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`, `ask_user`
   (`{question}` — primary agents only: `orchestrator_smart`, `orchestrator`, `build`, `plan`; sequential;
   asks the interactive user in the fullscreen TUI and returns the trimmed answer as the tool result; in

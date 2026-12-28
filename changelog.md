@@ -5,6 +5,75 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Поиск по транскрипту TUI (Ctrl+F) и фоновые процессы shell_exec + shell_process
+## 2026-12-28 — TUI transcript search (Ctrl+F) and background shell_exec + shell_process
+
+### Русский
+- **Поиск по транскрипту в полноэкранном TUI (`Ctrl+F`)**: на главном экране вне диалогов (в простое, во
+  время идущего хода и при ожидании ответа `ask_user`) открывается строка поиска в нижней строке футера
+  вместо подсказки футера; геометрия кадра не меняется. В открытых диалогах `Ctrl+F` работает по-прежнему
+  (свой поиск/фильтр `selectDialog`, переключение области в переключателе сессий `Alt+S`). Поиск
+  регистронезависимый (подстрока `strings.ToLower`, RU/EN) по очищенным от ANSI/SGR строкам транскрипта;
+  счётчик `(k/N)` (`(0/0)` при пустом запросе/без совпадений), изменение запроса сразу переходит к первому
+  совпадению сверху и центрирует его в окне (`a.scroll`), новые блоки хода обновляют совпадения без сброса
+  позиции. В строке поиска: печать и вставка (очищается до одной строки) дописывают запрос, `Backspace`
+  удаляет последнюю руну, `Ctrl+U` очищает запрос; `Enter`/`Ctrl+F`/`Down` — следующее совпадение,
+  `Shift+Enter`/`Up` — предыдущее (циклически, строка поиска остаётся открытой); `Esc`, `Ctrl+C`, `Ctrl+D`
+  только закрывают поиск — не отменяют идущий ход и не завершают АРЭС. Введённые буквы не попадают в
+  редактор сообщения (черновик сохраняется); при переключении сессии поиск сбрасывается. Новой слэш-команды
+  нет — встроенных команд по-прежнему 14; `Ctrl+F` — горячая клавиша. Подробнее: `docs/*/tui.md`,
+  «Поиск по транскрипту».
+- **Фоновый запуск команд (`shell_exec` с `background: true`) и инструмент `shell_process`**: `background`
+  проходит те же проверки `command`/`cwd` (общий `resolveShellCwd`), что обычный режим, использует тот же
+  `shellCommandArgs`, игнорирует `timeout_ms`, возвращает `background process started (id: <hex>)` и не
+  привязан к контексту хода (`exec.Command`, а не `exec.CommandContext`: отмена хода процесс не убивает;
+  уже отменённый контекст на входе не запускает процесс). `shell_process({id, action?})`: `output` (по
+  умолчанию) возвращает `status: running` или `status: exited (exit code: N)` и хвост общего
+  stdout+stderr-лога (секреты маскируются `Redact`/`MaskURLs` до усечения, вывод ограничен); чтение
+  работающего или упавшего процесса — успешный результат; `stop` останавливает дерево/группу процессов
+  (`killProcessTree`) и идемпотентен для завершённого. Ошибки инструмента — только пустой/неизвестный `id`,
+  неизвестный `action` или недоступный менеджер. Общий `BgManager` на `Runtime`
+  (`ToolContext.BgShells`/`tools.BgShellRunner`): общий кольцевой буфер 4 MiB, один `cmd.Wait()`, лимит 16
+  одновременно работающих процессов, ≤128 хранимых записей, `CloseAll` идемпотентен и вызывается из
+  `Runtime.Close` (штатный выход любого интерфейса останавливает все фоновые процессы; при аварийном
+  `SIGKILL` самого АРЭС дети могут пережить его). `shell_process` доступен ролям с `shell_exec`
+  (`readTools`/`BuiltinToolNames`), но не `explore`; в `ares eval` исключён вместе с `shell_exec`
+  (`evalExcludedToolNames`, 7 имён). Новых env-переменных нет. Подробнее: `docs/en/agent.md`,
+  `docs/*/config.md`, `docs/en/testing.md`.
+
+### English
+- **Fullscreen TUI transcript search (`Ctrl+F`)**: on the main screen outside dialogs (idle, during a running
+  turn and while an `ask_user` answer is pending) a search line opens in the footer's bottom line instead of
+  the footer hint; the frame geometry does not change. In open dialogs `Ctrl+F` keeps its old meaning (the
+  `selectDialog` search/filter, the `Alt+S` session switcher scope toggle). The search is case-insensitive
+  (`strings.ToLower` substring, RU/EN) over ANSI/SGR-stripped transcript lines; the `(k/N)` counter (`(0/0)`
+  for an empty query/no matches), editing the query jumps to the first match from the top and centres it in
+  the visible window (`a.scroll`), new turn blocks update matches without resetting the user's position.
+  In the search line: printable characters and paste (cleaned to one line) append to the query, `Backspace`
+  deletes the last rune, `Ctrl+U` clears it; `Enter`/`Ctrl+F`/`Down` go to the next match,
+  `Shift+Enter`/`Up` to the previous one (cyclically, the search line stays open); `Esc`, `Ctrl+C`, `Ctrl+D`
+  only close the search — they never cancel the running turn and never quit ARES. Typed letters never reach
+  the message editor (the draft is kept); switching sessions resets the search. There is no new slash
+  command — still 14 built-in commands; `Ctrl+F` is a hotkey. Details: `docs/*/tui.md`, "Transcript search".
+- **Background commands (`shell_exec` with `background: true`) and the `shell_process` tool**: `background`
+  goes through the same `command`/`cwd` guards (shared `resolveShellCwd`) and the same `shellCommandArgs`
+  shell as the normal mode, ignores `timeout_ms`, returns `background process started (id: <hex>)` and is not
+  bound to the turn context (`exec.Command`, not `exec.CommandContext`: cancelling the turn does not kill
+  it; an already cancelled context on entry starts nothing). `shell_process({id, action?})`: `output`
+  (default) returns `status: running` or `status: exited (exit code: N)` plus the recent combined
+  stdout+stderr log tail (secrets masked with `Redact`/`MaskURLs` before truncation, output capped) — reading
+  a running or failed process is a successful result; `stop` kills the process tree/group (`killProcessTree`)
+  and is idempotent for a finished process. Tool errors are returned only for an empty/unknown `id`, an
+  unknown `action` or an unavailable manager. One `BgManager` per `Runtime` (`ToolContext.BgShells` /
+  `tools.BgShellRunner`): a shared 4 MiB ring buffer, one `cmd.Wait()`, at most 16 simultaneously running
+  processes, ≤128 retained records, an idempotent `CloseAll` called from `Runtime.Close` (a normal exit of
+  any interface stops all background processes; if the ARES process itself is `SIGKILL`ed, its children may
+  survive). `shell_process` is available to roles with `shell_exec` (`readTools`/`BuiltinToolNames`) but not
+  to `explore`; it is excluded from `ares eval` together with `shell_exec` (`evalExcludedToolNames`, 7 names).
+  No new env variables. Details: `docs/en/agent.md`, `docs/*/config.md`, `docs/en/testing.md`.
+
+---
+
 ## 2026-12-28 — Бюджет стоимости хода, стабильный префикс системного промпта под prompt cache и авто-память знаний
 ## 2026-12-28 — Per-turn cost budget, stable system prompt prefix for prompt caching, and knowledge auto-memory
 
