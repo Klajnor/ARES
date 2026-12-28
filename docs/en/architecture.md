@@ -2387,39 +2387,95 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 - `internal/knowledge/` — `<knowledgeDir>/<id>.md` with front matter (title/tags/created/updated);
   id slug `[a-z0-9_-]`, explicit id validated without re-slugifying; atomic write; mutex around store ops;
   case-insensitive search (all query words must match).
-- `internal/mcp/` — MCP (Model Context Protocol) stdio client: `config.go` (`ServerConfig{Command, Args, Env,
-  Cwd, Timeout}`, `Config{Servers}`, `LoadConfig(settingsDir)`: empty settings dir/missing file/`{}`/
-  `{"servers":{}}` → empty config; invalid JSON (including a 0-byte/whitespace-only file), invalid name
-  `^[a-zA-Z0-9_-]{1,32}$` (or empty command) → redacted error; unknown fields
-  ignored; timeout `0` → 60, clamped `1..600`), `client.go` (`Connect`: spawns the process, resolves relative
-  `Cwd` from the settings dir, adds `Env` to `os.Environ()` sorted, captures stderr bounded to 4 KB,
-  `cmd.WaitDelay = 2s`; newline-delimited JSON-RPC 2.0, IDs from 1, write mutex, pending map, reader
-  goroutine; `initialize` with `protocolVersion "2025-03-26"` and `clientInfo {name:"ares", version}` (empty
-  version → `"dev"`), `notifications/initialized`, `tools/list` with `nextCursor` pagination and repeated-cursor
-  guard, 20 s init/tools timeout; server→client requests answered `-32601`, notifications ignored; EOF/exit
-  fails pending with `mcp <server>: connection closed[: <stderr excerpt>]` (full stderr buffer `Redact`ed
-  first, then `fsutil.CutRunes(s, 500)` — the first 500 runes, rune-safe); `CallTool`: per-call timeout from
-  `ServerConfig.Timeout`, content mapping text→text, image→`[image <mime>]`, resource→
-  `[resource <uri> <mime>]`, other→`[<type>]`, joined with `\n`, JSON-RPC error → `mcp <server>: <message>`,
-  `isError` returned; `Close`: fail pending, close stdin, graceful wait 1 s, kill, idempotent, calls after Close
-  error), `mcp.go` (`Manager`: `ConnectAll` sorted sequential by name, config error → `(nil, nil, err)`,
-  per-server failure → redacted warning `mcp <name>: <err>` and others continue; `Tools()`: name
-  `mcp_<server>_<tool>` with invalid chars → `_`, >64 → cut to 57 + `_<sha1[:6]>` hash of `<server>/<tool>`;
-  collisions: the first colliding name gets `_<sha1[:6]>`, a second `_<sha1[:6]>_2`, then `_3`, …;
-  description fallback `MCP tool <server>/<name>`, invalid/missing schema →
-  `{"type":"object","properties":{}}`, blank tool names skipped, default parallel execution; `Execute`:
-  `tools/call`, `isError` → error (empty → `tool returned an error`), empty text → `(no output)`, `security.Redact`
-  then `fsutil.Truncate(..., 16000)`; `Close` idempotent via `sync.Once`, closing all clients in parallel with
-  `sync.WaitGroup`). Roles validation (`internal/roles/roles.go`) tolerates unknown `mcp_`-prefixed tool names
-  in `agents.json`/`roles.json` (an unavailable server's tool is simply absent from `ToolsForRole`); other unknown names
-  still error. Tests: `internal/mcp/mcp_test.go` (helper-process stdio server, `TestLoadConfig`,
+- `internal/mcp/` — MCP (Model Context Protocol) client for **stdio** and **streamable HTTP** transports:
+  `config.go` (`ServerConfig{Type, Command, Args, Env, Cwd, URL, Headers, Timeout}`, `Config{Servers}`,
+  `LoadConfig(settingsDir)`: empty settings dir/missing file/`{}`/`{"servers":{}}` → empty config; invalid
+  JSON (including a 0-byte/whitespace-only file), invalid name `^[a-zA-Z0-9_-]{1,32}$`, unknown `Type`
+  (not `stdio`/`http`/`streamable-http`), `command`+`url` together, `type:"stdio"` with `url`, or an `url`
+  that is not absolute `http`/`https` with a host (raw URL/`url.Parse` error never printed — userinfo/query
+  secrets safe), empty command for stdio (same `empty command` text) → redacted error;
+  `isHTTPServerConfig`: explicit `http`/`streamable-http` or empty `Type` with non-empty `URL`; `Type` is
+  kept as given, unknown fields ignored; timeout `0` → 60, clamped `1..600` for both transports),
+  `mcp.go` (`mcpConn` interface `CallTool`/`Close`; `connectServer` dispatches `isHTTPServerConfig` →
+  `connectHTTP` else `Connect` (stdio); `Manager.entries []mcpConn`; `ConnectAll` sorted sequential by name,
+  config error → `(nil, nil, err)`, per-server failure (stdio or HTTP) → redacted warning
+  `mcp <name>: <err>` and others continue; `Tools()`: name `mcp_<server>_<tool>` with invalid chars → `_`,
+  >64 → cut to 57 + `_<sha1[:6]>` hash of `<server>/<tool>`; collisions: the first colliding name gets
+  `_<sha1[:6]>`, a second `_<sha1[:6]>_2`, then `_3`, …; description fallback `MCP tool <server>/<name>`,
+  invalid/missing schema → `{"type":"object","properties":{}}`, blank tool names skipped, default parallel
+  execution; shared `convertTool(client mcpConn, ...)`: `Execute` → `tools/call`, `isError` → error (empty →
+  `tool returned an error`), empty text → `(no output)`, `security.Redact` then `fsutil.Truncate(..., 16000)`;
+  `Close` idempotent via `sync.Once`, closing all clients in parallel with `sync.WaitGroup`),
+  shared helpers in `client.go` for both transports: `listAllTools(ctx, request, errf)` (`tools/list` over
+  all `nextCursor` pages + repeated-cursor guard), `parseCallToolResult(raw, errf)` (content mapping
+  text→text, image→`[image <mime>]`, resource→`[resource <uri> <mime>]`, other→`[<type>]`, joined with `\n`;
+  `isError` returned), `contentItem`/`formatContent`/`rpcMessage`/`idPresent`; `client.go` (`Connect` (stdio):
+  spawns the process, resolves relative `Cwd` from the settings dir, adds `Env` to `os.Environ()` sorted,
+  captures stderr bounded to 4 KB, `cmd.WaitDelay = 2s`; newline-delimited JSON-RPC 2.0, IDs from 1, write
+  mutex, pending map, reader goroutine; `initialize` with `protocolVersion "2025-03-26"` and `clientInfo
+  {name:"ares", version}` (empty version → `"dev"`), `notifications/initialized`, `tools/list` via
+  `listAllTools`, 20 s init/tools timeout; server→client requests answered `-32601`, notifications ignored;
+  EOF/exit fails pending with `mcp <server>: connection closed[: <stderr excerpt>]` (full stderr buffer
+  `Redact`ed first, then `fsutil.CutRunes(s, 500)` — the first 500 runes, rune-safe); `Client.CallTool`:
+  per-call timeout from `ServerConfig.Timeout`, `parseCallToolResult`, JSON-RPC error → `mcp <server>:
+  <message>`; `Close`: fail pending, close stdin, graceful wait 1 s, kill, idempotent, calls after Close error),
+  `http.go` (`httpClient` implements `mcpConn`; fields `name`/`version`/`timeout`/`endpoint`/`safeEndpoint`
+  (`security.MaskURLSecrets`)/`headers` copy/`transport` (clone of `http.DefaultTransport` →
+  `ProxyFromEnvironment` bypasses loopback, standard TLS/HTTP2, no `InsecureSkipVerify`)/`httpClient`/
+  `lifeCtx` from `context.Background()` + `lifeCancel` (lives until `Close`, like a stdio process, not tied
+  to the `ConnectAll` ctx) + `mu`-guarded `sessionID`/`sessionGen`/`nextID`/`closed` + separate `initMu` for
+  re-initialization (lock order: `initMu` → brief `mu`, never `mu` → `initMu`; HTTP calls never under `mu`,
+  `initialize` under `initMu` bounded by `initCtx` = `ctx` with `initTimeout` 20 s); `applyHeaders`: user
+  headers sorted, `os.Expand` `${ENV}`/`$ENV` per request (values read fresh from env), `RegisterSecret` of
+  mentioned env values (min 4 chars), secret-named header values (`auth`/`key`/`token`/`secret`/`password`/
+  `cookie`) and tokens after `Bearer `/`Basic `; protocol headers `Content-Type: application/json`,
+  `Accept: application/json, text/event-stream`, `User-Agent: ares/<version>` and `Mcp-Session-Id` set
+  AFTER user headers (override them); `initialize` request always drops `Mcp-Session-Id`; `doOnce`: one POST
+  of one JSON-RPC object (`bytes.NewReader` → `GetBody` for 307/308), `id` allocated for non-
+  `notifications/*`, non-2xx → read ≤64 KiB body (404 + `allowReinitSignal` + non-`initialize` +
+  non-notification + active `sessionID` → internal `errSessionExpired`, never escapes
+  `CallTool`/`listTools`), else excerpt `Redact(MaskURLs(...))` first then `CutRunes(500)` → `mcp <server>:
+  <method>: http <status> from <safeEndpoint>: <excerpt>`; network error: closed → `client closed`, `ctx`
+  deadline → wrapped `errTimeout` (same `mcp <server>: timeout...` formatting), other → `*url.Error`
+  unwrapped to inner `Err` without raw URL; on 2xx `initialize` → `setSessionAfterInit(header)` (overwrites
+  `sessionID`, always increments `sessionGen`); notifications → 2xx body drained ≤64 KiB, not parsed;
+  response `Content-Type` `text/event-stream` → `readSSE` (bufio, `io.LimitReader` 32 MiB cap, `:` comments /
+  `event:`/`id:`/`retry:` ignored, `data:` lines with one leading space stripped and joined by `\n`,
+  dispatch on blank line or EOF; `handleSSEData`: non-JSON skipped, `method != ""` (server
+  notifications/requests) skipped, `rpcIDMatches` (number or numeric string id) mismatches skipped, matching
+  id returns result or JSON-RPC error `mcp <server>: <message>` immediately without waiting for stream
+  close; ctx deadline → `errTimeout`), else JSON body ≤32 MiB parsed into `rpcMessage` (method/id mismatch →
+  `unexpected response id`, JSON-RPC error → `mcp <server>: <message>`); `rpc`: `genBefore :=
+  getSessionGen()`, `doOnce(allowReinitSignal=true)`; `errSessionExpired` → lock `initMu` (re-check closed /
+  `ctx.Err`), if `getSessionGen() == genBefore` run `initialize`+`notifications/initialized` once (timeout →
+  `timeout re-initializing session for <method>`) else skip, then exactly one retry
+  `doOnce(allowReinitSignal=false)` (persistent 404 → ≤2 `tools/call` requests, no loop; 8 concurrent calls
+  → exactly one re-init); 404 with empty `sessionID` (session-less server/wrong path) never triggers
+  re-init; `CheckRedirect`: same scheme + `host` (incl. port) as `via[0].URL`, at most 10, other
+  origin/scheme change rejected before the new request is sent, redirect error contains no raw `Location`;
+  `CallTool`: per-call `context.WithTimeout(ctx, timeout)` + `context.AfterFunc(lifeCtx, cancel)` (so
+  `Close` aborts in-flight request/SSE reads), timeout when `errors.Is(err, errTimeout)` or `callCtx`
+  deadline → `mcp <server>: timeout calling <tool>`, result via `parseCallToolResult`; `Close`: `closed`
+  under `mu`, `lifeCancel()`, `CloseIdleConnections()`, idempotent, calls after Close → `client closed`;
+  `connectHTTP`: validates url again (defensive), copies headers, clones `http.DefaultTransport`,
+  `initialize` + `listTools` in `initTimeout`, closes client on error). Roles validation
+  (`internal/roles/roles.go`) tolerates unknown `mcp_`-prefixed tool names in `agents.json`/`roles.json`
+  (an unavailable server's tool is simply absent from `ToolsForRole`); other unknown names still error.
+  Tests: `internal/mcp/mcp_test.go` (helper-process stdio server, `TestLoadConfig`,
   `TestLoadConfigErrorRedactsSecret`, `TestConnectAndToolList`, `TestConnectErrors`, `TestConnectStderrError`,
   `TestCallTool`, `TestCallToolServerRequest`, `TestCallToolConcurrent`, `TestCallToolTimeoutAndClose`,
-  `TestManagerConnectAll`, `TestManagerExecuteRedactAndTruncate`), roles tolerance in
-  `internal/roles/roles_test.go` (`TestWildcardAndToolsValidation`), wired in `internal/app/mcp_test.go`
-  (`TestRuntimeMCPWiring` all four roles, `TestRuntimeMCPConfigErrorWarning`,
-  `TestRuntimeMCPExplicitRoleToolWithConfigError`, `TestRuntimeMCPServerFailureWarning`) and
-  `internal/cli/modes_test.go` (`TestBuildRuntimePrintsMCPWarningsToStderr`, separate stdout/stderr buffers).
+  `TestManagerConnectAll`, `TestManagerExecuteRedactAndTruncate`), `internal/mcp/http_test.go`
+  (`TestLoadConfigHTTPValidation`, `TestLoadConfigHTTPURLErrorDoesNotLeakSecret`,
+  `TestStreamableHTTPConnectAndTools` JSON/SSE, `TestStreamableHTTPSessionExpiryAndConcurrentReinit` (single
+  re-init, 8-goroutine storm, persistent 404), `TestStreamableHTTPTimeoutCloseAndActiveAbort`,
+  `TestStreamableHTTPSecretsAndRedirects` (`${ENV}` header secret, URL userinfo/query masking, cross-origin
+  redirect blocked with 0 hits, same-origin 307 replay), `TestStreamableHTTPMixedAndPartialFailure` (mixed
+  stdio+HTTP+down server)), roles tolerance in `internal/roles/roles_test.go`
+  (`TestWildcardAndToolsValidation`), wired in `internal/app/mcp_test.go` (`TestRuntimeMCPWiring` all four
+  roles, `TestRuntimeMCPConfigErrorWarning`, `TestRuntimeMCPExplicitRoleToolWithConfigError`,
+  `TestRuntimeMCPServerFailureWarning`), `internal/app/mcp_http_test.go` (`TestRuntimeMCPHTTPWiringAndClose`,
+  `TestRuntimeMCPHTTPErrorsAndWarnings`) and `internal/cli/modes_test.go`
+  (`TestBuildRuntimePrintsMCPWarningsToStderr`, separate stdout/stderr buffers).
 - `internal/selfupdate/` — git wrappers (60 s timeout), branch ops, push, process runner with timeout and
   process-tree kill. `Manager.Reset` refuses `main`/`master` (same guard as `Manager.Commit`, detached
   HEAD allowed). Process runner (`process.go`, `buffer.go`, `pgid_unix.go`/`pgid_windows.go`):

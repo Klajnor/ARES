@@ -297,8 +297,8 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
   [web.md](web.md)) и `ares setup`. Поведение `apiKey`/`keyEnv` из `models.json` не изменилось (см. «Свои
   провайдеры и модели»).
 `roles.json`, необязательный `<каталог настроек>/models.json` (свои провайдеры/модели для меню TUI, см.
-выше) и необязательный `<каталог настроек>/mcp.json` (MCP stdio-серверы, см. [mcp.md](mcp.md); из корня
-репозитория не копируется) по-прежнему обычные файлы; `<каталог настроек>/update-check.json` — кэш проверки
+выше) и необязательный `<каталог настроек>/mcp.json` (MCP-серверы stdio и streamable HTTP, см.
+[mcp.md](mcp.md); из корня репозитория не копируется) по-прежнему обычные файлы; `<каталог настроек>/update-check.json` — кэш проверки
 самообновления (0600, TTL 12 ч, поля включая `latest_tag`/`skipped_tag`; см. [evolution.md](evolution.md));
 каталоги `data`/`knowledge` не изменились.
 
