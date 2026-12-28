@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"os/signal"
@@ -203,26 +204,45 @@ func evalModelNeedsKey(presets []providers.Provider, rc roles.RoleConfig) bool {
 //   - go_sdk, evolution_setup: ставят Go SDK/исходники глобально вне evalRoot;
 //   - self_trial: собирает/ставит trial-бинарники и управляет процессами;
 //   - shell_exec: произвольные команды в обход path guards (проверку кода делает харнесс
-//     напрямую через `go test` после хода, модели shell для сценариев не нужен).
+//     напрямую через `go test` после хода, модели shell для сценариев не нужен);
+//   - web_fetch: сетевые GET по URL модели — недетерминизм сравнения моделей, зависимость
+//     от внешних сайтов и доступ к локальным HTTP-сервисам машины; в эвалах не нужен.
+//
+// Дополнительно evalFilteredTools вырезает все `mcp_*` (пользовательские MCP-серверы
+// вообще не подключаются: app.New вызывается с DisableMCP: true).
 var evalExcludedToolNames = map[string]bool{
 	"self_config":     true,
 	"go_sdk":          true,
 	"evolution_setup": true,
 	"self_trial":      true,
 	"shell_exec":      true,
+	"web_fetch":       true,
 }
 
-// evalFilteredTools возвращает новый слайс инструментов без evalExcludedToolNames.
-// Исходный слайс не мутируется; AgentSystem.Run регистрирует в registry хода только
-// ToolsForRole(role, filtered), поэтому исключённые тулы модели вообще не видны.
+// evalFilteredTools возвращает новый слайс инструментов без evalExcludedToolNames и без
+// MCP-тулов (префикс `mcp_`). Исходный слайс не мутируется; AgentSystem.Run регистрирует
+// в registry хода только ToolsForRole(role, filtered), поэтому исключённые тулы модели
+// вообще не видны. Фильтр `mcp_` — защита в глубину: основной путь — DisableMCP: true в
+// app.New, при котором в rt.Tools MCP-тулов нет вообще.
 func evalFilteredTools(all []tools.Tool) []tools.Tool {
 	out := make([]tools.Tool, 0, len(all))
 	for _, tl := range all {
-		if evalExcludedToolNames[tl.Name] {
+		if evalExcludedToolNames[tl.Name] || strings.HasPrefix(tl.Name, "mcp_") {
 			continue
 		}
 		out = append(out, tl)
 	}
+	return out
+}
+
+// evalAgentEnv возвращает копию env для изолированных эвалов без ARES_SRC_DIR
+// (защитный слой от поиска исходников АРЭС через upgradeRootDir; исходная map не меняется).
+func evalAgentEnv(env map[string]string) map[string]string {
+	out := maps.Clone(env)
+	if out == nil {
+		out = map[string]string{}
+	}
+	delete(out, "ARES_SRC_DIR")
 	return out
 }
 
@@ -306,7 +326,8 @@ func executeEval(ctx context.Context, opts evalOptions, rootDir, settingsDir str
 	if opts.timeoutSec < 1 {
 		opts.timeoutSec = 180
 	}
-	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Env: config.OSEnv()})
+	// DisableMCP: пользовательские MCP-серверы из mcp.json не запускаются и не подключаются.
+	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Env: config.OSEnv(), DisableMCP: true})
 	if err != nil {
 		return nil, err
 	}
@@ -419,12 +440,8 @@ func executeEval(ctx context.Context, opts evalOptions, rootDir, settingsDir str
 	isolatedStore := storage.New(filepath.Join(evalRoot, "store"))
 	// Тулзы без глобальных/shell/конфиг-побочек (см. evalExcludedToolNames).
 	evalTools := evalFilteredTools(rt.Tools)
-	envCopy := make(map[string]string, len(snap.Env))
-	for k, v := range snap.Env {
-		envCopy[k] = v
-	}
-	// Защитный слой: в eval не ищем исходники АРЭС (роли уже переданы явно).
-	delete(envCopy, "ARES_SRC_DIR")
+	// Копия env без ARES_SRC_DIR: в eval не ищем исходники АРЭС (роли уже переданы явно).
+	envCopy := evalAgentEnv(snap.Env)
 
 	report := &evalReport{
 		Version:     1,
@@ -501,13 +518,14 @@ modelLoop:
 				}
 				scopedRoles := cloneRolesWithModel(snap.Roles, opts.agent, modelRC)
 				cfgCopy := snap.Config
+				runToolCtx := evalRunToolContext(scenarioDir, evalRoot, opts.agent)
 				sys, nerr := agent.NewAgentSystem(agent.AgentSystemOptions{
 					Config:        &cfgCopy,
 					Storage:       isolatedStore,
 					Tools:         evalTools,
 					Roles:         scopedRoles,
 					Env:           envCopy,
-					Ctx:           evalRunToolContext(scenarioDir, evalRoot, opts.agent),
+					Ctx:           runToolCtx,
 					LLMFactory:    deps.llmFactory,
 					Providers:     presets,
 					ResolveAPIKey: rt.ResolveRoleAPIKey,

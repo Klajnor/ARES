@@ -20,6 +20,10 @@ func TestMCPAppHelperProcess(t *testing.T) {
 	if os.Getenv(mcpAppHelperEnv) != "1" {
 		return
 	}
+	// Маркер старта процесса (для тестов, доказывающих, что MCP-сервер не запускался).
+	if marker := os.Getenv("MCP_APP_START_MARKER"); marker != "" {
+		_ = os.WriteFile(marker, []byte("started"), 0o600)
+	}
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	out := bufio.NewWriter(os.Stdout)

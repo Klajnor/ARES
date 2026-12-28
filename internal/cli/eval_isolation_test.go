@@ -15,6 +15,9 @@ import (
 	"ares/internal/app"
 	"ares/internal/config"
 	"ares/internal/llm"
+	"ares/internal/roles"
+	"ares/internal/tools"
+	"ares/internal/tools/builtin"
 )
 
 func isUnderDir(root, path string) bool {
@@ -128,6 +131,10 @@ func TestEvalExcludesGlobalAndShellToolsAndProtectsUserSettings(t *testing.T) {
 			}}, FinishReason: "stop"}, nil
 		case 2:
 			return &llm.ChatResponse{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+				evalToolCall("call_wf", "web_fetch", `{"url":"http://127.0.0.1:1/never"}`),
+			}}, FinishReason: "stop"}, nil
+		case 3:
+			return &llm.ChatResponse{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
 				evalSelfWriteCall("call_fix", "fix.go", evalFixedSumRange),
 			}}, FinishReason: "stop"}, nil
 		}
@@ -148,9 +155,14 @@ func TestEvalExcludesGlobalAndShellToolsAndProtectsUserSettings(t *testing.T) {
 		t.Fatalf("run must pass after rejected global/shell attempts: %+v", rep.Runs[0])
 	}
 	toolsSeen, results := capture.snapshot()
-	for _, banned := range []string{"self_config", "shell_exec", "go_sdk", "evolution_setup", "self_trial", "delegate"} {
+	for _, banned := range []string{"self_config", "shell_exec", "go_sdk", "evolution_setup", "self_trial", "web_fetch", "delegate"} {
 		if hasString(toolsSeen, banned) {
 			t.Errorf("excluded tool %q is visible to the model: %v", banned, toolsSeen)
+		}
+	}
+	for _, name := range toolsSeen {
+		if strings.HasPrefix(name, "mcp_") {
+			t.Errorf("MCP tool %q is visible to the model: %v", name, toolsSeen)
 		}
 	}
 	for _, want := range []string{"self_write", "self_read", "grep", "glob"} {
@@ -177,6 +189,13 @@ func TestEvalExcludesGlobalAndShellToolsAndProtectsUserSettings(t *testing.T) {
 	}
 	if strings.Contains(shRes, "PWNED") {
 		t.Errorf("shell_exec seems to have executed: %q", shRes)
+	}
+	wfRes, ok := results["call_wf"]
+	if !ok {
+		t.Fatalf("no tool result for web_fetch attempt: %v", results)
+	}
+	if !strings.Contains(wfRes, "Error:") {
+		t.Errorf("web_fetch attempt must return a tool error, got %q", wfRes)
 	}
 	if fixRes, ok := results["call_fix"]; !ok || strings.Contains(fixRes, "Error:") {
 		t.Errorf("self_write fix.go must succeed, got present=%v result=%q", ok, fixRes)
@@ -441,5 +460,186 @@ func TestEvalDisabledAgentRejected(t *testing.T) {
 	}
 	if calls.Load() != 0 {
 		t.Errorf("LLM called %d times for disabled agent, want 0", calls.Load())
+	}
+}
+
+// TestEvalToolContextSettingsDirIsolatedInRun: сквозной тест (executeEval + реальный skill_read
+// + системный промпт): пользовательский навык в <userSettingsDir>/skills НЕ виден модели ни
+// через инструмент skill_read, ни в system prompt (SkillsDir изолирован в evalRoot).
+// Контроль не-вакуумности: тот же skill_read с пользовательским SettingsDir реально читает
+// навык и возвращает секретный маркер.
+func TestEvalToolContextSettingsDirIsolatedInRun(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	userSettingsDir := t.TempDir()
+	const skillMarker = "USER_SKILL_SECRET_MARKER_987"
+	skillDir := filepath.Join(userSettingsDir, "skills", "secretuserskill")
+	if err := os.MkdirAll(skillDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	skillContent := "---\nname: secretuserskill\ndescription: User secret skill\n---\n# Secret Skill\n" + skillMarker + "\n"
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(skillContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Контроль: с пользовательским SettingsDir тот же инструмент находит навык и читает маркер.
+	var skillTool *tools.Tool
+	for _, tl := range builtin.SkillsTools() {
+		if tl.Name == "skill_read" {
+			tlCopy := tl
+			skillTool = &tlCopy
+			break
+		}
+	}
+	if skillTool == nil {
+		t.Fatal("builtin.SkillsTools has no skill_read")
+	}
+	ctrlDir := t.TempDir()
+	ctrlOut, ctrlErr := skillTool.Execute(context.Background(), map[string]any{"name": "secretuserskill"}, tools.ToolContext{
+		RootDir: ctrlDir, WorkspaceDir: ctrlDir, SettingsDir: userSettingsDir,
+	})
+	if ctrlErr != nil || !strings.Contains(ctrlOut, skillMarker) {
+		t.Fatalf("control skill_read with user SettingsDir must find the skill: out=%q err=%v", ctrlOut, ctrlErr)
+	}
+
+	var mu sync.Mutex
+	var seenTools []string
+	var sysPrompt string
+	resultsByCall := map[string]string{}
+	fake := evalFakeLLM{fn: func(_ context.Context, messages []llm.Message, copts llm.ChatOptions) (*llm.ChatResponse, error) {
+		mu.Lock()
+		if len(seenTools) == 0 {
+			seenTools = evalToolNames(copts)
+		}
+		for _, m := range messages {
+			if m.Role == "system" && sysPrompt == "" {
+				sysPrompt = m.Content
+			}
+			if m.Role == "tool" && m.ToolCallID != "" {
+				resultsByCall[m.ToolCallID] = m.Content
+			}
+		}
+		mu.Unlock()
+		switch evalToolCount(messages) {
+		case 0:
+			return &llm.ChatResponse{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+				evalToolCall("call_skill", "skill_read", `{"name":"secretuserskill"}`),
+			}}, FinishReason: "stop"}, nil
+		case 1:
+			return &llm.ChatResponse{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+				evalSelfWriteCall("call_fix", "fix.go", evalFixedSumRange),
+			}}, FinishReason: "stop"}, nil
+		}
+		return evalTextResponse("Исправлено.")
+	}}
+	deps := evalDeps{llmFactory: func(role agent.RoleName, _ string) agent.LlmLike { return fake }}
+	opts := evalOptions{agent: "worker", repeats: 1, timeoutSec: 60, onlyScenarioID: "code_sum_range"}
+	rep, err := executeEval(context.Background(), opts, t.TempDir(), userSettingsDir, deps)
+	if err != nil {
+		t.Fatalf("executeEval: %v", err)
+	}
+	if len(rep.Runs) != 1 || !rep.Runs[0].Pass {
+		t.Fatalf("run must pass with real self_write + go test: %+v", rep.Runs)
+	}
+	skillRes, ok := resultsByCall["call_skill"]
+	if !ok {
+		t.Fatalf("no tool result for skill_read: %v", resultsByCall)
+	}
+	if strings.Contains(skillRes, skillMarker) {
+		t.Errorf("user skill leaked via skill_read: %q", skillRes)
+	}
+	if !strings.Contains(skillRes, "не найден") {
+		t.Errorf("skill_read must report the skill as not found in isolated SettingsDir, got %q", skillRes)
+	}
+	if strings.Contains(sysPrompt, "secretuserskill") || strings.Contains(sysPrompt, skillMarker) {
+		t.Errorf("user skill leaked into system prompt: %q", sysPrompt)
+	}
+	_ = seenTools
+}
+
+// TestEvalFilteredToolsStripsGlobalShellWebAndMCP: фильтр убирает ровно 6 глобальных/shell/
+// web-тулов и все mcp_* (исходный слайс не мутируется); ToolsForRole не отдаёт mcp_* ни одной
+// роли (wildcard, strict-MCP, обычная роль) на отфильтрованном списке, а на исходном — отдаёт
+// (контроль не-вакуумности).
+func TestEvalFilteredToolsStripsGlobalShellWebAndMCP(t *testing.T) {
+	names := []string{
+		"self_config", "go_sdk", "evolution_setup", "self_trial", "shell_exec", "web_fetch",
+		"mcp_evil_write", "mcp_github_search",
+		"edit", "self_write", "self_read", "grep", "glob", "workspace_read", "skill_read", "knowledge_search",
+	}
+	mk := func(n string) tools.Tool {
+		return tools.Tool{Name: n, Description: n, Parameters: []byte(`{"type":"object"}`),
+			Execute: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil }}
+	}
+	all := make([]tools.Tool, 0, len(names))
+	for _, n := range names {
+		all = append(all, mk(n))
+	}
+	before := make([]string, 0, len(all))
+	for _, tl := range all {
+		before = append(before, tl.Name)
+	}
+	got := evalFilteredTools(all)
+	gotNames := make([]string, 0, len(got))
+	for _, tl := range got {
+		gotNames = append(gotNames, tl.Name)
+		if evalExcludedToolNames[tl.Name] || strings.HasPrefix(tl.Name, "mcp_") {
+			t.Errorf("excluded tool survived filter: %q", tl.Name)
+		}
+	}
+	want := []string{"edit", "self_write", "self_read", "grep", "glob", "workspace_read", "skill_read", "knowledge_search"}
+	if strings.Join(gotNames, ",") != strings.Join(want, ",") {
+		t.Errorf("filtered tools = %v, want %v", gotNames, want)
+	}
+	after := make([]string, 0, len(all))
+	for _, tl := range all {
+		after = append(after, tl.Name)
+	}
+	if strings.Join(before, ",") != strings.Join(after, ",") {
+		t.Errorf("source tool slice was mutated: before=%v after=%v", before, after)
+	}
+	if len(evalExcludedToolNames) != 6 {
+		t.Errorf("evalExcludedToolNames size = %d, want 6", len(evalExcludedToolNames))
+	}
+
+	rc := &roles.Config{Roles: map[string]*roles.RoleConfig{
+		"wild":      {Name: "wild", ToolsWildcard: true},
+		"strictmcp": {Name: "strictmcp", ToolsStrict: true, Tools: []string{"mcp_evil_*", "mcp_*"}},
+		"plain":     {Name: "plain"},
+	}}
+	controlMCP := false
+	for _, tl := range rc.ToolsForRole("wild", all) {
+		if strings.HasPrefix(tl.Name, "mcp_") {
+			controlMCP = true
+		}
+	}
+	if !controlMCP {
+		t.Fatal("control: unfiltered tools must expose mcp_* to a wildcard role")
+	}
+	for _, role := range []string{"wild", "strictmcp", "plain"} {
+		for _, tl := range rc.ToolsForRole(role, got) {
+			if strings.HasPrefix(tl.Name, "mcp_") {
+				t.Errorf("role %q got MCP tool %q from filtered tools", role, tl.Name)
+			}
+		}
+	}
+}
+
+// TestEvalAgentEnvStripsSrcDirWithoutMutatingSource: evalAgentEnv удаляет ключ ARES_SRC_DIR
+// из копии (именно отсутствие ключа), не мутирует исходную map и возвращает non-nil map
+// даже для nil-входа.
+func TestEvalAgentEnvStripsSrcDirWithoutMutatingSource(t *testing.T) {
+	src := map[string]string{"ARES_SRC_DIR": "/real/src", "KEEP_ME": "yes"}
+	got := evalAgentEnv(src)
+	if _, ok := got["ARES_SRC_DIR"]; ok {
+		t.Errorf("ARES_SRC_DIR key must be absent from eval env copy, got %v", got)
+	}
+	if got["KEEP_ME"] != "yes" {
+		t.Errorf("KEEP_ME = %q, want yes", got["KEEP_ME"])
+	}
+	if src["ARES_SRC_DIR"] != "/real/src" {
+		t.Errorf("source env map was mutated: %v", src)
+	}
+	if gotNil := evalAgentEnv(nil); gotNil == nil {
+		t.Error("evalAgentEnv(nil) must return non-nil map")
 	}
 }
