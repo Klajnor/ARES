@@ -253,9 +253,9 @@ with the effective value).
   into `settings` rows; decrypted stored keys, keys resolved from `KeyEnv`/`api_key_env` and secret values
   from `mcp.json` `env` (keys containing `API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`) are registered with
   `security.RegisterSecret`, so `security.Redact`/`RedactAny` mask them (as well as env `*_API_KEY` values and
-  `*_TOKEN` values of at least 12 chars with a letter). Legacy migration, `ares setup`, the TUI provider
-  connection wizard (using its finally edited provider/base URL), web `api_key` and the `/model` key prompt
-  store keys under the matched preset id or `custom`; `custom`-bucket keys ARE resolved at runtime for
+  `*_TOKEN` values of at least 12 chars with a letter). Legacy migration, `ares setup`, the TUI `/settings`
+  → Providers → Connect flow (using its finally edited provider/base URL), web `api_key` and the `/model` key
+  prompt store keys under the matched preset id or `custom`; `custom`-bucket keys ARE resolved at runtime for
   custom/unmatched endpoints. A decrypt failure (localized with the resolver's `ARES_LANG`) is an error from
   `New`/`PersistSettings`/`RefreshProviderKeys`. `RefreshProviderKeys` re-reads `Config`/`Roles` from
   env + DB without writing settings or env (used by the TUI/web after key mutations).
@@ -264,11 +264,14 @@ with the effective value).
   `ARES_PROVIDER`/`ARES_BASE_URL` (no match → `custom`), then removes the legacy rows (they are no longer
   exported to the environment). If the provider already has named keys, the legacy rows are removed without
   importing. Process env `AI_API_KEY`/`ARES_API_KEY` still work as an explicit runtime override.
-- **Management**: the TUI `/settings` → "API keys" manager (provider picker → keys list; add, make active,
-  update secret, rename, delete with confirmation — see [tui.md](tui.md)), the `/settings` → "Providers" menu
-  (status per provider without secrets, connect/change key as the active key or `default`, choose the active
-  key when several exist, disconnect = delete only that provider's keys in one transaction, use a provider
-  model in the current session, model visibility; `Runtime.SaveProviderKey`/`SetActiveProviderKeyFor`/
+- **Management**: the named-keys manager lives in code (`providerkeys.go`: provider picker → keys list; add,
+  make active, update secret, rename, delete with confirmation; direct unit tests only — there is no
+  `/settings` entry for it anymore, see [tui.md](tui.md)). `/settings` → "Providers" (`Connect` and `List`
+  actions; `Models` for model visibility) provides: status per provider without secrets, enter/change the
+  provider key as the active key or `default` (probed before saving in Connect), choose the active key when
+  several exist, disconnect = delete only that provider's keys in one transaction, use a provider model in
+  the current session, model visibility; creating/renaming/deleting named keys is NOT available from the
+  menu; `Runtime.SaveProviderKey`/`SetActiveProviderKeyFor`/
   `DisconnectProvider`/`ProviderKeySummaries`/`ProviderKeyStatus`, `settings.DB.DeleteProviderKeys`, live
   `RefreshProviderKeys`; "Check connection…" via `Runtime.ProbeProvider` — a live minimal request reusing the
   `self_config` probe client (`MaxTokens: 8`, timeout ≤60 s) with the model's runtime settings from
@@ -703,8 +706,8 @@ semantics to `agents.json` precedence rules (see above).
 Read-only roles (`plan`, `reviewer`) may use `get` and `validate` only; `apply` is denied
 (`self_config: role %q is read-only; apply is not allowed`). API keys are **not** managed by `self_config`
 (`AI_API_KEY`/`ARES_API_KEY` and stored named provider keys are not allowed settings and are never returned
-by `get`); manage them via `/settings` → API keys or environment variables. The tool is described in the
-agent core reference — [agent.md](agent.md), "Agents and orchestration".
+by `get`); manage them via `/settings` → Providers → `Connect`/`List` or environment variables. The tool is
+described in the agent core reference — [agent.md](agent.md), "Agents and orchestration".
 
 ### Legacy roles (`roles.json`)
 Lookup: `ARES_ROLES_FILE` (must exist; relative paths from the settings dir) → `<settings dir>/roles.json`

@@ -715,8 +715,9 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 via its `keyEnv` — used by `app.providerKeyResolver` only after an explicit `AI_API_KEY`/`ARES_API_KEY`
 env key and the active stored named key for the matched provider preset; never persisted — role-level
 provider/base URL overrides resolve their own preset's keys the same way; see [config.md](config.md)
-"API keys (named, encrypted)" and "OpenCode Go"; alternatively store a named key via `/settings` → Providers
-→ Connect (or a List action) or `ares setup`),
+"API keys (named, encrypted)" and "OpenCode Go"; alternatively store a provider key via `/settings` →
+Providers → Connect (or a List action) or `ares setup` — it is saved in `provider_keys` as the provider's
+active key (created as `default` when no key exists yet)),
 `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists — TUI `/model` picker,
 the `/settings` Providers → Connect model step, web settings; the CLI `--models <list>` overrides it for the process and survives
 `PersistSettings`; explicit `/model <arg>`/`--model`/role models are unaffected; matching rules in

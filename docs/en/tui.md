@@ -680,11 +680,15 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   single modal layer in the main loop: whichever can open first takes it, the other waits for the next loop
   iteration after it closes; permission requests are accepted only in the main `select` (never in
   `drain`/`flushEvents`).
-- **Named keys manager** (code in `providerkeys.go`; fullscreen dialogs, no `/settings` entry anymore —
-  provider keys are entered/renamed via "Providers" → "Connect"/"List" actions; the named-keys screens stay
-  as code with direct unit tests; keys are stored encrypted in the `provider_keys` table of `ares.db`, see
-  [config.md](config.md) "API keys (named, encrypted)"): the provider picker lists providers with a
-  non-empty base URL and not `custom` (description `no keys` or `N keys · active: name`) plus "Back".
+- **Named keys manager** (code in `providerkeys.go`; fullscreen dialogs, no `/settings` entry anymore — the
+  named-keys screens stay as code with direct unit tests only; keys are stored encrypted in the
+  `provider_keys` table of `ares.db`, see [config.md](config.md) "API keys (named, encrypted)"). The main
+  `/settings` menu has `Providers` (`Connect`/`List`/`Models`), `Agents` and the system items, but no
+  `API keys` item. "Providers" only covers entering/changing the provider key (stored as the active key or
+  `default`; probed before saving in Connect) and choosing the active stored key among several (`List` →
+  provider → actions); creating/renaming/deleting named keys is NOT available from the menu. The manager's
+  provider picker lists providers with a non-empty base URL and not `custom` (description `no keys` or
+  `N keys · active: name`) plus "Back".
   Choosing a provider opens its keys manager: rows for each key (`[active] name`, description
   `…<last4> · updated <timestamp>`) and the rows "＋ Add key…", "Rename…", "Delete…", "Back". Selecting a
   key opens its actions: "Make active", "Update secret…", "Rename…", "Delete…" (confirmation, default No);
