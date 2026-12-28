@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,7 +80,8 @@ func (l *tuiStreamSubLLM) waitBoth(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-time.After(2 * time.Second):
-		return nil
+		// При сломанном параллелизме честно валим ход субагента, а не ждём 2 с в тишине.
+		return errors.New("subagent parallel barrier timed out")
 	}
 }
 
@@ -90,7 +92,7 @@ func waitChan(ctx context.Context, ch <-chan struct{}) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-time.After(2 * time.Second):
-		return nil
+		return errors.New("subagent stream barrier timed out")
 	}
 }
 

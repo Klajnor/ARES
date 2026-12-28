@@ -194,7 +194,12 @@ Default tool matrix:
   start; `role:"tool"` messages are appended strictly in the original `ToolCalls` order regardless of
   completion order. Subagent concurrency is capped by an `AgentSystem` semaphore (`subSem`, capacity 4)
   acquired before `Storage.CreateSession` and held for the whole child `Run`: a pre-canceled `ctx` returns
-  `ctx.Err()` and creates no child session. Subagent events stay serialized by `eventMu`; fullscreen TUI
+  `ctx.Err()` and creates no child session. Pool-starvation guard: a nested `delegate` called from a
+  context that already holds a slot of this `AgentSystem` (private context marker `subSemHeldKey` →
+  `*AgentSystem`) does **not** acquire a second slot and never waits for the pool — the whole nested
+  branch is accounted for by the ancestor's slot, so slot-wait deadlock is impossible for any
+  `max_delegation_depth`/width; root-level delegations still take one slot each (≤ 4 concurrent
+  subagents) exactly as before. Subagent events stay serialized by `eventMu`; fullscreen TUI
   receives them through its `events` channel in the main loop. Streaming `assistant_delta` events from
   subagents (`Depth > 0`) are filtered out in `AgentSystem.Run`'s `emit` before `eventMu` — the TUI has a
   single `streamIdx` per session, so parallel subagent deltas would otherwise glue into each other's
@@ -287,7 +292,9 @@ Default tool matrix:
   preset ids/effort; localized `roles.error.agentFallbackTooLong`/`presetNotFound`/`agentThinking`, no nested
   fallback; preserved by `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent`; `RoleConfig.FallbackModels`):
   `roles.ResolveFallbackModels(list, base, lang)` returns candidate `RoleConfig`s (`APIKey`/`APIKeyEnv`/nested
-  fallback cleared; `"model"` keeps the base provider/base URL/`ProviderID`). `AgentSystem.Run` builds
+  fallback cleared; `"model"` keeps the base provider/base URL/`ProviderID`) — it loops over
+  `roles.ResolveModelSpec(presets, base, spec, lang)`, the exported single-spec helper (`parseModelString` +
+  `applyModelSelection`, same clearing) used by `ares eval` for `--models`. `AgentSystem.Run` builds
   `[]FallbackLLM{Provider, Model, ReasoningEffort, Label, LLM}` for the effective run config (`runCfg` after
   session overrides): skips a candidate equal to the primary model, resolves each candidate's key via
   `AgentSystemOptions.ResolveFallbackKey` (wired by `Runtime.NewAgentSystem` to
@@ -347,6 +354,17 @@ Default tool matrix:
     → `enabled:false`, so no `snapshots/` directory is created), and `runCtx` always resets the three fields
     before applying the group and sets `ReportDiff` to `emit(AgentEvent{Type: EventFileDiff, Role: role,
     Name: security.Redact(path), Result: security.Redact(diff), OK: true})`.
+    `RunOptions.RootDir` is an explicit per-turn tool `RootDir` override: when non-empty,
+    `upgradeRootDir()` is skipped for that turn (so `s.Ctx` is not mutated and a non-repo root is not
+    replaced with the ARES sources repository) and `ctxSnap.RootDir` is set to it once right after
+    `toolContextSnapshot()`, so the tool context, system prompt and workspace fallback all see it; empty =
+    previous behaviour. Used by `ares eval` (and covered by `TestRunExplicitRootDirSkipsUpgrade`);
+    eval runs also filter the 6 excluded tools (`self_config`/`go_sdk`/`evolution_setup`/`self_trial`/
+    `shell_exec`/`web_fetch`) and every `mcp_*` tool out of `AgentSystemOptions.Tools`, build the
+    `Runtime` with `app.Options.DisableMCP: true` (no MCP servers from `mcp.json` are started, `MCP == nil`)
+    and set `CanDelegate=false`/`DelegateTo=nil` on every role of the isolated roles copy (a user's
+    `rt.Roles` is untouched), so no subagent `Run` can start with an empty `RootDir` and `upgradeRootDir`
+    cannot redirect it outside the scenario folder.
   - `edit`/`self_write`/`workspace_write` share the per-path mutex `withPathWriteLock` (`write_lock.go`; order:
     path lock → `snapshots.Store.mu`). `edit` reuses the already-read `rawBytes` for `Capture` (no second disk
     read); `self_write`/`workspace_write` read the pre-image once (≤ `snapshots.MaxSnapshotFileBytes` = 8 MiB)

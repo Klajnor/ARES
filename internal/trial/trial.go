@@ -984,8 +984,10 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 }
 
 // buildProductionBinary собирает рабочий бинарник из текущего дерева (после merge
-// это главная ветка): go build во временный bin/ares.new(.exe), проверка --version,
-// затем замена bin/ares(.exe). Старый рабочий бинарник не трогается до проверки.
+// это главная ветка): go build во временный bin/ares.new(.exe), smoke-гейт кандидата
+// (--version + roles --json + doctor --json в изолированном временном ARES_HOME),
+// затем замена bin/ares(.exe). Старый рабочий бинарник не трогается до успешного
+// прохождения всех проверок smoke-гейта.
 func buildProductionBinary(ctx context.Context, rootDir string) error {
 	goBin := goBinary()
 	if goBin == "" {
@@ -1010,15 +1012,9 @@ func buildProductionBinary(ctx context.Context, rootDir string) error {
 		cleanup()
 		return trialErr("trial.error.build", fsutil.Truncate(sanitizeDetail(detail), maxErrorDetail))
 	}
-	vres, verr := runProcess(ctx, newPath, []string{"--version"}, rootDir, versionTimeout)
-	vout := combinedOutput(vres)
-	if verr != nil || vres.TimedOut || vres.ExitCode != 0 || !strings.Contains(vout, "Version:") {
-		detail := vout
-		if strings.TrimSpace(detail) == "" {
-			detail = sanitizeDetail(errText(verr))
-		}
+	if serr := smokeTestCandidate(ctx, newPath); serr != nil {
 		cleanup()
-		return trialErr("trial.error.build", fsutil.Truncate(sanitizeDetail(detail), maxErrorDetail))
+		return serr
 	}
 	data, rerr := os.ReadFile(newPath)
 	cleanup()

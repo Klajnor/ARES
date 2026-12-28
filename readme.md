@@ -174,7 +174,15 @@
   процесса с сохранением сессии через `ARES_OPEN_SESSION`), TUI-поток пробной сборки (`/evolution`,
   предложение перезапуска в новую пробную сборку после хода, стартовый выбор Accept/Test/Rework в пробной
   версии), релизы `v0.0.0.N` через теги и GitHub Actions,
-  проверка готовности Go SDK/исходников.
+  проверка готовности Go SDK/исходников. Перед заменой рабочего `bin/ares(.exe)` при принятии (`trial.Accept`)
+  кандидат `bin/ares.new` проходит smoke-гейт в изолированном временном окружении: `--version`, `roles --json`
+  и `doctor --json` (без сети, настроек и данных пользователя); при провале старый бинарник и фаза `built`
+  остаются нетронутыми.
+- **Оценка моделей (`ares eval`)**: встроенные офлайн-проверяемые мини-сценарии — правка кода (независимый
+  `go test`-верификатор пишется после ответа модели) и ревью кода по маркерам найденного дефекта — с
+  измерением процента прохождения, времени, шагов, LLM/инструментальных вызовов и стоимости USD по
+  записанному usage; `--models`, `--repeats`, `--timeout-sec`, лимит бюджета `--max-cost-usd`, JSON-отчёт
+  (`--out`, `--json`); сессии/usage/знания и рабочие папки полностью изолированы от пользовательских данных.
 - **Самоперенастройка**: инструмент `self_config` — агент по запросу пользователя меняет `agents.json`
   и глобальные настройки (13 разрешённых ключей) после валидации схемы и живой проверки моделей, с откатом
   при ошибке; `plan`/`reviewer` — только `get`/`validate`; API-ключи не управляются.
@@ -216,6 +224,7 @@ powershell -File scripts/release.ps1            # следующий тег ре
 | `ares roles [--json]` | агенты/роли: режим, модели, инструменты, делегирование |
 | `ares setup [флаги]` / `ares setup-go` / `ares setup-src` | мастер настроек, Go SDK (`~/.ares/go`), исходники (`~/.ares/src`) |
 | `ares doctor [--json]` | диагностика; exit 1 при критичных проблемах |
+| `ares eval [--agent <имя>] [--models <m1,m2,...>] [--repeats N] [--timeout-sec S] [--max-cost-usd X] [--out <файл>] [--json]` | офлайн-проверяемая оценка моделей: кодовые сценарии (настоящий `go test` после ответа) и ревью по маркерам; изолированные временные сессии и папки |
 | `ares trial status\|build\|start\|rollback` | пробная сборка/запуск/откат |
 | `ares update [--check] [--yes]` | обновление бинарника из GitHub-релизов (`--check` — только проверить) |
 | `ares version` / `--version` | версия, коммит, Repository/Upstream |
@@ -432,6 +441,14 @@ English).
   pushing the branch and `main`, rework and startup cleanup; smooth restart of the new process keeping the session via `ARES_OPEN_SESSION`),
   TUI trial flow (`/evolution`, post-turn restart offer into a new trial build, trial startup choice
   Accept/Test/Rework), `v0.0.0.N` releases via tags and GitHub Actions, Go SDK/sources readiness check.
+  Before the production `bin/ares(.exe)` is replaced on accept (`trial.Accept`), the candidate `bin/ares.new`
+  passes a smoke gate in an isolated temp environment: `--version`, `roles --json` and `doctor --json` (no
+  network, no user settings/data); on failure the old binary and the `built` phase stay untouched.
+- **Model evaluation (`ares eval`)**: built-in offline-verified mini-scenarios — code fixing (an independent
+  `go test` verifier is written after the model's answer) and code review by defect markers — measuring pass
+  rate, time, steps, LLM/tool calls and USD cost from recorded usage; `--models`, `--repeats`,
+  `--timeout-sec`, `--max-cost-usd` budget stop, JSON report (`--out`, `--json`); sessions/usage/knowledge
+  and workspaces are fully isolated from user data.
 - **Self-reconfiguration**: the `self_config` tool lets an agent change `agents.json` and global settings
   (13 allowed keys) on user request after schema validation and a live model health probe, with rollback on
   failure; `plan`/`reviewer` may only `get`/`validate`; API keys are not managed.
@@ -473,6 +490,7 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 | `ares roles [--json]` | agents/roles: mode, models, tools, delegation |
 | `ares setup [flags]` / `ares setup-go` / `ares setup-src` | settings wizard, Go SDK (`~/.ares/go`), sources (`~/.ares/src`) |
 | `ares doctor [--json]` | diagnostics; exit 1 on critical problems |
+| `ares eval [--agent <name>] [--models <m1,m2,...>] [--repeats N] [--timeout-sec S] [--max-cost-usd X] [--out <file>] [--json]` | offline-verified model evaluation: code scenarios (real `go test` after the model's turn) and review marker checks; isolated temp sessions/workspaces |
 | `ares trial status\|build\|start\|rollback` | trial build/start/rollback |
 | `ares update [--check] [--yes]` | update the binary from GitHub releases (`--check` — check only) |
 | `ares version` / `--version` | version, commit, Repository/Upstream |

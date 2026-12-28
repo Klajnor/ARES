@@ -425,6 +425,10 @@ type Options struct {
 	ScopedModels []string
 	// SessionsDir — отдельный каталог сессий (CLI --session-dir); пусто = <dataDir>/sessions.
 	SessionsDir string
+	// DisableMCP отключает подключение MCP-серверов из mcp.json при создании Runtime:
+	// не запускает MCP-процессы, оставляет Runtime.MCP == nil и не добавляет mcp_* в Tools.
+	// По умолчанию false — прежнее поведение; используется изолированными прогонами ares eval.
+	DisableMCP bool
 }
 
 // Runtime — собранное ядро для интерфейсов (CLI/TUI/web).
@@ -527,15 +531,19 @@ func New(opts Options) (*Runtime, error) {
 	}
 	var mcpMgr *mcp.Manager
 	var warnings []string
-	mgr, mcpWarnings, mcpErr := mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)
-	if mcpErr != nil {
-		warnings = append(warnings, i18n.T(lang, "mcp.warn.config", security.Redact(security.MaskURLs(mcpErr.Error()))))
-	} else if mgr != nil {
-		mcpMgr = mgr
-		for _, w := range mcpWarnings {
-			warnings = append(warnings, i18n.T(lang, "mcp.warn.server", security.Redact(security.MaskURLs(w))))
+	// При Options.DisableMCP MCP-серверы из mcp.json не запускаются и не подключаются:
+	// mcpMgr остаётся nil, mcp_* не попадают в toolList, warnings без MCP-записей.
+	if !opts.DisableMCP {
+		mgr, mcpWarnings, mcpErr := mcp.ConnectAll(context.Background(), settingsDir, buildinfo.Version)
+		if mcpErr != nil {
+			warnings = append(warnings, i18n.T(lang, "mcp.warn.config", security.Redact(security.MaskURLs(mcpErr.Error()))))
+		} else if mgr != nil {
+			mcpMgr = mgr
+			for _, w := range mcpWarnings {
+				warnings = append(warnings, i18n.T(lang, "mcp.warn.server", security.Redact(security.MaskURLs(w))))
+			}
+			toolList = append(toolList, mgr.Tools()...)
 		}
-		toolList = append(toolList, mgr.Tools()...)
 	}
 	ok := false
 	defer func() {

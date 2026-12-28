@@ -5,6 +5,108 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Команда `ares eval`, smoke-гейт рабочего бинарника перед принятием эволюции и защита семафора вложенной делегации
+## 2026-12-28 — `ares eval` command, production binary smoke gate before evolution accept, and nested delegation semaphore guard
+
+### Русский
+- **Команда `ares eval` (`internal/cli/eval.go`, `eval_scenarios.go`)**: оценка моделей на встроенных
+  офлайн-проверяемых сценариях — 4 кодовых (`code`: правка `fix.go`, харнесс пишет скрытый
+  `zz_verify_test.go` строго ПОСЛЕ хода модели и запускает настоящий `go test -count=1 ./...` с
+  `GOPROXY=off`/`GOSUMDB=off`/`GOTOOLCHAIN=local`/`CGO_ENABLED=0`) и 2 ревью (`review`: неизменность файлов
+  фикстуры + термины-маркеры имени функции и сути дефекта в финальном ответе). Флаги: `--agent` (по
+  умолчанию `worker`; набор сценариев выбирается по инструментам роли), `--models` (спеки
+  `preset/model[#effort]` через запятую, резолв `roles.ResolveModelSpec` до старта; `fallback` роли в
+  эвалах отключён), `--repeats 1..5`, `--timeout-sec 10..900`, `--max-cost-usd` (стоп по записанной
+  стоимости `total_cost_usd >= max_cost_usd`, `stopped_by_budget`), `--out <файл>`, `--json`, `--help`.
+  Отчёт JSON (`version: 1`): `runs` (`scenario`, `kind`, `model_spec`, `provider`, `model`, `repeat`,
+  `pass`, `duration_ms`, `steps`, `llm_calls`, `tool_calls`, `cost_usd`, `stop_reason`, `error`,
+  `verifier_output`) и `summaries` (`total`, `passed`, `pass_rate` в процентах 0..100, `avg_duration_ms`,
+  `total_cost_usd`, `avg_steps`); `cost_usd`/`llm_calls`/`tool_calls` берутся из `UsageStats` изолированного
+  `storage.New`. Все сессии/usage/снапшоты и рабочие папки сценариев лежат во временном `evalRoot`
+  (`ares-eval-*`, удаляется `RemoveAll`), пользовательский `dataDir` не изменяется; ход идёт с явным
+  `RunOptions.RootDir` (отключает `upgradeRootDir`), `Permissions: nil`, `DataDir`/`KnowledgeDir`/`SettingsDir`
+  внутри `evalRoot` (пользовательский `settingsDir` в инструменты не передаётся). В прогонах отключено
+  делегирование (`CanDelegate=false`/`DelegateTo=nil` в копии ролей), подключение MCP отключено
+  (`app.Options.DisableMCP: true` — серверы из `mcp.json` не запускаются, `Runtime.MCP == nil`), а из
+  инструментов исключены `self_config`/`shell_exec`/`go_sdk`/`evolution_setup`/`self_trial`/`web_fetch`
+  и все `mcp_*` — модель работает только оставшимися файловыми/читающими инструментами во временной папке
+  сценария (без чужих MCP-процессов, shell и сетевых GET), измеряется ровно одна модель, а
+  `agents.json`/настройки пользователя не изменяются и не утекают модели. Коды выхода: `0` при сформированном отчёте даже с `pass:false`/остановкой по бюджету, `1`
+  на ошибках флагов/роли/спека/отсутствия ключа (`NeedsKey`) или Go/`--out`. `roles.ResolveModelSpec` —
+  экспортируемый хелпер одного спека, вынесенный из `ResolveFallbackModels` (поведение последней не
+  изменилось). `RunOptions.RootDir` — новое поле хода (изоляция от `upgradeRootDir`).
+- **Smoke-гейт рабочего бинарника при принятии эволюции (`internal/trial/smoke.go`, `trial.go`)**:
+  `trial.Accept`/`buildProductionBinary` после `go build` в `bin/ares.new(.exe)` прогоняют кандидата в
+  изолированном временном окружении (`ares-smoke-*`: `ARES_HOME`/`ARES_SRC_DIR`/`ARES_DATA_DIR`/
+  `ARES_KNOWLEDGE_DIR` внутри temp, пустой валидный `agents.json` через `ARES_AGENTS_FILE`, `cwd` с
+  маркером `module ares`, `ARES_UPDATE_CHECK=0`, `ARES_MODEL_CONTEXT_DETECT=0`, `HTTP(S)_PROXY` →
+  `127.0.0.1:1`): fail-fast `--version` (exit 0, `Version:`, 30 с), `roles --json` (exit 0, валидный не-null
+  JSON, 60 с), `doctor --json` (exit 0/1, JSON с непустым `version`, 60 с; переиспользована
+  `verifyDoctorJSON`). Провал любого шага удаляет `bin/ares.new`, НЕ вызывает `updater.ReplaceFile`,
+  оставляет старый `bin/ares(.exe)` и фазу `built` без `accepted_at`; ошибки локализованы
+  (`trial.error.build`), замаскированы и усечены.
+- **Защита семафора субагентов от pool-starvation дедлока (`internal/agent/system.go`)**:
+  `delegateTool.Execute` помечает контекст слота приватным ключом `subSemHeldKey` (указатель на
+  `*AgentSystem`); вложенный `delegate`, увидевший этот маркер для того же `AgentSystem`, не захватывает
+  второй слот `subSem` и не ждёт пул (вся ветвь учитывается слотом предка) — дедлок ожидания слотов
+  исключён при любом `max_delegation_depth`; делегации первого уровня по-прежнему берут слот (≤4
+  одновременно). `TestSubagentSemaphoreLimitFour` проходит без изменений; добавлены тесты цепочки
+  `chain1..chain7` при `max_delegation_depth=8` и 4 веток глубины 3.
+- **Мелочи**: `waitChan`/`waitBoth` в TUI-тесте параллельных explore теперь возвращают ошибку по
+  таймауту барьера (честный провал теста вместо тихого `nil`); подписи read-only ролей обновлены
+  (`reviewer/plan/explore`) в i18n и описаниях `go_sdk`/`evolution_setup`; в доках сессий уточнено, что
+  откат проверяет объединение разрешённых множеств записи `edit`/`self_write` и `workspace_write`.
+
+### English
+- **`ares eval` command (`internal/cli/eval.go`, `eval_scenarios.go`)**: model evaluation on built-in
+  offline-verifiable scenarios — 4 `code` (edit `fix.go`; the harness writes a hidden `zz_verify_test.go`
+  strictly AFTER the model turn and runs a real `go test -count=1 ./...` with
+  `GOPROXY=off`/`GOSUMDB=off`/`GOTOOLCHAIN=local`/`CGO_ENABLED=0`) and 2 `review` (fixture files unchanged +
+  final-answer markers for the function name and defect essence). Flags: `--agent` (default `worker`; the
+  scenario set is chosen from the role's tools), `--models` (comma-separated `preset/model[#effort]` specs,
+  resolved via `roles.ResolveModelSpec` before any run; the role `fallback` chain is disabled in eval runs),
+  `--repeats 1..5`, `--timeout-sec 10..900`, `--max-cost-usd` (stop when recorded
+  `total_cost_usd >= max_cost_usd`, `stopped_by_budget`), `--out <file>`, `--json`, `--help`. JSON report
+  (`version: 1`): `runs` (`scenario`, `kind`, `model_spec`, `provider`, `model`, `repeat`, `pass`,
+  `duration_ms`, `steps`, `llm_calls`, `tool_calls`, `cost_usd`, `stop_reason`, `error`,
+  `verifier_output`) and `summaries` (`total`, `passed`, `pass_rate` as a 0..100 percentage,
+  `avg_duration_ms`, `total_cost_usd`, `avg_steps`); `cost_usd`/`llm_calls`/`tool_calls` come from
+  `UsageStats` of the isolated `storage.New`. All sessions/usage/snapshots and per-run scenario folders
+  live in a temp `evalRoot` (`ares-eval-*`, removed with `RemoveAll`), the user `dataDir` is not modified;
+  each turn uses an explicit `RunOptions.RootDir` (skips `upgradeRootDir`), `Permissions: nil`, and
+  `DataDir`/`KnowledgeDir`/`SettingsDir` inside `evalRoot` (the user's `settingsDir` is never passed into
+  tool contexts). Eval runs disable delegation (`CanDelegate=false`/`DelegateTo=nil` in the roles copy),
+  disable MCP (`app.Options.DisableMCP: true` — no servers from `mcp.json` are started, `Runtime.MCP ==
+  nil`) and exclude `self_config`/`shell_exec`/`go_sdk`/`evolution_setup`/`self_trial`/`web_fetch` plus
+  every `mcp_*` tool, so the model works only with the remaining file/read tools inside the scenario
+  folder (no foreign MCP processes, shell or network GETs), exactly one model is measured, and the
+  user's `agents.json`/settings are neither modified nor leaked to the model. Exit codes: `0` when the report was produced even with
+  `pass:false`/budget stop, `1` on flag/role/spec errors, missing key (`NeedsKey`) or Go/`--out` failure.
+  `roles.ResolveModelSpec` is the exported single-spec helper extracted from `ResolveFallbackModels`
+  (behaviour of the latter unchanged); `RunOptions.RootDir` is the new per-turn override.
+- **Production binary smoke gate on accept (`internal/trial/smoke.go`, `trial.go`)**: after `go build`
+  into `bin/ares.new(.exe)`, `trial.Accept`/`buildProductionBinary` run the candidate in an isolated temp
+  environment (`ares-smoke-*`: `ARES_HOME`/`ARES_SRC_DIR`/`ARES_DATA_DIR`/`ARES_KNOWLEDGE_DIR` inside temp,
+  a valid empty `agents.json` via `ARES_AGENTS_FILE`, cwd with a `module ares` marker,
+  `ARES_UPDATE_CHECK=0`, `ARES_MODEL_CONTEXT_DETECT=0`, `HTTP(S)_PROXY` → `127.0.0.1:1`): fail-fast
+  `--version` (exit 0, `Version:`, 30 s), `roles --json` (exit 0, valid non-null JSON, 60 s),
+  `doctor --json` (exit 0/1, JSON with non-empty `version`, 60 s; reuses `verifyDoctorJSON`). Any failure
+  removes `bin/ares.new`, does NOT call `updater.ReplaceFile`, keeps the old `bin/ares(.exe)` and phase
+  `built` without `accepted_at`; errors are localized (`trial.error.build`), masked and truncated.
+- **Subagent semaphore pool-starvation guard (`internal/agent/system.go`)**: `delegateTool.Execute` marks
+  the slot context with the private `subSemHeldKey` (the `*AgentSystem` pointer); a nested `delegate`
+  seeing that marker for the same `AgentSystem` skips re-acquiring `subSem` and never waits for the pool
+  (the whole branch is covered by the ancestor slot) — slot-wait deadlock is impossible for any
+  `max_delegation_depth`; root-level delegations still take one slot each (≤4 concurrent).
+  `TestSubagentSemaphoreLimitFour` passes unchanged; added `chain1..chain7` at `max_delegation_depth=8`
+  and four depth-3 branches tests.
+- **Minor**: TUI parallel-explore test `waitChan`/`waitBoth` now return a barrier timeout error instead of
+  a silent `nil`; read-only role labels updated (`reviewer/plan/explore`) in i18n and `go_sdk`/
+  `evolution_setup` descriptions; session docs clarify that revert checks the union of allowed write sets
+  of `edit`/`self_write` and `workspace_write`.
+
+---
+
 ## 2026-12-28 — Встроенный read-only субагент `explore`, параллельная делегация read-only субагентов и надёжность отката
 ## 2026-12-28 — Built-in read-only `explore` subagent, parallel read-only subagent delegation and revert reliability
 

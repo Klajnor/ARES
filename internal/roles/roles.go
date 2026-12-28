@@ -755,6 +755,31 @@ func applyModelSelection(rc *RoleConfig, sel modelSelection, presets []providers
 	return nil
 }
 
+// ResolveModelSpec резолвит один модельный спек ("preset/model#effort", "model#effort",
+// "preset/model" или "model") поверх базовой роли: "preset/model" берёт Provider/BaseURL/
+// ProviderID пресета, "model" без '/' сохраняет провайдера/базу базовой роли; APIKey,
+// APIKeyEnv и FallbackModels очищаются (ключ резолвит вызывающий рантайм).
+func ResolveModelSpec(presets []providers.Provider, base RoleConfig, spec, lang string) (RoleConfig, error) {
+	if strings.TrimSpace(lang) == "" {
+		lang = i18n.Lang()
+	}
+	sel, err := parseModelString(strings.TrimSpace(spec), base.Name, lang)
+	if err != nil {
+		return RoleConfig{}, err
+	}
+	out := base
+	out.FallbackModels = nil
+	out.APIKey = ""
+	// Ролевой api_key_env привязан к основному провайдеру роли; кандидату
+	// другого endpoint его ключ не подходит (тот же endpoint наследует ключ
+	// базовой роли отдельно через ResolveFallbackKey).
+	out.APIKeyEnv = ""
+	if err := applyModelSelection(&out, sel, presets, lang); err != nil {
+		return RoleConfig{}, err
+	}
+	return out, nil
+}
+
 // ResolveFallbackModels резолвит FallbackModels базовой роли в список RoleConfig
 // (порядок сохраняется): "preset/model" берёт Provider/BaseURL/ProviderID пресета,
 // "model" без '/' сохраняет провайдера/базу базовой роли; APIKey очищается (ключ
@@ -765,19 +790,8 @@ func ResolveFallbackModels(list []providers.Provider, base RoleConfig, lang stri
 	}
 	out := make([]RoleConfig, 0, len(base.FallbackModels))
 	for _, raw := range base.FallbackModels {
-		spec := strings.TrimSpace(raw)
-		sel, err := parseModelString(spec, base.Name, lang)
+		fb, err := ResolveModelSpec(list, base, raw, lang)
 		if err != nil {
-			return nil, err
-		}
-		fb := base
-		fb.FallbackModels = nil
-		fb.APIKey = ""
-		// Ролевой api_key_env привязан к основному провайдеру роли; кандидату
-		// другого endpoint его ключ не подходит (тот же endpoint наследует ключ
-		// базовой роли отдельно через ResolveFallbackKey).
-		fb.APIKeyEnv = ""
-		if err := applyModelSelection(&fb, sel, list, lang); err != nil {
 			return nil, err
 		}
 		out = append(out, fb)

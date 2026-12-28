@@ -97,7 +97,11 @@ type RunOptions struct {
 	Depth int
 	// WorkspaceDirs — рабочие корни родителя (делегирование); пусто = эффективные workspace'ы сессии из хранилища.
 	WorkspaceDirs []string
-	OnEvent       func(AgentEvent)
+	// RootDir — явный корень инструментов (ToolContext.RootDir) только для этого хода:
+	// не подменяется upgradeRootDir и не мутирует s.Ctx. Пусто — прежнее поведение.
+	// Используется изолированными прогонами (ares eval).
+	RootDir string
+	OnEvent func(AgentEvent)
 	// Queue — необязательная очередь steering/follow-up сообщений активного хода.
 	Queue *MessageQueue
 	// Ephemeral — ход без сессии в хранилище (--no-session): история пуста, сообщения и usage
@@ -196,6 +200,10 @@ var parallelSafeDelegateToolNames = map[string]bool{
 	"skill_read":        true,
 	"integrations_list": true,
 }
+
+// subSemHeldKey — маркер контекста: delegate уже исполняется внутри задачи,
+// удерживающей слот subSem этого AgentSystem.
+type subSemHeldKey struct{}
 
 // acquireSubagentSem занимает слот субагента. Проверка ctx.Err() ДО select делает
 // отмену детерминированной даже при свободном семафоре. s.mu берётся до select и
@@ -850,9 +858,17 @@ func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller Rol
 			}
 			// Слот субагента занимается ДО CreateSession: при отмене ctx ожидание не
 			// оставляет пустых дочерних сессий в Storage.
-			releaseSem, semErr := s.acquireSubagentSem(ctx)
-			if semErr != nil {
-				return "", semErr
+			// Вложенный delegate из уже занятого слота subSem не берёт второй слот того же
+			// пула: иначе при большой глубине/параллельных ветках держатели всех слотов ждут
+			// слоты друг у друга (pool starvation deadlock). Вся ветвь учитывается слотом предка.
+			releaseSem := func() {}
+			if ctx.Value(subSemHeldKey{}) != s {
+				rel, semErr := s.acquireSubagentSem(ctx)
+				if semErr != nil {
+					return "", semErr
+				}
+				releaseSem = rel
+				ctx = context.WithValue(ctx, subSemHeldKey{}, s)
 			}
 			defer releaseSem()
 
@@ -1108,7 +1124,10 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	}
 	// ~/.ares/src могли установить в этой же сессии (evolution_setup install sources):
 	// подхватываем repo-root со следующего хода без перезапуска ARES.
-	s.upgradeRootDir()
+	// Явный opts.RootDir (изолированный прогон) запрещает подмену корня.
+	if strings.TrimSpace(opts.RootDir) == "" {
+		s.upgradeRootDir()
+	}
 	roleCfg := s.Roles.Role(string(role))
 	if roleCfg == nil {
 		return nil, fmt.Errorf("неизвестная роль %q (доступны: %s)", role, strings.Join(s.Roles.Order, ", "))
@@ -1186,6 +1205,10 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	// Один согласованный снимок ToolContext на весь ход: upgradeRootDir() следующего
 	// параллельного Run не меняет RootDir/WorkspaceDir под руками текущего хода.
 	ctxSnap := s.toolContextSnapshot()
+	if strings.TrimSpace(opts.RootDir) != "" {
+		// Явный корень хода: инструменты, промпт и workspace-фолбэк видят один RootDir.
+		ctxSnap.RootDir = opts.RootDir
+	}
 	fallbackWorkspace := ctxSnap.WorkspaceDir
 	if strings.TrimSpace(fallbackWorkspace) == "" {
 		fallbackWorkspace = ctxSnap.RootDir

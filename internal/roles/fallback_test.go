@@ -57,6 +57,54 @@ func TestAgentsFallbackModelsParseAndResolve(t *testing.T) {
 	}
 }
 
+func TestResolveModelSpec(t *testing.T) {
+	dir := t.TempDir()
+	writeAgents(t, dir, `{"agents": {"worker": {"model": "deepseek/deepseek-chat"}}}`)
+	rc := load(t, dir, map[string]string{})
+	worker := rc.Role("worker")
+	if worker == nil {
+		t.Fatal("worker role missing")
+	}
+	list := providers.Presets()
+	alibaba, ok := findPreset(list, "alibaba")
+	if !ok {
+		t.Fatal("alibaba preset missing")
+	}
+	base := *worker
+	base.APIKey = "sk-should-be-cleared"
+	base.APIKeyEnv = "WORKER_API_KEY"
+	base.FallbackModels = []string{"deepseek/deepseek-flash"}
+
+	got, err := ResolveModelSpec(list, base, "alibaba/qwen4-max", "en")
+	if err != nil {
+		t.Fatalf("ResolveModelSpec preset: %v", err)
+	}
+	if got.ProviderID != "alibaba" || got.Provider != "openai" || got.Model != "qwen4-max" || got.BaseURL != alibaba.BaseURL {
+		t.Errorf("preset spec = %+v, want alibaba/qwen4-max @ %s", got, alibaba.BaseURL)
+	}
+	if got.APIKey != "" || got.APIKeyEnv != "" || len(got.FallbackModels) != 0 {
+		t.Errorf("ResolveModelSpec must clear APIKey/APIKeyEnv/FallbackModels: %+v", got)
+	}
+
+	// "model" без '/' сохраняет провайдера/базу/ProviderID базовой роли и #effort.
+	plain, err := ResolveModelSpec(list, base, "plain-model#low", "en")
+	if err != nil {
+		t.Fatalf("ResolveModelSpec plain: %v", err)
+	}
+	if plain.Model != "plain-model" || plain.Provider != worker.Provider || plain.ProviderID != worker.ProviderID || plain.BaseURL != worker.BaseURL || plain.ReasoningEffort != "low" {
+		t.Errorf("plain spec = %+v, want base provider %s/%s model plain-model effort low", plain, worker.Provider, worker.BaseURL)
+	}
+	if plain.APIKey != "" || plain.APIKeyEnv != "" || len(plain.FallbackModels) != 0 {
+		t.Errorf("plain spec must clear APIKey/APIKeyEnv/FallbackModels: %+v", plain)
+	}
+
+	for _, bad := range []string{"", "bad_preset_that_does_not_exist_xyz/model", "deepseek/", "/model", "deepseek/deepseek-chat#weird"} {
+		if _, berr := ResolveModelSpec(list, base, bad, "en"); berr == nil {
+			t.Errorf("ResolveModelSpec(%q) = nil error, want error", bad)
+		}
+	}
+}
+
 func TestAgentsFallbackModelsValidationErrors(t *testing.T) {
 	cases := []struct {
 		name string

@@ -1191,3 +1191,15 @@ id `secure/sec-1` filters that provider).
   Esc/Cancel/Apply, 80×24 button visibility, `/tree` action only with checkpoint, diff coloring/collapse/
   Ctrl+O/sanitization, no rebuild from history); `internal/cli/filediff_event_test.go` (quiet text mode,
   `file_diff` JSON shape).
+- Model eval / smoke gate: `internal/cli/eval_test.go` — scripted fake LLMs driving the real tools into
+  per-run temp scenario folders and a real `go test` verifier (`GOPROXY=off`, `GOSUMDB=off`,
+  `GOTOOLCHAIN=local`, `CGO_ENABLED=0`): good model passes, lying model fails, a model that overwrites
+  `zz_verify_test.go` still fails (the verifier is written strictly after the turn), review marker/file
+  integrity checks (`reviewFilesUnchanged` ignores CRLF↔LF), timeout, `--max-cost-usd` stop from real
+  usage, `--json`/`--out` + snapshot equality of the user `dataDir` before/after public `Run`, flag
+  validation with zero LLM calls, secret masking in the report. `internal/agent/subsem_nested_test.go` —
+  nested delegation pool-starvation guard (`chain1`..`chain7` at `max_delegation_depth=8`, four branches
+  depth 3) plus `TestRunExplicitRootDirSkipsUpgrade` (`RunOptions.RootDir`). `internal/trial/smoke_test.go`
+  — smoke gate with a fake `runSmokeProcess`, isolated-env assertions on `Accept`, and a real compiled
+  stub binary exercising `--version`/`roles --json`/`doctor --json` (incl. `null` JSON, non-zero exits,
+  timeout, canceled ctx, untouched user `ARES_HOME`).

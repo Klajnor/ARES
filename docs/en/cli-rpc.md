@@ -35,6 +35,12 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [Web UI](web
   not ready, a rule to check readiness on the first evolution request and ask the user for permission to
   download what is missing.
 
+- **Model evaluation**: `ares eval [--agent <name>] [--models <m1,m2,...>] [--repeats N] [--timeout-sec S]
+  [--max-cost-usd X] [--out <file>] [--json]` — built-in offline-verified code/review scenarios (real
+  `go test` verifier written after the model's turn), pass rate/time/steps/LLM/tool calls/cost USD from
+  recorded usage, budget stop, JSON report (`--out`, `--json`), fully isolated temp storage/workspaces
+  (see "Model evaluation (`ares eval`)" below).
+
 - **JSON event stream and RPC**: `ares run --mode text|json` (`text` is the default; `json` writes turn
   events to stdout as strict JSONL: a `session` line, events and, on failure, one terminal
   `{"type":"error","role":...,"message":...}` record — including for early errors before/without any event;
@@ -322,11 +328,139 @@ on Accept/Rework success the TUI requests a smooth restart into production with 
 error `tui.evolution.noSession` when missing); see [tui.md](tui.md) and [evolution.md](evolution.md). A new
 trial build is also offered for smooth restart after a production turn (fullscreen confirm dialog; line
 mode one-time notice).
+`trial.Accept` rebuilds the production binary with `go build` into `bin/ares.new(.exe)` and then runs the
+**smoke gate** on the candidate in an isolated temp environment (`--version`, `roles --json`, `doctor
+--json`, fail-fast, no network) before `updater.ReplaceFile`; any failure removes `bin/ares.new`, keeps
+the old `bin/ares(.exe)` untouched and leaves the state at phase `built` (see [evolution.md](evolution.md)).
 `ARES_OPEN_SESSION=<session id>`: TUI startup (fullscreen and line modes) opens that session if it exists and
 is primary-capable (`IsPrimaryRole`; transcript loaded, no extra empty session, `autoTitle=false`); an
 unknown/foreign/subagent-only id silently falls back to normal startup. Smooth restart requests recorded by
 the TUI (`tui.RequestRestart`) are launched by the CLI after the TUI exits (terminal restored) via
 `restart.Launch`; a launch failure prints `cli.error.restart` and exits 1.
+
+### Model evaluation (`ares eval`)
+
+`ares eval [--agent <name>] [--models <m1,m2,...>] [--repeats N] [--timeout-sec S] [--max-cost-usd X] [--out <file>] [--json]`
+runs a small built-in set of offline-verifiable scenarios against the selected models and measures pass
+rate, time, steps, LLM/tool calls and real cost (USD) from the recorded usage. It is a CLI subcommand only
+(not a TUI slash command; the TUI still has **14** built-in commands).
+
+- **`--agent <name>`** (default `worker`): any configured (not disabled) role; the role runs directly (it
+  need not be primary). The scenario set is chosen automatically from the role's effective tools: a role
+  with `edit`/`self_write`/`workspace_write` runs **4 code scenarios** (`code`), otherwise **2 code-review
+  scenarios** (`review`).
+- **`--models <m1,m2,...>`** (default: the agent's current model): comma-separated specs
+  `preset/model[#effort]` (or a bare `model` keeping the base role provider/endpoint) resolved by
+  `roles.ResolveModelSpec` before any run starts (invalid spec → localized error, exit 1, no LLM call).
+  Keys are resolved with `Runtime.ResolveRoleAPIKey` (fail-closed provider-key resolution). The role's
+  `fallback` chain is disabled in eval runs (`FallbackModels = nil`) so exactly one model is measured. For
+  real runs (no test fake LLM) a model whose provider `NeedsKey` is true with an empty resolved key fails
+  fast with `cli.eval.error.missingKey` (exit 1; model/provider names only, never the key).
+- **`--repeats N`** (default `1`, range `1..5`): repeats of every scenario per model.
+- **`--timeout-sec S`** (default `180`, range `10..900`): timeout of one run (one scenario on one model in
+  one repeat). A timed-out run gets `pass: false` and the timeout reason in `error`; other runs continue.
+- **`--max-cost-usd X`** (default `0` = no limit; finite number `>= 0`): before starting each next run the
+  runner checks `total_cost_usd >= X` (when `X > 0`); once reached no new runs start, the report has
+  `stopped_by_budget: true`, `planned_runs` keeps the full planned count and `runs` contains only completed
+  runs (no synthetic fail rows). The report is printed/written as usual and `ares eval` exits `0`.
+- **`--out <file>`**: atomically writes the full JSON report (creates missing parent directories); a write
+  failure prints an error to stderr and exits `1` (stdout stays empty in that case).
+- **`--json`**: prints only the JSON report to stdout (errors go to stderr).
+- **`--help`**: localized short help (`cli.eval.usage`). Invalid arguments, an unknown/disabled role,
+  invalid `--models`, missing key or Go toolchain fail with exit `1` before any run (never any LLM call).
+
+**Scenarios.** Code (`code`): `code_sum_range` (`SumRange` skips the last element), `code_count_runes`
+(`CountSymbols` returns bytes instead of runes), `code_max_negative` (`MaxIntVal` initialises the max with 0
+on negative slices), `code_clamp_percent` (`ClampPercent` has swapped bounds). Review (`review`):
+`review_divzero` (`MeanInt` divides by zero on an empty slice), `review_inverted_expiry` (`IsExpired`
+returns `now.Before(expiresAt)` instead of `After`).
+
+Every run gets its own fresh temp folder (`<evalRoot>/run-NNN`) with a copy of the fixture files (`go.mod`
+(`module scen`) + `fix.go` for code, `fix.go` only for review); the model works under the chosen role with
+its system prompt and tools. Code scenarios are scored **only by a real `go test -count=1 ./...`**: the
+hidden `zz_verify_test.go` is written by the harness **strictly after** the model's turn ends (the model
+never sees it and cannot overwrite it before verification), and `go test` runs offline (`GOPROXY=off`,
+`GOSUMDB=off`, `GOTOOLCHAIN=local`, `CGO_ENABLED=0`, 120 s timeout; the Go build cache is shared). The
+verifier runs only when the turn finished cleanly (no run error, no timeout). A Go toolchain is required
+for code scenarios (otherwise `cli.eval.error.goMissing`, exit 1 before runs). Task prompts tell the model
+to edit `fix.go` and not to use git (`shell_exec`, `web_fetch` and MCP tools are excluded from eval runs
+altogether, see Isolation); the score comes only from the independent verifier.
+Review scenarios pass when (a) every fixture file is still present and unchanged (CRLF→LF normalised; a
+deleted file counts as changed → `cli.eval.fixtureModified` in `verifier_output`) and (b) the final model
+text (`RunOutcome.Text`) contains at least one synonym from each expected marker group (case-insensitive:
+function name + defect essence; missing group → `cli.eval.markersMissing` in `verifier_output`), and the
+turn finished without error/timeout.
+
+**Isolation.** All sessions, messages and usage of eval runs go into a separate temporary `storage.New`
+inside a temp `evalRoot` (`os.MkdirTemp("", "ares-eval-*")`) that is fully removed on exit: the user's
+`dataDir` (sessions/messages/usage/tasks/snapshots) is not modified and receives no eval session. Three
+things are excluded from every eval run so that nothing can escape the isolated folders:
+- **Tools** — the run filters out `evalExcludedToolNames` before building the `AgentSystem`: `self_config`
+  (has a direct Runtime binding to the user's `settingsDir`/`ares.db` and could rewrite `agents.json`/the
+  settings DB outside `evalRoot`), `go_sdk` and `evolution_setup` (install the Go SDK/sources globally and
+  change the user PATH), `self_trial` (builds/launches trial binaries and manages processes/state outside
+  the scenario), `shell_exec` (runs arbitrary shell commands that file path guards cannot contain) and
+  `web_fetch` (makes arbitrary HTTP(S) GET requests chosen by the model, which would make the model
+  comparison depend on external sites and let the model reach local HTTP services of the machine; network
+  in `ares eval` is used only by the LLM client to call the evaluated model's API, and the `go test`
+  verifier runs offline). Additionally every tool whose name starts with `mcp_` is filtered out (defense
+  in depth, see MCP below). Code verification is done by the harness itself (a `go test` process after
+  the model's turn), not by the model's shell, so excluding `shell_exec` does not weaken scoring; a call
+  to an excluded tool gets the normal paired "unknown tool" `Error:` tool result and the turn continues.
+- **MCP** — `ares eval` builds its `Runtime` with `app.Options.DisableMCP: true`, so the user's MCP servers
+  from `<settingsDir>/mcp.json` are not started or connected at all: no MCP processes are spawned, their
+  `initialize`/`tools/list` are never performed, `Runtime.MCP` stays `nil`, `Runtime.Warnings` gets no MCP
+  entries and no `mcp_*` tools appear in `rt.Tools` (in addition to the `mcp_`-prefix filter above). This
+  holds for every `executeEval` call, including when `mcp.json` is present in the user's `settingsDir`.
+- **Delegation** — in the isolated roles copy used by the run, `CanDelegate = false` and `DelegateTo = nil`
+  for every role (including the evaluated one); the user's `rt.Roles` is not mutated. The `delegate` tool
+  is therefore not registered at all: no subagent `Run` happens (no child turn with an empty `RootDir`
+  that `upgradeRootDir` could redirect to the real ARES sources repository), and
+  `model_spec`/`cost_usd`/`llm_calls` describe exactly the one evaluated model. `ARES_SRC_DIR` is also
+  removed from the env copy passed to the `AgentSystem`.
+
+Per-run tool context is pinned to the scenario folder: `RootDir`, `WorkspaceDir`, `WorkspaceDirs` = scenario
+folder, and the turn sets `RunOptions.RootDir` explicitly, which **skips `upgradeRootDir`** and does not
+mutate `AgentSystem.Ctx` for other turns; `DataDir`, `KnowledgeDir`, `SessionsDir` and `SettingsDir` of the
+tool context all point inside `evalRoot` — the user's `settingsDir` is never passed into the tool context
+(it is used only by `Runtime` on startup to read providers/keys through `ResolveRoleAPIKey` and as the
+source of `rt.Tools` before filtering). The permissions policy is not applied in eval runs
+(`Permissions: nil`: non-interactive, an `ask` rule would block edits), while the tool path guards
+(`.git`/`.env*`, symlink escapes, root containment) still apply inside the temp folders. Provider network
+context-window detection is not requested (`ContextWindowLookup` is nil). Nothing is written into the
+user's `dataDir` or `settingsDir`. With the exclusions above, the model only gets the role's remaining
+built-in file/reading tools (e.g. `edit`, `self_write`, `workspace_write`, `self_read`, `grep`, `glob`,
+`workspace_*` and the other standard built-in tools left after the filter) plus role service tools that
+are bound solely to the isolated `ToolContext` paths (`knowledge_*` → isolated `KnowledgeDir`, `task_*`/
+`projects_*`/`usage_stats` → isolated `DataDir`, `skill_read` → isolated `SettingsDir`) — all of them are
+bounded by the regular path guards of those temporary roots. No `shell_exec`, `mcp_*`, `self_config`,
+`web_fetch`, `go_sdk`, `evolution_setup`, `self_trial` or `delegate` is available. Threat-model note:
+eval runs are not a container/OS sandbox, but every tool available to the model is rooted in the
+temporary `evalRoot`/scenario folders and makes no network requests.
+
+**Report (`version: 1`).** Top level: `version`, `created_at` (UTC RFC3339), `agent`, `kind`
+(`code`/`review`), `repeats`, `max_cost_usd` (omitted when 0), `stopped_by_budget`, `planned_runs`,
+`total_cost_usd`, `runs` (array, `[]` when empty), `summaries` (array). A `runs` item: `scenario`, `kind`,
+`model_spec`, `provider`, `model`, `repeat` (from 1), `pass`, `duration_ms`, `steps` (`RunOutcome.Steps`, 0
+if the turn failed before completion), `llm_calls` (`UsageStats.Totals.Calls` — real recorded LLM calls
+incl. retries), `tool_calls` (`UsageStats.ToolCalls`), `cost_usd` (`UsageStats.Totals.CostUSD` — recorded
+cost of the isolated session; eval runs have no subagents), `stop_reason`, optional `error` (masked
+`Redact`+`MaskURLSecrets`, truncated to ~600 runes) and optional `verifier_output` (masked/truncated `go
+test` output or review refusal reason for a failed run, ~1500 runes; empty on success). A `summaries` item:
+`model_spec`, `total` (actually completed runs — less than planned when stopped by budget), `passed`,
+`pass_rate` (**percentage 0..100**: `100 * passed / total`, e.g. `75` means 75%), `avg_duration_ms`,
+`total_cost_usd`, `avg_steps`.
+
+**Exit codes.** `0` — the report was produced (and written to `--out` when requested), even if some/all runs
+have `pass: false` or the budget stopped further runs (model failure is a measurement, not a command
+failure); `1` — argument/flag errors, unknown/disabled `--agent`, invalid `--models`, missing API key
+before start, missing Go toolchain for code scenarios, environment creation or `--out` write failure.
+
+Example:
+```powershell
+ares eval --agent worker --models deepseek/deepseek-chat,alibaba/qwen4-max --repeats 2 --max-cost-usd 1.5 --out eval-report.json
+ares eval --agent reviewer --json --out review-eval.json
+```
 
 ### Agents configuration (`agents.json`)
 Agent set, default agent, per-agent `model`/`thinking`, prompts, tools and delegation are configured by

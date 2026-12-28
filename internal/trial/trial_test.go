@@ -95,20 +95,34 @@ type fakeGoOpts struct {
 	versionFail bool
 	doctorOut   string
 	doctorErr   error
+	doctorExit  int
+	rolesFail   bool
+	rolesOut    string
+	rolesErr    error
+}
+
+// fakeSmokeCall — вызов smoke-гейта (runSmokeProcess) с extraEnv.
+type fakeSmokeCall struct {
+	name     string
+	args     []string
+	cwd      string
+	extraEnv []string
 }
 
 type fakeGo struct {
-	calls []fakeCall
+	calls          []fakeCall
+	smokeCalls     []fakeSmokeCall
+	smokeExtraEnvs [][]string
 }
 
-// installFakeGo подменяет runProcess: `go build` создаёт файл по значению после -o,
-// `--version` отвечает строкой с "Version:", `doctor --json` отдаёт JSON с version.
-// Реальные go/ARES-процессы не запускаются.
+// installFakeGo подменяет runProcess и runSmokeProcess: `go build` создаёт файл по
+// значению после -o, `--version` отвечает строкой с "Version:", `roles --json` и
+// `doctor --json` отдают JSON. Реальные go/ARES-процессы не запускаются.
 func installFakeGo(t *testing.T, opt fakeGoOpts) *fakeGo {
 	t.Helper()
 	f := &fakeGo{}
-	stubRunProcess(t, func(_ context.Context, name string, args []string, cwd string, _ time.Duration) (selfupdate.CmdResult, error) {
-		f.calls = append(f.calls, fakeCall{name: name, args: append([]string{}, args...), cwd: cwd})
+	// handle — чистая функция по opt (не трогает f: иначе двойной append/лок).
+	handle := func(args []string) (selfupdate.CmdResult, error) {
 		if len(args) == 0 {
 			return selfupdate.CmdResult{}, errors.New("fake runProcess: пустые аргументы")
 		}
@@ -140,6 +154,19 @@ func installFakeGo(t *testing.T, opt fakeGoOpts) *fakeGo {
 					&selfupdate.ExitError{Code: 1, Stderr: "version probe failed"}
 			}
 			return selfupdate.CmdResult{Stdout: "ARES\nVersion: test\nCommit: deadbee\n"}, nil
+		case "roles":
+			if opt.rolesErr != nil {
+				return selfupdate.CmdResult{}, opt.rolesErr
+			}
+			if opt.rolesFail {
+				return selfupdate.CmdResult{Stdout: "roles failed", ExitCode: 1},
+					&selfupdate.ExitError{Code: 1, Stderr: "roles failed"}
+			}
+			out := opt.rolesOut
+			if out == "" {
+				out = `[{"name":"worker","mode":"subagent"}]`
+			}
+			return selfupdate.CmdResult{Stdout: out}, nil
 		case "doctor":
 			if opt.doctorErr != nil {
 				return selfupdate.CmdResult{}, opt.doctorErr
@@ -148,10 +175,27 @@ func installFakeGo(t *testing.T, opt fakeGoOpts) *fakeGo {
 			if out == "" {
 				out = `{"version":"test","checks":[]}`
 			}
+			if opt.doctorExit != 0 {
+				return selfupdate.CmdResult{Stdout: out, Stderr: "doctor problems", ExitCode: opt.doctorExit},
+					&selfupdate.ExitError{Code: opt.doctorExit, Stderr: "doctor problems"}
+			}
 			return selfupdate.CmdResult{Stdout: out}, nil
 		}
 		return selfupdate.CmdResult{}, fmt.Errorf("fake runProcess: неожиданная команда %v", args)
+	}
+	stubRunProcess(t, func(_ context.Context, name string, args []string, cwd string, _ time.Duration) (selfupdate.CmdResult, error) {
+		f.calls = append(f.calls, fakeCall{name: name, args: append([]string{}, args...), cwd: cwd})
+		return handle(args)
 	})
+	prevSmoke := runSmokeProcess
+	t.Cleanup(func() { runSmokeProcess = prevSmoke })
+	runSmokeProcess = func(_ context.Context, name string, args []string, cwd string, _ time.Duration, extraEnv []string) (selfupdate.CmdResult, error) {
+		f.calls = append(f.calls, fakeCall{name: name, args: append([]string{}, args...), cwd: cwd})
+		envCopy := append([]string{}, extraEnv...)
+		f.smokeCalls = append(f.smokeCalls, fakeSmokeCall{name: name, args: append([]string{}, args...), cwd: cwd, extraEnv: envCopy})
+		f.smokeExtraEnvs = append(f.smokeExtraEnvs, envCopy)
+		return handle(args)
+	}
 	return f
 }
 
