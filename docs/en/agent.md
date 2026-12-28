@@ -479,7 +479,10 @@ Default tool matrix:
   (Background from the caller) → a fresh tracker with `spent = 0`.
 - **Accounting**: on every successful LLM response the loop adds `response.Usage.CostUSD` to the tracker
   (`if budget != nil && response.Usage != nil { budget.add(...) }`), independently of `opts.OnUsage` — the
-  same `CostUSD` that is recorded to `Storage.AddUsage` (so the tracker total matches `UsageStats` cost).
+  same `CostUSD` that is recorded to `Storage.AddUsage` for the main steps of the `RunAgent` loop and its
+  subagents. Summary calls made by auto-compaction outside that loop (`compaction.go` records them via
+  `Storage.AddUsage` directly) are **not** added to the tracker, so after an auto-compaction
+  `UsageStats.Totals.CostUSD` can exceed the tracker `spent` by the cost of those summary calls.
 - **Stop**: at the top of each `for` iteration in `RunAgent`, **before** `steps++` and `prepareRequest()`
   (mid-turn auto-compaction), `if budget != nil && budget.overBudget()` emits one
   `AgentEvent{Type: EventDone, Role: role, Steps: steps, StopReason: StopBudget}` and returns

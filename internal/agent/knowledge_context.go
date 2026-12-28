@@ -58,7 +58,9 @@ func buildKnowledgeContextBlock(notes []knowledge.Note, lang string, maxRunes in
 		titleBlock := "\n\n### " + title + "\n"
 		rem := maxRunes - usedRunes - closingRunes - utf8.RuneCountInString(titleBlock)
 		if rem < knowledgeContextMinSnippetRunes {
-			break
+			// Эта заметка не влезает по остатку бюджета — проверяем следующего кандидата
+			// (у него может быть короткий заголовок и он поместится).
+			continue
 		}
 		snippet := fsutil.CutRunes(cleanText(note.Content), rem)
 		if strings.TrimSpace(snippet) == "" {

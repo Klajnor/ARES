@@ -188,3 +188,50 @@ func TestSearchRelevantCorruptAndMissingFiles(t *testing.T) {
 		t.Errorf("nil Store: %+v, %v; want nil, nil", res, err)
 	}
 }
+
+// TestSearchRelevantSkipsHugeAndSymlinkFiles: файл заметки больше 1 MiB
+// (maxRelevantSingleFileBytes) и symlink пропускаются до чтения в память и не
+// попадают в выдачу, даже если в их начале есть все термины запроса.
+func TestSearchRelevantSkipsHugeAndSymlinkFiles(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir)
+	small, err := s.Write(WriteInput{
+		ID:      "n-small",
+		Title:   "Alibaba proxytoken",
+		Tags:    []string{"alibaba", "proxytoken"},
+		Content: "alibaba proxytoken small note",
+	})
+	if err != nil {
+		t.Fatalf("Write(nSmall): %v", err)
+	}
+	// 2 MiB (> 1 MiB), в начале — все термины запроса: если бы файл прочитали, он бы победил.
+	huge := []byte("alibaba proxytoken alibaba proxytoken\n" + strings.Repeat("alibaba proxytoken ", 2<<16))
+	if len(huge) <= 2<<20 {
+		huge = append(huge, []byte(strings.Repeat("x", 2<<20-len(huge)+1))...)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "huge-note.md"), huge, 0o644); err != nil {
+		t.Fatalf("WriteFile(huge): %v", err)
+	}
+	// Symlink (если ОС позволяет создать без прав администратора) — тоже пропускается.
+	target := filepath.Join(t.TempDir(), "outside-note.md")
+	if err := os.WriteFile(target, []byte("alibaba proxytoken symlink target"), 0o644); err == nil {
+		if err := os.Symlink(target, filepath.Join(dir, "link-note.md")); err == nil {
+			res, err := s.SearchRelevant("alibaba proxytoken", 10)
+			if err != nil {
+				t.Fatalf("SearchRelevant: %v", err)
+			}
+			for _, n := range res {
+				if n.ID == "link-note" {
+					t.Errorf("symlink-заметка не должна попадать в выдачу: %+v", res)
+				}
+			}
+		}
+	}
+	res, err := s.SearchRelevant("alibaba proxytoken", 5)
+	if err != nil {
+		t.Fatalf("SearchRelevant: %v", err)
+	}
+	if len(res) != 1 || res[0].ID != small.ID {
+		t.Fatalf("SearchRelevant = %+v, want ровно [n-small] (huge-note.md > 1 MiB пропущен)", res)
+	}
+}

@@ -276,6 +276,10 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `<id>.md`) into the system prompt of that turn. It is local only: no network requests, no embeddings —
   lexical BM25-like matching of words and identifiers over `Title` + `Tags` + `Content`
   (`knowledge.Store.SearchRelevant(query, maxNotes)`). The user request text (`input` of `Run`) is the query.
+  The lexical ranker works without stemming/morphology and without synonyms/embeddings: only exact word
+  tokens match (forms like "отпуск"/"отпуска" are not joined), and single short words < 6 runes are dropped —
+  a deliberate precision-over-noise choice for the context; for partial words or synonyms the model has the
+  explicit `knowledge_search` tool.
 - **Tokenization and stop words**: Unicode letters/digits runs of lower-cased text (`unicode.IsLetter`/
   `unicode.IsDigit`), tokens shorter than 2 runes dropped, plus a RU+EN stop list of function words and
   everyday greetings (`привет`, `как`, `дела`, `здравствуйте`, `спасибо`, `hello`, `how`, `are`, `you`, `hi`,
@@ -293,12 +297,14 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   note title or repeated in the note text (`tf ≥ 2`). A single short common word in a long question (e.g.
   "кофе" in "кофе расскажи подробнее…") does not pull an irrelevant note.
 - **Caps**: at most `300` notes and `4 MiB` of note text scanned per query (`maxRelevantScanNotes`/
-  `maxRelevantScanBytes`), at most `3` notes in the block (`knowledgeContextMaxNotes`; `SearchRelevant`
-  itself is capped at `10`), notes with a snippet shorter than `80` runes are not squeezed in
-  (`knowledgeContextMinSnippetRunes`), and the whole block is at most `1500` runes
-  (`knowledgeContextMaxRunes`, with a hard safety cut that keeps the closing tag). Missing, empty or corrupt
-  note files are skipped; a missing knowledge directory returns an empty result and is **never created**
-  by reading.
+  `maxRelevantScanBytes`), and one note file larger than `1 MiB` (`maxRelevantSingleFileBytes`) is skipped
+  **before** reading (not loaded into memory); symlinks and non-regular files are skipped the same way
+  (`os.Lstat`). At most `3` notes in the block (`knowledgeContextMaxNotes`; `SearchRelevant` itself is
+  capped at `10`); a note whose remaining rune budget after its title is shorter than `80` runes
+  (`knowledgeContextMinSnippetRunes`) is skipped and the next candidates are still checked (the list is not
+  cut off), and the whole block is at most `1500` runes (`knowledgeContextMaxRunes`, with a hard safety cut
+  that keeps the closing tag). Missing, empty or corrupt note files are skipped; a missing knowledge
+  directory returns an empty result and is **never created** by reading.
 - **Block format** (`buildKnowledgeContextBlock` in `internal/agent/knowledge_context.go`):
 
   ```
