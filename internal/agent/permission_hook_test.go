@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -469,6 +470,152 @@ func TestPermissionSafePresetBlocksShellChain(t *testing.T) {
 	msgsSimple, _ := sysSimple.Storage.GetMessages(outSimple.SessionID)
 	if blocked, ok := messagesContainBlockedTool(msgsSimple, "call-1"); ok && strings.Contains(blocked, "Blocked") {
 		t.Errorf("простая git status не должна блокироваться в SafePreset: %q", blocked)
+	}
+}
+
+// permParenCmd — команда с PowerShell-подвыражением (...) в позиции аргумента:
+// на Windows PowerShell выполнит pipeline внутри скобок и создаст marker_paren.txt,
+// хотя нет ';', '|', '&' и '$('. SafePreset обязан отправить её в ask/блок.
+func permParenCmd() string {
+	if runtime.GOOS == "windows" {
+		return "go test (Set-Content -Path 'marker_paren.txt' -Value pwned)"
+	}
+	return "go test (printf pwned > marker_paren.txt)"
+}
+
+// TestPermissionSafePresetBlocksPowerShellSubexpression: реальный shell_exec с
+// подвыражением (...) при SafePreset не получает allow: с запрещающим callback он
+// вызывает callback ровно 1 раз и не создаёт маркер; без callback — безопасно
+// блокируется с Error: Blocked и тоже не создаёт маркер.
+func TestPermissionSafePresetBlocksPowerShellSubexpression(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	mgr := permissions.NewManager(permissions.SafePreset())
+	marker := "marker_paren.txt"
+	// 1) AskPermission callback → Deny.
+	fake := &permFakeLLM{steps: permTwoStep(permParenCmd())}
+	sys, store, dir := newPermSystem(t, mgr, fake, nil)
+	var mu sync.Mutex
+	asked := 0
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := sys.Run(ctx, RoleOrchestrator, "do", RunOptions{
+		AskPermission: func(context.Context, tools.PermissionRequest) (tools.PermissionDecision, error) {
+			mu.Lock()
+			asked++
+			mu.Unlock()
+			return tools.PermissionDeny, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run callback: %v", err)
+	}
+	if out.StopReason != StopFinal {
+		t.Errorf("callback: StopReason = %q, want StopFinal", out.StopReason)
+	}
+	mu.Lock()
+	gotAsked := asked
+	mu.Unlock()
+	if gotAsked != 1 {
+		t.Errorf("callback calls = %d, want 1 (подвыражение (...) должно попасть в ask)", gotAsked)
+	}
+	if _, err := os.Stat(filepath.Join(dir, marker)); !os.IsNotExist(err) {
+		t.Fatal("маркер создан: PowerShell-подвыражение (...) обошло SafePreset")
+	}
+	msgs, _ := store.GetMessages(out.SessionID)
+	if blocked, ok := messagesContainBlockedTool(msgs, "call-1"); !ok || !strings.Contains(blocked, "Error: Blocked") || !strings.Contains(blocked, "permission declined by user") {
+		t.Errorf("tool result = %q (ok=%v), want Error: Blocked + user denial", blocked, ok)
+	}
+
+	// 2) Без AskPermission callback → ask автоматически отклоняется, маркер не создан.
+	fake2 := &permFakeLLM{steps: permTwoStep(permParenCmd())}
+	sys2, store2, dir2 := newPermSystem(t, mgr, fake2, nil)
+	start := time.Now()
+	out2, err := sys2.Run(ctx, RoleOrchestrator, "do", RunOptions{})
+	if err != nil {
+		t.Fatalf("Run no callback: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("ask без callback занял %v, должен отклониться сразу", elapsed)
+	}
+	if out2.StopReason != StopFinal {
+		t.Errorf("no callback: StopReason = %q, want StopFinal", out2.StopReason)
+	}
+	if _, err := os.Stat(filepath.Join(dir2, marker)); !os.IsNotExist(err) {
+		t.Fatal("маркер создан без callback: (...) обошло SafePreset")
+	}
+	msgs2, _ := store2.GetMessages(out2.SessionID)
+	if blocked, ok := messagesContainBlockedTool(msgs2, "call-1"); !ok || !strings.Contains(blocked, "Error: Blocked") || !strings.Contains(blocked, "permission requires confirmation") {
+		t.Errorf("tool result = %q (ok=%v), want Error: Blocked + no-interactive denial", blocked, ok)
+	}
+}
+
+// TestPermissionSafePresetDangerousFlagsBlockedBeforeExecute: команды с опасными
+// флагами запуска внешних программ (go -exec/-toolexec/--exec/--toolexec, git
+// --ext-diff/--textconv, включая разделение табуляцией) при SafePreset и пустом
+// AskPermission дают ask → блокируются ДО вызова shell_exec (Execute не вызван),
+// а легитимные команды доходят до Execute.
+func TestPermissionSafePresetDangerousFlagsBlockedBeforeExecute(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	mgr := permissions.NewManager(permissions.SafePreset())
+	blockedVectors := []string{
+		"go test -exec cmd .",
+		"go test -exec=cmd .",
+		"go test --exec cmd .",
+		"go test --exec=cmd .",
+		"go test -toolexec wrapper .",
+		"go build -toolexec=wrapper ./...",
+		"go build --toolexec wrapper ./...",
+		"go test\t-exec\tcmd .",
+		"git diff --ext-diff .",
+		"git log --ext-diff",
+		"git show --textconv HEAD:file",
+		"git diff\t--ext-diff",
+	}
+	run := func(cmd string) (execCalls int, blocked bool, blockedText string) {
+		fake := &permFakeLLM{steps: permTwoStep(cmd)}
+		dir := t.TempDir()
+		sys, store := newLookupTestSystem(t, dir, map[string]string{"ARES_LANG": "en"}, nil,
+			func(RoleName, string) LlmLike { return fake }, nil)
+		sys.permissions = mgr
+		var calls atomic.Int32
+		for i := range sys.Tools {
+			if sys.Tools[i].Name == "shell_exec" {
+				sys.Tools[i].Execute = func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+					calls.Add(1)
+					return "stub-shell-ok", nil
+				}
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		out, err := sys.Run(ctx, RoleOrchestrator, "do", RunOptions{})
+		if err != nil {
+			t.Fatalf("Run(%q): %v", cmd, err)
+		}
+		if out.StopReason != StopFinal {
+			t.Errorf("Run(%q): StopReason = %q, want StopFinal", cmd, out.StopReason)
+		}
+		msgs, _ := store.GetMessages(out.SessionID)
+		text, ok := messagesContainBlockedTool(msgs, "call-1")
+		return int(calls.Load()), ok, text
+	}
+	for _, cmd := range blockedVectors {
+		calls, ok, text := run(cmd)
+		if calls != 0 {
+			t.Errorf("вектор %q дошёл до Execute shell_exec (%d раз), want 0 (должен быть ask→блок)", cmd, calls)
+		}
+		if !ok || !strings.Contains(text, "Error: Blocked") || !strings.Contains(text, "permission requires confirmation") {
+			t.Errorf("вектор %q: tool result = %q (blocked=%v), want Error: Blocked + no-interactive", cmd, text, ok)
+		}
+	}
+	for _, cmd := range []string{"go test -run TestExecGroup ./...", "go test ./... -count=1", "go build ./cmd/...", "git diff --stat"} {
+		calls, ok, text := run(cmd)
+		if calls != 1 {
+			t.Errorf("легитимная команда %q: Execute calls = %d, want 1", cmd, calls)
+		}
+		if ok && strings.Contains(text, "Blocked") {
+			t.Errorf("легитимная команда %q заблокирована: %q", cmd, text)
+		}
 	}
 }
 

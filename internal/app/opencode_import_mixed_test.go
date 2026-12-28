@@ -19,6 +19,7 @@ func TestOpenCodeImportMixedTemplateAndNewSecretMarkers(t *testing.T) {
 	t.Setenv("TOKEN2", "token2-value")
 	const (
 		mixedSecret    = "sk-mixed-literal-123456789"
+		shortSecret    = "sk-short"
 		azureSecret    = "literal-azure-subscription-999"
 		functionsKey   = "literal-functions-key-1234567890"
 		rapidapiSecret = "literal-rapidapi-key-1234567890"
@@ -57,6 +58,18 @@ func TestOpenCodeImportMixedTemplateAndNewSecretMarkers(t *testing.T) {
 				}
 			},
 			"models": {"tp": {"limit": {"context": 4096}}}
+		},
+		"mixshort": {
+			"name": "Mixed Short Literal Provider",
+			"npm": "@ai-sdk/openai-compatible",
+			"options": {
+				"baseURL": ` + jsonQuoteStr(server.server.URL) + `,
+				"headers": {
+					"Authorization": "Bearer ${TOKEN} ` + shortSecret + `",
+					"X-Api-Key": "${SOME_ENV}"
+				}
+			},
+			"models": {"ms": {"limit": {"context": 4096}}}
 		}
 	}}`
 	if err := os.WriteFile(ocPath, []byte(content), 0o600); err != nil {
@@ -76,7 +89,7 @@ func TestOpenCodeImportMixedTemplateAndNewSecretMarkers(t *testing.T) {
 		}
 	}
 	planDump := fmt.Sprintf("%v\n%+v\n%#v\nproviders=%+v\nwarnings=%v", plan, plan, plan, plan.Providers, plan.Warnings)
-	for _, s := range []string{mixedSecret, azureSecret, functionsKey, rapidapiSecret} {
+	for _, s := range []string{mixedSecret, shortSecret, azureSecret, functionsKey, rapidapiSecret} {
 		if strings.Contains(planDump, s) {
 			t.Errorf("plan leaks literal secret %q:\n%s", s, planDump)
 		}
@@ -89,7 +102,7 @@ func TestOpenCodeImportMixedTemplateAndNewSecretMarkers(t *testing.T) {
 		t.Fatalf("read models.json: %v", err)
 	}
 	written := string(raw)
-	for _, s := range []string{mixedSecret, azureSecret, functionsKey, rapidapiSecret} {
+	for _, s := range []string{mixedSecret, shortSecret, azureSecret, functionsKey, rapidapiSecret} {
 		if strings.Contains(written, s) {
 			t.Errorf("models.json contains literal secret %q:\n%s", s, written)
 		}
@@ -124,6 +137,14 @@ func TestOpenCodeImportMixedTemplateAndNewSecretMarkers(t *testing.T) {
 	if tmpl["Ocp-Apim-Subscription-Key"] != "Bearer ${TOKEN2}" {
 		t.Errorf("шаблонный subscription-key = %q, want Bearer ${TOKEN2}", tmpl["Ocp-Apim-Subscription-Key"])
 	}
+	// Смешанный короткий литерал рядом с шаблоном не переносится (предупреждение есть).
+	short := parsed.Providers["mixshort"].Headers
+	if v, ok := short["Authorization"]; ok {
+		t.Errorf("Authorization с коротким литералом перенесён: %q", v)
+	}
+	if short["X-Api-Key"] != "${SOME_ENV}" {
+		t.Errorf("X-Api-Key mixshort = %q, want ${SOME_ENV}", short["X-Api-Key"])
+	}
 }
 
 func TestHeaderValueIsPureTemplate(t *testing.T) {
@@ -134,14 +155,24 @@ func TestHeaderValueIsPureTemplate(t *testing.T) {
 		{"${SOME_ENV}", true},
 		{"Bearer ${TOKEN}", true},
 		{"Bearer ${TOKEN2}", true},
+		{"Basic ${AUTH_B64}", true},
+		{"Token ${TOKEN}", true},
+		{"Digest ${DIGEST}", true},
+		{"Negotiate ${NEG}", true},
+		{"NTLM ${NTLM}", true},
+		{"${A}${B}", true},
 		{"{apiKey}", true},
 		{"Bearer {apiKey}", true},
 		{"Bearer {env:MY_TOKEN}", true},
+		{"Bearer ${TOKEN} {apiKey}", true},
 		{"Bearer sk-mixed-literal-123456789 ${TOKEN}", false},
+		{"Bearer ${TOKEN} sk-short", false},
+		{"${TOKEN}extra", false},
+		{"${TOKEN} tail-literal-1234567890", false},
+		{"Basic ${AUTH} dXNlcjpwYXNz", false},
 		{"literal-secret-1234567890", false},
 		{"short", false},
-		{"${TOKEN} tail-literal-1234567890", false},
-		{"Bearer ${TOKEN} {apiKey}", true},
+		{"abc123", false},
 	}
 	for _, tc := range cases {
 		if got := headerValueIsPureTemplate(tc.val); got != tc.pure {

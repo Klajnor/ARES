@@ -34,7 +34,8 @@ type Rule struct {
 	// Action — allow | ask | deny.
 	Action string `json:"action"`
 	// SimpleOnly (только для shell_exec) — правило не матчит команды с shell-операторами
-	// склейки/перенаправления/подстановки (; | & > < ` переносы строк, $( ).
+	// склейки/перенаправления/подстановки: ; | & > < ` переносы строк, ( ) @ { } (включая
+	// PowerShell подвыражения (...)/@(...) и блоки { }).
 	SimpleOnly bool `json:"simple_only,omitempty"`
 }
 
@@ -94,7 +95,7 @@ func (p Policy) Validate() error {
 		default:
 			return fmt.Errorf("rule %d: invalid action %q (want allow/ask/deny)", i+1, p.Rules[i].Action)
 		}
-		if r.SimpleOnly && r.Tool != "shell_exec" {
+		if r.SimpleOnly && !isShellExecTool(r.Tool) {
 			return fmt.Errorf("rule %d: simple_only is only allowed for shell_exec", i+1)
 		}
 	}
@@ -112,7 +113,8 @@ func (p Policy) Validate() error {
 func (p Policy) Evaluate(toolName, role string, args map[string]any) string {
 	decision := ActionAllow
 	roleNorm := strings.ToLower(strings.TrimSpace(role))
-	if toolName == "shell_exec" && isReadOnlyRole(roleNorm) {
+	shellTool := isShellExecTool(toolName)
+	if shellTool && isReadOnlyRole(roleNorm) {
 		if ro := normalizeReadOnlyShell(p.ReadOnlyShell); ro != "" {
 			decision = ro
 		}
@@ -123,8 +125,8 @@ func (p Policy) Evaluate(toolName, role string, args map[string]any) string {
 		if toolPat == "" || !wildcardMatch(toolPat, toolName) {
 			continue
 		}
-		rolePat := strings.TrimSpace(r.Role)
-		roleOK := rolePat == "" || rolePat == "*" || wildcardMatch(rolePat, role)
+		rolePat := strings.ToLower(strings.TrimSpace(r.Role))
+		roleOK := rolePat == "" || rolePat == "*" || wildcardMatch(rolePat, roleNorm)
 		if !roleOK {
 			continue
 		}
@@ -135,7 +137,7 @@ func (p Policy) Evaluate(toolName, role string, args map[string]any) string {
 		}
 		// SimpleOnly не должен обходиться через Match="*": проверка отдельная и обязательная.
 		simpleOK := true
-		if r.SimpleOnly && toolName == "shell_exec" {
+		if r.SimpleOnly && shellTool {
 			simpleOK = !hasShellControl(subject)
 		}
 		if !matchOK || !simpleOK {
@@ -159,7 +161,7 @@ func subjectFromArgs(toolName string, args map[string]any) string {
 	if len(args) == 0 {
 		return ""
 	}
-	if toolName == "shell_exec" {
+	if isShellExecTool(toolName) {
 		s, _ := args["command"].(string)
 		return s
 	}
@@ -169,13 +171,23 @@ func subjectFromArgs(toolName string, args map[string]any) string {
 	return ""
 }
 
-// hasShellControl сообщает, есть ли в команде shell-операторы склейки/перенаправления/
-// подстановки: ; | & > < ` переносы строк или $(. Простая команда без них — false.
+// isShellExecTool — сравнение имени shell_exec без учёта регистра (согласовано между
+// Validate для SimpleOnly и Evaluate/выбором предмета command).
+func isShellExecTool(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), "shell_exec")
+}
+
+// shellControlChars — символы, запрещённые в простой команде для правил SimpleOnly:
+// shell-склейка/перенаправление/подстановка ; | & > < ` переносы строк, а также
+// скобки ( ) (PowerShell выполняет pipeline внутри (...)/@(...) в позиции аргумента
+// даже у нативных программ, поэтому $( и (...) блокируются), @ (array subexpression /
+// splatting) и { } (script blocks) — fail-closed.
+const shellControlChars = ";|&><`\n\r()@{}"
+
+// hasShellControl сообщает, есть ли в команде shell-операторы/подвыражения. Простая
+// команда без них — false.
 func hasShellControl(cmd string) bool {
-	if strings.ContainsAny(cmd, ";|&><`\n\r") {
-		return true
-	}
-	return strings.Contains(cmd, "$(")
+	return strings.ContainsAny(cmd, shellControlChars)
 }
 
 // wildcardMatch — жадный wildcard: * — любая последовательность (включая / и \),
@@ -223,6 +235,14 @@ func SafePreset() Policy {
 		"git status*", "git diff*", "git log*", "git show*",
 	} {
 		rules = append(rules, Rule{Tool: "shell_exec", Match: pat, Action: ActionAllow, SimpleOnly: true})
+	}
+	// Опасные флаги, запускающие внешние программы (go -exec/-toolexec, git --ext-diff/
+	// --textconv), идут ПОСЛЕ auto-allow и перекрывают их в ask (last-match-wins); ловим
+	// и одно-, и двухдефисные варианты Go flag, и разделитель пробелом или табуляцией.
+	for _, flag := range []string{"-exec", "-toolexec", "--exec", "--toolexec", "--ext-diff", "--textconv"} {
+		for _, sep := range []string{" ", "\t"} {
+			rules = append(rules, Rule{Tool: "shell_exec", Match: "*" + sep + flag + "*", Action: ActionAsk})
+		}
 	}
 	return Policy{Rules: rules}
 }

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
@@ -28,10 +29,14 @@ var (
 	// Шаблоны-подстановки в значениях заголовков: ${VAR} (формат ARES) и {env:VAR}
 	// (формат OpenCode, на случай проверки до конвертации).
 	ocHeaderTemplateRe = regexp.MustCompile(`\$\{[^}]*\}|\{env:[^}]*\}`)
-	// Токеноподобный литерал: 16+ символов из букв/цифр/_/- — считаем его секретом,
-	// если он остался в значении секретного заголовка рядом с шаблоном.
-	ocLiteralTokenRe = regexp.MustCompile(`[A-Za-z0-9_-]{16,}`)
 )
+
+// ocAuthSchemeWords — общеизвестные префиксы схем авторизации: сами по себе не являются
+// литеральным секретом рядом с шаблоном ("Bearer ${TOKEN}" — чистый шаблон).
+var ocAuthSchemeWords = map[string]bool{
+	"bearer": true, "basic": true, "token": true,
+	"digest": true, "negotiate": true, "ntlm": true,
+}
 
 // ocSecretHeaderMarkers — подстроки имён заголовков, которые могут нести литеральный
 // секрет (authorization/proxy-authorization, x-api-key/x-goog-api-key, x-auth-token,
@@ -43,17 +48,28 @@ var ocSecretHeaderMarkers = []string{
 }
 
 // headerValueHasLiteralSecret сообщает, остался ли в значении заголовка после вырезания
-// шаблонов (${...}, {env:...}, {apiKey}) токеноподобный литерал (≥16 символов
-// [A-Za-z0-9_-]) — например "Bearer sk-literal-123456789 ${MY_ENV}".
+// шаблонов (${...}, {env:...}, {apiKey}) и отбрасывания пробелов/разделителей и
+// общеизвестных префиксов схем авторизации (Bearer/Basic/Token/Digest/Negotiate/NTLM)
+// хоть один непустой фрагмент. Любой такой остаток — явный литерал (в т.ч. короткий
+// "sk-short" в "Bearer ${TOKEN} sk-short").
 func headerValueHasLiteralSecret(val string) bool {
 	rest := ocHeaderTemplateRe.ReplaceAllString(val, "")
 	rest = strings.ReplaceAll(rest, "{apiKey}", "")
-	return ocLiteralTokenRe.MatchString(rest)
+	for _, tok := range strings.FieldsFunc(rest, func(r rune) bool {
+		return unicode.IsSpace(r) || r == ':' || r == '=' || r == ',' || r == ';'
+	}) {
+		if tok == "" || ocAuthSchemeWords[strings.ToLower(tok)] {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // headerValueIsPureTemplate: значение содержит шаблон и после его вырезания не остаётся
-// литерального токена-секрета. Значение без шаблонов чистым шаблоном не считается
-// (даже короткий литерал в секретном заголовке не пишется в models.json).
+// ничего кроме пробелов/разделителей и префиксов схем авторизации. Значение без
+// шаблонов чистым шаблоном не считается (даже короткий литерал в секретном заголовке
+// не пишется в models.json).
 func headerValueIsPureTemplate(val string) bool {
 	if !strings.Contains(val, "${") && !strings.Contains(val, "{apiKey}") && !strings.Contains(val, "{env:") {
 		return false

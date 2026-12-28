@@ -104,6 +104,10 @@ func TestPolicyValidate(t *testing.T) {
 	if err := (Policy{Rules: []Rule{{Tool: " * ", Action: " ALLOW "}}, ReadOnlyShell: " Ask "}).Validate(); err != nil {
 		t.Errorf("нормализуемая политика должна быть валидной: %v", err)
 	}
+	// SimpleOnly проверяет shell_exec без учёта регистра (согласовано с Evaluate).
+	if err := (Policy{Rules: []Rule{{Tool: "SHELL_EXEC", Action: ActionAllow, SimpleOnly: true}}}).Validate(); err != nil {
+		t.Errorf("SimpleOnly для SHELL_EXEC должен быть валиден: %v", err)
+	}
 	bad := []Policy{
 		{Rules: []Rule{{Tool: "", Action: ActionAllow}}},
 		{Rules: []Rule{{Tool: "x", Action: "maybe"}}},
@@ -131,6 +135,7 @@ func TestPolicyEvaluateRulesLastWins(t *testing.T) {
 		{Tool: "shell_exec", Role: "worker*", Action: ActionDeny},
 		{Tool: "shell_exec", Match: "go test*", Action: ActionAllow},
 		{Tool: "edit", Match: "src/*", Role: "build", Action: ActionAsk},
+		{Tool: "edit", Match: "src/secret*", Role: "REVIEWER", Action: ActionDeny},
 		{Tool: "mcp_*", Action: ActionDeny},
 		{Tool: "mcp_github_*", Action: ActionAllow},
 	}}
@@ -146,6 +151,8 @@ func TestPolicyEvaluateRulesLastWins(t *testing.T) {
 		{"edit", "build", map[string]any{"path": "src/a.go"}, ActionAsk},
 		{"edit", "worker", map[string]any{"path": "src/a.go"}, ActionAllow},
 		{"edit", "build", map[string]any{"path": "other/a.go"}, ActionAllow},
+		{"edit", "reviewer", map[string]any{"path": "src/secret/a.go"}, ActionDeny}, // Role матчится без учёта регистра
+		{"edit", "REVIEWER", map[string]any{"path": "src/secret/a.go"}, ActionDeny},
 		{"mcp_github_list", "worker", nil, ActionAllow},
 		{"mcp_other_x", "worker", nil, ActionDeny},
 		{"self_write", "worker", map[string]any{"path": ".env"}, ActionAllow}, // нет правил — allow
@@ -177,6 +184,9 @@ func TestPolicyEvaluateSimpleOnly(t *testing.T) {
 		"go test $(evil)",
 		"go test ./...\nevil",
 		"go test ./...\revil",
+		"go test (evil)",
+		"go test @(evil)",
+		"go test { evil }",
 	}
 	for _, cmd := range controls {
 		if got := p.Evaluate("shell_exec", "worker", map[string]any{"command": cmd}); got != ActionAsk {
@@ -191,6 +201,55 @@ func TestPolicyEvaluateSimpleOnly(t *testing.T) {
 	p2 := Policy{Rules: []Rule{{Tool: "shell_exec", Match: "go test*", Action: ActionAllow}}}
 	if got := p2.Evaluate("shell_exec", "worker", map[string]any{"command": "go test ./...; rm -rf x"}); got != ActionAllow {
 		t.Errorf("SimpleOnly=false: %s, want allow (пользователь явно разрешил шаблон)", got)
+	}
+}
+
+// TestHasShellControlCharacters: каждый запрещённый символ по отдельности делает
+// команду не-простой (SimpleOnly правило не срабатывает); легитимные флаги без них — простые.
+func TestHasShellControlCharacters(t *testing.T) {
+	controls := []struct {
+		name string
+		cmd  string
+	}{
+		{"semicolon", "go test ;"},
+		{"pipe", "go test |"},
+		{"ampersand", "go test &"},
+		{"gt", "go test >"},
+		{"lt", "go test <"},
+		{"backtick", "go test `"},
+		{"newline", "go test \n"},
+		{"cr", "go test \r"},
+		{"open_paren", "go test ("},
+		{"close_paren", "go test )"},
+		{"at", "go test @"},
+		{"open_brace", "go test {"},
+		{"close_brace", "go test }"},
+		{"subshell", "go test $("},
+	}
+	for _, tc := range controls {
+		if !hasShellControl(tc.cmd) {
+			t.Errorf("hasShellControl(%q) = false, want true (%s)", tc.cmd, tc.name)
+		}
+		// Через Evaluate: правило allow с SimpleOnly не должно срабатывать.
+		p := Policy{Rules: []Rule{
+			{Tool: "shell_exec", Action: ActionAsk},
+			{Tool: "shell_exec", Match: "go test*", Action: ActionAllow, SimpleOnly: true},
+		}}
+		if got := p.Evaluate("shell_exec", "worker", map[string]any{"command": tc.cmd}); got != ActionAsk {
+			t.Errorf("SimpleOnly %q (%s): %s, want ask", tc.cmd, tc.name, got)
+		}
+	}
+	plains := []string{
+		"go test ./internal/permissions -run TestX -count=1",
+		"git diff --stat HEAD~1",
+		"go test -run TestExecGroup ./...",
+		"go build ./cmd/...",
+		"go test -exec cmd .", // запятые/дефисы не control; опасный флаг ловит SafePreset override
+	}
+	for _, cmd := range plains {
+		if hasShellControl(cmd) {
+			t.Errorf("hasShellControl(%q) = true, want false", cmd)
+		}
 	}
 }
 
@@ -241,7 +300,15 @@ func TestSafePreset(t *testing.T) {
 	if p.ReadOnlyShell != "" {
 		t.Errorf("SafePreset.ReadOnlyShell = %q, want empty (auto-allow простых проверок работает для всех ролей)", p.ReadOnlyShell)
 	}
-	allow := []string{"go build ./...", "go vet ./...", "go test ./...", "go list ./...", "git status", "git diff --stat", "git log --oneline", "git show HEAD"}
+	allow := []string{
+		"go build ./...", "go vet ./...", "go test ./...", "go list ./...",
+		"git status", "git diff --stat", "git log --oneline", "git show HEAD",
+		"go test ./internal/permissions -run TestX -count=1",
+		"go test -run TestExecGroup ./...",
+		"go test -run TestExec ./...",
+		"go build ./cmd/...",
+		"git diff --stat HEAD~1",
+	}
 	for _, cmd := range allow {
 		for _, role := range []string{"orchestrator", "reviewer", "plan", "worker"} {
 			if got := p.Evaluate("shell_exec", role, map[string]any{"command": cmd}); got != ActionAllow {
@@ -254,8 +321,24 @@ func TestSafePreset(t *testing.T) {
 		"git status && git push",
 		"git status & touch marker.txt",
 		"go test $(evil)",
+		"go test (Set-Content -Path marker.txt -Value pwned)",
+		"go test @(Write-Output x)",
+		"go test { Write-Output x }",
 		"powershell Remove-Item x",
 		"rm -rf src",
+		// Опасные флаги запуска внешних программ — ask (override после auto-allow).
+		"go test -exec cmd .",
+		"go test -exec=cmd .",
+		"go test --exec cmd .",
+		"go test --exec=cmd .",
+		"go test -toolexec wrapper .",
+		"go build -toolexec=wrapper ./...",
+		"go build --toolexec wrapper ./...",
+		"go test\t-exec\tcmd .",
+		"git diff --ext-diff .",
+		"git log --ext-diff",
+		"git show --textconv HEAD:file",
+		"git diff\t--ext-diff",
 	}
 	for _, cmd := range ask {
 		if got := p.Evaluate("shell_exec", "orchestrator", map[string]any{"command": cmd}); got != ActionAsk {
