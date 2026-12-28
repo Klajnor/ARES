@@ -383,8 +383,8 @@ never sees it and cannot overwrite it before verification), and `go test` runs o
 `GOSUMDB=off`, `GOTOOLCHAIN=local`, `CGO_ENABLED=0`, 120 s timeout; the Go build cache is shared). The
 verifier runs only when the turn finished cleanly (no run error, no timeout). A Go toolchain is required
 for code scenarios (otherwise `cli.eval.error.goMissing`, exit 1 before runs). Task prompts tell the model
-to edit `fix.go` and not to use git (`shell_exec` is excluded from eval runs altogether, see Isolation); the
-score comes only from the independent verifier.
+to edit `fix.go` and not to use git (`shell_exec`, `web_fetch` and MCP tools are excluded from eval runs
+altogether, see Isolation); the score comes only from the independent verifier.
 Review scenarios pass when (a) every fixture file is still present and unchanged (CRLF→LF normalised; a
 deleted file counts as changed → `cli.eval.fixtureModified` in `verifier_output`) and (b) the final model
 text (`RunOutcome.Text`) contains at least one synonym from each expected marker group (case-insensitive:
@@ -393,17 +393,25 @@ turn finished without error/timeout.
 
 **Isolation.** All sessions, messages and usage of eval runs go into a separate temporary `storage.New`
 inside a temp `evalRoot` (`os.MkdirTemp("", "ares-eval-*")`) that is fully removed on exit: the user's
-`dataDir` (sessions/messages/usage/tasks/snapshots) is not modified and receives no eval session. Two
+`dataDir` (sessions/messages/usage/tasks/snapshots) is not modified and receives no eval session. Three
 things are excluded from every eval run so that nothing can escape the isolated folders:
 - **Tools** — the run filters out `evalExcludedToolNames` before building the `AgentSystem`: `self_config`
   (has a direct Runtime binding to the user's `settingsDir`/`ares.db` and could rewrite `agents.json`/the
   settings DB outside `evalRoot`), `go_sdk` and `evolution_setup` (install the Go SDK/sources globally and
   change the user PATH), `self_trial` (builds/launches trial binaries and manages processes/state outside
-  the scenario), and `shell_exec` (runs arbitrary shell commands that file path guards cannot contain).
-  Code verification is done by the harness itself (a `go test` process after the model's turn), not by the
-  model's shell, so excluding `shell_exec` does not weaken scoring; the model works only with file tools
-  inside the scenario folder (a call to an excluded tool gets the normal paired "unknown tool" `Error:`
-  tool result and the turn continues).
+  the scenario), `shell_exec` (runs arbitrary shell commands that file path guards cannot contain) and
+  `web_fetch` (makes arbitrary HTTP(S) GET requests chosen by the model, which would make the model
+  comparison depend on external sites and let the model reach local HTTP services of the machine; network
+  in `ares eval` is used only by the LLM client to call the evaluated model's API, and the `go test`
+  verifier runs offline). Additionally every tool whose name starts with `mcp_` is filtered out (defense
+  in depth, see MCP below). Code verification is done by the harness itself (a `go test` process after
+  the model's turn), not by the model's shell, so excluding `shell_exec` does not weaken scoring; a call
+  to an excluded tool gets the normal paired "unknown tool" `Error:` tool result and the turn continues.
+- **MCP** — `ares eval` builds its `Runtime` with `app.Options.DisableMCP: true`, so the user's MCP servers
+  from `<settingsDir>/mcp.json` are not started or connected at all: no MCP processes are spawned, their
+  `initialize`/`tools/list` are never performed, `Runtime.MCP` stays `nil`, `Runtime.Warnings` gets no MCP
+  entries and no `mcp_*` tools appear in `rt.Tools` (in addition to the `mcp_`-prefix filter above). This
+  holds for every `executeEval` call, including when `mcp.json` is present in the user's `settingsDir`.
 - **Delegation** — in the isolated roles copy used by the run, `CanDelegate = false` and `DelegateTo = nil`
   for every role (including the evaluated one); the user's `rt.Roles` is not mutated. The `delegate` tool
   is therefore not registered at all: no subagent `Run` happens (no child turn with an empty `RootDir`
@@ -420,10 +428,15 @@ source of `rt.Tools` before filtering). The permissions policy is not applied in
 (`Permissions: nil`: non-interactive, an `ask` rule would block edits), while the tool path guards
 (`.git`/`.env*`, symlink escapes, root containment) still apply inside the temp folders. Provider network
 context-window detection is not requested (`ContextWindowLookup` is nil). Nothing is written into the
-user's `dataDir` or `settingsDir`. Threat-model note: eval runs are not a container/OS sandbox, but with
-delegation disabled, `shell_exec`/`self_config`/`go_sdk`/`evolution_setup`/`self_trial` excluded and every
-tool path rooted in `evalRoot`/the scenario folder, the model's remaining tools (file read/write/edit,
-grep/glob, workspace_*, knowledge_*, task_*, read-only self_* etc.) stay inside the temporary folders.
+user's `dataDir` or `settingsDir`. With the exclusions above, the model only gets the role's remaining
+built-in file/reading tools (e.g. `edit`, `self_write`, `workspace_write`, `self_read`, `grep`, `glob`,
+`workspace_*` and the other standard built-in tools left after the filter) plus role service tools that
+are bound solely to the isolated `ToolContext` paths (`knowledge_*` → isolated `KnowledgeDir`, `task_*`/
+`projects_*`/`usage_stats` → isolated `DataDir`, `skill_read` → isolated `SettingsDir`) — all of them are
+bounded by the regular path guards of those temporary roots. No `shell_exec`, `mcp_*`, `self_config`,
+`web_fetch`, `go_sdk`, `evolution_setup`, `self_trial` or `delegate` is available. Threat-model note:
+eval runs are not a container/OS sandbox, but every tool available to the model is rooted in the
+temporary `evalRoot`/scenario folders and makes no network requests.
 
 **Report (`version: 1`).** Top level: `version`, `created_at` (UTC RFC3339), `agent`, `kind`
 (`code`/`review`), `repeats`, `max_cost_usd` (omitted when 0), `stopped_by_budget`, `planned_runs`,

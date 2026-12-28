@@ -359,10 +359,12 @@ Default tool matrix:
     replaced with the ARES sources repository) and `ctxSnap.RootDir` is set to it once right after
     `toolContextSnapshot()`, so the tool context, system prompt and workspace fallback all see it; empty =
     previous behaviour. Used by `ares eval` (and covered by `TestRunExplicitRootDirSkipsUpgrade`);
-    eval runs also filter global/shell tools (`self_config`/`go_sdk`/`evolution_setup`/`self_trial`/
-    `shell_exec`) out of `AgentSystemOptions.Tools` and set `CanDelegate=false`/`DelegateTo=nil` on every
-    role of the isolated roles copy (a user's `rt.Roles` is untouched), so no subagent `Run` can start
-    with an empty `RootDir` and `upgradeRootDir` cannot redirect it outside the scenario folder.
+    eval runs also filter the 6 excluded tools (`self_config`/`go_sdk`/`evolution_setup`/`self_trial`/
+    `shell_exec`/`web_fetch`) and every `mcp_*` tool out of `AgentSystemOptions.Tools`, build the
+    `Runtime` with `app.Options.DisableMCP: true` (no MCP servers from `mcp.json` are started, `MCP == nil`)
+    and set `CanDelegate=false`/`DelegateTo=nil` on every role of the isolated roles copy (a user's
+    `rt.Roles` is untouched), so no subagent `Run` can start with an empty `RootDir` and `upgradeRootDir`
+    cannot redirect it outside the scenario folder.
   - `edit`/`self_write`/`workspace_write` share the per-path mutex `withPathWriteLock` (`write_lock.go`; order:
     path lock → `snapshots.Store.mu`). `edit` reuses the already-read `rawBytes` for `Capture` (no second disk
     read); `self_write`/`workspace_write` read the pre-image once (≤ `snapshots.MaxSnapshotFileBytes` = 8 MiB)

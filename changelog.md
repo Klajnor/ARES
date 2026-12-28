@@ -26,10 +26,12 @@ Newest entries first. Every entry is bilingual RU + EN.
   (`ares-eval-*`, удаляется `RemoveAll`), пользовательский `dataDir` не изменяется; ход идёт с явным
   `RunOptions.RootDir` (отключает `upgradeRootDir`), `Permissions: nil`, `DataDir`/`KnowledgeDir`/`SettingsDir`
   внутри `evalRoot` (пользовательский `settingsDir` в инструменты не передаётся). В прогонах отключено
-  делегирование (`CanDelegate=false`/`DelegateTo=nil` в копии ролей) и исключены глобальные/shell-тулы
-  `self_config`/`shell_exec`/`go_sdk`/`evolution_setup`/`self_trial` — модель работает только файловыми
-  инструментами во временной папке сценария, измеряется ровно одна модель, а `agents.json`/настройки
-  пользователя не изменяются и не утекают модели. Коды выхода: `0` при сформированном отчёте даже с `pass:false`/остановкой по бюджету, `1`
+  делегирование (`CanDelegate=false`/`DelegateTo=nil` в копии ролей), подключение MCP отключено
+  (`app.Options.DisableMCP: true` — серверы из `mcp.json` не запускаются, `Runtime.MCP == nil`), а из
+  инструментов исключены `self_config`/`shell_exec`/`go_sdk`/`evolution_setup`/`self_trial`/`web_fetch`
+  и все `mcp_*` — модель работает только оставшимися файловыми/читающими инструментами во временной папке
+  сценария (без чужих MCP-процессов, shell и сетевых GET), измеряется ровно одна модель, а
+  `agents.json`/настройки пользователя не изменяются и не утекают модели. Коды выхода: `0` при сформированном отчёте даже с `pass:false`/остановкой по бюджету, `1`
   на ошибках флагов/роли/спека/отсутствия ключа (`NeedsKey`) или Go/`--out`. `roles.ResolveModelSpec` —
   экспортируемый хелпер одного спека, вынесенный из `ResolveFallbackModels` (поведение последней не
   изменилось). `RunOptions.RootDir` — новое поле хода (изоляция от `upgradeRootDir`).
@@ -73,9 +75,11 @@ Newest entries first. Every entry is bilingual RU + EN.
   live in a temp `evalRoot` (`ares-eval-*`, removed with `RemoveAll`), the user `dataDir` is not modified;
   each turn uses an explicit `RunOptions.RootDir` (skips `upgradeRootDir`), `Permissions: nil`, and
   `DataDir`/`KnowledgeDir`/`SettingsDir` inside `evalRoot` (the user's `settingsDir` is never passed into
-  tool contexts). Eval runs disable delegation (`CanDelegate=false`/`DelegateTo=nil` in the roles copy)
-  and exclude global/shell tools `self_config`/`shell_exec`/`go_sdk`/`evolution_setup`/`self_trial`, so
-  the model works only with file tools inside the scenario folder, exactly one model is measured, and the
+  tool contexts). Eval runs disable delegation (`CanDelegate=false`/`DelegateTo=nil` in the roles copy),
+  disable MCP (`app.Options.DisableMCP: true` — no servers from `mcp.json` are started, `Runtime.MCP ==
+  nil`) and exclude `self_config`/`shell_exec`/`go_sdk`/`evolution_setup`/`self_trial`/`web_fetch` plus
+  every `mcp_*` tool, so the model works only with the remaining file/read tools inside the scenario
+  folder (no foreign MCP processes, shell or network GETs), exactly one model is measured, and the
   user's `agents.json`/settings are neither modified nor leaked to the model. Exit codes: `0` when the report was produced even with
   `pass:false`/budget stop, `1` on flag/role/spec errors, missing key (`NeedsKey`) or Go/`--out` failure.
   `roles.ResolveModelSpec` is the exported single-spec helper extracted from `ResolveFallbackModels`
