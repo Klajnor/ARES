@@ -411,6 +411,8 @@ func (a *fsApp) switchToSession(found *storage.Session, autoTitle bool) {
 	if found == nil {
 		return
 	}
+	// Переключение на другую сессию сбрасывает открытый поиск по транскрипту.
+	a.resetSearch()
 	a.detachActiveRun()
 	a.current = found
 	a.autoTitle = autoTitle

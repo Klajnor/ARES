@@ -378,7 +378,8 @@ and tests keep the line-based mode.
   completion; while a turn runs shows the busy status and does nothing) · Alt+S — open the session
   switcher (fullscreen only; see "Session switcher" above; ignored inside dialogs) · Alt+D — open the
   session details dialog (same as `/detail`; fullscreen only, works while a turn runs or an `ask_user`
-  answer is pending, ignored inside dialogs) · Tab complete · Esc
+  answer is pending, ignored inside dialogs) · Ctrl+F — transcript search (fullscreen only, works while a
+  turn runs or an `ask_user` answer is pending, ignored inside dialogs; see "Transcript search" below) · Tab complete · Esc
   close popup / cancel turn ·
   double Esc (two Esc within 500 ms while idle, with an empty editor and no open popup/dialog) — open the
   session tree dialog (same as `/tree`; an Esc that closed a popup or canceled a running turn resets the
@@ -468,6 +469,25 @@ and tests keep the line-based mode.
   plus `cache_write=…` (when >0), `tools: N · Xs` (when tool calls > 0), `cost: $…` (when the provider
   returned a price; positive amounts below `$0.0001` show as `<$0.0001`) and `models: …`; subagent calls are included (recursive usage stats); slash commands and errors write into the transcript. `/session compact [instructions]` compacts the
   current session history; `/session clone` copies the active branch into a new session.
+- **Transcript search (`Ctrl+F`, fullscreen)**: `Ctrl+F` on the main screen outside dialogs (idle, during a
+  running turn and while an `ask_user` answer is pending) opens a search line in the footer's bottom line
+  instead of the footer hint; the frame geometry does not change. In open dialogs `Ctrl+F` keeps its old
+  meaning (`selectDialog` enters its own search/filter; the `Alt+S` session switcher toggles current
+  project/all sessions). The search is case-insensitive (`strings.ToLower` substring, RU and EN) over the
+  visible text lines of the current transcript with ANSI/SGR codes stripped, so colour never splits a word;
+  matches are frame lines (wrapped long lines match per frame line, not per block). The counter `(k/N)` in
+  the search line shows the current match and the total (`(0/0)` for an empty query or no matches); editing
+  the query jumps to the first match from the top, centring it in the visible transcript window (scroll only
+  moves when there is a match). Keys in the search line: printable characters and paste (`KeyPaste`, cleaned
+  to a single line) are appended to the query; `Backspace` deletes the last rune; `Ctrl+U` clears the query
+  and stays in the search line; `Enter`/`Ctrl+F`/`Down` go to the next match (cyclically) and
+  `Shift+Enter`/`Up` to the previous one (cyclically) while the search line stays open; `Esc`, `Ctrl+C` and
+  `Ctrl+D` only close the search line — they never cancel the running turn and never quit ARES (the scroll
+  position stays on the found line). After closing, the normal keys (`Esc` cancel, typing into the editor,
+  `Ctrl+O`, etc.) work as before. Letters typed in the search line never reach the message editor, and the
+  editor draft is preserved. Switching to another session (`/sessions`, `Alt+S`, etc.) resets the search.
+  Unlike `Alt+S` (which searches the session list), `Ctrl+F` searches text inside the current session's
+  transcript; it is a hotkey, not a slash command — the 14 built-in slash commands are unchanged.
 - **Tool blocks, roles and Ctrl+O**: tool calls/results render as `● name args` / `↳ result`; blocks that
   carry a role (subagent events for `worker`/`reviewer`/`worker-very-smart`, also after reloading a session's
   history) are prefixed with a `[role]` tag. Collapsed (default) arguments are truncated to 200 runes and
