@@ -266,9 +266,12 @@ with the effective value).
   header name containing `authorization`/`api-key`/`api_key`/`apikey`/`token`/`secret`/`cookie`/`password`/
   `private-key`/`privatekey`/`subscription-key`/`functions-key`/`rapidapi-key` (e.g. `X-Goog-Api-Key`,
   `Proxy-Authorization`, `Cookie`, `X-Auth-Token`, `Ocp-Apim-Subscription-Key`);
-  pure template values (only `${VAR}`/`{apiKey}`/`{env:VAR}`, optionally with scheme prefixes like `Bearer`
-  and no leftover literal token of 16+ `[A-Za-z0-9_-]` chars) are kept, mixed values such as
-  `Bearer sk-literal-123456789 ${TOKEN}` are treated as containing a literal secret and skipped (warning),
+  pure template values are kept: the value must contain `${VAR}`/`{apiKey}`/`{env:VAR}` and after removing
+  all templates, whitespace and separators (`:`, `=`, `,`, `;`) and dropping the known auth-scheme words
+  (`Bearer`/`Basic`/`Token`/`Digest`/`Negotiate`/`NTLM`) nothing else may remain; any leftover literal
+  fragment — even a short one — is treated as a secret, so e.g. `Bearer sk-literal-123456789 ${TOKEN}` and
+  `Bearer ${TOKEN} sk-short` are skipped (warning), while `Bearer ${TOKEN}`/`Basic ${AUTH_B64}`/`${A}${B}` are
+  kept,
   `{file:...}` key refs not copied (warning), existing
   `models.json` fields preserved via
   `providers.BuildMergedModelsJSON` field-by-field merge + validation through the same `Load` path, atomic
@@ -352,13 +355,17 @@ sees the new policy. Corrupt JSON/invalid policy in the DB makes `LoadPermission
   (`reviewer`, `plan`, `explore`, case-insensitive) a non-empty `read_only_shell` (`ask`/`deny`; `allow` = default)
   sets the initial decision. Then `rules` are checked in order and the **last matching rule wins** (put specific
   `allow` rules AFTER broad `ask` ones). `tool` (required) and `role` (optional) are wildcards: `*` — any run,
-  including `/` and `\`; `?` — one rune. `match` (optional) is matched against the call subject: `command` for
-  `shell_exec`, `path` for any tool with a string `path` argument (empty subject matches only a pattern that
-  matches an empty string, e.g. `*`). An explicit rule (e.g. with `role`) always overrides the initial
-  `read_only_shell` decision. `simple_only: true` (only allowed on `shell_exec` rules) makes the rule skip
-  commands containing shell control operators `;`, `|`, `&`, `>`, `<`, `` ` ``, `\n`, `\r` or `$(` — so a whitelist
-  `go test*` cannot be bypassed by `go test ./...; Remove-Item ...` (such a command falls through to later
-  rules/ask). Rules without `simple_only` match the raw command string.
+  including `/` and `\`; `?` — one rune; `role` matching is case-insensitive, tool names are matched as written
+  (the built-in `shell_exec` recognition in `read_only_shell`/`simple_only` is case-insensitive). `match`
+  (optional) is matched against the call subject: `command` for `shell_exec`, `path` for any tool with a string
+  `path` argument (empty subject matches only a pattern that matches an empty string, e.g. `*`). An explicit
+  rule (e.g. with `role`) always overrides the initial `read_only_shell` decision. `simple_only: true` (only
+  allowed on `shell_exec` rules) makes the rule skip commands containing shell control operators/subexpressions
+  `;`, `|`, `&`, `>`, `<`, `` ` ``, `\n`, `\r`, `(`, `)`, `@`, `{`, `}` (covers `$(...)` and PowerShell
+  subexpressions `(...)`/`@(...)`/script blocks `{...}`, which execute pipelines in argument position even for
+  native programs) — so a whitelist `go test*` cannot be bypassed by `go test ./...; Remove-Item ...` or
+  `go test (Set-Content ...)` (such commands fall through to later rules/ask). Rules without `simple_only`
+  match the raw command string.
 - "Allow on this session" (`PermissionSession`) is remembered in memory in the `permissions.Manager` keyed by
   `sessionID` and the exact command (`shell_exec`) / exact call (`path` or marshaled args): it survives turns
   (new `AgentSystem`s of the same `Runtime` remember it), is **never written to the DB**, is lost on restart,
@@ -372,10 +379,14 @@ sees the new policy. Corrupt JSON/invalid policy in the DB makes `LoadPermission
   path guards (`.git`, `.env*`, `data`, symlink/workspace checks still apply to allowed tools).
 - Safe preset (`permissions.SafePreset`, `/settings` → "Permissions" → "Apply safe preset"): `self_reset` →
   `deny`; all `shell_exec` → `ask` by default, but simple `go build*`/`go vet*`/`go test*`/`go list*`/`git
-  status*`/`git diff*`/`git log*`/`git show*` commands without shell control operators → `allow` (so simple
-  checks work for subagents too, while chained/redirected commands are blocked for them and asked in the main
-  TUI); `edit`/`self_write`/`workspace_write`/`mcp_*` remain `allow` (path-guarded as before). "Reset to default"
-  saves an empty allow-all policy.
+  status*`/`git diff*`/`git log*`/`git show*` commands without shell control operators/subexpressions → `allow`
+  (so simple checks work for subagents too, while chained/redirected/subexpression commands are blocked for them
+  and asked in the main TUI). Safe preset then overrides those auto-allows back to `ask` for flags that execute
+  external programs: `-exec`, `-toolexec`, `--exec`, `--toolexec` (Go flag accepts both spellings),
+  `--ext-diff` and `--textconv`, each matched after a space or a tab (e.g. `go test -exec cmd`, `go test\t-exec`,
+  `git diff --ext-diff`) — last-match-wins puts these rules after the allow rules. `edit`/`self_write`/
+  `workspace_write`/`mcp_*` remain `allow` (path-guarded as before). "Reset to default" saves an empty allow-all
+  policy.
 
 ### Scoped model lists (`ARES_SCOPED_MODELS`)
 `ARES_SCOPED_MODELS` — comma-separated model patterns limiting which models are offered in the selection

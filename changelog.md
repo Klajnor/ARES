@@ -15,10 +15,13 @@ Newest entries first. Every entry is bilingual RU + EN.
   стартовое `allow` (для `shell_exec` у `reviewer`/`plan`/`explore` — `read_only_shell`), затем правила по
   порядку с победой последнего подошедшего; wildcard `*` (любые руны, включая `/`) и `?` (одна руна) с
   линейным жадным алгоритмом (исчерпывающий property-тест против рекурсивного эталона — 85 995 пар);
-  `simple_only` отсекает команды с `; | & > <` `` ` `` переносами строк и `$(`. `Manager` (потокобезопасный,
+  `simple_only` отсекает команды с `; | & > <` `` ` `` переносами строк, `(` `)` `@` `{` `}` (включая
+  PowerShell-подвыражения `(...)`/`@(...)` и `$(`). `Manager` (потокобезопасный,
   один на `Runtime`): сессионные гранты в памяти по `sessionID`+точному вызову, никогда не перекрывают `deny`,
   кап 2000 грантов на сессию, `ClearSessionGrants`; `SafePreset` (`self_reset` deny, `shell_exec` ask, простые
-  `go build/vet/test/list*` и `git status/diff/log/show*` с `simple_only` allow, файловые тулы/mcp allow).
+  `go build/vet/test/list*` и `git status/diff/log/show*` с `simple_only` allow, но опасные флаги `-exec`,
+  `-toolexec`, `--exec`, `--toolexec`, `--ext-diff`, `--textconv` после пробела/табуляции перекрываются
+  обратно в `ask`; файловые тулы/mcp allow).
 - **Интеграция (`internal/tools`, `internal/agent`, `internal/app`)**: `ToolContext.AskPermission` +
   `PermissionRequest`/`PermissionDecision` (`once`/`session`/`deny`); `RunOptions.AskPermission` (только
   primary-ход полноэкранного TUI; `delegate` детям не передаёт); `composePermissionHook` оборачивает внешний
@@ -43,10 +46,18 @@ Newest entries first. Every entry is bilingual RU + EN.
   `shell_exec`, `edit`, `self_write`, `workspace_write`, `self_reset`, `mcp_*`. Новых слэш-команд нет —
   встроенных по-прежнему 14; число встроенных агентов — 7.
 - **Импорт OpenCode (`internal/app/opencode_import.go`)**: новые секретные маркеры имён заголовков
-  `subscription-key`/`functions-key`/`rapidapi-key`; значение считается чистым шаблоном только если после
-  вырезания `${...}`/`{env:...}`/`{apiKey}` не осталось литерального токена из 16+ символов
-  `[A-Za-z0-9_-]` — смешанные значения вроде `Bearer sk-literal-123456789 ${TOKEN}` пропускаются с
-  предупреждением и не попадают в `models.json`/превью.
+  `subscription-key`/`functions-key`/`rapidapi-key`; значение — чистый шаблон только если после вырезания
+  `${...}`/`{env:...}`/`{apiKey}` и отбрасывания пробелов/разделителей и слов схем `Bearer`/`Basic`/`Token`/
+  `Digest`/`Negotiate`/`NTLM` не осталось ни одного фрагмента — смешанные значения вроде
+  `Bearer sk-literal-123456789 ${TOKEN}` и `Bearer ${TOKEN} sk-short` пропускаются с предупреждением и не
+  попадают в `models.json`/превью.
+- **Раунд 1 ревью (блокеры безопасного пресета и гонка `settings.Open`)**: `simple_only` блокирует также
+  `(`, `)`, `@`, `{`, `}`; `SafePreset` перекрывает auto-allow в `ask` для `-exec`/`-toolexec`/`--exec`/
+  `--toolexec`/`--ext-diff`/`--textconv` (пробел или табуляция перед флагом, last-match-wins); `Rule.Role`
+  матчится без учёта регистра, проверка `shell_exec` для `simple_only`/`read_only_shell` — без учёта
+  регистра; `settings.Open` сериализует инициализацию схемы (`openDDLmu`) и повторяет идемпотентные DDL
+  до 8 раз с паузами 25..175 мс на `SQLITE_BUSY`/`database is locked` (тексты ошибок-обёрток прежние);
+  сквозные тесты на PowerShell `(...)` с реальным `shell_exec` и на опасные флаги до вызова `Execute`.
 - **Тесты и документация**: `internal/permissions/{policy,manager}_test.go`,
   `internal/agent/permission_hook_test.go`, `internal/app/{permissions_runtime,opencode_import_mixed}_test.go`,
   `internal/interfaces/tui/permission_ui_test.go`; обновлены `docs/en|ru/{config,tui,cli-rpc}.md`,
@@ -59,10 +70,13 @@ Newest entries first. Every entry is bilingual RU + EN.
   `allow` (`read_only_shell` for `shell_exec` of `reviewer`/`plan`/`explore`), then rules in order with the
   last match winning; wildcards `*` (any runes including `/`) and `?` (one rune) via a linear greedy matcher
   (exhaustive property test against the recursive reference — 85,995 pairs); `simple_only` rejects commands
-  containing `; | & > <` backtick, newlines or `$(`. `Manager` (thread-safe, one per `Runtime`): in-memory
+  containing `; | & > <` backtick, newlines, `(`, `)`, `@`, `{`, `}` (including PowerShell `(...)`/`@(...)`
+  subexpressions and `$(`). `Manager` (thread-safe, one per `Runtime`): in-memory
   session grants keyed by `sessionID` + exact call, never override `deny`, capped at 2000 grants per session,
   `ClearSessionGrants`; `SafePreset` (`self_reset` deny, `shell_exec` ask, simple
-  `go build/vet/test/list*` and `git status/diff/log/show*` with `simple_only` allow, file tools/mcp allow).
+  `go build/vet/test/list*` and `git status/diff/log/show*` with `simple_only` allow, but dangerous flags
+  `-exec`, `-toolexec`, `--exec`, `--toolexec`, `--ext-diff`, `--textconv` after a space/tab are overridden
+  back to `ask`; file tools/mcp allow).
 - **Integration (`internal/tools`, `internal/agent`, `internal/app`)**: `ToolContext.AskPermission` +
   `PermissionRequest`/`PermissionDecision` (`once`/`session`/`deny`); `RunOptions.AskPermission` (primary
   fullscreen TUI turn only; `delegate` children never get it); `composePermissionHook` wraps the external
@@ -87,8 +101,17 @@ Newest entries first. Every entry is bilingual RU + EN.
   slash commands — 14 built-ins stay; built-in agents stay at 7.
 - **OpenCode import (`internal/app/opencode_import.go`)**: new secret header markers
   `subscription-key`/`functions-key`/`rapidapi-key`; a value is a pure template only if removing
-  `${...}`/`{env:...}`/`{apiKey}` leaves no literal token of 16+ `[A-Za-z0-9_-]` chars — mixed values like
-  `Bearer sk-literal-123456789 ${TOKEN}` are skipped with a warning and never reach `models.json`/preview.
+  `${...}`/`{env:...}`/`{apiKey}` and dropping whitespace/separators and the scheme words
+  `Bearer`/`Basic`/`Token`/`Digest`/`Negotiate`/`NTLM` leaves nothing — mixed values like
+  `Bearer sk-literal-123456789 ${TOKEN}` and `Bearer ${TOKEN} sk-short` are skipped with a warning and never
+  reach `models.json`/preview.
+- **Review round 1 (safe-preset blockers and `settings.Open` race)**: `simple_only` also blocks `(`, `)`,
+  `@`, `{`, `}`; `SafePreset` overrides auto-allow back to `ask` for `-exec`/`-toolexec`/`--exec`/`--toolexec`/
+  `--ext-diff`/`--textconv` (space or tab before the flag, last-match-wins); `Rule.Role` matches
+  case-insensitively and the `shell_exec` check for `simple_only`/`read_only_shell` is case-insensitive;
+  `settings.Open` serializes schema init (`openDDLmu`) and retries idempotent DDL up to 8 times with
+  25..175 ms backoff on `SQLITE_BUSY`/`database is locked` (error wrapper texts unchanged); end-to-end tests
+  cover a PowerShell `(...)` command on real `shell_exec` and dangerous flags blocked before `Execute`.
 - **Tests and docs**: `internal/permissions/{policy,manager}_test.go`,
   `internal/agent/permission_hook_test.go`, `internal/app/{permissions_runtime,opencode_import_mixed}_test.go`,
   `internal/interfaces/tui/permission_ui_test.go`; updated `docs/en|ru/{config,tui,cli-rpc}.md`,
