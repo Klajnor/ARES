@@ -5,6 +5,158 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-28 — Снапшоты файлов хода, откат к точке дерева вместе с файлами и diff правок в TUI
+## 2026-12-28 — Per-turn file snapshots, tree-point revert with files and edit diff in the TUI
+
+### Русский
+- **Движок снапшотов (`internal/snapshots/store.go`, новый пакет без импорта `builtin`/`app`)**: чекпоинт на
+  корневой ход сессии — `<dataDir>/snapshots/<rootSessionID>/turn-<turnID>/` с `meta.json` (`version: 1`,
+  `id`, `root_session_id`, `base_leaf_id`, `created_at`/`updated_at`, `incomplete`, `files[]` из
+  `FileMeta{Root, Rel, Abs, Existed, Perm, Size, SHA256, Blob}`) и gzip-блобами `blob-<sha256>.gz` (0600,
+  каталоги 0700, атомарная запись `fsutil.WriteFileAtomic` с `Sync`). `GetStore(dataDir)` — один общий
+  `*Store` на процесс (`sync.Map`, `Store.mu`). `Capture` (вызывается инструментом после guards с уже
+  прочитанным pre-image) дедуплицирует первое касание файла за ход по `Abs`, пишет по порядку
+  `nextMeta → blob → meta.json` и обновляет кэш `metas`/`seen` только после успеха; слишком большие
+  (> 8 МиБ) файлы и сбои записи помечают `Incomplete` без записи в `Files` и не блокируют правку файла.
+  Компоненты путей и имена блобов валидируются regex (`rootSessionID` до 128 символов как `storage.validID`,
+  `turnID`, `^blob-[0-9a-f]{64}\.gz$`), `List`/`GetMeta` читают с диска и ничего не создают, `ReadBlobData`
+  проверяет имя блоба, размер (`≤ 8 МиБ`) и `SHA256` до выдачи данных; pruning на новом чекпоинте оставляет
+  ≤ 20 каталогов `turn-<16hex>` на сессию и не трогает текущий/чужие файлы. Тесты
+  `internal/snapshots/store_test.go` (дедуп первого касания, невалидные ID/path traversal, битый gzip/
+  размер/sha256, oversized `Incomplete`, read-only `List` с сортировкой и копиями, pruning ≤ 20 с
+  `keep.txt`, 16 параллельных `Capture` под одним `Store`).
+- **Инструменты (`internal/tools/builtin`: `write_lock.go`, `write_snapshot.go`, `edit.go`, `self.go`,
+  `workspace.go`, `linediff.go`)**: общий per-path мьютекс записи `withPathWriteLock` для `edit`/`self_write`/
+  `workspace_write` (порядок локов: path-lock → `snapshots.Store.mu`); `edit` использует уже прочитанный
+  `rawBytes` (без второго чтения с диска), `self_write`/`workspace_write` читают pre-image один раз под
+  локом (≤ 8 МиБ; новый файл → `existed: false`), `Capture` вызывается после guards до `WriteFileAtomic`,
+  тексты результатов инструментов для модели не изменились. `Tools.ToolContext` получил строковые
+  `RootSessionID`/`TurnID`/`TurnBaseLeafID` и `ReportDiff func(FileDiffReport)`; тип
+  `tools.FileDiffReport{Tool, Path, Diff}`. `buildLineDiff(old, new, maxLines, maxRunes)`: нормализация
+  CRLF→LF, отрезание общего префикса/суффикса, LCS при `len(oldMid)*len(newMid) ≤ 400000` ячеек (иначе вся
+  середина `-` затем `+`), сворачивание неизменённых серий > 5 строк до 2 строк контекста с каждой стороны
+  и маркера `@@ ... @@`, префиксы `-`/`+`/` `, обрезка одиночной строки до 300 рун + `…`, строгие лимиты
+  `maxLines`/`maxRunes` (120 строк / 12 000 рун по умолчанию) включая маркер `... (diff truncated)`.
+  Diff отправляется через `ReportDiff` только после отпускания path-lock. Тесты
+  `linediff_test.go`, `write_snapshot_test.go`.
+- **Связка хода и событие (`internal/agent/system.go`, `loop.go`)**: приватная `turnGroup{rootSessionID,
+  turnID, baseLeafID, enabled}` в `RunOptions`; корневой `Run` создаёт её для не-ephemeral сессии с
+  `Ctx.DataDir` (turn id `fsutil.RandomHex(8)`, `baseLeafID` — лист сессии до user-сообщения хода, свежий
+  под turn lock), делегированные субагенты наследуют группу через `tctx` в `delegateTool` — все их файлы
+  попадают в тот же чекпоинт корневой сессии; при `--no-session` (`Ephemeral`) группа выключена и каталог
+  `snapshots/` не создаётся. `runCtx.ReportDiff` испускает `EventFileDiff = "file_diff"` (`Name` = путь,
+  `Result` = diff, `OK: true`, оба через `security.Redact`) через сериализованный `emit`; событие НЕ
+  пишется в `Storage.AddMessage` и модель видит только прежний краткий результат тула. Тесты
+  `internal/agent/filediff_test.go` (событие/редакция/отсутствие diff в истории модели, общий чекпоинт
+  для двух субагентов, ephemeral без `snapshots/`).
+- **Откат (`internal/app/revert.go`)**: `Runtime.ListSessionCheckpoints`, `LatestCheckpointByBaseLeaf`,
+  `RevertSessionCheckpoint` (`RevertResult{CheckpointID, BaseLeafID, FilesRestored, FilesRemoved, Skipped,
+  Incomplete}`). Порядок: проверка сессии/меты (и отказ при пустом `Files`) → неблокирующий
+  `AcquireSessionTurnLock` (занятость → `storage.sessionBusy`, без ожидания) → повторное чтение сессии →
+  доверенные корни ТОЛЬКО из актуальной сессии: `Storage.EffectiveWorkspaces` + `Tctx.WorkspaceDir`/
+  `Workspace`/`RootDir` (никогда `fm.Root` из `meta.json`) → каждый `fm.Abs` перепроверяется
+  `builtin.ResolveInsideRoot`, `IsWriteForbidden` (`Rel`/`RealRel`) и `IsInsideDir` (`DataDir`/
+  `KnowledgeDir`) → ВСЕ блобы читаются и проверяются по размеру/`SHA256` в память ДО первой записи →
+  восстановление через `WriteFileAtomic` с исходными правами и удаление только обычных не-symlink файлов
+  через `os.Remove` (каталоги/symlink → `Skipped` с локализованной причиной) → только после успешных
+  файловых операций `SetSessionLeaf(sessionID, BaseLeafID)` (JSONL-записи не удаляются, старая ветка
+  остаётся в `/tree`). Ошибка предпроверки или записи/удаления возвращается без переключения ветки;
+  повторный откат идемпотентен для файлов; все сообщения об ошибках локализованы (`app.revert.*` en/ru).
+  Тесты `internal/app/revert_test.go` (файлы+ветка+сохранность JSONL, подделанный `meta.json` с `Abs` вне
+  доверенных корней, занятый turn lock, битый блоб до записи, неполный чекпоинт/symlink/каталог,
+  запрещённый `.git`-путь, пустой/невалидный список).
+- **TUI/CLI (`internal/interfaces/tui`: `revert_ui.go`, `render.go`, `parallel.go`, `format.go`, `menu.go`,
+  `app.go`; `internal/cli/cli.go`)**: без новых слэш-команд (их по-прежнему 14): в меню `/session` добавлен
+  пункт «Откатить правки файлов…» (`revert`) — список чекпоинтов от новых к старым с числом файлов,
+  путями и пометкой `[неполный снапшот]`, диалог подтверждения с `bodyLines` (предупреждения о файлах,
+  ветке и неполном снапшоте, до 6 действий restore/delete, «… и ещё N») и кнопками «Откатить файлы и ветку
+  сессии»/«Отмена» (Esc/Отмена ничего не меняют; на 80×24 обе кнопки видны); в `/tree` у `user`-записи с
+  совпадающим `BaseLeafID` появляется пункт «Откатить этот ход и файлы», у записей без чекпоинта пункта нет
+  (прежние индексы сохранены). Событие `EventFileDiff` создаёт эфемерный `blockDiff` (не
+  перестраивается из истории): заголовок `diff <путь>`, `+` — `RoleSuccess`, `-` — `RoleError`, `@@` —
+  `RoleMuted`; без `Ctrl+O` первые 40 строк + локализованная пометка `tui.diff.more`, в `Ctrl+O` — все
+  строки. В line TUI `FormatEvent` для `file_diff` пуст, `cli.go printEvent` в text-режиме молчит, а
+  JSON-поток `ares run --mode json`/RPC отдаёт `{"type":"file_diff","name":...,"result":...,"ok":true}`
+  (web игнорирует неизвестное событие). Тесты `internal/interfaces/tui/revert_ui_test.go`,
+  `diff_render_test.go`, `internal/cli/filediff_event_test.go`.
+- **Документация**: `docs/en/sessions.md` + `docs/ru/sessions.md` (новый раздел о снапшотах/откате и честных
+  ограничениях), `docs/en/tui.md` + `docs/ru/tui.md` (diff-блоки, пункты `/session` и `/tree`),
+  `docs/en/cli-rpc.md` + `docs/ru/cli-rpc.md` (`file_diff` в JSON-потоке), `docs/en/agent.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md` (RU+EN), `AGENTS.md` (LF-блоб 32 499 байт,
+  все прежние backtick-токены сохранены).
+
+### English
+- **Snapshot engine (`internal/snapshots/store.go`, new package importing neither `builtin` nor `app`)**: one
+  checkpoint per root session turn at `<dataDir>/snapshots/<rootSessionID>/turn-<turnID>/` with `meta.json`
+  (`version: 1`, `id`, `root_session_id`, `base_leaf_id`, timestamps, `incomplete`, `files[]` of
+  `FileMeta{Root, Rel, Abs, Existed, Perm, Size, SHA256, Blob}`) and gzip `blob-<sha256>.gz` files (0600,
+  dirs 0700, atomic `fsutil.WriteFileAtomic` with `Sync`). `GetStore(dataDir)` is one shared `*Store` per
+  process (`sync.Map`, `Store.mu`). `Capture` (called by tools after guards with the already-read pre-image)
+  de-duplicates the first touch per `Abs`, writes `nextMeta → blob → meta.json` and updates `metas`/`seen`
+  only on success; files > 8 MiB and write failures set `Incomplete` without a `Files` entry and never block
+  the tool write. Path components and blob names are regex-validated (`rootSessionID` up to 128 chars like
+  `storage.validID`, `turnID`, `^blob-[0-9a-f]{64}\.gz$`); `List`/`GetMeta` read from disk and create
+  nothing; `ReadBlobData` verifies blob name, size (≤ 8 MiB) and `SHA256` before returning data; pruning on
+  a new checkpoint keeps ≤ 20 `turn-<16hex>` dirs per session and never touches the current or foreign
+  entries. Tests `internal/snapshots/store_test.go` (first-touch dedup, invalid IDs/path traversal,
+  corrupt gzip/size/sha256, oversized `Incomplete`, read-only sorted deep-copy `List`, pruning ≤ 20 keeping
+  `keep.txt`, 16 parallel `Capture` calls on one `Store`).
+- **Tools (`internal/tools/builtin`: `write_lock.go`, `write_snapshot.go`, `edit.go`, `self.go`,
+  `workspace.go`, `linediff.go`)**: shared per-path write mutex `withPathWriteLock` for
+  `edit`/`self_write`/`workspace_write` (lock order: path-lock → `snapshots.Store.mu`); `edit` reuses the
+  already-read `rawBytes` (no second disk read), `self_write`/`workspace_write` read the pre-image once
+  under the lock (≤ 8 MiB; new file → `existed: false`), `Capture` runs after guards before
+  `WriteFileAtomic`, and the model-visible tool result strings are unchanged. `tools.ToolContext` gained
+  `RootSessionID`/`TurnID`/`TurnBaseLeafID` and `ReportDiff func(FileDiffReport)`;
+  `tools.FileDiffReport{Tool, Path, Diff}`. `buildLineDiff(old, new, maxLines,
+  maxRunes)`: CRLF→LF normalization, common prefix/suffix trim, LCS for `len(oldMid)*len(newMid) ≤ 400000`
+  cells (otherwise the whole middle as `-` then `+`), unchanged runs > 5 lines collapsed to 2 context lines
+  per side + `@@ ... @@`, `-`/`+`/` ` prefixes, a single line truncated to 300 runes + `…`, and strict
+  `maxLines`/`maxRunes` (defaults 120 lines / 12 000 runes) including the `... (diff truncated)` marker.
+  Diff is reported only after the path lock is released. Tests `linediff_test.go`,
+  `write_snapshot_test.go`.
+- **Turn wiring and event (`internal/agent/system.go`, `loop.go`)**: private `turnGroup{rootSessionID,
+  turnID, baseLeafID, enabled}` in `RunOptions`; a root `Run` creates it for a non-ephemeral stored session
+  with `Ctx.DataDir` (turn id `fsutil.RandomHex(8)`, `baseLeafID` = session leaf before the turn's user
+  message, re-read under the turn lock); delegated subagents inherit the group via `tctx` in
+  `delegateTool`, so all their files land in the same root-session checkpoint; `--no-session` (`Ephemeral`)
+  disables the group and creates no `snapshots/`. `runCtx.ReportDiff` emits `EventFileDiff = "file_diff"`
+  (`Name` = path, `Result` = diff, `OK: true`, both through `security.Redact`) via the serialized `emit`; the
+  event is never written to `Storage.AddMessage` and the model still sees only the short tool result. Tests
+  `internal/agent/filediff_test.go` (event/redaction, no diff in model history, one checkpoint for two
+  subagents, ephemeral creates no `snapshots/`).
+- **Revert (`internal/app/revert.go`)**: `Runtime.ListSessionCheckpoints`, `LatestCheckpointByBaseLeaf`,
+  `RevertSessionCheckpoint` (`RevertResult{CheckpointID, BaseLeafID, FilesRestored, FilesRemoved, Skipped,
+  Incomplete}`). Order: validate session/meta (refuse empty `Files`) → non-blocking
+  `AcquireSessionTurnLock` (busy → `storage.sessionBusy`, no waiting) → re-read session → trusted roots ONLY
+  from the live session: `Storage.EffectiveWorkspaces` + `Tctx.WorkspaceDir`/`Workspace`/`RootDir` (never
+  `fm.Root` from `meta.json`) → every `fm.Abs` re-checked by `builtin.ResolveInsideRoot`,
+  `IsWriteForbidden` (`Rel`/`RealRel`) and `IsInsideDir` (`DataDir`/`KnowledgeDir`) → ALL blobs read and
+  verified by size/`SHA256` into memory BEFORE the first write → restore via `WriteFileAtomic` with the
+  original permission bits and delete only regular non-symlink created files via `os.Remove` (directories
+  and symlinks go to `Skipped` with a localized reason) → only after all file operations succeed
+  `SetSessionLeaf(sessionID, BaseLeafID)` (JSONL entries are preserved; the old branch stays in `/tree`).
+  Any pre-check or write/remove error returns without switching the branch; repeated revert is idempotent
+  for files; all errors are localized (`app.revert.*` en/ru). Tests `internal/app/revert_test.go`.
+- **TUI/CLI (`internal/interfaces/tui`: `revert_ui.go`, `render.go`, `parallel.go`, `format.go`, `menu.go`,
+  `app.go`; `internal/cli/cli.go`)**: no new slash commands (still 14): the `/session` menu gains "Revert
+  file edits…" (`revert`) — checkpoints newest first with file count, paths and `[partial snapshot]` mark, a
+  confirmation dialog with `bodyLines` (file/branch/partial warnings, up to 6 restore/delete actions, "… and
+  N more files") and "Revert files and session branch"/"Cancel" buttons (Esc/Cancel change nothing; both
+  buttons visible at 80×24); `/tree` adds "Revert this turn and its files" only for a `user` entry matching a
+  checkpoint `BaseLeafID` (entries without a checkpoint keep the old item list). `EventFileDiff` creates an
+  ephemeral `blockDiff` (not rebuilt from history): `diff <path>` title, `+` `RoleSuccess`, `-` `RoleError`,
+  `@@` `RoleMuted`; without `Ctrl+O` the first 40 lines + localized `tui.diff.more`, with `Ctrl+O` all
+  lines. Line TUI `FormatEvent` returns empty for `file_diff`, `cli.go printEvent` is quiet in text mode,
+  while `ares run --mode json`/RPC emit `{"type":"file_diff","name":...,"result":...,"ok":true}` (web
+  ignores unknown events). Tests `internal/interfaces/tui/revert_ui_test.go`, `diff_render_test.go`,
+  `internal/cli/filediff_event_test.go`.
+- **Docs**: `docs/en/sessions.md` + `docs/ru/sessions.md` (new snapshot/revert section with honest limits),
+  `docs/en/tui.md` + `docs/ru/tui.md` (diff blocks, `/session`/`/tree` items), `docs/en/cli-rpc.md` +
+  `docs/ru/cli-rpc.md` (`file_diff` in the JSON stream), `docs/en/agent.md`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `readme.md` (RU+EN), `AGENTS.md` (LF blob 32 499 bytes, all previous backtick
+  tokens preserved).
+
 ## 2026-12-28 — Политика разрешений инструментов (`allow`/`ask`/`deny`), меню «Разрешения» и диалог подтверждения в TUI; добор секретных заголовков импорта OpenCode
 ## 2026-12-28 — Tool permission policy (`allow`/`ask`/`deny`), "Permissions" settings menu and TUI confirmation dialog; OpenCode import secret-header follow-up
 

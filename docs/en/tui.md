@@ -471,6 +471,16 @@ and tests keep the line-based mode.
   sanitized in both modes. Transcript blocks keep the full tool arguments/results (from events and from
   reloaded session history), so toggling re-renders existing blocks; the footer status reads
   "Verbose tool output: on/off (Ctrl+O)".
+- **File diff blocks**: after a successful `edit`/`self_write`/`workspace_write` the transcript gets a
+  `[role] ● diff <path>` block with unified-like lines: `+` lines are styled green (`RoleSuccess`), `-` lines
+  red (`RoleError`), `@@ ... @@` separators muted. Without `Ctrl+O` the block shows the first 40 diff lines plus
+  a localized `… (N more diff lines — Ctrl+O for full)` note; `Ctrl+O` (verbose tool output) shows all lines
+  (the tool already caps one edit at 120 lines / 12 000 runes). Diff blocks are ephemeral UI: the
+  `file_diff` event (`name` = path, `result` = diff) is emitted to UI/JSON listeners and never stored in
+  session messages/history, so reloading a session or switching branches does not rebuild them and the model
+  still receives only the short tool result. Line-mode TUI does not print diff (`FormatEvent` returns an
+  empty string for `file_diff`); `ares run --mode text` stays quiet; `ares run --mode json` (and RPC) include
+  `{"type":"file_diff","role":...,"name":"<path>","result":"<diff>","ok":true}`.
 - **Line mode Ctrl+C**: during a turn Ctrl+C (or `SIGTERM`) cancels only the current turn's context — the
   TUI keeps running and the next turn gets a fresh context; Ctrl+C at an empty prompt outside a turn exits
   as before.
@@ -559,8 +569,11 @@ and tests keep the line-based mode.
   added to the new branch; on an LLM error the session stays unchanged, errors are localized per
   `ARES_LANG`, cancellation works like `/session compact`; for old sessions without `leaf_id` the old
   leaf is taken from the last entry of the active branch);
-  "Set label…" (input dialog, empty clears the label). Switching to the same leaf is a no-op; when the
-  abandoned branch has no messages with content, no summary is created and the branch is just switched.
+  "Set label…" (input dialog, empty clears the label); "Revert this turn and its files" — shown only for a
+  `user` message whose `ParentID` matches a checkpoint `BaseLeafID` (i.e. the turn wrote files via tools);
+  opens the same revert confirmation dialog as `/session` → "Revert file edits…" (see
+  [sessions.md](sessions.md#snapshots-and-reverting-file-edits)). Switching to the same leaf is a no-op; when
+  the abandoned branch has no messages with content, no summary is created and the branch is just switched.
 - **Line mode**: `/tree` prints the session tree as text in the same style — connectors `├─`/`└─`/`│`,
   roles with previews (including `model_change`/`thinking_level_change`/`session_info`), markers
   `●`/`○`/`◉`, time `HH:MM:SS` and `[label]` — plus a hint that switching branches, editing messages and
@@ -912,7 +925,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   presets. The wizard is fullscreen-only: in line mode `/settings` prints a hint.
 - **`/session [details|name|project|workspace|task|clone|fork|compact|export|copy]`**: without an argument
   in fullscreen mode — the session management menu: Details, Rename…, Projects…, Add workspace…, Remove
-  workspace…, Link tracker task…, Clone, Fork…, Compact, Export, Copy last answer, Close; in line mode —
+  workspace…, Link tracker task…, Clone, Fork…, Compact, Export, Copy last answer, Revert file edits…,
+  Close; in line mode —
   the current session details and the usage hint. Details show id, title, role, projects, task, linked
   named workspaces, explicit and
   effective workspaces (with lists), message count, usage (LLM calls, prompt/completion/total tokens,
@@ -920,6 +934,15 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   URL" (the provider is the preset id resolved by the api/base URL pair, e.g. `deepseek/deepseek-flash`,
   otherwise the API type; URL masked) and "session thinking: <level>" (or "(unset)") lines are added. Subcommands work in
   both modes (the `/session` usage error lists them):
+  - "Revert file edits…" (fullscreen menu item, `Value: "revert"`) — lists session checkpoints newest first
+    (time · files count, first file paths, `[partial snapshot]` mark); choosing one opens a confirmation
+    dialog with a wrapped warning/body block (files restored/deleted, branch returns before the turn's
+    message, partial-snapshot warning, up to 6 file actions + "… and N more files") and two buttons:
+    "Revert files and session branch" / "Cancel". Esc or Cancel never changes files or the branch; on
+    success the transcript is reloaded from the reverted branch and a summary block is added. With no
+    checkpoints a plain localized message is shown (`No checkpoints yet — no tracked file edits in this
+    session`). The number of built-in slash commands stays 14 (this is a menu item, not a command); see
+    [sessions.md](sessions.md#snapshots-and-reverting-file-edits);
   - `details` — the details info dialog (fullscreen); prints the details in line mode;
   - `name [title]` — without an argument shows the current session title; with an argument it redacts
     secrets (`security.Redact`) and truncates the title to 200 runes, then renames the session (the title

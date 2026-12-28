@@ -47,6 +47,12 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [Web UI](web
   workspace, is_streaming}`). The event
   stream also includes `assistant_delta` (before the final `assistant_text`); everything else is unchanged.
   When a role has `agents.json` `fallback`, a successful switch emits `{"type":"fallback","role":...,"message":"preset/model"}` (no secrets); the fallback attempt's `usage`/`assistant_text` carry the fallback provider/model.
+  After a successful `edit`/`self_write`/`workspace_write` the stream also includes an informational
+  `{"type":"file_diff","role":...,"name":"<path>","result":"<diff>","ok":true}` event (redacted; `name` is the
+  relative file path, `result` is a compact unified-like diff with `-`/`+`/context/`@@ ... @@` lines capped at
+  120 lines / 12 000 runes). It is **not** stored as a session message and carries no model-visible content; in
+  `--mode text` (`ares run` text output) `file_diff` is not printed (text output stays unchanged); RPC emits it
+  as a normal agent event line too.
   `ares run` also has `--continue`, `--name <title>`, `--fork <id>` and `--no-session` (see the "Run flags:
   `--continue`, `--name`, `--fork`, `--no-session`" section below).
 

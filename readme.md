@@ -92,6 +92,12 @@
   `ProviderID`/`KeyEnvList()` или глобальный `AI_API_KEY` (без ролевого env-ключа), без дублирования сообщения пользователя и без повтора после уже отправленных дельт
   стрима; успешный кандидат используется до конца хода, usage пишется на него, в событиях — `fallback`. Без
   `fallback` поведение прежнее.
+- **Снапшоты и откат правок файлов**: `edit`/`self_write`/`workspace_write` в ходе сессии сохраняют первое
+  касание файлов (включая субагентов; кроме `--no-session`, файлы до 8 МиБ, до 20 чекпоинтов на сессию) в
+  `<dataDir>/snapshots/`; в `/session` → «Откатить правки файлов…» (и в `/tree` у `user`-записи с
+  чекпоинтом → «Откатить этот ход и файлы») можно вернуть файлы и ветку сессии к точке до хода — история в
+  дереве сохраняется. Правки через `shell_exec`/MCP и внешние программы не отслеживаются. В полноэкранном
+  TUI после правок показывается подсвеченный diff (`+`/`-`, `Ctrl+O` — полностью).
 - **OpenCode Go**: подписка OpenCode Go (пресет `opencode-go`, ключ из `OPENCODE_API_KEY` как рантайм-fallback
   без записи в базу, или ключ в `/settings` → «API-ключи» / мастер подключения; base URL
   `https://opencode.ai/inference/go/openai/v1`, модель по
@@ -342,6 +348,13 @@ English).
   duplicating the user message and without switching after streamed deltas; the
   first working candidate is used for the rest of the turn, usage is recorded for it and a `fallback` event is
   emitted. Without `fallback` behavior is unchanged.
+- **File snapshots and revert**: `edit`/`self_write`/`workspace_write` in a stored session save the first
+  touch of each file (including delegated subagents; not in `--no-session`, files up to 8 MiB, up to 20
+  checkpoints per session) under `<dataDir>/snapshots/`; `/session` → "Revert file edits…" (and `/tree` on a
+  `user` entry with a checkpoint → "Revert this turn and its files") restores files and moves the session
+  branch back to before the turn while keeping history in the tree. Writes via `shell_exec`/MCP/external
+  programs are not tracked. The fullscreen TUI shows a highlighted diff after tool writes (`+`/`-`, `Ctrl+O`
+  for full).
 - **OpenCode Go**: OpenCode Go subscription (preset `opencode-go`, key from `OPENCODE_API_KEY` as a runtime
   fallback not saved to the DB, or `/settings` → "API keys" / the connect wizard; base URL
   `https://opencode.ai/inference/go/openai/v1`, default
