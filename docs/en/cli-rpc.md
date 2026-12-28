@@ -92,6 +92,9 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 (repeatable), `--image <path>` (repeatable), `--mode text|json` (`text` is the default, `json` — events as a
 JSONL stream), `--tools <list>`,
 `--session-dir <dir>`, `--models <list>`; flags with a value accept both `--flag value` and `--flag=value`.
+`ares run -` (exactly one positional `-`, no `--task-file`) reads the task text from stdin — for pipes such as
+`git diff | ares run -`; the input is trimmed, capped at 16 MiB (`cli.error.stdinTooLarge`, read errors →
+`cli.error.stdinRead`) and empty/whitespace input is `cli.error.taskRequired`.
 `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>]
 [--provider openai|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` is the JSONL RPC mode
 (`prompt`/`abort`/`get_state`/`new_session`/`set_model`/`set_thinking_level`/`compact`/`get_messages`/
@@ -206,7 +209,8 @@ banner shows the run role's provider/model):
   storage with an empty `parent_session_id`). In text mode the banner shows `-` instead of the session id and
   title, and no usage summary is printed; in `--mode json` the `session` line has an empty `id`/`title`/
   `timestamp` and the primary role. Conflicts with `--session`, `--continue`, `--fork`, `--name`. An
-  empty/whitespace task text (including an empty `--task-file`) is `cli.error.taskRequired`.
+  empty/whitespace task text (including an empty `--task-file` or empty stdin for `ares run -`) is
+  `cli.error.taskRequired`.
   `--no-session` creates no task, so `task_current`/task projects do not appear in the prompt.
 - **Ctrl+C / SIGTERM**: `ares run` runs the turn under `signal.NotifyContext(context.Background(),
   os.Interrupt, syscall.SIGTERM)`; an interrupt or termination cancels the turn context instead of killing

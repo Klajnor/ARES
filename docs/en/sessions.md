@@ -65,11 +65,15 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   provider/model/base URL in `model_change` keeps the role's value. `/session` shows session model and
   thinking lines when overridden; `/tree` shows previews for the new entry kinds.
 - **Context compaction**: manual `/session compact [instructions]` in the TUI and automatic before an agent turn
-  when the estimate of "system prompt + history" (≈1 token per 4 runes) exceeds
+  (and between steps of a long turn, via `PrepareRequest`, for stored sessions; at most 3 mid-turn
+  compactions per run, skipped when a previous compaction did not reduce the estimate) when the estimate of
+  "system prompt + history + `RawContent` + tool JSON schemas" (≈1 token per 4 runes) exceeds
   `ContextWindow − CompactReserve`. The summary is produced by the LLM and stored as a compaction entry in
   the same tree; subsequent requests replace older messages with that summary while the original entries
   stay in the file; the new summary prompt also includes the text of earlier `branch_summary` entries
-  (marked `[branch summary]`). The last `CompactKeepTokens` tokens of history are kept. Knobs: `ARES_CONTEXT_WINDOW`
+  (marked `[branch summary]`). The last `CompactKeepTokens` tokens of history are kept and the
+  `first_kept_id` boundary is aligned to the start of a tool batch (an `assistant` with `tool_calls` is kept
+  together with all its `tool` results — kept history never starts with an orphan `role:"tool"`). Knobs: `ARES_CONTEXT_WINDOW`
   (explicit window; priority: provider `GET <base>/models` window > explicit > model catalog window (presets +
   `models.json` `context`) > 128000; provider detection is disabled with `ARES_MODEL_CONTEXT_DETECT=0`),
   `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS` (20000).

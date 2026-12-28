@@ -38,19 +38,25 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   final reply as before (`--mode json` and RPC events include `assistant_delta`). If a provider ignores
   `stream` and returns plain JSON, the response is parsed as usual.
 - **Retries and context recovery**: transient LLM call errors are retried automatically — heuristic on the
-  error text: HTTP 429, HTTP 5xx, `rate limit`, `too many requests`, `overloaded`, `temporarily`,
-  `timeout`/`таймаут` (including a per-request timeout, which the client reports as "таймаут запроса"),
-  `connection reset`/`connection refused`, `unexpected eof`/text ending in `eof`, `no such host` (DNS);
+  error text: HTTP 429, HTTP 5xx, `rate limit`, `rate_limit_error`, `too many requests`, `overloaded`,
+  `overloaded_error`, `temporarily`, `timeout`/`таймаут`/`i/o timeout`/`tls handshake timeout` (including a
+  per-request timeout, which the client reports as "таймаут запроса"), `connection reset`/`connection
+  refused`/`econnreset`/`socket hang up`, `unexpected eof`/text ending in `eof`, `no such host` (DNS),
+  `bad gateway`, `service unavailable`/`service_unavailable`, `internal server error`, `upstream error`/
+  `upstream connect`;
   401/403 and other 4xx errors without transient markers, parse errors and context cancellation/deadline are
   not retried. The retry count is `ARES_LLM_RETRIES` (default 2; `0` disables; invalid/negative → 2). Backoff
   is exponential: 500 ms base
-  (`RetryDelay` for embedders; 0 → 500 ms), doubling stops once the delay reaches 30 s (a doubling step can
-  overshoot slightly, e.g. 16 s → 32 s); the wait is canceled by the context. Only calls that have not emitted
-  any streaming text delta yet are retried; failed attempts record no usage; retries do not consume steps
-  (`MaxSteps`). Before each retry a `retry` event is emitted (`attempt` — retry number from 1, `message` —
-  redacted reason); the TUI and CLI display it, the web UI adds it to the transcript, and `--mode json`/RPC
-  streams carry it as a regular event. A per-request timeout (e.g. `ARES_LLM_TIMEOUT=120`) is retried, so with
-  the default retries (2) a request can take up to 3 attempts plus two delays (0.5 s and 1 s). Once per run
+  (`RetryDelay` for embedders; 0 → 500 ms), doubling stops once the delay reaches 30 s; a positive jitter of
+  0..20% is added on top of the backoff. A non-2xx LLM response is an `llm.HTTPError` carrying `RetryAfter`
+  parsed from the `Retry-After` response header (seconds or HTTP date, capped at 120 s); when it is longer
+  than the calculated backoff, the retry waits at least `Retry-After` (without extra jitter). The total retry
+  delay is capped at 120 s and the wait is canceled immediately by the context (Esc/Ctrl+C). Only calls that
+  have not emitted any streaming text delta yet are retried; failed attempts record no usage; retries do not
+  consume steps (`MaxSteps`). Before each retry a `retry` event is emitted (`attempt` — retry number from 1,
+  `message` — redacted reason); the TUI and CLI display it, the web UI adds it to the transcript, and
+  `--mode json`/RPC streams carry it as a regular event. A per-request timeout (e.g. `ARES_LLM_TIMEOUT=120`)
+  is retried, so with the default retries (2) a request can take up to 3 attempts plus two delays. Once per run
   (one agent run), overflow recovery runs: when the LLM returns a context-overflow error (text heuristic:
   `context length`, `context window`, `maximum context`, `too many tokens`, `prompt is too long`,
   `context_length_exceeded`, `exceeds the context`, `exceeds context`, `input length`, `token limit`,
