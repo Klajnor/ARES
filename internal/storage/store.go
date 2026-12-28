@@ -389,27 +389,12 @@ func (s *Store) AddMessage(sessionID string, message llm.Message) error {
 	if message.CreatedAt == "" {
 		message.CreatedAt = now
 	}
-	entries, err := s.readEntriesLocked(sessionID)
-	if err != nil {
+	if _, err := s.appendLeafEntryFastLocked(session, Entry{
+		Kind:    "message",
+		Message: message,
+	}, now); err != nil {
 		return err
 	}
-	entry := Entry{
-		ID:        newEntryID(entryIDSet(entries)),
-		ParentID:  currentLeafID(session, entries),
-		Kind:      "message",
-		Timestamp: now,
-		Message:   message,
-	}
-	line, err := encodeEntry(entry)
-	if err != nil {
-		return fmt.Errorf("не удалось сериализовать сообщение: %w", err)
-	}
-	if err := s.appendJSONLine(s.messagesFile(sessionID), line); err != nil {
-		return err
-	}
-	session.LeafID = entry.ID
-	session.LeafCleared = false
-	session.UpdatedAt = now
 	return s.writeSessionLocked(*session)
 }
 

@@ -1944,8 +1944,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   queues — `Steer`, `FollowUp`, `Clear`, `Pending`, `Drain` (all steering then follow-up, FIFO, unchanged) and
   internal `takeSteering`/`takeFollowUp` (all pending) plus `takeSteeringOne`/`takeFollowUpOne` (first pending
   only, the rest stay queued); empty/whitespace text ignored; `RunAgentOptions.Queue` passes it to the
-  loop), `compaction.go` (`CompactSession`: manual/auto compaction — token
-  estimate ≈1 token per 4 runes, keeps the last `CompactKeepTokens` tokens, summarizes older branch entries via
+  loop), `compaction.go` (`CompactSession`: manual/auto compaction — stdlib token
+  estimate `estimateTextTokens`: pure ASCII `(len+3)/4` (≈1 token per 4 runes, byte-identical to the old formula),
+  CJK/emoji ≈1 token/rune, other non-ASCII (Cyrillic etc.) ≈0.6 token/rune — integer arithmetic in tenths
+  of a token, monotonic, no external tokenizer (Cyrillic used to be underestimated ~2.4× so compaction
+  fired too late), keeps the last `CompactKeepTokens` tokens, summarizes older branch entries via
   the role's LLM (`llmForSession(role, sessionID)`, i.e. the session override applies; usage recorded with
   `effectiveRoleConfig`; RU/EN prompt, `instructions` supported, old context truncated; `compaction` entries as
   `[summary] …`, `branch_summary` entries as `[branch summary] …`), records usage best-effort,
@@ -1962,8 +1965,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   request messages including the system prompt plus `toolsTokens` (`measure`), fires while above the
   threshold and either first time or when the estimate grew again past `lastCompactTokens` (the `measure`
   of the `[system] + sanitizeHistory(newHist)` list returned after the previous compaction; anti-loop; at
-  most 3 mid-turn compactions per run, errors ignored) and rebuilds that list; `midTurnCompacts` increments
-  only when history actually changed;
+  most 3 mid-turn compaction attempts per run including failed summaries — `midTurnAttempts` increments
+  right before `maybeAutoCompact`, errors are ignored and the turn continues, so a broken summary LLM is
+  not called on every step) and rebuilds that list; `midTurnCompacts` increments only when history
+  actually changed (and successful compactions are still ≤3);
   `CompactionResult`),
   `branch.go` (`SwitchBranch(ctx, sessionID, targetEntryID, summarizeOld)`: validates session/entry, errors
   localized via `i18n.T` (`ARES_LANG`: `agent.notReady`, `agent.branch.*`), returns nil on the same-leaf
@@ -2008,9 +2013,27 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `first_kept_id` is on the active branch (empty → self); `SetSessionLeaf(sessionID, entryID)` switches the
   leaf (empty clears the branch; a non-empty entry is validated; unknown entry/session errors);
   `AddBranchSummary(sessionID, summary, fromID)` validates a non-empty summary, appends a `branch_summary`
-  child of the current leaf and makes it the new leaf; `appendLeafEntryLocked(session, entries, entry)` is
-  the shared helper (fresh id, `parent_id = currentLeafID`, timestamp, append JSONL, leaf = new entry,
-  clears `LeafCleared`, updates `UpdatedAt`; the caller writes the session metadata);
+  child of the current leaf and makes it the new leaf; hot leaf appends (`AddMessage` and the marker
+  appends `AddBranchSummary`/`AddModelChange`/`AddThinkingLevelChange`/`AddSessionInfo`/
+  `ResetSessionModelOverrides`/`SwitchSessionRole`) go through `appendLeafEntryFastLocked`: `ParentID` and
+  the occupied-ID set come from `fastLeafParentLocked` — session meta `LeafID`/`LeafCleared` plus at most
+  the last `appendTailWindow` (256 KiB) bytes of `.jsonl`, scanned from the end and only as complete lines
+  (when the file is larger than the window, the first partial line of the window is dropped) — with no
+  full `readEntriesLocked` call. Fast-path equivalence with `currentLeafID`: `LeafCleared` → `""`;
+  missing/empty file → `""` (also `""` for a dangling `LeafID`); `LeafID == ""` and the last non-empty
+  tail line is a valid envelope → `""` (a non-legacy entry exists, so `legacyOnlyEntries` is false);
+  `LeafID != ""` found among tail envelope ids (that line fully validated with the same envelope structs)
+  → `LeafID`; anything else — legacy line (no `type`), unknown `type`, empty `id` (line-number `entry-<n>`
+  fallback), broken/malformed line, `LeafID` not found in the tail, or a last line longer than the window
+  (no complete line in the window) — returns `okFast=false` and falls back to the exact
+  `readEntriesLocked` + `currentLeafID`; new id is `newEntryID` over the collected tail ids plus
+  `parentID`. `writeLeafEntryLocked` is the shared write (append JSONL with `Sync`, leaf = new entry,
+  clears `LeafCleared`, updates `UpdatedAt`; the caller writes the session metadata); the old
+  `appendLeafEntryLocked(session, entries, entry)` remains for the full-read path;
+  `fullEntriesReads` (`atomic.Int64`) counts full `readEntriesLocked` scans so tests can assert hot
+  appends do zero of them; `.jsonl`/`.json` formats unchanged; ID-validation/branch reads (`SetSessionLeaf`,
+  `SetEntryLabel`, `AddCompaction` `first_kept_id` check, fork/clone, `GetEntries`/`GetBranchEntries`/
+  `GetMessages`) still read the whole JSONL;
   `AddModelChange(sessionID, provider, model, baseURL)` trims/lowercases the provider and allows only
   `openai`/`anthropic` (`storage.session.badProvider`), requires a non-empty model (`storage.session.modelRequired`),
   trims `base_url` (may be empty); `AddThinkingLevelChange(sessionID, level)` lowercases/trims and allows

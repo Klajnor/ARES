@@ -66,9 +66,12 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   thinking lines when overridden; `/tree` shows previews for the new entry kinds.
 - **Context compaction**: manual `/session compact [instructions]` in the TUI and automatic before an agent turn
   (and between steps of a long turn, via `PrepareRequest`, for stored sessions; at most 3 mid-turn
-  compactions per run, re-fired only when the request estimate including the system prompt grew past its
-  value right after the previous compaction and is still above the threshold) when the estimate of
-  "system prompt + history + `RawContent` + tool JSON schemas" (≈1 token per 4 runes) exceeds
+  compaction attempts per run, failed summaries included — a summary error is best-effort, never fails the
+  turn, but still spends an attempt; a repeat fires only when the request estimate including the system
+  prompt grew past its value right after the previous successful compaction and is still above the
+  threshold) when the estimate of "system prompt + history + `RawContent` + tool JSON schemas" (stdlib
+  heuristic: pure ASCII `(len+3)/4`, CJK/emoji ≈1 token/rune, other non-ASCII such as Cyrillic ≈0.6
+  token/rune — Cyrillic used to be underestimated ~2.4×) exceeds
   `ContextWindow − CompactReserve`. The summary is produced by the LLM and stored as a compaction entry in
   the same tree; subsequent requests replace older messages with that summary while the original entries
   stay in the file; the new summary prompt also includes the text of earlier `branch_summary` entries
@@ -185,6 +188,15 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   Writes are durable: `appendJSONLine` and `fsutil.WriteFileAtomic` call `Sync()` before close/rename
   (the temp file is removed on any error). JSONL files are read line-by-line without the old 32 MiB
   scanner limit, so a session containing a >32 MiB entry stays readable.
+  Hot leaf appends (`AddMessage`, `AddBranchSummary`, `AddModelChange`, `AddThinkingLevelChange`,
+  `AddSessionInfo`, `ResetSessionModelOverrides`, `SwitchSessionRole`) compute `parent_id` and the occupied
+  id set from the session metadata `leaf_id`/`leaf_cleared` plus at most the last 256 KiB of `.jsonl`
+  (scanned from the end, complete lines only) instead of reading the whole file; any non-standard tail
+  (stale leaf outside the window, legacy lines, unknown `type`, empty id, broken/malformed line, last line
+  larger than the window) falls back to the exact full read (`readEntriesLocked` + `currentLeafID`), so
+  results are identical; reads that validate existing entry ids or need the branch (`SetSessionLeaf`,
+  `SetEntryLabel`, `AddCompaction` `first_kept_id`, fork/clone, `GetEntries`/`GetBranchEntries`/
+  `GetMessages`) still read the whole JSONL. `.jsonl`/`.json` formats and `Sync()` durability are unchanged.
 
 ### Session picker, import and copy
 - **`/sessions [--workspace <dir>] [--project <name>] [--task <query>] | <id> | new | import <path>`**:
