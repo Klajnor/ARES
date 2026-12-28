@@ -308,6 +308,8 @@ a window), `ARES_MODEL_CONTEXT_DETECT`
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
 `ARES_DATA_DIR` (`<settings dir>/data`),
 `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited steps; positive = step limit),
+`ARES_MAX_COST_USD` (global per-turn cost budget in USD, 0 = off by default; see "Per-turn cost budget" below),
+`ARES_KNOWLEDGE_AUTO_CONTEXT` (`1` default; `0`/`false`/`off`/`no` disables the knowledge auto-context block; see below),
 `ARES_AGENTS_FILE` (path to `agents.json`; must exist; relative to the settings dir), `ARES_ROLES_FILE`,
 `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`, `ARES_PORT`, `ARES_HOST`, `ARES_WEB_TOKEN` (web API Bearer token:
 on loopback optional — empty means no token; on a non-loopback bind a random 32-byte hex token is generated
@@ -472,6 +474,7 @@ and `agents` — a map `id → agent`. Agent fields:
 | `can_delegate` | allow the `delegate` tool |
 | `delegate_to` | list of agent ids; `[]` = nobody; default for a delegating custom agent = all other non-hidden `subagent`/`all` agents; default lists (incl. `orchestrator_smart`'s `worker`, `reviewer`, `worker-very-smart`, `explore`) are filtered when a target is `disabled`, while an explicit `delegate_to` to a disabled role is a validation error |
 | `max_steps` (alias `steps`) | per-agent step limit; `0` = unlimited; default inherits `ARES_MAX_STEPS` |
+| `max_cost_usd` | per-turn cost budget in USD for the root turn including delegated subagents; number `>= 0`, `0` = no limit (default); wins over the global `ARES_MAX_COST_USD` when `> 0`; see "Per-turn cost budget" |
 | `provider` | `openai` \| `anthropic` |
 | `base_url` | explicit endpoint |
 | `api_key_env` | env var name for the agent's key |
@@ -579,6 +582,60 @@ are preserved; map key order/indentation may change) and reloads roles via `Pers
 `model` and `thinking` fields of the agent. The file is chosen by the same lookup rules; if no `agents.json`
 exists, `<settings dir>/agents.json` is created — creating it switches from legacy `roles.json`-only
 semantics to `agents.json` precedence rules above.
+
+### Per-turn cost budget (`max_cost_usd` / `ARES_MAX_COST_USD`)
+Optional cost limit for one agent turn in USD, including delegated subagents.
+
+- **Configuration**: `max_cost_usd` in `agents.json` (number `>= 0`, default `0` = no limit; negative, `NaN`,
+  `Infinity` or a non-number is rejected: `roles.error.maxCostUSD` for a negative value, a JSON error for a
+  non-number; the same strict schema is used by `Load`, `ValidateAgentsContent` and `self_config`) or the global
+  `ARES_MAX_COST_USD` (0/empty/invalid = no limit; read from the process env or a `settings` row of `ares.db`,
+  since settings are loaded into the env map; it is **not** one of the 13 `self_config` settings keys).
+  Precedence: the root role's `max_cost_usd` (`> 0`) wins over the global `ARES_MAX_COST_USD`; a role value of
+  `0` inherits the global one. The field is preserved by `/agent` "Agent settings" (`roles.SetAgentModel` /
+  `ResetAgentModel` / `WriteAgentsContent` rewrite only `model`/`thinking`). It works for normal TUI/`run`
+  sessions and for `ares run --no-session` (ephemeral) runs alike. Legacy `roles.json` has no `max_cost_usd`.
+- **Shared tracker**: the root `AgentSystem.Run` + `RunAgent` creates one tracker in `context.Context`
+  (`costTracker`: mutex-protected `limit`/`spent`) with the root turn limit. Every delegated subagent of that
+  turn shares the **same** tracker through `ctx` — their spending is added to the root turn total. A subagent's
+  own `max_cost_usd` in `agents.json` does **not** override an already created root turn tracker (one budget per
+  turn — the root limit is the ceiling); a subagent's own `max_cost_usd` applies only when it runs as an
+  independent root turn without an inherited tracker. Each new user turn (a new `Run` call) starts a fresh
+  tracker with `spent = 0`, so work can continue with the full budget after a budget stop.
+- **What is counted**: `Usage.CostUSD` of successful LLM responses — the same value saved in the session usage
+  and shown in `/detail` (`usage_stats`), including the local `CostUSD` estimate from the model `cost` when the
+  provider did not return `usage.cost`. Tool executions (`Kind="tool"`) add nothing. The budget is checked at
+  the start of each loop iteration, **before** `steps++`, `PrepareRequest` (mid-turn auto-compaction) and the
+  next LLM call. Therefore a turn stops between steps, not mid-request: the final completed step may overshoot
+  the limit by its own cost, while all tool results of the previous step are already saved (the model history
+  holds paired `tool_call` → `tool` results and remains valid). Background summary LLM calls made by
+  auto-compaction are not part of the loop's LLM responses and are not added to the tracker.
+- **Behavior on limit (`spent >= limit`)**: the loop ends **softly** with `err == nil` and
+  `StopReason = "budget"` (`agent.StopBudget`); one `EventDone` with `stop_reason: "budget"` is emitted
+  (`ares run --mode json` / RPC see it; text `ares run` prints `event.doneBudget`, TUI prints `tui.doneBudget`).
+  No fake error message is added to the session history; the user sees a localized notice that the cost budget
+  limit was reached. `FormatUsageSummary` in the TUI still shows the real `cost:` value when `CostUSD > 0`.
+  If a subagent stopped by the shared budget, the `delegate` tool result returned to the parent model starts
+  with the localized note `agent.subagentBudgetNote` (and `EventSubagentEnd` carries `stop_reason: "budget"` /
+  `event.subagentEndBudget` / `tui.subagentEndBudget`), after which the parent also stops at the start of its
+  next iteration without spending another LLM call.
+- **Exit code**: `ares run` exits with **`2`** on `budget` (same as `max_steps`; `0` = final answer, `1` =
+  error) — see [cli-rpc.md](cli-rpc.md).
+- **Continuing**: send the next message in the same session — the new turn gets a fresh tracker (`spent = 0`)
+  and the full budget, and the previous turn's history is intact.
+
+### Knowledge auto-context (`ARES_KNOWLEDGE_AUTO_CONTEXT`)
+Default on (`ARES_KNOWLEDGE_AUTO_CONTEXT` unset/`1`/`true`; `0`/`false`/`off`/`no`, case-insensitive, disable it;
+can also be set as a `settings` row of `ares.db`, it is **not** one of the 13 `self_config` settings keys).
+On the first turn step the root agent locally selects up to 3 relevant notes from the knowledge store
+(`<knowledgeDir>`) for the user request and appends a reference `<knowledge-context>` block (≤ 1500 runes,
+local BM25-like lexical match, no network/embeddings, note text passes `security.Redact`, service tags are
+stripped) to the **end** of the system prompt of that turn only. The block is added only for a root
+non-ephemeral turn (`depth == 0`, not `--no-session`) with a non-empty `ARES_KNOWLEDGE_DIR`; subagents never
+get it; an empty/missing knowledge dir, small talk or insufficient matches give an empty block (no tokens
+added, the directory is never created by reading). The block is never written to the session message history
+(`Storage`) — it exists only in the turn's `SystemPrompt`; full algorithm, thresholds, caps and examples are
+in [sessions.md](sessions.md), "Knowledge auto-context".
 
 ### Self-reconfiguration (`self_config`)
 The `self_config` agent tool lets an agent reconfigure ARES on the user's request with validation before

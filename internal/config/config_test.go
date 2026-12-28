@@ -401,6 +401,65 @@ func TestLoadConfigMaxStepsZeroUnlimited(t *testing.T) {
 	}
 }
 
+func TestLoadConfigMaxCostUSDBudget(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw  string
+		want float64
+	}{
+		{"", 0},
+		{"0", 0},
+		{"0.25", 0.25},
+		{" 1.5 ", 1.5},
+		{"-1", 0},
+		{"abc", 0},
+		{"NaN", 0},
+		{"+Inf", 0},
+		{"Infinity", 0},
+		{"-Inf", 0},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.raw != "" {
+			env["ARES_MAX_COST_USD"] = tc.raw
+		}
+		if got := LoadConfig(env, dir).MaxCostUSD; got != tc.want {
+			t.Errorf("ARES_MAX_COST_USD=%q: MaxCostUSD = %v, ожидалось %v", tc.raw, got, tc.want)
+		}
+	}
+}
+
+// TestLoadConfigKnowledgeAutoContext: ARES_KNOWLEDGE_AUTO_CONTEXT — 0/false/off/no выключают
+// авто-память, пусто/on/прочее — включают (по умолчанию on).
+func TestLoadConfigKnowledgeAutoContext(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		raw  string
+		want bool
+	}{
+		{"", true},
+		{"1", true},
+		{"true", true},
+		{"yes", true},
+		{"on", true},
+		{"0", false},
+		{"false", false},
+		{"off", false},
+		{"no", false},
+		{"OFF", false},
+		{" no ", false},
+	}
+	for _, tc := range cases {
+		env := map[string]string{}
+		if tc.raw != "" {
+			env["ARES_KNOWLEDGE_AUTO_CONTEXT"] = tc.raw
+		}
+		if got := LoadConfig(env, dir).KnowledgeAutoContext; got != tc.want {
+			t.Errorf("ARES_KNOWLEDGE_AUTO_CONTEXT=%q: KnowledgeAutoContext = %v, ожидалось %v", tc.raw, got, tc.want)
+		}
+	}
+}
+
 func TestLangConfig(t *testing.T) {
 	dir := t.TempDir()
 	if cfg := LoadConfig(map[string]string{}, dir); cfg.Lang != "en" {

@@ -189,9 +189,12 @@ func printEvent(event agent.AgentEvent) {
 		fmt.Println(t("event.subagentStart", tag, event.Agent, event.Description, event.SessionID))
 	case agent.EventSubagentEnd:
 		if event.OK {
-			if event.StopReason == agent.StopMaxSteps {
+			switch event.StopReason {
+			case agent.StopMaxSteps:
 				fmt.Println(t("event.subagentEndLimit", tag, event.Agent, event.SessionID))
-			} else {
+			case agent.StopBudget:
+				fmt.Println(t("event.subagentEndBudget", tag, event.Agent, event.SessionID))
+			default:
 				fmt.Println(t("event.subagentEndDone", tag, event.Agent, event.SessionID))
 			}
 		} else {
@@ -202,9 +205,12 @@ func printEvent(event agent.AgentEvent) {
 			fmt.Println(t("event.subagentEndError", tag, event.Agent, msg, event.SessionID))
 		}
 	case agent.EventDone:
-		if event.StopReason == agent.StopMaxSteps {
+		switch event.StopReason {
+		case agent.StopMaxSteps:
 			fmt.Printf(t("event.doneLimit")+"\n", tag, event.Steps)
-		} else {
+		case agent.StopBudget:
+			fmt.Printf(t("event.doneBudget")+"\n", tag, event.Steps)
+		default:
 			fmt.Printf(t("event.doneFinal")+"\n", tag, event.Steps)
 		}
 	case agent.EventRetry:

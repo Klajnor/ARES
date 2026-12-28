@@ -95,6 +95,14 @@
   `ProviderID`/`KeyEnvList()` или глобальный `AI_API_KEY` (без ролевого env-ключа), без дублирования сообщения пользователя и без повтора после уже отправленных дельт
   стрима; успешный кандидат используется до конца хода, usage пишется на него, в событиях — `fallback`. Без
   `fallback` поведение прежнее.
+- **Бюджет стоимости хода и авто-память знаний**: необязательный лимит цены хода в USD (`max_cost_usd`
+  в `agents.json` или глобальный `ARES_MAX_COST_USD`; 0 = без лимита по умолчанию) — общий для
+  корневого агента и делегированных субагентов, мягкая остановка между шагами с уведомлением в
+  TUI/`ares run` (exit 2) и целой историей диалога. Системный промпт держит стабильный префикс под
+  prompt cache провайдеров: волатильные строки хода (коммит/ветка, задача, статус эволюции) идут в
+  конце после правил и `AGENTS.md`. Авто-память `knowledge` подмешивает до 3 релевантных заметок
+  (локальный лексический поиск, ≤1500 символов) в справочный блок `<knowledge-context>` системного
+  промпта корневого хода (не в историю; отключается `ARES_KNOWLEDGE_AUTO_CONTEXT=0`).
 - **Снапшоты и откат правок файлов**: `edit`/`self_write`/`workspace_write` в ходе сессии сохраняют первое
   касание файлов (включая субагентов; кроме `--no-session`, файлы до 8 МиБ, до 20 чекпоинтов на сессию) в
   `<dataDir>/snapshots/`; в `/session` → «Откатить правки файлов…» (и в `/tree` у `user`-записи с
@@ -241,6 +249,10 @@ powershell -File scripts/release.ps1            # следующий тег ре
 автоопределение окна у провайдера; по умолчанию включено), `ARES_COMPACT_RESERVE` (16384),
 `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR`
 (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = без ограничения),
+`ARES_MAX_COST_USD` (лимит стоимости хода в USD включая субагентов; 0 = без лимита по умолчанию;
+`max_cost_usd` агента в `agents.json` важнее), `ARES_KNOWLEDGE_AUTO_CONTEXT` (`0`/`false`/`off`/`no` отключает
+авто-подбор до 3 релевантных заметок знаний в блок `<knowledge-context>` системного промпта корневого хода;
+по умолчанию включён),
 `ARES_PORT` (5887), `ARES_HOST` (127.0.0.1), `ARES_WEB_TOKEN` (Bearer-токен веб-API; на loopback опционален, на не-loopback бинде при пустом значении генерируется случайный), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`),
 `ARES_OPEN_SESSION` (TUI открывает указанную сессию при старте), `ARES_TOOL_EXECUTION` (`parallel`|`sequential`),
 `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE`
@@ -363,6 +375,14 @@ English).
   duplicating the user message and without switching after streamed deltas; the
   first working candidate is used for the rest of the turn, usage is recorded for it and a `fallback` event is
   emitted. Without `fallback` behavior is unchanged.
+- **Per-turn cost budget and knowledge auto-memory**: optional per-turn cost limit in USD (`max_cost_usd`
+  in `agents.json` or global `ARES_MAX_COST_USD`; 0 = no limit by default) — shared by the root agent and
+  delegated subagents, a soft stop between steps with a notice in the TUI/`ares run` (exit 2) and an
+  intact conversation history. The system prompt keeps a stable prefix for provider prompt caches:
+  volatile turn lines (commit/branch, task, evolution status) go last, after the rules and `AGENTS.md`.
+  The `knowledge` auto-memory adds up to 3 relevant notes (local lexical search, ≤1500 runes) as a
+  reference `<knowledge-context>` block of the root turn system prompt (never into the history; disable
+  with `ARES_KNOWLEDGE_AUTO_CONTEXT=0`).
 - **File snapshots and revert**: `edit`/`self_write`/`workspace_write` in a stored session save the first
   touch of each file (including delegated subagents; not in `--no-session`, files up to 8 MiB, up to 20
   checkpoints per session) under `<dataDir>/snapshots/`; `/session` → "Revert file edits…" (and `/tree` on a
@@ -506,7 +526,11 @@ explicit > model window from the catalog (built-in presets + the `context` field
 128000), `ARES_MODEL_CONTEXT_DETECT` (`0`/`false`/`off`/`no` disables provider window
 auto-detection; default on), `ARES_COMPACT_RESERVE` (16384), `ARES_COMPACT_KEEP_TOKENS`
 (20000), `ARES_LANG` (`en`|`ru`), `ARES_HOME` (`~/.ares`), `ARES_DATA_DIR` (`<settings dir>/data`),
-`ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited), `ARES_PORT` (5887), `ARES_HOST`
+`ARES_KNOWLEDGE_DIR`, `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited),
+`ARES_MAX_COST_USD` (per-turn cost limit in USD including subagents; 0 = no limit by default; per-agent
+`max_cost_usd` in `agents.json` wins), `ARES_KNOWLEDGE_AUTO_CONTEXT` (`0`/`false`/`off`/`no` disables the
+auto-selection of up to 3 relevant knowledge notes into the root turn `<knowledge-context>` system prompt
+block; default on), `ARES_PORT` (5887), `ARES_HOST`
 (127.0.0.1), `ARES_WEB_TOKEN` (web API Bearer token; optional on loopback, a random one is generated when empty on a non-loopback bind), `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_QUEUE_MODE` (`queue`|`steer`), `ARES_OPEN_SESSION`
 (TUI opens the given session id on start), `ARES_TOOL_EXECUTION`
 (`parallel`|`sequential`), `ARES_STEERING_MODE`/`ARES_FOLLOWUP_MODE` (`one-at-a-time`|`all`),

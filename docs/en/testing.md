@@ -4,6 +4,20 @@ Navigation: [Documentation index](../README.md) · [Architecture](architecture.m
 
 Full test inventory. Rules: tests run offline (httptest, temp dirs, local git/go; no network), use fake LLMs and deterministic fixtures; no `-race` on Windows (no cgo). Run with `go test ./...`.
 
+Cost budget / prompt prefix / knowledge auto-context tests: `internal/roles/max_cost_test.go`
+(`TestAgentsJSONMaxCostUSD` — `Load` + `ValidateAgentsContent` + `SetAgentModel`/`ResetAgentModel` round-trip
+of `max_cost_usd`), `internal/roles/prompts_cache_test.go` (`TestBuildSystemPromptStablePrefixUnderVolatileChanges`),
+`internal/agent/budget_test.go` (`TestRunAgentBudgetStopsBeforeStepAndPrepare`,
+`TestRunAgentZeroBudgetKeepsMaxSteps`, `TestAgentSystemSharedBudgetWithSubagent` — shared tracker with
+`delegate`, fresh budget on the next turn of the same session, `TestAgentSystemBudgetPriorityRoleOverGlobal`),
+`internal/agent/prompt_prefix_test.go` (`TestRunSystemPromptKeepsCommonPrefixAcrossTurnChanges`),
+`internal/agent/knowledge_context_test.go` (`TestBuildKnowledgeContextBlockLimitsAndSanitize`,
+`TestAgentSystemKnowledgeAutoContext` — block only for root non-ephemeral turns, never in history),
+`internal/knowledge/relevant_test.go` (`SearchRelevant` ranking, stop words, single-token threshold, caps,
+missing/corrupt dirs), `internal/cli/budget_test.go` (`TestRunExitCodeOnBudgetLimit` — exit 2 + localized
+notice), `internal/interfaces/tui/tui_test.go` (`TestEventTextBudgetDone`), `internal/config/config_test.go`
+(`TestLoadConfigMaxCostUSDBudget`, `TestLoadConfigKnowledgeAutoContext`).
+
 Test speed and environment isolation:
 - `buildinfo.Resolve` caches git data per normalized `rootDir` (`Abs`+`Clean`, lowercase on Windows) for
   the process lifetime (`sync.Map`; env `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` and ldflags globals are

@@ -457,6 +457,62 @@ Default tool matrix:
   `hidden` in JSON), model/provider/base URL/reasoning effort (no keys), tools,
   can_delegate/delegate_to, max_steps; validation errors → clear message and non-zero exit.
 
+## Cost budget (`StopBudget`), prompt-cache prefix and knowledge auto-context
+
+### Per-turn cost budget
+- **Config**: `RoleConfig.MaxCostUSD` (`internal/roles/roles.go`), parsed from `fileAgent.MaxCostUSD`
+  (`json:"max_cost_usd,omitempty"`; strict JSON — a non-number is a JSON error) in `applyFileAgent`, which
+  rejects `< 0`/`NaN`/`Inf` with the localized `roles.error.maxCostUSD` and sets
+  `agentFieldMask.maxCostUSD`. The same `applyFileAgent` path is used by `Load` and `ValidateAgentsContent`
+  (so `self_config validate` and the TUI accept it); `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent`
+  rewrite only `model`/`thinking` and keep `max_cost_usd`. `config.Config.MaxCostUSD` comes from
+  `ARES_MAX_COST_USD` via `nonNegativeFloat` (empty/invalid/negative/NaN/Inf → 0). Precedence in
+  `AgentSystem.Run`: `RoleConfig.MaxCostUSD` > `Config.MaxCostUSD` (`0` = no limit; both default to `0`).
+- **Tracker** (`internal/agent/budget.go`): private `costTracker{mu sync.Mutex; limit, spent float64}` in
+  `context.Context` under the private key `costTrackerCtxKey{}`; `add(c)` ignores `c <= 0`, `overBudget()`
+  is `limit > 0 && spent >= limit`. `RunAgentOptions.MaxCostUSD` is the per-turn limit; right at the start
+  of `RunAgent` (before any closure) the tracker is taken from `ctx` (`costTrackerFromContext`); if absent
+  and `opts.MaxCostUSD > 0` a new one is created and stored in `ctx`. All descendants — `executeToolCall` →
+  `delegateTool.Execute` → `s.Run(ctx, ...)` → child `RunAgent` — receive that `ctx`, so a delegated subagent
+  **inherits the same tracker** and its limit (the root turn's `max_cost_usd`/`ARES_MAX_COST_USD`); its own
+  `opts.MaxCostUSD` is ignored while a tracker is inherited. Each new root `Run` starts from a fresh `ctx`
+  (Background from the caller) → a fresh tracker with `spent = 0`.
+- **Accounting**: on every successful LLM response the loop adds `response.Usage.CostUSD` to the tracker
+  (`if budget != nil && response.Usage != nil { budget.add(...) }`), independently of `opts.OnUsage` — the
+  same `CostUSD` that is recorded to `Storage.AddUsage` (so the tracker total matches `UsageStats` cost).
+- **Stop**: at the top of each `for` iteration in `RunAgent`, **before** `steps++` and `prepareRequest()`
+  (mid-turn auto-compaction), `if budget != nil && budget.overBudget()` emits one
+  `AgentEvent{Type: EventDone, Role: role, Steps: steps, StopReason: StopBudget}` and returns
+  `&RunAgentResult{Messages: added, StopReason: StopBudget, Steps: steps}, nil` (`StopBudget = "budget"`).
+  No extra LLM call and no `PrepareRequest` happen after the limit is reached; all tool results of the
+  previous step are already pushed (paired `tool_call` → `tool`), so the history stays valid; `Run` returns
+  `(&RunOutcome{..., StopReason: StopBudget}, nil)` — a soft stop, not an error.
+- **Events/exit codes**: `delegateTool` returns the localized `agent.subagentBudgetNote` (plus `outcome.Text`
+  when non-empty) when `outcome.StopReason == StopBudget`; `EventSubagentEnd` already carries
+  `outcome.StopReason`. `cli.go` (`printEvent`) prints `event.doneBudget`/`event.subagentEndBudget`,
+  `tui/format.go` (`eventText`) prints `tui.doneBudget`/`tui.subagentEndBudget`; `ares run` returns exit
+  code `2` for any non-`StopFinal` outcome.
+
+### System prompt order (prompt cache) and knowledge auto-context
+- `roles.PromptOptions.VolatileLines` (plus `RepoInfo`, `TaskInfo`) are rendered **last** in
+  `BuildSystemPrompt`, after the stable `base` (prompt + `contextLines` without `RepoInfo`/`TaskInfo`, with
+  stable `ExtraLines`: workspace/skills lines) and after `ExtraPrompts` (integration prompts + `AGENTS.md`
+  context blocks). The volatile tail is `\n\n` + `Current turn context (may change between turns):` /
+  `Контекст текущего хода (может меняться между ходами):` + `\n` + lines (`- <RepoInfo>`, `TaskInfo` lines,
+  `VolatileLines` verbatim); with no volatile lines the result is exactly the stable part.
+  `AgentSystem.Run` passes `VolatileLines: []string{s.evolutionPromptLine()}` and keeps `RepoInfo`/
+  `TaskInfo` as before — so a new commit/branch, task or evolution status only changes the prompt tail,
+  keeping a long common prefix for prefix-based provider prompt caches inside and across turns.
+- After `BuildSystemPrompt`, `Run` (root, non-ephemeral, `depth == 0`, `Config.KnowledgeAutoContext`,
+  non-empty `KnowledgeDir` and `input`) calls `knowledge.New(dir).SearchRelevant(input, 3)` (best-effort;
+  errors ignored) and appends `buildKnowledgeContextBlock(notes, lang, 1500)` to the end of `systemPrompt`:
+  `<knowledge-context>\n<header>\n\n### <title>\n<snippet>...\n</knowledge-context>`. The block is fixed for
+  the turn and never written to `Storage`; it is included in the system prompt token estimate.
+  `SearchRelevant` is local BM25-lite (`k1=1.5`, `b=0.75`, `idf=ln(1+(N-df+0.5)/(df+0.5))`) with RU/EN stop
+  words, `matched >= 2` or a single long (`>= 6` runes) term confirmed by title/`tf >= 2`, scan cap 300
+  notes/4 MiB, ≤3 notes, ≤1500 runes, `security.Redact` and tag stripping. Details: [sessions.md](sessions.md),
+  "Knowledge auto-context".
+
 ## Workspace, usage, web_fetch
 - `--workspace <dir>` (default cwd; `ARES_WORKSPACE`; must exist; normalized to absolute) = task workspace,
   separate from the ARES repository. `workspace_list/read` (orchestrator, reviewer, workers) and
@@ -594,7 +650,9 @@ default 20000; all three positive ints via `positiveInt`, invalid → default),
 `ARES_WORKER_MODEL` / `ARES_REVIEWER_MODEL` / `ARES_VERY_SMART_MODEL`,
 `ARES_<ORCHESTRATOR_SMART|ORCHESTRATOR|BUILD|PLAN|WORKER|REVIEWER|VERY_SMART|EXPLORE>_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_REASONING_EFFORT` / `_LLM_TIMEOUT`
 (fallback to globals; custom agents use `ARES_<UPPER_NAME>_*`), `ARES_AGENTS_FILE`, `ARES_DATA_DIR` (`<settings dir>/data`),
-`ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited; default 0), `ARES_PORT` (5887),
+`ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited; default 0),
+`ARES_MAX_COST_USD` (per-turn cost budget in USD incl. subagents, 0 = off by default, `nonNegativeFloat`),
+`ARES_KNOWLEDGE_AUTO_CONTEXT` (`0`/`false`/`off`/`no` — off, default on; `ParseBoolDefaultOn`), `ARES_PORT` (5887),
 `ARES_HOST` (127.0.0.1), `ARES_ROLES_FILE`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`,
 `OPENCODE_API_KEY` (OpenCode Go key: the lowest-priority runtime fallback for the `opencode-go` preset
 via its `keyEnv` — used by `app.providerKeyResolver` only after an explicit `AI_API_KEY`/`ARES_API_KEY`

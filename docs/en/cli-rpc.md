@@ -44,7 +44,10 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [Web UI](web
 - **JSON event stream and RPC**: `ares run --mode text|json` (`text` is the default; `json` writes turn
   events to stdout as strict JSONL: a `session` line, events and, on failure, one terminal
   `{"type":"error","role":...,"message":...}` record — including for early errors before/without any event;
-  diagnostics and the wizard go to stderr). `ares rpc [--workspace <dir>] [--project <name>]...
+  diagnostics and the wizard go to stderr). The terminal `done` event carries `stop_reason`:
+  `"final"` (normal answer), `"max_steps"` (step limit) or `"budget"` (cost budget reached; text mode prints
+  `event.doneBudget` / TUI `tui.doneBudget`); `subagent_end` carries the same `stop_reason` values for a
+  subagent (`event.subagentEndBudget` / `tui.subagentEndBudget`). `ares rpc [--workspace <dir>] [--project <name>]...
   [--session <id>] [--model <m>] [--provider openai|anthropic]` is an RPC mode with JSONL commands
   `prompt`, `abort`, `get_state`, `new_session`, `set_model`, `set_thinking_level`, `compact`, `get_messages`,
   `clone`, `fork`, `shutdown` (see the "RPC mode (`ares rpc`)" section below; events are JSONL too; `abort`
@@ -239,7 +242,8 @@ banner shows the run role's provider/model):
   plain `assistant` message (redacted, no `tool_calls` and no thinking `RawContent`; skipped with
   `--no-session`), the loop unwinds through `defer`, and `ares run` exits with code `1` and the cancel error
   (in `--mode json` a JSON error event/line is emitted as usual). Exit codes: `0` — final answer
-  (`StopFinal`), `1` — error/cancel, `2` — other stop reason (e.g. step limit).
+  (`StopFinal`), `1` — error/cancel, `2` — other stop reason: step limit (`stop_reason: "max_steps"`) or
+  cost budget reached (`stop_reason: "budget"`, see [config.md](config.md), "Per-turn cost budget").
 - **Usage summary in text mode**: after a session run (not `--no-session`) `ares run` prints the
   `cli.summary` line and, when non-zero, appends ` · cache: read=R write=W`, ` · tools: N · X s` and
   ` · cost: $0.0000` (same aggregates as `usage_stats`, subagent sessions included). The `usage_stats` tool
@@ -376,7 +380,8 @@ on negative slices), `code_clamp_percent` (`ClampPercent` has swapped bounds). R
 returns `now.Before(expiresAt)` instead of `After`).
 
 Every run gets its own fresh temp folder (`<evalRoot>/run-NNN`) with a copy of the fixture files (`go.mod`
-(`module scen`) + `fix.go` for code, `fix.go` only for review); the model works under the chosen role with
+(`module scen`) + `fix.go` for code, `fix.go` only for review); the scenario folder contains no git
+repository, so any remaining git tools finish locally without network; the model works under the chosen role with
 its system prompt and tools. Code scenarios are scored **only by a real `go test -count=1 ./...`**: the
 hidden `zz_verify_test.go` is written by the harness **strictly after** the model's turn ends (the model
 never sees it and cannot overwrite it before verification), and `go test` runs offline (`GOPROXY=off`,

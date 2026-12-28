@@ -152,6 +152,26 @@ func TestFormatEventRussian(t *testing.T) {
 	}
 }
 
+// TestEventTextBudgetDone: EventDone/EventSubagentEnd с StopReason=budget дают локализованную
+// строку лимита бюджета (не обычный финал и не сырой ключ).
+func TestEventTextBudgetDone(t *testing.T) {
+	doneEn := FormatEvent(agent.AgentEvent{Type: agent.EventDone, Role: agent.RoleWorker, Steps: 3, StopReason: agent.StopBudget}, "en", false)
+	if !strings.Contains(doneEn, "cost budget limit") || !strings.Contains(doneEn, "3") {
+		t.Errorf("done(budget, en) = %q", doneEn)
+	}
+	if strings.Contains(doneEn, "tui.doneBudget") || strings.Contains(doneEn, "final answer") {
+		t.Errorf("done(budget, en) содержит сырой ключ или финал: %q", doneEn)
+	}
+	doneRu := FormatEvent(agent.AgentEvent{Type: agent.EventDone, Role: agent.RoleWorker, Steps: 3, StopReason: agent.StopBudget}, "ru", false)
+	if !strings.Contains(doneRu, "лимит бюджета") || !strings.Contains(doneRu, "3") || strings.Contains(doneRu, "tui.doneBudget") {
+		t.Errorf("done(budget, ru) = %q", doneRu)
+	}
+	subEn := FormatEvent(agent.AgentEvent{Type: agent.EventSubagentEnd, Role: agent.RoleOrchestrator, Agent: agent.RoleWorker, OK: true, StopReason: agent.StopBudget, SessionID: "s2"}, "en", false)
+	if !strings.Contains(subEn, "cost budget limit") || !strings.Contains(subEn, "s2") || strings.Contains(subEn, "tui.subagentEndBudget") {
+		t.Errorf("subagent_end(budget, en) = %q", subEn)
+	}
+}
+
 func setupTUIEnv(t *testing.T, lang string) (root, dataDir, ws string, env map[string]string) {
 	t.Helper()
 	root = t.TempDir()

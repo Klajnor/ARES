@@ -20,6 +20,7 @@ import (
 	"ares/internal/evolve"
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
+	"ares/internal/knowledge"
 	"ares/internal/llm"
 	"ares/internal/permissions"
 	"ares/internal/providers"
@@ -923,6 +924,13 @@ func (s *AgentSystem) delegateTool(parentSessionID string, depth int, caller Rol
 				}
 				return note, nil
 			}
+			if outcome.StopReason == StopBudget {
+				note := i18n.T(i18n.Normalize(s.Config.Lang), "agent.subagentBudgetNote", string(childRole))
+				if outcome.Text != "" {
+					return note + "\n" + outcome.Text, nil
+				}
+				return note, nil
+			}
 			if outcome.Text == "" {
 				return fmt.Sprintf("(субагент %s не вернул текстовый ответ)", childRole), nil
 			}
@@ -1249,7 +1257,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	// Токены JSON-схем инструментов, реально отправляемых модели (учитываются в авто-компакции).
 	toolsTokens := estimateToolDefsTokens(registry.Definitions())
 
-	extraLines := []string{s.evolutionPromptLine()}
+	extraLines := []string{}
 	if line := extraWorkspacesPromptLine(workspaces, s.Config.Lang); line != "" {
 		extraLines = append(extraLines, line)
 	}
@@ -1259,15 +1267,26 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	extraPrompts := append([]string(nil), s.extraPrompts...)
 	extraPrompts = append(extraPrompts, contextFilePromptBlocks(workspaces, s.Config.Lang)...)
 	systemPrompt := roles.BuildSystemPrompt(s.Roles, string(role), roles.PromptOptions{
-		RootDir:      ctxSnap.RootDir,
-		WorkspaceDir: effectiveWorkspace,
-		KnowledgeDir: ctxSnap.KnowledgeDir,
-		RepoInfo:     s.repoPromptLine(ctx),
-		TaskInfo:     s.taskPromptInfo(session.ID),
-		ExtraLines:   extraLines,
-		Lang:         s.Config.Lang,
-		ExtraPrompts: extraPrompts,
+		RootDir:       ctxSnap.RootDir,
+		WorkspaceDir:  effectiveWorkspace,
+		KnowledgeDir:  ctxSnap.KnowledgeDir,
+		RepoInfo:      s.repoPromptLine(ctx),
+		TaskInfo:      s.taskPromptInfo(session.ID),
+		ExtraLines:    extraLines,
+		VolatileLines: []string{s.evolutionPromptLine()},
+		Lang:          s.Config.Lang,
+		ExtraPrompts:  extraPrompts,
 	})
+	// Авто-память knowledge: только корневой не-ephemeral ход (субагенты и --no-session — без
+	// блока); best-effort — ошибки чтения базы знаний не валят ход. Блок идёт последним в
+	// системном промпте, в историю сообщений Storage не пишется.
+	if s.Config.KnowledgeAutoContext && depth == 0 && !opts.Ephemeral && strings.TrimSpace(ctxSnap.KnowledgeDir) != "" && strings.TrimSpace(input) != "" {
+		if notes, kerr := knowledge.New(ctxSnap.KnowledgeDir).SearchRelevant(input, knowledgeContextMaxNotes); kerr == nil && len(notes) > 0 {
+			if kb := buildKnowledgeContextBlock(notes, s.Config.Lang, knowledgeContextMaxRunes); kb != "" {
+				systemPrompt = strings.TrimRight(systemPrompt, "\n") + "\n\n" + kb
+			}
+		}
+	}
 
 	runCfg, overridden := s.applySessionSettings(role, *roleCfg, session.ID)
 	llmClient := s.llmFor(role)
@@ -1387,6 +1406,12 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		}
 		return baseMsgs, nil
 	}
+	// Лимит стоимости корневого хода: max_cost_usd роли > глобальный ARES_MAX_COST_USD (0 — без лимита).
+	// Вложенный субагент получает уже созданный трекер родителя из ctx — его лимит не переопределяется.
+	maxCostUSD := roleCfg.MaxCostUSD
+	if maxCostUSD <= 0 {
+		maxCostUSD = s.Config.MaxCostUSD
+	}
 	result, err := RunAgent(ctx, RunAgentOptions{
 		Role:             role,
 		Lang:             s.Config.Lang,
@@ -1396,6 +1421,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		Ctx:              runCtx,
 		SystemPrompt:     systemPrompt,
 		MaxSteps:         roleCfg.MaxSteps,
+		MaxCostUSD:       maxCostUSD,
 		History:          history,
 		Images:           opts.Images,
 		SessionID:        session.ID,

@@ -2,6 +2,7 @@
 package config
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -124,8 +125,13 @@ type Config struct {
 	DataDir           string
 	KnowledgeDir      string
 	MaxSteps          int
-	Port              int
-	Host              string
+	// MaxCostUSD — глобальный лимит стоимости хода в USD (ARES_MAX_COST_USD; 0 = без лимита).
+	MaxCostUSD float64
+	// KnowledgeAutoContext — авто-подбор релевантных заметок знаний в системный промпт
+	// корневого хода (ARES_KNOWLEDGE_AUTO_CONTEXT, default on; 0/false/off/no — выкл).
+	KnowledgeAutoContext bool
+	Port                 int
+	Host                 string
 	// ContextWindow — окно контекста модели в токенах (ARES_CONTEXT_WINDOW, default 128000).
 	ContextWindow int
 	// ContextWindowExplicit — true, если ARES_CONTEXT_WINDOW задан валидным положительным
@@ -218,6 +224,19 @@ func nonNegativeInt(value string, fallback int) int {
 	}
 	n, err := strconv.Atoi(value)
 	if err != nil || n < 0 {
+		return fallback
+	}
+	return n
+}
+
+// nonNegativeFloat разбирает неотрицательное число; пусто/некорректно/NaN/Inf/< 0 → fallback.
+func nonNegativeFloat(value string, fallback float64) float64 {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	n, err := strconv.ParseFloat(value, 64)
+	if err != nil || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
 		return fallback
 	}
 	return n
@@ -333,6 +352,8 @@ func LoadConfig(env map[string]string, baseDir string) Config {
 		DataDir:               dataDir,
 		KnowledgeDir:          knowledgeDir,
 		MaxSteps:              nonNegativeInt(env["ARES_MAX_STEPS"], 0), // 0 = без ограничения шагов
+		MaxCostUSD:            nonNegativeFloat(env["ARES_MAX_COST_USD"], 0),
+		KnowledgeAutoContext:  ParseBoolDefaultOn(env["ARES_KNOWLEDGE_AUTO_CONTEXT"]),
 		Port:                  positiveInt(env["ARES_PORT"], 5887),
 		Host:                  host,
 		ContextWindow:         contextWindow,

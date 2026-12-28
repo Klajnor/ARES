@@ -133,8 +133,11 @@ func eventText(event agent.AgentEvent, lang string, st eventStyler) string {
 		return tr("tui.subagentStart", tag, st.agent(event.Agent), event.Description, event.SessionID) + "\n"
 	case agent.EventSubagentEnd:
 		if event.OK {
-			if event.StopReason == agent.StopMaxSteps {
+			switch event.StopReason {
+			case agent.StopMaxSteps:
 				return tr("tui.subagentEndLimit", tag, event.Agent, event.SessionID) + "\n"
+			case agent.StopBudget:
+				return tr("tui.subagentEndBudget", tag, event.Agent, event.SessionID) + "\n"
 			}
 			return tr("tui.subagentEndDone", tag, event.Agent, event.SessionID) + "\n"
 		}
@@ -144,8 +147,11 @@ func eventText(event agent.AgentEvent, lang string, st eventStyler) string {
 		}
 		return tr("tui.subagentEndError", tag, event.Agent, st.errText(msg), event.SessionID) + "\n"
 	case agent.EventDone:
-		if event.StopReason == agent.StopMaxSteps {
+		switch event.StopReason {
+		case agent.StopMaxSteps:
 			return tr("tui.doneLimit", tag, event.Steps) + "\n"
+		case agent.StopBudget:
+			return tr("tui.doneBudget", tag, event.Steps) + "\n"
 		}
 		return tr("tui.doneFinal", tag, event.Steps) + "\n"
 	case agent.EventRetry:
