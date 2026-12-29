@@ -2622,7 +2622,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   total bytes); Unix sets `Setpgid: true`, `kill_other.go` kills the `-pid` group plus `p.Kill()` with a
   `ProcessAlive` fallback (safe for `KillPID` processes without their own group); Windows keeps
   `taskkill /T /F`; tests `buffer_test.go` (`TestBoundedStreamBufferDirect`, `TestRunProcessBoundedOutput`
-  via helper subprocess, `TestRunProcessTimeoutKillsUnixProcessGroup`).
+  via helper subprocess, `TestRunProcessTimeoutKillsUnixProcessGroup`). On ctx cancel or timeout the
+  process tree is killed (via injectable `killProcessTreeFn`) and the returned error wraps the context
+  error (`context.Canceled` for cancellation; timeouts wrap both `ErrTimeout` and
+  `context.DeadlineExceeded`, `TimedOut=true`), never `*ExitError`; waiting for `cmd.Wait` after the
+  kill is bounded by `killWaitTimeout` (5 s) — on expiry the error carries a detail (pid/duration)
+  instead of hanging (the `cmd.Wait` goroutine finishes in the background); normal exit codes still
+  come as `*ExitError`; tests in `process_test.go` (`TestRunProcessTimeoutWrapsErrTimeoutAndDeadline`,
+  `TestRunProcessCancelReturnsCtxErrorWhenKillFails`, `TestRunProcessCancelKillErrorDetailKeepsContextErr`,
+  `TestRunProcessEnvCanceledDuringRunKillsProcess`).
 - `internal/buildinfo/` — build provenance (Repository/Upstream/Version/Commit via ldflags `-X`;
   fallback: `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO` → buildinfo → git remotes; version → `git describe --tags --always` (release tags `v0.0.0.N`) → `dev`;
   commit → `git rev-parse --short HEAD`). `PromptLine(lang)` masks URL userinfo; `Info` fields stay raw for push.

@@ -5,6 +5,81 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — `selfupdate.RunProcess`: ошибка контекста при отмене/таймауте и ограниченное ожидание после kill
+## 2026-12-30 — `selfupdate.RunProcess`: context error on cancel/timeout and bounded wait after kill
+
+### Русский
+- **Дефект (medium, зависание и неверная ошибка)**: `internal/selfupdate/process.go` — при отмене ctx
+  (`context.Canceled`) функция убивала процесс, затем `waitErr = <-done` получал `*exec.ExitError` от
+  убитого процесса и возвращала `&ExitError{Code: -1}` вместо ошибки контекста: `errors.Is(err,
+  context.Canceled)` не срабатывал (например, TUI-отмена в `internal/interfaces/tui/shell.go`), а
+  `self_push`/`go_sdk`/`self_checks` видели ложную «команда завершилась с кодом -1». Проверка
+  `runCtx.Err()` была фактически мертва (выполнялась только при `waitErr == nil`). Кроме того, после
+  kill `waitErr = <-done` ждал неограниченно: если процесс не умирал после `killProcessTree`, вызов
+  `RunProcess`/`RunProcessEnv` висел вечно (ход агента не отменялся даже по Esc); `cmd.WaitDelay = 5s`
+  ограничивает только закрытие пайпов, а не сам выход процесса.
+- **Фикс**: `killProcessTree` вызывается через инъектируемую переменную `killProcessTreeFn` (в
+  продакшене — `killProcessTree`), ожидание `<-done` после kill ограничено `killWaitTimeout` (5 с,
+  `time.NewTimer` + `Stop`). При отмене ctx возвращается ошибка, оборачивающая `context.Canceled`; при
+  таймауте — `fmt.Errorf("%w: %w", ErrTimeout, runCtx.Err())` (одновременно `errors.Is(err,
+  ErrTimeout)` и `errors.Is(err, context.DeadlineExceeded)`, `res.TimedOut = true`). Ошибка kill
+  («ошибка остановки процесса: ...») и истёкшее ожидание («процесс (pid N) не завершился за ... после
+  kill») добавляются как детали, НЕ теряя причину (`%w`). В ветке отмены/таймаута `*ExitError` не
+  возвращается даже при `*exec.ExitError` от убитого процесса; `res.ExitCode` по-прежнему заполняется
+  из `*exec.ExitError` для диагностики. При истечении `killWaitTimeout` горутина `cmd.Wait` продолжает
+  ждать в фоне и завершается, когда процесс выйдет (`done` буферизован на 1 — блокировки/паники нет).
+  Обычный путь (`<-done` без отмены) не изменился: ненулевой код → `*ExitError`, гонка «процесс
+  завершился, а ctx отменён» по-прежнему возвращает `res, runCtx.Err()`.
+- **Тесты**: `internal/selfupdate/process_test.go` — расширен
+  `TestRunProcessEnvCanceledDuringRunKillsProcess` (`errors.Is(err, context.Canceled)`, не `*ExitError`),
+  новые `TestRunProcessTimeoutWrapsErrTimeoutAndDeadline`,
+  `TestRunProcessCancelReturnsCtxErrorWhenKillFails` (kill не убивает процесс, `killWaitTimeout = 200ms`:
+  возврат быстрый, есть деталь «не завершился», helper-подпроцесс `TestRunProcessSleepHelper`),
+  `TestRunProcessCancelKillErrorDetailKeepsContextErr` (ошибка kill в деталях, `context.Canceled`
+  сохранён); `TestRunProcessTimeoutAndKillTree`, `TestRunProcessTimeoutKillsUnixProcessGroup`,
+  `TestRunProcessExitCodeAndOutput`, `TestRunProcessBoundedOutput`,
+  `TestRunProcessEnvCanceledBeforeStartDoesNotSpawn` проходят без изменений.
+- **Документация**: `docs/en/architecture.md` (`internal/selfupdate/`), `docs/en/testing.md`.
+- **Файлы**: `internal/selfupdate/process.go`, `internal/selfupdate/process_test.go`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `changelog.md`.
+
+### English
+- **Defect (medium, hang and wrong error)**: `internal/selfupdate/process.go` — on ctx cancellation
+  (`context.Canceled`) the function killed the process, then `waitErr = <-done` received
+  `*exec.ExitError` from the killed process and returned `&ExitError{Code: -1}` instead of the context
+  error: `errors.Is(err, context.Canceled)` did not match (e.g. TUI cancel in
+  `internal/interfaces/tui/shell.go`), and `self_push`/`go_sdk`/`self_checks` saw a bogus "command
+  exited with code -1". The `runCtx.Err()` check was effectively dead (only reached when `waitErr ==
+  nil`). Also, after the kill `waitErr = <-done` waited unboundedly: if the process did not die after
+  `killProcessTree`, `RunProcess`/`RunProcessEnv` hung forever (the agent turn could not be cancelled
+  even with Esc); `cmd.WaitDelay = 5s` only bounds pipe closing, not process exit.
+- **Fix**: `killProcessTree` is invoked via the injectable `killProcessTreeFn` variable (production —
+  `killProcessTree`), and the post-kill `<-done` wait is bounded by `killWaitTimeout` (5 s,
+  `time.NewTimer` + `Stop`). On ctx cancel the returned error wraps `context.Canceled`; on timeout —
+  `fmt.Errorf("%w: %w", ErrTimeout, runCtx.Err())` (both `errors.Is(err, ErrTimeout)` and
+  `errors.Is(err, context.DeadlineExceeded)`, `res.TimedOut = true`). Kill errors ("ошибка остановки
+  процесса: ...") and an expired wait ("процесс (pid N) не завершился за ... после kill") are appended
+  as details without losing the cause (`%w`). The cancel/timeout branch never returns `*ExitError` even
+  when `waitErr` is `*exec.ExitError` from the killed process; `res.ExitCode` is still populated from
+  `*exec.ExitError` for diagnostics. When `killWaitTimeout` expires, the `cmd.Wait` goroutine keeps
+  waiting in the background and finishes when the process exits (`done` is buffered with capacity 1 —
+  no blocking or panic). The normal path (`<-done` without cancellation) is unchanged: non-zero exit →
+  `*ExitError`, the "process finished while ctx was cancelled" race still returns `res, runCtx.Err()`.
+- **Tests**: `internal/selfupdate/process_test.go` — extended
+  `TestRunProcessEnvCanceledDuringRunKillsProcess` (`errors.Is(err, context.Canceled)`, not
+  `*ExitError`), new `TestRunProcessTimeoutWrapsErrTimeoutAndDeadline`,
+  `TestRunProcessCancelReturnsCtxErrorWhenKillFails` (kill does not stop the process,
+  `killWaitTimeout = 200ms`: fast return, "не завершился" detail, helper subprocess
+  `TestRunProcessSleepHelper`), `TestRunProcessCancelKillErrorDetailKeepsContextErr` (kill error in
+  details, `context.Canceled` preserved); `TestRunProcessTimeoutAndKillTree`,
+  `TestRunProcessTimeoutKillsUnixProcessGroup`, `TestRunProcessExitCodeAndOutput`,
+  `TestRunProcessBoundedOutput`, `TestRunProcessEnvCanceledBeforeStartDoesNotSpawn` pass unchanged.
+- **Docs**: `docs/en/architecture.md` (`internal/selfupdate/`), `docs/en/testing.md`.
+- **Files**: `internal/selfupdate/process.go`, `internal/selfupdate/process_test.go`,
+  `docs/en/architecture.md`, `docs/en/testing.md`, `changelog.md`.
+
+---
+
 ## 2026-12-30 — `knowledge.Store`: общий per-dir мьютекс и межпроцессный OS-лок записи (TOCTOU id и потеря `Created`)
 ## 2026-12-30 — `knowledge.Store`: shared per-dir mutex and cross-process OS write lock (auto-id TOCTOU and `Created` loss)
 
