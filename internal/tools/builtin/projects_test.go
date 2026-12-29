@@ -11,6 +11,7 @@ import (
 )
 
 func TestProjectsAndTaskTools(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // язык вывода/ошибок берётся из окружения процесса
 	dataDir := filepath.Join(t.TempDir(), "data")
 	store := storage.New(dataDir)
 	projPath := t.TempDir()
@@ -151,6 +152,7 @@ func TestProjectsAndTaskTools(t *testing.T) {
 }
 
 func TestArchivedProjectsMarkersAndTaskLinks(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // язык вывода/ошибок берётся из окружения процесса
 	dataDir := filepath.Join(t.TempDir(), "data")
 	store := storage.New(dataDir)
 	corePath, docsPath := t.TempDir(), t.TempDir()

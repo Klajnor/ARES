@@ -216,6 +216,12 @@ func TestProviderKeyStatusesBatchMatchesSingle(t *testing.T) {
 // TestRuntimeHiddenModelsPersistAcrossRestart: UI-скрытие моделей хранится в settings
 // ("ui_hidden_models"), не в env, и переживает пересоздание Runtime.
 func TestRuntimeHiddenModelsPersistAcrossRestart(t *testing.T) {
+	// Унаследованная из окружения переменная не должна влиять на проверку: t.Setenv запоминает
+	// исходное значение для восстановления, Unsetenv убирает её на время теста.
+	t.Setenv("ui_hidden_models", "")
+	if err := os.Unsetenv("ui_hidden_models"); err != nil {
+		t.Fatal(err)
+	}
 	clearProviderKeyEnv(t)
 	settingsDir := t.TempDir()
 	modelsJSON := `{"providers": {"acme": {"api": "openai", "baseUrl": "https://acme.example/v1",
