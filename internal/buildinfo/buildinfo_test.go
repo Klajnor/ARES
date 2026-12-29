@@ -272,8 +272,6 @@ func TestResolveCacheHit(t *testing.T) {
 	}
 }
 
-// TestHasGitDir: .git (каталог/файл worktree), bare-репозиторий (HEAD + objects)
-// и обычный каталог без репозитория (в т.ч. подкаталог).
 // TestResolveCanceledContextDoesNotPoisonCache: Resolve с отменённым ctx не кэширует
 // пустой результат git-вызовов — последующий живой Resolve должен прочитать репозиторий.
 func TestResolveCanceledContextDoesNotPoisonCache(t *testing.T) {
@@ -299,6 +297,8 @@ func TestResolveCanceledContextDoesNotPoisonCache(t *testing.T) {
 	}
 }
 
+// TestHasGitDir: .git (каталог/файл worktree), bare-репозиторий (HEAD + objects)
+// и обычный каталог без репозитория (в т.ч. подкаталог).
 func TestHasGitDir(t *testing.T) {
 	plain := t.TempDir()
 	if hasGitDir(plain) {
