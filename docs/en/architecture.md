@@ -1248,7 +1248,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   JSON (`web.error.badJSON`), 400 empty/whitespace title (`web.error.titleRequired`, EN/RU), 404 unknown
   session (`web.error.sessionNotFound`), trims + `security.Redact` + `maxTitleLen` 200 runes (trims after
   cutting), `Storage.RenameSession` updates only title/`updated_at` (messages/entries preserved), response
-  `{session}`; `DELETE /api/sessions/:id` cascades subagent sessions; any other method on
+  `{session}`; `DELETE /api/sessions/:id` cascades subagent sessions and is coordinated with an active
+  turn: `tryAcquireTurn(id)` under `s.mu` takes/creates the `turnLocks[id]` entry, increments `refs`,
+  releases `s.mu` and does a non-blocking `turn.mu.TryLock()` (on failure `refs` is rolled back under
+  `s.mu` and the entry is deleted when `refs == 0` → 409 `web.error.turnActive`, `defer releaseTurn`);
+  then `GetSession` (error → 500, `nil` → 404 `web.error.sessionNotFound` without creating any lock
+  file), then `Storage.AcquireSessionTurnLock(id)` (cross-process OS turn-lock; `errors.Is(err,
+  storage.ErrSessionBusy)` → 409 `web.error.turnActive`, other error → 500; success → `defer
+  releaseLock()`), then `DeleteSession` (error → 500, `!deleted` → 404, else 200
+  `{ok:true,deleted:true}`); both locks are held until deletion finishes, so check and delete are atomic
+  against a new turn; lock order is web turn → storage OS turn-lock → `s.mu` → `storage.lock` (same as
+  `handleMessages`, no cycle); any other method on
   `/api/sessions/:id` → 405 with `Allow: GET, PATCH, DELETE`; `GET /api/sessions/:id` (`getSession`) passes
   its messages through `messagesForAPI` — a copy with `Images[].Data` cleared (only `media_type` kept; `data`
   is omitted in JSON via `omitempty`), so large base64 payloads are not returned by the API while storage
@@ -1264,7 +1274,26 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestMessagesImageBodyTooLarge`, `TestGetSessionHidesImageData`,
   `TestMessagesLargeImagesRoundTripThroughGetSession`, `TestRequestBodyTooLarge` (1 MiB stays for other
   routes), static composer
-  markers in `TestStaticHealthAndTraversal`),
+  markers in `TestStaticHealthAndTraversal`). SSE events are written asynchronously by `sseStream`
+  (`internal/interfaces/web/sse.go`): `handleMessages` creates `runCtx, cancelRun :=
+  context.WithCancel(r.Context())`, `stream := newSSEStream(r.Context(), w, flusher, cancelRun)` and
+  `defer stream.CloseAndWait(0)` (registered after `defer releaseTurn`/`defer endTurn`, so it runs
+  before them); `emit` only marshals JSON and calls non-blocking `stream.Enqueue(data)` (bounded queue
+  `sseMaxQueuedEvents = 256`; under `s.mu` — checks `closed`/`done`/`ctx.Done`, then a `select` send
+  with `default` → `breakStream`, never blocks the agent callback held under `eventMu`); the writer
+  goroutine is the only one writing `data: <json>\n\n` and sets a per-write deadline `sseWriteTimeout`
+  (10 s, package variable) via `http.NewResponseController(w).SetWriteDeadline` before each write
+  (unsupported writers ignore the error; Go 1.27 net/http also resets the write deadline after the
+  handler returns and the writer resets it best-effort on exit); a write error or queue overflow closes
+  `done` and calls `cancelRun` (`breakStream`, idempotent via `sync.Once`), canceling the turn's
+  LLM/tool calls; `system.Run` uses `runCtx` (client disconnect from `r.Context()` still cancels the
+  writer via `s.ctx.Done()` and the turn); `CloseAndWait` closes the queue under `s.mu` (so `Enqueue`
+  never sends to a closed channel), waits for `writerDone` up to `sseWriteTimeout+2s` and calls
+  `breakStream` on timeout without hanging; tests: `TestDeleteSessionConflictDuringActiveTurn`,
+  `TestDeleteSessionConflictWhenTurnLockHeldByOtherProcess`, `TestDeleteSessionWithoutTurnStillWorks`,
+  `TestSSESlowClientDoesNotBlockTurn`, `TestSSEWriteDeadlineCancelsTurn`,
+  `TestSSEQueueOverflowBreaksStreamWithoutBlocking` (`web_turn_sse_test.go`),
+  `TestSSETurnStreamsAssistantDeltas`, `TestSSETurnStreamsSeparateStepsAroundTool`),
   `/api/knowledge[/:id]`, `/api/projects`, `/api/task?session_id=`; `/api/settings` (`GET`/`POST`; other
   methods → 405 `Allow: GET, POST`): concurrency scheme — `Server.settingsMu` (mutex) serializes web writes
   and protects `activeTurns`; mutable `Runtime` settings fields are copied through `rt.SnapshotSettings()`
@@ -2400,7 +2429,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `snapshots.Store.mu`); `DeleteSession`/`ListSessions`
   ignore sidecars as sessions. The sidecar is informational for the UI: the cross-process turn gate is
   `Store.AcquireSessionTurnLock(id)` (`<dataDir>/locks/turns/<id>.lock`, see above), taken by `Run`
-  before `startSessionActivity` and released last; a second process gets `storage.sessionBusy` and writes
+  before `startSessionActivity` and released last; a second process gets `storage.ErrSessionBusy` (a
+  sentinel `errors.New("storage: session busy")` wrapped together with the localized `storage.sessionBusy`
+  text via `fmt.Errorf("%w: %s", ...)`, so both `errors.Is(err, storage.ErrSessionBusy)` and the localized
+  substring in `err.Error()` work) and writes
   neither the sidecar nor `leaf_id`. Producer: `AgentSystem.Run` (`internal/agent/activity.go`) for non-ephemeral
   sessions with a non-empty id sets `running` and starts a heartbeat goroutine (`activityHeartbeatInterval`,
   2 s; injectable in tests) calling `HeartbeatSessionActivity`, stopped and waited on in a defer that removes

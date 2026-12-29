@@ -377,6 +377,8 @@ func TestAcquireSessionTurnLockSameProcess(t *testing.T) {
 	}
 	if _, err := s2.AcquireSessionTurnLock("sess_turn_1"); err == nil {
 		t.Fatal("second acquire on same session should fail")
+	} else if !errors.Is(err, ErrSessionBusy) {
+		t.Fatalf("busy error must wrap ErrSessionBusy: %v", err)
 	} else if !strings.Contains(err.Error(), "another ARES process") && !strings.Contains(err.Error(), "другом процессе") {
 		t.Fatalf("busy error = %v", err)
 	}
@@ -406,6 +408,8 @@ func TestCrossProcTurnLockBusyAndKilledProcessReleases(t *testing.T) {
 	start := time.Now()
 	if _, err := st.AcquireSessionTurnLock(sessionID); err == nil {
 		t.Fatal("acquire while helper holds turn lock should fail")
+	} else if !errors.Is(err, ErrSessionBusy) {
+		t.Fatalf("busy error must wrap ErrSessionBusy: %v", err)
 	} else if !strings.Contains(err.Error(), "another ARES process") && !strings.Contains(err.Error(), "другом процессе") {
 		t.Fatalf("busy error = %v", err)
 	}

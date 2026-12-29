@@ -464,7 +464,11 @@ TUI `FormatEvent` en/ru; web title redaction/limit, rename PATCH and `q` search 
 `TestSessionsSearchQuery`), settings API tests (`TestSettingsGetAPI`, `TestSettingsPresetID`,
 `TestSettingsPostAPI`, `TestSettingsBusyWhileTurnRuns`, `TestSettingsGetConcurrentWithPost`), `Allow` on 405 (incl. `GET, PATCH,
 DELETE` for `/api/sessions/:id` and `GET, POST` for `/api/settings`), 413, security
-headers, default host, serialized parallel turns, canceled requests; app error localization from
+headers, default host, serialized parallel turns, canceled requests, delete-vs-active-turn guards
+(`TestDeleteSessionConflictDuringActiveTurn`, `TestDeleteSessionConflictWhenTurnLockHeldByOtherProcess`,
+`TestDeleteSessionWithoutTurnStillWorks`), async SSE writer
+(`TestSSESlowClientDoesNotBlockTurn`, `TestSSEWriteDeadlineCancelsTurn`,
+`TestSSEQueueOverflowBreaksStreamWithoutBlocking`); app error localization from
 `Env["ARES_LANG"]`; task status
 tool (subagent/root task, validation, reviewer rejection, persistence, agent loop), configurable LLM timeout
 resolved per role and applied by the client; prompt rules for headless UI checks, usage snapshot timing and

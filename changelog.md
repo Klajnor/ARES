@@ -5,6 +5,90 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — web: удаление сессии во время хода и неблокирующая SSE-запись
+## 2026-12-30 — web: session deletion during an active turn and non-blocking SSE writes
+
+### Русский
+- **Дефект 1 (medium, потеря данных при удалении во время хода)**: `deleteSession`
+  (`internal/interfaces/web/web.go`) вызывал `Storage.DeleteSession(id)` без согласования с ходом
+  сессии: `DELETE /api/sessions/:id` во время идущего `POST /api/sessions/:id/messages` удалял файлы
+  сессии на ходу (`AddMessage` падал «сессия не найдена», ответ/частичные сообщения терялись), а
+  межпроцессный turn-lock хранилища не проверялся вовсе.
+- **Дефект 2 (medium, зависший клиент блокирует агент)**: SSE `emit` в `handleMessages` писал в
+  `http.ResponseWriter` (`fmt.Fprintf` + `Flush`) прямо в колбэке событий агента, который вызывается
+  под внутренним `AgentSystem.eventMu`: медленный/зависший клиент блокировал весь цикл агента (все
+  события, включая субагентов/тулы), без write-deadline и привязки к ctx.
+- **Фикс (удаление)**: `storage/locks.go` — новый sentinel `ErrSessionBusy` (ошибка занятости
+  оборачивает его и локализованный текст `storage.sessionBusy` через `fmt.Errorf("%w: %s", ...)`,
+  `errors.Is(err, storage.ErrSessionBusy)` — новый контракт, `err.Error()` прежний). `web.go`:
+  `Server.tryAcquireTurn` (неблокирующий `turn.mu.TryLock` под `s.mu`/refcount, при неудаче `refs--`
+  и очистка `turnLocks`), `deleteSession`: `tryAcquireTurn` → 409 `web.error.turnActive` (`defer
+  releaseTurn`) → `GetSession` (500/404 без создания lock-файла) → `AcquireSessionTurnLock` (409 при
+  `ErrSessionBusy`, иначе 500; `defer releaseLock`) → `DeleteSession` (500/404/200); оба лока
+  удерживаются до конца удаления, проверка и удаление атомарны относительно нового хода; порядок
+  захвата web turn → storage OS turn-lock → `s.mu` → `storage.lock` (как у `handleMessages`, дедлока
+  нет). i18n: новый ключ `web.error.turnActive` (en+ru).
+- **Фикс (SSE)**: новый `internal/interfaces/web/sse.go` — `sseStream` с writer-горутиной и
+  ограниченной очередью (`sseMaxQueuedEvents = 256`): `emit` только маршалит JSON и неблокирующе
+  кладёт в буфер (`Enqueue`, под `s.mu`; `closed`/`done`/`ctx.Done` → no-op, переполнение →
+  `breakStream`), writer — единственный, кто пишет `data: <json>\n\n`, с per-write deadline
+  `sseWriteTimeout = 10s` через `http.ResponseController.SetWriteDeadline` (ошибка неподдерживающего
+  writer'а игнорируется; Go 1.27 `net/http` сам сбрасывает write-deadline после возврата обработчика
+  — `server.go`, — и writer дополнительно сбрасывает его best-effort при выходе); ошибка записи или
+  переполнение буфера → `breakStream` (`close(done)` + `cancel(runCtx)`, идемпотентно через
+  `sync.Once`), LLM/тулы отменяются; `system.Run` получает `runCtx`, `defer stream.CloseAndWait(0)`
+  зарегистрирован после `defer releaseTurn`/`endTurn` (выполняется раньше них; закрывает очередь под
+  `s.mu`, ждёт `writerDone` до `sseWriteTimeout+2s`, по таймауту `breakStream` без зависания). Формат
+  SSE и отмена при обрыве клиента сохранены.
+- **Тесты**: новый `internal/interfaces/web/web_turn_sse_test.go`
+  (`TestDeleteSessionConflictDuringActiveTurn`,
+  `TestDeleteSessionConflictWhenTurnLockHeldByOtherProcess`, `TestDeleteSessionWithoutTurnStillWorks`,
+  `TestSSESlowClientDoesNotBlockTurn`, `TestSSEWriteDeadlineCancelsTurn`,
+  `TestSSEQueueOverflowBreaksStreamWithoutBlocking`); в `internal/storage/crossproc_test.go`
+  проверка `errors.Is(err, ErrSessionBusy)` при занятом turn-lock. Документация: `docs/en/web.md`,
+  `docs/ru/web.md`, `docs/en/architecture.md`, `docs/en/testing.md`.
+
+### English
+- **Defect 1 (medium, data loss when deleting during a turn)**: `deleteSession`
+  (`internal/interfaces/web/web.go`) called `Storage.DeleteSession(id)` without coordinating with the
+  session turn: `DELETE /api/sessions/:id` during a running `POST /api/sessions/:id/messages` deleted
+  the session files mid-turn (`AddMessage` failed with "session not found", response/partial messages
+  were lost), and the cross-process storage turn lock was not checked at all.
+- **Defect 2 (medium, hung client blocks the agent)**: the SSE `emit` in `handleMessages` wrote to
+  `http.ResponseWriter` (`fmt.Fprintf` + `Flush`) directly inside the agent event callback, which is
+  invoked under the internal `AgentSystem.eventMu`: a slow/hung client blocked the whole agent loop
+  (all events, including subagents/tools) with no write deadline and no ctx binding.
+- **Fix (deletion)**: `storage/locks.go` — new `ErrSessionBusy` sentinel (the busy error wraps it
+  together with the localized `storage.sessionBusy` text via `fmt.Errorf("%w: %s", ...)`;
+  `errors.Is(err, storage.ErrSessionBusy)` is the new contract, `err.Error()` stays the same). `web.go`:
+  `Server.tryAcquireTurn` (non-blocking `turn.mu.TryLock` under `s.mu`/refcount, on failure `refs--`
+  and `turnLocks` cleanup), `deleteSession`: `tryAcquireTurn` → 409 `web.error.turnActive` (`defer
+  releaseTurn`) → `GetSession` (500/404 without creating a lock file) → `AcquireSessionTurnLock` (409
+  on `ErrSessionBusy`, else 500; `defer releaseLock`) → `DeleteSession` (500/404/200); both locks are
+  held until deletion finishes, so check and delete are atomic against a new turn; lock order web turn
+  → storage OS turn-lock → `s.mu` → `storage.lock` (same as `handleMessages`, no cycle). i18n: new
+  `web.error.turnActive` key (en+ru).
+- **Fix (SSE)**: new `internal/interfaces/web/sse.go` — `sseStream` with a writer goroutine and a
+  bounded queue (`sseMaxQueuedEvents = 256`): `emit` only marshals JSON and enqueues non-blockingly
+  (`Enqueue`, under `s.mu`; `closed`/`done`/`ctx.Done` → no-op, overflow → `breakStream`), the writer is
+  the only one writing `data: <json>\n\n`, with a per-write deadline `sseWriteTimeout = 10s` via
+  `http.ResponseController.SetWriteDeadline` (the unsupported-writer error is ignored; Go 1.27
+  `net/http` already resets the write deadline after the handler returns — `server.go` — and the writer
+  also resets it best-effort on exit); a write error or queue overflow → `breakStream` (`close(done)` +
+  `cancel(runCtx)`, idempotent via `sync.Once`), canceling LLM/tool calls; `system.Run` gets `runCtx`,
+  `defer stream.CloseAndWait(0)` is registered after `defer releaseTurn`/`endTurn` (runs before them;
+  closes the queue under `s.mu`, waits for `writerDone` up to `sseWriteTimeout+2s`, on timeout calls
+  `breakStream` without hanging). The SSE format and client-disconnect cancellation are unchanged.
+- **Tests**: new `internal/interfaces/web/web_turn_sse_test.go`
+  (`TestDeleteSessionConflictDuringActiveTurn`,
+  `TestDeleteSessionConflictWhenTurnLockHeldByOtherProcess`, `TestDeleteSessionWithoutTurnStillWorks`,
+  `TestSSESlowClientDoesNotBlockTurn`, `TestSSEWriteDeadlineCancelsTurn`,
+  `TestSSEQueueOverflowBreaksStreamWithoutBlocking`); `internal/storage/crossproc_test.go` checks
+  `errors.Is(err, ErrSessionBusy)` on a busy turn lock. Docs: `docs/en/web.md`, `docs/ru/web.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`.
+
+---
+
 ## 2026-12-30 — agent/sdk: сборка системного промпта не игнорирует отмену ctx хода
 ## 2026-12-30 — agent/sdk: system prompt build honors turn ctx cancellation
 

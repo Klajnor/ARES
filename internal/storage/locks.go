@@ -2,8 +2,15 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 )
+
+// ErrSessionBusy — признак занятости сессии активным ходом (межпроцессный turn-lock).
+// AcquireSessionTurnLock оборачивает его вместе с локализованным текстом storage.sessionBusy,
+// поэтому errors.Is(err, ErrSessionBusy) работает как контракт, а err.Error() сохраняет
+// прежний локализованный текст.
+var ErrSessionBusy = errors.New("storage: session busy")
 
 // Межпроцессные блокировки Store.
 //
@@ -29,7 +36,7 @@ func (s *Store) AcquireSessionTurnLock(sessionID string) (func(), error) {
 	path := filepath.Join(s.dataDir, "locks", "turns", sessionID+".lock")
 	release, err := acquireTryFileLock(path)
 	if errors.Is(err, errFileLockBusy) {
-		return nil, storageErr("storage.sessionBusy", sessionID)
+		return nil, fmt.Errorf("%w: %s", ErrSessionBusy, storageErr("storage.sessionBusy", sessionID))
 	}
 	if err != nil {
 		return nil, err

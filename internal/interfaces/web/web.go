@@ -110,6 +110,31 @@ func (s *Server) acquireTurn(sessionID string) *sessionTurn {
 	return turn
 }
 
+// tryAcquireTurn неблокирующе пытается взять лок хода сессии (для удаления сессии):
+// если ход уже идёт (turn.mu занят), возвращает nil, false без ожидания. При неудаче
+// ссылка refs откатывается и запись turnLocks удаляется, если других ссылок нет
+// (под тем же s.mu, что и releaseTurn/acquireTurn).
+func (s *Server) tryAcquireTurn(sessionID string) (*sessionTurn, bool) {
+	s.mu.Lock()
+	turn := s.turnLocks[sessionID]
+	if turn == nil {
+		turn = &sessionTurn{}
+		s.turnLocks[sessionID] = turn
+	}
+	turn.refs++
+	s.mu.Unlock()
+	if !turn.mu.TryLock() {
+		s.mu.Lock()
+		turn.refs--
+		if turn.refs == 0 && s.turnLocks[sessionID] == turn {
+			delete(s.turnLocks, sessionID)
+		}
+		s.mu.Unlock()
+		return nil, false
+	}
+	return turn, true
+}
+
 func (s *Server) releaseTurn(sessionID string, turn *sessionTurn) {
 	turn.mu.Unlock()
 	s.mu.Lock()
@@ -534,6 +559,38 @@ func messagesForAPI(messages []llm.Message) []llm.Message {
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, id string) {
+	// Удаление согласовано с активным ходом сессии: веб-лок хода (tryAcquireTurn) и
+	// межпроцессный turn-lock хранилища удерживаются до конца удаления, поэтому новый ход
+	// не начнётся между проверкой и DeleteSession. Порядок захвата: web turn → storage OS
+	// turn-lock → (внутри DeleteSession) s.mu → storage.lock — тот же, что у handleMessages
+	// (web turn → … → storage), дедлока нет.
+	turn, ok := s.tryAcquireTurn(id)
+	if !ok {
+		s.writeError(w, http.StatusConflict, s.tr("web.error.turnActive"))
+		return
+	}
+	defer s.releaseTurn(id, turn)
+
+	session, err := s.rt.Storage.GetSession(id)
+	if err != nil {
+		s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
+		return
+	}
+	if session == nil {
+		s.writeError(w, http.StatusNotFound, s.tr("web.error.sessionNotFound"))
+		return
+	}
+	releaseLock, err := s.rt.Storage.AcquireSessionTurnLock(id)
+	if err != nil {
+		if errors.Is(err, storage.ErrSessionBusy) {
+			s.writeError(w, http.StatusConflict, s.tr("web.error.turnActive"))
+		} else {
+			s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
+		}
+		return
+	}
+	defer releaseLock()
+
 	deleted, err := s.rt.Storage.DeleteSession(id)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, s.tr("web.error.internal", errorText(err)))
@@ -1144,6 +1201,15 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
+	// Контекст хода: отменяется при обрыве клиента (r.Context) или при разрыве SSE-потока
+	// (breakStream — переполнение буфера/ошибка записи/дедлайн). Stream создаётся после
+	// defer releaseTurn/endTurn, поэтому его defer CloseAndWait выполнится РАНЬШЕ них, а
+	// cancelRun — уже после CloseAndWait (очередь дописывается до освобождения лока хода).
+	runCtx, cancelRun := context.WithCancel(r.Context())
+	defer cancelRun()
+	stream := newSSEStream(r.Context(), w, flusher, cancelRun)
+	defer stream.CloseAndWait(0)
+
 	sawDone, sawError := false, false
 	primary := agent.RoleName(session.Role)
 	if primary == "" {
@@ -1164,10 +1230,9 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 		if err != nil {
 			return
 		}
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-			return
-		}
-		flusher.Flush()
+		// Неблокирующая постановка в очередь: колбэк вызывается под eventMu AgentSystem,
+		// медленный клиент не должен блокировать агент/события субагентов.
+		stream.Enqueue(data)
 	}
 
 	system, err := s.rt.NewAgentSystem(emit)
@@ -1175,8 +1240,9 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request, sessionI
 		emit(agent.AgentEvent{Type: agent.EventError, Role: primary, Message: errorText(err)})
 		return
 	}
-	// r.Context() отменяется при обрыве клиента — LLM-запрос и тулы отменяются, сервер продолжает работу.
-	_, runErr := system.Run(r.Context(), primary, prep.Input, agent.RunOptions{SessionID: sessionID, Images: body.Images})
+	// runCtx отменяется при обрыве клиента или разрыве потока — LLM-запрос и тулы отменяются,
+	// сервер продолжает работу.
+	_, runErr := system.Run(runCtx, primary, prep.Input, agent.RunOptions{SessionID: sessionID, Images: body.Images})
 	if runErr != nil && !sawError && r.Context().Err() == nil {
 		emit(agent.AgentEvent{Type: agent.EventError, Role: primary, Message: errorText(runErr)})
 	}
