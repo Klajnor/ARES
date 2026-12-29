@@ -307,7 +307,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   with the most relevant notes from the local knowledge store (`<knowledgeDir>`, files
   `<id>.md`) into the system prompt of that turn. It is local only: no network requests, no embeddings —
   lexical BM25-like matching of words and identifiers over `Title` + `Tags` + `Content`
-  (`knowledge.Store.SearchRelevant(query, maxNotes)`). The user request text (`input` of `Run`) is the query.
+  (`knowledge.Store.SearchRelevantCtx(ctx, query, maxNotes)`; cancellation of `ctx` interrupts the note scan;
+  `SearchRelevant` remains a wrapper over `context.Background()`). The user request text (`input` of `Run`) is the query.
   The lexical ranker works without stemming/morphology and without synonyms/embeddings: only exact word
   tokens match (forms like "отпуск"/"отпуска" are not joined), and single short words < 6 runes are dropped —
   a deliberate precision-over-noise choice for the context; for partial words or synonyms the model has the
@@ -331,7 +332,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
 - **Caps**: at most `300` notes and `4 MiB` of note text scanned per query (`maxRelevantScanNotes`/
   `maxRelevantScanBytes`), and one note file larger than `1 MiB` (`maxRelevantSingleFileBytes`) is skipped
   **before** reading (not loaded into memory); symlinks and non-regular files are skipped the same way
-  (`os.Lstat`). At most `3` notes in the block (`knowledgeContextMaxNotes`; `SearchRelevant` itself is
+  (`os.Lstat`). At most `3` notes in the block (`knowledgeContextMaxNotes`; `SearchRelevantCtx` itself is
   capped at `10`); a note whose remaining rune budget after its title is shorter than `80` runes
   (`knowledgeContextMinSnippetRunes`) is skipped and the next candidates are still checked (the list is not
   cut off), and the whole block is at most `1500` runes (`knowledgeContextMaxRunes`, with a hard safety cut
