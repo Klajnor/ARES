@@ -540,7 +540,9 @@ Default tool matrix:
 - `--workspace <dir>` (default cwd; `ARES_WORKSPACE`; must exist; normalized to absolute) = task workspace,
   separate from the ARES repository. `workspace_list/read` (orchestrator, reviewer, workers) and
   `workspace_write` (workers only) are restricted to the workspace (lexical + real path; symlink/junction
-  escapes denied; Windows case-insensitive); write forbidden to `.git`, `.env*` (any name starting with
+  escapes denied; Windows case-insensitive, and on Windows each component is normalized as Win32 opens it —
+  trailing spaces/dots stripped, 8.3 short names expanded — so `.git `, `.git.` or `NODE_M~1` are rejected
+  too); write forbidden to `.git`, `.env*` (any name starting with
   `.env`) and the actual dataDir/knowledgeDir (real paths, including junction intersections); atomic writes,
   parent dirs created. `self_write`/`workspace_write`/`edit` preserve the existing file's permission bits
   (new files 0644). `self_read`/`workspace_read` stream the file line by line and return at most 1000 lines
