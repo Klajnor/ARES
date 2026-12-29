@@ -29,7 +29,7 @@ func TestFullscreenLogoStartupBanner(t *testing.T) {
 	}()
 	waitOutput(t, tr, "ARES dev", 3*time.Second)
 	waitOutput(t, tr, "███████╗", 3*time.Second)
-	waitOutput(t, tr, "autonomous evolving assistant · dev", 3*time.Second)
+	waitOutput(t, tr, "Autonomous Recursive Evolving System · dev", 3*time.Second)
 	_ = pw.Close()
 	waitExit(t, codeCh, errOut)
 
@@ -70,7 +70,7 @@ func TestLogoNarrowAndWideRendering(t *testing.T) {
 	}
 	wide := newRenderer(th, "en", 100).BlockLines(block{kind: blockLogo})
 	joinedWide := strings.Join(wide, "\n")
-	if !strings.Contains(joinedWide, "███████╗") || !strings.Contains(joinedWide, "autonomous evolving assistant") {
+	if !strings.Contains(joinedWide, "███████╗") || !strings.Contains(joinedWide, "Autonomous Recursive Evolving System") {
 		t.Errorf("широкое лого неполное:\n%s", joinedWide)
 	}
 	for i, ln := range wide {
@@ -106,7 +106,7 @@ func TestLineLogoAndWelcome(t *testing.T) {
 		t.Fatalf("Run exit = %d, err=%s", code, errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"███████╗", "autonomous evolving assistant", "ARES TUI"} {
+	for _, want := range []string{"███████╗", "Autonomous Recursive Evolving System", "ARES TUI"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("line TUI вывод без %q:\n%s", want, text)
 		}
