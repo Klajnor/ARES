@@ -118,6 +118,25 @@ func TestWorkspaceHumanReadableNames(t *testing.T) {
 	}
 }
 
+// TestWorkspaceRenameCaseOnly: смена только регистра — не дубликат самой себя;
+// имя меняется, а поиск остаётся точным (старое написание больше не находится).
+func TestWorkspaceRenameCaseOnly(t *testing.T) {
+	store := New(filepath.Join(t.TempDir(), "data"))
+	if _, err := store.AddWorkspace(Workspace{Name: "uno", Path: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	renamed, err := store.RenameWorkspace("uno", "UNO")
+	if err != nil || renamed.Name != "UNO" {
+		t.Fatalf("RenameWorkspace(uno, UNO) = %+v, %v; want name UNO", renamed, err)
+	}
+	if got, err := store.GetWorkspace("uno"); err != nil || got != nil {
+		t.Fatalf("exact lookup for old casing = %+v, %v; want nil", got, err)
+	}
+	if got, err := store.GetWorkspace("UNO"); err != nil || got == nil || got.Name != "UNO" {
+		t.Fatalf("exact lookup for UNO = %+v, %v", got, err)
+	}
+}
+
 func TestWorkspaceRenameArchiveAndSessionLinks(t *testing.T) {
 	store := New(filepath.Join(t.TempDir(), "data"))
 	dirA, dirB := t.TempDir(), t.TempDir()

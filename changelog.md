@@ -27,6 +27,11 @@ Newest entries first. Every entry is bilingual RU + EN.
   `Bad/Name`).
 - **Документация**: `docs/en|ru/tui.md` (правило имён в менеджере «Воркспейсы»), `docs/en|ru/sessions.md`,
   `docs/en/architecture.md`, `changelog.md`.
+- **Полировка по ревью**: текст ошибки `storage.workspace.badName` явно упоминает запрет `..`; в
+  `docs/en/architecture.md` регэксп имён приведён к фактическому
+  `^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,63}$`; добавлены тесты RU-tagline
+  (`internal/interfaces/tui/logo_test.go`) и переименования только регистра
+  (`internal/storage/workspaces_test.go`).
 
 ### English
 - **Startup banner tagline**: fullscreen and line TUI print the full program name —
@@ -46,6 +51,10 @@ Newest entries first. Every entry is bilingual RU + EN.
   `Bad/Name`).
 - **Docs**: `docs/en|ru/tui.md` (name rule in the "Workspaces" manager), `docs/en|ru/sessions.md`,
   `docs/en/architecture.md`, `changelog.md`.
+- **Review polish**: the `storage.workspace.badName` message now mentions the `..` ban explicitly;
+  `docs/en/architecture.md` shows the actual name regexp `^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,63}$`; added
+  tests for the RU tagline (`internal/interfaces/tui/logo_test.go`) and for a case-only rename
+  (`internal/storage/workspaces_test.go`).
 
 ---
 

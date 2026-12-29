@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ares/internal/agent"
+	"ares/internal/i18n"
 	"ares/internal/storage"
 )
 
@@ -91,6 +92,20 @@ func TestFullscreenLogoNarrowTerminal(t *testing.T) {
 	}
 	_ = pw.Close()
 	waitExit(t, codeCh, errOut)
+}
+
+// TestLogoRUTagline: в русской локали tagline баннера — «Автономная рекурсивная
+// эволюционирующая система» (и в каталоге i18n, и в отрендеренном лого).
+func TestLogoRUTagline(t *testing.T) {
+	const want = "Автономная рекурсивная эволюционирующая система"
+	if got := i18n.T(i18n.LangRU, "tui.logo.tagline"); got != want {
+		t.Fatalf("i18n.T(ru, tui.logo.tagline) = %q, want %q", got, want)
+	}
+	th := NewTheme("mono", nil)
+	joined := strings.Join(newRenderer(th, "ru", 120).BlockLines(block{kind: blockLogo}), "\n")
+	if !strings.Contains(joined, want) {
+		t.Errorf("RU-лого без tagline %q:\n%s", want, joined)
+	}
 }
 
 // TestLineLogoAndWelcome: строковый TUI печатает лого ARES, tagline и welcome.

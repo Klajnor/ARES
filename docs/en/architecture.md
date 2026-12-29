@@ -2375,7 +2375,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   tests: `internal/storage/activity_test.go`, `internal/agent/activity_test.go`,
   `internal/interfaces/tui/activity_test.go`), `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/workspaces.json` (named workspaces
   registry, `workspaces.go`: `Workspace{Name, Path, Archived, CreatedAt, UpdatedAt}`; name is human-readable
-  (`^\p{L}[\p{L}\p{N} _.-]*$` — letters of any alphabet including uppercase/Cyrillic, digits, space, `-`,
+  (`^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,63}$` — letters of any alphabet including uppercase/Cyrillic, digits, space, `-`,
   `_`, `.`; must start with a letter or digit; max 64 runes; `..` rejected; spaces trimmed, inner whitespace
   collapsed to one space; duplicates compared with `strings.EqualFold`, lookups stay exact), path must be an
   existing directory; `ListWorkspaces`/`GetWorkspace`/`AddWorkspace`
