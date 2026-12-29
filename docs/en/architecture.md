@@ -1407,11 +1407,16 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `Accept(ctx, rootDir)` — idempotent for `accepted`, requires `built`/`running` (`trial.error.not_trial`);
   empty/`main`/`master` branch → note `trial.note.no_branch`, git merge/push skipped, but a git repo needs a
   clean worktree (`trial.error.dirty`) and `acceptChecks` runs, then production is rebuilt; otherwise
-  requires git repo/main-or-master (`trial.error.not_git`/`no_main`)/clean worktree (`trial.error.dirty`),
-  `git checkout main`; before merging it verifies the branch tip still equals `state.commit` (the commit
-  recorded at trial build) and fails with localized `trial.error.branchMoved` (rebuild the trial) if the
-  branch moved; git remote/`rev-parse` errors propagate as `trial.error.git` (not silently no-remote) and
-  `merge-base --is-ancestor` errors include git stderr; `oldMainSHA` (`rev-parse main`) is remembered; if
+  requires git repo/main-or-master (`trial.error.not_git`/`no_main`)/clean worktree (`trial.error.dirty`).
+  Ref-only checks run BEFORE `git checkout main`: `oldMainSHA` (`rev-parse main`), remote list (`origin`),
+  `merge-base --is-ancestor` and, only when the branch is not yet merged, the branch-tip check against
+  `state.commit` (the commit recorded at trial build) → localized `trial.error.branchMoved` (rebuild the
+  trial) without switching branches; git remote/`rev-parse` errors propagate as `trial.error.git` (not
+  silently no-remote) and `merge-base --is-ancestor` errors include git stderr. Then `git checkout main`;
+  any error after that switch (already-merged checks, `buildProductionBinary`, either push, `saveState`)
+  returns HEAD to the original branch via a fresh non-canceled context (`restoreBranch`) WITHOUT resetting
+  `main`, and a restore failure is appended to the original error (`trial.error.restoreBranch`) rather
+  than replacing it. If
   branch not ancestor: `git merge --no-ff --no-commit -m "merge: evolution branch <branch>" <branch>`
   (failure/red checks/canceled `ctx` → rollback with a fresh 30 s context: `git reset --hard
   <oldMainSHA>` + `git checkout <original branch>`, returns `ctx.Err()` when canceled else
@@ -1419,8 +1424,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `Accept` (`runAcceptChecks`: `go build/vet/test ./...`, fail-fast, timeouts 5/5/20 min, secrets masked;
   also returns `ctx.Err()` after checks), then `git commit -m "merge: ..."`; no `MERGE_HEAD` (race) → note
   `trial.note.already_merged`, no empty commit; already merged (`already_merged`) → note
-  `trial.note.already_merged`, and `runChecks` still runs before build/push (failure → error, no
-  build/push, local `main` kept, nothing in origin); then (both paths) `buildProductionBinary`
+  `trial.note.already_merged`, and `runChecks` still runs before build/push (failure → error with the
+  original branch restored, no build/push, local `main` kept, nothing in origin); then (both paths)
+  `buildProductionBinary`
   builds to `bin/ares.new`, checks `--version`, atomically replaces via `updater.ReplaceFile` (old binary
   untouched until verified; failures `trial.error.build`/`replace`) — nothing is pushed before this; only
   then, for a recorded branch, if `origin` exists: push branch, then main (one common step for fresh and
@@ -1450,7 +1456,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestRunAcceptChecksRunsBuildVetTest`, `TestReworkFromTrialProcessKeepsBinary`,
   `TestReworkFromOtherProcessRemovesBinary`, `TestReworkRequiresTrial`,
   `TestCleanupRemovesStaleTrialOnlyForProduction`, `TestFormatAcceptedAndReworked`,
-  `TestAcceptRejectsMovedBranch`, `TestAcceptAlreadyMergedIgnoresStaleCommit`,
+  `TestAcceptRejectsMovedBranch`, `TestAcceptRestoresBranchOnErrorAfterCheckout`,
+  `TestAcceptAlreadyMergedIgnoresStaleCommit`,
   `TestAcceptGitErrorMasksURLUserinfo`, `TestAcceptIsAncestorErrorIncludesStderr`,
   `TestAcceptGitHelperErrorsPropagate`, `TestBuildResetsStaleCompletionTimestamps`; temp git repos + bare
   remote). `internal/restart/` — smooth restart: `restart.go` (`OpenSessionEnv = "ARES_OPEN_SESSION"`,

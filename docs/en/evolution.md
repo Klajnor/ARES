@@ -84,13 +84,20 @@ via the trial startup choice and `/evolution` — see "TUI flow" below; the CLI 
   `trial.note.no_branch`, skips git merge/push, but still requires a clean worktree when `rootDir` is a git
   repository (`trial.error.dirty`), runs the accept checks (`go build ./...`, `go vet ./...`, `go test
   ./...`, fail-fast, secrets masked) and then rebuilds the production binary. Otherwise it requires a git
-  repository, a `main` (or `master`) branch and a clean worktree (`git status --porcelain`), runs `git
-  checkout main`; before merging it verifies that the evolution branch tip still equals the commit recorded
-  at trial build (`state.commit`) — if the branch moved, it fails with the localized
-  `trial.error.branchMoved` ("rebuild the trial") without merging; git remote/`rev-parse` errors propagate
-  as `trial.error.git` (not silently treated as no remote), and `merge-base --is-ancestor` errors include
-  git stderr. If the branch is not an ancestor of main it remembers `oldMainSHA` (`rev-parse main`) and
-  runs `git merge --no-ff --no-commit -m "merge: evolution branch <branch>" <branch>`, then runs the accept
+  repository, a `main` (or `master`) branch and a clean worktree (`git status --porcelain`). Ref-only
+  checks run BEFORE `git checkout main`: `rev-parse main` (`oldMainSHA`), the remote list (`origin`),
+  `merge-base --is-ancestor`, and (only when the branch is not yet merged) the branch-tip check against
+  the commit recorded at trial build (`state.commit`) — if the branch moved, it fails with the localized
+  `trial.error.branchMoved` ("rebuild the trial") without switching branches; git remote/`rev-parse`
+  errors propagate as `trial.error.git` (not silently treated as no remote), and `merge-base
+  --is-ancestor` errors include git stderr. Only then it runs `git checkout main`. Any error after that
+  switch (already-merged checks, production build, either push, saving state) returns HEAD to the
+  original branch with a fresh non-canceled context (`restoreBranch`) WITHOUT resetting `main` —
+  `reset --hard <oldMainSHA>` runs only for the post-merge stages (merge/checks/commit failure,
+  `rollbackMerge`); if restoring the branch fails, the failure is appended to the original error
+  (`trial.error.restoreBranch`) and never replaces it. If the branch is not an ancestor of main it
+  remembers `oldMainSHA` (`rev-parse main`) and runs `git merge --no-ff --no-commit -m "merge: evolution
+  branch <branch>" <branch>`, then runs the accept
   checks (`go build/vet/test ./...`, timeouts 5/5/20 min) on the merged, still uncommitted tree; red
   checks, a canceled `ctx` (`ctx.Err()` is checked even after checks report success) or a merge/commit
   error roll back with an independent non-canceled context (30 s timeout): `git reset --hard <oldMainSHA>`
@@ -125,7 +132,8 @@ via the trial startup choice and `/evolution` — see "TUI flow" below; the CLI 
   failure adds note `trial.note.local_merge_kept`; a retry re-runs checks, rebuilds and re-pushes both),
   otherwise adds `trial.note.no_remote`; a successful push adds `trial.note.pushed`. Finally it sets
   phase `accepted`, `accepted_at`, `PID=0`, clears args/error and returns localized notes. Errors:
-  `not_trial`, `not_git`, `no_main`, `dirty`, `git`, `checks`, `build`, `replace`, `branchMoved`; error
+  `not_trial`, `not_git`, `no_main`, `dirty`, `git`, `checks`, `build`, `replace`, `branchMoved`,
+  `restoreBranch`; error
   details and returned errors are sanitized with `security.Redact` + `security.MaskURLs`. Starting a new
   build cycle (and a failed build) resets the timestamps `accepted_at`, `reworked_at` and `rolled_back_at`.
 - `Rework(ctx, rootDir)`: never kills its own PID (it may be called from the trial ARES itself); keeps
