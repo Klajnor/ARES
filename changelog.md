@@ -5,6 +5,110 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-29 — `security.MaskURLSecrets`: маскировка секретных параметров во всех `?`/`#`-сегментах текста
+## 2026-12-29 — `security.MaskURLSecrets`: mask secret parameters in every `?`/`#` segment of the text
+
+### Русский
+- **Дефект (medium, утечка секретов)**: `security.MaskURLSecrets` (`internal/security/redact.go`)
+  маскировал значения секретных query-параметров только в группе после ПЕРВОГО символа `?` во всём
+  тексте, причём `rest` забирал весь остаток текста до конца (включая последующие URL и кавычки). Если
+  в этой единственной группе (`strings.Split(rest, "&")` до `#`/конца) не было секретного имени
+  параметра, `changed` оставался `false` и текст возвращался без маскировки вообще — вместе с
+  последующими `?api_key=`/`?token=`. Fragment (`#access_token=…`) не проверялся никогда: `frag`
+  отрезался и приклеивался обратно как есть. Значение маскируется только по имени параметра, поэтому
+  `Redact` (env-ключи/`RegisterSecret`) такой секрет не скрывает. Подтверждённые сценарии:
+  (1) превью команды `shell_exec` в диалоге разрешений и в событии
+  (`internal/agent/permissions.go` `permissionSummary` → `maskAndCut` →
+  `security.MaskURLSecrets`): команда `echo "why?"; curl "https://api.example.com/v1?api_key=SECRET"`
+  — первый `?` попадает в `why?`, имя «параметра» получается `"; curl "https://h/p?api_key` →
+  `changed=false` → `?api_key=SECRET` показывается как есть; (2) текст с двумя URL
+  (`Get "https://a/?x=1": Get "https://b/?token=SECRET"`): первый `?` даёт группу `x=1` →
+  `changed=false` → `token=SECRET` не маскируется; (3) `https://api.example.com/cb#access_token=SECRET`
+  — `#`-фрагмент не проверялся. Тот же `MaskURLSecrets` используется в ошибках провайдеров/импорта/
+  MCP/LLM (`internal/llm/client.go`, `internal/mcp/http.go`, `internal/app/provider_probe.go`,
+  `provider_models_refresh.go`, `opencode_import.go`, `internal/cli/eval.go`, TUI-меню провайдеров).
+- **Фикс**: `MaskURLSecrets` теперь = `Redact(maskURLQuerySecrets(MaskURL(raw)))`. После `MaskURL`
+  (userinfo) регулярка `[?#][^\s"'<>]*` находит ВСЕ query/fragment-сегменты текста (до пробела,
+  кавычки, `<`, `>`), и каждый обрабатывается отдельно: сегмент разбивается по первому `#` на
+  query-часть и fragment-часть (fragment обрабатывается как отдельный сегмент со своим `#`),
+  содержимое делится по `&`, для каждого параметра `name, value, hasEq := strings.Cut(part, "=")`,
+  имя декодируется `url.QueryUnescape` (ошибка → сырое имя) и при `hasEq` +
+  `strings.ToLower(decoded)` ∈ `urlSecretQueryKeys` (`key`, `api_key`, `apikey`, `api-key`, `token`,
+  `access_token`, `auth_token`, `authorization`, `password`, `secret`, `sig`, `signature`) значение
+  заменяется на `name + "=" + "***"` — исходное (в т.ч. percent-encoded) имя, порядок и остальные
+  параметры сохраняются. Значения со вложенным `?` (`?next=https://a/?token=x`) обрабатываются
+  рекурсивно (`maskQueryParams` → `maskURLQuerySecrets`); аргумент рекурсии каждый раз строго короче
+  (сегмент/значение — подстрока предыдущего), поэтому зацикливание невозможно. Сегменты без секретных
+  параметров возвращаются побайтово без изменений (обычные URL и проза с `?` не искажаются), пустой
+  `?`/`#`, параметр без `=` (`?token`), пустые параметры и мусорный вход не паникуют. `MaskURL`-часть и
+  финальный `Redact` не менялись.
+- **Тесты**: `internal/security/maskurlsecrets_test.go` — существующий `TestMaskURLSecrets` не менялся
+  (все кейсы проходят); добавлены `TestMaskURLSecretsAllSegments` (12 подкейсов: `?` в прозе перед URL,
+  два URL в одном тексте, `#access_token=`, `#token=…&state=ok`, вложенный `?next=https://a/?token=…&x=1`,
+  `Api%5FKey=` в смешанном регистре/percent-encoding, `?key=…#token=…#`-сочетание, несколько секретных
+  параметров подряд, `?&&token&`, пустые `?`/`#`, проза с несколькими `?` без секретов — текст не
+  меняется, обычный текст без `?`/`#`) и `TestMaskURLSecretsPathologicalInputs` (20+ мусорных и глубоко
+  вложенных входов: нет паники, нет утечки). `internal/agent/permission_hook_test.go` —
+  `TestPermissionSummaryMasksQuerySecretBeforeFirstQuestionMark`: `permissionSummary` для команды
+  `echo "why?"; curl "https://api.example.com/v1?api_key=SECRET"` и для аргументов не-shell-тула с
+  `?x=1` + `#token=…` не содержит секрет (он не зарегистрирован в env/`RegisterSecret`, поэтому
+  маскирует только `MaskURLSecrets`) и содержит `api_key=***`; текст команды до URL сохранён.
+- **Документация**: `docs/ru/cli-rpc.md`, `docs/en/cli-rpc.md` (уточнено: маскируются секретные
+  параметры во всех `?`/`#`-сегментах текста, включая вложенные), `changelog.md`. `AGENTS.md` не
+  менялся (действующая формулировка «`MaskURLSecrets` masks query params (`key`, `token`)+`Redact`»
+  остаётся верной; размер файла у лимита `TestAgentsDocSizeAndAnchors`).
+
+### English
+- **Defect (medium, secret leak)**: `security.MaskURLSecrets` (`internal/security/redact.go`) masked
+  secret query parameter values only in the group after the FIRST `?` of the whole text, and `rest`
+  swallowed the entire remainder of the text (including following URLs and quotes). When that single
+  group (`strings.Split(rest, "&")` up to `#`/end) had no secret parameter name, `changed` stayed
+  `false` and the text was returned completely unmasked — together with any following `?api_key=`/
+  `?token=`. The fragment (`#access_token=…`) was never inspected: `frag` was cut off and re-attached
+  verbatim. Masking is by parameter name only, so `Redact` (env keys/`RegisterSecret`) does not hide such
+  a secret. Confirmed scenarios: (1) `shell_exec` command preview in the permission dialog and event
+  (`internal/agent/permissions.go` `permissionSummary` → `maskAndCut` → `security.MaskURLSecrets`):
+  `echo "why?"; curl "https://api.example.com/v1?api_key=SECRET"` — the first `?` lands in `why?`, the
+  bogus "parameter" name becomes `"; curl "https://h/p?api_key` → `changed=false` → `?api_key=SECRET`
+  is shown as is; (2) a text with two URLs (`Get "https://a/?x=1": Get "https://b/?token=SECRET"`): the
+  first `?` yields the `x=1` group → `changed=false` → `token=SECRET` is not masked; (3)
+  `https://api.example.com/cb#access_token=SECRET` — the `#` fragment is never checked. The same
+  `MaskURLSecrets` is used in provider/import/MCP/LLM errors (`internal/llm/client.go`,
+  `internal/mcp/http.go`, `internal/app/provider_probe.go`, `provider_models_refresh.go`,
+  `opencode_import.go`, `internal/cli/eval.go`, TUI provider menus).
+- **Fix**: `MaskURLSecrets` is now `Redact(maskURLQuerySecrets(MaskURL(raw)))`. After `MaskURL`
+  (userinfo) the `[?#][^\s"'<>]*` regexp finds EVERY query/fragment segment of the text (up to a space,
+  quote, `<`, `>`), and each is processed separately: the segment is split at the first `#` into a query
+  part and a fragment part (the fragment is handled as its own segment with its `#`), the content is
+  split on `&`, for every parameter `name, value, hasEq := strings.Cut(part, "=")`, the name is decoded
+  with `url.QueryUnescape` (error → raw name) and, when `hasEq` and
+  `strings.ToLower(decoded)` ∈ `urlSecretQueryKeys` (`key`, `api_key`, `apikey`, `api-key`, `token`,
+  `access_token`, `auth_token`, `authorization`, `password`, `secret`, `sig`, `signature`), the value is
+  replaced by `name + "=" + "***"` — the original (possibly percent-encoded) name, the order and the
+  other parameters are preserved. Values containing a nested `?` (`?next=https://a/?token=x`) are
+  processed recursively (`maskQueryParams` → `maskURLQuerySecrets`); the recursion argument is strictly
+  shorter every time (a segment/value is a substring of the previous one), so looping is impossible.
+  Segments with no secret parameters are returned byte-for-byte unchanged (plain URLs and prose with `?`
+  stay intact); an empty `?`/`#`, a parameter without `=` (`?token`), empty parameters and garbage input
+  never panic. The `MaskURL` part and the final `Redact` are unchanged.
+- **Tests**: `internal/security/maskurlsecrets_test.go` — the existing `TestMaskURLSecrets` is untouched
+  (all cases pass); added `TestMaskURLSecretsAllSegments` (12 subcases: `?` in prose before a URL, two
+  URLs in one text, `#access_token=`, `#token=…&state=ok`, nested `?next=https://a/?token=…&x=1`,
+  `Api%5FKey=` mixed case/percent-encoding, `?key=…#token=…#` combination, several secret parameters in a
+  row, `?&&token&`, empty `?`/`#`, prose with several `?` and no secrets — text unchanged, plain text
+  without `?`/`#`) and `TestMaskURLSecretsPathologicalInputs` (20+ garbage and deeply nested inputs: no
+  panic, no leak). `internal/agent/permission_hook_test.go` —
+  `TestPermissionSummaryMasksQuerySecretBeforeFirstQuestionMark`: `permissionSummary` for
+  `echo "why?"; curl "https://api.example.com/v1?api_key=SECRET"` and for non-shell tool arguments with
+  `?x=1` + `#token=…` contains no secret (it is not registered in env/`RegisterSecret`, so only
+  `MaskURLSecrets` can mask it) and does contain `api_key=***`; the command text before the URL is kept.
+- **Docs**: `docs/ru/cli-rpc.md`, `docs/en/cli-rpc.md` (clarified: secret parameters are masked in every
+  `?`/`#` segment of the text, nested ones included), `changelog.md`. `AGENTS.md` unchanged (the current
+  wording "`MaskURLSecrets` masks query params (`key`, `token`)+`Redact`" stays true; the file is at the
+  `TestAgentsDocSizeAndAnchors` size limit).
+
+---
+
 ## 2026-12-29 — `trial start`: интерактивное окно консоли для тестовой сборки (Windows)
 ## 2026-12-29 — `trial start`: interactive console window for the trial build (Windows)
 
