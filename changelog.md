@@ -5,6 +5,85 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — Windows: префикс `\\?\`/`\\?\UNC\` для Win32-вызовов на длинных путях и корректное снятие префикса UNC
+## 2026-12-30 — Windows: `\\?\`/`\\?\UNC\` prefix for Win32 long-path calls and correct UNC prefix stripping
+
+### Русский
+- **Дефект (high, path-guard)**: `internal/fsutil/path_windows.go` `longPathName` вызывал
+  `GetLongPathNameW` напрямую с сырым путём (без префикса расширенной длины `\\?\`). По контракту
+  Win32 Unicode-версия `GetLongPathNameW` для путей длиннее `MAX_PATH` (260) требует префикс `\\?\`
+  (для UNC — `\\?\UNC\`); без него на системах/конфигурациях с действующим ограничением `MAX_PATH`
+  вызов возвращает 0 → `longPathName` возвращает путь как есть → `fsutil.CanonicalPath` не раскрывает
+  8.3 short name (`NODE_M~1`) → Windows-нормализация guard'а (`normalizeWindowsComponent`) видит
+  неразвёрнутый компонент → guard'ы (`IsWriteForbidden`, `isWorkspaceWriteForbidden`, `IsInsideDir`)
+  могли пропустить запись в `node_modules`/`.git`/dataDir через длинный 8.3-путь. На тестовой машине
+  (Windows 10 19044, `LongPathsEnabled=0`) пробник показал, что непрефиксованный вызов для путей
+  356/1000 символов всё равно раскрывал short name (регрессия локально не воспроизводилась), но код
+  нарушал документированный контракт Win32 и не гарантирован на других системах.
+- **Второй баг в том же коде**: снятие префикса (`strings.TrimPrefix(s, "\\?\")`, затем `"\??\"`)
+  ломало UNC-форму: `\\?\UNC\server\share\x` превращалось в `UNC\server\share\x` (терялись `\\`).
+- **Фикс**: добавлены пакетные помощники `winLongPathArg` (короткие/относительные/уже префиксованные
+  пути — как есть; длинные `>= 248` абсолютные: `\\` → `\\?\UNC\` + остаток, иначе `\\?\` + путь) и
+  `stripWinLongPathPrefix` (`\\?\UNC\`/`\\.\UNC\`/`\??\UNC\` регистронезависимо → `\\` + остаток;
+  `\\?\`/`\\.\`/`\??\` → без префикса); `longPathName` вызывает `GetLongPathNameW` с `winLongPathArg(p)`
+  и снимает префикс результата через `stripWinLongPathPrefix`. Сигнатуры `CanonicalPath`/`SamePath` и
+  поведение на не-Windows не изменены.
+- **Тесты**: `internal/fsutil/path_windows_test.go` — `TestWinLongPathArg`, `TestStripWinLongPathPrefix`
+  (контракт префиксов, включая UNC и уже префиксованные формы) и `TestCanonicalPathLongPathShortNames`
+  (реальный путь > 260 символов: 8.3 short name раскрывается, `SamePath` в обе стороны, `\\?\`-форма
+  канонизируется так же); `internal/tools/builtin/self_guard_windows_test.go` —
+  `TestSelfWriteGuardsLongPathShortNames` (длинный путь: short name в `node_modules` не обходит
+  разрешена, `workspace_write` отклоняет 8.3 short name dataDir, `.git ` и `.git.`). Существующие
+  тесты не изменены. На тестовой Windows 10 новые интеграционные тесты проходили бы и до фикса
+  (см. выше); контракт фиксируют юнит-тесты `TestWinLongPathArg`/`TestStripWinLongPathPrefix` (до фикса
+  этих функций не было — тесты не скомпилировались бы; старое снятие префикса дало бы
+  `\\?\UNC\server\share\x` → `UNC\server\share\x`, что и зафиксировано в `TestStripWinLongPathPrefix`).
+- **Документация**: `docs/en/architecture.md` (раздел 6, path guards — про `\\?\`/`\\?\UNC\` для
+  длинных путей), `docs/en/agent.md` (workspace guards), `AGENTS.md` (строка 15, с подгонкой размера
+  под лимит < 32 KiB).
+- **Файлы**: `internal/fsutil/path_windows.go`, `internal/fsutil/path_windows_test.go`,
+  `internal/tools/builtin/self_guard_windows_test.go`, `changelog.md`, `docs/en/architecture.md`,
+  `docs/en/agent.md`, `AGENTS.md`.
+
+### English
+- **Defect (high, path guard)**: `internal/fsutil/path_windows.go` `longPathName` called
+  `GetLongPathNameW` directly with the raw path (no extended-length `\\?\` prefix). Per the Win32
+  contract the Unicode `GetLongPathNameW` needs the `\\?\` prefix (`\\?\UNC\` for UNC) for paths longer
+  than `MAX_PATH` (260); without it, on systems/configurations enforcing `MAX_PATH`, the call returns 0 →
+  `longPathName` returns the path unchanged → `fsutil.CanonicalPath` does not expand 8.3 short names
+  (`NODE_M~1`) → the Windows guard normalization (`normalizeWindowsComponent`) sees an unexpanded
+  component → guards (`IsWriteForbidden`, `isWorkspaceWriteForbidden`, `IsInsideDir`) could let writes to
+  `node_modules`/`.git`/dataDir through a long 8.3 path. On the test machine (Windows 10 19044,
+  `LongPathsEnabled=0`) a probe showed the unprefixed call still expanded short names for 356/1000-char
+  paths (the regression did not reproduce locally), but the code violated the documented Win32 contract
+  and is not guaranteed on other systems.
+- **Second bug in the same code**: prefix stripping (`strings.TrimPrefix(s, "\\?\")`, then `"\??\"`)
+  broke UNC: `\\?\UNC\server\share\x` became `UNC\server\share\x` (the leading `\\` was lost).
+- **Fix**: added package helpers `winLongPathArg` (short/relative/already-prefixed paths unchanged; long
+  `>= 248` absolute paths: `\\` → `\\?\UNC\` + rest, else `\\?\` + path) and `stripWinLongPathPrefix`
+  (`\\?\UNC\`/`\\.\UNC\`/`\??\UNC\` case-insensitively → `\\` + rest; `\\?\`/`\\.\`/`\??\` → without
+  prefix); `longPathName` calls `GetLongPathNameW` with `winLongPathArg(p)` and strips the prefix from the
+  result via `stripWinLongPathPrefix`. `CanonicalPath`/`SamePath` signatures and non-Windows behavior are
+  unchanged.
+- **Tests**: `internal/fsutil/path_windows_test.go` — `TestWinLongPathArg`, `TestStripWinLongPathPrefix`
+  (prefix contract incl. UNC and already-prefixed forms) and `TestCanonicalPathLongPathShortNames` (a real
+  > 260-char path: 8.3 short name expands, `SamePath` both ways, the `\\?\` form canonicalizes the same);
+  `internal/tools/builtin/self_guard_windows_test.go` — `TestSelfWriteGuardsLongPathShortNames` (long
+  path: a short name in `node_modules` does not bypass `self_write`/`edit`, `.git `/`.git.` on a long path
+  are rejected, a legitimate long-path write is allowed, `workspace_write` rejects an 8.3 short name of
+  the dataDir plus `.git ` and `.git.`). Existing tests are unchanged. On the test Windows 10 the new
+  integration tests would pass before the fix too (see above); the contract is pinned by the unit tests
+  `TestWinLongPathArg`/`TestStripWinLongPathPrefix` (those helpers did not exist before the fix, so the
+  tests would not compile; the old prefix stripping turned `\\?\UNC\server\share\x` into
+  `UNC\server\share\x`, which `TestStripWinLongPathPrefix` pins).
+- **Docs**: `docs/en/architecture.md` (section 6, path guards — `\\?\`/`\\?\UNC\` for long paths),
+  `docs/en/agent.md` (workspace guards), `AGENTS.md` (line 15, size kept under the < 32 KiB limit).
+- **Files**: `internal/fsutil/path_windows.go`, `internal/fsutil/path_windows_test.go`,
+  `internal/tools/builtin/self_guard_windows_test.go`, `changelog.md`, `docs/en/architecture.md`,
+  `docs/en/agent.md`, `AGENTS.md`.
+
+---
+
 ## 2026-12-29 — `web_fetch`: SSRF-защита (только публичные адреса назначения, включая редиректы и dial)
 ## 2026-12-29 — `web_fetch`: SSRF guard (public destination addresses only, including redirects and dial)
 
