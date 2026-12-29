@@ -2473,7 +2473,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   allowed roots of the session: `workspace_*` and `shell_exec` guards accept relative paths from the default
   workspace and absolute paths inside any root (same `.git`/`.env*`/data-dir/symlink/junction protections).
   Shared path helpers in `builtin/self.go` (`RealpathOfNearestExisting` — component-wise symlink/junction
-  resolution, `IsOutside`, `IsInsideDir`) are also used by the TUI `/session export` guard.
+  resolution plus Win32 component normalization on Windows, `IsOutside`, `IsInsideDir`) are also used by the
+  TUI `/session export` guard.
 - `internal/sessionimport/` — external session import (`ParseFile`, `ParsePiFile`, `ParseOpenCodeDB`, types
   `Format`/`Session`, sentinel `ErrNotExternal`): format detection by content (SQLite
   magic or `.db`/`.sqlite` extension → OpenCode; directory with `opencode.db` → OpenCode, else recursive
@@ -3137,8 +3138,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
    `node_modules` (any segment), `data` as first segment, and the actual `dataDir`/`knowledgeDir`
    (reading is allowed). Path guards resolve the real path component-wise via `os.Readlink` (Windows
    `filepath.EvalSymlinks` does not resolve junctions), so symlinks/junctions escaping the root or pointing
-   to protected dirs are denied; writes to existing symlink targets are denied; `self_write` is atomic
-   (tmp+rename, creates parents). Guards cannot be disabled by config.
+   to protected dirs are denied; on Windows every component is additionally normalized the way Win32 opens it
+   (`normalizeWindowsComponent`: trailing spaces/dots stripped — `.git `/`.git.` open `.git` — and an existing
+   component expanded via `fsutil.CanonicalPath`/`GetLongPathNameW`, so 8.3 short names such as `NODE_M~1`
+   become `node_modules`); this makes `Real`/`RealRel` the actually opened path, so `IsWriteForbidden`,
+   `isWorkspaceWriteForbidden` and `IsInsideDir` (dataDir/knowledgeDir) reject those spellings
+   (`internal/tools/builtin/self_guard_windows_test.go`); writes to existing symlink targets are denied;
+   `self_write` is atomic (tmp+rename, creates parents). Guards cannot be disabled by config.
 7. `self_checks`: `go build ./...` + `go vet ./...` + `go test ./...` in the root (finds `go` in PATH,
    `GOROOT`, `C:\Program Files\Go\bin\go.exe`), separate per-check timeouts (build 5 min, vet 5 min, test
    20 min), fail-fast (stops at the first failed step; the report contains only executed steps), ~12 KB

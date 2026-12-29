@@ -5,6 +5,73 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-29 — Нормализация имён Windows в path-guard'ах (`.git `, `.git.`, 8.3 short names)
+## 2026-12-29 — Windows name normalization in path guards (`.git `, `.git.`, 8.3 short names)
+
+### Русский
+- **Дефект безопасности**: guard'ы записи обходились написанием имён, которое Win32 нормализует при
+  открытии файла. `resolvePathLinks` (`internal/tools/builtin/self.go`) раскрывал только reparse points
+  (`os.Readlink`) и сравнивал компоненты пути буквально, поэтому `.git./config` (Win32 отбрасывает
+  хвостовую точку) и `NODE_M~1/x.js` (8.3 short name для `node_modules`) проходили проверки
+  `IsWriteForbidden` / `isWorkspaceWriteForbidden` / `IsInsideDir`: `self_write`, `edit` и `workspace_write`
+  писали в `.git`, `node_modules`, `data/` и в фактические `dataDir`/`knowledgeDir` — вопреки инварианту
+  «Path guards can't be disabled». Подтверждено тестом на реальной Windows-машине (до фикса создавались
+  файлы в `.git`/`node_modules`/`data`, перезаписывался `.git/config`).
+- **Фикс**: в `resolvePathLinks` для каждого компонента (после проверки `os.Readlink`, только при
+  `runtime.GOOS == "windows"`) новый помощник `normalizeWindowsComponent` снимает хвостовые пробелы и точки
+  (`strings.TrimRight(part, " .")`: `.git ` / `.git.` → `.git`) и для существующего компонента берёт
+  канонический путь через `fsutil.CanonicalPath` (`GetLongPathNameW` раскрывает 8.3 short names). Теперь
+  `Real`/`RealRel` — фактически открываемый путь, поэтому guard'ы, проверка `dataDir`/`knowledgeDir` и откат
+  (`internal/app/revert.go`) отклоняют такие написания. Поведение вне Windows не менялось, рекурсия по
+  symlink-целям сохранена. Примечание: на проверенной Windows-сборке хвостовой пробел в промежуточном
+  компоненте (`…\.git \config`) Win32 не разрешает (`ERROR_PATH_NOT_FOUND`), а хвостовая точка разрешается;
+  теперь оба написания отклоняет сам guard, а не ОС.
+- **Тесты**: новый `internal/tools/builtin/self_guard_windows_test.go` (`//go:build windows`):
+  `TestSelfWriteGuardsWin32PathNormalization` (запрет `.git /newfile`, `.git./newfile`, `.GIT ./newfile`,
+  `.git /hooks/pre-commit`, `node_modules /a.js`, `node_modules./a.js`, `data /x.txt`, `data./x.txt`,
+  `store /x.txt`, `store./nested/new.txt`, `kb /note.md` + проверка, что файлы не созданы; запрет `edit`
+  для `.git /config` без изменения содержимого; разрешённые `src/a.txt`, `data2/x.txt`, `.gitignore`,
+  `.github/workflows/ci.yml`, `my notes/file name.txt`, `node_modules_backup/x.txt`),
+  `TestWorkspaceWriteGuardWin32PathNormalization` (`workspace_write` с `.git /config`, `.git./config`,
+  `.git /hooks/x`, `store /x.txt`, `store./x.txt`, `kb /note.md`) и `TestSelfWriteGuardShortNames` (8.3
+  short name `NODE_M~1/x.js`; если 8.3 имена отключены — `t.Skip`). До фикса эти тесты падали: файлы
+  реально создавались в защищённых каталогах.
+- **Документация**: `docs/en/architecture.md`, `docs/en/agent.md`, `AGENTS.md` (нормализация имён Windows в
+  path guards), `changelog.md`.
+
+### English
+- **Security defect**: write guards were bypassed by spelling names the way Win32 normalizes them when
+  opening a file. `resolvePathLinks` (`internal/tools/builtin/self.go`) only expanded reparse points
+  (`os.Readlink`) and compared path components literally, so `.git./config` (Win32 strips the trailing dot)
+  and `NODE_M~1/x.js` (8.3 short name of `node_modules`) passed `IsWriteForbidden` /
+  `isWorkspaceWriteForbidden` / `IsInsideDir`: `self_write`, `edit` and `workspace_write` wrote into `.git`,
+  `node_modules`, `data/` and the actual `dataDir`/`knowledgeDir`, violating the "path guards can't be
+  disabled" invariant. Confirmed by a test on a real Windows machine (before the fix files were created in
+  `.git`/`node_modules`/`data` and `.git/config` was overwritten).
+- **Fix**: in `resolvePathLinks`, for every component (after the `os.Readlink` check and only when
+  `runtime.GOOS == "windows"`), the new `normalizeWindowsComponent` helper strips trailing spaces and dots
+  (`strings.TrimRight(part, " .")`: `.git ` / `.git.` → `.git`) and, for an existing component, takes the
+  canonical path via `fsutil.CanonicalPath` (`GetLongPathNameW` expands 8.3 short names). `Real`/`RealRel` are
+  now the path that is actually opened, so the guards, the `dataDir`/`knowledgeDir` check and revert
+  (`internal/app/revert.go`) reject those spellings. Non-Windows behavior is unchanged and recursion through
+  symlink targets is preserved. Note: on the tested Windows build a trailing space in an intermediate
+  component (`…\.git \config`) is not resolved by Win32 (`ERROR_PATH_NOT_FOUND`) while a trailing dot is;
+  now the guard itself rejects both spellings instead of the OS.
+- **Tests**: new `internal/tools/builtin/self_guard_windows_test.go` (`//go:build windows`):
+  `TestSelfWriteGuardsWin32PathNormalization` (rejects `.git /newfile`, `.git./newfile`, `.GIT ./newfile`,
+  `.git /hooks/pre-commit`, `node_modules /a.js`, `node_modules./a.js`, `data /x.txt`, `data./x.txt`,
+  `store /x.txt`, `store./nested/new.txt`, `kb /note.md` and asserts no file was created; rejects `edit` on
+  `.git /config` and keeps its content; allows `src/a.txt`, `data2/x.txt`, `.gitignore`,
+  `.github/workflows/ci.yml`, `my notes/file name.txt`, `node_modules_backup/x.txt`),
+  `TestWorkspaceWriteGuardWin32PathNormalization` (`workspace_write` with `.git /config`, `.git./config`,
+  `.git /hooks/x`, `store /x.txt`, `store./x.txt`, `kb /note.md`) and `TestSelfWriteGuardShortNames` (8.3
+  short name `NODE_M~1/x.js`; `t.Skip` when 8.3 names are disabled). Before the fix these tests failed: files
+  were really created inside protected directories.
+- **Docs**: `docs/en/architecture.md`, `docs/en/agent.md`, `AGENTS.md` (Windows name normalization in path
+  guards), `changelog.md`.
+
+---
+
 ## 2026-12-29 — Изоляция тестов от окружения процесса (ARES_LANG, ui_hidden_models)
 ## 2026-12-29 — Test isolation from the process environment (ARES_LANG, ui_hidden_models)
 

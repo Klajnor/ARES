@@ -48,7 +48,8 @@ type ResolvedPath struct {
 }
 
 // RealpathOfNearestExisting резолвит symlink/junction в существующих компонентах пути,
-// а несуществующий остаток приклеивает лексически.
+// а несуществующий остаток приклеивает лексически. На Windows дополнительно нормализует
+// каждый компонент так, как его открывает Win32 (хвостовые пробелы/точки, 8.3 short names).
 // Своя реализация вместо filepath.EvalSymlinks: на Windows EvalSymlinks не раскрывает junction.
 func RealpathOfNearestExisting(abs string) (string, error) {
 	return resolvePathLinks(filepath.Clean(abs), 0)
@@ -87,9 +88,34 @@ func resolvePathLinks(abs string, depth int) (string, error) {
 			current = resolved
 			continue
 		}
+		if runtime.GOOS == "windows" {
+			next = normalizeWindowsComponent(current, part, next)
+		}
 		current = next
 	}
 	return current, nil
+}
+
+// normalizeWindowsComponent приводит компонент пути к тому имени, которое реально
+// откроет Win32: снимает хвостовые пробелы и точки каждого компонента (`.git ` → `.git`,
+// `data.` → `data`) и для существующего компонента раскрывает 8.3 short name
+// (NODE_M~1 → node_modules) через fsutil.CanonicalPath. Без этого guard'ы
+// (IsWriteForbidden, isWorkspaceWriteForbidden, IsInsideDir) сравнивали бы буквальную
+// запись пути и пропускали запись в защищённые каталоги.
+// Только для Windows: на остальных ОС имена файлов сравниваются буквально.
+func normalizeWindowsComponent(current, part, next string) string {
+	if part != "." && part != ".." {
+		if trimmed := strings.TrimRight(part, " ."); trimmed != "" && trimmed != part {
+			next = filepath.Join(current, trimmed)
+		}
+	}
+	if _, err := os.Lstat(next); err != nil {
+		return next
+	}
+	if canonical := fsutil.CanonicalPath(next); canonical != "" {
+		return canonical
+	}
+	return next
 }
 
 // IsOutside сообщает, что target вне base (с учётом регистра на Windows).
