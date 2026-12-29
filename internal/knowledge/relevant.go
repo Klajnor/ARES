@@ -106,8 +106,9 @@ func (s *Store) SearchRelevant(query string, maxNotes int) ([]Note, error) {
 		terms = append(terms, t)
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	lock := s.lock()
+	lock.Lock()
+	defer lock.Unlock()
 	ids, err := s.ids()
 	if err != nil || len(ids) == 0 {
 		return nil, err

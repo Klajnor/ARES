@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -125,16 +126,54 @@ func serializeNote(note Note) string {
 	}, "\n")
 }
 
-// Store — файловое хранилище заметок. Операции сериализуются мьютексом
-// (генерация auto-id и read-modify-write в Write не должны гоняться между собой).
+// dirLocks — общие мьютексы по каталогу знаний: все экземпляры Store для одного
+// каталога (каждый вызов создаёт New(dir) заново) сериализуют операции между собой.
+var dirLocks sync.Map // map[string]*sync.Mutex
+
+func mutexForDir(dir string) *sync.Mutex {
+	key := filepath.Clean(dir)
+	if abs, err := filepath.Abs(key); err == nil {
+		key = filepath.Clean(abs)
+	}
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	actual, _ := dirLocks.LoadOrStore(key, &sync.Mutex{})
+	return actual.(*sync.Mutex)
+}
+
+// knowledgeLockTimeout — сколько Write ждёт освобождения межпроцессного knowledge.lock.
+const knowledgeLockTimeout = 30 * time.Second
+
+// Store — файловое хранилище заметок. Операции сериализуются общим для каталога
+// процессным мьютексом; Write дополнительно берёт межпроцессный OS-лок каталога
+// (генерация auto-id и read-modify-write Created не должны гоняться между процессами).
 type Store struct {
 	Dir string
-	mu  sync.Mutex
 }
 
 // New создаёт хранилище в каталоге dir.
 func New(dir string) *Store {
 	return &Store{Dir: dir}
+}
+
+// lock возвращает общий для каталога процессный мьютекс (не кэшируется в Store:
+// поле Dir экспортировано и может меняться).
+func (s *Store) lock() *sync.Mutex {
+	return mutexForDir(s.Dir)
+}
+
+// acquireDirWriteLock берёт межпроцессный OS-лок <dir>/locks/knowledge.lock.
+// Вызывается строго после s.lock().Lock(); lock-файл намеренно не удаляется.
+func acquireDirWriteLock(dir string) (func(), error) {
+	return fsutil.AcquireFileLock(filepath.Join(dir, "locks", "knowledge.lock"), knowledgeLockTimeout)
+}
+
+func knowledgeLockError(dir string, err error) error {
+	if errors.Is(err, fsutil.ErrFileLockTimeout) {
+		return fmt.Errorf("knowledge: не удалось получить блокировку каталога %s за %s: %w", dir, knowledgeLockTimeout, err)
+	}
+	return fmt.Errorf("knowledge: блокировка %s: %w", dir, err)
 }
 
 func (s *Store) file(id string) (string, error) {
@@ -189,8 +228,6 @@ func nowStamp() string {
 // Write создаёт или обновляет заметку.
 // Явный id валидируется как есть (без переслагивания); без id — генерируется из title с уникализацией.
 func (s *Store) Write(input WriteInput) (Note, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	title := oneLine(input.Title)
 	if title == "" {
 		return Note{}, errors.New("knowledge_write: требуется title")
@@ -201,7 +238,6 @@ func (s *Store) Write(input WriteInput) (Note, error) {
 			tags = append(tags, t)
 		}
 	}
-	now := nowStamp()
 
 	var id string
 	explicit := strings.TrimSpace(input.ID) != ""
@@ -210,7 +246,20 @@ func (s *Store) Write(input WriteInput) (Note, error) {
 		if !idRe.MatchString(id) {
 			return Note{}, fmt.Errorf("knowledge_write: некорректный id %q (допустимы a-z, 0-9, -, _)", input.ID)
 		}
-	} else {
+	}
+
+	// Порядок захвата: сначала процессный мьютекс каталога, потом межпроцессный OS-лок.
+	lock := s.lock()
+	lock.Lock()
+	defer lock.Unlock()
+	release, err := acquireDirWriteLock(s.Dir)
+	if err != nil {
+		return Note{}, knowledgeLockError(s.Dir, err)
+	}
+	defer release()
+
+	now := nowStamp()
+	if !explicit {
 		base := Slugify(title)
 		if base == "" {
 			base = "note-" + fsutil.RandomHex(6)
@@ -259,15 +308,17 @@ func (s *Store) Write(input WriteInput) (Note, error) {
 
 // Read читает заметку по id; nil, если её нет.
 func (s *Store) Read(id string) (*Note, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	lock := s.lock()
+	lock.Lock()
+	defer lock.Unlock()
 	return s.readFile(id)
 }
 
 // List возвращает метаданные всех заметок, недавно обновлённые первыми.
 func (s *Store) List() ([]Meta, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	lock := s.lock()
+	lock.Lock()
+	defer lock.Unlock()
 	ids, err := s.ids()
 	if err != nil {
 		return nil, err
@@ -296,8 +347,9 @@ type scoredNote struct {
 
 // Search ищет без учёта регистра по заголовку, тегам и тексту. Все слова запроса должны найтись.
 func (s *Store) Search(query string, limit int) ([]Note, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	lock := s.lock()
+	lock.Lock()
+	defer lock.Unlock()
 	terms := strings.Fields(strings.ToLower(query))
 	if len(terms) == 0 {
 		return nil, nil

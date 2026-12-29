@@ -187,6 +187,9 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `projects.json`, `workspaces.json`, `tasks/`, `favorites.json` and usage with an OS lock
   `<dataDir>/locks/storage.lock` (taken after the in-process dataDir mutex; 30 s wait, then the localized
   `storage.lockTimeout` error); read-only methods take no OS lock and create no files or directories.
+  The same OS file-lock helpers (`fsutil.AcquireFileLock`/`TryFileLock`, `LockFileEx`/`flock`) also guard
+  `knowledge.Store.Write` with `<knowledgeDir>/locks/knowledge.lock` (in-process per-directory mutex
+  first, then the OS lock, 30 s timeout; knowledge reads take no OS lock).
   Writes are durable: `appendJSONLine` and `fsutil.WriteFileAtomic` call `Sync()` before close/rename
   (the temp file is removed on any error). JSONL files are read line-by-line without the old 32 MiB
   scanner limit, so a session containing a >32 MiB entry stays readable.
