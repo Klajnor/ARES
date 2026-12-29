@@ -818,9 +818,11 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     active list; existing links keep working), "Back". The archived list offers "Restore" / "Back". There
     is no delete action — used projects cannot be removed, archive instead. Esc/Back/Esc return to the
     settings menu; every successful change shows a status line and reopens the manager.
-  - "Workspaces": a list of active named workspaces (`name` + path), "＋ Add workspace…" (name — slug:
-    lowercase letters, digits, `-`, `_` → path, prefilled with the runtime workspace; the path must be an
-    existing directory), "Archived (N)…" and "Back". Selecting a workspace opens its actions: "Change
+  - "Workspaces": a list of active named workspaces (`name` + path), "＋ Add workspace…" (name — human-readable:
+    letters of any alphabet including uppercase/Cyrillic, digits, space, `-`, `_`, `.`; must start with a letter
+    or digit; max 64 characters; leading/trailing spaces are trimmed and inner whitespace runs collapse to one
+    space; duplicates are rejected case-insensitively → path, prefilled with the runtime workspace; the path
+    must be an existing directory), "Archived (N)…" and "Back". Selecting a workspace opens its actions: "Change
     path…", "Rename…" (updates session references), "Archive", "Back"; the archived list offers
     "Restore" / "Back". No delete action in the UI.
 - **`/model [provider/model]`**: without an argument (fullscreen mode) — a picker: models of all providers

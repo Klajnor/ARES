@@ -5,11 +5,23 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
 	"ares/internal/fsutil"
 )
+
+// workspaceNameRe — человекочитаемое имя рабочего пространства: буквы любого алфавита
+// (включая заглавные и кириллицу), цифры, пробел, '-', '_', '.'; первый символ — буква
+// или цифра; длина 1..64 символа (Go regexp считает руны).
+var workspaceNameRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,63}$`)
+
+// normalizeWorkspaceName обрезает края и схлопывает внутренние последовательности
+// пробельных символов в один пробел.
+func normalizeWorkspaceName(raw string) string {
+	return strings.Join(strings.Fields(raw), " ")
+}
 
 // Workspace — именованная рабочая директория.
 type Workspace struct {
@@ -21,7 +33,7 @@ type Workspace struct {
 }
 
 func validateWorkspaceName(name string) error {
-	if !projectNameRe.MatchString(name) {
+	if !workspaceNameRe.MatchString(name) || strings.Contains(name, "..") {
 		return storageErr("storage.workspace.badName", name)
 	}
 	return nil
@@ -110,7 +122,7 @@ func (s *Store) AddWorkspace(ws Workspace) (Workspace, error) {
 		return Workspace{}, err
 	}
 	defer release()
-	name := strings.TrimSpace(ws.Name)
+	name := normalizeWorkspaceName(ws.Name)
 	if err := validateWorkspaceName(name); err != nil {
 		return Workspace{}, err
 	}
@@ -123,7 +135,7 @@ func (s *Store) AddWorkspace(ws Workspace) (Workspace, error) {
 		return Workspace{}, err
 	}
 	for _, existing := range workspaces {
-		if existing.Name == name {
+		if strings.EqualFold(existing.Name, name) {
 			return Workspace{}, storageErr("storage.workspace.exists", name)
 		}
 	}
@@ -145,7 +157,7 @@ func (s *Store) RenameWorkspace(oldName, newName string) (Workspace, error) {
 		return Workspace{}, err
 	}
 	defer release()
-	newName = strings.TrimSpace(newName)
+	newName = normalizeWorkspaceName(newName)
 	if err := validateWorkspaceName(newName); err != nil {
 		return Workspace{}, err
 	}
@@ -166,8 +178,8 @@ func (s *Store) RenameWorkspace(oldName, newName string) (Workspace, error) {
 	if oldName == newName {
 		return workspaces[idx], nil
 	}
-	for _, existing := range workspaces {
-		if existing.Name == newName {
+	for i, existing := range workspaces {
+		if i != idx && strings.EqualFold(existing.Name, newName) {
 			return Workspace{}, storageErr("storage.workspace.exists", newName)
 		}
 	}

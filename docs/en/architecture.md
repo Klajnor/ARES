@@ -2374,8 +2374,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   pending queue with an explicit error block;
   tests: `internal/storage/activity_test.go`, `internal/agent/activity_test.go`,
   `internal/interfaces/tui/activity_test.go`), `$ARES_DATA_DIR/projects.json` (project registry), `$ARES_DATA_DIR/workspaces.json` (named workspaces
-  registry, `workspaces.go`: `Workspace{Name, Path, Archived, CreatedAt, UpdatedAt}`; name is a slug with
-  the project-name rules, path must be an existing directory; `ListWorkspaces`/`GetWorkspace`/`AddWorkspace`
+  registry, `workspaces.go`: `Workspace{Name, Path, Archived, CreatedAt, UpdatedAt}`; name is human-readable
+  (`^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,63}$` — letters of any alphabet including uppercase/Cyrillic, digits, space, `-`,
+  `_`, `.`; must start with a letter or digit; max 64 runes; `..` rejected; spaces trimmed, inner whitespace
+  collapsed to one space; duplicates compared with `strings.EqualFold`, lookups stay exact), path must be an
+  existing directory; `ListWorkspaces`/`GetWorkspace`/`AddWorkspace`
   (duplicate name → `storage.workspace.exists`)/`RenameWorkspace` (updates `workspace_names` in sessions)/
   `SetWorkspacePath`/`SetWorkspaceArchived`/`RemoveWorkspace` (refuses when a session references it —
   `storage.workspace.inUse`)), `$ARES_DATA_DIR/tasks/<id>.json` (tasks),
@@ -2405,8 +2408,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   rewritten; `TestProjectDescriptionPathsArchive` — description/paths updates (VCS recomputed) and
   archive/restore; `TestRemoveProjectInUseGuard` — remove fails with `storage.project.inUse` while used;
   `TestArchivedProjectLinkRules` — archived projects rejected for new links, existing link allowed),
-  `internal/storage/workspaces_test.go` (`TestWorkspacesCRUDAndValidation` — add/list/get, slug rules,
-  existing-dir path, duplicates, corrupt file; `TestWorkspaceRenameArchiveAndSessionLinks` — rename updates
+  `internal/storage/workspaces_test.go` (`TestWorkspacesCRUDAndValidation` — add/list/get, name rules,
+  existing-dir path, duplicates, corrupt file; `TestWorkspaceHumanReadableNames` — uppercase/Cyrillic/space
+  names, normalization, case-insensitive duplicates; `TestWorkspaceRenameArchiveAndSessionLinks` — rename updates
   session `workspace_names`, archive flag, effective paths, link rules, in-use remove refusal;
   `TestEffectiveWorkspacesWithNamedSpacesAndNamedProjects` — explicit → named → project order, dedup;
   `TestLegacySessionProjectJSONAndImportMultiLinks` — legacy `project` loads as `projects: [project]`,
