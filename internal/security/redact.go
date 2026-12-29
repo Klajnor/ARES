@@ -170,47 +170,168 @@ var urlSecretQueryKeys = map[string]bool{
 	"secret": true, "sig": true, "signature": true,
 }
 
-// urlQuerySegmentRe находит query/fragment-сегменты текста: от '?' или '#' до разделителя
-// (пробел, кавычки, угловые скобки). Позволяет обработать ВСЕ сегменты, а не только первый '?'.
-var urlQuerySegmentRe = regexp.MustCompile(`[?#][^\s"'<>]*`)
-
 // MaskURLSecrets — безопасный для показа в ошибках/логах URL: маскирует userinfo (MaskURL),
 // значения секретных query- и fragment-параметров (key/api_key/apikey/api-key/token/access_token/
 // auth_token/authorization/password/secret/sig/signature → ***) во всех сегментах текста,
-// начинающихся с '?' или '#' (в том числе вложенных в значения параметров), и прогоняет
-// результат через Redact (зарегистрированные секреты и env-ключи). Никогда не возвращает сырые
-// секреты и не паникует. Порядок и кодировка несекретных параметров (api-version и т.п.)
-// сохраняются; сегменты без секретных параметров остаются без изменений.
+// начинающихся с '?' или '#', включая вложенные '?' внутри fragment (hash-router вида
+// #/callback?access_token=...) и значения параметров, а также перенос строки с продолжением
+// через '&' (URL, перенесённый по строке в тексте ошибки/превью). Результат прогоняется через
+// Redact (зарегистрированные секреты и env-ключи). Никогда не возвращает сырые секреты и не
+// паникует. Порядок, кодировка и пробельные символы несекретных параметров (api-version и т.п.)
+// сохраняются байт-в-байт; сегменты без секретных параметров остаются без изменений.
 func MaskURLSecrets(raw string) string {
 	return Redact(maskURLQuerySecrets(MaskURL(raw)))
 }
 
+func isQueryWhitespace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
+}
+
 // maskURLQuerySecrets маскирует секретные параметры во всех query/fragment-сегментах текста.
+// Явный сканер (без regexp): на каждом '?'/'#' вычисляется конец сегмента, сегмент
+// маскируется; неизменённые куски текста копируются байт-в-байт. Если ничего не изменилось,
+// возвращается исходная строка.
 func maskURLQuerySecrets(text string) string {
 	if !strings.ContainsAny(text, "?#") {
 		return text
 	}
-	return urlQuerySegmentRe.ReplaceAllStringFunc(text, maskQuerySegment)
+	var b strings.Builder
+	changed := false
+	last := 0
+	for i := 0; i < len(text); {
+		c := text[i]
+		if c != '?' && c != '#' {
+			i++
+			continue
+		}
+		end := querySegmentEnd(text, i)
+		seg := text[i:end]
+		masked := maskQuerySegment(seg)
+		if masked != seg {
+			if !changed {
+				b.Grow(len(text))
+				changed = true
+			}
+			b.WriteString(text[last:i])
+			b.WriteString(masked)
+			last = end
+		}
+		if end <= i {
+			end = i + 1 // страховка от зацикливания (не должна срабатывать)
+		}
+		i = end
+	}
+	if !changed {
+		return text
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+// querySegmentEnd возвращает конец сегмента, начинающегося с '?'/'#' в позиции start.
+// Сегмент заканчивается на кавычке/угловой скобке или на пробельном прогоне; исключение —
+// пробельный прогон с переводом строки (\n/\r), за которым сразу идёт '&': это перенесённый
+// по строке URL, сегмент продолжается (включая '&'). Вложенные '?'/'#' не прерывают сегмент:
+// они обрабатываются внутри maskQueryBody/maskQuerySegment.
+func querySegmentEnd(text string, start int) int {
+	i := start + 1
+	for i < len(text) {
+		c := text[i]
+		if c == '"' || c == '\'' || c == '<' || c == '>' {
+			return i
+		}
+		if isQueryWhitespace(c) {
+			j := i
+			hasNewline := false
+			for j < len(text) && isQueryWhitespace(text[j]) {
+				if text[j] == '\n' || text[j] == '\r' {
+					hasNewline = true
+				}
+				j++
+			}
+			if hasNewline && j < len(text) && text[j] == '&' {
+				i = j + 1
+				continue
+			}
+			return i
+		}
+		i++
+	}
+	return len(text)
 }
 
 // maskQuerySegment маскирует значения секретных параметров одного сегмента (ведущий '?'/'#'
-// и содержимое до разделителя). Следующий '#' внутри сегмента отделяет fragment и
-// обрабатывается как отдельный сегмент (со своим '#'); значения с вложенным '?'
-// (например ?next=https://a/?token=x) обрабатываются рекурсивно. Аргумент рекурсии каждый
-// раз строго короче, поэтому зацикливание невозможно.
+// и содержимое до конца сегмента). Сегмент может состоять из нескольких чанков, разделённых
+// пробельными прогонами (перенесённый URL: "?a=1\n&token=x"); прогоны сохраняются байт-в-байт,
+// каждый следующий чанк начинается с '&'. Внутри чанка '#' отделяет fragment, '?' внутри
+// fragment/значения (hash-router, вложенные URL) обрабатывается рекурсивно. Аргумент рекурсии
+// каждый раз строго короче, поэтому зацикливание невозможно.
 func maskQuerySegment(seg string) string {
-	if len(seg) < 2 || (seg[0] != '?' && seg[0] != '#') {
+	if len(seg) == 0 || (seg[0] != '?' && seg[0] != '#') {
 		return seg
 	}
-	body, frag := seg[1:], ""
+	var b strings.Builder
+	changed := false
+	last := 0
+	i := 0
+	first := true
+	for i < len(seg) {
+		chunkStart := i
+		for i < len(seg) && !isQueryWhitespace(seg[i]) {
+			i++
+		}
+		chunk := seg[chunkStart:i]
+		masked := chunk
+		switch {
+		case first && len(chunk) > 0 && (chunk[0] == '?' || chunk[0] == '#'):
+			masked = chunk[:1] + maskQueryBody(chunk[1:])
+		case !first && len(chunk) > 0 && chunk[0] == '&':
+			masked = "&" + maskQueryBody(chunk[1:])
+		}
+		if masked != chunk {
+			if !changed {
+				b.Grow(len(seg))
+				changed = true
+			}
+			b.WriteString(seg[last:chunkStart])
+			b.WriteString(masked)
+			last = i
+		}
+		first = false
+		for i < len(seg) && isQueryWhitespace(seg[i]) {
+			i++
+		}
+	}
+	if !changed {
+		return seg
+	}
+	b.WriteString(seg[last:])
+	return b.String()
+}
+
+// maskQueryBody маскирует тело чанка (без ведущего '?'/'#'/ '&'): сначала отделяет fragment
+// по первому '#', затем query по первому '?' в остатке. Каждая часть обрабатывается
+// maskQueryParams / maskQuerySegment; рекурсия идёт на строго более короткой подстроке.
+func maskQueryBody(body string) string {
+	if body == "" {
+		return body
+	}
+	frag := ""
 	if j := strings.IndexByte(body, '#'); j >= 0 {
 		body, frag = body[:j], body[j:]
 	}
+	query := ""
+	if j := strings.IndexByte(body, '?'); j >= 0 {
+		body, query = body[:j], body[j:]
+	}
 	out := maskQueryParams(body)
+	if query != "" {
+		out += maskQuerySegment(query)
+	}
 	if frag != "" {
 		out += maskQuerySegment(frag)
 	}
-	return seg[:1] + out
+	return out
 }
 
 // maskQueryParams маскирует значения секретных параметров в списке "a=1&b=2" (без ведущего

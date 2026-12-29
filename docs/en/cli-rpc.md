@@ -320,8 +320,9 @@ and body-read errors append `(url: <safe URL>)` to the message (the final URL af
 `resp.Request.URL`, otherwise the request URL). The URL is always sanitized with
 `security.MaskURLSecrets`: userinfo (`user:pass@` → `***@`), secret query and fragment parameters (`key`,
 `api_key`, `apikey`, `api-key`, `token`, `access_token`, `auth_token`, `authorization`, `password`,
-`secret`, `sig`, `signature` — in every `?`/`#` segment of the text, nested URLs inside parameter values
-included) and all `security.Redact` secrets (registered keys, env secrets) are masked; non-secret query
+`secret`, `sig`, `signature` — in every `?`/`#` segment of the text, nested URLs inside parameter values,
+a nested `?` inside a fragment such as `#/callback?access_token=...`, and an `&`-continued URL wrapped across
+lines such as `?model=x\n&api_key=...` included) and all `security.Redact` secrets (registered keys, env secrets) are masked; non-secret query
 parameters such as `api-version` stay visible. Example: `LLM: HTTP 401 Unauthorized: Authentication Fails...
 (request_id: ...) (url: https://api.deepseek.com/chat/completions) (check this provider's API key in the Providers menu, provider env or AI_API_KEY — key may be invalid, expired or revoked; for keyless local endpoints leave the key empty)` (the 401/403 hint is localized by `ARES_LANG`; RU uses «проверьте API-ключ этого провайдера в меню Providers, env провайдера или AI_API_KEY — …»)..
 

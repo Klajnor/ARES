@@ -714,6 +714,44 @@ func TestPermissionSummaryMasksQuerySecretBeforeFirstQuestionMark(t *testing.T) 
 	}
 }
 
+// TestPermissionSummaryMasksMultilineAndHashRouterSecrets: '?' не мешает маскировке, а
+// перенесённый по строке URL (?model=x\n&api_key=SECRET) и hash-router fragment
+// (#/callback?access_token=SECRET) тоже не оставляют сырой секрет в сводке разрешения.
+func TestPermissionSummaryMasksMultilineAndHashRouterSecrets(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	const secret = "sk-multiline-preview-secret-445566"
+	cases := []struct {
+		name    string
+		command string
+		want    string
+	}{
+		{
+			name:    "перенесённый URL",
+			command: `curl "https://api.example.com/v1?model=x` + "\n" + `&api_key=` + secret + `"`,
+			want:    "api_key=***",
+		},
+		{
+			name:    "hash-router fragment",
+			command: `curl "https://app.example/#/callback?access_token=` + secret + `"`,
+			want:    "access_token=***",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			summary := permissionSummary(ToolCallInfo{
+				ID: "call-1", Name: "shell_exec",
+				Parsed: map[string]any{"command": tc.command},
+			})
+			if strings.Contains(summary, secret) {
+				t.Errorf("Summary содержит секрет: %q", summary)
+			}
+			if !strings.Contains(summary, tc.want) {
+				t.Errorf("Summary = %q, want %q", summary, tc.want)
+			}
+		})
+	}
+}
+
 // TestPermissionEmptyPolicyAllowsEverythingWithoutAsking: пустая политика = allow all,
 // callback AskPermission не вызывается ни разу; внешний BeforeToolCall сохраняется.
 func TestPermissionEmptyPolicyAllowsAndExternalHookKept(t *testing.T) {

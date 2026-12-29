@@ -169,6 +169,162 @@ func TestMaskURLSecretsAllSegments(t *testing.T) {
 	}
 }
 
+// TestMaskURLSecretsFragmentNestedQuery: hash-router fragment с вложенным '?' — секретный
+// параметр после '?' внутри fragment тоже маскируется (#/callback?access_token=...).
+func TestMaskURLSecretsFragmentNestedQuery(t *testing.T) {
+	const secret = "SECRET-fragment-nested-987654"
+	cases := []struct {
+		name  string
+		in    string
+		wants []string
+	}{
+		{
+			name:  "hash-router callback",
+			in:    "https://app.example/#/callback?access_token=" + secret,
+			wants: []string{"https://app.example/#/callback?access_token=***"},
+		},
+		{
+			name:  "fragment сразу с '?'",
+			in:    "https://app.example/#?token=" + secret,
+			wants: []string{"#?token=***"},
+		},
+		{
+			name:  "fragment с section и несколькими параметрами",
+			in:    "https://app.example/#section?token=" + secret + "&x=1",
+			wants: []string{"#section?token=***&x=1"},
+		},
+		{
+			name:  "несколько '#'",
+			in:    "https://app.example/#/cb?token=" + secret + "#other",
+			wants: []string{"#/cb?token=***#other"},
+		},
+		{
+			name:  "несколько '?'",
+			in:    "https://app.example/#/cb?token=" + secret + "?x=1",
+			wants: []string{"#/cb?token=***?x=1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := MaskURLSecrets(tc.in)
+			if strings.Contains(got, secret) {
+				t.Errorf("MaskURLSecrets(%q) = %q, утечка секрета", tc.in, got)
+			}
+			for _, want := range tc.wants {
+				if !strings.Contains(got, want) {
+					t.Errorf("MaskURLSecrets(%q) = %q, нет %q", tc.in, got, want)
+				}
+			}
+		})
+	}
+	// Регресс: обычный fragment-параметр (без вложенного '?') по-прежнему маскируется.
+	if got := MaskURLSecrets("https://app.example/cb#key=" + secret); strings.Contains(got, secret) {
+		t.Errorf("#key не замаскирован: %q", got)
+	}
+}
+
+// TestMaskURLSecretsNewlineContinuation: URL, перенесённый по строке (перевод строки и '&'
+// в начале следующей строки), маскируется; пробельные прогоны сохраняются байт-в-байт.
+func TestMaskURLSecretsNewlineContinuation(t *testing.T) {
+	const secret = "SECRET-newline-cont-123456"
+	masked := []struct {
+		name  string
+		in    string
+		wants []string
+	}{
+		{
+			name:  "\\n и &api_key",
+			in:    "?model=x\n&api_key=" + secret,
+			wants: []string{"?model=x\n&api_key=***"},
+		},
+		{
+			name:  "\\r\\n и &api_key",
+			in:    "https://a.example/v1?model=x\r\n&api_key=" + secret,
+			wants: []string{"?model=x\r\n&api_key=***"},
+		},
+		{
+			name:  "несколько продолжений, b=2 сохранён",
+			in:    "?a=1\n&b=2\n&token=" + secret,
+			wants: []string{"?a=1\n&b=2\n&token=***"},
+		},
+		{
+			name:  "продолжение с вложенным URL",
+			in:    "?a=1\n&next=https://b.example/?token=" + secret,
+			wants: []string{"?a=1\n&next=https://b.example/?token=***"},
+		},
+		{
+			name:  "продолжение с #token",
+			in:    "?a=1\n&x=2#token=" + secret,
+			wants: []string{"?a=1\n&x=2#token=***"},
+		},
+		{
+			name:  "продолжение через несколько строк",
+			in:    "?a=1\n&\n&token=" + secret,
+			wants: []string{"?a=1\n&\n&token=***"},
+		},
+		{
+			name:  "продолжение через пустые строки",
+			in:    "?a=1\r\n\r\n&token=" + secret,
+			wants: []string{"?a=1\r\n\r\n&token=***"},
+		},
+		{
+			name:  "пробелы вокруг перевода строки",
+			in:    "?a=1 \n &token=" + secret,
+			wants: []string{"?a=1 \n &token=***"},
+		},
+	}
+	for _, tc := range masked {
+		t.Run(tc.name, func(t *testing.T) {
+			got := MaskURLSecrets(tc.in)
+			if strings.Contains(got, secret) {
+				t.Errorf("MaskURLSecrets(%q) = %q, утечка секрета", tc.in, got)
+			}
+			for _, want := range tc.wants {
+				if !strings.Contains(got, want) {
+					t.Errorf("MaskURLSecrets(%q) = %q, нет %q", tc.in, got, want)
+				}
+			}
+		})
+	}
+
+	// Перенос без '&' (и перенос между сегментами) не склеивает строки — текст без секретов
+	// не меняется байт-в-байт.
+	unchanged := []string{
+		"?a=1\nb=2",
+		"?a=1\ntoken=" + secret,
+		"?a=1 \n https://b.example/",
+		"what?\n&how",
+		"what?\r\n&how",
+		"#section",
+		"#a=1&b=2",
+		"see [x](https://a.example/#section)",
+		"`?a=1`\n`&b=2`",
+	}
+	for _, in := range unchanged {
+		if got := MaskURLSecrets(in); got != in {
+			t.Errorf("MaskURLSecrets(%q) = %q, текст без секретов изменён", in, got)
+		}
+	}
+}
+
+// TestMaskURLSecretsIdempotent: повторное применение не меняет результат.
+func TestMaskURLSecretsIdempotent(t *testing.T) {
+	const secret = "SECRET-idempotent-123456"
+	for _, in := range []string{
+		"https://app.example/#/callback?access_token=" + secret,
+		"https://a.example/v1?model=x\n&api_key=" + secret + "&keep=1",
+		"https://api.example.com/v1?key=" + secret + "#token=" + secret + "&state=ok",
+		"https://proxy.example/redirect?next=https://a.example/?token=" + secret + "&x=1",
+		"plain text",
+	} {
+		once := MaskURLSecrets(in)
+		twice := MaskURLSecrets(once)
+		if twice != once {
+			t.Errorf("не идемпотентно: in=%q once=%q twice=%q", in, once, twice)
+		}
+	}
+}
+
 // TestMaskURLSecretsPathologicalInputs: любой вход (включая вложенные '?'/'#' и мусор)
 // обрабатывается без паники и зацикливания.
 func TestMaskURLSecretsPathologicalInputs(t *testing.T) {
@@ -182,9 +338,16 @@ func TestMaskURLSecretsPathologicalInputs(t *testing.T) {
 		"https://a.example/?token=" + secret + "\nhttps://b.example/#key=" + secret,
 		"<a href=\"https://a.example/?key=" + secret + "\">x</a>",
 		"https://a.example/?token=" + secret + "'suffix",
+		strings.Repeat("#a?b", 200) + "#?token=" + secret,
+		"?a=1\n&\n&token=" + secret,
+		"?a=1\r\n\r\n&token=" + secret,
+		"#%zz?access_token=" + secret,
+		"?a=1\n& token=" + secret, // после '&' пробел: секрет не обязан маскироваться, главное — без паники
+		strings.Repeat("?a=1\n&", 100) + "token=" + secret,
+		strings.Repeat("\n", 200) + "?token=" + secret,
 	} {
 		got := MaskURLSecrets(in)
-		if strings.Contains(got, secret) {
+		if strings.Contains(got, secret) && in != "?a=1\n& token="+secret {
 			t.Errorf("MaskURLSecrets(%q) = %q, утечка секрета", in, got)
 		}
 	}
