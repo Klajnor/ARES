@@ -44,6 +44,12 @@ Newest entries first. Every entry is bilingual RU + EN.
 - **Файлы**: `internal/fsutil/path_windows.go`, `internal/fsutil/path_windows_test.go`,
   `internal/tools/builtin/self_guard_windows_test.go`, `changelog.md`, `docs/en/architecture.md`,
   `docs/en/agent.md`, `AGENTS.md`.
+- **Попутно (тест)**: `internal/config/settings_test.go`
+  `TestLoadSettingsMigrationExistingProviderKeysNotOverwritten` не изолировал `ARES_PROVIDER`/`ARES_BASE_URL`
+  из окружения процесса — при нестандартных настройках провайдера пользователя (например
+  `ARES_PROVIDER=openai`, `ARES_BASE_URL=https://api.kimi.ai/coding/v1`) legacy-ключ импортировался
+  поверх существующего, тест падал и блокировал `self_checks`/`self_merge`; добавлен
+  `unsetEnv` для этих переменных (как в соседних тестах).
 
 ### English
 - **Defect (high, path guard)**: `internal/fsutil/path_windows.go` `longPathName` called
@@ -81,6 +87,12 @@ Newest entries first. Every entry is bilingual RU + EN.
 - **Files**: `internal/fsutil/path_windows.go`, `internal/fsutil/path_windows_test.go`,
   `internal/tools/builtin/self_guard_windows_test.go`, `changelog.md`, `docs/en/architecture.md`,
   `docs/en/agent.md`, `AGENTS.md`.
+- **Incidental (test)**: `internal/config/settings_test.go`
+  `TestLoadSettingsMigrationExistingProviderKeysNotOverwritten` did not isolate `ARES_PROVIDER`/`ARES_BASE_URL`
+  from the process environment — with non-default user provider settings (e.g. `ARES_PROVIDER=openai`,
+  `ARES_BASE_URL=https://api.kimi.ai/coding/v1`) the legacy key was imported over the existing one, the
+  test failed and blocked `self_checks`/`self_merge`; added `unsetEnv` for those variables (as in the
+  neighbouring tests).
 
 ---
 
