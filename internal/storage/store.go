@@ -16,6 +16,7 @@ import (
 
 	"ares/internal/fsutil"
 	"ares/internal/llm"
+	"ares/internal/snapshots"
 )
 
 // timeLayout — фиксированная ширина, чтобы сортировка по строкам совпадала с хронологией.
@@ -120,6 +121,12 @@ func (s *Store) ensureDir() error {
 var (
 	writeSessionFile   = fsutil.WriteFileAtomic
 	truncateSessionLog = truncateFileTo
+
+	// removeSessionSnapshots — seam для тестов: удаляет каталог снапшотов сессии
+	// (подмена безопасна: тесты storage не параллельны и восстанавливают значение через t.Cleanup).
+	removeSessionSnapshots = func(dataDir, sessionID string) error {
+		return snapshots.GetStore(dataDir).RemoveSession(sessionID)
+	}
 )
 
 // truncateFileTo усекает файл до size с Sync (компенсация неудавшегося append).
@@ -368,8 +375,14 @@ func (s *Store) ListChildSessions(parentSessionID string) ([]Session, error) {
 	return children, nil
 }
 
-// DeleteSession удаляет сессию и рекурсивно все дочерние сессии по parent_session_id.
-// Возвращает true, если сессия существовала.
+// DeleteSession удаляет сессию и рекурсивно все дочерние сессии по parent_session_id:
+// мету, сообщения, usage, activity-sidecar и каталог снапшотов <dataDir>/snapshots/<id>
+// (через snapshots.Store.RemoveSession). Lock-файлы (<dataDir>/locks/turns/<id>.lock)
+// намеренно НЕ удаляются (инвариант «lock files are never deleted»). Ошибки удаления
+// файлов возвращаются сразу; ошибки удаления снапшотов агрегируются (errors.Join) и
+// возвращаются при ok=true, не прерывая удаление остальных сессий каскада.
+// Порядок блокировок: s.mu → storage.lock → snapshots.Store.mu (обратного пути нет:
+// snapshots не импортирует storage). Возвращает true, если сессия существовала.
 func (s *Store) DeleteSession(id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -409,14 +422,18 @@ func (s *Store) DeleteSession(id string) (bool, error) {
 		toDelete = append(toDelete, current)
 		queue = append(queue, childrenOf[current]...)
 	}
+	var snapErrs []error
 	for _, sessionID := range toDelete {
 		for _, file := range []string{s.sessionFile(sessionID), s.messagesFile(sessionID), s.usageFile(sessionID), s.activityFile(sessionID)} {
 			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return true, err
 			}
 		}
+		if err := removeSessionSnapshots(s.dataDir, sessionID); err != nil {
+			snapErrs = append(snapErrs, storageErrWrap("storage.session.snapshotsRemove", err, sessionID))
+		}
 	}
-	return true, nil
+	return true, errors.Join(snapErrs...)
 }
 
 // AddMessage добавляет сообщение в <id>.jsonl (append через O_APPEND) и обновляет updated_at сессии.

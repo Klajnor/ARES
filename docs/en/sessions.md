@@ -235,7 +235,9 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   error), broken message lines and JSON lines with an empty/missing role (`null`, `{}`) are skipped, zero
   messages are allowed; the header `id` is preserved when
   it is valid and free (otherwise a fresh id; the session metadata as well as orphaned
-  `<id>.jsonl`/`<id>.usage.jsonl` files count as taken); the title is trimmed (empty → the default `Новая сессия`,
+  `<id>.jsonl`/`<id>.usage.jsonl` files, the snapshots directory `<dataDir>/snapshots/<id>` (foreign
+  checkpoints) and an actively held turn lock (`<dataDir>/locks/turns/<id>.lock`, held by a running process)
+  count as taken; a leftover unlocked lock file does not count); the title is trimmed (empty → the default `Новая сессия`,
   as everywhere in storage) and limited to 200 runes; the role defaults to `orchestrator` (a valid
   primary-capable agent); `created_at` is kept or set to
   the current time; workspaces are trimmed, normalized to lexically absolute paths (the directories do not
@@ -384,7 +386,9 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   → write `meta.json` atomically → update the in-memory cache only after success, so `meta.json` never
   references a missing blob. Listing checkpoints (`List`) reads from disk and creates nothing. Only the
   latest **20** checkpoints per root session are kept; pruning removes only directories matching our
-  `turn-<16hex>` format and never foreign files/directories.
+  `turn-<16hex>` format and never foreign files/directories. Deleting a session (`/sessions` → Delete)
+  removes its snapshots directory too (`snapshots.Store.RemoveSession`), so no checkpoints are left behind;
+  turn lock files (`<dataDir>/locks/turns/<id>.lock`) are never deleted.
 - **Honest limits**:
   - only `edit`/`self_write`/`workspace_write` are tracked (not `shell_exec`, MCP or external programs);
   - pre-image size limit is **8 MiB** per file; larger files, unreadable pre-images or rare snapshot write

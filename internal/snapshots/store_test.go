@@ -391,3 +391,67 @@ func TestCaptureParallelSameStore(t *testing.T) {
 		t.Errorf("meta.json missing: %v", err)
 	}
 }
+
+func TestRemoveSessionRemovesDirAndCache(t *testing.T) {
+	dataDir := t.TempDir()
+	ws := t.TempDir()
+	store := NewStore(dataDir)
+	f1 := filepath.Join(ws, "a.txt")
+	if err := os.WriteFile(f1, []byte("one"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !store.Capture("root-1", "0123456789abcdef", "", f1, ws, 0o644, []byte("one"), true) {
+		t.Fatal("Capture failed")
+	}
+	list, err := store.List("root-1")
+	if err != nil || len(list) != 1 || len(list[0].Files) != 1 {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	if err := store.RemoveSession("root-1"); err != nil {
+		t.Fatalf("RemoveSession: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "snapshots", "root-1")); !os.IsNotExist(err) {
+		t.Errorf("snapshots session dir must be removed: %v", err)
+	}
+	if list, err := store.List("root-1"); err != nil || len(list) != 0 {
+		t.Fatalf("List after RemoveSession = %+v, %v", list, err)
+	}
+	// Повторный Capture с тем же rootID/turnID (новый файл): кэш metas/seen должен быть
+	// очищен, иначе старые Files (a.txt) остались бы в новом чекпоинте.
+	f2 := filepath.Join(ws, "b.txt")
+	if err := os.WriteFile(f2, []byte("two"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !store.Capture("root-1", "0123456789abcdef", "", f2, ws, 0o644, []byte("two"), true) {
+		t.Fatal("Capture after RemoveSession failed")
+	}
+	list, err = store.List("root-1")
+	if err != nil || len(list) != 1 || len(list[0].Files) != 1 {
+		t.Fatalf("List after re-Capture = %+v, %v", list, err)
+	}
+	if list[0].Files[0].Rel != "b.txt" {
+		t.Errorf("Files[0].Rel = %q, want b.txt (cache must be cleared)", list[0].Files[0].Rel)
+	}
+
+	// Несуществующая сессия — не ошибка.
+	if err := store.RemoveSession("missing-sess"); err != nil {
+		t.Errorf("RemoveSession missing = %v, want nil", err)
+	}
+	// Невалидный id — ошибка и ничего не удалено вне baseDir.
+	marker := filepath.Join(dataDir, "marker.txt")
+	if err := os.WriteFile(marker, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"../x", "", "..", "a/b"} {
+		if err := store.RemoveSession(bad); err == nil {
+			t.Errorf("RemoveSession(%q) must error", bad)
+		}
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("marker file must not be deleted: %v", err)
+	}
+	// Неинициализированный Store (пустой dataDir) — nil.
+	if err := NewStore("").RemoveSession("ses"); err != nil {
+		t.Errorf("NewStore(\"\").RemoveSession = %v, want nil", err)
+	}
+}

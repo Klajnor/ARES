@@ -533,6 +533,40 @@ func (s *Store) List(rootSessionID string) ([]Meta, error) {
 	return out, nil
 }
 
+// RemoveSession удаляет каталог снапшотов сессии <baseDir>/<rootSessionID> и
+// очищает кэш-записи (metas/seen) этого каталога и вложенных; чужие каталоги не
+// трогает. Отсутствие каталога — не ошибка; пустой dataDir/неинициализированный
+// Store — nil; невалидный rootSessionID — ошибка (как у List).
+func (s *Store) RemoveSession(rootSessionID string) error {
+	if s == nil || s.dataDir == "" || s.baseDir == "" {
+		return nil
+	}
+	if !validRootID(rootSessionID) {
+		return errors.New("snapshots: invalid root session id")
+	}
+	sessionDir := filepath.Clean(filepath.Join(s.baseDir, rootSessionID))
+	if filepath.Dir(sessionDir) != filepath.Clean(s.baseDir) {
+		return errors.New("snapshots: invalid root session id")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prefix := sessionDir + string(filepath.Separator)
+	for dir := range s.metas {
+		if dir == sessionDir || strings.HasPrefix(dir, prefix) {
+			delete(s.metas, dir)
+		}
+	}
+	for dir := range s.seen {
+		if dir == sessionDir || strings.HasPrefix(dir, prefix) {
+			delete(s.seen, dir)
+		}
+	}
+	if err := os.RemoveAll(sessionDir); err != nil {
+		return fmt.Errorf("snapshots: remove session snapshots %s: %w", rootSessionID, err)
+	}
+	return nil
+}
+
 // GetMeta читает meta.json чекпоинта с диска (не из кэша) и нормализует
 // ID/RootSessionID по проверенному пути.
 func (s *Store) GetMeta(rootSessionID, checkpointID string) (Meta, error) {
