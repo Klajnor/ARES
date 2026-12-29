@@ -64,7 +64,10 @@ Test speed and environment isolation:
   paging of `big.txt` (`start_line=1001`), binary/long-line/20 MB file; `shell_test.go`
   (`TestShellCommandArgs`, `TestShellExecTimeoutWithOutput`, `TestShellExecOutputLimitKeepsHeadAndTail`);
   `internal/selfupdate/buffer_test.go` (`TestBoundedStreamBufferDirect`, `TestRunProcessBoundedOutput`,
-  `TestRunProcessTimeoutKillsUnixProcessGroup` — Unix-only at runtime), `manager_test.go`
+  `TestRunProcessTimeoutKillsUnixProcessGroup` — Unix-only at runtime), `process_test.go`
+  (`TestRunProcessTimeoutWrapsErrTimeoutAndDeadline`, `TestRunProcessCancelReturnsCtxErrorWhenKillFails`,
+  `TestRunProcessCancelKillErrorDetailKeepsContextErr`, `TestRunProcessEnvCanceledDuringRunKillsProcess`),
+  `manager_test.go`
   (`TestManagerResetDeniedOnMain`/`TestManagerResetDeniedOnMaster`); `internal/agent/partial_cancel_test.go`
   (`TestPartialAssistantTextSavedOnCancel`, `TestCancelBeforeFirstDeltaSavesNothing`,
   `TestCancelDiscardsPartialToolCalls`); `internal/interfaces/tui/verbose_tools_test.go`
