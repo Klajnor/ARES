@@ -669,6 +669,51 @@ func TestPermissionSummaryMasksSecrets(t *testing.T) {
 	}
 }
 
+// TestPermissionSummaryMasksQuerySecretBeforeFirstQuestionMark: '?' в тексте команды до URL
+// (echo "why?"; curl "...?api_key=SECRET") не должен мешать маскировке query-секрета —
+// значение не зарегистрировано в env/RegisterSecret, поэтому спасает только MaskURLSecrets.
+func TestPermissionSummaryMasksQuerySecretBeforeFirstQuestionMark(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	const secret = "sk-query-preview-secret-778899"
+	cases := []struct {
+		name string
+		call ToolCallInfo
+	}{
+		{
+			name: "shell_exec команда",
+			call: ToolCallInfo{
+				ID: "call-1", Name: "shell_exec",
+				Arguments: `{"command":"echo \"why?\"; curl \"https://api.example.com/v1?api_key=` + secret + `\""}`,
+				Parsed:    map[string]any{"command": `echo "why?"; curl "https://api.example.com/v1?api_key=` + secret + `"`},
+			},
+		},
+		{
+			name: "произвольные аргументы тула",
+			call: ToolCallInfo{
+				ID: "call-2", Name: "web_fetch",
+				Arguments: `{"url":"https://a.example/?x=1","next":"https://b.example/#token=` + secret + `"}`,
+				Parsed:    map[string]any{"url": "https://a.example/?x=1"},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			summary := permissionSummary(tc.call)
+			if strings.Contains(summary, secret) {
+				t.Errorf("Summary содержит секрет: %q", summary)
+			}
+			if !strings.Contains(summary, "***") {
+				t.Errorf("Summary без маскировки: %q", summary)
+			}
+		})
+	}
+	if s := permissionSummary(ToolCallInfo{ID: "c", Name: "shell_exec", Parsed: map[string]any{
+		"command": `echo "why?"; curl "https://api.example.com/v1?api_key=` + secret + `"`,
+	}}); !strings.Contains(s, "api_key=***") || !strings.Contains(s, `echo "why?"`) {
+		t.Errorf("Summary = %q, want api_key=*** и сохранённый текст команды", s)
+	}
+}
+
 // TestPermissionEmptyPolicyAllowsEverythingWithoutAsking: пустая политика = allow all,
 // callback AskPermission не вызывается ни разу; внешний BeforeToolCall сохраняется.
 func TestPermissionEmptyPolicyAllowsAndExternalHookKept(t *testing.T) {

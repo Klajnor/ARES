@@ -331,10 +331,11 @@ legacy-строки `AI_API_KEY`/`ARES_API_KEY` удаляются. Пустой
 Ошибки запросов LLM показывают фактический целевой URL: к ошибкам не-2xx HTTP-ответов, сетевым ошибкам,
 таймаутам/отмене и ошибкам чтения тела добавляется `(url: <безопасный URL>)` (конечный URL после
 HTTP-редиректов из `resp.Request.URL`, иначе URL запроса). URL всегда санитизируется через
-`security.MaskURLSecrets`: userinfo (`user:pass@` → `***@`), секретные query-параметры (`key`, `api_key`,
-`apikey`, `api-key`, `token`, `access_token`, `auth_token`, `authorization`, `password`, `secret`, `sig`,
-`signature`) и все секреты `security.Redact` (зарегистрированные ключи, env-секреты) маскируются;
-несекретные query-параметры вроде `api-version` остаются видимыми. Пример: `LLM: HTTP 401 Unauthorized:
+`security.MaskURLSecrets`: userinfo (`user:pass@` → `***@`), секретные query- и fragment-параметры
+(`key`, `api_key`, `apikey`, `api-key`, `token`, `access_token`, `auth_token`, `authorization`,
+`password`, `secret`, `sig`, `signature` — во всех `?`/`#`-сегментах текста, включая вложенные URL в
+значениях параметров) и все секреты `security.Redact` (зарегистрированные ключи, env-секреты)
+маскируются; несекретные query-параметры вроде `api-version` остаются видимыми. Пример: `LLM: HTTP 401 Unauthorized:
 Authentication Fails... (request_id: ...) (url: https://api.deepseek.com/chat/completions) (проверьте
 API-ключ этого провайдера в меню Providers, env провайдера или AI_API_KEY — ключ может быть неверным,
 истёкшим или отозванным; для локальных endpoint'ов без ключа оставьте ключ пустым)` (подсказка 401/403

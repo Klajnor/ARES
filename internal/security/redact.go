@@ -170,37 +170,79 @@ var urlSecretQueryKeys = map[string]bool{
 	"secret": true, "sig": true, "signature": true,
 }
 
+// urlQuerySegmentRe находит query/fragment-сегменты текста: от '?' или '#' до разделителя
+// (пробел, кавычки, угловые скобки). Позволяет обработать ВСЕ сегменты, а не только первый '?'.
+var urlQuerySegmentRe = regexp.MustCompile(`[?#][^\s"'<>]*`)
+
 // MaskURLSecrets — безопасный для показа в ошибках/логах URL: маскирует userinfo (MaskURL),
-// значения секретных query-параметров (key/api_key/apikey/api-key/token/access_token/
-// auth_token/authorization/password/secret/sig/signature → ***) и прогоняет результат через
-// Redact (зарегистрированные секреты и env-ключи). Никогда не возвращает сырые секреты и не паникует.
-// Порядок и кодировка несекретных параметров (api-version и т.п.) сохраняются.
+// значения секретных query- и fragment-параметров (key/api_key/apikey/api-key/token/access_token/
+// auth_token/authorization/password/secret/sig/signature → ***) во всех сегментах текста,
+// начинающихся с '?' или '#' (в том числе вложенных в значения параметров), и прогоняет
+// результат через Redact (зарегистрированные секреты и env-ключи). Никогда не возвращает сырые
+// секреты и не паникует. Порядок и кодировка несекретных параметров (api-version и т.п.)
+// сохраняются; сегменты без секретных параметров остаются без изменений.
 func MaskURLSecrets(raw string) string {
-	masked := MaskURL(raw)
-	if i := strings.IndexByte(masked, '?'); i >= 0 {
-		head, rest := masked[:i], masked[i+1:]
-		frag := ""
-		if j := strings.IndexByte(rest, '#'); j >= 0 {
-			rest, frag = rest[:j], rest[j:]
+	return Redact(maskURLQuerySecrets(MaskURL(raw)))
+}
+
+// maskURLQuerySecrets маскирует секретные параметры во всех query/fragment-сегментах текста.
+func maskURLQuerySecrets(text string) string {
+	if !strings.ContainsAny(text, "?#") {
+		return text
+	}
+	return urlQuerySegmentRe.ReplaceAllStringFunc(text, maskQuerySegment)
+}
+
+// maskQuerySegment маскирует значения секретных параметров одного сегмента (ведущий '?'/'#'
+// и содержимое до разделителя). Следующий '#' внутри сегмента отделяет fragment и
+// обрабатывается как отдельный сегмент (со своим '#'); значения с вложенным '?'
+// (например ?next=https://a/?token=x) обрабатываются рекурсивно. Аргумент рекурсии каждый
+// раз строго короче, поэтому зацикливание невозможно.
+func maskQuerySegment(seg string) string {
+	if len(seg) < 2 || (seg[0] != '?' && seg[0] != '#') {
+		return seg
+	}
+	body, frag := seg[1:], ""
+	if j := strings.IndexByte(body, '#'); j >= 0 {
+		body, frag = body[:j], body[j:]
+	}
+	out := maskQueryParams(body)
+	if frag != "" {
+		out += maskQuerySegment(frag)
+	}
+	return seg[:1] + out
+}
+
+// maskQueryParams маскирует значения секретных параметров в списке "a=1&b=2" (без ведущего
+// '?'/'#'). Порядок, кодировка имён и значения несекретных параметров сохраняются;
+// значение со вложенным '?' (URL внутри параметра) обрабатывается рекурсивно.
+func maskQueryParams(list string) string {
+	if list == "" {
+		return list
+	}
+	parts := strings.Split(list, "&")
+	changed := false
+	for idx, part := range parts {
+		name, value, hasEq := strings.Cut(part, "=")
+		decoded, err := url.QueryUnescape(name)
+		if err != nil {
+			decoded = name
 		}
-		parts := strings.Split(rest, "&")
-		changed := false
-		for idx, part := range parts {
-			name, _, hasEq := strings.Cut(part, "=")
-			decoded, err := url.QueryUnescape(name)
-			if err != nil {
-				decoded = name
-			}
-			if hasEq && urlSecretQueryKeys[strings.ToLower(decoded)] {
-				parts[idx] = name + "=" + mask
+		if hasEq && strings.ContainsRune(value, '?') {
+			if safe := maskURLQuerySecrets(value); safe != value {
+				parts[idx] = name + "=" + safe
 				changed = true
 			}
 		}
-		if changed {
-			masked = head + "?" + strings.Join(parts, "&") + frag
+		if hasEq && urlSecretQueryKeys[strings.ToLower(decoded)] {
+			parts[idx] = name + "=" + mask
+			changed = true
 		}
 	}
-	return Redact(masked)
+	if !changed {
+		return list
+	}
+	return strings.Join(parts, "&")
 }
 
 // RedactAny рекурсивно маскирует секреты в строках внутри JSON-подобных значений.
