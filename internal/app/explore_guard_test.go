@@ -14,6 +14,7 @@ import (
 // расширит tools explore в agents.json, инструменты с isReadOnlyRole-гардом
 // отказывают explore в изменяющих действиях (защита в глубину).
 func TestExploreExpandedToolsStillDeniedMutatingActions(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // язык сообщений тулов берётся из окружения процесса
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module ares\n\ngo 1.27\n"), 0o644); err != nil {
 		t.Fatal(err)

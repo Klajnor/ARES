@@ -231,6 +231,7 @@ func TestSafeArchivePath(t *testing.T) {
 }
 
 func TestExtractRejectsGoParentTraversal(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // тексты ошибок локализованы по окружению процесса
 	// go/../evil и tar-вариант — вне go/ писать нельзя
 	zipData := buildZip(t, [][2]string{
 		{"go/bin/" + goExeName(), "ok"},
@@ -386,6 +387,7 @@ func TestExtractKeepsOldInstallationOnFailure(t *testing.T) {
 }
 
 func TestExtractSizeLimitZipAndTar(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // тексты ошибок локализованы по окружению процесса
 	oldLimit := maxExtractSize
 	maxExtractSize = 100
 	defer func() { maxExtractSize = oldLimit }()
@@ -734,6 +736,7 @@ func TestInstallFromFakeIndex(t *testing.T) {
 }
 
 func TestInstallExplicitVersion(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // тексты ошибок локализованы по окружению процесса
 	archive := fakeArchive(t, "go1.27.5")
 	fake := newFakeGoServer(t, "go1.27.5", archive, runtime.GOARCH)
 	dir := filepath.Join(t.TempDir(), "sdk")
@@ -749,6 +752,7 @@ func TestInstallExplicitVersion(t *testing.T) {
 }
 
 func TestInstallWrongSHA256(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // тексты ошибок локализованы по окружению процесса
 	archive := fakeArchive(t, "go1.99.0")
 	fake := newFakeGoServer(t, "go1.99.0", archive, runtime.GOARCH)
 	// подменяем sha в индексе на неверный
@@ -796,6 +800,7 @@ func TestInstallBadIndex(t *testing.T) {
 }
 
 func TestExtractZipSlipAndTarSlip(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // тексты ошибок локализованы по окружению процесса
 	// zip-slip
 	zipData := buildZip(t, [][2]string{
 		{"go/bin/" + goExeName(), "ok"},

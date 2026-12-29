@@ -145,6 +145,7 @@ func TestFetchAndRefreshProviderModels(t *testing.T) {
 }
 
 func TestFetchProviderModelsFiltersAndErrors(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // язык ошибок берётся из окружения процесса (после reload настроек)
 	const key = "sk-refresh-embed-key-8888"
 	querySecret := "sk-query-echo-secret-4321"
 
