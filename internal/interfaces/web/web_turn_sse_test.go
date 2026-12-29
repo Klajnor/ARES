@@ -294,8 +294,12 @@ func (d *deadlineSSEWriter) Write(p []byte) (int, error) {
 		dl := d.deadline
 		d.mu.Unlock()
 		if dl.IsZero() {
-			time.Sleep(5 * time.Millisecond)
-			continue
+			// Дедлайн не задан — запись проходит; это делает поле writes живым, а проверку
+			// writeCount() == 0 в тесте осмысленной (запись после истёкшего дедлайна не проходит).
+			d.mu.Lock()
+			d.writes++
+			d.mu.Unlock()
+			return len(p), nil
 		}
 		if wait := time.Until(dl); wait > 0 {
 			time.Sleep(wait)
@@ -439,6 +443,19 @@ func TestSSEQueueOverflowBreaksStreamWithoutBlocking(t *testing.T) {
 	}()
 	waitHandlerDone(t, done, 4*time.Second)
 	close(writer.unblock)
+	// Дожидаемся, что writer-горутина реально выполнила отложенную запись (breakStream уже
+	// закрыл done, поэтому после Write цикл writer'а завершается на select по done без новых
+	// чтений sseWriteTimeout). Запись в blockingSSEWriter идёт под его мьютексом, а
+	// writer.String() берёт тот же мьютекс — это даёт happens-before между последним чтением
+	// sseWriteTimeout (sse.go:80) и восстановлением переменной в t.Cleanup, устраняя DATA RACE
+	// под -race.
+	deadline := time.Now().Add(3 * time.Second)
+	for writer.String() == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("writer не выполнил отложенную запись после разблокировки")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	select {
 	case <-client.canceled:
 	case <-time.After(time.Second):

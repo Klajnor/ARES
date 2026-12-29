@@ -2430,9 +2430,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   ignore sidecars as sessions. The sidecar is informational for the UI: the cross-process turn gate is
   `Store.AcquireSessionTurnLock(id)` (`<dataDir>/locks/turns/<id>.lock`, see above), taken by `Run`
   before `startSessionActivity` and released last; a second process gets `storage.ErrSessionBusy` (a
-  sentinel `errors.New("storage: session busy")` wrapped together with the localized `storage.sessionBusy`
-  text via `fmt.Errorf("%w: %s", ...)`, so both `errors.Is(err, storage.ErrSessionBusy)` and the localized
-  substring in `err.Error()` work) and writes
+  sentinel `errors.New("storage: session busy")`; `AcquireSessionTurnLock` returns a `sessionBusyError`
+  wrapper whose `Is(target)` matches `ErrSessionBusy` and whose `Error()` returns the exact localized
+  `storage.sessionBusy` text as before, so both `errors.Is(err, storage.ErrSessionBusy)` and the
+  localized text in `err.Error()` work) and writes
   neither the sidecar nor `leaf_id`. Producer: `AgentSystem.Run` (`internal/agent/activity.go`) for non-ephemeral
   sessions with a non-empty id sets `running` and starts a heartbeat goroutine (`activityHeartbeatInterval`,
   2 s; injectable in tests) calling `HeartbeatSessionActivity`, stopped and waited on in a defer that removes

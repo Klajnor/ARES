@@ -18,8 +18,9 @@ Newest entries first. Every entry is bilingual RU + EN.
   `http.ResponseWriter` (`fmt.Fprintf` + `Flush`) прямо в колбэке событий агента, который вызывается
   под внутренним `AgentSystem.eventMu`: медленный/зависший клиент блокировал весь цикл агента (все
   события, включая субагентов/тулы), без write-deadline и привязки к ctx.
-- **Фикс (удаление)**: `storage/locks.go` — новый sentinel `ErrSessionBusy` (ошибка занятости
-  оборачивает его и локализованный текст `storage.sessionBusy` через `fmt.Errorf("%w: %s", ...)`,
+- **Фикс (удаление)**: `storage/locks.go` — новый sentinel `ErrSessionBusy` и обёртка
+  `sessionBusyError` (её `Is(target)` сопоставляет с `ErrSessionBusy`, а `Error()` возвращает точный
+  локализованный текст `storage.sessionBusy` как раньше — без английского префикса;
   `errors.Is(err, storage.ErrSessionBusy)` — новый контракт, `err.Error()` прежний). `web.go`:
   `Server.tryAcquireTurn` (неблокирующий `turn.mu.TryLock` под `s.mu`/refcount, при неудаче `refs--`
   и очистка `turnLocks`), `deleteSession`: `tryAcquireTurn` → 409 `web.error.turnActive` (`defer
@@ -47,6 +48,15 @@ Newest entries first. Every entry is bilingual RU + EN.
   `TestSSEQueueOverflowBreaksStreamWithoutBlocking`); в `internal/storage/crossproc_test.go`
   проверка `errors.Is(err, ErrSessionBusy)` при занятом turn-lock. Документация: `docs/en/web.md`,
   `docs/ru/web.md`, `docs/en/architecture.md`, `docs/en/testing.md`.
+- **Попутно (ревью, тест/флейк)**: `SearchRelevantCtx` (`internal/knowledge/relevant.go`) получил
+  финальную проверку `ctx.Err()` после цикла скана (истёкший во время скана ctx всегда даёт ошибку, без
+  частичного результата); `TestSearchRelevantCtx` детерминирован — истёкший дедлайн задаётся в прошлом
+  (`WithDeadline(..., time.Now().Add(-time.Second))`) без `Sleep`, флейк на main устранён. В
+  `internal/interfaces/web/web_turn_sse_test.go`: `TestSSEQueueOverflowBreaksStreamWithoutBlocking`
+  после `close(writer.unblock)` ждёт фактическую запись writer'а (happens-before через мьютекс
+  `blockingSSEWriter`), устраняя DATA RACE на `sseWriteTimeout` под `-race`; `deadlineSSEWriter.Write`
+  инкрементирует `writes` только при успешной записи (поле живое, проверка `writeCount() == 0`
+  осмысленна).
 
 ### English
 - **Defect 1 (medium, data loss when deleting during a turn)**: `deleteSession`
@@ -58,9 +68,10 @@ Newest entries first. Every entry is bilingual RU + EN.
   `http.ResponseWriter` (`fmt.Fprintf` + `Flush`) directly inside the agent event callback, which is
   invoked under the internal `AgentSystem.eventMu`: a slow/hung client blocked the whole agent loop
   (all events, including subagents/tools) with no write deadline and no ctx binding.
-- **Fix (deletion)**: `storage/locks.go` — new `ErrSessionBusy` sentinel (the busy error wraps it
-  together with the localized `storage.sessionBusy` text via `fmt.Errorf("%w: %s", ...)`;
-  `errors.Is(err, storage.ErrSessionBusy)` is the new contract, `err.Error()` stays the same). `web.go`:
+- **Fix (deletion)**: `storage/locks.go` — new `ErrSessionBusy` sentinel and a `sessionBusyError`
+  wrapper (its `Is(target)` matches `ErrSessionBusy`, and `Error()` returns the exact localized
+  `storage.sessionBusy` text as before — no English prefix; `errors.Is(err, storage.ErrSessionBusy)` is
+  the new contract, `err.Error()` stays the same). `web.go`:
   `Server.tryAcquireTurn` (non-blocking `turn.mu.TryLock` under `s.mu`/refcount, on failure `refs--`
   and `turnLocks` cleanup), `deleteSession`: `tryAcquireTurn` → 409 `web.error.turnActive` (`defer
   releaseTurn`) → `GetSession` (500/404 without creating a lock file) → `AcquireSessionTurnLock` (409
@@ -86,6 +97,15 @@ Newest entries first. Every entry is bilingual RU + EN.
   `TestSSEQueueOverflowBreaksStreamWithoutBlocking`); `internal/storage/crossproc_test.go` checks
   `errors.Is(err, ErrSessionBusy)` on a busy turn lock. Docs: `docs/en/web.md`, `docs/ru/web.md`,
   `docs/en/architecture.md`, `docs/en/testing.md`.
+- **Incidental (review, test/flake)**: `SearchRelevantCtx` (`internal/knowledge/relevant.go`) gained a
+  final `ctx.Err()` check after the scan loop (a ctx expired during the scan always returns an error,
+  no partial result); `TestSearchRelevantCtx` is deterministic — the expired deadline is set in the past
+  (`WithDeadline(..., time.Now().Add(-time.Second))`) with no `Sleep`, removing the flake on main. In
+  `internal/interfaces/web/web_turn_sse_test.go`:
+  `TestSSEQueueOverflowBreaksStreamWithoutBlocking` waits after `close(writer.unblock)` until the writer
+  actually performs the deferred write (happens-before via the `blockingSSEWriter` mutex), removing the
+  DATA RACE on `sseWriteTimeout` under `-race`; `deadlineSSEWriter.Write` increments `writes` only on a
+  successful write (the field is live and the `writeCount() == 0` check is meaningful).
 
 ---
 
