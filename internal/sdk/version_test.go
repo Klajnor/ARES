@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestRequiredVersionFromGoMod(t *testing.T) {
@@ -258,7 +259,7 @@ func TestDetectForPrefersSuitableStandardCandidateOverPath(t *testing.T) {
 
 	// фейковые go-бинарники не запускаются — подменяем определение версии
 	origVersion := versionOfFn
-	versionOfFn = func(path string) string {
+	versionOfFn = func(_ context.Context, path string) string {
 		switch normalizePathEntry(path) {
 		case normalizePathEntry(pathGo):
 			return "go1.26.9"
@@ -287,6 +288,47 @@ func TestDetectForPrefersSuitableStandardCandidateOverPath(t *testing.T) {
 	st := Status(root)
 	if !st.Found || !st.Suitable || normalizePathEntry(st.Path) != normalizePathEntry(sdkGo) {
 		t.Errorf("Status = %+v, want тот же подходящий Go", st)
+	}
+}
+
+// TestStatusCtxCanceled: StatusCtx с отменённым ctx не зависает и не определяет версию
+// (ctx доходит до versionOfFn до запуска `go version`), не паникует и возвращает
+// согласованную сводку. Фейковый go-бинарник существует, поэтому detectForCtx реально
+// доходит до versionOfFn: если ctx перестанет прокидываться, «медленная» подмена
+// задержит тест на 3 c и тест упадёт по времени.
+func TestStatusCtxCanceled(t *testing.T) {
+	home := t.TempDir()
+	sdkGo := filepath.Join(home, ".ares", "go", "bin", goExeName())
+	writeFakeGo(t, sdkGo)
+	isolateGoEnv(t, home, sdkGo)
+	root := t.TempDir()
+
+	origVersion := versionOfFn
+	versionOfFn = func(ctx context.Context, _ string) string {
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(3 * time.Second):
+			return "go1.27.5"
+		}
+	}
+	t.Cleanup(func() { versionOfFn = origVersion })
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	st := StatusCtx(canceled, root)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("StatusCtx(canceled) занял %v, want < 2s (ctx не доходит до versionOfFn?)", elapsed)
+	}
+	if st.Version != "" {
+		t.Errorf("StatusCtx(canceled).Version = %q, want \"\" (версия не определяется при отмене)", st.Version)
+	}
+	if !st.Found || normalizePathEntry(st.Path) != normalizePathEntry(sdkGo) {
+		t.Errorf("StatusCtx(canceled) не нашёл фейковый go: %+v", st)
+	}
+	if st.SDKDir == "" || st.ExpectedBinary == "" {
+		t.Errorf("StatusCtx вернул неполную сводку: %+v", st)
 	}
 }
 

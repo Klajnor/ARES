@@ -528,12 +528,17 @@ Default tool matrix:
   context blocks). The volatile tail is `\n\n` + `Current turn context (may change between turns):` /
   `Контекст текущего хода (может меняться между ходами):` + `\n` + lines (`- <RepoInfo>`, `TaskInfo` lines,
   `VolatileLines` verbatim); with no volatile lines the result is exactly the stable part.
-  `AgentSystem.Run` passes `VolatileLines: []string{s.evolutionPromptLine()}` and keeps `RepoInfo`/
+  `AgentSystem.Run` passes `VolatileLines: []string{s.evolutionPromptLine(ctx)}` and keeps `RepoInfo`/
   `TaskInfo` as before — so a new commit/branch, task or evolution status only changes the prompt tail,
   keeping a long common prefix for prefix-based provider prompt caches inside and across turns.
+  Prompt build honors the turn ctx: `Run` returns the ctx error before creating a session (no turn
+  lock) and again before any LLM call when `ctx.Err() != nil` after prompt build;
+  `evolutionPromptLine(ctx)`/`repoPromptLine(ctx)` return `""` and do not cache a canceled result;
+  `evolve.Check(ctx, ...)` uses `sdk.StatusCtx(ctx, ...)` (`versionOfCtx` inherits ctx cancel);
+  `buildinfo.resolveGit` does not cache a result computed under a canceled ctx.
 - After `BuildSystemPrompt`, `Run` (root, non-ephemeral, `depth == 0`, `Config.KnowledgeAutoContext`,
-  non-empty `KnowledgeDir` and `input`) calls `knowledge.New(dir).SearchRelevant(input, 3)` (best-effort;
-  errors ignored) and appends `buildKnowledgeContextBlock(notes, lang, 1500)` to the end of `systemPrompt`:
+  non-empty `KnowledgeDir` and `input`) calls `knowledge.New(dir).SearchRelevantCtx(ctx, input, 3)` (best-effort;
+  errors ignored, the scan stops on cancel) and appends `buildKnowledgeContextBlock(notes, lang, 1500)` to the end of `systemPrompt`:
   `<knowledge-context>\n<header>\n\n### <title>\n<snippet>...\n</knowledge-context>`. The block is fixed for
   the turn and never written to `Storage`; it is included in the system prompt token estimate.
   `SearchRelevant` is local BM25-lite (`k1=1.5`, `b=0.75`, `idf=ln(1+(N-df+0.5)/(df+0.5))`) with RU/EN stop

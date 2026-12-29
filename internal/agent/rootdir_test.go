@@ -81,7 +81,7 @@ func TestRunUpgradesNonRepoRootDirToRepo(t *testing.T) {
 	system, captured, _ := newRootDirSystem(t, oldRoot)
 	// Прогреваем ленивые кэши промпта на старом корне: после апгрейда они сбрасываются.
 	_ = system.repoPromptLine(context.Background())
-	_ = system.evolutionPromptLine()
+	_ = system.evolutionPromptLine(context.Background())
 
 	if _, err := system.Run(context.Background(), RoleOrchestrator, "задача", RunOptions{}); err != nil {
 		t.Fatalf("Run: %v", err)

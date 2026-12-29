@@ -1941,10 +1941,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `tui/format.go` prints `tui.doneBudget`/`tui.subagentEndBudget`; `ares run` exits `2` for non-`StopFinal`.
   `PromptOptions.VolatileLines` + `RepoInfo`/`TaskInfo` are rendered last in `BuildSystemPrompt`, after
   `ExtraPrompts`/`AGENTS.md`, under the localized `Current turn context (may change between turns):` header
-  (`AgentSystem.Run` passes `evolutionPromptLine()` as `VolatileLines`) — stable common prefix across turns;
+  (`AgentSystem.Run` passes `evolutionPromptLine(ctx)` as `VolatileLines`) — stable common prefix across turns;
+  prompt build honors the turn ctx (`ctx.Err()` → `Run` returns the ctx error before creating a session /
+  before any LLM call; `evolutionPromptLine(ctx)`/`repoPromptLine(ctx)` return `""` and do not cache a
+  canceled result; `evolve.Check` uses `sdk.StatusCtx`, `knowledge.SearchRelevantCtx(ctx, ...)` stops the
+  scan on cancel; `buildinfo.resolveGit` does not cache a result computed under a canceled ctx);
   then `Run` appends `<knowledge-context>` (if `Config.KnowledgeAutoContext`, `depth == 0`, not ephemeral,
   non-empty `KnowledgeDir`/`input`) built by `buildKnowledgeContextBlock` from
-  `knowledge.Store.SearchRelevant(input, 3)` (BM25-lite, RU/EN stop words, `matched >= 2` or single long
+  `knowledge.Store.SearchRelevantCtx(ctx, input, 3)` (BM25-lite, RU/EN stop words, `matched >= 2` or single long
   term; scan cap 300 notes/4 MiB; ≤3 notes; ≤1500 runes; `security.Redact`, service tags stripped; never
   written to `Storage`). Config env: `ARES_MAX_COST_USD` (0 = off), `ARES_KNOWLEDGE_AUTO_CONTEXT` (default on;
   `0`/`false`/`off`/`no` off).
@@ -2131,7 +2135,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `repoPromptLine`/`evolutionPromptLine` use double-checked caching: quick cache hit under `s.mu`, then
   `buildinfo.Resolve`/`evolve.Check` (git subprocesses) run OUTSIDE `s.mu`, and the result is cached under
   `s.mu` only if `s.Ctx.RootDir` did not change meanwhile (otherwise the stale line is returned for that
-  call and not cached); `skillsPromptLine` copies `SettingsDir`/`RootDir` under `s.mu`; `Run` takes one
+  call and not cached); with a canceled turn ctx both return `""` and cache nothing (tests:
+  `internal/agent/prompt_ctx_test.go` `TestRunCanceledContextReturnsBeforePromptAndLLM`,
+  `TestEvolutionAndRepoPromptLineCanceledContextNotCached`; `TestStatusCtxCanceled`,
+  `TestSearchRelevantCtx`, `TestResolveCanceledContextDoesNotPoisonCache`); `skillsPromptLine` copies
+  `SettingsDir`/`RootDir` under `s.mu`; `Run` takes one
   coherent `ctxSnap := s.toolContextSnapshot()` after `upgradeRootDir()` and uses it for the fallback
   workspace, `effectiveWorkspaces(..., ctxSnap.WorkspaceExplicit)`, prompt `RootDir`/`KnowledgeDir` and
   `runCtx`, so a concurrent upgrade never mutates the context mid-turn. `llmFor` reads/writes `s.llms`

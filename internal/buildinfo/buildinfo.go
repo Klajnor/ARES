@@ -228,6 +228,11 @@ func resolveGit(ctx context.Context, rootDir string) gitData {
 	if d.branch == "HEAD" {
 		d.branch = ""
 	}
+	// Отменённый ctx обрывает git-вызовы (пустые поля): не кэшируем недостоверный
+	// результат, иначе кэш процесса останется отравленным.
+	if ctx.Err() != nil {
+		return d
+	}
 	actual, _ := gitCache.LoadOrStore(key, d)
 	return actual.(gitData)
 }

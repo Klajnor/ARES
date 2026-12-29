@@ -336,7 +336,12 @@ func (s *AgentSystem) upgradeRootDir() {
 // в ~/.ares/go с версией из go.mod) для runtime-блока промптов (резолвится один раз на RootDir).
 // Долгий evolve.Check (git-подпроцессы) выполняется ВНЕ s.mu; кэш обновляется под s.mu только
 // если s.Ctx.RootDir не сменился (upgradeRootDir) за время вычисления.
-func (s *AgentSystem) evolutionPromptLine() string {
+// Отмена ctx хода: проверка не запускается/не кэшируется (недостоверная строка «не найдены»),
+// возвращается "".
+func (s *AgentSystem) evolutionPromptLine(ctx context.Context) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.mu.Lock()
 	if s.evolveDone {
 		line := s.evolveLine
@@ -347,7 +352,13 @@ func (s *AgentSystem) evolutionPromptLine() string {
 	lang := s.Config.Lang
 	s.mu.Unlock()
 
-	line := evolve.Check(context.Background(), rootDir).PromptLine(lang)
+	if ctx.Err() != nil {
+		return ""
+	}
+	line := evolve.Check(ctx, rootDir).PromptLine(lang)
+	if ctx.Err() != nil {
+		return ""
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -529,7 +540,12 @@ func (s *AgentSystem) skillsPromptLine(workspace string) string {
 // repoPromptLine — строка о происхождении сборки для системного промпта (резолвится один раз
 // на RootDir). Долгий buildinfo.Resolve (git-подпроцессы) идёт ВНЕ s.mu; кэш обновляется под
 // s.mu только если s.Ctx.RootDir не сменился (upgradeRootDir) за время вычисления.
+// Отмена ctx хода: Resolve не запускается/не кэшируется (пустые поля при отменённом ctx),
+// возвращается "".
 func (s *AgentSystem) repoPromptLine(ctx context.Context) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.mu.Lock()
 	if s.repoDone {
 		line := s.repoInfo
@@ -540,7 +556,13 @@ func (s *AgentSystem) repoPromptLine(ctx context.Context) string {
 	lang := s.Config.Lang
 	s.mu.Unlock()
 
+	if ctx.Err() != nil {
+		return ""
+	}
 	line := buildinfo.Resolve(ctx, rootDir).PromptLine(lang)
+	if ctx.Err() != nil {
+		return ""
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1139,6 +1161,10 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	if s.Config == nil || s.Storage == nil || s.Roles == nil {
 		return nil, errors.New("AgentSystem не инициализирован (нужны Config, Roles и Storage)")
 	}
+	// Отменённый ход не создаёт сессию, не берёт turn lock и не собирает промпт.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// ~/.ares/src могли установить в этой же сессии (evolution_setup install sources):
 	// подхватываем repo-root со следующего хода без перезапуска ARES.
 	// Явный opts.RootDir (изолированный прогон) запрещает подмену корня.
@@ -1282,7 +1308,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		RepoInfo:      s.repoPromptLine(ctx),
 		TaskInfo:      s.taskPromptInfo(session.ID),
 		ExtraLines:    extraLines,
-		VolatileLines: []string{s.evolutionPromptLine()},
+		VolatileLines: []string{s.evolutionPromptLine(ctx)},
 		Lang:          s.Config.Lang,
 		ExtraPrompts:  extraPrompts,
 	})
@@ -1290,11 +1316,15 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 	// блока); best-effort — ошибки чтения базы знаний не валят ход. Блок идёт последним в
 	// системном промпте, в историю сообщений Storage не пишется.
 	if s.Config.KnowledgeAutoContext && depth == 0 && !opts.Ephemeral && strings.TrimSpace(ctxSnap.KnowledgeDir) != "" && strings.TrimSpace(input) != "" {
-		if notes, kerr := knowledge.New(ctxSnap.KnowledgeDir).SearchRelevant(input, knowledgeContextMaxNotes); kerr == nil && len(notes) > 0 {
+		if notes, kerr := knowledge.New(ctxSnap.KnowledgeDir).SearchRelevantCtx(ctx, input, knowledgeContextMaxNotes); kerr == nil && len(notes) > 0 {
 			if kb := buildKnowledgeContextBlock(notes, s.Config.Lang, knowledgeContextMaxRunes); kb != "" {
 				systemPrompt = strings.TrimRight(systemPrompt, "\n") + "\n\n" + kb
 			}
 		}
+	}
+	// Отмена во время сборки промпта → быстрый возврат ctx-ошибки без вызова LLM.
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	runCfg, overridden := s.applySessionSettings(role, *roleCfg, session.ID)

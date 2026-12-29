@@ -5,6 +5,80 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — agent/sdk: сборка системного промпта не игнорирует отмену ctx хода
+## 2026-12-30 — agent/sdk: system prompt build honors turn ctx cancellation
+
+### Русский
+- **Дефект (medium, отмена хода не работает во время сборки промпта)**: `AgentSystem.Run`
+  (`internal/agent/system.go`) собирал системный промпт, игнорируя отмену ctx хода.
+  `evolutionPromptLine()` вызывала `evolve.Check(context.Background(), rootDir)` на каждом ходе
+  (git-подпроцессы `srcfetch`/`buildinfo` и `go version` до ~10 с; кэш `evolveDone` живёт на
+  экземпляре `AgentSystem`, а `NewAgentSystem` создаётся заново — то есть проверка шла каждый ход),
+  поэтому Esc во время сборки промпта не прерывал работу. `sdk.versionOf(goPath)` использовал
+  собственный `context.WithTimeout(context.Background(), 10s)` без возможности отмены;
+  `knowledge.Store.SearchRelevant` сканировал до 300 заметок/4 MiB без ctx; `buildinfo.resolveGit`
+  клал в процессный `gitCache` результат git-вызовов, прерванных отменённым ctx (пустые
+  ветка/коммит отравляли кэш на время жизни процесса); `Run` не проверял `ctx.Err()` до создания
+  сессии/взятия turn lock — отменённый ход всё равно создавал сессию, брал лок и собирал промпт.
+- **Фикс**: ctx протянут через всю сборку промпта. `sdk`: `versionOfCtx(ctx, goPath)` (таймаут 10 с
+  наследуется от ctx), seam `versionOfFn` теперь `func(context.Context, string) string`,
+  `detectFirstCtx`/`detectForCtx`, экспортируемый `StatusCtx(ctx, rootDir)` (`Detect`/`DetectFor`/
+  `Status` делегируют с `context.Background()`). `evolve.Check(ctx, rootDir)` использует
+  `sdk.StatusCtx(ctx, rootDir)`. `knowledge`: новый `SearchRelevantCtx(ctx, query, maxNotes)`
+  (проверка `ctx.Err()` до лока и на каждой итерации скана; отмена → ошибка ctx без частичного
+  результата), `SearchRelevant` делегирует с `context.Background()`. `buildinfo.resolveGit`: при
+  `ctx.Err() != nil` результат не сохраняется в `gitCache`. `agent`: `evolutionPromptLine(ctx)` и
+  `repoPromptLine(ctx)` при отменённом ctx возвращают `""` и не кэшируют (в т.ч. отменённый
+  `evolve.Check`/`buildinfo.Resolve`), `VolatileLines: []string{s.evolutionPromptLine(ctx)}`,
+  knowledge-блок через `SearchRelevantCtx(ctx, ...)`. `Run`: `ctx.Err()` проверяется сразу после
+  проверки инициализации (без создания сессии/turn lock) и ещё раз после сборки `systemPrompt`
+  (быстрый возврат ctx-ошибки без вызова LLM). Формат и порядок секций промпта не изменены.
+- **Тесты**: новый `internal/agent/prompt_ctx_test.go`
+  (`TestRunCanceledContextReturnsBeforePromptAndLLM`,
+  `TestEvolutionAndRepoPromptLineCanceledContextNotCached`),
+  `internal/knowledge/relevant_test.go` (`TestSearchRelevantCtx`),
+  `internal/buildinfo/buildinfo_test.go` (`TestResolveCanceledContextDoesNotPoisonCache`),
+  `internal/sdk/version_test.go` (`TestStatusCtxCanceled`); стаб `versionOfFn` в
+  `internal/sdk/version_test.go` обновлён под новую сигнатуру. Документация: `docs/en/agent.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`.
+
+### English
+- **Defect (medium, turn cancel ignored during prompt build)**: `AgentSystem.Run`
+  (`internal/agent/system.go`) built the system prompt ignoring turn ctx cancellation.
+  `evolutionPromptLine()` called `evolve.Check(context.Background(), rootDir)` on every turn
+  (`srcfetch`/`buildinfo` git subprocesses and `go version`, up to ~10 s; the `evolveDone` cache lives
+  on the `AgentSystem` instance and `NewAgentSystem` is created anew — so it ran each turn), so Esc
+  during prompt build did not interrupt the work. `sdk.versionOf(goPath)` used its own
+  `context.WithTimeout(context.Background(), 10s)` with no way to cancel;
+  `knowledge.Store.SearchRelevant` scanned up to 300 notes/4 MiB without ctx; `buildinfo.resolveGit`
+  stored into the process-wide `gitCache` the result of git calls aborted by a canceled ctx (empty
+  branch/commit poisoned the cache for the process lifetime); `Run` did not check `ctx.Err()` before
+  creating a session / taking the turn lock — a canceled turn still created the session, took the lock
+  and built the prompt.
+- **Fix**: ctx is threaded through prompt building. `sdk`: `versionOfCtx(ctx, goPath)` (the 10 s timeout
+  inherits from ctx), the `versionOfFn` seam is now `func(context.Context, string) string`,
+  `detectFirstCtx`/`detectForCtx`, exported `StatusCtx(ctx, rootDir)` (`Detect`/`DetectFor`/`Status`
+  delegate with `context.Background()`). `evolve.Check(ctx, rootDir)` uses `sdk.StatusCtx(ctx, rootDir)`.
+  `knowledge`: new `SearchRelevantCtx(ctx, query, maxNotes)` (checks `ctx.Err()` before the lock and on
+  every scan iteration; cancel → ctx error with no partial result), `SearchRelevant` delegates with
+  `context.Background()`. `buildinfo.resolveGit`: with `ctx.Err() != nil` the result is not stored in
+  `gitCache`. `agent`: `evolutionPromptLine(ctx)` and `repoPromptLine(ctx)` return `""` and do not cache
+  when ctx is canceled (including a canceled `evolve.Check`/`buildinfo.Resolve`),
+  `VolatileLines: []string{s.evolutionPromptLine(ctx)}`, knowledge block via
+  `SearchRelevantCtx(ctx, ...)`. `Run`: `ctx.Err()` is checked right after the init check (no session
+  creation / turn lock) and again after building `systemPrompt` (fast ctx-error return without an LLM
+  call). Prompt section format/order is unchanged.
+- **Tests**: new `internal/agent/prompt_ctx_test.go`
+  (`TestRunCanceledContextReturnsBeforePromptAndLLM`,
+  `TestEvolutionAndRepoPromptLineCanceledContextNotCached`),
+  `internal/knowledge/relevant_test.go` (`TestSearchRelevantCtx`),
+  `internal/buildinfo/buildinfo_test.go` (`TestResolveCanceledContextDoesNotPoisonCache`),
+  `internal/sdk/version_test.go` (`TestStatusCtxCanceled`); the `versionOfFn` stub in
+  `internal/sdk/version_test.go` is updated to the new signature. Docs: `docs/en/agent.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`.
+
+---
+
 ## 2026-12-30 — agent: ошибка fallback-кандидата вместо ошибки primary и partial при падении после дельт
 ## 2026-12-30 — agent: fallback candidate error instead of the primary error and partial text on failure after deltas
 

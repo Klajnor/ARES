@@ -76,7 +76,7 @@ func Check(ctx context.Context, rootDir string) Status {
 	}
 	sources.Present = config.IsRepoDir(rootDir) || srcInfo.ModuleOK
 
-	sdkStatus := sdk.Status(rootDir)
+	sdkStatus := sdk.StatusCtx(ctx, rootDir)
 	st := Status{Missing: []string{}, Sources: sources, SDK: sdkStatus}
 	if !sources.Present {
 		st.Missing = append(st.Missing, MissingSources)

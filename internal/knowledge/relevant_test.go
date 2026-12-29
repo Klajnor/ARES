@@ -1,10 +1,13 @@
 package knowledge
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func seedRelevantNotes(t *testing.T) (*Store, map[string]Note) {
@@ -233,5 +236,53 @@ func TestSearchRelevantSkipsHugeAndSymlinkFiles(t *testing.T) {
 	}
 	if len(res) != 1 || res[0].ID != small.ID {
 		t.Fatalf("SearchRelevant = %+v, want ровно [n-small] (huge-note.md > 1 MiB пропущен)", res)
+	}
+}
+
+// TestSearchRelevantCtx: отменённый ctx прерывает скан и возвращает ошибку ctx (без
+// частичного результата); живой/nil ctx работает как SearchRelevant.
+func TestSearchRelevantCtx(t *testing.T) {
+	s, _ := seedRelevantNotes(t)
+
+	// (1) отменённый ctx → context.Canceled, nil-результат
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	res, err := s.SearchRelevantCtx(canceled, "alibaba proxytoken", 3)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("SearchRelevantCtx(canceled) err = %v, want context.Canceled", err)
+	}
+	if res != nil {
+		t.Errorf("SearchRelevantCtx(canceled) вернул частичный результат: %+v", res)
+	}
+
+	// (2) живой ctx даёт тот же результат, что SearchRelevant
+	want, err := s.SearchRelevant("alibaba proxytoken настройка", 3)
+	if err != nil {
+		t.Fatalf("SearchRelevant: %v", err)
+	}
+	got, err := s.SearchRelevantCtx(context.Background(), "alibaba proxytoken настройка", 3)
+	if err != nil {
+		t.Fatalf("SearchRelevantCtx(Background): %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("SearchRelevantCtx = %d заметок, SearchRelevant = %d", len(got), len(want))
+	}
+	for i := range got {
+		if got[i].ID != want[i].ID {
+			t.Errorf("порядок/выдача [%d]: %q != %q", i, got[i].ID, want[i].ID)
+		}
+	}
+
+	// (3) nil ctx → Background, работает без паники
+	if res, err := s.SearchRelevantCtx(nil, "alibaba proxytoken", 3); err != nil || len(res) == 0 {
+		t.Errorf("SearchRelevantCtx(nil) = %+v, %v; want непустой результат", res, err)
+	}
+
+	// (4) истёкший deadline → ошибка ctx
+	expired, cancelExpired := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancelExpired()
+	time.Sleep(time.Millisecond)
+	if res, err := s.SearchRelevantCtx(expired, "alibaba proxytoken", 3); !errors.Is(err, context.DeadlineExceeded) || res != nil {
+		t.Errorf("SearchRelevantCtx(expired) = %+v, %v; want nil, context.DeadlineExceeded", res, err)
 	}
 }
