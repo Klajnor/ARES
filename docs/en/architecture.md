@@ -2054,16 +2054,25 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `!primaryEmitted` and `isFallbackEligibleError(err)` (transient per `isTransientLLMError` or HTTP
   401/403/404), each candidate is tried with at most `min(MaxRetries, 2)` retries; the first success sets
   `activeLLM/Provider/Model/Effort` for the rest of the turn, emits `EventFallback` (`Type: "fallback"`,
-  `Message` = redacted label, `OK: true`) and `OnUsage` records the active provider/model/effort; if all
-  fail the original primary error is returned; `fallbackSwitched` prevents a second switch and
-  `emittedAny`/`primaryEmitted` stop fallback after streamed deltas (no duplicated text); overflow recovery
-  is not a fallback trigger,
-  partial answer on cancel: `RunAgent` accumulates raw streamed `delta.Text` in `streamedText`
-  (reset at the start of every `callLLM`); when `ctx.Err() != nil` and the trimmed text is non-empty, the
+  `Message` = redacted label, `OK: true`) and `OnUsage` records the active provider/model/effort;
+  `fallbackSwitched` prevents a second switch and `emittedAny`/`primaryEmitted` stop fallback after streamed
+  deltas (no duplicated text); overflow recovery is not a fallback trigger. Fallback failure details: a
+  candidate that emitted deltas and then failed (`fbEmitted`, `fbErr != nil`) ends the chain (`emittedFailure`)
+  and its own error, wrapped with the normalised label (`fallback <label>: <err>`; `fallback: <err>` when the
+  label is empty), becomes the returned/`EventError` error instead of the primary error; candidates that fail
+  without deltas are collected in order (`candidateFailures`) and, when all fail, chained onto the primary
+  error with multi-`%w` (`<primary>; fallback <label>: <err>; ...`), so `errors.Is`/`errors.As` for the primary
+  (first in the chain) keep working; a successful switch leaves `err == nil` and the chain untouched; tests:
+  `internal/agent/fallback_test.go`, `internal/agent/fallback_partial_test.go`
+  (`TestRunAgentFallbackEmittedDeltaThenFailed`, `TestRunAgentFallbackAllCandidatesFailedDetails`,
+  `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`),
+  partial answer when the turn ends with an LLM error after streamed deltas (ctx cancel, primary failure
+  after deltas, fallback candidate failure after deltas): `RunAgent` accumulates raw streamed `delta.Text` in
+  `streamedText` (reset at the start of every `callLLM`); when the trimmed text is non-empty, the
   message is saved via `push(llm.Message{Role: "assistant", Content: security.Redact(streamedText.String())})`
   BEFORE the `EventError` — strictly text only (no `ToolCalls`, no `RawContent`, no duplicate
   `EventAssistantText`; redaction runs after all deltas are concatenated so a secret split across deltas is
-  still masked); an empty stream or a cancel before the first delta saves nothing; tests:
+  still masked); an empty stream or a failure before the first delta saves nothing; tests:
   `internal/agent/partial_cancel_test.go` (`TestPartialAssistantTextSavedOnCancel`,
   `TestCancelBeforeFirstDeltaSavesNothing`, `TestCancelDiscardsPartialToolCalls`),
   request/turn hooks: `RunAgentOptions.PrepareRequest` (`PrepareRequestFunc(ctx, messages) ([]llm.Message, error)`)

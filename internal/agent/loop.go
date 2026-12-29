@@ -641,7 +641,8 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 	consecutiveLengthToolSkips := 0
 
 	// streamedText — сырой текст текущего вызова LLM (только для сохранения частичного
-	// ответа при отмене хода; сбрасывается в начале каждого вызова).
+	// ответа, уже показанного дельтами, при терминирующей ошибке хода; сбрасывается в начале
+	// каждого вызова).
 	var streamedText strings.Builder
 	activeLLM := opts.LLM
 	activeProvider := opts.Provider
@@ -727,6 +728,16 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		return true, false
 	}
 
+	// fallbackLabel — нормализованная метка кандидата fallback: Label, иначе Model;
+	// используется и в EventFallback, и в контексте ошибок кандидатов.
+	fallbackLabel := func(fb FallbackLLM) string {
+		label := strings.TrimSpace(fb.Label)
+		if label == "" {
+			label = strings.TrimSpace(fb.Model)
+		}
+		return label
+	}
+
 	// prepareRequest вызывает PrepareRequest непосредственно перед запросом LLM (после инъекции очередей);
 	// отменённый ctx хук не вызывает.
 	prepareRequest := func() error {
@@ -777,6 +788,12 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 		}
 		if err != nil && !fallbackSwitched && len(opts.Fallbacks) > 0 && ctx.Err() == nil && !primaryEmitted && isFallbackEligibleError(err) {
 			anyEmitted := primaryEmitted
+			// emittedFailure — ошибка кандидата, который уже отстримил дельты и затем упал:
+			// следующие кандидаты не пробуются, а именно эта ошибка (не primary) возвращается.
+			// candidateFailures — ошибки кандидатов без эмиссии (в порядке попыток): их причины
+			// присоединяются к ошибке primary, чтобы диагностика не терялась.
+			var emittedFailure error
+			var candidateFailures []error
 			for i := range opts.Fallbacks {
 				fb := opts.Fallbacks[i]
 				if fb.LLM == nil || ctx.Err() != nil || anyEmitted {
@@ -791,6 +808,17 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 					anyEmitted = true
 				}
 				if fbErr != nil {
+					wrapped := fmt.Errorf("fallback: %w", fbErr)
+					if label := fallbackLabel(fb); label != "" {
+						wrapped = fmt.Errorf("fallback %s: %w", label, fbErr)
+					}
+					if fbEmitted {
+						// Кандидат уже показал текст пользователю: дальше не перебираем,
+						// возвращаем именно его ошибку (partial-текст сохранит блок ниже).
+						emittedFailure = wrapped
+						break
+					}
+					candidateFailures = append(candidateFailures, wrapped)
 					continue
 				}
 				activeLLM = fb.LLM
@@ -799,19 +827,27 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 				activeEffort = fb.ReasoningEffort
 				fallbackSwitched = true
 				response, durationMs, err = fbResp, fbDur, nil
-				label := strings.TrimSpace(fb.Label)
-				if label == "" {
-					label = strings.TrimSpace(fb.Model)
-				}
-				emit(AgentEvent{Type: EventFallback, Role: role, Message: security.Redact(label), OK: true})
+				emit(AgentEvent{Type: EventFallback, Role: role, Message: security.Redact(fallbackLabel(fb)), OK: true})
 				break
+			}
+			if emittedFailure != nil {
+				err = emittedFailure
+			} else if !fallbackSwitched && len(candidateFailures) > 0 {
+				// Цепочка multi-%w: сохраняет и ошибку primary (первой, поэтому errors.As на
+				// *llm.HTTPError находит именно её), и причины каждого упавшего кандидата.
+				for _, f := range candidateFailures {
+					err = fmt.Errorf("%w; %w", err, f)
+				}
 			}
 		}
 		if err != nil {
-			// Отмена хода (Esc/Ctrl+C): сохраняем уже сгенерированный текст как обычное
-			// assistant-сообщение — строго без ToolCalls и RawContent (thinking-блоки и
+			// Ход терминируется ошибкой LLM-вызова (отмена ctx, падение primary после дельт,
+			// падение кандидата fallback после дельт): текст уже показан пользователю
+			// streaming-дельтами, поэтому сохраняем его как обычное assistant-сообщение, чтобы
+			// UI и история не расходились — строго без ToolCalls и RawContent (thinking-блоки и
 			// незавершённые tool_calls без парных tool-результатов ломают следующий запрос).
-			if ctx.Err() != nil && strings.TrimSpace(streamedText.String()) != "" {
+			// При пустом тексте ничего не сохраняется; при успехе (err == nil) блок не выполняется.
+			if strings.TrimSpace(streamedText.String()) != "" {
 				partial := llm.Message{Role: "assistant", Content: security.Redact(streamedText.String())}
 				_ = push(partial)
 			}

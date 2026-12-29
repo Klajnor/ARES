@@ -5,6 +5,62 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — agent: ошибка fallback-кандидата вместо ошибки primary и partial при падении после дельт
+## 2026-12-30 — agent: fallback candidate error instead of the primary error and partial text on failure after deltas
+
+### Русский
+- **Дефект (medium, потеря диагностики + расхождение UI/истории)**: в `RunAgent` (`internal/agent/loop.go`)
+  при падении primary без дельт перебирались кандидаты `opts.Fallbacks`. Если кандидат успел отстримить
+  текст (`fbEmitted=true`) и затем упал, `anyEmitted` прекращал перебор, но `err` оставался ошибкой
+  **primary** — `EventError` и возвращаемая ошибка указывали не на тот провайдер. При падении всех
+  кандидатов без дельт причины кандидатов терялись (возвращалась только ошибка primary). А показанный
+  дельтами текст кандидата сохранялся как partial assistant-сообщение только при отмене (`ctx.Err() != nil`) →
+  в UI дельты видны, а в истории сообщения нет.
+- **Фикс**: метка кандидата нормализована общим хелпером `fallbackLabel` (Label, иначе Model — для
+  `EventFallback` и для ошибок). Ошибки кандидатов оборачиваются как `fallback <метка>: <ошибка>`:
+  кандидат, отстримивший дельты и упавший, прерывает перебор, и **его** ошибка становится возвращаемой и
+  текстом `EventError` (ошибка primary не подменяет её); при падении всех кандидатов без дельт ошибки
+  присоединяются к ошибке primary multi-`%w` цепочкой `primary down; fallback p1/fb1: ...; fallback p2/fb2: ...`
+  — `errors.Is`/`errors.As` для primary продолжают работать (`errors.As(*llm.HTTPError)` находит primary
+  первым). Успешное переключение (`EventFallback`, `fallbackSwitched`) не изменилось.
+- **Partial**: уже показанный дельтами текст сохраняется как partial assistant-сообщение (`Role: "assistant"`,
+  `security.Redact`, без `ToolCalls`/`RawContent`, до `EventError`, без `EventAssistantText`) при **любой**
+  терминирующей ошибке LLM-вызова — отмена ctx, падение primary после дельт, падение кандидата fallback
+  после дельт (условие `ctx.Err() != nil` убрано); при пустом тексте ничего не сохраняется.
+- **Тесты**: новый `internal/agent/fallback_partial_test.go` (`TestRunAgentFallbackEmittedDeltaThenFailed`,
+  `TestRunAgentFallbackAllCandidatesFailedDetails`, `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`);
+  существующие `internal/agent/fallback_test.go`, `partial_cancel_test.go`, `retry_test.go` проходят без
+  изменения ассертов. Документация: `docs/en/agent.md`, `docs/en/architecture.md`, `docs/en/config.md`,
+  `docs/ru/config.md`, `docs/en/testing.md`.
+
+### English
+- **Defect (medium, lost diagnostics + UI/history divergence)**: in `RunAgent` (`internal/agent/loop.go`),
+  when the primary failed without deltas, `opts.Fallbacks` candidates were tried. If a candidate streamed text
+  (`fbEmitted=true`) and then failed, `anyEmitted` stopped the loop but `err` stayed the **primary** error, so
+  `EventError` and the returned error named the wrong provider. When all candidates failed without deltas,
+  candidate reasons were lost (only the primary error came back). And the text already shown as deltas was
+  saved as a partial assistant message only on cancel (`ctx.Err() != nil`), so the UI showed deltas while the
+  history had no message.
+- **Fix**: candidate label is normalised by the shared `fallbackLabel` helper (Label, else Model — used both
+  for `EventFallback` and for error context). Candidate errors are wrapped as `fallback <label>: <err>`: a
+  candidate that emitted deltas and then failed ends the loop and **its own** error becomes the returned and
+  `EventError` text (never replaced by the primary error); when all candidates fail without deltas, their
+  errors are chained onto the primary error with multi-`%w`
+  (`primary down; fallback p1/fb1: ...; fallback p2/fb2: ...`), so `errors.Is`/`errors.As` for the primary keep
+  working (`errors.As(*llm.HTTPError)` finds the primary first). The successful switch (`EventFallback`,
+  `fallbackSwitched`) is unchanged.
+- **Partial**: text already streamed as deltas is saved as a partial assistant message (`Role: "assistant"`,
+  `security.Redact`, no `ToolCalls`/`RawContent`, before `EventError`, no `EventAssistantText`) on **any**
+  terminating LLM-call error — ctx cancel, primary failure after deltas, fallback candidate failure after
+  deltas (the `ctx.Err() != nil` condition is gone); an empty text saves nothing.
+- **Tests**: new `internal/agent/fallback_partial_test.go` (`TestRunAgentFallbackEmittedDeltaThenFailed`,
+  `TestRunAgentFallbackAllCandidatesFailedDetails`, `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`);
+  existing `internal/agent/fallback_test.go`, `partial_cancel_test.go`, `retry_test.go` pass unchanged. Docs:
+  `docs/en/agent.md`, `docs/en/architecture.md`, `docs/en/config.md`, `docs/ru/config.md`,
+  `docs/en/testing.md`.
+
+---
+
 ## 2026-12-30 — storage: удаление снапшотов при DeleteSession и занятость id в импорте
 ## 2026-12-30 — storage: snapshot removal in DeleteSession and id collision in import
 

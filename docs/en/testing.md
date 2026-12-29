@@ -70,7 +70,10 @@ Test speed and environment isolation:
   `manager_test.go`
   (`TestManagerResetDeniedOnMain`/`TestManagerResetDeniedOnMaster`); `internal/agent/partial_cancel_test.go`
   (`TestPartialAssistantTextSavedOnCancel`, `TestCancelBeforeFirstDeltaSavesNothing`,
-  `TestCancelDiscardsPartialToolCalls`); `internal/interfaces/tui/verbose_tools_test.go`
+  `TestCancelDiscardsPartialToolCalls`), `internal/agent/fallback_partial_test.go`
+  (`TestRunAgentFallbackEmittedDeltaThenFailed`, `TestRunAgentFallbackAllCandidatesFailedDetails`,
+  `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`);
+  `internal/interfaces/tui/verbose_tools_test.go`
   (`TestVerboseToolsToggleCtrlO`, `TestVerboseToolsCtrlODuringRunAndLegacyKey`,
   `TestVerboseToolsCtrlOIgnoredInDialog`, `TestToolBlocksShowRoleTags`,
   `TestVerboseToolResultSanitizesANSI`, `TestVerboseToolResultLimitInVerboseMode`,

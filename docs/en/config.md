@@ -551,7 +551,10 @@ never when the primary already streamed text deltas (no duplicated output), and 
 LLM for the rest of the turn (later tool-call steps use it without re-calling the failed primary; the next turn
 starts from the role's primary model again); usage records use the fallback provider/model/effort and a
 `fallback` event (`type: "fallback"`, `message: "preset/model"`, no secrets) is emitted; if all candidates fail
-the original primary error is returned. Without `fallback` behavior is unchanged.
+the returned error wraps the primary error and each failed candidate (`primary; fallback <label>: <err>`, so
+`errors.Is`/`errors.As` for the primary keep working), and a candidate that streamed deltas and then failed
+stops the chain — its own error (wrapped with its label) is returned while the already streamed text is saved
+as a partial assistant message. Without `fallback` behavior is unchanged.
 
 Merge and precedence: per-role env `ARES_<ROLE>_*` (uppercase prefix: letters/digits kept, other characters
 → `_`; `worker-very-smart` → `VERY_SMART`, `orchestrator_smart` → `ORCHESTRATOR_SMART`, custom agent `foo`

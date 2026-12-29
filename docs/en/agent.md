@@ -314,8 +314,13 @@ Default tool matrix:
   `min(MaxRetries, 2)` retries each; the first success sets `activeLLM/activeProvider/activeModel/
   activeEffort` for the rest of the turn, emits `EventFallback` (`Type:"fallback"`, `Message: label`, `OK`),
   and usage records use the fallback metadata; later failures in the same turn do not try another fallback
-  (`fallbackSwitched`), and all-failed returns the original primary error. Streamed deltas from any failed
-  attempt stop fallback (`emittedAny`) so partial text is never duplicated. `format.go`/`cli.go` print the
+  (`fallbackSwitched`). Streamed deltas from any failed attempt stop fallback (`emittedAny`) so partial text
+  is never duplicated: a candidate that emitted deltas and then failed ends the chain and the returned
+  `EventError`/error is that candidate's own error wrapped with its label (`fallback <label>: <err>`, not the
+  primary error), while the streamed text is saved as a partial assistant message; when every candidate fails
+  without deltas the returned error wraps the primary error and each failed candidate
+  (`primary; fallback <label>: <err>`, multi-`%w`), so `errors.Is`/`errors.As` for the primary keep working.
+  `format.go`/`cli.go` print the
   `fallback` event via `tui.eventFallback`/`event.fallback`.
 - Provider probe/import (`internal/app/provider_probe.go`, `opencode_import.go`, `internal/providers/
   models_file_write.go`): `Runtime.ProbeProvider(ctx, providerID, model)` loads `providers.Load`, resolves the
