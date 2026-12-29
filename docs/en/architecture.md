@@ -3141,7 +3141,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
    to protected dirs are denied; on Windows every component is additionally normalized the way Win32 opens it
    (`normalizeWindowsComponent`: trailing spaces/dots stripped — `.git `/`.git.` open `.git` — and an existing
    component expanded via `fsutil.CanonicalPath`/`GetLongPathNameW`, so 8.3 short names such as `NODE_M~1`
-   become `node_modules`); this makes `Real`/`RealRel` the actually opened path, so `IsWriteForbidden`,
+   become `node_modules`; Win32 name lookups for long paths (> MAX_PATH) are made with a `\\?\` prefix
+   (`\\?\UNC\` for UNC) and the prefix is stripped from the result, per the Win32 contract); this makes
+   `Real`/`RealRel` the actually opened path, so `IsWriteForbidden`,
    `isWorkspaceWriteForbidden` and `IsInsideDir` (dataDir/knowledgeDir) reject those spellings
    (`internal/tools/builtin/self_guard_windows_test.go`); writes to existing symlink targets are denied;
    `self_write` is atomic (tmp+rename, creates parents). Guards cannot be disabled by config.

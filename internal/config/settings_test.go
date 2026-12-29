@@ -741,6 +741,8 @@ func TestLoadSettingsMigrationProviderPresets(t *testing.T) {
 func TestLoadSettingsMigrationExistingProviderKeysNotOverwritten(t *testing.T) {
 	unsetEnv(t, "AI_API_KEY")
 	unsetEnv(t, "ARES_API_KEY")
+	unsetEnv(t, "ARES_PROVIDER")
+	unsetEnv(t, "ARES_BASE_URL")
 	settingsDir := filepath.Join(t.TempDir(), "settings")
 	db, err := settings.Open(SettingsDBPath(settingsDir))
 	if err != nil {
