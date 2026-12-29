@@ -5,6 +5,81 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — `knowledge.Store`: общий per-dir мьютекс и межпроцессный OS-лок записи (TOCTOU id и потеря `Created`)
+## 2026-12-30 — `knowledge.Store`: shared per-dir mutex and cross-process OS write lock (auto-id TOCTOU and `Created` loss)
+
+### Русский
+- **Дефект (medium, потеря данных)**: `internal/knowledge/store.go` — поле `Store.mu sync.Mutex` было
+  мьютексом экземпляра, а все вызовы создают `knowledge.New(dir)` заново (`internal/tools/builtin/knowledge.go`,
+  `internal/agent/system.go`, TUI, web), поэтому он ничего не сериализовал. Два одновременных `Write`
+  с одинаковым title и без id проходили TOCTOU (`os.Stat` → `ErrNotExist` → оба берут один и тот же id) —
+  второй молча перезаписывал первый; read-modify-write `Created` при обновлении тоже мог теряться, а между
+  процессами (TUI+web, два процесса ARES) защиты не было вовсе.
+- **Фикс**: (1) общий механизм OS-блокировки файла вынесен из `internal/storage` в `internal/fsutil`
+  (`filelock.go`, `filelock_windows.go`, `filelock_unix.go`: `AcquireFileLock(path, timeout)` с
+  `ErrFileLockTimeout`, `TryFileLock(path)` с `ErrFileLockBusy`; `LockFileEx`/`UnlockFileEx` на Windows,
+  `flock` на Unix, lock-файлы не удаляются); `internal/storage/oslock.go` оставлен тонкими обёртками
+  (`acquireBlockingFileLock` → локализованная `storage.lockTimeout`, `acquireTryFileLock`), поведение и
+  тесты storage не изменились, `oslock_windows.go`/`oslock_unix.go` удалены; (2) в `internal/knowledge`
+  вместо поля `Store.mu` — реестр мьютексов по каталогу (`mutexForDir`, как `dataDirLocks` в storage):
+  все экземпляры `Store` одного каталога сериализуются; `Write` после валидации входа (пустой title,
+  некорректный явный id — без создания каталогов) берёт сначала процессный мьютекс каталога, затем
+  межпроцессный OS-лок `<knowledgeDir>/locks/knowledge.lock` (`fsutil.AcquireFileLock`, таймаут 30 с,
+  ошибка оборачивает `fsutil.ErrFileLockTimeout`) на генерацию auto-id, чтение `existing` и запись;
+  `Read`/`List`/`Search`/`SearchRelevant` берут только процессный мьютекс (записи атомарны через
+  `WriteFileAtomic`), каталог `locks/` пропускается `ids()`.
+- **Тесты**: `internal/knowledge/lock_test.go` — `TestConcurrentWriteSameTitleNoLoss` (16 горутин со
+  своими `New(dir)` с одинаковым title: все id уникальны, ни одна заметка не потеряна; на старом коде
+  падает — все получают id `same-title`), `TestConcurrentWriteUpdatesKeepCreated`,
+  `TestConcurrentWriteDifferentIDsKeepCreated`, `TestInvalidWriteCreatesNoLockDir`,
+  межпроцессный `TestCrossProcKnowledgeLockBlocksWriteNotReads` (helper-процесс держит knowledge.lock:
+  Write ждёт, List/Read завершаются); `internal/fsutil/filelock_test.go` — таймаут
+  `ErrFileLockTimeout`, busy `ErrFileLockBusy`, идемпотентный release; существующие тесты storage и
+  knowledge проходят без изменений.
+- **Документация**: `docs/en/architecture.md` (разделы `internal/storage/` и `internal/knowledge/`),
+  `docs/en/sessions.md`, `docs/ru/sessions.md`.
+- **Файлы**: `internal/fsutil/filelock.go`, `internal/fsutil/filelock_windows.go`,
+  `internal/fsutil/filelock_unix.go`, `internal/fsutil/filelock_test.go`, `internal/storage/oslock.go`
+  (удалены `internal/storage/oslock_windows.go`, `internal/storage/oslock_unix.go`),
+  `internal/knowledge/store.go`, `internal/knowledge/relevant.go`, `internal/knowledge/lock_test.go`,
+  `docs/en/architecture.md`, `docs/en/sessions.md`, `docs/ru/sessions.md`, `changelog.md`.
+
+### English
+- **Defect (medium, data loss)**: `internal/knowledge/store.go` — the `Store.mu sync.Mutex` field was a
+  per-instance mutex, while every call site creates `knowledge.New(dir)` afresh
+  (`internal/tools/builtin/knowledge.go`, `internal/agent/system.go`, TUI, web), so it serialized nothing.
+  Two concurrent `Write` calls with the same title and no id passed the TOCTOU check (`os.Stat` →
+  `ErrNotExist` → both pick the same id) — the second silently overwrote the first; the `Created`
+  read-modify-write on updates could be lost too, and there was no protection at all between processes
+  (TUI+web, two ARES processes).
+- **Fix**: (1) the shared OS file-lock mechanism moved from `internal/storage` to `internal/fsutil`
+  (`filelock.go`, `filelock_windows.go`, `filelock_unix.go`: `AcquireFileLock(path, timeout)` with
+  `ErrFileLockTimeout`, `TryFileLock(path)` with `ErrFileLockBusy`; `LockFileEx`/`UnlockFileEx` on Windows,
+  `flock` on Unix, lock files are never deleted); `internal/storage/oslock.go` keeps thin wrappers
+  (`acquireBlockingFileLock` → localized `storage.lockTimeout`, `acquireTryFileLock`), storage behavior and
+  tests are unchanged, `oslock_windows.go`/`oslock_unix.go` removed; (2) in `internal/knowledge`, instead
+  of the `Store.mu` field there is a per-directory mutex registry (`mutexForDir`, like `dataDirLocks` in
+  storage): all `Store` instances for one directory serialize; `Write`, after input validation (empty
+  title, invalid explicit id — creating no directories), takes the in-process directory mutex first, then
+  the cross-process OS lock `<knowledgeDir>/locks/knowledge.lock` (`fsutil.AcquireFileLock`, 30 s timeout,
+  error wraps `fsutil.ErrFileLockTimeout`) around auto-id generation, reading `existing` and the write;
+  `Read`/`List`/`Search`/`SearchRelevant` take only the in-process mutex (writes are atomic via
+  `WriteFileAtomic`), `ids()` skips the `locks/` directory.
+- **Tests**: `internal/knowledge/lock_test.go` — `TestConcurrentWriteSameTitleNoLoss` (16 goroutines with
+  their own `New(dir)` and the same title: all ids unique, no note lost; fails on the old code — all get
+  id `same-title`), `TestConcurrentWriteUpdatesKeepCreated`,
+  `TestConcurrentWriteDifferentIDsKeepCreated`, `TestInvalidWriteCreatesNoLockDir`, cross-process
+  `TestCrossProcKnowledgeLockBlocksWriteNotReads` (helper process holds knowledge.lock: Write waits,
+  List/Read complete); `internal/fsutil/filelock_test.go` — `ErrFileLockTimeout`, `ErrFileLockBusy`,
+  idempotent release; existing storage and knowledge tests pass unchanged.
+- **Docs**: `docs/en/architecture.md` (`internal/storage/` and `internal/knowledge/` sections),
+  `docs/en/sessions.md`, `docs/ru/sessions.md`.
+- **Files**: `internal/fsutil/filelock.go`, `internal/fsutil/filelock_windows.go`,
+  `internal/fsutil/filelock_unix.go`, `internal/fsutil/filelock_test.go`, `internal/storage/oslock.go`
+  (`internal/storage/oslock_windows.go`, `internal/storage/oslock_unix.go` removed),
+  `internal/knowledge/store.go`, `internal/knowledge/relevant.go`, `internal/knowledge/lock_test.go`,
+  `docs/en/architecture.md`, `docs/en/sessions.md`, `docs/ru/sessions.md`, `changelog.md`.
+
 ## 2026-12-30 — `trial.Accept`: проверки до `checkout main` и возврат исходной ветки при ошибке после переключения
 ## 2026-12-30 — `trial.Accept`: ref checks before `checkout main` and restore of the original branch on error after the switch
 

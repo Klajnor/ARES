@@ -186,7 +186,10 @@
   мутирующий метод `Store` дополнительно сериализует read-modify-write сессий, `projects.json`,
   `workspaces.json`, `tasks/`, `favorites.json` и usage OS-локом `<dataDir>/locks/storage.lock`
   (берётся после процессного мьютекса dataDir; ожидание 30 с, затем локализованная ошибка
-  `storage.lockTimeout`); read-only методы OS-лок не берут и не создают файлов и каталогов. Запись
+  `storage.lockTimeout`); read-only методы OS-лок не берут и не создают файлов и каталогов. Те же
+  OS-хелперы блокировки файлов (`fsutil.AcquireFileLock`/`TryFileLock`, `LockFileEx`/`flock`) защищают и
+  `knowledge.Store.Write` локом `<knowledgeDir>/locks/knowledge.lock` (сначала процессный мьютекс
+  каталога, затем OS-лок, ожидание 30 с; чтения знаний OS-лок не берут). Запись
   долговечна: `appendJSONLine` и `fsutil.WriteFileAtomic` вызывают `Sync()` до закрытия/rename
   (временный файл удаляется при любой ошибке). JSONL читаются построчно без старого лимита сканера в
   32 МиБ, поэтому сессия с записью >32 МиБ остаётся читаемой.

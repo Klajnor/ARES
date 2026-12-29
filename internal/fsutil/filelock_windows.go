@@ -1,6 +1,6 @@
 //go:build windows
 
-package storage
+package fsutil
 
 import (
 	"errors"
@@ -17,8 +17,8 @@ const (
 	errnoLockFailed         = syscall.Errno(167) // ERROR_LOCK_FAILED
 )
 
+// modkernel32 объявлена в path_windows.go.
 var (
-	modkernel32      = syscall.NewLazyDLL("kernel32.dll")
 	procLockFileEx   = modkernel32.NewProc("LockFileEx")
 	procUnlockFileEx = modkernel32.NewProc("UnlockFileEx")
 )

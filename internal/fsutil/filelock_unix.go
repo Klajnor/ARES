@@ -1,6 +1,6 @@
 //go:build !windows
 
-package storage
+package fsutil
 
 import (
 	"errors"
