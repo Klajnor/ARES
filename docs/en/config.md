@@ -152,7 +152,9 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   available to roles with `shell_exec`, never to `explore`; excluded from `ares eval`; limits: ≤16 running
   processes, 4 MiB shared ring buffer, ≤128 retained records, no new env variables),
   `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
-  `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`, `ask_user`
+  `max_chars`; only public destination addresses — loopback, private, link-local/metadata, CGNAT and
+  multicast are refused, on the original URL, on every redirect and at dial time),
+  `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`, `ask_user`
   (`{question}` — primary agents only: `orchestrator_smart`, `orchestrator`, `build`, `plan`; sequential;
   asks the interactive user in the fullscreen TUI and returns the trimmed answer as the tool result; in
   non-interactive runs — line mode, `ares run`, RPC, web, subagents — returns the localized "no interactive

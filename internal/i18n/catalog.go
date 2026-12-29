@@ -3,6 +3,12 @@ package i18n
 // catalogs — сообщения en (основной) и ru (перевод).
 var catalogs = map[string]map[string]string{
 	LangEN: {
+		// Tools: web_fetch (SSRF guard: only public destination addresses)
+		"webfetch.error.hostEmpty":   `web_fetch: URL host is required`,
+		"webfetch.error.resolve":     `web_fetch: cannot resolve host %q: %v`,
+		"webfetch.error.noAddresses": `web_fetch: host %q resolved to no IP addresses`,
+		"webfetch.error.nonPublic":   `web_fetch: refusing to fetch %s: address %s is not public (loopback, private, link-local/metadata, CGNAT, multicast or unspecified)`,
+
 		// Rebuild (evolution): ARES sources, Go SDK, setup-src, evolution_setup
 		"evolution_setup.error.action":   `evolution_setup: action must be "status" or "install"`,
 		"evolution_setup.error.readOnly": `evolution_setup: role %q can only use action "status" (read-only)`,
@@ -1409,6 +1415,12 @@ Examples:
 		"tui.providers.connectVerified":   "Connected and verified: %s · %s",
 	},
 	LangRU: {
+		// Инструменты: web_fetch (SSRF-защита: только публичные адреса назначения)
+		"webfetch.error.hostEmpty":   `web_fetch: в URL не указан хост`,
+		"webfetch.error.resolve":     `web_fetch: не удалось разрешить хост %q: %v`,
+		"webfetch.error.noAddresses": `web_fetch: хост %q не разрешился ни в один IP-адрес`,
+		"webfetch.error.nonPublic":   `web_fetch: запрос к %s отклонён: адрес %s не является публичным (loopback, приватная сеть, link-local/metadata, CGNAT, multicast или unspecified)`,
+
 		// Пересборка (эволюция): исходники АРЭС, Go SDK, setup-src, evolution_setup
 		"evolution_setup.error.action":   `evolution_setup: action должен быть "status" или "install"`,
 		"evolution_setup.error.readOnly": `evolution_setup: роль %q может использовать только действие "status" (только чтение)`,
