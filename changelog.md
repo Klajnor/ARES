@@ -80,6 +80,8 @@ Newest entries first. Every entry is bilingual RU + EN.
   `internal/knowledge/store.go`, `internal/knowledge/relevant.go`, `internal/knowledge/lock_test.go`,
   `docs/en/architecture.md`, `docs/en/sessions.md`, `docs/ru/sessions.md`, `changelog.md`.
 
+---
+
 ## 2026-12-30 — `trial.Accept`: проверки до `checkout main` и возврат исходной ветки при ошибке после переключения
 ## 2026-12-30 — `trial.Accept`: ref checks before `checkout main` and restore of the original branch on error after the switch
 
