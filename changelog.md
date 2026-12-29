@@ -32,8 +32,10 @@ Newest entries first. Every entry is bilingual RU + EN.
   (контракт префиксов, включая UNC и уже префиксованные формы) и `TestCanonicalPathLongPathShortNames`
   (реальный путь > 260 символов: 8.3 short name раскрывается, `SamePath` в обе стороны, `\\?\`-форма
   канонизируется так же); `internal/tools/builtin/self_guard_windows_test.go` —
-  `TestSelfWriteGuardsLongPathShortNames` (длинный путь: short name в `node_modules` не обходит
-  разрешена, `workspace_write` отклоняет 8.3 short name dataDir, `.git ` и `.git.`). Существующие
+  `TestSelfWriteGuardsLongPathShortNames` (длинный путь: 8.3 short name в `node_modules` не обходит
+  guard (`self_write`/`edit` отклоняют, файлы не созданы/не изменены), запись в `.git `/`.git.` на длинном пути
+  отклоняется, легитимная запись по длинному пути разрешена, `workspace_write` отклоняет 8.3 short
+  name dataDir/`.git `/`.git.`). Существующие
   тесты не изменены. На тестовой Windows 10 новые интеграционные тесты проходили бы и до фикса
   (см. выше); контракт фиксируют юнит-тесты `TestWinLongPathArg`/`TestStripWinLongPathPrefix` (до фикса
   этих функций не было — тесты не скомпилировались бы; старое снятие префикса дало бы
