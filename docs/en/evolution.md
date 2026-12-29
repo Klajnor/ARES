@@ -66,6 +66,12 @@ Trial run of a new build: `ares trial status|build|start|rollback` (or the `self
 the trial binary `bin/ares-trial(.exe)` with provenance and health-checks it (`--version`, `doctor --json`),
 `start` launches it as a separate process in a new console window, `rollback` stops the process and removes the
 trial binary. The production binary `bin/ares(.exe)` is never touched; state lives in `bin/ares-trial.json`.
+On Windows the child process is created with `CREATE_NEW_CONSOLE` and without `STARTF_USESTDHANDLES`
+(`syscall.CreateProcess` directly), so the trial TUI gets the real handles of that new console window and runs
+interactively; the parent never inherits its stdio to the child. On Unix a new terminal window cannot be
+created without a terminal emulator, so the process is spawned detached with NUL stdio and the fullscreen TUI
+of the trial build is not interactive there — for an interactive trial run use the trial restart from the TUI
+(`/evolution`) or start `bin/ares-trial tui` in your own terminal.
 State fields now include `session_id` (recorded by `self_trial` `build`/`start` from the tool session),
 `accepted_at` and `reworked_at`; phases are `built`, `running`, `failed`, `rolled_back`, `accepted` and
 `reworked` (plus `none` when no file), and `Format`/`status` show them.
