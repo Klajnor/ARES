@@ -20,14 +20,19 @@ Newest entries first. Every entry is bilingual RU + EN.
   (`runChecks` в `already_merged`-пути, `buildProduction`, обе ошибки push, `saveState`) идёт через
   `failRestore`: `restoreBranch` возвращает исходную ветку `git checkout <cur>` с независимым от отмены
   ctx (30 с) БЕЗ сброса main; ошибка возврата не маскирует исходную — добавляется к ней через
-  `trial.error.restoreBranch` (`%w; ...`, `errors.Is` сохраняется); `rollbackMerge` (reset --hard
-  `oldMainSHA` + возврат ветки) по-прежнему только для стадий после merge (merge/checks/commit);
+  `trial.error.restoreBranch` (`%w; ...`, `errors.Is` сохраняется) — и на путях после merge
+  (`failAfterRollback`: merge/checks/commit, где `rollbackMerge` теперь возвращает ошибку
+  `restoreBranch`, в т.ч. при отменённом ctx деталь добавляется к `ctx.Err()`), а не только в
+  `failRestore`; `rollbackMerge` (reset --hard `oldMainSHA` — ошибка reset по-прежнему игнорируется —
+  + возврат ветки) по-прежнему только для стадий после merge (merge/checks/commit);
   успешный путь остаётся на `main`, для `no_branch` (`cur == ""`) `restoreBranch` — no-op.
 - **i18n**: новый ключ `trial.error.restoreBranch` (en/ru).
 - **Тесты**: `TestAcceptRejectsMovedBranch` теперь вызывает Accept с HEAD на `evolution/x` и проверяет,
   что HEAD остался на `evolution/x`, main не изменился, дерево чистое; новый
   `TestAcceptRestoresBranchOnErrorAfterCheckout` (ошибка проверок в `already_merged`-пути, ошибка
-  сборки, ошибка возврата ветки не маскирует исходную — HEAD остаётся на main). Существующие тесты не
+  сборки, ошибка возврата ветки не маскирует исходную — HEAD остаётся на main), а также
+  `TestAcceptAfterMergeRestoreFailureDoesNotMaskOriginalError` (путь после merge: красные проверки +
+  ошибка возврата ветки — исходная ошибка и деталь восстановления в тексте, main сброшен, HEAD на main). Существующие тесты не
   ослаблены: повторные Accept после ошибок push/build сами переключаются на main (`cur != mainBranch`).
 - **Документация**: `docs/en/evolution.md`, `docs/ru/evolution.md`, `docs/en/architecture.md`.
 - **Файлы**: `internal/trial/trial.go`, `internal/trial/accept_test.go`, `internal/i18n/catalog.go`,
@@ -45,14 +50,19 @@ Newest entries first. Every entry is bilingual RU + EN.
   `buildProduction`, either push failure, `saveState`) goes through `failRestore`: `restoreBranch` returns
   to the original branch with `git checkout <cur>` on a fresh non-canceled ctx (30 s) WITHOUT resetting
   main; a restore failure never masks the original error — it is appended via `trial.error.restoreBranch`
-  (`%w; ...`, `errors.Is` preserved); `rollbackMerge` (reset --hard `oldMainSHA` + branch restore) still
+  (`%w; ...`, `errors.Is` preserved) — on post-merge paths too (`failAfterRollback`: merge/checks/commit,
+  where `rollbackMerge` now returns the `restoreBranch` error; on a canceled ctx the detail is appended to
+  `ctx.Err()`), not only in `failRestore`; `rollbackMerge` (reset --hard `oldMainSHA` — reset errors are
+  still ignored — + branch restore) still
   covers only post-merge stages (merge/checks/commit); the success path stays on `main`, and for
   `no_branch` (`cur == ""`) `restoreBranch` is a no-op.
 - **i18n**: new key `trial.error.restoreBranch` (en/ru).
 - **Tests**: `TestAcceptRejectsMovedBranch` now calls Accept with HEAD on `evolution/x` and asserts HEAD
   stayed on `evolution/x`, main unchanged, clean worktree; new
   `TestAcceptRestoresBranchOnErrorAfterCheckout` (checks failure on the `already_merged` path, build
-  failure, branch-restore failure does not mask the original error — HEAD stays on main). Existing tests
+  failure, branch-restore failure does not mask the original error — HEAD stays on main), plus
+  `TestAcceptAfterMergeRestoreFailureDoesNotMaskOriginalError` (post-merge path: red checks + branch
+  restore failure — original error and restore detail in the message, main reset, HEAD stays on main). Existing tests
   were not weakened: repeated Accept after push/build errors re-checks out main itself (`cur != mainBranch`).
 - **Docs**: `docs/en/evolution.md`, `docs/ru/evolution.md`, `docs/en/architecture.md`.
 - **Files**: `internal/trial/trial.go`, `internal/trial/accept_test.go`, `internal/i18n/catalog.go`,

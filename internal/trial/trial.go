@@ -930,17 +930,28 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 		// rollbackMerge откатывает незакоммиченный merge к oldMainSHA и возвращает исходную
 		// ветку. Контекст — независимый от отмены внешнего ctx (30 с), иначе откат при
 		// отменённом ctx не выполнится (RunProcessEnv убивает git по Done()).
-		rollbackMerge := func() {
+		rollbackMerge := func() error {
 			rctx, cancel := context.WithTimeout(context.Background(), rollbackTimeout)
 			defer cancel()
 			_, _ = runGit(rctx, rootDir, "reset", "--hard", oldMainSHA)
-			_ = restoreBranch()
+			return restoreBranch()
 		}
 		// failAfterRollback: при отменённом ctx возвращаем ctx.Err(), иначе ошибку git.
+		// Ошибка возврата ветки не маскирует исходную: она добавляется к ней.
 		failAfterRollback := func(gitErr error) (Report, error) {
-			rollbackMerge()
+			rerr := rollbackMerge()
+			var detail error
+			if rerr != nil {
+				detail = trialErr("trial.error.restoreBranch", cur, rerr)
+			}
 			if cErr := ctx.Err(); cErr != nil {
+				if detail != nil {
+					cErr = fmt.Errorf("%w; %s", cErr, detail)
+				}
 				return fail(cErr, notes)
+			}
+			if detail != nil {
+				gitErr = fmt.Errorf("%w; %s", gitErr, detail)
 			}
 			return fail(gitErr, notes)
 		}

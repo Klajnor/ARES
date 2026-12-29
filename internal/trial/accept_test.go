@@ -1213,6 +1213,59 @@ func TestAcceptRedChecksAbortMergeAndPushNothing(t *testing.T) {
 	}
 }
 
+// Отказ после merge (красные acceptChecks): merge откатывается (reset --hard main),
+// а ошибка возврата исходной ветки не маскирует исходную — добавляется к ней.
+func TestAcceptAfterMergeRestoreFailureDoesNotMaskOriginalError(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	remote := initBareRemote(t)
+	gitTest(t, root, "remote", "add", "origin", remote)
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	beforeMain := gitTest(t, root, "rev-parse", "main")
+	buildCalls := 0
+	stubBuildProduction(t, func(context.Context, string) error {
+		buildCalls++
+		return nil
+	})
+	stubAcceptChecks(t, func(context.Context, string) error {
+		return errors.New("accept checks failed: checks-boom")
+	})
+	origGit := runGit
+	runGit = func(ctx context.Context, rootDir string, args ...string) (selfupdate.CmdResult, error) {
+		if len(args) == 2 && args[0] == "checkout" && args[1] == "evolution/x" {
+			return selfupdate.CmdResult{Stderr: "fatal: restore-detail", ExitCode: 1},
+				&selfupdate.ExitError{Code: 1, Stderr: "fatal: restore-detail"}
+		}
+		return origGit(ctx, rootDir, args...)
+	}
+	t.Cleanup(func() { runGit = origGit })
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil || rep.OK {
+		t.Fatalf("Accept: ok=%v err=%v", rep.OK, err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "checks-boom") {
+		t.Errorf("ошибка потеряла исходную причину (проверки): %q", msg)
+	}
+	if !strings.Contains(msg, "failed to restore branch") || !strings.Contains(msg, "restore-detail") {
+		t.Errorf("ошибка не содержит деталей восстановления ветки: %q", msg)
+	}
+	if buildCalls != 0 {
+		t.Errorf("buildCalls=%d, want 0", buildCalls)
+	}
+	// reset прошёл, но вернуть ветку не удалось: main сброшен, HEAD остался на main.
+	if got := gitTest(t, root, "rev-parse", "main"); got != beforeMain {
+		t.Errorf("main не сброшен к исходному: %s → %s", beforeMain, got)
+	}
+	if got := gitTest(t, root, "rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
+		t.Errorf("HEAD = %q, want main (восстановление ветки провалилось)", got)
+	}
+	if !gitStatusClean(t, root) {
+		t.Errorf("рабочее дерево грязное:\n%s", gitTest(t, root, "status", "--porcelain"))
+	}
+}
+
 // Проверки и сборка prod выполняются ДО push: на момент обоих вызовов remote main
 // ещё старый; при ошибке сборки в origin не уходит ни main, ни ветка.
 func TestAcceptChecksAndBuildRunBeforePush(t *testing.T) {
