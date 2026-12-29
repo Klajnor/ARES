@@ -2304,7 +2304,18 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `readEntriesLocked` + `currentLeafID`; new id is `newEntryID` over the collected tail ids plus
   `parentID`. `writeLeafEntryLocked` is the shared write (append JSONL with `Sync`, leaf = new entry,
   clears `LeafCleared`, updates `UpdatedAt`; the caller writes the session metadata); the old
-  `appendLeafEntryLocked(session, entries, entry)` remains for the full-read path;
+  `appendLeafEntryLocked(session, entries, entry, prevSize)` remains for the full-read path.
+  Leaf-entry mutations (`AddMessage`, `AddCompaction`, `AddModelChange`, `AddThinkingLevelChange`,
+  `AddSessionInfo`, `AddBranchSummary`, `SwitchSessionRole`, `ResetSessionModelOverrides`) capture the
+  `.jsonl` size before appending (`messagesSizeLocked`, `os.Stat` only, no full read), snapshot the
+  in-memory session fields and, if the session metadata write fails (`writeSessionFile` seam →
+  `fsutil.WriteFileAtomic`), truncate the log back to that size with `Sync` (`truncateSessionLog` seam →
+  `truncateFileTo`) and restore the session fields (`writeSessionAfterAppendLocked`), returning the
+  metadata error; a failed truncation is appended to the error (`%w; storage.session.appendRollback ...`),
+  never hidden, and a failed append in `writeLeafEntryLocked`/`AddCompaction` is compensated the same way
+  (partial line truncated back; session fields untouched); tests `TestAddMessageMetaFailureRollsBackAppend`,
+  `TestLeafEntryMetaFailureRollsBackForOtherOps`, `TestAppendMetaAndRollbackErrorsBothReported`
+  (`internal/storage/append_atomic_test.go`);
   `fullEntriesReads` (`atomic.Int64`) counts full `readEntriesLocked` scans so tests can assert hot
   appends do zero of them; `.jsonl`/`.json` formats unchanged; ID-validation/branch reads (`SetSessionLeaf`,
   `SetEntryLabel`, `AddCompaction` `first_kept_id` check, fork/clone, `GetEntries`/`GetBranchEntries`/
