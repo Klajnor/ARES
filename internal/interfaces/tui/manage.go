@@ -343,12 +343,13 @@ func (a *fsApp) startAddWorkspace() {
 			}
 			a.promptManageInput(a.tr("tui.manage.workspace.addPathTitle"), a.tr("tui.manage.pathPrompt"), initial,
 				func(path string) {
-					if _, err := a.rt.Storage.AddWorkspace(storage.Workspace{Name: name, Path: path}); err != nil {
+					created, err := a.rt.Storage.AddWorkspace(storage.Workspace{Name: name, Path: path})
+					if err != nil {
 						a.addError(err)
 						a.openWorkspacesManager()
 						return
 					}
-					a.manageStatusOK(a.tr("tui.manage.workspaceAdded", name))
+					a.manageStatusOK(a.tr("tui.manage.workspaceAdded", created.Name))
 					a.openWorkspacesManager()
 				}, func() { a.openWorkspacesManager() })
 		}, func() { a.openWorkspacesManager() })
@@ -392,12 +393,13 @@ func (a *fsApp) openWorkspaceActions(name string) {
 		case "rename":
 			a.promptManageInput(a.tr("tui.manage.workspace.renameTitle", name), a.tr("tui.manage.renamePrompt"), name,
 				func(v string) {
-					if _, err := a.rt.Storage.RenameWorkspace(name, v); err != nil {
+					renamed, err := a.rt.Storage.RenameWorkspace(name, v)
+					if err != nil {
 						a.addError(err)
 						a.openWorkspacesManager()
 						return
 					}
-					a.manageStatusOK(a.tr("tui.manage.workspaceRenamed", name, v))
+					a.manageStatusOK(a.tr("tui.manage.workspaceRenamed", name, renamed.Name))
 					a.openWorkspacesManager()
 				}, func() { a.openWorkspaceActions(name) })
 		case "archive":

@@ -5,6 +5,50 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-29 — Tagline баннера с полным названием ARES и человекочитаемые имена workspace
+## 2026-12-29 — Banner tagline with the full ARES name and human-readable workspace names
+
+### Русский
+- **Tagline стартового баннера**: в полноэкранном и построчном TUI вместо «автономный эволюционирующий
+  ассистент» печатается полное название программы — «Автономная рекурсивная эволюционирующая система»
+  (EN: `Autonomous Recursive Evolving System`); ключ `tui.logo.tagline` в `internal/i18n/catalog.go`,
+  обновлены `internal/interfaces/tui/logo_test.go`.
+- **Человекочитаемые имена workspace**: имя именованного рабочего пространства больше не slug —
+  допускаются буквы любого алфавита (включая заглавные и кириллицу), цифры, пробел, `-`, `_`, `.`;
+  первый символ — буква или цифра; длина 1..64 символа (в рунах); `..`, `/`, `\` и управляющие символы
+  запрещены. В `AddWorkspace`/`RenameWorkspace` имя нормализуется (пробелы по краям обрезаются, внутренние
+  последовательности пробельных символов схлопываются в один пробел), дубликаты отклоняются без учёта
+  регистра (`strings.EqualFold`), поиск по имени остаётся точным; переименование меняет только регистр
+  без конфликта. Правило для имён проектов не изменилось. Обновлены `internal/storage/workspaces.go`,
+  сообщения `storage.workspace.badName` и подсказка `tui.manage.workspace.addNamePrompt`
+  (`internal/i18n/catalog.go`), статус в TUI показывает нормализованное имя (`internal/interfaces/tui/manage.go`),
+  тесты `internal/storage/workspaces_test.go` (отказы, позитивные кейсы `SAMO-incoming trunk`, `Работа`,
+  `  my   ws  ` → `my ws`, `v1.2`, дубликаты без учёта регистра, переименование в `Bad Name` и отказ
+  `Bad/Name`).
+- **Документация**: `docs/en|ru/tui.md` (правило имён в менеджере «Воркспейсы»), `docs/en|ru/sessions.md`,
+  `docs/en/architecture.md`, `changelog.md`.
+
+### English
+- **Startup banner tagline**: fullscreen and line TUI print the full program name —
+  `Autonomous Recursive Evolving System` (RU: «Автономная рекурсивная эволюционирующая система») instead of
+  "autonomous evolving assistant"; key `tui.logo.tagline` in `internal/i18n/catalog.go`, updated
+  `internal/interfaces/tui/logo_test.go`.
+- **Human-readable workspace names**: a named workspace is no longer a slug — letters of any alphabet
+  (including uppercase and Cyrillic), digits, space, `-`, `_`, `.` are allowed; the first character must be
+  a letter or digit; length 1..64 runes; `..`, `/`, `\` and control characters are rejected. `AddWorkspace`/
+  `RenameWorkspace` normalize the name (trim edges, collapse inner whitespace runs to one space), duplicates
+  are rejected case-insensitively (`strings.EqualFold`), name lookups stay exact, and a case-only rename is
+  allowed. Project name rules are unchanged. Updated `internal/storage/workspaces.go`, the
+  `storage.workspace.badName` message and `tui.manage.workspace.addNamePrompt` hint
+  (`internal/i18n/catalog.go`), the TUI status shows the normalized name (`internal/interfaces/tui/manage.go`),
+  tests in `internal/storage/workspaces_test.go` (rejections, positive cases `SAMO-incoming trunk`, `Работа`,
+  `  my   ws  ` → `my ws`, `v1.2`, case-insensitive duplicates, rename to `Bad Name` and rejection of
+  `Bad/Name`).
+- **Docs**: `docs/en|ru/tui.md` (name rule in the "Workspaces" manager), `docs/en|ru/sessions.md`,
+  `docs/en/architecture.md`, `changelog.md`.
+
+---
+
 ## 2026-12-29 — Обновление моделей провайдера, импорт сессий Pi и OpenCode, примеры внешнего редактора
 ## 2026-12-29 — Provider models refresh, Pi and OpenCode session import, external editor examples
 

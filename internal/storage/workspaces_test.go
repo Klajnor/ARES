@@ -19,7 +19,7 @@ func TestWorkspacesCRUDAndValidation(t *testing.T) {
 	if list, err := store.ListWorkspaces(); err != nil || len(list) != 0 {
 		t.Fatalf("empty list = %v, %v", list, err)
 	}
-	for _, bad := range []string{"", "Bad Name", "../evil", "-lead", "UPPER"} {
+	for _, bad := range []string{"", "   ", "../evil", "-lead", "_lead", ".dot", ".", "..", "a..b", "a/b", "a\\b", "bad\x01name", strings.Repeat("a", 65)} {
 		if _, err := store.AddWorkspace(Workspace{Name: bad, Path: dirA}); err == nil {
 			t.Errorf("name %q must be rejected", bad)
 		}
@@ -87,6 +87,37 @@ func TestWorkspacesCRUDAndValidation(t *testing.T) {
 	}
 }
 
+func TestWorkspaceHumanReadableNames(t *testing.T) {
+	store := New(filepath.Join(t.TempDir(), "data"))
+	dir := t.TempDir()
+	for _, tc := range []struct{ in, want string }{
+		{"SAMO-incoming trunk", "SAMO-incoming trunk"},
+		{"Работа", "Работа"},
+		{"  my   ws  ", "my ws"},
+		{"v1.2", "v1.2"},
+		{"Bad Name", "Bad Name"},
+		{"UPPER", "UPPER"},
+	} {
+		created, err := store.AddWorkspace(Workspace{Name: tc.in, Path: dir})
+		if err != nil || created.Name != tc.want {
+			t.Fatalf("AddWorkspace(%q) = %+v, %v; want name %q", tc.in, created, err, tc.want)
+		}
+	}
+	// Дубликаты сравниваются без учёта регистра.
+	for _, dup := range []string{"samo-INCOMING TRUNK", "работа", "V1.2", "MY WS", "bad name"} {
+		if _, err := store.AddWorkspace(Workspace{Name: dup, Path: dir}); err == nil {
+			t.Errorf("case-insensitive duplicate %q must be rejected", dup)
+		}
+	}
+	// Поиск по имени остаётся точным.
+	if got, err := store.GetWorkspace("samo-incoming trunk"); err != nil || got != nil {
+		t.Fatalf("exact lookup for differently-cased name = %+v, %v", got, err)
+	}
+	if got, err := store.GetWorkspace("SAMO-incoming trunk"); err != nil || got == nil {
+		t.Fatalf("exact lookup = %+v, %v", got, err)
+	}
+}
+
 func TestWorkspaceRenameArchiveAndSessionLinks(t *testing.T) {
 	store := New(filepath.Join(t.TempDir(), "data"))
 	dirA, dirB := t.TempDir(), t.TempDir()
@@ -120,8 +151,17 @@ func TestWorkspaceRenameArchiveAndSessionLinks(t *testing.T) {
 		len(got.WorkspaceNames) != 2 || got.WorkspaceNames[0] != "uno" || got.WorkspaceNames[1] != "two" {
 		t.Fatalf("session after rename = %+v, %v", got, err)
 	}
-	if _, err := store.RenameWorkspace("uno", "Bad Name"); err == nil {
+	if renamed, err := store.RenameWorkspace("uno", "  Bad   Name  "); err != nil || renamed.Name != "Bad Name" {
+		t.Fatalf("human-readable rename = %+v, %v", renamed, err)
+	}
+	if _, err := store.RenameWorkspace("Bad Name", "Bad/Name"); err == nil {
 		t.Error("invalid workspace name must be rejected")
+	}
+	if _, err := store.RenameWorkspace("Bad Name", "TWO"); err == nil {
+		t.Error("case-insensitive duplicate workspace name must be rejected")
+	}
+	if renamed, err := store.RenameWorkspace("Bad Name", "uno"); err != nil || renamed.Name != "uno" {
+		t.Fatalf("rename back = %+v, %v", renamed, err)
 	}
 	if _, err := store.RenameWorkspace("nope", "x"); err == nil {
 		t.Error("missing workspace rename must fail")

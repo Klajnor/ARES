@@ -135,7 +135,9 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   workspace is only a fallback when the session has none. A project is a preconfigured named set of
   directories
   (`projects.json`); a named workspace is a registry entry `{name, path, archived, created_at, updated_at}`
-  in `$ARES_DATA_DIR/workspaces.json` (name is a slug with the same rules as project names, path is an
+  in `$ARES_DATA_DIR/workspaces.json` (name is human-readable: letters of any alphabet including
+  uppercase/Cyrillic, digits, space, `-`, `_`, `.`; starts with a letter or digit; max 64 characters;
+  duplicates are rejected case-insensitively; path is an
   existing directory); favorite directories (`$ARES_DATA_DIR/favorites.json`) can be favorited and quickly
   attached to a session (`--favorite <dir>` — a directory already in favorites). Session metadata
   (`sessions/<id>.json`) carries `workspaces`, `workspace_names`, `projects` (and the legacy `project`
