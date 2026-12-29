@@ -115,6 +115,59 @@ func (s *Store) ensureDir() error {
 	return nil
 }
 
+// writeSessionFile и truncateSessionLog — seam-переменные для тестов (подмена безопасна:
+// тесты storage не параллельны и восстанавливают значения через t.Cleanup).
+var (
+	writeSessionFile   = fsutil.WriteFileAtomic
+	truncateSessionLog = truncateFileTo
+)
+
+// truncateFileTo усекает файл до size с Sync (компенсация неудавшегося append).
+// Файл закрывается на всех ветках ошибок, ошибки не глотаются.
+func truncateFileTo(path string, size int64) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	if err := f.Truncate(size); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// messagesSizeLocked — размер <id>.jsonl до append (0, если файла ещё нет). Без полного чтения.
+func (s *Store) messagesSizeLocked(sessionID string) (int64, error) {
+	info, err := os.Stat(s.messagesFile(sessionID))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
+// writeSessionAfterAppendLocked пишет мету сессии после уже дописанной в .jsonl записи.
+// При ошибке записи меты откатывает .jsonl до prevSize (Sync) и поля session к backup;
+// если откат тоже не удался, исходная ошибка сохраняется (%w), откат добавляется деталью.
+func (s *Store) writeSessionAfterAppendLocked(session *Session, backup Session, prevSize int64) error {
+	err := s.writeSessionLocked(*session)
+	if err == nil {
+		return nil
+	}
+	truncErr := truncateSessionLog(s.messagesFile(session.ID), prevSize)
+	*session = backup
+	if truncErr != nil {
+		return fmt.Errorf("%w; %s", err, storageErr("storage.session.appendRollback", truncErr))
+	}
+	return err
+}
+
 func (s *Store) writeSessionLocked(session Session) error {
 	if err := s.ensureDir(); err != nil {
 		return err
@@ -124,7 +177,7 @@ func (s *Store) writeSessionLocked(session Session) error {
 	if err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(s.sessionFile(session.ID), append(data, '\n'), 0o644)
+	return writeSessionFile(s.sessionFile(session.ID), append(data, '\n'), 0o644)
 }
 
 func (s *Store) getSessionLocked(id string) (*Session, error) {
@@ -389,13 +442,18 @@ func (s *Store) AddMessage(sessionID string, message llm.Message) error {
 	if message.CreatedAt == "" {
 		message.CreatedAt = now
 	}
+	backup := *session
+	prevSize, err := s.messagesSizeLocked(session.ID)
+	if err != nil {
+		return err
+	}
 	if _, err := s.appendLeafEntryFastLocked(session, Entry{
 		Kind:    "message",
 		Message: message,
-	}, now); err != nil {
+	}, now, prevSize); err != nil {
 		return err
 	}
-	return s.writeSessionLocked(*session)
+	return s.writeSessionAfterAppendLocked(session, backup, prevSize)
 }
 
 // appendJSONLine дописывает строку JSON в файл (O_APPEND) с переводом строки;

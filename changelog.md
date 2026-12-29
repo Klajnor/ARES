@@ -5,6 +5,67 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — storage: откат `.jsonl` при ошибке записи меты сессии после append
+## 2026-12-30 — storage: rollback of `.jsonl` when session metadata write fails after append
+
+### Русский
+- **Дефект (medium, потеря сообщения)**: двухфазная запись «дописать запись в `<id>.jsonl` (с Sync) →
+  записать мету `<id>.json` (`writeSessionLocked`)» не компенсировалась: при ошибке записи меты
+  (Windows sharing violation, диск полон и т.п.) запись оставалась в JSONL, а мета сохраняла старый
+  `LeafID`; следующий успешный `AddMessage` брал parent от старого листа, и новая запись становилась
+  сиблингом-сиротой — предыдущее сообщение молча выпадало из активной ветки/проекции.
+  Затронуты `store.go` `AddMessage` и все leaf-мутаторы `tree.go`: `AddCompaction`, `AddBranchSummary`,
+  `AddModelChange`, `ResetSessionModelOverrides`, `SwitchSessionRole`, `AddThinkingLevelChange`,
+  `AddSessionInfo`.
+- **Фикс**: перед append фиксируется размер `.jsonl` (`messagesSizeLocked`, только `os.Stat`, без
+  полного чтения — горячий путь не читает файл целиком), снимается копия полей `session`; после
+  append мета пишется через `writeSessionAfterAppendLocked`: при ошибке лог усекается обратно до
+  прежнего размера с `Sync` (`truncateSessionLog` → `truncateFileTo`) и поля `session` восстанавливаются
+  (`Role`/`Title`/`LeafID`/`UpdatedAt`), возвращается исходная ошибка меты; если усечение не удалось,
+  обе причины сообщаются составной ошибкой (`%w; storage.session.appendRollback ...`), исходная ошибка
+  сохранена (`errors.Is`). Ошибка самого append в `writeLeafEntryLocked`/`AddCompaction` (частичная
+  запись) тоже компенсируется усечением; поля `session` при этом не меняются. Сигнатуры
+  `writeLeafEntryLocked`/`appendLeafEntryLocked`/`appendLeafEntryFastLocked` получили `prevSize`.
+  Новый i18n-ключ `storage.session.appendRollback` (en/ru). Seam-переменные `writeSessionFile`,
+  `truncateSessionLog` для тестов; формат JSONL и порядок блокировок не изменились.
+- **Тесты**: `internal/storage/append_atomic_test.go` — `TestAddMessageMetaFailureRollsBackAppend`,
+  `TestLeafEntryMetaFailureRollsBackForOtherOps`,
+  `TestAppendMetaAndRollbackErrorsBothReported`.
+- **Документация**: `docs/en/architecture.md` (`internal/storage/`), `docs/en/testing.md`.
+- **Файлы**: `internal/storage/store.go`, `internal/storage/tree.go`,
+  `internal/storage/append_atomic_test.go`, `internal/i18n/catalog.go`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `changelog.md`.
+
+### English
+- **Defect (medium, lost message)**: the two-phase write "append an entry to `<id>.jsonl` (with Sync) →
+  write session metadata `<id>.json` (`writeSessionLocked`)" had no compensation: if the metadata write
+  failed (Windows sharing violation, disk full, etc.) the entry stayed in JSONL while the metadata kept
+  the old `LeafID`; the next successful `AddMessage` took its parent from the old leaf, so the new entry
+  became an orphan sibling and the previous message silently dropped out of the active branch/projection.
+  Affected: `store.go` `AddMessage` and all leaf mutators in `tree.go`: `AddCompaction`,
+  `AddBranchSummary`, `AddModelChange`, `ResetSessionModelOverrides`, `SwitchSessionRole`,
+  `AddThinkingLevelChange`, `AddSessionInfo`.
+- **Fix**: the `.jsonl` size is captured before the append (`messagesSizeLocked`, `os.Stat` only, no full
+  read — the hot path never reads the whole file) and the in-memory session fields are snapshotted; after
+  the append the metadata is written via `writeSessionAfterAppendLocked`: on failure the log is truncated
+  back to the previous size with `Sync` (`truncateSessionLog` → `truncateFileTo`) and the session fields
+  are restored (`Role`/`Title`/`LeafID`/`UpdatedAt`), returning the original metadata error; if the
+  truncation also fails both causes are reported in a composite error (`%w; storage.session.appendRollback ...`)
+  preserving the original error (`errors.Is`). A failed append in `writeLeafEntryLocked`/`AddCompaction`
+  (partial line) is compensated the same way; session fields stay untouched. `writeLeafEntryLocked`/
+  `appendLeafEntryLocked`/`appendLeafEntryFastLocked` signatures gained `prevSize`. New i18n key
+  `storage.session.appendRollback` (en/ru). Test seams `writeSessionFile`, `truncateSessionLog`; JSONL
+  format and lock ordering unchanged.
+- **Tests**: `internal/storage/append_atomic_test.go` — `TestAddMessageMetaFailureRollsBackAppend`,
+  `TestLeafEntryMetaFailureRollsBackForOtherOps`,
+  `TestAppendMetaAndRollbackErrorsBothReported`.
+- **Docs**: `docs/en/architecture.md` (`internal/storage/`), `docs/en/testing.md`.
+- **Files**: `internal/storage/store.go`, `internal/storage/tree.go`,
+  `internal/storage/append_atomic_test.go`, `internal/i18n/catalog.go`, `docs/en/architecture.md`,
+  `docs/en/testing.md`, `changelog.md`.
+
+---
+
 ## 2026-12-30 — `selfupdate.RunProcess`: ошибка контекста при отмене/таймауте и ограниченное ожидание после kill
 ## 2026-12-30 — `selfupdate.RunProcess`: context error on cancel/timeout and bounded wait after kill
 

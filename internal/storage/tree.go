@@ -558,13 +558,21 @@ func (s *Store) AddCompaction(sessionID string, summary string, firstKeptID stri
 	if err != nil {
 		return Entry{}, fmt.Errorf("не удалось сериализовать compaction: %w", err)
 	}
+	backup := *session
+	prevSize, err := s.messagesSizeLocked(sessionID)
+	if err != nil {
+		return Entry{}, err
+	}
 	if err := s.appendJSONLine(s.messagesFile(sessionID), line); err != nil {
+		if truncErr := truncateSessionLog(s.messagesFile(sessionID), prevSize); truncErr != nil {
+			return Entry{}, fmt.Errorf("%w; %s", err, storageErr("storage.session.appendRollback", truncErr))
+		}
 		return Entry{}, err
 	}
 	session.LeafID = entry.ID
 	session.LeafCleared = false
 	session.UpdatedAt = now
-	if err := s.writeSessionLocked(*session); err != nil {
+	if err := s.writeSessionAfterAppendLocked(session, backup, prevSize); err != nil {
 		return Entry{}, err
 	}
 	return entry, nil
@@ -848,8 +856,10 @@ func (s *Store) fastLeafParentLocked(session *Session) (string, map[string]bool,
 }
 
 // writeLeafEntryLocked сериализует entry и дописывает его в .jsonl, затем обновляет
-// LeafID/LeafCleared/UpdatedAt в памяти (мету сессии пишет вызывающий). Под s.mu и storage.lock.
-func (s *Store) writeLeafEntryLocked(session *Session, entry Entry, now string) error {
+// LeafID/LeafCleared/UpdatedAt в памяти (мету сессии пишет вызывающий). prevSize — размер
+// .jsonl до append: при ошибке дописывания (возможна частичная запись) лог усекается обратно
+// до prevSize; поля session при этом не меняются. Под s.mu и storage.lock.
+func (s *Store) writeLeafEntryLocked(session *Session, entry Entry, now string, prevSize int64) error {
 	line, err := encodeEntry(entry)
 	if err != nil {
 		label := entry.Kind
@@ -859,6 +869,9 @@ func (s *Store) writeLeafEntryLocked(session *Session, entry Entry, now string) 
 		return fmt.Errorf("не удалось сериализовать %s: %w", label, err)
 	}
 	if err := s.appendJSONLine(s.messagesFile(session.ID), line); err != nil {
+		if truncErr := truncateSessionLog(s.messagesFile(session.ID), prevSize); truncErr != nil {
+			return fmt.Errorf("%w; %s", err, storageErr("storage.session.appendRollback", truncErr))
+		}
 		return err
 	}
 	session.LeafID = entry.ID
@@ -868,13 +881,14 @@ func (s *Store) writeLeafEntryLocked(session *Session, entry Entry, now string) 
 }
 
 // appendLeafEntryLocked дописывает entry в JSONL (parent = текущий лист, свежий id) по уже
-// прочитанным entries и делает его листом сессии. Мету сессии записывает вызывающий.
-func (s *Store) appendLeafEntryLocked(session *Session, entries []Entry, entry Entry) (Entry, error) {
+// прочитанным entries и делает его листом сессии. prevSize — размер .jsonl до append.
+// Мету сессии записывает вызывающий.
+func (s *Store) appendLeafEntryLocked(session *Session, entries []Entry, entry Entry, prevSize int64) (Entry, error) {
 	now := nowStamp()
 	entry.ID = newEntryID(entryIDSet(entries))
 	entry.ParentID = currentLeafID(session, entries)
 	entry.Timestamp = now
-	if err := s.writeLeafEntryLocked(session, entry, now); err != nil {
+	if err := s.writeLeafEntryLocked(session, entry, now, prevSize); err != nil {
 		return Entry{}, err
 	}
 	return entry, nil
@@ -883,8 +897,9 @@ func (s *Store) appendLeafEntryLocked(session *Session, entries []Entry, entry E
 // appendLeafEntryFastLocked — горячий путь appendLeafEntryLocked без полного чтения .jsonl:
 // ParentID и занятые ID берутся из fastLeafParentLocked, при okFast=false — точный fallback
 // на readEntriesLocked+currentLeafID. now — общий штамп записи (AddMessage ставит его же в
-// message.CreatedAt). Вызывается под s.mu и storage.lock.
-func (s *Store) appendLeafEntryFastLocked(session *Session, entry Entry, now string) (Entry, error) {
+// message.CreatedAt). prevSize — размер .jsonl до append (для отката при ошибке).
+// Вызывается под s.mu и storage.lock.
+func (s *Store) appendLeafEntryFastLocked(session *Session, entry Entry, now string, prevSize int64) (Entry, error) {
 	parentID, existing, okFast, err := s.fastLeafParentLocked(session)
 	if err != nil {
 		return Entry{}, err
@@ -907,7 +922,7 @@ func (s *Store) appendLeafEntryFastLocked(session *Session, entry Entry, now str
 	entry.ID = newEntryID(existing)
 	entry.ParentID = parentID
 	entry.Timestamp = now
-	if err := s.writeLeafEntryLocked(session, entry, now); err != nil {
+	if err := s.writeLeafEntryLocked(session, entry, now, prevSize); err != nil {
 		return Entry{}, err
 	}
 	return entry, nil
@@ -930,15 +945,20 @@ func (s *Store) AddBranchSummary(sessionID, summary, fromID string) (Entry, erro
 	if summary == "" {
 		return Entry{}, storageErr("storage.session.summaryRequired")
 	}
+	backup := *session
+	prevSize, err := s.messagesSizeLocked(session.ID)
+	if err != nil {
+		return Entry{}, err
+	}
 	entry, err := s.appendLeafEntryFastLocked(session, Entry{
 		Kind:    "branch_summary",
 		Summary: summary,
 		FromID:  fromID,
-	}, nowStamp())
+	}, nowStamp(), prevSize)
 	if err != nil {
 		return Entry{}, err
 	}
-	if err := s.writeSessionLocked(*session); err != nil {
+	if err := s.writeSessionAfterAppendLocked(session, backup, prevSize); err != nil {
 		return Entry{}, err
 	}
 	return entry, nil
@@ -966,16 +986,21 @@ func (s *Store) AddModelChange(sessionID, provider, model, baseURL string) (Entr
 		return Entry{}, storageErr("storage.session.modelRequired")
 	}
 	baseURL = strings.TrimSpace(baseURL)
+	backup := *session
+	prevSize, err := s.messagesSizeLocked(session.ID)
+	if err != nil {
+		return Entry{}, err
+	}
 	entry, err := s.appendLeafEntryFastLocked(session, Entry{
 		Kind:     "model_change",
 		Provider: provider,
 		Model:    model,
 		BaseURL:  baseURL,
-	}, nowStamp())
+	}, nowStamp(), prevSize)
 	if err != nil {
 		return Entry{}, err
 	}
-	if err := s.writeSessionLocked(*session); err != nil {
+	if err := s.writeSessionAfterAppendLocked(session, backup, prevSize); err != nil {
 		return Entry{}, err
 	}
 	return entry, nil
@@ -996,13 +1021,18 @@ func (s *Store) ResetSessionModelOverrides(sessionID string) error {
 	if err != nil {
 		return err
 	}
+	backup := *session
+	prevSize, err := s.messagesSizeLocked(session.ID)
+	if err != nil {
+		return err
+	}
 	if _, err := s.appendLeafEntryFastLocked(session, Entry{
 		Kind:  "model_change",
 		Reset: true,
-	}, nowStamp()); err != nil {
+	}, nowStamp(), prevSize); err != nil {
 		return err
 	}
-	return s.writeSessionLocked(*session)
+	return s.writeSessionAfterAppendLocked(session, backup, prevSize)
 }
 
 // SwitchSessionRole атомарно (один s.mu и один lockDataDirWrite) меняет роль сессии и
@@ -1028,11 +1058,16 @@ func (s *Store) SwitchSessionRole(sessionID, role string) error {
 	if session.Role == role {
 		return nil
 	}
-	if _, err := s.appendLeafEntryFastLocked(session, Entry{Kind: "model_change", Reset: true}, nowStamp()); err != nil {
+	backup := *session
+	prevSize, err := s.messagesSizeLocked(session.ID)
+	if err != nil {
+		return err
+	}
+	if _, err := s.appendLeafEntryFastLocked(session, Entry{Kind: "model_change", Reset: true}, nowStamp(), prevSize); err != nil {
 		return err
 	}
 	session.Role = role
-	return s.writeSessionLocked(*session)
+	return s.writeSessionAfterAppendLocked(session, backup, prevSize)
 }
 
 // AddThinkingLevelChange записывает смену уровня размышлений в активную ветку (пустой level — явно сброшен).
@@ -1052,14 +1087,19 @@ func (s *Store) AddThinkingLevelChange(sessionID, level string) (Entry, error) {
 	if level != "" && !config.ValidReasoningEffort(level) {
 		return Entry{}, storageErr("storage.session.badThinkingLevel", level)
 	}
-	entry, err := s.appendLeafEntryFastLocked(session, Entry{
-		Kind:  "thinking_level_change",
-		Level: level,
-	}, nowStamp())
+	backup := *session
+	prevSize, err := s.messagesSizeLocked(session.ID)
 	if err != nil {
 		return Entry{}, err
 	}
-	if err := s.writeSessionLocked(*session); err != nil {
+	entry, err := s.appendLeafEntryFastLocked(session, Entry{
+		Kind:  "thinking_level_change",
+		Level: level,
+	}, nowStamp(), prevSize)
+	if err != nil {
+		return Entry{}, err
+	}
+	if err := s.writeSessionAfterAppendLocked(session, backup, prevSize); err != nil {
 		return Entry{}, err
 	}
 	return entry, nil
@@ -1085,15 +1125,20 @@ func (s *Store) AddSessionInfo(sessionID, name string) (Entry, error) {
 	if utf8.RuneCountInString(name) > 200 {
 		return Entry{}, storageErr("storage.session.nameTooLong", 200)
 	}
+	backup := *session
+	prevSize, err := s.messagesSizeLocked(session.ID)
+	if err != nil {
+		return Entry{}, err
+	}
 	entry, err := s.appendLeafEntryFastLocked(session, Entry{
 		Kind: "session_info",
 		Name: name,
-	}, nowStamp())
+	}, nowStamp(), prevSize)
 	if err != nil {
 		return Entry{}, err
 	}
 	session.Title = name
-	if err := s.writeSessionLocked(*session); err != nil {
+	if err := s.writeSessionAfterAppendLocked(session, backup, prevSize); err != nil {
 		return Entry{}, err
 	}
 	return entry, nil

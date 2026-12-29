@@ -733,6 +733,14 @@ unknown `type`, empty id, malformed envelope), `TestFastAppendHugeLastLineFallsB
 all 60 entries, linear `ParentID` chain, unique ids, every raw JSONL line valid JSON); benchmark
 `BenchmarkAddMessageScaling` (`N=1000/10000/30000` seeded sessions, `-run=^$ -bench . -benchmem`, not run
 by plain `go test`);
+append/rollback atomicity (`internal/storage/append_atomic_test.go`):
+`TestAddMessageMetaFailureRollsBackAppend` (metadata write failure after append truncates `.jsonl`
+byte-for-byte back, `LeafID`/`UpdatedAt` unchanged, next `AddMessage` keeps the branch consistent),
+`TestLeafEntryMetaFailureRollsBackForOtherOps` (same for `AddModelChange`, `AddThinkingLevelChange`,
+`AddSessionInfo` (title), `AddBranchSummary`, `SwitchSessionRole` (role), `AddCompaction`,
+`ResetSessionModelOverrides`, then succeeds once the seam is restored),
+`TestAppendMetaAndRollbackErrorsBothReported` (metadata error and truncation error both reported,
+`errors.Is` keeps the metadata error);
 agent turn lock (`internal/agent/turnlock_test.go`): `TestRunTurnLockRejectsSecondRunSameSession` (while a
 blocking first `Run` is in flight, a second `AgentSystem`/`Store` on the same dataDir gets
 `storage.sessionBusy`, LLM is not called again, the activity mark stays; after completion the lock is
