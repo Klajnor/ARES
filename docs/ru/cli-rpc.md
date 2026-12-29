@@ -343,7 +343,11 @@ API-ключ этого провайдера в меню Providers, env пров
 ### Пробные сборки (`ares trial`)
 `ares trial status|build|start|rollback` работает с тестовым бинарником `bin/ares-trial(.exe)` и файлом
 состояния `bin/ares-trial.json` (рабочий `bin/ares(.exe)` этими четырьмя командами не изменяется; см.
-[evolution.md](evolution.md) про пробный запуск). Поля состояния/отчёта включают `session_id`
+[evolution.md](evolution.md) про пробный запуск). На Windows `start` открывает новое окно консоли
+(`syscall.CreateProcess` с `CREATE_NEW_CONSOLE` и без `STARTF_USESTDHANDLES`), поэтому TUI тестовой сборки
+там интерактивен; на Unix процесс запускается detached без терминала (новое окно терминала без эмулятора
+терминала не создать), поэтому интерактивный пробный запуск на Unix — это `bin/ares-trial tui` в своём
+терминале или рестарт в trial из TUI (`/evolution`). Поля состояния/отчёта включают `session_id`
 (записывается тулом `self_trial` `build`/`start` из `ToolContext.SessionID`), `accepted_at` и
 `reworked_at`; фазы — `none` (нет файла состояния), `built`, `running`, `failed`, `rolled_back`,
 `accepted`, `reworked`; текстовый вывод (`trial.Format`) и `status` показывают эти поля/фазы и

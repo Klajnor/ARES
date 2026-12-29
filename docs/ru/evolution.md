@@ -64,7 +64,13 @@ Version/Commit/Repository; файлы `dist/ares-<тег>-<goos>-<goarch>[.exe]`
 Пробный запуск новой сборки: `ares trial status|build|start|rollback` (или тул `self_trial`) — `build` собирает
 тестовый бинарник `bin/ares-trial(.exe)` с провенансом и проверяет его (`--version`, `doctor --json`), `start`
 запускает его отдельным процессом в новом окне консоли, `rollback` останавливает процесс и удаляет тестовый
-бинарник. Рабочая сборка `bin/ares(.exe)` не затрагивается; состояние — `bin/ares-trial.json`. В состоянии
+бинарник. Рабочая сборка `bin/ares(.exe)` не затрагивается; состояние — `bin/ares-trial.json`. На Windows
+дочерний процесс создаётся через `syscall.CreateProcess` с `CREATE_NEW_CONSOLE` и без
+`STARTF_USESTDHANDLES`, поэтому TUI тестовой сборки получает настоящие хендлы нового окна консоли и
+работает интерактивно (stdio родителя ребёнку не передаётся). На Unix новое окно терминала без эмулятора
+терминала не создать: процесс запускается detached с NUL на stdio, и полноэкранный TUI тестовой сборки там
+не интерактивен — для интерактивного пробного запуска используйте рестарт в trial из TUI (`/evolution`) или
+запустите `bin/ares-trial tui` в своём терминале. В состоянии
 теперь есть `session_id` (записывается `self_trial` `build`/`start` из сессии инструмента), `accepted_at` и
 `reworked_at`; фазы — `built`, `running`, `failed`, `rolled_back`, `accepted`, `reworked` (и `none` без
 файла), их показывают `Format`/`status`.

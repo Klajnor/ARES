@@ -5,6 +5,78 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-29 — `trial start`: интерактивное окно консоли для тестовой сборки (Windows)
+## 2026-12-29 — `trial start`: interactive console window for the trial build (Windows)
+
+### Русский
+- **Дефект (high)**: `trial.Start` / `self_trial start` / `ares trial start` фактически не работал на
+  Windows. `spawnDetachedProcess` (`internal/trial/spawn_windows.go`) запускал `bin/ares-trial.exe tui`
+  через `os/exec` с `Stdin/Stdout/Stderr = nil`, а `os/exec` при этом всегда выставляет
+  `STARTF_USESTDHANDLES` и подставляет вместо потоков `os.DevNull` (NUL-хендлы). Дочерний TUI получал NUL
+  на stdin/stdout, `fullscreenEnabled` (`internal/interfaces/tui/tui.go`) возвращал false, TUI уходил в
+  line-режим, `ReadString('\n')` сразу давал EOF, и процесс выходил с кодом 0. Через
+  `launchGracePeriod` (1.5 c) `processAlive(pid)` давал false → `startFailed` → авто-откат с удалением
+  тестового бинарника. Комментарий обещал «новое окно консоли», но консольные хендлы не передавались.
+  Эмпирически подтверждено пробником (родитель с перенаправленным stdio, как у агента/CI): до фикса
+  `GetConsoleMode(Stdin)`/`GetConsoleMode(Stdout)` в дочернем процессе — `The handle is invalid`; после
+  фикса — реальные консольные хендлы (режимы 0x1f7 и 0x7).
+- **Фикс**: `spawnDetachedProcess` (Windows) переписан на `syscall.CreateProcess` напрямую (сигнатура и
+  переменная `spawnDetached` не менялись): `appName` — UTF-16 путь, `commandLine` — `syscall.EscapeArg`
+  для пути и каждого аргумента (`buildCommandLine`), `currentDir` — UTF-16 каталог (пустой → nil),
+  `env = nil` (наследование окружения родителя), `inheritHandles = false`,
+  `creationFlags = CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP`, `StartupInfo` с `Cb` и `Flags = 0`
+  (без `STARTF_USESTDHANDLES`) — консольная подсистема сама инициализирует stdin/stdout/stderr хендлами
+  новой консоли, поэтому TUI стартует интерактивно. После успеха `pi.Process`/`pi.Thread` закрываются
+  (раньше хендл держал фоновый `cmd.Wait`); `selfupdate.ProcessAlive(pid)` и `KillPID(pid)` работают с
+  этим PID как обычно.
+- **Unix**: поведение `spawn_other.go` не менялось (detached-сессия, stdio = NUL): новое окно терминала
+  без эмулятора терминала не создать, поэтому интерактивный пробный запуск на Unix — через рестарт в
+  trial из TUI (`/evolution`) или `bin/ares-trial tui` в своём терминале. Ограничение задокументировано в
+  комментарии кода и в `docs/ru|en/evolution.md`, `docs/ru|en/cli-rpc.md`.
+- **Тесты**: новый `internal/trial/spawn_windows_test.go` (`//go:build windows`):
+  `TestSpawnDetachedProcessNewConsole` (helper-процесс — сам тестовый бинарник с
+  `-test.run=^TestTrialSpawnHelperProcess$`, проверяет `syscall.GetConsoleMode` для stdin и stdout и
+  пишет результат в файл), `TestSpawnDetachedProcessMissingBinary` (несуществующий путь → ошибка) и
+  `TestBuildCommandLine`. Проверено, что тест ловит регресс: со старой реализацией на `os/exec` он падает
+  с `stdin/stdout дочернего процесса не консольные`.
+- **Документация**: `docs/ru/evolution.md`, `docs/en/evolution.md`, `docs/ru/cli-rpc.md`,
+  `docs/en/cli-rpc.md`, `changelog.md`.
+
+### English
+- **Defect (high)**: `trial.Start` / `self_trial start` / `ares trial start` did not work on Windows.
+  `spawnDetachedProcess` (`internal/trial/spawn_windows.go`) launched `bin/ares-trial.exe tui` via `os/exec`
+  with `Stdin/Stdout/Stderr = nil`, and `os/exec` always sets `STARTF_USESTDHANDLES` while substituting
+  `os.DevNull` (NUL handles) for those streams. The child TUI got NUL on stdin/stdout, `fullscreenEnabled`
+  (`internal/interfaces/tui/tui.go`) returned false, the TUI fell back to line mode, `ReadString('\n')` hit
+  EOF immediately and the process exited with code 0. After `launchGracePeriod` (1.5 s) `processAlive(pid)`
+  was false → `startFailed` → auto-rollback removing the trial binary. The comment promised a "new console
+  window", but console handles were never handed over. Confirmed empirically with a probe (redirected-stdio
+  parent, as in an agent/CI): before the fix `GetConsoleMode(Stdin)`/`GetConsoleMode(Stdout)` in the child
+  reported `The handle is invalid`; after the fix they return real console handles (modes 0x1f7 and 0x7).
+- **Fix**: the Windows `spawnDetachedProcess` is rewritten to call `syscall.CreateProcess` directly (the
+  signature and the `spawnDetached` variable are unchanged): `appName` is the UTF-16 path, `commandLine` is
+  built with `syscall.EscapeArg` for the path and every argument (`buildCommandLine`), `currentDir` is the
+  UTF-16 directory (empty → nil), `env = nil` (parent environment inherited), `inheritHandles = false`,
+  `creationFlags = CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP`, and `StartupInfo` has `Cb` and
+  `Flags = 0` (no `STARTF_USESTDHANDLES`) — the console subsystem initializes stdin/stdout/stderr with the
+  handles of the new console, so the TUI starts interactively. On success `pi.Process`/`pi.Thread` are
+  closed (previously the background `cmd.Wait` held the handle); `selfupdate.ProcessAlive(pid)` and
+  `KillPID(pid)` keep working with that PID.
+- **Unix**: `spawn_other.go` behavior is unchanged (detached session, stdio = NUL): a new terminal window
+  cannot be created without a terminal emulator, so an interactive trial run on Unix goes through the TUI
+  trial restart (`/evolution`) or `bin/ares-trial tui` in your own terminal. The limitation is documented in
+  the code comment and in `docs/ru|en/evolution.md`, `docs/ru|en/cli-rpc.md`.
+- **Tests**: new `internal/trial/spawn_windows_test.go` (`//go:build windows`):
+  `TestSpawnDetachedProcessNewConsole` (the helper process is the test binary itself with
+  `-test.run=^TestTrialSpawnHelperProcess$`, it checks `syscall.GetConsoleMode` for stdin and stdout and
+  writes the result to a file), `TestSpawnDetachedProcessMissingBinary` (nonexistent path → error) and
+  `TestBuildCommandLine`. Verified that the test catches the regression: with the old `os/exec` version it
+  fails with `stdin/stdout дочернего процесса не консольные`.
+- **Docs**: `docs/ru/evolution.md`, `docs/en/evolution.md`, `docs/ru/cli-rpc.md`, `docs/en/cli-rpc.md`,
+  `changelog.md`.
+
+---
+
 ## 2026-12-29 — Нормализация имён Windows в path-guard'ах (`.git `, `.git.`, 8.3 short names)
 ## 2026-12-29 — Windows name normalization in path guards (`.git `, `.git.`, 8.3 short names)
 

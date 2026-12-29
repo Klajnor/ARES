@@ -327,7 +327,11 @@ parameters such as `api-version` stay visible. Example: `LLM: HTTP 401 Unauthori
 ### Trial builds (`ares trial`)
 `ares trial status|build|start|rollback` operates on the trial binary `bin/ares-trial(.exe)` and state file
 `bin/ares-trial.json` (production `bin/ares(.exe)` is never modified by these four commands; see
-[evolution.md](evolution.md) for the trial workflow). State/report fields include `session_id` (recorded by
+[evolution.md](evolution.md) for the trial workflow). `start` opens a new console window on Windows
+(`syscall.CreateProcess` with `CREATE_NEW_CONSOLE` and without `STARTF_USESTDHANDLES`), so the trial TUI is
+interactive there; on Unix the process is detached without a terminal (a new terminal window cannot be created
+without a terminal emulator), so an interactive trial run on Unix means starting `bin/ares-trial tui` in your
+own terminal or using the trial restart from the TUI (`/evolution`). State/report fields include `session_id` (recorded by
 the `self_trial` tool `build`/`start` from `ToolContext.SessionID`), `accepted_at` and `reworked_at`; phases
 are `none` (no state file), `built`, `running`, `failed`, `rolled_back`, `accepted`, `reworked`; text output
 (`trial.Format`) and `status` show these fields/phases and localized notes. On the production binary's TUI
