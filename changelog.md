@@ -5,6 +5,95 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-29 — `web_fetch`: SSRF-защита (только публичные адреса назначения, включая редиректы и dial)
+## 2026-12-29 — `web_fetch`: SSRF guard (public destination addresses only, including redirects and dial)
+
+### Русский
+- **Дефект (high, SSRF)**: `web_fetch` (`internal/tools/builtin/webfetch.go`) проверял только схему
+  `http`/`https` (`url.Parse` + `Scheme`), а хост/IP назначения не проверял вообще: `CheckRedirect`
+  также ограничивался схемой следующего перехода, `http.Client` использовал транспорт по умолчанию
+  (`ProxyFromEnvironment`, произвольный `DialContext`) и следовал редиректам на любой хост. Сценарий:
+  промпт-инъекция/модель вызывает `web_fetch {"url":"http://127.0.0.1:5887/api/sessions"}` — локальный
+  web-UI АРЭС на loopback-бинде (`docs/en/config.md`, web UI) пропускает такой запрос (loopback `Host`,
+  отсутствие `Origin`, пустой `ARES_WEB_TOKEN`) и история сессий (`~/.ares/data`) попадает в контекст
+  LLM. Также были достижимы `http://169.254.169.254/latest/meta-data/` (cloud metadata),
+  `http://10.0.0.5/…`, `http://[::1]:…` и редирект с внешнего URL на внутренний адрес. `web_fetch`
+  входит в `readTools`, то есть доступен даже read-only ролям (`plan`/`reviewer`/`explore`).
+- **Фикс**: добавлен валидатор не-публичных адресов `isBlockedWebFetchIP(ip net.IP) bool`
+  (нормализация через `net/netip`: `Unmap()` для IPv4-mapped, IPv4-compatible `::a.b.c.d`, 6to4
+  `2002::/16` и NAT64 `64:ff9b::/96`, `64:ff9b:1::/48`). Блокируются: loopback (`127/8`, `::1`),
+  приватные сети (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), link-local и metadata
+  (`169.254/16`, `fe80::/10`), multicast/broadcast и зарезервированные (`224/4`, `240/4`,
+  `255.255.255.255`, `ff00::/8`), «this network» (`0/8`, `::`), CGNAT (`100.64/10`); нераспознанный
+  адрес тоже считается заблокированным (fail-closed). Новые функции `resolveWebFetchHost` /
+  `validateWebFetchURL`: для IP-литерала проверяется сам адрес, для имени — резолв
+  `net.DefaultResolver.LookupIP` и отказ, если ЛЮБОЙ из полученных адресов не-публичный (или адресов
+  нет, или резолв не удался). Проверка выполняется для исходного URL и для КАЖДОГО редиректа в
+  `CheckRedirect` (лимит 10 редиректов и проверка схемы сохранены). Защита от DNS-rebinding: собственный
+  `http.Transport` (`webFetchTransport`) с `DialContext`, который резолвит хост заново непосредственно
+  перед соединением, снова проверяет все адреса и подключается напрямую к разрешённому IP-литералу
+  (`net.JoinHostPort(ip, port)`); `Proxy: nil` (прокси из окружения не используются, чтобы политика
+  проверяла фактический адрес назначения), `TLSHandshakeTimeout` 10 с, `ResponseHeaderTimeout` 20 с,
+  `defer transport.CloseIdleConnections()`. Ошибки отказа — понятный текст через `webFetchError`
+  (`MaskURLs` + маскировка query + `Redact`, без userinfo/секретов), локализованы новыми ключами
+  i18n `webfetch.error.hostEmpty`, `webfetch.error.resolve`, `webfetch.error.noAddresses`,
+  `webfetch.error.nonPublic` (en + ru паритет); ошибка политики не оборачивается в
+  «request failed». Seam-переменные `webFetchLookupIP` / `webFetchBlockedIP` / `webFetchDialContext`
+  нужны только тестам (прод-значения — настоящие резолвер, валидатор и dialer); существующие тесты
+  адаптированы через helper `allowLoopbackWebFetch` (loopback разрешается только в тестах, `t.Parallel`
+  в этих тестах снят). Новые тесты: табличный `TestIsBlockedWebFetchIP`, отказ по SSRF-целям без
+  подмены валидатора (`TestWebFetchBlocksNonPublicTargets` — запрос к loopback-серверу не уходит
+  вовсе), имя с приватным IP / пустой ответ / ошибка резолва
+  (`TestWebFetchBlocksHostnameResolvingToNonPublicIP`), редирект на `169.254.169.254`
+  (`TestWebFetchBlocksRedirectToNonPublicAddress`), успешный fetch публичного адреса через seam'ы
+  (`TestWebFetchPublicHostViaSeams`), отказ при DNS-rebinding на этапе dial
+  (`TestWebFetchBlocksDNSRebindingAtDial`), локализация отказа
+  (`TestWebFetchBlockedMessageLocalized`).
+
+### English
+- **Defect (high, SSRF)**: `web_fetch` (`internal/tools/builtin/webfetch.go`) validated only the
+  `http`/`https` scheme (`url.Parse` + `Scheme`) and never checked the destination host/IP:
+  `CheckRedirect` also only checked the next hop's scheme, `http.Client` used the default transport
+  (`ProxyFromEnvironment`, arbitrary `DialContext`) and followed redirects to any host. Scenario: a
+  prompt injection / the model calls `web_fetch {"url":"http://127.0.0.1:5887/api/sessions"}` — the
+  local ARES web UI on a loopback bind (`docs/en/config.md`, web UI) accepts such a request (loopback
+  `Host`, no `Origin`, empty `ARES_WEB_TOKEN`) and the session history (`~/.ares/data`) lands in the
+  LLM context. `http://169.254.169.254/latest/meta-data/` (cloud metadata), `http://10.0.0.5/...`,
+  `http://[::1]:...` and a redirect from an external URL to an internal address were reachable as
+  well. `web_fetch` is part of `readTools`, i.e. available even to read-only roles
+  (`plan`/`reviewer`/`explore`).
+- **Fix**: added the non-public address validator `isBlockedWebFetchIP(ip net.IP) bool` (normalised
+  via `net/netip`: `Unmap()` for IPv4-mapped, IPv4-compatible `::a.b.c.d`, 6to4 `2002::/16` and NAT64
+  `64:ff9b::/96`, `64:ff9b:1::/48`). Blocked: loopback (`127/8`, `::1`), private networks (`10/8`,
+  `172.16/12`, `192.168/16`, `fc00::/7`), link-local and metadata (`169.254/16`, `fe80::/10`),
+  multicast/broadcast and reserved (`224/4`, `240/4`, `255.255.255.255`, `ff00::/8`), "this network"
+  (`0/8`, `::`), CGNAT (`100.64/10`); an unrecognised address is blocked too (fail-closed). New
+  helpers `resolveWebFetchHost` / `validateWebFetchURL`: an IP literal is checked directly, a hostname
+  is resolved with `net.DefaultResolver.LookupIP` and refused if ANY returned address is non-public
+  (or no addresses are returned, or resolution fails). The check runs for the original URL and for
+  EVERY redirect in `CheckRedirect` (the 10-redirect limit and the scheme check are preserved).
+  DNS-rebinding protection: a dedicated `http.Transport` (`webFetchTransport`) with a `DialContext`
+  that resolves the host again right before connecting, re-validates every address and dials the
+  allowed IP literal directly (`net.JoinHostPort(ip, port)`); `Proxy: nil` (environment proxies are
+  not used so that the policy checks the real destination address), `TLSHandshakeTimeout` 10 s,
+  `ResponseHeaderTimeout` 20 s, `defer transport.CloseIdleConnections()`. Refusals are readable
+  errors built through `webFetchError` (`MaskURLs` + query masking + `Redact`, no userinfo/secrets)
+  and localised with the new i18n keys `webfetch.error.hostEmpty`, `webfetch.error.resolve`,
+  `webfetch.error.noAddresses`, `webfetch.error.nonPublic` (en + ru parity); a policy error is not
+  wrapped into "request failed". The seam variables `webFetchLookupIP` / `webFetchBlockedIP` /
+  `webFetchDialContext` exist for tests only (production values are the real resolver, validator and
+  dialer); the existing tests are adapted via the `allowLoopbackWebFetch` helper (loopback is allowed
+  in tests only, `t.Parallel` removed from those tests). New tests: table-driven
+  `TestIsBlockedWebFetchIP`, SSRF refusals with the real validator (`TestWebFetchBlocksNonPublicTargets`
+  — the request never reaches the loopback server), hostname with a private IP / empty answer /
+  resolution error (`TestWebFetchBlocksHostnameResolvingToNonPublicIP`), redirect to `169.254.169.254`
+  (`TestWebFetchBlocksRedirectToNonPublicAddress`), successful public fetch via seams
+  (`TestWebFetchPublicHostViaSeams`), DNS-rebinding refusal at dial time
+  (`TestWebFetchBlocksDNSRebindingAtDial`), localised refusal text
+  (`TestWebFetchBlockedMessageLocalized`).
+
+---
+
 ## 2026-12-29 — `security.MaskURLSecrets`: маскировка секретных параметров во всех `?`/`#`-сегментах текста
 ## 2026-12-29 — `security.MaskURLSecrets`: mask secret parameters in every `?`/`#` segment of the text
 

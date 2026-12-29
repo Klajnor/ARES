@@ -160,7 +160,9 @@
   может оставить их живыми; доступен ролям с `shell_exec`, но не
   `explore`; исключён из `ares eval`; лимиты: ≤16 работающих процессов, общий кольцевой буфер 4 MiB,
   ≤128 хранимых записей, новых env-переменных нет), `web_fetch` (HTTP(S) GET, 20 с, 10 редиректов, до 2 МБ, усечение по
-  `max_chars`), `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`, `ask_user`
+  `max_chars`; только публичные адреса назначения — loopback, приватные, link-local/metadata, CGNAT
+  и multicast отклоняются, причём для исходного URL, для каждого редиректа и на этапе dial),
+  `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`, `ask_user`
   (`{question}` — только основные агенты: `orchestrator_smart`, `orchestrator`, `build`, `plan`;
   последовательный; задаёт вопрос интерактивному пользователю в полноэкранном TUI и возвращает ответ без
   крайних пробелов как результат инструмента; в неинтерактивных запусках — построчный режим, `ares run`,

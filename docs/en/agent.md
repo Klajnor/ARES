@@ -598,7 +598,14 @@ Default tool matrix:
   by_reasoning_effort, started_at/ended_at). Headless `run` prints a final usage summary.
 - `web_fetch({url, max_chars?})` (all roles, included in `"*"`): HTTP(S) GET via net/http, 20 s timeout,
   max 10 redirects, response body capped at 2 MB, text truncated to `max_chars` (default 20000); validates
-  http/https; returns status, content-type and text; secrets redacted.
+  http/https; only **public destination addresses** are allowed (SSRF guard:
+  `isBlockedWebFetchIP`/`resolveWebFetchHost`/`validateWebFetchURL` block loopback, private
+  RFC 1918/ULA, link-local/cloud metadata `169.254.169.254`, CGNAT `100.64/10`, multicast/broadcast,
+  `0/8`, unspecified and their IPv4-mapped/compatible/NAT64/6to4 forms; a hostname is refused if ANY
+  resolved address is non-public; the same check runs for every redirect in `CheckRedirect`; the
+  dedicated `http.Transport` resolves and re-validates right before connecting — DNS-rebinding
+  protection — and dials the allowed IP literal directly, environment proxies are not used; refusals
+  are localized via `webfetch.error.*` keys); returns status, content-type and text; secrets redacted.
 
 
 ## Projects and tasks
