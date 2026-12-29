@@ -64,6 +64,8 @@ Newest entries first. Every entry is bilingual RU + EN.
 - **Files**: `internal/security/redact.go`, `internal/security/maskurlsecrets_test.go`,
   `internal/agent/permission_hook_test.go`, `changelog.md`, `docs/en/cli-rpc.md`, `docs/ru/cli-rpc.md`.
 
+---
+
 ## 2026-12-30 — Windows: префикс `\\?\`/`\\?\UNC\` для Win32-вызовов на длинных путях и корректное снятие префикса UNC
 ## 2026-12-30 — Windows: `\\?\`/`\\?\UNC\` prefix for Win32 long-path calls and correct UNC prefix stripping
 
