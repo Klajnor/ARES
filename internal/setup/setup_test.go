@@ -173,6 +173,7 @@ func TestWizardInteractiveAnthropicRussian(t *testing.T) {
 }
 
 func TestWizardInteractiveAnthropicEnglishDefault(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // язык по умолчанию берётся из ARES_LANG окружения процесса
 	dir := t.TempDir()
 	// язык Enter → en (default); провайдер 2, base/model по умолчанию, ключ, effort
 	in := strings.NewReader("\n2\n\n\nsk-ant-secret\nhigh\n")
@@ -193,6 +194,7 @@ func TestWizardInteractiveAnthropicEnglishDefault(t *testing.T) {
 }
 
 func TestWizardInteractiveOpenAIDefaultsNoKey(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // язык по умолчанию берётся из ARES_LANG окружения процесса
 	dir := t.TempDir()
 	// 6 Enter: язык (en), провайдер (1), base, model, ключ (без ключа), effort (не задан)
 	in := strings.NewReader("\n\n\n\n\n\n")
@@ -471,6 +473,7 @@ func TestRunWritesDBPreservesUnrelatedRows(t *testing.T) {
 }
 
 func TestRunValidationErrors(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // язык по умолчанию берётся из ARES_LANG окружения процесса
 	dir := t.TempDir()
 	var out bytes.Buffer
 	if _, err := Run(dir, nil, &out, false, Options{Provider: "gemini"}); err == nil || !strings.Contains(err.Error(), "provider") {
@@ -666,6 +669,7 @@ func TestInteractiveEnterOnEffortClearsExisting(t *testing.T) {
 }
 
 func TestInvalidLangFlagAndUnknownEnvFallback(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // язык по умолчанию берётся из ARES_LANG окружения процесса
 	dir := t.TempDir()
 	var out bytes.Buffer
 	if _, err := Run(dir, nil, &out, false, Options{Lang: "fr"}); err == nil || !strings.Contains(err.Error(), "language") {

@@ -117,6 +117,7 @@ func TestProjectDescriptionPathsArchive(t *testing.T) {
 }
 
 func TestRemoveProjectInUseGuard(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // тексты ошибок локализованы по окружению процесса
 	store := New(filepath.Join(t.TempDir(), "data"))
 	dirA, dirB, dirC := t.TempDir(), t.TempDir(), t.TempDir()
 	for _, p := range []Project{

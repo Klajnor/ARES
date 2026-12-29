@@ -5,6 +5,71 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-29 — Изоляция тестов от окружения процесса (ARES_LANG, ui_hidden_models)
+## 2026-12-29 — Test isolation from the process environment (ARES_LANG, ui_hidden_models)
+
+### Русский
+- **Дефект**: `go test ./...` зависел от окружения процесса. ARES экспортирует настройки пользователя
+  в окружение процесса (`os.Setenv`), поэтому при сохранённом `ARES_LANG=ru` в `~/.ares/ares.db`
+  тесты, ожидающие английские тексты по умолчанию (сообщения тулов, ошибки storage/sdk/setup, вывод
+  `setup-go`, мастер настройки), падали — а вместе с ними `self_merge` и `trial.Accept`, которые
+  запускают `go build/vet/test` с `os.Environ()`. Второй источник — унаследованная внешняя переменная
+  `ui_hidden_models`: `TestRuntimeHiddenModelsPersistAcrossRestart` проверяет, что ARES не пишет её в
+  env (`os.LookupEnv`), и падал при наличии такой переменной в окружении машины.
+- **Фикс (только тесты, production-код не менялся)**: в каждом тесте, проверяющем английские тексты,
+  язык зафиксирован явно — `t.Setenv("ARES_LANG", "en")` в начале теста (тесты, проверяющие обе локали,
+  после проверки `ru` по-прежнему возвращают `""` → en): `internal/app/explore_guard_test.go`
+  (`TestExploreExpandedToolsStillDeniedMutatingActions`), `internal/app/provider_models_refresh_test.go`
+  (`TestFetchProviderModelsFiltersAndErrors`), `internal/cli/stage2_test.go`
+  (`TestSetupGoInstallWithFakeServer`), `internal/sdk/sdk_test.go` (`TestExtractRejectsGoParentTraversal`,
+  `TestExtractSizeLimitZipAndTar`, `TestInstallExplicitVersion`, `TestInstallWrongSHA256`,
+  `TestExtractZipSlipAndTarSlip`), `internal/setup/setup_test.go`
+  (`TestWizardInteractiveAnthropicEnglishDefault`, `TestWizardInteractiveOpenAIDefaultsNoKey`,
+  `TestRunValidationErrors`, `TestInvalidLangFlagAndUnknownEnvFallback`),
+  `internal/storage/projects_manage_test.go` (`TestRemoveProjectInUseGuard`),
+  `internal/storage/workspaces_test.go` (`TestWorkspaceRenameArchiveAndSessionLinks`),
+  `internal/tools/builtin/projects_test.go` (`TestProjectsAndTaskTools`,
+  `TestArchivedProjectsMarkersAndTaskLinks`). Ожидаемые строки и проверки не ослаблены.
+- **ui_hidden_models**: в `internal/app/provider_admin_test.go`
+  (`TestRuntimeHiddenModelsPersistAcrossRestart`) внешняя переменная изолируется:
+  `t.Setenv("ui_hidden_models", "")` (сохраняет исходное значение для восстановления) +
+  `os.Unsetenv("ui_hidden_models")`; ассерт `os.LookupEnv` после `SetProviderModelsHidden` оставлен.
+- **Проверка**: полный `go test ./... -count=1` зелёный и в текущем окружении (с `ARES_LANG=ru` и
+  `ui_hidden_models`), и с очищенными `ARES_LANG`/`ui_hidden_models` (поведение по умолчанию `en`
+  сохранено). Тесты не параллельные — `t.Setenv` допустим.
+
+### English
+- **Defect**: `go test ./...` depended on the process environment. ARES exports user settings into the
+  process environment (`os.Setenv`), so with `ARES_LANG=ru` stored in `~/.ares/ares.db` the tests that
+  expect the default English texts (tool messages, storage/sdk/setup errors, `setup-go` output, the setup
+  wizard) failed — and so did `self_merge` and `trial.Accept`, which run `go build/vet/test` with
+  `os.Environ()`. A second source was the inherited ambient `ui_hidden_models` variable:
+  `TestRuntimeHiddenModelsPersistAcrossRestart` asserts ARES never stores it in env (`os.LookupEnv`) and
+  failed whenever the machine environment already had it.
+- **Fix (tests only, no production code changes)**: every test that checks English texts now pins the
+  language explicitly with `t.Setenv("ARES_LANG", "en")` at the start of the test (tests that check both
+  locales still reset it to `""` → en after the `ru` check): `internal/app/explore_guard_test.go`
+  (`TestExploreExpandedToolsStillDeniedMutatingActions`), `internal/app/provider_models_refresh_test.go`
+  (`TestFetchProviderModelsFiltersAndErrors`), `internal/cli/stage2_test.go`
+  (`TestSetupGoInstallWithFakeServer`), `internal/sdk/sdk_test.go` (`TestExtractRejectsGoParentTraversal`,
+  `TestExtractSizeLimitZipAndTar`, `TestInstallExplicitVersion`, `TestInstallWrongSHA256`,
+  `TestExtractZipSlipAndTarSlip`), `internal/setup/setup_test.go`
+  (`TestWizardInteractiveAnthropicEnglishDefault`, `TestWizardInteractiveOpenAIDefaultsNoKey`,
+  `TestRunValidationErrors`, `TestInvalidLangFlagAndUnknownEnvFallback`),
+  `internal/storage/projects_manage_test.go` (`TestRemoveProjectInUseGuard`),
+  `internal/storage/workspaces_test.go` (`TestWorkspaceRenameArchiveAndSessionLinks`),
+  `internal/tools/builtin/projects_test.go` (`TestProjectsAndTaskTools`,
+  `TestArchivedProjectsMarkersAndTaskLinks`). Expected strings and assertions are not weakened.
+- **ui_hidden_models**: `internal/app/provider_admin_test.go`
+  (`TestRuntimeHiddenModelsPersistAcrossRestart`) isolates the ambient variable with
+  `t.Setenv("ui_hidden_models", "")` (registers restoring the original value) plus
+  `os.Unsetenv("ui_hidden_models")`; the `os.LookupEnv` assertion after `SetProviderModelsHidden` is kept.
+- **Verification**: full `go test ./... -count=1` is green both in the current environment (with
+  `ARES_LANG=ru` and `ui_hidden_models`) and with `ARES_LANG`/`ui_hidden_models` cleared (default `en`
+  behaviour preserved). The tests are not parallel, so `t.Setenv` is allowed.
+
+---
+
 ## 2026-12-29 — Tagline баннера с полным названием ARES и человекочитаемые имена workspace
 ## 2026-12-29 — Banner tagline with the full ARES name and human-readable workspace names
 

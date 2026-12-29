@@ -181,6 +181,7 @@ func buildStage2Archive(t *testing.T, version string) (filename string, data []b
 }
 
 func TestSetupGoInstallWithFakeServer(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // вывод setup-go зависит от языка окружения процесса
 	root := stage2Root(t, "AI_API_KEY=\nARES_LANG=en\n")
 	t.Chdir(root)
 	if sdk.Detect().Found {

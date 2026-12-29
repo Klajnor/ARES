@@ -138,6 +138,7 @@ func TestWorkspaceRenameCaseOnly(t *testing.T) {
 }
 
 func TestWorkspaceRenameArchiveAndSessionLinks(t *testing.T) {
+	t.Setenv("ARES_LANG", "en") // тексты ошибок локализованы по окружению процесса
 	store := New(filepath.Join(t.TempDir(), "data"))
 	dirA, dirB := t.TempDir(), t.TempDir()
 	if _, err := store.AddWorkspace(Workspace{Name: "one", Path: dirA}); err != nil {
