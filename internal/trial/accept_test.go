@@ -860,7 +860,9 @@ func TestAcceptRejectsMovedBranch(t *testing.T) {
 	gitTest(t, root, "add", "-A")
 	gitTest(t, root, "commit", "-m", "advance branch")
 	moved := gitTest(t, root, "rev-parse", "HEAD")
-	gitTest(t, root, "checkout", "main")
+	// Accept вызывается с HEAD на evolution/x: проверка branchMoved идёт до checkout main,
+	// поэтому HEAD обязан остаться на исходной ветке.
+	beforeMain := gitTest(t, root, "rev-parse", "main")
 	stubBuildProduction(t, func(context.Context, string) error {
 		t.Error("buildProduction не должен вызываться для изменившейся ветки")
 		return nil
@@ -880,6 +882,15 @@ func TestAcceptRejectsMovedBranch(t *testing.T) {
 	if rep.ErrorDetail != msg {
 		t.Errorf("ErrorDetail = %q, err = %q", rep.ErrorDetail, msg)
 	}
+	if got := gitTest(t, root, "rev-parse", "--abbrev-ref", "HEAD"); got != "evolution/x" {
+		t.Errorf("HEAD = %q, want evolution/x (исходная ветка)", got)
+	}
+	if got := gitTest(t, root, "rev-parse", "main"); got != beforeMain {
+		t.Errorf("main изменился: %s → %s", beforeMain, got)
+	}
+	if !gitStatusClean(t, root) {
+		t.Errorf("рабочее дерево грязное:\n%s", gitTest(t, root, "status", "--porcelain"))
+	}
 	// Ветка не влита в main.
 	if cerr := exec.Command("git", "-C", root, "merge-base", "--is-ancestor", "evolution/x", "main").Run(); cerr == nil {
 		t.Error("ветка влита, хотя должна быть отклонена")
@@ -887,6 +898,116 @@ func TestAcceptRejectsMovedBranch(t *testing.T) {
 	if loaded := LoadState(root); loaded.Phase != phaseBuilt || loaded.AcceptedAt != "" {
 		t.Errorf("состояние изменилось: %+v", loaded)
 	}
+}
+
+// Ошибка после успешного checkout main (already_merged-проверки, сборка, push)
+// возвращает HEAD на исходную ветку без сброса main; ошибка возврата ветки не
+// маскирует исходную ошибку.
+func TestAcceptRestoresBranchOnErrorAfterCheckout(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+
+	// alreadyMergedRepo: main уже содержит merge-коммит ветки evolution/x, HEAD снова на evolution/x.
+	alreadyMergedRepo := func(t *testing.T) (root, mainSHA string) {
+		t.Helper()
+		root = initRepoWithEvolution(t)
+		gitTest(t, root, "checkout", "main")
+		gitTest(t, root, "merge", "--no-ff", "-m", "merge: evolution branch evolution/x", "evolution/x")
+		gitTest(t, root, "checkout", "evolution/x")
+		seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+		return root, gitTest(t, root, "rev-parse", "main")
+	}
+	assertRestored := func(t *testing.T, root, mainSHA string) {
+		t.Helper()
+		if got := gitTest(t, root, "rev-parse", "--abbrev-ref", "HEAD"); got != "evolution/x" {
+			t.Errorf("HEAD = %q, want evolution/x (исходная ветка)", got)
+		}
+		if got := gitTest(t, root, "rev-parse", "main"); got != mainSHA {
+			t.Errorf("main изменился: %s → %s", mainSHA, got)
+		}
+		if !gitStatusClean(t, root) {
+			t.Errorf("рабочее дерево грязное:\n%s", gitTest(t, root, "status", "--porcelain"))
+		}
+		if loaded := LoadState(root); loaded.Phase != phaseBuilt || loaded.AcceptedAt != "" {
+			t.Errorf("состояние изменилось: %+v", loaded)
+		}
+	}
+
+	t.Run("checks error", func(t *testing.T) {
+		root, mainSHA := alreadyMergedRepo(t)
+		stubAcceptChecks(t, func(context.Context, string) error {
+			return errors.New("accept checks failed: checks-boom")
+		})
+		stubBuildProduction(t, func(context.Context, string) error {
+			t.Error("buildProduction не должен вызываться при красных проверках")
+			return nil
+		})
+		rep, err := Accept(context.Background(), root)
+		if err == nil || rep.OK {
+			t.Fatalf("Accept при красных проверках: ok=%v err=%v", rep.OK, err)
+		}
+		if !strings.Contains(err.Error(), "checks-boom") {
+			t.Errorf("ошибка не содержит деталей проверок: %q", err.Error())
+		}
+		assertRestored(t, root, mainSHA)
+	})
+
+	t.Run("build error", func(t *testing.T) {
+		root, mainSHA := alreadyMergedRepo(t)
+		stubAcceptChecks(t, func(context.Context, string) error { return nil })
+		stubBuildProduction(t, func(context.Context, string) error {
+			return errors.New("build boom")
+		})
+		rep, err := Accept(context.Background(), root)
+		if err == nil || rep.OK {
+			t.Fatalf("Accept при ошибке сборки: ok=%v err=%v", rep.OK, err)
+		}
+		if !strings.Contains(err.Error(), "build boom") {
+			t.Errorf("ошибка не содержит деталей сборки: %q", err.Error())
+		}
+		assertRestored(t, root, mainSHA)
+	})
+
+	t.Run("restore failure does not mask original error", func(t *testing.T) {
+		root, mainSHA := alreadyMergedRepo(t)
+		stubAcceptChecks(t, func(context.Context, string) error {
+			return errors.New("accept checks failed: checks-boom")
+		})
+		stubBuildProduction(t, func(context.Context, string) error {
+			t.Error("buildProduction не должен вызываться при красных проверках")
+			return nil
+		})
+		origGit := runGit
+		runGit = func(ctx context.Context, rootDir string, args ...string) (selfupdate.CmdResult, error) {
+			if len(args) == 2 && args[0] == "checkout" && args[1] == "evolution/x" {
+				return selfupdate.CmdResult{Stderr: "fatal: restore-detail", ExitCode: 1},
+					&selfupdate.ExitError{Code: 1, Stderr: "fatal: restore-detail"}
+			}
+			return origGit(ctx, rootDir, args...)
+		}
+		t.Cleanup(func() { runGit = origGit })
+
+		rep, err := Accept(context.Background(), root)
+		if err == nil || rep.OK {
+			t.Fatalf("Accept: ok=%v err=%v", rep.OK, err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "checks-boom") {
+			t.Errorf("ошибка потеряла исходную причину (проверки): %q", msg)
+		}
+		if !strings.Contains(msg, "failed to restore branch") || !strings.Contains(msg, "restore-detail") {
+			t.Errorf("ошибка не содержит деталей восстановления ветки: %q", msg)
+		}
+		// Ветку вернуть не удалось — HEAD остался на main, main не сброшен.
+		if got := gitTest(t, root, "rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
+			t.Errorf("HEAD = %q, want main (восстановление ветки провалилось)", got)
+		}
+		if got := gitTest(t, root, "rev-parse", "main"); got != mainSHA {
+			t.Errorf("main изменился: %s → %s", mainSHA, got)
+		}
+		if !gitStatusClean(t, root) {
+			t.Errorf("рабочее дерево грязное:\n%s", gitTest(t, root, "status", "--porcelain"))
+		}
+	})
 }
 
 func TestAcceptAlreadyMergedIgnoresStaleCommit(t *testing.T) {
@@ -1089,6 +1210,59 @@ func TestAcceptRedChecksAbortMergeAndPushNothing(t *testing.T) {
 	}
 	if loaded := LoadState(root); loaded.Phase != phaseBuilt || loaded.AcceptedAt != "" {
 		t.Errorf("состояние изменилось: %+v", loaded)
+	}
+}
+
+// Отказ после merge (красные acceptChecks): merge откатывается (reset --hard main),
+// а ошибка возврата исходной ветки не маскирует исходную — добавляется к ней.
+func TestAcceptAfterMergeRestoreFailureDoesNotMaskOriginalError(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	root := initRepoWithEvolution(t)
+	remote := initBareRemote(t)
+	gitTest(t, root, "remote", "add", "origin", remote)
+	seedTrial(t, root, "evolution/x", phaseBuilt, 0)
+	beforeMain := gitTest(t, root, "rev-parse", "main")
+	buildCalls := 0
+	stubBuildProduction(t, func(context.Context, string) error {
+		buildCalls++
+		return nil
+	})
+	stubAcceptChecks(t, func(context.Context, string) error {
+		return errors.New("accept checks failed: checks-boom")
+	})
+	origGit := runGit
+	runGit = func(ctx context.Context, rootDir string, args ...string) (selfupdate.CmdResult, error) {
+		if len(args) == 2 && args[0] == "checkout" && args[1] == "evolution/x" {
+			return selfupdate.CmdResult{Stderr: "fatal: restore-detail", ExitCode: 1},
+				&selfupdate.ExitError{Code: 1, Stderr: "fatal: restore-detail"}
+		}
+		return origGit(ctx, rootDir, args...)
+	}
+	t.Cleanup(func() { runGit = origGit })
+
+	rep, err := Accept(context.Background(), root)
+	if err == nil || rep.OK {
+		t.Fatalf("Accept: ok=%v err=%v", rep.OK, err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "checks-boom") {
+		t.Errorf("ошибка потеряла исходную причину (проверки): %q", msg)
+	}
+	if !strings.Contains(msg, "failed to restore branch") || !strings.Contains(msg, "restore-detail") {
+		t.Errorf("ошибка не содержит деталей восстановления ветки: %q", msg)
+	}
+	if buildCalls != 0 {
+		t.Errorf("buildCalls=%d, want 0", buildCalls)
+	}
+	// reset прошёл, но вернуть ветку не удалось: main сброшен, HEAD остался на main.
+	if got := gitTest(t, root, "rev-parse", "main"); got != beforeMain {
+		t.Errorf("main не сброшен к исходному: %s → %s", beforeMain, got)
+	}
+	if got := gitTest(t, root, "rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
+		t.Errorf("HEAD = %q, want main (восстановление ветки провалилось)", got)
+	}
+	if !gitStatusClean(t, root) {
+		t.Errorf("рабочее дерево грязное:\n%s", gitTest(t, root, "status", "--porcelain"))
 	}
 }
 

@@ -766,17 +766,20 @@ func phaseOfState(st State) string {
 // ветку (main/master), пересобирает рабочий бинарник bin/ares(.exe) из главной
 // ветки и проверяет его (--version), затем пушит ветки в origin (если remote настроен).
 //
-// Порядок: проверка чистого дерева → checkout главной ветки → merge --no-ff --no-commit →
+// Порядок: проверка чистого дерева → проверки refs (rev-parse main, remote,
+// merge-base, branchMoved) → checkout главной ветки → merge --no-ff --no-commit →
 // проверки go build/vet/test на смерженном дереве → merge-коммит → сборка и проверка
 // prod-бинаря → push ветки и главной ветки в origin. При красных проверках, отмене ctx
 // или ошибке merge/commit незакоммиченный merge откатывается с НЕзависимым от отмены
 // контекстом (reset --hard <main до merge>, возврат на исходную ветку), push и сборка
-// не выполняются. Путь already_merged (повтор/восстановление) тоже прогоняет acceptChecks
-// перед сборкой и push; при красных проверках локальный main остаётся, но в origin
-// ничего не пушится. При ошибке push локальный merge сохраняется (идемпотентный повтор:
-// ветка уже влита, проверки, сборка и push повторяются). Для no_branch (ветка
-// пуста/main/master) git-merge не выполняется, но чистота дерева и acceptChecks
-// требуются. Фаза accepted — идемпотентный успех.
+// не выполняются. При любой другой ошибке после checkout main (already_merged-проверки,
+// сборка, push, saveState) main не сбрасывается, но HEAD возвращается на исходную ветку
+// (ошибка возврата не маскирует исходную). Путь already_merged (повтор/восстановление)
+// тоже прогоняет acceptChecks перед сборкой и push; при красных проверках локальный
+// main остаётся, но в origin ничего не пушится. При ошибке push локальный merge
+// сохраняется (идемпотентный повтор: ветка уже влита, проверки, сборка и push
+// повторяются). Для no_branch (ветка пуста/main/master) git-merge не выполняется, но
+// чистота дерева и acceptChecks требуются. Фаза accepted — идемпотентный успех.
 func Accept(ctx context.Context, rootDir string) (Report, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -816,6 +819,30 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 	noBranch := branch == "" || branch == "main" || branch == "master"
 	hasRemote := false
 	mainBranch := ""
+	cur := ""
+	// restoreBranch возвращает исходную ветку после переключения на main
+	// (независимый от отмены ctx контекст). Пустой cur или сама main-ветка — no-op.
+	restoreBranch := func() error {
+		if cur == "" || cur == mainBranch {
+			return nil
+		}
+		rctx, cancel := context.WithTimeout(context.Background(), rollbackTimeout)
+		defer cancel()
+		res, err := runGit(rctx, rootDir, "checkout", cur)
+		if err != nil {
+			return gitError("checkout "+cur, res, err)
+		}
+		return nil
+	}
+	// failRestore: при ошибке после успешного checkout main возвращает исходную
+	// ветку без сброса main (сброс — только у rollbackMerge для стадий после
+	// merge). Ошибка возврата не маскирует исходную: она добавляется к ней.
+	failRestore := func(err error) (Report, error) {
+		if rerr := restoreBranch(); rerr != nil {
+			err = fmt.Errorf("%w; %s", err, trialErr("trial.error.restoreBranch", cur, rerr))
+		}
+		return fail(err, notes)
+	}
 	// runChecks гарантирует ровно один вызов acceptChecks за Accept и учитывает отмену ctx
 	// (даже если стаб проверок вернул nil при уже отменённом ctx).
 	checksDone := false
@@ -858,15 +885,13 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 		if strings.TrimSpace(res.Stdout) != "" {
 			return fail(trialErr("trial.error.dirty"), notes)
 		}
-		cur, cerr := currentBranchName(ctx, rootDir)
+		var cerr error
+		cur, cerr = currentBranchName(ctx, rootDir)
 		if cerr != nil {
 			return fail(gitError("rev-parse --abbrev-ref HEAD", selfupdate.CmdResult{}, cerr), notes)
 		}
-		if cur != mainBranch {
-			if res, err := runGit(ctx, rootDir, "checkout", mainBranch); err != nil {
-				return fail(gitError("checkout "+mainBranch, res, err), notes)
-			}
-		}
+		// Проверки только читают refs — до checkout main: при ошибке HEAD остаётся
+		// на исходной ветке, возвращать её не нужно.
 		oldRes, oldErr := runGit(ctx, rootDir, "rev-parse", mainBranch)
 		oldMainSHA := strings.TrimSpace(oldRes.Stdout)
 		if oldErr != nil || oldMainSHA == "" {
@@ -884,30 +909,9 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 		if merr != nil {
 			return fail(gitError("merge-base --is-ancestor", ares, merr), notes)
 		}
-		// rollbackMerge откатывает незакоммиченный merge к oldMainSHA и возвращает исходную
-		// ветку. Контекст — независимый от отмены внешнего ctx (30 с), иначе откат при
-		// отменённом ctx не выполнится (RunProcessEnv убивает git по Done()).
-		rollbackMerge := func() {
-			rctx, cancel := context.WithTimeout(context.Background(), rollbackTimeout)
-			defer cancel()
-			_, _ = runGit(rctx, rootDir, "reset", "--hard", oldMainSHA)
-			if cur != "" && cur != mainBranch {
-				_, _ = runGit(rctx, rootDir, "checkout", cur)
-			}
-		}
-		// failAfterRollback: при отменённом ctx возвращаем ctx.Err(), иначе ошибку git.
-		failAfterRollback := func(gitErr error) (Report, error) {
-			rollbackMerge()
-			if cErr := ctx.Err(); cErr != nil {
-				return fail(cErr, notes)
-			}
-			return fail(gitErr, notes)
-		}
-		if merged {
-			notes = append(notes, "trial.note.already_merged")
-		} else {
-			// Принимаем только проверенный коммит: если ветка ушла вперёд после
-			// сборки пробной версии, её нужно пересобрать и проверить заново.
+		// Принимаем только проверенный коммит: если ветка ушла вперёд после
+		// сборки пробной версии, её нужно пересобрать и проверить заново.
+		if !merged {
 			if want := strings.TrimSpace(st.Commit); want != "" {
 				res, verr := runGit(ctx, rootDir, "rev-parse", branch)
 				if verr != nil {
@@ -917,6 +921,43 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 					return fail(trialErr("trial.error.branchMoved", branch, want, got), notes)
 				}
 			}
+		}
+		if cur != mainBranch {
+			if res, err := runGit(ctx, rootDir, "checkout", mainBranch); err != nil {
+				return fail(gitError("checkout "+mainBranch, res, err), notes)
+			}
+		}
+		// rollbackMerge откатывает незакоммиченный merge к oldMainSHA и возвращает исходную
+		// ветку. Контекст — независимый от отмены внешнего ctx (30 с), иначе откат при
+		// отменённом ctx не выполнится (RunProcessEnv убивает git по Done()).
+		rollbackMerge := func() error {
+			rctx, cancel := context.WithTimeout(context.Background(), rollbackTimeout)
+			defer cancel()
+			_, _ = runGit(rctx, rootDir, "reset", "--hard", oldMainSHA)
+			return restoreBranch()
+		}
+		// failAfterRollback: при отменённом ctx возвращаем ctx.Err(), иначе ошибку git.
+		// Ошибка возврата ветки не маскирует исходную: она добавляется к ней.
+		failAfterRollback := func(gitErr error) (Report, error) {
+			rerr := rollbackMerge()
+			var detail error
+			if rerr != nil {
+				detail = trialErr("trial.error.restoreBranch", cur, rerr)
+			}
+			if cErr := ctx.Err(); cErr != nil {
+				if detail != nil {
+					cErr = fmt.Errorf("%w; %s", cErr, detail)
+				}
+				return fail(cErr, notes)
+			}
+			if detail != nil {
+				gitErr = fmt.Errorf("%w; %s", gitErr, detail)
+			}
+			return fail(gitErr, notes)
+		}
+		if merged {
+			notes = append(notes, "trial.note.already_merged")
+		} else {
 			if res, err := runGit(ctx, rootDir, "merge", "--no-ff", "--no-commit", "-m", "merge: evolution branch "+branch, branch); err != nil {
 				return failAfterRollback(gitError("merge "+branch, res, err))
 			}
@@ -937,9 +978,9 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 		if !checksDone {
 			// already_merged (повтор/восстановление): проверки тоже обязательны перед
 			// сборкой и push. При провале локальный main не сбрасываем (он уже
-			// закоммичен) — просто не пускаем его в origin.
+			// закоммичен) — просто не пускаем его в origin; исходную ветку возвращаем.
 			if cerr := runChecks(); cerr != nil {
-				return fail(cerr, notes)
+				return failRestore(cerr)
 			}
 		}
 	}
@@ -948,18 +989,18 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 	// Сборка prod идёт ДО push: при ошибке в origin ничего не уходит.
 	buildinfo.ResetCache()
 	if err := buildProduction(ctx, rootDir); err != nil {
-		return fail(err, notes)
+		return failRestore(err)
 	}
 	if !noBranch {
 		if hasRemote {
 			// Ветка и main пушатся одним общим шагом (в т.ч. идемпотентный повтор
 			// already_merged после сбоя push): сначала ветка, потом main.
 			if res, err := runGit(ctx, rootDir, "push", "origin", branch); err != nil {
-				return fail(gitError("push origin "+branch, res, err), notes)
+				return failRestore(gitError("push origin "+branch, res, err))
 			}
 			if res, err := runGit(ctx, rootDir, "push", "origin", mainBranch); err != nil {
 				notes = append(notes, "trial.note.local_merge_kept")
-				return fail(gitError("push origin "+mainBranch, res, err), notes)
+				return failRestore(gitError("push origin "+mainBranch, res, err))
 			}
 			notes = append(notes, "trial.note.pushed")
 		} else {
@@ -974,7 +1015,7 @@ func Accept(ctx context.Context, rootDir string) (Report, error) {
 	st.AcceptedAt = nowStamp()
 	st.Error = ""
 	if serr := saveState(rootDir, st); serr != nil {
-		return fail(serr, notes)
+		return failRestore(serr)
 	}
 	return Report{
 		Action: "accept", OK: true, Phase: st.Phase, State: st,

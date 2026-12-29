@@ -83,12 +83,19 @@ Version/Commit/Repository; файлы `dist/ares-<тег>-<goos>-<goarch>[.exe]`
   `trial.note.no_branch`, git merge/push пропускаются, но при git-репозитории требуется чистое дерево
   (`trial.error.dirty`), выполняются проверки принятия (`go build ./...`, `go vet ./...`, `go test ./...`,
   fail-fast, секреты маскируются), затем пересобирается рабочий бинарник. Иначе нужны git-репозиторий,
-  ветка `main` (или `master`) и чистое дерево (`git status --porcelain`), выполняется `git checkout main`;
-  перед merge проверяется, что вершина ветки эволюции всё ещё равна коммиту, записанному при сборке
-  пробной версии (`state.commit`) — если ветка ушла вперёд/изменилась, возвращается локализованная ошибка
-  `trial.error.branchMoved` («пересоберите пробную версию») без merge; ошибки git remote/`rev-parse`
-  передаются как `trial.error.git` (не считаются молча отсутствием remote), а ошибки
-  `merge-base --is-ancestor` включают stderr git. Если ветка эволюции не является предком main,
+  ветка `main` (или `master`) и чистое дерево (`git status --porcelain`). Проверки только по refs идут
+  ДО `git checkout main`: `rev-parse main` (`oldMainSHA`), список remote (`origin`),
+  `merge-base --is-ancestor` и (только если ветка ещё не влита) сверка вершины ветки эволюции с
+  коммитом, записанным при сборке пробной версии (`state.commit`) — если ветка ушла вперёд/изменилась,
+  возвращается локализованная ошибка `trial.error.branchMoved` («пересоберите пробную версию») без
+  переключения ветки; ошибки git remote/`rev-parse` передаются как `trial.error.git` (не считаются
+  молча отсутствием remote), а ошибки `merge-base --is-ancestor` включают stderr git. Только после
+  этого выполняется `git checkout main`. Любая ошибка после переключения (проверки пути
+  `already_merged`, сборка prod, обе ошибки push, сохранение состояния) возвращает HEAD на исходную
+  ветку с НЕзависимым от отмены контекстом (`restoreBranch`) БЕЗ сброса main — `reset --hard
+  <oldMainSHA>` выполняется только для стадий после merge (ошибка merge/проверок/commit,
+  `rollbackMerge`); если вернуть ветку не удалось, ошибка возврата добавляется к исходной
+  (`trial.error.restoreBranch`) и не маскирует её. Если ветка эволюции не является предком main,
   запоминается `oldMainSHA` (`rev-parse main`) и выполняется `git merge --no-ff --no-commit -m "merge:
   evolution branch <branch>" <branch>`, затем на смерженном, ещё не закоммиченном дереве запускаются
   проверки принятия (`go build/vet/test ./...`, таймауты 5/5/20 мин); при красных проверках, отменённом
@@ -129,7 +136,7 @@ Version/Commit/Repository; файлы `dist/ares-<тег>-<goos>-<goarch>[.exe]`
   main), иначе — заметка `trial.note.no_remote`; успешный push добавляет `trial.note.pushed`. В конце
   ставятся фаза `accepted`, `accepted_at`, `PID=0`, очищаются args/error, возвращаются локализованные
   заметки. Ошибки: `not_trial`, `not_git`, `no_main`, `dirty`, `git`, `checks`, `build`, `replace`,
-  `branchMoved`; детали ошибок и возвращаемые ошибки санитизируются `security.Redact` +
+  `branchMoved`, `restoreBranch`; детали ошибок и возвращаемые ошибки санитизируются `security.Redact` +
   `security.MaskURLs`. Новый цикл сборки (и неудачная сборка) сбрасывает отметки `accepted_at`,
   `reworked_at` и `rolled_back_at`.
 - `Rework(ctx, rootDir)`: никогда не убивает собственный PID (может вызываться из самого тестового АРЭС);
