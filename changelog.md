@@ -5,6 +5,67 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — `MaskURLSecrets`: вложенный `?` в fragment (hash-router) и перенесённый по строке URL (`&`-продолжение)
+## 2026-12-30 — `MaskURLSecrets`: nested `?` inside a fragment (hash-router) and line-wrapped URL (`&` continuation)
+
+### Русский
+- **Дефект 1 (medium, утечка секрета)**: `internal/security/redact.go` — `maskQuerySegment` отделял
+  fragment по первому `#`, но `maskQueryParams` резал параметры только по `&` и первому `=`, поэтому
+  hash-router fragment с вложенным `?` (`https://app.example/#/callback?access_token=SECRET`,
+  `#?token=SECRET`, `#section?token=SECRET&x=1`) не маскировался: имя параметра получалось
+  `/callback?access_token`, значение `SECRET` не содержало `?` и рекурсии не было.
+- **Дефект 2 (medium, регрессия)**: `urlQuerySegmentRe = [?#][^\s"'<>]*` останавливал сегмент на
+  переносе строки, поэтому перенесённый URL (`?model=x\n&api_key=SECRET`) оставлял `api_key=SECRET`
+  сырым (раньше весь остаток после `?` делился по `&`). Реальный сценарий — URL, перенесённый в тексте
+  ошибки/превью (`internal/agent/permissions.go` `maskAndCut` → `MaskURLSecrets`).
+- **Фикс**: regexp-поиск сегментов заменён явным сканером: `querySegmentEnd` (стоп на кавычках/угловых
+  скобках и на пробельном прогоне, кроме прогона с `\n`/`\r`, за которым сразу идёт `&` — тогда сегмент
+  продолжается, включая `&`), `maskQuerySegment` (чанки, разделённые пробельными прогонами, прогоны
+  сохраняются байт-в-байт; первый чанк с ведущим `?`/`#`, следующие — с `&`), `maskQueryBody`
+  (сначала fragment по `#`, затем query по `?` в остатке; каждая часть рекурсивно через
+  `maskQuerySegment`). `maskQueryParams` без изменений. Сигнатура `MaskURLSecrets`, `MaskURL` перед
+  маскированием и `Redact` в конце — как прежде; несекретный текст не меняется байт-в-байт, повторное
+  применение идемпотентно, рекурсия всегда на строго более короткой подстроке.
+- **Тесты**: `internal/security/maskurlsecrets_test.go` — `TestMaskURLSecretsFragmentNestedQuery`,
+  `TestMaskURLSecretsNewlineContinuation`, `TestMaskURLSecretsIdempotent`, расширен
+  `TestMaskURLSecretsPathologicalInputs` (200 вложенных `#a?b`, многострочные `&`-продолжения, битый `%`);
+  `internal/agent/permission_hook_test.go` — `TestPermissionSummaryMasksMultilineAndHashRouterSecrets`.
+  Существующие тесты не ослаблены.
+- **Документация**: `docs/en/cli-rpc.md`, `docs/ru/cli-rpc.md` (описание `MaskURLSecrets`: вложенный `?`
+  в fragment и `&`-продолжение с переносом строки).
+- **Файлы**: `internal/security/redact.go`, `internal/security/maskurlsecrets_test.go`,
+  `internal/agent/permission_hook_test.go`, `changelog.md`, `docs/en/cli-rpc.md`, `docs/ru/cli-rpc.md`.
+
+### English
+- **Defect 1 (medium, secret leak)**: `internal/security/redact.go` — `maskQuerySegment` split the
+  fragment at the first `#`, but `maskQueryParams` only split on `&` and the first `=`, so a hash-router
+  fragment with a nested `?` (`https://app.example/#/callback?access_token=SECRET`, `#?token=SECRET`,
+  `#section?token=SECRET&x=1`) was not masked: the parameter name became `/callback?access_token`, the
+  value `SECRET` had no `?` and no recursion happened.
+- **Defect 2 (medium, regression)**: `urlQuerySegmentRe = [?#][^\s"'<>]*` stopped a segment at a newline,
+  so a line-wrapped URL (`?model=x\n&api_key=SECRET`) left `api_key=SECRET` raw (previously the whole
+  remainder after `?` was split on `&`). Real scenario: a URL wrapped across lines in an error message or
+  preview (`internal/agent/permissions.go` `maskAndCut` → `MaskURLSecrets`).
+- **Fix**: regexp segment search replaced with an explicit scanner: `querySegmentEnd` (stops at
+  quotes/angle brackets and at a whitespace run, except a run containing `\n`/`\r` immediately followed by
+  `&` — the segment continues, including `&`), `maskQuerySegment` (chunks separated by whitespace runs,
+  runs preserved byte-for-byte; first chunk with leading `?`/`#`, following chunks with `&`),
+  `maskQueryBody` (fragment by `#` first, then query by `?` in the rest; each part recurses through
+  `maskQuerySegment`). `maskQueryParams` unchanged. `MaskURLSecrets` signature, `MaskURL` before masking
+  and `Redact` at the end unchanged; text without secrets is returned byte-for-byte, repeated application
+  is idempotent, recursion is always on a strictly shorter substring.
+- **Tests**: `internal/security/maskurlsecrets_test.go` — `TestMaskURLSecretsFragmentNestedQuery`,
+  `TestMaskURLSecretsNewlineContinuation`, `TestMaskURLSecretsIdempotent`, extended
+  `TestMaskURLSecretsPathologicalInputs` (200 nested `#a?b`, multi-line `&` continuations, broken `%`);
+  `internal/agent/permission_hook_test.go` — `TestPermissionSummaryMasksMultilineAndHashRouterSecrets`.
+  Existing tests were not weakened.
+- **Docs**: `docs/en/cli-rpc.md`, `docs/ru/cli-rpc.md` (`MaskURLSecrets` description: nested `?` in a
+  fragment and newline `&` continuation).
+- **Files**: `internal/security/redact.go`, `internal/security/maskurlsecrets_test.go`,
+  `internal/agent/permission_hook_test.go`, `changelog.md`, `docs/en/cli-rpc.md`, `docs/ru/cli-rpc.md`.
+
+---
+
 ## 2026-12-30 — Windows: префикс `\\?\`/`\\?\UNC\` для Win32-вызовов на длинных путях и корректное снятие префикса UNC
 ## 2026-12-30 — Windows: `\\?\`/`\\?\UNC\` prefix for Win32 long-path calls and correct UNC prefix stripping
 

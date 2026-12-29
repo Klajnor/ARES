@@ -334,7 +334,8 @@ HTTP-редиректов из `resp.Request.URL`, иначе URL запроса
 `security.MaskURLSecrets`: userinfo (`user:pass@` → `***@`), секретные query- и fragment-параметры
 (`key`, `api_key`, `apikey`, `api-key`, `token`, `access_token`, `auth_token`, `authorization`,
 `password`, `secret`, `sig`, `signature` — во всех `?`/`#`-сегментах текста, включая вложенные URL в
-значениях параметров) и все секреты `security.Redact` (зарегистрированные ключи, env-секреты)
+значениях параметров, вложенный `?` внутри fragment вроде `#/callback?access_token=...` и перенесённый
+по строке URL с продолжением через `&` вроде `?model=x\n&api_key=...`) и все секреты `security.Redact` (зарегистрированные ключи, env-секреты)
 маскируются; несекретные query-параметры вроде `api-version` остаются видимыми. Пример: `LLM: HTTP 401 Unauthorized:
 Authentication Fails... (request_id: ...) (url: https://api.deepseek.com/chat/completions) (проверьте
 API-ключ этого провайдера в меню Providers, env провайдера или AI_API_KEY — ключ может быть неверным,
