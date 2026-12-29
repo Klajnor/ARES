@@ -84,10 +84,15 @@ func BinaryVersion(ctx context.Context, goPath string) (string, error) {
 	return out, nil
 }
 
-func versionOf(goPath string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+// versionOfCtx запускает `go version` с таймаутом 10 с, унаследованным от ctx (отмена хода
+// прерывает процесс); ошибка/отмена → "".
+func versionOfCtx(ctx context.Context, goPath string) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	version, err := BinaryVersion(ctx, goPath)
+	version, err := BinaryVersion(cctx, goPath)
 	if err != nil {
 		return ""
 	}
@@ -104,7 +109,7 @@ func standardCandidates() []string {
 var standardCandidatesFn = standardCandidates
 
 // versionOfFn — инъекция для тестов (подмена определения версии go по пути бинарника).
-var versionOfFn = versionOf
+var versionOfFn func(context.Context, string) string = versionOfCtx
 
 // rootDirDetect — корень ARES для Detect() (инъекция для тестов).
 var rootDirDetect = config.FindRootDir
@@ -225,7 +230,7 @@ func VersionAtLeast(have, want string) bool {
 // требуемой версии). Suitable/Required заполняются по go.mod корня ARES (config.FindRootDir).
 // Для новой логики пересборки используйте DetectFor(rootDir).
 func Detect() Detection {
-	det := detectFirst()
+	det := detectFirstCtx(context.Background())
 	det.fillRequirement(RequiredVersionFor(rootDirDetect()))
 	return det
 }
@@ -234,6 +239,14 @@ func Detect() Detection {
 // места установки; выбирается ПЕРВЫЙ ПОДХОДЯЩИЙ (версия >= требуемой). Если подходящего нет,
 // но какой-то Go найден — возвращается он с Suitable=false; если Go нет вовсе — Found=false.
 func DetectFor(rootDir string) Detection {
+	return detectForCtx(context.Background(), rootDir)
+}
+
+// detectForCtx — DetectFor с контекстом (отмена прерывает запуск `go version`).
+func detectForCtx(ctx context.Context, rootDir string) Detection {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	required := RequiredVersionFor(rootDir)
 	var first Detection
 	consider := func(det Detection) (Detection, bool) {
@@ -247,13 +260,13 @@ func DetectFor(rootDir string) Detection {
 		return det, det.Suitable
 	}
 	if path, err := exec.LookPath(goExeName()); err == nil && strings.TrimSpace(path) != "" {
-		if det, ok := consider(Detection{Found: true, Path: path, Version: versionOfFn(path), Source: "PATH"}); ok {
+		if det, ok := consider(Detection{Found: true, Path: path, Version: versionOfFn(ctx, path), Source: "PATH"}); ok {
 			return det
 		}
 	}
 	for _, candidate := range standardCandidatesFn() {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			if det, ok := consider(Detection{Found: true, Path: candidate, Version: versionOfFn(candidate), Source: "standard"}); ok {
+			if det, ok := consider(Detection{Found: true, Path: candidate, Version: versionOfFn(ctx, candidate), Source: "standard"}); ok {
 				return det
 			}
 		}
@@ -266,14 +279,17 @@ func DetectFor(rootDir string) Detection {
 	return empty
 }
 
-// detectFirst — первый найденный Go (PATH → стандартные места), без учёта версии.
-func detectFirst() Detection {
+// detectFirstCtx — первый найденный Go (PATH → стандартные места), без учёта версии.
+func detectFirstCtx(ctx context.Context) Detection {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if path, err := exec.LookPath(goExeName()); err == nil && strings.TrimSpace(path) != "" {
-		return Detection{Found: true, Path: path, Version: versionOfFn(path), Source: "PATH"}
+		return Detection{Found: true, Path: path, Version: versionOfFn(ctx, path), Source: "PATH"}
 	}
 	for _, candidate := range standardCandidatesFn() {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return Detection{Found: true, Path: candidate, Version: versionOfFn(candidate), Source: "standard"}
+			return Detection{Found: true, Path: candidate, Version: versionOfFn(ctx, candidate), Source: "standard"}
 		}
 	}
 	return Detection{}
@@ -288,7 +304,12 @@ func (d *Detection) fillRequirement(required string) {
 // Status — сводка готовности Go SDK для пересборки ARES: найденный Go, требование из go.mod,
 // каталог установки по умолчанию (~/.ares) и ожидаемый бинарник (~/.ares/go/bin/go(.exe)).
 func Status(rootDir string) SDKStatus {
-	det := DetectFor(rootDir)
+	return StatusCtx(context.Background(), rootDir)
+}
+
+// StatusCtx — Status с контекстом: отмена прерывает запуск `go version` (detect).
+func StatusCtx(ctx context.Context, rootDir string) SDKStatus {
+	det := detectForCtx(ctx, rootDir)
 	installDir := DefaultInstallDir()
 	return SDKStatus{
 		Found:          det.Found,

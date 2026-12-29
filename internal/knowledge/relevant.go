@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"context"
 	"math"
 	"os"
 	"sort"
@@ -85,6 +86,15 @@ type relHit struct {
 // Title+Tags+Content) для авто-памяти системного промпта. Без сети и эмбеддингов.
 // Несуществующая/пустая папка знаний даёт пустой результат и не создаёт каталог.
 func (s *Store) SearchRelevant(query string, maxNotes int) ([]Note, error) {
+	return s.SearchRelevantCtx(context.Background(), query, maxNotes)
+}
+
+// SearchRelevantCtx — SearchRelevant с контекстом: отмена прерывает скан заметок
+// и возвращает ошибку ctx (частичный результат не возвращается).
+func (s *Store) SearchRelevantCtx(ctx context.Context, query string, maxNotes int) ([]Note, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if s == nil || maxNotes <= 0 {
 		return nil, nil
 	}
@@ -106,6 +116,9 @@ func (s *Store) SearchRelevant(query string, maxNotes int) ([]Note, error) {
 		terms = append(terms, t)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	lock := s.lock()
 	lock.Lock()
 	defer lock.Unlock()
@@ -116,6 +129,9 @@ func (s *Store) SearchRelevant(query string, maxNotes int) ([]Note, error) {
 	docs := make([]relDoc, 0, len(ids))
 	scannedBytes := 0
 	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if len(docs) >= maxRelevantScanNotes || scannedBytes >= maxRelevantScanBytes {
 			break
 		}

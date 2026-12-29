@@ -72,7 +72,12 @@ Test speed and environment isolation:
   (`TestPartialAssistantTextSavedOnCancel`, `TestCancelBeforeFirstDeltaSavesNothing`,
   `TestCancelDiscardsPartialToolCalls`), `internal/agent/fallback_partial_test.go`
   (`TestRunAgentFallbackEmittedDeltaThenFailed`, `TestRunAgentFallbackAllCandidatesFailedDetails`,
-  `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`);
+  `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`), `internal/agent/prompt_ctx_test.go`
+  (`TestRunCanceledContextReturnsBeforePromptAndLLM`,
+  `TestEvolutionAndRepoPromptLineCanceledContextNotCached`),
+  `internal/knowledge/relevant_test.go` (`TestSearchRelevantCtx`),
+  `internal/buildinfo/buildinfo_test.go` (`TestResolveCanceledContextDoesNotPoisonCache`),
+  `internal/sdk/version_test.go` (`TestStatusCtxCanceled`);
   `internal/interfaces/tui/verbose_tools_test.go`
   (`TestVerboseToolsToggleCtrlO`, `TestVerboseToolsCtrlODuringRunAndLegacyKey`,
   `TestVerboseToolsCtrlOIgnoredInDialog`, `TestToolBlocksShowRoleTags`,

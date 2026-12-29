@@ -133,7 +133,7 @@ func TestConcurrentRunUpgradeRootDirSnapshot(t *testing.T) {
 							errs <- fmt.Errorf("worker %d: снимок RootDir = %q (want %q or %q)", w, snap.RootDir, oldRoot, repo)
 							continue
 						}
-						_ = system.evolutionPromptLine()
+						_ = system.evolutionPromptLine(context.Background())
 						_ = system.repoPromptLine(context.Background())
 						_ = system.skillsPromptLine(snap.RootDir)
 						_ = system.llmFor(RoleOrchestrator)

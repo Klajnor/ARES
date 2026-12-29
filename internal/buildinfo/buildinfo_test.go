@@ -274,6 +274,31 @@ func TestResolveCacheHit(t *testing.T) {
 
 // TestHasGitDir: .git (каталог/файл worktree), bare-репозиторий (HEAD + objects)
 // и обычный каталог без репозитория (в т.ч. подкаталог).
+// TestResolveCanceledContextDoesNotPoisonCache: Resolve с отменённым ctx не кэширует
+// пустой результат git-вызовов — последующий живой Resolve должен прочитать репозиторий.
+func TestResolveCanceledContextDoesNotPoisonCache(t *testing.T) {
+	dir := initRepoWithGithubRemotes(t)
+	ResetCache()
+	t.Cleanup(ResetCache)
+	t.Setenv("ARES_GITHUB_REPO", "")
+	t.Setenv("ARES_UPSTREAM_REPO", "")
+	oldRepo, oldUp, oldVersion, oldCommit := Repository, Upstream, Version, Commit
+	t.Cleanup(func() { Repository, Upstream, Version, Commit = oldRepo, oldUp, oldVersion, oldCommit })
+	Repository, Upstream, Version, Commit = "", "", "", ""
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = Resolve(canceled, dir)
+
+	info := Resolve(context.Background(), dir)
+	if info.Branch != "main" {
+		t.Errorf("Branch = %q, want main (кэш отравлен отменённым ctx)", info.Branch)
+	}
+	if len(info.Commit) < 4 {
+		t.Errorf("Commit = %q, want непустой (кэш отравлен отменённым ctx)", info.Commit)
+	}
+}
+
 func TestHasGitDir(t *testing.T) {
 	plain := t.TempDir()
 	if hasGitDir(plain) {

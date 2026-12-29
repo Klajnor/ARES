@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestRequiredVersionFromGoMod(t *testing.T) {
@@ -258,7 +259,7 @@ func TestDetectForPrefersSuitableStandardCandidateOverPath(t *testing.T) {
 
 	// фейковые go-бинарники не запускаются — подменяем определение версии
 	origVersion := versionOfFn
-	versionOfFn = func(path string) string {
+	versionOfFn = func(_ context.Context, path string) string {
 		switch normalizePathEntry(path) {
 		case normalizePathEntry(pathGo):
 			return "go1.26.9"
@@ -287,6 +288,26 @@ func TestDetectForPrefersSuitableStandardCandidateOverPath(t *testing.T) {
 	st := Status(root)
 	if !st.Found || !st.Suitable || normalizePathEntry(st.Path) != normalizePathEntry(sdkGo) {
 		t.Errorf("Status = %+v, want тот же подходящий Go", st)
+	}
+}
+
+// TestStatusCtxCanceled: StatusCtx с отменённым ctx не зависает (versionOfCtx не ждёт
+// 10 c), не паникует и возвращает согласованную сводку.
+func TestStatusCtxCanceled(t *testing.T) {
+	home := t.TempDir()
+	sdkGo := filepath.Join(home, ".ares", "go", "bin", goExeName())
+	isolateGoEnv(t, home, sdkGo)
+	root := t.TempDir()
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	st := StatusCtx(canceled, root)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("StatusCtx(canceled) занял %v, want < 5s", elapsed)
+	}
+	if st.SDKDir == "" || st.ExpectedBinary == "" {
+		t.Errorf("StatusCtx вернул неполную сводку: %+v", st)
 	}
 }
 
