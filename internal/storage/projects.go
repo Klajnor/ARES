@@ -3,6 +3,7 @@ package storage
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,6 +31,11 @@ type Project struct {
 // ValidateProjectName проверяет имя проекта (id-слаг: a-z, 0-9, -, _).
 func storageErr(key string, args ...any) error {
 	return errors.New(i18n.T(i18n.Lang(), key, args...))
+}
+
+// storageErrWrap оборачивает cause в локализованное сообщение (errors.Is/As по cause работают).
+func storageErrWrap(key string, cause error, args ...any) error {
+	return fmt.Errorf("%s: %w", i18n.T(i18n.Lang(), key, args...), cause)
 }
 
 func ValidateProjectName(name string) error {

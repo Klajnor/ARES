@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"ares/internal/fsutil"
@@ -71,7 +72,11 @@ func (s *Store) ImportSessionFromJSONL(path string) (*Session, error) {
 
 // ImportSessionData создаёт новую сессию из заголовка и плоского списка сообщений
 // (общий путь ARES JSONL и внешних импортов Pi/OpenCode): id из заголовка, если свободен,
-// иначе новый; title trim → дефолт/≤200 рун; role по умолчанию "orchestrator"; workspaces
+// иначе новый; id считается занятым при наличии файлов сессии (<id>.json/.jsonl/.usage.jsonl),
+// каталога снапшотов <dataDir>/snapshots/<id> (чужие/висящие чекпоинты) или удерживаемого
+// turn-лока <dataDir>/locks/turns/<id>.lock (процесс ещё работает с этим id); устаревший
+// неудерживаемый lock-файл занятостью не считается и при проверке lock-файлы не создаются;
+// title trim → дефолт/≤200 рун; role по умолчанию "orchestrator"; workspaces
 // нормализуются; сообщения с пустой ролью пропускаются; запись атомарная под локом.
 func (s *Store) ImportSessionData(header ImportHeader, messages []llm.Message) (*Session, error) {
 	filtered := make([]llm.Message, 0, len(messages))
@@ -96,6 +101,32 @@ func (s *Store) ImportSessionData(header ImportHeader, messages []llm.Message) (
 		for _, file := range []string{s.sessionFile(id), s.messagesFile(id), s.usageFile(id)} {
 			if _, err := os.Stat(file); err == nil {
 				return true, nil
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return false, err
+			}
+		}
+		if strings.TrimSpace(s.dataDir) != "" {
+			// Каталог снапшотов чужой/удалённой сессии: импорт не должен переиспользовать id,
+			// иначе новая сессия унаследует чужие чекпоинты (revert может применить чужие файлы).
+			snapDir := filepath.Join(s.dataDir, "snapshots", id)
+			if _, err := os.Stat(snapDir); err == nil {
+				return true, nil
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return false, err
+			}
+			// Удерживаемый turn-lock: id занят работающим процессом (например, удалённая
+			// сессия ещё выполняется). Устаревший неудерживаемый lock-файл не мешает;
+			// stat до неблокирующей попытки — для свободных id lock-файлы не создаются.
+			lockPath := filepath.Join(s.dataDir, "locks", "turns", id+".lock")
+			if _, err := os.Stat(lockPath); err == nil {
+				release, lerr := acquireTryFileLock(lockPath)
+				if lerr == nil {
+					release()
+				} else if errors.Is(lerr, errFileLockBusy) {
+					return true, nil
+				} else {
+					return false, lerr
+				}
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return false, err
 			}

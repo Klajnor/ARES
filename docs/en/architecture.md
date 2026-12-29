@@ -2341,8 +2341,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `workspace_names`, `created_at`; otherwise
   `storage.session.importHeader`; read errors `storage.session.importRead`), subsequent lines are parsed as
   `llm.Message`; broken lines and JSON lines with an empty/missing role (`null`, `{}`) are skipped, zero
-  messages allowed, then it delegates to `ImportSessionData`; `id` is preserved when `validID` and no file exists for it — the collision check
-  (`idTaken`) covers the session metadata plus orphan `<id>.jsonl`/`<id>.usage.jsonl` — otherwise a fresh
+  messages allowed, then it delegates to `ImportSessionData`; `id` is preserved when `validID` and free — the collision check
+  (`idTaken`) covers the session metadata plus orphan `<id>.jsonl`/`<id>.usage.jsonl`, the snapshots directory
+  `<dataDir>/snapshots/<id>` (foreign/leftover checkpoints must not be inherited) and an **actively held** turn
+  lock `<dataDir>/locks/turns/<id>.lock` (`acquireTryFileLock` → busy; a leftover unlocked lock file does not
+  block id reuse, and lock files are never created by the check itself) — otherwise a fresh
   `fsutil.RandomHex(16)` id; title trimmed (empty → `Новая сессия`) and cut to 200 runes; role trimmed,
   default `orchestrator`; `created_at` kept or now;
   workspaces trimmed, normalized lexically absolute (`normalizeLexicalPath`, no existence requirement),
@@ -2373,7 +2376,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   variable defaulting to `selfupdate.ProcessAlive` and injectable in tests; the current pid is trusted), and
   removes stale/dead/invalid marks best-effort, `ListSessionActivity() map[string]ActivityInfo` scans the
   directory, drops dead/invalid marks and orphan marks of missing sessions (no `<id>.json`);
-  `DeleteSession` also removes the sidecar; `DeleteSession`/`ListSessions`
+  `DeleteSession` also removes the sidecar and the snapshots directory `<dataDir>/snapshots/<id>` (via
+  `snapshots.Store.RemoveSession`; snapshot removal errors are aggregated with `errors.Join` and returned
+  while `ok` stays `true`, so the rest of the cascade is still deleted; lock files
+  `<dataDir>/locks/turns/<id>.lock` are never deleted; lock order is `s.mu` → `storage.lock` →
+  `snapshots.Store.mu`); `DeleteSession`/`ListSessions`
   ignore sidecars as sessions. The sidecar is informational for the UI: the cross-process turn gate is
   `Store.AcquireSessionTurnLock(id)` (`<dataDir>/locks/turns/<id>.lock`, see above), taken by `Run`
   before `startSessionActivity` and released last; a second process gets `storage.sessionBusy` and writes
@@ -3270,7 +3277,10 @@ registered integration tools/prompts.
   blocks the tool write. New checkpoints prune old `turn-<16hex>` dirs beyond 20, never touching the current
   dir or foreign entries. `List`/`GetMeta` read from disk (IDs normalized from the path); `ReadBlobData`
   verifies blob regex + `Size` ≤ 8 MiB + exact decompressed length + `SHA256` before returning bytes;
-  `OpenCheckpointBlob` is the lower-level gzip reader with the same path checks.
+  `OpenCheckpointBlob` is the lower-level gzip reader with the same path checks; `RemoveSession(rootSessionID)`
+  deletes `<dataDir>/snapshots/<rootSessionID>` (`os.RemoveAll`, missing is not an error; invalid id or a
+  path escaping `baseDir` is an error; empty dataDir/uninitialized store is a no-op) and clears the
+  `metas`/`seen` cache entries of that directory and its subdirectories, never touching foreign directories.
 - `internal/tools/builtin/write_lock.go` holds the shared per-path mutex (`pathWriteLocks`, lower-case key on
   Windows) used by `edit`, `self_write`, `workspace_write`; `edit.go` reuses its already-read `rawBytes` for
   `snapshots.Store.Capture`; `self_write`/`workspace_write` read the pre-image once under the lock via

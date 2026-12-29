@@ -5,6 +5,78 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — storage: удаление снапшотов при DeleteSession и занятость id в импорте
+## 2026-12-30 — storage: snapshot removal in DeleteSession and id collision in import
+
+### Русский
+- **Дефект 1 (medium, утечка диска)**: `storage.Store.DeleteSession` удалял `<id>.json/.jsonl/.usage.jsonl/.activity.json`
+  и каскад дочерних сессий, но каталог снапшотов `<dataDir>/snapshots/<sessionID>/` оставался навсегда
+  (pruning работает только внутри живой сессии, ≤20 чекпоинтов).
+- **Дефект 2 (medium, потеря данных/чужой откат)**: `ImportSessionData` (`idTaken`) при импорте ARES JSONL
+  проверял только файлы сессии, но не каталог снапшотов `<dataDir>/snapshots/<id>` и не удерживаемый
+  turn-lock `<dataDir>/locks/turns/<id>.lock`. После удаления/при висящих снапшотах импорт с `header.id == "X"`
+  переиспользовал id, и новая сессия «наследовала» чужие чекпоинты — `Runtime.RevertSessionCheckpoint`
+  мог применить чужие файлы (для первого хода `BaseLeafID == ""` проверка пропускается).
+- **Фикс**: новый `snapshots.Store.RemoveSession(rootSessionID)` — удаляет `<dataDir>/snapshots/<rootSessionID>`
+  (`os.RemoveAll`, отсутствие каталога не ошибка; невалидный id/выход из `baseDir` — ошибка; пустой
+  dataDir — no-op) и очищает кэш-записи `metas`/`seen` этого каталога и вложенных; чужие каталоги не
+  трогает. `DeleteSession` вызывает его для каждой удаляемой сессии каскада (seam `removeSessionSnapshots`
+  для тестов); ошибки удаления снапшотов агрегируются (`errors.Join`) с локализованным контекстом
+  (новый ключ `storage.session.snapshotsRemove`, en/ru, хелпер `storageErrWrap`) и возвращаются при `ok=true`,
+  не прерывая удаление остальных сессий; ошибки удаления файлов возвращаются как раньше. Lock-файлы
+  (`locks/turns/<id>.lock`) намеренно НЕ удаляются (инвариант «lock files are never deleted»); порядок
+  блокировок `s.mu` → `storage.lock` → `snapshots.Store.mu` (обратного пути нет). `idTaken` в
+  `ImportSessionData` теперь считает id занятым также при существовании каталога
+  `<dataDir>/snapshots/<id>` и **удерживаемого** turn-лока (неблокирующая `acquireTryFileLock` → busy);
+  устаревший неудерживаемый lock-файл не мешает переиспользованию id, а для свободных id lock-файлы
+  при проверке не создаются (`os.Stat` до попытки захвата).
+- **Тесты**: `internal/snapshots/store_test.go` — `TestRemoveSessionRemovesDirAndCache`;
+  `internal/storage/delete_snapshots_test.go` — `TestDeleteSessionRemovesSnapshots`,
+  `TestImportDoesNotReuseIDWithSnapshots`, `TestImportTurnLockHeldBlocksIDReuse`,
+  `TestDeleteSessionSnapshotErrorAggregated`.
+- **Документация**: `docs/en/architecture.md` (`internal/storage/`, snapshot engine), `docs/en/sessions.md`
+  и `docs/ru/sessions.md` (правила импорта, хранение снапшотов).
+- **Файлы**: `internal/snapshots/store.go`, `internal/snapshots/store_test.go`, `internal/storage/store.go`,
+  `internal/storage/import.go`, `internal/storage/projects.go`, `internal/storage/delete_snapshots_test.go`,
+  `internal/i18n/catalog.go`, `docs/en/architecture.md`, `docs/en/sessions.md`, `docs/ru/sessions.md`,
+  `changelog.md`.
+
+### English
+- **Defect 1 (medium, disk leak)**: `storage.Store.DeleteSession` removed `<id>.json/.jsonl/.usage.jsonl/.activity.json`
+  and cascaded to child sessions, but the snapshots directory `<dataDir>/snapshots/<sessionID>/` stayed
+  forever (pruning only runs inside a live session, ≤20 checkpoints).
+- **Defect 2 (medium, data loss / foreign revert)**: `ImportSessionData` (`idTaken`) checked only the session
+  files during ARES JSONL import, not the snapshots directory `<dataDir>/snapshots/<id>` and not a held
+  turn lock `<dataDir>/locks/turns/<id>.lock`. After a delete / with leftover snapshots, an import with
+  `header.id == "X"` reused the id and the new session "inherited" foreign checkpoints —
+  `Runtime.RevertSessionCheckpoint` could apply foreign files (for the first turn `BaseLeafID == ""` skips
+  the check).
+- **Fix**: new `snapshots.Store.RemoveSession(rootSessionID)` deletes `<dataDir>/snapshots/<rootSessionID>`
+  (`os.RemoveAll`, missing directory is not an error; invalid id / escape from `baseDir` is an error; empty
+  dataDir is a no-op) and clears the `metas`/`seen` cache entries of that directory and its subdirectories,
+  never touching foreign directories. `DeleteSession` calls it for every session in the cascade (test seam
+  `removeSessionSnapshots`); snapshot removal errors are aggregated (`errors.Join`) with a localized context
+  (new key `storage.session.snapshotsRemove`, en/ru, helper `storageErrWrap`) and returned with `ok=true`
+  without aborting the rest of the cascade; file removal errors keep their old immediate-return behavior.
+  Lock files (`locks/turns/<id>.lock`) are intentionally NOT deleted (invariant "lock files are never
+  deleted"); lock order is `s.mu` → `storage.lock` → `snapshots.Store.mu` (no reverse path). `idTaken` in
+  `ImportSessionData` now also treats an id as taken when the snapshots directory `<dataDir>/snapshots/<id>`
+  exists or a turn lock is **held** (non-blocking `acquireTryFileLock` → busy); a stale unlocked lock file
+  does not block id reuse, and the check creates no lock files for free ids (`os.Stat` before the lock
+  attempt).
+- **Tests**: `internal/snapshots/store_test.go` — `TestRemoveSessionRemovesDirAndCache`;
+  `internal/storage/delete_snapshots_test.go` — `TestDeleteSessionRemovesSnapshots`,
+  `TestImportDoesNotReuseIDWithSnapshots`, `TestImportTurnLockHeldBlocksIDReuse`,
+  `TestDeleteSessionSnapshotErrorAggregated`.
+- **Documentation**: `docs/en/architecture.md` (`internal/storage/`, snapshot engine), `docs/en/sessions.md`
+  and `docs/ru/sessions.md` (import rules, snapshot storage).
+- **Files**: `internal/snapshots/store.go`, `internal/snapshots/store_test.go`, `internal/storage/store.go`,
+  `internal/storage/import.go`, `internal/storage/projects.go`, `internal/storage/delete_snapshots_test.go`,
+  `internal/i18n/catalog.go`, `docs/en/architecture.md`, `docs/en/sessions.md`, `docs/ru/sessions.md`,
+  `changelog.md`.
+
+---
+
 ## 2026-12-30 — storage: откат `.jsonl` при ошибке записи меты сессии после append
 ## 2026-12-30 — storage: rollback of `.jsonl` when session metadata write fails after append
 
