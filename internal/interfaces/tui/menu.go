@@ -1099,14 +1099,10 @@ func (a *fsApp) runSessionAction(id, action string) {
 		}
 		a.cmdProject("")
 	case "add_ws":
-		a.openDialog(newInputDialog(
-			a.tr("tui.session.addWs.title"), a.tr("tui.session.addWs.prompt"), "", false, a.th, a.lang,
-		), func(res DialogResult) {
-			if !res.Accepted {
-				return
-			}
-			a.addSessionWorkspaceArg(id, res.Value)
-		})
+		a.openFolderPicker(a.tr("tui.session.addWs.title"), a.workspacePickerStart(),
+			func(dir string) {
+				a.addSessionWorkspaceArg(id, dir)
+			}, nil)
 	case "rm_ws":
 		s, err := a.rt.Storage.GetSession(id)
 		if err != nil {

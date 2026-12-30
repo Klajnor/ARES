@@ -3,6 +3,23 @@
 Формат: новые записи сверху. Каждая запись — на русском и английском. /
 Newest entries first. Every entry is bilingual RU + EN.
 
+## 2026-12-30 — файловый браузер для выбора папок в TUI и действия «добавить/удалить/изменить директорию» у проекта
+## 2026-12-30 — folder browser for choosing folders in the TUI and project directory add/remove/change actions
+
+### Русский
+- **Файловый браузер** (`internal/interfaces/tui/folderpicker.go`, `openFolderPicker`): переиспользуемый диалог выбора существующего каталога — список подкаталогов (скрытые с `.` пропускаются во всех ОС, на Windows также имена с `$`; файлы и симлинки пропускаются; недоступный для чтения каталог показывает «Не удалось прочитать каталог: …», навигация остаётся), `..`, «Домашний каталог», «/ (корень)» (Unix) / «Диски…» со списком корней дисков (Windows; `folderpicker_windows.go`/`folderpicker_other.go`), «Выбрать эту папку», «Ввести путь вручную…» (текстовый ввод сохранён, ошибка «не каталог: …» с повторным вводом), Esc — отмена, прокрутка/фильтр/мышь существующего select-диалога.
+- **Где используется**: везде, где в TUI вводится путь папки — мастер добавления проекта (шаг «Пути проекта»: список выбранных директорий + «＋ Добавить директорию…» + «Готово»/«Назад», можно пусто при выборе воркспейсов), редактор директорий проекта, добавление/смена пути воркспейса в `/settings`, «Добавить каталог…» в пикере воркспейсов сессии, «Добавить workspace…» в меню сессии; line-режим без изменений.
+- **Редактор директорий проекта** (`/settings` → «Проекты» → «Пути…»): список директорий (выбор строки меняет директорию), «＋ Добавить директорию…», «Удалить директорию…» (выбор из списка; последнюю директорию у проекта без воркспейсов удалить нельзя — понятная ошибка `tui.manage.project.lastDirRequired`), «Изменить директорию…» (выбор существующей → браузер/ручной ввод → замена); статусы `tui.manage.pathAdded`/`pathChanged`/`pathRemoved`.
+- **i18n, тесты, документация**: новые ключи en/ru (паритет), тесты `internal/interfaces/tui/folderpicker_test.go`, `folderpicker_windows_test.go`, `project_directories_test.go` и обновлённые тесты менеджеров; обновлены `docs/en|ru/tui.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`. `AGENTS.md` не изменялся.
+
+### English
+- **Folder browser** (`internal/interfaces/tui/folderpicker.go`, `openFolderPicker`): a reusable dialog to pick an existing folder — subdirectory list (hidden `.` names skipped on all OSes, on Windows also `$` names; files and symlinks skipped; an unreadable directory shows "Cannot read directory: …" and keeps navigation), `..`, "Home", "/ (root)" (Unix) / "Drives…" with drive roots (Windows; `folderpicker_windows.go`/`folderpicker_other.go`), "Select this folder", "Enter path manually…" (text input kept; "not a directory: …" error reopens the input), Esc cancels, scrolling/filter/mouse from the existing select dialog.
+- **Where used**: everywhere the TUI asks for a folder path — add-project wizard ("Project paths" step: chosen directories list + "＋ Add directory…" + "Done"/"Back", may be empty when workspaces are chosen), project directory editor, workspace add/change path in `/settings`, "Add directory…" in the session workspace picker, "Add workspace…" in the session menu; line mode unchanged.
+- **Project directory editor** (`/settings` → "Projects" → "Paths…"): directory rows (selecting a row changes it), "＋ Add directory…", "Remove directory…" (pick from the list; the last directory of a project without workspaces cannot be removed — clear `tui.manage.project.lastDirRequired` error), "Change directory…" (pick an existing one → browser/manual input → replace); statuses `tui.manage.pathAdded`/`pathChanged`/`pathRemoved`.
+- **i18n, tests, docs**: new en/ru keys (parity), tests `internal/interfaces/tui/folderpicker_test.go`, `folderpicker_windows_test.go`, `project_directories_test.go` and updated manager tests; updated `docs/en|ru/tui.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`. `AGENTS.md` unchanged.
+
+---
+
 ## 2026-12-30 — проект может быть задан явными папками и/или воркспейсами
 ## 2026-12-30 — a project can be defined by explicit folders and/or workspaces
 

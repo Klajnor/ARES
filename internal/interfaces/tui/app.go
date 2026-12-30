@@ -2719,26 +2719,20 @@ func (a *fsApp) openWorkspaceTogglePicker(id string) {
 		}
 		switch {
 		case res.Value == "add_dir":
-			a.openDialog(newInputDialog(
-				a.tr("tui.workspace.addDirTitle"), a.tr("tui.workspace.addDirPrompt"), "", false, a.th, a.lang,
-			), func(in DialogResult) {
-				if !in.Accepted {
+			a.openFolderPicker(a.tr("tui.workspace.addDirTitle"), a.workspacePickerStart(),
+				func(picked string) {
+					updated, err := a.rt.Storage.AddSessionWorkspace(id, picked)
+					if err != nil {
+						a.addError(err)
+						a.openWorkspaceTogglePicker(id)
+						return
+					}
+					if updated != nil {
+						a.current = updated
+					}
+					a.workspaceStatusOK(a.tr("tui.workspace.added", normalizeWorkspaceDisplay(picked)))
 					a.openWorkspaceTogglePicker(id)
-					return
-				}
-				dir := strings.TrimSpace(in.Value)
-				updated, err := a.rt.Storage.AddSessionWorkspace(id, dir)
-				if err != nil {
-					a.addError(err)
-					a.openWorkspaceTogglePicker(id)
-					return
-				}
-				if updated != nil {
-					a.current = updated
-				}
-				a.workspaceStatusOK(a.tr("tui.workspace.added", normalizeWorkspaceDisplay(dir)))
-				a.openWorkspaceTogglePicker(id)
-			})
+				}, func() { a.openWorkspaceTogglePicker(id) })
 		case res.Value == "detach_all":
 			a.detachAllSessionWorkspaces(id)
 			a.openWorkspaceTogglePicker(id)

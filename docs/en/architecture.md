@@ -840,6 +840,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (safe `No` button first), `infoDialog` (scrollable text) and `inputDialog` (`input.go`: single-line
     input with cursor, editing keys, paste cleaned via `cleanSingleLine`, masked mode showing `*` per rune),
     overlay composition over the frame),
+    `folderpicker.go` (reusable folder browser on top of the select dialog: `openFolderPicker(title, startDir,
+    onPick, onCancel)` / `openFolderPickerAt(title, dir, onPick, onCancel, notice)` — reopens on each
+    navigation step; items `nav:up` (`..`), `nav:home`, `nav:root` (Unix, `dir != "/"`), `nav:drives`
+    (Windows), `dir:<path>` subdirectories (directories only; names with `.`, and on Windows with `$`,
+    skipped; sorted case-insensitively; a read error sets the `tui.folder.readError` notice in bodyLines and
+    keeps the navigation rows), `pick` and `manual`; `openFolderPickerManual` (prefilled input; a
+    non-directory shows `tui.folder.notDir` and reopens the input with the entered value; Esc returns to the
+    browser), `openFolderDrives` (drive roots from `folderPickerDrives`, Back), `folderPickerStartDir`
+    (existing startDir → runtime workspace → home → cwd → `.`); test hooks `folderPickerReadDir` /
+    `folderPickerDrives`; `folderpicker_windows.go` (`listDriveRoots` — existing `A:\`..`Z:\` roots) and
+    `folderpicker_other.go` (nil)),
     `menu.go` (menu commands, all persisting through `app.Runtime.PersistSettings`: `/settings` chain —
     14 items: "Providers" (`openProvidersList(back)` — submenu `connect`/`list`/`models` + Back, see
     `providers_menu.go`/`providers_connect.go`), "Agents" (`openAgentSettingsListBack(back)` — per-agent
@@ -1069,8 +1080,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `addSessionWorkspaceArg`/`removeSessionWorkspaceArg` (name = registry workspace if `GetWorkspace` finds
     it / it is linked — `AddSessionWorkspaceName`/`RemoveSessionWorkspaceName` — else raw dir via
     `AddSessionWorkspace`/`RemoveSessionWorkspace`; used by `/workspace`, `/session workspace` and the
-    `/session` menu), `openWorkspaceTogglePicker` (`sessionWorkspaceChoices`: active + linked archived named
-    workspaces, `[x]`/`[ ] name` with path and `(archived)`, "Add directory…", "Detach all", "Details",
+    `/session` menu; the menu's "Add workspace…" opens `openFolderPicker` (start `rt.Workspace`) → 
+    `addSessionWorkspaceArg`), `openWorkspaceTogglePicker` (`sessionWorkspaceChoices`: active + linked
+    archived named workspaces, `[x]`/`[ ] name` with path and `(archived)`, "Add directory…" via
+    `openFolderPicker`, "Detach all", "Details",
     "Close"), `showWorkspaceInfo` (`FormatWorkspaces(explicit, named, effective)` + `FormatFavorites`),
     `detachAllSessionWorkspaces`, `renameCurrentSession` (used by
     `/session name` and the `/session` Rename action), `cmdFavorite` (called from `cmdWorkspace` for
@@ -1078,13 +1091,21 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `cmdWorkspace` (`list` → `showWorkspaceInfo`, `add`/`rm` via the arg helpers, `favorite` → `cmdFavorite`);
     the `/session` menu's "Projects…" action opens `cmdProject("")` (the toggle picker);
     `manage.go` (fullscreen registry managers reachable from `/settings`): `openProjectsManager` (active
-    list, "＋ Add project…" → `startAddProject` name → paths (`splitManagePathsRaw`, `;`-separated existing
-    dirs) → description, "Archived (N)…" → `openArchivedProjects` → "Restore", "Back"), `openProjectActions`
-    ("Edit description…" `SetProjectDescription`, "Paths…" → `openProjectPaths` add/remove path via
-    `SetProjectPaths`, "Rename…" `RenameProject`, "Archive" `SetProjectArchived`, "Back"),
-    `openWorkspacesManager` (active list, "＋ Add workspace…" → `startAddWorkspace` name → path prefilled
-    with `rt.Workspace`, "Archived (N)…" → "Restore", "Back"), `openWorkspaceActions` ("Change path…"
-    `SetWorkspacePath`, "Rename…" `RenameWorkspace`, "Archive" `SetWorkspaceArchived`, "Back"),
+    list, "＋ Add project…" → `startAddProject` name → `openAddProjectPathsStep` (select "Project paths":
+    `rm:<dir>` selected directories, "＋ Add directory…" via `openFolderPicker`, "Done", "Back";
+    `appendFolderOnce`/`removeFolder` dedup by `app.SamePath`) → `openAddProjectWorkspacesStep(name, dirs,
+    ...)` (toggle list; skipped when no active workspaces) → description `AddProject`; "Archived (N)…" →
+    `openArchivedProjects` → "Restore", "Back"), `openProjectActions`
+    ("Edit description…" `SetProjectDescription`, "Paths…" → `openProjectPaths` (directory editor:
+    `edit:<path>` rows call `openProjectChangeDirTo`, "add" via `openFolderPicker` + `tui.manage.pathAdded`
+    (duplicates reopen silently), "remove" → `openProjectRemoveDir` (`target:<path>`, last directory without
+    workspaces → `tui.manage.project.lastDirRequired`), "change" → `openProjectChangeDir` (`target:<path>`) →
+    `openProjectChangeDirTo` via `openFolderPicker` + `tui.manage.pathChanged`; `SetProjectPaths`),
+    "Rename…" `RenameProject`, "Archive" `SetProjectArchived`, "Back"),
+    `openWorkspacesManager` (active list, "＋ Add workspace…" → `startAddWorkspace` name → `openFolderPicker`
+    (start `rt.Workspace`) → `AddWorkspace`, "Archived (N)…" → "Restore", "Back"), `openWorkspaceActions`
+    ("Change path…" `openFolderPicker` (start `ws.Path`) → `SetWorkspacePath`, "Rename…" `RenameWorkspace`,
+    "Archive" `SetWorkspaceArchived`, "Back"),
     `promptManageInput`/`manageStatusOK`/`backItem`; no delete action in the UI;
     `runCommand` default handles `movedCommandUsage(cmd.Name)` with the localized `tui.cmdMoved` error block
     `/%s was moved: use %s` before `tui.unknownCommand` (line mode `default:` prints the same hint);
@@ -1210,7 +1231,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     behaves as Esc. Commands on dialogs: `/help` (info with commands + `tui.help.keys`), `/sessions` (select →
     `openSessionActions`: Use session / Rename… / Delete / Cancel; the `＋ New session…` row → new-session
     confirm), `/knowledge [query]` (select → info with the note), `/project` (toggle picker `[x]`/`[ ]`),
-    `/workspace` (named workspaces toggle picker + "Add directory…" input, "Detach all", "Details", "Close"),
+    `/workspace` (named workspaces toggle picker + "Add directory…" folder browser, "Detach all", "Details", "Close"),
     `/agent` (select over `PrimaryAgents()` with `✓ ` current marker + "Agent settings…"/"Close"; settings
     list over all `rt.Roles.Order` agents → actions → model picker → effort picker; see `agent.go` below),
     `/sessions new` with an active session (confirm), `/session` management menu
@@ -3077,7 +3098,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   toggle picker over active + linked archived projects, line mode prints `FormatProjectToggles` + usage;
   `<name>` adds a link, `rm <name>` removes one, `none`/`-` detaches all; absorbs the old
   `/projects`), `/workspace [list | add <name|dir> | rm <name|dir>] | favorite add|rm|list` (no arg →
-  fullscreen named-workspaces toggle picker + "Add directory…"/"Detach all"/"Details"/"Close", line mode
+  fullscreen named-workspaces toggle picker + "Add directory…" (folder browser)/"Detach all"/"Details"/"Close", line mode
   info; `list`/details → explicit dirs + linked named workspaces + effective + favorites; `add`/`rm` take a
   registry workspace name or a raw directory; `favorite` absorbs the old `/favorite`), `/knowledge [query]`,
   `/model [provider/model]`,
@@ -3371,22 +3392,29 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     default model (`test-model`).
     Projects/workspaces managers and link commands:
     `internal/interfaces/tui/projects_workspaces_test.go` (`TestSettingsProjectsManager` — add project
-    (name → `;`-separated paths → description), edit description, paths add/remove, rename, archive,
-    archived list → restore, back to settings; `TestSettingsWorkspacesManager` — add workspace (name → path
-    prefilled with the runtime workspace), change path, rename, archive, restore; `TestProjectEmptyHint` —
+    (name → "Project paths" select with the folder browser → description), edit description, directory
+    editor remove/add/change, rename, archive, archived list → restore, back to settings;
+    `TestSettingsWorkspacesManager` — add workspace (name → folder browser "Workspace path"), change path
+    via the browser, rename, archive, restore; `TestProjectEmptyHint` —
     no active projects → hint points to `/settings`; `TestProjectToggleAndArgs` — toggle picker `[x]`/`[ ]`
     including linked archived projects, "Detach all", args `list`/`<name>`/`rm <name>`/`none`, archived
     rejected for new links, multi-project links; `TestWorkspaceToggleAndArgs` — named workspaces toggle
-    picker + "Add directory…"/"Detach all"/"Details", `add`/`rm <name|dir>` name-or-dir logic, archived
-    rejection, favorites unchanged; `TestLineModeProjectsWorkspaces` — line `/project` `[x]`/`[ ]` list and
-    args, `/workspace add|rm <name|dir>`, `/workspace list` with named workspaces, `/session
-    project|workspace` args; `TestExportJSONLProjectsWorkspacesHeader` — the JSONL export header carries
-    `projects` + `workspace_names` (+ legacy `project`/`workspaces`); `TestProjectsWorkspacesRussian` — RU
-    labels/hints; `TestSettingsProjectWorkspacesAddAndEdit` — add-project wizard workspace step (paths empty),
-    "Workspaces…" editor attach/detach statuses and `sourcesRequired` refusal when detaching the last
-    workspace of a path-less project; `TestSettingsProjectWorkspacesAddStepBackAndPaths` — "Back" from the
-    workspace step keeps paths, last explicit path can be removed when a workspace is attached), adapted
-    tests (`links_test.go`, `session_management_test.go`, `menu_minimize_test.go`,
+    picker + "Add directory…" (folder browser)/"Detach all"/"Details", `add`/`rm <name|dir>` name-or-dir
+    logic, archived rejection, favorites unchanged; `TestLineModeProjectsWorkspaces` — line `/project`
+    `[x]`/`[ ]` list and args, `/workspace add|rm <name|dir>`, `/workspace list` with named workspaces,
+    `/session project|workspace` args; `TestExportJSONLProjectsWorkspacesHeader` — the JSONL export header
+    carries `projects` + `workspace_names` (+ legacy `project`/`workspaces`);
+    `TestProjectsWorkspacesRussian` — RU labels/hints; `TestSettingsProjectWorkspacesAddAndEdit` —
+    add-project wizard workspace step (paths empty), "Workspaces…" editor attach/detach statuses and
+    `sourcesRequired` refusal when detaching the last workspace of a path-less project;
+    `TestSettingsProjectWorkspacesAddStepBackAndPaths` — "Back" from the workspace step keeps the chosen
+    directories, last explicit path can be removed when a workspace is attached),
+    `internal/interfaces/tui/folderpicker_test.go` (`TestFolderPickerNavigatePickCancel`,
+    `TestFolderPickerStartDirFallback`, `TestFolderPickerManualInput`, `TestFolderPickerUnreadableDirectory`,
+    `TestFolderPickerHomeAndRootItems`) and `folderpicker_windows_test.go` (`TestFolderPickerDrivesWindows`),
+    `internal/interfaces/tui/project_directories_test.go`
+    (`TestSettingsProjectDirectoriesAddRemoveChange`, `TestProjectLastDirectoryRemovalRequiresWorkspace`),
+    adapted tests (`links_test.go`, `session_management_test.go`, `menu_minimize_test.go`,
     `menu_test.go`, `instant_commands_test.go`).
   - Input while a turn runs (fullscreen): input is not blocked once the agent turn starts (`runQueue` — an
     `agent.MessageQueue` — is non-nil; during `/session compact` the turn has no queue and submit shows the
