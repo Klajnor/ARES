@@ -266,12 +266,17 @@ func (a *fsApp) openAgentSettingsListBack(back func()) {
 			Value: "agent:" + rc.Name,
 		})
 	}
+	items = append(items, selectItem{Label: a.tr("tui.agent.add"), Desc: a.tr("tui.agent.addDesc"), Value: "add"})
 	items = append(items, a.backItem())
 	a.openSelect(a.tr("tui.dlg.agent.settings.title"), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" || res.Value == "back" {
 			if back != nil {
 				back()
 			}
+			return
+		}
+		if res.Value == "add" {
+			a.openAddAgentStepID(newAgentFlow{}, func() { a.openAgentSettingsListBack(back) })
 			return
 		}
 		if name, ok := strings.CutPrefix(res.Value, "agent:"); ok {
@@ -293,8 +298,11 @@ func (a *fsApp) openAgentActionsBack(agentName string, backToList func()) {
 		{Label: a.tr("tui.agent.systemPrompt"), Desc: a.agentSystemPromptDesc(agentName), Value: "system"},
 		{Label: a.tr("tui.agent.permissions"), Desc: a.agentPermissionsDesc(agentName), Value: "permissions"},
 		{Label: a.tr("tui.agent.resetModel"), Desc: a.tr("tui.agent.resetModelDesc"), Value: "reset"},
-		a.backItem(),
 	}
+	if !roles.IsBuiltinAgent(agentName) {
+		items = append(items, selectItem{Label: a.tr("tui.agent.delete"), Desc: a.tr("tui.agent.deleteDesc"), Value: "delete"})
+	}
+	items = append(items, a.backItem())
 	a.openSelect(a.tr("tui.dlg.agent.actions.title", agentName), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" || res.Value == "back" {
 			if backToList != nil {
@@ -311,6 +319,8 @@ func (a *fsApp) openAgentActionsBack(agentName string, backToList func()) {
 			a.openAgentPermissionsView(agentName, reopen)
 		case "reset":
 			a.saveAgentModelBack(agentName, "", "", reopen)
+		case "delete":
+			a.confirmDeleteAgent(agentName, reopen, backToList)
 		}
 	})
 }
@@ -435,15 +445,20 @@ func (a *fsApp) openAgentEffortPickerBack(agentName, modelSpec string, backToAct
 	})
 }
 
-// agentsFilePath — путь agents.json с приоритетом process env как в app.Runtime.
-func (a *fsApp) agentsFilePath() (string, error) {
+// agentsEnv — окружение для agents.json (process env важнее rt.Env, как в app.Runtime).
+func (a *fsApp) agentsEnv() map[string]string {
 	env := config.OSEnv()
 	for k, v := range a.rt.Env {
 		if _, exists := os.LookupEnv(k); !exists {
 			env[k] = v
 		}
 	}
-	path, _, err := roles.AgentsFilePath(a.rt.SettingsDir, a.rt.Config.DataDir, env)
+	return env
+}
+
+// agentsFilePath — путь agents.json с приоритетом process env как в app.Runtime.
+func (a *fsApp) agentsFilePath() (string, error) {
+	path, _, err := roles.AgentsFilePath(a.rt.SettingsDir, a.rt.Config.DataDir, a.agentsEnv())
 	return path, err
 }
 

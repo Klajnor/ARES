@@ -279,6 +279,8 @@ func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 		"tui.providers.modelInFallback",
 		"tui.agent.permissions", "tui.agent.permissionsTitle",
 		"tui.agent.permPolicyNoRules", "tui.agent.permRestrictEdit",
+		"tui.agent.add", "tui.agent.add.idTitle", "tui.agent.delete", "tui.agent.deleteTitle",
+		"roles.error.agentIDBuiltin", "roles.error.agentIDExists", "roles.error.agentBuiltinDelete",
 	} {
 		ru := i18n.T("ru", key)
 		if ru == key || strings.TrimSpace(ru) == "" {
