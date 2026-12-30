@@ -1993,6 +1993,578 @@
           }
         }
       ]
+    },
+    {
+      "id": "alibaba-token-plan",
+      "name": "Alibaba Token Plan",
+      "api": "openai",
+      "baseUrl": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
+      "defaultModel": "qwen4-max",
+      "needsKey": true,
+      "keyEnv": "ALIBABA_TOKEN_PLAN_API_KEY",
+      "keyEnvs": [
+        "QWEN_TOKEN_PLAN_API_KEY"
+      ],
+      "keyHint": "https://www.alibabacloud.com/help/en/model-studio/models",
+      "models": [
+        {
+          "id": "qwen4-max",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "deepseek-v4-pro-0813",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "glm-5.4",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen3.7-plus",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 65536,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen3.8-max",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "high": "medium",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "kimi-k2.7-code",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 16384,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen3.6-plus",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 65536,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "kimi-k2.5",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 98304,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "glm-5.2",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4.1-flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "glm-5.3",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "MiniMax-M2.5",
+          "desc": "reasoning",
+          "context": 196608,
+          "maxTokens": 32768,
+          "noReasoningEffort": true
+        },
+        {
+          "id": "qwen4-max-preview",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 393216,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "high": "medium",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "glm-5.1",
+          "desc": "reasoning",
+          "context": 202752,
+          "maxTokens": 128000,
+          "noReasoningEffort": true
+        },
+        {
+          "id": "qwen3.8-flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "high": "medium",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "qwen3.6-flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 65536,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4-flash-0731",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "glm-5",
+          "desc": "reasoning",
+          "context": 202752,
+          "maxTokens": 16384,
+          "noReasoningEffort": true
+        },
+        {
+          "id": "deepseek-v4.1-flash-1214",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen3.7-max",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen4-35b-a3b",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "kimi-k3.1-pro",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "kimi-k2.6",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 262144,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4.1-flash-1017",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        }
+      ]
+    },
+    {
+      "id": "alibaba-token-plan-cn",
+      "name": "Alibaba Token Plan (China)",
+      "api": "openai",
+      "baseUrl": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+      "defaultModel": "qwen4-max",
+      "needsKey": true,
+      "keyEnv": "ALIBABA_TOKEN_PLAN_API_KEY",
+      "keyEnvs": [
+        "QWEN_TOKEN_PLAN_API_KEY"
+      ],
+      "keyHint": "https://www.alibabacloud.com/help/en/model-studio/models",
+      "models": [
+        {
+          "id": "qwen4-max",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "deepseek-v4-pro-0813",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "glm-5.4",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen3.7-plus",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 65536,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen3.8-max",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "high": "medium",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "kimi-k2.7-code",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 16384,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen3.6-plus",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 65536,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "kimi-k2.5",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 98304,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "glm-5.2",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4.1-flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "glm-5.3",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "MiniMax-M2.5",
+          "desc": "reasoning",
+          "context": 196608,
+          "maxTokens": 32768,
+          "noReasoningEffort": true
+        },
+        {
+          "id": "qwen4-max-preview",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 393216,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "high": "medium",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "glm-5.1",
+          "desc": "reasoning",
+          "context": 202752,
+          "maxTokens": 128000,
+          "noReasoningEffort": true
+        },
+        {
+          "id": "qwen3.8-flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "high": "medium",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "qwen3.6-flash",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 65536,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4-flash-0731",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "glm-5",
+          "desc": "reasoning",
+          "context": 202752,
+          "maxTokens": 16384,
+          "noReasoningEffort": true
+        },
+        {
+          "id": "deepseek-v4.1-flash-1214",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen3.7-max",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 131072,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "qwen4-35b-a3b",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 262144,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "max": "xhigh"
+          }
+        },
+        {
+          "id": "kimi-k3.1-pro",
+          "desc": "reasoning",
+          "context": 1048576,
+          "maxTokens": 1048576,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "kimi-k2.6",
+          "desc": "reasoning",
+          "context": 262144,
+          "maxTokens": 262144,
+          "thinkingLevelMap": {
+            "minimal": "high",
+            "low": "high",
+            "medium": "high",
+            "xhigh": "high"
+          }
+        },
+        {
+          "id": "deepseek-v4.1-flash-1017",
+          "desc": "reasoning",
+          "context": 1000000,
+          "maxTokens": 384000,
+          "thinkingLevelMap": {
+            "minimal": "low",
+            "medium": "low",
+            "xhigh": "high"
+          }
+        }
+      ]
     }
   ],
   "existingModelAdditions": {

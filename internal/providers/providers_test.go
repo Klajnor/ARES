@@ -14,7 +14,8 @@ func TestPresetsOrderedUniqueAndComplete(t *testing.T) {
 		"deepseek", "openai", "anthropic", "openrouter", "google", "groq", "mistral", "xai", "opencode-go", "ollama", "lmstudio",
 		"cerebras", "together", "fireworks", "huggingface", "nvidia", "baseten", "deepinfra", "siliconflow", "siliconflow-cn",
 		"alibaba", "alibaba-cn", "zai", "zai-coding-plan", "zhipuai", "moonshotai", "moonshotai-cn", "kimi-code",
-		"minimax", "minimax-cn", "minimax-coding-plan", "stepfun", "chutes", "requesty", "vercel-gateway", "custom",
+		"minimax", "minimax-cn", "minimax-coding-plan", "stepfun", "chutes", "requesty", "vercel-gateway",
+		"alibaba-token-plan", "alibaba-token-plan-cn", "custom",
 	}
 	list := providers.Presets()
 	if len(list) != len(wantOrder) {

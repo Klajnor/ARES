@@ -1947,7 +1947,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `KeyHint`, `KeyEnv`/`KeyEnvs` (`KeyEnvList()` = `KeyEnv` then `KeyEnvs`, no empty/duplicate) as metadata
   for the runtime `providerKeyResolver` fallback, `Headers`, `DisableReasoningEffort`, `MaxTokensField`,
   `BearerAuth`, `PromptCaching`; `presets_extra.go` embeds `presets_extra.json` (`go:embed`, generated from
-  models.dev/Pi: 24 extra presets + `existingModelAdditions`: an existing model id is updated in place
+  models.dev/Pi: 26 extra presets (incl. subscription presets `alibaba-token-plan`/`alibaba-token-plan-cn`
+  with the full 25-model chat catalog and `thinkingLevelMap`/`noReasoningEffort`) + `existingModelAdditions`: an existing model id is updated in place
   (`mergeModelAddition`: only explicitly set Context/MaxTokens/Desc/Cost/ThinkingLevelMap/NoReasoningEffort/Hidden
   replace values, id and order preserved — e.g. `deepseek-flash` gets 1,048,576/393,216 + cost/map,
   `mistral-large-latest` updated), new ids are appended; `Presets()`/`Find()` deep-copy
@@ -1988,6 +1989,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   models)` (keeps order, returns a fresh slice or nil). Tests: `internal/providers/providers_test.go`
   (`TestPresetsOrderedUniqueAndComplete`, `TestOpenCodeGoPreset` — fields/base URL/kimi-k3/KeyEnv/KeyHint,
   `TestFind`, `TestMatchNormalizesAndRejectsUnknown`, `TestModelsFor`, `TestDefaultsMatchARESDefaults`),
+  `internal/providers/presets_extra_test.go` (`TestAlibabaTokenPlanPresets` — fields/base URLs/KeyEnvList/MatchIn,
+  25 chat models with limits/`thinkingLevelMap`/`noReasoningEffort`, identical CN model list),
   `internal/providers/load_test.go` (`TestNewPresetsSanity`, `TestLoadMissingFileEqualsPresets`,
   `TestLoadOverridesBuiltin` incl. `keyEnv` merge, `TestLoadAPIKeyInterpolation`, `TestLoadReturnsFreshCopy`,
   `keyEnv` tests showing `Load` keeps `Provider.APIKey` unchanged/empty and preserves `KeyEnv` metadata).

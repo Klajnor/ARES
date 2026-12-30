@@ -66,8 +66,8 @@
 - **Провайдеры LLM**: OpenAI-совместимый API и Anthropic Messages API; встроенные пресеты — базовые
   (DeepSeek, OpenAI, Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama,
   LM Studio, custom) и расширенный статичный каталог из models.dev/Pi (Cerebras, Together, Fireworks,
-  Hugging Face, NVIDIA, Baseten, DeepInfra, SiliconFlow, Alibaba/Qwen DashScope, Z.AI/Zhipu, Moonshot/Kimi,
-  MiniMax, StepFun, Chutes, Requesty, Vercel AI Gateway и др.); свои провайдеры/модели и тонкая настройка
+  Hugging Face, NVIDIA, Baseten, DeepInfra, SiliconFlow, Alibaba/Qwen DashScope и Token Plan, Z.AI/Zhipu,
+  Moonshot/Kimi, MiniMax, StepFun, Chutes, Requesty, Vercel AI Gateway и др.); свои провайдеры/модели и тонкая настройка
   через `models.json` (`headers`, `keyEnvs`, `maxTokensField`, `maxTokens`, `reasoning:false`/
   `noReasoningEffort`, `thinkingLevelMap`, `cost`, `disableReasoningEffort`, `bearerAuth`, `promptCaching`);
   стандартные env-ключи провайдеров (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`,
@@ -389,8 +389,8 @@ English).
 - **LLM providers**: OpenAI-compatible API and Anthropic Messages API; built-in presets — original ones
   (DeepSeek, OpenAI, Anthropic, OpenRouter, Google Gemini, Groq, Mistral, xAI, OpenCode Go, Ollama,
   LM Studio, custom) and an expanded static catalog from models.dev/Pi (Cerebras, Together, Fireworks,
-  Hugging Face, NVIDIA, Baseten, DeepInfra, SiliconFlow, Alibaba/Qwen DashScope, Z.AI/Zhipu, Moonshot/Kimi,
-  MiniMax, StepFun, Chutes, Requesty, Vercel AI Gateway and more); custom providers/models and fine-tuning
+  Hugging Face, NVIDIA, Baseten, DeepInfra, SiliconFlow, Alibaba/Qwen DashScope and Token Plan, Z.AI/Zhipu,
+  Moonshot/Kimi, MiniMax, StepFun, Chutes, Requesty, Vercel AI Gateway and more); custom providers/models and fine-tuning
   via `models.json` (`headers`, `keyEnvs`, `maxTokensField`, `maxTokens`, `reasoning:false`/
   `noReasoningEffort`, `thinkingLevelMap`, `cost`, `disableReasoningEffort`, `bearerAuth`, `promptCaching`);
   standard provider env keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`,

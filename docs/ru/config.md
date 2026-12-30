@@ -788,7 +788,8 @@ applied:{agents_file?, settings, probed}, default_agent, note}` — измене
 сгенерированный из публичного каталога [models.dev](https://models.dev) (`api.json`) и base URL из Pi.
 У каждого пресета статичные `baseUrl`, `api`, имена env-переменных ключа, модель по умолчанию и до 6 самых
 свежих текстовых моделей с `tool_call` (окно контекста, лимит вывода, цены в USD за 1 млн токенов, где
-известны). В рантайме сеть не используется. Исходные пресеты сохраняют первые модели, новые дописываются
+известны; у пресетов Alibaba Token Plan перечислен весь каталог плана — 25 моделей вместо 6). В рантайме
+сеть не используется. Исходные пресеты сохраняют первые модели, новые дописываются
 в конец. Дополнение `existingModelAdditions` с уже существующим id обновляет модель на месте
 (объединение context/MaxTokens/desc/cost/thinkingLevelMap только по явно заданным полям, порядок и id
 сохраняются — например `deepseek-flash` получает 1 048 576 контекста, 393 216 вывода, цену и
@@ -821,6 +822,8 @@ thinkingLevelMap); прочие дополнения дописываются. �
 | `siliconflow-cn` | SiliconFlow (China) | openai | `https://api.siliconflow.cn/v1` | `SILICONFLOW_CN_API_KEY` | `deepseek-ai/DeepSeek-V4.1-Flash` |
 | `alibaba` | Alibaba | openai | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` | `deepseek-v4.1-flash-1214` |
 | `alibaba-cn` | Alibaba (China) | openai | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` | `deepseek-v4.1-flash` |
+| `alibaba-token-plan` | Alibaba Token Plan | openai | `https://token-plan.maas.qwencloudapi.com/compatible-mode/v1` | `ALIBABA_TOKEN_PLAN_API_KEY`, `QWEN_TOKEN_PLAN_API_KEY` | `qwen4-max` |
+| `alibaba-token-plan-cn` | Alibaba Token Plan (China) | openai | `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1` | `ALIBABA_TOKEN_PLAN_API_KEY`, `QWEN_TOKEN_PLAN_API_KEY` | `qwen4-max` |
 | `zai` | Z.AI | openai | `https://api.z.ai/api/paas/v4` | `ZHIPU_API_KEY`, `ZAI_API_KEY` | `glm-5.4` |
 | `zai-coding-plan` | Z.AI Coding Plan | openai | `https://api.z.ai/api/coding/paas/v4` | `ZHIPU_API_KEY`, `ZAI_API_KEY` | `glm-5.4` |
 | `zhipuai` | Zhipu AI | openai | `https://open.bigmodel.cn/api/paas/v4` | `ZHIPU_API_KEY` | `glm-5.4` |
@@ -849,6 +852,13 @@ thinkingLevelMap); прочие дополнения дописываются. �
   `x-api-key` (как в Pi).
 - У `chutes` задано `maxTokensField: "max_tokens"`; остальные OpenAI-совместимые пресеты используют
   авто-выбор поля (см. `models.json` ниже).
+- Пресеты Alibaba Token Plan (международный и китайский эндпоинты) — подписочные тарифы: перечислен весь
+  каталог плана — все 25 chat-моделей с инструментами, без ограничения в 6 (`qwen4-max` по умолчанию;
+  `deepseek-v4-pro-0813`, `glm-5.4`, `kimi-k3.1-pro`, …); image- и decision-модели не включены; цены
+  каталога нулевые; ключ — `ALIBABA_TOKEN_PLAN_API_KEY` (алиас `QWEN_TOKEN_PLAN_API_KEY`);
+  `thinkingLevelMap` сопоставляет уровни ARES с вариантами effort модели (ближайший доступный для
+  неподдерживаемых); у моделей без вариантов effort (`glm-5`, `glm-5.1`, `MiniMax-M2.5`) —
+  `noReasoningEffort: true`.
 - Нативно не встроены (требуют провайдер-специфичного OAuth/SigV4/ADC, в АРЭС не реализованы):
   `amazon-bedrock` (AWS SigV4), `google-vertex` (Google ADC), `openai-codex` и `github-copilot` (OAuth-
   подписки). Используйте OpenRouter, OpenAI-совместимый шлюз через `models.json` или API-ключ провайдера.

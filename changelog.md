@@ -3,6 +3,21 @@
 Формат: новые записи сверху. Каждая запись — на русском и английском. /
 Newest entries first. Every entry is bilingual RU + EN.
 
+## 2026-12-30 — новые пресеты провайдеров: Alibaba Token Plan и Alibaba Token Plan (China) (Qwen Token Plan)
+## 2026-12-30 — new provider presets: Alibaba Token Plan and Alibaba Token Plan (China) (Qwen Token Plan)
+
+### Русский
+- **Пресеты `alibaba-token-plan` и `alibaba-token-plan-cn`** (`internal/providers/presets_extra.json`): OpenAI-совместимые подписочные эндпоинты `https://token-plan.maas.qwencloudapi.com/compatible-mode/v1` («Alibaba Token Plan») и `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1` («Alibaba Token Plan (China)»); ключ `ALIBABA_TOKEN_PLAN_API_KEY` (алиас `QWEN_TOKEN_PLAN_API_KEY`), модель по умолчанию `qwen4-max`.
+- **Полный каталог плана**: по 25 chat-моделей с инструментами из каталога models.dev (`qwen4-max`, `deepseek-v4-pro-0813`, `glm-5.4`, `kimi-k3.1-pro`, …; context/maxTokens из каталога, cost 0 — подписка; image- и decision-модели исключены). `thinkingLevelMap` сопоставляет неподдерживаемые ARES-уровни effort с ближайшим доступным уровнем модели (вариант `none` не выражается через `reasoning_effort` и игнорируется); у `glm-5`, `glm-5.1` и `MiniMax-M2.5` нет effort-вариантов → `noReasoningEffort: true`.
+- **Тесты и документация**: тест `TestAlibabaTokenPlanPresets`, обновлены `providers_test.go` (порядок пресетов) и `presets_extra_test.go`, `docs/en|ru/config.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`. `AGENTS.md` не изменялся.
+
+### English
+- **Presets `alibaba-token-plan` and `alibaba-token-plan-cn`** (`internal/providers/presets_extra.json`): OpenAI-compatible subscription endpoints `https://token-plan.maas.qwencloudapi.com/compatible-mode/v1` ("Alibaba Token Plan") and `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1` ("Alibaba Token Plan (China)"); key `ALIBABA_TOKEN_PLAN_API_KEY` (alias `QWEN_TOKEN_PLAN_API_KEY`), default model `qwen4-max`.
+- **Full plan catalog**: 25 tool-calling chat models each from the models.dev catalog (`qwen4-max`, `deepseek-v4-pro-0813`, `glm-5.4`, `kimi-k3.1-pro`, …; context/maxTokens from the catalog, cost 0 — subscription; image and decision models excluded). `thinkingLevelMap` maps unsupported ARES effort levels to the nearest effort level the model exposes (the `none` variant is not expressible via `reasoning_effort` and is ignored); `glm-5`, `glm-5.1` and `MiniMax-M2.5` have no effort variants → `noReasoningEffort: true`.
+- **Tests and docs**: `TestAlibabaTokenPlanPresets`, updated `providers_test.go` (preset order) and `presets_extra_test.go`, `docs/en|ru/config.md`, `docs/en/architecture.md`, `docs/en/testing.md`, `readme.md`. `AGENTS.md` unchanged.
+
+---
+
 ## 2026-12-30 — файловый браузер для выбора папок в TUI и действия «добавить/удалить/изменить директорию» у проекта
 ## 2026-12-30 — folder browser for choosing folders in the TUI and project directory add/remove/change actions
 

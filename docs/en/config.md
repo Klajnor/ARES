@@ -768,7 +768,8 @@ Besides the original presets (`deepseek`, `openai`, `anthropic`, `openrouter`, `
 `xai`, `opencode-go`, `ollama`, `lmstudio`, `custom`) ARES bundles an expanded static catalog generated from
 the public [models.dev](https://models.dev) catalog (`api.json`) and Pi base URLs. Every preset has a static
 `baseUrl`, `api`, key env names, default model and up to 6 of the newest tool-calling text models (context
-window, output limit, prices in USD per 1M tokens where known). Nothing is fetched at runtime. The original
+window, output limit, prices in USD per 1M tokens where known; the Alibaba Token Plan presets list the full
+25-model plan catalog instead of 6). Nothing is fetched at runtime. The original
 presets keep their first models and get new models appended to the end. An `existingModelAdditions` entry
 whose id already exists updates that model in place (context/MaxTokens/desc/cost/thinkingLevelMap are
 merged when explicitly set, order and id are preserved — e.g. `deepseek-flash` gets 1,048,576 context,
@@ -801,6 +802,8 @@ merged when explicitly set, order and id are preserved — e.g. `deepseek-flash`
 | `siliconflow-cn` | SiliconFlow (China) | openai | `https://api.siliconflow.cn/v1` | `SILICONFLOW_CN_API_KEY` | `deepseek-ai/DeepSeek-V4.1-Flash` |
 | `alibaba` | Alibaba | openai | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` | `deepseek-v4.1-flash-1214` |
 | `alibaba-cn` | Alibaba (China) | openai | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` | `deepseek-v4.1-flash` |
+| `alibaba-token-plan` | Alibaba Token Plan | openai | `https://token-plan.maas.qwencloudapi.com/compatible-mode/v1` | `ALIBABA_TOKEN_PLAN_API_KEY`, `QWEN_TOKEN_PLAN_API_KEY` | `qwen4-max` |
+| `alibaba-token-plan-cn` | Alibaba Token Plan (China) | openai | `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1` | `ALIBABA_TOKEN_PLAN_API_KEY`, `QWEN_TOKEN_PLAN_API_KEY` | `qwen4-max` |
 | `zai` | Z.AI | openai | `https://api.z.ai/api/paas/v4` | `ZHIPU_API_KEY`, `ZAI_API_KEY` | `glm-5.4` |
 | `zai-coding-plan` | Z.AI Coding Plan | openai | `https://api.z.ai/api/coding/paas/v4` | `ZHIPU_API_KEY`, `ZAI_API_KEY` | `glm-5.4` |
 | `zhipuai` | Zhipu AI | openai | `https://open.bigmodel.cn/api/paas/v4` | `ZHIPU_API_KEY` | `glm-5.4` |
@@ -828,6 +831,13 @@ Notes:
   presets set `bearerAuth: true` (`Authorization: Bearer`), `vercel-gateway` uses `x-api-key` (as Pi does).
 - `chutes` sets `maxTokensField: "max_tokens"`; other OpenAI-compatible presets use the automatic choice
   described under `models.json` below.
+- Alibaba Token Plan presets (international and China endpoints) are subscription plans: they list the full
+  plan catalog — all 25 tool-calling chat models, not capped at 6 (`qwen4-max` is the default;
+  `deepseek-v4-pro-0813`, `glm-5.4`, `kimi-k3.1-pro`, …) — image and decision models are excluded; catalog
+  prices are zero; keys come from `ALIBABA_TOKEN_PLAN_API_KEY` (alias `QWEN_TOKEN_PLAN_API_KEY`);
+  `thinkingLevelMap` maps ARES effort levels to the effort variants a model exposes (nearest available level
+  for unsupported ones); models without effort variants (`glm-5`, `glm-5.1`, `MiniMax-M2.5`) set
+  `noReasoningEffort: true`.
 - Not bundled natively (these require provider-specific OAuth/SigV4/ADC, not implemented in ARES):
   `amazon-bedrock` (AWS SigV4), `google-vertex` (Google ADC), `openai-codex` and `github-copilot` (OAuth
   subscriptions). Use OpenRouter, an OpenAI-compatible gateway via `models.json`, or a provider API key
