@@ -292,3 +292,59 @@ func ResetAgentModel(path, agentID string) error {
 	}
 	return writeAgentsFileMap(path, root, agents)
 }
+
+// SetAgentSystemPrompt записывает пользовательский системный промпт агента
+// (agents.<id>.system) в agents.json, сохраняя остальные поля и записи. Переводы строк
+// нормализуются в "\n". Пустая строка (или только пробелы) удаляет override (и запись
+// агента, если она опустела); если файла нет — no-op (файл не создаётся).
+func SetAgentSystemPrompt(path, agentID, prompt string) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("roles: empty agents.json path")
+	}
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return errors.New("roles: empty agent id")
+	}
+	prompt = strings.ReplaceAll(prompt, "\r\n", "\n")
+	if strings.TrimSpace(prompt) == "" {
+		if _, err := os.Stat(path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		root, agents, err := readAgentsFileMap(path)
+		if err != nil {
+			return err
+		}
+		entry, ok := agents[agentID]
+		if !ok {
+			return nil
+		}
+		if _, has := entry["system"]; !has {
+			return nil
+		}
+		delete(entry, "system")
+		if len(entry) == 0 {
+			delete(agents, agentID)
+		} else {
+			agents[agentID] = entry
+		}
+		return writeAgentsFileMap(path, root, agents)
+	}
+	root, agents, err := readAgentsFileMap(path)
+	if err != nil {
+		return err
+	}
+	entry := agents[agentID]
+	if entry == nil {
+		entry = map[string]json.RawMessage{}
+	}
+	rawPrompt, err := json.Marshal(prompt)
+	if err != nil {
+		return err
+	}
+	entry["system"] = rawPrompt
+	agents[agentID] = entry
+	return writeAgentsFileMap(path, root, agents)
+}

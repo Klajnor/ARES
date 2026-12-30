@@ -835,8 +835,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `menu.go` (menu commands, all persisting through `app.Runtime.PersistSettings`: `/settings` chain —
     14 items: "Providers" (`openProvidersList(back)` — submenu `connect`/`list`/`models` + Back, see
     `providers_menu.go`/`providers_connect.go`), "Agents" (`openAgentSettingsListBack(back)` — per-agent
-    model/effort editor with Back returning to `/settings`; the old `/agent` wrappers keep their
-    behaviour), "Default model" (desc = `providers.Ref` + `/` + model, e.g. `deepseek/deepseek-flash`;
+    model/effort and system prompt editor with Back returning to `/settings`; the old `/agent` wrappers keep
+    their behaviour), "Default model" (desc = `providers.Ref` + `/` + model, e.g. `deepseek/deepseek-flash`;
     `openDefaultModelPicker(back)` — only `connectedVisibleProviders` and visible models: scoped
     `FilterModels`, `ui_hidden_models` and `models.json` `hidden` skipped via `ModelHiddenForPicker`, the
     current model is shown even when hidden, current provider first, a `current` row is prepended when
@@ -1249,16 +1249,32 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `internal/interfaces/tui/agent_command_test.go`: `TestFullscreenAgentDialog`,
     `TestFullscreenAgentShiftTab`, `TestAgentBusyAndErrors`, `TestAgentSettingsModelEffort`,
     `TestAgentSettingsResetAndInherit`, `TestAgentSaveRollbackOnReloadFailure`,
-    `TestAgentRussianAndLineMode`; `currentSessionRole` = session role or `rt.Primary`;
+    `TestAgentRussianAndLineMode`; `internal/interfaces/tui/system_prompt_test.go`:
+    `TestAgentSystemPromptViewEditReset`, `TestAgentSystemPromptEditorErrors`,
+    `TestAgentSystemPromptSaveRollbackOnReloadFailure`, `TestAgentSystemPromptLostRoleRollback`;
+    `providers_menu_test.go`: `TestAgentModelPickerConnectedAndVisible`; `currentSessionRole` = session role or `rt.Primary`;
     `resolveAgentRole`; `agentModelEffortText`;
     `switchSessionAgent` switches `Session.Role` via `UpdateSession` after `IsPrimaryRole` check; fullscreen
     `/agent`/`Shift+Tab` busy check `tui.fs.busy` and no dialog while a turn runs; `openAgentDialog`
     (non-hidden `PrimaryAgents()`, `✓ ` current, "Agent settings…", "Close"), `openAgentSettingsList` →
     `openAgentSettingsListBack(back)` (all `rt.Roles.Order` incl. hidden/subagent, disabled absent; Back →
     `back`, old wrapper → `openAgentDialog`), `openAgentActions` → `openAgentActionsBack(name, backToList)`
-    ("Model and effort…", "Reset to default model", "Back"; model/reset reopen these actions),
-    `openAgentModelPicker` → `openAgentModelPickerModeBack` (`providerList()` like `/model`, skips `custom`
-    and empty `BaseURL`, applies `providers.FilterModels`/`ScopedModels`, first item "Default (inherit)"),
+    ("Model and effort…", "System prompt…", "Reset to default model", "Back"; model/reset/system reopen
+    these actions), `openAgentModelPicker` → `openAgentModelPickerBack(name, backToActions)` with
+    `agentModelPickerItems(agentName)` — first item "Default (inherit)", then only models of
+    `connectedVisibleProviders()` filtered by `providers.FilterModels(cfg.ScopedModels, …)` and
+    `providers.ModelHiddenForPicker` (no `showHidden`/`toggle_hidden`); the agent's current effective model
+    (`agentEffectiveModel` + `providers.MatchIn`) is marked `current` in `modelItemDesc`; new
+    `system_prompt.go`: `agentSystemPromptDesc` ("default (built-in)"/"custom (agents.json)"),
+    `effectiveSystemPrompt` (`roles.BuildSystemPrompt` with
+    `PromptOptions{RootDir, KnowledgeDir, WorkspaceDir, Lang}`), `openAgentSystemPromptMenu`
+    (view/edit/reset/back; "Reset to default" only with a custom prompt; `bodyLines` hint
+    `tui.agent.systemPromptHint`), `editAgentSystemPrompt` (external editor via `externalEditorFor`
+    `$VISUAL`/`$EDITOR`, CRLF→LF, empty/whitespace resets; editor errors `tui.editor.notConfigured`/
+    `tui.editor.failed` with `MaskURLSecrets` + `Redact`), `saveAgentSystemPrompt`
+    (`roles.SetAgentSystemPrompt` → `PersistSettings(nil, nil)` → `backup.restore()`/lost-primary-role
+    guard as in `saveAgentModelBack`; statuses `tui.agent.systemSaved`/`tui.agent.systemResetDone`; session
+    model overrides are NOT reset);
     `openAgentEffortPicker` → `openAgentEffortPickerBack` ("Default (not set)" + minimal..max, current
     marked; Esc cancels without writing), `agentsFilePath` (process env priority over `rt.Env` →
     `roles.AgentsFilePath`), backup/restore of the previous file content (a backup-read error aborts before
@@ -1942,7 +1958,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   agentID, fallback)` validates trimmed non-empty unique specs (`roles.error.modelSpec`,
   `roles.error.agentFallbackDuplicate`) and at most 8 (`roles.error.agentFallbackTooLong`), writes
   `agents.<id>.fallback` preserving other fields, and removes the field (and an entry left empty) on an
-  empty list (no-op when the file/agent/field is absent). All are used by the TUI
+  empty list (no-op when the file/agent/field is absent); `SetAgentSystemPrompt(path, agentID, prompt)`
+  normalizes CRLF→LF, writes `agents.<id>.system` atomically (2-space, preserves other fields/agents,
+  creates the file when absent), and on an empty/whitespace prompt removes `system` (and an entry left
+  empty) as a no-op when the file/agent/field is absent. All are used by the TUI
   `/agent` settings dialog: write → `PersistSettings(nil, nil)` → on a reload error the previous file bytes
   are restored (a newly created file is removed) and the error is shown; a backup-read error aborts before
   writing. After a successful reload the TUI also checks that the active session's agent is still
@@ -2951,7 +2970,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `/model [provider/model]`,
   `/thinking [minimal|low|medium|high|xhigh|max|off]`, `/agent [list | <name>]` (fullscreen: no arg or
   `Shift+Tab` opens the agent dialog — session agent switch plus "Agent settings…" per-agent model/effort
-  editor writing `agents.json`; line mode prints the agent list / switches the session agent),
+  and system prompt editor writing `agents.json`; line mode prints the agent list / switches the session
+  agent),
   `/evolution` (release: new "ARES evolution" primary session; trial: opens the recorded evolution session
   or shows `tui.evolution.noSession`), `/settings` (fullscreen menu: Providers (Connect/List/Models),
   Agents, Projects/Workspaces registry managers, limits, language, permissions),
@@ -3025,7 +3045,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     "restart to apply"). `/settings` list (14 items): Providers (`openProvidersList` — submenu Connect
     (key probe before saving, see `providers_connect.go` in the Layout bullet), List (connected only →
     `openProviderActions`), Models (connected only → `openProviderModelsVisibility`)), Agents
-    (`openAgentSettingsListBack` → `openAgentActionsBack` → model/effort pickers → `saveAgentModelBack`),
+    (`openAgentSettingsListBack` → `openAgentActionsBack` → model/effort pickers and the system prompt menu
+    → `saveAgentModelBack`/`saveAgentSystemPrompt`),
     "Default model" (`openDefaultModelPicker`: connected visible providers only, visible models only,
     current model always shown, pick → `persistModelPreset` + `recordModelChange` + return to `/settings`),
     Fallback (`openFallbackScreen` → agent picker primary first → `openFallbackEditor` ≤8 chain →

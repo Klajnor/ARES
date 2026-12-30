@@ -328,103 +328,111 @@ func TestProvidersLogoutRemovesOnlyOneProvider(t *testing.T) {
 	}
 }
 
-// TestAgentModelPickerHiddenModels: скрытые модели (UI и models.json) не показываются
-// по умолчанию; inherit всегда первый; toggle_hidden показывает скрытые с пометкой;
-// hide_all/show_all в меню видимости работают; полный секрет нигде не появляется.
-func TestAgentModelPickerHiddenModels(t *testing.T) {
-	a, _ := newMenuApp(t)
-	items, hidden := a.agentModelPickerItems("worker", false)
-	if len(items) == 0 || items[0].Value != "inherit" {
-		t.Fatalf("first item must be inherit: %+v", items)
-	}
-	if hidden != 0 {
-		t.Errorf("initial hidden count = %d, want 0", hidden)
-	}
-	if _, ok := findSelectItem(items, "preset/deepseek/deepseek-v4-pro"); !ok {
-		t.Fatalf("deepseek-v4-pro missing initially: %v", itemLabels(items))
+// TestAgentModelPickerConnectedAndVisible: пикер модели агента показывает «Default
+// (inherit)» + только модели подключённых видимых провайдеров и только видимые модели
+// (те же фильтры, что Default model//model: ARES_SCOPED_MODELS, ui_hidden_models,
+// hidden в models.json); без toggle_hidden и пометки (hidden); текущая эффективная
+// модель агента помечается «current»; секрет провайдера нигде не появляется.
+func TestAgentModelPickerConnectedAndVisible(t *testing.T) {
+	t.Setenv("ARES_AGENTS_FILE", "")
+	a, env := newMenuApp(t)
+
+	// Ни один провайдер не подключён: только «Default (inherit)».
+	items := a.agentModelPickerItems("worker")
+	if len(items) != 1 || items[0].Value != "inherit" {
+		t.Fatalf("items without connected providers = %+v, want only inherit", items)
 	}
 
+	// Подключены deepseek и groq: только их модели, без неподключённых провайдеров.
+	for id, key := range map[string]string{"deepseek": "sk-vis-deep-1111", "groq": "sk-vis-groq-2222"} {
+		if _, err := a.rt.SaveProviderKey(id, "", key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items = a.agentModelPickerItems("worker")
+	if items[0].Value != "inherit" {
+		t.Fatalf("first item = %+v, want inherit", items[0])
+	}
+	for _, want := range []string{"preset/deepseek/deepseek-flash", "preset/deepseek/deepseek-v4-pro", "preset/groq/llama-3.3-70b-versatile"} {
+		if _, ok := findSelectItem(items, want); !ok {
+			t.Errorf("connected model %q missing: %v", want, itemLabels(items))
+		}
+	}
+	if _, ok := findSelectItem(items, "preset/openai/gpt-4o-mini"); ok {
+		t.Error("unconnected openai model must not appear")
+	}
+	if _, ok := findSelectItem(items, "toggle_hidden"); ok {
+		t.Error("toggle_hidden must not exist")
+	}
+	for _, it := range items {
+		if strings.HasPrefix(it.Value, "preset/") && strings.Contains(it.Desc, "hidden") {
+			t.Errorf("picker item has hidden tag: %+v", it)
+		}
+	}
+
+	// Текущая эффективная модель агента (явная в agents.json) помечается «current».
+	writeTUIAgents(t, env["ARES_HOME"], `{"agents":{"worker":{"model":"deepseek/deepseek-v4-pro"}}}`)
+	if err := a.rt.PersistSettings(nil, nil); err != nil {
+		t.Fatalf("PersistSettings: %v", err)
+	}
+	items = a.agentModelPickerItems("worker")
+	cur, ok := findSelectItem(items, "preset/deepseek/deepseek-v4-pro")
+	if !ok || !strings.Contains(cur.Desc, "current") {
+		t.Errorf("current model item = %+v ok=%v, want current marker", cur, ok)
+	}
+	if flash, _ := findSelectItem(items, "preset/deepseek/deepseek-flash"); strings.Contains(flash.Desc, "current") {
+		t.Errorf("non-current model marked current: %+v", flash)
+	}
+
+	// Скрытая в UI модель исчезает из пикера; toggle_hidden не появляется.
 	if err := a.rt.SetProviderModelsHidden("deepseek", []string{"deepseek-v4-pro"}, true); err != nil {
 		t.Fatal(err)
 	}
-	items, hidden = a.agentModelPickerItems("worker", false)
-	if hidden != 1 {
-		t.Errorf("hidden count = %d, want 1", hidden)
-	}
+	items = a.agentModelPickerItems("worker")
 	if _, ok := findSelectItem(items, "preset/deepseek/deepseek-v4-pro"); ok {
-		t.Error("UI-hidden model must not be in default picker")
+		t.Error("UI-hidden model must not be in picker")
 	}
-	toggle, ok := findSelectItem(items, "toggle_hidden")
-	if !ok || toggle.Label != "Show hidden models (1)" {
-		t.Errorf("toggle item = %+v (ok=%v), want Show hidden models (1)", toggle, ok)
+	if _, ok := findSelectItem(items, "preset/deepseek/deepseek-flash"); !ok {
+		t.Error("visible deepseek-flash missing after hiding v4-pro")
 	}
-
-	items, _ = a.agentModelPickerItems("worker", true)
-	hiddenItem, ok := findSelectItem(items, "preset/deepseek/deepseek-v4-pro")
-	if !ok || !strings.Contains(hiddenItem.Desc, "(hidden)") {
-		t.Errorf("showHidden must include hidden model with tag: %+v ok=%v", hiddenItem, ok)
+	if _, ok := findSelectItem(items, "toggle_hidden"); ok {
+		t.Error("toggle_hidden must not exist")
 	}
-	toggle, ok = findSelectItem(items, "toggle_hidden")
-	if !ok || toggle.Label != "Hide hidden models" {
-		t.Errorf("toggle showHidden item = %+v ok=%v", toggle, ok)
-	}
-
-	// Через UI пикера: openAgentModelPicker → первый пункт inherit, toggle_hidden работает.
-	a.openAgentModelPicker("deepseek")
-	d := openSelectDialog(t, a)
-	if d.items[0].Value != "inherit" {
-		t.Fatalf("openAgentModelPicker first item = %+v, want inherit", d.items[0])
-	}
-	pickValue(t, a, "toggle_hidden")
-	d = openSelectDialog(t, a)
-	if _, ok := findSelectItem(d.items, "preset/deepseek/deepseek-v4-pro"); !ok {
-		t.Error("toggle_hidden must reopen picker with hidden models visible")
-	}
-
-	// Диалог видимости: hide_all скрывает все модели провайдера, show_all возвращает.
+	// show_all возвращает модель в пикер.
 	a.openProviderModelsVisibility("deepseek", func() {})
-	vis := openSelectDialog(t, a)
-	if vis.Title() != "Models: DeepSeek" {
+	if vis := openSelectDialog(t, a); vis.Title() != "Models: DeepSeek" {
 		t.Fatalf("visibility title = %q", vis.Title())
 	}
-	pickValue(t, a, "hide_all")
-	items, hidden = a.agentModelPickerItems("worker", false)
-	if items[0].Value != "inherit" {
-		t.Errorf("after hide_all first item = %+v, want inherit", items[0])
-	}
-	for _, it := range items {
-		if strings.HasPrefix(it.Value, "preset/deepseek/") {
-			t.Errorf("after hide_all deepseek model still in picker: %q", it.Value)
-		}
-	}
-	if hidden < 2 {
-		t.Errorf("after hide_all hidden count = %d, want >= 2 (all deepseek models)", hidden)
-	}
 	pickValue(t, a, "show_all")
-	items, hidden = a.agentModelPickerItems("worker", false)
-	if hidden != 0 {
-		t.Errorf("after show_all hidden = %d, want 0", hidden)
-	}
+	items = a.agentModelPickerItems("worker")
 	if _, ok := findSelectItem(items, "preset/deepseek/deepseek-v4-pro"); !ok {
-		t.Error("after show_all deepseek-v4-pro must be visible again")
+		t.Error("show_all must return deepseek-v4-pro to picker")
 	}
 
-	// models.json hidden: true тоже скрывает модель из пикера.
+	// hidden: true в models.json тоже скрывает модель из пикера.
 	writeTUImodelsJSON(t, a.rt.SettingsDir, `{"providers": {"deepseek": {
 		"api": "openai", "baseUrl": "https://api.deepseek.com",
 		"models": [{"id": "deepseek-v4-pro"}, {"id": "secret-model", "hidden": true}]
 	}}}`)
-	items, hidden = a.agentModelPickerItems("worker", false)
+	items = a.agentModelPickerItems("worker")
 	if _, ok := findSelectItem(items, "preset/deepseek/secret-model"); ok {
-		t.Error("models.json hidden model must not be in default picker")
+		t.Error("models.json hidden model must not be in picker")
 	}
-	if hidden != 1 {
-		t.Errorf("hidden count with models.json hidden = %d, want 1", hidden)
+	if _, ok := findSelectItem(items, "preset/deepseek/deepseek-v4-pro"); !ok {
+		t.Errorf("visible models.json model missing: %v", itemLabels(items))
 	}
-	items, _ = a.agentModelPickerItems("worker", true)
-	hiddenItem, ok = findSelectItem(items, "preset/deepseek/secret-model")
-	if !ok || !strings.Contains(hiddenItem.Desc, "(hidden)") {
-		t.Errorf("showHidden must include models.json hidden model with tag: %+v ok=%v", hiddenItem, ok)
+
+	// Через UI пикера: openAgentModelPicker — первый пункт inherit, toggle_hidden нет.
+	a.openAgentModelPicker("worker")
+	d := openSelectDialog(t, a)
+	if d.items[0].Value != "inherit" {
+		t.Fatalf("openAgentModelPicker first item = %+v, want inherit", d.items[0])
+	}
+	if _, ok := findSelectItem(d.items, "toggle_hidden"); ok {
+		t.Error("picker dialog has toggle_hidden")
+	}
+	if _, ok := findSelectItem(d.items, "preset/deepseek/secret-model"); ok {
+		t.Error("picker dialog shows models.json hidden model")
 	}
 
 	// Секрет, сохранённый у провайдера, не появляется ни в одном из диалогов/статусов.

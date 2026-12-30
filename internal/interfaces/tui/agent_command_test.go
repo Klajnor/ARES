@@ -264,6 +264,9 @@ func TestAgentSettingsModelEffort(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	t.Setenv("ARES_AGENTS_FILE", "")
 	a, env := newMenuApp(t)
+	if _, err := a.rt.SaveProviderKey("openai", "", "sk-agent-openai-1234"); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(env["ARES_HOME"], "agents.json")
 
 	a.runCommand(Command{Name: "agent"})
@@ -286,6 +289,7 @@ func TestAgentSettingsModelEffort(t *testing.T) {
 		t.Fatalf("actions title = %q", d.Title())
 	}
 	selectItemByValue(t, a, "model")
+	selectItemByValue(t, a, "system")
 	selectItemByValue(t, a, "reset")
 	selectItemByValue(t, a, "back")
 
@@ -365,6 +369,9 @@ func TestAgentSettingsResetAndInherit(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	t.Setenv("ARES_AGENTS_FILE", "")
 	a, env := newMenuApp(t)
+	if _, err := a.rt.SaveProviderKey("openai", "", "sk-agent-openai-5678"); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(env["ARES_HOME"], "agents.json")
 
 	openWorkerActions := func() {

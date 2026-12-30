@@ -481,7 +481,9 @@ Default tool matrix:
   (`RoleConfig.ProviderID`, the key bucket preset id; `ares roles --json` only when set).
 - Prompts: custom `system_prompt` is used as-is + a brief runtime block (root, workspace, knowledge, repo
   provenance, roles, delegation, self-update rules) in `ARES_LANG`; built-in default prompts are EN primary
-  and RU translation; integration prompts are appended in both cases.
+  and RU translation; integration prompts are appended in both cases. In the fullscreen TUI the per-agent
+  custom prompt (`agents.<id>.system`) can be viewed (effective prompt), edited in the external editor and
+  reset from `/agent` → "Agent settings…" → agent → "System prompt…" via `roles.SetAgentSystemPrompt`.
 - `ares roles [--json]` — source, primary (default `orchestrator_smart`), agents/roles, `mode` (and
   `hidden` in JSON), model/provider/base URL/reasoning effort (no keys), tools,
   can_delegate/delegate_to, max_steps; validation errors → clear message and non-zero exit.

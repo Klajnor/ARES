@@ -472,14 +472,16 @@ and tests keep the line-based mode.
   Rename…, Delete, Cancel; the New row → new-session confirmation), `/knowledge` (list and search → note),
   `/project` (toggle picker `[x]`/`[ ]` → reopens after each toggle), `/workspace` (named workspaces toggle
   picker + "Add directory…", "Detach all", "Details", "Close"), `/agent` (agent dialog → session agent
-  switch, or "Agent settings…" → agent list → actions "Model and effort…" / "Reset to default model" /
-  "Back" → model picker → effort picker; see "/agent" below), `/sessions new` with an active session,
+  switch, or "Agent settings…" → agent list → actions "Model and effort…" / "System prompt…" /
+  "Reset to default model" / "Back" → model picker → effort picker (or the System prompt menu); see "/agent"
+  below), `/sessions new` with an active session,
   `/session fork` (pick a user message to copy the branch up to), `/tree` (session tree: pick an entry →
   action menu), `/settings` (list → nested lists and input fields; "Providers" opens the Connect/List/Models
   submenu: Connect = provider picker → masked key → Base URL → model (skipped when a default model is
   already configured) → background probe; List = connected providers → actions menu; Models = connected
   providers → model visibility with per-model actions (make default / hide / show); "Agents" opens the agent
-  settings list → agent actions → model picker → effort picker with Back returning to `/settings`;
+  settings list → agent actions → model picker → effort picker (or the System prompt menu) with Back
+  returning to `/settings`;
   "Default model" opens the global default model picker (connected providers and visible models only);
   "Fallback" opens the fallback chain editor (agent picker with the primary agent first → chain of
   `agents.<id>.fallback` models: add from connected providers/visible models, move up/down, remove,
@@ -668,9 +670,10 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     "Connect" (connect to a provider with the key tested before saving, incl. `custom` and the
     `opencode.json` import), "List" (connected providers only → actions), "Models" (model visibility of
     connected providers only); description `connected N of M` (visible providers with a key in the DB/env);
-  - "Agents" — per-agent model/effort editor (`agents.json`), the same screens as `/agent` → "Agent
-    settings…": list of all configured agents → agent actions "Model and effort…" / "Reset to default
-    model" → model picker → effort picker; Esc/Back at any step returns to the previous screen and
+  - "Agents" — per-agent model/effort and system prompt editor (`agents.json`), the same screens as
+    `/agent` → "Agent settings…": list of all configured agents → agent actions "Model and effort…" /
+    "System prompt…" / "Reset to default model" → model picker → effort picker (System prompt: view/edit/
+    reset); Esc/Back at any step returns to the previous screen and
     finally to `/settings` (never to the `/agent` dialog); description `%d agents · default %s` (from
     `rt.Roles.Order` and `rt.Primary`; empty when roles are not loaded);
   - "Default model" — shows the current global default model (description `provider/model`, e.g.
@@ -947,13 +950,13 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     switches the session agent (status/transcript `Session agent: <name>`); Esc closes the dialog.
   - "Agent settings…" lists all configured agents in `rt.Roles.Order` (including hidden and subagent
     agents; disabled agents are absent; description = mode · model · effort · agent description) → agent
-    actions "Model and effort…", "Reset to default model", "Back". The model picker has "Default (inherit)"
-    first, then the same provider presets/`models.json` list as the `/model` picker (`custom` and empty base
-    URL providers excluded; `ARES_SCOPED_MODELS` filtering applied; connected providers first). Hidden models
-    (`hidden: true` in `models.json` or UI-hidden in `ui_hidden_models`) are not shown by default; when any
-    are hidden the last row is "Show hidden models (N)" — selecting it reopens the picker with hidden models
-    appended with the `(hidden)` tag and a last row "Hide hidden models" (does not change the agent model);
-    hidden rows still go through the model → effort flow when chosen. Choosing a model opens the effort
+    actions "Model and effort…", "System prompt…", "Reset to default model", "Back". The model picker has
+    "Default (inherit)" first, then only models of connected visible providers and only visible models —
+    the same rules as "Default model"/`/model`: `connectedVisibleProviders()`, the `ARES_SCOPED_MODELS`
+    scope, UI-hidden models (`ui_hidden_models`) and `hidden: true` in `models.json` are skipped
+    (`providers.ModelHiddenForPicker`); connected providers come in catalog order and the agent's current
+    effective model (explicit agent model, else the global default) is marked `current`. There is no
+    "Show hidden models" toggle and no `(hidden)` tag. Choosing a model opens the effort
     picker: "Default (not set)", minimal, low, medium, high, xhigh, max (the current level is marked). Esc in
     either picker cancels the whole change without writing. The same screens are reachable from `/settings`
     → "Agents"; there Esc/Back at every step returns to the previous screen and finally to `/settings`
@@ -973,6 +976,20 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     escaping — `&`/`<`/`>` are preserved; map key order and indentation may change). File path: existing `ARES_AGENTS_FILE` → `<settingsDir>/agents.json` →
     `<dataDir>/agents.json`; if none exists, `<settingsDir>/agents.json` is created — note that creating
     `agents.json` switches from legacy `roles.json`-only semantics to `agents.json` precedence rules.
+  - "System prompt…" (agent actions) opens "System prompt: <agent>": "View effective prompt" shows a
+    read-only scrollable info dialog with the effective prompt — custom `agents.<id>.system` + runtime
+    context (`roles.BuildSystemPrompt`) or the built-in default (Enter/Esc closes and returns to the
+    menu); "Edit custom prompt…" opens the external editor (`$VISUAL`/`$EDITOR`, `externalEditorFor`; starts
+    with the current custom prompt, CRLF normalized to LF) and saves `agents.<id>.system`; empty or
+    whitespace-only text resets the override; "Reset to default" (shown only when a custom prompt is set)
+    removes `agents.<id>.system` (an empty agent entry is removed); "Back" returns to the agent actions.
+    The agent actions item description is "default (built-in)" or "custom (agents.json)". Saving uses
+    `roles.SetAgentSystemPrompt` (atomic 2-space write, creates the file when absent, preserves other
+    fields) and the same `PersistSettings(nil, nil)` reload with file rollback and the lost-primary-role
+    guard as the model editor; statuses `tui.agent.systemSaved` / `tui.agent.systemResetDone`;
+    session-level model overrides are not reset (the prompt does not change the session model). Editor
+    errors show `tui.editor.notConfigured` / `tui.editor.failed` (URL secrets masked) and reopen the menu;
+    `agents.json` is not created on an editor error.
   - Line mode: `/agent` (no argument) prints the agent list (current `*` marker, model/effort summary,
     description) plus the usage hint; `/agent list` prints the list only; `/agent <name>` switches the active
     session agent (requires an active session; unknown or not-primary agents print an error). There is no

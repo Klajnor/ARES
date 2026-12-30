@@ -1238,8 +1238,9 @@ dialog lists primary agents with the current `✓ ` marker; selecting switches `
 `TestAgentBusyAndErrors` (while a turn runs `/agent` and Shift+Tab only set the busy status and keep the
 editor/role; unknown agent → not-found error, `worker` → not-primary error; `/agent list` info dialog;
 `/agent build` switches), `TestAgentSettingsModelEffort` (`/agent` → Agent settings… lists all agents in
-`rt.Roles.Order` incl. subagent/hidden; actions Model and effort… / Reset to default model / Back; model
-picker has "Default (inherit)" and preset models; effort picker default/minimal..max with current marker;
+`rt.Roles.Order` incl. subagent/hidden; actions Model and effort… / System prompt… / Reset to default
+model / Back; the model picker has "Default (inherit)" and models of connected visible providers only
+(openai is connected in the test); effort picker default/minimal..max with current marker;
 Esc in the model or effort picker writes nothing; saving writes `agents.json` `model` = `preset/model` and
 `thinking`, updates runtime roles, status and next dialog summary), `TestAgentSettingsResetAndInherit`
 (Reset and Default (inherit) remove `model`/`thinking` and reset the runtime role), `TestAgentSaveRollbackOnReloadFailure` (a
@@ -1249,7 +1250,19 @@ primary role, the file/created file is rolled back, the previous config is reloa
 `tui.agent.reloadLostRole` error is shown and no success status is set),
 `TestAgentBackupReadErrorAborts` (an unreadable `agents.json`, e.g. a directory, aborts before writing and
 leaves it untouched), `TestAgentRussianAndLineMode` (RU dialog title/status; line `/agent`
-list/switch/errors), updated `suggest_test.go`/`instant_commands_test.go`/help/keys tests (13 commands incl.
+list/switch/errors); `internal/interfaces/tui/system_prompt_test.go`: `TestAgentSystemPromptViewEditReset`
+(actions "System prompt…" custom/default desc, System prompt menu view/edit/reset/back, effective prompt
+info dialog = worker default or custom + runtime context, editor initial value, CRLF→LF, whitespace resets,
+explicit Reset removes `agents.<id>.system`, other agent fields preserved), `TestAgentSystemPromptEditorErrors`
+(`errNoExternalEditor` → notConfigured, editor error with URL userinfo/query token masked by
+`MaskURLSecrets`+`Redact`, menu reopened, `agents.json` not created; then successful save),
+`TestAgentSystemPromptSaveRollbackOnReloadFailure` (reload error restores `agents.json` and runtime roles),
+`TestAgentSystemPromptLostRoleRollback` (creation of `agents.json` dropping a legacy custom primary rolls
+back and shows `tui.agent.reloadLostRole`); `TestAgentModelPickerConnectedAndVisible` in
+`providers_menu_test.go` (no connected providers → only inherit; connected deepseek+groq → only their
+models, no unconnected openai, no `toggle_hidden`/`(hidden)`; current effective agent model marked
+`current`; UI-hidden and `models.json` `hidden: true` models skipped, `show_all` restores; provider actions
+leak no secret), updated `suggest_test.go`/`instant_commands_test.go`/help/keys tests (13 commands incl.
 `/agent` and `/evolution`, Immediate=true, `tui.help.keys` lists `Shift+Tab`, Shift+Tab encodings).
 TUI trial UI (`internal/interfaces/tui/trial_ui_test.go`; injected `trialStatusFn`/`trialAcceptFn`/
 `trialReworkFn`/`trialNowFn`/`trialLineInteractiveFn`): `TestTrialStartupDialogAndTestChoice` (trial

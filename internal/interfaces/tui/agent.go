@@ -290,6 +290,7 @@ func (a *fsApp) openAgentActionsBack(agentName string, backToList func()) {
 	reopen := func() { a.openAgentActionsBack(agentName, backToList) }
 	items := []selectItem{
 		{Label: a.tr("tui.agent.modelEffort"), Desc: a.tr("tui.agent.modelEffortDesc"), Value: "model"},
+		{Label: a.tr("tui.agent.systemPrompt"), Desc: a.agentSystemPromptDesc(agentName), Value: "system"},
 		{Label: a.tr("tui.agent.resetModel"), Desc: a.tr("tui.agent.resetModelDesc"), Value: "reset"},
 		a.backItem(),
 	}
@@ -302,70 +303,58 @@ func (a *fsApp) openAgentActionsBack(agentName string, backToList func()) {
 		}
 		switch res.Value {
 		case "model":
-			a.openAgentModelPickerModeBack(agentName, false, reopen)
+			a.openAgentModelPickerBack(agentName, reopen)
+		case "system":
+			a.openAgentSystemPromptMenu(agentName, reopen)
 		case "reset":
 			a.saveAgentModelBack(agentName, "", "", reopen)
 		}
 	})
 }
 
-// agentModelPickerItems строит список моделей для агента: inherit + модели пресетов
-// (подключённые провайдеры первыми; скрытые модели — только при showHidden, с пометкой).
-func (a *fsApp) agentModelPickerItems(agentName string, showHidden bool) ([]selectItem, int) {
-	_ = agentName
-	list := a.providerList()
-	hiddenSet := a.rt.HiddenModelsSet()
+// agentModelPickerItems строит список моделей для агента: «Default (inherit)» + только
+// модели подключённых видимых провайдеров и только видимые модели (те же правила, что
+// Default model//model: connectedVisibleProviders, ARES_SCOPED_MODELS, ui_hidden_models,
+// hidden в models.json). Текущая эффективная модель агента помечается «current».
+func (a *fsApp) agentModelPickerItems(agentName string) []selectItem {
 	items := []selectItem{{
 		Label: a.tr("tui.agent.modelInherit"),
 		Desc:  a.tr("tui.agent.modelInheritDesc"),
 		Value: "inherit",
 	}}
-	hiddenCount := 0
-	statuses := a.rt.ProviderKeyStatuses(list)
-	for _, p := range sortProvidersByConnected(a.visibleProviders(list), statuses) {
-		connected := statuses[p.ID].Connected
-		for _, m := range providers.FilterModels(a.rt.Config.ScopedModels, p.ID, p.Models) {
-			isHidden := providers.ModelHiddenForPicker(p, m, hiddenSet)
-			if isHidden {
-				hiddenCount++
-			}
-			if isHidden && !showHidden {
+	connected, _ := a.connectedVisibleProviders()
+	list := a.providerList()
+	cfg := a.rt.Config
+	hiddenSet := a.rt.HiddenModelsSet()
+	// Текущая эффективная модель агента (явная модель агента, иначе глобальная) — для
+	// пометки «current» в описании, если модель видима и её провайдер подключён.
+	prov, base, curModel := a.agentEffectiveModel(agentName)
+	matchPreset, hasMatch := providers.MatchIn(list, prov, base)
+	for _, p := range connected {
+		for _, m := range providers.FilterModels(cfg.ScopedModels, p.ID, p.Models) {
+			if providers.ModelHiddenForPicker(p, m, hiddenSet) {
 				continue
 			}
-			desc := modelItemDesc(a.lang, p.Name, p, m, false)
-			if connected {
-				desc = "✓ " + desc
-			}
-			if isHidden {
-				desc = desc + " · " + a.tr("tui.agent.hiddenTag")
-			}
+			current := hasMatch && matchPreset.ID == p.ID && m.ID == curModel
 			items = append(items, selectItem{
 				Label: m.ID,
-				Desc:  desc,
+				Desc:  modelItemDesc(a.lang, p.Name, p, m, current),
 				Value: "preset/" + p.ID + "/" + m.ID,
 			})
 		}
 	}
-	if showHidden {
-		items = append(items, selectItem{Label: a.tr("tui.agent.hideHiddenModels"), Value: "toggle_hidden"})
-	} else if hiddenCount > 0 {
-		items = append(items, selectItem{Label: a.tr("tui.agent.hiddenModels", hiddenCount), Value: "toggle_hidden"})
-	}
-	return items, hiddenCount
+	return items
 }
 
-// openAgentModelPicker — список моделей пресетов (как /model) + «Default (inherit)».
+// openAgentModelPicker — список моделей агента («Default (inherit)» + модели подключённых
+// провайдеров и видимых моделей).
 func (a *fsApp) openAgentModelPicker(agentName string) {
-	a.openAgentModelPickerMode(agentName, false)
+	a.openAgentModelPickerBack(agentName, func() { a.openAgentActions(agentName) })
 }
 
-func (a *fsApp) openAgentModelPickerMode(agentName string, showHidden bool) {
-	a.openAgentModelPickerModeBack(agentName, showHidden, func() { a.openAgentActions(agentName) })
-}
-
-// openAgentModelPickerModeBack — пикер модели с произвольным возвратом к действиям агента.
-func (a *fsApp) openAgentModelPickerModeBack(agentName string, showHidden bool, backToActions func()) {
-	items, _ := a.agentModelPickerItems(agentName, showHidden)
+// openAgentModelPickerBack — пикер модели агента с произвольным возвратом к действиям агента.
+func (a *fsApp) openAgentModelPickerBack(agentName string, backToActions func()) {
+	items := a.agentModelPickerItems(agentName)
 	a.openSelect(a.tr("tui.dlg.agent.model.title", agentName), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" {
 			if backToActions != nil {
@@ -373,15 +362,17 @@ func (a *fsApp) openAgentModelPickerModeBack(agentName string, showHidden bool, 
 			}
 			return
 		}
-		if res.Value == "toggle_hidden" {
-			a.openAgentModelPickerModeBack(agentName, !showHidden, backToActions)
-			return
-		}
 		if res.Value == "inherit" {
 			a.saveAgentModelBack(agentName, "", "", backToActions)
 			return
 		}
-		rest := strings.TrimPrefix(res.Value, "preset/")
+		rest, ok := strings.CutPrefix(res.Value, "preset/")
+		if !ok {
+			if backToActions != nil {
+				backToActions()
+			}
+			return
+		}
 		pid, modelID, ok := strings.Cut(rest, "/")
 		if !ok || strings.TrimSpace(pid) == "" || strings.TrimSpace(modelID) == "" {
 			if backToActions != nil {
