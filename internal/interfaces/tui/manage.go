@@ -94,12 +94,13 @@ func (a *fsApp) startAddProject() {
 					paths := splitManagePathsRaw(pathsRaw)
 					a.promptManageInput(a.tr("tui.manage.project.addDescTitle"), a.tr("tui.manage.project.addDescPrompt"), "",
 						func(desc string) {
-							if _, err := a.rt.Storage.AddProject(storage.Project{Name: name, Paths: paths, Description: desc}); err != nil {
+							created, err := a.rt.Storage.AddProject(storage.Project{Name: name, Paths: paths, Description: desc})
+							if err != nil {
 								a.addError(err)
 								a.openProjectsManager()
 								return
 							}
-							a.manageStatusOK(a.tr("tui.manage.projectAdded", name))
+							a.manageStatusOK(a.tr("tui.manage.projectAdded", created.Name))
 							a.openProjectsManager()
 						}, func() { a.openProjectsManager() })
 				}, func() { a.openProjectsManager() })
@@ -147,12 +148,13 @@ func (a *fsApp) openProjectActions(name string) {
 		case "rename":
 			a.promptManageInput(a.tr("tui.manage.project.renameTitle", name), a.tr("tui.manage.renamePrompt"), name,
 				func(v string) {
-					if _, err := a.rt.Storage.RenameProject(name, v); err != nil {
+					renamed, err := a.rt.Storage.RenameProject(name, v)
+					if err != nil {
 						a.addError(err)
 						a.openProjectsManager()
 						return
 					}
-					a.manageStatusOK(a.tr("tui.manage.projectRenamed", name, v))
+					a.manageStatusOK(a.tr("tui.manage.projectRenamed", name, renamed.Name))
 					a.openProjectsManager()
 				}, func() { a.openProjectActions(name) })
 		case "archive":

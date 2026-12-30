@@ -123,7 +123,8 @@ JSONL-потоке), `--tools <list>`,
 `ares rpc --model`/`--provider` применяются к собственной primary-capable роли запуска сессии (не только к
 `rt.Primary`), поэтому при продолжении legacy-сессии `orchestrator`/`build`/`plan` переопределения
 действуют на её роль, а текстовый баннер показывает провайдера/модель роли запуска.
-Проекты: `ares projects add|list|show|remove`.
+Проекты: `ares projects add|list|show|rename|remove` (имена проектов и workspace человекочитаемые, сравнение
+без учёта регистра).
 Сессии и избранное: `ares sessions list [--workspace <dir>] [--project <имя>] [--task <запрос>] [--json]`,
 `ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
 [--project <имя>]... [--workspace-name <имя>]... [--task-source <s> --task-ref <r> [--task-title <t>]
@@ -308,10 +309,15 @@ JSONL сессии (поле `images`) для сессионных прогон�
   в `show`.
 - `ares projects list` / `show` помечают архивные проекты `(в архиве)` (`projects.archivedTag`); `ares
   projects remove <имя>` отказывает для проекта, используемого сессией или задачей
-  (`storage.project.inUse`) — архивируйте его (TUI `/settings` → «Проекты»); архивные проекты нельзя
+  (`storage.project.inUse`) — архивируйте его (TUI `/settings` → «Проекты»); `ares projects rename <старое>
+  <новое>` переименовывает проект и обновляет ссылки сессий/задач; имена проектов человекочитаемые (буквы
+  любого алфавита, цифры, пробелы, `_ . - ( ) + , & '`, первый символ — буква/цифра, 1..100 рун, без `..`)
+  и сравниваются без учёта регистра (`show`/`rename`/`remove` принимают любой регистр; дубликаты
+  отклоняются без учёта регистра). Архивные проекты нельзя
   привязать заново через `run --project` или `sessions attach --project` (`storage.project.archived`, уже
   существующая связь сохраняется). Реестр проектов — `$ARES_DATA_DIR/projects.json`, именованные
-  воркспейсы — `$ARES_DATA_DIR/workspaces.json` (управляются в TUI `/settings` → «Воркспейсы»).
+  воркспейсы — `$ARES_DATA_DIR/workspaces.json` (управляются в TUI `/settings` → «Воркспейсы»; имена
+  воркспейсов по тому же правилу, до 100 рун, поиск/переименование без учёта регистра).
 
 ### Мастер настройки и API-ключи
 `ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K]

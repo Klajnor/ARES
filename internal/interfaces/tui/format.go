@@ -540,12 +540,12 @@ func FormatProjectToggles(projects []storage.Project, linked []string, lang stri
 	}
 	linkedSet := make(map[string]bool, len(linked))
 	for _, name := range linked {
-		linkedSet[name] = true
+		linkedSet[strings.ToLower(name)] = true
 	}
 	lines := []string{i18n.T(lang, "tui.projectsHeader", len(projects))}
 	for _, p := range projects {
 		mark := "[ ]"
-		if linkedSet[p.Name] {
+		if linkedSet[strings.ToLower(p.Name)] {
 			mark = "[x]"
 		}
 		lines = append(lines, fmt.Sprintf("  %s %s — %s", mark, p.Name, projectDescWithArchived(p, lang)))
@@ -564,12 +564,12 @@ func FormatProjectLinks(store *storage.Store, s storage.Session, lang string) st
 	} else {
 		linkedSet := make(map[string]bool, len(linked))
 		for _, name := range linked {
-			linkedSet[name] = true
+			linkedSet[strings.ToLower(name)] = true
 		}
 		lines = append(lines, i18n.T(lang, "tui.projectsHeader", len(projects)))
 		for _, p := range projects {
 			mark := "[ ]"
-			if linkedSet[p.Name] {
+			if linkedSet[strings.ToLower(p.Name)] {
 				mark = "[x]"
 			}
 			lines = append(lines, fmt.Sprintf("  %s %s — %s", mark, p.Name, projectDescWithArchived(p, lang)))
@@ -611,7 +611,7 @@ func sessionProjectChoices(store *storage.Store, s storage.Session) []storage.Pr
 	}
 	byName := make(map[string]storage.Project, len(all))
 	for _, p := range all {
-		byName[p.Name] = p
+		byName[strings.ToLower(p.Name)] = p
 	}
 	out := make([]storage.Project, 0, len(all))
 	for _, p := range all {
@@ -620,7 +620,7 @@ func sessionProjectChoices(store *storage.Store, s storage.Session) []storage.Pr
 		}
 	}
 	for _, name := range sessionLinkedProjects(s) {
-		if p, ok := byName[name]; ok && p.Archived {
+		if p, ok := byName[strings.ToLower(name)]; ok && p.Archived {
 			out = append(out, p)
 		}
 	}
@@ -638,11 +638,11 @@ func sessionWorkspaceChoices(store *storage.Store, s storage.Session) []storage.
 	}
 	byName := make(map[string]storage.Workspace, len(all))
 	for _, ws := range all {
-		byName[ws.Name] = ws
+		byName[strings.ToLower(ws.Name)] = ws
 	}
 	linked := make(map[string]bool, len(s.WorkspaceNames))
 	for _, name := range s.WorkspaceNames {
-		linked[name] = true
+		linked[strings.ToLower(name)] = true
 	}
 	out := make([]storage.Workspace, 0, len(all))
 	for _, ws := range all {
@@ -651,9 +651,9 @@ func sessionWorkspaceChoices(store *storage.Store, s storage.Session) []storage.
 		}
 	}
 	for _, name := range s.WorkspaceNames {
-		if ws, ok := byName[name]; ok && ws.Archived {
+		if ws, ok := byName[strings.ToLower(name)]; ok && ws.Archived {
 			out = append(out, ws)
-		} else if !ok && linked[name] {
+		} else if !ok && linked[strings.ToLower(name)] {
 			out = append(out, storage.Workspace{Name: name, Archived: true})
 		}
 	}
@@ -670,13 +670,13 @@ func linkedWorkspaceEntries(store *storage.Store, names []string) []storage.Work
 	if store != nil {
 		if all, err := store.ListWorkspaces(); err == nil {
 			for _, ws := range all {
-				byName[ws.Name] = ws
+				byName[strings.ToLower(ws.Name)] = ws
 			}
 		}
 	}
 	out := make([]storage.Workspace, 0, len(names))
 	for _, name := range names {
-		if ws, ok := byName[name]; ok {
+		if ws, ok := byName[strings.ToLower(name)]; ok {
 			out = append(out, ws)
 		} else {
 			out = append(out, storage.Workspace{Name: name})

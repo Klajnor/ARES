@@ -5,23 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
 	"ares/internal/fsutil"
 )
-
-// workspaceNameRe — человекочитаемое имя рабочего пространства: буквы любого алфавита
-// (включая заглавные и кириллицу), цифры, пробел, '-', '_', '.'; первый символ — буква
-// или цифра; длина 1..64 символа (Go regexp считает руны).
-var workspaceNameRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,63}$`)
-
-// normalizeWorkspaceName обрезает края и схлопывает внутренние последовательности
-// пробельных символов в один пробел.
-func normalizeWorkspaceName(raw string) string {
-	return strings.Join(strings.Fields(raw), " ")
-}
 
 // Workspace — именованная рабочая директория.
 type Workspace struct {
@@ -33,10 +21,25 @@ type Workspace struct {
 }
 
 func validateWorkspaceName(name string) error {
-	if !workspaceNameRe.MatchString(name) || strings.Contains(name, "..") {
+	if !validateDisplayName(name) {
 		return storageErr("storage.workspace.badName", name)
 	}
 	return nil
+}
+
+// workspaceIndexByName ищет workspace по имени без учёта регистра (имя нормализуется:
+// края обрезаются, внутренние пробелы схлопываются); -1 — не найден.
+func workspaceIndexByName(workspaces []Workspace, name string) int {
+	normalized := normalizeDisplayName(name)
+	if normalized == "" {
+		return -1
+	}
+	for i := range workspaces {
+		if strings.EqualFold(workspaces[i].Name, normalized) {
+			return i
+		}
+	}
+	return -1
 }
 
 func normalizeWorkspacePath(raw string) (string, error) {
@@ -104,11 +107,9 @@ func (s *Store) getWorkspaceLocked(name string) (*Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i := range workspaces {
-		if workspaces[i].Name == name {
-			ws := workspaces[i]
-			return &ws, nil
-		}
+	if idx := workspaceIndexByName(workspaces, name); idx >= 0 {
+		ws := workspaces[idx]
+		return &ws, nil
 	}
 	return nil, nil
 }
@@ -122,7 +123,7 @@ func (s *Store) AddWorkspace(ws Workspace) (Workspace, error) {
 		return Workspace{}, err
 	}
 	defer release()
-	name := normalizeWorkspaceName(ws.Name)
+	name := normalizeDisplayName(ws.Name)
 	if err := validateWorkspaceName(name); err != nil {
 		return Workspace{}, err
 	}
@@ -157,7 +158,7 @@ func (s *Store) RenameWorkspace(oldName, newName string) (Workspace, error) {
 		return Workspace{}, err
 	}
 	defer release()
-	newName = normalizeWorkspaceName(newName)
+	newName = normalizeDisplayName(newName)
 	if err := validateWorkspaceName(newName); err != nil {
 		return Workspace{}, err
 	}
@@ -165,17 +166,12 @@ func (s *Store) RenameWorkspace(oldName, newName string) (Workspace, error) {
 	if err != nil {
 		return Workspace{}, err
 	}
-	idx := -1
-	for i := range workspaces {
-		if workspaces[i].Name == oldName {
-			idx = i
-			break
-		}
-	}
+	idx := workspaceIndexByName(workspaces, oldName)
 	if idx < 0 {
 		return Workspace{}, storageErr("storage.workspace.notFound", oldName)
 	}
-	if oldName == newName {
+	old := workspaces[idx].Name
+	if old == newName {
 		return workspaces[idx], nil
 	}
 	for i, existing := range workspaces {
@@ -195,7 +191,7 @@ func (s *Store) RenameWorkspace(oldName, newName string) (Workspace, error) {
 	}
 	for i := range sessions {
 		session := sessions[i]
-		renamed, changed := replaceProjectName(session.WorkspaceNames, oldName, newName)
+		renamed, changed := replaceProjectName(session.WorkspaceNames, old, newName)
 		if !changed {
 			continue
 		}
@@ -224,13 +220,7 @@ func (s *Store) SetWorkspacePath(name, path string) (Workspace, error) {
 	if err != nil {
 		return Workspace{}, err
 	}
-	idx := -1
-	for i := range workspaces {
-		if workspaces[i].Name == name {
-			idx = i
-			break
-		}
-	}
+	idx := workspaceIndexByName(workspaces, name)
 	if idx < 0 {
 		return Workspace{}, storageErr("storage.workspace.notFound", name)
 	}
@@ -256,13 +246,7 @@ func (s *Store) SetWorkspaceArchived(name string, archived bool) (Workspace, err
 	if err != nil {
 		return Workspace{}, err
 	}
-	idx := -1
-	for i := range workspaces {
-		if workspaces[i].Name == name {
-			idx = i
-			break
-		}
-	}
+	idx := workspaceIndexByName(workspaces, name)
 	if idx < 0 {
 		return Workspace{}, storageErr("storage.workspace.notFound", name)
 	}
@@ -288,28 +272,23 @@ func (s *Store) RemoveWorkspace(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	found := false
-	for _, ws := range workspaces {
-		if ws.Name == name {
-			found = true
-			break
-		}
-	}
-	if !found {
+	idx := workspaceIndexByName(workspaces, name)
+	if idx < 0 {
 		return false, nil
 	}
+	canonical := workspaces[idx].Name
 	sessions, err := s.readAllSessionsLocked()
 	if err != nil {
 		return false, err
 	}
 	for i := range sessions {
-		if containsString(sessions[i].WorkspaceNames, name) {
-			return false, storageErr("storage.workspace.inUse", name)
+		if containsNameFold(sessions[i].WorkspaceNames, canonical) {
+			return false, storageErr("storage.workspace.inUse", canonical)
 		}
 	}
 	kept := make([]Workspace, 0, len(workspaces))
-	for _, ws := range workspaces {
-		if ws.Name == name {
+	for i, ws := range workspaces {
+		if i == idx {
 			continue
 		}
 		kept = append(kept, ws)
@@ -321,25 +300,33 @@ func (s *Store) RemoveWorkspace(name string) (bool, error) {
 }
 
 // validateWorkspaceLinksLocked проверяет, что пространства существуют и не архивные,
-// если только имя уже не привязано к сессии.
-func (s *Store) validateWorkspaceLinksLocked(names, existing []string) error {
+// если только имя уже не привязано к сессии. Возвращает канонические имена из реестра
+// (в порядке входа, без дублей по регистру).
+func (s *Store) validateWorkspaceLinksLocked(names, existing []string) ([]string, error) {
 	workspaces, err := s.loadWorkspacesLocked()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	byName := make(map[string]Workspace, len(workspaces))
-	for _, ws := range workspaces {
-		byName[ws.Name] = ws
-	}
+	canonical := make([]string, 0, len(names))
+	seen := map[string]bool{}
 	for _, name := range names {
-		if _, ok := byName[name]; !ok {
-			return storageErr("storage.workspace.notFound", name)
+		idx := workspaceIndexByName(workspaces, name)
+		if idx < 0 {
+			return nil, storageErr("storage.workspace.notFound", name)
+		}
+		ws := workspaces[idx]
+		key := foldName(ws.Name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		canonical = append(canonical, ws.Name)
+	}
+	for _, name := range canonical {
+		idx := workspaceIndexByName(workspaces, name)
+		if workspaces[idx].Archived && !containsNameFold(existing, workspaces[idx].Name) {
+			return nil, storageErr("storage.workspace.archived", workspaces[idx].Name)
 		}
 	}
-	for _, name := range names {
-		if byName[name].Archived && !containsString(existing, name) {
-			return storageErr("storage.workspace.archived", name)
-		}
-	}
-	return nil
+	return canonical, nil
 }

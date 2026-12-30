@@ -373,3 +373,66 @@ func TestCLISessionsMultiProjectsAndWorkspaceNames(t *testing.T) {
 		t.Errorf("shown = %+v", shown)
 	}
 }
+
+// TestCLISessionsAttachArchivedCaseInsensitive: предпроверки archived в
+// `sessions attach` ищут уже привязанное имя без учёта регистра и с нормализацией
+// пробелов (как storage), поэтому повторный attach архивного проекта/workspace
+// другим регистром проходит и ссылка сохраняется.
+func TestCLISessionsAttachArchivedCaseInsensitive(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(t.TempDir(), "data")
+	projectDir, wsDir := t.TempDir(), t.TempDir()
+	t.Chdir(root)
+	t.Setenv("ARES_DATA_DIR", dataDir)
+	t.Setenv("ARES_LANG", "en")
+	t.Setenv("ARES_ROLES_FILE", "")
+	t.Setenv("ARES_WORKSPACE", "")
+	t.Setenv("AI_API_KEY", "")
+	isolateSettings(t)
+
+	store := storage.New(dataDir)
+	if _, err := store.AddProject(storage.Project{Name: "My Project", Paths: []string{projectDir}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddWorkspace(storage.Workspace{Name: "My Space", Path: wsDir}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.CreateSession("arch", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionProjects(s.ID, []string{"My Project"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionWorkspaceNames(s.ID, []string{"My Space"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetProjectArchived("My Project", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetWorkspaceArchived("My Space", true); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(args ...string) (int, string) {
+		code := 0
+		out := captureStdout(t, func() { code = Run(args) })
+		return code, out
+	}
+	if code, out := run("sessions", "attach", s.ID, "--project", "my project"); code != 0 {
+		t.Fatalf("attach archived project other case exit=%d out=%q", code, out)
+	}
+	if code, out := run("sessions", "attach", s.ID, "--project", "  MY   PROJECT  "); code != 0 {
+		t.Fatalf("attach archived project normalized spaces exit=%d out=%q", code, out)
+	}
+	if code, out := run("sessions", "attach", s.ID, "--workspace-name", "my  space"); code != 0 {
+		t.Fatalf("attach archived workspace other case exit=%d out=%q", code, out)
+	}
+	got, _ := store.GetSession(s.ID)
+	if got == nil || len(got.Projects) != 1 || got.Projects[0] != "My Project" {
+		t.Fatalf("session projects after archived re-attach = %+v", got)
+	}
+	if len(got.WorkspaceNames) != 1 || got.WorkspaceNames[0] != "My Space" {
+		t.Fatalf("session workspace names after archived re-attach = %+v", got)
+	}
+}

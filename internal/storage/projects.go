@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -14,8 +13,6 @@ import (
 	"ares/internal/fsutil"
 	"ares/internal/i18n"
 )
-
-var projectNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // Project — зарегистрированный проект (набор папок с исходниками).
 type Project struct {
@@ -28,7 +25,9 @@ type Project struct {
 	UpdatedAt   string   `json:"updated_at"`
 }
 
-// ValidateProjectName проверяет имя проекта (id-слаг: a-z, 0-9, -, _).
+// ValidateProjectName проверяет нормализованное человекочитаемое имя проекта
+// (правило общее с именованными workspace, см. displayNameRe): 1..100 рун,
+// первый символ — буква или цифра любого алфавита, далее буквы/цифры/пробел и _ . - ( ) + , & '.
 func storageErr(key string, args ...any) error {
 	return errors.New(i18n.T(i18n.Lang(), key, args...))
 }
@@ -39,10 +38,25 @@ func storageErrWrap(key string, cause error, args ...any) error {
 }
 
 func ValidateProjectName(name string) error {
-	if !projectNameRe.MatchString(name) {
+	if !validateDisplayName(name) {
 		return storageErr("storage.project.badName", name)
 	}
 	return nil
+}
+
+// projectIndexByName ищет проект по имени без учёта регистра (имя нормализуется:
+// края обрезаются, внутренние пробелы схлопываются); -1 — не найден.
+func projectIndexByName(projects []Project, name string) int {
+	normalized := normalizeDisplayName(name)
+	if normalized == "" {
+		return -1
+	}
+	for i := range projects {
+		if strings.EqualFold(projects[i].Name, normalized) {
+			return i
+		}
+	}
+	return -1
 }
 
 func normalizeExistingDir(raw, keyPrefix string) (string, error) {
@@ -151,11 +165,9 @@ func (s *Store) getProjectLocked(name string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i := range projects {
-		if projects[i].Name == name {
-			p := projects[i]
-			return &p, nil
-		}
+	if idx := projectIndexByName(projects, name); idx >= 0 {
+		p := projects[idx]
+		return &p, nil
 	}
 	return nil, nil
 }
@@ -168,7 +180,8 @@ func sameProjectPath(a, b string) bool {
 	return a == b
 }
 
-// AddProject добавляет проект: имя-слаг (уникальное), 1+ существующих папок (абсолютные, нормализованные).
+// AddProject добавляет проект: человекочитаемое имя (уникальное без учёта регистра),
+// 1+ существующих папок (абсолютные, нормализованные).
 func (s *Store) AddProject(project Project) (Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -177,7 +190,7 @@ func (s *Store) AddProject(project Project) (Project, error) {
 		return Project{}, err
 	}
 	defer release()
-	name := strings.TrimSpace(project.Name)
+	name := normalizeDisplayName(project.Name)
 	if err := ValidateProjectName(name); err != nil {
 		return Project{}, err
 	}
@@ -205,10 +218,8 @@ func (s *Store) AddProject(project Project) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	for _, existing := range projects {
-		if existing.Name == name {
-			return Project{}, storageErr("storage.project.exists", name)
-		}
+	if projectIndexByName(projects, name) >= 0 {
+		return Project{}, storageErr("storage.project.exists", name)
 	}
 	now := nowStamp()
 	vcs := strings.ToLower(strings.TrimSpace(project.VCS))
@@ -244,23 +255,18 @@ func (s *Store) RemoveProject(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	found := false
-	for _, p := range projects {
-		if p.Name == name {
-			found = true
-			break
-		}
-	}
-	if !found {
+	idx := projectIndexByName(projects, name)
+	if idx < 0 {
 		return false, nil
 	}
+	canonical := projects[idx].Name
 	sessions, err := s.readAllSessionsLocked()
 	if err != nil {
 		return false, err
 	}
 	for i := range sessions {
-		if sessionReferencesProject(&sessions[i], name) {
-			return false, storageErr("storage.project.inUse", name)
+		if sessionReferencesProject(&sessions[i], canonical) {
+			return false, storageErr("storage.project.inUse", canonical)
 		}
 	}
 	tasks, err := s.allTasksLocked()
@@ -268,13 +274,13 @@ func (s *Store) RemoveProject(name string) (bool, error) {
 		return false, err
 	}
 	for i := range tasks {
-		if containsString(tasks[i].Projects, name) {
-			return false, storageErr("storage.project.inUse", name)
+		if containsNameFold(tasks[i].Projects, canonical) {
+			return false, storageErr("storage.project.inUse", canonical)
 		}
 	}
 	kept := make([]Project, 0, len(projects))
-	for _, p := range projects {
-		if p.Name == name {
+	for i, p := range projects {
+		if i == idx {
 			continue
 		}
 		kept = append(kept, p)
@@ -286,7 +292,7 @@ func (s *Store) RemoveProject(name string) (bool, error) {
 }
 
 func sessionReferencesProject(session *Session, name string) bool {
-	return session.Project == name || containsString(session.Projects, name)
+	return strings.EqualFold(session.Project, name) || containsNameFold(session.Projects, name)
 }
 
 // RenameProject переименовывает проект и обновляет ссылки в сессиях и задачах.
@@ -298,7 +304,7 @@ func (s *Store) RenameProject(oldName, newName string) (Project, error) {
 		return Project{}, err
 	}
 	defer release()
-	newName = strings.TrimSpace(newName)
+	newName = normalizeDisplayName(newName)
 	if err := ValidateProjectName(newName); err != nil {
 		return Project{}, err
 	}
@@ -306,23 +312,16 @@ func (s *Store) RenameProject(oldName, newName string) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	idx := -1
-	for i := range projects {
-		if projects[i].Name == oldName {
-			idx = i
-			break
-		}
-	}
+	idx := projectIndexByName(projects, oldName)
 	if idx < 0 {
 		return Project{}, storageErr("storage.project.notFound", oldName)
 	}
-	if oldName == newName {
+	old := projects[idx].Name
+	if old == newName {
 		return projects[idx], nil
 	}
-	for _, p := range projects {
-		if p.Name == newName {
-			return Project{}, storageErr("storage.project.exists", newName)
-		}
+	if other := projectIndexByName(projects, newName); other >= 0 && other != idx {
+		return Project{}, storageErr("storage.project.exists", newName)
 	}
 	projects[idx].Name = newName
 	projects[idx].UpdatedAt = nowStamp()
@@ -337,7 +336,7 @@ func (s *Store) RenameProject(oldName, newName string) (Project, error) {
 	}
 	for i := range sessions {
 		session := sessions[i]
-		renamed, changed := replaceProjectName(session.Projects, oldName, newName)
+		renamed, changed := replaceProjectName(session.Projects, old, newName)
 		if !changed {
 			continue
 		}
@@ -354,7 +353,7 @@ func (s *Store) RenameProject(oldName, newName string) (Project, error) {
 	}
 	for i := range tasks {
 		task := tasks[i]
-		renamed, changed := replaceProjectName(task.Projects, oldName, newName)
+		renamed, changed := replaceProjectName(task.Projects, old, newName)
 		if !changed {
 			continue
 		}
@@ -375,15 +374,16 @@ func replaceProjectName(names []string, oldName, newName string) ([]string, bool
 	changed := false
 	for _, name := range names {
 		next := name
-		if name == oldName {
+		if strings.EqualFold(name, oldName) {
 			next = newName
 			changed = true
 		}
-		if seen[next] {
+		key := foldName(next)
+		if seen[key] {
 			changed = true
 			continue
 		}
-		seen[next] = true
+		seen[key] = true
 		out = append(out, next)
 	}
 	if !changed {
@@ -405,13 +405,7 @@ func (s *Store) SetProjectDescription(name, description string) (Project, error)
 	if err != nil {
 		return Project{}, err
 	}
-	idx := -1
-	for i := range projects {
-		if projects[i].Name == name {
-			idx = i
-			break
-		}
-	}
+	idx := projectIndexByName(projects, name)
 	if idx < 0 {
 		return Project{}, storageErr("storage.project.notFound", name)
 	}
@@ -436,13 +430,7 @@ func (s *Store) SetProjectPaths(name string, paths []string) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	idx := -1
-	for i := range projects {
-		if projects[i].Name == name {
-			idx = i
-			break
-		}
-	}
+	idx := projectIndexByName(projects, name)
 	if idx < 0 {
 		return Project{}, storageErr("storage.project.notFound", name)
 	}
@@ -475,13 +463,7 @@ func (s *Store) SetProjectArchived(name string, archived bool) (Project, error) 
 	if err != nil {
 		return Project{}, err
 	}
-	idx := -1
-	for i := range projects {
-		if projects[i].Name == name {
-			idx = i
-			break
-		}
-	}
+	idx := projectIndexByName(projects, name)
 	if idx < 0 {
 		return Project{}, storageErr("storage.project.notFound", name)
 	}
@@ -516,42 +498,55 @@ func normalizeProjectPaths(paths []string) ([]string, error) {
 
 // validateProjectLinksLocked проверяет, что проекты существуют и активны,
 // если только имя уже не привязано (existing) — тогда архивный проект допустим.
-func (s *Store) validateProjectLinksLocked(names, existing []string) error {
+// Возвращает канонические имена из реестра (в порядке входа, без дублей по регистру).
+func (s *Store) validateProjectLinksLocked(names, existing []string) ([]string, error) {
 	projects, err := s.loadProjectsLocked()
 	if err != nil {
-		return err
-	}
-	byName := make(map[string]Project, len(projects))
-	for _, p := range projects {
-		byName[p.Name] = p
+		return nil, err
 	}
 	missing := []string{}
+	canonical := make([]string, 0, len(names))
+	seen := map[string]bool{}
 	for _, name := range names {
-		if _, ok := byName[name]; !ok {
+		idx := projectIndexByName(projects, name)
+		if idx < 0 {
 			missing = append(missing, name)
+			continue
 		}
+		p := projects[idx]
+		key := foldName(p.Name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		canonical = append(canonical, p.Name)
 	}
 	if len(missing) > 0 {
-		return storageErr("storage.task.unknownProjects", strings.Join(missing, ", "))
+		return nil, storageErr("storage.task.unknownProjects", strings.Join(missing, ", "))
 	}
-	for _, name := range names {
-		if byName[name].Archived && !containsString(existing, name) {
-			return storageErr("storage.project.archived", name)
+	for _, name := range canonical {
+		idx := projectIndexByName(projects, name)
+		if projects[idx].Archived && !containsNameFold(existing, projects[idx].Name) {
+			return nil, storageErr("storage.project.archived", projects[idx].Name)
 		}
 	}
-	return nil
+	return canonical, nil
 }
 
-// normalizeNameList обрезает пробелы и убирает дубли, сохраняя порядок.
+// normalizeNameList обрезает пробелы и убирает дубли (без учёта регистра), сохраняя порядок.
 func normalizeNameList(names []string) []string {
 	out := make([]string, 0, len(names))
 	seen := map[string]bool{}
 	for _, raw := range names {
 		name := strings.TrimSpace(raw)
-		if name == "" || seen[name] {
+		if name == "" {
 			continue
 		}
-		seen[name] = true
+		key := foldName(name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		out = append(out, name)
 	}
 	return out

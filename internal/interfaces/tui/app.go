@@ -2450,12 +2450,12 @@ func (a *fsApp) openProjectTogglePicker(id string) {
 	linked := sessionLinkedProjects(*s)
 	linkedSet := make(map[string]bool, len(linked))
 	for _, name := range linked {
-		linkedSet[name] = true
+		linkedSet[strings.ToLower(name)] = true
 	}
 	items := make([]selectItem, 0, len(choices)+2)
 	for _, p := range choices {
 		mark := "[ ]"
-		if linkedSet[p.Name] {
+		if linkedSet[strings.ToLower(p.Name)] {
 			mark = "[x]"
 		}
 		items = append(items, selectItem{
@@ -2481,7 +2481,7 @@ func (a *fsApp) openProjectTogglePicker(id string) {
 		if !ok {
 			return
 		}
-		if linkedSet[name] {
+		if linkedSet[strings.ToLower(name)] {
 			updated, removed, err := a.rt.Storage.RemoveSessionProject(id, name)
 			if err != nil {
 				a.addError(err)
@@ -2647,9 +2647,10 @@ func (a *fsApp) removeSessionWorkspaceArg(id, arg string) {
 	a.workspaceStatusOK(a.tr("tui.workspace.removed", arg))
 }
 
+// containsName проверяет наличие имени в списке без учёта регистра (имена проектов/workspace).
 func containsName(list []string, name string) bool {
 	for _, item := range list {
-		if item == name {
+		if strings.EqualFold(item, name) {
 			return true
 		}
 	}
@@ -2688,12 +2689,12 @@ func (a *fsApp) openWorkspaceTogglePicker(id string) {
 	choices := sessionWorkspaceChoices(a.rt.Storage, *session)
 	linked := make(map[string]bool, len(session.WorkspaceNames))
 	for _, name := range session.WorkspaceNames {
-		linked[name] = true
+		linked[strings.ToLower(name)] = true
 	}
 	items := make([]selectItem, 0, len(choices)+4)
 	for _, ws := range choices {
 		mark := "[ ]"
-		if linked[ws.Name] {
+		if linked[strings.ToLower(ws.Name)] {
 			mark = "[x]"
 		}
 		desc := cleanSingleLine(ws.Path)
@@ -2745,7 +2746,7 @@ func (a *fsApp) openWorkspaceTogglePicker(id string) {
 			a.showWorkspaceInfo(id)
 		case strings.HasPrefix(res.Value, "toggle:"):
 			name := strings.TrimPrefix(res.Value, "toggle:")
-			if linked[name] {
+			if linked[strings.ToLower(name)] {
 				updated, removed, err := a.rt.Storage.RemoveSessionWorkspaceName(id, name)
 				if err != nil {
 					a.addError(err)
