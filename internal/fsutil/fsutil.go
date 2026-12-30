@@ -43,7 +43,7 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tmp)
 		return cerr
 	}
-	if rerr := os.Rename(tmp, path); rerr != nil {
+	if rerr := renameFileAtomic(tmp, path); rerr != nil {
 		_ = os.Remove(tmp)
 		return rerr
 	}

@@ -30,7 +30,7 @@ func KnowledgeTools() []tools.Tool {
 	return []tools.Tool{
 		{
 			Name:          "knowledge_write",
-			Description:   `Создать или обновить долговременную заметку в общем хранилище знаний (переносится между машинами). Без id id генерируется из title.`,
+			Description:   `Создать или обновить долговременную заметку в общем хранилище знаний (переносится между машинами). Без id id генерируется из title. Размер заметки ограничен 1 MiB (файл больше лимита отклоняется с ошибкой).`,
 			ExecutionMode: "sequential",
 			Parameters:    []byte(`{"type":"object","properties":{"id":{"type":"string","description":"Идентификатор заметки (a-z, 0-9, -, _). Если существует — обновляется."},"title":{"type":"string","description":"Заголовок заметки"},"content":{"type":"string","description":"Текст заметки (markdown)"},"tags":{"type":"array","items":{"type":"string"},"description":"Теги"}},"required":["title","content"]}`),
 			Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {

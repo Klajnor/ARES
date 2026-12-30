@@ -157,7 +157,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   case-insensitive substring over the session title/id/all linked projects/`task_id` and linked task fields
   (see "Web UI").
 
-- **Usage accounting**: every LLM call is recorded in `<session>.usage.jsonl`; `usage_stats` aggregates
+- **Usage accounting**: every LLM call is recorded in `<session>.usage.jsonl`; the file is bounded
+  (≤ 1 MiB: the oldest records are rotated out on write, the newest are kept); `usage_stats` aggregates
   tokens/time/models/providers/effort over the session and all subagents (a snapshot at call time; prompts
   require calling it at the very end for a final report and stating the snapshot time); headless `run`
   prints a summary.
@@ -332,7 +333,10 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
 - **Caps**: at most `300` notes and `4 MiB` of note text scanned per query (`maxRelevantScanNotes`/
   `maxRelevantScanBytes`), and one note file larger than `1 MiB` (`maxRelevantSingleFileBytes`) is skipped
   **before** reading (not loaded into memory); symlinks and non-regular files are skipped the same way
-  (`os.Lstat`). At most `3` notes in the block (`knowledgeContextMaxNotes`; `SearchRelevantCtx` itself is
+  (`os.Lstat`). A note written via `knowledge_write` (`Store.Write`) is limited to 1 MiB
+  (`knowledge.error.noteTooLarge`; an oversized note is rejected with an error, never truncated), and
+  `knowledge_search` (`Store.Search`) applies the same caps and skips symlinks/non-regular/oversized files
+  like the auto-context. At most `3` notes in the block (`knowledgeContextMaxNotes`; `SearchRelevantCtx` itself is
   capped at `10`); a note whose remaining rune budget after its title is shorter than `80` runes
   (`knowledgeContextMinSnippetRunes`) is skipped and the next candidates are still checked (the list is not
   cut off), and the whole block is at most `1500` runes (`knowledgeContextMaxRunes`, with a hard safety cut

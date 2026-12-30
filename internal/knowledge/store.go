@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ares/internal/fsutil"
+	"ares/internal/i18n"
 )
 
 // Note — заметка хранилища знаний.
@@ -145,6 +146,10 @@ func mutexForDir(dir string) *sync.Mutex {
 // knowledgeLockTimeout — сколько Write ждёт освобождения межпроцессного knowledge.lock.
 const knowledgeLockTimeout = 30 * time.Second
 
+// maxNoteBytes — предел размера файла заметки: согласован с maxRelevantSingleFileBytes,
+// чтобы заметка, записанная через Write, всегда попадала в авто-контекст по размеру.
+const maxNoteBytes = 1 << 20
+
 // Store — файловое хранилище заметок. Операции сериализуются общим для каталога
 // процессным мьютексом; Write дополнительно берёт межпроцессный OS-лок каталога
 // (генерация auto-id и read-modify-write Created не должны гоняться между процессами).
@@ -227,10 +232,15 @@ func nowStamp() string {
 
 // Write создаёт или обновляет заметку.
 // Явный id валидируется как есть (без переслагивания); без id — генерируется из title с уникализацией.
+// Размер заметки ограничен maxNoteBytes (1 MiB): слишком большая заметка отклоняется ошибкой
+// knowledge.error.noteTooLarge без записи на диск и без молчаливой обрезки.
 func (s *Store) Write(input WriteInput) (Note, error) {
 	title := oneLine(input.Title)
 	if title == "" {
 		return Note{}, errors.New("knowledge_write: требуется title")
+	}
+	if len(input.Content) > maxNoteBytes {
+		return Note{}, fmt.Errorf("%s", i18n.T(i18n.Lang(), "knowledge.error.noteTooLarge", len(input.Content), maxNoteBytes))
 	}
 	tags := make([]string, 0, len(input.Tags))
 	for _, tag := range input.Tags {
@@ -296,11 +306,15 @@ func (s *Store) Write(input WriteInput) (Note, error) {
 	if note.Created == "" {
 		note.Created = now
 	}
+	data := []byte(serializeNote(note))
+	if len(data) > maxNoteBytes {
+		return Note{}, fmt.Errorf("%s", i18n.T(i18n.Lang(), "knowledge.error.noteTooLarge", len(data), maxNoteBytes))
+	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return Note{}, err
 	}
 	path := filepath.Join(s.Dir, id+".md")
-	if err := fsutil.WriteFileAtomic(path, []byte(serializeNote(note)), 0o644); err != nil {
+	if err := fsutil.WriteFileAtomic(path, data, 0o644); err != nil {
 		return Note{}, err
 	}
 	return note, nil
@@ -346,6 +360,9 @@ type scoredNote struct {
 }
 
 // Search ищет без учёта регистра по заголовку, тегам и тексту. Все слова запроса должны найтись.
+// Применяет те же капы, что SearchRelevant: пропускает до чтения файлы больше maxNoteBytes,
+// symlink и не-обычные файлы (os.Lstat), останавливается после maxRelevantScanNotes заметок
+// или maxRelevantScanBytes суммарного текста.
 func (s *Store) Search(query string, limit int) ([]Note, error) {
 	lock := s.lock()
 	lock.Lock()
@@ -362,11 +379,29 @@ func (s *Store) Search(query string, limit int) ([]Note, error) {
 		return nil, err
 	}
 	scored := make([]scoredNote, 0)
+	scanned := 0
+	scannedBytes := 0
 	for _, id := range ids {
+		if scanned >= maxRelevantScanNotes || scannedBytes >= maxRelevantScanBytes {
+			break
+		}
+		path, perr := s.file(id)
+		if perr != nil {
+			continue
+		}
+		fi, lerr := os.Lstat(path)
+		if lerr != nil {
+			continue
+		}
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() || fi.Size() > maxNoteBytes {
+			continue
+		}
 		note, err := s.readFile(id)
 		if err != nil || note == nil {
 			continue
 		}
+		scanned++
+		scannedBytes += len(note.Content) + len(note.Title)
 		title := strings.ToLower(note.Title)
 		tags := strings.ToLower(strings.Join(note.Tags, " "))
 		content := strings.ToLower(note.Content)

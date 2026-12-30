@@ -16,7 +16,7 @@ import (
 const (
 	maxRelevantScanNotes       = 300
 	maxRelevantScanBytes       = 4 << 20
-	maxRelevantSingleFileBytes = 1 << 20
+	maxRelevantSingleFileBytes = maxNoteBytes
 	bm25K1                     = 1.5
 	bm25B                      = 0.75
 )
