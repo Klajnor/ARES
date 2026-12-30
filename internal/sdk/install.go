@@ -17,6 +17,7 @@ import (
 
 	"ares/internal/gobin"
 	"ares/internal/i18n"
+	"ares/internal/security"
 	"ares/internal/selfupdate"
 )
 
@@ -75,8 +76,11 @@ type downloadRelease struct {
 	Files   []downloadFile `json:"files"`
 }
 
+// sdkErr строит локализованную ошибку; итоговый текст прогоняется через
+// security.MaskURLSecrets (userinfo и query/fragment-секреты в URL из
+// ARES_GO_DL_URL/%v *url.Error, а также зарегистрированные секреты не утекают).
 func sdkErr(key string, args ...any) error {
-	return errors.New(i18n.T(i18n.Lang(), key, args...))
+	return errors.New(security.MaskURLSecrets(i18n.T(i18n.Lang(), key, args...)))
 }
 
 func (o InstallOptions) timeout() time.Duration {

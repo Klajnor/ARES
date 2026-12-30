@@ -139,7 +139,7 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   directory), tools `knowledge_write/read/search/list`.
 
 - **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
-  `task_set_projects`/`task_set_status`, `shell_exec` (output truncated and `Redact`+`MaskURLs` sanitized;
+  `task_set_projects`/`task_set_status`, `shell_exec` (output truncated and `MaskURLSecrets` sanitized;
   a non-zero exit code or timeout is a tool error — `Error: exit code: ...`, `isError: true`, with the same
   code/output text for the model; optional `background: true` starts the command in the background via the
   Runtime's `BgManager`, returns `background process started (id: <hex>)`, ignores `timeout_ms`, is not
@@ -153,7 +153,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   processes, 4 MiB shared ring buffer, ≤128 retained records, no new env variables),
   `web_fetch` (HTTP(S) GET, 20 s, 10 redirects, up to 2 MB, truncated to
   `max_chars`; only public destination addresses — loopback, private, link-local/metadata, CGNAT and
-  multicast are refused, on the original URL, on every redirect and at dial time),
+  multicast are refused, on the original URL, on every redirect and at dial time; ignores
+  `HTTP(S)_PROXY` (dials the vetted address directly)),
   `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`, `ask_user`
   (`{question}` — primary agents only: `orchestrator_smart`, `orchestrator`, `build`, `plan`; sequential;
   asks the interactive user in the fullscreen TUI and returns the trimmed answer as the tool result; in

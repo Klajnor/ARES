@@ -72,6 +72,47 @@ func TestShellExecMasksURLs(t *testing.T) {
 	}
 }
 
+func TestShellExecMasksQuerySecrets(t *testing.T) {
+	root := t.TempDir()
+	tctx := defaultCtx(root)
+	shell := ShellTool()
+
+	// Успешная команда: секрет в query-параметре маскируется (MaskURLSecrets).
+	cmd := shellTestCommand(
+		`Write-Output 'https://api.example.com/v1?api_key=querysecret123&x=1'`,
+		`echo 'https://api.example.com/v1?api_key=querysecret123&x=1'`,
+	)
+	out, err := shell.Execute(context.Background(), map[string]any{"command": cmd}, tctx)
+	if err != nil {
+		t.Fatalf("shell_exec: %v", err)
+	}
+	if strings.Contains(out, "querysecret123") {
+		t.Errorf("query-секрет не замаскирован: %q", out)
+	}
+	if !strings.Contains(out, "api_key=***") || !strings.Contains(out, "x=1") {
+		t.Errorf("ожидались api_key=*** и x=1: %q", out)
+	}
+
+	// Падающая команда: секрет в тексте ошибки (exit 3 + URL с ?token=...) тоже маскируется.
+	cmd = shellTestCommand(
+		`Write-Output 'https://api.example.com/v1?token=exitsecret456'; exit 3`,
+		`echo 'https://api.example.com/v1?token=exitsecret456'; exit 3`,
+	)
+	out, err = shell.Execute(context.Background(), map[string]any{"command": cmd}, tctx)
+	if err == nil {
+		t.Fatal("ненулевой exit code должен возвращать ошибку инструмента")
+	}
+	if strings.Contains(err.Error(), "exitsecret456") {
+		t.Errorf("query-секрет в ошибке не замаскирован: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "token=***") {
+		t.Errorf("ожидался token=*** в ошибке: %q", err.Error())
+	}
+	if out != "" {
+		t.Errorf("при ошибке текст должен быть в err, а не в результате: %q", out)
+	}
+}
+
 func TestShellExecCwdGuard(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

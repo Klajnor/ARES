@@ -427,10 +427,10 @@ things are excluded from every eval run so that nothing can escape the isolated 
   the scenario), `shell_exec` (runs arbitrary shell commands that file path guards cannot contain),
   `shell_process` (reads/stops processes started by the background shell, which is disabled in eval runs;
   `ToolContext.BgShells` is not set there anyway) and
-  `web_fetch` (makes arbitrary HTTP(S) GET requests chosen by the model, which would make the model
-  comparison depend on external sites and let the model reach local HTTP services of the machine; network
-  in `ares eval` is used only by the LLM client to call the evaluated model's API, and the `go test`
-  verifier runs offline). Additionally every tool whose name starts with `mcp_` is filtered out (defense
+  `web_fetch` (makes arbitrary HTTP(S) GET requests chosen by the model, so eval runs stay offline and
+  deterministic — no dependency on external sites — even though web_fetch's own SSRF guard already rejects
+  non-public addresses; network in `ares eval` is used only by the LLM client to call the evaluated
+  model's API, and the `go test` verifier runs offline). Additionally every tool whose name starts with `mcp_` is filtered out (defense
   in depth, see MCP below). Code verification is done by the harness itself (a `go test` process after
   the model's turn), not by the model's shell, so excluding `shell_exec` does not weaken scoring; a call
   to an excluded tool gets the normal paired "unknown tool" `Error:` tool result and the turn continues.

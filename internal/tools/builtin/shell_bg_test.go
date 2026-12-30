@@ -323,4 +323,19 @@ func TestShellProcessMasksSecretAndCapsOutput(t *testing.T) {
 	if !strings.Contains(out, "***") {
 		t.Errorf("нет маскировки секрета: %q", out)
 	}
+
+	// Секрет в query-параметре URL (не env-секрет) маскируется MaskURLSecrets.
+	idQuery := startBgProcess(t, tctx, bgCmd(
+		"Write-Output 'https://api.example.com/v1?token=bgquerysecret555'",
+		`echo 'https://api.example.com/v1?token=bgquerysecret555'`,
+	))
+	qout := waitBgOutput(t, tctx, idQuery, 30*time.Second, func(s string) bool {
+		return strings.Contains(s, "status: exited")
+	})
+	if strings.Contains(qout, "bgquerysecret555") {
+		t.Errorf("query-секрет фонового процесса не замаскирован: %q", qout)
+	}
+	if !strings.Contains(qout, "token=***") {
+		t.Errorf("ожидался token=*** в выводе фонового процесса: %q", qout)
+	}
 }

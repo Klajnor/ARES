@@ -1069,7 +1069,11 @@ exist; missing directory errors), `TestInstall` (download + verify + injected re
 network and creates a cache when absent; stale cache rechecks; custom TTL; cache for a different repo
 ignored; corrupt cache treated as absent; fresh cache with a non-newer tag returns nil; cached newer tag
 without asset URLs (missing platform asset) returns nil without network; network error
-propagates; dev current makes no request). CLI (`internal/cli/update_test.go`): `TestUpdateCheckNewer`
+propagates; dev current makes no request), `TestFetchLimitedRedirectValidation` (insecure redirect rejected
+with masked query secret, loopback redirect ok, too many redirects, caller CheckRedirect respected),
+`TestUpdateHTTPClient` (copy with default Timeout, caller Timeout kept, nil → DefaultClient copy without
+mutating it), `TestLatestReleaseRedirectValidation` (redirect to non-loopback http rejected, query secret
+masked). CLI (`internal/cli/update_test.go`): `TestUpdateCheckNewer`
 (`ares update --check`: available line, no checksum/asset downloads, exit 0), `TestUpdateCheckUpToDate`
 (up-to-date line, exit 0), `TestUpdateYesInstallsVerified` (`--yes` downloads checksums + asset and calls the
 injected `updateInstall`, done line, exit 0), `TestUpdateNonTerminalNeedsYes` (non-terminal stdin without

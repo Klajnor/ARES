@@ -116,7 +116,7 @@ func ShellTool() tools.Tool {
 					output = "(нет вывода)"
 				}
 				s := fmt.Sprintf("exit code: 0\n%s", output)
-				return fsutil.Truncate(security.Redact(security.MaskURLs(s)), maxShellOutput), nil
+				return fsutil.Truncate(security.MaskURLSecrets(s), maxShellOutput), nil
 			}
 			codeText := "нет (таймаут или ошибка запуска)"
 			var exitErr *selfupdate.ExitError
@@ -136,7 +136,7 @@ func ShellTool() tools.Tool {
 				prefix = fmt.Sprintf("выполнение прервано (отменено)\nexit code: %s\n", codeText)
 			}
 			s := prefix + output
-			s = fsutil.Truncate(security.Redact(security.MaskURLs(s)), maxShellOutput)
+			s = fsutil.Truncate(security.MaskURLSecrets(s), maxShellOutput)
 			return "", errors.New(s)
 		},
 	}
