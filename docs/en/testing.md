@@ -939,7 +939,7 @@ configured `ARES_MODEL` the wizard skips the model step, probes with the provide
 only the key; `TestConnectFreshSetupSetsModel` — empty `ARES_MODEL`/`ARES_BASE_URL` (`newMenuAppFresh`):
 model picker → key + `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` + `model_change`;
 `TestConnectKeepsDefaultModelWithCustomProvider` — custom endpoint keeps the current global model;
-`TestSettingsDefaultModelItemAndPicker` — 14-item `/settings` with "Default model" right after "Agents",
+`TestSettingsDefaultModelItemAndPicker` — 15-item `/settings` with "Default model" right after "Agents",
 picker lists only connected providers and visible models, pick sets `ARES_PROVIDER`/`ARES_BASE_URL`/
 `ARES_MODEL` and `model_change`, then opens the reasoning effort picker (default `none` = current);
 `TestDefaultModelPickerCurrentModelShownEvenIfHidden`;
@@ -982,6 +982,21 @@ context files (`context_test.go`: single/multiple workspaces order and headers, 
 skipped, per-file truncation and total cap, total cap counts headers and markers, a small later file still
 fits after an unfit large one, integration prompts preserved), static `tui.help` lists every registry
 command (`TestStaticHelpListsAllCommands`).
+Knowledge vault git sync: `internal/knowledge/sync_test.go` (`TestSyncTwoVaults` — two vaults via a bare repo:
+write/sync/read both ways; `TestStatusOfflineAndMasking` — offline status, masked remote, changes/ahead/behind;
+`TestConflictPreservesLocalCommitAndCleanTree` — Sync and Pull conflicts keep local commit, clean tree, remote
+untouched; `TestPullAutostashKeepsLocalChanges`, `TestPullStashConflictKeepsStash`; `TestSyncCreatesRepoAndGitignore`
+— repo init, `.gitignore` created and never overwritten, `locks/` not committed; `TestErrorsBeforeMutation` —
+missing remote/notRepo/invalid branch before any disk change; `TestSecretsNotLeaked` — token redaction,
+masking, auth URL only for HTTPS github.com; `TestPushNeverForcesAndPreservesLocalCommit`;
+`TestCanceledContext`; `TestCommitMessageAndIdentityFallback`; `TestSanitizeGitErrorText`; git tests skip when
+git is not in PATH); `internal/cli/knowledge_test.go` (`TestKnowledgeCLIStatusWithoutRemote`,
+`TestKnowledgeCLISyncWithoutRemoteFails`, `TestKnowledgeCLISyncWithLocalBareRemote`,
+`TestKnowledgeCLIMasksTokenAndUserinfo`, `TestKnowledgeCLIUsageAndUnknown`); `internal/tools/builtin/knowledge_sync_test.go`
+(`TestKnowledgeSyncActionValidation`, `TestKnowledgeSyncReadOnlyRoles`,
+`TestKnowledgeSyncWorkerSyncsToLocalBareRemote`); `internal/interfaces/tui/knowledge_sync_test.go`
+(`TestKnowledgeSyncSubmenuAndStatus`, `TestKnowledgeSyncInTUI`, `TestKnowledgeSyncCancelAddsNoError`),
+`TestSettingsMenuSimplifiedHasProvidersAndAgents` (15-item `/settings`).
 MCP client (`internal/mcp/mcp_test.go`, helper-process stdio server `TestMCPHelperProcess` with `normal`,
 `exit` and `stderr-exit` modes); `TestLoadConfig` (empty settings dir → disabled; missing file → disabled;
 `{}` and `{"servers":{}}` → disabled; invalid JSON, bad names with space/dot/too long/empty, empty command →

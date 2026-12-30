@@ -151,6 +151,10 @@ type fsApp struct {
 	// канал с буфером 1; поля трогает только главная горутина.
 	providerModelsRefreshCh     chan providerModelsRefreshOutcome
 	providerModelsRefreshCancel context.CancelFunc
+	// Фоновая синхронизация хранилища знаний (/settings → Knowledge sync):
+	// канал с буфером 1; поля трогает только главная горутина.
+	knowledgeSyncCh     chan knowledgeSyncOutcome
+	knowledgeSyncCancel context.CancelFunc
 
 	current   *storage.Session
 	autoTitle bool // сессия создана автоматически и ещё не названа (первое сообщение задаст имя)
@@ -358,13 +362,14 @@ func runFullscreen(opts Options, rt *app.Runtime, lang string, env map[string]st
 			// другого процесса (опрос не чаще activityPollInterval) или завершиться
 			// фоновая проба провайдера (providerProbeCh != nil): перерисовываем
 			// только при реальном изменении/активной пробе.
-			if !a.pollSize() && !activityChanged && !a.trialBusy && a.providerProbeCh == nil && a.providerModelsRefreshCh == nil {
+			if !a.pollSize() && !activityChanged && !a.trialBusy && a.providerProbeCh == nil && a.providerModelsRefreshCh == nil && a.knowledgeSyncCh == nil {
 				continue
 			}
 		}
 		a.pollTrialAccept()
 		a.pollProviderProbe()
 		a.pollProviderModelsRefresh()
+		a.pollKnowledgeSync()
 		a.drain()
 		if a.quit {
 			break

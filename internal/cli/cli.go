@@ -140,6 +140,8 @@ func Run(args []string) int {
 		return runSessions(args[1:], rootDir, settingsDir)
 	case "favorites":
 		return runFavorites(args[1:], rootDir, settingsDir)
+	case "knowledge":
+		return runKnowledge(args[1:], rootDir, settingsDir)
 	case "trial":
 		return runTrial(args[1:])
 	case "update":

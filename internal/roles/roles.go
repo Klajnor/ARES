@@ -87,6 +87,7 @@ var BuiltinToolNames = map[string]bool{
 	"knowledge_read":    true,
 	"knowledge_search":  true,
 	"knowledge_list":    true,
+	"knowledge_sync":    true,
 	"integrations_list": true,
 	"skill_read":        true,
 	"ask_user":          true,
@@ -273,7 +274,7 @@ func (c *Config) ToolsForRole(role string, all []tools.Tool) []tools.Tool {
 // ---------- встроенные дефолты ----------
 
 var readTools = []string{"self_list", "self_read", "self_log", "self_diff", "self_checks", "self_branch", "self_config", "workspace_list", "workspace_read", "grep", "glob", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "go_sdk", "evolution_setup", "shell_exec", "integrations_list", "skill_read", "shell_process"}
-var knowReadTools = []string{"knowledge_read", "knowledge_search", "knowledge_list"}
+var knowReadTools = []string{"knowledge_read", "knowledge_search", "knowledge_list", "knowledge_sync"}
 var pushTools = []string{"self_push", "self_merge"}
 var trialTools = []string{"self_trial"}
 

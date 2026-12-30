@@ -32,6 +32,7 @@ var menuEnvKeys = []string{
 	"ARES_STATUS_CONTEXT",
 	"ARES_DATA_DIR", "ARES_HOME", "ARES_WORKSPACE", "ARES_MAX_STEPS", "ARES_MAX_TOKENS",
 	"ARES_SCOPED_MODELS",
+	"ARES_KNOWLEDGE_DIR", "ARES_KNOWLEDGE_SYNC_REMOTE", "ARES_KNOWLEDGE_SYNC_BRANCH", "ARES_KNOWLEDGE_SYNC_TOKEN",
 }
 
 // newMenuApp создаёт тестовое приложение с изолированным окружением процесса.

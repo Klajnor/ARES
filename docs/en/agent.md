@@ -31,19 +31,21 @@ Default tool matrix:
 - `orchestrator_smart`, `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge,
   self_config (get/validate/apply), workspace_list/read, grep, glob, `edit` (targeted edits),
   usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, task_set_status,
-  go_sdk (status+install), evolution_setup (status+install), skill_read, knowledge_read/search/list/write,
+  go_sdk (status+install), evolution_setup (status+install), skill_read, knowledge_read/search/list/write/sync,
   integrations_list, shell_exec (tests/scripts/checks and read commands), shell_process, `ask_user`, `delegate`.
   No self_write/self_commit/self_reset, no workspace_write; self_branch only current/list. Orchestrators are
   not read-only roles (`isReadOnlyRole` covers only `plan`/`reviewer`/`explore`), so `edit` works for them;
   the main work is still delegated to the worker.
 - `build`, `worker`, `worker-very-smart`: all read tools above (incl. `grep`/`glob`, `go_sdk` and `evolution_setup` with install,
   `skill_read`, `self_config` with all actions) + self_write/commit/reset, `edit`, workspace_write, task_set_projects, task_set_status,
-  knowledge_write, self_push/self_merge, self_branch (all actions). No delegate by default (`build` has none).
+  knowledge_write/sync, self_push/self_merge, self_branch (all actions). No delegate by default (`build` has none).
   `build` additionally has `ask_user`; `worker` and `worker-very-smart` do not.
 - `plan`, `reviewer`: read tools (`readTools` + `knowReadTools`: self_list/read/log/diff/checks/branch,
   self_config (get/validate only — `apply` is denied), workspace_list/read, `grep`, `glob`, usage_stats, web_fetch,
   projects_list, project_get, task_current, go_sdk,
-  evolution_setup, shell_exec, shell_process, integrations_list, skill_read, knowledge_read/search/list). No write tools,
+  evolution_setup, shell_exec, shell_process, integrations_list, skill_read, knowledge_read/search/list/sync —
+  `knowledge_sync` action `status` is allowed for read-only roles, `pull`/`push`/`sync` are denied with
+  `knowledge_sync: role %q is read-only; <action> is not allowed`). No write tools,
   `edit`, task_set_projects, task_set_status, self_push/self_merge, delegate. `plan` and `reviewer` are read-only
   roles enforced in code (`internal/tools/builtin/readonly.go` `isReadOnlyRole`): the `install` action of
   `go_sdk`/`evolution_setup` is denied (`go_sdk.error.readOnly`/`evolution_setup.error.readOnly`),
@@ -193,7 +195,8 @@ Default tool matrix:
   `grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`, `self_diff`,
   `knowledge_read`, `knowledge_search`, `knowledge_list`, `usage_stats`, `web_fetch`, `projects_list`,
   `project_get`, `task_current`, `skill_read`, `integrations_list` (18 names; no `shell_exec`, `self_branch`,
-  `self_config`, `self_checks`, `go_sdk`, `evolution_setup`, `mcp_*`, write/commit/push or unknown tools).
+  `self_config`, `self_checks`, `go_sdk`, `evolution_setup`, `knowledge_sync` (sequential), `mcp_*`,
+  write/commit/push or unknown tools).
   Built-in `reviewer` has `shell_exec` in its effective tools and is therefore intentionally NOT
   parallel-safe; `explore` and custom read-only subagents without `shell_exec`/`mcp_*` are. A mixed batch
   (`explore` + `worker`/`reviewer`/`self_write` etc.) and any batch with a non-approved sequential call
@@ -232,7 +235,7 @@ Default tool matrix:
   `self_branch` create/switch role restriction (`orchestrator_smart`, `orchestrator`, `plan`, `reviewer`
   and `explore` can only use `current`/`list`), `self_commit` refuses direct commits on `main`/`master`,
   `self_merge` runs checks on the merged tree before the merge commit (aborts on conflict/red checks),
-  `knowledge_write` is sequential, per-role max_steps.
+  `knowledge_write` and `knowledge_sync` are sequential, per-role max_steps.
 - Events with `role`: `assistant_delta` (streaming text chunks before the final answer), `assistant_text`,
   `tool_start`, `tool_result`, `subagent_start`/`subagent_end`, `retry` (`attempt`, redacted `message`),
   `done`, `error`; `OnEvent` callback. Headless `run --mode text` prints `[role]` lines for final answers

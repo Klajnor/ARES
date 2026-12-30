@@ -703,9 +703,9 @@ Models inside each provider/group are shown sorted alphabetically (case-insensit
 order, the `current` row, `Default (inherit)`, `custom…` and service rows keep their places (the provider
 probe picker keeps the default model first, the rest sorted).
 - **`/settings`** (fullscreen mode): settings menu; Esc closes the menu, every item returns to the menu.
-  Exactly 14 items in this order: "Providers", "Agents", "Default model", "Fallback", "Language", "Projects", "Workspaces", "LLM
+  Exactly 15 items in this order: "Providers", "Agents", "Default model", "Fallback", "Language", "Projects", "Workspaces", "LLM
   timeout", "Context window", "Compaction reserve", "Compaction keep tokens", "Queue mode", "Context
-  line", "Permissions". The old items "Provider connection", "Model", "Thinking", "Base URL", "API keys"
+  line", "Permissions", "Knowledge sync". The old items "Provider connection", "Model", "Thinking", "Base URL", "API keys"
   and "Log out" were removed: the current session's model/effort are changed with the `/model` and
   `/thinking` slash commands (still 14 built-in commands), the global default model via `/settings` →
   "Default model", the agent model/effort via `/settings` →
@@ -773,7 +773,18 @@ probe picker keeps the default model first, the rest sorted).
     (`Allow` / `Ask` / `Deny` / `Clear basic rule`; specific rules with `match`/`role` are kept) and "Back".
     Every change is validated, written to `ares.db` and applied live (the next tool preflight, even in a
     running turn, sees it); errors show a localized message and reopen the menu. No new slash command is added
-    — the built-in command count stays 14.
+    — the built-in command count stays 14;
+  - "Knowledge sync" — git synchronization of the knowledge vault (see [config.md](config.md) "Knowledge
+    vault sync (git)"): description is a short offline summary of the vault state (`not initialized`,
+    `remote not configured`, or `<branch> · <masked remote>` plus `↑ahead ↓behind` when the remote-tracking
+    ref exists; `status unavailable` on error); the submenu has "Status", "Pull", "Push", "Sync" and "Back".
+    "Status" computes the offline state and shows it in an info dialog (repository/branch/masked remote/token
+    presence, uncommitted changes, ahead/behind from the last fetch). "Pull"/"Push"/"Sync" run in the
+    background while a modal dialog with a single "Cancel" item is open (Esc/Cancel cancels the context and
+    returns to the menu without adding an error; the git process is killed on cancel); on completion the
+    status line shows `Knowledge sync finished` and an info dialog shows the result; on error an error block
+    is added to the transcript with the localized, masked message and the menu reopens. Late results of a
+    cancelled operation are ignored.
 - **Tool permission dialog** (fullscreen mode; policy `ask` rules, see [config.md](config.md) "Tool
   permissions (`permissions_policy`)"): when the policy evaluates a tool call to `ask` during a turn with an
   interactive callback, a modal select dialog opens (one at a time; requests from parallel/background sessions
