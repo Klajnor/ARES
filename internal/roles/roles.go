@@ -117,9 +117,10 @@ type RoleConfig struct {
 	Tools           []string
 	ToolsWildcard   bool
 	// ToolsStrict — поле tools задано явно в agents.json (без "*"): точный allowlist,
-	// не пополняется автоматически MCP/интеграционными тулами (поддерживаются точные
-	// имена mcp_* и префиксные шаблоны mcp_<prefix>*; префикс до "*" сравнивается
-	// буквально — для конкретного сервера указывайте разделитель "_": mcp_github_*).
+	// не пополняется автоматически MCP/плагинными/интеграционными тулами (поддерживаются
+	// точные имена mcp_*/plugin_* и префиксные шаблоны mcp_<prefix>*/plugin_<prefix>*;
+	// префикс до "*" сравнивается буквально — для конкретного сервера указывайте
+	// разделитель "_": mcp_github_*).
 	ToolsStrict bool
 	// ToolsRestricted — in-memory признак CLI --tools (не из файла): ToolsForRole возвращает
 	// только перечисленные в Tools инструменты в их порядке, без автодобавления не-встроенных.
@@ -208,10 +209,14 @@ func ToolNames(all []tools.Tool) []string {
 	return names
 }
 
-// matchesStrictMCPTool сообщает, что mcp-тул покрыт префиксным шаблоном mcp_<prefix>* из Tools роли.
-func matchesStrictMCPTool(patterns []string, toolName string) bool {
+// matchesStrictExternalTool сообщает, что внешний (mcp_* или plugin_*) тул покрыт
+// префиксным шаблоном <prefix>* из Tools роли.
+func matchesStrictExternalTool(patterns []string, toolName string) bool {
 	for _, pattern := range patterns {
-		if !strings.HasPrefix(pattern, "mcp_") || !strings.HasSuffix(pattern, "*") {
+		if !strings.HasSuffix(pattern, "*") {
+			continue
+		}
+		if !strings.HasPrefix(pattern, "mcp_") && !strings.HasPrefix(pattern, "plugin_") {
 			continue
 		}
 		if strings.HasPrefix(toolName, strings.TrimSuffix(pattern, "*")) {
@@ -222,20 +227,26 @@ func matchesStrictMCPTool(patterns []string, toolName string) bool {
 }
 
 // ToolsForRole возвращает тулы, доступные роли: встроенные по списку роли (или все при "*"),
-// а также (если tools задан не строго) все MCP/интеграционные тулы кроме delegate.
+// а также (если tools задан не строго) все MCP/плагинные/интеграционные тулы кроме delegate.
 // При ToolsStrict (явный tools в agents.json) не-builtin тулы попадают только по точному
-// имени или префиксному шаблону mcp_<prefix>*. delegate добавляется отдельно по can_delegate.
+// имени или префиксному шаблону mcp_<prefix>*/plugin_<prefix>*. delegate добавляется отдельно
+// по can_delegate. Роль explore НИКОГДА не получает plugin_*-тулы.
 func (c *Config) ToolsForRole(role string, all []tools.Tool) []tools.Tool {
 	rc := c.Role(role)
 	if rc == nil {
 		return nil
 	}
+	isExplore := role == "explore"
 	if rc.ToolsRestricted {
 		byName := make(map[string]tools.Tool, len(all))
 		for _, tool := range all {
-			if tool.Name != DelegateToolName {
-				byName[tool.Name] = tool
+			if tool.Name == DelegateToolName {
+				continue
 			}
+			if isExplore && strings.HasPrefix(tool.Name, "plugin_") {
+				continue
+			}
+			byName[tool.Name] = tool
 		}
 		out := make([]tools.Tool, 0, len(rc.Tools))
 		for _, name := range rc.Tools {
@@ -254,12 +265,15 @@ func (c *Config) ToolsForRole(role string, all []tools.Tool) []tools.Tool {
 		if tool.Name == DelegateToolName {
 			continue
 		}
+		if isExplore && strings.HasPrefix(tool.Name, "plugin_") {
+			continue
+		}
 		if rc.ToolsWildcard || allowed[tool.Name] {
 			out = append(out, tool)
 			continue
 		}
 		if rc.ToolsStrict {
-			if strings.HasPrefix(tool.Name, "mcp_") && matchesStrictMCPTool(rc.Tools, tool.Name) {
+			if (strings.HasPrefix(tool.Name, "mcp_") || strings.HasPrefix(tool.Name, "plugin_")) && matchesStrictExternalTool(rc.Tools, tool.Name) {
 				out = append(out, tool)
 			}
 			continue
@@ -1342,9 +1356,10 @@ func buildConfig(cfg *config.Config, env map[string]string, raw *fileConfig, raw
 				continue
 			}
 			for _, toolName := range rc.Tools {
-				// MCP-серверы опциональны (mcp.json может отсутствовать/быть недоступен):
-				// отсутствующий mcp_*-тул просто не попадёт в ToolsForRole.
-				if strings.HasPrefix(toolName, "mcp_") {
+				// MCP-серверы и плагины опциональны (mcp.json/плагин может отсутствовать
+				// или быть недоступен): отсутствующий mcp_*/plugin_*-тул просто не попадёт
+				// в ToolsForRole.
+				if strings.HasPrefix(toolName, "mcp_") || strings.HasPrefix(toolName, "plugin_") {
 					continue
 				}
 				if !available[toolName] {

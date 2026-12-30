@@ -572,13 +572,13 @@ func TestEvalToolContextSettingsDirIsolatedInRun(t *testing.T) {
 }
 
 // TestEvalFilteredToolsStripsGlobalShellWebAndMCP: фильтр убирает ровно 8 глобальных/shell/
-// web/синхронизация-тулов и все mcp_* (исходный слайс не мутируется); ToolsForRole не отдаёт
-// mcp_* ни одной роли (wildcard, strict-MCP, обычная роль) на отфильтрованном списке, а на
-// исходном — отдаёт (контроль не-вакуумности).
+// web/синхронизация-тулов и все mcp_*/plugin_* (исходный слайс не мутируется); ToolsForRole
+// не отдаёт mcp_* ни одной роли (wildcard, strict-MCP, обычная роль) на отфильтрованном
+// списке, а на исходном — отдаёт (контроль не-вакуумности).
 func TestEvalFilteredToolsStripsGlobalShellWebAndMCP(t *testing.T) {
 	names := []string{
 		"self_config", "go_sdk", "evolution_setup", "self_trial", "shell_exec", "web_fetch", "shell_process", "knowledge_sync",
-		"mcp_evil_write", "mcp_github_search",
+		"mcp_evil_write", "mcp_github_search", "plugin_evil_write",
 		"edit", "self_write", "self_read", "grep", "glob", "workspace_read", "skill_read", "knowledge_search",
 	}
 	mk := func(n string) tools.Tool {
@@ -597,7 +597,7 @@ func TestEvalFilteredToolsStripsGlobalShellWebAndMCP(t *testing.T) {
 	gotNames := make([]string, 0, len(got))
 	for _, tl := range got {
 		gotNames = append(gotNames, tl.Name)
-		if evalExcludedToolNames[tl.Name] || strings.HasPrefix(tl.Name, "mcp_") {
+		if evalExcludedToolNames[tl.Name] || strings.HasPrefix(tl.Name, "mcp_") || strings.HasPrefix(tl.Name, "plugin_") {
 			t.Errorf("excluded tool survived filter: %q", tl.Name)
 		}
 	}
@@ -630,10 +630,19 @@ func TestEvalFilteredToolsStripsGlobalShellWebAndMCP(t *testing.T) {
 	if !controlMCP {
 		t.Fatal("control: unfiltered tools must expose mcp_* to a wildcard role")
 	}
+	controlPlugin := false
+	for _, tl := range rc.ToolsForRole("wild", all) {
+		if strings.HasPrefix(tl.Name, "plugin_") {
+			controlPlugin = true
+		}
+	}
+	if !controlPlugin {
+		t.Fatal("control: unfiltered tools must expose plugin_* to a wildcard role")
+	}
 	for _, role := range []string{"wild", "strictmcp", "plain"} {
 		for _, tl := range rc.ToolsForRole(role, got) {
-			if strings.HasPrefix(tl.Name, "mcp_") {
-				t.Errorf("role %q got MCP tool %q from filtered tools", role, tl.Name)
+			if strings.HasPrefix(tl.Name, "mcp_") || strings.HasPrefix(tl.Name, "plugin_") {
+				t.Errorf("role %q got external tool %q from filtered tools", role, tl.Name)
 			}
 		}
 	}

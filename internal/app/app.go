@@ -21,6 +21,7 @@ import (
 	"ares/internal/llm"
 	"ares/internal/mcp"
 	"ares/internal/permissions"
+	"ares/internal/plugins"
 	"ares/internal/providers"
 	"ares/internal/roles"
 	"ares/internal/security"
@@ -431,6 +432,10 @@ type Options struct {
 	// не запускает MCP-процессы, оставляет Runtime.MCP == nil и не добавляет mcp_* в Tools.
 	// По умолчанию false — прежнее поведение; используется изолированными прогонами ares eval.
 	DisableMCP bool
+	// DisablePlugins отключает обнаружение и запуск плагинов из <settingsDir>/plugins:
+	// Runtime.Plugins остаётся nil, plugin_* не добавляются в Tools, предупреждения
+	// плагинов не собираются. По умолчанию false; используется изолированными прогонами ares eval.
+	DisablePlugins bool
 }
 
 // Runtime — собранное ядро для интерфейсов (CLI/TUI/web).
@@ -447,6 +452,7 @@ type Runtime struct {
 	Tctx        tools.ToolContext
 	Primary     string
 	MCP         *mcp.Manager
+	Plugins     *plugins.Manager
 	Warnings    []string
 	// ToolFilter — нормализованный --tools (применяется к primary-роли и после PersistSettings).
 	ToolFilter []string
@@ -481,7 +487,7 @@ type Runtime struct {
 	settingsMu sync.Mutex
 }
 
-// Close закрывает MCP-подключения рантайма; безопасно вызывать повторно и на nil.
+// Close закрывает MCP-подключения и плагины рантайма; безопасно вызывать повторно и на nil.
 func (r *Runtime) Close() {
 	if r == nil {
 		return
@@ -489,6 +495,10 @@ func (r *Runtime) Close() {
 	if r.MCP != nil {
 		_ = r.MCP.Close()
 		r.MCP = nil
+	}
+	if r.Plugins != nil {
+		_ = r.Plugins.Close()
+		r.Plugins = nil
 	}
 	if r.bgShells != nil {
 		r.bgShells.CloseAll()
@@ -554,10 +564,30 @@ func New(opts Options) (*Runtime, error) {
 			toolList = append(toolList, mgr.Tools()...)
 		}
 	}
+	// При Options.DisablePlugins плагины из <settingsDir>/plugins не обнаруживаются и не
+	// запускаются: pluginMgr остаётся nil, plugin_* не попадают в toolList, warnings без них.
+	var pluginMgr *plugins.Manager
+	var pluginPrompts []string
+	if !opts.DisablePlugins {
+		mgr, pluginWarnings := plugins.ConnectAll(context.Background(), settingsDir, buildinfo.Version)
+		pluginMgr = mgr
+		for _, w := range pluginWarnings {
+			warnings = append(warnings, i18n.T(lang, "plugin.warn.plugin", security.Redact(security.MaskURLSecrets(w))))
+		}
+		if pm := mgr.Prompts(); len(pm) > 0 {
+			pluginPrompts = pm
+		}
+		toolList = append(toolList, mgr.Tools()...)
+	}
 	ok := false
 	defer func() {
-		if !ok && mcpMgr != nil {
-			_ = mcpMgr.Close()
+		if !ok {
+			if mcpMgr != nil {
+				_ = mcpMgr.Close()
+			}
+			if pluginMgr != nil {
+				_ = pluginMgr.Close()
+			}
 		}
 	}()
 	rolesCfg, err := roles.Load(&cfg, settingsDir, env, roles.ToolNames(toolList))
@@ -684,13 +714,14 @@ func New(opts Options) (*Runtime, error) {
 		Tctx:                 tctx,
 		Primary:              rolesCfg.Primary,
 		MCP:                  mcpMgr,
+		Plugins:              pluginMgr,
 		bgShells:             bgMgr,
 		Warnings:             warnings,
 		ToolFilter:           toolFilter,
 		ScopedModelsOverride: scopedOverride,
 		llmFactory:           opts.LLMFactory,
 		httpClient:           opts.HTTPClient,
-		extraPrompts:         integrations.Prompts(),
+		extraPrompts:         append(append([]string(nil), integrations.Prompts()...), pluginPrompts...),
 	}
 	// Загружаем политику разрешений сразу (битый JSON/ошибка чтения → пустая политика,
 	// не ломаем старт; LoadPermissionsPolicy вернёт ошибку вызывающему).
@@ -722,7 +753,7 @@ func normalizeToolFilter(raw []string) []string {
 
 // applyToolFilter ограничивает набор инструментов роли (--tools): только перечисленные
 // имена в заданном порядке; delegate доступен, только если указан в списке. Имена mcp_*
-// не проверяются (сервер может быть недоступен).
+// и plugin_* не проверяются (сервер/плагин может быть недоступен).
 func applyToolFilterTo(rc *roles.RoleConfig, filter, available []string, lang string) error {
 	if len(filter) == 0 || rc == nil {
 		return nil
@@ -738,7 +769,7 @@ func applyToolFilterTo(rc *roles.RoleConfig, filter, available []string, lang st
 			delegate = true
 			continue
 		}
-		if !known[name] && !strings.HasPrefix(name, "mcp_") {
+		if !known[name] && !strings.HasPrefix(name, "mcp_") && !strings.HasPrefix(name, "plugin_") {
 			return errors.New(i18n.T(lang, "app.tools.unknown", name))
 		}
 		allowed = append(allowed, name)

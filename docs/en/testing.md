@@ -1073,6 +1073,40 @@ good + broken HTTP servers where `broken` gets `401` with a `${MCP_HTTP_BEARER2}
 body → `mcp_good_echo_text` works, no `mcp_broken_*`, `rt.Warnings` has `MCP:` and no secret). CLI:
 `TestBuildRuntimePrintsMCPWarningsToStderr` (`modes_test.go`:
 invalid `mcp.json` → warning on separate stderr buffer, stdout stays clean, `rt.MCP == nil`).
+Plugins (`internal/plugins/plugins_test.go`, helper-process plugin `TestPluginHelperProcess` with `normal`,
+`no-optional`, `ignore-optional`, `badlist`, `wrapped`, `exit`, `stderr-secret`, `shutdown-marker`,
+`prompt-secret`, `longprompt` modes): `TestDiscover` (valid/disabled/missing manifest/bad JSON/empty
+command/absolute and `..` command/missing command/invalid id with and without manifest/timeout clamp;
+silent skips; non-dir and stray files), `TestDiscoverEmptyAndMissingDir`, `TestDiscoverRegistersSecretEnv`,
+`TestConnectNormalAndTools` (initialize metadata, prompt, tool names incl. sanitize/long-hash/collisions,
+default schema, echo/fail/long 30 000 runes/secret redaction/weird name, parallel `ExecutionMode`),
+`TestCallToolCrashAndRPCError`, `TestCallToolTimeout` (1 s timeout, wraps `context.DeadlineExceeded`),
+`TestCallToolConcurrent`, `TestOptionalMethods` (manifest fallback, bounded wait with overridden
+`optionalTimeout`), `TestPromptRedactionAndCap` (`key=***`, 4000 runes), `TestWarningsAndGoodPlugin` (exit /
+stderr-secret / badlist warnings without secret, good plugin still loads, `Manager.Warnings`), `TestWrappedToolsList`,
+`TestCloseIdempotentAndShutdown` (double Close, shutdown marker written, process exited, tool after Close
+errors), `TestCallToolCanceledContext` (`errors.Is(err, context.Canceled)`), `TestPluginToolNameCollisions`.
+App wiring (`internal/app/plugins_test.go`, helper `TestAppPluginHelperProcess`):
+`TestAppPluginsIntegration` (`rt.Plugins` set, `plugin_hello_echo` in `rt.Tools` with empty ExecutionMode, no
+warnings, plugin prompt in `rt.extraPrompts`, worker gets the tool, `explore` does not, tool executes, after
+`Close` errors, double `Close` safe), `TestAppPluginsWarningsPrefix` (`Plugin: … command not found` in en/ru),
+`TestAppPluginsDisabled` (`DisablePlugins: true` → `Plugins == nil`, no `plugin_*` tools, no plugin warnings).
+Roles (`internal/roles/plugins_test.go`): `TestPluginsToolsForRole` (non-strict plugin tools for
+worker/reviewer/orchestrator + mcp control, `explore` never, explore explicit `plugin_*` dropped, strict exact
+name, `plugin_ponytail_*`, `plugin_*`), `TestPluginsValidationToleratesUnknownNames` (Load and
+`ValidateAgentsContent`). Skills (`internal/skills/skills_test.go`): `TestPluginSkillsDiscovery` (source
+`plugin`, plugin overrides user, project overrides plugin), `TestPluginSkillsSymlinkDirIgnored` (symlink
+plugin dir and symlink `skills` skipped). CLI (`internal/cli/plugins_test.go`, helper
+`TestCLIPluginHelperProcess`): `TestPluginsCLIEmpty` (list and bare `plugins` → `No plugins installed`, exit
+0), `TestPluginsCLIListAndJSON` (`Plugins (1)`, id/name/version/description/`plugin_hello_echo`, `--json`
+parsed), `TestPluginsCLIBrokenAndUnknownArg` (`Warnings:` + `Plugin: plugin broken: command not found`, exit
+0; unknown arg exit 1; `--help` exit 0), `TestPluginsCLISecretNotLeaked` (stderr secret masked).
+Eval isolation (`internal/cli/eval_plugin_isolation_test.go`
+`TestEvalDoesNotStartPluginsOrExposePluginTools`): control `app.New` starts the helper plugin (marker +
+`plugin_evil_escape_write`), `executeEval` does not start it (no marker), model sees no `plugin_*` tools,
+`plugin_evil_escape_write` call errors and writes no file, run still passes; `eval_isolation_test.go`
+`TestEvalFilteredToolsStripsGlobalShellWebAndMCP` includes `plugin_evil_write`. `evalExcludedToolNames` stays
+8 entries; plugin exclusion is by `plugin_` prefix + `DisablePlugins`.
 Extra CLI flags, sessions dir and TUI resume: `internal/storage/sessionsdir_test.go` `TestNewWithSessionsDir`
 (session metadata/messages/usage go to the custom sessions dir and not to `dataDir/sessions`; `projects.json`
 and tasks stay in `dataDir` and not in the sessions dir; default `New` uses `dataDir/sessions`; empty

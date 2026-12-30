@@ -146,8 +146,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   list; a later `New` error closes the manager; `Options.DisableMCP` (default `false` = previous behaviour;
   set by isolated `ares eval` runs) skips `mcp.ConnectAll` entirely — no MCP processes are started,
   `Runtime.MCP == nil`, no `mcp_*` tools are added and `Runtime.Warnings` gets no MCP entries; covered by
-  `TestNewDisableMCP`), `Runtime.MCP`/`Runtime.Warnings` and idempotent
-  `Runtime.Close()` (closes MCP, nil-safe),
+  `TestNewDisableMCP`), plugins wiring in `New` (`plugins.ConnectAll(context.Background(), settingsDir,
+  buildinfo.Version)` right after the MCP block and before `roles.Load`; per-plugin failures become
+  `plugin.warn.plugin` (`Plugin: …`) warnings while other plugins load; plugin tools are appended to the tool
+  list, plugin prompts go to `extraPrompts` after integration prompts; `Options.DisablePlugins` skips plugin
+  discovery/startup entirely — `Runtime.Plugins == nil`, no `plugin_*` tools, no plugin warnings; a later
+  `New` error closes the plugin manager; covered by `internal/app/plugins_test.go`), `Runtime.MCP`/
+  `Runtime.Plugins`/`Runtime.Warnings` and idempotent `Runtime.Close()` (closes MCP and plugins, nil-safe),
   `PrepareRun` (task/session linking logic shared by `run`, TUI and web; a `--session` must be
   primary-capable per `Roles.IsPrimaryRole` — role exists with mode `primary`|`all`; such a session runs
   under its own saved role and config; a new session persists its initial workspace into
@@ -2898,9 +2903,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `time_created` (ms) → header and `agent` → `RoleHint`; unsupported schema → error. Tests:
   `internal/sessionimport/sessionimport_test.go` (Pi tree/branching/v1/titles/detection errors, OpenCode
   v2/v1 root filter/parts/order/skip list/read-only unchanged file, unsupported schema, directory detection).
-- `internal/skills/` — Pi-style skills: recursive `SKILL.md` discovery in `<settingsDir>/skills` (user) and
-  `<workspace>/.ares/skills` + `<workspace>/.agents/skills` (project; project overrides user by name,
-  case-insensitive); symlinks/junctions and `.git`/`node_modules` skipped; frontmatter `name`/`description`
+- `internal/skills/` — Pi-style skills: recursive `SKILL.md` discovery in `<settingsDir>/skills` (user),
+  `<settingsDir>/plugins/<plugin-dir>/skills` (plugin, `SourcePlugin`; the `plugins` dir, each plugin dir and
+  its `skills` must not be symlinks/junctions) and `<workspace>/.ares/skills` + `<workspace>/.agents/skills`
+  (project); priority by name: user → plugin → project (later overrides earlier, case-insensitive);
+  symlinks/junctions and `.git`/`node_modules` skipped; frontmatter `name`/`description`
   (fallback: dir name and first body line); skills are advertised in the system prompt and loaded on demand
   via the `skill_read` built-in tool (all roles).
 - `internal/prompttpl/` — prompt templates: direct `.md` files from `<settingsDir>/prompts` (user) and
@@ -3049,6 +3056,52 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestRuntimeMCPServerFailureWarning`), `internal/app/mcp_http_test.go` (`TestRuntimeMCPHTTPWiringAndClose`,
   `TestRuntimeMCPHTTPErrorsAndWarnings`) and `internal/cli/modes_test.go`
   (`TestBuildRuntimePrintsMCPWarningsToStderr`, separate stdout/stderr buffers).
+- `internal/plugins/` — plugin system core: separate executables talking JSON-RPC 2.0 over stdio (one JSON
+  message per line, UTF-8, no `Content-Length`; stdlib only, no cgo/DLL). `config.go`: `DirName = "plugins"`,
+  `Dir(settingsDir)`, `Manifest{Name, Description, Version, Command, Args, Env, TimeoutMS, Enabled}`,
+  `DefaultTimeoutMS = 60000`/`MinTimeoutMS = 1000`/`MaxTimeoutMS = 600000`, `MaxToolsPerPlugin = 100`,
+  `MaxPromptRunes = 4000`; `discover(settingsDir)` scans `<settingsDir>/plugins` in sorted name order: skips
+  non-dirs and symlink/junction dirs silently, validates id `^[a-z0-9][a-z0-9_-]{0,63}$` (invalid id warns
+  only if `plugin.json` exists), missing/invalid `plugin.json` warnings, `enabled:false` skipped silently,
+  `command` required and relative to the plugin dir (absolute/`..` rejected, `os.Stat` failure → `command not
+  found`), secret-named `env` values (`API_KEY`/`TOKEN`/`SECRET`/`PASSWORD`, ≥4 chars) registered with
+  `security.RegisterSecret`, `timeout_ms` clamped. `client.go`: `startClient` spawns the process with
+  `os.Pipe` stdio, `cmd.Dir = pluginDir`, sorted manifest `env` appended to `os.Environ()`, bounded 4 KiB
+  `stderrBuf` (redacted, then cut to 500 runes), `cmd.WaitDelay = 2s`; `readLoop` uses `bufio.Scanner` up to
+  4 MiB/line, answers plugin→ARES requests with `-32601`, ignores notifications, resolves pending channels by
+  integer id; EOF waits for process exit (2 s) and fails pending with `connection closed[: stderr excerpt]`;
+  `beginRequest`/`waitRequest`/`request` (timeout error wraps `context.DeadlineExceeded`, cancel wraps
+  `ctx.Err()` so `errors.Is(err, context.Canceled)` holds), `failAll` keeps the first read error, `CallTool`
+  (`tools/call`, result `{content string, isError bool}`, non-string/absent content → `invalid result`),
+  `close` (idempotent: fail pending, send `shutdown` notification, close stdin, 1 s grace, kill, 5 s wait);
+  `optionalTimeout = 1s` (package var), `initTimeout = 10s`. `plugins.go`: `ConnectAll(ctx, settingsDir,
+  version) (*Manager, []string)` (always non-nil Manager; discovery warnings + per-plugin errors as redacted
+  `plugin <id>: ...` warnings, others continue); handshake sends `initialize`, `tools/list`, `prompt` in
+  order via `beginRequest` (order preserved by the write mutex), awaits `tools/list`, then awaits
+  `initialize`/`prompt` with the shared `optionalTimeout` budget (errors/timeouts → ignored, fallback
+  manifest metadata / no prompt), removes unfinished pending entries; metadata `initialize` → manifest → id;
+  `prompt` text redacted and cut to 4000 runes; `tools/list` accepts an array or `{"tools":[…]}`; tool names
+  `plugin_<id>_<tool>` (sanitize `[A-Za-z0-9_-]`, ≤64 with `_<sha1[:6]>` suffix on truncation/collision,
+  collision counter `_2`, `_3`…); descriptions fallback `Plugin <id> tool <name>`; invalid/missing schema →
+  `{"type":"object","properties":{}}`; tool `Execute` → `CallTool`, output `security.Redact` then
+  `fsutil.CutRunes(…, 30000)`, `isError` → error (`plugin tool returned an error` when empty), empty →
+  `(no output)`, `ExecutionMode` empty (parallel); `Manager.Tools/Prompts/Warnings/Info/Close` (Close
+  idempotent via `sync.Once`, parallel `WaitGroup`). Integration: `app.Options.DisablePlugins`,
+  `Runtime.Plugins`, warnings via `plugin.warn.plugin` (`Plugin: %s`), prompts appended to `extraPrompts`;
+  `roles.ToolsForRole` never gives `plugin_*` to `explore`, strict allowlist supports `plugin_*` and
+  `plugin_<prefix>*` (`matchesStrictExternalTool`), validation tolerates unknown `plugin_*` names;
+  `skills.Discover` scans plugin skills (`SourcePlugin`); `cli/eval.go` passes `DisablePlugins: true` and
+  `evalFilteredTools` strips `plugin_*`; CLI `ares plugins [list] [--json]` (`internal/cli/plugins.go`).
+  `plugin_*` tools are not in the parallel-safe delegate allowlist. Tests: `internal/plugins/plugins_test.go`
+  (helper-process plugin `TestPluginHelperProcess`: discovery/validation/timeouts/secret registration,
+  connect+tools/list+tools/call, redaction and 30 000-rune cutoff, prompt redaction/4000 cap,
+  optional-method timing, warnings, wrapped tools/list, concurrent calls, timeout, crash, canceled ctx,
+  idempotent Close + shutdown marker, tool-name collisions), `internal/app/plugins_test.go`
+  (runtime wiring, explore exclusion, warning prefix in en/ru, `DisablePlugins`), `internal/roles/plugins_test.go`
+  (strict/exact/prefix allowlists, explore exclusion, validation tolerance), `internal/skills/skills_test.go`
+  (plugin skill source/priority/symlink skip), `internal/cli/plugins_test.go` (empty/list/--json/broken/
+  unknown arg/secret masking), `internal/cli/eval_plugin_isolation_test.go` (control startup vs eval
+  isolation), `internal/cli/eval_isolation_test.go` (`plugin_evil_write` stripped).
 - `internal/selfupdate/` — git wrappers (60 s timeout), branch ops, push, process runner with timeout and
   process-tree kill. `ProcessImagePath(pid)` (`image_windows.go`: `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`
   + `QueryFullProcessImageNameW`; `image_other.go`: `os.Readlink("/proc/<pid>/exe")`, `" (deleted)"` suffix
