@@ -147,9 +147,10 @@ and tests keep the line-based mode.
   that is a fork+exec of `stty`), and on a short terminal the editor and the suggestion popup shrink so the
   frame fits the window height: the most compact frame is 6 rows (header, a transcript row, the editor frame
   with its two borders and an input row, and the footer; the context line is shown when enabled on windows of
-  7 rows or more; the subagent status line is shown only while subagents run and takes one more row,
-  shrinking the transcript and the editor limit `h−6−ctxH−subH`), so a window of 6 rows or more always fits, while a
-  lower window clips the frame.
+  7 rows or more; the subagent status line is shown above the footer only while subagents run and only when the
+  frame fits with it — window height 7 rows or more, 8 with the context line — taking one more row and shrinking
+  the transcript and the editor limit `h−6−ctxH−subH`), so a window of 6 rows or more always fits, while a
+  lower window clips the frame; on a shorter window the footer stays visible without the subagent line.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
   Up/Down select, Esc closes. Enter on a highlighted command that has no required argument — `/help`,
   `/sessions`, `/session`, `/detail`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`,

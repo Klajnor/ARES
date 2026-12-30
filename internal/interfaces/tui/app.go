@@ -494,15 +494,19 @@ func (a *fsApp) draw() {
 
 	// Высота редактора ограничена терминалом: шапка (1) + рамка редактора (2)
 	// + строка контекста (ctxH) + строка субагентов (subH) + футер (1) + строки
-	// ввода + запас под транскрипт и попап подсказок.
-	subText := a.subagentsStatusText()
-	subH := 0
-	if subText != "" {
-		subH = 1
-	}
+	// ввода + запас под транскрипт и попап подсказок. Строка субагентов
+	// включается, только если кадр с ней помещается (h >= 7+ctxH).
 	ctxH := 0
 	if a.statusContextVisible(h) {
 		ctxH = 1
+	}
+	subText := ""
+	subH := 0
+	if h >= 7+ctxH {
+		subText = a.subagentsStatusText()
+		if subText != "" {
+			subH = 1
+		}
 	}
 	a.ed.SetMaxRows(clampInt(h-6-ctxH-subH, 1, editorMaxRows))
 
@@ -688,7 +692,10 @@ func (a *fsApp) viewportLines(r *renderer, height int) []string {
 	lines := a.transcriptLines(r)
 	rows := height
 	spinner := ""
-	if a.running {
+	// Строка-спиннер отнимает строку у транскрипта, но только если она есть:
+	// при одной строке транскрипта (минимальный кадр) спиннер не рисуется,
+	// иначе кадр вырос бы на строку и футер был бы обрезан.
+	if a.running && height >= 2 {
 		rows = height - 1
 		spinner = r.spinnerLine(a.spin)
 	}

@@ -3338,7 +3338,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     usage line), 6-line-max multiline editor
     (1..6 rows, inner scroll, horizontal shift, inverse cursor, visible height additionally capped by the
     terminal: `SetMaxRows(clamp(h−6−ctxH−subH, 1, 6))`, `ctxH` = 1 when the context usage line is shown,
-    `subH` = 1 when the subagent status line is shown),
+    `subH` = 1 when the subagent status line is shown; both lines are gated by height: `ctxH` = 1 only at
+    `h >= 7`, and the subagent line is included only when `h >= 7+ctxH` — `subagentsStatusText` is not even
+    requested otherwise, so a 6-row (or 7-row with the context line) window keeps the whole footer visible),
      an optional context usage line above the footer (`context.go`: `Context: used / window (pct%) · cache ·
      free` from the last `Storage.GetUsage` record of the active session, `ARES_STATUS_CONTEXT` /
      `/settings` "Context line", refreshed on session switch, turn events and turn end), a subagent status
@@ -3349,7 +3351,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
      `агент: <роль>`), the `● N running`/`● N в работе` badge (`tui.sessions.runningBadge`, spinner frame
      when the active session is idle and a background session runs), the last action status and the short
      key hint `tui.fs.hint` (or the popup command description), spinner line while a turn
-     runs. Subagents are tracked by `trackSubagentEvent` on `EventSubagentStart`/`EventSubagentEnd` (key =
+     runs (only when the transcript budget is at least 2 rows — `viewportLines` drops the spinner at
+     `bodyH == 1` so the frame never exceeds the window height and the footer stays visible). Subagents are tracked by `trackSubagentEvent` on `EventSubagentStart`/`EventSubagentEnd` (key =
      child `SessionID`, else `agent|description`) into `fsApp.subagents` (active session) or
     `sessionRuntime.subagents` (background, reached through `runState.subagents`); the list is cleared on
     `cancelTurn`, `finishSessionTurn`, `startTurnWith`, `startBackgroundTurn`, `dropActiveRunForDeleted`,

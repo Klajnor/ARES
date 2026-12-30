@@ -278,4 +278,57 @@ func TestFooterSubagentStatusLine(t *testing.T) {
 	if len(rt.subagents) != 0 {
 		t.Errorf("после завершения фонового субагента: %+v", rt.subagents)
 	}
+
+	// Короткие кадры: строка субагентов показывается, только когда кадр с ней
+	// помещается (h >= 7+ctxH), иначе футер остаётся последней строкой кадра.
+	end(agent.RoleWorker, "Keep me", "keep-1")
+	start(agent.RoleWorker, "Short", "short-1")
+	if got := a.subagentsStatusText(); got != "subagents: worker: Short" {
+		t.Fatalf("статус субагентов перед короткими кадрами = %q", got)
+	}
+	hasSubagentRow := func(frame []string) bool {
+		for _, ln := range frame {
+			if strings.Contains(stripSGR(ln), "subagents:") {
+				return true
+			}
+		}
+		return false
+	}
+
+	// h=6: строки контекста и субагентов нет, футер виден и не обрезан.
+	frame = drawFrame(t, a, 80, 6)
+	if l := len(frame); l != 6 {
+		t.Fatalf("кадр 80x6: строк %d", l)
+	}
+	if last := stripSGR(frame[5]); !strings.Contains(last, "agent: orchestrator_smart") {
+		t.Errorf("кадр 80x6: последняя строка не футер: %q", last)
+	}
+	if hasSubagentRow(frame) {
+		t.Errorf("кадр 80x6: строка субагентов не должна показываться: %q", frame)
+	}
+	if a.bodyH < 1 {
+		t.Errorf("кадр 80x6: bodyH = %d, want >= 1", a.bodyH)
+	}
+
+	// h=7: строка контекста есть (ctxH=1), строка субагентов не помещается.
+	frame = drawFrame(t, a, 80, 7)
+	if last := stripSGR(frame[6]); !strings.Contains(last, "agent: orchestrator_smart") {
+		t.Errorf("кадр 80x7: последняя строка не футер: %q", last)
+	}
+	if hasSubagentRow(frame) {
+		t.Errorf("кадр 80x7: строка субагентов не должна показываться: %q", frame)
+	}
+	if row := stripSGR(frame[5]); !strings.Contains(row, "Context:") {
+		t.Errorf("кадр 80x7: строка контекста не над футером: %q", row)
+	}
+
+	// h=8: ctxH=1 + subH=1 помещаются, строка субагентов над футером.
+	frame = drawFrame(t, a, 80, 8)
+	if row := stripSGR(frame[6]); !strings.Contains(row, "subagents: worker: Short") {
+		t.Errorf("кадр 80x8: строка субагентов не над футером: %q", row)
+	}
+	if last := stripSGR(frame[7]); !strings.Contains(last, "agent: orchestrator_smart") {
+		t.Errorf("кадр 80x8: последняя строка не футер: %q", last)
+	}
+	end(agent.RoleWorker, "Short", "short-1")
 }

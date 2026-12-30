@@ -729,8 +729,8 @@ func TestSessionsPickerOrderingAndSuggestions(t *testing.T) {
 	}
 }
 
-// TestSwitcherHelpAndRussian: /help и подсказка содержат Alt+S (EN/RU), RU
-// заголовок/подсказка/пометка текущей сессии.
+// TestSwitcherHelpAndRussian: /help содержит Alt+S (EN/RU), подсказка футера
+// сокращена до трёх клавиш; RU заголовок/подсказка/пометка текущей сессии.
 func TestSwitcherHelpAndRussian(t *testing.T) {
 	if h := i18n.T("en", "tui.help.keys"); !strings.Contains(h, "Alt+S — session switcher") {
 		t.Errorf("EN help.keys missing Alt+S: %q", h)
