@@ -499,7 +499,7 @@ Agent set, default agent, per-agent `model`/`thinking`, prompts, tools and deleg
 per-role env `ARES_<ROLE>_*` (e.g. `ARES_ORCHESTRATOR_SMART_MODEL`, `ARES_EXPLORE_MODEL`) > `agents.json` >
 legacy `roles.json` > built-in defaults. Search/edit built-ins `grep`, `glob` (read-only, all roles
 including `plan`/`reviewer`) and `edit` (targeted replacement in an existing file; given to
-`worker`/`worker-very-smart`/`build`, denied in code to `isReadOnlyRole` roles `plan`/`reviewer` even if
+`worker`/`worker-very-smart`/`build`/`orchestrator_smart`/`orchestrator`, denied in code to `isReadOnlyRole` roles `plan`/`reviewer`/`explore` even if
 listed explicitly in `agents.json` `tools`) are in `BuiltinToolNames`: an explicit `tools` list in
 `agents.json` stays a strict allowlist and does not add integration tools. `ares roles [--json]` prints each agent's resolved `mode` (text
 line `mode: … | provider: … | reasoning_effort: …`, plus `hidden` in JSON), source, primary, model/base

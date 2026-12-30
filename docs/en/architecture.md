@@ -3469,8 +3469,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 
 
 ## Self-update, evolution branches, push and merge
-1. Only worker / worker-very-smart / build edit ARES code: `self_branch` → `self_write`/`edit` → `self_checks` →
-   `self_commit`. Green checks → commit; red → fix or `self_reset` (only on the evolution branch:
+1. Only worker / worker-very-smart / build create evolution branches and commit ARES code:
+   `self_branch` → `self_write`/`edit` → `self_checks` → `self_commit` (orchestrators may make targeted `edit`
+   changes and run `shell_exec` checks but delegate the main work and cannot commit). Green checks → commit; red → fix or `self_reset` (only on the evolution branch:
    `Manager.Reset`/`self_reset` is denied on `main`/`master`, detached HEAD not blocked — same rule as
    `Manager.Commit`; test `TestManagerResetDeniedOnMain`/`TestManagerResetDeniedOnMaster`). Never commit broken code.
 2. Evolution goes only through an evolution branch named with a clear short feature name:

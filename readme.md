@@ -212,7 +212,7 @@
   (`output`/`stop`: чтение логов и статуса фонового процесса с маскировкой секретов и остановка его
   дерева/группы; процессы переживают отмену хода и останавливаются при выходе АРЭС; доступен ролям с
   `shell_exec`, не `explore`; исключён в `ares eval`), `edit` (точечная
-  замена в существующем файле, только у `worker`/`worker-very-smart`/`build`; `reviewer`/`plan` запрещены в
+  замена в существующем файле; у `worker`/`worker-very-smart`/`build`/`orchestrator_smart`/`orchestrator`; `plan`/`reviewer`/`explore` запрещены в
   коде), `grep`/`glob` (поиск по коду без shell, все роли), чтение файлов страницами до 1000 строк/30 000
   символов с продолжением `start_line`; `edit`/`self_write`/`workspace_write` сохраняют права файла.
 - **Самообновление**: ветки `evolution/<фича>`, `self_*`-инструменты (`self_push` не пушит `main`/`master` —
@@ -529,8 +529,8 @@ English).
   (`output`/`stop`: reads status and logs of a background process with secrets masked and stops its
   process tree/group; processes survive turn cancellation and are stopped when ARES exits; available to
   roles with `shell_exec`, never to `explore`; excluded in `ares eval`), `edit` (targeted fragment
-  replacement in an existing file; only `worker`/`worker-very-smart`/`build`, denied in code for
-  `reviewer`/`plan`), `grep`/`glob` (code search without a shell, all roles), paged file reads up to
+  replacement in an existing file; only `worker`/`worker-very-smart`/`build`/`orchestrator_smart`/`orchestrator`, denied in code for
+  `plan`/`reviewer`/`explore`), `grep`/`glob` (code search without a shell, all roles), paged file reads up to
   1000 lines / 30 000 chars with `start_line` continuation; `edit`/`self_write`/`workspace_write` preserve
   the existing file permissions.
 - **Self-update**: `evolution/<feature>` branches, `self_*` tools (`self_push` refuses `main`/`master` — use

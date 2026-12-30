@@ -524,8 +524,8 @@ ares eval --agent reviewer --json --out review-eval.json
 `subagent`, не в переключателе основных агентов); env роли `ARES_<ROLE>_*` (например
 `ARES_ORCHESTRATOR_SMART_MODEL`) > `agents.json` > legacy `roles.json` > встроенные дефолты.
 Встроенные тулы поиска/правки `grep`, `glob` (только чтение, все роли включая `plan`/`reviewer`) и
-`edit` (точечная замена в существующем файле; у `worker`/`worker-very-smart`/`build`, в коде запрещён
-`isReadOnlyRole`-ролям `plan`/`reviewer` даже при явном `tools` в `agents.json`) входят в
+`edit` (точечная замена в существующем файле; у `worker`/`worker-very-smart`/`build`/`orchestrator_smart`/`orchestrator`, в коде запрещён
+`isReadOnlyRole`-ролям `plan`/`reviewer`/`explore` даже при явном `tools` в `agents.json`) входят в
 `BuiltinToolNames`: явный `tools` в `agents.json` остаётся строгим allowlist и не подмешивает
 интеграционные тулы.
 `ares roles [--json]` печатает итоговый `mode` агента (строка `mode: … | provider: … | reasoning_effort:
