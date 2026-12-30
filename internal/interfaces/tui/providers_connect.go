@@ -271,7 +271,7 @@ func connectProbeModelFor(cfg config.Config, p providers.Provider) string {
 
 // openConnectModelStep — шаг 3 Connect: модель из списка (scoped models) или своё имя.
 func (a *fsApp) openConnectModelStep(st connectFlow, nav connectNav) {
-	models := providers.FilterModels(a.rt.Config.ScopedModels, st.p.ID, st.p.Models)
+	models := providers.SortModelsByID(providers.FilterModels(a.rt.Config.ScopedModels, st.p.ID, st.p.Models))
 	if len(models) > 0 {
 		items := make([]selectItem, 0, len(models)+2)
 		for _, m := range models {

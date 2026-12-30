@@ -73,7 +73,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestUsageStatsToolUsesSessionsDir`), `internal/cli/extraflags_test.go`
   (`TestRunExtraFlagsToolsAndSessionDir`, `TestRunExtraFlagsToolsErrors`, `TestParseWebArgsExtraFlags`,
   `TestRPCExtraFlagsToolsAndSessionDir`, `TestTUIExtraFlagsErrors`), scoped models
-  (`internal/providers/scope_test.go` `TestInScope`/`TestFilterModels`, `internal/config/config_test.go`
+  (`internal/providers/scope_test.go` `TestInScope`/`TestFilterModels`/`TestSortModelsByID`, `internal/config/config_test.go`
   `TestParseScopedModels`/`TestLoadConfigScopedModels`, `internal/app/scoped_models_test.go`
   `TestRuntimeScopedModelsOverrideAndEnv`/`TestRuntimeScopedModelsPersistSettings`,
   `internal/cli/scoped_test.go` `TestParseModelsList`/`TestRunScopedModelsFlag`/
@@ -884,7 +884,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `deepseek/deepseek-flash`, plus ` · <effort>` when the global `ARES_REASONING_EFFORT` is set via
     `tui.agent.modelEffortFormat` + `thinkingLabel`;
     `openDefaultModelPicker(back)` — only `connectedVisibleProviders` and visible models: scoped
-    `FilterModels`, `ui_hidden_models` and `models.json` `hidden` skipped via `ModelHiddenForPicker`, the
+    `FilterModels` sorted per provider by `providers.SortModelsByID`, `ui_hidden_models` and `models.json` `hidden` skipped via `ModelHiddenForPicker`, the
     current model is shown even when hidden, current provider first, a `current` row is prepended when
     the current model is not listed, hint `tui.defaultModel.hint` in `bodyLines`; pick → `persistModelPreset`
     + `recordModelChange` + `tui.model.selected` status/block + `openDefaultModelEffortPicker(back)` — the
@@ -897,7 +897,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     selected fallback agent = `fsApp.fallbackAgent` else the primary agent; `openFallbackScreen(back)` —
     agent picker with primary first (`✓ ` marks the selected agent) → `openFallbackEditor(agent, back)` —
     chain = `rc.FallbackModels` rows `item:<i>`, "Add model…" (`openFallbackModelPicker`: only
-    `connectedVisibleProviders`, `FilterModels`, `ModelHiddenForPicker`, no duplicates via
+    `connectedVisibleProviders`, `FilterModels` sorted per provider by `providers.SortModelsByID`, `ModelHiddenForPicker`, no duplicates via
     `fallbackSpecBase`/`fallbackChainContains` and no primary model of the agent via
     `agentPrimaryPresetAndModel`; nothing to add → `tui.fallback.noModels`), item actions
     `openFallbackItemActions` (Move up / Move down / Remove), maximum 8 (`maxFallbackModels`,
@@ -912,7 +912,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `providerStatusDesc` (safe hint only), `providersConnectedSummary`; `openProvidersList` submenu with
     `back` → `/settings`; `openProviderActions(id, backToList)` — "Connect / change key" (masked →
     `Runtime.SaveProviderKey`), "Check connection…" (`providers_probe_tui.go`), "Choose active key…" (>1
-    stored key), "Provider models visibility" (`openProviderModelsVisibility`,
+    stored key), "Provider models visibility" (`openProviderModelsVisibility` — service rows
+    refresh/hide_all/show_all first, then the models sorted by `providers.SortModelsByID`, back last;
     `SetProviderModelsHidden`/`HiddenModelsSet`; the current global default model is marked `tui.model.current`
     in the row desc, and a model in the fallback chain of the selected agent (`fallbackAgentName()` —
     `fsApp.fallbackAgent` else primary) is marked `tui.providers.modelInFallback` (`fallback (<agent>)`);
@@ -923,7 +924,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     "Remove from fallback" (`fb_add`/`fb_remove` for the selected agent, spec `p.ID+"/"+m.ID`, no
     duplicates and never the agent's primary model; `saveAgentFallback`), "Hide"/"Show"
     (`SetProviderModelsHidden`), Back; a model with `hidden: true` in `models.json` only shows
-    `tui.providers.modelHiddenFileNote`), "Use in current session" (`persistModelPreset` +
+    `tui.providers.modelHiddenFileNote`), "Use in current session" (models sorted by
+    `providers.SortModelsByID`; `persistModelPreset` +
     `recordModelChangeValues`), "Disconnect provider" (`Runtime.DisconnectProvider`, confirm, env-only note,
     "not connected" status); `backToList` reopens the caller's picker);
     `providers_connect.go` (Connect flow: `connectFlow{p, secret, baseURL, model}` copied by value;
@@ -935,7 +937,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     value) → model step or direct probe: when `defaultModelConfigured(rt)` (non-empty `ARES_MODEL` in
     runtime settings env or process env) the model step is skipped and the probe model comes from
     `connectProbeModelFor(cfg, p)` (provider `defaultModel` → first in-scope model → current global model),
-    otherwise `openConnectModelStep` (scoped models `m:<id>`, `__custom` input, back to base) →
+    otherwise `openConnectModelStep` (scoped models `m:<id>` sorted by `providers.SortModelsByID`, `__custom` input, back to base) →
     `startConnectProbe` (async probe via `Runtime.ProbeProviderWithKeyAt(ctx, id, model, st.baseURL, secret)`,
     waiting dialog "Cancel check", `cancelProviderProbe` clears `connectProbe` and bumps seq, late results
     dropped) → `finishConnectProbe` (main goroutine only: failure saves NOTHING, error block with masked
@@ -994,7 +996,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `RefreshProviderKeys`; picker: models of loaded
     providers with a non-empty `baseUrl` and id != `custom` only (a `models.json` override of `custom` with
     `models` creates no picker rows; use `/model <model>`/picker "custom…" for a current-provider model),
-    filtered by scope (`providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)`; a provider with zero
+    filtered by scope (`providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)`) and sorted per provider
+    by `providers.SortModelsByID` (a provider with zero
     in-scope models contributes no preset rows; explicit `/model <arg>` is not scope-limited)
     (current/default markers via `modelItemDesc`) + current row if unlisted (kept when the current model is
     outside the filtered list, no duplicate) + "custom…"
@@ -1380,8 +1383,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     the lost-role guard, status `tui.agent.deleted`); `agentsEnv()` helper (process env wins over `rt.Env`, used by
     `agentsFilePath` and `ValidateAgentsContent`); `openAgentModelPicker` → `openAgentModelPickerBack(name, backToActions)` with
     `agentModelPickerItems(agentName)` — first item "Default (inherit)", then only models of
-    `connectedVisibleProviders()` filtered by `providers.FilterModels(cfg.ScopedModels, …)` and
-    `providers.ModelHiddenForPicker` (no `showHidden`/`toggle_hidden`); the agent's current effective model
+    `connectedVisibleProviders()` filtered by `providers.FilterModels(cfg.ScopedModels, …)`, sorted per
+    provider by `providers.SortModelsByID`, and `providers.ModelHiddenForPicker` (no `showHidden`/`toggle_hidden`); the agent's current effective model
     (`agentEffectiveModel` + `providers.MatchIn`) is marked `current` in `modelItemDesc`; new
     `system_prompt.go`: `agentSystemPromptDesc` ("default (built-in)"/"custom (agents.json)"),
     `effectiveSystemPrompt` (`roles.BuildSystemPrompt` with
@@ -2040,7 +2043,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `matchWild(pattern, s)` (`*` — any runes including `/`, `?` — one rune, case-insensitive),
   `InScope(patterns, providerID, modelID)` (empty/all-empty patterns → true; a pattern with `/` is matched
   against `<providerID>/<modelID>`, without `/` against `modelID` only), `FilterModels(patterns, providerID,
-  models)` (keeps order, returns a fresh slice or nil). Tests: `internal/providers/providers_test.go`
+  models)` (keeps order, returns a fresh slice or nil), `SortModelsByID(models []ModelInfo) []ModelInfo`
+  (copy of the slice sorted alphabetically by `ID`, case-insensitive, tie-break by the ID as-is; the catalog /
+  `models.json` order stays untouched; `FilterModels` still preserves order). Tests: `internal/providers/providers_test.go`
   (`TestPresetsOrderedUniqueAndComplete`, `TestOpenCodeGoPreset` — fields/base URL/kimi-k3/KeyEnv/KeyHint,
   `TestFind`, `TestMatchNormalizesAndRejectsUnknown`, `TestModelsFor`, `TestDefaultsMatchARESDefaults`),
   `internal/providers/presets_extra_test.go` (`TestAlibabaTokenPlanPresets` — fields/base URLs/KeyEnvList/MatchIn,
@@ -3275,7 +3280,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `persistModelPreset` refuses `custom`/empty `baseUrl` (`tui.login.baseInvalid`, nothing written); provider
     default model is marked "default" and prefills custom/free-form inputs.
     The Providers menu actions (per provider) include "Check connection…" (`providers_probe_tui.go`: model
-    picker → background `Runtime.ProbeProvider`, waiting dialog with Esc/cancel, result `infoDialog` with
+    picker — the default model first (`tui.model.default`), the rest sorted by `providers.SortModelsByID` →
+    background `Runtime.ProbeProvider`, waiting dialog with Esc/cancel, result `infoDialog` with
     sanitized fields, stale results dropped by seq; probes send `x-opencode-session`) and "Import from
     OpenCode (opencode.json)…" (`providers_import_tui.go`: path input → `PreviewOpenCodeImport` preview
     without secrets → apply → back to the caller picker, i.e. the Connect picker).
@@ -3460,6 +3466,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `TestConnectKeepsDefaultModelWithCustomProvider`, `TestSettingsDefaultModelItemAndPicker`,
     `TestDefaultModelPickerCurrentModelShownEvenIfHidden`, `TestProviderModelsMakeDefaultAction`,
     `TestDefaultModelEffortPickerSavesAppliesAndResets`;
+    `models_sort_test.go`: `TestModelListsSortedAlphabetically`, `TestModelListsSortedCaseInsensitiveWithPreset`;
     `fallback_test.go`: `TestFallbackScreenAddReorderRemove`, `TestFallbackLimitEightAndNineRejected`,
     `TestFallbackPickerFiltersConnectedAndVisible`, `TestFallbackModelsActionsUseSelectedAgent`,
     `TestFallbackSaveRollbackOnReloadFailure`, `TestFallbackRussianLabels`).

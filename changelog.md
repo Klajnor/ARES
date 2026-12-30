@@ -3,6 +3,19 @@
 Формат: новые записи сверху. Каждая запись — на русском и английском. /
 Newest entries first. Every entry is bilingual RU + EN.
 
+## 2026-12-30 — модели в списках моделей TUI отсортированы по алфавиту (без учёта регистра)
+## 2026-12-30 — models in TUI model lists sorted alphabetically (case-insensitive)
+
+### Русский
+- **Сортировка моделей по алфавиту во всех пикерах TUI** (`internal/providers/providers.go`, `internal/interfaces/tui`): новый хелпер `providers.SortModelsByID(models []ModelInfo) []ModelInfo` возвращает копию среза, отсортированную по алфавиту без учёта регистра по ID модели (при равенстве без учёта регистра — по ID как есть); исходный порядок каталога пресета / `models.json` и `presets_extra.json` не меняется, `providers.FilterModels` по-прежнему сохраняет порядок. Хелпер применён во всех списках/пикерах моделей: `/model` (`openModelPicker`), «Default model» в `/settings` (`openDefaultModelPicker`), пикер модели агента (`agentModelPickerItems`, `Model and effort…`), пикер добавления Fallback-модели (`openFallbackModelPicker`), «Use in current session» / «Использовать в текущей сессии» (`useProviderInSession`), экран «Модели» (видимость моделей провайдера, `openProviderModelsVisibility`), шаг выбора модели Connect (`openConnectModelStep`) и пикер модели пробы провайдера (`openProviderProbeModelPicker` — default-модель остаётся первой, остальные по алфавиту). Порядок провайдеров/групп (подключённые первыми, «По умолчанию (наследовать)», «своя модель…», `current`) и служебные пункты (refresh/hide_all/show_all/back) не изменились.
+- **Тесты и документация**: `TestSortModelsByID` (`internal/providers/scope_test.go`), `TestModelListsSortedAlphabetically` и `TestModelListsSortedCaseInsensitiveWithPreset` (`internal/interfaces/tui/models_sort_test.go`); обновлены `docs/en|ru/tui.md`, `docs/en/architecture.md`, `docs/en/testing.md`.
+
+### English
+- **Alphabetical model sorting in all TUI model pickers** (`internal/providers/providers.go`, `internal/interfaces/tui`): new helper `providers.SortModelsByID(models []ModelInfo) []ModelInfo` returns a copy of the slice sorted alphabetically by model ID, case-insensitive (tie-break by the ID as-is); the preset catalog / `models.json` / `presets_extra.json` order stays unchanged and `providers.FilterModels` still preserves order. The helper is applied to every model list/picker: `/model` (`openModelPicker`), `/settings` "Default model" (`openDefaultModelPicker`), the agent model picker (`agentModelPickerItems`, `Model and effort…`), the Fallback add-model picker (`openFallbackModelPicker`), "Use in current session" (`useProviderInSession`), the provider "Models" visibility screen (`openProviderModelsVisibility`), the Connect model step (`openConnectModelStep`) and the provider probe model picker (`openProviderProbeModelPicker` — the default model stays first, the rest sorted). The provider/group order (connected first, `Default (inherit)`, `custom…`, `current`) and the service rows (refresh/hide_all/show_all/back) keep their places.
+- **Tests and docs**: `TestSortModelsByID` (`internal/providers/scope_test.go`), `TestModelListsSortedAlphabetically` and `TestModelListsSortedCaseInsensitiveWithPreset` (`internal/interfaces/tui/models_sort_test.go`); updated `docs/en|ru/tui.md`, `docs/en/architecture.md`, `docs/en/testing.md`.
+
+---
+
 ## 2026-12-30 — TUI: краткий футер (3 подсказки + выбранный агент), статусная строка работающих субагентов
 ## 2026-12-30 — TUI: minimal footer (3 hints + selected agent), running subagents status line
 

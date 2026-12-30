@@ -699,6 +699,9 @@ resolves a different value (model, provider, base URL, reasoning effort, `llm_ti
 URL credentials are masked). URLs and
 credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TUI errors (plus `/model` and
 `/session export` errors in line mode) additionally mask URLs (`MaskURLs`).
+Models inside each provider/group are shown sorted alphabetically (case-insensitive by model id); the provider
+order, the `current` row, `Default (inherit)`, `custom…` and service rows keep their places (the provider
+probe picker keeps the default model first, the rest sorted).
 - **`/settings`** (fullscreen mode): settings menu; Esc closes the menu, every item returns to the menu.
   Exactly 14 items in this order: "Providers", "Agents", "Default model", "Fallback", "Language", "Projects", "Workspaces", "LLM
   timeout", "Context window", "Compaction reserve", "Compaction keep tokens", "Queue mode", "Context

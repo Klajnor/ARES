@@ -673,7 +673,7 @@ func (a *fsApp) openModelPicker(back func()) {
 	hiddenModels := a.rt.HiddenModelsSet()
 	currentInList := false
 	for _, p := range a.sortedProvidersForPicker(list) {
-		for _, m := range providers.FilterModels(cfg.ScopedModels, p.ID, p.Models) {
+		for _, m := range providers.SortModelsByID(providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)) {
 			current := hasMatch && matchPreset.ID == p.ID && m.ID == cfg.Model
 			if current {
 				currentInList = true
@@ -793,7 +793,7 @@ func (a *fsApp) openDefaultModelPicker(back func()) {
 	currentInList := false
 	items := make([]selectItem, 0, 24)
 	for _, p := range ordered {
-		for _, m := range providers.FilterModels(cfg.ScopedModels, p.ID, p.Models) {
+		for _, m := range providers.SortModelsByID(providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)) {
 			current := hasMatch && matchPreset.ID == p.ID && m.ID == cfg.Model
 			if current {
 				currentInList = true

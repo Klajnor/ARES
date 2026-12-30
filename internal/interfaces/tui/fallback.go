@@ -252,7 +252,7 @@ func (a *fsApp) openFallbackModelPicker(agentName string, back func()) {
 	primaryPreset, primaryModel := a.agentPrimaryPresetAndModel(agentName)
 	items := make([]selectItem, 0, 24)
 	for _, p := range connected {
-		for _, m := range providers.FilterModels(cfg.ScopedModels, p.ID, p.Models) {
+		for _, m := range providers.SortModelsByID(providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)) {
 			if providers.ModelHiddenForPicker(p, m, hidden) {
 				continue
 			}

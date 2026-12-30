@@ -344,7 +344,7 @@ func (a *fsApp) agentModelPickerItems(agentName string) []selectItem {
 	prov, base, curModel := a.agentEffectiveModel(agentName)
 	matchPreset, hasMatch := providers.MatchIn(list, prov, base)
 	for _, p := range connected {
-		for _, m := range providers.FilterModels(cfg.ScopedModels, p.ID, p.Models) {
+		for _, m := range providers.SortModelsByID(providers.FilterModels(cfg.ScopedModels, p.ID, p.Models)) {
 			if providers.ModelHiddenForPicker(p, m, hiddenSet) {
 				continue
 			}
