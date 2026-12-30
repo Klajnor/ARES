@@ -735,7 +735,14 @@ func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, std
 
 	reader := bufio.NewReader(stdin)
 	for {
-		line, readErr := reader.ReadString('\n')
+		line, tooLong, readErr := readRPCLine(reader, maxRPCLineBytes)
+		if tooLong {
+			server.write(rpcResponse{Type: "response", Success: false, Error: t("cli.error.rpcLineTooLarge", maxRPCLineBytes>>20)})
+			if readErr != nil {
+				break
+			}
+			continue
+		}
 		line = strings.TrimRight(line, "\r\n")
 		if strings.TrimSpace(line) != "" {
 			if !server.handleLine(line) {
@@ -748,4 +755,37 @@ func runRPCWith(args []string, rootDir, settingsDir string, stdin io.Reader, std
 	}
 	server.waitTurn()
 	return 0
+}
+
+// maxRPCLineBytes — предел длины одной входной строки RPC (`ares rpc`): защита от OOM
+// при гигантской строке (без '\n' или огромном JSON) — как maxStdinTaskBytes в cli.go.
+const maxRPCLineBytes = 16 << 20
+
+// readRPCLine читает одну строку из r с ограничением длины max: слишком длинная строка
+// не буферизуется целиком — остаток строки сбрасывается вхолостую (до '\n' или EOF),
+// возвращается tooLong=true и ошибка завершения дренажа (nil — нашли '\n', io.EOF —
+// поток кончился, либо иная ошибка чтения).
+func readRPCLine(r *bufio.Reader, max int) (line string, tooLong bool, err error) {
+	var buf []byte
+	for {
+		frag, rerr := r.ReadSlice('\n')
+		if len(buf)+len(frag) > max {
+			derr := rerr
+			for derr == bufio.ErrBufferFull {
+				_, derr = r.ReadSlice('\n')
+			}
+			return "", true, derr
+		}
+		buf = append(buf, frag...)
+		if rerr == bufio.ErrBufferFull {
+			continue
+		}
+		if rerr == nil {
+			return string(buf), false, nil
+		}
+		if rerr == io.EOF && len(buf) > 0 {
+			return string(buf), false, io.EOF
+		}
+		return "", false, rerr
+	}
 }

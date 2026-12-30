@@ -474,7 +474,10 @@ tool (subagent/root task, validation, reviewer rejection, persistence, agent loo
 resolved per role and applied by the client; prompt rules for headless UI checks, usage snapshot timing and
 task status; skills discovery/`skill_read`, prompt template argument substitution, JSON event-stream mode
 (`run --mode json`) and RPC mode (`prompt`/`abort`/`get_state`/`new_session`/`shutdown`; new RPC commands in
-`cli/rpc_test.go`: `TestRPCSetModelAndThinkingLevel` — set_model model-only/provider/base_url (masked in
+`cli/rpc_test.go`: `TestRPCLineTooLargeDoesNotOOMAndContinues` — an RPC input line over `maxRPCLineBytes`
+(16 MiB) is drained without buffering, replies with the localized `cli.error.rpcLineTooLarge` error response,
+and reading continues with the next line (also covered: a too-long final line without a trailing newline);
+`TestRPCSetModelAndThinkingLevel` — set_model model-only/provider/base_url (masked in
 reply, trailing `/` stripped), empty `base_url` deletes `ARES_BASE_URL`, invalid model/provider/base_url
 leave settings unchanged, `get_state.reasoning_effort`, set_thinking_level `HIGH`/` XHIGH ` (trimmed, new level
 writes `ARES_REASONING_EFFORT` and the session entry)/off|none|unset|empty/invalid,
@@ -598,6 +601,11 @@ not hit the network); `internal/agent/runtime_settings_test.go` `TestBuildLLMApp
 uses the catalog only); `internal/i18n/catalog_parity_test.go` `TestCatalogParityENRU` (identical key
 sets, equal `%` verb count and order per key); `internal/buildinfo/agents_doc_test.go`
 `TestAgentsDocSizeAndAnchors` (AGENTS.md LF size < 32 KiB, 10 anchor phrases).
+LLM body limits (`internal/llm/limits_test.go`): `TestChatResponseBodyTooLarge` (2xx body over
+`maxResponseBodyBytes` 32 MiB → `llm.responseTooLarge`, not a JSON parse error), `TestChatStreamPlainJSONBodyTooLarge`
+(`scanStream` plain-JSON fallback over the cap), `TestChatHTTPErrorHugeBodyCapped` and
+`TestChatStreamHTTPErrorHugeBodyCapped` (non-2xx body over `maxErrorBodyBytes` 64 KiB → `*HTTPError` with the
+status preserved, short message).
 LLM headers (`internal/llm/headers_test.go`): `TestDefaultUserAgent` - `v0.0.0.25`/`0.0.0.25`/` V1.2.3 `/
 `vv1.0` → `ares/<version>`, empty/spaces/`v` → `ares/dev`; `TestWithSessionIDContext` — empty context and
 blank id ignored, trimmed value stored, nested `WithSessionID` override, empty replacement keeps the inner

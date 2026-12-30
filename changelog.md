@@ -5,6 +5,63 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — cli/llm: лимиты чтения входной строки RPC и тела ответа LLM
+## 2026-12-30 — cli/llm: input line and LLM response body read limits
+
+### Русский
+- **Дефект 1 (medium, OOM в `ares rpc`)**: `runRPCWith` (`internal/cli/rpc.go`) читал строки stdin через
+  `bufio.Reader.ReadString('\n')` без ограничения длины — гигантская строка (без `'\n'` или огромный
+  JSON) целиком копилась в памяти.
+- **Дефект 2 (medium, OOM при ответе LLM)**: `postJSONWithURL` (`internal/llm/client.go`) читал тело 2xx
+  ответа через `io.ReadAll(resp.Body)` без лимита (таймаут 120 с ограничивает время, но не объём); без
+  лимита читались тело не-2xx в streaming-путях (`chatOpenAIStream`, `chatAnthropicStream`) и
+  plain-JSON fallback в `scanStream` (`io.ReadAll(r)`).
+- **Фикс (rpc)**: константа `maxRPCLineBytes = 16 << 20` (16 MiB) и helper `readRPCLine(r, max)`:
+  строка длиннее лимита не буферизуется — остаток строки сбрасывается вхолостую (до `'\n'`/EOF),
+  в stdout пишется `{"type":"response","success":false,"error":"<локализованный cli.error.rpcLineTooLarge>"}`,
+  при найденном `'\n'` чтение продолжается со следующей строки, при EOF/ошибке — цикл завершается.
+  Новый i18n-ключ `cli.error.rpcLineTooLarge` (en+ru).
+- **Фикс (llm)**: константы `maxResponseBodyBytes = 32 << 20` (тело 2xx) и `maxErrorBodyBytes = 64 << 10`
+  (тело не-2xx), helper `readBodyLimited(r, max)` (читает `max+1` байт и сообщает `truncated`),
+  `responseTooLargeError` с новым i18n-ключом `llm.responseTooLarge` (en+ru, с URL-суффиксом). 2xx-тело
+  больше 32 MiB → ошибка (без молчаливой обрезки и без парсинга битого JSON); тело не-2xx читается до
+  64 KiB (статус и `*HTTPError` сохраняются); `scanStream` plain-JSON fallback ограничен тем же
+  `maxResponseBodyBytes` с учётом уже прочитанной первой строки. Контракт нормальных ответов не изменён.
+- **Тесты**: `internal/cli/rpc_test.go` `TestRPCLineTooLargeDoesNotOOMAndContinues` (слишком длинная
+  строка + продолжение чтения; слишком длинная последняя строка без `'\n'`); новый
+  `internal/llm/limits_test.go`: `TestChatResponseBodyTooLarge`,
+  `TestChatStreamPlainJSONBodyTooLarge`, `TestChatHTTPErrorHugeBodyCapped`,
+  `TestChatStreamHTTPErrorHugeBodyCapped`. Docs: `docs/en/cli-rpc.md`, `docs/ru/cli-rpc.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`.
+
+### English
+- **Defect 1 (medium, OOM in `ares rpc`)**: `runRPCWith` (`internal/cli/rpc.go`) read stdin lines via
+  `bufio.Reader.ReadString('\n')` with no length limit — a giant line (no `'\n'` or huge JSON) was copied
+  into memory in full.
+- **Defect 2 (medium, OOM on an LLM response)**: `postJSONWithURL` (`internal/llm/client.go`) read a 2xx
+  body via `io.ReadAll(resp.Body)` without a limit (the 120 s timeout bounds time, not size); non-2xx bodies
+  in the streaming paths (`chatOpenAIStream`, `chatAnthropicStream`) and the plain-JSON fallback in
+  `scanStream` (`io.ReadAll(r)`) were unbounded too.
+- **Fix (rpc)**: `maxRPCLineBytes = 16 << 20` (16 MiB) and helper `readRPCLine(r, max)`: an over-long line
+  is not buffered — the rest of the line is drained (up to `'\n'`/EOF), stdout receives
+  `{"type":"response","success":false,"error":"<localized cli.error.rpcLineTooLarge>"}`, reading continues
+  with the next line when `'\n'` was found and the loop ends on EOF/error. New i18n key
+  `cli.error.rpcLineTooLarge` (en+ru).
+- **Fix (llm)**: `maxResponseBodyBytes = 32 << 20` (2xx body) and `maxErrorBodyBytes = 64 << 10` (non-2xx
+  body), helper `readBodyLimited(r, max)` (reads `max+1` bytes and reports `truncated`),
+  `responseTooLargeError` with the new i18n key `llm.responseTooLarge` (en+ru, with the URL suffix). A 2xx
+  body over 32 MiB is an error (no silent truncation and no JSON parsing of a truncated body); a non-2xx
+  body is read up to 64 KiB (status and `*HTTPError` are preserved); the `scanStream` plain-JSON fallback is
+  bounded by the same `maxResponseBodyBytes` accounting for the already-read first line. Normal response
+  contracts are unchanged.
+- **Tests**: `internal/cli/rpc_test.go` `TestRPCLineTooLargeDoesNotOOMAndContinues` (over-long line plus
+  continued reading; over-long final line without `'\n'`); new `internal/llm/limits_test.go`:
+  `TestChatResponseBodyTooLarge`, `TestChatStreamPlainJSONBodyTooLarge`,
+  `TestChatHTTPErrorHugeBodyCapped`, `TestChatStreamHTTPErrorHugeBodyCapped`. Docs:
+  `docs/en/cli-rpc.md`, `docs/ru/cli-rpc.md`, `docs/en/architecture.md`, `docs/en/testing.md`.
+
+---
+
 ## 2026-12-30 — web: удаление сессии во время хода и неблокирующая SSE-запись
 ## 2026-12-30 — web: session deletion during an active turn and non-blocking SSE writes
 
