@@ -656,10 +656,17 @@ Default tool matrix:
 - **Projects** (`$ARES_DATA_DIR/projects.json`, atomic write, mutex): `name` (human-readable, the same
   rules as named workspaces: letters/digits of any alphabet, spaces, `_ . - ( ) + , & '`; first char a
   letter or digit; 1..100 runes; no `..`; normalized — edges trimmed, inner whitespace collapsed;
-  case-insensitive duplicates/lookup/rename), `description`, `paths` (1+ existing absolute normalized
-  folders), `vcs` (`git`/`svn`/`unknown`, detected from `.git`/`.svn`), `created_at`/`updated_at`.
-  CLI: `ares projects add <name> --path <dir> [--path <dir>...] [--description ...]`, `list [--json]`,
-  `show <name>`, `rename <old> <new>`, `remove <name>`.
+  case-insensitive duplicates/lookup/rename), `description`, `paths` (0..N existing absolute normalized
+  folders), `workspaces` (0..N names of attached named workspaces; their paths come from the
+  `workspaces.json` registry; at least one of `paths`/`workspaces` is required —
+  `storage.project.sourcesRequired`; names are canonical registry names, duplicates removed, archived
+  workspaces rejected for a new link — `storage.workspace.archived` — while an existing archived link keeps
+  resolving), `vcs` (`git`/`svn`/`unknown`, detected from explicit paths and attached workspace paths),
+  `created_at`/`updated_at`.
+  CLI: `ares projects add <name> [--path <dir>]... [--workspace <name>]... [--description ...]` (workspaces
+  only is allowed), `list [--json]`, `show <name>`, `rename <old> <new>`, `remove <name>`; `list`/`show`
+  display workspaces; `RenameWorkspace` updates project references, `RemoveWorkspace` refuses a workspace
+  used by a project (`storage.workspace.inUse`).
   Agents cannot create projects/tasks (users do via CLI/UI; evolution may add this later).
 - **Tasks** (`$ARES_DATA_DIR/tasks/<id>.json`, atomic, mutex): `id`, `title`, `description`, `source`
   (`manual` | `file` | integration name), `source_ref` (file path/URL/external id), `projects` (0..N names),

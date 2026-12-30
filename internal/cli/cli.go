@@ -816,10 +816,19 @@ func formatProjectCLI(p storage.Project, full bool) string {
 		if desc != "" {
 			parts = append(parts, desc)
 		}
-		if ru {
-			parts = append(parts, "пути: "+strings.Join(p.Paths, "; "))
-		} else {
-			parts = append(parts, "paths: "+strings.Join(p.Paths, "; "))
+		if len(p.Paths) > 0 {
+			if ru {
+				parts = append(parts, "пути: "+strings.Join(p.Paths, "; "))
+			} else {
+				parts = append(parts, "paths: "+strings.Join(p.Paths, "; "))
+			}
+		}
+		if len(p.Workspaces) > 0 {
+			if ru {
+				parts = append(parts, "воркспейсы: "+strings.Join(p.Workspaces, ", "))
+			} else {
+				parts = append(parts, "workspaces: "+strings.Join(p.Workspaces, ", "))
+			}
 		}
 		vcs := p.VCS
 		if vcs == "" {
@@ -834,15 +843,33 @@ func formatProjectCLI(p storage.Project, full bool) string {
 		if desc != "" {
 			fmt.Fprintf(&b, "описание: %s\n", desc)
 		}
-		b.WriteString("пути:\n")
+		if len(p.Paths) > 0 {
+			b.WriteString("пути:\n")
+		} else {
+			b.WriteString("пути: —\n")
+		}
 	} else {
 		if desc != "" {
 			fmt.Fprintf(&b, "description: %s\n", desc)
 		}
-		b.WriteString("paths:\n")
+		if len(p.Paths) > 0 {
+			b.WriteString("paths:\n")
+		} else {
+			b.WriteString("paths: —\n")
+		}
 	}
 	for _, path := range p.Paths {
 		fmt.Fprintf(&b, "  - %s\n", path)
+	}
+	if len(p.Workspaces) > 0 {
+		if ru {
+			b.WriteString("воркспейсы:\n")
+		} else {
+			b.WriteString("workspaces:\n")
+		}
+		for _, ws := range p.Workspaces {
+			fmt.Fprintf(&b, "  - %s\n", ws)
+		}
 	}
 	fmt.Fprintf(&b, "vcs: %s\ncreated_at: %s\nupdated_at: %s", p.VCS, p.CreatedAt, p.UpdatedAt)
 	return b.String()
@@ -872,6 +899,7 @@ func runProjects(args []string, rootDir, settingsDir string) int {
 	case "add":
 		name := ""
 		paths := []string{}
+		workspaces := []string{}
 		description := ""
 		for i := 0; i < len(rest); i++ {
 			arg := rest[i]
@@ -893,6 +921,12 @@ func runProjects(args []string, rootDir, settingsDir string) int {
 					return fail(fmt.Errorf("%s", t("cli.error.flagValue", "--path")))
 				}
 				paths = append(paths, v)
+			case arg == "--workspace" || strings.HasPrefix(arg, "--workspace="):
+				v, ok := takeValue()
+				if !ok {
+					return fail(fmt.Errorf("%s", t("cli.error.flagValue", "--workspace")))
+				}
+				workspaces = append(workspaces, v)
 			case arg == "--description" || strings.HasPrefix(arg, "--description="):
 				v, ok := takeValue()
 				if !ok {
@@ -912,11 +946,23 @@ func runProjects(args []string, rootDir, settingsDir string) int {
 		if name == "" {
 			return fail(errors.New(t("projects.usage")))
 		}
-		project, err := store.AddProject(storage.Project{Name: name, Description: description, Paths: paths})
+		project, err := store.AddProject(storage.Project{Name: name, Description: description, Paths: paths, Workspaces: workspaces})
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Println(t("projects.added", project.Name+" ("+strings.Join(project.Paths, "; ")+")"))
+		detail := strings.Join(project.Paths, "; ")
+		if len(project.Workspaces) > 0 {
+			wsText := "workspaces: " + strings.Join(project.Workspaces, ", ")
+			if i18n.Normalize(i18n.Lang()) == i18n.LangRU {
+				wsText = "воркспейсы: " + strings.Join(project.Workspaces, ", ")
+			}
+			if detail == "" {
+				detail = wsText
+			} else {
+				detail += "; " + wsText
+			}
+		}
+		fmt.Println(t("projects.added", project.Name+" ("+detail+")"))
 		return 0
 	case "list":
 		asJSON := false

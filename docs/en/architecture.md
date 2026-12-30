@@ -27,7 +27,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (Go SDK into `~/.ares/go`, version from `go.mod`) and `ares setup-src [--dir <dir>]` (ARES sources into `~/.ares/src`).
   Run: `go run ./cmd/ares run "<task>" [--session <id> | --continue | --fork <session-id> | --no-session] [--name <title>] [--workspace <dir>] [--model <m>] [--provider openai|anthropic] [--task-file <path>] [--project <name>]... [--image <path>]... [--mode text|json]` (value flags accept `--flag value` and `--flag=value`; exactly one positional `-` and no `--task-file` → `ares run -` reads the task from stdin via `readTaskFromStdin`, trimmed, max 16 MiB (`cli.error.stdinTooLarge` / `cli.error.stdinRead`), empty stdin → `cli.error.taskRequired`; `--continue` continues the most recently updated primary-capable session (`IsPrimaryRole`) and errors when none exists; `--fork <session-id>` clones a primary-capable session via `CloneSession` (the clone keeps the source's role) and runs in the clone with a new task, unknown/subagent-only role → error; `--name <title>` sets the title of a new session/clone and its task (trim, `security.Redact`, 200 runes); `--no-session` runs ephemerally via `RunOptions.Ephemeral` (no session/task/messages/usage written; text banner shows `-` for id/title and no usage summary; JSON emits a `session` header with empty id/title/timestamp); conflicts: `--continue`/`--fork`/`--name` vs `--session`, `--fork` and `--name` vs `--continue`, `--no-session` vs `--session`/`--continue`/`--fork`/`--name`, `--name` + `--fork` allowed; `--mode json` writes a JSONL event stream to stdout: a `session` header line, agent events, and an `error` line on failure; the setup wizard goes to stderr).
   RPC: `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai|anthropic]` — long-lived JSONL on stdin/stdout: requests `{id?, type, message?, title?, model?, provider?, base_url?, level?, instructions?, session_id?, entry_id?}` with `type` = `prompt` | `abort` | `get_state` | `new_session` | `set_model` | `set_thinking_level` | `compact` | `get_messages` | `clone` | `fork` | `shutdown`; replies `{id?, type:"response", command, success, data?, error?}` plus agent events as separate JSON lines; a new `AgentSystem` is built for every `prompt` (so `set_model`/`set_thinking_level` apply from the next turn); `get_state` data includes `reasoning_effort`; while a prompt turn streams, `prompt`/`set_model`/`set_thinking_level`/`compact`/`clone`/`fork` reply `busy` and `get_state`/`get_messages` are allowed; `shutdown` ends the process. One input line is capped at 16 MiB (`maxRPCLineBytes`): `readRPCLine` drains an over-long line without buffering it in full, writes an error response (`cli.error.rpcLineTooLarge`) and keeps reading from the next line.
-  Projects: `ares projects add <name> --path <dir> [--path <dir>...] [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects rename <old> <new>`, `ares projects remove <name>` (names are human-readable and matched case-insensitively; `list`/`show` mark archived projects `(archived)` via `projects.archivedTag`; `remove` refuses a project used by any session or task with `storage.project.inUse`; project JSON keeps `archived`).
+  Projects: `ares projects add <name> [--path <dir>]... [--workspace <name>]... [--description <text>]`, `ares projects list [--json]`, `ares projects show <name>`, `ares projects rename <old> <new>`, `ares projects remove <name>` (names are human-readable and matched case-insensitively; `--workspace` attaches named workspaces whose paths become project paths, workspaces only is allowed; `list`/`show` display workspaces; `list`/`show` mark archived projects `(archived)` via `projects.archivedTag`; `remove` refuses a project used by any session or task with `storage.project.inUse`; project JSON keeps `archived`).
   Sessions CLI (`internal/cli/sessions.go`): `ares sessions attach <id>` takes repeatable `--project <name>`... (additive: existing session project links are kept, new names appended, duplicates ignored; all names validated atomically before any change — unknown → `projects.notFound`, archived unless already linked → `storage.project.archived`) and repeatable `--workspace-name <name>`... (additive; unknown → `storage.workspace.notFound`, archived unless already linked → `storage.workspace.archived`), alongside `--workspace`/`--favorite` (attaches a favorite directory as a raw session workspace, detached with `detach --workspace`)/`--task-source`/`--task-ref`/`--task-title`/`--task-desc`; `detach` accepts only `--workspace`/`--project`/`--task` (without names it detaches all project links / the task link); `list --json`/`show --json` session views carry `projects` and `workspace_names` next to the legacy `project` mirror, `workspaces`, `effective_projects`/`effective_workspaces`; text output prints joined projects and a `workspace names:` line in `show`.
   Connection wizard: `go run ./cmd/ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K] [--reasoning-effort minimal|low|medium|high|xhigh|max] [--lang en|ru] [--yes]` (writes settings to the SQLite DB `~/.ares/ares.db`, prints its path; `.env` is no longer created/updated).
   Roles: `ares roles [--json]`. Version: `ares version` / `--version`. Help: `--help`.
@@ -2662,21 +2662,29 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `RemoveWorkspace` use `workspaceIndexByName` with `foldName`/`strings.EqualFold`; canonical names are stored
   in links), path must be an
   existing directory; `ListWorkspaces`/`GetWorkspace`/`AddWorkspace`
-  (duplicate name → `storage.workspace.exists`)/`RenameWorkspace` (updates `workspace_names` in sessions,
-  case-insensitively via `replaceProjectName`; a case-only change is allowed)/
-  `SetWorkspacePath`/`SetWorkspaceArchived`/`RemoveWorkspace` (refuses when a session references it —
-  `storage.workspace.inUse`)), `$ARES_DATA_DIR/tasks/<id>.json` (tasks),
-  `$ARES_DATA_DIR/favorites.json` (favorite dirs). `projects.go`: `Project{Name, Paths, Description, VCS,
-  Archived, CreatedAt, UpdatedAt}`; human-readable `Name` by the same unified rules (`ValidateProjectName` →
-  `validateDisplayName`; `normalizeDisplayName` in `AddProject`/`RenameProject`; old slugs remain valid);
-  `GetProject`/`RenameProject`/`SetProject*`/`RemoveProject` match case-insensitively via
-  `projectIndexByName`; `AddProject`/`ListProjects`, `RenameProject` (updates `projects`/`project` in sessions
-  and `projects` in tasks case-insensitively; case-only rename allowed), `SetProjectDescription`,
-  `SetProjectPaths` (existing directories, at least one, VCS recomputed), `SetProjectArchived`; `RemoveProject`
-  refuses in-use projects (referenced by a session or task — `storage.project.inUse`, case-insensitive);
-  `validateProjectLinksLocked`/`validateWorkspaceLinksLocked` return canonical registry names (input order,
-  deduped case-insensitively), reject unknown names (`storage.task.unknownProjects` for projects,
-  `storage.workspace.notFound` for workspaces) and archived entities unless already linked in any case
+  (duplicate name → `storage.workspace.exists`)/`RenameWorkspace` (updates `workspace_names` in sessions and
+  `Project.Workspaces` in projects, case-insensitively via `replaceProjectName`; a case-only change is
+  allowed)/`SetWorkspacePath`/`SetWorkspaceArchived`/`RemoveWorkspace` (refuses when a session or project
+  references it — `storage.workspace.inUse`)), `$ARES_DATA_DIR/tasks/<id>.json` (tasks),
+  `$ARES_DATA_DIR/favorites.json` (favorite dirs). `projects.go`: `Project{Name, Description, Paths,
+  Workspaces, VCS, Archived, CreatedAt, UpdatedAt}` (`Workspaces` is `json:"workspaces,omitempty"`, project
+  sources = explicit `Paths` and/or attached named workspaces); human-readable `Name` by the same unified
+  rules (`ValidateProjectName` → `validateDisplayName`; `normalizeDisplayName` in
+  `AddProject`/`RenameProject`; old slugs remain valid); `GetProject`/`RenameProject`/`SetProject*`/
+  `RemoveProject` match case-insensitively via `projectIndexByName`; `AddProject`/`ListProjects`,
+  `RenameProject` (updates `projects`/`project` in sessions and `projects` in tasks case-insensitively;
+  case-only rename allowed), `SetProjectDescription`, `SetProjectPaths` (existing directories; may be empty
+  when workspaces are attached; `storage.project.sourcesRequired` when no source remains; VCS recomputed),
+  `SetProjectWorkspaces` (replaces attached workspace names validated via `validateWorkspaceLinksLocked` —
+  canonical names, dedup, existing archived links allowed, new archived links rejected; same
+  `storage.project.sourcesRequired` guard), `SetProjectArchived`; `RemoveProject` refuses in-use projects
+  (referenced by a session or task — `storage.project.inUse`, case-insensitive); helpers
+  `projectWorkspacePaths` (workspace names → registry paths, missing skipped), `projectAllPaths` (Paths then
+  workspace paths, `sameProjectPath` dedup), `Store.ProjectPaths` (all project paths, dedup), and
+  `projectVCSLocked` (VCS from explicit paths + workspace paths); `validateProjectLinksLocked`/
+  `validateWorkspaceLinksLocked` return canonical registry names (input order, deduped case-insensitively),
+  reject unknown names (`storage.task.unknownProjects` for projects, `storage.workspace.notFound` for
+  workspaces) and archived entities unless already linked in any case
   (`storage.project.archived`/`storage.workspace.archived`); `normalizeNameList` dedups by `foldName`.
   `links.go`: session meta `workspaces`/`workspace_names`/`projects` (+ legacy `project` mirror; `normalizeLinks`
   merges a legacy `project` into `projects` on load and mirrors `project = projects[0]`),
@@ -2687,8 +2695,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `SetSessionTask` and `SetSessionTrackerTask` (find-or-create task by `source` case-insensitive +
   `source_ref`; detach/relink removes the session from the previous task's `session_ids`, task stays),
   `EffectiveProjects` (session `projects` + task projects, deduped, archived included when linked) and
-  `EffectiveWorkspaces` (explicit session `workspaces` → linked named workspace paths → effective project
-  paths, deduped), `SearchSessions(SessionFilter{Workspace, Project, Task})` (AND; workspace path
+  `EffectiveWorkspaces` (explicit session `workspaces` → session `workspace_names` registry paths → for each
+  effective project `Paths` then its `Workspaces` registry paths, `sameProjectPath` dedup; missing registry
+  names skipped), `SearchSessions(SessionFilter{Workspace, Project, Task})` (AND; workspace path
   match/containment, case-insensitive substrings for effective project names and task
   id/title/source/source_ref/description; sorted like
   the session list), and favorites `ListFavorites`/`AddFavorite`/`RemoveFavorite`. Cascading delete follows
@@ -2703,7 +2712,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   session `workspace_names`, archive flag, effective paths, link rules, in-use remove refusal;
   `TestEffectiveWorkspacesWithNamedSpacesAndNamedProjects` — explicit → named → project order, dedup;
   `TestLegacySessionProjectJSONAndImportMultiLinks` — legacy `project` loads as `projects: [project]`,
-  import keeps known `projects`/`workspace_names` only).
+  import keeps known `projects`/`workspace_names` only), `internal/storage/project_workspaces_test.go`
+  (`TestProjectWithWorkspacesValidationAndVCS` — workspace-only/both sources, canonical dedup, VCS from
+  workspace paths, `sourcesRequired`/`notFound`/`archived`/`exists` errors, `workspaces` omitempty;
+  `TestProjectWorkspacesEffectivePathsAndArchived` — `ProjectPaths`, effective order
+  (session raw → session names → project paths → project workspaces), dedup, existing archived links
+  resolve/new archived rejected, source guards; `TestRenameWorkspaceUpdatesProjectRefs` — rename updates
+  `Project.Workspaces` case-insensitively; `TestRemoveWorkspaceInUseByProject` — in-use refusal by project and
+  session; `TestProjectsJSONBackwardCompatible` — old `projects.json` without `workspaces`;
+  `TestProjectWorkspacesSkipMissingRegistryEntry` — missing registry name skipped).
 - `internal/tools/` — `registry.go` (`Tool` incl. `ExecutionMode` — "parallel" default or "sequential" for
   the whole batch, `ToolContext{RootDir, DataDir, KnowledgeDir, Role,
   WorkspaceDir, WorkspaceDirs, WorkspaceExplicit, SessionID, SettingsDir, SessionsDir, AskUser, AskPermission}`
@@ -3365,7 +3382,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     args, `/workspace add|rm <name|dir>`, `/workspace list` with named workspaces, `/session
     project|workspace` args; `TestExportJSONLProjectsWorkspacesHeader` — the JSONL export header carries
     `projects` + `workspace_names` (+ legacy `project`/`workspaces`); `TestProjectsWorkspacesRussian` — RU
-    labels/hints), adapted tests (`links_test.go`, `session_management_test.go`, `menu_minimize_test.go`,
+    labels/hints; `TestSettingsProjectWorkspacesAddAndEdit` — add-project wizard workspace step (paths empty),
+    "Workspaces…" editor attach/detach statuses and `sourcesRequired` refusal when detaching the last
+    workspace of a path-less project; `TestSettingsProjectWorkspacesAddStepBackAndPaths` — "Back" from the
+    workspace step keeps paths, last explicit path can be removed when a workspace is attached), adapted
+    tests (`links_test.go`, `session_management_test.go`, `menu_minimize_test.go`,
     `menu_test.go`, `instant_commands_test.go`).
   - Input while a turn runs (fullscreen): input is not blocked once the agent turn starts (`runQueue` — an
     `agent.MessageQueue` — is non-nil; during `/session compact` the turn has no queue and submit shows the

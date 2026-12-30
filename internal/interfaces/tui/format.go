@@ -518,9 +518,19 @@ func sessionLinksText(store *storage.Store, s storage.Session) string {
 	return cleanSingleLine(strings.Join(parts, " · "))
 }
 
-// projectDescText — краткое описание проекта: VCS · пути.
+// projectDescText — краткое описание проекта: VCS · явные пути · привязанные workspace.
 func projectDescText(p storage.Project) string {
-	return strings.TrimSpace(p.VCS + " · " + strings.Join(p.Paths, "; "))
+	parts := make([]string, 0, 3)
+	if vcs := strings.TrimSpace(p.VCS); vcs != "" {
+		parts = append(parts, vcs)
+	}
+	if len(p.Paths) > 0 {
+		parts = append(parts, strings.Join(p.Paths, "; "))
+	}
+	if len(p.Workspaces) > 0 {
+		parts = append(parts, "ws: "+strings.Join(p.Workspaces, ", "))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // projectDescWithArchived добавляет локализованную пометку архивного проекта.

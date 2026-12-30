@@ -123,8 +123,10 @@ JSONL-потоке), `--tools <list>`,
 `ares rpc --model`/`--provider` применяются к собственной primary-capable роли запуска сессии (не только к
 `rt.Primary`), поэтому при продолжении legacy-сессии `orchestrator`/`build`/`plan` переопределения
 действуют на её роль, а текстовый баннер показывает провайдера/модель роли запуска.
-Проекты: `ares projects add|list|show|rename|remove` (имена проектов и workspace человекочитаемые, сравнение
-без учёта регистра).
+Проекты: `ares projects add <имя> [--path <dir>]... [--workspace <имя>]... [--description <текст>] | list
+[--json] | show <имя> | rename <старое> <новое> | remove <имя>` (имена проектов и workspace человекочитаемые,
+сравнение без учёта регистра; `--workspace` привязывает именованный воркспейс, его пути входят в проект;
+можно указать только воркспейсы; `show`/`list` показывают воркспейсы).
 Сессии и избранное: `ares sessions list [--workspace <dir>] [--project <имя>] [--task <запрос>] [--json]`,
 `ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
 [--project <имя>]... [--workspace-name <имя>]... [--task-source <s> --task-ref <r> [--task-title <t>]
@@ -307,6 +309,11 @@ JSONL сессии (поле `images`) для сессионных прогон�
   (первое имя), `workspaces` (явные каталоги) и `effective_projects`/`effective_workspaces`; текстовый вывод
   показывает объединённые имена проектов в списке и строки `проект:` (объединённые) и `имена воркспейсов:`
   в `show`.
+- `ares projects add <имя> [--path <dir>]... [--workspace <имя>]... [--description <текст>]` задаёт проект
+  явными папками и/или привязанными именованными воркспейсами (нужен хотя бы один источник; можно только
+  воркспейсы; их пути берутся из `$ARES_DATA_DIR/workspaces.json` и входят в пути проекта); `list`/`show`
+  показывают привязанные воркспейсы (`воркспейсы: a, b` в списке, секция `воркспейсы:` в `show` и
+  `"workspaces"` в `list --json`).
 - `ares projects list` / `show` помечают архивные проекты `(в архиве)` (`projects.archivedTag`); `ares
   projects remove <имя>` отказывает для проекта, используемого сессией или задачей
   (`storage.project.inUse`) — архивируйте его (TUI `/settings` → «Проекты»); `ares projects rename <старое>

@@ -883,3 +883,171 @@ func TestProjectsWorkspacesRussian(t *testing.T) {
 		}
 	}
 }
+
+// TestSettingsProjectWorkspacesAddAndEdit: проект можно создать только из
+// workspace'ов (шаг выбора в мастере), затем привязать/отвязать workspace'ы в
+// действии «Workspaces…»; попытка отвязать последний workspace у проекта без
+// путей даёт ошибку и переоткрывает пикер.
+func TestSettingsProjectWorkspacesAddAndEdit(t *testing.T) {
+	a, _ := newMenuApp(t)
+	store := a.rt.Storage
+	dir1, dir2 := t.TempDir(), t.TempDir()
+	if _, err := store.AddWorkspace(storage.Workspace{Name: "ws1", Path: dir1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddWorkspace(storage.Workspace{Name: "ws2", Path: dir2}); err != nil {
+		t.Fatal(err)
+	}
+
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "projects")
+	pickValue(t, a, "add")
+	replaceManageInput(t, a, "alpha")
+	replaceManageInput(t, a, "")
+	// Активные workspace есть → открыт переключаемый список.
+	d := openSelectDialog(t, a)
+	if d.Title() != "Project workspaces: alpha" {
+		t.Fatalf("workspaces step title = %q", d.Title())
+	}
+	if len(d.bodyLines) == 0 {
+		t.Error("workspaces step must show a hint in bodyLines")
+	}
+	if it := selectItemByValue(t, a, "toggle:ws1"); it.Label != "[ ] ws1" {
+		t.Errorf("ws1 item = %+v", it)
+	}
+	_ = selectItemByValue(t, a, "toggle:ws2")
+	_ = selectItemByValue(t, a, "done")
+	_ = selectItemByValue(t, a, "back")
+	pickValue(t, a, "toggle:ws1")
+	if d := openSelectDialog(t, a); d.Title() != "Project workspaces: alpha" {
+		t.Fatalf("после toggle ожидался список workspace'ов, получено %q", d.Title())
+	}
+	if it := selectItemByValue(t, a, "toggle:ws1"); it.Label != "[x] ws1" {
+		t.Errorf("ws1 after toggle = %+v", it)
+	}
+	pickValue(t, a, "done")
+	if d := openInputDialog(t, a); d.Title() != "Project description" {
+		t.Fatalf("после done ожидалось описание, получено %q", d.Title())
+	}
+	replaceManageInput(t, a, "")
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Project added: alpha" {
+		t.Errorf("project added block = %v %q", kind, text)
+	}
+	proj, err := store.GetProject("alpha")
+	if err != nil || proj == nil || len(proj.Paths) != 0 || len(proj.Workspaces) != 1 || proj.Workspaces[0] != "ws1" {
+		t.Fatalf("project after add = %+v, %v", proj, err)
+	}
+	if it := selectItemByValue(t, a, "open:alpha"); !strings.Contains(it.Desc, "ws: ws1") {
+		t.Errorf("project item desc = %q", it.Desc)
+	}
+
+	// Действия → Workspaces…: привязка и отвязка.
+	pickValue(t, a, "open:alpha")
+	pickValue(t, a, "workspaces")
+	if d := openSelectDialog(t, a); d.Title() != "Workspaces: alpha" {
+		t.Fatalf("workspaces editor title = %q", d.Title())
+	}
+	if it := selectItemByValue(t, a, "toggle:ws1"); it.Label != "[x] ws1" {
+		t.Errorf("editor ws1 = %+v", it)
+	}
+	if it := selectItemByValue(t, a, "toggle:ws2"); it.Label != "[ ] ws2" {
+		t.Errorf("editor ws2 = %+v", it)
+	}
+	_ = selectItemByValue(t, a, "back")
+	pickValue(t, a, "toggle:ws2")
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Workspace ws2 attached to project alpha" {
+		t.Errorf("attach block = %v %q", kind, text)
+	}
+	if d := openSelectDialog(t, a); d.Title() != "Workspaces: alpha" {
+		t.Fatalf("после attach ожидался редактор, получено %q", d.Title())
+	}
+	if it := selectItemByValue(t, a, "toggle:ws2"); it.Label != "[x] ws2" {
+		t.Errorf("ws2 after attach = %+v", it)
+	}
+	if it := selectItemByValue(t, a, "toggle:ws1"); it.Label != "[x] ws1" {
+		t.Errorf("ws1 still attached = %+v", it)
+	}
+	pickValue(t, a, "toggle:ws1")
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Workspace ws1 detached from project alpha" {
+		t.Errorf("detach block = %v %q", kind, text)
+	}
+	if proj, _ := store.GetProject("alpha"); proj == nil || len(proj.Workspaces) != 1 || proj.Workspaces[0] != "ws2" {
+		t.Fatalf("after detach ws1 = %+v", proj)
+	}
+	// Отвязка последнего workspace у проекта без путей — ошибка, пикер переоткрыт.
+	pickValue(t, a, "toggle:ws2")
+	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "at least one --path or --workspace is required") {
+		t.Errorf("detach last block = %v %q", kind, text)
+	}
+	if d := openSelectDialog(t, a); d.Title() != "Workspaces: alpha" {
+		t.Fatalf("после ошибки ожидался редактор, получено %q", d.Title())
+	}
+	if proj, _ := store.GetProject("alpha"); proj == nil || len(proj.Workspaces) != 1 || proj.Workspaces[0] != "ws2" {
+		t.Fatalf("after failed detach = %+v", proj)
+	}
+	pickValue(t, a, "back")
+	if d := openSelectDialog(t, a); d.Title() != "Project: alpha" {
+		t.Fatalf("Back из редактора: ожидались actions, получено %q", d.Title())
+	}
+}
+
+// TestSettingsProjectWorkspacesAddStepBackAndPaths: мастер добавления проекта —
+// «Назад» из шага workspace'ов возвращает к вводу путей с сохранённым значением;
+// у проекта с workspace'ом можно убрать последний явный путь.
+func TestSettingsProjectWorkspacesAddStepBackAndPaths(t *testing.T) {
+	a, _ := newMenuApp(t)
+	store := a.rt.Storage
+	dir1, p1 := t.TempDir(), t.TempDir()
+	if _, err := store.AddWorkspace(storage.Workspace{Name: "ws1", Path: dir1}); err != nil {
+		t.Fatal(err)
+	}
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "projects")
+	pickValue(t, a, "add")
+	replaceManageInput(t, a, "beta")
+	if d := openInputDialog(t, a); d.Title() != "Project paths" {
+		t.Fatalf("paths step title = %q", d.Title())
+	}
+	replaceManageInput(t, a, p1)
+	if d := openSelectDialog(t, a); d.Title() != "Project workspaces: beta" {
+		t.Fatalf("workspaces step title = %q", d.Title())
+	}
+	pickValue(t, a, "back")
+	if d := openInputDialog(t, a); d.Title() != "Project paths" || d.Value() != p1 {
+		t.Fatalf("после Back ожидался ввод путей с %q, получено %q %q", p1, d.Title(), d.Value())
+	}
+	replaceManageInput(t, a, p1)
+	pickValue(t, a, "done")
+	if d := openInputDialog(t, a); d.Title() != "Project description" {
+		t.Fatalf("после done ожидалось описание, получено %q", d.Title())
+	}
+	replaceManageInput(t, a, "")
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Project added: beta" {
+		t.Errorf("project added block = %v %q", kind, text)
+	}
+	proj, err := store.GetProject("beta")
+	if err != nil || proj == nil || len(proj.Paths) != 1 || len(proj.Workspaces) != 0 {
+		t.Fatalf("project beta = %+v, %v", proj, err)
+	}
+	storedPath := proj.Paths[0]
+
+	// Привязать workspace, затем убрать единственный явный путь — допустимо.
+	pickValue(t, a, "open:beta")
+	pickValue(t, a, "workspaces")
+	pickValue(t, a, "toggle:ws1")
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Workspace ws1 attached to project beta" {
+		t.Errorf("attach ws1 block = %v %q", kind, text)
+	}
+	pickValue(t, a, "back")
+	if d := openSelectDialog(t, a); d.Title() != "Project: beta" {
+		t.Fatalf("Back из редактора: ожидались actions, получено %q", d.Title())
+	}
+	pickValue(t, a, "paths")
+	pickValue(t, a, "rm:"+storedPath)
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Path removed: "+storedPath {
+		t.Errorf("path removed block = %v %q", kind, text)
+	}
+	if proj, _ := store.GetProject("beta"); proj == nil || len(proj.Paths) != 0 || len(proj.Workspaces) != 1 || proj.Workspaces[0] != "ws1" {
+		t.Fatalf("after path removal = %+v", proj)
+	}
+}

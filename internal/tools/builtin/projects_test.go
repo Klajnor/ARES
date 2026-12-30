@@ -295,3 +295,42 @@ func TestTaskSetStatusTool(t *testing.T) {
 		t.Error("task_set_status без сессии должен быть ошибкой")
 	}
 }
+
+// TestProjectGetAndListShowWorkspaces: projects_list/project_get показывают
+// привязанные workspace'ы проекта (включая проект только из workspace'ов).
+func TestProjectGetAndListShowWorkspaces(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	dataDir := filepath.Join(t.TempDir(), "data")
+	store := storage.New(dataDir)
+	dir1, dir2 := t.TempDir(), t.TempDir()
+	if _, err := store.AddWorkspace(storage.Workspace{Name: "ws1", Path: dir1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddWorkspace(storage.Workspace{Name: "ws2", Path: dir2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddProject(storage.Project{Name: "wsonly", Description: "WS only", Workspaces: []string{"ws1", "ws2"}}); err != nil {
+		t.Fatal(err)
+	}
+	toolsList := ProjectsTools()
+	list := findTool(t, toolsList, "projects_list")
+	get := findTool(t, toolsList, "project_get")
+	ctx := tools.ToolContext{RootDir: t.TempDir(), DataDir: dataDir, KnowledgeDir: filepath.Join(dataDir, "knowledge"), WorkspaceDir: dir1, Role: "worker"}
+
+	out, err := list.Execute(context.Background(), map[string]any{}, ctx)
+	if err != nil || !strings.Contains(out, "wsonly") || !strings.Contains(out, "workspaces: ws1, ws2") {
+		t.Errorf("projects_list = %q, %v", out, err)
+	}
+	if strings.Contains(out, "paths:") {
+		t.Errorf("projects_list must omit empty paths: %q", out)
+	}
+	out, err = get.Execute(context.Background(), map[string]any{"name": "wsonly"}, ctx)
+	if err != nil || !strings.Contains(out, "paths: —") || !strings.Contains(out, "workspaces:") || !strings.Contains(out, "  - ws1") || !strings.Contains(out, "  - ws2") {
+		t.Errorf("project_get = %q, %v", out, err)
+	}
+	t.Setenv("ARES_LANG", "ru")
+	out, err = get.Execute(context.Background(), map[string]any{"name": "wsonly"}, ctx)
+	if err != nil || !strings.Contains(out, "пути: —") || !strings.Contains(out, "воркспейсы:") {
+		t.Errorf("project_get ru = %q, %v", out, err)
+	}
+}

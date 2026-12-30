@@ -474,10 +474,31 @@ func (s *AgentSystem) taskPromptInfo(sessionID string) string {
 			if strings.TrimSpace(project.Description) != "" {
 				desc = " — " + project.Description
 			}
+			pathsText := strings.Join(project.Paths, "; ")
+			wsText := strings.Join(project.Workspaces, ", ")
+			detail := ""
 			if ru {
-				fmt.Fprintf(&b, "  - %s: пути: %s (vcs: %s)%s\n", project.Name, strings.Join(project.Paths, "; "), project.VCS, desc)
+				if pathsText != "" {
+					detail = "пути: " + pathsText
+				}
+				if wsText != "" {
+					if detail != "" {
+						detail += "; "
+					}
+					detail += "воркспейсы: " + wsText
+				}
+				fmt.Fprintf(&b, "  - %s: %s (vcs: %s)%s\n", project.Name, detail, project.VCS, desc)
 			} else {
-				fmt.Fprintf(&b, "  - %s: paths: %s (vcs: %s)%s\n", project.Name, strings.Join(project.Paths, "; "), project.VCS, desc)
+				if pathsText != "" {
+					detail = "paths: " + pathsText
+				}
+				if wsText != "" {
+					if detail != "" {
+						detail += "; "
+					}
+					detail += "workspaces: " + wsText
+				}
+				fmt.Fprintf(&b, "  - %s: %s (vcs: %s)%s\n", project.Name, detail, project.VCS, desc)
 			}
 		}
 	}

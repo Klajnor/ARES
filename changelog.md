@@ -3,6 +3,27 @@
 Формат: новые записи сверху. Каждая запись — на русском и английском. /
 Newest entries first. Every entry is bilingual RU + EN.
 
+## 2026-12-30 — проект может быть задан явными папками и/или воркспейсами
+## 2026-12-30 — a project can be defined by explicit folders and/or workspaces
+
+### Русский
+- **`Project.Workspaces` (`json:"workspaces,omitempty"`)**: проект задаётся явными `Paths` и/или привязанными именованными workspace (хотя бы один источник, `storage.project.sourcesRequired`). Имена workspace валидируются по реестру `workspaces.json` (канонические имена, дубликаты убираются; несуществующий → `storage.workspace.notFound`, архивный для новой привязки → `storage.workspace.archived`; уже существующая архивная привязка продолжает резолвиться).
+- **Эффективные workspace и VCS**: после путей проекта добавляются пути его привязанных workspace (порядок: `session.Workspaces` → `session.WorkspaceNames` → для каждого эффективного проекта `Paths`, затем `Workspaces`; дедуп по `sameProjectPath`); VCS проекта определяется по явным путям и путям workspace'ов; новый `Store.ProjectPaths` (пути проекта без дублей); `AddProject`/`SetProjectPaths` допускают пустые `Paths` при наличии workspace; новый `SetProjectWorkspaces`.
+- **Переименование/удаление workspace**: `RenameWorkspace` обновляет ссылки в проектах (`Project.Workspaces`) наряду с сессиями; `RemoveWorkspace` отказывает `storage.workspace.inUse`, если на workspace ссылается проект (теперь «сессиями или проектами»).
+- **CLI**: `ares projects add <name> [--path <dir>]... [--workspace <name>]... [--description <text>]` (можно только `--workspace`); `list`/`show` показывают workspace'ы; `ares run --project` берёт первый путь проекта из явных путей или путей его workspace'ов, автопривязка проекта по workspace учитывает все пути проекта.
+- **TUI**: в действиях проекта появилось «Воркспейсы…» (переключаемый список активных и привязанных архивных workspace'ов, статусы привязки/отвязки; у проекта без путей нельзя отвязать последний workspace); мастер добавления проекта получил шаг выбора workspace'ов (пути можно оставить пустыми, «Назад» возвращает к вводу путей); описание проекта в списке показывает `ws: …`.
+- **i18n, тесты, документация**: новые ключи en/ru, тесты storage/CLI/app/TUI/tools, обновлены `docs/en|ru/*` и `readme.md`. `AGENTS.md` не изменялся.
+
+### English
+- **`Project.Workspaces` (`json:"workspaces,omitempty"`)**: a project is defined by explicit `Paths` and/or attached named workspaces (at least one source, `storage.project.sourcesRequired`). Workspace names are validated against the `workspaces.json` registry (canonical names, duplicates removed; missing → `storage.workspace.notFound`, archived for a new link → `storage.workspace.archived`; an existing archived link keeps resolving).
+- **Effective workspaces and VCS**: attached workspace paths are added after the project paths (order: `session.Workspaces` → `session.WorkspaceNames` → for each effective project `Paths`, then `Workspaces`; dedup by `sameProjectPath`); project VCS is detected from explicit paths and workspace paths; new `Store.ProjectPaths` (deduplicated project paths); `AddProject`/`SetProjectPaths` allow empty `Paths` when workspaces are attached; new `SetProjectWorkspaces`.
+- **Workspace rename/remove**: `RenameWorkspace` updates project references (`Project.Workspaces`) alongside sessions; `RemoveWorkspace` refuses with `storage.workspace.inUse` when a project references the workspace (now "sessions or projects").
+- **CLI**: `ares projects add <name> [--path <dir>]... [--workspace <name>]... [--description <text>]` (workspaces only is allowed); `list`/`show` display workspaces; `ares run --project` picks the first project path from explicit paths or its workspace paths, and project auto-attach by workspace considers all project paths.
+- **TUI**: project actions gained "Workspaces…" (toggle list of active and linked archived workspaces, attach/detach statuses; a project without paths cannot detach its last workspace); the add-project wizard gained a workspace selection step (paths may be empty, "Back" returns to path input); the project list description shows `ws: …`.
+- **i18n, tests, docs**: new en/ru keys, storage/CLI/app/TUI/tools tests, updated `docs/en|ru/*` and `readme.md`. `AGENTS.md` unchanged.
+
+---
+
 ## 2026-12-30 — человекочитаемые имена проектов и workspace (единые правила, поиск без учёта регистра)
 ## 2026-12-30 — human-readable project and workspace names (unified rules, case-insensitive lookup)
 

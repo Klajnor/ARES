@@ -89,12 +89,21 @@ func (a *fsApp) openProjectsManager() {
 func (a *fsApp) startAddProject() {
 	a.promptManageInput(a.tr("tui.manage.project.addNameTitle"), a.tr("tui.manage.project.addNamePrompt"), "",
 		func(name string) {
-			a.promptManageInput(a.tr("tui.manage.project.addPathsTitle"), a.tr("tui.manage.project.addPathsPrompt"), "",
-				func(pathsRaw string) {
-					paths := splitManagePathsRaw(pathsRaw)
+			a.openAddProjectPathsStep(name, "", nil, func() { a.openProjectsManager() })
+		}, func() { a.openProjectsManager() })
+}
+
+// openAddProjectPathsStep — шаг мастера добавления проекта: пути через ';' (можно
+// пусто, если будут выбраны workspace), затем выбор workspace и описание.
+func (a *fsApp) openAddProjectPathsStep(name, initial string, selected []string, back func()) {
+	a.promptManageInput(a.tr("tui.manage.project.addPathsTitle"), a.tr("tui.manage.project.addPathsPrompt"), initial,
+		func(pathsRaw string) {
+			paths := splitManagePathsRaw(pathsRaw)
+			a.openAddProjectWorkspacesStep(name, pathsRaw, selected,
+				func(wsNames []string) {
 					a.promptManageInput(a.tr("tui.manage.project.addDescTitle"), a.tr("tui.manage.project.addDescPrompt"), "",
 						func(desc string) {
-							created, err := a.rt.Storage.AddProject(storage.Project{Name: name, Paths: paths, Description: desc})
+							created, err := a.rt.Storage.AddProject(storage.Project{Name: name, Paths: paths, Workspaces: wsNames, Description: desc})
 							if err != nil {
 								a.addError(err)
 								a.openProjectsManager()
@@ -102,9 +111,75 @@ func (a *fsApp) startAddProject() {
 							}
 							a.manageStatusOK(a.tr("tui.manage.projectAdded", created.Name))
 							a.openProjectsManager()
-						}, func() { a.openProjectsManager() })
-				}, func() { a.openProjectsManager() })
-		}, func() { a.openProjectsManager() })
+						}, back)
+				},
+				func() { a.openAddProjectPathsStep(name, pathsRaw, selected, back) })
+		}, back)
+}
+
+// openAddProjectWorkspacesStep — шаг мастера: переключаемый список активных
+// workspace ([x]/[ ]) с «Готово» и «Назад»; если активных workspace нет — шаг
+// пропускается. back возвращает к вводу путей (введённые пути сохраняются).
+func (a *fsApp) openAddProjectWorkspacesStep(name, pathsRaw string, selected []string, onDone func([]string), back func()) {
+	spaces, err := a.rt.Storage.ListWorkspaces()
+	if err != nil {
+		a.addError(err)
+		a.openProjectsManager()
+		return
+	}
+	active := make([]storage.Workspace, 0, len(spaces))
+	for _, ws := range spaces {
+		if !ws.Archived {
+			active = append(active, ws)
+		}
+	}
+	if len(active) == 0 {
+		onDone(selected)
+		return
+	}
+	items := make([]selectItem, 0, len(active)+2)
+	for _, ws := range active {
+		mark := "[ ]"
+		if containsName(selected, ws.Name) {
+			mark = "[x]"
+		}
+		items = append(items, selectItem{Label: mark + " " + ws.Name, Desc: cleanSingleLine(ws.Path), Value: "toggle:" + ws.Name})
+	}
+	items = append(items,
+		selectItem{Label: a.tr("tui.manage.project.workspacesDone"), Desc: a.tr("tui.manage.project.workspacesDoneDesc", len(selected)), Value: "done"},
+		a.backItem(),
+	)
+	a.openSelect(a.tr("tui.manage.project.addWorkspacesTitle", name), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" || res.Value == "back" {
+			back()
+			return
+		}
+		if res.Value == "done" {
+			onDone(selected)
+			return
+		}
+		if wsName, ok := strings.CutPrefix(res.Value, "toggle:"); ok {
+			next := toggleNameSelection(selected, wsName)
+			a.openAddProjectWorkspacesStep(name, pathsRaw, next, onDone, back)
+		}
+	})
+	if d, ok := a.dlg.(*selectDialog); ok {
+		d.bodyLines = WordWrap(a.tr("tui.manage.project.addWorkspacesHint"), 68)
+	}
+}
+
+// toggleNameSelection добавляет или убирает имя из выбора (без учёта регистра).
+func toggleNameSelection(selected []string, name string) []string {
+	if containsName(selected, name) {
+		kept := make([]string, 0, len(selected))
+		for _, item := range selected {
+			if !strings.EqualFold(item, name) {
+				kept = append(kept, item)
+			}
+		}
+		return kept
+	}
+	return append(append([]string(nil), selected...), name)
 }
 
 func (a *fsApp) openProjectActions(name string) {
@@ -122,6 +197,7 @@ func (a *fsApp) openProjectActions(name string) {
 	items := []selectItem{
 		{Label: a.tr("tui.manage.editDescription"), Desc: a.tr("tui.manage.editDescriptionDesc"), Value: "desc"},
 		{Label: a.tr("tui.manage.paths"), Desc: a.tr("tui.manage.pathsDesc"), Value: "paths"},
+		{Label: a.tr("tui.manage.projectWorkspaces"), Desc: a.tr("tui.manage.projectWorkspacesDesc"), Value: "workspaces"},
 		{Label: a.tr("tui.manage.rename"), Desc: a.tr("tui.manage.renameDesc"), Value: "rename"},
 		{Label: a.tr("tui.manage.archive"), Desc: a.tr("tui.manage.archiveDesc"), Value: "archive"},
 		a.backItem(),
@@ -145,6 +221,8 @@ func (a *fsApp) openProjectActions(name string) {
 				}, func() { a.openProjectActions(name) })
 		case "paths":
 			a.openProjectPaths(name)
+		case "workspaces":
+			a.openProjectWorkspaces(name)
 		case "rename":
 			a.promptManageInput(a.tr("tui.manage.project.renameTitle", name), a.tr("tui.manage.renamePrompt"), name,
 				func(v string) {
@@ -239,6 +317,111 @@ func (a *fsApp) openProjectPaths(name string) {
 			a.manageStatusOK(a.tr("tui.manage.pathRemoved", remove))
 			a.openProjectPaths(name)
 		}
+	})
+}
+
+// openProjectWorkspaces — переключаемый список workspace проекта: активные и уже
+// привязанные архивные (а также привязанные, но отсутствующие в реестре).
+func (a *fsApp) openProjectWorkspaces(name string) {
+	p, err := a.rt.Storage.GetProject(name)
+	if err != nil {
+		a.addError(err)
+		a.openProjectsManager()
+		return
+	}
+	if p == nil {
+		a.addError(fmt.Errorf("%s", a.tr("storage.project.notFound", name)))
+		a.openProjectsManager()
+		return
+	}
+	spaces, err := a.rt.Storage.ListWorkspaces()
+	if err != nil {
+		a.addError(err)
+		a.openProjectsManager()
+		return
+	}
+	choices := make([]storage.Workspace, 0, len(spaces)+len(p.Workspaces))
+	seen := map[string]bool{}
+	for _, ws := range spaces {
+		if ws.Archived && !containsName(p.Workspaces, ws.Name) {
+			continue
+		}
+		key := strings.ToLower(ws.Name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		choices = append(choices, ws)
+	}
+	for _, linked := range p.Workspaces {
+		key := strings.ToLower(linked)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		choices = append(choices, storage.Workspace{Name: linked, Archived: true})
+	}
+	if len(choices) == 0 {
+		a.addBlock(block{kind: blockPlain, text: a.tr("tui.manage.projectWorkspacesEmpty")})
+		a.openProjectActions(name)
+		return
+	}
+	items := make([]selectItem, 0, len(choices)+1)
+	for _, ws := range choices {
+		mark := "[ ]"
+		if containsName(p.Workspaces, ws.Name) {
+			mark = "[x]"
+		}
+		desc := cleanSingleLine(ws.Path)
+		if ws.Archived {
+			desc += a.tr("tui.manage.archivedSuffix")
+		}
+		items = append(items, selectItem{Label: mark + " " + ws.Name, Desc: desc, Value: "toggle:" + ws.Name})
+	}
+	items = append(items, a.backItem())
+	a.openSelect(a.tr("tui.dlg.projects.workspaces.title", name), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" || res.Value == "back" {
+			a.openProjectActions(name)
+			return
+		}
+		wsName, ok := strings.CutPrefix(res.Value, "toggle:")
+		if !ok {
+			a.openProjectWorkspaces(name)
+			return
+		}
+		cur, err := a.rt.Storage.GetProject(name)
+		if err != nil || cur == nil {
+			if err != nil {
+				a.addError(err)
+			}
+			a.openProjectWorkspaces(name)
+			return
+		}
+		if containsName(cur.Workspaces, wsName) {
+			kept := make([]string, 0, len(cur.Workspaces))
+			for _, item := range cur.Workspaces {
+				if !strings.EqualFold(item, wsName) {
+					kept = append(kept, item)
+				}
+			}
+			updated, err := a.rt.Storage.SetProjectWorkspaces(name, kept)
+			if err != nil {
+				a.addError(err)
+				a.openProjectWorkspaces(name)
+				return
+			}
+			a.manageStatusOK(a.tr("tui.manage.projectWorkspaceRemoved", wsName, updated.Name))
+		} else {
+			next := append(append([]string(nil), cur.Workspaces...), wsName)
+			updated, err := a.rt.Storage.SetProjectWorkspaces(name, next)
+			if err != nil {
+				a.addError(err)
+				a.openProjectWorkspaces(name)
+				return
+			}
+			a.manageStatusOK(a.tr("tui.manage.projectWorkspaceAdded", wsName, updated.Name))
+		}
+		a.openProjectWorkspaces(name)
 	})
 }
 
