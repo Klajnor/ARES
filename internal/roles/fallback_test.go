@@ -1,6 +1,7 @@
 package roles
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,6 +139,162 @@ func TestAgentsFallbackModelsValidationErrors(t *testing.T) {
 	}
 	if !config.ValidProvider("openai") {
 		t.Fatal("sanity")
+	}
+}
+
+func TestSetAgentFallbackPreservesFieldsValidatesAndClears(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	dir := t.TempDir()
+	path := writeAgents(t, dir, `{"default_agent":"orchestrator_smart","agents":{"worker":{"model":"deepseek/deepseek-chat","thinking":"high","description":"keep"},"reviewer":{"model":"deepseek/deepseek-chat"}}}`)
+
+	// Установка: порядок сохраняется, остальные поля/агенты не тронуты.
+	if err := SetAgentFallback(path, "worker", []string{"deepseek/deepseek-flash", "groq/llama"}); err != nil {
+		t.Fatalf("SetAgentFallback: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	for _, want := range []string{`"thinking": "high"`, `"description": "keep"`, `"fallback"`, `"deepseek/deepseek-flash"`, `"groq/llama"`, `"default_agent": "orchestrator_smart"`, `"reviewer"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("agents.json missing %s:\n%s", want, s)
+		}
+	}
+	if strings.Index(s, "deepseek/deepseek-flash") > strings.Index(s, "groq/llama") {
+		t.Errorf("fallback order not preserved in raw:\n%s", s)
+	}
+	rc := load(t, dir, map[string]string{})
+	if got := strings.Join(rc.Role("worker").FallbackModels, ","); got != "deepseek/deepseek-flash,groq/llama" {
+		t.Errorf("worker FallbackModels = %q", got)
+	}
+	if rc.Primary != "orchestrator_smart" {
+		t.Errorf("default_agent/Primary = %q", rc.Primary)
+	}
+	if got := rc.Role("reviewer"); got == nil || got.Model != "deepseek-chat" || got.ProviderID != "deepseek" || len(got.FallbackModels) != 0 {
+		t.Errorf("reviewer changed: %+v", got)
+	}
+
+	// Порядок: groq раньше deepseek.
+	if err := SetAgentFallback(path, "worker", []string{"groq/llama", "deepseek/deepseek-flash"}); err != nil {
+		t.Fatalf("SetAgentFallback reorder: %v", err)
+	}
+	raw, _ = os.ReadFile(path)
+	s = string(raw)
+	if strings.Index(s, "groq/llama") > strings.Index(s, "deepseek/deepseek-flash") {
+		t.Errorf("reordered fallback not preserved in raw:\n%s", s)
+	}
+	rc = load(t, dir, map[string]string{})
+	if got := strings.Join(rc.Role("worker").FallbackModels, ","); got != "groq/llama,deepseek/deepseek-flash" {
+		t.Errorf("worker reordered FallbackModels = %q", got)
+	}
+
+	// Очистка: поле fallback удалено, остальные поля записи сохранены.
+	if err := SetAgentFallback(path, "worker", nil); err != nil {
+		t.Fatalf("SetAgentFallback clear: %v", err)
+	}
+	raw, _ = os.ReadFile(path)
+	s = string(raw)
+	if strings.Contains(s, `"fallback"`) {
+		t.Errorf("worker fallback not removed:\n%s", s)
+	}
+	for _, want := range []string{`"model": "deepseek/deepseek-chat"`, `"thinking": "high"`, `"description": "keep"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("clear lost %s:\n%s", want, s)
+		}
+	}
+	rc = load(t, dir, map[string]string{})
+	if rc.Role("worker") == nil || len(rc.Role("worker").FallbackModels) != 0 {
+		t.Errorf("worker after clear = %+v", rc.Role("worker"))
+	}
+
+	// Запись только из fallback у агента с model: fallback удалён, model остался.
+	if err := SetAgentFallback(path, "reviewer", []string{"groq/llama"}); err != nil {
+		t.Fatalf("SetAgentFallback reviewer: %v", err)
+	}
+	if err := SetAgentFallback(path, "reviewer", nil); err != nil {
+		t.Fatalf("SetAgentFallback reviewer clear: %v", err)
+	}
+	raw, _ = os.ReadFile(path)
+	s = string(raw)
+	if strings.Contains(s, `"fallback"`) {
+		t.Errorf("reviewer fallback not removed:\n%s", s)
+	}
+	if !strings.Contains(s, `"reviewer"`) {
+		t.Errorf("reviewer entry removed though it has model:\n%s", s)
+	}
+	// Агент с записью только из fallback: очистка удаляет запись целиком.
+	if err := SetAgentFallback(path, "builder", []string{"groq/llama"}); err != nil {
+		t.Fatalf("SetAgentFallback builder: %v", err)
+	}
+	if err := SetAgentFallback(path, "builder", nil); err != nil {
+		t.Fatalf("SetAgentFallback builder clear: %v", err)
+	}
+	raw, _ = os.ReadFile(path)
+	if strings.Contains(string(raw), `"builder"`) {
+		t.Errorf("builder entry not removed:\n%s", raw)
+	}
+
+	// Нет файла: пустой список — no-op (файл не создаётся); непустой — создаёт файл.
+	missingDir := t.TempDir()
+	missing := filepath.Join(missingDir, "agents.json")
+	if err := SetAgentFallback(missing, "worker", nil); err != nil {
+		t.Fatalf("SetAgentFallback missing clear: %v", err)
+	}
+	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing agents.json must not be created on clear: err=%v", err)
+	}
+	if err := SetAgentFallback(missing, "worker", []string{"deepseek/deepseek-flash"}); err != nil {
+		t.Fatalf("SetAgentFallback missing set: %v", err)
+	}
+	raw, err = os.ReadFile(missing)
+	if err != nil {
+		t.Fatalf("agents.json not created: %v", err)
+	}
+	s = string(raw)
+	if !strings.Contains(s, `"fallback"`) || !strings.Contains(s, `"deepseek/deepseek-flash"`) {
+		t.Errorf("created agents.json content:\n%s", s)
+	}
+	if !strings.Contains(s, "\n  \"agents\"") {
+		t.Errorf("created agents.json must be 2-space indented:\n%s", s)
+	}
+
+	// Ошибки валидации: файл не изменяется.
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nine := []string{"m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9"}
+	cases := []struct {
+		name string
+		id   string
+		p    string
+		fb   []string
+		want string
+	}{
+		{"too many", "worker", path, nine, "too many fallback models"},
+		{"duplicate", "worker", path, []string{"groq/llama", "groq/llama"}, "duplicate fallback model"},
+		{"empty spec", "worker", path, []string{""}, "invalid model specification"},
+		{"blank spec", "worker", path, []string{"  "}, "invalid model specification"},
+		{"empty agent id", "  ", path, []string{"groq/llama"}, "empty agent id"},
+		{"empty path", "worker", "  ", []string{"groq/llama"}, "empty agents.json path"},
+	}
+	for _, tc := range cases {
+		err := SetAgentFallback(tc.p, tc.id, tc.fb)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want contains %q", tc.name, err, tc.want)
+		}
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Errorf("agents.json changed on validation errors:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+
+	// RU-локализация дубликата.
+	t.Setenv("ARES_LANG", "ru")
+	err = SetAgentFallback(path, "worker", []string{"groq/llama", "groq/llama"})
+	if err == nil || !strings.Contains(err.Error(), "дубликат резервной модели") || strings.Contains(err.Error(), "roles.error") {
+		t.Errorf("ru duplicate error = %v", err)
 	}
 }
 

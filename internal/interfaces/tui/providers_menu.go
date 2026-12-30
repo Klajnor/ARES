@@ -462,6 +462,16 @@ func (a *fsApp) openProviderModelsVisibility(providerID string, backToProvider f
 	}
 	reopen := func() { a.openProviderModelsVisibility(p.ID, backToProvider) }
 	hiddenSet := a.rt.HiddenModelsSet()
+	// Маркер fallback для выбранного агента (/settings → Fallback; по умолчанию primary).
+	fbAgent := ""
+	var fbChain []string
+	if a.rt.Roles != nil {
+		if agent := a.fallbackAgentName(); agent != "" {
+			if rc := a.rt.Roles.Role(agent); rc != nil {
+				fbAgent, fbChain = agent, rc.FallbackModels
+			}
+		}
+	}
 	allIDs := make([]string, 0, len(p.Models))
 	items := []selectItem{
 		{Label: a.tr("tui.providers.modelsRefresh"), Desc: a.tr("tui.providers.modelsRefreshDesc"), Value: "refresh"},
@@ -478,6 +488,9 @@ func (a *fsApp) openProviderModelsVisibility(providerID string, backToProvider f
 		}
 		if a.isCurrentDefaultModel(p.ID, m.ID) {
 			desc = a.tr("tui.model.current") + " · " + desc
+		}
+		if fbAgent != "" && fallbackChainContains(fbChain, p.ID+"/"+m.ID, m.ID) {
+			desc = desc + " · " + a.tr("tui.providers.modelInFallback", fbAgent)
 		}
 		items = append(items, selectItem{Label: m.ID, Desc: desc, Value: "m:" + m.ID})
 	}
@@ -537,13 +550,36 @@ func (a *fsApp) openProviderModelActions(p providers.Provider, m providers.Model
 	hiddenSet := a.rt.HiddenModelsSet()
 	visible := !hiddenSet[p.ID+"/"+m.ID]
 	currentDefault := a.isCurrentDefaultModel(p.ID, m.ID)
-	items := make([]selectItem, 0, 3)
+	// Действия fallback применяются к выбранному в /settings → Fallback агенту
+	// (по умолчанию — primary-агент).
+	fbAgent := ""
+	var fbChain []string
+	var fbPrimaryPreset, fbPrimaryModel string
+	if a.rt.Roles != nil {
+		if agent := a.fallbackAgentName(); agent != "" {
+			if rc := a.rt.Roles.Role(agent); rc != nil {
+				fbAgent, fbChain = agent, rc.FallbackModels
+				fbPrimaryPreset, fbPrimaryModel = a.agentPrimaryPresetAndModel(agent)
+			}
+		}
+	}
+	spec := p.ID + "/" + m.ID
+	inChain := fbAgent != "" && fallbackChainContains(fbChain, spec, m.ID)
+	isPrimaryModel := fbAgent != "" && m.ID == fbPrimaryModel && (fbPrimaryPreset == "" || p.ID == fbPrimaryPreset)
+	items := make([]selectItem, 0, 4)
 	if visible && a.rt.ProviderKeyStatus(p).Connected {
 		desc := a.tr("tui.providers.modelMakeDefaultDesc")
 		if currentDefault {
 			desc = a.tr("tui.model.current")
 		}
 		items = append(items, selectItem{Label: a.tr("tui.providers.modelMakeDefault"), Desc: desc, Value: "default"})
+	}
+	if visible && fbAgent != "" {
+		if inChain {
+			items = append(items, selectItem{Label: a.tr("tui.providers.modelFallbackRemove"), Desc: a.tr("tui.providers.modelFallbackRemoveDesc", fbAgent), Value: "fb_remove"})
+		} else if !isPrimaryModel {
+			items = append(items, selectItem{Label: a.tr("tui.providers.modelFallbackAdd"), Desc: a.tr("tui.providers.modelFallbackAddDesc", fbAgent), Value: "fb_add"})
+		}
 	}
 	if visible {
 		items = append(items, selectItem{Label: a.tr("tui.providers.modelHideAction"), Desc: a.tr("tui.providers.modelHideActionDesc"), Value: "hide"})
@@ -569,6 +605,32 @@ func (a *fsApp) openProviderModelActions(p providers.Provider, m providers.Model
 			a.status = text
 			a.addBlock(block{kind: blockPlain, text: text})
 			reopen()
+		case "fb_add":
+			if fbAgent == "" {
+				reopen()
+				return
+			}
+			chain := append(append([]string(nil), fbChain...), spec)
+			if len(chain) > maxFallbackModels {
+				a.addError(errors.New(a.tr("tui.fallback.full", maxFallbackModels)))
+				reopen()
+				return
+			}
+			a.saveAgentFallback(fbAgent, chain, reopen)
+		case "fb_remove":
+			if fbAgent == "" {
+				reopen()
+				return
+			}
+			filtered := make([]string, 0, len(fbChain))
+			for _, raw := range fbChain {
+				base := fallbackSpecBase(raw)
+				if base == spec || (!strings.Contains(base, "/") && base == m.ID) {
+					continue
+				}
+				filtered = append(filtered, raw)
+			}
+			a.saveAgentFallback(fbAgent, filtered, reopen)
 		case "hide", "show":
 			if err := a.rt.SetProviderModelsHidden(p.ID, []string{m.ID}, res.Value == "hide"); err != nil {
 				a.addError(err)

@@ -144,6 +144,9 @@ type fsApp struct {
 	// connectProbe — активная проба потока Connect (Providers → Connect): при успехе
 	// сохраняет ключ/настройки, при ошибке не пишет ничего; nil — обычная проба.
 	connectProbe *connectProbeRequest
+	// fallbackAgent — агент, выбранный в экране /settings → Fallback (к нему применяются
+	// действия fallback, в т.ч. в Providers → Models); "" — primary-агент.
+	fallbackAgent string
 	// Фоновое обновление каталога моделей провайдера (Providers → Models → Refresh):
 	// канал с буфером 1; поля трогает только главная горутина.
 	providerModelsRefreshCh     chan providerModelsRefreshOutcome

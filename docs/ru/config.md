@@ -222,7 +222,7 @@ env-имена ключей провайдеров (`providers.Presets()` + `pro
 импортируется в базу, пока в таблице `settings` нет строк и нет именованных ключей; дальше `.env`
 игнорируется, а `ares setup` его
 не создаёт и не обновляет. Ключи настроек пишет меню TUI (`/settings`: «Провайдеры» →
-«Подключиться»/«Список подключённых»/«Модели», «Агенты», «Модель по умолчанию», лимиты, язык, разрешения; а также `/model`,
+«Подключиться»/«Список подключённых»/«Модели», «Агенты», «Модель по умолчанию», «Fallback», лимиты, язык, разрешения; а также `/model`,
 `/thinking`) и сразу применяет их для ролей без переопределений (кроме языка — после перезапуска; если
 `roles.json` или env роли задаёт своё значение, меню показывает предупреждение с эффективным значением).
 
@@ -549,8 +549,12 @@ CLI-прогонов) и `agents` — карта `id → агент`. Поля �
 Резервные модели (`agents.json` `"fallback": ["alibaba/qwen4-max", ...]`): до 8 строк, каждая разбирается как
 `model` (`"пресет/модель[#effort]"`; `"модель[#effort]"` без пресета сохраняет провайдера/base URL/`ProviderID`
 роли); неизвестный пресет или неверный `#effort` — локализованная ошибка загрузки `agents.json`
-(`roles.error.presetNotFound` / `roles.error.agentThinking`), больше 8 — `roles.error.agentFallbackTooLong`;
-вложенных fallback нет. Список сохраняется при `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent` и
+(`roles.error.presetNotFound` / `roles.error.agentThinking`), дубликаты — `roles.error.agentFallbackDuplicate`,
+больше 8 — `roles.error.agentFallbackTooLong`; вложенных fallback нет. Список редактируется в TUI через
+`/settings` → «Fallback» и «Провайдеры» → «Модели» → «Добавить в fallback» / «Убрать из fallback»
+(`roles.SetAgentFallback`: обрезанные непустые уникальные спецификации, ≤8, атомарная запись с отступом 2 с
+сохранением прочих полей; пустой список удаляет поле; роли перезагружаются, при ошибке файл откатывается).
+Список сохраняется при `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent` и
 доступен как `RoleConfig.FallbackModels`. В рантайме `AgentSystem.Run` резолвит кандидатов через
 `roles.ResolveFallbackModels` (очищает у кандидата `APIKey`/`APIKeyEnv`/вложенный fallback), пропускает
 кандидата, совпадающего с основной моделью, резолвит ключ каждого кандидата через `Runtime.ResolveFallbackKey`:

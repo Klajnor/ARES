@@ -177,6 +177,78 @@ func SetAgentModel(path, agentID, model, effort string) error {
 	return writeAgentsFileMap(path, root, agents)
 }
 
+// SetAgentFallback записывает цепочку резервных моделей агента в agents.json
+// ("preset/model" / "model" / с "#effort"), сохраняя остальные поля и записи.
+// Валидация: непустые спецификации, без дублей, не больше 8. Пустой список удаляет
+// поле fallback (и пустую запись агента); если файла нет — no-op (файл не создаётся).
+func SetAgentFallback(path, agentID string, fallback []string) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("roles: empty agents.json path")
+	}
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return errors.New("roles: empty agent id")
+	}
+	lang := i18n.Lang()
+	clean := make([]string, 0, len(fallback))
+	seen := make(map[string]bool, len(fallback))
+	for _, spec := range fallback {
+		spec = strings.TrimSpace(spec)
+		if spec == "" {
+			return errors.New(i18n.T(lang, "roles.error.modelSpec", agentID))
+		}
+		if seen[spec] {
+			return errors.New(i18n.T(lang, "roles.error.agentFallbackDuplicate", agentID, spec))
+		}
+		seen[spec] = true
+		clean = append(clean, spec)
+	}
+	if len(clean) > 8 {
+		return errors.New(i18n.T(lang, "roles.error.agentFallbackTooLong", agentID, len(clean)))
+	}
+	if len(clean) == 0 {
+		if _, err := os.Stat(path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		root, agents, err := readAgentsFileMap(path)
+		if err != nil {
+			return err
+		}
+		entry, ok := agents[agentID]
+		if !ok {
+			return nil
+		}
+		if _, has := entry["fallback"]; !has {
+			return nil
+		}
+		delete(entry, "fallback")
+		if len(entry) == 0 {
+			delete(agents, agentID)
+		} else {
+			agents[agentID] = entry
+		}
+		return writeAgentsFileMap(path, root, agents)
+	}
+	root, agents, err := readAgentsFileMap(path)
+	if err != nil {
+		return err
+	}
+	entry := agents[agentID]
+	if entry == nil {
+		entry = map[string]json.RawMessage{}
+	}
+	rawFallback, err := json.Marshal(clean)
+	if err != nil {
+		return err
+	}
+	entry["fallback"] = rawFallback
+	agents[agentID] = entry
+	return writeAgentsFileMap(path, root, agents)
+}
+
 // ResetAgentModel удаляет явные model и thinking агента из agents.json,
 // сохраняя остальные поля/агенты. Если файла нет или записей не было — no-op.
 func ResetAgentModel(path, agentID string) error {

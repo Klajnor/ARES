@@ -449,10 +449,17 @@ func (a *fsApp) openSettingsMenu() {
 	if ref := providers.Ref(list, cfg.Provider, cfg.BaseURL); ref != "" {
 		defaultModelDesc = ref + "/" + cfg.Model
 	}
+	fallbackDesc := a.tr("tui.fallback.none")
+	if agent := a.fallbackAgentName(); agent != "" {
+		if rc := a.rt.Roles.Role(agent); rc != nil && len(rc.FallbackModels) > 0 {
+			fallbackDesc = a.tr("tui.settings.fallbackDesc", len(rc.FallbackModels), agent)
+		}
+	}
 	items := []selectItem{
 		{Label: a.tr("tui.settings.item.providers"), Desc: a.tr("tui.settings.providersConnected", connectedProviders, totalProviders), Value: "providers"},
 		{Label: a.tr("tui.settings.item.agents"), Desc: agentsDesc, Value: "agents"},
 		{Label: a.tr("tui.settings.item.defaultModel"), Desc: defaultModelDesc, Value: "defaultmodel"},
+		{Label: a.tr("tui.settings.item.fallback"), Desc: fallbackDesc, Value: "fallback"},
 		{Label: a.tr("tui.settings.item.language"), Desc: lang, Value: "language"},
 		{Label: a.tr("tui.settings.item.projects"), Desc: a.tr("tui.settings.itemsCount", projectActive, projectArchived), Value: "projects"},
 		{Label: a.tr("tui.settings.item.workspaces"), Desc: a.tr("tui.settings.itemsCount", workspaceActive, workspaceArchived), Value: "workspaces"},
@@ -481,6 +488,8 @@ func (a *fsApp) settingsPick(value string) {
 		a.openAgentSettingsListBack(back)
 	case "defaultmodel":
 		a.openDefaultModelPicker(back)
+	case "fallback":
+		a.openFallbackScreen(back)
 	case "permissions":
 		a.openPermissionsMenu(back)
 	case "projects":

@@ -833,7 +833,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     input with cursor, editing keys, paste cleaned via `cleanSingleLine`, masked mode showing `*` per rune),
     overlay composition over the frame),
     `menu.go` (menu commands, all persisting through `app.Runtime.PersistSettings`: `/settings` chain —
-    13 items: "Providers" (`openProvidersList(back)` — submenu `connect`/`list`/`models` + Back, see
+    14 items: "Providers" (`openProvidersList(back)` — submenu `connect`/`list`/`models` + Back, see
     `providers_menu.go`/`providers_connect.go`), "Agents" (`openAgentSettingsListBack(back)` — per-agent
     model/effort editor with Back returning to `/settings`; the old `/agent` wrappers keep their
     behaviour), "Default model" (desc = `providers.Ref` + `/` + model, e.g. `deepseek/deepseek-flash`;
@@ -842,7 +842,18 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     current model is shown even when hidden, current provider first, a `current` row is prepended when
     the current model is not listed, hint `tui.defaultModel.hint` in `bodyLines`; pick → `persistModelPreset`
     + `recordModelChange` + `tui.model.selected` status/block + return to `/settings` where the item desc is
-    refreshed), language, projects, workspaces, LLM timeout, context window, compaction reserve/keep
+    refreshed), "Fallback" (`fallback.go`: desc `tui.fallback.none` or `tui.settings.fallbackDesc` for the
+    selected fallback agent = `fsApp.fallbackAgent` else the primary agent; `openFallbackScreen(back)` —
+    agent picker with primary first (`✓ ` marks the selected agent) → `openFallbackEditor(agent, back)` —
+    chain = `rc.FallbackModels` rows `item:<i>`, "Add model…" (`openFallbackModelPicker`: only
+    `connectedVisibleProviders`, `FilterModels`, `ModelHiddenForPicker`, no duplicates via
+    `fallbackSpecBase`/`fallbackChainContains` and no primary model of the agent via
+    `agentPrimaryPresetAndModel`; nothing to add → `tui.fallback.noModels`), item actions
+    `openFallbackItemActions` (Move up / Move down / Remove), maximum 8 (`maxFallbackModels`,
+    `tui.fallback.full` on the 9th), `tui.fallback.empty`/`tui.fallback.hint` in `bodyLines`; saving
+    `saveAgentFallback` → `roles.SetAgentFallback` + `PersistSettings(nil, nil)` with
+    `backupAgentsFile().restore()` on reload error and the lost-role guard, status `tui.fallback.saved`; no
+    `ResetSessionModelOverrides`), language, projects, workspaces, LLM timeout, context window, compaction reserve/keep
     tokens, queue mode → `ARES_QUEUE_MODE`, "Context line", "Permissions"; the old `/settings` items
     `login`, `model`, `thinking`, `baseurl`, `apikeys`, `logout` and `promptURLSetting` are removed — model
     and thinking stay as the `/model` and `/thinking` commands);
@@ -852,9 +863,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `Runtime.SaveProviderKey`), "Check connection…" (`providers_probe_tui.go`), "Choose active key…" (>1
     stored key), "Provider models visibility" (`openProviderModelsVisibility`,
     `SetProviderModelsHidden`/`HiddenModelsSet`; the current global default model is marked `tui.model.current`
-    in the row desc; selecting `m:<id>` opens `openProviderModelActions` — select "Model: <id>": "Make
+    in the row desc, and a model in the fallback chain of the selected agent (`fallbackAgentName()` —
+    `fsApp.fallbackAgent` else primary) is marked `tui.providers.modelInFallback` (`fallback (<agent>)`);
+    selecting `m:<id>` opens `openProviderModelActions` — select "Model: <id>": "Make
     default" (`persistModelPreset` + `recordModelChange` + `tui.model.selected`, offered only for a visible
-    model of a connected provider, desc `current` for the current default), "Hide"/"Show"
+    model of a connected provider, desc `current` for the current default), "Add to fallback" /
+    "Remove from fallback" (`fb_add`/`fb_remove` for the selected agent, spec `p.ID+"/"+m.ID`, no
+    duplicates and never the agent's primary model; `saveAgentFallback`), "Hide"/"Show"
     (`SetProviderModelsHidden`), Back; a model with `hidden: true` in `models.json` only shows
     `tui.providers.modelHiddenFileNote`), "Use in current session" (`persistModelPreset` +
     `recordModelChangeValues`), "Disconnect provider" (`Runtime.DisconnectProvider`, confirm, env-only note,
@@ -1923,7 +1938,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (`SetEscapeHTML(false)` — `&`/`<`/`>` are preserved, no HTML escaping; map key order/indentation may
   change; parent dirs and the file are created when absent; empty path/agent/model or an invalid effort is an
   error); `ResetAgentModel(path, agentID)` removes `model` and `thinking` of the agent, deletes the agent
-  entry when it becomes empty, and is a no-op when the file/agent/fields are absent. Both are used by the TUI
+  entry when it becomes empty, and is a no-op when the file/agent/fields are absent; `SetAgentFallback(path,
+  agentID, fallback)` validates trimmed non-empty unique specs (`roles.error.modelSpec`,
+  `roles.error.agentFallbackDuplicate`) and at most 8 (`roles.error.agentFallbackTooLong`), writes
+  `agents.<id>.fallback` preserving other fields, and removes the field (and an entry left empty) on an
+  empty list (no-op when the file/agent/field is absent). All are used by the TUI
   `/agent` settings dialog: write → `PersistSettings(nil, nil)` → on a reload error the previous file bytes
   are restored (a newly created file is removed) and the error is shown; a backup-read error aborts before
   writing. After a successful reload the TUI also checks that the active session's agent is still
@@ -2005,7 +2024,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestSetAndResetAgentModelPreservingFields` — model/thinking
   written, empty effort removes `thinking`, reset removes `model`/`thinking` while keeping other fields and
   agents, reset of an absent agent/file is a no-op; `TestSetAgentModelCreatesFileAndRejectsInvalid` — file
-  and parent dirs created, invalid effort/empty model/agent/path rejected) and
+  and parent dirs created, invalid effort/empty model/agent/path rejected; `TestSetAgentFallbackPreservesFieldsValidatesAndClears`
+  — fallback order/other fields preserved, clear removes the field (and an empty-only-fallback entry),
+  missing file no-op on clear / created on set, 9 items/duplicate/empty spec/agent/path rejected without
+  touching the file, RU duplicate error) and
   `internal/app/agents_config_test.go` (`TestPrepareRunAcceptsLegacyOrchestratorSession`,
   `TestRuntimeAppliesAgentsJSONModelAndEffort`); CLI `ares roles`
   text/JSON prints `mode` (and `hidden` in JSON; `roles.providerLine`, `roles.modelLine`,
@@ -3000,12 +3022,15 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     go through `app.Runtime.PersistSettings` — validated config/roles, env updated with rollback, SQLite DB
     written in one transaction, then `Config`/`Roles`/`Primary` reassigned (NewAgentSystem is built per turn
     from `rt`, the header reads `rt.Config`; TUI labels use the startup `lang`, so the language item says
-    "restart to apply"). `/settings` list (13 items): Providers (`openProvidersList` — submenu Connect
+    "restart to apply"). `/settings` list (14 items): Providers (`openProvidersList` — submenu Connect
     (key probe before saving, see `providers_connect.go` in the Layout bullet), List (connected only →
     `openProviderActions`), Models (connected only → `openProviderModelsVisibility`)), Agents
     (`openAgentSettingsListBack` → `openAgentActionsBack` → model/effort pickers → `saveAgentModelBack`),
     "Default model" (`openDefaultModelPicker`: connected visible providers only, visible models only,
     current model always shown, pick → `persistModelPreset` + `recordModelChange` + return to `/settings`),
+    Fallback (`openFallbackScreen` → agent picker primary first → `openFallbackEditor` ≤8 chain →
+    `openFallbackModelPicker`/`openFallbackItemActions` → `saveAgentFallback` = `roles.SetAgentFallback` +
+    reload with rollback; `fsApp.fallbackAgent` is also used by Models fallback actions),
     language, projects (`openProjectsManager`), workspaces (`openWorkspacesManager`), LLM timeout, context
     window, compaction reserve/keep tokens (positive ints), queue mode, "Context line", permissions; the
     old items login/model/thinking/baseurl/apikeys/logout are gone (`/model` and `/thinking` stay as
@@ -3200,7 +3225,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `TestAgentsSettingsFromSettingsMenuBackAndSave`, `TestAgentSettingsListLegacyAgentEntry`;
     `default_model_test.go`: `TestConnectKeepsDefaultModelWhenConfigured`, `TestConnectFreshSetupSetsModel`,
     `TestConnectKeepsDefaultModelWithCustomProvider`, `TestSettingsDefaultModelItemAndPicker`,
-    `TestDefaultModelPickerCurrentModelShownEvenIfHidden`, `TestProviderModelsMakeDefaultAction`).
+    `TestDefaultModelPickerCurrentModelShownEvenIfHidden`, `TestProviderModelsMakeDefaultAction`;
+    `fallback_test.go`: `TestFallbackScreenAddReorderRemove`, `TestFallbackLimitEightAndNineRejected`,
+    `TestFallbackPickerFiltersConnectedAndVisible`, `TestFallbackModelsActionsUseSelectedAgent`,
+    `TestFallbackSaveRollbackOnReloadFailure`, `TestFallbackRussianLabels`).
     Connect tests whose scenario is a fresh setup (saving `ARES_MODEL`/provider/base URL) run on
     `newMenuAppFresh` (empty `ARES_MODEL`/`ARES_BASE_URL`), while the default `newMenuApp` has a configured
     default model (`test-model`).

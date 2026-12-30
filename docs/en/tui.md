@@ -57,7 +57,8 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   titled "ARES evolution" and switches to it; in a trial build opens the recorded evolution session — see
   the "/evolution" section below), `/settings`
   (fullscreen settings menu: "Providers" — Connect/List/Models, "Agents" — per-agent model/effort
-  settings, "Projects" and "Workspaces" registry managers, limits, language, permissions; line mode
+  settings, "Default model" — global default model picker, "Fallback" — per-agent fallback model chain,
+  "Projects" and "Workspaces" registry managers, limits, language, permissions; line mode
   prints a hint), `/quit` (`exit`
   alias; Ctrl+C/Ctrl+D) — details in the "Settings, models and provider connect" section below (session
   picker/management and import are described in [sessions.md](sessions.md)). The old commands `/new`,
@@ -480,6 +481,9 @@ and tests keep the line-based mode.
   providers → model visibility with per-model actions (make default / hide / show); "Agents" opens the agent
   settings list → agent actions → model picker → effort picker with Back returning to `/settings`;
   "Default model" opens the global default model picker (connected providers and visible models only);
+  "Fallback" opens the fallback chain editor (agent picker with the primary agent first → chain of
+  `agents.<id>.fallback` models: add from connected providers/visible models, move up/down, remove,
+  maximum 8);
   "Projects" / "Workspaces" open the registry managers: lists, add/edit paths prompts, rename/description
   inputs, archive/restore apply immediately without confirm dialogs),
   `/model` and `/thinking` (pickers), `/session` (management menu without an argument, details info dialog;
@@ -652,7 +656,7 @@ URL credentials are masked). URLs and
 credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TUI errors (plus `/model` and
 `/session export` errors in line mode) additionally mask URLs (`MaskURLs`).
 - **`/settings`** (fullscreen mode): settings menu; Esc closes the menu, every item returns to the menu.
-  Exactly 13 items in this order: "Providers", "Agents", "Default model", "Language", "Projects", "Workspaces", "LLM
+  Exactly 14 items in this order: "Providers", "Agents", "Default model", "Fallback", "Language", "Projects", "Workspaces", "LLM
   timeout", "Context window", "Compaction reserve", "Compaction keep tokens", "Queue mode", "Context
   line", "Permissions". The old items "Provider connection", "Model", "Thinking", "Base URL", "API keys"
   and "Log out" were removed: the current session's model/effort are changed with the `/model` and
@@ -679,6 +683,19 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     `/model preset/model`, incl. storing a `models.json` provider `apiKey`), writes a `model_change` entry
     to the active session branch, shows `Model: <provider> · <model>` and returns to `/settings` with the
     item description updated; Esc/Back/"current" writes nothing and returns to `/settings`;
+  - "Fallback" — per-agent fallback model chain (`agents.json` `agents.<id>.fallback`, ≤8, order = try
+    order; description `none` or `%d models · %s` for the selected agent): the agent picker lists all
+    agents with the primary agent first (`✓ ` marks the selected one) and remembers the choice; the chain
+    screen lists positions `1. <spec>` with "Add model…" (`position N of M`); the add picker offers only
+    connected providers and visible models (same filters as "Default model": scoped models,
+    `ui_hidden_models`, `models.json` `hidden`), never duplicates and never the agent's own primary model;
+    at 8 models "Add model…" shows `maximum 8 reached` and picking it shows an error without adding;
+    selecting a position opens "Move up" / "Move down" (when possible) / "Remove"; every change writes
+    `agents.<id>.fallback` atomically (`roles.SetAgentFallback`, other fields and agents preserved, file
+    created when absent), reloads the roles and rolls the file back on a reload error (and on a lost
+    primary role, like the Agents screen); the status line shows `Fallback of <agent> saved (N)`; Esc/Back
+    goes back to the agent picker and then to `/settings`; the empty chain shows a hint and the agent
+    list description shows the fallback count;
   - "Projects" — the projects registry manager (description `%d active, %d archived`, see below);
   - "Workspaces" — the named workspaces registry manager (description `%d active, %d archived`, see
     below);
@@ -799,11 +816,16 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     the env variable; no keys → `Provider is not connected (no stored keys)`). Esc/Back from actions returns
     to List (a disconnected provider disappears from it) and then to the Providers submenu.
   - **Models** — lists ONLY connected providers; choosing one (`mp:<id>`) opens the model visibility screen
-    (each row shows `✓ Visible in model pickers` / `Hidden` / hidden by the file, and the current global
-    default model is prefixed `current · `; choosing a model row opens its actions "Model: <id>": "Make
+    (each row shows `✓ Visible in model pickers` / `Hidden` / hidden by the file, the current global
+    default model is prefixed `current · `, and a model in the fallback chain of the selected agent (the
+    agent chosen in `/settings` → Fallback, else the primary agent) is suffixed `fallback (<agent>)`;
+    choosing a model row opens its actions "Model: <id>": "Make
     default" — sets the global `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`, the same as `/model`, writes
     `model_change`, shows `Model: <provider> · <model>` and reopens the screen (offered only for a visible
-    model of a connected provider; for the current default its description is `current`), "Hide"/"Show"
+    model of a connected provider; for the current default its description is `current`), "Add to
+    fallback" / "Remove from fallback" (visible models; applied to the selected agent named in the item
+    description, never duplicates and never the agent's own primary model; same save/rollback path as the
+    Fallback screen, reopens the visibility screen with the marker updated), "Hide"/"Show"
     (`Runtime.SetProviderModelsHidden`), "Back"; `hidden: true` in
     `models.json` is shown as hidden by the file and only shows a note; "Hide all provider models" / "Show all provider models"
     stay; the first row "Refresh
