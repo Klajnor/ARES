@@ -3,13 +3,19 @@ package storage
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"ares/internal/fsutil"
 	"ares/internal/llm"
 )
+
+// maxUsageFileBytes — предел размера <session>.usage.jsonl: при превышении AddUsage
+// обрезает самые старые записи (свежие сохраняются), чтение тоже ограничено этим размером.
+const maxUsageFileBytes = 1 << 20
 
 // UsageAggregate — агрегат по группе вызовов LLM.
 type UsageAggregate struct {
@@ -92,7 +98,60 @@ func (s *Store) AddUsage(sessionID string, rec llm.UsageRecord) error {
 	if err != nil {
 		return err
 	}
-	return s.appendJSONLine(s.usageFile(sessionID), line)
+	path := s.usageFile(sessionID)
+	size := int64(0)
+	if info, serr := os.Stat(path); serr == nil {
+		size = info.Size()
+	}
+	if size+int64(len(line))+1 <= maxUsageFileBytes {
+		return s.appendJSONLine(path, line)
+	}
+	return s.rewriteUsageLocked(path, line)
+}
+
+// rewriteUsageLocked атомарно переписывает usage-файл, оставляя самые свежие целые
+// записи, которые влезают в maxUsageFileBytes вместе с новой записью newLine.
+// Вызывается под s.mu и lockDataDirWrite (их уже держит AddUsage); повторно не лочится.
+// Старые строки не разрываются (ротация только по границам строк); новая запись
+// сохраняется всегда — если сама больше лимита, файл будет чуть больше (крайне маловероятно).
+func (s *Store) rewriteUsageLocked(path string, newLine []byte) error {
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	lines := make([][]byte, 0)
+	for _, ln := range strings.Split(string(raw), "\n") {
+		if strings.TrimSpace(ln) == "" {
+			continue
+		}
+		lines = append(lines, []byte(ln))
+	}
+	budget := maxUsageFileBytes - len(newLine) - 1
+	kept := make([][]byte, 0, len(lines)+1)
+	used := 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		cost := len(lines[i]) + 1
+		if used+cost > budget {
+			break
+		}
+		used += cost
+		kept = append(kept, lines[i])
+	}
+	// Разворачиваем обратно в хронологический порядок (старые → новые).
+	for i, j := 0, len(kept)-1; i < j; i, j = i+1, j-1 {
+		kept[i], kept[j] = kept[j], kept[i]
+	}
+	buf := make([]byte, 0, used+len(newLine)+1)
+	for _, ln := range kept {
+		buf = append(buf, ln...)
+		buf = append(buf, '\n')
+	}
+	buf = append(buf, newLine...)
+	buf = append(buf, '\n')
+	if err := s.ensureDir(); err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(path, buf, 0o644)
 }
 
 func (s *Store) readUsageLocked(sessionID string) ([]llm.UsageRecord, error) {
@@ -107,8 +166,20 @@ func (s *Store) readUsageLocked(sessionID string) ([]llm.UsageRecord, error) {
 		return nil, err
 	}
 	defer f.Close()
+	// Читаем не больше последнего 1 MiB файла (ограничивает чтение legacy-файлов);
+	// первая (частичная) строка такого хвоста пропускается.
+	skipFirst := false
+	if info, serr := f.Stat(); serr == nil && info.Size() > maxUsageFileBytes {
+		if _, serr := f.Seek(info.Size()-maxUsageFileBytes, io.SeekStart); serr == nil {
+			skipFirst = true
+		}
+	}
 	records := make([]llm.UsageRecord, 0)
 	err = forEachLine(f, func(line string) error {
+		if skipFirst {
+			skipFirst = false
+			return nil
+		}
 		if line == "" {
 			return nil
 		}

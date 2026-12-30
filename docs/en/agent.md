@@ -604,6 +604,7 @@ Default tool matrix:
   excluded from `ares eval` together with `shell_exec`; permission rules address it by tool name
   `shell_process` (or `*`).
 - Usage: every successful LLM call appends a record to `$ARES_DATA_DIR/sessions/<sessionID>.usage.jsonl`
+  (the usage file is capped at 1 MiB: the oldest records are rotated out)
   (session_id, role, provider, model, reasoning_effort, prompt/completion/reasoning/total tokens, duration_ms,
   timestamp, cache fields). `usage_stats({})` (all roles, read-only) returns compact JSON aggregated over the
   current session and all descendant sessions recursively (totals, by_role, by_model, by_provider,

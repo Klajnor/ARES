@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,5 +209,118 @@ func TestReadInvalidID(t *testing.T) {
 		if _, err := store.Read(id); err == nil {
 			t.Errorf("Read(%q) должен вернуть ошибку", id)
 		}
+	}
+}
+
+func TestWriteRejectsOversizedNote(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	dir := filepath.Join(t.TempDir(), "knowledge")
+	store := New(dir)
+	big := strings.Repeat("a", maxNoteBytes+1)
+	if _, err := store.Write(WriteInput{ID: "big", Title: "Big", Content: big}); err == nil {
+		t.Fatal("ожидалась ошибка для заметки > 1 MiB")
+	} else {
+		for _, want := range []string{"knowledge_write", "too large", "1048576"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("err = %q, нет %q", err.Error(), want)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "big.md")); !os.IsNotExist(err) {
+		t.Errorf("файл big.md не должен быть создан (err=%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "locks")); !os.IsNotExist(err) {
+		t.Errorf("каталог locks не должен создаваться до ранней проверки (err=%v)", err)
+	}
+	if _, err := store.Write(WriteInput{Title: "Big Auto", Content: big}); err == nil {
+		t.Fatal("ожидалась ошибка для авто-ID заметки > 1 MiB")
+	}
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".md") {
+				t.Errorf("неожиданный .md-файл после отклонённой записи: %s", e.Name())
+			}
+		}
+	}
+	// Граница: сериализованный файл укладывается в лимит и участвует в поиске/авто-контексте.
+	okContent := "needle unique-token " + strings.Repeat("x", maxNoteBytes-1024)
+	note, err := store.Write(WriteInput{ID: "edge", Title: "Edge", Content: okContent})
+	if err != nil {
+		t.Fatalf("граничная заметка должна записаться: %v", err)
+	}
+	got, err := store.Read(note.ID)
+	if err != nil || got == nil || got.Content != okContent {
+		t.Fatalf("Read = %+v, %v", got, err)
+	}
+	found, err := store.Search("needle", 5)
+	if err != nil || len(found) != 1 || found[0].ID != "edge" {
+		t.Fatalf("Search = %+v, %v", found, err)
+	}
+	rel, err := store.SearchRelevant("needle unique-token", 3)
+	if err != nil || len(rel) != 1 || rel[0].ID != "edge" {
+		t.Fatalf("SearchRelevant = %+v, %v", rel, err)
+	}
+}
+
+func TestSearchSkipsOversizedAndSymlinkFiles(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir)
+	if _, err := s.Write(WriteInput{ID: "n-small", Title: "needle-token small", Content: "needle-token small note", Tags: []string{"needle-token"}}); err != nil {
+		t.Fatal(err)
+	}
+	huge := []byte("needle-token note\n" + strings.Repeat("needle-token ", 2<<16))
+	if len(huge) <= 2<<20 {
+		huge = append(huge, []byte(strings.Repeat("x", 2<<20-len(huge)+1))...)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "huge-note.md"), huge, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Symlink (если ОС позволяет создать без прав администратора) — тоже пропускается.
+	target := filepath.Join(t.TempDir(), "outside-note.md")
+	if err := os.WriteFile(target, []byte("needle-token symlink target"), 0o644); err == nil {
+		_ = os.Symlink(target, filepath.Join(dir, "link-note.md"))
+	}
+	found, err := s.Search("needle-token", 10)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(found) != 1 || found[0].ID != "n-small" {
+		t.Fatalf("Search = %+v, want ровно [n-small] (huge > 1 MiB и symlink пропущены)", found)
+	}
+}
+
+func TestSearchCaps(t *testing.T) {
+	// Лимит числа просканированных заметок (maxRelevantScanNotes).
+	dir := t.TempDir()
+	for i := 0; i < maxRelevantScanNotes+5; i++ {
+		name := filepath.Join(dir, fmt.Sprintf("n-%03d.md", i))
+		if err := os.WriteFile(name, []byte("capword note\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found, err := New(dir).Search("capword", 400)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(found) != maxRelevantScanNotes {
+		t.Fatalf("len(found) = %d, want %d (лимит заметок)", len(found), maxRelevantScanNotes)
+	}
+
+	// Лимит суммарных байт (maxRelevantScanBytes): ~500 КБ на заметку → после 8-й
+	// 4,000,024 < 4,194,304, 9-я сканируется (4.5M ≥ cap) → 10-я не читается.
+	dir2 := t.TempDir()
+	body := "capword " + strings.Repeat("b", 500000-8)
+	for i := 0; i < 10; i++ {
+		name := filepath.Join(dir2, fmt.Sprintf("b-%03d.md", i))
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found, err = New(dir2).Search("capword", 400)
+	if err != nil {
+		t.Fatalf("Search(bytes cap): %v", err)
+	}
+	if len(found) < 8 || len(found) > 9 {
+		t.Fatalf("len(found) = %d, want 8..9 (лимит суммарных байт)", len(found))
 	}
 }

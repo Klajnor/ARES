@@ -2130,14 +2130,24 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `internal/agent/fallback_test.go`, `internal/agent/fallback_partial_test.go`
   (`TestRunAgentFallbackEmittedDeltaThenFailed`, `TestRunAgentFallbackAllCandidatesFailedDetails`,
   `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`),
+  at the top of every loop iteration `ctx.Err()` is checked: after a cancelled tool batch (or queue
+  injection) no further LLM request is made — `RunAgent` emits `EventError` and returns `ctx.Err()` (paired
+  tool results were already pushed); tests
+  `TestRunAgentCancelledBatchRecordsToolMessagesWithoutNextLLMCall`,
+  `TestRunAgentToolCancelDuringExecutionRecordsRemainingToolMessagesWithoutNextLLMCall`,
+  `TestRunAgentCancelDuringToolBatchNoNextLLMRequest` (`resilience_test.go`),
   partial answer when the turn ends with an LLM error after streamed deltas (ctx cancel, primary failure
   after deltas, fallback candidate failure after deltas): `RunAgent` accumulates raw streamed `delta.Text` in
   `streamedText` (reset at the start of every `callLLM`); when the trimmed text is non-empty, the
   message is saved via `push(llm.Message{Role: "assistant", Content: security.Redact(streamedText.String())})`
   BEFORE the `EventError` — strictly text only (no `ToolCalls`, no `RawContent`, no duplicate
   `EventAssistantText`; redaction runs after all deltas are concatenated so a secret split across deltas is
-  still masked); an empty stream or a failure before the first delta saves nothing; tests:
+  still masked); an empty stream or a failure before the first delta saves nothing; if saving the partial
+  message fails (`OnMessage` error), the failure is not swallowed: the turn error becomes
+  `<original error>; <agent.partialSaveFailed detail (redacted)>` (wrapped with `%w` so
+  `errors.Is`/`errors.As` keep working) and the same text goes to `EventError`; tests:
   `internal/agent/partial_cancel_test.go` (`TestPartialAssistantTextSavedOnCancel`,
+  `TestPartialAssistantPushFailureReportedOnCancel`,
   `TestCancelBeforeFirstDeltaSavesNothing`, `TestCancelDiscardsPartialToolCalls`),
   request/turn hooks: `RunAgentOptions.PrepareRequest` (`PrepareRequestFunc(ctx, messages) ([]llm.Message, error)`)
   runs once per step, before the `callLLM` retry loop and after queue injection; transient retries within a
@@ -2441,7 +2451,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `prompt_tokens`, `completion_tokens`, `reasoning_tokens`, `total_tokens`,
   `cache_creation_input_tokens`/`cache_read_input_tokens`, `cost_usd`, `duration_ms`, `timestamp`; tool calls —
   `kind:"tool"`, `tool`, `duration_ms`, `role`, `session_id`, `timestamp`; records without `kind` are LLM
-  calls, older files stay compatible. `Storage.UsageStats(sessionID)` recurses over `parent_session_id`
+  calls, older files stay compatible. `<id>.usage.jsonl` is capped at `maxUsageFileBytes` (1 MiB): `AddUsage`
+  appends while the file fits and otherwise rewrites it atomically (`fsutil.WriteFileAtomic` under the
+  data-dir write lock) keeping the newest whole records that fit (oldest dropped, the new record always
+  kept); `readUsageLocked` reads at most the last 1 MiB (for legacy oversized files the first partial line
+  of the tail is skipped) and skips unparseable/truncated lines; tests
+  `TestAddUsageCapsFileSizeAndKeepsNewest`, `TestReadUsageCapsLegacyOversizedFile`
+  (`internal/storage/usage_rotation_test.go`). `Storage.UsageStats(sessionID)` recurses over `parent_session_id`
   children: LLM aggregates (`UsageAggregate`: calls/tokens/reasoning/cache read+write/cost/duration) in
   `Totals`/`ByRole`/`ByModel`/`ByProvider`/`ByReasoningEffort` exclude `kind:"tool"` records, which are
   aggregated separately into `ToolCalls`/`ToolDurationMs`/`Tools` (`ToolAggregate{name,calls,duration_ms}`
@@ -2630,7 +2646,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   auto-id uniqueness and the `Created` read-modify-write; input validation (empty title, explicit id)
   happens before locking and creates nothing on disk. Reads (`Read`/`List`/`Search`/`SearchRelevant`) take
   only the in-process mutex and no OS lock (writes are atomic via `WriteFileAtomic`); the `locks/` subdir is
-  skipped by `ids()` and the lock file is never deleted. The shared file-lock helpers
+  skipped by `ids()` and the lock file is never deleted. `Write` rejects a note whose serialized file would
+  exceed `maxNoteBytes` (1 MiB, aligned with `maxRelevantSingleFileBytes`) with the localized
+  `knowledge.error.noteTooLarge` error (an oversized `content` is rejected before locking — nothing is
+  created on disk; no silent truncation); `Search` (`knowledge_search`) applies the same caps as
+  `SearchRelevant`: skips files > `maxNoteBytes`, symlinks and non-regular files before reading (`os.Lstat`),
+  and stops after `maxRelevantScanNotes` (300) notes or `maxRelevantScanBytes` (4 MiB); tests
+  `TestWriteRejectsOversizedNote`, `TestSearchSkipsOversizedAndSymlinkFiles`, `TestSearchCaps`
+  (`store_test.go`). The shared file-lock helpers
   (`fsutil.AcquireFileLock`/`TryFileLock`) are also used by `internal/storage` (`storage.lock`, turn locks).
 - `internal/mcp/` — MCP (Model Context Protocol) client for **stdio** and **streamable HTTP** transports:
   `config.go` (`ServerConfig{Type, Command, Args, Env, Cwd, URL, Headers, Timeout}`, `Config{Servers}`,
@@ -2811,7 +2834,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestV1ForeignMachineSimulation`), `machinekey_other_test.go`
   (`TestV1CurrentMachineMatchesProtect`, `TestEmptyMachineIDFailsClosed`) and `secret_register_test.go`
   (`TestRegisterSecretMasksInRedact`).
-- `internal/fsutil/` — atomic write, random hex, truncation.
+- `internal/fsutil/` — atomic write, random hex, truncation. `WriteFileAtomic`: temp file
+  `<path>.tmp-<hex>` in the target dir → write → `Sync` → close → rename (on Windows the rename is retried
+  with exponential backoff 5→50 ms and an overall 1.5 s deadline on transient sharing errors
+  `ERROR_ACCESS_DENIED`/`ERROR_SHARING_VIOLATION`/`ERROR_LOCK_VIOLATION` — antivirus/indexer briefly holding
+  the freshly written file; other errors fail immediately; non-Windows does a single `os.Rename`); tests
+  `TestIsRetryableRenameError`, `TestRenameFileAtomicRetriesTransientErrors`,
+  `TestRenameFileAtomicNonRetryableAndDeadline` (`rename_windows_test.go`, Windows-only).
 - `integrations/` — Go package: `registry.go` (`RegisterTool`, `RegisterPrompt`, `Tools`, `Prompts`, `ListTool`)
   and `README.md`. New integration = new `.go` file in this directory with `func init()`.
 - `scripts/build.ps1`, `scripts/release.ps1`, `.github/workflows/release.yml` (tag-triggered release:

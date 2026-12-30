@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -128,6 +129,56 @@ func TestPartialAssistantTextSavedOnCancel(t *testing.T) {
 	}
 	if !foundPartial {
 		t.Errorf("частичный assistant-текст не дошёл до следующего запроса: %+v", next.calls[0])
+	}
+}
+
+func TestPartialAssistantPushFailureReportedOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fake := &fakePartialCancelLLM{
+		deltas:        []string{"часть ", "ответа"},
+		cancel:        cancel,
+		cancelOnDelta: 2,
+	}
+	var events []AgentEvent
+	var saved []llm.Message
+	_, err := RunAgent(ctx, RunAgentOptions{
+		Role:         RoleWorker,
+		LLM:          fake,
+		SystemPrompt: "sys",
+		MaxSteps:     3,
+		Lang:         "en",
+		OnEvent:      func(e AgentEvent) { events = append(events, e) },
+		OnMessage: func(m llm.Message) error {
+			if m.Role == "assistant" {
+				return errors.New("disk full")
+			}
+			saved = append(saved, m)
+			return nil
+		},
+	}, "hi")
+	if err == nil {
+		t.Fatal("отмена должна вернуть ошибку")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want errors.Is(context.Canceled)", err)
+	}
+	for _, want := range []string{"disk full", "not saved"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %q, нет %q", err.Error(), want)
+		}
+	}
+	foundErr := false
+	for _, e := range collectEvents(events, EventError) {
+		if strings.Contains(e.Message, "disk full") && strings.Contains(e.Message, "not saved") {
+			foundErr = true
+		}
+	}
+	if !foundErr {
+		t.Errorf("EventError с деталями ошибки сохранения не испущен: %+v", events)
+	}
+	if len(saved) != 1 || saved[0].Role != "user" {
+		t.Errorf("должен сохраниться только user: %+v", saved)
 	}
 }
 

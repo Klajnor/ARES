@@ -14,7 +14,9 @@ of `max_cost_usd`), `internal/roles/prompts_cache_test.go` (`TestBuildSystemProm
 `internal/agent/knowledge_context_test.go` (`TestBuildKnowledgeContextBlockLimitsAndSanitize`,
 `TestAgentSystemKnowledgeAutoContext` — block only for root non-ephemeral turns, never in history),
 `internal/knowledge/relevant_test.go` (`SearchRelevant` ranking, stop words, single-token threshold, caps,
-missing/corrupt dirs), `internal/cli/budget_test.go` (`TestRunExitCodeOnBudgetLimit` — exit 2 + localized
+missing/corrupt dirs), `internal/knowledge/store_test.go` (`TestWriteRejectsOversizedNote`,
+`TestSearchSkipsOversizedAndSymlinkFiles`, `TestSearchCaps` — note size limit and search caps/symlink skip),
+`internal/cli/budget_test.go` (`TestRunExitCodeOnBudgetLimit` — exit 2 + localized
 notice), `internal/interfaces/tui/tui_test.go` (`TestEventTextBudgetDone`), `internal/config/config_test.go`
 (`TestLoadConfigMaxCostUSDBudget`, `TestLoadConfigKnowledgeAutoContext`).
 
@@ -63,7 +65,9 @@ Test speed and environment isolation:
   `TestEditParallelFileLock`, `TestEditPreservesFilePermissions`), `write_lock_test.go`
   (`TestPathLockKeyCanonical`, `TestWithPathWriteLockSerializesSameFileSpellings`,
   `TestPathWriteLocksMapNoGrowth`, `TestPathWriteLockMutualExclusion`,
-  Windows-only `TestPathLockKeyWindowsNormalization`), `search_test.go`
+  Windows-only `TestPathLockKeyWindowsNormalization`), `internal/fsutil/rename_windows_test.go` (Windows-only:
+  `TestIsRetryableRenameError`, `TestRenameFileAtomicRetriesTransientErrors`,
+  `TestRenameFileAtomicNonRetryableAndDeadline`), `search_test.go`
   (`TestGrepMatchesSkipsAndFormat`, `TestGlobPatternsAndLimits`, `TestMatchGlobEdgeCases`), `self_test.go`
   paging of `big.txt` (`start_line=1001`), binary/long-line/20 MB file; `shell_test.go`
   (`TestShellCommandArgs`, `TestShellExecTimeoutWithOutput`, `TestShellExecOutputLimitKeepsHeadAndTail`);
@@ -73,7 +77,8 @@ Test speed and environment isolation:
   `TestRunProcessCancelKillErrorDetailKeepsContextErr`, `TestRunProcessEnvCanceledDuringRunKillsProcess`),
   `manager_test.go`
   (`TestManagerResetDeniedOnMain`/`TestManagerResetDeniedOnMaster`); `internal/agent/partial_cancel_test.go`
-  (`TestPartialAssistantTextSavedOnCancel`, `TestCancelBeforeFirstDeltaSavesNothing`,
+  (`TestPartialAssistantTextSavedOnCancel`, `TestPartialAssistantPushFailureReportedOnCancel`,
+  `TestCancelBeforeFirstDeltaSavesNothing`,
   `TestCancelDiscardsPartialToolCalls`), `internal/agent/fallback_partial_test.go`
   (`TestRunAgentFallbackEmittedDeltaThenFailed`, `TestRunAgentFallbackAllCandidatesFailedDetails`,
   `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`), `internal/agent/prompt_ctx_test.go`
@@ -159,7 +164,8 @@ and `errors_url_test.go` covers URL in errors/redirect/secret masking; `auth_hin
 Russian text, still contains `AI_API_KEY`/`Providers`, anthropic adds `x-api-key`), while the older
 `AI_API_KEY` substring assertions stay untouched), storage
 (sessions/messages/cascade/broken lines/
-large lines/usage; entry tree: message envelope round-trip, legacy bare-message compatibility, branch walk via
+large lines/usage; usage file rotation (`usage_rotation_test.go`: `TestAddUsageCapsFileSizeAndKeepsNewest`,
+`TestReadUsageCapsLegacyOversizedFile`); entry tree: message envelope round-trip, legacy bare-message compatibility, branch walk via
 `leaf_id`/`parent_id`, compaction projection, fork/clone; `tree_nav_test.go`: `SetSessionLeaf` (prefix,
 sibling, clear + new root, unknown entry/session), `TestSetSessionLeafClearsLegacySession` (legacy last-entry
 fallback, `leaf_cleared` empty history, next message becomes a root, switch back to a legacy entry clears

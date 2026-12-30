@@ -756,6 +756,13 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 	}
 
 	for maxSteps <= 0 || steps < maxSteps {
+		// Отмена (Esc) между шагами: после батча инструментов/инъекции очереди новый
+		// запрос к LLM не делаем — возвращаем ошибку контекста (парные tool-результаты
+		// уже в истории: они запушены до этой проверки).
+		if err := ctx.Err(); err != nil {
+			emit(AgentEvent{Type: EventError, Role: role, Message: security.Redact(err.Error())})
+			return nil, err
+		}
 		// Бюджет исчерпан (возможно, субагентом на предыдущем шаге) — мягкая остановка до
 		// steps++/PrepareRequest/LLM-вызова; история уже содержит парные tool-результаты.
 		if budget != nil && budget.overBudget() {
@@ -849,7 +856,11 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 			// При пустом тексте ничего не сохраняется; при успехе (err == nil) блок не выполняется.
 			if strings.TrimSpace(streamedText.String()) != "" {
 				partial := llm.Message{Role: "assistant", Content: security.Redact(streamedText.String())}
-				_ = push(partial)
+				if pushErr := push(partial); pushErr != nil {
+					// Ошибку записи частичного ответа не глотаем: деталь добавляется к ошибке
+					// хода (исходная ошибка обёрнута через %w — errors.Is/As сохраняются).
+					err = fmt.Errorf("%w; %s", err, i18n.T(lang, "agent.partialSaveFailed", security.Redact(pushErr.Error())))
+				}
 			}
 			emit(AgentEvent{Type: EventError, Role: role, Message: security.Redact(err.Error())})
 			return nil, err
