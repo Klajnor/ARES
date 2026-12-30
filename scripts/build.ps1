@@ -46,7 +46,7 @@ $goArch = ''
 try { $goArch = ((& $go env GOARCH 2>$null) | Select-Object -First 1).Trim() } catch {}
 if (-not $goArch) { $goArch = 'amd64' }
 $syso = Join-Path $root "cmd\ares\rsrc_windows_$goArch.syso"
-& $go run ./scripts/winres -arch $goArch -version $version -commit $commit -out $syso
+& $go run ./scripts/winres "-arch=$goArch" "-version=$version" "-commit=$commit" "-out=$syso"
 if ($LASTEXITCODE -ne 0) { throw "winres failed ($LASTEXITCODE)" }
 
 $ldflags = @('-s', '-w')
