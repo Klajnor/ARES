@@ -288,7 +288,7 @@ func TestThinkingPickerAndArgs(t *testing.T) {
 // TestConnectWizardDeepSeek: /settings → Providers → Connect → провайдер → ключ →
 // base URL → модель → асинхронная проба → только при успехе сохранение ключа/настроек.
 func TestConnectWizardDeepSeek(t *testing.T) {
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	dir := env["ARES_HOME"]
 	const secret = "sk-test"
 	srv, _ := newUIChatServer(t, func(r *http.Request) (int, string) {
@@ -413,7 +413,7 @@ func TestDisconnectProviderClearsCurrentKey(t *testing.T) {
 // TestConnectCustomProvider: custom требует http(s) URL и модель непустыми; пустой ключ
 // допустим, проба проходит по локальному endpoint'у.
 func TestConnectCustomProvider(t *testing.T) {
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	dir := env["ARES_HOME"]
 	srv, _ := newUIChatServer(t, nil)
 	in := uiStartConnect(t, a, "custom")
@@ -1252,7 +1252,7 @@ func TestDefaultModelMarkersAndPrefill(t *testing.T) {
 	a.handleKey(kKind(term.KeyEsc))
 
 	// Connect: модель по умолчанию помечена в списке, «custom…» предзаполнен ею.
-	b, _ := newMenuApp(t)
+	b, _ := newMenuAppFresh(t)
 	uiStartConnect(t, b, "deepseek")
 	b.handleKey(kKind(term.KeyEnter)) // ключ: пусто
 	b.handleKey(kKind(term.KeyEnter)) // base URL: пресет
@@ -1282,7 +1282,7 @@ func TestDefaultModelMarkersAndPrefill(t *testing.T) {
 // AI_API_KEY; пустой ключ при NeedsKey без текущего ключа → ошибка пробы и повтор ввода;
 // «https://» без хоста отклоняется.
 func TestConnectLocalNoKeyAndValidation(t *testing.T) {
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	dir := env["ARES_HOME"]
 	srv, _ := newUIChatServer(t, nil)
 	writeTUImodelsJSON(t, dir, `{"providers": {
@@ -1338,7 +1338,7 @@ func TestConnectLocalNoKeyAndValidation(t *testing.T) {
 	}
 
 	// keyprov: пустой ключ и нет текущего ключа → 401 пробы, ошибка, повтор ввода, без записи.
-	b, envB := newMenuApp(t)
+	b, envB := newMenuAppFresh(t)
 	dirB := envB["ARES_HOME"]
 	srv401, _ := newUIChatServer(t, func(r *http.Request) (int, string) {
 		return http.StatusUnauthorized, `{"error":{"message":"missing key"}}`
@@ -1405,7 +1405,7 @@ func TestConnectLocalNoKeyAndValidation(t *testing.T) {
 // показе, неизменный ввод сохраняет исходный URL; неверный URL переспрашивается без
 // утечки userinfo; addError и /model маскируют URL.
 func TestURLValidationMaskingAndAddError(t *testing.T) {
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	dir := env["ARES_HOME"]
 	srv, _ := newUIChatServer(t, nil)
 	credsURL := strings.Replace(srv.URL, "http://", "http://user:pass@", 1) + "/v1"
@@ -1482,7 +1482,7 @@ func TestURLValidationMaskingAndAddError(t *testing.T) {
 // TestConnectBaseURLMaskedDisplayAndRestore: начальный URL в шаге Base URL Connect
 // показывается маскированным, но неизменный ввод сохраняет исходный URL.
 func TestConnectBaseURLMaskedDisplayAndRestore(t *testing.T) {
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	dir := env["ARES_HOME"]
 	srv, _ := newUIChatServer(t, nil)
 	rawURL := strings.Replace(srv.URL, "http://", "http://u:p@", 1) + "/v1"

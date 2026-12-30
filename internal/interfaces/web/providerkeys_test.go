@@ -190,6 +190,60 @@ func TestSettingsGetDoesNotCreateDB(t *testing.T) {
 	}
 }
 
+// TestSettingsPostAPIKeyAloneKeepsDefaultModel: POST только с api_key (без preset/
+// provider/model/base_url) обновляет ключ, но НЕ меняет сохранённую глобальную
+// дефолтную модель (ARES_PROVIDER/ARES_BASE_URL/ARES_MODEL).
+func TestSettingsPostAPIKeyAloneKeepsDefaultModel(t *testing.T) {
+	env, srv := newSettingsServer(t)
+	dir := env.rt.SettingsDir
+
+	resp, body := doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{
+		"preset": "deepseek", "model": "deepseek-chat", "api_key": "sk-first-1111",
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("POST preset+model+api_key = %d %v", resp.StatusCode, body)
+	}
+	before := map[string]string{}
+	for _, k := range []string{"ARES_PROVIDER", "ARES_BASE_URL", "ARES_MODEL"} {
+		v, ok := settingsDBValue(t, dir, k)
+		if !ok {
+			t.Fatalf("precondition: %s not persisted", k)
+		}
+		before[k] = v
+	}
+	beforeProvider, beforeBase, beforeModel := env.rt.Config.Provider, env.rt.Config.BaseURL, env.rt.Config.Model
+
+	// Только ключ: настройки модели не трогаются.
+	resp, body = doJSON(t, http.MethodPost, srv.URL+"/api/settings", map[string]any{"api_key": "sk-alone-2222"})
+	if resp.StatusCode != 200 {
+		t.Fatalf("POST api_key alone = %d %v", resp.StatusCode, body)
+	}
+	if s := fmt.Sprint(body); strings.Contains(s, "sk-alone-2222") || strings.Contains(s, `"api_key"`) {
+		t.Errorf("POST response leaks key: %v", body)
+	}
+	for _, k := range []string{"ARES_PROVIDER", "ARES_BASE_URL", "ARES_MODEL"} {
+		if v, ok := settingsDBValue(t, dir, k); !ok || v != before[k] {
+			t.Errorf("%s after api_key-only POST = %q (ok=%v), want unchanged %q", k, v, ok, before[k])
+		}
+	}
+	if env.rt.Config.Provider != beforeProvider || env.rt.Config.BaseURL != beforeBase || env.rt.Config.Model != beforeModel {
+		t.Errorf("rt.Config model settings changed: provider=%q base=%q model=%q",
+			env.rt.Config.Provider, env.rt.Config.BaseURL, env.rt.Config.Model)
+	}
+	if env.rt.Config.APIKey != "sk-alone-2222" {
+		t.Errorf("rt.Config.APIKey = %q, want new key", env.rt.Config.APIKey)
+	}
+	db, err := settings.Open(config.SettingsDBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, name, ok, err := db.ActiveProviderKey("deepseek")
+	_ = db.Close()
+	if err != nil || !ok || name != "default" || secret != "sk-alone-2222" {
+		t.Fatalf("active key after api_key-only POST = %q/%q/%v/%v", secret, name, ok, err)
+	}
+}
+
 func TestSettingsPostAPIKeyCustomEndpoint(t *testing.T) {
 	env, srv := newSettingsServer(t)
 	const secret = "sk-custom-web-4321"

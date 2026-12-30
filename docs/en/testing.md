@@ -880,7 +880,19 @@ invalid URL reopens with masked typed value, no userinfo leak in status/error),
 (Disconnect via List → actions → confirm: No keeps keys, Yes deletes only that provider's keys and the
 provider disappears from List; current key cleared; empty List → `noneConnected`),
 `/settings` → Providers → List/Models (`providers_connect_test.go`: `TestProvidersListShowsOnlyConnectedAndActionsDisconnect`,
-`TestProvidersModelsOnlyConnectedAndToggle`), named-keys manager code
+`TestProvidersModelsOnlyConnectedAndToggle` — model row opens the model actions `Model: <id>` with
+make-default/hide/show), `/settings` → Default model and Connect default-model behavior
+(`internal/interfaces/tui/default_model_test.go`: `TestConnectKeepsDefaultModelWhenConfigured` — with a
+configured `ARES_MODEL` the wizard skips the model step, probes with the provider default model and saves
+only the key; `TestConnectFreshSetupSetsModel` — empty `ARES_MODEL`/`ARES_BASE_URL` (`newMenuAppFresh`):
+model picker → key + `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` + `model_change`;
+`TestConnectKeepsDefaultModelWithCustomProvider` — custom endpoint keeps the current global model;
+`TestSettingsDefaultModelItemAndPicker` — 13-item `/settings` with "Default model" right after "Agents",
+picker lists only connected providers and visible models, pick sets `ARES_PROVIDER`/`ARES_BASE_URL`/
+`ARES_MODEL` and `model_change`; `TestDefaultModelPickerCurrentModelShownEvenIfHidden`;
+`TestProviderModelsMakeDefaultAction` — Models screen marks the current default, actions make-default /
+hide / show, no make-default for an unconnected provider; `TestConnectProbesBeforeSavingSuccessAndModelChange`
+and the other Connect save tests use `newMenuAppFresh`), named-keys manager code
 (`internal/interfaces/tui/providerkeys_test.go`: `TestAPIKeysManager` opened directly via
 `openAPIKeysPicker` — provider picker descriptions (`no keys` / `N keys · active: name`), add key (name +
 masked secret, first key auto-active), Make active, Update secret, Rename, Delete with confirmation, hint

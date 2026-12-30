@@ -3,9 +3,11 @@ package tui
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 
 	"ares/internal/app"
+	"ares/internal/config"
 	"ares/internal/providers"
 	"ares/internal/security"
 )
@@ -230,8 +232,41 @@ func (a *fsApp) openConnectBaseStepRaw(st connectFlow, nav connectNav, rawInitia
 			return
 		}
 		st.baseURL = val
+		if defaultModelConfigured(a.rt) {
+			// Дефолтная модель уже настроена: шаг выбора модели не показываем — для пробы
+			// берём модель провайдера по умолчанию, а настройки модели после пробы не меняем.
+			st.model = connectProbeModelFor(a.rt.Config, st.p)
+			a.startConnectProbe(st, nav)
+			return
+		}
 		a.openConnectModelStep(st, nav)
 	})
+}
+
+// defaultModelConfigured сообщает, что глобальная дефолтная модель уже задана явно
+// (ARES_MODEL в окружении процесса или сохранённых настройках), а не только дефолтом
+// config.LoadConfig: в этом случае подключение провайдера не меняет модель агентов.
+func defaultModelConfigured(rt *app.Runtime) bool {
+	if rt == nil {
+		return false
+	}
+	if strings.TrimSpace(rt.SnapshotSettings().Env["ARES_MODEL"]) != "" {
+		return true
+	}
+	return strings.TrimSpace(os.Getenv("ARES_MODEL")) != ""
+}
+
+// connectProbeModelFor выбирает модель для пробы Connect, когда дефолтная модель уже
+// настроена (мастер её не спрашивает и не сохраняет): defaultModel провайдера, иначе
+// первая модель в scope, иначе текущая глобальная модель.
+func connectProbeModelFor(cfg config.Config, p providers.Provider) string {
+	if dm := strings.TrimSpace(p.DefaultModel); dm != "" {
+		return dm
+	}
+	if models := providers.FilterModels(cfg.ScopedModels, p.ID, p.Models); len(models) > 0 {
+		return models[0].ID
+	}
+	return cfg.Model
 }
 
 // openConnectModelStep — шаг 3 Connect: модель из списка (scoped models) или своё имя.
@@ -333,8 +368,11 @@ func (a *fsApp) startConnectProbe(st connectFlow, nav connectNav) {
 
 // finishConnectProbe — итог пробы Connect (только главная горутина TUI): при неуспехе
 // НИЧЕГО не сохраняется (ключ/настройки/сессия прежние), показывается причина и снова
-// открывается ввод ключа; при успехе ключ (если вводился) и настройки сохраняются
-// атомарно с откатом ключей, применяются к сессии и открывается подменю Providers.
+// открывается ввод ключа; при успехе, если глобальная дефолтная модель уже настроена
+// (defaultModelConfigured), сохраняется только ключ (активным) — ARES_PROVIDER/
+// ARES_BASE_URL/ARES_MODEL и сессия не меняются; для первичной настройки ключ (если
+// вводился) и настройки сохраняются атомарно с откатом ключей, применяются к сессии и
+// открывается подменю Providers.
 func (a *fsApp) finishConnectProbe(cs connectProbeRequest, out providerProbeOutcome) {
 	st := cs.st
 	res := out.res
@@ -359,15 +397,34 @@ func (a *fsApp) finishConnectProbe(cs connectProbeRequest, out providerProbeOutc
 		a.openConnectKeyStep(st, cs.nav)
 		return
 	}
-	updates := map[string]string{
-		"ARES_PROVIDER": st.p.API,
-		"ARES_BASE_URL": st.baseURL,
-		"ARES_MODEL":    st.model,
-	}
 	providerID := providerPresetIDForEndpointList(a.providerList(), st.p.API, st.baseURL)
 	candidate := strings.TrimSpace(st.secret)
 	if candidate == "" {
 		candidate = strings.TrimSpace(st.p.APIKey)
+	}
+	if defaultModelConfigured(a.rt) {
+		// Дефолтная модель уже настроена: подключение провайдера сохраняет только ключ
+		// (и делает его активным), НЕ трогая ARES_PROVIDER/ARES_BASE_URL/ARES_MODEL и не
+		// записывая model_change в сессию.
+		if candidate != "" {
+			if _, err := a.rt.SaveProviderKey(providerID, "", candidate); err != nil {
+				a.addError(err)
+				st.secret = ""
+				a.openConnectKeyStep(st, cs.nav)
+				return
+			}
+		}
+		a.refreshContextStats()
+		text := a.tr("tui.providers.connectVerifiedKeep", st.p.Name)
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+		cs.nav.toMenu()
+		return
+	}
+	updates := map[string]string{
+		"ARES_PROVIDER": st.p.API,
+		"ARES_BASE_URL": st.baseURL,
+		"ARES_MODEL":    st.model,
 	}
 	var persistErr error
 	if candidate != "" {

@@ -475,9 +475,11 @@ and tests keep the line-based mode.
   "Back" → model picker → effort picker; see "/agent" below), `/sessions new` with an active session,
   `/session fork` (pick a user message to copy the branch up to), `/tree` (session tree: pick an entry →
   action menu), `/settings` (list → nested lists and input fields; "Providers" opens the Connect/List/Models
-  submenu: Connect = provider picker → masked key → Base URL → model → background probe; List = connected
-  providers → actions menu; Models = connected providers → model visibility; "Agents" opens the agent
+  submenu: Connect = provider picker → masked key → Base URL → model (skipped when a default model is
+  already configured) → background probe; List = connected providers → actions menu; Models = connected
+  providers → model visibility with per-model actions (make default / hide / show); "Agents" opens the agent
   settings list → agent actions → model picker → effort picker with Back returning to `/settings`;
+  "Default model" opens the global default model picker (connected providers and visible models only);
   "Projects" / "Workspaces" open the registry managers: lists, add/edit paths prompts, rename/description
   inputs, archive/restore apply immediately without confirm dialogs),
   `/model` and `/thinking` (pickers), `/session` (management menu without an argument, details info dialog;
@@ -650,11 +652,12 @@ URL credentials are masked). URLs and
 credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TUI errors (plus `/model` and
 `/session export` errors in line mode) additionally mask URLs (`MaskURLs`).
 - **`/settings`** (fullscreen mode): settings menu; Esc closes the menu, every item returns to the menu.
-  Exactly 12 items in this order: "Providers", "Agents", "Language", "Projects", "Workspaces", "LLM
+  Exactly 13 items in this order: "Providers", "Agents", "Default model", "Language", "Projects", "Workspaces", "LLM
   timeout", "Context window", "Compaction reserve", "Compaction keep tokens", "Queue mode", "Context
   line", "Permissions". The old items "Provider connection", "Model", "Thinking", "Base URL", "API keys"
   and "Log out" were removed: the current session's model/effort are changed with the `/model` and
-  `/thinking` slash commands (still 14 built-in commands), the agent model/effort via `/settings` →
+  `/thinking` slash commands (still 14 built-in commands), the global default model via `/settings` →
+  "Default model", the agent model/effort via `/settings` →
   "Agents" (the same editor as `/agent` → agent settings, Back returns to `/settings`), and provider
   keys/Base URL via "Providers". Items and what they persist:
   - "Providers" — submenu with exactly three actions plus "Back" (see "Providers menu" below):
@@ -666,6 +669,16 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     model" → model picker → effort picker; Esc/Back at any step returns to the previous screen and
     finally to `/settings` (never to the `/agent` dialog); description `%d agents · default %s` (from
     `rt.Roles.Order` and `rt.Primary`; empty when roles are not loaded);
+  - "Default model" — shows the current global default model (description `provider/model`, e.g.
+    `deepseek/deepseek-flash`) and opens the global model picker: only Connected visible providers and
+    visible models — `ARES_SCOPED_MODELS`/`--models` scope, models hidden in the UI (`ui_hidden_models`)
+    and `hidden: true` in `models.json` are skipped; the current model is always listed (even when hidden,
+    marked `current`), the current provider comes first, a `current` row is prepended when the current
+    model is not among the listed ones; a hint above the list explains that the choice sets the global
+    default model. Picking a model sets `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (same as
+    `/model preset/model`, incl. storing a `models.json` provider `apiKey`), writes a `model_change` entry
+    to the active session branch, shows `Model: <provider> · <model>` and returns to `/settings` with the
+    item description updated; Esc/Back/"current" writes nothing and returns to `/settings`;
   - "Projects" — the projects registry manager (description `%d active, %d archived`, see below);
   - "Workspaces" — the named workspaces registry manager (description `%d active, %d archived`, see
     below);
@@ -743,7 +756,11 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
        fixed); a trailing `/` is stripped.
     3. Model — the preset model list filtered by `ARES_SCOPED_MODELS`/`--models` for this preset id (default
        marked "default"), plus "custom…" with an id input prefilled with the default model; when zero
-       models are in scope the id input is shown directly; an empty id is rejected.
+       models are in scope the id input is shown directly; an empty id is rejected. **Skipped** when a
+       global default model is already configured (non-empty `ARES_MODEL` in the settings/process env):
+       connecting a provider to an already configured ARES never changes the agents' default model; the
+       probe uses the provider `defaultModel`, else the first in-scope model, else the current global
+       model, and the step is not shown.
     4. Probe (async, no UI freeze) — the candidate key (typed key, else the provider `apiKey` from
        `models.json`, else the current stored/env key) is tested against the entered Base URL via
        `Runtime.ProbeProviderWithKeyAt` BEFORE anything is saved. The waiting dialog has "Cancel check";
@@ -752,7 +769,12 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
        presses. On failure NOTHING is written (stored keys, settings and session stay untouched, the old key
        is kept); the error (with `401`/`403` reason, secrets and URL secrets masked) is shown as an error
        block, the status says `Provider X: connection failed` and the key input reopens with an empty field
-       for a retry (`Esc` exits to the provider picker). On success the key (if typed, or the provider
+       for a retry (`Esc` exits to the provider picker). On success, when the default model is already
+       configured, ONLY the key is saved (active `default` via `Runtime.SaveProviderKey(provider, "", secret)`,
+       nothing when there is no key to store); `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` and the session
+       stay untouched, the status/transcript shows
+       `Connected and verified: <provider> · default model unchanged` and the Providers submenu reopens.
+       For a fresh setup (no default model configured) the key (if typed, or the provider
        `apiKey` from `models.json`), `ARES_PROVIDER`, `ARES_BASE_URL` and `ARES_MODEL` are saved atomically
        with best-effort key rollback on failure: the key goes to the bucket of the final endpoint (matched
        preset, or `custom` when the edited base URL no longer matches a preset) via
@@ -769,16 +791,22 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     "Connect / change key" (masked secret → `Runtime.SaveProviderKey`, reopens actions), "Check connection…"
     (model picker → background probe via `Runtime.ProbeProvider`; the probe sends `x-opencode-session`,
     applies the model's `models.json` runtime settings and shows the safe result dialog), "Choose active
-    key…" (only when more than one stored key), "Provider models visibility" (per-model hide/show + Hide
-    all/Show all, `Runtime.SetProviderModelsHidden`, `ui_hidden_models`; `hidden: true` from `models.json`
-    stays file-hidden), "Use in current session" (pick a model → `PersistSettings` + `model_change`),
+    key…" (only when more than one stored key), "Provider models visibility" (per-model actions: make
+    default / hide / show + Hide all/Show all, `Runtime.SetProviderModelsHidden`, `ui_hidden_models`;
+    `hidden: true` from `models.json` stays file-hidden), "Use in current session" (pick a model → `PersistSettings` + `model_change`),
     "Disconnect provider" (deletes ALL stored keys of this provider only: `Runtime.DisconnectProvider` →
     `DeleteProviderKeys` → `RefreshProviderKeys`, with confirmation; an env-only key shows a note to unset
     the env variable; no keys → `Provider is not connected (no stored keys)`). Esc/Back from actions returns
     to List (a disconnected provider disappears from it) and then to the Providers submenu.
   - **Models** — lists ONLY connected providers; choosing one (`mp:<id>`) opens the model visibility screen
-    (per-model toggle, "Hide all provider models" / "Show all provider models"; `hidden: true` in
-    `models.json` is shown as hidden by the file and is not toggled from the UI; the first row "Refresh
+    (each row shows `✓ Visible in model pickers` / `Hidden` / hidden by the file, and the current global
+    default model is prefixed `current · `; choosing a model row opens its actions "Model: <id>": "Make
+    default" — sets the global `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`, the same as `/model`, writes
+    `model_change`, shows `Model: <provider> · <model>` and reopens the screen (offered only for a visible
+    model of a connected provider; for the current default its description is `current`), "Hide"/"Show"
+    (`Runtime.SetProviderModelsHidden`), "Back"; `hidden: true` in
+    `models.json` is shown as hidden by the file and only shows a note; "Hide all provider models" / "Show all provider models"
+    stay; the first row "Refresh
     provider models" runs `Runtime.RefreshProviderModels` in the background — `GET <base>/models` with the
     provider's own key bucket, chat models only (embedding/decision filtered out, duplicates removed); the
     confirm dialog shows the summary "Found N models: new N, updated N, missing N" and applies only on

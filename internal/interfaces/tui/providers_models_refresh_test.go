@@ -177,11 +177,16 @@ func TestProviderModelsRefreshMenuItemSuccessAndApply(t *testing.T) {
 		t.Fatalf("new model not in visibility screen: %v", itemLabels(vis.items))
 	}
 	pickValue(t, a, "m:new")
+	actions := openSelectDialog(t, a)
+	if !strings.Contains(actions.Title(), "new") {
+		t.Fatalf("model actions title = %q, want model id", actions.Title())
+	}
+	pickValue(t, a, "hide")
 	if got := openSelectDialog(t, a); got == nil {
-		t.Fatal("visibility screen not reopened after toggle")
+		t.Fatal("visibility screen not reopened after hide")
 	}
 	if hidden := a.rt.HiddenModelsSet(); !hidden["refprov/new"] {
-		t.Errorf("toggle did not hide new model: %v", hidden)
+		t.Errorf("hide action did not hide new model: %v", hidden)
 	}
 
 	// providers.Load видит обновлённый каталог.

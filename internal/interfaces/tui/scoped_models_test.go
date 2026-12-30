@@ -15,6 +15,9 @@ func newScopedMenuApp(t *testing.T, scope string) (*fsApp, map[string]string) {
 	t.Setenv("ARES_SCOPED_MODELS", scope)
 	root, _, ws, env := setupTUIEnv(t, "en")
 	env["ARES_SCOPED_MODELS"] = scope
+	// Первичная настройка: глобальная модель не задана — Connect спрашивает модель (scope).
+	env["ARES_MODEL"] = ""
+	env["ARES_BASE_URL"] = ""
 	for _, k := range menuEnvKeys {
 		t.Setenv(k, env[k])
 	}
