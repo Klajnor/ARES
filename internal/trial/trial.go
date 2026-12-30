@@ -120,17 +120,18 @@ type StartOptions struct {
 
 // Точки инъекции для тестов (подменяются в trial_test.go).
 var (
-	runProcess      = selfupdate.RunProcess
-	runGit          = runGitDefault
-	goBinary        = selfupdate.FindGoBinary
-	processAlive    = selfupdate.ProcessAlive
-	killPID         = selfupdate.KillPID
-	spawnDetached   = spawnDetachedProcess
-	nowFn           = time.Now
-	executableFn    = os.Executable
-	sleepFn         = time.Sleep
-	buildProduction = buildProductionBinary
-	acceptChecks    = runAcceptChecks
+	runProcess       = selfupdate.RunProcess
+	runGit           = runGitDefault
+	goBinary         = selfupdate.FindGoBinary
+	processAlive     = selfupdate.ProcessAlive
+	killPID          = selfupdate.KillPID
+	processImagePath = selfupdate.ProcessImagePath
+	spawnDetached    = spawnDetachedProcess
+	nowFn            = time.Now
+	executableFn     = os.Executable
+	sleepFn          = time.Sleep
+	buildProduction  = buildProductionBinary
+	acceptChecks     = runAcceptChecks
 )
 
 // runAcceptChecks запускает проверки перед принятием (go build/vet/test ./...) в rootDir; fail-fast.
@@ -246,6 +247,36 @@ func samePath(a, b string) bool {
 	return fsutil.SamePath(a, b)
 }
 
+// stopTrialProcess останавливает записанный тестовый процесс, только если он
+// действительно является тестовой сборкой (образ процесса совпадает с
+// trialPath). Fail-safe: если PID принадлежит другому процессу или путь образа
+// проверить не удалось, процесс не убивается.
+// Заметки: "" (pid <= 0), trial.note.kill_ignored (не запущен / kill не удался),
+// trial.note.foreign_pid (чужой PID или образ не проверить),
+// trial.note.stopped_running (остановлен).
+func stopTrialProcess(pid int, trialPath string) (killed bool, note string) {
+	if pid <= 0 {
+		return false, ""
+	}
+	if !processAlive(pid) {
+		return false, "trial.note.kill_ignored"
+	}
+	return stopTrialProcessAlive(pid, trialPath)
+}
+
+// stopTrialProcessAlive — stopTrialProcess без проверки живости PID (для мест,
+// где живость уже проверена вызывающим кодом).
+func stopTrialProcessAlive(pid int, trialPath string) (killed bool, note string) {
+	img, err := processImagePath(pid)
+	if err != nil || strings.TrimSpace(img) == "" || !samePath(img, trialPath) {
+		return false, "trial.note.foreign_pid"
+	}
+	if kerr := killPID(pid); kerr != nil {
+		return false, "trial.note.kill_ignored"
+	}
+	return true, "trial.note.stopped_running"
+}
+
 // ---------------------------------------------------------------- Status
 
 // Status возвращает состояние пробного запуска. Ничего не запускает, не убивает
@@ -337,10 +368,15 @@ func BuildWithOptions(ctx context.Context, rootDir string, opts BuildOptions) (R
 
 	// Работающий тестовый процесс (на Windows) держит .exe — останавливаем до сборки.
 	if st.Phase == phaseRunning && st.PID > 0 && processAlive(st.PID) {
-		if kerr := killPID(st.PID); kerr != nil {
+		killed, note := stopTrialProcessAlive(st.PID, trial)
+		if killed {
+			rep.Notes = append(rep.Notes, "trial.note.stopped_running")
+		} else if note == "trial.note.kill_ignored" {
+			// процесс был жив, но kill не удался — предупреждение, как раньше
 			rep.Notes = append(rep.Notes, "trial.note.stop_failed")
 		} else {
-			rep.Notes = append(rep.Notes, "trial.note.stopped_running")
+			// trial.note.foreign_pid — записанный PID принадлежит другому процессу, не убиваем
+			rep.Notes = append(rep.Notes, note)
 		}
 		st.PID = 0
 	}
@@ -703,11 +739,9 @@ func Rollback(ctx context.Context, rootDir string) (Report, error) {
 
 	notes := make([]string, 0, 4)
 	if st.PID > 0 {
-		if kerr := killPID(st.PID); kerr != nil {
-			// Процесс уже не запущен — для отката это не ошибка.
-			notes = append(notes, "trial.note.kill_ignored")
-		} else {
-			notes = append(notes, "trial.note.stopped_running")
+		if _, note := stopTrialProcess(st.PID, trial); note != "" {
+			// Процесс уже не запущен / чужой PID / остановлен — для отката это не ошибка.
+			notes = append(notes, note)
 		}
 	}
 

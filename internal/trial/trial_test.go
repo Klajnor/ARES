@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"ares/internal/fsutil"
 	"ares/internal/selfupdate"
 )
 
@@ -44,6 +46,13 @@ func stubKillPID(t *testing.T, fn func(int) error) {
 	orig := killPID
 	killPID = fn
 	t.Cleanup(func() { killPID = orig })
+}
+
+func stubProcessImagePath(t *testing.T, fn func(int) (string, error)) {
+	t.Helper()
+	orig := processImagePath
+	processImagePath = fn
+	t.Cleanup(func() { processImagePath = orig })
 }
 
 func stubSpawnDetached(t *testing.T, fn func(path string, args []string, dir string) (int, error)) {
@@ -750,6 +759,8 @@ func TestRollbackStopsProcessRemovesTrialKeepsProduction(t *testing.T) {
 	}
 
 	var killed []int
+	stubProcessAlive(t, func(pid int) bool { return pid == 9876 })
+	stubProcessImagePath(t, func(int) (string, error) { return trial, nil })
 	stubKillPID(t, func(pid int) error { killed = append(killed, pid); return nil })
 
 	rep, err := Rollback(context.Background(), root)
@@ -851,6 +862,8 @@ func TestRollbackKillErrorIsNotFatal(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("saveState: %v", err)
 	}
+	stubProcessAlive(t, func(pid int) bool { return pid == 31337 })
+	stubProcessImagePath(t, func(int) (string, error) { return trialPath(root), nil })
 	stubKillPID(t, func(int) error { return errors.New("no such process") })
 
 	rep, err := Rollback(context.Background(), root)
@@ -868,6 +881,265 @@ func TestRollbackKillErrorIsNotFatal(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("нет заметки trial.note.kill_ignored: %v", rep.Notes)
+	}
+}
+
+// seedRollbackRoot создаёт root с тестовым бинарником и состоянием running/PID.
+func seedRollbackRoot(t *testing.T, pid int) (root, trial, prod string) {
+	t.Helper()
+	root = t.TempDir()
+	trial = trialPath(root)
+	prod = productionPath(root)
+	if err := os.MkdirAll(filepath.Dir(trial), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(trial, []byte("trial binary"), 0o755); err != nil {
+		t.Fatalf("write trial: %v", err)
+	}
+	if err := saveState(root, State{
+		Phase: phaseRunning, TrialPath: trial, ProductionPath: prod, PID: pid,
+	}); err != nil {
+		t.Fatalf("saveState: %v", err)
+	}
+	return root, trial, prod
+}
+
+// TestRollbackDoesNotKillForeignPID: записанный PID принадлежит другому
+// процессу — killPID не вызывается, откат завершается штатно (fail-safe).
+func TestRollbackDoesNotKillForeignPID(t *testing.T) {
+	root, trial, _ := seedRollbackRoot(t, 4321)
+	stubProcessAlive(t, func(pid int) bool { return pid == 4321 })
+	stubProcessImagePath(t, func(int) (string, error) { return filepath.Join(root, "other.exe"), nil })
+	stubKillPID(t, func(int) error {
+		t.Error("killPID не должен вызываться для чужого PID")
+		return nil
+	})
+
+	rep, err := Rollback(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if !rep.OK {
+		t.Errorf("OK = false: %+v", rep)
+	}
+	if !hasNote(rep, "trial.note.foreign_pid") {
+		t.Errorf("нет заметки trial.note.foreign_pid: %v", rep.Notes)
+	}
+	if hasNote(rep, "trial.note.stopped_running") {
+		t.Errorf("не должно быть заметки trial.note.stopped_running: %v", rep.Notes)
+	}
+	if fileExists(trial) {
+		t.Errorf("тестовый бинарник не удалён: %s", trial)
+	}
+	if rep.Phase != phaseRolledBack {
+		t.Errorf("Phase = %q, ожидалось %q", rep.Phase, phaseRolledBack)
+	}
+	if LoadState(root).PID != 0 {
+		t.Errorf("PID не сброшен в состоянии: %+v", LoadState(root))
+	}
+}
+
+// TestRollbackDoesNotKillWhenImagePathUnavailable: путь образа проверить не
+// удалось — fail-safe, killPID не вызывается.
+func TestRollbackDoesNotKillWhenImagePathUnavailable(t *testing.T) {
+	root, trial, _ := seedRollbackRoot(t, 4322)
+	stubProcessAlive(t, func(pid int) bool { return pid == 4322 })
+	stubProcessImagePath(t, func(int) (string, error) { return "", errors.New("access denied") })
+	stubKillPID(t, func(int) error {
+		t.Error("killPID не должен вызываться, если образ процесса не проверить")
+		return nil
+	})
+
+	rep, err := Rollback(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if !rep.OK {
+		t.Errorf("OK = false: %+v", rep)
+	}
+	if !hasNote(rep, "trial.note.foreign_pid") {
+		t.Errorf("нет заметки trial.note.foreign_pid: %v", rep.Notes)
+	}
+	if fileExists(trial) {
+		t.Errorf("тестовый бинарник не удалён: %s", trial)
+	}
+}
+
+// TestRollbackKillsOnlyTrialBinaryImage: образ процесса — канонический путь
+// тестового бинарника (сравнение через samePath, а не строковое равенство) →
+// killPID вызывается.
+func TestRollbackKillsOnlyTrialBinaryImage(t *testing.T) {
+	root, trial, _ := seedRollbackRoot(t, 4323)
+	stubProcessAlive(t, func(pid int) bool { return pid == 4323 })
+	stubProcessImagePath(t, func(int) (string, error) { return fsutil.CanonicalPath(trial), nil })
+	var killed []int
+	stubKillPID(t, func(pid int) error { killed = append(killed, pid); return nil })
+
+	rep, err := Rollback(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if !rep.OK {
+		t.Errorf("OK = false: %+v", rep)
+	}
+	if len(killed) != 1 || killed[0] != 4323 {
+		t.Errorf("killPID вызван с %v, ожидалось [4323]", killed)
+	}
+	if !hasNote(rep, "trial.note.stopped_running") {
+		t.Errorf("нет заметки trial.note.stopped_running: %v", rep.Notes)
+	}
+}
+
+// TestStopTrialProcess: таблица решений helper'а (живость/образ/kill).
+func TestStopTrialProcess(t *testing.T) {
+	root := t.TempDir()
+	trial := trialPath(root)
+	other := filepath.Join(root, "bin", exeName("other"))
+	cases := []struct {
+		name       string
+		pid        int
+		alive      bool
+		img        string
+		imgErr     error
+		killErr    error
+		wantKilled bool
+		wantNote   string
+		wantKills  int
+	}{
+		{name: "zero_pid", pid: 0, wantNote: "", wantKills: 0},
+		{name: "negative_pid", pid: -5, wantNote: "", wantKills: 0},
+		{name: "dead", pid: 100, alive: false, wantNote: "trial.note.kill_ignored", wantKills: 0},
+		{name: "foreign_image", pid: 100, alive: true, img: other, wantNote: "trial.note.foreign_pid", wantKills: 0},
+		{name: "empty_image", pid: 100, alive: true, img: "   ", wantNote: "trial.note.foreign_pid", wantKills: 0},
+		{name: "image_error", pid: 100, alive: true, imgErr: errors.New("access denied"), wantNote: "trial.note.foreign_pid", wantKills: 0},
+		{name: "matching_image", pid: 100, alive: true, img: trial, wantKilled: true, wantNote: "trial.note.stopped_running", wantKills: 1},
+		{name: "kill_error", pid: 100, alive: true, img: trial, killErr: errors.New("boom"), wantNote: "trial.note.kill_ignored", wantKills: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stubProcessAlive(t, func(int) bool { return tc.alive })
+			stubProcessImagePath(t, func(int) (string, error) { return tc.img, tc.imgErr })
+			kills := 0
+			stubKillPID(t, func(int) error {
+				kills++
+				return tc.killErr
+			})
+			killed, note := stopTrialProcess(tc.pid, trial)
+			if killed != tc.wantKilled || note != tc.wantNote || kills != tc.wantKills {
+				t.Errorf("stopTrialProcess(%d) = (%v, %q), kills=%d; ожидалось (%v, %q), kills=%d",
+					tc.pid, killed, note, kills, tc.wantKilled, tc.wantNote, tc.wantKills)
+			}
+		})
+	}
+}
+
+// TestBuildStopsRunningTrialOnlyIfImageMatches: Build при running/PID убивает
+// только процесс с образом тестового бинарника; чужой PID не трогает.
+func TestBuildStopsRunningTrialOnlyIfImageMatches(t *testing.T) {
+	cases := []struct {
+		name     string
+		img      func(root string) (string, error)
+		wantKill bool
+		wantNote string
+	}{
+		{
+			name:     "trial_image",
+			img:      func(root string) (string, error) { return trialPath(root), nil },
+			wantKill: true,
+			wantNote: "trial.note.stopped_running",
+		},
+		{
+			name:     "foreign_image",
+			img:      func(root string) (string, error) { return filepath.Join(root, "other.exe"), nil },
+			wantKill: false,
+			wantNote: "trial.note.foreign_pid",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			setupBuildEnv(t, fakeGoOpts{})
+			stubProcessAlive(t, func(pid int) bool { return pid == 777 })
+			stubProcessImagePath(t, func(int) (string, error) { return tc.img(root) })
+			killed := 0
+			stubKillPID(t, func(int) error {
+				killed++
+				return nil
+			})
+			if err := saveState(root, State{
+				Phase: phaseRunning, PID: 777, TrialPath: trialPath(root), ProductionPath: productionPath(root),
+			}); err != nil {
+				t.Fatalf("saveState: %v", err)
+			}
+
+			rep, err := Build(context.Background(), root)
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			if !rep.OK {
+				t.Errorf("OK = false: %+v", rep)
+			}
+			if (killed == 1) != tc.wantKill {
+				t.Errorf("killPID вызван %d раз, ожидалось %v", killed, tc.wantKill)
+			}
+			if !hasNote(rep, tc.wantNote) {
+				t.Errorf("нет заметки %s: %v", tc.wantNote, rep.Notes)
+			}
+			if rep.State.PID != 0 {
+				t.Errorf("State.PID = %d, ожидалось 0", rep.State.PID)
+			}
+		})
+	}
+}
+
+// TestTrialSleepHelperProcess — helper-процесс для интеграционного теста
+// ниже: спит ~10 с и выходит.
+func TestTrialSleepHelperProcess(t *testing.T) {
+	if os.Getenv("ARES_TRIAL_SLEEP_HELPER") != "1" {
+		return
+	}
+	time.Sleep(10 * time.Second)
+}
+
+// TestRollbackDoesNotKillForeignRealProcess: настоящая цепочка ProcessImagePath
+// (без подмен processAlive/processImagePath/killPID). Записанный PID — реальный
+// посторонний процесс (тестовый бинарник), а не bin/ares-trial(.exe) → Rollback
+// его не убивает, процесс остаётся жив.
+func TestRollbackDoesNotKillForeignRealProcess(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("ProcessImagePath поддерживается только на Windows и Linux")
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTrialSleepHelperProcess$")
+	cmd.Env = append(os.Environ(), "ARES_TRIAL_SLEEP_HELPER=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start helper: %v", err)
+	}
+	pid := cmd.Process.Pid
+	t.Cleanup(func() {
+		_ = selfupdate.KillPID(pid)
+		_ = cmd.Wait()
+	})
+
+	root, trial, _ := seedRollbackRoot(t, pid)
+
+	rep, err := Rollback(context.Background(), root)
+	if err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if !rep.OK {
+		t.Errorf("OK = false: %+v", rep)
+	}
+	if !hasNote(rep, "trial.note.foreign_pid") {
+		t.Errorf("нет заметки trial.note.foreign_pid: %v", rep.Notes)
+	}
+	if !selfupdate.ProcessAlive(pid) {
+		t.Error("посторонний процесс (helper) был убит откатом")
+	}
+	if cmd.ProcessState != nil {
+		t.Errorf("helper-процесс завершился: %+v", cmd.ProcessState)
+	}
+	if fileExists(trial) {
+		t.Errorf("тестовый бинарник не удалён: %s", trial)
 	}
 }
 

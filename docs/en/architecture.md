@@ -1425,7 +1425,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
 - `internal/trial/` — trial run of a new build: `build` → `bin/ares-trial(.exe)` with provenance ldflags (as in
   `scripts/build.ps1`) and health check (`--version`, `doctor --json`); `start` launches it as a separate
   process (new console window on Windows, `setsid` on Unix) and checks liveness; `rollback` stops the process
-  and removes the trial binary (idempotent). State: `bin/ares-trial.json` (in `bin/`, gitignored), phases
+  and removes the trial binary (idempotent). Before killing the recorded PID, `rollback` and `Build` call
+  `stopTrialProcess(pid, trialPath)` (helper `stopTrialProcessAlive` when liveness is already checked):
+  `processImagePath(pid)` (= `selfupdate.ProcessImagePath`) must resolve to the same binary as `trialPath`
+  (`samePath`/`fsutil.SamePath`); otherwise (foreign PID, error, empty path) the process is not killed —
+  fail-safe note `trial.note.foreign_pid` (rollback continues; `Build` also resets `st.PID = 0` and adds
+  `trial.note.stopped_running`/`stop_failed` as before). State: `bin/ares-trial.json` (in `bin/`, gitignored), phases
   `none|built|running|failed|rolled_back|accepted|reworked`; fields include `session_id` (recorded by
   `BuildWithOptions`/`StartOptions.SessionID`, passed by `self_trial` from `ToolContext.SessionID`; an empty
   id in a later build does not overwrite it), `accepted_at`, `reworked_at`; `Format`/`status` display them;
@@ -1470,8 +1475,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `startupCleanup` before TUI: no-op when running from the trial binary, phases `built`/`running`/`none`, or
   a live PID; for `accepted`/`reworked`/`rolled_back`/`failed` removes the trial binary and state file (keeps
   state if binary locked), returns whether the binary was removed. Test injection hooks: `runProcess`,
-  `runGit`, `goBinary`, `processAlive`, `killPID`, `spawnDetached`, `nowFn`, `executableFn`, `sleepFn`,
-  `buildProduction`, `acceptChecks`. Tests: `internal/trial/accept_test.go`
+  `runGit`, `goBinary`, `processAlive`, `killPID`, `processImagePath`, `spawnDetached`, `nowFn`, `executableFn`, `sleepFn`,
+  `buildProduction`, `acceptChecks`. Tests: `internal/trial/trial_test.go` PID-image guard:
+  `TestRollbackDoesNotKillForeignPID`, `TestRollbackDoesNotKillWhenImagePathUnavailable`,
+  `TestRollbackKillsOnlyTrialBinaryImage`, `TestStopTrialProcess`,
+  `TestBuildStopsRunningTrialOnlyIfImageMatches`, `TestRollbackDoesNotKillForeignRealProcess`.
+  `internal/trial/accept_test.go`
   (`TestBuildWithOptionsRecordsSessionID`,
   `TestAcceptMergesPushesAndRebuilds`, `TestAcceptNoRemoteSkipsPush`,
   `TestAcceptAlreadyMergedNoDuplicateMerge`, `TestAcceptDirtyTreeAborts`,
@@ -2690,7 +2699,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestRuntimeMCPHTTPErrorsAndWarnings`) and `internal/cli/modes_test.go`
   (`TestBuildRuntimePrintsMCPWarningsToStderr`, separate stdout/stderr buffers).
 - `internal/selfupdate/` — git wrappers (60 s timeout), branch ops, push, process runner with timeout and
-  process-tree kill. `Manager.Reset` refuses `main`/`master` (same guard as `Manager.Commit`, detached
+  process-tree kill. `ProcessImagePath(pid)` (`image_windows.go`: `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`
+  + `QueryFullProcessImageNameW`; `image_other.go`: `os.Readlink("/proc/<pid>/exe")`, `" (deleted)"` suffix
+  stripped, error on systems without `/proc`) returns the executable path of a process by PID (error for
+  `pid <= 0`/missing process); used by `trial.stopTrialProcess` to avoid killing a foreign recycled PID.
+  Tests: `image_test.go` (`TestProcessImagePathSelf`, `TestProcessImagePathInvalidPID`,
+  `TestProcessImagePathNonexistentPID`). `Manager.Reset` refuses `main`/`master` (same guard as `Manager.Commit`, detached
   HEAD allowed). Process runner (`process.go`, `buffer.go`, `pgid_unix.go`/`pgid_windows.go`):
   `RunProcessEnv` captures stdout/stderr in `boundedStreamBuffer` (thread-safe `io.Writer`, always returns
   `(len(p), nil)`: first 512 KiB + ring buffer of last 3.5 MiB = 4 MiB per stream, truncation note with

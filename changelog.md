@@ -5,6 +5,70 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — trial: откат не убивает посторонний процесс по устаревшему PID
+## 2026-12-30 — trial: rollback does not kill a foreign process by a stale PID
+
+### Русский
+- **Дефект (medium, убийство постороннего процесса)**: `trial.Rollback`
+  (`internal/trial/trial.go`) брал PID из файла состояния `bin/ares-trial.json` и вызывал `killPID(st.PID)`
+  без проверки, что процесс — действительно тестовая сборка `bin/ares-trial(.exe)`. Если PID устарел и
+  переиспользован ОС другим процессом, убивался посторонний процесс (на Windows `taskkill /T /F`, на Unix —
+  группа `-pid` SIGKILL). То же в `BuildWithOptions` (остановка запущенной тестовой сборки перед
+  пересборкой).
+- **Фикс**: `internal/selfupdate` — новый экспортируемый `ProcessImagePath(pid int) (string, error)`:
+  `image_windows.go` (`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`),
+  `image_other.go` (`os.Readlink("/proc/<pid>/exe")`, снимается суффикс `" (deleted)"`; на системах без
+  `/proc` — ошибка, осознанно fail-safe «не убивать»). `internal/trial/trial.go`: точка инъекции
+  `processImagePath = selfupdate.ProcessImagePath`; helper `stopTrialProcess(pid, trialPath)`
+  (и `stopTrialProcessAlive` без повторной проверки живости): `pid <= 0` → ничего; не жив → заметка
+  `trial.note.kill_ignored`; образ не проверить/пуст/не совпадает с тестовым бинарником (`samePath` —
+  symlink/8.3/регистр) → процесс не убивается, заметка `trial.note.foreign_pid`; совпал → `killPID`,
+  при ошибке kill — `trial.note.kill_ignored`, иначе `trial.note.stopped_running`. Применено в `Rollback`
+  (чужой PID — не фатальная ошибка, откат завершается штатно: бинарник удаляется, фаза `rolled_back`,
+  `PID=0`) и в `BuildWithOptions` (при живом записанном PID: совпал образ → `stopped_running`, ошибка kill →
+  `stop_failed`, чужой PID → `foreign_pid`; `st.PID = 0`; для мёртвого PID поведение прежнее).
+  `Rework`/`Cleanup` не убивают процессы и не менялись. i18n: новый ключ `trial.note.foreign_pid` (en+ru).
+- **Тесты**: `internal/selfupdate/image_test.go` (`TestProcessImagePathSelf`,
+  `TestProcessImagePathInvalidPID`, `TestProcessImagePathNonexistentPID`); `internal/trial/trial_test.go`:
+  обновлены `TestRollbackStopsProcessRemovesTrialKeepsProduction` и `TestRollbackKillErrorIsNotFatal`
+  (добавлены стабы `stubProcessAlive`/`stubProcessImagePath` — теперь kill идёт только при совпадении
+  образа), новые `TestRollbackDoesNotKillForeignPID`, `TestRollbackDoesNotKillWhenImagePathUnavailable`,
+  `TestRollbackKillsOnlyTrialBinaryImage`, `TestStopTrialProcess`,
+  `TestBuildStopsRunningTrialOnlyIfImageMatches`, `TestRollbackDoesNotKillForeignRealProcess`
+  (настоящий посторонний helper-процесс остаётся жив). Docs: `docs/en/evolution.md`,
+  `docs/ru/evolution.md`, `docs/en/architecture.md`, `docs/en/testing.md`.
+
+### English
+- **Defect (medium, killing a foreign process)**: `trial.Rollback` (`internal/trial/trial.go`) took the PID
+  from the `bin/ares-trial.json` state file and called `killPID(st.PID)` without checking that the process
+  was really the trial build `bin/ares-trial(.exe)`. If the PID was stale and reused by the OS for another
+  process, that foreign process was killed (Windows `taskkill /T /F`, Unix `-pid` group SIGKILL). Same in
+  `BuildWithOptions` (stopping a running trial build before rebuilding).
+- **Fix**: `internal/selfupdate` — new exported `ProcessImagePath(pid int) (string, error)`:
+  `image_windows.go` (`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`),
+  `image_other.go` (`os.Readlink("/proc/<pid>/exe")`, strips the `" (deleted)"` suffix; an error on systems
+  without `/proc` — deliberately fail-safe "do not kill"). `internal/trial/trial.go`: injection point
+  `processImagePath = selfupdate.ProcessImagePath`; helper `stopTrialProcess(pid, trialPath)` (and
+  `stopTrialProcessAlive` without a repeated liveness check): `pid <= 0` → nothing; not alive → note
+  `trial.note.kill_ignored`; image unavailable/empty/not the trial binary (`samePath` —
+  symlink/8.3/case) → process is not killed, note `trial.note.foreign_pid`; matches → `killPID`, on kill
+  error `trial.note.kill_ignored`, else `trial.note.stopped_running`. Applied in `Rollback` (a foreign PID is
+  not a fatal error: the binary is removed, phase `rolled_back`, `PID=0`) and in `BuildWithOptions` (for a
+  live recorded PID: matching image → `stopped_running`, kill error → `stop_failed`, foreign PID →
+  `foreign_pid`; `st.PID = 0`; dead PID behaviour unchanged). `Rework`/`Cleanup` never kill processes and
+  are unchanged. i18n: new key `trial.note.foreign_pid` (en+ru).
+- **Tests**: `internal/selfupdate/image_test.go` (`TestProcessImagePathSelf`,
+  `TestProcessImagePathInvalidPID`, `TestProcessImagePathNonexistentPID`); `internal/trial/trial_test.go`:
+  updated `TestRollbackStopsProcessRemovesTrialKeepsProduction` and `TestRollbackKillErrorIsNotFatal`
+  (added `stubProcessAlive`/`stubProcessImagePath` stubs — the kill now happens only on image match), new
+  `TestRollbackDoesNotKillForeignPID`, `TestRollbackDoesNotKillWhenImagePathUnavailable`,
+  `TestRollbackKillsOnlyTrialBinaryImage`, `TestStopTrialProcess`,
+  `TestBuildStopsRunningTrialOnlyIfImageMatches`, `TestRollbackDoesNotKillForeignRealProcess` (a real
+  foreign helper process stays alive). Docs: `docs/en/evolution.md`, `docs/ru/evolution.md`,
+  `docs/en/architecture.md`, `docs/en/testing.md`.
+
+---
+
 ## 2026-12-30 — cli/llm: лимиты чтения входной строки RPC и тела ответа LLM
 ## 2026-12-30 — cli/llm: input line and LLM response body read limits
 

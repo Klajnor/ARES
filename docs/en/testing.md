@@ -1019,7 +1019,12 @@ and commit details, no merge/build, phase unchanged), `TestAcceptAlreadyMergedIg
 stderr), `TestAcceptGitHelperErrorsPropagate` (`rev-parse --abbrev-ref HEAD` and `git remote` errors
 propagate as `trial.error.git` details; a remote error is not treated as `no_remote`),
 `TestBuildResetsStaleCompletionTimestamps` (a new `build` and a failed build clear `accepted_at`,
-`reworked_at`, `rolled_back_at`); `internal/restart/restart_test.go` (`TestLaunchMissingExecutableFails`,
+`reworked_at`, `rolled_back_at`); `internal/trial/trial_test.go` rollback PID-image guard
+(`TestRollbackDoesNotKillForeignPID`, `TestRollbackDoesNotKillWhenImagePathUnavailable`,
+`TestRollbackKillsOnlyTrialBinaryImage`, `TestStopTrialProcess`, `TestBuildStopsRunningTrialOnlyIfImageMatches`,
+`TestRollbackDoesNotKillForeignRealProcess` — real foreign helper process stays alive) and
+`internal/selfupdate/image_test.go` (`TestProcessImagePathSelf`, `TestProcessImagePathInvalidPID`,
+`TestProcessImagePathNonexistentPID`); `internal/restart/restart_test.go` (`TestLaunchMissingExecutableFails`,
 `TestOpenSessionEnvValue`) and `internal/restart/launch_windows_test.go` (Windows-only:
 `TestLaunchReturnsPromptly` — successful `cmd /c exit 0` Launch returns nil promptly without hanging;
 `TestLaunchPassesDirEnvArgs` — the child receives Dir/Env/Args and writes the marker file); TUI
