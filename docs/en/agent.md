@@ -82,8 +82,10 @@ Default tool matrix:
 - `edit({path, old_string, new_string, replace_all?})` (`ExecutionMode` parallel, per-path mutex so
   concurrent edits of one file in a batch are serialized while different files edit in parallel): replaces an
   exact fragment in an existing file (never creates files); `old_string` must be unique unless
-  `replace_all: true`, `new_string: ""` deletes, `old_string == new_string` is an error, CRLF/LF is
-  normalized and the file's own EOL (and permissions) is preserved; files > 16 MiB and binary files are
+  `replace_all: true`, `new_string: ""` deletes, `old_string == new_string` is an error, `\n`/`\r\n` in
+  `old_string` match any line ending; bytes outside the replaced fragment are kept verbatim (mixed EOLs
+  preserved) and new lines of `new_string` take the EOL style of the replaced fragment (or of the nearest
+  file line); permissions are preserved; files > 16 MiB and binary files are
   rejected. Root resolution order: default workspace → other workspace roots → ARES root (the first root
   where the path exists wins). Same path guards as `self_write`/`workspace_write` (`.git`, `.env*`,
   `node_modules`, `data` first segment, real dataDir/knowledgeDir, symlink targets, escapes).

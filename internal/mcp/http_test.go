@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"ares/internal/security"
 	"ares/internal/tools"
 )
 
@@ -886,6 +887,52 @@ func TestStreamableHTTPTimeoutCloseAndActiveAbort(t *testing.T) {
 			t.Fatal("in-flight CallTool did not abort after Close (would wait for 60s timeout)")
 		}
 	})
+}
+
+func TestExpandHeaderEnv(t *testing.T) {
+	t.Setenv("MCP_TEST_EXPAND_TOKEN", "env-token-value-123")
+	t.Setenv("MCP_TEST_EXPAND_EMPTY", "")
+
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"braced token", "Bearer ${MCP_TEST_EXPAND_TOKEN}", "Bearer env-token-value-123"},
+		{"literal dollar name", "Bearer ab$cd12", "Bearer ab$cd12"},
+		{"shell specials", "a$1 b$$ c$@ d$? e$# f$* g$! h$-", "a$1 b$$ c$@ d$? e$# f$* g$! h$-"},
+		{"invalid braced forms", "${1} ${} ${ ${A-B} ${A B}", "${1} ${} ${ ${A-B} ${A B}"},
+		{"missing variable", "x${MCP_TEST_EXPAND_MISSING}y", "xy"},
+		{"empty variable", "${MCP_TEST_EXPAND_EMPTY}", ""},
+		{"mixed forms", "${MCP_TEST_EXPAND_TOKEN}:$MCP_TEST_EXPAND_TOKEN:$${MCP_TEST_EXPAND_TOKEN}", "env-token-value-123:$MCP_TEST_EXPAND_TOKEN:$env-token-value-123"},
+		{"two references", "${MCP_TEST_EXPAND_TOKEN}${MCP_TEST_EXPAND_TOKEN}", "env-token-value-123env-token-value-123"},
+		{"no braced reference fast path", "Bearer plain token $1", "Bearer plain token $1"},
+	}
+	for _, tc := range cases {
+		if got := expandHeaderEnv(tc.in); got != tc.want {
+			t.Errorf("%s: expandHeaderEnv(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
+		}
+	}
+
+	c := &httpClient{name: "t", version: "1.0", headers: map[string]string{
+		"Authorization": "Bearer ${MCP_TEST_EXPAND_TOKEN}",
+		"X-Literal":     "Bearer ab$cd12",
+		"X-Specials":    "a$1 b$$ c$@",
+	}}
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/mcp", nil)
+	c.applyHeaders(req)
+	if got := req.Header.Get("Authorization"); got != "Bearer env-token-value-123" {
+		t.Errorf("Authorization = %q, want Bearer env-token-value-123", got)
+	}
+	if got := req.Header.Get("X-Literal"); got != "Bearer ab$cd12" {
+		t.Errorf("X-Literal = %q, want literal Bearer ab$cd12", got)
+	}
+	if got := req.Header.Get("X-Specials"); got != "a$1 b$$ c$@" {
+		t.Errorf("X-Specials = %q, want literal a$1 b$$ c$@", got)
+	}
+	if red := security.Redact("Bearer env-token-value-123"); !strings.Contains(red, "***") {
+		t.Errorf("expanded env value not registered as secret: Redact = %q", red)
+	}
 }
 
 func TestStreamableHTTPSecretsAndRedirects(t *testing.T) {

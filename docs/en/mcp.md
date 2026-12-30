@@ -50,9 +50,11 @@ Fields of a server entry:
 - `url` — absolute URL with scheme **`http` or `https`** and a non-empty host (HTTP only; any other
   scheme or a missing host is a configuration error). The raw `url` is never included in configuration
   error messages (userinfo/query secrets are not printed);
-- `headers` — map of extra HTTP headers (**HTTP only**; ignored for stdio). Values support `${ENV}` and
-  `$ENV` references expanded via `os.Expand` from ARES's process environment on **every HTTP request**
-  (not only at startup). Values of environment variables mentioned in headers, values of
+- `headers` — map of extra HTTP headers (**HTTP only**; ignored for stdio). Values support `${ENV}`
+  references (the braced form only, env name `[A-Za-z_][A-Za-z0-9_]*`) expanded from ARES's process
+  environment on **every HTTP request** (not only at startup); a missing variable expands to an empty
+  string, while any other `$` (`$NAME` without braces, `$1`, `$$`, a lone `$`) is kept literally — a token
+  containing `$` is not corrupted. Values of environment variables mentioned in headers, values of
   secret-looking headers (`Authorization`, `key`, `token`, `secret`, `password`, `cookie`, …) and tokens
   after `Bearer `/`Basic ` prefixes are registered with `security.RegisterSecret` (length ≥ 4) and
   masked by `security.Redact` in errors and startup warnings; `headers` values are never printed in

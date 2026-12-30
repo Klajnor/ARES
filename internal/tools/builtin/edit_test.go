@@ -100,6 +100,48 @@ func TestEditCRLFAndLFPreserved(t *testing.T) {
 	}
 }
 
+func TestEditMixedLineEndingsPreserved(t *testing.T) {
+	root := t.TempDir()
+	ws := t.TempDir()
+	tctx := editCtx(root, ws)
+	cases := []struct {
+		name    string
+		content string
+		old     string
+		new     string
+		all     bool
+		want    string
+	}{
+		{"single line keeps neighbors", "a\r\nb\nc\r\nd\n", "b", "B", false, "a\r\nB\nc\r\nd\n"},
+		{"fragment without EOL takes CRLF from next line", "a\r\nb\nc\r\nd\n", "c", "C1\nC2", false, "a\r\nb\nC1\r\nC2\r\nd\n"},
+		{"multiline fragment uses its own first EOL", "a\r\nb\nc\r\nd\n", "b\nc", "B1\nB2", false, "a\r\nB1\nB2\r\nd\n"},
+		{"CRLF inside fragment spreads to new lines", "a\r\nb\nc\r\nd\n", "a\nb", "X\nY", false, "X\r\nY\nc\r\nd\n"},
+		{"replace_all mixed", "x=1\r\ny=1\n", "=1", "=2", true, "x=2\r\ny=2\n"},
+		{"pure LF file absorbs CRLF in new_string", "a\nb\n", "a", "A1\r\nA2", false, "A1\nA2\nb\n"},
+		{"file without EOLs uses LF", "abc", "b", "B1\nB2", false, "aB1\nB2c"},
+		{"pure CRLF file", "a\r\nb\r\n", "a", "A1\nA2", false, "A1\r\nA2\r\nb\r\n"},
+		{"deletion in mixed file keeps surrounding bytes", "a\r\nb\nc\r\n", "b\nc", "", false, "a\r\n\r\n"},
+	}
+	for i, tc := range cases {
+		name := fmt.Sprintf("f%d.txt", i)
+		writeTestFile(t, filepath.Join(ws, name), tc.content)
+		args := map[string]any{"path": name, "old_string": tc.old, "new_string": tc.new}
+		if tc.all {
+			args["replace_all"] = true
+		}
+		if _, err := runEdit(t, tctx, args); err != nil {
+			t.Fatalf("%s: edit: %v", tc.name, err)
+		}
+		got, err := os.ReadFile(filepath.Join(ws, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestEditErrorsAndNoChange(t *testing.T) {
 	root := t.TempDir()
 	ws := t.TempDir()

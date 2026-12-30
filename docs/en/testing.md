@@ -58,8 +58,12 @@ Test speed and environment isolation:
   `*.go text eol=lf`, so gofmt on Linux sees LF blobs (a CRLF Windows working tree makes local `gofmt -l .`
   noisy — verify blobs via `git cat-file blob HEAD:<path>` before committing).
 - New tools/UX tests: `internal/tools/builtin/edit_test.go` (`TestEditUniqueReplaceAndRootPriority`,
-  `TestEditCRLFAndLFPreserved`, `TestEditErrorsAndNoChange`, `TestEditGuards`, `TestEditReadOnlyRolesDenied`,
-  `TestEditParallelFileLock`, `TestEditPreservesFilePermissions`), `search_test.go`
+  `TestEditCRLFAndLFPreserved`, `TestEditMixedLineEndingsPreserved`, `TestEditErrorsAndNoChange`,
+  `TestEditGuards`, `TestEditReadOnlyRolesDenied`,
+  `TestEditParallelFileLock`, `TestEditPreservesFilePermissions`), `write_lock_test.go`
+  (`TestPathLockKeyCanonical`, `TestWithPathWriteLockSerializesSameFileSpellings`,
+  `TestPathWriteLocksMapNoGrowth`, `TestPathWriteLockMutualExclusion`,
+  Windows-only `TestPathLockKeyWindowsNormalization`), `search_test.go`
   (`TestGrepMatchesSkipsAndFormat`, `TestGlobPatternsAndLimits`, `TestMatchGlobEdgeCases`), `self_test.go`
   paging of `big.txt` (`start_line=1001`), binary/long-line/20 MB file; `shell_test.go`
   (`TestShellCommandArgs`, `TestShellExecTimeoutWithOutput`, `TestShellExecOutputLimitKeepsHeadAndTail`);
@@ -168,6 +172,8 @@ level/empty fields; `TestSessionSettingsValidation`: bad provider/model/level (`
 `unset` are rejected as levels)/empty/201-rune name, all six levels `minimal`/`low`/`medium`/`high`/`xhigh`/`max`
 accepted by `AddThinkingLevelChange`, unknown
 session errors; `TestSessionSettingsForkClone`: clone/fork copy the entries and their labels),
+`messages_meta_test.go` (`TestGetMessagesCorruptMetaReturnsError`: corrupt `<id>.json` → error from
+`GetMessages`/`GetBranchEntries`, missing metadata not an error),
 `images_test.go` (`TestMessagesWithImagesRoundTrip` — user message `Images` survive a JSONL write/read and
 `GetMessages`; `TestMessagesWithFourLargeImagesRoundTrip` — 4 × 5 MiB images go through
 `AddMessage`/`GetMessages`, `GetEntries`, the compaction projection and `ImportSessionFromJSONL` (large

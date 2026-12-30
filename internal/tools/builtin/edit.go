@@ -17,6 +17,56 @@ import (
 // maxEditFileBytes — предел размера файла для точечной правки через edit.
 const maxEditFileBytes = 16 << 20
 
+// normalizeNewlines возвращает raw с заменёнными на "\n" переводами строк "\r\n" и карту
+// idx длины len(norm)+1: idx[j] — индекс в raw, соответствующий j-му символу norm
+// (idx[len(norm)] == len(raw)); i-й символ "\n" в norm указывает на "\r" в raw.
+func normalizeNewlines(raw string) (string, []int) {
+	if !strings.Contains(raw, "\r\n") {
+		idx := make([]int, len(raw)+1)
+		for i := range idx {
+			idx[i] = i
+		}
+		return raw, idx
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	idx := make([]int, 0, len(raw)+1)
+	for i := 0; i < len(raw); i++ {
+		idx = append(idx, i)
+		if raw[i] == '\r' && i+1 < len(raw) && raw[i+1] == '\n' {
+			b.WriteByte('\n')
+			i++
+			continue
+		}
+		b.WriteByte(raw[i])
+	}
+	idx = append(idx, len(raw))
+	return b.String(), idx
+}
+
+// eolStyle определяет стиль перевода строки для новых строк фрагмента raw[start:end]:
+// (а) первый "\n" внутри фрагмента; (б) иначе первый "\n" после фрагмента; (в) иначе
+// последний "\n" перед фрагментом; (г) иначе "\n" (в файле нет переводов строк).
+// Одиночный "\r" (старый Mac) переводом строки не считается.
+func eolStyle(raw string, start, end int) string {
+	styleAt := func(nl int) string {
+		if nl > 0 && raw[nl-1] == '\r' {
+			return "\r\n"
+		}
+		return "\n"
+	}
+	if i := strings.IndexByte(raw[start:end], '\n'); i >= 0 {
+		return styleAt(start + i)
+	}
+	if i := strings.IndexByte(raw[end:], '\n'); i >= 0 {
+		return styleAt(end + i)
+	}
+	if i := strings.LastIndexByte(raw[:start], '\n'); i >= 0 {
+		return styleAt(i)
+	}
+	return "\n"
+}
+
 // pathSearchRoots — порядок корней-кандидатов для путей тулов: workspace по умолчанию,
 // остальные workspace-корни, затем корень ARES (без дублей; на Windows без учёта регистра).
 func pathSearchRoots(tctx tools.ToolContext) []string {
@@ -74,7 +124,7 @@ func findExistingPath(tctx tools.ToolContext, rawPath string) (ResolvedPath, err
 func EditTool() tools.Tool {
 	return tools.Tool{
 		Name:        "edit",
-		Description: `Точечная замена точного фрагмента в существующем файле (не перезаписывайте весь файл ради пары строк — используйте edit; для новых файлов и полной перезаписи есть self_write/workspace_write). old_string должен встречаться в файле ровно один раз, иначе верните больше контекста или задайте replace_all=true. \n и \r\n нормализуются, переводы строк файла (CRLF/LF) и права доступа сохраняются. Файл обязан уже существовать. Пути относительные: сначала workspace по умолчанию, затем остальные workspace-корни, затем корень ARES; абсолютные — внутри разрешённых корней.`,
+		Description: `Точечная замена точного фрагмента в существующем файле (не перезаписывайте весь файл ради пары строк — используйте edit; для новых файлов и полной перезаписи есть self_write/workspace_write). old_string должен встречаться в файле ровно один раз, иначе верните больше контекста или задайте replace_all=true. \n и \r\n в old_string совпадают с любым переводом строки; байты вне заменяемого фрагмента не меняются (смешанные переводы строк сохраняются), новые строки new_string получают стиль перевода строки заменяемого фрагмента (или ближайшей строки файла); права доступа сохраняются. Файл обязан уже существовать. Пути относительные: сначала workspace по умолчанию, затем остальные workspace-корни, затем корень ARES; абсолютные — внутри разрешённых корней.`,
 		Parameters:  []byte(`{"type":"object","properties":{"path":{"type":"string","description":"Путь к существующему файлу (относительно workspace или корня ARES)"},"old_string":{"type":"string","description":"Точный существующий фрагмент текста для замены (непустой)"},"new_string":{"type":"string","description":"Новый текст; может быть пустой строкой для удаления фрагмента"},"replace_all":{"type":"boolean","description":"Заменить все вхождения old_string (по умолчанию false — только уникальное вхождение)"}},"required":["path","old_string","new_string"]}`),
 		Execute: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			rawPath, _ := tools.StringArg(args, "path")
@@ -144,8 +194,7 @@ func EditTool() tools.Tool {
 					return fmt.Errorf("Файл бинарный (содержит NUL-байты): %s", resolved.Rel)
 				}
 				raw := string(rawBytes)
-				crlf := strings.Contains(raw, "\r\n")
-				norm := strings.ReplaceAll(raw, "\r\n", "\n")
+				norm, idx := normalizeNewlines(raw)
 				oldS := strings.ReplaceAll(oldString, "\r\n", "\n")
 				newS := strings.ReplaceAll(newString, "\r\n", "\n")
 				if oldS == "" {
@@ -154,25 +203,46 @@ func EditTool() tools.Tool {
 				if oldS == newS {
 					return errors.New("edit: old_string и new_string совпадают — нечего менять")
 				}
-				count := strings.Count(norm, oldS)
+				var positions []int
+				for from := 0; from <= len(norm)-len(oldS); {
+					pos := strings.Index(norm[from:], oldS)
+					if pos < 0 {
+						break
+					}
+					positions = append(positions, from+pos)
+					from += pos + len(oldS)
+				}
+				count := len(positions)
 				if count == 0 {
 					return fmt.Errorf("Фрагмент не найден в %s: проверьте точный текст и отступы через self_read/workspace_read", resolved.Rel)
 				}
 				if count > 1 && !replaceAll {
 					return fmt.Errorf("Фрагмент встречается %d раз(а) в %s: добавьте контекст для уникальности или задайте replace_all=true", count, resolved.Rel)
 				}
-				var replaced string
 				n := 1
+				used := positions[:1]
 				if replaceAll {
-					replaced = strings.ReplaceAll(norm, oldS, newS)
 					n = count
-				} else {
-					replaced = strings.Replace(norm, oldS, newS, 1)
+					used = positions
 				}
-				outStr := replaced
-				if crlf {
-					outStr = strings.ReplaceAll(replaced, "\n", "\r\n")
+				// Байт-точная замена: конвертируются только байты заменяемых фрагментов,
+				// остальной файл (включая смешанные переводы строк) остаётся как был.
+				var out strings.Builder
+				last := 0
+				for _, pos := range used {
+					rawStart := idx[pos]
+					rawEnd := idx[pos+len(oldS)]
+					eol := eolStyle(raw, rawStart, rawEnd)
+					newText := newS
+					if eol != "\n" {
+						newText = strings.ReplaceAll(newS, "\n", eol)
+					}
+					out.WriteString(raw[last:rawStart])
+					out.WriteString(newText)
+					last = rawEnd
 				}
+				out.WriteString(raw[last:])
+				outStr := out.String()
 				perm := existing.Mode().Perm()
 				if perm == 0 {
 					perm = 0o644
