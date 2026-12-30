@@ -338,7 +338,7 @@ func (s *Store) RemoveSessionProject(sessionID, name string) (*Session, bool, er
 		return nil, false, err
 	}
 	defer release()
-	name = strings.TrimSpace(name)
+	name = normalizeDisplayName(name)
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, false, err
@@ -442,7 +442,7 @@ func (s *Store) RemoveSessionWorkspaceName(sessionID, name string) (*Session, bo
 		return nil, false, err
 	}
 	defer release()
-	name = strings.TrimSpace(name)
+	name = normalizeDisplayName(name)
 	session, err := s.sessionOrErrLocked(sessionID)
 	if err != nil {
 		return nil, false, err

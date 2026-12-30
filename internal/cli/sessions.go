@@ -415,9 +415,13 @@ func appendUniqueCLI(list []string, values ...string) []string {
 	return list
 }
 
+// containsCLI ищет имя проекта/workspace в списке без учёта регистра и с нормализацией
+// пробелов (как storage.normalizeDisplayName): так предпроверки archival совпадают с поиском в реестре.
 func containsCLI(list []string, value string) bool {
+	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	want := norm(value)
 	for _, existing := range list {
-		if existing == value {
+		if strings.EqualFold(norm(existing), want) {
 			return true
 		}
 	}

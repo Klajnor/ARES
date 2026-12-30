@@ -30,12 +30,12 @@ func validateWorkspaceName(name string) error {
 // workspaceIndexByName ищет workspace по имени без учёта регистра (имя нормализуется:
 // края обрезаются, внутренние пробелы схлопываются); -1 — не найден.
 func workspaceIndexByName(workspaces []Workspace, name string) int {
-	key := foldName(normalizeDisplayName(name))
-	if key == "" {
+	normalized := normalizeDisplayName(name)
+	if normalized == "" {
 		return -1
 	}
 	for i := range workspaces {
-		if foldName(workspaces[i].Name) == key {
+		if strings.EqualFold(workspaces[i].Name, normalized) {
 			return i
 		}
 	}

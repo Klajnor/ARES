@@ -47,12 +47,12 @@ func ValidateProjectName(name string) error {
 // projectIndexByName ищет проект по имени без учёта регистра (имя нормализуется:
 // края обрезаются, внутренние пробелы схлопываются); -1 — не найден.
 func projectIndexByName(projects []Project, name string) int {
-	key := foldName(normalizeDisplayName(name))
-	if key == "" {
+	normalized := normalizeDisplayName(name)
+	if normalized == "" {
 		return -1
 	}
 	for i := range projects {
-		if foldName(projects[i].Name) == key {
+		if strings.EqualFold(projects[i].Name, normalized) {
 			return i
 		}
 	}

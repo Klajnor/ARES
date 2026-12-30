@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -164,5 +166,84 @@ func TestProjectLinkValidationCanonicalizes(t *testing.T) {
 	}
 	if got, err := store.GetProject("АРХИВНЫЙ"); err != nil || got == nil || !got.Archived {
 		t.Fatalf("GetProject case-insensitive archived = %+v, %v", got, err)
+	}
+}
+
+// TestRemoveSessionLinksNormalizeWhitespace: удаление привязанного имени с
+// лишними/схлопнутыми пробелами работает так же, как добавление (normalizeDisplayName).
+func TestRemoveSessionLinksNormalizeWhitespace(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	store := New(filepath.Join(t.TempDir(), "data"))
+	if _, err := store.AddProject(Project{Name: "My Project", Paths: []string{t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddWorkspace(Workspace{Name: "My Space", Path: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := store.CreateSession("s", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionProjects(session.ID, []string{"My Project"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionWorkspaceNames(session.ID, []string{"My Space"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, removed, err := store.RemoveSessionProject(session.ID, "my  project"); err != nil || !removed || len(got.Projects) != 0 {
+		t.Fatalf("RemoveSessionProject(normalized) = %+v, %v, %v", got, removed, err)
+	}
+	if got, removed, err := store.RemoveSessionWorkspaceName(session.ID, "my  space"); err != nil || !removed || len(got.WorkspaceNames) != 0 {
+		t.Fatalf("RemoveSessionWorkspaceName(normalized) = %+v, %v, %v", got, removed, err)
+	}
+}
+
+// TestRenameReplacesCaseVariantReferences: переименование проекта обновляет
+// ссылки в сессии и задаче, даже если в файлах они записаны в другом регистре.
+func TestRenameReplacesCaseVariantReferences(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	store := New(filepath.Join(t.TempDir(), "data"))
+	dir := t.TempDir()
+	if _, err := store.AddProject(Project{Name: "My Project", Paths: []string{dir}}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := store.CreateSession("s", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.Projects = []string{"my project"}
+	session.Project = ""
+	if err := store.UpdateSession(session); err != nil {
+		t.Fatal(err)
+	}
+	task, err := store.CreateTask(Task{Title: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskPath := filepath.Join(store.tasksDir(), task.ID+".json")
+	data, err := os.ReadFile(taskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	raw["projects"] = []string{"my project"}
+	if data, err = json.Marshal(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(taskPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.RenameProject("My Project", "Renamed"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetSession(session.ID); err != nil || got == nil || len(got.Projects) != 1 || got.Projects[0] != "Renamed" {
+		t.Fatalf("session after rename = %+v, %v", got, err)
+	}
+	if got, err := store.GetTask(task.ID); err != nil || got == nil || len(got.Projects) != 1 || got.Projects[0] != "Renamed" {
+		t.Fatalf("task after rename = %+v, %v", got, err)
 	}
 }

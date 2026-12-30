@@ -751,8 +751,8 @@ updated), `TestProjectLinkValidationCanonicalizes` (`SetSessionProjects`/`AddSes
 canonical and case-insensitive, `SetTaskProjects` canonical, archived link kept in any case, new archived link
 rejected), updated `TestProjectsCRUDAndValidation` (`Bad Name`/`UPPER` are now valid; `Bad/Name`, `a:b`, etc.
 rejected); named workspaces (`internal/storage/workspaces_test.go`): `TestWorkspacesCRUDAndValidation`
-(101-rune rejected; 65-rune now valid), `TestWorkspaceHumanReadableNames` (case-insensitive lookup, special
-chars, 100 runes), `TestWorkspaceRenameCaseOnly`, `TestWorkspaceCaseInsensitiveRenameAndLinks` (rename by
+(101-rune rejected; 100-rune accepted (`TestWorkspaceHumanReadableNames`); the old 65-rune limit no longer
+applies), `TestWorkspaceHumanReadableNames` (case-insensitive lookup, special chars, 100 vs 101 runes), `TestWorkspaceRenameCaseOnly`, `TestWorkspaceCaseInsensitiveRenameAndLinks` (rename by
 other case, canonical session links, case-only rename, case-insensitive archive), updated
 `TestWorkspaceRenameArchiveAndSessionLinks`, `TestEffectiveWorkspacesWithNamedSpacesAndNamedProjects`
 (explicit → named → project order, dedup), `TestLegacySessionProjectJSONAndImportMultiLinks`; CLI projects:

@@ -442,7 +442,7 @@ func TestCLIProjectsHumanReadableNamesAndRename(t *testing.T) {
 			t.Fatalf("projects rename exit = %d", code)
 		}
 	})
-	if !strings.Contains(renameOut, "Project renamed:") || !strings.Contains(renameOut, "Новое имя") {
+	if !strings.Contains(renameOut, "Project renamed:") || !strings.Contains(renameOut, "My Project → Новое имя") {
 		t.Errorf("rename output = %q", renameOut)
 	}
 	listOut := captureStdout(t, func() {
