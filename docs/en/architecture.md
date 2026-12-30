@@ -544,8 +544,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (`Sessions — current project`/`current folder`/`all`, RU `Сессии — текущий проект`/`текущая
     папка`/`все`); `orderSessionsForPicker(sessions)` — stable sort: waiting (`isWaitingSession`) →
     running (`isRunningSession`) → others, within a group `UpdatedAt` desc then `ID`;
-    `switcherItem(s)` = `sessionPickItem(s)` + `tui.sessions.currentDesc` (`current`/«текущая»)
-    appended for the active session; `switcherData(sc)` filters primary-capable sessions by scope,
+    `switcherItem(s)` = `sessionPickItem(s)` (the same 3-line session card) + `tui.sessions.currentDesc`
+    (`current`/«текущая») appended to the last card line via `appendItemLine` for the active session;
+    `switcherData(sc)` filters primary-capable sessions by scope,
     orders and builds items; `openSessionSwitcher()` — builds a `selectDialog`, sets hint
     `tui.switcher.hint` (`Enter — switch · Ctrl+F — scope · type — search · Esc — close`; RU `Enter —
     выбрать · Ctrl+F — область · ввод — поиск · Esc — закрыть` — shortened to fit the dialog bottom
@@ -716,7 +717,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     modifyOtherKeys) enabled on Enter and disabled on Leave; `memTerminal` for tests), `console_windows.go` (UTF-8 console code page on
     Windows) / `console_other.go` (no-op elsewhere), `theme.go`
     (role palette, `dark`/`light`/`mono`, `ARES_THEME`, `NO_COLOR`, truecolor via `COLORTERM`), `width.go`
-    (rune widths, SGR-aware `WordWrap`/`Truncate`/`PadRight`/`PadLeft`), `screen.go` (frame buffer +
+    (rune widths, SGR-aware `WordWrap`/`Truncate`/`PadRight`/`PadLeft`, `cutCells(text, off, width)` —
+    visible column slice `[off, off+width)` with SGR/wide-rune support, `…` at hidden edges and `off == 0`
+    identical to `Truncate`; `wrapKeepWords(text, width)` — `WordWrap` that never splits a token wider than
+    the line, moving the whole token to its own line), `screen.go` (frame buffer +
     differential render, DEC 2026 sync output, full redraw on resize/Ctrl+L), `editor.go` (multiline editor,
     cursor, history, wrapped frame; `CursorOffset()` = rune offset from the text start including `\n` rows),
     `suggest.go` (slash-command registry + popup + `/sessions`/`/knowledge` argument hints — 13 visible
@@ -830,14 +834,24 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `[role]` tags prefix tool blocks when `role != ""` (subagents, reloaded history); `Ctrl+O` toggles
     `verboseTools` with status `tui.fs.verboseOn`/`verboseOff`), `dialog.go` (modal
     dialogs: the `Dialog` interface — `Title()`, `Render(width)`, `HandleKey(k) DialogResult` — plus
-    `selectDialog` (fuzzy filter, N/M counter, scroll window, `selectedBg` highlight, `searchHint`/
+    `selectDialog` (fuzzy filter over `Label`/`Desc` and card `Sub` lines — `Sub` lines are matched
+    word-aware via `subLineMatches` so long id/path/role lines do not give false subsequence hits; N/M
+    counter, scroll window, `selectedBg` highlight, `searchHint`/
     `onCtrlF`, `setItems`/`selectValue`/`enterSearchMode`: Ctrl+F (`k.Ctrl && !k.Alt`, rune `f`/`F`)
     calls `onCtrlF` when set else clears the filter and switches the hint to `tui.dlg.hint.search`
     (`Type to filter · Enter — select · Esc — close`, RU «Ввод — фильтр · Enter — выбрать · Esc —
     закрыть») — no separate mode flag; Ctrl+U clears the filter, Enter selects, Esc closes; the hint is
     the bottom border and is clipped to the dialog width; test `TestSelectDialogCtrlFSearchMode` asserts
-    the hint and behavior), `confirmDialog`
-    (safe `No` button first), `infoDialog` (scrollable text) and `inputDialog` (`input.go`: single-line
+    the hint and behavior; `selectItem.Sub []string` gives multi-line cards — `itemHeight(i)`,
+    `listAvailRows()`, `visibleEnd()`, `visibleCount()`, `listRows()`, `clamp()` by summed heights,
+    PgUp/PgDn by `visibleCount()`, mouse hit-testing and highlight cover all rows of a card; horizontal
+    scroll `hoff`/`HOff()`/`scrollH()` with `KeyLeft`/`KeyRight` step `dialogHScrollStep = 8`, clamped in
+    `Render` to the widest matched line, `cutCells` per line with `…` at hidden edges, `scrollHint`
+    (`tui.dlg.hint.scrollX`) appended to the bottom-border hint when the content overflows, `hoff` reset
+    on move/setSel/refilter/selectValue/setItems/enterSearchMode/mouse selection), `confirmDialog`
+    (safe `No` button first), `infoDialog` (scrollable text; `wrapKeepWords` does not split long
+    unbreakable tokens — the whole token goes on its own line and is scrolled by `KeyLeft`/`KeyRight` with
+    `hoff`/`HOff()`/`scrollH()` and the same `cutCells`/`scrollHint` clamp) and `inputDialog` (`input.go`: single-line
     input with cursor, editing keys, paste cleaned via `cleanSingleLine`, masked mode showing `*` per rune),
     overlay composition over the frame),
     `folderpicker.go` (reusable folder browser on top of the select dialog: `openFolderPicker(title, startDir,
@@ -1060,10 +1074,19 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     a multi-word argument without `--` is parsed as a filter
     (invalid syntax → localized filter parse error); otherwise (no arg or filters) a select dialog over
     sessions ordered by `orderSessionsForPicker` and rendered by `sessionPickItem` (waiting → running →
-    recent, `? `/`● ` markers) via `sessionItem`
-    (label `id — title`, description role · updated_at · `sessionLinksText`: project, task, effective
-    workspaces; fuzzy filter covers label + description); the unfiltered picker gets a first row
-    `＋ New session…` (`tui.sessions.newRow`/`tui.sessions.newRowDesc`, value `newSessionPickerValue`), a
+    recent, `? `/`● ` markers) via `sessionItem` — 3-line cards: `Label` = title + ` · ` +
+    `sessionTimeLabel(UpdatedAt)` (local `YYYY-MM-DD HH:MM`, `revertTimeLabel`; empty title falls back to
+    the id), `Desc` = `""`, `Sub` = [`sessionCardLinks(store, s)`, `id: <id> · <role>`], `Value` = id;
+    `sessionCardLinks` joins `project: …`, `workspace: …` (named workspaces), `paths: …`
+    (`store.EffectiveWorkspaces` fallback `s.Workspaces`, `; `-joined), `task: …` (source:ref title) with
+    ` · ` or `—`; `appendItemLine(it, extra)` appends ` · extra` to the last `Sub` line (or `Desc` when
+    `Sub` is empty) and does not mutate the original slice; `sessionPickItem` prefixes `? `/`● ` and appends
+    `waitingDesc`/`runningDesc` via `appendItemLine`; the picker sets `hint` =
+    `tui.sessions.pickerHint`, `searchHint` = `tui.sessions.searchHint` and `onCtrlE` (ignored on the New
+    row and empty values) → `openSessionDataMenu(id, back)` (reopens the picker via
+    `cmdSessions(trimmed)` when returning); the unfiltered picker gets a first row
+    `＋ New session…` (`tui.sessions.newRow`/`tui.sessions.newRowDesc`, value `newSessionPickerValue`, one
+    line), a
     filtered picker has no such row → `onSessionPicked` (the New value → `cmdNew`; a session id →
     `openSessionActions` select
     ("Use session" → `useSession`; "Rename…" → `inputDialog` + `renameSession`/`sanitizeSessionTitle`
@@ -1071,7 +1094,19 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `a.current.Title` when it is the current session; "Delete" → `confirmDeleteSession` with default `No` →
     `Storage.DeleteSession` cascade of subagent sessions; after the delete (also on error/partial delete
     and cascade) the current session is re-checked via `GetSession` and `a.current` is reset when the
-    current session (or a descendant via cascade) was removed; "Cancel" no-op; Esc cancels)); shared helpers
+    current session (or a descendant via cascade) was removed; "Cancel" no-op; Esc cancels));
+    `session_data.go` (`openSessionDataMenu(id, back)` — "Session data" select with
+    `tui.sessions.dataTitle`, items Rename…/Projects…/Workspaces…/Back; Rename uses `inputDialog`
+    (`tui.dlg.resume.rename.title`/`tui.resume.rename.prompt`, initial title) → `renameSession` → `back()`,
+    Esc reopens the menu; `openSessionDataProjects(id, back)` — `sessionProjectChoices`, `[x]`/`[ ]`
+    toggles via `RemoveSessionProject`/`AddSessionProject`, `project.removed`/`project.selected` statuses,
+    empty → `tui.project.emptyHint` + `back()`; `openSessionDataWorkspaces(id, back)` —
+    `sessionWorkspaceChoices`, toggles via `RemoveSessionWorkspaceName`/`AddSessionWorkspaceName`,
+    `workspace.nameRemoved`/`nameAdded` statuses, empty → `tui.sessions.data.noWorkspaces` + `back()`;
+    each toggle reopens the same list; `applySessionLinks(updated)` refreshes `Projects`/`Project`/
+    `WorkspaceNames`/`UpdatedAt` IN PLACE on `a.current` when the edited session is current, without
+    swapping the pointer so a running turn/background runtime is untouched; metadata edits are allowed
+    while the session is running); shared helpers
     `applyProjectCommand` (`list` → `showProjectLinks`/`FormatProjectLinks`, `none`/`-` → detach all via
     `SetSessionProjects(id, nil)`, `rm <name>` → `RemoveSessionProject`, otherwise `AddSessionProject`),
     `openProjectTogglePicker` (`sessionProjectChoices`: active projects + already linked archived ones,
@@ -1172,8 +1207,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     kept as `[]string` wrappers over `UpdateArgs`); `ArgItem{Value, Label, Desc}` is an argument candidate
     (Label in the popup, Desc the description); `argCandidates(cmd)`: `sessions` → primary-capable sessions from
     `ListSessions`, ordered by `orderSessionsForPicker` (waiting → running → `UpdatedAt` desc, tie id)
-    and rendered by `sessionPickItem` (`? `/`● ` label prefix + waiting/running description suffix) as
-    `id — title` with description `role · updated · links` (same as `sessionItem`); no
+    and rendered by `sessionArgItem` (keeps the one-line popup form `[marker ]id — title` with description
+    `role · updated · links` and the `? `/`● ` marker prefix, unlike the 3-line picker cards); no
     candidates for an empty argument, flags (`--…`) or prefixes of the `new`/`import` subcommands
     (`strings.HasPrefix("new", first)` / `strings.HasPrefix("import", first)`), so Enter runs the subcommand
     instead of inserting the first session,

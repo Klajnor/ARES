@@ -523,10 +523,10 @@ func TestAskUserBackgroundFlow(t *testing.T) {
 	// Пикер /sessions: у A маркер «?» и waiting desc, у B маркеров нет.
 	a.runCommand(Command{Name: "sessions"})
 	d := openSelectDialog(t, a)
-	if it := findItemByValue(d, sa.ID); !strings.HasPrefix(it.Label, "? ") || !strings.Contains(it.Desc, "waiting for answer") {
+	if it := findItemByValue(d, sa.ID); !strings.HasPrefix(it.Label, "? ") || !strings.Contains(itemText(it), "waiting for answer") {
 		t.Errorf("waiting A picker item = %+v", it)
 	}
-	if it := findItemByValue(d, sb.ID); strings.HasPrefix(it.Label, "? ") || strings.Contains(it.Desc, "waiting") {
+	if it := findItemByValue(d, sb.ID); strings.HasPrefix(it.Label, "? ") || strings.Contains(itemText(it), "waiting") {
 		t.Errorf("idle B picker item marked waiting: %+v", it)
 	}
 	a.handleKey(kKind(term.KeyEsc))
@@ -559,7 +559,7 @@ func TestAskUserBackgroundFlow(t *testing.T) {
 	}
 	a.runCommand(Command{Name: "sessions"})
 	d = openSelectDialog(t, a)
-	if it := findItemByValue(d, sa.ID); strings.HasPrefix(it.Label, "? ") || strings.Contains(it.Desc, "waiting") {
+	if it := findItemByValue(d, sa.ID); strings.HasPrefix(it.Label, "? ") || strings.Contains(itemText(it), "waiting") {
 		t.Errorf("finished A still marked waiting: %+v", it)
 	}
 	a.handleKey(kKind(term.KeyEsc))
@@ -598,7 +598,7 @@ func TestAskUserTwoWaitingSessions(t *testing.T) {
 	}
 	a.runCommand(Command{Name: "sessions"})
 	d := openSelectDialog(t, a)
-	if it := findItemByValue(d, sb.ID); strings.HasPrefix(it.Label, "? ") || strings.Contains(it.Desc, "waiting") {
+	if it := findItemByValue(d, sb.ID); strings.HasPrefix(it.Label, "? ") || strings.Contains(itemText(it), "waiting") {
 		t.Errorf("answered B still waiting marker: %+v", it)
 	}
 	if it := findItemByValue(d, sa.ID); !strings.HasPrefix(it.Label, "? ") {
@@ -743,7 +743,7 @@ func TestAskUserRussian(t *testing.T) {
 	}
 	a.runCommand(Command{Name: "sessions"})
 	d := openSelectDialog(t, a)
-	if it := findItemByValue(d, sa.ID); !strings.HasPrefix(it.Label, "? ") || !strings.Contains(it.Desc, "ждёт ответа") {
+	if it := findItemByValue(d, sa.ID); !strings.HasPrefix(it.Label, "? ") || !strings.Contains(itemText(it), "ждёт ответа") {
 		t.Errorf("RU waiting picker item = %+v", it)
 	}
 	a.handleKey(kKind(term.KeyEsc))

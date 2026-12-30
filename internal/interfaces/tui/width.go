@@ -147,9 +147,29 @@ func WordWrapFunc(text string, widthAt func(row int) int) []string {
 	return out
 }
 
+// wrapKeepWords переносит текст по словам в колонки width, как WordWrap, но
+// слово шире строки НЕ рвётся посимвольно: оно переносится на отдельную строку
+// целиком (строка может оказаться шире width — её листают ←/→).
+func wrapKeepWords(text string, width int) []string {
+	out := make([]string, 0, 4)
+	for _, line := range strings.Split(text, "\n") {
+		out = append(out, wrapLineMode(line, func(int) int { return width }, true)...)
+	}
+	if len(out) == 0 {
+		out = append(out, "")
+	}
+	return out
+}
+
 // wrapLineFunc переносит одну строку (без переводов строки), спрашивая ширину
 // очередной строки результата (0 — первая) у widthAt.
 func wrapLineFunc(line string, widthAt func(row int) int) []string {
+	return wrapLineMode(line, widthAt, false)
+}
+
+// wrapLineMode — общая реализация переноса строки; keepWords=true не рвёт слова
+// шире строки, а переносит их на отдельную строку целиком.
+func wrapLineMode(line string, widthAt func(row int) int, keepWords bool) []string {
 	atoms := splitAtoms(line)
 	if len(atoms) == 0 {
 		return []string{""}
@@ -241,6 +261,11 @@ func wrapLineFunc(line string, widthAt func(row int) int) []string {
 			addRange(ch.lo, ch.hi)
 			continue
 		}
+		if keepWords {
+			// Слово шире строки — не рвём, оставляем на отдельной строке целиком.
+			addRange(ch.lo, ch.hi)
+			continue
+		}
 		// Слово шире строки — рвём посимвольно.
 		for k := ch.lo; k < ch.hi; k++ {
 			if atoms[k].width > 0 && curW+atoms[k].width > rowWidth() && curStart >= 0 {
@@ -297,6 +322,85 @@ func Truncate(text string, width int) string {
 		w += a.width
 	}
 	b.WriteString("…")
+	if active != "" {
+		b.WriteString("\x1b[0m")
+	}
+	return b.String()
+}
+
+// cutCells возвращает видимый срез строки: колонки [off, off+width) с учётом
+// широких рун и SGR-последовательностей (они не занимают колонок); при скрытом
+// тексте слева/справа ставит «…» (не выходя за width). При off == 0 ведёт себя
+// как Truncate(text, width) (та же «…» при усечении).
+func cutCells(text string, off, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if off <= 0 {
+		return Truncate(text, width)
+	}
+	total := StringWidth(text)
+	if off >= total {
+		return ""
+	}
+	leftMark := off > 0
+	rightMark := off+width < total
+	budget := width
+	if leftMark {
+		budget--
+	}
+	if rightMark {
+		budget--
+	}
+	if budget < 1 {
+		budget = 1
+	}
+	atoms := splitAtoms(text)
+	pos := 0
+	i := 0
+	active := ""
+	// Пропускаем колонки до off: SGR-последовательности обновляют активный
+	// стиль, широкую руну на границе не разрезаем (она начнёт видимую часть).
+	for i < len(atoms) {
+		a := atoms[i]
+		if a.kind == atomEsc {
+			active = applySGR(active, a.text)
+			i++
+			continue
+		}
+		if pos+a.width <= off {
+			pos += a.width
+			i++
+			continue
+		}
+		break
+	}
+	var b strings.Builder
+	if active != "" {
+		b.WriteString(active)
+	}
+	if leftMark {
+		b.WriteString("…")
+	}
+	used := 0
+	for i < len(atoms) {
+		a := atoms[i]
+		if a.kind == atomEsc {
+			b.WriteString(a.text)
+			active = applySGR(active, a.text)
+			i++
+			continue
+		}
+		if used+a.width > budget {
+			break
+		}
+		b.WriteString(a.text)
+		used += a.width
+		i++
+	}
+	if rightMark {
+		b.WriteString("…")
+	}
 	if active != "" {
 		b.WriteString("\x1b[0m")
 	}

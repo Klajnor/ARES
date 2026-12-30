@@ -391,10 +391,10 @@ func TestParallelBadgeAndSessionsPickerMarkers(t *testing.T) {
 	}
 	a.runCommand(Command{Name: "sessions"})
 	d := openSelectDialog(t, a)
-	if it := findItemByValue(d, sa.ID); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(it.Desc, "running") {
+	if it := findItemByValue(d, sa.ID); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(itemText(it), "running") {
 		t.Errorf("running A picker item = %+v", it)
 	}
-	if it := findItemByValue(d, sb.ID); strings.HasPrefix(it.Label, "● ") || strings.Contains(it.Desc, "running") {
+	if it := findItemByValue(d, sb.ID); strings.HasPrefix(it.Label, "● ") || strings.Contains(itemText(it), "running") {
 		t.Errorf("idle B picker item marked running: %+v", it)
 	}
 	a.handleKey(kKind(term.KeyEsc))
@@ -423,7 +423,7 @@ func TestParallelBadgeAndSessionsPickerMarkers(t *testing.T) {
 	}
 	a.runCommand(Command{Name: "sessions"})
 	d = openSelectDialog(t, a)
-	if it := findItemByValue(d, sa.ID); strings.HasPrefix(it.Label, "● ") || strings.Contains(it.Desc, "running") {
+	if it := findItemByValue(d, sa.ID); strings.HasPrefix(it.Label, "● ") || strings.Contains(itemText(it), "running") {
 		t.Errorf("finished A still marked running: %+v", it)
 	}
 	a.handleKey(kKind(term.KeyEsc))
@@ -441,7 +441,7 @@ func TestParallelBadgeAndSessionsPickerMarkers(t *testing.T) {
 	}
 	a.runCommand(Command{Name: "sessions"})
 	d = openSelectDialog(t, a)
-	if it := findItemByValue(d, sb.ID); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(it.Desc, "выполняется") {
+	if it := findItemByValue(d, sb.ID); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(itemText(it), "выполняется") {
 		t.Errorf("RU running picker item = %+v", it)
 	}
 	a.handleKey(kKind(term.KeyEsc))
@@ -456,6 +456,16 @@ func findItemByValue(d *selectDialog, value string) selectItem {
 		}
 	}
 	return selectItem{}
+}
+
+// itemText — полный текст элемента списка (Label, Desc и строки Sub).
+func itemText(it selectItem) string {
+	parts := []string{it.Label}
+	if it.Desc != "" {
+		parts = append(parts, it.Desc)
+	}
+	parts = append(parts, it.Sub...)
+	return strings.Join(parts, " ")
 }
 
 // TestParallelCancelActiveKeepsBackground: Ctrl+C/Esc отменяют только активную

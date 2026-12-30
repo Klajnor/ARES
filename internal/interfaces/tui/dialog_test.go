@@ -881,8 +881,10 @@ func TestFullscreenSessionsPickerUse(t *testing.T) {
 	// Сессия не основной роли видна в списке, но Use даёт локализованную ошибку.
 	feed(t, pw, "/sessions\r")
 	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
-	waitOutput(t, tr, child.ID+" — child-task", 3*time.Second)
-	waitOutput(t, tr, main.ID+" — main-one", 3*time.Second)
+	waitOutput(t, tr, child.ID, 3*time.Second)
+	waitOutput(t, tr, "child-task", 3*time.Second)
+	waitOutput(t, tr, main.ID, 3*time.Second)
+	waitOutput(t, tr, "main-one", 3*time.Second)
 	waitOutput(t, tr, "worker", 3*time.Second)
 	feed(t, pw, "child-task")
 	waitOutput(t, tr, "1/1", 3*time.Second)

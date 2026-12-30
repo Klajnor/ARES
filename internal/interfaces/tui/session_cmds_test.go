@@ -112,8 +112,8 @@ func TestResumePickerUseAndCancel(t *testing.T) {
 		if it.Value == newSessionPickerValue {
 			continue
 		}
-		if !strings.Contains(it.Desc, "orchestrator_smart") && !strings.Contains(it.Desc, "worker") {
-			t.Errorf("desc без роли: %q", it.Desc)
+		if !strings.Contains(itemText(it), "orchestrator_smart") && !strings.Contains(itemText(it), "worker") {
+			t.Errorf("текст без роли: %q", itemText(it))
 		}
 	}
 	if !seen[main.ID] || !seen[child.ID] {

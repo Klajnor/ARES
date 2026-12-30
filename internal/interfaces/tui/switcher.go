@@ -155,16 +155,12 @@ func (a *fsApp) orderSessionsForPicker(sessions []storage.Session) []storage.Ses
 	return out
 }
 
-// switcherItem — элемент переключателя: маркеры waiting/running + пометка
-// текущей сессии в desc.
+// switcherItem — элемент переключателя: карточка сессии + маркеры
+// waiting/running + пометка текущей сессии.
 func (a *fsApp) switcherItem(s storage.Session) selectItem {
 	it := a.sessionPickItem(s)
 	if s.ID == a.sessionID() {
-		desc := strings.TrimSpace(it.Desc)
-		if desc != "" {
-			desc += " · "
-		}
-		it.Desc = desc + a.tr("tui.sessions.currentDesc")
+		it = appendItemLine(it, a.tr("tui.sessions.currentDesc"))
 	}
 	return it
 }

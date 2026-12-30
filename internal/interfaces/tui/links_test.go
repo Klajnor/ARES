@@ -65,8 +65,8 @@ func TestSessionLinksInDescriptions(t *testing.T) {
 	}
 	item := sessionItem(store, *updated)
 	for _, want := range []string{"project: demo", "redmine:#1 Fix login", ws, projectDir} {
-		if !strings.Contains(item.Desc, want) {
-			t.Errorf("sessionItem desc missing %q: %q", want, item.Desc)
+		if !strings.Contains(itemText(item), want) {
+			t.Errorf("sessionItem text missing %q: %q", want, itemText(item))
 		}
 	}
 	// Fuzzy-фильтр диалога находит сессию по заголовку задачи и по проекту.

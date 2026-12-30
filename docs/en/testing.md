@@ -1498,7 +1498,22 @@ live runtime`: live stream attached), `TestSelectDialogCtrlFSearchMode` (Ctrl+F 
 the search hint `tui.dlg.hint.search`, typing filters, Ctrl+U clears, Enter selects, Esc closes),
 `TestCtrlFInAppSelectDialogs` (Ctrl+F search in the `/agent` dialog selects `build`),
 `TestSessionsPickerOrderingAndSuggestions` (`/sessions` picker: New session row, then waiting → running
-→ recent; arg suggestions same order and `? `/`● ` markers), `TestSwitcherHelpAndRussian` (EN/RU
+→ recent; arg suggestions same order and `? `/`● ` markers), `TestSessionsPickerCards`
+(`/sessions` 3-line cards: label `title · local time`, `Desc` empty, `Sub` = links line
+(`project:`/`workspace:`/`paths:`/`task:` or `—`) + `id: <id> · <role>`, rendered as 3 consecutive rows,
+filter finds the session by id, hint mentions Ctrl+E), `TestSessionsPickerCtrlEDataMenu` (Ctrl+E ignored on
+the New row; Session data menu Rename…/Projects…/Workspaces…/Back; rename updates storage/`a.current` and
+reopens the picker; project and workspace toggle lists `[x]`/`[ ]` update storage with statuses and
+reopen; Back returns to the menu and then to the picker; works for a running session with `● `),
+`TestSessionsSwitcherCardsCurrentMarker` (switcher cards: `Label` `title · time`, `Desc` empty, `Sub[1]`
+`id: <id> · <role> · current` for the current session only), `TestSelectDialogMultiLineRenderAndNav`, `TestSelectDialogMultiLineFilterMatchesSub`,
+`TestSelectDialogMultiLineMouseClick`, `TestSelectDialogHScroll`, `TestInfoDialogHScroll`,
+`TestWrapKeepWordsAndCutCells` (`internal/interfaces/tui/dialog_cards_scroll_test.go`: multi-line select
+items — height/visibleEnd/visibleCount/listRows/clamp/PgDn, highlight of all rows of the selected card,
+fuzzy filter over `Sub` lines, mouse hit-testing on `Sub` rows, horizontal `←/→` scroll with step 8,
+clamp to widest content, `…` edges, reset on move/filter, `←→ scroll` hint on overflow; info dialog
+horizontal scroll, no splitting of long tokens, short content clamped to 0; unit tests for
+`cutCells`/`wrapKeepWords`), `TestSwitcherHelpAndRussian` (EN/RU
 `tui.help.keys`/`tui.fs.hint`/`tui.fs.hintRunning` mention Alt+S; help keys dialog line includes
 `Ctrl+F — search/filter in dialogs`/«Ctrl+F — поиск/фильтр в диалогах»; RU switcher hint width ≤ 67 and
 EN/RU switcher bottom border rendered at width 72 keeps `Ctrl+F`/`Esc` visible; RU title «Сессии —
