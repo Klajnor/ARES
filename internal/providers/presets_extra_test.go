@@ -33,6 +33,7 @@ func TestPresetsExtraCatalog(t *testing.T) {
 		"siliconflow", "siliconflow-cn", "alibaba", "alibaba-cn", "zai", "zai-coding-plan",
 		"zhipuai", "moonshotai", "moonshotai-cn", "kimi-code", "minimax", "minimax-cn",
 		"minimax-coding-plan", "stepfun", "chutes", "requesty", "vercel-gateway",
+		"alibaba-token-plan", "alibaba-token-plan-cn",
 	}
 	seen := map[string]bool{}
 	for _, p := range list {
@@ -691,5 +692,165 @@ func TestPresetsExtraLoadWithModelsJSON(t *testing.T) {
 	}
 	if _, ok := providers.MatchIn(list, "anthropic", "https://api.minimax.io/anthropic/v1"); !ok {
 		t.Error("minimax потерян после Load с models.json")
+	}
+}
+
+// TestAlibabaTokenPlanPresets: подписочные пресеты Alibaba Token Plan (intl и CN) — поля,
+// ключи, полный каталог из 25 chat-моделей с tools (без image/decision), context/maxTokens,
+// thinkingLevelMap / noReasoningEffort, одинаковый список моделей и матчинг по URL.
+func TestAlibabaTokenPlanPresets(t *testing.T) {
+	list := providers.Presets()
+	const (
+		intlURL = "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1"
+		cnURL   = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1"
+	)
+	cases := []struct {
+		id      string
+		name    string
+		baseURL string
+	}{
+		{"alibaba-token-plan", "Alibaba Token Plan", intlURL},
+		{"alibaba-token-plan-cn", "Alibaba Token Plan (China)", cnURL},
+	}
+	wantIDs := []string{
+		"qwen4-max", "deepseek-v4-pro-0813", "glm-5.4", "qwen3.7-plus", "qwen3.8-max",
+		"kimi-k2.7-code", "qwen3.6-plus", "kimi-k2.5", "glm-5.2", "deepseek-v4.1-flash",
+		"glm-5.3", "MiniMax-M2.5", "qwen4-max-preview", "glm-5.1", "qwen3.8-flash",
+		"qwen3.6-flash", "deepseek-v4-pro", "deepseek-v4-flash-0731", "glm-5",
+		"deepseek-v4.1-flash-1214", "qwen3.7-max", "qwen4-35b-a3b", "kimi-k3.1-pro",
+		"kimi-k2.6", "deepseek-v4.1-flash-1017",
+	}
+	high4 := map[string]string{"minimal": "high", "low": "high", "medium": "high", "xhigh": "high"}
+	type modelWant struct {
+		context, maxTokens int
+		mapWant            map[string]string
+		noReasoningEffort  bool
+	}
+	spot := map[string]modelWant{
+		"qwen4-max":                {1000000, 262144, map[string]string{"minimal": "low", "medium": "low", "max": "xhigh"}, false},
+		"deepseek-v4-pro-0813":     {1000000, 384000, map[string]string{"minimal": "low", "medium": "low", "xhigh": "high"}, false},
+		"glm-5.4":                  {1048576, 131072, map[string]string{"minimal": "low", "medium": "low", "xhigh": "high"}, false},
+		"qwen3.7-plus":             {1000000, 65536, high4, false},
+		"qwen3.8-max":              {1000000, 131072, map[string]string{"minimal": "low", "high": "medium", "max": "xhigh"}, false},
+		"kimi-k2.7-code":           {262144, 16384, high4, false},
+		"glm-5.2":                  {1000000, 131072, high4, false},
+		"qwen4-max-preview":        {1000000, 393216, map[string]string{"minimal": "low", "high": "medium", "max": "xhigh"}, false},
+		"glm-5.1":                  {202752, 128000, nil, true},
+		"glm-5":                    {202752, 16384, nil, true},
+		"MiniMax-M2.5":             {196608, 32768, nil, true},
+		"kimi-k3.1-pro":            {1048576, 1048576, map[string]string{"minimal": "low", "xhigh": "high"}, false},
+		"deepseek-v4.1-flash-1214": {1000000, 384000, map[string]string{"minimal": "low", "medium": "low", "xhigh": "high"}, false},
+		"deepseek-v4-pro":          {1000000, 384000, high4, false},
+		"qwen4-35b-a3b":            {1000000, 262144, map[string]string{"minimal": "low", "medium": "low", "max": "xhigh"}, false},
+		"kimi-k2.6":                {262144, 262144, high4, false},
+		"qwen3.8-flash":            {1000000, 131072, map[string]string{"minimal": "low", "high": "medium", "max": "xhigh"}, false},
+		"qwen3.6-flash":            {1000000, 65536, high4, false},
+	}
+	allowedLevels := map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+	for _, tc := range cases {
+		p := presetByID(t, list, tc.id)
+		if p.Name != tc.name || p.API != "openai" || p.BaseURL != tc.baseURL {
+			t.Errorf("%s: Name/API/BaseURL = %q/%q/%q", tc.id, p.Name, p.API, p.BaseURL)
+		}
+		if p.DefaultModel != "qwen4-max" || !p.NeedsKey || p.KeyEnv != "ALIBABA_TOKEN_PLAN_API_KEY" || p.KeyHint == "" {
+			t.Errorf("%s: DefaultModel/NeedsKey/KeyEnv/KeyHint = %q/%v/%q/%q", tc.id, p.DefaultModel, p.NeedsKey, p.KeyEnv, p.KeyHint)
+		}
+		if got := p.KeyEnvList(); !reflect.DeepEqual(got, []string{"ALIBABA_TOKEN_PLAN_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"}) {
+			t.Errorf("%s: KeyEnvList = %v", tc.id, got)
+		}
+		if got := modelIDs(p.Models); !reflect.DeepEqual(got, wantIDs) {
+			t.Errorf("%s: моделей %d, want %d; порядок/состав: %v", tc.id, len(got), len(wantIDs), got)
+		}
+		byID := make(map[string]providers.ModelInfo, len(p.Models))
+		for _, m := range p.Models {
+			byID[m.ID] = m
+			lower := strings.ToLower(m.ID)
+			if strings.Contains(lower, "image") || strings.Contains(lower, "decision") {
+				t.Errorf("%s: лишняя модель %q (image/decision)", tc.id, m.ID)
+			}
+			if m.Context <= 0 || m.MaxTokens <= 0 {
+				t.Errorf("%s/%s: Context/MaxTokens = %d/%d", tc.id, m.ID, m.Context, m.MaxTokens)
+			}
+			if m.Cost.Input != 0 || m.Cost.Output != 0 || m.Cost.CacheRead != 0 || m.Cost.CacheWrite != 0 {
+				t.Errorf("%s/%s: Cost должен быть нулевым (подписка): %+v", tc.id, m.ID, m.Cost)
+			}
+			if len(m.ThinkingLevelMap) == 0 && !m.NoReasoningEffort {
+				t.Errorf("%s/%s: нет ни thinkingLevelMap, ни noReasoningEffort", tc.id, m.ID)
+			}
+			if len(m.ThinkingLevelMap) > 0 && m.NoReasoningEffort {
+				t.Errorf("%s/%s: одновременно thinkingLevelMap и noReasoningEffort", tc.id, m.ID)
+			}
+			for key, val := range m.ThinkingLevelMap {
+				switch key {
+				case "minimal", "low", "medium", "high", "xhigh", "max":
+				default:
+					t.Errorf("%s/%s: чужой ключ thinkingLevelMap %q", tc.id, m.ID, key)
+				}
+				if !allowedLevels[val] {
+					t.Errorf("%s/%s: thinkingLevelMap[%q] = %q, want один из low/medium/high/xhigh/max", tc.id, m.ID, key, val)
+				}
+				if val == key {
+					t.Errorf("%s/%s: thinkingLevelMap[%q] тождественный (поддерживаемый уровень не должен мапиться)", tc.id, m.ID, key)
+				}
+			}
+		}
+		for id, want := range spot {
+			m, ok := byID[id]
+			if !ok {
+				t.Errorf("%s: модель %q отсутствует", tc.id, id)
+				continue
+			}
+			if m.Context != want.context || m.MaxTokens != want.maxTokens {
+				t.Errorf("%s/%s: Context/MaxTokens = %d/%d, want %d/%d", tc.id, id, m.Context, m.MaxTokens, want.context, want.maxTokens)
+			}
+			if m.NoReasoningEffort != want.noReasoningEffort {
+				t.Errorf("%s/%s: NoReasoningEffort = %v, want %v", tc.id, id, m.NoReasoningEffort, want.noReasoningEffort)
+			}
+			if want.mapWant == nil {
+				if m.ThinkingLevelMap != nil {
+					t.Errorf("%s/%s: ThinkingLevelMap = %v, want nil", tc.id, id, m.ThinkingLevelMap)
+				}
+			} else if !reflect.DeepEqual(m.ThinkingLevelMap, want.mapWant) {
+				t.Errorf("%s/%s: ThinkingLevelMap = %v, want %v", tc.id, id, m.ThinkingLevelMap, want.mapWant)
+			}
+		}
+	}
+	// CN-пресет: те же модели, другой baseUrl.
+	cn := presetByID(t, list, "alibaba-token-plan-cn")
+	intl := presetByID(t, list, "alibaba-token-plan")
+	if !reflect.DeepEqual(intl.Models, cn.Models) {
+		t.Error("alibaba-token-plan и alibaba-token-plan-cn: списки моделей различаются")
+	}
+	if cn.BaseURL == intl.BaseURL {
+		t.Error("alibaba-token-plan-cn: BaseURL совпадает с международным")
+	}
+	// Матчинг по (api, baseUrl) с концевым '/'.
+	if p, ok := providers.MatchIn(list, "openai", intlURL); !ok || p.ID != "alibaba-token-plan" {
+		t.Errorf("MatchIn(intl) = %q, %v", p.ID, ok)
+	}
+	if p, ok := providers.MatchIn(list, "openai", intlURL+"/"); !ok || p.ID != "alibaba-token-plan" {
+		t.Errorf("MatchIn(intl/) = %q, %v", p.ID, ok)
+	}
+	if p, ok := providers.MatchIn(list, "openai", cnURL); !ok || p.ID != "alibaba-token-plan-cn" {
+		t.Errorf("MatchIn(cn) = %q, %v", p.ID, ok)
+	}
+	if got := providers.Ref(list, "openai", intlURL); got != "alibaba-token-plan" {
+		t.Errorf("Ref(intl) = %q, want alibaba-token-plan", got)
+	}
+	if _, ok := providers.Find("alibaba-token-plan"); !ok {
+		t.Error("Find(alibaba-token-plan) = false")
+	}
+	if _, ok := providers.Find("Alibaba-Token-Plan"); !ok {
+		t.Error("Find(Alibaba-Token-Plan) = false (ожидался поиск без учёта регистра)")
+	}
+	found := false
+	for _, m := range providers.ModelsForIn(list, "openai", intlURL) {
+		if m.ID == "qwen4-max" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("ModelsForIn(intl) не содержит qwen4-max")
 	}
 }

@@ -362,8 +362,9 @@ other presets' standard key env vars `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEE
 `GEMINI_API_KEY`/`GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `XAI_API_KEY`,
 `ZHIPU_API_KEY`/`ZAI_API_KEY`, `MOONSHOT_API_KEY`, `MINIMAX_API_KEY`/`MINIMAX_CN_API_KEY`, `CEREBRAS_API_KEY`,
 `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `HF_TOKEN`, `NVIDIA_API_KEY`, `BASETEN_API_KEY`,
-`DEEPINFRA_API_KEY`, `SILICONFLOW_API_KEY`, `SILICONFLOW_CN_API_KEY`, `DASHSCOPE_API_KEY`, `KIMI_API_KEY`,
-`STEPFUN_API_KEY`, `CHUTES_API_KEY`, `REQUESTY_API_KEY`, `AI_GATEWAY_API_KEY`), `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists,
+`DEEPINFRA_API_KEY`, `SILICONFLOW_API_KEY`, `SILICONFLOW_CN_API_KEY`, `DASHSCOPE_API_KEY`,
+`ALIBABA_TOKEN_PLAN_API_KEY`, `QWEN_TOKEN_PLAN_API_KEY`, `KIMI_API_KEY`, `STEPFUN_API_KEY`,
+`CHUTES_API_KEY`, `REQUESTY_API_KEY`, `AI_GATEWAY_API_KEY`), `ARES_SCOPED_MODELS` (comma-separated model patterns limiting the offered model lists,
 see below), `ARES_UPDATE_CHECK` (`0`/`false`/`off`/`no` disables the TUI startup update check; default on),
 `ARES_STATUS_CONTEXT` (`0`/`false`/`off`/`no` hides the context usage line above the fullscreen TUI footer;
 default on; toggled live in `/settings` → "Context line", stored in `ares.db`; the line shows the last usage
@@ -768,7 +769,8 @@ Besides the original presets (`deepseek`, `openai`, `anthropic`, `openrouter`, `
 `xai`, `opencode-go`, `ollama`, `lmstudio`, `custom`) ARES bundles an expanded static catalog generated from
 the public [models.dev](https://models.dev) catalog (`api.json`) and Pi base URLs. Every preset has a static
 `baseUrl`, `api`, key env names, default model and up to 6 of the newest tool-calling text models (context
-window, output limit, prices in USD per 1M tokens where known). Nothing is fetched at runtime. The original
+window, output limit, prices in USD per 1M tokens where known; the Alibaba Token Plan presets list the full
+25-model plan catalog instead of 6). Nothing is fetched at runtime. The original
 presets keep their first models and get new models appended to the end. An `existingModelAdditions` entry
 whose id already exists updates that model in place (context/MaxTokens/desc/cost/thinkingLevelMap are
 merged when explicitly set, order and id are preserved — e.g. `deepseek-flash` gets 1,048,576 context,
@@ -814,6 +816,8 @@ merged when explicitly set, order and id are preserved — e.g. `deepseek-flash`
 | `chutes` | Chutes | openai | `https://llm.chutes.ai/v1` | `CHUTES_API_KEY` | `tencent/Hy4.1-Flash-TEE` |
 | `requesty` | Requesty | openai | `https://router.requesty.ai/v1` | `REQUESTY_API_KEY` | `claude-opus-5-6` |
 | `vercel-gateway` | Vercel AI Gateway | anthropic | `https://ai-gateway.vercel.sh` | `AI_GATEWAY_API_KEY` | `tencent/hy4.1-flash` |
+| `alibaba-token-plan` | Alibaba Token Plan | openai | `https://token-plan.maas.qwencloudapi.com/compatible-mode/v1` | `ALIBABA_TOKEN_PLAN_API_KEY`, `QWEN_TOKEN_PLAN_API_KEY` | `qwen4-max` |
+| `alibaba-token-plan-cn` | Alibaba Token Plan (China) | openai | `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1` | `ALIBABA_TOKEN_PLAN_API_KEY`, `QWEN_TOKEN_PLAN_API_KEY` | `qwen4-max` |
 
 Notes:
 - `keyEnv` is the primary environment variable, `keyEnvs` are additional accepted names, checked in order by
@@ -828,6 +832,13 @@ Notes:
   presets set `bearerAuth: true` (`Authorization: Bearer`), `vercel-gateway` uses `x-api-key` (as Pi does).
 - `chutes` sets `maxTokensField: "max_tokens"`; other OpenAI-compatible presets use the automatic choice
   described under `models.json` below.
+- Alibaba Token Plan presets (international and China endpoints) are subscription plans: they list the full
+  plan catalog — all 25 tool-calling chat models, not capped at 6 (`qwen4-max` is the default;
+  `deepseek-v4-pro-0813`, `glm-5.4`, `kimi-k3.1-pro`, …) — image and decision models are excluded; catalog
+  prices are zero; keys come from `ALIBABA_TOKEN_PLAN_API_KEY` (alias `QWEN_TOKEN_PLAN_API_KEY`);
+  `thinkingLevelMap` maps ARES effort levels to the effort variants a model exposes (nearest available level
+  for unsupported ones); models without effort variants (`glm-5`, `glm-5.1`, `MiniMax-M2.5`) set
+  `noReasoningEffort: true`.
 - Not bundled natively (these require provider-specific OAuth/SigV4/ADC, not implemented in ARES):
   `amazon-bedrock` (AWS SigV4), `google-vertex` (Google ADC), `openai-codex` and `github-copilot` (OAuth
   subscriptions). Use OpenRouter, an OpenAI-compatible gateway via `models.json`, or a provider API key
