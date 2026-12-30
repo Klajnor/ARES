@@ -21,14 +21,14 @@ names still fail validation.
 
 | agent | mode | tools | delegation | prompt purpose |
 |-------|------|-------|------------|----------------|
-| `orchestrator_smart` (default) | primary | orchestratorTools (incl. `edit`) | `can_delegate`; `worker`, `reviewer`, `worker-very-smart`, `explore` | planning, delegation, escalation to `worker-very-smart`; targeted edits (`edit`) and tests/scripts (`shell_exec`) for fact checking, main work delegated; parallel read-only search via `explore` |
-| `orchestrator` | primary | orchestratorTools (incl. `edit`) | `can_delegate`; `worker`, `reviewer` only | simple orchestration: worker ≤ 2 rounds, then report to the user (no `worker-very-smart`); targeted edits (`edit`) and tests/scripts (`shell_exec`) for fact checking, main work delegated |
-| `build` | primary | workerTools (write/edit/checks/`self_*`/push/merge/trial/`workspace_write`/`knowledge_write`/`task_set_*`) + `ask_user` | no | concise coding-agent prompt (EN/RU), inspired by the Pi/OpenCode build agents, with the shared ARES safety/evolution rules (evolution branch only, no direct main/master commits, never commit broken code, push/merge only after reviewer acceptance and explicit user consent, clean tree/no force-push, docs/changelog updates, secrets rule, AGENTS.md); edits code and runs checks |
-| `plan` | primary | reviewerTools (read-only) + `ask_user` | no | read-only planner: studies the task and produces a step-by-step plan; never modifies files/settings or runs state-changing commands (read-only also enforced in code via `isReadOnlyRole`, see below) |
-| `worker` | subagent | workerTools | — | existing executor prompt |
-| `reviewer` | subagent | reviewerTools | — | existing critic/acceptance prompt |
-| `worker-very-smart` | subagent | workerTools | — | existing stronger executor prompt (escalation) |
-| `explore` | subagent | exploreTools (`grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`, `self_diff`) | no (`can_delegate` false; not a primary role, not in `/agent` primary pickers) | fast read-only code search subagent: finds files/symbols/line ranges and returns a compact `path:line` summary; no `shell_exec`/`shell_process`, no write/config/branch tools; parallel-safe target for `delegate` |
+| `orchestrator_smart` (default) | primary | orchestratorTools (incl. `edit`) | `can_delegate`; `worker`, `reviewer`, `worker-very-smart`, `explore` | pi-style base + orchestrator_smart role block: planning, delegation, escalation to `worker-very-smart`; targeted edits (`edit`) and tests/scripts (`shell_exec`) for fact checking, main work delegated; parallel read-only search via `explore`; efficiency rules |
+| `orchestrator` | primary | orchestratorTools (incl. `edit`) | `can_delegate`; `worker`, `reviewer` only | pi-style base + simple orchestrator role block: worker ≤ 2 rounds, then report to the user (no `worker-very-smart`); targeted edits (`edit`) and tests/scripts (`shell_exec`) for fact checking, main work delegated |
+| `build` | primary | workerTools (write/edit/checks/`self_*`/push/merge/trial/`workspace_write`/`knowledge_write`/`task_set_*`) + `ask_user` | no | pi-style base + build role block (inspired by the Pi/OpenCode build agents): edits code and runs checks; self-evolution rules (branch, commits, checks, docs, integrations) come from the evolution block only when RootDir is the ARES repository |
+| `plan` | primary | reviewerTools (read-only) + `ask_user` | no | pi-style base + read-only plan role block: studies the task and produces a step-by-step plan; never modifies files/settings or runs state-changing commands (read-only also enforced in code via `isReadOnlyRole`, see below) |
+| `worker` | subagent | workerTools | — | pi-style base + worker role block: executor, one `self_checks` at the end, commits once, docs in the same assignment |
+| `reviewer` | subagent | reviewerTools | — | pi-style base + reviewer role block: critic/acceptance, synchronous tests with large `timeout_ms`, targeted package tests, docs-only fixes in one pass |
+| `worker-very-smart` | subagent | workerTools | — | pi-style base + stronger executor role block (escalation) |
+| `explore` | subagent | exploreTools (`grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`, `self_diff`) | no (`can_delegate` false; not a primary role, not in `/agent` primary pickers) | pi-style base + explore role block: fast read-only code search subagent: finds files/symbols/line ranges and returns a compact `path:line` summary; no `shell_exec`/`shell_process`, no write/config/branch tools; parallel-safe target for `delegate` |
 
 Default tool matrix:
 - `orchestrator_smart`, `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge,
@@ -227,12 +227,27 @@ Default tool matrix:
   and reason. The smart prompt also tells the orchestrator to delegate broad read-only code search to `explore`
   (independent `explore` assignments can be batched in parallel; writing subagents run sequentially). The simple
   `orchestrator` prompt has no escalation and no `explore`: worker ≤ 2 rounds, then report to the user.
-- Both orchestrator prompts (`orchestratorPrompt`, `simpleOrchestratorPrompt`) state that the orchestrator must
-  analyse, verify facts and coordinate rather than implement the main work: it may read/search code, run checks
-  (`self_checks`), tests and scripts (`shell_exec`) and make targeted edits (`edit`), but delegates implementation
-  to the worker via `delegate`. They explicitly note that `self_write`/`self_commit`/`self_reset` are absent,
-  `self_branch` is `current`/`list` only, and ARES edits on the evolution branch are done by
-  worker/worker-very-smart (`worker` in the simple prompt); the old "never modify files" wording was removed.
+- All built-in prompts share a pi-style assistant base (`internal/roles/prompts.go`: `assistantRules`,
+  `assistantBase`): preamble ("You are a coding assistant running inside ARES, a coding agent harness." / RU
+  equivalent), concise rules (read before edit, minimal complete change in code style, safety/secrets,
+  path guards, workspace vs ARES root, grep/glob instead of shell search, conditional
+  `self_write`/`workspace_write`, knowledge tools, `integrations_list` and `usage_stats` when available
+  to the role, `Be concise in your responses`, `Show file paths clearly when working with files`,
+  reply in the user's language, ask the user when ambiguous), then a role block (`roleSection`). Both
+  orchestrator blocks (`orchestratorSection`, used by
+  `orchestrator_smart` and `orchestrator`) state that the orchestrator must analyse, verify facts and
+  coordinate rather than implement the main work: it may read/search code, run tests/scripts (`shell_exec`)
+  and make targeted edits (`edit`), but delegates implementation to the worker via `delegate`. They note
+  that `self_write`/`self_commit`/`self_reset` are absent; orchestrator efficiency rules forbid routine
+  git status/log/diff checks, per-step `usage_stats`/`self_checks`, per-step knowledge writes/re-reads, ask
+  for one complete worker assignment (including docs/changelog), let the orchestrator fix docs/changelog-only
+  leftovers itself without a new full reviewer cycle, and avoid trifle questions in autonomous tasks.
+- Evolution instructions (evolution branch rule, `self_branch`/`self_checks`/`self_commit`/`self_reset`/
+  `self_push`/`self_merge`, `self_trial`, `evolution_setup` rebuild readiness, docs/changelog/readme/AGENTS
+  rules, `integrations/`, "evolution is an extra mode" framing, role branch/push restrictions) live in
+  `evolutionBlock` and are appended only when `PromptOptions.Evolution` is true (`AgentSystem.Run` passes
+  `Evolution: config.IsRepoDir(ctxSnap.RootDir)`); outside an ARES repository the prompt contains no
+  evolution instructions and `evolutionPromptLine` returns `""` without calling `evolve.Check`.
 - Round limits and escalation live only in the orchestrator prompts (LLM-driven). Enforced in code:
   path guards and write-protected dirs (not configurable), delegate target/depth/role checks,
   `self_branch` create/switch role restriction (`orchestrator_smart`, `orchestrator`, `plan`, `reviewer`
@@ -514,9 +529,13 @@ Default tool matrix:
   `reset: true` resets accumulated overrides; `ares roles` still shows the config-level resolution only.
 - `ares roles [--json]` shows each role's resolved `llm_timeout` (seconds) and `provider_id`
   (`RoleConfig.ProviderID`, the key bucket preset id; `ares roles --json` only when set).
-- Prompts: custom `system_prompt` is used as-is + a brief runtime block (root, workspace, knowledge, repo
-  provenance, roles, delegation, self-update rules) in `ARES_LANG`; built-in default prompts are EN primary
-  and RU translation; integration prompts are appended in both cases. In the fullscreen TUI the per-agent
+- Prompts: built-in default prompts live in `internal/roles/prompts.go` (`assistantRules`, `assistantBase`,
+  `roleSection`, `evolutionBlock`, `BuildSystemPrompt`): pi-style assistant base + role block + ARES context
+  in `ARES_LANG` (EN primary, RU translation); `evolutionBlock` is added only when `PromptOptions.Evolution`
+  is set (RootDir is an ARES repository, `config.IsRepoDir`). A custom `system_prompt` is used as-is + a
+  brief runtime block (root, workspace, knowledge, repo provenance, roles, delegation, safety) in
+  `ARES_LANG` (+ `evolutionBlock` when Evolution is set); integration prompts are appended in both cases.
+  In the fullscreen TUI the per-agent
   custom prompt (`agents.<id>.system`) can be viewed (effective prompt), edited in the external editor and
   reset from `/agent` → "Agent settings…" → agent → "System prompt…" via `roles.SetAgentSystemPrompt`.
   New custom agents (with a required system prompt) are created/deleted from the same TUI settings screens
@@ -571,9 +590,12 @@ Default tool matrix:
   context blocks). The volatile tail is `\n\n` + `Current turn context (may change between turns):` /
   `Контекст текущего хода (может меняться между ходами):` + `\n` + lines (`- <RepoInfo>`, `TaskInfo` lines,
   `VolatileLines` verbatim); with no volatile lines the result is exactly the stable part.
-  `AgentSystem.Run` passes `VolatileLines: []string{s.evolutionPromptLine(ctx)}` and keeps `RepoInfo`/
-  `TaskInfo` as before — so a new commit/branch, task or evolution status only changes the prompt tail,
-  keeping a long common prefix for prefix-based provider prompt caches inside and across turns.
+  `AgentSystem.Run` passes `VolatileLines: []string{s.evolutionPromptLine(ctx)}` and
+  `Evolution: config.IsRepoDir(ctxSnap.RootDir)` and keeps `RepoInfo`/`TaskInfo` as before — so a new
+  commit/branch, task or evolution status only changes the prompt tail, keeping a long common prefix for
+  prefix-based provider prompt caches inside and across turns. When `Evolution` is false the stable base
+  has no evolution block; `evolutionPromptLine(ctx)` returns `""` for a non-repo RootDir without calling
+  `evolve.Check` (no rebuild line).
   Prompt build honors the turn ctx: `Run` returns the ctx error before creating a session (no turn
   lock) and again before any LLM call when `ctx.Err() != nil` after prompt build;
   `evolutionPromptLine(ctx)`/`repoPromptLine(ctx)` return `""` and do not cache a canceled result;

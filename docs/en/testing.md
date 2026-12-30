@@ -245,15 +245,21 @@ missing/disabled/hidden/mode, `delegate_to` unknown/disabled/mode, unknown tool,
 `TestAgentsJSONStepsAlias` (`steps` alias), `TestAgentsJSONEnvOverridesAndLegacyRolesPrecedence`
 (role env > agents.json > legacy roles.json > defaults; with agents.json `roles.json` only overrides
 existing agents), `TestAgentsFileLookup` (`ARES_AGENTS_FILE` must exist; settingsDir → dataDir),
-`TestAgentsLegacyPrimaryModeValidation`, `TestAgentPromptEscalationAndSimpleOrchestrator` (smart prompt
-escalates to worker-very-smart; simple orchestrator has no escalation; shared prompt rules list the
-`self_branch` current/list restriction of `orchestrator_smart`/`orchestrator`/`plan`/`reviewer`; orchestrator
-prompts allow targeted edits (`edit`) and tests/scripts (`shell_exec`) but require delegating the main work
-to the worker; the old "must not create, modify or delete files" wording is gone),
-`TestBuildAndPlanAgents` (build: worker tools, no delegate, shared ARES safety/evolution rules in the
-prompt; plan: read-only tools, prompt forbids modifications; tool matrix extended for the new agents,
-including the `ask_user` matrix — `orchestrator_smart`/`orchestrator`/`build`/`plan` have it, `worker`/
-`reviewer`/`worker-very-smart` do not, `BuiltinToolNames["ask_user"]`),
+`TestAgentsLegacyPrimaryModeValidation`, `TestAgentPromptEscalationAndSimpleOrchestrator` (pi-style base +
+role blocks: smart prompt escalates to worker-very-smart; simple orchestrator has no escalation and never
+mentions worker-very-smart; `Evolution=false` has no evolution instructions, `Evolution=true` adds
+`evolutionBlock` with the self_branch current/list restriction; orchestrator prompts allow targeted edits
+(`edit`) and tests/scripts (`shell_exec`) but require delegating the main work to the worker),
+`TestBuildAndPlanAgents` (build: worker tools, no delegate, pi-style base + role block, evolution block
+with Evolution=true; plan: read-only tools, prompt forbids modifications; tool matrix extended for the new
+agents, including the `ask_user` matrix — `orchestrator_smart`/`orchestrator`/`build`/`plan` have it,
+`worker`/`reviewer`/`worker-very-smart` do not, `BuiltinToolNames["ask_user"]`),
+`internal/roles/prompts_evolution_test.go` (`TestBuiltinPromptBaseAndEvolutionGating` — all built-in roles
+have the pi-style base, no evolution tokens without `Evolution` and the block with it;
+`TestPromptEfficiencyRules` — reviewer sync tests/large timeout, worker single `self_checks`/docs in the
+same assignment, orchestrator anti-churn rules; `TestCustomPromptEvolutionGating`),
+`internal/agent/prompt_evolution_test.go` (`TestRunSystemPromptSelfUpdateGatedByRepoRoot` — non-repo RootDir
+has no evolution block/Rebuild line, ARES repo RootDir has both; `TestEvolutionPromptLineEmptyOutsideRepo`),
 `TestAgentsJSONWithOnlyRolesLegacyReplaceStillWorks`
 (legacy `roles.json` semantics without agents.json), `TestHiddenSubagentExcludedFromDefaultDelegateTo`
 (hidden agent excluded from default `delegate_to` lists but delegable by explicit name),

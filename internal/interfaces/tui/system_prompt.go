@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	"ares/internal/config"
 	"ares/internal/roles"
 	"ares/internal/security"
 )
@@ -27,6 +28,7 @@ func (a *fsApp) effectiveSystemPrompt(agentName string) string {
 		KnowledgeDir: a.rt.Config.KnowledgeDir,
 		WorkspaceDir: a.rt.Workspace,
 		Lang:         a.lang,
+		Evolution:    config.IsRepoDir(a.rt.RootDir),
 	})
 }
 

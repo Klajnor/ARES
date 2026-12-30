@@ -145,7 +145,7 @@ func TestFullscreenAgentDialog(t *testing.T) {
 	a.submit()
 	res := awaitTurnDone(t, a)
 	a.finishTurn(res)
-	if sys := llmCap.firstSystem(); !strings.Contains(sys, "You are build") {
+	if sys := llmCap.firstSystem(); !strings.Contains(sys, "Your role is build,") {
 		t.Errorf("next turn system prompt is not build:\n%s", sys)
 	}
 }

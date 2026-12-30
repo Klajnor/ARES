@@ -60,7 +60,7 @@ func TestAgentSystemPromptViewEditReset(t *testing.T) {
 	if info.Title() != "System prompt: worker" {
 		t.Errorf("info title = %q", info.Title())
 	}
-	if !strings.Contains(info.content, "You are worker, the executor.") {
+	if !strings.Contains(info.content, "Your role is worker,") || !strings.Contains(info.content, "You are a coding assistant running inside ARES") {
 		t.Errorf("default prompt missing built-in worker text:\n%s", info.content)
 	}
 	if !strings.Contains(info.content, "ARES context:") {

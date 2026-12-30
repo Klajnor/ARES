@@ -353,6 +353,10 @@ func (s *AgentSystem) evolutionPromptLine(ctx context.Context) string {
 	lang := s.Config.Lang
 	s.mu.Unlock()
 
+	// Вне эволюции (RootDir — не репозиторий ARES) строку пересборки не показываем и не считаем.
+	if !config.IsRepoDir(rootDir) {
+		return ""
+	}
 	if ctx.Err() != nil {
 		return ""
 	}
@@ -1351,6 +1355,7 @@ func (s *AgentSystem) Run(ctx context.Context, role RoleName, input string, opts
 		ExtraLines:    extraLines,
 		VolatileLines: []string{s.evolutionPromptLine(ctx)},
 		Lang:          s.Config.Lang,
+		Evolution:     config.IsRepoDir(ctxSnap.RootDir),
 		ExtraPrompts:  extraPrompts,
 	})
 	// Авто-память knowledge: только корневой не-ephemeral ход (субагенты и --no-session — без
