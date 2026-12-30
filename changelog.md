@@ -3,6 +3,17 @@
 Формат: новые записи сверху. Каждая запись — на русском и английском. /
 Newest entries first. Every entry is bilingual RU + EN.
 
+## 2026-12-30 — GitHub Actions: экшены обновлены до Node-24 мажоров (убрано предупреждение Node.js 20)
+## 2026-12-30 — GitHub Actions: actions updated to Node-24 majors (Node.js 20 deprecation warning removed)
+
+### Русский
+- **`.github/workflows/ci.yml` и `.github/workflows/release.yml`**: `actions/checkout@v4` → `actions/checkout@v7` (v7.0.1), `actions/setup-go@v5` → `actions/setup-go@v7` (v7.1.0), `actions/upload-artifact@v4` → `actions/upload-artifact@v7` (v7.0.2), `actions/download-artifact@v4` → `actions/download-artifact@v8` (v8.0.2) — все на Node 24, предупреждение «Node.js 20 is deprecated» уходит. Входы (`go-version-file`, `cache: false`, `name`/`path`, `path`/`merge-multiple: true`) в новых мажорах не менялись и остались валидными; логика workflow не изменилась. ARES Node.js не использует — это рантайм JS-экшенов; `AGENTS.md` не изменялся.
+
+### English
+- **`.github/workflows/ci.yml` and `.github/workflows/release.yml`**: `actions/checkout@v4` → `actions/checkout@v7` (v7.0.1), `actions/setup-go@v5` → `actions/setup-go@v7` (v7.1.0), `actions/upload-artifact@v4` → `actions/upload-artifact@v7` (v7.0.2), `actions/download-artifact@v4` → `actions/download-artifact@v8` (v8.0.2) — all on Node 24, so the "Node.js 20 is deprecated" warning goes away. The inputs (`go-version-file`, `cache: false`, `name`/`path`, `path`/`merge-multiple: true`) are unchanged and remain valid in the new majors; workflow logic is unchanged. ARES itself does not use Node.js — this is the JS action runtime; `AGENTS.md` unchanged.
+
+---
+
 ## 2026-12-30 — карточки сессий в /sessions, хоткей Ctrl+E (данные сессии), горизонтальная прокрутка ←/→ в диалогах
 ## 2026-12-30 — session cards in /sessions, Ctrl+E (session data) hotkey, horizontal ←/→ scroll in dialogs
 
