@@ -19,7 +19,7 @@ import (
 // ключ в корзине custom (не в пресете), RefreshProviderKeys его подхватывает.
 func TestConnectEditedBaseURLStoresCustomKey(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	dir := env["ARES_HOME"]
 	const secret = "sk-proxy-wizard-1234"
 	srv, rec := newUIChatServer(t, func(r *http.Request) (int, string) {
@@ -458,7 +458,7 @@ func TestAPIKeysManagerRussian(t *testing.T) {
 // успешной пробы ключ best-effort откатывается (не остаётся сохранённым).
 func TestConnectKeyRollbackOnPersistFailure(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	dir := env["ARES_HOME"]
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)

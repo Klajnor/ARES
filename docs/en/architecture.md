@@ -833,10 +833,16 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     input with cursor, editing keys, paste cleaned via `cleanSingleLine`, masked mode showing `*` per rune),
     overlay composition over the frame),
     `menu.go` (menu commands, all persisting through `app.Runtime.PersistSettings`: `/settings` chain —
-    12 items: "Providers" (`openProvidersList(back)` — submenu `connect`/`list`/`models` + Back, see
+    13 items: "Providers" (`openProvidersList(back)` — submenu `connect`/`list`/`models` + Back, see
     `providers_menu.go`/`providers_connect.go`), "Agents" (`openAgentSettingsListBack(back)` — per-agent
     model/effort editor with Back returning to `/settings`; the old `/agent` wrappers keep their
-    behaviour), language, projects, workspaces, LLM timeout, context window, compaction reserve/keep
+    behaviour), "Default model" (desc = `providers.Ref` + `/` + model, e.g. `deepseek/deepseek-flash`;
+    `openDefaultModelPicker(back)` — only `connectedVisibleProviders` and visible models: scoped
+    `FilterModels`, `ui_hidden_models` and `models.json` `hidden` skipped via `ModelHiddenForPicker`, the
+    current model is shown even when hidden, current provider first, a `current` row is prepended when
+    the current model is not listed, hint `tui.defaultModel.hint` in `bodyLines`; pick → `persistModelPreset`
+    + `recordModelChange` + `tui.model.selected` status/block + return to `/settings` where the item desc is
+    refreshed), language, projects, workspaces, LLM timeout, context window, compaction reserve/keep
     tokens, queue mode → `ARES_QUEUE_MODE`, "Context line", "Permissions"; the old `/settings` items
     `login`, `model`, `thinking`, `baseurl`, `apikeys`, `logout` and `promptURLSetting` are removed — model
     and thinking stay as the `/model` and `/thinking` commands);
@@ -845,7 +851,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `back` → `/settings`; `openProviderActions(id, backToList)` — "Connect / change key" (masked →
     `Runtime.SaveProviderKey`), "Check connection…" (`providers_probe_tui.go`), "Choose active key…" (>1
     stored key), "Provider models visibility" (`openProviderModelsVisibility`,
-    `SetProviderModelsHidden`/`HiddenModelsSet`), "Use in current session" (`persistModelPreset` +
+    `SetProviderModelsHidden`/`HiddenModelsSet`; the current global default model is marked `tui.model.current`
+    in the row desc; selecting `m:<id>` opens `openProviderModelActions` — select "Model: <id>": "Make
+    default" (`persistModelPreset` + `recordModelChange` + `tui.model.selected`, offered only for a visible
+    model of a connected provider, desc `current` for the current default), "Hide"/"Show"
+    (`SetProviderModelsHidden`), Back; a model with `hidden: true` in `models.json` only shows
+    `tui.providers.modelHiddenFileNote`), "Use in current session" (`persistModelPreset` +
     `recordModelChangeValues`), "Disconnect provider" (`Runtime.DisconnectProvider`, confirm, env-only note,
     "not connected" status); `backToList` reopens the caller's picker);
     `providers_connect.go` (Connect flow: `connectFlow{p, secret, baseURL, model}` copied by value;
@@ -854,12 +865,19 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (masked `promptSecretInput`, empty = current/env/`models.json` `apiKey`, prompt with safe status + key
     hint, `goKeyHint` for `opencode-go`, candidate registered with `RegisterSecret`) → `openConnectBaseStep`
     (masked initial, unchanged keeps raw URL, empty = preset, `validHTTPURL`, error reopens with the typed
-    value) → `openConnectModelStep` (scoped models `m:<id>`, `__custom` input, back to base) →
+    value) → model step or direct probe: when `defaultModelConfigured(rt)` (non-empty `ARES_MODEL` in
+    runtime settings env or process env) the model step is skipped and the probe model comes from
+    `connectProbeModelFor(cfg, p)` (provider `defaultModel` → first in-scope model → current global model),
+    otherwise `openConnectModelStep` (scoped models `m:<id>`, `__custom` input, back to base) →
     `startConnectProbe` (async probe via `Runtime.ProbeProviderWithKeyAt(ctx, id, model, st.baseURL, secret)`,
     waiting dialog "Cancel check", `cancelProviderProbe` clears `connectProbe` and bumps seq, late results
     dropped) → `finishConnectProbe` (main goroutine only: failure saves NOTHING, error block with masked
-    reason + status, reopens key step with empty field; success: `applyProviderKeyThenPersist` with
-    `SaveProviderKey(providerID,"",candidate)` when a key is present else `PersistSettings`,
+    reason + status, reopens key step with empty field; success with a configured default model: only
+    `SaveProviderKey(providerID,"",candidate)` when a key is present, no `PersistSettings`, no
+    `recordModelChangeValues`, `refreshContextStats`, status/block `tui.providers.connectVerifiedKeep`,
+    reopens `openProvidersList(back)`; fresh setup success: `applyProviderKeyThenPersist` with
+    `SaveProviderKey(providerID,"",candidate)` when a key is present else `PersistSettings` of
+    `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`,
     `providerID = providerPresetIDForEndpointList(list, api, baseURL)`, then `recordModelChangeValues`,
     `Connected and verified` status/block + `withRoleWarning`, reopens `openProvidersList(back)`);
     `openConnectedProvidersPicker`/`openModelsProviderPicker` (only `Connected` visible providers in catalog
@@ -921,9 +939,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     connection" wizard and `logoutFlow`: `finishConnectProbe` is the only place that writes keys/settings
     (after a successful probe; candidate key from `st.secret`, else the provider `apiKey` from
     `models.json`, else no key — stored as active `default` via `SaveProviderKey(providerID, "", secret)`
-    where `providerID = providerPresetIDForEndpointList(list, api, st.baseURL)`; `PersistSettings` with
-    `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`, plus `recordModelChangeValues` and a `Connected and
-    verified` status with `withRoleWarning`); a failed probe writes nothing and reopens the key step;
+    where `providerID = providerPresetIDForEndpointList(list, api, st.baseURL)`; when a default model is
+    already configured `defaultModelConfigured(rt)` only the key is saved and `Connected and verified: %s ·
+    default model unchanged` (`tui.providers.connectVerifiedKeep`) is shown; fresh setup additionally
+    persists `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`, calls `recordModelChangeValues` and shows a
+    `Connected and verified` status with `withRoleWarning`); a failed probe writes nothing and reopens the
+    key step;
     `cmdProjects`/`cmdLogin`/`cmdHotkeys` are removed (absorbed by `/project`, the `/settings` Providers →
     Connect flow, `/help`);
     `/session` (`menu.go` `cmdSession`): without an argument — the "Session management" action menu
@@ -2979,10 +3000,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     go through `app.Runtime.PersistSettings` — validated config/roles, env updated with rollback, SQLite DB
     written in one transaction, then `Config`/`Roles`/`Primary` reassigned (NewAgentSystem is built per turn
     from `rt`, the header reads `rt.Config`; TUI labels use the startup `lang`, so the language item says
-    "restart to apply"). `/settings` list (12 items): Providers (`openProvidersList` — submenu Connect
+    "restart to apply"). `/settings` list (13 items): Providers (`openProvidersList` — submenu Connect
     (key probe before saving, see `providers_connect.go` in the Layout bullet), List (connected only →
     `openProviderActions`), Models (connected only → `openProviderModelsVisibility`)), Agents
     (`openAgentSettingsListBack` → `openAgentActionsBack` → model/effort pickers → `saveAgentModelBack`),
+    "Default model" (`openDefaultModelPicker`: connected visible providers only, visible models only,
+    current model always shown, pick → `persistModelPreset` + `recordModelChange` + return to `/settings`),
     language, projects (`openProjectsManager`), workspaces (`openWorkspacesManager`), LLM timeout, context
     window, compaction reserve/keep tokens (positive ints), queue mode, "Context line", permissions; the
     old items login/model/thinking/baseurl/apikeys/logout are gone (`/model` and `/thinking` stay as
@@ -3174,7 +3197,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `TestSettingsMenuSimplifiedHasProvidersAndAgents`, `TestConnectProbesBeforeSavingSuccessAndModelChange`,
     `TestConnectFailedProbeKeepsOldKeySettingsAndHidesSecret`, `TestConnectCancelProbeIgnoresLateResult`,
     `TestProvidersListShowsOnlyConnectedAndActionsDisconnect`, `TestProvidersModelsOnlyConnectedAndToggle`,
-    `TestAgentsSettingsFromSettingsMenuBackAndSave`, `TestAgentSettingsListLegacyAgentEntry`).
+    `TestAgentsSettingsFromSettingsMenuBackAndSave`, `TestAgentSettingsListLegacyAgentEntry`;
+    `default_model_test.go`: `TestConnectKeepsDefaultModelWhenConfigured`, `TestConnectFreshSetupSetsModel`,
+    `TestConnectKeepsDefaultModelWithCustomProvider`, `TestSettingsDefaultModelItemAndPicker`,
+    `TestDefaultModelPickerCurrentModelShownEvenIfHidden`, `TestProviderModelsMakeDefaultAction`).
+    Connect tests whose scenario is a fresh setup (saving `ARES_MODEL`/provider/base URL) run on
+    `newMenuAppFresh` (empty `ARES_MODEL`/`ARES_BASE_URL`), while the default `newMenuApp` has a configured
+    default model (`test-model`).
     Projects/workspaces managers and link commands:
     `internal/interfaces/tui/projects_workspaces_test.go` (`TestSettingsProjectsManager` — add project
     (name → `;`-separated paths → description), edit description, paths add/remove, rename, archive,

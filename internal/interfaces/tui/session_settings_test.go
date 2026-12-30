@@ -204,7 +204,7 @@ func TestThinkingChangeEntries(t *testing.T) {
 // TestConnectRecordsModelChange: Connect с активной сессией пишет model_change
 // с провайдером, base URL и моделью после успешной пробы.
 func TestConnectRecordsModelChange(t *testing.T) {
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	store := a.rt.Storage
 	s, err := store.CreateSession("sess", "orchestrator_smart", "")
 	if err != nil {

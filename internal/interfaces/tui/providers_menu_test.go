@@ -18,8 +18,9 @@ func findSelectItem(items []selectItem, value string) (selectItem, bool) {
 	return selectItem{}, false
 }
 
-// TestSettingsMenuHasProvidersItem: /settings содержит ровно 12 пунктов —
-// providers (первым), agents (вторым) и 10 системных; старые пункты удалены.
+// TestSettingsMenuHasProvidersItem: /settings содержит ровно 13 пунктов —
+// providers (первым), agents (вторым), default model (третьим) и 10 системных;
+// старые пункты удалены.
 func TestSettingsMenuHasProvidersItem(t *testing.T) {
 	a, _ := newMenuApp(t)
 	a.runCommand(Command{Name: "settings"})
@@ -40,10 +41,10 @@ func TestSettingsMenuHasProvidersItem(t *testing.T) {
 	if !strings.Contains(providersItem.Desc, "connected 0 of") {
 		t.Errorf("providers desc = %q, want connected summary", providersItem.Desc)
 	}
-	if len(d.items) != 12 {
-		t.Errorf("settings items = %d, want 12", len(d.items))
+	if len(d.items) != 13 {
+		t.Errorf("settings items = %d, want 13", len(d.items))
 	}
-	want := []string{"providers", "agents", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "permissions"}
+	want := []string{"providers", "agents", "defaultmodel", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "permissions"}
 	for i, w := range want {
 		if i >= len(d.items) || d.items[i].Value != w {
 			t.Errorf("settings item[%d] = %+v, want value %q", i, d.items[i], w)
@@ -58,6 +59,11 @@ func TestSettingsMenuHasProvidersItem(t *testing.T) {
 	agentsItem, ok := findSelectItem(d.items, "agents")
 	if !ok || agentsItem.Label != "Agents" || !strings.Contains(agentsItem.Desc, "8 agents") || !strings.Contains(agentsItem.Desc, "orchestrator_smart") {
 		t.Errorf("agents item = %+v (ok=%v)", agentsItem, ok)
+	}
+	// Пункт «Default model» показывает текущую глобальную модель (провайдер/модель).
+	dmItem, ok := findSelectItem(d.items, "defaultmodel")
+	if !ok || dmItem.Label != "Default model" || dmItem.Desc != "openai/test-model" {
+		t.Errorf("default model item = %+v (ok=%v)", dmItem, ok)
 	}
 }
 

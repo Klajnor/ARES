@@ -13,9 +13,30 @@ import (
 
 	"ares/internal/config"
 	"ares/internal/i18n"
+	"ares/internal/providers"
 	"ares/internal/settings"
 	"ares/internal/term"
 )
+
+// newMenuAppFresh создаёт приложение без настроенной глобальной модели (ARES_MODEL и
+// ARES_BASE_URL пусты): подключение первого провайдера в мастере Connect выбирает и
+// сохраняет модель как при первичной настройке.
+func newMenuAppFresh(t *testing.T) (*fsApp, map[string]string) {
+	t.Helper()
+	t.Setenv("ARES_LANG", "en")
+	for _, p := range providers.Presets() {
+		for _, name := range p.KeyEnvList() {
+			t.Setenv(name, "")
+		}
+	}
+	root, _, ws, env := setupTUIEnv(t, "en")
+	env["ARES_MODEL"] = ""
+	env["ARES_BASE_URL"] = ""
+	for _, k := range menuEnvKeys {
+		t.Setenv(k, env[k])
+	}
+	return newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"}), env
+}
 
 // uiChatRecorder — потокобезопасный журнал запросов chat-пробы.
 type uiChatRecorder struct {
@@ -135,8 +156,9 @@ func uiDBProviderKey(t *testing.T, settingsDir, provider string) (string, bool) 
 	return secret, ok
 }
 
-// TestSettingsMenuSimplifiedHasProvidersAndAgents: /settings = ровно 12 пунктов
-// (providers, agents + 10 системных), старые пункты удалены; Providers = 3 пункта.
+// TestSettingsMenuSimplifiedHasProvidersAndAgents: /settings = ровно 13 пунктов
+// (providers, agents, default model + 10 системных), старые пункты удалены;
+// Providers = 3 пункта.
 func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 	a, _ := newMenuApp(t)
 	a.runCommand(Command{Name: "settings"})
@@ -144,7 +166,7 @@ func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 	if d.Title() != "Settings" {
 		t.Fatalf("title = %q", d.Title())
 	}
-	want := []string{"providers", "agents", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "permissions"}
+	want := []string{"providers", "agents", "defaultmodel", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "permissions"}
 	got := make([]string, 0, len(d.items))
 	for _, it := range d.items {
 		got = append(got, it.Value)
@@ -167,6 +189,16 @@ func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 	}
 	if strings.Contains(agentsItem.Desc, "%!") || !strings.Contains(agentsItem.Desc, "agents") || !strings.Contains(agentsItem.Desc, "default") {
 		t.Errorf("agents desc = %q", agentsItem.Desc)
+	}
+	// «Default model» идёт сразу после Agents и показывает провайдер/модель.
+	dmItem, _ := findSelectItem(d.items, "defaultmodel")
+	if dmItem.Label != "Default model" || dmItem.Desc != "openai/test-model" {
+		t.Errorf("default model item = %+v", dmItem)
+	}
+	for i, it := range d.items {
+		if it.Value == "defaultmodel" && (i == 0 || d.items[i-1].Value != "agents") {
+			t.Errorf("default model item position = %d, want right after agents", i)
+		}
 	}
 
 	// Providers submenu: ровно 3 пункта в порядке connect/list/models + Back.
@@ -215,6 +247,11 @@ func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 		"tui.providers.menu.models", "tui.providers.menu.modelsDesc",
 		"tui.providers.noneConnected", "tui.providers.goKeyHint",
 		"tui.providers.connectKeyPrompt", "tui.providers.connectTestFailed", "tui.providers.connectVerified",
+		"tui.settings.item.defaultModel", "tui.defaultModel.hint",
+		"tui.providers.connectVerifiedKeep", "tui.providers.modelActionsTitle",
+		"tui.providers.modelMakeDefault", "tui.providers.modelMakeDefaultDesc",
+		"tui.providers.modelHideAction", "tui.providers.modelHideActionDesc",
+		"tui.providers.modelShowAction", "tui.providers.modelShowActionDesc",
 	} {
 		ru := i18n.T("ru", key)
 		if ru == key || strings.TrimSpace(ru) == "" {
@@ -233,7 +270,7 @@ func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 // офлайн-сервером: ключ проверяется до сохранения (пока проба идёт — БД не тронута),
 // при успехе ключ/настройки сохраняются, модель применяется к сессии.
 func TestConnectProbesBeforeSavingSuccessAndModelChange(t *testing.T) {
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	dir := env["ARES_HOME"]
 	const candKey = "cand-go-123456789"
 	srv, rec := newUIChatServer(t, func(r *http.Request) (int, string) {
@@ -324,7 +361,7 @@ func TestConnectProbesBeforeSavingSuccessAndModelChange(t *testing.T) {
 // ключ/настройки/сессия НЕ меняются, секрет замаскирован, ввод ключа открывается
 // снова; повторный ввод рабочего ключа сохраняет его.
 func TestConnectFailedProbeKeepsOldKeySettingsAndHidesSecret(t *testing.T) {
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	dir := env["ARES_HOME"]
 	const (
 		oldKey  = "old-saved-key-ABCDEF"
@@ -425,7 +462,7 @@ func TestConnectFailedProbeKeepsOldKeySettingsAndHidesSecret(t *testing.T) {
 // TestConnectCancelProbeIgnoresLateResult: отмена пробы в диалоге ожидания отменяет запрос,
 // переводит на ввод ключа и игнорирует поздний результат (ничего не сохраняется).
 func TestConnectCancelProbeIgnoresLateResult(t *testing.T) {
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	dir := env["ARES_HOME"]
 	arrived := make(chan struct{}, 1)
 	release := make(chan struct{})
@@ -587,7 +624,8 @@ func TestProvidersListShowsOnlyConnectedAndActionsDisconnect(t *testing.T) {
 }
 
 // TestProvidersModelsOnlyConnectedAndToggle: Models показывает только подключённые
-// провайдеры; тумблер модели включает и выключает её; Back возвращает в Models.
+// провайдеры; выбор модели открывает действия (сделать по умолчанию / скрыть / показать);
+// скрытие и показ работают, Back возвращает в Models.
 func TestProvidersModelsOnlyConnectedAndToggle(t *testing.T) {
 	a, _ := newMenuApp(t)
 	if _, err := a.rt.SaveProviderKey("deepseek", "", "sk-models-deep-3333"); err != nil {
@@ -629,13 +667,36 @@ func TestProvidersModelsOnlyConnectedAndToggle(t *testing.T) {
 		}
 	}
 	pickValue(t, a, "m:"+modelID)
-	if !a.rt.HiddenModelsSet()["deepseek/"+modelID] {
-		t.Errorf("model %q not hidden after toggle", modelID)
+	actions := openSelectDialog(t, a)
+	if actions.Title() != "Model: "+modelID {
+		t.Fatalf("model actions title = %q, want Model: %s", actions.Title(), modelID)
 	}
-	openSelectDialog(t, a)
+	// Провайдер подключён, модель видима и не текущий дефолт: «Make default» + «Hide» + Back.
+	for _, v := range []string{"default", "hide", "back"} {
+		if _, ok := findSelectItem(actions.items, v); !ok {
+			t.Errorf("model actions missing %q: %v", v, matchedValues(actions))
+		}
+	}
+	if _, ok := findSelectItem(actions.items, "show"); ok {
+		t.Errorf("visible model actions must not offer show: %v", matchedValues(actions))
+	}
+	pickValue(t, a, "hide")
+	openSelectDialog(t, a) // экран видимости переоткрыт
+	if !a.rt.HiddenModelsSet()["deepseek/"+modelID] {
+		t.Errorf("model %q not hidden after hide action", modelID)
+	}
 	pickValue(t, a, "m:"+modelID)
+	actions = openSelectDialog(t, a)
+	if _, ok := findSelectItem(actions.items, "default"); ok {
+		t.Errorf("hidden model offers make-default: %v", matchedValues(actions))
+	}
+	if _, ok := findSelectItem(actions.items, "show"); !ok {
+		t.Errorf("hidden model actions missing show: %v", matchedValues(actions))
+	}
+	pickValue(t, a, "show")
+	openSelectDialog(t, a)
 	if a.rt.HiddenModelsSet()["deepseek/"+modelID] {
-		t.Errorf("model %q still hidden after second toggle", modelID)
+		t.Errorf("model %q still hidden after show action", modelID)
 	}
 	a.handleKey(kKind(term.KeyEsc))
 	back := openSelectDialog(t, a)

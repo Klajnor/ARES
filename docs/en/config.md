@@ -209,7 +209,7 @@ are migrated into `provider_keys` and never exported, `ARES_HOME` is process-env
 values win) is imported once into the DB while the `settings` table has no rows and no named keys exist;
 afterwards `.env` is ignored
 and `ares setup` neither creates nor updates it. Settings keys are written by the TUI menu (`/settings`:
-"Providers" → "Connect"/"List"/"Models", "Agents", limits, language, permissions; plus `/model`,
+"Providers" → "Connect"/"List"/"Models", "Agents", "Default model", limits, language, permissions; plus `/model`,
 `/thinking`) and applied immediately for roles without overrides (except the
 language — after a restart; when `roles.json` or a per-role env sets its own value, the menu shows a warning
 with the effective value).
@@ -1026,7 +1026,12 @@ anymore, legacy rows are migrated/removed):
   non-empty `models.json` provider `apiKey` when the input is empty, or the current stored/env key) is probed
   before saving; only after a successful probe the key is stored as the active `default` key of the bucket
   of the final provider/base URL (`SaveProviderKey` via `applyProviderKeyThenPersist`) together with
-  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`; on failure nothing is written and the old key stays; an
+  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`; when a global default model is already configured
+  (non-empty `ARES_MODEL` in the settings/process env) the Connect wizard skips the model step and saves
+  ONLY the key — `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` and the session stay unchanged (the probe uses
+  the provider `defaultModel`, else the first in-scope model, else the current global model); an explicit
+  model choice goes through `/settings` → "Default model", `/model` or Models → "Make default". On failure
+  nothing is written and the old key stays; an
   empty input with no provider `apiKey` keeps the current keys and probes them; a failed probe reopens the
   key input; the runtime is refreshed after the change;
 - the `/model` picker shows `models.json` provider models with the "current"/"default" markers; picker rows

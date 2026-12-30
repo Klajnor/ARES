@@ -32,7 +32,8 @@
   внешний редактор, диалоги, markdown, санитизация), JSONL-хранилище сессий как дерево записей
   (`/tree`, `/session fork`, `/session clone`, метки), сжатие контекста, JSON-поток событий (`run --mode json`), RPC-режим
   и флаги `run --continue/--fork/--name/--no-session`, skills, шаблоны промптов, меню провайдеров/моделей
-  и настроек (`/settings`: «Провайдеры» — Подключиться/Список подключённых/Модели, «Агенты», лимиты;
+  и настроек (`/settings`: «Провайдеры» — Подключиться/Список подключённых/Модели, «Агенты», «Модель по
+  умолчанию» (пикер глобальной модели только из подключённых провайдеров и видимых моделей), лимиты;
   `/model`, `/thinking`, `models.json`, обновление моделей провайдера из `GET /models` в «Провайдеры» →
   «Модели»), пикер `/sessions`
   (`/sessions new`, `/sessions import`), импорт сессий Pi и OpenCode (`/sessions import`, `ares sessions
@@ -89,8 +90,11 @@
   `secret`/`cookie`/`password` и др.) не пишутся в `models.json`; «Список подключённых» — только
   подключённые провайдеры: статусы без секретов, ключ, активный ключ, отключение только одного
   провайдера, модель в сессии, проверка подключения живым запросом с задержкой и безопасной ошибкой
-  (учитывает `headers`/`bearerAuth` из `models.json`); «Модели» — скрытие моделей только подключённых),
-  «Агенты» (модель/усилие агента с возвратом в `/settings`), `ares setup`, веб-API; `ares doctor`
+  (учитывает `headers`/`bearerAuth` из `models.json`); «Модели» — скрытие/показ моделей только подключённых,
+  маркер текущей модели по умолчанию и действие «сделать моделью по умолчанию»; подключение провайдера
+  НЕ меняет уже настроенную дефолтную модель — сохраняется только ключ, шаг выбора модели пропускается),
+  «Агенты» (модель/усилие агента с возвратом в `/settings`), «Модель по умолчанию» (глобальные
+  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`), `ares setup`, веб-API; `ares doctor`
   показывает наличие ключа (`has_api_key`).
 - **Резервные модели (`fallback`)**: в `agents.json` у агента можно задать `"fallback": ["alibaba/qwen4-max", …]`
   (до 8 строк `"пресет/модель[#effort]"` или `"модель"`); при сбое основного провайдера (429/5xx/сеть/таймаут/
@@ -139,7 +143,9 @@
   режиме также `Shift+Tab`), `/evolution` (сессия эволюции АРЭС: в release — новая, в пробной сборке —
   записанная сессия эволюции), `/settings` («Провайдеры» — подменю «Подключиться» (проверка ключа до
   сохранения, импорт из OpenCode), «Список подключённых» (статусы/ключи/отключение/проверка подключения/
-  модель в сессии), «Модели» (скрытие моделей), «Агенты» — модель/усилие агента с возвратом в `/settings`,
+  модель в сессии), «Модели» (скрытие/показ моделей, маркер и выбор модели по умолчанию), «Агенты» —
+  модель/усилие агента с возвратом в `/settings`, «Модель по умолчанию» — пикер глобальной модели
+  (только подключённые провайдеры и видимые модели),
   «Разрешения» — политика allow/ask/deny с безопасным пресетом, менеджеры реестров
   «Проекты»/«Воркспейсы», язык, лимиты), `/quit`; старые команды (`/new`, `/import`, `/login`,
   `/logout`, `/copy` и др.) дают подсказку с новой формой; `@file`-подсказки, `!<команда>`, двойной Esc,
@@ -334,7 +340,8 @@ English).
   (`/tree`, `/session fork`, `/session clone`, labels), context compaction, JSON event stream (`run --mode json`), RPC mode
   and `run --continue/--fork/--name/--no-session` flags, skills, prompt templates, provider/model and
   settings menus (`/settings`: Providers — Connect/List/Models with refresh of provider models from
-  `GET /models`, Agents, limits; `/model`, `/thinking`, `models.json`), session
+  `GET /models`, Agents, Default model (global default model picker over connected providers and visible
+  models), limits; `/model`, `/thinking`, `models.json`), session
   picker `/sessions` (`/sessions new`, `/sessions import`), import of Pi and OpenCode sessions
   (`/sessions import`, `ares sessions import`), copy via `/session copy`, image attachments in
   user messages (png/jpeg/gif/webp, up to 4 × 5 MiB: `--image`, `@<path>`, web composer), workspace context
@@ -389,7 +396,10 @@ English).
   `models.json`), List (connected providers only: statuses without secrets, set/change key, active key,
   disconnect only one provider, use a provider model in the session, live connection check with latency and
   sanitized errors that honors `models.json` `headers`/`bearerAuth`), Models (visibility of connected
-  providers), Agents (per-agent model/effort, Back returns to `/settings`), `ares setup` and the web API.
+  providers, a marker on the current default model and a "make default" action), Agents (per-agent
+  model/effort, Back returns to `/settings`), Default model (sets the global
+  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`); connecting a provider never changes an already configured
+  default model — only the key is saved and the model step is skipped; `ares setup` and the web API.
 - **Fallback models**: `agents.json` accepts `"fallback": ["alibaba/qwen4-max", ...]` (up to 8 specs
   `"preset/model[#effort]"` or `"model"`); when the primary provider fails (429/5xx/network/timeout/401/403/404)
   after retries, the turn tries the candidates in order with each candidate's key and endpoint: a candidate on
@@ -439,7 +449,9 @@ English).
   `agents.json`; also `Shift+Tab` in fullscreen), `/evolution` (ARES evolution session: new in release,
   recorded evolution session in a trial build), `/settings` ("Providers" - submenu Connect (key probed before
   saving, OpenCode import), List (statuses/keys/disconnect/connection probe/model in session), Models (model
-  visibility), "Agents" - per-agent model/effort with Back to `/settings`, "Permissions" - allow/ask/deny
+  visibility, marker and "make default" action for the current default model), "Agents" - per-agent
+  model/effort with Back to `/settings`, "Default model" - global default model picker (connected providers
+  and visible models only), "Permissions" - allow/ask/deny
   policy with a safe preset, "Projects"/"Workspaces" registry managers, language, limits), `/quit`; old commands (`/new`, `/import`, `/login`,
   `/logout`, `/copy` etc.) print a hint with
   the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills. The

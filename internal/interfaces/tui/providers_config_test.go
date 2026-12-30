@@ -174,6 +174,9 @@ func TestOpenCodeGoKeyEnvNotPersistedToDB(t *testing.T) {
 	t.Setenv("OPENCODE_API_KEY", "oc_sk_x")
 	root2, _, ws2, env2 := setupTUIEnv(t, "en")
 	env2["OPENCODE_API_KEY"] = "oc_sk_x"
+	// Первичная настройка: глобальная модель не задана, Connect проходит шаг выбора модели.
+	env2["ARES_MODEL"] = ""
+	env2["ARES_BASE_URL"] = ""
 	for _, k := range menuEnvKeys {
 		t.Setenv(k, env2[k])
 	}
@@ -230,7 +233,7 @@ func TestOpenCodeGoKeyEnvNotPersistedToDB(t *testing.T) {
 // Disconnect удаляет сохранённые ключи, непустой ввод перекрывает ключ провайдера.
 func TestConnectCustomProviderAPIKey(t *testing.T) {
 	t.Run("picker and empty key uses provider key", func(t *testing.T) {
-		a, env := newMenuApp(t)
+		a, env := newMenuAppFresh(t)
 		t.Setenv("MY_KEY", "sk-my-key")
 		dir := env["ARES_HOME"]
 		srv, rec := newUIChatServer(t, func(r *http.Request) (int, string) {
@@ -342,7 +345,7 @@ func TestConnectCustomProviderAPIKey(t *testing.T) {
 	})
 
 	t.Run("non-empty input wins", func(t *testing.T) {
-		a, env := newMenuApp(t)
+		a, env := newMenuAppFresh(t)
 		t.Setenv("MY_KEY", "sk-my-key")
 		dir := env["ARES_HOME"]
 		srv, rec := newUIChatServer(t, func(r *http.Request) (int, string) {
@@ -532,7 +535,7 @@ func TestModelPickerSkipsCustomAndEmptyBaseURLProviders(t *testing.T) {
 // TestConnectNoKeyProviderStillAppliesAPIKey: провайдер с needsKey:false проходит
 // Connect с пустым ключом, но его непустой apiKey из models.json применяется при сохранении.
 func TestConnectNoKeyProviderStillAppliesAPIKey(t *testing.T) {
-	a, env := newMenuApp(t)
+	a, env := newMenuAppFresh(t)
 	t.Setenv("MY_KEY", "sk-nokey")
 	dir := env["ARES_HOME"]
 	srv, rec := newUIChatServer(t, func(r *http.Request) (int, string) {

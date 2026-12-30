@@ -445,9 +445,14 @@ func (a *fsApp) openSettingsMenu() {
 		}
 		agentsDesc = a.tr("tui.settings.agentsDesc", len(a.rt.Roles.Order), def)
 	}
+	defaultModelDesc := cfg.Model
+	if ref := providers.Ref(list, cfg.Provider, cfg.BaseURL); ref != "" {
+		defaultModelDesc = ref + "/" + cfg.Model
+	}
 	items := []selectItem{
 		{Label: a.tr("tui.settings.item.providers"), Desc: a.tr("tui.settings.providersConnected", connectedProviders, totalProviders), Value: "providers"},
 		{Label: a.tr("tui.settings.item.agents"), Desc: agentsDesc, Value: "agents"},
+		{Label: a.tr("tui.settings.item.defaultModel"), Desc: defaultModelDesc, Value: "defaultmodel"},
 		{Label: a.tr("tui.settings.item.language"), Desc: lang, Value: "language"},
 		{Label: a.tr("tui.settings.item.projects"), Desc: a.tr("tui.settings.itemsCount", projectActive, projectArchived), Value: "projects"},
 		{Label: a.tr("tui.settings.item.workspaces"), Desc: a.tr("tui.settings.itemsCount", workspaceActive, workspaceArchived), Value: "workspaces"},
@@ -474,6 +479,8 @@ func (a *fsApp) settingsPick(value string) {
 		a.openProvidersList(back)
 	case "agents":
 		a.openAgentSettingsListBack(back)
+	case "defaultmodel":
+		a.openDefaultModelPicker(back)
 	case "permissions":
 		a.openPermissionsMenu(back)
 	case "projects":
@@ -743,6 +750,102 @@ func (a *fsApp) openModelPicker(back func()) {
 			a.modelBack(back)
 		}
 	})
+}
+
+// openDefaultModelPicker — /settings → Default model: глобальная модель по умолчанию из
+// подключённых провайдеров и видимых моделей (как /model: scoped models, ui_hidden_models,
+// hidden в models.json; текущая модель показывается даже скрытой). Явный выбор меняет
+// глобальные ARES_PROVIDER/ARES_BASE_URL/ARES_MODEL и пишет model_change в сессию;
+// возврат — в меню настроек (desc пункта обновляется).
+func (a *fsApp) openDefaultModelPicker(back func()) {
+	connected, _ := a.connectedVisibleProviders()
+	if len(connected) == 0 {
+		a.status = a.tr("tui.providers.noneConnected")
+		a.modelBack(back)
+		return
+	}
+	list := a.providerList()
+	cfg := a.rt.Config
+	hidden := a.rt.HiddenModelsSet()
+	matchPreset, hasMatch := providers.MatchIn(list, cfg.Provider, cfg.BaseURL)
+	// Текущий провайдер — первым, остальные подключённые в порядке каталога.
+	ordered := make([]providers.Provider, 0, len(connected))
+	if hasMatch {
+		for _, p := range connected {
+			if p.ID == matchPreset.ID {
+				ordered = append(ordered, p)
+				break
+			}
+		}
+	}
+	for _, p := range connected {
+		if hasMatch && p.ID == matchPreset.ID {
+			continue
+		}
+		ordered = append(ordered, p)
+	}
+	currentInList := false
+	items := make([]selectItem, 0, 24)
+	for _, p := range ordered {
+		for _, m := range providers.FilterModels(cfg.ScopedModels, p.ID, p.Models) {
+			current := hasMatch && matchPreset.ID == p.ID && m.ID == cfg.Model
+			if current {
+				currentInList = true
+			}
+			if !current && providers.ModelHiddenForPicker(p, m, hidden) {
+				continue
+			}
+			items = append(items, selectItem{
+				Label: m.ID,
+				Desc:  modelItemDesc(a.lang, p.Name, p, m, current),
+				Value: "preset/" + p.ID + "/" + m.ID,
+			})
+		}
+	}
+	if !currentInList {
+		desc := a.tr("tui.model.current") + " · " + providerDisplayName(list, cfg.Provider, cfg.BaseURL)
+		if cfg.BaseURL != "" {
+			desc += " · " + displayURL(cfg.BaseURL)
+		}
+		items = append([]selectItem{{Label: cfg.Model, Desc: desc, Value: "current"}}, items...)
+	}
+	if len(items) == 0 {
+		a.status = a.tr("tui.providers.noModels")
+		a.modelBack(back)
+		return
+	}
+	items = append(items, a.backItem())
+	a.openSelect(a.tr("tui.settings.item.defaultModel"), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" || res.Value == "back" || res.Value == "current" {
+			a.modelBack(back)
+			return
+		}
+		rest, ok := strings.CutPrefix(res.Value, "preset/")
+		if !ok {
+			a.modelBack(back)
+			return
+		}
+		pid, model, _ := strings.Cut(rest, "/")
+		p, found := findProvider(list, pid)
+		if !found || model == "" {
+			a.modelBack(back)
+			return
+		}
+		provider, m, err := persistModelPreset(a.rt, p, model)
+		if err != nil {
+			a.addError(err)
+			a.modelBack(back)
+			return
+		}
+		a.recordModelChange()
+		text := a.withRoleWarning(a.tr("tui.model.selected", provider, m), "model", "provider", "base_url")
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+		a.modelBack(back)
+	})
+	if d, ok := a.dlg.(*selectDialog); ok {
+		d.bodyLines = WordWrap(a.tr("tui.defaultModel.hint"), 68)
+	}
 }
 
 // ---------------- /thinking ----------------

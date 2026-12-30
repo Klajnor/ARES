@@ -19,6 +19,11 @@ import (
 func TestProviderProbeResultAppearsWithoutKeysInFullscreen(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	root, _, ws, env := setupTUIEnv(t, "en")
+	// Первичная настройка: глобальная модель не задана — Connect спрашивает модель.
+	env["ARES_MODEL"] = ""
+	env["ARES_BASE_URL"] = ""
+	t.Setenv("ARES_MODEL", "")
+	t.Setenv("ARES_BASE_URL", "")
 	const probeDelay = 150 * time.Millisecond
 	var mu sync.Mutex
 	requests := 0

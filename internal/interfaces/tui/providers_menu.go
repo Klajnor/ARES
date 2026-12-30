@@ -215,6 +215,17 @@ func findModel(p providers.Provider, id string) (providers.ModelInfo, bool) {
 	return providers.ModelInfo{}, false
 }
 
+// isCurrentDefaultModel сообщает, что модель providerID/modelID — текущая глобальная
+// дефолтная модель (провайдер сопоставляется по api/base URL, как в /model).
+func (a *fsApp) isCurrentDefaultModel(providerID, modelID string) bool {
+	if a.rt == nil {
+		return false
+	}
+	cfg := a.rt.Config
+	p, ok := providers.MatchIn(a.providerList(), cfg.Provider, cfg.BaseURL)
+	return ok && p.ID == providerID && cfg.Model == modelID
+}
+
 // openProvidersList — подменю «Providers» в /settings: Connect (подключение с проверкой
 // ключа до сохранения), List (только подключённые провайдеры и их действия), Models
 // (видимость моделей только подключённых провайдеров). Esc/Back → back (меню настроек).
@@ -465,6 +476,9 @@ func (a *fsApp) openProviderModelsVisibility(providerID string, backToProvider f
 		} else if hiddenSet[p.ID+"/"+m.ID] {
 			desc = a.tr("tui.providers.modelHidden")
 		}
+		if a.isCurrentDefaultModel(p.ID, m.ID) {
+			desc = a.tr("tui.model.current") + " · " + desc
+		}
 		items = append(items, selectItem{Label: m.ID, Desc: desc, Value: "m:" + m.ID})
 	}
 	items = append(items, a.backItem())
@@ -502,13 +516,61 @@ func (a *fsApp) openProviderModelsVisibility(providerID string, backToProvider f
 				reopen()
 				return
 			}
-			if m.Hidden {
-				a.status = a.tr("tui.providers.modelHiddenFileNote")
+			a.openProviderModelActions(p, m, reopen)
+		default:
+			reopen()
+		}
+	})
+}
+
+// openProviderModelActions — действия над моделью в экране видимости провайдера:
+// «сделать моделью по умолчанию» (глобальные ARES_PROVIDER/ARES_BASE_URL/ARES_MODEL, как
+// /model) и скрыть/показать модель в пикерах. Скрыть/показать доступно и для скрытых
+// (UI) моделей; «сделать по умолчанию» — только для подключённого провайдера и видимой
+// модели; модель, скрытая в models.json (hidden: true), только показывает пояснение.
+func (a *fsApp) openProviderModelActions(p providers.Provider, m providers.ModelInfo, reopen func()) {
+	if m.Hidden {
+		a.status = a.tr("tui.providers.modelHiddenFileNote")
+		reopen()
+		return
+	}
+	hiddenSet := a.rt.HiddenModelsSet()
+	visible := !hiddenSet[p.ID+"/"+m.ID]
+	currentDefault := a.isCurrentDefaultModel(p.ID, m.ID)
+	items := make([]selectItem, 0, 3)
+	if visible && a.rt.ProviderKeyStatus(p).Connected {
+		desc := a.tr("tui.providers.modelMakeDefaultDesc")
+		if currentDefault {
+			desc = a.tr("tui.model.current")
+		}
+		items = append(items, selectItem{Label: a.tr("tui.providers.modelMakeDefault"), Desc: desc, Value: "default"})
+	}
+	if visible {
+		items = append(items, selectItem{Label: a.tr("tui.providers.modelHideAction"), Desc: a.tr("tui.providers.modelHideActionDesc"), Value: "hide"})
+	} else {
+		items = append(items, selectItem{Label: a.tr("tui.providers.modelShowAction"), Desc: a.tr("tui.providers.modelShowActionDesc"), Value: "show"})
+	}
+	items = append(items, a.backItem())
+	a.openSelect(a.tr("tui.providers.modelActionsTitle", m.ID), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" || res.Value == "back" {
+			reopen()
+			return
+		}
+		switch res.Value {
+		case "default":
+			provider, model, err := persistModelPreset(a.rt, p, m.ID)
+			if err != nil {
+				a.addError(err)
 				reopen()
 				return
 			}
-			curHidden := hiddenSet[p.ID+"/"+m.ID]
-			if err := a.rt.SetProviderModelsHidden(p.ID, []string{m.ID}, !curHidden); err != nil {
+			a.recordModelChange()
+			text := a.withRoleWarning(a.tr("tui.model.selected", provider, model), "model", "provider", "base_url")
+			a.status = text
+			a.addBlock(block{kind: blockPlain, text: text})
+			reopen()
+		case "hide", "show":
+			if err := a.rt.SetProviderModelsHidden(p.ID, []string{m.ID}, res.Value == "hide"); err != nil {
 				a.addError(err)
 				reopen()
 				return
