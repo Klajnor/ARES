@@ -88,7 +88,10 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   in the session's other allowed workspaces; escapes and symlink/junction escapes are denied; writes to
   `.git`, `.env*` and data dirs are forbidden.
 - **Projects and tasks**: project registry (`ares projects add <name> --path <dir> [--path <dir>...]
-  [--description ...]`, `list [--json]`, `show`, `remove`; `$ARES_DATA_DIR/projects.json`; entries carry
+  [--description ...]`, `list [--json]`, `show`, `rename`, `remove`; project names are human-readable by the
+  same rules as named workspaces — letters of any alphabet, digits, spaces, `_ . - ( ) + , & '`, first char a
+  letter or digit, 1..100 runes, no `..`, normalized; duplicates/lookup/rename are case-insensitive;
+  `$ARES_DATA_DIR/projects.json`; entries carry
   `archived`) and tasks
   (`$ARES_DATA_DIR/tasks/<id>.json`: `source` = `manual`/`file`/integration, `source_ref`, linked projects,
   status, linked sessions). Archived projects are marked `(archived)` in `ares projects list/show` and
@@ -136,8 +139,9 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   directories
   (`projects.json`); a named workspace is a registry entry `{name, path, archived, created_at, updated_at}`
   in `$ARES_DATA_DIR/workspaces.json` (name is human-readable: letters of any alphabet including
-  uppercase/Cyrillic, digits, space, `-`, `_`, `.`; starts with a letter or digit; max 64 characters;
-  duplicates are rejected case-insensitively; path is an
+  uppercase/Cyrillic, digits, space and `_ . - ( ) + , & '`; starts with a letter or digit; 1..100 runes;
+  `..` rejected; edges trimmed and inner whitespace collapsed; duplicates, lookup and rename are
+  case-insensitive; path is an
   existing directory); favorite directories (`$ARES_DATA_DIR/favorites.json`) can be favorited and quickly
   attached to a session (`--favorite <dir>` — a directory already in favorites). Session metadata
   (`sessions/<id>.json`) carries `workspaces`, `workspace_names`, `projects` (and the legacy `project`

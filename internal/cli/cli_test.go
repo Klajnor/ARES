@@ -217,7 +217,7 @@ func TestCLIProjectsAndRunWithTaskFile(t *testing.T) {
 	if code := Run([]string{"projects", "add", "testproj", "--path", projectDir, "--description", "Test project"}); code != 0 {
 		t.Fatalf("projects add exit = %d", code)
 	}
-	if code := Run([]string{"projects", "add", "Bad Name", "--path", projectDir}); code == 0 {
+	if code := Run([]string{"projects", "add", "Bad/Name", "--path", projectDir}); code == 0 {
 		t.Error("некорректное имя проекта должно давать ненулевой exit")
 	}
 	if code := Run([]string{"projects", "add", "ghost", "--path", filepath.Join(t.TempDir(), "missing")}); code == 0 {
@@ -398,6 +398,77 @@ func TestCLIProjectsAndRunWithTaskFile(t *testing.T) {
 	}
 	if code := Run([]string{"projects", "remove", "unused"}); code != 0 {
 		t.Errorf("projects remove unused exit = %d", code)
+	}
+}
+
+// TestCLIProjectsHumanReadableNamesAndRename: человекочитаемые имена проектов
+// (пробелы, регистр, кириллица), поиск/переименование/удаление без учёта регистра.
+func TestCLIProjectsHumanReadableNamesAndRename(t *testing.T) {
+	root := t.TempDir()
+	projectDir := t.TempDir()
+	t.Setenv("ARES_DATA_DIR", filepath.Join(t.TempDir(), "data"))
+	t.Setenv("ARES_LANG", "en")
+	t.Setenv("ARES_ROLES_FILE", "")
+	t.Setenv("ARES_WORKSPACE", "")
+	t.Setenv("AI_API_KEY", "")
+	isolateSettings(t)
+	t.Chdir(root)
+
+	addOut := captureStdout(t, func() {
+		if code := Run([]string{"projects", "add", "My Project", "--path", projectDir}); code != 0 {
+			t.Fatalf("projects add human-readable exit = %d", code)
+		}
+	})
+	if !strings.Contains(addOut, "My Project") {
+		t.Errorf("add output = %q", addOut)
+	}
+	if code := Run([]string{"projects", "add", "Работа", "--path", projectDir}); code != 0 {
+		t.Fatalf("projects add cyrillic exit = %d", code)
+	}
+	// Дубликат без учёта регистра отклоняется.
+	if code := Run([]string{"projects", "add", "MY PROJECT", "--path", projectDir}); code == 0 {
+		t.Error("case-insensitive duplicate project must fail")
+	}
+	showOut := captureStdout(t, func() {
+		if code := Run([]string{"projects", "show", "my project"}); code != 0 {
+			t.Fatalf("projects show case-insensitive exit = %d", code)
+		}
+	})
+	if !strings.Contains(showOut, "My Project") {
+		t.Errorf("show output = %q", showOut)
+	}
+	renameOut := captureStdout(t, func() {
+		if code := Run([]string{"projects", "rename", "MY PROJECT", "Новое имя"}); code != 0 {
+			t.Fatalf("projects rename exit = %d", code)
+		}
+	})
+	if !strings.Contains(renameOut, "Project renamed:") || !strings.Contains(renameOut, "Новое имя") {
+		t.Errorf("rename output = %q", renameOut)
+	}
+	listOut := captureStdout(t, func() {
+		if code := Run([]string{"projects", "list", "--json"}); code != 0 {
+			t.Fatalf("projects list --json exit = %d", code)
+		}
+	})
+	if !strings.Contains(listOut, "Новое имя") || strings.Contains(listOut, "My Project") {
+		t.Errorf("list --json after rename = %q", listOut)
+	}
+	if code := Run([]string{"projects", "rename", "missing", "x"}); code == 0 {
+		t.Error("rename missing must fail")
+	}
+	if code := Run([]string{"projects", "rename", "old"}); code == 0 {
+		t.Error("rename with one argument must fail")
+	}
+	usageOut := captureStdout(t, func() {
+		if code := Run([]string{"projects", "--help"}); code != 0 {
+			t.Fatalf("projects --help exit = %d", code)
+		}
+	})
+	if !strings.Contains(usageOut, "rename") {
+		t.Errorf("usage without rename: %q", usageOut)
+	}
+	if code := Run([]string{"projects", "remove", "НОВОЕ ИМЯ"}); code != 0 {
+		t.Errorf("projects remove case-insensitive exit = %d", code)
 	}
 }
 

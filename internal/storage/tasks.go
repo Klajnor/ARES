@@ -153,10 +153,11 @@ func (s *Store) CreateTask(task Task) (Task, error) {
 
 func (s *Store) normalizeTaskProjectsLocked(names, existing []string) ([]string, error) {
 	out := normalizeNameList(names)
-	if err := s.validateProjectLinksLocked(out, existing); err != nil {
+	canonical, err := s.validateProjectLinksLocked(out, existing)
+	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return canonical, nil
 }
 
 // GetTask возвращает задачу по id или nil.

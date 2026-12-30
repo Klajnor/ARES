@@ -653,10 +653,13 @@ Default tool matrix:
 
 
 ## Projects and tasks
-- **Projects** (`$ARES_DATA_DIR/projects.json`, atomic write, mutex): `name` (slug `[a-z0-9_-]`),
-  `description`, `paths` (1+ existing absolute normalized folders), `vcs` (`git`/`svn`/`unknown`,
-  detected from `.git`/`.svn`), `created_at`/`updated_at`. CLI: `ares projects add <name> --path <dir>
-  [--path <dir>...] [--description ...]`, `list [--json]`, `show <name>`, `remove <name>`.
+- **Projects** (`$ARES_DATA_DIR/projects.json`, atomic write, mutex): `name` (human-readable, the same
+  rules as named workspaces: letters/digits of any alphabet, spaces, `_ . - ( ) + , & '`; first char a
+  letter or digit; 1..100 runes; no `..`; normalized — edges trimmed, inner whitespace collapsed;
+  case-insensitive duplicates/lookup/rename), `description`, `paths` (1+ existing absolute normalized
+  folders), `vcs` (`git`/`svn`/`unknown`, detected from `.git`/`.svn`), `created_at`/`updated_at`.
+  CLI: `ares projects add <name> --path <dir> [--path <dir>...] [--description ...]`, `list [--json]`,
+  `show <name>`, `rename <old> <new>`, `remove <name>`.
   Agents cannot create projects/tasks (users do via CLI/UI; evolution may add this later).
 - **Tasks** (`$ARES_DATA_DIR/tasks/<id>.json`, atomic, mutex): `id`, `title`, `description`, `source`
   (`manual` | `file` | integration name), `source_ref` (file path/URL/external id), `projects` (0..N names),

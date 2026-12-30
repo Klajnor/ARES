@@ -743,9 +743,22 @@ projects registry management (`internal/storage/projects_manage_test.go`): `Test
 (session `projects`/legacy `project` and task refs rewritten), `TestProjectDescriptionPathsArchive`
 (description/paths updates with VCS recomputed, archive/restore), `TestRemoveProjectInUseGuard`
 (`storage.project.inUse`), `TestArchivedProjectLinkRules` (archived rejected for new links, existing link
-kept); named workspaces (`internal/storage/workspaces_test.go`): `TestWorkspacesCRUDAndValidation`,
+kept); human-readable project names (`internal/storage/names_test.go`): `TestProjectsHumanReadableNames`
+(letters/digits/spaces/special chars `_ . - ( ) + , & '`, normalization, 100 vs 101 runes, old slugs still
+valid, case-insensitive duplicates/lookup, error text contains "already exists"),
+`TestProjectsRenameCaseAndReferences` (same-name and case-only rename, case-only duplicate rejection, refs
+updated), `TestProjectLinkValidationCanonicalizes` (`SetSessionProjects`/`AddSessionProject`/`RemoveSessionProject`
+canonical and case-insensitive, `SetTaskProjects` canonical, archived link kept in any case, new archived link
+rejected), updated `TestProjectsCRUDAndValidation` (`Bad Name`/`UPPER` are now valid; `Bad/Name`, `a:b`, etc.
+rejected); named workspaces (`internal/storage/workspaces_test.go`): `TestWorkspacesCRUDAndValidation`
+(101-rune rejected; 65-rune now valid), `TestWorkspaceHumanReadableNames` (case-insensitive lookup, special
+chars, 100 runes), `TestWorkspaceRenameCaseOnly`, `TestWorkspaceCaseInsensitiveRenameAndLinks` (rename by
+other case, canonical session links, case-only rename, case-insensitive archive), updated
 `TestWorkspaceRenameArchiveAndSessionLinks`, `TestEffectiveWorkspacesWithNamedSpacesAndNamedProjects`
-(explicit → named → project order, dedup), `TestLegacySessionProjectJSONAndImportMultiLinks`; CLI sessions:
+(explicit → named → project order, dedup), `TestLegacySessionProjectJSONAndImportMultiLinks`; CLI projects:
+`TestCLIProjectsHumanReadableNamesAndRename` (`projects add "My Project"`/`Работа`, case-insensitive
+duplicate/show/remove, `projects rename`, `--json`, rename errors, usage contains `rename`),
+`TestCLIProjectsAndRunWithTaskFile` (`Bad/Name` rejected); CLI sessions:
 `TestCLISessionsMultiProjectsAndWorkspaceNames` (repeatable additive `--project` and `--workspace-name`,
 atomic validation, archived rejection, JSON/text `projects`/`workspace_names`, `projects remove` in-use
 refusal); `internal/cli/sessions_import_test.go` (`TestCLISessionsImport` — `ares sessions import`:
@@ -1224,7 +1237,10 @@ and sets the status "Provider disconnected: X"),
 the fullscreen TUI).
 TUI projects/workspaces managers and link commands (`internal/interfaces/tui/projects_workspaces_test.go`):
 `TestSettingsProjectsManager` (add project: name → `;`-separated paths → description, edit description,
-paths add/remove, rename, archive, archived list → restore, Back returns to settings),
+paths add/remove, rename, archive, archived list → restore, Back returns to settings; invalid name `Bad/Name`),
+`TestSettingsProjectsHumanReadableNames` (add `"  Мои   проекты  "` → normalized status `Project added: Мои проекты`,
+rename `мои проекты 2` → status with normalized new name, workspace `"  Team's   (v2) + QA, & Ops  "` created
+and found case-insensitively, `/project` picker checkbox with a human-readable name),
 `TestSettingsWorkspacesManager` (add workspace: name → path prefilled with the runtime workspace, change
 path, rename, archive, restore), `TestProjectEmptyHint` (no active projects → hint points to `/settings`),
 `TestProjectToggleAndArgs` (toggle picker `[x]`/`[ ]` over active + linked archived projects, `(archived)`

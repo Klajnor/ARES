@@ -962,6 +962,17 @@ func runProjects(args []string, rootDir, settingsDir string) int {
 		}
 		fmt.Println(formatProjectCLI(*project, true))
 		return 0
+	case "rename":
+		if len(rest) != 2 {
+			return fail(errors.New(t("projects.usage")))
+		}
+		oldName := strings.TrimSpace(rest[0])
+		renamed, err := store.RenameProject(oldName, rest[1])
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Println(t("projects.renamed", oldName, renamed.Name))
+		return 0
 	case "remove":
 		if len(rest) != 1 {
 			return fail(errors.New(t("projects.usage")))

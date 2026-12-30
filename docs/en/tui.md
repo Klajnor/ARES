@@ -868,16 +868,21 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   delete with archive):
   - "Projects": a list of active projects (`name` + VCS/paths description), "＋ Add project…" (three
     prompts: name → folders separated by `;` (existing directories, at least one; VCS is recomputed) →
-    description (optional)), "Archived (N)…" and "Back". Selecting an active project opens its actions:
+    description (optional)), "Archived (N)…" and "Back". Project names are human-readable by the same rule as
+    named workspaces: letters of any alphabet (any case), digits, space and `_ . - ( ) + , & '`; the first
+    character is a letter or digit; 1..100 characters; `..` is forbidden; leading/trailing spaces are trimmed
+    and inner whitespace runs collapse to one space; duplicates, lookup and rename are case-insensitive.
+    Selecting an active project opens its actions:
     "Edit description…", "Paths…" (list of current folders — selecting one removes it; "Add path…" adds
     another existing directory), "Rename…" (updates session and task references), "Archive" (hides from the
     active list; existing links keep working), "Back". The archived list offers "Restore" / "Back". There
     is no delete action — used projects cannot be removed, archive instead. Esc/Back/Esc return to the
     settings menu; every successful change shows a status line and reopens the manager.
   - "Workspaces": a list of active named workspaces (`name` + path), "＋ Add workspace…" (name — human-readable:
-    letters of any alphabet including uppercase/Cyrillic, digits, space, `-`, `_`, `.`; must start with a letter
-    or digit; max 64 characters; leading/trailing spaces are trimmed and inner whitespace runs collapse to one
-    space; duplicates are rejected case-insensitively → path, prefilled with the runtime workspace; the path
+    letters of any alphabet including uppercase/Cyrillic, digits, space and `_ . - ( ) + , & '`; must start
+    with a letter or digit; max 100 characters; `..` is forbidden; leading/trailing spaces are trimmed and
+    inner whitespace runs collapse to one space; duplicates, lookup and rename are case-insensitive → path,
+    prefilled with the runtime workspace; the path
     must be an existing directory), "Archived (N)…" and "Back". Selecting a workspace opens its actions: "Change
     path…", "Rename…" (updates session references), "Archive", "Back"; the archived list offers
     "Restore" / "Back". No delete action in the UI.

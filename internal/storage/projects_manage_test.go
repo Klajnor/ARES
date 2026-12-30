@@ -54,7 +54,7 @@ func TestProjectRenameUpdatesReferences(t *testing.T) {
 		t.Fatalf("task after rename = %+v, %v", got, err)
 	}
 
-	if _, err := store.RenameProject("beta2", "Bad Name"); err == nil {
+	if _, err := store.RenameProject("beta2", "Bad/Name"); err == nil {
 		t.Error("invalid new name must be rejected")
 	}
 	if _, err := store.RenameProject("missing", "other"); err == nil {

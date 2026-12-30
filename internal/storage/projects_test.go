@@ -18,8 +18,8 @@ func TestProjectsCRUDAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// валидация имени и путей
-	for _, bad := range []string{"", "Bad Name", "../evil", "-lead", "UPPER"} {
+	// валидация имени и путей (человекочитаемые имена: буквы/цифры/пробелы и _ . - ( ) + , & ')
+	for _, bad := range []string{"", "   ", "../evil", "-lead", ".dot", "_lead", "a..b", "a/b", "a\\b", "a:b", "a*b", "a?b", "a<b", "a>b", "a|b", "a\"b", "bad\x01name", strings.Repeat("a", 101)} {
 		if _, err := store.AddProject(Project{Name: bad, Paths: []string{projA}}); err == nil {
 			t.Errorf("имя %q должно быть отклонено", bad)
 		}

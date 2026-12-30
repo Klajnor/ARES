@@ -283,10 +283,11 @@ func (s *Store) SetSessionProjects(sessionID string, names []string) (*Session, 
 		return nil, err
 	}
 	normalized := normalizeNameList(names)
-	if err := s.validateProjectLinksLocked(normalized, session.Projects); err != nil {
+	canonical, err := s.validateProjectLinksLocked(normalized, session.Projects)
+	if err != nil {
 		return nil, err
 	}
-	session.Projects = normalized
+	session.Projects = canonical
 	session.Project = ""
 	session.normalizeLinks()
 	session.UpdatedAt = nowStamp()
@@ -310,13 +311,15 @@ func (s *Store) AddSessionProject(sessionID, name string) (*Session, error) {
 		return nil, err
 	}
 	name = strings.TrimSpace(name)
-	if name != "" && containsString(session.Projects, name) {
-		return session, nil
-	}
-	if err := s.validateProjectLinksLocked([]string{name}, session.Projects); err != nil {
+	canonical, err := s.validateProjectLinksLocked([]string{name}, session.Projects)
+	if err != nil {
 		return nil, err
 	}
-	session.Projects = append(session.Projects, name)
+	canon := canonical[0]
+	if containsNameFold(session.Projects, canon) {
+		return session, nil
+	}
+	session.Projects = append(session.Projects, canon)
 	session.Project = ""
 	session.normalizeLinks()
 	session.UpdatedAt = nowStamp()
@@ -343,7 +346,7 @@ func (s *Store) RemoveSessionProject(sessionID, name string) (*Session, bool, er
 	kept := make([]string, 0, len(session.Projects))
 	removed := false
 	for _, existing := range session.Projects {
-		if existing == name {
+		if strings.EqualFold(existing, name) {
 			removed = true
 			continue
 		}
@@ -385,13 +388,14 @@ func (s *Store) SetSessionWorkspaceNames(sessionID string, names []string) (*Ses
 		return nil, err
 	}
 	normalized := normalizeNameList(names)
-	if err := s.validateWorkspaceLinksLocked(normalized, session.WorkspaceNames); err != nil {
+	canonical, err := s.validateWorkspaceLinksLocked(normalized, session.WorkspaceNames)
+	if err != nil {
 		return nil, err
 	}
-	if len(normalized) == 0 {
-		normalized = nil
+	if len(canonical) == 0 {
+		canonical = nil
 	}
-	session.WorkspaceNames = normalized
+	session.WorkspaceNames = canonical
 	session.UpdatedAt = nowStamp()
 	if err := s.writeSessionLocked(*session); err != nil {
 		return nil, err
@@ -413,13 +417,15 @@ func (s *Store) AddSessionWorkspaceName(sessionID, name string) (*Session, error
 		return nil, err
 	}
 	name = strings.TrimSpace(name)
-	if name != "" && containsString(session.WorkspaceNames, name) {
-		return session, nil
-	}
-	if err := s.validateWorkspaceLinksLocked([]string{name}, session.WorkspaceNames); err != nil {
+	canonical, err := s.validateWorkspaceLinksLocked([]string{name}, session.WorkspaceNames)
+	if err != nil {
 		return nil, err
 	}
-	session.WorkspaceNames = append(session.WorkspaceNames, name)
+	canon := canonical[0]
+	if containsNameFold(session.WorkspaceNames, canon) {
+		return session, nil
+	}
+	session.WorkspaceNames = append(session.WorkspaceNames, canon)
 	session.UpdatedAt = nowStamp()
 	if err := s.writeSessionLocked(*session); err != nil {
 		return nil, err
@@ -444,7 +450,7 @@ func (s *Store) RemoveSessionWorkspaceName(sessionID, name string) (*Session, bo
 	kept := make([]string, 0, len(session.WorkspaceNames))
 	removed := false
 	for _, existing := range session.WorkspaceNames {
-		if existing == name {
+		if strings.EqualFold(existing, name) {
 			removed = true
 			continue
 		}
@@ -661,8 +667,9 @@ func (s *Store) effectiveProjectsLocked(session *Session) ([]string, error) {
 	out := make([]string, 0, 2)
 	seen := map[string]bool{}
 	add := func(name string) {
-		if name != "" && !seen[name] {
-			seen[name] = true
+		key := foldName(name)
+		if name != "" && !seen[key] {
+			seen[key] = true
 			out = append(out, name)
 		}
 	}
@@ -837,10 +844,10 @@ func (s *Store) effectiveWorkspacesLocked(session *Session) ([]string, error) {
 		}
 		byName := make(map[string]Workspace, len(workspaces))
 		for _, ws := range workspaces {
-			byName[ws.Name] = ws
+			byName[foldName(ws.Name)] = ws
 		}
 		for _, name := range session.WorkspaceNames {
-			if ws, ok := byName[name]; ok {
+			if ws, ok := byName[foldName(name)]; ok {
 				add(ws.Path)
 			}
 		}

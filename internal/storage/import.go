@@ -195,13 +195,15 @@ func (s *Store) ImportSessionData(header ImportHeader, messages []llm.Message) (
 		if err != nil {
 			return nil, err
 		}
-		knownProjects := make(map[string]bool, len(projects))
+		knownProjects := make(map[string]string, len(projects))
 		for _, p := range projects {
-			knownProjects[p.Name] = true
+			knownProjects[foldName(p.Name)] = p.Name
 		}
+		seen := map[string]bool{}
 		for _, name := range projectNames {
-			if knownProjects[name] {
-				keptProjects = append(keptProjects, name)
+			if canonical, ok := knownProjects[foldName(normalizeDisplayName(name))]; ok && !seen[foldName(canonical)] {
+				seen[foldName(canonical)] = true
+				keptProjects = append(keptProjects, canonical)
 			}
 		}
 	}
@@ -212,13 +214,15 @@ func (s *Store) ImportSessionData(header ImportHeader, messages []llm.Message) (
 		if err != nil {
 			return nil, err
 		}
-		knownWorkspaces := make(map[string]bool, len(workspaces))
+		knownWorkspaces := make(map[string]string, len(workspaces))
 		for _, ws := range workspaces {
-			knownWorkspaces[ws.Name] = true
+			knownWorkspaces[foldName(ws.Name)] = ws.Name
 		}
+		seen := map[string]bool{}
 		for _, name := range workspaceNames {
-			if knownWorkspaces[name] {
-				keptWorkspaceNames = append(keptWorkspaceNames, name)
+			if canonical, ok := knownWorkspaces[foldName(normalizeDisplayName(name))]; ok && !seen[foldName(canonical)] {
+				seen[foldName(canonical)] = true
+				keptWorkspaceNames = append(keptWorkspaceNames, canonical)
 			}
 		}
 	}

@@ -121,7 +121,8 @@ JSONL stream), `--tools <list>`,
 `--tools` and `ares rpc --model`/`--provider` apply to the session's own primary-capable run role (not only
 `rt.Primary`), so continuing a legacy `orchestrator`/`build`/`plan` session applies the overrides to that
 role and the text banner reflects the run role's provider/model.
-Projects: `ares projects add|list|show|remove`.
+Projects: `ares projects add|list|show|rename|remove` (project and workspace names are human-readable and
+matched case-insensitively).
 Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`,
 `ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
 [--project <name>]... [--workspace-name <name>]... [--task-source <s> --task-ref <r> [--task-title <t>]
@@ -296,10 +297,15 @@ images yet (text only).
   in `show`.
 - `ares projects list` / `show` mark archived projects `(archived)` (`projects.archivedTag`); `ares projects
   remove <name>` refuses a project used by any session or task with `storage.project.inUse` — archive it
-  instead (TUI `/settings` → "Projects"); archived projects cannot be newly linked with `run --project`
+  instead (TUI `/settings` → "Projects"); `ares projects rename <old> <new>` renames a project and updates
+  session/task references; project names are human-readable (letters of any alphabet, digits, spaces,
+  `_ . - ( ) + , & '`, first char letter/digit, 1..100 runes, no `..`) and matched case-insensitively
+  (`show`/`rename`/`remove` accept any case; duplicate names are rejected case-insensitively). Archived
+  projects cannot be newly linked with `run --project`
   or `sessions attach --project` (`storage.project.archived`, an existing link is kept). The project
   registry lives in `$ARES_DATA_DIR/projects.json`, named workspaces in `$ARES_DATA_DIR/workspaces.json`
-  (managed in TUI `/settings` → "Workspaces").
+  (managed in TUI `/settings` → "Workspaces"; workspace names follow the same rule, max 100 runes,
+  case-insensitive lookup/rename).
 
 ### Setup and API keys
 `ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K]

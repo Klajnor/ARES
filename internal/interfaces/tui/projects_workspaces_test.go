@@ -168,7 +168,7 @@ func TestSettingsProjectsManager(t *testing.T) {
 	// Ошибка добавления: невалидное имя → addError и возврат в менеджер.
 	pickValue(t, a, "projects")
 	pickValue(t, a, "add")
-	replaceManageInput(t, a, "Bad Name")
+	replaceManageInput(t, a, "Bad/Name")
 	replaceManageInput(t, a, p1)
 	replaceManageInput(t, a, "")
 	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "invalid project name") {
@@ -281,6 +281,86 @@ func TestSettingsWorkspacesManager(t *testing.T) {
 	if item := selectItemByValue(t, a, "workspaces"); item.Desc != "1 active, 0 archived" {
 		t.Errorf("settings workspaces desc = %q", item.Desc)
 	}
+}
+
+// TestSettingsProjectsHumanReadableNames: человекочитаемые имена проектов и workspace
+// через /settings (пробелы, регистр, спецсимволы, нормализация) и пикер /project.
+func TestSettingsProjectsHumanReadableNames(t *testing.T) {
+	a, _ := newMenuApp(t)
+	store := a.rt.Storage
+	dir := t.TempDir()
+
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "projects")
+	pickValue(t, a, "add")
+	replaceManageInput(t, a, "  Мои   проекты  ")
+	replaceManageInput(t, a, dir)
+	replaceManageInput(t, a, "desc")
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Project added: Мои проекты" {
+		t.Fatalf("project added block = %v %q", kind, text)
+	}
+	proj, err := store.GetProject("мои проекты")
+	if err != nil || proj == nil || proj.Name != "Мои проекты" || proj.Description != "desc" {
+		t.Fatalf("project after add = %+v, %v", proj, err)
+	}
+	if it := selectItemByValue(t, a, "open:Мои проекты"); it.Label != "Мои проекты" {
+		t.Errorf("project item = %+v", it)
+	}
+	// Rename с человекочитаемым именем: префилл — текущее имя, статус — нормализованное новое.
+	pickValue(t, a, "open:Мои проекты")
+	pickValue(t, a, "rename")
+	if d := openInputDialog(t, a); d.Value() != "Мои проекты" {
+		t.Errorf("rename prefilled = %q", d.Value())
+	}
+	replaceManageInput(t, a, "мои проекты 2")
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Project renamed: Мои проекты → мои проекты 2" {
+		t.Errorf("rename block = %v %q", kind, text)
+	}
+	pickValue(t, a, "back")
+	if d := openSelectDialog(t, a); d.Title() != "Settings" {
+		t.Fatalf("Back из проектов: ожидались Settings, получено %q", d.Title())
+	}
+
+	// Workspaces: пробелы/спецсимволы, нормализация имени.
+	pickValue(t, a, "workspaces")
+	pickValue(t, a, "add")
+	replaceManageInput(t, a, "  Team's   (v2) + QA, & Ops  ")
+	replaceManageInput(t, a, dir)
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Workspace added: Team's (v2) + QA, & Ops" {
+		t.Errorf("workspace added block = %v %q", kind, text)
+	}
+	if ws, err := store.GetWorkspace("team's (v2) + qa, & ops"); err != nil || ws == nil || ws.Name != "Team's (v2) + QA, & Ops" {
+		t.Fatalf("workspace after add = %+v, %v", ws, err)
+	}
+	// Закрыть менеджер и настройки.
+	a.handleKey(kKind(term.KeyEsc))
+	a.handleKey(kKind(term.KeyEsc))
+
+	// Пикер /project с человекочитаемым именем: метка [ ] → [x].
+	sess, err := store.CreateSession("human", "orchestrator_smart", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.GetSession(sess.ID)
+	if err != nil || s == nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	a.current = s
+	a.runCommand(Command{Name: "project"})
+	if d := openSelectDialog(t, a); d.Title() != "Session projects" {
+		t.Fatalf("picker title = %q", d.Title())
+	}
+	if it := selectItemByValue(t, a, "toggle:мои проекты 2"); it.Label != "[ ] мои проекты 2" {
+		t.Errorf("project toggle item = %+v", it)
+	}
+	pickValue(t, a, "toggle:мои проекты 2")
+	if got, _ := store.GetSession(sess.ID); got == nil || len(got.Projects) != 1 || got.Projects[0] != "мои проекты 2" {
+		t.Errorf("session after toggle = %+v", got)
+	}
+	if it := selectItemByValue(t, a, "toggle:мои проекты 2"); it.Label != "[x] мои проекты 2" {
+		t.Errorf("project toggle after = %+v", it)
+	}
+	a.handleKey(kKind(term.KeyEsc))
 }
 
 // TestProjectEmptyHint: без активных и привязанных проектов /project даёт

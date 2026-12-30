@@ -3,6 +3,35 @@
 Формат: новые записи сверху. Каждая запись — на русском и английском. /
 Newest entries first. Every entry is bilingual RU + EN.
 
+## 2026-12-30 — человекочитаемые имена проектов и workspace (единые правила, поиск без учёта регистра)
+## 2026-12-30 — human-readable project and workspace names (unified rules, case-insensitive lookup)
+
+### Русский
+- **Единые правила имён** (`internal/storage/names.go`: `MaxDisplayNameRunes = 100`, `displayNameRe`, `normalizeDisplayName`, `validateDisplayName`): первый символ — буква или цифра любого алфавита (кириллица/латиница, любой регистр); далее буквы, цифры, пробел и спецсимволы `_ . - ( ) + , & '`; длина 1..100 рун; запрещены `/`, `\`, `"`, `:`, `*`, `?`, `<`, `>`, `|`, управляющие символы и `..`. Нормализация (trim краёв + схлопывание внутренних пробельных серий в один пробел) теперь применяется и к проектам, и к workspace.
+- **Проекты получили человекочитаемые имена**: вместо slug `^[a-z0-9][a-z0-9_-]{0,63}$` — те же правила, что у именованных workspace. Старые slug-имена (`core-1_x`) остаются валидными (обратная совместимость `projects.json`/`workspaces.json`).
+- **Уникальность, поиск и переименование без учёта регистра** для проектов и workspace: дубликаты (в т.ч. отличающиеся регистром) отклоняются; `GetProject`/`GetWorkspace`, `Rename*`, `Remove*`, `Set*`, ссылки сессий/задач, `--project` и TUI-пикеры работают с человекочитаемым именем (включая пробелы и другой регистр: `GetProject("my project")` находит `My Project`); ссылки в сессиях/задачах хранятся в каноническом (как в реестре) виде; `Rename*` обновляет ссылки, в том числе записанные в другом регистре; смена только регистра разрешена.
+- **Лимит имени workspace поднят с 64 до 100 рун**, набор спецсимволов расширен (`( ) + , & '`); проверка `..` сохранена.
+- **CLI**: новая подкоманда `ares projects rename <old> <new>` (обновлён `projects.usage`); `add`/`show`/`remove` принимают человекочитаемые имена (в кавычках для пробелов) и работают без учёта регистра.
+- **Импорт сессий** (`ImportSessionFromJSONL`): известные проекты/workspace сопоставляются без учёта регистра и нормализации пробелов, в ссылки пишутся канонические имена (дубли убираются).
+- **TUI**: статусы добавления/переименования показывают нормализованное/каноническое имя (`created.Name`/`renamed.Name`); `[x]`/`[ ]`-метки и привязанные архивные проекты/workspace в пикерах/`/project`/`/workspace`/`/session` ищутся без учёта регистра; `containsName` — регистронезависим.
+- **i18n** (en/ru, паритет): обновлены `storage.project.badName`, `storage.workspace.badName`, `tui.manage.project.addNamePrompt`, `tui.manage.workspace.addNamePrompt`, `projects.usage`; новый ключ `projects.renamed`.
+- **Тесты**: новые `TestProjectsHumanReadableNames`, `TestProjectsRenameCaseAndReferences`, `TestProjectLinkValidationCanonicalizes` (`internal/storage/names_test.go`), `TestWorkspaceCaseInsensitiveRenameAndLinks`, `TestCLIProjectsHumanReadableNamesAndRename`, `TestSettingsProjectsHumanReadableNames`; обновлены `TestProjectsCRUDAndValidation`, `TestWorkspacesCRUDAndValidation`, `TestWorkspaceHumanReadableNames`, `TestWorkspaceRenameCaseOnly`, `TestProjectRenameUpdatesReferences`, `TestCLIProjectsAndRunWithTaskFile`, `TestSettingsProjectsManager`.
+- **Документация**: `docs/en/agent.md`, `docs/en/architecture.md`, `docs/en|ru/sessions.md`, `docs/en|ru/tui.md`, `docs/en|ru/cli-rpc.md`, `docs/en/testing.md`, `readme.md`. `AGENTS.md` не изменялся.
+
+### English
+- **Unified name rules** (`internal/storage/names.go`: `MaxDisplayNameRunes = 100`, `displayNameRe`, `normalizeDisplayName`, `validateDisplayName`): the first character is a letter or digit of any alphabet (Cyrillic/Latin, any case); the rest may contain letters, digits, space and the special characters `_ . - ( ) + , & '`; length 1..100 runes; `/`, `\`, `"`, `:`, `*`, `?`, `<`, `>`, `|`, control characters and `..` are forbidden. Normalization (trim edges + collapse inner whitespace runs to one space) now applies to both projects and workspaces.
+- **Projects gained human-readable names**: instead of the slug `^[a-z0-9][a-z0-9_-]{0,63}$` they follow the same rules as named workspaces. Old slug names (`core-1_x`) remain valid (backward compatibility of `projects.json`/`workspaces.json`).
+- **Case-insensitive uniqueness, lookup and rename** for projects and workspaces: duplicates (including different case) are rejected; `GetProject`/`GetWorkspace`, `Rename*`, `Remove*`, `Set*`, session/task links, `--project` and TUI pickers work with the human-readable name (including spaces and different case: `GetProject("my project")` finds `My Project`); links in sessions/tasks are stored in canonical (registry) form; `Rename*` updates references, including ones recorded in different case; changing only the case is allowed.
+- **Workspace name limit raised from 64 to 100 runes**, the special character set expanded (`( ) + , & '`); the `..` check is kept.
+- **CLI**: new `ares projects rename <old> <new>` subcommand (updated `projects.usage`); `add`/`show`/`remove` accept human-readable names (quoted when they contain spaces) and work case-insensitively.
+- **Session import** (`ImportSessionFromJSONL`): known projects/workspaces are matched case-insensitively with whitespace normalization, canonical names are written to links (duplicates removed).
+- **TUI**: add/rename statuses show the normalized/canonical name (`created.Name`/`renamed.Name`); `[x]`/`[ ]` markers and linked archived projects/workspaces in pickers/`/project`/`/workspace`/`/session` are matched case-insensitively; `containsName` is case-insensitive.
+- **i18n** (en/ru, parity): updated `storage.project.badName`, `storage.workspace.badName`, `tui.manage.project.addNamePrompt`, `tui.manage.workspace.addNamePrompt`, `projects.usage`; new key `projects.renamed`.
+- **Tests**: new `TestProjectsHumanReadableNames`, `TestProjectsRenameCaseAndReferences`, `TestProjectLinkValidationCanonicalizes` (`internal/storage/names_test.go`), `TestWorkspaceCaseInsensitiveRenameAndLinks`, `TestCLIProjectsHumanReadableNamesAndRename`, `TestSettingsProjectsHumanReadableNames`; updated `TestProjectsCRUDAndValidation`, `TestWorkspacesCRUDAndValidation`, `TestWorkspaceHumanReadableNames`, `TestWorkspaceRenameCaseOnly`, `TestProjectRenameUpdatesReferences`, `TestCLIProjectsAndRunWithTaskFile`, `TestSettingsProjectsManager`.
+- **Docs**: `docs/en/agent.md`, `docs/en/architecture.md`, `docs/en|ru/sessions.md`, `docs/en|ru/tui.md`, `docs/en|ru/cli-rpc.md`, `docs/en/testing.md`, `readme.md`. `AGENTS.md` unchanged.
+
+---
+
 ## 2026-12-30 — оркестраторы могут точечно править файлы (edit) и запускать тесты/скрипты; промпты: не делать основную работу самому, а делегировать воркеру
 ## 2026-12-30 — orchestrators may make targeted edits (edit) and run tests/scripts; prompts: do not do the main work yourself — delegate to the worker
 

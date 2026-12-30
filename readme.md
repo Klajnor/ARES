@@ -268,7 +268,7 @@ powershell -File scripts/release.ps1            # следующий тег ре
 | `ares run "<задача>" [флаги]` | headless-прогон: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>` (или `ares run -` — задача из stdin), `--project <имя>` (повторяемый), `--mode text\|json`, `--tools <list>`, `--session-dir <dir>`, `--models <list>` |
 | `ares rpc [--workspace <dir>] [--project <имя>]... [--session <id>] [--model <m>] [--provider openai\|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` | JSONL RPC-режим (stdin/stdout) |
 | `ares sessions list\|show\|attach\|detach\|import` | просмотр/привязка/импорт сессий (workspace, проект, задача; Pi, OpenCode) |
-| `ares projects add\|list\|show\|remove` | реестр проектов |
+| `ares projects add\|list\|show\|rename\|remove` | реестр проектов |
 | `ares favorites add\|remove\|list` | избранные каталоги |
 | `ares roles [--json]` | агенты/роли: режим, модели, инструменты, делегирование |
 | `ares setup [флаги]` / `ares setup-go` / `ares setup-src` | мастер настроек, Go SDK (`~/.ares/go`), исходники (`~/.ares/src`) |
@@ -584,7 +584,7 @@ powershell -File scripts/release.ps1            # next release tag v0.0.0.N: cre
 | `ares run "<task>" [flags]` | headless run: `--session <id>` \| `--continue` \| `--fork <id>` \| `--no-session`, `--name <title>`, `--workspace <dir>`, `--model <m>`, `--provider openai\|anthropic`, `--task-file <path>` (or `ares run -` — task from stdin), `--project <name>` (repeatable), `--mode text\|json`, `--tools <list>`, `--session-dir <dir>`, `--models <list>` |
 | `ares rpc [--workspace <dir>] [--project <name>]... [--session <id>] [--model <m>] [--provider openai\|anthropic] [--tools <list>] [--session-dir <dir>] [--models <list>]` | JSONL RPC mode (stdin/stdout) |
 | `ares sessions list\|show\|attach\|detach\|import` | view/link/import sessions (workspace, project, task; Pi, OpenCode) |
-| `ares projects add\|list\|show\|remove` | project registry |
+| `ares projects add\|list\|show\|rename\|remove` | project registry |
 | `ares favorites add\|remove\|list` | favorite directories |
 | `ares roles [--json]` | agents/roles: mode, models, tools, delegation |
 | `ares setup [flags]` / `ares setup-go` / `ares setup-src` | settings wizard, Go SDK (`~/.ares/go`), sources (`~/.ares/src`) |

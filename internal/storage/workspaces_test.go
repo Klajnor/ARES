@@ -19,7 +19,7 @@ func TestWorkspacesCRUDAndValidation(t *testing.T) {
 	if list, err := store.ListWorkspaces(); err != nil || len(list) != 0 {
 		t.Fatalf("empty list = %v, %v", list, err)
 	}
-	for _, bad := range []string{"", "   ", "../evil", "-lead", "_lead", ".dot", ".", "..", "a..b", "a/b", "a\\b", "bad\x01name", strings.Repeat("a", 65)} {
+	for _, bad := range []string{"", "   ", "../evil", "-lead", "_lead", ".dot", ".", "..", "a..b", "a/b", "a\\b", "a:b", "a*b", "a?b", "a<b", "a>b", "a|b", "a\"b", "bad\x01name", strings.Repeat("a", 101)} {
 		if _, err := store.AddWorkspace(Workspace{Name: bad, Path: dirA}); err == nil {
 			t.Errorf("name %q must be rejected", bad)
 		}
@@ -109,17 +109,27 @@ func TestWorkspaceHumanReadableNames(t *testing.T) {
 			t.Errorf("case-insensitive duplicate %q must be rejected", dup)
 		}
 	}
-	// Поиск по имени остаётся точным.
-	if got, err := store.GetWorkspace("samo-incoming trunk"); err != nil || got != nil {
-		t.Fatalf("exact lookup for differently-cased name = %+v, %v", got, err)
+	// Поиск по имени — без учёта регистра (и с нормализацией пробелов).
+	if got, err := store.GetWorkspace("samo-incoming trunk"); err != nil || got == nil || got.Name != "SAMO-incoming trunk" {
+		t.Fatalf("case-insensitive lookup = %+v, %v", got, err)
 	}
-	if got, err := store.GetWorkspace("SAMO-incoming trunk"); err != nil || got == nil {
-		t.Fatalf("exact lookup = %+v, %v", got, err)
+	if got, err := store.GetWorkspace("  SAMO-incoming   trunk "); err != nil || got == nil || got.Name != "SAMO-incoming trunk" {
+		t.Fatalf("normalized lookup = %+v, %v", got, err)
+	}
+	// Спецсимволы и длина 100 рун — валидны; 101 — нет.
+	if _, err := store.AddWorkspace(Workspace{Name: "Team's Project (v2) + QA, & Ops - _ .", Path: dir}); err != nil {
+		t.Fatalf("special chars workspace name must be accepted: %v", err)
+	}
+	if _, err := store.AddWorkspace(Workspace{Name: strings.Repeat("я", 100), Path: dir}); err != nil {
+		t.Fatalf("100-rune workspace name must be accepted: %v", err)
+	}
+	if _, err := store.AddWorkspace(Workspace{Name: strings.Repeat("я", 101), Path: dir}); err == nil {
+		t.Error("101-rune workspace name must be rejected")
 	}
 }
 
 // TestWorkspaceRenameCaseOnly: смена только регистра — не дубликат самой себя;
-// имя меняется, а поиск остаётся точным (старое написание больше не находится).
+// имя меняется, поиск без учёта регистра находит и по старому написанию.
 func TestWorkspaceRenameCaseOnly(t *testing.T) {
 	store := New(filepath.Join(t.TempDir(), "data"))
 	if _, err := store.AddWorkspace(Workspace{Name: "uno", Path: t.TempDir()}); err != nil {
@@ -129,11 +139,47 @@ func TestWorkspaceRenameCaseOnly(t *testing.T) {
 	if err != nil || renamed.Name != "UNO" {
 		t.Fatalf("RenameWorkspace(uno, UNO) = %+v, %v; want name UNO", renamed, err)
 	}
-	if got, err := store.GetWorkspace("uno"); err != nil || got != nil {
-		t.Fatalf("exact lookup for old casing = %+v, %v; want nil", got, err)
+	if got, err := store.GetWorkspace("uno"); err != nil || got == nil || got.Name != "UNO" {
+		t.Fatalf("case-insensitive lookup after rename = %+v, %v; want UNO", got, err)
 	}
 	if got, err := store.GetWorkspace("UNO"); err != nil || got == nil || got.Name != "UNO" {
 		t.Fatalf("exact lookup for UNO = %+v, %v", got, err)
+	}
+}
+
+// TestWorkspaceCaseInsensitiveRenameAndLinks: переименование по имени в другом регистре
+// обновляет реестр и ссылки сессии (включая ссылку с другим регистром).
+func TestWorkspaceCaseInsensitiveRenameAndLinks(t *testing.T) {
+	store := New(filepath.Join(t.TempDir(), "data"))
+	dir := t.TempDir()
+	if _, err := store.AddWorkspace(Workspace{Name: "My Project", Path: dir}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := store.CreateSession("s", "orchestrator", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetSessionWorkspaceNames(session.ID, []string{"my project"}); err != nil {
+		t.Fatalf("canonical link set: %v", err)
+	}
+	if got, _ := store.GetSession(session.ID); got == nil || len(got.WorkspaceNames) != 1 || got.WorkspaceNames[0] != "My Project" {
+		t.Fatalf("session must store canonical name: %+v", got)
+	}
+	renamed, err := store.RenameWorkspace("MY PROJECT", "Новое имя")
+	if err != nil || renamed.Name != "Новое имя" {
+		t.Fatalf("RenameWorkspace case-insensitive old = %+v, %v", renamed, err)
+	}
+	if got, _ := store.GetSession(session.ID); got == nil || len(got.WorkspaceNames) != 1 || got.WorkspaceNames[0] != "Новое имя" {
+		t.Fatalf("session link after rename = %+v", got)
+	}
+	if got, err := store.GetWorkspace("новое ИМЯ"); err != nil || got == nil || got.Name != "Новое имя" {
+		t.Fatalf("case-insensitive lookup = %+v, %v", got, err)
+	}
+	if _, err := store.SetWorkspaceArchived("НОВОЕ ИМЯ", true); err != nil {
+		t.Fatalf("case-insensitive archive: %v", err)
+	}
+	if got, _ := store.GetWorkspace("Новое имя"); got == nil || !got.Archived {
+		t.Fatalf("archived flag = %+v", got)
 	}
 }
 
