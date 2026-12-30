@@ -297,6 +297,15 @@ a no-op), `TestSetAgentModelCreatesFileAndRejectsInvalid`
 other fields/agents preserved; clear removes `fallback` and an entry that held only fallback; missing file is
 a no-op on clear and created on set; 9 items / duplicate / empty spec / empty agent / empty path rejected
 without changing the file; RU duplicate error);
+agent creation/deletion helpers (`internal/roles/agents_add_test.go`): `TestAddAgentAndDeleteAgent`
+(`AddAgent` writes canonical `agents.<id>` with CRLF→LF `system`, `description`/`model`/`can_delegate`
+handling, `Load` resolves mode/model/system/tools/delegate_to; validation errors: built-in/duplicate/empty/
+space/slash id, bad mode, empty system, empty tools, empty tool name, `delegate` in tools, empty path —
+the file stays unchanged; other agents/`default_agent`/fields preserved; `DeleteAgent` removes the entry,
+no-op on repeat or missing file (file not created), refuses built-in/empty id/empty path; RU localized
+errors), `TestValidateNewAgentIDAndToolPresets` (`ValidateNewAgentID` format/built-in/already-exists;
+`IsBuiltinAgent`; `ToolPresets()` ids `worker,reviewer,explore,all`, `all` = `["*"]`, worker has
+`edit`/`shell_exec`, explore = the read-only search set, returned slices are copies);
 self-configuration (`internal/app/selfconfig_test.go`): `TestSelfConfigToolRegistrationAndRoleMatrix`
 (`self_config` registered with `ExecutionMode: "sequential"`, actions get/validate/apply, available to
 built-in agents with `readTools` (not `explore`) / tool matrix), `TestSelfConfigGetNoSecrets` (agents_file path/exists/content,
@@ -1268,7 +1277,26 @@ policy still empty), `TestAgentPermissionsViewPolicyRules` (applicable rules wit
 marks, read-only reviewer restrictions and `ReadOnlyShell` start, orchestrator_smart delegate/`self_branch`
 restriction), `TestAgentPermissionsViewNoApplicableRules` (rule for a tool outside the role set → "No rules
 apply to this agent" while decisions remain), `TestAgentPermissionsRussian` (RU labels/title/content, no
-`tui.`/`%!` leaks); `TestAgentModelPickerConnectedAndVisible` in
+`tui.`/`%!` leaks); `internal/interfaces/tui/agent_add_test.go`: `TestAddAgentWizardPrimaryFullFlow`
+(settings list "+ Add agent…" last before Back; id validation errors `invalid agent name`/`built-in` with
+the typed value kept in the field; description → mode → model picker (inherit first, connected deepseek
+models present, unconnected openai absent) → system prompt editor (`externalEditor` initial empty, CRLF→LF)
+→ tools preset `preset:worker` → delegation `no` → confirm summary lines → save; status "Agent my-agent
+created", list reopened with `agent:my-agent`, `agents.json` entry fields/tools without `can_delegate`,
+runtime role primary, `/agent` dialog contains the new agent), `TestAddAgentWizardSubagentManualTools`
+(no connected providers → model items `[inherit back]`, empty description accepted, subagent skips
+delegation; manual tools toggle `[ ]`/`[x]`, "Done" with nothing selected → "select at least one tool",
+sorted tools `["glob","grep"]`, no `model`/`can_delegate`, subagent not in `/agent`),
+`TestAddAgentSystemPromptRequiredDelegateAndAllTools` (whitespace editor result → "system prompt is
+required", `errNoExternalEditor` → notConfigured, editor error secrets masked; mode all asks
+`can_delegate`; `preset:all` → `["*"]`; runtime `CanDelegate`/`ToolsWildcard`/default `DelegateTo` with
+`worker`; agent in `PrimaryAgents`), `TestDeleteCustomAgentAndBuiltinNotOffered` (custom agent actions
+include `delete`; confirm cancel `n` returns to actions and keeps the agent; `y` deletes `helper`
+(status, list without `agent:helper`, file without `helper`, role gone); builtin `worker` has no `delete`),
+`TestAddAgentSaveRollbackOnReloadFailure` (broken `roles.json` → error, `agents.json` restored, role not
+added), `TestAddAgentLostRoleRollback` (creating `agents.json` drops the legacy custom primary `mycode` →
+rollback, error mentions `mycode`/"no longer available", `agents.json` not left behind, role restored);
+`TestAgentModelPickerConnectedAndVisible` in
 `providers_menu_test.go` (no connected providers → only inherit; connected deepseek+groq → only their
 models, no unconnected openai, no `toggle_hidden`/`(hidden)`; current effective agent model marked
 `current`; UI-hidden and `models.json` `hidden: true` models skipped, `show_all` restores; provider actions

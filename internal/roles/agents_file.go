@@ -348,3 +348,177 @@ func SetAgentSystemPrompt(path, agentID, prompt string) error {
 	agents[agentID] = entry
 	return writeAgentsFileMap(path, root, agents)
 }
+
+// IsBuiltinAgent сообщает, что имя — встроенный агент (orchestrator_smart, orchestrator,
+// build, plan, worker, reviewer, worker-very-smart, explore).
+func IsBuiltinAgent(name string) bool {
+	_, ok := builtinDefs()[strings.TrimSpace(name)]
+	return ok
+}
+
+// ToolPreset — готовый набор тулов для нового агента (ID + имена тулов).
+type ToolPreset struct {
+	ID    string
+	Tools []string
+}
+
+// ToolPresets возвращает готовые наборы тулов для мастера создания агента: "worker"
+// (как worker), "reviewer" (как reviewer), "explore" (как explore), "all" (все тулы:
+// ["*"]). Возвращаются копии списков (изменение результата не влияет на следующие вызовы).
+func ToolPresets() []ToolPreset {
+	return []ToolPreset{
+		{ID: "worker", Tools: append([]string(nil), workerTools...)},
+		{ID: "reviewer", Tools: append([]string(nil), reviewerTools...)},
+		{ID: "explore", Tools: append([]string(nil), exploreTools...)},
+		{ID: "all", Tools: []string{WildcardTools}},
+	}
+}
+
+// ValidateNewAgentID проверяет id нового агента: непустой и без пробелов и «/\» (правила
+// agents.json), не встроенный агент, ещё не занятый записью в agents.json. Ошибки
+// локализованы (i18n.Lang()); пустой path — ошибка.
+func ValidateNewAgentID(path, id string) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("roles: empty agents.json path")
+	}
+	id = strings.TrimSpace(id)
+	lang := i18n.Lang()
+	if id == "" || strings.ContainsAny(id, " \t\r\n/\\") {
+		return errors.New(i18n.T(lang, "roles.error.agentName", id))
+	}
+	if IsBuiltinAgent(id) {
+		return errors.New(i18n.T(lang, "roles.error.agentIDBuiltin", id))
+	}
+	_, agents, err := readAgentsFileMap(path)
+	if err != nil {
+		return err
+	}
+	if _, exists := agents[id]; exists {
+		return errors.New(i18n.T(lang, "roles.error.agentIDExists", id))
+	}
+	return nil
+}
+
+// AddAgentInput — параметры нового агента для AddAgent.
+type AddAgentInput struct {
+	ID          string
+	Description string
+	Mode        string   // primary | subagent | all; пусто → primary
+	Model       string   // "" — наследовать глобальную модель; иначе "preset/model" или "preset/model#effort"
+	System      string   // обязателен (непустой)
+	Tools       []string // обязателен: список имён тулов или ["*"]
+	CanDelegate bool
+	Hidden      bool
+}
+
+// AddAgent добавляет нового агента agents.<id> в agents.json (каноническая 2-space
+// запись, атомарно, сохраняет прочие поля/агентов/default_agent; создаёт файл при
+// отсутствии). Валидация до записи: id (ValidateNewAgentID), mode (ValidMode), непустой
+// system (CRLF→LF), непустой tools (без пустых имён и без delegate), model
+// (parseModelString при непустой). Полная проверка результата (strict-схема, слияние с
+// builtin/legacy roles.json) — roles.Load/ValidateAgentsContent.
+func AddAgent(path string, in AddAgentInput) error {
+	if err := ValidateNewAgentID(path, in.ID); err != nil {
+		return err
+	}
+	id := strings.TrimSpace(in.ID)
+	lang := i18n.Lang()
+	mode := strings.ToLower(strings.TrimSpace(in.Mode))
+	if mode == "" {
+		mode = ModePrimary
+	}
+	if !ValidMode(mode) {
+		return errors.New(i18n.T(lang, "roles.error.agentMode", id, mode))
+	}
+	system := strings.ReplaceAll(in.System, "\r\n", "\n")
+	if strings.TrimSpace(system) == "" {
+		return errors.New(i18n.T(lang, "roles.error.agentSystem", id))
+	}
+	if len(in.Tools) == 0 {
+		return errors.New(i18n.T(lang, "roles.error.agentTools", id))
+	}
+	toolList := make([]string, 0, len(in.Tools))
+	for _, name := range in.Tools {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return errors.New(i18n.T(lang, "roles.error.emptyTool", id))
+		}
+		if name == DelegateToolName {
+			return errors.New(i18n.T(lang, "roles.error.delegateInTools", id, DelegateToolName))
+		}
+		toolList = append(toolList, name)
+	}
+	model := strings.TrimSpace(in.Model)
+	if model != "" {
+		if _, err := parseModelString(model, id, lang); err != nil {
+			return err
+		}
+	}
+	root, agents, err := readAgentsFileMap(path)
+	if err != nil {
+		return err
+	}
+	rawString := func(v string) json.RawMessage {
+		raw, _ := json.Marshal(v)
+		return raw
+	}
+	entry := map[string]json.RawMessage{
+		"mode":   rawString(mode),
+		"system": rawString(system),
+		"tools":  mustJSON(toolList),
+	}
+	if desc := strings.TrimSpace(in.Description); desc != "" {
+		entry["description"] = rawString(desc)
+	}
+	if model != "" {
+		entry["model"] = rawString(model)
+	}
+	if in.CanDelegate {
+		entry["can_delegate"] = json.RawMessage("true")
+	}
+	if in.Hidden {
+		entry["hidden"] = json.RawMessage("true")
+	}
+	agents[id] = entry
+	return writeAgentsFileMap(path, root, agents)
+}
+
+// mustJSON кодирует значение в JSON-строку RawMessage (для списка тулов).
+func mustJSON(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage("null")
+	}
+	return raw
+}
+
+// DeleteAgent удаляет запись агента agents.<id> из agents.json (прочие поля/агенты
+// сохраняются). Встроенного агента удалить нельзя (roles.error.agentBuiltinDelete);
+// если файла или записи нет — no-op.
+func DeleteAgent(path, agentID string) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("roles: empty agents.json path")
+	}
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return errors.New("roles: empty agent id")
+	}
+	if IsBuiltinAgent(agentID) {
+		return errors.New(i18n.T(i18n.Lang(), "roles.error.agentBuiltinDelete", agentID))
+	}
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	root, agents, err := readAgentsFileMap(path)
+	if err != nil {
+		return err
+	}
+	if _, ok := agents[agentID]; !ok {
+		return nil
+	}
+	delete(agents, agentID)
+	return writeAgentsFileMap(path, root, agents)
+}

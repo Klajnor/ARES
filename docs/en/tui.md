@@ -472,8 +472,9 @@ and tests keep the line-based mode.
   Rename…, Delete, Cancel; the New row → new-session confirmation), `/knowledge` (list and search → note),
   `/project` (toggle picker `[x]`/`[ ]` → reopens after each toggle), `/workspace` (named workspaces toggle
   picker + "Add directory…", "Detach all", "Details", "Close"), `/agent` (agent dialog → session agent
-  switch, or "Agent settings…" → agent list → actions "Model and effort…" / "System prompt…" /
-  "Permissions…" / "Reset to default model" / "Back" → model picker → effort picker (or the System prompt
+  switch, or "Agent settings…" → agent list ("+ Add agent…" creation wizard) → actions "Model and effort…" /
+  "System prompt…" / "Permissions…" / "Reset to default model" / "Delete agent" (non-built-in only) /
+  "Back" → model picker → effort picker (or the System prompt
   menu / the read-only Permissions dialog); see "/agent"
   below), `/sessions new` with an active session,
   `/session fork` (pick a user message to copy the branch up to), `/tree` (session tree: pick an entry →
@@ -672,8 +673,9 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     `opencode.json` import), "List" (connected providers only → actions), "Models" (model visibility of
     connected providers only); description `connected N of M` (visible providers with a key in the DB/env);
   - "Agents" — per-agent model/effort and system prompt editor (`agents.json`), the same screens as
-    `/agent` → "Agent settings…": list of all configured agents → agent actions "Model and effort…" /
-    "System prompt…" / "Permissions…" / "Reset to default model" → model picker → effort picker (System
+    `/agent` → "Agent settings…": list of all configured agents + "+ Add agent…" (creation wizard) → agent
+    actions "Model and effort…" / "System prompt…" / "Permissions…" / "Reset to default model" / "Delete
+    agent" (non-built-in only) → model picker → effort picker (System
     prompt: view/edit/reset; Permissions: read-only view); Esc/Back at any step returns to the previous screen and
     finally to `/settings` (never to the `/agent` dialog); description `%d agents · default %s` (from
     `rt.Roles.Order` and `rt.Primary`; empty when roles are not loaded);
@@ -950,8 +952,10 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     preset id, e.g. `deepseek/deepseek-flash`, not the connection API type), then "Agent settings…" and "Close". Selecting an agent
     switches the session agent (status/transcript `Session agent: <name>`); Esc closes the dialog.
   - "Agent settings…" lists all configured agents in `rt.Roles.Order` (including hidden and subagent
-    agents; disabled agents are absent; description = mode · model · effort · agent description) → agent
-    actions "Model and effort…", "System prompt…", "Permissions…", "Reset to default model", "Back". The
+    agents; disabled agents are absent; description = mode · model · effort · agent description), then
+    "+ Add agent…" (last item before "Back") → agent
+    actions "Model and effort…", "System prompt…", "Permissions…", "Reset to default model", "Back", plus
+    "Delete agent" for non-built-in agents only (see below). The
     "Permissions…" item (description "N tools") opens the read-only permissions view described below. The model picker has
     "Default (inherit)" first, then only models of connected visible providers and only visible models —
     the same rules as "Default model"/`/model`: `connectedVisibleProviders()`, the `ARES_SCOPED_MODELS`
@@ -992,6 +996,34 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     session-level model overrides are not reset (the prompt does not change the session model). Editor
     errors show `tui.editor.notConfigured` / `tui.editor.failed` (URL secrets masked) and reopen the menu;
     `agents.json` is not created on an editor error.
+  - "+ Add agent…" (last item of the "Agent settings…" list, before "Back") opens a step-by-step creation
+    wizard that writes `agents.<id>` into `agents.json`: 1) id — must be non-empty, without spaces or
+    `/`/`\`, not a built-in agent and not already present in `agents.json` (localized errors; the typed
+    value stays in the field on error); 2) description (optional); 3) mode — `primary`, `subagent` or
+    `all`; 4) model — the same picker as "Default model": "Default (inherit)" first, then only models of
+    connected visible providers and only visible models (with the empty agent name the effective model is
+    the global one); 5) system prompt — required, edited in the external `$VISUAL`/`$EDITOR` editor
+    (`externalEditorFor`, CRLF→LF); empty/whitespace text is an error, editor errors show
+    `tui.editor.notConfigured` / `tui.editor.failed` (URL secrets masked) and reopen the step; 6) tools —
+    presets "Like worker", "Like reviewer", "Like explore", "All tools (*)" (`"tools": ["*"]`) or
+    "Choose tools manually…" — a toggle list `[ ]`/`[x]` of the available tools (built-in and
+    integration/MCP from the registry) with "Done"; at least one tool is required; 7) `can_delegate` —
+    asked only for `primary`/`all` ("Cannot delegate"/"Can delegate"); for `subagent` it is always `false`
+    (the step is skipped); `hidden`/`disabled` are not asked; 8) confirmation with a summary (id, mode,
+    model, tools, system prompt length, can_delegate) and "Save agent". Esc/"Back" returns to the previous
+    step; Esc on the id step returns to the agent list. Saving calls `roles.AddAgent` (canonical 2-space
+    atomic write, creates the file if absent, preserves other fields/agents/`default_agent`) →
+    `roles.ValidateAgentsContent` on the candidate → `PersistSettings(nil, nil)`; on a write, validation or
+    reload error the previous file content is restored (a newly created file is removed) and the error is
+    shown; if the active session's agent is no longer primary-capable, the previous file is restored and
+    `tui.agent.reloadLostRole` is shown. The new agent appears immediately in the agent list, in `/agent`
+    (when `primary`/`all` and not `hidden`), in pickers and in `ares roles`; status `tui.agent.add.created`.
+  - "Delete agent" (agent actions, only for non-built-in agents — built-ins do not show the item) asks for
+    confirmation ("Delete agent %q from agents.json?"); on "yes" `roles.DeleteAgent` removes
+    `agents.<id>` from `agents.json` and `PersistSettings(nil, nil)` reloads roles with the same file
+    rollback and lost-primary-role guard; success shows `tui.agent.deleted` and returns to the agent
+    list; cancelling returns to the agent actions. `roles.DeleteAgent` itself refuses built-in agents
+    (`roles.error.agentBuiltinDelete`) and is a no-op when the file or entry is absent.
   - "Permissions…" (agent actions) opens a read-only scrollable info dialog "Permissions: <agent>"
     (Enter/Esc closes it and returns to the agent actions; nothing is written and `ares.db` is not created):
     the summary shows the agent, mode, read-only flag, `can_delegate`, `delegate_to` and the max delegation

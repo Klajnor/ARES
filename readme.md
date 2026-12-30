@@ -95,7 +95,9 @@
   маркер текущей модели по умолчанию и действие «сделать моделью по умолчанию»; подключение провайдера
   НЕ меняет уже настроенную дефолтную модель — сохраняется только ключ, шаг выбора модели пропускается),
   «Агенты» (модель/усилие агента — пикер только подключённых провайдеров и видимых моделей — и системный
-  промпт агента: просмотр/редактирование/сброс; с возвратом в `/settings`), «Модель по умолчанию» (глобальные
+  промпт агента: просмотр/редактирование/сброс; добавление и удаление агентов: мастер «+ Добавить агента…»
+  (id, описание, режим, модель, системный промпт, инструменты-пресеты или ручной выбор, can_delegate) и
+  «Удалить агента» для не-встроенных агентов; с возвратом в `/settings`), «Модель по умолчанию» (глобальные
   `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`), «Fallback» (цепочка резервных моделей выбранного агента:
   добавить/удалить/переместить, до 8; в «Модели» — маркер `fallback (<агент>)` и действия
   «Добавить в fallback»/«Убрать из fallback»), `ares setup`, веб-API; `ares doctor`
@@ -144,7 +146,8 @@
   `export`, `copy`), `/detail` (полная статистика сессии: токены и кэш, время LLM и инструментов, цена,
   если провайдер вернул; info-диалог, также `Alt+D`; работает и во время хода), `/tree`, `/project` (переключатель нескольких проектов сессии), `/workspace`
   (именованные воркспейсы, каталоги, `favorite`), `/knowledge`, `/model`, `/thinking`,
-  `/agent` (выбор агента сессии, правка модели/размышлений и системного промпта агентов в `agents.json` и
+  `/agent` (выбор агента сессии, правка модели/размышлений и системного промпта агентов в `agents.json`, добавление
+  и удаление агентов/субагентов (мастер «+ Добавить агента…» / «Удалить агента» для не-встроенных) и
   просмотр прав агента: тулы роли, ограничения, применимые правила политики и итоговые решения;
   в полноэкранном режиме также `Shift+Tab`), `/evolution` (сессия эволюции АРЭС: в release — новая, в пробной сборке —
   записанная сессия эволюции), `/settings` («Провайдеры» — подменю «Подключиться» (проверка ключа до
@@ -152,7 +155,8 @@
   модель в сессии), «Модели» (скрытие/показ моделей, маркер и выбор модели по умолчанию, маркер
   `fallback (<агент>)` и действия «Добавить в fallback»/«Убрать из fallback»), «Агенты» —
   модель/усилие (только подключённые провайдеры и видимые модели), системный промпт агента
-  (просмотр/редактирование/сброс) и просмотр прав агента с возвратом в `/settings`, «Модель по умолчанию» — пикер глобальной модели
+  (просмотр/редактирование/сброс), добавление агента мастером «+ Добавить агента…» и удаление
+  не-встроенного агента («Удалить агента»), и просмотр прав агента с возвратом в `/settings`, «Модель по умолчанию» — пикер глобальной модели
   (только подключённые провайдеры и видимые модели), «Fallback» — цепочка резервных моделей агента
   (primary первым; добавление из подключённых/видимых моделей, вверх/вниз, удаление, до 8),
   «Разрешения» — политика allow/ask/deny с безопасным пресетом, менеджеры реестров
@@ -459,12 +463,14 @@ English).
   `Alt+D`; works while a turn runs), `/tree`, `/project`
   (multi-project toggle for the session), `/workspace` (named workspaces, directories, `favorite`),
   `/knowledge`, `/model`, `/thinking`, `/agent` (session agent picker, per-agent model/effort and system
-  prompt editing in `agents.json`, and the read-only agent permissions view: role tools, restrictions,
+  prompt editing in `agents.json`, adding and deleting agents/subagents ("+ Add agent…" wizard / "Delete
+  agent" for non-built-in agents), and the read-only agent permissions view: role tools, restrictions,
   applicable policy rules and effective decisions; also `Shift+Tab` in fullscreen), `/evolution` (ARES evolution session: new in release,
   recorded evolution session in a trial build), `/settings` ("Providers" - submenu Connect (key probed before
   saving, OpenCode import), List (statuses/keys/disconnect/connection probe/model in session), Models (model
   visibility, marker and "make default" action for the current default model), "Agents" - per-agent
-  model/effort (connected providers and visible models only), system prompt (view/edit/reset) and the
+  model/effort (connected providers and visible models only), system prompt (view/edit/reset), agent
+  creation wizard "+ Add agent…" and deletion of non-built-in agents ("Delete agent"), and the
   read-only agent permissions view with Back
   to `/settings`, "Default model" - global default model picker (connected providers
   and visible models only), "Fallback" - per-agent backup model chain (primary first; add from connected/visible

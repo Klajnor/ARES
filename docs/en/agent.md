@@ -281,7 +281,12 @@ Default tool matrix:
   and writes atomically) and `ResetAgentModel(path, agentID)` (removes `model`/`thinking`, no-op when absent).
   After the write `PersistSettings(nil, nil)` reloads roles/config; on a reload error the previous file is
   restored (newly created file removed) and runtime roles stay unchanged. Warning: creating `agents.json`
-  switches from legacy `roles.json`-only semantics to `agents.json` precedence rules.
+  switches from legacy `roles.json`-only semantics to `agents.json` precedence rules. In the fullscreen TUI
+  custom agents are created via `/agent` → "Agent settings…" → "+ Add agent…" (a step-by-step wizard: id,
+  description, mode, model, system prompt, tools preset or manual toggle list, `can_delegate` for
+  primary/all; saved by `roles.AddAgent` → `roles.ValidateAgentsContent` → `PersistSettings(nil, nil)` with
+  file rollback and the lost-primary-role guard) and deleted there via "Delete agent" (non-built-in agents
+  only; `roles.DeleteAgent`, built-ins are refused with `roles.error.agentBuiltinDelete`).
 - Model resolution: `presetID` is looked up via `providers.Load(settingsDir)` (built-in presets +
   `models.json`, case-insensitive) and supplies the preset API, base URL, model and `RoleConfig.ProviderID`
   (canonical preset id — the `provider_keys` bucket for role keys); `#effort` sets the reasoning effort;
@@ -444,6 +449,9 @@ Default tool matrix:
   Without `agents.json` the legacy `roles.json` semantics are preserved (`primary`, `roles`,
   `max_delegation_depth`, `replace_defaults`, new roles require `system_prompt` + `tools`).
 - Validation: a new custom agent requires non-empty `system` + `tools`; ids contain no whitespace or `/`;
+  in the TUI, new custom agents are created via `/agent` → "Agent settings…" → "+ Add agent…" (id,
+  description, mode, model, system prompt, tools, `can_delegate`; `roles.AddAgent`) and deleted there via
+  "Delete agent" (not built-in; `roles.DeleteAgent`);
   `default_agent` must exist, not be disabled/hidden and have mode `primary`|`all`; `delegate_to` targets must
   exist, not be disabled and have mode `subagent`|`all` (a `primary`-only agent cannot be delegated to, a
   `subagent`-only agent cannot be primary); `hidden` hides an agent from pickers/subagent lists and default
@@ -487,6 +495,8 @@ Default tool matrix:
   and RU translation; integration prompts are appended in both cases. In the fullscreen TUI the per-agent
   custom prompt (`agents.<id>.system`) can be viewed (effective prompt), edited in the external editor and
   reset from `/agent` → "Agent settings…" → agent → "System prompt…" via `roles.SetAgentSystemPrompt`.
+  New custom agents (with a required system prompt) are created/deleted from the same TUI settings screens
+  ("+ Add agent…" → `roles.AddAgent`, "Delete agent" → `roles.DeleteAgent`, non-built-in only).
 - `ares roles [--json]` — source, primary (default `orchestrator_smart`), agents/roles, `mode` (and
   `hidden` in JSON), model/provider/base URL/reasoning effort (no keys), tools,
   can_delegate/delegate_to, max_steps; validation errors → clear message and non-zero exit.
@@ -716,8 +726,9 @@ Default tool matrix:
 Settings are stored in the SQLite DB `<settings dir>/ares.db` (`~/.ares/ares.db`; `ARES_HOME` overrides the
 settings dir; `config.SettingsDBPath`), table `settings(key, value)`; `ares setup`/the wizard writes there;
 the fullscreen TUI menu (`/settings` — "Providers" (Connect with a probe before saving, List of connected
-providers with actions, Models visibility), "Agents" (per-agent model/effort via `agents.json`, Back returns
-to `/settings`), limits, language, permissions — plus `/model`, `/thinking`) writes the same keys via
+providers with actions, Models visibility), "Agents" (per-agent model/effort via `agents.json`, "+ Add
+agent…" creation wizard and "Delete agent" for non-built-in agents — `roles.AddAgent`/`roles.DeleteAgent` —
+Back returns to `/settings`), limits, language, permissions — plus `/model`, `/thinking`) writes the same keys via
 `app.Runtime.PersistSettings` (validated before any change; env rolled back on DB error) and applies them
 live for roles without overrides (language after restart; the menu warns when the primary role keeps its own
 `roles.json`/per-role env value); `ares.db` is the settings file
