@@ -1013,17 +1013,24 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     model, tools, system prompt length, can_delegate) and "Save agent". Esc/"Back" returns to the previous
     step; Esc on the id step returns to the agent list. Saving calls `roles.AddAgent` (canonical 2-space
     atomic write, creates the file if absent, preserves other fields/agents/`default_agent`) →
-    `roles.ValidateAgentsContent` on the candidate → `PersistSettings(nil, nil)`; on a write, validation or
-    reload error the previous file content is restored (a newly created file is removed) and the error is
-    shown; if the active session's agent is no longer primary-capable, the previous file is restored and
-    `tui.agent.reloadLostRole` is shown. The new agent appears immediately in the agent list, in `/agent`
+    `roles.ValidateAgentsContent` on the candidate → `PersistSettings(nil, nil)`; on a validation or
+    reload error the previous file content is restored (a newly created file is removed; an `AddAgent`
+    error leaves the file unchanged because the write is atomic) and the error is shown; if the active
+    session's agent is no longer primary-capable, the previous file is restored and
+    `tui.agent.reloadLostRole` is shown. On any saving error the wizard is not closed: the entered data is
+    kept and the confirmation step is reopened. The new agent appears immediately in the agent list, in `/agent`
     (when `primary`/`all` and not `hidden`), in pickers and in `ares roles`; status `tui.agent.add.created`.
   - "Delete agent" (agent actions, only for non-built-in agents — built-ins do not show the item) asks for
     confirmation ("Delete agent %q from agents.json?"); on "yes" `roles.DeleteAgent` removes
     `agents.<id>` from `agents.json` and `PersistSettings(nil, nil)` reloads roles with the same file
-    rollback and lost-primary-role guard; success shows `tui.agent.deleted` and returns to the agent
-    list; cancelling returns to the agent actions. `roles.DeleteAgent` itself refuses built-in agents
-    (`roles.error.agentBuiltinDelete`) and is a no-op when the file or entry is absent.
+    rollback and lost-primary-role guard; success (the entry was really removed — `DeleteAgent` returns
+    `true`) shows `tui.agent.deleted` and returns to the agent
+    list; cancelling returns to the agent actions. Only the `agents.<id>` entry in `agents.json` is
+    deleted: for an agent defined only in legacy `roles.json` (no entry in `agents.json`) no success is
+    shown — `tui.agent.deleteNotInFile` tells to remove it from `roles.json`, the agent actions are
+    reopened and neither the file nor the reload is touched. `roles.DeleteAgent` itself refuses built-in agents
+    (`roles.error.agentBuiltinDelete`) and reports `false, nil` (no-op, the file is not created) when the
+    file or entry is absent.
   - "Permissions…" (agent actions) opens a read-only scrollable info dialog "Permissions: <agent>"
     (Enter/Esc closes it and returns to the agent actions; nothing is written and `ares.db` is not created):
     the summary shows the agent, mode, read-only flag, `can_delegate`, `delegate_to` and the max delegation

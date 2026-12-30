@@ -364,22 +364,27 @@ func (a *fsApp) openAddAgentConfirm(flow newAgentFlow, back func()) {
 
 // saveNewAgent — запись нового агента (roles.AddAgent) → ValidateAgentsContent →
 // PersistSettings(nil, nil) с откатом файла и проверкой потери primary-роли.
+// Ошибка не закрывает мастер: введённые данные сохраняются, шаг подтверждения
+// переоткрывается (a.openAddAgentConfirm) с тем же flow; успех → back.
 func (a *fsApp) saveNewAgent(flow newAgentFlow, back func()) {
 	toBack := func() {
 		if back != nil {
 			back()
 		}
 	}
+	reopen := func() {
+		a.openAddAgentConfirm(flow, back)
+	}
 	path, err := a.agentsFilePath()
 	if err != nil {
 		a.addError(err)
-		toBack()
+		reopen()
 		return
 	}
 	backup, berr := backupAgentsFile(path)
 	if berr != nil {
 		a.addError(berr)
-		toBack()
+		reopen()
 		return
 	}
 	if err := roles.AddAgent(path, roles.AddAgentInput{
@@ -387,7 +392,7 @@ func (a *fsApp) saveNewAgent(flow newAgentFlow, back func()) {
 		System: flow.System, Tools: flow.Tools, CanDelegate: flow.CanDelegate,
 	}); err != nil {
 		a.addError(err)
-		toBack()
+		reopen()
 		return
 	}
 	if data, rerr := os.ReadFile(path); rerr == nil {
@@ -395,14 +400,14 @@ func (a *fsApp) saveNewAgent(flow newAgentFlow, back func()) {
 		if _, verr := roles.ValidateAgentsContent(&cfg, a.rt.SettingsDir, a.agentsEnv(), roles.ToolNames(a.rt.Tools), data); verr != nil {
 			backup.restore()
 			a.addError(verr)
-			toBack()
+			reopen()
 			return
 		}
 	}
 	if err := a.rt.PersistSettings(nil, nil); err != nil {
 		backup.restore()
 		a.addError(err)
-		toBack()
+		reopen()
 		return
 	}
 	if a.current != nil {
@@ -413,7 +418,7 @@ func (a *fsApp) saveNewAgent(flow newAgentFlow, back func()) {
 				a.addError(rerr)
 			}
 			a.addError(errors.New(a.tr("tui.agent.reloadLostRole", role)))
-			toBack()
+			reopen()
 			return
 		}
 	}
@@ -443,7 +448,9 @@ func (a *fsApp) confirmDeleteAgent(agentName string, onCancel func(), onDeleted 
 }
 
 // deleteAgentConfirmed — roles.DeleteAgent → PersistSettings(nil, nil) с откатом файла и
-// проверкой потери primary-роли (как saveAgentModelBack); успех → onDeleted (список агентов).
+// проверкой потери primary-роли (как saveAgentModelBack); успех (запись реально удалена
+// из agents.json) → onDeleted (список агентов). Если записи в agents.json нет (роль
+// задана только в legacy roles.json) или произошла ошибка — onError (действия агента).
 func (a *fsApp) deleteAgentConfirmed(agentName string, onDeleted func(), onError func()) {
 	fail := func() {
 		if onError != nil {
@@ -462,8 +469,14 @@ func (a *fsApp) deleteAgentConfirmed(agentName string, onDeleted func(), onError
 		fail()
 		return
 	}
-	if err := roles.DeleteAgent(path, agentName); err != nil {
-		a.addError(err)
+	deleted, derr := roles.DeleteAgent(path, agentName)
+	if derr != nil {
+		a.addError(derr)
+		fail()
+		return
+	}
+	if !deleted {
+		a.addError(errors.New(a.tr("tui.agent.deleteNotInFile", agentName)))
 		fail()
 		return
 	}

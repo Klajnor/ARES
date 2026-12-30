@@ -301,8 +301,9 @@ agent creation/deletion helpers (`internal/roles/agents_add_test.go`): `TestAddA
 (`AddAgent` writes canonical `agents.<id>` with CRLF→LF `system`, `description`/`model`/`can_delegate`
 handling, `Load` resolves mode/model/system/tools/delegate_to; validation errors: built-in/duplicate/empty/
 space/slash id, bad mode, empty system, empty tools, empty tool name, `delegate` in tools, empty path —
-the file stays unchanged; other agents/`default_agent`/fields preserved; `DeleteAgent` removes the entry,
-no-op on repeat or missing file (file not created), refuses built-in/empty id/empty path; RU localized
+the file stays unchanged; other agents/`default_agent`/fields preserved; `DeleteAgent` returns `true, nil`
+and removes the entry, `false, nil` on repeat or missing file (file not created), refuses built-in/empty
+id/empty path with `false, err`; RU localized
 errors), `TestValidateNewAgentIDAndToolPresets` (`ValidateNewAgentID` format/built-in/already-exists;
 `IsBuiltinAgent`; `ToolPresets()` ids `worker,reviewer,explore,all`, `all` = `["*"]`, worker has
 `edit`/`shell_exec`, explore = the read-only search set, returned slices are copies);
@@ -1293,9 +1294,18 @@ required", `errNoExternalEditor` → notConfigured, editor error secrets masked;
 `worker`; agent in `PrimaryAgents`), `TestDeleteCustomAgentAndBuiltinNotOffered` (custom agent actions
 include `delete`; confirm cancel `n` returns to actions and keeps the agent; `y` deletes `helper`
 (status, list without `agent:helper`, file without `helper`, role gone); builtin `worker` has no `delete`),
-`TestAddAgentSaveRollbackOnReloadFailure` (broken `roles.json` → error, `agents.json` restored, role not
-added), `TestAddAgentLostRoleRollback` (creating `agents.json` drops the legacy custom primary `mycode` →
-rollback, error mentions `mycode`/"no longer available", `agents.json` not left behind, role restored);
+`TestDeleteLegacyAgentReportsError` (legacy `roles.json`-only `mycode`, no `agents.json` → delete gives
+the error "not defined in agents.json"/"roles.json", no "Agent mycode deleted" status, `agents.json` not
+created, role kept, agent actions reopened), `TestAddAgentSaveRollbackOnReloadFailure` (broken `roles.json`
+→ error, `agents.json` restored, role not added, wizard reopened at the confirm step "New agent: new-a"),
+`TestAddAgentLostRoleRollback` (creating `agents.json` drops the legacy custom primary `mycode` →
+rollback, error mentions `mycode`/"no longer available", `agents.json` not left behind, role restored,
+wizard reopened at the confirm step), `TestDeleteAgentRollbackOnReloadFailure` (broken `roles.json` →
+delete error, `agents.json` restored with `helper`, runtime role kept, agent actions reopened),
+`TestDeleteAgentLostRoleRollback` (`agents.json` defines primary `mycode` (legacy `roles.json` override),
+session role `mycode` → deleting it drops the role → lost-role guard restores `agents.json`, reloads,
+error mentions `mycode`/"no longer available", no "Agent mycode deleted" status, `mycode` is primary again,
+agent actions reopened);
 `TestAgentModelPickerConnectedAndVisible` in
 `providers_menu_test.go` (no connected providers → only inherit; connected deepseek+groq → only their
 models, no unconnected openai, no `toggle_hidden`/`(hidden)`; current effective agent model marked

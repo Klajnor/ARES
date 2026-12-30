@@ -1292,11 +1292,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (subagent → `CanDelegate=false` and straight to confirm), `openAddAgentStepDelegate` (no/yes, current
     marked), `openAddAgentConfirm` (summary `bodyLines` from `tui.agent.add.summary*`, `save`/`back`),
     `saveNewAgent` (`roles.AddAgent` → `roles.ValidateAgentsContent(&cfg, SettingsDir, agentsEnv(),
-    ToolNames(rt.Tools), data)` → `PersistSettings(nil, nil)`, `backup.restore()` on any error,
-    lost-primary-role guard `tui.agent.reloadLostRole`, status `tui.agent.add.created`),
+    ToolNames(rt.Tools), data)` → `PersistSettings(nil, nil)`, `backup.restore()` on a validation or
+    `PersistSettings` error or lost role; an `AddAgent` error leaves the file unchanged because the write is
+    atomic via `fsutil.WriteFileAtomic`; lost-primary-role guard `tui.agent.reloadLostRole`; on any error
+    the wizard is not closed — the error is shown and the confirmation step is reopened with the same
+    `flow` via `openAddAgentConfirm(flow, back)` (entered data, including the system prompt, is kept);
+    success → `back` and status `tui.agent.add.created`),
     `confirmDeleteAgent` (builtin → `tui.agent.deleteBuiltin`; confirm dialog) and `deleteAgentConfirmed`
-    (`roles.DeleteAgent` → `PersistSettings(nil, nil)` with `backup.restore()` and the lost-role guard,
-    status `tui.agent.deleted`); `agentsEnv()` helper (process env wins over `rt.Env`, used by
+    (`roles.DeleteAgent(path, agentID) (bool, error)` → if `deleted == false` no success is shown:
+    `tui.agent.deleteNotInFile` (legacy `roles.json`-only agent) is shown and the agent actions are
+    reopened without reload; if `deleted == true` → `PersistSettings(nil, nil)` with `backup.restore()` and
+    the lost-role guard, status `tui.agent.deleted`); `agentsEnv()` helper (process env wins over `rt.Env`, used by
     `agentsFilePath` and `ValidateAgentsContent`); `openAgentModelPicker` → `openAgentModelPickerBack(name, backToActions)` with
     `agentModelPickerItems(agentName)` — first item "Default (inherit)", then only models of
     `connectedVisibleProviders()` filtered by `providers.FilterModels(cfg.ScopedModels, …)` and
@@ -2023,8 +2029,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   non-empty `model` via `parseModelString`, then writes `agents.<id>` atomically (canonical 2-space JSON,
   creates the file when absent, preserves other agents/top-level fields/`default_agent`; `description`/
   `model` written only when non-empty, `can_delegate: true`/`hidden: true` only when set); `DeleteAgent(path,
-  agentID)` — empty path/id errors, built-in → `roles.error.agentBuiltinDelete`, missing file or entry →
-  no-op, otherwise removes `agents.<id>` and writes the file atomically preserving other entries. Tests:
+  agentID) (bool, error)` — empty path/id errors, built-in → `roles.error.agentBuiltinDelete`, missing
+  file or entry → `false, nil` (no-op, the file is not created/changed), otherwise removes `agents.<id>`,
+  writes the file atomically preserving other entries and returns `true, nil` (the boolean lets the TUI
+  distinguish a legacy `roles.json`-only role). Tests:
   `internal/roles/agents_add_test.go`: `TestAddAgentAndDeleteAgent`, `TestValidateNewAgentIDAndToolPresets`.
   All write helpers are used by the TUI
   `/agent` settings dialog: write → `PersistSettings(nil, nil)` → on a reload error the previous file bytes
@@ -3112,7 +3120,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `openProviderActions`), Models (connected only → `openProviderModelsVisibility`)), Agents
     (`openAgentSettingsListBack` → "+ Add agent…" wizard (`openAddAgentStepID` … `saveNewAgent`) or
     `openAgentActionsBack` → model/effort pickers, the system prompt menu, the read-only permissions view and
-    "Delete agent" (`confirmDeleteAgent`/`deleteAgentConfirmed`) →
+    "Delete agent" (`confirmDeleteAgent`/`deleteAgentConfirmed`; `tui.agent.deleteNotInFile` when the role
+    exists only in legacy `roles.json`, agent actions reopened) →
     `saveAgentModelBack`/`saveAgentSystemPrompt`/`openAgentPermissionsView`),
     "Default model" (`openDefaultModelPicker`: connected visible providers only, visible models only,
     current model always shown, pick → `persistModelPreset` + `recordModelChange` + return to `/settings`),

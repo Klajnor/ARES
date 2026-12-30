@@ -143,9 +143,10 @@ func TestAddAgentAndDeleteAgent(t *testing.T) {
 		t.Errorf("agents after AddAgent: %v", rc2.Order)
 	}
 
-	// DeleteAgent: удаление, no-op повторно/без файла, builtin/пустые аргументы запрещены.
-	if err := DeleteAgent(path, "helper"); err != nil {
-		t.Fatalf("DeleteAgent helper: %v", err)
+	// DeleteAgent: удаление (true, nil), no-op повторно/без файла (false, nil),
+	// builtin/пустые аргументы запрещены (false, err).
+	if deleted, err := DeleteAgent(path, "helper"); err != nil || !deleted {
+		t.Fatalf("DeleteAgent helper = %v, %v", deleted, err)
 	}
 	raw, _ = os.ReadFile(path)
 	s = string(raw)
@@ -155,24 +156,24 @@ func TestAddAgentAndDeleteAgent(t *testing.T) {
 	if !strings.Contains(s, `"boss"`) {
 		t.Errorf("boss removed with helper:\n%s", s)
 	}
-	if err := DeleteAgent(path, "helper"); err != nil {
-		t.Errorf("repeat DeleteAgent: %v", err)
+	if deleted, err := DeleteAgent(path, "helper"); err != nil || deleted {
+		t.Errorf("repeat DeleteAgent = %v, %v (want false, nil)", deleted, err)
 	}
 	missing := filepath.Join(t.TempDir(), "agents.json")
-	if err := DeleteAgent(missing, "ghost"); err != nil {
-		t.Errorf("DeleteAgent missing file: %v", err)
+	if deleted, err := DeleteAgent(missing, "ghost"); err != nil || deleted {
+		t.Errorf("DeleteAgent missing file = %v, %v (want false, nil)", deleted, err)
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
 		t.Errorf("DeleteAgent created agents.json: %v", err)
 	}
-	if err := DeleteAgent(path, "worker"); err == nil || !strings.Contains(err.Error(), "cannot be deleted") {
-		t.Errorf("DeleteAgent builtin err = %v", err)
+	if deleted, err := DeleteAgent(path, "worker"); err == nil || deleted || !strings.Contains(err.Error(), "cannot be deleted") {
+		t.Errorf("DeleteAgent builtin = %v, %v", deleted, err)
 	}
-	if err := DeleteAgent(path, ""); err == nil || !strings.Contains(err.Error(), "empty agent id") {
-		t.Errorf("DeleteAgent empty id err = %v", err)
+	if deleted, err := DeleteAgent(path, ""); err == nil || deleted || !strings.Contains(err.Error(), "empty agent id") {
+		t.Errorf("DeleteAgent empty id = %v, %v", deleted, err)
 	}
-	if err := DeleteAgent("", "x"); err == nil || !strings.Contains(err.Error(), "empty agents.json path") {
-		t.Errorf("DeleteAgent empty path err = %v", err)
+	if deleted, err := DeleteAgent("", "x"); err == nil || deleted || !strings.Contains(err.Error(), "empty agents.json path") {
+		t.Errorf("DeleteAgent empty path = %v, %v", deleted, err)
 	}
 	rc = load(t, dir, map[string]string{})
 	if rc.Role("helper") != nil || rc.Role("boss") == nil {
@@ -184,8 +185,8 @@ func TestAddAgentAndDeleteAgent(t *testing.T) {
 	if err := AddAgent(path, AddAgentInput{ID: "worker", Mode: ModePrimary, System: "S", Tools: []string{"*"}}); err == nil || !strings.Contains(err.Error(), "встроенный") {
 		t.Errorf("RU builtin AddAgent err = %v", err)
 	}
-	if err := DeleteAgent(path, "worker"); err == nil || !strings.Contains(err.Error(), "нельзя удалить") {
-		t.Errorf("RU DeleteAgent builtin err = %v", err)
+	if deleted, err := DeleteAgent(path, "worker"); err == nil || deleted || !strings.Contains(err.Error(), "нельзя удалить") {
+		t.Errorf("RU DeleteAgent builtin = %v, %v", deleted, err)
 	}
 }
 

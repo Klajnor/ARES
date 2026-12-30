@@ -285,8 +285,11 @@ Default tool matrix:
   custom agents are created via `/agent` → "Agent settings…" → "+ Add agent…" (a step-by-step wizard: id,
   description, mode, model, system prompt, tools preset or manual toggle list, `can_delegate` for
   primary/all; saved by `roles.AddAgent` → `roles.ValidateAgentsContent` → `PersistSettings(nil, nil)` with
-  file rollback and the lost-primary-role guard) and deleted there via "Delete agent" (non-built-in agents
-  only; `roles.DeleteAgent`, built-ins are refused with `roles.error.agentBuiltinDelete`).
+  file rollback and the lost-primary-role guard; on a saving error the wizard reopens the confirmation step
+  with the entered data kept) and deleted there via "Delete agent" (non-built-in agents only; `roles.DeleteAgent`,
+  built-ins are refused with `roles.error.agentBuiltinDelete`; only the `agents.<id>` entry in `agents.json`
+  is deleted — an agent defined only in legacy `roles.json` yields `tui.agent.deleteNotInFile` instead of a
+  false success).
 - Model resolution: `presetID` is looked up via `providers.Load(settingsDir)` (built-in presets +
   `models.json`, case-insensitive) and supplies the preset API, base URL, model and `RoleConfig.ProviderID`
   (canonical preset id — the `provider_keys` bucket for role keys); `#effort` sets the reasoning effort;
@@ -451,7 +454,8 @@ Default tool matrix:
 - Validation: a new custom agent requires non-empty `system` + `tools`; ids contain no whitespace or `/`;
   in the TUI, new custom agents are created via `/agent` → "Agent settings…" → "+ Add agent…" (id,
   description, mode, model, system prompt, tools, `can_delegate`; `roles.AddAgent`) and deleted there via
-  "Delete agent" (not built-in; `roles.DeleteAgent`);
+  "Delete agent" (not built-in; `roles.DeleteAgent`, removes the `agents.json` entry only — legacy
+  `roles.json`-only roles are reported with `tui.agent.deleteNotInFile`);
   `default_agent` must exist, not be disabled/hidden and have mode `primary`|`all`; `delegate_to` targets must
   exist, not be disabled and have mode `subagent`|`all` (a `primary`-only agent cannot be delegated to, a
   `subagent`-only agent cannot be primary); `hidden` hides an agent from pickers/subagent lists and default

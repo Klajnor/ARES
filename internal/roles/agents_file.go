@@ -415,8 +415,13 @@ type AddAgentInput struct {
 // запись, атомарно, сохраняет прочие поля/агентов/default_agent; создаёт файл при
 // отсутствии). Валидация до записи: id (ValidateNewAgentID), mode (ValidMode), непустой
 // system (CRLF→LF), непустой tools (без пустых имён и без delegate), model
-// (parseModelString при непустой). Полная проверка результата (strict-схема, слияние с
-// builtin/legacy roles.json) — roles.Load/ValidateAgentsContent.
+// (parseModelString при непустой).
+//
+// Контракт: существование пресета/модели AddAgent НЕ проверяет (только формат
+// спецификации модели через parseModelString), как и существование имён тулов. Полную
+// проверку результата (strict-схема agents.json, существование пресета/модели и тулов,
+// слияние с builtin/legacy roles.json) выполняют roles.Load и ValidateAgentsContent
+// (TUI вызывает ValidateAgentsContent до reload).
 func AddAgent(path string, in AddAgentInput) error {
 	if err := ValidateNewAgentID(path, in.ID); err != nil {
 		return err
@@ -493,32 +498,38 @@ func mustJSON(v any) json.RawMessage {
 }
 
 // DeleteAgent удаляет запись агента agents.<id> из agents.json (прочие поля/агенты
-// сохраняются). Встроенного агента удалить нельзя (roles.error.agentBuiltinDelete);
-// если файла или записи нет — no-op.
-func DeleteAgent(path, agentID string) error {
+// сохраняются) и сообщает, была ли запись реально удалена: true — запись удалена и файл
+// перезаписан; false, nil — no-op (файла или записи нет, файл не создаётся/не меняется;
+// так вызывающий отличает legacy-роль из roles.json, которой в agents.json нет).
+// Встроенного агента удалить нельзя (roles.error.agentBuiltinDelete); ошибки (пустой
+// path, пустой id, builtin, чтение/запись) возвращаются как прежде.
+func DeleteAgent(path, agentID string) (bool, error) {
 	if strings.TrimSpace(path) == "" {
-		return errors.New("roles: empty agents.json path")
+		return false, errors.New("roles: empty agents.json path")
 	}
 	agentID = strings.TrimSpace(agentID)
 	if agentID == "" {
-		return errors.New("roles: empty agent id")
+		return false, errors.New("roles: empty agent id")
 	}
 	if IsBuiltinAgent(agentID) {
-		return errors.New(i18n.T(i18n.Lang(), "roles.error.agentBuiltinDelete", agentID))
+		return false, errors.New(i18n.T(i18n.Lang(), "roles.error.agentBuiltinDelete", agentID))
 	}
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	root, agents, err := readAgentsFileMap(path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, ok := agents[agentID]; !ok {
-		return nil
+		return false, nil
 	}
 	delete(agents, agentID)
-	return writeAgentsFileMap(path, root, agents)
+	if err := writeAgentsFileMap(path, root, agents); err != nil {
+		return false, err
+	}
+	return true, nil
 }

@@ -566,6 +566,9 @@ func TestAddAgentSaveRollbackOnReloadFailure(t *testing.T) {
 	if kind, text := lastBlockText(a); kind != blockError || text == "" {
 		t.Errorf("reload failure block = %v %q", kind, text)
 	}
+	if d := openSelectDialog(t, a); d.Title() != "New agent: new-a" {
+		t.Errorf("wizard not reopened at confirm step: %q", d.Title())
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -610,10 +613,184 @@ func TestAddAgentLostRoleRollback(t *testing.T) {
 	if kind != blockError || !strings.Contains(text, "mycode") || !strings.Contains(text, "no longer available") {
 		t.Errorf("lost role error = %v %q", kind, text)
 	}
+	if d := openSelectDialog(t, a); d.Title() != "New agent: new-a" {
+		t.Errorf("wizard not reopened at confirm step: %q", d.Title())
+	}
 	if _, err := os.Stat(filepath.Join(dir, "agents.json")); !os.IsNotExist(err) {
 		t.Errorf("agents.json created and not removed on rollback: %v", err)
 	}
 	if !a.rt.Roles.IsPrimaryRole("mycode") {
 		t.Errorf("custom primary role not restored: %+v", a.rt.Roles.Order)
+	}
+}
+
+// TestDeleteLegacyAgentReportsError: роль задана только в legacy roles.json (agents.json
+// отсутствует) — «Удалить агента» НЕ показывает ложный успех: ошибка с подсказкой
+// удалить роль из roles.json, agents.json не создаётся, роль остаётся, действия
+// агента переоткрываются, статуса «deleted» нет.
+func TestDeleteLegacyAgentReportsError(t *testing.T) {
+	t.Setenv("ARES_AGENTS_FILE", "")
+	a, env := newMenuApp(t)
+	dir := env["ARES_HOME"]
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rolesJSON := `{"roles":{"mycode":{"description":"Custom legacy primary","system_prompt":"You are mycode.","tools":["*"],"model":"deepseek-chat"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "roles.json"), []byte(rolesJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.rt.PersistSettings(nil, nil); err != nil {
+		t.Fatalf("PersistSettings: %v", err)
+	}
+	if a.rt.Roles.Role("mycode") == nil {
+		t.Fatalf("precondition: legacy role mycode not loaded: %+v", a.rt.Roles.Order)
+	}
+
+	a.runCommand(Command{Name: "agent"})
+	pickValue(t, a, "settings")
+	pickValue(t, a, "agent:mycode")
+	if d := openSelectDialog(t, a); d.Title() != "Agent: mycode" {
+		t.Fatalf("actions title = %q", d.Title())
+	}
+	if _, ok := findSelectItem(openSelectDialog(t, a).items, "delete"); !ok {
+		t.Fatal("legacy non-builtin agent must offer delete")
+	}
+	pickValue(t, a, "delete")
+	if _, ok := a.dlg.(*confirmDialog); !ok {
+		t.Fatalf("expected confirm dialog, got %T", a.dlg)
+	}
+	a.handleKey(kRune('y'))
+	kind, text := lastBlockText(a)
+	if kind != blockError || !strings.Contains(text, "not defined in agents.json") || !strings.Contains(text, "roles.json") {
+		t.Errorf("legacy delete error = %v %q", kind, text)
+	}
+	for _, b := range a.blocks {
+		if b.kind == blockPlain && strings.Contains(b.text, "Agent mycode deleted") {
+			t.Errorf("false success status shown: %q", b.text)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "agents.json")); !os.IsNotExist(err) {
+		t.Errorf("agents.json created by legacy delete: %v", err)
+	}
+	if a.rt.Roles.Role("mycode") == nil {
+		t.Error("legacy role mycode disappeared after refused delete")
+	}
+	if d := openSelectDialog(t, a); d.Title() != "Agent: mycode" {
+		t.Errorf("agent actions not reopened after refused delete: %q", d.Title())
+	}
+}
+
+// TestDeleteAgentRollbackOnReloadFailure: при ошибке перезагрузки ролей (битый legacy
+// roles.json) agents.json восстанавливается с удаляемой записью, роль остаётся в runtime,
+// показывается ошибка и действия агента переоткрываются.
+func TestDeleteAgentRollbackOnReloadFailure(t *testing.T) {
+	t.Setenv("ARES_AGENTS_FILE", "")
+	a, env := newMenuApp(t)
+	dir := env["ARES_HOME"]
+	path := writeTUIAgents(t, dir, `{"agents":{"helper":{"mode":"subagent","system":"You are helper.","tools":["grep","glob"]},"keep":{"mode":"subagent","system":"S","tools":["*"]}}}`+"\n")
+	if err := a.rt.PersistSettings(nil, nil); err != nil {
+		t.Fatalf("PersistSettings: %v", err)
+	}
+	if a.rt.Roles.Role("helper") == nil {
+		t.Fatalf("precondition: helper not loaded")
+	}
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "roles.json"), []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a.runCommand(Command{Name: "agent"})
+	pickValue(t, a, "settings")
+	pickValue(t, a, "agent:helper")
+	pickValue(t, a, "delete")
+	if _, ok := a.dlg.(*confirmDialog); !ok {
+		t.Fatalf("expected confirm dialog, got %T", a.dlg)
+	}
+	a.handleKey(kRune('y'))
+	kind, text := lastBlockText(a)
+	if kind != blockError || text == "" {
+		t.Errorf("reload failure block = %v %q", kind, text)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(original) {
+		t.Errorf("agents.json not rolled back:\n%s", data)
+	}
+	if a.rt.Roles.Role("helper") == nil {
+		t.Error("helper role disappeared after failed reload (rollback)")
+	}
+	if d := openSelectDialog(t, a); d.Title() != "Agent: helper" {
+		t.Errorf("agent actions not reopened after failed delete: %q", d.Title())
+	}
+}
+
+// TestDeleteAgentLostRoleRollback: agents.json содержит primary-агента mycode (при
+// наличии legacy roles.json его запись — переопределение); текущая сессия работает под
+// mycode. Удаление записи убирает роль целиком → lost-role guard откатывает agents.json,
+// перезагружает роли и показывает ошибку; mycode снова primary.
+func TestDeleteAgentLostRoleRollback(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	t.Setenv("ARES_AGENTS_FILE", "")
+	root, _, ws, env := setupTUIEnv(t, "en")
+	for _, k := range menuEnvKeys {
+		t.Setenv(k, env[k])
+	}
+	dir := env["ARES_HOME"]
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rolesJSON := `{"roles":{"mycode":{"description":"Custom legacy primary","system_prompt":"Legacy prompt.","tools":["*"],"model":"deepseek-chat"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "roles.json"), []byte(rolesJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := writeTUIAgents(t, dir, `{"agents":{"mycode":{"mode":"primary","system":"You are mycode.","tools":["*"]},"keep":{"mode":"subagent","system":"S","tools":["*"]}}}`+"\n")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "x"})
+	if !a.rt.Roles.IsPrimaryRole("mycode") {
+		t.Fatalf("precondition: custom primary mycode not loaded: %+v", a.rt.Roles.Order)
+	}
+	s, err := a.rt.Storage.CreateSession("mycode-sess", "mycode", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.current = &s
+
+	a.runCommand(Command{Name: "agent"})
+	pickValue(t, a, "settings")
+	pickValue(t, a, "agent:mycode")
+	pickValue(t, a, "delete")
+	if _, ok := a.dlg.(*confirmDialog); !ok {
+		t.Fatalf("expected confirm dialog, got %T", a.dlg)
+	}
+	a.handleKey(kRune('y'))
+	kind, text := lastBlockText(a)
+	if kind != blockError || !strings.Contains(text, "mycode") || !strings.Contains(text, "no longer available") {
+		t.Errorf("lost role error = %v %q", kind, text)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(original) {
+		t.Errorf("agents.json not rolled back:\n%s", data)
+	}
+	if !a.rt.Roles.IsPrimaryRole("mycode") {
+		t.Errorf("custom primary role not restored: %+v", a.rt.Roles.Order)
+	}
+	for _, b := range a.blocks {
+		if b.kind == blockPlain && strings.Contains(b.text, "Agent mycode deleted") {
+			t.Errorf("false success status shown: %q", b.text)
+		}
+	}
+	if d := openSelectDialog(t, a); d.Title() != "Agent: mycode" {
+		t.Errorf("agent actions not reopened after lost-role rollback: %q", d.Title())
 	}
 }

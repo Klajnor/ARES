@@ -97,7 +97,8 @@
   «Агенты» (модель/усилие агента — пикер только подключённых провайдеров и видимых моделей — и системный
   промпт агента: просмотр/редактирование/сброс; добавление и удаление агентов: мастер «+ Добавить агента…»
   (id, описание, режим, модель, системный промпт, инструменты-пресеты или ручной выбор, can_delegate) и
-  «Удалить агента» для не-встроенных агентов; с возвратом в `/settings`), «Модель по умолчанию» (глобальные
+  «Удалить агента» для не-встроенных агентов (удаляется только запись в `agents.json`; роль только из legacy
+  `roles.json` не удаляется — ошибка с подсказкой); с возвратом в `/settings`), «Модель по умолчанию» (глобальные
   `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`), «Fallback» (цепочка резервных моделей выбранного агента:
   добавить/удалить/переместить, до 8; в «Модели» — маркер `fallback (<агент>)` и действия
   «Добавить в fallback»/«Убрать из fallback»), `ares setup`, веб-API; `ares doctor`
@@ -470,7 +471,8 @@ English).
   saving, OpenCode import), List (statuses/keys/disconnect/connection probe/model in session), Models (model
   visibility, marker and "make default" action for the current default model), "Agents" - per-agent
   model/effort (connected providers and visible models only), system prompt (view/edit/reset), agent
-  creation wizard "+ Add agent…" and deletion of non-built-in agents ("Delete agent"), and the
+  creation wizard "+ Add agent…" and deletion of non-built-in agents ("Delete agent"; only the `agents.json`
+  entry is removed — a legacy `roles.json`-only role is not deleted and an error is shown), and the
   read-only agent permissions view with Back
   to `/settings`, "Default model" - global default model picker (connected providers
   and visible models only), "Fallback" - per-agent backup model chain (primary first; add from connected/visible

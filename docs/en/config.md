@@ -585,7 +585,9 @@ Validation: a new custom agent needs a non-empty `system` and `tools`; ids must 
 `/`; in the fullscreen TUI custom agents are created and deleted directly: `/agent` → "Agent settings…" →
 "+ Add agent…" (step-by-step wizard: id with validation, description, mode, model, required system prompt,
 tools preset or manual selection, `can_delegate`; saved via `roles.AddAgent` with a strict-schema check and
-atomic write) and "Delete agent" (non-built-in agents only; `roles.DeleteAgent`);
+atomic write) and "Delete agent" (non-built-in agents only; `roles.DeleteAgent` deletes only the
+`agents.<id>` entry from `agents.json` — a role defined only in legacy `roles.json` is not deleted and the
+TUI shows `tui.agent.deleteNotInFile`);
 `default_agent` must exist, not be disabled or hidden, and have mode `primary` or `all`; every
 `delegate_to` target must exist, not be disabled, and have mode `subagent` or `all` (a `primary`-only agent
 cannot be delegated to; a `subagent`-only agent cannot be the default primary; an explicit `delegate_to` to a
