@@ -332,8 +332,11 @@ Default tool matrix:
   candidate whose preset has `NeedsKey` without a key is skipped (when no `LLMFactory`); `Label` is `preset-or-ProviderID/model`
   (`security.Redact`). `RunAgent` switches inside the same turn (no second user message): `callWithLLM` is
   parameterized by client; fallback is tried only when `!primaryEmitted`, `ctx.Err()==nil`,
-  `isFallbackEligibleError` (429/5xx/network/timeout via `isTransientLLMError` or HTTP 401/403/404; not 400,
-  not overflow, not context cancel) and the primary retries are exhausted. Fallback attempts use at most
+  `isFallbackEligibleError` (429/5xx/network/timeout via `isTransientLLMError`, HTTP 401/402/403/404, or a
+  money/quota message via `isBalanceOrQuotaError` in any status: `insufficient_balance`, `insufficient_quota`,
+  `quota`, `credit balance`, `billing`, `payment required`, `arrearage`, `欠费`, `余额不足` …; HTTP 402 is not
+  transient and skips retries; not a plain 400, not overflow, not context cancel) and the primary retries are
+  exhausted. Fallback attempts use at most
   `min(MaxRetries, 2)` retries each; the first success sets `activeLLM/activeProvider/activeModel/
   activeEffort` for the rest of the turn, emits `EventFallback` (`Type:"fallback"`, `Message: label`, `OK`),
   and usage records use the fallback metadata; later failures in the same turn do not try another fallback
