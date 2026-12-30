@@ -985,13 +985,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (`tui.dlg.session.actions.title`) with Details (`FormatSessionDetails` info; also adds "session model:
     provider/model · masked base URL" and "session thinking: <level|(unset)>" lines when
     `ActiveSessionSettings` reports overrides), Rename… (`inputDialog` → `renameCurrentSession`, same as
-    `/session name`), Projects… (`cmdProject("")` toggle picker), Add workspace… (`inputDialog` →
-    `addSessionWorkspace`), Remove workspace… (select over explicit `Workspaces`, `tui.session.noWorkspaces`
+    `/session name`), Projects… (`cmdProject("")` toggle picker), Add workspace… (`openFolderPicker`
+    (start `rt.Workspace`) → `addSessionWorkspaceArg`), Remove workspace… (select over explicit `Workspaces`, `tui.session.noWorkspaces`
     message when none → `removeSessionWorkspace`), Link tracker task… (`inputDialog` → `cmdTask`),
     Clone (`cmdClone`), Fork… (`cmdFork`), Compact (`cmdCompact`), Export (`cmdExport`), Copy last answer
     (`cmdCopy`), Close; with an argument `sessionSubcommand` parses `details`, `name` (raw rest →
     `cmdName`), `project <name|none>` (`applyProjectArg`), `workspace add|rm <dir>`
-    (`addSessionWorkspace`/`removeSessionWorkspace`; a missing directory argument prints
+    (`addSessionWorkspaceArg`/`removeSessionWorkspaceArg`; a missing directory argument prints
     `tui.session.usage`), `task` (`cmdTask`), `clone` (`cmdClone`), `fork` (`cmdFork`), `compact`
     (`cmdCompact`), `export` (`cmdExport`), `copy` (`cmdCopy`), otherwise `tui.session.usage`; the same
     subcommands work in line mode (`tui.go`); `/session` with no session prints `tui.session.noSession`;

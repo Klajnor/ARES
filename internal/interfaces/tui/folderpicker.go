@@ -16,10 +16,11 @@ var (
 )
 
 // workspacePickerStart возвращает стартовый каталог для файлового браузера —
-// рабочую папку runtime (пусто, если runtime недоступен).
+// существующую рабочую папку runtime (абсолютный очищенный путь; пусто, если
+// runtime недоступен или каталог не существует — тогда fallback в folderPickerStartDir).
 func (a *fsApp) workspacePickerStart() string {
 	if a != nil && a.rt != nil {
-		return a.rt.Workspace
+		return pickerExistingDir(a.rt.Workspace)
 	}
 	return ""
 }
@@ -54,18 +55,17 @@ func (a *fsApp) openFolderPicker(title, startDir string, onPick func(path string
 	a.openFolderPickerAt(title, a.folderPickerStartDir(startDir), onPick, onCancel, "")
 }
 
-// folderPickerStartDir: startDir (если существующий каталог) → a.rt.Workspace →
-// домашний каталог (os.UserHomeDir) → os.Getwd() → ".".
+// folderPickerStartDir: startDir (если существующий каталог) → a.rt.Workspace
+// (если существующий каталог) → домашний каталог (os.UserHomeDir) →
+// os.Getwd() (абсолютный путь) → ".".
 func (a *fsApp) folderPickerStartDir(startDir string) string {
 	if d := pickerExistingDir(startDir); d != "" {
 		return d
 	}
 	if a != nil && a.rt != nil && strings.TrimSpace(a.rt.Workspace) != "" {
-		ws := a.rt.Workspace
-		if abs, err := filepath.Abs(ws); err == nil {
-			ws = abs
+		if d := pickerExistingDir(a.rt.Workspace); d != "" {
+			return d
 		}
-		return filepath.Clean(ws)
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		if d := pickerExistingDir(home); d != "" {
@@ -75,6 +75,9 @@ func (a *fsApp) folderPickerStartDir(startDir string) string {
 	if wd, err := os.Getwd(); err == nil {
 		if d := pickerExistingDir(wd); d != "" {
 			return d
+		}
+		if abs, err := filepath.Abs(wd); err == nil {
+			return filepath.Clean(abs)
 		}
 	}
 	return "."
@@ -103,7 +106,12 @@ func (a *fsApp) openFolderPickerAt(title, dir string, onPick func(string), onCan
 	}
 	entries, err := folderPickerReadDir(dir)
 	if err != nil {
-		notice = a.tr("tui.folder.readError", cleanSingleLine(err.Error()))
+		readErrText := a.tr("tui.folder.readError", cleanSingleLine(err.Error()))
+		if notice != "" {
+			notice = notice + "\n" + readErrText
+		} else {
+			notice = readErrText
+		}
 	} else {
 		names := make([]string, 0, len(entries))
 		for _, e := range entries {
