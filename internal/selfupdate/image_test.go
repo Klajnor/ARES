@@ -2,6 +2,7 @@ package selfupdate
 
 import (
 	"os"
+	"runtime"
 	"testing"
 
 	"ares/internal/fsutil"
@@ -10,6 +11,9 @@ import (
 // TestProcessImagePathSelf: путь образа собственного процесса совпадает с
 // os.Executable() (сравнение через fsutil.SamePath — регистр/8.3/symlink).
 func TestProcessImagePathSelf(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("ProcessImagePath поддерживается только на Windows и Linux (нет /proc)")
+	}
 	got, err := ProcessImagePath(os.Getpid())
 	if err != nil {
 		t.Fatalf("ProcessImagePath(self): %v", err)
