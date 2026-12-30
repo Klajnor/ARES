@@ -114,7 +114,10 @@ Default tool matrix:
   the shared `Runtime` manager; `nil` = policy disabled, allow all), `AgentSystem.Run` composes the tool hook
   `internal/agent/permissions.go` `composePermissionHook` around the external `BeforeToolCall`. Policy
   (`allow`/`ask`/`deny`, rules, `simple_only`, `read_only_shell`, session grants, safe preset) is documented in
-  [config.md](config.md), "Tool permissions (`permissions_policy`)". Per tool call (`preflightToolCall`, before any
+  [config.md](config.md), "Tool permissions (`permissions_policy`)". In the fullscreen TUI the effective
+  permissions of a concrete agent are shown read-only via `/agent` → "Agent settings…" → agent →
+  "Permissions…" (role tools, restrictions, applicable policy rules, effective decisions per tool; nothing is
+  changed). Per tool call (`preflightToolCall`, before any
   tool of the batch starts): `deny` blocks with localized reason `agent.permDenied` (no callback), `ask` with no
   `ToolContext.AskPermission` blocks with `agent.permNoInteractive` (safe deny for line TUI, `ares run`, RPC, web
   and all subagents — the turn continues, the model sees the paired `role:"tool"` result

@@ -112,22 +112,15 @@ func (p Policy) Validate() error {
 // затем Rules по порядку — каждое подошедшее правило перекрывает решение (last-match-wins).
 func (p Policy) Evaluate(toolName, role string, args map[string]any) string {
 	decision := ActionAllow
-	roleNorm := strings.ToLower(strings.TrimSpace(role))
 	shellTool := isShellExecTool(toolName)
-	if shellTool && isReadOnlyRole(roleNorm) {
+	if shellTool && isReadOnlyRole(strings.ToLower(strings.TrimSpace(role))) {
 		if ro := normalizeReadOnlyShell(p.ReadOnlyShell); ro != "" {
 			decision = ro
 		}
 	}
 	subject := subjectFromArgs(toolName, args)
 	for _, r := range p.Rules {
-		toolPat := strings.TrimSpace(r.Tool)
-		if toolPat == "" || !wildcardMatch(toolPat, toolName) {
-			continue
-		}
-		rolePat := strings.ToLower(strings.TrimSpace(r.Role))
-		roleOK := rolePat == "" || rolePat == "*" || wildcardMatch(rolePat, roleNorm)
-		if !roleOK {
+		if !r.AppliesToTool(toolName) || !r.AppliesToRole(role) {
 			continue
 		}
 		matchPat := strings.TrimSpace(r.Match)
@@ -149,6 +142,53 @@ func (p Policy) Evaluate(toolName, role string, args map[string]any) string {
 		}
 	}
 	return decision
+}
+
+// AppliesToRole сообщает, что правило применимо к роли: пустой Role или "*" — любая роль,
+// иначе wildcard по имени роли (без учёта регистра, как в Evaluate).
+func (r Rule) AppliesToRole(role string) bool {
+	rolePat := strings.ToLower(strings.TrimSpace(r.Role))
+	if rolePat == "" || rolePat == "*" {
+		return true
+	}
+	return wildcardMatch(rolePat, strings.ToLower(strings.TrimSpace(role)))
+}
+
+// AppliesToTool сообщает, что правило покрывает инструмент (wildcard по имени Tool;
+// пустой Tool не покрывает ничего).
+func (r Rule) AppliesToTool(toolName string) bool {
+	toolPat := strings.TrimSpace(r.Tool)
+	return toolPat != "" && wildcardMatch(toolPat, toolName)
+}
+
+// Conditional сообщает, что результат правила зависит от аргументов вызова: непустой Match
+// (не "*") или SimpleOnly для shell_exec — без аргументов такое правило может не сработать.
+func (r Rule) Conditional(shellTool bool) bool {
+	if m := strings.TrimSpace(r.Match); m != "" && m != "*" {
+		return true
+	}
+	return r.SimpleOnly && shellTool
+}
+
+// IsReadOnlyRole сообщает, что роль только для чтения (reviewer, plan, explore).
+func IsReadOnlyRole(role string) bool {
+	return isReadOnlyRole(strings.ToLower(strings.TrimSpace(role)))
+}
+
+// EffectiveDecision возвращает базовое решение политики для инструмента без аргументов
+// (стартовое решение ReadOnlyShell для shell_exec у read-only ролей, затем безусловные
+// правила, last-match-wins — то же, что Evaluate(toolName, role, nil)) и номера (1-based,
+// в порядке применения) применимых условных правил (AppliesToRole && AppliesToTool &&
+// Conditional) — они могут изменить решение в зависимости от аргументов вызова.
+func (p Policy) EffectiveDecision(toolName, role string) (decision string, conditionalRules []int) {
+	decision = p.Evaluate(toolName, role, nil)
+	shellTool := isShellExecTool(toolName)
+	for i, r := range p.Rules {
+		if r.AppliesToTool(toolName) && r.AppliesToRole(role) && r.Conditional(shellTool) {
+			conditionalRules = append(conditionalRules, i+1)
+		}
+	}
+	return decision, conditionalRules
 }
 
 func isReadOnlyRole(role string) bool {

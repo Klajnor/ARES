@@ -473,7 +473,8 @@ and tests keep the line-based mode.
   `/project` (toggle picker `[x]`/`[ ]` → reopens after each toggle), `/workspace` (named workspaces toggle
   picker + "Add directory…", "Detach all", "Details", "Close"), `/agent` (agent dialog → session agent
   switch, or "Agent settings…" → agent list → actions "Model and effort…" / "System prompt…" /
-  "Reset to default model" / "Back" → model picker → effort picker (or the System prompt menu); see "/agent"
+  "Permissions…" / "Reset to default model" / "Back" → model picker → effort picker (or the System prompt
+  menu / the read-only Permissions dialog); see "/agent"
   below), `/sessions new` with an active session,
   `/session fork` (pick a user message to copy the branch up to), `/tree` (session tree: pick an entry →
   action menu), `/settings` (list → nested lists and input fields; "Providers" opens the Connect/List/Models
@@ -672,8 +673,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     connected providers only); description `connected N of M` (visible providers with a key in the DB/env);
   - "Agents" — per-agent model/effort and system prompt editor (`agents.json`), the same screens as
     `/agent` → "Agent settings…": list of all configured agents → agent actions "Model and effort…" /
-    "System prompt…" / "Reset to default model" → model picker → effort picker (System prompt: view/edit/
-    reset); Esc/Back at any step returns to the previous screen and
+    "System prompt…" / "Permissions…" / "Reset to default model" → model picker → effort picker (System
+    prompt: view/edit/reset; Permissions: read-only view); Esc/Back at any step returns to the previous screen and
     finally to `/settings` (never to the `/agent` dialog); description `%d agents · default %s` (from
     `rt.Roles.Order` and `rt.Primary`; empty when roles are not loaded);
   - "Default model" — shows the current global default model (description `provider/model`, e.g.
@@ -950,7 +951,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     switches the session agent (status/transcript `Session agent: <name>`); Esc closes the dialog.
   - "Agent settings…" lists all configured agents in `rt.Roles.Order` (including hidden and subagent
     agents; disabled agents are absent; description = mode · model · effort · agent description) → agent
-    actions "Model and effort…", "System prompt…", "Reset to default model", "Back". The model picker has
+    actions "Model and effort…", "System prompt…", "Permissions…", "Reset to default model", "Back". The
+    "Permissions…" item (description "N tools") opens the read-only permissions view described below. The model picker has
     "Default (inherit)" first, then only models of connected visible providers and only visible models —
     the same rules as "Default model"/`/model`: `connectedVisibleProviders()`, the `ARES_SCOPED_MODELS`
     scope, UI-hidden models (`ui_hidden_models`) and `hidden: true` in `models.json` are skipped
@@ -990,6 +992,24 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     session-level model overrides are not reset (the prompt does not change the session model). Editor
     errors show `tui.editor.notConfigured` / `tui.editor.failed` (URL secrets masked) and reopen the menu;
     `agents.json` is not created on an editor error.
+  - "Permissions…" (agent actions) opens a read-only scrollable info dialog "Permissions: <agent>"
+    (Enter/Esc closes it and returns to the agent actions; nothing is written and `ares.db` is not created):
+    the summary shows the agent, mode, read-only flag, `can_delegate`, `delegate_to` and the max delegation
+    depth; "Tools (N):" lists the role's tools (`ToolsForRole`) plus `delegate (available at depth < N)`
+    when `can_delegate` is set; "Not in the role's tools" lists registry tools outside the role's set;
+    "Restrictions:" lists the role restrictions — for read-only roles (reviewer/plan/explore): `edit`,
+    `self_config` apply, `go_sdk`/`evolution_setup` install, `task_set_projects`/`task_set_status`, and for
+    read-only roles and `orchestrator_smart`/`orchestrator`: `self_branch` create/switch; the policy shows
+    "Policy: N rules · read-only shell: <value>" (or "No rules: everything is allowed (taking the read-only
+    role into account)" for an empty policy), then "Applicable rules (last match wins):" — policy rules whose
+    `role` matches the agent (equal, `*` or wildcard) and whose `tool` covers at least one agent tool, in
+    policy order, rendered as `#N tool · role=… · match=… → Allow/Ask/Deny` (with `· simple_only` when set);
+    when rules exist but none applies — "No rules apply to this agent: everything is allowed (taking the
+    read-only role into account)"; finally "Effective decisions:" shows every agent tool with its base
+    policy decision (`Evaluate` without call arguments — so shell_exec of a read-only role starts with
+    `ReadOnlyShell`) and marks applicable conditional rules (`match` other than `*` or `simple_only`):
+    `conditional rules: #N Allow (match …, simple_only)` — they may change the decision depending on the
+    call arguments.
   - Line mode: `/agent` (no argument) prints the agent list (current `*` marker, model/effort summary,
     description) plus the usage hint; `/agent list` prints the list only; `/agent <name>` switches the active
     session agent (requires an active session; unknown or not-primary agents print an error). There is no

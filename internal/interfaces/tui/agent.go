@@ -291,6 +291,7 @@ func (a *fsApp) openAgentActionsBack(agentName string, backToList func()) {
 	items := []selectItem{
 		{Label: a.tr("tui.agent.modelEffort"), Desc: a.tr("tui.agent.modelEffortDesc"), Value: "model"},
 		{Label: a.tr("tui.agent.systemPrompt"), Desc: a.agentSystemPromptDesc(agentName), Value: "system"},
+		{Label: a.tr("tui.agent.permissions"), Desc: a.agentPermissionsDesc(agentName), Value: "permissions"},
 		{Label: a.tr("tui.agent.resetModel"), Desc: a.tr("tui.agent.resetModelDesc"), Value: "reset"},
 		a.backItem(),
 	}
@@ -306,6 +307,8 @@ func (a *fsApp) openAgentActionsBack(agentName string, backToList func()) {
 			a.openAgentModelPickerBack(agentName, reopen)
 		case "system":
 			a.openAgentSystemPromptMenu(agentName, reopen)
+		case "permissions":
+			a.openAgentPermissionsView(agentName, reopen)
 		case "reset":
 			a.saveAgentModelBack(agentName, "", "", reopen)
 		}

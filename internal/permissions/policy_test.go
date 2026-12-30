@@ -389,3 +389,92 @@ func TestGrantKey(t *testing.T) {
 		t.Errorf("GrantKey path = %q", got)
 	}
 }
+
+// TestPolicyAgentViewHelpers: экспортируемые хелперы для экрана прав агента
+// (AppliesToRole/AppliesToTool/Conditional/IsReadOnlyRole/EffectiveDecision).
+func TestPolicyAgentViewHelpers(t *testing.T) {
+	// AppliesToRole
+	for _, tc := range []struct {
+		ruleRole, role string
+		want           bool
+	}{
+		{"", "worker", true},
+		{"*", "worker", true},
+		{"worker", "worker", true},
+		{"worker", "Worker", true},
+		{"work*", "worker", true},
+		{"work*", "reviewer", false},
+		{"reviewer", "worker", false},
+	} {
+		if got := (Rule{Role: tc.ruleRole}).AppliesToRole(tc.role); got != tc.want {
+			t.Errorf("Rule{Role:%q}.AppliesToRole(%q) = %v, want %v", tc.ruleRole, tc.role, got, tc.want)
+		}
+	}
+	// AppliesToTool
+	for _, tc := range []struct {
+		ruleTool, tool string
+		want           bool
+	}{
+		{"*", "shell_exec", true},
+		{"shell_exec", "shell_exec", true},
+		{"shell_exec", "edit", false},
+		{"mcp_*", "mcp_srv_tool", true},
+		{"", "shell_exec", false},
+	} {
+		if got := (Rule{Tool: tc.ruleTool}).AppliesToTool(tc.tool); got != tc.want {
+			t.Errorf("Rule{Tool:%q}.AppliesToTool(%q) = %v, want %v", tc.ruleTool, tc.tool, got, tc.want)
+		}
+	}
+	// Conditional
+	for _, tc := range []struct {
+		rule      Rule
+		shellTool bool
+		want      bool
+	}{
+		{Rule{}, false, false},
+		{Rule{Match: "*"}, false, false},
+		{Rule{Match: "go test*"}, false, true},
+		{Rule{SimpleOnly: true, Match: "*"}, true, true},
+		{Rule{SimpleOnly: true, Match: "*"}, false, false},
+	} {
+		if got := tc.rule.Conditional(tc.shellTool); got != tc.want {
+			t.Errorf("Rule{Tool:%q, Match:%q, SimpleOnly:%v}.Conditional(%v) = %v, want %v",
+				tc.rule.Tool, tc.rule.Match, tc.rule.SimpleOnly, tc.shellTool, got, tc.want)
+		}
+	}
+	// IsReadOnlyRole
+	for _, name := range []string{"reviewer", "plan", "explore"} {
+		if !IsReadOnlyRole(name) {
+			t.Errorf("IsReadOnlyRole(%q) = false, want true", name)
+		}
+	}
+	if IsReadOnlyRole("worker") {
+		t.Error("IsReadOnlyRole(worker) = true, want false")
+	}
+
+	// EffectiveDecision
+	p := Policy{Rules: []Rule{
+		{Tool: "shell_exec", Action: ActionAsk},
+		{Tool: "shell_exec", Match: "go test*", Action: ActionAllow, SimpleOnly: true},
+		{Tool: "shell_exec", Role: "reviewer", Action: ActionDeny},
+	}}
+	if dec, cond := p.EffectiveDecision("shell_exec", "worker"); dec != ActionAsk || len(cond) != 1 || cond[0] != 2 {
+		t.Errorf("worker/shell_exec = %q %v, want ask [2]", dec, cond)
+	}
+	if dec, cond := p.EffectiveDecision("shell_exec", "reviewer"); dec != ActionDeny || len(cond) != 1 || cond[0] != 2 {
+		t.Errorf("reviewer/shell_exec = %q %v, want deny [2]", dec, cond)
+	}
+	if dec, cond := p.EffectiveDecision("edit", "worker"); dec != ActionAllow || len(cond) != 0 {
+		t.Errorf("worker/edit = %q %v, want allow nil", dec, cond)
+	}
+	// Стартовое решение read-only роли (ReadOnlyShell) перекрывается правилом reviewer deny.
+	ro := Policy{Rules: []Rule{{Tool: "shell_exec", Role: "reviewer", Action: ActionDeny}}, ReadOnlyShell: ActionAsk}
+	if dec, _ := ro.EffectiveDecision("shell_exec", "reviewer"); dec != ActionDeny {
+		t.Errorf("reviewer/shell_exec with ReadOnlyShell=ask + deny rule = %q, want deny", dec)
+	}
+	// Без правила reviewer deny действует стартовое read-only решение ask.
+	roOnly := Policy{ReadOnlyShell: ActionAsk}
+	if dec, cond := roOnly.EffectiveDecision("shell_exec", "reviewer"); dec != ActionAsk || len(cond) != 0 {
+		t.Errorf("reviewer/shell_exec with ReadOnlyShell=ask = %q %v, want ask nil", dec, cond)
+	}
+}

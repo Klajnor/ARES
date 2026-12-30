@@ -389,7 +389,10 @@ never create it; an empty/absent policy = allow all, 100% backward compatible). 
 `shell_exec`, `read_only_shell` ∈ allow/ask/deny) and then writes the DB and applies the policy to the shared
 thread-safe `permissions.Manager` on `Runtime` immediately — the next tool preflight of an already running turn
 sees the new policy. Corrupt JSON/invalid policy in the DB makes `LoadPermissionsPolicy` return an error while
-`permissionManager` degrades to an empty (allow-all) policy without failing startup.
+`permissionManager` degrades to an empty (allow-all) policy without failing startup. In the fullscreen TUI the
+effective permissions of a concrete agent/subagent can be viewed (read-only, nothing is changed and `ares.db`
+is not created) in `/agent` → "Agent settings…" → agent → "Permissions…": the role's tools and restrictions,
+the policy rules applicable to the agent and the effective decision per tool (see [tui.md](tui.md), "/agent").
 - Matching (`permissions.Policy.Evaluate`): initial decision is `allow`; for `shell_exec` of a read-only role
   (`reviewer`, `plan`, `explore`, case-insensitive) a non-empty `read_only_shell` (`ask`/`deny`; `allow` = default)
   sets the initial decision. Then `rules` are checked in order and the **last matching rule wins** (put specific

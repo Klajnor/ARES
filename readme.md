@@ -144,14 +144,15 @@
   `export`, `copy`), `/detail` (полная статистика сессии: токены и кэш, время LLM и инструментов, цена,
   если провайдер вернул; info-диалог, также `Alt+D`; работает и во время хода), `/tree`, `/project` (переключатель нескольких проектов сессии), `/workspace`
   (именованные воркспейсы, каталоги, `favorite`), `/knowledge`, `/model`, `/thinking`,
-  `/agent` (выбор агента сессии и правка модели/размышлений и системного промпта агентов в `agents.json`;
+  `/agent` (выбор агента сессии, правка модели/размышлений и системного промпта агентов в `agents.json` и
+  просмотр прав агента: тулы роли, ограничения, применимые правила политики и итоговые решения;
   в полноэкранном режиме также `Shift+Tab`), `/evolution` (сессия эволюции АРЭС: в release — новая, в пробной сборке —
   записанная сессия эволюции), `/settings` («Провайдеры» — подменю «Подключиться» (проверка ключа до
   сохранения, импорт из OpenCode), «Список подключённых» (статусы/ключи/отключение/проверка подключения/
   модель в сессии), «Модели» (скрытие/показ моделей, маркер и выбор модели по умолчанию, маркер
   `fallback (<агент>)` и действия «Добавить в fallback»/«Убрать из fallback»), «Агенты» —
-  модель/усилие (только подключённые провайдеры и видимые модели) и системный промпт агента
-  (просмотр/редактирование/сброс) с возвратом в `/settings`, «Модель по умолчанию» — пикер глобальной модели
+  модель/усилие (только подключённые провайдеры и видимые модели), системный промпт агента
+  (просмотр/редактирование/сброс) и просмотр прав агента с возвратом в `/settings`, «Модель по умолчанию» — пикер глобальной модели
   (только подключённые провайдеры и видимые модели), «Fallback» — цепочка резервных моделей агента
   (primary первым; добавление из подключённых/видимых моделей, вверх/вниз, удаление, до 8),
   «Разрешения» — политика allow/ask/deny с безопасным пресетом, менеджеры реестров
@@ -457,12 +458,14 @@ English).
   session usage: tokens and cache, LLM and tool time, cost when the provider returns it; info dialog, also
   `Alt+D`; works while a turn runs), `/tree`, `/project`
   (multi-project toggle for the session), `/workspace` (named workspaces, directories, `favorite`),
-  `/knowledge`, `/model`, `/thinking`, `/agent` (session agent picker and per-agent model/effort and system
-  prompt editing in `agents.json`; also `Shift+Tab` in fullscreen), `/evolution` (ARES evolution session: new in release,
+  `/knowledge`, `/model`, `/thinking`, `/agent` (session agent picker, per-agent model/effort and system
+  prompt editing in `agents.json`, and the read-only agent permissions view: role tools, restrictions,
+  applicable policy rules and effective decisions; also `Shift+Tab` in fullscreen), `/evolution` (ARES evolution session: new in release,
   recorded evolution session in a trial build), `/settings` ("Providers" - submenu Connect (key probed before
   saving, OpenCode import), List (statuses/keys/disconnect/connection probe/model in session), Models (model
   visibility, marker and "make default" action for the current default model), "Agents" - per-agent
-  model/effort (connected providers and visible models only) and system prompt (view/edit/reset) with Back
+  model/effort (connected providers and visible models only), system prompt (view/edit/reset) and the
+  read-only agent permissions view with Back
   to `/settings`, "Default model" - global default model picker (connected providers
   and visible models only), "Fallback" - per-agent backup model chain (primary first; add from connected/visible
   models, move up/down, remove, max 8), Models screen marks `fallback (<agent>)` and offers
