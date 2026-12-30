@@ -2419,8 +2419,12 @@ func sessionItem(store *storage.Store, s storage.Session) selectItem {
 	if strings.TrimSpace(title) == "" {
 		title = s.ID
 	}
+	label := title
+	if ts := sessionTimeLabel(s.UpdatedAt); ts != "" {
+		label += " · " + ts
+	}
 	return selectItem{
-		Label: title + " · " + sessionTimeLabel(s.UpdatedAt),
+		Label: label,
 		Value: s.ID,
 		Sub: []string{
 			sessionCardLinks(store, s),

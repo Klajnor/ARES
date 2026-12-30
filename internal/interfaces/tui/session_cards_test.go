@@ -101,6 +101,21 @@ func TestSessionsPickerCards(t *testing.T) {
 	}
 }
 
+// TestSessionItemEmptyUpdatedAt: без UpdatedAt в заголовке карточки нет
+// висячего разделителя « · ».
+func TestSessionItemEmptyUpdatedAt(t *testing.T) {
+	it := sessionItem(nil, storage.Session{ID: "x", Title: "T", Role: "worker"})
+	if it.Label != "T" {
+		t.Errorf("Label = %q, want %q", it.Label, "T")
+	}
+	if it.Value != "x" {
+		t.Errorf("Value = %q, want %q", it.Value, "x")
+	}
+	if len(it.Sub) != 2 || it.Sub[1] != "id: x · worker" {
+		t.Errorf("Sub = %+v, want Sub[1] = %q", it.Sub, "id: x · worker")
+	}
+}
+
 // mustSessions возвращает список сессий или валит тест.
 func mustSessions(t *testing.T, store *storage.Store) []storage.Session {
 	t.Helper()
