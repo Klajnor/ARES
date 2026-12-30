@@ -18,8 +18,8 @@ unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool 
 
 | agent | mode | tools | delegation | prompt purpose |
 |-------|------|-------|------------|----------------|
-| `orchestrator_smart` (default) | primary | orchestratorTools | `can_delegate`; `worker`, `reviewer`, `worker-very-smart`, `explore` | planning, delegation, escalation to `worker-very-smart`; parallel read-only search via `explore` |
-| `orchestrator` | primary | orchestratorTools | `can_delegate`; `worker`, `reviewer` only | simple orchestration: worker ≤ 2 rounds, then report to the user (no `worker-very-smart`) |
+| `orchestrator_smart` (default) | primary | orchestratorTools (incl. `edit`) | `can_delegate`; `worker`, `reviewer`, `worker-very-smart`, `explore` | planning, delegation, escalation to `worker-very-smart`; targeted edits (`edit`) and tests/scripts (`shell_exec`) for fact checking, main work delegated; parallel read-only search via `explore` |
+| `orchestrator` | primary | orchestratorTools (incl. `edit`) | `can_delegate`; `worker`, `reviewer` only | simple orchestration: worker ≤ 2 rounds, then report to the user (no `worker-very-smart`); targeted edits (`edit`) and tests/scripts (`shell_exec`) for fact checking, main work delegated |
 | `build` | primary | workerTools (write/edit/checks/`self_*`/push/merge/trial/`workspace_write`/`knowledge_write`/`task_set_*`) + `ask_user` | no | concise coding-agent prompt (EN/RU), inspired by the Pi/OpenCode build agents, with the shared ARES safety/evolution rules (evolution branch only, no direct main/master commits, never commit broken code, push/merge only after reviewer acceptance and explicit user consent, clean tree/no force-push, docs/changelog updates, secrets rule, AGENTS.md); edits code and runs checks |
 | `plan` | primary | reviewerTools (read-only) + `ask_user` | no | read-only planner: studies the task and produces a step-by-step plan; never modifies files/settings or runs state-changing commands (read-only also enforced in code via `isReadOnlyRole`, see below) |
 | `worker` | subagent | workerTools | — | existing executor prompt |
@@ -29,11 +29,13 @@ unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool 
 
 Default tool matrix:
 - `orchestrator_smart`, `orchestrator`: self_list/read/log/diff/checks/branch, self_push, self_merge,
-  self_config (get/validate/apply), workspace_list/read, grep, glob,
+  self_config (get/validate/apply), workspace_list/read, grep, glob, `edit` (targeted edits),
   usage_stats, web_fetch, projects_list, project_get, task_current, task_set_projects, task_set_status,
   go_sdk (status+install), evolution_setup (status+install), skill_read, knowledge_read/search/list/write,
-  integrations_list, shell_exec (read-only use), shell_process, `ask_user`, `delegate`. No self_write/self_commit/self_reset
-  and no `edit`; self_branch only current/list.
+  integrations_list, shell_exec (tests/scripts/checks and read commands), shell_process, `ask_user`, `delegate`.
+  No self_write/self_commit/self_reset, no workspace_write; self_branch only current/list. Orchestrators are
+  not read-only roles (`isReadOnlyRole` covers only `plan`/`reviewer`/`explore`), so `edit` works for them;
+  the main work is still delegated to the worker.
 - `build`, `worker`, `worker-very-smart`: all read tools above (incl. `grep`/`glob`, `go_sdk` and `evolution_setup` with install,
   `skill_read`, `self_config` with all actions) + self_write/commit/reset, `edit`, workspace_write, task_set_projects, task_set_status,
   knowledge_write, self_push/self_merge, self_branch (all actions). No delegate by default (`build` has none).
@@ -219,6 +221,12 @@ Default tool matrix:
   and reason. The smart prompt also tells the orchestrator to delegate broad read-only code search to `explore`
   (independent `explore` assignments can be batched in parallel; writing subagents run sequentially). The simple
   `orchestrator` prompt has no escalation and no `explore`: worker ≤ 2 rounds, then report to the user.
+- Both orchestrator prompts (`orchestratorPrompt`, `simpleOrchestratorPrompt`) state that the orchestrator must
+  analyse, verify facts and coordinate rather than implement the main work: it may read/search code, run checks
+  (`self_checks`), tests and scripts (`shell_exec`) and make targeted edits (`edit`), but delegates implementation
+  to the worker via `delegate`. They explicitly note that `self_write`/`self_commit`/`self_reset` are absent,
+  `self_branch` is `current`/`list` only, and ARES edits on the evolution branch are done by
+  worker/worker-very-smart (`worker` in the simple prompt); the old "never modify files" wording was removed.
 - Round limits and escalation live only in the orchestrator prompts (LLM-driven). Enforced in code:
   path guards and write-protected dirs (not configurable), delegate target/depth/role checks,
   `self_branch` create/switch role restriction (`orchestrator_smart`, `orchestrator`, `plan`, `reviewer`

@@ -55,7 +55,9 @@
 
 ### Возможности
 - **Агенты и оркестрация** (8 встроенных агентов): `orchestrator_smart` (по умолчанию: планирует, делегирует,
-  эскалирует), `orchestrator` (простой), `build` (правит код и запускает проверки), `plan` (только чтение,
+  эскалирует; может точечно править файлы (`edit`) и запускать тесты/скрипты (`shell_exec`), но основную
+  работу делегирует воркерам), `orchestrator` (простой; тоже может точечно править файлы и запускать
+  тесты/скрипты, но основную работу делегирует), `build` (правит код и запускает проверки), `plan` (только чтение,
   составляет план), субагенты `worker`/`reviewer`/`worker-very-smart` и `explore` — быстрый read-only поиск
   по коду с компактным отчётом `путь:строка` (без `shell_exec`); `orchestrator_smart` может запускать
   несколько независимых read-only делегаций `explore` параллельно (до 4 одновременно; смешанные батчи и
@@ -374,7 +376,9 @@ English).
 
 ### Features
 - **Agents and orchestration** (8 built-in agents): `orchestrator_smart` (default: plans, delegates,
-  escalates), `orchestrator` (simple), `build` (edits code and runs checks), `plan` (read-only planner),
+  escalates; can make targeted edits (`edit`) and run tests/scripts (`shell_exec`) but delegates the main
+  work to workers), `orchestrator` (simple; also can make targeted edits and run tests/scripts but delegates
+  the main work), `build` (edits code and runs checks), `plan` (read-only planner),
   subagents `worker`/`reviewer`/`worker-very-smart` and `explore` — fast read-only code search with a
   compact `path:line` report (no `shell_exec`); `orchestrator_smart` can run several independent read-only
   `explore` delegations in parallel (up to 4 at once; mixed batches and `ARES_TOOL_EXECUTION=sequential`

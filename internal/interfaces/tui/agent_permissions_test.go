@@ -188,14 +188,16 @@ func TestAgentPermissionsViewPolicyRules(t *testing.T) {
 		"Restrictions:",
 		"self_branch: create/switch denied",
 		"delegate: Allow",
+		"#3 edit · role=* · match=* · → Deny",
+		"edit: Deny",
 		"shell_exec: Ask · conditional rules: #2 Allow (match go test*, simple_only)",
 	} {
 		if !strings.Contains(oc, want) {
 			t.Errorf("orchestrator_smart content missing %q:\n%s", want, oc)
 		}
 	}
-	if strings.Contains(oc, "  edit: ") {
-		t.Errorf("orchestrator_smart must not have an edit decision (edit not in role tools):\n%s", oc)
+	if strings.Contains(oc, "edit: denied for a read-only role") {
+		t.Errorf("orchestrator_smart is not read-only: edit must not be reported as denied for a read-only role:\n%s", oc)
 	}
 }
 

@@ -292,7 +292,7 @@ func concat(parts ...[]string) []string {
 var (
 	workerTools       = concat(readTools, knowReadTools, pushTools, trialTools, []string{"self_write", "self_commit", "self_reset", "knowledge_write", "workspace_write", "edit", "task_set_projects", "task_set_status"})
 	reviewerTools     = concat(readTools, knowReadTools)
-	orchestratorTools = concat(readTools, knowReadTools, pushTools, trialTools, []string{"knowledge_write", "task_set_projects", "task_set_status", "ask_user"})
+	orchestratorTools = concat(readTools, knowReadTools, pushTools, trialTools, []string{"knowledge_write", "task_set_projects", "task_set_status", "ask_user", "edit"})
 	// ask_user — только у основных агентов (build/plan — их вариации worker/reviewer + ask_user).
 	buildTools = concat(workerTools, []string{"ask_user"})
 	planTools  = concat(reviewerTools, []string{"ask_user"})

@@ -313,7 +313,8 @@ func TestEvalCloneRolesDisablesDelegationWithoutMutatingOriginal(t *testing.T) {
 // TestEvalDisablesDelegationAndAttributesSingleModel: для роли с can_delegate (orchestrator_smart)
 // тул delegate недоступен, попытка его вызвать даёт ошибку неизвестного инструмента, субaгент
 // не запускается (никаких файлов в ARES_SRC_DIR-репозитории), модель/стоимость/llm_calls
-// относятся ровно к одной оцениваемой модели; kind выбирается review (у роли нет write-тулов кода).
+// относятся ровно к одной оцениваемой модели; kind=review задаётся onlyScenarioID (у
+// orchestrator_smart теперь есть edit, поэтому без onlyScenarioID был бы выбран code).
 func TestEvalDisablesDelegationAndAttributesSingleModel(t *testing.T) {
 	t.Setenv("ARES_LANG", "en")
 	fakeRepo := t.TempDir()
@@ -359,7 +360,7 @@ func TestEvalDisablesDelegationAndAttributesSingleModel(t *testing.T) {
 		t.Fatalf("executeEval: %v", err)
 	}
 	if rep.Kind != "review" {
-		t.Errorf("kind = %q, want review (orchestrator_smart has no code write tools)", rep.Kind)
+		t.Errorf("kind = %q, want review (onlyScenarioID overrides the edit-based kind)", rep.Kind)
 	}
 	if len(rep.Runs) != 1 {
 		t.Fatalf("runs = %d, want 1", len(rep.Runs))

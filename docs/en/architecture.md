@@ -1990,6 +1990,13 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `worker-very-smart`, `explore` do not; `plan`'s read-only guard (`isReadOnlyRole`) does not block it; tests:
   `internal/roles/agents_config_test.go` `TestBuildAndPlanAgents` (plan has `ask_user`, primary agents
   have it, subagents do not, `BuiltinToolNames["ask_user"]`).
+  `edit` support: `orchestratorTools` includes `edit` — the default orchestrators (`orchestrator_smart`,
+  `orchestrator`) may make targeted edits and run tests/scripts (`shell_exec`) to verify facts, but delegate
+  the main work to workers; they still have no `self_write`/`self_commit`/`self_reset`/`workspace_write`
+  and `self_branch` is `current`/`list` only; `isReadOnlyRole` still covers only `reviewer`/`plan`/`explore`
+  (`internal/tools/builtin/readonly.go`, `internal/permissions/policy.go`, `internal/app/selfconfig.go`);
+  tests: `internal/roles/roles_test.go` `TestOrchestratorsHaveEditWithoutSelfMutators` (`internal/agent`
+  `TestRoleToolMatrix`).
   `self_config` support: `self_config` is listed in `BuiltinToolNames` and in `readTools` (so built-in
   agents with `readTools` get it — not `explore`; `plan`/`reviewer`/`explore` get/validate only — `apply` is denied in `app/selfconfig.go`);
   `ValidateAgentsContent(cfg, settingsDir, env, availableTools, content)` parses candidate `agents.json`
@@ -2081,6 +2088,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   search to `explore`, independent explore assignments can run in one parallel delegate batch; shared rules
   list `self_branch` current/list restriction for `orchestrator_smart`, `orchestrator`, `plan`, `reviewer`),
   `simpleOrchestratorPrompt` (worker/reviewer only, ≤ 2 rounds, no `worker-very-smart`, no `explore`),
+  both orchestrator prompts (RU+EN) tell the agent to analyse/verify facts and coordinate rather than
+  implement the main work: it may read/search code, run `self_checks`, tests/scripts (`shell_exec`) and make
+  targeted edits (`edit`), but delegates implementation to the worker via `delegate`, and notes the absence
+  of `self_write`/`self_commit`/`self_reset`; `TestAgentPromptEscalationAndSimpleOrchestrator` checks the
+  new wording and the absence of the old "never modify files" prohibitions,
   `explorePrompt` (RU/EN read-only search subagent: compact structured report with `path:line`,
   parallel `grep`/`glob`, no writes/`shell_exec`, no delegation, max ~30 lines of excerpts), `buildPrompt`
   (concise coding-agent prompt, EN/RU, inspired by Pi/OpenCode build agents, with the shared ARES safety/
@@ -2734,7 +2746,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   the task (read-only)`), `self_branch` create/switch denied (`evolution.go`: only `current`/`list` — for
   `orchestrator_smart` and `orchestrator` too, in addition to `isReadOnlyRole`); `self_config` `apply` denied
   for `plan`/`reviewer`/`explore` in `app/selfconfig.go` (get/validate allowed); `shell_exec`/`self_checks`
-  remain prompt-governed; tests: `go_sdk_test.go`, `evolution_setup_test.go`, `projects_test.go`,
+  remain prompt-governed; orchestrators are not in `isReadOnlyRole` and do have `edit` (`edit` is denied in
+  code only for `plan`/`reviewer`/`explore`); tests: `go_sdk_test.go`, `evolution_setup_test.go`, `projects_test.go`,
   `evolution_test.go` (loops over `reviewer`, `plan` and `explore`; `TestSelfBranchTool` covers
   `orchestrator`/`orchestrator_smart`/`reviewer`/`plan`/`explore`); `internal/app/explore_guard_test.go`
   expands `explore` tools in `agents.json` and proves mutating actions are still denied),
