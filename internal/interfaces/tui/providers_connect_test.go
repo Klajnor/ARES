@@ -156,8 +156,8 @@ func uiDBProviderKey(t *testing.T, settingsDir, provider string) (string, bool) 
 	return secret, ok
 }
 
-// TestSettingsMenuSimplifiedHasProvidersAndAgents: /settings = ровно 13 пунктов
-// (providers, agents, default model + 10 системных), старые пункты удалены;
+// TestSettingsMenuSimplifiedHasProvidersAndAgents: /settings = ровно 14 пунктов
+// (providers, agents, default model, fallback + 10 системных), старые пункты удалены;
 // Providers = 3 пункта.
 func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 	a, _ := newMenuApp(t)
@@ -166,7 +166,7 @@ func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 	if d.Title() != "Settings" {
 		t.Fatalf("title = %q", d.Title())
 	}
-	want := []string{"providers", "agents", "defaultmodel", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "permissions"}
+	want := []string{"providers", "agents", "defaultmodel", "fallback", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "permissions"}
 	got := make([]string, 0, len(d.items))
 	for _, it := range d.items {
 		got = append(got, it.Value)
@@ -198,6 +198,19 @@ func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 	for i, it := range d.items {
 		if it.Value == "defaultmodel" && (i == 0 || d.items[i-1].Value != "agents") {
 			t.Errorf("default model item position = %d, want right after agents", i)
+		}
+	}
+	// «Fallback» идёт сразу после Default model; у primary-агента fallback пуст.
+	fbItem, ok := findSelectItem(d.items, "fallback")
+	if !ok || fbItem.Label != "Fallback" || fbItem.Desc != "none" {
+		t.Errorf("fallback item = %+v (ok=%v)", fbItem, ok)
+	}
+	if fbItem.Label != "Fallback" {
+		t.Errorf("fallback label = %q", fbItem.Label)
+	}
+	for i, it := range d.items {
+		if it.Value == "fallback" && (i == 0 || d.items[i-1].Value != "defaultmodel") {
+			t.Errorf("fallback item position = %d, want right after defaultmodel", i)
 		}
 	}
 
@@ -252,6 +265,18 @@ func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 		"tui.providers.modelMakeDefault", "tui.providers.modelMakeDefaultDesc",
 		"tui.providers.modelHideAction", "tui.providers.modelHideActionDesc",
 		"tui.providers.modelShowAction", "tui.providers.modelShowActionDesc",
+		"tui.settings.item.fallback", "tui.settings.fallbackDesc",
+		"tui.fallback.none", "tui.fallback.title", "tui.fallback.agentsTitle",
+		"tui.fallback.agentDesc", "tui.fallback.empty", "tui.fallback.hint",
+		"tui.fallback.add", "tui.fallback.addDesc", "tui.fallback.fullDesc",
+		"tui.fallback.full", "tui.fallback.addTitle", "tui.fallback.noModels",
+		"tui.fallback.itemDesc", "tui.fallback.itemActionsTitle",
+		"tui.fallback.moveUp", "tui.fallback.moveUpDesc",
+		"tui.fallback.moveDown", "tui.fallback.moveDownDesc",
+		"tui.fallback.remove", "tui.fallback.removeDesc", "tui.fallback.saved",
+		"tui.providers.modelFallbackAdd", "tui.providers.modelFallbackAddDesc",
+		"tui.providers.modelFallbackRemove", "tui.providers.modelFallbackRemoveDesc",
+		"tui.providers.modelInFallback",
 	} {
 		ru := i18n.T("ru", key)
 		if ru == key || strings.TrimSpace(ru) == "" {

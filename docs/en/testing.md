@@ -291,7 +291,11 @@ missing `ARES_AGENTS_FILE` error, unknown field/tool/bad mode/unknown default er
 (model/thinking saved, empty effort removes `thinking`, reset removes `model`/`thinking` while keeping other
 fields/agents, reset of an agent whose entry becomes empty deletes the entry, reset of an absent agent/file is
 a no-op), `TestSetAgentModelCreatesFileAndRejectsInvalid`
-(file/parent dirs created; empty model/agent/path and invalid effort rejected);
+(file/parent dirs created; empty model/agent/path and invalid effort rejected),
+`TestSetAgentFallbackPreservesFieldsValidatesAndClears` (`internal/roles/fallback_test.go`: fallback order and
+other fields/agents preserved; clear removes `fallback` and an entry that held only fallback; missing file is
+a no-op on clear and created on set; 9 items / duplicate / empty spec / empty agent / empty path rejected
+without changing the file; RU duplicate error);
 self-configuration (`internal/app/selfconfig_test.go`): `TestSelfConfigToolRegistrationAndRoleMatrix`
 (`self_config` registered with `ExecutionMode: "sequential"`, actions get/validate/apply, available to
 built-in agents with `readTools` (not `explore`) / tool matrix), `TestSelfConfigGetNoSecrets` (agents_file path/exists/content,
@@ -887,11 +891,20 @@ configured `ARES_MODEL` the wizard skips the model step, probes with the provide
 only the key; `TestConnectFreshSetupSetsModel` — empty `ARES_MODEL`/`ARES_BASE_URL` (`newMenuAppFresh`):
 model picker → key + `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` + `model_change`;
 `TestConnectKeepsDefaultModelWithCustomProvider` — custom endpoint keeps the current global model;
-`TestSettingsDefaultModelItemAndPicker` — 13-item `/settings` with "Default model" right after "Agents",
+`TestSettingsDefaultModelItemAndPicker` — 14-item `/settings` with "Default model" right after "Agents",
 picker lists only connected providers and visible models, pick sets `ARES_PROVIDER`/`ARES_BASE_URL`/
 `ARES_MODEL` and `model_change`; `TestDefaultModelPickerCurrentModelShownEvenIfHidden`;
 `TestProviderModelsMakeDefaultAction` — Models screen marks the current default, actions make-default /
-hide / show, no make-default for an unconnected provider; `TestConnectProbesBeforeSavingSuccessAndModelChange`
+hide / show, no make-default for an unconnected provider; Fallback (`internal/interfaces/tui/fallback_test.go`:
+`TestFallbackScreenAddReorderRemove` — /settings → Fallback (item right after Default model), agent picker with
+primary first, add/reorder/remove in the chain with agents.json other fields preserved, back navigation;
+`TestFallbackLimitEightAndNineRejected` — 8 models shown as `maximum 8 reached`, 9th rejected with an error and
+no picker; `TestFallbackPickerFiltersConnectedAndVisible` — picker offers only connected providers and visible
+models (ui-hidden/`models.json` hidden skipped), no models → status and editor reopen;
+`TestFallbackModelsActionsUseSelectedAgent` — Models screen `fallback (<agent>)` marker and
+Add/Remove to fallback for the selected/primary agent, own primary model not offered;
+`TestFallbackSaveRollbackOnReloadFailure` — broken roles.json rolls agents.json back;
+`TestFallbackRussianLabels` — RU/EN keys); `TestConnectProbesBeforeSavingSuccessAndModelChange`
 and the other Connect save tests use `newMenuAppFresh`), named-keys manager code
 (`internal/interfaces/tui/providerkeys_test.go`: `TestAPIKeysManager` opened directly via
 `openAPIKeysPicker` — provider picker descriptions (`no keys` / `N keys · active: name`), add key (name +

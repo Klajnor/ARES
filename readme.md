@@ -33,7 +33,8 @@
   (`/tree`, `/session fork`, `/session clone`, метки), сжатие контекста, JSON-поток событий (`run --mode json`), RPC-режим
   и флаги `run --continue/--fork/--name/--no-session`, skills, шаблоны промптов, меню провайдеров/моделей
   и настроек (`/settings`: «Провайдеры» — Подключиться/Список подключённых/Модели, «Агенты», «Модель по
-  умолчанию» (пикер глобальной модели только из подключённых провайдеров и видимых моделей), лимиты;
+  умолчанию» (пикер глобальной модели только из подключённых провайдеров и видимых моделей), «Fallback»
+  (цепочка резервных моделей агента), лимиты;
   `/model`, `/thinking`, `models.json`, обновление моделей провайдера из `GET /models` в «Провайдеры» →
   «Модели»), пикер `/sessions`
   (`/sessions new`, `/sessions import`), импорт сессий Pi и OpenCode (`/sessions import`, `ares sessions
@@ -94,10 +95,13 @@
   маркер текущей модели по умолчанию и действие «сделать моделью по умолчанию»; подключение провайдера
   НЕ меняет уже настроенную дефолтную модель — сохраняется только ключ, шаг выбора модели пропускается),
   «Агенты» (модель/усилие агента с возвратом в `/settings`), «Модель по умолчанию» (глобальные
-  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`), `ares setup`, веб-API; `ares doctor`
+  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`), «Fallback» (цепочка резервных моделей выбранного агента:
+  добавить/удалить/переместить, до 8; в «Модели» — маркер `fallback (<агент>)` и действия
+  «Добавить в fallback»/«Убрать из fallback»), `ares setup`, веб-API; `ares doctor`
   показывает наличие ключа (`has_api_key`).
 - **Резервные модели (`fallback`)**: в `agents.json` у агента можно задать `"fallback": ["alibaba/qwen4-max", …]`
-  (до 8 строк `"пресет/модель[#effort]"` или `"модель"`); при сбое основного провайдера (429/5xx/сеть/таймаут/
+  (до 8 строк `"пресет/модель[#effort]"` или `"модель"`; редактируется в TUI `/settings` → «Fallback» и
+  «Провайдеры» → «Модели» → «Добавить в fallback»/«Убрать из fallback»); при сбое основного провайдера (429/5xx/сеть/таймаут/
   401/403/404) после ретраев ход пробует кандидатов по порядку с key/endpoint каждого: кандидат на том же
   endpoint наследует ключ роли (включая `api_key_env`/`ARES_<ROLE>_API_KEY`), на другом — ключ своего бакета
   `ProviderID`/`KeyEnvList()` или глобальный `AI_API_KEY` (без ролевого env-ключа), без дублирования сообщения пользователя и без повтора после уже отправленных дельт
@@ -143,9 +147,11 @@
   режиме также `Shift+Tab`), `/evolution` (сессия эволюции АРЭС: в release — новая, в пробной сборке —
   записанная сессия эволюции), `/settings` («Провайдеры» — подменю «Подключиться» (проверка ключа до
   сохранения, импорт из OpenCode), «Список подключённых» (статусы/ключи/отключение/проверка подключения/
-  модель в сессии), «Модели» (скрытие/показ моделей, маркер и выбор модели по умолчанию), «Агенты» —
+  модель в сессии), «Модели» (скрытие/показ моделей, маркер и выбор модели по умолчанию, маркер
+  `fallback (<агент>)` и действия «Добавить в fallback»/«Убрать из fallback»), «Агенты» —
   модель/усилие агента с возвратом в `/settings`, «Модель по умолчанию» — пикер глобальной модели
-  (только подключённые провайдеры и видимые модели),
+  (только подключённые провайдеры и видимые модели), «Fallback» — цепочка резервных моделей агента
+  (primary первым; добавление из подключённых/видимых моделей, вверх/вниз, удаление, до 8),
   «Разрешения» — политика allow/ask/deny с безопасным пресетом, менеджеры реестров
   «Проекты»/«Воркспейсы», язык, лимиты), `/quit`; старые команды (`/new`, `/import`, `/login`,
   `/logout`, `/copy` и др.) дают подсказку с новой формой; `@file`-подсказки, `!<команда>`, двойной Esc,
@@ -341,7 +347,7 @@ English).
   and `run --continue/--fork/--name/--no-session` flags, skills, prompt templates, provider/model and
   settings menus (`/settings`: Providers — Connect/List/Models with refresh of provider models from
   `GET /models`, Agents, Default model (global default model picker over connected providers and visible
-  models), limits; `/model`, `/thinking`, `models.json`), session
+  models), Fallback (per-agent backup model chain), limits; `/model`, `/thinking`, `models.json`), session
   picker `/sessions` (`/sessions new`, `/sessions import`), import of Pi and OpenCode sessions
   (`/sessions import`, `ares sessions import`), copy via `/session copy`, image attachments in
   user messages (png/jpeg/gif/webp, up to 4 × 5 MiB: `--image`, `@<path>`, web composer), workspace context
@@ -398,10 +404,13 @@ English).
   sanitized errors that honors `models.json` `headers`/`bearerAuth`), Models (visibility of connected
   providers, a marker on the current default model and a "make default" action), Agents (per-agent
   model/effort, Back returns to `/settings`), Default model (sets the global
-  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`); connecting a provider never changes an already configured
+  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`), Fallback (per-agent backup model chain: add from connected
+  providers/visible models, remove, move up/down, max 8; Models adds `fallback (<agent>)` markers and
+  "Add to fallback"/"Remove from fallback" actions for the selected agent); connecting a provider never changes an already configured
   default model — only the key is saved and the model step is skipped; `ares setup` and the web API.
 - **Fallback models**: `agents.json` accepts `"fallback": ["alibaba/qwen4-max", ...]` (up to 8 specs
-  `"preset/model[#effort]"` or `"model"`); when the primary provider fails (429/5xx/network/timeout/401/403/404)
+  `"preset/model[#effort]"` or `"model"`; edited in the TUI via `/settings` → "Fallback" and Providers → Models →
+  "Add to fallback"/"Remove from fallback"); when the primary provider fails (429/5xx/network/timeout/401/403/404)
   after retries, the turn tries the candidates in order with each candidate's key and endpoint: a candidate on
   the same endpoint inherits the role key (including `api_key_env`/`ARES_<ROLE>_API_KEY`), another endpoint
   uses its own `ProviderID`/`KeyEnvList()` bucket or global `AI_API_KEY` (never the role env key), without
@@ -451,7 +460,9 @@ English).
   saving, OpenCode import), List (statuses/keys/disconnect/connection probe/model in session), Models (model
   visibility, marker and "make default" action for the current default model), "Agents" - per-agent
   model/effort with Back to `/settings`, "Default model" - global default model picker (connected providers
-  and visible models only), "Permissions" - allow/ask/deny
+  and visible models only), "Fallback" - per-agent backup model chain (primary first; add from connected/visible
+  models, move up/down, remove, max 8), Models screen marks `fallback (<agent>)` and offers
+  "Add to fallback"/"Remove from fallback", "Permissions" - allow/ask/deny
   policy with a safe preset, "Projects"/"Workspaces" registry managers, language, limits), `/quit`; old commands (`/new`, `/import`, `/login`,
   `/logout`, `/copy` etc.) print a hint with
   the new form; `@file` completion, `!<command>`, double-Esc, Ctrl+G, prompt templates, skills. The

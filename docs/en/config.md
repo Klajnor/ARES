@@ -209,7 +209,7 @@ are migrated into `provider_keys` and never exported, `ARES_HOME` is process-env
 values win) is imported once into the DB while the `settings` table has no rows and no named keys exist;
 afterwards `.env` is ignored
 and `ares setup` neither creates nor updates it. Settings keys are written by the TUI menu (`/settings`:
-"Providers" → "Connect"/"List"/"Models", "Agents", "Default model", limits, language, permissions; plus `/model`,
+"Providers" → "Connect"/"List"/"Models", "Agents", "Default model", "Fallback", limits, language, permissions; plus `/model`,
 `/thinking`) and applied immediately for roles without overrides (except the
 language — after a restart; when `roles.json` or a per-role env sets its own value, the menu shows a warning
 with the effective value).
@@ -543,7 +543,11 @@ clears `ProviderID`.
 Fallback models (`agents.json` `"fallback": ["alibaba/qwen4-max", ...]`): up to 8 specs, each parsed like
 `model` (`"preset/model[#effort]"`, or `"model[#effort]"` which keeps the role's provider/base URL/`ProviderID`);
 an unknown preset or invalid `#effort` is a localized `agents.json` load error (`roles.error.presetNotFound`
-/ `roles.error.agentThinking`), more than 8 gives `roles.error.agentFallbackTooLong`; no nested fallback. The
+/ `roles.error.agentThinking`), duplicate specs give `roles.error.agentFallbackDuplicate`, more than 8 gives
+`roles.error.agentFallbackTooLong`; no nested fallback. The list is edited in the TUI via `/settings` →
+"Fallback" and Providers → Models → "Add to fallback" / "Remove from fallback" (`roles.SetAgentFallback`:
+trimmed non-empty unique specs, ≤8, written 2-space atomically preserving other fields; an empty list removes
+the field; the roles reload and the file is rolled back on error). The
 list is preserved by `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent` and exposed as
 `RoleConfig.FallbackModels`. At runtime `AgentSystem.Run` resolves candidates with
 `roles.ResolveFallbackModels` (clears the candidate's `APIKey`/`APIKeyEnv`/nested fallback), skips a candidate

@@ -292,8 +292,10 @@ Default tool matrix:
   `ProviderID`. A model without `/` is the model name with defaults; legacy `roles.json` `provider` semantics
   are unchanged (`openai`/`anthropic`); unknown preset → localized error.
 - Fallback models (`agents.json` `"fallback": ["preset/model#effort", ...]`, max 8, validated at load against
-  preset ids/effort; localized `roles.error.agentFallbackTooLong`/`presetNotFound`/`agentThinking`, no nested
-  fallback; preserved by `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent`; `RoleConfig.FallbackModels`):
+  preset ids/effort; localized `roles.error.agentFallbackTooLong`/`agentFallbackDuplicate`/`presetNotFound`/`agentThinking`, no nested
+  fallback; preserved by `SetAgentModel`/`ResetAgentModel`/`WriteAgentsContent`; edited in the TUI via
+  `/settings` → Fallback and Providers → Models → "Add to fallback"/"Remove from fallback"
+  (`roles.SetAgentFallback`, same `agents.json` schema; ≤8, unique, order preserved); `RoleConfig.FallbackModels`):
   `roles.ResolveFallbackModels(list, base, lang)` returns candidate `RoleConfig`s (`APIKey`/`APIKeyEnv`/nested
   fallback cleared; `"model"` keeps the base provider/base URL/`ProviderID`) — it loops over
   `roles.ResolveModelSpec(presets, base, spec, lang)`, the exported single-spec helper (`parseModelString` +
