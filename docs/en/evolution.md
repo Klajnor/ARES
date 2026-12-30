@@ -301,3 +301,36 @@ A separate binary update from published GitHub releases (the git-based `self_*` 
   comparison; no automatic restart (you restart ARES yourself); the startup check is only in the TUI and the
   explicit command.
 
+### Lineage: Pi and OpenCode
+
+- Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.; written in TypeScript/Node.js) is the
+  basis of ARES: its base mechanisms were reimplemented from scratch in Go; no Pi code is used.
+- OpenCode (https://opencode.ai, MIT) is the inspiration for the agent configuration format and UX: the
+  `agents.<id>` map, `mode` (`primary`/`subagent`/`all`), the `provider/model#variant` model syntax, system
+  prompt, `hidden`/`disabled`, `default_agent`, and the spirit of the built-in `build`/`plan` agents; the
+  format is implemented by ARES itself (`agents.json`), no OpenCode code is used.
+- Mechanisms ported from Pi: unified LLM API (OpenAI-compatible and Anthropic, SSE streaming, reasoning
+  effort, timeouts, usage), agent loop with tools/subagents/steering & follow-up queues, parallel tool
+  execution and tool/request/turn hooks, transient retries and overflow/`length` recovery, failed
+  (non-executed) tool results for `length`/`max_tokens` finishes with tool calls, TUI mechanisms
+  (differential rendering, themes, editor, slash suggestions, `@file`, `!command`, double-Esc, Ctrl+G
+  external editor, dialogs, markdown, sanitization), JSONL session storage as an entry tree (`/tree`,
+  `/session fork`, `/session clone`, labels), context compaction, JSON event stream (`run --mode json`), RPC
+  mode and `run --continue/--fork/--name/--no-session` flags, skills, prompt templates, provider/model and
+  settings menus (`/settings`: Providers — Connect/List/Models, Agents, Default model, Fallback, limits;
+  `/model`, `/thinking`, `models.json`, refresh of provider models from `GET /models`), session picker
+  `/sessions` (`/sessions new`, `/sessions import`), import of Pi and OpenCode sessions (`/sessions import`,
+  `ares sessions import`), copy via `/session copy`, image attachments in user messages
+  (png/jpeg/gif/webp, up to 4 × 5 MiB: `--image`, `@<path>`, web composer), workspace context files
+  `AGENTS.md`, MCP client over stdio and streamable HTTP (`mcp.json`, tools `mcp_<server>_<tool>`; tools
+  only — no resources/prompts/sampling, no legacy HTTP+SSE), OpenCode Go provider preset (`opencode-go`,
+  `OPENCODE_API_KEY`; `User-Agent: ares/<version>` and `x-opencode-session: ses_<session>` headers).
+- NOT ported from Pi: extensions/packages, subscription OAuth login (API-key only; presets and `models.json`
+  are lookup data), a live network-refreshed multi-provider model catalog (instead ARES ships an expanded
+  static catalog generated from a models.dev snapshot plus `models.json` for custom providers/models; a
+  free-form id can be typed), arbitrary (custom) session tree entries and Pi's separate usage entries (ARES
+  keeps usage in `<session>.usage.jsonl`).
+- Everything else is ARES's own: agents and delegation (`agents.json`, legacy `roles.json`), tasks and
+  projects, the knowledge store, self-update/evolution branches, binary self-update from GitHub releases
+  (`ares update`), integrations, the web UI, Go SDK setup/rebuild readiness, trial builds.
+

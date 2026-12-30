@@ -164,6 +164,11 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   non-interactive runs — line mode, `ares run`, RPC, web, subagents — returns the localized "no interactive
   user is available in this run; ask the question in your final reply instead" error and the agent asks in
   its final reply; see [tui.md](tui.md), "Agent questions (`ask_user`)" and [agent.md](agent.md)).
+- **File tools and read limits**: `grep`/`glob` — read-only code search without a shell (all roles; skipped
+  `.git`/`node_modules`, binary files, caps for results/files); `edit` — targeted replacement in an existing
+  file (workers/`build`/orchestrators; denied in code for `plan`/`reviewer`/`explore`); reads are paged: up
+  to 1000 lines / 30 000 runes per call with `start_line` continuation (NUL-binary files rejected);
+  `edit`/`self_write`/`workspace_write` preserve the existing file permission bits.
 
 - **Skills**: `SKILL.md` files are discovered recursively in `<settings dir>/skills` (user) and
   `<workspace>/.ares/skills`, `<workspace>/.agents/skills` (project; a project skill overrides a user skill

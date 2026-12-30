@@ -3764,8 +3764,9 @@ registered integration tools/prompts.
   changes in detail, minor ones briefly.
 - Detailed docs live in `docs/`: user guide `docs/ru/*.md` + `docs/en/*.md` (kept in sync), developer
   reference English-only (`architecture.md`, `agent.md`, `testing.md`), index `docs/README.md`.
-- `readme.md` (RU + EN, lowercase filename): concise bilingual overview only (features, quick start, commands,
-  key env vars, honest Pi attribution in both languages, links to docs).
+- `readme.md` (RU + EN, lowercase filename): concise bilingual overview only (what it is, key features,
+  minimal quick start, links to docs, license and Pi + OpenCode attribution in both languages); commands,
+  env vars and internals live in docs/.
 - `AGENTS.md` (English only): key rules/decisions only, under the 32 KiB prompt budget; update it only when
   rules/decisions change.
 - When user-facing behavior changes, worker/worker-very-smart update the matching docs page and key `readme.md`
