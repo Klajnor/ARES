@@ -396,6 +396,33 @@ func TestAgentPromptEscalationAndSimpleOrchestrator(t *testing.T) {
 	if strings.Contains(enSimple, "worker-very-smart") || !strings.Contains(enSimple, "You are orchestrator") || !strings.Contains(enSimple, "stop and return") {
 		t.Errorf("simple orchestrator EN prompt:\n%s", enSimple)
 	}
+	// Новые правила оркестраторов: точечные правки и тесты разрешены, но основную работу
+	// делегируют воркеру; старые запреты на редактирование убраны.
+	if !strings.Contains(smart, "точечно править") || !strings.Contains(smart, "отдавай задачу на реализацию воркеру через delegate") {
+		t.Errorf("smart prompt должен разрешать точечные правки и требовать делегировать реализацию:\n%s", smart)
+	}
+	if strings.Contains(smart, "не создавать, менять и удалять файлы") {
+		t.Errorf("smart prompt не должен содержать старый запрет редактирования:\n%s", smart)
+	}
+	if !strings.Contains(simple, "точечно править") || !strings.Contains(simple, "отдавай задачу") {
+		t.Errorf("simple prompt должен разрешать точечные правки и требовать делегировать реализацию:\n%s", simple)
+	}
+	if strings.Contains(simple, "worker-very-smart") || strings.Contains(simple, "не создавать, менять и удалять файлы") {
+		t.Errorf("simple prompt содержит запрещённые фразы:\n%s", simple)
+	}
+	enSmart := BuildSystemPrompt(rc, "orchestrator_smart", PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "en"})
+	if !strings.Contains(enSmart, "make targeted edits (edit)") || !strings.Contains(enSmart, "delegate implementation to the worker via delegate") {
+		t.Errorf("smart EN prompt должен разрешать точечные правки и требовать делегировать:\n%s", enSmart)
+	}
+	if strings.Contains(enSmart, "must not create, modify or delete files") {
+		t.Errorf("smart EN prompt не должен содержать старый запрет редактирования:\n%s", enSmart)
+	}
+	if !strings.Contains(enSimple, "targeted edits") || !strings.Contains(enSimple, "delegate implementation to the worker") {
+		t.Errorf("simple EN prompt должен разрешать точечные правки и требовать делегировать:\n%s", enSimple)
+	}
+	if strings.Contains(enSimple, "must not create, modify or delete") {
+		t.Errorf("simple EN prompt не должен содержать старый запрет редактирования:\n%s", enSimple)
+	}
 }
 
 func TestBuildAndPlanAgents(t *testing.T) {

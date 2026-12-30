@@ -3,8 +3,10 @@
 Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC](cli-rpc.md) · [Web UI](web.md) · [Sessions](sessions.md) · [Self-update](evolution.md)
 
 - **Agents and orchestration** (8 built-in agents): primary `orchestrator_smart` (default; plans, delegates and
-  escalates to `worker-very-smart`, and can delegate read-only code search to `explore`), `orchestrator`
-  (simple: delegates to `worker`/`reviewer` only), `build` (coding agent: edits files, runs checks), `plan`
+  escalates to `worker-very-smart`, can make targeted edits (`edit`) and run tests/scripts (`shell_exec`) to
+  verify facts, but delegates the main work to the worker, and can delegate read-only code search to `explore`),
+  `orchestrator` (simple: delegates to `worker`/`reviewer` only; also can make targeted edits (`edit`) and run
+  tests/scripts (`shell_exec`) but delegates the main work), `build` (coding agent: edits files, runs checks), `plan`
   (read-only planner: produces a plan, never modifies files or settings), plus subagents `worker`,
   `reviewer`, `worker-very-smart` and `explore` (fast read-only code search subagent: returns a compact
   `path:line` summary; tools `grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`,

@@ -216,12 +216,12 @@ func TestRoleToolMatrix(t *testing.T) {
 
 	rc := defaultRolesConfig(t, all, nil)
 	orch := names(rc.ToolsForRole(string(RoleOrchestrator), all))
-	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "grep", "glob", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "shell_process", "integrations_list", "skill_read", "ask_user", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
+	for _, want := range []string{"self_read", "self_list", "self_log", "self_diff", "self_checks", "self_branch", "self_push", "self_merge", "self_trial", "workspace_list", "workspace_read", "grep", "glob", "edit", "usage_stats", "web_fetch", "projects_list", "project_get", "task_current", "task_set_projects", "task_set_status", "go_sdk", "evolution_setup", "shell_exec", "shell_process", "integrations_list", "skill_read", "ask_user", "knowledge_read", "knowledge_search", "knowledge_list", "knowledge_write", "redmine_issues"} {
 		if !contains(orch, want) {
 			t.Errorf("orchestrator: нет %s", want)
 		}
 	}
-	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write", "edit", "delegate"} {
+	for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write", "delegate"} {
 		if contains(orch, forbidden) {
 			t.Errorf("orchestrator: не должно быть %s", forbidden)
 		}

@@ -760,14 +760,14 @@ func TestNewEditAndSearchToolsInRoleMatrix(t *testing.T) {
 		}
 		return false
 	}
-	for _, role := range []string{"worker", "worker-very-smart", "build"} {
+	for _, role := range []string{"worker", "worker-very-smart", "build", "orchestrator_smart", "orchestrator"} {
 		for _, tool := range []string{"edit", "grep", "glob"} {
 			if !has(role, tool) {
 				t.Errorf("%s: нет %s (tools=%v)", role, tool, rc.Role(role).Tools)
 			}
 		}
 	}
-	for _, role := range []string{"reviewer", "plan", "orchestrator_smart", "orchestrator"} {
+	for _, role := range []string{"reviewer", "plan"} {
 		for _, tool := range []string{"grep", "glob"} {
 			if !has(role, tool) {
 				t.Errorf("%s: нет %s (tools=%v)", role, tool, rc.Role(role).Tools)
@@ -782,7 +782,7 @@ func TestNewEditAndSearchToolsInRoleMatrix(t *testing.T) {
 	for _, name := range allToolNames() {
 		all = append(all, stubTool(name))
 	}
-	for _, role := range []string{"reviewer", "plan", "orchestrator_smart", "orchestrator"} {
+	for _, role := range []string{"reviewer", "plan"} {
 		got := toolNameSet(rc.ToolsForRole(role, all))
 		if got["edit"] {
 			t.Errorf("%s: edit не должен попадать в ToolsForRole (got=%v)", role, got)
@@ -791,7 +791,7 @@ func TestNewEditAndSearchToolsInRoleMatrix(t *testing.T) {
 			t.Errorf("%s: grep/glob должны быть в ToolsForRole (got=%v)", role, got)
 		}
 	}
-	for _, role := range []string{"worker", "worker-very-smart", "build"} {
+	for _, role := range []string{"worker", "worker-very-smart", "build", "orchestrator_smart", "orchestrator"} {
 		got := toolNameSet(rc.ToolsForRole(role, all))
 		if !got["edit"] || !got["grep"] || !got["glob"] {
 			t.Errorf("%s: edit/grep/glob должны быть в ToolsForRole (got=%v)", role, got)
@@ -804,6 +804,86 @@ func TestNewEditAndSearchToolsInRoleMatrix(t *testing.T) {
 	got := toolNameSet(rcStrict.ToolsForRole("worker", all))
 	if len(got) != 2 || !got["grep"] || !got["glob"] {
 		t.Errorf("strict tools [grep, glob] дал %v", got)
+	}
+}
+
+func TestOrchestratorsHaveEditWithoutSelfMutators(t *testing.T) {
+	rc := load(t, t.TempDir(), map[string]string{})
+	has := func(role, tool string) bool {
+		for _, name := range rc.Role(role).Tools {
+			if name == tool {
+				return true
+			}
+		}
+		return false
+	}
+	all := []tools.Tool{}
+	for _, name := range allToolNames() {
+		all = append(all, stubTool(name))
+	}
+	for _, role := range []string{"orchestrator_smart", "orchestrator"} {
+		for _, want := range []string{"edit", "shell_exec", "self_checks", "grep", "glob"} {
+			if !has(role, want) {
+				t.Errorf("%s: нет %s (tools=%v)", role, want, rc.Role(role).Tools)
+			}
+		}
+		// delegate не входит в список тулов роли, а выдаётся по can_delegate.
+		if r := rc.Role(role); r == nil || !r.CanDelegate || len(r.DelegateTo) == 0 {
+			t.Errorf("%s: delegate должен быть доступен (can_delegate/delegate_to)", role)
+		}
+		for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write"} {
+			if has(role, forbidden) {
+				t.Errorf("%s не должен иметь %s (tools=%v)", role, forbidden, rc.Role(role).Tools)
+			}
+		}
+		got := toolNameSet(rc.ToolsForRole(role, all))
+		if !got["edit"] || !got["shell_exec"] || !got["self_checks"] || !got["grep"] || !got["glob"] {
+			t.Errorf("%s: ToolsForRole должен содержать edit/shell_exec/self_checks/grep/glob (got=%v)", role, got)
+		}
+		for _, forbidden := range []string{"self_write", "self_commit", "self_reset", "workspace_write", "delegate"} {
+			if got[forbidden] {
+				t.Errorf("%s: ToolsForRole не должен содержать %s (got=%v)", role, forbidden, got)
+			}
+		}
+	}
+	for _, role := range []string{"reviewer", "plan", "explore"} {
+		if has(role, "edit") {
+			t.Errorf("%s не должен иметь edit (tools=%v)", role, rc.Role(role).Tools)
+		}
+		if got := toolNameSet(rc.ToolsForRole(role, all)); got["edit"] {
+			t.Errorf("%s: ToolsForRole не должен содержать edit (got=%v)", role, got)
+		}
+	}
+	// Промпты обоих оркестраторов (RU+EN): точечные правки и тесты разрешены, основная
+	// работа делегируется воркеру; старые запреты на редактирование убраны.
+	for _, lang := range []string{"ru", "en"} {
+		opts := PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: lang}
+		for _, role := range []string{"orchestrator_smart", "orchestrator"} {
+			p := BuildSystemPrompt(rc, role, opts)
+			if lang == "ru" {
+				for _, want := range []string{"точечно править", "отдавай задачу на реализацию воркеру через delegate", "edit и shell_exec", "у тебя нет self_write/self_commit/self_reset"} {
+					if !strings.Contains(p, want) {
+						t.Errorf("%s RU prompt не содержит %q:\n%s", role, want, p)
+					}
+				}
+				for _, bad := range []string{"не создавать, менять и удалять файлы", "shell_exec используй только для команд чтения", "Меняющие состояние команды и файлы АРЭС меняют только"} {
+					if strings.Contains(p, bad) {
+						t.Errorf("%s RU prompt не должен содержать %q:\n%s", role, bad, p)
+					}
+				}
+			} else {
+				for _, want := range []string{"make targeted edits (edit)", "delegate implementation to the worker via delegate", "Use edit and shell_exec", "no self_write/self_commit/self_reset"} {
+					if !strings.Contains(p, want) {
+						t.Errorf("%s EN prompt не содержит %q:\n%s", role, want, p)
+					}
+				}
+				for _, bad := range []string{"must not create, modify or delete files", "Use shell_exec only for read-only commands", "State-changing commands and ARES files are changed only by"} {
+					if strings.Contains(p, bad) {
+						t.Errorf("%s EN prompt не должен содержать %q:\n%s", role, bad, p)
+					}
+				}
+			}
+		}
 	}
 }
 

@@ -92,7 +92,12 @@ Test speed and environment isolation:
   `TestVerboseToolsCtrlOIgnoredInDialog`, `TestToolBlocksShowRoleTags`,
   `TestVerboseToolResultSanitizesANSI`, `TestVerboseToolResultLimitInVerboseMode`,
   `TestLoadSessionTranscriptFullToolTextAndVerbose`, `TestRunWithSignalCancel`,
-  `TestRunTurnWithSignalsNormalTurn`); `internal/roles` (`TestNewEditAndSearchToolsInRoleMatrix`).
+  `TestRunTurnWithSignalsNormalTurn`); `internal/roles` (`TestNewEditAndSearchToolsInRoleMatrix` —
+  `edit`/`grep`/`glob` in the role matrix: `build`/`worker`/`worker-very-smart`/`orchestrator_smart`/
+  `orchestrator` have `edit`, while read-only `reviewer`/`plan` do not (also not via `ToolsForRole`);
+  `TestOrchestratorsHaveEditWithoutSelfMutators` — orchestrators have `edit`/`shell_exec`/`self_checks`/
+  `grep`/`glob` and `delegate` but no `self_write`/`self_commit`/`self_reset`/`workspace_write`, and their
+  RU/EN prompts allow targeted edits/tests while requiring delegation of the main work to the worker).
 - Tool permissions tests: `internal/permissions` (`policy_test.go`: `TestWildcardMatchExhaustive` —
   exhaustive greedy-vs-recursive wildcard comparison over all patterns of length ≤5 from `{a,b,*,?}` ×
   strings of length ≤5 from `{a,b}`, plus validation/last-match-wins/`simple_only`/`read_only_shell`/
@@ -240,7 +245,9 @@ missing/disabled/hidden/mode, `delegate_to` unknown/disabled/mode, unknown tool,
 existing agents), `TestAgentsFileLookup` (`ARES_AGENTS_FILE` must exist; settingsDir → dataDir),
 `TestAgentsLegacyPrimaryModeValidation`, `TestAgentPromptEscalationAndSimpleOrchestrator` (smart prompt
 escalates to worker-very-smart; simple orchestrator has no escalation; shared prompt rules list the
-`self_branch` current/list restriction of `orchestrator_smart`/`orchestrator`/`plan`/`reviewer`),
+`self_branch` current/list restriction of `orchestrator_smart`/`orchestrator`/`plan`/`reviewer`; orchestrator
+prompts allow targeted edits (`edit`) and tests/scripts (`shell_exec`) but require delegating the main work
+to the worker; the old "must not create, modify or delete files" wording is gone),
 `TestBuildAndPlanAgents` (build: worker tools, no delegate, shared ARES safety/evolution rules in the
 prompt; plan: read-only tools, prompt forbids modifications; tool matrix extended for the new agents,
 including the `ask_user` matrix — `orchestrator_smart`/`orchestrator`/`build`/`plan` have it, `worker`/
@@ -254,7 +261,8 @@ custom agent from `agents.json`, only fields `agents.json` did not set; env stil
 enforced in tools (`internal/tools/builtin/readonly.go` `isReadOnlyRole`; covered in `go_sdk_test.go`,
 `evolution_setup_test.go`, `projects_test.go`, `evolution_test.go`, `edit_test.go` — `install` of `go_sdk`/
 `evolution_setup` denied, `task_set_projects`/`task_set_status` denied, `self_branch` create/switch denied
-while `current`/`list` allowed, `edit` denied; `TestSelfBranchTool` loops over `orchestrator_smart`,
+while `current`/`list` allowed, `edit` denied — only for `plan`/`reviewer`/`explore`; `orchestrator_smart`/
+`orchestrator` are not read-only roles and do have `edit`; `TestSelfBranchTool` loops over `orchestrator_smart`,
 `orchestrator`, `reviewer`, `plan` and `explore`); built-in `explore` role tests
 (`internal/roles/explore_test.go`: role properties, `builtinOrder` once, `orchestrator_smart` default
 delegate list ends with `explore`, simple `orchestrator` stays `worker`/`reviewer` only, real builtin

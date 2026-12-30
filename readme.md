@@ -55,7 +55,9 @@
 
 ### Возможности
 - **Агенты и оркестрация** (8 встроенных агентов): `orchestrator_smart` (по умолчанию: планирует, делегирует,
-  эскалирует), `orchestrator` (простой), `build` (правит код и запускает проверки), `plan` (только чтение,
+  эскалирует; может точечно править файлы (`edit`) и запускать тесты/скрипты (`shell_exec`), но основную
+  работу делегирует воркерам), `orchestrator` (простой; тоже может точечно править файлы и запускать
+  тесты/скрипты, но основную работу делегирует), `build` (правит код и запускает проверки), `plan` (только чтение,
   составляет план), субагенты `worker`/`reviewer`/`worker-very-smart` и `explore` — быстрый read-only поиск
   по коду с компактным отчётом `путь:строка` (без `shell_exec`); `orchestrator_smart` может запускать
   несколько независимых read-only делегаций `explore` параллельно (до 4 одновременно; смешанные батчи и
@@ -210,7 +212,7 @@
   (`output`/`stop`: чтение логов и статуса фонового процесса с маскировкой секретов и остановка его
   дерева/группы; процессы переживают отмену хода и останавливаются при выходе АРЭС; доступен ролям с
   `shell_exec`, не `explore`; исключён в `ares eval`), `edit` (точечная
-  замена в существующем файле, только у `worker`/`worker-very-smart`/`build`; `reviewer`/`plan` запрещены в
+  замена в существующем файле; у `worker`/`worker-very-smart`/`build`/`orchestrator_smart`/`orchestrator`; `plan`/`reviewer`/`explore` запрещены в
   коде), `grep`/`glob` (поиск по коду без shell, все роли), чтение файлов страницами до 1000 строк/30 000
   символов с продолжением `start_line`; `edit`/`self_write`/`workspace_write` сохраняют права файла.
 - **Самообновление**: ветки `evolution/<фича>`, `self_*`-инструменты (`self_push` не пушит `main`/`master` —
@@ -374,7 +376,9 @@ English).
 
 ### Features
 - **Agents and orchestration** (8 built-in agents): `orchestrator_smart` (default: plans, delegates,
-  escalates), `orchestrator` (simple), `build` (edits code and runs checks), `plan` (read-only planner),
+  escalates; can make targeted edits (`edit`) and run tests/scripts (`shell_exec`) but delegates the main
+  work to workers), `orchestrator` (simple; also can make targeted edits and run tests/scripts but delegates
+  the main work), `build` (edits code and runs checks), `plan` (read-only planner),
   subagents `worker`/`reviewer`/`worker-very-smart` and `explore` — fast read-only code search with a
   compact `path:line` report (no `shell_exec`); `orchestrator_smart` can run several independent read-only
   `explore` delegations in parallel (up to 4 at once; mixed batches and `ARES_TOOL_EXECUTION=sequential`
@@ -525,8 +529,8 @@ English).
   (`output`/`stop`: reads status and logs of a background process with secrets masked and stops its
   process tree/group; processes survive turn cancellation and are stopped when ARES exits; available to
   roles with `shell_exec`, never to `explore`; excluded in `ares eval`), `edit` (targeted fragment
-  replacement in an existing file; only `worker`/`worker-very-smart`/`build`, denied in code for
-  `reviewer`/`plan`), `grep`/`glob` (code search without a shell, all roles), paged file reads up to
+  replacement in an existing file; only `worker`/`worker-very-smart`/`build`/`orchestrator_smart`/`orchestrator`, denied in code for
+  `plan`/`reviewer`/`explore`), `grep`/`glob` (code search without a shell, all roles), paged file reads up to
   1000 lines / 30 000 chars with `start_line` continuation; `edit`/`self_write`/`workspace_write` preserve
   the existing file permissions.
 - **Self-update**: `evolution/<feature>` branches, `self_*` tools (`self_push` refuses `main`/`master` — use

@@ -3,6 +3,23 @@
 Формат: новые записи сверху. Каждая запись — на русском и английском. /
 Newest entries first. Every entry is bilingual RU + EN.
 
+## 2026-12-30 — оркестраторы могут точечно править файлы (edit) и запускать тесты/скрипты; промпты: не делать основную работу самому, а делегировать воркеру
+## 2026-12-30 — orchestrators may make targeted edits (edit) and run tests/scripts; prompts: do not do the main work yourself — delegate to the worker
+
+### Русский
+- **Дефолтные оркестраторы** (`orchestrator_smart`, `orchestrator`): `orchestratorTools` += `edit` — могут точечно править файлы, запускать тесты/скрипты (`shell_exec`) и проверять факты. Основную реализацию и коммиты по-прежнему делают воркеры/`build`: `self_write`/`self_commit`/`self_reset`/`workspace_write` у оркестраторов нет, `self_branch` только `current`/`list`, `isReadOnlyRole` (reviewer/plan/explore) не изменён.
+- **Промпты оркестраторов** (`orchestratorPrompt`, `simpleOrchestratorPrompt`, RU+EN): явно зафиксировано «не выполнять основную работу самому — анализировать, проверять факты, декомпозировать и отдавать задачу на реализацию воркеру через `delegate`»; убраны старые запреты на редактирование файлов («не создавать, менять и удалять файлы», «shell_exec только для команд чтения», «Меняющие состояние команды и файлы АРЭС меняют только воркеры»).
+- **Следствие**: `ares eval --agent orchestrator_smart` теперь выбирает 4 code-сценария (эвристика по наличию `edit`/`self_write`/`workspace_write`); `plan`/`reviewer`/`explore` остаются read-only (`edit` запрещён в коде).
+- **Тесты/доки**: новый `TestOrchestratorsHaveEditWithoutSelfMutators`; обновлены `TestNewEditAndSearchToolsInRoleMatrix`, `TestAgentPromptEscalationAndSimpleOrchestrator`, `TestRoleToolMatrix`, `TestAgentPermissionsViewPolicyRules`, `TestEvalDisablesDelegationAndAttributesSingleModel`; `docs/en/agent.md`, `docs/en/architecture.md`, `docs/en|ru/config.md`, `docs/en|ru/cli-rpc.md` (матрица тулов), `docs/en/testing.md`, `readme.md` (матрица тулов), `AGENTS.md`.
+
+### English
+- **Default orchestrators** (`orchestrator_smart`, `orchestrator`): `orchestratorTools` += `edit` — they may make targeted edits, run tests/scripts (`shell_exec`) and verify facts. The main implementation and commits are still done by workers/`build`: orchestrators have no `self_write`/`self_commit`/`self_reset`/`workspace_write`, `self_branch` stays `current`/`list` only, and `isReadOnlyRole` (reviewer/plan/explore) is unchanged.
+- **Orchestrator prompts** (`orchestratorPrompt`, `simpleOrchestratorPrompt`, RU+EN): explicitly state "do not do the main work yourself — analyse, verify facts, break the task down and delegate implementation to the worker via `delegate`"; the old edit prohibitions ("must not create, modify or delete files", "Use shell_exec only for read-only commands", "State-changing commands and ARES files are changed only by workers") were removed.
+- **Consequence**: `ares eval --agent orchestrator_smart` now selects the 4 code scenarios (heuristic based on `edit`/`self_write`/`workspace_write` presence); `plan`/`reviewer`/`explore` remain read-only (`edit` denied in code).
+- **Tests/docs**: new `TestOrchestratorsHaveEditWithoutSelfMutators`; updated `TestNewEditAndSearchToolsInRoleMatrix`, `TestAgentPromptEscalationAndSimpleOrchestrator`, `TestRoleToolMatrix`, `TestAgentPermissionsViewPolicyRules`, `TestEvalDisablesDelegationAndAttributesSingleModel`; `docs/en/agent.md`, `docs/en/architecture.md`, `docs/en|ru/config.md`, `docs/en|ru/cli-rpc.md` (tool matrix), `docs/en/testing.md`, `readme.md` (tool matrix), `AGENTS.md`.
+
+---
+
 ## 2026-12-30 — настройки агентов, часть C: добавление и удаление агентов/субагентов в TUI («+ Добавить агента…», мастер создания; «Удалить агента»)
 ## 2026-12-30 — agent settings, part C: add/delete agents and subagents in the TUI ("+ Add agent…" creation wizard; "Delete agent")
 
