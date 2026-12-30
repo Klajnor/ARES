@@ -1540,6 +1540,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `DefaultInstallDir()` (`~/.ares/go`) — `ares setup-go --force` reinstalls over an existing Go. Knobs:
   `ARES_GO_DL_URL` (mirror/test base URL), `ARES_GO_SDK_DIR` (parent of `go/` override, also searched by
   `Detect`), `ARES_GO_NO_PATH=1` (do not modify PATH — used by tests).
+  All `sdk.error.*` messages pass `security.MaskURLSecrets` (the `ARES_GO_DL_URL` base URL and
+  `%v` error text may contain userinfo/query secrets); test `TestInstallErrorsMaskBaseURLSecrets`.
 - `internal/srcfetch/` — cloning the ARES sources for self-evolution: `Status(ctx, dir)`
   (`Info{dir, present, is_repo, module_ok}`), `DistributionURL(ctx, rootDir)` (`ARES_SRC_URL` →
   `buildinfo.Resolve(...).Distribution` from `ARES_GITHUB_REPO`/origin remote → `buildinfo.GitHubURL`; a git
@@ -2761,18 +2763,25 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   resolved — Unix atomic rename, Windows rename old exe to `<exe>.old-<pid>` then temp → target (rollback on
   error, best-effort removal); `CleanupOldBackups` → `cleanupDir(dir, base, pid)` (all platforms, best-effort):
   removes stale `.ares-update-*` temp files and `<exe>.old-*` backups except the current pid's backup;
-  `Install`: DownloadAndVerify + replace (nil → ReplaceExecutable)). Tests: `internal/updater/updater_test.go`
+  `Install`: DownloadAndVerify + replace (nil → ReplaceExecutable); `LatestRelease`/`fetchLimited` go through
+  `updateHTTPClient` (a copy of the caller client: `Timeout` only when the client has none — 30 s for
+  metadata and 5 min for downloads; `CheckRedirect` validates every redirect via `validUpdateURL`, limit
+  `maxUpdateRedirects` = 10, the caller's own CheckRedirect is called after), and `*url.Error` is masked by
+  `maskURLError`/`security.MaskURLSecrets` so the URL never leaks query secrets). Tests:
+  `internal/updater/updater_test.go`
   (`TestParseVersion`, `TestIsNewer`, `TestAssetName`, `TestCheckEnabled`, `TestValidUpdateURL` — https and
   loopback http valid, empty/malformed/non-loopback http/ftp/file invalid, errors do not leak query,
   `TestCurrentRepoAndVersion`, `TestLatestRelease`, `TestCheckNow` incl. "matching asset missing returns nil
   and caches tag", "checksums asset missing returns nil and caches tag", "insecure API base errors without
   request", "insecure asset URL errors", `TestDownloadAndVerify`, `TestCleanupDir`, `TestReplaceFile`,
-  `TestInstall`, `TestCheckStartupCache`).
+  `TestInstall`, `TestCheckStartupCache`, `TestFetchLimitedRedirectValidation`, `TestUpdateHTTPClient`,
+  `TestLatestReleaseRedirectValidation`).
 - `internal/security/` — secret redaction: `*_API_KEY` env values (`AI_API_KEY`, `ARES_API_KEY`,
   `OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, … any `^[A-Z][A-Z0-9_]*_API_KEY$`, length ≥ 4) and `*_TOKEN`
   env values (`^[A-Z][A-Z0-9_]*_TOKEN$`, length ≥ 12 and containing at least one ASCII letter — numeric
   values like `BUILD_TOKEN=20261227` stay unmasked), longest first with deduplication; `MaskURL`/`MaskURLs`
-  (URL userinfo); `shell_exec`, `self_log` and `self_diff` outputs pass `Redact(MaskURLs(...))`.
+  (URL userinfo); `MaskURLSecrets` (userinfo + secret query/fragment parameters + `Redact`):
+  `shell_exec`, `shell_process`, `self_log` and `self_diff` outputs pass `MaskURLSecrets(...)`.
   Machine-bound secret protection (`machinekey*.go`):
   `ProtectSecret(plain)`/`UnprotectSecret(enc)` with fixed entropy `ares-provider-key-v1`; Windows
   (`machinekey_windows.go`) — DPAPI machine scope (`CryptProtectData`/`CryptUnprotectData`,
@@ -3278,7 +3287,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
    truncated output; missing Go → error with a hint.
 8. `shell_exec({command, cwd?, timeout_ms?})`: Windows `powershell -NoProfile -NonInteractive -Command` with
    UTF-8 output encoding, otherwise `sh -c`; timeout kills the process tree; output truncated and sanitized
-   with `Redact(MaskURLs(...))`; a non-zero exit code or timeout is returned as a tool error
+   with `MaskURLSecrets(...)`; a non-zero exit code or timeout is returned as a tool error
    (`Error: exit code: ...`, `isError: true`) with the same code/output text.
 9. Trial run, accept/rework/cleanup and smooth restart (`internal/trial`, `self_trial`, `ares trial
    status|build|start|rollback`, `internal/restart`): `build` compiles the trial binary `bin/ares-trial(.exe)`

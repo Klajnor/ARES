@@ -112,8 +112,9 @@ func (p *bgProc) isExited() bool {
 	return p.exited
 }
 
-// formatOutput — первая строка статуса и хвост общего лога (секреты маскируются
-// до усечения, усечение делает вызывающий).
+// formatOutput — первая строка статуса и хвост общего лога (секреты,
+// userinfo и query/fragment-секреты URL маскируются MaskURLSecrets до
+// усечения, усечение делает вызывающий).
 func (p *bgProc) formatOutput() string {
 	p.mu.Lock()
 	exited, code := p.exited, p.exitCode
@@ -123,7 +124,7 @@ func (p *bgProc) formatOutput() string {
 		status = fmt.Sprintf("status: exited (exit code: %d)", code)
 	}
 	tail := string(p.ring.TailBytes())
-	body := strings.TrimSpace(security.Redact(security.MaskURLs(tail)))
+	body := strings.TrimSpace(security.MaskURLSecrets(tail))
 	if body == "" {
 		body = "(нет вывода)"
 	}

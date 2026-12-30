@@ -576,7 +576,7 @@ Default tool matrix:
   `exec.CommandContext`, so cancelling one turn does not kill a background process. `shell_process({id,
   action?})`: `id` is required, `action` is `"output"` (default) or `"stop"`. `output` returns the first
   line `status: running` or `status: exited (exit code: N)` plus the recent combined stdout+stderr tail
-  (secrets masked with `security.Redact(security.MaskURLs(...))` before truncation, output capped at
+  (secrets masked with `security.MaskURLSecrets(...)` before truncation, output capped at
   30 000 runes plus a short truncation note with head 25% + tail 75%) — reading a running or already
   finished process (including a non-zero exit code) is a **successful** result with the status in the
   text. `stop` terminates the process tree/group (`killProcessTree`: `taskkill /T /F` on Windows,
@@ -611,10 +611,12 @@ Default tool matrix:
   http/https; only **public destination addresses** are allowed (SSRF guard:
   `isBlockedWebFetchIP`/`resolveWebFetchHost`/`validateWebFetchURL` block loopback, private
   RFC 1918/ULA, link-local/cloud metadata `169.254.169.254`, CGNAT `100.64/10`, multicast/broadcast,
-  `0/8`, unspecified and their IPv4-mapped/compatible/NAT64/6to4 forms; a hostname is refused if ANY
+  `0/8`, unspecified and their IPv4-mapped/compatible/NAT64/IPv4-translated (`::ffff:0:0:0/96`)/6to4
+  forms; a hostname is refused if ANY
   resolved address is non-public; the same check runs for every redirect in `CheckRedirect`; the
   dedicated `http.Transport` resolves and re-validates right before connecting — DNS-rebinding
-  protection — and dials the allowed IP literal directly, environment proxies are not used; refusals
+  protection — and dials the allowed IP literal directly, environment proxies are not used (ignores
+  `HTTP(S)_PROXY`); refusals
   are localized via `webfetch.error.*` keys); returns status, content-type and text; secrets redacted.
 
 

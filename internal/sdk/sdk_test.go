@@ -872,3 +872,74 @@ func TestEnsureAlreadyInstalled(t *testing.T) {
 		t.Errorf("Ensure = %+v / %+v", res, det)
 	}
 }
+
+// TestInstallErrorsMaskBaseURLSecrets: ошибки sdk.error.* (текст i18n + URL из baseURL
+// + %v *url.Error) проходят security.MaskURLSecrets, поэтому userinfo и query-секреты
+// из ARES_GO_DL_URL не утекают в тексты ошибок.
+func TestInstallErrorsMaskBaseURLSecrets(t *testing.T) {
+	t.Run("connection refused masks userinfo and query token", func(t *testing.T) {
+		_, err := Install(context.Background(), InstallOptions{
+			BaseURL: "http://user:s3cr3tpass@127.0.0.1:1/dl?token=qtoksecret777",
+			Dir:     t.TempDir(),
+			AddPath: false,
+			Timeout: 5 * time.Second,
+		})
+		if err == nil {
+			t.Fatal("Install к недоступному BaseURL должен вернуть ошибку")
+		}
+		msg := err.Error()
+		for _, leak := range []string{"s3cr3tpass", "user:", "qtoksecret777"} {
+			if strings.Contains(msg, leak) {
+				t.Errorf("утечка %q в ошибке: %q", leak, msg)
+			}
+		}
+		if !strings.Contains(msg, "***") {
+			t.Errorf("ожидалась маскировка *** в ошибке: %q", msg)
+		}
+	})
+
+	t.Run("HTTP 500 masks userinfo and query api_key", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}))
+		defer srv.Close()
+		host := strings.TrimPrefix(srv.URL, "http://")
+		_, err := Install(context.Background(), InstallOptions{
+			BaseURL: "http://user:pass@" + host + "/dl?api_key=apikeysecret888",
+			Dir:     t.TempDir(),
+			AddPath: false,
+			Timeout: 5 * time.Second,
+		})
+		if err == nil {
+			t.Fatal("Install при HTTP 500 должен вернуть ошибку")
+		}
+		msg := err.Error()
+		for _, leak := range []string{"pass@", "apikeysecret888"} {
+			if strings.Contains(msg, leak) {
+				t.Errorf("утечка %q в ошибке: %q", leak, msg)
+			}
+		}
+		if !strings.Contains(msg, "HTTP 500") || !strings.Contains(msg, "***") {
+			t.Errorf("ожидались HTTP 500 и ***: %q", msg)
+		}
+	})
+
+	t.Run("downloadAndVerify masks secrets", func(t *testing.T) {
+		_, err := downloadAndVerify(context.Background(), InstallOptions{
+			BaseURL: "http://user:dlpass@127.0.0.1:1/dl?token=dlsecret999",
+			Timeout: 5 * time.Second,
+		}, &downloadFile{Filename: "go1.27.5.linux-amd64.tar.gz"})
+		if err == nil {
+			t.Fatal("downloadAndVerify к недоступному BaseURL должен вернуть ошибку")
+		}
+		msg := err.Error()
+		for _, leak := range []string{"dlpass", "dlsecret999"} {
+			if strings.Contains(msg, leak) {
+				t.Errorf("утечка %q в ошибке: %q", leak, msg)
+			}
+		}
+		if !strings.Contains(msg, "***") {
+			t.Errorf("ожидалась маскировка *** в ошибке: %q", msg)
+		}
+	})
+}

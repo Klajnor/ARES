@@ -18,6 +18,9 @@ func KillPID(pid int) error {
 	if err != nil {
 		return err
 	}
+	// os.FindProcess на Windows открывает handle процесса — закрываем его (как в
+	// ProcessAlive), иначе handle утекает до выхода процесса.
+	defer p.Release()
 	return killProcessTree(p)
 }
 
@@ -47,6 +50,11 @@ func killProcessTree(p *os.Process) error {
 			taskkill = candidate
 		}
 	}
-	_ = exec.Command(taskkill, "/T", "/F", "/PID", strconv.Itoa(p.Pid)).Run()
+	if err := exec.Command(taskkill, "/T", "/F", "/PID", strconv.Itoa(p.Pid)).Run(); err == nil {
+		// taskkill уже завершил процесс (и дерево). Повторный TerminateProcess для
+		// завершённого процесса возвращает Access denied — это не ошибка.
+		_ = p.Kill()
+		return nil
+	}
 	return p.Kill()
 }

@@ -30,11 +30,15 @@ const (
 // webFetchQueryRe маскирует значения query-параметров в тексте ошибок (?token=secret → ?token=***).
 var webFetchQueryRe = regexp.MustCompile(`([?&][^=&\s"']+)=([^&\s"']+)`)
 
-// webFetchBlockedPrefixes — IPv6-префиксы трансляции во встроенный IPv4 (NAT64, RFC 6052/8215):
+// webFetchBlockedPrefixes — IPv6-префиксы трансляции во встроенный IPv4: NAT64 (RFC 6052/8215),
+// IPv4-translated (RFC 6052/6145 SIIT, ::ffff:0:0:0/96; адрес вида ::ffff:0:127.0.0.1) и
+// IPv4-mapped (::ffff:0:0/96 — defense-in-depth, обычно снимается Unmap в webFetchAddrFromIP):
 // через них можно обратиться к внутреннему IPv4-адресу, поэтому считаются не-публичными.
 var webFetchBlockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("::ffff:0:0:0/96"),
+	netip.MustParsePrefix("::ffff:0:0/96"),
 }
 
 // Seam-переменные для тестов; в продакшене — настоящий резолвер, настоящий валидатор и настоящий
@@ -94,7 +98,8 @@ func webFetchAddrFromIP(ip net.IP) (netip.Addr, bool) {
 // 192.168/16, fc00::/7), link-local и cloud metadata (169.254/16, fe80::/10), multicast
 // (224/4, ff00::/8), broadcast и зарезервированные (240/4, 255.255.255.255), «this network»
 // (0/8, ::), CGNAT (100.64/10), а также IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible,
-// NAT64 (64:ff9b::/96, 64:ff9b:1::/48) и 6to4 (2002::/16) формы этих адресов.
+// IPv4-translated (::ffff:0:0:0/96), NAT64 (64:ff9b::/96, 64:ff9b:1::/48) и 6to4 (2002::/16)
+// формы этих адресов.
 // Нераспознанный адрес тоже считается заблокированным (fail-closed).
 func isBlockedWebFetchIP(ip net.IP) bool {
 	addr, ok := webFetchAddrFromIP(ip)
@@ -164,14 +169,11 @@ func resolveWebFetchHost(ctx context.Context, host string) ([]net.IP, error) {
 	return ips, nil
 }
 
-// validateWebFetchURL проверяет схему и что хост указывает на публичный адрес (SSRF-защита).
-// Вызывается для исходного URL и для каждого редиректа.
+// validateWebFetchURL проверяет, что URL не nil, хост непустой и указывает на публичный адрес
+// (SSRF-защита). Схему проверяют вызывающие (исходный URL в Execute и CheckRedirect).
 func validateWebFetchURL(ctx context.Context, u *url.URL) error {
 	if u == nil {
 		return webFetchBlocked("%s", i18n.T(i18n.Lang(), "webfetch.error.hostEmpty"))
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return webFetchBlocked("redirect to unsupported scheme %q", u.Scheme)
 	}
 	host := u.Hostname()
 	if host == "" {

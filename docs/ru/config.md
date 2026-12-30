@@ -147,7 +147,7 @@
   каталога), тулы `knowledge_write/read/search/list`.
 
 - **Инструменты**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
-  `task_set_projects`/`task_set_status`, `shell_exec` (вывод усекается и очищается `Redact`+`MaskURLs`;
+  `task_set_projects`/`task_set_status`, `shell_exec` (вывод усекается и очищается `MaskURLSecrets`;
   ненулевой код выхода или таймаут — ошибка инструмента — `Error: exit code: ...`, `isError: true` — с тем же
   текстом кода/вывода для модели; необязательный `background: true` запускает команду в фоне через
   `BgManager` Runtime, возвращает `background process started (id: <hex>)`, игнорирует `timeout_ms`, не
@@ -161,7 +161,8 @@
   `explore`; исключён из `ares eval`; лимиты: ≤16 работающих процессов, общий кольцевой буфер 4 MiB,
   ≤128 хранимых записей, новых env-переменных нет), `web_fetch` (HTTP(S) GET, 20 с, 10 редиректов, до 2 МБ, усечение по
   `max_chars`; только публичные адреса назначения — loopback, приватные, link-local/metadata, CGNAT
-  и multicast отклоняются, причём для исходного URL, для каждого редиректа и на этапе dial),
+  и multicast отклоняются, причём для исходного URL, для каждого редиректа и на этапе dial; игнорирует
+  `HTTP(S)_PROXY` (соединяется напрямую с проверенным адресом)),
   `usage_stats`, `go_sdk`, `evolution_setup`, `integrations_list`, `delegate`, `ask_user`
   (`{question}` — только основные агенты: `orchestrator_smart`, `orchestrator`, `build`, `plan`;
   последовательный; задаёт вопрос интерактивному пользователю в полноэкранном TUI и возвращает ответ без

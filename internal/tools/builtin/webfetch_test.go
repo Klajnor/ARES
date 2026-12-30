@@ -206,6 +206,24 @@ func TestWebFetchRedirects(t *testing.T) {
 	}
 }
 
+// TestWebFetchRejectsUnsupportedSchemeRedirect: CheckRedirect по-прежнему отклоняет
+// редирект на неподдерживаемую схему (единственная оставшаяся проверка схемы после
+// удаления мёртвой из validateWebFetchURL).
+func TestWebFetchRejectsUnsupportedSchemeRedirect(t *testing.T) {
+	allowLoopbackWebFetch(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "ftp://example.com/x", http.StatusFound)
+	}))
+	defer srv.Close()
+	_, err := WebFetchTool().Execute(context.Background(), map[string]any{"url": srv.URL}, tools.ToolContext{})
+	if err == nil {
+		t.Fatal("редирект на ftp должен отклоняться")
+	}
+	if !strings.Contains(err.Error(), "unsupported scheme") {
+		t.Errorf("ожидалось 'unsupported scheme': %v", err)
+	}
+}
+
 func TestWebFetchMasksUserInfoInErrors(t *testing.T) {
 	allowLoopbackWebFetch(t)
 	tool := WebFetchTool()
@@ -320,6 +338,8 @@ func TestIsBlockedWebFetchIP(t *testing.T) {
 		"::127.0.0.1", "::10.0.0.1", // IPv4-compatible (устаревшая форма)
 		"2002:7f00:1::1", "2002:a00:1::1", // 6to4 со встроенным 127.0.0.1 / 10.0.0.1
 		"64:ff9b::7f00:1", "64:ff9b::a00:1", // NAT64 со встроенным 127.0.0.1 / 10.0.0.1
+		// IPv4-translated (RFC 6052/6145 SIIT, ::ffff:0:0:0/96): весь префикс не публичный
+		"::ffff:0:127.0.0.1", "::ffff:0:10.0.0.1", "::ffff:0:169.254.169.254", "::ffff:0:8.8.8.8",
 	}
 	for _, s := range blocked {
 		ip := net.ParseIP(s)
@@ -383,6 +403,7 @@ func TestWebFetchBlocksNonPublicTargets(t *testing.T) {
 		"http://10.0.0.1/",
 		"http://192.168.1.1/",
 		"http://[::ffff:127.0.0.1]:5887/",
+		"http://[::ffff:0:127.0.0.1]:5887/", // IPv4-translated
 	} {
 		_, err := tool.Execute(ctx, map[string]any{"url": raw}, tools.ToolContext{})
 		if err == nil {

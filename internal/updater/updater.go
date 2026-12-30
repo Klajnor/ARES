@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"ares/internal/buildinfo"
+	"ares/internal/security"
 )
 
 // validUpdateURL проверяет схему URL обновления: https, либо http только для loopback-хостов.
@@ -59,7 +60,54 @@ const (
 
 	checksumsAssetName = "checksums.txt"
 	userAgent          = "ares"
+
+	// maxUpdateRedirects — предел редиректов для запросов обновления.
+	maxUpdateRedirects = 10
+	// updateCheckTimeout — таймаут запросов метаданных (LatestRelease и т.п.).
+	updateCheckTimeout = 30 * time.Second
+	// updateDownloadTimeout — таймаут скачивания ассета/контрольных сумм.
+	updateDownloadTimeout = 5 * time.Minute
 )
+
+// updateHTTPClient возвращает копию клиента с таймаутом по умолчанию (если у
+// клиента своего нет) и CheckRedirect, который валидирует каждый редирект через
+// validUpdateURL (лимит maxUpdateRedirects) и затем вызывает прежний CheckRedirect.
+// Исходный клиент не мутируется; Transport переиспользуется.
+func updateHTTPClient(client *http.Client, timeout time.Duration) *http.Client {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	c := *client
+	if c.Timeout <= 0 {
+		c.Timeout = timeout
+	}
+	prev := c.CheckRedirect
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > maxUpdateRedirects {
+			return fmt.Errorf("updater: too many redirects (max %d)", maxUpdateRedirects)
+		}
+		if err := validUpdateURL(req.URL.String()); err != nil {
+			return err
+		}
+		if prev != nil {
+			return prev(req, via)
+		}
+		return nil
+	}
+	return &c
+}
+
+// maskURLError маскирует URL в *url.Error (userinfo и query/fragment-секреты),
+// сохраняя тип ошибки и цепочку Unwrap (errors.Is(context.Canceled/DeadlineExceeded)).
+func maskURLError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		masked := *ue
+		masked.URL = security.MaskURLSecrets(masked.URL)
+		return &masked
+	}
+	return err
+}
 
 // Update — доступное обновление для текущей платформы.
 type Update struct {
@@ -139,6 +187,7 @@ func LatestRelease(ctx context.Context, httpClient *http.Client, apiBase, repo s
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
+	httpClient = updateHTTPClient(httpClient, updateCheckTimeout)
 	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
 	if base == "" {
 		base = DefaultAPIBase
@@ -154,7 +203,7 @@ func LatestRelease(ctx context.Context, httpClient *http.Client, apiBase, repo s
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("updater: latest release request: %w", err)
+		return nil, fmt.Errorf("updater: latest release request: %w", maskURLError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -393,14 +442,15 @@ func parseChecksum(data []byte, name string) (string, bool) {
 }
 
 func fetchLimited(ctx context.Context, client *http.Client, rawURL string, max int64) ([]byte, error) {
+	client = updateHTTPClient(client, updateDownloadTimeout)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("request: %w", err)
+		return nil, fmt.Errorf("request: %w", maskURLError(err))
 	}
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request: %w", err)
+		return nil, fmt.Errorf("request: %w", maskURLError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

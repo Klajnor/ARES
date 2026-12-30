@@ -670,7 +670,7 @@ func SelfTools() []tools.Tool {
 				if err != nil {
 					return "", err
 				}
-				return security.Redact(security.MaskURLs(out)), nil
+				return security.MaskURLSecrets(out), nil
 			},
 		},
 		{
@@ -690,7 +690,7 @@ func SelfTools() []tools.Tool {
 				if diff == "" {
 					diff = "(нет изменений)"
 				}
-				return fsutil.Truncate(security.Redact(security.MaskURLs(fmt.Sprintf("status:\n%s\n\ndiff:\n%s", status, diff))), maxOutput), nil
+				return fsutil.Truncate(security.MaskURLSecrets(fmt.Sprintf("status:\n%s\n\ndiff:\n%s", status, diff)), maxOutput), nil
 			},
 		},
 	}

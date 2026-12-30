@@ -1078,3 +1078,131 @@ func TestCheckStartupCache(t *testing.T) {
 		}
 	})
 }
+
+// TestFetchLimitedRedirectValidation: fetchLimited валидирует каждый редирект
+// (https или loopback http), ограничивает их число и сохраняет CheckRedirect клиента;
+// URL в *url.Error маскируется (query-секреты не утекают).
+func TestFetchLimitedRedirectValidation(t *testing.T) {
+	t.Run("insecure redirect rejected", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://example.com/steal?token=redirectsecret777", http.StatusFound)
+		}))
+		defer srv.Close()
+		_, err := fetchLimited(context.Background(), srv.Client(), srv.URL+"/bad", 1024)
+		if err == nil {
+			t.Fatal("редирект на внешний http должен отклоняться")
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "https required") {
+			t.Errorf("нет 'https required': %q", msg)
+		}
+		if strings.Contains(msg, "redirectsecret777") {
+			t.Errorf("query-секрет в ошибке не замаскирован: %q", msg)
+		}
+	})
+
+	t.Run("loopback redirect ok", func(t *testing.T) {
+		srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, "payload-ok")
+		}))
+		defer srvB.Close()
+		srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, srvB.URL+"/final", http.StatusFound)
+		}))
+		defer srvA.Close()
+		body, err := fetchLimited(context.Background(), srvA.Client(), srvA.URL+"/go", 1024)
+		if err != nil {
+			t.Fatalf("fetchLimited loopback redirect: %v", err)
+		}
+		if string(body) != "payload-ok" {
+			t.Errorf("body = %q, want payload-ok", body)
+		}
+	})
+
+	t.Run("too many redirects", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/loop", http.StatusFound)
+		}))
+		defer srv.Close()
+		_, err := fetchLimited(context.Background(), srv.Client(), srv.URL+"/loop", 1024)
+		if err == nil {
+			t.Fatal("бесконечный редирект должен отклоняться")
+		}
+		if !strings.Contains(err.Error(), "too many redirects") {
+			t.Errorf("нет 'too many redirects': %q", err.Error())
+		}
+	})
+
+	t.Run("caller CheckRedirect respected", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/final" {
+				_, _ = io.WriteString(w, "final")
+				return
+			}
+			http.Redirect(w, r, srvURL(r)+"/final", http.StatusFound)
+		}))
+		defer srv.Close()
+		client := srv.Client()
+		client.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return errors.New("caller stop")
+		}
+		_, err := fetchLimited(context.Background(), client, srv.URL+"/ok", 1024)
+		if err == nil || !strings.Contains(err.Error(), "caller stop") {
+			t.Errorf("CheckRedirect клиента не соблюдён: %v", err)
+		}
+	})
+}
+
+// srvURL восстанавливает http://host[:port] текущего запроса для редиректа в тесте.
+func srvURL(r *http.Request) string {
+	return "http://" + r.Host
+}
+
+// TestUpdateHTTPClient: копия клиента с таймаутом по умолчанию, без мутации исходного.
+func TestUpdateHTTPClient(t *testing.T) {
+	orig := &http.Client{}
+	c := updateHTTPClient(orig, 2*time.Second)
+	if c == orig {
+		t.Error("клиент должен быть копией, а не тем же указателем")
+	}
+	if c.Timeout != 2*time.Second {
+		t.Errorf("c.Timeout = %v, want 2s", c.Timeout)
+	}
+	if orig.Timeout != 0 {
+		t.Errorf("orig.Timeout изменён на %v", orig.Timeout)
+	}
+	c2 := updateHTTPClient(&http.Client{Timeout: 7 * time.Second}, 2*time.Second)
+	if c2.Timeout != 7*time.Second {
+		t.Errorf("c2.Timeout = %v, want 7s", c2.Timeout)
+	}
+	c3 := updateHTTPClient(nil, 3*time.Second)
+	if c3 == nil {
+		t.Fatal("updateHTTPClient(nil) вернул nil")
+	}
+	if c3.Timeout != 3*time.Second {
+		t.Errorf("c3.Timeout = %v, want 3s", c3.Timeout)
+	}
+	if http.DefaultClient.Timeout != 0 {
+		t.Errorf("http.DefaultClient.Timeout изменён на %v", http.DefaultClient.Timeout)
+	}
+}
+
+// TestLatestReleaseRedirectValidation: LatestRelease отклоняет редирект на
+// небезопасный URL и маскирует query-секрет в тексте ошибки.
+func TestLatestReleaseRedirectValidation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://example.com/x?token=apisecret123", http.StatusFound)
+	}))
+	defer srv.Close()
+	_, err := LatestRelease(context.Background(), srv.Client(), srv.URL, "o/r")
+	if err == nil {
+		t.Fatal("редирект на внешний http должен отклоняться")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "https required") {
+		t.Errorf("нет 'https required': %q", msg)
+	}
+	if strings.Contains(msg, "apisecret123") {
+		t.Errorf("query-секрет в ошибке не замаскирован: %q", msg)
+	}
+}
