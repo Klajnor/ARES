@@ -1393,7 +1393,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (`agentEffectiveModel` + `providers.MatchIn`) is marked `current` in `modelItemDesc`; new
     `system_prompt.go`: `agentSystemPromptDesc` ("default (built-in)"/"custom (agents.json)"),
     `effectiveSystemPrompt` (`roles.BuildSystemPrompt` with
-    `PromptOptions{RootDir, KnowledgeDir, WorkspaceDir, Lang}`), `openAgentSystemPromptMenu`
+    `PromptOptions{RootDir, KnowledgeDir, WorkspaceDir, Lang, Evolution: config.IsRepoDir(rt.RootDir)}`), `openAgentSystemPromptMenu`
     (view/edit/reset/back; "Reset to default" only with a custom prompt; `bodyLines` hint
     `tui.agent.systemPromptHint`), `editAgentSystemPrompt` (external editor via `externalEditorFor`
     `$VISUAL`/`$EDITOR`, CRLF→LF, empty/whitespace resets; editor errors `tui.editor.notConfigured`/
@@ -2184,23 +2184,45 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   lists but stays delegable by explicit name; test `TestHiddenSubagentExcludedFromDefaultDelegateTo`,
   `TestAgentsJSONCustomAgentLegacyRolesOverridePrecedence`), tools validated against available tools
   (`mcp_*` excepted, `delegate` forbidden); legacy mode/hidden fields accepted in `roles.json` too.
-  Prompts (`prompts.go`): `orchestratorPrompt` (smart escalation plus the rule to delegate broad read-only
-  search to `explore`, independent explore assignments can run in one parallel delegate batch; shared rules
-  list `self_branch` current/list restriction for `orchestrator_smart`, `orchestrator`, `plan`, `reviewer`),
-  `simpleOrchestratorPrompt` (worker/reviewer only, ≤ 2 rounds, no `worker-very-smart`, no `explore`),
-  both orchestrator prompts (RU+EN) tell the agent to analyse/verify facts and coordinate rather than
-  implement the main work: it may read/search code, run `self_checks`, tests/scripts (`shell_exec`) and make
-  targeted edits (`edit`), but delegates implementation to the worker via `delegate`, and notes the absence
-  of `self_write`/`self_commit`/`self_reset`; `TestAgentPromptEscalationAndSimpleOrchestrator` checks the
-  new wording and the absence of the old "never modify files" prohibitions,
-  `explorePrompt` (RU/EN read-only search subagent: compact structured report with `path:line`,
-  parallel `grep`/`glob`, no writes/`shell_exec`, no delegation, max ~30 lines of excerpts), `buildPrompt`
-  (concise coding-agent prompt, EN/RU, inspired by Pi/OpenCode build agents, with the shared ARES safety/
-  evolution rules: evolution branch only, no direct main/master commits, never commit broken code,
-  push/merge only after reviewer acceptance and explicit user consent, clean tree/no force-push,
-  docs/changelog updates, secrets rule, AGENTS.md), `planPrompt` (read-only
-  step-by-step plan, never modifies files/settings or runs state-changing commands), plus
-  `workerPrompt`/`reviewerPrompt`/`verySmartPrompt`. `RoleConfig.ToolsRestricted` is an
+  Prompts (`internal/roles/prompts.go`): `BuildSystemPrompt` composes a stable pi-style base — shared
+  `assistantRules` (RU+EN: preamble, read-before-edit, minimal complete change in code style,
+  safety/secrets, path guards, workspace vs ARES root, grep/glob instead of shell search, conditional
+  `self_write`/`workspace_write`, knowledge tools, `integrations_list` and `usage_stats` when available to
+  the role, concise answers, `Show file paths clearly…`, reply in the user's language, ask the user when
+  ambiguous) + `roleSection`/`assistantBase` (role block + ARES context: `orchestrator_smart`,
+  `orchestrator`, `build`, `plan`, `worker`, `reviewer`, `worker-very-smart`, `explore`; builtin prompt
+  funcs `orchestratorPrompt`, `simpleOrchestratorPrompt`, `buildPrompt`, `planPrompt`, `workerPrompt`,
+  `reviewerPrompt`, `verySmartPrompt`, `explorePrompt` delegate to `assistantBase`) — then appends
+  `evolutionBlock` only when `PromptOptions.Evolution` is true (evolution branch, `self_branch`/`self_checks`/
+  `self_commit`/`self_reset`/`self_push`/`self_merge`, `self_trial`, `evolution_setup` rebuild readiness,
+  docs/changelog/readme/AGENTS rules, `integrations/`, "evolution is an extra mode", `self_branch`
+  `current`/`list` restriction for `orchestrator_smart`, `orchestrator`, `plan`, `reviewer` and `explore`);
+  `AgentSystem.Run` sets `Evolution: config.IsRepoDir(ctxSnap.RootDir)`, so outside an ARES repo prompts
+  have no evolution block and `evolutionPromptLine` returns `""` (no Rebuild line).
+  `orchestratorSection` (smart vs simple): smart escalates to `worker-very-smart` and delegates broad
+  read-only search to `explore` (independent explore assignments can run in one parallel delegate batch);
+  simple uses worker/reviewer only (≤ 2 rounds, no `worker-very-smart`, no `explore`); both tell the
+  orchestrator to analyse/verify facts and coordinate rather than implement the main work: it may
+  read/search code, make targeted edits (`edit`) and run tests/scripts (`shell_exec`), but delegates
+  implementation to the worker via `delegate`, has no `self_write`/`self_commit`/`self_reset`/
+  `workspace_write`, must not run `self_checks` itself, and follows efficiency rules (no routine git
+  status/log/diff, no per-step `usage_stats`/knowledge notes, one complete worker assignment incl. docs,
+  docs/changelog-only leftovers fixed via `edit` without a new reviewer cycle, no trifle questions);
+  `TestAgentPromptEscalationAndSimpleOrchestrator` checks the wording, the absence of the old "never
+  modify files" prohibitions and the Evolution gating (false → no evolution block, true → `evolutionBlock`
+  with the `self_branch` current/list rule).
+  `buildSection` (pi-style base + build role block: edits code and runs checks, never commit broken code,
+  `self_checks` once at the end, docs in the same change; evolution rules come only from `evolutionBlock`
+  when RootDir is the ARES repo), `planSection` (read-only step-by-step plan, never modifies files/settings
+  or runs state-changing commands), `workerSection`/`verySmartSection` (executor, `self_checks` once,
+  one commit, docs in the same assignment, `self_reset` caveat "evolution branch only, never main/master"),
+  `reviewerSection` (synchronous tests with large `timeout_ms`, targeted tests, full `go test ./...` at
+  most once, docs-only fixes in one pass), `exploreSection` (RU/EN read-only search subagent: compact
+  structured report with `path:line`, parallel `grep`/`glob`, no writes/`shell_exec`, no delegation, max
+  ~30 lines of excerpts). Tests: `internal/roles/prompts_evolution_test.go`
+  (`TestBuiltinPromptBaseAndEvolutionGating`, `TestPromptEfficiencyRules`, `TestCustomPromptEvolutionGating`),
+  `internal/agent/prompt_evolution_test.go` (`TestRunSystemPromptSelfUpdateGatedByRepoRoot`,
+  `TestEvolutionPromptLineEmptyOutsideRepo`). `RoleConfig.ToolsRestricted` is an
   in-memory flag (never from the config files) set by the CLI `--tools` filter: `ToolsForRole` with
   `ToolsRestricted` maps the registry by name (skipping `delegate`) and returns only the names from
   `rc.Tools` in the LISTED order — no wildcard, no automatic inclusion of non-builtin (`mcp_*`/integration)
@@ -2256,6 +2278,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `PromptOptions.VolatileLines` + `RepoInfo`/`TaskInfo` are rendered last in `BuildSystemPrompt`, after
   `ExtraPrompts`/`AGENTS.md`, under the localized `Current turn context (may change between turns):` header
   (`AgentSystem.Run` passes `evolutionPromptLine(ctx)` as `VolatileLines`) — stable common prefix across turns;
+  `roles.BuildSystemPrompt` composes the pi-style base (`assistantRules` + `roleSection` + `contextLines`),
+  appends `evolutionBlock` only when `PromptOptions.Evolution` is true, and `AgentSystem.Run` sets
+  `Evolution: config.IsRepoDir(ctxSnap.RootDir)` (default prompts live in `internal/roles/prompts.go`);
+  `evolutionPromptLine(ctx)` returns `""` for a non-repo RootDir without calling `evolve.Check` (no
+  Rebuild line; TUI `effectiveSystemPrompt` passes the same `Evolution` flag);
   prompt build honors the turn ctx (`ctx.Err()` → `Run` returns the ctx error before creating a session /
   before any LLM call; `evolutionPromptLine(ctx)`/`repoPromptLine(ctx)` return `""` and do not cache a
   canceled result; `evolve.Check` uses `sdk.StatusCtx`, `knowledge.SearchRelevantCtx(ctx, ...)` stops the

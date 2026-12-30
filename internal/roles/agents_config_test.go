@@ -372,28 +372,42 @@ func TestAgentPromptEscalationAndSimpleOrchestrator(t *testing.T) {
 	opts := PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru"}
 
 	smart := BuildSystemPrompt(rc, "orchestrator_smart", opts)
-	for _, want := range []string{"Ты — orchestrator", "не более 2 раундов", "worker-very-smart", "reviewer", "delegate", "точный файл и строку", "Контекст АРЭС:", "Доступные роли: orchestrator_smart, worker, reviewer, worker-very-smart"} {
+	for _, want := range []string{"Ты — умный помощник-программист внутри ARES (АРЭС)", "Твоя роль — orchestrator_smart,", "не более 2 раундов", "worker-very-smart", "reviewer", "delegate", "точный файл и строку", "Контекст АРЭС:", "Доступные роли: orchestrator_smart, worker, reviewer, worker-very-smart"} {
 		if !strings.Contains(smart, want) {
 			t.Errorf("smart prompt не содержит %q:\n%s", want, smart)
+		}
+	}
+	// Evolution=false: эволюционных инструкций в промпте нет.
+	for _, bad := range []string{"self_branch", "self_push", "self_merge", "self_trial", "evolution_setup", "Пересборка", "Эволюция АРЭС"} {
+		if strings.Contains(strings.ToLower(smart), strings.ToLower(bad)) {
+			t.Errorf("prompt без Evolution не должен содержать %q:\n%s", bad, smart)
 		}
 	}
 	simple := BuildSystemPrompt(rc, "orchestrator", opts)
 	if strings.Contains(simple, "worker-very-smart") {
 		t.Errorf("simple orchestrator prompt must not mention worker-very-smart:\n%s", simple)
 	}
-	for _, want := range []string{"Ты — orchestrator", "не более 2 раундов", "остановись", "точный файл и строку", "reviewer", "worker", "Контекст АРЭС:", "Доступные роли: orchestrator, worker, reviewer", "Делегирование: через delegate можно поручать ролям: worker, reviewer."} {
+	for _, want := range []string{"Твоя роль — orchestrator,", "не более 2 раундов", "остановись", "точный файл и строку", "reviewer", "worker", "Контекст АРЭС:", "Доступные роли: orchestrator, worker, reviewer", "Делегирование: через delegate можно поручать ролям: worker, reviewer."} {
 		if !strings.Contains(simple, want) {
 			t.Errorf("simple orchestrator prompt не содержит %q:\n%s", want, simple)
 		}
 	}
-	if !strings.Contains(smart, "orchestrator_smart, orchestrator, plan и reviewer self_branch только для current/list") {
-		t.Errorf("smart prompt missing updated self_branch rule:\n%s", smart)
+	evoOpts := opts
+	evoOpts.Evolution = true
+	smartEvo := BuildSystemPrompt(rc, "orchestrator_smart", evoOpts)
+	for _, want := range []string{"self_branch", "self_push", "self_merge", "self_trial", "evolution_setup", "Пересборка", "orchestrator_smart, orchestrator, plan, reviewer и explore self_branch только для current/list", "эволюция позволяет АРЭС быстрее развиваться"} {
+		if !strings.Contains(smartEvo, want) {
+			t.Errorf("smart prompt с Evolution не содержит %q:\n%s", want, smartEvo)
+		}
+	}
+	if simpleEvo := BuildSystemPrompt(rc, "orchestrator", evoOpts); strings.Contains(simpleEvo, "worker-very-smart") {
+		t.Errorf("simple orchestrator prompt с Evolution не должен упоминать worker-very-smart:\n%s", simpleEvo)
 	}
 	if rc.Role("orchestrator").CanDelegate != true || strings.Join(rc.Role("orchestrator").DelegateTo, ",") != "worker,reviewer" {
 		t.Errorf("simple orchestrator delegate config = %+v", rc.Role("orchestrator"))
 	}
 	enSimple := BuildSystemPrompt(rc, "orchestrator", PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "en"})
-	if strings.Contains(enSimple, "worker-very-smart") || !strings.Contains(enSimple, "You are orchestrator") || !strings.Contains(enSimple, "stop and return") {
+	if strings.Contains(enSimple, "worker-very-smart") || !strings.Contains(enSimple, "Your role is orchestrator,") || !strings.Contains(enSimple, "stop and return") || !strings.Contains(enSimple, "You are a coding assistant running inside ARES, a coding agent harness.") {
 		t.Errorf("simple orchestrator EN prompt:\n%s", enSimple)
 	}
 	// Новые правила оркестраторов: точечные правки и тесты разрешены, но основную работу
@@ -428,7 +442,7 @@ func TestAgentPromptEscalationAndSimpleOrchestrator(t *testing.T) {
 func TestBuildAndPlanAgents(t *testing.T) {
 	dir := t.TempDir()
 	rc := load(t, dir, map[string]string{})
-	opts := PromptOptions{RootDir: "/r", KnowledgeDir: "/k", WorkspaceDir: "/ws", Lang: "en"}
+	opts := PromptOptions{RootDir: "/r", KnowledgeDir: "/k", WorkspaceDir: "/ws", Lang: "en", Evolution: true}
 
 	build := rc.Role("build")
 	if build == nil || build.CanDelegate || build.Mode != ModePrimary || len(build.DelegateTo) != 0 {
@@ -443,19 +457,19 @@ func TestBuildAndPlanAgents(t *testing.T) {
 		t.Error("build must not list delegate")
 	}
 	buildPrompt := BuildSystemPrompt(rc, "build", opts)
-	for _, want := range []string{"You are build", "AGENTS.md", "workspace_write", "self_write", "self_checks", "secrets", "ARES context:", "/ws", "/k", "evolution branch", "explicit user request/consent", "Never commit broken code", "Direct commits to main/master for evolution are forbidden", "Before push/merge the working tree must be clean", "changelog.md"} {
+	for _, want := range []string{"Your role is build,", "AGENTS.md", "workspace_write", "self_write", "self_checks", "secrets", "ARES context:", "/ws", "/k", "evolution branch", "explicit user request/consent", "Never commit broken code", "Direct commits to main/master for evolution are forbidden", "Before push/merge the working tree must be clean", "changelog.md"} {
 		if !strings.Contains(buildPrompt, want) {
 			t.Errorf("build prompt missing %q:\n%s", want, buildPrompt)
 		}
 	}
-	if strings.Contains(buildPrompt, "You are orchestrator") {
+	if strings.Contains(buildPrompt, "Your role is orchestrator") {
 		t.Error("build prompt must be its own")
 	}
 	if rc.Role("build").CanDelegate {
 		t.Error("build cannot delegate")
 	}
-	ruBuild := BuildSystemPrompt(rc, "build", PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru"})
-	for _, want := range []string{"Ты — build", "AGENTS.md", "секреты", "ветку эволюции", "Прямые коммиты в main/master для эволюции запрещены", "только по явной просьбе/согласию пользователя", "Никогда не коммить сломанный код", "changelog.md"} {
+	ruBuild := BuildSystemPrompt(rc, "build", PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru", Evolution: true})
+	for _, want := range []string{"Твоя роль — build,", "AGENTS.md", "секреты", "ветку эволюции", "Прямые коммиты в main/master для эволюции запрещены", "только по явной просьбе/согласию пользователя", "Никогда не коммить сломанный код", "changelog.md"} {
 		if !strings.Contains(ruBuild, want) {
 			t.Errorf("build RU prompt missing %q:\n%s", want, ruBuild)
 		}
@@ -471,13 +485,13 @@ func TestBuildAndPlanAgents(t *testing.T) {
 		}
 	}
 	planPrompt := BuildSystemPrompt(rc, "plan", opts)
-	for _, want := range []string{"You are plan", "read-only", "NEVER modify files", "ARES context:", "/ws"} {
+	for _, want := range []string{"Your role is plan,", "read-only", "NEVER modify files", "ARES context:", "/ws"} {
 		if !strings.Contains(planPrompt, want) {
 			t.Errorf("plan prompt missing %q:\n%s", want, planPrompt)
 		}
 	}
 	ruPlan := BuildSystemPrompt(rc, "plan", PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru"})
-	if !strings.Contains(ruPlan, "Ты — plan") || !strings.Contains(ruPlan, "НИКОГДА не изменяй") {
+	if !strings.Contains(ruPlan, "Твоя роль — plan,") || !strings.Contains(ruPlan, "НИКОГДА не изменяй") {
 		t.Errorf("plan RU prompt:\n%s", ruPlan)
 	}
 	// tools matrix: plan uses read-only reviewer set + ask_user

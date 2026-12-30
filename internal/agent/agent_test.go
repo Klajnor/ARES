@@ -273,56 +273,62 @@ func TestRoleToolMatrix(t *testing.T) {
 func TestRolePrompts(t *testing.T) {
 	t.Parallel()
 	rc := defaultRolesConfig(t, allTools(), map[string]string{"ARES_LANG": "ru"})
-	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru", RepoInfo: "ARES собран из GitHub-репозитория test/repo; origin: x; upstream: —.", ExtraPrompts: []string{"Интеграция X: делай Y"}}
+	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru", Evolution: true, RepoInfo: "ARES собран из GitHub-репозитория test/repo; origin: x; upstream: —.", ExtraPrompts: []string{"Интеграция X: делай Y"}}
 	orch := roles.BuildSystemPrompt(rc, "orchestrator_smart", opts)
-	for _, want := range []string{"Ты — orchestrator", "не более 2 раундов", "worker-very-smart", "reviewer", "delegate", "точный файл и строку", "self_push", "self_merge", "self_branch", "ветку эволюции", "Интеграция X: делай Y", "ARES собран из GitHub-репозитория test/repo", "task_set_status", "время снимка"} {
+	for _, want := range []string{"Ты — умный помощник-программист внутри ARES (АРЭС)", "Твоя роль — orchestrator_smart,", "не более 2 раундов", "worker-very-smart", "reviewer", "delegate", "точный файл и строку", "self_push", "self_merge", "self_branch", "ветку эволюции", "Интеграция X: делай Y", "ARES собран из GitHub-репозитория test/repo", "task_set_status", "время снимка", "Эффективность"} {
 		if !strings.Contains(orch, want) {
 			t.Errorf("orchestrator_smart prompt не содержит %q", want)
 		}
 	}
-	if !strings.Contains(strings.ToLower(orch), "запрещено трогать .env*, .git, data/, node_modules") {
-		t.Error("orchestrator_smart prompt: нет запрета .env/.git/data/node_modules")
+	if !strings.Contains(strings.ToLower(orch), "писать в .env*") || !strings.Contains(orch, ".git, data/, node_modules") {
+		t.Error("orchestrator_smart prompt: нет запрета записи в .env/.git/data/node_modules")
 	}
 	if !strings.Contains(orch, "только по явной просьбе/согласию пользователя") {
 		t.Error("orchestrator_smart prompt: нет правила про push/merge по согласию пользователя")
+	}
+	orchNoEvo := roles.BuildSystemPrompt(rc, "orchestrator_smart", roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru"})
+	for _, bad := range []string{"self_branch", "self_push", "self_merge", "self_trial", "evolution_setup", "Пересборка", "Эволюция АРЭС"} {
+		if strings.Contains(strings.ToLower(orchNoEvo), strings.ToLower(bad)) {
+			t.Errorf("orchestrator_smart prompt без Evolution не должен содержать %q", bad)
+		}
 	}
 	simple := roles.BuildSystemPrompt(rc, "orchestrator", opts)
 	if strings.Contains(simple, "worker-very-smart") {
 		t.Error("простой orchestrator prompt не должен упоминать worker-very-smart")
 	}
-	for _, want := range []string{"Ты — orchestrator", "не более 2 раундов", "остановись", "reviewer", "worker", "Контекст АРЭС:"} {
+	for _, want := range []string{"Твоя роль — orchestrator,", "не более 2 раундов", "остановись", "reviewer", "worker", "Контекст АРЭС:"} {
 		if !strings.Contains(simple, want) {
 			t.Errorf("простой orchestrator prompt не содержит %q", want)
 		}
 	}
 
 	worker := roles.BuildSystemPrompt(rc, "worker", opts)
-	for _, want := range []string{"Ты — worker, исполнитель", "self_checks", "self_commit", "self_reset", "integrations/", "self_branch", "ветку эволюции", "self_push", "self_merge", "task_set_status", "headless-браузере", "время снимка"} {
+	for _, want := range []string{"Твоя роль — worker,", "self_checks", "self_commit", "self_reset", "integrations/", "self_branch", "ветку эволюции", "self_push", "self_merge", "task_set_status", "headless-браузере", "время снимка", "один раз в конце"} {
 		if !strings.Contains(worker, want) {
 			t.Errorf("worker prompt не содержит %q", want)
 		}
 	}
-	if strings.Contains(worker, "Ты — orchestrator") {
+	if strings.Contains(worker, "Твоя роль — orchestrator") {
 		t.Error("worker не должен получать промпт orchestrator")
 	}
 
 	verySmart := roles.BuildSystemPrompt(rc, "worker-very-smart", opts)
-	for _, want := range []string{"Ты — worker-very-smart", "первопричину", "self_branch", "self_push", "self_merge", "task_set_status", "headless-браузере"} {
+	for _, want := range []string{"Твоя роль — worker-very-smart,", "первопричину", "self_branch", "self_push", "self_merge", "task_set_status", "headless-браузере", "один раз в конце"} {
 		if !strings.Contains(verySmart, want) {
 			t.Errorf("worker-very-smart prompt не содержит %q", want)
 		}
 	}
-	if strings.Contains(verySmart, "Ты — orchestrator") {
+	if strings.Contains(verySmart, "Твоя роль — orchestrator") {
 		t.Error("worker-very-smart не должен получать промпт orchestrator")
 	}
 
 	reviewer := roles.BuildSystemPrompt(rc, "reviewer", opts)
-	for _, want := range []string{"Ты — reviewer, критик", "блокирующее замечание", "data", "self_branch", "headless-браузере", "время снимка"} {
+	for _, want := range []string{"Твоя роль — reviewer,", "блокирующее замечание", "data", "self_branch", "headless-браузере", "время снимка", "синхронно через shell_exec", "420000–600000"} {
 		if !strings.Contains(reviewer, want) {
 			t.Errorf("reviewer prompt не содержит %q", want)
 		}
 	}
-	if strings.Contains(reviewer, "Ты — orchestrator") {
+	if strings.Contains(reviewer, "Твоя роль — orchestrator") {
 		t.Error("reviewer не должен получать промпт orchestrator")
 	}
 }
@@ -330,15 +336,15 @@ func TestRolePrompts(t *testing.T) {
 func TestRolePromptsEnglishDefault(t *testing.T) {
 	t.Parallel()
 	rc := defaultRolesConfig(t, allTools(), map[string]string{"ARES_LANG": "en"})
-	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", RepoInfo: "ARES was built from GitHub repository test/repo.", ExtraPrompts: []string{"Integration X: do Y"}}
+	opts := roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Evolution: true, RepoInfo: "ARES was built from GitHub repository test/repo.", ExtraPrompts: []string{"Integration X: do Y"}}
 
 	orch := roles.BuildSystemPrompt(rc, "orchestrator_smart", opts)
-	for _, want := range []string{"You are orchestrator", "at most 2 rounds", "worker-very-smart", "reviewer", "delegate", "exact file and line", "self_push", "self_merge", "self_branch", "evolution branch", "Additional instructions (integrations):", "Integration X: do Y", "task_set_status", "snapshot time"} {
+	for _, want := range []string{"You are a coding assistant running inside ARES, a coding agent harness.", "Your role is orchestrator_smart,", "at most 2 rounds", "worker-very-smart", "reviewer", "delegate", "exact file and line", "self_push", "self_merge", "self_branch", "evolution branch", "Additional instructions (integrations):", "Integration X: do Y", "task_set_status", "snapshot time", "Be concise in your responses", "Show file paths clearly when working with files", "Efficiency"} {
 		if !strings.Contains(orch, want) {
 			t.Errorf("orchestrator_smart EN prompt не содержит %q", want)
 		}
 	}
-	for _, bad := range []string{"Ты — orchestrator", "Дополнительные инструкции"} {
+	for _, bad := range []string{"Ты — умный помощник", "Дополнительные инструкции"} {
 		if strings.Contains(orch, bad) {
 			t.Errorf("orchestrator_smart EN prompt содержит русское %q", bad)
 		}
@@ -347,30 +353,36 @@ func TestRolePromptsEnglishDefault(t *testing.T) {
 	if strings.Contains(simpleEN, "worker-very-smart") {
 		t.Error("простой orchestrator EN prompt не должен упоминать worker-very-smart")
 	}
-	for _, want := range []string{"You are orchestrator", "at most 2 rounds", "stop and return", "reviewer", "worker"} {
+	for _, want := range []string{"Your role is orchestrator,", "at most 2 rounds", "stop and return", "reviewer", "worker"} {
 		if !strings.Contains(simpleEN, want) {
 			t.Errorf("простой orchestrator EN prompt не содержит %q", want)
 		}
 	}
+	orchNoEvoEN := roles.BuildSystemPrompt(rc, "orchestrator_smart", roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k"})
+	for _, bad := range []string{"self_branch", "evolution", "self_push", "self_merge", "self_trial", "evolution_setup", "Rebuild"} {
+		if strings.Contains(strings.ToLower(orchNoEvoEN), strings.ToLower(bad)) {
+			t.Errorf("orchestrator_smart EN prompt без Evolution не должен содержать %q", bad)
+		}
+	}
 
 	worker := roles.BuildSystemPrompt(rc, "worker", opts)
-	for _, want := range []string{"You are worker, the executor", "self_checks", "self_commit", "self_reset", "integrations/", "workspace_write", "changelog.md", "readme.md", "task_set_status", "headless browser", "snapshot time"} {
+	for _, want := range []string{"Your role is worker,", "self_checks", "self_commit", "self_reset", "integrations/", "workspace_write", "changelog.md", "readme.md", "task_set_status", "headless browser", "snapshot time", "once at the end"} {
 		if !strings.Contains(worker, want) {
 			t.Errorf("worker EN prompt не содержит %q", want)
 		}
 	}
-	if strings.Contains(worker, "Ты — worker") {
+	if strings.Contains(worker, "Ты — умный помощник") {
 		t.Error("worker EN prompt содержит русскую маркер-строку")
 	}
 
 	reviewer := roles.BuildSystemPrompt(rc, "reviewer", opts)
-	for _, want := range []string{"You are reviewer, the critic", "blocking finding", "Accepted", "changelog.md", "headless browser", "snapshot time"} {
+	for _, want := range []string{"Your role is reviewer,", "blocking finding", "Accepted", "changelog.md", "headless browser", "snapshot time", "synchronously via shell_exec", "420000–600000"} {
 		if !strings.Contains(reviewer, want) {
 			t.Errorf("reviewer EN prompt не содержит %q", want)
 		}
 	}
 	verySmart := roles.BuildSystemPrompt(rc, "worker-very-smart", opts)
-	for _, want := range []string{"You are worker-very-smart", "root cause", "self_merge", "task_set_status", "headless browser"} {
+	for _, want := range []string{"Your role is worker-very-smart,", "root cause", "self_merge", "task_set_status", "headless browser"} {
 		if !strings.Contains(verySmart, want) {
 			t.Errorf("worker-very-smart EN prompt не содержит %q", want)
 		}
@@ -378,7 +390,7 @@ func TestRolePromptsEnglishDefault(t *testing.T) {
 
 	// русская локаль даёт русские дефолтные промпты без английских маркеров
 	ruOrch := roles.BuildSystemPrompt(rc, "orchestrator_smart", roles.PromptOptions{RootDir: "/r", KnowledgeDir: "/k", Lang: "ru"})
-	if !strings.Contains(ruOrch, "Ты — orchestrator") || strings.Contains(ruOrch, "You are orchestrator") {
+	if !strings.Contains(ruOrch, "Ты — умный помощник-программист внутри ARES") || strings.Contains(ruOrch, "You are a coding assistant running inside ARES") {
 		t.Error("orchestrator_smart RU prompt должен быть на русском")
 	}
 }
@@ -476,8 +488,8 @@ func TestDelegateWorkerCleanContextAndEvents(t *testing.T) {
 	if len(wc.Messages) != 2 || wc.Messages[0].Role != "system" || wc.Messages[1].Role != "user" || wc.Messages[1].Content != "Сделай X в файле a.txt" {
 		t.Fatalf("контекст worker = %+v", wc.Messages)
 	}
-	if !strings.HasPrefix(wc.System, "Ты — worker, исполнитель") {
-		t.Errorf("промпт worker = %q", wc.System[:40])
+	if !strings.Contains(wc.System, "Твоя роль — worker,") {
+		t.Errorf("промпт worker = %q", wc.System[:80])
 	}
 	joined, _ := json.Marshal(wc.Messages)
 	if strings.Contains(string(joined), "старое сообщение родителя") || strings.Contains(string(joined), "старый ответ родителя") || strings.Contains(string(joined), "Новая задача") {
@@ -822,17 +834,17 @@ func TestScenarioWorkerReviewerVerySmart(t *testing.T) {
 	}
 
 	markers := map[RoleName]string{
-		RoleOrchestratorSmart: "Ты — orchestrator",
-		RoleWorker:            "Ты — worker, исполнитель",
-		RoleReviewer:          "Ты — reviewer, критик",
-		RoleWorkerVerySmart:   "Ты — worker-very-smart",
+		RoleOrchestratorSmart: "Твоя роль — orchestrator_smart,",
+		RoleWorker:            "Твоя роль — worker,",
+		RoleReviewer:          "Твоя роль — reviewer,",
+		RoleWorkerVerySmart:   "Твоя роль — worker-very-smart,",
 	}
 	counts := map[RoleName]int{}
 	var childPrompts []string
 	for _, c := range *h.log {
 		counts[c.Role]++
-		if !strings.HasPrefix(c.System, markers[c.Role]) {
-			t.Errorf("промпт роли %s неверен: %.40s", c.Role, c.System)
+		if !strings.Contains(c.System, markers[c.Role]) {
+			t.Errorf("промпт роли %s неверен: %.80s", c.Role, c.System)
 		}
 		for other, marker := range markers {
 			if other != c.Role && strings.Contains(c.System, marker) {
@@ -899,15 +911,15 @@ func TestRealLlmClientPerRoleModelsBaseURLKey(t *testing.T) {
 
 	roleFromSystem := func(system string) string {
 		switch {
-		case strings.HasPrefix(system, "Ты — orchestrator"):
+		case strings.Contains(system, "Твоя роль — orchestrator"):
 			return "orchestrator"
-		case strings.HasPrefix(system, "Ты — worker-very-smart"):
+		case strings.Contains(system, "Твоя роль — worker-very-smart,"):
 			return "worker-very-smart"
-		case strings.HasPrefix(system, "Ты — worker,"):
+		case strings.Contains(system, "Твоя роль — worker,"):
 			return "worker"
-		case strings.HasPrefix(system, "Ты — reviewer"):
+		case strings.Contains(system, "Твоя роль — reviewer,"):
 			return "reviewer"
-		case strings.HasPrefix(system, "Ты — explore"):
+		case strings.Contains(system, "Твоя роль — explore,"):
 			return "explore"
 		}
 		return "unknown"
@@ -1262,7 +1274,7 @@ func TestCustomPrimaryRoleAndDelegation(t *testing.T) {
 			t.Errorf("researcher не должен иметь %s", forbidden)
 		}
 	}
-	if wc := workerCalls[0]; !strings.HasPrefix(wc.System, "Ты — worker, исполнитель") || wc.Messages[len(wc.Messages)-1].Content != "Собери данные" {
+	if wc := workerCalls[0]; !strings.Contains(wc.System, "Твоя роль — worker,") || wc.Messages[len(wc.Messages)-1].Content != "Собери данные" {
 		t.Errorf("worker call = %+v", wc)
 	}
 	// дочерняя сессия создана с role=worker и parent=researcher-сессия

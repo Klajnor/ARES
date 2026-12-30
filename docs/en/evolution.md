@@ -218,6 +218,11 @@ Limitations: the post-turn trial build notice in line mode is informational only
 Accept/Rework error the dialog (fullscreen) / prompt (line mode) is closed and not re-opened — accept/rework
 retry is only by restarting ARES (in line mode the normal input loop continues after the error).
 
+Prompts: every agent uses a pi-style coding-assistant base; self-evolution instructions (evolution branch,
+`self_branch`/`self_checks`/`self_commit`/`self_push`/`self_merge`, `self_trial`, `evolution_setup`, docs,
+integrations) are added as a separate block only when the ARES root is a repository (`PromptOptions.Evolution`);
+a normal task is to work as an assistant.
+
 Rebuild readiness: ARES sources — `~/.ares/src` (`ARES_SRC_DIR`), Go SDK — `~/.ares/go` (version not lower
 than the `go` directive in `go.mod`). Checking and preparing: the `evolution_setup` tool (`status` /
 `install`), `ares setup-src`, `ares setup-go`, `ares doctor`. On the first evolution request the agent checks

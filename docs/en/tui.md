@@ -1081,8 +1081,8 @@ probe picker keeps the default model first, the rest sorted).
     `agents.json` switches from legacy `roles.json`-only semantics to `agents.json` precedence rules.
   - "System prompt…" (agent actions) opens "System prompt: <agent>": "View effective prompt" shows a
     read-only scrollable info dialog with the effective prompt — custom `agents.<id>.system` + runtime
-    context (`roles.BuildSystemPrompt`) or the built-in default (Enter/Esc closes and returns to the
-    menu); "Edit custom prompt…" opens the external editor (`$VISUAL`/`$EDITOR`, `externalEditorFor`; starts
+    context (`roles.BuildSystemPrompt`) or the built-in default (pi-style base + role block, plus the
+    evolution block when the ARES root is a repository; Enter/Esc closes and returns to the menu); "Edit custom prompt…" opens the external editor (`$VISUAL`/`$EDITOR`, `externalEditorFor`; starts
     with the current custom prompt, CRLF normalized to LF) and saves `agents.<id>.system`; empty or
     whitespace-only text resets the override; "Reset to default" (shown only when a custom prompt is set)
     removes `agents.<id>.system` (an empty agent entry is removed); "Back" returns to the agent actions.
