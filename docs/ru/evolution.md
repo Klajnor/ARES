@@ -313,3 +313,38 @@ primary-capable (`IsPrimaryRole`) — транскрипт загружаетс�
   `checksums.txt`; числовое сравнение версий; автоматического перезапуска нет (перезапускаете сами);
   стартовая проверка — только в TUI и по явной команде.
 
+### Происхождение: Pi и OpenCode
+
+- Pi (https://github.com/earendil-works/pi, MIT, © 2026 Earendil Inc.; пишется на TypeScript/Node.js) — базис
+  АРЭС: его базовые механизмы переписаны с нуля на Go; код Pi не используется.
+- OpenCode (https://opencode.ai, MIT) — образец для формата и UX конфигурации агентов: карта
+  `agents.<id>`, `mode` (`primary`/`subagent`/`all`), модель `provider/model#variant`, системный промпт,
+  `hidden`/`disabled`, `default_agent`, а также дух встроенных агентов `build`/`plan`; формат реализован в
+  АРЭС самостоятельно (`agents.json`), код OpenCode не используется.
+- Из Pi взяты и переписаны: единый API LLM (OpenAI-совместимый и Anthropic, SSE-стриминг, reasoning effort,
+  таймауты, usage), агентный цикл с инструментами/субагентами/очередями steering/follow-up, параллельное
+  выполнение инструментов и хуки вызовов/запроса/завершения хода, повторы временных ошибок и
+  восстановление после переполнения контекста/`length`, неисполняемые результаты инструментов при
+  `length`/`max_tokens` с tool calls, механизмы TUI (дифференциальная отрисовка, темы, редактор,
+  слеш-подсказки, `@file`, `!command`, двойной Esc, Ctrl+G внешний редактор, диалоги, markdown,
+  санитизация), JSONL-хранилище сессий как дерево записей (`/tree`, `/session fork`, `/session clone`,
+  метки), сжатие контекста, JSON-поток событий (`run --mode json`), RPC-режим и флаги
+  `run --continue/--fork/--name/--no-session`, skills, шаблоны промптов, меню провайдеров/моделей и
+  настроек (`/settings`: «Провайдеры» — Подключиться/Список подключённых/Модели, «Агенты», «Модель по
+  умолчанию», «Fallback», лимиты; `/model`, `/thinking`, `models.json`, обновление моделей провайдера из
+  `GET /models`), пикер `/sessions` (`/sessions new`, `/sessions import`), импорт сессий Pi и OpenCode
+  (`/sessions import`, `ares sessions import`), копирование `/session copy`, вложения изображений в
+  сообщениях пользователя (png/jpeg/gif/webp, до 4 × 5 МиБ: `--image`, `@<path>`, веб-композер),
+  контекстные файлы `AGENTS.md`, MCP-клиент по stdio и streamable HTTP (`mcp.json`, инструменты
+  `mcp_<server>_<tool>`; только tools, без resources/prompts/sampling и legacy HTTP+SSE), пресет
+  провайдера OpenCode Go (`opencode-go`, `OPENCODE_API_KEY`; заголовки `User-Agent: ares/<версия>` и
+  `x-opencode-session: ses_<сессия>`).
+- Не портировано из Pi: расширения/пакеты, OAuth-вход по подписке (вход только по API-ключу; пресеты и
+  `models.json` — справочные данные), живой автообновляемый из сети мультипровайдерский каталог моделей
+  (вместо него встроенный расширенный статичный каталог из снимка models.dev + `models.json` для своих
+  провайдеров/моделей; свободный id вводится вручную), произвольные (custom) записи дерева сессий и
+  отдельные usage-записи Pi (учёт usage — в `<session>.usage.jsonl`).
+- Всё остальное в АРЭС — собственное: агенты и делегирование (`agents.json`, legacy `roles.json`), задачи
+  и проекты, хранилище знаний, самообновление/ветки эволюции, обновление бинарника из GitHub-релизов
+  (`ares update`), интеграции, веб-интерфейс, настройка Go SDK/готовность пересборки, пробные сборки.
+
