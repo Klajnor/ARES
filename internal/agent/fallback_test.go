@@ -221,6 +221,12 @@ func TestRunAgentFallbackEligibility(t *testing.T) {
 		{"401", llm.NewHTTPError(401, "LLM: HTTP 401 Unauthorized: nope", 0), true},
 		{"404", llm.NewHTTPError(404, "LLM: HTTP 404 Not Found: nope", 0), true},
 		{"400", llm.NewHTTPError(400, "LLM: HTTP 400 Bad Request: invalid", 0), false},
+		{"402 insufficient balance", llm.NewHTTPError(402, "LLM: HTTP 402 Payment Required: Insufficient Balance", 0), true},
+		{"400 credit balance too low", llm.NewHTTPError(400, "LLM: HTTP 400 Bad Request: Your credit balance is too low to access the Anthropic API", 0), true},
+		{"429 insufficient_quota", llm.NewHTTPError(429, "LLM: HTTP 429 Too Many Requests: You exceeded your current quota, please check your plan and billing details", 0), true},
+		{"400 arrearage", llm.NewHTTPError(400, "LLM: HTTP 400 Bad Request: Arrearage: account is in arrears", 0), true},
+		{"400 chinese balance", llm.NewHTTPError(400, "LLM: HTTP 400: 余额不足", 0), true},
+		{"400 load balancer", llm.NewHTTPError(400, "LLM: HTTP 400 Bad Request: upstream load balancer error", 0), false},
 	}
 	for _, tc := range cases {
 		primary := &fbFakeLLM{name: "primary", chat: func(int, []llm.Message) (*llm.ChatResponse, error) {
@@ -302,5 +308,80 @@ func TestRunAgentNoFallbackOnContextCancel(t *testing.T) {
 	}
 	if fb.calls != 0 {
 		t.Errorf("fallback called after context cancel: %d", fb.calls)
+	}
+}
+
+// TestIsFallbackEligibleErrorMoneyAndQuota: fallback-eligible считаются ошибки про
+// исчерпание денег/квоты/оплату в любом статусе (402, 400 Anthropic "credit balance",
+// 429 insufficient_quota, 402 DeepSeek "Insufficient Balance", китайские формулировки),
+// но не обычные 400, отмена контекста, переполнение контекста и «load balancer».
+func TestIsFallbackEligibleErrorMoneyAndQuota(t *testing.T) {
+	eligible := []error{
+		errors.New("Insufficient Balance"),
+		errors.New("insufficient_balance"),
+		errors.New("insufficient_quota"),
+		errors.New("quota exceeded"),
+		errors.New("You exceeded your current quota, please check your plan and billing details"),
+		errors.New("Your credit balance is too low"),
+		errors.New("billing hard limit reached"),
+		errors.New("payment required"),
+		errors.New("Account arrears"),
+		errors.New("欠费"),
+		errors.New("余额不足"),
+		llm.NewHTTPError(402, "LLM: HTTP 402 Payment Required: x", 0),
+		llm.NewHTTPError(400, "LLM: HTTP 400: Arrearage", 0),
+	}
+	for _, err := range eligible {
+		if !isFallbackEligibleError(err) {
+			t.Errorf("isFallbackEligibleError(%q) = false, want true", err.Error())
+		}
+	}
+	notEligible := []error{
+		nil,
+		errors.New("context canceled"),
+		errors.New("maximum context length exceeded"),
+		llm.NewHTTPError(400, "LLM: HTTP 400 Bad Request: invalid request", 0),
+		errors.New("upstream load balancer error"),
+	}
+	for _, err := range notEligible {
+		if isFallbackEligibleError(err) {
+			t.Errorf("isFallbackEligibleError(%v) = true, want false", err)
+		}
+	}
+}
+
+// TestRunAgentFallbackOnInsufficientBalance402: при HTTP 402 Payment Required
+// (не transient → не ретраится) агент сразу переключается на fallback-модель.
+func TestRunAgentFallbackOnInsufficientBalance402(t *testing.T) {
+	primary := &fbFakeLLM{name: "primary", chat: func(int, []llm.Message) (*llm.ChatResponse, error) {
+		return fbErr(402, "LLM: HTTP 402 Payment Required: Insufficient Balance")
+	}}
+	fb := &fbFakeLLM{name: "fb", chat: func(int, []llm.Message) (*llm.ChatResponse, error) {
+		return fbOK("fallback ok"), nil
+	}}
+	var events []AgentEvent
+	opts := fbOptions(primary, []FallbackLLM{{Provider: "openai", Model: "fb", Label: "p/fb", LLM: fb}})
+	opts.OnEvent = func(e AgentEvent) { events = append(events, e) }
+	res, err := RunAgent(context.Background(), opts, "task")
+	if err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	if primary.calls != 1 {
+		t.Errorf("primary calls = %d, want 1 (402 is not retried)", primary.calls)
+	}
+	if fb.calls != 1 {
+		t.Errorf("fallback calls = %d, want 1", fb.calls)
+	}
+	if len(res.Messages) == 0 || res.Messages[len(res.Messages)-1].Content != "fallback ok" {
+		t.Errorf("result messages = %+v, want fallback ok", res.Messages)
+	}
+	sawFallback := false
+	for _, e := range events {
+		if e.Type == EventFallback && e.Message == "p/fb" && e.OK {
+			sawFallback = true
+		}
+	}
+	if !sawFallback {
+		t.Errorf("missing EventFallback for p/fb: %+v", events)
 	}
 }

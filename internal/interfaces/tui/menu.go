@@ -445,10 +445,7 @@ func (a *fsApp) openSettingsMenu() {
 		}
 		agentsDesc = a.tr("tui.settings.agentsDesc", len(a.rt.Roles.Order), def)
 	}
-	defaultModelDesc := cfg.Model
-	if ref := providers.Ref(list, cfg.Provider, cfg.BaseURL); ref != "" {
-		defaultModelDesc = ref + "/" + cfg.Model
-	}
+	defaultModelDesc := defaultModelSettingDesc(cfg, list, a.lang)
 	fallbackDesc := a.tr("tui.fallback.none")
 	if agent := a.fallbackAgentName(); agent != "" {
 		if rc := a.rt.Roles.Role(agent); rc != nil && len(rc.FallbackModels) > 0 {
@@ -850,11 +847,72 @@ func (a *fsApp) openDefaultModelPicker(back func()) {
 		text := a.withRoleWarning(a.tr("tui.model.selected", provider, m), "model", "provider", "base_url")
 		a.status = text
 		a.addBlock(block{kind: blockPlain, text: text})
-		a.modelBack(back)
+		a.openDefaultModelEffortPicker(func() { a.modelBack(back) })
 	})
 	if d, ok := a.dlg.(*selectDialog); ok {
 		d.bodyLines = WordWrap(a.tr("tui.defaultModel.hint"), 68)
 	}
+}
+
+// defaultModelSettingDesc — описание пункта «Default model» в /settings:
+// «провайдер/модель» (providers.Ref) и, если задан глобальный ARES_REASONING_EFFORT,
+// « · <уровень>» (tui.agent.modelEffortFormat).
+func defaultModelSettingDesc(cfg config.Config, list []providers.Provider, lang string) string {
+	desc := cfg.Model
+	if ref := providers.Ref(list, cfg.Provider, cfg.BaseURL); ref != "" {
+		desc = ref + "/" + cfg.Model
+	}
+	if eff := strings.ToLower(strings.TrimSpace(cfg.ReasoningEffort)); eff != "" {
+		desc = i18n.T(lang, "tui.agent.modelEffortFormat", desc, thinkingLabel(eff, lang))
+	}
+	return desc
+}
+
+// openDefaultModelEffortPicker — пикер reasoning effort для глобальной модели по
+// умолчанию (шаг после выбора модели в /settings → Default model и после «Сделать
+// моделью по умолчанию» в Models): выбор сохраняет ARES_REASONING_EFFORT (как
+// /thinking: persistThinking + recordThinkingChange), «Default (unset)» удаляет ключ;
+// Esc/«Назад» — без изменений, возврат по back.
+func (a *fsApp) openDefaultModelEffortPicker(back func()) {
+	toBack := func() {
+		if back != nil {
+			back()
+		}
+	}
+	cur := strings.ToLower(strings.TrimSpace(a.rt.Config.ReasoningEffort))
+	items := make([]selectItem, 0, 7)
+	reset := selectItem{Label: a.tr("tui.defaultModel.effortReset"), Desc: a.tr("tui.defaultModel.effortResetDesc"), Value: "none"}
+	if cur == "" {
+		reset.Desc = a.tr("tui.thinking.current")
+	}
+	items = append(items, reset)
+	for _, e := range []string{"minimal", "low", "medium", "high", "xhigh", "max"} {
+		it := selectItem{Label: thinkingLabel(e, a.lang), Value: e}
+		if e == cur {
+			it.Desc = a.tr("tui.thinking.current")
+		}
+		items = append(items, it)
+	}
+	a.openSelect(a.tr("tui.defaultModel.effortTitle"), items, func(res DialogResult) {
+		if !res.Accepted || res.Value == "" {
+			toBack()
+			return
+		}
+		value, set := res.Value, true
+		if res.Value == "none" {
+			value, set = "", false
+		}
+		if err := persistThinking(a.rt, value, set); err != nil {
+			a.addError(err)
+			toBack()
+			return
+		}
+		a.recordThinkingChange(value)
+		text := a.withRoleWarning(a.tr("tui.thinking.status", thinkingLabel(value, a.lang)), "reasoning_effort")
+		a.status = text
+		a.addBlock(block{kind: blockPlain, text: text})
+		toBack()
+	})
 }
 
 // ---------------- /thinking ----------------

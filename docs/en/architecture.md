@@ -869,12 +869,19 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     14 items: "Providers" (`openProvidersList(back)` — submenu `connect`/`list`/`models` + Back, see
     `providers_menu.go`/`providers_connect.go`), "Agents" (`openAgentSettingsListBack(back)` — per-agent
     model/effort and system prompt editor with Back returning to `/settings`; the old `/agent` wrappers keep
-    their behaviour), "Default model" (desc = `providers.Ref` + `/` + model, e.g. `deepseek/deepseek-flash`;
+    their behaviour), "Default model" (desc = `defaultModelSettingDesc`: `providers.Ref` + `/` + model, e.g.
+    `deepseek/deepseek-flash`, plus ` · <effort>` when the global `ARES_REASONING_EFFORT` is set via
+    `tui.agent.modelEffortFormat` + `thinkingLabel`;
     `openDefaultModelPicker(back)` — only `connectedVisibleProviders` and visible models: scoped
     `FilterModels`, `ui_hidden_models` and `models.json` `hidden` skipped via `ModelHiddenForPicker`, the
     current model is shown even when hidden, current provider first, a `current` row is prepended when
     the current model is not listed, hint `tui.defaultModel.hint` in `bodyLines`; pick → `persistModelPreset`
-    + `recordModelChange` + `tui.model.selected` status/block + return to `/settings` where the item desc is
+    + `recordModelChange` + `tui.model.selected` status/block + `openDefaultModelEffortPicker(back)` — the
+    reasoning effort picker (`tui.defaultModel.effortTitle`: `none` → `tui.defaultModel.effortReset`/
+    `effortResetDesc` deleting the key, plus `minimal`/`low`/`medium`/`high`/`xhigh`/`max`, current marked
+    `tui.thinking.current`; pick → `persistThinking` + `recordThinkingChange` + `tui.thinking.status` +
+    `withRoleWarning(..., "reasoning_effort")` + back; Esc → back without changes) + return to `/settings`
+    where the item desc is
     refreshed), "Fallback" (`fallback.go`: desc `tui.fallback.none` or `tui.settings.fallbackDesc` for the
     selected fallback agent = `fsApp.fallbackAgent` else the primary agent; `openFallbackScreen(back)` —
     agent picker with primary first (`✓ ` marks the selected agent) → `openFallbackEditor(agent, back)` —
@@ -899,7 +906,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     in the row desc, and a model in the fallback chain of the selected agent (`fallbackAgentName()` —
     `fsApp.fallbackAgent` else primary) is marked `tui.providers.modelInFallback` (`fallback (<agent>)`);
     selecting `m:<id>` opens `openProviderModelActions` — select "Model: <id>": "Make
-    default" (`persistModelPreset` + `recordModelChange` + `tui.model.selected`, offered only for a visible
+    default" (`persistModelPreset` + `recordModelChange` + `tui.model.selected` + `openDefaultModelEffortPicker(reopen)`
+    — the same reasoning effort picker, Esc reopens Models, offered only for a visible
     model of a connected provider, desc `current` for the current default), "Add to fallback" /
     "Remove from fallback" (`fb_add`/`fb_remove` for the selected agent, spec `p.ID+"/"+m.ID`, no
     duplicates and never the agent's primary model; `saveAgentFallback`), "Hide"/"Show"
@@ -2328,8 +2336,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `RegisterSecret`; bare systems without it keep `ResolveAPIKey`): `callWithLLM(client,
   definitions, retryCap)` returns `(resp, dur, err, emittedAny)`; after the primary retry/overflow-recovery
   path fails with `err != nil`, `!fallbackSwitched`, `len(Fallbacks) > 0`, `ctx.Err() == nil`,
-  `!primaryEmitted` and `isFallbackEligibleError(err)` (transient per `isTransientLLMError` or HTTP
-  401/403/404), each candidate is tried with at most `min(MaxRetries, 2)` retries; the first success sets
+  `!primaryEmitted` and `isFallbackEligibleError(err)` (transient per `isTransientLLMError`, HTTP
+  401/402/403/404, or a money/quota message per `isBalanceOrQuotaError`: `insufficient_balance`/
+  `insufficient_quota`/`quota`/`credit balance`/`billing`/`payment required`/`arrearage`/`欠费`/`余额不足` —
+  any status; HTTP 402 is not transient so it skips retries; not overflow, not context cancel), each
+  candidate is tried with at most `min(MaxRetries, 2)` retries; the first success sets
   `activeLLM/Provider/Model/Effort` for the rest of the turn, emits `EventFallback` (`Type: "fallback"`,
   `Message` = redacted label, `OK: true`) and `OnUsage` records the active provider/model/effort;
   `fallbackSwitched` prevents a second switch and `emittedAny`/`primaryEmitted` stop fallback after streamed
@@ -2342,7 +2353,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   (first in the chain) keep working; a successful switch leaves `err == nil` and the chain untouched; tests:
   `internal/agent/fallback_test.go`, `internal/agent/fallback_partial_test.go`
   (`TestRunAgentFallbackEmittedDeltaThenFailed`, `TestRunAgentFallbackAllCandidatesFailedDetails`,
-  `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`),
+  `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`, `TestIsFallbackEligibleErrorMoneyAndQuota`,
+  `TestRunAgentFallbackOnInsufficientBalance402`),
   at the top of every loop iteration `ctx.Err()` is checked: after a cancelled tool batch (or queue
   injection) no further LLM request is made — `RunAgent` emits `EventError` and returns `ctx.Err()` (paired
   tool results were already pushed); tests
@@ -3223,7 +3235,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     exists only in legacy `roles.json`, agent actions reopened) →
     `saveAgentModelBack`/`saveAgentSystemPrompt`/`openAgentPermissionsView`),
     "Default model" (`openDefaultModelPicker`: connected visible providers only, visible models only,
-    current model always shown, pick → `persistModelPreset` + `recordModelChange` + return to `/settings`),
+    current model always shown, pick → `persistModelPreset` + `recordModelChange` +
+    `openDefaultModelEffortPicker` (reasoning effort picker, saving `ARES_REASONING_EFFORT`; Esc keeps the
+    value) + return to `/settings`; `defaultModelSettingDesc` shows `provider/model · effort`),
     Fallback (`openFallbackScreen` → agent picker primary first → `openFallbackEditor` ≤8 chain →
     `openFallbackModelPicker`/`openFallbackItemActions` → `saveAgentFallback` = `roles.SetAgentFallback` +
     reload with rollback; `fsApp.fallbackAgent` is also used by Models fallback actions),
@@ -3421,7 +3435,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `TestAgentsSettingsFromSettingsMenuBackAndSave`, `TestAgentSettingsListLegacyAgentEntry`;
     `default_model_test.go`: `TestConnectKeepsDefaultModelWhenConfigured`, `TestConnectFreshSetupSetsModel`,
     `TestConnectKeepsDefaultModelWithCustomProvider`, `TestSettingsDefaultModelItemAndPicker`,
-    `TestDefaultModelPickerCurrentModelShownEvenIfHidden`, `TestProviderModelsMakeDefaultAction`;
+    `TestDefaultModelPickerCurrentModelShownEvenIfHidden`, `TestProviderModelsMakeDefaultAction`,
+    `TestDefaultModelEffortPickerSavesAppliesAndResets`;
     `fallback_test.go`: `TestFallbackScreenAddReorderRemove`, `TestFallbackLimitEightAndNineRejected`,
     `TestFallbackPickerFiltersConnectedAndVisible`, `TestFallbackModelsActionsUseSelectedAgent`,
     `TestFallbackSaveRollbackOnReloadFailure`, `TestFallbackRussianLabels`).

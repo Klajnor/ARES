@@ -58,7 +58,7 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   titled "ARES evolution" and switches to it; in a trial build opens the recorded evolution session — see
   the "/evolution" section below), `/settings`
   (fullscreen settings menu: "Providers" — Connect/List/Models, "Agents" — per-agent model/effort
-  settings, "Default model" — global default model picker, "Fallback" — per-agent fallback model chain,
+  settings, "Default model" — global default model and reasoning effort picker, "Fallback" — per-agent fallback model chain,
   "Projects" and "Workspaces" registry managers, limits, language, permissions; line mode
   prints a hint), `/quit` (`exit`
   alias; Ctrl+C/Ctrl+D) — details in the "Settings, models and provider connect" section below (session
@@ -510,7 +510,7 @@ and tests keep the line-based mode.
   providers → model visibility with per-model actions (make default / hide / show); "Agents" opens the agent
   settings list → agent actions → model picker → effort picker (or the System prompt menu) with Back
   returning to `/settings`;
-  "Default model" opens the global default model picker (connected providers and visible models only);
+  "Default model" opens the global default model picker (connected providers and visible models only) and then the reasoning effort picker;
   "Fallback" opens the fallback chain editor (agent picker with the primary agent first → chain of
   `agents.<id>.fallback` models: add from connected providers/visible models, move up/down, remove,
   maximum 8);
@@ -706,16 +706,24 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     prompt: view/edit/reset; Permissions: read-only view); Esc/Back at any step returns to the previous screen and
     finally to `/settings` (never to the `/agent` dialog); description `%d agents · default %s` (from
     `rt.Roles.Order` and `rt.Primary`; empty when roles are not loaded);
-  - "Default model" — shows the current global default model (description `provider/model`, e.g.
-    `deepseek/deepseek-flash`) and opens the global model picker: only Connected visible providers and
+  - "Default model" — shows the current global default model and reasoning effort (description
+    `provider/model`, e.g. `deepseek/deepseek-flash`, plus ` · <level>` when the global
+    `ARES_REASONING_EFFORT` is set, e.g. `deepseek/deepseek-flash · high`) and opens the global model
+    picker: only Connected visible providers and
     visible models — `ARES_SCOPED_MODELS`/`--models` scope, models hidden in the UI (`ui_hidden_models`)
     and `hidden: true` in `models.json` are skipped; the current model is always listed (even when hidden,
     marked `current`), the current provider comes first, a `current` row is prepended when the current
     model is not among the listed ones; a hint above the list explains that the choice sets the global
-    default model. Picking a model sets `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (same as
+    default model and then the reasoning effort. Picking a model sets `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` (same as
     `/model preset/model`, incl. storing a `models.json` provider `apiKey`), writes a `model_change` entry
-    to the active session branch, shows `Model: <provider> · <model>` and returns to `/settings` with the
-    item description updated; Esc/Back/"current" writes nothing and returns to `/settings`;
+    to the active session branch, shows `Model: <provider> · <model>` and then opens the reasoning effort
+    picker "Default model: reasoning effort": "Default (unset)" (deletes `ARES_REASONING_EFFORT`) plus
+    `minimal`/`low`/`medium`/`high`/`xhigh`/`max`, the current value marked `current`; picking a level
+    saves `ARES_REASONING_EFFORT` (same as `/thinking`: `persistThinking` + `recordThinkingChange`),
+    writes a `thinking_level_change` entry to the active session branch and shows `Thinking: <level>`,
+    and the value applies to agents without their own thinking override; Esc/Back in the effort picker
+    changes nothing; then returns to `/settings` with the item description updated; Esc/Back/"current"
+    in the model picker writes nothing and returns to `/settings`;
   - "Fallback" — per-agent fallback model chain (`agents.json` `agents.<id>.fallback`, ≤8, order = try
     order; description `none` or `%d models · %s` for the selected agent): the agent picker lists all
     agents with the primary agent first (`✓ ` marks the selected one) and remembers the choice; the chain
@@ -854,7 +862,9 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     agent chosen in `/settings` → Fallback, else the primary agent) is suffixed `fallback (<agent>)`;
     choosing a model row opens its actions "Model: <id>": "Make
     default" — sets the global `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`, the same as `/model`, writes
-    `model_change`, shows `Model: <provider> · <model>` and reopens the screen (offered only for a visible
+    `model_change`, shows `Model: <provider> · <model>`, then opens the same reasoning effort picker
+    ("Default model: reasoning effort", saving `ARES_REASONING_EFFORT` like `/thinking`; Esc changes
+    nothing) and reopens the screen (offered only for a visible
     model of a connected provider; for the current default its description is `current`), "Add to
     fallback" / "Remove from fallback" (visible models; applied to the selected agent named in the item
     description, never duplicates and never the agent's own primary model; same save/rollback path as the

@@ -470,8 +470,11 @@ func isTransientLLMError(err error) bool {
 }
 
 // isFallbackEligibleError — ошибка, при которой имеет смысл пробовать fallback-модель:
-// 429/5xx/сетевой сбой/таймаут (isTransientLLMError) или 401/403/404. Отмена контекста
-// и переполнение контекста сюда не входят.
+// 429/5xx/сетевой сбой/таймаут (isTransientLLMError), 401/403/404 и исчерпание денег или
+// квоты (HTTP 402 Payment Required либо сообщение про баланс/квоту/оплату в любом статусе,
+// напр. 400 у Anthropic "credit balance is too low", 429 insufficient_quota). HTTP 402 не
+// является transient (isTransientLLMError) и не ретраится — сразу идёт fallback. Отмена
+// контекста и переполнение контекста сюда не входят.
 func isFallbackEligibleError(err error) bool {
 	if err == nil {
 		return false
@@ -486,11 +489,39 @@ func isFallbackEligibleError(err error) bool {
 	var httpErr *llm.HTTPError
 	if errors.As(err, &httpErr) && httpErr != nil {
 		switch httpErr.StatusCode {
-		case 401, 403, 404:
+		case 401, 402, 403, 404:
 			return true
 		}
 	}
+	if isBalanceOrQuotaError(msg) {
+		return true
+	}
 	return isTransientLLMError(err)
+}
+
+// isBalanceOrQuotaError — сообщение об ошибке про исчерпание денег/квоты/оплату (msg в
+// нижнем регистре): закончился баланс аккаунта, кредиты, квота или требуется оплата.
+// Формулировки провайдеров: OpenAI "You exceeded your current quota… insufficient_quota",
+// Anthropic "Your credit balance is too low…" (HTTP 400), DeepSeek/OpenRouter
+// "Insufficient Balance"/"Insufficient credits", DashScope "Arrearage"/"quota limit",
+// Google "check quota", общие "payment required"/"billing". Голое "balance" намеренно не
+// в списке, чтобы не срабатывать на "load balancer".
+func isBalanceOrQuotaError(msg string) bool {
+	for _, needle := range []string{
+		"insufficient_balance", "insufficient balance",
+		"insufficient_quota", "insufficient quota",
+		"quota",
+		"credit balance", "credit_balance", "insufficient credit", "out of credits", "no credits",
+		"insufficient funds", "insufficient_funds",
+		"balance is too low", "balance too low", "low balance", "balance is zero", "zero balance",
+		"payment required", "billing", "arrearage", "arrears",
+		"欠费", "余额不足",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // isContextOverflowError — эвристика переполнения контекста модели по тексту ошибки провайдера.

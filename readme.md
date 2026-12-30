@@ -101,14 +101,14 @@
   (id, описание, режим, модель, системный промпт, инструменты-пресеты или ручной выбор, can_delegate) и
   «Удалить агента» для не-встроенных агентов (удаляется только запись в `agents.json`; роль только из legacy
   `roles.json` не удаляется — ошибка с подсказкой); с возвратом в `/settings`), «Модель по умолчанию» (глобальные
-  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`), «Fallback» (цепочка резервных моделей выбранного агента:
+  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` и уровень размышлений `ARES_REASONING_EFFORT`), «Fallback» (цепочка резервных моделей выбранного агента:
   добавить/удалить/переместить, до 8; в «Модели» — маркер `fallback (<агент>)` и действия
   «Добавить в fallback»/«Убрать из fallback»), `ares setup`, веб-API; `ares doctor`
   показывает наличие ключа (`has_api_key`).
 - **Резервные модели (`fallback`)**: в `agents.json` у агента можно задать `"fallback": ["alibaba/qwen4-max", …]`
   (до 8 строк `"пресет/модель[#effort]"` или `"модель"`; редактируется в TUI `/settings` → «Fallback» и
   «Провайдеры» → «Модели» → «Добавить в fallback»/«Убрать из fallback»); при сбое основного провайдера (429/5xx/сеть/таймаут/
-  401/403/404) после ретраев ход пробует кандидатов по порядку с key/endpoint каждого: кандидат на том же
+  401/402/403/404, нехватка денег/квоты: HTTP 402, `insufficient_balance`, `insufficient_quota`, `credit balance` и т.п.) после ретраев ход пробует кандидатов по порядку с key/endpoint каждого: кандидат на том же
   endpoint наследует ключ роли (включая `api_key_env`/`ARES_<ROLE>_API_KEY`), на другом — ключ своего бакета
   `ProviderID`/`KeyEnvList()` или глобальный `AI_API_KEY` (без ролевого env-ключа), без дублирования сообщения пользователя и без повтора после уже отправленных дельт
   стрима; успешный кандидат используется до конца хода, usage пишется на него, в событиях — `fallback`. Без
@@ -161,7 +161,7 @@
   `fallback (<агент>)` и действия «Добавить в fallback»/«Убрать из fallback»), «Агенты» —
   модель/усилие (только подключённые провайдеры и видимые модели), системный промпт агента
   (просмотр/редактирование/сброс), добавление агента мастером «+ Добавить агента…» и удаление
-  не-встроенного агента («Удалить агента»), и просмотр прав агента с возвратом в `/settings`, «Модель по умолчанию» — пикер глобальной модели
+  не-встроенного агента («Удалить агента»), и просмотр прав агента с возвратом в `/settings`, «Модель по умолчанию» — пикер глобальной модели и уровня размышлений
   (только подключённые провайдеры и видимые модели), «Fallback» — цепочка резервных моделей агента
   (primary первым; добавление из подключённых/видимых моделей, вверх/вниз, удаление, до 8),
   «Разрешения» — политика allow/ask/deny с безопасным пресетом, менеджеры реестров
@@ -361,7 +361,7 @@ English).
   (`/tree`, `/session fork`, `/session clone`, labels), context compaction, JSON event stream (`run --mode json`), RPC mode
   and `run --continue/--fork/--name/--no-session` flags, skills, prompt templates, provider/model and
   settings menus (`/settings`: Providers — Connect/List/Models with refresh of provider models from
-  `GET /models`, Agents, Default model (global default model picker over connected providers and visible
+  `GET /models`, Agents, Default model (global default model and reasoning effort picker over connected providers and visible
   models), Fallback (per-agent backup model chain), limits; `/model`, `/thinking`, `models.json`), session
   picker `/sessions` (`/sessions new`, `/sessions import`), import of Pi and OpenCode sessions
   (`/sessions import`, `ares sessions import`), copy via `/session copy`, image attachments in
@@ -422,13 +422,14 @@ English).
   providers, a marker on the current default model and a "make default" action), Agents (per-agent
   model/effort — picker shows connected providers and visible models only — and the agent system prompt:
   view/edit/reset, Back returns to `/settings`), Default model (sets the global
-  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL`), Fallback (per-agent backup model chain: add from connected
+  `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` and reasoning effort `ARES_REASONING_EFFORT`), Fallback (per-agent backup model chain: add from connected
   providers/visible models, remove, move up/down, max 8; Models adds `fallback (<agent>)` markers and
   "Add to fallback"/"Remove from fallback" actions for the selected agent); connecting a provider never changes an already configured
   default model — only the key is saved and the model step is skipped; `ares setup` and the web API.
 - **Fallback models**: `agents.json` accepts `"fallback": ["alibaba/qwen4-max", ...]` (up to 8 specs
   `"preset/model[#effort]"` or `"model"`; edited in the TUI via `/settings` → "Fallback" and Providers → Models →
-  "Add to fallback"/"Remove from fallback"); when the primary provider fails (429/5xx/network/timeout/401/403/404)
+  "Add to fallback"/"Remove from fallback"); when the primary provider fails (429/5xx/network/timeout/401/402/403/404,
+  or a money/quota error: HTTP 402, `insufficient_balance`, `insufficient_quota`, `credit balance`, etc.)
   after retries, the turn tries the candidates in order with each candidate's key and endpoint: a candidate on
   the same endpoint inherits the role key (including `api_key_env`/`ARES_<ROLE>_API_KEY`), another endpoint
   uses its own `ProviderID`/`KeyEnvList()` bucket or global `AI_API_KEY` (never the role env key), without
@@ -485,7 +486,7 @@ English).
   creation wizard "+ Add agent…" and deletion of non-built-in agents ("Delete agent"; only the `agents.json`
   entry is removed — a legacy `roles.json`-only role is not deleted and an error is shown), and the
   read-only agent permissions view with Back
-  to `/settings`, "Default model" - global default model picker (connected providers
+  to `/settings`, "Default model" - global default model and reasoning effort picker (connected providers
   and visible models only), "Fallback" - per-agent backup model chain (primary first; add from connected/visible
   models, move up/down, remove, max 8), Models screen marks `fallback (<agent>)` and offers
   "Add to fallback"/"Remove from fallback", "Permissions" - allow/ask/deny
