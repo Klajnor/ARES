@@ -158,10 +158,14 @@ func tailRunes(s string, width int) string {
 
 // selectItem — элемент списка selectDialog.
 type selectItem struct {
-	Label string // основная строка
-	Desc  string // пояснение во второй колонке
-	Value string // значение, возвращаемое при выборе
+	Label string   // основная строка
+	Desc  string   // пояснение (в той же строке, если нет Sub; у карточек — пусто)
+	Sub   []string // дополнительные строки карточки под основной строкой (очищаются как Label/Desc)
+	Value string   // значение, возвращаемое при выборе
 }
+
+// dialogHScrollStep — шаг горизонтальной прокрутки длинных строк (колонок).
+const dialogHScrollStep = 8
 
 // selectDialog — модальный список с fuzzy-фильтром (аналог SelectList в pi):
 // заголовок, строка фильтра со счётчиком «N/M», видимое окно списка и подсказка
@@ -175,11 +179,13 @@ type selectDialog struct {
 	sel     int   // индекс в matched
 	offset  int   // верх видимого окна (индекс в matched)
 	maxRows int   // максимум строк диалога (~85% высоты терминала, см. overlayMaxRows); 0 — без ограничения
+	hoff    int   // горизонтальный сдвиг длинных строк (колонок)
 
 	th         *Theme
 	prompt     string              // «Filter: » / «Фильтр: »
 	emptyText  string              // «ничего не найдено»
 	hint       string              // подсказка клавиш
+	scrollHint string              // суффикс подсказки при переполнении по ширине (←/→)
 	searchHint string              // подсказка в режиме поиска (Ctrl+F)
 	onCtrlF    func(*selectDialog) // кастомный обработчик Ctrl+F (напр. switcher)
 	onCtrlE    func(*selectDialog) // кастомный обработчик Ctrl+E (напр. дополнить ответ ask_user)
@@ -212,16 +218,27 @@ func (d *selectDialog) HandleMouse(k term.Key, relCol, relRow, w, h int) bool {
 			return false
 		}
 		idx := relRow - 2 - len(d.bodyLines)
-		if idx >= d.listRows() || d.offset+idx >= len(d.matched) {
+		start := 0
+		hit := -1
+		for i := d.offset; i < d.visibleEnd(); i++ {
+			h := d.itemHeight(i)
+			if idx >= start && idx < start+h {
+				hit = i
+				break
+			}
+			start += h
+		}
+		if hit < 0 {
 			return false
 		}
-		i := d.offset + idx
+		i := hit
 		if i == d.sel {
 			item := d.items[d.matched[d.sel]]
 			d.mouseRes = &DialogResult{Closed: true, Accepted: true, Value: item.Value}
 			return true
 		}
 		d.sel = i
+		d.hoff = 0
 		d.clamp()
 		return true
 	}
@@ -237,11 +254,7 @@ func newSelectDialog(title string, items []selectItem, th *Theme, lang string) *
 	// заметки, проекты) — в кадр он попадает только очищенным.
 	clean := make([]selectItem, len(items))
 	for i, it := range items {
-		clean[i] = selectItem{
-			Label: sanitizeText(it.Label),
-			Desc:  sanitizeText(it.Desc),
-			Value: it.Value,
-		}
+		clean[i] = cleanSelectItem(it)
 	}
 	d := &selectDialog{
 		title:      sanitizeText(title),
@@ -250,28 +263,44 @@ func newSelectDialog(title string, items []selectItem, th *Theme, lang string) *
 		prompt:     i18n.T(lang, "tui.dlg.filter"),
 		emptyText:  i18n.T(lang, "tui.dlg.empty"),
 		hint:       i18n.T(lang, "tui.dlg.hint.select"),
+		scrollHint: i18n.T(lang, "tui.dlg.hint.scrollX"),
 		searchHint: i18n.T(lang, "tui.dlg.hint.search"),
 	}
 	d.refilter()
 	return d
 }
 
+// cleanSelectItem очищает текст элемента списка (Label/Desc/Sub) от чужих
+// управляющих последовательностей.
+func cleanSelectItem(it selectItem) selectItem {
+	clean := selectItem{
+		Label: sanitizeText(it.Label),
+		Desc:  sanitizeText(it.Desc),
+		Value: it.Value,
+	}
+	if len(it.Sub) > 0 {
+		clean.Sub = make([]string, len(it.Sub))
+		for j, s := range it.Sub {
+			clean.Sub[j] = sanitizeText(s)
+		}
+	}
+	return clean
+}
+
 // setItems заменяет список элементов (с очисткой текста, как в конструкторе).
 func (d *selectDialog) setItems(items []selectItem) {
 	clean := make([]selectItem, len(items))
 	for i, it := range items {
-		clean[i] = selectItem{
-			Label: sanitizeText(it.Label),
-			Desc:  sanitizeText(it.Desc),
-			Value: it.Value,
-		}
+		clean[i] = cleanSelectItem(it)
 	}
 	d.items = clean
+	d.hoff = 0
 }
 
 // selectValue переносит выбор на элемент с заданным Value (если он прошёл
 // фильтр), иначе оставляет выбор на первом элементе.
 func (d *selectDialog) selectValue(value string) {
+	d.hoff = 0
 	for i, mi := range d.matched {
 		if d.items[mi].Value == value {
 			d.sel = i
@@ -289,6 +318,7 @@ func (d *selectDialog) selectValue(value string) {
 func (d *selectDialog) enterSearchMode() {
 	d.filter = nil
 	d.hint = d.searchHint
+	d.hoff = 0
 	d.refilter()
 }
 
@@ -310,6 +340,18 @@ func (d *selectDialog) SelectedIndex() int { return d.sel }
 // Offset — верх видимого окна (для тестов прокрутки).
 func (d *selectDialog) Offset() int { return d.offset }
 
+// HOff — горизонтальный сдвиг длинных строк (для тестов прокрутки).
+func (d *selectDialog) HOff() int { return d.hoff }
+
+// scrollH сдвигает длинные строки по горизонтали (нижний кламп — в Render по
+// фактической ширине содержимого).
+func (d *selectDialog) scrollH(delta int) {
+	d.hoff += delta
+	if d.hoff < 0 {
+		d.hoff = 0
+	}
+}
+
 // Filter — текущая строка фильтра.
 func (d *selectDialog) Filter() string { return string(d.filter) }
 
@@ -321,25 +363,71 @@ func (d *selectDialog) Selected() (selectItem, bool) {
 	return d.items[d.matched[d.sel]], true
 }
 
-// refilter пересчитывает отфильтрованный список (fuzzy по label и description,
-// без учёта регистра) и сбрасывает выбор на первый элемент.
+// refilter пересчитывает отфильтрованный список (fuzzy по label, description и
+// дополнительным строкам Sub, без учёта регистра) и сбрасывает выбор на первый.
 func (d *selectDialog) refilter() {
 	q := strings.ToLower(strings.TrimSpace(string(d.filter)))
 	matched := make([]int, 0, len(d.items))
 	for i, it := range d.items {
-		if q == "" ||
-			fuzzyMatch(strings.ToLower(it.Label), q) > 0 ||
-			fuzzyMatch(strings.ToLower(it.Desc), q) > 0 {
+		if q == "" || selectItemMatches(it, q) {
 			matched = append(matched, i)
 		}
 	}
 	d.matched = matched
 	d.sel, d.offset = 0, 0
+	d.hoff = 0
 	d.clamp()
 }
 
-// listRows — число видимых строк списка: рамка (2) + строка фильтра (1).
-func (d *selectDialog) listRows() int {
+// selectItemMatches — совпадает ли элемент с запросом q (уже в нижнем регистре)
+// по label, desc или любой из строк Sub.
+func selectItemMatches(it selectItem, q string) bool {
+	if fuzzyMatch(strings.ToLower(it.Label), q) > 0 ||
+		fuzzyMatch(strings.ToLower(it.Desc), q) > 0 {
+		return true
+	}
+	for _, s := range it.Sub {
+		if subLineMatches(s, q) {
+			return true
+		}
+	}
+	return false
+}
+
+// subLineMatches — совпадение запроса со строкой карточки (Sub): fuzzy
+// применяется в пределах слов строки, чтобы длинные строки (id, пути, роль)
+// не давали ложных совпадений на случайных подпоследовательностях.
+func subLineMatches(line, q string) bool {
+	tokens := strings.Fields(strings.ToLower(line))
+	if len(tokens) == 0 {
+		return false
+	}
+	for _, qt := range strings.Fields(q) {
+		ok := false
+		for _, tok := range tokens {
+			if fuzzyMatch(tok, qt) > 0 {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	return len(strings.Fields(q)) > 0
+}
+
+// itemHeight — высота элемента в строках: основная строка плюс строки Sub.
+func (d *selectDialog) itemHeight(i int) int {
+	if i < 0 || i >= len(d.matched) {
+		return 0
+	}
+	return 1 + len(d.items[d.matched[i]].Sub)
+}
+
+// listAvailRows — бюджет строк под список: рамка (2) + строка фильтра (1) и
+// строки bodyLines вычитаются из maxRows или берётся dialogDefaultRows.
+func (d *selectDialog) listAvailRows() int {
 	avail := dialogDefaultRows
 	if d.maxRows > 0 {
 		avail = d.maxRows - 3
@@ -348,17 +436,66 @@ func (d *selectDialog) listRows() int {
 	if avail < 1 {
 		avail = 1
 	}
-	rows := len(d.matched)
-	if rows < 1 {
-		rows = 1
-	}
-	if rows > avail {
-		rows = avail
-	}
-	return rows
+	return avail
 }
 
-// clamp держит выбранный элемент в видимом окне.
+// visibleEnd — индекс (в matched) конца видимого окна от d.offset: набираем
+// элементы, пока сумма их высот ≤ бюджета; первый элемент показывается всегда
+// (даже если его высота больше бюджета).
+func (d *selectDialog) visibleEnd() int {
+	if len(d.matched) == 0 {
+		return 0
+	}
+	avail := d.listAvailRows()
+	base := d.offset
+	if base < 0 {
+		base = 0
+	}
+	if base > len(d.matched) {
+		base = len(d.matched)
+	}
+	end := base
+	total := 0
+	for end < len(d.matched) {
+		h := d.itemHeight(end)
+		if end > base && total+h > avail {
+			break
+		}
+		total += h
+		end++
+		if total >= avail {
+			break
+		}
+	}
+	return end
+}
+
+// visibleCount — число видимых элементов окна (для PgUp/PgDn и тестов).
+func (d *selectDialog) visibleCount() int {
+	n := d.visibleEnd() - d.offset
+	if n < 0 {
+		n = 0
+	}
+	return n
+}
+
+// listRows — число терминальных строк, занятых видимыми элементами (для
+// однострочных — min(len(matched), avail), как раньше; пустой список — 1).
+func (d *selectDialog) listRows() int {
+	if len(d.matched) == 0 {
+		return 1
+	}
+	total := 0
+	for i := d.offset; i < d.visibleEnd(); i++ {
+		total += d.itemHeight(i)
+	}
+	if total < 1 {
+		total = 1
+	}
+	return total
+}
+
+// clamp держит выбранный элемент в видимом окне (по сумме высот с учётом Sub).
 func (d *selectDialog) clamp() {
 	if d.sel >= len(d.matched) {
 		d.sel = len(d.matched) - 1
@@ -366,12 +503,27 @@ func (d *selectDialog) clamp() {
 	if d.sel < 0 {
 		d.sel = 0
 	}
-	rows := d.listRows()
+	if len(d.matched) == 0 {
+		d.offset = 0
+		return
+	}
+	if d.offset < 0 {
+		d.offset = 0
+	}
+	if d.offset > len(d.matched)-1 {
+		d.offset = len(d.matched) - 1
+	}
 	if d.sel < d.offset {
 		d.offset = d.sel
 	}
-	if d.sel >= d.offset+rows {
-		d.offset = d.sel - rows + 1
+	avail := d.listAvailRows()
+	total := 0
+	for i := d.offset; i <= d.sel && i < len(d.matched); i++ {
+		total += d.itemHeight(i)
+	}
+	for d.offset < d.sel && total > avail {
+		total -= d.itemHeight(d.offset)
+		d.offset++
 	}
 	if d.offset > len(d.matched)-1 {
 		d.offset = len(d.matched) - 1
@@ -383,6 +535,7 @@ func (d *selectDialog) clamp() {
 
 // move сдвигает выбор на delta элементов (без перехода по кругу).
 func (d *selectDialog) move(delta int) {
+	d.hoff = 0
 	if len(d.matched) == 0 {
 		return
 	}
@@ -392,6 +545,7 @@ func (d *selectDialog) move(delta int) {
 
 // setSel переносит выбор на индекс (Home/End).
 func (d *selectDialog) setSel(i int) {
+	d.hoff = 0
 	if len(d.matched) == 0 {
 		return
 	}
@@ -432,13 +586,17 @@ func (d *selectDialog) HandleKey(k term.Key) DialogResult {
 	case term.KeyDown:
 		d.move(1)
 	case term.KeyPgUp:
-		d.move(-d.listRows())
+		d.move(-d.visibleCount())
 	case term.KeyPgDn:
-		d.move(d.listRows())
+		d.move(d.visibleCount())
 	case term.KeyHome:
 		d.setSel(0)
 	case term.KeyEnd:
 		d.setSel(len(d.matched) - 1)
+	case term.KeyLeft:
+		d.scrollH(-dialogHScrollStep)
+	case term.KeyRight:
+		d.scrollH(dialogHScrollStep)
 	case term.KeyBackspace:
 		d.popFilter(1)
 	case term.KeyPaste:
@@ -514,20 +672,18 @@ func (d *selectDialog) Render(width int) []string {
 	}
 	cw := width - 4
 	d.clamp()
-	rows := d.listRows()
-	out := make([]string, 0, rows+3)
+	out := make([]string, 0, 8)
 	out = append(out, dialogBorder("╭", "╮", d.title, width, d.th))
 	out = append(out, dialogRow(d.filterCell(cw), d.th))
 	for _, line := range d.bodyLines {
 		out = append(out, dialogRow(d.th.Style(fitCell(line, cw), RoleText), d.th))
 	}
+	overflow := false
 	if len(d.matched) == 0 {
+		d.hoff = 0
 		out = append(out, dialogRow(d.th.Style(fitCell(d.emptyText, cw), RoleDim), d.th))
 	} else {
-		end := d.offset + rows
-		if end > len(d.matched) {
-			end = len(d.matched)
-		}
+		end := d.visibleEnd()
 		labelW := 0
 		for i := d.offset; i < end; i++ {
 			if w := StringWidth(d.items[d.matched[i]].Label); w > labelW {
@@ -539,8 +695,13 @@ func (d *selectDialog) Render(width int) []string {
 		if maxLabelW := cw * 3 / 5; labelW > maxLabelW {
 			labelW = maxLabelW
 		}
-		for i := d.offset; i < end; i++ {
-			it := d.items[d.matched[i]]
+		// Plain-строки всех matched: по ним считается максимальная ширина
+		// (кламп горизонтальной прокрутки стабилен при прокрутке списка).
+		allLines := make([][]string, len(d.matched))
+		maxW := 0
+		for i, mi := range d.matched {
+			it := d.items[mi]
+			lines := make([]string, 0, 1+len(it.Sub))
 			line := " " + it.Label
 			if w := StringWidth(it.Label); w < labelW {
 				line += strings.Repeat(" ", labelW-w)
@@ -548,16 +709,45 @@ func (d *selectDialog) Render(width int) []string {
 			if strings.TrimSpace(it.Desc) != "" {
 				line += "  " + it.Desc
 			}
-			cell := fitCell(line, cw)
-			if i == d.sel {
-				cell = d.th.OpenBg(RoleSelectedBg) + d.th.Open(RoleText) + cell + d.th.Close()
-			} else {
-				cell = d.th.Style(cell, RoleText)
+			lines = append(lines, line)
+			for _, s := range it.Sub {
+				lines = append(lines, "   "+s)
 			}
-			out = append(out, dialogRow(cell, d.th))
+			allLines[i] = lines
+			for _, ln := range lines {
+				if w := StringWidth(ln); w > maxW {
+					maxW = w
+				}
+			}
+		}
+		maxOff := maxW - cw
+		if maxOff < 0 {
+			maxOff = 0
+		}
+		if d.hoff > maxOff {
+			d.hoff = maxOff
+		}
+		if d.hoff < 0 {
+			d.hoff = 0
+		}
+		overflow = maxW > cw
+		for i := d.offset; i < end; i++ {
+			for _, ln := range allLines[i] {
+				cell := PadRight(cutCells(ln, d.hoff, cw), cw)
+				if i == d.sel {
+					cell = d.th.OpenBg(RoleSelectedBg) + d.th.Open(RoleText) + cell + d.th.Close()
+				} else {
+					cell = d.th.Style(cell, RoleText)
+				}
+				out = append(out, dialogRow(cell, d.th))
+			}
 		}
 	}
-	out = append(out, dialogBorder("╰", "╯", d.hint, width, d.th))
+	hint := d.hint
+	if overflow && d.scrollHint != "" {
+		hint = strings.TrimSpace(hint + " · " + d.scrollHint)
+	}
+	out = append(out, dialogBorder("╰", "╯", hint, width, d.th))
 	return fitDialogLines(out, width)
 }
 
@@ -762,9 +952,11 @@ type infoDialog struct {
 	offset  int
 	maxRows int
 	width   int // ширина из последнего Render (для прокрутки)
+	hoff    int // горизонтальный сдвиг длинных строк (колонок)
 
-	th   *Theme
-	hint string
+	th         *Theme
+	hint       string
+	scrollHint string
 }
 
 // newInfoDialog создаёт info-диалог.
@@ -773,11 +965,12 @@ func newInfoDialog(title, content string, th *Theme, lang string) *infoDialog {
 		th = NewTheme("mono", nil)
 	}
 	return &infoDialog{
-		title:   sanitizeText(title),
-		content: sanitizeText(content),
-		width:   dialogBaseWidth,
-		th:      th,
-		hint:    i18n.T(lang, "tui.dlg.hint.info"),
+		title:      sanitizeText(title),
+		content:    sanitizeText(content),
+		width:      dialogBaseWidth,
+		th:         th,
+		hint:       i18n.T(lang, "tui.dlg.hint.info"),
+		scrollHint: i18n.T(lang, "tui.dlg.hint.scrollX"),
 	}
 }
 
@@ -793,6 +986,17 @@ func (d *infoDialog) SetMaxRows(n int) {
 // Offset — текущая прокрутка (для тестов).
 func (d *infoDialog) Offset() int { return d.offset }
 
+// HOff — горизонтальный сдвиг длинных строк (для тестов).
+func (d *infoDialog) HOff() int { return d.hoff }
+
+// scrollH сдвигает длинные строки по горизонтали (нижний кламп — в Render).
+func (d *infoDialog) scrollH(delta int) {
+	d.hoff += delta
+	if d.hoff < 0 {
+		d.hoff = 0
+	}
+}
+
 // HandleMouse: колесо — прокрутка по 3 строки (с clamp); клик — игнор.
 func (d *infoDialog) HandleMouse(k term.Key, relCol, relRow, w, h int) bool {
 	switch k.MouseButton {
@@ -806,13 +1010,14 @@ func (d *infoDialog) HandleMouse(k term.Key, relCol, relRow, w, h int) bool {
 	return false
 }
 
-// lines — текст, перенесённый по ширине содержимого.
+// lines — текст, перенесённый по ширине содержимого; длинные неразрывные
+// токены (пути, URL, правила) не рвутся посимвольно, а листаются ←/→.
 func (d *infoDialog) lines() []string {
 	w := d.width - 4
 	if w < 4 {
 		w = 4
 	}
-	return WordWrap(d.content, w)
+	return wrapKeepWords(d.content, w)
 }
 
 // viewRows — число видимых строк текста (рамка занимает 2 строки).
@@ -867,6 +1072,10 @@ func (d *infoDialog) HandleKey(k term.Key) DialogResult {
 	case term.KeyEnd:
 		d.offset = len(d.lines())
 		d.scroll(0)
+	case term.KeyLeft:
+		d.scrollH(-dialogHScrollStep)
+	case term.KeyRight:
+		d.scrollH(dialogHScrollStep)
 	}
 	return DialogResult{}
 }
@@ -880,6 +1089,23 @@ func (d *infoDialog) Render(width int) []string {
 	cw := width - 4
 	all := d.lines()
 	d.scroll(0)
+	maxW := 0
+	for _, ln := range all {
+		if w := StringWidth(ln); w > maxW {
+			maxW = w
+		}
+	}
+	maxOff := maxW - cw
+	if maxOff < 0 {
+		maxOff = 0
+	}
+	if d.hoff > maxOff {
+		d.hoff = maxOff
+	}
+	if d.hoff < 0 {
+		d.hoff = 0
+	}
+	overflow := maxW > cw
 	rows := d.viewRows()
 	end := d.offset + rows
 	if end > len(all) {
@@ -888,9 +1114,13 @@ func (d *infoDialog) Render(width int) []string {
 	out := make([]string, 0, rows+2)
 	out = append(out, dialogBorder("╭", "╮", d.title, width, d.th))
 	for i := d.offset; i < end; i++ {
-		out = append(out, dialogRow(d.th.Style(fitCell(all[i], cw), RoleText), d.th))
+		out = append(out, dialogRow(d.th.Style(PadRight(cutCells(all[i], d.hoff, cw), cw), RoleText), d.th))
 	}
-	out = append(out, dialogBorder("╰", "╯", d.hint, width, d.th))
+	hint := d.hint
+	if overflow && d.scrollHint != "" {
+		hint = strings.TrimSpace(hint + " · " + d.scrollHint)
+	}
+	out = append(out, dialogBorder("╰", "╯", hint, width, d.th))
 	return fitDialogLines(out, width)
 }
 

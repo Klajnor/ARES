@@ -194,11 +194,19 @@ and tests keep the line-based mode.
   (see "Parallel sessions" below).
   `/sessions` without an argument opens a picker whose first row is `＋ New session…` (runs `/sessions
   new`: confirm with an active session, then a fresh active session); a filtered picker has no New row.
-  Rows are `id — title` with a role/updated/links description, ordered like the session switcher:
-  waiting for an answer (`? ` label prefix + `waiting for answer` suffix), then running (`● ` prefix +
-  `running` suffix), then the rest, each group by `UpdatedAt` desc (tie by id); `/sessions <id>` argument
-  suggestions share the same order and markers. Choosing a session opens the actions menu (Use session /
-  Rename… / Delete / Cancel).
+  Rows are 3-line cards: line 1 — optional `? `/`● ` marker + title + ` · ` local last-activity time
+  `YYYY-MM-DD HH:MM`; line 2 — links `project: …` / `workspace: …` / `paths: …` / `task: …` joined by ` · `
+  (or `—` when there are none); line 3 — `id: <id> · <role>` plus the `running` / `waiting for answer` word
+  suffixes. Ordering is like the session switcher: waiting for an answer (`? ` prefix + `waiting for answer`
+  suffix), then running (`● ` prefix + `running` suffix), then the rest, each group by `UpdatedAt` desc
+  (tie by id); `/sessions <id>` argument suggestions keep the one-line `id — title` form with the same order
+  and markers. The filter searches the card lines too (session id, links, paths, title). Choosing a session
+  opens the actions menu (Use session / Rename… / Delete / Cancel). `Ctrl+E` in the picker opens the
+  "Session data" menu for the selected session: Rename… (title input), Projects… (toggle list `[x]`/`[ ]` of
+  active and linked archived projects), Workspaces… (toggle list of named workspaces), Back; changes are
+  saved to storage, the list reopens with fresh data, and metadata edits are allowed while the session is
+  running (active or in another process). The picker hint is `type filter · Enter actions · Ctrl+E data ·
+  Esc` (the search-mode hint mentions Ctrl+E too); the New row is one line and has no Ctrl+E action.
 - **Parallel sessions (background turns, fullscreen)**: each session has its own runtime keyed by session
   id (blocks/streaming state, running turn or operation with its goroutine/context/cancel, message queue
   and pending queue); several sessions can run turns at the same time. Line mode stays sequential (one
@@ -224,10 +232,11 @@ and tests keep the line-based mode.
   state is dropped when leaving it and the transcript is reloaded from storage next time. The footer shows
   a `● N running` badge (RU `● N в работе`), with a spinner while the active session is idle and any
   session is running, and a `? M waiting` badge (RU `? M в ожидании`) when M sessions wait for an
-  `ask_user` answer; badges are joined with ` · ` and disappear at 0. The `/sessions` picker marks running
-  sessions with a `● ` label prefix and `running`/`выполняется` description, and sessions waiting for an
-  answer with a `? ` prefix and `waiting for answer`/`ждёт ответа` description (the waiting marker takes
-  precedence over the running marker). Ctrl+C/Esc cancel only the active turn (background turns keep
+  `ask_user` answer; badges are joined with ` · ` and disappear at 0. The `/sessions` picker and the `Alt+S`
+  switcher show 3-line session cards (title + local last-activity time; project/workspace/paths/task links
+  or `—`; `id: <id> · <role>`); running sessions get a `● ` prefix and the `running`/`выполняется` word at
+  the end of line 3, sessions waiting for an answer get a `? ` prefix and `waiting for answer`/`ждёт ответа`
+  there (the waiting marker takes precedence over the running marker). Ctrl+C/Esc cancel only the active turn (background turns keep
   running); `/quit` (allowed while the active session is idle; busy while the active session runs, as
   before), Ctrl+D and EOF cancel all turns when exiting. Limitations: Ctrl+C cancels the active session
   only; `-race` is not run on Windows (no cgo).
@@ -252,8 +261,9 @@ and tests keep the line-based mode.
   for the active session the status hint "Waiting for your answer — type it and press Enter" (RU «Жду
   ответа — введите ответ и нажмите Enter») is shown and a best-effort terminal bell (`\a`) rings; for a
   background session the question does not touch the active transcript or status; the footer shows `? M
-  waiting` (RU `? M в ожидании`) and `/sessions` marks waiting sessions with a `? ` label prefix and a
-  `waiting for answer` (`ждёт ответа`) description (takes precedence over the `● ` running marker); a
+  waiting` (RU `? M в ожидании`) and `/sessions` marks waiting sessions with a `? ` label prefix and the
+  `waiting for answer` (`ждёт ответа`) suffix in the card's third line (takes precedence over the `● `
+  running marker); a
   turn has at most one pending question at a time, and the same turn may call `ask_user` several times
   in a row — the answer channel lives for the whole turn (cleared only on turn finish/cancel/quit), so
   each later question shows its own block and hint again. Answering: while the active session waits, any
@@ -309,10 +319,11 @@ and tests keep the line-based mode.
   both fullscreen footer hints — idle and running turn) opens the session switcher; it is ignored inside dialogs and works while the
   active turn runs or waits for an `ask_user` answer — switching goes through the normal session switch
   and preserves background turns and pending questions. The list shows primary-capable sessions only,
-  ordered: sessions waiting for an answer first (`? ` label, `waiting for answer` description; waiting
+  ordered: sessions waiting for an answer first (`? ` prefix, `waiting for answer` word in line 3; waiting
   wins over running), then running non-waiting (`● `), then the rest; within each group by activity
-  descending (`UpdatedAt` desc, tie by id); the current session is marked `current` (RU «текущая») in
-  the description. Scope: by default the current project/folder of the active session — if the active
+  descending (`UpdatedAt` desc, tie by id); the items are the same 3-line session cards as in the
+  `/sessions` picker (title + time; links or `—`; `id: <id> · <role>`), and the current session gets
+  `current` (RU «текущая») at the end of line 3. Scope: by default the current project/folder of the active session — if the active
   session has effective projects, sessions sharing any project name (case-insensitive); otherwise the
   folder: roots = the active session's effective workspaces or the runtime workspace
   (`--workspace`/`ARES_WORKSPACE`) as fallback, including sessions whose effective workspaces intersect
@@ -339,8 +350,18 @@ and tests keep the line-based mode.
   before (case-insensitive fuzzy over label/description); Backspace/Ctrl+U edit/clear the filter; Enter
   selects; Esc still closes the dialog (even with a non-empty filter; Ctrl+U clears the filter). The
   session switcher overrides `Ctrl+F` for its scope toggle. Dialog hints are drawn in the bottom border
-  and clipped to the dialog width (narrow terminals may cut the hint tail). The `/help` dialog keys
+  and clipped to the dialog width (narrow terminals may cut the hint tail); when the content is wider than
+  the dialog, a `←→ scroll` suffix (RU «←→ прокрутка») is appended to the hint. The `/help` dialog keys
   section also lists `Ctrl+F — search/filter in dialogs` (RU «Ctrl+F — поиск/фильтр в диалогах»).
+- **Horizontal scroll (`←/→`) in dialogs**: `←/→` scroll long lines horizontally in every `selectDialog`
+  (session picker, switcher, project/workspace/knowledge/model/agent/settings pickers, etc.) and in
+  read-only info dialogs (prompt, permissions, help, details, etc.): step 8 columns, clamped to the widest
+  content line (no overscroll), `…` at hidden left/right edges, `←→ scroll` suffix in the bottom border when
+  the content overflows, and reset to the left edge on selection change/filter change (and in the switcher
+  on scope toggle). The filter fuzzy-matches multi-line card rows (`Sub` lines) as well, so sessions can be
+  found by id or by project/workspace/path/task text. In info dialogs long unbreakable tokens (paths, URLs,
+  rules) are no longer split character by character: the whole token goes on its own line and is scrolled
+  with `←/→`. Normal input/confirm/tree dialogs keep their own `←/→` behavior.
 - **Context help (`F1` / `Alt+7`, fullscreen)**: `F1` (`ESC O P`, `ESC [ 11~`, kitty `CSI 57364 u`,
   modifyOtherKeys `CSI 27;1;57364~`) or `Alt+7` opens a key-help info dialog at any moment and in any
   window: main screen (idle or during a turn, with an extra line about cancelling the turn), any dialog
@@ -460,7 +481,10 @@ and tests keep the line-based mode.
   spinner or status underneath: while the dialog itself does not change, its rows are identical frame to
   frame and the differential renderer (`Screen.Render`) does not re-send them even during a running turn
   (no flicker/drift); closing the dialog repaints the background. Filterable
-  list: typing filters (fuzzy over label and description), Backspace, Up/Down, PgUp/PgDn, Home/End, Enter
+  list: items may span several lines (card `Sub` lines under the label line, e.g. session cards), the
+  window/height/PgUp/PgDn/mouse/selection highlight account for the item height; typing filters (fuzzy over
+  label, description and card lines), Backspace, Up/Down, PgUp/PgDn, Home/End, Left/Right scroll long lines
+  horizontally (step 8, clamped, `…` at hidden edges), Enter
   selects, Esc cancels, Ctrl+F clears the filter and enters explicit search mode (hint "Type to filter ·
   Enter — select · Esc — close"), Ctrl+U clears the filter, an "N/M" counter and a "nothing found" row
   for an empty result. Input: a single-line
@@ -468,9 +492,10 @@ and tests keep the line-based mode.
   Ctrl+U clear, Ctrl+K delete to line end, Ctrl+W delete word, Enter accepts, Esc/Ctrl+C cancels; the masked
   mode (API key) shows only `*`. Confirmation: two
   buttons (`No` on the left, selected by default), Left/Right/Tab toggle, Enter confirms, Esc cancels, y/n
-  answers instantly. Help/note/project/session: PgUp/PgDn/arrows/Home/End scroll, Enter or Esc closes. Dialogs are
-  used by `/help` (commands + keys info dialog), `/sessions` (session list → action menu: Use session,
-  Rename…, Delete, Cancel; the New row → new-session confirmation), `/knowledge` (list and search → note),
+  answers instantly. Help/note/project/session: PgUp/PgDn/arrows/Home/End scroll; Left/Right scroll long
+  lines horizontally (long unbreakable tokens are not split), Enter or Esc closes. Dialogs are
+  used by `/help` (commands + keys info dialog), `/sessions` (3-line session cards → action menu: Use session,
+  Rename…, Delete, Cancel, and Ctrl+E → Session data menu: Rename…, Projects…, Workspaces…, Back; the New row → new-session confirmation), `/knowledge` (list and search → note),
   `/project` (toggle picker `[x]`/`[ ]` → reopens after each toggle), `/workspace` (named workspaces toggle
   picker + "Add directory…" (folder browser), "Detach all", "Details", "Close"), `/agent` (agent dialog → session agent
   switch, or "Agent settings…" → agent list ("+ Add agent…" creation wizard) → actions "Model and effort…" /

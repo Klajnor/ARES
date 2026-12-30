@@ -336,7 +336,8 @@ func TestFullscreenSessionsEmptyArgOpensPicker(t *testing.T) {
 	// Пробел после команды + Enter: подсказок нет, открывается пикер.
 	feed(t, pw, "/sessions \r")
 	waitOutput(t, tr, "╭─ Sessions", 3*time.Second)
-	waitOutput(t, tr, other.ID+" — Other", 3*time.Second)
+	waitOutput(t, tr, other.ID, 3*time.Second)
+	waitOutput(t, tr, "Other", 3*time.Second)
 	feedEsc(t, pw)
 	// Префикс аргумента показывает подсказку с названием (только в новом выводе).
 	mark := len(tr.out.String())
@@ -608,7 +609,8 @@ func TestFullscreenSessionsRenameDeleteE2E(t *testing.T) {
 	waitOutputCount(t, tr, "╭─ Sessions", 2, 3*time.Second)
 	feed(t, pw, "renamed one")
 	waitOutput(t, tr, "1/1", 3*time.Second)
-	waitOutput(t, tr, victim.ID+" — renamed one", 3*time.Second)
+	waitOutput(t, tr, "renamed one", 3*time.Second)
+	waitOutput(t, tr, victim.ID, 3*time.Second)
 	feed(t, pw, "\r")
 	waitOutput(t, tr, "Session: renamed one ("+victim.ID+")", 3*time.Second)
 	// Delete → подтверждение по умолчанию No: Enter не удаляет.

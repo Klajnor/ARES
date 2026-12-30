@@ -1337,8 +1337,7 @@ func (a *fsApp) argCandidates(cmd, arg string) []ArgItem {
 		primary = a.orderSessionsForPicker(primary)
 		out := make([]ArgItem, 0, len(primary))
 		for _, s := range primary {
-			it := a.sessionPickItem(s)
-			out = append(out, ArgItem{Value: it.Value, Label: it.Label, Desc: it.Desc})
+			out = append(out, a.sessionArgItem(s))
 		}
 		return out
 	case "knowledge":
@@ -2304,20 +2303,133 @@ func (a *fsApp) cmdSessions(arg string) {
 	for _, s := range sessions {
 		items = append(items, a.sessionPickItem(s))
 	}
-	a.openSelect(a.tr("tui.dlg.sessions.title"), items, a.onSessionPicked)
+	d := newSelectDialog(a.tr("tui.dlg.sessions.title"), items, a.th, a.lang)
+	d.hint = a.tr("tui.sessions.pickerHint")
+	d.searchHint = a.tr("tui.sessions.searchHint")
+	d.onCtrlE = func(d *selectDialog) {
+		it, ok := d.Selected()
+		if !ok || it.Value == newSessionPickerValue || strings.TrimSpace(it.Value) == "" {
+			return
+		}
+		a.openSessionDataMenu(it.Value, func() { a.cmdSessions(trimmed) })
+	}
+	a.openDialog(d, a.onSessionPicked)
 }
 
-// sessionItem — элемент списка сессий: id + заголовок, роль, дата и связи
-// (проект, задача с заголовком/источником, эффективные workspaces).
-func sessionItem(store *storage.Store, s storage.Session) selectItem {
+// sessionTimeLabel — локальное время последней активности сессии «2006-01-02 15:04».
+func sessionTimeLabel(ts string) string { return revertTimeLabel(ts) }
+
+// sessionCardLinks — строка связей сессии для карточки: project / workspace /
+// paths (эффективные пути сессии) / task; пусто — «—».
+func sessionCardLinks(store *storage.Store, s storage.Session) string {
+	parts := make([]string, 0, 4)
+	if projects := sessionLinkedProjects(s); len(projects) > 0 {
+		parts = append(parts, "project: "+strings.Join(projects, ", "))
+	}
+	if len(s.WorkspaceNames) > 0 {
+		parts = append(parts, "workspace: "+strings.Join(s.WorkspaceNames, ", "))
+	}
+	paths := s.Workspaces
+	if store != nil {
+		if eff, err := store.EffectiveWorkspaces(s.ID); err == nil && len(eff) > 0 {
+			paths = eff
+		}
+	}
+	if len(paths) > 0 {
+		parts = append(parts, "paths: "+strings.Join(paths, "; "))
+	}
+	var linkedTask *storage.Task
+	if store != nil {
+		if task, _, err := store.TaskForSession(s.ID); err == nil {
+			linkedTask = task
+		}
+	}
+	if s.TaskID != "" || linkedTask != nil {
+		label := s.TaskID
+		if linkedTask != nil {
+			if linkedTask.Title != "" {
+				label = linkedTask.Title
+			} else {
+				label = linkedTask.ID
+			}
+			if linkedTask.Source != "" {
+				ref := linkedTask.Source
+				if linkedTask.SourceRef != "" {
+					ref += ":" + linkedTask.SourceRef
+				}
+				label = ref + " " + label
+			}
+		}
+		parts = append(parts, "task: "+label)
+	}
+	if len(parts) == 0 {
+		return "—"
+	}
+	return cleanSingleLine(strings.Join(parts, " · "))
+}
+
+// appendItemLine добавляет « · extra» в конец последней дополнительной строки
+// элемента (Sub), либо в Desc, если Sub пуст.
+func appendItemLine(it selectItem, extra string) selectItem {
+	extra = strings.TrimSpace(extra)
+	if extra == "" {
+		return it
+	}
+	if len(it.Sub) > 0 {
+		sub := append([]string(nil), it.Sub...)
+		last := strings.TrimSpace(sub[len(sub)-1])
+		if last != "" {
+			last += " · "
+		}
+		sub[len(sub)-1] = last + extra
+		it.Sub = sub
+		return it
+	}
+	desc := strings.TrimSpace(it.Desc)
+	if desc != "" {
+		desc += " · "
+	}
+	it.Desc = desc + extra
+	return it
+}
+
+// sessionArgItem — элемент попапа аргументов /sessions <id>: прежний
+// однострочный вид «[маркер] <id> — <title>» с описанием (роль, время, связи).
+func (a *fsApp) sessionArgItem(s storage.Session) ArgItem {
+	label := s.ID + " — " + s.Title
 	desc := fmt.Sprintf("%s · %s", s.Role, s.UpdatedAt)
-	if links := sessionLinksText(store, s); links != "" {
+	if links := sessionLinksText(a.rt.Storage, s); links != "" {
 		desc += " · " + links
 	}
+	switch a.sessionActivityKind(s.ID) {
+	case storage.ActivityWaiting:
+		label = a.tr("tui.sessions.waitingLabel", label)
+		desc += " · " + a.tr("tui.sessions.waitingDesc")
+	case storage.ActivityRunning:
+		label = a.tr("tui.sessions.runningLabel", label)
+		desc += " · " + a.tr("tui.sessions.runningDesc")
+	}
+	return ArgItem{Value: s.ID, Label: label, Desc: desc}
+}
+
+// sessionItem — карточка сессии (3 строки): заголовок и время последней
+// активности; связи (проект/workspace/пути/задача); id и роль.
+func sessionItem(store *storage.Store, s storage.Session) selectItem {
+	title := s.Title
+	if strings.TrimSpace(title) == "" {
+		title = s.ID
+	}
+	label := title
+	if ts := sessionTimeLabel(s.UpdatedAt); ts != "" {
+		label += " · " + ts
+	}
 	return selectItem{
-		Label: s.ID + " — " + s.Title,
-		Desc:  desc,
+		Label: label,
 		Value: s.ID,
+		Sub: []string{
+			sessionCardLinks(store, s),
+			fmt.Sprintf("id: %s · %s", s.ID, s.Role),
+		},
 	}
 }
 

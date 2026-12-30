@@ -144,7 +144,9 @@
   трёх действий (Esc/Ctrl+C = запрет, сводка без секретов); в line/headless/RPC/web и у субагентов `ask`
   отклоняется сразу без зависаний. Число встроенных слэш-команд — 14.
 - **TUI**: полноэкранный (pi-style) и построчный режимы, 14 встроенных команд — `/help` (команды и
-  клавиши), `/sessions` (список/поиск/переключение/`new`/`import`, переименование и удаление),
+  клавиши), `/sessions` (карточки сессий из 3 строк — название и время последней активности,
+  проект/воркспейс/пути/задача, id и роль; поиск/переключение/`new`/`import`, переименование и удаление;
+  `Ctrl+E` — меню «Данные сессии»: переименовать, проекты, воркспейсы),
   `/session` (сведения и управление: `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`,
   `export`, `copy`), `/detail` (полная статистика сессии: токены и кэш, время LLM и инструментов, цена,
   если провайдер вернул; info-диалог, также `Alt+D`; работает и во время хода), `/tree`, `/project` (переключатель нескольких проектов сессии), `/workspace`
@@ -181,7 +183,8 @@
   в line-режиме и headless инструмент возвращает ошибку (вопрос задаётся в финальном ответе). Переключатель сессий `Alt+S`
   (полноэкранный режим): ожидающие → выполняющиеся → недавние, текущая помечена, область «текущий
   проект/папка ↔ все» переключается `Ctrl+F`; `Ctrl+F` в диалогах выбора очищает фильтр и включает
-  поиск. После каждого хода печатается строка-итог usage (токены с кэшем, время LLM, время инструментов,
+  поиск; `←/→` в select- и info-диалогах листают длинные строки по горизонтали (шаг 8 колонок, `…` на
+  скрытых краях, подсказка `←→ scroll`). После каждого хода печатается строка-итог usage (токены с кэшем, время LLM, время инструментов,
   цена если есть, модели). Контекстная справка по клавишам открывается `F1` или `Alt+7` в любом окне
   (основной экран, диалог, строка поиска) и при закрытии возвращает предыдущий диалог; при старте
   показываются ASCII-лого ARES и подсказка о справке, а проверка обновлений в полноэкранном TUI идёт в
@@ -464,7 +467,9 @@ English).
   line/headless/RPC/web and all subagents `ask` is declined immediately without hanging. Built-in slash
   commands stay at 14.
 - **TUI**: fullscreen (pi-style) and line modes, 14 built-in commands — `/help` (commands and keys),
-  `/sessions` (list/search/switch/`new`/`import`, rename and delete), `/session` (details and management:
+  `/sessions` (3-line session cards — title and last-activity time, project/workspace/paths/task, id and
+  role; list/search/switch/`new`/`import`, rename and delete; `Ctrl+E` — "Session data" menu: rename,
+  projects, workspaces), `/session` (details and management:
   `name`, `project`, `workspace`, `task`, `clone`, `fork`, `compact`, `export`, `copy`), `/detail` (full
   session usage: tokens and cache, LLM and tool time, cost when the provider returns it; info dialog, also
   `Alt+D`; works while a turn runs), `/tree`, `/project`
@@ -504,7 +509,8 @@ English).
   line mode and headless runs get a
   tool error (the question goes into the final reply). Session switcher `Alt+S` (fullscreen): waiting →
   running → recent, current marked, scope "current project/folder ↔ all" toggled with `Ctrl+F`; `Ctrl+F`
-  in select dialogs clears the filter and enters search mode. Each turn is followed by a one-line usage
+  in select dialogs clears the filter and enters search mode; `←/→` in select and info dialogs scrolls
+  long lines horizontally (step 8 columns, `…` at hidden edges, `←→ scroll` hint). Each turn is followed by a one-line usage
   summary (tokens with cache, LLM time, tool time, cost when available, models).
 - **Web UI**: local SPA chat with SSE, session search/rename/delete, provider/model/thinking settings
   panel, Knowledge/Projects panels; DNS rebinding guard (`Host` must be loopback on a loopback bind) and

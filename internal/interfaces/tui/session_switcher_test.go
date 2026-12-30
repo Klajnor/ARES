@@ -205,16 +205,19 @@ func TestSessionSwitcherOrderingAndMarkers(t *testing.T) {
 	if got := strings.Join(itemValues(d.items), ","); got != strings.Join(wantOrder, ",") {
 		t.Fatalf("order = %v, want %v", itemValues(d.items), wantOrder)
 	}
-	if it := findItemByValue(d, sWaitNew.ID); !strings.HasPrefix(it.Label, "? ") || !strings.Contains(it.Desc, "waiting for answer") {
+	if it := findItemByValue(d, sWaitNew.ID); !strings.HasPrefix(it.Label, "? ") || !strings.Contains(itemText(it), "waiting for answer") {
 		t.Errorf("waiting item = %+v", it)
 	}
-	if it := findItemByValue(d, sRunNew.ID); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(it.Desc, "running") {
+	if it := findItemByValue(d, sRunNew.ID); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(itemText(it), "running") {
 		t.Errorf("running item = %+v", it)
 	}
-	if it := findItemByValue(d, sIdleNew.ID); strings.HasPrefix(it.Label, "? ") || strings.HasPrefix(it.Label, "● ") || !strings.Contains(it.Desc, "current") {
+	if it := findItemByValue(d, sIdleNew.ID); strings.HasPrefix(it.Label, "? ") || strings.HasPrefix(it.Label, "● ") || !strings.Contains(itemText(it), "current") {
 		t.Errorf("current idle item = %+v", it)
 	}
-	if it := findItemByValue(d, sIdleOld.ID); strings.Contains(it.Desc, "current") {
+	if it := findItemByValue(d, sIdleNew.ID); len(it.Sub) != 2 || !strings.Contains(it.Sub[1], "current") {
+		t.Errorf("метка current должна быть в строке 3 карточки: %+v", it)
+	}
+	if it := findItemByValue(d, sIdleOld.ID); strings.Contains(itemText(it), "current") {
 		t.Errorf("non-current item marked current: %+v", it)
 	}
 	if strings.Contains(d.Title(), "project") || !strings.Contains(d.Title(), "folder") {
@@ -587,7 +590,7 @@ func TestSessionSwitcherSelectWaitingAndRunning(t *testing.T) {
 		a.handleSessionEvent(sessionEvent{sid: sa.ID, ev: agentDelta("live-stream")})
 		a.handleKey(altS())
 		d := openSelectDialog(t, a)
-		if it := findItemByValue(d, sa.ID); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(it.Desc, "running") {
+		if it := findItemByValue(d, sa.ID); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(itemText(it), "running") {
 			t.Errorf("running marker in switcher = %+v", it)
 		}
 		pickDialogValue(t, a, sa.ID)
@@ -703,10 +706,10 @@ func TestSessionsPickerOrderingAndSuggestions(t *testing.T) {
 	if got := itemValues(d.items); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("picker order = %v, want %v", got, want)
 	}
-	if it := findItemByValue(d, sWait.ID); !strings.HasPrefix(it.Label, "? ") || !strings.Contains(it.Desc, "waiting for answer") {
+	if it := findItemByValue(d, sWait.ID); !strings.HasPrefix(it.Label, "? ") || !strings.Contains(itemText(it), "waiting for answer") {
 		t.Errorf("waiting picker item = %+v", it)
 	}
-	if it := findItemByValue(d, sRun.ID); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(it.Desc, "running") {
+	if it := findItemByValue(d, sRun.ID); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(itemText(it), "running") {
 		t.Errorf("running picker item = %+v", it)
 	}
 	a.handleKey(kKind(term.KeyEsc))
@@ -792,7 +795,7 @@ func TestSwitcherHelpAndRussian(t *testing.T) {
 	if d.hint != i18n.T("ru", "tui.switcher.hint") || !strings.Contains(d.hint, "Ctrl+F — область") {
 		t.Errorf("RU switcher hint = %q", d.hint)
 	}
-	if it := findItemByValue(d, cur.ID); !strings.Contains(it.Desc, "текущая") {
+	if it := findItemByValue(d, cur.ID); !strings.Contains(itemText(it), "текущая") {
 		t.Errorf("RU current marker missing: %+v", it)
 	}
 	linesRU := d.Render(72)
@@ -845,4 +848,30 @@ func TestSessionSwitcherCtrlFFallbackFirstItem(t *testing.T) {
 
 func agentDelta(text string) agent.AgentEvent {
 	return agent.AgentEvent{Type: agent.EventAssistantDelta, Role: agent.RoleOrchestrator, Text: text}
+}
+
+// TestSessionsSwitcherCardsCurrentMarker: переключатель Alt+S показывает те же
+// 3-строчные карточки сессий, а метка «current» попадает в строку 3 карточки.
+func TestSessionsSwitcherCardsCurrentMarker(t *testing.T) {
+	a, _ := newParallelApp(t, &fakeLLM{reply: "x"})
+	store := a.rt.Storage
+	cur := switcherSession(t, store, "cur-session", "")
+	other := switcherSession(t, store, "other-session", "")
+	linkToWorkspace(t, a, cur, other)
+	a.current = &cur
+	a.openSessionSwitcher()
+	d := openSelectDialog(t, a)
+	it := findItemByValue(d, cur.ID)
+	if len(it.Sub) != 2 {
+		t.Fatalf("карточка текущей сессии: %+v", it)
+	}
+	if !strings.Contains(it.Label, "cur-session · ") || it.Desc != "" {
+		t.Errorf("Label/Desc карточки = %q / %q", it.Label, it.Desc)
+	}
+	if !strings.HasPrefix(it.Sub[1], "id: "+cur.ID+" · ") || !strings.Contains(it.Sub[1], "current") {
+		t.Errorf("Sub[1] текущей сессии = %q, want id/role/current", it.Sub[1])
+	}
+	if o := findItemByValue(d, other.ID); strings.Contains(itemText(o), "current") {
+		t.Errorf("не текущая сессия помечена current: %+v", o)
+	}
 }

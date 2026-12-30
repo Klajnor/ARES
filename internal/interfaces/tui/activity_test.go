@@ -85,10 +85,10 @@ func TestSessionActivityExternalVisibilityAndOrdering(t *testing.T) {
 	}
 
 	// Маркеры пикера.
-	if it := a.sessionPickItem(sWait); !strings.HasPrefix(it.Label, "? ") || !strings.Contains(it.Desc, "waiting for answer") {
+	if it := a.sessionPickItem(sWait); !strings.HasPrefix(it.Label, "? ") || !strings.Contains(itemText(it), "waiting for answer") {
 		t.Errorf("pick item wait = %+v", it)
 	}
-	if it := a.sessionPickItem(sRun); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(it.Desc, "running") {
+	if it := a.sessionPickItem(sRun); !strings.HasPrefix(it.Label, "● ") || !strings.Contains(itemText(it), "running") {
 		t.Errorf("pick item run = %+v", it)
 	}
 	if it := a.sessionPickItem(sIdle); strings.HasPrefix(it.Label, "? ") || strings.HasPrefix(it.Label, "● ") {

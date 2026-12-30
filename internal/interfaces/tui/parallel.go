@@ -305,25 +305,19 @@ func (a *fsApp) markSessionActivity(sid, kind string) {
 	_ = a.rt.Storage.SetSessionActivity(sid, kind)
 }
 
-// sessionPickItem — элемент списка /sessions с маркером ожидания/выполнения
-// (локальное состояние или живая метка другого процесса).
+// sessionPickItem — карточка списка /sessions с маркером ожидания/выполнения
+// (локальное состояние или живая метка другого процесса); пояснение-слово
+// добавляется в конец последней строки карточки.
 func (a *fsApp) sessionPickItem(s storage.Session) selectItem {
 	it := sessionItem(a.rt.Storage, s)
-	appendDesc := func(extra string) {
-		desc := strings.TrimSpace(it.Desc)
-		if desc != "" {
-			desc += " · "
-		}
-		it.Desc = desc + extra
-	}
 	switch a.sessionActivityKind(s.ID) {
 	case storage.ActivityWaiting:
 		// Ожидание ответа важнее «выполняется»: маркер «?».
 		it.Label = a.tr("tui.sessions.waitingLabel", it.Label)
-		appendDesc(a.tr("tui.sessions.waitingDesc"))
+		it = appendItemLine(it, a.tr("tui.sessions.waitingDesc"))
 	case storage.ActivityRunning:
 		it.Label = a.tr("tui.sessions.runningLabel", it.Label)
-		appendDesc(a.tr("tui.sessions.runningDesc"))
+		it = appendItemLine(it, a.tr("tui.sessions.runningDesc"))
 	}
 	return it
 }
