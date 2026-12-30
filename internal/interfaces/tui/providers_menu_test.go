@@ -41,10 +41,10 @@ func TestSettingsMenuHasProvidersItem(t *testing.T) {
 	if !strings.Contains(providersItem.Desc, "connected 0 of") {
 		t.Errorf("providers desc = %q, want connected summary", providersItem.Desc)
 	}
-	if len(d.items) != 14 {
-		t.Errorf("settings items = %d, want 14", len(d.items))
+	if len(d.items) != 15 {
+		t.Errorf("settings items = %d, want 15", len(d.items))
 	}
-	want := []string{"providers", "agents", "defaultmodel", "fallback", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "permissions"}
+	want := []string{"providers", "agents", "defaultmodel", "fallback", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "permissions", "knowledgesync"}
 	for i, w := range want {
 		if i >= len(d.items) || d.items[i].Value != w {
 			t.Errorf("settings item[%d] = %+v, want value %q", i, d.items[i], w)

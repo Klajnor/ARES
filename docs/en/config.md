@@ -139,7 +139,12 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   the URL stays raw in requests.
 
 - **Knowledge store**: markdown notes with front matter in `ARES_KNOWLEDGE_DIR` (portable by copying the
-  directory), tools `knowledge_write/read/search/list`.
+  directory), tools `knowledge_write/read/search/list` + `knowledge_sync` (git sync of the vault; sequential).
+
+- **Knowledge vault sync (git)**: the vault (`ARES_KNOWLEDGE_DIR`, default `$ARES_DATA_DIR/knowledge`) can be
+  synchronized with a remote git repository — typically a private GitHub repo over HTTPS — via
+  `ares knowledge status|pull|push|sync`, the `knowledge_sync` tool and the TUI `/settings` → Knowledge sync item
+  (see "Knowledge vault sync (git)" below).
 
 - **Tools**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
   `task_set_projects`/`task_set_status`, `shell_exec` (output truncated and `MaskURLSecrets` sanitized;
@@ -207,7 +212,8 @@ clean close; back them up together with `ares.db`, or copy after ARES exits). `a
 encrypted API keys) is the settings file to back up. Process environment variables (`AI_API_KEY`, `ARES_*`) override
 stored settings. From `ares.db` only known configuration keys are exported into the process environment (and hence
 into child processes): all global `ARES_*` keys read by ARES (the 13 `self_config` keys, `ARES_DATA_DIR`,
-`ARES_KNOWLEDGE_DIR`, `ARES_MAX_STEPS`, `ARES_MAX_TOKENS`, `ARES_MAX_COST_USD`, `ARES_LLM_RETRIES`,
+`ARES_KNOWLEDGE_DIR`, `ARES_KNOWLEDGE_SYNC_REMOTE`, `ARES_KNOWLEDGE_SYNC_BRANCH`, `ARES_KNOWLEDGE_SYNC_TOKEN`,
+`ARES_MAX_STEPS`, `ARES_MAX_TOKENS`, `ARES_MAX_COST_USD`, `ARES_LLM_RETRIES`,
 `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_WORKSPACE`, `ARES_THEME`, `ARES_UPDATE_CHECK`, `ARES_SRC_DIR`, ...),
 role-specific keys `ARES_<PREFIX>_{MODEL,BASE_URL,API_KEY,PROVIDER,REASONING_EFFORT,LLM_TIMEOUT}` (builtin and
 custom roles) and provider API-key env names (`providers.Presets()` + `providers.Load(settingsDir)` /
@@ -345,7 +351,10 @@ only), `ARES_COMPACT_RESERVE` (16384),
 `ARES_COMPACT_KEEP_TOKENS` (20000), `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`, `ARES_HOME`,
 `ARES_DATA_DIR` (`<settings dir>/data`),
-`ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited steps; positive = step limit),
+`ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),
+`ARES_KNOWLEDGE_SYNC_REMOTE` / `ARES_KNOWLEDGE_SYNC_BRANCH` / `ARES_KNOWLEDGE_SYNC_TOKEN` (knowledge vault git
+sync — remote, branch and GitHub token; the token is a secret and is never written to config/logs; see
+"Knowledge vault sync (git)" below), `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = unlimited steps; positive = step limit),
 `ARES_MAX_COST_USD` (global per-turn cost budget in USD, 0 = off by default; see "Per-turn cost budget" below),
 `ARES_KNOWLEDGE_AUTO_CONTEXT` (`1` default; `0`/`false`/`off`/`no` disables the knowledge auto-context block; see below),
 `ARES_AGENTS_FILE` (path to `agents.json`; must exist; relative to the settings dir), `ARES_ROLES_FILE`,
@@ -713,6 +722,73 @@ get it; an empty/missing knowledge dir, small talk or insufficient matches give 
 added, the directory is never created by reading). The block is never written to the session message history
 (`Storage`) — it exists only in the turn's `SystemPrompt`; full algorithm, thresholds, caps and examples are
 in [sessions.md](sessions.md), "Knowledge auto-context".
+
+### Knowledge vault sync (git)
+
+The knowledge vault (`ARES_KNOWLEDGE_DIR`, default `$ARES_DATA_DIR/knowledge`) can be synchronized between
+computers through a remote git repository — typically a private GitHub repo over HTTPS. An Obsidian-compatible
+vault is a normal git repository: `.obsidian/` config is tracked, `.obsidian/workspace*.json`, `.obsidian/cache`,
+`.trash/`, `.DS_Store`, `Thumbs.db` and `locks/` are ignored. The engine lives in `internal/knowledge/sync.go`;
+it is exposed by `ares knowledge status|pull|push|sync` (CLI), the `knowledge_sync` tool and the TUI
+`/settings` → "Knowledge sync" item.
+
+Environment variables (also exportable as `settings` rows of `ares.db`; they are **not** among the 13
+`self_config` settings keys):
+
+- `ARES_KNOWLEDGE_SYNC_REMOTE` — remote: `owner/repo` (expanded to `https://github.com/owner/repo.git`), a git
+  URL (`https://…`, `ssh://…`, `git@github.com:owner/repo.git`, `file:///…`) or a local path. If unset, the
+  vault repository's `origin` remote is used.
+- `ARES_KNOWLEDGE_SYNC_BRANCH` — branch to sync (default: the current vault branch, else `main`); validated
+  before any repository/working-tree change (the directory lock file `locks/knowledge.lock` is a normal
+  artifact of taking the lock).
+- `ARES_KNOWLEDGE_SYNC_TOKEN` — GitHub token for HTTPS remotes (secret). It is registered via
+  `security.RegisterSecret` and masked in every error/output; for HTTPS `github.com` remotes it is passed as
+  `https://x-access-token:<token>@github.com/...` only as a git command argument (`-c credential.helper=`
+  disables credential helpers, `.git/FETCH_HEAD` is removed, `git remote add/set-url` is never called, so the
+  token is never written to `.git/config`, `FETCH_HEAD`, logs or errors; like any process argv it is visible
+  to other processes of the same user). For ssh, local paths and non-github hosts the token is ignored. The
+  masked remote (`https://***@github.com/…`) is what `status`, the tool and the TUI show.
+
+Behavior:
+
+- `status` is offline (no network, no locks): repository/branch/masked remote/token presence, uncommitted
+  changes (excluding `locks/`), and ahead/behind against `refs/remotes/origin/<branch>` from the last fetch
+  (detached HEAD is reported; no remote is not an error).
+- `pull` (vault must already be a git repository, otherwise a `notRepo` error): `locks/` is added to
+  `.git/info/exclude` best-effort before stashing; local changes are autostashed
+  (`git stash push --include-untracked`), remote branch is fetched by explicit refspec (no URL stored in the
+  config) and the local branch is rebased onto it; the stash is popped afterwards. A rebase conflict aborts the
+  rebase and restores the original state (`local commits and files are preserved, working tree is clean`).
+  Cancellation/timeout never skips recovery: `rebase --abort`, the diagnostic `status` and restoring the stash
+  run with a separate non-canceled context (30 s timeout), so a canceled pull still returns local changes to
+  the working tree (if the stash pop fails, the error says local changes are kept in `git stash`) and leaves no
+  rebase in progress; a canceled rebase reports the context error rather than a conflict.
+  Unknown remote branch → nothing to pull. A stash pop conflict keeps the entry in `git stash` and leaves
+  conflict markers in the working tree (`stashConflict`); while the index has unmerged entries, `pull`/`push`/
+  `sync` fail with `unmerged` until the conflict is resolved manually (conflict markers are never committed or
+  pushed). No `reset --hard`, `clean` or force is ever used.
+- `push`/`sync`: initialize the repository if needed (`git init` + `symbolic-ref HEAD refs/heads/<branch>`,
+  `locks/` is added to `.git/info/exclude` best-effort). On a fresh vault without commits the remote branch is
+  fetched first (`checkout -B <branch> <trackingRef>` when the remote branch exists), then the default
+  `.gitignore` is created only when absent (a `.gitignore` received from the remote is kept as-is and never
+  overwritten), then local changes are committed as `knowledge: sync <UTC RFC3339>` (fallback identity
+  `-c user.name=ARES -c user.email=ares@localhost` when git identity is unset) and pushed; on a repository with
+  commits the order is commit → fetch+rebase → push. Push is `HEAD:refs/heads/<branch>` without force/-u
+  (fast-forward only; on rejection the local commit stays). If HEAD already equals the remote-tracking ref,
+  nothing is pushed. Failures are reported before any repository/working-tree change (the directory lock file
+  `locks/knowledge.lock` is a normal artifact of taking the lock); an invalid branch or missing remote is
+  reported before the repository is even initialized.
+- `pull`/`push`/`sync` take the same per-directory process mutex + OS file lock (`locks/knowledge.lock`) as
+  `knowledge_write`, so sync is atomic relative to note writes; a rebase/merge already in progress or an
+  unmerged index aborts with `inProgress`/`unmerged`. All git calls run without a shell
+  (`selfupdate.RunProcessEnv`, 60 s timeout per command, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`,
+  `LC_ALL=C`), and all error text is sanitized (token redaction + `security.MaskURLSecrets`).
+- CLI exit codes: 0 on success (including up to date), 1 on error. `ares knowledge status --json` prints the
+  `SyncState` JSON.
+- Read-only roles (`reviewer`, `plan`): the `knowledge_sync` tool is available and only the `status` action is
+  allowed; `pull`/`push`/`sync` are denied. `explore` does not get the tool; all other roles with the knowledge
+  read set do.
+- `ares eval` excludes `knowledge_sync` (a real remote from the user's env is outside the eval sandbox).
 
 ### Self-reconfiguration (`self_config`)
 The `self_config` agent tool lets an agent reconfigure ARES on the user's request with validation before

@@ -132,6 +132,12 @@ Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name
 `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
 `ares sessions import <path>` (ARES JSONL, Pi JSONL/directory, OpenCode SQLite read-only),
 `ares favorites add|remove|list [--json]`.
+Knowledge vault sync: `ares knowledge status|--json | pull | push | sync` — git sync of the knowledge vault
+(`ARES_KNOWLEDGE_DIR`) with a remote repository (`ARES_KNOWLEDGE_SYNC_REMOTE` or git remote `origin`;
+`ARES_KNOWLEDGE_SYNC_BRANCH`, `ARES_KNOWLEDGE_SYNC_TOKEN`); `status` is offline, `pull` fetches and rebases
+(local changes are autostashed), `push` commits local changes and pushes, `sync` = commit + pull --rebase +
+push; exit code 0 on success (including up to date), 1 on error; the token/URL credentials are never printed
+(see [config.md](config.md) "Knowledge vault sync (git)").
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
 [--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]`; web: `ares web [--port <n>] [--host <h>]
 [--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` (default
@@ -421,8 +427,9 @@ never sees it and cannot overwrite it before verification), and `go test` runs o
 `GOSUMDB=off`, `GOTOOLCHAIN=local`, `CGO_ENABLED=0`, 120 s timeout; the Go build cache is shared). The
 verifier runs only when the turn finished cleanly (no run error, no timeout). A Go toolchain is required
 for code scenarios (otherwise `cli.eval.error.goMissing`, exit 1 before runs). Task prompts tell the model
-to edit `fix.go` and not to use git (`shell_exec`, `shell_process`, `web_fetch` and MCP tools are excluded
-from eval runs altogether, see Isolation); the score comes only from the independent verifier.
+to edit `fix.go` and not to use git (`shell_exec`, `shell_process`, `web_fetch`, `knowledge_sync` and MCP
+tools are excluded from eval runs altogether, see Isolation); the score comes only from the independent
+verifier.
 Review scenarios pass when (a) every fixture file is still present and unchanged (CRLF→LF normalised; a
 deleted file counts as changed → `cli.eval.fixtureModified` in `verifier_output`) and (b) the final model
 text (`RunOutcome.Text`) contains at least one synonym from each expected marker group (case-insensitive:
@@ -443,7 +450,8 @@ things are excluded from every eval run so that nothing can escape the isolated 
   `web_fetch` (makes arbitrary HTTP(S) GET requests chosen by the model, so eval runs stay offline and
   deterministic — no dependency on external sites — even though web_fetch's own SSRF guard already rejects
   non-public addresses; network in `ares eval` is used only by the LLM client to call the evaluated
-  model's API, and the `go test` verifier runs offline). Additionally every tool whose name starts with `mcp_` is filtered out (defense
+  model's API, and the `go test` verifier runs offline), `knowledge_sync` (would sync the knowledge vault
+  with the real remote from the user's env and leave `evalRoot`) — additionally every tool whose name starts with `mcp_` is filtered out (defense
   in depth, see MCP below). Code verification is done by the harness itself (a `go test` process after
   the model's turn), not by the model's shell, so excluding `shell_exec` does not weaken scoring; a call
   to an excluded tool gets the normal paired "unknown tool" `Error:` tool result and the turn continues.
@@ -475,7 +483,7 @@ built-in file/reading tools (e.g. `edit`, `self_write`, `workspace_write`, `self
 are bound solely to the isolated `ToolContext` paths (`knowledge_*` → isolated `KnowledgeDir`, `task_*`/
 `projects_*`/`usage_stats` → isolated `DataDir`, `skill_read` → isolated `SettingsDir`) — all of them are
 bounded by the regular path guards of those temporary roots. No `shell_exec`, `shell_process`, `mcp_*`,
-`self_config`, `web_fetch`, `go_sdk`, `evolution_setup`, `self_trial` or `delegate` is available. Threat-model note:
+`self_config`, `knowledge_sync`, `web_fetch`, `go_sdk`, `evolution_setup`, `self_trial` or `delegate` is available. Threat-model note:
 eval runs are not a container/OS sandbox, but every tool available to the model is rooted in the
 temporary `evalRoot`/scenario folders and makes no network requests.
 

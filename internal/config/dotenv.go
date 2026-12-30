@@ -120,6 +120,11 @@ func buildSettingsEnvKeys() map[string]bool {
 		// LoadConfig (internal/config/config.go) и меню TUI /settings.
 		"ARES_DATA_DIR",
 		"ARES_KNOWLEDGE_DIR",
+		// Синхронизация хранилища знаний (internal/knowledge/sync.go): remote/branch/токен
+		// (токен — секрет: маскируется Redact, в конфиг/логи не пишется; в self_config не входит).
+		"ARES_KNOWLEDGE_SYNC_REMOTE",
+		"ARES_KNOWLEDGE_SYNC_BRANCH",
+		"ARES_KNOWLEDGE_SYNC_TOKEN",
 		"ARES_HOST",
 		"ARES_PORT",
 		"ARES_MAX_TOKENS",

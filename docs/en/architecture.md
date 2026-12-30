@@ -877,7 +877,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `folderPickerDrives`; `folderpicker_windows.go` (`listDriveRoots` — existing `A:\`..`Z:\` roots) and
     `folderpicker_other.go` (nil)),
     `menu.go` (menu commands, all persisting through `app.Runtime.PersistSettings`: `/settings` chain —
-    14 items: "Providers" (`openProvidersList(back)` — submenu `connect`/`list`/`models` + Back, see
+    15 items: "Providers" (`openProvidersList(back)` — submenu `connect`/`list`/`models` + Back, see
     `providers_menu.go`/`providers_connect.go`), "Agents" (`openAgentSettingsListBack(back)` — per-agent
     model/effort and system prompt editor with Back returning to `/settings`; the old `/agent` wrappers keep
     their behaviour), "Default model" (desc = `defaultModelSettingDesc`: `providers.Ref` + `/` + model, e.g.
@@ -1838,6 +1838,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   overriding it (process env > DB > imported legacy `.env`), files `.env` are left untouched. The export
   whitelist covers only known configuration keys: all global `ARES_*` keys read by ARES (config/roles/TUI/
   updater/evolve — `settingsEnvKeys`, e.g. the 13 `self_config` keys, `ARES_DATA_DIR`, `ARES_KNOWLEDGE_DIR`,
+  `ARES_KNOWLEDGE_SYNC_REMOTE`, `ARES_KNOWLEDGE_SYNC_BRANCH`, `ARES_KNOWLEDGE_SYNC_TOKEN`,
   `ARES_MAX_STEPS`, `ARES_MAX_TOKENS`, `ARES_MAX_COST_USD`, `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`,
   `ARES_WORKSPACE`, `ARES_THEME`, `ARES_UPDATE_CHECK`, `ARES_SRC_DIR`, `ARES_GITHUB_REPO`, ...),
   role-specific `ARES_<PREFIX>_{MODEL,BASE_URL,API_KEY,PROVIDER,REASONING_EFFORT,LLM_TIMEOUT}` for builtin
@@ -2278,7 +2279,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   names: `grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`,
   `self_diff`, `knowledge_read`, `knowledge_search`, `knowledge_list`, `usage_stats`, `web_fetch`,
   `projects_list`, `project_get`, `task_current`, `skill_read`, `integrations_list`); `shell_exec`,
-  `self_branch`, `self_config`, `self_checks`, `go_sdk`, `evolution_setup`, `mcp_*` and unknown/write tools
+  `self_branch`, `self_config`, `self_checks`, `go_sdk`, `evolution_setup`, `knowledge_sync` (sequential
+  mutating tool — deliberately not in the allowlist), `mcp_*` and unknown/write tools
   are excluded — built-in `reviewer` has `shell_exec` and stays sequential, `explore` and custom read-only
   subagents are parallel-safe. `delegate` keeps `ExecutionMode: "sequential"` on the tool; `preflight`
   (`BeforeToolCall`/permissions) stays sequential before goroutines; parallel `tool_result` events come
@@ -2830,8 +2832,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `self_commit`, `self_reset`, `self_branch`, `self_push`, `self_merge` (evolution.go), `self_trial`
   (trial.go); read-only `self_list`/`self_read`/`self_log`/`self_diff` are parallel; also `go_sdk` and
   `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `self_config` lives in
-  `app/selfconfig.go` as a runtime-bound tool; `knowledge_write` is sequential, other `knowledge_*` are
-  parallel; `delegate` is registered sequential in `agent/system.go`), edit (`edit.go` `EditTool`:
+  `app/selfconfig.go` as a runtime-bound tool; `knowledge_write` and `knowledge_sync` are sequential, other
+  `knowledge_*` are parallel; `delegate` is registered sequential in `agent/system.go`), edit (`edit.go` `EditTool`:
   parallel with the shared per-path mutex `withPathWriteLock` (`write_lock.go`, `pathLocks` map keyed by
   the canonical path — `RealpathOfNearestExisting`: symlinks/junctions, 8.3 short names, Win32 component
   normalization, lowercased on Windows — with a refcount; the entry is deleted when refs drop to 0, so the
@@ -2906,12 +2908,44 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `[a-z0-9_-]+`; optional frontmatter `description`/`argument-hint`; body available as a TUI slash command
   (builtins win) with `$1`.., `$@`, `$ARGUMENTS`, `${N:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}`
   substitution (`ParseArgs` quoting rules copied from pi semantics).
-- `internal/knowledge/` — `<knowledgeDir>/<id>.md` with front matter (title/tags/created/updated);
+- `internal/knowledge/` — `sync.go` (git sync of the vault with a remote repository; `SyncOptions` /
+  `SyncOptionsFromEnv` for `ARES_KNOWLEDGE_SYNC_REMOTE`/`_BRANCH`/`_TOKEN`, `Syncer{Status,Pull,Push,Sync}`,
+  `SyncState`/`SyncResult`, `FormatSyncState`/`FormatSyncResult`): `owner/repo` → `https://github.com/owner/repo.git`
+  or a git URL/local path; the GitHub token is registered with `security.RegisterSecret`, injected as
+  `https://x-access-token:<token>@…` in memory only for HTTPS github.com remotes (`-c credential.helper=` disables
+  helpers, `git remote add/set-url` is never used, `.git/FETCH_HEAD` is removed afterwards), all error text is
+  sanitized (token redaction + `security.MaskURLSecrets`) and shown remote is masked; every git call runs
+  without a shell via `selfupdate.RunProcessEnv` (60 s timeout, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`,
+  `LC_ALL=C`). `Status` is offline/lock-free (repo check `rev-parse --is-inside-work-tree` + `SamePath` toplevel,
+  branch via `symbolic-ref`, changes from `git status --porcelain` excluding `locks/`, ahead/behind from
+  `refs/remotes/origin/<branch>`). `Pull`/`Push`/`Sync` take `mutexForDir` + `acquireDirWriteLock` (same order as
+  `Store.Write`, so sync is atomic relative to note writes), refuse an in-progress rebase/merge or an unmerged
+  index (`inProgress`: `REBASE_HEAD`/`MERGE_HEAD`, `.git/rebase-*`, `git ls-files -u` → `unmerged`, checked before
+  any mutation so conflict markers are never committed/pushed), autostash
+  uncommitted changes for `Pull` (`ensureLocksIgnored` first; `stash push --include-untracked`, pop after
+  fetch+rebase; `stashConflict` keeps the stash and markers), `ls-remote` → `fetch --no-tags <url> +refs/heads/<b>:refs/remotes/origin/<b>` →
+  `rev-list --left-right --count` → `rebase` (abort + localized `conflict` error on failure, no `reset --hard`/
+  `clean`/force); recovery/diagnostic calls (`rebase --abort`, `status`, stash pop on the error path) run with
+  `context.WithTimeout(context.WithoutCancel(ctx), 30s)` so cancellation never skips restore/abort (a canceled
+  rebase returns the context error; a failed restore pop appends `stashKept`), `commit -m "knowledge: sync <UTC RFC3339>"` (fallback `-c user.name=ARES -c user.email=ares@localhost`),
+  `push HEAD:refs/heads/<b>` without force and remote-tracking `update-ref`; `ensureRepo` does `git init` +
+  `symbolic-ref HEAD refs/heads/<b>`; `ensureGitignore` writes the default `.gitignore` only when absent;
+  `pushLocked` on a fresh vault without HEAD fetches/checks out the remote branch (`fetchAndRebase`) before
+  `ensureGitignore` + `commitLocal` (remote `.gitignore` is never overwritten by the default one), on a repo
+  with HEAD the order stays commit → fetch+rebase → push; `ensureLocksIgnored`
+  adds `locks/` to `.git/info/exclude` best-effort (also in `pullLocked`); `gitError` keeps `context.Canceled`/`ErrTimeout` recognizable
+  (`knowledge.sync.error.timeout` has no duration argument); test hooks `syncAfterStashHook`/`syncBeforeRebaseHook`
+  (nil in production);
+  tests `sync_test.go` (two vaults via a bare repo, offline status, conflicts, autostash, stash conflict +
+  unmerged rejection, cancel-after-stash restore, cancel-before-rebase abort, fresh-vault sync onto existing
+  remote,
+  gitignore, error-before-mutation, secrets, no-force push, canceled ctx, commit timestamp/identity fallback).
+  Notes: `<knowledgeDir>/<id>.md` with front matter (title/tags/created/updated);
   id slug `[a-z0-9_-]`, explicit id validated without re-slugifying; atomic write; case-insensitive search
   (all query words must match). All `Store` instances for one directory share a per-directory in-process
   mutex registry (`mutexForDir`), and `Write` additionally takes a cross-process OS lock
-  `<knowledgeDir>/locks/knowledge.lock` (`fsutil.AcquireFileLock`, `LockFileEx`/`flock`, 30 s timeout → RU
-  error wrapping `fsutil.ErrFileLockTimeout`; lock ordering: in-process mutex first, then OS lock) around
+  `<knowledgeDir>/locks/knowledge.lock` (`fsutil.AcquireFileLock`, `LockFileEx`/`flock`, 30 s timeout → localized
+  `knowledge.error.lockTimeout`/`knowledge.error.lock` error wrapping `fsutil.ErrFileLockTimeout`; lock ordering: in-process mutex first, then OS lock) around
   auto-id uniqueness and the `Created` read-modify-write; input validation (empty title, explicit id)
   happens before locking and creates nothing on disk. Reads (`Read`/`List`/`Search`/`SearchRelevant`) take
   only the in-process mutex and no OS lock (writes are atomic via `WriteFileAtomic`); the `locks/` subdir is
@@ -3242,7 +3276,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     go through `app.Runtime.PersistSettings` — validated config/roles, env updated with rollback, SQLite DB
     written in one transaction, then `Config`/`Roles`/`Primary` reassigned (NewAgentSystem is built per turn
     from `rt`, the header reads `rt.Config`; TUI labels use the startup `lang`, so the language item says
-    "restart to apply"). `/settings` list (14 items): Providers (`openProvidersList` — submenu Connect
+    "restart to apply"). `/settings` list (15 items): Providers (`openProvidersList` — submenu Connect
     (key probe before saving, see `providers_connect.go` in the Layout bullet), List (connected only →
     `openProviderActions`), Models (connected only → `openProviderModelsVisibility`)), Agents
     (`openAgentSettingsListBack` → "+ Add agent…" wizard (`openAddAgentStepID` … `saveNewAgent`) or
@@ -3258,7 +3292,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `openFallbackModelPicker`/`openFallbackItemActions` → `saveAgentFallback` = `roles.SetAgentFallback` +
     reload with rollback; `fsApp.fallbackAgent` is also used by Models fallback actions),
     language, projects (`openProjectsManager`), workspaces (`openWorkspacesManager`), LLM timeout, context
-    window, compaction reserve/keep tokens (positive ints), queue mode, "Context line", permissions; the
+    window, compaction reserve/keep tokens (positive ints), queue mode, "Context line", permissions,
+    "Knowledge sync" (`openKnowledgeSyncMenu(back)` in `knowledge_sync_tui.go` — submenu Status/Pull/Push/Sync/
+    Back, item desc `knowledgeSyncMenuDesc()` is an offline summary; Status opens an info dialog with
+    `FormatSyncState`; Pull/Push/Sync run in the background with a single "Cancel" modal dialog, `knowledgeSyncCh`/
+    `knowledgeSyncCancel` polled by `pollKnowledgeSync()` in the main loop, result in an info dialog, errors as
+    an error block, late results of a canceled operation ignored); the
     old items login/model/thinking/baseurl/apikeys/logout are gone (`/model` and `/thinking` stay as
     commands; the named-keys manager in `providerkeys.go` has no `/settings` entry, only direct tests).
     URL input in

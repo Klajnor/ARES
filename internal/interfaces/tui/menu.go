@@ -467,6 +467,7 @@ func (a *fsApp) openSettingsMenu() {
 		{Label: a.tr("tui.settings.item.queue"), Desc: queueText, Value: "queue"},
 		{Label: a.tr("tui.settings.item.statusContext"), Desc: contextText, Value: "statuscontext"},
 		{Label: a.tr("tui.settings.item.permissions"), Desc: a.permissionsSummaryDesc(), Value: "permissions"},
+		{Label: a.tr("tui.settings.item.knowledgeSync"), Desc: a.knowledgeSyncMenuDesc(), Value: "knowledgesync"},
 	}
 	a.openSelect(a.tr("tui.dlg.settings.title"), items, func(res DialogResult) {
 		if !res.Accepted || res.Value == "" {
@@ -489,6 +490,8 @@ func (a *fsApp) settingsPick(value string) {
 		a.openFallbackScreen(back)
 	case "permissions":
 		a.openPermissionsMenu(back)
+	case "knowledgesync":
+		a.openKnowledgeSyncMenu(back)
 	case "projects":
 		a.openProjectsManager()
 	case "workspaces":

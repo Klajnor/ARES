@@ -32,7 +32,8 @@ Go; UX конфигурации агентов вдохновлён OpenCode (ht
 - **Сессии и рабочее пространство**: JSONL-дерево с ветками и метками, сжатие контекста, импорт/экспорт,
   workspace'ы, проекты (явные папки и/или воркспейсы), задачи, избранное, снапшоты и откат правок файлов.
 - **Инструменты**: файловые (`edit`, `grep`, `glob`, чтение/запись), `shell_exec`/`shell_process` (в т.ч.
-  фоновые процессы), MCP-клиент (stdio и streamable HTTP), знания, skills, шаблоны промптов, `AGENTS.md`.
+  фоновые процессы), MCP-клиент (stdio и streamable HTTP), знания (в т.ч. git-синхронизация хранилища),
+  skills, шаблоны промптов, `AGENTS.md`.
 - **Безопасность**: path-guards (`.git`, `.env*`, `data`, symlink-побеги), редакция секретов, политика
   разрешений `allow`/`ask`/`deny`.
 - **Самообновление и эволюция**: ветки эволюции (`self_*`), проверки, ревью, push/merge, пробные сборки
@@ -98,7 +99,7 @@ merge). Written in Go as a portable single binary: no cgo, no runtime dependenci
 - **Sessions and workspace**: JSONL entry tree with branches and labels, context compaction, import/export,
   workspaces, projects (explicit folders and/or workspaces), tasks, favorites, file snapshots and revert.
 - **Tools**: file tools (`edit`, `grep`, `glob`, read/write), `shell_exec`/`shell_process` (including
-  background processes), MCP client (stdio and streamable HTTP), knowledge, skills, prompt templates,
+  background processes), MCP client (stdio and streamable HTTP), knowledge (incl. git vault sync), skills, prompt templates,
   `AGENTS.md`.
 - **Security**: path guards (`.git`, `.env*`, `data`, symlink escapes), secret redaction, `allow`/`ask`/`deny`
   permission policy.

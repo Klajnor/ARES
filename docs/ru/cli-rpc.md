@@ -134,6 +134,13 @@ JSONL-потоке), `--tools <list>`,
 `ares sessions detach <id> [--workspace <dir>]... [--project] [--task]`,
 `ares sessions import <path>` (ARES JSONL, Pi JSONL/каталог, OpenCode SQLite только чтение),
 `ares favorites add|remove|list [--json]`.
+Синхронизация хранилища знаний: `ares knowledge status|--json | pull | push | sync` — git-синхронизация
+хранилища знаний (`ARES_KNOWLEDGE_DIR`) с удалённым репозиторием (`ARES_KNOWLEDGE_SYNC_REMOTE` или git remote
+`origin`; `ARES_KNOWLEDGE_SYNC_BRANCH`, `ARES_KNOWLEDGE_SYNC_TOKEN`); `status` — офлайн, `pull` получает
+изменения и делает rebase (локальные правки прячутся в autostash), `push` коммитит локальные изменения и
+отправляет, `sync` = коммит + pull --rebase + push; код выхода 0 при успехе (включая «уже актуально»), 1 при
+ошибке; токен и учётные данные URL никогда не печатаются (см. [config.md](config.md) «Синхронизация
+хранилища знаний (git vault)»).
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <имя>]... [--line] [--theme dark|light|mono]
 [--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]`; веб: `ares web [--port <n>] [--host <h>]
 [--workspace <dir>] [--project <имя>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` (по
@@ -464,7 +471,8 @@ MCP-инструменты в прогонах eval исключены полн�
   который в эвалах отключён; `ToolContext.BgShells` там и так не задан) и `web_fetch` (произвольные HTTP(S) GET по выбору модели: прогоны eval остаются офлайн и детерминированными — без зависимости от
   внешних сайтов, — хотя собственная SSRF-защита web_fetch и так отклоняет не-публичные адреса;
   сеть в `ares eval` используется только LLM-клиентом для API оцениваемой модели, а `go test`-верификатор
-  идёт офлайн). Дополнительно вырезаются все инструменты с префиксом `mcp_` (защита в глубину, см. MCP
+  идёт офлайн) и `knowledge_sync` (синхронизировал бы хранилище знаний с реальным remote из окружения
+  пользователя — выход за пределы `evalRoot`). Дополнительно вырезаются все инструменты с префиксом `mcp_` (защита в глубину, см. MCP
   ниже). Проверку кода делает сам харнесс (`go test`-процесс после хода модели), а не shell модели,
   поэтому исключение `shell_exec` не ослабляет оценку; вызов исключённого тула получает штатный парный
   результат «неизвестный инструмент» с `Error:`, и ход продолжается.
@@ -497,7 +505,7 @@ guards инструментов (`.git`/`.env*`, symlink-выходы, огра�
 фильтр) и служебные тулы роли, привязанные исключительно к изолированным путям `ToolContext` (`knowledge_*`
 → изолированный `KnowledgeDir`, `task_*`/`projects_*`/`usage_stats` → изолированный `DataDir`, `skill_read`
 → изолированный `SettingsDir`) — все они ограничены штатными path guards этих временных корней. Ни
-`shell_exec`, ни `shell_process`, ни `mcp_*`, ни `self_config`, ни `web_fetch`/`go_sdk`/`evolution_setup`/`self_trial`, ни
+`shell_exec`, ни `shell_process`, ни `mcp_*`, ни `self_config`, ни `knowledge_sync`, ни `web_fetch`/`go_sdk`/`evolution_setup`/`self_trial`, ни
 `delegate` у модели нет. Предел модели угроз: прогоны eval — не контейнерная/OS-песочница, но все
 доступные модели инструменты укоренены во временных папках `evalRoot`/сценария и не делают сетевых
 запросов.

@@ -26,7 +26,7 @@ func TestToolExecutionModes(t *testing.T) {
 	wantSequential := map[string]bool{
 		"self_write": true, "self_checks": true, "self_commit": true, "self_reset": true,
 		"self_branch": true, "self_push": true, "self_merge": true, "self_trial": true,
-		"knowledge_write": true,
+		"knowledge_write": true, "knowledge_sync": true,
 	}
 	for _, tool := range all {
 		got := strings.EqualFold(strings.TrimSpace(tool.ExecutionMode), "sequential")

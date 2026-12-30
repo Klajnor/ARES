@@ -148,7 +148,13 @@
   setup, ошибки `web_fetch`/LLM); в запросах URL остаётся сырым.
 
 - **Хранилище знаний**: markdown-заметки с front matter в `ARES_KNOWLEDGE_DIR` (переносятся копированием
-  каталога), тулы `knowledge_write/read/search/list`.
+  каталога), тулы `knowledge_write/read/search/list` + `knowledge_sync` (git-синхронизация хранилища;
+  sequential).
+
+- **Синхронизация хранилища знаний (git)**: хранилище (`ARES_KNOWLEDGE_DIR`, по умолчанию
+  `$ARES_DATA_DIR/knowledge`) можно синхронизировать с удалённым git-репозиторием — обычно приватным
+  GitHub-репозиторием по HTTPS — через `ares knowledge status|pull|push|sync`, тул `knowledge_sync` и пункт
+  TUI `/settings` → «Синхронизация знаний» (подробно — «Синхронизация хранилища знаний (git vault)» ниже).
 
 - **Инструменты**: `self_*`, `workspace_*`, `knowledge_*`, `projects_list`/`project_get`/`task_current`/
   `task_set_projects`/`task_set_status`, `shell_exec` (вывод усекается и очищается `MaskURLSecrets`;
@@ -219,7 +225,8 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
 Файл `ares.db` (в нём зашифрованные ключи API) — то, что стоит сохранять/копировать при бэкапе настроек. При загрузке
 переменные окружения процесса (`AI_API_KEY`, `ARES_*`) важнее значений из базы. Из `ares.db` в окружение процесса
 (и дочерних процессов) экспортируются только известные конфиг-ключи: все глобальные ключи `ARES_*`, читаемые
-АРЭС (13 ключей `self_config`, `ARES_DATA_DIR`, `ARES_KNOWLEDGE_DIR`, `ARES_MAX_STEPS`, `ARES_MAX_TOKENS`,
+АРЭС (13 ключей `self_config`, `ARES_DATA_DIR`, `ARES_KNOWLEDGE_DIR`, `ARES_KNOWLEDGE_SYNC_REMOTE`,
+`ARES_KNOWLEDGE_SYNC_BRANCH`, `ARES_KNOWLEDGE_SYNC_TOKEN`, `ARES_MAX_STEPS`, `ARES_MAX_TOKENS`,
 `ARES_MAX_COST_USD`, `ARES_LLM_RETRIES`, `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_WORKSPACE`, `ARES_THEME`,
 `ARES_UPDATE_CHECK`, `ARES_SRC_DIR`, ...), роль-специфичные ключи
 `ARES_<PREFIX>_{MODEL,BASE_URL,API_KEY,PROVIDER,REASONING_EFFORT,LLM_TIMEOUT}` (встроенные и кастомные роли) и
@@ -347,6 +354,9 @@ env-имена ключей провайдеров (`providers.Presets()` + `pro
 `ARES_LANG` (`en`|`ru`),
 `ARES_<ROLE>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`,
 `ARES_HOME`, `ARES_DATA_DIR` (`<каталог настроек>/data`), `ARES_KNOWLEDGE_DIR` (`$ARES_DATA_DIR/knowledge`),
+`ARES_KNOWLEDGE_SYNC_REMOTE` / `ARES_KNOWLEDGE_SYNC_BRANCH` / `ARES_KNOWLEDGE_SYNC_TOKEN` (git-синхронизация
+хранилища знаний — remote, ветка и GitHub-токен; токен — секрет и не пишется в конфиг/логи; см.
+«Синхронизация хранилища знаний (git vault)» ниже),
 `ARES_WORKSPACE`, `ARES_MAX_STEPS` (0 = без ограничения шагов; положительное число — лимит),
 `ARES_MAX_COST_USD` (глобальный бюджет стоимости хода в USD; 0 = выключен по умолчанию; см. «Бюджет стоимости хода» ниже),
 `ARES_KNOWLEDGE_AUTO_CONTEXT` (по умолчанию `1`; `0`/`false`/`off`/`no` отключает авто-блок знаний; см. ниже),
@@ -726,6 +736,74 @@ MCP- и интеграционные тулы автоматически не д
 (0 лишних токенов, каталог при чтении не создаётся). В историю сообщений сессии (`Storage`) блок не
 пишется — существует только в `SystemPrompt` хода; полный алгоритм, пороги, капы и примеры — в
 [sessions.md](sessions.md), «Авто-память знаний».
+
+### Синхронизация хранилища знаний (git vault)
+
+Хранилище знаний (`ARES_KNOWLEDGE_DIR`, по умолчанию `$ARES_DATA_DIR/knowledge`) можно синхронизировать между
+компьютерами через удалённый git-репозиторий — обычно приватный GitHub-репозиторий по HTTPS. Vault,
+совместимый с Obsidian, — это обычный git-репозиторий: конфиг `.obsidian/` отслеживается, а
+`.obsidian/workspace*.json`, `.obsidian/cache`, `.trash/`, `.DS_Store`, `Thumbs.db` и `locks/` игнорируются.
+Движок — `internal/knowledge/sync.go`; точки входа: `ares knowledge status|pull|push|sync` (CLI), тул
+`knowledge_sync` и пункт TUI `/settings` → «Синхронизация знаний».
+
+Переменные окружения (можно хранить и в таблице `settings` базы `ares.db`; в 13 ключей `self_config` они
+**не** входят):
+
+- `ARES_KNOWLEDGE_SYNC_REMOTE` — remote: `owner/repo` (→ `https://github.com/owner/repo.git`), git URL
+  (`https://…`, `ssh://…`, `git@github.com:owner/repo.git`, `file:///…`) или локальный путь. Если не задан,
+  используется remote `origin` git-репозитория хранилища.
+- `ARES_KNOWLEDGE_SYNC_BRANCH` — ветка синхронизации (по умолчанию текущая ветка vault-репозитория, иначе
+  `main`); проверяется до любых изменений репозитория/рабочего дерева (файл блокировки
+  `locks/knowledge.lock` — штатный артефакт взятия блокировки каталога).
+- `ARES_KNOWLEDGE_SYNC_TOKEN` — токен GitHub для HTTPS-remote (секрет). Регистрируется через
+  `security.RegisterSecret` и маскируется во всех ошибках/выводе; для HTTPS remote `github.com` передаётся
+  как `https://x-access-token:<token>@github.com/...` только аргументом git-команды (`-c credential.helper=`
+  отключает credential helper'ы, `.git/FETCH_HEAD` удаляется, `git remote add/set-url` не вызывается — токен
+  не пишется в `.git/config`, `FETCH_HEAD`, логи и ошибки; как любой argv процесса он виден процессам того же
+  пользователя). Для ssh, локальных путей и других хостов токен игнорируется. Наружу
+  (status/тул/TUI) показывается только маскированный remote (`https://***@github.com/…`).
+
+Поведение:
+
+- `status` — офлайн (без сети и без блокировок): репозиторий/ветка/маскированный remote/наличие токена,
+  незакоммиченные изменения (без `locks/`), ahead/behind относительно `refs/remotes/origin/<branch>` по
+  последнему fetch (detached HEAD показывается; отсутствие remote — не ошибка).
+- `pull` (vault обязан быть git-репозиторием, иначе ошибка `notRepo`): перед stash `locks/` best-effort
+  дописывается в `.git/info/exclude`; локальные правки прячутся в autostash
+  (`git stash push --include-untracked`), удалённая ветка забирается явным refspec (URL в конфиг не пишется),
+  локальная ветка перебазируется на неё (rebase), затем stash возвращается. Конфликт rebase отменяет операцию
+  (`локальные коммиты и файлы сохранены, рабочее дерево чистое`). Отмена/таймаут не пропускают
+  восстановление: `rebase --abort`, диагностический `status` и возврат stash выполняются отдельным
+  неотменяемым контекстом (таймаут 30 с), поэтому отменённый Pull всё равно возвращает локальные правки в
+  рабочее дерево (если `stash pop` не удался, ошибка сообщает, что правки остались в `git stash`) и не
+  оставляет незавершённый rebase; отменённый rebase возвращает ошибку контекста, а не «conflict».
+  Несуществующая удалённая ветка — нечего получать. Конфликт при возврате stash оставляет запись в
+  `git stash` и маркеры конфликта в рабочем дереве (`stashConflict`); пока в индексе есть unmerged-записи,
+  `pull`/`push`/`sync` падают с ошибкой `unmerged` до ручного разрешения конфликта (маркеры конфликта никогда
+  не коммитятся и не пушатся). `reset --hard`, `clean` и force никогда не используются.
+- `push`/`sync`: при необходимости создают репозиторий (`git init` + `symbolic-ref HEAD refs/heads/<branch>`;
+  `locks/` best-effort дописывается в `.git/info/exclude`). На свежем vault без коммитов сначала получается
+  удалённая ветка (`checkout -B <branch> <trackingRef>` при наличии удалённой ветки), затем дефолтный
+  `.gitignore` создаётся только при отсутствии (`.gitignore`, полученный из remote, сохраняется как есть и не
+  перезаписывается), затем локальные изменения коммитятся сообщением `knowledge: sync <UTC RFC3339>`
+  (фолбэк-идентичность `-c user.name=ARES -c user.email=ares@localhost`, если git-идентичность не задана) и
+  пушатся; в репозитории с коммитами порядок — коммит → fetch+rebase → push. Push — `HEAD:refs/heads/<branch>`
+  без force и `-u` (только fast-forward; при отказе локальный коммит остаётся). Если HEAD уже равен
+  remote-tracking ссылке, push не выполняется. Ошибки сообщаются до любых изменений репозитория/рабочего
+  дерева (файл блокировки `locks/knowledge.lock` — штатный артефакт взятия блокировки каталога); невалидная
+  ветка или отсутствие remote сообщаются ещё до инициализации репозитория.
+- `pull`/`push`/`sync` берут те же блокировки, что и `knowledge_write` (процессный мьютекс каталога +
+  межпроцессный OS-лок `locks/knowledge.lock`), поэтому синхронизация атомарна относительно записи заметок;
+  незавершённый rebase/merge или unmerged-индекс дают ошибку `inProgress`/`unmerged`. Все git-вызовы — без
+  shell (`selfupdate.RunProcessEnv`, таймаут 60 с на команду, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`,
+  `LC_ALL=C`), текст ошибок санитизируется (редактирование токена + `security.MaskURLSecrets`).
+- Коды выхода CLI: 0 при успехе (включая «уже актуально»), 1 при ошибке. `ares knowledge status --json`
+  печатает JSON состояния `SyncState`.
+- Read-only роли (`reviewer`, `plan`): тул `knowledge_sync` доступен и разрешён только `status`;
+  `pull`/`push`/`sync` запрещены. `explore` тул не получает; остальные роли с набором чтения знаний —
+  получают.
+- `ares eval` исключает `knowledge_sync` (реальный remote из окружения пользователя — выход за пределы
+  песочницы eval).
 
 ### Самоперенастройка (`self_config`)
 Инструмент `self_config` позволяет агенту перенастроить АРЭС по запросу пользователя с проверкой до любых

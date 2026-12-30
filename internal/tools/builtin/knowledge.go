@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"ares/internal/fsutil"
+	"ares/internal/i18n"
 	"ares/internal/knowledge"
+	"ares/internal/security"
 	"ares/internal/tools"
 )
 
@@ -107,6 +109,50 @@ func KnowledgeTools() []tools.Tool {
 					lines = append(lines, fmt.Sprintf("- %s: %s [%s] (обновлено %s)", note.ID, note.Title, strings.Join(note.Tags, ", "), note.Updated))
 				}
 				return strings.Join(lines, "\n"), nil
+			},
+		},
+		{
+			Name:          "knowledge_sync",
+			Description:   `Синхронизация хранилища знаний (vault = каталог знаний ARES) с удалённым git-репозиторием (обычно приватный GitHub по HTTPS-токену). Действия: status — состояние без сети; pull — получить изменения (fetch + rebase, локальные правки прячутся в stash); push — закоммитить локальные изменения и отправить; sync — commit + pull --rebase + push. Требуется remote: ARES_KNOWLEDGE_SYNC_REMOTE (owner/repo или git URL) либо git remote origin. Read-only ролям доступен только status.`,
+			ExecutionMode: "sequential",
+			Parameters:    []byte(`{"type":"object","properties":{"action":{"type":"string","enum":["status","pull","push","sync"],"description":"Действие: status (офлайн-состояние), pull (fetch + rebase), push (commit + push), sync (commit + pull --rebase + push)"}},"required":["action"]}`),
+			Execute: func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+				action, _ := tools.StringArg(args, "action")
+				action = strings.ToLower(strings.TrimSpace(action))
+				switch action {
+				case "status", "pull", "push", "sync":
+				case "":
+					return "", fmt.Errorf("knowledge_sync: action is required (available: status, pull, push, sync)")
+				default:
+					return "", fmt.Errorf("knowledge_sync: unknown action %q (available: status, pull, push, sync)", action)
+				}
+				if action != "status" && isReadOnlyRole(tctx.Role) {
+					return "", fmt.Errorf("knowledge_sync: role %q is read-only; %s is not allowed", tctx.Role, action)
+				}
+				syncer := knowledge.NewSyncer(tctx.KnowledgeDir, knowledge.SyncOptionsFromEnv())
+				if action == "status" {
+					st, err := syncer.Status(ctx)
+					if err != nil {
+						return "", fmt.Errorf("%s", security.MaskURLSecrets(err.Error()))
+					}
+					return knowledge.FormatSyncState(st, i18n.Lang()), nil
+				}
+				var (
+					res knowledge.SyncResult
+					err error
+				)
+				switch action {
+				case "pull":
+					res, err = syncer.Pull(ctx)
+				case "push":
+					res, err = syncer.Push(ctx)
+				case "sync":
+					res, err = syncer.Sync(ctx)
+				}
+				if err != nil {
+					return "", fmt.Errorf("%s", security.MaskURLSecrets(err.Error()))
+				}
+				return knowledge.FormatSyncResult(action, res, i18n.Lang()), nil
 			},
 		},
 	}

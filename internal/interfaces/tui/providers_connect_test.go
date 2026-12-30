@@ -156,8 +156,8 @@ func uiDBProviderKey(t *testing.T, settingsDir, provider string) (string, bool) 
 	return secret, ok
 }
 
-// TestSettingsMenuSimplifiedHasProvidersAndAgents: /settings = ровно 14 пунктов
-// (providers, agents, default model, fallback + 10 системных), старые пункты удалены;
+// TestSettingsMenuSimplifiedHasProvidersAndAgents: /settings = ровно 15 пунктов
+// (providers, agents, default model, fallback + системные + knowledge sync), старые пункты удалены;
 // Providers = 3 пункта.
 func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 	a, _ := newMenuApp(t)
@@ -166,7 +166,7 @@ func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 	if d.Title() != "Settings" {
 		t.Fatalf("title = %q", d.Title())
 	}
-	want := []string{"providers", "agents", "defaultmodel", "fallback", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "permissions"}
+	want := []string{"providers", "agents", "defaultmodel", "fallback", "language", "projects", "workspaces", "timeout", "context", "reserve", "keep", "queue", "statuscontext", "permissions", "knowledgesync"}
 	got := make([]string, 0, len(d.items))
 	for _, it := range d.items {
 		got = append(got, it.Value)
@@ -212,6 +212,11 @@ func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 		if it.Value == "fallback" && (i == 0 || d.items[i-1].Value != "defaultmodel") {
 			t.Errorf("fallback item position = %d, want right after defaultmodel", i)
 		}
+	}
+	// «Knowledge sync» — последний пункт /settings.
+	ksItem, ksOK := findSelectItem(d.items, "knowledgesync")
+	if !ksOK || ksItem.Label != "Knowledge sync" || strings.TrimSpace(ksItem.Desc) == "" || strings.Contains(ksItem.Desc, "%!") {
+		t.Errorf("knowledge sync item = %+v (ok=%v)", ksItem, ksOK)
 	}
 
 	// Providers submenu: ровно 3 пункта в порядке connect/list/models + Back.

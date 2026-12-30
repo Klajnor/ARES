@@ -176,9 +176,9 @@ func acquireDirWriteLock(dir string) (func(), error) {
 
 func knowledgeLockError(dir string, err error) error {
 	if errors.Is(err, fsutil.ErrFileLockTimeout) {
-		return fmt.Errorf("knowledge: не удалось получить блокировку каталога %s за %s: %w", dir, knowledgeLockTimeout, err)
+		return fmt.Errorf("%s: %w", i18n.T(i18n.Lang(), "knowledge.error.lockTimeout", dir, knowledgeLockTimeout), err)
 	}
-	return fmt.Errorf("knowledge: блокировка %s: %w", dir, err)
+	return fmt.Errorf("%s: %w", i18n.T(i18n.Lang(), "knowledge.error.lock", dir), err)
 }
 
 func (s *Store) file(id string) (string, error) {
