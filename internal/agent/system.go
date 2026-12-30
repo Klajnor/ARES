@@ -179,7 +179,7 @@ const maxConcurrentSubagents = 4
 
 // parallelSafeDelegateToolNames — строгий белый список read-only тулов, при котором
 // делегация считается parallel-safe. Намеренно НЕ включает shell_exec, self_branch,
-// self_config, self_checks, go_sdk, evolution_setup, mcp_* и любые write/commit/push-тулы:
+// self_config, self_checks, go_sdk, evolution_setup, mcp_*/plugin_* и любые write/commit/push-тулы:
 // поэтому встроенный reviewer (в его ToolsForRole есть shell_exec) остаётся последовательным.
 var parallelSafeDelegateToolNames = map[string]bool{
 	"grep":              true,

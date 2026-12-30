@@ -211,8 +211,9 @@ func evalModelNeedsKey(presets []providers.Provider, rc roles.RoleConfig) bool {
 //     который в эвалах отключён (и ToolContext.BgShells в эвалах не задан);
 //   - knowledge_sync: синхронизация с реальным remote по env пользователя — выход за пределы evalRoot.
 //
-// Дополнительно evalFilteredTools вырезает все `mcp_*` (пользовательские MCP-серверы
-// вообще не подключаются: app.New вызывается с DisableMCP: true).
+// Дополнительно evalFilteredTools вырезает все `mcp_*` и `plugin_*` (пользовательские
+// MCP-серверы и плагины вообще не подключаются: app.New вызывается с DisableMCP: true и
+// DisablePlugins: true).
 var evalExcludedToolNames = map[string]bool{
 	"self_config":     true,
 	"go_sdk":          true,
@@ -225,14 +226,15 @@ var evalExcludedToolNames = map[string]bool{
 }
 
 // evalFilteredTools возвращает новый слайс инструментов без evalExcludedToolNames и без
-// MCP-тулов (префикс `mcp_`). Исходный слайс не мутируется; AgentSystem.Run регистрирует
-// в registry хода только ToolsForRole(role, filtered), поэтому исключённые тулы модели
-// вообще не видны. Фильтр `mcp_` — защита в глубину: основной путь — DisableMCP: true в
-// app.New, при котором в rt.Tools MCP-тулов нет вообще.
+// MCP/плагинных тулов (префиксы `mcp_`/`plugin_`). Исходный слайс не мутируется;
+// AgentSystem.Run регистрирует в registry хода только ToolsForRole(role, filtered), поэтому
+// исключённые тулы модели вообще не видны. Фильтр `mcp_`/`plugin_` — защита в глубину:
+// основной путь — DisableMCP: true и DisablePlugins: true в app.New, при которых в rt.Tools
+// этих тулов нет вообще.
 func evalFilteredTools(all []tools.Tool) []tools.Tool {
 	out := make([]tools.Tool, 0, len(all))
 	for _, tl := range all {
-		if evalExcludedToolNames[tl.Name] || strings.HasPrefix(tl.Name, "mcp_") {
+		if evalExcludedToolNames[tl.Name] || strings.HasPrefix(tl.Name, "mcp_") || strings.HasPrefix(tl.Name, "plugin_") {
 			continue
 		}
 		out = append(out, tl)
@@ -331,8 +333,9 @@ func executeEval(ctx context.Context, opts evalOptions, rootDir, settingsDir str
 	if opts.timeoutSec < 1 {
 		opts.timeoutSec = 180
 	}
-	// DisableMCP: пользовательские MCP-серверы из mcp.json не запускаются и не подключаются.
-	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Env: config.OSEnv(), DisableMCP: true})
+	// DisableMCP и DisablePlugins: пользовательские MCP-серверы из mcp.json и плагины из
+	// <settingsDir>/plugins не запускаются и не подключаются.
+	rt, err := app.New(app.Options{RootDir: rootDir, SettingsDir: settingsDir, Env: config.OSEnv(), DisableMCP: true, DisablePlugins: true})
 	if err != nil {
 		return nil, err
 	}

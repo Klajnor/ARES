@@ -204,6 +204,55 @@ func TestSymlinkSkillFileSkipped(t *testing.T) {
 	}
 }
 
+// TestPluginSkillsDiscovery: скиллы плагинов лежат в <settingsDir>/plugins/<id>/skills/<name>/SKILL.md
+// (SourcePlugin); плагин перекрывает user, проект перекрывает plugin.
+func TestPluginSkillsDiscovery(t *testing.T) {
+	settings := t.TempDir()
+	workspace := t.TempDir()
+	writeSkillFile(t, filepath.Join(settings, "plugins", "ponytail", "skills", "deploy", "SKILL.md"),
+		"---\nname: deploy\ndescription: plugin deploy\n---\n")
+	got := Discover(settings, workspace)
+	if len(got) != 1 || got[0].Source != SourcePlugin || got[0].Description != "plugin deploy" {
+		t.Fatalf("plugin skill = %+v", got)
+	}
+
+	// плагин перекрывает пользовательский навык с тем же именем
+	writeSkillFile(t, filepath.Join(settings, "skills", "deploy", "SKILL.md"),
+		"---\nname: deploy\ndescription: user deploy\n---\n")
+	got = Discover(settings, workspace)
+	if len(got) != 1 || got[0].Source != SourcePlugin || got[0].Description != "plugin deploy" {
+		t.Fatalf("plugin must override user: %+v", got)
+	}
+
+	// проектный навык перекрывает плагинный
+	writeSkillFile(t, filepath.Join(workspace, ".ares", "skills", "deploy", "SKILL.md"),
+		"---\nname: deploy\ndescription: project deploy\n---\n")
+	got = Discover(settings, workspace)
+	if len(got) != 1 || got[0].Source != SourceProject || got[0].Description != "project deploy" {
+		t.Fatalf("project must override plugin: %+v", got)
+	}
+}
+
+// TestPluginSkillsSymlinkDirIgnored: symlink-каталог плагина и symlink skills не обходятся.
+func TestPluginSkillsSymlinkDirIgnored(t *testing.T) {
+	settings := t.TempDir()
+	outside := t.TempDir()
+	writeSkillFile(t, filepath.Join(outside, "skills", "x", "SKILL.md"), "---\nname: x\n---\n")
+	symlinkOrSkip(t, outside, filepath.Join(settings, "plugins", "evil"))
+	if got := Discover(settings, ""); len(got) != 0 {
+		t.Errorf("symlink plugin dir must be ignored: %+v", got)
+	}
+
+	writeSkillFile(t, filepath.Join(outside, "skills2", "y", "SKILL.md"), "---\nname: y\n---\n")
+	if err := os.MkdirAll(filepath.Join(settings, "plugins", "p"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, filepath.Join(outside, "skills2"), filepath.Join(settings, "plugins", "p", "skills"))
+	if got := Discover(settings, ""); len(got) != 0 {
+		t.Errorf("symlink plugin skills dir must be ignored: %+v", got)
+	}
+}
+
 func TestFindCaseInsensitive(t *testing.T) {
 	list := []Skill{{Name: "Deploy"}, {Name: "review"}}
 	if s, ok := Find(list, "  dEpLoY "); !ok || s.Name != "Deploy" {

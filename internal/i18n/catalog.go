@@ -84,6 +84,7 @@ Usage:
                                          favorite directories for quick workspace attachment
   ares knowledge status|pull|push|sync  git sync of the knowledge vault with a remote repository
                                          (status is offline; pull/push/sync use ARES_KNOWLEDGE_SYNC_REMOTE)
+  ares plugins [list] [--json]           installed plugins: status, tools and warnings
   ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K]
              [--reasoning-effort minimal|low|medium|high|xhigh|max] [--lang en|ru] [--yes]
                                          connection wizard: writes settings to the SQLite DB
@@ -146,6 +147,13 @@ when the DB has no rows (settings dir values win over the repository root).`,
 		"cli.warn.prefix":            "Warning: %s",
 		"mcp.warn.config":            "MCP config error: %s",
 		"mcp.warn.server":            "MCP: %s",
+		"plugin.warn.plugin":         "Plugin: %s",
+		"plugins.usage":              "usage: ares plugins [list] [--json]",
+		"plugins.empty":              "No plugins installed (directory: %s).",
+		"plugins.header":             "Plugins (%d):",
+		"plugins.tools":              "  tools (%d): %s",
+		"plugins.prompt":             "  prompt: yes",
+		"plugins.warnings":           "Warnings:",
 		"cli.notice.settingsAdopted": "Settings copied to %s from %s: %s",
 		"cli.warn.settingsAdopt":     "Warning: could not copy legacy settings to %s: %s",
 		"cli.error.unknownCommand":   "Unknown command: %s",
@@ -1760,6 +1768,7 @@ Examples:
                                          избранные каталоги для быстрой привязки workspace
   ares knowledge status|pull|push|sync  git-синхронизация хранилища знаний с удалённым репозиторием
                                          (status — офлайн; pull/push/sync используют ARES_KNOWLEDGE_SYNC_REMOTE)
+  ares plugins [list] [--json]           установленные плагины: статус, инструменты и предупреждения
   ares setup [--provider openai|anthropic] [--base-url URL] [--model M] [--api-key K]
              [--reasoning-effort minimal|low|medium|high|xhigh|max] [--lang en|ru] [--yes]
                                          мастер подключения: пишет настройки в SQLite-базу
@@ -1823,6 +1832,13 @@ ARES_GITHUB_REPO, ARES_UPSTREAM_REPO, ARES_SCOPED_MODELS. Настройки х�
 		"cli.warn.prefix":            "Предупреждение: %s",
 		"mcp.warn.config":            "Ошибка конфигурации MCP: %s",
 		"mcp.warn.server":            "MCP: %s",
+		"plugin.warn.plugin":         "Plugin: %s",
+		"plugins.usage":              "использование: ares plugins [list] [--json]",
+		"plugins.empty":              "Плагины не установлены (каталог: %s).",
+		"plugins.header":             "Плагины (%d):",
+		"plugins.tools":              "  инструменты (%d): %s",
+		"plugins.prompt":             "  промпт: да",
+		"plugins.warnings":           "Предупреждения:",
 		"cli.notice.settingsAdopted": "Настройки скопированы в %s из %s: %s",
 		"cli.warn.settingsAdopt":     "Предупреждение: не удалось скопировать старые настройки в %s: %s",
 		"cli.error.unknownCommand":   "Неизвестная команда: %s",

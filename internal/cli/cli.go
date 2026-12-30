@@ -142,6 +142,8 @@ func Run(args []string) int {
 		return runFavorites(args[1:], rootDir, settingsDir)
 	case "knowledge":
 		return runKnowledge(args[1:], rootDir, settingsDir)
+	case "plugins":
+		return runPlugins(args[1:], rootDir, settingsDir)
 	case "trial":
 		return runTrial(args[1:])
 	case "update":

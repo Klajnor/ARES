@@ -138,6 +138,9 @@ Knowledge vault sync: `ares knowledge status|--json | pull | push | sync` — gi
 (local changes are autostashed), `push` commits local changes and pushes, `sync` = commit + pull --rebase +
 push; exit code 0 on success (including up to date), 1 on error; the token/URL credentials are never printed
 (see [config.md](config.md) "Knowledge vault sync (git)").
+Plugins: `ares plugins [list] [--json]` — installed plugins from `<settings dir>/plugins`: id, name, version,
+description, `plugin_<id>_<tool>` tool names, prompt flag and warnings; exit code 0 even with warnings, 1 only
+for an unknown argument (see [plugins.md](plugins.md)).
 TUI: `ares` / `ares tui [--workspace <dir>] [--project <name>]... [--line] [--theme dark|light|mono]
 [--resume] [--tools <list>] [--session-dir <dir>] [--models <list>]`; web: `ares web [--port <n>] [--host <h>]
 [--workspace <dir>] [--project <name>]... [--tools <list>] [--session-dir <dir>] [--models <list>]` (default
@@ -451,8 +454,8 @@ things are excluded from every eval run so that nothing can escape the isolated 
   deterministic — no dependency on external sites — even though web_fetch's own SSRF guard already rejects
   non-public addresses; network in `ares eval` is used only by the LLM client to call the evaluated
   model's API, and the `go test` verifier runs offline), `knowledge_sync` (would sync the knowledge vault
-  with the real remote from the user's env and leave `evalRoot`) — additionally every tool whose name starts with `mcp_` is filtered out (defense
-  in depth, see MCP below). Code verification is done by the harness itself (a `go test` process after
+  with the real remote from the user's env and leave `evalRoot`) — additionally every tool whose name starts
+  with `mcp_` or `plugin_` is filtered out (defense in depth, see MCP and Plugins below). Code verification is done by the harness itself (a `go test` process after
   the model's turn), not by the model's shell, so excluding `shell_exec` does not weaken scoring; a call
   to an excluded tool gets the normal paired "unknown tool" `Error:` tool result and the turn continues.
 - **MCP** — `ares eval` builds its `Runtime` with `app.Options.DisableMCP: true`, so the user's MCP servers
@@ -461,6 +464,10 @@ things are excluded from every eval run so that nothing can escape the isolated 
   `initialize`/`tools/list` are never performed, `Runtime.MCP` stays `nil`, `Runtime.Warnings` gets no MCP
   entries and no `mcp_*` tools appear in `rt.Tools` (in addition to the `mcp_`-prefix filter above). This
   holds for every `executeEval` call, including when `mcp.json` is present in the user's `settingsDir`.
+- **Plugins** — `ares eval` builds its `Runtime` with `app.Options.DisablePlugins: true`, so plugins from
+  `<settingsDir>/plugins` are neither discovered nor started: no plugin processes are spawned,
+  `Runtime.Plugins` stays `nil`, `Runtime.Warnings` gets no plugin entries and no `plugin_*` tools appear in
+  `rt.Tools` (in addition to the `plugin_`-prefix filter above).
 - **Delegation** — in the isolated roles copy used by the run, `CanDelegate = false` and `DelegateTo = nil`
   for every role (including the evaluated one); the user's `rt.Roles` is not mutated. The `delegate` tool
   is therefore not registered at all: no subagent `Run` happens (no child turn with an empty `RootDir`
@@ -483,7 +490,8 @@ built-in file/reading tools (e.g. `edit`, `self_write`, `workspace_write`, `self
 are bound solely to the isolated `ToolContext` paths (`knowledge_*` → isolated `KnowledgeDir`, `task_*`/
 `projects_*`/`usage_stats` → isolated `DataDir`, `skill_read` → isolated `SettingsDir`) — all of them are
 bounded by the regular path guards of those temporary roots. No `shell_exec`, `shell_process`, `mcp_*`,
-`self_config`, `knowledge_sync`, `web_fetch`, `go_sdk`, `evolution_setup`, `self_trial` or `delegate` is available. Threat-model note:
+`plugin_*`, `self_config`, `knowledge_sync`, `web_fetch`, `go_sdk`, `evolution_setup`, `self_trial` or
+`delegate` is available. Threat-model note:
 eval runs are not a container/OS sandbox, but every tool available to the model is rooted in the
 temporary `evalRoot`/scenario folders and makes no network requests.
 
@@ -532,19 +540,20 @@ schema, examples and validation: [config.md](config.md) "Agents (`agents.json`)"
 ### Extra flags: `--tools`, `--session-dir`, `--models`, `--resume`
 
 Shared flags of `ares run`, `ares rpc`, `ares tui` and `ares web` (values: `--flag value` or `--flag=value`):
-- `--tools <list>` — comma-separated list of registered tool names (built-in, integration and MCP names all
-  accepted; whitespace around items is trimmed, duplicates are removed keeping the first occurrence). An empty
+- `--tools <list>` — comma-separated list of registered tool names (built-in, integration, MCP and plugin
+  names all accepted; whitespace around items is trimmed, duplicates are removed keeping the first occurrence). An empty
   value or an empty item (`--tools=`, `shell_exec,`) is an error (`cli.error.flagValue`, mentions `--tools`).
   The flag restricts ONLY the primary-capable run role's tools (the session's own role when continuing an
   existing primary-capable session, otherwise `rt.Primary`): with `ToolsRestricted` (in-memory) that role
   gets EXACTLY the listed tools in the LISTED order (not the registry order), with the wildcard disabled
-  (`ToolsWildcard=false`). Non-builtin tools — MCP tools (`mcp_*`) and integration tools — are included ONLY
-  if listed; there is no automatic inclusion of all non-builtin tools for the restricted role (unlike
-  normal roles). Other roles and delegated subagents are unaffected (they keep the normal behavior:
-  built-ins from their list, integration/MCP tools automatically, wildcard `"*"`). `delegate` is allowed only
-  if listed: `delegate` in the list keeps delegation enabled and is not placed into the tool list (otherwise
-  the run role gets `CanDelegate=false` and cannot delegate). `mcp_<server>_<tool>` names are accepted
-  even when the server is absent (the tool is simply absent); any other unknown name is a startup error
+  (`ToolsWildcard=false`). Non-builtin tools — MCP tools (`mcp_*`), plugin tools (`plugin_*`) and integration
+  tools — are included ONLY if listed; there is no automatic inclusion of all non-builtin tools for the
+  restricted role (unlike normal roles). Other roles and delegated subagents are unaffected (they keep the
+  normal behavior: built-ins from their list, integration/MCP/plugin tools automatically, wildcard `"*"`).
+  `delegate` is allowed only if listed: `delegate` in the list keeps delegation enabled and is not placed into
+  the tool list (otherwise the run role gets `CanDelegate=false` and cannot delegate). `mcp_<server>_<tool>`
+  and `plugin_<id>_<tool>` names are accepted even when the server/plugin is absent (the tool is simply
+  absent); any other unknown name is a startup error
   `unknown tool %q in --tools` / «неизвестный инструмент %q в --tools» (`app.tools.unknown`). The filter
   is kept in the runtime (`Runtime.ToolFilter`) and re-applied after settings are reloaded
   (`PersistSettings`), so changing settings in the TUI/web/RPC does not drop it.

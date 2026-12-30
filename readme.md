@@ -27,13 +27,13 @@ Go; UX конфигурации агентов вдохновлён OpenCode (ht
   `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/evolution`, `/settings`, `/help`, `/quit`;
   параллельные сессии, поиск `Ctrl+F`, вопросы агента `ask_user`, файловый браузер.
 - **CLI и RPC**: `ares run` (headless, `--mode json`), JSONL `rpc`, `doctor`, `setup*`, `eval`, `trial`,
-  `update`, `sessions`/`projects`/`favorites`/`roles`, `web`.
+  `update`, `sessions`/`projects`/`favorites`/`roles`, `plugins`, `web`.
 - **Веб-интерфейс**: локальный SPA-чат (SSE) с настройками; защита loopback/CSRF/Bearer.
 - **Сессии и рабочее пространство**: JSONL-дерево с ветками и метками, сжатие контекста, импорт/экспорт,
   workspace'ы, проекты (явные папки и/или воркспейсы), задачи, избранное, снапшоты и откат правок файлов.
 - **Инструменты**: файловые (`edit`, `grep`, `glob`, чтение/запись), `shell_exec`/`shell_process` (в т.ч.
-  фоновые процессы), MCP-клиент (stdio и streamable HTTP), знания (в т.ч. git-синхронизация хранилища),
-  skills, шаблоны промптов, `AGENTS.md`.
+  фоновые процессы), MCP-клиент (stdio и streamable HTTP), плагины (отдельные исполняемые файлы, JSON-RPC по
+  stdio), знания (в т.ч. git-синхронизация хранилища), skills, шаблоны промптов, `AGENTS.md`.
 - **Безопасность**: path-guards (`.git`, `.env*`, `data`, symlink-побеги), редакция секретов, политика
   разрешений `allow`/`ask`/`deny`.
 - **Самообновление и эволюция**: ветки эволюции (`self_*`), проверки, ревью, push/merge, пробные сборки
@@ -58,8 +58,8 @@ powershell -File scripts/build.ps1   # → bin/ares.exe
 - [docs/README.md](docs/README.md) — оглавление.
 - Руководство пользователя (RU/EN): [TUI](docs/ru/tui.md) · [CLI и RPC](docs/ru/cli-rpc.md) ·
   [Веб](docs/ru/web.md) · [Конфигурация, агенты, провайдеры и все переменные](docs/ru/config.md) ·
-  [MCP](docs/ru/mcp.md) · [Сессии](docs/ru/sessions.md) · [Самообновление](docs/ru/evolution.md) ·
-  [Roadmap](docs/ru/roadmap.md).
+  [MCP](docs/ru/mcp.md) · [Плагины](docs/ru/plugins.md) · [Сессии](docs/ru/sessions.md) ·
+  [Самообновление](docs/ru/evolution.md) · [Roadmap](docs/ru/roadmap.md).
 - Разработчикам (EN): [architecture](docs/en/architecture.md) · [agent core](docs/en/agent.md) ·
   [testing](docs/en/testing.md).
 - `AGENTS.md` — ключевые правила и инварианты (EN), `changelog.md` — история изменений (RU + EN).
@@ -94,13 +94,13 @@ merge). Written in Go as a portable single binary: no cgo, no runtime dependenci
   `/workspace`, `/knowledge`, `/model`, `/thinking`, `/agent`, `/evolution`, `/settings`, `/help`, `/quit`;
   parallel sessions, `Ctrl+F` search, agent questions `ask_user`, folder browser.
 - **CLI and RPC**: `ares run` (headless, `--mode json`), JSONL `rpc`, `doctor`, `setup*`, `eval`, `trial`,
-  `update`, `sessions`/`projects`/`favorites`/`roles`, `web`.
+  `update`, `sessions`/`projects`/`favorites`/`roles`, `plugins`, `web`.
 - **Web UI**: local SPA chat (SSE) with settings; loopback/CSRF/Bearer guards.
 - **Sessions and workspace**: JSONL entry tree with branches and labels, context compaction, import/export,
   workspaces, projects (explicit folders and/or workspaces), tasks, favorites, file snapshots and revert.
 - **Tools**: file tools (`edit`, `grep`, `glob`, read/write), `shell_exec`/`shell_process` (including
-  background processes), MCP client (stdio and streamable HTTP), knowledge (incl. git vault sync), skills, prompt templates,
-  `AGENTS.md`.
+  background processes), MCP client (stdio and streamable HTTP), plugins (separate executables, JSON-RPC over
+  stdio), knowledge (incl. git vault sync), skills, prompt templates, `AGENTS.md`.
 - **Security**: path guards (`.git`, `.env*`, `data`, symlink escapes), secret redaction, `allow`/`ask`/`deny`
   permission policy.
 - **Self-update and evolution**: evolution branches (`self_*`), checks, review, push/merge, trial builds
@@ -125,7 +125,8 @@ powershell -File scripts/build.ps1   # → bin/ares.exe
 - [docs/README.md](docs/README.md) — documentation index.
 - User guide (EN/RU): [TUI](docs/en/tui.md) · [CLI and RPC](docs/en/cli-rpc.md) · [Web](docs/en/web.md) ·
   [Configuration, agents, providers and all variables](docs/en/config.md) · [MCP](docs/en/mcp.md) ·
-  [Sessions](docs/en/sessions.md) · [Self-update](docs/en/evolution.md) · [Roadmap](docs/en/roadmap.md).
+  [Plugins](docs/en/plugins.md) · [Sessions](docs/en/sessions.md) · [Self-update](docs/en/evolution.md) ·
+  [Roadmap](docs/en/roadmap.md).
 - Developer docs (EN): [architecture](docs/en/architecture.md) · [agent core](docs/en/agent.md) ·
   [testing](docs/en/testing.md).
 - `AGENTS.md` — key rules/invariants (EN), `changelog.md` — change history (RU + EN).

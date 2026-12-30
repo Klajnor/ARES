@@ -14,6 +14,8 @@ const (
 	FileName = "SKILL.md"
 	// SourceUser — навык из каталога настроек пользователя.
 	SourceUser = "user"
+	// SourcePlugin — навык из каталога плагина (<settingsDir>/plugins/<id>/skills).
+	SourcePlugin = "plugin"
 	// SourceProject — навык из workspace проекта.
 	SourceProject = "project"
 
@@ -33,10 +35,10 @@ type Skill struct {
 	Source string
 }
 
-// Discover находит навыки: пользовательские в <settingsDir>/skills и проектные в
-// <workspaceDir>/.ares/skills и <workspaceDir>/.agents/skills (рекурсивно, без symlink).
-// Проектный навык перекрывает пользовательский с тем же именем (без учёта регистра);
-// результат отсортирован по имени.
+// Discover находит навыки: пользовательские в <settingsDir>/skills, плагинные в
+// <settingsDir>/plugins/<id>/skills и проектные в <workspaceDir>/.ares/skills и
+// <workspaceDir>/.agents/skills (рекурсивно, без symlink). Приоритет по имени:
+// user → plugin → project (позже перекрывает). Результат отсортирован по имени.
 func Discover(settingsDir, workspaceDir string) []Skill {
 	byName := map[string]Skill{}
 	order := []string{}
@@ -49,6 +51,7 @@ func Discover(settingsDir, workspaceDir string) []Skill {
 	}
 	if strings.TrimSpace(settingsDir) != "" {
 		discoverRoot(filepath.Join(settingsDir, "skills"), SourceUser, add)
+		discoverPluginSkills(settingsDir, add)
 	}
 	if strings.TrimSpace(workspaceDir) != "" {
 		// Промежуточный компонент (.ares/.agents) тоже не должен быть symlink/junction.
@@ -166,6 +169,41 @@ func discoverRoot(root, source string, add func(Skill)) {
 		return
 	}
 	walkDirs(root, 0, source, add)
+}
+
+// discoverPluginSkills сканирует навыки плагинов: <settingsDir>/plugins/<plugin-dir>/skills/**/SKILL.md.
+// Каталог plugins, каждый каталог плагина и его skills не должны быть symlink/junction;
+// обход и правила SKILL.md — как у пользовательских навыков (SourcePlugin).
+func discoverPluginSkills(settingsDir string, add func(Skill)) {
+	pluginsRoot := filepath.Join(settingsDir, "plugins")
+	if isLink(pluginsRoot) {
+		return
+	}
+	if info, err := os.Lstat(pluginsRoot); err != nil || !info.IsDir() {
+		return
+	}
+	entries, err := os.ReadDir(pluginsRoot)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == ".git" || name == "node_modules" {
+			continue
+		}
+		pluginDir := filepath.Join(pluginsRoot, name)
+		if isLink(pluginDir) {
+			continue
+		}
+		if info, err := os.Lstat(pluginDir); err != nil || !info.IsDir() {
+			continue
+		}
+		skillsDir := filepath.Join(pluginDir, "skills")
+		if isLink(skillsDir) {
+			continue
+		}
+		discoverRoot(skillsDir, SourcePlugin, add)
+	}
 }
 
 func walkDirs(dir string, depth int, source string, add func(Skill)) {

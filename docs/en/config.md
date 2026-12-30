@@ -175,10 +175,11 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   to 1000 lines / 30 000 runes per call with `start_line` continuation (NUL-binary files rejected);
   `edit`/`self_write`/`workspace_write` preserve the existing file permission bits.
 
-- **Skills**: `SKILL.md` files are discovered recursively in `<settings dir>/skills` (user) and
-  `<workspace>/.ares/skills`, `<workspace>/.agents/skills` (project; a project skill overrides a user skill
-  with the same name), symlinks/junctions are skipped; skills are advertised in the system prompt and loaded
-  on demand via the `skill_read` tool (available to all roles).
+- **Skills**: `SKILL.md` files are discovered recursively in `<settings dir>/skills` (user),
+  `<settings dir>/plugins/<plugin-id>/skills` (plugin, source `plugin`) and `<workspace>/.ares/skills`,
+  `<workspace>/.agents/skills` (project; priority user → plugin → project — a later source overrides an
+  earlier one with the same name), symlinks/junctions are skipped; skills are advertised in the system prompt
+  and loaded on demand via the `skill_read` tool (available to all roles). See [plugins.md](plugins.md).
 - **Prompt templates**: direct `.md` files from `<settings dir>/prompts` and `<workspace>/.ares/prompts`
   (a project template overrides a user one with the same name; symlinks/junctions and files over 256 KB are
   skipped) are available in the TUI (both fullscreen and line modes; shown in the suggestion popup and
@@ -194,6 +195,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   inherit the context files through their effective workspaces.
 - **Integrations**: a new `.go` file in `integrations/` with `func init() { RegisterTool(...) }` and/or
   `RegisterPrompt(...)`; compiled into the binary, contract in `integrations/README.md`.
+- **Plugins**: separate executables in `<settings dir>/plugins/<plugin-id>/plugin.json` (JSON-RPC 2.0 over
+  stdio) expose tools `plugin_<plugin-id>_<tool>` to all roles except `explore`; see [plugins.md](plugins.md).
 - **i18n**: `ARES_LANG` (`en` default, `ru`); CLI, TUI, wizard, web UI and web API errors, `doctor`/
   `setup-go`, headless events, config/role validation errors and default role system prompts are localized
   (English primary, Russian translation). Client-provided `system_prompt` is never translated.
@@ -325,8 +328,9 @@ with the effective value).
   (deletes all keys of that provider only), the web settings API `api_key` field (see [web.md](web.md)), and
   `ares setup`. `models.json`
   `apiKey`/`keyEnv` behavior is unchanged (see "Custom providers and models"). `roles.json`, the optional `<settings dir>/models.json` (custom providers/models
-for the TUI menus, see above) and the optional `<settings dir>/mcp.json` (MCP stdio and streamable HTTP
-servers, see [mcp.md](mcp.md); not copied from the repo root) stay regular files; `<settings dir>/update-check.json` is the
+for the TUI menus, see above), the optional `<settings dir>/mcp.json` (MCP stdio and streamable HTTP
+servers, see [mcp.md](mcp.md); not copied from the repo root) and `<settings dir>/plugins/` (plugin directories,
+see [plugins.md](plugins.md)) stay regular files; `<settings dir>/update-check.json` is the
 self-update check cache (0600, TTL 12 h, fields incl. `latest_tag`/`skipped_tag`; see
 [evolution.md](evolution.md)); the `data`/`knowledge` dirs are unchanged.
 
@@ -617,13 +621,14 @@ cannot be delegated to; a `subagent`-only agent cannot be the default primary; a
 disabled role is an error, while inherited built-in/generated default lists automatically drop disabled
 targets, e.g. `{"agents":{"explore":{"disabled":true}}}` loads and removes `explore` from
 `orchestrator_smart`'s default list); tools are checked against
-the available tools (`mcp_*` names are tolerated; `delegate` is forbidden in `tools`). An explicit `tools`
-list in `agents.json` (without `"*"`) is a strict allowlist (`RoleConfig.ToolsStrict`): besides the listed
-built-in tools it enables only exact `mcp_*` names from the list and prefix patterns `mcp_<prefix>*` (the
-prefix before `*` is matched literally — include `_` for a server: `mcp_github_*`, not `mcp_github*`); MCP
-tools and integration tools are not added automatically. Without an explicit `tools` (built-in agents,
-legacy `roles.json`) the old behavior stays (all non-builtin tools are available to every role); `"*"`
-still means all tools except `delegate`. `PrimaryAgents()`
+the available tools (`mcp_*` and `plugin_*` names are tolerated; `delegate` is forbidden in `tools`). An
+explicit `tools` list in `agents.json` (without `"*"`) is a strict allowlist (`RoleConfig.ToolsStrict`):
+besides the listed built-in tools it enables only exact `mcp_*`/`plugin_*` names from the list and prefix
+patterns `mcp_<prefix>*`/`plugin_<prefix>*` (the prefix before `*` is matched literally — include `_` for a
+server/plugin: `mcp_github_*`, `plugin_ponytail_*`, not `mcp_github*`); MCP, plugin and integration tools are
+not added automatically. Without an explicit `tools` (built-in agents, legacy `roles.json`) the old behavior
+stays (all non-builtin tools are available to every role, except `plugin_*` for `explore`); `"*"` still means
+all tools except `delegate`. `PrimaryAgents()`
 returns the ordered list of non-hidden `primary`/`all` agents (used by agent pickers). `hidden` agents are
 excluded from pickers and default delegation lists but can still be delegated to by name.
 

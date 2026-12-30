@@ -7,14 +7,17 @@ Agent loop, role configuration, delegation, tools, workspaces, context files, us
 ## Agents and orchestration
 Built-in agents (order, 8 total): `orchestrator_smart` (default), `orchestrator`, `build`, `plan`, `worker`,
 `reviewer`, `worker-very-smart`, `explore`; the agent set, tools, prompts, models, per-agent thinking and delegation are
-configured by `agents.json` (or legacy `roles.json`). Non-builtin tools — integration tools and MCP tools
-`mcp_<server>_<tool>` from `<settings dir>/mcp.json` (stdio and streamable HTTP servers, see [mcp.md](mcp.md)) — are available automatically
-to roles without an explicit `tools` list in `agents.json` (built-ins, legacy `roles.json`) and with
-`"tools": ["*"]`; an explicit `tools` list in `agents.json` (without `"*"`) is a strict allowlist
-(`RoleConfig.ToolsStrict`): only listed built-ins plus exact `mcp_*` names from the list and prefix
-patterns `mcp_<prefix>*` are provided, integration/MCP tools are not added automatically. `delegate`
-is reserved. Explicit `mcp_*` names/patterns are tolerated when the server is absent or
-unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool names still fail validation.
+configured by `agents.json` (or legacy `roles.json`). Non-builtin tools — integration tools, MCP tools
+`mcp_<server>_<tool>` from `<settings dir>/mcp.json` (stdio and streamable HTTP servers, see [mcp.md](mcp.md))
+and plugin tools `plugin_<plugin-id>_<tool>` from `<settings dir>/plugins/<id>/plugin.json` (see
+[plugins.md](plugins.md)) — are available automatically to roles without an explicit `tools` list in
+`agents.json` (built-ins, legacy `roles.json`) and with `"tools": ["*"]`; the `explore` subagent never receives
+`plugin_*` tools. An explicit `tools` list in `agents.json` (without `"*"`) is a strict allowlist
+(`RoleConfig.ToolsStrict`): only listed built-ins plus exact `mcp_*`/`plugin_*` names from the list and prefix
+patterns `mcp_<prefix>*`/`plugin_<prefix>*` are provided, integration/MCP/plugin tools are not added
+automatically. `delegate` is reserved. Explicit `mcp_*`/`plugin_*` names/patterns are tolerated when the
+server/plugin is absent or unavailable (the tool is simply absent from `ToolsForRole`); other unknown tool
+names still fail validation.
 
 | agent | mode | tools | delegation | prompt purpose |
 |-------|------|-------|------------|----------------|
@@ -57,7 +60,7 @@ Default tool matrix:
 - `explore`: exactly `exploreTools` (`grep`, `glob`, `self_list`, `self_read`, `workspace_list`,
   `workspace_read`, `self_log`, `self_diff`) — all parallel read-only tools, no `shell_exec`/`shell_process`, `self_config`,
   `self_branch`, `self_checks`, `go_sdk`, `evolution_setup`, `usage_stats`, `web_fetch`, `skill_read`,
-  `ask_user`, write/commit/push tools or `delegate`. `explore` is also in `isReadOnlyRole`
+  `ask_user`, write/commit/push tools, `plugin_*` tools (never, even if listed) or `delegate`. `explore` is also in `isReadOnlyRole`
   (`internal/tools/builtin/readonly.go`, `internal/app/selfconfig.go`): if a user explicitly adds `edit`,
   `self_config`, `task_set_*` or `self_branch` to its `tools` in `agents.json`, those mutating actions are
   still denied in code (defense in depth). `explore` is a `subagent`, not primary-capable, so it is absent
@@ -195,7 +198,7 @@ Default tool matrix:
   `grep`, `glob`, `self_list`, `self_read`, `workspace_list`, `workspace_read`, `self_log`, `self_diff`,
   `knowledge_read`, `knowledge_search`, `knowledge_list`, `usage_stats`, `web_fetch`, `projects_list`,
   `project_get`, `task_current`, `skill_read`, `integrations_list` (18 names; no `shell_exec`, `self_branch`,
-  `self_config`, `self_checks`, `go_sdk`, `evolution_setup`, `knowledge_sync` (sequential), `mcp_*`,
+  `self_config`, `self_checks`, `go_sdk`, `evolution_setup`, `knowledge_sync` (sequential), `mcp_*`/`plugin_*`,
   write/commit/push or unknown tools).
   Built-in `reviewer` has `shell_exec` in its effective tools and is therefore intentionally NOT
   parallel-safe; `explore` and custom read-only subagents without `shell_exec`/`mcp_*` are. A mixed batch
@@ -414,8 +417,9 @@ Default tool matrix:
     `toolContextSnapshot()`, so the tool context, system prompt and workspace fallback all see it; empty =
     previous behaviour. Used by `ares eval` (and covered by `TestRunExplicitRootDirSkipsUpgrade`);
     eval runs also filter the 6 excluded tools (`self_config`/`go_sdk`/`evolution_setup`/`self_trial`/
-    `shell_exec`/`web_fetch`) and every `mcp_*` tool out of `AgentSystemOptions.Tools`, build the
-    `Runtime` with `app.Options.DisableMCP: true` (no MCP servers from `mcp.json` are started or contacted — neither stdio nor streamable HTTP, `MCP == nil`)
+    `shell_exec`/`web_fetch`) and every `mcp_*`/`plugin_*` tool out of `AgentSystemOptions.Tools`, build the
+    `Runtime` with `app.Options.DisableMCP: true` and `DisablePlugins: true` (no MCP servers from `mcp.json`
+    and no plugins from `<settingsDir>/plugins` are started or contacted, `MCP == nil`, `Plugins == nil`)
     and set `CanDelegate=false`/`DelegateTo=nil` on every role of the isolated roles copy (a user's
     `rt.Roles` is untouched), so no subagent `Run` can start with an empty `RootDir` and `upgradeRootDir`
     cannot redirect it outside the scenario folder.
@@ -480,17 +484,19 @@ Default tool matrix:
 - `tools`: names of registered tools, validated after the tool list (including integrations) is built;
   unknown name → load error; `"*"` — all registered tools except `delegate`; `delegate` must not be listed
   (controlled by `can_delegate`). An explicit `tools` list in `agents.json` (without `"*"`) sets
-  `ToolsStrict`: a strict allowlist that does not add MCP/integration tools automatically (exact `mcp_*`
-  names and prefix patterns `mcp_<prefix>*` are supported — the prefix before `*` is literal, use `_` for
-  a server: `mcp_github_*`, not `mcp_github*`; `mcp_*` names are tolerated by validation).
-  Without an explicit `tools` (built-in agents, legacy `roles.json`) integration and MCP tools remain
-  available to all roles as before; `"*"` keeps "all tools".
+  `ToolsStrict`: a strict allowlist that does not add MCP/plugin/integration tools automatically (exact
+  `mcp_*`/`plugin_*` names and prefix patterns `mcp_<prefix>*`/`plugin_<prefix>*` are supported — the prefix
+  before `*` is literal, use `_` for a server/plugin: `mcp_github_*`, `plugin_ponytail_*`; `mcp_*`/`plugin_*`
+  names are tolerated by validation).
+  Without an explicit `tools` (built-in agents, legacy `roles.json`) integration/MCP/plugin tools remain
+  available to all roles as before (the `explore` subagent never gets `plugin_*`); `"*"` keeps "all tools".
 - Runtime tool filter (`--tools <list>` of `ares run`/`rpc`/`tui`/`web`): an in-memory restriction of the
   primary role's tools applied after roles are loaded (and re-applied after `PersistSettings` reloads settings
   and roles). It sets `ToolsRestricted` on the primary role: `ToolsForRole` then returns EXACTLY the listed
-  tools in the LISTED order (the wildcard is off); non-builtin tools — MCP `mcp_*` and integration tools — are
-  included ONLY if listed (normal roles keep the old behavior and get all non-builtin tools automatically).
-  `delegate` is enabled only when listed; `mcp_*` names are tolerated even when the server is absent; other
+  tools in the LISTED order (the wildcard is off); non-builtin tools — MCP `mcp_*`, plugin `plugin_*` and
+  integration tools — are included ONLY if listed (normal roles keep the old behavior and get all non-builtin
+  tools automatically). `delegate` is enabled only when listed; `mcp_*`/`plugin_*` names are tolerated even
+  when the server/plugin is absent; other
   roles and delegated subagents are unchanged. Details: [cli-rpc user guide](cli-rpc.md), "Extra flags".
 - Model/provider/effort/timeout resolution priority: role env (`ARES_<UPPER_NAME>_PROVIDER/_MODEL/_BASE_URL/_API_KEY/_REASONING_EFFORT/_LLM_TIMEOUT`;
   uppercase prefix with other characters → `_`: `orchestrator_smart` → `ORCHESTRATOR_SMART`, `build` →
