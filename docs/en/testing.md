@@ -96,7 +96,8 @@ Test speed and environment isolation:
 - Tool permissions tests: `internal/permissions` (`policy_test.go`: `TestWildcardMatchExhaustive` —
   exhaustive greedy-vs-recursive wildcard comparison over all patterns of length ≤5 from `{a,b,*,?}` ×
   strings of length ≤5 from `{a,b}`, plus validation/last-match-wins/`simple_only`/`read_only_shell`/
-  `SafePreset`/`GrantKey`; `manager_test.go`: grants isolation, deny never overridden, grant cap, concurrent
+  `SafePreset`/`GrantKey`/`TestPolicyAgentViewHelpers` (`AppliesToRole`/`AppliesToTool`/`Conditional`/
+  `EffectiveDecision`/`IsReadOnlyRole`); `manager_test.go`: grants isolation, deny never overridden, grant cap, concurrent
   `Decide`/`GrantSession`/`SetPolicy` for `-race`); `internal/agent/permission_hook_test.go`
   (`TestPermission*`: deny blocks with paired `Error: Blocked`, once is not remembered, session grant spans
   new `AgentSystem`s and is session-scoped, live deny over a grant, no-callback denial, delegate isolation,
@@ -1258,7 +1259,16 @@ explicit Reset removes `agents.<id>.system`, other agent fields preserved), `Tes
 `MaskURLSecrets`+`Redact`, menu reopened, `agents.json` not created; then successful save),
 `TestAgentSystemPromptSaveRollbackOnReloadFailure` (reload error restores `agents.json` and runtime roles),
 `TestAgentSystemPromptLostRoleRollback` (creation of `agents.json` dropping a legacy custom primary rolls
-back and shows `tui.agent.reloadLostRole`); `TestAgentModelPickerConnectedAndVisible` in
+back and shows `tui.agent.reloadLostRole`); `internal/interfaces/tui/agent_permissions_test.go`:
+`TestAgentPermissionsViewNoPolicyWorker` (actions item "Permissions…" order/label/desc, read-only info dialog
+title "Permissions: worker", summary/tools/"Not in the role's tools" (ask_user, delegate)/no-restrictions/
+"No rules: everything is allowed"/effective decisions, Esc returns to agent actions, `ares.db` still absent,
+policy still empty), `TestAgentPermissionsViewPolicyRules` (applicable rules with role `*`/agent filtering,
+`#N tool · role=… · match=… → Allow/Ask/Deny · simple_only` lines, effective decisions with conditional rule
+marks, read-only reviewer restrictions and `ReadOnlyShell` start, orchestrator_smart delegate/`self_branch`
+restriction), `TestAgentPermissionsViewNoApplicableRules` (rule for a tool outside the role set → "No rules
+apply to this agent" while decisions remain), `TestAgentPermissionsRussian` (RU labels/title/content, no
+`tui.`/`%!` leaks); `TestAgentModelPickerConnectedAndVisible` in
 `providers_menu_test.go` (no connected providers → only inherit; connected deepseek+groq → only their
 models, no unconnected openai, no `toggle_hidden`/`(hidden)`; current effective agent model marked
 `current`; UI-hidden and `models.json` `hidden: true` models skipped, `show_all` restores; provider actions

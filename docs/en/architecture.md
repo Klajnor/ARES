@@ -197,6 +197,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `TestPermissionsRuntimeLiveAndSharedAcrossAgentSystems` (session grant survives a new `AgentSystem`, live
   `SavePermissionsPolicy` deny overrides a grant on the same system, other session still asks, clear grants),
   `TestPermissionsRuntimeEmptyPolicyNoCallback` (empty policy allows all without asking).
+  `internal/permissions/policy.go` exports rule-matching helpers reused by the TUI agent permissions view:
+  `Rule.AppliesToRole` (empty or `*` role matches any role, else case-insensitive wildcard),
+  `Rule.AppliesToTool` (non-empty wildcard on the tool name), `Rule.Conditional(shellTool)` (non-`*` `Match`
+  or `SimpleOnly` for shell_exec — rules that may depend on call arguments), `IsReadOnlyRole`
+  (reviewer/plan/explore) and `Policy.EffectiveDecision(toolName, role)` (base decision =
+  `Evaluate(tool, role, nil)` + 1-based numbers of applicable conditional rules); `Evaluate` itself now uses
+  `AppliesToTool`/`AppliesToRole` (single matching implementation, same semantics). Tests
+  `internal/permissions/policy_test.go`: `TestPolicyAgentViewHelpers`.
   `selfconfig.go` (`self_config` tool, `ExecutionMode: "sequential"`; placeholder appended in `BuildTools`,
   replaced in `New` by the runtime-bound closure `selfConfigTool(func() *Runtime { return rt })`; runtime
   test hook `selfConfigHook func(stage string) error` for stages `write`/`settings`/`reload`): actions
@@ -1252,6 +1260,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `TestAgentRussianAndLineMode`; `internal/interfaces/tui/system_prompt_test.go`:
     `TestAgentSystemPromptViewEditReset`, `TestAgentSystemPromptEditorErrors`,
     `TestAgentSystemPromptSaveRollbackOnReloadFailure`, `TestAgentSystemPromptLostRoleRollback`;
+    `internal/interfaces/tui/agent_permissions_test.go`: `TestAgentPermissionsViewNoPolicyWorker`,
+    `TestAgentPermissionsViewPolicyRules`, `TestAgentPermissionsViewNoApplicableRules`,
+    `TestAgentPermissionsRussian`;
     `providers_menu_test.go`: `TestAgentModelPickerConnectedAndVisible`; `currentSessionRole` = session role or `rt.Primary`;
     `resolveAgentRole`; `agentModelEffortText`;
     `switchSessionAgent` switches `Session.Role` via `UpdateSession` after `IsPrimaryRole` check; fullscreen
@@ -1259,8 +1270,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (non-hidden `PrimaryAgents()`, `✓ ` current, "Agent settings…", "Close"), `openAgentSettingsList` →
     `openAgentSettingsListBack(back)` (all `rt.Roles.Order` incl. hidden/subagent, disabled absent; Back →
     `back`, old wrapper → `openAgentDialog`), `openAgentActions` → `openAgentActionsBack(name, backToList)`
-    ("Model and effort…", "System prompt…", "Reset to default model", "Back"; model/reset/system reopen
-    these actions), `openAgentModelPicker` → `openAgentModelPickerBack(name, backToActions)` with
+    ("Model and effort…", "System prompt…", "Permissions…", "Reset to default model", "Back";
+    model/reset/system/permissions reopen these actions; `case "permissions"` →
+    `openAgentPermissionsView(agentName, reopen)`), `openAgentModelPicker` → `openAgentModelPickerBack(name, backToActions)` with
     `agentModelPickerItems(agentName)` — first item "Default (inherit)", then only models of
     `connectedVisibleProviders()` filtered by `providers.FilterModels(cfg.ScopedModels, …)` and
     `providers.ModelHiddenForPicker` (no `showHidden`/`toggle_hidden`); the agent's current effective model
@@ -1274,7 +1286,19 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     `tui.editor.failed` with `MaskURLSecrets` + `Redact`), `saveAgentSystemPrompt`
     (`roles.SetAgentSystemPrompt` → `PersistSettings(nil, nil)` → `backup.restore()`/lost-primary-role
     guard as in `saveAgentModelBack`; statuses `tui.agent.systemSaved`/`tui.agent.systemResetDone`; session
-    model overrides are NOT reset);
+    model overrides are NOT reset); new `agent_permissions.go`: `agentPermissionsDesc` ("N tools"),
+    `openAgentPermissionsView(agentName, backToActions)` (read-only `newInfoDialog` titled
+    "Permissions: <agent>", Esc/Enter → agent actions; writes nothing — `rt.LoadPermissionsPolicy` reads an
+    existing `ares.db`), `agentPermissionsText` (summary: agent/mode/read-only/`can_delegate`/`delegate_to`/
+    `max_delegation_depth`; the role's tools = `ToolsForRole` + `delegate` when `can_delegate`; "Not in the
+    role's tools" = registry tools outside the role set; restrictions for read-only roles
+    (edit/self_config/go_sdk/evolution_setup/task_set_*) and self_branch create/switch for read-only and
+    orchestrator_smart/orchestrator via `agentRestrictionKeys`; policy line with rule count and
+    `readOnlyShellLabel`; applicable rules = `Rule.AppliesToRole(agent)` && `Rule.AppliesToTool` of some agent
+    tool, rendered by `permissionRuleLine` (`#N tool · role=… · match=… → Allow/Ask/Deny · simple_only`);
+    "No rules: everything is allowed…" for an empty policy and "No rules apply to this agent…" when nothing
+    matches; effective decisions per agent tool from `Policy.EffectiveDecision` + conditional rule marks via
+    `permissionConditionalItem` ("#N Allow (match …, simple_only)"));
     `openAgentEffortPicker` → `openAgentEffortPickerBack` ("Default (not set)" + minimal..max, current
     marked; Esc cancels without writing), `agentsFilePath` (process env priority over `rt.Env` →
     `roles.AgentsFilePath`), backup/restore of the previous file content (a backup-read error aborts before
@@ -3045,8 +3069,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     "restart to apply"). `/settings` list (14 items): Providers (`openProvidersList` — submenu Connect
     (key probe before saving, see `providers_connect.go` in the Layout bullet), List (connected only →
     `openProviderActions`), Models (connected only → `openProviderModelsVisibility`)), Agents
-    (`openAgentSettingsListBack` → `openAgentActionsBack` → model/effort pickers and the system prompt menu
-    → `saveAgentModelBack`/`saveAgentSystemPrompt`),
+    (`openAgentSettingsListBack` → `openAgentActionsBack` → model/effort pickers, the system prompt menu and
+    the read-only permissions view → `saveAgentModelBack`/`saveAgentSystemPrompt`/`openAgentPermissionsView`),
     "Default model" (`openDefaultModelPicker`: connected visible providers only, visible models only,
     current model always shown, pick → `persistModelPreset` + `recordModelChange` + return to `/settings`),
     Fallback (`openFallbackScreen` → agent picker primary first → `openFallbackEditor` ≤8 chain →

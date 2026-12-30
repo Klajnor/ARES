@@ -277,6 +277,8 @@ func TestSettingsMenuSimplifiedHasProvidersAndAgents(t *testing.T) {
 		"tui.providers.modelFallbackAdd", "tui.providers.modelFallbackAddDesc",
 		"tui.providers.modelFallbackRemove", "tui.providers.modelFallbackRemoveDesc",
 		"tui.providers.modelInFallback",
+		"tui.agent.permissions", "tui.agent.permissionsTitle",
+		"tui.agent.permPolicyNoRules", "tui.agent.permRestrictEdit",
 	} {
 		ru := i18n.T("ru", key)
 		if ru == key || strings.TrimSpace(ru) == "" {
