@@ -64,7 +64,13 @@ Version/Commit/Repository; файлы `dist/ares-<тег>-<goos>-<goarch>[.exe]`
 Пробный запуск новой сборки: `ares trial status|build|start|rollback` (или тул `self_trial`) — `build` собирает
 тестовый бинарник `bin/ares-trial(.exe)` с провенансом и проверяет его (`--version`, `doctor --json`), `start`
 запускает его отдельным процессом в новом окне консоли, `rollback` останавливает процесс и удаляет тестовый
-бинарник. Рабочая сборка `bin/ares(.exe)` не затрагивается; состояние — `bin/ares-trial.json`. На Windows
+бинарник. Рабочая сборка `bin/ares(.exe)` не затрагивается; состояние — `bin/ares-trial.json`. Перед
+остановкой процесса по записанному в состоянии PID `rollback` (и `build`, останавливающий запущенную
+тестовую сборку перед пересборкой) проверяет, что образ процесса — именно тестовый бинарник
+(`selfupdate.ProcessImagePath`: `QueryFullProcessImageNameW` на Windows, `/proc/<pid>/exe` на Unix;
+сравнение через `fsutil.SamePath` — symlink/8.3-имена/регистр): если PID принадлежит другому процессу или
+путь образа проверить не удалось, процесс не убивается (fail-safe), откат продолжается штатно с заметкой
+`trial.note.foreign_pid` (`build` тоже не убивает чужой PID и сбрасывает записанный PID). На Windows
 дочерний процесс создаётся через `syscall.CreateProcess` с `CREATE_NEW_CONSOLE` и без
 `STARTF_USESTDHANDLES`, поэтому TUI тестовой сборки получает настоящие хендлы нового окна консоли и
 работает интерактивно (stdio родителя ребёнку не передаётся). На Unix новое окно терминала без эмулятора

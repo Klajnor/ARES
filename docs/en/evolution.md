@@ -66,6 +66,12 @@ Trial run of a new build: `ares trial status|build|start|rollback` (or the `self
 the trial binary `bin/ares-trial(.exe)` with provenance and health-checks it (`--version`, `doctor --json`),
 `start` launches it as a separate process in a new console window, `rollback` stops the process and removes the
 trial binary. The production binary `bin/ares(.exe)` is never touched; state lives in `bin/ares-trial.json`.
+Before stopping the process recorded by PID in state, `rollback` (and `build`, which stops a running trial
+before rebuilding) verifies that the process image is exactly the trial binary (`selfupdate.ProcessImagePath`:
+`QueryFullProcessImageNameW` on Windows, `/proc/<pid>/exe` on Unix; comparison via `fsutil.SamePath` —
+symlinks/8.3 short names/case): if the PID belongs to another process or the image path cannot be resolved,
+the process is left untouched (fail-safe) and rollback continues normally with note `trial.note.foreign_pid`
+(`build` also does not kill a foreign PID and resets the recorded PID).
 On Windows the child process is created with `CREATE_NEW_CONSOLE` and without `STARTF_USESTDHANDLES`
 (`syscall.CreateProcess` directly), so the trial TUI gets the real handles of that new console window and runs
 interactively; the parent never inherits its stdio to the child. On Unix a new terminal window cannot be
