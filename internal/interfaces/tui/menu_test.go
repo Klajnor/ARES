@@ -655,9 +655,11 @@ func TestSettingsMenuQueueAndTimeout(t *testing.T) {
 	if v, ok := dbValue(t, dir, "ARES_QUEUE_MODE"); !ok || v != "steer" {
 		t.Errorf("ARES_QUEUE_MODE = %q, %v", v, ok)
 	}
-	footer := stripSGR(a.footerLine(newRenderer(a.th, a.lang, 100), 100))
-	if !strings.Contains(footer, "mode: steer") {
-		t.Errorf("футер = %q", footer)
+	// Постоянной метки режима в футере больше нет: пункт меню Queue mode
+	// показывает текущий режим в описании.
+	d = openSelectDialog(t, a)
+	if it, ok := findSelectItem(d.items, "queue"); !ok || it.Desc != "mode: steer" {
+		t.Errorf("пункт queue: %+v, ok=%v", it, ok)
 	}
 	// Таймаут: неверное значение → ошибка, меню переоткрыто.
 	pickValue(t, a, "timeout")

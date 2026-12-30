@@ -27,6 +27,14 @@ type sessionDone struct {
 	res turnResult
 }
 
+// activeSubagent — работающий субагент/агент текущего хода (для статусной строки
+// над футером): ключ — id дочерней сессии, роль и краткое описание задачи.
+type activeSubagent struct {
+	ID          string
+	Role        string
+	Description string
+}
+
 // sessionRuntime — живое состояние фоновой (не активной) сессии: накопленные
 // блоки транскрипта, запущенный ход/операция, очередь сообщений.
 type sessionRuntime struct {
@@ -38,6 +46,7 @@ type sessionRuntime struct {
 	queue     *agent.MessageQueue
 	pending   []string
 	autoTitle bool
+	subagents []activeSubagent
 
 	// Вопрос ask_user, ожидающий ответа пользователя (один на ход).
 	qAwaiting     bool
@@ -56,6 +65,7 @@ type runState struct {
 	cancelled     *bool
 	queue         **agent.MessageQueue
 	pending       *[]string
+	subagents     *[]activeSubagent
 	qAwaiting     *bool
 	qText         *string
 	qOptions      *[]tools.AskUserOption
@@ -72,6 +82,7 @@ func (rt *sessionRuntime) state() runState {
 		cancelled:     &rt.cancelled,
 		queue:         &rt.queue,
 		pending:       &rt.pending,
+		subagents:     &rt.subagents,
 		qAwaiting:     &rt.qAwaiting,
 		qText:         &rt.qText,
 		qOptions:      &rt.qOptions,
@@ -89,6 +100,7 @@ func (a *fsApp) activeRunState() runState {
 		cancelled:     &a.cancelled,
 		queue:         &a.runQueue,
 		pending:       &a.pendingQueue,
+		subagents:     &a.subagents,
 		qAwaiting:     &a.qAwaiting,
 		qText:         &a.qText,
 		qOptions:      &a.qOptions,
@@ -337,6 +349,7 @@ func (a *fsApp) detachActiveRun() {
 			queue:         a.runQueue,
 			pending:       a.pendingQueue,
 			autoTitle:     a.autoTitle,
+			subagents:     a.subagents,
 			qAwaiting:     a.qAwaiting,
 			qText:         a.qText,
 			qOptions:      a.qOptions,
@@ -352,6 +365,7 @@ func (a *fsApp) detachActiveRun() {
 	a.runQueue = nil
 	a.pendingQueue = nil
 	a.streamIdx = 0
+	a.subagents = nil
 	a.qAwaiting = false
 	a.qText = ""
 	a.qOptions = nil
@@ -373,6 +387,7 @@ func (a *fsApp) attachSessionState(sid string) {
 		a.runQueue = rt.queue
 		a.pendingQueue = rt.pending
 		a.autoTitle = rt.autoTitle
+		a.subagents = rt.subagents
 		a.qAwaiting = rt.qAwaiting
 		a.qText = rt.qText
 		a.qOptions = rt.qOptions
@@ -391,6 +406,7 @@ func (a *fsApp) attachSessionState(sid string) {
 	a.runQueue = nil
 	a.pendingQueue = nil
 	a.streamIdx = 0
+	a.subagents = nil
 	a.qAwaiting = false
 	a.qText = ""
 	a.qOptions = nil
@@ -419,6 +435,7 @@ func (a *fsApp) switchToSession(found *storage.Session, autoTitle bool) {
 func (a *fsApp) handleSessionEvent(sev sessionEvent) {
 	if sev.sid == a.sessionID() {
 		idx := a.applyAgentEvent(&a.blocks, &a.streamIdx, a.cancelled, sev.ev)
+		a.subagents = trackSubagentEvent(a.subagents, sev.ev)
 		if idx >= 0 {
 			a.invalidateFrom(idx)
 		}
@@ -434,6 +451,39 @@ func (a *fsApp) handleSessionEvent(sev sessionEvent) {
 		return
 	}
 	a.applyAgentEvent(&rt.blocks, &rt.streamIdx, rt.cancelled, sev.ev)
+	rt.subagents = trackSubagentEvent(rt.subagents, sev.ev)
+}
+
+// trackSubagentEvent обновляет список работающих субагентов по событиям
+// subagent_start/subagent_end (ключ — id дочерней сессии; без id — роль+описание).
+func trackSubagentEvent(list []activeSubagent, ev agent.AgentEvent) []activeSubagent {
+	key := ev.SessionID
+	if key == "" {
+		key = string(ev.Agent) + "|" + ev.Description
+	}
+	switch ev.Type {
+	case agent.EventSubagentStart:
+		for i := range list {
+			if list[i].ID == key {
+				list[i].Role = string(ev.Agent)
+				list[i].Description = ev.Description
+				return list
+			}
+		}
+		return append(list, activeSubagent{ID: key, Role: string(ev.Agent), Description: ev.Description})
+	case agent.EventSubagentEnd:
+		kept := list[:0]
+		for _, sa := range list {
+			if sa.ID != key {
+				kept = append(kept, sa)
+			}
+		}
+		if len(kept) == 0 {
+			return nil
+		}
+		return kept
+	}
+	return list
 }
 
 // handleEvent — обёртка для тестов/старых вызовов: событие активной сессии.
@@ -556,6 +606,7 @@ func (a *fsApp) launchAgentTurn(sid string, prep *app.Prepared, runRole agent.Ro
 // активной: события и итог идут в runtime этой сессии.
 func (a *fsApp) startBackgroundTurn(sid, text string, showUser bool, images []llm.Image, imageNames []string) bool {
 	rt := a.runtimeFor(sid)
+	rt.subagents = nil
 	if showUser {
 		display := text
 		for _, name := range imageNames {
@@ -616,6 +667,7 @@ func (a *fsApp) finishSessionTurn(sd sessionDone) {
 	}
 	*st.running = false
 	*st.streamIdx = 0
+	*st.subagents = nil
 	queue := *st.queue
 	*st.queue = nil
 	cancelled := *st.cancelled
@@ -753,6 +805,7 @@ func (a *fsApp) dropActiveRunForDeleted() {
 	a.cancelled = false
 	a.runQueue = nil
 	a.pendingQueue = nil
+	a.subagents = nil
 	a.qAwaiting = false
 	a.qText = ""
 	a.qOptions = nil
@@ -790,6 +843,7 @@ func (a *fsApp) cancelAllTurns() {
 	a.qOptions = nil
 	a.qDlgDismissed = false
 	a.answerCh = nil
+	a.subagents = nil
 	for _, rt := range a.runs {
 		if rt.running {
 			rt.cancelled = true
@@ -797,6 +851,7 @@ func (a *fsApp) cancelAllTurns() {
 				rt.cancel()
 			}
 		}
+		rt.subagents = nil
 		rt.qAwaiting = false
 		rt.qText = ""
 		rt.qOptions = nil

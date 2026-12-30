@@ -384,9 +384,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     also accepts `a.permRequests chan permissionEvent` (`drainAgentEvents()` then `handlePermissionEvent(pe)`;
     never in `drain`/`flushEvents`), and each main-loop iteration calls `pumpPermissionDialog()` next to
     `maybeOpenQuestionDialog()`;
-    ticker uses `anyRunning()` for the spinner; `footerLine` prepends the badges joined with ` · `:
+    ticker uses `anyRunning()` for the spinner; `footerLine` joins with ` · ` the badges
     `tui.sessions.runningBadge` (`● N running`/`● N в работе`, spinner frame when the active turn is idle)
-    and `tui.sessions.waitingBadge` (`? M waiting`/`? M в ожидании`); `/sessions` picker rows use
+    and `tui.sessions.waitingBadge` (`? M waiting`/`? M в ожидании`), the selected agent
+    `tui.fs.agent` (`agent: %s`/`агент: %s`, `footerAgentName()` = `currentSessionRole(rt, current)` —
+    follows `/agent` and session switches), the last status and the short key hint `tui.fs.hint`
+    (`Enter send · Shift+Enter newline · Ctrl+Enter queue/steer mode`; a popup command description
+    replaces it); `queueModeLabel` (`tui.queue.modeQueue`/`tui.queue.modeSteer`) is used only by the
+    `/settings` "Queue mode" item and as the status shown by `toggleQueueMode` after Ctrl+Enter; `/sessions` picker rows use
     `sessionPickItem(s)` — `tui.sessions.waitingLabel` `? %s` prefix + `tui.sessions.waitingDesc`
     `waiting for answer`/`ждёт ответа` when `isWaitingSession(s.ID)` (takes precedence), else
     `tui.sessions.runningLabel` `● %s` prefix + `tui.sessions.runningDesc` `running`/`выполняется`;
@@ -432,7 +437,12 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     are cancelled and drained with no leftover events/done, current resets); adapted helpers
     `fullscreen_test.go` (`newTestFSApp` creates `runs`,
     `events chan sessionEvent`, `done chan sessionDone`; `awaitTurnDone` unwraps `sd.res`) and
-    `session_cmds_test.go` (`newSessionFSApp` likewise).
+    `session_cmds_test.go` (`newSessionFSApp` likewise); `internal/interfaces/tui/footer_test.go`:
+    `TestFooterMinimalHintAndAgent` (minimal EN/RU hint, `agent: <role>` label follows session role,
+    `switchSessionAgent` and session switch, no old shortcuts/mode label/`working…` in the footer),
+    `TestFooterSubagentStatusLine` (`subagent_start`/`subagent_end` tracking, frame row above the footer,
+    `bodyH` +1 when hidden, 4 entries + `+2 more`, 40-rune description cut, clear on cancel/turn end,
+    kept per session across switches, dialog overlay, background session keeps its own list).
   - `question.go` — `ask_user` question flow in the fullscreen TUI: `questionEvent{sid, question,
     options []tools.AskUserOption, answer chan string}` (`answer` buffered 1, never closed);
     `makeAskUser(sid, answerCh)` returns the `ToolContext`/`RunOptions` callback
@@ -571,7 +581,8 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     live runtime` attaches live stream), `TestSelectDialogCtrlFSearchMode`,
     `TestCtrlFInAppSelectDialogs` (`/agent` dialog), `TestSessionsPickerOrderingAndSuggestions`
     (`/sessions` picker and arg suggestions share order and markers), `TestSwitcherHelpAndRussian`
-    (EN/RU `tui.help.keys`/`tui.fs.hint`/`tui.fs.hintRunning` mention Alt+S; help keys dialog line
+    (EN/RU `tui.help.keys` mention Alt+S; the minimal `tui.fs.hint` is exactly
+    `Enter send · Shift+Enter newline · Ctrl+Enter queue/steer mode` / RU and does not mention Alt+S; help keys dialog line
     includes `Ctrl+F — search/filter in dialogs`/«Ctrl+F — поиск/фильтр в диалогах»; RU switcher hint
     width ≤ 67 and EN/RU switcher bottom border at width 72 keeps `Ctrl+F`/`Esc` visible; RU
     title/hint/`текущая`, Ctrl+F → «Сессии — все»).
@@ -3326,14 +3337,23 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     (sessions for `/sessions <id>` and notes for `/knowledge` as `ArgItem` labels/descriptions, otherwise the command
     usage line), 6-line-max multiline editor
     (1..6 rows, inner scroll, horizontal shift, inverse cursor, visible height additionally capped by the
-    terminal: `SetMaxRows(clamp(h−6−ctxH, 1, 6))`, `ctxH` = 1 when the context usage line is shown),
+    terminal: `SetMaxRows(clamp(h−6−ctxH−subH, 1, 6))`, `ctxH` = 1 when the context usage line is shown,
+    `subH` = 1 when the subagent status line is shown),
      an optional context usage line above the footer (`context.go`: `Context: used / window (pct%) · cache ·
      free` from the last `Storage.GetUsage` record of the active session, `ARES_STATUS_CONTEXT` /
-     `/settings` "Context line", refreshed on session switch, turn events and turn end), footer with key hints/command description (`tui.fs.hint`
-    in idle, `tui.fs.hintRunning` while a turn runs — both list `Alt+S`), queue mode label,
-    the `● N running`/`● N в работе` badge (`tui.sessions.runningBadge`, spinner frame when the active
-    session is idle and a background session runs) and the last action status, spinner line while a turn
-    runs. The terminal size is cached and polled at most every 400 ms (`term.Size` is a fork+exec of
+     `/settings` "Context line", refreshed on session switch, turn events and turn end), a subagent status
+     line above the footer (`subagentsStatusText`: `subagents: role: desc · …` joined with ` · `, at most 4
+     entries then `tui.fs.subagentsMore` `+%d more`/`ещё +%d`, each description cleaned by `cleanSingleLine`
+     and cut to 40 runes; hidden when empty; `popupLines(..., ctxH+subH)` and
+     `bodyH = h−1−popup−ed−ctxH−subH−1` account for it), footer with the selected agent (`agent: <role>` /
+     `агент: <роль>`), the `● N running`/`● N в работе` badge (`tui.sessions.runningBadge`, spinner frame
+     when the active session is idle and a background session runs), the last action status and the short
+     key hint `tui.fs.hint` (or the popup command description), spinner line while a turn
+     runs. Subagents are tracked by `trackSubagentEvent` on `EventSubagentStart`/`EventSubagentEnd` (key =
+     child `SessionID`, else `agent|description`) into `fsApp.subagents` (active session) or
+    `sessionRuntime.subagents` (background, reached through `runState.subagents`); the list is cleared on
+    `cancelTurn`, `finishSessionTurn`, `startTurnWith`, `startBackgroundTurn`, `dropActiveRunForDeleted`,
+    `cancelAllTurns`, saved into the runtime by `detachActiveRun` and restored by `attachSessionState`. The terminal size is cached and polled at most every 400 ms (`term.Size` is a fork+exec of
     `stty` on Unix); while any session runs (`anyRunning()`) the ticker advances the spinner and redraws,
     otherwise it redraws only on a real resize.
   - Fullscreen keys: Enter send · Shift+Enter newline (Ctrl+J newline in terminals without enhanced key
@@ -3480,8 +3500,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
     input in the editor; `/sessions` (picker or bare id) is allowed and the running turn continues in the
     background; prompt templates and ordinary text are queued or steered. On turn end `runQueue.Drain()`
     (steering then follow-up, FIFO) returns unprocessed messages into `pendingQueue` (their user blocks are
-    not duplicated — `hasUserBlock`) so nothing is lost. The footer shows the localized mode label (`tui.queue.modeQueue` /
-    `tui.queue.modeSteer`), queued count (`tui.queue.queued`) and the last status (`tui.queue.sentSteer`).
+    not duplicated — `hasUserBlock`) so nothing is lost. The mode label (`tui.queue.modeQueue` /
+    `tui.queue.modeSteer`) is shown in the footer status after `toggleQueueMode` (Ctrl+Enter) and as the
+    `/settings` "Queue mode" description; the footer status also shows the queued count (`tui.queue.queued`)
+    and `tui.queue.sentSteer`.
   - Dialog keys: select — printable runes filter (fuzzy over label/description, case-insensitive), Backspace,
     Ctrl+U clear filter, Up/Down, PgUp/PgDn, Home/End, Enter select (empty list → nothing), Esc cancel;
     confirm — Left/Right/Tab toggle, Enter confirm the selected button, Esc cancel, y/n (the Russian-layout
