@@ -34,7 +34,11 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   Agent tools (for self-setup): `evolution_setup({action:"status"|"install", component?})` (ARES sources + Go SDK),
   `go_sdk({action:"status"|"install", version?})` (Go SDK only), plus `doctor`/`setup-go`/`setup-src` for humans.
   Build with provenance: `powershell -File scripts/build.ps1` → `bin/ares.exe` (Version from
-  `git describe --tags --always`, so the released tags `v0.0.0.N` supply the version).
+  `git describe --tags --always`, so the released tags `v0.0.0.N` supply the version). Before `go build`
+  the script runs `go run ./scripts/winres` (writes the gitignored `cmd/ares/rsrc_windows_<arch>.syso`),
+  so the version also lands in the exe's Windows VERSIONINFO resource and is visible in the file
+  properties (Explorer → Details → `FileVersion`/`ProductVersion`); after the build it prints
+  `(Get-Item bin\ares.exe).VersionInfo.FileVersion` (plus `ProductVersion`/`FileDescription`).
 - Plain `go build ./...` works without ldflags: buildinfo derives Repository/Upstream/Version/Commit
   from git (remotes `origin`/`upstream`, `git describe --tags --always`, `git rev-parse --short HEAD`) and env.
 
@@ -1423,7 +1427,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `~/.ares/sdk/go/bin/go`) stay in `Candidates()` for detection only. `selfupdate.FindGoBinary` and
   `builtin.findGoBinary` are thin wrappers; `internal/sdk` uses `gobin`.
 - `internal/trial/` — trial run of a new build: `build` → `bin/ares-trial(.exe)` with provenance ldflags (as in
-  `scripts/build.ps1`) and health check (`--version`, `doctor --json`); `start` launches it as a separate
+  `scripts/build.ps1`) and health check (`--version`, `doctor --json`); `BuildWithOptions` and
+  `buildProductionBinary` write the Windows VERSIONINFO `.syso` before `go build` (`writeWindowsVersionResources`:
+  Windows host + `cmd/ares` present in the root, no-op otherwise) so FileVersion/ProductVersion of the trial
+  and production binaries match the recorded build version; `start` launches it as a separate
   process (new console window on Windows, `setsid` on Unix) and checks liveness; `rollback` stops the process
   and removes the trial binary (idempotent). Before killing the recorded PID, `rollback` and `Build` call
   `stopTrialProcess(pid, trialPath)` (helper `stopTrialProcessAlive` when liveness is already checked):
@@ -2841,9 +2848,31 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   the freshly written file; other errors fail immediately; non-Windows does a single `os.Rename`); tests
   `TestIsRetryableRenameError`, `TestRenameFileAtomicRetriesTransientErrors`,
   `TestRenameFileAtomicNonRetryableAndDeadline` (`rename_windows_test.go`, Windows-only).
+- `internal/winres/` — pure-Go (stdlib only) Windows VERSIONINFO resource generator: `Generate(Options)`
+  returns a COFF `.syso` object with one section `.rsrc` (Machine amd64 0x8664 / arm64 0xaa64 / 386 0x014c,
+  Characteristics 0x40000040 = CNT_INITIALIZED_DATA|MEM_READ → `SRODATA` in Go's linker; `TimeDateStamp` 0;
+  one `.rsrc` section symbol + one `ADDR32NB` relocation on the data entry's `OffsetToData` field, which
+  `cmd/link` `addpersrc` patches to the section RVA — without it Windows cannot find RT_VERSION), resource
+  tree type 16 (RT_VERSION) → id 1 → lang 0x0409 → data entry (CodePage 1200) → blob, `VS_VERSION_INFO`
+  (`VS_FIXEDFILEINFO` 0xFEEF04BD, 4-number file/product version, VOS_NT_WINDOWS32 0x00040004, VFT_APP 1,
+  flagsMask 0x3F; `StringFileInfo` table `040904b0`: FileDescription `ARES`, ProductName `ARES`,
+  OriginalFilename `ares.exe`, InternalName `ares`, FileVersion `X.Y.Z.W`, ProductVersion = version string
+  as is, LegalCopyright `MIT License`, CompanyName `ARES`, Comments `commit <sha>` when a commit is given;
+  `VarFileInfo` Translation 0409/04b0); `ParseVersion` (`v0.0.0.N` / `v0.0.0.N-<n>-g<sha>` — suffix cut at
+  the first `-`/`+` → `{0,0,0,N}`; non-numeric `dev`/hash/empty/overflow → `{0,0,0,0}`),
+  `Generate`/`WriteFile`/`DefaultOutputPath(rootDir, arch)` = `cmd/ares/rsrc_windows_<arch>.syso`
+  (`empty Arch` → `runtime.GOARCH`, unknown arch → `winres: unsupported GOARCH ...`), `SupportedArch`.
+  `scripts/winres` CLI: flags `-arch`, `-version`, `-commit`, `-out`, `-description`, `-product`, `-company`,
+  `-copyright`, `-original-filename`, `-internal-name`; `-version` defaults to `git describe --tags --always`
+  (else `dev`), `-commit` to `git rev-parse --short HEAD`. `*.syso` is in `.gitignore`; the file is picked up
+  by Go's `goodOSArchFile` matching (`rsrc_windows_<arch>.syso` → GOOS=windows/that GOARCH only). Tests:
+  `TestParseVersion`, `TestGenerateVersionBlobStructure`, `TestGenerateDeterministic`,
+  `TestGeneratedSysoParsesWithDebugPE`, `TestGenerateUnsupportedArch`, `TestVersionStringsForDevAndDescribe`,
+  `TestDefaultOutputPath`, `TestWriteFile`, `TestSupportedArch` (`internal/winres/winres_test.go`).
 - `integrations/` — Go package: `registry.go` (`RegisterTool`, `RegisterPrompt`, `Tools`, `Prompts`, `ListTool`)
   and `README.md`. New integration = new `.go` file in this directory with `func init()`.
-- `scripts/build.ps1`, `scripts/release.ps1`, `.github/workflows/release.yml` (tag-triggered release:
+- `scripts/build.ps1`, `scripts/release.ps1`, `scripts/winres` (VERSIONINFO `.syso` generator CLI),
+  `.github/workflows/release.yml` (tag-triggered release:
   tests, cross-platform build matrix, GitHub Release), `roles.example.json`, `changelog.md`, `readme.md`,
   `.env.example`, `.gitignore`.
 - Rebuild (self-evolution) prerequisites: ARES sources in `~/.ares/src` (`ARES_SRC_DIR`) and a suitable Go SDK
@@ -3358,12 +3387,16 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   → `0.0.0.1`), rejects an existing tag, then creates the annotated tag `v<x.y.z.w>` and pushes it to `-Remote`
   (default `origin`); `-DryRun` only prints what would be tagged/pushed.
 - `scripts/build.ps1` / plain `go build` take the buildinfo `Version` from `git describe --tags --always`
-  (so the latest `v0.0.0.N` tag on HEAD supplies it).
+  (so the latest `v0.0.0.N` tag on HEAD supplies it). `scripts/build.ps1` additionally generates the
+  Windows VERSIONINFO `.syso` (`go run ./scripts/winres -arch <goarch> -version <version> -commit <commit> -out
+  cmd/ares/rsrc_windows_<goarch>.syso`) before `go build` and prints the resulting `FileVersion`.
 - Pushing a `v*` tag triggers `.github/workflows/release.yml` (tag push only):
   job `test` on ubuntu (`go build ./...`, `go vet ./...`, `go test -count=1 ./...`); job `build` (after
   `test`) with a matrix of windows/amd64, linux/amd64, darwin/amd64, darwin/arm64, `CGO_ENABLED=0`,
   `-trimpath` and ldflags Version/Commit/Repository (`GITHUB_REF_NAME`, short `GITHUB_SHA`,
-  `GITHUB_REPOSITORY`), producing `dist/ares-<tag>-<goos>-<goarch>[.exe]`, uploaded as artifacts
+  `GITHUB_REPOSITORY`); the windows matrix row runs `go run ./scripts/winres -arch <goarch> -version <tag>
+  -commit <short sha> -out cmd/ares/rsrc_windows_<goarch>.syso` before `go build` (step `Windows version
+  resource`, host GOOS/GOARCH, no cross env), producing `dist/ares-<tag>-<goos>-<goarch>[.exe]`, uploaded as artifacts
   `ares-<goos>-<goarch>`; job `release` (after `build`) downloads all artifacts into `dist/`, generates a
   single `dist/checksums.txt` (sha256) over all `dist/ares-*` binaries, then attaches the binaries and
   `checksums.txt` to the GitHub Release via `gh release create --title "ARES <tag>" --generate-notes
@@ -3388,7 +3421,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `self_branch` create/switch, `self_commit`, `self_reset`; `self_push` changes no local refs.
 - `scripts/build.ps1` builds `bin/ares.exe` with `-s -w` and `-X` for buildinfo; Version comes from
   `git describe --tags --always` (release tags `v0.0.0.N` exist); non-GitHub remote → Repository empty,
-  build succeeds.
+  build succeeds. The same version goes into the exe's Windows VERSIONINFO resource (`internal/winres` /
+  `scripts/winres`, generated `.syso`), so file properties show `FileVersion` `X.Y.Z.W` and `ProductVersion`
+  = the build version (non-numeric version → `0.0.0.0` plus the string as is).
 
 ## Integrations
 A new integration is `integrations/<name>.go` (package `integrations`) with

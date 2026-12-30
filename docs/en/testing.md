@@ -1002,6 +1002,25 @@ picker as `/sessions`, app stays usable), `TestLineResumeFlagPrintsSessionList` 
 list and hint before the startup session, same output as `/sessions`), `TestLineResumeFlagNoSessions`
 (same as `/sessions` with no sessions).
 
+Windows VERSIONINFO resource (`internal/winres/winres_test.go`, no heavy builds): `TestParseVersion`
+(`v0.0.0.84`/`v0.0.0.84-5-gabcdef1` → `{0,0,0,84}`, `v1.2.3` → `{1,2,3,0}`, `dev`/hash/empty/overflow →
+`{0,0,0,0}`), `TestGenerateVersionBlobStructure` (COFF header/section `.rsrc` Characteristics 0x40000040,
+PointerToRawData 60, `SizeOfRawData%4==0`, section symbol + ADDR32NB relocation on the data entry
+`OffsetToData` field, resource tree 16 → 1 → 0x0409 → data entry codepage 1200, `VS_VERSION_INFO`
+`wLength`/`wValueLength` 52/`wType` 0, `VS_FIXEDFILEINFO` 0xFEEF04BD / 0x00010000 / 0/84 versions /
+flagsMask 0x3F / VOS_NT_WINDOWS32 0x00040004 / VFT_APP 1, `StringFileInfo` table `040904b0` with all
+strings incl. `Comments` `commit 6b9c148`, `VarFileInfo` Translation 0409/04b0; every block `wLength`
+multiple of 4, children contiguous, no gaps), `TestGenerateDeterministic` (same Options → equal bytes;
+Version/Arch changes alter the output), `TestGeneratedSysoParsesWithDebugPE` (`debug/pe.NewFile` for
+amd64/arm64/386, section `.rsrc`, one COFF symbol, one reloc, UTF-16 `VS_VERSION_INFO` in the section
+data), `TestGenerateUnsupportedArch` (`riscv64` → error mentioning arch and `unsupported`),
+`TestVersionStringsForDevAndDescribe` (describe → FileVersion string `0.0.0.84` + full ProductVersion;
+`dev` → `0.0.0.0`/`dev`; empty version → `dev`), `TestDefaultOutputPath`, `TestWriteFile` (nested dirs,
+overwrite with a new version changes bytes), `TestSupportedArch`; `internal/trial/winres_test.go`
+(`TestWriteWindowsVersionResourcesNoPackageDirIsNoop`, `TestWriteWindowsVersionResourcesWritesSyso` —
+Windows + supported GOARCH, Machine prefix + ASCII `.rsrc` + rewrite on a new version,
+`TestBuildWritesWindowsVersionResource` — `Build` writes the `.syso` only on Windows with a supported arch).
+
 Trial accept/rework/cleanup, smooth restart and open-session env: `internal/trial/accept_test.go` (temp git
 repos + bare remote + injected hooks): `TestBuildWithOptionsRecordsSessionID` (`BuildWithOptions` saves
 `SessionID`, empty id in a later build does not overwrite it, `Start` passes `SessionID`),

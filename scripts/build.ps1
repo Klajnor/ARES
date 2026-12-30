@@ -42,6 +42,13 @@ $version = ''
 try { $version = ((git describe --tags --always 2>$null) | Select-Object -First 1) } catch {}
 if (-not $version) { $version = 'dev' }
 
+$goArch = ''
+try { $goArch = ((& $go env GOARCH 2>$null) | Select-Object -First 1).Trim() } catch {}
+if (-not $goArch) { $goArch = 'amd64' }
+$syso = Join-Path $root "cmd\ares\rsrc_windows_$goArch.syso"
+& $go run ./scripts/winres -arch $goArch -version $version -commit $commit -out $syso
+if ($LASTEXITCODE -ne 0) { throw "winres failed ($LASTEXITCODE)" }
+
 $ldflags = @('-s', '-w')
 if ($repo) { $ldflags += "-X ares/internal/buildinfo.Repository=$repo" }
 if ($upstream) { $ldflags += "-X ares/internal/buildinfo.Upstream=$upstream" }
@@ -53,6 +60,11 @@ New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 $out = Join-Path $binDir 'ares.exe'
 & $go build -ldflags ($ldflags -join ' ') -o $out ./cmd/ares
 if ($LASTEXITCODE -ne 0) { throw "go build failed ($LASTEXITCODE)" }
+
+try {
+    $vi = (Get-Item $out).VersionInfo
+    Write-Host "FileVersion: $($vi.FileVersion) | ProductVersion: $($vi.ProductVersion) | $($vi.FileDescription)"
+} catch {}
 
 $repoShown = if ($repo) { $repo } else { '(not defined)' }
 $upShown = if ($upstream) { $upstream } else { '(not set)' }

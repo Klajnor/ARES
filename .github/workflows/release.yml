@@ -49,6 +49,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Windows version resource
+        if: matrix.goos == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          go run ./scripts/winres \
+            -arch "${{ matrix.goarch }}" \
+            -version "${GITHUB_REF_NAME}" \
+            -commit "${GITHUB_SHA::7}" \
+            -out "cmd/ares/rsrc_windows_${{ matrix.goarch }}.syso"
       - name: Build binary
         shell: bash
         env:

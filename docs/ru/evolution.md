@@ -48,7 +48,10 @@ merge-коммита, затем push; уже влитая ветка не со�
 `evolution/x` без изменений); `switch` использует точные имена веток.
 Сборка с происхождением: `scripts/build.ps1` (`-ldflags -X ares/internal/buildinfo.*`); без ldflags
 Repository/Upstream/Version/Commit выводятся из git и `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO`, а Version —
-из `git describe --tags --always` (теги релизов уже есть: `v0.0.0.1`, `v0.0.0.2`).
+из `git describe --tags --always` (теги релизов уже есть: `v0.0.0.1`, `v0.0.0.2`). Windows-сборки
+вписывают версию и в свойства exe (`FileVersion` `X.Y.Z.W`, `ProductVersion` = версия сборки `v0.0.0.N`/
+git describe): `scripts/build.ps1` перед `go build` пересоздаёт `cmd/ares/rsrc_windows_<arch>.syso` через
+`go run ./scripts/winres` (release-workflow и `ares trial build` делают то же; `.syso` в `.gitignore`).
 Версии и релизы: версии — аннотированные git-теги `v0.0.0.N` на `main` (начали с `v0.0.0.1`, текущий —
 `v0.0.0.2`). `scripts/release.ps1 [-Version <x.y.z.w>] [-Remote <r>] [-DryRun]` проверяет чистую ветку
 `main`, вычисляет следующий 4-составной номер из существующих тегов `v*` (или берёт `-Version`; без тегов —
