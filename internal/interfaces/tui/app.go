@@ -182,6 +182,9 @@ type fsApp struct {
 	cancelled    bool
 	spin         int
 	quit         bool
+	// subagents — работающие субагенты текущего хода активной сессии
+	// (статусная строка над футером, см. subagentsStatusText).
+	subagents []activeSubagent
 
 	// queueMode — режим отправки во время хода: queue (в очередь) | steer (дополнение агенту).
 	queueMode string
@@ -490,17 +493,26 @@ func (a *fsApp) draw() {
 	r := a.newFrameRenderer(w)
 
 	// Высота редактора ограничена терминалом: шапка (1) + рамка редактора (2)
-	// + строка контекста (ctxH) + футер (1) + строки ввода + запас под
-	// транскрипт и попап подсказок.
+	// + строка контекста (ctxH) + строка субагентов (subH) + футер (1) + строки
+	// ввода + запас под транскрипт и попап подсказок. Строка субагентов
+	// включается, только если кадр с ней помещается (h >= 7+ctxH).
 	ctxH := 0
 	if a.statusContextVisible(h) {
 		ctxH = 1
 	}
-	a.ed.SetMaxRows(clampInt(h-6-ctxH, 1, editorMaxRows))
+	subText := ""
+	subH := 0
+	if h >= 7+ctxH {
+		subText = a.subagentsStatusText()
+		if subText != "" {
+			subH = 1
+		}
+	}
+	a.ed.SetMaxRows(clampInt(h-6-ctxH-subH, 1, editorMaxRows))
 
 	edLines := a.ed.Render(w)
-	popup := a.popupLines(w, h, len(edLines), ctxH)
-	bodyH := h - 1 - len(popup) - len(edLines) - ctxH - 1
+	popup := a.popupLines(w, h, len(edLines), ctxH+subH)
+	bodyH := h - 1 - len(popup) - len(edLines) - ctxH - subH - 1
 	if bodyH < 1 {
 		bodyH = 1
 	}
@@ -517,6 +529,9 @@ func (a *fsApp) draw() {
 	frame = append(frame, edLines...)
 	if ctxH > 0 {
 		frame = append(frame, a.contextLine(w))
+	}
+	if subH > 0 {
+		frame = append(frame, a.th.Style(Truncate(subText, w), RoleFooterHint))
 	}
 	if a.searchMode {
 		frame = append(frame, a.searchBarLine(r, w))
@@ -677,7 +692,10 @@ func (a *fsApp) viewportLines(r *renderer, height int) []string {
 	lines := a.transcriptLines(r)
 	rows := height
 	spinner := ""
-	if a.running {
+	// Строка-спиннер отнимает строку у транскрипта, но только если она есть:
+	// при одной строке транскрипта (минимальный кадр) спиннер не рисуется,
+	// иначе кадр вырос бы на строку и футер был бы обрезан.
+	if a.running && height >= 2 {
 		rows = height - 1
 		spinner = r.spinnerLine(a.spin)
 	}
@@ -712,7 +730,8 @@ func (a *fsApp) popupLines(w, h, edHeight, ctxHeight int) []string {
 		a.sg.SetRows(suggestRows)
 		return nil
 	}
-	// Шапка (1) + футер (1) + строка контекста (ctxHeight) + хотя бы одна строка транскрипта (1).
+	// Шапка (1) + футер (1) + строка контекста/субагентов (ctxHeight) + хотя бы одна
+	// строка транскрипта (1).
 	avail := h - 1 - edHeight - ctxHeight - 1 - 1
 	if avail < 1 {
 		// Кадр не помещается — попап скрываем: приоритет у рамок и транскрипта.
@@ -727,40 +746,81 @@ func (a *fsApp) popupLines(w, h, edHeight, ctxHeight int) []string {
 	return a.sg.Lines(w, a.th, a.lang)
 }
 
-// footerLine — подсказка по клавишам (или описание выбранной команды) и статус.
+// footerLine — выбранный агент, бейджи, статус и краткая подсказка по клавишам
+// (или описание выбранной команды из попапа).
 func (a *fsApp) footerLine(r *renderer, w int) string {
 	hint := a.tr("tui.fs.hint")
-	if a.running {
-		hint = a.tr("tui.fs.hintRunning")
-	}
 	if pop := a.sg.FooterHint(a.lang); pop != "" {
 		hint = pop
 	}
-	// Режим, бейджи выполняющихся/ожидающих сессий и статус идут первыми: длинная
-	// подсказка по клавишам может быть обрезана. Бейджи считают и локальные
-	// сессии, и активность других процессов (кэш обновляется не чаще раза в секунду).
+	// Бейджи выполняющихся/ожидающих сессий, выбранный агент и статус идут первыми:
+	// длинная подсказка может быть обрезана. Бейджи считают и локальные сессии, и
+	// активность других процессов (кэш обновляется не чаще раза в секунду).
 	a.refreshExternalActivity(false)
-	var badges []string
+	parts := make([]string, 0, 5)
 	if n := a.runningSessionCount() + a.externalActivityCount(storage.ActivityRunning); n > 0 {
 		badge := a.tr("tui.sessions.runningBadge", n)
 		if !a.running {
 			// Активная сессия простаивает: анимируем бейдж фоновых ходов.
 			badge = spinnerFrames[a.spin%len(spinnerFrames)] + " " + badge
 		}
-		badges = append(badges, badge)
+		parts = append(parts, badge)
 	}
 	if n := a.waitingSessionCount() + a.externalActivityCount(storage.ActivityWaiting); n > 0 {
-		badges = append(badges, a.tr("tui.sessions.waitingBadge", n))
+		parts = append(parts, a.tr("tui.sessions.waitingBadge", n))
 	}
-	line := a.queueModeLabel()
-	if len(badges) > 0 {
-		line = strings.Join(badges, " · ") + " · " + line
+	if role := a.footerAgentName(); role != "" {
+		parts = append(parts, a.tr("tui.fs.agent", role))
 	}
 	if a.status != "" {
-		line = line + " · " + a.status
+		parts = append(parts, a.status)
 	}
-	line = line + " · " + hint
-	return a.th.Style(Truncate(line, w), RoleFooterHint)
+	parts = append(parts, hint)
+	return a.th.Style(Truncate(strings.Join(parts, " · "), w), RoleFooterHint)
+}
+
+// footerAgentName — выбранный агент активной сессии: Session.Role, иначе
+// primary-агент по умолчанию; меняется с /agent и при смене сессии.
+func (a *fsApp) footerAgentName() string {
+	if a.rt == nil {
+		if a.current != nil {
+			return strings.TrimSpace(a.current.Role)
+		}
+		return ""
+	}
+	return strings.TrimSpace(currentSessionRole(a.rt, a.current))
+}
+
+// subagentsStatusText — строка статуса работающих субагентов текущего хода
+// активной сессии ("subagents: worker: Fix X · explore: Аудит"; "" — никого).
+// Не больше 4 позиций, дальше — «+N more»; описание режется до 40 рун.
+func (a *fsApp) subagentsStatusText() string {
+	if len(a.subagents) == 0 {
+		return ""
+	}
+	const maxItems, maxDesc = 4, 40
+	shown := a.subagents
+	more := 0
+	if len(shown) > maxItems {
+		more = len(shown) - maxItems
+		shown = shown[:maxItems]
+	}
+	items := make([]string, 0, len(shown))
+	for _, sa := range shown {
+		label := strings.TrimSpace(sa.Role)
+		if label == "" {
+			label = "?"
+		}
+		if d := strings.TrimSpace(cleanSingleLine(sa.Description)); d != "" {
+			label += ": " + fsutil.CutRunes(d, maxDesc)
+		}
+		items = append(items, label)
+	}
+	text := strings.Join(items, " · ")
+	if more > 0 {
+		text += " · " + a.tr("tui.fs.subagentsMore", more)
+	}
+	return a.tr("tui.fs.subagents", text)
 }
 
 // queueModeLabel — локализованная метка текущего режима отправки.
@@ -772,14 +832,15 @@ func (a *fsApp) queueModeLabel() string {
 }
 
 // toggleQueueMode переключает queue/steer и сохраняет ARES_QUEUE_MODE в ares.db.
-// Метка режима уже всегда есть в футере, поэтому статус очищается (без дубля).
+// Переключатель показывает новый режим в статусе футера, т.к. постоянной метки
+// в футере больше нет.
 func (a *fsApp) toggleQueueMode() {
 	if a.queueMode == config.QueueModeSteer {
 		a.queueMode = config.QueueModeQueue
 	} else {
 		a.queueMode = config.QueueModeSteer
 	}
-	a.status = ""
+	a.status = a.queueModeLabel()
 	if a.rt == nil || strings.TrimSpace(a.rt.SettingsDir) == "" {
 		return
 	}
@@ -3487,6 +3548,7 @@ func (a *fsApp) startTurnWith(text string, showUser bool, images []llm.Image, im
 	}
 	sid := a.current.ID
 	a.scroll = 0
+	a.subagents = nil
 	a.refreshContextStats()
 	if err := a.launchAgentTurn(sid, prep, runRole, images, a.activeRunState()); err != nil {
 		a.addError(err)
@@ -3537,6 +3599,7 @@ func (a *fsApp) cancelTurn() {
 	}
 	a.cancelled = true
 	a.cancel()
+	a.subagents = nil
 	a.clearActiveQuestion()
 	a.rejectSessionPermissions(a.sessionID())
 	a.status = a.tr("tui.status.turnCancelled")

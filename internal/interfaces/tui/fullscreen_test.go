@@ -907,13 +907,13 @@ func waitTurnDoneAfter(t *testing.T, tr *memTerminal, mark, calls int) {
 
 // waitIdleAfterCancel ждёт возврата TUI в простой после отмены хода. Статус
 // «turn cancelled» ставится синхронно в cancelTurn ещё до обработки done, поэтому
-// барьер — последний футер (mode: …) без running/working: после него ввод снова
-// принимается, а не отклоняется как busy.
+// барьер — последний футер (agent: …) без статуса отмены/busy: после него ввод
+// снова принимается, а не отклоняется как busy.
 func waitIdleAfterCancel(t *testing.T, tr *memTerminal) {
 	t.Helper()
 	waitUntil(t, "ход отменён и TUI снова в простое", 5*time.Second, func() bool {
 		out := tr.out.String()
-		i := strings.LastIndex(out, "mode: ")
+		i := strings.LastIndex(out, "agent: orchestrator_smart")
 		if i < 0 {
 			return false
 		}
@@ -921,7 +921,7 @@ func waitIdleAfterCancel(t *testing.T, tr *memTerminal) {
 		if j := strings.Index(line, "\x1b[?2026l"); j >= 0 {
 			line = line[:j]
 		}
-		return !strings.Contains(line, "running") && !strings.Contains(line, "working")
+		return !strings.Contains(line, "turn cancelled") && !strings.Contains(line, "a turn is running")
 	})
 }
 
@@ -1090,11 +1090,13 @@ func TestFullscreenCtrlEnterTogglesQueueMode(t *testing.T) {
 	root, _, ws, env := setupTUIEnv(t, "en")
 	settingsDir := env["ARES_HOME"]
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, &fakeLLM{reply: "x"})
-	// Исходный режим виден в футере.
-	waitOutput(t, tr, "mode: queue", 3*time.Second)
+	// В футере — выбранный агент и краткая подсказка (постоянной метки режима нет);
+	// подсказка может быть обрезана статусом старта на ширине 100, поэтому ждём агента.
+	waitOutput(t, tr, "agent: orchestrator_smart", 3*time.Second)
 
 	// Ctrl+Enter переключает в steer и сохраняет ARES_QUEUE_MODE в ares.db.
 	feed(t, pw, "\x1b[13;5u")
+	// Новый режим показывается в статусе футера.
 	waitOutput(t, tr, "mode: steer", 3*time.Second)
 	if strings.Contains(tr.out.String(), "mode: steer · mode: steer") {
 		t.Error("метка режима не должна дублироваться в футере")
@@ -1126,7 +1128,7 @@ func TestFullscreenQueueMode(t *testing.T) {
 	root, dataDir, ws, env := setupTUIEnv(t, "en") // без ARES_QUEUE_MODE = queue
 	llmFake := &scriptLLM{started: make(chan struct{}, 1), release: make(chan struct{})}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, llmFake)
-	waitOutput(t, tr, "mode: queue", 3*time.Second)
+	waitOutput(t, tr, "agent: orchestrator_smart", 3*time.Second)
 
 	mark := outputMark(tr)
 	feed(t, pw, "first\r")
@@ -1180,8 +1182,8 @@ func TestFullscreenSteerMode(t *testing.T) {
 	env["ARES_QUEUE_MODE"] = "steer"
 	llmFake := &scriptLLM{started: make(chan struct{}, 1), release: make(chan struct{})}
 	tr, pw, codeCh, errOut := startFullscreen(t, root, ws, env, 100, 30, llmFake)
-	// Начальный режим берётся из ARES_QUEUE_MODE=steer.
-	waitOutput(t, tr, "mode: steer", 3*time.Second)
+	// Начальный режим берётся из ARES_QUEUE_MODE=steer (в футере — агент и краткая подсказка).
+	waitOutput(t, tr, "agent: orchestrator_smart", 3*time.Second)
 
 	mark := outputMark(tr)
 	feed(t, pw, "first\r")
@@ -1386,7 +1388,11 @@ func TestFullscreenQueueModeFromSettingsDB(t *testing.T) {
 			Terminal:   tr, Theme: "mono", TUI: "full",
 		})
 	}()
+	waitOutput(t, tr, "agent: orchestrator_smart", 3*time.Second)
+	// Режим из БД виден в меню настроек: пункт Queue mode показывает текущий режим.
+	feed(t, pw, "/settings\r")
 	waitOutput(t, tr, "mode: steer", 3*time.Second)
+	feedEsc(t, pw)
 	feed(t, pw, "/quit\r")
 	waitExit(t, codeCh, errOut)
 }

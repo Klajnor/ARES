@@ -1520,10 +1520,21 @@ fuzzy filter over `Sub` lines, mouse hit-testing on `Sub` rows, horizontal `←/
 clamp to widest content, `…` edges, reset on move/filter, `←→ scroll` hint on overflow; info dialog
 horizontal scroll, no splitting of long tokens, short content clamped to 0; unit tests for
 `cutCells`/`wrapKeepWords`), `TestSwitcherHelpAndRussian` (EN/RU
-`tui.help.keys`/`tui.fs.hint`/`tui.fs.hintRunning` mention Alt+S; help keys dialog line includes
+`tui.help.keys` mention Alt+S; the minimal `tui.fs.hint` is exactly
+`Enter send · Shift+Enter newline · Ctrl+Enter queue/steer mode` / RU and does not mention Alt+S; help keys dialog line includes
 `Ctrl+F — search/filter in dialogs`/«Ctrl+F — поиск/фильтр в диалогах»; RU switcher hint width ≤ 67 and
 EN/RU switcher bottom border rendered at width 72 keeps `Ctrl+F`/`Esc` visible; RU title «Сессии —
 текущий проект», hint with «Ctrl+F — область», `текущая` desc, Ctrl+F → «Сессии — все»).
+Minimal footer and subagent status line (`internal/interfaces/tui/footer_test.go`):
+`TestFooterMinimalHintAndAgent` (EN/RU minimal hint, `agent: <role>` label, no old shortcuts/mode
+label/`working…` in the footer, `/agent` and session switch update the label), `TestFooterSubagentStatusLine`
+(`subagent_start`/`subagent_end` tracking, `subagents: worker: Fix X · explore: Аудит` row above the
+footer, `bodyH` +1 when hidden, 4 entries + `+2 more`, 40-rune description cut, clear on cancel/turn end,
+kept per session across switches, dialog overlay, background session list); updated
+`TestSettingsMenuQueueAndTimeout` (Queue mode item description `mode: steer`), `TestFullscreenCtrlEnterTogglesQueueMode`
+/`TestFullscreenQueueMode`/`TestFullscreenSteerMode`/`TestFullscreenQueueModeFromSettingsDB` (footer shows
+`agent: orchestrator_smart`; the mode appears in the status after Ctrl+Enter or in the `/settings` Queue
+mode item).
 TUI image attachments (`internal/interfaces/tui/images_test.go`): `TestFullscreenImageAttachment` (`@img.png`
 in the fullscreen TUI attaches the image — a data URL in the LLM request, a display-only `[image: img.png]`
 marker in the transcript, the stored user message keeps the original text + the image; `@note.txt` stays

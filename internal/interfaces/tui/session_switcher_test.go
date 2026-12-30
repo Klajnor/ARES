@@ -729,8 +729,8 @@ func TestSessionsPickerOrderingAndSuggestions(t *testing.T) {
 	}
 }
 
-// TestSwitcherHelpAndRussian: /help и подсказка содержат Alt+S (EN/RU), RU
-// заголовок/подсказка/пометка текущей сессии.
+// TestSwitcherHelpAndRussian: /help содержит Alt+S (EN/RU), подсказка футера
+// сокращена до трёх клавиш; RU заголовок/подсказка/пометка текущей сессии.
 func TestSwitcherHelpAndRussian(t *testing.T) {
 	if h := i18n.T("en", "tui.help.keys"); !strings.Contains(h, "Alt+S — session switcher") {
 		t.Errorf("EN help.keys missing Alt+S: %q", h)
@@ -738,17 +738,12 @@ func TestSwitcherHelpAndRussian(t *testing.T) {
 	if h := i18n.T("ru", "tui.help.keys"); !strings.Contains(h, "Alt+S — переключатель сессий") {
 		t.Errorf("RU help.keys missing Alt+S: %q", h)
 	}
-	if h := i18n.T("en", "tui.fs.hint"); !strings.Contains(h, "Alt+S session switcher") {
-		t.Errorf("EN fs.hint missing Alt+S: %q", h)
+	// Футер сокращён до трёх подсказок: Alt+S остаётся только в help.keys.
+	if h := i18n.T("en", "tui.fs.hint"); h != "Enter send · Shift+Enter newline · Ctrl+Enter queue/steer mode" || strings.Contains(h, "Alt+S") {
+		t.Errorf("EN fs.hint = %q", h)
 	}
-	if h := i18n.T("ru", "tui.fs.hint"); !strings.Contains(h, "Alt+S — переключатель сессий") {
-		t.Errorf("RU fs.hint missing Alt+S: %q", h)
-	}
-	if h := i18n.T("en", "tui.fs.hintRunning"); !strings.Contains(h, "Alt+S session switcher") {
-		t.Errorf("EN fs.hintRunning missing Alt+S: %q", h)
-	}
-	if h := i18n.T("ru", "tui.fs.hintRunning"); !strings.Contains(h, "Alt+S — переключатель сессий") {
-		t.Errorf("RU fs.hintRunning missing Alt+S: %q", h)
+	if h := i18n.T("ru", "tui.fs.hint"); h != "Enter отправить · Shift+Enter новая строка · Ctrl+Enter очередь/steer" || strings.Contains(h, "Alt+S") {
+		t.Errorf("RU fs.hint = %q", h)
 	}
 	if h := i18n.T("en", "tui.help.keys"); !strings.Contains(h, "Ctrl+F — search/filter in dialogs") {
 		t.Errorf("EN help.keys missing Ctrl+F search: %q", h)

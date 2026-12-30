@@ -134,14 +134,23 @@ and tests keep the line-based mode.
   provider presets and the `context` field in `models.json`, no network), else 128000 (with
   `ARES_MODEL_CONTEXT_DETECT=0` the provider is not polled, but `ARES_CONTEXT_WINDOW` and the catalog still
   apply); hidden with
-  `ARES_STATUS_CONTEXT=0`/`false`/`off`/`no` or `/settings` → "Context line"), footer with key hints/command description and the last
-  action status; frames are written as a synchronized update (`ESC[?2026h/l`), only changed rows are redrawn,
+  `ARES_STATUS_CONTEXT=0`/`false`/`off`/`no` or `/settings` → "Context line"); a subagent status line
+  (`subagents: worker: <task> · explore: <task>`, RU `субагенты: …`) sits above the footer while the current
+  turn has running subagents (at most 4 entries, then `+N more` / RU `ещё +N`, each description cut to 40
+  runes; hidden when there are no running subagents); footer with the selected agent (`agent: <name>`, RU
+  `агент: <имя>`), session activity badges, the last action status and the short key hint
+  `Enter send · Shift+Enter newline · Ctrl+Enter queue/steer mode` (RU `Enter отправить · Shift+Enter новая
+  строка · Ctrl+Enter очередь/steer`; the selected command description replaces the hint while a
+  suggestion popup is open; the remaining shortcuts are listed in F1/`/help` and below); frames are written
+  as a synchronized update (`ESC[?2026h/l`), only changed rows are redrawn,
   a full redraw happens on resize and on Ctrl+L. The window size is polled at most every 400 ms (on Unix
   that is a fork+exec of `stty`), and on a short terminal the editor and the suggestion popup shrink so the
   frame fits the window height: the most compact frame is 6 rows (header, a transcript row, the editor frame
   with its two borders and an input row, and the footer; the context line is shown when enabled on windows of
-  7 rows or more), so a window of 6 rows or more always fits, while a
-  lower window clips the frame.
+  7 rows or more; the subagent status line is shown above the footer only while subagents run and only when the
+  frame fits with it — window height 7 rows or more, 8 with the context line — taking one more row and shrinking
+  the transcript and the editor limit `h−6−ctxH−subH`), so a window of 6 rows or more always fits, while a
+  lower window clips the frame; on a shorter window the footer stays visible without the subagent line.
 - **Slash-command suggestions**: typing `/` opens the popup (prefix filter + fuzzy subsequence, up to 8 rows);
   Up/Down select, Esc closes. Enter on a highlighted command that has no required argument — `/help`,
   `/sessions`, `/session`, `/detail`, `/tree`, `/project`, `/workspace`, `/knowledge`, `/model`, `/thinking`,
@@ -315,8 +324,12 @@ and tests keep the line-based mode.
   and their subagent blocks/events arrive through the TUI event channel in the main loop (background turns
   and the active turn both keep working; history order follows the original tool call order). Mixed batches
   with writing subagents (`worker`) or a globally sequential `ARES_TOOL_EXECUTION=sequential` stay sequential.
-- **Session switcher (`Alt+S`, fullscreen)**: `Alt+S` (decoded from `ESC s`, listed in `/help` keys and
-  both fullscreen footer hints — idle and running turn) opens the session switcher; it is ignored inside dialogs and works while the
+  While the active turn has running subagents, a separate status line above the footer lists them
+  (`subagents: worker: <task> · explore: <task>`; see "Screen" above) — it is driven by the
+  `subagent_start`/`subagent_end` events and is kept per session (a background session keeps its own list in
+  its runtime and shows it when switched back to).
+- **Session switcher (`Alt+S`, fullscreen)**: `Alt+S` (decoded from `ESC s`, listed in `/help` keys)
+  opens the session switcher; it is ignored inside dialogs and works while the
   active turn runs or waits for an `ask_user` answer — switching goes through the normal session switch
   and preserves background turns and pending questions. The list shows primary-capable sessions only,
   ordered: sessions waiting for an answer first (`? ` prefix, `waiting for answer` word in line 3; waiting
@@ -414,8 +427,8 @@ and tests keep the line-based mode.
   sanitized) and the result.
   `\!text` sends a normal message starting with `!`; a bare `!` shows the usage hint.
 - **Keys**: Enter send · Shift+Enter newline (Ctrl+J in terminals without enhanced input) ·
-  Ctrl+Enter toggles the message-submission mode while a turn runs ("queue" / "steer"; the current mode
-  and status are shown in the footer) · Shift+Tab — open the agent dialog (fullscreen; plain Tab stays
+  Ctrl+Enter toggles the message-submission mode while a turn runs ("queue" / "steer"; the new mode is
+  shown in the footer status) · Shift+Tab — open the agent dialog (fullscreen; plain Tab stays
   completion; while a turn runs shows the busy status and does nothing) · Alt+S — open the session
   switcher (fullscreen only; see "Session switcher" above; ignored inside dialogs) · Alt+D — open the
   session details dialog (same as `/detail`; fullscreen only, works while a turn runs or an `ask_user`
@@ -459,8 +472,8 @@ and tests keep the line-based mode.
   busy (submitting shows the "a turn is running" status), only `/sessions` and `/detail` are allowed. When the active
   turn waits for an `ask_user` answer, any non-empty non-builtin input (ordinary text, plus `!` shell
   commands, prompt templates and other `/...` typed literally) becomes the answer — same-turn tool result,
-  not a new turn/queue/steer (see "Agent questions (`ask_user`)" above). The footer shows the current
-  mode and the number of queued messages.
+  not a new turn/queue/steer (see "Agent questions (`ask_user`)" above). The mode is toggled by Ctrl+Enter
+  and shown in the footer status; the number of queued messages is shown there too (`queued: N`).
 - **Mode setting**: `ARES_QUEUE_MODE` = `queue` (default) | `steer`; stored in the SQLite settings DB
   (`~/.ares/ares.db`), the environment variable overrides the stored value; Ctrl+Enter toggles the mode
   and persists it to the DB; an unknown value → `queue`.
@@ -525,7 +538,7 @@ and tests keep the line-based mode.
   the snapshot is read from `Storage.UsageStats` on open, so it works for a session that is running right
   now; `Alt+D` opens the same dialog), and Ctrl+C on an empty
   editor ("Exit ARES?"; inside a dialog Ctrl+C behaves as Esc).
-- **Agent turn**: spinner and a "working" hint in the footer; Esc/Ctrl+C cancel the active turn while the
+- **Agent turn**: a spinner line (`… working, please wait`) in the transcript above the editor; Esc/Ctrl+C cancel the active turn while the
   app stays alive (background turns are not affected); the assistant reply streams live from
   `assistant_delta` and is rendered with minimal markdown on
   completion (headings, lists, code blocks, inline code, `**bold**`); the usage summary is printed after the
