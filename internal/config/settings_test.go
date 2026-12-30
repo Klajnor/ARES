@@ -463,6 +463,8 @@ func TestLoadSettingsLegacyImportPrecedence(t *testing.T) {
 		"ARES_PROVIDER=from-root\n" +
 		"ARES_CONTEXT_WINDOW=from-root\n" +
 		"ARES_COMPACT_RESERVE=from-root\n" +
+		"ARES_MAX_STEPS=33\n" +
+		"ARES_THEME=light\n" +
 		"UX_INTERNAL=from-root\n"
 	if err := os.WriteFile(filepath.Join(settingsDir, ".env"), []byte(settingsEnv), 0o600); err != nil {
 		t.Fatal(err)
@@ -474,6 +476,8 @@ func TestLoadSettingsLegacyImportPrecedence(t *testing.T) {
 	unsetEnv(t, "ARES_LANG")
 	unsetEnv(t, "ARES_PROVIDER")
 	unsetEnv(t, "ARES_CONTEXT_WINDOW")
+	unsetEnv(t, "ARES_MAX_STEPS")
+	unsetEnv(t, "ARES_THEME")
 	unsetEnv(t, "UX_INTERNAL")
 	t.Setenv("ARES_COMPACT_RESERVE", "from-env")
 
@@ -486,6 +490,8 @@ func TestLoadSettingsLegacyImportPrecedence(t *testing.T) {
 		"ARES_PROVIDER":        "from-root",     // только в rootDir — подхватывается
 		"ARES_CONTEXT_WINDOW":  "from-root",     // только в rootDir — подхватывается
 		"ARES_COMPACT_RESERVE": "from-env",      // окружение процесса не перетирается
+		"ARES_MAX_STEPS":       "33",            // глобальный ключ LoadConfig — экспортирован
+		"ARES_THEME":           "light",         // глобальный ключ TUI — экспортирован
 	}
 	for key, want := range checks {
 		if got := os.Getenv(key); got != want {
@@ -510,7 +516,8 @@ func TestLoadSettingsLegacyImportPrecedence(t *testing.T) {
 	}
 	if all["ARES_MODEL"] != "from-settings" || all["ARES_LANG"] != "from-settings" ||
 		all["ARES_PROVIDER"] != "from-root" || all["ARES_CONTEXT_WINDOW"] != "from-root" ||
-		all["ARES_COMPACT_RESERVE"] != "from-root" || all["UX_INTERNAL"] != "from-root" {
+		all["ARES_COMPACT_RESERVE"] != "from-root" || all["ARES_MAX_STEPS"] != "33" ||
+		all["ARES_THEME"] != "light" || all["UX_INTERNAL"] != "from-root" {
 		t.Errorf("импорт в базу = %v", all)
 	}
 	if data, err := os.ReadFile(filepath.Join(settingsDir, ".env")); err != nil || string(data) != settingsEnv {
@@ -946,5 +953,135 @@ func TestLoadSettingsExportsOnlyKnownSettingsKeys(t *testing.T) {
 	}
 	if got, ok, err := db.Get("permissions_policy"); err != nil || !ok || got != `{"rules":[]}` {
 		t.Errorf("permissions_policy в БД = %q, %v, %v", got, ok, err)
+	}
+}
+
+// TestLoadSettingsExportsKnownConfigKeyForms: whitelist экспорта покрывает все формы
+// известных конфиг-ключей: глобальные ARES_* (LoadConfig/роли/TUI/updater/evolve),
+// роль-специфичные ARES_<PREFIX>_<SUFFIX> (встроенные и кастомные роли) и env-имена
+// API-ключей провайдеров; служебные/UI-ключи и неизвестные строки остаются только в БД.
+func TestLoadSettingsExportsKnownConfigKeyForms(t *testing.T) {
+	settingsDir := filepath.Join(t.TempDir(), "settings")
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMany(map[string]string{
+		"ARES_DATA_DIR":              `D:\ares-data`,
+		"ARES_MAX_STEPS":             "42",
+		"ARES_MAX_TOKENS":            "4096",
+		"ARES_AGENTS_FILE":           "agents.json",
+		"ARES_WORKER_MODEL":          "worker-model",
+		"ARES_WORKER_API_KEY":        "sk-worker",
+		"ARES_CODE_REVIEWER_API_KEY": "sk-custom",
+		"ARES_THEME":                 "dark",
+		"DEEPSEEK_API_KEY":           "sk-ds",
+		"ui_hidden_models":           `["deepseek/x"]`,
+		"permissions_policy":         `{"rules":[]}`,
+		"ARES_UNKNOWN_KEY":           "2",
+		"SOME_UNKNOWN_KEY":           "1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	for _, key := range []string{
+		"ARES_DATA_DIR", "ARES_MAX_STEPS", "ARES_MAX_TOKENS", "ARES_AGENTS_FILE",
+		"ARES_WORKER_MODEL", "ARES_WORKER_API_KEY", "ARES_CODE_REVIEWER_API_KEY",
+		"ARES_THEME", "DEEPSEEK_API_KEY",
+		"ui_hidden_models", "permissions_policy", "ARES_UNKNOWN_KEY", "SOME_UNKNOWN_KEY",
+	} {
+		unsetEnv(t, key)
+	}
+
+	if err := LoadSettings(settingsDir, ""); err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	wantEnv := map[string]string{
+		"ARES_DATA_DIR":              `D:\ares-data`,
+		"ARES_MAX_STEPS":             "42",
+		"ARES_MAX_TOKENS":            "4096",
+		"ARES_AGENTS_FILE":           "agents.json",
+		"ARES_WORKER_MODEL":          "worker-model",
+		"ARES_WORKER_API_KEY":        "sk-worker",
+		"ARES_CODE_REVIEWER_API_KEY": "sk-custom",
+		"ARES_THEME":                 "dark",
+		"DEEPSEEK_API_KEY":           "sk-ds",
+	}
+	for key, want := range wantEnv {
+		if got := os.Getenv(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	for _, key := range []string{"ui_hidden_models", "permissions_policy", "ARES_UNKNOWN_KEY", "SOME_UNKNOWN_KEY"} {
+		if value, ok := os.LookupEnv(key); ok {
+			t.Errorf("%s must not be exported to env, got %q", key, value)
+		}
+	}
+	// Служебные/UI-строки остаются в БД.
+	db, err = settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if got, ok, err := db.Get("ui_hidden_models"); err != nil || !ok || got != `["deepseek/x"]` {
+		t.Errorf("ui_hidden_models в БД = %q, %v, %v", got, ok, err)
+	}
+	if got, ok, err := db.Get("permissions_policy"); err != nil || !ok || got != `{"rules":[]}` {
+		t.Errorf("permissions_policy в БД = %q, %v, %v", got, ok, err)
+	}
+}
+
+// TestLoadSettingsExportsModelsJSONKeyEnvs: env-имена API-ключей провайдеров берутся из
+// providers.Presets() и providers.Load(settingsDir) (models.json keyEnv/keyEnvs); без
+// models.json неизвестный ключ ACME_API_KEY из БД не экспортируется.
+func TestLoadSettingsExportsModelsJSONKeyEnvs(t *testing.T) {
+	unsetEnv(t, "ACME_API_KEY")
+	unsetEnv(t, "MY_GO_KEY")
+
+	// Без models.json ACME_API_KEY неизвестен и не экспортируется.
+	plainDir := filepath.Join(t.TempDir(), "plain")
+	db, err := settings.Open(SettingsDBPath(plainDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMany(map[string]string{"ACME_API_KEY": "sk-acme"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if err := LoadSettings(plainDir, ""); err != nil {
+		t.Fatalf("LoadSettings(plain): %v", err)
+	}
+	if value, ok := os.LookupEnv("ACME_API_KEY"); ok {
+		t.Errorf("ACME_API_KEY без models.json не должен экспортироваться, got %q", value)
+	}
+
+	// С models.json (новый провайдер + переопределение keyEnv встроенного) — оба экспортированы.
+	settingsDir := filepath.Join(t.TempDir(), "models")
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	modelsJSON := `{"providers": {"acme": {"baseUrl": "https://acme.example/v1", "keyEnv": "ACME_API_KEY"}, "opencode-go": {"keyEnv": "MY_GO_KEY"}}}`
+	if err := os.WriteFile(filepath.Join(settingsDir, "models.json"), []byte(modelsJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err = settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMany(map[string]string{"ACME_API_KEY": "sk-acme", "MY_GO_KEY": "sk-go"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if err := LoadSettings(settingsDir, ""); err != nil {
+		t.Fatalf("LoadSettings(models): %v", err)
+	}
+	if got := os.Getenv("ACME_API_KEY"); got != "sk-acme" {
+		t.Errorf("ACME_API_KEY = %q, want sk-acme", got)
+	}
+	if got := os.Getenv("MY_GO_KEY"); got != "sk-go" {
+		t.Errorf("MY_GO_KEY = %q, want sk-go", got)
 	}
 }
