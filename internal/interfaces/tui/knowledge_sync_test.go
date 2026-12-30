@@ -12,6 +12,18 @@ import (
 	"ares/internal/term"
 )
 
+// isolateKnowledgeSyncGitConfig изолирует тест от пользовательского git config
+// (core.hooksPath/идентичность не должны влиять на git-вызовы синхронизации).
+func isolateKnowledgeSyncGitConfig(t *testing.T) {
+	t.Helper()
+	empty := filepath.Join(t.TempDir(), "gitconfig-empty")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", empty)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
 // TestKnowledgeSyncSubmenuAndStatus: /settings → Knowledge sync: подменю с пунктами
 // status/pull/push/sync/back; Status открывает info-диалог с офлайн-состоянием.
 func TestKnowledgeSyncSubmenuAndStatus(t *testing.T) {
@@ -57,6 +69,7 @@ func TestKnowledgeSyncInTUI(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not found in PATH")
 	}
+	isolateKnowledgeSyncGitConfig(t)
 	a, _ := newMenuApp(t)
 	bare := filepath.Join(t.TempDir(), "vault.git")
 	if out, err := exec.Command("git", "init", "--bare", "--quiet", bare).CombinedOutput(); err != nil {
@@ -117,6 +130,7 @@ func TestKnowledgeSyncCancelAddsNoError(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not found in PATH")
 	}
+	isolateKnowledgeSyncGitConfig(t)
 	a, _ := newMenuApp(t)
 	a.runCommand(Command{Name: "settings"})
 	pickValue(t, a, "knowledgesync")
@@ -134,6 +148,9 @@ func TestKnowledgeSyncCancelAddsNoError(t *testing.T) {
 	}
 	if a.knowledgeSyncCh != nil {
 		t.Error("knowledgeSyncCh must be cleared after cancel")
+	}
+	if a.status != "Knowledge sync canceled" {
+		t.Errorf("status after cancel = %q, want canceled status", a.status)
 	}
 	// Дожидаемся завершения горутины (контекст отменён, результат уходит в буферизованный канал,
 	// который уже отвязан от fsApp) — иначе TempDir cleanup гоняется с git-процессом.

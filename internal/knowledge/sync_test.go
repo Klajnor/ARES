@@ -435,6 +435,234 @@ func TestPullStashConflictKeepsStash(t *testing.T) {
 	if _, abErr := gitTry(dirB, "rev-parse", "--verify", "--quiet", "REBASE_HEAD"); abErr == nil {
 		t.Error("rebase must not be in progress")
 	}
+
+	// Незавершённый конфликт (unmerged index + маркеры): Sync и Push обязаны
+	// отказаться с ошибкой unmerged и не коммитить/не пушить маркеры конфликта.
+	bareBefore := bareHead(t, bare)
+	for _, action := range []string{"sync", "push"} {
+		var aerr error
+		if action == "sync" {
+			_, aerr = syncerB.Sync(context.Background())
+		} else {
+			_, aerr = syncerB.Push(context.Background())
+		}
+		if aerr == nil {
+			t.Fatalf("%s must fail while unresolved conflict markers remain", action)
+		}
+		if !strings.Contains(aerr.Error(), "unresolved conflicts") {
+			t.Errorf("%s error must describe unresolved conflicts: %v", action, aerr)
+		}
+	}
+	if got := bareHead(t, bare); got != bareBefore {
+		t.Errorf("bare HEAD changed after unmerged sync/push: %s != %s", got, bareBefore)
+	}
+	remoteFile := gitRun(t, t.TempDir(), "--git-dir", bare, "show", "refs/heads/main:x.md")
+	if strings.Contains(remoteFile, "<<<<<<<") {
+		t.Errorf("remote file contains conflict markers:\n%s", remoteFile)
+	}
+	if stashList = gitRun(t, dirB, "stash", "list"); stashList == "" {
+		t.Error("local changes stash must still be present")
+	}
+}
+
+// TestPullCancelAfterStashRestoresLocalChanges: отмена Pull сразу после stash push
+// (Esc/Отмена в TUI) всё равно возвращает локальные правки из stash (отдельный
+// контекст восстановления) и не оставляет репозиторий в незавершённом состоянии.
+func TestPullCancelAfterStashRestoresLocalChanges(t *testing.T) {
+	setupSyncEnv(t)
+	bare := initBare(t)
+	dirA := filepath.Join(t.TempDir(), "vaultA")
+	dirB := filepath.Join(t.TempDir(), "vaultB")
+	writeTestNote(t, dirA, "x", "X", "base")
+	syncerA := NewSyncer(dirA, SyncOptions{Remote: bare})
+	if _, err := syncerA.Sync(context.Background()); err != nil {
+		t.Fatalf("A Sync base: %v", err)
+	}
+	syncerB := NewSyncer(dirB, SyncOptions{Remote: bare})
+	if _, err := syncerB.Sync(context.Background()); err != nil {
+		t.Fatalf("B Sync base: %v", err)
+	}
+	// A пушит новую заметку, B правит x незакоммиченно.
+	writeTestNote(t, dirA, "y", "Y", "from A")
+	if _, err := syncerA.Sync(context.Background()); err != nil {
+		t.Fatalf("A Sync y: %v", err)
+	}
+	writeTestNote(t, dirB, "x", "X", "local edit")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	syncAfterStashHook = func() { cancel() }
+	t.Cleanup(func() { syncAfterStashHook = nil })
+
+	_, err := syncerB.Pull(ctx)
+	if err == nil {
+		t.Fatal("Pull with ctx canceled right after stash must fail")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Pull error = %v, want context.Canceled", err)
+	}
+	// Локальная правка снова в рабочем дереве, а не только в stash.
+	if note := readTestNote(t, dirB, "x"); note == nil || note.Content != "local edit" {
+		t.Errorf("local edit lost after cancel: %+v", note)
+	}
+	if stashList := strings.TrimSpace(gitRun(t, dirB, "stash", "list")); stashList != "" {
+		t.Errorf("stash must be empty after restore, got: %q", stashList)
+	}
+	for _, name := range []string{"rebase-merge", "rebase-apply"} {
+		if _, statErr := os.Stat(filepath.Join(dirB, ".git", name)); statErr == nil {
+			t.Errorf("unexpected .git/%s after canceled pull", name)
+		}
+	}
+	if out, _ := gitTry(dirB, "ls-files", "-u"); strings.TrimSpace(out) != "" {
+		t.Errorf("unmerged index entries remain:\n%s", out)
+	}
+	if _, stErr := syncerB.Status(context.Background()); stErr != nil {
+		t.Errorf("Status after canceled pull: %v", stErr)
+	}
+	// Следующий Pull с живым контекстом не падает на inProgress и доводит синхронизацию.
+	res, err := syncerB.Pull(context.Background())
+	if err != nil {
+		t.Fatalf("subsequent Pull: %v", err)
+	}
+	if res.Pulled < 1 {
+		t.Errorf("subsequent Pulled = %d, want >= 1", res.Pulled)
+	}
+	if note := readTestNote(t, dirB, "y"); note == nil || note.Content != "from A" {
+		t.Errorf("B note y = %+v, want from A", note)
+	}
+	if note := readTestNote(t, dirB, "x"); note == nil || note.Content != "local edit" {
+		t.Errorf("B local edit lost after subsequent pull: %+v", note)
+	}
+}
+
+// TestCancelBeforeRebaseAbortsCleanly: отмена ctx перед rebase не оставляет
+// .git/rebase-merge/unmerged index; возвращается ошибка контекста (не «conflict»),
+// локальный коммит и файлы сохранены, следующий Pull снова доходит до конфликта.
+func TestCancelBeforeRebaseAbortsCleanly(t *testing.T) {
+	setupSyncEnv(t)
+	bare := initBare(t)
+	dirA := filepath.Join(t.TempDir(), "vaultA")
+	dirB := filepath.Join(t.TempDir(), "vaultB")
+	writeTestNote(t, dirA, "shared", "Shared", "base")
+	syncerA := NewSyncer(dirA, SyncOptions{Remote: bare})
+	if _, err := syncerA.Sync(context.Background()); err != nil {
+		t.Fatalf("A Sync base: %v", err)
+	}
+	syncerB := NewSyncer(dirB, SyncOptions{Remote: bare})
+	if _, err := syncerB.Sync(context.Background()); err != nil {
+		t.Fatalf("B Sync base: %v", err)
+	}
+	// B: локальный коммит с изменением shared.
+	writeTestNote(t, dirB, "shared", "Shared", "from B")
+	gitRun(t, dirB, "-c", "user.name=Tester", "-c", "user.email=tester@example.com", "add", "-A")
+	gitRun(t, dirB, "-c", "user.name=Tester", "-c", "user.email=tester@example.com", "commit", "-m", "B local")
+	localHead := strings.TrimSpace(gitRun(t, dirB, "rev-parse", "HEAD"))
+	// A: конфликтующий коммит в remote.
+	writeTestNote(t, dirA, "shared", "Shared", "from A")
+	if _, err := syncerA.Sync(context.Background()); err != nil {
+		t.Fatalf("A Sync change: %v", err)
+	}
+	bareBefore := bareHead(t, bare)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	syncBeforeRebaseHook = func() { cancel() }
+	t.Cleanup(func() { syncBeforeRebaseHook = nil })
+
+	_, err := syncerB.Pull(ctx)
+	if err == nil {
+		t.Fatal("Pull with ctx canceled before rebase must fail")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Pull error = %v, want context.Canceled", err)
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "conflict") {
+		t.Errorf("error must report context cancellation, not conflict: %v", err)
+	}
+	if out, _ := gitTry(dirB, "status", "--porcelain"); strings.TrimSpace(out) != "" {
+		t.Errorf("working tree must be clean after abort, got:\n%s", out)
+	}
+	if got := strings.TrimSpace(gitRun(t, dirB, "rev-parse", "HEAD")); got != localHead {
+		t.Errorf("local commit moved: %s != %s", got, localHead)
+	}
+	for _, name := range []string{"rebase-merge", "rebase-apply", "REBASE_HEAD"} {
+		if _, statErr := os.Stat(filepath.Join(dirB, ".git", name)); statErr == nil {
+			t.Errorf("unexpected .git/%s after canceled pull", name)
+		}
+	}
+	if out, _ := gitTry(dirB, "ls-files", "-u"); strings.TrimSpace(out) != "" {
+		t.Errorf("unmerged index entries remain:\n%s", out)
+	}
+	if got := bareHead(t, bare); got != bareBefore {
+		t.Errorf("bare HEAD changed: %s != %s", got, bareBefore)
+	}
+	if note := readTestNote(t, dirB, "shared"); note == nil || note.Content != "from B" {
+		t.Errorf("B file must keep local content, got %+v", note)
+	}
+	// Следующий Pull с живым ctx снова доходит до rebase и упирается в конфликт.
+	syncBeforeRebaseHook = nil
+	_, err = syncerB.Pull(context.Background())
+	if err == nil {
+		t.Fatal("follow-up Pull must reach the rebase conflict")
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "conflict") {
+		t.Errorf("follow-up Pull error = %v, want conflict", err)
+	}
+}
+
+// TestSyncFreshVaultOntoExistingRemote: свежий vault B синхронизируется с уже
+// наполненным remote: сначала получает удалённую ветку (включая её .gitignore с
+// пользовательскими строками), затем коммитит только свои заметки — без
+// add/add-конфликта и без ложного коммита дефолтного .gitignore.
+func TestSyncFreshVaultOntoExistingRemote(t *testing.T) {
+	setupSyncEnv(t)
+	bare := initBare(t)
+	dirA := filepath.Join(t.TempDir(), "vaultA")
+	if err := os.MkdirAll(dirA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const marker = "custom-entry"
+	if err := os.WriteFile(filepath.Join(dirA, ".gitignore"), []byte(marker+"\nlocks/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeTestNote(t, dirA, "note-a", "Note A", "content A")
+	syncerA := NewSyncer(dirA, SyncOptions{Remote: bare})
+	if _, err := syncerA.Sync(context.Background()); err != nil {
+		t.Fatalf("A Sync: %v", err)
+	}
+
+	dirB := filepath.Join(t.TempDir(), "vaultB")
+	writeTestNote(t, dirB, "note-b", "Note B", "content B")
+	syncerB := NewSyncer(dirB, SyncOptions{Remote: bare})
+	res, err := syncerB.Sync(context.Background())
+	if err != nil {
+		t.Fatalf("B Sync onto existing remote: %v", err)
+	}
+	if !res.Committed || res.Commit == "" {
+		t.Errorf("B Sync result = %+v, want committed with non-empty Commit", res)
+	}
+	if note := readTestNote(t, dirB, "note-a"); note == nil || note.Content != "content A" {
+		t.Fatalf("B note-a = %+v, want content A", note)
+	}
+	gotIgnore, err := os.ReadFile(filepath.Join(dirB, ".gitignore"))
+	if err != nil {
+		t.Fatalf("read B .gitignore: %v", err)
+	}
+	if !strings.Contains(string(gotIgnore), marker) {
+		t.Errorf("B .gitignore lost remote marker %q:\n%s", marker, gotIgnore)
+	}
+	names := gitRun(t, dirB, "diff", "--name-only", "HEAD~1")
+	if strings.Contains(names, ".gitignore") {
+		t.Errorf("B commit must not include .gitignore:\n%s", names)
+	}
+	if !strings.Contains(names, "note-b.md") {
+		t.Errorf("B commit must include note-b.md:\n%s", names)
+	}
+
+	if _, err := syncerA.Pull(context.Background()); err != nil {
+		t.Fatalf("A Pull: %v", err)
+	}
+	if note := readTestNote(t, dirA, "note-b"); note == nil || note.Content != "content B" {
+		t.Fatalf("A note-b = %+v, want content B", note)
+	}
 }
 
 // TestSyncCreatesRepoAndGitignore: Sync инициализирует репозиторий, создаёт .gitignore

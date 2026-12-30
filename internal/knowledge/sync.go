@@ -39,6 +39,18 @@ const defaultSyncTimeout = 60 * time.Second
 // .obsidian/ конфиг отслеживается, рабочее состояние Obsidian, мусор ОС и lock-каталог ARES — нет.
 const defaultGitignore = ".obsidian/workspace*.json\n.obsidian/cache\n.trash/\n.DS_Store\nThumbs.db\nlocks/\n"
 
+// Тестовые хуки синхронизации (в продакшене nil): детерминированно отменяют
+// контекст в конкретной точке сценария (после stash push / перед rebase).
+var (
+	syncAfterStashHook   func()
+	syncBeforeRebaseHook func()
+)
+
+// recoveryTimeout — таймаут восстановительных/диагностических git-вызовов
+// (rebase --abort, status, stash pop), которые выполняются независимо от
+// отмены пользовательского контекста.
+const recoveryTimeout = 30 * time.Second
+
 // SyncOptions — параметры синхронизации (из env или заданные явно).
 type SyncOptions struct {
 	Remote string
@@ -157,7 +169,7 @@ func (s *Syncer) gitError(sub string, res selfupdate.CmdResult, err error) error
 	}
 	lang := i18n.Lang()
 	if errors.Is(err, selfupdate.ErrTimeout) {
-		return fmt.Errorf("%s", i18n.T(lang, "knowledge.sync.error.timeout", sub, s.timeout().String()))
+		return fmt.Errorf("%s", i18n.T(lang, "knowledge.sync.error.timeout", sub))
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
@@ -305,6 +317,11 @@ func (s *Syncer) inProgress(ctx context.Context) error {
 			return fmt.Errorf("%s", i18n.T(i18n.Lang(), "knowledge.sync.error.inProgress", s.Dir))
 		}
 	}
+	// Незавершённый конфликт (unmerged index после stash pop): коммитить и пушить
+	// маркеры конфликта нельзя — требуем ручного разрешения.
+	if res, err := s.git(ctx, "ls-files", "-u"); err == nil && strings.TrimSpace(res.Stdout) != "" {
+		return fmt.Errorf("%s", i18n.T(i18n.Lang(), "knowledge.sync.error.unmerged"))
+	}
 	return nil
 }
 
@@ -446,8 +463,9 @@ func (s *Syncer) lockDir() (func(), error) {
 }
 
 // ensureRepo инициализирует git-репозиторий в каталоге vault (если его ещё нет):
-// git init + symbolic-ref HEAD refs/heads/<branch> (не полагаемся на init.defaultBranch),
-// .gitignore создаётся только при отсутствии и существующий не перезаписывается.
+// git init + symbolic-ref HEAD refs/heads/<branch> (не полагаемся на init.defaultBranch).
+// .gitignore создаётся отдельно в ensureGitignore (после первого fetch, чтобы не
+// конфликтовать с .gitignore удалённого репозитория).
 func (s *Syncer) ensureRepo(ctx context.Context, branch string) error {
 	if s.isRepo(ctx) {
 		return nil
@@ -463,6 +481,12 @@ func (s *Syncer) ensureRepo(ctx context.Context, branch string) error {
 	if err != nil {
 		return s.gitError("symbolic-ref", res, err)
 	}
+	return nil
+}
+
+// ensureGitignore создаёт дефолтный .gitignore, только если файла ещё нет:
+// существующий (пользовательский или полученный из remote) не перезаписывается.
+func (s *Syncer) ensureGitignore() error {
 	gi := filepath.Join(s.Dir, ".gitignore")
 	if _, statErr := os.Stat(gi); errors.Is(statErr, os.ErrNotExist) {
 		if werr := fsutil.WriteFileAtomic(gi, []byte(defaultGitignore), 0o644); werr != nil {
@@ -609,15 +633,26 @@ func (s *Syncer) fetchAndRebase(ctx context.Context, url, branch string) (int, e
 		return 0, nil
 	}
 	rebaseArgs := append(s.identityArgs(ctx), "rebase", trackingRef)
+	if syncBeforeRebaseHook != nil {
+		syncBeforeRebaseHook()
+	}
 	rebaseRes, rebaseErr := s.git(ctx, rebaseArgs...)
 	if rebaseErr != nil {
 		detail := s.cmdDetail(rebaseRes, rebaseErr)
-		_, _ = s.git(ctx, "rebase", "--abort")
+		// Восстановление и диагностика — отдельным контекстом: даже если
+		// пользовательский ctx уже отменён, rebase должен быть прерван, иначе
+		// репозиторий останется в состоянии rebase-merge / unmerged index.
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
+		_, _ = s.git(rctx, "rebase", "--abort")
 		// После abort дерево должно вернуться к исходному состоянию; если что-то осталось — сообщим.
-		if st, serr := s.git(ctx, "status", "--porcelain"); serr == nil {
+		if st, serr := s.git(rctx, "status", "--porcelain"); serr == nil {
 			if dirty := strings.TrimSpace(st.Stdout); dirty != "" {
 				detail += "; " + fsutil.CutRunes(s.sanitize(dirty), 300)
 			}
+		}
+		rcancel()
+		if errors.Is(rebaseErr, context.Canceled) || errors.Is(rebaseErr, context.DeadlineExceeded) {
+			return 0, rebaseErr
 		}
 		msg := i18n.T(lang, "knowledge.sync.error.conflict")
 		return 0, fmt.Errorf("%s\n%s", msg, i18n.T(lang, "knowledge.sync.error.detail", detail))
@@ -652,6 +687,8 @@ func (s *Syncer) pullLocked(ctx context.Context) (SyncResult, error) {
 	if rawRemote == "" {
 		return SyncResult{}, remoteMissingError()
 	}
+	// Best-effort: locks/ не должен попадать в stash (если .gitignore/info/exclude его не исключают).
+	s.ensureLocksIgnored(ctx)
 	changes, err := s.porcelainChanges(ctx)
 	if err != nil {
 		return SyncResult{}, err
@@ -663,13 +700,31 @@ func (s *Syncer) pullLocked(ctx context.Context) (SyncResult, error) {
 		if res, serr := s.git(ctx, stashArgs...); serr != nil {
 			return SyncResult{}, fmt.Errorf("%s", i18n.T(lang, "knowledge.sync.error.stash", s.cmdDetail(res, serr)))
 		}
-		after := s.stashRef(ctx)
+		if syncAfterStashHook != nil {
+			syncAfterStashHook()
+		}
+		// Проверка созданного stash — восстановительным контекстом: пользовательский
+		// ctx мог быть отменён сразу после stash push, и тогда stash потерялся бы.
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
+		after := s.stashRef(rctx)
+		rcancel()
 		stashed = after != "" && after != before
 	}
 	pulled, err := s.fetchAndRebase(ctx, s.authURL(rawRemote), branch)
 	if err != nil {
 		if stashed {
-			_, _ = s.git(ctx, "stash", "pop", "--quiet")
+			// Возврат stash — отдельным контекстом: при отмене операции (Esc/таймаут)
+			// s.git(ctx, ...) не запустил бы процесс, и правки остались бы только в stash.
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
+			res, popErr := s.git(rctx, "stash", "pop", "--quiet")
+			rcancel()
+			if popErr != nil {
+				msg := i18n.T(lang, "knowledge.sync.error.stashKept")
+				if detail := s.cmdDetail(res, popErr); detail != "" {
+					msg += "\n" + i18n.T(lang, "knowledge.sync.error.detail", detail)
+				}
+				err = fmt.Errorf("%w; %s", err, msg)
+			}
 		}
 		return SyncResult{}, err
 	}
@@ -725,19 +780,37 @@ func (s *Syncer) pushLocked(ctx context.Context, action string) (SyncResult, err
 		return SyncResult{}, err
 	}
 	s.ensureLocksIgnored(ctx)
-	committed, commitSHA, err := s.commitLocal(ctx)
-	if err != nil {
-		return SyncResult{}, err
-	}
 	url := s.authURL(rawRemote)
-	pulled, err := s.fetchAndRebase(ctx, url, branch)
-	if err != nil {
-		return SyncResult{}, err
-	}
-	if committed {
-		// Rebase мог переписать локальный коммит — показываем актуальный SHA HEAD.
-		if shaRes, shaErr := s.git(ctx, "rev-parse", "--short", "HEAD"); shaErr == nil {
-			commitSHA = strings.TrimSpace(shaRes.Stdout)
+	var committed bool
+	var commitSHA string
+	var pulled int
+	if !s.hasHead(ctx) {
+		// Свежий vault: сначала получаем удалённую ветку (checkout -B), чтобы не
+		// коммитить дефолтный .gitignore поверх удалённого и не ловить add/add-конфликт.
+		if pulled, err = s.fetchAndRebase(ctx, url, branch); err != nil {
+			return SyncResult{}, err
+		}
+		if err = s.ensureGitignore(); err != nil {
+			return SyncResult{}, err
+		}
+		if committed, commitSHA, err = s.commitLocal(ctx); err != nil {
+			return SyncResult{}, err
+		}
+	} else {
+		if err = s.ensureGitignore(); err != nil {
+			return SyncResult{}, err
+		}
+		if committed, commitSHA, err = s.commitLocal(ctx); err != nil {
+			return SyncResult{}, err
+		}
+		if pulled, err = s.fetchAndRebase(ctx, url, branch); err != nil {
+			return SyncResult{}, err
+		}
+		if committed {
+			// Rebase мог переписать локальный коммит — показываем актуальный SHA HEAD.
+			if shaRes, shaErr := s.git(ctx, "rev-parse", "--short", "HEAD"); shaErr == nil {
+				commitSHA = strings.TrimSpace(shaRes.Stdout)
+			}
 		}
 	}
 	res := SyncResult{

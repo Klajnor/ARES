@@ -985,7 +985,12 @@ command (`TestStaticHelpListsAllCommands`).
 Knowledge vault git sync: `internal/knowledge/sync_test.go` (`TestSyncTwoVaults` — two vaults via a bare repo:
 write/sync/read both ways; `TestStatusOfflineAndMasking` — offline status, masked remote, changes/ahead/behind;
 `TestConflictPreservesLocalCommitAndCleanTree` — Sync and Pull conflicts keep local commit, clean tree, remote
-untouched; `TestPullAutostashKeepsLocalChanges`, `TestPullStashConflictKeepsStash`; `TestSyncCreatesRepoAndGitignore`
+untouched; `TestPullAutostashKeepsLocalChanges`, `TestPullStashConflictKeepsStash` (stash conflict also rejects
+the follow-up `Sync`/`Push` with `unmerged` and never pushes conflict markers); `TestPullCancelAfterStashRestoresLocalChanges`,
+`TestCancelBeforeRebaseAbortsCleanly` (hooks `syncAfterStashHook`/`syncBeforeRebaseHook` cancel the context
+at a fixed point: local changes restored, rebase aborted, context error returned);
+`TestSyncFreshVaultOntoExistingRemote` (fresh vault syncs onto a populated remote: remote `.gitignore` kept,
+commit contains only its own note); `TestSyncCreatesRepoAndGitignore`
 — repo init, `.gitignore` created and never overwritten, `locks/` not committed; `TestErrorsBeforeMutation` —
 missing remote/notRepo/invalid branch before any disk change; `TestSecretsNotLeaked` — token redaction,
 masking, auth URL only for HTTPS github.com; `TestPushNeverForcesAndPreservesLocalCommit`;
@@ -995,7 +1000,8 @@ git is not in PATH); `internal/cli/knowledge_test.go` (`TestKnowledgeCLIStatusWi
 `TestKnowledgeCLIMasksTokenAndUserinfo`, `TestKnowledgeCLIUsageAndUnknown`); `internal/tools/builtin/knowledge_sync_test.go`
 (`TestKnowledgeSyncActionValidation`, `TestKnowledgeSyncReadOnlyRoles`,
 `TestKnowledgeSyncWorkerSyncsToLocalBareRemote`); `internal/interfaces/tui/knowledge_sync_test.go`
-(`TestKnowledgeSyncSubmenuAndStatus`, `TestKnowledgeSyncInTUI`, `TestKnowledgeSyncCancelAddsNoError`),
+(`TestKnowledgeSyncSubmenuAndStatus`, `TestKnowledgeSyncInTUI`, `TestKnowledgeSyncCancelAddsNoError` — git
+config isolated via `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_NOSYSTEM`, canceled status line),
 `TestSettingsMenuSimplifiedHasProvidersAndAgents` (15-item `/settings`).
 MCP client (`internal/mcp/mcp_test.go`, helper-process stdio server `TestMCPHelperProcess` with `normal`,
 `exit` and `stderr-exit` modes); `TestLoadConfig` (empty settings dir → disabled; missing file → disabled;

@@ -2919,22 +2919,33 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `LC_ALL=C`). `Status` is offline/lock-free (repo check `rev-parse --is-inside-work-tree` + `SamePath` toplevel,
   branch via `symbolic-ref`, changes from `git status --porcelain` excluding `locks/`, ahead/behind from
   `refs/remotes/origin/<branch>`). `Pull`/`Push`/`Sync` take `mutexForDir` + `acquireDirWriteLock` (same order as
-  `Store.Write`, so sync is atomic relative to note writes), refuse an in-progress rebase/merge, autostash
-  uncommitted changes for `Pull` (`stash push --include-untracked`, pop after fetch+rebase; `stashConflict` keeps
-  the stash and markers), `ls-remote` → `fetch --no-tags <url> +refs/heads/<b>:refs/remotes/origin/<b>` →
+  `Store.Write`, so sync is atomic relative to note writes), refuse an in-progress rebase/merge or an unmerged
+  index (`inProgress`: `REBASE_HEAD`/`MERGE_HEAD`, `.git/rebase-*`, `git ls-files -u` → `unmerged`, checked before
+  any mutation so conflict markers are never committed/pushed), autostash
+  uncommitted changes for `Pull` (`ensureLocksIgnored` first; `stash push --include-untracked`, pop after
+  fetch+rebase; `stashConflict` keeps the stash and markers), `ls-remote` → `fetch --no-tags <url> +refs/heads/<b>:refs/remotes/origin/<b>` →
   `rev-list --left-right --count` → `rebase` (abort + localized `conflict` error on failure, no `reset --hard`/
-  `clean`/force), `commit -m "knowledge: sync <UTC RFC3339>"` (fallback `-c user.name=ARES -c user.email=ares@localhost`),
+  `clean`/force); recovery/diagnostic calls (`rebase --abort`, `status`, stash pop on the error path) run with
+  `context.WithTimeout(context.WithoutCancel(ctx), 30s)` so cancellation never skips restore/abort (a canceled
+  rebase returns the context error; a failed restore pop appends `stashKept`), `commit -m "knowledge: sync <UTC RFC3339>"` (fallback `-c user.name=ARES -c user.email=ares@localhost`),
   `push HEAD:refs/heads/<b>` without force and remote-tracking `update-ref`; `ensureRepo` does `git init` +
-  `symbolic-ref HEAD refs/heads/<b>` and writes the default `.gitignore` only when absent; `ensureLocksIgnored`
-  adds `locks/` to `.git/info/exclude` best-effort; `gitError` keeps `context.Canceled`/`ErrTimeout` recognizable;
-  tests `sync_test.go` (two vaults via a bare repo, offline status, conflicts, autostash, stash conflict,
+  `symbolic-ref HEAD refs/heads/<b>`; `ensureGitignore` writes the default `.gitignore` only when absent;
+  `pushLocked` on a fresh vault without HEAD fetches/checks out the remote branch (`fetchAndRebase`) before
+  `ensureGitignore` + `commitLocal` (remote `.gitignore` is never overwritten by the default one), on a repo
+  with HEAD the order stays commit → fetch+rebase → push; `ensureLocksIgnored`
+  adds `locks/` to `.git/info/exclude` best-effort (also in `pullLocked`); `gitError` keeps `context.Canceled`/`ErrTimeout` recognizable
+  (`knowledge.sync.error.timeout` has no duration argument); test hooks `syncAfterStashHook`/`syncBeforeRebaseHook`
+  (nil in production);
+  tests `sync_test.go` (two vaults via a bare repo, offline status, conflicts, autostash, stash conflict +
+  unmerged rejection, cancel-after-stash restore, cancel-before-rebase abort, fresh-vault sync onto existing
+  remote,
   gitignore, error-before-mutation, secrets, no-force push, canceled ctx, commit timestamp/identity fallback).
   Notes: `<knowledgeDir>/<id>.md` with front matter (title/tags/created/updated);
   id slug `[a-z0-9_-]`, explicit id validated without re-slugifying; atomic write; case-insensitive search
   (all query words must match). All `Store` instances for one directory share a per-directory in-process
   mutex registry (`mutexForDir`), and `Write` additionally takes a cross-process OS lock
-  `<knowledgeDir>/locks/knowledge.lock` (`fsutil.AcquireFileLock`, `LockFileEx`/`flock`, 30 s timeout → RU
-  error wrapping `fsutil.ErrFileLockTimeout`; lock ordering: in-process mutex first, then OS lock) around
+  `<knowledgeDir>/locks/knowledge.lock` (`fsutil.AcquireFileLock`, `LockFileEx`/`flock`, 30 s timeout → localized
+  `knowledge.error.lockTimeout`/`knowledge.error.lock` error wrapping `fsutil.ErrFileLockTimeout`; lock ordering: in-process mutex first, then OS lock) around
   auto-id uniqueness and the `Created` read-modify-write; input validation (empty title, explicit id)
   happens before locking and creates nothing on disk. Reads (`Read`/`List`/`Search`/`SearchRelevant`) take
   only the in-process mutex and no OS lock (writes are atomic via `WriteFileAtomic`); the `locks/` subdir is

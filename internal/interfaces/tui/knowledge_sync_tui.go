@@ -125,7 +125,10 @@ func (a *fsApp) startKnowledgeSync(action string, back func()) {
 	a.openSelect(a.tr("tui.knowledgeSync.title"),
 		[]selectItem{{Label: a.tr("tui.knowledgeSync.cancel"), Desc: a.tr("tui.knowledgeSync.cancelDesc", action), Value: "cancel"}},
 		func(res DialogResult) {
-			a.cancelKnowledgeSync()
+			if a.knowledgeSyncCh != nil {
+				a.cancelKnowledgeSync()
+				a.status = a.tr("tui.knowledgeSync.canceledStatus")
+			}
 			if back != nil {
 				back()
 			}

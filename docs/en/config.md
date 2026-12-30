@@ -739,12 +739,14 @@ Environment variables (also exportable as `settings` rows of `ares.db`; they are
   URL (`https://…`, `ssh://…`, `git@github.com:owner/repo.git`, `file:///…`) or a local path. If unset, the
   vault repository's `origin` remote is used.
 - `ARES_KNOWLEDGE_SYNC_BRANCH` — branch to sync (default: the current vault branch, else `main`); validated
-  before any disk change.
+  before any repository/working-tree change (the directory lock file `locks/knowledge.lock` is a normal
+  artifact of taking the lock).
 - `ARES_KNOWLEDGE_SYNC_TOKEN` — GitHub token for HTTPS remotes (secret). It is registered via
-  `security.RegisterSecret` and masked in every error/output; for HTTPS `github.com` remotes it is injected as
-  `https://x-access-token:<token>@github.com/...` **in memory only** for the git command (`-c credential.helper=`
+  `security.RegisterSecret` and masked in every error/output; for HTTPS `github.com` remotes it is passed as
+  `https://x-access-token:<token>@github.com/...` only as a git command argument (`-c credential.helper=`
   disables credential helpers, `.git/FETCH_HEAD` is removed, `git remote add/set-url` is never called, so the
-  token never lands in `.git/config`). For ssh, local paths and non-github hosts the token is ignored. The
+  token is never written to `.git/config`, `FETCH_HEAD`, logs or errors; like any process argv it is visible
+  to other processes of the same user). For ssh, local paths and non-github hosts the token is ignored. The
   masked remote (`https://***@github.com/…`) is what `status`, the tool and the TUI show.
 
 Behavior:
@@ -752,28 +754,40 @@ Behavior:
 - `status` is offline (no network, no locks): repository/branch/masked remote/token presence, uncommitted
   changes (excluding `locks/`), and ahead/behind against `refs/remotes/origin/<branch>` from the last fetch
   (detached HEAD is reported; no remote is not an error).
-- `pull` (vault must already be a git repository, otherwise a `notRepo` error): local changes are autostashed
+- `pull` (vault must already be a git repository, otherwise a `notRepo` error): `locks/` is added to
+  `.git/info/exclude` best-effort before stashing; local changes are autostashed
   (`git stash push --include-untracked`), remote branch is fetched by explicit refspec (no URL stored in the
   config) and the local branch is rebased onto it; the stash is popped afterwards. A rebase conflict aborts the
   rebase and restores the original state (`local commits and files are preserved, working tree is clean`).
+  Cancellation/timeout never skips recovery: `rebase --abort`, the diagnostic `status` and restoring the stash
+  run with a separate non-canceled context (30 s timeout), so a canceled pull still returns local changes to
+  the working tree (if the stash pop fails, the error says local changes are kept in `git stash`) and leaves no
+  rebase in progress; a canceled rebase reports the context error rather than a conflict.
   Unknown remote branch → nothing to pull. A stash pop conflict keeps the entry in `git stash` and leaves
-  conflict markers in the working tree (`stashConflict`). No `reset --hard`, `clean` or force is ever used.
+  conflict markers in the working tree (`stashConflict`); while the index has unmerged entries, `pull`/`push`/
+  `sync` fail with `unmerged` until the conflict is resolved manually (conflict markers are never committed or
+  pushed). No `reset --hard`, `clean` or force is ever used.
 - `push`/`sync`: initialize the repository if needed (`git init` + `symbolic-ref HEAD refs/heads/<branch>`,
-  `.gitignore` is created only when absent and an existing one is never overwritten; `locks/` is added to
-  `.git/info/exclude` best-effort), commit local changes as `knowledge: sync <UTC RFC3339>` (fallback identity
-  `-c user.name=ARES -c user.email=ares@localhost` when git identity is unset), fetch+rebase the remote branch,
-  then push `HEAD:refs/heads/<branch>` without force/-u (fast-forward only; on rejection the local commit stays).
-  If HEAD already equals the remote-tracking ref, nothing is pushed. A fetch/auth failure, invalid branch or
-  missing remote is reported before any disk mutation.
+  `locks/` is added to `.git/info/exclude` best-effort). On a fresh vault without commits the remote branch is
+  fetched first (`checkout -B <branch> <trackingRef>` when the remote branch exists), then the default
+  `.gitignore` is created only when absent (a `.gitignore` received from the remote is kept as-is and never
+  overwritten), then local changes are committed as `knowledge: sync <UTC RFC3339>` (fallback identity
+  `-c user.name=ARES -c user.email=ares@localhost` when git identity is unset) and pushed; on a repository with
+  commits the order is commit → fetch+rebase → push. Push is `HEAD:refs/heads/<branch>` without force/-u
+  (fast-forward only; on rejection the local commit stays). If HEAD already equals the remote-tracking ref,
+  nothing is pushed. Failures are reported before any repository/working-tree change (the directory lock file
+  `locks/knowledge.lock` is a normal artifact of taking the lock); an invalid branch or missing remote is
+  reported before the repository is even initialized.
 - `pull`/`push`/`sync` take the same per-directory process mutex + OS file lock (`locks/knowledge.lock`) as
-  `knowledge_write`, so sync is atomic relative to note writes; a rebase/merge already in progress aborts with
-  `inProgress`. All git calls run without a shell (`selfupdate.RunProcessEnv`, 60 s timeout per command,
-  `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `LC_ALL=C`), and all error text is sanitized (token
-  redaction + `security.MaskURLSecrets`).
+  `knowledge_write`, so sync is atomic relative to note writes; a rebase/merge already in progress or an
+  unmerged index aborts with `inProgress`/`unmerged`. All git calls run without a shell
+  (`selfupdate.RunProcessEnv`, 60 s timeout per command, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`,
+  `LC_ALL=C`), and all error text is sanitized (token redaction + `security.MaskURLSecrets`).
 - CLI exit codes: 0 on success (including up to date), 1 on error. `ares knowledge status --json` prints the
   `SyncState` JSON.
-- Read-only roles (`reviewer`, `plan`, `explore`): `knowledge_sync` action `status` is allowed; `pull`/`push`/
-  `sync` are denied. `explore` does not get the tool; all other roles with the knowledge read set do.
+- Read-only roles (`reviewer`, `plan`): the `knowledge_sync` tool is available and only the `status` action is
+  allowed; `pull`/`push`/`sync` are denied. `explore` does not get the tool; all other roles with the knowledge
+  read set do.
 - `ares eval` excludes `knowledge_sync` (a real remote from the user's env is outside the eval sandbox).
 
 ### Self-reconfiguration (`self_config`)

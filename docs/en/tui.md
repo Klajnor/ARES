@@ -780,8 +780,10 @@ probe picker keeps the default model first, the rest sorted).
     ref exists; `status unavailable` on error); the submenu has "Status", "Pull", "Push", "Sync" and "Back".
     "Status" computes the offline state and shows it in an info dialog (repository/branch/masked remote/token
     presence, uncommitted changes, ahead/behind from the last fetch). "Pull"/"Push"/"Sync" run in the
-    background while a modal dialog with a single "Cancel" item is open (Esc/Cancel cancels the context and
-    returns to the menu without adding an error; the git process is killed on cancel); on completion the
+    background while a modal dialog with a single "Cancel" item is open (Esc/Cancel cancels the context,
+    sets the status line to `Knowledge sync canceled` and returns to the menu without adding an error; the
+    git process is killed on cancel, while stash restore / rebase abort still run in a non-canceled recovery
+    context); on completion the
     status line shows `Knowledge sync finished` and an info dialog shows the result; on error an error block
     is added to the transcript with the localized, masked message and the menu reopens. Late results of a
     cancelled operation are ignored.
