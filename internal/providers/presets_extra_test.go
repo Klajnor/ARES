@@ -708,10 +708,9 @@ func TestAlibabaTokenPlanPresets(t *testing.T) {
 		id      string
 		name    string
 		baseURL string
-		cn      bool
 	}{
-		{"alibaba-token-plan", "Alibaba Token Plan", intlURL, false},
-		{"alibaba-token-plan-cn", "Alibaba Token Plan (China)", cnURL, true},
+		{"alibaba-token-plan", "Alibaba Token Plan", intlURL},
+		{"alibaba-token-plan-cn", "Alibaba Token Plan (China)", cnURL},
 	}
 	wantIDs := []string{
 		"qwen4-max", "deepseek-v4-pro-0813", "glm-5.4", "qwen3.7-plus", "qwen3.8-max",
@@ -825,7 +824,7 @@ func TestAlibabaTokenPlanPresets(t *testing.T) {
 	if cn.BaseURL == intl.BaseURL {
 		t.Error("alibaba-token-plan-cn: BaseURL совпадает с международным")
 	}
-	// Матчинг по (api, baseUrl) без учёта регистра и концевого '/'.
+	// Матчинг по (api, baseUrl) с концевым '/'.
 	if p, ok := providers.MatchIn(list, "openai", intlURL); !ok || p.ID != "alibaba-token-plan" {
 		t.Errorf("MatchIn(intl) = %q, %v", p.ID, ok)
 	}
