@@ -108,13 +108,14 @@ func TestFullscreenSessionManagement(t *testing.T) {
 	}
 	a.handleKey(kKind(term.KeyEsc))
 
-	// Add workspace… (каталог существует).
+	// Add workspace… (каталог существует) — файловый браузер.
 	wsDir := t.TempDir()
 	a.runCommand(Command{Name: "session"})
 	pickValue(t, a, "add_ws")
-	in = openInputDialog(t, a)
-	typeKeys(in, wsDir)
-	a.handleKey(kKind(term.KeyEnter))
+	if d := openSelectDialog(t, a); d.Title() != "Add workspace" {
+		t.Fatalf("add_ws picker title = %q", d.Title())
+	}
+	pickFolderManual(t, a, wsDir)
 	if a.current == nil || len(a.current.Workspaces) != 1 || !strings.EqualFold(filepath.Clean(a.current.Workspaces[0]), filepath.Clean(wsDir)) {
 		t.Fatalf("workspace не добавлен: %+v", a.current)
 	}

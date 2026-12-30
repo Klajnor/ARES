@@ -30,7 +30,7 @@ func replaceManageInput(t *testing.T, a *fsApp, value string) {
 func TestSettingsProjectsManager(t *testing.T) {
 	a, _ := newMenuApp(t)
 	store := a.rt.Storage
-	p1, p2 := t.TempDir(), t.TempDir()
+	p1, p2, p3 := t.TempDir(), t.TempDir(), t.TempDir()
 
 	a.runCommand(Command{Name: "settings"})
 	item := selectItemByValue(t, a, "projects")
@@ -47,17 +47,34 @@ func TestSettingsProjectsManager(t *testing.T) {
 		t.Fatalf("Esc из Projects: ожидались Settings, получено %q", d.Title())
 	}
 
-	// Добавление: имя → пути (через ';') → описание.
+	// Добавление: имя → директории (файловый браузер / ручной ввод) → описание.
 	pickValue(t, a, "projects")
 	pickValue(t, a, "add")
 	if d := openInputDialog(t, a); d.Title() != "New project" {
 		t.Errorf("add name title = %q", d.Title())
 	}
 	replaceManageInput(t, a, "alpha")
-	if d := openInputDialog(t, a); d.Title() != "Project paths" {
-		t.Errorf("add paths title = %q", d.Title())
+	if d := openSelectDialog(t, a); d.Title() != "Project paths" || len(d.bodyLines) == 0 {
+		t.Fatalf("add paths select = %q body=%v", d.Title(), d.bodyLines)
 	}
-	replaceManageInput(t, a, p1+"; "+p2)
+	pickValue(t, a, "add")
+	if d := openSelectDialog(t, a); d.Title() != "Select folder" {
+		t.Fatalf("picker title = %q", d.Title())
+	}
+	pickFolderManual(t, a, p1)
+	if !hasSelectValue(a, "rm:"+cleanAbsPath(t, p1)) {
+		t.Errorf("после add нет rm:p1: %v", dialogValues(t, a))
+	}
+	pickValue(t, a, "add")
+	pickFolderManual(t, a, p2)
+	if d := openSelectDialog(t, a); d.Title() != "Project paths" {
+		t.Errorf("add paths title после второго add = %q", d.Title())
+	}
+	pickValue(t, a, "done")
+	// Workspace'ов нет → шаг выбора workspace пропущен → описание.
+	if d := openInputDialog(t, a); d.Title() != "Project description" {
+		t.Errorf("add desc title = %q", d.Title())
+	}
 	replaceManageInput(t, a, "Desc one")
 	if kind, text := lastBlockText(a); kind != blockPlain || text != "Project added: alpha" {
 		t.Errorf("project added block = %v %q", kind, text)
@@ -66,6 +83,7 @@ func TestSettingsProjectsManager(t *testing.T) {
 	if err != nil || proj == nil || proj.Description != "Desc one" || len(proj.Paths) != 2 {
 		t.Fatalf("project after add = %+v, %v", proj, err)
 	}
+	sp1, sp2 := proj.Paths[0], proj.Paths[1]
 	if d := openSelectDialog(t, a); d.Title() != "Projects" {
 		t.Fatalf("после add ожидался менеджер, получено %q", d.Title())
 	}
@@ -90,22 +108,43 @@ func TestSettingsProjectsManager(t *testing.T) {
 		t.Fatalf("после desc ожидались actions, получено %q", d.Title())
 	}
 
-	// Пути: добавить и убрать; подменю переоткрывается после изменений.
+	// Пути: редактор директорий — удалить, добавить через браузер, изменить.
 	pickValue(t, a, "paths")
 	if d := openSelectDialog(t, a); d.Title() != "Paths: alpha" {
 		t.Fatalf("paths title = %q", d.Title())
 	}
-	pickValue(t, a, "add")
-	replaceManageInput(t, a, p2)
-	if d := openSelectDialog(t, a); d.Title() != "Paths: alpha" {
-		t.Fatalf("после add path ожидалось подменю путей, получено %q", d.Title())
+	if it := selectItemByValue(t, a, "edit:"+sp1); it.Label != sp1 {
+		t.Errorf("dir row = %+v", it)
 	}
-	pickValue(t, a, "rm:"+p1)
-	if kind, text := lastBlockText(a); kind != blockPlain || text != "Path removed: "+p1 {
+	_ = selectItemByValue(t, a, "remove")
+	_ = selectItemByValue(t, a, "change")
+	pickValue(t, a, "remove")
+	pickValue(t, a, "target:"+sp1)
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Path removed: "+sp1 {
 		t.Errorf("path removed block = %v %q", kind, text)
 	}
-	if proj, _ := store.GetProject("alpha"); proj == nil || len(proj.Paths) != 1 || !strings.EqualFold(filepath.Clean(proj.Paths[0]), filepath.Clean(p2)) {
-		t.Errorf("paths after edit = %+v", proj)
+	if proj, _ := store.GetProject("alpha"); proj == nil || len(proj.Paths) != 1 || proj.Paths[0] != sp2 {
+		t.Errorf("paths after remove = %+v", proj)
+	}
+	if d := openSelectDialog(t, a); d.Title() != "Paths: alpha" {
+		t.Fatalf("после remove ожидался редактор, получено %q", d.Title())
+	}
+	pickValue(t, a, "add")
+	pickFolderManual(t, a, p1)
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Path added: "+cleanAbsPath(t, p1) {
+		t.Errorf("path added block = %v %q", kind, text)
+	}
+	if proj, _ := store.GetProject("alpha"); proj == nil || len(proj.Paths) != 2 || proj.Paths[0] != sp2 || proj.Paths[1] != cleanAbsPath(t, p1) {
+		t.Errorf("paths after add = %+v", proj)
+	}
+	pickValue(t, a, "change")
+	pickValue(t, a, "target:"+cleanAbsPath(t, p1))
+	pickFolderManual(t, a, p3)
+	if kind, text := lastBlockText(a); kind != blockPlain || text != "Path changed: "+cleanAbsPath(t, p1)+" → "+cleanAbsPath(t, p3) {
+		t.Errorf("path changed block = %v %q", kind, text)
+	}
+	if proj, _ := store.GetProject("alpha"); proj == nil || len(proj.Paths) != 2 || proj.Paths[0] != sp2 || proj.Paths[1] != cleanAbsPath(t, p3) {
+		t.Errorf("paths after change = %+v", proj)
 	}
 	pickValue(t, a, "back")
 	if d := openSelectDialog(t, a); d.Title() != "Project: alpha" {
@@ -169,7 +208,13 @@ func TestSettingsProjectsManager(t *testing.T) {
 	pickValue(t, a, "projects")
 	pickValue(t, a, "add")
 	replaceManageInput(t, a, "Bad/Name")
-	replaceManageInput(t, a, p1)
+	if d := openSelectDialog(t, a); d.Title() != "Project paths" {
+		t.Fatalf("add paths title = %q", d.Title())
+	}
+	pickValue(t, a, "done")
+	if d := openInputDialog(t, a); d.Title() != "Project description" {
+		t.Fatalf("add desc title = %q", d.Title())
+	}
 	replaceManageInput(t, a, "")
 	if kind, text := lastBlockText(a); kind != blockError || !strings.Contains(text, "invalid project name") {
 		t.Errorf("invalid add: %v %q", kind, text)
@@ -206,10 +251,13 @@ func TestSettingsWorkspacesManager(t *testing.T) {
 		t.Errorf("add workspace title = %q", d.Title())
 	}
 	replaceManageInput(t, a, "wsone")
-	if d := openInputDialog(t, a); d.Title() != "Workspace path" || d.Value() != a.rt.Workspace {
-		t.Errorf("workspace path dialog = %q value=%q", d.Title(), d.Value())
+	if d := openSelectDialog(t, a); d.Title() != "Workspace path" {
+		t.Errorf("workspace path picker title = %q", d.Title())
 	}
-	replaceManageInput(t, a, dir1)
+	if got := pickerBody(a); !strings.Contains(got, cleanAbsPath(t, a.rt.Workspace)) {
+		t.Errorf("picker start = %q, want %q", got, cleanAbsPath(t, a.rt.Workspace))
+	}
+	pickFolderManual(t, a, dir1)
 	if kind, text := lastBlockText(a); kind != blockPlain || text != "Workspace added: wsone" {
 		t.Errorf("workspace added block = %v %q", kind, text)
 	}
@@ -227,10 +275,13 @@ func TestSettingsWorkspacesManager(t *testing.T) {
 		t.Fatalf("actions title = %q", d.Title())
 	}
 	pickValue(t, a, "path")
-	if d := openInputDialog(t, a); !strings.EqualFold(filepath.Clean(d.Value()), filepath.Clean(dir1)) {
-		t.Errorf("path prefilled = %q", d.Value())
+	if d := openSelectDialog(t, a); d.Title() != "Workspace path: wsone" {
+		t.Errorf("path picker title = %q", d.Title())
 	}
-	replaceManageInput(t, a, dir2)
+	if got := pickerBody(a); !strings.Contains(got, cleanAbsPath(t, dir1)) {
+		t.Errorf("picker start = %q, want %q", got, cleanAbsPath(t, dir1))
+	}
+	pickFolderManual(t, a, dir2)
 	if kind, text := lastBlockText(a); kind != blockPlain || text != "Workspace updated: wsone" {
 		t.Errorf("path update block = %v %q", kind, text)
 	}
@@ -294,7 +345,12 @@ func TestSettingsProjectsHumanReadableNames(t *testing.T) {
 	pickValue(t, a, "projects")
 	pickValue(t, a, "add")
 	replaceManageInput(t, a, "  Мои   проекты  ")
-	replaceManageInput(t, a, dir)
+	if d := openSelectDialog(t, a); d.Title() != "Project paths" {
+		t.Fatalf("project paths select = %q", d.Title())
+	}
+	pickValue(t, a, "add")
+	pickFolderManual(t, a, dir)
+	pickValue(t, a, "done")
 	replaceManageInput(t, a, "desc")
 	if kind, text := lastBlockText(a); kind != blockPlain || text != "Project added: Мои проекты" {
 		t.Fatalf("project added block = %v %q", kind, text)
@@ -325,7 +381,10 @@ func TestSettingsProjectsHumanReadableNames(t *testing.T) {
 	pickValue(t, a, "workspaces")
 	pickValue(t, a, "add")
 	replaceManageInput(t, a, "  Team's   (v2) + QA, & Ops  ")
-	replaceManageInput(t, a, dir)
+	if d := openSelectDialog(t, a); d.Title() != "Workspace path" {
+		t.Fatalf("workspace path picker title = %q", d.Title())
+	}
+	pickFolderManual(t, a, dir)
 	if kind, text := lastBlockText(a); kind != blockPlain || text != "Workspace added: Team's (v2) + QA, & Ops" {
 		t.Errorf("workspace added block = %v %q", kind, text)
 	}
@@ -540,12 +599,15 @@ func TestWorkspaceToggleAndArgs(t *testing.T) {
 	if it := selectItemByValue(t, a, "toggle:wsone"); it.Label != "[x] wsone" {
 		t.Errorf("wsone after toggle = %+v", it)
 	}
-	// Add directory… — сырой каталог.
+	// Add directory… — файловый браузер (сырой каталог).
 	pickValue(t, a, "add_dir")
-	if d := openInputDialog(t, a); d.Title() != "Add directory" {
+	if d := openSelectDialog(t, a); d.Title() != "Add directory" {
 		t.Errorf("add_dir title = %q", d.Title())
 	}
-	replaceManageInput(t, a, rawDir)
+	if got := pickerBody(a); !strings.Contains(got, cleanAbsPath(t, a.rt.Workspace)) {
+		t.Errorf("picker start = %q, want %q", got, cleanAbsPath(t, a.rt.Workspace))
+	}
+	pickFolderManual(t, a, rawDir)
 	if kind, text := lastBlockText(a); kind != blockPlain || !strings.HasPrefix(text, "Workspace added: ") {
 		t.Errorf("add_dir block = %v %q", kind, text)
 	}
@@ -903,7 +965,10 @@ func TestSettingsProjectWorkspacesAddAndEdit(t *testing.T) {
 	pickValue(t, a, "projects")
 	pickValue(t, a, "add")
 	replaceManageInput(t, a, "alpha")
-	replaceManageInput(t, a, "")
+	if d := openSelectDialog(t, a); d.Title() != "Project paths" {
+		t.Fatalf("paths step title = %q", d.Title())
+	}
+	pickValue(t, a, "done")
 	// Активные workspace есть → открыт переключаемый список.
 	d := openSelectDialog(t, a)
 	if d.Title() != "Project workspaces: alpha" {
@@ -1005,18 +1070,32 @@ func TestSettingsProjectWorkspacesAddStepBackAndPaths(t *testing.T) {
 	pickValue(t, a, "projects")
 	pickValue(t, a, "add")
 	replaceManageInput(t, a, "beta")
-	if d := openInputDialog(t, a); d.Title() != "Project paths" {
+	if d := openSelectDialog(t, a); d.Title() != "Project paths" {
 		t.Fatalf("paths step title = %q", d.Title())
 	}
-	replaceManageInput(t, a, p1)
+	pickValue(t, a, "add")
+	pickFolderManual(t, a, p1)
+	if d := openSelectDialog(t, a); d.Title() != "Project paths" {
+		t.Fatalf("после add ожидался шаг путей, получено %q", d.Title())
+	}
+	if !hasSelectValue(a, "rm:"+cleanAbsPath(t, p1)) {
+		t.Fatalf("после add нет rm:p1: %v", dialogValues(t, a))
+	}
+	pickValue(t, a, "done")
 	if d := openSelectDialog(t, a); d.Title() != "Project workspaces: beta" {
 		t.Fatalf("workspaces step title = %q", d.Title())
 	}
 	pickValue(t, a, "back")
-	if d := openInputDialog(t, a); d.Title() != "Project paths" || d.Value() != p1 {
-		t.Fatalf("после Back ожидался ввод путей с %q, получено %q %q", p1, d.Title(), d.Value())
+	if d := openSelectDialog(t, a); d.Title() != "Project paths" {
+		t.Fatalf("после Back ожидался шаг путей, получено %q", d.Title())
 	}
-	replaceManageInput(t, a, p1)
+	if !hasSelectValue(a, "rm:"+cleanAbsPath(t, p1)) {
+		t.Fatalf("после Back потерян rm:p1: %v", dialogValues(t, a))
+	}
+	pickValue(t, a, "done")
+	if d := openSelectDialog(t, a); d.Title() != "Project workspaces: beta" {
+		t.Fatalf("workspaces step после Back: title = %q", d.Title())
+	}
 	pickValue(t, a, "done")
 	if d := openInputDialog(t, a); d.Title() != "Project description" {
 		t.Fatalf("после done ожидалось описание, получено %q", d.Title())
@@ -1043,7 +1122,11 @@ func TestSettingsProjectWorkspacesAddStepBackAndPaths(t *testing.T) {
 		t.Fatalf("Back из редактора: ожидались actions, получено %q", d.Title())
 	}
 	pickValue(t, a, "paths")
-	pickValue(t, a, "rm:"+storedPath)
+	if d := openSelectDialog(t, a); d.Title() != "Paths: beta" {
+		t.Fatalf("paths editor title = %q", d.Title())
+	}
+	pickValue(t, a, "remove")
+	pickValue(t, a, "target:"+storedPath)
 	if kind, text := lastBlockText(a); kind != blockPlain || text != "Path removed: "+storedPath {
 		t.Errorf("path removed block = %v %q", kind, text)
 	}

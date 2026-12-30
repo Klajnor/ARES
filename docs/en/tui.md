@@ -44,8 +44,9 @@ Navigation: [Documentation index](../README.md) · [CLI and RPC](cli-rpc.md) · 
   project, `rm <name>` removes one, `none`/`-` detaches all; archived projects are hidden from the picker
   unless already linked and cannot be newly linked), `/workspace [list | add <name|dir> | rm <name|dir>] |
   favorite add|rm|list` (without an argument in fullscreen — a toggle picker over named workspaces (active
-  plus linked archived, `[x]`/`[ ] name` with the path and an `(archived)` suffix) with "Add directory…",
-  "Detach all", "Details" and "Close" rows; `list`/details show explicit session directories, linked
+  plus linked archived, `[x]`/`[ ] name` with the path and an `(archived)` suffix) with "Add directory…"
+  (opens the folder browser to pick a folder), "Detach all", "Details" and "Close" rows; `list`/details
+  show explicit session directories, linked
   workspace names, effective workspaces and favorites (info dialog in fullscreen, text in line mode);
   `add <name|dir>` links a registry workspace by name (if it exists) or attaches a raw directory;
   `rm <name|dir>` detaches a linked named workspace or a raw directory; `favorite add|rm|list` manages
@@ -471,7 +472,7 @@ and tests keep the line-based mode.
   used by `/help` (commands + keys info dialog), `/sessions` (session list → action menu: Use session,
   Rename…, Delete, Cancel; the New row → new-session confirmation), `/knowledge` (list and search → note),
   `/project` (toggle picker `[x]`/`[ ]` → reopens after each toggle), `/workspace` (named workspaces toggle
-  picker + "Add directory…", "Detach all", "Details", "Close"), `/agent` (agent dialog → session agent
+  picker + "Add directory…" (folder browser), "Detach all", "Details", "Close"), `/agent` (agent dialog → session agent
   switch, or "Agent settings…" → agent list ("+ Add agent…" creation wizard) → actions "Model and effort…" /
   "System prompt…" / "Permissions…" / "Reset to default model" / "Delete agent" (non-built-in only) /
   "Back" → model picker → effort picker (or the System prompt
@@ -488,8 +489,9 @@ and tests keep the line-based mode.
   "Fallback" opens the fallback chain editor (agent picker with the primary agent first → chain of
   `agents.<id>.fallback` models: add from connected providers/visible models, move up/down, remove,
   maximum 8);
-  "Projects" / "Workspaces" open the registry managers: lists, add/edit paths prompts, rename/description
-  inputs, archive/restore apply immediately without confirm dialogs),
+  "Projects" / "Workspaces" open the registry managers: lists, folder paths chosen via the folder browser
+  (project wizard "Project paths" step, project directory editor add/remove/change, workspace add/change
+  path), rename/description inputs, archive/restore apply immediately without confirm dialogs),
   `/model` and `/thinking` (pickers), `/session` (management menu without an argument, details info dialog;
   Rename…/Projects… (the project toggle picker)/Add workspace…/Remove workspace…/Link tracker task…
   sub-dialogs), `/detail` (full session usage info dialog: session/id/role/sessions count, tokens with cache
@@ -866,18 +868,36 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     full mapping.
 - **Projects and Workspaces managers** (`/settings` → "Projects" / "Workspaces", fullscreen mode; replace
   delete with archive):
+  - **Folder browser** (`internal/interfaces/tui/folderpicker.go`, `openFolderPicker`): a reusable dialog to
+    pick an existing folder instead of typing a path. It shows the current directory (a cleaned path line
+    above the list), the subdirectories (hidden names starting with `.` are skipped on all OSes, and names
+    starting with `$` on Windows, e.g. `$RECYCLE.BIN`; files and symlinks are skipped; sorted
+    case-insensitively), `..` (unless at the root), "Home", "/ (root)" (Unix) or "Drives…" (Windows: a list
+    of drive roots with "Back"), "Select this folder" and "Enter path manually…". Selecting a subdirectory
+    opens the browser there (scroll/filter/mouse from the select dialog). An unreadable directory shows
+    "Cannot read directory: …" above the list and keeps the navigation items. "Enter path manually…" opens
+    a text input prefilled with the current directory: a non-directory path shows "not a directory: …" and
+    reopens the input with the same value; Esc in the input returns to the browser (Esc in the browser
+    cancels). The start directory falls back from the requested one to the runtime workspace, the home
+    directory and the process cwd.
   - "Projects": a list of active projects (`name` + VCS/paths/`ws: …` description), "＋ Add project…" (steps:
-    name → folders separated by `;` (existing directories; may be empty when workspaces are chosen; VCS is
+    name → "Project paths" select (the list of chosen directories — selecting one removes it; "＋ Add
+    directory…" opens the folder browser; "Done"; "Back"; may be empty when workspaces are chosen; VCS is
     recomputed) → workspaces step (when active workspaces exist: toggle list `[x]`/`[ ]` with "Done" and
-    "Back" returning to path input; skipped otherwise) → description (optional)), "Archived (N)…" and
-    "Back". A project is defined by explicit folders and/or attached named workspaces (at least one source).
+    "Back" returning to the paths step with the chosen directories kept; skipped otherwise) → description
+    (optional)), "Archived (N)…" and "Back". A project is defined by explicit folders and/or attached named
+    workspaces (at least one source).
     Project names are human-readable by the same rule as
     named workspaces: letters of any alphabet (any case), digits, space and `_ . - ( ) + , & '`; the first
     character is a letter or digit; 1..100 characters; `..` is forbidden; leading/trailing spaces are trimmed
     and inner whitespace runs collapse to one space; duplicates, lookup and rename are case-insensitive.
     Selecting an active project opens its actions:
-    "Edit description…", "Paths…" (list of current folders — selecting one removes it; the last folder may
-    be removed when workspaces are attached; "Add path…" adds another existing directory), "Workspaces…"
+    "Edit description…", "Paths…" (directory editor: each current directory is a row — selecting a row
+    changes it; "＋ Add directory…" picks a new folder in the folder browser, a duplicate is ignored;
+    "Remove directory…" lists the directories and removes the chosen one — the last directory of a project
+    without workspaces cannot be removed (`tui.manage.project.lastDirRequired`); "Change directory…" picks
+    an existing directory and opens the folder browser to replace it; statuses "Path added/changed/removed"),
+    "Workspaces…"
     (toggle list of active and already-linked archived workspaces; attaching/detaching shows a status; a
     project without explicit paths cannot detach its last workspace — `sourcesRequired`), "Rename…" (updates
     session and task references), "Archive" (hides from the
@@ -887,10 +907,12 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   - "Workspaces": a list of active named workspaces (`name` + path), "＋ Add workspace…" (name — human-readable:
     letters of any alphabet including uppercase/Cyrillic, digits, space and `_ . - ( ) + , & '`; must start
     with a letter or digit; max 100 characters; `..` is forbidden; leading/trailing spaces are trimmed and
-    inner whitespace runs collapse to one space; duplicates, lookup and rename are case-insensitive → path,
-    prefilled with the runtime workspace; the path
-    must be an existing directory), "Archived (N)…" and "Back". Selecting a workspace opens its actions: "Change
-    path…", "Rename…" (updates session references), "Archive", "Back"; the archived list offers
+    inner whitespace runs collapse to one space; duplicates, lookup and rename are case-insensitive → path
+    chosen in the folder browser (start: the runtime workspace; "Enter path manually…" for typing;
+    the path must be an existing directory)), "Archived (N)…" and "Back". Selecting a workspace opens its
+    actions: "Change
+    path…" (folder browser, start: the current path), "Rename…" (updates session references), "Archive",
+    "Back"; the archived list offers
     "Restore" / "Back". No delete action in the UI.
 - **`/model [provider/model]`**: without an argument (fullscreen mode) — a picker: models of all providers
   in the loaded list (built-in presets + `models.json`, see [config.md](config.md); the current model is marked "current",
@@ -1144,7 +1166,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
   the chat probe). If `models.json` fails to load, a localized error is shown and the menu works on built-in
   presets. `/settings` is fullscreen-only: in line mode it prints a hint.
 - **`/session [details|name|project|workspace|task|clone|fork|compact|export|copy]`**: without an argument
-  in fullscreen mode — the session management menu: Details, Rename…, Projects…, Add workspace…, Remove
+  in fullscreen mode — the session management menu: Details, Rename…, Projects…, Add workspace… (folder
+  browser), Remove
   workspace…, Link tracker task…, Clone, Fork…, Compact, Export, Copy last answer, Revert file edits…,
   Close; in line mode —
   the current session details and the usage hint. Details show id, title, role, projects, task, linked
@@ -1249,8 +1272,8 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
 - **`/workspace [list | add <name|dir> | rm <name|dir>] | favorite add|rm|list`**: without an argument in
   fullscreen — a toggle picker over named registry workspaces (active plus linked archived ones):
   `[x] name` / `[ ] name` with the path as description and `(archived)` for archived ones; selecting a row
-  links/unlinks the named workspace and reopens the picker; extra rows "Add directory…" (input dialog to
-  attach a raw session directory), "Detach all" (clears explicit directories and named links), "Details"
+  links/unlinks the named workspace and reopens the picker; extra rows "Add directory…" (opens the folder
+  browser to attach a raw session directory), "Detach all" (clears explicit directories and named links), "Details"
   and "Close". `list` (and the picker's "Details") opens the workspaces info: explicit session directories,
   linked named workspaces (`name — path`), effective workspaces and favorite directories (`FormatFavorites`)
   — an info dialog in fullscreen, text in line mode. `add <name|dir>` links the registry workspace when a

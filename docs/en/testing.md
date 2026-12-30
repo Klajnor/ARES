@@ -1249,26 +1249,50 @@ Providers → List → actions → "Disconnect provider", confirm default No; Ye
 and sets the status "Provider disconnected: X"),
 `TestFullscreenMovedHintRussian` (a moved command (`clone`) prints the localized RU `tui.cmdMoved` hint in
 the fullscreen TUI).
+TUI folder browser (`internal/interfaces/tui/folderpicker_test.go`, `folderpicker_windows_test.go`):
+`TestFolderPickerNavigatePickCancel` (subdirectories only, hidden `.` names, files and symlinks skipped;
+`nav:up`, `dir:`, `pick`, `manual`; `nav:root` on Unix / `nav:drives` on Windows; navigating in and up, pick
+returns the clean absolute path, Esc calls onCancel), `TestFolderPickerStartDirFallback` (missing/empty
+startDir falls back to the runtime workspace), `TestFolderPickerManualInput` (prefilled input with the
+current directory; existing folder picked; a missing path shows `not a directory` and reopens the input with
+the entered value; Esc in the input returns to the browser, Esc in the browser cancels),
+`TestFolderPickerUnreadableDirectory` (`folderPickerReadDir` hook returns an error → "Cannot read directory"
+notice, navigation rows kept, the unreadable folder can still be picked), `TestFolderPickerHomeAndRootItems`
+(Unix: `nav:home`/`nav:root`, root has no `nav:up`), `TestFolderPickerDrivesWindows` (Windows:
+`folderPickerDrives` returns at least one root; `nav:drives` → "Drives" list with `drive:` rows and `back`;
+picking a drive root opens the browser there).
+TUI project directory actions (`internal/interfaces/tui/project_directories_test.go`):
+`TestSettingsProjectDirectoriesAddRemoveChange` (editor rows `edit:<path>`, add via the folder browser,
+duplicate add silently reopens, remove via `target:<path>`, change via `target:<path>` and via the row,
+Esc in the browser returns to the editor, Back to actions),
+`TestProjectLastDirectoryRemovalRequiresWorkspace` (removing the last directory of a project without
+workspaces fails with `lastDirRequired`; after attaching a workspace the removal succeeds and the editor
+shows only "＋ Add directory…"/"Back"; add from a workspace-only project works).
 TUI projects/workspaces managers and link commands (`internal/interfaces/tui/projects_workspaces_test.go`):
-`TestSettingsProjectsManager` (add project: name → `;`-separated paths → description, edit description,
-paths add/remove, rename, archive, archived list → restore, Back returns to settings; invalid name `Bad/Name`),
+`TestSettingsProjectsManager` (add project: name → "Project paths" select (two folders via the folder
+browser, manual input) → "Done" → description, edit description, directory editor remove/add/change,
+rename, archive, archived list → restore, Back returns to settings; invalid name `Bad/Name`),
 `TestSettingsProjectsHumanReadableNames` (add `"  Мои   проекты  "` → normalized status `Project added: Мои проекты`,
 rename `мои проекты 2` → status with normalized new name, workspace `"  Team's   (v2) + QA, & Ops  "` created
 and found case-insensitively, `/project` picker checkbox with a human-readable name),
-`TestSettingsWorkspacesManager` (add workspace: name → path prefilled with the runtime workspace, change
-path, rename, archive, restore), `TestSettingsProjectWorkspacesAddAndEdit` (add project via the wizard with
-empty paths → workspace toggle step → description; "Workspaces…" editor attach/detach statuses, last
-workspace of a path-less project refused with `sourcesRequired` and picker reopened), 
-`TestSettingsProjectWorkspacesAddStepBackAndPaths` ("Back" from the workspace step keeps the entered paths;
-last explicit path can be removed when a workspace is attached), `TestProjectEmptyHint` (no active projects → hint points to `/settings`),
+`TestSettingsWorkspacesManager` (add workspace: name → folder browser "Workspace path" starting at the
+runtime workspace → manual input, change path via the folder browser starting at the current path, rename,
+archive, restore), `TestSettingsProjectWorkspacesAddAndEdit` (add project via the wizard with
+empty paths ("Project paths" → "Done") → workspace toggle step → description; "Workspaces…" editor
+attach/detach statuses, last workspace of a path-less project refused with `sourcesRequired` and picker
+reopened),
+`TestSettingsProjectWorkspacesAddStepBackAndPaths` ("Back" from the workspace step keeps the chosen
+directories; last explicit path can be removed when a workspace is attached), `TestProjectEmptyHint` (no
+active projects → hint points to `/settings`),
 `TestProjectToggleAndArgs` (toggle picker `[x]`/`[ ]` over active + linked archived projects, `(archived)`
 description, toggling reopens the picker, "Detach all", args `list`/`<name>`/`rm <name>`/`none`, several
 projects linked, archived rejected for new links), `TestWorkspaceToggleAndArgs` (named workspaces toggle
-picker + "Add directory…", "Detach all", "Details", `add`/`rm <name|dir>` name-or-dir logic, archived
-rejection, favorites unchanged), `TestLineModeProjectsWorkspaces` (line `/project` list/args, line
-`/workspace add|rm <name|dir>`, `/workspace list` with named workspaces, `/session project|workspace`
-args), `TestExportJSONLProjectsWorkspacesHeader` (JSONL export header has `projects` + `workspace_names`
-and the legacy `project`/`workspaces` fields), `TestProjectsWorkspacesRussian` (RU labels/statuses).
+picker + "Add directory…" (folder browser), "Detach all", "Details", `add`/`rm <name|dir>` name-or-dir
+logic, archived rejection, favorites unchanged), `TestLineModeProjectsWorkspaces` (line `/project`
+list/args, line `/workspace add|rm <name|dir>`, `/workspace list` with named workspaces, `/session
+project|workspace` args), `TestExportJSONLProjectsWorkspacesHeader` (JSONL export header has `projects` +
+`workspace_names` and the legacy `project`/`workspaces` fields), `TestProjectsWorkspacesRussian` (RU
+labels/statuses).
 TUI instant commands (`internal/interfaces/tui/instant_commands_test.go`): `TestImmediateCommandFlags`
 (`Immediate: true` exactly on the 12 dialog/menu/info commands — help, sessions, session, tree, project,
 workspace, knowledge, model, thinking, agent, evolution, settings; non-immediate: `quit` (side-effect/exit),

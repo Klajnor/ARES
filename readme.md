@@ -198,7 +198,8 @@
   TUI `@<path>`, веб-кнопка прикрепления; хранятся в JSONL сессии и пересылаются модели (OpenAI-совместимые
   и Anthropic); текст-подпись обязателен, RPC и изображения в результатах инструментов пока не поддержаны.
 - **Workspace, проекты и задачи**: несколько workspace и несколько проектов у сессии, реестры проектов и
-  именованных воркспейсов (управление в `/settings` TUI: добавление, пути, привязка воркспейсов,
+  именованных воркспейсов (управление в `/settings` TUI: добавление, выбор папок файловым браузером,
+  действия «добавить/удалить/изменить директорию» у проекта, пути, привязка воркспейсов,
   переименование с обновлением ссылок, архив вместо удаления используемых сущностей); проект задаётся
   явными путями и/или воркспейсами (`ares projects add ... [--workspace <имя>]...`, пути воркспейсов входят
   в проект), задачи, избранное, поиск сессий; жёсткие path-guards.
@@ -517,7 +518,8 @@ English).
   web attach button; stored in the session JSONL and re-sent to the model (OpenAI-compatible and Anthropic);
   a text caption is required, RPC and tool-result images are not supported yet.
 - **Workspaces, projects and tasks**: multiple session workspaces and multiple projects per session,
-  project and named-workspace registries (managed in the TUI `/settings`: add, paths, attaching workspaces,
+  project and named-workspace registries (managed in the TUI `/settings`: add, folder selection in the file
+  browser, project directory add/remove/change actions, paths, attaching workspaces,
   rename updating links, archive instead of delete for used entities); a project is defined by explicit paths
   and/or workspaces (`ares projects add ... [--workspace <name>]...`, workspace paths become project paths),
   tasks, favorites, session search; strict path guards.
