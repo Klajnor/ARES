@@ -1640,12 +1640,18 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   provider preset matched via `providers.MatchIn` from the effective `ARES_PROVIDER`/`ARES_BASE_URL`
   (`legacyAPIKeyProvider`; no match → `custom`) only if that provider has no named keys yet (otherwise the
   legacy rows are removed without importing); the legacy rows are deleted from `settings` and removed from
-  the exported map (never exported to env); exports stored values into the process env without overriding it
-  (process env > DB > imported legacy `.env`), files `.env` are left untouched. Tests:
+  the exported map (never exported to env); exports only known settings keys into the process env without
+  overriding it (process env > DB > imported legacy `.env`), files `.env` are left untouched. The whitelist
+  `settingsEnvKeys` (built once from `providers.Presets()`/`KeyEnvList()`) covers the 13 `self_config` keys,
+  `ARES_STATUS_CONTEXT`, `ARES_SCOPED_MODELS`, `ARES_MOUSE` and provider API-key env names (`DEEPSEEK_API_KEY`,
+  `OPENCODE_API_KEY`, ...); internal/UI DB rows (`ui_hidden_models`, `permissions_policy`) and any unknown
+  keys stay in the DB only and never reach the process env or child processes (legacy `.env` is still imported
+  into the DB in full). Tests:
   `internal/config/settings_test.go` (`TestLoadSettingsMigratesLegacyAPIKey`,
   `TestLoadSettingsMigrationProviderPresets`,
   `TestLoadSettingsMigrationExistingProviderKeysNotOverwritten`,
-  `TestLoadSettingsMigratesLegacyDotEnvAPIKeyOnce`, `TestLoadSettingsEmptyDBWithLegacyEnvImports`). `ApplySettings` adopts legacy `.env`, `roles.json`,
+  `TestLoadSettingsMigratesLegacyDotEnvAPIKeyOnce`, `TestLoadSettingsEmptyDBWithLegacyEnvImports`,
+  `TestLoadSettingsExportsOnlyKnownSettingsKeys`). `ApplySettings` adopts legacy `.env`, `roles.json`,
   `data` from the repo root into the settings dir, then calls `LoadSettings` (`SettingsErr`). Global settings
   (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits,
   context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000;

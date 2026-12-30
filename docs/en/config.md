@@ -196,7 +196,10 @@ concurrently without "database is locked", and each handle sees fresh committed 
 SQLite keeps side files `ares.db-wal` and `ares.db-shm` next to `ares.db` (checkpointed and removed on a
 clean close; back them up together with `ares.db`, or copy after ARES exits). `ares.db` (it holds the
 encrypted API keys) is the settings file to back up. Process environment variables (`AI_API_KEY`, `ARES_*`) override
-stored settings. A legacy `.env` (first `<settings dir>/.env`, then the ARES repo root `.env`; settings dir
+stored settings. From `ares.db` only known configuration keys are exported into the process environment (and hence
+into child processes): the 13 `self_config` keys, `ARES_STATUS_CONTEXT`, `ARES_SCOPED_MODELS`, `ARES_MOUSE` and the
+provider API-key env names (`KeyEnvList()`, e.g. `DEEPSEEK_API_KEY`, `OPENCODE_API_KEY`); internal/UI DB rows
+(`ui_hidden_models`, `permissions_policy`) and unknown keys stay in the DB only. A legacy `.env` (first `<settings dir>/.env`, then the ARES repo root `.env`; settings dir
 values win) is imported once into the DB while the `settings` table has no rows and no named keys exist;
 afterwards `.env` is ignored
 and `ares setup` neither creates nor updates it. Settings keys are written by the TUI menu (`/settings`:
