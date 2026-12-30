@@ -50,6 +50,10 @@ error), and any name not starting with `evolution/` gets the `evolution/` prefix
 Provenance build: `scripts/build.ps1` (`-ldflags -X ares/internal/buildinfo.*`); without ldflags
 Repository/Upstream/Version/Commit are derived from git and `ARES_GITHUB_REPO`/`ARES_UPSTREAM_REPO`, and
 Version comes from `git describe --tags --always` (release tags already exist: `v0.0.0.1`, `v0.0.0.2`).
+Windows builds also stamp the version into the exe properties (`FileVersion` `X.Y.Z.W`, `ProductVersion` =
+the build version `v0.0.0.N`/git describe): before `go build` `scripts/build.ps1` regenerates
+`cmd/ares/rsrc_windows_<arch>.syso` via `go run ./scripts/winres` (the release workflow and
+`ares trial build` do the same; `.syso` is in `.gitignore`).
 Versions and releases: versions are annotated git tags `v0.0.0.N` on `main` (started from `v0.0.0.1`,
 current is `v0.0.0.2`). `scripts/release.ps1 [-Version <x.y.z.w>] [-Remote <r>] [-DryRun]` requires a clean
 `main` branch, computes the next 4-part version from the existing `v*` tags (or takes `-Version`; no tags →

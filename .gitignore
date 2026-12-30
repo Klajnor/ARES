@@ -10,3 +10,4 @@ agents.json
 roles.json
 .tools/
 *.exe
+*.syso

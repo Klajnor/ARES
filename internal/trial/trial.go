@@ -401,7 +401,13 @@ func BuildWithOptions(ctx context.Context, rootDir string, opts BuildOptions) (R
 	args := []string{"build", "-ldflags", strings.Join(ldflags, " "), "-o", trial, "./cmd/ares"}
 
 	checks := make([]Check, 0, 3)
-	res, berr := runProcess(ctx, goBin, args, rootDir, buildTimeout)
+	// Windows VERSIONINFO-ресурс (.syso) до сборки: FileVersion/ProductVersion в
+	// свойствах exe совпадают с версией сборки (не-Windows и фикстуры без cmd/ares — no-op).
+	var res selfupdate.CmdResult
+	berr := writeWindowsVersionResources(rootDir, version, commit)
+	if berr == nil {
+		res, berr = runProcess(ctx, goBin, args, rootDir, buildTimeout)
+	}
 	if berr != nil {
 		detail := fsutil.Truncate(combinedOutput(res), maxErrorDetail)
 		if d := strings.TrimSpace(detail); d != "" {
@@ -1074,6 +1080,9 @@ func buildProductionBinary(ctx context.Context, rootDir string) error {
 		version = "dev"
 	}
 	commit := strings.TrimSpace(info.Commit)
+	if werr := writeWindowsVersionResources(rootDir, version, commit); werr != nil {
+		return trialErr("trial.error.build", sanitizeDetail(werr.Error()))
+	}
 	newPath := filepath.Join(rootDir, binDirName, exeName(productionBinary+".new"))
 	ldflags := buildLDFlags(info.Repository, info.Upstream, version, commit)
 	args := []string{"build", "-ldflags", strings.Join(ldflags, " "), "-o", newPath, "./cmd/ares"}

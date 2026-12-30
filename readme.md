@@ -234,7 +234,7 @@ go run ./cmd/ares run "Проверь статус проекта"  # headless-�
 go run ./cmd/ares doctor                        # диагностика (Go SDK, git, конфиг, роли, исходники)
 go run ./cmd/ares update --check                # проверить обновление из GitHub-релизов
 go run ./cmd/ares --help
-powershell -File scripts/build.ps1              # → bin/ares.exe с версией/происхождением
+powershell -File scripts/build.ps1              # → bin/ares.exe с версией/происхождением (+ Windows VersionInfo: FileVersion/ProductVersion)
 powershell -File scripts/release.ps1            # следующий тег релиза v0.0.0.N: создать и запушить
 ```
 
@@ -530,7 +530,7 @@ go run ./cmd/ares run "Check project status"    # headless run (roles/delegation
 go run ./cmd/ares doctor                        # diagnostics (Go SDK, git, config, roles, sources)
 go run ./cmd/ares update --check                # check for a GitHub release update
 go run ./cmd/ares --help
-powershell -File scripts/build.ps1              # → bin/ares.exe with version/provenance
+powershell -File scripts/build.ps1              # → bin/ares.exe with version/provenance (+ Windows VersionInfo: FileVersion/ProductVersion)
 powershell -File scripts/release.ps1            # next release tag v0.0.0.N: create and push
 ```
 
