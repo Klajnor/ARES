@@ -476,10 +476,13 @@ func (s *Store) readMessagesLocked(sessionID string) ([]llm.Message, error) {
 	if err != nil {
 		return nil, err
 	}
+	session, err := s.getSessionLocked(sessionID)
+	if err != nil {
+		return nil, err
+	}
 	if len(entries) == 0 {
 		return []llm.Message{}, nil
 	}
-	session, _ := s.getSessionLocked(sessionID)
 	return projectBranch(branchEntriesLocked(session, entries)), nil
 }
 

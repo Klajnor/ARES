@@ -127,9 +127,63 @@ func authSchemeToken(v string) (string, bool) {
 	return "", false
 }
 
-// applyHeaders раскрывает ${ENV}/$ENV в пользовательских заголовках, регистрирует секреты
-// (значения упомянутых env, секретных заголовков и токены после Bearer/Basic) и выставляет
-// протокольные заголовки ПОСЛЕ пользовательских, переопределяя одноимённые.
+// expandHeaderEnv раскрывает в значении заголовка ссылки ${NAME} (NAME — имя переменной
+// окружения: [A-Za-z_][A-Za-z0-9_]*); значения читаются из окружения процесса на каждый
+// запрос и регистрируются как секреты (RegisterSecret). Любой другой '$' (литеральный $,
+// $1, $$, $NAME без фигурных скобок, незакрытая ${) остаётся как есть: os.Expand портил
+// токены с '$' (например "Bearer ab$cd12" превращался в "Bearer ab").
+func expandHeaderEnv(raw string) string {
+	if !strings.Contains(raw, "${") {
+		return raw
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); {
+		if raw[i] == '$' && i+1 < len(raw) && raw[i+1] == '{' {
+			rest := raw[i+2:]
+			if closeRel := strings.IndexByte(rest, '}'); closeRel >= 0 {
+				name := rest[:closeRel]
+				if isHeaderEnvName(name) {
+					ev := os.Getenv(name)
+					if strings.TrimSpace(ev) != "" {
+						security.RegisterSecret(strings.TrimSpace(ev))
+					}
+					b.WriteString(ev)
+					i += 2 + closeRel + 1
+					continue
+				}
+			}
+		}
+		b.WriteByte(raw[i])
+		i++
+	}
+	return b.String()
+}
+
+// isHeaderEnvName сообщает, является ли name корректным именем переменной окружения.
+func isHeaderEnvName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c == '_':
+		case c >= '0' && c <= '9':
+			if i == 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// applyHeaders раскрывает `${ENV}` (только фигурные скобки; прочие `$` — буквально) в
+// пользовательских заголовках, регистрирует секреты (значения упомянутых env, секретных
+// заголовков и токены после Bearer/Basic) и выставляет протокольные заголовки ПОСЛЕ
+// пользовательских, переопределяя одноимённые.
 func (c *httpClient) applyHeaders(req *http.Request) {
 	keys := make([]string, 0, len(c.headers))
 	for k := range c.headers {
@@ -140,14 +194,7 @@ func (c *httpClient) applyHeaders(req *http.Request) {
 		if strings.TrimSpace(k) == "" {
 			continue
 		}
-		rawVal := c.headers[k]
-		v := os.Expand(rawVal, func(envName string) string {
-			ev := os.Getenv(envName)
-			if strings.TrimSpace(ev) != "" {
-				security.RegisterSecret(strings.TrimSpace(ev))
-			}
-			return ev
-		})
+		v := expandHeaderEnv(c.headers[k])
 		if trimmed := strings.TrimSpace(v); trimmed != "" {
 			if isSecretHeaderName(k) {
 				security.RegisterSecret(trimmed)

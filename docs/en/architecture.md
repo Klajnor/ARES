@@ -2359,7 +2359,10 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `GetMessages` projects the active branch with compactions and branch summaries: a compaction drops older
   messages and prepends a `user` message `CompactionSummaryPrefix + summary`, keeping entries from
   `first_kept_id` on; a `branch_summary` appends a `user` message `BranchSummaryPrefix + summary` (earlier
-  messages are kept); originals stay in the file. `AddCompaction` validates the summary and that
+  messages are kept); originals stay in the file. `GetMessages` and `GetBranchEntries` propagate a session
+  metadata read error (`getSessionLocked`: corrupt `<id>.json` → «повреждённая мета сессии ...»); a
+  missing metadata file (legacy session) is not an error; test `TestGetMessagesCorruptMetaReturnsError`
+  (`internal/storage/messages_meta_test.go`). `AddCompaction` validates the summary and that
   `first_kept_id` is on the active branch (empty → self); `SetSessionLeaf(sessionID, entryID)` switches the
   leaf (empty clears the branch; a non-empty entry is validated; unknown entry/session errors);
   `AddBranchSummary(sessionID, summary, fromID)` validates a non-empty summary, appends a `branch_summary`
@@ -2545,9 +2548,14 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `evolution_setup` in gosdk.go/evolution_setup.go — install side effects; `self_config` lives in
   `app/selfconfig.go` as a runtime-bound tool; `knowledge_write` is sequential, other `knowledge_*` are
   parallel; `delegate` is registered sequential in `agent/system.go`), edit (`edit.go` `EditTool`:
-  parallel with a package `fileEditLocks sync.Map` per cleaned path (lowercased on Windows) held around
+  parallel with the shared per-path mutex `withPathWriteLock` (`write_lock.go`, `pathLocks` map keyed by
+  the canonical path — `RealpathOfNearestExisting`: symlinks/junctions, 8.3 short names, Win32 component
+  normalization, lowercased on Windows — with a refcount; the entry is deleted when refs drop to 0, so the
+  map does not grow) held around
   Lstat/read/check/write; root order default workspace → other workspace roots → ARES root; existing file
-  only, >16 MiB/binary rejected, CRLF/LF normalized and file EOL + permissions preserved, `old_string`
+  only, >16 MiB/binary rejected, `old_string` CRLF/LF-normalized for matching, bytes outside the replaced
+  fragment kept verbatim (mixed EOLs preserved), new lines take the fragment's/nearest-line EOL style,
+  permissions preserved, `old_string`
   unique unless `replace_all`, `isReadOnlyRole` denied; tests `edit_test.go`), search (`search.go`
   `SearchTools`: `grep` Go `regexp` line scan, `glob` filter, skips `.git`/`node_modules`/NUL binaries/
   >8 MiB files, `path:line: text` with 300-rune line cap, default `max_results` 100 clamp 1..500, zero
@@ -2663,7 +2671,9 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   to the `ConnectAll` ctx) + `mu`-guarded `sessionID`/`sessionGen`/`nextID`/`closed` + separate `initMu` for
   re-initialization (lock order: `initMu` → brief `mu`, never `mu` → `initMu`; HTTP calls never under `mu`,
   `initialize` under `initMu` bounded by `initCtx` = `ctx` with `initTimeout` 20 s); `applyHeaders`: user
-  headers sorted, `os.Expand` `${ENV}`/`$ENV` per request (values read fresh from env), `RegisterSecret` of
+  headers sorted, `${ENV}`-only expansion (`expandHeaderEnv`, braced form, env name
+  `[A-Za-z_][A-Za-z0-9_]*`; any other `$` stays literal — `os.Expand` corrupted tokens containing `$`)
+  per request (values read fresh from env), `RegisterSecret` of
   mentioned env values (min 4 chars), secret-named header values (`auth`/`key`/`token`/`secret`/`password`/
   `cookie`) and tokens after `Bearer `/`Basic `; protocol headers `Content-Type: application/json`,
   `Accept: application/json, text/event-stream`, `User-Agent: ares/<version>` and `Mcp-Session-Id` set
@@ -3374,8 +3384,9 @@ registered integration tools/prompts.
   deletes `<dataDir>/snapshots/<rootSessionID>` (`os.RemoveAll`, missing is not an error; invalid id or a
   path escaping `baseDir` is an error; empty dataDir/uninitialized store is a no-op) and clears the
   `metas`/`seen` cache entries of that directory and its subdirectories, never touching foreign directories.
-- `internal/tools/builtin/write_lock.go` holds the shared per-path mutex (`pathWriteLocks`, lower-case key on
-  Windows) used by `edit`, `self_write`, `workspace_write`; `edit.go` reuses its already-read `rawBytes` for
+- `internal/tools/builtin/write_lock.go` holds the shared per-path mutex (`pathLocks` map keyed by the
+  canonical path via `RealpathOfNearestExisting`, lower-case on Windows, refcounted entries removed at
+  refs == 0) used by `edit`, `self_write`, `workspace_write`; `edit.go` reuses its already-read `rawBytes` for
   `snapshots.Store.Capture`; `self_write`/`workspace_write` read the pre-image once under the lock via
   `write_snapshot.go` (`readWritePreimage`/`recordWriteSnapshot`/`emitWriteDiff`), pass `existed=false` for
   new files, and report `tools.FileDiffReport` after releasing the lock. Lock order is path-lock →
