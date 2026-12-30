@@ -70,6 +70,9 @@ type Provider struct {
 	// PromptCaching — явная настройка Anthropic cache_control: nil = авто (только api.anthropic.com),
 	// true/false = принудительно.
 	PromptCaching *bool
+	// ReasoningContentEcho — эхо reasoning_content в assistant-сообщениях (DeepSeek thinking mode):
+	// nil = авто (buildLLM: api.deepseek.com → true для non-anthropic), true/false = принудительно.
+	ReasoningContentEcho *bool
 }
 
 // KeyEnvList возвращает имена env-переменных с ключом: сначала KeyEnv, затем KeyEnvs,
@@ -331,6 +334,7 @@ func cloneProvider(p Provider) Provider {
 	}
 	p.Headers = cloneStringMap(p.Headers)
 	p.PromptCaching = cloneBoolPtr(p.PromptCaching)
+	p.ReasoningContentEcho = cloneBoolPtr(p.ReasoningContentEcho)
 	return p
 }
 
@@ -578,6 +582,7 @@ type providerFile struct {
 	MaxTokensField         *string           `json:"maxTokensField"`
 	BearerAuth             *bool             `json:"bearerAuth"`
 	PromptCaching          *bool             `json:"promptCaching"`
+	ReasoningContentEcho   *bool             `json:"reasoningContentEcho"`
 	Models                 []modelFile       `json:"models"`
 }
 
@@ -829,6 +834,7 @@ func providerFromFile(id string, ov providerFile) (Provider, error) {
 		MaxTokensField:         maxTokensField,
 		BearerAuth:             ov.BearerAuth != nil && *ov.BearerAuth,
 		PromptCaching:          cloneBoolPtr(ov.PromptCaching),
+		ReasoningContentEcho:   cloneBoolPtr(ov.ReasoningContentEcho),
 	}, nil
 }
 
@@ -1034,6 +1040,9 @@ func applyModelsData(list []Provider, data []byte) ([]Provider, error) {
 		}
 		if ov.PromptCaching != nil {
 			p.PromptCaching = cloneBoolPtr(ov.PromptCaching)
+		}
+		if ov.ReasoningContentEcho != nil {
+			p.ReasoningContentEcho = cloneBoolPtr(ov.ReasoningContentEcho)
 		}
 		if len(models) > 0 {
 			p.Models = models

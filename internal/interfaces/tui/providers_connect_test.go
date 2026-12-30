@@ -35,6 +35,9 @@ func newMenuAppFresh(t *testing.T) (*fsApp, map[string]string) {
 	for _, k := range menuEnvKeys {
 		t.Setenv(k, env[k])
 	}
+	// Файлы конфигурации ролей из процесса не должны подменять роли в изолированном каталоге.
+	t.Setenv("ARES_AGENTS_FILE", "")
+	t.Setenv("ARES_ROLES_FILE", "")
 	return newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"}), env
 }
 

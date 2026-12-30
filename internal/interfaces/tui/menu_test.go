@@ -33,6 +33,9 @@ var menuEnvKeys = []string{
 	"ARES_DATA_DIR", "ARES_HOME", "ARES_WORKSPACE", "ARES_MAX_STEPS", "ARES_MAX_TOKENS",
 	"ARES_SCOPED_MODELS",
 	"ARES_KNOWLEDGE_DIR", "ARES_KNOWLEDGE_SYNC_REMOTE", "ARES_KNOWLEDGE_SYNC_BRANCH", "ARES_KNOWLEDGE_SYNC_TOKEN",
+	// Файлы конфигурации ролей: реальный ARES_AGENTS_FILE/ARES_ROLES_FILE машины (supervisor и пр.)
+	// иначе подменяет роли/модели/усилия в изолированных тестах меню.
+	"ARES_AGENTS_FILE", "ARES_ROLES_FILE",
 }
 
 // newMenuApp создаёт тестовое приложение с изолированным окружением процесса.
@@ -49,6 +52,10 @@ func newMenuApp(t *testing.T) (*fsApp, map[string]string) {
 	for _, k := range menuEnvKeys {
 		t.Setenv(k, env[k])
 	}
+	// Файлы конфигурации ролей из процесса (ARES_AGENTS_FILE/ARES_ROLES_FILE, напр. supervisor'а)
+	// не должны подменять роли в изолированном каталоге настроек.
+	t.Setenv("ARES_AGENTS_FILE", "")
+	t.Setenv("ARES_ROLES_FILE", "")
 	a := newTestFSApp(t, root, ws, env, &fakeLLM{reply: "pong"})
 	return a, env
 }

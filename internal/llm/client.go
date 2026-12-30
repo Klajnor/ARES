@@ -60,6 +60,11 @@ type Client struct {
 	ReasoningEffortMap map[string]string
 	// PromptCaching — Anthropic cache_control (по умолчанию выкл — старое поведение).
 	PromptCaching bool
+	// EchoReasoningContent — эхом возвращать reasoning_content в assistant-сообщениях запроса
+	// (DeepSeek thinking mode требует обратной передачи; иначе HTTP 400). Пустое поле
+	// отсутствует по умолчанию; для DeepSeek assistant-сообщения без сохранённого reasoning
+	// получают reasoning_content: "".
+	EchoReasoningContent bool
 	// CostRates — локальные цены модели (USD за 1 млн токенов) для расчёта Usage.CostUSD.
 	CostRates CostRates
 }
@@ -522,9 +527,15 @@ type openAIMessage struct {
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	Name       string     `json:"name,omitempty"`
+	// ReasoningContent — только при EchoReasoningContent (DeepSeek thinking): указатель,
+	// чтобы поле вообще отсутствовало, когда эхо выключено.
+	ReasoningContent *string `json:"reasoning_content,omitempty"`
 }
 
-func toOpenAIMessages(messages []Message) []openAIMessage {
+// toOpenAIMessagesEx конвертирует сообщения для OpenAI-совместимого запроса; echo=true включает
+// эхо reasoning_content для DeepSeek thinking mode: assistant-сообщения несут сохранённый текст
+// или "" (если reasoning не сохранялся) — поле присутствует у всех assistant; прочие роли без поля.
+func toOpenAIMessagesEx(messages []Message, echo bool) []openAIMessage {
 	out := make([]openAIMessage, 0, len(messages))
 	for _, msg := range messages {
 		var content any = msg.Content
@@ -541,12 +552,18 @@ func toOpenAIMessages(messages []Message) []openAIMessage {
 			}
 			content = parts
 		}
+		var rc *string
+		if echo && msg.Role == "assistant" {
+			v := msg.ReasoningContent
+			rc = &v
+		}
 		out = append(out, openAIMessage{
-			Role:       msg.Role,
-			Content:    content,
-			ToolCalls:  msg.ToolCalls,
-			ToolCallID: msg.ToolCallID,
-			Name:       msg.Name,
+			Role:             msg.Role,
+			Content:          content,
+			ToolCalls:        msg.ToolCalls,
+			ToolCallID:       msg.ToolCallID,
+			Name:             msg.Name,
+			ReasoningContent: rc,
 		})
 	}
 	return out
@@ -620,7 +637,7 @@ func (c *Client) openAIRequestBody(messages []Message, opts ChatOptions, stream 
 	}
 	reqBody := openAIRequest{
 		Model:           model,
-		Messages:        toOpenAIMessages(messages),
+		Messages:        toOpenAIMessagesEx(messages, c.EchoReasoningContent),
 		Stream:          stream,
 		Temperature:     opts.Temperature,
 		ReasoningEffort: c.effectiveReasoningEffort(),
@@ -735,7 +752,7 @@ func parseOpenAIResponse(text []byte) (*ChatResponse, error) {
 	}
 
 	toolCalls := normalizeToolCalls(rawMsg.ToolCalls)
-	message := Message{Role: "assistant", Content: rawMsg.Content}
+	message := Message{Role: "assistant", Content: rawMsg.Content, ReasoningContent: rawMsg.ReasoningContent}
 	if len(toolCalls) > 0 {
 		message.ToolCalls = toolCalls
 	}
@@ -776,6 +793,7 @@ func (c *Client) chatOpenAIStream(ctx context.Context, messages []Message, opts 
 
 	var (
 		full         strings.Builder
+		reasoning    strings.Builder
 		toolCalls    = map[int]*openAIStreamToolCall{}
 		finishReason string
 		usage        *Usage
@@ -785,8 +803,9 @@ func (c *Client) chatOpenAIStream(ctx context.Context, messages []Message, opts 
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
-					Content   string `json:"content"`
-					ToolCalls []struct {
+					Content          string `json:"content"`
+					ReasoningContent string `json:"reasoning_content"`
+					ToolCalls        []struct {
 						Index    int    `json:"index"`
 						ID       string `json:"id"`
 						Type     string `json:"type"`
@@ -820,6 +839,10 @@ func (c *Client) chatOpenAIStream(ctx context.Context, messages []Message, opts 
 				if onDelta != nil {
 					onDelta(StreamDelta{Type: "text_delta", Text: choice.Delta.Content})
 				}
+			}
+			// reasoning_content (DeepSeek thinking) копится, но не стримится пользователю.
+			if choice.Delta.ReasoningContent != "" {
+				reasoning.WriteString(choice.Delta.ReasoningContent)
 			}
 			for _, tc := range choice.Delta.ToolCalls {
 				entry := toolCalls[tc.Index]
@@ -879,6 +902,9 @@ func (c *Client) chatOpenAIStream(ctx context.Context, messages []Message, opts 
 	}
 	calls = normalizeToolCalls(calls)
 	message := Message{Role: "assistant", Content: full.String()}
+	if s := reasoning.String(); s != "" {
+		message.ReasoningContent = s
+	}
 	if len(calls) > 0 {
 		message.ToolCalls = calls
 	}

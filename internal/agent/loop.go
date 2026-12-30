@@ -926,7 +926,11 @@ func RunAgent(ctx context.Context, opts RunAgentOptions, userInput string) (*Run
 
 		// В события и историю секреты не попадают: маскируем текст, аргументы и результаты.
 		// RawContent (thinking-блоки Anthropic с signature) сохраняем как есть для истории.
+		// reasoning_content (DeepSeek thinking) маскируем и эхом возвращаем в следующий запрос.
 		assistantMessage := llm.Message{Role: "assistant", Content: security.Redact(text), RawContent: assistant.RawContent}
+		if rc := security.Redact(assistant.ReasoningContent); rc != "" {
+			assistantMessage.ReasoningContent = rc
+		}
 		if len(toolCalls) > 0 {
 			assistantMessage.ToolCalls = redactToolCalls(toolCalls)
 		}

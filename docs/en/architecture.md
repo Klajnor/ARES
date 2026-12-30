@@ -1939,6 +1939,17 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `max_tokens - 4096` (or `- 1024` for tiny limits) and thinking disabled when < 1024 remains; default
   max_tokens 8192 gives 8192/9216/9216/12288/16384/24576/40960 for unset/minimal/low/medium/high/xhigh/max);
   omitted when unset or `DisableReasoningEffort`.
+  `reasoning_content` echo (DeepSeek thinking mode): `Message.ReasoningContent` is parsed from OpenAI-compatible
+  responses (normal and SSE `delta.reasoning_content`, accumulated but never streamed to the user as deltas) and
+  persisted in the session history (redacted like content). With `Client.EchoReasoningContent` every assistant
+  message carries `reasoning_content` (the stored text or `""`; other roles omit the field) — required by
+  DeepSeek thinking mode, which answers `HTTP 400` otherwise (notably after a length-truncated answer with
+  tool calls). `buildLLM` enables it automatically when the role provider is not anthropic and the base URL
+  host contains `api.deepseek.com`, or forces it via the provider-level `reasoningContentEcho` option
+  (`ResolveModelRuntimeSettings.ReasoningContentEcho`); off by default for every other endpoint (the field is
+  absent from requests — backward compatible). Anthropic paths are untouched. Tests:
+  `internal/llm/reasoning_echo_test.go`, `internal/agent/reasoning_echo_test.go`,
+  `internal/providers/reasoning_echo_test.go`.
   Timeout: per-request timeout (including body read) comes from the resolved role (`llm_timeout`, seconds,
   default 120; `ARES_LLM_TIMEOUT` / `ARES_<ROLE>_LLM_TIMEOUT` / `agents.json` / `roles.json`).
   Headers: `Client.UserAgent` (optional test override; empty → `defaultUserAgent()` = `ares/<version>` from
@@ -2027,7 +2038,7 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   `Presets()` returns a copy in order (static, no env resolution), `Find(id)` (case-insensitive), `Match`/`MatchIn(list, api, baseURL)`
   (case-insensitive, trailing `/` ignored, empty URL and `custom` never match), `ModelsFor`/
   `ModelsForIn(list, api, baseURL)`. `Load(settingsDir)` reads the optional `<settingsDir>/models.json`
-  (`{"providers": {<id>: {name, api, baseUrl, apiKey, keyEnv, keyEnvs, needsKey, keyHint, defaultModel, headers, disableReasoningEffort, maxTokensField, bearerAuth, promptCaching, models: [{id, desc, maxTokens, reasoning, noReasoningEffort, thinkingLevelMap, cost}]}}}`;
+  (`{"providers": {<id>: {name, api, baseUrl, apiKey, keyEnv, keyEnvs, needsKey, keyHint, defaultModel, headers, disableReasoningEffort, maxTokensField, bearerAuth, promptCaching, reasoningContentEcho, models: [{id, desc, maxTokens, reasoning, noReasoningEffort, thinkingLevelMap, cost}]}}}`;
   empty/whitespace settingsDir or a missing file → `Presets()`; `{}` / empty `providers` / top-level `null`
   → `Presets()` (no error; `json.Unmarshal` of `null` yields the zero struct); invalid JSON syntax or a
   non-object top level, e.g. an array, → error; unknown JSON fields ignored): validation — id regex

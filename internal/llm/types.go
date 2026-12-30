@@ -89,19 +89,24 @@ type Message struct {
 	CreatedAt  string          `json:"created_at,omitempty"`
 	Images     []Image         `json:"images,omitempty"`
 	RawContent json.RawMessage `json:"raw_content,omitempty"`
+	// ReasoningContent — сырой reasoning-текст assistant-сообщения (DeepSeek thinking mode и
+	// другие OpenAI-совместимые API): сохраняется в истории (session JSONL) и эхом возвращается
+	// в запрос (Client.EchoReasoningContent). Пользователю как content не показывается.
+	ReasoningContent string `json:"reasoning_content,omitempty"`
 }
 
 // UnmarshalJSON принимает content строкой или массивом частей (текст частей склеивается).
 func (m *Message) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		Role       string          `json:"role"`
-		Content    json.RawMessage `json:"content"`
-		ToolCalls  []ToolCall      `json:"tool_calls"`
-		ToolCallID string          `json:"tool_call_id"`
-		Name       string          `json:"name"`
-		CreatedAt  string          `json:"created_at"`
-		Images     []Image         `json:"images"`
-		RawContent json.RawMessage `json:"raw_content"`
+		Role             string          `json:"role"`
+		Content          json.RawMessage `json:"content"`
+		ToolCalls        []ToolCall      `json:"tool_calls"`
+		ToolCallID       string          `json:"tool_call_id"`
+		Name             string          `json:"name"`
+		CreatedAt        string          `json:"created_at"`
+		Images           []Image         `json:"images"`
+		RawContent       json.RawMessage `json:"raw_content"`
+		ReasoningContent string          `json:"reasoning_content"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -113,6 +118,7 @@ func (m *Message) UnmarshalJSON(data []byte) error {
 	m.CreatedAt = raw.CreatedAt
 	m.Images = raw.Images
 	m.RawContent = raw.RawContent
+	m.ReasoningContent = raw.ReasoningContent
 	m.Content = ContentToText(raw.Content)
 	return nil
 }

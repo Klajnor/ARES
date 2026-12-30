@@ -11,6 +11,7 @@ type ModelRuntimeSettings struct {
 	MaxTokensField         string            // "" | "max_tokens" | "max_completion_tokens"
 	AnthropicBearerAuth    bool
 	PromptCachingEnabled   bool
+	ReasoningContentEcho   *bool // nil = авто-детект (buildLLM); true/false = принудительно
 	Cost                   ModelCost
 }
 
@@ -33,6 +34,9 @@ func ResolveModelRuntimeSettings(list []Provider, api, baseURL, model string) Mo
 	} else {
 		res.PromptCachingEnabled = strings.EqualFold(strings.TrimSpace(api), "anthropic") &&
 			strings.Contains(strings.ToLower(baseURL), "api.anthropic.com")
+	}
+	if p.ReasoningContentEcho != nil {
+		res.ReasoningContentEcho = cloneBoolPtr(p.ReasoningContentEcho)
 	}
 	if m := modelInfoIn(p.Models, model); m != nil {
 		if m.NoReasoningEffort {

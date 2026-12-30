@@ -3,6 +3,19 @@
 Формат: новые записи сверху. Каждая запись — на русском и английском. /
 Newest entries first. Every entry is bilingual RU + EN.
 
+## 2026-12-31 — эхо `reasoning_content` для DeepSeek thinking mode (фикс HTTP 400)
+## 2026-12-31 — `reasoning_content` echo for DeepSeek thinking mode (HTTP 400 fix)
+
+### Русский
+- **Исправление**: DeepSeek (OpenAI-совместимый API, thinking mode) отвечал `HTTP 400: The reasoning_content in the thinking mode must be passed back to the API`, когда assistant-сообщения (особенно с tool_calls после обрезки по длине ответа) отправлялись обратно без поля `reasoning_content`. Теперь `llm.Message` хранит сырой `ReasoningContent` (парсится из ответов `choices[0].message.reasoning_content` и SSE `delta.reasoning_content` — накапливается, пользователю как дельты не показывается), сохраняется в истории сессии (session JSONL, `omitempty`; маскируется `security.Redact`, как контент) и эхом возвращается в запрос.
+- **Эхо в запросе** (`llm.Client.EchoReasoningContent`): каждый assistant-сообщение несёт `reasoning_content` — сохранённый текст или `""` (DeepSeek не должен отвечать 400); у не-assistant ролей поле отсутствует. По умолчанию выключено — поле в запрос к OpenAI-совместимому API вообще не добавляется (обратная совместимость). Включение: авто-детект (провайдер роли не anthropic + host base URL содержит `api.deepseek.com`) либо принудительно через provider-level опцию `reasoningContentEcho` (`true`/`false`) в `models.json`; значение прокидывается `ResolveModelRuntimeSettings.ReasoningContentEcho` → `buildLLM`. Anthropic-ветки не тронуты. Это устраняет 400 и на пути recovery «length с tool_calls» (`loop.go`): усечённый assistant-ответ с partial tool_calls и reasoning_content теперь уносит reasoning в историю, и следующий запрос проходит.
+
+### English
+- **Fix**: DeepSeek (OpenAI-compatible API, thinking mode) answered `HTTP 400: The reasoning_content in the thinking mode must be passed back to the API` when assistant messages (especially tool-call ones after a length-truncated answer) were sent back without `reasoning_content`. Now `llm.Message` keeps the raw `ReasoningContent` (parsed from `choices[0].message.reasoning_content` and SSE `delta.reasoning_content` — accumulated, never streamed to the user as deltas), is persisted in the session history (session JSONL, `omitempty`; redacted via `security.Redact` like content) and echoed back into the request.
+- **Request echo** (`llm.Client.EchoReasoningContent`): every assistant message carries `reasoning_content` — the stored text or `""` (DeepSeek must not answer 400); non-assistant roles omit the field. Off by default — the field is never added to OpenAI-compatible requests (backward compatible). Enabled: automatic detection (role provider is not anthropic + base URL host contains `api.deepseek.com`) or forced via the provider-level `reasoningContentEcho` (`true`/`false`) option in `models.json`; plumbed through `ResolveModelRuntimeSettings.ReasoningContentEcho` → `buildLLM`. Anthropic paths are untouched. This also fixes the 400 on the "length with tool calls" recovery path (`loop.go`): the truncated assistant answer with partial tool calls and reasoning_content now keeps the reasoning in history and the next request passes.
+
+---
+
 ## 2026-12-31 — ядро системы плагинов ARES (JSON-RPC 2.0 поверх stdio)
 ## 2026-12-31 — ARES plugin system core (JSON-RPC 2.0 over stdio)
 

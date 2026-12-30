@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -687,6 +688,24 @@ func (s *AgentSystem) effectiveRoleConfig(role RoleName, sessionID string) roles
 // длинные записи файлов; 16384 — рабочий потолок, клампится лимитом вывода модели).
 const defaultOpenAIMaxTokens = 16384
 
+// reasoningEchoEnabled решает, эхом ли возвращать reasoning_content в assistant-сообщениях
+// (DeepSeek thinking mode требует обратной передачи, иначе HTTP 400). Явная опция провайдера
+// (reasoningContentEcho в models.json) force-ит значение; иначе авто-детект: DeepSeek endpoint
+// (host содержит api.deepseek.com) для non-anthropic провайдеров.
+func reasoningEchoEnabled(provider, baseURL string, explicit *bool) bool {
+	if explicit != nil {
+		return *explicit
+	}
+	if strings.EqualFold(strings.TrimSpace(provider), "anthropic") {
+		return false
+	}
+	host := baseURL
+	if u, err := url.Parse(baseURL); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return strings.Contains(strings.ToLower(host), "api.deepseek.com")
+}
+
 func (s *AgentSystem) buildLLM(role RoleName, roleConfig roles.RoleConfig) LlmLike {
 	if s.llmFactory != nil {
 		return s.llmFactory(role, roleConfig.Model)
@@ -725,6 +744,7 @@ func (s *AgentSystem) buildLLM(role RoleName, roleConfig roles.RoleConfig) LlmLi
 	c.ReasoningEffortMap = rs.ThinkingLevelMap
 	c.CostRates = llm.CostRates{Input: rs.Cost.Input, Output: rs.Cost.Output, CacheRead: rs.Cost.CacheRead, CacheWrite: rs.Cost.CacheWrite}
 	c.PromptCaching = rs.PromptCachingEnabled
+	c.EchoReasoningContent = reasoningEchoEnabled(roleConfig.Provider, roleConfig.BaseURL, rs.ReasoningContentEcho)
 	if !strings.EqualFold(strings.TrimSpace(roleConfig.Provider), "anthropic") {
 		want := defaultOpenAIMaxTokens
 		if s.Config.MaxTokensExplicit && s.Config.MaxTokens > 0 {

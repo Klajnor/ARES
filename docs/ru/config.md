@@ -1045,9 +1045,17 @@ DeepSeek: `deepseek-flash` — 1 048 576 токенов, лимит вывода
   `cache_control: {"type": "ephemeral"}` — никогда `thinking`/`redacted_thinking`/`tool_use`; всего не
   больше 3 маркеров (лимит Anthropic — 4). При выключенном кэшировании `system` остаётся обычной строкой
   и `cache_control` не отправляется.
+- `reasoningContentEcho` — `true`/`false`: эхом возвращать поле `reasoning_content` в
+  assistant-сообщениях (DeepSeek thinking mode требует обратной передачи — без него API отвечает
+  `HTTP 400: The reasoning_content in the thinking mode must be passed back to the API`, особенно после
+  обрезанного по длине ответа с tool calls). Не задано = авто: включается для DeepSeek endpoint'ов
+  (host base URL содержит `api.deepseek.com`, только не-anthropic провайдеры). При включённом эхе каждое
+  assistant-сообщение несёт `reasoning_content` (сохранённый reasoning-текст или `""`); прочие провайдеры
+  поле не получают (полная обратная совместимость). Текст reasoning хранится в истории сессии (redacted)
+  и пользователю как content не показывается.
 
 Для переопределения встроенного пресета эти поля при наличии заменяют встроенные значения (`headers`,
-`keyEnvs`, `disableReasoningEffort`, `bearerAuth`, `promptCaching`, `maxTokensField`); явные пустые
+`keyEnvs`, `disableReasoningEffort`, `bearerAuth`, `promptCaching`, `reasoningContentEcho`, `maxTokensField`); явные пустые
 `headers: {}` / `keyEnvs: []` очищают их, отсутствующие поля сохраняют встроенные значения.
 
 Дополнительные поля модели:
