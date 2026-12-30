@@ -776,7 +776,11 @@ func TestAgentsSettingsFromSettingsMenuBackAndSave(t *testing.T) {
 		t.Fatalf("settings menu lost agents: %v", matchedValues(sd))
 	}
 
-	// Сохранение модели из потока /settings → Agents.
+	// Сохранение модели из потока /settings → Agents (deepseek должен быть подключён:
+	// пикер модели агента показывает только подключённых провайдеров).
+	if _, err := a.rt.SaveProviderKey("deepseek", "", "sk-agent-deep-3333"); err != nil {
+		t.Fatal(err)
+	}
 	pickValue(t, a, "agents")
 	pickValue(t, a, "agent:worker")
 	pickValue(t, a, "model")

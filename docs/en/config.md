@@ -628,7 +628,12 @@ The fullscreen TUI can edit per-agent model/effort directly (`/agent` → "Agent
 and optional `agents.<id>.thinking` into `agents.json` (other agents, top-level fields and `default_agent`
 are preserved; map key order/indentation may change) and reloads roles via `PersistSettings(nil, nil)`
 (rollback of the file on a reload error). "Default (inherit)" / "Reset to default model" removes the
-`model` and `thinking` fields of the agent. The file is chosen by the same lookup rules; if no `agents.json`
+`model` and `thinking` fields of the agent. The same TUI settings also edit the agent's system prompt
+(`/agent` → "Agent settings…" → agent → "System prompt…": view the effective prompt, edit the custom
+`agents.<id>.system` in the external editor (`$VISUAL`/`$EDITOR`), reset to the built-in default) via
+`roles.SetAgentSystemPrompt`, which writes `agents.<id>.system` atomically (other fields preserved, the file
+is created when absent) and removes the field when the prompt is empty/whitespace. The file is chosen by
+the same lookup rules; if no `agents.json`
 exists, `<settings dir>/agents.json` is created — creating it switches from legacy `roles.json`-only
 semantics to `agents.json` precedence rules above.
 
