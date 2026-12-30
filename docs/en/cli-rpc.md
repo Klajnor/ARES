@@ -121,8 +121,10 @@ JSONL stream), `--tools <list>`,
 `--tools` and `ares rpc --model`/`--provider` apply to the session's own primary-capable run role (not only
 `rt.Primary`), so continuing a legacy `orchestrator`/`build`/`plan` session applies the overrides to that
 role and the text banner reflects the run role's provider/model.
-Projects: `ares projects add|list|show|rename|remove` (project and workspace names are human-readable and
-matched case-insensitively).
+Projects: `ares projects add <name> [--path <dir>]... [--workspace <name>]... [--description <text>] | list
+[--json] | show <name> | rename <old> <new> | remove <name>` (project and workspace names are human-readable
+and matched case-insensitively; `--workspace` attaches a named workspace whose paths become project paths;
+workspaces only is allowed; `show`/`list` display workspaces).
 Sessions and favorites: `ares sessions list [--workspace <dir>] [--project <name>] [--task <query>] [--json]`,
 `ares sessions show <id> [--json]`, `ares sessions attach <id> [--workspace <dir>]... [--favorite <dir>]...
 [--project <name>]... [--workspace-name <name>]... [--task-source <s> --task-ref <r> [--task-title <t>]
@@ -295,6 +297,11 @@ images yet (text only).
   name), `workspaces` (explicit directories) and `effective_projects`/`effective_workspaces`; the text
   output shows the joined project names in the list and a `project:` (joined) plus `workspace names:` line
   in `show`.
+- `ares projects add <name> [--path <dir>]... [--workspace <name>]... [--description <text>]` defines a
+  project by explicit folders and/or attached named workspaces (at least one source; workspaces only is
+  allowed; their paths come from `$ARES_DATA_DIR/workspaces.json` and become project paths); `list`/`show`
+  display the attached workspaces (`workspaces: a, b` in the list, a `workspaces:` section in `show` and
+  `"workspaces"` in `list --json`).
 - `ares projects list` / `show` mark archived projects `(archived)` (`projects.archivedTag`); `ares projects
   remove <name>` refuses a project used by any session or task with `storage.project.inUse` — archive it
   instead (TUI `/settings` → "Projects"); `ares projects rename <old> <new>` renames a project and updates

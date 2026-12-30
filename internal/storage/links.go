@@ -824,6 +824,10 @@ func (s *Store) SearchSessions(filter SessionFilter) ([]Session, error) {
 	return result, nil
 }
 
+// effectiveWorkspacesLocked возвращает эффективные рабочие каталоги сессии:
+// session.Workspaces → session.WorkspaceNames (пути из реестра) → для каждого
+// эффективного проекта: project.Paths, затем project.Workspaces (пути из реестра).
+// Дедуп по sameProjectPath; отсутствующие в реестре имена пропускаются.
 func (s *Store) effectiveWorkspacesLocked(session *Session) ([]string, error) {
 	out := make([]string, 0, len(session.Workspaces))
 	add := func(path string) {
@@ -837,18 +841,28 @@ func (s *Store) effectiveWorkspacesLocked(session *Session) ([]string, error) {
 	for _, path := range session.Workspaces {
 		add(path)
 	}
-	if len(session.WorkspaceNames) > 0 {
-		workspaces, err := s.loadWorkspacesLocked()
+	var workspaces []Workspace
+	loadedWorkspaces := false
+	loadWorkspaces := func() ([]Workspace, error) {
+		if loadedWorkspaces {
+			return workspaces, nil
+		}
+		w, err := s.loadWorkspacesLocked()
 		if err != nil {
 			return nil, err
 		}
-		byName := make(map[string]Workspace, len(workspaces))
-		for _, ws := range workspaces {
-			byName[foldName(ws.Name)] = ws
+		workspaces = w
+		loadedWorkspaces = true
+		return workspaces, nil
+	}
+	if len(session.WorkspaceNames) > 0 {
+		w, err := loadWorkspaces()
+		if err != nil {
+			return nil, err
 		}
 		for _, name := range session.WorkspaceNames {
-			if ws, ok := byName[foldName(name)]; ok {
-				add(ws.Path)
+			if idx := workspaceIndexByName(w, name); idx >= 0 {
+				add(w[idx].Path)
 			}
 		}
 	}
@@ -866,6 +880,15 @@ func (s *Store) effectiveWorkspacesLocked(session *Session) ([]string, error) {
 		}
 		for _, path := range project.Paths {
 			add(path)
+		}
+		if len(project.Workspaces) > 0 {
+			w, err := loadWorkspaces()
+			if err != nil {
+				return nil, err
+			}
+			for _, path := range projectWorkspacePaths(project.Workspaces, w) {
+				add(path)
+			}
 		}
 	}
 	return out, nil

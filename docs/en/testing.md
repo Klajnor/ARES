@@ -750,7 +750,21 @@ valid, case-insensitive duplicates/lookup, error text contains "already exists")
 updated), `TestProjectLinkValidationCanonicalizes` (`SetSessionProjects`/`AddSessionProject`/`RemoveSessionProject`
 canonical and case-insensitive, `SetTaskProjects` canonical, archived link kept in any case, new archived link
 rejected), updated `TestProjectsCRUDAndValidation` (`Bad Name`/`UPPER` are now valid; `Bad/Name`, `a:b`, etc.
-rejected); named workspaces (`internal/storage/workspaces_test.go`): `TestWorkspacesCRUDAndValidation`
+rejected); project workspaces (`internal/storage/project_workspaces_test.go`):
+`TestProjectWithWorkspacesValidationAndVCS` (workspace-only/both sources, canonical dedup, VCS from workspace
+paths, `sourcesRequired`/`notFound`/`archived`/`exists`, `workspaces` omitempty),
+`TestProjectWorkspacesEffectivePathsAndArchived` (`ProjectPaths`, effective order, dedup, existing archived
+links resolve, new archived rejected, source guards), `TestRenameWorkspaceUpdatesProjectRefs`,
+`TestRemoveWorkspaceInUseByProject`, `TestProjectsJSONBackwardCompatible`,
+`TestProjectWorkspacesSkipMissingRegistryEntry`; CLI `TestCLIProjectsAddWithWorkspaces`
+(`projects add --workspace` repeated/`--workspace=`, workspace-only, `list`/`show`/`--json` show workspaces,
+`NoSrc`/`BadWs`/`--workspace` without value errors, usage contains `--workspace`); app
+(`internal/app/project_workspaces_test.go`): `TestNewProjectWorkspaceOnlyResolvesWorkspace` (workspace-only
+project resolves the runtime workspace from its workspace path, session effective workspaces include it),
+`TestNewAutoAttachesProjectByWorkspacePath` (auto-attach by explicit path and by workspace path); tools
+(`internal/tools/builtin/projects_test.go`): `TestProjectGetAndListShowWorkspaces` (`projects_list`/
+`project_get` show `workspaces:` and omit empty `paths:`, `paths: —`/`воркспейсы:` in RU);
+named workspaces (`internal/storage/workspaces_test.go`): `TestWorkspacesCRUDAndValidation`
 (101-rune rejected; 100-rune accepted (`TestWorkspaceHumanReadableNames`); the old 65-rune limit no longer
 applies), `TestWorkspaceHumanReadableNames` (case-insensitive lookup, special chars, 100 vs 101 runes), `TestWorkspaceRenameCaseOnly`, `TestWorkspaceCaseInsensitiveRenameAndLinks` (rename by
 other case, canonical session links, case-only rename, case-insensitive archive), updated
@@ -1242,7 +1256,11 @@ paths add/remove, rename, archive, archived list → restore, Back returns to se
 rename `мои проекты 2` → status with normalized new name, workspace `"  Team's   (v2) + QA, & Ops  "` created
 and found case-insensitively, `/project` picker checkbox with a human-readable name),
 `TestSettingsWorkspacesManager` (add workspace: name → path prefilled with the runtime workspace, change
-path, rename, archive, restore), `TestProjectEmptyHint` (no active projects → hint points to `/settings`),
+path, rename, archive, restore), `TestSettingsProjectWorkspacesAddAndEdit` (add project via the wizard with
+empty paths → workspace toggle step → description; "Workspaces…" editor attach/detach statuses, last
+workspace of a path-less project refused with `sourcesRequired` and picker reopened), 
+`TestSettingsProjectWorkspacesAddStepBackAndPaths` ("Back" from the workspace step keeps the entered paths;
+last explicit path can be removed when a workspace is attached), `TestProjectEmptyHint` (no active projects → hint points to `/settings`),
 `TestProjectToggleAndArgs` (toggle picker `[x]`/`[ ]` over active + linked archived projects, `(archived)`
 description, toggling reopens the picker, "Detach all", args `list`/`<name>`/`rm <name>`/`none`, several
 projects linked, archived rejected for new links), `TestWorkspaceToggleAndArgs` (named workspaces toggle

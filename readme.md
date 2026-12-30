@@ -198,9 +198,10 @@
   TUI `@<path>`, веб-кнопка прикрепления; хранятся в JSONL сессии и пересылаются модели (OpenAI-совместимые
   и Anthropic); текст-подпись обязателен, RPC и изображения в результатах инструментов пока не поддержаны.
 - **Workspace, проекты и задачи**: несколько workspace и несколько проектов у сессии, реестры проектов и
-  именованных воркспейсов (управление в `/settings` TUI: добавление, пути, переименование с обновлением
-  ссылок, архив вместо удаления используемых сущностей), задачи, избранное, поиск сессий; жёсткие
-  path-guards.
+  именованных воркспейсов (управление в `/settings` TUI: добавление, пути, привязка воркспейсов,
+  переименование с обновлением ссылок, архив вместо удаления используемых сущностей); проект задаётся
+  явными путями и/или воркспейсами (`ares projects add ... [--workspace <имя>]...`, пути воркспейсов входят
+  в проект), задачи, избранное, поиск сессий; жёсткие path-guards.
 - **Хранилище знаний, skills, шаблоны промптов**, контекстные файлы `AGENTS.md`.
 - **MCP**: клиент stdio и streamable HTTP (`~/.ares/mcp.json`, удалённые серверы с `url` и `headers`
   через `${ENV}`), инструменты `mcp_<server>_<tool>` для всех ролей без явного
@@ -516,8 +517,10 @@ English).
   web attach button; stored in the session JSONL and re-sent to the model (OpenAI-compatible and Anthropic);
   a text caption is required, RPC and tool-result images are not supported yet.
 - **Workspaces, projects and tasks**: multiple session workspaces and multiple projects per session,
-  project and named-workspace registries (managed in the TUI `/settings`: add, paths, rename updating links,
-  archive instead of delete for used entities), tasks, favorites, session search; strict path guards.
+  project and named-workspace registries (managed in the TUI `/settings`: add, paths, attaching workspaces,
+  rename updating links, archive instead of delete for used entities); a project is defined by explicit paths
+  and/or workspaces (`ares projects add ... [--workspace <name>]...`, workspace paths become project paths),
+  tasks, favorites, session search; strict path guards.
 - **Knowledge store, skills, prompt templates**, workspace context files `AGENTS.md`.
 - **MCP**: stdio and streamable HTTP client (`~/.ares/mcp.json`, remote servers via `url` and `headers` with
   `${ENV}`), tools `mcp_<server>_<tool>` for all roles without an explicit

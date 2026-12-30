@@ -64,10 +64,19 @@ func formatProjectShort(p storage.Project) string {
 	if strings.TrimSpace(p.Description) != "" {
 		parts = append(parts, p.Description)
 	}
-	if ru {
-		parts = append(parts, "пути: "+strings.Join(p.Paths, "; "))
-	} else {
-		parts = append(parts, "paths: "+strings.Join(p.Paths, "; "))
+	if len(p.Paths) > 0 {
+		if ru {
+			parts = append(parts, "пути: "+strings.Join(p.Paths, "; "))
+		} else {
+			parts = append(parts, "paths: "+strings.Join(p.Paths, "; "))
+		}
+	}
+	if len(p.Workspaces) > 0 {
+		if ru {
+			parts = append(parts, "воркспейсы: "+strings.Join(p.Workspaces, ", "))
+		} else {
+			parts = append(parts, "workspaces: "+strings.Join(p.Workspaces, ", "))
+		}
 	}
 	parts = append(parts, "vcs: "+dashIfEmpty(p.VCS))
 	return fmt.Sprintf("- %s: %s", projectDisplayName(p), strings.Join(parts, " | "))
@@ -79,13 +88,31 @@ func formatProjectFull(p storage.Project) string {
 	fmt.Fprintf(&b, "%s\n", projectDisplayName(p))
 	if ru {
 		fmt.Fprintf(&b, "описание: %s\n", dashIfEmpty(p.Description))
-		b.WriteString("пути:\n")
+		if len(p.Paths) > 0 {
+			b.WriteString("пути:\n")
+		} else {
+			b.WriteString("пути: —\n")
+		}
 	} else {
 		fmt.Fprintf(&b, "description: %s\n", dashIfEmpty(p.Description))
-		b.WriteString("paths:\n")
+		if len(p.Paths) > 0 {
+			b.WriteString("paths:\n")
+		} else {
+			b.WriteString("paths: —\n")
+		}
 	}
 	for _, path := range p.Paths {
 		fmt.Fprintf(&b, "  - %s\n", path)
+	}
+	if len(p.Workspaces) > 0 {
+		if ru {
+			b.WriteString("воркспейсы:\n")
+		} else {
+			b.WriteString("workspaces:\n")
+		}
+		for _, ws := range p.Workspaces {
+			fmt.Fprintf(&b, "  - %s\n", ws)
+		}
 	}
 	fmt.Fprintf(&b, "vcs: %s\n", dashIfEmpty(p.VCS))
 	fmt.Fprintf(&b, "created_at: %s\nupdated_at: %s", p.CreatedAt, p.UpdatedAt)

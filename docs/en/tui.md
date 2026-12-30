@@ -866,15 +866,21 @@ credentials in menus and prompts are shown masked (`MaskURL`), and fullscreen TU
     full mapping.
 - **Projects and Workspaces managers** (`/settings` → "Projects" / "Workspaces", fullscreen mode; replace
   delete with archive):
-  - "Projects": a list of active projects (`name` + VCS/paths description), "＋ Add project…" (three
-    prompts: name → folders separated by `;` (existing directories, at least one; VCS is recomputed) →
-    description (optional)), "Archived (N)…" and "Back". Project names are human-readable by the same rule as
+  - "Projects": a list of active projects (`name` + VCS/paths/`ws: …` description), "＋ Add project…" (steps:
+    name → folders separated by `;` (existing directories; may be empty when workspaces are chosen; VCS is
+    recomputed) → workspaces step (when active workspaces exist: toggle list `[x]`/`[ ]` with "Done" and
+    "Back" returning to path input; skipped otherwise) → description (optional)), "Archived (N)…" and
+    "Back". A project is defined by explicit folders and/or attached named workspaces (at least one source).
+    Project names are human-readable by the same rule as
     named workspaces: letters of any alphabet (any case), digits, space and `_ . - ( ) + , & '`; the first
     character is a letter or digit; 1..100 characters; `..` is forbidden; leading/trailing spaces are trimmed
     and inner whitespace runs collapse to one space; duplicates, lookup and rename are case-insensitive.
     Selecting an active project opens its actions:
-    "Edit description…", "Paths…" (list of current folders — selecting one removes it; "Add path…" adds
-    another existing directory), "Rename…" (updates session and task references), "Archive" (hides from the
+    "Edit description…", "Paths…" (list of current folders — selecting one removes it; the last folder may
+    be removed when workspaces are attached; "Add path…" adds another existing directory), "Workspaces…"
+    (toggle list of active and already-linked archived workspaces; attaching/detaching shows a status; a
+    project without explicit paths cannot detach its last workspace — `sourcesRequired`), "Rename…" (updates
+    session and task references), "Archive" (hides from the
     active list; existing links keep working), "Back". The archived list offers "Restore" / "Back". There
     is no delete action — used projects cannot be removed, archive instead. Esc/Back/Esc return to the
     settings menu; every successful change shows a status line and reopens the manager.

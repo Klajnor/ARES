@@ -149,7 +149,7 @@ func (s *Store) AddWorkspace(ws Workspace) (Workspace, error) {
 	return created, nil
 }
 
-// RenameWorkspace переименовывает рабочее пространство и обновляет ссылки в сессиях.
+// RenameWorkspace переименовывает рабочее пространство и обновляет ссылки в сессиях и проектах.
 func (s *Store) RenameWorkspace(oldName, newName string) (Workspace, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,6 +197,25 @@ func (s *Store) RenameWorkspace(oldName, newName string) (Workspace, error) {
 		}
 		session.WorkspaceNames = renamed
 		if err := s.writeSessionLocked(session); err != nil {
+			return Workspace{}, err
+		}
+	}
+	projects, err := s.loadProjectsLocked()
+	if err != nil {
+		return Workspace{}, err
+	}
+	projectsChanged := false
+	for i := range projects {
+		renamed, changed := replaceProjectName(projects[i].Workspaces, old, newName)
+		if !changed {
+			continue
+		}
+		projects[i].Workspaces = renamed
+		projects[i].UpdatedAt = nowStamp()
+		projectsChanged = true
+	}
+	if projectsChanged {
+		if err := s.saveProjectsLocked(projects); err != nil {
 			return Workspace{}, err
 		}
 	}
@@ -259,7 +278,7 @@ func (s *Store) SetWorkspaceArchived(name string, archived bool) (Workspace, err
 	return updated, nil
 }
 
-// RemoveWorkspace удаляет рабочее пространство, если на него не ссылаются сессии.
+// RemoveWorkspace удаляет рабочее пространство, если на него не ссылаются сессии или проекты.
 func (s *Store) RemoveWorkspace(name string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -283,6 +302,15 @@ func (s *Store) RemoveWorkspace(name string) (bool, error) {
 	}
 	for i := range sessions {
 		if containsNameFold(sessions[i].WorkspaceNames, canonical) {
+			return false, storageErr("storage.workspace.inUse", canonical)
+		}
+	}
+	projects, err := s.loadProjectsLocked()
+	if err != nil {
+		return false, err
+	}
+	for i := range projects {
+		if containsNameFold(projects[i].Workspaces, canonical) {
 			return false, storageErr("storage.workspace.inUse", canonical)
 		}
 	}

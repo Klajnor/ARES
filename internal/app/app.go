@@ -597,12 +597,23 @@ func New(opts Options) (*Runtime, error) {
 		projectList = append(projectList, *project)
 	}
 
-	// Workspace: явный --workspace/ARES_WORKSPACE > первая папка первого проекта > cwd.
+	// Workspace: явный --workspace/ARES_WORKSPACE > первая папка первого проекта
+	// (явные пути, затем пути привязанных workspace) > cwd.
 	workspaceRaw := strings.TrimSpace(opts.Workspace)
 	explicitWorkspace := workspaceRaw != ""
 	if workspaceRaw == "" {
 		workspaceRaw = strings.TrimSpace(env["ARES_WORKSPACE"])
 		explicitWorkspace = workspaceRaw != ""
+	}
+	var firstProjectPath string
+	if len(projectList) > 0 {
+		paths, perr := store.ProjectPaths(projectList[0])
+		if perr != nil {
+			return nil, perr
+		}
+		if len(paths) > 0 {
+			firstProjectPath = paths[0]
+		}
 	}
 	var workspace string
 	if workspaceRaw != "" {
@@ -611,8 +622,8 @@ func New(opts Options) (*Runtime, error) {
 			return nil, err
 		}
 		workspace = ws
-	} else if len(projectList) > 0 {
-		ws, err := resolveWorkspace(projectList[0].Paths[0], nil, lang)
+	} else if firstProjectPath != "" {
+		ws, err := resolveWorkspace(firstProjectPath, nil, lang)
 		if err != nil {
 			return nil, err
 		}
@@ -624,18 +635,27 @@ func New(opts Options) (*Runtime, error) {
 		}
 		workspace = ws
 	}
-	// Если --project не задан, но workspace совпадает с путём зарегистрированного проекта — привязываем его.
+	// Если --project не задан, но workspace совпадает с путём зарегистрированного проекта
+	// (явным или из привязанного workspace) — привязываем его.
 	if len(projectList) == 0 {
 		allProjects, err := store.ListProjects()
 		if err != nil {
 			return nil, err
 		}
 		for _, project := range allProjects {
-			for _, path := range project.Paths {
+			paths, perr := store.ProjectPaths(project)
+			if perr != nil {
+				return nil, perr
+			}
+			matched := false
+			for _, path := range paths {
 				if SamePath(path, workspace) {
-					projectList = append(projectList, project)
+					matched = true
 					break
 				}
+			}
+			if matched {
+				projectList = append(projectList, project)
 			}
 		}
 	}

@@ -87,26 +87,30 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   folder, separate from the ARES repository. `workspace_list/read/write` and `shell_exec` operate there and
   in the session's other allowed workspaces; escapes and symlink/junction escapes are denied; writes to
   `.git`, `.env*` and data dirs are forbidden.
-- **Projects and tasks**: project registry (`ares projects add <name> --path <dir> [--path <dir>...]
+- **Projects and tasks**: project registry (`ares projects add <name> [--path <dir>]... [--workspace <name>]...
   [--description ...]`, `list [--json]`, `show`, `rename`, `remove`; project names are human-readable by the
   same rules as named workspaces — letters of any alphabet, digits, spaces, `_ . - ( ) + , & '`, first char a
   letter or digit, 1..100 runes, no `..`, normalized; duplicates/lookup/rename are case-insensitive;
-  `$ARES_DATA_DIR/projects.json`; entries carry
-  `archived`) and tasks
+  `$ARES_DATA_DIR/projects.json`; entries carry `workspaces` and `archived`). A project is defined by explicit
+  `paths` and/or attached named workspaces (`--workspace <name>`, workspaces only is allowed; at least one
+  source is required — `storage.project.sourcesRequired`); effective workspaces include the attached
+  workspace paths, `RenameWorkspace` updates project references and `RemoveWorkspace` refuses when a session
+  or a project uses the workspace (`storage.workspace.inUse`). And tasks
   (`$ARES_DATA_DIR/tasks/<id>.json`: `source` = `manual`/`file`/integration, `source_ref`, linked projects,
   status, linked sessions). Archived projects are marked `(archived)` in `ares projects list/show` and
   rejected for new links (`storage.project.archived`); `ares projects remove` refuses a project used by any
   session or task (`storage.project.inUse`) — archive it instead. In the TUI the registry is managed in
-  `/settings` → "Projects" / "Workspaces" (see [tui.md](tui.md)): add, edit description, edit paths (existing
-  directories only, at least one — VCS is recomputed), rename (updates session and task references), archive
-  and restore; there is no delete in the UI. `ares run --task-file <path>` reads the task text from a file;
-  `--project <name>` (repeatable) attaches projects; without `--project`, a project whose path equals the
-  workspace is attached automatically; `--continue` continues the task of the latest primary-capable session (it runs under its own saved role),
+  `/settings` → "Projects" / "Workspaces" (see [tui.md](tui.md)): add (name → paths → workspace selection →
+  description), edit description, edit paths (existing directories; may be empty when workspaces are
+  attached; VCS is recomputed), attach/detach workspaces ("Workspaces…"), rename (updates session and task
+  references), archive and restore; there is no delete in the UI. `ares run --task-file <path>` reads the task text from a file;
+  `--project <name>` (repeatable) attaches projects; without `--project`, a project whose path (explicit or
+  from an attached workspace) equals the workspace is attached automatically; `--continue` continues the task of the latest primary-capable session (it runs under its own saved role),
   `--fork <id>` creates a new task in a clone of the session, `--name <title>` sets the new session/clone
   and task title,
   `--no-session` creates no task (see "Run flags: `--continue`, `--name`, `--fork`, `--no-session`" in [cli-rpc.md](cli-rpc.md)). Workspace priority: `--workspace`/`ARES_WORKSPACE`
-  > stored effective workspaces of the session (explicit workspaces + named workspaces + project/task paths) > first path of the
-  first project > cwd.
+  > stored effective workspaces of the session (explicit workspaces + named workspaces + project paths +
+  project workspace paths) > first path of the first project (explicit paths, then workspace paths) > cwd.
   The task and its projects (with paths) are injected into every role's prompt; tools `projects_list`,
   `project_get` (both mark archived projects `(archived)`), `task_current`, `task_set_projects`
   (reassign/detach projects; an archived project is rejected for new links, an existing archived link stays
@@ -136,8 +140,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   additional
   roots (deduped); without the explicit flag/env the stored effective workspaces win, and the runtime
   workspace is only a fallback when the session has none. A project is a preconfigured named set of
-  directories
-  (`projects.json`); a named workspace is a registry entry `{name, path, archived, created_at, updated_at}`
+  directories and/or attached named workspaces (`projects.json`: `paths` and/or `workspaces`, at least one
+  source); a named workspace is a registry entry `{name, path, archived, created_at, updated_at}`
   in `$ARES_DATA_DIR/workspaces.json` (name is human-readable: letters of any alphabet including
   uppercase/Cyrillic, digits, space and `_ . - ( ) + , & '`; starts with a letter or digit; 1..100 runes;
   `..` rejected; edges trimmed and inner whitespace collapsed; duplicates, lookup and rename are

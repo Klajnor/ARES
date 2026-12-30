@@ -14,12 +14,14 @@ import (
 	"ares/internal/i18n"
 )
 
-// Project — зарегистрированный проект (набор папок с исходниками).
+// Project — зарегистрированный проект (набор папок с исходниками и/или
+// привязанных именованных workspace).
 type Project struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description,omitempty"`
 	Paths       []string `json:"paths"`
-	VCS         string   `json:"vcs,omitempty"` // git | svn | unknown
+	Workspaces  []string `json:"workspaces,omitempty"` // имена привязанных именованных workspace (пути берутся из реестра)
+	VCS         string   `json:"vcs,omitempty"`        // git | svn | unknown
 	Archived    bool     `json:"archived,omitempty"`
 	CreatedAt   string   `json:"created_at"`
 	UpdatedAt   string   `json:"updated_at"`
@@ -57,6 +59,66 @@ func projectIndexByName(projects []Project, name string) int {
 		}
 	}
 	return -1
+}
+
+// projectWorkspacePaths — пути привязанных к проекту workspace по реестру (порядок
+// имён; отсутствующие в реестре имена пропускаются).
+func projectWorkspacePaths(names []string, workspaces []Workspace) []string {
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if idx := workspaceIndexByName(workspaces, name); idx >= 0 {
+			out = append(out, workspaces[idx].Path)
+		}
+	}
+	return out
+}
+
+// projectAllPaths — явные пути проекта и пути его workspace (дедуп по sameProjectPath;
+// порядок: Paths, затем Workspaces).
+func projectAllPaths(p Project, workspaces []Workspace) []string {
+	out := make([]string, 0, len(p.Paths)+len(p.Workspaces))
+	add := func(path string) {
+		for _, existing := range out {
+			if sameProjectPath(existing, path) {
+				return
+			}
+		}
+		out = append(out, path)
+	}
+	for _, path := range p.Paths {
+		add(path)
+	}
+	for _, path := range projectWorkspacePaths(p.Workspaces, workspaces) {
+		add(path)
+	}
+	return out
+}
+
+// ProjectPaths возвращает все пути проекта: явные Paths и пути привязанных к нему
+// именованных workspace (резолв по реестру workspaces.json в порядке Project.Workspaces;
+// отсутствующие в реестре имена пропускаются), без дублей.
+func (s *Store) ProjectPaths(p Project) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(p.Workspaces) == 0 {
+		return append([]string(nil), p.Paths...), nil
+	}
+	workspaces, err := s.loadWorkspacesLocked()
+	if err != nil {
+		return nil, err
+	}
+	return projectAllPaths(p, workspaces), nil
+}
+
+// projectVCSLocked определяет VCS проекта по явным путям и путям привязанных workspace.
+func (s *Store) projectVCSLocked(paths, workspaceNames []string) string {
+	all := append([]string(nil), paths...)
+	if len(workspaceNames) > 0 {
+		if workspaces, err := s.loadWorkspacesLocked(); err == nil {
+			all = append(all, projectWorkspacePaths(workspaceNames, workspaces)...)
+		}
+	}
+	return detectVCS(all)
 }
 
 func normalizeExistingDir(raw, keyPrefix string) (string, error) {
@@ -181,7 +243,7 @@ func sameProjectPath(a, b string) bool {
 }
 
 // AddProject добавляет проект: человекочитаемое имя (уникальное без учёта регистра),
-// 1+ существующих папок (абсолютные, нормализованные).
+// 1+ существующих папок и/или привязанных именованных workspace (хотя бы один источник).
 func (s *Store) AddProject(project Project) (Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -194,25 +256,19 @@ func (s *Store) AddProject(project Project) (Project, error) {
 	if err := ValidateProjectName(name); err != nil {
 		return Project{}, err
 	}
-	if len(project.Paths) == 0 {
-		return Project{}, storageErr("storage.project.pathsRequired")
+	paths, err := normalizeProjectPaths(project.Paths)
+	if err != nil {
+		return Project{}, err
 	}
-	paths := make([]string, 0, len(project.Paths))
-	for _, raw := range project.Paths {
-		abs, err := normalizeProjectPath(raw)
-		if err != nil {
-			return Project{}, err
-		}
-		duplicate := false
-		for _, existing := range paths {
-			if sameProjectPath(existing, abs) {
-				duplicate = true
-				break
-			}
-		}
-		if !duplicate {
-			paths = append(paths, abs)
-		}
+	workspaces, err := s.validateWorkspaceLinksLocked(normalizeNameList(project.Workspaces), nil)
+	if err != nil {
+		return Project{}, err
+	}
+	if len(paths) == 0 && len(workspaces) == 0 {
+		return Project{}, storageErr("storage.project.sourcesRequired")
+	}
+	if len(workspaces) == 0 {
+		workspaces = nil
 	}
 	projects, err := s.loadProjectsLocked()
 	if err != nil {
@@ -224,12 +280,13 @@ func (s *Store) AddProject(project Project) (Project, error) {
 	now := nowStamp()
 	vcs := strings.ToLower(strings.TrimSpace(project.VCS))
 	if vcs == "" {
-		vcs = detectVCS(paths)
+		vcs = s.projectVCSLocked(paths, workspaces)
 	}
 	created := Project{
 		Name:        name,
 		Description: strings.TrimSpace(project.Description),
 		Paths:       paths,
+		Workspaces:  workspaces,
 		VCS:         vcs,
 		CreatedAt:   now,
 		UpdatedAt:   now,
@@ -417,7 +474,8 @@ func (s *Store) SetProjectDescription(name, description string) (Project, error)
 	return projects[idx], nil
 }
 
-// SetProjectPaths заменяет пути проекта (нормализованные существующие каталоги) и пересчитывает VCS.
+// SetProjectPaths заменяет явные пути проекта (можно пусто, если есть привязанные
+// workspace) и пересчитывает VCS.
 func (s *Store) SetProjectPaths(name string, paths []string) (Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -434,15 +492,54 @@ func (s *Store) SetProjectPaths(name string, paths []string) (Project, error) {
 	if idx < 0 {
 		return Project{}, storageErr("storage.project.notFound", name)
 	}
-	if len(paths) == 0 {
-		return Project{}, storageErr("storage.project.pathsRequired")
-	}
 	normalized, err := normalizeProjectPaths(paths)
 	if err != nil {
 		return Project{}, err
 	}
+	if len(normalized) == 0 && len(projects[idx].Workspaces) == 0 {
+		return Project{}, storageErr("storage.project.sourcesRequired")
+	}
 	projects[idx].Paths = normalized
-	projects[idx].VCS = detectVCS(normalized)
+	projects[idx].VCS = s.projectVCSLocked(normalized, projects[idx].Workspaces)
+	projects[idx].UpdatedAt = nowStamp()
+	if err := s.saveProjectsLocked(projects); err != nil {
+		return Project{}, err
+	}
+	return projects[idx], nil
+}
+
+// SetProjectWorkspaces заменяет список привязанных к проекту именованных workspace
+// (канонические имена из реестра; дубликаты убираются; уже привязанные архивные
+// остаются допустимыми, новые архивные отклоняются). Проект без явных путей не может
+// остаться без workspace (storage.project.sourcesRequired). VCS пересчитывается.
+func (s *Store) SetProjectWorkspaces(name string, workspaces []string) (Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	release, err := s.lockDataDirWrite()
+	if err != nil {
+		return Project{}, err
+	}
+	defer release()
+	projects, err := s.loadProjectsLocked()
+	if err != nil {
+		return Project{}, err
+	}
+	idx := projectIndexByName(projects, name)
+	if idx < 0 {
+		return Project{}, storageErr("storage.project.notFound", name)
+	}
+	canonical, err := s.validateWorkspaceLinksLocked(normalizeNameList(workspaces), projects[idx].Workspaces)
+	if err != nil {
+		return Project{}, err
+	}
+	if len(projects[idx].Paths) == 0 && len(canonical) == 0 {
+		return Project{}, storageErr("storage.project.sourcesRequired")
+	}
+	if len(canonical) == 0 {
+		canonical = nil
+	}
+	projects[idx].Workspaces = canonical
+	projects[idx].VCS = s.projectVCSLocked(projects[idx].Paths, canonical)
 	projects[idx].UpdatedAt = nowStamp()
 	if err := s.saveProjectsLocked(projects); err != nil {
 		return Project{}, err
