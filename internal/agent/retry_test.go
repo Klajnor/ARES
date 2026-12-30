@@ -15,12 +15,13 @@ import (
 )
 
 type fakeRetryStep struct {
-	err    error
-	text   string
-	finish string
-	calls  []llm.ToolCall
-	deltas []string
-	usage  *llm.Usage
+	err       error
+	text      string
+	finish    string
+	calls     []llm.ToolCall
+	deltas    []string
+	usage     *llm.Usage
+	reasoning string
 }
 
 func (s fakeRetryStep) response() *llm.ChatResponse {
@@ -29,7 +30,7 @@ func (s fakeRetryStep) response() *llm.ChatResponse {
 		finish = "stop"
 	}
 	return &llm.ChatResponse{
-		Message:      llm.Message{Role: "assistant", Content: s.text, ToolCalls: s.calls},
+		Message:      llm.Message{Role: "assistant", Content: s.text, ToolCalls: s.calls, ReasoningContent: s.reasoning},
 		FinishReason: finish,
 		Usage:        s.usage,
 	}

@@ -1019,9 +1019,16 @@ Additional provider fields (`providerFile`):
   (`text`/`image`/`tool_result`) of the last user message with `cache_control: {"type": "ephemeral"}` — never
   `thinking`/`redacted_thinking`/`tool_use`; at most 3 markers (Anthropic's limit is 4). With caching off the
   `system` field stays a plain string and no `cache_control` is sent.
+- `reasoningContentEcho` — `true`/`false`: echo the `reasoning_content` field back in assistant messages
+  (DeepSeek thinking mode requires it — without it the API answers `HTTP 400: The reasoning_content in the
+  thinking mode must be passed back to the API`, notably after a length-truncated answer with tool calls).
+  Omitted = automatic: enabled for DeepSeek endpoints (base URL host contains `api.deepseek.com`,
+  non-anthropic providers only). With echo on every assistant message carries `reasoning_content` (the
+  stored reasoning text or `""`); other providers never receive the field (full backward compatibility).
+  The reasoning text is stored in the session history (redacted) and is never shown to the user as content.
 
 For an override of a built-in preset these fields replace the built-in values when present (`headers`,
-`keyEnvs`, `disableReasoningEffort`, `bearerAuth`, `promptCaching`, `maxTokensField`); explicit empty
+`keyEnvs`, `disableReasoningEffort`, `bearerAuth`, `promptCaching`, `reasoningContentEcho`, `maxTokensField`); explicit empty
 `headers: {}` / `keyEnvs: []` clears them, omitted fields keep the built-in values.
 
 Additional model fields:
