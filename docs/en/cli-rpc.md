@@ -204,6 +204,10 @@ While a streaming `prompt` turn is running, `set_model`, `set_thinking_level`, `
 `prompt` reply `busy` (argument and active-session validation runs before the busy check, so a malformed
 request may still get a validation error); `get_state`, `get_messages`, `abort` and `shutdown` are allowed.
 Command errors are redacted (`security.Redact`), URLs in replies are masked (`security.MaskURL`).
+One input line is capped at 16 MiB (`maxRPCLineBytes`); a longer line is not buffered in full — the rest of
+the line is drained, `{"type":"response","success":false,"error":"<localized cli.error.rpcLineTooLarge>"}` is
+written to stdout and reading continues with the next line (a too-long final line without a trailing newline
+ends the loop with the same error response).
 
 ### Run flags: `--continue`, `--name`, `--fork`, `--no-session`
 Additional `ares run` flags (flags with a value accept both `--flag value` and `--flag=value`). Flag conflicts

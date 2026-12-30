@@ -327,6 +327,35 @@ func newHTTPError(provider string, status int, text []byte, url, retryAfterHdr s
 	return &HTTPError{StatusCode: status, RetryAfter: retryAfterDuration(retryAfterHdr, time.Now()), msg: msg}
 }
 
+// maxResponseBodyBytes — предел тела успешного 2xx ответа LLM: защита от OOM на
+// вредоносном/сломанном endpoint'е, отдающем 2xx с гигантским телом (как maxHTTPBodyBytes в MCP).
+const maxResponseBodyBytes = 32 << 20
+
+// maxErrorBodyBytes — предел чтения тела не-2xx ответа LLM (как maxHTTPErrBody в MCP):
+// префикс для extractErrorMessage; статус и *HTTPError сохраняются.
+const maxErrorBodyBytes = 64 << 10
+
+// readBodyLimited читает r не более max байт (+1 для детекции превышения): truncated=true
+// означает, что данных было больше max (data обрезан до max).
+func readBodyLimited(r io.Reader, max int64) (data []byte, truncated bool, err error) {
+	if max < 0 {
+		max = 0
+	}
+	data, err = io.ReadAll(io.LimitReader(r, max+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(data)) > max {
+		return data[:max], true, nil
+	}
+	return data, false, nil
+}
+
+// responseTooLargeError — локализованная ошибка превышения лимита тела ответа LLM.
+func (c *Client) responseTooLargeError(url string, max int64) error {
+	return fmt.Errorf("%s%s", i18n.T(i18n.Lang(), "llm.responseTooLarge", max>>20), urlSuffix(url))
+}
+
 // postJSONWithURL отправляет JSON-запрос и возвращает HTTP-статус, тело, фактический
 // конечный URL (после редиректов) и заголовок Retry-After; сетевые ошибки/таймаут — понятные ошибки по-русски.
 func (c *Client) postJSONWithURL(ctx context.Context, url string, headers map[string]string, payload []byte) (int, []byte, string, string, error) {
@@ -340,9 +369,21 @@ func (c *Client) postJSONWithURL(ctx context.Context, url string, headers map[st
 	retryAfterHdr := resp.Header.Get("Retry-After")
 
 	// Таймаут действует и на чтение тела, а не только на заголовки.
-	text, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0, nil, finalURL, "", c.requestError(ctx, reqCtx, finalURL, err, c.timeout(), true)
+	// Тело 2xx ограничено maxResponseBodyBytes (превышение — ошибка, без молчаливой обрезки),
+	// тело не-2xx — maxErrorBodyBytes (префикс для extractErrorMessage, *HTTPError сохраняется).
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		text, truncated, rerr := readBodyLimited(resp.Body, maxResponseBodyBytes)
+		if rerr != nil {
+			return 0, nil, finalURL, "", c.requestError(ctx, reqCtx, finalURL, rerr, c.timeout(), true)
+		}
+		if truncated {
+			return 0, nil, finalURL, "", c.responseTooLargeError(finalURL, maxResponseBodyBytes)
+		}
+		return resp.StatusCode, text, finalURL, retryAfterHdr, nil
+	}
+	text, _, rerr := readBodyLimited(resp.Body, maxErrorBodyBytes)
+	if rerr != nil {
+		return 0, nil, finalURL, "", c.requestError(ctx, reqCtx, finalURL, rerr, c.timeout(), true)
 	}
 	return resp.StatusCode, text, finalURL, retryAfterHdr, nil
 }
@@ -433,9 +474,16 @@ func (c *Client) scanStream(ctx, reqCtx context.Context, url string, body io.Rea
 		first = line
 	}
 	if strings.HasPrefix(strings.TrimSpace(first), "{") {
-		rest, err := io.ReadAll(r)
+		remaining := maxResponseBodyBytes - int64(len(first))
+		if remaining < 0 {
+			remaining = 0
+		}
+		rest, truncated, err := readBodyLimited(r, remaining)
 		if err != nil {
 			return nil, c.requestError(ctx, reqCtx, url, err, c.timeout(), true)
+		}
+		if truncated {
+			return nil, c.responseTooLargeError(url, maxResponseBodyBytes)
 		}
 		return append([]byte(first), rest...), nil
 	}
@@ -719,7 +767,7 @@ func (c *Client) chatOpenAIStream(ctx context.Context, messages []Message, opts 
 	defer resp.Body.Close()
 	finalURL := requestURL(resp, url)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		text, readErr := io.ReadAll(resp.Body)
+		text, _, readErr := readBodyLimited(resp.Body, maxErrorBodyBytes)
 		if readErr != nil {
 			return nil, c.requestError(ctx, reqCtx, finalURL, readErr, c.timeout(), true)
 		}
@@ -1425,7 +1473,7 @@ func (c *Client) chatAnthropicStream(ctx context.Context, messages []Message, op
 	defer resp.Body.Close()
 	finalURL := requestURL(resp, url)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		text, readErr := io.ReadAll(resp.Body)
+		text, _, readErr := readBodyLimited(resp.Body, maxErrorBodyBytes)
 		if readErr != nil {
 			return nil, c.requestError(ctx, reqCtx, finalURL, readErr, c.timeout(), true)
 		}

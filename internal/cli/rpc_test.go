@@ -306,6 +306,57 @@ func TestRPCStateNewSessionAndShutdown(t *testing.T) {
 	}
 }
 
+func TestRPCLineTooLargeDoesNotOOMAndContinues(t *testing.T) {
+	t.Setenv("ARES_LANG", "en")
+	_, settingsDir, _ := setupAutomationTest(t)
+	huge := `{"id":"big","type":"prompt","message":"` + strings.Repeat("x", maxRPCLineBytes+100) + `"}`
+
+	t.Run("too-long-line-then-shutdown", func(t *testing.T) {
+		input := huge + "\n" + `{"id":"s1","type":"shutdown"}` + "\n"
+		out := &syncBuffer{}
+		errOut := &syncBuffer{}
+		code := runRPCWith(nil, "", settingsDir, strings.NewReader(input), out, errOut)
+		if code != 0 {
+			t.Fatalf("exit = %d, stderr: %s", code, errOut.String())
+		}
+		recs := parseJSONLines(t, out.String())
+		if len(recs) < 2 {
+			t.Fatalf("записей = %d: %s", len(recs), out.String())
+		}
+		if recs[0]["type"] != "response" || recs[0]["success"] != false {
+			t.Errorf("too-large response = %#v", recs[0])
+		}
+		msg, _ := recs[0]["error"].(string)
+		if !strings.Contains(msg, "too large") || !strings.Contains(msg, "MiB") || !strings.Contains(msg, "16") {
+			t.Errorf("error = %q", msg)
+		}
+		last := recs[len(recs)-1]
+		if last["id"] != "s1" || last["success"] != true {
+			t.Errorf("shutdown response = %#v", last)
+		}
+	})
+
+	t.Run("too-long-last-line-without-newline", func(t *testing.T) {
+		out := &syncBuffer{}
+		errOut := &syncBuffer{}
+		code := runRPCWith(nil, "", settingsDir, strings.NewReader(huge), out, errOut)
+		if code != 0 {
+			t.Fatalf("exit = %d, stderr: %s", code, errOut.String())
+		}
+		recs := parseJSONLines(t, out.String())
+		if len(recs) != 1 {
+			t.Fatalf("записей = %d: %s", len(recs), out.String())
+		}
+		if recs[0]["type"] != "response" || recs[0]["success"] != false {
+			t.Errorf("too-large response = %#v", recs[0])
+		}
+		msg, _ := recs[0]["error"].(string)
+		if !strings.Contains(msg, "too large") || !strings.Contains(msg, "16") {
+			t.Errorf("error = %q", msg)
+		}
+	})
+}
+
 func TestRPCMalformedAndUnknownCommand(t *testing.T) {
 	_, settingsDir, _ := setupAutomationTest(t)
 	input := strings.Join([]string{
