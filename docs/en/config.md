@@ -196,7 +196,15 @@ concurrently without "database is locked", and each handle sees fresh committed 
 SQLite keeps side files `ares.db-wal` and `ares.db-shm` next to `ares.db` (checkpointed and removed on a
 clean close; back them up together with `ares.db`, or copy after ARES exits). `ares.db` (it holds the
 encrypted API keys) is the settings file to back up. Process environment variables (`AI_API_KEY`, `ARES_*`) override
-stored settings. A legacy `.env` (first `<settings dir>/.env`, then the ARES repo root `.env`; settings dir
+stored settings. From `ares.db` only known configuration keys are exported into the process environment (and hence
+into child processes): all global `ARES_*` keys read by ARES (the 13 `self_config` keys, `ARES_DATA_DIR`,
+`ARES_KNOWLEDGE_DIR`, `ARES_MAX_STEPS`, `ARES_MAX_TOKENS`, `ARES_MAX_COST_USD`, `ARES_LLM_RETRIES`,
+`ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_WORKSPACE`, `ARES_THEME`, `ARES_UPDATE_CHECK`, `ARES_SRC_DIR`, ...),
+role-specific keys `ARES_<PREFIX>_{MODEL,BASE_URL,API_KEY,PROVIDER,REASONING_EFFORT,LLM_TIMEOUT}` (builtin and
+custom roles) and provider API-key env names (`providers.Presets()` + `providers.Load(settingsDir)` /
+`models.json` `keyEnv`/`keyEnvs`, e.g. `DEEPSEEK_API_KEY`, `OPENCODE_API_KEY`); `AI_API_KEY`, `ARES_API_KEY`
+are migrated into `provider_keys` and never exported, `ARES_HOME` is process-env only, and internal/UI DB rows
+(`ui_hidden_models`, `permissions_policy`) plus unknown keys stay in the DB only. A legacy `.env` (first `<settings dir>/.env`, then the ARES repo root `.env`; settings dir
 values win) is imported once into the DB while the `settings` table has no rows and no named keys exist;
 afterwards `.env` is ignored
 and `ares setup` neither creates nor updates it. Settings keys are written by the TUI menu (`/settings`:

@@ -90,12 +90,120 @@ func readLegacyDotEnv(settingsDir, rootDir string) (map[string]string, error) {
 	return imported, nil
 }
 
+// settingsEnvKeys — известные глобальные конфигурационные ключи таблицы settings, которые
+// экспортируются в окружение процесса (LoadSettings). Дополнительно экспортируются:
+// роль-специфичные ключи формы ARES_<PREFIX>_<SUFFIX> (isRoleSettingsEnvKey) и env-имена
+// API-ключей провайдеров (providers.Presets() здесь + providers.Load(settingsDir) в LoadSettings).
+// Служебные/UI-ключи (ui_hidden_models, permissions_policy) и неизвестные строки в env не
+// попадают — они читаются напрямую из БД и не должны утекать в дочерние процессы.
+// AI_API_KEY/ARES_API_KEY мигрируют в provider_keys и удаляются из таблицы, ARES_HOME —
+// только process-env (задаёт каталог настроек) и из БД не экспортируется.
+var settingsEnvKeys = buildSettingsEnvKeys()
+
+func buildSettingsEnvKeys() map[string]bool {
+	keys := map[string]bool{}
+	for _, name := range []string{
+		// 13 глобальных ключей self_config (internal/app/selfconfig.go).
+		"ARES_PROVIDER",
+		"ARES_MODEL",
+		"ARES_BASE_URL",
+		"ARES_REASONING_EFFORT",
+		"ARES_LANG",
+		"ARES_LLM_TIMEOUT",
+		"ARES_CONTEXT_WINDOW",
+		"ARES_COMPACT_RESERVE",
+		"ARES_COMPACT_KEEP_TOKENS",
+		"ARES_QUEUE_MODE",
+		"ARES_STEERING_MODE",
+		"ARES_FOLLOWUP_MODE",
+		"ARES_TOOL_EXECUTION",
+		// LoadConfig (internal/config/config.go) и меню TUI /settings.
+		"ARES_DATA_DIR",
+		"ARES_KNOWLEDGE_DIR",
+		"ARES_HOST",
+		"ARES_PORT",
+		"ARES_MAX_TOKENS",
+		"ARES_LLM_RETRIES",
+		"ARES_MAX_STEPS",
+		"ARES_MAX_COST_USD",
+		"ARES_KNOWLEDGE_AUTO_CONTEXT",
+		"ARES_MODEL_CONTEXT_DETECT",
+		"ARES_SCOPED_MODELS",
+		"ARES_STATUS_CONTEXT",
+		"ARES_MOUSE",
+		// Файлы конфигурации ролей (internal/roles).
+		"ARES_AGENTS_FILE",
+		"ARES_ROLES_FILE",
+		// Остальные глобальные ключи, читаемые ARES из env.
+		"ARES_WORKSPACE",      // internal/app
+		"ARES_OPEN_SESSION",   // internal/restart
+		"ARES_UPDATE_CHECK",   // internal/updater
+		"ARES_UPDATE_API_URL", // internal/updater
+		"ARES_THEME",          // internal/interfaces/tui
+		"ARES_TUI",            // internal/interfaces/tui
+		"ARES_WEB_TOKEN",      // internal/interfaces/web
+		"ARES_GO_SDK_DIR",     // internal/gobin
+		"ARES_GO_DL_URL",      // internal/cli
+		"ARES_GO_NO_PATH",     // internal/evolve
+		"ARES_SRC_DIR",        // internal/config (root.go)
+		"ARES_SRC_URL",        // internal/srcfetch
+		"ARES_GITHUB_REPO",    // internal/buildinfo
+		"ARES_UPSTREAM_REPO",  // internal/buildinfo
+	} {
+		keys[name] = true
+	}
+	// env-имена API-ключей провайдеров (legacy .env мог содержать DEEPSEEK_API_KEY и т.п.;
+	// после одноразового импорта в БД они по-прежнему должны попадать в env).
+	for _, p := range providers.Presets() {
+		for _, name := range p.KeyEnvList() {
+			keys[name] = true
+		}
+	}
+	return keys
+}
+
+// isRoleSettingsEnvKey сообщает, что ключ имеет форму роль-специфичной настройки
+// ARES_<PREFIX>_<SUFFIX>, где SUFFIX ∈ {MODEL, BASE_URL, API_KEY, PROVIDER,
+// REASONING_EFFORT, LLM_TIMEOUT}, а <PREFIX> непустой и состоит только из A-Z0-9_
+// (встроенные и кастомные роли, см. config.RoleEnvPrefix/config.GenericEnvPrefix).
+// ARES_API_KEY и ARES_LLM_TIMEOUT не матчатся (пустой префикс) — они обрабатываются отдельно.
+func isRoleSettingsEnvKey(key string) bool {
+	rest, ok := strings.CutPrefix(key, "ARES_")
+	if !ok {
+		return false
+	}
+	for _, suffix := range []string{"MODEL", "BASE_URL", "API_KEY", "PROVIDER", "REASONING_EFFORT", "LLM_TIMEOUT"} {
+		prefix, ok := strings.CutSuffix(rest, "_"+suffix)
+		if !ok || prefix == "" {
+			continue
+		}
+		valid := true
+		for _, r := range prefix {
+			if (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return true
+		}
+	}
+	return false
+}
+
 // LoadSettings загружает настройки из <settingsDir>/ares.db (SQLite) в окружение процесса.
 // Пока база пуста, legacy .env из settingsDir, а затем из rootDir (если каталоги различаются)
 // импортируется в базу один раз (значения settingsDir важнее rootDir); непустая база .env
-// игнорирует, сами файлы .env не изменяются. Уже заданные переменные окружения процесса
-// не перетираются (окружение важнее базы). Пустой settingsDir — no-op. Если файла базы нет
-// и legacy .env пуст/отсутствует, ничего не создаётся (read-only команды без побочных эффектов).
+// игнорирует, сами файлы .env не изменяются. В окружение процесса (и дочерних процессов)
+// экспортируются только известные конфигурационные ключи: глобальные ARES_* из settingsEnvKeys,
+// роль-специфичные ARES_<PREFIX>_<SUFFIX> (isRoleSettingsEnvKey) и env-имена API-ключей
+// провайдеров (providers.Presets() + providers.Load(settingsDir), т.е. models.json keyEnv/keyEnvs);
+// служебные/UI-ключи (ui_hidden_models, permissions_policy) и неизвестные строки остаются в БД.
+// AI_API_KEY/ARES_API_KEY мигрируют в provider_keys и удаляются, ARES_HOME — только process-env.
+// Уже заданные
+// переменные окружения процесса не перетираются (окружение важнее базы). Пустой settingsDir — no-op.
+// Если файла базы нет и legacy .env пуст/отсутствует, ничего не создаётся (read-only команды без
+// побочных эффектов).
 func LoadSettings(settingsDir, rootDir string) error {
 	settingsDir = strings.TrimSpace(settingsDir)
 	if settingsDir == "" {
@@ -144,7 +252,20 @@ func LoadSettings(settingsDir, rootDir string) error {
 			return err
 		}
 	}
+	// env-имена API-ключей провайдеров из models.json (keyEnv/keyEnvs) в дополнение к
+	// встроенным пресетам из settingsEnvKeys; ошибку чтения models.json игнорируем.
+	extra := map[string]bool{}
+	if list, err := providers.Load(settingsDir); err == nil {
+		for _, p := range list {
+			for _, name := range p.KeyEnvList() {
+				extra[name] = true
+			}
+		}
+	}
 	for key, value := range all {
+		if !settingsEnvKeys[key] && !extra[key] && !isRoleSettingsEnvKey(key) {
+			continue // служебные/UI-ключи и неизвестные строки остаются только в БД
+		}
 		if _, exists := os.LookupEnv(key); exists {
 			continue
 		}

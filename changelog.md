@@ -5,6 +5,91 @@ Newest entries first. Every entry is bilingual RU + EN.
 
 ---
 
+## 2026-12-30 — config: в env экспортируются только известные ключи настроек (whitelist)
+## 2026-12-30 — config: only known settings keys are exported into env (whitelist)
+
+### Русский
+- **Дефект (medium, утечка служебных настроек в окружение)**: `config.LoadSettings`
+  (`internal/config/dotenv.go`) экспортировал в окружение процесса ВСЕ строки таблицы `settings`. Вместе с
+  конфиг-ключами в env процесса и всех дочерних процессов (`go test`/`self_checks`/`self_merge`/`shell_exec`/
+  MCP) попадали служебные/UI-ключи, которые ARES читает напрямую из БД: `ui_hidden_models`
+  (`internal/app/hidden_models.go`) и `permissions_policy` (`internal/app/permissions.go`), а также любые
+  неизвестные строки; это загрязняло дочернее окружение и ломало изоляцию тестов.
+- **Фикс**: `internal/config/dotenv.go` — whitelist известных конфиг-ключей. Глобальный набор
+  `settingsEnvKeys` (`buildSettingsEnvKeys()`) — ВСЕ глобальные ключи `ARES_*`, читаемые прод-кодом: 13 ключей
+  `self_config` (`ARES_PROVIDER`, `ARES_MODEL`, `ARES_BASE_URL`, `ARES_REASONING_EFFORT`, `ARES_LANG`,
+  `ARES_LLM_TIMEOUT`, `ARES_CONTEXT_WINDOW`, `ARES_COMPACT_RESERVE`, `ARES_COMPACT_KEEP_TOKENS`,
+  `ARES_QUEUE_MODE`, `ARES_STEERING_MODE`, `ARES_FOLLOWUP_MODE`, `ARES_TOOL_EXECUTION`); ключи `LoadConfig`
+  (`ARES_DATA_DIR`, `ARES_KNOWLEDGE_DIR`, `ARES_HOST`, `ARES_PORT`, `ARES_MAX_TOKENS`, `ARES_LLM_RETRIES`,
+  `ARES_MAX_STEPS`, `ARES_MAX_COST_USD`, `ARES_KNOWLEDGE_AUTO_CONTEXT`, `ARES_MODEL_CONTEXT_DETECT`,
+  `ARES_SCOPED_MODELS`, `ARES_STATUS_CONTEXT`, `ARES_MOUSE`); файлы ролей (`ARES_AGENTS_FILE`,
+  `ARES_ROLES_FILE`); прочие (`ARES_WORKSPACE`, `ARES_OPEN_SESSION`, `ARES_UPDATE_CHECK`, `ARES_UPDATE_API_URL`,
+  `ARES_THEME`, `ARES_TUI`, `ARES_WEB_TOKEN`, `ARES_GO_SDK_DIR`, `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`,
+  `ARES_SRC_DIR`, `ARES_SRC_URL`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`). Плюс роль-специфичные ключи
+  `ARES_<PREFIX>_<SUFFIX>` (`isRoleSettingsEnvKey`: суффиксы `MODEL`, `BASE_URL`, `API_KEY`, `PROVIDER`,
+  `REASONING_EFFORT`, `LLM_TIMEOUT`; `<PREFIX>` непустой из `A-Z0-9_` — встроенные и кастомные роли; сюда не
+  попадают `ARES_API_KEY`/`ARES_LLM_TIMEOUT`). Плюс env-имена ключей провайдеров: набор встроенных пресетов в
+  `settingsEnvKeys` И рантайм-набор `providers.Load(settingsDir)` (`models.json` `keyEnv`/`keyEnvs`). В
+  export-цикле `LoadSettings` ключи вне whitelist пропускаются: `ui_hidden_models`, `permissions_policy` и
+  неизвестные строки остаются только в БД. `AI_API_KEY`/`ARES_API_KEY` мигрируют в `provider_keys` и не
+  экспортируются, `ARES_HOME` — только process-env. Приоритет env > DB, импорт legacy `.env` в БД целиком и
+  миграция `AI_API_KEY`/`ARES_API_KEY` в `provider_keys` не изменены; doc-комментарии `settingsEnvKeys` и
+  `LoadSettings` уточнены.
+- **Тесты** (`internal/config/settings_test.go`): новый `TestLoadSettingsExportsOnlyKnownSettingsKeys`
+  (whitelisted-ключи экспортируются, env важнее БД, `ui_hidden_models`/`permissions_policy`/неизвестные ключи
+  не попадают в env и остаются в БД); новые `TestLoadSettingsExportsKnownConfigKeyForms` (глобальные ключи
+  `ARES_DATA_DIR`/`ARES_MAX_STEPS`/`ARES_MAX_TOKENS`/`ARES_AGENTS_FILE`/`ARES_THEME`, роль-ключи
+  `ARES_WORKER_MODEL`/`ARES_WORKER_API_KEY`/`ARES_CODE_REVIEWER_API_KEY` и `DEEPSEEK_API_KEY` экспортируются;
+  служебные и неизвестные — нет) и `TestLoadSettingsExportsModelsJSONKeyEnvs` (`models.json` `keyEnv` нового
+  провайдера и переопределение встроенного экспортируются; без `models.json` неизвестный ключ не
+  экспортируется); обновлены под whitelist `TestLoadSettingsLegacyImportPrecedence` (плюс
+  `ARES_MAX_STEPS`/`ARES_THEME` экспортируются, неизвестный ключ `UX_INTERNAL` импортируется в БД, но не в env),
+  `TestLoadSettingsDBAndPrecedence`, `TestLoadSettingsEmptyDBWithLegacyEnvImports` и
+  `TestApplySettings*`/`TestAdoptLegacySettingsCopiesMissingItems` (`.env`-фикстура `ARES_MODEL=from-root`).
+  Docs: `docs/en/architecture.md`, `docs/en/config.md`, `docs/ru/config.md`.
+
+### English
+- **Defect (medium, internal settings leaking into the environment)**: `config.LoadSettings`
+  (`internal/config/dotenv.go`) exported ALL `settings` table rows into the process environment. Along with
+  config keys, internal/UI keys that ARES reads directly from the DB — `ui_hidden_models`
+  (`internal/app/hidden_models.go`) and `permissions_policy` (`internal/app/permissions.go`) — plus any unknown
+  rows reached the process env and every child process (`go test`/`self_checks`/`self_merge`/`shell_exec`/MCP),
+  polluting the child environment and breaking test isolation.
+- **Fix**: `internal/config/dotenv.go` — whitelist of known configuration keys. The global set
+  `settingsEnvKeys` (`buildSettingsEnvKeys()`) holds ALL global `ARES_*` keys read by production code: the 13
+  `self_config` keys (`ARES_PROVIDER`, `ARES_MODEL`, `ARES_BASE_URL`, `ARES_REASONING_EFFORT`, `ARES_LANG`,
+  `ARES_LLM_TIMEOUT`, `ARES_CONTEXT_WINDOW`, `ARES_COMPACT_RESERVE`, `ARES_COMPACT_KEEP_TOKENS`,
+  `ARES_QUEUE_MODE`, `ARES_STEERING_MODE`, `ARES_FOLLOWUP_MODE`, `ARES_TOOL_EXECUTION`); `LoadConfig` keys
+  (`ARES_DATA_DIR`, `ARES_KNOWLEDGE_DIR`, `ARES_HOST`, `ARES_PORT`, `ARES_MAX_TOKENS`, `ARES_LLM_RETRIES`,
+  `ARES_MAX_STEPS`, `ARES_MAX_COST_USD`, `ARES_KNOWLEDGE_AUTO_CONTEXT`, `ARES_MODEL_CONTEXT_DETECT`,
+  `ARES_SCOPED_MODELS`, `ARES_STATUS_CONTEXT`, `ARES_MOUSE`); role files (`ARES_AGENTS_FILE`,
+  `ARES_ROLES_FILE`); the rest (`ARES_WORKSPACE`, `ARES_OPEN_SESSION`, `ARES_UPDATE_CHECK`, `ARES_UPDATE_API_URL`,
+  `ARES_THEME`, `ARES_TUI`, `ARES_WEB_TOKEN`, `ARES_GO_SDK_DIR`, `ARES_GO_DL_URL`, `ARES_GO_NO_PATH`,
+  `ARES_SRC_DIR`, `ARES_SRC_URL`, `ARES_GITHUB_REPO`, `ARES_UPSTREAM_REPO`). Plus role-specific keys
+  `ARES_<PREFIX>_<SUFFIX>` (`isRoleSettingsEnvKey`: suffixes `MODEL`, `BASE_URL`, `API_KEY`, `PROVIDER`,
+  `REASONING_EFFORT`, `LLM_TIMEOUT`; non-empty `A-Z0-9_` prefix — builtin and custom roles; `ARES_API_KEY`/
+  `ARES_LLM_TIMEOUT` do not match). Plus provider API-key env names: the builtin-preset set in
+  `settingsEnvKeys` AND the runtime set from `providers.Load(settingsDir)` (`models.json` `keyEnv`/`keyEnvs`).
+  The export loop in `LoadSettings` skips keys outside the whitelist: `ui_hidden_models`, `permissions_policy`
+  and unknown rows stay in the DB only. `AI_API_KEY`/`ARES_API_KEY` are migrated into `provider_keys` and never
+  exported, `ARES_HOME` is process-env only. Env > DB precedence, full legacy `.env` import into the DB and the
+  `AI_API_KEY`/`ARES_API_KEY` → `provider_keys` migration are unchanged; the `settingsEnvKeys` and `LoadSettings`
+  doc comments were updated.
+- **Tests** (`internal/config/settings_test.go`): new `TestLoadSettingsExportsOnlyKnownSettingsKeys`
+  (whitelisted keys are exported, env beats DB, `ui_hidden_models`/`permissions_policy`/unknown keys are not
+  exported and stay in the DB); new `TestLoadSettingsExportsKnownConfigKeyForms` (global keys
+  `ARES_DATA_DIR`/`ARES_MAX_STEPS`/`ARES_MAX_TOKENS`/`ARES_AGENTS_FILE`/`ARES_THEME`, role keys
+  `ARES_WORKER_MODEL`/`ARES_WORKER_API_KEY`/`ARES_CODE_REVIEWER_API_KEY` and `DEEPSEEK_API_KEY` are exported;
+  internal/unknown ones are not) and `TestLoadSettingsExportsModelsJSONKeyEnvs` (a new provider's `models.json`
+  `keyEnv` and a builtin `keyEnv` override are exported; without `models.json` the unknown key is not exported);
+  updated for the whitelist: `TestLoadSettingsLegacyImportPrecedence` (plus `ARES_MAX_STEPS`/`ARES_THEME`
+  exported, unknown key `UX_INTERNAL` imported into the DB but not into env), `TestLoadSettingsDBAndPrecedence`,
+  `TestLoadSettingsEmptyDBWithLegacyEnvImports` and `TestApplySettings*`/`TestAdoptLegacySettingsCopiesMissingItems`
+  (`.env` fixture `ARES_MODEL=from-root`). Docs: `docs/en/architecture.md`, `docs/en/config.md`,
+  `docs/ru/config.md`.
+
+---
+
 ## 2026-12-30 — trial: откат не убивает посторонний процесс по устаревшему PID
 ## 2026-12-30 — trial: rollback does not kill a foreign process by a stale PID
 

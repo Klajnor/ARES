@@ -207,7 +207,16 @@ key_enc, hint, active, created_at, updated_at, UNIQUE(provider, name))`; пак�
 выполняется checkpoint и они удаляются; для бэкапа копируйте их вместе с `ares.db` или копируйте после
 выхода АРЭС).
 Файл `ares.db` (в нём зашифрованные ключи API) — то, что стоит сохранять/копировать при бэкапе настроек. При загрузке
-переменные окружения процесса (`AI_API_KEY`, `ARES_*`) важнее значений из базы. Старый `.env` (сначала
+переменные окружения процесса (`AI_API_KEY`, `ARES_*`) важнее значений из базы. Из `ares.db` в окружение процесса
+(и дочерних процессов) экспортируются только известные конфиг-ключи: все глобальные ключи `ARES_*`, читаемые
+АРЭС (13 ключей `self_config`, `ARES_DATA_DIR`, `ARES_KNOWLEDGE_DIR`, `ARES_MAX_STEPS`, `ARES_MAX_TOKENS`,
+`ARES_MAX_COST_USD`, `ARES_LLM_RETRIES`, `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`, `ARES_WORKSPACE`, `ARES_THEME`,
+`ARES_UPDATE_CHECK`, `ARES_SRC_DIR`, ...), роль-специфичные ключи
+`ARES_<PREFIX>_{MODEL,BASE_URL,API_KEY,PROVIDER,REASONING_EFFORT,LLM_TIMEOUT}` (встроенные и кастомные роли) и
+env-имена ключей провайдеров (`providers.Presets()` + `providers.Load(settingsDir)` / `models.json`
+`keyEnv`/`keyEnvs`, например `DEEPSEEK_API_KEY`, `OPENCODE_API_KEY`); `AI_API_KEY` и `ARES_API_KEY` мигрируют в
+`provider_keys` и не экспортируются, `ARES_HOME` — только process-env; служебные ключи БД (`ui_hidden_models`,
+`permissions_policy`) и неизвестные ключи остаются только в базе. Старый `.env` (сначала
 `<каталог настроек>/.env`, затем `.env` корня АРЭС; значения каталога настроек приоритетнее) один раз
 импортируется в базу, пока в таблице `settings` нет строк и нет именованных ключей; дальше `.env`
 игнорируется, а `ares setup` его

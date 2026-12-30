@@ -29,7 +29,7 @@ func makeLegacyRepo(t *testing.T) string {
 	root := filepath.Join(t.TempDir(), "repo")
 	writeGoMod(t, root, "ares")
 	files := map[string]string{
-		".env":                           "ARES_TEST_SETTING_ENV=from-root\n",
+		".env":                           "ARES_MODEL=from-root\n",
 		"roles.json":                     `{"primary":"worker"}`,
 		"data":                           "",
 		filepath.Join("data", "top.txt"): "top",
@@ -190,7 +190,7 @@ func TestAdoptLegacySettingsCopiesMissingItems(t *testing.T) {
 	}
 
 	copied := map[string]string{
-		".env":                           "ARES_TEST_SETTING_ENV=from-root\n",
+		".env":                           "ARES_MODEL=from-root\n",
 		"roles.json":                     `{"primary":"worker"}`,
 		filepath.Join("data", "top.txt"): "top",
 		filepath.Join("data", "nested", "inner.txt"):         "inner",
@@ -300,7 +300,7 @@ func TestAdoptLegacySettingsNoop(t *testing.T) {
 func TestApplySettingsPreferred(t *testing.T) {
 	root := makeLegacyRepo(t)
 	preferred := filepath.Join(t.TempDir(), "preferred")
-	unsetEnv(t, "ARES_TEST_SETTING_ENV")
+	unsetEnv(t, "ARES_MODEL")
 
 	// ARES_HOME задан намеренно другим, чтобы проверить приоритет preferred.
 	env := map[string]string{"ARES_HOME": filepath.Join(t.TempDir(), "other-home")}
@@ -320,15 +320,15 @@ func TestApplySettingsPreferred(t *testing.T) {
 	if want := []string{".env", "roles.json", "data"}; !reflect.DeepEqual(res.Adopted, want) {
 		t.Errorf("Adopted = %v, want %v", res.Adopted, want)
 	}
-	if got := os.Getenv("ARES_TEST_SETTING_ENV"); got != "from-root" {
-		t.Errorf("ARES_TEST_SETTING_ENV = %q, want %q", got, "from-root")
+	if got := os.Getenv("ARES_MODEL"); got != "from-root" {
+		t.Errorf("ARES_MODEL = %q, want %q", got, "from-root")
 	}
 }
 
 func TestApplySettingsAresHomeEnv(t *testing.T) {
 	root := makeLegacyRepo(t)
 	home := filepath.Join(t.TempDir(), "ares-home")
-	unsetEnv(t, "ARES_TEST_SETTING_ENV")
+	unsetEnv(t, "ARES_MODEL")
 
 	res := ApplySettings(root, map[string]string{"ARES_HOME": home}, "")
 	if res.Target != home {
@@ -347,8 +347,8 @@ func TestApplySettingsAresHomeEnv(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "roles.json")); err != nil {
 		t.Errorf("roles.json не перенесён: %v", err)
 	}
-	if got := os.Getenv("ARES_TEST_SETTING_ENV"); got != "from-root" {
-		t.Errorf("ARES_TEST_SETTING_ENV = %q, want %q", got, "from-root")
+	if got := os.Getenv("ARES_MODEL"); got != "from-root" {
+		t.Errorf("ARES_MODEL = %q, want %q", got, "from-root")
 	}
 }
 
@@ -358,7 +358,7 @@ func TestApplySettingsAresHomeEnv(t *testing.T) {
 // а после устранения причины следующий запуск переносит настройки целиком.
 func TestApplySettingsAdoptErrorFallsBackToRoot(t *testing.T) {
 	root := makeLegacyRepo(t)
-	unsetEnv(t, "ARES_TEST_SETTING_ENV")
+	unsetEnv(t, "ARES_MODEL")
 
 	base := t.TempDir()
 	settingsPath := filepath.Join(base, "settings")
@@ -386,8 +386,8 @@ func TestApplySettingsAdoptErrorFallsBackToRoot(t *testing.T) {
 	}
 	assertNoAdoptResidue(t, base)
 	// Фолбэк по-старому: .env из корня репозитория всё равно загружен.
-	if got := os.Getenv("ARES_TEST_SETTING_ENV"); got != "from-root" {
-		t.Errorf("ARES_TEST_SETTING_ENV = %q, want %q", got, "from-root")
+	if got := os.Getenv("ARES_MODEL"); got != "from-root" {
+		t.Errorf("ARES_MODEL = %q, want %q", got, "from-root")
 	}
 
 	// Причина ошибки устранена → следующий запуск переносит все элементы целиком.
@@ -457,37 +457,51 @@ func TestLoadSettingsLegacyImportPrecedence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	settingsEnv := "ARES_TEST_SETTING_A=from-settings\n" +
-		"ARES_TEST_SETTING_WIN=from-settings\n"
-	rootEnv := "ARES_TEST_SETTING_WIN=from-root\n" +
-		"ARES_TEST_SETTING_B=from-root\n" +
-		"ARES_TEST_SETTING_BLOCKED=from-root\n"
+	settingsEnv := "ARES_MODEL=from-settings\n" +
+		"ARES_LANG=from-settings\n"
+	rootEnv := "ARES_LANG=from-root\n" +
+		"ARES_PROVIDER=from-root\n" +
+		"ARES_CONTEXT_WINDOW=from-root\n" +
+		"ARES_COMPACT_RESERVE=from-root\n" +
+		"ARES_MAX_STEPS=33\n" +
+		"ARES_THEME=light\n" +
+		"UX_INTERNAL=from-root\n"
 	if err := os.WriteFile(filepath.Join(settingsDir, ".env"), []byte(settingsEnv), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(rootDir, ".env"), []byte(rootEnv), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	unsetEnv(t, "ARES_TEST_SETTING_A")
-	unsetEnv(t, "ARES_TEST_SETTING_WIN")
-	unsetEnv(t, "ARES_TEST_SETTING_B")
-	t.Setenv("ARES_TEST_SETTING_BLOCKED", "from-env")
+	unsetEnv(t, "ARES_MODEL")
+	unsetEnv(t, "ARES_LANG")
+	unsetEnv(t, "ARES_PROVIDER")
+	unsetEnv(t, "ARES_CONTEXT_WINDOW")
+	unsetEnv(t, "ARES_MAX_STEPS")
+	unsetEnv(t, "ARES_THEME")
+	unsetEnv(t, "UX_INTERNAL")
+	t.Setenv("ARES_COMPACT_RESERVE", "from-env")
 
 	if err := LoadSettings(settingsDir, rootDir); err != nil {
 		t.Fatalf("LoadSettings: %v", err)
 	}
 	checks := map[string]string{
-		"ARES_TEST_SETTING_A":       "from-settings",
-		"ARES_TEST_SETTING_WIN":     "from-settings", // settingsDir важнее rootDir
-		"ARES_TEST_SETTING_B":       "from-root",     // только в rootDir — подхватывается
-		"ARES_TEST_SETTING_BLOCKED": "from-env",      // окружение процесса не перетирается
+		"ARES_MODEL":           "from-settings", // только в settingsDir — экспортирован (whitelisted)
+		"ARES_LANG":            "from-settings", // settingsDir важнее rootDir
+		"ARES_PROVIDER":        "from-root",     // только в rootDir — подхватывается
+		"ARES_CONTEXT_WINDOW":  "from-root",     // только в rootDir — подхватывается
+		"ARES_COMPACT_RESERVE": "from-env",      // окружение процесса не перетирается
+		"ARES_MAX_STEPS":       "33",            // глобальный ключ LoadConfig — экспортирован
+		"ARES_THEME":           "light",         // глобальный ключ TUI — экспортирован
 	}
 	for key, want := range checks {
 		if got := os.Getenv(key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
 	}
-	// Legacy .env импортирован в базу (включая ключ, перекрытый окружением) и не изменён.
+	if _, ok := os.LookupEnv("UX_INTERNAL"); ok {
+		t.Error("неизвестный ключ UX_INTERNAL не должен экспортироваться в env")
+	}
+	// Legacy .env импортирован в базу (включая ключ, перекрытый окружением, и неизвестный ключ) и не изменён.
 	if _, err := os.Stat(SettingsDBPath(settingsDir)); err != nil {
 		t.Fatalf("база настроек должна быть создана импортом legacy .env: %v", err)
 	}
@@ -500,8 +514,10 @@ func TestLoadSettingsLegacyImportPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if all["ARES_TEST_SETTING_A"] != "from-settings" || all["ARES_TEST_SETTING_WIN"] != "from-settings" ||
-		all["ARES_TEST_SETTING_B"] != "from-root" || all["ARES_TEST_SETTING_BLOCKED"] != "from-root" {
+	if all["ARES_MODEL"] != "from-settings" || all["ARES_LANG"] != "from-settings" ||
+		all["ARES_PROVIDER"] != "from-root" || all["ARES_CONTEXT_WINDOW"] != "from-root" ||
+		all["ARES_COMPACT_RESERVE"] != "from-root" || all["ARES_MAX_STEPS"] != "33" ||
+		all["ARES_THEME"] != "light" || all["UX_INTERNAL"] != "from-root" {
 		t.Errorf("импорт в базу = %v", all)
 	}
 	if data, err := os.ReadFile(filepath.Join(settingsDir, ".env")); err != nil || string(data) != settingsEnv {
@@ -519,10 +535,10 @@ func TestLoadSettingsDBAndPrecedence(t *testing.T) {
 		}
 	}
 	// Непустая база: legacy .env игнорируется целиком.
-	if err := os.WriteFile(filepath.Join(settingsDir, ".env"), []byte("ARES_TEST_DB_FROM_FILE=from-file\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(settingsDir, ".env"), []byte("ARES_MODEL=from-file\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(rootDir, ".env"), []byte("ARES_TEST_DB_ROOT_FILE=from-root-file\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(rootDir, ".env"), []byte("ARES_BASE_URL=from-root-file\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	db, err := settings.Open(SettingsDBPath(settingsDir))
@@ -530,31 +546,42 @@ func TestLoadSettingsDBAndPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.SetMany(map[string]string{
-		"ARES_TEST_DB_VALUE":   "from-db",
-		"ARES_TEST_DB_BLOCKED": "from-db",
+		"ARES_LLM_TIMEOUT":    "from-db",
+		"ARES_CONTEXT_WINDOW": "from-db",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
-	unsetEnv(t, "ARES_TEST_DB_VALUE")
-	unsetEnv(t, "ARES_TEST_DB_FROM_FILE")
-	unsetEnv(t, "ARES_TEST_DB_ROOT_FILE")
-	t.Setenv("ARES_TEST_DB_BLOCKED", "from-env")
+	unsetEnv(t, "ARES_LLM_TIMEOUT")
+	unsetEnv(t, "ARES_MODEL")
+	unsetEnv(t, "ARES_BASE_URL")
+	t.Setenv("ARES_CONTEXT_WINDOW", "from-env")
 
 	if err := LoadSettings(settingsDir, rootDir); err != nil {
 		t.Fatalf("LoadSettings: %v", err)
 	}
-	if got := os.Getenv("ARES_TEST_DB_VALUE"); got != "from-db" {
-		t.Errorf("ARES_TEST_DB_VALUE = %q, want from-db", got)
+	if got := os.Getenv("ARES_LLM_TIMEOUT"); got != "from-db" {
+		t.Errorf("ARES_LLM_TIMEOUT = %q, want from-db", got)
 	}
-	if got := os.Getenv("ARES_TEST_DB_BLOCKED"); got != "from-env" {
+	if got := os.Getenv("ARES_CONTEXT_WINDOW"); got != "from-env" {
 		t.Errorf("окружение процесса должно быть важнее базы: %q", got)
 	}
-	if _, ok := os.LookupEnv("ARES_TEST_DB_FROM_FILE"); ok {
+	if _, ok := os.LookupEnv("ARES_MODEL"); ok {
 		t.Error("непустая база должна игнорировать legacy .env settingsDir")
 	}
-	if _, ok := os.LookupEnv("ARES_TEST_DB_ROOT_FILE"); ok {
+	if _, ok := os.LookupEnv("ARES_BASE_URL"); ok {
 		t.Error("непустая база должна игнорировать legacy .env rootDir")
+	}
+	db, err = settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, ok, err := db.Get("ARES_MODEL"); err != nil || ok {
+		t.Errorf("непустая база не должна импортировать ARES_MODEL из legacy .env: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := db.Get("ARES_BASE_URL"); err != nil || ok {
+		t.Errorf("непустая база не должна импортировать ARES_BASE_URL из legacy .env: ok=%v err=%v", ok, err)
 	}
 }
 
@@ -836,15 +863,15 @@ func TestLoadSettingsEmptyDBWithLegacyEnvImports(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = db.Close()
-	if err := os.WriteFile(filepath.Join(settingsDir, ".env"), []byte("ARES_TEST_EMPTYDB_KEY=from-legacy\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(settingsDir, ".env"), []byte("ARES_QUEUE_MODE=from-legacy\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	unsetEnv(t, "ARES_TEST_EMPTYDB_KEY")
+	unsetEnv(t, "ARES_QUEUE_MODE")
 	if err := LoadSettings(settingsDir, ""); err != nil {
 		t.Fatalf("LoadSettings: %v", err)
 	}
-	if got := os.Getenv("ARES_TEST_EMPTYDB_KEY"); got != "from-legacy" {
-		t.Errorf("ARES_TEST_EMPTYDB_KEY = %q, want from-legacy", got)
+	if got := os.Getenv("ARES_QUEUE_MODE"); got != "from-legacy" {
+		t.Errorf("ARES_QUEUE_MODE = %q, want from-legacy", got)
 	}
 	db, err = settings.Open(SettingsDBPath(settingsDir))
 	if err != nil {
@@ -855,7 +882,206 @@ func TestLoadSettingsEmptyDBWithLegacyEnvImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if all["ARES_TEST_EMPTYDB_KEY"] != "from-legacy" {
+	if all["ARES_QUEUE_MODE"] != "from-legacy" {
 		t.Errorf("импорт в пустую базу = %v", all)
+	}
+}
+
+// TestLoadSettingsExportsOnlyKnownSettingsKeys: LoadSettings экспортирует в env процесса только
+// известные конфигурационные ключи (whitelist settingsEnvKeys); служебные/UI-ключи БД
+// (ui_hidden_models, permissions_policy) и неизвестные строки остаются в БД и в env не попадают.
+func TestLoadSettingsExportsOnlyKnownSettingsKeys(t *testing.T) {
+	settingsDir := filepath.Join(t.TempDir(), "settings")
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMany(map[string]string{
+		"ARES_MODEL":          "db-model",
+		"ARES_PROVIDER":       "openai",
+		"ARES_LANG":           "ru",
+		"ARES_LLM_TIMEOUT":    "77",
+		"ARES_STATUS_CONTEXT": "off",
+		"ui_hidden_models":    `["deepseek/x"]`,
+		"permissions_policy":  `{"rules":[]}`,
+		"SOME_UNKNOWN_KEY":    "1",
+		"ARES_UNKNOWN_KEY":    "2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	for _, key := range []string{
+		"ARES_MODEL", "ARES_PROVIDER", "ARES_LANG", "ARES_LLM_TIMEOUT", "ARES_STATUS_CONTEXT",
+		"ui_hidden_models", "permissions_policy", "SOME_UNKNOWN_KEY", "ARES_UNKNOWN_KEY",
+	} {
+		unsetEnv(t, key)
+	}
+	// Приоритет окружения над базой: ARES_PROVIDER остаётся из env.
+	t.Setenv("ARES_PROVIDER", "from-env")
+
+	if err := LoadSettings(settingsDir, ""); err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	wantEnv := map[string]string{
+		"ARES_PROVIDER":       "from-env", // env важнее БД
+		"ARES_MODEL":          "db-model",
+		"ARES_LANG":           "ru",
+		"ARES_LLM_TIMEOUT":    "77",
+		"ARES_STATUS_CONTEXT": "off",
+	}
+	for key, want := range wantEnv {
+		if got := os.Getenv(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	for _, key := range []string{"ui_hidden_models", "permissions_policy", "SOME_UNKNOWN_KEY", "ARES_UNKNOWN_KEY"} {
+		if value, ok := os.LookupEnv(key); ok {
+			t.Errorf("%s must not be exported to env, got %q", key, value)
+		}
+	}
+	// Служебные/UI-строки остаются в БД.
+	db, err = settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if got, ok, err := db.Get("ui_hidden_models"); err != nil || !ok || got != `["deepseek/x"]` {
+		t.Errorf("ui_hidden_models в БД = %q, %v, %v", got, ok, err)
+	}
+	if got, ok, err := db.Get("permissions_policy"); err != nil || !ok || got != `{"rules":[]}` {
+		t.Errorf("permissions_policy в БД = %q, %v, %v", got, ok, err)
+	}
+}
+
+// TestLoadSettingsExportsKnownConfigKeyForms: whitelist экспорта покрывает все формы
+// известных конфиг-ключей: глобальные ARES_* (LoadConfig/роли/TUI/updater/evolve),
+// роль-специфичные ARES_<PREFIX>_<SUFFIX> (встроенные и кастомные роли) и env-имена
+// API-ключей провайдеров; служебные/UI-ключи и неизвестные строки остаются только в БД.
+func TestLoadSettingsExportsKnownConfigKeyForms(t *testing.T) {
+	settingsDir := filepath.Join(t.TempDir(), "settings")
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMany(map[string]string{
+		"ARES_DATA_DIR":              `D:\ares-data`,
+		"ARES_MAX_STEPS":             "42",
+		"ARES_MAX_TOKENS":            "4096",
+		"ARES_AGENTS_FILE":           "agents.json",
+		"ARES_WORKER_MODEL":          "worker-model",
+		"ARES_WORKER_API_KEY":        "sk-worker",
+		"ARES_CODE_REVIEWER_API_KEY": "sk-custom",
+		"ARES_THEME":                 "dark",
+		"DEEPSEEK_API_KEY":           "sk-ds",
+		"ui_hidden_models":           `["deepseek/x"]`,
+		"permissions_policy":         `{"rules":[]}`,
+		"ARES_UNKNOWN_KEY":           "2",
+		"SOME_UNKNOWN_KEY":           "1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	for _, key := range []string{
+		"ARES_DATA_DIR", "ARES_MAX_STEPS", "ARES_MAX_TOKENS", "ARES_AGENTS_FILE",
+		"ARES_WORKER_MODEL", "ARES_WORKER_API_KEY", "ARES_CODE_REVIEWER_API_KEY",
+		"ARES_THEME", "DEEPSEEK_API_KEY",
+		"ui_hidden_models", "permissions_policy", "ARES_UNKNOWN_KEY", "SOME_UNKNOWN_KEY",
+	} {
+		unsetEnv(t, key)
+	}
+
+	if err := LoadSettings(settingsDir, ""); err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	wantEnv := map[string]string{
+		"ARES_DATA_DIR":              `D:\ares-data`,
+		"ARES_MAX_STEPS":             "42",
+		"ARES_MAX_TOKENS":            "4096",
+		"ARES_AGENTS_FILE":           "agents.json",
+		"ARES_WORKER_MODEL":          "worker-model",
+		"ARES_WORKER_API_KEY":        "sk-worker",
+		"ARES_CODE_REVIEWER_API_KEY": "sk-custom",
+		"ARES_THEME":                 "dark",
+		"DEEPSEEK_API_KEY":           "sk-ds",
+	}
+	for key, want := range wantEnv {
+		if got := os.Getenv(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	for _, key := range []string{"ui_hidden_models", "permissions_policy", "ARES_UNKNOWN_KEY", "SOME_UNKNOWN_KEY"} {
+		if value, ok := os.LookupEnv(key); ok {
+			t.Errorf("%s must not be exported to env, got %q", key, value)
+		}
+	}
+	// Служебные/UI-строки остаются в БД.
+	db, err = settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if got, ok, err := db.Get("ui_hidden_models"); err != nil || !ok || got != `["deepseek/x"]` {
+		t.Errorf("ui_hidden_models в БД = %q, %v, %v", got, ok, err)
+	}
+	if got, ok, err := db.Get("permissions_policy"); err != nil || !ok || got != `{"rules":[]}` {
+		t.Errorf("permissions_policy в БД = %q, %v, %v", got, ok, err)
+	}
+}
+
+// TestLoadSettingsExportsModelsJSONKeyEnvs: env-имена API-ключей провайдеров берутся из
+// providers.Presets() и providers.Load(settingsDir) (models.json keyEnv/keyEnvs); без
+// models.json неизвестный ключ ACME_API_KEY из БД не экспортируется.
+func TestLoadSettingsExportsModelsJSONKeyEnvs(t *testing.T) {
+	unsetEnv(t, "ACME_API_KEY")
+	unsetEnv(t, "MY_GO_KEY")
+
+	// Без models.json ACME_API_KEY неизвестен и не экспортируется.
+	plainDir := filepath.Join(t.TempDir(), "plain")
+	db, err := settings.Open(SettingsDBPath(plainDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMany(map[string]string{"ACME_API_KEY": "sk-acme"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if err := LoadSettings(plainDir, ""); err != nil {
+		t.Fatalf("LoadSettings(plain): %v", err)
+	}
+	if value, ok := os.LookupEnv("ACME_API_KEY"); ok {
+		t.Errorf("ACME_API_KEY без models.json не должен экспортироваться, got %q", value)
+	}
+
+	// С models.json (новый провайдер + переопределение keyEnv встроенного) — оба экспортированы.
+	settingsDir := filepath.Join(t.TempDir(), "models")
+	if err := os.MkdirAll(settingsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	modelsJSON := `{"providers": {"acme": {"baseUrl": "https://acme.example/v1", "keyEnv": "ACME_API_KEY"}, "opencode-go": {"keyEnv": "MY_GO_KEY"}}}`
+	if err := os.WriteFile(filepath.Join(settingsDir, "models.json"), []byte(modelsJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err = settings.Open(SettingsDBPath(settingsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMany(map[string]string{"ACME_API_KEY": "sk-acme", "MY_GO_KEY": "sk-go"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if err := LoadSettings(settingsDir, ""); err != nil {
+		t.Fatalf("LoadSettings(models): %v", err)
+	}
+	if got := os.Getenv("ACME_API_KEY"); got != "sk-acme" {
+		t.Errorf("ACME_API_KEY = %q, want sk-acme", got)
+	}
+	if got := os.Getenv("MY_GO_KEY"); got != "sk-go" {
+		t.Errorf("MY_GO_KEY = %q, want sk-go", got)
 	}
 }

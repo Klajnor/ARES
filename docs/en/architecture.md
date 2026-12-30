@@ -1640,12 +1640,25 @@ Detailed stack, commands, file-by-file layout and runtime infrastructure. Key ru
   provider preset matched via `providers.MatchIn` from the effective `ARES_PROVIDER`/`ARES_BASE_URL`
   (`legacyAPIKeyProvider`; no match → `custom`) only if that provider has no named keys yet (otherwise the
   legacy rows are removed without importing); the legacy rows are deleted from `settings` and removed from
-  the exported map (never exported to env); exports stored values into the process env without overriding it
-  (process env > DB > imported legacy `.env`), files `.env` are left untouched. Tests:
+  the exported map (never exported to env); exports only known settings keys into the process env without
+  overriding it (process env > DB > imported legacy `.env`), files `.env` are left untouched. The export
+  whitelist covers only known configuration keys: all global `ARES_*` keys read by ARES (config/roles/TUI/
+  updater/evolve — `settingsEnvKeys`, e.g. the 13 `self_config` keys, `ARES_DATA_DIR`, `ARES_KNOWLEDGE_DIR`,
+  `ARES_MAX_STEPS`, `ARES_MAX_TOKENS`, `ARES_MAX_COST_USD`, `ARES_AGENTS_FILE`, `ARES_ROLES_FILE`,
+  `ARES_WORKSPACE`, `ARES_THEME`, `ARES_UPDATE_CHECK`, `ARES_SRC_DIR`, `ARES_GITHUB_REPO`, ...),
+  role-specific `ARES_<PREFIX>_{MODEL,BASE_URL,API_KEY,PROVIDER,REASONING_EFFORT,LLM_TIMEOUT}` for builtin
+  and custom roles (`isRoleSettingsEnvKey`; prefix non-empty, `A-Z0-9_`), and provider API-key env names from
+  `providers.Presets()` + `providers.Load(settingsDir)` (`models.json` `keyEnv`/`keyEnvs`, e.g.
+  `DEEPSEEK_API_KEY`, `OPENCODE_API_KEY`, custom `ACME_API_KEY`); legacy `AI_API_KEY`/`ARES_API_KEY` rows are
+  migrated/removed and never exported, `ARES_HOME` is process-env only; internal/UI DB rows
+  (`ui_hidden_models`, `permissions_policy`) and any unknown keys stay in the DB only and never reach the
+  process env or child processes (legacy `.env` is still imported into the DB in full). Tests:
   `internal/config/settings_test.go` (`TestLoadSettingsMigratesLegacyAPIKey`,
   `TestLoadSettingsMigrationProviderPresets`,
   `TestLoadSettingsMigrationExistingProviderKeysNotOverwritten`,
-  `TestLoadSettingsMigratesLegacyDotEnvAPIKeyOnce`, `TestLoadSettingsEmptyDBWithLegacyEnvImports`). `ApplySettings` adopts legacy `.env`, `roles.json`,
+  `TestLoadSettingsMigratesLegacyDotEnvAPIKeyOnce`, `TestLoadSettingsEmptyDBWithLegacyEnvImports`,
+  `TestLoadSettingsExportsOnlyKnownSettingsKeys`, `TestLoadSettingsExportsKnownConfigKeyForms`,
+  `TestLoadSettingsExportsModelsJSONKeyEnvs`). `ApplySettings` adopts legacy `.env`, `roles.json`,
   `data` from the repo root into the settings dir, then calls `LoadSettings` (`SettingsErr`). Global settings
   (provider, model, base URL, max tokens, reasoning effort, language, data/knowledge dirs, limits,
   context window / compaction reserve / compaction keep tokens with defaults 128000 / 16384 / 20000;
