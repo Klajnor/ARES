@@ -205,9 +205,8 @@ and tests keep the line-based mode.
   "Session data" menu for the selected session: Rename… (title input), Projects… (toggle list `[x]`/`[ ]` of
   active and linked archived projects), Workspaces… (toggle list of named workspaces), Back; changes are
   saved to storage, the list reopens with fresh data, and metadata edits are allowed while the session is
-  running (active or in another process). The picker hint is `type — filter · ↑↓ select · Enter actions ·
-  Ctrl+E session data · Esc close` (the search-mode hint mentions Ctrl+E too); the New row is one line and
-  has no Ctrl+E action.
+  running (active or in another process). The picker hint is `type filter · Enter actions · Ctrl+E data ·
+  Esc` (the search-mode hint mentions Ctrl+E too); the New row is one line and has no Ctrl+E action.
 - **Parallel sessions (background turns, fullscreen)**: each session has its own runtime keyed by session
   id (blocks/streaming state, running turn or operation with its goroutine/context/cancel, message queue
   and pending queue); several sessions can run turns at the same time. Line mode stays sequential (one
