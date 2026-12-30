@@ -163,6 +163,11 @@ func (s *Store) SearchRelevantCtx(ctx context.Context, query string, maxNotes in
 		}
 		docs = append(docs, relDoc{note: *note, tf: tf, titleSet: titleSet, tokCount: len(toks)})
 	}
+	// Финальная проверка ctx после скана: если отмена/дедлайн истекли во время чтения
+	// заметок, частичный результат не возвращается (детерминированно, без гонки с таймером).
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(docs) == 0 {
 		return nil, nil
 	}

@@ -76,7 +76,16 @@
   пустой/пробельный заголовок → 400, секреты редактируются
   (`security.Redact`), обрезка до 200 рун, невалидный JSON → 400, неизвестная сессия → 404, тело больше
   1 МБ → 413; меняются только заголовок и `updated_at`, сообщения/записи сохраняются. Неверный метод →
-  405 с `Allow` (`GET, PATCH, DELETE` у `/api/sessions/:id`). `/api/settings`: `GET` возвращает
+  405 с `Allow` (`GET, PATCH, DELETE` у `/api/sessions/:id`). `DELETE /api/sessions/:id` при активном ходе
+  этой сессии — в этом веб-сервере или в другом процессе АРЭС, удерживающем межпроцессный turn-lock
+  (`<dataDir>/locks/turns/<id>.lock`), — возвращает 409 `web.error.turnActive` и ничего не удаляет;
+  проверка и удаление атомарны (веб-лок хода через неблокирующий `TryLock` и межпроцессный turn-lock
+  удерживаются до конца удаления), а повторный DELETE после завершения хода работает. SSE-события чата
+  `POST /api/sessions/:id/messages` пишутся отдельной writer-горутиной через ограниченную очередь
+  (256 событий) с write-deadline на каждую запись (`sseWriteTimeout`, 10 с, через
+  `http.ResponseController.SetWriteDeadline`); медленный или зависший клиент не блокирует агент, а
+  переполнение очереди или ошибка записи разрывают поток и отменяют ход (LLM/тулы отменяются). Формат
+  SSE прежний: `data: <json>\n\n`. `/api/settings`: `GET` возвращает
   `{provider, model, base_url (маскируется MaskURL), reasoning_effort, primary, preset_id, providers,
   models_error?}`; `preset_id` — id совпавшего пресета из загруженного списка по разрешённым
   провайдеру/base URL основной роли (`providers.MatchIn`; `""`, если совпадения нет);

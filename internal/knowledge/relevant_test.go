@@ -278,10 +278,9 @@ func TestSearchRelevantCtx(t *testing.T) {
 		t.Errorf("SearchRelevantCtx(nil) = %+v, %v; want непустой результат", res, err)
 	}
 
-	// (4) истёкший deadline → ошибка ctx
-	expired, cancelExpired := context.WithTimeout(context.Background(), time.Nanosecond)
+	// (4) истёкший deadline → ошибка ctx (дедлайн в прошлом — детерминированно, без Sleep)
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancelExpired()
-	time.Sleep(time.Millisecond)
 	if res, err := s.SearchRelevantCtx(expired, "alibaba proxytoken", 3); !errors.Is(err, context.DeadlineExceeded) || res != nil {
 		t.Errorf("SearchRelevantCtx(expired) = %+v, %v; want nil, context.DeadlineExceeded", res, err)
 	}

@@ -5,6 +5,19 @@ import (
 	"path/filepath"
 )
 
+// ErrSessionBusy — признак занятости сессии активным ходом (межпроцессный turn-lock).
+// AcquireSessionTurnLock возвращает *sessionBusyError: errors.Is(err, ErrSessionBusy) == true,
+// а err.Error() — прежний локализованный текст storage.sessionBusy.
+var ErrSessionBusy = errors.New("storage: session busy")
+
+// sessionBusyError — ошибка занятости сессии: Error() возвращает локализованный текст
+// (как раньше, без английского префикса), а errors.Is(err, ErrSessionBusy) == true.
+type sessionBusyError struct{ msg string }
+
+func (e *sessionBusyError) Error() string { return e.msg }
+
+func (e *sessionBusyError) Is(target error) bool { return target == ErrSessionBusy }
+
 // Межпроцессные блокировки Store.
 //
 // Порядок захвата (lock ordering): всегда СНАЧАЛА s.mu (процессный мьютекс по dataDir),
@@ -29,7 +42,7 @@ func (s *Store) AcquireSessionTurnLock(sessionID string) (func(), error) {
 	path := filepath.Join(s.dataDir, "locks", "turns", sessionID+".lock")
 	release, err := acquireTryFileLock(path)
 	if errors.Is(err, errFileLockBusy) {
-		return nil, storageErr("storage.sessionBusy", sessionID)
+		return nil, &sessionBusyError{msg: storageErr("storage.sessionBusy", sessionID).Error()}
 	}
 	if err != nil {
 		return nil, err

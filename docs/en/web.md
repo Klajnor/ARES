@@ -72,7 +72,16 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `{title}` and returns `{session}`: trim, an empty/whitespace title → 400,
   secrets redacted (`security.Redact`), cut to 200 runes, bad JSON → 400, unknown session → 404, a body over
   1 MB → 413; only the title and `updated_at` change, messages/entries are preserved. A wrong method → 405
-  with `Allow` (`GET, PATCH, DELETE` for `/api/sessions/:id`). `/api/settings`: `GET` returns
+  with `Allow` (`GET, PATCH, DELETE` for `/api/sessions/:id`). `DELETE /api/sessions/:id` while a turn is
+  active for that session — in this web server or in another ARES process holding the cross-process turn
+  lock (`<dataDir>/locks/turns/<id>.lock`) — returns 409 `web.error.turnActive` and deletes nothing; the
+  check and the deletion are atomic (the web turn lock via a non-blocking `TryLock` and the cross-process
+  turn lock are held until the deletion finishes), and a repeated DELETE after the turn finishes works.
+  SSE chat events from `POST /api/sessions/:id/messages` are written by a separate writer goroutine via a
+  bounded queue (256 events) with a per-write deadline (`sseWriteTimeout`, 10 s, through
+  `http.ResponseController.SetWriteDeadline`); a slow or hung client never blocks the agent, and a queue
+  overflow or a write error breaks the stream and cancels the turn (LLM/tool calls are canceled). The SSE
+  wire format stays `data: <json>\n\n`. `/api/settings`: `GET` returns
   `{provider, model, base_url (masked by MaskURL), reasoning_effort, primary, preset_id, providers,
   models_error?}`; `preset_id` is the id of the matched preset from the loaded list for the resolved
   primary-role provider/base URL (`providers.MatchIn`; `""` when unmatched);
