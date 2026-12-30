@@ -54,7 +54,8 @@ Navigation: [Documentation index](../README.md) · [TUI](tui.md) · [CLI and RPC
   `bad gateway`, `service unavailable`/`service_unavailable`, `internal server error`, `upstream error`/
   `upstream connect`;
   401/403 and other 4xx errors without transient markers, parse errors and context cancellation/deadline are
-  not retried. The retry count is `ARES_LLM_RETRIES` (default 2; `0` disables; invalid/negative → 2). Backoff
+  not retried. HTTP 402 Payment Required is not transient either (it is not retried and goes straight to
+  fallback, see Fallback models). The retry count is `ARES_LLM_RETRIES` (default 2; `0` disables; invalid/negative → 2). Backoff
   is exponential: 500 ms base
   (`RetryDelay` for embedders; 0 → 500 ms), doubling stops once the delay reaches 30 s; a positive jitter of
   0..20% is added on top of the backoff. A non-2xx LLM response is an `llm.HTTPError` carrying `RetryAfter`
@@ -211,7 +212,7 @@ are migrated into `provider_keys` and never exported, `ARES_HOME` is process-env
 values win) is imported once into the DB while the `settings` table has no rows and no named keys exist;
 afterwards `.env` is ignored
 and `ares setup` neither creates nor updates it. Settings keys are written by the TUI menu (`/settings`:
-"Providers" → "Connect"/"List"/"Models", "Agents", "Default model", "Fallback", limits, language, permissions; plus `/model`,
+"Providers" → "Connect"/"List"/"Models", "Agents", "Default model" (model and reasoning effort `ARES_REASONING_EFFORT`), "Fallback", limits, language, permissions; plus `/model`,
 `/thinking`) and applied immediately for roles without overrides (except the
 language — after a restart; when `roles.json` or a per-role env sets its own value, the menu shows a warning
 with the effective value).
@@ -515,7 +516,7 @@ and `agents` — a map `id → agent`. Agent fields:
 | `description` | human-readable description |
 | `mode` | `primary` \| `subagent` \| `all` (default `primary` for a new custom agent) |
 | `model` | string `"presetID/modelID#effort"` (or just `"modelID"`), object `{"preset", "model", "thinking"}`, or `null` |
-| `fallback` | ordered list (max 8) of backup model specs `"preset/model[#effort]"` or `"model[#effort]"` tried when the primary provider fails (429/5xx/network/timeout/401/403/404) |
+| `fallback` | ordered list (max 8) of backup model specs `"preset/model[#effort]"` or `"model[#effort]"` tried when the primary provider fails (429/5xx/network/timeout/401/402/403/404, balance/quota errors) |
 | `thinking` | `minimal`\|`low`\|`medium`\|`high`\|`xhigh`\|`max`; overrides `#effort` from `model` |
 | `system` | system prompt (required, non-empty, for a new custom agent) |
 | `tools` | `"*"` or a list of tool names (required for a new custom agent; `delegate` is forbidden here) |
@@ -563,8 +564,13 @@ a key from the role's `api_key_env`/`ARES_<ROLE>_API_KEY`); a candidate on ANOTH
 global `AI_API_KEY`/`ARES_API_KEY`, the active key of its own `ProviderID`/`MatchIn` bucket or its
 `KeyEnvList()` — never the role's `api_key_env`/`ARES_<ROLE>_API_KEY` (fail-closed on resolver errors) — and
 skips a candidate whose preset has `needsKey: true` but no key (when no `LLMFactory`). A
-fallback is tried inside the current turn only after primary retries are exhausted or on 401/403/404, and only
-when the failure is a provider/network/timeout/auth/not-found error — never on context cancel (Esc/Ctrl+C),
+fallback is tried inside the current turn only after primary retries are exhausted or on 401/402/403/404 or a
+money/quota error (`insufficient_balance`, `insufficient_quota`, `quota exceeded`, `credit balance`, `billing`,
+`payment required`, `arrearage`, `欠费`, `余额不足` … in any status — e.g. Anthropic 400 `credit balance is too
+low`, OpenAI 429 `insufficient_quota`, DeepSeek 402 `Insufficient Balance`); HTTP 402 is not transient and is
+not retried (goes straight to fallback) while 429/5xx are retried per `ARES_LLM_RETRIES` and then fall back.
+Only
+when the failure is a provider/network/timeout/auth/not-found/money error — never on context cancel (Esc/Ctrl+C),
 never when the primary already streamed text deltas (no duplicated output), and never on context overflow
 (that path stays with the existing `RecoverOverflow`/compaction). The first working candidate becomes the active
 LLM for the rest of the turn (later tool-call steps use it without re-calling the failed primary; the next turn

@@ -604,7 +604,7 @@ func (a *fsApp) openProviderModelActions(p providers.Provider, m providers.Model
 			text := a.withRoleWarning(a.tr("tui.model.selected", provider, model), "model", "provider", "base_url")
 			a.status = text
 			a.addBlock(block{kind: blockPlain, text: text})
-			reopen()
+			a.openDefaultModelEffortPicker(reopen)
 		case "fb_add":
 			if fbAgent == "" {
 				reopen()

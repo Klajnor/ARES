@@ -81,7 +81,9 @@ Test speed and environment isolation:
   `TestCancelBeforeFirstDeltaSavesNothing`,
   `TestCancelDiscardsPartialToolCalls`), `internal/agent/fallback_partial_test.go`
   (`TestRunAgentFallbackEmittedDeltaThenFailed`, `TestRunAgentFallbackAllCandidatesFailedDetails`,
-  `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`), `internal/agent/prompt_ctx_test.go`
+  `TestRunAgentPrimaryEmittedDeltaThenFailedSavesPartial`), `internal/agent/fallback_test.go`
+  (`TestRunAgentFallbackEligibility` with 402/balance/quota cases, `TestIsFallbackEligibleErrorMoneyAndQuota`,
+  `TestRunAgentFallbackOnInsufficientBalance402`), `internal/agent/prompt_ctx_test.go`
   (`TestRunCanceledContextReturnsBeforePromptAndLLM`,
   `TestEvolutionAndRepoPromptLineCanceledContextNotCached`),
   `internal/knowledge/relevant_test.go` (`TestSearchRelevantCtx`),
@@ -939,9 +941,13 @@ model picker → key + `ARES_PROVIDER`/`ARES_BASE_URL`/`ARES_MODEL` + `model_cha
 `TestConnectKeepsDefaultModelWithCustomProvider` — custom endpoint keeps the current global model;
 `TestSettingsDefaultModelItemAndPicker` — 14-item `/settings` with "Default model" right after "Agents",
 picker lists only connected providers and visible models, pick sets `ARES_PROVIDER`/`ARES_BASE_URL`/
-`ARES_MODEL` and `model_change`; `TestDefaultModelPickerCurrentModelShownEvenIfHidden`;
-`TestProviderModelsMakeDefaultAction` — Models screen marks the current default, actions make-default /
-hide / show, no make-default for an unconnected provider; Fallback (`internal/interfaces/tui/fallback_test.go`:
+`ARES_MODEL` and `model_change`, then opens the reasoning effort picker (default `none` = current);
+`TestDefaultModelPickerCurrentModelShownEvenIfHidden`;
+`TestProviderModelsMakeDefaultAction` — Models screen marks the current default, actions make-default
+(then the reasoning effort picker) / hide / show, no make-default for an unconnected provider;
+`TestDefaultModelEffortPickerSavesAppliesAndResets` — effort picker saves `ARES_REASONING_EFFORT`
+(applies to roles and the active session, item desc `provider/model · effort`), `none` deletes the key,
+Esc keeps the value, Models "Make default" also asks the effort and reopens Models; Fallback (`internal/interfaces/tui/fallback_test.go`:
 `TestFallbackScreenAddReorderRemove` — /settings → Fallback (item right after Default model), agent picker with
 primary first, add/reorder/remove in the chain with agents.json other fields preserved, back navigation;
 `TestFallbackLimitEightAndNineRejected` — 8 models shown as `maximum 8 reached`, 9th rejected with an error and

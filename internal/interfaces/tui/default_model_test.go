@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"ares/internal/i18n"
 	"ares/internal/term"
 )
 
@@ -293,6 +294,26 @@ func TestSettingsDefaultModelItemAndPicker(t *testing.T) {
 	}
 
 	pickValue(t, a, "preset/deepseek/deepseek-flash")
+	// После выбора модели открывается пикер уровня размышлений.
+	eff := openSelectDialog(t, a)
+	if eff.Title() != "Default model: reasoning effort" {
+		t.Fatalf("effort picker title = %q", eff.Title())
+	}
+	resetItem, ok := findSelectItem(eff.items, "none")
+	if !ok || resetItem.Desc != "current" {
+		t.Errorf("reset effort item = %+v (ok=%v), want desc current", resetItem, ok)
+	}
+	for _, lvl := range []string{"minimal", "low", "medium", "high", "xhigh", "max"} {
+		it, ok := findSelectItem(eff.items, lvl)
+		if !ok {
+			t.Errorf("effort picker missing %q: %v", lvl, matchedValues(eff))
+			continue
+		}
+		if it.Desc == "current" {
+			t.Errorf("non-current effort %q marked current: %+v", lvl, it)
+		}
+	}
+	pickValue(t, a, "none")
 	for k, w := range map[string]string{
 		"ARES_PROVIDER": "openai",
 		"ARES_BASE_URL": "https://api.deepseek.com",
@@ -305,8 +326,8 @@ func TestSettingsDefaultModelItemAndPicker(t *testing.T) {
 	if a.rt.Config.Model != "deepseek-flash" {
 		t.Errorf("rt.Config.Model = %q", a.rt.Config.Model)
 	}
-	if kind, text := lastBlockText(a); kind != blockPlain || !strings.Contains(text, "Model:") || !strings.Contains(text, "deepseek-flash") {
-		t.Errorf("status block = %v %q", kind, text)
+	if kind, text := lastBlockText(a); kind != blockPlain || text != i18n.T("en", "tui.thinking.status", i18n.T("en", "tui.thinking.unset")) {
+		t.Errorf("status block = %v %q, want thinking unset status", kind, text)
 	}
 	// После выбора снова открыто /settings с обновлённым описанием пункта.
 	sd = openSelectDialog(t, a)
@@ -399,6 +420,12 @@ func TestProviderModelsMakeDefaultAction(t *testing.T) {
 		}
 	}
 	pickValue(t, a, "default")
+	// После «Make default» открывается пикер уровня размышлений.
+	eff := openSelectDialog(t, a)
+	if eff.Title() != "Default model: reasoning effort" {
+		t.Fatalf("effort picker title = %q", eff.Title())
+	}
+	pickValue(t, a, "none")
 	for k, w := range map[string]string{
 		"ARES_PROVIDER": "openai",
 		"ARES_BASE_URL": "https://api.deepseek.com",
@@ -411,8 +438,21 @@ func TestProviderModelsMakeDefaultAction(t *testing.T) {
 	if a.rt.Config.Model != "deepseek-flash" {
 		t.Errorf("rt.Config.Model = %q", a.rt.Config.Model)
 	}
-	if a.status != "Model: DeepSeek · deepseek-flash" {
-		t.Errorf("status = %q", a.status)
+	if a.status != "Thinking: (unset)" {
+		t.Errorf("status = %q, want thinking unset", a.status)
+	}
+	// В a.blocks есть и блок выбора модели, и блок уровня размышлений.
+	foundModel, foundThinking := false, false
+	for _, b := range a.blocks {
+		if strings.Contains(b.text, "Model: DeepSeek · deepseek-flash") {
+			foundModel = true
+		}
+		if b.text == "Thinking: (unset)" {
+			foundThinking = true
+		}
+	}
+	if !foundModel || !foundThinking {
+		t.Errorf("blocks missing model/thinking entries: model=%v thinking=%v", foundModel, foundThinking)
 	}
 	if ss, err := a.rt.Storage.ActiveSessionSettings(s.ID); err != nil || !ss.HasModel || ss.Model != "deepseek-flash" {
 		t.Errorf("ActiveSessionSettings = %+v, err=%v", ss, err)
@@ -472,5 +512,140 @@ func TestProviderModelsMakeDefaultAction(t *testing.T) {
 		if _, ok := findSelectItem(actions.items, v); !ok {
 			t.Errorf("unconnected provider model actions missing %q: %v", v, matchedValues(actions))
 		}
+	}
+}
+
+// TestDefaultModelEffortPickerSavesAppliesAndResets: после выбора глобальной модели
+// по умолчанию (/settings → Default model и Models → Make default) спрашивается
+// уровень размышлений; выбор сохраняет ARES_REASONING_EFFORT (как /thinking) и
+// применяется к агентам без своего thinking-override и к текущей сессии; «Default
+// (unset)» удаляет ключ; Esc в пикере усилий — без изменений; описание пункта
+// «Default model» показывает «провайдер/модель · усилие».
+func TestDefaultModelEffortPickerSavesAppliesAndResets(t *testing.T) {
+	a, env := newMenuApp(t)
+	dir := env["ARES_HOME"]
+	if _, err := a.rt.SaveProviderKey("deepseek", "", "sk-eff-1111"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := a.rt.Storage.CreateSession("eff-sess", "orchestrator_smart", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.current = &s
+
+	// 1. Установка high через /settings → Default model.
+	a.runCommand(Command{Name: "settings"})
+	pickValue(t, a, "defaultmodel")
+	pickValue(t, a, "preset/deepseek/deepseek-flash")
+	eff := openSelectDialog(t, a)
+	if eff.Title() != "Default model: reasoning effort" {
+		t.Fatalf("effort picker title = %q", eff.Title())
+	}
+	resetItem, ok := findSelectItem(eff.items, "none")
+	if !ok || resetItem.Desc != "current" {
+		t.Errorf("reset effort item = %+v (ok=%v), want desc current", resetItem, ok)
+	}
+	for _, lvl := range []string{"minimal", "low", "medium", "high", "xhigh", "max"} {
+		it, ok := findSelectItem(eff.items, lvl)
+		if !ok {
+			t.Errorf("effort picker missing %q: %v", lvl, matchedValues(eff))
+			continue
+		}
+		if it.Desc == "current" {
+			t.Errorf("non-current effort %q marked current: %+v", lvl, it)
+		}
+	}
+	pickValue(t, a, "high")
+	if v, ok := dbValue(t, dir, "ARES_REASONING_EFFORT"); !ok || v != "high" {
+		t.Errorf("ARES_REASONING_EFFORT = %q, %v; want high", v, ok)
+	}
+	if a.rt.Config.ReasoningEffort != "high" {
+		t.Errorf("rt.Config.ReasoningEffort = %q, want high", a.rt.Config.ReasoningEffort)
+	}
+	for _, role := range []string{"worker", "orchestrator_smart"} {
+		if rc := a.rt.Roles.Role(role); rc == nil || rc.ReasoningEffort != "high" {
+			t.Errorf("role %s ReasoningEffort = %+v, want high", role, rc)
+		}
+	}
+	if ss, err := a.rt.Storage.ActiveSessionSettings(s.ID); err != nil || !ss.HasThinking || ss.ReasoningEffort != "high" {
+		t.Errorf("ActiveSessionSettings = %+v, err=%v, want thinking high", ss, err)
+	}
+	if kind, text := lastBlockText(a); kind != blockPlain || !strings.Contains(text, "Thinking: high") {
+		t.Errorf("status block = %v %q, want Thinking: high", kind, text)
+	}
+	sd := openSelectDialog(t, a)
+	if sd.Title() != "Settings" {
+		t.Fatalf("after effort pick dialog = %q, want Settings", sd.Title())
+	}
+	dmItem, _ := findSelectItem(sd.items, "defaultmodel")
+	if dmItem.Desc != "deepseek/deepseek-flash · high" {
+		t.Errorf("default model desc = %q, want deepseek/deepseek-flash · high", dmItem.Desc)
+	}
+
+	// 2. Сброс через «Default (unset)».
+	pickValue(t, a, "defaultmodel")
+	pickValue(t, a, "preset/deepseek/deepseek-flash")
+	eff = openSelectDialog(t, a)
+	highItem, ok := findSelectItem(eff.items, "high")
+	if !ok || highItem.Desc != "current" {
+		t.Errorf("high effort item = %+v (ok=%v), want desc current", highItem, ok)
+	}
+	pickValue(t, a, "none")
+	if v, ok := dbValue(t, dir, "ARES_REASONING_EFFORT"); ok {
+		t.Errorf("ARES_REASONING_EFFORT must be deleted, got %q", v)
+	}
+	if a.rt.Config.ReasoningEffort != "" {
+		t.Errorf("rt.Config.ReasoningEffort = %q, want empty", a.rt.Config.ReasoningEffort)
+	}
+	if rc := a.rt.Roles.Role("worker"); rc == nil || rc.ReasoningEffort != "" {
+		t.Errorf("worker ReasoningEffort = %+v, want empty", rc)
+	}
+	sd = openSelectDialog(t, a)
+	dmItem, _ = findSelectItem(sd.items, "defaultmodel")
+	if dmItem.Desc != "deepseek/deepseek-flash" {
+		t.Errorf("default model desc after reset = %q, want deepseek/deepseek-flash", dmItem.Desc)
+	}
+
+	// 3. Esc в пикере усилий — значение не меняется.
+	pickValue(t, a, "defaultmodel")
+	pickValue(t, a, "preset/deepseek/deepseek-flash")
+	pickValue(t, a, "high")
+	pickValue(t, a, "defaultmodel")
+	pickValue(t, a, "preset/deepseek/deepseek-flash")
+	openSelectDialog(t, a) // пикер усилий
+	a.handleKey(kKind(term.KeyEsc))
+	sd = openSelectDialog(t, a)
+	if sd.Title() != "Settings" {
+		t.Fatalf("after Esc in effort picker dialog = %q, want Settings", sd.Title())
+	}
+	if v, ok := dbValue(t, dir, "ARES_REASONING_EFFORT"); !ok || v != "high" {
+		t.Errorf("ARES_REASONING_EFFORT after Esc = %q, %v; want high", v, ok)
+	}
+
+	// 4. Models → «Make default» тоже спрашивает усилие и возвращает экран Models.
+	pickValue(t, a, "providers")
+	pickValue(t, a, "models")
+	pickValue(t, a, "mp:deepseek")
+	vis := openSelectDialog(t, a)
+	if vis.Title() != "Models: DeepSeek" {
+		t.Fatalf("visibility title = %q", vis.Title())
+	}
+	pickValue(t, a, "m:deepseek-flash")
+	actions := openSelectDialog(t, a)
+	if actions.Title() != "Model: deepseek-flash" {
+		t.Fatalf("model actions title = %q", actions.Title())
+	}
+	pickValue(t, a, "default")
+	eff = openSelectDialog(t, a)
+	if eff.Title() != "Default model: reasoning effort" {
+		t.Fatalf("effort picker title after make-default = %q", eff.Title())
+	}
+	pickValue(t, a, "low")
+	if v, ok := dbValue(t, dir, "ARES_REASONING_EFFORT"); !ok || v != "low" {
+		t.Errorf("ARES_REASONING_EFFORT after make-default = %q, %v; want low", v, ok)
+	}
+	vis = openSelectDialog(t, a)
+	if vis.Title() != "Models: DeepSeek" {
+		t.Fatalf("after effort pick dialog = %q, want Models: DeepSeek", vis.Title())
 	}
 }
