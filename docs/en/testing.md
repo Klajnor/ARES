@@ -947,7 +947,13 @@ picker lists only connected providers and visible models, pick sets `ARES_PROVID
 (then the reasoning effort picker) / hide / show, no make-default for an unconnected provider;
 `TestDefaultModelEffortPickerSavesAppliesAndResets` — effort picker saves `ARES_REASONING_EFFORT`
 (applies to roles and the active session, item desc `provider/model · effort`), `none` deletes the key,
-Esc keeps the value, Models "Make default" also asks the effort and reopens Models; Fallback (`internal/interfaces/tui/fallback_test.go`:
+Esc keeps the value, Models "Make default" also asks the effort and reopens Models;
+TUI model list sorting (`internal/interfaces/tui/models_sort_test.go`: `TestModelListsSortedAlphabetically` —
+`/model`, Default model, agent model picker, Fallback picker, Models visibility (service rows
+refresh/hide_all/show_all kept first), Use in current session, probe picker (default model first) and Connect
+model step list models alphabetically case-insensitively with the group/service rows in place;
+`TestModelListsSortedCaseInsensitiveWithPreset` — real `alibaba-token-plan` preset, all 25 models sorted
+case-insensitively); Fallback (`internal/interfaces/tui/fallback_test.go`:
 `TestFallbackScreenAddReorderRemove` — /settings → Fallback (item right after Default model), agent picker with
 primary first, add/reorder/remove in the chain with agents.json other fields preserved, back navigation;
 `TestFallbackLimitEightAndNineRejected` — 8 models shown as `maximum 8 reached`, 9th rejected with an error and
@@ -1568,7 +1574,9 @@ case-insensitive model/provider matches; `*` suffix/prefix, `?` one rune and len
 pattern does not match an OpenRouter path, `openrouter/*` and `openrouter/openai/*` match it, `openai/*` does
 not match `openrouter/openai/gpt-4o-mini`; `deepseek*` matches model id only; one of several patterns; empty
 patterns ignored), `TestFilterModels` (order preserved, fresh slice — mutating the result does not change the
-input, subset, nil when nothing matches, empty patterns return all); `internal/config/config_test.go`
+input, subset, nil when nothing matches, empty patterns return all), `TestSortModelsByID` (case-insensitive
+alphabetical order by ID, input order untouched, fresh slice — mutating the result does not change the
+input, tie-break by the ID as-is: `GLM` before `glm`, nil/empty → len 0); `internal/config/config_test.go`
 `TestParseScopedModels` (empty/only commas → empty; trim, empty items dropped, case-insensitive dedupe
 keeping the first spelling, e.g. `DeepSeek*`/`deepseek*`), `TestLoadConfigScopedModels` (default/blank →
 empty; `ARES_SCOPED_MODELS` parsed); `internal/app/scoped_models_test.go`

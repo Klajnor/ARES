@@ -413,7 +413,7 @@ func (a *fsApp) useProviderInSession(p providers.Provider, backToList func()) {
 		a.status = a.tr("tui.session.noSession")
 		return
 	}
-	models := providers.FilterModels(a.rt.SnapshotSettings().Config.ScopedModels, p.ID, p.Models)
+	models := providers.SortModelsByID(providers.FilterModels(a.rt.SnapshotSettings().Config.ScopedModels, p.ID, p.Models))
 	hidden := a.rt.HiddenModelsSet()
 	items := make([]selectItem, 0, len(models))
 	for _, m := range models {
@@ -478,7 +478,7 @@ func (a *fsApp) openProviderModelsVisibility(providerID string, backToProvider f
 		{Label: a.tr("tui.providers.modelsHideAll"), Desc: a.tr("tui.providers.modelsHideAllDesc"), Value: "hide_all"},
 		{Label: a.tr("tui.providers.modelsShowAll"), Desc: a.tr("tui.providers.modelsShowAllDesc"), Value: "show_all"},
 	}
-	for _, m := range p.Models {
+	for _, m := range providers.SortModelsByID(p.Models) {
 		allIDs = append(allIDs, m.ID)
 		desc := a.tr("tui.providers.modelVisible")
 		if m.Hidden {

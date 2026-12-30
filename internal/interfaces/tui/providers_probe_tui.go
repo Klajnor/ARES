@@ -46,7 +46,7 @@ func (a *fsApp) openProviderProbeModelPicker(providerID string, back func()) {
 		modelIDs = append(modelIDs, defaultModel)
 		seen[defaultModel] = true
 	}
-	for _, m := range p.Models {
+	for _, m := range providers.SortModelsByID(p.Models) {
 		id := strings.TrimSpace(m.ID)
 		if id == "" || seen[id] {
 			continue

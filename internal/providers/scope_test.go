@@ -39,6 +39,44 @@ func TestInScope(t *testing.T) {
 	}
 }
 
+func TestSortModelsByID(t *testing.T) {
+	models := []providers.ModelInfo{
+		{ID: "qwen4-max"}, {ID: "GLM-5.4"}, {ID: "MiniMax-M2.5"}, {ID: "kimi-k2.5"},
+		{ID: "deepseek-v4-pro"}, {ID: "Qwen3.8-Max"},
+	}
+	got := providers.SortModelsByID(models)
+	// qwen3.8-max < qwen4-max: '3' < '4'.
+	want := []string{"deepseek-v4-pro", "GLM-5.4", "kimi-k2.5", "MiniMax-M2.5", "Qwen3.8-Max", "qwen4-max"}
+	if len(got) != len(want) {
+		t.Fatalf("SortModelsByID len = %d, want %d", len(got), len(want))
+	}
+	for i, w := range want {
+		if got[i].ID != w {
+			t.Errorf("SortModelsByID[%d] = %q, want %q", i, got[i].ID, w)
+		}
+	}
+	// input order untouched
+	if models[0].ID != "qwen4-max" || models[1].ID != "GLM-5.4" || models[5].ID != "Qwen3.8-Max" {
+		t.Errorf("SortModelsByID mutated input order: %v", models)
+	}
+	// fresh slice: mutation of result does not touch input
+	got[0].ID = "mutated"
+	if models[0].ID != "qwen4-max" {
+		t.Errorf("SortModelsByID shares backing array with input: %v", models)
+	}
+	// tie-break: equal ignoring case → by ID as-is ('G' < 'g')
+	tie := providers.SortModelsByID([]providers.ModelInfo{{ID: "glm"}, {ID: "GLM"}})
+	if len(tie) != 2 || tie[0].ID != "GLM" || tie[1].ID != "glm" {
+		t.Errorf("SortModelsByID tie-break = %v, want [GLM glm]", tie)
+	}
+	if n := providers.SortModelsByID(nil); len(n) != 0 {
+		t.Errorf("SortModelsByID(nil) len = %d, want 0", len(n))
+	}
+	if e := providers.SortModelsByID([]providers.ModelInfo{}); len(e) != 0 {
+		t.Errorf("SortModelsByID(empty) len = %d, want 0", len(e))
+	}
+}
+
 func TestFilterModels(t *testing.T) {
 	models := []providers.ModelInfo{
 		{ID: "gpt-4o-mini", Desc: "fast"},

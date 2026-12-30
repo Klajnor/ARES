@@ -526,6 +526,22 @@ func FilterModels(patterns []string, providerID string, models []ModelInfo) []Mo
 	return out
 }
 
+// SortModelsByID возвращает копию среза моделей, отсортированную по алфавиту без
+// учёта регистра по ID (при равенстве без учёта регистра — по ID как есть).
+// Исходный порядок (каталог пресета / models.json) не меняется.
+func SortModelsByID(models []ModelInfo) []ModelInfo {
+	out := make([]ModelInfo, len(models))
+	copy(out, models)
+	sort.SliceStable(out, func(i, j int) bool {
+		li, lj := strings.ToLower(out[i].ID), strings.ToLower(out[j].ID)
+		if li != lj {
+			return li < lj
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
 // ModelsFor возвращает модели пресета для текущей конфигурации; нет совпадения — пустой список.
 func ModelsFor(api, baseURL string) []ModelInfo {
 	return ModelsForIn(presets, api, baseURL)
